@@ -80,10 +80,12 @@ What it measures: the worst-case page's render time on the phone, by the page's 
 the largest page the cap admits. Its page is not in this folder: it lives only on the local branch `lab-interactive-pages-worst-case`,
 which AP-R makes, and which is never pushed.
 
-LIB.8 missed its budget, and the cap was taken back to 9 094 136 characters. At that cap the console does not run the generator's full
-page, `worst-case.html`: a listed library's use is kept out over budget, so the page would be longer than the cap and the console
-answers "Not rendered: with its scripts and files written in, this page would be longer than the 9,094,136 characters Docs renders."
-(read from the code, not timed). So this row times the largest page the cap admits, the generator's plain form,
+LIB.8 missed its budget, and the cap was taken back to the page part, the helper and the longer meta, with no room reserved for a
+listed library or a seed (the cap's figure is derived in `pwa/src/docs/mockup/frameCap.ts`, never written out, so it is not
+written here). At that cap the console does not run the generator's full page, `worst-case.html`: a listed library's use is kept out
+over budget, so the page would be longer than the cap and the console answers with its page-cap sentence, "Not rendered: with its
+scripts and files written in, this page would be longer than the <the cap> characters Docs renders. Use Download to open it outside
+Docs." (read from the code, not timed). So this row times the largest page the cap admits, the generator's plain form,
 `worst-case-plain.html`: no listed library, no memory, and 64 images beside it. It is the same two megabytes of text and the same
 64 images, so the row times the page and its images, not the libraries. The plain page keeps no memory, so there is no memory step and
 nothing for Clear to clear. Corrected by the AP-R run (2026-12-08), after the plan's act, which words the full page's flow.
