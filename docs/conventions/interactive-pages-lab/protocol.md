@@ -80,11 +80,21 @@ What it measures: the worst-case page's render time on the phone, by the page's 
 the largest page the cap admits. Its page is not in this folder: it lives only on the local branch `lab-interactive-pages-worst-case`,
 which AP-R makes, and which is never pushed.
 
+LIB.8 missed its budget, and the cap was taken back to 9 094 136 characters. At that cap the console does not run the generator's full
+page, `worst-case.html`: a listed library's use is kept out over budget, so the page would be longer than the cap and the console
+answers "Not rendered: with its scripts and files written in, this page would be longer than the 9,094,136 characters Docs renders."
+(read from the code, not timed). So this row times the largest page the cap admits, the generator's plain form,
+`worst-case-plain.html`: no listed library, no memory, and 64 images beside it. It is the same two megabytes of text and the same
+64 images, so the row times the page and its images, not the libraries. The plain page keeps no memory, so there is no memory step and
+nothing for Clear to clear. Corrected by the AP-R run (2026-12-08), after the plan's act, which words the full page's flow.
+
 Needs the operator's phone: yes.
 
-The act: "On your phone, open the worst-case page on the lab branch (the item gives the link, `?ref=lab-interactive-pages-worst-case`),
-tap Run scripts, and wait until it says its memory is full; tap Reload, tap Run scripts again, and send the time it shows. Then press
-Clear under the page."
+The act: "On your phone, open the plain worst-case page on the lab branch (the item gives the link, `?ref=lab-interactive-pages-worst-case`,
+the file `worst-case/worst-case-plain.html`), tap Run scripts, and send the number in the line that starts `Loaded`. Then tap Stop
+scripts, tap Run scripts again, and send the second number. Optionally open `worst-case/worst-case.html` and say whether the console
+answered with its `Not rendered` sentence." The page's figure is `performance.now()` at its own `load`, counted from its document's time
+origin; the line reads `Loaded N ms after this frame started.` and the page's second line reads `This page keeps no memory.`
 
 ### IP-L5: a busy loop and two floods
 
