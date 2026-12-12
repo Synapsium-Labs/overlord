@@ -175,8 +175,10 @@ holds the placement.
   `capRefusalOf` answer with the unmeasured branch, the `verdictsReadOf` read, the lane's two entries) goes in a new
   file in `watch.ts`'s own context, `server/src/unattendedWiring.ts` (U1-7), whose header declares L4, about 80 lines.
   The build measures `watch.ts` with `growth-check.test.ts` before the push (U1-7 Step 5), against its 40, with no
-  exemption and no waiver; over 40, the next block moves into the wiring file. It also measures the fill's extra agent live reads per pass (one per
-  bound idle coordinator) and puts the number in the PR body.
+  exemption and no waiver; over 40, the next block moves into the wiring file. It also measures, and puts in the PR
+  body, two costs per pass: the fill's extra agent live reads (one per bound idle coordinator), and the armed cap
+  read's `workerReadings` (one `workerFactsFor` per counted session, awaited inside `stallPass` and bounded by
+  `WORKER_READINGS_DEADLINE_MS`, taken only on a pass whose unarmed count reads full while the row is Live).
 - `store.ts`: about 20 net lines: one-line delegates (`runTipSeenAt`, `liveProgrammeBlocksOf` and the others of U1-3
   and U1-5), and `laneRecordCount(lane)`, about 6 lines. The consent arm's thunk is not changed.
 - `schema.ts`: one migration entry under 40 net lines, columns grouped several to a line.
@@ -207,23 +209,29 @@ record fails on its assertion, not on a missing module.
 - [ ] **Step 1:** Write case F exactly as Table 12 states it. Assert one "would nudge" feed line on B's key at +30, at
   the `startedAt` of the first pass, and no mail.
 - [ ] **Step 2:** Write the controls C1 to C6, each a case of its own. C5 and C6 assert the line is still written. C6
-  also asserts no "would tell the operator" line after r3's time. C4's third arm drives two sweeps, once with the
+  runs its own sweep, passes every minute from +0 to about +340, so r3's time (about +5 hours 30 minutes) falls inside
+  it, and asserts no "would tell the operator" line after r3's time. C4's third arm drives two sweeps, once with the
   candidate read throwing and once answering not ok. C3a to C3e are siblings of C3, one per state and one for the lost
   coordinator.
 - [ ] **Step 3:** Write C7 to C13, C15 to C29, C29a and C29b with feed and mail assertions. Every fixture's passes are
   one minute apart, under `STALL_CLOCK_GAP_MS` (150 s), unless the case is about a gap (C4's third arm, C9's restart
   variants, C13 and C26): a pass spaced wider is a gap pass and does no rung, so a coarser cadence would hold every
   rung by accident.
-  - C7 moving sibling, C8 coordinator busy, C9 blocking suspension and its grace (the block from +5 to +43, F's
-    passes every minute: the last pass that reads the block is +42, so `lastBlockedAt` is +42, no rung before +52, r1
-    at the +52 pass, where a grace from the block's end, +43, would give +53; restart variants: no pass from +44 to
-    +48 gives a gap pass at +48 and still r1 at +52 from the stored stamp, and no pass from +49 to +51 makes the +52
-    pass a gap pass, so the restart costs one pass and r1 comes at +53);
+  - C7 moving sibling, C8 coordinator busy, C9 blocking suspension and its grace (a programme condition block
+    recorded at +5 with `expiresAt` +120 and woken after the +42 pass, before the +43 pass; F's passes every minute:
+    the last pass that reads the block is +42, so `lastBlockedAt` is +42, no rung before +52, r1 at the +52 pass,
+    where a grace from the block's end would give +53 and one from its `expiresAt` +130; restart variants: no pass
+    from +44 to +47 makes the +48 pass a gap pass and still gives r1 at +52 from the stored stamp (a grace kept in
+    memory gives +49), and no pass from +49 to +51 makes the +52 pass a gap pass, so the restart costs one pass and r1
+    comes at +53);
   - C10 progress and "moved anyway", C11 same-session rebind, C12 empty and carried phases (phase 1 holds only a
     dropped ticket), C13 unobserved gap;
   - C15 worker reply, C16 r1 floor and re-advance, C17 failed retry, C18 suspension ceiling (passes every minute for
-    25 hours), C19 digest, and C19's variant where only one of the two programmes has a run in a turn past the
-    ceiling;
+    25 hours, about 1,500 sweeps on the real store: the case gets its own named timeout; the implementation wave
+    measures the case's wall time under `ccrc test --` and sets that timeout from the measurement, keeping the
+    one-minute cadence), C19 digest, and C19's variant where only one of the two programmes has a run in a turn past
+    the ceiling and only the other has a run in review (each programme's `rungsInLongTurn` and `contextAtR1` its
+    own);
   - C20 tip first consult and C21 producing reply, three ways, the third a probe-answering turn that ends `failed`
     (each red against the old "end `held:moving`" rule as well as on `main`), C22 no open run (the fill), C23 one worker
     with two runs, C24 in-place run, C25 not ready, C26 long gap;
@@ -233,10 +241,12 @@ record fails on its assertion, not on a missing module.
     reads still at every pass, B's r1 at +30 as in F), C29 the same marker under an idle live word whose `since` is
     null, so `stallMarkView` keeps the view `working` and only the live-word half fails (A reads still; an idle word
     stamped after the marker's `at` would turn the view `done` by itself and let the live-word mutant survive), C29a a
-    dead worker whose registry row stays (lifecycle `orphan`, no pane pid; no live read, its marker `done`, its facts
-    stale: A reads still, never unmeasured, B's r1 at +30; with the row removed the marker reader answers `FOREIGN`, A
-    reads unmeasured by design, and the case could not go green), C29b a crashed worker (as C29a, but its marker still `working` with
-    `turnAt` 2 hours 10 minutes before the first pass and the live read `no-pane`: the ceiling decides before the
+    dead worker whose registry row stays (lifecycle `orphan`, no pane pid; the live read
+    `{ ok: false, reason: 'no-pane' }`, its marker `done`, its facts stale: A reads still, never unmeasured, B's r1 at
+    +30; with the row removed no marker reads, `absent` after a purge or `foreign` if the marker outlives the row, so A
+    reads unmeasured either way, by design, and the case could not go green), C29b a crashed worker (as C29a, but its
+    marker still `working` with `turnAt` 2 hours 10 minutes before the first pass and the live read
+    `{ ok: false, reason: 'no-pane' }`: the ceiling decides before the
     live word, A reads still, never unmeasured, B's r1 at +30);
   - C18 asserts r1 10 minutes after the last `lastBlockedAt` stamp, with no stamp after the ceiling;
   - C9 asserts the grace from the episode's `lastBlockedAt` once U1-5's table exists (Step 4 of U1-5), and its two
@@ -341,6 +351,8 @@ writes nothing, so no entry moves.
 ### Task U1-4: the decider
 
 **Files:** Create `server/src/coord/unattended.ts` (L1, C5). Test create `server/test/stall-unattended-decide.test.ts`.
+`turnFactOf` names `TurnMarkState` and `LiveWordRead`, both exported by `stall.ts` (L1), so the decider's imports stay
+inward.
 
 **Interfaces:**
 
@@ -358,20 +370,28 @@ export const UNATTENDED_TURN_CEILING_MS = 2 * 60 * 60_000;
 /** Table 2, per run. A worker run's facts come from its `UnattendedJudged.runs` entry (the worker's marker, its live
  *  word, its own `StallRunRow.dispatchedAt` and state) and the primary's tip row; an in-place run's from the claimant's
  *  session input, with turn, tip and dispatch `unmeasured` (no source, or not a worker's turn). */
-export type RunFacts = { state: RunState; producedAt: Fact; turn: Fact; tipSeenAt: Fact; dispatchedAt: Fact };
-/** For `turn`, read in the order marker, ceiling, live word (spec §3.5): a marker view (`stallMarkView`) that is not
- *  `working` is `none` whatever the live word says; a `working` view with no `turnAt` (an older hook's line) is
- *  `unmeasured`; a `working` view whose `turnAt` is past `UNATTENDED_TURN_CEILING_MS` is `none` whatever the live word
- *  says (a crashed worker's stale `working` marker under `no-pane` included), and sets the readiness reading's
- *  `longTurn` only under a busy word; a `working` view under the ceiling whose live word reads `idle`, `shell` or the
- *  `ok` word `waiting` is `none`, under a busy word is `at` (the marker's `turnAt`), and under any other `unknown`
- *  word, or a live word that does not read (no live read, `live.ok` false), is `unmeasured`. An unreadable marker is
- *  `unmeasured`. The lane builds it from the judged `StallInput` alone, with no new read. */
+export type RunFacts = { state: RunState; producedAt: Fact; turn: Fact; tipSeenAt: Fact; dispatchedAt: Fact;
+  longTurn: boolean };  // `turnFactOf`'s flag, carried so `readinessOf` can set `Readiness.longTurn` (C28)
+/** For `turn`, the answer of `turnFactOf` below, never built anywhere else. */
 export type Fact = { kind: 'at'; at: number } | { kind: 'none' } | { kind: 'unmeasured'; why: string };
-/** The cap as the lane receives it (spec §6.1): the stall pass's wiring reads `capsMeasured` (armed while the
- *  `cap-counts-working` row is Live) and asks `capRefusalOf` (a freed slot read as not admitted), so the lane never
- *  names a dispatch-module type. `freedSlot`: the same reading's `freedSlotPending`, the counted known limit of spec
- *  §3.6. `unmeasured`: the read threw. */
+/** The one decider of the turn fact (spec §3.5): it alone holds `UNATTENDED_TURN_CEILING_MS` and the order marker,
+ *  ceiling, live word. `view` is `stallMarkView`'s state of the judged marker, or null when no marker reads (`absent`
+ *  after a purge, `foreign` if the marker outlives its registry row, or unreadable): null is `unmeasured`. A view that
+ *  is not `working` is `none` whatever the live word says; a `working` view with no `turnAt` (an older hook's line) is
+ *  `unmeasured`; a `working` view whose `turnAt` is past the ceiling is `none` whatever the live word says (a crashed
+ *  worker's stale `working` marker under `{ ok: false, reason: 'no-pane' }` included), with `longTurn` set only when
+ *  the live word reads busy; a `working` view under the ceiling whose live word reads `idle`, `shell` or the raw `ok`
+ *  word `waiting` is `none`, under a busy word is `at` (the marker's `turnAt`), and under any other word that
+ *  `turnWordOf` maps to `unknown`, or a live read that does not read (`live.ok` false), is `unmeasured`. It reads the
+ *  raw live word, because `turnWordOf` maps `waiting` to `unknown`. Pure. Its caller is `unattendedLane.ts`, which
+ *  hands it the judged `StallInput`'s halves, with no new read, and decides nothing itself. */
+export function turnFactOf(view: TurnMarkState | null, turnAt: number | null, live: LiveWordRead, now: number):
+  { fact: Fact; longTurn: boolean };
+/** The cap as the lane receives it (spec §6.1): the stall pass's wiring reads `capsMeasured` unarmed, and armed only
+ *  when that reads full while the `cap-counts-working` row is Live, and asks `capRefusalOf` (a freed slot read as not
+ *  admitted), so the lane never names a dispatch-module type. The armed read never changes `full` into `room`: it
+ *  measures `freedSlot`, the armed reading's `freedSlotPending`, the counted known limit of spec §3.6 (an upper
+ *  bound). `unmeasured`: the read threw. */
 export type UnattendedCap =
   | { kind: 'full'; freedSlot: boolean } | { kind: 'room' } | { kind: 'unmeasured'; why: string };
 export type Readiness =
@@ -379,8 +399,8 @@ export type Readiness =
   | { kind: 'held'; hold: ProgrammeHold }
   | { kind: 'read'; moving: boolean; ready: readonly ReadyStep[]; notReady: ReadonlyMap<string, NotReadyClass>;
       counts: { skippedEmpty: number; unsequenced: number; failedRetry: number };
-      longTurn: boolean };  // a run of the programme has a `working` view past the ceiling under a busy word: the
-                            // counted false positive (a frozen turn included, so an upper bound)
+      longTurn: boolean };  // some run's `RunFacts.longTurn`: a `working` view past the ceiling under a busy word,
+                            // the counted false positive (a frozen turn included, so an upper bound)
 export function movingOf(run: RunFacts, now: number): 'moving' | 'still' | 'unmeasured';
 export function readinessOf(f: UnattendedFacts, now: number): Readiness;
 /** Opens, suspends and ends episodes: §4.1's ends (progress, a hold, a changed coordinator, not-ready on a `read`
@@ -401,15 +421,19 @@ export type RungFacts = {
 };
 /** The blocking grace counts from `s.lastBlockedAt`: no rung while `now - lastBlockedAt < 10 minutes`. */
 export function unattendedRung(e: EpisodeRow, s: RungFacts, now: number): UnattendedVerdict;
-/** One episode's due rung, with both of its flags: `viaCeiling` from its own `unattendedRung` verdict, and `longTurn`
- *  from its own programme's readiness reading. A digest can span programmes (C19), so the flags travel per key, never
- *  one per digest (spec §6.4). */
+/** Spec Table 9's `contextAtR1`, one programme's reading at r1. `carryAfter` is written later, by the after-r1 write. */
+export type UnattendedContext = { runsInReviewOrMerging: number; openItems: number; asks: number };
+/** One episode's due rung, with its per-programme readings: `viaCeiling` from its own `unattendedRung` verdict,
+ *  `longTurn` from its own programme's readiness reading, and `contextAtR1` (at r1: its own programme's runs in review
+ *  or merging, open items and asks; null on r2 and r3). A digest can span programmes (C19), so all three travel per
+ *  key, never one per digest or per call (spec §6.4). The lane (U1-7 Step 2) builds them; no L1 builder exists. */
 export type DueRung = {
   key: { program: string; ticketId: string; startedAt: number };
   coordinator: string;
   rung: 1 | 2 | 3;
   viaCeiling: boolean;
   longTurn: boolean;
+  contextAtR1: UnattendedContext | null;
 };
 export function unattendedDigest(due: readonly DueRung[]): readonly DigestMail[];
 export function unattendedMailHold(v: UnattendedVerdict, mailDisabled: boolean, live: boolean): UnattendedVerdict;
@@ -421,15 +445,17 @@ export function unattendedMailHold(v: UnattendedVerdict, mailDisabled: boolean, 
     epic state, upkeep and fleet;
   - the current phase: an empty phase skipped and counted, and a carried-only phase read as finished and not counted;
   - Table 2's moving rule, per run kind. `producedAt`, a tip first-seen or the run's own dispatch inside 30 minutes is
-    moving. A turn in progress is moving while `now - turnAt` is under `UNATTENDED_TURN_CEILING_MS`: 1:59:59 is
-    moving, 2:00:00 and past it are still (the ceiling's value is pinned both ways), and a turn past the ceiling sets
-    `longTurn`. The turn fact's table, in the order marker, ceiling, live word, one case per row: a `done` (or
-    `failed`, `clear`) view with no live read is `none`, never unmeasured; a `working` view with `turnAt` null is
-    unmeasured; a `working` view past the ceiling with no live read (`no-pane`) is `none`, never unmeasured, and past
-    the ceiling under a busy word is `none` with `longTurn` set; under the ceiling, a `working` view under `idle`,
-    `shell` or the `ok` word `waiting` is `none`, under a busy word is `at`, under another `ok` word that maps to
-    `unknown` is unmeasured, and with no live read or `live.ok` false is unmeasured; an unreadable marker is
-    unmeasured. A re-advance, the r1 floor
+    moving. A turn in progress is moving while `now - turnAt` is under `UNATTENDED_TURN_CEILING_MS`, asked of
+    `turnFactOf`: a `working` view under a busy word at 1:59:59 answers `at` (moving), at 2:00:00 and past it `none`
+    with `longTurn` set (the ceiling's value is pinned both ways). The turn fact's table, all on `turnFactOf`, in the
+    order marker, ceiling, live word, one case per row: a `done` (or `failed`, `clear`) view with
+    `{ ok: false, reason: 'no-pane' }` is `none`, never unmeasured; a null view (no marker reads: `absent` or
+    `foreign`) is unmeasured; a `working` view with `turnAt` null is unmeasured; a `working` view past the ceiling under
+    `{ ok: false, reason: 'no-pane' }` is `none` with `longTurn` false, never unmeasured, and past the ceiling under a
+    busy word is `none` with `longTurn` set; under the ceiling, a `working` view under `idle`, `shell` or the raw `ok`
+    word `waiting` is `none`, under a busy word is `at`, under another `ok` word that `turnWordOf` maps to `unknown`
+    is unmeasured, and with `live.ok` false is unmeasured. `readinessOf` reads `longTurn` from a run's `RunFacts`:
+    one run with it set gives `Readiness.longTurn`, none gives false. A re-advance, the r1 floor
     and mail as such are not. `merging` and `closing` are moving. Every fact measured
     and stale is still; otherwise unmeasured. A worker run with no `runs` entry is unmeasured. An in-place run not at
     `merging` or `closing` is unmeasured (tip and dispatch have no source). Two runs of one worker each read their own
@@ -438,9 +464,10 @@ export function unattendedMailHold(v: UnattendedVerdict, mailDisabled: boolean, 
     coordinator;
   - the cap fact: `full` is `cap-full` (and with `freedSlot` set the pass reports it for `capFullFreedSlot`), `room`
     is no suspension, and `unmeasured` makes the programme unmeasured, never `room`;
-  - the due rungs: two episodes of two programmes in one digest, one programme's reading with `longTurn` and the
-    other's without, give two `DueRung`s with their own `longTurn`, and an episode through its block ceiling carries
-    `viaCeiling` while its sibling does not;
+  - the due rungs: `unattendedDigest` over two `DueRung`s of two programmes, one with `longTurn`, `viaCeiling` and a
+    `contextAtR1` and one with neither flag and another context, answers one digest whose keys keep each `DueRung`
+    whole (the decider's output shape; the lane builds the `DueRung`s, U1-7 Step 2), and an episode through its block
+    ceiling has an `unattendedRung` verdict with `viaCeiling` while its sibling's has none;
   - Table 5a's nine suspensions: each deferring one (busy, dialog, queued mail, coordinator unmeasured, moving) acts at
     once when cleared, and each blocking one waits 10 minutes from `RungFacts.lastBlockedAt`: 9:59 after it gives none,
     10:00 gives the rung, and a null `lastBlockedAt` gives no grace;
@@ -478,7 +505,9 @@ it), the turn fact dropped (C27), its ceiling dropped (C28) or moved off 2 hours
 half dropped (C29), the live word read before the marker (C29a), the live word read before the ceiling (C29b and the
 decider's past-ceiling `no-pane` row), a `working` view with `turnAt` null read as moving and `unknown` mapped to busy
 (the decider's turn table reds both), a decider that folds cap `unmeasured` into `room` (the decider's cap case reds),
-`longTurn` or `viaCeiling` carried per digest instead of per key (the due-rung case and C19's variant red), the grace
+the ceiling or the order decided outside `turnFactOf` (its boundary cases and turn table, asked of `turnFactOf`, red),
+`longTurn` never carried from `RunFacts` to `Readiness` (the `readinessOf` case and C28 red), `longTurn`,
+`viaCeiling` or `contextAtR1` carried per digest instead of per key (the due-rung case and C19's variant red), the grace
 counted from anything but `lastBlockedAt` (C9), the not-ready ending dropped (C25), the gap ending dropped (C26), and
 `not-ready` applied on an `unmeasured` reading.
 
@@ -503,10 +532,11 @@ counted from anything but `lastBlockedAt` (C9), the not-ready ending dropped (C2
       a restart.
   - `countUnmeasured(program, why)`: the count-only pass. It writes `unmeasured` and `lastUnmeasuredWhy` and stamps no
     `lastJudgedAt`.
-  - `markUnattendedRungs(due: readonly DueRung[], delivery, mailKey, contextAtR1)`: a compare-and-set on each due
-    episode's `rNAt`, in the caller's transaction. Both flags are read per key from that episode's own `DueRung`: it
-    writes that episode's `viaCeiling`, and adds one to its `rungsInLongTurn` when that `DueRung`'s `longTurn` (its own
-    programme's readiness flag) is set. At r1 it writes `r1Mail`, the digest key, on every covered episode.
+  - `markUnattendedRungs(due: readonly DueRung[], delivery, mailKey)`: a compare-and-set on each due episode's
+    `rNAt`, in the caller's transaction. Every per-programme reading is read per key from that episode's own
+    `DueRung`: it writes that episode's `viaCeiling`, adds one to its `rungsInLongTurn` when that `DueRung`'s
+    `longTurn` (its own programme's readiness flag) is set, and at r1 writes that `DueRung`'s `contextAtR1`. At r1 it
+    writes `r1Mail`, the digest key, on every covered episode. No context is passed for the whole call.
   - `noteCarryAfter(key, carried)`: the after-r1 write.
   - `endUnattended(key, endedBy)`.
   - `openUnattendedOf(program)`, `openUnattendedPrograms()` (the programmes holding an open episode, the second half of
@@ -530,15 +560,17 @@ counted from anything but `lastBlockedAt` (C9), the not-ready ending dropped (C2
   - one digest covering seven episodes counts one, never seven;
   - `lastBlockedAt` is null until a pass reads a blocking suspension, then that pass's `now`, and it survives a store
     reopen;
-  - one mark of two `DueRung`s, one with `longTurn` and `viaCeiling` and one with neither: the first episode's
-    `rungsInLongTurn` is 1 and `viaCeiling` set, the second's 0 and unset;
+  - one r1 mark of two `DueRung`s of two programmes, one with `longTurn`, `viaCeiling` and one context and one with
+    neither flag and another context: the first episode's `rungsInLongTurn` is 1, `viaCeiling` set and `contextAtR1`
+    its own, the second's 0, unset and its own;
   - a programme pass with a `full` cap fact and `freedSlot` set adds one to `capFullFreedSlot`, and one without it
     adds nothing.
 - [ ] **Step 2:** Red. **Step 3:** Implement. **Step 4:** Green, including the migration census.
   - The gate file gains its table assertions: C4's `unmeasured` count, C12's `skippedEmpty`, C17's `failedRetry`,
     C18's `viaCeiling`, C19's three `r1At` marks and exactly one distinct `r1Mail` key across the episode rows (never a
     floor count, which reads a short span in C19), C19's variant's `rungsInLongTurn` on each programme's rows (1 for
-    the programme with the long turn, 0 for the other), C9's `lastBlockedAt` (+42) and its r1 at +52 (+52 and +53 in
+    the programme with the long turn, 0 for the other) and each programme's own `contextAtR1` (the run in review on
+    the other programme's rows only), C9's `lastBlockedAt` (+42) and its r1 at +52 (+52 and +53 in
     the two restart variants), C18's last `lastBlockedAt` and no stamp after the ceiling, C20, C21 and C27's unchanged
     `startedAt` with `suspendedMs` grown by the moving time and `blockSuspendedMs` still 0, C28's `rungsInLongTurn` of
     1, C31's marked r1 and `delivery = 'shadow'` on every marked
@@ -564,8 +596,9 @@ for one table, read from its stat; each moved, none re-keyed):
 **Mutants:** the rung mark's compare-and-set dropped; the floor reader counting marks instead of distinct `r1Mail`
 keys (the seven-episode case reds it); the span's programmes or days dropped from the answer; the count-only pass
 stamping `lastJudgedAt`; `lastBlockedAt` never written (C9 reds); `lastBlockedAt` re-stamped past the block ceiling
-(C18 reds); `rungsInLongTurn` never incremented (C28 and the store case red); one `longTurn` or `viaCeiling` applied
-to every key of a mark instead of each key's own (the two-`DueRung` store case and C19's variant red);
+(C18 reds); `rungsInLongTurn` never incremented (C28 and the store case red); one `longTurn`, `viaCeiling` or
+`contextAtR1` applied to every key of a mark instead of each key's own (the two-`DueRung` store case and C19's variant
+red);
 `capFullFreedSlot` never incremented (the store case reds).
 
 **The fixture for C19.** Two programmes of one coordinator are built under two uuids of one session id, because the
@@ -668,18 +701,23 @@ answering the Flows count for `stall-unattended` (the second case reds it); a la
   would otherwise grow by, as module-level functions, never `FleetWatcher` methods, and imports nothing from
   `watch.ts`:
   - `unattendedFillRow(row, reads, build)`: the fill's read block (spec §6.1), moved out of `stallPass`'s
-    registry-row loop. `reads` are the watcher's private reads passed in as closures (`measuredIdentity`, the
-    pane-pid check, `readTurnMarkMeasured`, `stallLiveRead`, `stallWorkerFor`, the mail read and its `ok` check), and
-    `build` is `registrySessionInput`. It answers the row's `StallSessionInput`, or none for a row with no live pane,
-    no readable identity or no readable mail, with its own `catch`;
-  - `unattendedCapOf(coord, hostMachine, adaptiveLanePass, workerFacts): Promise<UnattendedCap>`: the cap read the
-    way `admissionWakeLane.ts` reads it. While `capCountsWorkingArmed(coord)` (the `cap-counts-working` row Live), the
-    armed reading `capsMeasured(coord, hostMachine, await workerReadings(coord, workerFacts), true,
-    adaptiveLanePass)`; otherwise `capsMeasured(coord, hostMachine, null, false, adaptiveLanePass)`. Then
-    `capRefusalOf(reading, false)` (a freed slot read as not admitted), answering `full` with `freedSlot:
-    freedSlotPending(reading)`, or `room`, and `unmeasured` when a read throws. It never calls `admitFreedSlot` or
-    the freed-slot window, which records into it (spec §3.6's known limit). It is the one importer of
-    `coord/dispatch.ts` and `coord/dispatchDecide.ts` on the lane's path;
+    registry-row loop. `reads` are the values and private reads the caller (`stallPass`) binds and passes in, since
+    the file imports nothing from `watch.ts`: `measuredIdentity`; the `sessions` lookup (`judgeStallOrphan` uses
+    `sessions.find`); the tick's pane pids, for the pane-pid check and `stallLiveRead`; `readTurnMarkMeasured`;
+    `stallLiveRead`; `stallWorkerFor`, bound with `STALL_HOOK_ASK_UNREAD` and the watcher's `questions`; the mail read
+    and its `ok` check; and the pass's `now`. `build` is `registrySessionInput`. It answers the row's
+    `StallSessionInput`, or none for a row with no live pane, no readable identity or no readable mail, with its own
+    `catch`;
+  - `unattendedCapOf(coord, hostMachine, adaptiveLanePass, workerFacts): Promise<UnattendedCap>`: first today's count,
+    `capsMeasured(coord, hostMachine, null, false, adaptiveLanePass)`. When that reads `room` it answers `room` and
+    reads nothing more. When it reads full and `capCountsWorkingArmed(coord)` (the `cap-counts-working` row Live), it
+    takes the armed reading, `capsMeasured(coord, hostMachine, await workerReadings(coord, workerFacts), true,
+    adaptiveLanePass)`, as `dispatch.ts#dispatchRun` re-reads it. Then `capRefusalOf(reading, false)` (a freed slot
+    read as not admitted), answering `full` with `freedSlot: freedSlotPending(reading)`, and `unmeasured` when a read
+    throws. The armed reading never turns `full` into `room` (spec §3.6): it sets only `freedSlot`, so all it buys is
+    the `capFullFreedSlot` count. It never calls `admitFreedSlot`, which records into the freed-slot window, and takes
+    no read of the window (spec §3.6's known limit). It is the one importer of `coord/dispatch.ts` and
+    `coord/dispatchDecide.ts` on the lane's path;
   - `unattendedStep(deps, store, judged, args)`: builds `verdicts` (`verdictsReadOf`) and `cap`, then calls
     `unattendedPass`;
   - `unattendedCountOnlyStep(store, why, now)`: calls `unattendedCountOnly`.
@@ -707,7 +745,8 @@ answering the Flows count for `stall-unattended` (the second case reds it); a la
   - **the cap, read by the stall pass through the wiring file.** `stallPass` (L4), which owns `this.hostMachine()`,
     `this.adaptiveLanePass()` and the turn reads, hands them to `unattendedStep`, with `workerFacts: (sid) =>
     workerFactsFor(turnReadDeps(this.deps, this), sid)` as `sweepAdmissionWake` builds it. `unattendedCapOf` reads the
-    cap once per pass, armed while the `cap-counts-working` row is Live, with the port shapes dispatch's
+    cap once per pass, armed only when today's count reads full while the `cap-counts-working` row is Live, with the
+    port shapes dispatch's
     `ports.hostMachine` and `ports.adaptiveLanePass` take (the build matches them at the call), and answers it through
     `capRefusalOf` as the lane's `UnattendedCap`. No second cap decider is built, and the lane never names
     `CapsReading`;
@@ -726,9 +765,11 @@ answering the Flows count for `stall-unattended` (the second case reds it); a la
   - the programme row (`programmeRowOf`), for Table 3's state rows and the coordinator, the state first;
   - the plan view and facts (`readPlanView`, `workMapFactsOf`), with `deps.plan` (none: unmeasured `no-plan-store`);
   - each open run's facts by Table 2: a worker run from `judged.runs` (its `row` for state and dispatch time, its
-    `input.w2.mark` for `producedAt`, and for the turn fact the marker view (`stallMarkView` of `input.w2.mark` and the
-    input's live read) read first, then its `turnAt` against the ceiling, then `turnWordOf(live.word)`, by U1-4's turn
-    table in that order, read from the input as `judgeStall` built it) and its
+    `input.w2.mark` for `producedAt`, and for the turn fact one call of U1-4's `turnFactOf(view, turnAt, live, now)`,
+    which alone holds the ceiling and the order: `view` is `stallMarkView`'s state of `input.w2.mark` and the input's
+    live read (null when no marker reads), `turnAt` the marker's, and `live` the input's raw live read, not only
+    `turnWordOf(live.word)`, because `turnWordOf` maps `waiting` to `unknown`; the lane puts the answer's `fact` and
+    `longTurn` on the run's `RunFacts` and decides nothing) and its
     worker's primary run's tip through `runTipSeenAt`; an in-place run (`actsOnClaimant`) from the claimant's
     `judged.sessions` entry, with turn, tip and dispatch unmeasured;
   - the coordinator's judged input from `judged.sessions` (none: `coordinator-unmeasured`);
@@ -738,10 +779,12 @@ answering the Flows count for `stall-unattended` (the second case reds it); a la
   Any read that fails answers `unmeasured` for that programme, warned once per pass. A `dispatched` or `working` worker
   run with no `runs` entry is unmeasured (`no-judged-input`).
 - [ ] **Step 2:** It applies `episodeSteps` and `judgeUnattendedProgramme` through the store. Then it builds the due
-  rungs, one `DueRung` per due episode with its own `viaCeiling` (from its `unattendedRung` verdict) and its own
-  `longTurn` (from its own programme's readiness reading), then `unattendedDigest` per coordinator, and in one
-  transaction per digest calls `markUnattendedRungs` with those `DueRung`s, so each covered episode is marked by its
-  own flags (C19's variant).
+  rungs: the lane builds one `DueRung` per due episode, with its own `viaCeiling` (from its `unattendedRung`
+  verdict), its own `longTurn` (from its own programme's readiness reading) and, at r1, its own `contextAtR1` (its own
+  programme's runs in review or merging, open items and asks, read in this pass), then `unattendedDigest` per
+  coordinator, and in one transaction per digest calls `markUnattendedRungs` with those `DueRung`s, so each covered
+  episode is marked by its own readings (C19's variant). It also hands the store, on the programme pass, whether the
+  pass suspended an episode `cap-full` under a `full` fact with `freedSlot` set, for `capFullFreedSlot`.
   - In shadow it then writes one record-only feed line per digest, `notify(…, 'record-only', { dedupeKey:
     '<the digest subject>', lane: 'stall unattended' })`, guarded by `hasNotice`, as `producedLane.ts` does.
   - An episode ended by progress within 30 minutes of a shadow r1 writes the "moved anyway" line.
@@ -751,12 +794,17 @@ answering the Flows count for `stall-unattended` (the second case reds it); a la
   but does no rung.
 - [ ] **Step 3a:** The wiring's own cases (`server/test/unattended-wiring.test.ts`, written red first): over a fake
   coord port, `unattendedCapOf` answers `full` at the cap, `room` under it, and `unmeasured` when `capsMeasured`
-  throws; with the `cap-counts-working` row Live and one counted run's worker reading `waiting`, it takes the armed
-  reading, so the waiting worker leaves the count and a cap the unarmed count reads full answers `room`; with a freed
-  slot pending under the armed reading it answers `full` with `freedSlot` set and never calls the freed-slot window
-  (a spy on `admitFreedSlot` reads no call); `unattendedFillRow` answers the row's input from its closures, and none
-  for a row whose identity, pane or mail read fails; and `unattendedStep` hands the lane the cap fact and
-  `verdictsReadOf`'s reading.
+  throws. Under the cap it answers `room` with no armed reading (a spy on `workerFacts` reads no call). With the
+  `cap-counts-working` row Live, the unarmed count full and one counted run's worker reading `waiting`, it takes the
+  armed reading: the waiting worker leaves the count, which turns the refusal into a freed slot, so it answers `full`
+  with `freedSlot: true`, never `room`. With the row not Live at the same count it answers `full` with
+  `freedSlot: false`. In both it never calls `admitFreedSlot` (a spy on it reads no call). `unattendedFillRow`
+  answers the row's input from its closures, and none for a row whose identity, pane or mail read fails.
+  `unattendedStep` hands the lane the cap fact and `verdictsReadOf`'s reading. One wiring-level case runs `unattendedStep` over
+  a real store, with the cap read by `unattendedCapOf` over the armed `waiting` case's fake coord port (row Live,
+  count full, one worker `waiting`) and an episode the pass suspends `cap-full`: the programme row's
+  `capFullFreedSlot` is 1 after the pass, so a lane that never passes the flag to the store, or a wiring that reads the
+  unarmed count while Live, reds.
 - [ ] **Step 4:** The gate of U1-1 goes green, every case and every table assertion, C27 to C29, C29a, C29b and C31
   included; C14 still passes as an expected failure. The fill's characterisation case stays green, unchanged.
 - [ ] **Step 5:** Add `unattendedWiring.ts` to the K row of the architecture spec's context table
@@ -779,9 +827,12 @@ reds); the count-only call removed from either candidate return (C4's third arm 
 call added before the `arming.disabled` return (the disabled case of U1-8 reds); the subjects' open-episode half
 dropped (C3a to C3e red); `unattendedCapOf` answering `room` when the read throws (the wiring case with a throwing
 read reds it); `unattendedCapOf` answering `room` at the cap (the wiring case at the cap reds it); `unattendedCapOf`
-reading the unarmed count while the row is Live (the armed `waiting` case reds it); `freedSlot` dropped from the
-`full` fact (the freed-slot case reds it); the fill's read block answering an entry for a row whose mail read fails
-(the fill case reds it). On the unarmed read, `capsMeasured` with `armed` false hands no freed slot, so
+reading the unarmed count while the row is Live (the armed `waiting` case's `freedSlot: true` assertion and the
+wiring-level `capFullFreedSlot` case red it); the armed reading taken under the cap (the `room` case's spy reds it);
+`freedSlot` dropped from the `full` fact (the armed `waiting` case reds it); the lane or wiring calling
+`admitFreedSlot` (the spy reds it); the lane never passing `freedSlot` to the store (the wiring-level
+`capFullFreedSlot` case reds it); the fill's read block answering an entry for a row whose mail read fails (the fill
+case reds it). On the unarmed read, `capsMeasured` with `armed` false hands no freed slot, so
 `capRefusalOf(reading, false)` and `capRefusalOf(reading, true)` answer the same there, the expression of
 `dispatch.ts#sendBackCapCheck`'s `today`, and the PR records that equivalence for the unarmed read only. On the armed
 read the two differ, and the lane passing `false` is spec §3.6's counted known limit, not an equivalence.
@@ -825,11 +876,16 @@ read the two differ, and the lane passing `false` is spec §3.6's counted known 
     so a `working` marker alone is moving (C29 reds); the live word read before the marker, so a dead worker's run
     reads unmeasured (C29a reds); the live word read before the ceiling, so a crashed worker's run reads unmeasured
     (C29b and U1-4's past-ceiling `no-pane` row red); a `working` view with `turnAt` null read as moving, and
-    `unknown` mapped to busy (U1-4's turn table reds both); `rungsInLongTurn` never incremented (C28 reds); `longTurn`
-    or `viaCeiling` carried per digest instead of per `DueRung` (C19's variant and U1-5's two-`DueRung` case red);
+    `unknown` mapped to busy (U1-4's turn table reds both); the raw `waiting` word read only through `turnWordOf`, so
+    it reads unmeasured (U1-4's `waiting` row reds); `longTurn` never carried from `RunFacts` to `Readiness` (U1-4's
+    `readinessOf` case and C28 red); `rungsInLongTurn` never incremented (C28 reds); `longTurn`, `viaCeiling` or
+    `contextAtR1` carried per digest instead of per `DueRung` (C19's variant and U1-5's two-`DueRung` case red);
   - **the cap fact:** a decider that folds cap `unmeasured` into `room` (U1-4's cap case reds); a throwing read
-    answered `room`, the unarmed count read while the `cap-counts-working` row is Live, and `freedSlot` dropped
-    (U1-7's wiring cases red); `capFullFreedSlot` never incremented (U1-5's store case reds);
+    answered `room`, the armed reading taken under the cap, and `freedSlot` dropped (U1-7's wiring cases red); the
+    unarmed count read while the `cap-counts-working` row is Live (the armed `waiting` case's `freedSlot: true` and
+    U1-7's wiring-level `capFullFreedSlot` case red); the lane or wiring calling `admitFreedSlot` (U1-7's spy reds);
+    `freedSlot` never passed to the store (U1-7's wiring-level `capFullFreedSlot` case reds); `capFullFreedSlot` never
+    incremented (U1-5's store case reds);
   - **scope:** a `wait:`, an item and a run-scoped block each read as programme-wide;
   - **a programme block made to end the episode;**
   - **never-counts events:** each made to end or restart an episode: handover note, ack, renewal ask, thread note,
