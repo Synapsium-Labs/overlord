@@ -68,6 +68,26 @@ Besides this note, the wave's only plan edits are the "What runs" line and the D
       step's bound goes from 300 s to 900 s, because Intel bottles are missing and brew builds from source. The macOS job's
       limit goes from 60 to 100 minutes to fit two such attempts and the 45-minute drive.
 
+- **Round 3, what the second full run found** (commits of round 3; the coordinator's rulings, mail 61024):
+  - The dispatched full run [49014657967](https://github.com/Synapsium-Labs/overlord/actions/runs/49014657967), on
+    `7400c90215`, measured none of round 2's causes again. Every install leg was still red, for new causes:
+    - On every Linux leg, checks a to d passed and the doctor reported 0 failed. Check e failed on `WARN snapshot-posture`
+      (all nine legs) and on `WARN disk` for `/tmp` (the three Fedora legs).
+    - macOS arm64 built (6 GiB heap), but `launchctl bootstrap user/502` failed with `5: Input/output error` for the fresh
+      user, which was reached through `sudo -iu`.
+    - macOS Intel's brew step passed on its second 900 s attempt. Then the fresh-user check found the runner's tool-cache
+      Node on the user's login `PATH`.
+  - First-question times, one-command case, shaped: Debian 12 59.6 s, Ubuntu 24.04 59.9 s, Fedora 65.2 s.
+  - The fixes, all in the harness:
+    - **snapshot-posture:** the driver allows it (D-9597).
+    - **disk:** the driver allows it only on a measured tmpfs `/tmp` (D-9598).
+    - **macOS:** the driver reaches the fresh user through an ssh login to localhost (`macos-user.sh` turns Remote Login
+      on and installs a key), not `sudo -iu`. That is what an ssh-only Mac is.
+    - **Intel:** the node check asks through that same ssh login, so the runner's `PATH` never reaches the user.
+    - **FileVault:** on macOS, the driver allows the doctor's "FileVault is Off" WARN only when it measures FileVault Off
+      on the leg (D-9599). Hosted runners run with FileVault off.
+  - The coordinator allows one full run on the round 3 tip, and at most one more after a report and an ask.
+
 ## What runs
 
 - `install-e2e` always runs on the daily run, a dispatched full run and the called full run (release-stable's gate).
@@ -92,6 +112,15 @@ limit for Intel Macs; the leg's result is in the pull request body.
   - D-9591: a login row is not probed by account health, so it shows no liveness or usage reading.
   - D-9592: Fedora's plan line names `python3.13`.
   - D-9593: the driver counts the one-box WARN as expected.
+- **D-9597** (`snapshot-posture-warn`) and **D-9598** (`tmpfs-tmp-disk-warn`) come from round 3 and are defined in
+  the wave plan's "Deviations found":
+  - D-9597: the driver counts `snapshot-posture` as expected. The doctor keeps it, and whether done-when 3 counts it
+    is the operator's (item 1135).
+  - D-9598: the driver counts `disk` as expected only on a measured tmpfs `/tmp`. Fedora's done-when 3 is not met by
+    this.
+- **D-9599** (`macos-filevault-off-warn`), also from round 3 and defined in the plan: on macOS, the driver counts the
+  doctor's "FileVault is Off" WARN as expected only when it read `fdesetup status` as Off on that leg (call 5168). The
+  round 3 review predicted it ahead of the run.
 - **D-9472** (`macos-user-domain-fallback`) is defined in the wave plan's "Deviations found":
   - On macOS, `_svc_domain` answers `user/<uid>` when the user has no `gui/<uid>` domain. The operator ruled it (ask
     1130), within the coordinator's bounds (mail 60574).
@@ -116,8 +145,25 @@ limit for Intel Macs; the leg's result is in the pull request body.
   suites are deterministic on a macOS test runner.
 - The login probe's bound is a fixed constant, not a setting.
 - The engine build's interpreter switch applies on Fedora only.
+- On macOS the driver reaches the fresh user through an ssh login to localhost, with a key and `BatchMode yes`, not
+  through `sudo -iu` or `launchctl asuser`. Nothing in the installer runs as root (call 5147).
+- The Intel tool-cache Node is removed where it entered, the runner's environment carried by `sudo`. The check now asks
+  through the ssh login and, if it still finds a node, names the profile files that mention it (call 5148).
+- horkos's `rules-mixed` is carried unsplit, as call 4998 did for #4765 (call 5150).
 
 ## Residuals
+
+- **Owed product follow-up, for the coordinator to plan (D-9598):** on a box whose `/tmp` is a tmpfs, session temp
+  moves to a disk-backed root. Today `claude-tmp` and a top-level session's temp root are `/tmp`, which is RAM on
+  Fedora, so the doctor's `disk` WARN there is true. This wave does not build it.
+- Round 3's scoped re-review approved with two minors, parked because neither changes a verdict:
+  - the driver pins for the `/tmp` and FileVault log lines share one loose pattern, so a missing log line, or a second
+    FileVault reading, passes them;
+  - the disk allowance's "free on /tmp" pattern is not anchored and does not check the unit. Nothing the doctor prints
+    today can use that.
+- macOS over ssh to localhost is proved only by the hosted run. Remote Login on the image, and launchd's user domain
+  under a real ssh login, are measured there or not at all. If D-9472's fallback still fails under a real ssh login,
+  that is a product finding (the coordinator's call 5147).
 
 - Round 2's scoped re-review approved with seven minors. The seventh, a suite not run whole, was closed when it ran whole
   and green. Six are parked for the review run:

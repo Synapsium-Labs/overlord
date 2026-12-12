@@ -178,3 +178,37 @@ Each wave defines its own issued number here, and the programme's ledger pull re
     - `gh_auth` stays required.
     - Any other WARN is still unexpected.
     - The spec's note that done-when 3 counts this WARN is on the coordinator's ledger pull request.
+- **D-9597** (`snapshot-posture-warn`). The proof's driver also allows `WARN snapshot-posture`, beside `gh_auth` and
+  `approval-key-colocated`.
+  - **Why:** full run 49014657967 measured it on every Linux leg. The doctor asks whether the provider keeps backups or
+    snapshots of the box, which would hold `~/.cc-secrets`. Only the operator can answer that, so no fresh box can.
+  - **What does not change:**
+    - The doctor keeps the WARN as it is (call 4037; the coordinator's call 5145, mail 61024).
+    - `gh_auth` stays required, and any other WARN is still unexpected.
+    - Whether done-when 3 counts this WARN is the operator's question (item 1135). This wave writes nothing about it in
+      the spec.
+- **D-9598** (`tmpfs-tmp-disk-warn`). The proof's driver allows `WARN disk` on a leg only when it has measured that leg's
+  `/tmp` as a tmpfs, and only for a line that names `/tmp`.
+  - **Why:** full run 49014657967 measured `WARN disk: 7 GiB free on /tmp (claude-tmp), 0% of bytes …` on every Fedora
+    leg. The WARN is true:
+    - `claude-tmp` is `${TMPDIR:-/tmp}`;
+    - a top-level session's own temp root (ccd's spawn line, `CCRC_SESSION_TMPDIR`) is that same `/tmp`;
+    - Fedora mounts `/tmp` as a tmpfs, which is RAM.
+  - **How it is decided:** the driver reads the filesystem type of `/tmp` on the box. It never decides from the distro or
+    platform name. A failed reading leaves `disk` unexpected and names what was measured.
+  - **What does not change:** the doctor's thresholds, the disk checks and the container's `/tmp` (the coordinator's call
+    5146, mail 61024).
+  - **Not met by this:** Fedora's done-when 3. The allowance makes the proof's run readable; it does not make a tmpfs
+    `/tmp` adequate for session temp.
+  - **Owed product follow-up, not built in this wave:** on a box whose `/tmp` is a tmpfs, session temp moves to a
+    disk-backed root. The task note's Residuals carry it for the coordinator to plan.
+- **D-9599** (`macos-filevault-off-warn`). On a macOS leg, the proof's driver allows `WARN filevault` only when it has
+  read `fdesetup status` on that leg as `FileVault is Off.`, and only for the doctor's "FileVault is Off" line shape (the
+  coordinator's call 5168, asks 1176 and 1177).
+  - **Why:** hosted macOS runners run with FileVault off. Once the legs got past launchd, the doctor would print this WARN
+    on every run (the round 3 review's prediction).
+  - **What does not change:**
+    - The doctor keeps the WARN as it is. The WARN is true: the secrets on that disk sit unencrypted.
+    - The doctor's other `filevault` WARNs stay unexpected: not measured, `fdesetup` absent, an unknown answer, and
+      decryption in progress.
+    - A failed reading of `fdesetup status` leaves `filevault` unexpected and names what was measured.
