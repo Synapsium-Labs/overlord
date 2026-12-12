@@ -101,11 +101,7 @@ _setup_account() {
   [ -n "$SETUP_ID" ] && [ -n "$SETUP_CFG" ]
 }
 
-_setup_claude_in() {   # measure: rc 0 when `auth status --json` says loggedIn
-  local out
-  out="$(env -u CLAUDE_CODE_OAUTH_TOKEN CLAUDE_CONFIG_DIR="$SETUP_CFG" "$HOME/.local/bin/$SETUP_ID" auth status --json 2>/dev/null)" || return 1
-  [[ "$out" =~ \"loggedIn\"[[:space:]]*:[[:space:]]*true ]]
-}
+_setup_claude_in() { _claude_logged_in "$SETUP_ID" "$SETUP_CFG"; }   # measure: rc 0 when `auth status --json` says loggedIn (ccd/ccrc's one decider)
 
 _setup_claude() {
   if ! _setup_account; then SETUP_CLAUDE=skipped; _setup_record claude skipped; echo "setup: claude: skipped"; return 0; fi
@@ -277,7 +273,7 @@ _setup_project() {
         if ! _setup_name_ok "$name"; then echo "$_SETUP_NAME_RULE"; continue; fi
       fi
       if out="$("$HOME/.local/bin/ccd" project-add --name "$name" --url "$NORMAL_URL" 2>&1)"; then
-        echo "$out"; _setup_excludes "$root/$name"; _setup_record project "$name"; echo "setup: project: $name"; return 0
+        echo "$out"; _setup_excludes "$HOME/projects/$name"; _setup_record project "$name"; echo "setup: project: $name"; return 0
       fi
       echo "$out"
       # Only a failed clone is a GitHub question; any other refusal is ccd's to explain, and we ask again.
@@ -291,7 +287,7 @@ _setup_project() {
     name="${REPLY:-first-project}"
     if ! _setup_name_ok "$name"; then echo "$_SETUP_NAME_RULE"; continue; fi
     if out="$("$HOME/.local/bin/ccd" project-add --name "$name" --empty 2>&1)"; then
-      echo "$out"; _setup_excludes "$root/$name"; _setup_record project "$name"; echo "setup: project: $name"; return 0
+      echo "$out"; _setup_excludes "$HOME/projects/$name"; _setup_record project "$name"; echo "setup: project: $name"; return 0
     fi
     echo "$out"
   done

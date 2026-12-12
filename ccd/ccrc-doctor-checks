@@ -3963,12 +3963,6 @@ _check_accounts() {
 # how they come to disagree. Skip on ZERO eligible accounts too — a scan over an
 # empty list passes everything, and a doctor reporting agreement nobody measured
 # is the worst failure this verb has.
-_dr_logged_in() {   # <id> <config dir> -> rc 0 when the account's launcher says `auth status --json` loggedIn true; bounded
-  local out
-  out="$(_plat_timeout "${CCRC_LOGIN_PROBE_S:-30}" env -u CLAUDE_CODE_OAUTH_TOKEN CLAUDE_CONFIG_DIR="$2" "$HOME/.local/bin/$1" auth status --json </dev/null 2>/dev/null)" || return 1
-  [[ "$out" =~ \"loggedIn\"[[:space:]]*:[[:space:]]*true ]]
-}
-
 _check_credentials() {
   local roster="$HOME/.ccrc/accounts.json"
   if [ ! -f "$roster" ] || [ ! -r "$roster" ]; then
@@ -4031,8 +4025,8 @@ _check_credentials() {
   local id state rel probe n=0 miss=0 invalid=0 all_under_secrets=1
   local -a eligible=() bad=()
   while IFS=$'\t' read -r id state rel probe <&8; do
-    # macOS only: a login kept in the Keychain leaves no file, so the launcher is asked, bounded (`_dr_logged_in`).
-    if [ "$state" = eligible ] && [ -n "${probe:-}" ] && [ "${CCRC_LOGIN_OS:-$(uname -s)}" = Darwin ] && _dr_logged_in "$id" "$HOME/$probe"; then
+    # macOS only: a login kept in the Keychain leaves no file, so the launcher is asked, bounded (`_claude_logged_in`, ccd/ccrc's one decider).
+    if [ "$state" = eligible ] && [ -n "${probe:-}" ] && [ "${CCRC_LOGIN_OS:-$(uname -s)}" = Darwin ] && _claude_logged_in "$id" "$HOME/$probe"; then
       state=login
     fi
     case "$state" in

@@ -573,12 +573,19 @@ function containedReleaseAnswer(env: NodeJS.ProcessEnv, home: string): { CCRC_MO
  *  console (a path another user owns) or removes the key. Unset or EMPTY the function reads the real /dev/console, so
  *  an empty caller value names none. */
 function containedSvcConsole(env: NodeJS.ProcessEnv, home: string): { CCRC_SVC_CONSOLE: string } {
-  const named = env['CCRC_SVC_CONSOLE', 'CCRC_LOGIN_OS'];
+  const named = env['CCRC_SVC_CONSOLE'];
   if (typeof named === 'string' && named !== '') return { CCRC_SVC_CONSOLE: named };
   const file = path.join(home, 'svc-console');
   fs.mkdirSync(home, { recursive: true });
   if (!fs.existsSync(file)) fs.writeFileSync(file, '');
   return { CCRC_SVC_CONSOLE: file };
+}
+
+/** The OS name the login-lane deciders read (`CCRC_LOGIN_OS`): Linux unless a case names another, so a contained test is the same
+ *  on a macOS test runner and never asks a launcher whether it is signed in. */
+function containedLoginOs(env: NodeJS.ProcessEnv): { CCRC_LOGIN_OS: string } {
+  const named = env['CCRC_LOGIN_OS'];
+  return { CCRC_LOGIN_OS: typeof named === 'string' && named !== '' ? named : 'Linux' };
 }
 
 /** The CCRC_ names a contained env sets as CONTAINMENT rather than as a knob (D-8743): a test that strips the ccrc knobs
@@ -621,7 +628,7 @@ export function ghContainedEnv(
     XDG_RUNTIME_DIR: path.join(home, 'no-runtime-dir'),
     DBUS_SESSION_BUS_ADDRESS: `unix:path=${path.join(home, 'no-bus')}`,
   };
-  if (!opts.systemd && !opts.tmux && !opts.net) return { ...env, ...bus, ...containedAuthBase(env), ...containedBridgeBase(env), ...containedReleaseAnswer(env, home), ...containedSvcConsole(env, home), PATH: `${bin}:${env['PATH'] ?? ''}` };
+  if (!opts.systemd && !opts.tmux && !opts.net) return { ...env, ...bus, ...containedAuthBase(env), ...containedBridgeBase(env), ...containedReleaseAnswer(env, home), ...containedSvcConsole(env, home), ...containedLoginOs(env), PATH: `${bin}:${env['PATH'] ?? ''}` };
   // THE SECOND STRUCTURAL BOUNDARY for the ccd runners, and the reason it is a
   // poison rather than an absence: `_have_systemctl` is `command -v systemctl`,
   // so REMOVING systemctl would send every ccd test down `_supervised_start`'s
@@ -684,7 +691,7 @@ export function ghContainedEnv(
   // Prepended to whatever the caller passed, never the other way round: a
   // snippet that supplies its own PATH must not be able to displace the poison,
   // which is the difference between structural and advisory.
-  return { ...env, ...bus, ...containedAuthBase(env), ...containedBridgeBase(env), ...containedReleaseAnswer(env, home), ...containedSvcConsole(env, home), PATH: `${bin}:${env['PATH'] ?? ''}` };
+  return { ...env, ...bus, ...containedAuthBase(env), ...containedBridgeBase(env), ...containedReleaseAnswer(env, home), ...containedSvcConsole(env, home), ...containedLoginOs(env), PATH: `${bin}:${env['PATH'] ?? ''}` };
 }
 
 /** The one reader every append-only call log in this file goes through: absent

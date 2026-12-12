@@ -30,7 +30,7 @@ const interpreter = (bin: string, name: string, minor: number, pipOut: string, p
   ].join('\n') + '\n', { mode: 0o755 });
 };
 
-function run(opts: { pipOut: string; pipRc?: number; defaultMinor?: number; with313?: boolean; gcc?: boolean }) {
+function run(opts: { pipOut: string; pipRc?: number; defaultMinor?: number; with313?: boolean; gcc?: boolean; osId?: string }) {
   const home = mkTmp('ccrc-gfx-compiler-');
   const bin = join(home, 'bin');
   mkdirSync(bin, { recursive: true });
@@ -41,15 +41,17 @@ function run(opts: { pipOut: string; pipRc?: number; defaultMinor?: number; with
   interpreter(bin, 'python3', opts.defaultMinor ?? 12, opts.pipOut, opts.pipRc ?? 1);
   if (opts.with313) interpreter(bin, 'python3.13', 13, opts.pipOut, opts.pipRc ?? 1);
   if (opts.gcc) writeFileSync(join(bin, 'gcc'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+  const osr = join(home, 'os-release');
+  writeFileSync(osr, `NAME="x"\nID=${opts.osId ?? 'fedora'}\nVERSION_ID="1"\n`);
   const venv = join(home, '.ccrc', 'graphify-venv');
   const log = join(home, '.ccrc', 'graphify-venv.log');
   // PATH is the stubs plus the system's tools minus any compiler: a box with none is the case under test.
-  const sys = spawnSync(BASH, ['-c', 'for t in awk sed head grep date rm cat sleep mkdir mv chmod; do command -v "$t"; done'], { encoding: 'utf8' }).stdout.trim().split('\n');
+  const sys = spawnSync(BASH, ['-c', 'for t in awk sed head grep date rm cat sleep mkdir mv chmod tee tr dirname; do command -v "$t"; done'], { encoding: 'utf8' }).stdout.trim().split('\n');
   const tools = join(home, 'tools');
   mkdirSync(tools);
   for (const p of sys) if (p !== '') spawnSync('ln', ['-sf', p, join(tools, p.split('/').pop()!)]);
   const r = spawnSync(BASH, [SCRIPT, venv, '0.9.9', marker, log, 'graphifyy==0.9.9'], {
-    env: { PATH: `${bin}:${tools}`, HOME: home }, encoding: 'utf8' });
+    env: { PATH: `${bin}:${tools}`, HOME: home, CCRC_BOOTSTRAP_OS_RELEASE: osr }, encoding: 'utf8' });
   return { code: r.status ?? -1, log: existsSync(log) ? readFileSync(log, 'utf8') : '', venv, marker };
 }
 
@@ -100,6 +102,19 @@ describe('graphify-engine-build.sh: the interpreter the venv is made with', () =
 
   it('a default python3 with wheels (3.12) keeps python3 even when a python3.13 is installed', () => {
     const r = run({ pipOut: 'x', defaultMinor: 12, with313: true });
+    expect(readFileSync(join(r.venv, 'made-by'), 'utf8').trim()).toBe('python3');
+  });
+
+  // The switch is Fedora's only: Ubuntu, Debian and macOS run exactly as before.
+  for (const osId of ['ubuntu', 'debian', 'rocky']) {
+    it(`${osId} with a 3.15 default and a python3.13 installed keeps python3`, () => {
+      const r = run({ pipOut: 'x', defaultMinor: 15, with313: true, osId });
+      expect(readFileSync(join(r.venv, 'made-by'), 'utf8').trim()).toBe('python3');
+    });
+  }
+
+  it('a box with no os-release keeps python3', () => {
+    const r = run({ pipOut: 'x', defaultMinor: 15, with313: true, osId: '' });
     expect(readFileSync(join(r.venv, 'made-by'), 'utf8').trim()).toBe('python3');
   });
 });

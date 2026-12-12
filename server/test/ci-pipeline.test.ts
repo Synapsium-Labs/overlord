@@ -2914,7 +2914,12 @@ describe('install-e2e.yml: a called or dispatched workflow, read-only, with only
   it('the macOS brew step is bounded at 900 s (Intel builds from source) and the job limit is 100 minutes, so two attempts and the drive fit', () => {
     expect(step(e2eJob('macos'), 'Install bash and GNU tar for the build')).toContain('.github/ci/bounded.sh 900 brew install bash gnu-tar');
     expect(jobKey(e2eJob('macos'), 'timeout-minutes')).toBe('100');
-    // 2 x 900 s = 30 min, plus the 45-minute drive, plus the rest, is under 100.
-    expect(2 * 15 + 45).toBeLessThan(100);
+  });
+
+  it('the macOS job limit holds two brew attempts plus the drive step, derived from the workflow', () => {
+    const bound = Number(/bounded\.sh (\d+) brew install bash gnu-tar/.exec(step(e2eJob('macos'), 'Install bash and GNU tar for the build'))![1]);
+    const drive = Number(/^ {8}timeout-minutes: (\d+)$/m.exec(step(e2eJob('macos'), 'Drive the install'))![1]);
+    const job = Number(jobKey(e2eJob('macos'), 'timeout-minutes'));
+    expect((2 * bound) / 60 + drive, 'two brew attempts and the drive step, in minutes').toBeLessThan(job);
   });
 });

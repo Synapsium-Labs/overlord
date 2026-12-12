@@ -28,17 +28,23 @@ envf="$(sed -n 's/^env=//p' "$marker" 2>/dev/null | head -n 1)"
 echo "graphify-engine-build: $(date -u +%FT%TZ) building $spec in $venv"
 if [ ! -x "$venv/bin/python" ]; then
   # The pinned engine has wheels for Python 3.10 to 3.14 and none for 3.15 (its tree-sitter would be built from source, which
-  # a clean box has no compiler for). When the default python3 is 3.15 or later and a python3.13 is installed (the install's
-  # dnf plan puts it on Fedora), the venv is made with that one; every other box keeps python3.
+  # a clean box has no compiler for). On Fedora (os-release ID, read as install.sh reads it), when the default python3 is 3.15
+  # or later and a python3.13 is installed (the install's dnf plan puts it there), the venv is made with that one; every
+  # other box, Fedora with a default that has wheels included, keeps python3.
   py=python3
+  os_id=""
+  osr="${CCRC_BOOTSTRAP_OS_RELEASE:-/etc/os-release}"
+  if [ -r "$osr" ]; then os_id="$(sed -n 's/^ID=//p' "$osr" | head -n 1 | tr -d "\"'")"; fi
   minor="$(python3 -c 'import sys; print(sys.version_info[1])' 2>/dev/null)" || minor=""
-  if [[ "$minor" =~ ^[0-9]+$ ]] && [ "$minor" -ge 15 ] && command -v python3.13 >/dev/null 2>&1; then py=python3.13; fi
+  if [ "$os_id" = fedora ] && [[ "$minor" =~ ^[0-9]+$ ]] && [ "$minor" -ge 15 ] && command -v python3.13 >/dev/null 2>&1; then py=python3.13; fi
   "$py" -m venv "$venv" \
     || fail "$py -m venv failed for $venv — install python3-venv (apt: python3-venv) and re-run ccrc install"
 fi
-pip_rc=0
-pip_out="$("$venv/bin/python" -m pip install --quiet "$spec" 2>&1)" || pip_rc=$?
-[ -z "$pip_out" ] || printf '%s\n' "$pip_out"
+# pip's lines stream to the log while it runs and are kept in a temp file beside the venv, which the failure below reads.
+pip_file="${venv%/*}/graphify-venv.pip.$$"
+"$venv/bin/python" -m pip install --quiet "$spec" 2>&1 | tee -- "$pip_file"
+pip_rc="${PIPESTATUS[0]}"
+pip_out="$(cat -- "$pip_file" 2>/dev/null)"; rm -f -- "$pip_file"
 if [ "$pip_rc" -ne 0 ]; then
   # Name the cause pip's own lines show. A wheel that had to be built needs a C compiler, which a clean server lacks.
   if grep -Eq "No such file or directory: '(gcc|cc|c\+\+)'|unable to execute '(gcc|cc)'|command '(gcc|cc)' failed|error: command 'gcc'" <<<"$pip_out" \

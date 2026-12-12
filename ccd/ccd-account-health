@@ -111,14 +111,21 @@ _authdead_sweep_staged() { rm -f -- "$REG"/*-authdead.tmp.* 2>/dev/null; }   # t
 # ── END GENERATED AUTH-DEAD WRITERS ──
 
 # rc 0 when the account's own launcher reports Claude Code signed in: `auth status --json` printing `"loggedIn": true`, with no
-# setup token in the environment, under a deadline (`timeout` or `gtimeout`; with neither the probe is not run, which reads as
-# not signed in). The doctor's `_dr_logged_in` (ccd/ccrc-doctor-checks) asks the same question; a test keeps the two in step.
+# setup token in the environment, under a pure-bash deadline (no `timeout` binary is needed, so a Mac without one answers as the
+# doctor does). This file is installed alone and keeps its own copy of the reading that `_claude_logged_in` (ccd/ccrc) makes for
+# the doctor and the setup finish; a test holds the two bounds equal and the two answers in step.
+readonly AH_LOGIN_PROBE_S=30
 _ah_logged_in() {   # <id> <config dir>
-  local t out
-  for t in timeout gtimeout; do command -v "$t" >/dev/null 2>&1 && break; t=""; done
-  [ -n "$t" ] || return 1
-  out="$("$t" "${CCRC_LOGIN_PROBE_S:-30}" env -u CLAUDE_CODE_OAUTH_TOKEN CLAUDE_CONFIG_DIR="$2" "$HOME/.local/bin/$1" auth status --json </dev/null 2>/dev/null)" || return 1
-  [[ "$out" =~ \"loggedIn\"[[:space:]]*:[[:space:]]*true ]]
+  local f out rc pid watcher
+  f="$(mktemp "${TMPDIR:-/tmp}/ccrc-account-health-login.XXXXXX")" || return 1
+  env -u CLAUDE_CODE_OAUTH_TOKEN CLAUDE_CONFIG_DIR="$2" "$HOME/.local/bin/$1" auth status --json </dev/null >"$f" 2>/dev/null &
+  pid=$!
+  { sleep "$AH_LOGIN_PROBE_S"; kill -TERM "$pid" 2>/dev/null; } >/dev/null 2>&1 &
+  watcher=$!
+  wait "$pid" 2>/dev/null; rc=$?
+  kill "$watcher" 2>/dev/null; wait "$watcher" 2>/dev/null
+  out="$(cat -- "$f" 2>/dev/null)"; rm -f -- "$f"
+  [ "$rc" -eq 0 ] && [[ "$out" =~ \"loggedIn\"[[:space:]]*:[[:space:]]*true ]]
 }
 
 _ah_say() { printf 'account-health: %s\n' "$1" >&2; }

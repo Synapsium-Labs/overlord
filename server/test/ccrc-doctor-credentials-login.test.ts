@@ -10,10 +10,10 @@
 // `CCRC_LOGIN_OS` is the test seam for the OS name.
 import { describe, it, expect } from 'vitest';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, writeFileSync, rmSync, symlinkSync } from 'node:fs';
+import { mkdirSync, writeFileSync, rmSync, symlinkSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { removeTmpFixturesEachTest, mkTmp } from './tmpHelpers.js';
-import { installDoctorHooks, writeRoster, runDoctor, healthy, anyVerdictFor, linkReal, UPSTREAM } from './ccrc-doctorFixture.js';
+import { installDoctorHooks, writeRoster, runDoctor, healthy, anyVerdictFor, linkReal, stubBin } from './ccrc-doctorFixture.js';
 
 removeTmpFixturesEachTest();
 installDoctorHooks();
@@ -119,7 +119,13 @@ describe('ccrc doctor: credentials, the macOS launcher reading', () => {
 const ROOT = resolve(__dirname, '../..');
 const PROBE = join(ROOT, 'ccd', 'ccd-account-health');
 
-type Case = { token: boolean; login: boolean; declared: boolean; os?: 'Darwin' | 'Linux'; launcher?: boolean };
+type Case = {
+  token: boolean; login: boolean; declared: boolean; os?: 'Darwin' | 'Linux'; launcher?: boolean;
+  emptyLegacy?: boolean;        // the legacy token file exists and is empty
+  loginIn?: string;             // where the login file is planted, relative to HOME (default: the account's own config home)
+  suffix?: string;              // the roster's configDirSuffix for the row (default `.claude`)
+  noTimeout?: boolean;          // the doctor's box has no `timeout` binary (account health never needs one)
+};
 
 /** Account health's answer for an upstream row `claude`: true when it refused it as a login lane. */
 function healthSaysLogin(c: Case): boolean {
@@ -130,12 +136,12 @@ function healthSaysLogin(c: Case): boolean {
   symlinkSync(ROOT, join(home, 'ccrc'));
   const exec = c.declared ? { kind: 'upstream', secretsFile: '.private/x.env' } : { kind: 'upstream' };
   writeFileSync(join(home, '.ccrc', 'accounts.json'), JSON.stringify({ version: 1, accounts: [
-    { id: 'claude', label: 'claude', configDirSuffix: '.claude', exec, homeAble: true, hue: 'cyan', telemetry: 'anthropic' }] }));
+    { id: 'claude', label: 'claude', configDirSuffix: c.suffix ?? '.claude', exec, homeAble: true, hue: 'cyan', telemetry: 'anthropic' }] }));
   if (c.token) {
     mkdirSync(join(home, '.cc-secrets'), { recursive: true });
-    writeFileSync(join(home, '.cc-secrets', 'claude-oauth.env'), 'export CLAUDE_CODE_OAUTH_TOKEN=fixture\n');
+    writeFileSync(join(home, '.cc-secrets', 'claude-oauth.env'), c.emptyLegacy ? '' : 'export CLAUDE_CODE_OAUTH_TOKEN=fixture\n');
   }
-  if (c.login) login(home);
+  if (c.login) login(home, c.loginIn ?? c.suffix ?? '.claude');
   if (c.launcher !== undefined) launcher(home, c.launcher);
   // A curl that answers nothing real: a token row reaches it, a login row never does.
   writeFileSync(join(home, '.local', 'bin', 'curl'), '#!/bin/bash\nprintf "\\n429"\nexit 0\n', { mode: 0o755 });
@@ -150,14 +156,15 @@ function doctorSaysLogin(c: Case): boolean {
   const home = healthy('ccrc-doctor-step-');
   linkReal(home, 'env');
   rmSync(join(home, '.cc-secrets', 'claude-oauth.env'));
-  if (c.declared) {
-    writeRoster(home, [{ id: 'claude', configDirSuffix: '.claude', exec: { kind: 'upstream', secretsFile: '.private/x.env' }, telemetry: 'anthropic' }]);
-  } else writeRoster(home, [UPSTREAM]);
-  if (c.token) writeFileSync(join(home, '.cc-secrets', 'claude-oauth.env'), 'export CLAUDE_CODE_OAUTH_TOKEN=fixture\n');
-  if (c.login) login(home);
+  writeRoster(home, [{ id: 'claude', configDirSuffix: c.suffix ?? '.claude',
+    exec: c.declared ? { kind: 'upstream', secretsFile: '.private/x.env' } : { kind: 'upstream' }, telemetry: 'anthropic' }]);
+  if (c.token) writeFileSync(join(home, '.cc-secrets', 'claude-oauth.env'), c.emptyLegacy ? '' : 'export CLAUDE_CODE_OAUTH_TOKEN=fixture\n');
+  if (c.login) login(home, c.loginIn ?? c.suffix ?? '.claude');
   if (c.launcher !== undefined) launcher(home, c.launcher);
+  if (c.noTimeout) rmSync(join(stubBin(home), process.platform === 'darwin' ? 'gtimeout' : 'timeout'));
   const line = anyVerdictFor(runDoctor(home, ['doctor'], { CCRC_LOGIN_OS: c.os ?? 'Linux' }).stdout, 'credentials') ?? '';
-  return /^SKIP credentials/.test(line);
+  // A login-only box has no row owing a setup token, so its check SKIPs with exactly this text (and nothing else does).
+  return /^SKIP credentials: no account on this box declares an OAuth setup-token credential, so there is nothing for the OAuth usage probe to measure$/.test(line);
 }
 
 describe('the doctor and account health read the same login lane', () => {
@@ -171,11 +178,28 @@ describe('the doctor and account health read the same login lane', () => {
     ['macOS, no file, no launcher: not a login lane', { token: false, login: false, declared: false, os: 'Darwin' }, false],
     ['Linux never probes: launcher true, no file: not a login lane', { token: false, login: false, declared: false, os: 'Linux', launcher: true }, false],
     ['macOS, a declared secretsFile: never probed', { token: false, login: false, declared: true, os: 'Darwin', launcher: true }, false],
+    // The deciders agree on a Mac with no `timeout` binary: the doctor's helper and account health both bound the probe in bash.
+    ['macOS with no timeout binary, launcher loggedIn true: both still read a login lane', { token: false, login: false, declared: false, os: 'Darwin', launcher: true, noTimeout: true }, true],
+    ['an EMPTY legacy token file and a login: still the token path', { token: true, emptyLegacy: true, login: true, declared: false }, false],
+    ['a login in ANOTHER account\'s config home: not this account\'s', { token: false, login: true, declared: false, loginIn: '.claude-other' }, false],
+    ['a configDirSuffix with ..: refused', { token: false, login: true, declared: false, suffix: '.claude/../x', loginIn: '.claude/../x' }, false],
+    ['a configDirSuffix with a leading slash: refused', { token: false, login: true, declared: false, suffix: '/etc', loginIn: '.claude' }, false],
+    ['a configDirSuffix with a trailing slash: refused', { token: false, login: true, declared: false, suffix: '.claude/', loginIn: '.claude' }, false],
   ];
   for (const [name, c, expected] of cases) {
     it(name, () => {
-      expect(healthSaysLogin(c), 'account health').toBe(expected);
-      expect(doctorSaysLogin(c), 'doctor').toBe(expected);
+      const health = healthSaysLogin(c);
+      const doctor = doctorSaysLogin(c);
+      expect(health, 'account health').toBe(expected);
+      expect(doctor, 'doctor').toBe(expected);
+      expect(health, 'the two deciders agree').toBe(doctor);
     });
   }
+
+  it('the two probe bounds are the same number, and the setup finish asks the same decider as the doctor', () => {
+    const num = (file: string, name: string): string => new RegExp(`^readonly ${name}=(\\d+)$`, 'm').exec(readFileSync(join(ROOT, 'ccd', file), 'utf8'))?.[1] ?? 'missing';
+    expect(num('ccd-account-health', 'AH_LOGIN_PROBE_S')).toBe(num('ccrc', 'CLAUDE_LOGIN_PROBE_S'));
+    expect(readFileSync(join(ROOT, 'ccd', 'ccrc-setup'), 'utf8')).toMatch(/^_setup_claude_in\(\) \{ _claude_logged_in "\$SETUP_ID" "\$SETUP_CFG"; \}/m);
+    expect(readFileSync(join(ROOT, 'ccd', 'ccrc-doctor-checks'), 'utf8')).toContain('_claude_logged_in "$id" "$HOME/$probe"');
+  });
 });
