@@ -3963,6 +3963,12 @@ _check_accounts() {
 # how they come to disagree. Skip on ZERO eligible accounts too — a scan over an
 # empty list passes everything, and a doctor reporting agreement nobody measured
 # is the worst failure this verb has.
+_dr_logged_in() {   # <id> <config dir> -> rc 0 when the account's launcher says `auth status --json` loggedIn true; bounded
+  local out
+  out="$(_plat_timeout "${CCRC_LOGIN_PROBE_S:-30}" env -u CLAUDE_CODE_OAUTH_TOKEN CLAUDE_CONFIG_DIR="$2" "$HOME/.local/bin/$1" auth status --json </dev/null 2>/dev/null)" || return 1
+  [[ "$out" =~ \"loggedIn\"[[:space:]]*:[[:space:]]*true ]]
+}
+
 _check_credentials() {
   local roster="$HOME/.ccrc/accounts.json"
   if [ ! -f "$roster" ] || [ ! -r "$roster" ]; then
@@ -3987,10 +3993,21 @@ _check_credentials() {
     for (const a of j.accounts) {
       if (!a || typeof a !== "object" || a.telemetry !== "anthropic" || !idOk(a.id)) continue;
       const e = a.exec;
-      let state = "unsupported", rel = "";
+      let state = "unsupported", rel = "", probeCfg = "";
       if (e && typeof e === "object" && e.kind === "upstream") {
-        rel = Object.hasOwn(e, "secretsFile") ? e.secretsFile : `.cc-secrets/${a.id}-oauth.env`;
+        const declared = Object.hasOwn(e, "secretsFile");
+        rel = declared ? e.secretsFile : `.cc-secrets/${a.id}-oauth.env`;
         state = pathOk(rel) ? "eligible" : "invalid";
+        // A LOGIN LANE (the same class as a generated Anthropic row with no secretsFile): an upstream row with no declared
+        // secretsFile, no legacy token file, and the Claude Code login stored in its config home. Existence only: the
+        // file is never opened. The `_ah_subjects` reader in ccd/ccd-account-health holds the same rule; a test keeps the two in step.
+        // On macOS the login lives in the Keychain and leaves no file: such a row is handed on with its config home (the 4th
+        // field), and the bash side asks the launcher, bounded, there only.
+        const cfg = a.configDirSuffix;
+        if (state === "eligible" && !declared && typeof cfg === "string" && cfg.startsWith(".") && pathOk(cfg)
+            && !fs.existsSync(`${process.env.HOME}/${rel}`)) {
+          if (fs.existsSync(`${process.env.HOME}/${cfg}/.credentials.json`)) state = "login"; else probeCfg = cfg;
+        }
       } else if (e && typeof e === "object" && e.kind === "generated") {
         const provider = Object.hasOwn(e, "provider") ? e.provider : "anthropic";
         if (provider === "anthropic") {
@@ -4000,7 +4017,7 @@ _check_credentials() {
           } else state = "login";
         } else if (typeof provider === "string") state = "api-key";
       }
-      process.stdout.write(`${a.id}\t${state}\t${state === "eligible" ? rel : ""}\n`);
+      process.stdout.write(`${a.id}\t${state}\t${state === "eligible" ? rel : ""}\t${state === "eligible" ? probeCfg : ""}\n`);
     }
   ' 2>/dev/null)"; rc=$?
   if [ "$rc" -ne 0 ]; then
@@ -4011,9 +4028,13 @@ _check_credentials() {
     _dr_skip credentials "no account on this box declares an OAuth setup-token credential, so there is nothing for the OAuth usage probe to measure"
     return 3
   fi
-  local id state rel n=0 miss=0 invalid=0 all_under_secrets=1
+  local id state rel probe n=0 miss=0 invalid=0 all_under_secrets=1
   local -a eligible=() bad=()
-  while IFS=$'\t' read -r id state rel <&8; do
+  while IFS=$'\t' read -r id state rel probe <&8; do
+    # macOS only: a login kept in the Keychain leaves no file, so the launcher is asked, bounded (`_dr_logged_in`).
+    if [ "$state" = eligible ] && [ -n "${probe:-}" ] && [ "${CCRC_LOGIN_OS:-$(uname -s)}" = Darwin ] && _dr_logged_in "$id" "$HOME/$probe"; then
+      state=login
+    fi
     case "$state" in
       eligible)
         n=$((n + 1))

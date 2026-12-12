@@ -429,6 +429,17 @@ describeLinux('ccrc setup: Claude', () => {
     expect(existsSync(join(home, '.claude.json'))).toBe(false);
     expect((record(home)['project'] as { name: string }).name).toBe('first-project');
   }, scaled(90_000));
+
+  // Fix round 2 (L2): the doctor at the end of setup measures that the first project ignores `graphify-out`, before the
+  // install's sweep has seen the repository. The project step converges the exclude lines through ccd/ccrc's one writer.
+  it('the first project ignores graphify-out as soon as the project step ends', async () => {
+    const home = box('ccrc-setup-excludes-', { claude: 'in' });
+    const r = await setupPty(home, [], [SKIP_GH, ...EMPTY_PROJECT]);
+    expect(r.unmatched, r.out).toEqual([]);
+    const project = join(home, 'projects', 'first-project');
+    const ignored = spawnSync('git', ['-C', project, 'check-ignore', '-q', 'graphify-out'], { env: { ...process.env, HOME: home }, encoding: 'utf8' });
+    expect(ignored.status, `git check-ignore -q graphify-out in ${project}: ${ignored.stderr}`).toBe(0);
+  }, scaled(90_000));
 });
 
 describeLinux('ccrc setup: GitHub', () => {

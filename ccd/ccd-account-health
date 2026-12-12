@@ -110,6 +110,17 @@ _authdead_clear() { rm -f -- "$REG/$1-authdead"; }   # lane
 _authdead_sweep_staged() { rm -f -- "$REG"/*-authdead.tmp.* 2>/dev/null; }   # the staged temps a crashed pass left
 # ── END GENERATED AUTH-DEAD WRITERS ──
 
+# rc 0 when the account's own launcher reports Claude Code signed in: `auth status --json` printing `"loggedIn": true`, with no
+# setup token in the environment, under a deadline (`timeout` or `gtimeout`; with neither the probe is not run, which reads as
+# not signed in). The doctor's `_dr_logged_in` (ccd/ccrc-doctor-checks) asks the same question; a test keeps the two in step.
+_ah_logged_in() {   # <id> <config dir>
+  local t out
+  for t in timeout gtimeout; do command -v "$t" >/dev/null 2>&1 && break; t=""; done
+  [ -n "$t" ] || return 1
+  out="$("$t" "${CCRC_LOGIN_PROBE_S:-30}" env -u CLAUDE_CODE_OAUTH_TOKEN CLAUDE_CONFIG_DIR="$2" "$HOME/.local/bin/$1" auth status --json </dev/null 2>/dev/null)" || return 1
+  [[ "$out" =~ \"loggedIn\"[[:space:]]*:[[:space:]]*true ]]
+}
+
 _ah_say() { printf 'account-health: %s\n' "$1" >&2; }
 
 # The endpoint recognizes only an Anthropic setup token. Selection is therefore
@@ -136,7 +147,8 @@ _ah_subjects() {   # stdout: id<TAB>eligible|api-key|login|unsupported<TAB>relat
         if ($account.exec | has("secretsFile")) then
           [$id, "eligible", ($account.exec.secretsFile | string_or_empty)]
         else
-          [$id, "eligible", ".cc-secrets/\($id)-oauth.env"]
+          # The 4th field is the config home the login test needs; only this legacy-convention row carries one.
+          [$id, "eligible", ".cc-secrets/\($id)-oauth.env", ($account.configDirSuffix | string_or_empty)]
         end
       elif $account.exec.kind == "generated" then
         (if ($account.exec | has("provider")) then $account.exec.provider else "anthropic" end) as $provider
@@ -292,12 +304,23 @@ SUBJECTS="$(_ah_subjects 2>/dev/null)" \
 # stdin of every command in the body, so a future stdin reader could eat the rest
 # of the list. Reading from a private fd makes the loop own its input.
 [ -n "$SUBJECTS" ] || exit 0
-while IFS=$'\t' read -r id subject rel <&8; do
+while IFS=$'\t' read -r id subject rel cfg <&8; do
   if [[ ! "$id" =~ $AH_ID_RE ]]; then
     # Refused BY NAME rather than looked for on disk: an id outside the grammar
     # could name a file this probe has no business writing.
     _ah_say "an account id in the roster is not a legal account id ($AH_ID_RE) — skipped"
     continue
+  fi
+  # A LOGIN LANE, read as a generated Anthropic row with no secretsFile is: an upstream row with no declared secretsFile
+  # (it carries a config home), no legacy token file, and the Claude Code login stored in that home. EXISTENCE ONLY, the
+  # file is never opened. `_check_credentials` in ccd/ccrc-doctor-checks holds the same rule; a test keeps the two in step.
+  # On macOS only (Claude Code keeps its login in the Keychain there and leaves no file), a bounded `auth status --json`
+  # reading of loggedIn true from the account's own launcher reads the same way. Linux never probes.
+  if [ "$subject" = eligible ] && [ -n "${cfg:-}" ] && [[ "$cfg" == .* && "$cfg" != *..* && "$cfg" != */ && "$cfg" =~ $AH_SECRET_PATH_RE ]] \
+     && [ ! -e "$HOME/$rel" ]; then
+    if [ -e "$HOME/$cfg/.credentials.json" ] || { [ "${CCRC_LOGIN_OS:-$(uname -s)}" = Darwin ] && _ah_logged_in "$id" "$HOME/$cfg"; }; then
+      subject=login
+    fi
   fi
   case "$subject" in
     api-key)

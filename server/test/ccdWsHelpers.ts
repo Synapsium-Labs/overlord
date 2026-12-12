@@ -573,7 +573,7 @@ function containedReleaseAnswer(env: NodeJS.ProcessEnv, home: string): { CCRC_MO
  *  console (a path another user owns) or removes the key. Unset or EMPTY the function reads the real /dev/console, so
  *  an empty caller value names none. */
 function containedSvcConsole(env: NodeJS.ProcessEnv, home: string): { CCRC_SVC_CONSOLE: string } {
-  const named = env['CCRC_SVC_CONSOLE'];
+  const named = env['CCRC_SVC_CONSOLE', 'CCRC_LOGIN_OS'];
   if (typeof named === 'string' && named !== '') return { CCRC_SVC_CONSOLE: named };
   const file = path.join(home, 'svc-console');
   fs.mkdirSync(home, { recursive: true });
@@ -586,7 +586,7 @@ function containedSvcConsole(env: NodeJS.ProcessEnv, home: string): { CCRC_SVC_C
  *  sets: the probe's release seam (`containedReleaseAnswer`), the codex auth library's endpoint (`containedAuthBase`,
  *  fix round 2) and the console `_svc_domain` reads (`containedSvcConsole`); `ccd-harness-integrity.test.ts` checks this
  *  list against what `ghContainedEnv` sets. */
-export const CONTAINED_CCRC_SEAMS: readonly string[] = ['CCRC_MODELS_PROBE_RELEASE_FIXTURE', 'CCRC_CODEX_AUTH_BASE', 'CCRC_SVC_CONSOLE'];
+export const CONTAINED_CCRC_SEAMS: readonly string[] = ['CCRC_MODELS_PROBE_RELEASE_FIXTURE', 'CCRC_CODEX_AUTH_BASE', 'CCRC_SVC_CONSOLE', 'CCRC_LOGIN_OS'];
 
 /** Deletes every CCRC_ name from `env`, in place, except the containment seams (`CONTAINED_CCRC_SEAMS`) and the names in
  *  `keep`, and returns it. THE ONE STRIP: `ccd-harness-integrity.test.ts` refuses a hand-written one-line `CCRC_` delete

@@ -223,6 +223,17 @@ _setup_name_ok() {
   [[ "$1" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] && (( ${#1} <= 64 )) && [[ "$1" != *.git ]]
 }
 
+# _setup_excludes <project dir>: the graph's exclude lines on the new repository, through ccd/ccrc's one writer. The doctor at
+# the end of setup measures them before the install's sweep has seen this repository, so setup converges them itself. A
+# failure is printed and does not stop setup.
+_setup_excludes() {
+  local common
+  common="$(git -C "$1" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" && [ -n "$common" ] \
+    && _graph_exclude_common "$common" >/dev/null \
+    || echo "setup: project: the code map's exclude lines could not be set in $1; the install's sweep adds them later"
+  return 0
+}
+
 _setup_project() {
   local have
   have="$(_setup_get project name)"
@@ -266,7 +277,7 @@ _setup_project() {
         if ! _setup_name_ok "$name"; then echo "$_SETUP_NAME_RULE"; continue; fi
       fi
       if out="$("$HOME/.local/bin/ccd" project-add --name "$name" --url "$NORMAL_URL" 2>&1)"; then
-        echo "$out"; _setup_record project "$name"; echo "setup: project: $name"; return 0
+        echo "$out"; _setup_excludes "$root/$name"; _setup_record project "$name"; echo "setup: project: $name"; return 0
       fi
       echo "$out"
       # Only a failed clone is a GitHub question; any other refusal is ccd's to explain, and we ask again.
@@ -280,7 +291,7 @@ _setup_project() {
     name="${REPLY:-first-project}"
     if ! _setup_name_ok "$name"; then echo "$_SETUP_NAME_RULE"; continue; fi
     if out="$("$HOME/.local/bin/ccd" project-add --name "$name" --empty 2>&1)"; then
-      echo "$out"; _setup_record project "$name"; echo "setup: project: $name"; return 0
+      echo "$out"; _setup_excludes "$root/$name"; _setup_record project "$name"; echo "setup: project: $name"; return 0
     fi
     echo "$out"
   done
