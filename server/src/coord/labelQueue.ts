@@ -13,7 +13,9 @@ import {
   LABEL_ANSWER_WORDS, LABEL_CARD_OUTCOMES, LABEL_CARDS_PER_WEEK, LABEL_DOOR_REFUSALS, LABEL_ROW_MAX_GAP_WEEKS, LABEL_SKIP_WORDS,
   LABELS_NEEDED_CAP, type LabelCardOutcome, type LabelSkipWord,
 } from '../../../shared/labelQueue.js';
+import { pairKeyOf } from '../../../shared/programmeFacts.js';
 import { lineCounts, type LabelledAnswer } from './decisionLines.js';
+import { GOALS_ASK_TOKEN_HEX, goalsAskToken, pairOperatorAnswer, type StandingPairRow } from './overlaps.js';
 
 /** One `label_cards` row as the store answers it. The store (L3) and `labelCards.ts` (L1) both read this shape. */
 export interface LabelCardRow {
@@ -290,4 +292,36 @@ export function pickRowFactsOf(f: {
     waiting: f.waiting.filter((w) => w.drawability === 'drawable')
       .map((w) => ({ stateHash: w.stateHash, recordId: w.recordId, at: w.at, markedAtNext: marked(w.verdict, w.p) })),
   };
+}
+
+// ── the measured sources (PR B, Tasks 7 and 8) ──────────────────────────────────────────────────────────────────────────────
+//
+// The adapter (`labelSources.ts`, L3) reads the rows and asks these; it decides nothing itself. A measured label is derived on
+// every read and never stored (LQ8).
+
+/** Task 7: the pair episode a `goals.conflict` record was asked under. Its key is the pair of its two `programme` refs, and its
+ *  episode is named by the token its `signal` field opens with (`overlaps.ts#goalsConflictAsks` writes `<token>: …`, the token
+ *  `overlaps.ts#goalsAskToken`'s). `unjoinable` when the record holds no two distinct slugs or no token before the colon. */
+export function goalsConflictJoin(refs: Readonly<Record<string, string | readonly string[]>>,
+  inline: Readonly<Record<string, string>> | null): { key: string; token: string } | 'unjoinable' {
+  const { a, b } = refs;
+  const signal = inline?.signal;
+  if (typeof a !== 'string' || typeof b !== 'string' || a === b || signal === undefined) return 'unjoinable';
+  if (signal.indexOf(':') !== GOALS_ASK_TOKEN_HEX) return 'unjoinable';
+  return { key: pairKeyOf('goal-conflict', a, b), token: signal.slice(0, GOALS_ASK_TOKEN_HEX) };
+}
+
+/** Task 7 (H6, `operator-answer`): a joined record's label is the operator's ruling of the one episode whose token is the
+ *  record's, through the choice table's `conflict` column (`overlaps.ts#pairOperatorAnswer`): `yes` for a conflict, `no` for
+ *  none, at the ruling's time. Another episode's ruling never labels it. `unruled` and `no-episode` give no label; `unreadable`
+ *  (a ruling the store could not read) is the caller's to raise, never folded into no label. */
+export function goalsConflictLabel(join: { key: string; token: string },
+  episodes: readonly { episode: number; ruled: StandingPairRow['ruled'] }[], hash: (state: unknown) => string):
+  { label: 'yes' | 'no'; at: number } | 'unruled' | 'no-episode' | 'unreadable' {
+  const e = episodes.find((x) => goalsAskToken(hash, join.key, x.episode) === join.token);
+  if (e === undefined) return 'no-episode';
+  if (e.ruled === 'unreadable') return 'unreadable';
+  const conflict = pairOperatorAnswer(e.ruled);
+  if (e.ruled === null || conflict === null) return 'unruled';
+  return { label: conflict ? 'yes' : 'no', at: e.ruled.at };
 }
