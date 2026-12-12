@@ -267,15 +267,58 @@ export function answerCases(m: FeedModule): Record<string, SuiteCase> {
       expect(m.actsOfStep(['release-deliveries', 'raise-item'], 'clearing', { kind: 'deadline' }, 'unproven'))
         .toEqual([{ kind: 'raise-item', why: m.degradeWhy('clearing', { kind: 'deadline' }), about: 'unproven' }, { kind: 'set-hold-off' }]);
       expect(m.actsOfStep(['release-deliveries', 'set-hold-off'], 'draining', { kind: 'deadline' })).toEqual([{ kind: 'set-hold-off' }]);
+      // Wave 361: a refusal before the call degrades with its own words, which step refused and its detail.
+      const lasting = { kind: 'refused-before-call', lasting: true, why: 'the set write was refused: route exited 2' } as const;
+      expect(m.degradeWhy('clearing', lasting)).toBe('the set write was refused: route exited 2');
+      expect(m.actsOfStep(['release-deliveries', 'raise-item'], 'clearing', lasting))
+        .toEqual([{ kind: 'raise-item', why: 'the set write was refused: route exited 2', refused: true }, { kind: 'set-hold-off' }]);
+      // Review 5778 F3: only a refusal before the call marks its item `refused`, so only it reads the refusal how lines.
+      expect(m.actsOfStep(['release-deliveries', 'raise-item'], 'probing', { kind: 'probes', passed: false } as const))
+        .toEqual([{ kind: 'raise-item', why: m.degradeWhy('probing', { kind: 'probes', passed: false } as const) }, { kind: 'set-hold-off' }]);
+      // Review 5795 N3: and only a lasting one: a passing refusal that degrades an unproven generation reads the role's own lines.
+      const passing = { kind: 'refused-before-call', lasting: false, why: 'the limits could not be read' } as const;
+      expect(m.actsOfStep(['release-deliveries', 'raise-item'], 'clearing', passing))
+        .toEqual([{ kind: 'raise-item', why: 'the limits could not be read' }, { kind: 'set-hold-off' }]);
     },
-    'exit 6 raises its own item whatever the step; no other answer does (review 2149 F4)': () => {
+    'exit 6 raises its own item whatever the step; no other answer does (review 2149 F4); it is a degrade\'s item only where the step degrades (review 5795 N1)': () => {
       for (const [k, r] of Object.entries(ANSWERS)) {
-        expect(m.answerActs(r), k).toEqual(k === 'kill-failed' ? [{ kind: 'raise-item', why: expect.any(String), about: 'kill-failed' }] : []);
+        expect(m.answerActs(r, 'degraded'), k).toEqual(k === 'kill-failed' ? [{ kind: 'raise-item', why: expect.any(String), about: 'kill-failed' }] : []);
+      }
+      const kill = ANSWERS['kill-failed']!;
+      const raise = { kind: 'raise-item', why: 'ccd could not end its conversation', about: 'kill-failed' };
+      expect(m.answerActs(kill, 'active')).toEqual([{ ...raise, after: 'active' }]);
+      expect(m.answerActs(kill, 'clearing')).toEqual([{ ...raise, after: 'retry' }]);
+      expect(m.answerActs(kill, null)).toEqual([{ ...raise, after: 'unread' }]);
+    },
+    'an item\'s words by its act (review 5795 N1 to N3): exit 6\'s item that did not degrade never says degraded; the standing raise and a lasting refusal read their own how lines': () => {
+      const o = m.RENEWAL_ITEM_HOME.overlord!;
+      const c = m.RENEWAL_ITEM_HOME.coordinator!;
+      const kill = { kind: 'raise-item', why: 'w', about: 'kill-failed' } as const;
+      for (const after of ['active', 'retry', 'unread'] as const) {
+        const w = m.itemWordsOf({ ...kill, after }, o);
+        expect(w.stands, after).not.toMatch(/degraded|chat rung/);
+        expect(w.stands, after).toBe(`${m.itemStandsWords('kill-failed')} ${o.killed!.after[after]}`);
+        expect(w.how, after).toEqual(o.killed!.how);
+        // A role with no `killed` words keeps the item it had: the session's words and its how lines.
+        expect(m.itemWordsOf({ ...kill, after }, c), after).toEqual({ stands: m.itemStandsWords('kill-failed'), how: c.how });
+      }
+      expect(o.killed!.after.active).toMatch(/back at work/);
+      // A degrade's exit-6 item, and every other item, is a degrade's: the role's sentence follows the session's.
+      expect(m.itemWordsOf(kill, o)).toEqual({ stands: `${m.itemStandsWords('kill-failed')} ${o.degraded}`, how: o.how });
+      expect(m.itemWordsOf({ kind: 'raise-item', why: 'w' }, o)).toEqual({ stands: o.degraded, how: o.how });
+      expect(m.itemWordsOf({ kind: 'raise-item', why: 'w', refused: true }, o).how).toEqual(o.refusedHow);
+      expect(m.itemWordsOf({ kind: 'raise-item', why: 'w', standing: true }, o)).toEqual({ stands: o.degraded, how: o.standingHow });
+      expect(o.standingHow!.join(' ')).toMatch(/reason was not recorded/);
+      expect(o.standingHow!.join(' ')).toMatch(/starts at once unless a hold-off is current/);
+      expect(o.standingHow!.join(' ')).not.toMatch(/Read the reason above/);
+      // The coordinator reads its own lines for all three.
+      for (const x of [{ refused: true }, { standing: true }, {}] as const) {
+        expect(m.itemWordsOf({ kind: 'raise-item', why: 'w', ...x }, c), JSON.stringify(x)).toEqual({ stands: m.itemStandsWords(undefined), how: c.how });
       }
     },
     'a degraded generation re-plans its item on every pass while none stands on its programme; no other state does (review 2149 F3)': () => {
       for (const s of GENERATION_STATES) {
-        expect(m.standingActs(s, 'none'), s).toEqual(s === 'degraded' ? [{ kind: 'raise-item', why: expect.any(String) }] : []);
+        expect(m.standingActs(s, 'none'), s).toEqual(s === 'degraded' ? [{ kind: 'raise-item', why: expect.any(String), standing: true }] : []);
       }
       expect(m.standingActs('degraded', 'stands')).toEqual([]);
       expect(m.standingActs('degraded', 'no-programme')).toEqual([]);
@@ -634,7 +677,7 @@ const ANSWER_SET: MutantSet<FeedModule> = {
       new: "case 'unreachable': return { kind: 'host-failed', afterEnd: false };\n    case 'wake-unrestored': case 'unproven': return { kind: 'host-failed', afterEnd: true };" },
     { id: 'A2 unproven read as before', old: "case 'wake-unrestored': case 'unproven': case 'unreachable':", new: "case 'unproven': return { kind: 'host-failed', afterEnd: false };\n    case 'wake-unrestored': case 'unreachable':" },
     { id: 'A4 wake-failed retried', old: "case 'wake-failed': return { kind: 'host-gave-up' };", new: "case 'wake-failed': return { kind: 'host-failed', afterEnd: true };" },
-    { id: 'A5 exit 6 raises no item', old: "return answer.kind === 'kill-failed' ? [", new: "return answer.kind === 'never' as string ? [" },
+    { id: 'A5 exit 6 raises no item', old: "  if (answer.kind !== 'kill-failed') return [];", new: "  if (answer.kind !== 'never' as string) return [];" },
     { id: 'A6 the degraded item not re-planned', old: "return state === 'degraded' && item === 'none' ? [", new: "return state === 'never' as string && item === 'none' ? [" },
     { id: 'A8 re-planned over an open item', old: "return state === 'degraded' && item === 'none' ? [", new: "return state === 'degraded' && item !== 'no-programme' ? [" },
     // Wave 352: an answered item stands for its stay. A9 is main's reading on the states (main also left out a held item,
@@ -658,7 +701,16 @@ const ANSWER_SET: MutantSet<FeedModule> = {
     { id: 'S5 the settle ignores the item\'s state', old: "i.title.startsWith(prefix) && i.state === 'open'", new: 'i.title.startsWith(prefix)' },
     { id: 'S6 the settle takes any title', old: "i.title.startsWith(prefix) && i.state === 'open'", new: "i.state === 'open'" },
     { id: 'S7 the settle not planned', old: "    else if (a === 'settle-item' && event.kind === 'late-proof') out.push", new: '    else if (false) out.push' },
-    { id: 'S4 the item forgets the last answer', old: "out.push(about === undefined ? { kind: 'raise-item', why: degradeWhy(from, event) } :", new: "out.push(true ? { kind: 'raise-item', why: degradeWhy(from, event) } :" },
+    { id: 'S4 the item forgets the last answer', old: "...(about === undefined ? {} : { about })", new: '...({})' },
+    // Review 5778 F3: a refusal's item is marked, and no other item is.
+    { id: 'S8 a refusal\'s item unmarked', old: "about, event.kind === 'refused-before-call' && event.lasting));", new: 'about, false));' },
+    { id: 'S9 every item marked a refusal', old: "about, event.kind === 'refused-before-call' && event.lasting));", new: 'about, true));' },
+    // Review 5795 N1 to N3: an item's words by its act.
+    { id: 'S10 every refusal marked, a passing one too', old: "about, event.kind === 'refused-before-call' && event.lasting));", new: "about, event.kind === 'refused-before-call'));" },
+    { id: 'S11 the degraded sentence back on exit 6\'s own item', old: 'stands: `${itemStandsWords(a.about)} ${home.killed.after[a.after]}`',
+      new: 'stands: `${itemStandsWords(a.about, home.degraded)} ${home.killed.after[a.after]}`' },
+    { id: 'S12 exit 6\'s item always a degrade\'s', old: "  if (next === 'degraded') return [raise];\n", new: '  return [raise];\n' },
+    { id: 'S13 the standing raise reads the role\'s own lines', old: "[{ kind: 'raise-item', why: 'its renewal did not complete', standing: true }]", new: "[{ kind: 'raise-item', why: 'its renewal did not complete' }]" },
   ],
   suite: allFeed,
 };
