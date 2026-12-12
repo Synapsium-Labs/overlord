@@ -93,7 +93,8 @@ only one creates the file.
 
 Everything is scrubbed on the server, in one pass, before anything is stored or answered. Nothing unscrubbed is logged
 and nothing reaches a feed row. One scrub maps each real value to one stand-in, in the order the capture meets it: the
-slots' workspaces and team keys first, then the URLs, then each call (its nodes, then its body or its error codes).
+slots' workspaces and team keys first, then the URLs, then each call (its nodes, then its body), and last every failed
+call's error codes (`w8-capture-second-pass.md`).
 
 | Real value | Stand-in |
 |---|---|
@@ -108,8 +109,10 @@ slots' workspaces and team keys first, then the URLs, then each call (its nodes,
 | A pull request URL | unchanged only for a repository the visibility lane MEASURED `public`; otherwise `https://github.com/owner-1/repo-1/pull/<n>`. An operator's override of `public` on a repository measured private or never measured does not count. |
 
 An error code is scrubbed whole by `StandIns.code`: a code holding a known word as an underscore-bounded run (longest
-known word first) becomes that word's stand-in, entire (see `w8-capture-minors.md`, its F1 row, which also states the
-one gap: a team key first met in a later call's node leaves an earlier call's code verbatim). A string of a kept body
+known word first) becomes that word's stand-in, entire (see `w8-capture-minors.md`, its F1 row). The codes are scrubbed
+after every other value of the capture, so a team key first met in a later call, in its nodes or its body's strings, is
+a stand-in in an earlier failed call's code too (`w8-capture-second-pass.md`, which closed the gap review 5797's A2
+found). A string of a kept body
 is scrubbed by ONE regular expression in one pass over the original string.
 It matches a UUID, an issue identifier or a known word (URL keys, private slugs and team keys, longest first, bordered by
 non-word characters). So a stand-in is never scrubbed again: a team key `A` does not eat the `A` of `TEAM-A`. The
@@ -247,7 +250,7 @@ Each item's test was written before its fix. The first run of the five test file
 | A3. The race, decided in L1 | `captureOnceVerdict` also takes the exclusive create's answer (`reserved`, `taken`, or a failure) and a re-read of the record. `taken` is `capture-taken`, carrying what the re-read shows, with the stored capture for a caller of the same project. A failure is `write-failed`. The door re-reads after every create and decides nothing there. | The verdict's race arms were red: it took no answer. The door's race lost to a finished capture of the same project was red: the old branch answered only `at` and `by`. Mutations, each red: the race not counted as lost, the door not re-reading, and a literal `write-failed` in the door. The last is red in the refusal pin, which now refuses every literal but the parse word and the wiring check's. |
 | A1. The capture never counts | A reach row: no capture file names `tallyAttached` or `attachedAnswer`. Its control finds both in `teamLink.ts`, where they are defined. `attachedCapture.ts`'s header cites the row. | Green on the unfixed code, since no capture file names them. A mutation that names one in `attachedCapture.ts` turns it red. |
 | A2. Codes on a 401 or a 403 | Documentation only: the policy's head comment, `keepBody`'s doc and `AttachedCaptureCall`'s doc now say a 401 and a 403 keep no codes, since `callLinear` answers them by their status alone. | No behaviour changed. |
-| A4. No dot | `NAME_RE` is one grammar for all four body fields: `[A-Za-z0-9_-]`, 1 to 128 characters. For `byId` and `byUuid` it is the linking doors' `IDENTITY_RE`. For `project` and `programme` it differs from the doors' `isWsProject` in three ways: it refuses a dot anywhere (`isWsProject` allows one past the first character), it refuses a name past 128 characters (`isWsProject` has no upper bound), and it accepts a leading `-` (`isWsProject` refuses one). Both refuse an empty name. (Corrected by `w8-capture-minors.md`, its F4 row and its fix round 2.) | The unit case was red: each of the four names with a dot parsed. The door case was red: a `byId` with a dot answered `unknown-sender`, from attribution, instead of `bad-request`. |
+| A4. No dot | `NAME_RE` is one grammar for all four body fields: `[A-Za-z0-9_-]`, 1 to 128 characters. For `byId` and `byUuid` it is the linking doors' `IDENTITY_RE`. The other linking doors check only `project` with `isWsProject`, and none takes a `programme`, so no door grammar exists to compare `programme` with. For `project` it differs from the doors' `isWsProject` in three ways: it refuses a dot anywhere (`isWsProject` allows one past the first character), it refuses a name past 128 characters (`isWsProject` has no upper bound), and it accepts a leading `-` (`isWsProject` refuses one). Both refuse an empty name. (Corrected by `w8-capture-minors.md`, its F4 row and its fix round 2, and for `programme` by `w8-capture-second-pass.md`.) | The unit case was red: each of the four names with a dot parsed. The door case was red: a `byId` with a dot answered `unknown-sender`, from attribution, instead of `bad-request`. |
 | A6, A7, A8, the old head | Text in this note: CLAUDE.md's passing mention of the linking confirm, the two real values an answer carries by design, the manual readers recounted (below), and the note that `c5b0890149` was squashed away. | |
 
 **The grant.** `LinearRateService.hold` is a new method of the one rate service:
