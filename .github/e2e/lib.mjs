@@ -10,7 +10,9 @@
 //     first-question time, the console URL, the tunnel line, a sign-in that did not take);
 //   - parseEnvFile / parseArgs: the env files the scripts write and the driver's own argument list;
 //   - doctorVerdict, isRunning, sessionIdOf, setupOpen: what the box's own answers must say; fix round 3 added
-//     tmpFsType and tmpAllowance (the measured filesystem of /tmp, which alone allows the doctor's disk WARN, D-9598);
+//     tmpFsType and tmpAllowance (the measured filesystem of /tmp, which alone allows the doctor's disk WARN, D-9598),
+//     and fileVaultState and fileVaultAllowance (a macOS leg's `fdesetup status`, which alone allows the doctor's
+//     "FileVault is Off" WARN, D-9599, call 5168);
 //   - tunnelArgv, consolePort: the tunnel the finish printed, checked and turned into an argv;
 //   - parseTcSent, parseNetstatIbytes, parseDefaultInterface, parseServedBytes: the byte counters;
 //   - timesRecord / timesGate: the times record (exactly four keys) and the 300 s gate;
@@ -251,24 +253,37 @@ const EXPECTED_WARNS = new Set(['gh_auth', 'approval-key-colocated', 'snapshot-p
 const FREE_ON_TMP = / free on \/tmp \(/;
 
 /**
+ * The doctor's darwin FileVault WARN when the disk is unencrypted (`_check_filevault`, ccd/ccrc-doctor-checks):
+ * `FileVault is Off, so the secrets stored in <dirs> sit unencrypted and any copy of this disk holds them`. Only this
+ * shape is allowed (D-9599, call 5168). It is not `FileVault is turning off (… Decryption in progress) …`, `fdesetup
+ * is not on PATH …` or `fdesetup status answered '…' …`, which stay unexpected even when the box reads Off.
+ */
+const FILEVAULT_OFF_WARN = /^WARN filevault: FileVault is Off, so the secrets stored in /;
+
+/**
  * Doctor's verdict: ok only when it exited 0, `WARN gh_auth:` appears, and every other `WARN <name>:` is in EXPECTED_WARNS. `reason` lists the
  * offending lines (doctor's own verdict lines start at column 0: `PASS|WARN|FAIL|SKIP <name>: …`).
  *
- * The optional third argument `{ tmpIsTmpfs, measured }` carries what the driver measured of the leg's `/tmp`
- * (`tmpAllowance`). A `WARN disk:` line is allowed only when `tmpIsTmpfs === true` AND it is the doctor's
- * `<n> GiB free on /tmp (` line (D-9598):
- * session temp is `/tmp`, which is RAM on Fedora, so the doctor's "getting tight" is TRUE there.
- * Fedora's done-when 3 is not met by this allowance: the leg only stops failing on a warning that is correct.
- * The product follow-up (on a tmpfs `/tmp`, session temp moves to a disk-backed root) is owed and is NOT built here.
- * With no third argument, with anything but `true`, and for any other disk line (another mount, or the UNKNOWN line
- * for roots df could not read), `disk` stays unexpected; `measured` (what the probe saw, or why it failed) is then added as a reason of its own, so a red names
- * what was measured.
+ * The optional third argument carries what the driver measured of the leg, and each field allows one WARN:
+ *   - `{ tmpIsTmpfs, measured }` is the leg's `/tmp` (`tmpAllowance`). A `WARN disk:` line is allowed only when
+ *     `tmpIsTmpfs === true` AND it is the doctor's `<n> GiB free on /tmp (` line (D-9598): session temp is `/tmp`,
+ *     which is RAM on Fedora, so the doctor's "getting tight" is TRUE there.
+ *     Fedora's done-when 3 is not met by this allowance: the leg only stops failing on a warning that is correct.
+ *     The product follow-up (on a tmpfs `/tmp`, session temp moves to a disk-backed root) is owed and is NOT built here.
+ *   - `{ fileVaultOff, fileVaultMeasured }` is a macOS leg's FileVault (`fileVaultAllowance`). A `WARN filevault:` line
+ *     is allowed only when `fileVaultOff === true` AND it is the "FileVault is Off, so the secrets stored in" line
+ *     (D-9599, call 5168): hosted macOS runners run with FileVault off. Every other filevault WARN stays unexpected,
+ *     and on Linux the driver does not ask, so any filevault WARN there is unexpected.
+ * With no third argument, with anything but `true`, and for any other line of the two checks (another mount, the UNKNOWN
+ * line for roots df could not read, the other filevault shapes), the WARN stays unexpected; `measured` or
+ * `fileVaultMeasured` (what the probe saw, or why it failed) is then added as a reason of its own, so a red names what
+ * was measured.
  *
  * @param {number} exitCode
  * @param {string} text
- * @param {{ tmpIsTmpfs?: boolean | null, measured?: string }} [allow]
+ * @param {{ tmpIsTmpfs?: boolean | null, measured?: string, fileVaultOff?: boolean | null, fileVaultMeasured?: string }} [allow]
  */
-export function doctorVerdict(exitCode, text, { tmpIsTmpfs = false, measured = '' } = {}) {
+export function doctorVerdict(exitCode, text, { tmpIsTmpfs = false, measured = '', fileVaultOff = false, fileVaultMeasured = '' } = {}) {
   const lines = stripAnsi(text).split('\n');
   const warns = [];
   const fails = [];
@@ -277,12 +292,15 @@ export function doctorVerdict(exitCode, text, { tmpIsTmpfs = false, measured = '
     if (!m) continue;
     (m[1] === 'WARN' ? warns : fails).push({ name: m[2], line: line.trim() });
   }
-  const allowed = (w) => EXPECTED_WARNS.has(w.name) || (w.name === 'disk' && tmpIsTmpfs === true && FREE_ON_TMP.test(w.line));
+  const allowed = (w) => EXPECTED_WARNS.has(w.name)
+    || (w.name === 'disk' && tmpIsTmpfs === true && FREE_ON_TMP.test(w.line))
+    || (w.name === 'filevault' && fileVaultOff === true && FILEVAULT_OFF_WARN.test(w.line));
   const reasons = [];
   if (exitCode !== 0) reasons.push(`doctor exited ${exitCode}`);
   for (const f of fails) reasons.push(`failing check: ${f.line}`);
   for (const w of warns) if (!allowed(w)) reasons.push(`unexpected warning: ${w.line}`);
   if (measured !== '' && warns.some((w) => w.name === 'disk' && !allowed(w))) reasons.push(`what was measured of /tmp: ${measured}`);
+  if (fileVaultMeasured !== '' && warns.some((w) => w.name === 'filevault' && !allowed(w))) reasons.push(`what was measured of FileVault: ${fileVaultMeasured}`);
   if (!warns.some((w) => w.name === 'gh_auth')) reasons.push('no `WARN gh_auth:` line (the GitHub check should be the one warning left)');
   return { ok: reasons.length === 0, reason: reasons.join('; '), warnNames: [...new Set(warns.map((w) => w.name))].sort() };
 }
@@ -336,6 +354,45 @@ export function tmpAllowance(fsType) {
     return { tmpIsTmpfs: false, measured, line: `${measured}, so the doctor's disk WARN is not expected (D-9598)` };
   }
   return { tmpIsTmpfs: false, measured: `/tmp is ${fsType.type}`, line: `/tmp is ${fsType.type}, not tmpfs, so the doctor's disk WARN is not expected (D-9598)` };
+}
+
+/**
+ * What `fdesetup status` said on a macOS leg (D-9599, call 5168): `{state, reason}` with `state` `'on'` or `'off'` and
+ * `reason` `''`, or `state: null` with the reason the text could not be read as one of those. The first non-blank line
+ * must be exactly `FileVault is On.` or `FileVault is Off.` (a later line does not change it). Any `Decryption in
+ * progress` in the text answers null first, as the doctor reads it first: FileVault is turning off, which the doctor
+ * words as its own WARN, and which is never "Off" here. Nothing unreadable is ever `off`.
+ *
+ * @param {string} text
+ * @returns {{ state: 'on' | 'off' | null, reason: string }}
+ */
+export function fileVaultState(text) {
+  const clean = stripAnsi(String(text ?? ''));
+  const shown = JSON.stringify(clean.replace(/\s+/g, ' ').trim().slice(0, 160));
+  if (clean.includes('Decryption in progress')) return { state: null, reason: `fdesetup status says "Decryption in progress", so FileVault is turning off (read ${shown})` };
+  const first = clean.split('\n').map((l) => l.trim()).find((l) => l !== '');
+  if (first === undefined) return { state: null, reason: 'fdesetup status printed nothing' };
+  if (first === 'FileVault is On.') return { state: 'on', reason: '' };
+  if (first === 'FileVault is Off.') return { state: 'off', reason: '' };
+  return { state: null, reason: `fdesetup status answered ${shown}, whose first line is neither "FileVault is On." nor "FileVault is Off."` };
+}
+
+/**
+ * What a `fileVaultState` answer allows the doctor verdict, and the sentences that say so: `fileVaultOff` is true only
+ * for a measured Off; `measured` is the sentence a red adds; `line` is the driver's one log line (its `drive: ` prefix
+ * is added by the caller). D-9599, call 5168.
+ *
+ * @param {{ state: 'on' | 'off' | null, reason: string }} fileVault
+ */
+export function fileVaultAllowance(fileVault) {
+  if (fileVault.state === 'off') {
+    return { fileVaultOff: true, measured: 'FileVault is Off', line: "FileVault is Off, so the doctor's filevault WARN is expected (D-9599)" };
+  }
+  if (fileVault.state === 'on') {
+    return { fileVaultOff: false, measured: 'FileVault is On', line: "FileVault is On, so the doctor's filevault WARN is not expected (D-9599)" };
+  }
+  const measured = `the state of FileVault could not be measured: ${fileVault.reason}`;
+  return { fileVaultOff: false, measured, line: `${measured}, so the doctor's filevault WARN is not expected (D-9599)` };
 }
 
 /** `ccd ls` text: does the row for session `id` read `running` (the finish's own test: `$1 == id && $3 == "running"`)? */

@@ -352,14 +352,29 @@ async function measureTmpFs(ctx) {
   return lib.tmpAllowance(lib.tmpFsType(df.stdout, mount.stdout));
 }
 
+/**
+ * A macOS leg's FileVault (D-9599, call 5168): `fdesetup status`, through the same probe as every other question. Hosted
+ * macOS runners run with FileVault off, and the doctor's darwin check then WARNs; that one WARN is expected only when this
+ * reads exactly "FileVault is Off." Answers lib.fileVaultAllowance's `{fileVaultOff, measured, line}`; a probe that fails
+ * is an answer that allows nothing and says why, not a throw. The caller asks on macOS legs only.
+ */
+async function measureFileVault(ctx) {
+  const run = await probe(ctx, 'fdesetup status');
+  if (run.code !== 0) return lib.fileVaultAllowance({ state: null, reason: `fdesetup status ${run.timedOut ? 'timed out' : `exited ${run.code}`} (${JSON.stringify(head(run.stderr || run.stdout, 160))})` });
+  return lib.fileVaultAllowance(lib.fileVaultState(run.stdout));
+}
+
 async function assertDoctor(ctx) {
-  // Once per leg, before the doctor runs: its answer decides whether the disk WARN is expected (D-9598).
+  // Once per leg, before the doctor runs: its answers decide whether the disk WARN (D-9598) and, on macOS only, the
+  // FileVault WARN (D-9599) are expected. Linux never asks about FileVault: the doctor skips that check there.
   const tmp = await measureTmpFs(ctx);
   say(tmp.line);
+  const fileVault = ctx.linux ? null : await measureFileVault(ctx);
+  if (fileVault !== null) say(fileVault.line);
   const run = await probe(ctx, '"$HOME/.local/bin/ccrc" doctor', 5 * MIN);
   writeFileSync(path.join(ctx.args.logs, `doctor-${ctx.args.platform}-${ctx.args.caseName}.log`), `${run.stdout}${run.stderr ? `\n--- stderr ---\n${run.stderr}` : ''}\n--- exit ${run.timedOut ? 'timeout' : run.code} ---\n`);
   if (run.timedOut) return 'doctor did not answer within 5 minutes';
-  const verdict = lib.doctorVerdict(run.code, run.stdout, { tmpIsTmpfs: tmp.tmpIsTmpfs, measured: tmp.measured });
+  const verdict = lib.doctorVerdict(run.code, run.stdout, { tmpIsTmpfs: tmp.tmpIsTmpfs, measured: tmp.measured, fileVaultOff: fileVault?.fileVaultOff === true, fileVaultMeasured: fileVault?.measured ?? '' });
   return verdict.ok ? null : verdict.reason;
 }
 

@@ -10,7 +10,10 @@
 //     "<n> GiB free on /tmp (" line, only when the leg measured /tmp as a tmpfs), the /tmp filesystem parser
 //     (`tmpFsType`, `tmpAllowance`), the ssh argv of both platforms (`sshBoxArgv`), the static pins over macos-user.sh's
 //     ssh login (RUNNER_TEMP refusal, key, authorized_keys, sshd, config, proof, Intel node check) and over drive.mjs
-//     (`boxCommand`, the `--user-env` keys, `measureTmpFs` before the doctor, no `sudo -iu` anywhere).
+//     (`boxCommand`, the `--user-env` keys, `measureTmpFs` before the doctor, no `sudo -iu` anywhere);
+//   - fix round 3 addendum (D-9599, call 5168): the doctor's macOS filevault WARN, allowed only when the leg read
+//     `fdesetup status` as exactly "FileVault is Off." and the WARN is the "FileVault is Off, so the secrets stored in"
+//     line (`fileVaultState`, `fileVaultAllowance`, the `fileVaultOff` flag), and the driver asking it on macOS legs only.
 // The pins are text reads on purpose: those scripts only run on a CI runner, so a red here is the only warning that a
 // line the leg depends on went missing.
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
@@ -789,6 +792,53 @@ describe('the install driver: lib.mjs', () => {
       expect(failDisk.reason).toContain('failing check: FAIL disk:');
       expect(lib.doctorVerdict(0, lines('PASS tmux: ok', DISK_TMP.trim()), { tmpIsTmpfs: true }).reason).toContain('gh_auth');
     });
+    // Fix round 3 addendum (D-9599, call 5168): hosted macOS runners run with FileVault off, so the doctor's darwin check
+    // WARNs there. The driver allows that one WARN only when it read `fdesetup status` on the leg and the first line was
+    // exactly "FileVault is Off." AND the WARN line is the "FileVault is Off, so the secrets stored in" shape.
+    const FV_OFF = 'WARN filevault: FileVault is Off, so the secrets stored in ~/.cc-secrets, ~/.ccrc/linear sit unencrypted and any copy of this disk holds them\n  remedy: turn FileVault on in System Settings\n';
+    const FV_OTHER: Array<[string, string]> = [
+      ['FileVault is turning off', 'WARN filevault: FileVault is turning off (fdesetup status: Decryption in progress), so the secrets stored in ~/.cc-secrets will sit unencrypted'],
+      ['fdesetup is not on PATH', 'WARN filevault: fdesetup is not on PATH, so whether FileVault is on was not measured'],
+      ['fdesetup status answered something else', "WARN filevault: fdesetup status answered 'nothing', so whether FileVault is on was not measured"],
+      ['the Off sentence only further into the line', 'WARN filevault: note: FileVault is Off, so the secrets stored in ~/.cc-secrets sit unencrypted'],
+    ];
+    it('a filevault WARN of the "FileVault is Off" shape is expected only when the leg read FileVault as Off (D-9599)', () => {
+      expect(lib.doctorVerdict(0, ok + FV_OFF, { fileVaultOff: true })).toMatchObject({ ok: true, reason: '', warnNames: ['filevault', 'gh_auth'] });
+    });
+    it.each([
+      ['no third argument', undefined],
+      ['an empty object', {}],
+      ['fileVaultOff false', { fileVaultOff: false }],
+      ['fileVaultOff null (the probe failed)', { fileVaultOff: null }],
+      ['a truthy word that is not true', { fileVaultOff: 'Off' as never }],
+      ['only the tmpfs flag', { tmpIsTmpfs: true }],
+    ])('the Off filevault WARN is unexpected with %s', (_name, allow) => {
+      const v = lib.doctorVerdict(0, ok + FV_OFF, allow);
+      expect(v.ok).toBe(false);
+      expect(v.reason).toContain('unexpected warning: WARN filevault: FileVault is Off');
+    });
+    it.each(FV_OTHER)('every other filevault WARN stays unexpected even when the box reads Off: %s', (_name, line) => {
+      const v = lib.doctorVerdict(0, `${ok}${line}\n`, { fileVaultOff: true });
+      expect(v.ok).toBe(false);
+      expect(v.reason).toContain(`unexpected warning: ${line}`);
+    });
+    it('the two allowances are separate: Off does not allow the disk WARN, and tmpfs does not allow the filevault WARN', () => {
+      expect(lib.doctorVerdict(0, ok + DISK_TMP, { fileVaultOff: true }).ok).toBe(false);
+      expect(lib.doctorVerdict(0, ok + FV_OFF, { tmpIsTmpfs: true }).ok).toBe(false);
+      expect(lib.doctorVerdict(0, ok + DISK_TMP + FV_OFF, { tmpIsTmpfs: true, fileVaultOff: true })).toMatchObject({ ok: true, reason: '' });
+    });
+    it('what the leg measured of FileVault is added beside an unexpected filevault WARN, and only then', () => {
+      const failed = lib.doctorVerdict(0, ok + FV_OFF, { fileVaultOff: false, fileVaultMeasured: 'the state of FileVault could not be measured: fdesetup status exited 1' });
+      expect(failed.ok).toBe(false);
+      expect(failed.reason).toContain('what was measured of FileVault: the state of FileVault could not be measured: fdesetup status exited 1');
+      expect(lib.doctorVerdict(0, ok + FV_OFF, { fileVaultOff: true, fileVaultMeasured: 'FileVault is Off' }).reason).toBe('');
+      expect(lib.doctorVerdict(0, ok, { fileVaultOff: false, fileVaultMeasured: 'FileVault is On' }).reason).toBe('');
+    });
+    it('lib.mjs cites D-9599 and call 5168 where it allows the filevault WARN', () => {
+      const source = text('lib.mjs');
+      expect(source).toContain('D-9599');
+      expect(source).toContain('call 5168');
+    });
     it('lib.mjs says why the two warnings are expected, citing D-9597 and D-9598', () => {
       const source = text('lib.mjs');
       expect(source).toContain('D-9597');
@@ -875,6 +925,58 @@ describe('the install driver: lib.mjs', () => {
       expect(failed.tmpIsTmpfs).toBe(false);
       expect(failed.measured).toBe('the filesystem of /tmp could not be measured: df -P /tmp exited 255');
       expect(failed.line).toContain('df -P /tmp exited 255');
+      expect(failed.line).toContain('not expected');
+    });
+  });
+
+  // Fix round 3 addendum (D-9599, call 5168): what `fdesetup status` said on a macOS leg.
+  describe('fileVaultState and fileVaultAllowance', () => {
+    it('reads On and Off from the first line, which must be exactly "FileVault is On." or "FileVault is Off."', () => {
+      expect(lib.fileVaultState('FileVault is On.\n')).toEqual({ state: 'on', reason: '' });
+      expect(lib.fileVaultState('FileVault is Off.\n')).toEqual({ state: 'off', reason: '' });
+      // CRLF, a colour escape and leading blank lines do not change the first line
+      expect(lib.fileVaultState('\r\n\u001b[1mFileVault is Off.\u001b[0m\r\n')).toEqual({ state: 'off', reason: '' });
+      // a later line does not change it either: Off with a deferred-enablement note is still Off
+      expect(lib.fileVaultState('FileVault is Off.\nDeferred enablement appears to be active for user "x".\n').state).toBe('off');
+    });
+    it('answers null with the reason when decryption is in progress, wherever the line stands (the doctor reads it first)', () => {
+      for (const t of ['FileVault is Off.\nDecryption in progress: "Decrypting" 42%\n', 'FileVault is On.\nDecryption in progress: 7%\n']) {
+        const r = lib.fileVaultState(t);
+        expect(r.state, t).toBeNull();
+        expect(r.reason).toContain('Decryption in progress');
+      }
+    });
+    it.each([
+      ['empty text', '', 'printed nothing'],
+      ['blank lines only', '\n  \n', 'printed nothing'],
+      ['garbage', 'zsh: command not found: fdesetup\n', 'answered'],
+      ['the Off sentence without its full stop', 'FileVault is Off\n', 'answered'],
+      ['the Off sentence with more on its line', 'FileVault is Off. (maybe)\n', 'answered'],
+      ['the right sentence on a later line only', 'warning: something\nFileVault is Off.\n', 'answered'],
+    ])('answers null with a reason for %s', (_name, input, reason) => {
+      const r = lib.fileVaultState(input);
+      expect(r.state).toBeNull();
+      expect(r.reason).toContain(reason);
+    });
+    it('answers null with a reason for text that is not text at all', () => {
+      expect(lib.fileVaultState(undefined as never)).toMatchObject({ state: null });
+      expect(lib.fileVaultState(null as never).reason).not.toBe('');
+    });
+
+    it('fileVaultAllowance: only a measured Off allows the filevault WARN, and every answer says what was measured', () => {
+      expect(lib.fileVaultAllowance({ state: 'off', reason: '' })).toEqual({
+        fileVaultOff: true,
+        measured: 'FileVault is Off',
+        line: "FileVault is Off, so the doctor's filevault WARN is expected (D-9599)",
+      });
+      const on = lib.fileVaultAllowance({ state: 'on', reason: '' });
+      expect(on.fileVaultOff).toBe(false);
+      expect(on.measured).toBe('FileVault is On');
+      expect(on.line).toBe("FileVault is On, so the doctor's filevault WARN is not expected (D-9599)");
+      const failed = lib.fileVaultAllowance({ state: null, reason: 'fdesetup status exited 1' });
+      expect(failed.fileVaultOff).toBe(false);
+      expect(failed.measured).toBe('the state of FileVault could not be measured: fdesetup status exited 1');
+      expect(failed.line).toContain('fdesetup status exited 1');
       expect(failed.line).toContain('not expected');
     });
   });
@@ -1260,7 +1362,7 @@ describe('the install driver: lib.mjs', () => {
       const measure = body.indexOf('measureTmpFs(ctx)');
       expect(measure).toBeGreaterThan(-1);
       expect(measure).toBeLessThan(body.indexOf('doctor\', 5 * MIN)'));
-      expect(body).toMatch(/lib\.doctorVerdict\(run\.code, run\.stdout, \{ tmpIsTmpfs: \w+\.tmpIsTmpfs, measured: \w+\.measured \}\)/);
+      expect(body).toMatch(/lib\.doctorVerdict\(run\.code, run\.stdout, \{ tmpIsTmpfs: \w+\.tmpIsTmpfs, measured: \w+\.measured, [^}]*\}\)/);
       expect(body).toMatch(/say\(\w+\.line\)/);
       // the measurement is the box's own df and mount, read through lib.tmpFsType, never decided from a name
       const fn = source.slice(source.indexOf('async function measureTmpFs'), start);
@@ -1269,6 +1371,31 @@ describe('the install driver: lib.mjs', () => {
       expect(fn).toContain('lib.tmpFsType(');
       expect(fn).toContain('lib.tmpAllowance(');
       expect(fn).not.toMatch(/ctx\.linux|process\.platform|ctx\.args\.platform/);
+    });
+
+    // Fix round 3 addendum (D-9599, call 5168): FileVault is asked on macOS legs only, before the doctor.
+    it('fix round 3 (D-9599): `fdesetup status` is asked once, on macOS legs only, before the doctor runs, and its allowance reaches doctorVerdict', () => {
+      const source = text('drive.mjs');
+      const start = source.indexOf('async function assertDoctor');
+      expect(start).toBeGreaterThan(-1);
+      const body = source.slice(start, source.indexOf('// ───', start));
+      // the call site decides the platform: Linux gets null, and no question is asked there
+      const call = body.indexOf('ctx.linux ? null : await measureFileVault(ctx)');
+      expect(call, 'the macOS-only call').toBeGreaterThan(-1);
+      expect(call).toBeLessThan(body.indexOf('doctor\', 5 * MIN)'));
+      expect(body).toMatch(/say\(\w+\.line\)/);
+      expect(body).toMatch(/fileVaultOff: \w+\?\.fileVaultOff === true, fileVaultMeasured: \w+\?\.measured \?\? ''/);
+      // the one place the command is written is measureFileVault, through the same probe as every other question
+      const fnStart = source.indexOf('async function measureFileVault');
+      expect(fnStart).toBeGreaterThan(-1);
+      const fn = source.slice(fnStart, start);
+      expect(fn).toContain("probe(ctx, 'fdesetup status')");
+      expect(fn).toContain('lib.fileVaultState(');
+      expect(fn).toContain('lib.fileVaultAllowance(');
+      const codeLines = source.split('\n').filter((l) => !/^\s*(\/\/|\/?\*)/.test(l));
+      expect(codeLines.filter((l) => l.includes("'fdesetup status'"))).toHaveLength(1);
+      // a failed or non-Off reading is an answer that allows nothing and says why, never a throw
+      expect(fn).not.toContain('throw');
     });
 
     it('the package pins node-pty 1.1.0 exactly, and nothing else', () => {
