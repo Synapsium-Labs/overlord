@@ -599,5 +599,8 @@
   "pwa/src/overlord/consentWords.ts#consentPickersShown": 1,
   "pwa/src/overlord/consentWords.ts#consentLanesNotLive": 1,
   "pwa/src/overlord/consentWords.ts#consentLanesToPost": 1,
-  "pwa/src/overlord/startLine.ts#laneArmKeyOf": 1
+  "pwa/src/overlord/startLine.ts#laneArmKeyOf": 1,
+  "server/src/coord/operatorRequestTaps.ts#operatorTapPlan": 1,
+  "server/src/coord/operatorRequestTaps.ts#racedActOutcomes": 1,
+  "server/src/coord/operatorRequestTaps.ts#requestGroupOf": 1
 }
