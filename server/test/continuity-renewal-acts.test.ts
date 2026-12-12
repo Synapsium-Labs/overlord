@@ -1003,7 +1003,7 @@ describe('the degraded item stands for its stay in any state (wave 352, slug deg
     f.restart();
     f.t.advance(PERIOD);
     const r = f.pass();
-    expect(raises(r).map((p) => p.act)).toEqual([{ kind: 'raise-item', why: 'its renewal did not complete' }]);
+    expect(raises(r).map((p) => p.act)).toEqual([{ kind: 'raise-item', why: 'its renewal did not complete', standing: true }]);
     await f.act(r.planned);
     expect(f.s.db.prepare(`${DEGRADED_ITEMS.replace(' ORDER BY id', '')} AND program = 'prog-a' AND raisedBy = ? ORDER BY id`).all(COORD))
       .toEqual([{ state: 'open' }]);
@@ -1036,7 +1036,7 @@ describe('the degraded item stands for its stay in any state (wave 352, slug deg
     lost = false;
     f.t.advance(PERIOD);
     const r = f.pass();
-    expect(raises(r).map((p) => p.act)).toEqual([{ kind: 'raise-item', why: 'its renewal did not complete' }]);
+    expect(raises(r).map((p) => p.act)).toEqual([{ kind: 'raise-item', why: 'its renewal did not complete', standing: true }]);
     await f.act(r.planned);
     expect(f.s.db.prepare(DEGRADED_ITEMS).all()).toEqual([{ state: 'done' }, { state: 'open' }]);
   });
@@ -1408,7 +1408,55 @@ describe('the write-set before a renewal (designation B, Task 10: RenewalActsDep
     const [item] = f.s.db.prepare('SELECT why, how FROM operator_items').all() as { why: string; how: string }[];
     expect(item!.why).toContain('degraded to the chat rung');
     expect(item!.how).not.toContain('account set');
-    expect(item!.how).toContain('waits until that hold-off ends');
+    // Review 5795 N2: and it claims neither a named reason nor a hold-off: this generation was stepped to degraded with none.
+    expect(f.gen().holdOffUntilObservedMs).toBeNull();
+    expect(item!.how).toContain('Its renewal did not complete, and the reason was not recorded.');
+    expect(item!.how).toContain('it starts at once unless a hold-off is current');
+    expect(item!.how).not.toContain('Read the reason above');
+    expect(item!.how).not.toContain('within 10 minutes of this item waits');
+  });
+
+  it('review 5795 N1: an Overlord\'s exit 6 that goes back to active raises its own item, which says it is back at work and never that it is degraded or on the chat rung', async () => {
+    const f = await overlordAtRest();
+    f.host.answers = [{ kind: 'kill-failed' }];
+    const r = await run(f, await owedRenew(f, 'overlord'));
+    expect(r).toMatchObject({ raised: 1 });
+    expect(f.gen()).toMatchObject({ state: 'active', proven: true });
+    const all = f.s.db.prepare('SELECT program, title, why, how FROM operator_items').all() as { program: string; title: string; why: string; how: string }[];
+    expect(all).toHaveLength(1);
+    expect(all[0]!.program).toBe(OVERLORD_ITEM_PROGRAMME);
+    expect(all[0]!.title.startsWith(renewalItemPrefix(COORD, 1, 'kill-failed'))).toBe(true);
+    for (const text of [all[0]!.title, all[0]!.why, all[0]!.how]) {
+      expect(text).not.toMatch(/degraded/);
+      expect(text).not.toMatch(/chat rung/);
+    }
+    expect(all[0]!.why).toContain('could not end the conversation (exit 6)');
+    expect(all[0]!.why).toContain('The Overlord is back at work on its current conversation.');
+    expect(all[0]!.how).toContain('check that it is working');
+  });
+
+  it('review 5795 N3: a passing refusal that degrades an unproven generation (a hard due from degraded, then the limits unread) reads the role\'s own how lines, never the refusal\'s remedy', async () => {
+    const f = await overlordAtRest();
+    const g = f.gen();
+    if (!f.s.stepGeneration(g.id, genExpectOf(g), { ...GEN_ACTIVE, state: 'degraded', proven: false }, true, f.t.ports.clock.wall()).changed) throw new Error('not stepped');
+    const passing: BeforeRenew = async () => ({ ok: false, step: 'facts', detail: 'the limits could not be read', lasting: false });
+    let renews: PlannedAct[] = [];
+    for (let k = 1; k <= 6 && renews.length === 0; k++) {
+      f.t.advance(PERIOD);
+      const p = f.pass(() => hardCap());
+      renews = p.planned.filter((x) => x.act.kind === 'renew');
+      // The standing raise is left out, so the item read below is the passing refusal's own.
+      if (renews.length === 0) await run(f, p.planned.filter((x) => x.act.kind !== 'raise-item'));
+    }
+    expect(renews).toHaveLength(1);
+    expect(items(f)).toBe(0);
+    const r = await run(f, renews, passing);
+    expect(r).toMatchObject({ renewed: 0, failed: 1, raised: 1 });
+    expect(f.gen()).toMatchObject({ state: 'degraded', proven: false });
+    const [item] = f.s.db.prepare('SELECT why, how FROM operator_items').all() as { why: string; how: string }[];
+    expect(item!.why).toContain('the limits could not be read');
+    expect(item!.how).not.toContain('Settings › The Overlord');
+    expect(item!.how).toContain('Read the reason above');
   });
 
   it('is asked once per try: a second try asks again', async () => {

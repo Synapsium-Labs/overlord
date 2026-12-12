@@ -44,7 +44,7 @@ import { generationStep, type GenEvent } from './generationMachine.js';
 import type { ActTarget, PlannedAct } from './generationsLane.js';
 import {
   FIRST_PROMPT_OF_ROLE, RENEWAL_HANDOVER_SUBJECT, RENEWAL_ITEM_HOME, RENEWAL_MAIL_OF_ROLE, SPOT_PROBE_SUBJECT, actsOfStep, answerActs, handoverInRenewal,
-  itemAboutOf, itemStandsWords, itemsToSettle, renewAnswerEvent, itemProgrammeOf, renewalItemPrefix, renewalItemStanding, type ItemAbout, type RenewalAct,
+  itemAboutOf, itemWordsOf, itemsToSettle, renewAnswerEvent, itemProgrammeOf, renewalItemPrefix, renewalItemStanding, type ItemAbout, type RenewalAct,
   type SealWindow,
 } from './renewalFeed.js';
 import {
@@ -52,6 +52,7 @@ import {
 } from './renewalPreCall.js';
 import type { RenewResult, SessionHost } from './sessionHost.js';
 import type { AttemptAction, DesignationRead, SettleFact } from '../../../shared/overlord-designation.js';
+import type { GenerationState } from '../../../shared/continuity.js';
 
 /** The renewal item's title (`renewalItemPrefix` and the reason). */
 export const degradedItemTitle = (sessionId: string, n: number, why: string, about?: ItemAbout): string =>
@@ -310,7 +311,7 @@ async function renew(deps: RenewalActsDeps, t: ActTarget, tryN: number, r: Count
   const written = deps.coord.answerRenewCall(key, answer.kind);
   if (!written.ok) say(`try ${tryN}'s answer (${answer.kind}) could not be recorded on its claim`);
   if (answer.kind === 'started') r.renewed += 1; else say(`try ${tryN}: ${answer.kind}${'reason' in answer ? ` (${answer.reason})` : 'detail' in answer ? ` (${answer.detail})` : ''}`);
-  for (const extra of answerActs(answer)) await actOnce(deps, t, extra, r);
+  for (const extra of answerActs(answer, answer.kind === 'kill-failed' ? nextOnAnswer(deps, t, tryN, answer) : null)) await actOnce(deps, t, extra, r);
   if (await feedAnswer(deps, t, tryN, answer, r, say) === 'unread') r.failed += 1;
 }
 
@@ -324,13 +325,29 @@ function feedAnswer(deps: RenewalActsDeps, t: ActTarget, tryN: number, answer: R
   return feedEvent(deps, t, tryN, renewAnswerEvent(answer), itemAboutOf(answer.kind), r, say);
 }
 
+/** A try's own generation, read again: only the same live try (`clearing`, the episode and the try) takes that try's events. */
+type TryRead = { readonly kind: 'unread'; readonly detail: string } | { readonly kind: 'moved' } | { readonly kind: 'here'; readonly g: GenRow };
+function tryGeneration(deps: RenewalActsDeps, t: ActTarget, tryN: number): TryRead {
+  const now = reread(deps, t.genId);
+  if (now.kind === 'unread') return now;
+  const g = now.kind === 'live' ? now.g : null;
+  return g === null || g.state !== 'clearing' || g.enteredAt !== t.episode || g.attempts !== tryN ? { kind: 'moved' } : { kind: 'here', g };
+}
+
+/** The state the machine steps a try's generation to on an answer, or null when the try's generation could not be read or
+ *  moved on: exit 6's item says where the generation goes by it (`answerActs`, review 5795 N1). */
+function nextOnAnswer(deps: RenewalActsDeps, t: ActTarget, tryN: number, answer: RenewResult): GenerationState | null {
+  const here = tryGeneration(deps, t, tryN);
+  return here.kind === 'here' ? generationStep(genViewOf(here.g, true), renewAnswerEvent(answer)).next.state : null;
+}
+
 /** Feed one event of a try to the machine, keyed to that try (`feedAnswer`'s rule, and wave 361's refusal before the call). */
 async function feedEvent(deps: RenewalActsDeps, t: ActTarget, tryN: number, event: GenEvent, about: ItemAbout | undefined, r: Counts,
   say: (l: string) => void): Promise<Fed> {
-  const now = reread(deps, t.genId);
+  const now = tryGeneration(deps, t, tryN);
   if (now.kind === 'unread') { say(`try ${tryN}'s answer was not fed: the generation could not be read (${now.detail})`); return 'unread'; }
-  const g = now.kind === 'live' ? now.g : null;
-  if (g === null || g.state !== 'clearing' || g.enteredAt !== t.episode || g.attempts !== tryN) { say(`try ${tryN}'s answer was not fed: the generation moved on`); return 'moved'; }
+  if (now.kind === 'moved') { say(`try ${tryN}'s answer was not fed: the generation moved on`); return 'moved'; }
+  const g = now.g;
   const step = generationStep(genViewOf(g, true), event);
   if (!step.changed) return 'unchanged';
   if (!deps.coord.stepGeneration(g.id, genExpectOf(g), step.next, true, deps.now()).changed) { say(`try ${tryN}'s answer was not written`); return 'unwritten'; }
@@ -446,10 +463,11 @@ function raiseDegraded(deps: RenewalActsDeps, t: ActTarget, a: Extract<RenewalAc
   const now = deps.now();
   const prefix = renewalItemPrefix(t.sessionId, t.n, a.about);
   if (renewalItemStanding(deps.coord.itemsTitledFrom(program, t.sessionId, prefix), prefix, stay)) { r.skipped += 1; return; }
+  const words = itemWordsOf(a, home);
   deps.coord.raiseItem({
     program, runId: null, raisedBy: t.sessionId, kind: 'do', title: degradedItemTitle(t.sessionId, t.n, a.why, a.about),
-    why: `The renewal of ${t.sessionId} did not complete (${a.why}). ${itemStandsWords(a.about, home.degraded)}`,
-    how: [...(a.refused === true && home.refusedHow !== undefined ? home.refusedHow : home.how)],
+    why: `The renewal of ${t.sessionId} did not complete (${a.why}). ${words.stands}`,
+    how: [...words.how],
     options: null, neededBy: 'soon', soonLabel: home.soonLabel, secretSlot: null,
     // The ask list (collaboration spec §4.3, D-9315): an item with no action names its class; whether the session works is a
     // fact only the operator can check.

@@ -3,7 +3,7 @@
 Ticket: `overlord-renew-refusal-loops`. Coordinator's call 5020. Spec: `docs/superpowers/specs/2026-11-09-overlord-design.md`
 §3.3.11 (Table 3.3.11a) and H13. This note covers part A, the surfacing. Part B, the cause behind the live refusals, waits on
 the server's log lines (the coordinator's item 1125, which replaced 1123) and is not in this pull request. Fix round 1 (review
-5778, F1 to F7) is folded in below.
+5778, F1 to F7) and fix round 2 (review 5795, N1 to N4) are folded in below.
 
 ## The fault
 
@@ -74,17 +74,36 @@ and returned. Nothing was claimed, answered or fed to the machine, so:
     `the renewal was refused before its call: <step words> (<detail>)`, through `degradeWhy`.
   - The Overlord's words (review 5778 F3 and F7 (a)). For an Overlord, `degraded` is the chat rung: no holds and no acts until
     it renews. A lasting refusal therefore takes a proven, working Overlord down to the chat rung, and the item says so in
-    place of "keeps working" (`RenewalItemHome.degraded`, through `itemStandsWords`). Its how lines depend on the cause: a
-    refusal before the call (the act's `refused` mark, set by `actsOfStep` only for that event) reads the refusal lines (fix
-    the binding, the account set or the model class in Settings › The Overlord, then Renew now, and a standing hard trigger
-    tries again once per hold-off); any other cause (a failed second probe round, a deadline, a lost raise's standing
-    re-raise) reads lines true of any cause (read the reason, then Renew now, or its next hard trigger). Both say that a Renew
-    now inside the 600 s hold-off waits until the hold-off ends: the permit refuses every due while it stands.
+    place of "keeps working" (`RenewalItemHome.degraded`). One L1 chooser, `renewalFeed.ts#itemWordsOf`, picks an item's words
+    from its act, and the raise only writes them. The how lines depend on the cause:
+    - A lasting refusal before the call reads the refusal lines: fix the binding, the account set or the model class in
+      Settings › The Overlord, then Renew now, and a standing hard trigger tries again once per hold-off. The act's `refused`
+      mark says so, and `actsOfStep` sets it only for a lasting refusal (review 5795 N3). A passing refusal that degrades an
+      unproven generation (a Renew now from `degraded`, then the limits unread) heals itself, so it reads the role's own lines.
+    - A degrade step for any other cause (a failed second probe round, a deadline, a passing refusal) reads lines true of any
+      degrade step: read the reason, then Renew now, or its next hard trigger. Both these and the refusal lines say that a
+      Renew now inside the 600 s hold-off waits until the hold-off ends, because a degrade step sets the hold-off and the
+      permit refuses every due while it stands.
+    - The standing re-raise (`standingActs`, marked `standing`, review 5795 N2) knows no cause and sets no hold-off, so it
+      claims neither: its lines say the renewal did not complete and the reason was not recorded, and that a Renew now starts
+      at once unless a hold-off is current.
+  - Exit 6's own item (review 5795 N1). `answerActs` raises it on a `kill-failed` answer, before the answer is fed, and it is
+    not always a degrade's: `hostFailed` sends a proven generation back to `active`, one ccd already ended to `clearing` for
+    another try, and only an unproven one to `degraded`. So the act asks the machine for the step this answer feeds
+    (`renewalActs.ts`, the try's generation re-read under the feed's own key, then `generationStep`), and the item carries the
+    role's `degraded` sentence only where that step degrades it. Anywhere else it is marked `after` and says where the
+    generation goes. The Overlord's words: back at work on its current conversation, the renewal tried again, or not read
+    where the re-read fails or the try moved on. Its how lines are to check that it is working. The coordinator has no `killed`
+    words, so its exit-6 item is unchanged. The ruling said the direct raise never carries the degraded sentence; it carries it
+    in the one case where the step degrades, because the step's own raise then finds this item standing (the same
+    `stopped its unit` prefix, still open) and raises none. Leaving the sentence off there would tell the operator that a
+    degraded Overlord was not degraded.
   - The first pass after deploy (review 5778 F3, measured). Before this wave the lane's standing check answered
     `no-programme` for every Overlord generation, so a generation already degraded when this wave deploys has no item. On the
     first pass after deploy the standing check finds none and raises one item for it, once (the standing case in the acts
-    suite pins it: one item on the Overlord's items programme, none on the next pass, in the any-cause words). So the deploy
-    raises one item per Overlord generation that is already degraded, and none for one that is not.
+    suite pins it: one item on the Overlord's items programme, none on the next pass, in the standing raise's words, with no
+    hold-off standing). So the deploy raises one item per Overlord generation that is already degraded, and none for one that
+    is not.
 
 No second mechanism was added, so there is no "legitimately different" note. The readiness lane's item kinds were weighed and
 set aside: a new kind needs a CHECK-constraint table rebuild, and the renewal item owner already had the raise, the standing
@@ -95,9 +114,9 @@ re-raise and the late-proof settle.
 | Arm | Where it is pinned |
 |---|---|
 | A1 feed | `continuity-renewal-acts.test.ts`: a passing refusal goes back to active with its hold-off and owes no renew; a lasting one degrades and raises; a generation moved to another try while `beforeRenew` ran is not fed, and an unreadable re-read is not fed and is logged as the read (review 5778 F4) |
-| A2 machine | `sim/renewalDeciderSets.ts` (the exhaustive oracle, 1152 × 21 cases, three new rules; mutants G23 to G26); `overlord-renew-refusal.test.ts` (the walk to clearing, no soft due moves the degraded view, Renew now asks no handover); `continuity-renewal-acts.test.ts` (review 5778 F2, on an Overlord generation row: the soft half, past the hold-off a soft due leaves it degraded with no ask and no new item, with a control showing the same soft due drains one at rest; the hard half, the measured cycle under a standing hard cap, one item, no ask) |
+| A2 machine | `sim/renewalDeciderSets.ts` (the exhaustive oracle, its 1152 views by every event in `GEN_EVENTS`, three new rules; mutants G23 to G26); `overlord-renew-refusal.test.ts` (the walk to clearing, no soft due moves the degraded view, Renew now asks no handover); `continuity-renewal-acts.test.ts` (review 5778 F2, on an Overlord generation row: the soft half, past the hold-off a soft due leaves it degraded with no ask and no new item, with a control showing the same soft due drains one at rest; the hard half, the measured cycle under a standing hard cap, one item, no ask) |
 | A3 steps | `overlord-lane-port.test.ts` (each step and its `lasting`, the lost write, the class write, the facts refusal); `overlord-restart-deadline.test.ts` (`renewalSetOf`'s `lasting` per refusal); `overlord-renew-refusal.test.ts` (the body's `lost` mark, the words, a write before the first caps evidence reads lasting) |
-| A4 item | `continuity-renewal-acts.test.ts` (the item on the Overlord's programme, no label, not a renewal item, the chat rung and the refusal's how lines; the standing raise, also the first pass after deploy, in the any-cause words; the late-proof settle; another role skipped); `overlord-renew-refusal.test.ts` (`RENEWAL_ITEM_HOME` per role); `sim/renewalActSets.ts` (`actsOfStep` raises with the words, and marks only a refusal's item `refused`) |
+| A4 item | `continuity-renewal-acts.test.ts` (the item on the Overlord's programme, no label, not a renewal item, the chat rung and the refusal's how lines; the standing raise, also the first pass after deploy, in its own words, with no hold-off standing (review 5795 N2); an Overlord's exit 6 back to active, whose item never says degraded or the chat rung (N1); a passing refusal that degrades an unproven generation, in the role's own lines (N3); the late-proof settle; another role skipped); `overlord-renew-refusal.test.ts` (`RENEWAL_ITEM_HOME` per role); `sim/renewalActSets.ts` (`actsOfStep` raises with the words and marks only a lasting refusal's item `refused`; `answerActs` by the step's next state; `itemWordsOf` for every act, both roles) |
 
 Two guards the first fast run caught, both fixed in the second push. `mail-routes.test.ts`'s code census now admits the step
 words through `isBeforeRenewStep`, derived from `BEFORE_RENEW_STEP_WORDS`. The generations lane no longer imports the acts, so
@@ -108,6 +127,15 @@ The census (review 5778, the reviewer's check 7, measured). The census reads onl
 admitted them. `isBeforeRenewStep` answers yes for all four step words, but the census can only ever ask it about
 `set-write` and `class-write`. Neither appeared in `server/src/coord` before this wave, so the census now admits exactly
 those two words, and a future hyphenated step joins them by being added to the map.
+
+The exhaustive oracle's count (review 5795 N4, ruled). The case asserted `views.length * GEN_EVENTS.length`, which moved when
+this wave added two events. Of the two choices the ruling offered, it now asserts the views alone, `views.length` is 1152, which
+this wave does not change, and the events are the table's own `GEN_EVENTS`, with no count written anywhere. No literal count
+was raised.
+
+The lost-call predicate in `overlordBody.ts` (`res.ran === false || cutShort(res) !== false`, written at the create and at the
+route write; the review's whole-branch nit) is left as it is. No exported predicate exists to import in one line, and a local
+helper for two sites in one file would be a new name for no reader.
 
 ## The mutation table
 
@@ -139,10 +167,15 @@ rest were run by hand (each applied, the named tests run, the edit reverted, the
 | M17 | the item ignores the refusal's how lines (F3) | killed | a lasting refusal … raises one item … |
 | M18 | every item reads the refusal's how lines (F3) | killed | the standing check … in words true of any cause |
 | M19 | the item drops the role's chat-rung sentence (F3) | killed | both of the above |
-| S8 | `actsOfStep` never marks a refusal's item (F3) | killed | the feed set in `mutation-floors.test.ts` (`sim/renewalActSets.ts`) |
+| S8 | `actsOfStep` never marks a lasting refusal's item (F3) | killed | the feed set in `mutation-floors.test.ts` (`sim/renewalActSets.ts`) |
 | S9 | `actsOfStep` marks every item a refusal (F3) | killed | the same |
+| S10 | `actsOfStep` marks every refusal, a passing one too (review 5795 N3) | killed | the same; and by hand, the acts suite's passing-refusal case (N3) |
+| S11 | the degraded sentence put back on exit 6's own item (N1) | killed | the same; and by hand, the acts suite's Overlord exit-6 case (N1) |
+| S12 | exit 6's item always a degrade's, whatever the step (N1) | killed | the same |
+| S13 | the standing raise unmarked, so it reads the degrade step's lines (N2) | killed | the same; and by hand, the acts suite's standing case and the two lost-raise controls |
 
-Twenty-five of twenty-five killed. M14 needs a word: a soft due is kept out of `degraded` twice, by the feed's filter
+Twenty-nine of twenty-nine killed. Mutant A5 (exit 6 raises no item) keeps its meaning; its text follows `answerActs`' new
+first line. M14 needs a word: a soft due is kept out of `degraded` twice, by the feed's filter
 (`renewalFeed.ts`, `f.state === 'degraded' && f.due.cls === 'hard'`) and by the machine. Each guard's own mutant is already in
 the floors and killed there, the feed's as `F4 a soft due from degraded` and the machine's as G6. One alone leaves the acts
 suite green, because the other guard still holds, so M14 is the joint mutant (both removed), which the soft half kills. The soft
@@ -161,7 +194,11 @@ text does not change. The coordinator folds the spec edit (and, by its fold note
 ## Known limits
 
 - If the item's raise is lost (a crash between the degrade and the raise), the lane's standing check raises it again on a later
-  pass, but with the generic words ("its renewal did not complete"): the refusal's words live only in the degrade's event.
+  pass, but with the standing raise's words (the renewal did not complete, and the reason was not recorded): the refusal's
+  words live only in the degrade's event.
+- Exit 6's item reads where the generation goes from the machine's step on the generation as re-read just before the answer is
+  fed. If something moves the generation between that read and the feed, the feed sees it moved on and steps nothing, and the
+  item's words describe a step that did not happen. Both reads are in one act, a few store reads apart.
 - `lasting` is a classification of today's refusals. The passing ones (a designation read that keeps answering unmeasured, a
   `facts` refusal, a route write whose call was lost) send a proven generation back to `active` with a hold-off, raise no
   item, and ask for a handover again after every hold-off, so the burst remains for those causes (with a log line each try).
