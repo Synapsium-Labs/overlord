@@ -6,7 +6,8 @@
 //
 // THE SCRUB. The scrubbed answer becomes a fixture of a public repository, so every real value in it is a deterministic
 // stand-in inside one answer: the same real value always maps to the same stand-in, assigned in the order the capture meets them
-// (the slots, then each slot's calls in order, a call's nodes before its body). Workspaces are `workspace-1`, `workspace-2`… (a
+// (each slot's head, then the URLs, then each slot's calls in order, a call's nodes before its body, and last every failed call's
+// error codes, which register no word of their own). Workspaces are `workspace-1`, `workspace-2`… (a
 // workspace's URL key `workspace-1-key`); team keys `TEAM-A`, `TEAM-B`…; identifiers `TEAM-A-1`, `TEAM-A-2`… under their team's
 // stand-in, in the issue identifier grammar the shaper accepts (`LINEAR_IDENTIFIER_SHAPE`, `ops.ts`: either case, underscores, a
 // key of up to sixteen characters), whether or not a node named the team; the issues the nodes name `issue-1`, `issue-2`…; any
@@ -26,8 +27,9 @@
 // table refused or a 4xx other than a 401, a 403 or a 429: `callLinear` hands back an `errors` body for those alone, and answers a
 // rate limit (a 429, or a `RATELIMITED` code on any status), a 5xx, a 401 and a 403 by their status alone, with no body (review
 // 5767's A2, review 5770's F2). A code holding a known word, whole or as
-// underscore-separated segments, is that word's stand-in whole (`StandIns.code`, review 5770's F1). Known means known when the
-// code is scrubbed: a team key first met in a later call's node leaves an earlier call's code verbatim (review 5797's A2).
+// underscore-separated segments, is that word's stand-in whole (`StandIns.code`, review 5770's F1). The codes are scrubbed after
+// everything else, so known means known anywhere in the capture: a team key first met in a later call, in its nodes or its body's
+// strings, is a stand-in in an earlier failed call's code too (review 5797's A2).
 //
 // THE ONCE-ONLY RULE. The capture is taken once: a record that names one, finished or still being taken, refuses every later
 // call `capture-taken`, naming when and by whom (the stand-in), and carrying the stored capture to a coordinator of the project it
@@ -182,10 +184,10 @@ class StandIns {
 
   /** A GraphQL error code (review 5770's F1). `_` is a word character, so `text`'s known-word border never falls inside a code: a
    *  code with a known word as one or more of its underscore-separated segments (`ENG_LIMIT`, `RATE_ENG_LIMIT`, `LIMIT_ENG`, team
-   *  key `Eng`) is that word's stand-in whole, exactly as a code that is the word whole is in `text`. It knows only the words
-   *  registered when it is called: calls are scrubbed in order, so a team key first met in a later call's node is not yet known
-   *  when an earlier call's code is scrubbed, and that code stays verbatim (review 5797's A2; a follow-up wave adds a second
-   *  pass). Any other code goes through `text`; a code's grammar holds no hyphen, so no UUID or identifier is in one. */
+   *  key `Eng`) is that word's stand-in whole, exactly as a code that is the word whole is in `text`; of several, the longest. It
+   *  knows the words registered when it is called, so `scrubAttachedCapture` calls it last, once the whole capture has registered
+   *  its words (review 5797's A2). Any other code goes through `text`; a code's grammar holds no hyphen, so no UUID, identifier
+   *  or hyphenated URL key is in one, and a code registers no word of its own. */
   code(c: string): string {
     const runs = `_${c.toLowerCase()}_`;
     const word = this.knownWords().find((w) => runs.includes(`_${w.toLowerCase()}_`));
@@ -228,7 +230,10 @@ function errorCodes(body: unknown): string[] | null {
   return out.length === 0 ? null : out;
 }
 
-function scrubCall(s: StandIns, url: string, o: RawCallOutcome): AttachedCaptureCall {
+/** A failed call whose error codes wait for the end of the scrub, with the codes as its body named them. */
+type PendingCodes = { call: Extract<AttachedCaptureCall, { ok: false }>; codes: string[] };
+
+function scrubCall(s: StandIns, url: string, o: RawCallOutcome, pending: PendingCodes[]): AttachedCaptureCall {
   const u = s.url(url);
   if (o.ok) {
     const nodes: AttachedCaptureNode[] = o.nodes.map((n) => ({ issueId: s.issue(n.issueId), identifier: s.identifier(n.identifier), teamKey: s.team(n.teamKey) }));
@@ -241,9 +246,9 @@ function scrubCall(s: StandIns, url: string, o: RawCallOutcome): AttachedCapture
   if (o.maybeSent !== undefined) call.maybeSent = o.maybeSent;
   if (o.outsideTable === true) call.outsideTable = true;
   if (o.status !== undefined) call.status = o.status;
+  // The codes are scrubbed at the end of the scrub, once every word of the capture is known (`scrubAttachedCapture`).
   const codes = errorCodes(o.body);
-  // Scrub first, then cut: a value the cut would split is already a stand-in.
-  if (codes !== null) call.codes = codes.map((c) => s.code(c).slice(0, ERROR_CODE_MAX));
+  if (codes !== null) pending.push({ call, codes });
   return call;
 }
 
@@ -254,19 +259,25 @@ export function scrubAttachedCapture(raw: RawCaptureInput, meta: { at: number; p
   // Workspaces and the team keys each slot's key reaches first, in slot order, so the stand-ins follow the slots.
   const heads = raw.slots.map((slot) => ({ workspace: s.workspace(slot.workspaceId, slot.urlKey), teamKeys: slot.teamKeys.map((k) => s.team(k)) }));
   const urls = raw.urls.map((u) => s.url(u));
+  const pending: PendingCodes[] = [];
   const slots: AttachedCaptureSlot[] = raw.slots.map((slot, i) => ({
-    ...heads[i]!, calls: slot.calls.map((c) => scrubCall(s, c.url, c.outcome)),
+    ...heads[i]!, calls: slot.calls.map((c) => scrubCall(s, c.url, c.outcome, pending)),
   }));
+  // The error codes last (review 5797's A2): a team key first met in a later call, in its nodes or its body's strings, is known
+  // by now, so no earlier code keeps it. A code registers no word of its own (`StandIns.code`), so scrubbing the codes here moves
+  // no other stand-in. Scrub first, then cut: a value the cut would split is already a stand-in.
+  for (const p of pending) p.call.codes = p.codes.map((c) => s.code(c).slice(0, ERROR_CODE_MAX));
   return { project: CAPTURE_PROJECT, at: meta.at, by: CAPTURE_BY, urls, slots };
 }
 
 /** One grammar for all four body fields: letters, digits, `_` and `-`, at most 128 characters, so a name with a dot is refused
  *  here, by its shape (review 5767's A4). For `byId` and `byUuid` it is the linking doors' `IDENTITY_RE` (`policy.ts`,
- *  `routes.ts`). For `project` and `programme` it differs from those doors' project check, `isWsProject` (`shared/slug.ts`), in
- *  three ways (review 5770's F4, review 5797's F1): it refuses a dot anywhere, which `isWsProject` allows past the first
- *  character; it refuses a name past 128 characters, where `isWsProject` has no upper bound; and it accepts a leading `-`, which
- *  `isWsProject` refuses. Both take letters, digits, `_` and `-` otherwise, and both refuse an empty name. So a project whose
- *  name has a dot cannot take the capture through this door. */
+ *  `routes.ts`). The other linking doors check only `project` with `isWsProject` (`shared/slug.ts`), and none takes a
+ *  `programme`, so no door grammar exists to compare `programme` with (review 5806's A1). For `project` it differs from `isWsProject` in three ways (review 5770's F4, review 5797's
+ *  F1): it refuses a dot anywhere, which `isWsProject` allows past the first character; it refuses a name past 128 characters,
+ *  where `isWsProject` has no upper bound; and it accepts a leading `-`, which `isWsProject` refuses. Both take letters, digits,
+ *  `_` and `-` otherwise, and both refuse an empty name. So a project whose name has a dot cannot take the capture through this
+ *  door. */
 const NAME_RE = /^[A-Za-z0-9_-]{1,128}$/;
 const BODY_KEYS = ['byId', 'byUuid', 'programme', 'project'] as const;
 

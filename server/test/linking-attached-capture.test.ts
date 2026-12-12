@@ -223,8 +223,9 @@ describe('scrubAttachedCapture', () => {
 
   // Review 5770's F1: `_` is a word character, so a known word joined into a code by an underscore (`ENG_LIMIT`, team key `Eng`)
   // met no word border and was kept verbatim. A code with a known word as one of its underscore-separated runs is replaced whole
-  // by that word's stand-in, as a code that is the word whole already was, so nothing partial of the key survives. This case
-  // reds when the code takes the known-word pattern of a free string again.
+  // by that word's stand-in, as a code that is the word whole already was, so nothing partial of the key survives, whichever call
+  // of the capture meets the key first (the late-key cases below pin that). This case reds when the code takes the known-word
+  // pattern of a free string again.
   it('a code holding a known word joined by underscores, at its start, middle or end, is replaced whole by the word\'s stand-in', () => {
     const fail = (codes: string[]): RawCaptureInput['slots'][number]['calls'][number] => ({ url: url(1), outcome: {
       ok: false, word: 'linear-invalid', status: 400, body: { errors: codes.map((code) => ({ message: 'x', extensions: { code } })) },
@@ -237,6 +238,60 @@ describe('scrubAttachedCapture', () => {
     // `ENGINE` is not the word `ENG`, and a code with no known word is kept as it is.
     expect(codes).toEqual(['TEAM-A', 'TEAM-A', 'TEAM-A', 'TEAM-A', 'workspace-1-key', 'TEAM-B', 'ENGINE_LIMIT', 'INPUT_ERROR']);
     expect(JSON.stringify(c)).not.toMatch(/ENG_|_ENG|WSKEY|wskey|MY_TEAM/i);
+  });
+
+  // Review 5797's A2 (review 5806's F4 gives its exact conditions): the codes were scrubbed call by call, so a team key first met
+  // in a LATER call, in its nodes or in its body's strings, was not yet known when an earlier failed call's code was scrubbed,
+  // and that code kept the key verbatim. Every code is now scrubbed after the whole capture has registered its words. The first
+  // two cases red when the codes are scrubbed inside their own call again.
+  describe('a team key first met in a later call (review 5797\'s A2)', () => {
+    const failWith = (...codes: string[]): RawCaptureInput['slots'][number]['calls'][number] => ({ url: url(1), outcome: {
+      ok: false, word: 'linear-invalid', status: 400, body: { errors: codes.map((code) => ({ message: 'x', extensions: { code } })) },
+    } });
+    const codesOf = (c: AttachedCapture): string[] | undefined => (c.slots[0]!.calls[0] as { codes?: string[] }).codes;
+
+    it('a key first met in a later call\'s node: the earlier code holds no part of it', () => {
+      const later = { url: url(2), outcome: { ok: true as const, nodes: [{ issueId: issueId(3), identifier: 'OPS-3', teamKey: 'OPS' }] } };
+      const c = scrubAttachedCapture(rawOf([failWith('OPS_LIMIT', 'RATE_OPS', 'OPS', 'INPUT_ERROR'), later]), { at: AT, publicUrls: true });
+      expect(codesOf(c)).toEqual(['TEAM-A', 'TEAM-A', 'TEAM-A', 'INPUT_ERROR']);
+      expect(c.slots[0]!.calls[1]).toEqual({ url: url(2), ok: true, nodes: [{ issueId: 'issue-1', identifier: 'TEAM-A-1', teamKey: 'TEAM-A' }] });
+      expect(JSON.stringify(c)).not.toMatch(/ops/i);
+    });
+
+    it('a key first met only in a later call\'s body string: the earlier code holds no part of it', () => {
+      const later = { url: url(2), outcome: { ok: true as const, nodes: [], body: { data: { attachmentsForURL: { nodes: [] }, note: 'see OPS-4' } } } };
+      const c = scrubAttachedCapture(rawOf([failWith('OPS_LIMIT'), later]), { at: AT, publicUrls: true });
+      expect(codesOf(c)).toEqual(['TEAM-A']);
+      expect((c.slots[0]!.calls[1] as { body?: unknown }).body).toEqual({ data: { attachmentsForURL: { nodes: [] }, note: 'see TEAM-A-1' } });
+      expect(JSON.stringify(c)).not.toMatch(/ops/i);
+    });
+
+    it('a key first met in a later slot\'s call: the first slot\'s code holds no part of it', () => {
+      const raw: RawCaptureInput = { urls: [url(1)], slots: [
+        { workspaceId: WS.a.id, urlKey: WS.a.urlKey, teamKeys: [], calls: [failWith('OPS_LIMIT')] },
+        { workspaceId: WS.b.id, urlKey: WS.b.urlKey, teamKeys: [], calls: [{ url: url(1), outcome: { ok: true, nodes: [{ issueId: issueId(3), identifier: 'OPS-3', teamKey: 'OPS' }] } }] },
+      ] };
+      const c = scrubAttachedCapture(raw, { at: AT, publicUrls: true });
+      expect(codesOf(c)).toEqual(['TEAM-A']);
+      expect(JSON.stringify(c)).not.toMatch(/ops/i);
+    });
+
+    it('a code holding the late key and a word known earlier comes out as before: the earlier word\'s stand-in, whole', () => {
+      const later = { url: url(2), outcome: { ok: true as const, nodes: [{ issueId: issueId(3), identifier: 'OPS-3', teamKey: 'OPS' }] } };
+      const c = scrubAttachedCapture(rawOf([failWith('ENG_OPS_LIMIT', 'OPS_ENG'), later], ['ENG']), { at: AT, publicUrls: true });
+      expect(codesOf(c)).toEqual(['TEAM-A', 'TEAM-A']);
+      expect(c.slots[0]!.teamKeys).toEqual(['TEAM-A']);
+      expect(JSON.stringify(c)).not.toMatch(/ops|eng/i);
+    });
+
+    it('when the late key is the longer of the two, the code is the late key\'s stand-in, still whole', () => {
+      // `StandIns.code` takes the longest known word a code holds, and the late key is known now: before the fix this code was
+      // TEAM-A (ENG's stand-in, the only word then known); either way nothing of either key survives.
+      const later = { url: url(2), outcome: { ok: true as const, nodes: [{ issueId: issueId(3), identifier: 'PLATFORM-3', teamKey: 'PLATFORM' }] } };
+      const c = scrubAttachedCapture(rawOf([failWith('ENG_PLATFORM_LIMIT'), later], ['ENG']), { at: AT, publicUrls: true });
+      expect(codesOf(c)).toEqual(['TEAM-B']);
+      expect(JSON.stringify(c)).not.toMatch(/platform|eng/i);
+    });
   });
 });
 
