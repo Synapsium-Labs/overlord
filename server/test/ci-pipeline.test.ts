@@ -695,12 +695,15 @@ describe('ci.yml: modes, concurrency and the selection switch (design 2026-09-23
   });
 
   it('every job declares a deadline between 1 and 60 minutes (a call of a reusable workflow carries none: its jobs do)', () => {
+    const e2eIds = new Set(jobs(read(E2E)).keys());
     for (const [id, b] of [...jobs(read(CI)), ...jobs(read(MACOS)), ...jobs(read(E2E))]) {
       if (/^ {4}uses: \.\/\.github\/workflows\/[\w-]+\.yml$/m.test(b)) continue;
       const m = /^ {4}timeout-minutes: (\d+)$/m.exec(b);
       expect(m, `job ${id} has no timeout-minutes`).not.toBeNull();
       expect(Number(m![1]), `job ${id}`).toBeGreaterThan(0);
-      expect(Number(m![1]), `job ${id}`).toBeLessThanOrEqual(60);
+      // The install proof's macOS leg is the one exception (fix round 2, M2): see the pin beside the install-e2e pins.
+      const cap = id === 'macos' && e2eIds.has('macos') && b === jobs(read(E2E)).get('macos') ? 100 : 60;
+      expect(Number(m![1]), `job ${id}`).toBeLessThanOrEqual(cap);
     }
   });
 
@@ -711,7 +714,7 @@ describe('ci.yml: modes, concurrency and the selection switch (design 2026-09-23
       const m = /^ {4}timeout-minutes: (\d+)$/m.exec(b);
       expect(m, `install-e2e job ${id} has no timeout-minutes`).not.toBeNull();
       expect(Number(m![1]), `install-e2e job ${id}`).toBeGreaterThan(0);
-      expect(Number(m![1]), `install-e2e job ${id}`).toBeLessThanOrEqual(60);
+      expect(Number(m![1]), `install-e2e job ${id}`).toBeLessThanOrEqual(id === 'macos' ? 100 : 60);
     }
   });
 });
@@ -1627,7 +1630,9 @@ describe('every install command runs under a deadline, at most twice (D-7689)', 
         // `../ci/bounded.sh` is the spelling of a step whose working directory is `.github/e2e` (install-e2e.yml).
         const bound = /(?:^|\s)(?:(?:\.\.\/)?\.github\/ci|\.\.\/ci)\/bounded\.sh (\d+) (?:npm ci|brew install|\.\/node_modules\/\.bin\/playwright install)\b/.exec(m[0]);
         expect(bound, `${f}: an install with no deadline: ${m[0].trim()}`).not.toBeNull();
-        expect(Number(bound![1]), `${f}: ${m[0].trim()}`).toBeLessThanOrEqual(300);
+        // The install proof's Intel brew step builds from source (fix round 2, M2): the one 900 s bound.
+        const cap = f === E2E && /brew install bash gnu-tar/.test(m[0]) ? 900 : 300;
+        expect(Number(bound![1]), `${f}: ${m[0].trim()}`).toBeLessThanOrEqual(cap);
       }
     }
     expect(seen, 'the install census went vacuous').toBeGreaterThanOrEqual(14);
@@ -2890,7 +2895,7 @@ describe('install-e2e.yml: a called or dispatched workflow, read-only, with only
   // times uploads, which is exactly when the transcript is wanted. A step timeout fails the STEP and leaves the job's
   // status function `failure()`, so the uploads still run. The step's limit leaves room for the uploads and the journal.
   it('the "Drive the install" step has its own timeout below the job\'s, so a slow leg still uploads its transcript and times', () => {
-    const limits: Record<string, [number, number]> = { linux: [45, 35], macos: [60, 45] };
+    const limits: Record<string, [number, number]> = { linux: [45, 35], macos: [100, 45] };
     for (const [id, [jobLimit, stepLimit]] of Object.entries(limits)) {
       expect(jobKey(e2eJob(id), 'timeout-minutes'), `${id}'s job limit`).toBe(String(jobLimit));
       const m = /^ {8}timeout-minutes: (\d+)$/m.exec(step(e2eJob(id), 'Drive the install'));
@@ -2898,5 +2903,18 @@ describe('install-e2e.yml: a called or dispatched workflow, read-only, with only
       expect(Number(m![1]), `${id}'s step limit`).toBe(stepLimit);
       expect(Number(m![1]), `${id}'s step limit leaves the uploads room`).toBeLessThan(jobLimit);
     }
+  });
+
+  // Fix round 2 (M1, M2): the dispatched full run measured two macOS-only harness limits.
+  it('the macOS release build has a 6 GiB Node heap (the arm64 tsc ran out at the default)', () => {
+    const st = step(e2eJob('macos'), 'Build the release');
+    expect(st).toMatch(/^ {8}env:\n(?: {10}.*\n)*? {10}NODE_OPTIONS: --max-old-space-size=6144$/m);
+  });
+
+  it('the macOS brew step is bounded at 900 s (Intel builds from source) and the job limit is 100 minutes, so two attempts and the drive fit', () => {
+    expect(step(e2eJob('macos'), 'Install bash and GNU tar for the build')).toContain('.github/ci/bounded.sh 900 brew install bash gnu-tar');
+    expect(jobKey(e2eJob('macos'), 'timeout-minutes')).toBe('100');
+    // 2 x 900 s = 30 min, plus the 45-minute drive, plus the rest, is under 100.
+    expect(2 * 15 + 45).toBeLessThan(100);
   });
 });

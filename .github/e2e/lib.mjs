@@ -228,7 +228,13 @@ export function parseArgs(argv) {
 // ───────────────────────────── what the box must say ─────────────────────────────
 
 /**
- * Doctor's verdict: ok only when it exited 0 AND the set of `WARN <name>:` names is exactly {gh_auth}. `reason` lists the
+ * The doctor WARNs a clean one-box install raises by design: the GitHub check (required to appear), and the approval key
+ * sharing the server's box (a one-box install with a session row has no second box to hold it).
+ */
+const EXPECTED_WARNS = new Set(['gh_auth', 'approval-key-colocated']);
+
+/**
+ * Doctor's verdict: ok only when it exited 0, `WARN gh_auth:` appears, and every other `WARN <name>:` is in EXPECTED_WARNS. `reason` lists the
  * offending lines (doctor's own verdict lines start at column 0: `PASS|WARN|FAIL|SKIP <name>: …`).
  */
 export function doctorVerdict(exitCode, text) {
@@ -243,7 +249,7 @@ export function doctorVerdict(exitCode, text) {
   const reasons = [];
   if (exitCode !== 0) reasons.push(`doctor exited ${exitCode}`);
   for (const f of fails) reasons.push(`failing check: ${f.line}`);
-  for (const w of warns) if (w.name !== 'gh_auth') reasons.push(`unexpected warning: ${w.line}`);
+  for (const w of warns) if (!EXPECTED_WARNS.has(w.name)) reasons.push(`unexpected warning: ${w.line}`);
   if (!warns.some((w) => w.name === 'gh_auth')) reasons.push('no `WARN gh_auth:` line (the GitHub check should be the one warning left)');
   return { ok: reasons.length === 0, reason: reasons.join('; '), warnNames: [...new Set(warns.map((w) => w.name))].sort() };
 }

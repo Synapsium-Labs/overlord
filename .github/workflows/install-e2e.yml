@@ -137,7 +137,8 @@ jobs:
     name: macos ${{ matrix.platform }}
     if: inputs.macos
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 60
+    # Intel builds brew's dependencies from source: two 900 s attempts, then the 45-minute drive, still fit.
+    timeout-minutes: 100
     strategy:
       fail-fast: false
       matrix:
@@ -166,8 +167,11 @@ jobs:
           node-version: ${{ steps.pin.outputs.version }}
       # The builder needs bash 4.4 or later and GNU tar; they are uninstalled again before the run (macos-user.sh).
       - name: Install bash and GNU tar for the build
-        run: .github/ci/bounded.sh 300 brew install bash gnu-tar
+        run: .github/ci/bounded.sh 900 brew install bash gnu-tar
       - name: Build the release
+        # The arm64 runner's tsc ran out of the default heap; the runner has 7 GB.
+        env:
+          NODE_OPTIONS: --max-old-space-size=6144
         run: |
           if [ "$E2E_ARCH" = arm64 ]; then bash .github/e2e/serve-release.sh build "$RUNNER_TEMP/e2e-release" darwin-arm64
           else bash .github/e2e/serve-release.sh build "$RUNNER_TEMP/e2e-release"; fi
@@ -178,7 +182,7 @@ jobs:
         run: bash .github/e2e/serve-release.sh serve "$RUNNER_TEMP/e2e-release" "$RUNNER_TEMP/e2e-serve.env"
       - name: Make the fresh user
         run: /bin/bash .github/e2e/macos-user.sh "$RUNNER_TEMP/e2e-user.env" "$E2E_ARCH"
-      # A step limit below the job's (60), for the reason the Linux leg's step gives.
+      # A step limit below the job's (100), for the reason the Linux leg's step gives.
       - name: Drive the install
         timeout-minutes: 45
         run: node .github/e2e/drive.mjs --platform "$E2E_PLATFORM" --case one-command --serve-env "$RUNNER_TEMP/e2e-serve.env" --user-env "$RUNNER_TEMP/e2e-user.env" --out "$RUNNER_TEMP/install-times" --logs "$RUNNER_TEMP/e2e-logs"

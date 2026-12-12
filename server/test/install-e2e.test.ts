@@ -587,6 +587,13 @@ describe('the install driver: lib.mjs', () => {
     it('exit 0 with gh_auth the only WARN is ok', () => {
       expect(lib.doctorVerdict(0, ok)).toMatchObject({ ok: true, reason: '', warnNames: ['gh_auth'] });
     });
+    it('gh_auth plus approval-key-colocated (expected on a one-box install) is ok; without gh_auth it is not', () => {
+      const v = lib.doctorVerdict(0, ok + 'WARN approval-key-colocated: the approval key sits on the server box\n');
+      expect(v).toMatchObject({ ok: true, reason: '', warnNames: ['approval-key-colocated', 'gh_auth'] });
+      const lone = lib.doctorVerdict(0, lines('PASS tmux: ok', 'WARN approval-key-colocated: x'));
+      expect(lone.ok).toBe(false);
+      expect(lone.reason).toContain('gh_auth');
+    });
     it('a venv "building" WARN is not ok and is listed', () => {
       const v = lib.doctorVerdict(0, ok + 'WARN code_map: the code map\'s venv is building\n');
       expect(v.ok).toBe(false);
