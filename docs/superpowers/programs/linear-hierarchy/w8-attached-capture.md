@@ -287,9 +287,8 @@ Measured after the fixes, every run through the fleet test slice:
 ## Deviations found
 
 The coordinator issued this wave a block of three numbers. The plan defines the two departures below: D-9585 is the
-first (`no-claude-md-sentence`) and D-9586 the second (`free-text-dropped`). The third number went to the departure of
-the follow-up run (`w8-capture-minors.md`), and the coordinator's ledger pull request defines it; it is not written
-here, because `deviation-refs.test.ts` refuses a number no plan defines yet.
+first (`no-claude-md-sentence`) and D-9586 the second (`free-text-dropped`). The third, D-9587, went to the departure of
+the follow-up run (`w8-capture-minors.md`), and the plan defines it too.
 
 - **No CLAUDE.md sentence (`no-claude-md-sentence`).** The brief lists "the CLAUDE.md sentence that census checks" among a box-token door's fixed costs. For this
   door there is none:

@@ -64,9 +64,8 @@ and no record, and then both slots' sync lanes whole.
 
 ## Departures from the brief
 
-One, for the coordinator's ledger, which numbers it in the plan on its own pull request (a number written here before
-the plan defines it reds `deviation-refs`, measured in fix round 1): **F6's fix is in `holdCapture`, not only in the
-door.** The brief
+One, D-9587 in the plan, which the coordinator defined on its ledger pull request: **F6's fix is in `holdCapture`, not
+only in the door.** The brief
 said to move the `holdCapture` call inside the `try` so the `finally` covers it. That move is made, but measured alone
 it does not give the first slot's grant back, because the throw leaves `holdCapture` before it returns a list. The fix
 that does is in `holdCapture` itself (`server/src/linking/attachedCapture.ts`). The finding is latent either way: `hold`

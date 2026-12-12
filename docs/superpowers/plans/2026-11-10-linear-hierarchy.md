@@ -600,6 +600,13 @@ number from `POST /api/ledger/deviations`.
   message, every other string of a failure body and every member of a success body beside `data` are kept nowhere, so the
   fixture cannot show how Linear words a failure. It replaces the first round's `free-text-scrub-limit` (fix round 1's
   ruling). Record: the same note.
+- **D-9587 (2026-12-12)** — hold-release-in-holdCapture: review 5770's F6 found that a throw from a later slot's hold
+  would keep an earlier slot's grant, and the follow-up brief said to move the `holdCapture` call inside the door's `try` so
+  its `finally` releases the holds. Measured alone, that move releases nothing: the throw leaves `holdCapture` before it
+  returns a list, so the door holds nothing to release. `holdCapture` (`server/src/linking/attachedCapture.ts`) now gives
+  back every hold it took before a throw, then rethrows, and the door's `finally` releases every hold it got back. The
+  finding is latent: neither `hold` nor `take` throws today. Record:
+  `docs/superpowers/programs/linear-hierarchy/w8-capture-minors.md` (#4782).
 
 ## Global Constraints
 

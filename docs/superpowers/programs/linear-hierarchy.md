@@ -79,7 +79,8 @@ They decide every question the plan leaves open.
 | 9 review minors | `w9-review-minors`: review 5618's F1, F2, F4 and F5 on #4633, words and tests only | D-9554 and D-9555 issued, unused | #4697 | **merged** 2026-12-11 as `31048cbd72` (head `a750e514c4`, by the merge queue after one flake ejection; run 5674 closed done): review 5685 not accepted (no panel), panel review 5687 accepted with advisories (call 4814) |
 | 9 PR facts | `w9-pr-facts`: ccd's per-pull-request line carries title, head branch and creation time | D-9564 and D-9565 | #4725, #4751 | **merged** 2026-12-11 as `72e17466b5` (head `8da5e95a74`; run 5718 closed); its review minors landed as #4751, `988e085b5b` (head `e32af0f63c`; run 5740 closed done) |
 | 8 attached capture | `w8-attached-capture`: the one attached-issues capture item 498 allows, built and off until that capture (Task 8.3) | D-9585, D-9586 | #4759 | **merged** 2026-12-12 as `56f1f3112b` (head `2bda9d17e6`, by the merge queue; run 5745 closed done): reviews 5751, 5767 and 5770; squashed under item 1120; landed at the cutoff with six minors as known limits (call 5035), carried to run 5775 (`w8-capture-minors`). [Task note](linear-hierarchy/w8-attached-capture.md) |
-| 8 capture minors | `w8-capture-minors`: review 5770's F1 (an underscore-joined key in an error code), F6 (the holds inside the `try`) and F2 to F5 (comments and a count) | — | — | run 5775 dispatched 2026-12-12; the live capture waits on its merge |
+| 8 capture minors | `w8-capture-minors`: review 5770's F1 (an underscore-joined key in an error code), F6 (the holds inside the `try`) and F2 to F5 (comments and a count) | D-9587 | #4782 | **merged** 2026-12-12 as `240b643835` (head `e8728d31d9`, by the merge queue; run 5775 closed done): reviews 5786, 5797 and 5806, two text-only fix rounds (calls 5082, 5098), landed at the cap with advisory text carried to run 5810 (call 5120). [Task note](linear-hierarchy/w8-capture-minors.md) |
+| 8 capture second pass | `w8-capture-second-pass`: every failed call's error codes scrubbed against the capture's final known words (review 5797's A2), and review 5806's text points | — | — | run 5810 dispatched 2026-12-12; the live capture waits on its merge (call 5099) |
 
 ## Decisions & deviations
 
@@ -631,6 +632,17 @@ They decide every question the plan leaves open.
   whose every call failed for another reason than a local refusal is still spent, and its answer shows the scrubbed
   failures. The review judge's `rules-mixed` and `proof-not-built` words on #4759 were accepted as at #3088 and #3151.
 
+- **2026-12-12 — the capture minors landed, and the live capture waits one more wave (the coordinator; calls 5082 and
+  5098 routine, call 5099 big, call 5120 routine).** Review 5786 found #4782's behaviour clean and sent it back for one
+  text-only round (call 5082). Review 5797 found that round's new sentences true but one: the brief's own wording had the
+  notes call the capture door's name check stricter than the linking doors' project check, which is false (it accepts a
+  leading hyphen the other refuses). A second text-only round (call 5098) lists the three differences instead. Review
+  5797 also found the scrub's one remaining gap (its A2): a team key first met in a later call leaves an earlier failed
+  call's error code verbatim. Call 5099 keeps the fix out of #4782, so its last capped review reads only text, and gives
+  it a wave of its own, `w8-capture-second-pass` (run 5810); the live capture waits for that wave, because the scrub is
+  what keeps a private name out of the stored record. Review 5806 confirmed nothing; call 5120 landed #4782 and carries
+  its advisory text points to run 5810, which edits the same file and notes. The plan defines D-9587, F6's departure.
+
 ## Carried constraints
 
 Reviewers of every wave get these.
@@ -670,15 +682,16 @@ Reviewers of every wave get these.
 
 ## Next-wave brief
 
-Run 5775 (`w8-capture-minors`) is the one open run, dispatched on 2026-12-12 to a fresh child. It fixes review 5770's
-minors on the attached capture, which landed as #4759: F1 (an error code holding a known key joined by an underscore is
-kept verbatim; scrub it by its underscore segments, with tests), F6 (`holdCapture` inside the `try`), and F2 to F5
-(comments, and the wave-8 note's sweep count). It gets its own held-out panel review. Waves left: 4 to 6 (the capture
-minors, the live capture and its scrubbed fixture, then the pilot and the rollout, each with its review rounds); the
-pilot and the rollout wait on the operator's go in the console.
+Run 5810 (`w8-capture-second-pass`) is the one open run, dispatched on 2026-12-12 to a fresh child. The capture minors
+landed as #4782. Run 5810 makes the scrub read every failed call's error codes against the capture's final known words,
+so a team key first met in a later call (in its nodes or its body's strings) no longer survives in an earlier call's
+code. Its tests go red first. It also corrects review 5806's text points: a test comment, the policy head comment's scrub
+order, a stale trailer sentence, and the name-check comparison stated for `programme`. It gets its own held-out panel
+review. Waves left: 3 to 5 (the second pass, the live capture and its scrubbed fixture, then the pilot and the rollout,
+each with its review rounds); the pilot and the rollout wait on the operator's go in the console.
 
-The live capture item 498 allows waits on run 5775's merge. It is taken once, with only the central key ccrc already
-holds, and spends itself even when every call fails for a reason other than a local refusal (F7, by design).
+The live capture item 498 allows waits on run 5810's merge (call 5099). It is taken once, with only the central key ccrc
+already holds, and spends itself even when every call fails for a reason other than a local refusal (F7, by design).
 
 Known limits carried from review 5687: the plan `2026-12-09-linear-automation-w9-rollout-followups.md` still gives the
 six order cases' old reason and says "a failed read" (F1, F2), and the comment in `LinearItemControls.tsx` says a settled
@@ -698,4 +711,4 @@ door's `team-ambiguous` lead, a ninth or later holder counted but not named, the
 case without a separating test, and one no-op prose case in the pair pins.
 
 Remaining: `w8-attached-wire` needs the one live read-only capture item 498 allows and a scrubbed fixture from it. The
-capture door is built (#4759) and is taken after run 5775 merges; nothing else reads Linear live.
+capture door is built (#4759, #4782) and is taken after run 5810 merges; nothing else reads Linear live.
