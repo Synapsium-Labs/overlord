@@ -24,7 +24,7 @@ This spec fixes that in two layers:
   row of its own, `stall-unattended`.
   - It runs after the existing judges, reading the inputs they built through one named seam.
   - It measures a **ready step** from records the server already keeps. While a run of the programme is moving by its
-    worker's own work, the step's episode is suspended, never restarted.
+    worker's own work (recent production, or one turn in progress), the step's episode is suspended, never restarted.
   - It ages the step on a clock that only progress on that step can move.
   - It nudges the coordinator first, and reaches the operator only once the row is Live.
 
@@ -102,7 +102,7 @@ flowchart TD
   H -- "yes" --> X1["No episode<br/>(an open one ends: held)"]
   H -- "unmeasured" --> U["Unmeasured:<br/>no act, counted"]
   H -- "no" --> M{"Any moving run?<br/>(§3.5)"}
-  M -- "yes" --> X7["No new episode;<br/>an open one is suspended"]
+  M -- "yes: a fresh fact,<br/>or a turn in progress" --> X7["No new episode;<br/>an open one is suspended"]
   M -- "unmeasured" --> U
   M -- "no" --> T["Each ticket of the plan"]
   X7 --> T
@@ -123,7 +123,8 @@ flowchart TD
   Q1 --> D
 ```
 *Figure 1. Deciding a ready step, first match down the chart. Every "unmeasured" exit stops the decision for that
-programme or ticket and records nothing as ready. A moving run still reads the tickets, so an open episode whose ticket
+programme or ticket and records nothing as ready. A run is moving on a fresh fact of Table 2, a worker's turn in
+progress under the 2-hour ceiling among them. A moving run still reads the tickets, so an open episode whose ticket
 stopped being ready ends `not-ready` while it is suspended (§4.1).*
 
 ### 3.1 The candidate: a declared ticket the work map reads `not-started`
@@ -217,20 +218,40 @@ tickets. So the lane opens no episode while **a run of the programme is moving**
 episode, so a parked run's own turns can delay a rung but never reset its age.
 
 A run is never judged by its state word alone (an arbitrary `working` run is exactly the parked case). It is moving only
-when a fact that the worker's own work moves is newer than 30 minutes. Each fact is read per run, from the source below.
+when a fact that the worker's own work moves is fresh: newer than 30 minutes, or, for a turn in progress, under its
+ceiling. Each fact is read per run, from the source below.
 
 | Fact | Moves when | Worker run (in `stallSubjects`) | In-place run (`actsOnClaimant`) |
 |---|---|---|---|
 | the marker `producedAt` | the session's main turn did work (the hook's own reading) | the judged `StallInput.w2.mark` of the run's worker session | the claimant's judged `StallSessionInput.mark` in `sessions`. The hook writes `producedAt` for a child only, so a coordinator's marker carries none: unmeasured |
+| a turn in progress | the worker is inside one turn now, under `UNATTENDED_TURN_CEILING_MS` (2 hours, Table 11) | all three halves from the judged `StallInput` (`watch.ts#judgeStall`), with no new read: the marker view (`stallMarkView` of `w2.mark` and the live read) reads `working`; the marker's `turnAt` is younger than the ceiling; and the judged live word reads busy (`turnWordOf(live.word) === 'busy'`) | not applied: the claimant is the coordinator, whose turns are not a worker's work; unmeasured, as the column reads already |
 | the branch tip's first-seen time | the workspace branch tip moved | the produced lane's stored tip row (`run_tip_seen`, written by `noteRunTip`) of the worker's primary run, read only. One worker session has one workspace branch, so every run of that worker reads the primary's row | no source: the produced lane never notes an in-place run, so unmeasured |
-| the run's dispatch time | the run was dispatched (once per run) | the run's own `StallRunRow.dispatchedAt`, from the subject's `runs` list, never the primary's | no source: `bindInPlace` never calls `markDispatched`, so `dispatchedAt` is null; unmeasured |
+| the run's dispatch time | the run was dispatched, on every dispatch: `CoordStore.markDispatched` writes `dispatchedAt` on each call, a resumed dispatch included | the run's own `StallRunRow.dispatchedAt`, from the subject's `runs` list, never the primary's | no source: `bindInPlace` never calls `markDispatched`, so `dispatchedAt` is null; unmeasured |
 | a run at `merging` or `closing` | always: the landing line holds it | the run's state, the one state-word exception | the same |
 
-*Table 2. What makes a run moving, by run kind. Each fact moves only by its session's own work or by the run's one
+*Table 2. What makes a run moving, by run kind. Each fact moves only by its session's own work or by the run's
 dispatch.*
 
-**The reading.** A run is `moving` when any of its facts is newer than 30 minutes; `still` when every fact is measured
-and none is; and `unmeasured` otherwise. So an in-place run that is not at `merging` or `closing` reads unmeasured
+**A turn in progress.** The hook writes the marker's `producedAt` only when a turn ends (a `done` or `failed` line) or
+on a prompt submitted over a same-session `working` line, so a worker inside one long turn (a long suite, subagent-driven
+work) would otherwise read `still` while it works. The fourth fact closes that gap. Its `turnAt` comes from the hook: the
+marker program's `working` arm writes `turnAt: $at` on every `working` line (`ccd/session-hook.sh`, the marker program's
+`working` arm), and later lines of the same session carry it. "Never a state word" stays true. The marker's `working`
+alone counts for nothing, and the run's `working` state is not read at all: the fact needs the marker line, its age under
+the ceiling and a busy live word together, which is evidence of a turn in progress, not a run-state word. A `working`
+marker under an idle live word reads still (C29).
+
+**The ceiling.** No constant of the stall watch bounds a working turn's age. `stall.ts#FROZEN_NO_EVENT_MS` (60 minutes)
+bounds the time since the turn's newest non-plumbing hook event (`stallFrozenSince`), not the turn's age, and the marker
+reader has no freshness window (`turnmark.ts`: "a days-old `done` is still true"). So the lane adds one constant,
+`UNATTENDED_TURN_CEILING_MS`, 2 hours (Table 11). Past it, the fact lapses and the run reads still, so the programme's
+other facts decide. A frozen worker is the stall watch's own: its frozen arm notices a turn with no hook event for 60
+minutes, and this lane never judges a frozen turn. Like every moving sighting, a turn in progress suspends an episode
+and never ends or resets it (C27, C28).
+
+**The reading.** A run is `moving` when any of its facts is fresh; `still` when every fact is measured and none is; and
+`unmeasured` otherwise. The turn fact is measured when the marker and the live word both read; it is fresh when all
+three halves hold. So an in-place run that is not at `merging` or `closing` reads unmeasured
 while it is open, and so does its programme (§3.9): its coordinator works it, and nothing the server keeps measures
 that work. The programme's `unmeasured` count and its reason `in-place-run` (§6.4) show how often that hides a step.
 
@@ -251,20 +272,27 @@ What never makes a run moving, though the produced clock counts some of it for a
 So the lane does not call `producedStart`, which mixes those terms in. It reads the facts above from the judged inputs
 and the tip row. The produced clock keeps its own meaning, and this lane adds no term to it.
 
-**The known limit: a spurious sighting.** Two paths can still make a parked run read moving for one 30-minute window:
+**The known limit: a spurious sighting.** Four paths can still make a parked run read moving for one 30-minute window:
 
 - **the tip row's first consult.** `noteRunTip` writes `now` on its first sighting of a run, or of a changed tip, and
   the produced lane calls it only when it consults the clock. A coordinator mail without `wait:` hands the ball back to
   a parked worker, and the next consulted pass stamps the row at sweep time;
 - **a reply that sets `producedAt`.** The hook sets it on a done turn that made one non-plumbing tool call, on a done
   turn whose tool count was not measured, and once on the first prompt after an interrupted turn (D-9385). A parked
-  worker that answers a probe with one `git status`, or after an interrupt, reads moving.
+  worker that answers a probe with one `git status`, or after an interrupt, reads moving;
+- **a `failed` turn.** The hook sets `producedAt` on every `failed` line too (an API or provider error), so a parked
+  worker whose probe-answering turn fails reads moving;
+- **a re-dispatch.** `markDispatched` writes `dispatchedAt` on every call, and the dispatch route calls it again for a
+  resumed run (`resumed`), so a coordinator's re-dispatch of a parked run makes it read moving. A re-dispatch is a
+  dispatch, not the re-advance the list below excludes.
 
-Neither ends the episode or moves its `startedAt`: each delays the next rung by at most 30 minutes. A coordinator that
-re-probes a parked worker inside every moving window can delay the rungs without bound, but such a coordinator is
-turning, not idle, and r1 needs it idle anyway. Cases C20 and C21 pin both paths.
+None ends the episode or moves its `startedAt`: each delays the next rung by at most 30 minutes. A probe-answering turn
+also reads as a turn in progress while it runs, which holds only as long as that turn. A coordinator that re-probes or
+re-dispatches a parked worker inside every moving window can delay the rungs without bound, but such a coordinator is
+turning, not idle, and r1 needs it idle anyway. Cases C20, C21 and C30 pin the paths.
 
-A `planned` run is not moving. A `working` run whose worker has not produced for 30 minutes is not moving either.
+A `planned` run is not moving. A `working` run whose worker has not produced for 30 minutes and is not inside a turn
+under the ceiling is not moving either.
 
 A `dispatched` or `working` run with no judged input this pass makes the programme unmeasured (§3.9). That covers a
 candidate list that cannot be read (the count-only pass, §6.1), a run whose mail cannot be read, a refused id, a marker
@@ -354,7 +382,7 @@ sends nothing, and is counted on the programme's record (§6.4) so a broken read
   cannot be read;
 - a `dispatched` or `working` run of the programme has no judged input this pass (§3.5);
 - a run reads unmeasured by Table 2: an in-place run not at `merging` or `closing` (reason `in-place-run`), or a fact
-  whose read failed.
+  whose read failed (a turn in progress whose marker or live word does not read is one; no new cause word).
 
 Coordinator-side doubt is not an input to readiness. That covers an absent coordinator (no `sessions` entry, no live
 pane) and an unmeasured live word: suspension `coordinator-unmeasured`, a deferring one. A pending dialog and an
@@ -371,6 +399,7 @@ account limit have their own suspensions. Each only suspends acting (§4.1).
 | a `planned` run holding the ticket | `queued`, never a candidate (Later) |
 | a ticket in a later phase whose run is held | sequenced |
 | a coordinator probing its parked worker | never progress (Table 5). A reply made of plumbing alone is never moving; one with a tool call, or after an interrupt, can read moving for 30 minutes, which suspends and never resets (§3.5's known limit) |
+| a worker inside one long turn (a long suite, subagent-driven work) | moving while the turn is in progress under the 2-hour ceiling, with a busy live word (§3.5); it suspends and never resets. Past the ceiling the run reads still, and a frozen turn is the stall watch's frozen arm's |
 | an in-place run | its programme reads unmeasured while the run is open and not at `merging` or `closing`, counted as `in-place-run` (§3.5) |
 | a worker holding runs of two programmes | each run reads its own dispatch time; the shared marker holds both programmes while the worker produces (§3.5) |
 | the coordinator takes a ticket out of the current phase, or into a later one without a carry | its open episode ends `not-ready:<class>` (§4.1) |
@@ -407,7 +436,7 @@ Suspensions stop the lane acting without ending the episode. There are two kinds
 | Kind | Members (`Suspension`) | After it clears |
 |---|---|---|
 | deferring | `busy` (the coordinator's live word is not `idle` under the keystroke reading), `dialog`, `queued-mail`, `coordinator-unmeasured` (no judged input for the coordinator, or its live word unmeasured, §3.9), `moving` (a run of the programme is moving, §3.5) | the next idle pass may act at once: a busy housekeeping turn, or a parked run's own turn, must never buy time |
-| blocking | `cap-full`, `limit` (an account limit), `renewing` (a renewal in progress), `block` (a programme block) | a 10-minute grace before a rung, so a coordinator gets one chance to act after the obstacle goes |
+| blocking | `cap-full`, `limit` (an account limit), `renewing` (a renewal in progress), `block` (a programme block) | a 10-minute grace before a rung, so a coordinator gets one chance to act after the obstacle goes. The grace counts from the episode's stored `lastBlockedAt` (§6.4), which every pass that reads a blocking suspension writes, so a restart keeps it |
 
 *Table 5a. The nine suspensions. None moves `startedAt`, and each adds its time to `suspendedMs`.*
 
@@ -454,7 +483,7 @@ block stops suspending after 24 hours.*
 | the ticket is dropped or done | the renewal handover ask, the handover note, probes, the card |
 | the ticket is carried out of the current phase | thread notes, work-state updates, call records of kind `routine` or `big` |
 | the ticket's epic is dropped, or the plan ends | timers set or fired |
-| a live block names the ticket (once Q2 lands) | `wait:` mail, blocks naming a run, items raised on another thread |
+| | `wait:` mail, blocks naming a run, items raised on another thread |
 | the bound coordinator's session id changes (a fresh coordinator gets a fresh window) | a rebind of the same session to a new conversation (D-9495), so renewal and `/clear` change nothing |
 | a programme-wide hold appears (§3.7) | events on the parked run or any other run: a stall check, a re-advance, a worker's reply |
 | | a run reading moving, a spurious sighting included (it suspends, §3.5 and §4.1): at most 30 minutes of delay per sighting, never a new `startedAt` |
@@ -463,10 +492,11 @@ block stops suspending after 24 hours.*
 | | the coordinator's own turns, compactions and resumes |
 | | programme blocks (they suspend, §4.1) |
 
-*Table 5. Progress, and what never counts. With §4.1's two further ends (a not-ready reading, a gap past 24 hours) the
+*Table 5. Progress, and what never counts. A live block naming the ticket (once Q2 lands) is not progress: it ends the
+episode `not-ready:deferred` (§4.1). With §4.1's two further ends (a not-ready reading, a gap past 24 hours) the
 columns are exhaustive for the lane: an event in neither is treated as "never counts" until a spec
-change adds it. The known limit: a coordinator that re-probes a parked worker inside every moving window delays rungs
-without bound, but it is turning, not idle (§3.5).*
+change adds it. The known limit: a coordinator that re-probes or re-dispatches a parked worker inside every moving
+window delays rungs without bound, but it is turning, not idle (§3.5).*
 
 ## 5. Layer 1: the turn-close check
 
@@ -622,7 +652,11 @@ pause bypass. What it adds:
     method, so the class's method count (`METHOD_COUNT_FILE`) does not move. It lives in `watch.ts`, never in
     `stall.ts`, whose 10 lines of headroom (F9) the fill does not touch;
   - a coordinator with no live pane, no readable identity or no readable mail still gets no entry, and reads
-    `coordinator-unmeasured` (§3.9), a suspension.
+    `coordinator-unmeasured` (§3.9), a suspension;
+  - the reads stay in `stallPass` (`stallLiveRead`, `stallWorkerFor`, the mail read), and `registrySessionInput` takes
+    their values, so the function builds and reads nothing itself;
+  - its cost: one more agent live read per bound idle coordinator per pass, which `judgeStallOrphan` spends today only
+    on orphan-D candidates. The first build wave measures it before its push.
   A characterisation case, green on `main`, holds the orphan arm's output unchanged across the fill: for a bound
   coordinator that is no orphan candidate it records nothing, and for one that is, the same verdict as today. A mutant
   that removes the fill reds case C22 (§8).
@@ -643,14 +677,25 @@ pause bypass. What it adds:
   that left `active` is judged until its episodes end.
 - **The gap constant.** `STALL_CLOCK_GAP_MS` is module-local in `watch.ts`. The stall pass hands it to the lane as an
   argument (`gapMs`), so the lane and the pass read one value and nothing is exported or copied.
+- **The cap and the blocks.** The stall pass (L4), which owns `hostMachine()` and `adaptiveLanePass()`, reads the cap
+  once per pass as dispatch reads today's count, `capsMeasured(coord, hostMachine, null, false, adaptiveLanePass)`, and
+  hands the `CapsReading` to the lane as an argument. The lane reads programme blocks through a `CoordStore` delegate,
+  `liveProgrammeBlocksOf(program, now)`, named in `WatcherCoordMember`. So `unattendedLane.ts` imports neither the
+  dispatch module nor the call-record writer module, and its import census (§6.7) stays module-level, with a runnable
+  first mutant.
 - **The work map's inputs.** The plan read gathers `WorkMapInput` in `workOf`, a closure inside
   `server/src/coord/planRoutes.ts`, from a `PlanView` that the route's `viewOf` closure builds. `viewOf` is a two-line
   call of the existing exported pure `planViewOf(stored, doneWhen, bindings, teamKeyOf, phases)`, also called by
   `hierarchyRoutes.ts` and `linear/planSync.ts`. The plan's first wave moves both closures out of the route, together,
-  into one reader file, `server/src/coord/workMapFacts.ts`:
+  with `planViewOf` itself, into one reader file, `server/src/coord/workMapFacts.ts` (L3):
+  - `planViewOf` moves unchanged, and `planRoutes.ts` re-exports it, so its four callers and two tests do not change.
+    An L3 file importing a value from `planRoutes.ts` (L4, it imports fastify) would be a new outward edge, which
+    `rings/outward-edges.test.ts` refuses with `OUTWARD_EDGE_EXEMPTIONS` empty; the move keeps that guard green with
+    the exemptions still empty;
   - `readPlanView(plan, coord, slug)`, the body of `viewOf`. It reads `planOf`, `goalsFor`, `bindingsOf`, `linkingOf`
-    and `phasesOf`, then calls the existing `planViewOf`, which keeps its name, signature and callers;
-  - `workMapFactsOf(plan, coord, slug, view, now, verdicts, warn)`, the body of `workOf`.
+    and `phasesOf`, then calls `planViewOf`;
+  - `workMapFactsOf(plan, coord, slug, view, now, verdicts, warn)`, the body of `workOf`, which also reads the plan
+    store's `planEndOf`.
   Their port types: `plan: PlanStorePort`, and `coord: WorkMapFactsCoordPort`, a `Pick` of `CoordStore` declared by the
   consumer in `workMapFacts.ts`, naming exactly the members the two bodies read (`goalsFor`, `linkingOf`,
   `programmeWorkRuns`, `itemsFor` and the evidence and landing reads). The route passes its `CoordStore`. The watcher
@@ -701,7 +746,9 @@ measures whether they fit (§6.6).*
   marks and the mail commit together (A6 R2). `queueRunlessNotice` itself opens a transaction, and `tx` is not
   re-entrant, so it is not the call. The subject is deduplicated across every delivery state.
 - **The mail hold, by the lane's own delivery.** The decider's `unattendedMailHold` holds r1 and r2 as
-  `mail-disabled` while `$REG/mail-disabled` stands and the row reads Live. Shadow records go on, and r3's push passes,
+  `mail-disabled` while `$REG/mail-disabled` stands and the row reads Live. The hold word is the existing constant
+  `shared/switches.ts#MAIL_DISABLED_MARKER`, imported as `sleep.ts` does, never a new quoted literal, so the named
+  holder list in `single-definition/vocabularies.test.ts` does not move. Shadow records go on, and r3's push passes,
   as for every arm. It does not call `stallMailDisabledHold`, which takes a `StallVerdict` with a `StallArm` and asks the
   stall ladder's delivery, a switch this lane does not read.
 - **Body:** each programme named, its ticket's key, the phase that lists it, when its episode started, the programme's
@@ -724,6 +771,7 @@ measures whether they fit (§6.6).*
 | `parkedRuns` | the programme's `working` runs that were not moving at open: the failure shape |
 | `contextAtR1` | at r1: the runs in review or merging, open items and asks; then `carryAfter`, whether a carry followed within 30 minutes |
 | `suspendedMs`, `blockSuspendedMs` | time spent under any of Table 5a's nine suspensions while open, a moving run included; and the part a programme block caused (the ceiling's reading, which a moving run never adds to) |
+| `lastBlockedAt` | nullable: the newest pass that read a blocking suspension (Table 5a) for this episode, written by that pass. The 10-minute grace after a blocking suspension clears counts from it, so a restart keeps the grace |
 
 *Table 9. `coord_unattended_episodes`, one row per episode. Its key `(program, ticketId, startedAt)` is also the key of
 every rung (§6.5).*
@@ -744,6 +792,7 @@ open.*
 - **each judged pass** writes, in one transaction per programme:
   - its programme row's `lastJudgedAt` and counts, and `unmeasured` plus one on an unmeasured reading;
   - each open episode's suspended time, from the time since the previous stamp, when the pass reads it suspended;
+  - each open episode's `lastBlockedAt`, set to the pass's `now` when the pass reads a blocking suspension;
 - **a rung** marks `rNAt` (a compare-and-set), `delivery` and `viaCeiling`, and at r1 writes `r1Mail` and
   `contextAtR1`;
 - **the after-r1 write** sets `contextAtR1.carryAfter` on the first pass 30 minutes after r1, or at the episode's end
@@ -790,21 +839,30 @@ stays in shadow even where `stall-watch-w2-live` or a level has made the existin
   switch flow included, can store the row Live before its record holds the floor.
 - **The floor is a per-lane count, and the count stays data.** Every door that enforces `LANE_ARM_RECORD_MIN` today
   passes one count, the Flows engine's shadow sends (`coord.flowShadowSends()`), as a `LaneArmRecordCount` value or
-  thunk. There are five such doors and one thunk:
+  thunk. On `main` there are five such call sites, and only two of them can arm `stall-unattended`:
   - the lane-arm route (`decideLaneArmPost`, `routes.ts`);
-  - the switch-item act (`switchItem.ts#decideSwitchItemAct`, called from `ledgersRoutes.ts`);
-  - the Overlord start pass (`overlordStartPass.ts`, whose facts feed `overlordAutoStart.ts#decideLaneArmStartLane`);
-  - the quiz routes (`decideLaneArmCoordLive`, `continuity/quizRoutes.ts`);
-  - the store's consent arm (`CoordStore.armLaneUnderConsent`, whose `recorded` thunk feeds
-    `overlordAutoStartStore.ts#armLaneUnderConsentInTx`).
+  - the switch-item act (`switchItem.ts#decideSwitchItemAct`, called from `ledgersRoutes.ts`).
+  The other three keep the Flows count and are left out of the census, because none can reach the new row:
+  - the quiz door (`decideLaneArmCoordLive`, `continuity/quizRoutes.ts`) refuses every row off the W1a rows
+    (`bad-request`);
+  - the Overlord start pass (`overlordStartPass.ts`) computes one `recorded` per pass for every lane of
+    `DESIGNATE_LANES`, and the store's consent arm (`CoordStore.armLaneUnderConsent`, its `recorded` thunk) serves the
+    same lanes. Neither has a lane of its own to name, and `StartPassDeps.coord` keeps its `flowShadowSends` member.
   The same wave adds one L3 method on the store, `laneRecordCount(lane)`, which dispatches by lane: `flows-engine`
-  answers `countShadowSends`, `stall-unattended` answers the episode table's reader, and any other lane answers
-  `{ ok: true, value: 0 }`. Each door and the thunk call it with the lane they arm, in place of `flowShadowSends()`.
-  `laneArm.ts#laneArmRowRefusal` stays pure and keeps its `recorded` parameter, and no decider's signature changes.
-- **What the floor counts: would-be mails.** The count reader answers the number of distinct `r1Mail` digest keys in
+  answers `countShadowSends`, `stall-unattended` answers the episode table's floor reader, and a lane with no reader
+  answers `{ ok: false, detail: 'no record reader for <lane>' }`, never a 0 that a floor would read as a short record.
+  The two doors call it with the lane they arm, in place of `flowShadowSends()`.
+  `laneArm.ts#laneArmRowRefusal` stays pure and keeps its `recorded` parameter; no caller's argument list changes.
+- **What the floor counts: would-be mails.** The floor reader answers the number of distinct `r1Mail` digest keys in
   shadow (§6.4), never the number of episodes marked: one digest covering seven episodes counts once. It answers that
-  number once those digests span at least 3 programmes and at least 3 calendar days, and 0 before that. Below 20, Live
-  is refused `shadow-record-short`.
+  count always, with the span as a separate fact: the programmes and calendar days the digests cover. The floor needs
+  20 digests over at least 3 programmes and at least 3 calendar days. `LaneArmRecordCount`'s `ok` arm gains one
+  optional field, `spanShort`, the span's words when it is short, and `laneArmRowRefusal` refuses
+  `shadow-record-short` when the count is below the floor or `spanShort` is set, with the real count and, when the span
+  is short, a `detail` that names it. The field is additive: every existing caller passes none.
+- **One coordinator, one programme.** One session incarnation owns one programme (`ownedLiveProgrammeOf` keys on the
+  session id and uuid together), so a digest that covers two programmes is a defensive branch, almost unreachable in
+  production. The span therefore counts programmes across coordinators, which is what makes it a breadth check.
 - **The row is gated until delivery exists.** The row lands with a `gate` (its `LANE_ARM_TEXT` gate words), so
   `laneArmGate` refuses Live `lane-gated` at every door, and `laneArmRowViewOf` reads a gated row as not Live, until the
   live wave (U5) clears the gate in the same change that adds delivery. Without it, a row stored Live after the floor
@@ -820,13 +878,14 @@ stays in shadow even where `stall-watch-w2-live` or a level has made the existin
 
 | Never | Guard |
 |---|---|
-| dispatches, opens a run, carries a ticket, records a block or edits a plan | an import census on `unattendedLane.ts` and `unattended.ts`: no dispatch, exec, tmux, plan-write or call-record-write module; a mutant that adds one forbidden import must red it |
+| dispatches, opens a run, carries a ticket, records a block or edits a plan | an import census on `unattendedLane.ts` and `unattended.ts`, module-level: no dispatch, exec, tmux, plan-write or call-record-write module. The lane gets the cap as an argument from the stall pass and the blocks through a `CoordStore` delegate (§6.1), so the census holds for the designed lane; a mutant that adds one forbidden import (the dispatch module) must red it |
 | types into a pane | the same census: no `sendPrompt`, tmux or FleetIO exec import |
 | adds a timer, scheduler or poller | the same census: no `setTimeout`, `setInterval` or scheduler import; it runs only from the stall pass |
 | changes what the orphan arm decides | the fill's characterisation case (§6.1), green on `main` and after; a mutant that removes the fill reds C22 |
-| lets a moving run end or restart an episode | cases C20 and C21, and a mutant that puts the old "end `held:moving`" back |
-| marks a rung Live before delivery exists | the row's gate (§6.6): a case that the gated row reads not Live and every rung records `shadow` |
-| counts the floor by episodes | a case with one digest covering several episodes counting one, and a mutant that counts marks |
+| lets a moving run end or restart an episode | cases C20, C21, C27 and C30, and a mutant that puts the old "end `held:moving`" back |
+| reads a worker in one long turn as still, or any `working` marker as moving | C27 (under the ceiling, suspends), C28 (past it, still), C29 (an idle live word, still); mutants that drop the fact, the ceiling, or the live-word half |
+| marks a rung Live before delivery exists | the row's gate (§6.6): C31, the row stored Live while gated, every marked rung reads `delivery = 'shadow'` and no mail is queued; a mutant that records a rung `live` while gated reds it |
+| counts the floor by episodes | C19 asserts one distinct `r1Mail` key on the episode rows of two programmes, and a mutant that counts marks reds it; a case that `laneRecordCount` answers `{ ok: false }` for a lane with no reader, never a 0 |
 | bypasses `coordinator-paused` | case C3, and a mutant that drops the pause hold |
 | bypasses `stall-watch-disabled` | a mutant that moves the lane's call before the `stall-watch-disabled` return; a case that asserts no row with the watch disabled |
 | bypasses `mail-disabled` | a Live case with the marker, and a mutant that drops `unattendedMailHold` |
@@ -844,23 +903,25 @@ list for the build, and the check for the "one writer per fact" rule.
 
 | Fact | Owner | Read through |
 |---|---|---|
-| a ticket's status, phases, carries, the current phase | `workMap.ts#workMapOf` | `readPlanView` and `workMapFactsOf`, moved out of `planRoutes.ts`, not copied; `planViewOf` keeps its name and callers |
+| a ticket's status, phases, carries, the current phase | `workMap.ts#workMapOf` | `readPlanView` and `workMapFactsOf`, moved out of `planRoutes.ts` with `planViewOf`, not copied; `planRoutes.ts` re-exports `planViewOf`, so its callers do not change |
 | ticket kind, source, state, epic state, upkeep, fleet | plan store | the same view |
 | the subject programmes: state `active` with a coordinator | programme lifecycle (`programs`) | a new lister beside `programmeRowOf`, and the episode table's open programmes |
-| a run's marker `producedAt`, mail, notices; its own dispatch time and state | the stall pass's judged `StallInput` and the subject's `StallRunRow` | the `UnattendedJudged.runs` map, keyed by run id (§6.1) |
+| a run's marker `producedAt`, its turn in progress (marker view, `turnAt`, live word), mail, notices; its own dispatch time and state | the stall pass's judged `StallInput` and the subject's `StallRunRow` | the `UnattendedJudged.runs` map, keyed by run id (§6.1) |
+| a turn's ceiling | **new constant** `UNATTENDED_TURN_CEILING_MS`, 2 hours, in `unattended.ts` (L1) | no existing constant bounds a working turn's age (§3.5); 2 hours is four moving windows, longer than a full suite under load or a subagent-driven task, and past it a turn too long to vouch for the programme lapses to the other facts, while the frozen arm owns a turn with no hook event |
 | a branch tip's first-seen time | the produced lane's tip row (`noteRunTip`), of the worker's primary run | a read-only store method, never a ref read |
 | the coordinator's live word, dialog, limit, queued mail | the stall pass's judged `StallSessionInput`, the fill included (§6.1) | the `UnattendedJudged.sessions` map, `stallSessionHolds`, the keystroke reading |
-| programme blocks | call record | `liveProgrammeBlocksOf`, a new reader beside `liveBlocksOf` |
+| programme blocks | call record | `liveProgrammeBlocksOf`, a new reader beside `liveBlocksOf`, through a `CoordStore` delegate named in `WatcherCoordMember` |
 | pause, kill switches | registry markers, stall settings | the stall pass's `paused` and arming, handed to the lane |
-| the cap | dispatch's cap reading | `dispatch.ts#capsMeasured`, the one dispatch refuses on |
+| the cap | dispatch's cap reading | `dispatch.ts#capsMeasured`, the one dispatch refuses on, read by the stall pass and handed to the lane |
 | a renewal in progress | continuity generation machine | `server/src/continuity/fleetGeneration.ts` |
 | what the operator owes | ledgers, asks, goals, modifications, edges | their existing reads (§3.8) |
 | stall-watch notices already sent | mail, through the judged session input | `stallSelfNoticeAt`, a new reader beside `stallSelfMail` |
 | the row's Live reading and its floor | Shadow lanes card | `laneArmRowViewOf` and `laneArmGate`, `laneArmRowRefusal` with the count from `laneRecordCount(lane)` |
 | the gap stamp | **new**: the lane | `coord_unattended_programmes.lastJudgedAt`, one writer |
-| the episode and the programme's counts | **new**: the lane | `coord_unattended_episodes`, `coord_unattended_programmes`, one writer |
+| the episode and the programme's counts | **new**: the lane | `coord_unattended_episodes` (with `lastBlockedAt`, the blocking grace's clock), `coord_unattended_programmes`, one writer |
 
-*Table 11. Two new facts with one writer each. Everything else is read from its owner, and nothing is gathered twice.*
+*Table 11. Two new facts with one writer each, and one new constant. Everything else is read from its owner, and nothing
+is gathered twice.*
 
 Why a new lane and not a change to `coord-ball`: coord-ball judges the ball on runs that exist, and this lane judges a
 step that has no run. Its subjects (programmes, not claimants), its clock (the episode, not the exchange) and its holds
@@ -897,7 +958,7 @@ the wave's own store task, once the table exists.
 | C6 scoped item | as F, plus a blocking operator item on run A | B's episode opens and r1 is done; r3 holds (§3.8) |
 | C7 moving sibling | as F, plus a third ticket whose run's worker's marker `producedAt` is 10 minutes old | no episode. Once it stops producing for 30 minutes, an episode opens |
 | C8 coordinator busy | as F, the coordinator reads `working` from +25 to +50 | r1 waits until idle, then is done at once, with the first `startedAt` |
-| C9 blocking suspension | as F, a programme block from +5 to +45 | the episode keeps its `startedAt`; r1 is done 10 minutes after the block lapses |
+| C9 blocking suspension | as F, a programme block from +5 to +45 | the episode keeps its `startedAt`; its `lastBlockedAt` is the last pass that read the block; r1 is done 10 minutes after that stamp, and a restart between the lapse and r1 keeps the grace |
 | C10 progress | as F; at +35 the coordinator opens B's run | the episode ends `progress:run-opened`, with a "moved anyway" line |
 | C11 same-session rebind | as F; at +15 the binding moves to a new conversation of the same session | the episode keeps its `startedAt` |
 | C12 empty and carried phases | as F, with phase 1 empty (only a dropped ticket; `closed` cannot occur today, §3.1), phase 2 all carried out, and A and B in phase 3 | phase 3 is current; `skippedEmpty` is 1; the carried-out phase counts nothing |
@@ -907,26 +968,32 @@ the wave's own store task, once the table exists.
 | C16 r1 floor and re-advance | as F; the watch does a quiet r1 on A at +12, and the coordinator re-advances A at +18 | A is not moving; `startedAt` is unchanged |
 | C17 failed retry | as F, with B's last run failed | B is not ready; `failedRetry` is 1; no rung |
 | C18 suspension ceiling | as F, a programme block re-recorded every 20 hours | past 24 hours of block time the episode reaches r1, with `viaCeiling` set |
-| C19 digest | two programmes of one coordinator, three due episodes | one shadow line with the oldest programme first and a count of one; all three episodes' `r1At` marked, all with the one `r1Mail` key; the floor's count rises by one |
+| C19 digest | two programmes of one coordinator, built under two uuids of one session id (the unique index and `ownedLiveProgrammeOf` key on the pair), three due episodes | one shadow line with the oldest programme first; all three episodes' `r1At` marked, and the episode rows hold exactly one distinct `r1Mail` key. The floor reader's digest count is 1, with a span of 2 programmes and 1 day, short |
 | C20 tip first consult | as F; at +20 the coordinator mails A's worker without `wait:`, and the next consulted pass writes A's tip row at sweep time | A reads moving for 30 minutes: B's episode is suspended `moving`, keeps its `startedAt`, and r1 is done when the window ends (at most 30 minutes late). Red against the old rule, where the episode ended `held:moving` and a new one opened |
-| C21 producing reply | as F, two ways: A's worker answers the probe with one non-plumbing tool call; A's worker gets its first prompt after an interrupted turn | the same as C20 for each way. Red against the old rule |
+| C21 producing reply | as F, three ways: A's worker answers the probe with one non-plumbing tool call; A's worker gets its first prompt after an interrupted turn; A's worker's probe-answering turn ends `failed` | the same as C20 for each way. Red against the old rule |
 | C22 no open run | the programme has no open run: B is ready in phase 1 and the coordinator is an idle registry row, no orphan candidate | the fill gives the coordinator a `sessions` entry; B's episode opens and r1 is done at +30. With the fill removed, r1 never comes (the mutant) |
 | C23 one worker, two runs | worker W holds run X of programme P (dispatched 2 hours ago, no production since) and run Y of programme Q (dispatched 10 minutes ago, W's primary) | P reads X by X's own dispatch time: not moving, so P's ready step opens an episode. Reading the primary's dispatch time would hold P |
 | C24 in-place run | as F, with A an in-place run of the coordinator | the programme reads unmeasured while A is open, counted with reason `in-place-run`; no episode opens or ends |
 | C25 not ready | as F with B's episode open; at +20 the coordinator removes B from phase 1's references | the episode ends `not-ready:unsequenced` at the next pass, with no rung. An unmeasured pass in between ends nothing |
 | C26 long gap | as F with B's episode open; then no judged pass for 30 hours | the first pass after the gap ends the episode `gap`; B, still ready, opens a new episode with a fresh `startedAt` and no rung on that pass |
+| C27 long turn | as F, but A's worker is inside one turn from +5: its marker reads `working` with `turnAt` at +5, its live word busy, and no `producedAt` since | A reads moving while the turn holds under the ceiling: B's episode is suspended `moving`, never ended or reset, and gets no r1 while it holds |
+| C28 past the ceiling | as C27, with the turn's `turnAt` older than `UNATTENDED_TURN_CEILING_MS` | the turn fact lapses and A reads still: B's episode reaches r1 as in F |
+| C29 idle under a working marker | as C27, but A's live word reads idle | A reads still: the marker's `working` alone counts for nothing |
+| C30 re-dispatch | as F; at +20 the coordinator re-dispatches A (a resumed dispatch, `markDispatched` again) | the same as C20: A reads moving for 30 minutes, B's episode is suspended and keeps its `startedAt` |
+| C31 gated Live | as F, with the row stored Live through the store while its gate stands | every rung marked reads `delivery = 'shadow'`, and no mail is queued |
 
 *Table 12. F is the operator's fixture. C1 to C4 are its named controls, and C5 and C6 are the scoped-wait and
 scoped-item controls. C3a to C3e reach the programme state rows. C7 to C19 pin the moving-run rule, the suspensions and
 their ceiling, the progress rule, the rebind rule, the phase rule, the gap rule, the failed-retry class and the digest.
-C14 pins Live delivery. C20 to C26 pin the moving suspension's two paths, the fill, the keying by run, the in-place
-run, the not-ready ending and the long gap.*
+C14 pins Live delivery. C20 to C26 pin the moving suspension's paths, the fill, the keying by run, the in-place run,
+the not-ready ending and the long gap. C27 to C29 pin the turn in progress, C30 the re-dispatch path, and C31 that a
+gated row records shadow only.*
 
 **C14 sits in the shadow wave's gate.** It is red by behaviour on `main` like F, because nothing is mailed. The shadow
 wave cannot make it green: the row is gated and the lane sends nothing. So the shadow wave writes it as an expected
-failure (vitest's `it.fails`), which passes only while its assertion fails and so also pins that the shadow lane sends
-no mail with the row stored Live. The live wave removes the marker, sees the case red against the shadow lane, then
-makes it green.
+failure (vitest's `it.fails`), which passes while any of its assertions fails. That pins nothing about what the shadow
+lane does with the row stored Live: C31 is the case that pins it, by asserting shadow rungs and no queued mail. The live
+wave removes the marker, sees the case red against the shadow lane, then makes it green.
 
 The release is reported as four separate facts, never one:
 
@@ -949,10 +1016,10 @@ Each decision is marked Agreed when it follows from a ruling or from the code, a
 | D5 | Subjects | open-run claimants; programmes with an open run (`lifecycleOf`); stored state `active` with a bound coordinator | the stored state and binding, so a programme with no open run is covered, plus every programme holding an open episode, so the state holds are reached | Agreed (ruling, review round 2) |
 | D6 | A stall arm, a change to coord-ball, or a lane | a new `StallArm`; change coord-ball; a lane of its own | a lane: an arm ripples through `stall.ts`'s total records, the arm census and the practice triggers, and reads the stall ladder | Agreed |
 | D7 | Programme edges | an open edge holds; ignored | ignored for r1 and r2 (an edge names no step); a `needs-decision` edge holds r3 | Agreed |
-| D8 | Moving runs | any `working` run holds (coord-ball); none holds; the produced clock's start; facts only the worker's work moves; a moving run ends the episode or suspends it | the worker's own facts, read per run: marker `producedAt`, tip first-seen, the run's own dispatch. Clause 21's "children hold the work", never a state word, a re-advance or the r1 floor. A moving run suspends an open episode and never ends it, so a spurious sighting costs at most 30 minutes of delay | Agreed (suspend: ruling, review round 2) |
+| D8 | Moving runs | any `working` run holds (coord-ball); none holds; the produced clock's start; facts only the worker's work moves; a moving run ends the episode or suspends it | the worker's own facts, read per run: marker `producedAt`, a turn in progress (a `working` marker under a busy live word, under a 2-hour ceiling), tip first-seen, the run's own dispatch. Clause 21's "children hold the work", never a state word, a re-advance or the r1 floor. A moving run suspends an open episode and never ends it, so a spurious sighting costs at most 30 minutes of delay | Agreed (suspend: ruling, review round 2; the turn fact: ruling, review round 3) |
 | D9 | Blocks | a programme block ends the episode; suspends it; suspends it up to a ceiling | suspends, with a 10-minute grace after it lapses, and stops suspending after 24 hours of block time per episode | Agreed (ruling, review round 1) |
 | D10 | Thresholds and pacing | coord-ball's 20 and 30 minutes; 30, +60, +4 h with one mail per coordinator per pass | 30, +60, +4 h; one digest per coordinator per pass, oldest first, others counted and marked; 30 minutes clear of any watch notice | Agreed (ruling, review round 1) |
-| D11 | The Live floor | one shared count; a per-lane count of episodes; a per-lane count of would-be mails across programmes and days | 20 would-be r1 mails (distinct digests) from 3 programmes over 3 days, read per lane through `laneRecordCount`, landed with the row | Agreed |
+| D11 | The Live floor | one shared count; a per-lane count of episodes; a per-lane count of would-be mails across programmes and days | 20 would-be r1 mails (distinct digests) from 3 programmes over 3 days, read per lane through `laneRecordCount` at the two doors that can arm the row, the span a separate fact named in the refusal, landed with the row | Agreed |
 | D12 | The lane's inputs | the lane gathers its own; the judges hand theirs over through a seam; programmes the judges build nothing for read unmeasured | the seam: the judges fill `UnattendedJudged`, keyed by run id, and the same pass fills a bound coordinator's session input before the orphan arm's early returns; the lane gathers nothing the pass already built | Agreed (rulings, review rounds 1 and 2) |
 | D13 | Failed-run tickets | ready for r1; with the retry path | with the retry path, recorded as `failed-retry` with its count | Agreed (ruling, review round 1) |
 | D14 | Unphased plans (Q1) | nothing measured; active-epic tickets nudge; active-epic recorded in shadow only | recommend: record `active-epic` in shadow only until the record shows its noise | Open |
@@ -977,6 +1044,10 @@ Each decision is marked Agreed when it follows from a ruling or from the code, a
   - each hold, and each of the nine suspensions (busy, dialog, queued mail, coordinator-unmeasured, moving, cap-full,
     limit, renewing, block);
   - the moving run made to end the episode again (the old `held:moving`);
+  - the turn in progress: the fact dropped (C27 reds), the ceiling dropped (C28 reds), the live-word half dropped (C29
+    reds);
+  - the re-dispatch path's case (C30), a rung recorded `live` while the row is gated (C31 reds), and the blocking grace
+    counted from anything but `lastBlockedAt` (C9 reds);
   - each end of §4.1 dropped: the not-ready ending, the gap ending; and an unmeasured reading made to end an episode;
   - the fill removed; the runs map keyed by session (each run reading the primary's dispatch time);
   - each "never counts" row: a mutant that lets a handover note, an ack, a same-session rebind or a programme block end
@@ -987,8 +1058,8 @@ Each decision is marked Agreed when it follows from a ruling or from the code, a
   - each eligibility filter;
   - the once-only rung mark, the digest's order and count, and the ceiling;
   - the `unattended:` prefix's record-only push, and the mail hold;
-  - the per-lane floor, the floor counting marks instead of digests, the row's gate dropped, the escalate and
-    operator-owed gates on r3;
+  - the per-lane floor, the floor counting marks instead of digests, the span's short case read as met, a lane with no
+    reader answered 0, the row's gate dropped, the escalate and operator-owed gates on r3;
   - the lane's call moved before the `stall-watch-disabled` return;
   - the census guards: a forbidden import added to the lane, a `flowShadowSends` call put back at a door, and a second
     definition of a vocabulary word.
@@ -1021,6 +1092,9 @@ none - a design spec that ships no behaviour; its build pull requests carry any 
     and the digest.
   - Review round 2's rulings settled the fill and the keying by run (D12), the moving suspension (D8), the subjects
     (D5), the row's gate (D3), dropping the revive kickoff change (§5.3), and the mutation practice for TypeScript.
+  - Review round 3's rulings settled the turn in progress as a moving fact with its 2-hour ceiling (D8, §3.5), the cap
+    and blocks handed to the lane, `planViewOf`'s move, the two doors of the floor and its span, the gated-Live case,
+    the re-dispatch and failed-turn delays, `not-ready:deferred`, and `lastBlockedAt`.
 
 ### Waiting on you
 

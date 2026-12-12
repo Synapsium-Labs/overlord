@@ -105,13 +105,18 @@ and, from U1, by the lane.
 
 **Files:**
 - Create `server/src/coord/workMapFacts.ts` (L3 read over the plan store and a `CoordStore` port, context C5).
-- Modify `server/src/coord/planRoutes.ts`: it calls the new reader, and the `viewOf` and `workOf` closures leave it
-  together.
+- Modify `server/src/coord/planRoutes.ts`: it calls the new reader, the `viewOf` and `workOf` closures leave it
+  together, and `planViewOf` leaves it too, re-exported from `workMapFacts.ts`.
 
-**What exists, and stays.** `planRoutes.ts` already exports a pure `planViewOf(stored, doneWhen, bindings, teamKeyOf,
-phases): PlanView`, imported by `hierarchyRoutes.ts`, `linear/planSync.ts`, `plan-sync.test.ts` and
-`plan-sync-lifecycle.test.ts`. The `viewOf` closure is a two-line call of it. `planViewOf` is not moved, renamed or
-duplicated, and its callers do not change.
+**What exists, and moves.** `planRoutes.ts` exports a pure `planViewOf(stored, doneWhen, bindings, teamKeyOf, phases):
+PlanView`, imported by `hierarchyRoutes.ts`, `linear/planSync.ts`, `plan-sync.test.ts` and
+`plan-sync-lifecycle.test.ts`. The `viewOf` closure is a two-line call of it. `planViewOf` moves into
+`workMapFacts.ts` unchanged (no rename, no copy), and `planRoutes.ts` re-exports it
+(`export { planViewOf } from './workMapFacts.js'`), so its four callers and two tests do not change. The move is
+forced by the rings: `planRoutes.ts` imports fastify, so it is L4 (`test/rings/ring.ts`), and an L3 `workMapFacts.ts`
+importing a value from it would be a new outward edge (and a cycle, since the route imports the reader back).
+`rings/outward-edges.test.ts` refuses that edge, and `OUTWARD_EDGE_EXEMPTIONS` is empty and may only shrink. With the
+move, that guard stays green with the exemptions still empty; the build runs it in Step 2.
 
 **Interfaces:**
 
@@ -120,7 +125,10 @@ duplicated, and its callers do not change.
  *  members of the port `withLastMoves` itself declares, which `workOf` passes `coord` to. */
 export type WorkMapFactsCoordPort = Pick<CoordStore, 'goalsFor' | 'linkingOf' | 'programmeWorkRuns' | 'itemsFor'
   | 'readLanding' | 'run'> & Parameters<typeof withLastMoves>[0];
-/** The body of `viewOf`: reads the stores, then calls the existing pure `planViewOf`. */
+/** Moved here unchanged from `planRoutes.ts`, which re-exports it. */
+export function planViewOf(stored: StoredPlan, doneWhen: readonly string[], bindings: readonly BindingRow[],
+  teamKeyOf?: (project: string) => string | null, phases?: readonly PhaseRow[]): PlanView;
+/** The body of `viewOf`: reads the stores, then calls `planViewOf`. */
 export function readPlanView(plan: PlanStorePort, coord: WorkMapFactsCoordPort, slug: string): PlanView;
 export type WorkMapFacts = { ok: true; input: WorkMapInput } | { ok: false; unreadable: WorkUnreadable };
 /** The body of `workOf`. `verdicts` is what `verdictsReadOf(runVerdicts.all())` answers today. */
@@ -128,15 +136,18 @@ export function workMapFactsOf(plan: PlanStorePort, coord: WorkMapFactsCoordPort
   now: number, verdicts: WorkMapInput['verdicts'], warn: (line: string) => void): WorkMapFacts;
 ```
 
-The plan store reads of the two bodies are `planOf`, `bindingsOf`, `phasesOf`, `doneFactsOf` and `ticketOfRun`, all on
-`PlanStorePort`. The build re-reads both bodies at the move, and the port names no member they do not read.
+The plan store reads of the two bodies are `planOf`, `planEndOf`, `bindingsOf`, `phasesOf`, `doneFactsOf` and
+`ticketOfRun`, all on `PlanStorePort` (`workOf` calls `planEndOf`). `planViewOf` keeps its signature byte for byte
+(measured on `main`, 2026-12-12; `phases` defaults to `[]`). The build re-reads both bodies at the move, and the port names no member they do not read.
 
 - [ ] **Step 1:** Move the body of the `viewOf` closure into `readPlanView`, and the body of `workOf` into
   `workMapFactsOf`. Keep every read and every refusal word. `readPlanView` reads `planOf`, `goalsFor`, `bindingsOf`,
   `linkingOf` and `phasesOf`, then calls `planViewOf`. Each route call becomes a call of the moved function, so one view
   builder stays. The route passes its `CoordStore`, which satisfies the port, and its `opts.runVerdicts` reading as
   `verdicts`.
-- [ ] **Step 2:** The characterization test changes only its import, and stays green.
+- [ ] **Step 2:** The characterization test changes only its import, and stays green. Run it with the two plan-sync
+  tests (unchanged, through the re-export) and `rings/outward-edges.test.ts`, which stays green with
+  `OUTWARD_EDGE_EXEMPTIONS` empty.
 - [ ] **Step 3:** Commit `refactor(plan): the plan view and the work map's facts leave the route`.
 
 **Where U1 gets the other arguments** (stated here so U1-7 needs no guess):
@@ -146,7 +157,8 @@ The plan store reads of the two bodies are `planOf`, `bindingsOf`, `phasesOf`, `
 - the verdicts: `server.ts` wires the route's `runVerdicts` to the watcher's own `runVerdicts`, so the lane passes
   `verdictsReadOf(this.runVerdicts.all())`, the same object the route reads.
 
-**Mutants:** none, because a move adds no guard; the characterization test is the proof.
+**Mutants:** none, because a move adds no guard; the characterization test is the proof, and the outward-edge guard
+holds the placement.
 
 ## Wave U1: the unattended-step lane, in shadow
 
@@ -154,12 +166,13 @@ The plan store reads of the two bodies are `planOf`, `bindingsOf`, `phasesOf`, `
 **Depends on:** U0.
 
 **Watched files in this wave:**
-- `watch.ts`: about 30 net lines: the seam's maps, one fill line per judge, the bound-coordinator read and the fill
+- `watch.ts`: about 35 net lines: the seam's maps, one fill line per judge, the bound-coordinator read and the fill
   (the `registrySessionInput` function is `judgeStallOrphan`'s existing `si` literal moved, so mostly replaced lines),
-  the lane call and the two count-only calls. Inside its 40; the build measures it before the push, and if it is over,
-  the PR records why before the push, never after.
-- `store.ts`: about 20 net lines: one-line delegates, and `laneRecordCount(lane)`, about 5 lines. The consent arm's
-  thunk is a replaced line.
+  the lane call and the two count-only calls, the one `capsMeasured` read and its import. Inside its 40; the build
+  measures it before the push, and if it is over, the PR records why before the push, never after. It also measures
+  the fill's extra agent live reads per pass (one per bound idle coordinator) and puts the number in the PR body.
+- `store.ts`: about 20 net lines: one-line delegates (`runTipSeenAt`, `liveProgrammeBlocksOf` and the others of U1-3
+  and U1-5), and `laneRecordCount(lane)`, about 6 lines. The consent arm's thunk is not changed.
 - `schema.ts`: one migration entry under 40 net lines, columns grouped several to a line.
 - `routes.ts`: one replaced argument, 0 net.
 - `stall.ts`: one reader of about 3 lines, inside its 10.
@@ -196,12 +209,26 @@ record fails on its assertion, not on a missing module.
   - C10 progress and "moved anyway", C11 same-session rebind, C12 empty and carried phases (phase 1 holds only a
     dropped ticket), C13 unobserved gap;
   - C15 worker reply, C16 r1 floor and re-advance, C17 failed retry, C18 suspension ceiling, C19 digest;
-  - C20 tip first consult and C21 producing reply (each red against the old "end `held:moving`" rule as well as on
-    `main`), C22 no open run (the fill), C23 one worker with two runs, C24 in-place run, C25 not ready, C26 long gap.
+  - C20 tip first consult and C21 producing reply, three ways, the third a probe-answering turn that ends `failed`
+    (each red against the old "end `held:moving`" rule as well as on `main`), C22 no open run (the fill), C23 one worker
+    with two runs, C24 in-place run, C25 not ready, C26 long gap;
+  - C27 long turn (A's worker inside one turn from +5: its marker `working` with `turnAt` at +5, its live word busy, no
+    `producedAt` since; B's episode is suspended `moving`, never ended or reset, and gets no r1 while the turn holds),
+    C28 the same turn past `UNATTENDED_TURN_CEILING_MS` (A reads still, B reaches r1), C29 the same marker under an
+    idle live word (A reads still);
+  - C30 re-dispatch (at +20 the coordinator re-dispatches A through the dispatch route's resumed path, so
+    `markDispatched` writes `dispatchedAt` again; the same answer as C20);
+  - C9 asserts the grace from the episode's `lastBlockedAt` once U1-5's table exists (Step 4 of U1-5), and a sweep
+    rebuilt between the block's lapse and r1 (a restart) keeps it.
 - [ ] **Step 4:** Write C14, Live delivery, with the row seeded Live through the store's setting writer (the floor and
-  the gate guard the doors only). Mark it vitest's `it.fails`: it passes only while its assertion fails. On `main` it
-  fails because nothing is mailed. Through U1 it keeps failing because the row is gated and the lane sends no mail, so
-  the marker also pins that U1 mails nothing with the row stored Live. U5-1 removes the marker.
+  the gate guard the doors only). Mark it vitest's `it.fails`, which passes while any of its assertions fails. On
+  `main` it fails because nothing is mailed, and through U1 because the row is gated and the lane has no delivery.
+  The marker pins nothing about what U1 does with the row stored Live: any failing assertion keeps it green. U5-1
+  removes the marker.
+- [ ] **Step 4a:** Write C31, gated Live, as its own ordinary case (not `it.fails`): the row stored Live through the
+  same setting writer while its gate stands, then F's passes. Assert every rung marked reads `delivery = 'shadow'` and
+  that no mail is queued (the mail store holds no `unattended:` subject). On `main` it fails on its feed assertion
+  like F; from U1-7 it is green. It kills the mutant "a rung recorded `live` while the row is gated" (U1-8).
 - [ ] **Step 5:** Run: `cd server && ccrc test -- ./node_modules/.bin/vitest run --maxWorkers=2 test/stall-unattended-gate.test.ts`.
   Every case that expects a line fails on its assertion. Every case that expects no line passes, and that is recorded:
   those become live controls once the lane exists. C14 passes as an expected failure. Paste the output in the PR body.
@@ -260,7 +287,10 @@ Step 4.
 
 **Files:**
 - `server/src/coord/coordCallsStore.ts`: `liveProgrammeBlocksOf(db, program, now)`, beside `liveBlocksOf`. It uses
-  the same live predicate, with `program = ? AND runId IS NULL`.
+  the same live predicate, with `program = ? AND runId IS NULL`. A one-line delegate on `CoordStore`,
+  `liveProgrammeBlocksOf(program, now)`, beside the existing `liveBlocksOf` delegate, and the member is named in
+  `WatcherCoordMember` (`coord/ports.ts`) in U1-7. The lane reads blocks only through that delegate, so it never
+  imports `coordCallsStore.ts`, the call-record writer module its census forbids (U1-8).
 - `server/src/coord/programmeLifecycleStore.ts`: `activeBoundProgrammesOf(db)`, the programmes whose stored `state` is
   `active`, whose `placeholder` is null and whose `coordinator` is not null, with that coordinator, beside
   `programmeRowOf`. The stall pass reads it once per pass for the fill (U1-7), and the lane for its subjects.
@@ -298,10 +328,16 @@ export type ProgrammeHold = 'paused' | 'programme-paused' | 'programme-done' | '
 export type Suspension =
   | 'busy' | 'dialog' | 'queued-mail' | 'coordinator-unmeasured' | 'moving'   // deferring
   | 'cap-full' | 'limit' | 'renewing' | 'block';                              // blocking
-/** Table 2, per run. A worker run's facts come from its `UnattendedJudged.runs` entry (the worker's marker, its own
- *  `StallRunRow.dispatchedAt` and state) and the primary's tip row; an in-place run's from the claimant's session input,
- *  with tip and dispatch `unmeasured` (no source). */
-export type RunFacts = { state: RunState; producedAt: Fact; tipSeenAt: Fact; dispatchedAt: Fact };
+/** Spec §3.5: no stall-watch constant bounds a working turn's age (FROZEN_NO_EVENT_MS bounds the time since the
+ *  newest hook event), so the turn fact has its own ceiling. Past it the fact lapses and the run reads still. */
+export const UNATTENDED_TURN_CEILING_MS = 2 * 60 * 60_000;
+/** Table 2, per run. A worker run's facts come from its `UnattendedJudged.runs` entry (the worker's marker, its live
+ *  word, its own `StallRunRow.dispatchedAt` and state) and the primary's tip row; an in-place run's from the claimant's
+ *  session input, with turn, tip and dispatch `unmeasured` (no source, or not a worker's turn). */
+export type RunFacts = { state: RunState; producedAt: Fact; turn: Fact; tipSeenAt: Fact; dispatchedAt: Fact };
+/** For `turn`: `at` is the marker's `turnAt` when the marker view (`stallMarkView`) reads `working` AND the judged
+ *  live word reads busy (`turnWordOf`); `none` when both read and either half fails; `unmeasured` when either does
+ *  not read. The lane builds it from the judged `StallInput` alone, with no new read. */
 export type Fact = { kind: 'at'; at: number } | { kind: 'none' } | { kind: 'unmeasured'; why: string };
 export type Readiness =
   | { kind: 'unmeasured'; why: string }
@@ -311,9 +347,21 @@ export type Readiness =
 export function movingOf(run: RunFacts, now: number): 'moving' | 'still' | 'unmeasured';
 export function readinessOf(f: UnattendedFacts, now: number): Readiness;
 /** Opens, suspends and ends episodes: §4.1's ends (progress, a hold, a changed coordinator, not-ready on a `read`
- *  reading, a gap past 24 hours), never on `unmeasured`; opens none while `moving`. */
+ *  reading, a gap past 24 hours), never on `unmeasured`; opens none while `moving`. A step it suspends with a blocking
+ *  suspension carries `lastBlockedAt: now` for the writer. */
 export function episodeSteps(open: readonly EpisodeRow[], r: Readiness, coordinator: string | null,
   lastJudgedAt: number | null, now: number): readonly EpisodeStep[];
+/** What a rung reads beyond the episode row. */
+export type RungFacts = {
+  coordinator: StallSessionInput | null;  // the `sessions` entry, the fill included; none reads coordinator-unmeasured
+  suspension: Suspension | null;          // this pass's reading for the programme
+  lastBlockedAt: number | null;           // the episode's stored column, as this pass wrote it (spec Table 9)
+  watchNoticeAt: number | null;           // `stallSelfNoticeAt` of the coordinator's session input
+  gapPass: boolean;                       // this is the first judged pass after a gap (§4.1)
+  operatorOwes: boolean;                  // §3.8, read for r3 only
+  escalate: boolean;                      // r3's push gate (`stall-watch-escalate`, or a level that sets it)
+};
+/** The blocking grace counts from `s.lastBlockedAt`: no rung while `now - lastBlockedAt < 10 minutes`. */
 export function unattendedRung(e: EpisodeRow, s: RungFacts, now: number): UnattendedVerdict;
 export function unattendedDigest(due: readonly DueRung[]): readonly DigestMail[];
 export function unattendedMailHold(v: UnattendedVerdict, mailDisabled: boolean, live: boolean): UnattendedVerdict;
@@ -325,14 +373,18 @@ export function unattendedMailHold(v: UnattendedVerdict, mailDisabled: boolean, 
     epic state, upkeep and fleet;
   - the current phase: an empty phase skipped and counted, and a carried-only phase read as finished and not counted;
   - Table 2's moving rule, per run kind. `producedAt`, a tip first-seen or the run's own dispatch inside 30 minutes is
-    moving. A re-advance, the r1 floor and mail as such are not. `merging` and `closing` are moving. Every fact measured
+    moving, a resumed dispatch's restamp included. A turn in progress is moving while `now - turnAt` is under
+    `UNATTENDED_TURN_CEILING_MS` and still at the ceiling and past it; a `working` marker under an idle live word
+    (`turn: none`) is still; a turn whose marker or live word does not read is unmeasured. A re-advance, the r1 floor
+    and mail as such are not. `merging` and `closing` are moving. Every fact measured
     and stale is still; otherwise unmeasured. A worker run with no `runs` entry is unmeasured. An in-place run not at
     `merging` or `closing` is unmeasured (tip and dispatch have no source). Two runs of one worker each read their own
     dispatch time, and share the marker and the primary's tip row;
   - every row of Table 3, the programme state rows and the lost coordinator included, with the state read before the
     coordinator;
   - Table 5a's nine suspensions: each deferring one (busy, dialog, queued mail, coordinator unmeasured, moving) acts at
-    once when cleared, and each blocking one waits 10 minutes;
+    once when cleared, and each blocking one waits 10 minutes from `RungFacts.lastBlockedAt`: 9:59 after it gives none,
+    10:00 gives the rung, and a null `lastBlockedAt` gives no grace;
   - a moving run suspends an open episode, keeps its `startedAt`, adds to `suspendedMs` and never to
     `blockSuspendedMs`, and opens no new episode;
   - the 24-hour block ceiling, with `viaCeiling`;
@@ -344,22 +396,27 @@ export function unattendedMailHold(v: UnattendedVerdict, mailDisabled: boolean, 
     episode named with the count of the others, every covered episode marked;
   - §3.8's operator-owed hold on r3;
   - unmeasured never opening or ending an episode;
-  - the mail hold: held only while `mail-disabled` stands and the row is Live; shadow and r3 pass.
+  - the mail hold: held only while `mail-disabled` stands and the row is Live; shadow and r3 pass. The hold's word is
+    `shared/switches.ts#MAIL_DISABLED_MARKER`, imported as `sleep.ts` does.
 - [ ] **Step 2:** Run, see them fail.
 - [ ] **Step 3:** Implement.
   - `unattendedRung` calls `stallSessionHolds` and the keystroke reading as `coordBall.ts` does, and wraps its answer
     in `unattendedMailHold`, never `stallMailDisabledHold`.
-  - `movingOf` reads only the three facts of Table 2 and the `merging` and `closing` states. It never calls
-    `producedStart`, `stallReactivatedAt` or `producedLastCheckAt`.
+  - `movingOf` reads only the four facts of Table 2 and the `merging` and `closing` states. It never calls
+    `producedStart`, `stallReactivatedAt` or `producedLastCheckAt`, and never reads the run's `working` state.
+  - The `mail-disabled` hold word is never a new quoted literal in `unattended.ts` or `shared/unattended.ts`: the
+    decider imports `MAIL_DISABLED_MARKER` from `shared/switches.ts`, as `sleep.ts` does.
   - The coordinator's suspension reads its `sessions` entry: none, or an unmeasured live word, is
     `coordinator-unmeasured`.
 - [ ] **Step 4:** Run green.
 - [ ] **Step 5:** Commit `feat(stall): the unattended-step decider (D-9588)`.
 
-**Pins that move:** none.
+**Pins that move:** none. `single-definition/vocabularies.test.ts` pins the exact list of files holding the quoted
+literal `'mail-disabled'`; the decider holds it by the constant, so that list does not move.
 
 **Mutants** (listed in full in U1-8): among them, `episodeSteps` ending an episode `held:moving` again (C20 and C21 red
-it), the not-ready ending dropped (C25), the gap ending dropped (C26), and `not-ready` applied on an `unmeasured`
+it), the turn fact dropped (C27), its ceiling dropped (C28), its live-word half dropped (C29), the grace counted from
+anything but `lastBlockedAt` (C9), the not-ready ending dropped (C25), the gap ending dropped (C26), and `not-ready` applied on an `unmeasured`
 reading.
 
 ### Task U1-5: the two tables and their one writer
@@ -375,7 +432,9 @@ reading.
   - `judgeUnattendedProgramme(program, pass)`, one transaction per programme per judged pass:
     - the programme row's `lastJudgedAt`, `skippedEmpty`, `unsequenced` and `failedRetry`;
     - `unmeasured` plus one and `lastUnmeasuredWhy` on an unmeasured reading;
-    - each open episode's `suspendedMs` and `blockSuspendedMs`, from the time since the previous stamp.
+    - each open episode's `suspendedMs` and `blockSuspendedMs`, from the time since the previous stamp;
+    - each open episode's `lastBlockedAt`, set to the pass's `now` when the pass reads a blocking suspension (spec
+      Table 9), so the 10-minute grace survives a restart.
   - `countUnmeasured(program, why)`: the count-only pass. It writes `unmeasured` and `lastUnmeasuredWhy` and stamps no
     `lastJudgedAt`.
   - `markUnattendedRungs(keys, rung, delivery, viaCeiling, mailKey, contextAtR1)`: a compare-and-set on each `rNAt`,
@@ -383,10 +442,11 @@ reading.
   - `noteCarryAfter(key, carried)`: the after-r1 write.
   - `endUnattended(key, endedBy)`.
   - `openUnattendedOf(program)`, `openUnattendedPrograms()` (the programmes holding an open episode, the second half of
-    the lane's subjects), `unattendedProgrammeOf(program)` and `unattendedShadowR1Count()`: the floor's reader. It
-    answers the number of **distinct** `r1Mail` keys among shadow r1 rungs once those digests span 3 programmes and 3
-    calendar days, and 0 before.
-  - `laneRecordCount(lane)` on `CoordStore` (U1-6) calls `unattendedShadowR1Count` for `stall-unattended`.
+    the lane's subjects), `unattendedProgrammeOf(program)` and `unattendedFloorRecord()`: the floor's reader. It
+    answers `{ digests, programmes, days }`: the number of **distinct** `r1Mail` keys among shadow r1 rungs, always,
+    and as separate facts the programmes and calendar days those digests span. It never answers 0 for a short span.
+  - `laneRecordCount(lane)` on `CoordStore` (U1-6) calls `unattendedFloorRecord` for `stall-unattended`.
+- The migration entry also gives `coord_unattended_episodes` its nullable `lastBlockedAt` column (spec Table 9).
 
 - [ ] **Step 1:** Failing tests:
   - open is idempotent on the key, and end only ends an open row;
@@ -395,12 +455,16 @@ reading.
   - the programme pass writes its counts and stamp, and the count-only pass adds one to `unmeasured` and stamps
     nothing;
   - `openUnattendedPrograms` lists a programme with an open episode, and not one whose episodes all ended;
-  - the floor reader answers 0 below 3 programmes or 3 days, and the count once both are met;
-  - one digest covering seven episodes counts one, never seven.
+  - the floor reader answers the real digest count with its span below 3 programmes or 3 days (never 0 for a short
+    span), and the same shape once both are met;
+  - one digest covering seven episodes counts one, never seven;
+  - `lastBlockedAt` is null until a pass reads a blocking suspension, then that pass's `now`, and it survives a store
+    reopen.
 - [ ] **Step 2:** Red. **Step 3:** Implement. **Step 4:** Green, including the migration census.
   - The gate file gains its table assertions: C4's `unmeasured` count, C12's `skippedEmpty`, C17's `failedRetry`,
-    C18's `viaCeiling`, C19's three `r1At` marks under one `r1Mail`, C20 and C21's unchanged `startedAt` and
-    `suspendedMs`, C24's `in-place-run` reason, C25's `not-ready:unsequenced`, C26's `gap`, C3a to C3c's `held:…`
+    C18's `viaCeiling`, C19's three `r1At` marks and exactly one distinct `r1Mail` key across the episode rows (never a
+    floor count, which reads a short span in C19), C9's `lastBlockedAt`, C20, C21, C27 and C30's unchanged `startedAt`
+    and `suspendedMs`, C31's `delivery = 'shadow'` on every marked rung, C24's `in-place-run` reason, C25's `not-ready:unsequenced`, C26's `gap`, C3a to C3c's `held:…`
     words, and F's unchanged `startedAt`.
   - Run them red against the lane-less tree, then leave them for U1-7.
 - [ ] **Step 5:** Commit `feat(coord): the unattended episode and programme records, one writer (D-9589)`.
@@ -418,8 +482,13 @@ for one table, read from its stat; each moved, none re-keyed):
   reason, as `runTipStore.ts` joined it.
 
 **Mutants:** the rung mark's compare-and-set dropped; the floor reader counting marks instead of distinct `r1Mail`
-keys (the seven-episode case reds it); the 3-programme or the 3-day span dropped; the count-only pass stamping
-`lastJudgedAt`.
+keys (the seven-episode case reds it); the span's programmes or days dropped from the answer; the count-only pass
+stamping `lastJudgedAt`; `lastBlockedAt` never written (C9 reds).
+
+**The fixture for C19.** Two programmes of one coordinator are built under two uuids of one session id, because the
+unique index and `ownedLiveProgrammeOf` key on the pair. In production one incarnation owns one programme, so the
+digest's multi-programme branch is defensive and almost unreachable; the floor's span counts programmes across
+coordinators.
 
 `schema.ts` grows by one entry under 40 net lines.
 
@@ -429,59 +498,73 @@ keys (the seven-episode case reds it); the 3-programme or the 3-day span dropped
 (`LaneArmRecordCount`), and the per-lane dispatch is one L3 method on the store.
 
 **Files:**
-- Modify `server/src/coord/store.ts`: `laneRecordCount(lane: LaneArmLane): LaneArmRecordCount`, about 5 lines.
-  `flows-engine` answers `flowShadowSends()` (`flowsStore.ts#countShadowSends`), `stall-unattended` answers
-  `unattendedShadowR1Count()`, and any other lane `{ ok: true, value: 0 }`. A throw in either reader answers
-  `{ ok: false, detail }`, as `flowShadowSends` does today.
-- Modify the five doors and the one thunk that pass `coord.flowShadowSends()` today, to pass
-  `coord.laneRecordCount(<the lane they arm>)`:
+- Modify `server/src/coord/store.ts`: `laneRecordCount(lane: LaneArmLane): LaneArmRecordCount`, about 6 lines.
+  - `flows-engine` answers `flowShadowSends()` (`flowsStore.ts#countShadowSends`);
+  - `stall-unattended` answers `unattendedFloorRecord()` as `{ ok: true, value: digests }`, plus
+    `spanShort: '<p> programmes over <d> days; the floor needs 3 and 3'` when the span is short;
+  - a lane with no reader answers `{ ok: false, detail: 'no record reader for <lane>' }`, never a 0;
+  - a throw in either reader answers `{ ok: false, detail }`, as `flowShadowSends` does today.
+- Modify `server/src/coord/laneArm.ts`, additively:
+  - `LaneArmRecordCount`'s `ok` arm gains `readonly spanShort?: string`;
+  - `laneArmRowRefusal` refuses `shadow-record-short` when `recorded.value < min` or `recorded.spanShort` is set. The
+    refusal keeps the real `count` and `min`, and gains `detail: spanShort`, spread only when set;
+  - every existing caller passes no `spanShort`, so each answers exactly as today (an existing `toStrictEqual` stays
+    green, because the field is absent, not `undefined`).
+- Modify the two doors that can arm `stall-unattended`, to pass `coord.laneRecordCount(<the lane they arm>)` in place
+  of `coord.flowShadowSends()`:
   - the lane-arm route (`routes.ts`), into `laneArm.ts#decideLaneArmPost`'s `recorded`: a replaced argument, 0 net;
   - the switch-item act (`ledgersRoutes.ts`), into `switchItem.ts#decideSwitchItemAct`'s `recorded`: a replaced
-    argument;
-  - the Overlord start pass (`overlordStartPass.ts`), into the facts `overlordAutoStart.ts#decideLaneArmStartLane`
-    reads as `f.recorded`: a replaced argument;
-  - the quiz routes (`continuity/quizRoutes.ts`), into `laneArm.ts#decideLaneArmCoordLive`'s `recorded`: a replaced
-    argument;
+    argument.
+- Not changed, and out of the census, because none can arm the new row:
+  - the quiz door (`continuity/quizRoutes.ts`, `decideLaneArmCoordLive`), which refuses every row off the W1a rows
+    (`bad-request`);
+  - the Overlord start pass (`overlordStartPass.ts`), which computes one `recorded` per pass for every lane of
+    `DESIGNATE_LANES`, and whose `StartPassDeps.coord` `Pick` keeps `flowShadowSends`;
   - the store's consent arm (`CoordStore.armLaneUnderConsent`), whose `recorded: () => this.flowShadowSends()` thunk
-    feeds `overlordAutoStartStore.ts#armLaneUnderConsentInTx` through `LaneArmPorts.recorded`: a replaced line.
-- No decider changes: `laneArmRowRefusal`, `decideLaneArmPost`, `decideLaneArmCoordLive`, `decideSwitchItemAct`,
+    serves the same lanes.
+  Each keeps the Flows count. Passing `laneRecordCount('flows-engine')` there would pass a census and check nothing.
+- No other decider changes: `decideLaneArmPost`, `decideLaneArmCoordLive`, `decideSwitchItemAct`,
   `decideLaneArmStartLane` and `armLaneUnderConsentInTx` keep their signatures and bodies.
 
-`routes.ts` is 0 net. `store.ts` grows by `laneRecordCount` (about 5 lines) plus a replaced line; the U1 budget above
-counts it. Nothing here is "0 net" in `store.ts`.
+`routes.ts` is 0 net. `store.ts` grows by `laneRecordCount` (about 6 lines); the U1 budget above counts it.
+`laneArm.ts` grows by about 3 lines.
 
 - [ ] **Step 1:** Failing tests (`server/test/lane-record-count.test.ts`):
-  - `laneRecordCount('flows-engine')` answers the Flows count, `laneRecordCount('stall-unattended')` the episode
-    table's digest count, and another lane 0; a throwing reader answers `ok: false`;
+  - `laneRecordCount('flows-engine')` answers the Flows count; `laneRecordCount('stall-unattended')` answers the
+    episode table's digest count, with `spanShort` while the span is short and none once it is met; a lane with no
+    reader answers `{ ok: false, detail: 'no record reader for <lane>' }`; a throwing reader answers `ok: false`;
   - `laneArmRowRefusal` for `stall-unattended`, fed `coord.laneRecordCount('stall-unattended')` from a real store,
-    answers `shadow-record-short` while the table holds fewer than 20 digests from 3 programmes over 3 days, whatever
-    the Flows count. Through the door the gate answers `lane-gated` first until U5; U5-2 adds the door case once the
-    gate is lifted;
-  - `flows-engine` keeps its own count and floor at every door;
-  - a census over the five doors and the thunk: each enclosing function's source, read through `sourceOfSymbol`, names
+    answers `shadow-record-short` with the real count while the table holds fewer than 20 digests, and with the span's
+    `detail` when 20 or more digests span fewer than 3 programmes or 3 days, whatever the Flows count. Through the door
+    the gate answers `lane-gated` first until U5; U5-2 adds the door case once the gate is lifted;
+  - `flows-engine` keeps its own count and floor at every door, and its refusal carries no `detail`;
+  - a census over the two doors: each enclosing function's source, read through `sourceOfSymbol`, names
     `laneRecordCount` and does not name `flowShadowSends`.
 - [ ] **Step 2:** Red. **Step 3:** Implement. **Step 4:** Green, with U1-2's floor entry now enforced.
-- [ ] **Step 5:** Commit `feat(lane-arm): the record floor reads a count per lane`.
+- [ ] **Step 5:** Commit `feat(lane-arm): the record floor reads a count per lane, with its span`.
 
 **Tests that change:** none of the thirteen files that pass `recorded` to a decider today (`lane-arm-record-floor`,
 `lane-arm-start-lane`, `continuity-quiz-unattended`, `switch-item`, `lane-arm-parity`, `lane-arm-route`,
 `single-definition/overlord-autostart-census`, `overlord-research-lane-arm`, `overlord-autostart-shadow`,
 `single-definition/overlord-consent-census`, `overlord-autostart-from-below`, `overlord-autostart-verdict`,
-`overlordAutoStartCases.ts`) changes for this task, because the deciders keep `recorded` as data. The build greps for
-a test that stubs `flowShadowSends` on a fake store at one of the five doors; each such stub becomes a
-`laneRecordCount` stub, moved and listed in the PR body. The one re-key of this wave is U1-2's
+`overlordAutoStartCases.ts`) changes for this task: the deciders keep `recorded` as data, and the new field is optional.
+The build greps for a test that stubs `flowShadowSends` on a fake store at the lane-arm route or the switch-item act;
+each such stub becomes a `laneRecordCount` stub, moved and listed in the PR body. The one re-key of this wave is U1-2's
 `lane-arm-record-floor` case.
 
-**Mutants:** a `flowShadowSends()` call put back at one door (the census reds it); `laneRecordCount` answering the
-Flows count for `stall-unattended` (the second case reds it).
+**Mutants:** a `flowShadowSends()` call put back at one of the two doors (the census reds it); `laneRecordCount`
+answering the Flows count for `stall-unattended` (the second case reds it); a lane with no reader answered
+`{ ok: true, value: 0 }` (the first case reds it); `laneArmRowRefusal` ignoring `spanShort` (the span case reds it).
 
 ### Task U1-7: the lane, the seam and the wiring
 
 **Files:**
 - Create `server/src/coord/unattendedLane.ts` (L4, C5).
 - Modify `server/src/coord/ports.ts`: `WatcherCoordMember` gains exactly the `WorkMapFactsCoordPort` members it lacks
-  (`programmeWorkRuns`, `linkingOf`, and any other U0-2 named), and the unattended store's delegates and
-  `laneRecordCount` the lane calls. A port census that lists the members moves with them.
+  (`programmeWorkRuns`, `linkingOf`, and any other U0-2 named), the `CoordStore` delegates of U1-3
+  (`liveProgrammeBlocksOf`, `runTipSeenAt`, `activeBoundProgrammesOf`) and U1-5 the lane calls, and the members
+  `capsMeasured`'s `coord` parameter reads that it lacks (`caps`, `capMode`, `capsCountedRuns`, `adaptiveCapRead`,
+  `laneArmSetting`; the build adds only the missing ones). A port census that lists the members moves with them.
 - Modify `server/src/watch.ts`:
   - `stallPass` creates one `UnattendedJudged` per pass:
     - `runs`: run id to `{ input: StallInput; row: StallRunRow }`. `judgeStall` sets one entry per run of its
@@ -496,9 +579,17 @@ Flows count for `stall-unattended` (the second case reds it).
     live read, mail read, each as `judgeStallOrphan` reads them) and records it, then calls `judgeStallOrphan` as
     today. The fill applies no verdict and calls nothing of the orphan arm; a row with no live pane, no readable
     identity or no readable mail gets no entry;
+  - `registrySessionInput` takes values, never reads: the reads (`stallLiveRead`, `stallWorkerFor`, the mail read)
+    stay in `stallPass` and `judgeStallOrphan`, as today;
+  - **the cap, read by the stall pass.** `stallPass` (L4), which owns `this.hostMachine()` and
+    `this.adaptiveLanePass()`, reads the cap once per pass as dispatch reads today's count:
+    `capsMeasured(this.deps.coord, () => this.hostMachine(), null, false, () => this.adaptiveLanePass())`, with the
+    port shapes dispatch's `ports.hostMachine` and `ports.adaptiveLanePass` take (the build matches them at the call).
+    `watch.ts` gains one import from `coord/dispatch.ts`; the lane never imports it;
   - after the three loops, one call to `unattendedPass(deps, store, judged, { paused, arming, now, gapMs:
-    STALL_CLOCK_GAP_MS, verdicts })` in its own `catch`. `STALL_CLOCK_GAP_MS` stays module-local and is handed over as
-    an argument; `verdicts` is `verdictsReadOf(this.runVerdicts.all())`;
+    STALL_CLOCK_GAP_MS, verdicts, caps })` in its own `catch`. `STALL_CLOCK_GAP_MS` stays module-local and is handed
+    over as an argument; `verdicts` is `verdictsReadOf(this.runVerdicts.all())`; `caps` is the pass's `CapsReading`
+    (a throw in the read hands an unmeasured reading, and every subject reads unmeasured);
   - before each of the two candidate returns, the `catch` of a throwing `stallCandidates()` and the `!candidates.ok`
     return, one call to `unattendedCountOnly(store, why, now)`. The `arming.disabled` return makes no call.
 
@@ -507,12 +598,14 @@ Flows count for `stall-unattended` (the second case reds it).
   - the programme row (`programmeRowOf`), for Table 3's state rows and the coordinator, the state first;
   - the plan view and facts (`readPlanView`, `workMapFactsOf`), with `deps.plan` (none: unmeasured `no-plan-store`);
   - each open run's facts by Table 2: a worker run from `judged.runs` (its `row` for state and dispatch time, its
-    `input.w2.mark` for `producedAt`) and its worker's primary run's tip through `runTipSeenAt`; an in-place run
-    (`actsOnClaimant`) from the claimant's `judged.sessions` entry, with tip and dispatch unmeasured;
+    `input.w2.mark` for `producedAt`, and for the turn fact the marker view (`stallMarkView` of `input.w2.mark` and the
+    input's live read), its `turnAt` and `turnWordOf(live.word)`, read from the input as `judgeStall` built it) and its
+    worker's primary run's tip through `runTipSeenAt`; an in-place run (`actsOnClaimant`) from the claimant's
+    `judged.sessions` entry, with turn, tip and dispatch unmeasured;
   - the coordinator's judged input from `judged.sessions` (none: `coordinator-unmeasured`);
-  - `liveProgrammeBlocksOf`, the cap through `dispatch.ts#capsMeasured` (the reading dispatch refuses on), the
-    generation machine's renewal reading, what the operator owes (spec §3.8), and the row's reading
-    (`laneArmRowViewOf` with its gate).
+  - the programme's blocks through the `CoordStore` delegate `liveProgrammeBlocksOf`, the cap from the `caps`
+    argument (never a call of `capsMeasured` in the lane), the generation machine's renewal reading, what the operator
+    owes (spec §3.8), and the row's reading (`laneArmRowViewOf` with its gate).
   Any read that fails answers `unmeasured` for that programme, warned once per pass. A `dispatched` or `working` worker
   run with no `runs` entry is unmeasured (`no-judged-input`).
 - [ ] **Step 2:** It applies `episodeSteps` and `judgeUnattendedProgramme` through the store. Then it builds the due
@@ -525,11 +618,12 @@ Flows count for `stall-unattended` (the second case reds it).
 - [ ] **Step 3:** The gap rule. For a programme whose stored `lastJudgedAt` is more than 24 hours old, the pass ends
   its open episodes `gap` first. For one whose `lastJudgedAt` is null or older than `gapMs`, the pass judges and stamps
   but does no rung.
-- [ ] **Step 4:** The gate of U1-1 goes green, every case and every table assertion; C14 still passes as an expected
+- [ ] **Step 4:** The gate of U1-1 goes green, every case and every table assertion, C27 to C31 included; C14 still
+  passes as an expected
   failure. The fill's characterisation case stays green, unchanged.
 - [ ] **Step 5:** Commit `feat(stall): the unattended lane records in shadow (D-9589, D-9590)`.
 
-**Pins that move:** the watcher port's member list, where a census lists it. `watch.ts` grows about 30 net lines,
+**Pins that move:** the watcher port's member list, where a census lists it. `watch.ts` grows about 35 net lines,
 inside its 40, and its `FleetWatcher` method count does not move; the build measures both before the push.
 
 **Mutants:** the fill removed (C22 reds); the runs map keyed by session, each run reading the primary's `row` (C23
@@ -541,9 +635,11 @@ dropped (C3a to C3e red).
 
 **Files:** Test create `server/test/stall-unattended-census.test.ts`.
 
-- [ ] **Step 1:** An import census on `unattendedLane.ts` and `unattended.ts`, read through the scan parser's import
-  list. Neither imports a dispatch, exec, tmux, `sendPrompt`, plan-write or call-record-write module, nor a scheduler.
-  Neither file's source calls `setTimeout` or `setInterval`.
+- [ ] **Step 1:** An import census on `unattendedLane.ts` and `unattended.ts`, module-level, read through the scan
+  parser's import list. Neither imports a dispatch module (`coord/dispatch.ts`, `coord/dispatchDecide.ts`), exec, tmux,
+  `sendPrompt`, plan-write or call-record-write module (`coord/coordCallsStore.ts`), nor a scheduler. Neither file's
+  source calls `setTimeout` or `setInterval`. The designed lane passes it: the cap arrives as an argument from
+  `stallPass` and the blocks through the `CoordStore` delegate (U1-7), so the census is never loosened to fit.
 - [ ] **Step 2:** A behavioural case: with `stall-watch-disabled` standing, a sweep writes no programme row and no line,
   and no count rises.
 - [ ] **Step 3:** Run the mutants, one at a time, by the global "How a mutant runs" practice (never `mutation-run.py`,
@@ -557,12 +653,16 @@ dropped (C3a to C3e red).
     limit, renewing, block;
   - **the moving suspension:** made to end the episode `held:moving` again (C20 and C21 red); made to add to
     `blockSuspendedMs` (the ceiling case reds);
-  - **the grace:** a deferring suspension given it, and a blocking one losing it;
+  - **the grace:** a deferring suspension given it, and a blocking one losing it; the grace counted from the pass's
+    `now` or the block's `expiresAt` instead of `lastBlockedAt` (C9 reds); `lastBlockedAt` never written (C9 reds);
   - **the ceiling:** removed, and moved off 24 hours;
   - **§4.1's ends:** the not-ready ending dropped (C25), applied on an `unmeasured` reading, and the gap ending dropped
     (C26);
   - **moving terms:** a run read as moving by its state word, by a reply, by a re-advance and by the r1 floor, each a
     mutant of its own; an in-place run read as `still` instead of unmeasured (C24);
+  - **the turn in progress:** the fact dropped (C27 reds); `UNATTENDED_TURN_CEILING_MS` dropped, so any old `working`
+    marker reads moving (C28 reds); the live-word half dropped, so a `working` marker alone is moving (C29 reds);
+  - **the re-dispatch:** the dispatch fact read from the first dispatch only (C30 reds);
   - **scope:** a `wait:`, an item and a run-scoped block each read as programme-wide;
   - **a programme block made to end the episode;**
   - **never-counts events:** each made to end or restart an episode: handover note, ack, renewal ask, thread note,
@@ -573,8 +673,8 @@ dropped (C3a to C3e red).
   - **the digest:** its order reversed, its count off by one, and a covered episode left unmarked;
   - **unmeasured:** folded to "not ready", and the count-only pass made to open or end an episode;
   - **the switch:** the row read as Live under doubt; the row's gate words dropped (U1-2's gate case reds); the lane
-    recording a rung `live` while the row is gated (a gate case with the row stored Live reds);
-    `laneRecordCount` handing the Flows count to the new row; the floor counting marks, not digests;
+    recording a rung `live` while the row is gated (C31 reds); `laneRecordCount` handing the Flows count to the new
+    row; a lane with no reader answered 0; the floor counting marks, not digests; `spanShort` ignored by the refusal;
   - **the seam:** the fill removed (C22); the runs map keyed by session (C23); the subjects' open-episode half dropped
     (C3a to C3e);
   - **placement:** the lane's call moved before the `stall-watch-disabled` return; a count-only call removed from
@@ -626,15 +726,21 @@ revive kickoff (`programResumeKickoff`) is not changed: it is pinned byte for by
 - `server/src/continuity/sessionHost.ts`: `RenewalPrompt` widened to the new key.
 - `server/src/continuity/renewalWiring.ts`: `send` types the new row's text for that key.
 - `server/src/continuity/renewalFeed.ts#FIRST_PROMPT_OF_ROLE`: the coordinator entry points at the new row.
-- `shared/fleetRoles.ts`: the coordinator's `compactText` (its `COORDINATOR_KEEPS`), written as a thing to keep,
-  inside its 600-character cap.
+- `shared/fleetRoles.ts`: the clause is appended inside the coordinator's own argument,
+  `compactText('coordinator', `${COORDINATOR_KEEPS}, and every mail you have not answered, …`)`, written as a thing to
+  keep, inside its 600-character cap. Never in the constant `COORDINATOR_KEEPS`: it is also the Overlord's keep-list
+  (`compactText('overlord', …)` builds from it), whose projected text is 568 of 600 characters on `main`, so the
+  clause there (about 65 characters) would make it about 634, which the hook's one-line check refuses. The Overlord's
+  projected text stays unchanged, under 600 characters; `sim/compactionSets.ts`'s "total: every role answers a text,
+  one line of printable ASCII, at most 600 characters" case holds it, and stays green unmoved.
 - `ccd/lib/launch-profiles.json`: its projection, the coordinator's `compactText` entry.
 
 - [ ] **Step 1:** Failing tests:
   - Drive `renewalWiring`'s `send` with a fake tmux. For the coordinator's key the typed text is the new row's text,
     and it carries the check. For a worker's key the typed text is the shared row's, unchanged. The test reads the
     typed text, never the table.
-  - The compact text carries the check, stays at most 600 characters, and has no quote character.
+  - The coordinator's compact text carries the check, stays at most 600 characters, and has no quote character; the
+    Overlord's compact text is byte for byte what it is on `main`.
 - [ ] **Step 2:** Red. **Step 3:** Implement.
 - [ ] **Step 4:** Green, with these pins in the same commit, each **moved** with its row (none re-keyed):
   - `single-definition/injected-prompts.test.ts` and `injected-prompts-characterization.test.ts`: one row each;
@@ -644,13 +750,20 @@ revive kickoff (`programResumeKickoff`) is not changed: it is pinned byte for by
   - `sim/firstPromptSets.ts`: its expected key by role gains the coordinator's (today
     `role === 'overlord' ? 'overlord-first-prompt' : 'renewal-first-prompt'`), and its mutants with it;
   - `sim/vocabularySets.ts`: its exact key list gains `coordinator-renewal-first-prompt`;
-  - `launch-profiles-file.test.ts`: the projection's `compactText` for the coordinator.
+  - `launch-profiles-file.test.ts`: the projection's `compactText` for the coordinator;
+  - `lane-draft-never-blocks.test.ts`: its `CALL_SITES` list classifies every `sendPrompt(` call in `server/src` and
+    asserts the count exactly (`found.length` equals `CALL_SITES.length`, 8 on `main`). `renewalWiring.ts` types each
+    `RenewalPrompt` row with its own call, so the new row adds a third call there: the list gains one
+    `{ file: 'continuity/renewalWiring.ts', fn: 'renewalHostOf', policy: 'stash' }` row for
+    `coordinator-renewal-first-prompt`, and the count becomes 9.
   Not moved: `resume-reclaim-l0.test.ts`, `coord-kickoff.test.ts` and `references/resume.md` §4, because the revive
   kickoff does not change.
 - [ ] **Step 5:** Commit `feat(continuity): a resumed coordinator owes the turn-close check`.
 
 **Mutants** (by the global practice):
 - the sentence removed from the new row, and from the compact text: each reds its pin;
+- the clause moved into `COORDINATOR_KEEPS`: the Overlord's byte-for-byte case reds, and `sim/compactionSets.ts`'s
+  600-character case with it;
 - `send` typing the shared row for the coordinator reds the typed-text case;
 - the sentence added to a worker's prompt reds the worker case;
 - the new key dropped from `INJECTED_PROMPT_KEYS` reds the typecheck (`ccrc test -- npx tsc --noEmit`), recorded as
@@ -658,7 +771,8 @@ revive kickoff (`programResumeKickoff`) is not changed: it is pinned byte for by
 
 ## Wave U4: a block that names a ticket (only if Q2 is answered so)
 
-**Builds:** spec §3.3's second bullet, and Table 5's "a live block names the ticket".
+**Builds:** spec §3.3's second bullet, and the end word Table 5's caption names for a live block that names the
+ticket (`not-ready:deferred`).
 **Depends on:** Q2, and U1 and U2 merged.
 
 ### Task U4-1: the call record's optional ticket
@@ -667,7 +781,8 @@ revive kickoff (`programResumeKickoff`) is not changed: it is pinned byte for by
 - `server/src/coord/schema.ts`: a nullable `ticketKey` on `coordinator_calls`, one migration entry.
 - `coordCalls.ts`: the call body's optional `ticket`, checked against the programme's plan at the door.
 - `coordCallsStore.ts`: live blocks carry it.
-- `unattended.ts`: a live block naming the ticket makes it not ready, and ends an open episode with `progress:deferred`.
+- `unattended.ts`: a live block naming the ticket makes it not ready, and ends an open episode `not-ready:deferred`
+  (spec §4.1, Table 5 and Table 9 use the same word; it is not progress).
 - The client's `calls record` help text, and `references/turn-close.md`.
 
 - [ ] **Step 1:** Failing tests:
@@ -706,7 +821,9 @@ ignored.
 
 - [ ] **Step 1:** Failing tests, with the row Live:
   - the door: with the gate lifted, storing the row Live through the lane-arm door is refused `shadow-record-short`
-    below the floor and accepted at it; U1-2's gate case is re-keyed to "not gated" in this commit;
+    below the floor (with the span's `detail` when the span is short) and accepted at it; U1-2's gate case is re-keyed
+    to "not gated" in this commit, and C31 (gated Live records shadow) is retired with the gate it pinned, listed in
+    the PR body;
   - per coordinator per pass, exactly one system mail covers every due r1 and r2. Programmes are ordered by their oldest
     episode, each names its oldest episode with the count of the others, and every covered episode's `rNAt` is marked
     in the mail's transaction;
