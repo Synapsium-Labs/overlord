@@ -51,6 +51,22 @@ Besides this note, the wave's only plan edits are the "What runs" line and the D
   is part of that tip, so it cannot carry that run's numbers. The first measured times for each platform (seconds,
   shaped, bytes), every leg's result and the run's link are in the pull request body and in the wave-done mail. The
   ledger fold records them from there.
+- **Round 2, what the first full run found** (`6b60ba3fa7`, `f684d4b2dd`, `41c966e13f`, `3c7adecb45`):
+  - The dispatched full run [48997378567](https://github.com/Synapsium-Labs/overlord/actions/runs/48997378567), on
+    `114d51d8f8`, measured every install leg red. Every Linux leg reached the console and the tunnel.
+  - First-question times, one-command case, shaped: Debian 12 59.7 s, Ubuntu 24.04 62.0 s, Fedora 70.8 s.
+  - The coordinator ruled the fixes (asks 1166 to 1168, mails 60894, 60896 and 60900) and allowed one more dispatched
+    full run, on the tip carrying them:
+    - **Credentials:** the doctor's credentials check now reads a signed-in upstream row as a login lane (D-9591).
+      Before, it FAILed on every Linux leg right after the setup finish's own sign-in.
+    - **First project:** the setup finish converges its first project's graphify exclude lines, so the final doctor's
+      graphify check passes. The check is unchanged.
+    - **Fedora's code map:** the venv uses Python 3.13, which the pinned engine has wheels for, installed on the one
+      consented dnf line (D-9592). A failed wheel build no longer blames the package index.
+    - **Allowed WARN:** the driver allows the one-box approval-key WARN, which the doctor keeps (D-9593).
+    - **macOS harness:** the arm64 release build gets a 6 GiB Node heap; it ran out of heap at the default. The Intel brew
+      step's bound goes from 300 s to 900 s, because Intel bottles are missing and brew builds from source. The macOS job's
+      limit goes from 60 to 100 minutes to fit two such attempts and the 45-minute drive.
 
 ## What runs
 
@@ -69,10 +85,14 @@ GitHub has a hosted Intel macOS runner, `macos-15-intel`, so the Intel leg is bu
 tarball with the private Node and with no Node on `PATH`. Once that leg passes, its result answers the index's Known
 limit for Intel Macs; the leg's result is in the pull request body.
 
-## Deviation
+## Deviations
 
-- **D-9472** (`macos-user-domain-fallback`) is the wave's one deviation. It is defined in the wave plan's "Deviations
-  found":
+- **D-9591** (`upstream-login-lane`), **D-9592** (`fedora-code-map-python`) and **D-9593**
+  (`one-box-approval-key-warn`) come from round 2 and are defined in the wave plan's "Deviations found":
+  - D-9591: a login row is not probed by account health, so it shows no liveness or usage reading.
+  - D-9592: Fedora's plan line names `python3.13`.
+  - D-9593: the driver counts the one-box WARN as expected.
+- **D-9472** (`macos-user-domain-fallback`) is defined in the wave plan's "Deviations found":
   - On macOS, `_svc_domain` answers `user/<uid>` when the user has no `gui/<uid>` domain. The operator ruled it (ask
     1130), within the coordinator's bounds (mail 60574).
   - A box with a desktop login keeps `gui/<uid>` byte for byte.
@@ -91,8 +111,23 @@ limit for Intel Macs; the leg's result is in the pull request body.
 - On macOS, the brew prefix is chowned to the fresh user. The Containerfiles add `libpam-systemd` and `dbus`.
 - `CCRC_SVC_CONSOLE` is a test seam for `_svc_domain`, read once at source time. It lets a simulated Mac on a Linux
   runner take the console owner's path. Nothing in the product sets it.
+- On macOS, a login lane is also read from a bounded `auth status --json` (the asked ruling), because Claude Code keeps
+  its login in the Keychain there. `CCRC_LOGIN_OS` is a test seam. `ghContainedEnv` sets it to Linux so the contained
+  suites are deterministic on a macOS test runner.
+- The login probe's bound is a fixed constant, not a setting.
+- The engine build's interpreter switch applies on Fedora only.
 
 ## Residuals
+
+- Round 2's scoped re-review approved with seven minors. The seventh, a suite not run whole, was closed when it ran whole
+  and green. Six are parked for the review run:
+  - the account-health side of the malformed-suffix rows is not exercised;
+  - the shared login helper sits between another function's doc comment and that function;
+  - account health's pure-bash bound leaves a sleep child of up to 30 s;
+  - the engine build's header does not name its `CCRC_BOOTSTRAP_OS_RELEASE` seam, and one test's name says more than it
+    plants;
+  - `CONTAINED_CCRC_SEAMS`'s docstring still counts three seams;
+  - the clone-path setup case does not pin the directory choice.
 
 - The release job does not check the size of the assets it serves.
 - A failed `--run-out` write is reported only on stderr.

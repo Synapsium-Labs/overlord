@@ -120,3 +120,61 @@ Each wave defines its own issued number here, and the programme's ledger pull re
       `user/<uid>` at boot, at an ssh login, or only during a GUI session. It is also unmeasured whether the domain's
       jobs outlive the user's last session. Until it is measured, an ssh-only Mac should be expected to need
       `ccd start` or `ccrc update` after a reboot. The proof's macOS legs measure only the bootstrap itself.
+
+- **D-9591** (`upstream-login-lane`). A seeded upstream account that Claude Code signed in through its own login now reads
+  as a login lane, as a generated anthropic row with no `secretsFile` already did.
+  - **Why:** the dispatched full run
+    [48997378567](https://github.com/Synapsium-Labs/overlord/actions/runs/48997378567) measured it on all nine Linux legs.
+    The setup finish signs Claude in with `auth login --claudeai`, and then its own final doctor FAILed `credentials`,
+    because that check wanted a setup token in `.cc-secrets/<id>-oauth.env`. The coordinator ruled the fix on ask 1166
+    (mail 60894). A later ask ruled the macOS reading.
+  - **Where it is decided:** two deciders, changed the same way and held in step by
+    `server/test/ccrc-doctor-credentials-login.test.ts` (each case asks both):
+    - the doctor's subject decider in `ccd/ccrc-doctor-checks`;
+    - `_ah_subjects` in `ccd/ccd-account-health`.
+
+    One shared decider is not possible: account health is installed alone and sources nothing.
+  - **The rule:**
+    - An upstream row that declares `exec.secretsFile`, or whose legacy `.cc-secrets/<id>-oauth.env` exists, keeps the
+      token path byte for byte. An empty or missing declared file still FAILs.
+    - Only a row with neither, and with a `.credentials.json` present in its config home, reads as `login`. The file's
+      existence is tested; it is never opened.
+    - On macOS, Claude Code keeps its login in the system Keychain and writes no file. There only, a bounded
+      `auth status --json` from the account's own launcher reading `"loggedIn": true` also counts.
+      `CCRC_LOGIN_OS` is a test seam for the OS name, and nothing in the product sets it.
+    - A row with none of these still FAILs.
+  - **What a login row loses:** account health does not probe its liveness or its usage. Its OAuth usage probe needs a
+    setup token, so the console shows no usage or limit reading for that account until a setup token is added. The
+    doctor's credentials check SKIPs a box whose only accounts are login rows, as it already did for generated login
+    rows.
+
+- **D-9592** (`fedora-code-map-python`). On Fedora, the code map's venv uses Python 3.13, which the install's one consent
+  now installs.
+  - **Why:** the full run's three Fedora legs failed their code-map build. Fedora's default Python is 3.15, and the
+    pinned engine's `tree-sitter` has no wheel for it (measured with `pip download --only-binary=:all:`: 3.12 to 3.14
+    resolve with wheels for everything, and 3.15 does not). A clean server has no C compiler to build one. The
+    coordinator ruled on ask 1167 (mail 60896): prefer a path that compiles nothing.
+  - **What changes in Fedora's package plan:**
+    - `install.sh`'s dnf `venv` row is `python3.13` on Fedora (os-release ID `fedora`), so the plan line the person
+      consents to once names `python3.13`.
+    - The RHEL family keeps `python3`.
+    - Ubuntu, Debian and macOS are unchanged.
+    - `server/test/install-bootstrap.test.ts` pins the plan lines.
+  - **The engine build:** `ccd/graphify-engine-build.sh` makes the venv with `python3.13` when the default `python3` is
+    3.15 or later and a `python3.13` is installed. Every other box keeps `python3`.
+    - A failed `pip install` no longer blames the package index when a wheel build failed. A missing compiler is named,
+      with the build tools to install. Any other failed build is named as a failed build.
+    - The `.building` marker behaves as before.
+  - **What it costs:** the minor is a written choice. When the pinned engine gains wheels for a newer Python, or Fedora
+    drops `python3.13`, both the row and the rule must move.
+
+- **D-9593** (`one-box-approval-key-warn`). The proof's driver also allows `WARN approval-key-colocated`, beside
+  `gh_auth`.
+  - **Why:** a single-box install is the person's choice of one box. With a session row beside the server, the doctor
+    raises this security advisory by design (spec §6.1).
+  - **What does not change:**
+    - The doctor keeps the WARN as it is (coordinator's ruling on ask 1167, mail 60896; call 4037 kept `snapshot-posture`
+      the same way).
+    - `gh_auth` stays required.
+    - Any other WARN is still unexpected.
+    - The spec's note that done-when 3 counts this WARN is on the coordinator's ledger pull request.
