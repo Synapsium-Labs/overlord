@@ -140,7 +140,10 @@ jobs:
     # ADVISORY, temporarily (D-9602, call 5196): a red macOS leg shows red here but does not fail this call, so it does
     # not turn full-suite red on the daily run or the stable gate. Apple silicon is red on a product bug owed to a
     # follow-up (D-9600: launchctl bootstrap into user/<uid> fails with EIO under a real ssh login), and Intel on Tier 3
-    # Homebrew source builds (D-9601). The Linux legs keep gating. The launchd follow-up removes this line.
+    # Homebrew source builds (D-9601). The Linux legs keep gating. Exit per leg: Apple silicon gates again once the
+    # launchd follow-up lands; Intel stays advisory until D-9601 is ruled (for example `${{ matrix.arch == 'intel' }}`
+    # here, and the pin updated with it). It covers a leg that fails, not one cut off at the job's 100-minute limit,
+    # which ends cancelled.
     continue-on-error: true
     runs-on: ${{ matrix.runner }}
     # Intel builds brew's dependencies from source: two 900 s attempts, then the 45-minute drive, still fit.

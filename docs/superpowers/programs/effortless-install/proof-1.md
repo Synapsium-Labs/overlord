@@ -88,7 +88,7 @@ Besides this note, the wave's only plan edits are the "What runs" line and the D
       on the leg (D-9599). Hosted runners run with FileVault off.
   - The coordinator allows one full run on the round 3 tip, and at most one more after a report and an ask.
 
-- **Round 3, what the third full run found** (the coordinator's rulings, mail 61116):
+- **Round 4, what the third full run found** (the commit after `251ad73939`; the coordinator's rulings, mail 61116):
   - The dispatched full run [49028440390](https://github.com/Synapsium-Labs/overlord/actions/runs/49028440390), on
     `251ad73939`, had all nine Linux install legs green, and every other non-macOS job passed.
   - First-question times, one-command case, shaped: Debian 12 59.7 s, Fedora 72.7 s, Ubuntu 24.04 53.7 s.
@@ -97,7 +97,7 @@ Besides this note, the wave's only plan edits are the "What runs" line and the D
   - macOS Intel: the ssh node check passed. The installer's Homebrew step then built its dependencies from source past
     the driver's 25-minute bound (D-9601). Accepted as measured.
   - The macOS install legs report without gating `full-suite` for now (D-9602). The Linux legs keep gating.
-  - No further full run in this wave. The last one goes to the accepted tip after review, as D-8266 says (call 5149).
+  - No further full run before review. The wave's last one goes to the accepted tip after review (D-8266, call 5149).
 
 ## What runs
 
@@ -106,7 +106,9 @@ Besides this note, the wave's only plan edits are the "What runs" line and the D
   merge queue.
 - Linux: Ubuntu 24.04, Debian 12 and Fedora, each with three cases: the one command over SSH, the fallback (`--yes`, then
   `overlord setup` over the pty) and the pipe case.
-- macOS: `darwin-arm64` on `macos-latest`, and `darwin-amd64` on `macos-15-intel`.
+- macOS: `darwin-arm64` on `macos-latest`, and `darwin-amd64` on `macos-15-intel`. For now the macOS legs are
+  advisory (D-9602): a red one shows red but does not fail the `install-e2e` call, so it does not gate `full-suite`.
+  Every failure below, the 300 s one included, gates on Linux only until then.
 - Times come from the one-command case only. Linux is measured under 50 Mbit/s shaping. For macOS the projection is
   `wall + bytes·8/50e6`, an upper bound (residual below). The job fails when a shaped run exceeds 300 s.
 
@@ -114,7 +116,8 @@ Besides this note, the wave's only plan edits are the "What runs" line and the D
 
 GitHub has a hosted Intel macOS runner, `macos-15-intel`, so the Intel leg is built. It installs the platform-free
 tarball with the private Node and with no Node on `PATH`. Once that leg passes, its result answers the index's Known
-limit for Intel Macs; the leg's result is in the pull request body.
+limit for Intel Macs; the leg's result is in the pull request body. For now it does not pass: the coordinator accepted it
+as red, because Homebrew builds the installer's dependencies from source on that image (D-9601).
 
 ## Deviations
 
@@ -180,10 +183,16 @@ limit for Intel Macs; the leg's result is in the pull request body.
     today can use that.
 - **Owed product follow-up (D-9600):** under a real ssh login, launchd refuses the product's LaunchAgent in
   `user/<uid>` with EIO. The lead, not measured: the plists lack `LimitLoadToSessionType`. Done-when 2 for Apple
-  silicon waits on it, and removing D-9602's advisory is part of it.
+  silicon waits on it, and so does making that leg gate again (D-9602).
 - **Owed product follow-up (D-9601):** the installer's dependency step has no bound and no progress line of its own.
-- D-9602's advisory is proved by the static pin only. The next full run, on the accepted tip, measures that a red macOS
-  leg leaves the `install-e2e` call, and so `full-suite`, green.
+- D-9602's advisory is proved by the static pin only. That a red macOS leg leaves the `install-e2e` call green is read
+  from the call's own state in the run graph of the next full run on the accepted tip. Once this file is on the default
+  branch, it can also be read from the conclusion of a run of `install-e2e.yml` alone. `full-suite` cannot show it: any
+  other red leg reds it, and its first refusal step then exits before the step that prints the call's result.
+- D-9602 covers a leg that fails, not one cut off at the job's 100-minute limit, which ends cancelled and may still turn
+  the call red. The pinned bounds take 75 of those minutes on Intel.
+- D-9602's exit is per leg: Apple silicon gates again once D-9600's follow-up lands. Intel stays advisory until D-9601
+  is ruled.
 
 - Round 2's scoped re-review approved with seven minors. The seventh, a suite not run whole, was closed when it ran whole
   and green. Six are parked for the review run:

@@ -238,4 +238,9 @@ Each wave defines its own issued number here, and the programme's ledger pull re
   the call (the coordinator's call 5196). This is the pattern `macos.yml`'s `times-macos-build` already uses.
   - The Linux legs keep gating exactly as before, and a pin turns red if the advisory is dropped, moves into a step, or
     reaches `release` or `linux`.
-  - **Temporary:** the launchd follow-up (D-9600) removes it, and Apple silicon gates again.
+  - **Temporary, per leg:** once the launchd follow-up (D-9600) lands, Apple silicon gates again. Intel stays advisory
+    until D-9601 is ruled, for example with `continue-on-error: ${{ matrix.arch == 'intel' }}`, and the pin is updated
+    with that change.
+  - **What it does not cover:** a leg cut off at the job's 100-minute limit ends cancelled, not failed, and a cancelled
+    leg may still turn the call red. The pinned bounds take 75 of those minutes on Intel (two 900 s brew attempts and
+    the 45-minute drive).
