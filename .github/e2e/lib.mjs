@@ -236,25 +236,32 @@ export function parseArgs(argv) {
  *     second box to hold it);
  *   - `snapshot-posture` (D-9597): whether the provider keeps backups or snapshots of the box, which would hold
  *     `~/.cc-secrets`, is the operator's own question. No fresh box can answer it, and the doctor does not guess, so
- *     every leg prints this WARN.
+ *     every Linux leg prints this WARN; on macOS the check SKIPs (a provider's snapshots are a Linux box's question), and
+ *     the name stays in the set only so that a box which does print it is not a red.
  * `disk` is not in this set: it is expected only on a leg whose `/tmp` was measured to be a tmpfs (see `doctorVerdict`).
  */
 const EXPECTED_WARNS = new Set(['gh_auth', 'approval-key-colocated', 'snapshot-posture']);
 
-/** `/tmp` named as a path of its own: not `/var/tmp`, not `/tmpfs-data`; `/tmp/claude-1000` and `/tmp (…)` count. */
-const NAMES_TMP = /(?<![\w./-])\/tmp(?![\w.-])/;
+/**
+ * The doctor's per-mount disk line for `/tmp` itself: `<n> GiB free on /tmp (<labels>), …`. Only this shape is the true
+ * "getting tight" that D-9598 rules on. It is not `/var/tmp`, `/tmpfs-data` or `/tmp/x`, and it is not the combined
+ * UNKNOWN line (`df printed nothing this check could read for home (…), claude-tmp (/tmp/claude-1000), …`), which names
+ * paths under `/tmp` too and can hide an unreadable home root.
+ */
+const FREE_ON_TMP = / free on \/tmp \(/;
 
 /**
  * Doctor's verdict: ok only when it exited 0, `WARN gh_auth:` appears, and every other `WARN <name>:` is in EXPECTED_WARNS. `reason` lists the
  * offending lines (doctor's own verdict lines start at column 0: `PASS|WARN|FAIL|SKIP <name>: …`).
  *
  * The optional third argument `{ tmpIsTmpfs, measured }` carries what the driver measured of the leg's `/tmp`
- * (`tmpAllowance`). A `WARN disk:` line is allowed only when `tmpIsTmpfs === true` AND the line names `/tmp` (D-9598):
+ * (`tmpAllowance`). A `WARN disk:` line is allowed only when `tmpIsTmpfs === true` AND it is the doctor's
+ * `<n> GiB free on /tmp (` line (D-9598):
  * session temp is `/tmp`, which is RAM on Fedora, so the doctor's "getting tight" is TRUE there.
  * Fedora's done-when 3 is not met by this allowance: the leg only stops failing on a warning that is correct.
  * The product follow-up (on a tmpfs `/tmp`, session temp moves to a disk-backed root) is owed and is NOT built here.
- * With no third argument, with anything but `true`, and for a disk line that names another mount, `disk` stays
- * unexpected; `measured` (what the probe saw, or why it failed) is then added as a reason of its own, so a red names
+ * With no third argument, with anything but `true`, and for any other disk line (another mount, or the UNKNOWN line
+ * for roots df could not read), `disk` stays unexpected; `measured` (what the probe saw, or why it failed) is then added as a reason of its own, so a red names
  * what was measured.
  *
  * @param {number} exitCode
@@ -270,7 +277,7 @@ export function doctorVerdict(exitCode, text, { tmpIsTmpfs = false, measured = '
     if (!m) continue;
     (m[1] === 'WARN' ? warns : fails).push({ name: m[2], line: line.trim() });
   }
-  const allowed = (w) => EXPECTED_WARNS.has(w.name) || (w.name === 'disk' && tmpIsTmpfs === true && NAMES_TMP.test(w.line));
+  const allowed = (w) => EXPECTED_WARNS.has(w.name) || (w.name === 'disk' && tmpIsTmpfs === true && FREE_ON_TMP.test(w.line));
   const reasons = [];
   if (exitCode !== 0) reasons.push(`doctor exited ${exitCode}`);
   for (const f of fails) reasons.push(`failing check: ${f.line}`);

@@ -129,7 +129,10 @@ fi
 
 if [ "$arch" = intel ]; then
   # Through the same ssh login the driver uses, so it sees the PATH the install will. One string, since ssh joins words.
-  found="$(ssh -F "$cfg" "$host" "/bin/bash -lc 'command -v node || true'")"
+  found="$(ssh -F "$cfg" -o ConnectTimeout=10 "$host" "/bin/bash -lc 'command -v node || true'")" || {
+    echo "::error::macos-user.sh: the Intel node check's ssh login failed (exit $?)"
+    exit 1
+  }
   if [ -n "$found" ]; then
     nodedir="$(dirname "$found")"
     mentions=""

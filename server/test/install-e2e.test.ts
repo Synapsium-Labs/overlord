@@ -5,7 +5,12 @@
 //   - serve.mjs: bytes and Content-Length, the served-bytes total, every path that tries to leave the root, the methods;
 //   - serve-release.sh: its argument refusals only (a build needs a release build);
 //   - the stub installer's URL fallback, with a stub `curl` first on PATH;
-//   - static pins over boot-linux.sh, macos-user.sh and the three Containerfiles: the lines the legs depend on.
+//   - static pins over boot-linux.sh, macos-user.sh and the three Containerfiles: the lines the legs depend on;
+//   - fix round 3 (D-9597, D-9598): the doctor verdict's expected WARNs and its tmpfs-only disk allowance (only the
+//     "<n> GiB free on /tmp (" line, only when the leg measured /tmp as a tmpfs), the /tmp filesystem parser
+//     (`tmpFsType`, `tmpAllowance`), the ssh argv of both platforms (`sshBoxArgv`), the static pins over macos-user.sh's
+//     ssh login (RUNNER_TEMP refusal, key, authorized_keys, sshd, config, proof, Intel node check) and over drive.mjs
+//     (`boxCommand`, the `--user-env` keys, `measureTmpFs` before the doctor, no `sudo -iu` anywhere).
 // The pins are text reads on purpose: those scripts only run on a CI runner, so a red here is the only warning that a
 // line the leg depends on went missing.
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
@@ -424,6 +429,14 @@ describe('static pins over the legs\' scripts', () => {
     const code = codeOf('macos-user.sh');
     const at = (needle: string | RegExp): number => (typeof needle === 'string' ? code.indexOf(needle) : code.search(needle));
 
+    // Review fix M2: the key and the config live under RUNNER_TEMP, so a script run without it says so before any use.
+    it('refuses to run without RUNNER_TEMP, with an ::error:: and exit 1, before anything uses it', () => {
+      const refusal = at(/\[ -n "\$\{RUNNER_TEMP:-\}" \] \|\| \{[^}]*::error::[^}]*exit 1[^}]*\}/);
+      expect(refusal, 'a RUNNER_TEMP refusal').toBeGreaterThan(-1);
+      expect(refusal).toBeLessThan(at('$RUNNER_TEMP/'));
+      expect(refusal).toBeLessThan(at('sudo sysadminctl -addUser'));
+    });
+
     it('makes an ed25519 key pair under RUNNER_TEMP with a 0600 private key', () => {
       expect(code).toContain('key="$RUNNER_TEMP/');
       expect(code).toMatch(/ssh-keygen -q -t ed25519 -N '' [^\n]*-f "\$key"/);
@@ -483,8 +496,10 @@ describe('static pins over the legs\' scripts', () => {
     });
 
     it('the Intel node check asks through the same ssh login, after the ssh setup, and the error names where the Node directory is mentioned', () => {
-      const check = /found="\$\(ssh -F "\$cfg" "\$host" "\/bin\/bash -lc 'command -v node \|\| true'"\)"/.exec(code);
-      expect(check, 'the check goes through ssh -F "$cfg" "$host"').not.toBeNull();
+      const check = /found="\$\(ssh -F "\$cfg" -o ConnectTimeout=10 "\$host" "\/bin\/bash -lc 'command -v node \|\| true'"\)"/.exec(code);
+      expect(check, 'the check goes through ssh -F "$cfg" "$host", with a connect timeout').not.toBeNull();
+      // Review fix M5: a failure of this ssh is its own ::error:: and exit 1, not a silent stop under set -e.
+      expect(code.slice(check!.index)).toMatch(/^[^\n]*\|\| \{[^}]*::error::macos-user\.sh: the Intel node check's ssh login failed[^}]*exit 1[^}]*\}/);
       expect(check!.index).toBeGreaterThan(at(/ssh -F "\$cfg"[^\n]*"\$host" true/));
       expect(code).toContain("::error::Node is on the fresh user's PATH ($found)");
       const block = code.slice(check!.index);
@@ -743,13 +758,18 @@ describe('the install driver: lib.mjs', () => {
       expect(v.ok).toBe(false);
       expect(v.reason).toContain('unexpected warning: WARN disk: 7 GiB free on /tmp');
     });
+    // Review fix M1: only the doctor's per-mount "<n> GiB free on /tmp (" line is the true "getting tight" that D-9598
+    // rules on. The combined UNKNOWN line names session-temp paths under /tmp too, and can hide an unreadable home root.
     it.each([
       ['the root', 'WARN disk: 7 GiB free on / (home, claude-tmp), 40% of bytes and 1% of inodes used — getting tight (a ccd workspace)'],
       ['another mount', 'WARN disk: 9 GiB free on /mnt/data (home), 80% of bytes and 1% of inodes used — getting tight'],
       ['/var/tmp, which only contains the letters', 'WARN disk: 7 GiB free on /var/tmp (x), 0% of bytes — getting tight'],
       ['a name that only starts with /tmp', 'WARN disk: 7 GiB free on /tmpfs-data (x), 0% of bytes — getting tight'],
+      ['a mount below /tmp', 'WARN disk: 7 GiB free on /tmp/x (claude-tmp), 0% of bytes — getting tight'],
       ['no path at all', 'WARN disk: df printed nothing this check could read'],
-    ])('even on a tmpfs leg a disk WARN that does not name /tmp is unexpected: %s', (_name, line) => {
+      ['the UNKNOWN line, which names a session-temp path under /tmp and an unreadable home', 'WARN disk: df printed nothing this check could read for home (/home/e2e-user), claude-tmp (/tmp/claude-1000), so free space was never measured there'],
+      ['the UNKNOWN line for /tmp itself', 'WARN disk: df printed nothing this check could read for claude-tmp (/tmp), so free space was never measured there'],
+    ])('even on a tmpfs leg a disk WARN that is not the "free on /tmp (" line is unexpected: %s', (_name, line) => {
       const v = lib.doctorVerdict(0, `${ok}${line}\n`, { tmpIsTmpfs: true });
       expect(v.ok).toBe(false);
       expect(v.reason).toContain(`unexpected warning: ${line}`);
@@ -774,6 +794,9 @@ describe('the install driver: lib.mjs', () => {
       expect(source).toContain('D-9597');
       expect(source).toContain('D-9598');
       expect(source).toMatch(/Fedora's done-when 3 is not met by this allowance/);
+      // Review fix M3: the snapshot check is measured on the Linux legs; on macOS it SKIPs.
+      expect(source).toContain('every Linux leg prints this WARN');
+      expect(source).not.toMatch(/every leg prints/);
     });
   });
 
