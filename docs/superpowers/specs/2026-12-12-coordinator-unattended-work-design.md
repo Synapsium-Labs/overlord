@@ -1,12 +1,15 @@
-# Coordinator unattended work: a turn-close check and a stall-watch lane
+# Coordinator unattended work: renewal keeps momentum, a turn-close check and a stall-watch lane
 
-**Spec** · 2026-12-12 · Status: Proposed · Owner: the coordinator · Linear: none · Related:
+**Spec** · 2026-12-12 · Status: Proposed (revision 2) · Owner: the coordinator · Linear: none · Related:
 [coordinator autonomy](2026-11-09-coordinator-autonomy-default-design.md),
 [worker stall watch](2026-09-29-worker-stall-watch-design.md),
 [stall watch settings](2026-10-05-stall-watch-settings-design.md),
 [session continuity](2026-09-23-session-continuity-design.md),
 [programme work map](2026-11-16-programme-work-map-design.md),
 [collaboration (produced clock, §6.1)](2026-12-01-overlord-collaboration-design.md),
+[Overlord §3.3, living a very long time](2026-11-09-overlord-design.md),
+[lossless history](2026-10-05-ccrc-history-lossless-dag-design.md),
+[graph compaction card](2026-09-09-graphify-compaction-card-design.md),
 plan [`2026-12-12-coordinator-unattended-work.md`](../plans/2026-12-12-coordinator-unattended-work.md)
 
 ## In short
@@ -16,20 +19,32 @@ the same programme is ready, with no owner and no dependency on the parked run. 
 answers a renewal or resumes from a compaction, and ends its turn. Nothing moves the ready step, and the stall watch
 cannot see it.
 
-This spec fixes that in two layers:
+**Revision 2 finds the main cause upstream of the turn end.** Every renewal, and every swap, restart or wake, hands
+the coordinator a closed task ("write your handover note", "read your card, then answer your probes") and no
+instruction to carry on. The checkpoint carries what each thread waits on, never what is ready. Compaction, which keeps
+the turn in flight, is refused for coordinators in favour of renewal. So a renewal hands over memory, not momentum
+(§1.3, measured on `main`).
 
-- **Layer 1** is a turn-close check, written as coordinator skill references and carried into every resume path.
-  Before going idle, the coordinator either moves an authorised ready step or leaves evidence of why it is not moving.
-- **Layer 2** is a new lane in the stall pass, the **unattended-step lane**. It is shadow-only behind a Shadow lanes
-  row of its own, `stall-unattended`.
-  - It runs after the existing judges, reading the inputs they built through one named seam.
-  - It measures a **ready step** from records the server already keeps. While a run of the programme is moving by its
-    worker's own work (recent production, or one turn in progress), the step's episode is suspended, never restarted.
-  - It ages the step on a clock that only progress on that step can move.
-  - It nudges the coordinator first, and reaches the operator only once the row is Live.
+This spec now fixes that in four parts, recommended in this order:
 
-The reader must check §3 (what counts as a ready step), §4 (what moves the age) and the three open points under
-"Waiting on you".
+- **Momentum first (§10, §11).** The card ends with a server-assembled **next-steps block**. The handover note gains a
+  `resume` field, and its ask no longer reads as an ending. A coordinator's first prompt says card, probes, then
+  continue in the same turn. Once a fresh generation passes its probes with work on its card, the server wakes it, and
+  a renewal that fails after its handover ask wakes the old conversation too.
+- **Compaction first for coordinators (§9).** A proactive compaction is allowed, and the coordinator's compact point
+  moves below its hard cap, so a long-lived coordinator compacts in the same turn and renews only on a hard trigger or a
+  failed probe. Soft renewals wait while the coordinator's programme has a ready step nobody holds. The Overlord keeps
+  C39 unchanged.
+- **Layer 1** is the turn-close check. It runs before every turn end, a renewal's included, and the contract's two
+  sentences that say "a dispatch ends the turn" are reworded (§5.3, Q3).
+- **Layer 2** is the shadow-only **unattended-step lane** of revision 1, unchanged in substance (§3 to §8). It measures
+  a ready step and ages it on a clock only progress can move. It also gives the card and the acceptance measure their
+  ready list.
+
+Plans must be able to say what is ready (§12). An acceptance measure for resumption is added (§13).
+
+The reader must check §1.3 (the diagnosis), §9 and §10 (what changes for renewal and compaction), and the six points
+under "Waiting on you". Q4 amends the approved Overlord spec.
 
 ## 1. Context
 
@@ -70,6 +85,100 @@ The worker side already met the same trap. The produced clock (collaboration des
 Shadow lanes row, `stall-produced`, with record-only feed lines and no new stall arm. This spec follows that shape for a
 coordinator's ready step.
 
+### 1.3 Why the coordinator ends its turn: a renewal hands over memory, not momentum
+
+The operator asked for this revision before approving the design. Their steer: renewals were built as a better compaction
+for long-horizon work and are having the opposite effect; ccrc already keeps every turn verbatim and builds a
+working-set card at compaction, so a long session can recall what it needs; and coordinators on every model lane end
+turns on a renewal or a status while unblocked work waits. One coordinator reported that it kept reading the renewal
+handover as the end of its turn. Each point below was read on `main` on 2026-12-12.
+
+| What happens | Where on `main` | What it does to momentum |
+|---|---|---|
+| A renewal holds every delivery from `draining` to `probing` | `generationMachine.ts#drain` (`hold-deliveries`); the states are `renewalFeed.ts#RENEWING_STATES` | no mail can wake the session until the new generation is `active` |
+| A soft renewal then mails its handover ask | `generationMachine.ts` `draining` to `checkpointed` (`ask-handover`); the body is `renewalFeed.ts#RENEWAL_HANDOVER_BODY`: "Your renewal is starting. Write your handover note now with `ccrc-api note handover`." | a closed task that announces the end of this conversation |
+| A hard renewal asks for no note at all | `checkpoint.ts`, "A HARD TRIGGER CARRIES NO HANDOVER NOTE"; `draining` goes straight to `clearing` | nothing of the turn in flight is handed over |
+| The fresh conversation's only instruction | `shared/injected-prompts.mjs` row `renewal-first-prompt`, typed by `renewalActs.ts` from `renewalFeed.ts#FIRST_PROMPT_OF_ROLE` for every role but the Overlord | "Read your card…, then answer your probes…": a second closed task |
+| `probing` to `active` | `generationMachine.ts`, the `probing` handler: `release-deliveries` only | nothing tells the new generation to carry on; it idles until mail happens to arrive. `release-deliveries` has no act of its own (`renewalFeed.ts#actsOfStep`): the mail gate reads the state |
+| A walk that fails after the ask | `generationMachine.ts#back` (from `hostFailed` or a deadline before the receipt's first half): `active`, `release-deliveries`, `set-hold-off` | the old conversation was told its life is ending, wrote its note, and is now left with no wake |
+| Every start is a generation | `generationMachine.ts#startedHere`, `GEN_MINTED` at `carded`; `generationsLane.ts` types the first prompt into every live mint since wave 356 | a swap landing, a crash restart and a wake each get the same closed task, deliveries held until a card read and a probe round pass |
+
+*Table 1a. The renewal path on `main`. Every instruction it types is a closed task, and no step after the probes asks
+for the work to continue.*
+
+**Compaction keeps momentum.** A Claude Code compaction continues in the same turn, from a summary of the task in
+flight. ccrc learned once already that a resume needs a push: the idle compaction got `idle-compact-nudge`, "Continue
+with your open tasks." (D-5373, the operator's ruling of 2026-10-17, "Nudge if work is open";
+`watch.ts`'s idle nudge). That nudge never reaches a coordinator: the coordinator's launch profile turns idle compaction
+off (`fleetRoles.ts`, `LONG_LIVED_COMPACTION`), so the only path that carried the lesson is closed to it.
+
+**Renewal replaced compaction.** The Overlord design's C39 (§3.3.4) says "Renewal comes before compaction", and its
+§3.3.9 (C50) gives the coordinator the same machine. On `main`:
+
+- the PreCompact arm refuses a proactive automatic compaction while the soft budget has a renewal left
+  (`precompact.ts#precompactField`, `precompactDecision`) and marks a soft renewal due (`compaction-refused`);
+- the coordinator's compact point sits 10 points of the window **above** its hard cap
+  (`launchProfile.ts#compactThresholdFor`, `aboveHardCapPts: 10`), so the hard cap renews it before a compaction can
+  fire (D-9614, by position the third of this wave's block);
+- the coordinator's renewal rows are `operator`, `hard-cap`, `not-local` and `resumed-long` (hard), and
+  `two-compactions`, `new-install`, `probe-failed`, `compaction-refused` and `wave-boundary` (soft)
+  (`renewalDue.ts#RENEWAL_ROWS`).
+
+So the lossless history store and the graph card, which a compaction would use, are bypassed by design.
+
+**How often each start happens.** No door exposes the generation rows: the renewal lane says so itself
+(`renewalFeed.ts`, the `resumed-long` bound: "no read door exposes the generations"), and `coord.db` lives on the
+server box. What the fleet box shows, read from the hook's own journals on 2026-12-12, for the seven days before:
+
+| Reading (top-level sessions, 7 days) | Count | Source |
+|---|---|---|
+| compactions completed | 706: 550 typed by ccd (`manual`), 156 by Claude Code (`auto`) | `$REG/<id>.compactions` |
+| proactive compactions the arm refused | 7 | `$REG/<id>.compactevents`, `refused` lines |
+| compactions whose summary history's W3 steering wrote (`steered`) | 0 of 706 | the same journal |
+| compactions that served the graph card (`served`) | 45 of 706 | the same journal |
+| fresh conversations in the readable transcript folders | 59, across 23 sessions | the folders' first-line times; renewals, clears and new starts alike |
+
+*Table 1b. What the fleet box shows. Renewals cannot be split from swap landings, restarts and wakes without the
+generation rows, so the share of renewals among starts is not measured here (§13 adds the reading). The figures mix
+coordinators with plain sessions, because the journals do not record the role.*
+
+Two facts in it matter for §9. History's W3 steering is armed for no session, and the graph card is served on about 6
+percent of compactions, mostly because most projects have no graph. A health gate that needs both would keep
+compaction off nearly everywhere (D-9613, the second).
+
+**What carries over is framed as waiting.**
+
+- A continuity note is a key, `waitsOn` and `next`, each field capped at 500 characters (`NOTES_CAP`), not the 350 the
+  brief recalled (D-9612, the first).
+- A handover thread is `{ ref, waitsOn, next }` (`HandoverThread`). The note has threads, cautions and a tone line, and
+  nothing that names the act to take first.
+- The card lists runs, items, claims, notes and the checkpoint, and nothing that is ready
+  (`card.ts`; its history line reads a constant null node, `cardFacts.ts#CARD_HISTORY`).
+- Probes and the quiz measure recall (Overlord M8, M13). Nothing measures resumption.
+
+**Plans cannot say what is ready.** The ready step of §3 needs a current phase, and the brief's measured case has none.
+The largest plan on the fleet, read through `plan show` on 2026-12-12, has no phases, 238 tickets that read
+`not-started` (none with a `reason`, 3 with a failed last run) and 169 done. A ready list computed from phases is empty
+there on day one, so the first carrier of momentum must work without phases (§10.1), and §12 asks how plans come to say
+what is ready. The brief also reports that most of that programme's next build work lived only in its ledger's prose
+queue, with no plan ticket for it. This wave did not re-measure that: the runs list does not show a run's ticket.
+
+### 1.4 What revision 2 changes
+
+| Part | Revision 1 | Revision 2 | Section |
+|---|---|---|---|
+| The cause | a turn end without a check | also: every start hands over a closed task, and compaction is refused | §1.3 |
+| Renewal and compaction for coordinators | unchanged (C39) | compaction first; renewal for hard triggers and a failed probe; soft rows wait while ready work is unheld | §9 |
+| What a renewal carries | notes, handover note, rulings | adds a next-steps block, a `resume` field, a continuing first prompt and a post-probe wake | §10 |
+| The ready list on wakes | the lane's nudge mail only | the card, the anchors, the inbox and the compaction text too | §11 |
+| Plans | Q1, Q2 open | Q1: one declared current phase; Q2: a block naming a ticket, required to say "this waits" | §12 |
+| Layer 1's home | references only (Q3) | references, plus clauses 7 and 19 reworded (Q3 re-argued) | §5.3 |
+| Turn-close check | an urgent checkpoint may skip it | only the operator's stop skips it; a hard renewal's successor is woken by the server | §5.1 |
+| Acceptance | the lane's shadow record | adds resumption: time to the first state-changing act, and turns ended with ready work | §13 |
+| D1 to D16 | | D1 to D13 kept as written; D14, D15 and D16 amended; D17 to D24 added | §14 |
+
+*Table 1c. Revision 2 against revision 1.*
+
 ## 2. Words used here
 
 These terms are used with one meaning throughout.
@@ -90,11 +199,22 @@ These terms are used with one meaning throughout.
 | current phase | the first live phase, in order, that has not finished and is not empty (§3.2) |
 | the judged inputs | the per-run `StallInput` and per-session `StallSessionInput` the stall pass built this pass (§6.1) |
 | not-ready ending | an open episode's end when a measured reading no longer reads its ticket ready (§4.1) |
+| generation | one life of a long-lived session, from one start to the next (Overlord §3.3.1): a renewal, a swap landing, a crash restart or a wake starts one; a compaction does not |
+| momentum | the act a session was about to take, carried across a start or a compaction so the next turn takes it |
+| next-steps block | the card's last section: the acts the server assembles for the next turn to take (§10.1) |
+| ready list | the ready steps of a programme as §3 reads them, without the lane's suspensions (§11.1) |
+| resumption | a generation's first state-changing act after its start while ready work exists (§13) |
+| hard renewal | a renewal due on a hard row of `renewalDue` (no handover note); a soft one waits for its preconditions |
 
 ## 3. The ready step
 
 This is the definition everything else rests on. Each condition names the record that decides it and what makes it
 unmeasured. Unmeasured never permits an act, and it is never read as "not ready": it is its own answer.
+
+Revision 2 reads this definition in two places. The lane reads all of Figure 1. The **ready list** (§11.1) reads only
+the ticket half: candidate, sequence and independence (§3.1 to §3.4) under the programme-wide holds (§3.7). A moving run
+or a suspension stops the lane nudging, but it does not make a step any less ready, so the list a coordinator sees
+names the step anyway. Both read one pure decider, `unattended.ts#readyStepsOf`, so neither can drift from the other.
 
 ```mermaid
 flowchart TD
@@ -571,18 +691,28 @@ and every resume path, and it keeps every existing gate: the cap, the pause, rev
 
 ```mermaid
 flowchart LR
-  W["Wake: mail, renewal card,<br/>compaction resume"] --> M["Ordinary handling:<br/>mail, acks, asks, the probe"]
-  M --> R{"Urgent checkpoint<br/>ending this turn?"}
-  R -- "yes" --> N["Note: check owed<br/>by the next generation"]
-  R -- "no" --> C["Turn-close check (§5.2)"]
+  W["Wake: mail, first prompt,<br/>post-probe wake, compaction"] --> M["Ordinary handling:<br/>mail, acks, asks, the probe"]
+  M --> S{"The operator's stop?"}
+  S -- "yes" --> E["End the turn,<br/>naming the next wake"]
+  S -- "no" --> C["Turn-close check (§5.2)"]
   C --> O{"Every ready step<br/>moved or explained?"}
   O -- "no" --> C
-  O -- "yes" --> E["End the turn,<br/>naming the next wake"]
+  O -- "yes" --> H{"A handover ask<br/>is waiting?"}
+  H -- "yes" --> N["Write the handover note,<br/>its resume field naming<br/>the next act (§10.2)"]
+  H -- "no" --> E
   N --> E
 ```
-*Figure 3. The check runs after ordinary handling and before every turn end. An urgent checkpoint (a renewal handover,
-a context-limit compaction, an operator's stop) may end the turn early; the resumed generation then runs the check
-before its first turn ends.*
+*Figure 3. The check runs after ordinary handling and before every turn end, a soft renewal's handover included: the
+handover note is written after the check, so its `resume` field names what is left. Only the operator's stop skips it.
+A compaction continues in the same turn and is not a turn end. A hard renewal asks for no note and cuts the turn at its
+end; its successor's first prompt and the server's post-probe wake (§10.4) make the next generation run the check, so
+the "check owed by the next generation" exit of revision 1 is gone.*
+
+**Why the old exit was the failure.** Revision 1 let an urgent checkpoint (a renewal handover, a context-limit
+compaction, an operator's stop) end the turn early, with the check owed by the next generation. That is the failure of
+§1.3: nothing on `main` makes the next generation act, so the owed check waits for the next mail. Revision 2 keeps the
+operator's stop as the one early end. A soft renewal's ask is answered after the check. A compaction is not a turn end.
+For a hard renewal the server guarantees the successor acts (§10.3, §10.4).
 
 ### 5.2 The check
 
@@ -618,26 +748,53 @@ the evidence, except for "nothing left".*
 
 ### 5.3 Where the text lives, and the departure from "in the shared contract"
 
-The brief asks for layer 1 "in the shared coordinator contract". This spec puts it beside the contract instead, in its
-references and resume surfaces, and Q3 asks the operator to confirm that. The reasons:
+The brief asked for layer 1 "in the shared coordinator contract". Revision 1 put it beside the contract, in the
+references and resume surfaces. Revision 2 re-argues Q3 against the budget figures and recommends a third option: **the
+procedure in the references, as before, and two sentences of the contract reworded** so that the contract stops
+saying a dispatch ends the turn.
 
-- **The budget.** The contract sits 5 bytes under its restore budget, by the ratchet's own measure
-  (`server/test/skill-size-ratchet.test.ts`, `CONTRACT_BUDGET_BYTES` 16,950 against 16,945, measured 2026-12-12).
-  SKILL.md sits at its file cap. A new clause needs a budget raise and a new count word.
-- **D-8807.** It is a time-bound deferral, not a standing ban. It records that wave A5 landed clause 21 without the
-  rewrites of clauses 4, 11, 19 and 20, because the files that pin the contract were held by another programme's frozen
-  run, which took additive packets only. That holder no longer binds this design. But a clause rewrite is still a
-  change to pinned text, which the brief excludes from this wave, and a new clause is not needed for the obligation.
-- **Clause 21 already states the obligation** in its last sentence. The check is its procedure, and procedure lives in
-  the references.
+**What the contract says today.** Clause 7: "This session does not poll in a loop. After a dispatch it ends its turn;
+mail wakes it." Clause 19: "… it dispatches, ends its turn, and wakes on mail." Both read as "a dispatch is a turn end".
+Clause 21's last sentence says the opposite: the session "ends its turn only when none is left or its children hold the
+work". A coordinator that has just dispatched one wave reads two clauses telling it to stop and one telling it to go on.
 
-So layer 1 adds new text and rewrites no coordinator-skill text: no clause, no pinned sentence of `SKILL.md` or the
-references. Two surfaces outside the skill do change text that a pin holds whole, and the table names their pins: the
-coordinator's compact text, whose projection moves, and the renewal first prompt, which gains a row of its own. The
-revive kickoff (`programResumeKickoff`) is **not** changed: it is pinned byte for byte by `resume-reclaim-l0.test.ts`
-and `coord-kickoff.test.ts`, and `references/resume.md` §4 calls its last two sentences "the load-bearing half", which
-an appended sentence would misplace. A revived coordinator is told to load its skill, and the skill's references carry
-layer 1.
+**Why the references alone are not enough.** A compaction re-attaches only the start of a loaded skill: the
+contract, within its restore budget (the skill's own header says so, and `skill-size-ratchet.test.ts` holds the
+contract inside that budget). The references are not re-attached. §9 makes compaction the coordinator's ordinary path,
+so the turn-close obligation must sit in the part a compaction keeps. Clause 21's last sentence already states it. What
+the contract lacks is consistency: clauses 7 and 19 must not contradict it.
+
+| Option | Contract bytes | Budget | Keeps after a compaction | Against it |
+|---|---|---|---|---|
+| A. references only (revision 1) | 0 | none | clause 21 only, contradicted by 7 and 19 | the contradiction stays in the part that survives |
+| B. clauses 7 and 19 reworded, the procedure in references (recommended) | +47 (clause 7 +30, clause 19 +17) | raised from 16,950 to 16,991, and SKILL.md's file cap by the same 47 | 21, and 7 and 19 agreeing with it | a change to pinned text, which needs the operator's leave |
+| C. a new clause 26 with the check in brief | about +200 | raised by its bytes, plus the count word | the check in brief | the most bytes; it repeats clause 21 |
+
+*Table 6b. Q3's options, measured against the ratchet. The contract ends at 16,944 bytes of its 16,950 budget, 6 bytes
+left (`skill-size-ratchet.test.ts`'s own comment, D-9257). A raise is the operator's decision each time, as both
+earlier raises were.*
+
+The proposed wording, each at the byte cost above:
+
+- **Clause 7:** "This session does not poll in a loop. It ends a turn only once every ready step is moved or explained;
+  mail wakes it."
+- **Clause 19**, its sentence "it dispatches, ends its turn, and wakes on mail" becomes "it dispatches every ready step,
+  ends its turn, and wakes on mail".
+
+**D-8807.** It is a time-bound deferral, not a standing ban. It recorded that wave A5 landed clause 21 without the
+rewrites of clauses 4, 11, 19 and 20, because the files that pin the contract were held by another programme's frozen
+run, which took additive packets only. That holder no longer binds this design, and clause 19 is one of the four. So
+option B also lands one of D-8807's deferred rewrites, in the narrow part this design needs. Clauses 4, 11 and 20 stay
+deferred.
+
+With option B the layer adds new reference text and rewrites the two contract sentences above, pinned verbatim by
+`coordinator-skill.test.ts`, which moves with them. No other sentence of `SKILL.md` or the references changes. Two
+surfaces outside the skill also change text that a pin holds whole, and the table names their pins: the coordinator's
+compact text, whose projection moves, and the renewal first prompt, which gains a row of its own (§10.3). The revive
+kickoff (`programResumeKickoff`) is **not** changed: it is pinned byte for byte by `resume-reclaim-l0.test.ts` and
+`coord-kickoff.test.ts`, and `references/resume.md` §4 calls its last two sentences "the load-bearing half", which an
+appended sentence would misplace. A revived coordinator is told to load its skill, and the post-probe wake (§10.4)
+reaches it too.
 
 | Place | Change | Pins that move |
 |---|---|---|
@@ -645,11 +802,12 @@ layer 1.
 | `references/decision-procedure.md` | a new closing section pointing at it from "End the turn only when …" | none (sentences are pinned; appending is free) |
 | `references/wave-steps.md` | a new section after "Keeping your own work state", which stays verbatim (D-9432) | none |
 | `references/resume.md` | a new §8, "The check a resumed coordinator owes" | none |
-| renewal first prompt | see below | moved: `single-definition/injected-prompts.test.ts`, `injected-prompts-characterization.test.ts`, `continuity-ccd-session-host.test.ts`, `continuity-renewal-acts.test.ts` (its coordinator assertions read the new key), `sim/firstPromptSets.ts` (its expected key by role), `sim/vocabularySets.ts` (its key list), the hand-written `INJECTED_PROMPT_KEYS` tuple in `shared/injected-prompts.d.mts` (without the new key there, `RenewalPrompt`'s `Extract` is `never`), and `lane-draft-never-blocks.test.ts` (its `CALL_SITES`, 8 to 9, for the new `sendPrompt` row in `renewalWiring.ts`) |
-| coordinator compact text (`shared/fleetRoles.ts`, `compactText('coordinator', …)`) | written for the summariser, as a thing to keep: "…, and that the turn-close check is owed before the first turn ends", inside the 600-character cap (496 today) with no quote character | moved: the projection `ccd/lib/launch-profiles.json` and `launch-profiles-file.test.ts` |
+| `SKILL.md` clauses 7 and 19 (option B only) | the two sentences of Table 6b | moved: `coordinator-skill.test.ts`'s two clause literals; raised by the operator's decision: `skill-size-ratchet.test.ts`'s `CONTRACT_BUDGET_BYTES` (16,950 to 16,991) and SKILL.md's file cap, each by the 47 bytes |
+| renewal first prompt (§10.3) | see below | moved: `single-definition/injected-prompts.test.ts`, `injected-prompts-characterization.test.ts`, `continuity-ccd-session-host.test.ts`, `continuity-renewal-acts.test.ts` (its coordinator assertions read the new key), `sim/firstPromptSets.ts` (its expected key by role), `sim/vocabularySets.ts` (its key list), the hand-written `INJECTED_PROMPT_KEYS` tuple in `shared/injected-prompts.d.mts` (without the new key there, `RenewalPrompt`'s `Extract` is `never`), and `lane-draft-never-blocks.test.ts` (its `CALL_SITES`, 8 to 9, for the new `sendPrompt` row in `renewalWiring.ts`) |
+| coordinator compact text (`shared/fleetRoles.ts`, `compactText('coordinator', …)`) | written for the summariser, as a thing to keep: "…, the act you were about to take and every ready step, and take that act next", inside the 600-character cap (496 today) with no quote character (§11.4) | moved: the projection `ccd/lib/launch-profiles.json` and `launch-profiles-file.test.ts` |
 
-*Table 7. Layer 1's text. The skill's own text is additive; the two code surfaces move the pins named. Q3 asks whether
-the operator wants a contract clause instead.*
+*Table 7. Layer 1's text. The references are additive; option B moves the two clause pins and needs the budget raise;
+the two code surfaces move the pins named. Q3 asks the operator to choose among Table 6b's options.*
 
 **The renewal first prompt.** It is typed in `server/src/continuity/renewalWiring.ts`: its `send` types
 `renewal-first-prompt` for every key except `overlord-first-prompt`. `RenewalPrompt` in
@@ -662,7 +820,9 @@ the operator wants a contract clause instead.*
 - the coordinator's entry in `FIRST_PROMPT_OF_ROLE` pointing at it.
 
 The shared `renewal-first-prompt` row, used by six other roles, does not change. Changing the table alone would change
-nothing typed, so the test drives the send and reads the typed text, never the table.
+nothing typed, so the test drives the send and reads the typed text, never the table. §10.3 gives the new row's text:
+card, probes, then the card's next steps in the same turn, with the turn-close check before the turn ends.
+`FIRST_PROMPT_OF_ROLE` lives in `renewalFeed.ts`, which waits for #4799 (§10.6).
 
 ## 6. Layer 2: the unattended-step lane
 
@@ -1069,7 +1229,7 @@ the wave's own store task, once the table exists.
 | C11 same-session rebind | as F; at +15 the binding moves to a new conversation of the same session | the episode keeps its `startedAt` |
 | C12 empty and carried phases | as F, with phase 1 empty (only a dropped ticket; `closed` cannot occur today, §3.1), phase 2 all carried out, and A and B in phase 3 | phase 3 is current; `skippedEmpty` is 1; the carried-out phase counts nothing |
 | C13 gap | as F, with no judged pass between +10 and +50 | no rung at +50; r1 at the next judged pass, with the first `startedAt` |
-| C14 Live delivery | as F, with the row seeded Live through the store (the floor guards the door only, so the fixture writes the stored choice directly) | r1 is one system mail with the exact `unattended:` subject, never pushed, and a second pass sends nothing. Until the live wave lifts the row's gate and adds delivery, the row reads not Live and no mail is sent, so the case is held as an expected failure (§10) |
+| C14 Live delivery | as F, with the row seeded Live through the store (the floor guards the door only, so the fixture writes the stored choice directly) | r1 is one system mail with the exact `unattended:` subject, never pushed, and a second pass sends nothing. Until the live wave lifts the row's gate and adds delivery, the row reads not Live and no mail is sent, so the case is held as an expected failure (§15) |
 | C15 worker reply | as F; A's worker answers the coordinator's probe every 10 minutes | A is not moving; B's episode keeps its `startedAt` and r1 is done at +30 |
 | C16 r1 floor and re-advance | as F; the watch does a quiet r1 on A at +12, and the coordinator re-advances A at +18 | A is not moving; `startedAt` is unchanged |
 | C17 failed retry | as F, with B's last run failed | B is not ready; `failedRetry` is 1; no rung |
@@ -1114,7 +1274,343 @@ The release is reported as four separate facts, never one:
 - the **shadow observation**: the floor's counts, the "would nudge" and "moved anyway" counts, the context at r1 and the
   programme counts over the window, read from the tables.
 
-## 9. Decisions
+## 9. Compaction first, renewal second, for coordinators
+
+This section narrows C39 for one role. A coordinator compacts in the same turn when its context grows, and renews only
+when a hard trigger fires or its recall fails. The Overlord keeps C39 as approved.
+
+### 9.1 The recommendation
+
+For the `coordinator` role only:
+
+- **A proactive compaction is allowed.** The generations lane writes the route field `precompact` `allow` for a
+  coordinator's live generation, whatever its soft budget reads. `precompact.ts#precompactField` gains the role as an
+  argument and answers `refuse` only for the Overlord, so its single owner stays the one place the field is decided.
+- **The compact point moves below the hard cap.** Allowing the compaction alone changes nothing, because the
+  coordinator's compact point sits 10 points of the window above its hard cap, and the hard cap renews it first (§1.3,
+  D-9614). The coordinator's compaction column takes its own step, `aboveHardCapPts: -10`, where the Overlord keeps
+  `+10` (`fleetRoles.ts#LONG_LIVED_COMPACTION` is split into the two roles' values). `compactThresholdFor` then gives
+  15 percent on a 1,000,000-token window (150,000 tokens, 184,000 for Claude Code's variable) and 40 percent on
+  200,000 (80,000 tokens, 114,000 for the variable), each inside the variable's band. The figure is a starting value,
+  and §13's measure reads whether it fits.
+- **The hard cap stays as the backstop.** If a compaction cannot bring the context down, or is blocked, the hard cap
+  still renews.
+- **Two soft rows leave the coordinator's list.** `two-compactions` and `compaction-refused` are removed from
+  `RENEWAL_ROWS.coordinator`: the first would turn the ordinary path back into a renewal after two compactions, and the
+  second can no longer fire. Both stay on the Overlord's list.
+- **What renews a coordinator after this:** the hard rows (`operator`, `hard-cap`, `not-local`, `resumed-long`), and the
+  soft rows `probe-failed`, `new-install` and `wave-boundary`, the last two waiting as §9.2 says.
+
+The brief names "new install or rules version, role change" among the hard triggers. On `main`, `probe-failed` and
+`new-install` are soft rows, a skill change reaches a coordinator through a new install (the skills ship with the
+install), and no `rules-version` or `role-change` row exists for a coordinator (`renewalDue.ts#RENEWAL_ROWS`). This
+spec keeps those classes and adds no row (D-9612).
+
+| Option | What it does | For | Against |
+|---|---|---|---|
+| A. Keep C39 for coordinators | renewal first, compaction refused while the budget lasts | approved; a fresh conversation has no summary drift | the failure of §1.3; the turn in flight is lost each time |
+| B. Compaction first, renewal for hard triggers and a failed probe (recommended) | as above | keeps the turn in flight; reaches history and the graph card where they exist; matches what workers already do | a summary of a summary can drift; §13 measures it, and the probes and `wave-boundary` still renew |
+| C. Compaction first only while history and the graph card read healthy | as B behind a gate | the brief's own wording | measured, the gate is shut nearly everywhere (Table 1b): W3 steering on no compaction, the graph card on 6 percent; and no server reading of either exists (§9.4) |
+
+*Table 13. Q4's options for the coordinator.*
+
+### 9.2 Soft renewals wait while ready work is unheld
+
+A soft renewal of a coordinator waits while its programme has a ready step nobody holds, so the coordinator moves the
+step before its conversation is replaced. Of the coordinator's soft rows:
+
+| Row | Waits while ready work is unheld | Why |
+|---|---|---|
+| `wave-boundary` | yes | it is a hygiene renewal at the cheapest point; a ready step is a cheaper act first |
+| `new-install` | yes | the new skill and rules can wait for the next idle point; the deferral is bounded |
+| `probe-failed` | no | the coordinator's recall is wrong; acting on it is the risk the probes exist to stop |
+| `two-compactions`, `compaction-refused` | removed (§9.1) | |
+| every hard row | no | a hard trigger drains at the next turn end, as today |
+
+*Table 14. Which soft triggers wait.*
+
+- **The reading.** "Ready work is unheld" is an open episode of the unattended lane on a programme the coordinator is
+  bound to (§4.1, `coord_unattended_episodes`), read through one store reader. It is the lane's one fact, so the wait
+  adds no second judge of readiness. An unmeasured read does not wait: the renewal goes on as today.
+- **Where it sits.** `softRenewal.ts#softRenewalMay` gains one input, `readyUnheld`, a `SoftReading<boolean>` that is
+  `not-applicable` for every role but the coordinator. It is a precondition beside the hold table's, so a wait never
+  turns into a start.
+- **The ceiling.** One due waits at most 2 hours for ready work (`READY_WAIT_MAX_MS`, a starting value). Past it the
+  renewal goes on, so a step that only the operator can move never holds a coordinator's renewal for good.
+- **Order.** It needs U1's episode table, so it lands after U1. Before then it reads `not-applicable`.
+
+### 9.3 Which other roles
+
+| Role | Changes? | Why |
+|---|---|---|
+| Overlord | no | C39 holds: it lives in one thread with the operator, behind a card-unread fence, with the soft-ceiling and turns rows fitted to its probes. That is the Overlord programme's design |
+| coordinator | yes | §9.1, §9.2 |
+| worker, reviewer | no | no renewal rows (`RENEWAL_ROWS`), and no generation is minted for them (`generationStart.ts#longLived`); they already compact, with role instructions (C51) |
+| plain, auditor, replay, researcher | no | no renewal rows |
+
+*Table 15. Compaction first applies to the coordinator alone.*
+
+### 9.4 Health is recorded, not gated
+
+The brief proposes allowing a compaction "while the history store and graph card are healthy". This spec records both
+facts on every compaction and does not gate on them (Q5):
+
+- **A compaction never loses more than a renewal.** Both drop the conversation's context. The compaction keeps a
+  summary and the turn in flight, and the renewal keeps notes and a handover note. Both reach the same history store
+  for recall, and the same card. The history store's health matters to recall after either, equally.
+- **The graph card is a compaction's bonus**, served where a project has a graph. Its absence is not ill health.
+- **No server reading of either exists.** The card's history node is a constant null (`cardFacts.ts#CARD_HISTORY`), and
+  the hook's journal records `steered` and `served` only after the fact. A gate would need a new reading through the
+  agent, and until it existed the gate would read unmeasured.
+- **Measured, it would be shut** (Table 1b), so option C would equal option A in practice.
+
+§13 reports resumption by start kind beside the two health facts, so a compaction that resumes badly without history
+shows up there.
+
+### 9.5 How this amends the Overlord spec, and what its ledger owes
+
+The Overlord spec is approved, so the change is an amendment with its own record:
+
+- **C39 (§3.3.4)** gains a role scope: "for the Overlord". Its "window is lowered" bullet gains the coordinator's point,
+  below its hard cap, and its PreCompact bullet says the arm refuses for the Overlord only.
+- **C50 (§3.3.9)** keeps "the same machine", and its triggers bullet points at the amended rows.
+- **Table 3.3.11b** loses `coordinator` from `two-compactions` and `compaction-refused`, and its `wave-boundary` and
+  `new-install` rows gain the coordinator's wait (§9.2).
+- **C53 (§3.3.10)** is unchanged: "a renewal discards the context, never the record" holds, and for a coordinator the
+  compaction is now the ordinary path to the same record.
+- **M13** gains resumption (§13).
+
+What the ledger owes:
+
+- a spec modification on the programme's ledger through its modifications door (`POST
+  /api/programmes/:slug/modifications`), recorded when the build wave opens and ruled by the operator (Q4). A pending
+  modification is one of the facts that hold r3 (§3.8);
+- the Overlord spec's text edited in the same pull request as the code that changes the rows, with an "Amended" note
+  naming this spec, so the approved document never disagrees with `main`;
+- a deviation line in that wave's plan naming the Overlord rows it changes, against Table 3.3.11b.
+
+## 10. A renewal that carries work
+
+This section makes every start hand over momentum, not only memory. Each part is something the server assembles or
+types, so no part depends on the model remembering to continue.
+
+```mermaid
+sequenceDiagram
+  participant L as Renewal lane
+  participant O as Old conversation
+  participant N as New conversation
+  L->>O: hold deliveries (draining)
+  L->>O: soft: checkpoint ask (§10.2)
+  O->>O: turn-close check, then handover note with resume
+  L->>L: checkpoint: notes, threads, resume, rulings
+  L->>N: fresh start (clearing, carded)
+  L->>N: first prompt: card, probes, then next steps (§10.3)
+  N->>N: reads the card, which ends with next steps (§10.1)
+  N->>L: probes pass (probing to active)
+  L->>N: wake if work and idle (§10.4)
+  N->>N: takes the next steps, runs the turn-close check
+```
+*Figure 4. A soft renewal in revision 2. A hard renewal skips the ask and the handover note, so the next steps come from
+the notes and the ready list alone. A swap landing, a restart and a wake start at "fresh start" with the same first
+prompt, card and wake.*
+
+### 10.1 The next-steps block
+
+The card gains one section, **Next steps**, rendered last for a coordinator, after the history line, so the act to take
+sits at the end of the context, where recall is strongest (the Overlord design's §3.3.3 order). It is assembled by the server, in this
+order:
+
+1. the handover note's `resume` (§10.2), when this start follows a soft renewal, as untrusted data;
+2. each parked thread: the handover note's threads and the live notes, each with its key, its `waitsOn` and its `next`,
+   as untrusted data;
+3. the ready list (§11.1), from server rows, each ticket with its key, its phase and the act clause 21 allows (open its
+   run and dispatch);
+4. when the plan has no current phase, one line saying so and naming the door to declare one (§12.1).
+
+Rules:
+
+- **It works without phases.** Items 1 and 2 need no plan, so the block carries momentum from the first wave, before
+  any plan can say what is ready.
+- **It is never trimmed by rank.** Like open holds, it is listed whole or by ids with a count of what was left out
+  (Overlord I8).
+- **It is on every card,** not only a renewal's: a compaction's anchor and a swap's first prompt send the session to the
+  same card.
+- **Owners.** `checkpoint.ts#assembleCheckpoint` carries `resume` into the stored checkpoint, `cardFacts.ts` gathers
+  the block's facts, and `card.ts` renders it. None of the three is a renewal file, so this part does not wait for
+  #4799 (§10.6).
+
+### 10.2 The handover note's `resume`, and an ask that is not an ending
+
+- **`HandoverNote` gains `resume`:** one string of at most 500 characters (`NOTES_CAP.chars`), the act the next turn
+  takes first. It is optional on the wire (absence permits, so an older writer's note stays valid), its status words
+  are dropped as a thread's are, and it is never trusted as done, an id, a promise or authority (C37's five).
+- **The coordinator's ask is reworded.** `RENEWAL_MAIL_OF_ROLE.coordinator.handover` gets its own body, in place of the
+  shared `RENEWAL_HANDOVER_BODY`: "Checkpoint now: run your turn-close check, then write your handover note with
+  `ccrc-api note handover`, putting in resume the act to take next. This session takes it up again in the same turn
+  after a fresh start." The Overlord keeps `OVERLORD_HANDOVER_BODY`, and every other role the shared body.
+- **Why the words matter.** The old body announces an end. The new one names the check first, so ready steps move
+  before the conversation is replaced, and it says the work continues.
+
+### 10.3 The first prompt, by role
+
+- **Coordinator:** the new row `coordinator-renewal-first-prompt` (Table 7) reads: "Read your card with `ccrc-api card`
+  and answer your probes with `ccrc-api probe`, then, in this same turn, take the next steps your card ends with and
+  run your turn-close check before the turn ends." It is typed on every live mint, so a swap landing, a restart and a
+  wake carry it as well as a renewal does.
+- **Overlord:** `overlord-first-prompt` is unchanged; its continuation is the Overlord programme's.
+- **Workers and reviewers: Later.** `FIRST_PROMPT_OF_ROLE` lists them only to be total over the roles. No generation is
+  minted for them (`generationStart.ts#longLived`) and they have no renewal row, so `renewal-first-prompt` is never
+  typed to them. After a swap or a revival they get ccd's `RESUME_PROMPT`, "Continue from where you left off…", which
+  already carries momentum. They come back here if a worker ever becomes long-lived.
+- **Plain:** the same as workers; not long-lived.
+
+### 10.4 The post-probe wake, and the failed walk's wake
+
+- **A new machine action, `wake-if-work`,** on two edges: `probing` to `active` on passed probes, and every `back()`
+  (a failure before the receipt's first half). `generationMachine.ts` only names the action; the lane decides.
+- **The act** (L4, the renewal acts) types a new `exact` row, `renewal-continue-nudge`: "Continue with the next steps
+  your card ends with. If they all wait on the operator, say so in one line and stop." The second sentence is
+  `idle-compact-nudge`'s guard against a session that ended its turn on a question.
+- **It is typed only when all hold:** the generation is still the identity's live one; the session reads idle (the
+  hibernate lane's hold table, the one idle test); no delivery to it is queued, because the mail nudge is then the wake;
+  the card's next-steps block is not empty; and no wake was typed for this generation and edge yet (a memo, as the
+  start probe's).
+- **The failed walk.** `back()` returns a conversation that was told to write its handover note and was then left
+  alone. The wake tells it to carry on. A `back()` from `draining`, before any ask, finds a busy or a working session
+  and types nothing.
+- **Through the existing port.** The act calls `SessionHost.deliver`, as the first prompt does. `RenewalPrompt` widens
+  to the new key, and `renewalWiring.ts#send` types it with its own `sendPrompt` call (a `CALL_SITES` row of
+  `lane-draft-never-blocks.test.ts`).
+
+| Option | For | Against |
+|---|---|---|
+| A typed row through `SessionHost.deliver` (recommended) | the first prompt's own route; it arrives on the idle turn that needs it | one more typed string, held by the injected-prompt census |
+| A system mail to the session | idle-gated, durable, deduplicated by the mail lane | its first turn becomes fetch and ack, housekeeping that the turn-close check must then see through |
+| Nothing: rely on the first prompt's "same turn" | no new act | a session that ends its probe turn anyway is the failure of §1.3, and a failed walk gets no first prompt at all |
+
+*Table 16. The wake's carrier.*
+
+### 10.5 What does not change
+
+- Deliveries stay held from `draining` to `probing`; the card read and the probes still gate `active`.
+- A hard renewal still asks for no note. Its successor's next steps come from the notes and the ready list.
+- The checkpoint's rulings, the receipt and the deadlines are unchanged.
+
+### 10.6 Ordering against #4799
+
+`server/src/continuity/renewalFeed.ts`, `renewalActs.ts` and the renewal test files are claimed by the run of #4799.
+Every part that edits them waits until it lands: the coordinator's ask (§10.2, `RENEWAL_MAIL_OF_ROLE`), the first
+prompt's map (§10.3, `FIRST_PROMPT_OF_ROLE`), the wake's act and its step mapping (§10.4, `actsOfStep`), and the soft
+wait's planning (§9.2). The next-steps block (§10.1) and the `resume` field touch none of them and can go first.
+
+## 11. Every wake carries the ready list
+
+This section puts the ready list, or a pointer to it, on every surface that starts a coordinator's turn, inside each
+surface's existing budget.
+
+### 11.1 The ready list
+
+`unattended.ts#readyStepsOf` is the pure ticket half of §3 (candidate, sequence, independence, under the
+programme-wide holds). It answers each ready ticket with its key, its untrusted title and its phase, or `unmeasured`
+with its reason, or `held` with the hold's word. The lane calls it inside Figure 1, and the card calls it at render
+through U0's reader (`workMapFacts.ts#workMapFactsOf`). So the list a coordinator sees and the steps the lane ages are
+one reading.
+
+### 11.2 The carriers
+
+| Wake | Carrier | Its budget | What it gains |
+|---|---|---|---|
+| any start (renewal, swap, restart, wake, `/clear`, a compaction's start) | the start anchor (`anchor.ts`, start form) | `ANCHOR_CARD_MAX_CHARS`, 1,500 | `ready N` on its counts line, a number |
+| the next prompt after an automatic compaction | the prompt anchor | `ANCHOR_PROMPT_MAX_CHARS`, 600 | `ready N` beside its canaries |
+| every card read | the card | 15k tokens, the next-steps block never trimmed by rank | the whole list (§10.1) |
+| a renewal or a mint | the first prompt | one line | "take the next steps your card ends with" (§10.3) |
+| probes passed, or a failed walk | the continue nudge | one line | the same pointer (§10.4) |
+| a mail nudge | the inbox (`GET /api/mail/inbox`, `ccrc-api mail inbox`) | its text | one footer line for a coordinator: the count and "your card lists them" |
+| a compaction | the coordinator's compact text | 600 characters (573 with the clause, measured) | "the act you were about to take and every ready step, and take that act next" |
+| the lane's nudge | the `unattended:` mail (§6.3) | its body | the step, already |
+
+*Table 17. Each carrier gains a count or a pointer inside its own ceiling. None grows the hook's pinned sum of 9,951 of
+10,000 characters (Overlord §3.3.3), because each change sits inside a slot's own ceiling.*
+
+### 11.3 What stays as it is
+
+- **The typed mail nudge** (`mail-nudge`, "ccrc-mail: you have new mail.") stays one fixed line. Its echo needle and
+  every session's parsing depend on it, and the inbox it leads to carries the count.
+- **The Overlord's delta** (`DELTA_MAX_BYTES`, 300) is the Overlord's door process's; it is not a coordinator surface.
+
+### 11.4 The compaction
+
+Claude Code's compaction continues in the same turn, so it needs no wake. It needs the summary to keep the act in
+flight. The coordinator's compact text (`compactText('coordinator', …)`) gains one thing to keep, appended inside the
+coordinator's own argument and never in `COORDINATOR_KEEPS`, which the Overlord's text shares (Table 7). Measured: 496
+characters today, 573 with the clause, under the 600 cap.
+
+## 12. Plans say what is ready
+
+This section answers Q1 and Q2 for the ready list, because §10.1 carries momentum without phases but cannot say what is
+ready without them.
+
+### 12.1 Q1: one declared current phase
+
+| Option | Day one in the largest plan (238 not-started, no phases) | Against |
+|---|---|---|
+| A default order: every not-started ticket of an active epic, in plan order | 238 ready | the noise revision 1 refused: every backlog ticket an alert |
+| Required phasing of the whole plan | nothing ready until 238 tickets are sequenced | a large one-off chore for each programme, and a stale order after |
+| One declared current phase (recommended) | nothing ready until the coordinator names the next steps in one phase; the rest stays unphased | needs one act per programme, which the next-steps block asks for |
+
+*Table 18. Q1's options against the measured plan.*
+
+- **The rule.** An unphased plan's tickets read `unsequenced` (counted, never ready) until its coordinator declares one
+  phase holding the steps it means to take next, through the existing phase doors (`plan phase-ref`). Other tickets may
+  stay unphased.
+- **Meanwhile.** The lane records `active-epic` in shadow only, as revision 1 said. The next-steps block's last line
+  says the plan has no current phase. The turn-close check's step 3 gains "declare one". Notes and `resume` still
+  carry momentum.
+- **Next work is a ticket.** The turn-close reference adds that the next build work goes into the plan as a ticket
+  (`plan ticket-add`), never only as ledger prose, because the ready list can carry only what a ticket carries.
+
+### 12.2 Q2: a block that names a ticket, and the only way to say "this waits"
+
+- **Recommended, as in revision 1:** one optional `ticketId` column on the call record's `block`, so "waits on X, wake
+  me at Y" names a step, lapses like every block, and resurfaces if forgotten.
+- **Made required, by reading:** inside the current phase, a ticket reads not ready only if it was carried or a live
+  block names it. Every other `not-started` ticket there is ready. Nothing new refuses at a door; the requirement is
+  that no other record says "waits".
+- **Against carry-only:** a phase is a stage, not a dependency. **Against a per-ticket `after` field:** a second
+  dependency mechanism beside the call record, with no wake and no lapse.
+
+## 13. Acceptance: resumption
+
+This section adds the measure the brief asks for: does a coordinator act after a start while work is ready, and does
+it end turns with ready work.
+
+| Measure | Definition | Reported by |
+|---|---|---|
+| R1, time to resume | from a generation's start (renewal, swap landing, crash restart, wake) or a compaction's end, to the coordinator's first state-changing act, counted only when the ready list was not empty at the start | start kind: renewal against compaction first, then swap, restart, wake |
+| R2, turns ended with ready work | turn ends of a coordinator while the ready list was not empty and no act that turn moved or explained a ready step | per coordinator per day |
+| R3, health beside them | the share of compactions with `steered` and `served`, and probe passes after each start kind (M13) | start kind |
+
+*Table 19. The resumption measures. A state-changing act is a run opened or dispatched, a carry or phase edit, a block
+that names a ticket, an item raised, a call recorded, or mail sent to a worker or reviewer. Acks, notes, work-state
+updates, probes and card reads are not.*
+
+What each needs that is not readable today:
+
+- **Generation starts by kind.** `continuity_generations` rows on the server; no read door exposes them. The measure
+  reads them through the store inside its own lane, never a new door.
+- **A compaction's end.** `$REG/<id>.compactions` through the agent, as `compactions.ts` already reads it. Readable.
+- **The first act.** Run events, plan moves, call records, items and mail rows: server rows, readable, joined by
+  session id in a new reader.
+- **The ready list at the start.** Recomputed later it would be wrong, so the measure records the ready count when the
+  generation reaches `active`, or when a compaction's start is reported, on the measure's own row.
+- **Turn ends.** The turn marker keeps only the newest line (`$REG/<id>.turn.json`), so a turn end is seen only by a
+  pass. The stall pass already reads each coordinator's marker. The lane counts a turn end when the marker's `at` moved
+  past the one it last saw and the ready list was not empty, in its programme row (`turnsEndedReady`), one writer.
+
+Targets, as starting values (judgement): R1 after a renewal no worse than after a compaction, and R2 halved within two
+weeks of the momentum waves landing. The measure records in shadow and is read with the lane's record in U6.
+
+## 14. Decisions
 
 Each decision is marked Agreed when it follows from a ruling or from the code, and Open when it waits on the operator.
 
@@ -1133,11 +1629,20 @@ Each decision is marked Agreed when it follows from a ruling or from the code, a
 | D11 | The Live floor | one shared count; a per-lane count of episodes; a per-lane count of would-be mails across programmes and days | 20 would-be r1 mails (distinct digests) from 3 programmes over 3 days, read per lane through `laneRecordCount` at the two doors that can arm the row, the span a separate fact named in the refusal, landed with the row | Agreed |
 | D12 | The lane's inputs | the lane gathers its own; the judges hand theirs over through a seam; programmes the judges build nothing for read unmeasured | the seam: the judges fill `UnattendedJudged`, keyed by run id, and the same pass fills a bound coordinator's session input before the orphan arm's early returns; the lane gathers nothing the pass already built | Agreed (rulings, review rounds 1 and 2) |
 | D13 | Failed-run tickets | ready for r1; with the retry path | with the retry path, recorded as `failed-retry` with its count | Agreed (ruling, review round 1) |
-| D14 | Unphased plans (Q1) | nothing measured; active-epic tickets nudge; active-epic recorded in shadow only | recommend: record `active-epic` in shadow only until the record shows its noise | Open |
-| D15 | A step-scoped dependency (Q2) | carry to a later phase only; a block that names a ticket; a new per-ticket `after` field | recommend: a block that names a ticket, one optional column on the call record | Open |
-| D16 | Layer 1's home (Q3) | a contract clause (needs a budget raise); references and resume surfaces | recommend: references and resume surfaces, all additive | Open |
+| D14 | Unphased plans (Q1); amended in revision 2 | nothing measured; active-epic tickets nudge; active-epic in shadow only; a default order; required phasing; one declared current phase | recommend: one declared current phase makes tickets ready; until then they read `unsequenced`, and `active-epic` is recorded in shadow only (§12.1) | Open |
+| D15 | A step-scoped dependency (Q2); amended in revision 2 | carry to a later phase only; a block that names a ticket; a new per-ticket `after` field | recommend: a block that names a ticket, one optional column on the call record, and the only record besides a carry that says "this waits" (§12.2) | Open |
+| D16 | Layer 1's home (Q3); amended in revision 2 | references only; clauses 7 and 19 reworded with the procedure in references; a new clause 26 | recommend: clauses 7 and 19 reworded (+47 bytes, a budget raise), the procedure in references, because a compaction keeps only the contract (§5.3, Table 6b) | Open |
+| D17 | Compaction or renewal first for a coordinator (Q4) | keep C39; compaction first with renewal for hard triggers and a failed probe; compaction first behind a health gate | recommend: compaction first, the compact point 10 points below the hard cap, `two-compactions` and `compaction-refused` off the coordinator's rows; amends the Overlord spec (§9.1, §9.5) | Open |
+| D18 | The health gate on compaction (Q5) | gate on history and the graph card; gate on history only; record, do not gate | recommend: record both facts on every compaction, gate on neither: a compaction never loses more than a renewal, and measured, the gate would be shut (§9.4) | Open |
+| D19 | Soft renewals while ready work waits | no wait; every soft row waits; chosen rows wait, bounded | `wave-boundary` and `new-install` wait while an unattended episode is open, at most 2 hours; `probe-failed` and the hard rows never wait (§9.2) | Agreed (judgement; follows the brief) |
+| D20 | Where the next steps live | in the first prompt's text; in the handover mail; a card section | the card's last section, assembled by the server from `resume`, threads, notes and the ready list, on every card, never trimmed by rank (§10.1) | Agreed (judgement; follows the brief) |
+| D21 | The handover note and its ask | unchanged; a `resume` field only; `resume` and a reworded ask | both: `resume` (500 characters, optional on the wire), and a coordinator ask that names the check and says the work continues (§10.2) | Agreed (judgement; follows the brief) |
+| D22 | The first prompt by role | one shared row; a coordinator row; rows for workers and reviewers too | a coordinator row that continues in the same turn; workers and reviewers Later, because they get no generation and ccd's resume prompt already continues (§10.3) | Agreed (judgement) |
+| D23 | The wake after the probes, and after a failed walk | nothing; system mail; a typed row through `SessionHost.deliver` | a typed `renewal-continue-nudge`, once per generation and edge, only on an idle session with work and no queued mail (§10.4, Table 16) | Agreed (judgement) |
+| D24 | The ready list on wakes | the card only; every typed line; counts on anchors, the list on the card, a footer on the inbox, a clause in the compact text | the last, each inside its existing ceiling; the typed mail nudge unchanged (§11.2) | Agreed (judgement; budgets measured) |
+| D25 | Acceptance | the lane's shadow record only; resumption measures beside it | R1, R2 and R3 of Table 19, in shadow, read in U6 (§13) | Agreed (follows the brief) |
 
-## 10. Testing and proof
+## 15. Testing and proof
 
 - The release gate of §8, red by behaviour on `main`, driven through `FleetWatcher.sweepStalls` and run with
   `ccrc test`. C14 is in the gate as an expected failure until the live wave.
@@ -1196,8 +1701,31 @@ Each decision is marked Agreed when it follows from a ruling or from the code, a
   the first-prompt and compact-text pins of Table 7 move with their rows.
 - Shadow observation before Live: the floor met; the "moved anyway" share, the context at r1 and the programme counts
   read and reported.
+- Revision 2, each red first, with a mutant per guard:
+  - **the momentum release gate** (M2's first red test, through the renewal lane's public pass with only the clock and
+    the host faked): a coordinator with a ready step and a live note renews soft. The fresh conversation's typed first
+    prompt carries the continuation, its card ends with Next steps naming the note's `next` and the ready ticket, and
+    once its probes pass and it reads idle, one `renewal-continue-nudge` is typed and no second. A variant fails the
+    walk after the ask: `back()` types one nudge. On `main` none of this is typed (red by behaviour). Mutants: the
+    wake's idle test dropped, its queued-mail test dropped, its memo dropped, the block left off the card;
+  - **the next-steps block**: its order, never trimmed by rank, rendered with no plan, fenced untrusted text, and the
+    no-current-phase line;
+  - **`resume`**: refused over 500 characters, status words dropped, an older writer's note without it accepted;
+  - **the coordinator's ask and first prompt**: the typed text read from a driven send, never the table; the shared
+    rows unchanged for every other role;
+  - **compaction first**: `precompactField` answers `allow` for a coordinator whatever the budget and `refuse` for the
+    Overlord as before; `compactThresholdFor` puts the coordinator's point below its hard cap on 200,000 and
+    1,000,000-token windows and the Overlord's above; `RENEWAL_ROWS.coordinator` without the two rows. Mutants: the
+    role argument ignored, the coordinator's step back to `+10`;
+  - **the soft wait**: `softRenewalMay` waits on `readyUnheld` for `wave-boundary` and `new-install` only, never for
+    `probe-failed` or a hard row, and stops waiting at `READY_WAIT_MAX_MS`; an unmeasured read never waits;
+  - **the carriers**: the anchors' `ready N` inside their ceilings with the canaries whole, the inbox footer for a
+    coordinator only, the compact text at most 600 characters with the Overlord's byte for byte unchanged;
+  - **resumption**: R1 counted from each start kind, R2's turn end counted once per marker `at`, and nothing counted
+    while the ready list is empty;
+  - **the contract** (option B only): the two reworded clauses pinned verbatim, and the ratchet's raise exactly 47 bytes.
 
-## 11. Promise delta
+## 16. Promise delta
 
 This repository's review judge requires the block below in every spec (review round 1's template note took it out, and
 the judge refused the head that lacked it). This spec ships no behaviour.
@@ -1210,9 +1738,19 @@ none - a design spec that ships no behaviour; its build pull requests carry any 
 
 ### Agreed
 
-- The two layers and their order (layer 2 in shadow first, layer 1 as an additive packet beside it), with the release
-  gate as layer 2's first red test, from the operator's request relayed in the brief.
-- D1 to D13, each following from a ruling or from the code as the table says.
+- Revision 2's diagnosis (§1.3), each point read on `main` on 2026-12-12 and cited by symbol: a renewal hands over
+  memory, not momentum; compaction keeps momentum and is refused for coordinators; every start is a generation with
+  the same closed first task; what carries over is framed as waiting; and plans cannot yet say what is ready.
+- Momentum first: the next-steps block, the `resume` field and reworded ask, the coordinator's continuing first prompt,
+  and the post-probe and failed-walk wakes (D20 to D23), ordered so the parts outside the renewal files go first and
+  the rest waits for #4799 (§10.6).
+- The ready list on every wake, inside each carrier's existing ceiling (D24), and the resumption measures (D25).
+- Soft renewals of a coordinator wait, bounded, while ready work is unheld (D19), once the lane's episodes exist.
+- The turn-close check runs before every turn end but the operator's stop; revision 1's "check owed by the next
+  generation" exit is removed (§5.1).
+- The two layers and their order (layer 2 in shadow first, layer 1 beside it), with the release gate as layer 2's first
+  red test, from the operator's request relayed in the first brief.
+- D1 to D13, each following from a ruling or from the code as the table says, kept as written in revision 2.
   - The design-lens panel (eligibility, false positives, fit with the owners) shaped D6, D8, D10 and D11, and §3.1,
     §3.2, §3.8, §4.1, §6.3 and §6.6.
   - Review round 1's rulings settled D9, D10, D12 and D13, and the failed-retry class, the suspension ceiling, the seam
@@ -1236,24 +1774,41 @@ none - a design spec that ships no behaviour; its build pull requests carry any 
 
 ### Waiting on you
 
-- **Q1. Unphased plans.** A plan with no phases declares no sequence.
-  - **Recommended:** measure its candidates in an `active` epic under the source word `active-epic`, in shadow only.
-    Decide whether they may nudge once the record shows how noisy they are.
-  - **Against "nothing measured":** it leaves a blind spot in exactly the plans that never adopted phases.
-  - **Against "nudge now":** it turns every backlog ticket of an active epic into an alert.
-- **Q2. A step-scoped dependency.** Today a coordinator can only say "this step waits" by carrying it to a later phase.
-  - **Recommended:** one optional ticket column on the call record's `block`, so "waits on X, wake me at Y" can name a
-    step, lapse like every block, and resurface if forgotten.
-  - **Against carry-only:** a phase is a stage, not a dependency.
-  - **Against a per-ticket `after` field:** it is a second dependency mechanism beside the call record, with no wake and
-    no lapse.
+- **Q4. Compaction first for coordinators, amending the approved Overlord spec (D17).**
+  - **Recommended:** a coordinator compacts in the same turn (the PreCompact arm allows it, and its compact point moves
+    10 points of the window below its hard cap), and renews only on a hard trigger or a failed probe. `two-compactions`
+    and `compaction-refused` leave its rows. The Overlord keeps C39. The amendment and what the ledger owes are in §9.5.
+  - **Against keeping C39 for coordinators:** it is the failure measured in §1.3. The turn in flight is lost at every
+    renewal, and history and the graph card are bypassed.
+  - **Against a health gate (Q5 below):** measured, it would be shut nearly everywhere, so it would change nothing.
+- **Q5. Gate compaction on the history store and the graph card? (D18)**
+  - **Recommended:** record both on every compaction, gate on neither. A compaction never loses more than a renewal,
+    and both reach the same history.
+  - **Against the gate:** W3 steering wrote 0 of 706 compactions in a week, the graph card served 45, and no server
+    reading of either exists, so the gate would stay shut until a new reading lands.
+- **Q1. Unphased plans (D14, amended).**
+  - **Recommended:** a plan's tickets become ready only inside one current phase the coordinator declares. Until then
+    they read `unsequenced`, `active-epic` is recorded in shadow only, and the card's next steps ask for the phase. The
+    largest plan has 238 not-started tickets and no phases, so a default order would raise 238 alerts, and full phasing
+    would be a 238-ticket chore.
+- **Q2. A block that names a ticket, as the only record besides a carry that says "this waits" (D15, amended).**
+  - **Recommended:** one optional ticket column on the call record's `block`. Inside the current phase every other
+    not-started ticket reads ready. Nothing new refuses at a door.
+  - **Against carry-only:** a phase is a stage, not a dependency. **Against an `after` field:** a second mechanism
+    with no wake and no lapse.
   - The lane's Live waits on this answer (§6.6).
-- **Q3. Layer 1's home.** The brief says "in the shared coordinator contract".
-  - **Recommended:** the references and resume surfaces of Table 7. They carry the check to every generation, and
-    clause 21's last sentence already states the obligation.
-  - **The alternative:** a new clause 26. It needs a raise of the contract's restore budget (5 bytes are left) and the
-    count word. D-8807 does not forbid it: that deferral was about clause rewrites held by another programme's frozen
-    run.
+- **Q3. Reword contract clauses 7 and 19, raising the restore budget by 47 bytes (D16, amended).**
+  - **Recommended:** option B of Table 6b. Clause 7 becomes "This session does not poll in a loop. It ends a turn only
+    once every ready step is moved or explained; mail wakes it." Clause 19's "it dispatches, ends its turn, and wakes
+    on mail" becomes "it dispatches every ready step, ends its turn, and wakes on mail". `CONTRACT_BUDGET_BYTES` goes
+    from 16,950 to 16,991, and SKILL.md's file cap rises by the same 47 bytes. The procedure stays in the references.
+  - **Why the change from revision 1:** a compaction re-attaches only the contract, and with compaction first (Q4) the
+    contract must not say "after a dispatch it ends its turn". 6 bytes are left today.
+  - **Alternatives:** references only (revision 1's answer), or a new clause 26 of about 200 bytes. D-8807 does not
+    forbid either: its holder no longer binds, and clause 19 is one of its four deferred rewrites.
+- **Q6. The resumption targets (D25).**
+  - **Recommended starting values:** time to resume after a renewal no worse than after a compaction, and turns ended
+    with ready work halved within two weeks of the momentum waves. Confirm or set others.
 
 ### Later
 
@@ -1265,6 +1820,14 @@ none - a design spec that ships no behaviour; its build pull requests carry any 
   labelled true-or-false share. It comes back if "moved anyway" and the context at r1 prove too weak.
 - **A coordinator's own timer as a hold** (A6 follow-up R8) and **the idle nudge's staleness clock** (A6 follow-up
   R11), unchanged here.
+- **A continuing first prompt for workers and reviewers.** They get no generation and no renewal, and ccd's resume
+  prompt already continues (§10.3). It comes back if a worker ever becomes long-lived.
+- **The Overlord's own momentum.** Its first prompt, its handover ask and C39 are the Overlord programme's; this spec
+  changes none of them. If §13 shows the same failure for the Overlord, the same parts apply by its own decision.
+- **A server reading of the history store's health.** It would let §13 split resumption by a measured health fact
+  before the compaction, not only by the journal's flags after it.
+- **The share of renewals among starts.** No door exposes the generation rows; §13's measure reads them inside its
+  lane, and the share is reported with the first reading.
 
 ---
 
