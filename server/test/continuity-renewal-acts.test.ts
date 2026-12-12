@@ -1392,7 +1392,7 @@ describe('the write-set before a renewal (designation B, Task 10: RenewalActsDep
     expect(f.logs.some((l) => l.includes('moved on'))).toBe(false);
   });
 
-  it('the lane\'s standing check reads the Overlord\'s items programme: a degraded Overlord generation with no item (one lost, or one degraded before this wave deployed, review 5778 F3) raises one on the next pass, once, in words true of any cause (wave 361)', async () => {
+  it('the lane\'s standing check reads the Overlord\'s items programme: a degraded Overlord generation with no item (one lost, or one degraded before this wave deployed, review 5778 F3) raises one on the next pass, once, in the standing raise\'s own words: the reason was not recorded (wave 361)', async () => {
     const f = await atRest();
     f.s.db.prepare("UPDATE continuity_generations SET role = 'overlord'").run();
     const g = f.gen();
@@ -1425,25 +1425,32 @@ describe('the write-set before a renewal (designation B, Task 10: RenewalActsDep
     const all = f.s.db.prepare('SELECT program, title, why, how FROM operator_items').all() as { program: string; title: string; why: string; how: string }[];
     expect(all).toHaveLength(1);
     expect(all[0]!.program).toBe(OVERLORD_ITEM_PROGRAMME);
-    expect(all[0]!.title.startsWith(renewalItemPrefix(COORD, 1, 'kill-failed'))).toBe(true);
+    expect(all[0]!.title.startsWith(renewalItemPrefix(COORD, 1, 'unit'))).toBe(true);
     for (const text of [all[0]!.title, all[0]!.why, all[0]!.how]) {
       expect(text).not.toMatch(/degraded/);
       expect(text).not.toMatch(/chat rung/);
     }
     expect(all[0]!.why).toContain('could not end the conversation (exit 6)');
-    expect(all[0]!.why).toContain('The Overlord is back at work on its current conversation.');
+    // Review 5813 R3-6: what the server measured, not a fact about the session; the how line asks the operator to check.
+    expect(all[0]!.why).toContain('The server stepped the Overlord back to active on its current conversation; whether it works is not measured.');
+    expect(all[0]!.why).not.toContain('back at work');
     expect(all[0]!.how).toContain('check that it is working');
   });
 
-  it('review 5795 N3: a passing refusal that degrades an unproven generation (a hard due from degraded, then the limits unread) reads the role\'s own how lines, never the refusal\'s remedy', async () => {
+  it('review 5795 N3: a passing refusal that degrades an unproven generation (a Renew now from degraded, then the limits unread) reads the role\'s own how lines, never the refusal\'s remedy', async () => {
     const f = await overlordAtRest();
     const g = f.gen();
     if (!f.s.stepGeneration(g.id, genExpectOf(g), { ...GEN_ACTIVE, state: 'degraded', proven: false }, true, f.t.ports.clock.wall()).changed) throw new Error('not stepped');
     const passing: BeforeRenew = async () => ({ ok: false, step: 'facts', detail: 'the limits could not be read', lasting: false });
+    // Review 5813 R3-8: the operator's Renew now is the one trigger (a live press, as the door writes it); the readings fire no
+    // row of their own, so nothing else walks the generation.
+    expect(f.s.insertRenewRequest({ sessionId: COORD, actor: 'operator', at: f.t.ports.clock.wall(), live: true }).ok).toBe(true);
+    const QUIET: GenReadings = { usage: usage(10_000, 1_000_000), compactions: { kind: 'absent' }, turn: { ok: false, reason: 'absent' } as never,
+      behind: { kind: 'measured', value: false }, drain: FREE };
     let renews: PlannedAct[] = [];
     for (let k = 1; k <= 6 && renews.length === 0; k++) {
       f.t.advance(PERIOD);
-      const p = f.pass(() => hardCap());
+      const p = f.pass(() => QUIET);
       renews = p.planned.filter((x) => x.act.kind === 'renew');
       // The standing raise is left out, so the item read below is the passing refusal's own.
       if (renews.length === 0) await run(f, p.planned.filter((x) => x.act.kind !== 'raise-item'));
@@ -1509,6 +1516,109 @@ describe('the write-set before a renewal (designation B, Task 10: RenewalActsDep
     expect(r).toMatchObject({ renewed: 1, failed: 0 });
     expect(f.host.renews).toEqual([`${COORD} n=1`]);
     expect(f.logs.filter((l) => l.includes('set was not written'))).toEqual([]);
+  });
+
+  describe('wave 363: one item per degrade of one stay, and exit 6\'s own item says only what is true when it is raised', () => {
+    type ItemRow = { program: string; title: string; why: string; how: string };
+    const rows = (f: Fx): ItemRow[] => f.s.db.prepare('SELECT program, title, why, how FROM operator_items ORDER BY id').all() as ItemRow[];
+    /** A generation of the role, degraded and unproven (no hold-off stands), walked by a hard trigger to its first try. The
+     *  standing raise is left out on the way, so every item read after is the try's own. */
+    async function degradedTryOne(role: 'overlord' | 'coordinator'): Promise<{ f: Fx; renews: PlannedAct[] }> {
+      const f = role === 'overlord' ? await overlordAtRest() : await atRest();
+      const g = f.gen();
+      if (!f.s.stepGeneration(g.id, genExpectOf(g), { ...GEN_ACTIVE, state: 'degraded', proven: false }, true, f.t.ports.clock.wall()).changed) throw new Error('not stepped');
+      let renews: PlannedAct[] = [];
+      for (let k = 1; k <= 6 && renews.length === 0; k++) {
+        f.t.advance(PERIOD);
+        const p = f.pass(() => hardCap());
+        renews = p.planned.filter((x) => x.act.kind === 'renew');
+        if (renews.length === 0) await run(f, p.planned.filter((x) => x.act.kind !== 'raise-item'));
+      }
+      expect(renews).toHaveLength(1);
+      expect(items(f)).toBe(0);
+      return { f, renews };
+    }
+
+    for (const role of ['overlord', 'coordinator'] as const) {
+      it(`review 5813 R3-1 and R3-4 (${role}): exit 6 that degrades an unproven generation raises exactly one item, the degrade's, carrying exit 6's words, and no later pass raises a second`, async () => {
+        const { f, renews } = await degradedTryOne(role);
+        f.host.answers = [{ kind: 'kill-failed' }];
+        expect(await run(f, renews)).toMatchObject({ raised: 1 });
+        expect(f.gen()).toMatchObject({ state: 'degraded', proven: false });
+        expect(rows(f)).toHaveLength(1);
+        // The lane's standing check finds that item on every later pass, so it plans no second one.
+        for (let k = 0; k < 3; k++) {
+          f.t.advance(PERIOD);
+          const p = f.pass(() => hardCap(HELD));
+          expect(p.planned.filter((x) => x.act.kind === 'raise-item'), `pass ${k}`).toEqual([]);
+          await run(f, p.planned);
+        }
+        const one = rows(f);
+        expect(one).toHaveLength(1);
+        // The degrade's item, under the degraded head, with exit 6's words and the role's degraded sentence.
+        expect(one[0]!.title.startsWith(renewalItemPrefix(COORD, 1))).toBe(true);
+        expect(one[0]!.title).toContain('ccd could not end its conversation');
+        expect(one[0]!.why).toContain('could not end the conversation (exit 6)');
+        if (role === 'overlord') expect(one[0]!.why).toContain('degraded to the chat rung');
+        expect(one[0]!.how).not.toContain('the reason was not recorded');
+      });
+    }
+
+    it('review 5813 R3-2: an Overlord\'s exit 6 on a retry raises its own item, and the clearing deadline\'s degrade after it raises the degrade\'s item beside it, with the reason and the chat rung', async () => {
+      const f = await overlordAtRest();
+      // Try 1 ends the conversation and loses ccd's answer (a retry follows); try 2 answers exit 6.
+      f.host.answers = [{ kind: 'unreachable', detail: 'link down' }, { kind: 'kill-failed' }];
+      await run(f, await owedRenew(f, 'overlord'));
+      expect(f.gen()).toMatchObject({ state: 'clearing', attempts: 2 });
+      f.t.advance(PERIOD);
+      const second = f.pass(() => hardCap()).planned.filter((p) => p.act.kind === 'renew');
+      expect(second.map((p) => p.act)).toEqual([{ kind: 'renew', try: 2 }]);
+      expect(await run(f, second.map((p) => ({ target: { ...p.target, role: 'overlord' as const }, act: p.act })))).toMatchObject({ raised: 1 });
+      expect(f.gen()).toMatchObject({ state: 'clearing', attempts: 3 });
+      const notice = rows(f);
+      expect(notice).toHaveLength(1);
+      expect(notice[0]!.title.startsWith(renewalItemPrefix(COORD, 1, 'unit'))).toBe(true);
+      // Only what is true when it is raised: another try is owed; nothing about how it ends.
+      expect(notice[0]!.why).toContain('Its renewal goes on to another try.');
+      expect(notice[0]!.why).not.toMatch(/degraded|chat rung/);
+      // No further try is made; the clearing deadline degrades it.
+      for (let k = 0; k < 400 && f.gen().state === 'clearing'; k++) {
+        f.t.advance(PERIOD);
+        const p = f.pass(() => hardCap(HELD));
+        await run(f, p.planned.filter((x) => x.act.kind !== 'renew'));
+      }
+      expect(f.gen()).toMatchObject({ state: 'degraded' });
+      f.t.advance(PERIOD);
+      await run(f, f.pass(() => hardCap(HELD)).planned);
+      const both = rows(f);
+      expect(both).toHaveLength(2);
+      expect(both[0]!.title).toBe(notice[0]!.title);
+      expect(both[1]!.title.startsWith(renewalItemPrefix(COORD, 1))).toBe(true);
+      expect(both[1]!.title).toContain('no fresh conversation was proven before the clearing deadline');
+      expect(both[1]!.why).toContain('degraded to the chat rung');
+      expect(both[1]!.why).toContain('could not end the conversation (exit 6)');
+    });
+
+    it('review 5813 R3-3: exit 6\'s item is raised after the answer is fed, from what the feed did: a step the store refused says where the renewal goes is not known', async () => {
+      const f = await overlordAtRest();
+      const planned = await owedRenew(f, 'overlord');
+      f.host.answers = [{ kind: 'kill-failed' }];
+      // The store refuses the step (a compare-and-set lost to another writer); every other member is the store's own.
+      const coord = new Proxy(f.s, {
+        get(target, key) {
+          if (key === 'stepGeneration') return () => ({ changed: false });
+          const v = Reflect.get(target, key, target) as unknown;
+          return typeof v === 'function' ? (v as (...a: unknown[]) => unknown).bind(target) : v;
+        },
+      });
+      const r = await runRenewalActs({ coord, host: f.host, now: () => f.t.ports.clock.wall(), log: (l) => f.logs.push(l), memo: new Set(), mail: () => true }, planned);
+      expect(r).toMatchObject({ raised: 1 });
+      expect(f.gen()).toMatchObject({ state: 'clearing', attempts: 1 });
+      const [item] = rows(f);
+      expect(item!.title.startsWith(renewalItemPrefix(COORD, 1, 'unit'))).toBe(true);
+      expect(item!.why).toContain('Where its renewal goes next is not known.');
+      expect(item!.why).not.toMatch(/active|another try/);
+    });
   });
 });
 

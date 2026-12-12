@@ -604,6 +604,15 @@ type GAction = import('../../src/continuity/generationMachine.js').GenAction;
 type GState = import('../../../shared/continuity.js').GenerationState;
 
 const G_STATES: GState[] = ['active', 'draining', 'checkpointed', 'clearing', 'carded', 'probing', 'degraded', 'ended'];
+/** Every `GenEvent` kind, a `Record` over the union (review 5813 R3-7): a new kind is a compile error here until it is listed,
+ *  and the exhaustive case checks that `GEN_EVENTS` holds an event of each, so the hand-kept list below cannot miss one. */
+export const GEN_EVENT_KINDS: Readonly<Record<GEvent['kind'], true>> = {
+  'due': true, 'drained': true, 'handover': true, 'host-ended': true, 'host-failed': true, 'started': true, 'card-read': true,
+  'probes': true, 'nudge-due': true, 'deadline': true, 'host-gave-up': true, 'disarmed': true, 'host-kept': true, 'late-proof': true,
+  'refused-before-call': true,
+};
+/** The events the exhaustive oracle feeds: each kind with its fields at their edge values. Kept by hand, and checked against
+ *  `GEN_EVENT_KINDS` (above) for a missing kind; a missing field value is not checked. */
 export const GEN_EVENTS: GEvent[] = [
   { kind: 'due', cls: 'hard' }, { kind: 'due', cls: 'soft' }, { kind: 'drained' }, { kind: 'handover' },
   { kind: 'host-ended' }, { kind: 'host-failed', afterEnd: false }, { kind: 'host-failed', afterEnd: true },
@@ -730,8 +739,10 @@ export function generationStepCases(m: GenModule): Record<string, SuiteCase> {
     },
     'EXHAUSTIVE: every state x every event x cls x the counters\' edges, against Table 3.3.11a written out': () => {
       const views = genViews();
-      // Review 5795 N4: the views are pinned (1152), and the events are the table's own (`GEN_EVENTS`), never a literal count.
+      // Review 5795 N4: the views are pinned (1152), and the events are `GEN_EVENTS`, never a literal count. That list is kept by
+      // hand; review 5813 R3-7: it holds an event of every `GenEvent` kind (`GEN_EVENT_KINDS`, a record over the union).
       expect(views.length).toBe(1152);
+      expect([...new Set(GEN_EVENTS.map((e) => e.kind))].sort()).toEqual(Object.keys(GEN_EVENT_KINDS).sort());
       for (const g of views) for (const e of GEN_EVENTS) expect(m.generationStep(g, e), JSON.stringify([g, e])).toEqual(expectedStep(g, e));
     },
     'every step into degraded carries raise-item, a carded deadline and an unproven back() included (plan Step 1; review 1912, F1)': () => {

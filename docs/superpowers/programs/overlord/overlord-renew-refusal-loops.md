@@ -87,7 +87,8 @@ and returned. Nothing was claimed, answered or fed to the machine, so:
     - The standing re-raise (`standingActs`, marked `standing`, review 5795 N2) knows no cause and sets no hold-off, so it
       claims neither: its lines say the renewal did not complete and the reason was not recorded, and that a Renew now starts
       at once unless a hold-off is current.
-  - Exit 6's own item (review 5795 N1). `answerActs` raises it on a `kill-failed` answer, before the answer is fed, and it is
+  - Exit 6's own item (review 5795 N1; wave 363 changed it, see the Wave 363 section: the item is now raised after the answer is
+    fed, a degrade raises only the degrade's item, and the Overlord's `killed` words changed). `answerActs` raises it on a `kill-failed` answer, before the answer is fed, and it is
     not always a degrade's: `hostFailed` sends a proven generation back to `active`, one ccd already ended to `clearing` for
     another try, and only an unproven one to `degraded`. So the act asks the machine for the step this answer feeds
     (`renewalActs.ts`, the try's generation re-read under the feed's own key, then `generationStep`), and the item carries the
@@ -130,8 +131,8 @@ those two words, and a future hyphenated step joins them by being added to the m
 
 The exhaustive oracle's count (review 5795 N4, ruled). The case asserted `views.length * GEN_EVENTS.length`, which moved when
 this wave added two events. Of the two choices the ruling offered, it now asserts the views alone, `views.length` is 1152, which
-this wave does not change, and the events are the table's own `GEN_EVENTS`, with no count written anywhere. No literal count
-was raised.
+this wave does not change, and the events are `GEN_EVENTS`, with no count written anywhere. No literal count was raised.
+`GEN_EVENTS` is kept by hand; since wave 363 the case checks that it holds an event of every `GenEvent` kind (below, R3-7).
 
 The lost-call predicate in `overlordBody.ts` (`res.ran === false || cutShort(res) !== false`, written at the create and at the
 route write; the review's whole-branch nit) is left as it is. No exported predicate exists to import in one line, and a local
@@ -139,8 +140,9 @@ helper for two sites in one file would be a new name for no reader.
 
 ## The mutation table
 
-The machine's four are in its mutation set (`mutation-floors.test.ts`, `generationMachine.ts#generationStep`), all killed. The
-rest were run by hand (each applied, the named tests run, the edit reverted, the tree checked clean):
+The machine's four (G23 to G26) are in its mutation set (`mutation-floors.test.ts`, `generationMachine.ts#generationStep`), and
+S8 to S13 are in the feed's answer set (`sim/renewalActSets.ts`, `renewalFeed.ts#renewAnswerEvent`), all killed there. M1 to
+M19 were run by hand (each applied, the named tests run, the edit reverted, the tree checked clean):
 
 | Id | Mutant | Result | A test that goes red |
 |---|---|---|---|
@@ -165,7 +167,7 @@ rest were run by hand (each applied, the named tests run, the edit reverted, the
 | M15 | degraded never drains on a hard due (F2, the hard half) | killed | the hard half (no cycle at all) |
 | M16 | `feedEvent` drops `g.attempts !== tryN` (F4) | killed | a generation that moved to another try while `beforeRenew` ran is not fed (the acts suite alone now kills it) |
 | M17 | the item ignores the refusal's how lines (F3) | killed | a lasting refusal … raises one item … |
-| M18 | every item reads the refusal's how lines (F3) | killed | the standing check … in words true of any cause |
+| M18 | every item reads the refusal's how lines (F3) | killed | the standing check … in the standing raise's own words: the reason was not recorded |
 | M19 | the item drops the role's chat-rung sentence (F3) | killed | both of the above |
 | S8 | `actsOfStep` never marks a lasting refusal's item (F3) | killed | the feed set in `mutation-floors.test.ts` (`sim/renewalActSets.ts`) |
 | S9 | `actsOfStep` marks every item a refusal (F3) | killed | the same |
@@ -196,9 +198,8 @@ text does not change. The coordinator folds the spec edit (and, by its fold note
 - If the item's raise is lost (a crash between the degrade and the raise), the lane's standing check raises it again on a later
   pass, but with the standing raise's words (the renewal did not complete, and the reason was not recorded): the refusal's
   words live only in the degrade's event.
-- Exit 6's item reads where the generation goes from the machine's step on the generation as re-read just before the answer is
-  fed. If something moves the generation between that read and the feed, the feed sees it moved on and steps nothing, and the
-  item's words describe a step that did not happen. Both reads are in one act, a few store reads apart.
+- (Closed by wave 363, R3-3.) Exit 6's item read where the generation goes from the machine's step on the generation as re-read
+  just before the answer was fed, so a feed that stepped nothing left the item describing a step that did not happen.
 - `lasting` is a classification of today's refusals. The passing ones (a designation read that keeps answering unmeasured, a
   `facts` refusal, a route write whose call was lost) send a proven generation back to `active` with a hold-off, raise no
   item, and ask for a handover again after every hold-off, so the burst remains for those causes (with a log line each try).
@@ -219,3 +220,138 @@ text does not change. The coordinator folds the spec edit (and, by its fold note
 
 D-9561 (the refusal is fed and split by the machine), D-9562 (the Overlord's item home) and D-9563 (each step's `lasting`, the
 facts read as a refusal, the body's lost mark, the log line). None other was used.
+
+## Wave 363 (run 5821): review 5813's carries
+
+Ticket `overlord-renew-refusal-carries`, the coordinator's call 5137. Review 5813 (round 3 of wave 361) read #4776 at
+04ac0001 and left R3-1 to R3-9 open. This section is each finding, its fix or why not, its pins, and what stays open.
+
+### R3-1 and R3-2: one item per degrade, matched per kind (the first deviation below)
+
+The fault, measured. Two kinds of item shared one title prefix. Exit 6's own item (`Renewal of <id> (generation n) stopped its
+unit`) was raised both where the generation did not degrade and where exit 6 degraded an unproven one, and every degrade that
+followed exit 6 (`about: 'kill-failed'`, such as a clearing deadline after an exit-6 retry) was spelled the same way. So:
+
+- R3-1. The lane's standing check (`generationsLane.ts#itemStandingOf`) asks for the `degraded` prefix only, so a degrade spelled
+  `stopped its unit` was never found, and one pass later the standing raise added a second item whose how lines said the
+  reason was not recorded. This hit the coordinator too, and predates #4776.
+- R3-2. A degrade after an exit-6 retry looked for the `stopped its unit` prefix, found the retry's own open item (which did
+  not degrade) and raised nothing, so the degrade's reason and the chat-rung sentence reached no item.
+
+The keying. An item has one of two kinds (`renewalFeed.ts#RenewalItemKind`, read from the act by `renewalItemKindOf`):
+
+| Kind | Raised for | Title head (`renewalItemHead`) | Found by (`renewalItemPrefix`) |
+|---|---|---|---|
+| `degrade` | every step into `degraded` (`actsOfStep`), and the standing re-raise | `… degraded`, or `… degraded with its unit stopped` when the degrade followed exit 6 | `… degraded` |
+| `unit` | exit 6 where the fed step did not degrade (the act's `after` is set) | `… stopped its unit` | `… stopped its unit` |
+
+Why it holds:
+
+- Neither prefix starts the other (`degraded` and `stopped its unit` differ at their first word after the generation), so a
+  lookup of one kind never returns the other. That is R3-2: a degrade is never held back by exit 6's own item.
+- Every degrade's title starts with the `degraded` prefix, the tail included, so the standing check, the step's raise and the
+  standing re-raise all find the one degrade item of the stay. That is R3-1, and it needed no change to the lane's check.
+- The brief's direction was to make the standing check also count an open `stopped its unit` item. That would also count exit
+  6's own item where the generation did not degrade, which R3-2 forbids, so the degrade after exit 6 moved under the
+  `degraded` head instead.
+- A late proof still leaves every exit-6 item open: `itemsToSettle` skips a title with the tail (`UNIT_STOPPED_TAIL`), as it
+  skips exit 6's own item. A proof says the conversation works, not that its pane runs supervised.
+- `renewalItemGenerationOf` reads both heads, so the coordinator's binding move on a tick (D-9495) is unchanged.
+- The memo key in `raiseDegraded` is the kind, so this process raises at most one item of each kind per stay.
+
+The degrade's item now carries exit 6's words itself: `degradeWhy` names exit 6 for a `host-failed` step that follows it
+(`ccd could not end its conversation`), where it used to say `host-failed in clearing`. Its stands sentence is exit 6's
+followed by the role's degraded sentence, as before.
+
+What changed for the coordinator. The finding names both of these: a coordinator's exit 6 that degrades an unproven generation
+now raises one item, titled `… degraded with its unit stopped: ccd could not end its conversation` (it was `… stopped its
+unit: …`, plus the second standing item). Its exit 6 that goes back to active is unchanged, title and words. Wave 357's fix F
+and fix H cases pass unedited.
+
+### R3-3: exit 6's item is raised after the feed (the second deviation below)
+
+I chose the first option: raise after the feed and read its outcome. `renew` now feeds the answer first, and `feedEvent`
+returns the state its step wrote (`{ kind: 'fed', next }`), or why it wrote none (unread, moved on, no step, refused). Exit
+6's item is built from that (`answerActs(answer, next)`): `degraded` raises nothing more (the step raised the degrade's item),
+`active` and `clearing` name where it went, and anything not written reads "Where its renewal goes next is not known." The
+predicted step, `nextOnAnswer`, is gone, so R3-9 (its null) no longer applies: no code is left to change or keep.
+
+### R3-4: the missing guard
+
+The acts suite now holds the case the reviewer asked for, for both roles: an unproven generation, exit 6 degrades it, exactly
+one item carries the degraded words and exit 6's, and three later passes plan no raise. The reviewer's mutant ("always return
+`active`", now H1 below: `answerActs(answer, 'active')`) is killed by it.
+
+### R3-5 to R3-8: the nits
+
+- R3-5. `answerActs`' next state is read by `killAfterOf`, a switch over every `GenerationState` and null with a `never`
+  default, as `sessionStandsWords` does.
+- R3-6 and R3-2's words. The Overlord's `killed.after` now says only what the server measured when the item is raised:
+  `active`, "The server stepped the Overlord back to active on its current conversation; whether it works is not measured."
+  (the how line still asks the operator to check); `retry`, "Its renewal goes on to another try. If the renewal then degrades,
+  a separate item says so." (true since R3-2: that degrade's item is raised); `unread`, "Where its renewal goes next is not
+  known." The coordinator has no `killed` words, so its items read as before.
+- R3-7. The M18 row and the standing case's title now say the standing raise's own words. The mutation-table preamble names
+  S8 to S13 as the floors' own. `GEN_EVENTS` is kept by hand, and a `Record` over `GenEvent`'s kinds (`GEN_EVENT_KINDS`,
+  `sim/renewalDeciderSets.ts`) makes a new kind a compile error until it is listed; the exhaustive case checks that the list
+  holds an event of each kind. A kind's missing field value is not checked.
+- R3-8. The N3 case now drives the operator's Renew now (a live request, as the door writes it) with readings that fire no row,
+  so it runs what its title and the note say. H5 below shows the request alone walks it.
+- R3-9. No change, as ruled; the function it named is gone (R3-3).
+
+### Pins
+
+| Finding | Where it is pinned |
+|---|---|
+| R3-1, R3-4 | `continuity-renewal-acts.test.ts`, wave 363: exit 6 degrades an unproven generation, one item, no raise planned on three later passes (Overlord and coordinator) |
+| R3-2 | the same file: an Overlord's exit 6 on a retry raises its own item, then the clearing deadline's degrade raises the degrade's item beside it, with the reason, exit 6's words and the chat rung |
+| R3-3 | the same file: the store refuses the step, and exit 6's item says where the renewal goes is not known |
+| R3-6 | the N1 case's words; `sim/renewalActSets.ts`'s words case |
+| keying, settle, reasons | `sim/renewalActSets.ts`: title by kind, neither prefix starts the other, both heads read back their generation; a degrade after exit 6 stands for the degrade prefix; `itemsToSettle` and the settle act leave it open; `answerActs` by every state and null; `degradeWhy` names exit 6 |
+| R3-7 | `sim/renewalDeciderSets.ts`'s exhaustive case (`GEN_EVENT_KINDS`) |
+| R3-8 | the N3 case |
+
+### The mutation table, wave 363
+
+In the floors (`sim/renewalActSets.ts`, the answer set), all killed: S12 (rewritten for the new arm: exit 6 raises its own item
+beside the degrade's), S14 (a degrade after exit 6 spelled as exit 6's own item), S15 (exit 6's own item read as a degrade),
+S16 (a late proof settles a degrade after exit 6), S17 (the degrade after exit 6 does not name it), S18 (an unfed exit 6 read
+as back to active).
+
+By hand on the acts suite (each applied with the file tools, the suite run, the edit reverted, the tree checked clean):
+
+| Id | Mutant | Result | Tests that go red |
+|---|---|---|---|
+| H1 | exit 6's item always reads `active` (`answerActs(answer, 'active')`; R3-4) | killed | R3-1 and R3-4 (both roles), R3-2, R3-3 |
+| H2 | a degrade after exit 6 spelled as exit 6's own item (S14 in the source; R3-1) | killed | R3-1 and R3-4 (both roles, at pass 0: the second raise is planned), R3-2 |
+| H3 | the raise matches any item of the generation, whatever its kind (R3-2) | killed | R3-2 |
+| H4 | an unfed exit 6 read as back to active (S18 in the source; R3-3) | killed | R3-3 |
+| H5 | the Renew now request not read (`renewNowStands(false, …)`; R3-8) | killed | N3 |
+
+### Spec rows
+
+Table 3.3.11a, the `degraded` row, changes in two places (the coordinator folds the edit):
+
+- "Exit 6 (ccd could not end the conversation and stopped the unit) of a generation that is not proven raises a second item
+  beside it, from the renew answer's own act, since that one asks for a different act" becomes: exit 6 of a generation that
+  is not proven raises one item, the degrade's, which carries exit 6's words; exit 6 that does not degrade raises its own item,
+  which never stands for a degrade, and a degrade is never held back by it.
+- "An item the operator ticked, answered or dismissed, and exit 6's item, are left as they are" gains: and a degrade that
+  followed exit 6.
+
+### Known limits
+
+- An item raised before this wave deploys keeps its old title. A degrade after exit 6 that is still open under the old
+  `stopped its unit` head reads as exit 6's own item: the standing check does not find it, so the first pass after deploy
+  raises one standing item for that generation (the reason not recorded), once. An open exit-6 item of the old spelling still
+  holds back a later exit 6 of its own kind, which is what it is.
+- A late proof still leaves a degrade after exit 6 open, by design: one tap closes it.
+- The rest of wave 361's limits stand, less its second bullet, which R3-3 closed.
+
+### D-numbers, wave 363
+
+Two of the three numbers issued to this wave were used: the first for the item kinds (matched per kind, a degrade after exit 6
+under the degraded head, the settle and its reason), the second for exit 6's item raised after the feed, from what the feed
+wrote. The third was not used. The numbers themselves are in the wave-done mail, not here: they are above this tree's ledger
+high-water until the coordinator's ledger pull request defines them, and the deviation-refs guard refuses a tracked file that
+names one before then.
