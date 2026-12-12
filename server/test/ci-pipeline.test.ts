@@ -2916,6 +2916,23 @@ describe('install-e2e.yml: a called or dispatched workflow, read-only, with only
     expect(jobKey(e2eJob('macos'), 'timeout-minutes')).toBe('100');
   });
 
+  // D-9602 (call 5196): the macOS install legs report without gating. A red macOS leg would fail the install-e2e call,
+  // which full-suite needs, so the daily run and the stable gate would go red on a known product follow-up (D-9600's
+  // launchd bootstrap, D-9601's Intel source builds). Job-level continue-on-error on the macos job alone keeps its red
+  // visible and the call green; the Linux legs keep gating exactly as before. Temporary: the launchd follow-up removes it.
+  it('only the macOS install legs are advisory (D-9602): the macos job alone carries continue-on-error, at job level', () => {
+    expect(jobKey(e2eJob('macos'), 'continue-on-error'), 'the macOS legs gate full-suite again').toBe('true');
+    expect(softSteps(e2eJob('macos')), 'a soft step inside the macos job hides which step failed').toEqual(['(job)']);
+    expect(e2eJob('macos'), 'the advisory names the deviation that makes it temporary').toContain('D-9602');
+    for (const id of ['release', 'linux']) {
+      expect(softSteps(e2eJob(id)), `${id} must keep gating full-suite`).toEqual([]);
+    }
+    // `times` only merges measurements; its one soft step is the download, which finds no file when every leg died.
+    expect(softSteps(e2eJob('times'))).toEqual(['actions/download-artifact@v8']);
+    // full-suite still needs the call, so the Linux legs still gate it.
+    expect(needs(job('full-suite'))).toContain('install-e2e');
+  });
+
   it('the macOS job limit holds two brew attempts plus the drive step, derived from the workflow', () => {
     const bound = Number(/bounded\.sh (\d+) brew install bash gnu-tar/.exec(step(e2eJob('macos'), 'Install bash and GNU tar for the build'))![1]);
     const drive = Number(/^ {8}timeout-minutes: (\d+)$/m.exec(step(e2eJob('macos'), 'Drive the install'))![1]);

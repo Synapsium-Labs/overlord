@@ -88,6 +88,17 @@ Besides this note, the wave's only plan edits are the "What runs" line and the D
       on the leg (D-9599). Hosted runners run with FileVault off.
   - The coordinator allows one full run on the round 3 tip, and at most one more after a report and an ask.
 
+- **Round 3, what the third full run found** (the coordinator's rulings, mail 61116):
+  - The dispatched full run [49028440390](https://github.com/Synapsium-Labs/overlord/actions/runs/49028440390), on
+    `251ad73939`, had all nine Linux install legs green, and every other non-macOS job passed.
+  - First-question times, one-command case, shaped: Debian 12 59.7 s, Fedora 72.7 s, Ubuntu 24.04 53.7 s.
+  - macOS arm64: the ssh harness worked. The installer then failed at `launchctl bootstrap` into `user/502`
+    (`5: Input/output error`). That is a product finding (D-9600), owed to a follow-up wave, and the leg stays red.
+  - macOS Intel: the ssh node check passed. The installer's Homebrew step then built its dependencies from source past
+    the driver's 25-minute bound (D-9601). Accepted as measured.
+  - The macOS install legs report without gating `full-suite` for now (D-9602). The Linux legs keep gating.
+  - No further full run in this wave. The last one goes to the accepted tip after review, as D-8266 says (call 5149).
+
 ## What runs
 
 - `install-e2e` always runs on the daily run, a dispatched full run and the called full run (release-stable's gate).
@@ -121,6 +132,12 @@ limit for Intel Macs; the leg's result is in the pull request body.
 - **D-9599** (`macos-filevault-off-warn`), also from round 3 and defined in the plan: on macOS, the driver counts the
   doctor's "FileVault is Off" WARN as expected only when it read `fdesetup status` as Off on that leg (call 5168). The
   round 3 review predicted it ahead of the run.
+- **D-9600** (`macos-launchd-user-domain-eio`), **D-9601** (`macos-intel-tier3-source-builds`) and **D-9602**
+  (`macos-install-legs-advisory`) come from the third full run and are defined in the wave plan's "Deviations found":
+  - D-9600: under a real ssh login, `launchctl bootstrap` into `user/<uid>` fails with EIO. Done-when 2 for Apple
+    silicon is owed to a product follow-up (call 5195).
+  - D-9601: Intel's Homebrew dependencies build from source past 25 minutes. The leg is accepted as measured (call 5197).
+  - D-9602: the macOS install legs do not gate `full-suite` until the launchd follow-up lands (call 5196).
 - **D-9472** (`macos-user-domain-fallback`) is defined in the wave plan's "Deviations found":
   - On macOS, `_svc_domain` answers `user/<uid>` when the user has no `gui/<uid>` domain. The operator ruled it (ask
     1130), within the coordinator's bounds (mail 60574).
@@ -161,9 +178,12 @@ limit for Intel Macs; the leg's result is in the pull request body.
     FileVault reading, passes them;
   - the disk allowance's "free on /tmp" pattern is not anchored and does not check the unit. Nothing the doctor prints
     today can use that.
-- macOS over ssh to localhost is proved only by the hosted run. Remote Login on the image, and launchd's user domain
-  under a real ssh login, are measured there or not at all. If D-9472's fallback still fails under a real ssh login,
-  that is a product finding (the coordinator's call 5147).
+- **Owed product follow-up (D-9600):** under a real ssh login, launchd refuses the product's LaunchAgent in
+  `user/<uid>` with EIO. The lead, not measured: the plists lack `LimitLoadToSessionType`. Done-when 2 for Apple
+  silicon waits on it, and removing D-9602's advisory is part of it.
+- **Owed product follow-up (D-9601):** the installer's dependency step has no bound and no progress line of its own.
+- D-9602's advisory is proved by the static pin only. The next full run, on the accepted tip, measures that a red macOS
+  leg leaves the `install-e2e` call, and so `full-suite`, green.
 
 - Round 2's scoped re-review approved with seven minors. The seventh, a suite not run whole, was closed when it ran whole
   and green. Six are parked for the review run:

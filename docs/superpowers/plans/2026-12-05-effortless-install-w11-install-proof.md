@@ -212,3 +212,30 @@ Each wave defines its own issued number here, and the programme's ledger pull re
     - The doctor's other `filevault` WARNs stay unexpected: not measured, `fdesetup` absent, an unknown answer, and
       decryption in progress.
     - A failed reading of `fdesetup status` leaves `filevault` unexpected and names what was measured.
+- **D-9600** (`macos-launchd-user-domain-eio`). The full run on round 3's tip
+  ([49028440390](https://github.com/Synapsium-Labs/overlord/actions/runs/49028440390)) reached the Apple silicon
+  installer through a real ssh login. The installer then failed at its service step: `launchctl bootstrap` into
+  `user/<uid>` answered `5: Input/output error`, twice, and `ccrc install` exited 1. The doctor read
+  `FAIL services: ccrc.service is installed but inactive`. So D-9472's user-domain fallback chooses the domain it was
+  built to choose, and launchd refuses the job there (the coordinator's call 5195).
+  - **Lead, not measured:** the plists the product writes set `ProcessType` but no `LimitLoadToSessionType`. launchd
+    loads a LaunchAgent with no such key for the Aqua session only, and `user/<uid>` is a Background session.
+  - **Owed product follow-up, not built in this wave:** no product code in `ccd/ccrc` or `ccd/ccd` changes here. The
+    driver is not taught to expect this failure, so the arm64 leg stays red.
+  - **Not met:** done-when 2 for macOS on Apple silicon. The programme cannot close until this leg is green.
+- **D-9601** (`macos-intel-tier3-source-builds`). On the same run, the Intel leg (`macos-15-intel`) passed its harness
+  checks: the node check over the ssh login found no tool-cache Node. Then the installer's Homebrew dependency step, run
+  as the fresh user, built openssl@4 (7 minutes), libevent and cmake for tmux from source. Homebrew supports this image
+  at Tier 3 only (Xcode 16.4), so no bottles were poured. The driver stopped the leg at its 25-minute bound, and no
+  time was recorded (the coordinator's call 5197).
+  - **Accepted as measured:** the leg is red and advisory (D-9602). No run is spent on it, and it gets no longer bound
+    and no dependency cache.
+  - **Owed product follow-up:** the installer's dependency step has no bound and no progress line of its own, so on a
+    machine like this one it is silent for more than 25 minutes.
+- **D-9602** (`macos-install-legs-advisory`). `full-suite` needs the `install-e2e` call, and `verdict.mjs` gates on its
+  result. Red macOS legs (D-9600, D-9601) would therefore turn `full-suite` red on the daily run and at the stable gate.
+  The `macos` job of `install-e2e.yml` carries `continue-on-error: true`: a red macOS leg shows red but does not fail
+  the call (the coordinator's call 5196). This is the pattern `macos.yml`'s `times-macos-build` already uses.
+  - The Linux legs keep gating exactly as before, and a pin turns red if the advisory is dropped, moves into a step, or
+    reaches `release` or `linux`.
+  - **Temporary:** the launchd follow-up (D-9600) removes it, and Apple silicon gates again.
