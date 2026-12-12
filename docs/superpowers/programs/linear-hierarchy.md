@@ -80,7 +80,8 @@ They decide every question the plan leaves open.
 | 9 PR facts | `w9-pr-facts`: ccd's per-pull-request line carries title, head branch and creation time | D-9564 and D-9565 | #4725, #4751 | **merged** 2026-12-11 as `72e17466b5` (head `8da5e95a74`; run 5718 closed); its review minors landed as #4751, `988e085b5b` (head `e32af0f63c`; run 5740 closed done) |
 | 8 attached capture | `w8-attached-capture`: the one attached-issues capture item 498 allows, built and off until that capture (Task 8.3) | D-9585, D-9586 | #4759 | **merged** 2026-12-12 as `56f1f3112b` (head `2bda9d17e6`, by the merge queue; run 5745 closed done): reviews 5751, 5767 and 5770; squashed under item 1120; landed at the cutoff with six minors as known limits (call 5035), carried to run 5775 (`w8-capture-minors`). [Task note](linear-hierarchy/w8-attached-capture.md) |
 | 8 capture minors | `w8-capture-minors`: review 5770's F1 (an underscore-joined key in an error code), F6 (the holds inside the `try`) and F2 to F5 (comments and a count) | D-9587 | #4782 | **merged** 2026-12-12 as `240b643835` (head `e8728d31d9`, by the merge queue; run 5775 closed done): reviews 5786, 5797 and 5806, two text-only fix rounds (calls 5082, 5098), landed at the cap with advisory text carried to run 5810 (call 5120). [Task note](linear-hierarchy/w8-capture-minors.md) |
-| 8 capture second pass | `w8-capture-second-pass`: every failed call's error codes scrubbed against the capture's final known words (review 5797's A2), and review 5806's text points | — | — | run 5810 dispatched 2026-12-12; the live capture waits on its merge (call 5099) |
+| 8 capture second pass | `w8-capture-second-pass`: every failed call's error codes scrubbed against the capture's final known words (review 5797's A2), and review 5806's text points | — | #4792 | **merged** 2026-12-12 as `8b225c446f` (head `ce2714acb9`, by the merge queue on its second entry; run 5810 closed done): review 5817 confirmed nothing; one advisory test-comment point carried to run 5820 (call 5139); the first queue entry was cancelled at a shard's time limit and re-entered once (call 5162). [Task note](linear-hierarchy/w8-capture-second-pass.md) |
+| 8 capture fixture | `w8-capture-fixture`: item 498's one live capture recorded as a scrubbed fixture, and the attached-issues read wired into the team link | — | — | run 5820 open (planned); the capture waits on a rollout of v0.0.1777 or later (item 1136) |
 
 ## Decisions & deviations
 
@@ -643,6 +644,18 @@ They decide every question the plan leaves open.
   what keeps a private name out of the stored record. Review 5806 confirmed nothing; call 5120 landed #4782 and carries
   its advisory text points to run 5810, which edits the same file and notes. The plan defines D-9587, F6's departure.
 
+- **2026-12-12 — the second-pass scrub landed, and the capture waits on a rollout (the coordinator; calls 5139 and 5162,
+  routine).** Review 5817 of #4792 confirmed nothing, with no lens unverified. It re-measured red first (4 failed, 21
+  passed with the fix reverted) and scrubbed 6000 random captures with the old and the new policy: only `codes` moved,
+  and no registered key survived in a code. Call 5139 accepts the worker's one stated output change: a code that holds
+  an earlier word and a longer late key now becomes the late key's stand-in, by `StandIns.code`'s one rule (the longest
+  word wins); the code is still one whole stand-in and nothing of either word survives. Review 5817's one advisory point
+  (a test comment names two of the four cases that go red) is carried to run 5820. The first queue entry was cancelled
+  when one server shard reached its time limit in suites the change does not touch; call 5162 re-entered it once, and
+  it merged. The plan marks `w8-attached-wire` done, so a run cannot bind it (`ticket-unavailable`); the fixture and the
+  wiring take a new follow-up ticket, `w8-capture-fixture` (run 5820). The boxes run a build from before the capture
+  door, so the capture waits on the operator's rollout of v0.0.1777 or later (item 1136, O1).
+
 ## Carried constraints
 
 Reviewers of every wave get these.
@@ -682,16 +695,15 @@ Reviewers of every wave get these.
 
 ## Next-wave brief
 
-Run 5810 (`w8-capture-second-pass`) is the one open run, dispatched on 2026-12-12 to a fresh child. The capture minors
-landed as #4782. Run 5810 makes the scrub read every failed call's error codes against the capture's final known words,
-so a team key first met in a later call (in its nodes or its body's strings) no longer survives in an earlier call's
-code. Its tests go red first. It also corrects review 5806's text points: a test comment, the policy head comment's scrub
-order, a stale trailer sentence, and the name-check comparison stated for `programme`. It gets its own held-out panel
-review. Waves left: 3 to 5 (the second pass, the live capture and its scrubbed fixture, then the pilot and the rollout,
-each with its review rounds); the pilot and the rollout wait on the operator's go in the console.
+Run 5820 (`w8-capture-fixture`) is the one open run, planned and not yet dispatched. The scrub is complete on main:
+#4759, #4782 and #4792. The coordinator takes item 498's one live capture once the boxes run v0.0.1777 or later (item
+1136), then dispatches run 5820 to record the scrubbed answer as a fixture, wire the attached-issues read into the team
+link, and fix review 5817's advisory test comment. Waves left: 2 to 4 (the capture and its fixture, then the pilot and
+the rollout, each with its review rounds); the pilot and the rollout wait on the operator's go in the console.
 
-The live capture item 498 allows waits on run 5810's merge (call 5099). It is taken once, with only the central key ccrc
-already holds, and spends itself even when every call fails for a reason other than a local refusal (F7, by design).
+The live capture is taken once, with only the central key ccrc already holds, and spends itself even when every call
+fails for a reason other than a local refusal (F7, by design). Before taking it the coordinator re-measures the
+installed version and the client's capture verb.
 
 Known limits carried from review 5687: the plan `2026-12-09-linear-automation-w9-rollout-followups.md` still gives the
 six order cases' old reason and says "a failed read" (F1, F2), and the comment in `LinearItemControls.tsx` says a settled
@@ -710,5 +722,6 @@ Wave 8's follow-ups are merged: #3242 (`w8-linking-measurement-record`), #3245 (
 door's `team-ambiguous` lead, a ninth or later holder counted but not named, the omitted-workspace changed-key unreadable
 case without a separating test, and one no-op prose case in the pair pins.
 
-Remaining: `w8-attached-wire` needs the one live read-only capture item 498 allows and a scrubbed fixture from it. The
-capture door is built (#4759, #4782) and is taken after run 5810 merges; nothing else reads Linear live.
+Remaining: `w8-capture-fixture` (run 5820, in place of `w8-attached-wire`) needs the one live read-only capture item
+498 allows and a scrubbed fixture from it. The capture door is built (#4759, #4782, #4792) and is taken after the
+rollout of item 1136; nothing else reads Linear live.
