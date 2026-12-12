@@ -418,6 +418,99 @@ describe('static pins over the legs\' scripts', () => {
     expect(code).toMatch(/id "\$user" > \/dev\/null[^\n]*\|\| \{[^}]*::error::[^}]*exit 1/);
   });
 
+  // Fix round 3: a process reached through sudo stays in the runner's login session, where launchd refuses the install's
+  // user units. The fresh user is reached through an ssh login to localhost instead, which is what an ssh-only Mac is.
+  describe('macos-user.sh reaches the fresh user through an ssh login to localhost', () => {
+    const code = codeOf('macos-user.sh');
+    const at = (needle: string | RegExp): number => (typeof needle === 'string' ? code.indexOf(needle) : code.search(needle));
+
+    it('makes an ed25519 key pair under RUNNER_TEMP with a 0600 private key', () => {
+      expect(code).toContain('key="$RUNNER_TEMP/');
+      expect(code).toMatch(/ssh-keygen -q -t ed25519 -N '' [^\n]*-f "\$key"/);
+      expect(code).toContain('chmod 600 "$key"');
+    });
+
+    it('installs the public key as the user\'s authorized_keys: a 0700 directory and a 0600 file, owned by the user', () => {
+      expect(code).toContain('sudo mkdir -p "$home/.ssh"');
+      expect(code).toContain('sudo cp "$key.pub" "$home/.ssh/authorized_keys"');
+      expect(code).toMatch(/sudo chown -R "\$user:[^\n]*" "\$home\/\.ssh"/);
+      expect(code).toContain('sudo chmod 0700 "$home/.ssh"');
+      expect(code).toContain('sudo chmod 0600 "$home/.ssh/authorized_keys"');
+      expect(at('sudo chown -R "$user:')).toBeLessThan(at('sudo chmod 0700 "$home/.ssh"'));
+    });
+
+    it('turns Remote Login on when 127.0.0.1:22 does not answer, tolerates launchctl\'s status, judges by the port and waits 30 s', () => {
+      expect(code).toContain('sudo launchctl enable system/com.openssh.sshd');
+      expect(code).toContain('sudo launchctl bootstrap system /System/Library/LaunchDaemons/ssh.plist');
+      for (const verb of ['enable system/com.openssh.sshd', 'bootstrap system /System/Library/LaunchDaemons/ssh.plist']) {
+        expect(code, verb).toMatch(new RegExp(`sudo launchctl ${verb.replace(/[./]/g, '\\$&')} \\|\\| `));
+      }
+      expect(code).toMatch(/deadline=\$\(\(SECONDS \+ 30\)\)\n\s*while ! sshd_up/);
+      expect(code).toMatch(/sshd_up \|\| \{[^}]*::error::[^}]*exit 1/);
+      expect(at('sudo launchctl enable')).toBeLessThan(at('sudo launchctl bootstrap'));
+      expect(at('sudo launchctl bootstrap')).toBeLessThan(at(/sshd_up \|\| \{/));
+    });
+
+    it('adds the user to com.apple.access_ssh when that group exists', () => {
+      expect(code).toMatch(/if dseditgroup -o read com\.apple\.access_ssh[^\n]*; then\n\s*sudo dseditgroup -o edit -a "\$user" -t user com\.apple\.access_ssh\n\s*fi/);
+    });
+
+    it('writes an ssh config of boot-linux.sh\'s shape with BatchMode yes, so a key failure never waits at a password prompt', () => {
+      for (const line of ['Host $host', '  HostName 127.0.0.1', '  User $user', '  IdentityFile $key', '  StrictHostKeyChecking no', '  UserKnownHostsFile /dev/null', '  LogLevel ERROR', '  BatchMode yes']) {
+        expect(code, line).toContain(`echo "${line}"`);
+      }
+      expect(code).toContain('host=e2e-mac');
+      expect(code).toContain('cfg="$RUNNER_TEMP/');
+      expect(code).toMatch(/\} > "\$cfg"/);
+    });
+
+    it('proves the login with `true` before the env file is written, and a failed login is an ::error:: with ssh\'s own words and exit 1', () => {
+      const proof = at(/ssh -F "\$cfg"[^\n]*"\$host" true/);
+      expect(proof).toBeGreaterThan(-1);
+      expect(proof).toBeGreaterThan(at('} > "$cfg"'));
+      expect(proof).toBeLessThan(at('echo "E2E_SSH_CONFIG='));
+      expect(proof).toBeLessThan(at('> "$envout"'));
+      expect(code).toMatch(/measured="\$\(ssh -F "\$cfg"[^\n]*"\$host" true 2>&1\)"/);
+      expect(code).toMatch(/if \[ -z "\$proved" \]; then\n\s*echo "::error::[^\n]*\$\(printf '%s' "\$measured"[^\n]*\n\s*exit 1\n\s*fi/);
+    });
+
+    it('writes E2E_SSH_CONFIG and E2E_SSH_HOST beside the user and the password', () => {
+      expect(code).toContain('echo "E2E_USER=$user"');
+      expect(code).toContain('echo "E2E_PASSWORD=$password"');
+      expect(code).toContain('echo "E2E_SSH_CONFIG=$cfg"');
+      expect(code).toContain('echo "E2E_SSH_HOST=$host"');
+      expect(at('echo "E2E_SSH_HOST=$host"')).toBeLessThan(at('> "$envout"'));
+    });
+
+    it('the Intel node check asks through the same ssh login, after the ssh setup, and the error names where the Node directory is mentioned', () => {
+      const check = /found="\$\(ssh -F "\$cfg" "\$host" "\/bin\/bash -lc 'command -v node \|\| true'"\)"/.exec(code);
+      expect(check, 'the check goes through ssh -F "$cfg" "$host"').not.toBeNull();
+      expect(check!.index).toBeGreaterThan(at(/ssh -F "\$cfg"[^\n]*"\$host" true/));
+      expect(code).toContain("::error::Node is on the fresh user's PATH ($found)");
+      const block = code.slice(check!.index);
+      for (const file of ['/etc/paths ', '/etc/paths.d/*', '/etc/profile', '/etc/zprofile', '/etc/bashrc', '"$home"/.zshrc', '"$home"/.bash_profile']) expect(block, file).toContain(file);
+      expect(block).toContain('sudo grep -qsF -- "$nodedir" "$f"');
+    });
+
+    it('uses neither sudo -iu nor launchctl asuser anywhere in its code, and runs nothing of the installer as root', () => {
+      expect(code).not.toMatch(/sudo\s+-iu|sudo\s+-u\b|launchctl\s+asuser/);
+      expect(code).not.toMatch(/ssh [^\n]*root@/);
+    });
+
+    it('its header lists the ssh login and the two new variables, and no longer says the user is reached with sudo -iu', () => {
+      const header = text('macos-user.sh').split('\n').filter((l) => /^#/.test(l)).join('\n');
+      expect(header).toContain('E2E_SSH_CONFIG');
+      expect(header).toContain('E2E_SSH_HOST');
+      expect(header).toContain('authorized_keys');
+      expect(header).toContain('com.openssh.sshd');
+      expect(header).not.toContain('sudo -iu');
+    });
+
+    it('stays in the bash 3.2 subset (no mapfile, no local -A, no ${x,,})', () => {
+      expect(code).not.toMatch(/\bmapfile\b|\breadarray\b|local -A|\$\{[A-Za-z_]+(,,|\^\^)\}/);
+    });
+  });
+
   it('serve.mjs says why it binds every interface', () => {
     const header = text('serve.mjs').split('\n').filter((l) => l.startsWith('//')).join('\n');
     expect(header).toMatch(/0\.0\.0\.0 on purpose/);
@@ -618,6 +711,163 @@ describe('the install driver: lib.mjs', () => {
     it('an indented note that looks like a verdict does not count; ANSI colour does not hide a WARN', () => {
       expect(lib.doctorVerdict(0, ok + '  WARN other: a note under a verdict\n').ok).toBe(true);
       expect(lib.doctorVerdict(0, ok + '\u001b[33mWARN other: coloured\u001b[0m\n').ok).toBe(false);
+    });
+
+    // Fix round 3 (D-9597): the snapshot question is the operator's own, which no fresh box can answer.
+    const SNAPSHOT = 'WARN snapshot-posture: not stated: whether the provider keeps backups or snapshots of this box, which would hold ~/.cc-secrets, is the operator\'s answer, and doctor does not guess it\n';
+    it('snapshot-posture is expected beside gh_auth (D-9597); gh_auth stays required and an unknown WARN stays unexpected', () => {
+      expect(lib.doctorVerdict(0, ok + SNAPSHOT)).toMatchObject({ ok: true, reason: '', warnNames: ['gh_auth', 'snapshot-posture'] });
+      const lone = lib.doctorVerdict(0, lines('PASS tmux: ok', SNAPSHOT.trim()));
+      expect(lone.ok).toBe(false);
+      expect(lone.reason).toContain('gh_auth');
+      const other = lib.doctorVerdict(0, ok + SNAPSHOT + 'WARN snapshot-postures: a different check\n');
+      expect(other.ok).toBe(false);
+      expect(other.reason).toContain('WARN snapshot-postures: a different check');
+      expect(other.reason).not.toContain('WARN snapshot-posture:');
+    });
+
+    // Fix round 3 (D-9598): the WARN is true when session temp is RAM, so it is expected only on a leg whose /tmp was
+    // measured to be a tmpfs.
+    const DISK_TMP = 'WARN disk: 7 GiB free on /tmp (claude-tmp), 0% of bytes and 0% of inodes used — getting tight (a ccd workspace is a full clone, and every deploy leaves another ~/ccrc-backups/<ts>/)\n';
+    it('a disk WARN naming /tmp is expected only when the leg measured /tmp as a tmpfs (D-9598)', () => {
+      expect(lib.doctorVerdict(0, ok + DISK_TMP, { tmpIsTmpfs: true })).toMatchObject({ ok: true, reason: '', warnNames: ['disk', 'gh_auth'] });
+    });
+    it.each([
+      ['no third argument', undefined],
+      ['an empty object', {}],
+      ['tmpIsTmpfs false', { tmpIsTmpfs: false }],
+      ['tmpIsTmpfs null (the probe failed)', { tmpIsTmpfs: null }],
+      ['a truthy word that is not true', { tmpIsTmpfs: 'tmpfs' as never }],
+    ])('a disk WARN naming /tmp is unexpected with %s', (_name, allow) => {
+      const v = lib.doctorVerdict(0, ok + DISK_TMP, allow);
+      expect(v.ok).toBe(false);
+      expect(v.reason).toContain('unexpected warning: WARN disk: 7 GiB free on /tmp');
+    });
+    it.each([
+      ['the root', 'WARN disk: 7 GiB free on / (home, claude-tmp), 40% of bytes and 1% of inodes used — getting tight (a ccd workspace)'],
+      ['another mount', 'WARN disk: 9 GiB free on /mnt/data (home), 80% of bytes and 1% of inodes used — getting tight'],
+      ['/var/tmp, which only contains the letters', 'WARN disk: 7 GiB free on /var/tmp (x), 0% of bytes — getting tight'],
+      ['a name that only starts with /tmp', 'WARN disk: 7 GiB free on /tmpfs-data (x), 0% of bytes — getting tight'],
+      ['no path at all', 'WARN disk: df printed nothing this check could read'],
+    ])('even on a tmpfs leg a disk WARN that does not name /tmp is unexpected: %s', (_name, line) => {
+      const v = lib.doctorVerdict(0, `${ok}${line}\n`, { tmpIsTmpfs: true });
+      expect(v.ok).toBe(false);
+      expect(v.reason).toContain(`unexpected warning: ${line}`);
+    });
+    it('a failed probe or a disk-backed /tmp adds what was measured beside the unexpected disk WARN, and only then', () => {
+      const failed = lib.doctorVerdict(0, ok + DISK_TMP, { tmpIsTmpfs: false, measured: 'the filesystem of /tmp could not be measured: df -P /tmp exited 255' });
+      expect(failed.ok).toBe(false);
+      expect(failed.reason).toContain('unexpected warning: WARN disk:');
+      expect(failed.reason).toContain('the filesystem of /tmp could not be measured: df -P /tmp exited 255');
+      // nothing to add when the WARN is allowed, or when no disk WARN stands
+      expect(lib.doctorVerdict(0, ok + DISK_TMP, { tmpIsTmpfs: true, measured: '/tmp is tmpfs' }).reason).toBe('');
+      expect(lib.doctorVerdict(0, ok, { tmpIsTmpfs: false, measured: 'x was measured' }).reason).toBe('');
+    });
+    it('the other verdict rules are unchanged by the allowance: a FAIL disk line, a failing exit and a missing gh_auth still stand', () => {
+      const failDisk = lib.doctorVerdict(1, ok + 'FAIL disk: 1024 MiB free on /tmp (claude-tmp), 90% of bytes used — past the FAIL line\n', { tmpIsTmpfs: true });
+      expect(failDisk.ok).toBe(false);
+      expect(failDisk.reason).toContain('failing check: FAIL disk:');
+      expect(lib.doctorVerdict(0, lines('PASS tmux: ok', DISK_TMP.trim()), { tmpIsTmpfs: true }).reason).toContain('gh_auth');
+    });
+    it('lib.mjs says why the two warnings are expected, citing D-9597 and D-9598', () => {
+      const source = text('lib.mjs');
+      expect(source).toContain('D-9597');
+      expect(source).toContain('D-9598');
+      expect(source).toMatch(/Fedora's done-when 3 is not met by this allowance/);
+    });
+  });
+
+  // Fix round 3 (D-9598): the filesystem type of /tmp, read from the box's own `df -P /tmp` and `mount`.
+  describe('tmpFsType and tmpAllowance', () => {
+    const DF_HEADER = 'Filesystem     1024-blocks    Used Available Capacity Mounted on';
+    const LINUX_MOUNTS = [
+      'proc on /proc type proc (rw,nosuid,nodev,noexec,relatime)',
+      'tmpfs on /run type tmpfs (rw,nosuid,nodev,seclabel,size=3266304k,nr_inodes=819200,mode=755)',
+    ];
+    it('reads tmpfs from a Linux mount line', () => {
+      const df = `${DF_HEADER}\ntmpfs              8165752       4   8165748       1% /tmp\n`;
+      const mount = [...LINUX_MOUNTS, 'overlay on / type overlay (rw,relatime,lowerdir=/a:/b,upperdir=/c,workdir=/d)', 'tmpfs on /tmp type tmpfs (rw,nosuid,nodev,seclabel,nr_inodes=1048576)'].join('\n');
+      expect(lib.tmpFsType(df, `${mount}\n`)).toEqual({ type: 'tmpfs', reason: '' });
+    });
+    it('reads ext4 and overlay when /tmp has no mount of its own (df names the root)', () => {
+      const df = `${DF_HEADER}\n/dev/vda1         41152812 9876543  31276269      25% /\n`;
+      const ext4 = ['/dev/vda1 on / type ext4 (rw,relatime,discard,errors=remount-ro)', ...LINUX_MOUNTS].join('\n');
+      expect(lib.tmpFsType(df, ext4)).toEqual({ type: 'ext4', reason: '' });
+      const dfOverlay = `${DF_HEADER}\noverlay            41152812 9876543  31276269      25% /\n`;
+      const overlay = ['overlay on / type overlay (rw,relatime,lowerdir=/a,upperdir=/c,workdir=/d)', ...LINUX_MOUNTS].join('\n');
+      expect(lib.tmpFsType(dfOverlay, overlay)).toEqual({ type: 'overlay', reason: '' });
+    });
+    it('reads apfs from a macOS mount line, where /tmp is a link df follows to the data volume', () => {
+      const df = 'Filesystem   512-blocks      Used Available Capacity  Mounted on\n/dev/disk3s5  965595304 215423720 612345678    26%    /System/Volumes/Data\n';
+      const mount = [
+        '/dev/disk3s1s1 on / (apfs, sealed, local, read-only, journaled)',
+        'devfs on /dev (devfs, local, nobrowse)',
+        '/dev/disk3s5 on /System/Volumes/Data (apfs, local, journaled, nobrowse, protect, root data)',
+        'map auto_home on /System/Volumes/Data/home (autofs, automounted, nobrowse)',
+      ].join('\n');
+      expect(lib.tmpFsType(df, `${mount}\n`)).toEqual({ type: 'apfs', reason: '' });
+    });
+    it('a later mount of the same point shadows an earlier one, and only the exact mount point counts', () => {
+      const df = `${DF_HEADER}\ntmpfs 100 1 99 1% /tmp\n`;
+      expect(lib.tmpFsType(df, '/dev/vda1 on /tmp type ext4 (rw)\ntmpfs on /tmp type tmpfs (rw)\n').type).toBe('tmpfs');
+      expect(lib.tmpFsType(df, 'tmpfs on /tmp type tmpfs (rw)\n/dev/vda1 on /tmp type ext4 (rw)\n').type).toBe('ext4');
+      // /tmp/sub and /tmpfs are other mounts, not /tmp
+      const other = lib.tmpFsType(df, 'tmpfs on /tmp/sub type tmpfs (rw)\ntmpfs on /tmpfs type tmpfs (rw)\n');
+      expect(other.type).toBeNull();
+      expect(other.reason).toContain('/tmp');
+    });
+    it('a mount point with a space in it is read whole', () => {
+      const df = `${DF_HEADER}\n/dev/sdb1 100 1 99 1% /mnt/my disk\n`;
+      expect(lib.tmpFsType(df, '/dev/sdb1 on /mnt/my disk type ext4 (rw)\n').type).toBe('ext4');
+    });
+    it.each([
+      ['empty text', '', '', 'no second line'],
+      ['garbage', 'not a df table at all\nnor this line\n', 'tmpfs on /tmp type tmpfs (rw)\n', 'df -P /tmp'],
+      ['only the header', `${DF_HEADER}\n`, 'tmpfs on /tmp type tmpfs (rw)\n', 'no second line'],
+      ['a df row with no mount point', `${DF_HEADER}\ntmpfs 100 1 99 1%\n`, 'tmpfs on /tmp type tmpfs (rw)\n', 'df -P /tmp'],
+      ['an empty mount table', `${DF_HEADER}\ntmpfs 100 1 99 1% /tmp\n`, '', 'no line of the mount table'],
+      ['a mount table that does not name the mount point', `${DF_HEADER}\ntmpfs 100 1 99 1% /tmp\n`, 'garbage\nmore garbage\n', 'no line of the mount table'],
+      ['a mount line whose type cannot be read', `${DF_HEADER}\ntmpfs 100 1 99 1% /tmp\n`, 'tmpfs on /tmp type\n', 'no line of the mount table'],
+    ])('answers null with a reason for %s', (_name, df, mount, reason) => {
+      const r = lib.tmpFsType(df, mount);
+      expect(r.type).toBeNull();
+      expect(r.reason).toContain(reason);
+    });
+    it('answers null with a reason for text that is not text at all', () => {
+      expect(lib.tmpFsType(undefined as never, null as never)).toMatchObject({ type: null });
+      expect(lib.tmpFsType(undefined as never, null as never).reason).not.toBe('');
+    });
+
+    it('tmpAllowance: only a measured tmpfs allows the disk WARN, and every answer says what was measured', () => {
+      expect(lib.tmpAllowance({ type: 'tmpfs', reason: '' })).toEqual({
+        tmpIsTmpfs: true,
+        measured: '/tmp is tmpfs',
+        line: "/tmp is tmpfs, so the doctor's disk WARN is expected (D-9598)",
+      });
+      const ext4 = lib.tmpAllowance({ type: 'ext4', reason: '' });
+      expect(ext4.tmpIsTmpfs).toBe(false);
+      expect(ext4.measured).toBe('/tmp is ext4');
+      expect(ext4.line).toBe("/tmp is ext4, not tmpfs, so the doctor's disk WARN is not expected (D-9598)");
+      const failed = lib.tmpAllowance({ type: null, reason: 'df -P /tmp exited 255' });
+      expect(failed.tmpIsTmpfs).toBe(false);
+      expect(failed.measured).toBe('the filesystem of /tmp could not be measured: df -P /tmp exited 255');
+      expect(failed.line).toContain('df -P /tmp exited 255');
+      expect(failed.line).toContain('not expected');
+    });
+  });
+
+  // Fix round 3: macOS is reached the way an ssh-only Mac is, through an ssh login to localhost.
+  describe('sshBoxArgv', () => {
+    it('Linux: ssh -F <config> (-tt|-T) <host> <the command as one word>', () => {
+      expect(lib.sshBoxArgv({ config: '/r/e2e-ssh-config', host: 'e2e-box', tty: true, cmd: 'curl -fsSL x | bash' })).toEqual(['-F', '/r/e2e-ssh-config', '-tt', 'e2e-box', 'curl -fsSL x | bash']);
+      expect(lib.sshBoxArgv({ config: '/r/e2e-ssh-config', host: 'e2e-box', tty: false, cmd: 'true' })).toEqual(['-F', '/r/e2e-ssh-config', '-T', 'e2e-box', 'true']);
+    });
+    it.each([[true, '-tt'], [false, '-T']])('macOS (tty %s): ssh -F <config> %s <host> /bin/bash -l <script file>, never sudo', (tty, flag) => {
+      const argv = lib.sshBoxArgv({ config: '/r/e2e-mac-ssh-config', host: 'e2e-mac', tty, cmd: 'echo hi; curl x | bash', scriptFile: '/tmp/e2e-drive-AbC123/run.sh' });
+      expect(argv).toEqual(['-F', '/r/e2e-mac-ssh-config', flag, 'e2e-mac', '/bin/bash', '-l', '/tmp/e2e-drive-AbC123/run.sh']);
+      // the command itself is in the script file, never on the ssh line
+      expect(argv.join(' ')).not.toContain('curl');
+      for (const word of argv) expect(word).not.toMatch(/sudo|^-iu$|asuser/);
     });
   });
 
@@ -954,6 +1204,48 @@ describe('the install driver: lib.mjs', () => {
       expect(source).toContain('lib.deriveSessionId(');
       expect(source).toContain('lib.venvBoundFailure(');
       expect(source).toContain('lib.argTag(');
+    });
+
+    // Fix round 3: macOS is an ssh login to localhost (macos-user.sh), not a sudo hop.
+    it('fix round 3: the macOS arm of boxCommand is the ssh argv from lib.sshBoxArgv with the script file, and no sudo is left', () => {
+      const source = text('drive.mjs');
+      const start = source.indexOf('function boxCommand');
+      expect(start).toBeGreaterThan(-1);
+      const body = source.slice(start, source.indexOf('const plain = '));
+      expect(body).toContain('lib.sshBoxArgv(');
+      expect(body).toContain('scriptFile: scriptFile(cmd)');
+      expect(body).toContain('ctx.user.E2E_SSH_CONFIG');
+      expect(body).toContain('ctx.user.E2E_SSH_HOST');
+      expect(body).not.toMatch(/sudo/);
+      expect(body).not.toContain("'-iu'");
+      // no comment of the file still says the user is reached with sudo
+      expect(source).not.toContain('sudo -iu');
+      expect(source).not.toMatch(/launchctl asuser/);
+    });
+
+    it('fix round 3: --user-env must hold the ssh config and host too, and --boot-env still holds its own four', () => {
+      const source = text('drive.mjs');
+      expect(source).toMatch(/readEnv\(args\.userEnv, \['E2E_USER', 'E2E_PASSWORD', 'E2E_SSH_CONFIG', 'E2E_SSH_HOST'\], 'user'\)/);
+      expect(source).toContain("readEnv(args.bootEnv, ['E2E_SSH_CONFIG', 'E2E_SSH_HOST', 'E2E_HOST_ADDR', 'E2E_VETH'], 'boot')");
+    });
+
+    it('fix round 3 (D-9598): /tmp\'s filesystem is measured once, before the doctor runs, logged, and its allowance reaches doctorVerdict', () => {
+      const source = text('drive.mjs');
+      const start = source.indexOf('async function assertDoctor');
+      expect(start).toBeGreaterThan(-1);
+      const body = source.slice(start, source.indexOf('// ───', start));
+      const measure = body.indexOf('measureTmpFs(ctx)');
+      expect(measure).toBeGreaterThan(-1);
+      expect(measure).toBeLessThan(body.indexOf('doctor\', 5 * MIN)'));
+      expect(body).toMatch(/lib\.doctorVerdict\(run\.code, run\.stdout, \{ tmpIsTmpfs: \w+\.tmpIsTmpfs, measured: \w+\.measured \}\)/);
+      expect(body).toMatch(/say\(\w+\.line\)/);
+      // the measurement is the box's own df and mount, read through lib.tmpFsType, never decided from a name
+      const fn = source.slice(source.indexOf('async function measureTmpFs'), start);
+      expect(fn).toContain("'df -P /tmp'");
+      expect(fn).toContain("'mount'");
+      expect(fn).toContain('lib.tmpFsType(');
+      expect(fn).toContain('lib.tmpAllowance(');
+      expect(fn).not.toMatch(/ctx\.linux|process\.platform|ctx\.args\.platform/);
     });
 
     it('the package pins node-pty 1.1.0 exactly, and nothing else', () => {

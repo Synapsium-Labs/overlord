@@ -5,8 +5,9 @@
 //                  (--boot-env <file> | --user-env <file>) --out <dir> --logs <dir>
 //
 // Linux when --boot-env (boot-linux.sh's file): the machine is the container, reached with ssh. macOS when --user-env
-// (macos-user.sh's file): the machine is the fresh admin user on this runner, reached with `sudo -iu`. The release the
-// machine installs is served by serve-release.sh (--serve-env).
+// (macos-user.sh's file): the machine is the fresh admin user on this runner, reached through an ssh login to localhost
+// (the key, config and host macos-user.sh wrote), which is what an ssh-only Mac is. The release the machine installs is
+// served by serve-release.sh (--serve-env).
 //
 // It runs on a hosted CI runner only, and never anywhere else: it drives a real install, with a container or a user it
 // did not make itself. Every decision (what to answer, what the box must say, the times record, the gate) is in
@@ -78,7 +79,7 @@ function runPlain(command, argv, deadlineMs) {
   });
 }
 
-/** macOS: `cmd` as a script file in a fresh 0755 directory under /tmp, for `sudo -iu e2e-user /bin/bash <file>`. */
+/** macOS: `cmd` as a script file in a fresh 0755 directory under /tmp, which the fresh user can read, for `ssh … e2e-mac /bin/bash -l <file>` (lib.sshBoxArgv). */
 function scriptFile(cmd) {
   const dir = mkdtempSync('/tmp/e2e-drive-');
   chmodSync(dir, 0o755);
@@ -88,10 +89,10 @@ function scriptFile(cmd) {
   return file;
 }
 
-/** The program and arguments that run `cmd` on the box; `tty` is the interactive form. */
+/** The program and arguments that run `cmd` on the box, over ssh on both platforms; `tty` is the interactive form. */
 function boxCommand(ctx, cmd, tty) {
-  if (ctx.linux) return { command: 'ssh', argv: ['-F', ctx.boot.E2E_SSH_CONFIG, tty ? '-tt' : '-T', ctx.boot.E2E_SSH_HOST, cmd] };
-  return { command: 'sudo', argv: ['-iu', ctx.user.E2E_USER, '/bin/bash', scriptFile(cmd)] };
+  if (ctx.linux) return { command: 'ssh', argv: lib.sshBoxArgv({ config: ctx.boot.E2E_SSH_CONFIG, host: ctx.boot.E2E_SSH_HOST, tty, cmd }) };
+  return { command: 'ssh', argv: lib.sshBoxArgv({ config: ctx.user.E2E_SSH_CONFIG, host: ctx.user.E2E_SSH_HOST, tty, cmd, scriptFile: scriptFile(cmd) }) };
 }
 
 const plain = (ctx, cmd, deadlineMs = PROBE_DEADLINE_MS) => {
@@ -123,7 +124,7 @@ function interactive(ctx, cmd, label) {
       clearTimeout(timer);
       resolve({ exitCode, timedOut, failure, captures: responder.captures(), tail: lib.redact(tail, ctx.password) });
     };
-    // The first kill is a hangup. A child that ignores it (sudo relays the signal and waits for its script) is killed
+    // The first kill is a hangup. A child that ignores it (an ssh still waiting on its remote script) is killed
     // hard 10 s later, and if even that leaves no exit event the run is settled anyway, so the FAIL line and the times
     // file are not lost to the job's own timeout.
     const kill = () => {
@@ -337,11 +338,28 @@ async function venvBoundPassed(ctx) {
   return lib.venvBoundFailure({ marker, alive });
 }
 
+/**
+ * The filesystem of the box's `/tmp` (D-9598), from the box's own `df -P /tmp` and `mount`, never from the distro or the
+ * platform name: the doctor's disk WARN is expected on a leg only when this says tmpfs (session temp is `/tmp`, which
+ * is RAM on Fedora). Answers lib.tmpAllowance's `{tmpIsTmpfs, measured, line}`; a probe that fails is an answer that
+ * allows nothing and says why, not a throw.
+ */
+async function measureTmpFs(ctx) {
+  const df = await probe(ctx, 'df -P /tmp');
+  if (df.code !== 0) return lib.tmpAllowance({ type: null, reason: `df -P /tmp ${df.timedOut ? 'timed out' : `exited ${df.code}`} (${JSON.stringify(head(df.stderr || df.stdout, 160))})` });
+  const mount = await probe(ctx, 'mount');
+  if (mount.code !== 0) return lib.tmpAllowance({ type: null, reason: `mount ${mount.timedOut ? 'timed out' : `exited ${mount.code}`} (${JSON.stringify(head(mount.stderr || mount.stdout, 160))})` });
+  return lib.tmpAllowance(lib.tmpFsType(df.stdout, mount.stdout));
+}
+
 async function assertDoctor(ctx) {
+  // Once per leg, before the doctor runs: its answer decides whether the disk WARN is expected (D-9598).
+  const tmp = await measureTmpFs(ctx);
+  say(tmp.line);
   const run = await probe(ctx, '"$HOME/.local/bin/ccrc" doctor', 5 * MIN);
   writeFileSync(path.join(ctx.args.logs, `doctor-${ctx.args.platform}-${ctx.args.caseName}.log`), `${run.stdout}${run.stderr ? `\n--- stderr ---\n${run.stderr}` : ''}\n--- exit ${run.timedOut ? 'timeout' : run.code} ---\n`);
   if (run.timedOut) return 'doctor did not answer within 5 minutes';
-  const verdict = lib.doctorVerdict(run.code, run.stdout);
+  const verdict = lib.doctorVerdict(run.code, run.stdout, { tmpIsTmpfs: tmp.tmpIsTmpfs, measured: tmp.measured });
   return verdict.ok ? null : verdict.reason;
 }
 
@@ -488,7 +506,7 @@ async function main(argv) {
     const linux = args.bootEnv !== null;
     const serve = readEnv(args.serveEnv, ['E2E_PORT', 'E2E_SERVE_LOG'], 'serve');
     const boot = linux ? readEnv(args.bootEnv, ['E2E_SSH_CONFIG', 'E2E_SSH_HOST', 'E2E_HOST_ADDR', 'E2E_VETH'], 'boot') : null;
-    const user = linux ? null : readEnv(args.userEnv, ['E2E_USER', 'E2E_PASSWORD'], 'user');
+    const user = linux ? null : readEnv(args.userEnv, ['E2E_USER', 'E2E_PASSWORD', 'E2E_SSH_CONFIG', 'E2E_SSH_HOST'], 'user');
     const urls = lib.urlsFor({ hostAddr: linux ? boot.E2E_HOST_ADDR : undefined, port: serve.E2E_PORT });
     const ctx = { args, linux, serve, boot, user, urls, password: user?.E2E_PASSWORD };
     mkdirSync(args.logs, { recursive: true });

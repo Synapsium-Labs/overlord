@@ -9,11 +9,13 @@
 //   - createResponder: the answers to type to the one command's prompts, and what the run captured (the finish's
 //     first-question time, the console URL, the tunnel line, a sign-in that did not take);
 //   - parseEnvFile / parseArgs: the env files the scripts write and the driver's own argument list;
-//   - doctorVerdict, isRunning, sessionIdOf, setupOpen: what the box's own answers must say;
+//   - doctorVerdict, isRunning, sessionIdOf, setupOpen: what the box's own answers must say; fix round 3 added
+//     tmpFsType and tmpAllowance (the measured filesystem of /tmp, which alone allows the doctor's disk WARN, D-9598);
 //   - tunnelArgv, consolePort: the tunnel the finish printed, checked and turned into an argv;
 //   - parseTcSent, parseNetstatIbytes, parseDefaultInterface, parseServedBytes: the byte counters;
 //   - timesRecord / timesGate: the times record (exactly four keys) and the 300 s gate;
-//   - urlsFor, oneCommand, fallbackInstall, pipeInstall, probeScript: the command texts the box runs;
+//   - urlsFor, oneCommand, fallbackInstall, pipeInstall, probeScript: the command texts the box runs, and sshBoxArgv
+//     (fix round 3), the ssh arguments that reach the box on either platform;
 //   - fix round 1: bootstrapVerdict (what the install command's own exit means), deriveSessionId and ACCOUNT_PROBE,
 //     the venv marker's readers (parseMarker, venvAliveProbe, venvLogWord, venvBoundFailure), bytesDelta and
 //     timesOutcome (the record that is written before any assertion runs), argTag (the tag of an argument error's FAIL line).
@@ -228,16 +230,38 @@ export function parseArgs(argv) {
 // ───────────────────────────── what the box must say ─────────────────────────────
 
 /**
- * The doctor WARNs a clean one-box install raises by design: the GitHub check (required to appear), and the approval key
- * sharing the server's box (a one-box install with a session row has no second box to hold it).
+ * The doctor WARNs a clean one-box install raises by design:
+ *   - `gh_auth`: the GitHub check (required to appear);
+ *   - `approval-key-colocated`: the approval key sharing the server's box (a one-box install with a session row has no
+ *     second box to hold it);
+ *   - `snapshot-posture` (D-9597): whether the provider keeps backups or snapshots of the box, which would hold
+ *     `~/.cc-secrets`, is the operator's own question. No fresh box can answer it, and the doctor does not guess, so
+ *     every leg prints this WARN.
+ * `disk` is not in this set: it is expected only on a leg whose `/tmp` was measured to be a tmpfs (see `doctorVerdict`).
  */
-const EXPECTED_WARNS = new Set(['gh_auth', 'approval-key-colocated']);
+const EXPECTED_WARNS = new Set(['gh_auth', 'approval-key-colocated', 'snapshot-posture']);
+
+/** `/tmp` named as a path of its own: not `/var/tmp`, not `/tmpfs-data`; `/tmp/claude-1000` and `/tmp (…)` count. */
+const NAMES_TMP = /(?<![\w./-])\/tmp(?![\w.-])/;
 
 /**
  * Doctor's verdict: ok only when it exited 0, `WARN gh_auth:` appears, and every other `WARN <name>:` is in EXPECTED_WARNS. `reason` lists the
  * offending lines (doctor's own verdict lines start at column 0: `PASS|WARN|FAIL|SKIP <name>: …`).
+ *
+ * The optional third argument `{ tmpIsTmpfs, measured }` carries what the driver measured of the leg's `/tmp`
+ * (`tmpAllowance`). A `WARN disk:` line is allowed only when `tmpIsTmpfs === true` AND the line names `/tmp` (D-9598):
+ * session temp is `/tmp`, which is RAM on Fedora, so the doctor's "getting tight" is TRUE there.
+ * Fedora's done-when 3 is not met by this allowance: the leg only stops failing on a warning that is correct.
+ * The product follow-up (on a tmpfs `/tmp`, session temp moves to a disk-backed root) is owed and is NOT built here.
+ * With no third argument, with anything but `true`, and for a disk line that names another mount, `disk` stays
+ * unexpected; `measured` (what the probe saw, or why it failed) is then added as a reason of its own, so a red names
+ * what was measured.
+ *
+ * @param {number} exitCode
+ * @param {string} text
+ * @param {{ tmpIsTmpfs?: boolean | null, measured?: string }} [allow]
  */
-export function doctorVerdict(exitCode, text) {
+export function doctorVerdict(exitCode, text, { tmpIsTmpfs = false, measured = '' } = {}) {
   const lines = stripAnsi(text).split('\n');
   const warns = [];
   const fails = [];
@@ -246,12 +270,65 @@ export function doctorVerdict(exitCode, text) {
     if (!m) continue;
     (m[1] === 'WARN' ? warns : fails).push({ name: m[2], line: line.trim() });
   }
+  const allowed = (w) => EXPECTED_WARNS.has(w.name) || (w.name === 'disk' && tmpIsTmpfs === true && NAMES_TMP.test(w.line));
   const reasons = [];
   if (exitCode !== 0) reasons.push(`doctor exited ${exitCode}`);
   for (const f of fails) reasons.push(`failing check: ${f.line}`);
-  for (const w of warns) if (!EXPECTED_WARNS.has(w.name)) reasons.push(`unexpected warning: ${w.line}`);
+  for (const w of warns) if (!allowed(w)) reasons.push(`unexpected warning: ${w.line}`);
+  if (measured !== '' && warns.some((w) => w.name === 'disk' && !allowed(w))) reasons.push(`what was measured of /tmp: ${measured}`);
   if (!warns.some((w) => w.name === 'gh_auth')) reasons.push('no `WARN gh_auth:` line (the GitHub check should be the one warning left)');
   return { ok: reasons.length === 0, reason: reasons.join('; '), warnNames: [...new Set(warns.map((w) => w.name))].sort() };
+}
+
+/**
+ * The filesystem type of `/tmp` from the box's own two answers: `dfText` is `df -P /tmp`, `mountText` is `mount`. The
+ * mount point is the last field of df's second line (read as everything after the Capacity column, so a mount point
+ * with a space stays whole), and the type is read off that mount's line:
+ *   - Linux:  `tmpfs on /tmp type tmpfs (rw,nosuid,…)`
+ *   - macOS:  `/dev/disk3s5 on /System/Volumes/Data (apfs, local, …)` (`/tmp` is a link to `/private/tmp`, and df follows it)
+ * The LAST line naming that exact mount point wins, since a later mount shadows an earlier one. `{type, reason}`: the
+ * type word and `''`, or `type: null` with the reason the text could not be read (D-9598). A failed read is never `tmpfs`.
+ *
+ * @param {string} dfText
+ * @param {string} mountText
+ * @returns {{ type: string | null, reason: string }}
+ */
+export function tmpFsType(dfText, mountText) {
+  const shown = (t) => JSON.stringify(String(t ?? '').replace(/\s+/g, ' ').trim().slice(0, 160));
+  const rows = String(dfText ?? '').split('\n').filter((l) => l.trim() !== '');
+  if (rows.length < 2) return { type: null, reason: `df -P /tmp printed no second line (read ${shown(dfText)})` };
+  const row = /^.+?\s+\d+\s+\d+\s+\d+\s+(?:\d+%|-)\s+(\/.*?)\s*$/.exec(rows[1]);
+  if (!row) return { type: null, reason: `df -P /tmp's second line has no mount point after its Capacity column (read ${shown(rows[1])})` };
+  const mountPoint = row[1];
+  const key = ` on ${mountPoint} `;
+  let type = null;
+  for (const line of String(mountText ?? '').split('\n')) {
+    const at = line.indexOf(key);
+    if (at === -1) continue;
+    const rest = line.slice(at + key.length);
+    const found = /^type (\S+) \(/.exec(rest) ?? /^\(([^,)\s]+)/.exec(rest);
+    if (found) type = found[1];
+  }
+  if (type === null) return { type: null, reason: `no line of the mount table names the mount point ${mountPoint} of /tmp (mount printed ${shown(mountText)})` };
+  return { type, reason: '' };
+}
+
+/**
+ * What a `tmpFsType` answer allows the doctor verdict, and the sentences that say so: `tmpIsTmpfs` is true only for a
+ * measured `tmpfs`; `measured` is the sentence a red adds; `line` is the driver's one log line (its `drive: ` prefix is
+ * added by the caller).
+ *
+ * @param {{ type: string | null, reason: string }} fsType
+ */
+export function tmpAllowance(fsType) {
+  if (fsType.type === 'tmpfs') {
+    return { tmpIsTmpfs: true, measured: '/tmp is tmpfs', line: "/tmp is tmpfs, so the doctor's disk WARN is expected (D-9598)" };
+  }
+  if (fsType.type === null) {
+    const measured = `the filesystem of /tmp could not be measured: ${fsType.reason}`;
+    return { tmpIsTmpfs: false, measured, line: `${measured}, so the doctor's disk WARN is not expected (D-9598)` };
+  }
+  return { tmpIsTmpfs: false, measured: `/tmp is ${fsType.type}`, line: `/tmp is ${fsType.type}, not tmpfs, so the doctor's disk WARN is not expected (D-9598)` };
 }
 
 /** `ccd ls` text: does the row for session `id` read `running` (the finish's own test: `$1 == id && $3 == "running"`)? */
@@ -389,6 +466,23 @@ export const SETUP_COMMAND = '"$HOME/.local/bin/overlord" setup';
 
 /** A probe's command line with the installed tools on PATH (the install itself runs under the user's own login PATH). */
 export const probeScript = (cmd) => `export PATH="$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"; ${cmd}`;
+
+/**
+ * The arguments after `ssh` that run `cmd` on the box, for both platforms: `-F <config>`, `-tt` (a terminal) or `-T`, the
+ * host, then the remote command.
+ *   - Linux: `cmd` is the remote command, one word.
+ *   - macOS: `scriptFile` (a file on the runner holding `cmd`, readable by the user) runs under a login bash:
+ *     `/bin/bash -l <scriptFile>`. The fresh user is reached through an ssh login to localhost, which is what an ssh-only
+ *     Mac is: a process reached through sudo stays in the runner's own login session, where launchd refuses the user's
+ *     units. ssh joins the remote words with spaces, so `scriptFile` must be a path with none (it is a `mkdtemp` name).
+ *     `-l` keeps a login environment, with the user's own PATH from sshd's clean one.
+ *
+ * @param {{ config: string, host: string, tty: boolean, cmd: string, scriptFile?: string | null }} box
+ */
+export function sshBoxArgv({ config, host, tty, cmd, scriptFile = null }) {
+  const remote = scriptFile === null ? [cmd] : ['/bin/bash', '-l', scriptFile];
+  return ['-F', config, tty ? '-tt' : '-T', host, ...remote];
+}
 
 // ───────────────────────────── fix round 1 ─────────────────────────────
 
