@@ -26,7 +26,8 @@
 // table refused or a 4xx other than a 401, a 403 or a 429: `callLinear` hands back an `errors` body for those alone, and answers a
 // rate limit (a 429, or a `RATELIMITED` code on any status), a 5xx, a 401 and a 403 by their status alone, with no body (review
 // 5767's A2, review 5770's F2). A code holding a known word, whole or as
-// underscore-separated segments, is that word's stand-in whole (`StandIns.code`, review 5770's F1).
+// underscore-separated segments, is that word's stand-in whole (`StandIns.code`, review 5770's F1). Known means known when the
+// code is scrubbed: a team key first met in a later call's node leaves an earlier call's code verbatim (review 5797's A2).
 //
 // THE ONCE-ONLY RULE. The capture is taken once: a record that names one, finished or still being taken, refuses every later
 // call `capture-taken`, naming when and by whom (the stand-in), and carrying the stored capture to a coordinator of the project it
@@ -181,8 +182,10 @@ class StandIns {
 
   /** A GraphQL error code (review 5770's F1). `_` is a word character, so `text`'s known-word border never falls inside a code: a
    *  code with a known word as one or more of its underscore-separated segments (`ENG_LIMIT`, `RATE_ENG_LIMIT`, `LIMIT_ENG`, team
-   *  key `Eng`) is that word's stand-in whole, exactly as a code that is the word whole is in `text`, so nothing partial of the
-   *  key survives. Any other code goes through `text`; a code's grammar holds no hyphen, so no UUID or identifier is in one. */
+   *  key `Eng`) is that word's stand-in whole, exactly as a code that is the word whole is in `text`. It knows only the words
+   *  registered when it is called: calls are scrubbed in order, so a team key first met in a later call's node is not yet known
+   *  when an earlier call's code is scrubbed, and that code stays verbatim (review 5797's A2; a follow-up wave adds a second
+   *  pass). Any other code goes through `text`; a code's grammar holds no hyphen, so no UUID or identifier is in one. */
   code(c: string): string {
     const runs = `_${c.toLowerCase()}_`;
     const word = this.knownWords().find((w) => runs.includes(`_${w.toLowerCase()}_`));
@@ -259,8 +262,11 @@ export function scrubAttachedCapture(raw: RawCaptureInput, meta: { at: number; p
 
 /** One grammar for all four body fields: letters, digits, `_` and `-`, at most 128 characters, so a name with a dot is refused
  *  here, by its shape (review 5767's A4). For `byId` and `byUuid` it is the linking doors' `IDENTITY_RE` (`policy.ts`,
- *  `routes.ts`). For `project` and `programme` it is stricter than those doors' project check, `isWsProject` (`shared/slug.ts`),
- *  which allows a dot (review 5770's F4): a project whose name has a dot cannot take the capture through this door. */
+ *  `routes.ts`). For `project` and `programme` it differs from those doors' project check, `isWsProject` (`shared/slug.ts`), in
+ *  three ways (review 5770's F4, review 5797's F1): it refuses a dot anywhere, which `isWsProject` allows past the first
+ *  character; it refuses a name past 128 characters, where `isWsProject` has no upper bound; and it accepts a leading `-`, which
+ *  `isWsProject` refuses. Both take letters, digits, `_` and `-` otherwise, and both refuse an empty name. So a project whose
+ *  name has a dot cannot take the capture through this door. */
 const NAME_RE = /^[A-Za-z0-9_-]{1,128}$/;
 const BODY_KEYS = ['byId', 'byUuid', 'programme', 'project'] as const;
 
