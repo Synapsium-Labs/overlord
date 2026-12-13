@@ -4,8 +4,10 @@
 // the DISTINCT issues per (workspace, team key) pair. The count is the team link's evidence (`teamLink.ts`, kind
 // `pr-attachments`). It reads and writes nothing of the repository, so it serves a public repository.
 //
-// OFF BY DEFAULT: nothing calls this reader. It is built and tested on a CONSTRUCTED fixture and is wired into the lane only
-// after the operator's go for one live capture of the answer (`TeamLinkInputs.attached`, `visibilityLane.ts`).
+// WIRED since the one live capture of the answer (#3123): its one caller is the watcher's read step (`watch.ts`, `readAttached`),
+// which asks one due project at a time (`attachedReadDue`, `policy.ts`) and hands the tally to the team link as its `attached`
+// input (`TeamLinkInputs.attached`, `visibilityLane.ts`); `linking-attached-off.test.ts` pins that reach. It is tested on the
+// CONSTRUCTED fixture, which keeps the failure cases, and on the LIVE fixture built from that capture.
 //
 // L4 DELIVERY around `teamLink.ts`'s pure counting (`tallyAttached`, and `attachedAnswer`'s rule that a count is a measurement
 // only when every slot asked answered): this file only asks and hands each slot's answer over; `readAttachedIssues` never throws.

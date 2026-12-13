@@ -19,7 +19,8 @@
 //
 // It is NOT the attached-issues read: it never counts (no capture file names the tally or its answer), and it is reached from
 // the capture door only (both: `linking-attached-capture-reach.test.ts`). It never calls the reader's entry, and nothing builds
-// the team link's inputs from it (`linking-attached-off.test.ts`).
+// the team link's inputs from it: the one builder that passes the attached input is the watcher, from its own read
+// (`linking-attached-off.test.ts`).
 import { runCcrcOp, type CcrcCallDeps, type CcrcOpOutcome } from '../linear/ccrcCall.js';
 import type { LinearRateHold, LinearRateService, LinearRateTaker } from '../linear/rate.js';
 import type { LinearRouteSlot } from '../linear/route.js';

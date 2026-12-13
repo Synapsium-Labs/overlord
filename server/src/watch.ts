@@ -107,8 +107,12 @@ import { DiskLaneStallLane } from './diskLaneStallLane.js';
 import { PressureLane } from './pressureLane.js';
 import { AdaptiveCapLane } from './adaptiveCapLane.js';
 import { VisibilityLane, type TeamLinkInputs } from './linking/visibilityLane.js';
-import { ticketTally } from './linking/teamLink.js';
+import { ticketTally, type AttachedTally } from './linking/teamLink.js';
 import { mergedPullUrls } from './linking/attachedUrls.js';
+import { readAttachedIssues } from './linking/attachedIssues.js';
+import { attachedReadDue, type AttachedReadMark } from './linking/policy.js';
+import { readLinearStore } from './linear/store.js';
+import { routableSlots } from './linear/route.js';
 import { ProjectWalkCache, listProjects, ccdEnding } from './lifecycle.js';
 import { BackupLane } from './backupLane.js';
 import type { BackupHealth } from '../../shared/backup.js';
@@ -1178,9 +1182,16 @@ export class FleetWatcher {
    *  request titles and commits. Written by `prPass` alone and read by the team link; in memory, re-read every sweep. */
   private readonly ticketTallies = new Map<string, ReadonlyMap<string, number>>();
   /** Linear-hierarchy wave 8 (#3123): each project's recent merged pull request URLs (`mergedPullUrls`) from the PR sweep's last
-   *  full read of it, newest first: the URL source of the one capture door and, later, of the issues Linear attaches to them.
+   *  full read of it, newest first: the URL source of the one capture door and of the attached-issues read (`readAttached`).
    *  Written by `prPass` alone, beside the tallies; in memory, re-read every sweep. Nothing here asks Linear. */
   private readonly mergedPulls = new Map<string, readonly string[]>();
+  /** D-8808 (Task 8.3): each project's attached-issues tally as the read last MEASURED it, the team link's `attached` input (an
+   *  unmeasured read keeps the tally before it), and each project's last read, the cadence's input (`attachedReadDue`). Written by
+   *  `readAttached` alone; in memory, so a restarted server reads each project again. */
+  private readonly attachedTallies = new Map<string, AttachedTally>();
+  private readonly attachedReads = new Map<string, AttachedReadMark>();
+  /** D-8808: one attached-issues read at a time; a pass that finds one running skips its own. */
+  private attachedReading = false;
   private readonly projectWalk = new ProjectWalkCache();
   /** D-8126 (A7-5, review 2807 F6): the accounts whose `skill-ensure` call is still running, kept across the self-install
    *  lane's passes so an overdue call still holds its home (`SkillInstallLaneDeps.inFlight`). */
@@ -9373,23 +9384,58 @@ export class FleetWatcher {
       const listed = await listProjects(this.deps.io, this.deps.cfg, records, this.projectWalk);
       const projects = [...new Set(listed.projects.map((p) => p.name))];
       await this.visibilityLane.tick(projects, now);
+      await this.readAttached(projects, now);
       await this.visibilityLane.linkTeams(projects, now, this.teamLinkInputs());
     } catch (e) {
       console.warn(`ccrc-server: visibility project list failed (${e instanceof Error ? e.message.slice(0, 120) : 'unknown'})`);
     }
   }
 
+  /**
+   * D-8808 (Task 8.3): the attached-issues read of the one project `attachedReadDue` names, of its recent merged pull request URLs
+   * (`mergedPulls`), asked of every connected workspace (`routableSlots`) read-only as the ccrc actor, through `runCcrcOp` and the
+   * one rate service (`readAttachedIssues`, the reader's own ask). Its answer is kept for the team link. Nothing is asked without
+   * the Linear services or a coordination store, or while the Linear store cannot be listed (then nothing is marked, so the next
+   * pass asks again). One read at a time. Never throws.
+   */
+  private async readAttached(projects: readonly string[], now: number): Promise<void> {
+    const { coord, cfg, linearRate, linearJournal, linearPolicy, linear } = this.deps;
+    if (this.attachedReading || coord === undefined || linearRate === undefined || linearJournal === undefined || linearPolicy === undefined) return;
+    this.attachedReading = true;
+    try {
+      const known = coord.linkingAll();
+      const due = attachedReadDue(projects.map((project) => ({
+        project, urls: this.mergedPulls.get(project) ?? null, keyed: (known.get(project)?.teamKey ?? null) !== null,
+        last: this.attachedReads.get(project) ?? null,
+      })), now);
+      if (due === null) return;
+      const store = await readLinearStore(cfg.ccrcDir);
+      if (store.kind !== 'listed') return;
+      const answer = await readAttachedIssues({
+        ccrcDir: cfg.ccrcDir, rate: linearRate, journal: linearJournal, policy: linearPolicy, fetch: linear?.fetch, timeoutMs: linear?.timeoutMs,
+      }, routableSlots(store), due.urls);
+      this.attachedReads.set(due.project, { urls: due.urls, at: now, measured: answer !== 'unmeasured' });
+      if (answer !== 'unmeasured') this.attachedTallies.set(due.project, answer);
+    } catch (e) {
+      console.warn(`ccrc-server: attached-issues read failed (${e instanceof Error ? e.message.slice(0, 120) : 'unknown'})`);
+    } finally {
+      this.attachedReading = false;
+    }
+  }
+
   /** Linear-hierarchy wave 8 (#3123): the project's recent merged pull request URLs as the PR sweep last read them, newest first,
-   *  or null when the sweep has read none of this project. The capture door's URL source; not a team link input. */
+   *  or null when the sweep has read none of this project. The capture door's URL source, and the attached-issues read's. */
   mergedPullUrlsOf(project: string): readonly string[] | null {
     return this.mergedPulls.get(project) ?? null;
   }
 
-  /** D-8405: what the team link reads of the PR sweep's memory. */
+  /** D-8405: what the team link reads of the PR sweep's memory, and (D-8808) the attached issues the read last measured (null:
+   *  never measured, so the decision is exactly as it is without the read). */
   private teamLinkInputs(): TeamLinkInputs {
     return {
       tally: (project) => this.ticketTallies.get(project) ?? new Map(),
       slug: (project) => repoLabel(this.projectRepos.get(project)),
+      attached: (project) => this.attachedTallies.get(project) ?? null,
     };
   }
 
