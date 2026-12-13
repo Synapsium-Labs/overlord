@@ -31,7 +31,9 @@ Definition of done (spec §5, copied verbatim in meaning):
 1. On each of a clean Ubuntu 24.04 LTS, Debian 12, Fedora (current) and macOS (current, Apple silicon), the one command,
    one consent and the terminal finish's answers end with a session running on a project, with no other command typed.
 2. On a remote box reached by SSH the same holds, and the printed tunnel line opens the console.
-3. Doctor exits green apart from any WARN the person chose (for example, skipping GitHub).
+3. Doctor exits green apart from any WARN the person chose (for example, skipping GitHub) and two advisory WARNs,
+   named: `snapshot-posture` on a fresh Linux box and `approval-key-colocated` on a one-box install (amended by the
+   operator, 2026-12-13).
 4. From the command to the terminal finish's first question in under 5 minutes on a 50 Mbit/s link, not counting the
    time the person spends answering, measured on each platform above and recorded with the release.
 5. The sizing decider's table test passes (4, 16, 64 and 128 GiB machines and the large box today's numbers were tuned
