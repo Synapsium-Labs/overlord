@@ -11,7 +11,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { DECISION_QUESTIONS } from '../../shared/decisionModel.js';
 import { OP_KEY_HEADER } from '../../shared/continuity-door.js';
 import { ROOT_FOUND_WINDOW_MS } from '../../shared/overlordRequests.js';
-import { MESSAGE_MOVES, isMessageState, type MessageEvent } from '../../shared/operatorMessages.js';
+import { isMessageState, type MessageActor, type MessageEvent } from '../../shared/operatorMessages.js';
+import { messageMove } from '../src/operatorModel/messages.js';
 import { serverActorOf } from '../src/auth/attributionIdentity.js';
 import { refuseRoute } from '../src/refuse.js';
 import { MAIL_TOKEN_HEADER } from '../src/coord/token.js';
@@ -67,12 +68,15 @@ const citationsDouble = (): CitationsDouble => {
         d.moves.push({ id, event, actor, at });
         if (d.mode === 'throw') throw new Error('the private store fell over');
         if (d.mode === 'refuse') return { ok: false, error: 'write-failed', detail: 'the write failed' };
-        // The private store's answer, from the real move table (`MESSAGE_MOVES`): a move with no edge from the message's state is
-        // refused, as `messageMove` refuses it, and a move it takes is kept, so the next read sees it (review 5905 F3).
+        // The private store's answer, from its own decider (`messageMove`, over the real move table and the event's actors): a
+        // move it refuses is refused here, and a move it takes is kept, so the next read sees it (review 5905 F3, review 5918 A2).
         const f = d.facts.get(id);
         const from = f !== undefined && f.kind === 'measured' && f.value !== 'absent' ? f.value.state : 'unknown';
-        const to = isMessageState(from) ? MESSAGE_MOVES[from][event as MessageEvent] : undefined;
-        if (to === undefined || to === 'delivery-stage') return { ok: false, error: 'bad-transition', detail: 'move' };
+        const v = isMessageState(from)
+          ? messageMove({ state: from, queuedAt: null, deliveredAt: null, pickedUpAt: null }, event as MessageEvent, actor as MessageActor)
+          : null;
+        if (v === null || !v.ok) return { ok: false, error: 'bad-transition', detail: 'move' };
+        const to = v.next;
         if (f !== undefined && f.kind === 'measured' && f.value !== 'absent') d.facts.set(id, { ...f, value: { ...f.value, state: to } });
         return { ok: true, value: { id, changed: to !== from, state: to, from } };
       },
@@ -95,7 +99,12 @@ const apps: FastifyInstance[] = [];
 afterEach(async () => { vi.restoreAllMocks(); for (const a of apps.splice(0)) await a.close(); });
 useRigs();
 
-async function harness(o: { decisions?: Parameters<typeof decisionDouble>[1] | 'absent'; rung?: string; citations?: false } = {}): Promise<Harness> {
+/** `onTurn` and `onShortlistLinks` run inside two of the open door's awaits (the citing reads' turn read, and the shortlist's
+ *  touched read, which asks `links` whenever a path is expected), so a case can move the rung while the door waits. */
+async function harness(o: {
+  decisions?: Parameters<typeof decisionDouble>[1] | 'absent'; rung?: string; citations?: false;
+  onTurn?: (rung: { value: string }) => void; onShortlistLinks?: (rung: { value: string }) => void;
+} = {}): Promise<Harness> {
   const rig = await makeRig();
   const app = Fastify({ logger: false });
   apps.push(app);
@@ -117,13 +126,13 @@ async function harness(o: { decisions?: Parameters<typeof decisionDouble>[1] | '
     journal,
     citations: o.citations === false ? undefined : cit.api,
     shortlist: {
-      links: () => [], io: { overlordHistory: async () => { throw new Error('no agent in this fixture'); } } as never,
+      links: () => { o.onShortlistLinks?.(rung); return []; }, io: { overlordHistory: async () => { throw new Error('no agent in this fixture'); } } as never,
       time: { clock: ft.ports.clock, scheduler: ft.ports.scheduler },
     },
     ask: ask?.deps,
     ladder: (() => rungOf(rung.value)) as never,
     isolation: () => ({ kind: 'measured', word: 'shared-user', cause: 'local-mode' }),
-    turn: async () => 'done',
+    turn: async () => { o.onTurn?.(rung); return 'done'; },
     masker: { maskText: (t) => t.split(SECRET).join('[masked]') },
     now: () => NOW,
   };
@@ -287,7 +296,8 @@ describe('the open door (Task B3)', () => {
     h.cit.facts.set(7, settledAt(NOW - 1000));
     const first = await open(h, { cites: [7], summary: 'first' });
     expect(first.statusCode).toBe(200);
-    // The private store's facts are read before the transaction: the loser read `settled` too.
+    // The first open spent message 7 after its commit, so the second reads `spent` and `citationVerdict` refuses it before the
+    // transaction. The case below gives the loser a `settled` read, so its refusal comes from inside the transaction.
     const second = await open(h, { cites: [7], summary: 'second' });
     expect(second.statusCode).toBe(409);
     expect(answerOf(second)).toMatchObject({ ok: false, error: 'said-not-operator', detail: 'spent' });
@@ -296,6 +306,38 @@ describe('the open door (Task B3)', () => {
     expect(h.journal.records.filter((k) => k === 'act-settle')).toHaveLength(1);
     expect(h.journal.records.filter((k) => k === 'act-open-request')).toHaveLength(1);
     expect(h.cit.moves).toHaveLength(1);
+  });
+
+  // Review 5918 F2 (mutant M7): the two cases below reach the insert plan's refusal inside the transaction through the door,
+  // past every read before it, so removing `if (!plan.ok) return stop(insertPlanRefusal(...))` turns each red.
+  it('the race, the loser\'s read before the winner\'s spend: the insert plan refuses root-taken inside the transaction, before any append', async () => {
+    const h = await harness();
+    h.cit.facts.set(7, settledAt(NOW - 1000));
+    const first = await open(h, { cites: [7], summary: 'first' });
+    expect(first.statusCode).toBe(200);
+    // The loser's citing read happened before the winner's spend: it reads `settled`, so `citationVerdict` passes it.
+    h.cit.facts.set(7, settledAt(NOW - 1000));
+    const readsBefore = h.cit.readers.length;
+    const second = await open(h, { cites: [7], summary: 'second' });
+    expect(h.cit.readers.length).toBe(readsBefore + 1);
+    expect(second.statusCode).toBe(409);
+    expect(answerOf(second)).toMatchObject({ ok: false, error: 'said-not-operator', detail: 'spent' });
+    expect(requestCount(h)).toBe(1);
+    expect(h.journal.appends).toBe(1);
+    expect(h.cit.moves).toHaveLength(1);
+  });
+
+  it('a child of a closed parent passes the reads before the transaction and is refused parent-not-open inside it, before any append', async () => {
+    const h = await harness();
+    const root = answerOf(await open(h, { summary: 'the root' })).request!.id;
+    moveRequest(h.rig, root, 'close-unowned');
+    expect(requestById(h.rig.db, root)).toMatchObject({ state: 'done' });
+    const appendsBefore = h.journal.appends;
+    const before = tableCounts(h.rig);
+    const res = await open(h, { summary: 'the child', parentRequestId: root });
+    expect(answerOf(res)).toMatchObject({ ok: false, error: 'bad-transition', detail: 'parent-not-open' });
+    expect(h.journal.appends).toBe(appendsBefore);
+    expect(tableCounts(h.rig)).toEqual(before);
   });
 
   it('the order: the open move carries actId null and the act names the request as opens and as requestId', async () => {
@@ -506,6 +548,35 @@ describe('the open door (Task B3)', () => {
     const res = await open(h, { summary: 'at chat' });
     expect(res.statusCode).toBe(200);
     expect(h.journal.appends).toBe(1);
+  });
+
+  it('at the off rung the open door is refused rung-below, and writes nothing', async () => {
+    const h = await harness({ rung: 'off' });
+    const before = tableCounts(h.rig);
+    const res = await open(h, { summary: 'at off' });
+    expect(res.statusCode).toBe(403);
+    expect(answerOf(res).error).toBe('rung-below');
+    expectNothingWritten(h, before);
+  });
+
+  // Review 5918 F1: the open door re-reads the ladder cell after its last await (the citing reads, the shortlist, the decision
+  // model) and immediately before its transaction, so a lowering that lands while the door waits is honoured.
+  it('a rung lowered to off while the door waits in its citing reads is refused rung-below at the lowered rung, and writes nothing', async () => {
+    const h = await harness({ onTurn: (rung) => { rung.value = 'off'; } });
+    const before = tableCounts(h.rig);
+    const res = await open(h, { summary: 'lowered while waiting' });
+    expect(res.statusCode).toBe(403);
+    expect(answerOf(res)).toMatchObject({ ok: false, error: 'rung-below' });
+    expectNothingWritten(h, before);
+  });
+
+  it('a rung lowered to off while the door waits in the shortlist read is refused rung-below, and writes nothing', async () => {
+    const h = await harness({ onShortlistLinks: (rung) => { rung.value = 'off'; } });
+    const before = tableCounts(h.rig);
+    const res = await open(h, { summary: 'lowered in the shortlist', expectedPaths: [{ project: 'project-a', path: 'src/x.ts' }] });
+    expect(res.statusCode).toBe(403);
+    expect(answerOf(res)).toMatchObject({ ok: false, error: 'rung-below' });
+    expectNothingWritten(h, before);
   });
 
   it('a cited id with no private store is unmeasured and writes nothing', async () => {

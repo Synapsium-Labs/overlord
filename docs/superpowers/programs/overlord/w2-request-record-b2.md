@@ -37,7 +37,12 @@ Measured at `4e55247441` (the operator request doors, #4807), before any test wa
 - **`request-doors-file-of-their-own`.** The plan put the four handlers in `server/src/coord/overlordRoutes.ts`. They are in a new
   file, `server/src/coord/overlordRequestRoutes.ts` (L4), with their deciders in `server/src/coord/overlordRequestDoors.ts` (L1).
   Every box-token Overlord door's routes file is a lane source of its own in the box-token census, and `overlordRoutes.ts` holds
-  the operator's session-gated doors and no lane, so a box-token lane there would have broken the census's split.
+  the operator's session-gated doors and no lane, so a box-token lane there would have broken the census's split. The new file
+  is registered from `server/src/server.ts`, as every other routes file is, not from `server/src/index.ts` as Task B3's file list
+  says, and `server.ts` grows by about 10 net lines (13 added, 3 removed: the import, the registration with its deps, and the
+  gate's ladder read and the turn read each named once, so the doors share them) where the plan's Table 12 gives it growth 0
+  for PR B. The growth guard's cap for the file is 40, and
+  it passes (review 5918 F3).
 - **`body-after-the-gate`.** The plan says "the gate call is the handler's first statement after the body parse". The gate
   census requires that a handler parse only `byId` and `byUuid` before the gate, and read nothing else, so the rest of the body
   is parsed after the gate passes. A bad body is refused before any of the door's own reads and before any append; the gate's
@@ -46,10 +51,14 @@ Measured at `4e55247441` (the operator request doors, #4807), before any test wa
   own literal `app.post` with its own inline `onRequest` and its own literal gate call: the gate census cannot see a route a
   helper registers or a gate call a helper makes.
 - **`ladder-reread-for-the-cell`.** `mayActW2` takes the ladder cell of the door's act kind. The gate's pass does not carry it,
-  so the door re-reads the ladder once (`rungStep` over the gate's own ladder port) and refuses `rung-below` on the cell it reads.
-  Legitimately different from the gate's own read: a TOCTOU re-check. The cell the act records and `mayActW2` decides on is read
-  after the body parse and the door's citing and shortlist reads, nearer the act, so an operator's rung lowering that lands
-  between the gate's step 10 and the act is honoured. Carrying the gate's cell on the pass would act on the older read.
+  so the door re-reads the ladder (`rungStep` over the gate's own ladder port, one reader, `cellNow`) and refuses `rung-below` on
+  the cell it reads. Legitimately different from the gate's own read: a TOCTOU re-check. In all four doors the cell the act
+  records and `mayActW2` decides on is read with no await between that read and the door's transaction: the three move doors
+  read it in their prelude, which their transaction follows with no await, and the open door reads it again after its last
+  await (the citing reads, `readShortlist` and `gatherDecisions`), immediately before its transaction (review 5918 F1). So an
+  operator's rung lowering that lands between the gate's step 10 and the transaction, while the open door waits included, is
+  honoured; two cases lower the rung inside the open door's awaits and are refused at the lowered rung. Carrying the gate's
+  cell on the pass would act on the older read.
 - **`open-act-programme-null`.** The open door's act row has no programme: at open the request is routed to no programme yet.
   The candidates and their goals ride the act's checks.
 - **`move-plan-word-map-consolidated`.** The relay and the doors both mapped a refused move plan to a route word. That map is
@@ -144,19 +153,28 @@ Measured at `4e55247441` (the operator request doors, #4807), before any test wa
 Before #4818, the label store's `parseInline` (`labelQueueStore.ts`, wave 368's file) accepted string values only. A
 `programme.pick` check stores its goals as a list, so `recordPartsOf` read such a record `unreadable` and the routed-to label
 reader skipped it. The case "an owner who accepts the routed request labels the pick record routed-to, through the real label
-reader" was an expected failure (`it.fails`) until that fix landed. #4818 merged during review round 2, and the coordinator's
-mail 61913 asked for the flip: this branch merged `origin/main` and the case is now a plain passing case. It asserts that the
-newest pick records read (none `unreadable`) and that the owner's acceptance labels the pick routed-to `prog-a`. The coordinator's rulings (mails 61597 and 61607): the fix goes in wave 368's
-fix round; this wave keeps the expected failure, and flips it to a passing case once #4818 lands if this wave is still open,
-otherwise the coordinator files the follow-up. The peer packet to that file's holder is mail 61590; its answer confirmed the
-defect at #4818's tip. Call 5289's own case, which reads the act back through `openRequestActChecks` and the routed-to reader
-and asserts the reader does not throw, passes.
+reader" was an expected failure (`it.fails`) until that fix landed. The coordinator had ruled (mails 61597 and 61607) that the
+fix went in wave 368's fix round, that this wave kept the expected failure, and that it flipped the case to a passing one once
+#4818 landed if this wave was still open. The peer packet to that file's holder was mail 61590, and its answer confirmed the
+defect at #4818's tip. #4818 merged during review round 2, and the coordinator's mail 61913 asked for the flip: this branch
+merged `origin/main`, and the case became a plain passing case. It asserted that the newest pick records read (none
+`unreadable`) and that the owner's acceptance labelled the pick routed-to `prog-a`. Call 5289's own case, which reads the act
+back through `openRequestActChecks` and the routed-to reader and asserts the reader does not throw, passed throughout.
 
 ## 7. Deviations
 
-Three numbers were issued to this wave, and three deviations use them. No tracked file may name a number the plans' ledger
-does not yet define (`deviation-refs.test.ts`, the floor seed's case), so the numbers themselves are in the pull request's body
-and the wave-done mail, and the coordinator writes them in on the ledger pull request. In issue order:
+Three numbers were issued to this wave at its brief, and three deviations use them. Until review round 3 the numbers rode only
+the pull request's body and the wave-done mail, because no tracked file may name a number the plans' ledger does not yet define
+(`deviation-refs.test.ts`, the floor seed's case). In review round 3 the coordinator issued five more, one for each §2 slug the
+reviewer asked about, and ruled (mail 61966) that all of them are defined in this pull request, each beside its slug. The
+ruling named `w2-requests.md`'s "Deviations found" section, but `deviation-refs.test.ts`'s floor case counts definitions only in
+plans directly under `docs/superpowers/plans/`, so defined in the `2026-11-16-overlord-w2/` folder they left the guard red
+("a tracked file names D-9646 above the ledger high-water D-9637"). Asked, the coordinator chose a new top-level plan:
+`docs/superpowers/plans/2026-12-13-overlord-request-doors-departures.md` defines all eight, `w2-requests.md` is not edited,
+and the ledger pull request does not define them again. The eight: D-9626 `request-doors-file-of-their-own`, D-9627
+`door-tool-names-underscored` with `escalate-request-door-only`, D-9628 `pick-record-label-read-waits`, D-9642
+`body-after-the-gate`, D-9643 `ladder-reread-for-the-cell`, D-9644 `open-act-programme-null`, D-9645 `pick-goals-a-list` and
+D-9646 `route-file-transactions`. The first three, in issue order:
 
 - **First: `request-doors-file-of-their-own`.** The four request doors live in a routes file of their own,
   `overlordRequestRoutes.ts`, with their deciders in `overlordRequestDoors.ts`, not in `overlordRoutes.ts` as Tasks B3 and B4
@@ -182,7 +200,7 @@ are exact `it(...)` titles.
 | M4 | The move plan stops checking its time and promise are safe counts (follow-up a) | "the move plan refuses a time or a promise that is not a safe count as bad-field" |
 | M5 | The move plan's line verdict is never refused (`&& false`) (follow-up a) | "the move plan refuses an actor id the line refuses when the state word changes, as bad-field" |
 | M6 | The open act writes `requestId` null (call 5289) | "with programme.pick in shadow, the open act is read back through openRequestActChecks and the routed-to label reader with its request and its checks"; "the order: the open move carries actId null and the act names the request as opens and as requestId" |
-| M7 | The open door takes the insert plan's refusal only after the act writer (Task B3 Step 5) | "the race: two opens citing one message give one request and one said-not-operator (spent), refused before any journal append" |
+| M7 | The open door drops the insert plan's refusal arm, `if (!plan.ok) return stop(insertPlanRefusal(...))` (Task B3 Step 5; until review 5918 F2 the race case below was named here, but since round 2's double it is refused before the transaction and survived M7) | "the race, the loser's read before the winner's spend: the insert plan refuses root-taken inside the transaction, before any append"; "a child of a closed parent passes the reads before the transaction and is refused parent-not-open inside it, before any append" |
 | M8 | The open door makes a citing read inside its transaction (Task B3 Step 5) | "the citing read is made before the transaction opens, one ledger line per id" |
 | M9 | An unmeasured citing read is folded into absent (Task B3 Step 5) | "an unreadable private store answers unmeasured, never said-not-operator" |
 | M10 | The move decider's `answered` guard is dropped (Task B4 Step 5) | "drop from needs-you before the operator answers is operator-has-it"; "an unanswered needs-you row is operator-has-it, never bad-transition"; "every refusal leaves the journal append count at zero" |
@@ -198,6 +216,8 @@ are exact `it(...)` titles.
 | M20 | `moveReasonOf` gives drop no reason (F9) | "drops a received request, writing the reason masked", with four other drop cases |
 | M21 | The skill census reads only a doors paragraph's first line again, as before round 2 (F1) | "reads every door of each doors paragraph, however the paragraph wraps"; "gives a door whose first word lands on another row of Table 11.1e its own row instead" |
 | M22 | `escalate request` loses its explicit exception (F1) | "gives each door the word of its wave" |
+| M23 | The open door's ladder read put back where it was: the transaction decides on the prelude's cell, read before the door's awaits (review 5918 F1) | "a rung lowered to off while the door waits in its citing reads is refused rung-below at the lowered rung, and writes nothing"; "a rung lowered to off while the door waits in the shortlist read is refused rung-below, and writes nothing" |
+| M24 | `citationMovesOf` asks `messageMove` as the boot pass, not the citing door, so the event's actor check refuses a child's settle (review 5918 A2) | "a child citation is settled only when not yet settled or spent" |
 
 The act writer pin also carries its mutants in the file, each a case that must stay red: "CONTROL (mutant): a caller in a file
 with no Overlord door is red", "CONTROL (mutant): the word shipped is red", "CONTROL (mutant): a request door row moved to
@@ -205,7 +225,15 @@ another word is red", "CONTROL (mutant): one door's gate call dropped is red", "
 door's row is red", "CONTROL (mutant): the open door writing before its gate is red", "CONTROL (mutant): a writer call outside
 every registration is red", "CONTROL (mutant): a request door row under a shipped word is red at its registration", and,
 from review round 2 (F7), "CONTROL (mutant): the drop door handing the tail another door is red" and "CONTROL (mutant): the
-close door handing the tail a door by a variable is red".
+close door handing the tail a door by a variable is red", and from review round 3 (F5), "CONTROL (mutant): the close door's
+literal call beside a second call by a variable (review 5918 F5) is red". That last control is measured against the pin it
+guards: with the pin's per-segment count put back to round 2's "any literal call" check, the control case is red (F5c in §9).
+
+In review round 3 (review 5918 F2) M1 to M20, M23, M24 and F5c were run again, because round 2 changed the private-store
+double: in a scratch copy of the working tree (a `git ls-files` copy in the session's temp root, never the worktree), each
+mutant applied, its test files run through `ccrc test --local --`, and the file restored before the next. Every one was killed;
+§9 gives each result. M21 and M22 touch only the skill census and its documents, which round 3 did not change, so they stand
+as measured in round 2.
 
 The mutation floors (`sim/mutation-floors.test.ts`, every floor 1): the new set
 "server/src/coord/overlordRequests.ts#movePlanRefusalWord: every mutant is killed, and the score is at least its floor" kills W1

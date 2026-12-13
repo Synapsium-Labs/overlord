@@ -105,6 +105,15 @@ export function registerOverlordRequestRoutes(app: FastifyInstance, deps: Overlo
     return refuseRoute(reply, r.word, { detail: r.detail, ...(r.extra ?? {}) });
   };
 
+  /** Step 10's cell, re-read from the ladder (a TOCTOU re-check of the gate's read): each door reads it with no await between
+   *  the read and its transaction, so a rung lowering that lands after the gate, or while the open door waits, is honoured. */
+  const cellNow = (door: RequestDoorKind): DoorRefusal | Prelude['cell'] => {
+    let ladder: ReturnType<OverlordGateDeps['ladder']>;
+    try { ladder = deps.ladder(); } catch (e) { ladder = { kind: 'unmeasured', why: errText(e) }; }
+    if (ladder.kind === 'unmeasured') return { word: 'unavailable', detail: 'the ladder could not be read' };
+    return doorCellOf(rungStep(ladder.rung.rung, overlordRow(door).ladderClass, door));
+  };
+
   /** The shared prelude after the gate: the operation key and its call hash, the stores, and step 10's cell re-read. */
   const prelude = (req: FastifyRequest, door: RequestDoorKind): DoorRefusal | Prelude => {
     const rawKey = req.headers[OP_KEY_HEADER];
@@ -113,11 +122,7 @@ export function registerOverlordRequestRoutes(app: FastifyInstance, deps: Overlo
     if (callSha256 === null) return { word: 'bad-request', detail: 'the call could not be hashed' };
     if (deps.coord === undefined) return { word: 'unavailable', detail: 'no coordination store' };
     if (deps.journal === undefined) return { word: 'unavailable', detail: 'the act journal is not open' };
-    const row = overlordRow(door);
-    let ladder: ReturnType<OverlordGateDeps['ladder']>;
-    try { ladder = deps.ladder(); } catch (e) { ladder = { kind: 'unmeasured', why: errText(e) }; }
-    if (ladder.kind === 'unmeasured') return { word: 'unavailable', detail: 'the ladder could not be read' };
-    const cell = doorCellOf(rungStep(ladder.rung.rung, row.ladderClass, door));
+    const cell = cellNow(door);
     if (typeof cell !== 'string') return cell;
     return { opKey: rawKey, callSha256, cell, coord: deps.coord, journal: deps.journal };
   };
@@ -209,7 +214,11 @@ export function registerOverlordRequestRoutes(app: FastifyInstance, deps: Overlo
         checks = [];
       }
     }
-    // 3. One transaction: decide, then apply (§6). A refusal throws `Stop` and rolls it back; nothing was appended.
+    // 3. One transaction: decide, then apply (§6). A refusal throws `Stop` and rolls it back; nothing was appended. Step 10's cell
+    // is read again here, after the door's last await and with none before the transaction, and the transaction decides on it
+    // (review 5918 F1): a rung lowered while the door waited in the reads above is honoured.
+    const cell = cellNow('open-request');
+    if (typeof cell !== 'string') return answerRefusal(reply, cell, 'open-request');
     const isolation = deps.isolation();
     let written: { readonly row: RequestRow; readonly actId: number };
     try {
@@ -224,12 +233,12 @@ export function registerOverlordRequestRoutes(app: FastifyInstance, deps: Overlo
         const natural = actNaturalKey('open-request', links.target);
         if (natural === null) return stop({ word: 'internal', detail: 'the act has no natural key' });
         const answer = mayActW2('open-request', null, { programme: null, startedBy: null },
-          requestActGathered({ strength: g.caller.actor.strength, isolation, cell: pre.cell, naturalKey: natural.key, generation: g.generation!.id }), now);
+          requestActGathered({ strength: g.caller.actor.strength, isolation, cell, naturalKey: natural.key, generation: g.generation!.id }), now);
         if (answer.kind !== 'allowed') return stop(mayActRefusal(answer));
         const applied = applyRequestInsertInTx(coord.db, plan.plan);
         const texts = requestActTexts({ kind: 'open', summary });
         const act = writeActInTx(coord.db, pre.journal, {
-          ...actBase(g, 'open-request', pre, isolation), ...links, ...texts, allow: answer.allow, checks,
+          ...actBase(g, 'open-request', { ...pre, cell }, isolation), ...links, ...texts, allow: answer.allow, checks,
         }, now);
         if (!act.ok) return stop(actWriteRefusal(act.error));
         return { row: applied.row, actId: act.act.id };

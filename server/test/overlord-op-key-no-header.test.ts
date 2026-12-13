@@ -194,8 +194,9 @@ const EXPECTED: Record<string, Record<string, Seen | Seen[]>> = {
   'timer-list': { ...READ, other: HOOK },
   'timer-cancel': { ...WRITE, other: HOOK },
   // The request doors (W2 request record PR B): every row carries `overlord-route-v1`, which no server holds yet, so the
-  // Overlord's own call refuses at step 2 in every situation, before the fence or the witness is read, and another session
-  // is refused at step 1 first. None existed on `main` at ec0c856580; these are measured on this branch.
+  // Overlord's own call refuses at step 2 in every situation, and another session is refused at step 1 first. The gate runner
+  // reads its plain facts (the registry, the designation, the fence, the operation key, the witness and the act count) before
+  // the gate decides, so step 2's refusal comes after those reads and before any append (review 5918 F4). None existed on `main` at ec0c856580; these are measured on this branch.
   'open-request': UNSHIPPED,
   'drop-request': UNSHIPPED,
   'close-request': UNSHIPPED,

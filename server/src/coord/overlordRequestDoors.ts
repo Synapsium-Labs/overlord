@@ -25,7 +25,8 @@ import type { DecisionFields } from './decisionModel.js';
 import type { IsolationRead } from '../../../shared/isolation.js';
 import type { RouteRefusal } from '../../../shared/refusal.js';
 import type { CallerStrength } from '../../../shared/overlord-identity.js';
-import { MESSAGE_MOVES, isMessageState } from '../../../shared/operatorMessages.js';
+import { isMessageState } from '../../../shared/operatorMessages.js';
+import { messageMove } from '../operatorModel/messages.js';
 import {
   citationVerdict, closeUnownedVerdict, movePlanRefusalWord, type CitationFact, type CloseUnownedAnswer,
 } from './overlordRequests.js';
@@ -189,9 +190,11 @@ export const moveReasonOf = (b: MoveRequestBody): 'dropped' | EscalateReason | n
   (b.door === 'drop-request' ? 'dropped' : b.door === 'escalate-request' ? b.reason : null);
 
 /** After the open door's commit, the private-store move each citation takes (Task B3, §6): a root request spends what it
- *  cites; a child settles any other citation not yet settled. A move the real move table (`MESSAGE_MOVES`) has no edge for,
- *  a child's citation the root has already spent or one already settled, is no move at all, so the door never asks the
- *  store for a move it refuses (review 5905 F3). A citation whose fact was not read as a known state is left alone too. */
+ *  cites; a child settles any other citation not yet settled. A move the private store's own decider (`messageMove`, over the
+ *  move table and the event's actors) refuses for the `citing-door` actor, a child's citation the root has already spent or one
+ *  already settled, is no move at all, so the door never asks the store for a move it refuses (review 5905 F3, review 5918 A2).
+ *  A citation whose fact was not read as a known state is left alone too. Spend and settle never land on the delivery stage, so
+ *  the delivery stamps the fact does not carry are passed as null. */
 export function citationMovesOf(cites: readonly { readonly messageId: number; readonly root: boolean }[],
   facts: ReadonlyMap<number, CitationFact>): Array<{ readonly messageId: number; readonly event: 'spend' | 'settle' }> {
   const out: Array<{ readonly messageId: number; readonly event: 'spend' | 'settle' }> = [];
@@ -199,7 +202,7 @@ export function citationMovesOf(cites: readonly { readonly messageId: number; re
     const event = c.root ? 'spend' : 'settle';
     const fact = facts.get(c.messageId);
     if (fact === undefined || fact.read !== 'ok' || !isMessageState(fact.state)) continue;
-    if (MESSAGE_MOVES[fact.state][event] === undefined) continue;
+    if (!messageMove({ state: fact.state, queuedAt: null, deliveredAt: null, pickedUpAt: null }, event, 'citing-door').ok) continue;
     out.push({ messageId: c.messageId, event });
   }
   return out;
