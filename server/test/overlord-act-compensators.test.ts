@@ -15,9 +15,7 @@ const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '.
 const SRC = path.join(REPO, 'server/src');
 
 /** Doors a later piece registers, each with that piece. Shrink-only: a door that becomes registered leaves this list. */
-const LATER_DOORS: Readonly<Record<string, string>> = {
-  'POST /api/overlord/requests': 'request record B (the W2 index, Table W2)',
-};
+const LATER_DOORS: Readonly<Record<string, string>> = {};
 
 const VERBS = new Set(['get', 'post', 'put', 'delete']);
 function sourcesUnder(dir: string): string[] {
@@ -66,7 +64,8 @@ describe('the compensators', () => {
   });
   it('LATER_DOORS is exactly today\'s list, so a new entry is a deliberate edit of this pin (review 4135 F5)', () => {
     // Each entry leaves when its door registers (the case above reds then): the request record's door with request record B.
-    expect(Object.keys(LATER_DOORS)).toEqual(['POST /api/overlord/requests']);
+    // Empty since the request doors (W2 request record PR B) registered `POST /api/overlord/requests`.
+    expect(Object.keys(LATER_DOORS)).toEqual([]);
   });
   it('the team link\'s compensator is the operator\'s relink, registered today (call 1816)', () => {
     expect(OVERLORD_ACT_KINDS['link-team'].compensator).toBe('operator-relink');

@@ -78,6 +78,9 @@ export interface OverlordRequestRoutesDeps {
   readonly now: () => number;
 }
 
+/** The gate's pass, as a door holds it after its own gate call. */
+type GatePass = Extract<Awaited<ReturnType<ReturnType<typeof overlordGateRun>>>, { kind: 'pass' }>;
+
 /** What every door holds once its prelude passed: the operation key and the call's hash, step 10's cell, and the two stores. */
 interface Prelude {
   readonly opKey: string; readonly callSha256: string; readonly cell: ActWrite['cell'];
@@ -94,11 +97,7 @@ const errText = (e: unknown): string => (e instanceof Error ? e.message : String
 const requestView = (r: RequestRow): { id: number; state: string; revision: number } => ({ id: r.id, state: r.state, revision: r.revision });
 
 export function registerOverlordRequestRoutes(app: FastifyInstance, deps: OverlordRequestRoutesDeps): void {
-  const onRequest = (label: string) => async (req: FastifyRequest, reply: FastifyReply) => {
-    const verdict = checkMailToken(deps.mailToken(), req.headers[MAIL_TOKEN_HEADER], label);
-    if (verdict !== 'ok') return refuseRoute(reply, 'unauthenticated', { detail: TOKEN_DETAIL[verdict] });
-    return undefined;
-  };
+  const RATE = { rateLimit: { max: 600, timeWindow: '1 minute' } };
   const answerRefusal = (reply: FastifyReply, r: DoorRefusal & { readonly extra?: Readonly<Record<string, unknown>> }, door: RequestDoorKind): FastifyReply => {
     if (r.word === 'internal') console.warn(`ccrc-server: overlord request door ${door}: refused internal: ${r.detail}`);
     return refuseRoute(reply, r.word, { detail: r.detail, ...(r.extra ?? {}) });
@@ -122,7 +121,7 @@ export function registerOverlordRequestRoutes(app: FastifyInstance, deps: Overlo
   };
 
   /** The act row's fields every door shares, less what each door's own act carries. */
-  const actBase = (pass: Extract<Awaited<ReturnType<ReturnType<typeof overlordGateRun>>>, { kind: 'pass' }>, door: RequestDoorKind,
+  const actBase = (pass: GatePass, door: RequestDoorKind,
     p: { opKey: string; callSha256: string; cell: ActWrite['cell'] }, isolation: IsolationRead) => {
     const gen = pass.generation!;
     return {
@@ -142,8 +141,12 @@ export function registerOverlordRequestRoutes(app: FastifyInstance, deps: Overlo
    * and revision, the act's id, the shortlist, and each decision check's mark.
    */
   app.post('/api/overlord/requests', {
-    config: { rateLimit: { max: 600, timeWindow: '1 minute' } },
-    onRequest: onRequest('POST /api/overlord/requests'),
+    config: RATE,
+    onRequest: async (req: FastifyRequest, reply: FastifyReply) => {
+      const verdict = checkMailToken(deps.mailToken(), req.headers[MAIL_TOKEN_HEADER], 'POST /api/overlord/requests');
+      if (verdict !== 'ok') return refuseRoute(reply, 'unauthenticated', { detail: TOKEN_DETAIL[verdict] });
+      return undefined;
+    },
   }, async (req, reply) => {
     const c = callerOf(req.body);
     if (!c.ok) return refuseRoute(reply, 'bad-request', { detail: 'byId and byUuid' });
@@ -248,15 +251,10 @@ export function registerOverlordRequestRoutes(app: FastifyInstance, deps: Overlo
 
   // ------------------------------------------------------------------------------------------------------------- the move doors
 
-  const moveDoor = (door: RequestMoveDoor, path: string) => app.post(path, {
-    config: { rateLimit: { max: 600, timeWindow: '1 minute' } },
-    onRequest: onRequest(`POST ${path}`),
-  }, async (req, reply) => {
-    const c = callerOf(req.body);
-    if (!c.ok) return refuseRoute(reply, 'bad-request', { detail: 'byId and byUuid' });
-    const g = await deps.gate(req, reply, door, { sessionId: c.id, uuid: c.uuid, uuidField: 'byUuid' });
-    if (g.kind === 'refused' || g.kind === 'replay') return reply;
-    if (g.kind !== 'pass' || g.generation === null) return refuseRoute(reply, 'unavailable', { detail: 'the gate did not pass the call' });
+  /** A move door's work after its gate passed: the three doors' handlers each make their own gate call (the gate census reads
+   *  that call in the handler, `overlord-gate-census.test.ts`), then hand the pass here. */
+  const moveAfterGate = (req: FastifyRequest, reply: FastifyReply, door: RequestMoveDoor, g: GatePass): FastifyReply => {
+    if (g.generation === null) return refuseRoute(reply, 'unavailable', { detail: 'the gate did not pass the call' });
     const id = requestIdParam((req.params as { id?: unknown }).id);
     if (id === null) return refuseRoute(reply, 'not-found', { detail: 'request' });
     const parsed = parseMoveRequestBody(door, req.body);
@@ -267,7 +265,6 @@ export function registerOverlordRequestRoutes(app: FastifyInstance, deps: Overlo
     const { coord } = pre;
     const now = deps.now();
     const isolation = deps.isolation();
-    const { move, actor } = REQUEST_DOOR_MOVES[door];
     const reason = body.door === 'drop-request' ? deps.masker.maskText(body.reason) : null;
     let out: { readonly row: RequestRow; readonly move: string; readonly actId: number };
     try {
@@ -279,11 +276,16 @@ export function registerOverlordRequestRoutes(app: FastifyInstance, deps: Overlo
           const h = closeDoorHeldBy(row, answeredSinceNeedsYou(movesOf(coord.db, id)));
           if (h !== null) return stop(h, { ...held(row), lastMove: movesOf(coord.db, id).at(-1) ?? null });
         }
-        const plan = planRequestMoveInTx(coord.db, {
-          id, move, actor, actorId: actor === 'server' ? 'server' : g.caller.sessionId, at: now, expectRevision: body.revision,
-          reason: body.door === 'drop-request' ? 'dropped' : body.door === 'escalate-request' ? body.reason : null, promiseAt: null,
+        const common = {
+          id, at: now, expectRevision: body.revision, promiseAt: null,
+          reason: body.door === 'drop-request' ? 'dropped' : body.door === 'escalate-request' ? body.reason : null,
           set: reason === null ? {} : { closeNote: reason },
-        });
+        } as const;
+        // The close door's `close-unowned` is the server's move (slug close-unowned-is-its-own-move); drop and escalate are the
+        // Overlord's. Each call passes its actor as a literal (`request-move-callers.test.ts`).
+        const plan = door === 'close-request'
+          ? planRequestMoveInTx(coord.db, { ...common, move: 'close-unowned', actor: 'server', actorId: 'server' })
+          : planRequestMoveInTx(coord.db, { ...common, move: REQUEST_DOOR_MOVES[door].move, actor: 'overlord', actorId: g.caller.sessionId });
         if (!plan.ok) {
           const r = movePlanRefusal(plan.why);
           return stop(r, r.word === 'operator-has-it' && plan.row !== null ? { ...held(plan.row), lastMove: plan.lastMove } : undefined);
@@ -314,9 +316,56 @@ export function registerOverlordRequestRoutes(app: FastifyInstance, deps: Overlo
       return refuseRoute(reply, 'internal', { detail: 'the transaction failed' });
     }
     return reply.code(200).send({ ok: true, request: requestView(out.row), move: out.move, act: { id: out.actId } });
+  };
+
+  /** `POST /api/overlord/requests/:id/drop { byId, byUuid, revision, reason }`: `drop`, the reason masked onto the close note. */
+  app.post('/api/overlord/requests/:id/drop', {
+    config: RATE,
+    onRequest: async (req: FastifyRequest, reply: FastifyReply) => {
+      const verdict = checkMailToken(deps.mailToken(), req.headers[MAIL_TOKEN_HEADER], 'POST /api/overlord/requests/:id/drop');
+      if (verdict !== 'ok') return refuseRoute(reply, 'unauthenticated', { detail: TOKEN_DETAIL[verdict] });
+      return undefined;
+    },
+  }, async (req, reply) => {
+    const c = callerOf(req.body);
+    if (!c.ok) return refuseRoute(reply, 'bad-request', { detail: 'byId and byUuid' });
+    const g = await deps.gate(req, reply, 'drop-request', { sessionId: c.id, uuid: c.uuid, uuidField: 'byUuid' });
+    if (g.kind === 'refused' || g.kind === 'replay') return reply;
+    if (g.kind !== 'pass') return refuseRoute(reply, 'unavailable', { detail: 'the gate did not pass the call' });
+    return moveAfterGate(req, reply, 'drop-request', g);
   });
 
-  moveDoor('drop-request', '/api/overlord/requests/:id/drop');
-  moveDoor('close-request', '/api/overlord/requests/:id/close');
-  moveDoor('escalate-request', '/api/overlord/requests/:id/escalate');
+  /** `POST /api/overlord/requests/:id/close { byId, byUuid, revision }`: `close-unowned` by the server, behind the close guards. */
+  app.post('/api/overlord/requests/:id/close', {
+    config: RATE,
+    onRequest: async (req: FastifyRequest, reply: FastifyReply) => {
+      const verdict = checkMailToken(deps.mailToken(), req.headers[MAIL_TOKEN_HEADER], 'POST /api/overlord/requests/:id/close');
+      if (verdict !== 'ok') return refuseRoute(reply, 'unauthenticated', { detail: TOKEN_DETAIL[verdict] });
+      return undefined;
+    },
+  }, async (req, reply) => {
+    const c = callerOf(req.body);
+    if (!c.ok) return refuseRoute(reply, 'bad-request', { detail: 'byId and byUuid' });
+    const g = await deps.gate(req, reply, 'close-request', { sessionId: c.id, uuid: c.uuid, uuidField: 'byUuid' });
+    if (g.kind === 'refused' || g.kind === 'replay') return reply;
+    if (g.kind !== 'pass') return refuseRoute(reply, 'unavailable', { detail: 'the gate did not pass the call' });
+    return moveAfterGate(req, reply, 'close-request', g);
+  });
+
+  /** `POST /api/overlord/requests/:id/escalate { byId, byUuid, revision, reason }`: `escalate` to `needs-you`; no mail. */
+  app.post('/api/overlord/requests/:id/escalate', {
+    config: RATE,
+    onRequest: async (req: FastifyRequest, reply: FastifyReply) => {
+      const verdict = checkMailToken(deps.mailToken(), req.headers[MAIL_TOKEN_HEADER], 'POST /api/overlord/requests/:id/escalate');
+      if (verdict !== 'ok') return refuseRoute(reply, 'unauthenticated', { detail: TOKEN_DETAIL[verdict] });
+      return undefined;
+    },
+  }, async (req, reply) => {
+    const c = callerOf(req.body);
+    if (!c.ok) return refuseRoute(reply, 'bad-request', { detail: 'byId and byUuid' });
+    const g = await deps.gate(req, reply, 'escalate-request', { sessionId: c.id, uuid: c.uuid, uuidField: 'byUuid' });
+    if (g.kind === 'refused' || g.kind === 'replay') return reply;
+    if (g.kind !== 'pass') return refuseRoute(reply, 'unavailable', { detail: 'the gate did not pass the call' });
+    return moveAfterGate(req, reply, 'escalate-request', g);
+  });
 }

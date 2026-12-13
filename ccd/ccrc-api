@@ -21,7 +21,7 @@
 #     this process's caller does not supply. Absent, it REFUSES; it never guesses
 #     a host. (A worker guessed one on 2026-08-25 and reported success against
 #     nothing.)
-#   * The route comes from ROUTES below, one-hundred-and-twenty-seven rows, and nothing else; the
+#   * The route comes from ROUTES below, one-hundred-and-thirty-one rows, and nothing else; the
 #     four claimant rows name the question door family's template, their only
 #     door since the old ones were retired (D-7324), refused here, unsent, when a
 #     current cap file says the server lacks `questions-v1` (D-7328); `runs
@@ -31,8 +31,9 @@
 #     `capability-missing` for `plan-phases-v1` (programme work map WM0), `plan ticket-done` the same for
 #     `plan-ticket-done-v1` (WM1), and `plan take` and `plan triage` the same for `plan-inbound-v1` (D-8736), these four rows
 #     from one table gate (D-8183), the three
-#     `timer` rows `capability-missing` for `timers-v1` (Overlord W1a, the timers piece), and the four
-#     `request` rows `capability-missing` for `overlord-route-v1` (Overlord W2, the coordinator's request doors);
+#     `timer` rows `capability-missing` for `timers-v1` (Overlord W1a, the timers piece), and the eight
+#     `request` rows `capability-missing` for `overlord-route-v1` (Overlord W2, the coordinator's request doors
+#     and the Overlord's);
 #     the two `gateway` rows carry the launch credential (below).
 #   * The only caller-supplied text that ever reaches a URL is an id or a query
 #     value the row itself declares, each validated against `SAFE_RE` BEFORE the
@@ -153,7 +154,7 @@ SAFE_RE='^[A-Za-z0-9_-]+$'
 # (`/api/questions/<ask|approval>-{id}/<rule|release>`): from Q3j it was their
 # fifth field, sent only while the server advertised `questions-v1` (D-7325), and
 # since the old doors were retired it is their path (D-7324). Every row has four.
-# One-hundred-and-twenty-seven rows, and that word is SCANNED: `server/test/ccrc-api.test.ts`
+# One-hundred-and-thirty-one rows, and that word is SCANNED: `server/test/ccrc-api.test.ts`
 # derives the count from the table below and reds if this line or the bullet at
 # the top of this file states a different one. The original rows were chosen on
 # 2026-08-26 by measuring the skill corpora; the standing executable-corpus
@@ -319,6 +320,15 @@ declare -A ROUTES=(
   [request.decline]='POST|/api/requests/{id}/decline|yes|-'
   [request.blocked]='POST|/api/requests/{id}/blocked|yes|-'
   [request.failed]='POST|/api/requests/{id}/failed|yes|-'
+  # The Overlord's four request doors (Overlord W2, request record PR B): it opens a request (citing operator messages or none),
+  # and drops, closes or escalates one it holds. Each takes its body on `--json -`, attributed to this pane by the rule above (a
+  # body that names `byId` or `byUuid` is refused, unsent), and is refused unsent by the same `overlord-route-v1` gate. The `{id}`
+  # is the REQUEST's id. The door process calls them with the fence's headers; the server refuses each `capability-missing` until
+  # it advertises the word.
+  [request.open]='POST|/api/overlord/requests|no|-'
+  [request.drop]='POST|/api/overlord/requests/{id}/drop|yes|-'
+  [request.close]='POST|/api/overlord/requests/{id}/close|yes|-'
+  [request.escalate]='POST|/api/overlord/requests/{id}/escalate|yes|-'
   # Comments on a document section, the coordinator's side (spec 2026-11-30 §7, SC3): `comments list <programme>` lists the
   # programme's comments not yet answered (ids, documents, pins, lines, states, times: no words and no label); `comments read
   # <id>` prints the comment's envelope as served, its words inside a fence of their own, and records it Read; `comments answer

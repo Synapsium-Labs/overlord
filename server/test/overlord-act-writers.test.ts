@@ -7,13 +7,35 @@
 //   decider's run-time check inside the write (`overlord-acts-store.test.ts`).
 // - `settleActInTx` has no caller in `server/src` outside the store: the settling lane and its boot pass (act rows B) add the
 //   first, and replace that half of this pin.
-// - AT MERGE NO PRODUCTION CALLER EXISTS. The act journal (act journal A) implements the writer's port, and the first caller
-//   waits for act journal B: no act writer gains a production caller before B's adoption is on main (act journal A's note,
-//   section 8, limit 7). The census holds that there is none today, and holds every caller to the rule above once there is one.
+// - EVERY PRODUCTION CALLER SITS BEHIND `overlord-route-v1` (W2 request record PR B, which replaces "at merge no production caller
+//   exists"; the coordinator's ruling on the first caller). The act journal (act journal A) implements the writer's port, and no
+//   act writer may write on a running server before act journal B's adoption is on main (act journal A's note, section 8, limit
+//   7). The request doors are the first callers, and every door row their file registers carries `overlord-route-v1`, a word no
+//   server advertises yet, so the gate refuses each call `capability-missing` at step 2, before the writer is reached. The census
+//   holds the callers to exactly the files whose every Overlord row carries that unshipped word: a caller in another file, a
+//   row of the file under another word, or the word shipped, each reds it. `overlord-route-v1` must not ship before act journal
+//   B's adoption.
 import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { ALL, rel } from './single-definition/helpers.js';
 import { ts } from './scan/parse.js';
+import { OVERLORD_DOORS, type DoorRow } from '../src/coord/overlordDoors.js';
+import { SERVER_CAPS } from '../../shared/api.js';
+
+/** The word every production caller's file must sit behind until act journal B's adoption (this file's header). */
+const FIRST_CALLER_WORD = 'overlord-route-v1';
+/** Every problem with the act writers' production callers: a caller whose file registers no Overlord door, one with a door under
+ *  another word, or the word shipped while any caller exists. Pure, so a planted table proves each arm fires. */
+export function callerGateProblems(callers: readonly string[], rows: readonly DoorRow[], caps: readonly string[]): string[] {
+  const out: string[] = [];
+  for (const file of callers) {
+    const mine = rows.filter((r) => r.group === 'overlord' && r.file === file);
+    if (mine.length === 0) out.push(`${file} writes acts and registers no Overlord door behind ${FIRST_CALLER_WORD}`);
+    for (const r of mine) if (r.group === 'overlord' && r.word !== FIRST_CALLER_WORD) out.push(`${file}: ${r.method} ${r.path} carries ${r.word}`);
+  }
+  if (callers.length > 0 && caps.includes(FIRST_CALLER_WORD)) out.push(`${FIRST_CALLER_WORD} ships while the act writer has production callers`);
+  return out;
+}
 
 const STORE = 'server/src/coord/overlordActsStore.ts';
 const WRITE = 'writeActInTx';
@@ -112,9 +134,20 @@ describe('every act write passes the allow its own function took from the decide
     expect(SERVER_SRC.length).toBeGreaterThan(200);
     expect(SERVER_SRC.flatMap((f) => writerProblems(rel(f), readFileSync(f, 'utf8')))).toEqual([]);
   });
-  it('at merge no production caller exists: the first caller waits for act journal B', () => {
+  it('every production caller sits behind overlord-route-v1: the request doors file alone, every one of its rows under the unshipped word', () => {
     const callers = SERVER_SRC.filter((f) => rel(f) !== STORE && NAMED.test(readFileSync(f, 'utf8'))).map(rel);
-    expect(callers).toEqual([]);
+    expect(callers).toEqual(['server/src/coord/overlordRequestRoutes.ts']);
+    expect(callerGateProblems(callers, Object.values(OVERLORD_DOORS), SERVER_CAPS)).toEqual([]);
+  });
+  it.each([
+    ['a caller in a file with no Overlord door', ['server/src/coord/planted.ts'], SERVER_CAPS, /registers no Overlord door/],
+    ['the word shipped', ['server/src/coord/overlordRequestRoutes.ts'], [...SERVER_CAPS, FIRST_CALLER_WORD], /ships while/],
+  ] as const)('CONTROL (mutant): %s is red', (_name, callers, caps, re) => {
+    expect(callerGateProblems(callers, Object.values(OVERLORD_DOORS), caps).join('\n')).toMatch(re);
+  });
+  it('CONTROL (mutant): a request door row moved to another word is red', () => {
+    const rows = Object.values(OVERLORD_DOORS).map((r) => (r.group === 'overlord' && r.path === '/api/overlord/requests/:id/drop' ? { ...r, word: 'overlord-v1' } : r));
+    expect(callerGateProblems(['server/src/coord/overlordRequestRoutes.ts'], rows, SERVER_CAPS).join('\n')).toMatch(/carries overlord-v1/);
   });
   it('the store itself defines both writers', () => {
     const src = readFileSync(SERVER_SRC.find((f) => rel(f) === STORE)!, 'utf8');

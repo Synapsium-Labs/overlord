@@ -10,7 +10,7 @@
 //   read and the rule has one home.
 // - The words: a refused insert plan, a refused move plan (`movePlanRefusalWord`), a may-act answer and an act writer's refusal,
 //   each to its route word. The close door's operator-has-it guard (F5) and `closeUnownedVerdict` (RQ12).
-// - The act: the fields `writeActInTx` takes, from the gate's pass, the gathered facts and the door's own row, and the may-act
+// - The act: the fields the act writer takes, from the gate's pass, the gathered facts and the door's own row, and the may-act
 //   facts W2 gathers (`W2Gathered`). The open door's act names its new request twice, as `opens` and as `requestId` (the
 //   coordinator's call 5289), and carries the decision checks it asked, so the routed-to label reader finds them.
 // - The `programme.pick` ask (RQ15, F15): the masked summary quoted, the candidates' slugs, and each one's goals text quoted
@@ -274,9 +274,6 @@ export function requestActTexts(b: { readonly kind: 'open'; readonly summary: st
   if (b.door === 'escalate-request') return { summary: b.reason, why: b.reason };
   return { summary: 'closed unowned', why: 'closed unowned' };
 }
-
-/** Every act kind of these doors in the act catalogue; a door row names one of them. */
-export const REQUEST_DOOR_ACTS: readonly OverlordActKind[] = ['open-request', 'drop-request', 'close-request', 'escalate-request'];
 
 // ------------------------------------------------------------------------------------------------------------- the pick ask
 

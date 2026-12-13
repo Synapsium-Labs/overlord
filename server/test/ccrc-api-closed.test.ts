@@ -500,7 +500,10 @@ describe('the client stays closed', () => {
     // door's rule (a body naming either key refused, the pane's pair appended last) and `work-state.show` the pair in its query.
     // The one attached-issues capture's row (linear-hierarchy wave 8) to one hundred and twenty-seven: `linking.capture` takes the
     // linking doors' rule (a body naming either key refused, the pane's pair appended last).
-    expect(routeKeys().size).toBe(127);
+    // The Overlord's four request doors (request record PR B) to one hundred and thirty-one: `request.open`, `request.drop`,
+    // `request.close` and `request.escalate` take the coordinator's request rows' rule (a body naming either key refused, the
+    // pane's pair appended last).
+    expect(routeKeys().size).toBe(131);
     // The call record's fill is the one that REFUSES a caller's identity (D-8126): it tests the stripped copy for both keys and
     // refuses, then derives the pair from the pane and appends it LAST, byId then byUuid (review 2039 F7, review 3245 A2). Each
     // slice below ends at its own block's closing `fi`, so a later block's splice (`runs.review-rounds`) cannot satisfy it

@@ -1633,7 +1633,7 @@ step 10 of
      named here, derived from `gate.ts`'s own EXEMPT reasons (D-1233/D-1234). -->
 
 What is gated, and what is not: **everything except** `/health` (deploy's own
-liveness gate reads the shipped sha out of it), the one hundred and thirty-one machine lanes the
+liveness gate reads the shipped sha out of it), the one hundred and thirty-five machine lanes the
 fleet host reaches (thirty-nine box-token-consulting coordination routes plus
 the Linear proxy's routes under `/api/linear/proxy/`, which a session's `ccrc-api linear`
 verbs call and which refuse any call without the token whatever `CCRC_AUTH` says,
@@ -1665,7 +1665,9 @@ history door (`POST /api/overlord/history`, a read whose search words ride the b
 since board B2, so a read is attributed to the Overlord, not proven its own), the
 Overlord's cursor read of the sequence (`GET /api/overlord/sequence`, server words and ids only, behind the same gate, its row not
 fenced), the Overlord's board (`GET /api/overlord/board`, one composed read of the fleet, ids, counts and marked one-liners, behind
-the same gate, its row not fenced), the Overlord's act read (`GET /api/acts`, a coordinator's few word-free fields with the token, asked first, the
+the same gate, its row not fenced), the Overlord's request doors (`POST /api/overlord/requests` and
+`POST /api/overlord/requests/:id/{drop,close,escalate}`, attributed, then behind the same gate and its fence, each refused
+`capability-missing` until the server advertises `overlord-route-v1`), the Overlord's act read (`GET /api/acts`, a coordinator's few word-free fields with the token, asked first, the
 console's view of each row with a session; its Seen door, `POST /api/acts/:id/seen`, is gated, behind a session), the coordinator's
 section comment doors (`GET /api/programmes/:slug/doc-comments`, `POST /api/doc-comments/:id/read` and
 `POST /api/doc-comments/:id/answer`, attributed and owned; a comment's words reach the coordinator only inside the read's fenced
