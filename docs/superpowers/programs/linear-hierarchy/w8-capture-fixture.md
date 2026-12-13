@@ -88,8 +88,19 @@ What the read keeps, in memory:
 A restarted server reads each project again.
 
 Nothing is asked without the Linear services or a coordination store. While the Linear store cannot be listed, nothing
-is marked, so the next pass asks again. A read costs at most one call per URL per workspace (ten URLs, so ten calls a
-workspace), for one project a pass, through the sync lane's budget.
+is marked, so the next pass asks again.
+
+**What a read costs is an estimate, not a measurement** (review 5894's A2). Counted from the code: a read asks each
+workspace once per URL, so at most ten calls a workspace (twenty on the fixture), for one project a pass. A workspace
+stops at its first failure word. Every call is a `sync`-lane ask of that workspace's slot
+(`LINEAR_LANE_CALLS_PER_HOUR.sync`, 200 an hour, 50 after a restart). So in the worst case, where every pass finds a
+project due, the PR sweep's two-minute beat could ask up to 300 calls a slot an hour. That is more than the lane holds,
+and the rate service would then refuse the surplus, which the read keeps as unmeasured. In steady state a project is due
+once a day, or when its ten newest merged URLs change, so the expected spend is far lower. No live read has run (the live
+project is keyed), so neither number is measured. To measure it, run the read on a box with an unkeyed project and Linear
+connected, and read the rate service's `sync` lane for each slot before and after a pass: the level its `take` refills
+and spends, against `LINEAR_LANE_CALLS_PER_HOUR.sync`. Over an hour, also count the admitted and refused takes for the
+read's ask (`op: 'attachmentsForUrl'`, `pass: 'team-link'`).
 
 ## Red, then green
 
@@ -148,6 +159,52 @@ deferral reverted locally (`scrubCall` scrubbing its codes at once, as before `w
 
 The case whose code holds a word known earlier passes either way, as it pins. The policy file was restored and checked
 byte-equal, and the comment now names all four. Comment only.
+
+## Fix round 1 (review 5894)
+
+The review found two cases in `linking-attached-wiring.test.ts` that could not go red. The wired behaviour was right,
+but the cases would not have caught a break. It also gave four smaller points. The coordinator ruled that a
+watcher-level "asked once" pin is wanted, because the watcher's own keyed projection and its tally keeping can be reached
+only through the watcher, not from the L1 cadence cases.
+
+The rig fakes only `Date` (`vi.useFakeTimers({ toFake: ['Date'] })`). The PR lane's clock (`monotonicMs`, which
+`withFakeClock` reads from `Date.now`) and the pass's own `now` then move together when a case moves them past
+`PR_SWEEP_MS`, so the next tick really reaches `readAttached`, and every timer stays real. The rig can also change the URL
+list the next sweep reads and how Linear answers, and it counts the sweep's reads of the project, so a case knows a pass
+reached the visibility step.
+
+| Point | What changed |
+|---|---|
+| F1 | "a project whose URLs were read is not asked again on the next sweep" is replaced. Its second tick never reached the read, and its project was keyed by then. The new case is "an unkeyed project is asked once, again after the measured day, and at once when its URLs change". It uses two of the live answer's issues, one team's, below `TEAM_LINK_MIN_IDS`, so the project stays unkeyed and is only offered. The project is asked 4 calls, then not again on a pass two minutes later, asked again (8) after the day, and asked again (12) at once when the URL list changes, for the new URLs. |
+| F2 | "a read Linear refused is unmeasured, never zero" now asserts what tells unmeasured from a measured zero. Nothing links, a pass before the retry interval asks nothing, and a pass after `VISIBILITY_RETRY_MS` (far short of a day) asks again. |
+| A4 | New: "a keyed project is never asked through the watcher, a day later or with new URLs". |
+| A5 | New: "a refused read after a measured one keeps the measured tally, never a zero". The project is offered the team at 2 of 2; then Linear refuses a read of new URLs, and the offer stands. |
+| A1 | The `asked` assertion in the no-services case is dropped. It could not fail, because with no services the rig installs no Linear fetch to count an ask. The case now says it pins the decision only. |
+| A3 | The decider's `attached` comment (`teamLink.ts`) now says what the watcher passes: the last measured tally, which an unmeasured read keeps, never a zero; null only when never measured. |
+| A6 | The `teamId` comment's serials are corrected: `10`..`1a` for the first slot's eleven keys (`1b` when the shared-key case adds a twelfth), `20`..`25` for the second slot's six. |
+| A2 | No measurement (none was asked). The note now says plainly that the cost is an estimate, and how to measure it (above, under the wiring). |
+
+Each mutant was applied by hand, the wiring suite run, and the mutant restored (`git diff` clean against the commit
+afterwards). Each was green on the tip the review read, as the review measured. The suite was green, 13 of 13, before
+the mutants and again after every restore:
+
+| Mutant | Wiring suite |
+|---|---|
+| Every project due (`at: null` for every row in `attachedReadDue`) | 5 failed, 8 passed: F1's case, F2's case, and the three L1 cadence cases that read the mark |
+| The refused answer stored as a zero tally (`attachedTallies.set(…, { total: 0, pairs: [] })`) | 1 failed, 12 passed: A5's case |
+| The refused read marked `measured: true` | 1 failed, 12 passed: F2's case (asked again only after a day, not after the retry interval) |
+| `keyed: false` at the watcher's projection | 1 failed, 12 passed: A4's case |
+| `attachedTallies.delete` on an unmeasured read | 1 failed, 12 passed: A5's case |
+
+Suites run for this round, from `server/`, through the fleet test slice with `--maxWorkers=2`:
+
+| Run | Result |
+|---|---|
+| `linking-attached-wiring` | 13 of 13 |
+| Every `linking-*` and `watch*` suite (23 files), `linking-team-link`, `deviation-refs`, `anchors`, `citations`, `dtbd`, `topology-clean`, `linear-fixtures`, `linear-key-containment`, `test/single-definition/` and `test/rings/`, in one run | 104 files, 2950 passed, 1 skipped, in 344 s at a load average near 6.5 |
+| `npx tsc --noEmit -p tsconfig.json` | exit 0, no `error TS` line |
+| `npx tsc --noEmit -p test/tsconfig.tests.json` | exit 0, no `error TS` line, no memory kill this time |
+| `node .github/ci/ledger-guard.mjs --base origin/main` | passes: no existing programme or plan file is edited, and the layout holds |
 
 ## Departures from the brief
 

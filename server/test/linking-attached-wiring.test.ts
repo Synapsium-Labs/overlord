@@ -3,7 +3,7 @@
 // workspace (`readAttachedIssues`, through `runCcrcOp` and the one rate service), keeps the tally it measured, and hands it to the
 // team link as its `attached` input. Linear is faked at `callLinear`'s FetchLike with the LIVE fixture (`attachedLiveFixture.ts`,
 // the one capture of #3123); nothing reaches a network. The cadence (`attachedReadDue`, L1) is tested on its own below.
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { Bus } from '../src/bus.js';
@@ -17,6 +17,7 @@ import { keyTailOf } from '../src/linear/connection.js';
 import type { FetchLike } from '../src/linear/client.js';
 import { valueDigestHex } from '../src/token/files.js';
 import { VISIBILITY_MAX_AGE_MS, VISIBILITY_RETRY_MS, attachedReadDue } from '../src/linking/policy.js';
+import { PR_SWEEP_MS } from '../src/laneSchedule.js';
 import { LIVE, LIVE_TEAM, liveAnswer } from './attachedLiveFixture.js';
 import { linearAnswer, RATELIMITED_ERRORS } from './linearFetchFake.js';
 import { linearServicesFake } from './linearServicesFake.js';
@@ -31,18 +32,31 @@ const SLOTS = [
   { id: '00000000-0000-4000-8000-0000000000a1', urlKey: 'ws-one', name: 'Workspace One', key: `lin_api_${'a'.repeat(40)}` },
   { id: '00000000-0000-4000-8000-0000000000a2', urlKey: 'ws-two', name: 'Workspace Two', key: `lin_api_${'b'.repeat(40)}` },
 ] as const;
-/** A team's fixture UUID (kind word 1): serial `<slot><i>` in hex, so `10`..`1a` and `20`..`26`. */
+/** A team's fixture UUID (kind word 1): serial `<slot><i>` in hex, so `10`..`1a` for the first slot's eleven keys (`1b` when the
+ *  shared-key case adds a twelfth) and `20`..`25` for the second slot's six. */
 const teamId = (slot: number, i: number): string => `00000000-0001-4000-8000-0000000000${slot}${i.toString(16)}`;
 
-interface Rig { coord: CoordStore; watcher: FleetWatcher; asked: { slot: number; url: string }[] }
+type LinearMode = 'live' | 'rate-limited' | 'off';
+
+interface Rig {
+  coord: CoordStore; watcher: FleetWatcher; asked: { slot: number; url: string }[];
+  /** How many times the PR sweep read the project (`pr-state`): a pass that reached the visibility step. */
+  prReads: () => number;
+  /** The merged pull request URLs the NEXT PR sweep reads. */
+  setUrls: (urls: readonly string[]) => void;
+  /** How Linear answers from now on (not `off`, which is decided when the rig is built). */
+  setLinear: (mode: Exclude<LinearMode, 'off'>) => void;
+}
 
 /**
  * A fixture HOME with project `demo` (one workspace session, under the projects root), a pull request sweep that reads `urls`
  * merged (newest first, in the order given), a repository measured public, and the capture's two workspaces with their team
  * keys (`extra` adds keys to a slot). `linear` answers each call: the live answer by default; `off` builds no Linear services.
  */
-async function rig(opts: { urls?: readonly string[]; extra?: Record<number, string[]>; linear?: 'live' | 'rate-limited' | 'off' } = {}): Promise<Rig> {
-  const urls = opts.urls ?? LIVE.urls;
+async function rig(opts: { urls?: readonly string[]; extra?: Record<number, string[]>; linear?: LinearMode } = {}): Promise<Rig> {
+  let urls = opts.urls ?? LIVE.urls;
+  let mode: LinearMode = opts.linear ?? 'live';
+  let prReads = 0;
   const home = mkTmp('ccrc-attached-wire-');
   const reg = path.join(home, '.cc-sessions');
   mkdirSync(reg, { recursive: true });
@@ -61,7 +75,7 @@ async function rig(opts: { urls?: readonly string[]; extra?: Record<number, stri
       teamsAt: 1, keyTail: keyTailOf(s.key), keyDigest: valueDigestHex(s.key), checkedAt: 1, outcome: 'ok',
     }, { replace: true });
   }
-  const line = JSON.stringify({
+  const line = (): string => JSON.stringify({
     id: SESSION, project: PROJECT, repo: 'Synapsium-Labs/overlord', branch: `ws/${SESSION}`, base: 'origin/main', baseShort: 'main',
     tip: 'f'.repeat(40), ahead: 0, dirty: 0, commits: [], template: null,
     rows: urls.map((url, i) => ({
@@ -72,7 +86,7 @@ async function rig(opts: { urls?: readonly string[]; extra?: Record<number, stri
   });
   const run: Runner = async (_c, args) => {
     if (args[0] === 'list-panes') return { ran: true, code: 0, stdout: '4242\n', stderr: '' };
-    if (args[0] === 'pr-state') return { ran: true, code: 0, stdout: `${line}\n`, stderr: '' };
+    if (args[0] === 'pr-state') { prReads += 1; return { ran: true, code: 0, stdout: `${line()}\n`, stderr: '' }; }
     if (args[0] === 'repo-visibility') {
       return { ran: true, code: 0, stdout: '{"slug":"Synapsium-Labs/overlord","visibility":"public","defaultBranch":"main","template":"absent"}\n', stderr: '' };
     }
@@ -83,7 +97,7 @@ async function rig(opts: { urls?: readonly string[]; extra?: Record<number, stri
     const url = (JSON.parse(init.body) as { variables: { url: string } }).variables.url;
     const slot = SLOTS.findIndex((s) => s.key === (init.headers['authorization'] ?? ''));
     asked.push({ slot, url });
-    if (opts.linear === 'rate-limited') return Promise.resolve(linearAnswer({ ok: true, status: 200, json: async () => RATELIMITED_ERRORS }));
+    if (mode === 'rate-limited') return Promise.resolve(linearAnswer({ ok: true, status: 200, json: async () => RATELIMITED_ERRORS }));
     const a = liveAnswer(slot, url);
     return Promise.resolve(linearAnswer({ ok: true, status: a.status, json: async () => a.body }));
   };
@@ -92,7 +106,10 @@ async function rig(opts: { urls?: readonly string[]; extra?: Record<number, stri
   const linear: Partial<Deps> = opts.linear === 'off' ? {}
     : { linearRate: fx.rate, linearJournal: fx.journal, linearPolicy: fx.policy, linear: { fetch } };
   const deps = withFakeClock({ ...base, ...linear, cfg: { ...base.cfg, projectsRoot: path.join(home, 'projects') }, coord });
-  return { coord, watcher: quietAtTestEnd(new FleetWatcher(deps, new Bus(), 10_000)), asked };
+  return {
+    coord, watcher: quietAtTestEnd(new FleetWatcher(deps, new Bus(), 10_000)), asked, prReads: () => prReads,
+    setUrls: (u) => { urls = u; }, setLinear: (m) => { mode = m; },
+  };
 }
 
 /** Run one sweep, and wait until the team link has run after the visibility step (the reading is stored first). */
@@ -137,32 +154,105 @@ describe('the team link weighs the attached issues the live answer names (D-8808
     done(r);
   });
 
-  it('a project whose URLs were read is not asked again on the next sweep', async () => {
+});
+
+/**
+ * Review 5894 (F1, F2, A4, A5): the read's cadence and its unmeasured answers, through the watcher. Only `Date` is faked, so the
+ * PR lane's clock (`monotonicMs`, which `withFakeClock` reads from `Date.now`) and the pass's own `now` move together when a case
+ * moves them, past `PR_SWEEP_MS` so the next tick really reaches `readAttached`; every timer stays real.
+ */
+describe('the read\'s cadence through the watcher (D-8808, review 5894)', () => {
+  const T0 = 1_800_000_000_000;
+  beforeEach(() => { vi.useFakeTimers({ toFake: ['Date'], now: T0 }); });
+  afterEach(() => { vi.useRealTimers(); });
+
+  /** Move the wall and lane clocks on by `ms`. */
+  const advance = (ms: number): void => { vi.setSystemTime(Date.now() + ms); };
+  /** One more PR pass: tick, and wait until the sweep has read the project again (the visibility step follows it). */
+  const pass = async (r: Rig): Promise<void> => {
+    const before = r.prReads();
+    await r.watcher.tick();
+    await vi.waitFor(() => expect(r.prReads()).toBeGreaterThan(before), { timeout: 10_000 });
+  };
+  /** Long enough for a pass's read, never awaited by the sweep, to have asked Linear had it been due (the fake answers at once). */
+  const settle = (): Promise<void> => new Promise((res) => setTimeout(res, 300));
+  /** Two of the live answer's issues: one team's, below `TEAM_LINK_MIN_IDS`, so the project stays unkeyed and only offered. */
+  const TWO = LIVE.urls.slice(1, 3);
+  const OTHER_TWO = LIVE.urls.slice(0, 2);
+  const offeredTwo = { teamKey: null, teamCandidates: [{ key: LIVE_TEAM, workspaceId: SLOTS[1].id, evidence: { kind: 'pr-attachments', ids: 2, of: 2 } }] };
+
+  it('an unkeyed project is asked once, again after the measured day, and at once when its URLs change', async () => {
+    const r = await rig({ urls: TWO });
+    await sweep(r);
+    await vi.waitFor(() => expect(r.coord.linkingOf(PROJECT)).toMatchObject(offeredTwo), { timeout: 10_000 });
+    expect(r.asked).toHaveLength(4);
+    advance(PR_SWEEP_MS + 1);
+    await pass(r);
+    await settle();
+    expect(r.asked).toHaveLength(4);                       // read, measured, same URLs: not asked again within the day
+    advance(VISIBILITY_MAX_AGE_MS);
+    await pass(r);
+    await vi.waitFor(() => expect(r.asked).toHaveLength(8), { timeout: 10_000 });
+    r.setUrls(OTHER_TWO);
+    advance(PR_SWEEP_MS + 1);
+    await pass(r);
+    await vi.waitFor(() => expect(r.asked).toHaveLength(12), { timeout: 10_000 });
+    expect(new Set(r.asked.slice(8).map((a) => a.url))).toEqual(new Set(OTHER_TWO));
+    expect(r.coord.linkingOf(PROJECT).teamKey).toBeNull();
+    done(r);
+  });
+
+  it('a keyed project is never asked through the watcher, a day later or with new URLs (A4)', async () => {
     const r = await rig();
     await sweep(r);
     await vi.waitFor(() => expect(r.coord.linkingOf(PROJECT).teamKey).toBe(LIVE_TEAM), { timeout: 10_000 });
     const asked = r.asked.length;
-    await r.watcher.tick();
-    await new Promise((res) => setTimeout(res, 200));
+    r.setUrls(LIVE.urls.slice(0, 9));
+    advance(VISIBILITY_MAX_AGE_MS + 1);
+    await pass(r);
+    await settle();
     expect(r.asked).toHaveLength(asked);
+    done(r);
+  });
+
+  it('a read Linear refused is unmeasured, never zero: nothing links, and it is asked again after the retry interval, not a day', async () => {
+    const r = await rig({ linear: 'rate-limited' });
+    await sweep(r);
+    await vi.waitFor(() => expect(r.asked.length).toBeGreaterThan(0), { timeout: 10_000 });
+    await settle();
+    expect(r.coord.linkingOf(PROJECT)).toMatchObject({ teamKey: null, teamLink: null, teamCandidates: [] });
+    const asked = r.asked.length;
+    advance(PR_SWEEP_MS + 1);                               // a pass before the retry interval: not asked
+    await pass(r);
+    await settle();
+    expect(r.asked).toHaveLength(asked);
+    advance(VISIBILITY_RETRY_MS);                           // past the retry interval, far short of a day: asked again
+    await pass(r);
+    await vi.waitFor(() => expect(r.asked.length).toBeGreaterThan(asked), { timeout: 10_000 });
+    done(r);
+  });
+
+  it('a refused read after a measured one keeps the measured tally, never a zero (A5)', async () => {
+    const r = await rig({ urls: TWO });
+    await sweep(r);
+    await vi.waitFor(() => expect(r.coord.linkingOf(PROJECT)).toMatchObject(offeredTwo), { timeout: 10_000 });
+    r.setLinear('rate-limited');
+    r.setUrls(OTHER_TWO);                                   // new URLs: due at once
+    advance(PR_SWEEP_MS + 1);
+    await pass(r);
+    await vi.waitFor(() => expect(r.asked.length).toBeGreaterThan(4), { timeout: 10_000 });
+    await settle();
+    expect(r.coord.linkingOf(PROJECT)).toMatchObject(offeredTwo);
     done(r);
   });
 });
 
 describe('with the read off, the decision is today\'s (D-8808)', () => {
-  it('no Linear services: Linear is never asked, and the public repository with no other evidence links nothing', async () => {
+  it('no Linear services: the public repository with no other evidence links nothing', async () => {
+    // Pins the decision only. With no services the rig installs no Linear fetch, so there is nothing that could count an ask
+    // (review 5894 A1); that the read needs every service is `readAttached`'s first line, and the cases above reach it.
     const r = await rig({ linear: 'off' });
     await sweep(r);
-    await new Promise((res) => setTimeout(res, 200));
-    expect(r.asked).toEqual([]);
-    expect(r.coord.linkingOf(PROJECT)).toMatchObject({ teamKey: null, teamLink: null, teamCandidates: [] });
-    done(r);
-  });
-
-  it('a read Linear refused is unmeasured, never zero: the decision is the same as with the read off', async () => {
-    const r = await rig({ linear: 'rate-limited' });
-    await sweep(r);
-    await vi.waitFor(() => expect(r.asked.length).toBeGreaterThan(0), { timeout: 10_000 });
     await new Promise((res) => setTimeout(res, 200));
     expect(r.coord.linkingOf(PROJECT)).toMatchObject({ teamKey: null, teamLink: null, teamCandidates: [] });
     done(r);
