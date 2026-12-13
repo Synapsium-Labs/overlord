@@ -28,6 +28,7 @@ import { decisionMarkOf, type DecisionCheck } from '../../../shared/decisionMode
 import type { IsolationRead } from '../../../shared/isolation.js';
 import type { ReadTurnState } from '../../../shared/operatorMessages.js';
 import type { OperatorModelStore } from '../operatorModel/store.js';
+import { moveOperatorMessage } from '../operatorModel/messageLine.js';
 import { MAIL_TOKEN_HEADER, checkMailToken, type BoxTokenHolder } from './token.js';
 import type { overlordGateRun, OverlordGateDeps } from './overlordGateRun.js';
 import { TOKEN_DETAIL, callerOf, overlordRow } from './overlordInboxRoutes.js';
@@ -235,10 +236,12 @@ export function registerOverlordRequestRoutes(app: FastifyInstance, deps: Overlo
       console.warn(`ccrc-server: overlord request door open-request: the transaction failed: ${errText(e)}`);
       return refuseRoute(reply, 'internal', { detail: 'the transaction failed' });
     }
-    // 4. After the commit: spend each root citation, settle each child's (§6). A failure is logged; the request stands.
+    // 4. After the commit: spend each root citation, settle each child's (§6), each through the one combinator, which writes the
+    // message's sequence line when its state word changed (§10.4). A failure is logged; the request stands.
+    const lineDeps = { coordDb: coord.db, warn: (line: string) => { console.warn(line); }, store: store! };
     for (const x of cited.cites) {
       try {
-        const moved = store!.moveMessage(x.messageId, x.root ? 'spend' : 'settle', 'citing-door', now);
+        const moved = moveOperatorMessage(lineDeps, x.messageId, x.root ? 'spend' : 'settle', 'citing-door', now);
         if (!moved.ok) console.warn(`ccrc-server: overlord request door open-request: message ${x.messageId} was not moved: ${moved.error}`);
       } catch (e) {
         console.warn(`ccrc-server: overlord request door open-request: message ${x.messageId} was not moved: ${errText(e)}`);

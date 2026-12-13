@@ -63,7 +63,8 @@ const citationsDouble = (): CitationsDouble => {
         d.moves.push({ id, event, actor, at });
         if (d.mode === 'throw') throw new Error('the private store fell over');
         if (d.mode === 'refuse') return { ok: false, error: 'write-failed', detail: 'the write failed' };
-        return { ok: true, value: { id, state: event === 'spend' ? 'spent' : 'settled' } };
+        // The private store's answer: a spend moves `settled` to `spent`; a child's settle finds it settled already.
+        return { ok: true, value: { id, changed: event === 'spend', state: event === 'spend' ? 'spent' : 'settled', from: 'settled' } };
       },
     } as never,
   };
@@ -182,6 +183,9 @@ describe('the open door (Task B3)', () => {
     expect(a.shortlist).toBeDefined();
     expect(Array.isArray(a.marks)).toBe(true);
     expect(h.cit.moves.map((m) => [m.id, m.event, m.actor]).sort()).toEqual([[11, 'spend', 'citing-door'], [12, 'spend', 'citing-door']]);
+    // Each spend goes through the one combinator, which writes the message's sequence line after the commit (§10.4).
+    expect(h.rig.coord.db.prepare("SELECT id, state, actor FROM overlord_sequence WHERE kind = 'message' ORDER BY seq").all()
+      .map((r) => ({ ...(r as object) }))).toEqual([{ id: '11', state: 'spent', actor: 'citing-door' }, { id: '12', state: 'spent', actor: 'citing-door' }]);
     expect(h.journal.appends).toBe(1);
     expect(h.journal.records).toEqual(['act-settle', 'act-open-request']);
     expect(h.gate.calls).toEqual(['open-request']);

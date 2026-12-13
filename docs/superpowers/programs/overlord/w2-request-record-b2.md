@@ -113,6 +113,12 @@ Measured at `4e55247441` (the operator request doors, #4807), before any test wa
   its gate before the writer, or if the word ships while a caller exists.
 - **The doors' live behaviour past the gate is measured with a gate double.** The real gate's step 2 refusal is measured by the
   gate's own suite, and the pin above holds every registration to it.
+- **The gate reads a request door's act count before it refuses at step 2.** The four act kinds are the first door kinds with a
+  counted ceiling, and the gate runner gathers its plain facts (ladder, card, authority, server words, count) before the order
+  decides. So each call reads `overlord_acts` once, then refuses `capability-missing` at step 2 and appends nothing. The
+  coordinator's item 5 pin (`overlord-act-ceiling.test.ts`) now names the four doors as the only rows that reach the count, and
+  pins that read. Holding the count read until step 2 has passed would change the shared runner for every door, which this wave
+  does not do. It is the coordinator's to rule whether ask 1205's "before any read" covers a gate fact.
 
 ## 6. A residual outside this wave: the routed-to label read of a pick record
 
@@ -163,6 +169,7 @@ are exact `it(...)` titles.
 | M13 | The drop door's gate call is replaced by a forged pass (ask 1205, condition 2: one door's capability check dropped) | "each caller file's every registration calls the gate with its own overlord-route-v1 row before it can reach the act writer"; also the gate census's "server/src/coord/overlordRequestRoutes.ts: any overlord-group row it holds is checked as the continuity file's are (the linking file's link-team today)" |
 | M14 | The close door's RQ12 verdict is not applied | "close with a planted act of another kind on the request is bad-transition"; "every refusal leaves the journal append count at zero" |
 | M15 | The close door's F5 guard (`closeDoorHeldBy`) is not applied | "a taken row is operator-has-it, never bad-transition"; "an unanswered needs-you row is operator-has-it, never bad-transition" |
+| M16 | The open door moves a cited message through the private store directly, not the combinator, so no sequence line is written | "the happy path: a root request citing two settled messages opens, spends both after the commit, and answers the shortlist and the marks"; the sequence stamp census's two caller cases |
 
 The act writer pin also carries its mutants in the file, each a case that must stay red: "CONTROL (mutant): a caller in a file
 with no Overlord door is red", "CONTROL (mutant): the word shipped is red", "CONTROL (mutant): a request door row moved to
@@ -201,6 +208,37 @@ load 9 to 15 timed out cases at vitest's 20 s; each such file was re-run alone a
 | `vitest run test/deviation-refs.test.ts test/docs-grammar.test.ts` (and the four other tree guards) after the note was written | first: the floor seed's case red, the note naming the issued numbers; after §7 cites slugs only: 193 passed |
 | `npx tsc --noEmit -p tsconfig.json` | exit 0 |
 | `node server/test/private-names.mjs scan --list <the repository's private-name list>` (from the worktree root) | exit 0; the branch's commit messages and added lines: 0 hits |
+
+### The fast run's red, and what fixed it
+
+The pull request's first fast run, at the first pushed head, failed eleven cases in eight files. None of them had been run
+before the push. Each keeps its own hand list of Overlord door rows, or scans `server/src/coord`, and none named the request
+doors:
+
+| File | What it wanted | Fix |
+|---|---|---|
+| `overlord-gate-doors.test.ts` | every Overlord row named, with the file that drives it | the four rows, driven in the two door files |
+| `overlord-gate.test.ts` | every row not a start door named | the four rows: fenced writes, not start doors |
+| `overlord-op-key-no-header.test.ts` | each row's answer in five situations | each request door: `capability-missing` at step 2 in all four of the Overlord's own, `not-the-overlord` at step 1 for another session |
+| `overlord-rung-cells-characterization.test.ts` | each row's act kind, and the gate's answer at each rung | the four act kinds; open passes from chat up, the moves from advise up |
+| `overlord-other-lanes-census.test.ts` | every write door in one class | the four, class `overlord-door` |
+| `overlord-act-ceiling.test.ts` | no door of today reaching the count reader | the four named as the only ones (§5), with a case that a server holding the word reads the real count of each door's group |
+| `sequence-stamp-census.test.ts` | every caller of the private store's move listed with how its line is written | a real gap: the open door moved cited messages without the sequence line. It now calls `moveOperatorMessage`, the one combinator, which writes the line (M16) |
+| `mail-routes.test.ts` | every kebab literal in `server/src/coord` declared | the escalate door's unknown reason is now the relay body's `wrong-type`, not a new word; `citing-door` is admitted through `isMessageActor`, the message actors' L0 guard |
+
+After the fix, every test file that reads `OVERLORD_DOORS`, `GATE_DOOR_KEYS` or the two door files was run (31 files).
+
+One edit in this fix round (the item 5 pin in `overlord-act-ceiling.test.ts`) was made with a script rather than the edit
+tools, against the coordinator's standing rule; its later changes were made with the edit tools.
+
+| Command | Result |
+|---|---|
+| the eight files above | first: 11 failed; after the fix: all passed |
+| `vitest run` the 31 test files that read the door table or the two door files | 1561 passed, 1 expected failure |
+| `vitest run test/rings` and the census files | five ring files timed out under load (load 14); each alone: 23, 5, 6, 8 and 42 passed |
+| `vitest run test/anchors.test.ts test/citations.test.ts test/deviation-refs.test.ts test/docs-grammar.test.ts test/topology-clean.test.ts` (`--local`) | 271 passed |
+| `vitest run test/sim/mutation-floors.test.ts` (`--local`) | 623 passed; two sets timed out at 120 s under load (`overlordMayAct`, `applyWrite`), and the two alone passed |
+| `npx tsc --noEmit -p tsconfig.json` | exit 0 |
 
 ## 10. What the ledger and the index should learn
 

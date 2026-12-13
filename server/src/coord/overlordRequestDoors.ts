@@ -58,7 +58,7 @@ const MOVE_KEYS: Readonly<Record<RequestMoveDoor, readonly string[]>> = {
   'drop-request': ['revision', 'reason'], 'close-request': ['revision'], 'escalate-request': ['revision', 'reason'],
 };
 
-const refuse = (why: RelayBodyWhy | 'too-many' | 'repeated' | 'not-a-reason', field: string | null): BodyRefused => ({
+const refuse = (why: RelayBodyWhy | 'too-many' | 'repeated', field: string | null): BodyRefused => ({
   ok: false, word: why === 'over-bound' || why === 'too-many' ? 'too-large' : 'bad-request', detail: field === null ? why : `${why}:${field}`,
 });
 
@@ -149,7 +149,8 @@ export function parseMoveRequestBody(door: RequestMoveDoor, raw: unknown): Parse
   if (!Object.hasOwn(o, 'reason')) return refuse('missing', 'reason');
   if (door === 'escalate-request') {
     const r = o.reason;
-    if (typeof r !== 'string' || !(ESCALATE_REASONS as readonly string[]).includes(r)) return refuse('not-a-reason', 'reason');
+    // A reason outside the three is refused as the relay body's `wrong-type`: no new refusal word for one field.
+    if (typeof r !== 'string' || !(ESCALATE_REASONS as readonly string[]).includes(r)) return refuse('wrong-type', 'reason');
     return { ok: true, body: { door, revision: revision.v, reason: r as EscalateReason } };
   }
   const reason = readText(o.reason, REQUEST_BOUNDS.closeNoteChars);
