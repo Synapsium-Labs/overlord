@@ -853,17 +853,33 @@ _svc_plist() { local __p; _svc_plist_to __p "$1"; printf '%s' "$__p"; }   # <uni
 # `$(…)` call pays them again, and the answer is kept for the shell's life
 # (a login that comes later is not seen by a long-lived process). A job in the
 # user domain has no GUI session, which nothing here needs (no job opens a
-# window). THE RISK (D-9618): the domain is recomputed on every call and nothing
-# records the domain a job was started in, so after a later desktop login a job
-# bootstrapped into `user/<uid>` can be missed by stop, bootout and the loaded
-# check, and a second copy bootstrapped into `gui/<uid>`; D-9600's launchd
-# follow-up records each job's domain or boots out in both.
+# window).
+# THE RECORD, ANSWERED FIRST (D-9618). A box installed over ssh puts its jobs in
+# `user/<uid>`. After a later desktop login this user owns the console, so a
+# recomputed answer would be `gui/<uid>`: stop, bootout and the loaded check
+# would miss the running job, and the next install would bootstrap a second
+# copy beside it. So `_svc_bootstrap` records `user` in `~/.ccrc/launchd-domain`
+# once launchd has accepted a job into `user/<uid>`, and this function answers
+# that record before anything else, read with builtins (no fork). The record is
+# for the whole box, not per job: every job of a box is started here, so they
+# share one domain, and every caller (the hints, doctor's remedy lines) already
+# asks this function rather than naming a domain. Only the word `user` on the
+# first line counts; a `gui/<uid>` box writes nothing and answers as before.
+# Recording was chosen over booting out in both domains: a bootout in both
+# still leaves print, kickstart and the hints to guess the domain, and costs a
+# launchctl call per domain on every stop. The record is read with `&& :` after
+# the `read`: a record with no final newline makes `read` answer 1 with the word
+# read, and a command before `&&` never trips `set -e` (no `||`, since the S6 pin
+# refuses any pipe character in this function).
 # `server/test/ccrc-svc-domain.test.ts` pins the answers, that the
 # console owner makes no launchctl call, and the two copies (ccd/ccd and
 # ccd/ccrc) as identical.
 _SVC_CONSOLE="${CCRC_SVC_CONSOLE:-/dev/console}"
 _SVC_DOMAIN_PROBED=
 _svc_domain() {
+  local rec=""
+  if [ -r "$HOME/.ccrc/launchd-domain" ]; then IFS= read -r rec < "$HOME/.ccrc/launchd-domain" && :; fi
+  if [ "$rec" = user ]; then printf 'user/%s' "$UID"; return 0; fi
   if [ -O "$_SVC_CONSOLE" ]; then printf 'gui/%s' "$UID"; return 0; fi
   if [ -z "$_SVC_DOMAIN_PROBED" ]; then
     if _svc_launchctl print "gui/$UID" >/dev/null 2>&1; then _SVC_DOMAIN_PROBED=gui; else _SVC_DOMAIN_PROBED=user; fi
@@ -939,6 +955,30 @@ _svc_launchctl() {   # <launchctl args...>
     return 1
   fi
   "$bin" "$@"
+}
+
+# THE ONE WRITER OF `~/.ccrc/launchd-domain` (D-9618, the record `_svc_domain`
+# answers first). It writes only `user`: a `gui/<uid>` job leaves no record, so
+# a desktop box answers as it always did. Written by rename, so a reader never
+# sees half a word.
+_svc_record_domain() {   # <domain> -> 0, or 1 when the record could not be written
+  case "$1" in user/*) ;; *) return 0 ;; esac
+  mkdir -p "$HOME/.ccrc" 2>/dev/null || return 1
+  printf 'user\n' > "$HOME/.ccrc/launchd-domain.tmp.$$" 2>/dev/null \
+    && mv -f "$HOME/.ccrc/launchd-domain.tmp.$$" "$HOME/.ccrc/launchd-domain" 2>/dev/null \
+    || { rm -f "$HOME/.ccrc/launchd-domain.tmp.$$" 2>/dev/null; return 1; }
+}
+# EVERY `launchctl bootstrap` GOES THROUGH HERE, so the domain a job was started
+# in is recorded by the act that started it. launchctl's own status is returned
+# (5 for a label already loaded, which some callers tolerate), and the record is
+# written only when launchd accepted the job.
+_svc_bootstrap() {   # <domain> <plist> -> launchctl bootstrap's status
+  local rc=0
+  _svc_launchctl bootstrap "$1" "$2" || rc=$?
+  if [ "$rc" -eq 0 ] && ! _svc_record_domain "$1"; then
+    printf 'launchd: %s was started in %s, and %s could not be written, so a later desktop login may hide it\n' "$2" "$1" "$HOME/.ccrc/launchd-domain" >&2
+  fi
+  return "$rc"
 }
 
 # THE PER-SESSION PLIST, written on demand rather than installed once: systemd
@@ -1031,7 +1071,7 @@ _svc_enable_now() {   # <unit>
   # running unit is a no-op under systemd, and every caller here is written
   # against that. `bootstrap` returns 5 ("Input/output error") for a label that
   # is already loaded, so the kickstart below is what makes the two agree.
-  _svc_launchctl bootstrap "$d" "$(_svc_plist "$1")" 2>/dev/null
+  _svc_bootstrap "$d" "$(_svc_plist "$1")" 2>/dev/null
   _svc_launchctl kickstart "$d/$(_svc_label "$1")" >/dev/null 2>&1
 }
 _svc_enable() {   # <unit> — boot persistence only, no start, no reload
@@ -1063,7 +1103,7 @@ _svc_start() {   # <unit>
   if [ "$CCD_OS" != darwin ]; then systemctl --user start "$1" 2>/dev/null; return $?; fi
   case "$1" in claude-session@*) _svc_write_session_plist "$1" || return 1 ;; esac
   local d; d="$(_svc_domain)"
-  _svc_launchctl bootstrap "$d" "$(_svc_plist "$1")" 2>/dev/null
+  _svc_bootstrap "$d" "$(_svc_plist "$1")" 2>/dev/null
   _svc_launchctl kickstart "$d/$(_svc_label "$1")" >/dev/null 2>&1
 }
 _svc_stop() {   # <unit>

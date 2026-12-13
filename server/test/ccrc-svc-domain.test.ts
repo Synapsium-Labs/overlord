@@ -14,7 +14,7 @@
 // pointing the console variable at a fixture file after the definitions and shadowing `_svc_launchctl` with a function
 // that records its calls. Nothing here runs launchctl, ccd or ccrc.
 import { describe, expect, it } from 'vitest';
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -63,7 +63,8 @@ function run(file: string, consolePath: string, probeRc: number, body = 'printf 
     body,
   ].join('\n');
   const r = spawnSyncGroup(BASH, ['-c', script, 'svc-domain-under-test', consolePath, log, String(probeRc)], {
-    env: { PATH: '/nonexistent', HOME: tmpdir() },
+    // A home of its own: `_svc_domain` reads `~/.ccrc/launchd-domain` (D-9618), and a shared temp root must not decide it.
+    env: { PATH: '/nonexistent', HOME: dir },
     encoding: 'utf8',
     timeout: 20_000,
   });
@@ -157,5 +158,126 @@ describe('_svc_domain: the two copies are one function', () => {
     expect(functionText('ccd/ccd')).toBe(functionText('ccd/ccrc'));
     expect(varLine('ccd/ccd', '_SVC_CONSOLE')).toBe(varLine('ccd/ccrc', '_SVC_CONSOLE'));
     expect(varLine('ccd/ccd', '_SVC_DOMAIN_PROBED')).toBe(varLine('ccd/ccrc', '_SVC_DOMAIN_PROBED'));
+  });
+});
+
+// D-9618 (effortless install wave 13): the domain a box's jobs were started in is RECORDED, and `_svc_domain` answers the
+// record first. A box installed over ssh puts its jobs in `user/<uid>`; after a later desktop login this user owns the
+// console, and without the record `_svc_domain` would answer `gui/<uid>`, so stop, bootout and the loaded check would miss
+// the running job and the next install would bootstrap a second copy beside it. The record is one word, `user`, in
+// `~/.ccrc/launchd-domain`, written by `_svc_bootstrap` alone, and only after launchd accepted a job into `user/<uid>`.
+// A `gui/<uid>` box writes nothing, so it answers exactly as before.
+
+/** The text of any top-level function `name` of `file`, from its first line to its closing brace line. */
+function fnText(file: string, name: string): string {
+  const lines = readFileSync(join(REPO, file), 'utf8').split('\n');
+  const at = lines.findIndex((l) => l.startsWith(`${name}() {`));
+  expect(at, `${file} defines ${name}`).toBeGreaterThanOrEqual(0);
+  if (/\}\s*$/.test(lines[at]!)) return lines[at]!;
+  const end = lines.findIndex((l, i) => i > at && /^\}/.test(l));
+  expect(end, `${file}: ${name} has a closing brace line`).toBeGreaterThan(at);
+  return lines.slice(at, end + 1).join('\n');
+}
+
+interface SeqRun { outs: string[]; calls: string[]; record: string | null }
+
+/** Run `steps` (shell lines) with the domain functions of `file` defined, HOME at a scratch home, `_svc_launchctl`
+ *  shadowed by a recorder whose `print gui/<uid>` answers `$GUI_RC` and whose `bootstrap` answers `$BOOT_RC`. Each
+ *  `say` line appends its argument to the answers. The console is `$CONSOLE` (re-pointable inside the steps). */
+function seq(file: string, steps: string[], opts: { console: string; guiRc: number; bootRc?: number; record?: string }): SeqRun {
+  const home = scratch();
+  const dir = scratch();
+  const log = join(dir, 'launchctl-calls');
+  const outs = join(dir, 'answers');
+  if (opts.record !== undefined) {
+    mkdirSync(join(home, '.ccrc'), { recursive: true });
+    writeFileSync(join(home, '.ccrc', 'launchd-domain'), opts.record);
+  }
+  const script = [
+    varLine(file, '_SVC_CONSOLE'),
+    varLine(file, '_SVC_DOMAIN_PROBED'),
+    functionText(file),
+    fnText(file, '_svc_record_domain'),
+    fnText(file, '_svc_bootstrap'),
+    '_SVC_CONSOLE="$1"; LC_LOG="$2"; GUI_RC="$3"; BOOT_RC="$4"; OUTS="$5"',
+    '_svc_launchctl() { printf "%s\\n" "$*" >> "$LC_LOG"; case "$1" in print) return "$GUI_RC" ;; bootstrap) return "$BOOT_RC" ;; esac; return 0; }',
+    'say() { printf "%s\\n" "$1" >> "$OUTS"; }',
+    ...steps,
+  ].join('\n');
+  const r = spawnSyncGroup(BASH, ['-c', script, 'svc-domain-seq', opts.console, log, String(opts.guiRc), String(opts.bootRc ?? 0), outs], {
+    env: { PATH: '/usr/bin:/bin', HOME: home },
+    encoding: 'utf8',
+    timeout: 20_000,
+  });
+  expect(r.status, r.stderr).toBe(0);
+  const recPath = join(home, '.ccrc', 'launchd-domain');
+  return {
+    outs: existsSync(outs) ? readFileSync(outs, 'utf8').split('\n').filter((l) => l !== '') : [],
+    calls: existsSync(log) ? readFileSync(log, 'utf8').split('\n').filter((l) => l !== '') : [],
+    record: existsSync(recPath) ? readFileSync(recPath, 'utf8') : null,
+  };
+}
+
+describe.each(FILES)('D-9618 in %s: the domain a job was started in is recorded, and answered first', (file) => {
+  (AS_ROOT ? it.skip : it)('R1 the ssh-then-desktop sequence: a job bootstrapped into user/<uid> is still found in user/<uid> after this user owns the console', () => {
+    const desktop = myConsole();
+    const r = seq(file, [
+      // Over ssh: not the console owner, and launchd has no gui domain.
+      'd="$(_svc_domain)"; say "$d"; _svc_bootstrap "$d" /some/job.plist; say "rc=$?"',
+      // A later desktop login: this user now owns the console. A new shell (every caller writes `$(_svc_domain)`).
+      `_SVC_CONSOLE="${desktop}"; _SVC_DOMAIN_PROBED=; say "$(_svc_domain)"`,
+    ], { console: '/', guiRc: 1 });
+    expect(r.outs).toEqual([`user/${UID}`, 'rc=0', `user/${UID}`]);
+    expect(r.record).toBe('user\n');
+    expect(r.calls).toEqual([`print gui/${UID}`, `bootstrap user/${UID} /some/job.plist`]);
+  });
+
+  it('R2 a record of user answers user/<uid> before the console test, with no launchctl call', () => {
+    const r = seq(file, ['say "$(_svc_domain)"'], { console: myConsole(), guiRc: 0, record: 'user\n' });
+    expect(r.outs).toEqual([`user/${UID}`]);
+    expect(r.calls).toEqual([]);
+  });
+
+  it('R3 any other record (gui, empty, a stray word, no final newline) is no record: the console owner answers gui/<uid>', () => {
+    for (const record of ['gui\n', '', 'User\n', 'userx\n', ' user\n']) {
+      const r = seq(file, ['say "$(_svc_domain)"'], { console: myConsole(), guiRc: 1, record });
+      expect(r.outs, JSON.stringify(record)).toEqual([`gui/${UID}`]);
+    }
+    expect(seq(file, ['say "$(_svc_domain)"'], { console: myConsole(), guiRc: 1, record: 'user' }).outs, 'no final newline').toEqual([`user/${UID}`]);
+  });
+
+  it('R4 a bootstrap into gui/<uid> writes no record, so a desktop box answers exactly as before', () => {
+    const r = seq(file, ['_svc_bootstrap "gui/$UID" /some/job.plist; say "rc=$?"; say "$(_svc_domain)"'], { console: myConsole(), guiRc: 0 });
+    expect(r.outs).toEqual(['rc=0', `gui/${UID}`]);
+    expect(r.record).toBeNull();
+  });
+
+  (AS_ROOT ? it.skip : it)('R5 a refused bootstrap writes no record and returns launchctl\'s own status', () => {
+    const r = seq(file, ['d="$(_svc_domain)"; _svc_bootstrap "$d" /some/job.plist; say "rc=$?"'], { console: '/', guiRc: 1, bootRc: 5 });
+    expect(r.outs).toEqual(['rc=5']);
+    expect(r.record).toBeNull();
+  });
+});
+
+describe('D-9618: one writer of the record, and every bootstrap goes through it', () => {
+  it('R6 ccd/ccd and ccd/ccrc spell _svc_record_domain and _svc_bootstrap identically', () => {
+    for (const name of ['_svc_record_domain', '_svc_bootstrap']) expect(fnText('ccd/ccd', name), name).toBe(fnText('ccd/ccrc', name));
+  });
+
+  it.each(['ccd/ccd', 'ccd/ccrc', 'ccd/ccrc-doctor-checks'])('R7 %s: launchctl bootstrap is run only inside _svc_bootstrap, and the record is written only by _svc_record_domain', (file) => {
+    const src = readFileSync(join(REPO, file), 'utf8');
+    const code = src.split('\n').filter((l) => !/^\s*#/.test(l));
+    const boots = code.filter((l) => /_svc_launchctl bootstrap\b/.test(l));
+    // A write is a redirection into the record (or its temp file) or a rename onto it, however the path is spelled.
+    const writes = code.filter((l) => /(>\s*|\b(?:mv|_plat_mv_notdir|cp|install|ln)\b[^;&|]*\s)"?[^"\s]*launchd-domain/.test(l));
+    if (file === 'ccd/ccrc-doctor-checks') {
+      expect(boots).toEqual([]);
+      expect(writes).toEqual([]);
+      return;
+    }
+    expect(boots, 'the one bootstrap call').toHaveLength(1);
+    expect(fnText(file, '_svc_bootstrap')).toContain(boots[0]!);
+    expect(writes.length, 'the record is written').toBeGreaterThan(0);
+    for (const w of writes) expect(fnText(file, '_svc_record_domain'), 'written only by the record function').toContain(w);
   });
 });
