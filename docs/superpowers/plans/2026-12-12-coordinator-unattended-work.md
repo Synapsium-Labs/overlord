@@ -38,8 +38,9 @@ and every start hands it momentum, not only memory.
 No `StallArm` is added (spec D6).
 
 **The renewal files wait for #4799.** `server/src/continuity/renewalFeed.ts`, `renewalActs.ts` and the renewal test
-files (`continuity-renewal-*.test.ts`) are claimed by the run of #4799. No task of this plan edits them before #4799
-lands: M2 and C2 wait for it. A task that needs one sooner sends its peer packet to the claim's holder first.
+files (`continuity-renewal-*.test.ts`, and the simulator sets `server/test/sim/renewalDeciderSets.ts` and
+`renewalActSets.ts`, whose decider set holds the coordinator's rows) are claimed by the run of #4799. No task of this
+plan edits them before #4799 lands: M2, C1 and C2 wait for it. A task that needs one sooner sends its peer packet to the claim's holder first.
 
 ## Global constraints for every task
 
@@ -89,9 +90,9 @@ lands: M2 and C2 wait for it. A task that needs one sooner sends its peer packet
 | 1 | M1 | the next-steps block and the handover note's `resume` | nothing (touches no renewal file) | spec §10.1, §10.2's field: momentum that needs no phases |
 | 2 | U1 | the shadow lane, red-first gate first | U0 | layer 2 in shadow, with `readyStepsOf` split out (spec §3, §11.1); no mail |
 | 2 | U2 | layer 1's references, and clauses 7 and 19 if Q3 is B | Q3 | the turn-close check (spec §5), the reworded clauses with the budget raise |
-| 3 | M2 (absorbs U3) | the renewal acts: the coordinator's ask, its continuing first prompt, the post-probe and failed-walk wakes, the compact text | #4799 merged, M1 and U2 | spec §10.2 to §10.4, §11.4, Table 7's code rows |
-| 3 | C1 | compaction first for coordinators, with the Overlord spec's amendment | Q4 (and Q5) ruled, M1 | spec §9.1, §9.4, §9.5 |
-| 4 | R1 | the ready list on the card, the anchors and the inbox | U1, M1 | spec §11.1 to §11.3 |
+| 3 | M2 (absorbs U3) | the renewal acts: the coordinator's ask, its continuing first prompt, the wakes (post-probe, late proof, failed walk, ccd's compaction), the compact text | #4799 merged, M1, U1 and U2 | spec §10.2 to §10.4, §11.4, Table 7's code rows |
+| 3 | C1 | compaction first for coordinators, with the Overlord spec's amendment | Q4 (and Q5) ruled, M1, and #4799 merged (its simulator sets hold the coordinator's rows) | spec §9.1, §9.4, §9.5 |
+| 4 | R1 | the ready list on the card, the anchors and the inbox, and the no-current-phase line | U1, M1 | spec §10.1 items 3 and 4, §11.1 to §11.3 |
 | 4 | C2 | soft renewals wait while ready work is unheld | U1 and #4799 merged, and C1 unless Q4 keeps C39 | spec §9.2 |
 | 5 | A1 | the resumption measure, in shadow | U1, M2 | spec §13 |
 | 5 | U4 | step-scoped blocks | Q2 answered "a block names a ticket", and U1 and U2 merged | the call record's optional ticket, read by the decider and the reference |
@@ -99,7 +100,7 @@ lands: M2 and C2 wait for it. A task that needs one sooner sends its peer packet
 | 7 | U6 | rollout, the shadow observation and the resumption reading | U5 and A1 merged | the four facts, R1 to R3, and the switch item |
 
 *Waves of one order can run side by side. M1 goes first because it carries momentum with no plan, no lane and no
-renewal file. M2 and C2 wait for #4799. U4 edits `unattended.ts` (U1) and `references/turn-close.md` (U2), so it waits
+renewal file. M2, C1 and C2 wait for #4799. U4 edits `unattended.ts` (U1) and `references/turn-close.md` (U2), so it waits
 for both, and it is dropped if Q2 is answered "carry only". Q1 changes no wave: U1 records `active-epic` in shadow
 either way, and R1's no-current-phase line and U5's delivery read the ruling. C1 is dropped if Q4 keeps C39 for
 coordinators, and C2 then keeps only its `wave-boundary` and `new-install` wait. Waves left after this design: 11 to
@@ -195,6 +196,9 @@ holds the placement.
 **Revision 2:** U1-4's decider exports the ticket half of Figure 1 as its own pure function, `readyStepsOf` (spec §3's
 opening, §11.1), which the lane's readiness calls inside Figure 1 and R1's card reads. Its cases are U1-4's ticket
 cases, run against it directly; one more mutant makes the lane's reading and `readyStepsOf` disagree, and both red.
+The episode table also gains `suspendedBy` (spec §9.2), the current suspension word or null, written by the lane
+beside `suspendedMs` on the same pass; a case pins it set and cleared with each suspension of Table 5a, and a mutant
+that leaves it set after the suspension ends reds.
 
 **Watched files in this wave:**
 - `watch.ts`: about 30 net lines: the seam's maps, one fill line per judge, the bound-coordinator read, the fill's
@@ -941,8 +945,10 @@ read the two differ, and the lane passing `false` is spec §3.6's counted known 
 **Builds:** spec §5.1, §5.2 and Table 7's reference rows, plus, with Q3 answered B (revision 2's recommendation),
 Table 6b's two clause rewordings.
 **Depends on:** Q3. With answer B this wave rewrites clauses 7 and 19, moves their two literals in
-`coordinator-skill.test.ts`, and raises `skill-size-ratchet.test.ts`'s `CONTRACT_BUDGET_BYTES` from 16,950 to 16,991 and
-SKILL.md's file cap by the same 47 bytes, by the operator's decision recorded with the ruling. With answer A it edits
+`coordinator-skill.test.ts`, raises `skill-size-ratchet.test.ts`'s `CONTRACT_BUDGET_BYTES` from 16,950 to 16,991 (41
+bytes) and SKILL.md's file cap by 47 bytes, and gives the ratchet a hand-kept `REWORDED_CLAUSES` list (clause 7 +30,
+clause 19 +17) that `clauseAllowance` adds, because today it allows growth only for an appended clause and its R4 and
+R5 checks would red on a rewrite. All of it by the operator's decision recorded with the ruling. With answer A it edits
 no pinned text. With answer C it becomes the clause packet and its budget raise. The reference text follows revision
 2's Figure 3: only the operator's stop skips the check, and the handover note is written after it.
 
@@ -954,7 +960,8 @@ no pinned text. With answer C it becomes the clause packet and its budget raise.
   - `references/turn-close.md` exists and carries the check's five steps, the six outcomes of spec Table 6 with their
     evidence, the operator's-stop sentence and the handover-after-the-check sentence (spec Figure 3, revision 2), the
     no-current-phase step and the next-work-is-a-ticket rule (spec §12.1), and how to answer an `unattended:` mail;
-  - with Q3 answered B: clauses 7 and 19 read Table 6b's wording, and the ratchet's budget is 16,991;
+  - with Q3 answered B: clauses 7 and 19 read Table 6b's wording, the ratchet's budget is 16,991, and
+    `REWORDED_CLAUSES` names clauses 7 and 19 with their measured growth;
   - the appended sections of `decision-procedure.md`, `wave-steps.md` and `resume.md` point at it;
   - the installer ships the new file.
 - [ ] **Step 2:** Red. **Step 3:** Write the text: spec §5, in the skill's voice.
@@ -965,9 +972,11 @@ no pinned text. With answer C it becomes the clause packet and its budget raise.
 - [ ] **Step 5:** Commit `docs(coordinator): the turn-close check, as references`.
 
 **Pins that move:** the reference census suites read the new file and gain nothing by count. With answer A no pinned
-line moves; with answer B the two clause literals and the two caps move, raised by the operator's decision.
+line moves; with answer B the two clause literals, the two caps and the new list move, raised by the operator's
+decision.
 **Mutants** (by the global practice): each new pin, by deleting the sentence it pins and seeing it red; with answer B,
-clause 7's old wording put back reds its literal, and the budget raised by 48 bytes reds the ratchet's exact case.
+clause 7's old wording put back reds its literal, a `REWORDED_CLAUSES` figure off by one byte reds the ratchet, and a
+third clause grown without an entry reds R5.
 
 ## Wave M2 (absorbs U3): the renewal acts carry momentum
 
@@ -976,7 +985,8 @@ Table 7's two code rows (spec §5.3). The revive kickoff (`programResumeKickoff`
 byte by `resume-reclaim-l0.test.ts` and `coord-kickoff.test.ts`, and `references/resume.md` §4 calls its last two
 sentences "the load-bearing half".
 **Depends on:** #4799 merged (it holds `renewalFeed.ts`, `renewalActs.ts` and the renewal tests), M1 (the card's next
-steps the prompt and the wake point at) and U2.
+steps the prompt and the wake point at), U1 (`readyStepsOf` and the episode's `suspendedBy`, which the wake reads)
+and U2.
 
 ### Task M2-0: the momentum release gate, red by behaviour
 
@@ -986,8 +996,11 @@ steps the prompt and the wake point at) and U2.
   coordinator with a ready ticket in its current phase and one live note renews soft. Assert: the typed ask is the
   coordinator's body; the fresh conversation's typed first prompt is `coordinator-renewal-first-prompt`; once the
   probes pass and the session reads idle with no queued delivery, one `renewal-continue-nudge` is typed and a second
-  pass types none. A variant fails the walk after the ask (`host-failed` before the first half): `back()` types one
-  nudge. A variant with an empty next-steps block types none, and one with a queued delivery types none.
+  pass types none. A variant fails the walk after the ask (`host-failed` before the first half): a proven `back()`
+  types one nudge, and an unproven one (`degrade()`) types none. A late proof (`degraded` to `active`) types one.
+  Variants that type none: an empty next-steps block, only suspended ready steps and no carried act, a queued
+  delivery, an open ask, the coordinator-paused marker, `idle-nudge-disabled`, a state-changing act already taken in
+  the probe turn, and a restart of the lane after the wake (the durable notice).
 - [ ] **Step 2:** Red on `main` by behaviour (nothing of it is typed). **Step 4:** Green at the end of M2-3.
 
 ### Task M2-1: the coordinator's handover ask
@@ -1011,6 +1024,8 @@ constant (spec §10.2's words); `RENEWAL_HANDOVER_BODY` and `OVERLORD_HANDOVER_B
 - `server/src/continuity/sessionHost.ts`: `RenewalPrompt` widened to the new key.
 - `server/src/continuity/renewalWiring.ts`: `send` types the new row's text for that key.
 - `server/src/continuity/renewalFeed.ts#FIRST_PROMPT_OF_ROLE`: the coordinator entry points at the new row.
+- `server/src/continuity/renewalActs.ts`: the shared `case 'first-prompt': case 'renudge-card'` is split, so
+  `renudge-card` keeps `renewal-first-prompt` for every role (spec §10.3).
 - `shared/fleetRoles.ts`: the clause is appended inside the coordinator's own argument,
   `compactText('coordinator', `${COORDINATOR_KEEPS}, and every mail you have not answered, …`)`, written as a thing to
   keep, inside its 600-character cap. Never in the constant `COORDINATOR_KEEPS`: it is also the Overlord's keep-list
@@ -1055,104 +1070,143 @@ constant (spec §10.2's words); `RENEWAL_HANDOVER_BODY` and `OVERLORD_HANDOVER_B
 - the new key dropped from `INJECTED_PROMPT_KEYS` reds the typecheck (`ccrc test -- npx tsc --noEmit`), recorded as
   the kill.
 
-### Task M2-3: the post-probe wake and the failed walk's wake
+### Task M2-3: the wakes: after the probes, a late proof, a failed walk and ccd's compaction
 
 **Files:**
-- `server/src/continuity/generationMachine.ts`: `GenAction` gains `wake-if-work`, on `probing` to `active` (passed)
-  and in `back()`. Every other edge is unchanged.
-- `server/src/continuity/renewalFeed.ts#actsOfStep`: `wake-if-work` maps to an act `wake`.
-- `server/src/continuity/renewalActs.ts`: the `wake` act re-reads the generation (as `first-prompt` does), asks the
-  hibernate lane's hold table for idle, the mail store for a queued delivery to the session, the card facts for a
-  non-empty next-steps block, and a memo keyed `wake:<genId>:<edge>`; then `deps.host.deliver(id,
-  'renewal-continue-nudge')`.
+- `server/src/continuity/generationMachine.ts`: `GenAction` gains `wake-if-work`, on `probing` to `active` (passed),
+  on `degraded` to `active` (`late-proof`), and in `back()` of a proven generation. `degrade()` and every other edge
+  are unchanged.
+- `server/src/continuity/renewalFeed.ts`: a pure `wakeOwed(facts)` (L1) answering `wake` or a hold word, beside
+  `actsOfStep`, where `wake-if-work` maps to an act `wake`.
+- `server/src/continuity/generationsLane.ts` (L4): gathers `wakeOwed`'s facts: the generation's liveness,
+  `renewalDrain.ts#drainVerdict` for idle, the idle nudge's holds through `idlenudge.ts`'s own reader (an open ask, a
+  dialog, a turn open, a background task) and its kill switch `idle-nudge-disabled`, a queued delivery to the session,
+  `readyStepsOf`'s `held` word, the first state-changing act since the start (M1-2's store reader), whether the block holds `resume`, a thread or an unsuspended ready step,
+  and the durable notice keyed `wake:<genId>:<edge>` (`coord.hasNotice`). It also plans the compaction wake (spec
+  §11.4): a new `manual` end in the compaction journal (`compactions.ts`) of a coordinator's live generation, keyed
+  `wake:compact:<the line's time>`, with the act read since that end.
+- `server/src/continuity/renewalActs.ts`: the `wake` act types only: `deps.host.deliver(id, 'renewal-continue-nudge')`,
+  with the renewal sends' options (`holdIfAutoContinueArmed`, `refuseIfTurnRunning`), and records the notice.
 - `shared/injected-prompts.mjs` and `.d.mts`: the new `exact` row `renewal-continue-nudge` (spec §10.4's words).
 - `server/src/continuity/sessionHost.ts` and `renewalWiring.ts`: `RenewalPrompt` widened, and `send`'s new call.
 
-- [ ] **Step 1:** Failing tests: the machine's two edges carry `wake-if-work` and no other edge does
-  (`generationMachine`'s exhaustive table); the act types once, and types nothing when busy, when a delivery is
-  queued, when the block is empty, when the generation is no longer live, or on a second pass; M2-0's gate.
+- [ ] **Step 1:** Failing tests: the machine's three edges carry `wake-if-work` and no other edge does
+  (`generationMachine`'s exhaustive table); `wakeOwed`'s table, one case per condition of spec §10.4; the act types
+  once, and types nothing on a second pass or after a restart (the notice); the compaction wake once per journal line;
+  M2-0's gate.
 - [ ] **Step 2:** Red. **Step 3:** Implement. **Step 4:** Green, with the pins that move with the row:
   `single-definition/injected-prompts.test.ts`, `injected-prompts-characterization.test.ts`, `sim/vocabularySets.ts`,
-  and `lane-draft-never-blocks.test.ts`'s `CALL_SITES` (9 to 10). **Step 5:** Commit
-  `feat(continuity): a proven or returned generation with work is woken`.
-**Mutants:** the idle test dropped; the queued-delivery test dropped; the memo dropped; the empty-block test dropped;
-`wake-if-work` removed from `back()`; it added to the `degraded` edge (the exhaustive table reds).
+  `sim/renewalActSets.ts` (the new act) and `lane-draft-never-blocks.test.ts`'s `CALL_SITES` (9 to 10). **Step 5:**
+  Commit `feat(continuity): a proven or returned generation with work is woken`.
+**Mutants:** each condition of `wakeOwed` dropped in turn (idle, the idle nudge's holds, the kill switch, the queued
+delivery, `held`, the act taken, the block's content, the notice); `wake-if-work` removed from `back()` or the late
+proof; it added to `degrade()` (the exhaustive table reds).
 
 ## Wave M1: the next-steps block and `resume`
 
-**Builds:** spec §10.1 (items 1, 2 and 4; item 3, the ready list, joins in R1) and §10.2's field. Touches no renewal
-file, so it does not wait for #4799.
+**Builds:** spec §10.1 (items 1 and 2; items 3 and 4 join in R1, because item 4 reads the current phase through U0's
+reader) and §10.2's field. Touches no renewal file, so it does not wait for #4799.
 **Depends on:** nothing. It can run beside U0.
 
 ### Task M1-1: `resume` on the handover note
 
-**Files:** `shared/continuity.ts` (`HandoverNote.resume?`), `server/src/continuity/notes.ts` (the door's verdict:
-at most `NOTES_CAP.chars`, status words dropped), `server/src/continuity/checkpoint.ts` (carried into the stored
-checkpoint).
+**Files:**
+- `shared/continuity.ts` (`HandoverNote.resume?`);
+- one reader of a stored note, shared by the handover route (`server/src/continuity/routes.ts`), the door's verdict
+  (`notes.ts#handoverVerdict`: at most `NOTES_CAP.chars`, status words dropped) and the store's read-back
+  (`continuityStore.ts#handoverNoteOf`), each of which rebuilds the note from three fields today;
+- `server/src/continuity/checkpoint.ts` (carried into the stored checkpoint);
+- `shared/continuity-card.ts` (`CardHandover.resume?`) and its mapping in `cardFacts.ts`.
+The client (`ccrc-api note handover`) passes the body through and does not change.
 
 - [ ] **Step 1:** Failing tests: a note with `resume` over 500 characters is refused `note-too-long`; its status words
-  are dropped with the visible marker; a note without it is accepted unchanged (absence permits); the checkpoint
-  carries it; a hard trigger's checkpoint still holds no note.
+  are dropped with the visible marker; a note without it is accepted unchanged (absence permits); `resume` survives the
+  route, the verdict and the store's read-back (a test per path, through the door); the checkpoint carries it; a hard
+  trigger's checkpoint still holds no note; a note at every cap with a full `resume` stays inside
+  `HANDOVER_MAX_BYTES`.
 - [ ] **Step 2:** Red. **Step 3:** Implement. **Step 4:** Green. **Step 5:** Commit.
-**Mutants:** the cap dropped; the status-word drop skipped for `resume`; `resume` made required.
+**Mutants:** the cap dropped; the status-word drop skipped for `resume`; `resume` made required; any one of the three
+paths rebuilding the note without the shared reader (its path's case reds).
 
 ### Task M1-2: the next-steps block on the card
 
-**Files:** `server/src/continuity/cardFacts.ts` (gathers `resume`, the threads, the live notes and the
-no-current-phase fact), `server/src/continuity/card.ts` (renders Next steps last, after the history line).
+**Files:** `server/src/continuity/cardFacts.ts` (gathers `resume`, the threads and the live notes, and the first
+state-changing act since the start, through a store reader of run, plan, call, item and mail rows by session, which
+M2 and A1 reuse), `server/src/continuity/card.ts` (renders Next steps last, after the history line), `CardFacts`'s new
+optional field and its reader in `card.ts#snapshotFactsOf`.
 
 - [ ] **Step 1:** Failing tests: the block's order; it renders with no plan and no phases; untrusted text fenced; never
-  trimmed by rank (listed by ids with a count past the budget); the no-current-phase line; present on a card served
-  after a compaction start and after a swap's mint, not only a renewal's.
+  trimmed by rank (listed by ids with a count past the budget); present on a card served after a compaction start and
+  after a swap's mint, not only a renewal's; `resume` and the checkpoint's threads leave Next steps after the
+  generation's first state-changing act or its first compaction, and stay under the checkpoint line; a stored
+  snapshot from before the field still renders.
 - [ ] **Step 2:** Red. **Step 3:** Implement. **Step 4:** Green, and the card's existing pins that list its sections
   move with the new section. **Step 5:** Commit `feat(continuity): the card ends with next steps`.
-**Mutants:** the block moved before the history line; the trim-by-rank applied to it; the fence dropped.
+**Mutants:** the block moved before the history line; the trim-by-rank applied to it; the fence dropped; `resume` kept
+in Next steps after the first act.
 
 ## Wave C1: compaction first for coordinators
 
 **Builds:** spec §9.1, §9.4 and §9.5.
-**Depends on:** Q4 answered B (and Q5), and M1. Dropped if Q4 keeps C39.
+**Depends on:** Q4 answered B (and Q5), M1, and #4799 merged: `server/test/sim/renewalDeciderSets.ts` holds the
+coordinator's rows (`ROWS_WRITTEN`) and mutant D5, whose old text spans `'two-compactions'` in that row. Dropped if Q4
+keeps C39.
 
 ### Task C1-1: the field, the point and the rows
 
 **Files:**
-- `server/src/continuity/precompact.ts#precompactField`: takes the role; `refuse` only for the Overlord.
+- `server/src/continuity/precompact.ts#precompactField`: takes the role; `refuse` only for a role whose
+  `RENEWAL_ROWS` hold `compaction-refused` (the Overlord, after this task), so no second list of roles.
 - `server/src/continuity/generationsLane.ts`: its one caller passes the generation's role.
-- `shared/fleetRoles.ts`: `LONG_LIVED_COMPACTION` split, the coordinator's `aboveHardCapPts: -10`, the Overlord's `+10`;
-  `ccd/lib/launch-profiles.json` and its digest with it.
+- `shared/fleetRoles.ts`: `LONG_LIVED_COMPACTION` split, the coordinator's `aboveHardCapPts: -10`, the Overlord's `+10`.
+  `aboveHardCapPts` stays server-side, so `ccd/lib/launch-profiles.json` does not move for it.
+- `server/src/continuity/launchProfile.ts#compactThresholdFor`: null below 10 percent (ccd's `_route_valid` floor),
+  and its header's band restated per role.
 - `server/src/continuity/renewalDue.ts#RENEWAL_ROWS.coordinator`: `two-compactions` and `compaction-refused` removed.
+- `server/test/sim/renewalDeciderSets.ts`: `ROWS_WRITTEN.coordinator` and mutant D5's old text move with the row.
 - `docs/superpowers/specs/2026-11-09-overlord-design.md`: C39, C50, Table 3.3.11b and M13 amended as spec §9.5 says,
   with an "Amended" note naming this spec.
 
 - [ ] **Step 0:** Record the spec modification on the programme's ledger (spec §9.5) before the push.
 - [ ] **Step 1:** Failing tests: `precompactField` answers `allow` for a coordinator at any budget count and `refuse`
   for the Overlord under its budget, as before; `compactThresholdFor` places the coordinator's point below its hard
-  cap on 200,000 and 1,000,000-token windows (40 and 15 percent) and the Overlord's above; the coordinator's rows lack
-  the two; the precompact retraction is unchanged.
-- [ ] **Step 2:** Red. **Step 3:** Implement. **Step 4:** Green, with the pins that move: `launch-profiles-file.test.ts`
-  (the coordinator's row and digest), `renewalDue`'s exhaustive table and its simulator sets, and the PreCompact parity
-  table of `session-hook-precompact-refuse.test.ts` if it reads the field by role. **Step 5:** Commit.
+  cap on 200,000 and 1,000,000-token windows (40 and 15 percent) and the Overlord's above; the coordinator's point
+  null on a 2,000,000-token window (3 percent) and present on 1,250,000 (10 percent); the coordinator's rows lack the
+  two; the precompact retraction is unchanged.
+- [ ] **Step 2:** Red. **Step 3:** Implement. **Step 4:** Green, with the pins that move: `renewalDue`'s exhaustive
+  table, `sim/renewalDeciderSets.ts`, and the PreCompact parity table of `session-hook-precompact-refuse.test.ts` if it
+  reads the field by role. `launch-profiles-file.test.ts` does not move for this task. **Step 5:** Commit.
 **Mutants:** the role ignored (the coordinator refuses again); the coordinator's step back to `+10`; a removed row
-restored.
+restored; the floor dropped.
 
 ## Wave R1: the ready list on every wake
 
-**Builds:** spec §11.1 to §11.3, and §10.1's item 3.
-**Depends on:** U1 (`readyStepsOf`) and M1.
+**Builds:** spec §11.1 to §11.3, and §10.1's items 3 and 4.
+**Depends on:** U1 (`readyStepsOf`, the episode's `suspendedBy`) and M1.
 
 ### Task R1-1: the card, the anchors and the inbox
 
-**Files:** `cardFacts.ts` (the ready list through `workMapFacts.ts#workMapFactsOf` and `readyStepsOf`), `card.ts` (item
-3 of Next steps), `anchor.ts` (`ready N` on the start form's counts line and the prompt form), the mail inbox's text
-renderer (one footer line for a coordinator).
+**Files:**
+- `cardFacts.ts`: the ready list and the current phase through `workMapFacts.ts#workMapFactsOf` and `readyStepsOf`,
+  with the same programme-wide hold inputs the lane passes (the pause marker, the plan's end), and each step's
+  suspension word from the episode row; no time-derived field, so the card's hash stays stable. `CardFacts` gains an
+  optional field, read by `card.ts#snapshotFactsOf`.
+- `card.ts`: items 3 and 4 of Next steps.
+- `anchor.ts`: `ready N` in a coordinator-only part after the start form's counts line and a new coordinator-only part
+  of the prompt form; never inside `counts()`, which the Overlord's delta form spreads.
+- The inbox: `GET /api/mail/inbox` (`server/src/coord/routes.ts`) answers an additive `readySteps` for a coordinator,
+  decided by a small L1 function over the lane's stored open, unsuspended episode count; `cmd_inbox` in
+  `ccd/ccrc-api` prints the footer only when the field is present.
 
-- [ ] **Step 1:** Failing tests: the card lists exactly `readyStepsOf`'s answer; `unmeasured` and `held` render as words,
-  never as an empty list; the anchors stay inside `ANCHOR_CARD_MAX_CHARS` and `ANCHOR_PROMPT_MAX_CHARS` with the
-  canaries whole; the inbox footer only for a coordinator with a ready step; the typed `mail-nudge` row unchanged.
+- [ ] **Step 1:** Failing tests: the card lists exactly `readyStepsOf`'s answer, suspended steps with their word;
+  `unmeasured` and `held` render as words, never as an empty list; the no-current-phase line from the work map's
+  verdict; the anchors stay inside `ANCHOR_CARD_MAX_CHARS` and `ANCHOR_PROMPT_MAX_CHARS` with the canaries whole and
+  the prompt form's pinned worst case moved; the Overlord's delta byte for byte unchanged; the inbox's field and footer
+  only for a coordinator with a step; an older client ignores the field; the typed `mail-nudge` row unchanged.
 - [ ] **Step 2:** Red. **Step 3:** Implement. **Step 4:** Green, with the anchor and inbox pins that move.
   **Step 5:** Commit.
 **Mutants:** the list computed by a second filter instead of `readyStepsOf`; `unmeasured` rendered as zero; the footer
-for every role.
+for every role; `ready N` put inside `counts()` (the delta case reds).
 
 ## Wave C2: soft renewals wait while ready work is unheld
 
@@ -1161,14 +1215,22 @@ for every role.
 
 ### Task C2-1: `readyUnheld`
 
-**Files:** `server/src/continuity/softRenewal.ts#softRenewalMay` (the input and `READY_WAIT_MAX_MS`), its caller in
-the renewal feed (the reading, through one store reader of open episodes for the coordinator's bound programmes).
+**Files:**
+- `server/src/continuity/softRenewal.ts#softRenewalMay`: the input `readyUnheld`, the wait word `ready-unheld`, and
+  `READY_WAIT_MAX_MS`, read before the on-schedule early start; the module header records the stated departure (an
+  unmeasured read does not wait).
+- `server/src/continuity/generationsLane.ts#softInputsOf` (L4): the reading, through one store reader of open episodes
+  with no `suspendedBy` for the coordinator's bound programmes, and `not-applicable` unless the role is the coordinator
+  and `g.dueWhy` is `wave-boundary` or `new-install`. `renewalFeed.ts` stays pure.
+- `server/test/sim/renewalDeciderSets.ts`: its `expectedSoft` oracle gains the input.
 
-- [ ] **Step 1:** Failing tests: a coordinator's `wave-boundary` and `new-install` wait while an episode is open; they
-  go on past `READY_WAIT_MAX_MS`; `probe-failed` and every hard row never wait; an unmeasured read never waits; every
-  other role reads `not-applicable`.
+- [ ] **Step 1:** Failing tests: a coordinator's `wave-boundary` and `new-install` wait while an unsuspended episode is
+  open, and not while every open episode is suspended; they go on past `READY_WAIT_MAX_MS` from `dueSince`; the
+  on-schedule mode's 30-minute start waits for it too; `probe-failed` and every hard row never wait; an unmeasured
+  read never waits; every other role reads `not-applicable`.
 - [ ] **Step 2:** Red. **Step 3:** Implement. **Step 4:** Green. **Step 5:** Commit.
-**Mutants:** the ceiling dropped; `probe-failed` made to wait; unmeasured read as waiting.
+**Mutants:** the ceiling dropped; `probe-failed` made to wait; unmeasured read as waiting; a suspended episode read as
+unheld; the input read after the on-schedule start.
 
 ## Wave A1: the resumption measure, in shadow
 
@@ -1177,15 +1239,19 @@ the renewal feed (the reading, through one store reader of open episodes for the
 
 ### Task A1-1: R1, R2 and R3
 
-**Files:** a store reader joining generation starts, compaction ends (through the agent's journal read) and the first
-state-changing act by session; the ready count recorded at `active` and at a compaction's start report; the lane's
-programme row gains `turnsEndedReady`, its one writer the lane.
+**Files:** one writer, the unattended lane: on each pass it reads each coordinator's live generation
+(`fleetGeneration.ts`) and compaction journal (`compactions.ts`), and records a new start or compaction end once in a
+new table, `coord_unattended_resumption` (session, start kind, start time, the unsuspended ready count, the first act's
+time, filled later from M1-2's first-act reader). The lane's programme row gains `turnsEndedReady`. No hook path and no
+other lane writes either.
 
-- [ ] **Step 1:** Failing tests: R1 counted from each start kind and a compaction's end, and not when the ready list was
-  empty; acks, notes, probes and card reads never count as the first act; R2 counts a turn end once per marker `at`; R3
-  reads `steered` and `served`.
+- [ ] **Step 1:** Failing tests: R1 counted from each start kind and a compaction's end, and not when no unsuspended
+  step stood; acks, notes, probes and card reads never count as the first act; R2 counts a turn end once per marker
+  `at`, only while an unsuspended step stood and the turn took no state-changing act; R3 reads `steered` and `served`;
+  a census finds no other writer of the two.
 - [ ] **Step 2:** Red. **Step 3:** Implement. **Step 4:** Green. **Step 5:** Commit.
-**Mutants:** an ack counted as an act; a turn end counted twice for one `at`; the empty-list case counted.
+**Mutants:** an ack counted as an act; a turn end counted twice for one `at`; the empty-list case counted; a turn with
+an act counted; a suspended step counted as ready.
 
 ## Wave U4: a block that names a ticket (only if Q2 is answered so)
 

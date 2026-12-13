@@ -12,8 +12,9 @@ pull request. This is a design wave: no code changes.
   types a first prompt that is a second closed task, and on `probing` to `active` releases deliveries and nothing more. A
   failed walk returns to `active` with a hold-off and no wake. Every start (swap, restart, wake) is minted at `carded`
   and gets the same first prompt. Compaction, which keeps the turn in flight, is refused for coordinators, and the
-  coordinator's compact point sits above its hard cap. The idle compaction's nudge never reaches a coordinator, whose
-  profile turns idle compaction off.
+  coordinator's compact point sits above its hard cap. The idle compaction's nudge does not reach a coordinator: ccd's own
+  `/compact` gets none, and the coordinator's profile turns Claude Code's idle compaction off while its route carries a
+  compact window.
 - **Compaction first for coordinators** (spec §9, new; Q4 and Q5): the PreCompact arm allows it, the compact point moves
   ten points below the hard cap, two soft rows leave the coordinator's list, and `wave-boundary` and `new-install` wait
   (two hours at most) while ready work is unheld. The Overlord keeps C39. §9.5 says how the approved Overlord spec is
@@ -34,6 +35,33 @@ pull request. This is a design wave: no code changes.
 - **Decisions:** D1 to D13 are kept as written. D14, D15 and D16 are amended, and D17 to D25 are added.
 - **Plan:** new waves M1, M2 (absorbs U3), C1, R1, C2 and A1, in seven orders. Everything that edits `renewalFeed.ts`,
   `renewalActs.ts` or the renewal tests (M2, C2) waits for #4799. Waves left: 11 to 12.
+
+## The design lenses
+
+Three lenses read the draft (false positives; fit with owners and rings; whether the renewal and compaction claims hold
+in code), and a second reader tried to refute each finding. What survived is folded in:
+
+- **The size ratchet has no door for a rewrite:** it allows growth only for an appended clause, so option B also adds a
+  named list of reworded clauses. The budget raise is 41 bytes, and the file cap's is 47.
+- **ccd's own compaction starts no turn** (550 of the 706): "compaction keeps momentum" holds inside a turn only, and
+  the continue nudge now also follows ccd's compaction. The idle nudge's absence for coordinators is conditional on
+  the route carrying a compact window.
+- **The wake** is decided in L1 (`wakeOwed`), shares the idle nudge's hold vocabulary, reader and kill switch, keeps a
+  durable once-only record, stops under a programme-wide hold, skips a session that already acted, reads idle through
+  `drainVerdict`, and also follows a late proof. An unproven `back()` (a degrade) carries none.
+- **The ready list marks suspended steps**, and the wake, the soft wait and R2 count only unsuspended ones (a new
+  `suspendedBy` column, one writer).
+- **The soft wait** is read in `softInputsOf`, applies to two rows only, runs before the on-schedule early start, and
+  records why an unmeasured read does not wait.
+- **`resume`** passes through the three places that rebuild a note today, and leaves Next steps after the first act.
+- **The no-current-phase line** moves to R1, beside the ready list, through the work map's reader.
+- **`ready N`** sits outside the counts the Overlord's delta shares, and the inbox gets an additive field and a client
+  change.
+- **The resumption rows** have one writer, the lane. R2 drops "explained": a recorded explanation is itself an act.
+- **C1 waits for #4799**, whose simulator sets hold the coordinator's rows. Its floor keeps `compactThresholdFor` above
+  ccd's lower bound.
+- **Refuted:** an operator-recency guard on the wake. The wake is idle-gated and one-shot, and an operator message in
+  flight is a queued delivery.
 
 ## Measured for this wave (2026-12-12)
 
