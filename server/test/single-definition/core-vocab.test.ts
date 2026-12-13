@@ -893,6 +893,9 @@ describe('Build 7 nouns', () => {
       'limitSamplesStore.ts',
       // The produced clock's tip row (collaboration 6.1 A): `runTipStore.ts` is the one writer and reader of `run_tip_seen`; the handle comes by argument.
       'runTipStore.ts',
+      // The plan act record (coordinator unattended work M1-3): `planActStore.ts` is `coord_plan_acts`' one writer, inside the
+      // plan writers' transactions, and its one reader of moves; it names the handle by `import type`, and takes it as an argument.
+      'planActStore.ts',
       // The programme lifecycle (W1, D-8983): `programmeLifecycleStore.ts` is the decision's, the binding's and the events' one
       // writer, inside its caller's transaction; it names the handle by `import type`, and every function takes it as an argument.
       'programmeLifecycleStore.ts',
