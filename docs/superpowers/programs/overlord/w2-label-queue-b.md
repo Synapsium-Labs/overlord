@@ -144,6 +144,35 @@ Review 5876 found nothing critical or important. The coordinator's rulings, as b
 - **R1 residual.** Added to Known limits.
 - **R-F6.** The checks owed are recorded under Checks run.
 
+## Wave 368 fix round 2: review 5884, as ruled
+
+Review 5884 found nothing critical or important. The coordinator's rulings, as built (every edit with the file tools):
+
+- **P1, a peer's finding (call 5346; then ruling (a) on the scope).** `labelQueueStore.ts#parseInline` read an inline field
+  only as a string, but `decisionModel.ts#decisionInlineOf` keeps every non-ref field inline, and `programme.pick`'s and
+  `programme.any`'s `goals` is a list aligned with `candidates`. So every real routing record read as unreadable, and
+  `routed-to` skipped it. Now an inline field is a string or a list of strings, read by the same check as the refs
+  (`parseRefs`); anything else is still unreadable. The wider type reaches the readers that declared the inline part as
+  string-only. Each now declares `Record<string, string | readonly string[]>`, and each already spread it into that type:
+  - the decision model port, `decisionModelPort.ts`: `LabelledCases.casesFor` and `DecisionStateReads.fieldsOf`, port types;
+  - `labelCardRoutes.ts`: `LabelCardStore.record`;
+  - `labelCards.ts`: `cardFieldsOf`;
+  - `labelQueue.ts`: `goalsConflictJoin`, which now also reads a `signal` that is not a string as `unjoinable`.
+
+  Three new cases, with the mutants listed in the table. The change arms nothing.
+- **F1.** Three new or tightened cases, no reword:
+  - an act of another revision whose request id cannot be read throws;
+  - a check whose record id is not a safe integer throws;
+  - the three fixtures of the non-array checks case now match their own message (`act <n>'s checks could not be read`).
+
+  The reviewer's two mutants are each red. The ruling also named the move-time and unknown-move cases. Their throw is the moves
+  read, not the checks read, so each now matches its own message instead (`request <n>'s moves could not be read`).
+- **F2.** The absent-request row of the mutation table names the form that was applied: a skip in `flatMap` form. `continue`
+  cannot stand inside the `map` callback.
+- **F3.** The inverted no-`candidates` check now reads 14 of 45 cases red, as measured after R-F3.
+- **F4.** No logic change; a Known limits line instead.
+- **F5.** The checks, one file at a time, and the plain private-name scan are recorded under Checks run.
+
 ## What was built
 
 | Piece | Where | Ring |
@@ -233,7 +262,7 @@ The adapter's own guards were mutated by hand against `label-sources.test.ts`. E
 | unmeasured acts throw | `return []` | an acts table that cannot be read throws |
 | unreadable checks throw | `continue` | checks text that is not a JSON array throws |
 | unreadable moves throw | `continue` | a request move this build does not know throws |
-| an absent request throws (review 5865 A3; it was "absent request skipped") | `continue` | an acts table that cannot be read throws, and so does an act naming a request the store does not hold; an act naming a request the store does not hold throws even when its record's parts cannot be read |
+| an absent request throws (review 5865 A3; it was "absent request skipped") | `continue` in round 1; since R-F2 the throw is inside the `map` callback, where `continue` cannot stand, so a skip in `flatMap` form (review 5884 F2) | an acts table that cannot be read throws, and so does an act naming a request the store does not hold; an act naming a request the store does not hold throws even when its record's parts cannot be read |
 | an absent request throws before the unreadable-parts skip (review 5876 R-F2) | the skip moved first | an act naming a request the store does not hold throws even when its record's parts cannot be read |
 | unreadable routing parts skipped | skip removed | a routing record whose parts this build cannot read is skipped |
 | `routed-to` writes nothing (its case is in the routed-to describe) | a `DELETE` added | the reader writes nothing: every statement it prepares is a SELECT |
@@ -248,12 +277,17 @@ The adapter's own guards were mutated by hand against `label-sources.test.ts`. E
 | unreadable moves throw (F1) | answers `none` | a move whose time this build cannot read throws |
 | an unjoinable record throws (F3) | `continue` | an unjoinable record throws |
 | a token no episode carries throws (F3) | line removed | a record whose pair holds episodes, none with its token, throws |
-| a routing record with no `candidates` throws (review 5865 F1) | `continue` (the old skip); inverted (`!==`, 10 cases red) | a routing record whose refs carry no candidates throws; a routing record whose refs carry no candidates throws with no accepted owner too |
+| a routing record with no `candidates` throws (review 5865 F1) | `continue` (the old skip); inverted (`!==`: 10 cases red in round 1, 14 of 45 after R-F3, review 5884 F3) | a routing record whose refs carry no candidates throws; a routing record whose refs carry no candidates throws with no accepted owner too |
 | a routing record with no `candidates` throws before the no-owner skip (review 5876 R-F3) | the owner skip moved first | a routing record whose refs carry no candidates throws with no accepted owner too |
 | a check of the asked revision naming a record not held throws (A3) | `continue` | a check of the asked revision naming a record the row does not hold at it throws |
 | a check revision this build cannot read throws (A3) | line removed | a check whose stored revision this build cannot read throws |
 | a check of another revision is skipped (A3) | line removed | a record of another revision is not labelled at the current one; an act holding two checks of the row reads the revision of the check whose record it reads |
 | the revision read is the check `routingCheckRecord` reads, the first of the row (review 5876 R-F4) | `find` made `findLast` | an act holding two checks of the row reads the revision of the check whose record it reads |
+| unreadable checks throw, before the revision is read (review 5884 F1) | `if (false)` | checks text that is not a JSON array throws, and so does an entry this build cannot read; a check whose record id is not a safe integer throws |
+| an unreadable request id throws whatever the check's revision (review 5884 F1, R-F7's claim) | the throw only for a check of the asked revision | an act of another revision whose request id this build cannot read throws too |
+| an inline list of strings reads as parts (review 5884 P1, `labelQueueStore.ts#parseInline`) | the old string-only check | a pick record whose inline goals is a list, as decisionInlineOf stores it, reads as parts and labels |
+| a list holding a value that is not a string stays unreadable (review 5884 P1, `parseRefs`) | `every` check dropped | an inline list holding a value that is not a string still reads unreadable |
+| a `signal` that is not a string is unjoinable (review 5884 P1, `labelQueue.ts#goalsConflictJoin`) | `signal === undefined`, the old check | a goals.conflict record whose signal is a list is unjoinable, never read as its token |
 | a ruling time that is not a safe integer is unreadable (A2, `programmePairsStore.ts#pairEpisodeRulings`, against `programme-pairs-store.test.ts`) | check removed | a ruling whose time is not a safe integer is unreadable |
 
 In wave 368 every citation in this table was checked against the test names: the three A4 named (refused acts, other kinds,
@@ -279,7 +313,13 @@ null `requestId`) cited names that did not exist, and so did the two write-spy r
 - **A record whose refs or inline fields cannot be parsed** is skipped by both readers. The skip only withholds a label: the
   store's cases leave the record out too, and only the label-queue lane counts such a record unmeasured, for a row that lists
   `label-queue`. `goals.conflict`, `programme.pick` and `programme.any` do not, so for them nothing counts it (review 5865 A1;
-  the reason this note first gave was false for these rows).
+  the reason this note first gave was false for these rows). An inline field that is a list of strings, as the routing rows'
+  `goals`, is read since review 5884 P1, and is not such a record.
+- **The no-`candidates` throw reads the state's newest record, not the record the check names** (review 5884 F4, a known
+  limit). `partsOf` holds each state's newest record, so for a check naming an older record of a state the throw reads the
+  newest record's refs, while its message names the check's `recordId`. Only a malformed newest record triggers it, and no
+  production writer of routing checks exists yet. Since R-F3 it fires for every open act on the state, not only an accepted
+  owner's. Follow-up ticket: `label-sources-read-named-record`.
 - **`routed-to` reads a check's own revision** (review 5865 A3). A readable check stored at another revision than the one asked
   is skipped, which follows the revision key (LQ7). A check of the asked revision whose record the row does not hold at that
   revision throws, and so does an act naming a request the store does not hold (even when its record's parts cannot be read),
@@ -333,7 +373,8 @@ Wave 368 fix round 1 (review 5876 R-F6), each through `ccrc test --` with `--max
   `openRequestActChecks` (both cases of its row red), the unreadable-parts skip moved before the request-absent throw (R-F2's
   case red), the owner skip moved before the no-`candidates` throw (R-F3's case red), `checkRevisionOf` reading the last check
   (R-F4's case red), and again the five guards of the first round (F1, record not held, request absent, unreadable revision,
-  other-revision skip), each red on its own case against the stricter messages.
+  other-revision skip), each red on its own case against the stricter messages. The request-absent mutant was a skip in
+  `flatMap` form, and it turned two cases red: the A3 case and R-F2's (review 5884 F2).
 - One batch of `label-sources`, `programme-pairs-store`, `label-queue-store`, `label-queue-deciders`, `label-queue-lane`,
   `overlord-acts-store`, `docs-grammar`, `private-names`, `topology-clean`, `anchors`, `citations`, `deviation-refs` (after
   `git fetch origin main`) and `dtbd`: 13 of 14 files passed, 561 tests. The fourteenth, `typecheck-tests`, could not load on the
@@ -346,6 +387,29 @@ Wave 368 fix round 1 (review 5876 R-F6), each through `ccrc test --` with `--max
   must not read, so that local form did not run.
 - After this note's edits, `docs-grammar`, `anchors`, `citations`, `deviation-refs`, `dtbd`, `topology-clean`, `private-names`
   and `label-sources` again: 8 files, 364 passed.
+
+Wave 368 fix round 2 (review 5884 F5), each through `ccrc test --` with `--maxWorkers=2`, from `server/`, one file at a time:
+
+- `label-sources`: 50 passed. Mutants, each applied alone and restored, each red: `if (false)` on the unreadable-checks throw
+  (2 cases: the non-array checks case and the new record-id case); the request-id throw only for a check of the asked revision
+  (1: the new other-revision case); `parseInline`'s old string-only check (1: the goals-list case); `parseRefs` without its
+  `every` check (1: the non-string element case); `goalsConflictJoin` back to `signal === undefined` (1: the list-signal case).
+- Plan Task 8 Step 4, each file alone: `label-queue-store` (20), `label-queue-deciders` (53), `label-queue-lane` (14),
+  `label-queue-refs` (23), `programme-pairs-store` (26), and, for the files P1 widened, `label-card-routes` (23),
+  `decision-state-reads` (16), `decision-model-lane` (46), `decision-model-routes` (51), `decision-model-ask` (30) and
+  `overlaps-goals-ask` (19): all passed. `tsc --noEmit -p tsconfig.json` exits 0. `tsc --noEmit -p test/tsconfig.tests.json`
+  first failed on the test helper `decisionStateReadsCases.ts`, whose spy declared the inline part string-only; with that
+  declaration widened as well, it exits 0. `typecheck-tests` (with `--local`, for the reason above): 12 of 12.
+- The PR's last checks, each file alone, after `git fetch origin main`: `deviation-refs` (35), `anchors` (9), `citations` (4),
+  `dtbd` (1), `docs-grammar` (158), `topology-clean` (65), `private-names` (47) and `mail-routes` (63): all passed.
+- `GROWTH_CHECK=1` `growth-check` with the `single-definition` and `rings` folders: 76 files, 2229 of 2230 passed. The one
+  failure, `advance-switches`' "the pin scan parses only the test files that spell a W1a basename (D-6111)", timed out at 20 s,
+  both in the batch and alone, at load 7 to 8. With one worker and a 120 s timeout it passed, 53 of 53 in 52 s. It reads no
+  file this round changes.
+- The private-name scan, plain form: a grep for each class of the public-repo rule over the whole text of all 11 files this
+  branch changes, over every added line, over the commit messages and over the PR body. The classes are lane and account
+  names, hosts, the tailnet, home and volume paths, `100.x` addresses, tracker links, other projects and the author's name.
+  Nothing found.
 
 ## Deviations defined
 
