@@ -469,6 +469,6 @@ assertion, and no behaviour:
 
 Two of the three numbers issued to this wave were used: the first for the item kinds (matched per kind, a degrade after exit 6
 under the degraded head, the settle and its reason), the second for exit 6's item raised after the feed, from what the feed
-wrote. The third was not used. The numbers themselves are in the wave-done mail, not here: they are above this tree's ledger
-high-water until the coordinator's ledger pull request defines them, and the deviation-refs guard refuses a tracked file that
-names one before then.
+wrote. The third was not used. The coordinator's ledger pull request defines the two as D-9594 (the item kinds) and D-9595
+(exit 6's item after the feed), in `docs/superpowers/plans/2026-12-13-overlord-ledger-departures.md`, which also defines
+wave 361's D-9561 to D-9563.
