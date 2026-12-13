@@ -9,7 +9,8 @@
 // rule across all the cited ids, so one bad id never hides an earlier rule's refusal of another.
 import {
   OPEN_REQUEST_STATES, REQUEST_BOUNDS, REQUEST_MOVES, REQUEST_MOVE_FIELDS, REQUEST_MOVE_REQUIRED_FIELDS, REQUEST_NEXT_MOVE_MS,
-  ROOT_FOUND_WINDOW_MS, UNCLOCKED_REQUEST_STATES, isRequestCitationDetail, isRequestMove, isRequestMoveReason, isRequestState,
+  ROOT_FOUND_WINDOW_MS, UNCLOCKED_REQUEST_STATES, isOperatorRequestDoor, isRequestCitationDetail, isRequestMove,
+  isRequestMoveReason, isRequestState,
   reasonsOfMove, requestMoveEntersNeedsYou, requestTransition,
   type RequestActor, type RequestCitationDetail, type RequestColumn, type RequestMove, type RequestMoveReason, type RequestState,
 } from '../../../shared/overlordRequests.js';
@@ -240,10 +241,12 @@ export function nextRequestId(storeHighest: number | null, journalHighest: numbe
 
 // ----------------------------------------------------------------------------------------------------------------- the words
 
-/** Every word the request record names as a literal: L0's states, moves, reasons and citation details, and this module's
- *  refusals, citation words, close answers and act kinds. Derived from those lists, so the coordination directory's
- *  kebab-token census admits a word only from its one declared home. */
+/** Every word the request record names as a literal: L0's states, moves, reasons, citation details and the operator's
+ *  doors (`'hand-back'`, which the tap decider and the routes quote), and this module's refusals, citation words, close
+ *  answers and act kinds. Derived from those lists, so the coordination directory's kebab-token census admits a word only
+ *  from its one declared home. */
 export const isRequestKebab = (word: string): boolean =>
   isRequestState(word) || isRequestMove(word) || isRequestMoveReason(word) || isRequestCitationDetail(word)
+  || isOperatorRequestDoor(word)
   || Object.hasOwn(REQUEST_MOVE_REFUSAL_MAP, word) || Object.hasOwn(CITATION_REFUSAL_WORD_MAP, word)
   || Object.hasOwn(CLOSE_UNOWNED_ANSWER_MAP, word) || CLOSE_UNOWNED_ACT_KINDS.includes(word);

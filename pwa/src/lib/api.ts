@@ -16,6 +16,7 @@ import type { LinearConnectionView } from '../../../shared/linear';
 import type { DispatchAbandonRequest, DispatchAbandonView } from '../../../shared/dispatch-abandon';
 import type { LaneArmRequest, LaneArmView } from '../../../shared/lane-arm';
 import type { OverridesView } from '../../../shared/overrides';
+import type { OperatorRequestDoor, OperatorTapAnswer, RequestsReadAnswer } from '../../../shared/overlordRequests';
 import type { ApprovalCensusWire } from '../../../shared/approval-census';
 import type { RunCloseRequest, RunCloseView } from '../../../shared/run-close';
 import type { ScopeSweepBusyRequest, ScopeSweepView } from '../../../shared/scope-sweep';
@@ -1434,6 +1435,12 @@ export function createApi(fetchImpl: typeof fetch = (...args) => fetch(...args))
     acts: (programme: string) => getJson<{ readonly ok: true; readonly acts: readonly ActView[]; readonly measures: null }>(`/api/acts?programme=${encodeURIComponent(programme)}`),
     /** `POST /api/acts/:id/seen` (Overlord W2 act reads): the operator's Seen on any act, idempotent, behind the account gate. */
     markActSeen: (id: number) => postJson<{ readonly ok: true; readonly act: ActView }>(`/api/acts/${id}/seen`),
+    /** `GET /api/requests` (Overlord W2, the operator's request doors): the requests as the console reads them, ids, words, times
+     *  and each row's revision; session-gated, and no operator words in the body. */
+    requests: () => getJson<RequestsReadAnswer>('/api/requests'),
+    /** `POST /api/requests/:id/<door>` (Overlord W2, the operator's request doors): one tap, with the revision the operator saw.
+     *  Session-gated; hand back takes a fresh sign-in step-up. A refusal rejects with an `ApiError` (`requestDoorRefusalText`). */
+    requestTap: (id: number, door: OperatorRequestDoor, revision: number) => postJson<OperatorTapAnswer>(`/api/requests/${id}/${door}`, { revision }),
     /** `GET /api/programmes/:slug/goals` (PL4; PL5b): one programme's Goals, the spec it pins, its "In short" and the dated
      *  list of what changed since approval, as the `waiting` frame carries them. The programme view reads it on arrival.
      *  Session-gated when armed; a programme the box knows nothing of answers an empty view, never a refusal. */

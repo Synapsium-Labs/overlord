@@ -173,6 +173,10 @@ export function openRunRequestRefusalOf(db: DatabaseSync, id: number, programme:
   return v.ok ? null : { error: v.refuse, detail: v.detail };
 }
 
+/** Whether the request's owner ever acknowledged it: the move writer's own test, which the operator's tap facts read too, so the
+ *  decider never plans an `answer` the writer would refuse (Overlord W2 operator doors, review 5862 A5). */
+export const ownerAcknowledgedOf = (moves: readonly { readonly move: string }[]): boolean => moves.some((x) => x.move === 'acknowledge');
+
 const moveRowsOf = (db: DatabaseSync, id: number): Record<string, unknown>[] =>
   db.prepare(`SELECT ${MOVE_COLS} FROM overlord_request_moves WHERE requestId = ? ORDER BY id`).all(id) as Record<string, unknown>[];
 
@@ -193,6 +197,12 @@ export function movesMeasuredOf(db: DatabaseSync, id: number): readonly RequestM
 export function openRequests(db: DatabaseSync): readonly RequestRow[] {
   return (db.prepare(`SELECT ${ROW_COLS} FROM overlord_requests ORDER BY id`).all() as Record<string, unknown>[])
     .map(rowOf).filter((r) => !(isRequestState(r.state) && isTerminalRequestState(r.state)));
+}
+
+/** Every request row, ordered by id, ended ones too: the operator's requests read (Overlord W2, the operator's request doors) cuts
+ *  it in L1 (`requestGroupOf`'s seven-day row). Throws on an unreadable database. */
+export function allRequests(db: DatabaseSync): readonly RequestRow[] {
+  return (db.prepare(`SELECT ${ROW_COLS} FROM overlord_requests ORDER BY id`).all() as Record<string, unknown>[]).map(rowOf);
 }
 
 export function highestRequestId(db: DatabaseSync): number | null {
@@ -373,7 +383,7 @@ export function planRequestMoveInTx(db: DatabaseSync, m: RequestMoveInput): Move
   const openChildren = children.filter((s) => !(isRequestState(s) && isTerminalRequestState(s))).length;
   const takenFrom = row.takenFrom !== null && isRequestState(row.takenFrom) ? row.takenFrom : row.takenFrom === null ? null : 'needs-you';
   const verdict = nextRequestState(row.state, m.move, m.actor, {
-    answered: answeredSinceNeedsYou(moves), takenFrom, ownerAcknowledged: moves.some((x) => x.move === 'acknowledge'),
+    answered: answeredSinceNeedsYou(moves), takenFrom, ownerAcknowledged: ownerAcknowledgedOf(moves),
     openChildren, hasChildren: children.length > 0, fields: Object.keys(m.set) as RequestColumn[], reason: m.reason,
   });
   if (!verdict.ok) return refuse(verdict.why);

@@ -386,6 +386,8 @@ if (cfg.fleetMode === 'remote') {
 // of the link, by word and cause only.
 deps.isolation = wireIsolation(cfg.fleetMode, measureServerFacts(cfg, codeRootOf(fileURLToPath(import.meta.url))),
   cfg.agentToken, cfg.fleetMode === 'remote' ? fleetClient : null, (line) => console.warn(line));
+// The act journal's port, for the operator's request doors' outcome writes (Overlord W2).
+deps.actJournal = overlordActs;
 
 // Loaded before anything that could touch it (the watcher's first tick can
 // fire a push the instant it starts) — a load racing a record would let a
