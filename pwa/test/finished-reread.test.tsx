@@ -34,6 +34,13 @@
 //        expected <body> not to be <body>"
 //   B    a reread that fails hands the focus to Try again ............................ RED, both triggers: the same line
 //   B    no steal: focus on the fold toggle, a control outside, or nothing is kept .. GREEN, both triggers (3 cases each)
+//
+// FIX ROUND 1 (review 5886). The hook makes NO page read of its own: the carry only holds rows on screen, and the panel's
+// auto-load compares the drawn rows with the MEASURED rows, so every next-page read is one the base made (R1 to R4 count the real
+// `find` calls and their cursors; R3 has no panel mounted). R5 asserts both moments of a shrink through a page read. The
+// carry's stop term, its "a run left out of a first page of the same length" term, the settle path's focus hand-offs and the
+// layout effect's each have a case that goes red when that one guard is deleted (F3, F8, F4, the early branch, edge B). F2's cases
+// show the removed in-flight guard was not needed: a superseded page changes nothing, and two callers never read twice.
 import { afterEach, describe, expect, it } from 'vitest';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import type { ReactNode } from 'react';
@@ -612,16 +619,14 @@ describe('the carry', () => {
     await s.reread();
     const page1 = [300, ...OLD.slice(0, 49)];
     await answerOk(s.find.take(), page1, cursorAt(OLD[48]!));
-    const intermediate = { drawn: drawnIds().length, busy: moreButton()?.getAttribute('aria-busy') };
-    // eslint-disable-next-line no-console
-    console.log(`F5 intermediate: drawn ${intermediate.drawn}, Show more aria-busy ${String(intermediate.busy)}, carried ${carriedOf(latest!)}`);
+    // Measured: Show more reads `aria-busy` true here, because the base's own auto-load reads this page at this moment (80 drawn
+    // >= 50 measured): that is the base's read, not the carry's, so only the rows are asserted.
+    expect(drawnIds().length, 'the exposed 50 measured + 21 carried are all drawn').toBe(71);
+    expect(carriedOf(latest!)).toBe(21);
     expect(present.missing(), 'no old row left').toEqual([]);
     expect(low.lowest()).toBeGreaterThanOrEqual(70);
-    expect(intermediate.drawn).toBe(71);
     await answerOk(s.find.take(), OLD.slice(49), null);
     expect(drawnIds(), 'final 71').toEqual([300, ...OLD]);
-    // eslint-disable-next-line no-console
-    console.log(`F5 lowest drawn ${low.lowest()}, old rows displaced ${present.missing().length}`);
   });
 });
 

@@ -35,12 +35,15 @@ const readClosed: FindReader = (q) => api.findRuns(q);
 export const CLOSED_PAGE = 50;
 type Cursor = { beforeAt: number; beforeId: number };
 /** The closed runs read so far: not answered, failed, or the runs held with the cursor of the next page (null at the end) and
- *  whether that next page is being read or failed. A re-read of the first page that answers fewer runs than were held, with a
- *  next page still to read, keeps the runs it cannot yet prove gone in `runs` until the refill resolves (desktop polish task 6e);
- *  a first page that answers the end drops them at once, since the read measured that they are gone. */
+ *  whether that next page is being read or failed. A re-read of the first page that leaves out runs that were exposed before,
+ *  with a next page still to read, keeps those runs at the END of `runs` (`carried` counts them) so a passive re-read never
+ *  pulls drawn rows away (desktop polish task 6e). The carry only holds rows on screen: it never reads a page. A first page that
+ *  answers the end drops them at once, since the read measured that they are gone. */
 export type ClosedRead =
   | { kind: 'loading' }
-  | { kind: 'ok'; runs: readonly RunHit[]; next: Cursor | null; more: 'idle' | 'reading' | 'failed' }
+  | { kind: 'ok'; runs: readonly RunHit[]; next: Cursor | null; more: 'idle' | 'reading' | 'failed';
+      /** How many runs at the end of `runs` are carried, not measured; absent when none are. */
+      carried?: number }
   | { kind: 'failed' };
 type Ok = Extract<ClosedRead, { kind: 'ok' }>;
 
@@ -48,40 +51,42 @@ const cursorOf = (next: unknown): Cursor | null =>
   typeof next === 'object' && next !== null && Number.isFinite((next as Cursor).beforeAt) && Number.isFinite((next as Cursor).beforeId)
     ? { beforeAt: (next as Cursor).beforeAt, beforeId: (next as Cursor).beforeId } : null;
 
-/** The runs a re-read's first page did not return, held while the refill reads on: `target` is how many runs were exposed
- *  before it, so the refill stops once the measured runs reach it, or at the end of the pages. */
+/** The runs a re-read's first page did not return, held on screen only: `target` is how many runs were exposed before it. The
+ *  carry is resolved when a page read lands with no next page (the end of the pages is measured), or once the measured runs
+ *  reach `target` (they prove the rows the carry held). A failed page keeps it. */
 interface Carry { readonly rows: readonly RunHit[]; readonly target: number }
 interface Held { readonly slug: string; readonly read: ClosedRead; readonly carry: Carry | null }
 
 const LOADING: ClosedRead = { kind: 'loading' };
 const FAILED: ClosedRead = { kind: 'failed' };
 
-/** What the hook exposes of a held read: the measured runs, then the carried ones the measured runs do not hold, up to the
- *  larger of the measured count and the target. */
-function withCarry(measured: readonly RunHit[], carry: Carry): readonly RunHit[] {
+/** What the hook exposes of a held read: the measured runs, then the carried runs the measured ones do not hold, and how many
+ *  carried runs were appended. Nothing is cut: the carry is display only. */
+function withCarry(measured: readonly RunHit[], carry: Carry): { readonly runs: readonly RunHit[]; readonly carried: number } {
   const have = new Set(measured.map((r) => r.id));
-  return [...measured, ...carry.rows.filter((r) => !have.has(r.id))].slice(0, Math.max(measured.length, carry.target));
+  const extra = carry.rows.filter((r) => !have.has(r.id));
+  return { runs: [...measured, ...extra], carried: extra.length };
 }
 
 /** The programme's closed runs from `find`, a page of 50 at a time: the first page on arrival and when `key` moves (a run left
  *  the live frame), the next one on `more()`. A re-read keeps the last answer on screen until the new one lands, and, when its
- *  first page is shorter than what was exposed and has a next page, the runs it does not return stay drawn until the refill of
- *  the next pages resolves: nothing is proven gone yet, so a passive re-read never pulls drawn rows away (desktop polish task
- *  6e). A first page that answers the end drops them at once. A failed refill page keeps them and says so beside Show more,
- *  and Try again resumes the refill. A failed first read keeps nothing it cannot draw and says so; a failed next page keeps the
- *  pages held and says so beside Show more. The refill and `more()` read a page through one function. */
+ *  first page has a next page and leaves out runs that were exposed before, those runs are carried at the end of the exposed
+ *  runs so a passive re-read never pulls drawn rows away (desktop polish task 6e). THE CARRY NEVER READS: the hook makes no
+ *  page read of its own, and the only page reads are the panel's auto-load and Try again, through `more()`. The panel compares
+ *  its drawn count with the MEASURED rows (`carried` says how many of the exposed runs are not), so it reads the next pages at
+ *  exactly the moments it did before the carry. A page read that proves the rows (the measured runs reach the count that was
+ *  exposed) or the end of the pages resolves the carry. A first page that answers the end drops the rows at once. A failed
+ *  first read keeps nothing it cannot draw and says so; a failed next page keeps the pages held and the carry, and says so
+ *  beside Show more. */
 function useClosedWaves(slug: string, key: string, read: FindReader): { read: ClosedRead; retry: () => void; more: () => void } {
   const [state, setState] = useState<Held>({ slug, read: LOADING, carry: null });
   const [attempt, setAttempt] = useState(0);
   const current = useRef(state);
   current.current = state;
   const epoch = useRef(0);
-  // Set when a page read starts and cleared when it lands or the epoch moves, so two callers in one commit never read a page twice.
-  const inflight = useRef(false);
   useEffect(() => {
     let live = true;
     const mine = ++epoch.current;
-    inflight.current = false;
     read({ program: slug, scope: 'closed', limit: CLOSED_PAGE }).then(
       (a) => {
         if (!live || mine !== epoch.current) return;
@@ -89,10 +94,11 @@ function useClosedWaves(slug: string, key: string, read: FindReader): { read: Cl
           if (!Array.isArray(a.runs)) return { slug, read: FAILED, carry: null };
           const answered = a.runs;
           const next = cursorOf(a.next);
-          const prev = s.slug === slug && s.read.kind === 'ok' ? (s.carry === null ? s.read.runs : withCarry(s.read.runs, s.carry)) : null;
+          const prev = s.slug === slug && s.read.kind === 'ok' ? (s.carry === null ? s.read.runs : withCarry(s.read.runs, s.carry).runs) : null;
           const ids = new Set(answered.map((r) => r.id));
-          const carry = prev !== null && next !== null && prev.length > answered.length
-            ? { rows: prev.filter((r) => !ids.has(r.id)), target: prev.length } : null;
+          // Runs exposed before that this page leaves out, with a next page still to read: carried, not yet proven gone.
+          const rows = prev === null ? [] : prev.filter((r) => !ids.has(r.id));
+          const carry = prev !== null && next !== null && rows.length > 0 ? { rows, target: prev.length } : null;
           return { slug, read: { kind: 'ok', runs: answered, next, more: 'idle' }, carry };
         });
       },
@@ -103,44 +109,33 @@ function useClosedWaves(slug: string, key: string, read: FindReader): { read: Cl
   const retry = useCallback(() => setAttempt((n) => n + 1), []);
   const more = useCallback(() => {
     const held = current.current;
-    if (held.slug !== slug || held.read.kind !== 'ok' || held.read.next === null || held.read.more === 'reading' || inflight.current) return;
+    if (held.slug !== slug || held.read.kind !== 'ok' || held.read.next === null || held.read.more === 'reading') return;
     const { next } = held.read;
     const mine = epoch.current;
-    inflight.current = true;
     const land = (r: (prev: Ok, carry: Carry | null) => { read: ClosedRead; carry: Carry | null }): void => {
       if (mine !== epoch.current) return;
       setState((s) => (s.slug === slug && s.read.kind === 'ok' ? { slug, ...r(s.read, s.carry) } : s));
     };
-    const landed = (r: (prev: Ok, carry: Carry | null) => { read: ClosedRead; carry: Carry | null }): void => {
-      if (mine === epoch.current) inflight.current = false;
-      land(r);
-    };
     land((p, carry) => ({ read: { ...p, more: 'reading' }, carry }));
     read({ program: slug, scope: 'closed', limit: CLOSED_PAGE, beforeAt: next.beforeAt, beforeId: next.beforeId }).then(
-      (a) => landed((p, carry) => {
+      (a) => land((p, carry) => {
         if (!Array.isArray(a.runs)) return { read: { ...p, more: 'failed' }, carry };
         const have = new Set(p.runs.map((r) => r.id));
         const runs = [...p.runs, ...a.runs.filter((r) => !have.has(r.id))];
         const after = cursorOf(a.next);
-        // The refill is over at the end of the pages, or once the measured runs reach the count that was exposed before.
+        // The carry is resolved at the end of the pages, or once the measured runs reach the count that was exposed before.
         return { read: { kind: 'ok', runs, next: after, more: 'idle' }, carry: carry !== null && after !== null && runs.length < carry.target ? carry : null };
       }),
-      () => landed((p, carry) => ({ read: { ...p, more: 'failed' }, carry })),
+      () => land((p, carry) => ({ read: { ...p, more: 'failed' }, carry })),
     );
   }, [slug, read]);
-  // The refill: a re-read left runs carried, so the next page is read at once, with no press. A failed page leaves `more` failed
-  // and the carry kept, and the Try again beside Show more resumes it through `more()`.
-  useEffect(() => {
-    if (state.slug === slug && state.carry !== null && state.read.kind === 'ok' && state.read.more === 'idle' && state.read.next !== null) more();
-  }, [state, slug, more]);
-  const heldRuns = state.read.kind === 'ok' ? state.read.runs : null;
-  const carried = useMemo(
-    () => (heldRuns !== null && state.carry !== null ? withCarry(heldRuns, state.carry) : heldRuns), [heldRuns, state.carry]);
+  // The exposed read is the state's own object when nothing is carried (identity-stable), else the measured runs and the carried.
   const exposed = useMemo<ClosedRead>(() => {
     if (state.slug !== slug) return LOADING;
-    if (state.read.kind !== 'ok' || carried === state.read.runs) return state.read;
-    return { ...state.read, runs: carried! };
-  }, [state, slug, carried]);
+    if (state.read.kind !== 'ok' || state.carry === null) return state.read;
+    const { runs, carried } = withCarry(state.read.runs, state.carry);
+    return carried === 0 ? state.read : { ...state.read, runs, carried };
+  }, [state, slug]);
   return { read: exposed, retry, more };
 }
 

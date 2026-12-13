@@ -301,11 +301,17 @@ export function RunsPanel({
   ];
   const suites = useRunSuites(wanted, readSignals);
 
-  // The next page is read when the drawn rows reach the end of what is held.
+  // The next page is read when the drawn rows reach the end of what is MEASURED. A reread's carried rows are on screen only: they
+  // never count here, so a carry neither adds a read nor takes one away from what the base made (review 5886 F1).
   const held = closed.kind === 'ok' ? closed : null;
+  const measuredRows = useMemo(
+    () => (held === null || !held.carried ? table.finished.length
+      : runsTableOf(open, held.runs.slice(0, held.runs.length - held.carried)).finished.length),
+    [open, held, table],
+  );
   useEffect(() => {
-    if (isOpen && held !== null && held.next !== null && held.more === 'idle' && shown >= table.finished.length) moreClosed();
-  }, [isOpen, held, shown, table.finished.length, moreClosed]);
+    if (isOpen && held !== null && held.next !== null && held.more === 'idle' && shown >= measuredRows) moreClosed();
+  }, [isOpen, held, shown, measuredRows, moreClosed]);
 
   // SHOW MORE KEEPS THE FOCUS (review 5045 F5). It is never disabled: while a press waits on the next page it says so (`aria-busy`
   // and its status) and a further press waits with it. Once the press's rows are drawn its status says how many it added, and when
@@ -313,11 +319,11 @@ export function RunsPanel({
   //
   // A SHRINK THAT REMOVES A FOCUSED SHOW MORE (desktop polish task 6e). A reread with no press can answer fewer runs, or fail, and
   // so take the button away while it holds the focus. The button's ref is a stable callback that sees it detach before React
-  // removes it, while it is still the active element, and records that the focus left with it. After the commit the focus goes to
-  // the nearest control the Finished section still has: Try again on the failed line, else the last drawn row's link, else the
-  // fold's toggle (`focusSurvivor`, the one helper a settled press falls back to as well, when the row it wanted is not there). It
-  // is taken only from the page itself (nothing focused, or a removed node): a focus anywhere else is never moved. A press that is
-  // recorded settles through `settle`, the one decider.
+  // removes it, while it is still the active element, and records that the focus left with it. That record is consumed in the
+  // very commit that made it, before any input can move the focus: by the layout effect when no press is recorded, else by
+  // `settle`, the one decider of a recorded press, which reads and clears it first. The focus goes to the nearest control the
+  // Finished section still has (`focusSurvivor`): Try again on the failed line, else the last drawn row's link, else the fold's
+  // toggle. A focus that was anywhere else when the button went never sets the record, so it is never moved.
   //
   // EACH PRESS IS SAID AGAIN (review 5053 F1). The status is one polite region that never moves; each thing it says is a fresh node,
   // keyed by its own number (the door's live region in `ConnectSheet.tsx` does the same), so a press that adds as many rows as the
@@ -344,8 +350,9 @@ export function RunsPanel({
   const foldBody = useRef<HTMLDivElement>(null);
   const foldToggle = useRef<HTMLButtonElement>(null);
   const moreLeftFocused = useRef(false);
-  // Stable on purpose: an unstable callback ref is detached and attached again on every render, and would record a focus that
-  // never left. React detaches a ref before it removes the node, so the focused button is still the active element here.
+  // Stable so React does not detach and attach it on every render. An attach clears the record, so only a real removal of the
+  // focused button leaves it set. React detaches a ref before it removes the node, so the focused button is still the active
+  // element when it is detached.
   const moreRef = useCallback((node: HTMLButtonElement | null): void => {
     if (node === null) {
       const was = moreButton.current;
@@ -360,27 +367,28 @@ export function RunsPanel({
     const active = document.activeElement;
     return active === null || active === document.body || !active.isConnected;
   };
-  /** The nearest control the Finished section still has, when the focus is on the page: Try again, else the last drawn row's
-   *  link, else the fold's toggle. Clears the record that Show more left holding the focus. */
+  /** The nearest control the Finished section still has: Try again, else the last drawn row's link, else the fold's toggle. */
   const focusSurvivor = (): void => {
-    moreLeftFocused.current = false;
-    if (!onPage()) return;
     const rows = finishedList.current?.querySelectorAll<HTMLElement>(':scope > li.prc-row');
     const last = rows === undefined || rows.length === 0 ? null : rows[rows.length - 1]!.querySelector<HTMLElement>('.prc-run-link');
     (foldBody.current?.querySelector<HTMLElement>('.prc-retry') ?? last ?? foldToggle.current)?.focus();
   };
   // After every commit: a Show more that left holding the focus, with no press recorded, hands it on.
   useLayoutEffect(() => {
-    if (moreLeftFocused.current && pressedAt.current === null) focusSurvivor();
+    if (moreLeftFocused.current && pressedAt.current === null) { moreLeftFocused.current = false; focusSurvivor(); }
   });
-  // One decision for a press that is drawn: the effect and a later press both settle through it.
+  // One decision for a press that is drawn: the effect and a later press both settle through it. It reads and clears the record
+  // that Show more left holding the focus, so the record never outlives the commit that made it.
   const settle = (from: number): void => {
+    const left = moreLeftFocused.current;
+    moreLeftFocused.current = false;
     pressedAt.current = null;
     if (pageFailed || !isOpen) {
       setShown((n) => Math.min(n, Math.max(FINISHED_FOLD, heldCount)));
       // The rows a press drew from what was held before its page failed stay drawn, and are said (review 5061 R3-F1).
       const drew = isOpen ? drawnCount - from : 0;
       sayMore(drew > 0 ? moreShownWords(drew) : null);
+      if (left) focusSurvivor();
       return;
     }
     const added = drawnCount - from;
@@ -388,9 +396,8 @@ export function RunsPanel({
     const first = finishedList.current?.querySelectorAll<HTMLElement>(':scope > li.prc-row')[from]?.querySelector<HTMLElement>('.prc-run-link');
     if (moreButton.current === null && onPage()) {
       if (first !== undefined && first !== null) first.focus();
-      else if (moreLeftFocused.current) focusSurvivor();
+      else if (left) focusSurvivor();
     }
-    moreLeftFocused.current = false;
   };
   useEffect(() => {
     const press = pressedAt.current;
