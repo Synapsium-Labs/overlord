@@ -133,8 +133,9 @@ function healthSaysLogin(c: Case): boolean {
 }
 
 /** One account-health pass over a fixture HOME built from the case; `probe` names another copy of the script and `bin` plants
- *  extra stubs in the HOME's `.local/bin` (first on PATH) before it runs. */
-function healthRun(c: Case, opts: { probe?: (home: string) => string; bin?: (home: string) => void } = {}): { home: string; stderr: string } {
+ *  extra stubs in the HOME's `.local/bin` (first on PATH) before it runs; `timeoutMs` bounds the run (default 60 s) and `timedOut`
+ *  says it was cut off. */
+function healthRun(c: Case, opts: { probe?: (home: string) => string; bin?: (home: string) => void; timeoutMs?: number } = {}): { home: string; stderr: string; timedOut: boolean } {
   const home = mkTmp('ccrc-ah-login-');
   mkdirSync(join(home, '.cc-sessions'), { recursive: true });
   mkdirSync(join(home, '.ccrc'), { recursive: true });
@@ -152,10 +153,10 @@ function healthRun(c: Case, opts: { probe?: (home: string) => string; bin?: (hom
   // A curl that answers nothing real: a token row reaches it, a login row never does.
   writeFileSync(join(home, '.local', 'bin', 'curl'), '#!/bin/bash\nprintf "\\n429"\nexit 0\n', { mode: 0o755 });
   opts.bin?.(home);
-  const r = spawnSync('bash', [opts.probe ? opts.probe(home) : PROBE], { encoding: 'utf8', timeout: 60_000,
+  const r = spawnSync('bash', [opts.probe ? opts.probe(home) : PROBE], { encoding: 'utf8', timeout: opts.timeoutMs ?? 60_000,
     env: { ...process.env, HOME: home, PATH: `${join(home, '.local', 'bin')}:${process.env['PATH'] ?? ''}`,
       CCRC_HEALTH_URL: 'https://fixture.invalid/x', CCRC_LOGIN_OS: c.os ?? 'Linux' } });
-  return { home, stderr: r.stderr };
+  return { home, stderr: r.stderr, timedOut: (r.error as NodeJS.ErrnoException | undefined)?.code === 'ETIMEDOUT' };
 }
 
 /** The doctor's answer for the same row: true when its credentials line is neither a FAIL nor a PASS (a login-only box SKIPs: no row owes a setup token). */
@@ -230,19 +231,40 @@ describe('account health: the login probe\'s deadline watcher (D-9619)', () => {
     }
     return alive;
   };
-  /** A red run must not leave its own processes behind: stop what this test's stubs started, and only a `sleep` or the probe's own subshell. */
-  const reap = (pids: number[]): void => {
+  /** A red run must not leave its own processes behind: stop what this test's stubs started, and only a `sleep`, the probe's own
+   *  subshell or the stub launcher (a stopped process takes only a KILL). */
+  const reap = (pids: number[], signal: NodeJS.Signals = 'SIGTERM'): void => {
     for (const p of pids) {
       const cmd = spawnSync('ps', ['-o', 'command=', '-p', String(p)], { encoding: 'utf8' }).stdout;
-      if (/sleep|ccd-account-health/.test(cmd)) { try { process.kill(p, 'SIGTERM'); } catch { /* already gone */ } }
+      if (/sleep|ccd-account-health|\.local\/bin\/claude/.test(cmd)) { try { process.kill(p, signal); } catch { /* already gone */ } }
     }
   };
   const mac = { token: false, login: false, declared: false, os: 'Darwin' as const };
+  /** A copy of the script whose probe bound is one second, which the pin above keeps equal to the doctor's number in the original. */
+  const oneSecondProbe = (h: string): string => {
+    const src = readFileSync(PROBE, 'utf8');
+    const short = src.replace('readonly AH_LOGIN_PROBE_S=30', 'readonly AH_LOGIN_PROBE_S=1');
+    expect(short, 'the bound line was not found, so the copy is not short').not.toBe(src);
+    const p = join(h, 'ccd-account-health-1s');
+    writeFileSync(p, short);
+    return p;
+  };
 
   it('a probe that answers at once leaves neither the watcher subshell nor its sleep running', () => {
     // A `sleep` stub first on PATH records its own pid and its parent's (the watcher subshell), then becomes the real sleep.
-    const { home, stderr } = healthRun({ ...mac, launcher: true }, { bin: (h) => writeFileSync(join(h, '.local', 'bin', 'sleep'),
-      '#!/bin/bash\necho "$$ $PPID" >> "$HOME/sleep-calls"\nPATH="${PATH#"$HOME/.local/bin:"}"\nexec sleep "$@"\n', { mode: 0o755 }) });
+    // The launcher answers only once that record exists, so the early return never races the watcher's fork: with it, the
+    // watcher is alive and its sleep has exec'd when the TERM arrives, on every run (it was red about one run in five when the
+    // launcher answered at once). The wait polls with a builtin `read -t` on a FIFO nobody writes (never the `sleep` stub, which
+    // would record itself; on a bash without fractional timeouts `read` fails at once and the loop spins), and is bounded at
+    // ten seconds, so a watcher that never starts its sleep fails the assertions below rather than hanging the test.
+    const { home, stderr } = healthRun({ ...mac }, { bin: (h) => {
+      writeFileSync(join(h, '.local', 'bin', 'sleep'),
+        '#!/bin/bash\necho "$$ $PPID" >> "$HOME/sleep-calls"\nPATH="${PATH#"$HOME/.local/bin:"}"\nexec sleep "$@"\n', { mode: 0o755 });
+      writeFileSync(join(h, '.local', 'bin', 'claude'),
+        '#!/bin/bash\nmkfifo "$HOME/wait.fifo" && exec 3<> "$HOME/wait.fifo"\nend=$((SECONDS + 10))\n'
+        + 'while [ ! -s "$HOME/sleep-calls" ] && [ "$SECONDS" -lt "$end" ]; do read -t 0.05 -u 3 2>/dev/null || :; done\n'
+        + 'echo \'{"loggedIn": true}\'\n', { mode: 0o755 });
+    } });
     expect(stderr, 'the launcher answered loggedIn true, so the probe returned early').toMatch(/claude: refused — OAuth usage probe has no declared setup-token credential/);
     const calls = spawnSync('cat', [join(home, 'sleep-calls')], { encoding: 'utf8' }).stdout.trim();
     expect(calls, 'the watcher never started its sleep, so nothing below would measure anything').not.toBe('');
@@ -256,14 +278,7 @@ describe('account health: the login probe\'s deadline watcher (D-9619)', () => {
     // A launcher that starts a child and waits on it, so killing the launcher's pid alone orphans the child. The bound is cut to one
     // second in a copy of the script, which the pin above keeps equal to the doctor's number in the original.
     const { home } = healthRun({ ...mac }, {
-      probe: (h) => {
-        const src = readFileSync(PROBE, 'utf8');
-        const short = src.replace('readonly AH_LOGIN_PROBE_S=30', 'readonly AH_LOGIN_PROBE_S=1');
-        expect(short, 'the bound line was not found, so the copy is not short').not.toBe(src);
-        const p = join(h, 'ccd-account-health-1s');
-        writeFileSync(p, short);
-        return p;
-      },
+      probe: oneSecondProbe,
       bin: (h) => writeFileSync(join(h, '.local', 'bin', 'claude'),
         '#!/bin/bash\nsleep 25 &\necho $! > "$HOME/launcher-child"\nwait\n', { mode: 0o755 }) });
     const child = Number(spawnSync('cat', [join(home, 'launcher-child')], { encoding: 'utf8' }).stdout.trim());
@@ -271,5 +286,20 @@ describe('account health: the login probe\'s deadline watcher (D-9619)', () => {
     const alive = stillAlive([child]);
     reap(alive);
     expect(alive, 'what the launcher started outlived the probe\'s deadline').toEqual([]);
+  });
+
+  // A probe in a process group of its own can be STOPPED (SIGTTIN, SIGTTOU) when a launcher touches the terminal on a hand run,
+  // and a stopped process does not act on a TERM until it is continued: GNU `timeout` sends CONT after its signal for that reason,
+  // and so does the watcher. The stub launcher stops itself, which is the same state; without the CONT the probe never returns.
+  it('a probe stopped before the deadline is still ended by it (a CONT follows the TERM)', () => {
+    const { home, timedOut } = healthRun({ ...mac }, {
+      probe: oneSecondProbe, timeoutMs: 30_000,
+      bin: (h) => writeFileSync(join(h, '.local', 'bin', 'claude'), '#!/bin/bash\necho $$ > "$HOME/launcher-pid"\nkill -STOP $$\n', { mode: 0o755 }) });
+    const pid = Number(spawnSync('cat', [join(home, 'launcher-pid')], { encoding: 'utf8' }).stdout.trim());
+    expect(Number.isInteger(pid) && pid > 0, 'the launcher never stopped itself').toBe(true);
+    const alive = stillAlive([pid]);
+    reap(alive, 'SIGKILL');
+    expect(timedOut, 'the probe never returned: a stopped launcher does not take the TERM until it is continued').toBe(false);
+    expect(alive, 'the stopped launcher outlived the probe').toEqual([]);
   });
 });
