@@ -130,7 +130,9 @@ Workspace: the Overlord programme's coordinator (slug `overlord`); issue #2491
 | W2 | Carries, three batches: the test box admin tests search only known text (#3667) and a Settings card stays held until its retry is sent; the boot line's words, the admin routes case's clock hold, the bridge case's known-text search; one case per verb and variant in the key-rotate file (#3646) | #3674, #3696, #3711; runs 4200, 4222, 4234 | merged (058409de83, deab719c7a, 2912d2bfe2, 2026-11-28) after reviews 4206, 4227 and 4240 |
 | W2 | The macOS-only reds of this programme's suites, made portable or named Linux-only (issue #3607) | #3738; run 4255, wave 270 | merged (00c22730f0, 2026-11-29 02:07:40Z) after reviews 4299 and 4311 |
 | W2 | Overlaps B, Task 5: the `server` sender and one mail to the Overlord per new programme pair episode | #4806; run 5836, wave 366 | merged (3cef8c8831, 2026-12-13 05:50:40Z) after reviews 5849 and 5859, with review 5859's F-M1 to F-M5 carried (calls 5214, 5239, 5249 and 5275; D-9609 to D-9611) |
-| W2 | Not built yet: inbox band 3, the operator's request doors, the board's W2 part, the label queue B, the act reads B, the request record B3 to B5, relay A4 to A6, done tests B4, the act journal B, `overlord-route-v1` | plans merged | the label queue B (#4805, wave 364) and the operator's request doors (#4807, wave 365) are in review; "Since #3624" says what the rest wait on |
+| W2 | The label queue, PR B (plan `w2-label-queue.md`, Tasks 7 and 8): the measured label sources, `operator-answer` from the pair rulings and `routed-to` from the request record | #4805; run 5834, wave 364 | merged (7257466ad2, 2026-12-13 06:50:17Z) after reviews 5846, 5863 and 5865 (round 3 of 3, the held-out panel), with review 5865's F1 and A1 to A5 as known limits for wave 368 (calls 5215, 5247, 5282, 5283, 5284, 5288, big, and 5289; D-9603 to D-9605) |
+| W2 | The operator's request doors (plan `w2-operator-request-doors.md`, Tasks 1 to 5): five session-gated taps on a request and the requests read | #4807; run 5835, wave 365 | merged (4e55247441, 2026-12-13 08:59:25Z) after reviews 5862 and 5873 (round 2, clean), with review 5873's A1 wording fixed on the ledger PR (calls 5281, 5285, 5286, 5304, 5316 and 5326; D-9606 to D-9608) |
+| W2 | Not built yet: inbox band 3, the board's W2 part, the act reads B, the request record B3 to B5, relay A4 to A6, done tests B4, the act journal B, `overlord-route-v1` | plans merged | the request record B3 to B5 is in progress as wave 369 (run 5882), and the label queue B's follow-up as wave 368 (run 5868, #4818); "Since #3624" says what the rest wait on |
 | D-8126 | A4 calls made for you, Overturn and Seen; A5 the decide-by-default clause 21; A6 the detectors that act; A7 the server owns its faults; A9 the rule after compaction | #3072, #3100, #3080, #3079, #3146 | merged (taken into this programme by the operator's direction of 2026-11-19). A10 is a measurement due about 30 days after A9's rollout mail; A8 and the cap counting are not this programme's |
 | Capacity | Waiting workers sleep and hold no slot: the design and plan (D-8789 to D-8793); an own-run hold passes the run-done sleep; an idle worker sleeps after 30 minutes, in shadow; a run holds a dispatch slot only while its worker works; a refused coordinator is mailed when a slot frees; follow-up round 1; the in-place bind (W1-4b, D-6096) | #3091, #3092, #3101, #3103, #3117, #3133, #3134 | merged. W1-5 (D-6097) not built |
 | Mid-turn mail | The design and plan; PR 0 (the rig check); PR 1 (delivery times on `MailSummary`); PR 2 (urgent mail's sender rule); PR 3 (the `mailhold` route field); PR 4 (the projection and its decider); PR 5 (the notice line and refusal, shadow); PR 6 (the subagent ack refusal, shadow); PR 2b and 4b (urgent mail at the ingress, the reclaim repoint) | #3054, #3059; #3063; #3065; #3073; #3064; #3087; #3067; #3083; #3147 | merged |
@@ -3130,6 +3132,113 @@ read shows no operator tick in the period. The operator's steer of 2026-12-12 or
   `overlord-renew-refusal-cause`. Open: `w2-label-queue-b` (run 5834), `w2-operator-request-doors` (run 5835),
   `renewal-call-bound`, `renewal-call-off-serialiser-cases` and `overlord-renew-off-serialiser`.
 
+### Since #4812 (2026-12-13 06:00Z to 09:45Z)
+
+Three merges landed Overlord work in the period: wave 364's #4805 (7257466ad2, merged 2026-12-13 06:50:17Z, at
+6d5ef33b45); the previous ledger pull request #4812 (bc0656029a, 06:52:45Z, at 9d161c6c6b); and wave 365's #4807
+(4e55247441, 08:59:25Z, at 9efa8306e0). They added two task notes (`w2-label-queue-b` and `w2-operator-request-doors`),
+folded below. This pull request defines the six deviations those waves named by slug, D-9603 to D-9605 and D-9606 to
+D-9608, in `docs/superpowers/plans/2026-12-13-overlord-ledger-departures-2.md`, and folds the Overlord spec's sentences
+owed by waves 361 and 363 (call 5297). The calls cited below are this coordinator's; calls 5288 and 5343 are big. The items read shows
+no operator tick in the period, and the operator made no ruling.
+
+- **What landed.** Through the merge queue.
+  - 2026-12-13: the label queue PR B #4805 (7257466ad2), wave 364, run 5834 (ticket `w2-label-queue-b`, plan
+    `w2-label-queue.md` Tasks 7 and 8), after reviews 5846, 5863 and 5865 (round 3 of 3, the held-out panel), with review
+    5865's F1 and A1 to A5 as known limits in its body (call 5288, big). Server only: one adapter,
+    `labelSources.ts#measuredLabelsOf`, implements the `MeasuredLabels` port, `operator-answer` labels `goals.conflict`
+    from the operator's ruling of the pair episode a record was asked under, and `routed-to` labels `programme.pick` and
+    `programme.any` from the owner that accepted the request. Every decision row ships `off`, so the merge arms nothing
+    (D-9603 to D-9605).
+  - 2026-12-13: #4812, the previous ledger pull request, at 9d161c6c6b.
+  - 2026-12-13: the operator's request doors #4807 (4e55247441), wave 365, run 5835 (ticket `w2-operator-request-doors`,
+    plan `w2-operator-request-doors.md` Tasks 1 to 5), after reviews 5862 and 5873 (round 2, clean), with review 5873's
+    one wording advisory, A1, fixed on this ledger pull request (call 5326). Five session-gated taps on a request
+    (`answer`, `confirm`, `withdraw`, `take`, `hand-back`), the requests read `GET /api/requests`, four L1 deciders and the
+    console's client calls. Every request is written through doors that answer `capability-missing` until
+    `overlord-route-v1` ships, so a box holds no request at merge (D-9606 to D-9608).
+- **Decisions of the period.**
+  - **Call 5288 (big): land wave 364 with known limits after round 3 of 3, and a follow-up wave.** Review 5865 (the panel)
+    confirmed F1 (the `routed-to` reader drops a record with no candidates as no label) and A1 to A5, all latent. Nothing
+    reads in production until the producer lands, every finding withholds a label rather than invents one, and the pull
+    request arms nothing: the shape of call 4921. F1 to A5 went into the pull request's body and a follow-up ticket,
+    `w2-label-queue-b-limits` (wave 368).
+  - **Call 5289: the request record's open door writes `requestId` on its act**, rather than the `routed-to` reader also
+    matching the request target. `requestId` is a real column and the join was ruled in wave 364; a target string would be
+    a second join key. The producer's brief carries the duty, and #4805's body names it.
+  - **Call 5297: fold the Table 3.3.11a sentences of waves 361 and 363 on this ledger pull request**, not on #4812, with a
+    goals modification, so #4812 stayed small and this fold sits with wave 364's.
+  - **Wave 365's calls.** Call 5304 synced #4807 with #4805 before round 2 (one conflict, in `overlordRequestStore.ts`,
+    measured with merge-tree against `main`), so the review read the merged head. Call 5316 scoped round 2 over fix round
+    1 and the hand-resolved merge (each ruling's mutant, the merge against both parents, and whether `acceptedOwner`
+    duplicates `ownerAcknowledgedOf`). Call 5326 landed #4807 on round 2's clean review and put A1, task-note wording only,
+    on this ledger pull request (clause 15).
+  - **Wave 368's calls.** Call 5302: the `routed-to` reader throws on a record with no candidates, a dangling
+    current-revision check id and an absent request, as the `goals.conflict` reader throws on its unjoinable. Call 5303
+    routed the wave (opus, medium effort, sonnet subagents, no workflow). Call 5305: the worker waited out the departed
+    wave 364 worker's claims 10747 and 10749, since breaking a claim is the operator's door. Call 5322 sent the wave to
+    review on CI's green required checks after two local reds were fixed or re-run green. Call 5327 sent it back for fix
+    round 1 on review 5876 (F1, a false claim in the mutant table; F4, the revision line unguarded; F6, the owed Task 8
+    checks), ruling F2 and F3 throw first and F7 keep the throws with the header reworded.
+  - **Call 5341: open wave 369 now** (the request record B3 to B5, run 5882, ticket `w2-request-record-b2`), carrying call
+    5289's `requestId` write and the two stamp follow-ups. Its prerequisites are merged and its claims are disjoint from
+    wave 368's.
+  - **Call 5342: dispatch wave 370 now** (run 5883, ticket `renewal-call-off-serialiser-cases`): review 5732's F1 and F3
+    as two cases, tests and note only, its paths unclaimed and disjoint from waves 368 and 369.
+  - **Call 5343 (big): wave 369 builds all four doors, gated on `overlord-route-v1`** (its worker's ask 1205). The doors
+    are the act writer's first production callers, where act journal A's limit 7 (`act-fail-remedy-waits-for-b`, call
+    2162) said the first caller waits for act journal B. That limit guards reachability: no act may be written before
+    Confirm the restore can clear an act fence. `overlord-route-v1` ships last, after act journal B, and every door refuses
+    `capability-missing` before any append. The pin in `overlord-act-writers.test.ts` becomes "every production caller is
+    gated", red on a dropped check; the worker stops if `overlord-route-v1` turns out not to need act journal B.
+  - **Call 5344: review round 2 of wave 368** (run 5884) at 33dd5e49c5, scoped to fix round 1's diff with round 1's
+    mutants re-run.
+- **The merged task notes, folded.**
+  - **`w2-label-queue-b`** (#4805, wave 364, run 5834). The adapter (C5, L3) holds one reader per measured source and
+    copies and writes nothing (a write spy pins both); a source it cannot read throws, as the port's failure contract says,
+    and is never folded into no label. `operator-answer` finds the record's episode by the 16-hex ask token
+    (`overlaps.ts#goalsAskToken`, extracted so the lane and the reader share it); a key with episodes but none carrying the
+    token throws (`token-unmatched`, fix round 2's F3). `routed-to` takes the newest owner-setting move followed by an
+    acknowledge with no later decline. The coordinator's ruling on its question built A (the act checks' stated shape), B
+    (the owner arm only) and C (`programme.any` answers `no` off the shortlist): D-9603 to D-9605. Measured: six new mutant
+    sets, 30 mutants, all killed; `label-sources` at 39 cases. Its known limits: no producer of routing checks yet (the
+    shape it must meet is in the note), the operator re-route arm, and fail-closed per row.
+  - **`w2-operator-request-doors`** (#4807, wave 365, run 5835). L0 `shared/overlordRequests.ts` (the door table, the
+    fixed owner mail, the groups, the seven-day cut); L1 `operatorRequestTaps.ts` (`operatorTapPlan`, `racedActOutcomes`,
+    `requestGroupOf`, `requestListOrder`); L3 `operatorRequestFacts.ts#tapFactsOf`; L4 `requestRoutes.ts`. A tap is never
+    refused for its revision alone: every act that raced it is marked `concurred` or `superseded`, never `overturned`, and a
+    repeated tap writes no outcome (review 5862's F2). The census gains `OVERLORD_REQUEST_DOORS`. Every decider's mutants
+    are killed (17, 8, 14 and 8), with hand mutants on the facts reader, the doors and the read. Departures D-9606 to
+    D-9608. Its known limits: no console screen yet; the answer door takes no words; the outcomes it writes are row-only;
+    the read's cost grows with the history (review 5862's A4).
+- **Corrections made on this ledger PR.**
+  - The two notes' D-number sections now name the numbers this pull request defines.
+  - Review 5873's A1, in `w2-operator-request-doors.md`: the note said an outcome is a row with no journal record "until
+    act reads B makes the port append". It now says the outcomes the doors write (`concurred`, `superseded`) are row-only,
+    and act reads B appends a record only for `overturned`, as `overlordActsStore.ts`'s writer header says. The same
+    sentence in its Known limits and Step 0 table is corrected.
+  - The Overlord spec (`2026-11-09-overlord-design.md`), folded from "Still owed" in "Since #4755": Table 3.3.11a's
+    `clearing` row gains the sentence on a try refused before its call (wave 361); the `degraded` row's exit-6 sentence
+    becomes wave 363's, as review 5851 corrected it (four arms where exit 6 is not reported, and the words for where the
+    generation went on the Overlord's item only; call 5256), and its "left as they are" list gains a degrade whose last
+    answered try was exit 6; the §3.3.11 receipt bullet and the `proven` bullet gain the lasting-refusal exception. The
+    coordinator records the goals modification (`goals modify`, then `goals merged` once this pull request merges).
+  - The coordination database's migrations end at 171, not 170: migration 171 (the temp-root cleanup stop, #4050) merged
+    on 2026-12-11 at 11:28:14Z, and the updates of 2026-12-11 19:05Z and 2026-12-13 06:00Z said 170.
+- **Still owed, in other documents.**
+  - The W2 index changes `w2-operator-request-doors.md` lists under "What the index should change": the doors' Table W2
+    row, question 7's door table, the door censuses bullet, RL6's sentence and Figure W2's edge from act reads A.
+  - The Overlord spec's amendment for compaction first (the unattended-work spec's §9.5), owed by wave C1 and ruled by
+    the operator (item 1144, Q4).
+- **Carried.** From review 5865: F1 and A1 to A5, into wave 368 (#4818). From call 5289: the open door's `requestId` write,
+  into wave 369's brief. From review 5862: A4 (the read's cost), a known limit. The previous period's carries stand
+  (review 5851's comment fixes, review 5812's J1 to J12, #4804's F1 and A1 to A6, review 5859's F-M1 to F-M5).
+- **Still open.** Wave 368 (run 5868, #4818, a draft) is in review round 2 (run 5884, call 5344) after fix round 1.
+  Wave 369 (run 5882) and wave 370 (run 5883) are working. Each was issued three numbers, which no plan defines yet.
+- **Tickets.** Done: `w2-label-queue-b` (run 5834) and `w2-operator-request-doors` (run 5835). New:
+  `w2-label-queue-b-limits` (run 5868) and `w2-request-record-b2` (run 5882). Started: `renewal-call-off-serialiser-cases`
+  (run 5883). Open: `overlord-renew-refusal-cause`, `renewal-call-bound` and `overlord-renew-off-serialiser`.
+
 ## Carried constraints
 
 - **Characterization first.** Every foundation that moves code pins today's behaviour first, green on the old code.
@@ -3312,6 +3421,13 @@ still end at 170. No Overlord work run is open; run 3009 is a planned placeholde
 and wave 365 (run 5835, #4807, the operator's request doors), back in fix round 1 after review 5862. Run 3009 is a planned placeholder. The
 unattended-work design waits for the operator's approval (item 1143) and its six questions (items 1144 to 1149).
 
+**Update, 2026-12-13 09:45Z** ("Since #4812" has the detail). Main is at 4e55247441 (#4807 merged at 08:59:25Z). Waves
+364 and 365 have landed, and runs 5834 and 5835 are closed `done`. The coordination database's migrations end at 171 (the
+two updates before this one said 170; migration 171 landed on 2026-12-11, #4050). Open: wave 368 (run 5868, #4818, the
+label queue B's follow-up), in review round 2 (run 5884); wave 369 (run 5882, the request record B3 to B5) and wave
+370 (run 5883, review 5732's two missing renewal cases), working. Run 3009 is planned. The unattended-work design still waits for item 1143 and items
+1144 to 1149.
+
 - **Where to start.** Read the spec's "In short", §14 (the build order) and "Where things stand". Then read the plan
   of the piece you take, and its task note if it has one. Each plan is self-contained.
 - **Done.** W0 (#2632, #2711), the W1a foundations, and the W1a machine (the `continuity-v1` word is on main). The recall clause (#2919) and the Overlord
@@ -3328,10 +3444,12 @@ unattended-work design waits for the operator's approval (item 1143) and its six
   test box hardening (#3420) and the bridge flush (#3467). W2 has its plans and its first twelve pieces. The Waves table
   has each PR.
 - **Open runs, and what each waits on.** Every PR below is a draft until the coordinator accepts it.
-  - Wave 365 (run 5835, #4807, the operator's request doors): fix round 1 on review 5862's three findings, then its
-    review round 2 and its landing.
-  - Wave 364 (run 5834, #4805, the label queue B): in the merge queue with review 5865's known limits (call 5288); a
-    follow-up wave fixes F1 and A1 to A5.
+  - Wave 368 (run 5868, #4818, the label queue B's follow-up, ticket `w2-label-queue-b-limits`): review round 2 (run
+    5884, call 5344) after fix round 1 under call 5327's rulings, then its landing. Waves 364 and 365 have landed (#4805, #4807).
+  - Wave 369 (run 5882, ticket `w2-request-record-b2`, the request record B3 to B5, opened by call 5341): working; its
+    open door writes `requestId` on its act (call 5289), and its four doors are built gated on `overlord-route-v1` (call
+    5343, big).
+  - Wave 370 (run 5883, ticket `renewal-call-off-serialiser-cases`, call 5342): working; tests and note only.
   - No renewal run is open. Waves 361 and 363 have landed (#4776, #4799). Part B of the refusal loop
     (`overlord-renew-refusal-cause`) waits on item 1125's log lines.
   - The unattended-work design (#4784, revision 2 #4804) waits on item 1143. On approval, its implementation waves run
@@ -3343,7 +3461,8 @@ unattended-work design waits for the operator's approval (item 1143) and its six
     `.a2` is not recorded.
   - The rebrand has no open run. Left: B2 (the former package name), the rename flip (`rebrand-rename-flip`, on the
     operator's word), phase 4 and the removal phase.
-- **Queue next, as dispatch slots, CI and the disk allow.** Wave 365's review and landing, then wave 364's landing. On
+- **Queue next, as dispatch slots, CI and the disk allow.** Wave 368's fix round, review and landing; wave 369's review
+  and landing. On
   the operator's approval of item 1143, the unattended-work waves in the plan's orders (M2, R1 and A1 with call 5273's
   rule). A census wave for `toId: 'overlord'` writers, carrying review 5859's F-M1 to F-M5 (call 5275). The tail-aware
   wave: the lane's standing check aware of the exit-6 tail, with review 5851's comment fixes (call 5256). Then
@@ -3358,7 +3477,8 @@ unattended-work design waits for the operator's approval (item 1143) and its six
 - **Open follow-ups.** The follow-ups this period's notes carry, which no later PR discharged, are in "Since #3842":
   the departures and residuals under each note, "Still owed" and "Tickets". Wave 357 took A to E and added F to I; what it left is under "Since #4616".
 - **Owed on the next ledger PR, in other documents.** This period's are under "Still owed" in "Since #3842", and the
-  Table 3.3.11a folds of waves 361 and 363 under "Still owed" in "Since #4755". The quiz note's old timer lines are corrected. Plan sentences that
+  W2 index changes of the request doors' note under "Still owed" in "Since #4812" (the Table 3.3.11a folds of waves 361
+  and 363 are made). The quiz note's old timer lines are corrected. Plan sentences that
   say "nothing arms on merge" are checked against what each merged PR armed. The clause's plan and note: the sentence on
   the refusal word (today the client answers an unknown verb), D-9024's phrase, and the index row for the plan's dated
   path; W2 owes client rows for the relay acknowledge verb and the act read, and a client-row pin for clause 24. The
@@ -3389,7 +3509,9 @@ unattended-work design waits for the operator's approval (item 1143) and its six
   one big call is 4544 (`resumed` as a reading of its own, wave 357). Since #4616 the big calls are 4558
   (`checkpointed` takes 180 s), 4573 (G6 widened by the act-held span) and 4671 (the seal's residual accepted at its
   measured width). Since #4755 the big calls are the sixteen that period lists, among them 5212 (revision 2 of the
-  unattended-work design, on the operator's steer of 2026-12-12) and 5273 (the predecessor rule). Item 1143 (approve
+  unattended-work design, on the operator's steer of 2026-12-12) and 5273 (the predecessor rule). Since #4812 the big
+  calls are 5288 (wave 364 landed with review 5865's known limits) and 5343 (the request doors built gated on
+  `overlord-route-v1`, ahead of act journal B). Item 1143 (approve
   revision 2) and items 1144 to 1149 (its questions) wait on the operator. The operator ruled item 784 (the quiz
   pilot's 1.0M allowance), item 895, ask 956, asks 968 and 973, ask 1019 (call 3970) and mid-turn mail's three
   questions (T12 waits for approval); item 1023 was settled by the server. Whether the item to move both nodes for
