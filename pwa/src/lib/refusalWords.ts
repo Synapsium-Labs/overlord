@@ -8,6 +8,7 @@ import { ARCHIVE_REFUSALS, type ArchiveRefusal } from '../../../shared/api';
 import { SWAP_REFUSALS, TESTBOX_ADMIN_ROUTE_REFUSALS, TESTBOX_PARITY_REQUIRED_SENTENCE, type SwapRefusal, type TestboxAdminRouteRefusal } from '../../../shared/api';
 import { TESTBOX_ADMIN_CODE_SENTENCE, readTestboxBusyHolder } from '../../../shared/testbox-admin';
 import type { LinkingRefusal } from '../../../shared/linking';
+import type { OperatorTapRefusalDetail } from '../../../shared/overlordRequests';
 import type { DecisionModelRefusal, HandoffRefusal, NextStepTapRefusal, RouteRefusal } from '../../../shared/refusal';
 import { ANSWER_MAX, type LinearItemAct } from '../../../shared/ledgers';
 import { LANE_ARM_TEXT, isLaneArmLane } from '../../../shared/lane-arm';
@@ -1004,6 +1005,53 @@ export function overlordRefusalText(err: unknown, act: OverlordDoorAct): string 
   if (named !== null) return `${said} ${named}`;
   if (OVERLORD_DETAIL_WORDS.has(word) && typeof body.detail === 'string' && body.detail.length > 0) return `${said} (${body.detail})`;
   return said;
+}
+
+/** The words a request door can answer (Overlord W2, the operator's request doors; plan §3, Table 1): the account gate's five,
+ *  `step-up-required` among them (hand back only), then the door's own. Declared once, so `REQUEST_DOOR_REFUSAL_TEXT` is a compile
+ *  error until each word has its sentence. */
+export const REQUEST_DOOR_REFUSAL_WORDS = [
+  'auth-off', 'insecure-origin', 'unauthenticated', 'unsupported', 'step-up-required',
+  'not-configured', 'bad-request', 'not-found', 'run-unreadable', 'internal', 'bad-transition',
+] as const;
+export type RequestDoorRefusalWord = (typeof REQUEST_DOOR_REFUSAL_WORDS)[number];
+
+/** A tap's refusal in words, one sentence per word. Each says nothing was changed (a refused door writes nothing) and what to do
+ *  next, and none quotes a value the operator sent. `bad-transition` is the generic sentence; `requestDoorRefusalText` prefers the
+ *  answer's detail (`REQUEST_TAP_DETAIL_TEXT`) when it carries one. */
+export const REQUEST_DOOR_REFUSAL_TEXT: Readonly<Record<RequestDoorRefusalWord, string>> = {
+  'auth-off': 'Sign-in must be on to act on a request, so nothing was changed.',
+  'insecure-origin': 'Open the console over its secure address to act on a request, so nothing was changed.',
+  unauthenticated: 'Sign in first, then tap again. Nothing was changed.',
+  unsupported: "This server's box does not support that tap yet, so nothing was changed. Update it, then tap again.",
+  'step-up-required': 'Handing a request back needs a fresh sign-in. Confirm it, then tap again. Nothing was changed.',
+  'not-configured': 'The console cannot reach what it needs for requests yet, so nothing was changed. Try again shortly.',
+  'bad-request': 'That tap was not understood, so nothing was changed. Reload the console and try again.',
+  'not-found': 'That request is gone from this server, so nothing was changed. Reload the list.',
+  'run-unreadable': "The request's run could not be read, so nothing was changed. Try again shortly.",
+  internal: 'The server failed before it could act, so nothing is known to have changed. Reload and look before tapping again.',
+  'bad-transition': 'That request is not where this tap applies, so nothing was changed. Reload the list.',
+};
+
+/** What a `bad-transition` means by its answer's `detail` (OD3). Keyed by the L0 word, read by `Object.hasOwn`, never a literal branch. */
+export const REQUEST_TAP_DETAIL_TEXT: Readonly<Record<OperatorTapRefusalDetail, string>> = {
+  raced: 'The Overlord or the server acted on this request after the version you saw, so nothing was changed. Look at what it did, and Overturn it if it is wrong.',
+  state: 'That request is not in a state this tap applies to, and nothing raced it, so nothing was changed. Reload the list.',
+};
+
+/** A failed request tap in words: its word's sentence; a `bad-transition` by its detail, with how many acts raced it; a word this
+ *  build does not know is drawn `Refused: <word>`; a failure with no word (a network failure, a timeout) is its message. */
+export function requestDoorRefusalText(err: unknown): string {
+  if (!(err instanceof ApiError) || typeof err.body !== 'object' || err.body === null) return err instanceof Error ? err.message : String(err);
+  const body = err.body as { error?: unknown; detail?: unknown; raced?: unknown };
+  const word = body.error;
+  if (typeof word !== 'string') return err.message;
+  const said = refusalText(err, REQUEST_DOOR_REFUSAL_TEXT);
+  if (said === null) return `Refused: ${word}`;
+  const detail = typeof body.detail === 'string' && Object.hasOwn(REQUEST_TAP_DETAIL_TEXT, body.detail)
+    ? REQUEST_TAP_DETAIL_TEXT[body.detail as OperatorTapRefusalDetail] : null;
+  if (detail === null) return said;
+  return Array.isArray(body.raced) && body.raced.length > 0 ? `${detail} (${body.raced.length} act${body.raced.length === 1 ? '' : 's'} raced it.)` : detail;
 }
 
 /**
