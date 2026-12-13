@@ -834,6 +834,8 @@ describe.each([
     const present = watchPresent(stay);
     const boundaries: { read: number | undefined; missing: number[]; drawn: number }[] = [];
     // Every call out at once is answered in the case's order: the page reads before the first page, or the first page first.
+    // With the fix only the first page is ever out at once, so the two orders run alike; they differ on main and on the reviewed
+    // tip, where the press's superseded read is out beside it (there the first page first is the order that lost 31 runs).
     for (let n = 0; n < 10 && s.find.pending() > 0; n++) {
       const out = s.find.takeAll();
       const ordered = order === 'page reads first'
@@ -1103,6 +1105,7 @@ describe('the focus hand-offs', () => {
     actEnv.IS_REACT_ACT_ENVIRONMENT = false;
     try {
       setLive([live(300)]);
+      // The reading status is emptied only by the press's settle (its early branch says nothing), so this waits for the settle.
       await waitFor(() => expect(moreSaid(), 'the press is settled').toBe(''));
     } finally {
       actEnv.IS_REACT_ACT_ENVIRONMENT = wasAct;

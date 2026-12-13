@@ -65,8 +65,8 @@ path writes the status, so a passive reread announces nothing. `StuckBand.tsx` c
   compared with the rows of the measured runs (`measuredRows`). Since fix round 3, so are the two press decisions: a press
   waits on a page (and Show more reads `aria-busy`) when the drawn count is past the measured rows, and a press after a failed
   page does nothing when every measured row is drawn (review 5899 K2). Each is the same as before whenever nothing is carried,
-  so a carry neither adds a read nor removes one, and a carried row never makes a press eligible. The drawn rows and whether
-  Show more is drawn read the exposed rows.
+  so a carried row never makes a press eligible by itself. The drawn rows, whether Show more is drawn, and how far a failed
+  page's press is cut back (`settle`'s clamp) read the exposed rows; that clamp is the one measured conflict under Limits.
 - **`RunsPanel.tsx`: the focus.**
   - **The record.** Show more takes a stable callback ref. React detaches a ref before it removes the node, so when the ref
     is detached while the button is the active element, the panel records that the focus left with it. An attach clears the
@@ -84,10 +84,10 @@ path writes the status, so a passive reread announces nothing. `StuckBand.tsx` c
 - **`StuckBand.tsx`.** The `StuckRow` comment named the programme page as a caller. The Runs & claims tab's Runs panel draws a
   stuck row's Abandon itself, so the comment now names the Stuck band alone.
 
-There is no new route, fetch, poll, timer, button, operator action, word or layout, and no page read in a state where the base
-made none, with or without a press since fix round 3 (before it, two presses on a carry could read one page more, review 5899
-K2). The one read the base makes that the fix does not is the read of a superseded chain's cursor, from a press in a reread's
-window (F1). Task 6f's press ordering, the one stable polite region with a fresh node per saying, the partial-failure count, Try
+There is no new route, fetch, poll, timer, button, operator action, word or layout. No page is read in a state where the base
+made none, with one measured exception after a failed page (the conflict under Limits); before fix round 3, two presses on a
+carry could also read one page more (review 5899 K2). The one read the base makes that the fix does not is the read of a
+superseded chain's cursor, from a press in a reread's window (F1). Task 6f's press ordering, the one stable polite region with a fresh node per saying, the partial-failure count, Try
 again and cancellation are unchanged.
 
 ### What fix round 1 changed, and why (review 5886)
@@ -292,6 +292,21 @@ panel's comment on when the focus record is consumed):
 - `browser/programme-runs-tab.browser.test.ts` in real Chrome: 18 of 18, at its first start (load about 4). Its passive-reread
   case still counts exactly one next-page request. That case reads one page, so it does not exercise the id rule.
 
+**At fix round 3's tip, before the push** (each through `ccrc test`, in the foreground):
+
+- The three focused files: 102 of 102 (44 in `finished-reread`). `tsc --noEmit -p .`: clean.
+- The files matching `test/programme`, `test/runs` and `test/stuck`, plus `finished-reread`: 23 files, 770 tests.
+- The pwa census files and the guards that read the browser folder: 16 files, 216 tests (60 s per-case limit).
+- `anchors`, `citations`, `delegation-census` and `hibernate-census` (67 of 67), and `topology-clean` and `deviation-refs`
+  (100 of 100, local).
+- `browser/programme-runs-tab.browser.test.ts` in real Chrome: 18 of 18, at its first start (load about 5). No browser case
+  drives this round's schedules: the F1 press, K2 and the F4 focus move are jsdom only.
+- A merge-tree probe against `origin/HEAD`: clean.
+- A task review of this round's diff (one Sonnet reviewer, spec ✅, approved, four minors, none important). Its first
+  minor is the measured conflict under Limits. Two others became comments: the F1 order cases run alike with the fix,
+  and only the press's settle empties the status the F4 case waits on. Its fourth: it re-ran none of the counts. The
+  focused files were re-run after those comments (102 of 102); the wording changes had no second review.
+
 **What a guard's red case is.** Each guard was measured red on main or on round 0, as listed, and by deleting it. The cases
 that guard against over-retention, against extra reads and against stealing the focus were measured green on main, and they
 must stay green.
@@ -321,6 +336,17 @@ must stay green.
   base would read it. It is counted and said by the rows it drew. If a later page that answers the end proves some of those
   rows gone, they leave without a word, and a focus on one of their run links falls to the page (`focusSurvivor` covers only a
   removed Show more). No test covers that disappearance (review 5899 F3).
+- **A measured conflict: rows a press drew from the carry, then a failed page** (found by this round's task review, measured
+  in a scratch probe on the fix and on main, not committed as a case). Schedule: 300 old closed runs, 120 drawn of 150
+  held; 25 runs leave the live frame; the reread's three pages leave 25 old runs carried below the 150 measured; two presses
+  (140, then 160) and the second's page (from run 276) fails; Try again; then presses. Main draws 150 at the second press,
+  says "10 more finished runs shown", keeps 150 after the failure, and reads the next page (from run 226) at the third press
+  after Try again. The fix draws 160 (10 of them carried), says "20 more", keeps 160 after the failure (`settle` cuts a
+  failed page's press back to the exposed rows, so the 10 rows it drew stay), and reads the same page at the second press
+  after Try again: one press earlier than main. Cutting back to the measured rows instead would take the 10 drawn rows away
+  silently after a failure; avoiding it otherwise needs new state recording which carried rows a press drew. Neither was
+  done: this is reported to the coordinator as the conflict between keeping drawn rows and the base's paging eligibility.
+  Without a failed page they should agree, since a successful page cuts nothing back (by reading the code; not measured).
 - A press made while a reread's first page is out draws what is held and says so, as on the base, but reads no page (F1). A
   Try again pressed in that window reads nothing either; the first page clears the failed page, and the auto-load reads
   from the new cursor if the drawn rows reach the measured ones. No case drives Try again in that window.
