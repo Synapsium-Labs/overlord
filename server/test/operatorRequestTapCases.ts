@@ -19,7 +19,12 @@ const facts = (o: Partial<Facts> = {}): Facts => ({ ...NONE, ...o });
 const byOperator = (move: string) => ({ move, actorKind: 'operator' });
 const apply = (move: RequestMove, to: string, reason: string | null, set: Record<string, string>) =>
   ({ kind: 'apply', move, to, reason, set });
-const satisfied = { kind: 'satisfied' };
+/** Table 2 row 1 (a repeated tap: it did nothing) and row 2 (the intent holds, by a real move) both answer `satisfied`; only row 2
+ *  marks raced acts (plan OD3), so the plan tells them apart. */
+const repeated = { kind: 'satisfied', repeated: true };
+const holds = { kind: 'satisfied', repeated: false };
+const HOLDS: Plan = { kind: 'satisfied', repeated: false };
+const REPEATED: Plan = { kind: 'satisfied', repeated: true };
 const refuse = (detail: 'raced' | 'state') => ({ kind: 'refuse', word: 'bad-transition', detail });
 const RACED_ONE = [{ actId: 7, toState: 'needs-you' }];
 
@@ -28,16 +33,16 @@ export function operatorTapPlanCases(m: OperatorRequestTaps): Record<string, Sui
     m.operatorTapPlan(door, { state, takenFrom }, f);
   const cases: Record<string, SuiteCase> = {
     'row 1: a second hand back by the operator is satisfied': () => {
-      expect(plan('hand-back', 'routed', null, facts({ lastMove: byOperator('hand-back-routed') }))).toEqual(satisfied);
+      expect(plan('hand-back', 'routed', null, facts({ lastMove: byOperator('hand-back-routed') }))).toEqual(repeated);
     },
     'row 1: a second answer by the operator is satisfied': () => {
-      expect(plan('answer', 'needs-you', 'in-progress', facts({ lastMove: byOperator('answer-recorded') }))).toEqual(satisfied);
+      expect(plan('answer', 'needs-you', 'in-progress', facts({ lastMove: byOperator('answer-recorded') }))).toEqual(repeated);
     },
     'row 1: a second take by the operator is satisfied': () => {
-      expect(plan('take', 'needs-you', 'routed', facts({ lastMove: byOperator('take') }))).toEqual(satisfied);
+      expect(plan('take', 'needs-you', 'routed', facts({ lastMove: byOperator('take') }))).toEqual(repeated);
     },
     'row 1: a move of the door made by the overlord is not a repeated tap': () => {
-      expect(plan('take', 'needs-you', null, facts({ lastMove: { move: 'take', actorKind: 'overlord' } }))).toEqual(satisfied);
+      expect(plan('take', 'needs-you', null, facts({ lastMove: { move: 'take', actorKind: 'overlord' } }))).toEqual(holds);
       // the row is still `needs-you`, so row 2 holds it; the case below pins the same move where row 2 cannot
       expect(plan('answer', 'needs-you', 'routed', facts({ lastMove: { move: 'answer-recorded', actorKind: 'overlord' } })))
         .toEqual(apply('answer-recorded', 'needs-you', null, {}));
@@ -51,19 +56,23 @@ export function operatorTapPlanCases(m: OperatorRequestTaps): Record<string, Sui
         .toEqual(apply('answer-recorded', 'needs-you', null, {}));
     },
     'row 1 precedes row 2: a repeated hand back on a row with takenFrom is satisfied by the last move': () => {
-      expect(plan('hand-back', 'needs-you', 'routed', facts({ lastMove: byOperator('hand-back-in-progress') }))).toEqual(satisfied);
+      expect(plan('hand-back', 'needs-you', 'routed', facts({ lastMove: byOperator('hand-back-in-progress') }))).toEqual(repeated);
     },
-    'row 2: a confirm on done is satisfied': () => { expect(plan('confirm', 'done', null)).toEqual(satisfied); },
+    'row 1 precedes row 2: a repeated take on needs-you is repeated, though the intent holds too': () => {
+      expect(plan('take', 'needs-you', null, facts({ lastMove: byOperator('take') }))).toEqual(repeated);
+      expect(plan('withdraw', 'dropped', null, facts({ lastMove: byOperator('withdraw') }))).toEqual(repeated);
+    },
+    'row 2: a confirm on done is satisfied': () => { expect(plan('confirm', 'done', null)).toEqual(holds); },
     'row 2: a confirm on failed is not satisfied (confirm\'s intent state is done only)': () => {
       expect(plan('confirm', 'failed', null)).toEqual(refuse('state'));
     },
     'row 2: a withdraw on every terminal state is satisfied': () => {
-      for (const s of ['done', 'failed', 'dropped']) expect(plan('withdraw', s, null), s).toEqual(satisfied);
+      for (const s of ['done', 'failed', 'dropped']) expect(plan('withdraw', s, null), s).toEqual(holds);
     },
-    'row 2: a take on needs-you is satisfied': () => { expect(plan('take', 'needs-you', null)).toEqual(satisfied); },
+    'row 2: a take on needs-you is satisfied': () => { expect(plan('take', 'needs-you', null)).toEqual(holds); },
     'row 2: a hand back on every open state but needs-you is satisfied when takenFrom is empty': () => {
       for (const s of ['received', 'routed', 'in-progress', 'blocked', 'declined', 'done-unverified']) {
-        expect(plan('hand-back', s, null), s).toEqual(satisfied);
+        expect(plan('hand-back', s, null), s).toEqual(holds);
       }
     },
     'row 2: a hand back on a state with takenFrom set is not satisfied by row 2': () => {
@@ -174,7 +183,7 @@ export function operatorTapPlanCases(m: OperatorRequestTaps): Record<string, Sui
             const more = plans[i + 1]!; const fewer = plans[i]!;
             const label = JSON.stringify({ door, state, takenFrom, ownerAcknowledged, i });
             if (more.kind === 'apply') expect(fewer, label).toEqual(more);
-            else if (more.kind === 'satisfied') expect(fewer, label).toEqual(satisfied);
+            else if (more.kind === 'satisfied') expect(fewer, label).toEqual(more);
             else if (fewer.kind === 'refuse') expect(fewer.detail === 'state' || fewer.detail === 'raced', label).toBe(true);
             if (fewer.kind === 'refuse') expect(more.kind === 'refuse', label).toBe(true);
             if (fewer.kind === 'refuse' && more.kind === 'refuse') expect(fewer.detail === 'raced' ? more.detail : 'raced', label).toBe('raced');
@@ -204,18 +213,26 @@ export function racedActOutcomesCases(m: OperatorRequestTaps): Record<string, Su
       expect(out('withdraw', planFor('withdraw', 'needs-you'), [{ actId: 4, toState: 'needs-you' }])).toEqual([{ actId: 4, outcome: 'superseded' }]);
     },
     'a satisfied take with a raced act to needs-you concurred': () => {
-      expect(out('take', { kind: 'satisfied' }, [{ actId: 5, toState: 'needs-you' }])).toEqual([{ actId: 5, outcome: 'concurred' }]);
+      expect(out('take', HOLDS, [{ actId: 5, toState: 'needs-you' }])).toEqual([{ actId: 5, outcome: 'concurred' }]);
     },
     'a satisfied take with a raced act to routed is superseded': () => {
-      expect(out('take', { kind: 'satisfied' }, [{ actId: 6, toState: 'routed' }])).toEqual([{ actId: 6, outcome: 'superseded' }]);
+      expect(out('take', HOLDS, [{ actId: 6, toState: 'routed' }])).toEqual([{ actId: 6, outcome: 'superseded' }]);
     },
     'a satisfied withdraw concurs with any terminal state': () => {
       for (const s of ['done', 'failed', 'dropped']) {
-        expect(out('withdraw', { kind: 'satisfied' }, [{ actId: 9, toState: s }]), s).toEqual([{ actId: 9, outcome: 'concurred' }]);
+        expect(out('withdraw', HOLDS, [{ actId: 9, toState: s }]), s).toEqual([{ actId: 9, outcome: 'concurred' }]);
       }
     },
     'a satisfied answer has no intent state, so every raced act is superseded': () => {
-      expect(out('answer', { kind: 'satisfied' }, [{ actId: 9, toState: 'in-progress' }])).toEqual([{ actId: 9, outcome: 'superseded' }]);
+      expect(out('answer', HOLDS, [{ actId: 9, toState: 'in-progress' }])).toEqual([{ actId: 9, outcome: 'superseded' }]);
+    },
+    'a repeated tap (Table 2 row 1) names no outcome, whatever raced (plan OD3 "Repeated": writes nothing)': () => {
+      for (const door of OPERATOR_REQUEST_DOORS) for (const toState of ['needs-you', 'routed', 'dropped', 'done', 'in-progress']) {
+        expect(out(door, REPEATED, [{ actId: 40, toState }, { actId: 41, toState: 'routed' }]), `${door} ${toState}`).toEqual([]);
+      }
+      // the decider's own row 1 plan, not a hand-built one
+      const again = m.operatorTapPlan('take', { state: 'needs-you', takenFrom: 'routed' }, { ...NONE, lastMove: byOperator('take') });
+      expect(out('take', again, [{ actId: 42, toState: 'routed' }])).toEqual([]);
     },
     'an apply concurs when the raced act reached the plan target': () => {
       expect(out('take', planFor('take', 'in-progress'), [{ actId: 10, toState: 'needs-you' }])).toEqual([{ actId: 10, outcome: 'concurred' }]);
@@ -238,7 +255,8 @@ export function racedActOutcomesCases(m: OperatorRequestTaps): Record<string, Su
     },
     'no raced act gives no outcomes, for every kind of plan': () => {
       expect(out('withdraw', planFor('withdraw', 'routed'), [])).toEqual([]);
-      expect(out('withdraw', { kind: 'satisfied' }, [])).toEqual([]);
+      expect(out('withdraw', HOLDS, [])).toEqual([]);
+      expect(out('withdraw', REPEATED, [])).toEqual([]);
       expect(out('withdraw', { kind: 'refuse', word: 'bad-transition', detail: 'state' }, [])).toEqual([]);
     },
     'a refuse plan gives no outcomes whatever raced': () => {

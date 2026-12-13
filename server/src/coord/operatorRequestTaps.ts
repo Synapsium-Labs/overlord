@@ -26,7 +26,9 @@ export interface TapFacts {
 export type TapPlan =
   | { readonly kind: 'apply'; readonly move: RequestMove; readonly to: RequestState; readonly reason: RequestMoveReason | null;
       readonly set: { readonly closeNote?: string } }
-  | { readonly kind: 'satisfied' }
+  // `repeated` tells Table 2's row 1 (the operator's own last move, made by this door: the tap did nothing) from row 2 (the door's
+  // intent already holds, reached by a real move): both answer `satisfied`, and only row 2 marks raced acts (plan OD3).
+  | { readonly kind: 'satisfied'; readonly repeated: boolean }
   | { readonly kind: 'refuse'; readonly word: 'bad-transition'; readonly detail: OperatorTapRefusalDetail };
 
 const applyOf = (move: RequestMove, reason: RequestMoveReason | null = null, set: { closeNote?: string } = {}): TapPlan =>
@@ -39,11 +41,11 @@ export function operatorTapPlan(door: OperatorRequestDoor, row: TapRow, facts: T
   const moves = movesOfDoor(door);
   // 1. the operator's own last move, made by this door: a repeated tap
   if (facts.lastMove !== null && facts.lastMove.actorKind === 'operator' && (moves as readonly string[]).includes(facts.lastMove.move)) {
-    return { kind: 'satisfied' };
+    return { kind: 'satisfied', repeated: true };
   }
   // 2. the door's intent already holds
   if (isRequestState(row.state) && TAP_INTENT_STATES[door].includes(row.state) && (door !== 'hand-back' || row.takenFrom === null)) {
-    return { kind: 'satisfied' };
+    return { kind: 'satisfied', repeated: false };
   }
   if (door === 'answer' && row.state === 'needs-you') {
     // 3. a request the operator took holds its answer: recorded, never moved
@@ -71,9 +73,11 @@ export function operatorTapPlan(door: OperatorRequestDoor, row: TapRow, facts: T
 }
 
 /** What each raced act did to the tap: it concurred when it reached the state the tap reaches (or any state the door's intent
- *  holds in), else the tap superseded it. Never `overturned`, the correction door's word. A refused tap names none. */
+ *  holds in), else the tap superseded it. Never `overturned`, the correction door's word. A refused tap names none, and so does a
+ *  repeated one (Table 2 row 1, plan OD3 "Repeated": it answers `satisfied` and writes nothing), so an act the operator's real tap
+ *  had in view is never marked by a second device's stale tap. */
 export function racedActOutcomes(plan: TapPlan, door: OperatorRequestDoor, raced: readonly RacedAct[]): readonly OperatorTapOutcome[] {
-  if (plan.kind === 'refuse' || raced.length === 0) return [];
+  if (plan.kind === 'refuse' || (plan.kind === 'satisfied' && plan.repeated) || raced.length === 0) return [];
   const target = plan.kind === 'apply' ? plan.to : null;
   const intent = TAP_INTENT_STATES[door] as readonly string[];
   return raced.map((a) => ({ actId: a.actId, outcome: a.toState === target || intent.includes(a.toState) ? 'concurred' : 'superseded' }));

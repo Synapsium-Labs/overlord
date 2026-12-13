@@ -21,10 +21,10 @@ const C1 = "  // 1. the operator's own last move, made by this door: a repeated 
 const C2 = "  // 2. the door's intent already holds\n";
 const ROW1 =
   "  if (facts.lastMove !== null && facts.lastMove.actorKind === 'operator' && (moves as readonly string[]).includes(facts.lastMove.move)) {\n" +
-  "    return { kind: 'satisfied' };\n  }\n";
+  "    return { kind: 'satisfied', repeated: true };\n  }\n";
 const ROW2 =
   "  if (isRequestState(row.state) && TAP_INTENT_STATES[door].includes(row.state) && (door !== 'hand-back' || row.takenFrom === null)) {\n" +
-  "    return { kind: 'satisfied' };\n  }\n";
+  "    return { kind: 'satisfied', repeated: false };\n  }\n";
 const ROW0 =
   "  // 0. an ended request leaves the list after its shown window, whatever its runs\n" +
   "  if (isRequestState(s) && isTerminalRequestState(s) && row.closedAt !== null && now - row.closedAt >= REQUEST_DONE_SHOWN_MS) return null;\n";
@@ -42,9 +42,12 @@ const ANSWER =
   "    return applyOf('answer-recorded');\n  }\n";
 
 const PLAN_SET =set(operatorTapPlanCases, [
-  // Rows 1 and 2 both answer `satisfied`, so swapping them is an equivalent mutant (no input tells the two orders apart);
-  // the order that matters is row 1 before the rows that apply, which T1 breaks by moving row 1 after the answer rows.
+  // Rows 1 and 2 both answer `satisfied`, told apart by `repeated` (only row 2 marks raced acts, plan OD3), so T15 swaps them;
+  // T1 breaks the other order that matters, row 1 before the rows that apply, by moving row 1 after the answer rows.
   { id: 'T1 row 1 moved after the answer rows', old: C1 + ROW1 + C2 + ROW2 + ANSWER, new: C2 + ROW2 + ANSWER + C1 + ROW1 },
+  { id: 'T15 rows 1 and 2 swapped', old: C1 + ROW1 + C2 + ROW2, new: C2 + ROW2 + C1 + ROW1 },
+  { id: 'T16 row 1 is not repeated', old: "return { kind: 'satisfied', repeated: true };", new: "return { kind: 'satisfied', repeated: false };" },
+  { id: 'T17 row 2 is repeated', old: "return { kind: 'satisfied', repeated: false };", new: "return { kind: 'satisfied', repeated: true };" },
   { id: 'T2 row 3 without its needs-you condition', old: "if (door === 'answer' && row.state === 'needs-you') {", new: "if (door === 'answer') {" },
   { id: 'T3 row 6 without its needs-you condition', old: "if (door === 'hand-back' && row.state === 'needs-you') {", new: "if (door === 'hand-back') {" },
   { id: 'T4 row 8 dropped: a raced refusal says state', old: "  if (facts.raced.length > 0) return refuse('raced');\n", new: '' },
@@ -62,7 +65,8 @@ const PLAN_SET =set(operatorTapPlanCases, [
 
 const OUTCOME_SET = set(racedActOutcomesCases, [
   { id: 'R1 concurred and superseded swapped', old: "? 'concurred' : 'superseded'", new: "? 'superseded' : 'concurred'" },
-  { id: 'R2 a refused plan names outcomes', old: "if (plan.kind === 'refuse' || raced.length === 0) return [];", new: 'if (raced.length === 0) return [];' },
+  { id: 'R2 a refused plan names outcomes', old: "if (plan.kind === 'refuse' || (plan.kind", new: 'if ((plan.kind' },
+  { id: 'R8 a repeated tap names outcomes', old: "(plan.kind === 'satisfied' && plan.repeated) || ", new: '' },
   { id: 'R3 the target is not compared', old: 'a.toState === target || ', new: '' },
   { id: 'R4 the intent states are not compared', old: ' || intent.includes(a.toState)', new: '' },
   { id: 'R5 only the first raced act is named', old: 'return raced.map(', new: 'return raced.slice(0, 1).map(' },

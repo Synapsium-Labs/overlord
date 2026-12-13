@@ -255,6 +255,26 @@ describe('a repeated tap', () => {
     expect(movesOfRequest(rig, id)).toHaveLength(moves);
     expect(rig.emits.count).toBe(emitted);
   });
+
+  it('two devices: a stale second take marks no act the real take had in view (plan OD3 "Repeated" writes nothing)', async () => {
+    const rig = await makeOperatorRig();
+    const id = seedRouted(rig);
+    const seenByB = rev(rig, id); // device B reads the row, then goes quiet
+    const act = seedDoneAct(rig);
+    moveWithAct(rig, id, 're-relay', 'overlord', act, { set: { owner: 'prog-a' } });
+    // device A, which saw the act's move, takes the request: the act did not race A
+    const first = tapAnswerOf(await tap(rig, 'take', id, { revision: rev(rig, id) }));
+    expect(first).toMatchObject({ ok: true, applied: true, request: { state: 'needs-you' }, outcomes: [] });
+    const moves = movesOfRequest(rig, id).length;
+    const emitted = rig.emits.count;
+    // device B taps take at its stale revision: row 1, a repeated tap, which did nothing and marks nothing
+    const res = await tap(rig, 'take', id, { revision: seenByB });
+    expect(res.statusCode).toBe(200);
+    expect(tapAnswerOf(res)).toMatchObject({ ok: true, applied: false, outcomes: [] });
+    expect(outcomeOf(rig, act)).toBeNull();
+    expect(movesOfRequest(rig, id)).toHaveLength(moves);
+    expect(rig.emits.count).toBe(emitted);
+  });
 });
 
 describe('resume-parent (F4): the hold ends when the server moves the request on', () => {
