@@ -24,7 +24,8 @@ decides a scope that leaves Linear) · Related:
 - **Automatic safety.** Ordinary dispatch runs its local checks, then makes one machine check at the tracker, the
   dispatch admission, and checks the revision once more in the transaction that marks the run dispatched. An edit
   after dispatch is mail to the coordinator. Every call that changes anything is journalled first and recovered by
-  its receipt, so nothing is filed or started twice.
+  its receipt, so nothing is filed or started twice. A dispatched run's brief, and every piece of evidence a run
+  owes, is written durably in the same commit as the event that owes it.
 - **No scoped engineering dispatch without a tracker item.** Every engineering dispatch in the scope needs a binding
   to a canonical tracker item, the item's ordinary readiness in the tracker, and one machine admission. However the
   run was opened, and whether or not the lane is paused, anything less is refused. A report-only review rides the
@@ -74,6 +75,27 @@ it matching, the refusal words included. It added two precise clauses, written i
   for review. There is no such exception for an unreadable scope or on the floor build (section 7.2);
 - a draft's current fate is a separate field on the receipt read, beside the immutable submission receipt. Only a
   positive lookup by exact source id proves `filed`, and a missing item never proves `rejected` (section 9).
+
+**Held-out review fix round (2026-12-13).** The tracker side's held-out review of the fourth revision returned
+fixes, not an approval. They are written in as decisions 30 to 38, each with its witness in section 13:
+
+- the opt-in's commit is the ordering point against the first plan write, a team linkage and a Linear pass already
+  running (section 4.1);
+- a rollback to the exact floor during a drain is a supported move, and the same drain finishes after the return
+  (section 4.3);
+- a run's evidence is owed durably in the transaction that records its event, its end included, and retirement
+  waits for it (sections 4.1 and 6);
+- a receipt's revision is provenance only. The latest revision never goes back, and only `plan take` sets the taken
+  one (section 5.4);
+- the consume writes a launch row and the brief's mail in the same commit, with a recovery contract (section 7.2);
+- a pause or a grant change ccrc knows of invalidates an unused verdict for good (section 7.2);
+- a run's evidence takes its scope, binding and revision from that run's consumed admission only (section 6);
+- three guarantees the tracker side's own design relies on, stated generically: programme membership is positive
+  and checked (section 7.1), a source id is committed uniquely with the one item its approved filing made (section
+  9), and evidence is not a state move (section 6).
+
+The joint decision stays held until both sides' revisions are cross-checked and the amended clauses are reviewed
+independently.
 
 ## 1. Same as Linear, or less
 
@@ -134,12 +156,14 @@ The contract, as both sides now state it:
    draft's current fate, in a field of its own (section 9).
 5. **Eligibility is the tracker's.** It is derived from the tracker's own state and never from a person's per-item
    act made for ccrc. Taking an item into ccrc's plan does not make it eligible. Admission re-checks eligibility with
-   the revision (section 7.1).
+   the revision. Membership in the opted-in programme is a positive answer the tracker checks per item, never inferred
+   from a wider default (section 7.1).
 6. One stable work binding per tracker item. For an inbound item the tracker records it only at a successful
    admission. For a ccrc follow-up it correlates through filing approval (section 5.3).
 7. A material change makes a new revision. ccrc's own evidence and proposals are never material changes. Anything
-   that acts on current work is checked against the current revision. Evidence on an older revision is history only
-   (section 5.4).
+   that acts on current work is checked against the current revision. Evidence on an older revision is history only.
+   A revision named in a receipt is that operation's provenance, never an observation of the current one (section
+   5.4).
 8. Every admission, proposal and evidence call is idempotent and reconcilable through an `OperationReceipt`. Reads
    need no receipt (section 9).
 9. No Linear or Jira traffic for the scope, ever, and no fallback to them, on this build or any build a door can
@@ -216,15 +240,16 @@ tracker, through one rate service, with five call kinds.*
   lanes (admission, pickup, outbound). Admission is served first, within its own deadline. Every call to the tracker
   takes a grant from it, and a census beside `server/test/single-definition/linear-rate.test.ts` fails on a second
   taker. **Legitimately different** from the Linear service: another host and another quota.
-- **One writer.** `TrackerStore` writes the five new tables and nothing else does. A census test fails on a second
+- **One writer.** `TrackerStore` writes the seven new tables and nothing else does. A census test fails on a second
   writer. It is synchronous like `CoordStore`, and writes coord.db through the same handle (section 7.2).
 - **Deciders in L1.** `bindingStep`, `receiptVerdict`, `attemptNext` (resume, wait, or retire an attempt) and
   `grantVerdict` (the key's self-description against the scope) are pure, with a table test each. Delivery only acts
   on their answers.
 - **Reused, not copied.** The key slot helpers (`readValueFile`, `writeValueFileAtomic`), the account gate with
   step-up, the untrusted-text helpers (`stripLine`, `stripMultiline`, `cleanName`, the `untrusted` fence), the egress
-  redactor with a new `tracker-egress` profile, the journal's outcome words, and `callLinear`'s deadline helper,
-  extracted.
+  redactor with a new `tracker-egress` profile, the journal's outcome words, `callLinear`'s deadline helper,
+  extracted, and the in-transaction mail insert with the mail sweep and the brief watch that already deliver a
+  committed brief (section 7.2).
 
 ## 4. The opt-in, and no Linear traffic for the scope
 
@@ -240,8 +265,30 @@ never reaches a build that would dispatch scoped work without an admission.
 - **The key's grant is checked here.** Saving the key only stored it. At opt-in, when the space is named, ccrc reads
   the key's self-description and `grantVerdict` requires it to match exactly (section 10), or the door refuses with
   `tracker-key-refused`.
-- **It comes first.** The operator names the programme before its first plan write. The door refuses with
-  `scope-not-new` a programme that already has a plan, a run, a Linear binding or a retired scope.
+- **It comes first, and its commit is the ordering point.** The operator names the programme before its first plan
+  write. The door commits the scope row in one coord.db transaction. Inside that transaction it reads again
+  everything that could give the programme a Linear target. It refuses with `scope-not-new` a programme that has,
+  or ever had, a plan record, a run, a Linear binding or a retired scope, or that has a Linear journal row for the
+  programme or its project still pending or unsettled, and with `scope-has-linear-key` one whose project has a team
+  key. coord.db's writes are serialised on its one handle, so every other write that could give
+  the programme a Linear target falls either before that commit or after it:
+  - **Before the commit.** A first plan write, a team linkage (the team-link pass, `POST /api/linking/confirm` or
+    any route that sets a team key) or a Linear binding that commits first makes the opt-in refuse. The programme
+    stays unscoped and keeps today's Linear behaviour. The tracker has had no call for it: with no scope row, the
+    pickup pass, the outbound lane and the admission step return before reading the key (section 4.4).
+  - **After the commit.** Each of those writes reads `trackerScopeOf` in its own transaction. A plan write then
+    belongs to the scope, and `PlanSync` skips it. A team-key write and a Linear binding write for the programme or
+    its project are refused.
+  - **A Linear pass already running.** Every Linear write is journalled `pending` in coord.db before it is sent
+    (`server/src/linear/journal.ts`). Each Linear path of section 11 reads `trackerScopeOf` again in the transaction
+    that journals the write, not only when its pass starts. For a programme that answers anything but `not-scoped`
+    it journals nothing and sends nothing. A pass that started before the opt-in can still send for the programme
+    only if its journal row committed first. While that row is pending or unsettled the opt-in refuses on it, and
+    once it has settled, the plan, run, binding or team key it wrote refuses it.
+  - **So a Linear write for the programme is journalled, and can be sent, only if its journal row committed before
+    the opt-in's transaction.** The opt-in then refuses, and the programme stays on Linear with no tracker call. For
+    a programme the opt-in accepts, no Linear call is ever made, and no tracker call is made before the commit. The
+    two services are never called in parallel for it, and neither is a fallback for the other.
 - **No Linear key, enforced.** The door refuses with `scope-has-linear-key` a project that has a Linear team key.
   While a scope is `on` or `off`, the routes that set a project's team key (`POST /api/linking/confirm` among them)
   refuse that project, and the team-link pass, `POST /api/linking/suggest` and the Overlord gate skip it. The pilot
@@ -266,8 +313,9 @@ never reaches a build that would dispatch scoped work without an admission.
   rollback fence of section 4.3 holds while the row is `off` too.
 - **Retirement is the operator's separate act.** Only the operator ends the exclusion, at the same door, behind the
   account gate with step-up, and only on a drained `off` scope. The door refuses with `scope-not-drained` while any
-  run of the programme is live, any binding is not terminal, or any receipt (proposal, withdrawal, admission or
-  evidence) is pending or unknown. It refuses with `scope-draft-pending` while any draft of ccrc's can still file.
+  run of the programme is live, any binding is not terminal, any receipt (proposal, withdrawal, admission or
+  evidence) is pending or unknown, or any evidence obligation is not yet discharged (section 6). It refuses with
+  `scope-draft-pending` while any draft of ccrc's can still file.
   The refusal lists those drafts.
 - **A settled receipt is not a settled draft.** A proposal receipt settled as submitted means the tracker holds the
   draft. A person can still approve it, and filing can still make an item. Every binding that sent a draft, dropped
@@ -302,13 +350,13 @@ stateDiagram-v2
   On --> Draining: operator requests off
   Draining --> Drained: last live run ends, other bindings closed locally
   Drained --> Drained: a pending draft withdrawn, rejected or filed
-  Drained --> Retired: operator retires the scope, no draft can still file
+  Drained --> Retired: operator retires the scope, no draft can still file, no evidence owed
   Retired --> [*]
 ```
 
 *Figure 2. A scope's states. Every Linear skip and the rollback fence hold in `on` and in both `off` states. Only the
-operator's retirement ends them. It is allowed only once nothing of the scope is live or pending and no draft of
-ccrc's can still file.*
+operator's retirement ends them. It is allowed only once nothing of the scope is live or pending, no evidence is
+still owed, and no draft of ccrc's can still file.*
 
 ### 4.2 The tracker lane pauses; it never falls back
 
@@ -318,6 +366,14 @@ paused fact is one `tracker_lane` row per scope, with its cause, written only by
 recorded. Bindings stay as they are, scoped engineering dispatch is refused with the cause, and the console shows it.
 A report-only review, which makes no tracker call, is not held by a pause (section 7.2). When the
 cause clears, the lane resumes from its receipts and mails the coordinator once.
+
+**A pause ccrc knows of ends every unused verdict.** The `tracker_lane` row carries a `generation`, a counter that
+`TrackerStore` raises, and never lowers, on every pause and on every change or loss of the key's grant that ccrc
+learns of locally: a new key saved, a self-description that differs from the last one compared or cannot be
+verified, or a refusal that names the grant. Every admission attempt records the generation it was reserved under,
+and an admitted verdict is consumable only while the generation is unchanged (section 7.2). So a pause that clears,
+or a grant check that passes again, inside the verdict's 120 s window revives nothing. This is about what ccrc knows
+locally. A revocation at the tracker that ccrc has not yet seen is the tracker's to refuse at its own endpoints.
 
 A pause never sends the scope to Linear. `trackerScopeOf` answers `not-scoped`, `scoped`, `off` or `unreadable`. The
 Linear sync and the Linear verbs treat `off` and `unreadable` as `scoped` for the programme they are asked about, so
@@ -350,6 +406,9 @@ and at least one release before the opt-in door can be used:
   admitted work run. Neither rule has an exception, on any build, for a `Proposed` ticket or any other run. The floor
   build makes no admission call and carries no review rule, so it refuses every such dispatch, a review run's
   included, with `tracker-admission-unsupported`. It never skips Linear and then dispatches;
+- the writer of the evidence obligations of section 6, in the transaction that records each event, a run's end
+  included, so a run that ends on the floor still owes its evidence durably;
+- every Linear path's scope re-read in the transaction that journals its write (section 4.1);
 - the rollback fence below, with its lock, and the release's guard word.
 
 **The fence, before an older binary starts.** While any scope row is `on` or `off`, every way of moving the server
@@ -451,6 +510,23 @@ The automatic restore returns to the build that ran when the update began. That 
 invariant, so a restore cannot meet a below-floor target. If it ever does, it stops the same way, and the guard of
 the build left in place still holds.
 
+**A rollback to the floor itself is supported, in the middle of a drain too.** The floor is a build every door may
+move to while a scope exists, so a rollback can land on it while the scope is `on`, or `off` and draining. On the
+floor:
+
+- the scope row, its bindings, revisions, receipts, launch rows and evidence obligations stay as they were. The floor
+  reads coord.db as-is, and its migration already has every tracker table (W1), so it deletes and rewrites nothing;
+- every dispatch of the programme is refused with `tracker-admission-unsupported`, review runs included. The floor
+  calls neither the tracker nor Linear;
+- a live run may still end there. Its terminal transaction writes its evidence obligation (section 6), since the
+  floor carries that writer;
+- the drain does not complete and the scope cannot be retired: the floor has no off or retirement door (W3).
+
+Moving forward again, to a drain-capable build, resumes the same drain from coord.db. The outbound lane sends every
+obligation once. A review of a run still in the drain can be dispatched. The drain completes when its last run ends,
+and retirement then waits only for what section 4.1 lists. The refusals below the floor are a separate matter, with
+their own witness (section 13).
+
 **Outside the guarantee.** A box moved by hand outside the tooling is the operator's act, and nothing in an older
 binary can refuse to start: copying a tree, repointing `~/ccrc` by hand, starting a checked-out tree, or restoring a
 coord.db snapshot from before the opt-in. For those there is a detector, not a guarantee: the first start of a
@@ -503,18 +579,22 @@ outbound effect of the plan is a proposal, when the coordinator adds a ticket th
 | Proposal source id | ccrc | `proposal:<workBindingId>`: opaque to the tracker, under the configured scope and source namespace. The `workBindingId` is the proposed ticket's own binding, reserved before the call, never its parent item's. Stable across exact retry and recovery, and never reused for a different filing intent (section 5.3) |
 | `TrackerWorkItem` | the tracker | A read: scope, `trackerItemId`, `workRevision`, the eligibility answer, and a bounded brief input. Not a selection and not a mutation |
 | `DispatchAdmission` | ccrc asks, the tracker answers | The automatic check inside ordinary dispatch: scope, `trackerItemId`, `workBindingId`, `expectedRevision` (the revision the brief was written for), `dispatchAttemptId`, operation id. An `admitted` answer carries `admittedAt`. The verdict's window is counted on ccrc's monotonic clock from the operation's first send, and never restarts (section 7.2) |
-| `OperationReceipt` | both | One admission, proposal, withdrawal or evidence call and its outcome: scope, kind, operation id, a payload digest the receiver verifies, the identity and revision it applies to, outcome. Immutable once settled: the receipt read of a proposal answers the draft's current fate in a separate field, never in the receipt (section 9) |
+| `OperationReceipt` | both | One admission, proposal, withdrawal or evidence call and its outcome: scope, kind, operation id, a payload digest the receiver verifies, the identity and revision it applies to, outcome. Immutable once settled: the receipt read of a proposal answers the draft's current fate in a separate field, never in the receipt (section 9). A revision it names is that operation's provenance, never an observation of the item's current revision (section 5.4) |
 
 One migration entry, the next free one (the plan re-measures it with
-`git show origin/main:server/src/coord/schema.ts | grep -c '^  // ── [0-9]*: user_version'`), adds five tables:
+`git show origin/main:server/src/coord/schema.ts | grep -c '^  // ── [0-9]*: user_version'`), adds seven tables.
+Every tracker table and column is in this one migration, which W1 ships below the guard floor, so the floor build
+knows all of them (section 4.3):
 
 | Table | Key columns | Notes |
 |---|---|---|
 | `tracker_scope` | `project`, `programme` (primary key), `space`, `initiative`, `contractVersion`, `state` (`on`, `off`, `retired`), `guardFloor`, `offRequestedAt`, `offDrainedAt`, `retiredBy`, `retiredAt`, `setBy`, `setAt` | The opt-in, as the key described it. Never deleted: a `retired` row is history (section 4.1) |
-| `tracker_lane` | `programme` (primary key), `paused`, `cause`, `since` | The lane's paused fact. One writer: `TrackerStore` |
-| `tracker_bindings` | `id` (the `workBindingId`), `programme`, `planKey`, `itemId` (unique once known), `state`, `latestRevision`, `takenRevision`, `runRevision`, `recorded`, `failedReason`, `replaces`, `draftState` | One row per item. `recorded` turns true when the tracker first records the binding. For a proposed ticket, `replaces` names the binding whose draft it replaces, and `draftState` is its draft's fate (section 4.1) |
+| `tracker_lane` | `programme` (primary key), `paused`, `cause`, `since`, `generation` | The lane's paused fact. `generation` rises, and never falls, on every pause and every grant change ccrc learns of (section 4.2). One writer: `TrackerStore` |
+| `tracker_bindings` | `id` (the `workBindingId`), `programme`, `planKey`, `itemId` (unique once known), `state`, `latestRevision`, `takenRevision`, `recorded`, `failedReason`, `replaces`, `draftState` | One row per item. `latestRevision` is the highest revision observed (section 5.4), and `takenRevision` the one `plan take` last took. No run's revision is kept here: a run's comes from its consumed admission. `recorded` turns true when the tracker first records the binding. For a proposed ticket, `replaces` names the binding whose draft it replaces, and `draftState` is its draft's fate (section 4.1) |
 | `tracker_revisions` | `bindingId`, `revision` (primary key together), `digest`, `briefInput`, `source`, `seenAt` | The bounded brief input per revision, with where it came from. Never updated |
-| `tracker_receipts` | `operationId` (primary key), `scope`, `kind`, `payloadDigest`, `bindingId`, `revision`, `runId`, `attemptId` (unique), `outcome`, `result`, `admittedAt`, `sentAt`, `firstSendMono`, `firstSendProcess`, `settledAt`, `retiredAt` | Every admission, proposal, withdrawal and evidence call, journalled before it is sent. `firstSendMono` and `firstSendProcess` are the monotonic reading and the server process's identity at the first send, written once and never moved by a retry or recovery; `sentAt` is wall time, for display only. A unique index on `runId` over admission rows not yet consumed or retired allows one open attempt per run |
+| `tracker_receipts` | `operationId` (primary key), `scope`, `kind`, `payloadDigest`, `bindingId`, `revision`, `answeredRevision`, `runId`, `attemptId` (unique), `laneGeneration`, `outcome`, `result`, `admittedAt`, `sentAt`, `firstSendMono`, `firstSendProcess`, `settledAt`, `consumedAt`, `retiredAt` | Every admission, proposal, withdrawal and evidence call, journalled before it is sent. `revision` is the one the request names, and `answeredRevision` the one the answer named: both are provenance, and neither moves the binding (section 5.4). `laneGeneration` is the lane's generation when an admission attempt was reserved (section 7.2). An admission row with `consumedAt` set is the run's consumed admission: its scope, binding, revision and run are never changed after, and every piece of that run's evidence takes them from it (section 6). `firstSendMono` and `firstSendProcess` are the monotonic reading and the server process's identity at the first send, written once and never moved by a retry or recovery; `sentAt` is wall time, for display only. A unique index on `runId` over admission rows not yet consumed or retired allows one open attempt per run |
+| `tracker_launches` | `attemptId` (primary key), `runId`, `briefDigest`, `mailId`, `deliveryId`, `createdAt` | One row per consumed admission, written in the transaction that consumes it, with the brief's mail and delivery (section 7.2). Never updated |
+| `tracker_evidence_owed` | `id` (primary key), `bindingId`, `runId`, `attemptId`, `kind`, `seq`, `payloadDigest`, `body`, `createdAt`, `operationId`, `dischargedAt` | One row per piece of evidence ccrc owes, written in the transaction that records its event (section 6). `attemptId` is the consumed admission of the work run the evidence is about. Discharged only when its receipt settles |
 
 ### 5.3 The binding id is reserved first; the tracker records it at admission or filing
 
@@ -549,20 +629,35 @@ A binding gets its id in ccrc before any call names it. There is no acknowledgme
   receipt is still pending. On restart ccrc reads the receipt by the same operation id before it sends anything.
   Found: it settles the same binding. Absent: it resends the same operation with the same id and payload. Unavailable:
   it waits. No path mints a second binding id or a second draft, and no path retries under a fresh id.
-- **A later revision is not a new handoff.** It updates the same binding's `latestRevision`.
+- **A later revision is not a new handoff.** When ccrc observes it, it raises the same binding's `latestRevision`
+  (section 5.4).
 
 ### 5.4 Current work is checked against the current revision
 
 - Every command that acts on current work is checked strictly against the binding's `latestRevision`: taking the item
   (`plan take`), moving or re-pointing its ticket (`plan ticket move`), and dispatch (section 7.2). A command naming an
   older revision is refused with `tracker-revision-stale`, with the current revision in the answer.
-- **ccrc's own writes are not material.** Evidence and proposals never make a revision. If a receipted call still
-  answers with a revision, the transaction that settles its receipt sets both `latestRevision` and `takenRevision` to
-  it, so ccrc never mails the coordinator about its own write.
-- Evidence is sent on the revision its run was dispatched at (`runRevision`). Scope and revision checks still apply.
-  If that revision is older than the current one, the tracker records the evidence as history only. It never advances
-  current work, and ccrc never offers it as proof for a later revision. Evidence naming a revision ccrc never saw for
-  that binding is refused locally.
+- **What moves `latestRevision`: observations only, and only upward.** Two answers are observations of the item's
+  current revision: the pickup pass's scoped work read, and an admission's `stale` answer, which names a newer
+  revision. Each sets `latestRevision` to the larger of its value and the one stored, in the transaction that records
+  it. Nothing lowers it. So a delayed or reordered read never takes the binding back.
+- **A receipt is provenance, never an observation.** The revision a request named and the one its answer named are
+  kept on that receipt only (`revision`, `answeredRevision`). Settling a receipt, recovering it or replaying it never
+  writes `latestRevision` or `takenRevision`. A receipt for revision r that settles after r+1 was observed leaves the
+  binding at r+1. If it is an admission, it is then stale against the latest revision, so it is retired unused and
+  launches nothing (section 7.2).
+- **Only `plan take` sets `takenRevision`.** It is the coordinator's ordinary act, and it takes a revision ccrc has
+  observed. Newer work reaches the coordinator by the existing path: the binding moves to `Revised`, the coordinator
+  is mailed, and dispatch waits for `plan take` of the newer revision. No receipt, evidence or proposal takes a
+  revision.
+- **ccrc's own writes are not material.** Evidence and proposals never make a revision (section 2, item 7), so the
+  next pickup read finds the revision it already knew, and the coordinator is not mailed about ccrc's own write. A
+  newer revision the tracker makes is its material change, and it is mailed as any other.
+- **A run's evidence uses that run's admission.** Scope, binding and revision come from the work run's consumed
+  admission, never from the binding (section 6). Scope and revision checks still apply. If that revision is older
+  than the current one, the tracker records the evidence as history only. It never advances current work, and ccrc
+  never offers it as proof for a later revision. Evidence naming a revision ccrc never saw for that binding is refused
+  locally.
 
 ### 5.5 A binding's states
 
@@ -625,7 +720,9 @@ as Linear's sync. It sends nothing else.
   source id, `proposal:<workBindingId>` (section 5.2). Title and body pass the `tracker-egress` redactor and the
   public-text check (hierarchy §6.1) first. A lost reply is recovered by the same source id and the same payload. A
   change to a proposed ticket is a replacement, held until the old draft is withdrawn, and never a replay (section
-  5.3). In the pilot there are no automatic tickets for run-less PRs.
+  5.3). A proposal files at most once: it attaches to the one canonical item its approved filing made, and its
+  ticket cannot be dispatched before that attachment and the item's readiness in the tracker (section 7.2). In the
+  pilot there are no automatic tickets for run-less PRs.
 - **Filing is the tracker's, with a person's approval.** The key can submit a proposal; it cannot approve one. A
   person in the tracker approves the exact draft and the exact steps before the canonical item is created. One
   approval may cover a bounded set of exact steps shown together, never a standing approval for whatever the key
@@ -661,8 +758,33 @@ as Linear's sync. It sends nothing else.
   | Run abandoned, alone or as part of a programme's end | `run` (abandoned) | Moves the issue to canceled |
 
   The tracker alone decides whether a transition is legal, through its own state and record gates. ccrc has no
-  status setter, and no automatic cancel. A programme's end sends `run` evidence for each of its open runs; a binding
+  status setter, and no automatic cancel. **Evidence is a record, not a state move.** Each entry is attached to the
+  canonical item, where a person can see it. Any move of the item, its start and its gated completion included, is
+  made by the tracker's own authorised transitions and gates, never by the evidence call itself. A programme's end sends `run` evidence for each of its open runs; a binding
   with no run sends nothing, as a drop does.
+- **Evidence is owed in the transaction that records its event.** For each row of the table above, the transaction
+  that records the event also writes a `tracker_evidence_owed` row for it, through `TrackerStore`'s in-transaction
+  writer:
+  - `dispatch`: the consuming transaction in `CoordStore#dispatchRun` (section 7.2);
+  - `pr`: the transaction that records the run's PR;
+  - `review`: the transaction that closes the review run, owed on the exact work run it reviews;
+  - `run`: the transaction that makes the run terminal, `closeRun` and the abandon and programme-end paths among
+    them, the way `closeRun` already writes its `run_close_untold` row inside its own transaction (D-8073).
+
+  So no run becomes terminal, and no event is recorded, while its evidence is not yet owed durably. A crash after the
+  commit leaves the obligation, and the outbound lane picks it up on restart. The lane journals the evidence receipt
+  from it, by the same operation id, and marks it discharged in the transaction that settles that receipt, whatever
+  the outcome. An obligation is never deleted. While the lane is paused, while the scope is off and draining, or on a
+  rollback to the floor build, obligations stay owed. Retirement waits until every one is discharged (section 4.1).
+  The obligation is the event's own write, not a second writer of it.
+- **Evidence takes its run's admission, never the binding's state.** Every piece of `dispatch`, `pr`, `review` and
+  `run` evidence names one work run. Its obligation records that run's consumed admission (`attemptId`): for
+  `dispatch`, `pr` and `run`, the admission the run's own dispatch consumed, found by its `runId`; for `review`, the
+  admission of the work run the review's `reviews` names. The evidence's scope, binding and revision are read from
+  that admission's receipt, which never changes after it is consumed. Nothing in this path reads `latestRevision`,
+  `takenRevision`, the binding's state, or another run's attempt. So when run A has ended and run B has been
+  dispatched on the same binding at a newer revision, A's late evidence still names A and A's revision, and the
+  tracker records it as history.
 - **No hierarchy writes.** No level, title or scope is written. No drift pass watches the tracker.
 - **A call that keeps failing** marks the binding or the receipt failed and mails the coordinator, as the Linear sync
   does.
@@ -679,9 +801,16 @@ proposal's source id, and the key's self-description. A read changes nothing at 
 `unavailable` (the read failed) is never folded into `ineligible` (the tracker says the item is not ready for work).
 
 **Eligibility is derived from the tracker's own state.** For the pilot, an item is eligible when all of these hold:
-it is an engineering item in the opted-in space and initiative; the tracker's own workflow has it ready for work; its
-current record has been checked and confirmed in the tracker; and it carries no start blocker of the tracker's own
-(such as a mark that its goal changed). An answer that is missing, unreadable or unverifiable cannot admit the item.
+it is an engineering item in the opted-in space and initiative, and a checked member of the opted-in programme; the
+tracker's own workflow has it ready for work; its current record has been checked and confirmed in the tracker; and
+it carries no start blocker of the tracker's own (such as a mark that its goal changed). An answer that is missing, unreadable or unverifiable cannot admit the item.
+
+**Membership is positive and checked.** The adapter needs, for each item it reads into the programme or admits, a
+positive membership answer that the tracker has checked against the opted-in programme. An answer that is absent,
+unverifiable, or derived from a wider default (the whole product, the whole space, or a default grouping) is not
+membership: the item is not read into the programme, gets no binding, and cannot be admitted. There is no fallback
+from a missing association to a wider one. How the tracker records and checks membership is the tracker's own design;
+the adapter relies only on this guarantee.
 
 - There is no ready flag for ccrc, no tap, and no per-brief review. Work already ready under the tracker's own
   workflow meets no new gate.
@@ -751,7 +880,8 @@ reads the work run's branch in its own worktree and mails one report, as review 
   it makes no tracker call (section 4.2).
 - **Its evidence is never dropped or redirected.** When the lane is paused, the review's `review` evidence is queued
   durably on that exact work run and kept through the off drain, then delivered when the lane resumes on a verified
-  key. It is never discarded, never sent for another run and never sent to Linear.
+  key. It is never discarded, never sent for another run and never sent to Linear. The queue is the evidence
+  obligation the review's close writes (section 6).
 - **While the scope is off and draining, on a drain-capable build**, it is the one dispatch the scope still allows:
   the read-only review of an already-admitted work run that still holds the off drain (section 4.1), a run waiting
   at `awaiting-review` among them. So turning off never strands a run waiting for its review. A review of a work
@@ -781,15 +911,17 @@ person's act.
    that attempt is reused or settled; ccrc never sends a new operation id while an earlier one is unknown. Otherwise
    a new attempt is reserved, with `expectedRevision` set to the body's `trackerRevision`, and the one call is made
    through the rate service's admission lane, bounded by its deadline.
-4. **`tracker-admitted`**, a new step: the settled verdict must be `admitted`, within its validity window, and
-   `expectedRevision` must still equal `latestRevision`. It compares against the brief's revision, never against
-   `takenRevision`.
+4. **`tracker-admitted`**, a new step: the settled verdict must be `admitted`, within its validity window, reserved
+   under the lane's current generation, and `expectedRevision` must still equal `latestRevision`. It compares against
+   the brief's revision, never against `takenRevision`.
 5. **`before`, `bind`, `resume`, `act`**, as today.
 6. **Consume.** `CoordStore#dispatchRun`, the one transaction that moves the run to `dispatched`, before the brief
    is sent, is the final check. In that transaction it checks again:
    - that the verdict is inside its window;
    - that the scope still answers `scoped`;
    - that the scope's lane is not paused, as `tracker_lane` records it locally;
+   - that the lane's `generation` still equals the attempt's `laneGeneration`, so no pause or grant change has come
+     between the admission and now, even one that has since cleared;
    - that `expectedRevision` still equals the latest known revision;
    - that the attempt has not been consumed.
 
@@ -798,7 +930,38 @@ person's act.
    `server/src/coord/overlordAuthorityJournal.ts#txWithAuthorityReceipt` joins a journal append to its caller's
    transaction. Any failed check refuses the whole transaction, so the run stays undispatched. A verdict that expires
    between the earlier steps and this transaction launches nothing. A failed or unmeasurable expiry check refuses;
-   it never admits. The brief is sent only after that transaction commits.
+   it never admits.
+
+   **The launch is written in the same commit.** The consuming transaction also writes the launch, so a consumed
+   admission always has exactly one brief owed:
+   - the brief is frozen here. Its body is the one the coordinator wrote for `expectedRevision`, and nothing changes
+     it after this commit;
+   - the brief's mail and its delivery are inserted inside the transaction through
+     `server/src/coord/rundefsTx.ts#insertSystemMailTx`, which opens no transaction of its own and already runs inside
+     its callers' transactions in other lanes. The mail keeps the subject `WAVE_BRIEF_SUBJECT`, so the brief watch
+     sees it;
+   - a `tracker_launches` row binds the consumed `attemptId` to the run, the brief's digest, and that mail and
+     delivery. The delivery is the launch's one delivery identity, for the life of the run;
+   - the `dispatch` evidence obligation is written in the same transaction (section 6).
+
+   On `main` today the route queues the brief after `CoordStore#dispatchRun` commits, through `queueSystemMail`
+   (`server/src/coord/dispatch.ts#dispatchRun`). A crash between the two leaves a dispatched run with no brief. For a
+   scoped run that gap is closed by the insert above. Unscoped dispatch is unchanged.
+
+   **The recovery contract.** Once the transaction commits, the launch is owed, and recovery only ever delivers that
+   one brief again:
+   - **a crash before the brief is sent:** the mail and its delivery are already durable and outstanding. On restart
+     the mail sweep (`FleetWatcher.sweepMail` in `server/src/watch.ts`, reading `CoordStore#dueDeliveries`) delivers
+     that delivery. Nothing re-admits, and nothing reserves a new attempt;
+   - **a lost delivery acknowledgment:** the same delivery is replayed by the mail sweep's replay arm, and the brief
+     watch (`server/src/coord/briefwatch.ts#briefStep`, run by `sweepBriefs` in `server/src/watch.ts`) wakes it once
+     more and then tells the claimant `brief-not-taken`. Both act on the same delivery. Neither dispatches, mints a
+     new delivery or makes a new admission;
+   - **a repeated dispatch call for the same run:** the run is already dispatched and the attempt consumed, so the
+     route refuses it, and it makes no tracker call.
+
+   So one consumed admission makes one logical launch, with one delivery identity, whatever crashes or replies are
+   lost.
 
    For a review run, which consumes nothing, the same transaction checks its ride again instead: that its work run's
    admission was consumed, and that the scope answers `scoped`, or `off` with that work run still holding the drain.
@@ -823,14 +986,15 @@ sequenceDiagram
   D->>P: tracker-admitted step, then before, bind, resume and act
   P-->>D: go
   D->>F: fleet acts of the dispatch
-  D->>S: one transaction: window, scope, lane pause, revision and single use checked again, a-1 consumed, run marked dispatched
-  D->>F: send the brief
-  Note over S,T: the outbound lane then sends dispatch evidence
+  D->>S: one transaction: window, scope, lane pause and generation, revision and single use checked again, a-1 consumed, run marked dispatched, launch row, brief mail and delivery, dispatch evidence owed
+  S->>F: the mail sweep delivers the brief, replaying the same delivery until it is taken
+  Note over S,T: the outbound lane then sends the owed dispatch evidence
 ```
 
 *Figure 5. The automatic admission at dispatch. No person acts. Local checks run before the tracker is called, and
 the attempt is consumed in the same transaction that marks the run dispatched, after the window, the scope, the
-lane's pause, the revision and single use are checked once more. The brief is sent only after that commit.*
+lane's pause and generation, the revision and single use are checked once more. The same commit writes the launch and
+the brief's mail and delivery, so recovery only ever delivers that one brief again.*
 
 **What admission proves, and what it does not.** The tracker orders its check against its own edits. It is the
 tracker-side ordering point, not proof that the two systems committed at the same moment. So there are two edit
@@ -857,6 +1021,10 @@ windows, handled differently:
   nothing. When elapsed time cannot be established, the attempt recovers its outcome only and never admits. That
   happens after a server restart, because the process differs, and when either field is missing or unreadable. The
   next dispatch needs a new admission.
+- **A pause ccrc knows of ends an unused verdict for good.** A verdict is reserved under the lane's `generation`. A
+  pause or a grant change after the admission raises it (section 4.2), so the verdict can never be consumed, even if
+  the lane resumes and the window has not run out. The attempt is retired as invalidated, and its receipt keeps the
+  outcome only. The next dispatch needs a new admission, made under the new generation.
 - **A definitive local refusal retires the unused verdict.** If a later step refuses (a newer revision, a refusal at
   `bind` or `act`, or the transaction), the verdict is retired and never becomes a permit. A reused attempt meets
   `admit`'s pauses and caps again before its verdict is read, and a refusal there retires it too. The next dispatch
@@ -872,6 +1040,9 @@ windows, handled differently:
 | `admitted`, but past its validity window, at any step or in the transaction | Retired as expired | Refused `tracker-verdict-expired`. No launch. The next dispatch needs a new admission |
 | `admitted`, but elapsed time cannot be established (a restart, or a missing reading) | Outcome recorded, retired unused | Refused `tracker-verdict-expired`. Never admitted on doubt |
 | `admitted`, then the lane is paused before the transaction | Retired, unused | Refused `tracker-admission-pending`. No launch |
+| `admitted`, then the lane is paused, or the grant changes, and is resumed or verified again inside the window, before the transaction | Retired as invalidated. The receipt keeps the outcome only | Refused `tracker-verdict-invalidated`. No launch. The next dispatch needs a new admission |
+| `admitted` at r, and r+1 is observed before the transaction, or a late `admitted` receipt for r settles after r+1 was observed | Retired, unused. The binding stays at r+1 | Refused `tracker-revision-stale`. No launch. The coordinator takes r+1 by the existing path |
+| `admitted`, consumed, then the server crashes before the brief is sent, or the delivery's acknowledgment is lost | Consumed once | One launch. The same delivery is delivered again. No new admission |
 | The ticket has no attached, taken item (`Proposed`, `Held`, filed but not attached, or no ticket) | No call | Refused `tracker-item-unbound`, paused lane or not |
 | An engineering run with the scope `off`, or any run with it `unreadable`, at any step or in the transaction | Retired, unused, or no call | Refused `tracker-scope-off` or `tracker-scope-unreadable` |
 | A review run of a work run that consumed an admission, scope `on` | No call | Dispatched. Scope, binding and revision are the work run's |
@@ -904,6 +1075,7 @@ This section is the port's failure contract. The adapter keeps every distinction
 | `key-refused` | The grant cannot be verified, or is broader than expected | Send nothing. Pause the lane |
 | `verdict-retired` | An admitted verdict met a newer revision or a definitive local refusal | Never consume it. The next dispatch needs a new admission |
 | `verdict-expired` | An admitted verdict passed its validity window, or its elapsed time cannot be established | Never consume it. The outcome is recorded; the next dispatch needs a new admission |
+| `verdict-invalidated` | A pause or a grant change came after an admitted verdict, even one that has since cleared | Never consume it. The outcome is recorded; the next dispatch needs a new admission under the new generation |
 
 Defaults: 8 s per call, the pickup and reconcile pass every 60 s, backoff as the Linear sync's. These are defaults
 the plan may tune, not settings. The 120 s verdict window is agreed with the tracker side; changing it is a change
@@ -917,7 +1089,9 @@ on ccrc's side in `tracker_receipts` and on the tracker's side. Pickup reads lea
 Before sending, ccrc records the scope, the operation id, the payload digest (SHA-256 over canonical JSON, which the
 tracker verifies on receipt), the binding, the revision and any attempt, and commits that with any local reservation.
 A settled receipt is committed with its local effect, in one transaction. The order of checks is fixed: scope and
-identity first, then replay.
+identity first, then replay. A receipt's local effect never includes moving a revision: the revisions it names are
+provenance, and a late or replayed receipt never lowers `latestRevision` and never sets `takenRevision` (section
+5.4).
 
 | Case | Verdict | Effect |
 |---|---|---|
@@ -943,6 +1117,12 @@ the receipt. No sixth call kind is added.
   does.
 - **Anything else is `unknown`.** A missing, unreadable or unrecognised field, or a failed read, is `unknown`, never
   folded into a settled word. An `unknown` draft holds retirement with `scope-draft-pending` (section 4.1).
+- **What the lookup relies on.** Recovering a filing by its source id is safe only because the tracker guarantees
+  this: the source id is bound to the approved filing of that exact draft, and it is committed with the canonical
+  item that filing creates, uniquely. At most one item in the scope ever carries a given source id, and it is the
+  item that filing made. A lost filing result is recovered by exact replay, which returns the original submission,
+  and by the lookup, which can find only that item. How the tracker enforces the binding is its own rule; the receipt
+  contract relies only on this guarantee.
 
 ccrc writes the answer to the binding's `draftState`, never to `tracker_receipts`. An item filed after off stays the
 tracker's: ccrc records `filed` and never attaches it (section 4.1).
@@ -954,7 +1134,7 @@ tracker's: ccrc records `filed` and never attaches it (section 4.1).
 | Proposal | `propose:<bindingId>` | `bindingId`: the proposed ticket's own `workBindingId`. The draft it sends carries the source id `proposal:<workBindingId>` (section 5.2) |
 | Withdrawal | `withdraw:<bindingId>` | `bindingId`: the same binding as the proposal it withdraws. Sent only once that proposal's receipt has settled as submitted |
 | Admission | `admit:<bindingId>:<attemptId>` | `attemptId`: the `dispatchAttemptId` |
-| Evidence | `evidence:<bindingId>:<runId>:<kind>:<seq>` | `runId`: the run the event belongs to, a programme's end included, which sends evidence per open run; `kind`: `dispatch`, `pr`, `review` or `run`; `seq`: 1 for the first receipt of that binding, run and kind, then counting up by one, assigned when the receipt is journalled (a second review round is 2) |
+| Evidence | `evidence:<bindingId>:<runId>:<kind>:<seq>` | `runId`: the run the event belongs to, a programme's end included, which sends evidence per open run; `kind`: `dispatch`, `pr`, `review` or `run`; `seq`: 1 for the first receipt of that binding, run and kind, then counting up by one, assigned when the obligation is written (a second review round is 2). The receipt is journalled from its `tracker_evidence_owed` row, and its scope, binding and revision are those of the run's consumed admission, never the binding's current state (section 6) |
 
 `receiptVerdict` in `policy.ts` decides every row.
 
@@ -1005,6 +1185,12 @@ This section covers the credential, the text the tracker sends, and what ccrc ma
 - **Checked again.** The tracker re-checks scope and operation at every endpoint. ccrc reads the self-description
   again on every pickup pass and on any refusal that names the grant, and pauses the scope on a mismatch (section
   4.2). Setup is still one key and one opt-in.
+- **A known pause or grant change is final for every verdict before it.** It raises the lane's generation, and no
+  admission reserved under an older generation is ever consumed, even if the grant verifies again inside the
+  verdict's window (section 7.2). This covers what ccrc knows. A revocation at the tracker that ccrc has not yet seen
+  is refused by the tracker at its own endpoints.
+- **Programme membership is the tracker's checked answer.** The adapter reads and admits only items the tracker
+  positively answers as members of the opted-in programme, never by an inferred or wider default (section 7.1).
 - **Untrusted input.** All tracker text is untrusted, and each stored piece records its source. The brief input is
   bounded by the tracker and capped again at `MAIL_BODY_MAX_BYTES`, titles pass `cleanName` and `stripLine`, the
   console renders text only, and a session sees tracker text only inside the `untrusted` fence (section 7.1). A worker
@@ -1043,11 +1229,11 @@ This section sizes the work in waves. The plan defines the tasks and the D-numbe
 | Wave | Delivers | Proof |
 |---|---|---|
 | W0 | Characterisation tests of today's dispatch, Linear sync, Linear verbs, linking routes, run JSON and routes | The pins of section 4.4 |
-| W1 | L0 vocabulary, L1 deciders, the migration, `TrackerStore`, `TrackerPort` with five call kinds, `TrackerRateService`, a fake tracker | Table tests for every state, verdict, receipt and attempt case; the one-writer and one-taker censuses |
-| W2 | The guard floor: `trackerScopeOf` with its four answers, every skip and refusal of section 11, the dispatch guard, the rollback fence on every door of section 4.3 with its binding check under the update lock (`deploy.sh` taking the lock), the reader beside `backup-coord.mjs`, the guard word in `build.json` and the fence's word in `ccrc-caps`. Shipped with the opt-in door refusing | Opt-out pins green; `tracker-owned`; the floor build refuses scoped dispatch; every door refuses a below-floor target under the lock |
-| W3 | The key slot, `grantVerdict`, the opt-in door with its Linear-key, fence and lock refusals, off, retirement with its draft check, the deny rule. Its release is at least one release after W2's | Unverifiable and over-privileged keys refused at opt-in; slot unreadable by a session; off keeps every skip; an opt-in racing a move never leaves a scope below the floor |
-| W4 | The pickup pass, eligibility, fencing, `plan take` on tracker items, revision mail, the `tracker-item-unbound` rule, the admission call with its monotonic window, `tracker-admitted` and the consume in `dispatchRun`, the review ride with its off-drain exception | Unbound, stale and ineligible refused; expired, retired and unmeasured verdicts never consumed; one run per attempt; a review in the off drain dispatched, an unrelated or unadmitted parent refused |
-| W5 | The outbound lane: proposals, held replacements, withdrawals, draft fates from the receipt read's current field and the lookup by source id, attachment by source id, evidence | One draft per ticket; no replay on a changed payload; no competing replacement; a rejection read with the submission receipt unchanged; withdrawal serialised against approval; old-revision evidence is history; no status or level write |
+| W1 | L0 vocabulary, L1 deciders, the migration with all seven tables, `TrackerStore`, `TrackerPort` with five call kinds, `TrackerRateService`, a fake tracker | Table tests for every state, verdict, receipt and attempt case; the one-writer and one-taker censuses; a census that `latestRevision` has one raising writer and `takenRevision` one, `plan take` |
+| W2 | The guard floor: `trackerScopeOf` with its four answers, every skip and refusal of section 11, the dispatch guard, the rollback fence on every door of section 4.3 with its binding check under the update lock (`deploy.sh` taking the lock), the reader beside `backup-coord.mjs`, the guard word in `build.json` and the fence's word in `ccrc-caps`, every Linear path's scope re-read in its journal transaction, and the evidence obligations written by each event's transaction. Shipped with the opt-in door refusing | Opt-out pins green; `tracker-owned`; the floor build refuses scoped dispatch; every door refuses a below-floor target under the lock; a run ending on the floor still owes its evidence |
+| W3 | The key slot, `grantVerdict`, the opt-in door with its Linear-key, fence and lock refusals, off, retirement with its draft check, the deny rule. Its release is at least one release after W2's | Unverifiable and over-privileged keys refused at opt-in; slot unreadable by a session; off keeps every skip; an opt-in racing a move never leaves a scope below the floor; activation ordered against the first plan write, a team link and a Linear pass already running |
+| W4 | The pickup pass, eligibility, fencing, `plan take` on tracker items, revision mail, the `tracker-item-unbound` rule, the admission call with its monotonic window, `tracker-admitted` and the consume in `dispatchRun`, the review ride with its off-drain exception, the lane generation, the launch row and the brief inserted in the consuming transaction | Unbound, stale and ineligible refused; expired, retired, invalidated and unmeasured verdicts never consumed; one run per attempt; one launch per consumed admission across a crash and a lost acknowledgment; a review in the off drain dispatched, an unrelated or unadmitted parent refused; a rollback to the floor mid-drain and back finishes the same drain |
+| W5 | The outbound lane: proposals, held replacements, withdrawals, draft fates from the receipt read's current field and the lookup by source id, attachment by source id, evidence | One draft per ticket; no replay on a changed payload; no competing replacement; a rejection read with the submission receipt unchanged; withdrawal serialised against approval; old-revision evidence is history; a run's evidence from its own consumed admission; a lost filing result recovers only its own item; no status or level write |
 | W6 | Skills and console, then the pilot | Section 13's list, with Linear and Jira credentials absent |
 
 The coordinator skill's text is pinned verbatim by its test. W6 changes the pin in the same commit, as an intended
@@ -1059,7 +1245,9 @@ The acceptance list, each against the fake tracker in CI, and once against the r
 
 | Acceptance | Test |
 |---|---|
-| The loop runs with Linear and Jira credentials absent | End to end: opt-in, item read, take, dispatch, run, evidence. No Linear call |
+| The loop runs with Linear and Jira credentials absent | End to end: opt-in, item read, take, dispatch, run, evidence. No Linear call. It ends on the same canonical item: that item visibly carries the `dispatch`, `pr`, `review` and `run` evidence, and goes through the tracker's own authorised start and its gated completion. ccrc makes no status call, and no evidence call moves the item by itself: with the fake tracker's gate held shut, all the evidence is recorded and the item stays where it was |
+| A proposal files once and waits for its item | The coordinator adds a ticket: one draft, under its source id. Dispatch before approval: refused `tracker-item-unbound`. Approve and file in the fake tracker, before the pickup pass attaches the item: still refused `tracker-item-unbound`. After attachment, with the item not yet ready in the tracker's workflow: refused `ineligible`. Once ready: admitted and dispatched. The fake tracker holds exactly one item for the source id throughout |
+| Activation is ordered against Linear routing | A fixture coord.db, a fake Linear adapter and a fake tracker; programme P, and an unscoped control programme Q in another project. Plan write first: P's first plan write commits, then the opt-in is refused `scope-not-new`, and P keeps today's Linear behaviour. Team link first: the link commits, then the opt-in is refused `scope-has-linear-key`. Opt-in first: P's later plan write is skipped by `PlanSync`, its team-key route is refused, and the Linear adapter is never called for P. A pass already running: start a Linear pass for P, stop it after its pass-start read answered `not-scoped` and before its journal insert, commit the opt-in, let it go on: it journals nothing and sends nothing. In every order, for P: no tracker call before the opt-in commits, and never a Linear and a tracker call for the same event. For Q: no tracker call, and its Linear calls match the W0 pins. Delete the re-read in the journal transaction and the stopped-pass case goes red |
 | No person acts in ccrc | The end-to-end test raises no operator item and calls no session-gated door after setup |
 | No Linear traffic for the scope | A paused lane, a missing key, an unreadable scope row and an `off` scope each leave the Linear adapter uncalled |
 | No Linear key on a scoped project | Opt-in refuses a project with a team key; the key routes refuse and the team-link pass, suggest and the Overlord gate skip a scoped one |
@@ -1078,6 +1266,7 @@ The acceptance list, each against the fake tracker in CI, and once against the r
 | A crash between commit and settle resolves | Kill after the tracker records, before ccrc settles. Restart. Assert one binding, settled by receipt |
 | One open attempt per run | A second reservation for the same run fails on the unique index; an unknown attempt is reconciled, never replaced |
 | One run per attempt | Replay a recovered admission twice. Assert one run, and the verdict consumed once |
+| A launch is owed in the dispatch commit | Consume an admission, then kill the server after the transaction commits and before any brief is sent. Restart: one `tracker_launches` row, one brief mail and one delivery, delivered by the mail sweep; no second admission, no new attempt, no second mail. Then lose the brief's acknowledgment: the mail sweep replays and the brief watch wakes the same delivery, then tells the claimant `brief-not-taken`; still one launch, one delivery, no admission call. A repeated dispatch call for the run is refused with no tracker call. Move the mail insert out of the transaction and the crash case goes red |
 | Local checks come first | A paused coordination or a full cap refuses with no tracker call |
 | A retired verdict is never a permit | Admit, refuse at `act`, dispatch again. Assert a new attempt and a new call |
 | An expired verdict is never a permit | Recover an admitted receipt past its window. Assert the outcome is recorded and no run opens. Read the receipt again, resend after an `absent` read, and retry: the window counts from the first send each time, never reset |
@@ -1088,13 +1277,17 @@ The acceptance list, each against the fake tracker in CI, and once against the r
 | Off never strands a review | Scope `off` and draining, on a drain-capable build: a review of an admitted work run waiting at `awaiting-review` in the drain is dispatched, makes no tracker call, and the drain completes once that run ends. In the same state: an engineering dispatch is refused `tracker-scope-off`; a review whose parent is unrelated or not admitted is refused `tracker-item-unbound`; one whose parent has left the drain, or any after the drain, is refused `tracker-scope-off` |
 | A paused lane keeps a review's evidence | Pause the lane, then close a review of an admitted work run: its `review` evidence is queued on that exact work run, survives a restart and the off drain, is sent once when the lane resumes on a verified key, and is never sent for another run or to Linear |
 | No review exception on an unreadable scope or the floor | With the scope row unreadable, a review of an admitted work run is refused `tracker-scope-unreadable`. On the guard floor build, with a scope row `on`, `off` or unreadable, a review run is refused `tracker-admission-unsupported` |
+| A pause invalidates an unused verdict for good | Admit an attempt, then pause the lane and resume it within the 120 s window, before the consuming transaction: dispatch is refused `tracker-verdict-invalidated` and no run opens. Read the receipt again: it returns the original `admitted` outcome, which is recorded and never consumed. The next dispatch reserves a new attempt and makes a new call. The same with a grant change that verifies again inside the window. Remove the generation check and the case goes red |
 | A paused lane refuses scoped engineering dispatch | Pause the lane, then dispatch a `Planned` ticket: refused `tracker-admission-pending`, no call. Pause it between admission and the transaction: no launch. A review of an admitted work run is still dispatched, with no call |
 | A newer revision before the transaction stops launch | Admit at r, record r+1, then run the transaction. Assert `tracker-revision-stale`, the run undispatched and no brief sent |
 | The brief's revision is what is checked | Take r+1 without rewriting the brief at r. Assert the dispatch at r is refused |
 | No binding wedges | Every non-terminal state reaches a terminal one; refused and conflicting calls reach `Failed`, which has a way out |
-| Own writes make no mail | A receipted call that returns a revision sets latest and taken, and mails nobody |
+| Own writes make no mail | An evidence or proposal receipt that names a revision settles: `latestRevision` and `takenRevision` are unchanged, the revision is kept on the receipt as provenance, and nobody is mailed. The next pickup read finds the same revision and mails nobody |
+| A late receipt never moves revisions | Send admission a-1 at r and lose its reply. The pickup pass observes r+1: latest is r+1, the binding is `Revised`, the coordinator is mailed once. Recover a-1's receipt: `admitted` at r. Assert latest stays r+1, taken stays r, a-1 is retired as `tracker-revision-stale` and never consumed, no run opens and no brief is sent. Settle a late evidence receipt at r: latest still r+1. Only `plan take` of r+1 moves taken. Make the receipt's settle write latest and the case goes red |
 | Commands on current work are strict | `plan take` and `plan ticket move` at an older revision are refused |
 | Older-revision evidence is history only | Evidence at the run's older revision is labelled history; at an unseen revision it is refused |
+| Delayed evidence keeps its own run's admission | Run A consumes a-1 at r. Pause the lane. A's PR opens, then A is abandoned: its `pr` and `run` evidence are owed with a-1. The coordinator takes r+1, and run B consumes a-2 at r+1 on the same binding. Resume the lane: A's evidence is sent naming run A, a-1 and r, and the fake tracker records it as history; B's `dispatch` evidence names B, a-2 and r+1. No evidence of A names r+1 or a-2. Make the evidence path read the binding's `latestRevision` and the case goes red |
+| Terminal evidence is owed before the run ends | Kill the server immediately after the transaction that makes a run terminal commits, before the outbound lane runs: the `run` evidence obligation is there, written in that same transaction. Restart: it is sent once, under its one operation id, and discharged when its receipt settles. Turn the scope off and drain it with the obligation still owed: retirement is refused `scope-not-drained` until it is discharged. The same for a programme's end and for a review's close. Write the obligation after the close's commit instead and the crash case goes red |
 | An edit after dispatch is mail | Record a new revision while `Running`. Assert one mail and no change to the run or brief |
 | The key fails closed | Unverifiable and over-privileged descriptions refuse the key; a changed description pauses the scope |
 | Lane state has one writer | Pause and resume write only `tracker_lane`, through `TrackerStore`; resume mails the coordinator once |
@@ -1102,11 +1295,14 @@ The acceptance list, each against the fake tracker in CI, and once against the r
 | Turning off cannot be held open | Request off, then add a new eligible item. Assert no new binding, and the drain completes when the last run ends |
 | Off keeps every Linear skip | After off and after the drain, every path of section 11 still skips or refuses the programme, the team-key routes still refuse its project, and the Linear adapter is never called. The row stays, with state `off` |
 | No reclassification after off | A drained `off` scope: `trackerScopeOf` answers `off`, never `not-scoped`; the Linear sync, the team-link pass and suggest take none of the programme's work |
-| Retirement is only the operator's act | Retirement is refused from a session, without step-up, and with `scope-not-drained` while a run is live, a binding is not terminal or a receipt is pending. No automatic path writes `retired` (a census of its one writer). Retirement calls no Linear adapter and sets no team key |
+| Retirement is only the operator's act | Retirement is refused from a session, without step-up, and with `scope-not-drained` while a run is live, a binding is not terminal, a receipt is pending or an evidence obligation is not discharged. No automatic path writes `retired` (a census of its one writer). Retirement calls no Linear adapter and sets no team key |
 | A draft's fate never rewrites its receipt | Have the fake tracker reject a submitted draft: the receipt read returns the original submission, its digest and outcome unchanged, with `draftFate` `rejected`; ccrc's `tracker_receipts` row is unchanged and the binding's `draftState` is `rejected`. Approve without filing: `pending`. Drop the item from the work read: never `rejected`. A `filed` field with no item found by the source id: still `pending`. An unreadable field: `unknown`, and retirement refused `scope-draft-pending` |
 | Retirement waits for every draft that can still file | Drop a `Proposed` ticket whose submission receipt is settled, with no withdrawal advertised: the binding is `Dropped`, its `draftState` is `pending`, and retirement is refused `scope-draft-pending`, naming the draft. Set the fate read to fail: `unknown`, still refused. Have the fake tracker reject the draft, or file it: retirement then succeeds, and ccrc attaches and dispatches nothing for the filed item. With withdrawal advertised: the drain withdraws the draft, and retirement succeeds once the withdrawal settles |
 | The guard floor build refuses scoped dispatch | On the W2 build, with a scope row `on`, `off` or unreadable, every dispatch of the programme, review runs included, is refused `tracker-admission-unsupported`; neither the tracker nor the Linear adapter is called |
 | Every rollback door refuses a below-floor target | With a scope row `on`, then `off`, on a fixture HOME: `ccrc rollback`, `ccrc update --to` (with and without `--downgrade`), `ccrc rollout`, the console's apply and rollback through `dispatchNode`, `--from restore` and `deploy.sh`'s server arm each refuse a target without the guard word, or below `guardFloor`, before the running build is stopped or its tree touched. An unreadable answer refuses. With no row or a `retired` one, each moves as today |
+| A rollback to the exact floor during a drain, then forward | A scope `off` and draining, with one live work run and one evidence obligation owed. Roll the server box back to exactly the guard floor through `ccrc rollback --to`: the fence allows it. On the floor: the scope row, every binding, revision, receipt, launch row and obligation are unchanged; every dispatch of the programme, a review of the draining run included, is refused `tracker-admission-unsupported`; neither the tracker nor Linear is called; the live run may end, and its `run` obligation is written. Return to the drain-capable release: the outbound lane sends every owed obligation once, a review of the draining run is dispatched, the same drain completes when that run ends, and retirement then succeeds. The below-floor refusals are the separate row "Every rollback door refuses a below-floor target" |
+| A lost filing result recovers only its own item | Approve and file a draft in the fake tracker, and lose the filing result before ccrc sees it. Exact replay of the proposal returns the original submission; no second draft is sent. The lookup by source id finds that one item, and ccrc attaches it. A second item in the scope with the same title and body, and an attempt to commit another item under the same source id, which the fake tracker refuses, are never attached |
+| Membership is positive and checked | The fake tracker answers an item in the space with membership absent, unverifiable, or derived from a wider default: no binding, no mail, and an admission for it is refused. An item with a positive, checked membership answer is read as usual |
 | An opt-in cannot race a build move | On a fixture HOME, stop a move after its early refusal saw no scope and before it takes the update lock; commit an opt-in; let the move go on: its binding check under the lock refuses `below-tracker-guard`, nothing changed. Hold the lock as a move: the opt-in is refused `tracker-update-in-progress` and writes no row. Make the lock untakeable for another reason: refused `tracker-update-lock-unmeasured`. A guard on the binding check: delete the re-read under the lock and the first case goes red |
 | The watchdog never rolls into a below-floor build | A stale report, a failing probe, and only a below-floor target: no rollback, `update.json` carries the guard sentence, and a push is attempted. With the probe failing but the server still answering, a scoped dispatch without a consumed admission is refused by the installed build's guard; the coordination pause is not raised |
 | The opt-in needs the fence | Without the fence's word in `ccrc-caps`, opt-in is refused `tracker-fence-missing` |
@@ -1150,13 +1346,25 @@ guard is deleted.
 | 27 | Changing a proposed ticket | Send the new draft at once; hold it until the old draft is resolved | Hold it. The replacement is sent only once the old draft's withdrawal settles as withdrawn. If approval won or withdrawal is not offered, the replacement is dropped unsent and the coordinator is mailed | Agreed |
 | 28 | Review runs in a scope | Their own admission; ride the admitted work run | Ride the exact admitted work run. The review is report-only: its scope, binding and revision come from that run, never from the caller, and it makes no admission call and has no engineering authority. The consume rule is for engineering dispatch. While the scope is off and draining, a drain-capable build still allows the review of a work run in the drain, so off cannot strand a run at `awaiting-review`. No exception for an unreadable scope or on the floor build | Agreed (the tracker side's clause) |
 | 29 | A draft's fate | A sixth call kind; the existing reads | The existing reads. A separate current draft-fate field on the receipt read, for ccrc's own scoped proposal, from the tracker's checked draft record, beside the immutable submission receipt. Approved but not filed is `pending`; `filed` only on a positive lookup by exact source id; a missing item never proves `rejected`; `unknown` holds retirement | Agreed (the tracker side's clause) |
+| 30 | Activation against Linear routing | Skips read at pass start only; the opt-in's commit as the ordering point | The opt-in's coord.db commit. It re-reads plan, run, binding and team key inside its transaction; every Linear path re-reads the scope in the transaction that journals its write. A Linear write can be sent only if journalled before the opt-in, which then refuses | Proposed (held-out review fix) |
+| 31 | Rollback to the floor in a drain | Below-floor refusals only; a supported move to the exact floor | Supported. The floor keeps every tracker row, refuses every dispatch, and the return forward finishes the same drain. Below-floor refusals stay a separate witness | Proposed (held-out review fix) |
+| 32 | When evidence becomes owed | When the outbound lane next runs; in the event's own transaction | In the event's own transaction, a run's end included, as a `tracker_evidence_owed` row, like `closeRun`'s `run_close_untold`. Retirement waits until every obligation is discharged | Proposed (held-out review fix) |
+| 33 | What a receipt's revision does | Sets latest and taken; provenance only | Provenance only. `latestRevision` is raised by observations only and never lowered; only `plan take` sets `takenRevision`; newer work reaches the coordinator by the existing `Revised` path | Proposed (held-out review fix) |
+| 34 | The brief after the consume | Queued after the commit, as on `main`; written in the commit | Written in the commit: a launch row, the frozen brief's mail and its delivery, through `insertSystemMailTx`. Recovery delivers that one delivery again, by the mail sweep and the brief watch; it never admits again | Proposed (held-out review fix) |
+| 35 | A pause between admission and consume | Refuse only while paused; invalidate for good | Invalidate for good, by the lane's generation, checked at `tracker-admitted` and in the consuming transaction. A resume inside the window revives nothing; the receipt is outcome only | Proposed (held-out review fix) |
+| 36 | Where a run's evidence takes its revision | The binding's run revision; the run's consumed admission | The named work run's consumed admission, which is immutable, for `dispatch`, `pr`, `review` and `run` evidence alike. `runRevision` is removed from the binding | Proposed (held-out review fix) |
+| 37 | Programme membership | Inferred from the space; positive and checked | Positive and checked by the tracker for each item. No fallback to a wider default. The native association is the tracker's design | Proposed (held-out review fix; native wording the tracker side's) |
+| 38 | What filed recovery relies on | The lookup alone; a guarantee of the tracker's | The tracker's guarantee: the source id is bound to the approved filing and committed uniquely with its one canonical item. Evidence is a record, never a state move. The native rules are the tracker's | Proposed (held-out review fix; native wording the tracker side's) |
 
 Decisions 1, 2 and 3 follow the operator's steer of 2026-12-13. Decisions 4, 5, 9, 10, 11, 13, 14, 15 and 16 are the
 tracker side's record, cross-check and answers of the same day. Decisions 17 and 18 come from the held-out review.
 Decisions 19 to 24 come from the tracker side's second cross-check: 22, 23 and 24 are its confirmations, and 19 and 21
 resolve the blocker it raised. Its third cross-check accepted 19 and 21 in design, confirmed 23, 24 and 27, ruled 26,
 and asked for the changes recorded in 20 and 25. Its fourth cross-check verified 20 and 25 as written and set the
-clauses now in 28 and 29.
+clauses now in 28 and 29. Its held-out review of that revision returned the fixes now in 30 to 38: 30 to 36 are
+ccrc's clauses, and 37 and 38 state only the generic guarantees the shared contract relies on, the native wording
+being the tracker side's. Each is `Proposed` until both revisions are cross-checked and the amended clauses are
+reviewed independently.
 
 ## Words used here
 
@@ -1194,7 +1402,16 @@ clauses now in 28 and 29.
 - **Filing approval:** a person in the tracker approving an exact draft, or a bounded set shown together.
 - **Evidence:** typed facts ccrc sends on the bound revision: dispatch, run, review and PR.
 - **Receipt (`OperationReceipt`):** the record of one admission, proposal, withdrawal or evidence call, on both sides.
-- **Taken revision:** the revision the coordinator last took with `plan take`.
+- **Taken revision:** the revision the coordinator last took with `plan take`. Only `plan take` sets it.
+- **Latest revision:** the highest revision ccrc has observed for an item, from the pickup read or a `stale` answer.
+  It never goes back, and no receipt sets it.
+- **Lane generation:** a counter on the lane that rises on every pause and grant change ccrc learns of. A verdict
+  reserved under an older generation is never consumed.
+- **Launch:** the row the consuming transaction writes, binding the consumed attempt to the run, the frozen brief and
+  its one delivery.
+- **Evidence obligation:** a `tracker_evidence_owed` row, written in the transaction that records its event, and
+  discharged when its receipt settles. Retirement waits for every one.
+- **Programme membership:** the tracker's positive, checked answer that an item belongs to the opted-in programme.
 
 ## Where things stand
 
@@ -1233,10 +1450,28 @@ clauses now in 28 and 29.
 - The held-out review: no Linear key on a scoped project, enforced; no Linear verb from a scoped session; one rate
   service; the lane's paused fact in one table; the consume inside the dispatch transaction; a binding machine that
   cannot wedge; fencing of tracker text.
+- The tracker side's held-out review of the fourth revision (2026-12-13), a fix round, not an approval. Written in
+  here, as decisions 30 to 38, each with its witness in section 13:
+  - the opt-in's commit as the ordering point against the first plan write, a team link and a Linear pass already
+    running (section 4.1);
+  - a rollback to the exact floor in the middle of a drain, and the same drain finished after the return (section
+    4.3);
+  - evidence owed in the transaction that records its event, a run's end included, with retirement waiting for it
+    (section 6);
+  - a receipt's revision as provenance only, the latest revision never lowered, and `takenRevision` set by `plan
+    take` alone (section 5.4);
+  - a launch row and the brief's mail and delivery written in the consuming transaction, with a recovery contract
+    (section 7.2);
+  - a known pause or grant change ending an unused verdict for good (section 7.2);
+  - a run's evidence taken from its own consumed admission (section 6);
+  - the generic guarantees for the tracker side's own design: checked programme membership, a source id committed
+    uniquely with its one item, and evidence that is a record, not a state move.
 
 ### Waiting on you
 
-The joint approval is still held until the tracker side's held-out review of the pinned texts returns.
+The joint decision stays held. The tracker side's held-out review returned a fix round, now written in. Next, both
+sides' revisions are cross-checked against each other, and the amended clauses (decisions 30 to 38) are reviewed
+independently. Nothing here authorises an implementation, a deployment or the pilot.
 
 1. **Opt-in unit.** Programme or whole project? *Recommended: one programme, in a project with no Linear team key
    (the door enforces that).*
@@ -1260,6 +1495,10 @@ The joint approval is still held until the tracker side's held-out review of the
 **Settled in the cross-check:** a scope, binding or revision in a review run's own dispatch body is not read; the
 values come from the work run's consumed attempt. A paused lane does not hold an already-admitted review; its
 `review` evidence is queued durably on that work run and delivered when the lane resumes.
+
+**Pending the cross-check of both revisions:** the native wording of decisions 37 and 38 (how the tracker records
+programme membership and binds a source id to its filing) is the tracker side's, and this spec states only the
+guarantees it relies on.
 
 ### Later
 
