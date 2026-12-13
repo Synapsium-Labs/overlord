@@ -485,7 +485,10 @@ describe('the Runs panel', () => {
     /** Lands `page` as the read would (outside act and outside any event), and runs `press` in the microtask after its draw
      *  commits, before its effects; answers what the status said at that moment, once React has settled. */
     async function landThenPress(page: ClosedRead, press: () => void): Promise<string> {
-      const fold = document.querySelector('.prc-fold-body')!;
+      // What only the answer's draw changes: a page with rows adds rows to the list, and a failed page adds its alert to the fold.
+      // Nothing deeper is watched, so a row's suite cell settling cannot open the window early.
+      const failed = page.kind === 'ok' && page.more === 'failed';
+      const target = document.querySelector(failed ? '.prc-fold-body' : '.prc-fold-body ul.prc-rows')!;
       const g = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean };
       const was = g.IS_REACT_ACT_ENVIRONMENT;
       g.IS_REACT_ACT_ENVIRONMENT = false;
@@ -498,7 +501,7 @@ describe('the Runs panel', () => {
             press();
             resolve(at);
           });
-          watch.observe(fold, { childList: true, subtree: true, attributes: true });
+          watch.observe(target, { childList: true });
           answer(page);
         });
       } finally {
@@ -551,7 +554,8 @@ describe('the Runs panel', () => {
       expect(drawnIds()).toHaveLength(60);
       expect(moreSaid()).toBe(READING_MORE);
       expect(more().getAttribute('aria-busy')).toBe('true');
-      act(() => answer(okClosed(many(90), { next })));
+      // Async act: the status observer's records are delivered in a microtask after the draw.
+      await act(async () => { answer(okClosed(many(90), { next })); });
       expect(drawnIds()).toHaveLength(80);
       expect(said).toEqual([moreShownWords(20), READING_MORE, moreShownWords(20)]);
     });

@@ -339,3 +339,62 @@ describe('Show more with the keyboard, past the page boundaries', () => {
     }
   });
 });
+
+// A SCRIPTED PRESS BETWEEN A PAGE ANSWER'S DRAW AND ITS EFFECTS (desktop polish task 6f, `runs-claims-show-more-ordering-carry`).
+// This is scripted timing, not ordinary input; ordinary keyboard input is the case above. The second page is held while a press
+// waits on it. Once it is let go, a MutationObserver on the Finished list clicks Show more in the microtask after the page's rows
+// are committed, before that draw's effects run (React runs them in a later task). The case proves the click landed in that window
+// (the status still said the page was reading, and the page's rows were already drawn), then that each press's rows were said, each
+// in a fresh node.
+describe('a scripted press between a page answer\'s draw and its effects', () => {
+  it('says the rows the waiting press drew and then the rows the scripted press drew, each afresh', async () => {
+    const { ctx, page, errors } = await openApp(browser!, { skin: REFINED, theme: 'light', width: 1280 }, FIXTURE);
+    try {
+      const held: (() => void)[] = [];
+      await routeTab(ctx, { held });
+      await page.goto(`${server!.origin}/programmes/prog-a`);
+      await page.getByRole('tab', { name: /^Runs & claims/ }).click();
+      await page.locator('[data-testid="programme-runs"] .prc-fold').click();
+      await page.locator('.prc-fold-body li.prc-row').first().waitFor({ timeout: 30_000 });
+      const more = page.locator('.prc-fold-body .prc-more');
+      await more.focus();
+      // 20 to 40 from the first page of 50; then 40 to 60, which draws the 10 held rows and waits on the second page.
+      await page.keyboard.press('Enter');
+      await page.waitForFunction(() => document.querySelectorAll('.prc-fold-body li.prc-row').length === 40);
+      await page.keyboard.press('Enter');
+      await page.waitForFunction(() => document.querySelector('.prc-fold-body .prc-more')?.getAttribute('aria-busy') === 'true'
+        && document.querySelector('.prc-more-said')?.textContent === 'Reading more finished runs…');
+      for (let i = 0; i < 400 && held.length === 0; i++) await new Promise((r) => setTimeout(r, 25));
+      expect(held.length, 'the second page was asked for').toBeGreaterThan(0);
+      await page.evaluate(() => {
+        const rec = { atPress: null as string | null, drawnAtPress: -1, said: [] as string[] };
+        (window as unknown as { press6f: typeof rec }).press6f = rec;
+        const list = document.querySelector('.prc-fold-body ul.prc-rows')!;
+        const status = document.querySelector('.prc-more-said')!;
+        new MutationObserver((records) => { for (const r of records) for (const n of r.addedNodes) rec.said.push(n.textContent ?? ''); })
+          .observe(status, { childList: true });
+        const watch = new MutationObserver(() => {
+          watch.disconnect();
+          rec.atPress = status.textContent;
+          rec.drawnAtPress = list.querySelectorAll(':scope > li.prc-row').length;
+          document.querySelector<HTMLButtonElement>('.prc-fold-body .prc-more')!.click();
+        });
+        watch.observe(list, { childList: true });
+      });
+      for (const go of held.splice(0)) go();
+      type Press = { atPress: string | null; drawnAtPress: number; said: string[] };
+      const record = (): Promise<Press> => page.evaluate(() => (window as unknown as { press6f: Press }).press6f);
+      await page.waitForFunction(() => document.querySelectorAll('.prc-fold-body li.prc-row').length === 80, undefined, { timeout: 20_000 });
+      const at = await record();
+      expect(at.atPress, 'the click landed before the page\'s effects ran').toBe('Reading more finished runs…');
+      expect(at.drawnAtPress, 'the click landed after the page\'s rows were drawn').toBe(60);
+      await expect.poll(async () => (await record()).said, { timeout: 10_000 })
+        .toEqual(['20 more finished runs shown', '20 more finished runs shown']);
+      expect(await page.locator('.prc-fold-body li.prc-row').count()).toBe(80);
+      expect(await more.getAttribute('aria-busy')).toBe('false');
+      expect(errors.filter((e) => !e.includes('Transition was skipped'))).toEqual([]);
+    } finally {
+      await ctx.close();
+    }
+  });
+});
