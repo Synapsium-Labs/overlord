@@ -10,13 +10,15 @@
 // which ignores itself; the parent repository's exclude file and a sibling worktree are untouched; a respawn makes nothing new;
 // and the tree stays removable the way every lifecycle verb removes one. Fixture HOMEs only.
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { CCD, ghContainedEnv, makeCcdHarness, WS_ADD_REAL_SPAWN, type CcdHarness } from './ccdWsHelpers.js';
 import { DEFAULT_TEST_ROSTER } from './helpers/roster.js';
 import { committedDigest } from './sim/launchProfileSets.js';
-import { CCD_ARGV } from '../src/ccdargv.js';
+import { CCD_ARGV, WS_TITLE_CAP, WS_WRAPPER_CAP } from '../src/ccdargv.js';
+import { ccdOverlordBody } from '../src/coord/overlordBody.js';
+import type { RunCcd } from '../src/coord/ports.js';
 import { encodeKitRoute } from '../src/kit/kitRoute.js';
 import { kitDigestOf } from '../src/kit/decideKit.js';
 import type { RouteFields } from '../../shared/api.js';
@@ -73,7 +75,10 @@ const refusals = (): string[] => {
   return fs.existsSync(log) ? fs.readFileSync(log, 'utf8').split('\n').filter((l) => l.includes('launch-profile-refused')) : [];
 };
 const spawnLines = (): string[] => h.calls().filter((c) => c.startsWith('tmux new-session'));
-const status = (wd: string): string => execFileSync('git', ['-C', wd, 'status', '--porcelain', '--untracked-files=all'], { encoding: 'utf8' });
+/** What git would show or stage in `wd`: `status`, `status -uall` and an `add -A` dry run, each empty when the tree is clean. */
+const status = (wd: string): string[] => [['status', '--porcelain'], ['status', '--porcelain', '--untracked-files=all'], ['add', '-A', '--dry-run']]
+  .map((args) => execFileSync('git', ['-C', wd, ...args], { encoding: 'utf8' }));
+const CLEAN = ['', '', ''];
 /** The parent repository's exclude lines that name a launch-profile entry: ccd must never write one there. */
 const parentEntries = (): string[] => {
   const f = path.join(project(), '.git', 'info', 'exclude');
@@ -98,7 +103,7 @@ describe('the Overlord start through ws-add (overlord-start-own-repo)', () => {
     const lines = fs.readFileSync(path.join(wd, '.gitignore'), 'utf8').split('\n').filter(Boolean);
     expect(lines.slice(1).sort()).toStrictEqual(['/.gitignore', `/${SKILL}`, '/CLAUDE.md'].sort());
     expect(lines[0]).toMatch(/^# ccd: /);
-    expect(status(wd)).toBe('');
+    expect(status(wd)).toStrictEqual(CLEAN);
     expect(parentEntries()).toStrictEqual([]);
   });
 
@@ -108,8 +113,8 @@ describe('the Overlord start through ws-add (overlord-start-own-repo)', () => {
     const r = wsAdd(other);
     expect(r.status, r.out).toBe(0);
     expect(spawnLines()).toHaveLength(2);
-    expect(status(workdir(`overlord-${other}`))).toBe('');
-    expect(status(workdir())).toBe('');
+    expect(status(workdir(`overlord-${other}`))).toStrictEqual(CLEAN);
+    expect(status(workdir())).toStrictEqual(CLEAN);
     expect(parentEntries()).toStrictEqual([]);
   });
 
@@ -134,5 +139,33 @@ describe('the Overlord start through ws-add (overlord-start-own-repo)', () => {
     expect(fs.existsSync(wd)).toBe(false);
     expect(fs.readFileSync(path.join(h.home, '.cc-sessions', 'overlord-skill', 'SKILL.md'), 'utf8')).toBe('skill\n');
     expect(fs.readFileSync(path.join(h.home, '.cc-sessions', 'lib', 'overlord-constitution.md'), 'utf8')).toBe('constitution\n');
+  });
+
+  it('a project that tracks a .gitignore is refused, and the body adapter carries ccd\'s words, naming the file and why, into the detail the console shows', async () => {
+    const p = project();
+    fs.writeFileSync(path.join(p, '.gitignore'), 'node_modules\n');
+    execFileSync('git', ['-C', p, 'add', '.gitignore']);
+    execFileSync('git', ['-C', p, '-c', 'user.name=t', '-c', 'user.email=t@example.invalid', 'commit', '-q', '-m', 'a tracked .gitignore']);
+    execFileSync('git', ['-C', p, 'push', '-q', 'origin', 'HEAD']);
+    // The server's runner, over the fixture: the create's one call is ws-add, run for real; stdout and stderr kept apart.
+    const runCcd: RunCcd = async (argv) => {
+      if (argv[0] !== 'ws-add') throw new Error(`unexpected ccd call: ${argv.join(' ')}`);
+      const r = spawnSync('bash', ['-c', `source "${CCD}"; ${WS_ADD_REAL_SPAWN} cmd_ws_add ${argv.slice(1).map(q).join(' ')}`],
+        { encoding: 'utf8', cwd: h.home, env: ghContainedEnv(h.home, { ...process.env, HOME: h.home }, { systemd: true, tmux: true }) });
+      return { ran: true, ok: r.status === 0, stdout: r.stdout, stderr: r.stderr, killed: false, signal: r.signal, exitCode: r.status ?? undefined };
+    };
+    const body = ccdOverlordBody({
+      runCcd, fleetState: () => ({ ccdVerbs: [WS_TITLE_CAP, WS_WRAPPER_CAP] }), projects: async () => ['overlord'],
+      rowOf: async (id) => ({ kind: h.reg(id, 'workdir') === null ? 'absent' : 'found' }),
+      generationOf: async () => ({ kind: 'absent' }), stop: async () => ({ ok: true, absent: false }), env: {},
+    });
+    const made = await body.create(SLUG, ID, WRAPPER, ROUTE, null);
+    expect(made).toStrictEqual({
+      ok: false, created: 'yes',
+      detail: `ws-add exited 1: ccd: error: ${ID}: launch profile refused: the workspace's .gitignore is not ccd's: its first line is not ccd's mark`,
+    });
+    expect(spawnLines()).toStrictEqual([]);
+    expect(fs.readFileSync(path.join(workdir(), '.gitignore'), 'utf8')).toBe('node_modules\n');
+    expect(fs.existsSync(path.join(workdir(), 'CLAUDE.md'))).toBe(false);
   });
 });
