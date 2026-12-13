@@ -19,7 +19,9 @@ const H = 'a'.repeat(64);
 const fact = (read: OpKeyRead, door = 'acknowledge', callSha256 = H) => ({ read, door, callSha256 });
 
 /** The act doors, as the derived rule must find them on today's door table: every write whose act kind is not a view. */
-export const ACT_DOORS = ['notes-write', 'handover', 'probe-answer', 'link-team', 'acknowledge'] as const;
+export const ACT_DOORS = ['notes-write', 'handover', 'probe-answer', 'link-team', 'acknowledge',
+  // W2's request doors (request record PR B, second part).
+  'open-request', 'drop-request', 'close-request', 'escalate-request'] as const;
 
 export function opKeyVerdictCases(m: OpKeyModule): Record<string, SuiteCase> {
   return {
