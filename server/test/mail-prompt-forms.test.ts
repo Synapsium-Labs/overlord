@@ -11,7 +11,7 @@ import { NOW, ID, PEER, emptyBox, echoedBox, sendCalls, literalSends, primed, de
 import { INJECTED_PROMPTS } from '../../shared/injected-prompts.mjs';
 import { renderInboxWakeLine, renderSpotProbeLine } from '../../shared/overlordInbox.js';
 import { renderProviderRetryLine } from '../../shared/provider-retry.js';
-import { FIXED_LINE_MAIL, renderMailNudge, renderOperatorMessageNudge, renderTimerFiredLine } from '../src/coord/envelope.js';
+import { FIXED_LINE_MAIL, renderMailNudge, renderOperatorMessageNudge, renderPairStandsLine, renderTimerFiredLine } from '../src/coord/envelope.js';
 import fixture from './fixtures/mail-prompt-forms.json' with { type: 'json' };
 
 // The forms census reads the rows by the HOLD COLUMN, never by a row's name: a row held until acked is never typed, so it
@@ -31,6 +31,8 @@ describe('the mail prompt forms fixture is what the server types', () => {
       spotProbe: renderSpotProbeLine(),
       timerFired: renderTimerFiredLine('timer: 2 due (7, 8)'),
       timerFiredUncounted: renderTimerFiredLine(''),
+      pairStands: renderPairStandsLine('pair: overlap:prog-a:prog-b#2'),
+      pairStandsUnreadable: renderPairStandsLine(''),
       providerRetry: renderProviderRetryLine(),
     });
   });
@@ -53,16 +55,16 @@ describe('the mail prompt forms fixture is what the server types', () => {
     }
     expect(renderMailNudge(fixture.self).startsWith(`${head} `)).toBe(true);
     const FORM_OF: Record<string, string> = { 'operator-message': 'operatorMessage', 'spot-probe': 'spotProbe', 'inbox-wake': 'inboxWake',
-      'provider-retry': 'providerRetry', timer: 'timerFired' };
+      'provider-retry': 'providerRetry', timer: 'timerFired', pair: 'pairStands' };
     expect(FORMS_CENSUS.map((r) => FORM_OF[r.name] ?? `no fixture form for the row ${r.name}`).sort())
       .toEqual(Object.keys(FORM_OF).map((k) => FORM_OF[k]!).sort());
   });
 
   // The census's other direction, in this same suite: every row the forms census leaves out is a row the lane never types, so
   // "left out of the forms" and "never typed" are held equal. The list is the filter's complement, never a name.
-  it('the census is not widened by a second hold word: the timer row, the one `card` row, is in it', () => {
+  it('the census is not widened by a second hold word: the timer and pair rows, the `card` rows, are in it', () => {
     const card = FIXED_LINE_MAIL.filter((r) => r.hold === 'card');
-    expect(card.map((r) => r.name)).toEqual(['timer']);
+    expect(card.map((r) => r.name)).toEqual(['timer', 'pair']);
     for (const r of card) expect(FORMS_CENSUS).toContain(r);
     expect(FORMS_CENSUS.map((r) => r.hold)).not.toContain('acked');
     expect(HELD_ROWS.length + FORMS_CENSUS.length).toBe(FIXED_LINE_MAIL.length);

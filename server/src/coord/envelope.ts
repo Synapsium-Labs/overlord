@@ -5,6 +5,7 @@ import { DOC_COMMENT_FENCE_INFO } from '../../../shared/docComments.js';
 import { docRepoPath, isDocsRelPath, isDocsSection } from '../../../shared/docs.js';
 import { OPERATOR_MESSAGE_SENDER, isOperatorMessageMail, operatorMessageIdOf, operatorMessageNudgeLine } from '../../../shared/operatorMessages.js';
 import { squash } from '../../../shared/whitespace.js';
+import { parsePairKey } from '../../../shared/programmeFacts.js';
 import { SPOT_PROBE_SUBJECT } from '../continuity/renewalFeed.js';
 import { isProviderRetryMail, renderProviderRetryLine } from '../../../shared/provider-retry.js';
 import { OVERLORD_IDENTITY, type DesignationFact } from '../roleOf.js';
@@ -333,7 +334,7 @@ export function renderOperatorMessageNudge(id: number): string {
  *  ack: the operator message's `delivered`, or nothing. `draft` says what a person's unsent text does to the send: absent, it is
  *  stashed and given back (D-5912); `refuse` types nothing while it stands (D-9090). */
 export interface FixedLineMailRow {
-  readonly name: 'operator-message' | 'spot-probe' | 'inbox-wake' | 'provider-retry' | 'timer' | 'overlord-report';
+  readonly name: 'operator-message' | 'spot-probe' | 'inbox-wake' | 'provider-retry' | 'timer' | 'pair' | 'overlord-report';
   /** `mailToId` is the MAIL ROW's recipient (a role's word, kept on the row), never the delivery's session (Overlord W1). */
   readonly matches: (m: { readonly fromId: string; readonly subject: string; readonly mailToId?: string }) => boolean;
   readonly designatedOnly: boolean;
@@ -370,6 +371,11 @@ export const FIXED_LINE_MAIL: readonly FixedLineMailRow[] = [
   // timer mail keeps the generic nudge. The Overlord has no mail verb: the line names its timer list door, and waits for the card.
   { name: 'timer', matches: (m) => m.fromId === TIMER_MAIL_SENDER && m.mailToId === OVERLORD_IDENTITY, designatedOnly: true,
     firstDelivery: 'none', hold: 'card', line: (m) => renderTimerFiredLine(m.subject) },
+  // A new programme pair (Overlord W2 overlaps B, Task 5): the server's own notice to the role, matched on the MAIL ROW's recipient, so
+  // a session-keyed mail keeps the generic nudge. The Overlord has no mail verb, so the generic nudge would send it to a verb it lacks
+  // (the timers plan's question 3 ruled that out for timer mail); the line is built from the subject only, and waits for the card.
+  { name: 'pair', matches: (m) => m.fromId === 'server' && m.mailToId === OVERLORD_IDENTITY,
+    designatedOnly: true, firstDelivery: 'none', push: 'record-only', hold: 'card', line: (m) => renderPairStandsLine(m.subject) },
   // A coordinator's report on its request (W2, request ids A, RI6 and RI17): mail a session sent to the role, which the mail door
   // admits only from the owner of an open request it names. Held, never typed, whatever session the delivery names (a report to a
   // body retired since is still held, so it is not `designatedOnly`), until the Overlord's inbox acks it; recorded, never pushed.
@@ -428,6 +434,18 @@ export function fixedLinePushOf(m: { readonly fromId: string; readonly subject: 
 export function renderTimerFiredLine(subject: string): string {
   const n = /^timer: ([1-9][0-9]*) due/.exec(subject)?.[1];
   return `${INJECTED_PROMPTS['mail-nudge'].text} ${n === undefined ? 'Your timers' : `${n} of your timers`} came due: read them with your timer list door.`;
+}
+
+/** The fixed line of the server's pair mail (Overlord W2 overlaps B, Task 5): the mail nudge's head, then the kind, the two
+ *  programmes and the episode, re-read from the subject `pair: <key>#<episode>` through `parsePairKey` and a positive-integer
+ *  episode. A subject that does not read types the line without them. No path, claim id or body text, no `ccrc-api` and no mail verb. */
+export function renderPairStandsLine(subject: string): string {
+  const head = INJECTED_PROMPTS['mail-nudge'].text;
+  const m = /^pair: ([^\s#]+)#([1-9][0-9]*)$/.exec(subject);
+  const k = m === null ? null : parsePairKey(m[1]!);
+  if (m === null || k === null) return `${head} A programme pair stands. Check it before a relay to either programme.`;
+  return `${head} A programme pair stands: ${k.kind === 'goal-conflict' ? 'goal conflict' : 'overlap'} between ${k.a} and ${k.b}, episode ${m[2]}. ` +
+    'Check it before a relay to either programme.';
 }
 
 

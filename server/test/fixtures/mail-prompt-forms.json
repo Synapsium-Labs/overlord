@@ -10,6 +10,8 @@
     "spotProbe": "ccrc-mail: you have new mail. A probe round is open: answer it with your probe door.",
     "timerFired": "ccrc-mail: you have new mail. 2 of your timers came due: read them with your timer list door.",
     "timerFiredUncounted": "ccrc-mail: you have new mail. Your timers came due: read them with your timer list door.",
+    "pairStands": "ccrc-mail: you have new mail. A programme pair stands: overlap between prog-a and prog-b, episode 2. Check it before a relay to either programme.",
+    "pairStandsUnreadable": "ccrc-mail: you have new mail. A programme pair stands. Check it before a relay to either programme.",
     "providerRetry": "ccrc-mail: you have new mail. Your turn ended on a provider error; continue where you stopped."
   }
 }

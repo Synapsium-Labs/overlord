@@ -11,24 +11,31 @@
 // pass; a failed history read sets `goalHistoryRead` false, so no goal conflict lapses. A fact the moves need that throws
 // (a programme's plan end, an open run, a goals stamp) answers `unmeasured`, which moves nothing for that pair.
 import type { SessionLanding } from '../../../shared/api.js';
+import type { MarkerState } from '../../../shared/api.js';
 import type { DecisionRowId } from '../../../shared/decisionModel.js';
+import type { DesignationRead } from '../../../shared/overlord-designation.js';
 import {
-  CLAIM_HISTORY_ROWS_MAX, GOAL_CONFLICT_WINDOW_DAYS, OVERLAP_LAPSE_HOURS,
+  CLAIM_HISTORY_ROWS_MAX, GOAL_CONFLICT_WINDOW_DAYS, OVERLAP_LAPSE_HOURS, PAIR_MAILS_PER_PASS,
 } from '../../../shared/programmeFacts.js';
+import { OVERLORD_IDENTITY } from '../roleOf.js';
 import { gatherDecisions, type DecisionAskDeps } from './decisionModelAsk.js';
 import {
   GOALS_ASK_TOKEN_HEX, goalConflictSightings, goalsConflictAsks, overlapSightings, pairMoves,
   type AskRowRead, type CollisionFact, type Fact, type PairMoves, type PairSighting, type ProgrammeGoalsFact,
   type RadarConflictFact, type SideProgrammes,
 } from './overlaps.js';
+import { pairMailVerdict, pairNoticeBody, pairNoticeSubject, type PairMailHold } from './overlaps.js';
 import type { WatcherCoordPort } from './ports.js';
+import { insertSystemMailTx } from './rundefsTx.js';
+import { tx } from './tx.js';
 
 const HOUR_MS = 60 * 60_000;
 const DAY_MS = 24 * HOUR_MS;
 
 /** The store members the pass reaches, declared by this consumer, so a test can hand a small fake. */
 export type OverlapsCoord = Pick<WatcherCoordPort, 'collisionsSince' | 'claimHistory' | 'standingPairs'
-  | 'newestEpisodes' | 'applyPairMoves' | 'programmeLive' | 'programmeHasOpenRun' | 'goalsStamp' | 'bindingsOf' | 'goalsFor'>;
+  | 'newestEpisodes' | 'applyPairMoves' | 'programmeLive' | 'programmeHasOpenRun' | 'goalsStamp' | 'bindingsOf' | 'goalsFor'
+  | 'unmailedPairs' | 'markPairMailedInTx' | 'designationRead' | 'db' | 'insertMail' | 'queueDelivery' | 'setDeliveryEnvelope'>;
 export interface OverlapsPassDeps {
   readonly coord: OverlapsCoord;
   readonly now: () => number;
@@ -41,6 +48,9 @@ export interface OverlapsPassDeps {
   /** The decision model's one caller's deps (`deps.decisions.ask`), for the `goals.conflict` ask (PR B, Task 6). Absent (a
    *  test, a script): nothing is asked. */
   readonly ask?: DecisionAskDeps;
+  /** The tick's `mail-disabled` reading, for the mail step (PR B, Task 5). Absent (a test, a script): the mail step does
+   *  not run at all, and the pass answers `mailHeld: 'no-gate'`. */
+  readonly mailDisabled?: () => MarkerState;
 }
 export type OverlapsUnread = 'collisions' | 'history' | 'pairs' | 'sides' | 'radar';
 export interface OverlapsPassResult {
@@ -49,6 +59,10 @@ export interface OverlapsPassResult {
   readonly historyCut: boolean; readonly signalCut: boolean;
   /** The `goals.conflict` asks made this pass (PR B, Task 6); 0 while the row reads off. */
   readonly asked: number;
+  /** The new-episode mails sent this pass (PR B, Task 5), and why the step sent none when it was held (`no-gate`: no
+   *  `mailDisabled` dep); null when it ran. */
+  readonly mailed: number;
+  readonly mailHeld: PairMailHold | 'no-gate' | null;
 }
 
 /** A fact read that throws answers `unmeasured`, never a guessed value. */
@@ -122,7 +136,8 @@ export async function overlapsPass(deps: OverlapsPassDeps): Promise<OverlapsPass
   const newest = coord.newestEpisodes();
   if (!standing.ok || !newest.ok) {
     console.warn(`ccrc-server: overlaps: pairs read failed: ${!standing.ok ? standing.detail : !newest.ok ? newest.detail : ''}`);
-    return { opened: 0, refreshed: 0, closed: 0, unattributed: 0, unread: 'pairs', historyCut: false, signalCut: false, asked: 0 };
+    return { opened: 0, refreshed: 0, closed: 0, unattributed: 0, unread: 'pairs', historyCut: false, signalCut: false, asked: 0,
+      mailed: 0, mailHeld: deps.mailDisabled === undefined ? 'no-gate' : null };
   }
   const warnings: string[] = [];
   let unread: OverlapsUnread | null = null;
@@ -173,11 +188,49 @@ export async function overlapsPass(deps: OverlapsPassDeps): Promise<OverlapsPass
   for (const w of warnings) console.warn(`ccrc-server: overlaps: ${w}`);
   coord.applyPairMoves(moves, now);
   const asked = deps.ask === undefined ? 0 : await askGoalsConflict(coord, deps.ask, moves.open);
+  const mail = sendPairMails(coord, deps.mailDisabled, now);
   return {
     opened: moves.open.length, refreshed: moves.refresh.length, closed: moves.close.length,
     unattributed: overlaps.counts.unattributed + radar.unattributed + goalUnattributed,
-    unread, historyCut, signalCut, asked,
+    unread, historyCut, signalCut, asked, mailed: mail.mailed, mailHeld: mail.held,
   };
+}
+
+/**
+ * PR B, Task 5: the mail step, after the moves and the ask. It GATHERS the designation and the unmailed episodes and ASKS
+ * `overlaps.ts#pairMailVerdict`; it sends nothing while the verdict holds (counted in the result, not warned each pass). Each
+ * mail is its own transaction with the stamp of its row (a throw rolls that mail back alone and the loop goes on). Never
+ * `POST /api/mail`, which refuses `toId: 'overlord'`.
+ */
+function sendPairMails(coord: OverlapsCoord, mailDisabled: (() => MarkerState) | undefined, now: number):
+  { mailed: number; held: PairMailHold | 'no-gate' | null } {
+  if (mailDisabled === undefined) return { mailed: 0, held: 'no-gate' };  let designation: DesignationRead;
+  try { designation = coord.designationRead(); } catch (e) {
+    designation = { kind: 'unmeasured', why: e instanceof Error ? e.message : String(e) };
+  }
+  let marker: MarkerState;
+  try { marker = mailDisabled(); } catch { marker = 'unmeasurable'; }
+  const verdict = pairMailVerdict(designation, marker);
+  if (!verdict.send) return { mailed: 0, held: verdict.why };
+  const read = coord.unmailedPairs(PAIR_MAILS_PER_PASS);
+  if (!read.ok) {
+    console.warn(`ccrc-server: overlaps: unmailed pairs read failed: ${read.detail}`);
+    return { mailed: 0, held: null };
+  }
+  let mailed = 0;
+  for (const row of read.rows) {
+    try {
+      tx(coord.db, () => {
+        insertSystemMailTx(coord, null, { fromId: 'server', toId: OVERLORD_IDENTITY, deliverTo: verdict.to, runId: null,
+          kind: 'finding', subject: pairNoticeSubject(row), body: pairNoticeBody(row) });
+        coord.markPairMailedInTx(row.id, now);
+      });
+      mailed += 1;
+    } catch (e) {
+      console.warn(`ccrc-server: overlaps: pair ${row.key}#${row.episode} not mailed: ${e instanceof Error ? e.message : String(e)}`);
+    }
+  }
+  return { mailed, held: null };
 }
 
 const ASK_ROW: DecisionRowId = 'goals.conflict';

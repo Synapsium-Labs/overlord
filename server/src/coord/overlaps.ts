@@ -24,6 +24,8 @@ import {
   type GoalConflictChoice, type PairClosedWhy, type PairEvidence, type PairKind, type PairRateWire, type PairSource,
 } from '../../../shared/programmeFacts.js';
 import type { DecisionRowMode } from '../../../shared/decisionModel.js';
+import type { MarkerState } from '../../../shared/api.js';
+import type { DesignationRead } from '../../../shared/overlord-designation.js';
 
 const HOUR_MS = 3_600_000;
 const DAY_MS = 24 * HOUR_MS;
@@ -479,7 +481,7 @@ export type RelayConflictVerdict = { ok: true }
 /** Every kebab word this context spells: a pair's kind, source and close, the relay's refusal word and its reasons. For
  *  `mail-routes.test.ts`'s scan, which admits it through this guard; none is a mail rejection or a run refusal. */
 export const isOverlapsKebab = (tok: string): boolean => isPairKind(tok) || isPairSource(tok) || isPairClosedWhy(tok)
-  || tok === 'goal-conflict-open' || Object.hasOwn(RELAY_CONFLICT_WHY_MAP, tok);
+  || tok === 'goal-conflict-open' || Object.hasOwn(RELAY_CONFLICT_WHY_MAP, tok) || isPairMailKebab(tok);
 
 /** The relay's verdict (Table 3, question 1), over `blockingPairs`, first refusal wins. A pair the relay does not deepen is
  *  never consulted. Only the `waits` column of the choice table is read; a choice word outside the table fails closed as
@@ -623,4 +625,52 @@ export function pairRateOf(rows: readonly { kind: string; firstSeenAt: number }[
     weeks[week]!.opened[r.kind] += 1;
   }
   return weeks;
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// PR B, Task 5: the one mail to the Overlord per new episode (question 10).
+
+/** A new episode's mail subject: the pair's key and its episode. */
+export const pairNoticeSubject = (row: Pick<StandingPairRow, 'key' | 'episode'>): string => `pair: ${row.key}#${row.episode}`;
+
+/**
+ * A new episode's mail body: facts only. The kind, the two programmes, the episode, when first seen, the sources, up to
+ * `PAIR_PATHS_MAX` paths ("and more" when cut), the claim ids and the pull request numbers, then ONE closing line by kind. It
+ * quotes no claim `intent`, no title, no goals stamp and no operator word (the row type carries none of them, and this must
+ * keep it so). An evidence the store could not read says so in place of the evidence lines.
+ */
+export function pairNoticeBody(row: StandingPairRow): string {
+  const lines = [`Kind: ${row.kind}`, `Programmes: ${row.a} and ${row.b}`, `Episode: ${row.episode}`,
+    `First seen: ${new Date(row.firstSeenAt).toISOString()}`];
+  const e = row.evidence;
+  if (e === 'unreadable') lines.push('The evidence of this pair could not be read.');
+  else {
+    lines.push(`Sources: ${e.sources.join(', ')}`);
+    const shown = e.paths.slice(0, PAIR_PATHS_MAX);
+    lines.push(`Paths: ${shown.join(', ')}`);
+    if (e.pathsCut || e.paths.length > PAIR_PATHS_MAX) lines.push('and more paths');
+    lines.push(`Claims: ${e.claimIds.join(', ')}`);
+    lines.push(`Pull requests: ${e.prs.join(', ')}`);
+  }
+  lines.push(row.kind === 'goal-conflict' ? 'Relays that deepen it are refused until the operator rules'
+    : 'Check it before a relay to either programme');
+  return lines.join('\n');
+}
+
+export const PAIR_MAIL_HOLDS = ['not-designated', 'designation-unmeasured', 'mail-disabled', 'mail-disabled-unmeasured'] as const;
+export type PairMailHold = typeof PAIR_MAIL_HOLDS[number];
+/** The mail step's kebab words (a hold, and `no-gate`: no mail-disabled reading was handed in), for `isOverlapsKebab`'s scan. */
+export const isPairMailKebab = (tok: string): boolean => tok === 'no-gate' || (PAIR_MAIL_HOLDS as readonly string[]).includes(tok);
+export type PairMailVerdict = { send: true; to: string } | { send: false; why: PairMailHold };
+
+/**
+ * Whether the mail step may send this pass, and to whom: only to a live bound designation, and never while `mail-disabled`
+ * stands. First match: an unmeasured designation holds, no designation holds, a set marker holds, an unmeasurable one holds.
+ */
+export function pairMailVerdict(designation: DesignationRead, mailDisabled: MarkerState): PairMailVerdict {
+  if (designation.kind === 'unmeasured') return { send: false, why: 'designation-unmeasured' };
+  if (designation.kind === 'not-designated') return { send: false, why: 'not-designated' };
+  if (mailDisabled === 'set') return { send: false, why: 'mail-disabled' };
+  if (mailDisabled === 'unmeasurable') return { send: false, why: 'mail-disabled-unmeasured' };
+  return { send: true, to: designation.sessionId };
 }

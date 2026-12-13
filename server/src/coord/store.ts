@@ -5869,6 +5869,8 @@ export class CoordStore {
   collisionsSince(since: number): collisions.CollisionsRead { return collisions.collisionsSince(this.db, since); }
   applyPairMoves(moves: Parameters<typeof pairs.applyPairMoves>[1], now: number): number[] { return pairs.applyPairMoves(this.db, moves, now); }
   standingPairs(): pairs.StandingPairsRead { return pairs.standingPairs(this.db); }
+  unmailedPairs(cap: number): pairs.UnmailedPairsRead { return pairs.unmailedPairs(this.db, cap); }
+  markPairMailedInTx(id: number, at: number): void { pairs.markPairMailedInTx(this.db, id, at); }
   newestEpisodes(): pairs.NewestEpisodesRead { return pairs.newestEpisodes(this.db); }
   claimHistory(since: number, cap: number): pairs.ClaimHistoryRead { return pairs.claimHistory(this.db, since, cap); }
   goalsStamp(slug: string): string { return pairs.goalsStamp(this.db, slug); }
