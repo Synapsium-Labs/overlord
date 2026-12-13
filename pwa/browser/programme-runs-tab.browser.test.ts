@@ -87,7 +87,8 @@ async function routeTab(ctx: BrowserContext, opts: { held?: (() => void)[]; clos
   await ctx.route('**/api/runs/find**', async (route) => {
     const q = new URL(route.request().url()).searchParams;
     const beforeId = q.get('beforeId');
-    // `closed` decides, at each read, the list the closed runs are served from (the whole of `CLOSED` when it is not given).
+    // `closed` decides, at each read, the list the closed runs are served from (the whole of `CLOSED` when it is not given). It is
+    // read when the request arrives, before any hold: a held page serves the list as it stood then, not when it is let go.
     const closedRuns = opts.closed === undefined ? CLOSED : opts.closed();
     // A later page may be held until the case lets it go, so a press that waits on it is seen waiting whatever the runner's load
     // (review 5053 A8).
@@ -434,6 +435,13 @@ describe('a passive reread of the Finished fold', () => {
       // 20 to 40, 40 to 60 (the press that reads the second page: it waits, then is let go), until 60 rows are drawn.
       await page.keyboard.press('Enter');
       await page.waitForFunction(() => document.querySelectorAll('.prc-fold-body li.prc-row').length === 40);
+      // What the status said before the second press is marked, so the press's own words are told from the first press's.
+      await page.evaluate(() => {
+        const w = window as unknown as { saidBefore: WeakSet<Node> };
+        w.saidBefore = new WeakSet();
+        const node = document.querySelector('.prc-more-said')?.firstChild;
+        if (node) w.saidBefore.add(node);
+      });
       await page.keyboard.press('Enter');
       await page.waitForFunction(() => document.querySelectorAll('.prc-fold-body li.prc-row').length === 60
         || document.querySelector('.prc-fold-body .prc-more')?.getAttribute('aria-busy') === 'true');
@@ -441,6 +449,13 @@ describe('a passive reread of the Finished fold', () => {
       await page.waitForFunction(() => document.querySelectorAll('.prc-fold-body li.prc-row').length === 60
         && document.querySelector('.prc-fold-body .prc-more')?.getAttribute('aria-busy') !== 'true');
       expect(await rows(), 'sixty rows drawn before the reread').toBe(60);
+      // The press's own words are in the status before the observer is installed, so a late settle of this press is never
+      // mistaken for something the reread said.
+      await page.waitForFunction(() => {
+        const node = document.querySelector('.prc-more-said')?.firstChild;
+        return node !== null && node !== undefined && node.textContent === '20 more finished runs shown'
+          && !(window as unknown as { saidBefore: WeakSet<Node> }).saidBefore.has(node);
+      }, undefined, { timeout: 20_000 });
       // Whatever the read-ahead asked for is let go, so only the reread's own pages are held from here.
       for (const go of held.splice(0)) go();
       const drawn = await page.evaluate(() => [...document.querySelectorAll('.prc-fold-body ul.prc-rows > li.prc-row')]
@@ -466,6 +481,9 @@ describe('a passive reread of the Finished fold', () => {
       });
       type Rec = { min: number; gone: string[]; said: string[] };
       const record = (): Promise<Rec> => page.evaluate(() => (window as unknown as { reread: Rec }).reread);
+      // The refill is the one read behind a cursor from here; its answer is awaited, so the end state is taken after it landed.
+      const refillAnswered = page.waitForResponse((r) => r.url().includes('/api/runs/find') && r.url().includes('beforeId='), { timeout: 30_000 });
+      refillAnswered.catch(() => undefined); // a case that fails earlier never awaits it: no unhandled rejection from its timeout
       // One live run leaves: the programme's open-run key moves, and the fold re-reads the first closed page, then its refill.
       send('/ws/fleet', { type: 'runs', runs: LIVE.slice(1), stallQuietMs: 2 * H });
       for (let i = 0; i < 400 && held.length === 0; i++) await new Promise((r) => setTimeout(r, 25));
@@ -476,17 +494,11 @@ describe('a passive reread of the Finished fold', () => {
       expect(await rows(), 'the rows drawn stay drawn until the refill lands').toBeGreaterThanOrEqual(60);
       expect(between.gone, 'none of the drawn rows went while the refill is held').toEqual([]);
       for (const go of held.splice(0)) go();
+      await refillAnswered;
+      // The answer is in; give its draw and its effects a few frames, then look.
+      await page.evaluate(async () => { for (let i = 0; i < 6; i++) await new Promise((r) => requestAnimationFrame(() => r(null))); });
       await page.waitForFunction(() => document.querySelector('.prc-fold-body .prc-more')?.getAttribute('aria-busy') !== 'true'
         && document.querySelectorAll('.prc-fold-body li.prc-row').length >= 60, undefined, { timeout: 20_000 });
-      // The read-ahead may ask once more; let anything held go and wait for the rows to stop moving.
-      let last = -1;
-      for (let i = 0; i < 40; i++) {
-        for (const go of held.splice(0)) go();
-        await new Promise((r) => setTimeout(r, 100));
-        const now = await rows();
-        if (now === last && held.length === 0) break;
-        last = now;
-      }
       const after = await record();
       const finalIds = await page.evaluate(() => [...document.querySelectorAll('.prc-fold-body ul.prc-rows > li.prc-row')]
         .map((li) => li.getAttribute('data-run')));
@@ -515,12 +527,17 @@ describe('a passive reread of the Finished fold', () => {
       served = CLOSED.slice(0, 20);
       send('/ws/fleet', { type: 'runs', runs: LIVE.slice(1), stallQuietMs: 2 * H });
       await page.waitForFunction(() => document.querySelector('.prc-fold-body .prc-more') === null, undefined, { timeout: 20_000 });
+      // The focus may be put back by an effect a frame after the button went, so it is waited for, and a short bound keeps the
+      // case quick where it never comes (the base leaves it on the page).
+      await page.waitForFunction(() => document.activeElement?.classList.contains('prc-run-link') === true, undefined, { timeout: 5_000 })
+        .catch(() => undefined);
       const at = await page.evaluate(() => {
         const a = document.activeElement;
         return { body: a === document.body, link: a?.classList.contains('prc-run-link') === true, run: a?.closest('li.prc-row')?.getAttribute('data-run') ?? null };
       });
-      expect(at.body, 'the focus is not on the page').toBe(false);
-      expect(at, 'the focus is on the last drawn row\'s run link').toEqual({ body: false, link: true, run: String(CLOSED[19]!['id']) });
+      expect(at.body, 'the focus fell to the page: Show more went and nothing took it').toBe(false);
+      expect(at.link, 'the focus is on a run link').toBe(true);
+      expect(at.run, 'the focus is on the last drawn row\'s run link').toBe(String(CLOSED[19]!['id']));
       expect(await page.locator('.prc-fold-body li.prc-row').count()).toBe(20);
       expect(errors.filter((e) => !e.includes('Transition was skipped'))).toEqual([]);
     } finally {
