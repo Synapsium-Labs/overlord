@@ -28,13 +28,14 @@
 import { OUTSTANDING_DELIVERY_STATES, type ChildMark, type ChildReclaimGeneration, type RunKind } from '../../../shared/api.js';
 import {
   CARD_MAIL_MAX, type CardCharacterName, type CardCheckpoint, type CardClaim, type CardFacts, type CardGoal, type CardHistory, type CardItem, type CardMail,
-  type CardMessage, type CardNote, type CardProgramme, type CardRenderer, type CardRun, type CardTimer, type CardWorkState, type Fact,
+  type CardMessage, type CardNextSteps, type CardNote, type CardProgramme, type CardRenderer, type CardRun, type CardTimer, type CardWorkState, type Fact,
 } from '../../../shared/continuity-card.js';
 import { noteKeyText } from '../../../shared/continuity.js';
 import { ratificationOf, type Ratification } from '../../../shared/ledgers.js';
 import { itemPlainText } from '../../../shared/itemText.js';
 import type { CoordStore } from '../coord/store.js';
 import type { Incarnation } from '../coord/runBinding.js';
+import { UNSCOPED } from '../coord/moveScope.js';
 import type { WorkState } from '../../../shared/work-state.js';
 import { workStatePrintable, type WorkStateRun } from './workState.js';
 import { operatorWasShown, type ItemRow } from '../coord/ledgersStore.js';
@@ -48,7 +49,7 @@ import { timerPreview } from './timers.js';
 /** The store reads the gatherer makes, declared by this consumer. */
 export type CardFactsCoord = Pick<CoordStore, 'bindingsOf' | 'bindingRunsOf' | 'openCoordinatorIds' | 'run' | 'activeClaims'
   | 'outstandingMailFor' | 'itemsFor' | 'goalsFor' | 'liveNotes' | 'claimsProgramme' | 'itemById' | 'liveGenerations'
-  | 'checkpointBefore' | 'pendingTimersOf' | 'designationRead' | 'faceSettings' | 'faceNames'>;
+  | 'checkpointBefore' | 'pendingTimersOf' | 'designationRead' | 'faceSettings' | 'faceNames' | 'firstMoveSince' | 'startsOf'>;
 
 export interface CardFactsDeps {
   readonly coord: CardFactsCoord;
@@ -134,6 +135,34 @@ function workStateFactOf(
     tried: state.tried.map((t) => ({ what: t.what, why: t.why })), artifacts: state.artifacts.map((a) => ({ label: a.label, ref: a.ref })),
     unreadable: state.unreadable,
   });
+}
+
+/** How many of a session's newest starts the lead rule looks through for a compaction. */
+const LEAD_STARTS_LIMIT = 50;
+const LEAD_UNREAD_WHAT = 'whether this generation has moved since its start';
+
+/** What ended the handover's lead since the generation's start, or that it could not be read (never folded into "nothing yet"):
+ *  the earliest of the session's first move in any of the programmes (`firstMoveSince`, the one reader of moves) and its first
+ *  compaction start after `since`. Until R1 stores a start scope, M1's lead rule reads any act of the session (`UNSCOPED`; spec
+ *  2026-12-12 §10.1, revision 2 review round 4). Decides nothing: the rule that a move ends the lead is the renderer's. */
+export function leadMoveOf(
+  coord: Pick<CoordStore, 'firstMoveSince' | 'startsOf'>, id: string, programmes: readonly string[], since: number,
+): { readonly ok: true; readonly moved: CardNextSteps['moved'] } | { readonly ok: false } {
+  try {
+    let best: NonNullable<CardNextSteps['moved']> | null = null;
+    for (const program of programmes) {
+      const m = coord.firstMoveSince({ session: id, program, from: since, until: null, scope: UNSCOPED });
+      if (m !== null && (best === null || m.at < best.at)) best = { at: m.at, by: 'move' };
+    }
+    const starts = coord.startsOf(id, LEAD_STARTS_LIMIT);
+    if (!starts.ok) return { ok: false };
+    for (const s of starts.rows) {
+      if (s.source === 'compact' && s.reportedAt > since && (best === null || s.reportedAt < best.at)) best = { at: s.reportedAt, by: 'compaction' };
+    }
+    return { ok: true, moved: best };
+  } catch {
+    return { ok: false };
+  }
 }
 
 /** The history line's verb (C52). No read names a session's newest node yet (slug history-line-without-a-node). */
@@ -359,6 +388,24 @@ export async function gatherCardFacts(deps: CardFactsDeps, who: NoteKeysCaller, 
   // other card's facts, snapshot JSON and snapshot id are main's (slug card-work-state-field-is-optional). The null card reads none.
   const workState = role.renderer === 'none' ? undefined : workStateFactOf(deps, id, role.incarnation, binding);
 
+  // The next steps (coordinator unattended work M1-2): the coordinator renderer's only, so no other card's facts, snapshot JSON
+  // or id move. `since` is the live generation's start; the programmes are the ledger's. Any read that fails is unmeasured.
+  const nextSteps = role.renderer !== 'coordinator' ? undefined : ((): Fact<CardNextSteps> => {
+    try {
+      if (designation === 'unmeasured') return unmeasured(LEAD_UNREAD_WHAT);
+      const gens = coord.liveGenerations();
+      if (!gens.ok) return unmeasured(LEAD_UNREAD_WHAT);
+      const identity = identityOf(id, designation);
+      const live = gens.rows.find((g) => g.identity === identity);
+      if (live === undefined) return read({ since: null, moved: null });
+      if (ledger.kind === 'unmeasured') return unmeasured(LEAD_UNREAD_WHAT);
+      const lead = leadMoveOf(coord, id, ledger.value.map((p) => p.slug), live.startReportedAt);
+      return lead.ok ? read({ since: live.startReportedAt, moved: lead.moved }) : unmeasured(LEAD_UNREAD_WHAT);
+    } catch {
+      return unmeasured(LEAD_UNREAD_WHAT);
+    }
+  })();
+
   return {
     renderer: role.renderer,
     facts: {
@@ -366,6 +413,7 @@ export async function gatherCardFacts(deps: CardFactsDeps, who: NoteKeysCaller, 
       notes, checkpoint, timers, history: read(CARD_HISTORY), ...(messages === undefined ? {} : { messages }),
       ...(characterName === undefined ? {} : { characterName }),
       ...(workState === undefined ? {} : { workState }),
+      ...(nextSteps === undefined ? {} : { nextSteps }),
     },
   };
 }
