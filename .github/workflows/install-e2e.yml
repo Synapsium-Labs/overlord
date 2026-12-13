@@ -178,6 +178,8 @@ jobs:
       - name: Install bash and GNU tar for the build
         run: .github/ci/bounded.sh 900 brew install bash gnu-tar
       - name: Build the release
+        # Bounded (D-9602; 6.4 min on arm64, 5.5 on Intel measured): a step timeout ends the job failed, which continue-on-error covers, where a job-limit cut ends cancelled, which it does not.
+        timeout-minutes: 10
         # The arm64 runner's tsc ran out of the default heap; the runner has 7 GB.
         env:
           NODE_OPTIONS: --max-old-space-size=6144

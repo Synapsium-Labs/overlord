@@ -2935,10 +2935,30 @@ describe('install-e2e.yml: a called or dispatched workflow, read-only, with only
     expect(needs(job('full-suite'))).toContain('install-e2e');
   });
 
-  it('the macOS job limit holds two brew attempts plus the drive step, derived from the workflow', () => {
-    const bound = Number(/bounded\.sh (\d+) brew install bash gnu-tar/.exec(step(e2eJob('macos'), 'Install bash and GNU tar for the build'))![1]);
-    const drive = Number(/^ {8}timeout-minutes: (\d+)$/m.exec(step(e2eJob('macos'), 'Drive the install'))![1]);
-    const job = Number(jobKey(e2eJob('macos'), 'timeout-minutes'));
-    expect((2 * bound) / 60 + drive, 'two brew attempts and the drive step, in minutes').toBeLessThan(job);
+  // D-9602, amended by review fix round 1 (F7): the 100-minute job limit must hold EVERY bounded step of the macos job, not
+  // the brew attempts and the drive alone. A job cut off at its own limit ends cancelled, which `continue-on-error` does not
+  // cover (a step timeout ends the step failed, which it does), so each bounded step is summed from the workflow text:
+  // brew and the driver's `npm ci` through bounded.sh (every attempt it makes, read from bounded.sh), the release build and
+  // the drive through their own `timeout-minutes`. The margin is for the steps nothing bounds (checkout, setup-node, the pin
+  // read, serve, make-user, the uploads).
+  it('the macOS job\'s bounded steps (brew and the driver install, each twice, the build and the drive), summed from the workflow, fit the job limit less 5 minutes for the unbounded setup steps (D-9602)', () => {
+    const mac = e2eJob('macos');
+    const attempts = (/^for try in ([\d ]+); do$/m.exec(read('.github/ci/bounded.sh'))?.[1] ?? '').trim().split(/\s+/).filter(Boolean).length;
+    expect(attempts, 'bounded.sh\'s attempts, read from its loop').toBeGreaterThan(0);
+    const bounded = (name: string, command: string): number => {
+      const m = new RegExp(`bounded\\.sh (\\d+) ${command}`).exec(step(mac, name));
+      expect(m, `"${name}" is not run through bounded.sh (${command})`).not.toBeNull();
+      return Number(m![1]);
+    };
+    const stepMinutes = (name: string): number => {
+      const m = /^ {8}timeout-minutes: (\d+)$/m.exec(step(mac, name));
+      expect(m, `"${name}" has no timeout-minutes, so nothing bounds it inside the job limit`).not.toBeNull();
+      return Number(m![1]);
+    };
+    const brew = bounded('Install bash and GNU tar for the build', 'brew install bash gnu-tar');
+    const driver = bounded('Install the driver', 'npm ci');
+    const sum = (attempts * brew + attempts * driver) / 60 + stepMinutes('Build the release') + stepMinutes('Drive the install');
+    const job = Number(jobKey(mac, 'timeout-minutes'));
+    expect(sum, 'brew and the driver install (every attempt), the build and the drive, in minutes').toBeLessThanOrEqual(job - 5);
   });
 });
