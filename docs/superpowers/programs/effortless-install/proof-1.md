@@ -128,6 +128,14 @@ Besides this note, the wave edits its own plan in four places: the header's line
   - F5: stale or misdated words in the workflow, the plan, this note and the PR body; D-9615 and D-9616 cited in code.
   - F6: D-9617's 900 s exception is keyed on the exact command.
   - F7: the fallback and the fork window are recorded as untested residuals in D-9619.
+  - Commits: 2c2016845f (F2), 0b20729124 (F6), d4eb973529 (F3a), ab871fcc69 (F3b), bf23bc9974 (F1, F4), fc1db028bb
+    (F5a), 8eb68c7db4 (F5d) and 220c3a68ba (the plan and this note). The worker's own review of the round (changes
+    needed, 1 important and 6 minor): 70997eb7fe (a step's `timeout-minutes` is its cost), d538409e89 (a non-literal
+    `bounded.sh` call cannot be placed), 633309cb37 (the 900 s exception keyed on the step too), 8a3ec2b502 (test 2
+    reds on its own when the deadline signals nothing), dc8612565c (the comment: a Mac takes the pure-bash arm only
+    with no coreutils; why the group signal is safe), and the commit after them (the plan and this note).
+  - The budget sum is 95.67 minutes against a pin of 96, so 0.33 minutes to spare. A new bounded step on the macOS job
+    needs the margin or the job limit revisited.
 
 ## What runs
 
@@ -260,10 +268,12 @@ as red, because Homebrew builds the installer's dependencies from source on that
     a second spelling of ccd's `PROJECTS_ROOT`, which only `ccd/ccd` defines. The setup finish sources `ccd/ccrc`,
     which does not define it either, so this round leaves the spelling as it is. The two agree today. The follow-up is
     to give the setup finish ccd's projects root (for example, by asking `ccd`) instead of spelling it again.
-  - **The doctor's and setup's login probe on a Mac (review run 5858, F1).** The doctor's `credentials` check and the
-    setup finish ask Claude Code through `_claude_logged_in` and `_plat_timeout`'s pure-bash arm, which signals the pid
-    alone (D-2764), so a launcher's descendant that holds stdout keeps them blocked past their 30 s bound. D-9619's group
-    kill is account health's alone. The follow-up is to bound that path's whole tree without reopening D-2764.
+  - **The doctor's and setup's login probe on a Mac with no coreutils (review run 5858, F1).** The doctor's
+    `credentials` check and the setup finish ask Claude Code through `_claude_logged_in` and `_plat_timeout`. With
+    `timeout` or `gtimeout` on PATH (the one command installs coreutils), GNU `timeout` signals its whole group, so they
+    are bounded. Only on a box with neither, which the doctor's `timeout` check FAILs, does the pure-bash arm signal the
+    pid alone (D-2764), so a launcher's descendant that holds stdout keeps them blocked past their 30 s bound. D-9619's
+    group kill is account health's alone. The follow-up is to bound that case's whole tree without reopening D-2764.
 - D-9602's exit is per leg: Apple silicon gates again once D-9600's follow-up lands. Intel stays advisory until D-9601
   is ruled.
 

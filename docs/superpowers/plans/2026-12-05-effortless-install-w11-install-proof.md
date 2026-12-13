@@ -253,9 +253,11 @@ Each wave defines its own issued number here, and the programme's ledger pull re
     with that change.
   - **The macOS job's bounded budget (review run 5840, F7; review run 5858, F2):** every step that can take long is
     bounded. A pin derives the sum from every step of the `macos` job that carries `timeout-minutes` or calls
-    `bounded.sh`, and fails on a step it cannot place. A `bounded.sh` call costs its attempts times (its seconds plus
-    the kill grace), and the grace is the larger of `bounded.sh`'s two arms (`timeout -k` and `gtimeout -k`). A step
-    with both bounds counts the smaller. The pin holds the sum at least 4 minutes under the job's 100-minute limit:
+    `bounded.sh`, and fails on a step it cannot place, including one with a `bounded.sh` call whose seconds are not a
+    literal number. A `bounded.sh` call costs its attempts times (its seconds plus the kill grace), and the grace is the
+    larger of `bounded.sh`'s two arms (`timeout -k` and `gtimeout -k`). A step with `timeout-minutes` costs that limit,
+    the only bound on everything the step does, even when its `bounded.sh` calls would end sooner. The pin holds the
+    sum at least 4 minutes under the job's 100-minute limit (95.67 today, so 0.33 minutes to spare):
     - brew, two 900 s attempts: 30 minutes;
     - the driver's `npm ci`, two 300 s attempts: 10 minutes;
     - the release build, a 10-minute step limit (measured at 6.4 minutes on Apple silicon and 5.5 on Intel in run
@@ -307,8 +309,9 @@ Each wave defines its own issued number here, and the programme's ledger pull re
   - D-7689's 300 s bound on a bounded install command allows 900 s for the one `brew install bash gnu-tar` in
     install-e2e.yml: Intel Homebrew builds from source (D-9601).
   - The install-e2e deadline pin's title now says 60 minutes, 100 for `macos`. Both exceptions are keyed to the file
-    and the job or the exact command (the 900 s one on the whole command, not a substring of it, review run 5858, F6),
-    so no other job or line gains room. Plan Step 1's "a deadline of 60 minutes or less" holds for every
+    and the job or the exact command. The 900 s one requires the whole command line, not a substring of it, in the
+    `macos` job's brew step, at most once in the file (review run 5858, F6), so a copy or a move into another job reds
+    the pin and no other job or line gains room. Plan Step 1's "a deadline of 60 minutes or less" holds for every
     other job.
 - **D-9618** (`svc-domain-recomputed-per-call`). `_svc_domain` is recomputed on every call, and nothing records the
   domain a job was started in (review run 5840, F5). A box installed over ssh puts its jobs in `user/<uid>`. After a later
@@ -330,22 +333,29 @@ Each wave defines its own issued number here, and the programme's ledger pull re
   - The fix: the probe runs in its own process group (`set -m`). An early return stops the watcher and its `sleep`. A
     deadline sends the group TERM and then CONT, so a probe stopped at a terminal still ends, as GNU `timeout` does.
   - **Why a group here and one pid in `_plat_timeout` (F5f).** `_plat_timeout`'s pure-bash arm signals the pid alone
-    under D-2764, because a pid it no longer holds may have been recycled. Here `set -m` gives the probe a fresh process
-    group whose id is the probe's own pid, and this function still holds that pid unreaped when the deadline fires, so
-    the group cannot be another process's and D-2764's hazard does not apply. `_plat_timeout` is unchanged: it is
-    byte-pinned across copies.
+    under D-2764, which ruled out a KILL sent after a grace to a pid that may have been recycled by then. Here `set -m`
+    gives the probe a fresh process group whose id is the probe's own pid, and POSIX does not reuse a process group id
+    while the group lives, so while any member lives the group signal cannot reach another process. The one window is a
+    probe that ends at the very instant the deadline fires: the function's `wait` reaps it while the watcher, already
+    past its own `wait`, still sends its signals. That is the same instant `_plat_timeout`'s own single TERM has, and no
+    signal here waits on a grace. `_plat_timeout` is unchanged: it is byte-pinned across copies.
   - **Residuals, narrowed, not closed:**
     - The fork window: if the early return's signal reaches the watcher just after it forks its `sleep`, before that
       child execs and the watcher records it, the `sleep` can still live out the bound. The `t=''` guard narrows it.
       It is `_plat_timeout`'s watcher pattern (D-6123), and a real launcher starts far slower than that window. No test
       goes red on the guard's removal (F7); the early-return test synchronises past the window on purpose.
     - The fallback: where the group signal fails (no such group), the deadline sends `kill -TERM "$pid"` to the pid
-      alone and no CONT, so a stopped probe there is never ended. No test goes red on it (F7).
+      alone and no CONT, so a stopped probe there is never ended. In the instant above, that TERM can go to a pid the
+      function has just reaped. No test goes red on it (F7).
     - A hand run (F4): the probe's group is a background group, so a terminal Ctrl-C no longer reaches it before the
       deadline, and a launcher that touches the terminal can be stopped by SIGTTIN or SIGTTOU until the deadline's CONT.
-    - Follow-up, the doctor's and setup's path: on a real Mac the doctor's `credentials` check and the setup finish ask
-      Claude Code through `_claude_logged_in` and `_plat_timeout`'s pure-bash arm, which signals the pid alone, so a
-      launcher's descendant that holds stdout keeps them blocked past their 30 s bound. Not changed here.
+    - Follow-up, the doctor's and setup's path: on a Mac the doctor's `credentials` check and the setup finish ask
+      Claude Code through `_claude_logged_in` and `_plat_timeout`. With `timeout` or `gtimeout` on PATH, which the one
+      command installs (coreutils), `_plat_timeout` runs GNU `timeout -k` without `--foreground`, which signals its
+      whole group, so they are bounded. Only on a box with neither binary, which the doctor's `timeout` check FAILs,
+      does `_plat_timeout` take its pure-bash arm, which signals the pid alone, so a launcher's descendant that holds
+      stdout keeps them blocked past their 30 s bound. Not changed here.
   - Three tests, each red first: one fails while a watcher or its `sleep` outlives an early return; one fails while what
     the launcher started outlives the deadline; one fails while a probe stopped at a terminal is not ended (the CONT).
-    Each waits on the stub's own records before the deadline can fire, so none depends on load (F3a).
+    Each waits on the stub's own records before the deadline can fire, so the order of events no longer depends on
+    load (F3a); each wait is bounded at 10 s, so a box slower than that fails the test by name rather than hanging.
