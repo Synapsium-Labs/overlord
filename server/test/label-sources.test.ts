@@ -21,8 +21,8 @@ import {
 import { openRequestActChecks } from '../src/coord/overlordActsStore.js';
 import { tx } from '../src/coord/tx.js';
 import { measuredLabelsOf } from '../src/coord/labelSources.js';
-import { labelledCasesOf } from '../src/coord/labelQueueStore.js';
-import { goalsAskToken, goalsConflictAsks } from '../src/coord/overlaps.js';
+import { labelledCasesOf, labelRecordOf } from '../src/coord/labelQueueStore.js';
+import { GOALS_ASK_TOKEN_HEX, goalsAskToken, goalsConflictAsks } from '../src/coord/overlaps.js';
 import { mkTmp, removeTmpFixtures } from './tmpHelpers.js';
 
 afterAll(() => removeTmpFixtures());
@@ -279,11 +279,11 @@ function request(db: DatabaseSync, moves: readonly (RequestMove | [RequestMove, 
 
 /** A routing row's record, its shortlist the `candidates` ref (the record's programme refs). */
 function routingRecord(db: DatabaseSync, row: DecisionRowId, stateHash: string, o: { candidates?: readonly string[]; revision?: string;
-  modelId?: string } = {}): number {
+  modelId?: string; inline?: Record<string, string | readonly string[]> } = {}): number {
   return recordDecision(db, {
     row, revision: o.revision ?? DECISION_QUESTIONS[row].revision, modelId: o.modelId ?? 'model-a', hostKind: 'local', origin: 'http://127.0.0.1:1',
     stateHash, lineGen: 0, verdict: row === PICK ? { option: OWNER } : 'yes', p: 0.9, band: 'likely', ms: 5,
-    refs: { candidates: [...(o.candidates ?? [OWNER, 'prog-b'])] }, inline: { request: 'route this', goals: 'the goals' }, at: (recAt += 1000),
+    refs: { candidates: [...(o.candidates ?? [OWNER, 'prog-b'])] }, inline: o.inline ?? { request: 'route this', goals: 'the goals' }, at: (recAt += 1000),
   }).id;
 }
 
@@ -405,16 +405,23 @@ describe('routed-to: the owner that acknowledged and never declined labels both 
   it('checks text that is not a JSON array throws, and so does an entry this build cannot read: unread is never "no label"', () => {
     const a = freshDb();
     acknowledged(a, 's1');
-    act(a, 1, '{not json');
-    expect(() => labels(a, PICK)).toThrow(/programme\.pick/);
+    const bad = act(a, 1, '{not json');
+    expect(() => labels(a, PICK)).toThrow(new RegExp(`programme\\.pick: act ${bad}'s checks could not be read`));
     const b = freshDb();
     acknowledged(b, 's1');
-    act(b, 1, [42]);
-    expect(() => labels(b, PICK)).toThrow(/programme\.pick/);
+    const bad2 = act(b, 1, [42]);
+    expect(() => labels(b, PICK)).toThrow(new RegExp(`programme\\.pick: act ${bad2}'s checks could not be read`));
     const c = freshDb();
     acknowledged(c, 's1');
-    act(c, 1, '{"row":"programme.pick"}');
-    expect(() => labels(c, PICK)).toThrow(/programme\.pick/);
+    const bad3 = act(c, 1, '{"row":"programme.pick"}');
+    expect(() => labels(c, PICK)).toThrow(new RegExp(`programme\\.pick: act ${bad3}'s checks could not be read`));
+  });
+
+  it('a check whose record id is not a safe integer throws: never read as a record the row does not hold (review 5884 F1)', () => {
+    const db = freshDb();
+    const pick = routingRecord(db, PICK, 's1');
+    const id = act(db, request(db, [['route', OWNER], 'acknowledge']), [{ ...answered(PICK, pick), recordId: pick + 0.5 }]);
+    expect(() => labels(db, PICK)).toThrow(new RegExp(`programme\\.pick: act ${id}'s checks could not be read`));
   });
 
   it('an act whose request id this build cannot read throws: never request 0, never "no label" (review 5846 F1)', () => {
@@ -424,11 +431,19 @@ describe('routed-to: the owner that acknowledged and never declined labels both 
     expect(() => labels(db, PICK)).toThrow(/programme\.pick: act \d+'s request could not be read/);
   });
 
+  it('an act of another revision whose request id this build cannot read throws too: its ids are read before its revision (review 5884 F1)', () => {
+    const db = freshDb();
+    const pick = routingRecord(db, PICK, 's1', { revision: 'older-revision-00' });
+    const id = act(db, request(db, [['route', OWNER], 'acknowledge']), [answered(PICK, pick, 'older-revision-00')]);
+    db.prepare("UPDATE overlord_acts SET requestId = 'garbage' WHERE id = ?").run(id);
+    expect(() => labels(db, PICK)).toThrow(new RegExp(`programme\\.pick: act ${id}'s request could not be read`));
+  });
+
   it('a move whose time this build cannot read throws: never a label at time 0 (review 5846 F1)', () => {
     const db = freshDb();
     const { request: id } = acknowledged(db, 's1');
     db.prepare("UPDATE overlord_request_moves SET at = 'later' WHERE requestId = ? AND move = 'acknowledge'").run(id);
-    expect(() => labels(db, PICK)).toThrow(/programme\.pick/);
+    expect(() => labels(db, PICK)).toThrow(new RegExp(`programme\\.pick: request ${id}'s moves could not be read`));
   });
 
   it('movesMeasuredOf answers unreadable for a move time that is not an integer, and the moves otherwise', () => {
@@ -514,12 +529,35 @@ describe('routed-to: the owner that acknowledged and never declined labels both 
     expect(labels(db, PICK)).toEqual([{ stateHash: 's2-pick', source: 'routed-to', label: { option: OWNER }, at: T0 + 2000 }]);
   });
 
+  it('a pick record whose inline goals is a list, as decisionInlineOf stores it, reads as parts and labels (review 5884 P1)', () => {
+    const db = freshDb();
+    const inline = { request: 'r', goals: ['g1', 'g2'] };
+    const pick = routingRecord(db, PICK, 's1', { inline });
+    act(db, request(db, [['route', OWNER], 'acknowledge']), [answered(PICK, pick)]);
+    expect(labelRecordOf(db, pick)).toEqual({ refs: { candidates: [OWNER, 'prog-b'] }, inline });
+    expect(labels(db, PICK)).toEqual([{ stateHash: 's1', source: 'routed-to', label: { option: OWNER }, at: T0 + 2000 }]);
+    expect(labelledCasesOf(db, measuredLabelsOf(db, { stateHash: hash })).casesFor(PICK, DECISION_QUESTIONS[PICK].revision))
+      .toEqual([{ refs: { candidates: [OWNER, 'prog-b'] }, inline, label: { option: OWNER } }]);
+  });
+
+  it('an inline list holding a value that is not a string still reads unreadable (review 5884 P1)', () => {
+    const db = freshDb();
+    const pick = routingRecord(db, PICK, 's1', { inline: { request: 'r', goals: ['g1', 'g2'] } });
+    db.prepare(`UPDATE decision_records SET inline = '{"request":"r","goals":["g1",2]}' WHERE id = ?`).run(pick);
+    expect(labelRecordOf(db, pick)).toBe('unreadable');
+  });
+
+  it('a goals.conflict record whose signal is a list is unjoinable, never read as its token (review 5884 P1)', () => {
+    const signal = [...Array<string>(GOALS_ASK_TOKEN_HEX).fill('f'), ':', 'the rest'];
+    expect(goalsConflictJoin({ a: A, b: B }, { signal })).toBe('unjoinable');
+  });
+
   it('a request move this build does not know throws (it may set an owner)', () => {
     const db = freshDb();
     const { request: id } = acknowledged(db, 's1');
     db.prepare(`INSERT INTO overlord_request_moves (requestId, move, actorKind, actor, fromState, toState, reason, actId, revision, at)
       VALUES (?, 'teleport', 'overlord', 'overlord-a', 'in-progress', 'in-progress', NULL, NULL, 9, ?)`).run(id, T0 + 9000);
-    expect(() => labels(db, PICK)).toThrow(/programme\.pick/);
+    expect(() => labels(db, PICK)).toThrow(new RegExp(`programme\\.pick: request ${id}'s moves could not be read`));
   });
 
   it('the reader writes nothing: every statement it prepares is a SELECT', () => {

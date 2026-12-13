@@ -104,7 +104,7 @@ export interface DecisionEgress { screen(texts: readonly string[]): 'clear' | 'h
  *  non-private inline fields when it has them, and the label. The composition root passes an empty source until then. */
 export interface LabelledCases {
   casesFor(row: DecisionRowId, revision: string): readonly {
-    refs: Record<string, string | readonly string[]>; inline: Record<string, string> | null; label: LabelledAnswer['label'];
+    refs: Record<string, string | readonly string[]>; inline: Record<string, string | readonly string[]> | null; label: LabelledAnswer['label'];
   }[];
 }
 
@@ -121,7 +121,7 @@ export interface LabelledCases {
  *  The anchor-set lane leaves the three words out of admission and counts each apart. */
 export type DecisionStateMiss = (typeof DECISION_STATE_MISSES)[number];
 export interface DecisionStateReads {
-  fieldsOf(row: DecisionRowId, refs: Record<string, string | readonly string[]>, inline: Record<string, string> | null):
+  fieldsOf(row: DecisionRowId, refs: Record<string, string | readonly string[]>, inline: Record<string, string | readonly string[]> | null):
     Record<string, string | readonly string[]> | DecisionStateMiss;
 }
 
