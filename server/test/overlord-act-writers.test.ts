@@ -64,6 +64,13 @@ export function doorGateProblems(file: string, src: string, table: Readonly<Reco
     if (row.path !== s.path || row.file !== file) out.push(`${file}: POST ${s.path} names gate row ${gate[1]}, whose door is ${row.path}`);
     if (row.word !== FIRST_CALLER_WORD) out.push(`${file}: POST ${s.path} gates on ${row.word}, not ${FIRST_CALLER_WORD}`);
     if (reaches.some((r) => r < gate.index)) out.push(`${file}: POST ${s.path} reaches the act writer before its gate`);
+    // The shared tail acts as the door it is told: each call must name the door the registration gated on (review 5905 F7).
+    for (const m of seg.matchAll(new RegExp(`\\b${MOVE_TAIL}\\(req, reply, '([a-z-]+)'`, 'g'))) {
+      if (m[1] !== gate[1]) out.push(`${file}: POST ${s.path} gates on ${gate[1]} but hands ${MOVE_TAIL} the door ${m[1]}`);
+    }
+    if (reaches.length > 0 && seg.includes(`${MOVE_TAIL}(`) && !new RegExp(`\\b${MOVE_TAIL}\\(req, reply, '`).test(seg)) {
+      out.push(`${file}: POST ${s.path} hands ${MOVE_TAIL} a door that is not a literal`);
+    }
   });
   return out;
 }
@@ -195,6 +202,8 @@ describe('every act write passes the allow its own function took from the decide
     ['one door gated on another door\'s row', (s: string) => s.replace("deps.gate(req, reply, 'escalate-request'", "deps.gate(req, reply, 'research'"), /names gate row research, whose door is/],
     ['the open door writing before its gate', (s: string) => s.replace("app.post('/api/overlord/requests', {", "app.post('/api/overlord/requests', { pre: writeActInTx(db, j, w, at),"), /reaches the act writer before its gate/],
     ['a writer call outside every registration', (s: string) => s.replace('export function registerOverlordRequestRoutes', 'writeActInTx(db, j, w, at);\nexport function registerOverlordRequestRoutes'), /outside every registration/],
+    ['the drop door handing the tail another door', (s: string) => s.replace("moveAfterGate(req, reply, 'drop-request', g)", "moveAfterGate(req, reply, 'escalate-request', g)"), /gates on drop-request but hands moveAfterGate the door escalate-request/],
+    ['the close door handing the tail a door by a variable', (s: string) => s.replace("moveAfterGate(req, reply, 'close-request', g)", 'moveAfterGate(req, reply, door, g)'), /requests\/:id\/close hands moveAfterGate a door that is not a literal/],
   ] as const)('CONTROL (mutant): %s is red', (_name, mutate, re) => {
     const src = requestSrc();
     const mutated = mutate(src);

@@ -43,8 +43,9 @@ import {
 } from './overlordRequestStore.js';
 import { answeredSinceNeedsYou, citationVerdict, type CitationFact } from './overlordRequests.js';
 import {
-  OPEN_REQUEST_ROWS, REQUEST_DOOR_MOVES, actWriteRefusal, candidateGoalsOf, citationFactOf, closeDoorHeldBy, closeDoorVerdict,
-  doorCellOf, insertPlanRefusal, isolationText, mayActRefusal, movePlanRefusal, openOrigin, parseMoveRequestBody,
+  OPEN_REQUEST_ROWS, REQUEST_DOOR_MOVES, actWriteRefusal, candidateGoalsOf, citationFactOf, citationMovesOf, closeDoorHeldBy,
+  closeDoorVerdict, consultedMaskRefusal, doorCellOf, insertPlanRefusal, isolationText, mayActRefusal, movePlanRefusal, moveReasonOf,
+  openOrigin, parseMoveRequestBody,
   parseOpenRequestBody, pickAsk, requestActGathered, requestActLinks, requestActTexts, requestIdParam,
   type DoorRefusal, type MoveRequestBody, type RequestDoorKind, type RequestMoveDoor,
 } from './overlordRequestDoors.js';
@@ -157,6 +158,8 @@ export function registerOverlordRequestRoutes(app: FastifyInstance, deps: Overlo
     const parsed = parseOpenRequestBody(req.body);
     if (!parsed.ok) return refuseRoute(reply, parsed.word, { detail: parsed.detail });
     const body = parsed.body;
+    const unmasked = consultedMaskRefusal(body.consulted, body.consulted.map((e) => deps.masker.maskText(e)));
+    if (unmasked !== null) return refuseRoute(reply, unmasked.word, { detail: unmasked.detail });
     const pre = prelude(req, 'open-request');
     if ('word' in pre) return answerRefusal(reply, pre, 'open-request');
     const store = deps.citations;
@@ -236,12 +239,13 @@ export function registerOverlordRequestRoutes(app: FastifyInstance, deps: Overlo
       console.warn(`ccrc-server: overlord request door open-request: the transaction failed: ${errText(e)}`);
       return refuseRoute(reply, 'internal', { detail: 'the transaction failed' });
     }
-    // 4. After the commit: spend each root citation, settle each child's (§6), each through the one combinator, which writes the
-    // message's sequence line when its state word changed (§10.4). A failure is logged; the request stands.
+    // 4. After the commit: spend each root citation, settle each child's not yet settled (§6; `citationMovesOf` decides from the
+    // facts read before the commit and the real move table), each through the one combinator, which writes the message's
+    // sequence line when its state word changed (§10.4). A failure is logged; the request stands.
     const lineDeps = { coordDb: coord.db, warn: (line: string) => { console.warn(line); }, store: store! };
-    for (const x of cited.cites) {
+    for (const x of citationMovesOf(cited.cites, facts)) {
       try {
-        const moved = moveOperatorMessage(lineDeps, x.messageId, x.root ? 'spend' : 'settle', 'citing-door', now);
+        const moved = moveOperatorMessage(lineDeps, x.messageId, x.event, 'citing-door', now);
         if (!moved.ok) console.warn(`ccrc-server: overlord request door open-request: message ${x.messageId} was not moved: ${moved.error}`);
       } catch (e) {
         console.warn(`ccrc-server: overlord request door open-request: message ${x.messageId} was not moved: ${errText(e)}`);
@@ -281,7 +285,7 @@ export function registerOverlordRequestRoutes(app: FastifyInstance, deps: Overlo
         }
         const common = {
           id, at: now, expectRevision: body.revision, promiseAt: null,
-          reason: body.door === 'drop-request' ? 'dropped' : body.door === 'escalate-request' ? body.reason : null,
+          reason: moveReasonOf(body),
           set: reason === null ? {} : { closeNote: reason },
         } as const;
         // The close door's `close-unowned` is the server's move (slug close-unowned-is-its-own-move); drop and escalate are the

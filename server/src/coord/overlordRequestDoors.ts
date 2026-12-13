@@ -25,10 +25,11 @@ import type { DecisionFields } from './decisionModel.js';
 import type { IsolationRead } from '../../../shared/isolation.js';
 import type { RouteRefusal } from '../../../shared/refusal.js';
 import type { CallerStrength } from '../../../shared/overlord-identity.js';
+import { MESSAGE_MOVES, isMessageState } from '../../../shared/operatorMessages.js';
 import {
   citationVerdict, closeUnownedVerdict, movePlanRefusalWord, type CitationFact, type CloseUnownedAnswer,
 } from './overlordRequests.js';
-import { isPlainObject, readPaths, readPositiveId, readRevision, readText, type RelayBodyWhy } from './relayBody.js';
+import { isPlainObject, readPaths, readPositiveId, readRevision, readSlug, readText, type RelayBodyWhy } from './relayBody.js';
 import type { W2Gathered } from './overlordMayActW2.js';
 import type { MayActAnswer } from './overlordMayAct.js';
 
@@ -85,19 +86,27 @@ function readCites(v: unknown): BodyRefused | { readonly ok: true; readonly ids:
   return { ok: true, ids };
 }
 
-/** The programmes the Overlord consulted: at most `REQUEST_BOUNDS.consulted` distinct one-line texts. */
+/** The programmes the Overlord consulted: at most `REQUEST_BOUNDS.consulted` distinct programme slugs (the plan's column
+ *  table: "a JSON list of at most 6 slugs"), each read by the relay's own slug reader, so free text, and with it a pasted
+ *  secret, is refused `bad-slug` and never stored (review 5905 F2). A secret of letters, digits, `_` and `-` alone has a
+ *  slug's shape; `consultedMaskRefusal` refuses that one, after the door has asked the masker. */
 function readConsulted(v: unknown): BodyRefused | { readonly ok: true; readonly v: readonly string[] } {
   if (!Array.isArray(v)) return refuse('wrong-type', 'consulted');
   if (v.length > REQUEST_BOUNDS.consulted) return refuse('over-bound', 'consulted');
   const out: string[] = [];
   for (const e of v) {
-    const t = readText(e, REQUEST_BOUNDS.summaryChars);
+    const t = readSlug(e);
     if (!t.ok) return refuse(t.why, 'consulted');
-    if (/[\t\n]/.test(t.v)) return refuse('control-character', 'consulted');
     if (out.includes(t.v)) return refuse('repeated', 'consulted');
     out.push(t.v);
   }
   return { ok: true, v: out };
+}
+
+/** The consulted slugs beside what the masker made of each (the door asks it): an entry the masker changed looks like a secret,
+ *  and no programme slug does, so it is refused `bad-slug` like any other entry that is not a slug, and nothing is stored. */
+export function consultedMaskRefusal(consulted: readonly string[], masked: readonly string[]): BodyRefused | null {
+  return consulted.some((e, i) => masked[i] !== e) ? refuse('bad-slug', 'consulted') : null;
 }
 
 /** The open door's body, first refusal in Table 8's order: the object, its keys, then cites, summary, expectedPaths,
@@ -173,6 +182,28 @@ export const REQUEST_DOOR_MOVES = {
   'drop-request': { move: 'drop', actor: 'overlord' }, 'close-request': { move: 'close-unowned', actor: 'server' },
   'escalate-request': { move: 'escalate', actor: 'overlord' },
 } as const satisfies Readonly<Record<RequestMoveDoor, { readonly move: string; readonly actor: 'overlord' | 'server' }>>;
+
+/** The reason a move door's move records on the request's news row: drop's word `dropped`, escalate's own reason, close none
+ *  (review 5905 F9: decided here, beside the moves, not in the route). */
+export const moveReasonOf = (b: MoveRequestBody): 'dropped' | EscalateReason | null =>
+  (b.door === 'drop-request' ? 'dropped' : b.door === 'escalate-request' ? b.reason : null);
+
+/** After the open door's commit, the private-store move each citation takes (Task B3, §6): a root request spends what it
+ *  cites; a child settles any other citation not yet settled. A move the real move table (`MESSAGE_MOVES`) has no edge for,
+ *  a child's citation the root has already spent or one already settled, is no move at all, so the door never asks the
+ *  store for a move it refuses (review 5905 F3). A citation whose fact was not read as a known state is left alone too. */
+export function citationMovesOf(cites: readonly { readonly messageId: number; readonly root: boolean }[],
+  facts: ReadonlyMap<number, CitationFact>): Array<{ readonly messageId: number; readonly event: 'spend' | 'settle' }> {
+  const out: Array<{ readonly messageId: number; readonly event: 'spend' | 'settle' }> = [];
+  for (const c of cites) {
+    const event = c.root ? 'spend' : 'settle';
+    const fact = facts.get(c.messageId);
+    if (fact === undefined || fact.read !== 'ok' || !isMessageState(fact.state)) continue;
+    if (MESSAGE_MOVES[fact.state][event] === undefined) continue;
+    out.push({ messageId: c.messageId, event });
+  }
+  return out;
+}
 
 /** A door's refusal: the route word and the detail beside it. */
 export interface DoorRefusal { readonly word: RouteRefusal; readonly detail: string }

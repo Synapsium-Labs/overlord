@@ -9,8 +9,8 @@ outside this wave, the deviation numbers, the mutation rows and every command ru
 programme ledger; this pull request edits no plan, spec or ledger.
 
 **What a merge arms: nothing.** Every one of the four doors carries `overlord-route-v1` in `OVERLORD_DOORS`, a word no
-server advertises yet, so the Overlord gate refuses every call `capability-missing` (501) at its step 2, before any read
-that could fail and before any append. Nothing a running session sees changes at merge.
+server advertises yet, so the Overlord gate refuses every call `capability-missing` (501) at its step 2, after the gate runner
+has gathered its plain facts and before any append (§5). Nothing a running session sees changes at merge.
 
 ## 1. Step 0: what `main` held
 
@@ -40,12 +40,16 @@ Measured at `4e55247441` (the operator request doors, #4807), before any test wa
   the operator's session-gated doors and no lane, so a box-token lane there would have broken the census's split.
 - **`body-after-the-gate`.** The plan says "the gate call is the handler's first statement after the body parse". The gate
   census requires that a handler parse only `byId` and `byUuid` before the gate, and read nothing else, so the rest of the body
-  is parsed after the gate passes. A bad body is still refused before any read or append.
+  is parsed after the gate passes. A bad body is refused before any of the door's own reads and before any append; the gate's
+  fact reads come first, and on a pass so do its counter step and its witness spend.
 - **`literal-registrations`.** The three move doors share one synchronous tail, `moveAfterGate`, but each is registered by its
   own literal `app.post` with its own inline `onRequest` and its own literal gate call: the gate census cannot see a route a
   helper registers or a gate call a helper makes.
 - **`ladder-reread-for-the-cell`.** `mayActW2` takes the ladder cell of the door's act kind. The gate's pass does not carry it,
   so the door re-reads the ladder once (`rungStep` over the gate's own ladder port) and refuses `rung-below` on the cell it reads.
+  Legitimately different from the gate's own read: a TOCTOU re-check. The cell the act records and `mayActW2` decides on is read
+  after the body parse and the door's citing and shortlist reads, nearer the act, so an operator's rung lowering that lands
+  between the gate's step 10 and the act is honoured. Carrying the gate's cell on the pass would act on the older read.
 - **`open-act-programme-null`.** The open door's act row has no programme: at open the request is routed to no programme yet.
   The candidates and their goals ride the act's checks.
 - **`move-plan-word-map-consolidated`.** The relay and the doors both mapped a refused move plan to a route word. That map is
@@ -61,9 +65,20 @@ Measured at `4e55247441` (the operator request doors, #4807), before any test wa
 - **`door-tool-names-underscored`.** The plan names the door tools `open-request` and so on. A door tool name must match
   `^[a-z][a-z0-9_]{0,63}$`, so the tools are `open_request`, `drop_request`, `close_request` and `escalate_request`, each
   calling its `ccrc-api` row `request.open`, `request.drop`, `request.close` and `request.escalate`.
-- **`escalate-request-door-only`.** The skill census reads the spec's Table 11.1e, which gives the word `escalate` to W3's item
-  and question escalate doors. `escalate_request` is therefore a `DOOR_ONLY_TOOLS` row, taught in `routing.md`'s prose, not a row
-  of `starting.md`'s door table.
+- **`escalate-request-door-only`.** `escalate_request` is a `DOOR_ONLY_TOOLS` row, taught in `routing.md`'s doors paragraph,
+  not a row of `starting.md`'s door table. What holds (corrected in review round 2, review 5905 F1): the spec's Table 11.1e has
+  no row for this W2 door, and its only escalate row is W3's "Answer and escalate", so the skill census's table reader lands
+  `escalate request` on that row by its first word. The census therefore checks it against its own `OVERLORD_DOORS` row
+  (`escalate-request`, word `overlord-route-v1`) through an explicit exception, `TABLE_ROW_ELSEWHERE` in
+  `overlord-skill.test.ts`, with its reason beside it. Before review round 2 it passed only because the census read no door of
+  `routing.md` once its doors paragraph wrapped; the census now reads the whole paragraph and pins every door it names.
+- **`route-file-transactions`** (review 5905 F8). The request routes file holds the `coord.db` handle and runs the open and move
+  doors' transactions itself (`tx(coord.db, …)`), as the plan's Figure 4 prescribes and as `requestRoutes.ts` already does. The
+  single-definition core vocabulary census (`single-definition/core-vocab.test.ts`) records that carve-out beside
+  `requestRoutes.ts`'s.
+- **`consulted-is-slugs`** (review 5905 F2, the coordinator's ruling: the plan wins). The open door's `consulted` is a list of
+  at most six programme slugs, each read by the relay's slug reader (`relayBody.ts#readSlug`, now exported), and an entry the
+  masker would change is refused `bad-slug` too, so no free text and no secret reaches `coord.db` unmasked.
 - **`close-unowned-is-its-own-move`** (the plan's own slug, applied). The close door's move is `close-unowned` with actor
   `server`, so the move decider skips the owner guards; the door checks the F5 guards (taken, unanswered `needs-you`) and
   RQ12's "no other act and no open child" itself, through `closeDoorHeldBy` and `closeDoorVerdict`. The request move census
@@ -111,14 +126,18 @@ Measured at `4e55247441` (the operator request doors, #4807), before any test wa
   `w2-overlord-route-v1.md` makes act journal B a condition of shipping the word, so the word cannot ship first. The act writer
   pin reds if a caller appears in any other file, if a request door's row moves to another word, if a registration stops calling
   its gate before the writer, or if the word ships while a caller exists.
-- **The doors' live behaviour past the gate is measured with a gate double.** The real gate's step 2 refusal is measured by the
-  gate's own suite, and the pin above holds every registration to it.
+- **The doors' live behaviour past the gate is measured with a gate double.** No case sends a request to a registered route
+  through the real gate. The real gate's step 2 `capability-missing` for these rows is pinned at the runner's level
+  (`overlord-op-key-no-header.test.ts`, `overlord-act-ceiling.test.ts`), and the act writer pin above holds every registration
+  to its own gate row (review 5905 F5).
 - **The gate reads a request door's act count before it refuses at step 2.** The four act kinds are the first door kinds with a
-  counted ceiling, and the gate runner gathers its plain facts (ladder, card, authority, server words, count) before the order
-  decides. So each call reads `overlord_acts` once, then refuses `capability-missing` at step 2 and appends nothing. The
-  coordinator's item 5 pin (`overlord-act-ceiling.test.ts`) now names the four doors as the only rows that reach the count, and
-  pins that read. Holding the count read until step 2 has passed would change the shared runner for every door, which this wave
-  does not do. It is the coordinator's to rule whether ask 1205's "before any read" covers a gate fact.
+  counted ceiling, and the gate runner gathers its plain facts in one pass before the order decides: the registry, the
+  designation, the fence, the operation key, the witness and the act count (`overlordGateRun.ts`). So a call reads
+  `overlord_acts` for its count, and once more for the operation key when one is present (`actOpKeyHit`), then refuses
+  `capability-missing` at step 2 and appends nothing; step 2 decides from the server's words alone, and a failed count read is
+  `unmeasured`, which only step 10 reads. The coordinator's item 5 pin (`overlord-act-ceiling.test.ts`) names the four doors as
+  the only rows that reach the count, and pins that read. The coordinator ruled (review 5905, wave question 1): the code meets
+  the rule; only this note's prose was wrong, and it is corrected here and in §2 (review 5905 F4).
 
 ## 6. A residual outside this wave: the routed-to label read of a pick record
 
@@ -170,12 +189,20 @@ are exact `it(...)` titles.
 | M14 | The close door's RQ12 verdict is not applied | "close with a planted act of another kind on the request is bad-transition"; "every refusal leaves the journal append count at zero" |
 | M15 | The close door's F5 guard (`closeDoorHeldBy`) is not applied | "a taken row is operator-has-it, never bad-transition"; "an unanswered needs-you row is operator-has-it, never bad-transition" |
 | M16 | The open door moves a cited message through the private store directly, not the combinator, so no sequence line is written | "the happy path: a root request citing two settled messages opens, spends both after the commit, and answers the shortlist and the marks"; the sequence stamp census's two caller cases |
+| M17 | `citationMovesOf` ignores the move table, so a child's citation the root spent is settled again (review 5905 F3) | "a child citing an id its root does not cite is said-not-operator (not-in-root); one its root cites is accepted and asks no move"; "a child citation is settled only when not yet settled or spent" |
+| M18 | `consulted` read as free text again (`readText`), not as slugs (F2) | "consulted is a list of programme slugs: a secret-looking entry is refused bad-request and writes nothing; slugs are stored" |
+| M19 | `consultedMaskRefusal` never refuses, so a slug-shaped secret is stored (F2) | the same case |
+| M20 | `moveReasonOf` gives drop no reason (F9) | "drops a received request, writing the reason masked", with four other drop cases |
+| M21 | The skill census reads only a doors paragraph's first line again, as before round 2 (F1) | "reads every door of each doors paragraph, however the paragraph wraps"; "gives a door whose first word lands on another row of Table 11.1e its own row instead" |
+| M22 | `escalate request` loses its explicit exception (F1) | "gives each door the word of its wave" |
 
 The act writer pin also carries its mutants in the file, each a case that must stay red: "CONTROL (mutant): a caller in a file
 with no Overlord door is red", "CONTROL (mutant): the word shipped is red", "CONTROL (mutant): a request door row moved to
 another word is red", "CONTROL (mutant): one door's gate call dropped is red", "CONTROL (mutant): one door gated on another
 door's row is red", "CONTROL (mutant): the open door writing before its gate is red", "CONTROL (mutant): a writer call outside
-every registration is red" and "CONTROL (mutant): a request door row under a shipped word is red at its registration".
+every registration is red", "CONTROL (mutant): a request door row under a shipped word is red at its registration", and,
+from review round 2 (F7), "CONTROL (mutant): the drop door handing the tail another door is red" and "CONTROL (mutant): the
+close door handing the tail a door by a variable is red".
 
 The mutation floors (`sim/mutation-floors.test.ts`, every floor 1): the new set
 "server/src/coord/overlordRequests.ts#movePlanRefusalWord: every mutant is killed, and the score is at least its floor" kills W1
@@ -248,6 +275,35 @@ does not compile the tests, so it passed. The pin now reads `word` from the Over
 |---|---|
 | `npx tsc --noEmit -p test/tsconfig.tests.json` | first: one error (`overlord-act-ceiling.test.ts`, `word` on `DoorRow`); after the fix: exit 0 |
 | `vitest run test/overlord-act-ceiling.test.ts` | 31 passed |
+
+### Review round 2 (review 5905): what changed, and the commands
+
+| Finding | Fix |
+|---|---|
+| F1 | The skill census reads each doors paragraph whole (`doorsSentences`), pins every door each one names (`DOORS_PARAGRAPH`), and checks `escalate request` against its own row (`TABLE_ROW_ELSEWHERE`); §2's `escalate-request-door-only` now says what holds |
+| F2 | `consulted` is a list of programme slugs, read by `relayBody.ts#readSlug` (now exported); an entry the masker changes is refused `bad-slug` too (`consultedMaskRefusal`); the door tool's description names slugs; §2 `consulted-is-slugs` |
+| F3 | `citationMovesOf` (L1) moves only what the real move table allows: a root citation is spent, a child's settled only when not yet settled or spent; the test double answers from `MESSAGE_MOVES` and keeps the state it moved to |
+| F4 | The note's opening paragraph, §2, §5 and the other lanes census's comment give the gate runner's real read order |
+| F5 | The gate doors census's comment and §5 say the request doors are driven behind a gate double |
+| F6 | `routing.md`: drop, close and escalate take the revision read; open takes none |
+| F7 | The act writer pin checks the door literal each registration hands `moveAfterGate`, with two mutant cases |
+| F8 | §2 `route-file-transactions` |
+| F9 | `moveReasonOf` (L1), beside `REQUEST_DOOR_MOVES`, called from the route |
+| F10 | The `it.fails` case may throw only while every newest pick record reads `unreadable`; #4818 had not merged, so it stays an expected failure |
+| F11 | §2 `ladder-reread-for-the-cell` states its reason: a TOCTOU re-check |
+
+A slip against the coordinator's standing rule, again: the `citationMovesOf` cases were first appended to
+`overlord-request-open.test.ts` with a shell heredoc, not the edit tools. They were removed and written again with the edit
+tools before any run, so the committed text is the edit tools'; the slip is reported all the same.
+
+| Command | Result |
+|---|---|
+| `vitest run test/overlord-skill.test.ts` | 24 passed; M21 and M22 each red, then restored |
+| `vitest run test/overlord-request-open.test.ts test/overlord-request-moves.test.ts` | 83 passed, 1 expected failure; M17 to M20 each red, then restored |
+| `vitest run test/overlord-act-writers.test.ts test/overlord-gate-doors.test.ts test/overlord-other-lanes-census.test.ts test/overlord-skill.test.ts` | 160 passed |
+| `vitest run` the 45 door, overlord, relay, request, census and single-definition test files that read the changed sources | first: 4 failed, the request move callers census by a 20 s timeout under load and three install cases whose compile met a type error of this round in `moveReasonOf`'s return type, since fixed; the two files again: 31 passed; the other 43: 2664 passed, 1 expected failure |
+| `npx tsc --noEmit -p tsconfig.json` and `-p test/tsconfig.tests.json` (`--local`) | first: two errors (`moveReasonOf` returned `string`); after the fix: both exit 0 |
+| `vitest run test/sim/mutation-floors.test.ts` (`--local`) | the whole file: killed by the test slice's memory cap (two OOM kills in the shared slice); with one worker, the relay, relay body and request record sets and the floor guards: 19 passed |
 
 ## 10. What the ledger and the index should learn
 

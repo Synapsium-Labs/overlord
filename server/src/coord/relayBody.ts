@@ -112,8 +112,9 @@ export const readPositiveId = (v: unknown): Read<number> =>
 export const readRevision = (v: unknown): Read<number> =>
   (typeof v === 'number' && Number.isSafeInteger(v) && v >= 0 ? good(v) : bad('wrong-type'));
 
-/** A programme slug exactly as the programme ingress shapes it: no trimming here, so ` a` is refused, never read as `a`. */
-function readSlug(v: unknown): Read<string> {
+/** A programme slug exactly as the programme ingress shapes it: no trimming here, so ` a` is refused, never read as `a`.
+ *  The open request door reads its `consulted` entries with it too (review 5905 F2). */
+export function readSlug(v: unknown): Read<string> {
   if (typeof v !== 'string') return bad('wrong-type');
   if (v === '') return bad('empty');
   const shaped = shapeProgramSlug(v);

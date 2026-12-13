@@ -327,7 +327,7 @@ const BASE_TOOLS = [
     // body on `--json -` and appends the pane's pair last, so no input names it. The escalate reason is checked by the server
     // against `ESCALATE_REASONS` (shared/overlordRequests.ts), the one list; this row keeps no copy of it.
     name: 'open_request', verb: 'request.open', class: 'operate', fenced: true, reader: false,
-    description: 'Open a request: its summary in your words, the operator messages it cites (none, or up to eight ids, each settled and found within a day), the paths you expect it to touch, its parent request, and up to six programmes you consulted. A root request spends what it cites.',
+    description: 'Open a request: its summary in your words, the operator messages it cites (none, or up to eight ids, each settled and found within a day), the paths you expect it to touch, its parent request, and the slugs of up to six programmes you consulted. A root request spends what it cites.',
     input: object({
       summary: { type: 'string' },
       cites: { type: 'array', items: { type: 'integer', minimum: 1 } },

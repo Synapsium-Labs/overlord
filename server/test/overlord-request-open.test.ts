@@ -11,12 +11,16 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { DECISION_QUESTIONS } from '../../shared/decisionModel.js';
 import { OP_KEY_HEADER } from '../../shared/continuity-door.js';
 import { ROOT_FOUND_WINDOW_MS } from '../../shared/overlordRequests.js';
+import { MESSAGE_MOVES, isMessageState, type MessageEvent } from '../../shared/operatorMessages.js';
 import { serverActorOf } from '../src/auth/attributionIdentity.js';
 import { refuseRoute } from '../src/refuse.js';
 import { MAIL_TOKEN_HEADER } from '../src/coord/token.js';
 import { measuredLabelsOf } from '../src/coord/labelSources.js';
 import { routingCheckRecord } from '../src/coord/labelQueue.js';
+import { newestRecordPartsOf } from '../src/coord/labelQueueStore.js';
 import { actById, actRowById, openRequestActChecks, type ActJournalPort } from '../src/coord/overlordActsStore.js';
+import { citationMovesOf } from '../src/coord/overlordRequestDoors.js';
+import type { CitationFact } from '../src/coord/overlordRequests.js';
 import { registerOverlordRequestRoutes, type OverlordRequestRoutesDeps } from '../src/coord/overlordRequestRoutes.js';
 import { movesOf, requestById } from '../src/coord/overlordRequestStore.js';
 import { fakeTime } from './fakeTime.js';
@@ -63,8 +67,14 @@ const citationsDouble = (): CitationsDouble => {
         d.moves.push({ id, event, actor, at });
         if (d.mode === 'throw') throw new Error('the private store fell over');
         if (d.mode === 'refuse') return { ok: false, error: 'write-failed', detail: 'the write failed' };
-        // The private store's answer: a spend moves `settled` to `spent`; a child's settle finds it settled already.
-        return { ok: true, value: { id, changed: event === 'spend', state: event === 'spend' ? 'spent' : 'settled', from: 'settled' } };
+        // The private store's answer, from the real move table (`MESSAGE_MOVES`): a move with no edge from the message's state is
+        // refused, as `messageMove` refuses it, and a move it takes is kept, so the next read sees it (review 5905 F3).
+        const f = d.facts.get(id);
+        const from = f !== undefined && f.kind === 'measured' && f.value !== 'absent' ? f.value.state : 'unknown';
+        const to = isMessageState(from) ? MESSAGE_MOVES[from][event as MessageEvent] : undefined;
+        if (to === undefined || to === 'delivery-stage') return { ok: false, error: 'bad-transition', detail: 'move' };
+        if (f !== undefined && f.kind === 'measured' && f.value !== 'absent') d.facts.set(id, { ...f, value: { ...f.value, state: to } });
+        return { ok: true, value: { id, changed: to !== from, state: to, from } };
       },
     } as never,
   };
@@ -247,7 +257,7 @@ describe('the open door (Task B3)', () => {
       h.cit.facts.set(6, settledAt(NOW - ROOT_FOUND_WINDOW_MS));
       expect((await open(h, { cites: [6], summary: 's' })).statusCode).toBe(200);
     });
-    it('a child citing an id its root does not cite is said-not-operator (not-in-root); one its root cites is settled', async () => {
+    it('a child citing an id its root does not cite is said-not-operator (not-in-root); one its root cites is accepted and asks no move', async () => {
       const h = await harness();
       h.cit.facts.set(1, settledAt(NOW - 1000));
       h.cit.facts.set(2, settledAt(NOW - 1000));
@@ -261,9 +271,14 @@ describe('the open door (Task B3)', () => {
       expect(h.journal.appends).toBe(appendsBefore);
       expect(h.cit.moves).toEqual([]);
       expect(tableCounts(h.rig)).toEqual(before);
+      // The root spent message 1, and the move table has no settle from `spent` (nor from `settled`), so the child's citation
+      // asks the private store for nothing, and nothing is logged as not moved (review 5905 F3).
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
       const good = await open(h, { cites: [1], summary: 'the child', parentRequestId: root });
       expect(good.statusCode).toBe(200);
-      expect(h.cit.moves.map((m) => [m.id, m.event])).toEqual([[1, 'settle']]);
+      expect(h.cit.moves).toEqual([]);
+      expect(warn.mock.calls.some((c) => String(c[0]).includes('was not moved'))).toBe(false);
+      warn.mockRestore();
     });
   });
 
@@ -330,13 +345,17 @@ describe('the open door (Task B3)', () => {
   // decision model keeps programme.pick's quoted `goals` inline as a LIST aligned with its candidates, while the label store's
   // `parseInline` accepts string values only, so `recordPartsOf` answers `unreadable` for every real pick record and
   // `routedToLabels` skips it. This case asserts the label the plan asks for, as an expected failure: it turns red the day the
-  // reader is fixed, and then becomes a plain case.
+  // reader is fixed, and then becomes a plain case. It may throw for that defect alone (review 5905 F10): it reads the newest pick
+  // records' parts first, and unless every one reads `unreadable` it returns before the label's assertion, so a pick record
+  // that reads but still yields the wrong label is a case that does not throw, which `it.fails` reports red.
   it.fails('an owner who accepts the routed request labels the pick record routed-to, through the real label reader', async () => {
     const h = await harness({ decisions: { arming: { 'programme.pick': SHADOW, 'programme.any': SHADOW } } });
     const id = await openWithShadowPick(h);
     moveRequest(h.rig, id, 'route', { set: { owner: 'prog-a' } });
     moveRequest(h.rig, id, 'acknowledge', { actorId: 'lane-a', promiseAt: NOW + 3_600_000 });
     const rev = DECISION_QUESTIONS['programme.pick'].revision;
+    const parts = newestRecordPartsOf(h.rig.db, 'programme.pick', rev).map((r) => r.parts);
+    if (parts.length === 0 || parts.some((p) => p !== 'unreadable')) return;
     const labels = measuredLabelsOf(h.rig.db, { stateHash: (s) => `h-${JSON.stringify(s).length}` }).labelsFor('programme.pick', rev);
     const routed = labels.filter((l) => l.source === 'routed-to');
     expect(routed).toHaveLength(1);
@@ -425,6 +444,23 @@ describe('the open door (Task B3)', () => {
     expect(row.summary).toBe('the key is [masked]');
   });
 
+  it('consulted is a list of programme slugs: a secret-looking entry is refused bad-request and writes nothing; slugs are stored', async () => {
+    // The plan's column table: "a JSON list of at most 6 slugs". Each entry is read by the relay's own slug reader, so free
+    // text never reaches coord.db unmasked (review 5905 F2).
+    const h = await harness();
+    const before = tableCounts(h.rig);
+    for (const entry of [`the key is ${SECRET}`, SECRET, ' project-a', 'Project A']) {
+      const res = await open(h, { summary: 's', consulted: [entry] });
+      expect(res.statusCode, entry).toBe(400);
+      expect(answerOf(res), entry).toMatchObject({ ok: false, error: 'bad-request', detail: 'bad-slug:consulted' });
+    }
+    expectNothingWritten(h, before);
+    const id = answerOf(await open(h, { summary: 's', consulted: ['project-a', 'project-b'] })).request!.id;
+    const row = requestById(h.rig.db, id);
+    if (row === 'absent') throw new Error('absent');
+    expect(row.consulted).toEqual(['project-a', 'project-b']);
+  });
+
   it('a missing operation key is bad-request and writes nothing', async () => {
     const h = await harness();
     const before = tableCounts(h.rig);
@@ -491,5 +527,25 @@ describe('the open door (Task B3)', () => {
     (h.cit.api as { citedMessageFacts: unknown }).citedMessageFacts = (id: number) => { inTx.push(h.rig.db.isTransaction); return h.cit.facts.get(id); };
     expect((await open(h, { cites: [1], summary: 's' })).statusCode).toBe(200);
     expect(inTx).toEqual([false]);
+  });
+});
+
+describe('citationMovesOf: the move each citation takes after the commit (review 5905 F3)', () => {
+  const ok = (state: string): CitationFact => ({ read: 'ok', state, at: NOW, sha256: HEX_OF_A, hashMatches: true });
+  const one = (root: boolean, fact: CitationFact | undefined) =>
+    citationMovesOf([{ messageId: 1, root }], fact === undefined ? new Map() : new Map([[1, fact]]));
+  it('a root citation is spent from any state the move table spends from', () => {
+    for (const s of ['recorded', 'queued', 'delivered', 'picked-up', 'settled']) expect(one(true, ok(s)), s).toEqual([{ messageId: 1, event: 'spend' }]);
+  });
+  it('a child citation is settled only when not yet settled or spent', () => {
+    for (const s of ['recorded', 'queued', 'delivered', 'picked-up']) expect(one(false, ok(s)), s).toEqual([{ messageId: 1, event: 'settle' }]);
+    expect(one(false, ok('settled'))).toEqual([]);
+    expect(one(false, ok('spent'))).toEqual([]);
+  });
+  it('a fact not read as a known state asks no move', () => {
+    expect(one(false, ok('a-state-this-build-does-not-know'))).toEqual([]);
+    expect(one(true, { read: 'absent' })).toEqual([]);
+    expect(one(true, { read: 'unmeasured', why: 'unread' })).toEqual([]);
+    expect(one(true, undefined)).toEqual([]);
   });
 });
