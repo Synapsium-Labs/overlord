@@ -4,6 +4,10 @@
 // `labelledCasesOf`), composed of one reader per source, each run only for the rows its table entry names:
 // - `operator-answer` (Task 7): the `goals.conflict` row, from the operator's ruling of the pair episode a record was asked under
 //   (`programme_pairs`, overlaps B).
+// - `routed-to` (Task 8): the `programme.pick` and `programme.any` rows, from the owner that acknowledged its request after the
+//   newest owner-setting move and never declined it (the request record), joined to the record by the request's `open-request`
+//   act's stored checks (act rows A). No production writer of those checks yet: the open door that asks the two rows is request
+//   record B's (RQ15), so in production this reader answers none until it lands (a known limit, with the shape it must meet).
 //
 // READ, NEVER COPIED (LQ8). Each reader reads its rows at each call and writes nothing (`label-sources.test.ts`'s write spy), so a
 // measured label is never stored. Every rule is `labelQueue.ts`' (L1): the join, the choice table's label. This file reads and
@@ -14,9 +18,13 @@
 // is skipped, because the store already counts that state unmeasured and leaves it out of the cases.
 import type { DatabaseSync } from 'node:sqlite';
 import { DECISION_QUESTIONS, type DecisionRowId } from '../../../shared/decisionModel.js';
-import { goalsConflictJoin, goalsConflictLabel, type LabelSource } from './labelQueue.js';
+import {
+  acceptedOwner, goalsConflictJoin, goalsConflictLabel, routedToLabel, routingCheckRecord, type LabelSource,
+} from './labelQueue.js';
 import type { MeasuredLabels } from './labelQueuePorts.js';
-import { newestRecordPartsOf } from './labelQueueStore.js';
+import { newestRecordPartsOf, recordStatesOf } from './labelQueueStore.js';
+import { openRequestActChecks } from './overlordActsStore.js';
+import { movesOf, requestById } from './overlordRequestStore.js';
 import { pairEpisodeRulings } from './programmePairsStore.js';
 
 type MeasuredSource = Exclude<LabelSource, 'label-queue'>;
@@ -56,9 +64,43 @@ function operatorAnswerLabels(db: DatabaseSync, deps: LabelSourceDeps, row: Deci
   return out;
 }
 
+/** Task 8: each routing record that an `open-request` act's checks name, labelled by its request's accepted owner. A record may be
+ *  named by more than one request; each gives its label, and `labelFor` keeps the newest. */
+function routedToLabels(db: DatabaseSync, _deps: LabelSourceDeps, row: DecisionRowId, revision: string): readonly MeasuredLabel[] {
+  if (row !== 'programme.pick' && row !== 'programme.any') return [];
+  const acts = openRequestActChecks(db);
+  if (acts.kind === 'unmeasured') throw new Error(`${row}: the open acts could not be read, so the row's measured labels are unmeasured`);
+  const requestsOf = new Map<number, number[]>();
+  for (const a of acts.value) {
+    const recordId = routingCheckRecord(a.checks, row);
+    if (recordId === 'unreadable') throw new Error(`${row}: act ${a.actId}'s checks could not be read, so the row's measured labels are unmeasured`);
+    if (recordId !== 'none') requestsOf.set(recordId, [...(requestsOf.get(recordId) ?? []), a.requestId]);
+  }
+  if (requestsOf.size === 0) return [];
+  const stateOf = recordStatesOf(db, row, revision);
+  const partsOf = new Map(newestRecordPartsOf(db, row, revision).map((r) => [r.stateHash, r.parts]));
+  const out: MeasuredLabel[] = [];
+  for (const [recordId, requests] of requestsOf) {
+    const stateHash = stateOf.get(recordId);
+    const parts = stateHash === undefined ? undefined : partsOf.get(stateHash);
+    if (stateHash === undefined || parts === undefined || parts === 'unreadable') continue;
+    for (const id of requests) {
+      const req = requestById(db, id);
+      if (req === 'absent') continue;
+      const owner = acceptedOwner(req.owner, movesOf(db, id));
+      if (owner === 'unreadable') throw new Error(`${row}: request ${id}'s moves could not be read, so the row's measured labels are unmeasured`);
+      if (owner === 'none') continue;
+      const label = routedToLabel(row, owner.owner, parts.refs);
+      if (label !== 'unjoinable') out.push({ stateHash, source: 'routed-to', label, at: owner.at });
+    }
+  }
+  return out;
+}
+
 /** One reader per measured source. `overturn` and `outcome` have none until W3's rows add theirs. */
 const READERS: Readonly<Partial<Record<MeasuredSource, SourceReader>>> = {
   'operator-answer': { rows: ['goals.conflict'], read: operatorAnswerLabels },
+  'routed-to': { rows: ['programme.pick', 'programme.any'], read: routedToLabels },
 };
 
 /** The adapter: for a row, each measured source its catalogue row names, read by that source's reader when the reader answers the

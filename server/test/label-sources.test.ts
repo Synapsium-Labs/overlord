@@ -1,17 +1,25 @@
 // Overlord W2, the label queue's measured sources (plan w2-label-queue.md, PR B, Tasks 7 and 8; spec §3.7 H6, "Labels come only
 // from the operator or from measured rows"): the `MeasuredLabels` adapter over `coord.db`, one reader per source. Task 7:
 // `operator-answer`, the `goals.conflict` row's label from the operator's ruling of the pair episode the record was asked under.
-// Each reader reads its rows and writes nothing (a write spy); a source it cannot read throws, never answers "no label".
+// Task 8: `routed-to`, the routing rows' label from the owner that acknowledged its request and never declined it, joined to the
+// record through the request's `open-request` act's stored checks. Each reader reads its rows and writes nothing (a write spy); a
+// source it cannot read throws, never answers "no label".
 import { createHash } from 'node:crypto';
 import path from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import { afterAll, describe, expect, it } from 'vitest';
 import { canonicalJson } from '../../shared/api.js';
-import { DECISION_QUESTIONS, type DecisionRowId } from '../../shared/decisionModel.js';
+import { DECISION_QUESTIONS, type DecisionCheck, type DecisionRowId } from '../../shared/decisionModel.js';
+import type { RequestActor, RequestMove } from '../../shared/overlordRequests.js';
 import { pairKeyOf, type GoalConflictChoice, type PairEvidence } from '../../shared/programmeFacts.js';
 import { openCoordDb } from '../src/coord/db.js';
 import { recordDecision } from '../src/coord/decisionModelStore.js';
-import { goalsConflictJoin, goalsConflictLabel } from '../src/coord/labelQueue.js';
+import { acceptedOwner, goalsConflictJoin, goalsConflictLabel, routedToLabel, routingCheckRecord } from '../src/coord/labelQueue.js';
+import {
+  applyRequestInsertInTx, applyRequestMoveInTx, planRequestInsertInTx, planRequestMoveInTx, type RequestMoveInput,
+} from '../src/coord/overlordRequestStore.js';
+import { openRequestActChecks } from '../src/coord/overlordActsStore.js';
+import { tx } from '../src/coord/tx.js';
 import { measuredLabelsOf } from '../src/coord/labelSources.js';
 import { labelledCasesOf } from '../src/coord/labelQueueStore.js';
 import { goalsAskToken, goalsConflictAsks } from '../src/coord/overlaps.js';
@@ -124,6 +132,18 @@ describe('operator-answer: goals.conflict from the ruling of the episode a recor
     expect(() => measuredLabelsOf(db, { stateHash: hash }).labelsFor(GC, GC_REV)).toThrow(/goals\.conflict/);
   });
 
+  it('a record whose parts this build cannot read is skipped (the store counts it unmeasured), and the others still label', () => {
+    const db = freshDb();
+    episode(db, 1, { closed: true, ruled: 'a-first' });
+    episode(db, 2, { ruled: 'both-stand' });
+    const bad = askRecord(db, 1);
+    const good = askRecord(db, 2);
+    db.prepare("UPDATE decision_records SET refs = 'not json' WHERE id = ?").run(bad.id);
+    expect(measuredLabelsOf(db, { stateHash: hash }).labelsFor(GC, GC_REV)).toEqual([
+      { stateHash: good.stateHash, source: 'operator-answer', label: 'no', at: T0 + 2000 + 100 },
+    ]);
+  });
+
   it('a pairs table that cannot be read throws', () => {
     const db = freshDb();
     episode(db, 1, { ruled: 'a-first' });
@@ -195,5 +215,277 @@ describe('the operator-answer deciders (Task 7, L1)', () => {
     expect(goalsConflictLabel(join, [{ episode: 1, ruled: ruled('a-first', 10) }, { episode: 3, ruled: ruled('a-first', 30) }], hash)).toBe('no-episode');
     expect(goalsConflictLabel(join, [], hash)).toBe('no-episode');
     expect(goalsConflictLabel(join, [{ episode: 2, ruled: 'unreadable' }], hash)).toBe('unreadable');
+  });
+});
+
+// ── Task 8: routed-to ─────────────────────────────────────────────────────────────────────────────────────────────────────
+
+const PICK = 'programme.pick' as const;
+const ANY = 'programme.any' as const;
+const OWNER = 'prog-a';
+const OTHER = 'prog-c';
+const ACTOR_ID: Record<RequestActor, string> = { overlord: 'overlord-a', owner: 'lane-a-project-a', server: 'server', operator: 'acct:operator-a' };
+const MOVE_ACTOR: Partial<Record<RequestMove, RequestActor>> = {
+  route: 'overlord', 're-relay': 'overlord', 'route-elsewhere': 'overlord', escalate: 'overlord', acknowledge: 'owner', decline: 'owner',
+  take: 'operator', 'hand-back-routed': 'operator', 'hand-back-in-progress': 'operator',
+};
+const REASON: Partial<Record<RequestMove, RequestMoveInput['reason']>> = { decline: 'impossible', take: 'operator-took-it', escalate: 'needs-start' };
+
+/** One request opened by the Overlord, then the moves named, each at its own time; answers the request's id. */
+function request(db: DatabaseSync, moves: readonly (RequestMove | [RequestMove, string])[], t0 = T0): number {
+  const id = tx(db, () => {
+    const p = planRequestInsertInTx(db, { origin: 'overlord', summary: 'a summary', parentRequestId: null, consulted: [], expectedPaths: [],
+      cites: [], journalHighest: null, actor: 'overlord', actorId: ACTOR_ID.overlord, at: t0 });
+    if (!p.ok) throw new Error(`open refused: ${p.why}`);
+    return applyRequestInsertInTx(db, p.plan).row.id;
+  });
+  moves.forEach((m, i) => {
+    const [move, owner] = typeof m === 'string' ? [m, undefined] : m;
+    const actor = MOVE_ACTOR[move] ?? 'server';
+    tx(db, () => {
+      const p = planRequestMoveInTx(db, { id, move, actor, actorId: ACTOR_ID[actor], at: t0 + (i + 1) * 1000, expectRevision: null,
+        reason: REASON[move] ?? null, promiseAt: null, set: owner === undefined ? {} : { owner } });
+      if (!p.ok) throw new Error(`${move} refused: ${p.why}`);
+      applyRequestMoveInTx(db, p.plan, null);
+    });
+  });
+  return id;
+}
+
+/** A routing row's record, its shortlist the `candidates` ref (the record's programme refs). */
+function routingRecord(db: DatabaseSync, row: DecisionRowId, stateHash: string, o: { candidates?: readonly string[]; revision?: string;
+  modelId?: string } = {}): number {
+  return recordDecision(db, {
+    row, revision: o.revision ?? DECISION_QUESTIONS[row].revision, modelId: o.modelId ?? 'model-a', hostKind: 'local', origin: 'http://127.0.0.1:1',
+    stateHash, lineGen: 0, verdict: row === PICK ? { option: OWNER } : 'yes', p: 0.9, band: 'likely', ms: 5,
+    refs: { candidates: [...(o.candidates ?? [OWNER, 'prog-b'])] }, inline: { request: 'route this', goals: 'the goals' }, at: (recAt += 1000),
+  }).id;
+}
+
+/** A stored check, as `gatherDecisions` answers one. */
+const answered = (row: DecisionRowId, recordId: number | null): DecisionCheck => ({
+  row, outcome: 'answered', revision: DECISION_QUESTIONS[row].revision, modelId: 'model-a', hostKind: 'local', origin: 'http://127.0.0.1:1',
+  lineGen: 0, recordId, verdict: 'yes', p: 0.9, band: 'likely', ms: 5, attempts: 1, reused: false, egress: 'not-hosted',
+});
+
+/** One act row as the act writer stores it, with only what the reader reads set meaningfully; `checks` is canonical JSON of the
+ *  checks, or the raw text given. */
+let actN = 0;
+function act(db: DatabaseSync, requestId: number | null, checks: readonly unknown[] | string, o: { kind?: string; state?: string } = {}): number {
+  actN += 1;
+  db.prepare(`INSERT INTO overlord_acts (id, at, sequence, kind, requestId, targets, naturalKey, naturalKind, naturalId, naturalRevision, summary,
+    why, authority, reversibility, state, term, generationId, actorKind, actorSubject, actorIssuer, identityStrength, isolation, opKey, opDoor,
+    opCallSha256, opSessionId, opGenerationId, checks) VALUES (?, ?, ?, ?, ?, '[]', ?, 'request', ?, 0, 'a summary', 'a why', 'own-record',
+    'reversible', ?, 1, 1, 'session', 'overlord-a', 'issuer-a', 'strong', 'none', ?, 'door-a', 'sha-a', 'session-a', 1, ?)`).run(
+    actN, T0, actN, o.kind ?? 'open-request', requestId, `natural-${actN}`, actN, o.state ?? 'done', `op-${actN}`,
+    typeof checks === 'string' ? checks : canonicalJson(checks) ?? JSON.stringify(checks));
+  return actN;
+}
+
+/** A request routed to `OWNER` and acknowledged, its open act carrying both routing rows' checks. */
+function acknowledged(db: DatabaseSync, hash: string, o: { candidates?: readonly string[] } = {}): { pick: number; any: number; request: number } {
+  const pick = routingRecord(db, PICK, `${hash}-pick`, o);
+  const any = routingRecord(db, ANY, `${hash}-any`, o);
+  const id = request(db, [['route', OWNER], 'acknowledge']);
+  act(db, id, [answered(PICK, pick), answered(ANY, any)]);
+  return { pick, any, request: id };
+}
+const labels = (db: DatabaseSync, row: DecisionRowId) => measuredLabelsOf(db, { stateHash: hash }).labelsFor(row, DECISION_QUESTIONS[row].revision);
+
+describe('routed-to: the owner that acknowledged and never declined labels both routing rows (Task 8)', () => {
+  it('an owner that acknowledged and never declined labels programme.pick with its option and programme.any yes, at the acknowledge', () => {
+    const db = freshDb();
+    acknowledged(db, 's1');
+    expect(labels(db, PICK)).toEqual([{ stateHash: 's1-pick', source: 'routed-to', label: { option: OWNER }, at: T0 + 2000 }]);
+    expect(labels(db, ANY)).toEqual([{ stateHash: 's1-any', source: 'routed-to', label: 'yes', at: T0 + 2000 }]);
+  });
+
+  it('an owner that declined gives none', () => {
+    const db = freshDb();
+    const pick = routingRecord(db, PICK, 's1');
+    act(db, request(db, [['route', OWNER], 'decline']), [answered(PICK, pick)]);
+    expect(labels(db, PICK)).toEqual([]);
+  });
+
+  it('a request still routed gives none: the Overlord\'s route alone is never a label', () => {
+    const db = freshDb();
+    const pick = routingRecord(db, PICK, 's1');
+    const any = routingRecord(db, ANY, 's2');
+    act(db, request(db, [['route', OWNER]]), [answered(PICK, pick), answered(ANY, any)]);
+    expect(labels(db, PICK)).toEqual([]);
+    expect(labels(db, ANY)).toEqual([]);
+  });
+
+  it('the operator taking a request and handing it back moves no owner: the acknowledge still labels, and a decline after a hand-back gives none', () => {
+    // A decline after an acknowledge with no owner-setting move between them is unreachable through the request table (a hand-back
+    // to `routed` needs a take from `routed`); the decider's own cases hold that guard.
+    const db = freshDb();
+    const p1 = routingRecord(db, PICK, 's1');
+    act(db, request(db, [['route', OWNER], 'acknowledge', 'take', 'hand-back-in-progress']), [answered(PICK, p1)]);
+    const p2 = routingRecord(db, PICK, 's2');
+    act(db, request(db, [['route', OWNER], 'take', 'hand-back-routed', 'acknowledge']), [answered(PICK, p2)]);
+    const p3 = routingRecord(db, PICK, 's3');
+    act(db, request(db, [['route', OWNER], 'take', 'hand-back-routed', 'decline']), [answered(PICK, p3)]);
+    expect(labels(db, PICK)).toEqual([
+      { stateHash: 's1', source: 'routed-to', label: { option: OWNER }, at: T0 + 2000 },
+      { stateHash: 's2', source: 'routed-to', label: { option: OWNER }, at: T0 + 4000 },
+    ]);
+  });
+
+  it('routed elsewhere after a decline: only the new owner\'s acknowledge labels, and before it nothing does', () => {
+    const db = freshDb();
+    const pick = routingRecord(db, PICK, 's1', { candidates: [OWNER, OTHER] });
+    const id = request(db, [['route', OWNER], 'decline', ['route-elsewhere', OTHER]]);
+    act(db, id, [answered(PICK, pick)]);
+    expect(labels(db, PICK)).toEqual([]);
+    const pick2 = routingRecord(db, PICK, 's2', { candidates: [OWNER, OTHER] });
+    act(db, request(db, [['route', OWNER], 'decline', ['route-elsewhere', OTHER], 'acknowledge']), [answered(PICK, pick2)]);
+    expect(labels(db, PICK)).toEqual([{ stateHash: 's2', source: 'routed-to', label: { option: OTHER }, at: T0 + 4000 }]);
+  });
+
+  it('an accepting owner off the shortlist labels programme.pick none and programme.any no (departure: the two cannot disagree)', () => {
+    const db = freshDb();
+    acknowledged(db, 's1', { candidates: ['prog-b', OTHER] });
+    expect(labels(db, PICK)).toEqual([{ stateHash: 's1-pick', source: 'routed-to', label: 'none', at: T0 + 2000 }]);
+    expect(labels(db, ANY)).toEqual([{ stateHash: 's1-any', source: 'routed-to', label: 'no', at: T0 + 2000 }]);
+  });
+
+  it('a check not answered, or answered with no record, gives none; a refused act and another kind of act are not read', () => {
+    const db = freshDb();
+    const pick = routingRecord(db, PICK, 's1');
+    const id = request(db, [['route', OWNER], 'acknowledge']);
+    act(db, id, [{ row: PICK, outcome: 'unavailable', why: null, ms: 0, attempts: 1 }, answered(ANY, null)]);
+    act(db, id, [answered(PICK, pick)], { state: 'refused' });
+    act(db, id, [answered(PICK, pick)], { kind: 'relay' });
+    expect(labels(db, PICK)).toEqual([]);
+    expect(labels(db, ANY)).toEqual([]);
+  });
+
+  it('a check naming an older record of the state labels the state, keyed by its hash', () => {
+    const db = freshDb();
+    const older = routingRecord(db, PICK, 's1', { modelId: 'model-a' });
+    routingRecord(db, PICK, 's1', { modelId: 'model-b' });
+    act(db, request(db, [['route', OWNER], 'acknowledge']), [answered(PICK, older)]);
+    expect(labels(db, PICK)).toEqual([{ stateHash: 's1', source: 'routed-to', label: { option: OWNER }, at: T0 + 2000 }]);
+  });
+
+  it('a record of another revision is not labelled at the current one', () => {
+    const db = freshDb();
+    const pick = routingRecord(db, PICK, 's1', { revision: 'older-revision-00' });
+    act(db, request(db, [['route', OWNER], 'acknowledge']), [answered(PICK, pick)]);
+    expect(labels(db, PICK)).toEqual([]);
+    expect(measuredLabelsOf(db, { stateHash: hash }).labelsFor(PICK, 'older-revision-00')).toHaveLength(1);
+  });
+
+  it('checks text that is not a JSON array throws, and so does an entry this build cannot read: unread is never "no label"', () => {
+    const a = freshDb();
+    acknowledged(a, 's1');
+    act(a, 1, '{not json');
+    expect(() => labels(a, PICK)).toThrow(/programme\.pick/);
+    const b = freshDb();
+    acknowledged(b, 's1');
+    act(b, 1, [42]);
+    expect(() => labels(b, PICK)).toThrow(/programme\.pick/);
+    const c = freshDb();
+    acknowledged(c, 's1');
+    act(c, 1, '{"row":"programme.pick"}');
+    expect(() => labels(c, PICK)).toThrow(/programme\.pick/);
+  });
+
+  it('an acts table that cannot be read throws; an act naming a request the store does not hold gives none', () => {
+    const a = freshDb();
+    acknowledged(a, 's1');
+    a.exec('DROP TABLE overlord_acts');
+    expect(() => labels(a, PICK)).toThrow(/programme\.pick/);
+    const b = freshDb();
+    const pick = routingRecord(b, PICK, 's1');
+    act(b, 999, [answered(PICK, pick)]);
+    expect(labels(b, PICK)).toEqual([]);
+  });
+
+  it('a routing record whose parts this build cannot read is skipped, and the others still label', () => {
+    const db = freshDb();
+    const one = acknowledged(db, 's1');
+    acknowledged(db, 's2');
+    db.prepare("UPDATE decision_records SET inline = '[1]' WHERE id = ?").run(one.pick);
+    expect(labels(db, PICK)).toEqual([{ stateHash: 's2-pick', source: 'routed-to', label: { option: OWNER }, at: T0 + 2000 }]);
+  });
+
+  it('a request move this build does not know throws (it may set an owner)', () => {
+    const db = freshDb();
+    const { request: id } = acknowledged(db, 's1');
+    db.prepare(`INSERT INTO overlord_request_moves (requestId, move, actorKind, actor, fromState, toState, reason, actId, revision, at)
+      VALUES (?, 'teleport', 'overlord', 'overlord-a', 'in-progress', 'in-progress', NULL, NULL, 9, ?)`).run(id, T0 + 9000);
+    expect(() => labels(db, PICK)).toThrow(/programme\.pick/);
+  });
+
+  it('the reader writes nothing: every statement it prepares is a SELECT', () => {
+    const db = freshDb();
+    acknowledged(db, 's1');
+    acknowledged(db, 's2', { candidates: [OTHER] });
+    const s = spy(db);
+    const m = measuredLabelsOf(s.db, { stateHash: hash });
+    expect(m.labelsFor(PICK, DECISION_QUESTIONS[PICK].revision)).toHaveLength(2);
+    expect(m.labelsFor(ANY, DECISION_QUESTIONS[ANY].revision)).toHaveLength(2);
+    expect(writes(s.sql)).toEqual([]);
+  });
+
+  it('the composed LabelledCases answers the routed case with its record\'s refs', () => {
+    const db = freshDb();
+    acknowledged(db, 's1');
+    const cases = labelledCasesOf(db, measuredLabelsOf(db, { stateHash: hash })).casesFor(PICK, DECISION_QUESTIONS[PICK].revision);
+    expect(cases).toEqual([{ refs: { candidates: [OWNER, 'prog-b'] }, inline: { request: 'route this', goals: 'the goals' }, label: { option: OWNER } }]);
+  });
+
+  it('openRequestActChecks keeps checks text it cannot parse apart from an empty list', () => {
+    const db = freshDb();
+    const a1 = act(db, 7, []);
+    const a2 = act(db, 8, 'oops');
+    act(db, null, []);
+    const r = openRequestActChecks(db);
+    expect(r).toEqual({ kind: 'measured', value: [{ actId: a1, requestId: 7, checks: [] }, { actId: a2, requestId: 8, checks: 'unreadable' }] });
+  });
+});
+
+describe('the routed-to deciders (Task 8, L1)', () => {
+  it('routingCheckRecord: the recorded answer of the row, none without one, unreadable for what this build cannot read', () => {
+    expect(routingCheckRecord([answered(ANY, 4), answered(PICK, 9)], PICK)).toBe(9);
+    expect(routingCheckRecord([answered(ANY, 4)], PICK)).toBe('none');
+    expect(routingCheckRecord([], PICK)).toBe('none');
+    expect(routingCheckRecord([answered(PICK, null)], PICK)).toBe('none');
+    expect(routingCheckRecord([{ row: PICK, outcome: 'disarmed', why: null, ms: 0, attempts: 0 }], PICK)).toBe('none');
+    expect(routingCheckRecord('unreadable', PICK)).toBe('unreadable');
+    expect(routingCheckRecord([null], PICK)).toBe('unreadable');
+    expect(routingCheckRecord([{ outcome: 'answered' }], PICK)).toBe('unreadable');
+    expect(routingCheckRecord([{ row: PICK, outcome: 'answered', recordId: '9' }], PICK)).toBe('unreadable');
+    expect(routingCheckRecord([{ row: PICK, outcome: 'answered', recordId: 1.5 }], PICK)).toBe('unreadable');
+  });
+
+  it('acceptedOwner: an acknowledge after the newest owner-setting move with no decline after it', () => {
+    const m = (move: string, at: number) => ({ move, at });
+    expect(acceptedOwner(OWNER, [m('open', 1), m('route', 2), m('acknowledge', 3)])).toEqual({ owner: OWNER, at: 3 });
+    expect(acceptedOwner(OWNER, [m('open', 1), m('route', 2), m('counter', 3), m('acknowledge', 4), m('block', 5), m('unblock', 6)]))
+      .toEqual({ owner: OWNER, at: 4 });
+    expect(acceptedOwner(OWNER, [m('open', 1), m('route', 2)])).toBe('none');
+    expect(acceptedOwner(OWNER, [m('open', 1)])).toBe('none');
+    expect(acceptedOwner(OWNER, [m('open', 1), m('acknowledge', 2)])).toBe('none');
+    expect(acceptedOwner(OWNER, [m('open', 1), m('route', 2), m('acknowledge', 3), m('acknowledge', 4)])).toEqual({ owner: OWNER, at: 3 });
+    expect(acceptedOwner(OWNER, [m('open', 1), m('route', 2), m('decline', 3)])).toBe('none');
+    expect(acceptedOwner(OWNER, [m('open', 1), m('route', 2), m('acknowledge', 3), m('take', 4), m('hand-back-routed', 5), m('decline', 6)])).toBe('none');
+    expect(acceptedOwner(OWNER, [m('open', 1), m('route', 2), m('acknowledge', 3), m('take', 4), m('route-elsewhere', 5)])).toBe('none');
+    expect(acceptedOwner(OWNER, [m('open', 1), m('route', 2), m('decline', 3), m('route-elsewhere', 4), m('acknowledge', 5)])).toEqual({ owner: OWNER, at: 5 });
+    expect(acceptedOwner(OWNER, [m('open', 1), m('route', 2), m('re-relay', 3), m('acknowledge', 4)])).toEqual({ owner: OWNER, at: 4 });
+    expect(acceptedOwner(OWNER, [m('open', 1), m('route', 2), m('teleport', 3), m('acknowledge', 4)])).toBe('unreadable');
+    expect(acceptedOwner(null, [m('open', 1), m('route', 2), m('acknowledge', 3)])).toBe('unreadable');
+  });
+
+  it('routedToLabel: the option when the owner is on the shortlist, else none; programme.any yes or no to match', () => {
+    expect(routedToLabel(PICK, OWNER, { candidates: [OWNER, 'prog-b'] })).toEqual({ option: OWNER });
+    expect(routedToLabel(PICK, OWNER, { candidates: OWNER })).toEqual({ option: OWNER });
+    expect(routedToLabel(PICK, OWNER, { candidates: ['prog-b'] })).toBe('none');
+    expect(routedToLabel(ANY, OWNER, { candidates: [OWNER] })).toBe('yes');
+    expect(routedToLabel(ANY, OWNER, { candidates: ['prog-b'] })).toBe('no');
+    expect(routedToLabel(PICK, OWNER, {})).toBe('unjoinable');
+    expect(routedToLabel(ANY, OWNER, {})).toBe('unjoinable');
   });
 });

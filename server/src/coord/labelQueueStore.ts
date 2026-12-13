@@ -194,6 +194,14 @@ export function newestRecordPartsOf(db: DatabaseSync, row: DecisionRowId, revisi
   return newestRecords(db, row, revision).map((r) => ({ stateHash: r.stateHash, recordId: r.id, parts: recordPartsOf(r.refs, r.inline) }));
 }
 
+/** Every record's state at a revision, by record id, whatever its host, model or line: a stored check names the record it was
+ *  answered with, which need not be its state's newest (the `routed-to` reader, PR B). */
+export function recordStatesOf(db: DatabaseSync, row: DecisionRowId, revision: string): ReadonlyMap<number, string> {
+  const rows = db.prepare('SELECT id, stateHash FROM decision_records WHERE row = ? AND revision = ?').all(row, revision) as unknown as
+    { id: number; stateHash: string }[];
+  return new Map(rows.map((r) => [Number(r.id), r.stateHash]));
+}
+
 /** The states with a record, no label from any source and never a card, at the row's revision (LQ6), each its newest
  *  record. A record this build cannot read answers `refs: null`, which the lane counts unmeasured and never picks. */
 export function waitingStates(db: DatabaseSync, measured: MeasuredLabels, row: DecisionRowId, revision: string): readonly LabelStateRecord[] {

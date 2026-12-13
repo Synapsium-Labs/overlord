@@ -13,6 +13,7 @@ import {
   LABEL_ANSWER_WORDS, LABEL_CARD_OUTCOMES, LABEL_CARDS_PER_WEEK, LABEL_DOOR_REFUSALS, LABEL_ROW_MAX_GAP_WEEKS, LABEL_SKIP_WORDS,
   LABELS_NEEDED_CAP, type LabelCardOutcome, type LabelSkipWord,
 } from '../../../shared/labelQueue.js';
+import { isRequestMove, REQUEST_MOVE_FIELDS, REQUEST_MOVES, type RequestMove } from '../../../shared/overlordRequests.js';
 import { pairKeyOf } from '../../../shared/programmeFacts.js';
 import { lineCounts, type LabelledAnswer } from './decisionLines.js';
 import { GOALS_ASK_TOKEN_HEX, goalsAskToken, pairOperatorAnswer, type StandingPairRow } from './overlaps.js';
@@ -324,4 +325,56 @@ export function goalsConflictLabel(join: { key: string; token: string },
   const conflict = pairOperatorAnswer(e.ruled);
   if (e.ruled === null || conflict === null) return 'unruled';
   return { label: conflict ? 'yes' : 'no', at: e.ruled.at };
+}
+
+/** Task 8: the record an `open-request` act's stored checks name for a routing row (the act rows plan's `DecisionCheck[]`): its
+ *  check of `row` answered with a record. `none` when the act holds no check of the row, or one not answered or answered with no
+ *  record; `unreadable` for checks text, an entry or a record id this build cannot read. */
+export function routingCheckRecord(checks: readonly unknown[] | 'unreadable', row: DecisionRowId): number | 'none' | 'unreadable' {
+  if (checks === 'unreadable') return 'unreadable';
+  for (const c of checks) {
+    if (typeof c !== 'object' || c === null || typeof (c as { row?: unknown }).row !== 'string') return 'unreadable';
+    const check = c as { row: string; outcome?: unknown; recordId?: unknown };
+    if (check.row !== row) continue;
+    if (check.outcome !== 'answered' || check.recordId === null) return 'none';
+    return typeof check.recordId === 'number' && Number.isSafeInteger(check.recordId) ? check.recordId : 'unreadable';
+  }
+  return 'none';
+}
+
+/** The moves that set a request's owner, derived from the request record's table: route, re-relay and route-elsewhere today. */
+const OWNER_SETTING_MOVES: readonly RequestMove[] = REQUEST_MOVES.filter((m) => REQUEST_MOVE_FIELDS[m].includes('owner'));
+
+/** Task 8 (H6, `routed-to`, the owner arm): the request's owner, when an `acknowledge` follows the newest owner-setting move and no
+ *  `decline` follows that move; at the acknowledge's time. Only an owner-setting move changes the owner, so the owner after it is
+ *  the request's current one. The Overlord's route alone gives `none`. A move word this build does not know may set an owner, so
+ *  it answers `unreadable`, and so does an accepted request with no owner. The operator's own re-route is not an arm: no operator
+ *  move sets an owner (a known limit). */
+export function acceptedOwner(owner: string | null, moves: readonly { move: string; at: number }[]): { owner: string; at: number } | 'none' | 'unreadable' {
+  let relay = -1;
+  for (let i = 0; i < moves.length; i++) {
+    const word = moves[i]!.move;
+    if (!isRequestMove(word)) return 'unreadable';
+    if (OWNER_SETTING_MOVES.includes(word)) relay = i;
+  }
+  if (relay < 0) return 'none';
+  let ack: number | null = null;
+  for (const m of moves.slice(relay + 1)) {
+    if (m.move === 'decline') return 'none';
+    if (m.move === 'acknowledge' && ack === null) ack = m.at;
+  }
+  if (ack === null) return 'none';
+  return owner === null ? 'unreadable' : { owner, at: ack };
+}
+
+/** Task 8: the routing rows' label for an accepted owner against the record's shortlist (its `candidates` refs): `programme.pick`
+ *  the owner's option when it is listed, else `none`; `programme.any` `yes` when it is listed, else `no`, so the two rows never
+ *  contradict each other (departure: the plan says yes whenever an owner accepted). `unjoinable` for a record with no shortlist. */
+export function routedToLabel(row: 'programme.pick' | 'programme.any', owner: string,
+  refs: Readonly<Record<string, string | readonly string[]>>): LabelledAnswer['label'] | 'unjoinable' {
+  const c = refs.candidates;
+  if (c === undefined) return 'unjoinable';
+  const listed = (typeof c === 'string' ? [c] : c).includes(owner);
+  if (row === 'programme.pick') return listed ? { option: owner } : 'none';
+  return listed ? 'yes' : 'no';
 }
