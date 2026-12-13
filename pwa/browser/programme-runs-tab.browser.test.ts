@@ -481,6 +481,12 @@ describe('a passive reread of the Finished fold', () => {
       });
       type Rec = { min: number; gone: string[]; said: string[] };
       const record = (): Promise<Rec> => page.evaluate(() => (window as unknown as { reread: Rec }).reread);
+      // Every next-page request from here is counted: the panel's auto-load makes exactly one (60 drawn >= the 50 measured), and
+      // the reread itself makes none of its own (review 5886 F1).
+      const nextPageAsked: string[] = [];
+      page.on('request', (r) => {
+        if (r.url().includes('/api/runs/find') && r.url().includes('beforeId=')) nextPageAsked.push(new URL(r.url()).searchParams.get('beforeId') ?? '');
+      });
       // The refill is the one read behind a cursor from here; its answer is awaited, so the end state is taken after it landed.
       const refillAnswered = page.waitForResponse((r) => r.url().includes('/api/runs/find') && r.url().includes('beforeId='), { timeout: 30_000 });
       refillAnswered.catch(() => undefined); // a case that fails earlier never awaits it: no unhandled rejection from its timeout
@@ -499,6 +505,9 @@ describe('a passive reread of the Finished fold', () => {
       await page.evaluate(async () => { for (let i = 0; i < 6; i++) await new Promise((r) => requestAnimationFrame(() => r(null))); });
       await page.waitForFunction(() => document.querySelector('.prc-fold-body .prc-more')?.getAttribute('aria-busy') !== 'true'
         && document.querySelectorAll('.prc-fold-body li.prc-row').length >= 60, undefined, { timeout: 20_000 });
+      // Give any further read a moment to be asked for, then count: one next-page request, from the 50th run, and none after it.
+      await new Promise((r) => setTimeout(r, 300));
+      expect(nextPageAsked, 'one next-page request after the reread, from the 50th run, and no further one').toEqual([String(CLOSED[49]!['id'])]);
       const after = await record();
       const finalIds = await page.evaluate(() => [...document.querySelectorAll('.prc-fold-body ul.prc-rows > li.prc-row')]
         .map((li) => li.getAttribute('data-run')));
