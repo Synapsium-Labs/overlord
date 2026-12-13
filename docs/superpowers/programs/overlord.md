@@ -3221,8 +3221,9 @@ no operator tick in the period, and the operator made no ruling.
     `clearing` row gains the sentence on a try refused before its call (wave 361); the `degraded` row's exit-6 sentence
     becomes wave 363's, as review 5851 corrected it (four arms where exit 6 is not reported, and the words for where the
     generation went on the Overlord's item only; call 5256), and its "left as they are" list gains a degrade whose last
-    answered try was exit 6; the §3.3.11 receipt bullet and the `proven` bullet gain the lasting-refusal exception. The
-    coordinator records the goals modification (`goals modify`, then `goals merged` once this pull request merges).
+    answered try was exit 6; the §3.3.11 receipt bullet and the `proven` bullet gain the lasting-refusal exception. No
+    goals modification is recorded (call 5345): the fold describes merged behaviour and changes no goal, scope or
+    definition of done, and a modification records only a change the operator has ruled.
   - The coordination database's migrations end at 171, not 170: migration 171 (the temp-root cleanup stop, #4050) merged
     on 2026-12-11 at 11:28:14Z, and the updates of 2026-12-11 19:05Z and 2026-12-13 06:00Z said 170.
 - **Still owed, in other documents.**
