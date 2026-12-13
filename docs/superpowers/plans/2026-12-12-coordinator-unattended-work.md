@@ -194,7 +194,8 @@ on, and the order is the gate. Waves of one order can run side by side, and no t
   written: the current phase's tickets are ready, and a candidate in no live phase reads `unsequenced`. The gap is said
   by readers keyed on the programme row's `unsequenced` count above 0, with or without a current phase (spec §3.2):
   R1's item 4 line also names the count and `plan phase-ref` (op `add`) while a current phase stands; M2's phase wake
-  also fires, on the same key and bound, when a current phase stands, no ready step does and `unsequenced` is above 0;
+  fires, at most once a generation on one key, whenever no ready step stands and `unsequenced` is above 0, with or
+  without a current phase (`unsequencedActiveEpic` is a diagnostic subtotal, no wake keys on it);
   A1's R4 also counts starts with that gap, which stay measured in R1 and R2; U2's turn-close step 3 says "phase every
   unsequenced ticket, and declare the current phase if none stands", and a ticket filed for next work is phased in the
   same turn. Each programme's coordinator phases its own standing plan once, before U6 reads the shadow record.
@@ -295,8 +296,8 @@ opening, §11.1), declared in U1-4's interface block. It is the one reader of "r
 inside Figure 1 and opens an episode only for a step it answers ready, and R1's card, M2's wake, C2's soft wait, R1's
 inbox count and A1's measure read it or those episodes, never a filter of their own; which stored episodes still
 count as ready is decided once, by `standsReady`, from the step-side word only (review rounds 2 and 3). A plan with no current phase (no phases, or
-every phase finished or empty) answers no ready step: its active-epic candidates come back `unsequenced` with the `active-epic` sub-word and are counted on the
-programme row (`unsequencedActiveEpic`), with no episode. Its cases are U1-4's ticket cases, run against it directly;
+every phase finished or empty) answers no ready step: its candidates come back `unsequenced` (those in an active epic with the `active-epic` sub-word) and are counted on the
+programme row (`unsequenced`, with the diagnostic subtotal `unsequencedActiveEpic`), with no episode. Its cases are U1-4's ticket cases, run against it directly;
 one more mutant makes the lane's reading and `readyStepsOf` disagree, and both red. The episode table also gains
 `stepWord`, the step-side word, written by the lane beside `suspendedMs` on the same pass and read only by that
 writer's change check; and a history table, `coord_unattended_step_words`, one row per change of an episode's
@@ -1291,9 +1292,10 @@ wake reads) and U2.
   `shared/switches.ts#IDLE_NUDGE_DISABLED_MARKER`, `idle-compact-nudge-disabled`, never a literal), a ready-step move
   already made in the probe turn (a dispatch of a run holding the ticket), and a restart of the lane after the wake
   (the durable notice). Variants that still type one: a `wait:` mail, a call record, an item and a follow-up filed
-  for a parked run (a `ref-added` on another ticket) in the probe turn (none is a move, spec §2), and a programme with
-  no current phase and an active-epic candidate (the phase wake, once a generation, keyed `wake:<genId>:phase`), once
-  with no phases and once with every phase finished and a candidate left. In the main case (pass-driven: the lane's
+  for a parked run (a `ref-added` on another ticket) in the probe turn (none is a move, spec §2), and a programme whose
+  block holds no ready step and whose `unsequenced` count is above 0 (the phase wake, once a generation, keyed
+  `wake:<genId>:phase`), once with no phases, once with every phase finished and a candidate left, and once with no
+  current phase and its only unsequenced candidate outside any active epic (`unsequencedActiveEpic` 0). In the main case (pass-driven: the lane's
   pass runs in the fixture) the coordinator's live word reads `renewing` while the probes run and a pass during the
   probe turn reads `busy`, with the ready ticket's step-side word null, so a wake that took a coordinator-side word
   for one of its holds types nothing and the gate reds; the wake defers only through its own live holds (spec §10.4).
@@ -1383,8 +1385,8 @@ constant (spec §10.2's words); `RENEWAL_HANDOVER_BODY` and `OVERLORD_HANDOVER_B
   `renewalDrain.ts#drainVerdict` for idle, the idle nudge's holds through `idlenudge.ts`'s own reader (an open ask, a
   dialog, a turn open, a background task, and for the compaction wake `operator-typed`) and its kill switch, the
   marker `shared/switches.ts#IDLE_NUDGE_DISABLED_MARKER` names (`idle-compact-nudge-disabled`), a queued delivery to
-  the session, `readyStepsOf`'s `held` word and `hasCurrentPhase` with `unsequencedActiveEpic` (the phase wake fires
-  on no current phase with a candidate, never on "no phases"), the first ready-step move since the start
+  the session, `readyStepsOf`'s `held` word and `hasCurrentPhase` with `unsequenced` (the phase wake fires
+  on no ready step with `unsequenced` above 0, never on "no phases" and never on `unsequencedActiveEpic`), the first ready-step move since the start
   (`firstMoveSince({ session, program, from: startAt, until: null, scope })`, M1-3's reader, with `scope` the one
   stored for this start, `coord.startScopeOf(session, program, startKind, startAt)` with the pair from
   `startKeyOf({ by: 'mint', outcome, startReportedAt })` of the live generation, never rebuilt from the current
@@ -1415,7 +1417,7 @@ constant (spec §10.2's words); `RENEWAL_HANDOVER_BODY` and `OVERLORD_HANDOVER_B
     answer is ok, for a coordinator, once per bound programme (`activeBoundProgrammesOf` filtered to the session): the
     union of the ready list at the mint (`readyListOf(session, program, at)`) and the episodes open at the mint
     (`coord.stepWordsAt([program], at)`, every step-side word), `noCurrentPhase` from the same ready-list reading
-    (`hasCurrentPhase` false with `unsequencedActiveEpic` above 0), `scopeReadAt = at`;
+    (`hasCurrentPhase` false with `unsequenced` above 0), `scopeReadAt = at`;
   - **at a compaction end**, when the pass first reads a journal line of a coordinator's generation (the pass's own
     `GenReadings.compactions`; new means later than the session's newest compaction row in the record, or with none
     the generation's start, so the record is the cursor): the episodes open at the line's time from the history
@@ -1497,8 +1499,9 @@ gains the field, its gather, the scope writes and the compaction wake's plan.
   its scope row, the next pass's wake reads it by the pair `startKeyOf` derives from the live generation and counts a
   scoped dispatch as the move (a writer keyed on `now` instead of `startReportedAt` reds it); a move by the same
   session after its next start never cancels this generation's wake (the
-  `until` bound); the phase wake fires on a plan whose phases are all finished with a candidate left, and not on one
-  with no candidate; the act types once, and types nothing on a second pass or after a restart (the notice); the
+  `until` bound); the phase wake fires on a plan whose phases are all finished with a candidate left, on a plan with no current
+  phase whose only unsequenced candidate sits outside any active epic (`unsequencedActiveEpic` 0, `unsequenced` 1), and
+  on a plan with a current phase, no ready step and an unsequenced candidate, and not on one with no candidate; the act types once, and types nothing on a second pass or after a restart (the notice); the
   compaction wake once per journal line, and none after a user entry (`operator-typed`), with ccd's own echo handled as
   Step 0 found; an absent `readyListOf` field types nothing.
 - [ ] **Step 2:** Red. **Step 3:** Implement. **Step 4:** Green, with the pins that move with the row:
@@ -1514,7 +1517,8 @@ from the current ready list instead of read from the record (cases (a) and (b) r
 reds on `moveScopeOf`); the mint's scope taken from the episodes alone (case (b) reds) or from the ready list alone
 (the episode-only step's case reds); a scope row written for a `superseded` mint (its case reds); a compaction row
 written on every pass (the once case reds); the phase wake keyed on "no phases" (the
-all-finished case reds); the kill switch spelled as a literal other than the
+all-finished case reds); the phase wake keyed on `unsequencedActiveEpic` instead of `unsequenced` (the case with the
+candidate outside any active epic reds); the kill switch spelled as a literal other than the
 constant (the kill-switch case reds); `wake-if-work` removed from `back()` or the late proof; it added to `degrade()`
 (the exhaustive table reds).
 
@@ -1773,7 +1777,7 @@ are in `GROWTH_FILES` (40 net code lines a PR): about 3 lines in `server.ts` and
   list; the no-current-phase line from `hasCurrentPhase`, naming `unmeasured: no current phase`, for a plan with no
   phases and for one whose phases are all finished with a candidate left, and absent both for a plan with no phases
   and no candidate and for one whose phases are all finished with no candidate left (no work, review round 4's A8);
-  such a plan lists no ready step and no active-epic ticket as ready; the inbox count, each case pass-driven (the
+  such a plan lists no ready step and no unsequenced ticket (active-epic or not) as ready; the inbox count, each case pass-driven (the
   lane's pass runs over a fixture whose coordinator's live word reads the word, then the inbox is asked), includes a
   step whose coordinator reads `busy`, one whose coordinator reads `coordinator-unmeasured` and one whose coordinator
   reads `limit` (each the ready steps' number, review rounds 3 and 4), and excludes one whose step word is
@@ -2200,7 +2204,7 @@ ignored; the end word changed (for example to `progress:deferred`), which the `e
   - the mail is never pushed, and a second pass sends nothing;
   - `mail-disabled` holds both rungs through `unattendedMailHold`;
   - r3 pushes only when the row is Live, escalation is effective and the operator owes nothing;
-  - the active-epic tickets of a plan with no current phase never mail: they are `unsequenced` and open no episode
+  - the unsequenced tickets of a plan with no current phase (active-epic ones included) never mail: they are `unsequenced` and open no episode
     (spec §3.2), unless Q1 was ruled a default order, which changes `readyStepsOf` alone.
 - [ ] **Step 2:** Red. **Step 3:** Implement. **Step 4:** Green, C14 included. **Step 5:** Commit
   `feat(stall): the unattended lane delivers, r1 and r2 as one digest mail and r3 as a push`.
@@ -2228,7 +2232,7 @@ ignored; the end word changed (for example to `progress:deferred`), which the `e
   - episodes opened and closed;
   - r1 rungs against the floor (count, programmes, days), and the `viaCeiling` rungs;
   - "moved anyway" lines and their share, and the context at r1 with `carryAfter`;
-  - the programme counts: `unmeasured`, `skippedEmpty`, `unsequenced` (with `unsequencedActiveEpic`) and
+  - the programme counts: `unmeasured`, `skippedEmpty`, `unsequenced` (with its diagnostic subtotal `unsequencedActiveEpic`) and
     `failedRetry`;
   - suspended time, by suspension word.
 - [ ] **Resumption**, read from A1's record over the same window: R1 by start kind (renewal against compaction first),
