@@ -170,8 +170,8 @@ reviewer asked about, and ruled (mail 61966) that all of them are defined in thi
 ruling named `w2-requests.md`'s "Deviations found" section, but `deviation-refs.test.ts`'s floor case counts definitions only in
 plans directly under `docs/superpowers/plans/`, so defined in the `2026-11-16-overlord-w2/` folder they left the guard red
 ("a tracked file names D-9646 above the ledger high-water D-9637"). Asked, the coordinator chose a new top-level plan:
-`docs/superpowers/plans/2026-12-13-overlord-request-doors-departures.md` defines all eight, `w2-requests.md` is not edited,
-and the ledger pull request does not define them again. The eight: D-9626 `request-doors-file-of-their-own`, D-9627
+`docs/superpowers/plans/2026-12-13-overlord-request-doors-departures.md` defines all eight, and `w2-requests.md`'s
+"Deviations found" gains one line that points to it by path, with no D-number in it (ask 1207, call 5418), and the ledger pull request does not define them again. The eight: D-9626 `request-doors-file-of-their-own`, D-9627
 `door-tool-names-underscored` with `escalate-request-door-only`, D-9628 `pick-record-label-read-waits`, D-9642
 `body-after-the-gate`, D-9643 `ladder-reread-for-the-cell`, D-9644 `open-act-programme-null`, D-9645 `pick-goals-a-list` and
 D-9646 `route-file-transactions`. The first three, in issue order:
@@ -354,7 +354,7 @@ The coordinator's ruling on round 2's partial mutation-floors run (mail 61966): 
 | F5 | The act writer pin counts every `moveAfterGate(` call in a registration's segment against its literal-door calls; a new CONTROL mutant (a literal call beside a call by a variable) is red, and with the pin's count put back to round 2's check it is not caught (F5c killed) |
 | A2 | `citationMovesOf` asks `messageMove(...).ok` for the `citing-door` actor, and the private-store double answers from `messageMove` too; M24 (the boot pass as actor) is red |
 | Nit | §6 is in the past tense |
-| Deviations | The coordinator issued D-9642 to D-9646 for the five §2 slugs. Asked where the eight numbers go (the `w2-requests.md` subfolder plan leaves `deviation-refs.test.ts`'s floor case red), the coordinator chose a new top-level plan, `docs/superpowers/plans/2026-12-13-overlord-request-doors-departures.md` (§7) |
+| Deviations | The coordinator issued D-9642 to D-9646 for the five §2 slugs. Asked where the eight numbers go (the `w2-requests.md` subfolder plan leaves `deviation-refs.test.ts`'s floor case red), the coordinator chose a new top-level plan, `docs/superpowers/plans/2026-12-13-overlord-request-doors-departures.md`, with a one-line pointer to it in `w2-requests.md` (§7) |
 
 Each mutant below ran in a scratch copy of the working tree in the session's temp root, through `ccrc test --local --`, and
 its file was restored before the next. The baseline over the six files the mutants use passed first: 194 passed.
