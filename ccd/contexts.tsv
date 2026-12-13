@@ -41,9 +41,12 @@ _svc_label	C2
 _svc_plist_to	C2
 _svc_plist	C2
 _svc_domain	C2
+_svc_session_type_to	C2
 _have_systemctl	C2
 _svc_real_home	C2
 _svc_launchctl	C2
+_svc_record_domain	C2
+_svc_bootstrap	C2
 _svc_job_path	C2
 _svc_write_session_plist	C2
 _svc_enable_now	C2

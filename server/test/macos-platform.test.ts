@@ -26,6 +26,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { CCD, ccdSource, stripCcrcKnobs, touchAtSh, TOUCH_AT_MAX_EPOCH_S } from './ccdWsHelpers.js'; import { mkTmp } from './tmpHelpers.js';
 import { itLinux } from './platformFixtures.js';
+import { spawnSyncGroup } from './spawnGroup.js';
 
 const IS_DARWIN = process.platform === 'darwin';
 const ccdRoot = path.dirname(CCD);
@@ -1991,7 +1992,7 @@ describe('backups: creating ~/.cc-secrets excludes it from Time Machine on darwi
       stripCcrcKnobs(env);
       env['A11_CCRC_SRC'] = path.join(ccdRoot, 'ccrc');
       env['A11_OS'] = os;
-      const r = spawnSync('bash', ['-c', '. "$A11_CCRC_SRC"; CCD_OS="$A11_OS"; _inst_lane_state'],
+      const r = spawnSyncGroup('bash', ['-c', '. "$A11_CCRC_SRC"; CCD_OS="$A11_OS"; _inst_lane_state'],
         { env, encoding: 'utf8', timeout: 60_000 });
       expect(r.status, r.stderr).toBe(0);
       const dir = path.join(home, '.cc-secrets');

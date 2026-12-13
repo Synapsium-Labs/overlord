@@ -68,3 +68,8 @@ Every run went through `ccrc test` on the test box, from `server/`, after `git f
   positive ones), and their two controls green.
 - Shellcheck, run directly (the ratchet suite did not finish on the test box): `ccd/ccrc` and `install.sh` give the same
   findings on this branch as on `main`.
+- The PR's fast run on `84d0f1f7b2` then failed four whole-tree guards this set did not name: `ccd-contexts` (no row
+  for `_svc_session_type_to`, `_svc_record_domain` and `_svc_bootstrap`), `ccd-tick-diet-equivalence-static` (the new
+  out-var form `_svc_session_type_to` was not planned), `settings-defaults-census` (no row for `launchd-domain` and its
+  `.tmp`), and `spawn-group-pin` (a third timed `bash` spawn in `macos-platform`). The fix adds the rows and the form,
+  and the new spawn goes through `spawnSyncGroup`. Those five files: 212 passed, 11 skipped.
