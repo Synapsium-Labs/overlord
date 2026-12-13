@@ -69,6 +69,7 @@ import {
 import { isServiceClass } from '../../shared/portfolio.js';
 import { isApprovalCensusWord } from '../../shared/approval-census.js';
 import { BUILD_CAPTURE_NOT_SENT_MAP, BUILD_UNTRUSTED_REASONS } from '../../shared/claudeBuildTrust.js';
+import { PLAN_MOVE_KINDS } from '../src/coord/planActStore.js';
 import { CAP_BOUNDS } from '../../shared/runCap.js';
 import { HOST_UNMEASURED_WHYS } from '../../shared/pressure.js';
 import { isClaimsMoveRefusal, isDriftKind, isRunSpendUnmeasuredReason, isStuckCause, isStuckReason, isRunWaitsOn } from '../../shared/api.js';
@@ -774,6 +775,9 @@ describe('the rejection table is total, in both directions', () => {
       'not-failed',
       // D-8289 — the same record's `notSent` CHECK vocabulary: why a capture try sent nothing. A row fact, not a refusal.
       ...Object.keys(BUILD_CAPTURE_NOT_SENT_MAP),
+      // Coordinator unattended work M1-3 — the plan act record (`coord/planActStore.ts`): the kinds a plan writer records
+      // and the two run moves `firstMoveSince` reads beside them, derived from its maps. A row fact, not a refusal.
+      ...PLAN_MOVE_KINDS,
       'x-ccrc-mail-token',   // coord/token.ts's header name
       'content-type',        // coord/decisionModelHttp.ts's request header name (Overlord W2 decision model A)
       'accept-encoding',     // coord/researchFetchChild.ts's request header name (Overlord W2r PR 4)
