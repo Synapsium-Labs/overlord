@@ -2954,7 +2954,9 @@ describe('install-e2e.yml: a called or dispatched workflow, read-only, with only
   //     step does, while a bounded.sh call bounds only itself, so counting the smaller would undercount a step that runs more
   //     than its bounded.sh call (`bounded.sh 60 npm ci && npm run build` under `timeout-minutes: 30` can take 30 minutes);
   //   - a step that mentions bounded.sh or `timeout-minutes` and whose bound this pin cannot parse FAILS ("cannot place"),
-  //     never counts as zero, so a new bounded step cannot slip past by being written in a spelling the pin does not read.
+  //     never counts as zero, so a new bounded step cannot slip past by being written in a spelling the pin does not read; that
+  //     holds call by call (review round 2b, M3): every mention of bounded.sh in the step must be a call with literal seconds,
+  //     alone or beside another call, or the step cannot be placed.
   // The margin is for the steps nothing bounds (checkout, setup-node, the pin read, serve, make-user, the uploads). It is 4
   // minutes, not 5, because the grace takes the worst case to about 95.7 of 100; those steps were measured at under 2 minutes
   // (about 1.9 on Intel, 1.2 on Apple silicon), so 4 minutes is about twice what they took.
@@ -2972,10 +2974,12 @@ describe('install-e2e.yml: a called or dispatched workflow, read-only, with only
     const place = (st: string, attempts: number, grace: number): { seconds: number } | { cannot: string } => {
       const calls = [...st.matchAll(BOUNDED_CALL)].map((m) => Number(m[1]));
       const limits = [...st.matchAll(STEP_LIMIT)].map((m) => Number(m[1]) * 60);
-      const mentionsBounded = /bounded\.sh/.test(st);
+      const boundedMentions = (st.match(/bounded\.sh/g) ?? []).length;
       const mentionsLimit = /timeout-minutes/.test(st);
-      if (!mentionsBounded && !mentionsLimit) return { seconds: 0 };
-      if (mentionsBounded && calls.length === 0) return { cannot: 'it names bounded.sh but no `bounded.sh <seconds> <command>` call with literal seconds' };
+      if (boundedMentions === 0 && !mentionsLimit) return { seconds: 0 };
+      // Every mention must be a call with literal seconds (review round 2b, M3): a `bounded.sh "$LIMIT" ...` beside a literal call
+      // would otherwise be dropped from the sum without a word.
+      if (boundedMentions !== calls.length) return { cannot: `it names bounded.sh ${boundedMentions} time(s) but only ${calls.length} as a \`bounded.sh <literal seconds> <command>\` call` };
       if (mentionsLimit && limits.length !== 1) return { cannot: 'it names timeout-minutes but not as one literal `timeout-minutes: <n>` step key' };
       // A step limit is the hard cap on the whole step, whatever else it runs; only a step with none is summed from its calls.
       if (limits.length > 0) return { seconds: limits[0] };
@@ -3028,6 +3032,9 @@ describe('install-e2e.yml: a called or dispatched workflow, read-only, with only
       expect(worstCase(extra('        timeout-minutes: 30\n        run: .github/ci/bounded.sh 60 brew install other && npm run build\n'), boundedSh).minutes - base.minutes).toBeCloseTo(30, 5);
       // Spellings it cannot read are named, never counted as zero.
       expect(worstCase(extra('        run: .github/ci/bounded.sh "$LIMIT" brew install other\n'), boundedSh).cannot).toHaveLength(base.cannot.length + 1);
+      // A non-literal call beside a literal one, with or without a step limit, is named too, not dropped from the sum (M3).
+      expect(worstCase(extra('        run: .github/ci/bounded.sh 60 brew install a && .github/ci/bounded.sh "$LIMIT" brew install b\n'), boundedSh).cannot).toHaveLength(base.cannot.length + 1);
+      expect(worstCase(extra('        timeout-minutes: 30\n        run: .github/ci/bounded.sh 60 brew install a && .github/ci/bounded.sh "$LIMIT" brew install b\n'), boundedSh).cannot).toHaveLength(base.cannot.length + 1);
       expect(worstCase(extra('        timeout-minutes: ${{ matrix.limit }}\n        run: true\n'), boundedSh).cannot).toHaveLength(base.cannot.length + 1);
       // The larger kill grace of the two arms is the one used.
       const arms = (t: number, g: number): string => boundedSh.replace('(timeout -k 10 "$limit")', () => `(timeout -k ${t} "$limit")`).replace('(gtimeout -k 10 "$limit")', () => `(gtimeout -k ${g} "$limit")`);
