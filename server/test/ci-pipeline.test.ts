@@ -2930,11 +2930,13 @@ describe('install-e2e.yml: a called or dispatched workflow, read-only, with only
   // D-9602 (call 5196): the macOS install legs report without gating. A red macOS leg would fail the install-e2e call,
   // which full-suite needs, so the daily run and the stable gate would go red on a known product follow-up (D-9600's
   // launchd bootstrap, D-9601's Intel source builds). Job-level continue-on-error on the macos job alone keeps its red
-  // visible and the call green; the Linux legs keep gating exactly as before. Temporary, per leg: Apple silicon gates
-  // again once the launchd follow-up lands, and Intel stays advisory until D-9601 is ruled (a matrix-scoped value then
-  // needs this pin updated).
-  it('only the macOS install legs are advisory (D-9602): the macos job alone carries continue-on-error, at job level', () => {
-    expect(jobKey(e2eJob('macos'), 'continue-on-error'), 'the macOS legs gate full-suite again').toBe('true');
+  // visible and the call green; the Linux legs keep gating exactly as before. Per leg since effortless install wave 13:
+  // the launchd follow-up landed (D-9600), so Apple silicon gates again, and Intel stays advisory until D-9601 is ruled.
+  it('only the Intel install leg is advisory (D-9602): the macos job alone carries continue-on-error, at job level, scoped to Intel', () => {
+    expect(jobKey(e2eJob('macos'), 'continue-on-error'), 'Apple silicon gates; only the Intel leg is advisory').toBe("${{ matrix.arch == 'intel' }}");
+    // The expression names the Intel row by the key the matrix really carries, so a rename of either side reds here.
+    expect(e2eJob('macos')).toMatch(/^ {12}runner: macos-15-intel\n {12}arch: intel$/m);
+    expect(e2eJob('macos')).toMatch(/^ {12}runner: macos-latest\n {12}arch: arm64$/m);
     expect(softSteps(e2eJob('macos')), 'a soft step inside the macos job hides which step failed').toEqual(['(job)']);
     expect(e2eJob('macos'), 'the advisory names the deviation that makes it temporary').toContain('D-9602');
     for (const id of ['release', 'linux']) {

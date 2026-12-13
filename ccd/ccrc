@@ -913,6 +913,24 @@ _svc_domain() {
   fi
   printf '%s/%s' "$_SVC_DOMAIN_PROBED" "$UID"
 }
+# THE JOB FILE SAYS WHICH SESSION IT IS FOR (D-9600). `user/<uid>` is a
+# Background session, and launchd refuses a job there unless its file names
+# that session: with no `LimitLoadToSessionType` (which means Aqua, the desktop)
+# `launchctl bootstrap user/<uid>` answers `5: Input/output error`, as root too.
+# Measured on Apple silicon, the fresh user over an ssh login (install-e2e run
+# 49136099552): `Background` is accepted and runs, no key and `Aqua` are
+# refused. So every job file this box writes carries the line below when its
+# jobs go to `user/<uid>`, and nothing, today's bytes, when they go to
+# `gui/<uid>`. Only `Background`, never an array with Aqua beside it: a desktop
+# login loads every agent whose file admits Aqua into `gui/<uid>`, which would
+# start a second copy beside the one running in `user/<uid>` (D-9618).
+# The writers put `${_svc_st}` at the start of their ProcessType line.
+_svc_session_type_to() {   # <var> -> sets var to the LimitLoadToSessionType line and its newline, or to nothing
+  case "$(_svc_domain)" in
+    user/*) printf -v "$1" '  <key>LimitLoadToSessionType</key><string>Background</string>\n' ;;
+    *)      printf -v "$1" '%s' '' ;;
+  esac
+}
 
 # THE BOX'S SERVICE MANAGER, whatever it is called here — systemd on Linux,
 # launchd on macOS.
@@ -1049,9 +1067,10 @@ _svc_job_path() {
 }
 
 _svc_write_session_plist() {   # <unit> -> 0 iff its plist is on disk
-  local unit="$1" id label plist tmp
+  local unit="$1" id label plist tmp _svc_st
   id="${unit%.service}"; id="${id#claude-session@}"
   label="$(_svc_label "$unit")"; plist="$(_svc_plist "$unit")"
+  _svc_session_type_to _svc_st
   mkdir -p "$HOME/Library/LaunchAgents" || return 1
   tmp="$plist.tmp.$$"
   cat > "$tmp" <<PLIST || { rm -f -- "$tmp"; return 1; }
@@ -1070,7 +1089,7 @@ _svc_write_session_plist() {   # <unit> -> 0 iff its plist is on disk
   <key>KeepAlive</key><true/>
   <key>ThrottleInterval</key><integer>3</integer>
   <key>AbandonProcessGroup</key><true/>
-  <key>ProcessType</key><string>$(if declare -F _launchd_class >/dev/null; then _launchd_class; else printf Background; fi)</string>
+${_svc_st}  <key>ProcessType</key><string>$(if declare -F _launchd_class >/dev/null; then _launchd_class; else printf Background; fi)</string>
   <key>EnvironmentVariables</key>
   <dict>
     <key>PATH</key><string>$(_svc_job_path)</string>
@@ -7950,6 +7969,7 @@ _exp_ddns_units() {
       || _ccrc_die "cannot place the $lbl job: the period of $CCRC_DDNS_UNIT.timer cannot be read from the shipped tree. Nothing was placed."
     mkdir -p "$dir" || _ccrc_die "cannot create $dir"
     gen="$dir/$lbl.plist.tmp.$$.new"
+    local _svc_st; _svc_session_type_to _svc_st   # D-9600: the session the job is for
     cat > "$gen" <<PL || { rm -f -- "$gen"; _ccrc_die "could not generate the $lbl job"; }
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -7964,7 +7984,7 @@ _exp_ddns_units() {
   </array>
   <key>RunAtLoad</key><true/>
   <key>StartInterval</key><integer>$period</integer>
-  <key>ProcessType</key><string>Background</string>
+${_svc_st}  <key>ProcessType</key><string>Background</string>
 </dict>
 </plist>
 PL
@@ -20864,6 +20884,7 @@ _inst_plist_server() {   # <label> <log> [<role>] [<path>] [<class>] -> the plis
   [ $# -ge 4 ] || jpath="$(_svc_job_path)"
   [ $# -ge 5 ] || jclass="$(if declare -F _launchd_class >/dev/null; then _launchd_class; else printf Background; fi)"
   local entry="$HOME/ccrc/server/dist/server/src/index.js" shim="$HOME/.local/libexec/ccrc/ccrc-node"   # the units' Node (wave 5)
+  local _svc_st; _svc_session_type_to _svc_st   # D-9600: the session the job is for, from the domain this box runs in
   # `&amp;&amp;` — this string lands inside XML, where a bare `&` is a parse
   # error and `plutil` refuses the whole file.
   local cmd="set -a; [ -f '$env1' ] &amp;&amp; . '$env1'; [ -f '$env2' ] &amp;&amp; . '$env2'; set +a; exec '$shim' '$entry'"
@@ -20887,7 +20908,7 @@ _inst_plist_server() {   # <label> <log> [<role>] [<path>] [<class>] -> the plis
   <key>RunAtLoad</key><true/>
   <key>KeepAlive</key><true/>
   <key>ThrottleInterval</key><integer>3</integer>
-  <key>ProcessType</key><string>$jclass</string>
+${_svc_st}  <key>ProcessType</key><string>$jclass</string>
   <key>EnvironmentVariables</key>
   <dict>
     <key>PATH</key><string>$jpath</string>

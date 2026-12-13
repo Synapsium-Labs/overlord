@@ -886,6 +886,24 @@ _svc_domain() {
   fi
   printf '%s/%s' "$_SVC_DOMAIN_PROBED" "$UID"
 }
+# THE JOB FILE SAYS WHICH SESSION IT IS FOR (D-9600). `user/<uid>` is a
+# Background session, and launchd refuses a job there unless its file names
+# that session: with no `LimitLoadToSessionType` (which means Aqua, the desktop)
+# `launchctl bootstrap user/<uid>` answers `5: Input/output error`, as root too.
+# Measured on Apple silicon, the fresh user over an ssh login (install-e2e run
+# 49136099552): `Background` is accepted and runs, no key and `Aqua` are
+# refused. So every job file this box writes carries the line below when its
+# jobs go to `user/<uid>`, and nothing, today's bytes, when they go to
+# `gui/<uid>`. Only `Background`, never an array with Aqua beside it: a desktop
+# login loads every agent whose file admits Aqua into `gui/<uid>`, which would
+# start a second copy beside the one running in `user/<uid>` (D-9618).
+# The writers put `${_svc_st}` at the start of their ProcessType line.
+_svc_session_type_to() {   # <var> -> sets var to the LimitLoadToSessionType line and its newline, or to nothing
+  case "$(_svc_domain)" in
+    user/*) printf -v "$1" '  <key>LimitLoadToSessionType</key><string>Background</string>\n' ;;
+    *)      printf -v "$1" '%s' '' ;;
+  esac
+}
 
 # THE BOX'S SERVICE MANAGER, whatever it is called here — systemd on Linux,
 # launchd on macOS.
@@ -1022,9 +1040,10 @@ _svc_job_path() {
 }
 
 _svc_write_session_plist() {   # <unit> -> 0 iff its plist is on disk
-  local unit="$1" id label plist tmp
+  local unit="$1" id label plist tmp _svc_st
   id="${unit%.service}"; id="${id#claude-session@}"
   label="$(_svc_label "$unit")"; plist="$(_svc_plist "$unit")"
+  _svc_session_type_to _svc_st
   mkdir -p "$HOME/Library/LaunchAgents" || return 1
   tmp="$plist.tmp.$$"
   cat > "$tmp" <<PLIST || { rm -f -- "$tmp"; return 1; }
@@ -1043,7 +1062,7 @@ _svc_write_session_plist() {   # <unit> -> 0 iff its plist is on disk
   <key>KeepAlive</key><true/>
   <key>ThrottleInterval</key><integer>3</integer>
   <key>AbandonProcessGroup</key><true/>
-  <key>ProcessType</key><string>$(if declare -F _launchd_class >/dev/null; then _launchd_class; else printf Background; fi)</string>
+${_svc_st}  <key>ProcessType</key><string>$(if declare -F _launchd_class >/dev/null; then _launchd_class; else printf Background; fi)</string>
   <key>EnvironmentVariables</key>
   <dict>
     <key>PATH</key><string>$(_svc_job_path)</string>

@@ -18,8 +18,8 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { BASH, REPO } from './sweepFixture.js';
-import { ghContainedEnv } from './ccdWsHelpers.js';
+import { BASH, REPO, assertContained, makeBox } from './sweepFixture.js';
+import { ghContainedEnv, makeCcdHarness } from './ccdWsHelpers.js';
 import { spawnSyncGroup } from './spawnGroup.js';
 
 const FILES = ['ccd/ccd', 'ccd/ccrc'] as const;
@@ -256,6 +256,77 @@ describe.each(FILES)('D-9618 in %s: the domain a job was started in is recorded,
     const r = seq(file, ['d="$(_svc_domain)"; _svc_bootstrap "$d" /some/job.plist; say "rc=$?"'], { console: '/', guiRc: 1, bootRc: 5 });
     expect(r.outs).toEqual(['rc=5']);
     expect(r.record).toBeNull();
+  });
+});
+
+// D-9600 (effortless install wave 13). `user/<uid>` is a Background session: measured on Apple silicon (install-e2e run
+// 49136099552, the fresh user over an ssh login), `launchctl print user/<uid>` says `session = Background`, and launchd
+// refuses a job file with no `LimitLoadToSessionType` (or with `Aqua`) there with `5: Input/output error`, as root too.
+// The same file with `LimitLoadToSessionType` `Background` is accepted and runs. So every job file this box writes says
+// `Background` when this box's jobs go to `user/<uid>`, and says nothing, today's bytes, when they go to `gui/<uid>`.
+const SESSION_TYPE_LINE = '  <key>LimitLoadToSessionType</key><string>Background</string>';
+
+/** Source `script` in one contained home (ccd through its own harness, which seeds the roster it refuses to start
+ *  without), and run `render` twice in that one shell: with `_svc_domain` answering `user/<uid>`, then `gui/<uid>`.
+ *  One home for both, so the two renders differ only by what the domain decides. */
+function rendered(script: 'ccd/ccd' | 'ccd/ccrc', render: string): { user: string; gui: string } {
+  const SPLIT = '@@@ccrc-split@@@';
+  const body = [
+    `_svc_domain() { printf %s 'user/${UID}'; }`, render, `printf '%s\\n' '${SPLIT}'`,
+    `_svc_domain() { printf %s 'gui/${UID}'; }`, render,
+  ].join('\n');
+  let out: string;
+  if (script === 'ccd/ccd') {
+    const h = makeCcdHarness('ccrc-svc-plist-');
+    try { out = h.sh(body) + '\n'; } finally { h.cleanup(); }
+  } else {
+    const b = makeBox({ units: [] });
+    const e = { ...b.env };
+    assertContained({ home: b.home, env: e });
+    const r = spawnSyncGroup(BASH, ['-c', `. "$1"\n${body}`, 'plist-under-test', join(REPO, script)], { env: e, encoding: 'utf8', timeout: 45_000 });
+    expect(r.status, r.stderr).toBe(0);
+    out = r.stdout;
+  }
+  const [user, gui] = out.split(`${SPLIT}\n`);
+  return { user: user!, gui: gui! };
+}
+
+const SESSION_RENDER = '_svc_write_session_plist claude-session@demo-a.service || exit 9; cat "$HOME/Library/LaunchAgents/app.ccrc.session.demo-a.plist"';
+
+describe.each(['ccd/ccd', 'ccd/ccrc'] as const)('D-9600 in %s: the session job file says Background when this box runs in user/<uid>', (file) => {
+  it('P1 user/<uid>: one LimitLoadToSessionType Background line, just before ProcessType', () => {
+    const lines = rendered(file, SESSION_RENDER).user.split('\n');
+    expect(lines.filter((l) => /LimitLoadToSessionType/.test(l))).toEqual([SESSION_TYPE_LINE]);
+    expect(lines[lines.indexOf(SESSION_TYPE_LINE) + 1]).toMatch(/^ {2}<key>ProcessType<\/key>/);
+  });
+
+  it('P2 gui/<uid>: no LimitLoadToSessionType and no empty line, and nothing else differs, so a desktop box keeps today\'s bytes', () => {
+    const { user, gui } = rendered(file, SESSION_RENDER);
+    expect(gui).not.toMatch(/LimitLoadToSessionType/);
+    expect(gui.split('\n').slice(0, -1).filter((l) => l.trim() === '')).toEqual([]);
+    expect(gui).toBe(user.replace(SESSION_TYPE_LINE + '\n', ''));
+  });
+});
+
+describe('D-9600 in ccd/ccrc: the console\'s job file says Background when this box runs in user/<uid>', () => {
+  it('P3 user/<uid> adds the one line before ProcessType; gui/<uid> prints today\'s bytes, with nothing else changed', () => {
+    const { user, gui } = rendered('ccd/ccrc', '_inst_plist_server app.ccrc.ccrc "$HOME/.ccrc/logs/app.ccrc.ccrc.log" server /usr/bin:/bin Background');
+    const lines = user.split('\n');
+    expect(lines.filter((l) => /LimitLoadToSessionType/.test(l))).toEqual([SESSION_TYPE_LINE]);
+    expect(lines[lines.indexOf(SESSION_TYPE_LINE) + 1]).toMatch(/^ {2}<key>ProcessType<\/key>/);
+    expect(gui).not.toMatch(/LimitLoadToSessionType/);
+    expect(gui).toBe(user.replace(SESSION_TYPE_LINE + '\n', ''));
+  });
+});
+
+describe('D-9600: every job file the tree writes carries the session type', () => {
+  it.each(['ccd/ccd', 'ccd/ccrc'])('P4 %s: every ProcessType line of a written plist is led by the session type the box runs in', (file) => {
+    const lines = readFileSync(join(REPO, file), 'utf8').split('\n');
+    const writers = lines.filter((l) => /<key>ProcessType<\/key>/.test(l) && !/^\s*#/.test(l));
+    expect(writers.length, 'the plist writers are found').toBeGreaterThan(0);
+    for (const l of writers) expect(l, 'a ProcessType line with no session type before it').toMatch(/^\$\{_svc_st\} {2}<key>ProcessType<\/key>/);
+    // One definition of the line, identical in both copies.
+    expect(fnText(file, '_svc_session_type_to')).toBe(fnText('ccd/ccrc', '_svc_session_type_to'));
   });
 });
 
