@@ -381,7 +381,6 @@ export function RunsPanel({
       // The rows a press drew from what was held before its page failed stay drawn, and are said (review 5061 R3-F1).
       const drew = isOpen ? drawnCount - from : 0;
       sayMore(drew > 0 ? moreShownWords(drew) : null);
-      if (moreLeftFocused.current) focusSurvivor();
       return;
     }
     const added = drawnCount - from;
