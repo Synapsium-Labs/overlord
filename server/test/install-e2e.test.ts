@@ -459,7 +459,7 @@ describe('static pins over the legs\' scripts', () => {
       expect(code).toContain('sudo launchctl enable system/com.openssh.sshd');
       expect(code).toContain('sudo launchctl bootstrap system /System/Library/LaunchDaemons/ssh.plist');
       for (const verb of ['enable system/com.openssh.sshd', 'bootstrap system /System/Library/LaunchDaemons/ssh.plist']) {
-        expect(code, verb).toMatch(new RegExp(`sudo launchctl ${verb.replace(/[./]/g, '\\$&')} \\|\\| `));
+        expect(code, verb).toMatch(new RegExp(`sudo launchctl ${verb.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&')} \\|\\| `));
       }
       expect(code).toMatch(/deadline=\$\(\(SECONDS \+ 30\)\)\n\s*while ! sshd_up/);
       expect(code).toMatch(/sshd_up \|\| \{[^}]*::error::[^}]*exit 1/);

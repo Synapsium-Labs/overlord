@@ -10,7 +10,7 @@
 // `CCRC_LOGIN_OS` is the test seam for the OS name.
 import { describe, it, expect } from 'vitest';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, writeFileSync, rmSync, symlinkSync, readFileSync } from 'node:fs';
+import { mkdirSync, writeFileSync, rmSync, symlinkSync, readFileSync, existsSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { removeTmpFixturesEachTest, mkTmp } from './tmpHelpers.js';
 import { spawnSyncGroup } from './spawnGroup.js';
@@ -18,6 +18,9 @@ import { installDoctorHooks, writeRoster, runDoctor, healthy, anyVerdictFor, lin
 
 removeTmpFixturesEachTest();
 installDoctorHooks();
+
+/** A fixture's record file as text, or '' when the stub never wrote it (what `cat` of a missing file printed). */
+const recordOf = (file: string): string => (existsSync(file) ? readFileSync(file, 'utf8') : '');
 
 const login = (home: string, dir = '.claude'): void => {
   mkdirSync(join(home, dir), { recursive: true });
@@ -97,7 +100,7 @@ describe('ccrc doctor: credentials, the macOS launcher reading', () => {
     const home = box('ccrc-doctor-cred-mac-in-', true);
     const r = runDoctor(home, ['doctor'], { ...darwin, CLAUDE_CODE_OAUTH_TOKEN: 'leak' });
     expect(r.stdout).not.toMatch(/^FAIL credentials/m);
-    const calls = spawnSync('cat', [join(home, 'launcher-calls')], { encoding: 'utf8' }).stdout;
+    const calls = recordOf(join(home, 'launcher-calls'));
     expect(calls).toContain(`oauth=unset dir=${join(home, '.claude')}`);
   });
 
@@ -112,7 +115,7 @@ describe('ccrc doctor: credentials, the macOS launcher reading', () => {
   it('on Linux the launcher is never asked: no file keeps the FAIL even if it would say loggedIn true', () => {
     const home = box('ccrc-doctor-cred-linux-', true);
     expect(runDoctor(home, ['doctor'], { CCRC_LOGIN_OS: 'Linux' }).stdout).toMatch(/^FAIL credentials: claude has no readable token/m);
-    expect(spawnSync('test', ['-e', join(home, 'launcher-calls')]).status).not.toBe(0);
+    expect(existsSync(join(home, 'launcher-calls'))).toBe(false);
   });
 });
 
@@ -269,7 +272,7 @@ describe('account health: the login probe\'s deadline watcher (D-9619)', () => {
         + 'echo \'{"loggedIn": true}\'\n', { mode: 0o755 });
     } });
     expect(stderr, 'the launcher answered loggedIn true, so the probe returned early').toMatch(/claude: refused — OAuth usage probe has no declared setup-token credential/);
-    const calls = spawnSync('cat', [join(home, 'sleep-calls')], { encoding: 'utf8' }).stdout.trim();
+    const calls = recordOf(join(home, 'sleep-calls')).trim();
     expect(calls, 'the watcher never started its sleep, so nothing below would measure anything').not.toBe('');
     const pids = calls.split(/\s+/).map(Number);
     const alive = stillAlive(pids);
@@ -284,7 +287,7 @@ describe('account health: the login probe\'s deadline watcher (D-9619)', () => {
       probe: oneSecondProbe,
       bin: (h) => writeFileSync(join(h, '.local', 'bin', 'claude'),
         '#!/bin/bash\nsleep 25 &\necho $! > "$HOME/launcher-child"\nwait\n', { mode: 0o755 }) });
-    const child = Number(spawnSync('cat', [join(home, 'launcher-child')], { encoding: 'utf8' }).stdout.trim());
+    const child = Number(recordOf(join(home, 'launcher-child')).trim());
     expect(Number.isInteger(child) && child > 0, 'the launcher never started its child').toBe(true);
     const alive = stillAlive([child]);
     reap(alive);
@@ -298,7 +301,7 @@ describe('account health: the login probe\'s deadline watcher (D-9619)', () => {
     const { home, timedOut } = healthRun({ ...mac }, {
       probe: oneSecondProbe, timeoutMs: 30_000,
       bin: (h) => writeFileSync(join(h, '.local', 'bin', 'claude'), '#!/bin/bash\necho $$ > "$HOME/launcher-pid"\nkill -STOP $$\n', { mode: 0o755 }) });
-    const pid = Number(spawnSync('cat', [join(home, 'launcher-pid')], { encoding: 'utf8' }).stdout.trim());
+    const pid = Number(recordOf(join(home, 'launcher-pid')).trim());
     expect(Number.isInteger(pid) && pid > 0, 'the launcher never stopped itself').toBe(true);
     const alive = stillAlive([pid]);
     reap(alive, 'SIGKILL');
