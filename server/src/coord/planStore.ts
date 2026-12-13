@@ -400,7 +400,8 @@ function applyPlanChangesInTx(
       touchEpic(u.id);
     }
     for (const d of changes.epics.drop) {
-      const r = db.prepare("UPDATE plan_epics SET state = 'dropped', droppedWhy = ? WHERE id = ?").run(d.why, d.id);
+      // From a state that is not already dropped only, so a repeated or raced drop changes no row and records no act.
+      const r = db.prepare("UPDATE plan_epics SET state = 'dropped', droppedWhy = ? WHERE id = ? AND state <> 'dropped'").run(d.why, d.id);
       if (r.changes > 0) notePlanActInTx(db, { at: now, session: by, program, kind: 'epic-dropped', ticketId: null, epicId: d.id });
       touchEpic(d.id);
     }
@@ -437,7 +438,8 @@ function applyPlanChangesInTx(
     for (const d of changes.tickets.drop) {
       const before = ticketById(db, d.id);
       if (before === null) continue;
-      const r = db.prepare("UPDATE plan_tickets SET state = 'dropped', droppedWhy = ? WHERE id = ?").run(d.why, d.id);
+      // From a state that is not already dropped only, as the epic drop above.
+      const r = db.prepare("UPDATE plan_tickets SET state = 'dropped', droppedWhy = ? WHERE id = ? AND state <> 'dropped'").run(d.why, d.id);
       if (r.changes > 0) notePlanActInTx(db, { at: now, session: by, program, kind: 'ticket-dropped', ticketId: d.id, epicId: before.epicId });
       touchEpic(before.epicId);
     }
@@ -497,7 +499,10 @@ export function writePhaseRef(db: DatabaseSync, w: PhaseRefWrite, by: string, no
     // word (a session's id, or a non-session writer's own word that no session id equals).
     const act = (phaseId: number, kind: PlanActKind, ticketId: number | null, epicId: number | null): void => {
       const p = db.prepare('SELECT program FROM plan_phases WHERE id = ?').get(phaseId) as { program: string } | undefined;
-      if (p !== undefined) notePlanActInTx(db, { at: now, session: by, program: p.program, kind, ticketId, epicId });
+      // A change with no phase row to name its programme is refused, and the transaction rolls back (review 5906 F7): the
+      // change never commits without its act.
+      if (p === undefined) throw new Error(`plan store: no phase ${phaseId} to name the programme of a ${kind} act`);
+      notePlanActInTx(db, { at: now, session: by, program: p.program, kind, ticketId, epicId });
     };
     if (w.kind === 'insert') {
       const r = db.prepare('INSERT INTO plan_phase_refs (phaseId, kind, refId) VALUES (?, ?, ?) ON CONFLICT(phaseId, kind, refId) DO NOTHING')
@@ -510,7 +515,10 @@ export function writePhaseRef(db: DatabaseSync, w: PhaseRefWrite, by: string, no
     } else if (w.kind === 'carry') {
       const a = db.prepare(
         "INSERT INTO plan_phase_refs (phaseId, kind, refId, carriedTo, carriedAt) VALUES (?, 'ticket', ?, ?, ?) "
-        + 'ON CONFLICT(phaseId, kind, refId) DO UPDATE SET carriedTo = excluded.carriedTo, carriedAt = excluded.carriedAt',
+        // Only a reference not already carried to `to` is updated, so a repeated or raced carry changes no row and records no
+        // act (review 5906 F3: an unconditional upsert always counts a change).
+        + 'ON CONFLICT(phaseId, kind, refId) DO UPDATE SET carriedTo = excluded.carriedTo, carriedAt = excluded.carriedAt '
+        + 'WHERE plan_phase_refs.carriedTo IS NOT excluded.carriedTo',
       ).run(w.fromPhaseId, w.ticketId, w.toPhaseId, now);
       const b = db.prepare("INSERT INTO plan_phase_refs (phaseId, kind, refId) VALUES (?, 'ticket', ?) ON CONFLICT(phaseId, kind, refId) DO NOTHING")
         .run(w.toPhaseId, w.ticketId);

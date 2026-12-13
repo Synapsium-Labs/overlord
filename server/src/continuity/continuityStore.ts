@@ -1,6 +1,6 @@
 // L3 adapter: the start report's table and the generations' (Overlord spec §3.3.11, H12, W1a), the card's and the notes'
 // (§3.3.3, §3.3.2; each its own section below), and the probes' (§3.3.5, the last section). `continuity_starts` has one writer, `insertStart`, and its reads:
-// `startsSince` (the generations lane's), `anyStart` (the first-run panel's), `startsOf`, and the act-key claim's `newestMintedStartOf` and `startByNonce`; `continuity_generations` and `continuity_cursor` are written only through the
+// `startsSince` (the generations lane's), `anyStart` (the first-run panel's), `startsOf`, `startById`, the card lead rule's `firstStartSince`, and the act-key claim's `newestMintedStartOf` and `startByNonce`; `continuity_generations` and `continuity_cursor` are written only through the
 // generation functions below, by the generations lane. `CoordStore` keeps one-line delegates of the same names. Nothing
 // here decides: the door (`routes.ts`) validates, the lane's deciders decide, and this file records and measures.
 // The renewal readings' section (W1, PR A) reads the closed-book spot probes by class and keeps the daily backstop's row,
@@ -10,7 +10,7 @@ import {
   GENERATION_STATES, HOLD_OFF_MS, STATE_DEADLINE_S, isBookState, isGenerationOutcome, isGenerationState, isNoteKeyKind, isNoteKind,
   isProbeClass, isProbeGrade, isProbeRoundKind, isRenewalTrigger, isTriggerClass, handoverNoteFrom, startSourceOf, type BookState, type ContinuityReadDoor,
   type GenerationOutcome, type GenerationState, type HandoverNote, type NoteKey, type NoteKind, type ProbeClass,
-  type ProbeGrade, type ProbeRoundKind, type RenewalTrigger, type StartRow, type TriggerClass,
+  type ProbeGrade, type ProbeRoundKind, type RenewalTrigger, type StartRow, type StartSource, type TriggerClass,
 } from '../../../shared/continuity.js';
 import { isFleetRole, type FleetRole } from '../../../shared/fleetRoles.js';
 import { RESTART_OUTCOMES } from '../../../shared/overlord-readiness.js';
@@ -166,6 +166,21 @@ export function startById(db: DatabaseSync, id: number): StartRead {
     const row = stmt(db,
       'SELECT id, sessionId, reportId, uuid, source, model, rowIncarnation, reportedAt, receivedAt FROM continuity_starts WHERE id = ?',
     ).get(id) as unknown as (Omit<StartRow, 'source'> & { source: string }) | undefined;
+    return { ok: true, row: row === undefined ? null : { ...row, source: startSourceOf(row.source) } };
+  } catch (e) {
+    return { ok: false, detail: `continuity_starts read failed: ${e instanceof Error ? e.message : String(e)}` };
+  }
+}
+
+/** The session's first start of `source` the server received after `since`, both on the server's clock (`receivedAt`), with
+ *  no window: the card lead rule's compaction read (coordinator unattended work M1-2, review 5906 F4), which `startsOf`'s
+ *  newest-N window would cut after many starts. `row: null` is none; a failed read answers ok: false. */
+export function firstStartSince(db: DatabaseSync, sessionId: string, source: StartSource, since: number): StartRead {
+  try {
+    const row = stmt(db,
+      'SELECT id, sessionId, reportId, uuid, source, model, rowIncarnation, reportedAt, receivedAt FROM continuity_starts '
+      + 'WHERE sessionId = ? AND source = ? AND receivedAt > ? ORDER BY receivedAt, id LIMIT 1',
+    ).get(sessionId, source, since) as unknown as (Omit<StartRow, 'source'> & { source: string }) | undefined;
     return { ok: true, row: row === undefined ? null : { ...row, source: startSourceOf(row.source) } };
   } catch (e) {
     return { ok: false, detail: `continuity_starts read failed: ${e instanceof Error ? e.message : String(e)}` };

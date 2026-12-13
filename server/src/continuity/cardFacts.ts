@@ -49,7 +49,7 @@ import { timerPreview } from './timers.js';
 /** The store reads the gatherer makes, declared by this consumer. */
 export type CardFactsCoord = Pick<CoordStore, 'bindingsOf' | 'bindingRunsOf' | 'openCoordinatorIds' | 'run' | 'activeClaims'
   | 'outstandingMailFor' | 'itemsFor' | 'goalsFor' | 'liveNotes' | 'claimsProgramme' | 'itemById' | 'liveGenerations'
-  | 'checkpointBefore' | 'pendingTimersOf' | 'designationRead' | 'faceSettings' | 'faceNames' | 'firstMoveSince' | 'startsOf'>;
+  | 'checkpointBefore' | 'pendingTimersOf' | 'designationRead' | 'faceSettings' | 'faceNames' | 'firstMoveSince' | 'startById' | 'firstStartSince'>;
 
 export interface CardFactsDeps {
   readonly coord: CardFactsCoord;
@@ -137,16 +137,17 @@ function workStateFactOf(
   });
 }
 
-/** How many of a session's newest starts the lead rule looks through for a compaction. */
-const LEAD_STARTS_LIMIT = 50;
 const LEAD_UNREAD_WHAT = 'whether this generation has moved since its start';
 
 /** What ended the handover's lead since the generation's start, or that it could not be read (never folded into "nothing yet"):
  *  the earliest of the session's first move in any of the programmes (`firstMoveSince`, the one reader of moves) and its first
- *  compaction start after `since`. Until R1 stores a start scope, M1's lead rule reads any act of the session (`UNSCOPED`; spec
- *  2026-12-12 §10.1, revision 2 review round 4). Decides nothing: the rule that a move ends the lead is the renderer's. */
+ *  compaction start received after `since` (`firstStartSince`, with no window: review 5906 F4). `since` is the start row's
+ *  `receivedAt`, the server's clock, the clock every move and compaction is compared on (review 5906 F2; never the hook's
+ *  `startReportedAt`, as `hookReportStore.ts` says of every floor). Until R1 stores a start scope, M1's lead rule reads any act
+ *  of the session (`UNSCOPED`; spec 2026-12-12 §10.1, revision 2 review round 4). Decides nothing: the rule that a move ends
+ *  the lead is the renderer's. */
 export function leadMoveOf(
-  coord: Pick<CoordStore, 'firstMoveSince' | 'startsOf'>, id: string, programmes: readonly string[], since: number,
+  coord: Pick<CoordStore, 'firstMoveSince' | 'firstStartSince'>, id: string, programmes: readonly string[], since: number,
 ): { readonly ok: true; readonly moved: CardNextSteps['moved'] } | { readonly ok: false } {
   try {
     let best: NonNullable<CardNextSteps['moved']> | null = null;
@@ -154,11 +155,10 @@ export function leadMoveOf(
       const m = coord.firstMoveSince({ session: id, program, from: since, until: null, scope: UNSCOPED });
       if (m !== null && (best === null || m.at < best.at)) best = { at: m.at, by: 'move' };
     }
-    const starts = coord.startsOf(id, LEAD_STARTS_LIMIT);
-    if (!starts.ok) return { ok: false };
-    for (const s of starts.rows) {
-      if (s.source === 'compact' && s.reportedAt > since && (best === null || s.reportedAt < best.at)) best = { at: s.reportedAt, by: 'compaction' };
-    }
+    const compaction = coord.firstStartSince(id, 'compact', since);
+    if (!compaction.ok) return { ok: false };
+    const s = compaction.row;
+    if (s !== null && (best === null || s.receivedAt < best.at)) best = { at: s.receivedAt, by: 'compaction' };
     return { ok: true, moved: best };
   } catch {
     return { ok: false };
@@ -389,7 +389,8 @@ export async function gatherCardFacts(deps: CardFactsDeps, who: NoteKeysCaller, 
   const workState = role.renderer === 'none' ? undefined : workStateFactOf(deps, id, role.incarnation, binding);
 
   // The next steps (coordinator unattended work M1-2): the coordinator renderer's only, so no other card's facts, snapshot JSON
-  // or id move. `since` is the live generation's start; the programmes are the ledger's. Any read that fails is unmeasured.
+  // or id move. `since` is the live generation's start as the server received it (its start row's `receivedAt`, read by id);
+  // the programmes are the ledger's. Any read that fails, or a start row that is gone, is unmeasured.
   const nextSteps = role.renderer !== 'coordinator' ? undefined : ((): Fact<CardNextSteps> => {
     try {
       if (designation === 'unmeasured') return unmeasured(LEAD_UNREAD_WHAT);
@@ -399,8 +400,11 @@ export async function gatherCardFacts(deps: CardFactsDeps, who: NoteKeysCaller, 
       const live = gens.rows.find((g) => g.identity === identity);
       if (live === undefined) return read({ since: null, moved: null });
       if (ledger.kind === 'unmeasured') return unmeasured(LEAD_UNREAD_WHAT);
-      const lead = leadMoveOf(coord, id, ledger.value.map((p) => p.slug), live.startReportedAt);
-      return lead.ok ? read({ since: live.startReportedAt, moved: lead.moved }) : unmeasured(LEAD_UNREAD_WHAT);
+      const start = coord.startById(live.startId);
+      if (!start.ok || start.row === null) return unmeasured(LEAD_UNREAD_WHAT);
+      const since = start.row.receivedAt;
+      const lead = leadMoveOf(coord, id, ledger.value.map((p) => p.slug), since);
+      return lead.ok ? read({ since, moved: lead.moved }) : unmeasured(LEAD_UNREAD_WHAT);
     } catch {
       return unmeasured(LEAD_UNREAD_WHAT);
     }

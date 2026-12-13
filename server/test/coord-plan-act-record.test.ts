@@ -78,6 +78,26 @@ describe('the put writes its acts, in its own transaction', () => {
     ]);
   });
 
+  it('a repeated ticket drop and a repeated epic drop change no row and write no second act (review 5906 F3)', () => {
+    seed();
+    const drops = (): PlanChanges => changes({
+      epics: { insert: [], update: [], drop: [{ id: idOf('plan_epics', 'e2'), why: 'first' }] },
+      tickets: { insert: [], update: [], drop: [{ id: idOf('plan_tickets', 'tb'), why: 'first' }] },
+    });
+    put(drops(), 'session-a', 130);
+    const rows = (): unknown => [
+      db.prepare("SELECT state, droppedWhy FROM plan_epics WHERE key = 'e2'").get(), db.prepare("SELECT state, droppedWhy FROM plan_tickets WHERE key = 'tb'").get(),
+    ];
+    const after = rows();
+    // The same drops again, straight through the writer (the put's own verdict would stop most repeats earlier).
+    const again = drops();
+    again.epics.drop[0]!.why = 'second';
+    again.tickets.drop[0]!.why = 'second';
+    put(again, 'session-b', 131);
+    expect(rows()).toEqual(after);
+    expect(kinds()).toEqual(['epic-dropped', 'ticket-dropped']);
+  });
+
   it('the put writes no kind that belongs to another door', () => {
     seed();
     addPhases(['p1'], [{ phaseKey: 'p1', kind: 'ticket', key: 'ta' }]);
@@ -140,6 +160,34 @@ describe('plan phase-ref writes its act, in its own transaction', () => {
     writePhaseRef(db, w, 'session-b', 230);
     writePhaseRef(db, w, 'session-b', 231);
     expect(kinds()).toEqual(['ref-added']);
+  });
+
+  it('a change whose phase row cannot be read throws and rolls back rather than committing without its act (review 5906 F7)', () => {
+    seed();
+    // The foreign key normally refuses such a row first; with it off, the act's own read of the phase is what refuses.
+    db.exec('PRAGMA foreign_keys = OFF');
+    try {
+      expect(() => writePhaseRef(db, { kind: 'insert', phaseId: 999, refKind: 'ticket', refId: idOf('plan_tickets', 'ta') }, 'session-b', 235))
+        .toThrow(/no phase 999/);
+    } finally {
+      db.exec('PRAGMA foreign_keys = ON');
+    }
+    expect(db.prepare('SELECT COUNT(*) AS n FROM plan_phase_refs').get()).toEqual({ n: 0 });
+    expect(acts()).toEqual([]);
+  });
+
+  it('a repeated carry to the same phase changes no row and writes no second act (review 5906 F3)', () => {
+    seed(); addPhases(['p1', 'p2', 'p3'], [{ phaseKey: 'p1', kind: 'ticket', key: 'ta' }]); db.exec('DELETE FROM coord_plan_acts');
+    const w = { kind: 'carry', fromPhaseId: idOf('plan_phases', 'p1'), toPhaseId: idOf('plan_phases', 'p2'), ticketId: idOf('plan_tickets', 'ta') } as const;
+    writePhaseRef(db, w, 'session-b', 240);
+    const refs = (): unknown => db.prepare('SELECT phaseId, kind, refId, carriedTo, carriedAt FROM plan_phase_refs ORDER BY id').all();
+    const after = refs();
+    writePhaseRef(db, w, 'session-b', 241);
+    expect(refs()).toEqual(after);       // the carry's time stays the first one's
+    expect(kinds()).toEqual(['carry']);
+    // A carry of the same reference on to another phase is a change, and its own act.
+    writePhaseRef(db, { ...w, toPhaseId: idOf('plan_phases', 'p3') }, 'session-b', 242);
+    expect(kinds()).toEqual(['carry', 'carry']);
   });
 
   it('the door writes no kind that belongs to another door', () => {

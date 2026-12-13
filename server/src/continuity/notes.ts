@@ -14,7 +14,7 @@
 import { TERMINAL_RUN_STATES, type RunState } from '../../../shared/api.js';
 import { TOOL_RESULT_CUT_BYTES } from '../../../shared/continuity-card.js';
 import {
-  HANDOVER_MAX_BYTES, HANDOVER_TONE_MAX_CHARS, KEY_FACTS, NOTES_CAP, isBlankText, mapHandoverText, type GenerationState, type HandoverNote, type KeyFact, type NoteKey, type NoteKind,
+  HANDOVER_MAX_BYTES, KEY_FACTS, NOTES_CAP, isBlankText, mapHandoverText, type GenerationState, type HandoverNote, type KeyFact, type NoteKey, type NoteKind,
 } from '../../../shared/continuity.js';
 import { OPEN_ITEM_STATES, type ItemState } from '../../../shared/ledgers.js';
 import { NOTE_REFUSALS, type NoteRefusal } from '../../../shared/refusal.js';
@@ -133,12 +133,12 @@ export type HandoverVerdict =
   | { readonly ok: true; readonly cleaned: HandoverNote; readonly dropped: number }
   | { readonly ok: false; readonly refusal: typeof NOTE_REFUSALS.referenceUnknown | typeof NOTE_REFUSALS.tooLong | 'unmeasured' };
 
-/** Is a handover over a cap: a field, the tone, the counts, or its whole JSON in bytes? */
+/** Is a handover over a cap: a free text over its field's cap (each field and its cap read through the one reader, so a new
+ *  field is checked with no edit here: review 5906 F5), the counts, or its whole JSON in bytes? */
 function handoverOverCap(h: HandoverNote): boolean {
-  return h.threads.length > NOTES_CAP.count || h.cautions.length > NOTES_CAP.count
-    || h.threads.some((t) => overCap(t.waitsOn, NOTES_CAP.chars) || overCap(t.next, NOTES_CAP.chars))
-    || h.cautions.some((c) => overCap(c, NOTES_CAP.chars)) || overCap(h.tone, HANDOVER_TONE_MAX_CHARS)
-    || (h.resume !== undefined && overCap(h.resume, NOTES_CAP.chars))
+  let fieldOver = false;
+  mapHandoverText(h, (s, cap) => { if (overCap(s, cap)) fieldOver = true; return s; });
+  return fieldOver || h.threads.length > NOTES_CAP.count || h.cautions.length > NOTES_CAP.count
     || utf8Bytes(JSON.stringify(h)) > HANDOVER_MAX_BYTES;
 }
 

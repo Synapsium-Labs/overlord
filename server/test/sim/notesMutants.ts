@@ -40,9 +40,12 @@ const NOTE_VERDICT_SET: MutantSet<typeof NotesModule> = {
 const HANDOVER_VERDICT_SET: MutantSet<typeof NotesModule> = {
   modulePath: NOTES_TS,
   mutants: [
-    { id: 'H1 the tone cap off by one', old: 'overCap(h.tone, HANDOVER_TONE_MAX_CHARS)', new: 'overCap(h.tone, HANDOVER_TONE_MAX_CHARS + 1)' },
-    { id: 'H2 the tone unchecked', old: ' || overCap(h.tone, HANDOVER_TONE_MAX_CHARS)\n', new: '\n' },
-    { id: 'H3 cautions unchecked', old: '    || h.cautions.some((c) => overCap(c, NOTES_CAP.chars))', new: '    ' },
+    // H1 and H2 mutate the field-cap check: each free text and its field's cap now come from the one reader
+    // (`shared/continuity.ts#readHandoverNote`, through `mapHandoverText`; review 5906 F5), so the per-field caps live there and
+    // the cases pin them; here the check over every field can be dropped or loosened by one. (H3, the cautions' own check, went
+    // with the per-field list into the reader.)
+    { id: 'H1 a field over its cap accepted', old: 'if (overCap(s, cap)) fieldOver = true; return s;', new: 'return s;' },
+    { id: 'H2 every field cap off by one', old: 'if (overCap(s, cap)) fieldOver', new: 'if (overCap(s, cap + 1)) fieldOver' },
     { id: 'H4 the thread count unchecked', old: 'h.threads.length > NOTES_CAP.count || ', new: '' },
     { id: 'H5 the caution count unchecked', old: ' || h.cautions.length > NOTES_CAP.count', new: '' },
     { id: 'H6 a missing reference fact accepted', old: "  if (refs.length !== h.threads.length) return { ok: false, refusal: 'unmeasured' };\n", new: '' },

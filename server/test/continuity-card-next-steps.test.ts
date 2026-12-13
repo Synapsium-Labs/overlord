@@ -121,7 +121,22 @@ describe('the Next steps block, rendered', () => {
     expect(trimmed.text.match(/Left out [^\n]*/)![0]).not.toContain('next-steps');
   });
 
-  it('past its byte budget it lists by id with a count, never cutting a line', () => {
+  it('at its byte budget exactly the lines are listed whole; one byte past it they are listed by id', () => {
+    // Review 5906 F8: the `<=` boundary. One note, no resume or thread: the block's lines are that note's line alone.
+    const lineOf = (next: string): string => `note 1 (thread, on run 11): next: ${next}; waits on: the review`;
+    const fill = 'y'.repeat(NEXT_STEPS_CAP_BYTES - lineOf('').length);
+    expect(Buffer.byteLength(lineOf(fill))).toBe(NEXT_STEPS_CAP_BYTES);
+    const at = nextOf(renderCard('coordinator', facts({ nextSteps: leading, notes: read([noteOf(1, AT - 5, fill)]) }))).text;
+    expect(at).toContain(lineOf(fill));
+    expect(at).not.toContain('listed by id');
+    expect(at).not.toContain('(Cut at');
+    const past = nextOf(renderCard('coordinator', facts({ nextSteps: leading, notes: read([noteOf(1, AT - 5, `${fill}y`)]) }))).text;
+    expect(past).toContain(`Next steps past this block's budget of ${NEXT_STEPS_CAP_BYTES} bytes, listed by id (1 item(s)):`);
+    expect(past).toContain('notes: 1');
+    expect(past).not.toContain(fill);
+  });
+
+  it('past its byte budget it lists the resume and notes by id with a count, with no line of theirs cut', () => {
     const notes = Array.from({ length: 40 }, (_, i) => noteOf(100 + i, AT - i, `step ${i} ${'y'.repeat(200)}`));
     const t = nextOf(renderCard('coordinator', facts({ checkpoint: read(cpOf()), nextSteps: leading, notes: read(notes) }))).text;
     expect(t).toContain(`Next steps past this block's budget of ${NEXT_STEPS_CAP_BYTES} bytes, listed by id (42 item(s)):`);
@@ -131,7 +146,7 @@ describe('the Next steps block, rendered', () => {
     expect(t).toContain('ccrc-api note list lane-a-project-a --before <id+1> --limit 1');
     expect(t).not.toContain('yyyy');
     expect(t).not.toContain('(Cut at');
-    // At the budget exactly the lines are listed whole.
+    // Well under the budget the lines are listed whole.
     const small = nextOf(renderCard('coordinator', facts({ nextSteps: leading, notes: read(notes.slice(0, 3)) }))).text;
     expect(small).toContain('step 0 ');
     expect(small).not.toContain('listed by id');
@@ -168,10 +183,46 @@ describe('the Next steps block, rendered', () => {
     expect(t).toContain('Could not read whether this generation has moved since its start; the handover note\'s resume and threads stay here.');
   });
 
-  it('an unmeasured checkpoint or notes fact is its own kept line, never an empty block', () => {
+  // Review 5906 F1: an unread fact is never "none" inside the block (no overloaded null).
+  const CP_UNREAD = 'Could not read the checkpoint, so the handover note\'s resume and threads cannot be listed here.';
+  const NOTES_UNREAD = 'Could not read the notes, so the live notes cannot be listed here.';
+
+  it('both facts unmeasured: the block says it could not read either, and never that nothing is recorded', () => {
     const s = renderCard('coordinator', facts({ checkpoint: unmeasured('the checkpoint'), notes: unmeasured('the notes'), nextSteps: leading }));
     expect(s.map((x) => x.text).join('\n')).toContain('Could not read the notes.');
-    expect(nextOf(s).text).toContain('No resume, parked thread or live note is recorded.');
+    const t = nextOf(s).text;
+    expect(t).toContain(CP_UNREAD);
+    expect(t).toContain(NOTES_UNREAD);
+    expect(t).not.toContain('is recorded');
+  });
+
+  it('the checkpoint alone unmeasured: the block says so, lists the notes it read, and names only the notes as absent', () => {
+    const none = nextOf(renderCard('coordinator', facts({ checkpoint: unmeasured('the checkpoint'), nextSteps: leading }))).text;
+    expect(none).toContain(CP_UNREAD);
+    expect(none).not.toContain(NOTES_UNREAD);
+    expect(none).toContain('No live note is recorded.');
+    expect(none).not.toContain('resume, parked thread');
+    const some = nextOf(renderCard('coordinator', facts({ checkpoint: unmeasured('the checkpoint'), nextSteps: leading, notes: read([noteOf(3, AT - 5, 'file it')]) }))).text;
+    expect(some).toContain(CP_UNREAD);
+    expect(some).toContain('note 3 (thread, on run 11): next: file it');
+    // After the lead ended the block lists no resume or thread, so an unread checkpoint changes nothing here.
+    const moved = nextOf(renderCard('coordinator', facts({ checkpoint: unmeasured('the checkpoint'), nextSteps: movedBy('move') }))).text;
+    expect(moved).not.toContain(CP_UNREAD);
+    expect(moved).toContain('No live note is recorded.');
+  });
+
+  it('the notes alone unmeasured: the block says so, lists the resume and threads it read, and names only them as absent', () => {
+    const none = nextOf(renderCard('coordinator', facts({ notes: unmeasured('the notes'), nextSteps: leading }))).text;
+    expect(none).toContain(NOTES_UNREAD);
+    expect(none).not.toContain(CP_UNREAD);
+    expect(none).toContain('No resume or parked thread is recorded.');
+    expect(none).not.toContain('live note is recorded');
+    const some = nextOf(renderCard('coordinator', facts({ checkpoint: read(cpOf()), notes: unmeasured('the notes'), nextSteps: leading }))).text;
+    expect(some).toContain(NOTES_UNREAD);
+    expect(some).toContain('resume: open the review first');
+    const moved = nextOf(renderCard('coordinator', facts({ checkpoint: read(cpOf()), notes: unmeasured('the notes'), nextSteps: movedBy('move') }))).text;
+    expect(moved).toContain(NOTES_UNREAD);
+    expect(moved).not.toContain('is recorded');
   });
 
   it('a stored snapshot from before the field still renders, with no block; one with it reads back', () => {
@@ -209,9 +260,9 @@ const deps = (coord: CoordStore): CardFactsDeps => ({
 });
 let reports = 0;
 /** A recorded start and the generation minted from it (live), ending the identity's live one with `outcome`. */
-function mint(c: CoordStore, outcome: GenerationOutcome, startReportedAt = SINCE): number {
+function mint(c: CoordStore, outcome: GenerationOutcome, startReportedAt = SINCE, receivedAt = startReportedAt): number {
   reports += 1;
-  const s = c.insertStart({ sessionId: ME, reportId: `n-${reports}`, uuid: 'u', source: 'clear', model: null, rowIncarnation: null, reportedAt: startReportedAt, receivedAt: startReportedAt });
+  const s = c.insertStart({ sessionId: ME, reportId: `n-${reports}`, uuid: 'u', source: 'clear', model: null, rowIncarnation: null, reportedAt: startReportedAt, receivedAt });
   if (!s.ok) throw new Error('start');
   const gens = c.liveGenerations();
   if (!gens.ok) throw new Error(gens.detail);
@@ -313,7 +364,9 @@ describe('gatherCardFacts: the next steps fact', () => {
     expect(leadOf((await gather(c)).facts).moved).toEqual({ at: SINCE + 20, by: 'compaction' });
   });
 
-  it('a plan act of the session is a move, and a ticket closed by plan ticket-done takes the resume and threads out', async () => {
+  /** A coordinator with a renewed handover and one plan ticket of prog-a, put by another session before the start (a put of
+   *  new rows records no act). */
+  function withTicket(): { c: CoordStore; ticketId: number } {
     const c = store();
     renewedWithHandover(c);
     coordinator(c);
@@ -321,8 +374,28 @@ describe('gatherCardFacts: the next steps fact', () => {
       epics: { insert: [{ key: 'e1', project: 'project-a', waves: [1], ordinal: 1, title: 'e1', summary: 's' }], update: [], drop: [] },
       tickets: { insert: [{ program: null, epicKey: 'e1', checkpointKey: null, key: 'ta', kind: 'work', title: 'ta', body: 'b', project: 'project-a', source: 'plan' }], update: [], drop: [] } };
     applyPlanChanges(c.db, 'prog-a', changes, 'someone-else', 50, { home: 'project-a', title: 'prog-a', state: 'paused' } as never);
-    const ticketId = (c.db.prepare("SELECT id FROM plan_tickets WHERE key = 'ta'").get() as { id: number }).id;
-    expect(leadOf((await gather(c)).facts).moved).toBeNull();     // another session's put, and before the start
+    return { c, ticketId: (c.db.prepare("SELECT id FROM plan_tickets WHERE key = 'ta'").get() as { id: number }).id };
+  }
+  const dropTicket = (c: CoordStore, ticketId: number, by: string, at: number): void =>
+    applyPlanChanges(c.db, 'prog-a', { ...NO_PLAN_CHANGES(), tickets: { insert: [], update: [], drop: [{ id: ticketId, why: 'w' }] } }, by, at, null);
+  const actCount = (c: CoordStore): number => (c.db.prepare('SELECT COUNT(*) AS n FROM coord_plan_acts').get() as { n: number }).n;
+
+  it('another session\'s plan act after the start is no move', async () => {
+    const { c, ticketId } = withTicket();
+    dropTicket(c, ticketId, 'someone-else', SINCE + 20);
+    expect(actCount(c)).toBe(1);
+    expect(leadOf((await gather(c)).facts).moved).toBeNull();
+  });
+
+  it('the session\'s own plan act before the start is no move', async () => {
+    const { c, ticketId } = withTicket();
+    dropTicket(c, ticketId, ME, SINCE - 10);
+    expect(actCount(c)).toBe(1);
+    expect(leadOf((await gather(c)).facts).moved).toBeNull();
+  });
+
+  it('the session\'s ticket closed through `markTicketDone` (the ticket-done door\'s writer) after the start is a move', async () => {
+    const { c, ticketId } = withTicket();
     markTicketDone(c.db, ticketId, { pr: 12 } as never, ME, SINCE + 30);
     expect(leadOf((await gather(c)).facts).moved).toEqual({ at: SINCE + 30, by: 'move' });
   });
@@ -350,8 +423,45 @@ describe('gatherCardFacts: the next steps fact', () => {
     const d = store();
     mint(d, 'renewed');
     coordinator(d);
-    d.startsOf = () => ({ ok: false, detail: 'x' });
+    d.firstStartSince = () => ({ ok: false, detail: 'x' });
     expect((await gather(d)).facts.nextSteps).toEqual({ kind: 'unmeasured', what: 'whether this generation has moved since its start' });
+    // The live generation's start row read by id: a failed read, and a row that is gone, are unmeasured too.
+    const e = store();
+    mint(e, 'renewed');
+    coordinator(e);
+    e.startById = () => ({ ok: false, detail: 'x' });
+    expect((await gather(e)).facts.nextSteps).toEqual({ kind: 'unmeasured', what: 'whether this generation has moved since its start' });
+    e.startById = () => ({ ok: true, row: null });
+    expect((await gather(e)).facts.nextSteps).toEqual({ kind: 'unmeasured', what: 'whether this generation has moved since its start' });
+  });
+
+  it('the lead is bounded on the server\'s clock: a hook clock behind it never lets a prior generation\'s move end the lead', async () => {
+    // Review 5906 F2. The hook reports the start 1,000 ms early (its clock is behind); the server received it at SINCE. A run
+    // the session opened at SINCE - 500 on the server's clock came before this generation's start, so it is no move.
+    const c = store();
+    mint(c, 'renewed', SINCE - 1_000, SINCE);
+    const runId = coordinator(c);
+    c.db.prepare('UPDATE runs SET openedAt = ? WHERE id = ?').run(SINCE - 500, runId);
+    expect(leadOf((await gather(c)).facts)).toEqual({ since: SINCE, moved: null });
+    // A compaction the hook stamps inside the skew but the server received before the start is no end either.
+    c.insertStart({ sessionId: ME, reportId: 'cmp-skew', uuid: 'u', source: 'compact', model: null, rowIncarnation: null, reportedAt: SINCE - 200, receivedAt: SINCE - 100 });
+    expect(leadOf((await gather(c)).facts).moved).toBeNull();
+    // And a move the server records after the start ends it.
+    c.db.prepare('UPDATE runs SET openedAt = ? WHERE id = ?').run(SINCE + 10, runId);
+    expect(leadOf((await gather(c)).facts).moved).toEqual({ at: SINCE + 10, by: 'move' });
+  });
+
+  it('finds the first compaction after the start however many starts follow it', async () => {
+    // Review 5906 F4: more than fifty later starts must not push the first compaction out of view.
+    const c = store();
+    mint(c, 'renewed');
+    coordinator(c);
+    c.insertStart({ sessionId: ME, reportId: 'cmp-first', uuid: 'u', source: 'compact', model: null, rowIncarnation: null, reportedAt: SINCE + 1, receivedAt: SINCE + 1 });
+    for (let i = 0; i < 60; i += 1) {
+      const source = i % 2 === 0 ? 'resume' : 'compact';
+      c.insertStart({ sessionId: ME, reportId: `later-${i}`, uuid: 'u', source, model: null, rowIncarnation: null, reportedAt: SINCE + 100 + i, receivedAt: SINCE + 100 + i });
+    }
+    expect(leadOf((await gather(c)).facts).moved).toEqual({ at: SINCE + 1, by: 'compaction' });
   });
 
   it('no live generation reads since null and no move; an unreadable generation list is unmeasured', async () => {
