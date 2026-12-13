@@ -8,7 +8,7 @@
 // card the Overlord already acted on. No act text is read. An unreadable move list or act is `unmeasured`, never an empty answer.
 import { ACT_SETTLED_STATES } from '../../../shared/overlordActs.js';
 import { actById } from './overlordActsStore.js';
-import { movesOf, type RequestMoveRow } from './overlordRequestStore.js';
+import { movesOf, ownerAcknowledgedOf, type RequestMoveRow } from './overlordRequestStore.js';
 import type { RacedAct, TapFacts } from './operatorRequestTaps.js';
 
 export type TapFactsRead =
@@ -17,10 +17,10 @@ export type TapFactsRead =
 
 const errText = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 
-/** Inside the door's transaction: the facts of request `id` for a tap that read it at `revision`. */
 /** The handle, named through the store's own reader: this file composes two readers and holds no handle of its own. */
 type Db = Parameters<typeof movesOf>[0];
 
+/** Inside the door's transaction: the facts of request `id` for a tap that read it at `revision`. */
 export function tapFactsOf(db: Db, id: number, revision: number): TapFactsRead {
   let moves: readonly RequestMoveRow[];
   try { moves = movesOf(db, id); } catch (e) { return { kind: 'unmeasured', why: errText(e) }; }
@@ -39,7 +39,8 @@ export function tapFactsOf(db: Db, id: number, revision: number): TapFactsRead {
   return {
     kind: 'measured',
     facts: {
-      ownerAcknowledged: moves.some((m) => m.move === 'acknowledge'),
+      // the move writer's own test, never a second copy of it
+      ownerAcknowledged: ownerAcknowledgedOf(moves),
       lastMove: last === undefined ? null : { move: last.move, actorKind: last.actorKind },
       raced: [...raced.values()],
     },

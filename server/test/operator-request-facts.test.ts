@@ -204,6 +204,15 @@ describe('tapFactsOf: what raced the tap', () => {
     move(db, id, 'relay-held', held, first);
     expect(measured(db, id, rev - 1).raced).toEqual([{ actId: first, toState: 'needs-you' }, { actId: second, toState: 'needs-you' }]);
   });
+
+  it('names an act two moves carry with the NEWEST move\'s state, which decides concurred against superseded', () => {
+    const db = openDb();
+    const id = openRequest(db);
+    const act = writeAct(db);
+    const rev = move(db, id, 'route', { set: { owner: 'prog-a' } }, act);
+    move(db, id, 'needs-you', { actor: 'server', reason: 'two-silent-nudges' }, act);
+    expect(measured(db, id, rev - 1).raced).toEqual([{ actId: act, toState: 'needs-you' }]);
+  });
 });
 
 describe('tapFactsOf: unmeasured', () => {
