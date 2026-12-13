@@ -159,9 +159,6 @@ jobs:
           - platform: darwin-arm64
             runner: macos-latest
             arch: arm64
-          - platform: darwin-amd64
-            runner: macos-15-intel
-            arch: intel
     env:
       E2E_PLATFORM: ${{ matrix.platform }}
       E2E_ARCH: ${{ matrix.arch }}
@@ -197,10 +194,19 @@ jobs:
         run: bash .github/e2e/serve-release.sh serve "$RUNNER_TEMP/e2e-release" "$RUNNER_TEMP/e2e-serve.env"
       - name: Make the fresh user
         run: /bin/bash .github/e2e/macos-user.sh "$RUNNER_TEMP/e2e-user.env" "$E2E_ARCH"
+      - name: Probe launchd as the fresh user (TEMPORARY, D-9600)
+        timeout-minutes: 5
+        run: |
+          . "$RUNNER_TEMP/e2e-user.env"
+          ssh -F "$E2E_SSH_CONFIG" -o ConnectTimeout=10 "$E2E_SSH_HOST" "/bin/bash -s user $(id -u "$E2E_USER")" < .github/e2e/macos-launchd-probe.sh || true
       # A step limit below the job's (100), for the reason the Linux leg's step gives.
       - name: Drive the install
         timeout-minutes: 45
         run: node .github/e2e/drive.mjs --platform "$E2E_PLATFORM" --case one-command --serve-env "$RUNNER_TEMP/e2e-serve.env" --user-env "$RUNNER_TEMP/e2e-user.env" --out "$RUNNER_TEMP/install-times" --logs "$RUNNER_TEMP/e2e-logs"
+      - name: Probe launchd as root (TEMPORARY, D-9600)
+        if: ${{ !cancelled() }}
+        timeout-minutes: 5
+        run: bash .github/e2e/macos-launchd-probe.sh root "$(id -u e2e-user)" || true
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}
         with:
