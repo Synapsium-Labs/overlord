@@ -25,8 +25,11 @@
 //   A'   a first page that proves the end drops to exactly what it measured ........ GREEN, both triggers
 //   A'   a refill that proves the end leaves exactly what was measured ............ GREEN, both triggers
 //   A''  a refill that fails keeps the drawn rows, shows Try again, which re-reads . RED, both triggers: "the rows drawn were
-//        not proven gone: they stay: expected 50 to be greater than or equal to 60" (the failed line, the silent status and
-//        Try again's re-read already hold)
+//        not proven gone: they stay: expected 50 to be greater than or equal to 60"; and the same drop while Try again's retried
+//        page is still being read: "the rows drawn stay while Try again re-reads: expected 50 to be greater than or equal to
+//        60" (the failed line, the silent status and Try again's re-read already hold)
+//   A    no steal: a focused Show more that stays on the page keeps the focus at the first page's answer and at the
+//        refill's ................................................................. GREEN, both triggers
 //   B    Show more removed by a shrink hands the focus to the last drawn row's link . RED, both triggers: "not the page:
 //        expected <body> not to be <body>"
 //   B    a reread that fails hands the focus to Try again ............................ RED, both triggers: the same line
@@ -241,6 +244,27 @@ describe.each(TRIGGERS)('Finished reread: $name', (trigger) => {
     });
   });
 
+  describe('edge A: a focused Show more that stays is not moved', () => {
+    // GREEN on the base, and it must stay green: more rows remain, so the same button is on the page through the whole reread.
+    it('focus on Show more is still on it at the first page\'s answer and at the refill\'s', async () => {
+      const s = await startSixty(trigger);
+      const button = more();
+      button.focus();
+      expect(document.activeElement).toBe(button);
+      const full = [...trigger.top, ...OLD];
+      const page1 = full.slice(0, 50);
+
+      await s.reread();
+      await answerOk(s.find.take(), page1, cursorAt(page1[49]!));
+      expect(moreButton(), 'Show more is on the page at the intermediate answer').toBe(button);
+      expect(document.activeElement, 'at the intermediate answer').toBe(button);
+
+      await answerOk(s.find.take(), full.slice(50), null);
+      expect(moreButton(), 'Show more is on the page at the final answer').toBe(button);
+      expect(document.activeElement, 'at the final answer').toBe(button);
+    });
+  });
+
   describe('edge A\': a genuine shrink still drops rows', () => {
     // GREEN on the base: the read proves the rest are gone, and these guard the fix from keeping rows it must not.
     it('a first page that answers the end with fewer rows than were drawn leaves exactly the rows it measured, at once', async () => {
@@ -303,6 +327,9 @@ describe.each(TRIGGERS)('Finished reread: $name', (trigger) => {
       const again = s.find.take();
       expect(again.nextPage).toBe(true);
       expect(again.q.beforeId).toBe(page1[49]);
+      // While the retried page is still being read the drawn rows hold, as they did through the failure.
+      expect.soft(drawnIds().length, 'the rows drawn stay while Try again re-reads').toBeGreaterThanOrEqual(60);
+      expect.soft(drawnIds()).toEqual(expect.arrayContaining(before.slice(0, 60 - trigger.top.length)));
       await answerOk(again, full.slice(50), null);
 
       const after = drawnIds();
