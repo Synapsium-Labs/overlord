@@ -3,10 +3,10 @@
 // identity and the journal are doubles (`operatorRequestDoorHarness.ts`). Neutral names only.
 import { describe, expect, it } from 'vitest';
 import { OPERATOR_REQUEST_DOORS, OPERATOR_REQUEST_MAIL } from '../../shared/overlordRequests.js';
-import { planRequestMoveInTx } from '../src/coord/overlordRequestStore.js';
+import { planRequestMoveInTx, stampRequestNewsInTx } from '../src/coord/overlordRequestStore.js';
 import { tx } from '../src/coord/tx.js';
 import {
-  OPERATOR_ID, mailOf, makeOperatorRig, moveWithAct, outcomeOf, seedDoneAct, tap, tapAnswerOf, useOperatorRigs, type OperatorRig,
+  NOW, OPERATOR_ID, SECRET, mailOf, makeOperatorRig, moveWithAct, outcomeOf, seedDoneAct, tap, tapAnswerOf, useOperatorRigs, type OperatorRig,
 } from './operatorRequestDoorHarness.js';
 import {
   changedTables, moveRequest, movesOfRequest, openProgrammes, openRequest, rowOf, seedInProgress, seedRouted, tableCounts, useRigs,
@@ -223,6 +223,18 @@ describe('a tap that raced an Overlord or server act', () => {
     expect(a).not.toHaveProperty('raced');
     expect(a.request).toMatchObject({ id, state: 'routed' });
     expect(a.lastMove).toMatchObject({ move: 'route' });
+  });
+
+  it('a refusal names the row and its last move by ids, words and times only: no summary, news or actor id', async () => {
+    const rig = await makeOperatorRig();
+    const id = seedRouted(rig, { summary: 'SUMMARY-WORDS-xyz' });
+    tx(rig.db, () => { stampRequestNewsInTx(rig.db, id, `the token is ${SECRET}`, NOW - 1_000); });
+    const res = await tap(rig, 'confirm', id, { revision: rev(rig, id) });
+    expect(res.statusCode).toBe(409);
+    const a = tapAnswerOf(res);
+    expect(Object.keys(a.request ?? {}).sort()).toEqual(['id', 'revision', 'state', 'takenFrom']);
+    expect(Object.keys(a.lastMove as object).sort()).toEqual(['actorKind', 'at', 'move', 'toState']);
+    for (const text of ['SUMMARY-WORDS-xyz', SECRET, 'lane-a']) expect(res.body).not.toContain(text);
   });
 });
 

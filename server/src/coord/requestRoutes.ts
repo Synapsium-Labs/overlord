@@ -347,6 +347,10 @@ function tapRevisionOf(raw: unknown): number | null {
   return typeof revision === 'number' && Number.isSafeInteger(revision) && revision >= 0 ? revision : null;
 }
 
+/** The request as a tap's answer or refusal names it: its id, state, revision and hold, never its stored text. */
+const tapRequestOf = (r: RequestRow): OperatorTapAnswer['request'] =>
+  ({ id: r.id, state: r.state, revision: r.revision, takenFrom: r.takenFrom });
+
 type TapTxAnswer =
   | { ok: true; applied: boolean; request: RequestRow; outcomes: OperatorTapOutcome[]; mailed?: boolean }
   | { ok: false; word: RouteRefusal; extra: Record<string, unknown> };
@@ -379,8 +383,7 @@ export function registerOperatorRequestRoutes(app: FastifyInstance, deps: Operat
     if (!out.ok) return refuseRoute(reply, out.word, out.extra);
     if (out.applied || out.outcomes.length > 0) deps.emitRequests();
     const answer: OperatorTapAnswer = {
-      ok: true, applied: out.applied,
-      request: { id: out.request.id, state: out.request.state, revision: out.request.revision, takenFrom: out.request.takenFrom },
+      ok: true, applied: out.applied, request: tapRequestOf(out.request),
       outcomes: out.outcomes, ...(out.mailed === undefined ? {} : { mailed: out.mailed }),
     };
     return reply.code(200).send(answer);
@@ -395,8 +398,12 @@ export function registerOperatorRequestRoutes(app: FastifyInstance, deps: Operat
     if (read.kind === 'unmeasured') throw new ReadUnmeasured(read.why);
     const facts = read.facts;
     const plan = operatorTapPlan(door, { state: row.state, takenFrom: row.takenFrom }, facts);
+    // A refusal names the row and its last move by ids, words and times only, as the answer does: never the summary, the close
+    // note, the news or a move's actor id.
+    const last = movesOf(coord.db, id).at(-1);
     const refused = (detail: string): TapTxAnswer => ({ ok: false, word: 'bad-transition', extra: {
-      detail, request: row, lastMove: movesOf(coord.db, id).at(-1) ?? null,
+      detail, request: tapRequestOf(row),
+      lastMove: last === undefined ? null : { move: last.move, actorKind: last.actorKind, toState: last.toState, at: last.at },
       ...(detail === 'raced' ? { raced: facts.raced.map((a) => a.actId) } : {}) } });
     if (plan.kind === 'refuse') return refused(plan.detail);
     const outcomes = racedActOutcomes(plan, door, facts.raced);
