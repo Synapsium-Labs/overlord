@@ -79,7 +79,8 @@ no `decline` does; its time is the first such acknowledge's. Then:
 Peer packets, each a unified diff against main `911164e871`, sent to the claim's holder and applied only after a yes:
 
 - `overlaps.ts`, `overlapsLane.ts` and `programmePairsStore.ts` to the pair-mail run (yes, 61150);
-- `index.ts` and `mutation-floors.json` to the request-doors run (yes, 61166).
+- `index.ts` and `mutation-floors.json` to the request-doors run (yes, 61166);
+- `test/sim/overlapsSets.ts` (LA-4 and LA-8 retargeted) to the pair-mail run.
 
 The applied hunks were compared with each packet and are the same.
 
@@ -99,7 +100,12 @@ plan that defines them is on `main`, because a number above the tree's ledger hi
   nothing in production until request record B's open door lands.
 - **Shared token function (no number).** The overlaps lane computed its ask token inline. That code is now
   `overlaps.ts#goalsAskToken`, and the lane calls it, so the reader cannot drift from the writer. The lane's behaviour is
-  unchanged: its suites and its mutant sets pass.
+  unchanged, and its suites pass. Two mutants of the lane's set, `ASK_GOALS_CONFLICT_SET`'s LA-4 (the hash dropped) and LA-8
+  (the token cut to 8), aimed at the inline text. They are retargeted at the lane's call to `goalsAskToken`, with the same
+  intent, through a third peer packet to the set's holder. No mutant was added or removed, and no floor changed.
+- **The adapter names no handle type (no number).** The coord ring's handle census (`single-definition/core-vocab`) lets only
+  the stores import `node:sqlite`. The adapter only hands the handle to its owners' reads, so it takes the type from them:
+  `type Db = Parameters<typeof newestRecordPartsOf>[0]`.
 - **New store reads (no number).** Three reads were added beside their owners rather than querying their tables from the
   adapter: `pairEpisodeRulings`, `newestRecordPartsOf` and `recordStatesOf`. The adapter has no SQL of its own except through them.
 - **A decline after an acknowledge is unreachable (no number).** Through the request table, a decline needs the request in
@@ -109,6 +115,8 @@ plan that defines them is on `main`, because a number above the tree's ledger hi
   hand-back gives none.
 - **A slip (reported).** One test-fixture edit, a source word `claims` corrected to `claim-history`, was made by a script rather
   than the file tools. Every other edit went through the file tools.
+- **A slip (caught before the push).** The first pass of the floors file was filtered by name and missed the lane's set, so the
+  two stale mutants above were found only by the whole-file run.
 
 ## Mutation table
 
@@ -164,10 +172,15 @@ The adapter's own guards were mutated by hand against `label-sources.test.ts`. E
 From `server/`, one file at a time, through `ccrc test`:
 
 - `label-sources` (32 cases, red first on the missing module, then green);
-- `label-queue-store`;
-- `sim/mutation-floors`: the five new sets, and every overlaps and label queue set;
+- `label-queue-store`, `label-queue-deciders`, `label-queue-lane`;
+- `overlaps-goals-ask`, `overlaps-lane`, `programme-pairs-store`, `programme-pairs-rule` and `overlord-acts-store`;
 - both `tsc` runs;
-- the final gates listed in the PR body.
+- `sim/mutation-floors`, the whole file. Two cases, `pwa/src/face/mood.ts`'s sets, fail their baseline in this environment
+  because the pwa package is not installed here, and this PR touches no pwa file;
+- `deviation-refs`, `anchors`, `citations`, `dtbd`, `docs-grammar`, `topology-clean`, `growth-check`, and every
+  `single-definition` and `rings` suite;
+- not `typecheck-tests`: it type-checks the pwa and agent trees too, and could not load here for the same reason. CI's fast run
+  runs it.
 
 ## Deviations defined
 
