@@ -39,8 +39,10 @@ type Cursor = { beforeAt: number; beforeId: number };
  *  with a next page still to read, keeps those runs at the END of `runs` (`carried` counts them) so a passive re-read never
  *  pulls drawn rows away (desktop polish task 6e). The carry never reads a page. Every reader of the exposed runs sees the carried
  *  ones as it saw them before the re-read: the Finished rows and the fold heading's count, the Claims panel's projects and run
- *  scope, and the head's Resume target; only the panel's page reads count measured runs alone. A first page that answers the end
- *  drops them at once, since the read measured that they are gone. */
+ *  scope, and the head's Resume target; only the panel's page reads and its press decisions count measured runs alone. A first
+ *  page that answers the end drops them at once, since the read measured that they are gone. While the fold is closed no page is
+ *  read, so a carry lasts until the fold opens and its pages are read, or a re-read's first page returns its runs or answers the
+ *  end. */
 export type ClosedRead =
   | { kind: 'loading' }
   | { kind: 'ok'; runs: readonly RunHit[]; next: Cursor | null; more: 'idle' | 'reading' | 'failed';
@@ -79,8 +81,10 @@ function withCarry(measured: readonly RunHit[], carry: Carry): { readonly runs: 
  *  runs so a passive re-read never pulls drawn rows away (desktop polish task 6e). THE CARRY NEVER READS: the hook makes no
  *  page read of its own, and the only page reads are the panel's auto-load and Try again, through `more()`. The panel compares
  *  its drawn count with the MEASURED rows (`carried` says how many of the exposed runs are not), so it reads the next pages at
- *  exactly the moments it did before the carry. A page read that returns a carried run proves it, and one that answers the end of
- *  the pages resolves the whole carry. A first page that answers the end drops the rows at once. A failed
+ *  exactly the moments it did before the carry. A page is read only from a cursor of the current read's own chain: while a re-read's
+ *  first page is out, `more()` reads nothing, and the auto-load reads from the new cursor once it lands (review 5899 F1). A page
+ *  read that returns a carried run proves it, and one that answers the end of the pages resolves the whole carry; a page of a
+ *  superseded chain changes nothing. A first page that answers the end drops the rows at once. A failed
  *  first read keeps nothing it cannot draw and says so; a failed next page keeps the pages held and the carry, and says so
  *  beside Show more. */
 function useClosedWaves(slug: string, key: string, read: FindReader): { read: ClosedRead; retry: () => void; more: () => void } {

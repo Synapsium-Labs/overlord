@@ -10,7 +10,7 @@
 // the row (the coordinator's ruling 4), beside the run link; the run's page keeps Abandon, Reclaim and Keep.
 //
 // FINISHED. Closed runs fold below, 20 rows drawn at a time; Show more draws 20 more, and reads `find`'s next page when the drawn
-// rows reach the end of what is held. A failed read keeps today's sentence and its Try again, under Finished. Show more is never
+// rows reach the end of what is measured (a reread's carried rows count for no read). A failed read keeps today's sentence and its Try again, under Finished. Show more is never
 // disabled, so it keeps the focus while a page reads; its status says what each press added (review 5045 F5).
 //
 // THREE FACTS ARE NOT DRAWN ON THE ROW, deliberately (review 5045; placed exactly in review 5053): the dispatch age and the
@@ -323,9 +323,10 @@ export function RunsPanel({
   // removes it, while it is still the active element, and records that the focus left with it. With no press recorded, the
   // layout effect of that commit consumes the record. With a press recorded, `settle`, the one decider of a recorded press,
   // reads and clears it first, when that press settles; the button stays while its page is awaited, and a fold that closes or
-  // a reread that fails settles the press in the commit that removed the button. The focus goes to the nearest control the
-  // Finished section still has (`focusSurvivor`): Try again on the failed line, else the last drawn row's link, else the fold's
-  // toggle. A focus that was anywhere else when the button went never sets the record, so it is never moved.
+  // a reread that fails settles the press in the passive effect after the commit that removed the button. The focus goes to the
+  // nearest control the Finished section still has (`focusSurvivor`): Try again on the failed line, else the last drawn row's
+  // link, else the fold's toggle. A focus that was anywhere else when the button went never sets the record, and one moved to
+  // another control after the button went and before the settle is never moved either.
   //
   // EACH PRESS IS SAID AGAIN (review 5053 F1). The status is one polite region that never moves; each thing it says is a fresh node,
   // keyed by its own number (the door's live region in `ConnectSheet.tsx` does the same), so a press that adds as many rows as the

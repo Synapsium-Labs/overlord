@@ -19,9 +19,10 @@
 // MEASURED ON THE UNCHANGED BASE (4e55247441), `ccrc test -- ./node_modules/.bin/vitest run --maxWorkers=2 test/finished-reread.test.tsx`;
 // each edge runs once per trigger (a run leaves the live frame, Refresh); RED means the case fails there, GREEN that it passes:
 //   A    keeps the drawn rows through the reread ........ RED, both triggers: "the drawn rows never fall below the 60 the
-//        operator drew: expected 50 to be greater than or equal to 60", the rows past the first page are gone, Show more reads
-//        aria-busy "true" ("expected 'true' not to be 'true'"), and the page's lowest count stays 50. The final rows (after
-//        the next page) and the silent status already hold: only the drop and the busy flag are red.
+//        operator drew: expected 50 to be greater than or equal to 60", the rows past the first page are gone, the carried
+//        count is 0, and the page's lowest count stays 50. The final rows (after the next page) and the silent status already
+//        hold. Show more reads aria-busy "true" there, which fix round 3 asserts too (review 5899 K2: a press is taken on the
+//        measured rows, as on the base); fix rounds 0 to 2 asserted it not busy, so the base was red on it then.
 //   A'   a first page that proves the end drops to exactly what it measured ........ GREEN, both triggers
 //   A'   a next page that proves the end leaves exactly what was measured .......... RED, both triggers, since fix round 1 added
 //        its first-moment assertion ("at the first page's answer the 60 drawn stay": the base drops to 50); its end-of-pages
@@ -37,8 +38,8 @@
 //   B    a reread that fails hands the focus to Try again ............................ RED, both triggers: the same line
 //   B    no steal: focus on the fold toggle, a control outside, or nothing is kept .. GREEN, both triggers (3 cases each)
 //
-// FIX ROUND 1 (review 5886). The hook makes NO page read of its own: the carry only holds rows on screen, and the panel's
-// auto-load compares the drawn rows with the MEASURED rows, so every next-page read is one the base made (R1 to R4 count the real
+// FIX ROUND 1 (review 5886). The hook makes NO page read of its own: the carry reads nothing (its runs are exposed to every
+// reader of the closed runs, review 5896 F3), and the panel's auto-load compares the drawn rows with the MEASURED rows, so every next-page read is one the base made (R1 to R4 count the real
 // `find` calls and their cursors; R3 has no panel mounted). R5 asserts both moments of a shrink through a page read. The
 // carry's stop term, its "a run left out of a first page of the same length" term, the settle path's focus hand-offs and the
 // layout effect's each have a case that goes red when that one guard is deleted (F3, F8, F4, the early branch, edge B). F2's cases
@@ -50,6 +51,16 @@
 // cases on the base's product files: R4 reads from the 50th, 100th and 150th run when a run leaves the live frame and from the
 // 50th and 100th on Refresh; R6 and the press case from the 50th and 100th. The reviewed tip's count rule makes 4 cases red, R4's
 // on run 51 leaving at the third page and the press case's on 20 drawn rows leaving.
+//
+// FIX ROUND 3 (review 5899). F1: a press in the reread window read the superseded chain's cursor under the new reread (101, then
+// the new chain's 152, and 102 when the page reads are answered first), and when that read answered the end after the first
+// page and before the new chain's page it released the carry: 31 drawn runs left; the base reads the same and drops rows too. A page is now read only from the
+// current reread's own chain (152, then 102, both after the first page lands). The control case shows a page read made before
+// the reread is superseded and releases nothing. K2: a press is taken or refused on the measured rows, as the base does, so two
+// presses on a carried Refresh wait on the page and no third page is read (base and fix: one read, from 201; the reviewed tip:
+// 201 and 151, and it said "20 more finished runs shown"); the failed-page case is the same rule after a failed page; and round
+// 2's press case now waits as on the base. F4: a focus moved to another control after the commit that folds the list and before
+// the press's passive settle stays there (synthetic, outside `act`; the base has no hand-off; human timing is unmeasured).
 import { afterEach, describe, expect, it } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { useState, type ReactNode } from 'react';
@@ -508,7 +519,7 @@ describe.each(TRIGGERS)('Finished reread: $name', (trigger) => {
       // own auto-load reads the next page, which R4's third page shows the fix making too, and no other. 170 closed; 120 drawn of
       // 150 held, the third page with a cursor. On Refresh the reread's
       // third page proves the last carried runs with 20 still unread: the carry ends there, and the measured 150 exceed the 120
-      // drawn, so no page is read after it. When a run leaves the live frame the third page leaves the oldest held run (51)
+      // drawn, so no page is read after it. When a run leaves the live frame the third page leaves the oldest held run (71)
       // unread: it stays carried, below the drawn rows, and justifies no read (the auto-load counts measured rows only).
       const all = range(220, 51);
       const s = await start(trigger, all.slice(0, 50), cursorAt(all[49]!));
