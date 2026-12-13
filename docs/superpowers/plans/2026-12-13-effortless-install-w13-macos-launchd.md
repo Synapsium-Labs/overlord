@@ -20,7 +20,16 @@ call) and D-9602 (the macOS legs are advisory until this wave) are this wave's b
 
 ## The cause (measured, task 1)
 
-_To be filled from the first dispatch's probe lines._
+Measured in install-e2e run 49136099552 (dispatch 1, tip `7c00f5795e`), on the Apple silicon runner, as the fresh user
+reached over the leg's ssh login (D-9638):
+
+- `launchctl print user/<uid>` answers `session = Background`, and `launchctl managername` answers `Background`. The
+  user has no `gui/<uid>` domain (`print gui/<uid>` answers 125), so D-9472's fallback picks `user/<uid>`, as built.
+- A job file with no `LimitLoadToSessionType`, which launchd reads as Aqua, the desktop session, is refused there:
+  `bootstrap user/<uid>` answers `5: Input/output error`. So is one with `LimitLoadToSessionType` `Aqua`, one with only
+  `ProcessType` `Background`, and one with every key the product writes. Root gets the same answer.
+- The same files with `LimitLoadToSessionType` `Background` (or an array that holds it) are accepted, and the job runs.
+- So the lead in D-9600 was right: the product's job files name no session, and `user/<uid>` takes only Background jobs.
 
 ## Files
 
@@ -32,6 +41,9 @@ _To be filled from the first dispatch's probe lines._
   - `.github/workflows/install-e2e.yml`: the `macos` job gates on Apple silicon again
     (`continue-on-error: ${{ matrix.arch == 'intel' }}`), and its comment says so.
   - `server/test/ci-pipeline.test.ts`: the pin that holds the advisory follows it (D-9602).
+  - `ccd/ccrc`'s `_auth_job_cmp`: the job proof asks the writer for the session line the job file carries (task 2).
+  - `ccd/ccrc`'s `_inst_lane_state` and `server/test/macos-platform.test.ts`: on a Mac the install makes the secret
+    directory and excludes it from Time Machine (task 6, D-9640).
 - Temporary, removed before review: `.github/e2e/macos-launchd-probe.sh` and its two steps in `install-e2e.yml`, and
   the Intel leg's removal from the matrix for the diagnostic dispatches.
 
@@ -39,25 +51,73 @@ _To be filled from the first dispatch's probe lines._
 
 ### Task 1: measure the cause on Apple silicon
 
-- [ ] A temporary probe (`.github/e2e/macos-launchd-probe.sh`) bootstraps throwaway jobs that differ by one key each
+- [x] A temporary probe (`.github/e2e/macos-launchd-probe.sh`) bootstraps throwaway jobs that differ by one key each
   into `user/<uid>` and `gui/<uid>`, as the fresh user over the driver's ssh login, then as root for launchd's richer
   errors and its own log lines. One dispatch of `install-e2e.yml` on this branch, Intel left out for that run.
-- [ ] Record the run id and what each variant answered in the task note, and the cause in this plan's "The cause".
+- [x] Record the run id and what each variant answered in the task note, and the cause in this plan's "The cause".
 
 ### Task 2: the job file says which session it is for (red first)
 
-_Filled from task 1._
+- [x] `_svc_session_type_to <var> [<domain>]`, one function, identical in `ccd/ccd` and `ccd/ccrc`: it sets the
+  variable to `  <key>LimitLoadToSessionType</key><string>Background</string>` and a newline when the domain (given, or
+  else `_svc_domain`'s answer) is `user/<uid>`, and to nothing otherwise.
+- [x] `ccrc auth`'s job proof (`_auth_job_cmp`) compares the job file to the writer's bytes. Those now depend on the
+  domain, and an auth run can see another domain than the install did, so the proof reads the file first and asks
+  `_inst_plist_server` (its sixth argument) for the variant the file carries: the whole line in its place, or none.
+  Any other difference still refuses. Found by `ccrc-auth.test.ts` (126 red before this item, all green after).
+- [x] Every job file writer puts `${_svc_st}` at the start of its `ProcessType` line: `_svc_write_session_plist` in both
+  scripts, `_inst_plist_server` (the console's job, and the bytes `ccrc auth`'s job proof expects) and the DuckDNS job
+  in `_exp_ddns_units`. A `gui/<uid>` box writes the same bytes as before.
+- [x] Only `Background`, never an array that also holds Aqua: a desktop login loads every agent whose file admits Aqua
+  into `gui/<uid>`, which would start a second copy beside the one in `user/<uid>`.
+- [x] Cases P1 to P4 in `ccrc-svc-domain.test.ts`, red on `main`: the line is there for `user/<uid>` and absent for
+  `gui/<uid>` with nothing else changed, in each script's session job and the console's job, and every `ProcessType`
+  line in both scripts starts with `${_svc_st}`.
 
 ### Task 3: the domain a job was started in is recorded (D-9618, red first)
 
-_Filled from task 1; the choice and its argument are below under "Recording against booting out in both"._
+**Recording, not booting out in both (D-9639).** The record is one word, `user`, in `~/.ccrc/launchd-domain`.
+- `_svc_bootstrap <domain> <plist>`, identical in both scripts, is the only place `launchctl bootstrap` runs. When
+  launchd accepts a job into `user/<uid>`, it calls `_svc_record_domain`, the record's one writer, which writes the word
+  by rename.
+- `_svc_domain` reads the record first, with builtins, and answers `user/<uid>` while it stands. Otherwise it answers
+  as before: the console owner gets `gui/<uid>` with no launchctl call, and anyone else gets one probe.
+- A `gui/<uid>` box writes nothing, so it answers exactly as before. `_uninst_purge` empties `~/.ccrc`, so an uninstall
+  takes the record away.
+- Why recording: every caller already asks `_svc_domain`, including stop, bootout, the loaded check, kickstart, the
+  status and restart hints and doctor's remedy lines. Fixing that one answer fixes them all. Booting out in both
+  domains would fix only stop and bootout: print, kickstart and the hints would still have to guess, and every stop
+  would cost a launchctl call per domain on the supervise path.
+- Why one record per box and not per job: every job of a box is started through these functions, so they share one
+  domain, and a session started after a desktop login must land beside the server, not in a second domain.
+- Why the record is not `gui`: a box whose record said `gui` would be wrong after a reboot reached only over ssh, where
+  no `gui/<uid>` exists. Without a record, that box falls back as before and then records `user`.
+- [x] Cases R1 to R7, red on `main`. They cover the ssh-then-desktop sequence (bootstrap into `user/<uid>`, then this
+  user owns the console, and `_svc_domain` still answers `user/<uid>`), a record of `user` answered first with no
+  launchctl call, every other record ignored, no record from a `gui/<uid>` bootstrap or a refused one, the two copies
+  identical, one bootstrap call per script, and one writer of the record. The domain answer is faked, as the brief
+  allows: no hosted runner can log in at the desktop.
 
 ### Task 4: the Apple silicon leg gates again (D-9602)
 
-- [ ] `install-e2e.yml`'s `macos` job: `continue-on-error: ${{ matrix.arch == 'intel' }}`, and its comment names
+- [x] `install-e2e.yml`'s `macos` job: `continue-on-error: ${{ matrix.arch == 'intel' }}`, and its comment names
   D-9601 as the reason Intel stays advisory.
-- [ ] The pin in `server/test/ci-pipeline.test.ts` that held `continue-on-error: true` now holds that exact expression
+- [x] The pin in `server/test/ci-pipeline.test.ts` that held `continue-on-error: true` now holds that exact expression
   and still refuses the advisory in a step, in `release` or in `linux`.
+
+### Task 6: the secret directory is excluded at install on a Mac (D-9640, red first)
+
+Dispatch 2 (run 49138952327) got past the service step for the first time: the job was bootstrapped into `user/502` and
+stayed up, and the four drive checks passed. The final doctor then failed `secrets-backup-excluded`: the secret directory
+was included in Time Machine. The install's own doctor had skipped that check because the directory did not exist yet;
+the console's server made it later, at 0700, to write the box token, and nothing excluded it. The install spine already
+owns the exclusion (`_inst_lane_state`, D-5756) but only for a directory that exists.
+
+- [x] Red: `macos-platform.test.ts`, beside the D-5756 case: on darwin `_inst_lane_state` with no directory makes it at
+  0700 and calls `tmutil addexclusion` on it once; on Linux it makes nothing and calls nothing.
+- [x] Green: `_inst_lane_state` makes the directory on darwin when it is absent (0700, an existing one keeps its mode),
+  then the existing step excludes it. The server's writer is not touched: it finds the directory there and writes into
+  it, so the exclusion has one owner.
 
 ### Task 5: the proof
 
@@ -68,4 +128,24 @@ _Filled from task 1; the choice and its argument are below under "Recording agai
 
 ## Deviations found
 
-_None yet. Block issued: D-9638 to D-9641._
+Run 5902 was issued a block of four numbers from D-9638. This wave defines three, D-9638, D-9639 and D-9640; the
+fourth stays unused and is not named here, so it raises no floor.
+
+- **D-9638** (`launchd-user-domain-needs-background-session`). D-9600's cause, measured: `user/<uid>` is a Background
+  session, and launchd refuses a job file there unless it names that session (`LimitLoadToSessionType` `Background`).
+  The product's job files named none, so every bootstrap into `user/<uid>` answered `5: Input/output error`.
+  - Measured in install-e2e run 49136099552 by a temporary probe (task 1). The probe and its two steps are removed
+    before review, and the Intel leg, left out for that run alone, is back.
+  - Fixed in task 2. A `gui/<uid>` box's job files are unchanged, byte for byte.
+- **D-9639** (`launchd-domain-recorded-per-box`). D-9618 is closed by recording, not by booting out in both domains.
+  The argument is in task 3: one record per box, written only by `_svc_bootstrap` after launchd accepted a job into
+  `user/<uid>`, and answered first by `_svc_domain`.
+  - Unmeasured: launchd's own handling at a later desktop login. A job file that says only `Background` is not one a
+    desktop login loads into `gui/<uid>`. That is launchd's documented session matching, and no hosted runner can log
+    in at the desktop to show it. The record keeps every caller on `user/<uid>` either way.
+- **D-9640** (`macos-secret-dir-excluded-at-install`). On a fresh Mac the secret directory is made after the install,
+  by the console's server writing the box token, so the install's exclusion step (D-5756) found nothing to exclude and
+  the final doctor failed `secrets-backup-excluded` (install-e2e run 49138952327, the first run past the service step).
+  Fixed in task 6: on darwin the install makes the directory, 0700, and excludes it.
+  - Also found on the way, and fixed in task 2 rather than numbered: the job file's bytes now depend on the domain, so
+    `ccrc auth`'s job proof asks the writer for the variant the file carries, and still demands it exactly.

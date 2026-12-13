@@ -925,8 +925,9 @@ _svc_domain() {
 # login loads every agent whose file admits Aqua into `gui/<uid>`, which would
 # start a second copy beside the one running in `user/<uid>` (D-9618).
 # The writers put `${_svc_st}` at the start of their ProcessType line.
-_svc_session_type_to() {   # <var> -> sets var to the LimitLoadToSessionType line and its newline, or to nothing
-  case "$(_svc_domain)" in
+_svc_session_type_to() {   # <var> [<domain>] -> sets var to the LimitLoadToSessionType line and its newline, or to nothing
+  local __d="${2:-}"; [ -n "$__d" ] || __d="$(_svc_domain)"
+  case "$__d" in
     user/*) printf -v "$1" '  <key>LimitLoadToSessionType</key><string>Background</string>\n' ;;
     *)      printf -v "$1" '%s' '' ;;
   esac
@@ -6892,13 +6893,19 @@ _auth_job_cmp() {   # <unit dir> <recorded role or "">
   fi
   if [ ! -f "$jf" ] || [ ! -r "$jf" ]; then AUO_WHY="$jf cannot be read, so whether it is the job ccrc installs was not measured"
     AUO_FIX="ccrc install --role $AIR_ROLE writes the shipped job in its place and loads it into launchd (an update does not, on a box already on its version$AIR_NONE); or set the keys by hand (the manual's 'The session gate')"; return 2; fi
-  exp="$(_inst_plist_server "$label" "$HOME/.ccrc/logs/$label.log" server "$AUTH_JOB_SPATH" "$AUTH_JOB_SCLASS" 2>/dev/null)" \
-    || { AUO_WHY="the job ccrc installs could not be printed here, so whether $jf is that job was not measured"
-      AUO_FIX="this verb cannot prove the job on this box without that print; set the keys by hand (the manual's 'The session gate')"; return 2; }
-  mapfile -t ajc_want <<< "$exp"
   # The read stops at a NUL, so it answering 0 (a NUL found) is a difference whatever follows (fix round 3, ruling 4b:
   # the installer's bytes, a NUL, then anything compared equal); 1 is the end of the file, with no NUL in it.
   { IFS= read -r -d '' all && nul=1; } < "$jf" 2>/dev/null
+  # THE SESSION LINE (D-9600) is the job's own, not this run's: the installer writes it when the box's jobs went to
+  # user/<uid>, and an auth run may see another domain than the install did (installed at the desktop, then run over ssh
+  # after a logout). So the writer is asked for the variant the file carries, and the bytes must still be exactly that
+  # variant's: the line, whole and in its place, or no such line at all.
+  local sdom="gui/$UID"
+  case $'\n'"$all" in *$'\n  <key>LimitLoadToSessionType</key><string>Background</string>\n'*) sdom="user/$UID" ;; esac
+  exp="$(_inst_plist_server "$label" "$HOME/.ccrc/logs/$label.log" server "$AUTH_JOB_SPATH" "$AUTH_JOB_SCLASS" "$sdom" 2>/dev/null)" \
+    || { AUO_WHY="the job ccrc installs could not be printed here, so whether $jf is that job was not measured"
+      AUO_FIX="this verb cannot prove the job on this box without that print; set the keys by hand (the manual's 'The session gate')"; return 2; }
+  mapfile -t ajc_want <<< "$exp"
   mapfile -t ajc_have <<< "${all%$'\n'}"
   AUO_WHY="$jf is not the job ccrc installs, and this verb acts only on its own"
   AUO_FIX="ccrc install --role $AIR_ROLE puts the shipped job back and loads it into launchd (an update does not, on a box already on its version$AIR_NONE); or set the keys by hand (the manual's 'The session gate')"
@@ -20879,12 +20886,15 @@ _inst_caps() {   # what THIS install's ccrc can do (design 2026-09-20 §9, decis
 # The two fields that belong to the moment of the install, the job's PATH (`_svc_job_path`) and its ProcessType
 # (`_launchd_class`), are the fourth and fifth arguments when a caller gives them, and today's values when it does not:
 # `ccrc auth`'s job proof asks this same writer for the bytes it expects, with a sentinel in each (wave 193).
-_inst_plist_server() {   # <label> <log> [<role>] [<path>] [<class>] -> the plist bytes, on stdout
+# The sixth argument, a domain, picks the session line (D-9600) for a caller that must print a given variant:
+# `ccrc auth`'s job proof asks for the one the job file on disk carries. Every other caller leaves it to this box's
+# domain.
+_inst_plist_server() {   # <label> <log> [<role>] [<path>] [<class>] [<domain>] -> the plist bytes, on stdout
   local label="$1" log="$2" role="${3:-}" env1="$BOX_ENV_FILE" env2="$CCRC_EXPOSURE_FILE" jpath="${4-}" jclass="${5-}"
   [ $# -ge 4 ] || jpath="$(_svc_job_path)"
   [ $# -ge 5 ] || jclass="$(if declare -F _launchd_class >/dev/null; then _launchd_class; else printf Background; fi)"
   local entry="$HOME/ccrc/server/dist/server/src/index.js" shim="$HOME/.local/libexec/ccrc/ccrc-node"   # the units' Node (wave 5)
-  local _svc_st; _svc_session_type_to _svc_st   # D-9600: the session the job is for, from the domain this box runs in
+  local _svc_st; _svc_session_type_to _svc_st "${6-}"   # D-9600: the session the job is for, from the domain this box runs in
   # `&amp;&amp;` — this string lands inside XML, where a bare `&` is a parse
   # error and `plutil` refuses the whole file.
   local cmd="set -a; [ -f '$env1' ] &amp;&amp; . '$env1'; [ -f '$env2' ] &amp;&amp; . '$env2'; set +a; exec '$shim' '$entry'"
@@ -22843,6 +22853,16 @@ _inst_lane_state() {
   if [ "$INST_ROLE" = server ]; then echo "install: lane-state: skipped — a server-role box hosts no sessions"; return 0; fi
   # D-5756: an upgraded darwin node's existing `~/.cc-secrets` was never
   # excluded from Time Machine; this step excludes it (advisory, silent on Linux).
+  # D-9640: on a fresh Mac the directory is not there yet, and the console's
+  # server makes it later (0700) to write the box token into, excluding
+  # nothing. So on darwin this step makes it first, 0700 and only when absent
+  # (an existing directory keeps the operator's mode, as `_acct_write_secret`'s
+  # rule says), and excludes it; the server then writes into an excluded one.
+  # shellcheck disable=SC2174  # -m on the one directory made is the intent
+  if [ "$CCD_OS" = darwin ] && [ ! -e "$ACCT_SECRETS_DIR" ]; then
+    mkdir -p -m 0700 "$ACCT_SECRETS_DIR" 2>/dev/null \
+      || echo "install: lane-state: could not make $ACCT_SECRETS_DIR (0700), so it is not excluded from Time Machine yet; '$NAME_CCRC doctor' reports it" >&2
+  fi
   [ ! -d "$ACCT_SECRETS_DIR" ] || _acct_backup_exclude "$ACCT_SECRETS_DIR"
   local sh="$HOME/.ccrc/accounts.sh" op="$CCRC_HERE/../deploy/account-op.mjs" locks
   locks="$(_acct_locks_dir)"

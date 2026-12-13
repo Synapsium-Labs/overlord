@@ -1974,4 +1974,37 @@ describe('backups: creating ~/.cc-secrets excludes it from Time Machine on darwi
     expect(r.status, r.stderr).toBe(0);
     expect(r.calls).toEqual([]);
   });
+
+  // Effortless install wave 13 (D-9640). On a fresh Mac the directory does not exist at install time, and the console's
+  // server makes it later, at 0700, to write the box token into, and excludes nothing (install-e2e run 49138952327: the
+  // install's doctor skipped the check with no directory, and the final doctor failed it as included). So on darwin the
+  // install backfill makes the directory itself when it is absent, at 0700, and excludes it; the server then writes into
+  // a directory that is already excluded. Linux makes nothing and calls nothing, as before.
+  it('the install backfill makes an absent `~/.cc-secrets` at 0700 on darwin and excludes it; on Linux it makes nothing', () => {
+    for (const os of ['darwin', 'linux'] as const) {
+      const home = mkTmp(`ccrc-w13-tmutil-inst-${os}-`);
+      const bin = path.join(home, '.stub-bin');
+      mkdirSync(bin, { recursive: true });
+      writeFileSync(path.join(bin, 'tmutil'), '#!/bin/sh\nprintf \'%s\\n\' "$*" >> "$HOME/tmutil-calls"\nexit 0\n',
+        { mode: 0o755 });
+      const env: NodeJS.ProcessEnv = { ...process.env, HOME: home, PATH: `${bin}:${process.env['PATH'] ?? ''}` };
+      stripCcrcKnobs(env);
+      env['A11_CCRC_SRC'] = path.join(ccdRoot, 'ccrc');
+      env['A11_OS'] = os;
+      const r = spawnSync('bash', ['-c', '. "$A11_CCRC_SRC"; CCD_OS="$A11_OS"; _inst_lane_state'],
+        { env, encoding: 'utf8', timeout: 60_000 });
+      expect(r.status, r.stderr).toBe(0);
+      const dir = path.join(home, '.cc-secrets');
+      const log = path.join(home, 'tmutil-calls');
+      const calls = existsSync(log) ? readFileSync(log, 'utf8').trim().split('\n') : [];
+      if (os === 'darwin') {
+        expect(existsSync(dir), 'darwin: the directory is made').toBe(true);
+        expect(statSync(dir).mode & 0o777, 'darwin: 0700').toBe(0o700);
+        expect(calls).toEqual([`addexclusion ${dir}`]);
+      } else {
+        expect(existsSync(dir), 'linux: nothing is made').toBe(false);
+        expect(calls).toEqual([]);
+      }
+    }
+  });
 });

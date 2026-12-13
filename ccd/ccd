@@ -898,8 +898,9 @@ _svc_domain() {
 # login loads every agent whose file admits Aqua into `gui/<uid>`, which would
 # start a second copy beside the one running in `user/<uid>` (D-9618).
 # The writers put `${_svc_st}` at the start of their ProcessType line.
-_svc_session_type_to() {   # <var> -> sets var to the LimitLoadToSessionType line and its newline, or to nothing
-  case "$(_svc_domain)" in
+_svc_session_type_to() {   # <var> [<domain>] -> sets var to the LimitLoadToSessionType line and its newline, or to nothing
+  local __d="${2:-}"; [ -n "$__d" ] || __d="$(_svc_domain)"
+  case "$__d" in
     user/*) printf -v "$1" '  <key>LimitLoadToSessionType</key><string>Background</string>\n' ;;
     *)      printf -v "$1" '%s' '' ;;
   esac
