@@ -35,8 +35,8 @@ pull request. This is a design wave: no code changes.
 - **Acceptance** (spec §13, new): R1 time to resume by start kind, R2 turns ended with ready work, R3 health beside them,
   R4 programmes with no phase.
 - **Decisions:** D1 to D13 are kept as written. D14, D15 and D16 are amended, and D17 to D25 are added.
-- **Plan:** new waves M1, M2 (absorbs U3), C1, R1, C2 and A1, in seven orders, no two waves of one order claiming the
-  same file. Everything that edits `renewalFeed.ts`, `renewalActs.ts` or the renewal tests and simulator sets waits for
+- **Plan:** new waves M1, M2 (absorbs U3), C1, R1, C2 and A1, in eight orders since review round 2, no two waves of
+  one order claiming the same file, and each order waiting for the previous one to merge. Everything that edits `renewalFeed.ts`, `renewalActs.ts` or the renewal tests and simulator sets waits for
   #4799: M2, C1 (its decider set holds the coordinator's rows) and C2. Waves left: 10 to 12.
 
 ## The design lenses
@@ -62,7 +62,8 @@ in code), and a second reader tried to refute each finding. What survived is fol
 - **The no-current-phase line** moves to R1, beside the ready list, through the work map's reader.
 - **`ready N`** sits outside the counts the Overlord's delta shares, and the inbox gets an additive field and a client
   change.
-- **The resumption rows** have one writer, the lane. R2 drops "explained": a recorded explanation is itself an act.
+- **The resumption rows** have one writer module, `unattendedStore.ts`, called at the mint and by the lane (corrected in
+  review round 2). R2 drops "explained": a recorded explanation is itself an act.
 - **C1 waits for #4799**, whose simulator sets hold the coordinator's rows. Its floor keeps `compactThresholdFor` above
   ccd's lower bound.
 - **Refuted:** an operator-recency guard on the wake. The wake is idle-gated and one-shot, and an operator message in
@@ -102,6 +103,59 @@ The coordinator's rulings on the review's nine findings and six advisories, and 
   operator's)", with the `operator-typed` hold on the compaction wake; the floor's edge at 1,315,790 tokens and the 77
   and 645 sums; test files and commit messages named in M1, M2-3, C1, R1, C2, A1 and U4; `readyStepsOf` declared in U1-4
   and `suspendedBy` in U1-5; Q6 given its reason.
+
+## Review round 2 (review 5845 at cba98f1f53, the next fix round)
+
+The coordinator's rulings on the review's ten findings and five advisories, and what each changed:
+
+- **One predicate of "stands ready"** (F5, ruled): `unattended.ts#standsReady` (null or `renewing`) is called by the
+  soft wait, the inbox count, the wake, R2 and the start's count, through one pure count, `openUnsuspendedCountOf`
+  (U1-4, with its own cases and mutants). The store reader `openEpisodeWordsOf` answers stored words only. The lane
+  stores the first suspension in Table 5a's order with `renewing` read last, so it never masks `cap-full` or `moving`.
+  The soft wait records no difference of its own: a step under the start's own `renewing` is the new generation's to
+  take, so it waits for it too.
+- **R1 bounded by the next start** (F4, ruled): each start row gets `untilAt`, set by the session's next start;
+  `firstMoveSince(session, from, until, program?)` takes the bound, so a later generation's move never fills an earlier
+  start. A start with ready work and no move before the next start is reported as its own share of R1, counted as a
+  failure. No Q6 target is set here.
+- **The move record** (F1, ruled): M1 adds `coord_plan_moves` (time, session, programme, kind, ticket), written in
+  the same transaction by the plan doors' own writers (`applyPlanChanges`, `writePhaseRef`, `markTicketDone`), and
+  `firstMoveSince` reads it with the run and dispatch rows. R4's time to the first phase declared reads it. The block
+  arm moves to U4 (kind `block-ticket`). Closing or dropping a step counts as a move (A2), and the spec says why this is
+  not D-7334's last move.
+- **The order changed:** M1's move record edits two call sites in `coord/planRoutes.ts`, which U0 moves out of the
+  file, so M1 and U2 now run in order 1 and U0 in order 2, behind M1. The orders are M1/U2; U0; U1; M2/R1; C1/U4;
+  C2/U5; A1; U6. The migration slots are M1's (order 1), U1's (order 3), U4's (order 5) and A1's (order 7). Waves left:
+  still 10 to 12.
+- **"No current phase"** (F2, ruled): `hasCurrentPhase` (renamed from `phaseDeclared`), `unsequencedActiveEpic`, the
+  card's line, the phase wake and R4 are keyed on the work map's current phase, never on "the plan has phases". A plan
+  whose phases are all finished reads as one with no current phase while candidates are left, and as no work when none
+  are.
+- **The mint** (F3, ruled): it writes nothing while `stall-watch-disabled` stands; §3.9's causes reach the start's
+  word through `resumptionUnmeasured`, which reads the programme row's new `lastReading`; `noteResumptionUnmeasured`
+  writes the word for a span found blind after the mint; `program` is in both keys.
+- **The routing row's second home** (F6, ruled): U2 edits the 2026-09-14 routing spec's coordinator row with the
+  matrix's, so `routing-references.test.ts` stays green.
+- **The compact-point oracle** (F7, ruled): its fixture moves to the Overlord's profile, and a coordinator case set
+  carries its own band and the inverted cap check. Every figure was measured by running the real
+  `compactThresholdFor` over a `-10` profile on `main` 911164e871: band 56,667 to 1,315,789 tokens; 84,999 and 85,000
+  give 40 and 100,000; 200,000 gives 40 and 114,000; 333,333 gives 40 and 167,334; 400,000 gives 40 and 194,000;
+  750,000 gives 24 and 214,000; 1,000,000 gives 15 and 184,000; 1,315,789 gives 10 and 165,579; 1,315,790 null. Claude
+  Code fires above the hard cap only for windows 67,001 to 132,999 (the variable's 100,000-token floor), and at or
+  after the point everywhere in the band.
+- **C1's pins** (F8, F9): `continuity-profile-lane.test.ts` (a coordinator on 200,000 reads 40 and 114000) and
+  `continuity-precompact-field.test.ts` (its fixture moves to an Overlord generation, and coordinator `allow` cases are
+  added).
+- **Where each wave gets its arguments** (F10): U1-7 exports `readyListFor` from `unattendedWiring.ts`; M2-3 binds it
+  through one optional `GenerationsDeps` field in `watch.ts`'s generations pass; R1 binds it through one card-facts
+  closure in `server.ts`; A1 adds the switch and the programme row to the same pass and the compaction journal to the
+  wiring file. Each names its growth headroom.
+- **Advisories:** `turn-close.md` joins the installer's `REQUIRED_REFS` (A1); the operator-typed hold on a `manual`
+  compaction is measured on a real transcript tail before any wave relies on it, and D23 says what happens either way
+  (A3); Table 9b's glued rows split, the L0 bullet's "source words" dropped, and clause 7 reads "This session never
+  polls. It ends a turn once no ready step waits on it; mail wakes it." (87 bytes, measured), so a step handed to the
+  operator lets the turn end (A4); the order gate stated, U5-2's commit message and test files named, R1's L1 rule
+  given its file, A1's four `store.ts` delegates given their headroom, and the new store files' L3 header (A5).
 
 ## Measured for this wave (2026-12-12)
 
