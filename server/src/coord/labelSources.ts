@@ -16,7 +16,6 @@
 // UNREAD IS NOT "NO LABEL". A source the reader cannot read throws, as the port's failure contract says, and its caller reads the
 // row as unmeasured: a ruling the store cannot read, a table that cannot be read. A record whose own parts this build cannot read
 // is skipped, because the store already counts that state unmeasured and leaves it out of the cases.
-import type { DatabaseSync } from 'node:sqlite';
 import { DECISION_QUESTIONS, type DecisionRowId } from '../../../shared/decisionModel.js';
 import {
   acceptedOwner, goalsConflictJoin, goalsConflictLabel, routedToLabel, routingCheckRecord, type LabelSource,
@@ -29,6 +28,9 @@ import { pairEpisodeRulings } from './programmePairsStore.js';
 
 type MeasuredSource = Exclude<LabelSource, 'label-queue'>;
 type MeasuredLabel = ReturnType<MeasuredLabels['labelsFor']>[number];
+/** The coordination handle, typed by the store that owns the records: this adapter only hands it to its owners' reads, so it
+ *  imports neither `./db.js` nor `node:sqlite` (the coord ring's handle census, `single-definition/core-vocab`). */
+type Db = Parameters<typeof newestRecordPartsOf>[0];
 
 /** What the readers need beside the handle. */
 export interface LabelSourceDeps {
@@ -40,12 +42,12 @@ export interface LabelSourceDeps {
 interface SourceReader {
   /** The rows this reader answers; a row its source names but this list does not is read by no reader. */
   readonly rows: readonly DecisionRowId[];
-  read(db: DatabaseSync, deps: LabelSourceDeps, row: DecisionRowId, revision: string): readonly MeasuredLabel[];
+  read(db: Db, deps: LabelSourceDeps, row: DecisionRowId, revision: string): readonly MeasuredLabel[];
 }
 
 /** Task 7: each record of the row at the revision, joined to its pair episode, labelled by that episode's ruling. A key's episodes
  *  are read once per call. */
-function operatorAnswerLabels(db: DatabaseSync, deps: LabelSourceDeps, row: DecisionRowId, revision: string): readonly MeasuredLabel[] {
+function operatorAnswerLabels(db: Db, deps: LabelSourceDeps, row: DecisionRowId, revision: string): readonly MeasuredLabel[] {
   const out: MeasuredLabel[] = [];
   const episodesOf = new Map<string, ReturnType<typeof pairEpisodeRulings>>();
   for (const r of newestRecordPartsOf(db, row, revision)) {
@@ -66,7 +68,7 @@ function operatorAnswerLabels(db: DatabaseSync, deps: LabelSourceDeps, row: Deci
 
 /** Task 8: each routing record that an `open-request` act's checks name, labelled by its request's accepted owner. A record may be
  *  named by more than one request; each gives its label, and `labelFor` keeps the newest. */
-function routedToLabels(db: DatabaseSync, _deps: LabelSourceDeps, row: DecisionRowId, revision: string): readonly MeasuredLabel[] {
+function routedToLabels(db: Db, _deps: LabelSourceDeps, row: DecisionRowId, revision: string): readonly MeasuredLabel[] {
   if (row !== 'programme.pick' && row !== 'programme.any') return [];
   const acts = openRequestActChecks(db);
   if (acts.kind === 'unmeasured') throw new Error(`${row}: the open acts could not be read, so the row's measured labels are unmeasured`);
@@ -105,7 +107,7 @@ const READERS: Readonly<Partial<Record<MeasuredSource, SourceReader>>> = {
 
 /** The adapter: for a row, each measured source its catalogue row names, read by that source's reader when the reader answers the
  *  row. A row with no measured source answers none. */
-export function measuredLabelsOf(db: DatabaseSync, deps: LabelSourceDeps): MeasuredLabels {
+export function measuredLabelsOf(db: Db, deps: LabelSourceDeps): MeasuredLabels {
   return {
     labelsFor(row, revision) {
       const out: MeasuredLabel[] = [];
