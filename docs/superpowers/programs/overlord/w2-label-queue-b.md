@@ -102,8 +102,8 @@ nothing: every decision row still ships `off`, and the readers still write nothi
   `movesMeasuredOf` reads move times. The check is there, not in `rulingOf`, which also serves `standingPairs` and `rulePair`.
   A value past the safe range is refused by the SQLite driver itself (`RangeError`), which the label port also reads as
   unmeasured, so the case pins text and a fraction.
-- **A3.** The `routed-to` reader reads each check's own stored `revision`. A check of another revision is skipped, as
-  specified; a check of the asked revision naming a record the row does not hold at it throws, and so does an act whose request
+- **A3.** The `routed-to` reader reads each check's own stored `revision`. A readable check of another revision is skipped,
+  which follows the revision key (LQ7); a check of the asked revision naming a record the row does not hold at it throws, and so does an act whose request
   reads `absent`. A check whose stored revision is not a string throws too, so it is never read as another revision (a guard
   this round adds, with its own case). The older-revision case now gives its check the record's own revision: before, the
   fixture's check claimed the current revision for a record of an older one, the inconsistency that now throws.
@@ -113,10 +113,36 @@ nothing: every decision row still ships `off`, and the readers still write nothi
   write `requestId` on its open act (call 5289), and until it does this reader finds nothing for that request.
 - **Where the revision is read.** The check's revision is read in the adapter, by `labelSources.ts`' `checkRevisionOf`, beside
   its one caller, rather than by widening the L1 decider `routingCheckRecord`, which is outside this wave's scope and has its own
-  mutant set. It decides nothing beyond "skip a check of another revision", which the plan specifies.
+  mutant set. It decides nothing beyond "skip a check of another revision", which follows the revision key (LQ7).
 - **No deviation number used.** Three numbers were issued to this wave (the wave-done mail names them); every item above is a
   ruling, not a departure, so none is defined.
 - **A slip (reported).** The source and test edits of this round were made with a script; the note's were made with the file tools.
+
+## Wave 368 fix round 1: review 5876, as ruled
+
+Review 5876 found nothing critical or important. The coordinator's rulings, as built (every edit with the file tools):
+
+- **R-F1.** The case "an act whose request id this build cannot read throws: never request 0 …" now matches its own throw's
+  message (`act <n>'s request could not be read`). Under the `?? 0` mutant of `overlordActsStore.ts#openRequestActChecks`,
+  request 0 reads absent and throws a different message, so the case now goes red; both cases in that table row were measured red.
+- **R-F2.** The request-absent throw now runs before the unreadable-parts skip, so that skip (A1's known limit) never hides an
+  act naming a request the store does not hold. New case, killed by the mutant that puts the skip first again.
+- **R-F3.** The no-`candidates` throw now runs before the "no accepted owner" skip, as the `goals.conflict` reader joins before
+  it reads a ruling: a routing record with no shortlist is inconsistent whoever owns the request. With no owner, the reader asks
+  `routedToLabel` for an empty owner only to read the shortlist, and drops the label. New case with a request that is routed but
+  not acknowledged, killed by the mutant that puts the owner skip first again.
+- **R-F4.** New case: one act holding two checks of the row, with different revisions and records, in both orders. It goes red
+  when `checkRevisionOf` reads the last check of the row instead of the first, the one `routingCheckRecord` reads. Neither read
+  moved between the rings.
+- **R-F7.** The two throws before the revision filter stay (a check's record id that is not a safe integer, an unreadable
+  request id). The header now says a readable check of another revision is skipped, and an act whose ids cannot be read throws
+  first, whatever its revision.
+- **R-F5.** "As specified" is now "follows the revision key (LQ7)", here and in Known limits.
+- **R-F8 and the advisory.** The write-spy cells read as exact test names, with the remark in the guard column. Every new throw
+  case matches its own throw's message, not just the row's name or `revision`. Every mutant in the table was run again against
+  the stricter cases and still turns its own case red.
+- **R1 residual.** Added to Known limits.
+- **R-F6.** The checks owed are recorded under Checks run.
 
 ## What was built
 
@@ -207,10 +233,11 @@ The adapter's own guards were mutated by hand against `label-sources.test.ts`. E
 | unmeasured acts throw | `return []` | an acts table that cannot be read throws |
 | unreadable checks throw | `continue` | checks text that is not a JSON array throws |
 | unreadable moves throw | `continue` | a request move this build does not know throws |
-| an absent request throws (review 5865 A3; it was "absent request skipped") | `continue` | an acts table that cannot be read throws, and so does an act naming a request the store does not hold |
+| an absent request throws (review 5865 A3; it was "absent request skipped") | `continue` | an acts table that cannot be read throws, and so does an act naming a request the store does not hold; an act naming a request the store does not hold throws even when its record's parts cannot be read |
+| an absent request throws before the unreadable-parts skip (review 5876 R-F2) | the skip moved first | an act naming a request the store does not hold throws even when its record's parts cannot be read |
 | unreadable routing parts skipped | skip removed | a routing record whose parts this build cannot read is skipped |
-| `routed-to` writes nothing | a `DELETE` added | the reader writes nothing: every statement it prepares is a SELECT (the routed-to describe) |
-| `operator-answer` writes nothing | a `DELETE` added | the reader writes nothing: every statement it prepares is a SELECT (the operator-answer describe) |
+| `routed-to` writes nothing (its case is in the routed-to describe) | a `DELETE` added | the reader writes nothing: every statement it prepares is a SELECT |
+| `operator-answer` writes nothing (its case is in the operator-answer describe) | a `DELETE` added | the reader writes nothing: every statement it prepares is a SELECT |
 | refused acts not read | `state` filter dropped | a check not answered, or answered with no record, gives none; a refused act and another kind of act are not read |
 | other kinds not read | `kind` filter dropped | a check not answered, or answered with no record, gives none; a refused act and another kind of act are not read |
 | null `requestId` not read | filter dropped | openRequestActChecks keeps checks text it cannot parse apart from an empty list |
@@ -221,10 +248,12 @@ The adapter's own guards were mutated by hand against `label-sources.test.ts`. E
 | unreadable moves throw (F1) | answers `none` | a move whose time this build cannot read throws |
 | an unjoinable record throws (F3) | `continue` | an unjoinable record throws |
 | a token no episode carries throws (F3) | line removed | a record whose pair holds episodes, none with its token, throws |
-| a routing record with no `candidates` throws (review 5865 F1) | `continue` (the old skip); inverted (`!==`, 10 cases red) | a routing record whose refs carry no candidates throws |
+| a routing record with no `candidates` throws (review 5865 F1) | `continue` (the old skip); inverted (`!==`, 10 cases red) | a routing record whose refs carry no candidates throws; a routing record whose refs carry no candidates throws with no accepted owner too |
+| a routing record with no `candidates` throws before the no-owner skip (review 5876 R-F3) | the owner skip moved first | a routing record whose refs carry no candidates throws with no accepted owner too |
 | a check of the asked revision naming a record not held throws (A3) | `continue` | a check of the asked revision naming a record the row does not hold at it throws |
 | a check revision this build cannot read throws (A3) | line removed | a check whose stored revision this build cannot read throws |
-| a check of another revision is skipped (A3) | line removed | a record of another revision is not labelled at the current one |
+| a check of another revision is skipped (A3) | line removed | a record of another revision is not labelled at the current one; an act holding two checks of the row reads the revision of the check whose record it reads |
+| the revision read is the check `routingCheckRecord` reads, the first of the row (review 5876 R-F4) | `find` made `findLast` | an act holding two checks of the row reads the revision of the check whose record it reads |
 | a ruling time that is not a safe integer is unreadable (A2, `programmePairsStore.ts#pairEpisodeRulings`, against `programme-pairs-store.test.ts`) | check removed | a ruling whose time is not a safe integer is unreadable |
 
 In wave 368 every citation in this table was checked against the test names: the three A4 named (refused acts, other kinds,
@@ -251,11 +280,16 @@ null `requestId`) cited names that did not exist, and so did the two write-spy r
   store's cases leave the record out too, and only the label-queue lane counts such a record unmeasured, for a row that lists
   `label-queue`. `goals.conflict`, `programme.pick` and `programme.any` do not, so for them nothing counts it (review 5865 A1;
   the reason this note first gave was false for these rows).
-- **`routed-to` reads a check's own revision** (review 5865 A3). A check stored at another revision than the one asked is
-  skipped, as specified. A check of the asked revision whose record the row does not hold at that revision throws, and so does
-  an act naming a request the store does not hold, and a check whose stored revision this build cannot read: nothing deletes a
-  record or a request, so each is an inconsistency, never "no label". A routing record whose refs carry no `candidates` throws
-  as well (review 5865 F1), as the `goals.conflict` reader throws on its own `unjoinable`.
+- **`routed-to` reads a check's own revision** (review 5865 A3). A readable check stored at another revision than the one asked
+  is skipped, which follows the revision key (LQ7). A check of the asked revision whose record the row does not hold at that
+  revision throws, and so does an act naming a request the store does not hold (even when its record's parts cannot be read),
+  and a check whose stored revision this build cannot read: nothing deletes a record or a request, so each is an inconsistency,
+  never "no label". An act whose ids cannot be read throws first, whatever its revision. A routing record whose refs carry no
+  `candidates` throws as well, whether or not its request has an accepted owner (review 5865 F1, review 5876 R-F3), as the
+  `goals.conflict` reader throws on its own `unjoinable`.
+- **A persistent inconsistent routing record stalls that row's upkeep, with a log line only** (review 5876 R1, a residual). The
+  lane's per-row catch then skips admission and canary upkeep for that advice row on every pass, and says so only in a log line.
+  No production writer of `openRequestActChecks`' rows exists yet, and every decision row ships off.
 - **The producer must write `requestId`.** The join to a request is the open act's `requestId`, which the act rows plan names as a
   column without saying the open act sets it. The request-doors producer must write it on its open act (the coordinator's
   ruling, call 5289); until it does, this reader finds nothing for that request.
@@ -292,6 +326,26 @@ case red without the check), `label-queue-store`, `anchors`, `citations`, `devia
 `GROWTH_CHECK=1`), `topology-clean`, the `single-definition` and `rings` folders, and `tsc --noEmit` on `server/tsconfig.json`.
 In that batch two failed: `deviation-refs`, because this note first wrote the wave's issued numbers out (now reworded), and
 `rings/outward-edges`, which timed out at 20 s under load; both passed alone after the fix.
+
+Wave 368 fix round 1 (review 5876 R-F6), each through `ccrc test --` with `--maxWorkers=2`, from `server/`:
+
+- `vitest run test/label-sources.test.ts`: 45 passed. Mutants, each applied alone and restored: the `?? 0` fold in
+  `openRequestActChecks` (both cases of its row red), the unreadable-parts skip moved before the request-absent throw (R-F2's
+  case red), the owner skip moved before the no-`candidates` throw (R-F3's case red), `checkRevisionOf` reading the last check
+  (R-F4's case red), and again the five guards of the first round (F1, record not held, request absent, unreadable revision,
+  other-revision skip), each red on its own case against the stricter messages.
+- One batch of `label-sources`, `programme-pairs-store`, `label-queue-store`, `label-queue-deciders`, `label-queue-lane`,
+  `overlord-acts-store`, `docs-grammar`, `private-names`, `topology-clean`, `anchors`, `citations`, `deviation-refs` (after
+  `git fetch origin main`) and `dtbd`: 13 of 14 files passed, 561 tests. The fourteenth, `typecheck-tests`, could not load on the
+  test box, whose copy of the checkout has no `pwa/node_modules` (`Cannot find module 'typescript'`). After `npm ci` in `ui`,
+  `pwa` and `agent`, `ccrc test --local -- vitest run test/typecheck-tests.test.ts` passed, 12 of 12.
+- `GROWTH_CHECK=1 vitest run test/growth-check.test.ts test/single-definition test/rings`: 76 files, 2230 passed.
+- `tsc --noEmit -p tsconfig.json` and `tsc --noEmit -p test/tsconfig.tests.json`: both exit 0.
+- The private-name scan of plan Task 8's list: the hashed scan ran as `topology-clean` and `private-names` (above, green). The
+  operator's local list, which `private-names.mjs scan --list` reads, is not on this box outside the secret stores a session
+  must not read, so that local form did not run.
+- After this note's edits, `docs-grammar`, `anchors`, `citations`, `deviation-refs`, `dtbd`, `topology-clean`, `private-names`
+  and `label-sources` again: 8 files, 364 passed.
 
 ## Deviations defined
 
