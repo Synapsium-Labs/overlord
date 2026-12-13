@@ -13,6 +13,7 @@ import { spawnSync } from 'node:child_process';
 import { mkdirSync, writeFileSync, rmSync, symlinkSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { removeTmpFixturesEachTest, mkTmp } from './tmpHelpers.js';
+import { spawnSyncGroup } from './spawnGroup.js';
 import { installDoctorHooks, writeRoster, runDoctor, healthy, anyVerdictFor, linkReal, stubBin } from './ccrc-doctorFixture.js';
 
 removeTmpFixturesEachTest();
@@ -153,7 +154,9 @@ function healthRun(c: Case, opts: { probe?: (home: string) => string; bin?: (hom
   // A curl that answers nothing real: a token row reaches it, a login row never does.
   writeFileSync(join(home, '.local', 'bin', 'curl'), '#!/bin/bash\nprintf "\\n429"\nexit 0\n', { mode: 0o755 });
   opts.bin?.(home);
-  const r = spawnSync('bash', [opts.probe ? opts.probe(home) : PROBE], { encoding: 'utf8', timeout: opts.timeoutMs ?? 60_000,
+  // In a process group of its own (spawn-group pin, #896): a timeout ends the whole tree, and a watcher left in the
+  // probe's group after it returns is a thrown failure, never a leak into the next test.
+  const r = spawnSyncGroup('bash', [opts.probe ? opts.probe(home) : PROBE], { encoding: 'utf8', timeout: opts.timeoutMs ?? 60_000,
     env: { ...process.env, HOME: home, PATH: `${join(home, '.local', 'bin')}:${process.env['PATH'] ?? ''}`,
       CCRC_HEALTH_URL: 'https://fixture.invalid/x', CCRC_LOGIN_OS: c.os ?? 'Linux' } });
   return { home, stderr: r.stderr, timedOut: (r.error as NodeJS.ErrnoException | undefined)?.code === 'ETIMEDOUT' };
