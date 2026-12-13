@@ -17,11 +17,18 @@ export interface OlderPageRequest { type: 'older-page'; continuation: string }
  *  file). `absent`, `unreadable`: the read's own words. `unmeasured`: a step could not be measured (no identity token on a
  *  read, or a stream that cannot offer paging). `invalid`: the continuation is not one this server issued for this
  *  session. `expired`: it was issued by an earlier server process. `busy`: a page is already in flight on this stream; this
- *  request did nothing. An empty page is never by itself the end: only `start` is. */
-export type OlderPageEnd = 'more' | 'start' | 'changed' | ReadFailure | 'unmeasured' | 'invalid' | 'expired' | 'busy';
+ *  request did nothing. An empty page is never by itself the end: only `start` is.
+ *  Overlord wave 375 (renewal keeps chat history): paging goes on past the start of the current transcript into the
+ *  session's earlier conversations, newest first, along its generation chain. `earlier-unmeasured`: the chain, or the
+ *  earlier conversation's transcript, could not be measured or read (asking again may help). `earlier-absent`: the earlier
+ *  conversation's transcript is no longer there (asking again cannot help). `start` stays the one end that says nothing
+ *  older exists: the start of the oldest conversation the chain names, or of the current one when there is no chain. */
+export type OlderPageEnd =
+  | 'more' | 'start' | 'changed' | ReadFailure | 'unmeasured' | 'invalid' | 'expired' | 'busy' | 'earlier-unmeasured'
+  | 'earlier-absent';
 const OLDER_PAGE_END_MAP: Record<OlderPageEnd, true> = {
   more: true, start: true, changed: true, absent: true, unreadable: true, unmeasured: true, invalid: true, expired: true,
-  busy: true,
+  busy: true, 'earlier-unmeasured': true, 'earlier-absent': true,
 };
 export const OLDER_PAGE_ENDS: readonly OlderPageEnd[] = Object.keys(OLDER_PAGE_END_MAP) as OlderPageEnd[];
 
@@ -32,7 +39,10 @@ export const OLDER_PAGE_ENDS: readonly OlderPageEnd[] = Object.keys(OLDER_PAGE_E
  *  request it has outstanding (a request can cross a new backlog on the wire and be answered after it). Present only when
  *  that value had a continuation's length and grammar (`server/src/transcript/continuation.ts#continuationShaped`); an
  *  over-long or malformed one is never reflected. ADDITIVE: absent from the wave 171 server, where the client falls back
- *  to dropping the first answer after a void. One reader: `pwa/src/session/olderPages.ts#answerPaging`. */
+ *  to dropping the first answer after a void. One reader: `pwa/src/session/olderPages.ts#answerPaging`.
+ *  `renewed` (Overlord wave 375): this page is the newest page of an earlier conversation of the session, so the boundary
+ *  between that conversation and the one after it sits at the page's newer edge. Present only as `true`. ADDITIVE: an
+ *  older client prepends the page with no boundary. */
 export interface OlderPageAnswer {
   type: 'older-page';
   events: ChatEvent[];
@@ -40,4 +50,5 @@ export interface OlderPageAnswer {
   end: OlderPageEnd;
   continuation?: string;
   for?: string;
+  renewed?: true;
 }
