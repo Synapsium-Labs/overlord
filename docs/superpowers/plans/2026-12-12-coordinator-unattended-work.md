@@ -2282,3 +2282,27 @@ ignored; the end word changed (for example to `progress:deferred`), which the `e
     (`idlenudge.ts#isIdleCompaction`), and never after a `manual` one, ccd's `/compact` included.
   - **Meanwhile:** C1 splits the step by role (the coordinator at `-10`, the Overlord at `+10`) and amends the Overlord
     spec with its ledger record (spec §9.1, §9.5).
+- **D-9632 (2026-12-13):** M1-1's "a note at every cap with a full `resume` stays inside `HANDOVER_MAX_BYTES`" cannot
+  hold, so its case pins the byte cap instead.
+  - **Against:** Task M1-1 Step 1's last case, and spec §10.2's "a test pins a note at its caps with a full `resume`".
+  - **What `main` says:** the field caps are not reachable together. `NOTES_CAP` allows 200 threads and 200 cautions of
+    500 characters each, so a note at every field cap measured 311,536 bytes without `resume` and 312,048 with a full
+    one, far over `HANDOVER_MAX_BYTES` (16,384), which already refuses such a note `note-too-long`.
+  - **Meanwhile:** `continuity-handover-resume.test.ts` pins that a note carrying a full 500-character `resume` and
+    sized to exactly 16,384 bytes is accepted, and one at 16,385 is refused, so `resume` adds no way past the byte cap.
+- **D-9633 (2026-12-13):** M1-2's `CardFacts` field carries the lead only, and the block draws its items from the facts
+  the card already holds.
+  - **Against:** Task M1-2's "`cardFacts.ts` gathers `resume`, the threads and the live notes, and the first ready-step
+    move since the start" into the new field.
+  - **Why:** `resume` and the threads are already on the card's `checkpoint` fact (M1-1 maps `resume` there) and the
+    live notes on its `notes` fact, so copying them into a second field would give each fact two homes on the card and
+    store them twice in every coordinator snapshot. The new field, `nextSteps` (`CardNextSteps`), holds the generation's
+    start and the lead's end: `null` while the handover's items lead, or the time and kind (`move` or `compaction`) of
+    the first one. `card.ts#nextStepsSections` (L1) decides the placement from it.
+  - **What M1 reads:** the first move through `planActStore.ts#firstMoveSince` with `moveScope.ts#UNSCOPED` (any act
+    of the session, until R1 stores a scope), over the programmes on the card's ledger, from the live generation's
+    `startReportedAt`; the first compaction is the session's first `continuity_starts` row of source `compact` after
+    that start. A read that fails makes the field `unmeasured`, and the handover's items then stay in Next steps. The
+    block is gathered and drawn for the coordinator renderer only, so no other role's snapshot moves.
+  - **Meanwhile:** the checkpoint section now always opens its handover block with the `resume` line, so after the lead
+    ends the resume and threads sit under the "Checkpoint from" line, as spec §10.1 says.
