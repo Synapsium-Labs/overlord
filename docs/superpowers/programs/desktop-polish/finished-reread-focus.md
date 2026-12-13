@@ -219,6 +219,16 @@ panel's comment on when the focus record is consumed):
   shared test slice was at its memory cap, with other runs in it, and killed the run's startup. The third, once the slice
   had drained, ran the file.
 
+**At fix round 2's tip, before the push** (each through `ccrc test`, in the foreground):
+
+- The three focused files: 96 of 96. `tsc --noEmit -p .`: clean.
+- The files matching `test/programme`, `test/runs` and `test/stuck`, plus `finished-reread`: 23 files, 764 tests.
+- The pwa census files and the guards that read the browser folder: 16 files, 216 tests (60 s per-case limit).
+- `anchors`, `citations`, `delegation-census` and `hibernate-census` (67 of 67), and `topology-clean` and `deviation-refs`
+  (100 of 100, local).
+- `browser/programme-runs-tab.browser.test.ts` in real Chrome: 18 of 18, at its first start (load about 4). Its passive-reread
+  case still counts exactly one next-page request. That case reads one page, so it does not exercise the id rule.
+
 **What a guard's red case is.** Each guard was measured red on main or on round 0, as listed, and by deleting it. The cases
 that guard against over-retention, against extra reads and against stealing the focus were measured green on main, and they
 must stay green.
