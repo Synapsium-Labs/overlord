@@ -69,6 +69,7 @@ import {
 import { isServiceClass } from '../../shared/portfolio.js';
 import { isApprovalCensusWord } from '../../shared/approval-census.js';
 import { BUILD_CAPTURE_NOT_SENT_MAP, BUILD_UNTRUSTED_REASONS } from '../../shared/claudeBuildTrust.js';
+import { PLAN_MOVE_KINDS } from '../src/coord/planActStore.js';
 import { CAP_BOUNDS } from '../../shared/runCap.js';
 import { HOST_UNMEASURED_WHYS } from '../../shared/pressure.js';
 import { isClaimsMoveRefusal, isDriftKind, isRunSpendUnmeasuredReason, isStuckCause, isStuckReason, isRunWaitsOn } from '../../shared/api.js';
@@ -688,6 +689,22 @@ describe('the rejection table is total, in both directions', () => {
     expect(self.includes('|| isResearchWord' + '(tok)')).toBe(false);
   });
 
+  // The plan act record's words (coordinator unattended work M1-3, review 5906 F11): admitted only in the act store and the
+  // plan writers' file. The same word quoted in any other coordination file (a refusal code, say) needs a guard of its own.
+  const PLAN_ACT_FILES = ['planActStore.ts', 'planStore.ts'];
+  const isPlanMoveWordHere = (tok: string, elsewhere: string): boolean =>
+    (PLAN_MOVE_KINDS as readonly string[]).includes(tok) && !elsewhere.includes(`'${tok}'`);
+
+  it('CONTROL (review 5906 F11): a plan move word is admitted only while no other coordination file quotes it', () => {
+    expect(isPlanMoveWordHere('ticket-done', "export const x = 'not-this-word';")).toBe(true);
+    expect(isPlanMoveWordHere('ticket-done', "export const planted = 'ticket-done';")).toBe(false);
+    expect(isPlanMoveWordHere('run-opened', '// run-opened, unquoted')).toBe(true);
+    expect(isPlanMoveWordHere('mail-nudge', '')).toBe(false);
+    const self = readFileSync(fileURLToPath(import.meta.url), 'utf8');
+    expect(self).toContain('|| isPlanMoveWordHere(tok, outsidePlanActs)');
+    expect(self.includes('...PLAN_MOVE' + '_KINDS')).toBe(false);
+  });
+
   it('every declared INGRESS/DONE-AUTHORITY code is emitted somewhere in server/src/coord', () => {
     // 'undeliverable' is the one DELIVERY-group code (MAIL_REJECT_CODES's own
     // comment names three groups: ingress, delivery, done-authority). It is
@@ -1041,6 +1058,7 @@ describe('the rejection table is total, in both directions', () => {
     const outsideDoors = outsideIdentityHome('overlordDoors.ts');
     const outsideIssuers = outsideIdentityHome('schema.ts');
     const outsideResearch = outsideIdentityHome(...RESEARCH_FILES);
+    const outsidePlanActs = outsideIdentityHome(...PLAN_ACT_FILES);
     for (const m of sources().matchAll(/'([a-z]+(?:-[a-z]+)+)'/g)) {
       const tok = m[1]!;
       if (NOT_CODES.has(tok)) continue;
@@ -1540,6 +1558,11 @@ describe('the rejection table is total, in both directions', () => {
         // a mail or run code. Admitted through L0's guard, derived from `shared/research.ts`'s declared lists, never NOT_CODES,
         // and only while no other coordination file quotes the word (review 4893 A3).
         || isResearchWordHere(tok, outsideResearch)
+        // THE PLAN ACT RECORD (coordinator unattended work M1-3): the kinds a plan writer records and the two run moves
+        // `firstMoveSince` reads beside them, derived from `coord/planActStore.ts`'s maps. A row fact, not a refusal. Admitted
+        // only while no coordination file but the act store and its writers' file (`planStore.ts`, which names the kind each
+        // writer records) quotes the word (review 5906 F11).
+        || isPlanMoveWordHere(tok, outsidePlanActs)
         // THE START LANE AND THE START CONSENT (auto-start PR 1, §3.2.1): `coord/overlordAutoStart.ts` names its verdict's own
         // kinds (`'not-ticked'`, `'mark-spent'`) and `coord/overlordConsent.ts` its door's act (`'try-again'`) as literals. Each
         // picks a step, never a `refused` or `reject.code`. Admitted through each module's guard, derived from its map, never

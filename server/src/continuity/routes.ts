@@ -19,8 +19,8 @@ import { refuseRoute } from '../refuse.js';
 import { REG_GENERATION_SHAPE, shapeProgramSlug, type ChildMark } from '../../../shared/api.js';
 import { CARD_BUDGET_TOKENS, isAnchorForm, type AnchorForm, type Fact } from '../../../shared/continuity-card.js';
 import {
-  PROBE_ROUND_MAX, RENEWAL_MODES, RENEWAL_MODE_DEFAULT, isNoteKeyKind, isNoteKind, isRenewalMode, noteKeyText, type ContinuityReadDoor,
-  type HandoverNote, type HandoverThread, type KeyFact, type NoteKey, type RenewalModeView,
+  PROBE_ROUND_MAX, RENEWAL_MODES, RENEWAL_MODE_DEFAULT, isNoteKeyKind, isNoteKind, isRenewalMode, noteKeyText, readHandoverNote, type ContinuityReadDoor,
+  type HandoverNote, type KeyFact, type NoteKey, type RenewalModeView,
 } from '../../../shared/continuity.js';
 import {
   TIMER_FIRED_SHOWN_MS, overlordTimerStamp, timerNoteFits, type FiredTimerView, type OverlordTimersRead, type TimerDoor, type TimerOwner, type TimerView,
@@ -865,19 +865,13 @@ export function registerContinuityRoutes(app: FastifyInstance, deps: ContinuityR
     const c = await caller(req, reply);
     if (c === null) return reply;
     const { id, b } = c;
-    const rawThreads = b['threads']; const cautions = b['cautions']; const tone = b['tone'];
-    if (!Array.isArray(rawThreads) || !Array.isArray(cautions) || !cautions.every((x) => typeof x === 'string') || typeof tone !== 'string') {
-      return refuseRoute(reply, 'bad-request', { detail: 'threads and cautions are lists, tone a string' });
+    const read0 = readHandoverNote(b, noteKeyOf);
+    if (!read0.ok) {
+      return refuseRoute(reply, 'bad-request', { detail: read0.why === 'lists' ? 'threads and cautions are lists, tone a string'
+        : read0.why === 'thread' ? 'a thread is { ref, waitsOn, next }' : 'resume is a string' });
     }
-    const threads: HandoverThread[] = [];
-    for (const t of rawThreads as unknown[]) {
-      const o = (typeof t === 'object' && t !== null ? t : {}) as Record<string, unknown>;
-      const ref = noteKeyOf(o['ref']);
-      if (ref === null || typeof o['waitsOn'] !== 'string' || typeof o['next'] !== 'string') {
-        return refuseRoute(reply, 'bad-request', { detail: 'a thread is { ref, waitsOn, next }' });
-      }
-      threads.push({ ref, waitsOn: o['waitsOn'], next: o['next'] });
-    }
+    const note: HandoverNote = read0.note;
+    const threads = note.threads;
     const g = await gate(req, reply, 'handover', { sessionId: id, uuid: b['byUuid'] as string, uuidField: 'byUuid' });
     if (g.kind === 'refused' || g.kind === 'replay') return reply;
     const coord = deps.coord;
@@ -890,7 +884,6 @@ export function registerContinuityRoutes(app: FastifyInstance, deps: ContinuityR
       return refuseNote(reply, asked === 'unmeasured' ? 'unmeasured' : NOTE_REFUSALS.notAsked, asked === 'unmeasured' ? ' (the generations)' : '');
     }
     const read = noteKeyReader(coord, { id, uuid: b['byUuid'] as string }, deps.operatorModel?.() ?? undefined, incarnation);
-    const note: HandoverNote = { threads, cautions: cautions as string[], tone };
     const verdict = handoverVerdict(note, threads.map((t) => noteKeyFact(read(t.ref), id, 'thread')));
     if (!verdict.ok) return refuseNote(reply, verdict.refusal);
     // `since`: the generation's entry into `checkpointed` (the door answers only there), so an earlier walk's note is replaced.

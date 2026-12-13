@@ -160,9 +160,10 @@ describe('the store: three states per group, default shadow', () => {
     // the flow entry columns and flows-engine row (166), the produced clock's tip table (167) and the rollout's two
     // tables and startedBy column (168).
     // 164's four activity indexes (#4434) stay: its `IF NOT EXISTS` replays over them.
-    // Newest first: 171 (the stop's latch), 170 (the checkpointed entry), 169 (the done-ticket word), 168 (the two rollout tables), 167 (run_tip_seen; its stall-produced row goes with lane_arm_settings),
+    // Newest first: 172 (the plan act record), 171 (the stop's latch), 170 (the checkpointed entry), 169 (the done-ticket word), 168 (the two rollout tables), 167 (run_tip_seen; its stall-produced row goes with lane_arm_settings),
     // 166 (Flows columns, index and row), 165 (work_state_entries; its row goes with lane_arm_settings), then 163
     // (its row goes with lane_arm_settings too), then 162.
+    fresh.exec('DROP TABLE coord_plan_acts;');
     fresh.exec('DROP TABLE collect_new_class_stop;');
     fresh.exec('ALTER TABLE project_linking DROP COLUMN ticketDone;');
     fresh.exec('DROP TABLE linear_rollout_shares; DROP TABLE linear_rollout;');

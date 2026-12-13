@@ -1558,7 +1558,7 @@ ready-step move since the start), `server/src/continuity/card.ts` (renders Next 
 `CardFacts`'s new optional field and its reader in `card.ts#snapshotFactsOf`. It reads the first move through M1-3's
 `firstMoveSince`, in one named helper, `cardFacts.ts#leadMoveOf`, never a reader of its own. M1's card has no stored
 scope yet (M2 adds the start scope record in order 4), so its lead rule passes `moveScope.ts#UNSCOPED` (any act of
-the session counts, the round-2 reading); R1, in order 5, replaces it with the scope stored for the card's start
+the session in the card ledger's programmes counts, the round-2 reading); R1, in order 5, replaces it with the scope stored for the card's start
 (`startScopeOf`), and R1's mutant "the lead rule left unscoped" reds its follow-up case. R1 then removes `UNSCOPED`
 from `moveScope.ts`, its one caller gone, so no census has to watch for a second (review round 4's A9).
 
@@ -2306,3 +2306,41 @@ ignored; the end word changed (for example to `progress:deferred`), which the `e
     (`idlenudge.ts#isIdleCompaction`), and never after a `manual` one, ccd's `/compact` included.
   - **Meanwhile:** C1 splits the step by role (the coordinator at `-10`, the Overlord at `+10`) and amends the Overlord
     spec with its ledger record (spec §9.1, §9.5).
+- **D-9632 (2026-12-13):** M1-1's "a note at every cap with a full `resume` stays inside `HANDOVER_MAX_BYTES`" cannot
+  hold, so its case pins the byte cap instead.
+  - **Against:** Task M1-1 Step 1's last case, and spec §10.2's "a test pins a note at its caps with a full `resume`".
+  - **What `main` says:** the field caps are not reachable together. `NOTES_CAP` allows 200 threads and 200 cautions of
+    500 characters each, so a note at every field cap measured 311,536 bytes without `resume` and 312,048 with a full
+    one, far over `HANDOVER_MAX_BYTES` (16,384), which already refuses such a note `note-too-long`.
+  - **Meanwhile:** `continuity-handover-resume.test.ts` pins that a note carrying a full 500-character `resume` and
+    sized to exactly 16,384 bytes is accepted, and one at 16,385 is refused, so `resume` adds no way past the byte cap.
+- **D-9633 (2026-12-13):** M1-2's `CardFacts` field carries the lead only, and the block draws its items from the facts
+  the card already holds.
+  - **Against:** Task M1-2's "`cardFacts.ts` gathers `resume`, the threads and the live notes, and the first ready-step
+    move since the start" into the new field.
+  - **Why:** `resume` and the threads are already on the card's `checkpoint` fact (M1-1 maps `resume` there) and the
+    live notes on its `notes` fact, so copying them into a second field would give each fact two homes on the card and
+    store them twice in every coordinator snapshot. The new field, `nextSteps` (`CardNextSteps`), holds the generation's
+    start and the lead's end: `null` while the handover's items lead, or the time and kind (`move` or `compaction`) of
+    the first one. `card.ts#nextStepsSections` (L1) decides the placement from it.
+  - **What M1 reads:** the first move through `planActStore.ts#firstMoveSince` with `moveScope.ts#UNSCOPED` (any act
+    of the session in the card ledger's programmes, until R1 stores a scope), over the programmes on the card's ledger,
+    from the `receivedAt` of the live generation's start row (the server's clock, read by the generation's `startId`;
+    never the hook's `startReportedAt`); the first compaction is the session's first `continuity_starts` row of source
+    `compact` received after that time, found by its own query (`continuityStore.ts#firstStartSince`). An act in a
+    programme outside the card's ledger does not end the lead. A read that fails makes the field `unmeasured`, and the
+    handover's items then stay in Next steps. The block is gathered and drawn for the coordinator renderer only, so no
+    other role's snapshot moves.
+  - **Meanwhile:** the checkpoint section now always opens its handover block with the `resume` line, so after the lead
+    ends the resume and threads sit under the "Checkpoint from" line, as spec §10.1 says.
+- **D-9634 (2026-12-13):** M1-3 departs from its file list in two places, both from review 5906's round.
+  - **Against:** Task M1-3's `planStore.ts` bullet, which guards only `markTicketDone`'s update and the reference
+    inserts, and its `store.ts` bullet, "`store.ts` gains only the reader's one-line delegate, `firstMoveSince`".
+  - **The drops and the carry change state only:** the epic drop and the ticket drop now update only a row not yet
+    `dropped` (`state <> 'dropped'`), and the carry upsert only a reference whose `carriedTo` differs (`WHERE
+    plan_phase_refs.carriedTo IS NOT excluded.carriedTo`), so a repeated or raced call changes no row and writes no act
+    (review 5906 F3). The behaviour moved with it: a repeated drop no longer overwrites the stored `droppedWhy`, and a
+    repeated carry no longer re-stamps `carriedAt`.
+  - **A second delegate:** `store.ts` also gains `firstStartSince` (and its `StartSource` type import), the one-line
+    delegate of `continuityStore.ts#firstStartSince`, the unbounded read of a session's first start of one source after
+    a time, which finds the lead's first compaction with no window (review 5906 F4).

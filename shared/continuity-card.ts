@@ -131,6 +131,9 @@ export interface CardHandover {
   readonly threads: readonly CardHandoverThread[];
   readonly cautions: readonly string[];
   readonly tone: string;
+  /** The act the next turn takes first, as the note named it. Untrusted. Absent on a note without one and on a snapshot
+   *  stored before the field. */
+  readonly resume?: string;
 }
 /** One live note as the checkpoint kept it when the generation before this one renewed: the note's own fields, its key as one
  *  phrase (`noteKeyText`), and no key fact (the row is read as it was then). Its `waitsOn` and `next` are untrusted. */
@@ -218,6 +221,36 @@ export interface CardFacts {
    *  shadow row, an empty or finished state keeps anything but main's snapshot JSON and id (slug
    *  card-work-state-field-is-optional). Its one reader is `cardWorkStateOf`: an absent field is "no section", never unmeasured. */
   readonly workState?: Fact<CardWorkState>;
+  /** Where the live generation stands against its own start, for the Next steps block (coordinator unattended work M1-2,
+   *  spec 2026-12-12 §10.1). Present on a card the coordinator renderer draws, read or unmeasured; ABSENT on every other card,
+   *  so no other snapshot's JSON or id moves. Its one reader is `cardNextStepsOf`: an absent field is no block, never unmeasured. */
+  readonly nextSteps?: Fact<CardNextSteps>;
+}
+
+/** What ended the lead of the handover's resume and threads on the card: the generation's first plan or run act in the card
+ *  ledger's programmes (until R1 stores a start scope, review 5916 F8), or its first compaction. */
+const CARD_LEAD_END_MAP = {
+  move: "the generation's first plan or run act",
+  compaction: "the generation's first compaction",
+} as const;
+export type CardLeadEnd = keyof typeof CARD_LEAD_END_MAP;
+export const CARD_LEAD_ENDS = Object.keys(CARD_LEAD_END_MAP) as readonly CardLeadEnd[];
+
+/** The next-steps block's facts: `since` is the live generation's start (null when the identity has no live generation), and
+ *  `moved` the first thing that ended the handover's lead since then, or null while the resume and threads still lead. */
+export interface CardNextSteps {
+  readonly since: number | null;
+  readonly moved: { readonly at: number; readonly by: CardLeadEnd } | null;
+}
+
+/** The Next steps block's byte cap: the escaped lines it lists whole (UTF-8 bytes). Past it the block lists by id instead of
+ *  cutting a line. */
+export const NEXT_STEPS_CAP_BYTES = 4096;
+
+/** The one reader of the optional `nextSteps` fact: an absent field is no block (null), kept apart from the gatherer's
+ *  `unmeasured` fact, which renders its own line. */
+export function cardNextStepsOf(f: CardFacts): Fact<CardNextSteps> | null {
+  return f.nextSteps ?? null;
 }
 
 /** The part of a work-state fold the card draws: no times, so one state is one snapshot. Every text in it is untrusted. */

@@ -677,7 +677,7 @@ export function registerPlanRoutes(app: FastifyInstance, opts: PlanRouteOpts): v
       stored: storedEvidence, links: evidenceLinksOf(coord, plan, evidence, t.project, storedEvidence),
     });
     if (!v.ok) return { refuse: v.word, detail: v.detail };
-    plan.markTicketDone(t.id, evidence, opts.now());
+    plan.markTicketDone(t.id, evidence, caller, opts.now());
     return { ok: true, plan: viewOf(plan, coord, slug) };
   }));
 
@@ -716,7 +716,7 @@ export function registerPlanRoutes(app: FastifyInstance, opts: PlanRouteOpts): v
     if (plan.programmeEnded(slug)) return { refuse: 'plan-closed', detail: 'the programme has ended' };
     const v = phaseRefVerdict(parsed.move, stored, plan.phasesOf(slug));
     if (!v.ok) return { refuse: v.word, detail: v.detail };
-    if (v.write.kind !== 'none') plan.writePhaseRef(v.write, opts.now());
+    if (v.write.kind !== 'none') plan.writePhaseRef(v.write, caller, opts.now());
     return { ok: true, plan: viewOf(plan, coord, slug) };
   }));
 
