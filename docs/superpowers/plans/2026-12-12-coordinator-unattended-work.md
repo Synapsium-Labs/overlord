@@ -16,9 +16,11 @@ as a history with its time, so every count is taken at its own time; every reade
 counts only on a ticket the span started with; and what round 2 called the move record is renamed the plan act record
 (`coord_plan_acts`, `planActStore.ts`), apart from the Linear migration's `linear_migration_moves`. Its review round 4
 stores each span's scope once, at its start, in a start scope record M2 writes at the mint and at a compaction end
-(`coord_start_scopes`), which R1, M2's wake and A1 read and never recompute, so R1 now follows M2 in order 5; moves
+and A1 writes at a turn's start (`coord_start_scopes`), which R1, M2's wake and A1 read and never recompute, so R1 now follows M2 in order 5; moves
 `limit` to the coordinator side (the step-side words are `moving`, `cap-full` and `block`); takes R2's scope at the
-turn's start; bounds a row recorded late both ways; and stores no coordinator-side word.
+turn's start; bounds a row recorded late both ways; and stores no coordinator-side word. Its review round 5 keys
+R2's turn end on a new `stopAt` of a `done` or `failed` line, its start on that line's `turnAt` and its scope on the
+row written when a pass first reads the turn's `working` line, and derives the scope key once (`startKeyOf`, M2-3).
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or
 > superpowers:executing-plans to implement this plan task by task. File text goes through the Edit and Write tools only.
@@ -953,7 +955,7 @@ answering the Flows count for `stall-unattended` (the second case reds it); a la
   that it lacks (`caps`, `capMode`, `capsCountedRuns`, `adaptiveCapRead`, `laneArmSetting`; the build adds only the
   missing ones). A port census that lists the members moves with them. M2's start scope members (`noteStartScope`,
   `startScopeOf`, `newestCompactionScopeAt`) join it in M2, and the writers A1 adds (`openResumption`,
-  `noteResumptionUnmeasured`, `noteFirstMove`, `noteTurnEnd`, with `previousTurnStartOf`) join it in A1; each names
+  `noteResumptionUnmeasured`, `noteFirstMove`, `noteTurnEnd`, with `turnScopeFallbackOf`) join it in A1; each names
   `ports.ts` in its Files.
 - Modify `server/src/watch.ts`:
   - `stallPass` creates one `UnattendedJudged` per pass:
@@ -1083,26 +1085,33 @@ read the two differ, and the lane passing `false` is spec §3.6's counted known 
   consumer's source names `openUnsuspendedCountOf` (or `standsReady`) and `stepWordsAt`, and none names `stepWord`
   outside those calls, so no consumer reads a stored word itself. A second table, `MOVE_CONSUMERS`, holds each
   consumer of moves, whose source names `firstMoveSince` and `startScopeOf` (the stored scope, M2) and never
-  `moveScopeOf`, so no consumer rebuilds a scope. A third, `SCOPE_WRITERS`, holds the only functions whose source names
-  `moveScope.ts#moveScopeOf` and `noteStartScope`. A row names the nearest keyed function (`sourceOfSymbol` keys named
+  `moveScopeOf`, so no consumer rebuilds a scope. A third, `SCOPE_WRITERS`, holds the scope writers, three once A1
+  lands (the mint's and the compaction end's, M2; the turn start's, A1): the scan checks that each listed writer's
+  source names `moveScope.ts#moveScopeOf` and `noteStartScope`, and that no listed consumer's source names either.
+  A fourth list, `START_KEY_USERS`, holds every function that turns a start into the scope key: the two writers'
+  (`startScopesOf`, `turnStartsOf`) and the readers' (`wakeFactsOf`, `leadMoveOf`, `resumptionRowsOf`, `turnEndsOf`);
+  each listed source names `moveScope.ts#startKeyOf` (M2-3), so none builds the pair itself. `fillFirstMoves` reads
+  the pair off its own resumption row, which `resumptionRowsOf` wrote through `startKeyOf`, and builds none. A row names the nearest keyed function (`sourceOfSymbol` keys named
   functions only, so an anonymous route handler or a deps-literal property gets a named helper of its own), and a
   consumer names only the readers it calls: a row sits in a table only for the readers its function calls. U1 lands
-  the three tables with the rows that exist in its tree (none yet; the census asserts each row's symbol resolves, so a
+  the four lists with the rows that exist in its tree (none yet; the census asserts each row's symbol resolves, so a
   row is never a dead name), and each later wave adds its own rows in the same commit as its consumer:
   - M2: `continuity/generationsLane.ts#wakeFactsOf` (the wake's facts) in `READY_COUNT_CONSUMERS` and
     `MOVE_CONSUMERS`, and `continuity/generationsLane.ts#startScopesOf` (the mint's and a compaction end's scope rows)
-    in `SCOPE_WRITERS`. The `readyListOf` binding in `watch.ts` answers the ready list only and names no store reader,
-    so it has no row;
+    in `SCOPE_WRITERS`, both in `START_KEY_USERS`. The `readyListOf` binding in `watch.ts` answers the ready list only
+    and names no store reader, so it has no row;
   - R1: `coord/routes.ts#inboxReadyStepsOf`, the helper R1 adds for the inbox's count (the route's handler is an
     anonymous arrow), in `READY_COUNT_CONSUMERS`, and `continuity/cardFacts.ts#leadMoveOf` (M1-2's lead-rule helper,
-    which R1 scopes) in `MOVE_CONSUMERS`;
+    which R1 scopes) in `MOVE_CONSUMERS` and `START_KEY_USERS`;
   - C2: `continuity/generationsLane.ts#softInputsOf` in `READY_COUNT_CONSUMERS`;
   - A1: `continuity/generationsLane.ts#resumptionRowsOf` (the mint's and a compaction end's counted rows) in
     `READY_COUNT_CONSUMERS` only, since it reads the stored scope by key and calls no move reader;
-    `coord/unattended.ts#turnEndCounts`, which takes its readers injected (`stepWordsAt`, `firstMoveSince` and
-    `startScopeOf` as parameters, so its source names them and it stays L1), in both `READY_COUNT_CONSUMERS` and
-    `MOVE_CONSUMERS`; `coord/unattendedLane.ts#fillFirstMoves` in `MOVE_CONSUMERS`; and
-    `coord/unattendedLane.ts#turnEndsOf` (the turn-end scope rows) in `SCOPE_WRITERS`.
+    `coord/unattended.ts#turnEndCounts`, which takes its readers injected (`stepWordsAt`, `firstMoveSince`,
+    `startScopeOf` and `turnScopeFallbackOf` as parameters, so its source names them and it stays L1), in both
+    `READY_COUNT_CONSUMERS` and `MOVE_CONSUMERS`; `coord/unattendedLane.ts#fillFirstMoves` in `MOVE_CONSUMERS`;
+    `coord/unattendedLane.ts#turnStartsOf` (the turn scope rows) in `SCOPE_WRITERS`; and `resumptionRowsOf`,
+    `turnStartsOf` and `coord/unattendedLane.ts#turnEndsOf` in `START_KEY_USERS`. `turnEndsOf` writes no scope row,
+    so it has no `SCOPE_WRITERS` row.
   Each wave's mutants include "inline `stepWord === null` in this consumer", which this census reds.
 - [ ] **Step 2:** A behavioural case: with `stall-watch-disabled` standing, a sweep writes no programme row and no line,
   and no count rises.
@@ -1357,7 +1366,8 @@ constant (spec §10.2's words); `RENEWAL_HANDOVER_BODY` and `OVERLORD_HANDOVER_B
   the session, `readyStepsOf`'s `held` word and `hasCurrentPhase` with `unsequencedActiveEpic` (the phase wake fires
   on no current phase with a candidate, never on "no phases"), the first ready-step move since the start
   (`firstMoveSince({ session, program, from: startAt, until: null, scope })`, M1-3's reader, with `scope` the one
-  stored for this start, `coord.startScopeOf(session, program, startKind, startAt)`, never rebuilt from the current
+  stored for this start, `coord.startScopeOf(session, program, startKind, startAt)` with the pair from
+  `startKeyOf({ by: 'mint', outcome, startReportedAt })` of the live generation, never rebuilt from the current
   ready list (review round 4's F1): a run opened holding a scoped ticket or its dispatch, a plan act on a scoped
   ticket from the plan act record, a phase declared when the stored scope reads no current phase; never mail, another
   call, an item or an act on another ticket; a start with no stored scope counts no move), whether the block holds
@@ -1367,9 +1377,20 @@ constant (spec §10.2's words); `RENEWAL_HANDOVER_BODY` and `OVERLORD_HANDOVER_B
   §10.4, review round 4's A7). It also plans the compaction wake (spec §11.4): a new `manual` end in the compaction
   journal (`compactions.ts`) of a coordinator's live generation, keyed `wake:compact:<the line's time>`, with the move
   read since that end with the scope stored for it, and the `operator-typed` hold read for it as Step 0 found.
+- `server/src/coord/moveScope.ts` (L1, M1-3's file), the scope key, named once (spec §13, review round 5's A1):
+  `startKeyOf(source)` answers `{ startKind, at }` from what a writer or reader has. `source` is
+  `{ by: 'mint', outcome, startReportedAt }` (the mint's `MintInput`, or the live generation row's `outcome` and
+  `startReportedAt`), `{ by: 'compaction', lineAt }` or `{ by: 'turn', turnAt }`. `at` is the start's time as its
+  writer reads it: the generation's start (`startReportedAt`), the journal line's time, or the marker's `turnAt`. The
+  start kind is `compaction` or `turn`, or for a mint from the outcome of the generation the start ends: `renewed`
+  `renewal`, `swapped` `swap`, `crashed` `restart`, `woken` and `woken-elsewhere` `wake`, `cleared` `clear`, and any
+  other word (`unmeasured`, `retired`) `unmeasured`, a word R1 reports apart. Every writer (`startScopesOf`, A1's
+  `turnStartsOf`) and every reader (`wakeFactsOf`, R1's `leadMoveOf`, A1's `resumptionRowsOf` and `turnEndsOf`) calls
+  it and never builds the pair; `START_KEY_USERS` holds them (U1-8 Step 1b). About 12 lines, with a table case per
+  outcome word.
 - `server/src/continuity/generationsLane.ts` (L4), the start scope record's writes (spec §13, review round 4's F1):
-  `startScopesOf`, a named function, builds each row with `moveScope.ts#moveScopeOf` and writes it through
-  `coord.noteStartScope`:
+  `startScopesOf`, a named function, builds each row with `moveScope.ts#moveScopeOf`, keys it with `startKeyOf`, and
+  writes it through `coord.noteStartScope`:
   - **at the mint**, at `coord.mintGeneration`'s two call sites (the batch mint and a first mint), only when the
     answer is ok, for a coordinator, once per bound programme (`activeBoundProgrammesOf` filtered to the session): the
     union of the ready list at the mint (`readyListOf(session, program, at)`) and the episodes open at the mint
@@ -1379,11 +1400,12 @@ constant (spec §10.2's words); `RENEWAL_HANDOVER_BODY` and `OVERLORD_HANDOVER_B
     `GenReadings.compactions`; new means later than the session's newest compaction row in the record, or with none
     the generation's start, so the record is the cursor): the episodes open at the line's time from the history
     (`stepWordsAt([program], lineAt)`) and the ready list as read at this pass, `scopeReadAt` the pass's time, so the
-    row names the gap between the line and the read (spec §13's approximation, compaction and turn-end rows only).
+    row names the gap between the line and the read (spec §13's approximation, compaction and turn rows only).
     Every manual and automatic end gets a row, whatever the stall watch reads, so the cursor never skips a line;
   - a ready list that reads unmeasured writes the episode half with `readyRead` naming its word.
 - `server/src/coord/schema.ts`: the next free migration entry (one slot, after U1's): `coord_start_scopes`
-  (`session`, `program`, `startKind` (renewal, swap, restart, wake, compaction, turn-end), `at`, `tickets` (JSON),
+  (`session`, `program`, `startKind` (`startKeyOf`'s words: renewal, swap, restart, wake, clear, unmeasured,
+  compaction, turn), `at`, `tickets` (JSON),
   `noCurrentPhase`, `readyRead` nullable, `scopeReadAt`), unique on (`session`, `program`, `startKind`, `at`), with an
   index on (`session`, `program`, `at`). About 12 lines, under its 40.
 - `server/src/coord/unattendedStore.ts` (U1-5's file, its one writer module): `noteStartScope(row)`, idempotent on the
@@ -1450,7 +1472,10 @@ gains the field, its gather, the scope writes and the compaction wake's plan.
   wake reads that stored row, so (a) after a mint with no current phase and a candidate left, a phase declared in the
   probe turn counts as the move, though the current reading now has a phase, and (b) a step that stood ready at the
   mint with no episode and was dispatched since counts as the move, though it has left the ready list; a start with
-  no stored row counts no move; a move by the same
+  no stored row counts no move; `startKeyOf`'s table (review round 5's A1), one case per outcome word and one each
+  for `compaction` and `turn`, and a pass-driven case where the writer and the reader meet: a renewal mint writes
+  its scope row, the next pass's wake reads it by the pair `startKeyOf` derives from the live generation and counts a
+  scoped dispatch as the move (a writer keyed on `now` instead of `startReportedAt` reds it); a move by the same
   session after its next start never cancels this generation's wake (the
   `until` bound); the phase wake fires on a plan whose phases are all finished with a candidate left, and not on one
   with no candidate; the act types once, and types nothing on a second pass or after a restart (the notice); the
@@ -1555,8 +1580,8 @@ M1-2 is built on this task, so M1-3's commits come first in the PR.
   reader's one-line delegate, `firstMoveSince`, measured at one line of its 40 before the push;
 - new `server/src/coord/moveScope.ts` (L1, C5, pure): `MoveScope` and `moveScopeOf(readyTickets, openEpisodeTickets,
   hasCurrentPhase)`, the set a span starts with (spec §13): the union of the ready list's tickets and the tickets of
-  the episodes open at the span's start, and `noCurrentPhase`. Its callers are the scope writers only (M2's
-  `startScopesOf`, A1's `turnEndsOf`), which store the scope once at the start; every reader of moves reads the stored
+  the episodes open at the span's start, and `noCurrentPhase`. Its callers are the scope writers (M2's
+  `startScopesOf`, A1's `turnStartsOf`), which store the scope once at the start; every reader of moves reads the stored
   row (spec §13, review round 4's F1). It also exports `UNSCOPED`, which only M1-2's lead rule passes until R1 scopes
   it with the stored scope and removes it (below);
 - new `server/src/coord/planActStore.ts` (L3 by its header, D-9148, in `runTipStore.ts`'s idiom): the act kinds as one
@@ -1690,15 +1715,15 @@ coordinator (the Overlord's unchanged cases red); the coordinator set's inverted
   the pause marker, the plan's end), and each step's step-side word from `stepWordsAt`; no time-derived field, so the
   card's hash stays stable. `CardFacts` gains an optional field, read by `card.ts#snapshotFactsOf`. The lead rule of
   M1-2 (`cardFacts.ts#leadMoveOf`) is scoped here: it passes the scope M2 stored for the card's start
-  (`startScopeOf(session, program, startKind, startAt)`, never rebuilt from the current ready list, review round 4's
-  F1) in place of M1's `UNSCOPED`, so a follow-up filed for a parked run no longer takes `resume` out of Next steps;
+  (`startScopeOf(session, program, startKind, startAt)`, the pair from `startKeyOf` over the card's generation,
+  never rebuilt from the current ready list, review round 4's F1 and round 5's A1) in place of M1's `UNSCOPED`, so a follow-up filed for a parked run no longer takes `resume` out of Next steps;
   a start with no stored row counts no move, so the items keep the lead.
 - `server/src/coord/moveScope.ts`: `UNSCOPED` removed, its one caller scoped (review round 4's A9).
 - `server/src/server.ts`: one closure in the card-facts deps (`continuityCardRegistry`'s), binding `readyListFor`
   and the store's `stepWordsAt`, `activeBoundProgrammesOf` and `startScopeOf`, about 3 lines.
 - `card.ts`: items 3 and 4 of Next steps.
 - `server/test/stall-unattended-census.test.ts`: `READY_COUNT_CONSUMERS` gains `coord/routes.ts#inboxReadyStepsOf`,
-  and `MOVE_CONSUMERS` `cardFacts.ts#leadMoveOf` (U1-8 Step 1b), appended after M2's rows.
+  and `MOVE_CONSUMERS` and `START_KEY_USERS` `cardFacts.ts#leadMoveOf` (U1-8 Step 1b), appended after M2's rows.
 - `anchor.ts`: `ready N` in a coordinator-only part after the start form's counts line and a new coordinator-only part
   of the prompt form; never inside `counts()`, which the Overlord's delta form spreads.
 - The inbox: `GET /api/mail/inbox` (`server/src/coord/routes.ts`) answers an additive `readySteps` for a coordinator,
@@ -1737,7 +1762,10 @@ are in `GROWTH_FILES` (40 net code lines a PR): about 3 lines in `server.ts` and
   the scope stored at the mint (seeded through M2's `noteStartScope`) it also takes it out (a) after a phase declared
   following a start with no current phase and a candidate left, and (b) after a dispatch of a step that stood in the
   ready list at the start with no episode and has left the list since; with no stored scope for the start it keeps
-  `resume`; the anchors' `ready N` equals the ready list's length; the anchors stay inside `ANCHOR_CARD_MAX_CHARS` and `ANCHOR_PROMPT_MAX_CHARS` with the canaries whole and
+  `resume`; where the writer and the reader meet (review round 5's A1, pass-driven): a renewal mint through the
+  generations pass writes M2's scope row, then the card built for that generation finds it by `startKeyOf`'s pair and
+  a scoped dispatch takes `resume` out (a card keyed on the card's own time or on start kind `restart` finds no row,
+  keeps `resume`, and reds); the anchors' `ready N` equals the ready list's length; the anchors stay inside `ANCHOR_CARD_MAX_CHARS` and `ANCHOR_PROMPT_MAX_CHARS` with the canaries whole and
   the prompt form's pinned worst case moved; the Overlord's delta byte for byte unchanged; the inbox's field and footer
   only for a coordinator with a step; an older client ignores the field; the typed `mail-nudge` row unchanged.
 - [ ] **Step 2:** Red. **Step 3:** Implement. **Step 4:** Green, with the anchor and inbox pins that move.
@@ -1805,8 +1833,8 @@ in order 7.
 
 **Files:**
 - `server/src/coord/schema.ts`: the next free migration entry (one slot, never shared): the table
-  `coord_unattended_resumption` (`id`, `session`, `program`, `kind` `start` or `turn-end`, `startKind` (renewal, swap,
-  restart, wake, compaction), `at`, `untilAt` nullable (the session's next start), `readyCount` nullable (null on a
+  `coord_unattended_resumption` (`id`, `session`, `program`, `kind` `start` or `turn-end`, `startKind` (a start's,
+  from `startKeyOf`: renewal, swap, restart, wake, clear, unmeasured, compaction), `at`, `untilAt` nullable (the session's next start), `readyCount` nullable (null on a
   bound-only row), `firstMoveAt` nullable, `unmeasuredWhy` nullable, `counted` (a turn end's verdict)), unique on
   (`session`, `program`, `startKind`, `at`) for a start and on (`session`, `program`, `at`) for a turn end, with an
   index on (`session`, `at`). No scope column: each row reads its scope from M2's start scope record by its own key
@@ -1825,16 +1853,18 @@ in order 7.
   - `noteResumptionUnmeasured(id, why)`: a compare-and-set of `unmeasuredWhy` from null, for a span found blind
     after its start: an in-place run opened, a §3.9 cause, or `compaction-unread` (the journal read unmeasured, or a
     line whose time cannot be read, either of which may hide an end that bounds the row);
-  - `noteTurnEnd(row)`: one `turn-end` row per coordinator, programme and observed marker `at`, idempotent on its key,
-    with `counted` as `turnEndCounts` answered;
-  - `resumptionOf(session, since)`: the reader U6 reports from, and `previousTurnStartOf(session, program, at)`: the
-    session's newest turn-end row for the programme before `at`, or else its newest start row, or none (R2's turn
-    start).
+  - `noteTurnEnd(row)`: one `turn-end` row per coordinator, programme and turn end, its `at` the `stopAt` of a
+    `done` or `failed` marker line (review round 5's F1), idempotent on its key, with `counted` as `turnEndCounts`
+    answered;
+  - `resumptionOf(session, since)`: the reader U6 reports from, and `turnScopeFallbackOf(session, program, at)`: the
+    key of the newest start scope row of the session and programme with `at` at or before the given time whose start
+    kind is `turn` or a mint's, or none (R2's fallback scope when no pass read the turn's `working` line, so a mint
+    after the previous turn wins over that turn).
 - `server/src/coord/store.ts`: five one-line delegates (`openResumption`, `noteFirstMove`, `noteResumptionUnmeasured`,
-  `noteTurnEnd`, `previousTurnStartOf`; `resumptionOf` is read by U6 through the same file), five code lines, inside
+  `noteTurnEnd`, `turnScopeFallbackOf`; `resumptionOf` is read by U6 through the same file), five code lines, inside
   the file's 40-line `GROWTH_FILES` budget for this PR; the builder measures the headroom with `growth-check.test.ts`
   before the push.
-- `server/src/coord/ports.ts`: `WatcherCoordMember` gains the four writers, `previousTurnStartOf` and `resumptionOf`
+- `server/src/coord/ports.ts`: `WatcherCoordMember` gains the four writers, `turnScopeFallbackOf` and `resumptionOf`
   (the lane and the generations pass call them through the watcher's `coord`), and `GenerationsCoord`
   (`generationsLane.ts`) gains `openResumption`, `noteResumptionUnmeasured` and `unattendedProgrammeOf` (review round
   3's A5).
@@ -1842,15 +1872,15 @@ in order 7.
   `startScopesOf` in the same pass:
   - **at the mint**, at `coord.mintGeneration`'s two call sites (the batch mint and a first mint), for a coordinator,
     only when that answer is ok (a `superseded` answer minted nothing and writes no row): `openResumption` once per
-    bound programme (`activeBoundProgrammesOf` filtered to the session, never `coordinatorProgrammes`) with its start
-    kind, the count of that programme's episodes that stood ready at the start (`unattended.ts#openUnsuspendedCountOf`
+    bound programme (`activeBoundProgrammesOf` filtered to the session, never `coordinatorProgrammes`) keyed by
+    `startKeyOf({ by: 'mint', outcome, startReportedAt })`, the pair M2's scope row carries, the count of that programme's episodes that stood ready at the start (`unattended.ts#openUnsuspendedCountOf`
     over `stepWordsAt([program], at)`, so a coordinator-side word, `renewing`, `busy` or `limit`, never lowers it),
     and the start's unmeasured word from `unattended.ts#resumptionUnmeasured`, or `scope-unread` when the scope M2
     stored for this start (`startScopeOf`, the union of the ready list and the episodes, never the episodes alone)
     reads its ready half unmeasured. The row stores no scope of its own;
   - **at a compaction end**, moved here from the unattended lane, because this pass already reads every session's
     journal (`GenReadings.compactions`) and writes the end's scope row (M2): for each new line (new as M2's cursor
-    defines it), `openResumption` with start kind `compaction` and the count over `stepWordsAt([program], lineAt)`,
+    defines it), `openResumption` keyed by `startKeyOf({ by: 'compaction', lineAt })` and the count over `stepWordsAt([program], lineAt)`,
     the step-side history at the line's time, in the same transaction as M2's scope row. So the unattended lane reads
     no journal, and `unattendedWiring.ts` gains no journal read;
   - **the journal unread**: a pass whose `compactions` reads `unreadable` for a coordinator marks that session's open
@@ -1873,28 +1903,38 @@ in order 7.
     `gapMs`; otherwise null. `gapMs` is the stall pass's `STALL_CLOCK_GAP_MS`, module-local in `watch.ts` and handed
     over as an argument, as the stall pass hands it to the lane (review round 3's A4);
   - `turnEndCounts(turn, readers)`, the small L1 rule R2 uses (review round 2's A5 names its file; review round 4's
-    F3 fixes its scope). It takes its readers injected (`readers.stepWordsAt`, `readers.firstMoveSince` and
-    `readers.startScopeOf`, passed by the lane), so it stays L1 and its source names them for the census (A5). `turn`
-    is `{ session, program, start, at }`: `start` the turn's start, `previousTurnStartOf`'s answer (the previous
-    turn-end row's `at`, or else the newest start row's), and `at` the marker's. With no start (a first marker, or one
-    after a restart that left no row) it answers `not-counted`, a lower bound. Otherwise a turn end counts when at
-    least one step of the start's stored scope stood ready at the turn's start (`openUnsuspendedCountOf` over
-    `stepWordsAt([program], start.at)` restricted to the scope's tickets, at least 1), the programme read no
-    unmeasured word, and `firstMoveSince({ session, program, from: start.at, until: at, scope })`, with the scope
-    stored at the start, found no move. A turn that closed ready step B while C stood ready is therefore a turn that
-    moved: B is in the scope taken at the start, though its episode ended by the marker's `at`.
+    F3 and round 5's F1 fix its start and scope). It takes its readers injected (`readers.stepWordsAt`,
+    `readers.firstMoveSince`, `readers.startScopeOf` and `readers.turnScopeFallbackOf`, passed by the lane), so it
+    stays L1 and its source names them for the census (A5). `turn` is `{ session, program, key, stopAt }`: `key` the
+    pair `turnEndsOf` took from `startKeyOf({ by: 'turn', turnAt })` over the ending line's own `turnAt`, and `stopAt`
+    the line's. Its scope is `startScopeOf(session, program, key)`, or only when that answers none,
+    `turnScopeFallbackOf(session, program, key.at)`'s row. With no `turnAt` on the line (an older hook's) or no scope
+    at all it answers `not-counted`, a lower bound. A scope whose ready half read unmeasured (`readyRead` set) answers
+    `scope-unread`, never counted (spec §13, review round 5's A9a). Otherwise a turn end counts when at least one step
+    of the scope stood ready at the turn's start (`openUnsuspendedCountOf` over `stepWordsAt([program], key.at)`
+    restricted to the scope's tickets, at least 1), the programme read no unmeasured word, and
+    `firstMoveSince({ session, program, from: key.at, until: stopAt, scope })` found no move. A turn that closed ready
+    step B while C stood ready is therefore a turn that moved: B is in the scope taken at the start, though its
+    episode ended by the `stopAt`. A step made ready while the coordinator was idle is in the scope, because the scope
+    is read when the turn starts.
 - `server/src/coord/unattendedLane.ts` (L4): on each pass, for each bound coordinator and programme:
   `fillFirstMoves` fills `firstMoveAt` from `firstMoveSince({ session, program, from: at, until: untilAt, scope })`,
   with the scope read from the start scope record by the row's key (`startScopeOf`), only for rows that carry no
   `unmeasuredWhy`; it writes `noteResumptionUnmeasured` when a later pass reads the programme unmeasured inside the
-  row's span; and `turnEndsOf`, for each new marker `at` (at most one a pass), asks `turnEndCounts`, writes the turn
-  end through `noteTurnEnd` with its `counted`, and writes the next turn's start scope through M2's `noteStartScope`
-  (start kind `turn-end`: the episodes open at the marker's `at` and the ready list as read at this pass, built with
-  `moveScopeOf`, `scopeReadAt` the pass's time). A start with no move whose `untilAt` is set is "no move before the
+  row's span. On the coordinator's marker as the stall pass read it (`TurnMark`: `state`, `turnAt`, `stopAt`), keyed
+  on the line's kind, never on the marker's `at`, which every line but `loop` rewrites (review round 5's F1):
+  `turnStartsOf`, on a `working` line whose `turnAt` has no `turn` scope row yet, writes the turn's scope through
+  M2's `noteStartScope`, keyed by `startKeyOf({ by: 'turn', turnAt })` (the episodes open at the `turnAt` from the
+  step-side history and the ready list as read at this pass, built with `moveScopeOf`, `scopeReadAt` the pass's
+  time); and `turnEndsOf`, on a `done` or `failed` line whose `stopAt` is non-null and has no turn-end row yet (at most
+  one a pass), asks `turnEndCounts` with the key `startKeyOf` derives from the line's `turnAt`, and writes the turn
+  end through `noteTurnEnd` with its `counted`. `turnEndsOf` writes no scope row, and a `working`, `restart`, `clear`
+  or `loop` line writes no turn-end row. A start with no move whose `untilAt` is set is "no move before the
   next start": U6 reports it as its own share of R1, counted as a failure and never dropped.
 - `server/test/stall-unattended-census.test.ts`: `READY_COUNT_CONSUMERS` gains `generationsLane.ts#resumptionRowsOf`
   and `unattended.ts#turnEndCounts`; `MOVE_CONSUMERS` gains `unattended.ts#turnEndCounts` and
-  `unattendedLane.ts#fillFirstMoves`; `SCOPE_WRITERS` gains `unattendedLane.ts#turnEndsOf` (U1-8 Step 1b). The mint's
+  `unattendedLane.ts#fillFirstMoves`; `SCOPE_WRITERS` gains `unattendedLane.ts#turnStartsOf`; `START_KEY_USERS`
+  gains `resumptionRowsOf`, `turnStartsOf` and `turnEndsOf` (U1-8 Step 1b). The mint's
   row is not in `MOVE_CONSUMERS`: it reads the stored scope by key and calls no move reader (review round 4's A5).
 - `server/src/watch.ts`: see "Where it gets its arguments". `unattendedWiring.ts` is not edited.
 - No hook path writes the table, and no module but `unattendedStore.ts` does.
@@ -1907,7 +1947,10 @@ A1 calls every store reader and writer through `coord` (`GenerationsCoord`, whic
 synchronous pass, so no second journal read exists. The pass gains three readings, bound in `watch.ts`'s
 `generationsPass` deps literal (its first argument, not `gatherGenerationReadings`' readings): `stallDisabled`,
 `gapMs` (`STALL_CLOCK_GAP_MS`, as the stall pass hands it to the lane) and the programme row (`unattendedProgrammeOf`,
-U1-5, through `GenerationsCoord`) for `resumptionUnmeasured`.
+U1-5, through `GenerationsCoord`) for `resumptionUnmeasured`. The turn functions (`turnStartsOf`, `turnEndsOf`) run
+in the unattended lane's pass instead, on the coordinator's marker as the stall pass read it that pass (its `state`,
+`turnAt` and `stopAt`; spec §13), with the ready list through U1-7's `readyListFor` and every store call through the
+watcher's `coord`.
 
 **Binding the gate** (review round 4's A3). `stallResolveNow(store, names, mailDisabled)` reads the marker from
 `names`, the tick's registry listing, and `sweepGenerations(records, listedAt)` receives none today (only
@@ -1968,13 +2011,28 @@ stored in `lastReading`, never re-derived.
     a scoped ticket, a phase declared in a span that started with no current phase, and (with U4) a block naming a
     scoped ticket each do; a follow-up filed for a parked run, with ready step B untouched, does not (review round 3's
     A1);
-  - R2 (review round 4's F3): one turn-end row per coordinator, programme and marker `at`, at most one per pass (a
-    lower bound), counted only while a step of the turn's start scope stood ready at the turn's start
-    (`standsReady`) and the turn made no move; an episode whose step word is `moving` at the turn's start counts
-    nothing; one whose coordinator reads `busy` counts (pass-driven); a turn that closed the only ready step is not
-    counted; a turn that closed ready step B while C stood ready is counted moved, not counted (seeded: the previous
-    turn end's scope holds B and C, and B's `ticket-done` falls between the two markers); a first marker with no
-    previous turn end and no start row counts nothing; each turn end writes the next turn's scope row;
+  - R2 (review round 4's F3, round 5's F1), each case named so a mutant can cite it:
+    - (R2-kinds, pass-driven) a pass reading a `working` line writes no turn-end row and writes the turn's scope row
+      once; a `restart` line writes none, a `clear` line none and a `loop` line none; a `done` and a `failed` line
+      with a new `stopAt` each write one, and a second pass over the same `stopAt` writes none;
+    - (R2-meet, pass-driven, where the writer and the reader meet) a pass reads the `working` line, a later pass the
+      `done` line carrying the same `turnAt`, and the turn end finds the scope row by `startKeyOf`'s pair;
+    - (R2-between, pass-driven, the review's trace) the previous turn ends at 100 with B ready; C becomes ready at
+      1000; mail wakes the coordinator at 1010 (`working`, `turnAt` 1010), which a pass reads before C's dispatch
+      at 1020; the `done` line at 1100: the scope holds B and C, so the turn moved and is not counted;
+    - (R2-B-while-C, seeded scope) the turn's scope at its `turnAt` holds B and C, and B's `ticket-done` falls between
+      the `turnAt` and the `stopAt`: moved, not counted;
+    - (R2-later) turn T1 (`turnAt` 100, `stopAt` 200) with B ready and no move, then B dispatched at 300 inside T2
+      (`turnAt` 250, `stopAt` 400): T1 counted, T2 not, so a move after T1's `stopAt` never resolves T1;
+    - (R2-renewal) the previous turn's scope row holds B; a renewal mint at 500 stores the scope C; no pass reads the
+      next turn's `working` line (a turn shorter than a pass), its `done` line carries `turnAt` 520 and `stopAt` 540,
+      and C is dispatched at 530: judged on the mint's scope, moved, not counted;
+    - (R2-ready) an episode whose step word is `moving` at the turn's start counts nothing; one whose coordinator
+      reads `busy` counts (pass-driven); a turn that closed the only ready step is not counted;
+    - (R2-none) a `done` line with no `turnAt` (an older hook's) counts nothing, and so does a turn with no scope row
+      and no fallback;
+    - (R2-unread) a turn scope whose ready half read unmeasured answers `scope-unread` and is never counted;
+    - (R2-no-scope-at-end) a `done` line adds no row to the start scope record;
   - the mint gate: while `stall-watch-disabled` stands the mint writes a bound-only row, never a counted one, and while
     a level of Off is chosen in Settings the same (the resolver's `disabled`); a pass handed no listing writes a
     bound-only row with `stall-watch-unread`; `resumptionOf` reports the span from the `lastJudgedAt` gap as
@@ -2001,19 +2059,26 @@ stored in `lastReading`, never re-derived.
 - `single-definition/writers-map.test.ts`: the table name, and its writer entry naming `openResumption`,
   `noteFirstMove`, `noteResumptionUnmeasured` and `noteTurnEnd`, and the start scope record's entry gaining A1's
   caller of `noteStartScope`;
-- the watcher port's member list, where a census lists it (the four writers, `previousTurnStartOf` and
+- the watcher port's member list, where a census lists it (the four writers, `turnScopeFallbackOf` and
   `resumptionOf`);
 - `single-definition/core-vocab.test.ts`: nothing new (`unattendedStore.ts` is on its allow-list since U1-5).
 
 **Mutants** (by the global practice): an ack, a `wait:` mail or an item counted as the move; a turn end counted twice
-for one `at`; the zero-count start counted; a turn with a move counted; an episode whose step word is `moving`
+for one `stopAt` (R2-kinds reds); the zero-count start counted; a turn with a move counted; an episode whose step word is `moving`
 counted as ready; a coordinator-side word classed step-side in L0's table, so the pass stores it (the `renewing`,
 `busy` and `coordinator-unmeasured` mint cases red, and with `limit` classed step-side the limited-swap case reds:
 its count reads 0); `stepWord === null` inlined in `resumptionRowsOf` or `turnEndCounts` (U1-8's source census
 reds); the mint's scope taken from the episodes alone, or the stored scope rebuilt from the current ready list (cases
-(a) and (b) red); R2's scope taken at the marker's `at` instead of the turn's start (the B-while-C case reds); R2's
-`from` set to the marker's `at` or its `until` dropped (the B-while-C case, or a later turn's move counted, reds);
-the first-marker turn counted (its case reds); `openResumption` leaving the new row's `untilAt` null when a later row
+(a) and (b) red); R2 (each with the case that kills it, review round 5's A8): a turn-end row written on a `working`
+line, or on a `restart` or `clear` line, or keyed on the marker's `at` instead of the `stopAt` (R2-kinds reds); the
+turn's scope taken at the `stopAt` instead of the `turnAt` (R2-B-while-C reds: B has left by then and C did not
+move); the turn's start taken from the previous turn end instead of the line's `turnAt`, or the fallback used though
+the `turn` row exists (R2-between reds: the scope holds B only and C's dispatch is not seen); `from` set to the
+`stopAt` (R2-B-while-C reds: the window is empty); `until` dropped (R2-later reds: B's dispatch inside T2 resolves
+T1); the fallback preferring the previous turn over a newer mint (R2-renewal reds); a line with no `turnAt` counted
+(R2-none reds); a `scope-unread` scope counted (R2-unread reds); `turnEndsOf` writes a scope row (R2-no-scope-at-end
+reds); a writer or reader building the scope key's pair itself instead of calling `startKeyOf` (U1-8's
+`START_KEY_USERS` census reds), or the turn scope keyed on the pass's time (R2-meet reds); `openResumption` leaving the new row's `untilAt` null when a later row
 exists, or not lowering an earlier row's (the S1, S2, C case reds), or keeping a fill past the new bound (the
 cleared-fill half reds); `compaction-unread` never written on an unreadable journal, or a fill made for a row that
 carries it (the journal case reds); a recorded line counted again (the cursor case reds); a disabled-span line

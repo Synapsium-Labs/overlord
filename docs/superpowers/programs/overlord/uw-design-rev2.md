@@ -245,6 +245,42 @@ Round 5 of the six reviews this fix. The rulings, and what each changed:
   where three, "plan act" for what the record stores, one route per reader (`readyListOf` carries the ready list only),
   and R1 removes `UNSCOPED` (A9).
 
+## Review round 5 (review 5856 at ed72d91d72, fix round 6)
+
+Round 6 of the six reviews this fix, the last. Round 4's F1 to F3 and A1 were found folded apart from R2's turn-end
+rule. The rulings, and what each changed:
+
+- **R2's turn end, its start and its scope** (F1, ruled, refining round 4's F3 ruling). The marker's `at` moves on
+  every line but `loop`, so a turn end is now a new non-null `stopAt` read on a `done` or `failed` line, keyed on that
+  `stopAt`; a `working`, `restart`, `clear` or `loop` line writes no turn-end row. The turn's start is the ending
+  line's own `turnAt`. Its scope is written when a pass first reads a `working` line with a new `turnAt` (A1's new
+  `turnStartsOf`: the episodes open at the `turnAt` and the ready list as read at that pass, the gap named), so a step
+  made ready between turns is in it. Only when no such row exists is the scope the newest mint or turn scope at or
+  before the `turnAt` (`turnScopeFallbackOf`, replacing `previousTurnStartOf`), so a turn after a renewal reads the
+  mint's scope. The turn-end functions write no scope row. The lower bound is restated: turn ends are lost, never
+  invented, and two approximations of a counted turn's scope remain, named in §13 (the ready half read at the pass, not
+  at the `turnAt`; and the fallback). Cases R2-kinds, R2-meet, R2-between (the reviewer's trace), R2-B-while-C,
+  R2-later, R2-renewal, R2-ready, R2-none, R2-unread and R2-no-scope-at-end, and a mutant for each with its killer.
+  One reading of the ruling to check: its fallback names "the previous turn-end row", which under the new rule carries
+  no scope of its own, so the fallback takes the previous turn's own scope row (stored at its `turnAt`) against the
+  newest mint scope row, the newer winning.
+- **The scope key, named once** (A1, ruled blocking by coupling). `moveScope.ts#startKeyOf` (L1, in M2-3) derives both
+  parts: `at` the generation's start (`startReportedAt`) at a mint, the line's time at a compaction end, the `turnAt` at
+  a turn's start; the start kind from the mint's outcome (`renewed` renewal, `swapped` swap, `crashed` restart, `woken`
+  and `woken-elsewhere` wake, `cleared` clear, any other unmeasured), or `compaction` or `turn`. A fourth census list,
+  `START_KEY_USERS`, holds the two writers and the four readers (`wakeFactsOf`, `leadMoveOf`, `resumptionRowsOf`,
+  `turnEndsOf`), each naming it. `fillFirstMoves` reads the pair off its own resumption row, which `resumptionRowsOf`
+  wrote through `startKeyOf`, so it builds none and is not listed: the one place this fix reads the ruling's reader
+  list differently. Pass-driven cases where a writer and a reader meet: a mint then the wake (M2), a mint then the card
+  (R1), a `working` line then the turn end (R2).
+- **Folded** (A6's first half, A8, A9a, A9c): `SCOPE_WRITERS` names three writers (the mint's, the compaction end's,
+  the turn start's) in the census, the Agreed lines, the plan header, the glossary and §13, and its rule reads what a
+  scan can check (the listed writers name `moveScopeOf` and `noteStartScope`, no listed consumer does), with the mutant
+  "`turnEndsOf` writes a scope row"; every R2 mutant names its killing case, and the later-turn case exists;
+  `turnEndCounts` answers `scope-unread` on a scope whose ready half read unmeasured.
+- **Not touched, as ruled**: A2, A3, A4, A5, A7, A9b, A9d and the `moveScopeOf` signature half of A6, recorded as
+  known limits for the M2, R1 and A1 wave briefs.
+
 ## Measured for this wave (2026-12-12)
 
 - Fleet box, top-level sessions, seven days, from the hook's own journals (read only): 706 compactions (550 `manual`,
