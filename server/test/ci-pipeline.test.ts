@@ -34,6 +34,7 @@ const read = (rel: string): string => readFileSync(join(REPO, rel), 'utf8');
 const CI = '.github/workflows/ci.yml';
 const DEPS = '.github/actions/server-deps/action.yml';
 const MACOS = '.github/workflows/macos.yml';
+const E2E = '.github/workflows/install-e2e.yml';
 
 /** A top-level section — `key:` at column 0 through the line before the next
  *  column-0 key. Comments at column 0 end nothing. */
@@ -105,6 +106,13 @@ function job(id: string): string {
 function macJob(id: string): string {
   const b = jobs(read(MACOS)).get(id);
   expect(b, `macos.yml has no job \`${id}\``).toBeDefined();
+  return b!;
+}
+
+/** A job of install-e2e.yml, the install proof on clean machines (effortless install wave 11). */
+function e2eJob(id: string): string {
+  const b = jobs(read(E2E)).get(id);
+  expect(b, `install-e2e.yml has no job \`${id}\``).toBeDefined();
   return b!;
 }
 
@@ -603,13 +611,13 @@ describe('ci.yml: modes, concurrency and the selection switch (design 2026-09-23
   it("release-stable's call to ci.yml grants every permission a called job asks for (a job asking for more fails the run before it starts)", () => {
     // GitHub checks every called job's permissions when the run starts, a skipped one's too, so a single job that
     // asks for more than the caller grants makes the whole promotion a startup_failure, the gate included.
-    // Derived, not listed: every job of ci.yml and of the macos.yml it calls in turn.
+    // Derived, not listed: every job of ci.yml and of the macos.yml and install-e2e.yml it calls in turn.
     const grantOf = (block: string): Map<string, string> => {
       const m = /^ {4}permissions:\n((?: {6}[a-z-]+: (?:read|write|none)\n?)+)/m.exec(block);
       return new Map([...(m?.[1] ?? '').matchAll(/^ {6}([a-z-]+): (read|write|none)$/gm)].map((x) => [x[1], x[2]]));
     };
     const asked = new Map<string, string>();
-    for (const yml of [read(CI), read(MACOS)]) {
+    for (const yml of [read(CI), read(MACOS), read(E2E)]) {
       for (const [, b] of jobs(yml)) {
         for (const [k, v] of grantOf(b)) if (v !== 'none' && asked.get(k) !== 'write') asked.set(k, v);
       }
@@ -686,13 +694,29 @@ describe('ci.yml: modes, concurrency and the selection switch (design 2026-09-23
     expect(section(read(MACOS), 'concurrency')).toContain('cancel-in-progress: false');
   });
 
-  it('every job declares a deadline between 1 and 60 minutes (a call of a reusable workflow carries none: its jobs do)', () => {
-    for (const [id, b] of [...jobs(read(CI)), ...jobs(read(MACOS))]) {
+  it('every job declares a deadline between 1 and 60 minutes, except install-e2e\'s macos job, allowed 100 (D-9617) (a call of a reusable workflow carries none: its jobs do)', () => {
+    const e2eIds = new Set(jobs(read(E2E)).keys());
+    for (const [id, b] of [...jobs(read(CI)), ...jobs(read(MACOS)), ...jobs(read(E2E))]) {
       if (/^ {4}uses: \.\/\.github\/workflows\/[\w-]+\.yml$/m.test(b)) continue;
       const m = /^ {4}timeout-minutes: (\d+)$/m.exec(b);
       expect(m, `job ${id} has no timeout-minutes`).not.toBeNull();
       expect(Number(m![1]), `job ${id}`).toBeGreaterThan(0);
-      expect(Number(m![1]), `job ${id}`).toBeLessThanOrEqual(60);
+      // The install proof's macOS leg is the one exception (fix round 2, M2; ledgered as D-9617): see the pin beside the install-e2e pins.
+      const cap = id === 'macos' && e2eIds.has('macos') && b === jobs(read(E2E)).get('macos') ? 100 : 60;
+      expect(Number(m![1]), `job ${id}`).toBeLessThanOrEqual(cap);
+    }
+  });
+
+  it('install-e2e.yml names its jobs and every one declares a deadline of at most 60 minutes, the macos job 100 (D-9617)', () => {
+    const all = jobs(read(E2E));
+    expect([...all.keys()].sort()).toEqual(['linux', 'macos', 'release', 'times']);
+    for (const [id, b] of all) {
+      const m = /^ {4}timeout-minutes: (\d+)$/m.exec(b);
+      expect(m, `install-e2e job ${id} has no timeout-minutes`).not.toBeNull();
+      expect(Number(m![1]), `install-e2e job ${id}`).toBeGreaterThan(0);
+      // D-9617: the macos job's 100 minutes loosens the 60-minute ceiling above, for its two 900 s brew attempts, the driver
+      // install, the build and the 45-minute drive (the sum is pinned beside the install-e2e pins).
+      expect(Number(m![1]), `install-e2e job ${id}`).toBeLessThanOrEqual(id === 'macos' ? 100 : 60);
     }
   });
 });
@@ -1358,7 +1382,7 @@ describe('ci.yml: test (pwa) is a summary over the pwa shards (D-6768)', () => {
 describe('ci.yml: the full-suite verdict and the legs it runs (design 2026-09-23 §7, §8)', () => {
   it('full-suite needs every leg — Linux shards, typecheck, agent, pwa, build, macOS, the Node floor, the browser — and asks verdict.mjs full', () => {
     const b = job('full-suite');
-    expect(needs(b)).toEqual(['browser-pwa', 'build-pwa', 'macos', 'node-floor', 'pwa', 'select', 'server', 'server-shard', 'server-typecheck', 'test']);
+    expect(needs(b)).toEqual(['browser-pwa', 'build-pwa', 'install-e2e', 'macos', 'node-floor', 'pwa', 'select', 'server', 'server-shard', 'server-typecheck', 'test']);
     // Never on a merge-queue run (landing-order stage 2): a queue run skips
     // test-macos, and a queue run that fell back to `full` would read that skip
     // as a red leg here (ci-merge-queue.test.ts derives the rule).
@@ -1601,16 +1625,28 @@ describe('every install command runs under a deadline, at most twice (D-7689)', 
 
   it('every npm ci, brew install and playwright browser download goes through bounded.sh, with a deadline of at most 5 minutes', () => {
     let seen = 0;
+    let exceptions = 0;
+    const macosBrewStep = step(e2eJob('macos'), 'Install bash and GNU tar for the build');
     for (const [f, code] of sources()) {
       for (const m of code.matchAll(/^.*\b(?:npm ci|brew install|playwright install(?!-deps))\b.*$/gm)) {
         if (/^\s*(?:- )?(?:name|description):/.test(m[0])) continue; // prose, not a command
         seen++;
-        const bound = /(?:^|\s)(?:\.\.\/)?\.github\/ci\/bounded\.sh (\d+) (?:npm ci|brew install|\.\/node_modules\/\.bin\/playwright install)\b/.exec(m[0]);
+        // `../ci/bounded.sh` is the spelling of a step whose working directory is `.github/e2e` (install-e2e.yml).
+        const bound = /(?:^|\s)(?:(?:\.\.\/)?\.github\/ci|\.\.\/ci)\/bounded\.sh (\d+) (?:npm ci|brew install|\.\/node_modules\/\.bin\/playwright install)\b/.exec(m[0]);
         expect(bound, `${f}: an install with no deadline: ${m[0].trim()}`).not.toBeNull();
-        expect(Number(bound![1]), `${f}: ${m[0].trim()}`).toBeLessThanOrEqual(300);
+        // The install proof's Intel brew step builds from source (fix round 2, M2; ledgered as D-9617): the one 900 s bound.
+        // The key is the whole `run:` line (not a substring of it) AND its sitting in the macos job's step of that name, and
+        // the exception is used at most once in the file. So `brew install bash gnu-tar coreutils`, and the exact line moved to
+        // another job, fall to the 300 s cap like any other install, and a second copy of the exact line trips the count below.
+        const line = m[0].trim();
+        const exempt = f === E2E && /^run: \.github\/ci\/bounded\.sh \d+ brew install bash gnu-tar$/.test(line)
+          && macosBrewStep.split('\n').some((l) => l.trim() === line);
+        if (exempt) exceptions++;
+        expect(Number(bound![1]), `${f}: ${line}`).toBeLessThanOrEqual(exempt ? 900 : 300);
       }
     }
     expect(seen, 'the install census went vacuous').toBeGreaterThanOrEqual(14);
+    expect(exceptions, 'D-9617\'s 900 s exception is for exactly one line: the `run:` line of the macos job\'s "Install bash and GNU tar for the build" step, used once in the file').toBe(1);
   });
 
   it('every cache restore (actions/cache/restore and setup-node\'s npm cache) gives up on a stalled download after 3 minutes', () => {
@@ -2782,5 +2818,235 @@ describe('ci.yml: flakes are retried once off a pull request, and quarantined fi
       expect(k, id).toContain('          if-no-files-found: ignore\n');
       expect(stepIf(k), id).toBe(gate ? `${gate} && !cancelled()` : '${{ !cancelled() }}');
     }
+  });
+});
+
+// ── Effortless install wave 11: the install proof on clean machines (install-e2e.yml) ──────────────────────────────
+//
+// ci.yml's `install-e2e` job calls install-e2e.yml on the daily run, a dispatched full run and the called full run, never
+// on a pull request or a merge-queue run. The job always runs there: only the workflow's own macOS legs follow the
+// `macos` input (call 5008), and full-suite refuses a skip of the job itself. Read with the line-anchored reader above.
+
+describe('install-e2e: ci.yml calls the install proof off the pull-request and queue paths, and full-suite needs it (wave 11, call 5008)', () => {
+  it("the call's condition, needs, input and grant are exactly as stated", () => {
+    const b = job('install-e2e');
+    expect(jobKey(b, 'uses')).toBe('./.github/workflows/install-e2e.yml');
+    expect(jobKey(b, 'if')).toBe("github.event_name != 'merge_group' && github.event_name != 'pull_request' && needs.select.outputs.tests == 'full'");
+    expect(needs(b)).toEqual(['select']);
+    expect(b).toMatch(/^ {4}with:\n {6}macos: \$\{\{ needs\.select\.outputs\.macos_off != 'true' \}\}$/m);
+    // No grant of its own: the census of six jobs that ask for more stays six.
+    expect(b).not.toMatch(/^ {4}permissions:/m);
+  });
+
+  it('full-suite carries its result pair and refuses its skip in the second script-free step', () => {
+    const b = job('full-suite');
+    expect(needs(b)).toContain('install-e2e');
+    expect(/^ {10}RESULTS: (.*)$/m.exec(b)?.[1] ?? '').toContain('install-e2e=${{ needs.install-e2e.result }}');
+    const second = steps(b).find((st) => st.includes('name: Refuse a skipped leg other than the macOS call'));
+    expect(second, 'the macOS-off skip guard is gone').toBeDefined();
+    expect(stepIf(second!)!).toContain("needs.install-e2e.result == 'skipped'");
+  });
+
+  it('the call never runs on a pull request or a queue run, and runs on the other events whenever the run is full', () => {
+    const cond = jobKey(job('install-e2e'), 'if')!;
+    const ctx = (event: string, tests: string): Record<string, string> => ({ 'github.event_name': event, 'needs.select.outputs.tests': tests });
+    expect(evalExpr(cond, ctx('pull_request', 'full'))).toBe(false);
+    expect(evalExpr(cond, ctx('merge_group', 'full'))).toBe(false);
+    for (const event of ['schedule', 'workflow_dispatch', 'workflow_call', 'push']) {
+      expect(evalExpr(cond, ctx(event, 'full')), event).toBe(true);
+      expect(evalExpr(cond, ctx(event, 'selected')), `${event} selected`).toBe(false);
+    }
+  });
+});
+
+describe('install-e2e.yml: a called or dispatched workflow, read-only, with only the macOS legs behind the macos input', () => {
+  it('listens to workflow_call and workflow_dispatch only, each with a boolean macos input', () => {
+    const on = section(read(E2E), 'on');
+    expect([...on.matchAll(/^ {2}([a-z_]+):\s*$/gm)].map((m) => m[1])).toEqual(['workflow_call', 'workflow_dispatch']);
+    expect(on).not.toMatch(/^\s*(push|pull_request|pull_request_target|merge_group|schedule):/m);
+    const [, call, dispatch] = on.split(/^ {2}(?=workflow_(?:call|dispatch):)/m);
+    for (const [name, body] of [['workflow_call', call], ['workflow_dispatch', dispatch]] as const) {
+      expect(body, `${name} lacks a boolean macos input`).toMatch(/^ {6}macos:\n {8}description: [^\n]+\n {8}type: boolean\n {8}default: true\n?/m);
+    }
+  });
+
+  it('its top-level grant is exactly contents: read, and no job asks for more', () => {
+    expect(section(read(E2E), 'permissions').trim()).toBe('permissions:\n  contents: read');
+    for (const [id, b] of jobs(read(E2E))) expect(b, `install-e2e job ${id} has a permissions block`).not.toMatch(/^ {4}permissions:/m);
+  });
+
+  it('only the macos job follows inputs.macos; release, linux and times never do', () => {
+    expect(jobKey(e2eJob('macos'), 'if')).toBe('inputs.macos');
+    for (const id of ['release', 'linux', 'times']) {
+      expect(e2eJob(id), `${id} is conditioned on the macos input`).not.toContain('inputs.macos');
+    }
+    // `times` runs whatever the legs did, and waits on both.
+    expect(needs(e2eJob('times'))).toEqual(['linux', 'macos']);
+    expect(jobKey(e2eJob('times'), 'if')).toBe('${{ !cancelled() }}');
+  });
+
+  // Task 3b fix round 1 (G1): a red leg's times are still a measurement. A step with no status function gets an implicit
+  // `success() &&`, so the per-leg times upload must name `!cancelled()` itself, and a leg that died before measuring has
+  // no file (`warn`, not `error`).
+  it('each leg uploads its install-times file on a red run too (!cancelled()), warning rather than failing when there is none', () => {
+    const upload = (id: string) => {
+      const found = steps(e2eJob(id)).filter((st) => /^ {10}name: install-times-\$\{\{ matrix\.(distro|platform) \}\}$/m.test(st));
+      expect(found, `${id} should have exactly one install-times upload step`).toHaveLength(1);
+      return found[0]!;
+    };
+    expect(stepIf(upload('linux'))).toBe("${{ !cancelled() && matrix.case == 'one-command' }}");
+    expect(stepIf(upload('macos'))).toBe('${{ !cancelled() }}');
+    for (const id of ['linux', 'macos']) {
+      expect(upload(id), `${id}'s times upload`).toMatch(/^ {10}if-no-files-found: warn$/m);
+      expect(upload(id), `${id}'s times upload`).toContain('actions/upload-artifact@');
+    }
+  });
+
+  // Final fix wave (m-A): a job that reaches its own time limit ends cancelled, and `!cancelled()` then skips the log and
+  // times uploads, which is exactly when the transcript is wanted. A step timeout fails the STEP and leaves the job's
+  // status function `failure()`, so the uploads still run. The step's limit leaves room for the uploads and the journal.
+  it('the "Drive the install" step has its own timeout below the job\'s, so a slow leg still uploads its transcript and times', () => {
+    const limits: Record<string, [number, number]> = { linux: [45, 35], macos: [100, 45] };
+    for (const [id, [jobLimit, stepLimit]] of Object.entries(limits)) {
+      expect(jobKey(e2eJob(id), 'timeout-minutes'), `${id}'s job limit`).toBe(String(jobLimit));
+      const m = /^ {8}timeout-minutes: (\d+)$/m.exec(step(e2eJob(id), 'Drive the install'));
+      expect(m, `${id}'s Drive the install step has no timeout-minutes`).not.toBeNull();
+      expect(Number(m![1]), `${id}'s step limit`).toBe(stepLimit);
+      expect(Number(m![1]), `${id}'s step limit leaves the uploads room`).toBeLessThan(jobLimit);
+    }
+  });
+
+  // Fix round 2 (M1, M2): the dispatched full run measured two macOS-only harness limits.
+  it('the macOS release build has a 6 GiB Node heap (the arm64 tsc ran out at the default)', () => {
+    const st = step(e2eJob('macos'), 'Build the release');
+    expect(st).toMatch(/^ {8}env:\n(?: {10}.*\n)*? {10}NODE_OPTIONS: --max-old-space-size=6144$/m);
+  });
+
+  it('the macOS brew step is bounded at 900 s (Intel builds from source) and the job limit is 100 minutes, so two attempts and the drive fit', () => {
+    expect(step(e2eJob('macos'), 'Install bash and GNU tar for the build')).toContain('.github/ci/bounded.sh 900 brew install bash gnu-tar');
+    expect(jobKey(e2eJob('macos'), 'timeout-minutes')).toBe('100');
+  });
+
+  // D-9602 (call 5196): the macOS install legs report without gating. A red macOS leg would fail the install-e2e call,
+  // which full-suite needs, so the daily run and the stable gate would go red on a known product follow-up (D-9600's
+  // launchd bootstrap, D-9601's Intel source builds). Job-level continue-on-error on the macos job alone keeps its red
+  // visible and the call green; the Linux legs keep gating exactly as before. Temporary, per leg: Apple silicon gates
+  // again once the launchd follow-up lands, and Intel stays advisory until D-9601 is ruled (a matrix-scoped value then
+  // needs this pin updated).
+  it('only the macOS install legs are advisory (D-9602): the macos job alone carries continue-on-error, at job level', () => {
+    expect(jobKey(e2eJob('macos'), 'continue-on-error'), 'the macOS legs gate full-suite again').toBe('true');
+    expect(softSteps(e2eJob('macos')), 'a soft step inside the macos job hides which step failed').toEqual(['(job)']);
+    expect(e2eJob('macos'), 'the advisory names the deviation that makes it temporary').toContain('D-9602');
+    for (const id of ['release', 'linux']) {
+      expect(softSteps(e2eJob(id)), `${id} must keep gating full-suite`).toEqual([]);
+    }
+    // `times` only merges measurements; its one soft step is the download, which finds no file when every leg died.
+    expect(softSteps(e2eJob('times'))).toEqual(['actions/download-artifact@v8']);
+    // full-suite still needs the call, so the Linux legs still gate it.
+    expect(needs(job('full-suite'))).toContain('install-e2e');
+  });
+
+  // D-9602, amended by review fix round 1 (F7) and review round 2 (F2): the 100-minute job limit must hold EVERY bounded step
+  // of the macos job, not four named ones. A job cut off at its own limit ends cancelled, which `continue-on-error` does not
+  // cover (a step timeout ends the step failed, which it does), so the sum is derived from the workflow text, one step at a
+  // time, over every step that carries `timeout-minutes` or calls bounded.sh:
+  //   - a bounded.sh call costs attempts x (its seconds + the kill grace), the attempts read from bounded.sh's loop and the
+  //     grace from BOTH of its arms (`timeout` and `gtimeout`, the larger, since a runner may take either); a step with
+  //     several calls pays for each;
+  //   - a `timeout-minutes` step costs that many minutes;
+  //   - a step with both costs its `timeout-minutes` (review round 2b, M2): the step limit is the hard cap on everything the
+  //     step does, while a bounded.sh call bounds only itself, so counting the smaller would undercount a step that runs more
+  //     than its bounded.sh call (`bounded.sh 60 npm ci && npm run build` under `timeout-minutes: 30` can take 30 minutes);
+  //   - a step that mentions bounded.sh or `timeout-minutes` and whose bound this pin cannot parse FAILS ("cannot place"),
+  //     never counts as zero, so a new bounded step cannot slip past by being written in a spelling the pin does not read; that
+  //     holds call by call (review round 2b, M3): every mention of bounded.sh in the step must be a call with literal seconds,
+  //     alone or beside another call, or the step cannot be placed.
+  // The margin is for the steps nothing bounds (checkout, setup-node, the pin read, serve, make-user, the uploads). It is 4
+  // minutes, not 5, because the grace takes the worst case to about 95.7 of 100; those steps were measured at under 2 minutes
+  // (about 1.9 on Intel, 1.2 on Apple silicon), so 4 minutes is about twice what they took.
+  describe('the macOS job\'s step bounds, summed from the workflow (D-9602)', () => {
+    /** One step's worst-case cost in seconds, or a "cannot place" message when it names a bound this pin cannot read. */
+    const BOUNDED_CALL = /bounded\.sh[ \t]+(\d+)[ \t]+\S/g;
+    const STEP_LIMIT = /^ {8}timeout-minutes: (\d+)$/gm;
+    const boundedShBounds = (src: string): { attempts: number; grace: number } => {
+      const attempts = (/^for try in ([\d ]+); do$/m.exec(src)?.[1] ?? '').trim().split(/\s+/).filter(Boolean).length;
+      // Both arms that carry a kill grace (the perl arm ends the command with SIGALRM and has none); the larger one is used.
+      const arms = new Map([...src.matchAll(/^ {2}deadline=\((g?timeout) -k (\d+) "\$limit"\)$/gm)].map((m): [string, number] => [m[1], Number(m[2])]));
+      expect([...arms.keys()].sort(), 'bounded.sh\'s arms that carry a kill grace, read from their `-k`').toEqual(['gtimeout', 'timeout']);
+      return { attempts, grace: Math.max(...arms.values()) };
+    };
+    const place = (st: string, attempts: number, grace: number): { seconds: number } | { cannot: string } => {
+      const calls = [...st.matchAll(BOUNDED_CALL)].map((m) => Number(m[1]));
+      const limits = [...st.matchAll(STEP_LIMIT)].map((m) => Number(m[1]) * 60);
+      const boundedMentions = (st.match(/bounded\.sh/g) ?? []).length;
+      const mentionsLimit = /timeout-minutes/.test(st);
+      if (boundedMentions === 0 && !mentionsLimit) return { seconds: 0 };
+      // Every mention must be a call with literal seconds (review round 2b, M3): a `bounded.sh "$LIMIT" ...` beside a literal call
+      // would otherwise be dropped from the sum without a word.
+      if (boundedMentions !== calls.length) return { cannot: `it names bounded.sh ${boundedMentions} time(s) but only ${calls.length} as a \`bounded.sh <literal seconds> <command>\` call` };
+      if (mentionsLimit && limits.length !== 1) return { cannot: 'it names timeout-minutes but not as one literal `timeout-minutes: <n>` step key' };
+      // A step limit is the hard cap on the whole step, whatever else it runs; only a step with none is summed from its calls.
+      if (limits.length > 0) return { seconds: limits[0] };
+      return { seconds: calls.reduce((a, s) => a + attempts * (s + grace), 0) };
+    };
+    /** The macos job's worst case in minutes, with the name of each step that carries a bound. */
+    const worstCase = (jobBlock: string, boundedSh: string): { minutes: number; placed: string[]; cannot: string[] } => {
+      const { attempts, grace } = boundedShBounds(boundedSh);
+      expect(attempts, 'bounded.sh\'s attempts, read from its loop').toBeGreaterThan(0);
+      expect(grace, 'bounded.sh\'s kill grace, the larger `-k` of its `timeout` and `gtimeout` arms').toBeGreaterThan(0);
+      let seconds = 0;
+      const placed: string[] = [];
+      const cannot: string[] = [];
+      for (const st of steps(jobBlock)) {
+        const name = /^ {6}- (?:name: )?(.*)$/m.exec(st)?.[1] ?? st.split('\n')[0];
+        const r = place(st, attempts, grace);
+        if ('cannot' in r) { cannot.push(`${name}: ${r.cannot}`); continue; }
+        if (r.seconds > 0) { seconds += r.seconds; placed.push(name); }
+      }
+      return { minutes: seconds / 60, placed, cannot };
+    };
+
+    it('every step that carries timeout-minutes or calls bounded.sh is placed, and their sum fits the job limit less 4 minutes for the unbounded setup steps', () => {
+      const mac = e2eJob('macos');
+      const { minutes, placed, cannot } = worstCase(mac, read('.github/ci/bounded.sh'));
+      expect(cannot, 'a step the pin cannot place (cannot place)').toEqual([]);
+      // The four known bounded steps are in the sum (a new one may join them; the sum below is what limits it), so a rename or a
+      // respelling cannot make the derivation vacuous.
+      expect(placed, 'the bounded steps of the macos job').toEqual(expect.arrayContaining(
+        ['Build the release', 'Drive the install', 'Install bash and GNU tar for the build', 'Install the driver']));
+      const limit = Number(jobKey(mac, 'timeout-minutes'));
+      expect(minutes, `the macos job's bounded steps (${placed.join(', ')}), each bounded.sh call with every attempt and its kill grace, in minutes`).toBeLessThanOrEqual(limit - 4);
+    });
+
+    it('goes red on a new bounded step, on a step it cannot place, and takes the larger of the two kill graces (the pin\'s own mutations)', () => {
+      const mac = e2eJob('macos');
+      const boundedSh = read('.github/ci/bounded.sh');
+      const base = worstCase(mac, boundedSh);
+      const extra = (body: string): string => `${mac}\n      - name: A new step\n${body}`;
+      // An extra 11-minute step is counted (the pin then reds: 95.67 + 11 is past 96).
+      const added = worstCase(extra('        timeout-minutes: 11\n        run: true\n'), boundedSh);
+      expect(added.minutes - base.minutes).toBeCloseTo(11, 5);
+      expect(added.placed).toContain('A new step');
+      // A bounded.sh call counts every attempt and the grace.
+      const call = worstCase(extra('        run: .github/ci/bounded.sh 600 brew install other\n'), boundedSh);
+      expect(call.minutes - base.minutes).toBeCloseTo((2 * (600 + 10)) / 60, 5);
+      // A step with both is counted at its step limit, whichever bound is smaller: the limit caps everything the step does, and a
+      // bounded.sh call bounds only itself (M2).
+      expect(worstCase(extra('        timeout-minutes: 3\n        run: .github/ci/bounded.sh 600 brew install other\n'), boundedSh).minutes - base.minutes).toBeCloseTo(3, 5);
+      expect(worstCase(extra('        timeout-minutes: 30\n        run: .github/ci/bounded.sh 60 brew install other && npm run build\n'), boundedSh).minutes - base.minutes).toBeCloseTo(30, 5);
+      // Spellings it cannot read are named, never counted as zero.
+      expect(worstCase(extra('        run: .github/ci/bounded.sh "$LIMIT" brew install other\n'), boundedSh).cannot).toHaveLength(base.cannot.length + 1);
+      // A non-literal call beside a literal one, with or without a step limit, is named too, not dropped from the sum (M3).
+      expect(worstCase(extra('        run: .github/ci/bounded.sh 60 brew install a && .github/ci/bounded.sh "$LIMIT" brew install b\n'), boundedSh).cannot).toHaveLength(base.cannot.length + 1);
+      expect(worstCase(extra('        timeout-minutes: 30\n        run: .github/ci/bounded.sh 60 brew install a && .github/ci/bounded.sh "$LIMIT" brew install b\n'), boundedSh).cannot).toHaveLength(base.cannot.length + 1);
+      expect(worstCase(extra('        timeout-minutes: ${{ matrix.limit }}\n        run: true\n'), boundedSh).cannot).toHaveLength(base.cannot.length + 1);
+      // The larger kill grace of the two arms is the one used.
+      const arms = (t: number, g: number): string => boundedSh.replace('(timeout -k 10 "$limit")', () => `(timeout -k ${t} "$limit")`).replace('(gtimeout -k 10 "$limit")', () => `(gtimeout -k ${g} "$limit")`);
+      expect(arms(10, 10), 'the arm rewrite found both lines').toBe(boundedSh);
+      expect(arms(11, 10), 'the arm rewrite found the timeout line').not.toBe(boundedSh);
+      expect(arms(10, 11), 'the arm rewrite found the gtimeout line').not.toBe(boundedSh);
+      expect(worstCase(mac, arms(10, 40)).minutes).toBeGreaterThan(worstCase(mac, arms(10, 10)).minutes);
+      expect(worstCase(mac, arms(40, 10)).minutes).toBeCloseTo(worstCase(mac, arms(10, 40)).minutes, 5);
+    });
   });
 });

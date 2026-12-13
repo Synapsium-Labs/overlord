@@ -322,7 +322,10 @@ _bs_pkg() {
   case "$1:$2" in
     apt:flock|dnf:flock) echo util-linux ;;
     apt:venv) echo python3-venv ;;
-    dnf:venv) echo python3 ;;
+    # Fedora's default Python is newer than the code map's pinned engine has wheels for (tree-sitter has none for 3.15), and a
+    # clean box has no compiler to build one, so Fedora's venv row is the 3.13 interpreter, which the engine build then uses.
+    # Other dnf boxes (the RHEL family) keep the default python3.
+    dnf:venv) if [ "$BS_OS_ID" = fedora ]; then echo python3.13; else echo python3; fi ;;
     apt:diff|dnf:diff) echo diffutils ;;
     brew:timeout) echo coreutils ;;
     *) echo "$2" ;;
@@ -486,8 +489,10 @@ _bs_survey() {
   # variables), so a venv.py in the directory the person ran this from is never
   # imported before consent.
   BS_HAVE_venv=no
-  if [ "$BS_OS" = linux ] && _bs_have python3 \
-    && python3 -I -c 'import venv, ensurepip' </dev/null >/dev/null 2>&1; then BS_HAVE_venv=yes; fi
+  local venv_py=python3
+  if [ "$BS_PM" = dnf ] && [ "$BS_OS_ID" = fedora ]; then venv_py=python3.13; fi   # see `_bs_pkg`'s dnf:venv row
+  if [ "$BS_OS" = linux ] && _bs_have "$venv_py" \
+    && "$venv_py" -I -c 'import venv, ensurepip' </dev/null >/dev/null 2>&1; then BS_HAVE_venv=yes; fi
 
   BS_MISSING_PKGS=""
   case "$BS_PM" in apt|dnf|brew) BS_MISSING_PKGS="$(_bs_pkg_list "$BS_PM" yes)" ;; esac

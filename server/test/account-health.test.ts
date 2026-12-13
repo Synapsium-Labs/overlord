@@ -642,7 +642,7 @@ describe('pass discipline', () => {
     // in the body reads stdin today, which is exactly why this cannot be asserted
     // behaviourally — and exactly why it would regress unnoticed.
     const src = fs.readFileSync(PROBE, 'utf8');
-    const read = /while IFS=\$'\\t' read -r id subject rel <&(\d)/.exec(src);
+    const read = /while IFS=\$'\\t' read -r id subject rel cfg <&(\d)/.exec(src);
     const feed = /done (\d)<<< "\$SUBJECTS"/.exec(src);
     expect(read, 'the loop must read from an explicit fd, not stdin').not.toBeNull();
     expect(feed, 'the here-string must be attached to that same explicit fd').not.toBeNull();
