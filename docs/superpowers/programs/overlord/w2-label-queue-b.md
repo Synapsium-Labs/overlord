@@ -57,8 +57,10 @@ no `decline` does; its time is the first such acknowledge's. Then:
 
 ## The coordinator's ruling (61155), as built
 
-- **A, the act checks.** The routed-to reader is built against the act rows plan's stated shape: the checks are canonical JSON
-  of `DecisionCheck[]`, joined by the act row's `requestId`. A raw act-store read, `overlordActsStore.ts#openRequestActChecks`,
+- **A, the act checks.** The routed-to reader reads the checks as the act rows plan states them, canonical JSON of
+  `DecisionCheck[]`, and joins them to a request by the act row's `requestId`. The plan states `requestId` as a column but never
+  says the open act sets it: the request-doors producer must write `requestId` on its open act (the coordinator's ruling, call
+  5289), and until it does this reader finds nothing for that request. A raw act-store read, `overlordActsStore.ts#openRequestActChecks`,
   keeps checks it cannot parse (or that are not an array) apart from an empty list, and an unreadable table answers
   `unmeasured`. The tests use fixtures; in production the reader answers none until the producer lands (Known limits).
 - **B, the owner arm only.** The newest relay move followed by an acknowledge with no later decline. The operator's re-route arm
@@ -85,6 +87,36 @@ no `decline` does; its time is the first such acknowledge's. Then:
   return type derives from it, and `isLabelQueueKebab` admits it, so the mail-routes census of quoted kebab words in
   `server/src/coord` knows the new word (the first fast run on this round's head was red there).
 - **F4, the note's sentence** about a decline after an acknowledge is corrected below.
+
+## Wave 368: review 5865's known limits, as ruled (run 5868)
+
+PR B landed with these limits named; this follow-up closes them. Nothing a session sees changes at merge, and a merge arms
+nothing: every decision row still ships `off`, and the readers still write nothing.
+
+- **F1.** A routing record whose refs carry no `candidates` (`routedToLabel` answers `unjoinable`) now throws, as the
+  `goals.conflict` reader throws on its own `unjoinable`; it was dropped as no label.
+- **A1.** `labelSources.ts`' header and `labelQueueStore.ts#newestRecordPartsOf`'s comment said a record whose parts cannot be
+  parsed is skipped "because the store already counts that state unmeasured". For the three measured rows nothing counts it;
+  both comments now say the skip only withholds a label. No behaviour change.
+- **A2.** `programmePairsStore.ts#pairEpisodeRulings` reads a ruling whose `ruledAt` is not a safe integer as `unreadable`, as
+  `movesMeasuredOf` reads move times. The check is there, not in `rulingOf`, which also serves `standingPairs` and `rulePair`.
+  A value past the safe range is refused by the SQLite driver itself (`RangeError`), which the label port also reads as
+  unmeasured, so the case pins text and a fraction.
+- **A3.** The `routed-to` reader reads each check's own stored `revision`. A check of another revision is skipped, as
+  specified; a check of the asked revision naming a record the row does not hold at it throws, and so does an act whose request
+  reads `absent`. A check whose stored revision is not a string throws too, so it is never read as another revision (a guard
+  this round adds, with its own case). The older-revision case now gives its check the record's own revision: before, the
+  fixture's check claimed the current revision for a record of an older one, the inconsistency that now throws.
+- **A4.** The hand-mutant table's citations are checked and corrected (below).
+- **A5.** The Departures sentence on `route, acknowledge, needs-you, hand-back-routed` now gives the true reason.
+- **Wording.** The note no longer says the act rows plan states the `requestId` join: it says the request-doors producer must
+  write `requestId` on its open act (call 5289), and until it does this reader finds nothing for that request.
+- **Where the revision is read.** The check's revision is read in the adapter, by `labelSources.ts`' `checkRevisionOf`, beside
+  its one caller, rather than by widening the L1 decider `routingCheckRecord`, which is outside this wave's scope and has its own
+  mutant set. It decides nothing beyond "skip a check of another revision", which the plan specifies.
+- **No deviation number used.** D-9620, D-9621 and D-9622 were issued to this wave; every item above is a ruling, not a
+  departure, so none is defined.
+- **A slip (reported).** The source and test edits of this round were made with a script; the note's were made with the file tools.
 
 ## What was built
 
@@ -122,8 +154,10 @@ plan that defines them is on `main`, because a number above the tree's ledger hi
   owner after the operator's own re-route". Only the first arm is built (B). No request move lets the operator set an owner on
   main, so the second arm has nothing to read.
 - **`routed-to-built-before-its-producer`.** The plan's Task 8 reads the `open` act's checks as written by act rows A. On
-  main no code writes them. The reader is built to the shape the act rows plan states and tested on fixtures (A); it reads
-  nothing in production until request record B's open door lands.
+  main no code writes them. The reader is built to the checks' shape the act rows plan states, joined by the act row's
+  `requestId`, which that plan names as a column but never says the open act sets; the request-doors producer must write it on
+  its open act (the coordinator's ruling, call 5289), and until it does this reader finds nothing for that request. It is tested
+  on fixtures (A), and reads nothing in production until request record B's open door lands.
 - **Shared token function (no number).** The overlaps lane computed its ask token inline. That code is now
   `overlaps.ts#goalsAskToken`, and the lane calls it, so the reader cannot drift from the writer. The lane's behaviour is
   unchanged, and its suites pass. Two mutants of the lane's set, `ASK_GOALS_CONFLICT_SET`'s LA-4 (the hash dropped) and LA-8
@@ -136,8 +170,8 @@ plan that defines them is on `main`, because a number above the tree's ledger hi
   adapter: `pairEpisodeRulings`, `newestRecordPartsOf` and `recordStatesOf`. The adapter has no SQL of its own except through them.
 - **A decline after an acknowledge is unreachable (no number).** Through the request table, a decline needs the request in
   `routed`. A take is allowed from `routed`, `in-progress` and `blocked`, and a hand-back returns the request to the state the
-  take came from (`route, acknowledge, needs-you, hand-back-routed` is refused `not-taken-from`, since that take came from
-  `in-progress`). So after an acknowledge only an owner-setting move puts the request back in `routed`, and no move sequence
+  take came from (`route, acknowledge, needs-you, hand-back-routed` is refused `not-taken-from`, because no take set
+  `takenFrom`; review 5865 A5 corrected the reason this note first gave). So after an acknowledge only an owner-setting move puts the request back in `routed`, and no move sequence
   puts a decline after an acknowledge without an owner-setting move between them. The store level therefore cannot build the
   fixture "acknowledge, then decline" from real moves. That guard, "a decline after the acknowledge drops the label", is pinned
   at decider level: `acceptedOwner`'s mutant AO2 and its case "none for a route alone, a decline, or no owner-setting move".
@@ -173,20 +207,28 @@ The adapter's own guards were mutated by hand against `label-sources.test.ts`. E
 | unmeasured acts throw | `return []` | an acts table that cannot be read throws |
 | unreadable checks throw | `continue` | checks text that is not a JSON array throws |
 | unreadable moves throw | `continue` | a request move this build does not know throws |
-| absent request skipped | throws | an act naming a request the store does not hold gives none |
+| an absent request throws (review 5865 A3; it was "absent request skipped") | `continue` | an acts table that cannot be read throws, and so does an act naming a request the store does not hold |
 | unreadable routing parts skipped | skip removed | a routing record whose parts this build cannot read is skipped |
-| `routed-to` writes nothing | a `DELETE` added | the write spy (routed-to) |
-| `operator-answer` writes nothing | a `DELETE` added | the write spy (operator-answer) |
-| refused acts not read | `state` filter dropped | a refused act is not read |
-| other kinds not read | `kind` filter dropped | another kind of act is not read |
-| null `requestId` not read | filter dropped | `openRequestActChecks` skips a null request |
+| `routed-to` writes nothing | a `DELETE` added | the reader writes nothing: every statement it prepares is a SELECT (the routed-to describe) |
+| `operator-answer` writes nothing | a `DELETE` added | the reader writes nothing: every statement it prepares is a SELECT (the operator-answer describe) |
+| refused acts not read | `state` filter dropped | a check not answered, or answered with no record, gives none; a refused act and another kind of act are not read |
+| other kinds not read | `kind` filter dropped | a check not answered, or answered with no record, gives none; a refused act and another kind of act are not read |
+| null `requestId` not read | filter dropped | openRequestActChecks keeps checks text it cannot parse apart from an empty list |
 | a non-array checks text is unreadable | answers `[]` | checks text that is not a JSON array throws |
-| a non-integer `requestId` is unreadable (F1) | folds to 0 | an act whose request id this build cannot read throws; `openRequestActChecks` answers unreadable for it |
+| a non-integer `requestId` is unreadable (F1) | folds to 0 | an act whose request id this build cannot read throws; openRequestActChecks answers unreadable for a request id that is not an integer |
 | an unreadable request id throws (F1) | `continue` | an act whose request id this build cannot read throws |
 | a non-integer move time is unreadable (F1) | `rows.map(moveOf)`, the fold | a move whose time this build cannot read throws; `movesMeasuredOf` answers unreadable |
 | unreadable moves throw (F1) | answers `none` | a move whose time this build cannot read throws |
 | an unjoinable record throws (F3) | `continue` | an unjoinable record throws |
 | a token no episode carries throws (F3) | line removed | a record whose pair holds episodes, none with its token, throws |
+| a routing record with no `candidates` throws (review 5865 F1) | `continue` (the old skip); inverted (`!==`, 10 cases red) | a routing record whose refs carry no candidates throws |
+| a check of the asked revision naming a record not held throws (A3) | `continue` | a check of the asked revision naming a record the row does not hold at it throws |
+| a check revision this build cannot read throws (A3) | line removed | a check whose stored revision this build cannot read throws |
+| a check of another revision is skipped (A3) | line removed | a record of another revision is not labelled at the current one |
+| a ruling time that is not a safe integer is unreadable (A2, `programmePairsStore.ts#pairEpisodeRulings`, against `programme-pairs-store.test.ts`) | check removed | a ruling whose time is not a safe integer is unreadable |
+
+In wave 368 every citation in this table was checked against the test names: the three A4 named (refused acts, other kinds,
+null `requestId`) cited names that did not exist, and so did the two write-spy rows and one F1 row; each now cites the real name.
 
 ## Known limits
 
@@ -202,10 +244,21 @@ The adapter's own guards were mutated by hand against `label-sources.test.ts`. E
   That piece adds the move to `REQUEST_MOVE_FIELDS` with `owner`. `OWNER_SETTING_MOVES` is derived from that table, so the
   owner arm reads the new move at once; whether an operator re-route alone labels, with no acknowledge, is that piece's call.
 - **Fail-closed per row.** One unreadable ruling, unjoinable or token-unmatched record, act checks entry, act request id, request
-  move or move time makes the whole row's measured labels
+  move or move time, and since wave 368 one routing record with no `candidates`, check revision this build cannot read, or check
+  or act naming a record or request that is not held, makes the whole row's measured labels
   unmeasured for that read, not just the one record's. That is the port's contract; it never mislabels.
-- **A record whose refs or inline fields cannot be parsed** is skipped by both readers, since the store already counts it as
-  unmeasured on its own read.
+- **A record whose refs or inline fields cannot be parsed** is skipped by both readers. The skip only withholds a label: the
+  store's cases leave the record out too, and only the label-queue lane counts such a record unmeasured, for a row that lists
+  `label-queue`. `goals.conflict`, `programme.pick` and `programme.any` do not, so for them nothing counts it (review 5865 A1;
+  the reason this note first gave was false for these rows).
+- **`routed-to` reads a check's own revision** (review 5865 A3). A check stored at another revision than the one asked is
+  skipped, as specified. A check of the asked revision whose record the row does not hold at that revision throws, and so does
+  an act naming a request the store does not hold, and a check whose stored revision this build cannot read: nothing deletes a
+  record or a request, so each is an inconsistency, never "no label". A routing record whose refs carry no `candidates` throws
+  as well (review 5865 F1), as the `goals.conflict` reader throws on its own `unjoinable`.
+- **The producer must write `requestId`.** The join to a request is the open act's `requestId`, which the act rows plan names as a
+  column without saying the open act sets it. The request-doors producer must write it on its open act (the coordinator's
+  ruling, call 5289); until it does, this reader finds nothing for that request.
 
 ## Checks run
 

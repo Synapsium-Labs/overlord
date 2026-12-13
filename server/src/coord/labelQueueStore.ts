@@ -187,8 +187,10 @@ const recordPartsOf = (refsText: string, inlineText: string | null):
 };
 
 /** The newest record of each state at a revision with its two stored parts, through the one parts reader: what the measured
- *  sources' readers join (`labelSources.ts`, PR B). A record this build cannot read answers `unreadable`; the store already
- *  leaves such a state out of the cases and counts it unmeasured, so a reader skips it. */
+ *  sources' readers join (`labelSources.ts`, PR B). A record this build cannot read answers `unreadable`, and a reader skips it.
+ *  The skip only withholds a label: the cases leave such a record out too, and only the label-queue lane counts it unmeasured
+ *  (`waitingStates`), for a row that lists `label-queue`. For a row whose sources are all measured nothing counts it (review
+ *  5865 A1, a known limit). */
 export function newestRecordPartsOf(db: DatabaseSync, row: DecisionRowId, revision: string): readonly { stateHash: string;
   recordId: number; parts: { refs: Record<string, string | readonly string[]>; inline: Record<string, string> | null } | 'unreadable' }[] {
   return newestRecords(db, row, revision).map((r) => ({ stateHash: r.stateHash, recordId: r.id, parts: recordPartsOf(r.refs, r.inline) }));

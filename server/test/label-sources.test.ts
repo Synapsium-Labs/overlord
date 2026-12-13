@@ -151,7 +151,7 @@ describe('operator-answer: goals.conflict from the ruling of the episode a recor
     expect(() => measuredLabelsOf(db, { stateHash: hash }).labelsFor(GC, GC_REV)).toThrow(/goals\.conflict/);
   });
 
-  it('a record whose parts this build cannot read is skipped (the store counts it unmeasured), and the others still label', () => {
+  it('a record whose parts this build cannot read is skipped (the skip only withholds a label), and the others still label', () => {
     const db = freshDb();
     episode(db, 1, { closed: true, ruled: 'a-first' });
     episode(db, 2, { ruled: 'both-stand' });
@@ -288,8 +288,8 @@ function routingRecord(db: DatabaseSync, row: DecisionRowId, stateHash: string, 
 }
 
 /** A stored check, as `gatherDecisions` answers one. */
-const answered = (row: DecisionRowId, recordId: number | null): DecisionCheck => ({
-  row, outcome: 'answered', revision: DECISION_QUESTIONS[row].revision, modelId: 'model-a', hostKind: 'local', origin: 'http://127.0.0.1:1',
+const answered = (row: DecisionRowId, recordId: number | null, revision = DECISION_QUESTIONS[row].revision): DecisionCheck => ({
+  row, outcome: 'answered', revision, modelId: 'model-a', hostKind: 'local', origin: 'http://127.0.0.1:1',
   lineGen: 0, recordId, verdict: 'yes', p: 0.9, band: 'likely', ms: 5, attempts: 1, reused: false, egress: 'not-hosted',
 });
 
@@ -394,10 +394,10 @@ describe('routed-to: the owner that acknowledged and never declined labels both 
     expect(labels(db, PICK)).toEqual([{ stateHash: 's1', source: 'routed-to', label: { option: OWNER }, at: T0 + 2000 }]);
   });
 
-  it('a record of another revision is not labelled at the current one', () => {
+  it('a record of another revision is not labelled at the current one: its check, of that revision, is skipped (review 5865 A3)', () => {
     const db = freshDb();
     const pick = routingRecord(db, PICK, 's1', { revision: 'older-revision-00' });
-    act(db, request(db, [['route', OWNER], 'acknowledge']), [answered(PICK, pick)]);
+    act(db, request(db, [['route', OWNER], 'acknowledge']), [answered(PICK, pick, 'older-revision-00')]);
     expect(labels(db, PICK)).toEqual([]);
     expect(measuredLabelsOf(db, { stateHash: hash }).labelsFor(PICK, 'older-revision-00')).toHaveLength(1);
   });
@@ -441,7 +441,7 @@ describe('routed-to: the owner that acknowledged and never declined labels both 
     expect(movesMeasuredOf(db, id)).toBe('unreadable');
   });
 
-  it('an acts table that cannot be read throws; an act naming a request the store does not hold gives none', () => {
+  it('an acts table that cannot be read throws, and so does an act naming a request the store does not hold (review 5865 A3)', () => {
     const a = freshDb();
     acknowledged(a, 's1');
     a.exec('DROP TABLE overlord_acts');
@@ -449,7 +449,32 @@ describe('routed-to: the owner that acknowledged and never declined labels both 
     const b = freshDb();
     const pick = routingRecord(b, PICK, 's1');
     act(b, 999, [answered(PICK, pick)]);
-    expect(labels(b, PICK)).toEqual([]);
+    expect(() => labels(b, PICK)).toThrow(/request 999/);
+  });
+
+  it('a check of the asked revision naming a record the row does not hold at it throws: nothing deletes a record (review 5865 A3)', () => {
+    const a = freshDb();
+    act(a, request(a, [['route', OWNER], 'acknowledge']), [answered(PICK, 999)]);
+    expect(() => labels(a, PICK)).toThrow(/record 999/);
+    const b = freshDb();
+    const pick = routingRecord(b, PICK, 's1', { revision: 'older-revision-00' });
+    act(b, request(b, [['route', OWNER], 'acknowledge']), [answered(PICK, pick)]);
+    expect(() => labels(b, PICK)).toThrow(/programme\.pick/);
+  });
+
+  it('a check whose stored revision this build cannot read throws, never read as another revision (review 5865 A3)', () => {
+    const db = freshDb();
+    const pick = routingRecord(db, PICK, 's1');
+    act(db, request(db, [['route', OWNER], 'acknowledge']), [{ ...answered(PICK, pick), revision: 7 }]);
+    expect(() => labels(db, PICK)).toThrow(/revision/);
+  });
+
+  it('a routing record whose refs carry no candidates throws: unread is never "no label" (review 5865 F1)', () => {
+    const db = freshDb();
+    const one = acknowledged(db, 's1');
+    db.prepare("UPDATE decision_records SET refs = '{}' WHERE id IN (?, ?)").run(one.pick, one.any);
+    expect(() => labels(db, PICK)).toThrow(/programme\.pick/);
+    expect(() => labels(db, ANY)).toThrow(/programme\.any/);
   });
 
   it('a routing record whose parts this build cannot read is skipped, and the others still label', () => {
