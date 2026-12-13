@@ -44,6 +44,12 @@ describe('references/turn-close.md: the check (spec §5.2)', () => {
     expect(t).toContain('5. **Leave the evidence below, then end the turn.**');
   });
 
+  it('reads moving by all of Table 2\'s facts and hedges the block in ready (review 5919, F3 and F4)', () => {
+    const t = turnClose();
+    expect(t).toContain('**moving**: a run of the programme that was dispatched, or whose worker\'s own work moved, within the last 30 minutes, whose worker is inside a turn, or that stands at `merging` or `closing`;');
+    expect(t).toContain('not carried out of the phase and, once the call record takes a ticket, named by no live block,');
+  });
+
   it('says the Q1 step: every plan fully phased, a candidate in no live phase is a gap the check names', () => {
     const t = turnClose();
     expect(t).toContain('Phase every unsequenced ticket, and declare the current phase if none stands.');
@@ -131,6 +137,19 @@ describe('the pointers at references/turn-close.md (spec Table 7)', () => {
     const resume = read('references/resume.md');
     expect(resume.indexOf('\n## 7. ')).toBeLessThan(resume.indexOf('\n## 8. The check a resumed coordinator owes\n'));
     expect(resume.indexOf('\n## ', resume.indexOf('\n## 8. ') + 1)).toBe(-1);
+  });
+
+  it('resume.md §8 states the later waves\' facts as later, as turn-close.md does (review 5919, F1)', () => {
+    const raw = sectionOf(read('references/resume.md'), '8. The check a resumed coordinator owes');
+    const s8 = flat(raw);
+    // On main no post-probe wake exists (M2) and the handover note has no `resume` field (M1).
+    expect(s8).toContain('whatever started it: a revive through one of the doors above, a renewal\'s first prompt or a compaction.');
+    expect(s8).toContain('The server\'s post-probe wake will start one too, once it lands in a later wave.');
+    expect(s8).not.toContain('the server\'s post-probe wake or a compaction');
+    expect(s8).toContain('When the handover note your predecessor left names its next act (in its `resume` field, once the note carries one), take that act, then check the rest.');
+    expect(s8).not.toContain('(its `resume` field)');
+    expect(raw).not.toMatch(/ Nothing\n/);
+    expect(s8).toContain('Nothing is owed to a later generation: the steps this one finds ready are this one\'s to move.');
   });
 });
 

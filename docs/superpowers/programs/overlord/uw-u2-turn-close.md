@@ -54,10 +54,20 @@ below.
   `follow-up` ticket is never ready by itself. Without that, a coordinator obeying the rule could file next work that
   never reaches the ready list.
 - **Q2 before U4.** Step 3's "sequence it" offers a carry now, and "once the call record takes a ticket" a block that
-  names it. U4 should drop that hedge when it adds the ticket column (the plan already lists U4 editing this file).
-- **The third clause-19 pin cannot red from `SKILL.md`.** It reads the test's own `CONTRACT[18]` literal, not the file.
-  The `SKILL.md` mutant that puts back clause 19's old part is killed by "carries all twenty-five clauses verbatim" and
-  "is the nineteenth clause".
+  names it. Fix round 1 (review 5919, F3) put the same hedge on step 2's **ready** ("once the call record takes a
+  ticket, named by no live block"). U4 should drop both hedges when it adds the ticket column (the plan already lists U4
+  editing this file).
+- **Moving carries all of Table 2's facts (review 5919, F4).** Step 2's **moving** now names the run's own dispatch time
+  beside the worker's own work, a turn in progress, and `merging` or `closing`.
+- **The plan's clause-19 mutant sentence was wrong (slug `u2-third-clause-19-pin`).** The plan's Mutants paragraph
+  says putting clause 19's old part back reds the third pin. At the first push it did not: that pin read the test's own
+  `CONTRACT[18]` literal, not the file, and had been vacuous since before this wave. Fix round 1 (review 5919, F2) makes
+  it read `SKILL.md` (`skill`), and the mutant now reds it. The plan stays unedited; the ledger should record that the
+  sentence held only after the fix round.
+- **`resume.md` §8 carries the same later-wave hedges (review 5919, F1).** The first push hedged the post-probe wake
+  and the `resume` field in `turn-close.md` only. §8 now lists a revive, a renewal's first prompt or a compaction as
+  what starts a resumed coordinator, says the post-probe wake will start one once it lands, and reads the `resume`
+  field "once the note carries one". M1 and M2 should drop these hedges when they land.
 
 ## Mutants
 
@@ -72,7 +82,10 @@ copy, checked with `cmp` and its sha256. All were killed:
 - **Clause 7.** Putting the old wording back reds "carries all twenty-five clauses verbatim" and the new suite's
   `SKILL.md` case.
 - **Clause 19.** Putting the old part back reds "carries all twenty-five clauses verbatim" and "is the nineteenth
-  clause".
+  clause". After fix round 1 it also reds the third pin, "never holds the turn open on its own children" (1 failed,
+  294 skipped).
+- **Fix round 1's pins.** Both new cases were red first against the first push's text: the `resume.md` §8 later-wave
+  case and the moving-and-ready case (2 failed, 19 passed).
 - **The routing matrix.** Putting its old sentence back reds the new reference pin and the two-homes pin.
 - **The routing spec.** Its row left unedited reds `routing-references.test.ts`'s "one table, two homes".
 - **The installer.** The `REQUIRED_REFS` entry removed reds `wrapper-roster-fixture.test.ts`'s I8.

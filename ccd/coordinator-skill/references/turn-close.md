@@ -35,12 +35,12 @@ For each programme this session coordinates:
    it holds. Clause 23 already asks for this read after a compaction or a renewal; the check asks for it at every turn
    end.
 2. **Name each open thread** as one of:
-   - **moving**: a run of the programme whose worker's own work moved within the last 30 minutes, whose worker is
-     inside a turn, or that stands at `merging` or `closing`;
+   - **moving**: a run of the programme that was dispatched, or whose worker's own work moved, within the last 30
+     minutes, whose worker is inside a turn, or that stands at `merging` or `closing`;
    - **parked**: an owner that waits on something named;
    - **ready**: a ticket of kind `work`, `task` or `bug` that the current phase lists, in a live epic, that the work
-     map reads `not-started`, held by no open run, whose last run did not fail, not carried out of the phase and named
-     by no live block, while no programme-wide hold stands. The spec's §3 gives every condition.
+     map reads `not-started`, held by no open run, whose last run did not fail, not carried out of the phase and, once
+     the call record takes a ticket, named by no live block, while no programme-wide hold stands. The spec's §3 gives every condition.
 3. **For each ready step, do exactly one:**
    - **Advance it:** open its run with its ticket and dispatch it, under the cap and every gate. Clause 21 decides by
      default, so a step inside the goals needs no one's consent.
