@@ -832,8 +832,8 @@ _svc_plist() { local __p; _svc_plist_to __p "$1"; printf '%s' "$__p"; }   # <uni
 # WHICH DOMAIN (D-9472). launchd makes a `gui/<uid>` domain only for a user who
 # is logged in at the window server. A user who never logged in at the desktop —
 # a Mac reached only over ssh, such as the install proof's fresh user, reached by
-# an ssh login to localhost — has no gui domain: `launchctl bootstrap gui/<uid>`
-# fails for them.
+# an ssh login to localhost (D-9616) — has no gui domain: `launchctl bootstrap
+# gui/<uid>` fails for them.
 # They have the `user/<uid>` domain, where Background agents run. So the answer
 # stays `gui/<uid>` for everyone who has it, byte for byte, and falls back to
 # `user/<uid>` only when it is absent:
