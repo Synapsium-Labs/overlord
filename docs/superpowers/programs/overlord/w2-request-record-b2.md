@@ -50,6 +50,10 @@ Measured at `4e55247441` (the operator request doors, #4807), before any test wa
   The candidates and their goals ride the act's checks.
 - **`move-plan-word-map-consolidated`.** The relay and the doors both mapped a refused move plan to a route word. That map is
   now one function, `movePlanRefusalWord` in `overlordRequests.ts`, and the relay calls it.
+- **`move-plan-word-set`.** The relay's mutation set cut the map's rows in `relay.ts` (its V2, V3 and V5). The map now lives in
+  `overlordRequests.ts`, so V3 and V5 moved to a new set of their own, `overlordRequests.ts#movePlanRefusalWord` (W1 to W6, its
+  cases beside it in `relaySets.ts`, floor 1), and V2 now cuts the relay's one call of it. The gate set's "what each door reads"
+  derives each door's count from the catalogue's data, and the op-key set's act doors gain the four request doors.
 - **`relay-readers-reused`.** The open body's fields are read by the relay body's field readers (`relayBody.ts`, now
   exported), and the `programme.pick` ask quotes goals through `overlaps.ts#goalsText` (now exported): one reader per field.
 - **`pick-goals-a-list`.** `programme.pick`'s ask carries each candidate's goals as a list aligned with the candidates. One
@@ -121,29 +125,86 @@ otherwise the coordinator files the follow-up. The peer packet to that file's ho
 defect at #4818's tip. Call 5289's own case, which reads the act back through `openRequestActChecks` and the routed-to reader
 and asserts the reader does not throw, passes.
 
-## 7. Deviation numbers
+## 7. Deviations
 
-D-9626, D-9627 and D-9628 were issued to this wave.
+Three numbers were issued to this wave, and three deviations use them. No tracked file may name a number the plans' ledger
+does not yet define (`deviation-refs.test.ts`, the floor seed's case), so the numbers themselves are in the pull request's body
+and the wave-done mail, and the coordinator writes them in on the ledger pull request. In issue order:
 
-- **D-9626.** The four request doors live in a routes file of their own, `overlordRequestRoutes.ts`, with their deciders in
-  `overlordRequestDoors.ts`, not in `overlordRoutes.ts` as Tasks B3 and B4 say (slug `request-doors-file-of-their-own`).
-- **D-9627.** The door tools are `open_request`, `drop_request`, `close_request` and `escalate_request`, not the hyphenated
-  names of Task B5, and `escalate_request` is a door-only tool taught in prose, because Table 11.1e gives `escalate` to W3
-  (slugs `door-tool-names-underscored`, `escalate-request-door-only`).
-- **D-9628.** The routed-to label reader cannot read a `programme.pick` record until wave 368's `parseInline` fix lands, so
-  the full label case of call 5289 ships as an expected failure (§6).
+- **First: `request-doors-file-of-their-own`.** The four request doors live in a routes file of their own,
+  `overlordRequestRoutes.ts`, with their deciders in `overlordRequestDoors.ts`, not in `overlordRoutes.ts` as Tasks B3 and B4
+  say.
+- **Second: `door-tool-names-underscored` with `escalate-request-door-only`.** The door tools are `open_request`,
+  `drop_request`, `close_request` and `escalate_request`, not the hyphenated names of Task B5, and `escalate_request` is a
+  door-only tool taught in prose, because Table 11.1e gives `escalate` to W3.
+- **Third: `pick-record-label-read-waits`.** The routed-to label reader cannot read a `programme.pick` record until wave 368's
+  `parseInline` fix lands, so the full label case of call 5289 ships as an expected failure (§6).
 
 ## 8. Mutation rows
 
-MUTATION_ROWS_PENDING
+Each mutant was applied to the source with the edit tools, its test file run through `ccrc test --`, and the file restored from
+the commit with `git checkout -- <file>`; `git status` read clean after the last one. Every mutant was killed. The killing names
+are exact `it(...)` titles.
+
+| # | Mutant | Killed by |
+|---|---|---|
+| M1 | The act writer's plan stops asking the act line's verdict (follow-up b) | "a time the act line refuses is bad-row before the append: no append, no row" |
+| M2 | The act writer's plan stops serialising the checks before the append (follow-up b) | "checks that cannot be serialised are bad-row before the append: no append, no row" |
+| M3 | The insert plan stops asking the request line's verdict (follow-up a) | "the insert plan refuses a time the line refuses (negative, fractional, past a safe integer) as bad-field, before any write"; "the insert plan refuses an actor id the line refuses (empty, or longer than the line holds) as bad-field" |
+| M4 | The move plan stops checking its time and promise are safe counts (follow-up a) | "the move plan refuses a time or a promise that is not a safe count as bad-field" |
+| M5 | The move plan's line verdict is never refused (`&& false`) (follow-up a) | "the move plan refuses an actor id the line refuses when the state word changes, as bad-field" |
+| M6 | The open act writes `requestId` null (call 5289) | "with programme.pick in shadow, the open act is read back through openRequestActChecks and the routed-to label reader with its request and its checks"; "the order: the open move carries actId null and the act names the request as opens and as requestId" |
+| M7 | The open door takes the insert plan's refusal only after the act writer (Task B3 Step 5) | "the race: two opens citing one message give one request and one said-not-operator (spent), refused before any journal append" |
+| M8 | The open door makes a citing read inside its transaction (Task B3 Step 5) | "the citing read is made before the transaction opens, one ledger line per id" |
+| M9 | An unmeasured citing read is folded into absent (Task B3 Step 5) | "an unreadable private store answers unmeasured, never said-not-operator" |
+| M10 | The move decider's `answered` guard is dropped (Task B4 Step 5) | "drop from needs-you before the operator answers is operator-has-it"; "an unanswered needs-you row is operator-has-it, never bad-transition"; "every refusal leaves the journal append count at zero" |
+| M11 | The move plan's revision compare is skipped (Task B4 Step 5) | "a stale revision is operator-has-it, with the row and its last move"; "every refusal leaves the journal append count at zero" |
+| M12 | A move door takes the plan's refusal only after the act writer (Task B4 Step 5) | "every refusal leaves the journal append count at zero", with fourteen other cases of that file |
+| M13 | The drop door's gate call is replaced by a forged pass (ask 1205, condition 2: one door's capability check dropped) | "each caller file's every registration calls the gate with its own overlord-route-v1 row before it can reach the act writer"; also the gate census's "server/src/coord/overlordRequestRoutes.ts: any overlord-group row it holds is checked as the continuity file's are (the linking file's link-team today)" |
+| M14 | The close door's RQ12 verdict is not applied | "close with a planted act of another kind on the request is bad-transition"; "every refusal leaves the journal append count at zero" |
+| M15 | The close door's F5 guard (`closeDoorHeldBy`) is not applied | "a taken row is operator-has-it, never bad-transition"; "an unanswered needs-you row is operator-has-it, never bad-transition" |
+
+The act writer pin also carries its mutants in the file, each a case that must stay red: "CONTROL (mutant): a caller in a file
+with no Overlord door is red", "CONTROL (mutant): the word shipped is red", "CONTROL (mutant): a request door row moved to
+another word is red", "CONTROL (mutant): one door's gate call dropped is red", "CONTROL (mutant): one door gated on another
+door's row is red", "CONTROL (mutant): the open door writing before its gate is red", "CONTROL (mutant): a writer call outside
+every registration is red" and "CONTROL (mutant): a request door row under a shipped word is red at its registration".
+
+The mutation floors (`sim/mutation-floors.test.ts`, every floor 1): the new set
+"server/src/coord/overlordRequests.ts#movePlanRefusalWord: every mutant is killed, and the score is at least its floor" kills W1
+to W6 (each of the three holding whys cut from the list, the transaction row folded either way, the hold not read), and
+"server/src/coord/relay.ts#relayVerdict: every mutant is killed, and the score is at least its floor" kills the new V2 (the
+relay stops reading the plan's word).
 
 ## 9. Commands run
 
-COMMANDS_PENDING
+All from `server/` through `ccrc test --` unless named otherwise; the final result is the one after the last change. A box at
+load 9 to 15 timed out cases at vitest's 20 s; each such file was re-run alone and is reported by that run.
+
+| Command | Result |
+|---|---|
+| `vitest run test/overlord-request-stamp-precheck.test.ts` | 8 passed |
+| `vitest run test/overlord-request-open.test.ts test/overlord-request-moves.test.ts` | 79 passed, 1 expected failure (§6) |
+| `vitest run test/ccrc-api.test.ts test/ccrc-api-request-doors.test.ts test/ccrc-api-closed.test.ts test/ccrc-api-overlord-word.test.ts` | 598 passed |
+| `vitest run test/door-tools.test.ts test/door-tools-argv.test.ts test/overlord-skill.test.ts` | 122 passed (first run: one red, the escalate word, fixed by `escalate-request-door-only`) |
+| `vitest run test/auth-gate.test.ts test/box-token-census.test.ts` | 638 passed (first runs: the scan count, the EXEMPT list and the lane prose, all fixed) |
+| `vitest run test/overlord-act-writers.test.ts` | 36 passed |
+| `vitest run test/overlord-act-compensators.test.ts test/request-shortlist-read.test.ts test/single-definition/request-move-callers.test.ts test/single-definition/relay-callers.test.ts test/single-definition/ladder-rung-words.test.ts test/rings/fastify-l4.test.ts` (with the two door files) | 188 passed, 1 expected failure |
+| `vitest run test/rings` | 10 cases timed out under load; each of the seven files alone: all passed (fastify-l4 5, held-by-leaf 4, host-imports 6, outward-edges 8, totality 11, watcher-store-port 23, pwa-one-owner 42) |
+| `vitest run test/single-definition` | 1987 passed, 1 timed out (docs-ring), which passed alone (89); the twelve files that had timed out in the first batch each passed alone |
+| `vitest run test/topology-clean.test.ts test/anchors.test.ts test/citations.test.ts test/deviation-refs.test.ts test/dtbd.test.ts` (after `git fetch origin main`, at `80ad527f68`) | 114 passed |
+| `vitest run test/secret-mask.test.ts test/overlord-act-catalogue.test.ts test/overlord-act-classes.test.ts test/overlord-act-compensators.test.ts test/docs-grammar.test.ts test/private-names.test.ts test/overlord-doors-census.test.ts test/overlord-gate-census.test.ts test/overlord-skill.test.ts test/door-tools.test.ts test/door-tools-argv.test.ts` | all passed |
+| `vitest run test/sim/mutation-floors.test.ts` | first run: six red, four of them this wave's (the gate, op-key, relay and relay body sets, `move-plan-word-set`); after the fix, `ccrc test --local`: 625 passed. On the test box the two `pwa/src/face/mood.ts` sets fail their baseline because its checkout has no `@overlord/ui` installed; locally, with `ui/` and `pwa/` installed, they pass |
+| `npm ci` in `ui/`, `pwa/` and `agent/` (outside `ccrc test`) | installed |
+| `ccrc test --local -- vitest run test/typecheck-tests.test.ts` | 12 passed (on the test box: `Cannot find module 'typescript'`; with the agent uninstalled, its leg red) |
+| `env GROWTH_CHECK=1 vitest run test/growth-check.test.ts test/growth-caps.test.ts` | 116 passed |
+| `vitest run test/deviation-refs.test.ts test/docs-grammar.test.ts` (and the four other tree guards) after the note was written | first: the floor seed's case red, the note naming the issued numbers; after §7 cites slugs only: 193 passed |
+| `npx tsc --noEmit -p tsconfig.json` | exit 0 |
+| `node server/test/private-names.mjs scan --list <the repository's private-name list>` (from the worktree root) | exit 0; the branch's commit messages and added lines: 0 hits |
 
 ## 10. What the ledger and the index should learn
 
-- **Table W2's request record row:** PR B's second part is these four doors, in `overlordRequestRoutes.ts` (D-9626).
+- **Table W2's request record row:** PR B's second part is these four doors, in `overlordRequestRoutes.ts` (`request-doors-file-of-their-own`, §7).
 - **Lane R's file list** gains `server/src/coord/overlordRequestRoutes.ts` and `server/src/coord/overlordRequestDoors.ts`.
 - **Act journal A's limit 7** now has its first call sites, each behind `overlord-route-v1` (§5); the act writer pin replaces
   "at merge no production caller exists".
