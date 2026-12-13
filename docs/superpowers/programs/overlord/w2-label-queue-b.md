@@ -410,6 +410,11 @@ Wave 368 fix round 2 (review 5884 F5), each through `ccrc test --` with `--maxWo
   branch changes, over every added line, over the commit messages and over the PR body. The classes are lane and account
   names, hosts, the tailnet, home and volume paths, `100.x` addresses, tracker links, other projects and the author's name.
   Nothing found.
+- The PR's fast run on that tip was red in one case, `mutation-floors`' `labelQueue.ts#goalsConflictJoin`: its mutants GJ1
+  and GJ4 quoted the `signal === undefined` text this round replaced, so neither could be applied (`old text occurs 0
+  times`). This round had not run `mutation-floors`. Both now quote the `typeof signal !== 'string'` text, with the same
+  replacements, in `server/test/sim/labelQueueSets.ts` (a twelfth changed file, under claim 10779). `mutation-floors` for
+  every set of the label queue files, 19 sets: all passed, each mutant killed.
 
 ## Deviations defined
 
