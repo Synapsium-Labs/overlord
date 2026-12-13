@@ -1,15 +1,38 @@
 // The operator's requests read (Overlord W2; plan docs/superpowers/plans/2026-11-16-overlord-w2/w2-operator-request-doors.md Task 4
 // Step 1): `GET /api/requests`, grouped by Table 3 and ordered as plan §5 states. Real stores over a fixture coord.db; neutral names.
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
+import type { DatabaseSync } from 'node:sqlite';
+import type { FastifyInstance } from 'fastify';
 import { REQUEST_DONE_SHOWN_MS, REQUEST_GROUPS, type RequestGroup, type RequestListRow } from '../../shared/overlordRequests.js';
 import type { RunState } from '../../shared/api.js';
+import { gateActorOf } from '../src/accounts/audit.js';
+import { attributionIdentity } from '../src/auth/attributionIdentity.js';
+import { hashLine } from '../src/auth/secret.js';
+import { openCoordDb } from '../src/coord/db.js';
 import { stampRequestNewsInTx } from '../src/coord/overlordRequestStore.js';
+import { CoordStore } from '../src/coord/store.js';
 import { tx } from '../src/coord/tx.js';
+import { defaultOperatorModelDbPath, openOperatorModelDb } from '../src/operatorModel/db.js';
+import { OperatorModelStore, type PrivacyIssuer } from '../src/operatorModel/store.js';
+import { buildServer } from '../src/server.js';
+import { testDeps } from './helpers.js';
+import { mkTmp } from './tmpHelpers.js';
 import { MASKED, NOW, SECRET, makeOperatorRig, readRequests, useOperatorRigs, type OperatorRig } from './operatorRequestDoorHarness.js';
 import { moveRequest, openProgrammes, openRequest, seedInProgress, seedRouted, useRigs } from './requestDoorHarness.js';
 
 useRigs();
 useOperatorRigs();
+
+const PRIVATE_SENTENCE = 'a sentence only the operator wrote, kept in the private store';
+const PASSPHRASE = 'fixture passphrase for the requests read';
+const privateDbs: DatabaseSync[] = [];
+const servers: FastifyInstance[] = [];
+afterEach(async () => {
+  for (const d of privateDbs.splice(0)) if (d.isOpen) d.close();
+  for (const s of servers.splice(0)) await s.close();
+});
 
 interface ReadAnswer { ok: boolean; error?: string; requests: RequestListRow[]; at: number }
 const readOf = async (rig: OperatorRig): Promise<ReadAnswer> => (await readRequests(rig)).json() as ReadAnswer;
@@ -109,6 +132,24 @@ describe('GET /api/requests: what a row carries', () => {
     expect(rowFor(a, failed)).toMatchObject({ state: 'failed', group: 'done' });
   });
 
+  it('carries no text from the private store: a cited message\'s sentence appears nowhere, only its id (Task 4 Step 1)', async () => {
+    const mdb = openOperatorModelDb(defaultOperatorModelDbPath(mkTmp('ccrc-requests-read-private-')));
+    privateDbs.push(mdb);
+    let last = 0;
+    const issuer: PrivacyIssuer = { kind: 'ready', issue(hi) { last = Math.max(hi ?? 0, last) + 1; return { ok: true, id: last }; } };
+    const actor = attributionIdentity({ attribute: async () => ({ ok: true }), incarnation: async () => ({ kind: 'unmeasured', reason: 'absent' }) })
+      .operator(gateActorOf('Fixture browser', 'abcdef0123456789'));
+    const recorded = new OperatorModelStore(mdb, issuer).recordMessage({ at: NOW - 60_000, sessionId: 'lane-a-project-a', term: 1, actor,
+      text: PRIVATE_SENTENCE, mark: false, composedKey: null, offRecord: false });
+    if (!recorded.ok) throw new Error(`${recorded.error}: ${recorded.detail}`);
+    const rig = await makeOperatorRig();
+    const id = seedRouted(rig, { cites: [recorded.value.id] });
+    const res = await readRequests(rig);
+    expect(res.statusCode).toBe(200);
+    expect(res.body).not.toContain(PRIVATE_SENTENCE);
+    expect(rowFor(res.json() as ReadAnswer, id)?.citedMessageIds).toEqual([recorded.value.id]);
+  });
+
   it('answers an empty list for no requests', async () => {
     const rig = await makeOperatorRig();
     expect(await readOf(rig)).toEqual({ ok: true, requests: [], at: NOW });
@@ -124,6 +165,27 @@ describe('GET /api/requests: the gate', () => {
     const res = await readRequests(rig);
     expect(res.statusCode).toBe(200);
     expect(rig.asks).toEqual([]);
+  });
+
+  it('is session-gated when armed: the real server answers 401 with no session and the list with one', async () => {
+    const home = mkTmp('ccrc-requests-read-armed-');
+    mkdirSync(path.join(home, '.ccrc'), { recursive: true });
+    writeFileSync(path.join(home, '.ccrc', 'auth.scrypt'), `${await hashLine(PASSPHRASE, { n: 1024, r: 8, p: 1, keylen: 32 }, 1)}\n`, { mode: 0o600 });
+    const coord = new CoordStore(openCoordDb(path.join(home, '.ccrc', 'coord.db')));
+    const base = testDeps(home);
+    const app = await buildServer({ ...base, cfg: { ...base.cfg, authEnabled: true, cookieSecure: false }, coord });
+    servers.push(app);
+    await app.ready();
+    const bare = await app.inject({ method: 'GET', url: '/api/requests' });
+    expect(bare.statusCode).toBe(401);
+    expect(bare.json()).toMatchObject({ ok: false, error: 'unauthenticated' });
+    const login = await app.inject({ method: 'POST', url: '/api/auth/login', payload: { passphrase: PASSPHRASE } });
+    expect(login.statusCode, login.body).toBe(204);
+    const set = login.headers['set-cookie'];
+    const cookie = (Array.isArray(set) ? set[0]! : String(set)).split(';')[0]!;
+    const signedIn = await app.inject({ method: 'GET', url: '/api/requests', headers: { cookie } });
+    expect(signedIn.statusCode).toBe(200);
+    expect(signedIn.json()).toMatchObject({ ok: true, requests: [] });
   });
 
   it('answers not-configured with no store', async () => {
