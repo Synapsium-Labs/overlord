@@ -694,7 +694,7 @@ describe('ci.yml: modes, concurrency and the selection switch (design 2026-09-23
     expect(section(read(MACOS), 'concurrency')).toContain('cancel-in-progress: false');
   });
 
-  it('every job declares a deadline between 1 and 60 minutes (a call of a reusable workflow carries none: its jobs do)', () => {
+  it('every job declares a deadline between 1 and 60 minutes, except install-e2e\'s macos job, allowed 100 (D-9617) (a call of a reusable workflow carries none: its jobs do)', () => {
     const e2eIds = new Set(jobs(read(E2E)).keys());
     for (const [id, b] of [...jobs(read(CI)), ...jobs(read(MACOS)), ...jobs(read(E2E))]) {
       if (/^ {4}uses: \.\/\.github\/workflows\/[\w-]+\.yml$/m.test(b)) continue;
@@ -2941,13 +2941,18 @@ describe('install-e2e.yml: a called or dispatched workflow, read-only, with only
   // D-9602, amended by review fix round 1 (F7): the 100-minute job limit must hold EVERY bounded step of the macos job, not
   // the brew attempts and the drive alone. A job cut off at its own limit ends cancelled, which `continue-on-error` does not
   // cover (a step timeout ends the step failed, which it does), so each bounded step is summed from the workflow text:
-  // brew and the driver's `npm ci` through bounded.sh (every attempt it makes, read from bounded.sh), the release build and
-  // the drive through their own `timeout-minutes`. The margin is for the steps nothing bounds (checkout, setup-node, the pin
-  // read, serve, make-user, the uploads).
-  it('the macOS job\'s bounded steps (brew and the driver install, each twice, the build and the drive), summed from the workflow, fit the job limit less 5 minutes for the unbounded setup steps (D-9602)', () => {
+  // brew and the driver's `npm ci` through bounded.sh (every attempt it makes, and the 10 s kill grace each attempt can add
+  // after its deadline, both read from bounded.sh), the release build and the drive through their own `timeout-minutes`.
+  // The margin is for the steps nothing bounds (checkout, setup-node, the pin read, serve, make-user, the uploads). It is 4
+  // minutes, not 5, because the grace takes the worst case to about 95.7 of 100; those steps were measured at under 2 minutes
+  // (about 1.9 on Intel, 1.2 on Apple silicon), so 4 minutes is about twice what they took.
+  it('the macOS job\'s bounded steps (brew and the driver install, each twice with its kill grace, the build and the drive), summed from the workflow, fit the job limit less 4 minutes for the unbounded setup steps (D-9602)', () => {
     const mac = e2eJob('macos');
-    const attempts = (/^for try in ([\d ]+); do$/m.exec(read('.github/ci/bounded.sh'))?.[1] ?? '').trim().split(/\s+/).filter(Boolean).length;
+    const boundedSh = read('.github/ci/bounded.sh');
+    const attempts = (/^for try in ([\d ]+); do$/m.exec(boundedSh)?.[1] ?? '').trim().split(/\s+/).filter(Boolean).length;
     expect(attempts, 'bounded.sh\'s attempts, read from its loop').toBeGreaterThan(0);
+    const grace = Number(/^ {2}deadline=\(timeout -k (\d+) "\$limit"\)$/m.exec(boundedSh)?.[1]);
+    expect(Number.isInteger(grace) && grace > 0, 'bounded.sh\'s kill grace, read from its `timeout -k` line').toBe(true);
     const bounded = (name: string, command: string): number => {
       const m = new RegExp(`bounded\\.sh (\\d+) ${command}`).exec(step(mac, name));
       expect(m, `"${name}" is not run through bounded.sh (${command})`).not.toBeNull();
@@ -2960,8 +2965,8 @@ describe('install-e2e.yml: a called or dispatched workflow, read-only, with only
     };
     const brew = bounded('Install bash and GNU tar for the build', 'brew install bash gnu-tar');
     const driver = bounded('Install the driver', 'npm ci');
-    const sum = (attempts * brew + attempts * driver) / 60 + stepMinutes('Build the release') + stepMinutes('Drive the install');
+    const sum = (attempts * (brew + grace) + attempts * (driver + grace)) / 60 + stepMinutes('Build the release') + stepMinutes('Drive the install');
     const job = Number(jobKey(mac, 'timeout-minutes'));
-    expect(sum, 'brew and the driver install (every attempt), the build and the drive, in minutes').toBeLessThanOrEqual(job - 5);
+    expect(sum, 'brew and the driver install (every attempt, with its kill grace), the build and the drive, in minutes').toBeLessThanOrEqual(job - 4);
   });
 });
