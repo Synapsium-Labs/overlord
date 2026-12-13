@@ -135,11 +135,14 @@ export function standingPairs(db: DatabaseSync): StandingPairsRead {
 
 /** Every episode of one pair key, oldest first, each with its ruling through `rulingOf`; a closed episode keeps its ruling (label
  *  queue PR B, Task 7: the `goals.conflict` row's `operator-answer` reader joins a record to the episode it was asked under). A
- *  read that fails throws: the label port reads a throw as unmeasured, never as no episode. */
+ *  ruling whose time is not a safe integer is `unreadable`. A read that fails throws: the label port reads a throw as unmeasured, never as no episode. */
 export function pairEpisodeRulings(db: DatabaseSync, key: string): readonly { episode: number; ruled: StandingPairRow['ruled'] }[] {
   const rows = db.prepare('SELECT episode, ruled, ruledAt, ruledBy FROM programme_pairs WHERE pairKey = ? ORDER BY episode')
     .all(key) as unknown as Pick<PairDbRow, 'episode' | 'ruled' | 'ruledAt' | 'ruledBy'>[];
-  return rows.map((r) => ({ episode: r.episode, ruled: rulingOf(r) }));
+  // A ruling time that is not a safe integer makes the episode unreadable, never a ruling at a bad time (review 5865 A2, as
+  // `movesMeasuredOf` reads move times). Checked here, not in `rulingOf`, which also serves `standingPairs` and `rulePair`.
+  return rows.map((r) => ({ episode: r.episode,
+    ruled: r.ruledAt !== null && !Number.isSafeInteger(r.ruledAt) ? 'unreadable' : rulingOf(r) }));
 }
 
 /** The highest episode the table holds for each key, closed ones included. */
