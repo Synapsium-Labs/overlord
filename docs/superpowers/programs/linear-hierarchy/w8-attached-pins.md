@@ -21,7 +21,8 @@ spy is needed: with no services there is no fetch to count an ask, and a read at
 ## The positive signal (F2)
 
 The watcher's visibility step is one awaited chain, `measureVisibility`: the visibility tick, then `readAttached`, then
-the team link's `linkTeams`. `linkTeams` decides every listed project on every pass. It either links the project
+the team link's `linkTeams`. While the Linear store is listed, `linkTeams` decides every listed project on every pass
+(it returns early when the store is not listed, which cannot happen in the rig). It either links the project
 automatically (`linkTeamAuto`, answering `true`) or writes its candidates (`recordTeamCandidates`, which it also does for
 a keyed project, with none). The rig spies on those two methods of the coord store it built. `Rig.decided()` counts the
 project's decisions, and `sweep` and `pass` wait for the count to move. By then the pass's read has decided whether to
@@ -31,11 +32,13 @@ This uses only what the rig already holds (its own `CoordStore`), and no seam wa
 
 **What it relies on, and how that is pinned.** The signal bounds the read only while `measureVisibility` awaits
 `readAttached` before `linkTeams`. The mutant that stops awaiting it (`F2-unawait`) turns seven cases red: the three
-live-answer cases, F1's, A4, A5 and A5's control. So a change that breaks that order cannot leave the "not asked" checks
-silently weak.
+live-answer cases, F1's, A4, A5 and A5's control. These are mostly the first sweep's link and offer waits, not the "not
+asked" lines: F2's refused-read cadence case stays green under it. So a change that breaks that order turns the suite
+red through other cases; it does not turn every "not asked" check red by itself (review 5901, F4).
 
-**What it cannot see.** An ask from somewhere other than the read step. That is pinned elsewhere: the off guard
-(`linking-attached-off.test.ts`) holds that `watch.ts` calls the reader once, inside `readAttached`. A read held off by
+**What it cannot see.** An ask from somewhere other than the read step. Two other suites cover that: the off guard
+(`linking-attached-off.test.ts`) pins the callers of `readAttachedIssues`, so that `watch.ts` calls the reader once,
+inside `readAttached`, and `linking-attached-capture-reach.test.ts` covers the capture door's read. A read held off by
 `attachedReading` (one read at a time) cannot hide anything here, because each pass's decision comes after its own read.
 
 **What it shows.** The `F2-late-every-due` mutant makes every project due and starts the read 500 ms late. Against the
@@ -85,10 +88,9 @@ build was complete.
 
 ## Departures from the brief
 
-None from the plan. Beyond the brief:
+None from the plan. The two control cases ("control for A5", "control for O1") are the brief's own: it asks for both.
+Each shows that its case's negative check can see what it says it cannot find (review 5901, F2). Beyond the brief:
 
-- **Two control cases** ("control for A5", "control for O1"). Each shows that its case's negative check can see what it
-  says it cannot find.
 - **Three single-service mutants** (E2-rate, E2-journal, E2-policy) and **two F2 mutants** (F2-late-every-due,
   F2-unawait), measured beside the named ones.
 - **The review report was not on disk.** The brief names it under the reviewer's clips directory, and that directory
