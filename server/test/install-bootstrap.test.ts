@@ -1973,6 +1973,18 @@ describe('install.sh bootstrap: the privilege half (one grant, packages, linger,
         expect(verbPath(m, 'doctor')[0]).toBe(join(m.home, '.local', 'bin'));
       });
 
+      // Review 5903 A2: the profile line prepends ~/.local/bin, so a new terminal has it first even when its PATH already
+      // held it further back; the doctor's PATH is that one, not this script's order.
+      it('~/.local/bin already on the PATH behind another directory: the doctor still has it first; the install keeps the order it had', () => {
+        const m = machine();
+        fixtureRelease(m);
+        const lb = join(m.home, '.local', 'bin');
+        const r = runFile(m, ['--yes'], { SHELL: '/bin/bash', PATH: `${m.bin}:${lb}` });
+        expect(r.code, `stdout: ${r.stdout}\nstderr: ${r.stderr}`).toBe(0);
+        expect(verbPath(m, 'doctor')[0]).toBe(lb);
+        expect(verbPath(m, 'install').indexOf(lb), 'the install runs on the PATH it was given').toBe(1);
+      });
+
       it('an unwritable profile: the doctor keeps the bootstrap\'s PATH', () => {
         const m = machine();
         fixtureRelease(m);

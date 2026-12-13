@@ -46,6 +46,12 @@ reached over the leg's ssh login (D-9638):
     directory and excludes it from Time Machine (task 6, D-9640).
   - `install.sh`'s final doctor and `server/test/install-bootstrap.test.ts`: the doctor runs with `~/.local/bin` first
     once the profile line stands (task 7, D-9641).
+  - The whole-tree guards' rows for the new functions and the record: `ccd/contexts.tsv`,
+    `server/test/ccdTickDietRunner.ts` (the out-var form `_svc_session_type_to`) and
+    `server/test/settings-defaults-census.test.ts` (`launchd-domain` and its temporary file).
+  - Fix round 1 (task 8): `_svc_bootstrap` and `_svc_record_domain` in both scripts, `_uninst_units` and
+    `_auth_job_cmp` in `ccd/ccrc`, and `install.sh`'s final doctor, with their cases in `ccrc-svc-domain.test.ts` and
+    `install-bootstrap.test.ts`.
 - Temporary, removed before review: `.github/e2e/macos-launchd-probe.sh` and its two steps in `install-e2e.yml`, and
   the Intel leg's removal from the matrix for the diagnostic dispatches.
 
@@ -84,14 +90,17 @@ reached over the leg's ssh login (D-9638):
   by rename.
 - `_svc_domain` reads the record first, with builtins, and answers `user/<uid>` while it stands. Otherwise it answers
   as before: the console owner gets `gui/<uid>` with no launchctl call, and anyone else gets one probe.
-- A `gui/<uid>` box writes nothing, so it answers exactly as before. `_uninst_purge` empties `~/.ccrc`, so an uninstall
-  takes the record away.
+- A `gui/<uid>` box writes nothing, so it answers exactly as before. A plain uninstall takes the record away through
+  its one writer (`_svc_record_domain none`) once no ccrc job file is left. It keeps the record while a session's job
+  file stands, because an uninstall leaves sessions to ccd and the record still says where that job runs.
+  `--purge` empties `~/.ccrc` as well (review 5903 A3, task 8).
 - Why recording: every caller already asks `_svc_domain`, including stop, bootout, the loaded check, kickstart, the
   status and restart hints and doctor's remedy lines. Fixing that one answer fixes them all. Booting out in both
   domains would fix only stop and bootout: print, kickstart and the hints would still have to guess, and every stop
   would cost a launchctl call per domain on the supervise path.
-- Why one record per box and not per job: every job of a box is started through these functions, so they share one
-  domain, and a session started after a desktop login must land beside the server, not in a second domain.
+- Why one record per box and not per job: a session started after a desktop login must land beside the server, not in
+  a second domain. One domain holds because `_svc_bootstrap` refuses a bootstrap into `user/<uid>` while any ccrc job
+  file admits the desktop (task 8): a box installed at the desktop stays the desktop's.
 - Why the record is not `gui`: a box whose record said `gui` would be wrong after a reboot reached only over ssh, where
   no `gui/<uid>` exists. Without a record, that box falls back as before and then records `user`.
 - [x] Cases R1 to R7, red on `main`. They cover the ssh-then-desktop sequence (bootstrap into `user/<uid>`, then this
@@ -146,6 +155,28 @@ not have, so a Mac's doctor measures its own PATH instead. Dispatch 2 had the sa
 - [x] Local: every changed test file, plus `ccrc-install-tree.test.ts`, `ci-pipeline.test.ts`, `macos-platform.test.ts`
   and `deviation-refs.test.ts` (after `git fetch origin main`), through `ccrc test`. Record the counts in the task note.
 
+### Task 8: fix round 1 (review 5903, the coordinator's rulings, red first)
+
+- [x] F1: the record never says `user` while a ccrc job file that admits the desktop can still load. The reviewer's
+  sequence: a Mac installed at the desktop (job files with no session line), its desktop user logged out, reached over
+  ssh, where `ccd start` bootstraps a session into `user/<uid>`. Before this round the bootstrap was accepted and `user`
+  recorded, and the next desktop login loaded the desktop's job files into `gui/<uid>`, which every caller then missed.
+  Now `_svc_bootstrap` refuses a bootstrap into `user/<uid>`, with no launchctl call, while any ccrc job file
+  (`~/Library/LaunchAgents/app.ccrc.*.plist`) lacks the line `_svc_session_type_to` writes for `user/<uid>`. The box
+  stays the desktop's, as before D-9638, when launchd itself refused that bootstrap; the message names the file. One
+  writer of the record and one reader, as before. The header's "share one domain" sentence now says what keeps it true.
+  Cases R8 to R11 in `ccrc-svc-domain.test.ts`; R8 (the sequence) and R11 were red before the fix.
+- [x] A3: a plain uninstall takes the record away through `_svc_record_domain none`, which removes it only when no ccrc
+  job file is left, so a session's job file that outlives the uninstall keeps it. Cases U1 (red before) and U2.
+- [x] A1: `_auth_job_cmp` asks `_svc_session_type_to` for the line instead of spelling it. Cases J1 to J3: a job written
+  in one domain is proved while the box answers the other, and J3 defines the line another way, so a proof that spelled
+  it itself would refuse (J3 red before).
+- [x] A2: the final doctor has `~/.local/bin` first even when the PATH already held it further back, as the profile
+  line gives a new terminal. One case in `install-bootstrap.test.ts`, red before.
+- [x] A4 (ruled, no code change): D-9641's text no longer says a fresh Mac only.
+- [x] F2 (no code change): the PR body names the collision with the unmerged Go core and Windows port branches, since
+  this wave edits `ccd/ccrc`.
+
 ## Deviations found
 
 Run 5902 was issued a block of four numbers from D-9638. This wave defines all four, D-9638 to D-9641.
@@ -159,9 +190,14 @@ Run 5902 was issued a block of four numbers from D-9638. This wave defines all f
 - **D-9639** (`launchd-domain-recorded-per-box`). D-9618 is closed by recording, not by booting out in both domains.
   The argument is in task 3: one record per box, written only by `_svc_bootstrap` after launchd accepted a job into
   `user/<uid>`, and answered first by `_svc_domain`.
+  - The record matches the jobs (review 5903 F1, task 8): `_svc_bootstrap` starts nothing in `user/<uid>` while a ccrc
+    job file admits the desktop, so a box installed at the desktop and reached over ssh after a logout stays the
+    desktop's, and a plain uninstall takes the record away once no ccrc job file is left (A3).
   - Unmeasured: launchd's own handling at a later desktop login. A job file that says only `Background` is not one a
     desktop login loads into `gui/<uid>`. That is launchd's documented session matching, and no hosted runner can log
-    in at the desktop to show it. The record keeps every caller on `user/<uid>` either way.
+    in at the desktop to show it. The record keeps every caller on `user/<uid>` either way. The fix round's refusal is
+    not measured on a real Mac either (the wave's four dispatches were spent): a fresh box has no ccrc job file before
+    its first bootstrap, so the proof's path does not reach it.
 - **D-9640** (`macos-secret-dir-excluded-at-install`). On a fresh Mac the secret directory is made after the install,
   by the console's server writing the box token, so the install's exclusion step (D-5756) found nothing to exclude and
   the final doctor failed `secrets-backup-excluded` (install-e2e run 49138952327, the first run past the service step).
@@ -172,4 +208,7 @@ Run 5902 was issued a block of four numbers from D-9638. This wave defines all f
   bootstrap was started with, so on a fresh Mac it failed `graphify-path` while a new terminal finds graphify, and the
   one command exited 1 (install-e2e run 49146965462, where the driver's own doctor had no FAIL; run 49138952327 had the
   same FAIL behind D-9640's). Fixed in task 7: once the profile line stands, in a profile the login shell reads, the
-  final doctor runs with `~/.local/bin` first.
+  final doctor runs with `~/.local/bin` first, even when the PATH already held it further back (review 5903 A2).
+  - The change is the bootstrap's on every OS, not on a Mac only (review 5903 A4, ruled as intended): a fresh Linux
+    install's final doctor also runs with `~/.local/bin` first, so a `graphify-path` WARN it printed before can now be a
+    PASS. It is the same fix, and no installed box sees it (D8 and D12 cover installed boxes).

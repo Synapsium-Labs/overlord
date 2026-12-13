@@ -51,6 +51,29 @@ Each box records `user` in `~/.ccrc/launchd-domain` when launchd accepts a job i
 one writer and the one place `launchctl bootstrap` runs, and `_svc_domain` reads the record first, with builtins. A
 `gui/<uid>` box writes nothing. The plan's task 3 gives the argument.
 
+## Fix round 1 (review 5903)
+
+The coordinator's rulings (mail of the fix round) took F1, F2 and A1 to A3, and ruled A4 as intended. Plan task 8 has
+the items.
+
+- F1: the reviewer's sequence (a Mac installed at the desktop, its desktop user logged out, reached over ssh, then a
+  bootstrap into `user/<uid>`) recorded `user` beside job files that the next desktop login loads into `gui/<uid>`.
+  The mechanism chosen: `_svc_bootstrap` refuses a bootstrap into `user/<uid>`, with no launchctl call, while any ccrc
+  job file lacks the session line, so the box stays the desktop's, as before D-9638. Not chosen: recording only when
+  the bootstrapped file carries the line (it always does, since the writer just wrote it for `user/<uid>`, so the
+  record would still be written), and booting out a `gui/<uid>` copy first (no `gui/<uid>` domain exists while the
+  desktop user is logged out, so there is nothing to boot out then). Not chosen either: having `_svc_domain` answer
+  `gui/<uid>` for such a box, because a box with a job file left behind by an earlier failed ssh install would then
+  refuse its own reinstall.
+- A3: a plain uninstall takes the record away through `_svc_record_domain none` once no ccrc job file is left, and
+  keeps it while a session's job file stands.
+- A1: `_auth_job_cmp` asks `_svc_session_type_to` for the line.
+- A2: the final doctor has `~/.local/bin` first even when the PATH held it further back.
+- F2: the PR body names the Go core and Windows port branches.
+- Not re-proved on a real Mac: the wave's four install-e2e dispatches were spent. A fresh box has no ccrc job file before
+  its first bootstrap, and every job file the install writes for `user/<uid>` carries the line, so the proof's path does
+  not reach the refusal.
+
 ## Local runs
 
 Every run went through `ccrc test` on the test box, from `server/`, after `git fetch origin main`.
@@ -73,3 +96,12 @@ Every run went through `ccrc test` on the test box, from `server/`, after `git f
   out-var form `_svc_session_type_to` was not planned), `settings-defaults-census` (no row for `launchd-domain` and its
   `.tmp`), and `spawn-group-pin` (a third timed `bash` spawn in `macos-platform`). The fix adds the rows and the form,
   and the new spawn goes through `spawnSyncGroup`. Those five files: 212 passed, 11 skipped.
+- Fix round 1, red first: R8 and R11 (in both scripts), U1, J3 and the new D-9641 case failed before the fix, each on
+  the behaviour it pins, and their controls passed. After it: `ccrc-svc-domain`, `install-bootstrap`, `install-sh`,
+  `macos-platform` and `ccrc-auth`, 1093 passed, 26 skipped; `ci-pipeline`, `install-census`, `ccrc-uninstall`,
+  `ccd-tick-diet-equivalence-static` and `settings-defaults-census`, 387 passed, 4 skipped; `ccd-contexts` and
+  `spawn-group-pin`, 27 passed; `ccrc-install-tree`, 92 passed, 3 skipped; `deviation-refs`, `topology-clean`, `anchors`
+  and `citations`, 113 passed; `ccrc-expose`, `ccrc-darwin-job-helpers`, `ccd-supervised-start` and
+  `ccd-svc-real-home`, 134 passed, 7 skipped. The shellcheck ratchet did not finish here: the test slice's memory cap
+  killed it twice, beside other sessions' runs. The changed functions, linted alone at its severity (`-S warning`), give
+  no finding, and the PR's fast run runs the ratchet.

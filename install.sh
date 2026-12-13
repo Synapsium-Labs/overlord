@@ -1244,16 +1244,18 @@ if [ "$MODE" = release ]; then
   fi
 
   # ── STEP 10: THE FINAL DOCTOR. Its exit code is the bootstrap's.
-  # D-9641: it reads the PATH a new terminal gets. This script runs on the PATH it was started with, which on a fresh Mac
-  # lacks ~/.local/bin, and a Mac's doctor cannot read a running session's PATH, so it measures its own: run on this
-  # script's PATH it failed graphify-path while a new terminal finds graphify. So once step 7's profile line stands, in a
-  # profile the login shell reads, the doctor runs with ~/.local/bin first, as that terminal does. The install and the
-  # setup keep the PATH they had (they reach what they place by its full path), and so does the doctor when the line does
-  # not stand or the shell may not read the profile: then the doctor's path WARN is the truth.
+  # D-9641: it reads the PATH a new terminal gets. This script runs on the PATH it was started with, which on a fresh box
+  # lacks ~/.local/bin (or holds it behind another directory), and a Mac's doctor cannot read a running session's PATH,
+  # so it measures its own: run on this script's PATH it failed graphify-path while a new terminal finds graphify. So
+  # once step 7's profile line stands, in a profile the login shell reads, the doctor runs with ~/.local/bin first, as
+  # that terminal does: the line prepends it, so it is first there even when the PATH already held it further back
+  # (review 5903 A2). This is every OS's bootstrap, Linux's too, and no installed box's (A4). The install and the setup
+  # keep the PATH they had (they reach what they place by its full path), and so does the doctor when the line does not
+  # stand or the shell may not read the profile: then the doctor's path WARN is the truth.
   DOCTOR_PATH="$PATH"
   if [ "${PROFILE_PATH_STANDS:-false}" = true ] && [ -z "${PROFILE_UNREAD:-}" ]; then
-    case ":$PATH:" in
-      *":$HOME/.local/bin:"*) ;;
+    case "$PATH" in
+      "$HOME/.local/bin"|"$HOME/.local/bin:"*) ;;
       *) DOCTOR_PATH="$HOME/.local/bin:$PATH" ;;
     esac
   fi

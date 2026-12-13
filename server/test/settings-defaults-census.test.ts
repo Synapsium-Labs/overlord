@@ -148,8 +148,9 @@ const CCRC: Record<string, Row> = {
   'kit': st('ccd, doctor', 'the server (the package store)'),
   'land-probe.lock': st('ccd-land-probe', 'ccd-land-probe'),
   // Effortless install wave 13 (D-9639): the launchd domain a Mac's jobs were started in, recorded once launchd accepts a
-  // job into user/<uid>, and written through a temporary file renamed onto it. Absent: the domain is computed.
-  'launchd-domain': st('ccd and ccrc `_svc_domain` (macOS)', 'ccd and ccrc `_svc_record_domain`, from `_svc_bootstrap`', [],
+  // job into user/<uid>, and written through a temporary file renamed onto it. Absent: the domain is computed. A plain
+  // uninstall takes it away through the same writer once no ccrc job file is left (review 5903 A3).
+  'launchd-domain': st('ccd and ccrc `_svc_domain` (macOS)', 'ccd and ccrc `_svc_record_domain`, from `_svc_bootstrap`, and taken away by `_uninst_units`', [],
     'no job was bootstrapped into user/<uid>: the domain is computed from the session'),
   'launchd-domain.tmp': st('ccd, ccrc', '`_svc_record_domain`, renamed onto launchd-domain'),
   'ledger-alloc.log': st('the server', 'the server'),

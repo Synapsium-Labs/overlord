@@ -179,12 +179,13 @@ function fnText(file: string, name: string): string {
   return lines.slice(at, end + 1).join('\n');
 }
 
-interface SeqRun { outs: string[]; calls: string[]; record: string | null }
+interface SeqRun { outs: string[]; calls: string[]; record: string | null; err: string; home: string }
 
 /** Run `steps` (shell lines) with the domain functions of `file` defined, HOME at a scratch home, `_svc_launchctl`
  *  shadowed by a recorder whose `print gui/<uid>` answers `$GUI_RC` and whose `bootstrap` answers `$BOOT_RC`. Each
- *  `say` line appends its argument to the answers. The console is `$CONSOLE` (re-pointable inside the steps). */
-function seq(file: string, steps: string[], opts: { console: string; guiRc: number; bootRc?: number; record?: string }): SeqRun {
+ *  `say` line appends its argument to the answers. The console is `$CONSOLE` (re-pointable inside the steps). `jobs`
+ *  plants job files, by name, in the home's `Library/LaunchAgents`. */
+function seq(file: string, steps: string[], opts: { console: string; guiRc: number; bootRc?: number; record?: string; jobs?: Record<string, string> }): SeqRun {
   const home = scratch();
   const dir = scratch();
   const log = join(dir, 'launchctl-calls');
@@ -193,10 +194,16 @@ function seq(file: string, steps: string[], opts: { console: string; guiRc: numb
     mkdirSync(join(home, '.ccrc'), { recursive: true });
     writeFileSync(join(home, '.ccrc', 'launchd-domain'), opts.record);
   }
+  const agents = join(home, 'Library', 'LaunchAgents');
+  for (const [name, text] of Object.entries(opts.jobs ?? {})) {
+    mkdirSync(agents, { recursive: true });
+    writeFileSync(join(agents, name), text);
+  }
   const script = [
     varLine(file, '_SVC_CONSOLE'),
     varLine(file, '_SVC_DOMAIN_PROBED'),
     functionText(file),
+    fnText(file, '_svc_session_type_to'),
     fnText(file, '_svc_record_domain'),
     fnText(file, '_svc_bootstrap'),
     '_SVC_CONSOLE="$1"; LC_LOG="$2"; GUI_RC="$3"; BOOT_RC="$4"; OUTS="$5"',
@@ -215,6 +222,8 @@ function seq(file: string, steps: string[], opts: { console: string; guiRc: numb
     outs: existsSync(outs) ? readFileSync(outs, 'utf8').split('\n').filter((l) => l !== '') : [],
     calls: existsSync(log) ? readFileSync(log, 'utf8').split('\n').filter((l) => l !== '') : [],
     record: existsSync(recPath) ? readFileSync(recPath, 'utf8') : null,
+    err: r.stderr,
+    home,
   };
 }
 
@@ -339,8 +348,9 @@ describe('D-9618: one writer of the record, and every bootstrap goes through it'
     const src = readFileSync(join(REPO, file), 'utf8');
     const code = src.split('\n').filter((l) => !/^\s*#/.test(l));
     const boots = code.filter((l) => /_svc_launchctl bootstrap\b/.test(l));
-    // A write is a redirection into the record (or its temp file) or a rename onto it, however the path is spelled.
-    const writes = code.filter((l) => /(>\s*|\b(?:mv|_plat_mv_notdir|cp|install|ln)\b[^;&|]*\s)"?[^"\s]*launchd-domain/.test(l));
+    // A write is a redirection into the record (or its temp file), a rename onto it, or its removal (a plain uninstall
+    // takes it away through the writer, review 5903 A3), however the path is spelled.
+    const writes = code.filter((l) => /(>\s*|\b(?:mv|_plat_mv_notdir|cp|install|ln|rm)\b[^;&|]*\s)"?[^"\s]*launchd-domain/.test(l));
     if (file === 'ccd/ccrc-doctor-checks') {
       expect(boots).toEqual([]);
       expect(writes).toEqual([]);
@@ -350,5 +360,151 @@ describe('D-9618: one writer of the record, and every bootstrap goes through it'
     expect(fnText(file, '_svc_bootstrap')).toContain(boots[0]!);
     expect(writes.length, 'the record is written').toBeGreaterThan(0);
     for (const w of writes) expect(fnText(file, '_svc_record_domain'), 'written only by the record function').toContain(w);
+  });
+});
+
+// Review 5903 (effortless install wave 13, fix round 1). The record is for the whole box, so it must never say `user`
+// while a ccrc job file that admits the desktop can still load. A job file with no session line admits it: a Mac
+// installed at the desktop has only those, and its next desktop login loads them all into `gui/<uid>`. F1 is the
+// sequence: that box, its desktop user logged out, reached over ssh, where a session is started in `user/<uid>`. Before
+// this round the bootstrap was accepted and `user` recorded, so after the next desktop login stop, the loaded check and
+// uninstall's bootout named `user/<uid>` while the desktop's copies ran in `gui/<uid>`. Now `_svc_bootstrap` refuses a
+// bootstrap into `user/<uid>`, with no launchctl call, while any ccrc job file lacks the line `_svc_session_type_to`
+// writes for `user/<uid>`, so the box stays the desktop's, as it was before D-9638. A3: a plain uninstall takes the
+// record away through its one writer once no ccrc job file is left, and keeps it while a session's file stands.
+const JOB_HEAD = '<?xml version="1.0" encoding="UTF-8"?>\n<plist version="1.0">\n<dict>\n';
+const desktopJob = (label: string): string =>
+  `${JOB_HEAD}  <key>Label</key><string>${label}</string>\n  <key>ProcessType</key><string>Background</string>\n</dict>\n</plist>\n`;
+const userJob = (label: string): string =>
+  desktopJob(label).replace('  <key>ProcessType</key>', `${SESSION_TYPE_LINE}\n  <key>ProcessType</key>`);
+const SESSION_JOB = '"$HOME/Library/LaunchAgents/app.ccrc.session.demo-a.plist"';
+
+describe.each(FILES)('D-9639 in %s: the record matches the jobs (review 5903 F1)', (file) => {
+  (AS_ROOT ? it.skip : it)('R8 a job file from a desktop install, then an ssh bootstrap into user/<uid>: refused, nothing recorded, and the next desktop login answers gui/<uid>', () => {
+    const desktop = myConsole();
+    const r = seq(file, [
+      // Over ssh, the desktop user logged out: no console, no gui domain. The session's own job file was just written
+      // for user/<uid> (it carries the line); the console's job is the desktop install's.
+      `d="$(_svc_domain)"; say "$d"; _svc_bootstrap "$d" ${SESSION_JOB}; say "rc=$?"`,
+      // The next desktop login.
+      `_SVC_CONSOLE="${desktop}"; _SVC_DOMAIN_PROBED=; say "$(_svc_domain)"`,
+    ], { console: '/', guiRc: 1, jobs: { 'app.ccrc.ccrc.plist': desktopJob('app.ccrc.ccrc'), 'app.ccrc.session.demo-a.plist': userJob('app.ccrc.session.demo-a') } });
+    expect(r.outs).toEqual([`user/${UID}`, 'rc=1', `gui/${UID}`]);
+    expect(r.record, 'nothing is recorded beside the desktop\'s jobs').toBeNull();
+    expect(r.calls, 'no bootstrap is asked of launchd').toEqual([`print gui/${UID}`]);
+    expect(r.err).toContain(`${join(r.home, 'Library', 'LaunchAgents', 'app.ccrc.ccrc.plist')} admits the desktop`);
+  });
+
+  (AS_ROOT ? it.skip : it)('R9 every ccrc job file carries the line (a box installed over ssh): the bootstrap goes on and is recorded; another program\'s job file does not count', () => {
+    const r = seq(file, [`d="$(_svc_domain)"; _svc_bootstrap "$d" ${SESSION_JOB}; say "rc=$?"`], {
+      console: '/', guiRc: 1,
+      jobs: {
+        'app.ccrc.ccrc.plist': userJob('app.ccrc.ccrc'),
+        'app.ccrc.session.demo-a.plist': userJob('app.ccrc.session.demo-a'),
+        'com.example.other.plist': desktopJob('com.example.other'),
+      },
+    });
+    expect(r.outs).toEqual(['rc=0']);
+    expect(r.record).toBe('user\n');
+    expect(r.calls).toEqual([`print gui/${UID}`, `bootstrap user/${UID} ${join(r.home, 'Library', 'LaunchAgents', 'app.ccrc.session.demo-a.plist')}`]);
+    expect(r.err).toBe('');
+  });
+
+  it('R10 a bootstrap into gui/<uid> is never refused, whatever the job files say', () => {
+    const r = seq(file, [`_svc_bootstrap "gui/$UID" ${SESSION_JOB}; say "rc=$?"`], {
+      console: myConsole(), guiRc: 0, jobs: { 'app.ccrc.ccrc.plist': desktopJob('app.ccrc.ccrc'), 'app.ccrc.session.demo-a.plist': desktopJob('app.ccrc.session.demo-a') },
+    });
+    expect(r.outs).toEqual(['rc=0']);
+    expect(r.calls.filter((c) => c.startsWith('bootstrap '))).toHaveLength(1);
+    expect(r.record).toBeNull();
+  });
+
+  it('R11 `_svc_record_domain none` takes the record away once no ccrc job file is left, and keeps it while one stands', () => {
+    const gone = seq(file, ['_svc_record_domain none; say "rc=$?"'], { console: myConsole(), guiRc: 0, record: 'user\n', jobs: { 'com.example.other.plist': desktopJob('com.example.other') } });
+    expect(gone.outs).toEqual(['rc=0']);
+    expect(gone.record).toBeNull();
+    const kept = seq(file, ['_svc_record_domain none; say "rc=$?"'], { console: myConsole(), guiRc: 0, record: 'user\n', jobs: { 'app.ccrc.session.demo-a.plist': userJob('app.ccrc.session.demo-a') } });
+    expect(kept.outs).toEqual(['rc=0']);
+    expect(kept.record, 'a session\'s job file still runs in user/<uid>').toBe('user\n');
+    const gui = seq(file, ['_svc_record_domain "gui/$UID"; say "rc=$?"'], { console: myConsole(), guiRc: 0, record: 'user\n' });
+    expect(gui.record, 'a gui/<uid> domain changes no record').toBe('user\n');
+  });
+});
+
+/** Source ccd/ccrc in a contained box home, as darwin, run `body`, and answer the home and the run. */
+function ccrcDarwin(body: string, plant: (home: string) => void): { home: string; out: string; err: string } {
+  const b = makeBox({ units: [] });
+  const e = { ...b.env };
+  assertContained({ home: b.home, env: e });
+  plant(b.home);
+  const r = spawnSyncGroup(BASH, ['-c', `. "$1"\nCCD_OS=darwin\n${body}`, 'ccrc-darwin-under-test', join(REPO, 'ccd', 'ccrc')], { env: e, encoding: 'utf8', timeout: 45_000 });
+  expect(r.status, r.stderr).toBe(0);
+  return { home: b.home, out: r.stdout, err: r.stderr };
+}
+
+describe('D-9639 in ccd/ccrc: a plain uninstall takes the record away with the jobs (review 5903 A3)', () => {
+  const UNINSTALL = [
+    'BOX_UNIT_DIR="$HOME/Library/LaunchAgents"',
+    '_have_systemctl() { return 0; }',
+    '_svc_launchctl() { printf "%s\\n" "$*" >> "$HOME/launchctl-calls"; return 0; }',
+    '_uninst_units',
+  ].join('\n');
+  const plantBox = (session: boolean) => (home: string): void => {
+    const agents = join(home, 'Library', 'LaunchAgents');
+    mkdirSync(agents, { recursive: true });
+    mkdirSync(join(home, '.ccrc'), { recursive: true });
+    writeFileSync(join(home, '.ccrc', 'launchd-domain'), 'user\n');
+    for (const l of ['app.ccrc.ccrc', 'app.ccrc.ccrc-agent']) writeFileSync(join(agents, `${l}.plist`), userJob(l));
+    if (session) writeFileSync(join(agents, 'app.ccrc.session.demo-a.plist'), userJob('app.ccrc.session.demo-a'));
+  };
+
+  it('U1 no session job file: the jobs are booted out in user/<uid>, their files removed, and the record goes with them', () => {
+    const r = ccrcDarwin(UNINSTALL, plantBox(false));
+    const calls = readFileSync(join(r.home, 'launchctl-calls'), 'utf8').split('\n').filter((l) => l !== '');
+    expect(calls).toContain(`bootout user/${UID}/app.ccrc.ccrc`);
+    expect(existsSync(join(r.home, 'Library', 'LaunchAgents', 'app.ccrc.ccrc.plist'))).toBe(false);
+    expect(existsSync(join(r.home, '.ccrc', 'launchd-domain')), 'a plain uninstall leaves no record behind').toBe(false);
+  });
+
+  it('U2 a session\'s job file stands (an uninstall leaves sessions to ccd): the record is kept, since that job still runs in user/<uid>', () => {
+    const r = ccrcDarwin(UNINSTALL, plantBox(true));
+    expect(existsSync(join(r.home, 'Library', 'LaunchAgents', 'app.ccrc.session.demo-a.plist'))).toBe(true);
+    expect(readFileSync(join(r.home, '.ccrc', 'launchd-domain'), 'utf8')).toBe('user\n');
+  });
+});
+
+// Review 5903 A1: `ccrc auth`'s job proof picks the variant the job file carries by asking `_svc_session_type_to`, the
+// one function that defines the line, never by its own spelling of it. Cases J1 and J2 write the console's job with
+// `_inst_plist_server` in one domain and prove it with `_auth_job_cmp` while this box's domain answers the other one;
+// J3 changes the line's definition, so a proof that spelled the line itself would not find it.
+const AUTH = (writeDomain: string, authDomain: string, redefine = ''): string => [
+  redefine,
+  'mkdir -p "$HOME/Library/LaunchAgents"',
+  `_svc_domain() { printf %s '${writeDomain}'; }`,
+  '_inst_plist_server app.ccrc.ccrc "$HOME/.ccrc/logs/app.ccrc.ccrc.log" server /usr/bin:/bin Background > "$HOME/Library/LaunchAgents/app.ccrc.ccrc.plist" || exit 9',
+  `_svc_domain() { printf %s '${authDomain}'; }`,
+  'rc=0; _auth_job_cmp "$HOME/Library/LaunchAgents" "" || rc=$?',
+  'printf "rc=%s why=%s\\n" "$rc" "$AUO_WHY"',
+].join('\n');
+
+describe('D-9600 in ccd/ccrc: the job proof reads the session line the one way it is defined (review 5903 A1)', () => {
+  it('J1 a job written for user/<uid>, proved while this box answers gui/<uid>: the installer\'s job', () => {
+    const r = ccrcDarwin(AUTH(`user/${UID}`, `gui/${UID}`), () => {});
+    expect(readFileSync(join(r.home, 'Library', 'LaunchAgents', 'app.ccrc.ccrc.plist'), 'utf8')).toContain(SESSION_TYPE_LINE);
+    expect(r.out.trim()).toBe('rc=0 why=');
+  });
+
+  it('J2 a job written for gui/<uid>, proved while this box answers user/<uid>: the installer\'s job', () => {
+    const r = ccrcDarwin(AUTH(`gui/${UID}`, `user/${UID}`), () => {});
+    expect(readFileSync(join(r.home, 'Library', 'LaunchAgents', 'app.ccrc.ccrc.plist'), 'utf8')).not.toMatch(/LimitLoadToSessionType/);
+    expect(r.out.trim()).toBe('rc=0 why=');
+  });
+
+  it('J3 the line defined another way: the proof finds it through _svc_session_type_to and still takes the job for the installer\'s', () => {
+    const other = '  <key>LimitLoadToSessionType</key><array><string>Background</string></array>';
+    const redefine = `_svc_session_type_to() { local __d="\${2:-}"; [ -n "$__d" ] || __d="$(_svc_domain)"; case "$__d" in user/*) printf -v "$1" '%s\\n' '${other}' ;; *) printf -v "$1" '%s' '' ;; esac; }`;
+    const r = ccrcDarwin(AUTH(`user/${UID}`, `gui/${UID}`, redefine), () => {});
+    expect(readFileSync(join(r.home, 'Library', 'LaunchAgents', 'app.ccrc.ccrc.plist'), 'utf8')).toContain(other);
+    expect(r.out.trim()).toBe('rc=0 why=');
   });
 });
