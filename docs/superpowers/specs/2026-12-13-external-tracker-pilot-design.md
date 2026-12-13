@@ -25,17 +25,18 @@ decides a scope that leaves Linear) · Related:
   dispatch admission, and checks the revision once more in the transaction that marks the run dispatched. An edit
   after dispatch is mail to the coordinator. Every call that changes anything is journalled first and recovered by
   its receipt, so nothing is filed or started twice.
-- **No scoped dispatch without a tracker item.** Every dispatch in the scope needs a binding to a canonical tracker
-  item, the item's ordinary readiness in the tracker, and one machine admission. However the run was opened, and
-  whether or not the lane is paused, anything less is refused. This adds no per-brief approval and no dispatch tap
-  (section 7.2).
-- **Four honest differences from Linear, none of them an act in ccrc.** A scoped dispatch waits while the tracker is
+- **No scoped engineering dispatch without a tracker item.** Every engineering dispatch in the scope needs a binding
+  to a canonical tracker item, the item's ordinary readiness in the tracker, and one machine admission. However the
+  run was opened, and whether or not the lane is paused, anything less is refused. A report-only review rides the
+  exact admitted work run it reviews and makes no admission of its own. This adds no per-brief approval and no
+  dispatch tap (section 7.2).
+- **Four honest differences from Linear, none of them an act in ccrc.** A scoped engineering dispatch waits while the tracker is
   down. An item must be ready for work under the tracker's own workflow. A follow-up becomes an item only when a
   person in the tracker approves its exact draft, so its dispatch waits for that. And while a scope exists, no door
   rolls the server box back below the guard floor, the first build that refuses scoped dispatch without an admission
   (section 1).
-- **Turning it off keeps the fence.** Off stops new work, but the scope stays excluded from Linear until the operator
-  retires it in a separate act (section 4.1).
+- **Turning it off keeps the fence.** Off stops new work and lets live runs finish, their reviews included, but the
+  scope stays excluded from Linear until the operator retires it in a separate act (section 4.1).
 - **What you check.** Section 1's table, the decisions in section 14, and six questions in "Waiting on you".
 
 **This revision (2026-12-13).** It follows the operator's steer: "OPERATOR SHOULD NOT TAP EVERY DISPATCH AND APPROVE
@@ -65,6 +66,15 @@ with changes folded in here:
 It also ruled that a `Proposed` ticket is not dispatchable as local work. The exception is removed everywhere, and
 section 7.2 states the rule that replaces it.
 
+**Fourth cross-check (2026-12-13).** The tracker side verified the third revision against its own design and found
+it matching, the refusal words included. It added two precise clauses, written in here:
+
+- the consume rule is for engineering dispatch. A report-only review rides its exact admitted work run. While the
+  scope is off and draining it may still review a work run in the drain, so turning off never strands a run waiting
+  for review. There is no such exception for an unreadable scope or on the floor build (section 7.2);
+- a draft's current fate is a separate field on the receipt read, beside the immutable submission receipt. Only a
+  positive lookup by exact source id proves `filed`, and a missing item never proves `rejected` (section 9).
+
 ## 1. Same as Linear, or less
 
 This section lists every operator act and setup step Linear needs today, and what the tracker needs for each. The
@@ -82,9 +92,9 @@ tracker adds no act in ccrc. Where it needs less, the right column says how. Fou
 | Declare the plan | The coordinator, with `ccrc-api plan`; the sync mirrors it to Linear. No person | Same verbs. No person. Less: the plan stays in ccrc, and nothing is written to the tracker's levels |
 | Work ready to start | Not read. The coordinator dispatches any planned ticket | **Differs:** the tracker decides eligibility from its own state, and admission re-checks it. No ccrc flag and no new tap, but the item's ordinary preparation in the tracker may involve a person, as all its work does (section 7.1) |
 | A follow-up the coordinator adds | The sync files the issue. No person. Its dispatch waits for the issue (hierarchy §5) | **Differs:** ccrc sends a proposal by itself, and a person in the tracker approves the exact draft before the item exists. One approval may cover a bounded set shown together. It is not a per-brief or per-dispatch approval. As with Linear, dispatch waits for the item; here that means the approval, the item's readiness and the admission. The coordinator may plan and prepare meanwhile (sections 6, 7.2) |
-| Write a brief and dispatch | The coordinator, through `POST /api/runs/:id/dispatch`. No person | Same route. No person, no dispatch tap. A scoped dispatch needs a bound tracker item, its readiness and one admission, all automatic; without them it is refused (section 7.2) |
+| Write a brief and dispatch | The coordinator, through `POST /api/runs/:id/dispatch`. No person | Same route. No person, no dispatch tap. A scoped engineering dispatch needs a bound tracker item, its readiness and one admission, all automatic; without them it is refused (section 7.2) |
 | Per-ticket or per-dispatch act | None. Dispatch waits at most one sync pass for the issue (hierarchy §5.6) | Same: none. Dispatch makes one automatic admission call instead (section 7.2) |
-| The service is down at dispatch | Dispatch goes on; the sync catches up later | **Differs:** scoped dispatch is refused until the tracker answers. No person acts: the coordinator gets mail when the lane resumes or a pending receipt settles, and dispatches again |
+| The service is down at dispatch | Dispatch goes on; the sync catches up later | **Differs:** scoped engineering dispatch is refused until the tracker answers. No person acts: the coordinator gets mail when the lane resumes or a pending receipt settles, and dispatches again |
 | Rolling the server box back | Any kept or released build, by `ccrc rollback`, `ccrc update --to`, `ccrc rollout` or the console | **Differs:** while a scope exists, every one of those doors refuses a build below the guard floor, before it stops the running build. No act in ccrc; a refusal names the floor. An opt-in waits while an update runs on the box (section 4.3) |
 | An item filed by someone else | Mailed to the Linear owner, which triages (hierarchy §7.5) | Same: mailed to the programme's coordinator, which takes or closes it |
 | An edit to managed work | Put back as drift; three restores in seven days raise a `decide` item (hierarchy §7.2–§7.4) | Less: no drift pass and no item. A material edit is mail to the coordinator |
@@ -120,7 +130,8 @@ The contract, as both sides now state it:
 3. One configured opt-in selects the scope. There is no per-item routing step.
 4. ccrc's calls are five kinds and no more: scoped work read, dispatch admission, proposal, evidence and receipt read.
    The proposal kind covers submitting a draft and withdrawing ccrc's own unapproved draft, nothing more. No generic
-   write, no cancel, no status write, no write to a level.
+   write, no cancel, no status write, no write to a level. The receipt read of ccrc's own proposal also answers that
+   draft's current fate, in a field of its own (section 9).
 5. **Eligibility is the tracker's.** It is derived from the tracker's own state and never from a person's per-item
    act made for ccrc. Taking an item into ccrc's plan does not make it eligible. Admission re-checks eligibility with
    the revision (section 7.1).
@@ -135,7 +146,8 @@ The contract, as both sides now state it:
    roll back to (section 4).
 10. No scoped engineering dispatch without three things: a binding to a canonical tracker item, the item's ordinary
     readiness in the tracker, and one machine admission. This holds however the run was opened and whether or not
-    the lane is paused. A coordinator may plan and prepare a proposal; dispatch waits (section 7.2).
+    the lane is paused. A coordinator may plan and prepare a proposal; dispatch waits. A report-only review run is
+    not engineering dispatch: it rides the admission of the exact work run it reviews (section 7.2).
 
 ## 3. Where it sits
 
@@ -241,8 +253,10 @@ never reaches a build that would dispatch scoped work without an admission.
   `tracker-update-in-progress` while an update or rollback holds that lock, and with `tracker-update-lock-unmeasured`
   when the lock cannot be taken for any other reason (section 4.3).
 - **Turning it off.** Off is requested at the same door and sets the state to `off`. From then on the pickup pass
-  takes no new inbound item and ccrc admits no new dispatch for the scope. Only bindings with a live dispatched run
-  hold the drain; their evidence is still sent. When the last of them ends, every other open binding is closed locally
+  takes no new inbound item and ccrc admits no new engineering dispatch for the scope. Only bindings with a live
+  dispatched run hold the drain: a run dispatched and not yet merged or abandoned, one waiting at `awaiting-review`
+  included. Their evidence is still sent, and a report-only review of such a run may still be dispatched (section
+  7.2), so off never strands a run that waits for its review. When the last of them ends, every other open binding is closed locally
   with the reason `scope-off`, sending nothing, and the scope is drained. A pending draft is withdrawn or surfaced to
   the coordinator as section 6 says, and its fate is still followed after the drain (below). New inbound items cannot
   hold the drain open. Nothing moves to Linear.
@@ -258,15 +272,18 @@ never reaches a build that would dispatch scoped work without an admission.
 - **A settled receipt is not a settled draft.** A proposal receipt settled as submitted means the tracker holds the
   draft. A person can still approve it, and filing can still make an item. Every binding that sent a draft, dropped
   ones included, records the draft's fate in `draftState`. A `Held` replacement sent nothing, so it has none:
-  - `pending`: the draft was submitted and can still file;
+  - `pending`: the draft was submitted and can still file, an approved draft that filing has not yet made an item
+    of included;
   - `withdrawn`: a withdrawal was settled;
-  - `rejected`: the tracker turned the draft down;
-  - `filed`: an item carries its source id;
+  - `rejected`: the receipt read's draft-fate field says the tracker turned the draft down;
+  - `filed`: a scoped work read found an item carrying its exact source id;
   - `unknown`: the fate cannot be read.
 
   Only `withdrawn`, `rejected` and `filed` are settled. While the scope is `off`, the outbound lane keeps reading the
-  fate of every `pending` or `unknown` draft. It uses the receipt read and a scoped work read by source id, two of the
-  five call kinds. It withdraws each draft it may, under the serialisation of section 6. Every draft it cannot settle
+  fate of every `pending` or `unknown` draft. It reads the fate through two of the five call kinds, and no sixth: the
+  receipt read's current draft-fate field, and a scoped work read by the exact source id (section 9). Only that
+  lookup's positive answer proves `filed`. A missing item never proves `rejected`, and a fate that cannot be read
+  stays `unknown`, which holds retirement with `scope-draft-pending`. It withdraws each draft it may, under the serialisation of section 6. Every draft it cannot settle
   that way is surfaced: once to the coordinator, and in the retirement refusal. Such a draft is resolved by the
   tracker's own approval or rejection. An item filed from it after off is the tracker's. ccrc attaches nothing to it
   and dispatches nothing for it.
@@ -298,7 +315,8 @@ ccrc's can still file.*
 The tracker lane (the pickup pass, the outbound lane and the admission call) pauses by itself when the tracker is
 unreachable, the key is missing or unreadable, or the key's grant cannot be verified or is broader than expected. The
 paused fact is one `tracker_lane` row per scope, with its cause, written only by `TrackerStore`. The opt-in stays
-recorded. Bindings stay as they are, scoped dispatch is refused with the cause, and the console shows it. When the
+recorded. Bindings stay as they are, scoped engineering dispatch is refused with the cause, and the console shows it.
+A report-only review, which makes no tracker call, is not held by a pause (section 7.2). When the
 cause clears, the lane resumes from its receipts and mails the coordinator once.
 
 A pause never sends the scope to Linear. `trackerScopeOf` answers `not-scoped`, `scoped`, `off` or `unreadable`. The
@@ -324,10 +342,12 @@ and at least one release before the opt-in door can be used:
 
 - `trackerScopeOf`, with its four answers;
 - every Linear skip and refusal of section 11;
-- **the dispatch guard**: `decideDispatch` refuses a dispatch for any programme `trackerScopeOf` answers `scoped`,
-  `off` or `unreadable` unless the dispatch transaction consumes a current admission. It has no exception, on any
-  build, for a `Proposed` ticket or any other run (section 7.2). The floor build makes no admission call, so it
-  refuses every such dispatch with `tracker-admission-unsupported`. It never skips Linear and then dispatches;
+- **the dispatch guard**: `decideDispatch` refuses every dispatch, of any run kind, for any programme
+  `trackerScopeOf` answers `scoped`, `off` or `unreadable`, unless the build carries the rules of section 7.2: an
+  engineering dispatch consumes a current admission in its dispatch transaction, and a report-only review rides an
+  admitted work run. Neither rule has an exception, on any build, for a `Proposed` ticket or any other run. The floor
+  build makes no admission call and carries no review rule, so it refuses every such dispatch, a review run's
+  included, with `tracker-admission-unsupported`. It never skips Linear and then dispatches;
 - the rollback fence below, with its lock, and the release's guard word.
 
 **The fence, before an older binary starts.** While any scope row is `on` or `off`, every way of moving the server
@@ -415,7 +435,8 @@ show. It sends the operator a push through the box's notify hook, and the operat
 count on a failing server being unable to dispatch: a probe can fail while the server still serves some requests,
 and a restarting unit can serve between failures. What stops dispatch is the guard of the build that stays installed.
 By the invariant above that build is at or above the floor, so whether it is up, half up or restarting, every scoped
-dispatch it makes must consume an admission in its dispatch transaction (section 7.2), or it is refused. The watchdog
+engineering dispatch it makes must consume an admission in its dispatch transaction, and every review run must ride
+an admitted work run (section 7.2), or it is refused. The watchdog
 also checks that the build it leaves carries the guard word. If it does not, the build was moved by hand, and the
 sentence and the push say so.
 
@@ -431,8 +452,8 @@ the build left in place still holds.
 **Outside the guarantee.** A box moved by hand outside the tooling is the operator's act, and nothing in an older
 binary can refuse to start: copying a tree, repointing `~/ccrc` by hand, starting a checked-out tree, or restoring a
 coord.db snapshot from before the opt-in. For those there is a detector, not a guarantee: the first start of a
-current build reconciles from the receipts, and mails the coordinator and pushes the operator about any scoped run
-marked dispatched with no consumed admission. The detector never makes such a dispatch acceptable.
+current build reconciles from the receipts, and mails the coordinator and pushes the operator about any scoped work
+run marked dispatched with no consumed admission, and any review run whose work run has none. The detector never makes such a dispatch acceptable.
 
 ### 4.4 Opt-out stays today's behaviour
 
@@ -480,7 +501,7 @@ outbound effect of the plan is a proposal, when the coordinator adds a ticket th
 | Proposal source id | ccrc | `proposal:<workBindingId>`: opaque to the tracker, under the configured scope and source namespace. The `workBindingId` is the proposed ticket's own binding, reserved before the call, never its parent item's. Stable across exact retry and recovery, and never reused for a different filing intent (section 5.3) |
 | `TrackerWorkItem` | the tracker | A read: scope, `trackerItemId`, `workRevision`, the eligibility answer, and a bounded brief input. Not a selection and not a mutation |
 | `DispatchAdmission` | ccrc asks, the tracker answers | The automatic check inside ordinary dispatch: scope, `trackerItemId`, `workBindingId`, `expectedRevision` (the revision the brief was written for), `dispatchAttemptId`, operation id. An `admitted` answer carries `admittedAt`. The verdict's window is counted on ccrc's monotonic clock from the operation's first send, and never restarts (section 7.2) |
-| `OperationReceipt` | both | One admission, proposal, withdrawal or evidence call and its outcome: scope, kind, operation id, a payload digest the receiver verifies, the identity and revision it applies to, outcome |
+| `OperationReceipt` | both | One admission, proposal, withdrawal or evidence call and its outcome: scope, kind, operation id, a payload digest the receiver verifies, the identity and revision it applies to, outcome. Immutable once settled: the receipt read of a proposal answers the draft's current fate in a separate field, never in the receipt (section 9) |
 
 One migration entry, the next free one (the plan re-measures it with
 `git show origin/main:server/src/coord/schema.ts | grep -c '^  // ── [0-9]*: user_version'`), adds five tables:
@@ -625,7 +646,8 @@ as Linear's sync. It sends nothing else.
   tracker's to approve or reject. A refused withdrawal (approval came first) is mail to the coordinator too. After a
   drop, the item that filing then makes is the tracker's: ccrc attaches nothing to the dropped binding, and dropping a
   ticket has no authority over a filed item. After a replacement that lost to approval, the old binding was never
-  dropped, so its item is attached as usual (section 5.3). Either way the draft's fate is recorded in `draftState`.
+  dropped, so its item is attached as usual (section 5.3). Either way the draft's fate is recorded in `draftState`, from the receipt read's draft-fate field and the lookup
+  by source id (section 9).
 - **Evidence.** Typed, on the bound revision, on the events where Linear's sync moves an issue (hierarchy §5.3):
 
   | Event | Evidence kind | What Linear's sync does on it |
@@ -692,6 +714,10 @@ What the pass does:
 The coordinator dispatches scoped work through `POST /api/runs/:id/dispatch`, as it does any work. The dispatch body
 carries `trackerRevision`, the revision the brief was written for.
 
+**Engineering dispatch.** A dispatch is engineering dispatch unless its run is a review run: `kind` `review`, with
+`reviews` naming the work run it reads, both set when the run is opened (design 2026-09-14). A run of kind `work` or
+`unknown` is engineering dispatch, so a run that cannot be classified meets the full rule.
+
 **The rule.** Every engineering dispatch of a scoped programme needs three things, or it is refused:
 
 - a binding to a canonical tracker item, attached and taken (`Planned`);
@@ -707,23 +733,46 @@ A coordinator may plan the ticket, prepare a proposal and write the brief; dispa
 by machine inside the ordinary dispatch route, and the readiness is the tracker's own workflow. Linear's dispatch
 waits for its issue too (section 1). Unscoped work is unchanged: it never meets this rule.
 
-A review run is not engineering work on the item. It reads a work run's branch and mails one report. It is dispatched
-only for a work run of the same programme that consumed an admission, it carries that run's binding, and it makes no
-admission call of its own. A review run with no such work run is refused with `tracker-item-unbound`.
+**A report-only review rides its exact admitted work run.** A review run is not engineering work on the item. It
+reads the work run's branch in its own worktree and mails one report, as review runs already do.
+
+- **Its parent is exact.** The parent is the work run its `reviews` names. It must be of the same programme and must
+  have consumed an admission in its own dispatch transaction. A review whose parent is a run of another programme, a
+  run with no consumed admission, or no run, is refused with `tracker-item-unbound`.
+- **It takes everything from that run, never from the caller.** Its scope, binding and revision are the work run's,
+  as its consumed attempt recorded them. A scope, binding or `trackerRevision` in the review's own dispatch body is
+  not read.
+- **It makes no admission call and has no engineering authority.** It sends no admission and consumes none. Nothing
+  it does moves the binding. Its one output is its report, which reaches the tracker as the work run's `review`
+  evidence when the review closes (section 6).
+- **While the scope is on**, such a review is dispatched like any review run. A paused lane does not hold it, since
+  it makes no tracker call (section 4.2).
+- **While the scope is off and draining, on a drain-capable build**, it is the one dispatch the scope still allows:
+  the read-only review of an already-admitted work run that still holds the off drain (section 4.1), a run waiting
+  at `awaiting-review` among them. So turning off never strands a run waiting for its review. A review of a work
+  run that no longer holds the drain is refused with `tracker-scope-off`, and once the scope is drained every
+  dispatch is.
+- **No other exception.** With the scope `unreadable`, a review is refused with `tracker-scope-unreadable`, as every
+  dispatch is. On the guard floor build, which has no review rule, it is refused with
+  `tracker-admission-unsupported` (section 4.3). A drain-capable build is one that carries the rules of this
+  section, from W4 on (section 12). The floor build is not one.
 
 For every run of a scoped programme, `decideDispatch` (`server/src/coord/dispatchDecide.ts#decideDispatch`) keeps
 its five steps and their order, and the route adds one call and one step. It is not a second route and not a
 person's act.
 
-1. **`request`**, as today, plus five refusals:
-   - a run whose ticket is not bound to an attached, taken item (`tracker-item-unbound`);
-   - a bound ticket's body without `trackerRevision` (`tracker-revision-missing`);
+1. **`request`**, as today, plus these refusals:
+   - an engineering run whose ticket is not bound to an attached, taken item, or a review run whose parent is not an
+     admitted work run of the programme (`tracker-item-unbound`);
+   - a bound ticket's body without `trackerRevision`, for an engineering run (`tracker-revision-missing`);
    - a brief with a fence-breaker (`brief-fence-breaker`);
-   - any run of a programme whose scope answers `off` or `unreadable` (`tracker-scope-off`,
-     `tracker-scope-unreadable`).
+   - any engineering run of a programme whose scope answers `off`, and any review run there except one of a work run
+     still holding the off drain (`tracker-scope-off`);
+   - any run of a programme whose scope answers `unreadable` (`tracker-scope-unreadable`).
 2. **`admit`**, as today: the pause markers and the caps. Every local check that can refuse runs before the tracker
    is called.
-3. **The admission call.** `attemptNext` decides first. If the run has an open attempt, its receipt is reconciled and
+3. **The admission call**, for an engineering run only. A review run skips this step and the next. `attemptNext`
+   decides first. If the run has an open attempt, its receipt is reconciled and
    that attempt is reused or settled; ccrc never sends a new operation id while an earlier one is unknown. Otherwise
    a new attempt is reserved, with `expectedRevision` set to the body's `trackerRevision`, and the one call is made
    through the rate service's admission lane, bounded by its deadline.
@@ -745,6 +794,10 @@ person's act.
    transaction. Any failed check refuses the whole transaction, so the run stays undispatched. A verdict that expires
    between the earlier steps and this transaction launches nothing. A failed or unmeasurable expiry check refuses;
    it never admits. The brief is sent only after that transaction commits.
+
+   For a review run, which consumes nothing, the same transaction checks its ride again instead: that its work run's
+   admission was consumed, and that the scope answers `scoped`, or `off` with that work run still holding the drain.
+   Either failing refuses the transaction. A paused lane does not refuse it, since a review makes no tracker call.
 
 ```mermaid
 sequenceDiagram
@@ -815,8 +868,12 @@ windows, handled differently:
 | `admitted`, but elapsed time cannot be established (a restart, or a missing reading) | Outcome recorded, retired unused | Refused `tracker-verdict-expired`. Never admitted on doubt |
 | `admitted`, then the lane is paused before the transaction | Retired, unused | Refused `tracker-admission-pending`. No launch |
 | The ticket has no attached, taken item (`Proposed`, `Held`, filed but not attached, or no ticket) | No call | Refused `tracker-item-unbound`, paused lane or not |
-| The scope is `off` or `unreadable` at any step or in the transaction | Retired, unused, or no call | Refused `tracker-scope-off` or `tracker-scope-unreadable` |
-| The build is the guard floor, which makes no admission | No call | Refused `tracker-admission-unsupported` (section 4.3) |
+| An engineering run with the scope `off`, or any run with it `unreadable`, at any step or in the transaction | Retired, unused, or no call | Refused `tracker-scope-off` or `tracker-scope-unreadable` |
+| A review run of a work run that consumed an admission, scope `on` | No call | Dispatched. Scope, binding and revision are the work run's |
+| A review run of a work run still holding the off drain, on a drain-capable build | No call | Dispatched, so the drain is never stranded at `awaiting-review` |
+| A review run of another programme's run, of a run with no consumed admission, or of no run | No call | Refused `tracker-item-unbound` |
+| A review run with the scope `off` and its work run out of the drain, or the scope drained | No call | Refused `tracker-scope-off` |
+| The build is the guard floor, which makes no admission and has no review rule | No call | Refused `tracker-admission-unsupported` for every run, review runs included (section 4.3) |
 | `stale` or `ineligible` | Settled refused | Refused with that word |
 | No answer, or an unreadable one | Pending, uncertain | Refused `tracker-admission-pending`. The next dispatch reconciles this attempt by its original receipt first |
 | The tracker is unavailable or the lane is paused | Pending, or not sent | Refused `tracker-admission-pending`. Fail closed. The coordinator gets mail when the lane resumes or the receipt settles |
@@ -860,12 +917,30 @@ identity first, then replay.
 | Case | Verdict | Effect |
 |---|---|---|
 | Scope or identity does not match the receipt | `refused` | Refuse before any replay. Return nothing stored |
-| Same id, same digest, already settled | `replay` | Return the original result, even after the revision advances. A replayed admission still meets its window and the final check |
+| Same id, same digest, already settled | `replay` | Return the original result, even after the revision advances or the draft's fate changes. A replayed admission still meets its window and the final check |
 | Same id, different content | `conflict` | Refuse locally with `operation-conflict`. Send nothing |
 | The command's revision is older than the binding's current one, and it acts on current work | `stale` | Mutate nothing. Refuse with `tracker-revision-stale` |
 | No answer, or an unreadable one | `unknown` | Keep pending. Read the original receipt before any new operation on the binding |
 | The tracker has no such operation | `absent` | Only now resend, with the same id and payload |
 | The receipt read itself fails | `unavailable` | Distinct from `absent`. Send nothing. Read again later |
+
+**The current draft fate, on the receipt read.** A proposal's receipt records the submission, and it is immutable: a
+replay returns the original submitted result, even after a person approves, rejects or files the draft. What became
+of the draft since is a separate field, `draftFate`. The authenticated receipt read answers it beside the receipt,
+and only for the caller's own scoped proposal. The tracker sources it from its own checked draft record, never from
+the receipt. No sixth call kind is added.
+
+- **`pending`:** the draft can still file. An approved draft that filing has not yet made an item of is `pending`.
+- **`rejected`** and **`withdrawn`:** as the tracker's checked draft record holds them.
+- **`filed`:** ccrc records it only on a positive lookup: a scoped work read that finds an item carrying the exact
+  source id. A `filed` field without that lookup leaves the draft `pending` until the lookup finds the item.
+- **A missing item proves nothing.** Not finding an item by the source id never proves `rejected`; only the field
+  does.
+- **Anything else is `unknown`.** A missing, unreadable or unrecognised field, or a failed read, is `unknown`, never
+  folded into a settled word. An `unknown` draft holds retirement with `scope-draft-pending` (section 4.1).
+
+ccrc writes the answer to the binding's `draftState`, never to `tracker_receipts`. An item filed after off stays the
+tracker's: ccrc records `filed` and never attaches it (section 4.1).
 
 **Operation ids**, every field with its source:
 
@@ -966,8 +1041,8 @@ This section sizes the work in waves. The plan defines the tasks and the D-numbe
 | W1 | L0 vocabulary, L1 deciders, the migration, `TrackerStore`, `TrackerPort` with five call kinds, `TrackerRateService`, a fake tracker | Table tests for every state, verdict, receipt and attempt case; the one-writer and one-taker censuses |
 | W2 | The guard floor: `trackerScopeOf` with its four answers, every skip and refusal of section 11, the dispatch guard, the rollback fence on every door of section 4.3 with its binding check under the update lock (`deploy.sh` taking the lock), the reader beside `backup-coord.mjs`, the guard word in `build.json` and the fence's word in `ccrc-caps`. Shipped with the opt-in door refusing | Opt-out pins green; `tracker-owned`; the floor build refuses scoped dispatch; every door refuses a below-floor target under the lock |
 | W3 | The key slot, `grantVerdict`, the opt-in door with its Linear-key, fence and lock refusals, off, retirement with its draft check, the deny rule. Its release is at least one release after W2's | Unverifiable and over-privileged keys refused at opt-in; slot unreadable by a session; off keeps every skip; an opt-in racing a move never leaves a scope below the floor |
-| W4 | The pickup pass, eligibility, fencing, `plan take` on tracker items, revision mail, the `tracker-item-unbound` rule, the admission call with its monotonic window, `tracker-admitted` and the consume in `dispatchRun` | Unbound, stale and ineligible refused; expired, retired and unmeasured verdicts never consumed; one run per attempt |
-| W5 | The outbound lane: proposals, held replacements, withdrawals, draft fates, attachment by source id, evidence | One draft per ticket; no replay on a changed payload; no competing replacement; withdrawal serialised against approval; old-revision evidence is history; no status or level write |
+| W4 | The pickup pass, eligibility, fencing, `plan take` on tracker items, revision mail, the `tracker-item-unbound` rule, the admission call with its monotonic window, `tracker-admitted` and the consume in `dispatchRun`, the review ride with its off-drain exception | Unbound, stale and ineligible refused; expired, retired and unmeasured verdicts never consumed; one run per attempt; a review in the off drain dispatched, an unrelated or unadmitted parent refused |
+| W5 | The outbound lane: proposals, held replacements, withdrawals, draft fates from the receipt read's current field and the lookup by source id, attachment by source id, evidence | One draft per ticket; no replay on a changed payload; no competing replacement; a rejection read with the submission receipt unchanged; withdrawal serialised against approval; old-revision evidence is history; no status or level write |
 | W6 | Skills and console, then the pilot | Section 13's list, with Linear and Jira credentials absent |
 
 The coordinator skill's text is pinned verbatim by its test. W6 changes the pin in the same commit, as an intended
@@ -1004,8 +1079,10 @@ The acceptance list, each against the fake tracker in CI, and once against the r
 | The window is monotonic | Step the wall clock back and forward by an hour inside the window: the verdict's expiry does not move. Restart the server between admission and the transaction: the outcome is recovered and no run opens. Remove `firstSendMono` or `firstSendProcess`: refused `tracker-verdict-expired`, never admitted |
 | The consuming transaction is the final check | Let the verdict expire after `tracker-admitted` and before the transaction: no launch. In the same gap, turn the scope off, pause the lane, or record a newer revision: no launch in each case. Consume an attempt twice: the second is refused |
 | No dispatch without a bound item | A `Proposed` ticket whose draft is pending: refused `tracker-item-unbound`, and no tracker call. A ticket whose item the fake tracker has filed but ccrc has not yet attached: refused the same. A run of the programme opened with no ticket, and one whose ticket has no binding: refused the same. Each again with the lane paused: still refused `tracker-item-unbound`, never dispatched as local work. No operator item and no session-gated door is involved in any of them |
-| A review run rides an admitted work run | A review run for a work run that consumed an admission dispatches with no admission call of its own; one for a work run without a consumed admission, or for none, is refused `tracker-item-unbound` |
-| A paused lane refuses scoped dispatch | Pause the lane, then dispatch a `Planned` ticket: refused `tracker-admission-pending`, no call. Pause it between admission and the transaction: no launch |
+| A review run rides its exact admitted work run | Scope `on`: a review run of a work run that consumed an admission dispatches with no admission call, and its scope, binding and revision are the work run's; a review body naming another binding or revision changes none of them. A review whose parent is another programme's run, a run with no consumed admission, or no run, is refused `tracker-item-unbound` |
+| Off never strands a review | Scope `off` and draining, on a drain-capable build: a review of an admitted work run waiting at `awaiting-review` in the drain is dispatched, makes no tracker call, and the drain completes once that run ends. In the same state: an engineering dispatch is refused `tracker-scope-off`; a review whose parent is unrelated or not admitted is refused `tracker-item-unbound`; one whose parent has left the drain, or any after the drain, is refused `tracker-scope-off` |
+| No review exception on an unreadable scope or the floor | With the scope row unreadable, a review of an admitted work run is refused `tracker-scope-unreadable`. On the guard floor build, with a scope row `on`, `off` or unreadable, a review run is refused `tracker-admission-unsupported` |
+| A paused lane refuses scoped engineering dispatch | Pause the lane, then dispatch a `Planned` ticket: refused `tracker-admission-pending`, no call. Pause it between admission and the transaction: no launch. A review of an admitted work run is still dispatched, with no call |
 | A newer revision before the transaction stops launch | Admit at r, record r+1, then run the transaction. Assert `tracker-revision-stale`, the run undispatched and no brief sent |
 | The brief's revision is what is checked | Take r+1 without rewriting the brief at r. Assert the dispatch at r is refused |
 | No binding wedges | Every non-terminal state reaches a terminal one; refused and conflicting calls reach `Failed`, which has a way out |
@@ -1020,8 +1097,9 @@ The acceptance list, each against the fake tracker in CI, and once against the r
 | Off keeps every Linear skip | After off and after the drain, every path of section 11 still skips or refuses the programme, the team-key routes still refuse its project, and the Linear adapter is never called. The row stays, with state `off` |
 | No reclassification after off | A drained `off` scope: `trackerScopeOf` answers `off`, never `not-scoped`; the Linear sync, the team-link pass and suggest take none of the programme's work |
 | Retirement is only the operator's act | Retirement is refused from a session, without step-up, and with `scope-not-drained` while a run is live, a binding is not terminal or a receipt is pending. No automatic path writes `retired` (a census of its one writer). Retirement calls no Linear adapter and sets no team key |
+| A draft's fate never rewrites its receipt | Have the fake tracker reject a submitted draft: the receipt read returns the original submission, its digest and outcome unchanged, with `draftFate` `rejected`; ccrc's `tracker_receipts` row is unchanged and the binding's `draftState` is `rejected`. Approve without filing: `pending`. Drop the item from the work read: never `rejected`. A `filed` field with no item found by the source id: still `pending`. An unreadable field: `unknown`, and retirement refused `scope-draft-pending` |
 | Retirement waits for every draft that can still file | Drop a `Proposed` ticket whose submission receipt is settled, with no withdrawal advertised: the binding is `Dropped`, its `draftState` is `pending`, and retirement is refused `scope-draft-pending`, naming the draft. Set the fate read to fail: `unknown`, still refused. Have the fake tracker reject the draft, or file it: retirement then succeeds, and ccrc attaches and dispatches nothing for the filed item. With withdrawal advertised: the drain withdraws the draft, and retirement succeeds once the withdrawal settles |
-| The guard floor build refuses scoped dispatch | On the W2 build, with a scope row `on`, `off` or unreadable, every dispatch of the programme is refused `tracker-admission-unsupported`; neither the tracker nor the Linear adapter is called |
+| The guard floor build refuses scoped dispatch | On the W2 build, with a scope row `on`, `off` or unreadable, every dispatch of the programme, review runs included, is refused `tracker-admission-unsupported`; neither the tracker nor the Linear adapter is called |
 | Every rollback door refuses a below-floor target | With a scope row `on`, then `off`, on a fixture HOME: `ccrc rollback`, `ccrc update --to` (with and without `--downgrade`), `ccrc rollout`, the console's apply and rollback through `dispatchNode`, `--from restore` and `deploy.sh`'s server arm each refuse a target without the guard word, or below `guardFloor`, before the running build is stopped or its tree touched. An unreadable answer refuses. With no row or a `retired` one, each moves as today |
 | An opt-in cannot race a build move | On a fixture HOME, stop a move after its early refusal saw no scope and before it takes the update lock; commit an opt-in; let the move go on: its binding check under the lock refuses `below-tracker-guard`, nothing changed. Hold the lock as a move: the opt-in is refused `tracker-update-in-progress` and writes no row. Make the lock untakeable for another reason: refused `tracker-update-lock-unmeasured`. A guard on the binding check: delete the re-read under the lock and the first case goes red |
 | The watchdog never rolls into a below-floor build | A stale report, a failing probe, and only a below-floor target: no rollback, `update.json` carries the guard sentence, and a push is attempted. With the probe failing but the server still answering, a scoped dispatch without a consumed admission is refused by the installed build's guard; the coordination pause is not raised |
@@ -1056,21 +1134,23 @@ guard is deleted.
 | 17 | Linear key on a scoped project | Recommend none; enforce none | Enforce: the opt-in and key routes refuse, and the link paths skip | Agreed |
 | 18 | Attempts | Many per run; one open per run | One open attempt per run, retired only after settle, with a verdict window | Agreed |
 | 19 | Rollback while a scope exists | Older build dispatches, current build reconciles later; a guard floor and a fence | A guard floor that itself refuses scoped dispatch without an admission, shipped at least one release before the opt-in door; and a fence on every door that moves the server box, refusing a target below the floor before the running build stops. No bypass flag. The floor is carried as a guard word in `build.json` and as `guardFloor` in coord.db. A later reconciliation is a detector only | Agreed in design with the tracker side; the operator's answer is Q5 |
-| 20 | The watchdog with only a below-floor target | Roll back anyway; stand still and count on a failing server not dispatching; stand still and raise the coordination pause; stand still and rely on the installed build's guard | Stand still, write the guard sentence to `update.json` and push the operator. What stops dispatch is the guard of the installed build, which the fence and the lock keep at or above the floor; a failing probe is not taken as proof of anything. The pause would stop unscoped work too and add a second automatic writer of an operator switch | Proposed; the tracker side asked for the change |
+| 20 | The watchdog with only a below-floor target | Roll back anyway; stand still and count on a failing server not dispatching; stand still and raise the coordination pause; stand still and rely on the installed build's guard | Stand still, write the guard sentence to `update.json` and push the operator. What stops dispatch is the guard of the installed build, which the fence and the lock keep at or above the floor; a failing probe is not taken as proof of anything. The pause would stop unscoped work too and add a second automatic writer of an operator switch | Agreed (the tracker side verified it) |
 | 21 | Turning off | Remove the row when the last run ends; keep it until retired | Keep the row as `off`, so every Linear skip and the fence hold. Only the operator's separate retirement ends them, on a drained scope with no draft that can still file, and it moves nothing to Linear | Agreed in design with the tracker side; the operator's answer is Q4 |
 | 22 | Proposal source id | Ad hoc; `proposal:<workBindingId>` | `proposal:<workBindingId>`, the proposed ticket's own binding, stable across retry and recovery, never reused for another filing intent | Agreed |
 | 23 | A pending draft when its ticket leaves the plan | Send nothing; withdraw it | Withdraw ccrc's own unapproved draft, inside the proposal grant. The tracker advertises the withdrawal only where it is atomically ordered against approval and scoped to the caller's own unapproved draft. Where it is not advertised, surface the draft to the coordinator | Agreed |
 | 24 | Verdict window | Tunable; 120 s agreed | 120 s, counted by ccrc from its first send on its monotonic clock, never restarted on retry or recovery. Where elapsed time cannot be established, the attempt recovers its outcome only. The consuming transaction re-checks window, scope, lane pause, revision and single use | Agreed |
-| 25 | An opt-in racing a build move | A recheck with no shared exclusion; a new coord.db row both serialise on; the box's update lock | The box's update lock. Every build-move door holds it for the whole move and makes its binding check under it, immediately before the build changes. The opt-in door commits the scope row while holding it, and refuses while a move holds it | Proposed; the tracker side asked for one of the two |
+| 25 | An opt-in racing a build move | A recheck with no shared exclusion; a new coord.db row both serialise on; the box's update lock | The box's update lock. Every build-move door holds it for the whole move and makes its binding check under it, immediately before the build changes. The opt-in door commits the scope row while holding it, and refuses while a move holds it | Agreed (the tracker side verified it) |
 | 26 | Dispatching a ticket with no tracker item | Allow a `Proposed` ticket as local work; refuse | Refuse. No scoped engineering dispatch without a bound item, its readiness and one admission, however the run was opened and whether or not the lane is paused. No per-brief approval and no dispatch tap are added | Agreed (the tracker side's ruling) |
 | 27 | Changing a proposed ticket | Send the new draft at once; hold it until the old draft is resolved | Hold it. The replacement is sent only once the old draft's withdrawal settles as withdrawn. If approval won or withdrawal is not offered, the replacement is dropped unsent and the coordinator is mailed | Agreed |
-| 28 | Review runs in a scope | Their own admission; ride the admitted work run | Ride the work run: a review run is dispatched only for a work run that consumed an admission, carries its binding, and makes no admission call | Proposed; for the tracker side to check |
+| 28 | Review runs in a scope | Their own admission; ride the admitted work run | Ride the exact admitted work run. The review is report-only: its scope, binding and revision come from that run, never from the caller, and it makes no admission call and has no engineering authority. The consume rule is for engineering dispatch. While the scope is off and draining, a drain-capable build still allows the review of a work run in the drain, so off cannot strand a run at `awaiting-review`. No exception for an unreadable scope or on the floor build | Agreed (the tracker side's clause) |
+| 29 | A draft's fate | A sixth call kind; the existing reads | The existing reads. A separate current draft-fate field on the receipt read, for ccrc's own scoped proposal, from the tracker's checked draft record, beside the immutable submission receipt. Approved but not filed is `pending`; `filed` only on a positive lookup by exact source id; a missing item never proves `rejected`; `unknown` holds retirement | Agreed (the tracker side's clause) |
 
 Decisions 1, 2 and 3 follow the operator's steer of 2026-12-13. Decisions 4, 5, 9, 10, 11, 13, 14, 15 and 16 are the
 tracker side's record, cross-check and answers of the same day. Decisions 17 and 18 come from the held-out review.
 Decisions 19 to 24 come from the tracker side's second cross-check: 22, 23 and 24 are its confirmations, and 19 and 21
 resolve the blocker it raised. Its third cross-check accepted 19 and 21 in design, confirmed 23, 24 and 27, ruled 26,
-and asked for the changes recorded in 20 and 25. Decision 28 is this revision's own.
+and asked for the changes recorded in 20 and 25. Its fourth cross-check verified 20 and 25 as written and set the
+clauses now in 28 and 29.
 
 ## Words used here
 
@@ -1090,6 +1170,12 @@ and asked for the changes recorded in 20 and 25. Decision 28 is this revision's 
 - **Admission (`DispatchAdmission`):** the automatic check ordinary dispatch makes at the tracker for one attempt.
 - **Attempt:** one dispatch try of one run, named by its `dispatchAttemptId`. Its verdict is consumed once, in the
   transaction that marks the run dispatched, or retired.
+- **Engineering dispatch:** the dispatch of any run that is not a review run. It needs a bound item, its readiness
+  and one consumed admission.
+- **Report-only review:** a review run of one exact admitted work run. It takes that run's scope, binding and
+  revision, makes no admission call and has no engineering authority.
+- **Drain-capable build:** a build that carries the off drain and the review rule of section 7.2, from W4 on. The
+  guard floor build is not one.
 - **Validity window:** how long an `admitted` verdict may be consumed: 120 s from ccrc's first send, on the server
   process's monotonic clock.
 - **Proposal:** a scoped draft ccrc sends for a ticket with no item, under the source id `proposal:<workBindingId>`.
@@ -1097,7 +1183,8 @@ and asked for the changes recorded in 20 and 25. Decision 28 is this revision's 
 - **Withdrawal:** ccrc taking back its own draft that no person has approved yet, serialised against approval.
 - **Replacement:** a changed proposed ticket. Its new draft is held until the old one is withdrawn.
 - **Draft fate (`draftState`):** what became of a draft ccrc sent: `pending`, `withdrawn`, `rejected`, `filed` or
-  `unknown`. Only the middle three are settled.
+  `unknown`. Only the middle three are settled. It is read from the receipt read's current draft-fate field and a
+  lookup by exact source id, never from the receipt itself.
 - **Filing approval:** a person in the tracker approving an exact draft, or a bounded set shown together.
 - **Evidence:** typed facts ccrc sends on the bound revision: dispatch, run, review and PR.
 - **Receipt (`OperationReceipt`):** the record of one admission, proposal, withdrawal or evidence call, on both sides.
@@ -1127,15 +1214,23 @@ and asked for the changes recorded in 20 and 25. Decision 28 is this revision's 
     draft;
   - a replacement that never competes with the draft it replaces;
   - retirement held while a draft can still file;
-  - no scoped dispatch without a bound item, its readiness and one admission, with no `Proposed` exception.
+  - no scoped engineering dispatch without a bound item, its readiness and one admission, with no `Proposed`
+    exception.
+- The tracker side's fourth cross-check (2026-12-13): the third revision verified as matching its design, the update
+  lock, the watchdog, the monotonic window, the draft reads and the refusal words included, with two clauses written
+  in:
+  - the consume rule is for engineering dispatch. A report-only review rides its exact admitted work run, and a
+    drain-capable build still allows the review of a work run in the off drain. There is no exception for an
+    unreadable scope or on the floor build;
+  - a draft's current fate is a separate field on the receipt read. The submission receipt stays immutable, approved
+    but not filed is `pending`, only a positive lookup proves `filed`, and an unknown fate holds retirement.
 - The held-out review: no Linear key on a scoped project, enforced; no Linear verb from a scoped session; one rate
   service; the lane's paused fact in one table; the consume inside the dispatch transaction; a binding machine that
   cannot wedge; fencing of tracker text.
 
 ### Waiting on you
 
-The joint approval is still held. The tracker side has not finished its own held-out review of this design. Its answer
-on this revision's lock, watchdog and review-run choices (below) is part of that review.
+The joint approval is still held until the tracker side's held-out review of the pinned texts returns.
 
 1. **Opt-in unit.** Programme or whole project? *Recommended: one programme, in a project with no Linear team key
    (the door enforces that).*
@@ -1144,8 +1239,8 @@ on this revision's lock, watchdog and review-run choices (below) is part of that
    pilot? *Recommended: yes. It adds no act in ccrc and is not a per-brief or per-dispatch approval. The coordinator
    plans and prepares meanwhile, as it waits for a Linear issue today.*
 3. **Existing Linear work.** Refuse opting in a programme with a plan, runs or Linear bindings? *Recommended: yes.*
-4. **Turning the scope off, and retiring it.** Off stops new inbound items and new dispatch at once. It lets live runs
-   finish, and keeps the scope excluded from Linear. Only your separate retirement act ends that, on a drained scope
+4. **Turning the scope off, and retiring it.** Off stops new inbound items and new engineering dispatch at once. It
+   lets live runs finish, their reviews included, and keeps the scope excluded from Linear. Only your separate retirement act ends that, on a drained scope
    with no draft that can still file, and it moves nothing to Linear. *Recommended: yes.*
 5. **The rollback fence.** While a scope exists:
    - no door rolls the server box below the guard floor, and there is no bypass flag;
@@ -1156,19 +1251,12 @@ on this revision's lock, watchdog and review-run choices (below) is part of that
    *Recommended: yes. To go below the floor, retire the scope first.*
 6. **Tracker text in a public project.** *Recommended: never in branch names, commits or PR bodies.*
 
-**For the tracker side to check in its review** (choices this revision made on its own):
+**For the tracker side to check in its review** (two small choices this revision made on its own):
 
-- The shared exclusion is the box's existing update lock. The opt-in door takes it without waiting, through a small
-  holder process, while it commits. Every build move makes its binding check under that lock, immediately before the
-  build changes. A new coord.db row was not chosen (decision 25).
-- The watchdog relies on the installed build's guard, and does not raise the coordination pause (decision 20).
-- "Monotonic" is per server process. Any restart between the first send and the consuming transaction makes elapsed
-  time unestablished, so the attempt recovers its outcome only.
-- While the scope is `off`, a draft's fate is read through the receipt read and a scoped work read by source id. No
-  sixth call kind is added. Rejection must be readable through one of them.
-- A review run rides its admitted work run, and makes no admission of its own (decision 28).
-- The new refusal words: `tracker-item-unbound`, `scope-draft-pending`, `tracker-update-in-progress` and
-  `tracker-update-lock-unmeasured`.
+- A scope, binding or revision in a review run's own dispatch body is not read, rather than refused. The values come
+  from the work run's consumed attempt either way.
+- A paused lane does not hold a review run, which makes no tracker call. Its `review` evidence waits for the lane to
+  resume, as all evidence does.
 
 ### Later
 
