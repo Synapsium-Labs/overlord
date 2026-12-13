@@ -1,7 +1,7 @@
 // Linear-hierarchy wave 8 (the one attached-issues capture, #3123; Task 8.3's Files line, D-8808): the URL source of the
 // attached-issues read. Linear is asked which issues are attached to this repository's recent merged pull requests; their URLs
 // come from what the pull request sweep already read (`ccd pr-state --project`'s rows), never from a caller and never from a
-// call of their own. The capture door reads them now; the wiring wave reuses this reader for the attached-issues read itself.
+// call of their own. The capture door reads them, and so does the attached-issues read itself (`watch.ts`, `readAttached`).
 //
 // L1 POLICY: pure and total, no I/O. The rows are typed structurally (the three fields read), so this file imports nothing.
 

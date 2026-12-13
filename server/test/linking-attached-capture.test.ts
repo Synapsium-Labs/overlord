@@ -242,8 +242,10 @@ describe('scrubAttachedCapture', () => {
 
   // Review 5797's A2 (review 5806's F4 gives its exact conditions): the codes were scrubbed call by call, so a team key first met
   // in a LATER call, in its nodes or in its body's strings, was not yet known when an earlier failed call's code was scrubbed,
-  // and that code kept the key verbatim. Every code is now scrubbed after the whole capture has registered its words. The first
-  // two cases red when the codes are scrubbed inside their own call again.
+  // and that code kept the key verbatim. Every code is now scrubbed after the whole capture has registered its words. Four cases
+  // red when the codes are scrubbed inside their own call again (review 5817's F1, re-measured: 4 failed, 21 passed): the key
+  // met in a later call's node, met only in a later call's body string, met in a later slot's call, and the late key that is
+  // the longer of two words. The case whose code holds a word known earlier passes either way, as it pins.
   describe('a team key first met in a later call (review 5797\'s A2)', () => {
     const failWith = (...codes: string[]): RawCaptureInput['slots'][number]['calls'][number] => ({ url: url(1), outcome: {
       ok: false, word: 'linear-invalid', status: 400, body: { errors: codes.map((code) => ({ message: 'x', extensions: { code } })) },

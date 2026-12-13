@@ -77,7 +77,9 @@ export interface TeamLinkFacts {
   mode: LinkingMode;
   teams: readonly KnownTeam[];
   tally: ReadonlyMap<string, number>;
-  /** D-8808: the attached issues, or null when the read is off or unmeasured (the decision is then exactly as before). */
+  /** D-8808: the attached issues the read last measured, or null when it never measured them (off, or every read so far
+   *  unmeasured): null decides exactly as before. A read that comes back unmeasured after a measured one keeps the earlier
+   *  tally, so this is then the last measured tally, never a zero. */
   attached: AttachedTally | null;
 }
 
