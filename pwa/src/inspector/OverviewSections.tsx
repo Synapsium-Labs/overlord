@@ -1,5 +1,6 @@
 // The overview card's body (session overview card, plan wave A, task A4; spec 2026-11-29 §2.3): every section in the
-// spec's order, Overview doors, Session, Worktrees (wave 231, §2.8), Programme, Work state (wave 241, §2.9), the Landing slot
+// spec's order, Overview doors, Session, Worktrees (wave 231, §2.8), Programme, Work state (wave 241, §2.9), Docs (wave 242,
+// §2.8: the programme's documents, drawn only for a session in a programme, from the one read the card holds), the Landing slot
 // (filled in wave E), Tasks, Timers (wave 241), Mail, Helpers. Work state and Timers are the card's at every placement, the
 // phone's sheet included (spec §2.9): they take no `strips` and no predicate decides them; only Tasks, Mail and Helpers do. Routing
 // and Lane left the card in desktop polish wave 231 (spec §2.8): the model and effort are the Session chips, their asks the
@@ -15,9 +16,11 @@
 // The first three draw the header's own view, which the session screen builds and hands in; the rest are the Inspector's
 // shared sections, which read the open session from the route. L4: no decision here beyond the order.
 import type { ReactNode } from 'react';
+import type { KeyDocsRead } from '../ledgers/programmeDocsWords';
 import type { SessionHeaderView } from '../session/sessionHeaderView';
 import { HelpersSection } from './HelpersSection';
 import { MailSection } from './MailSection';
+import { OverviewDocsSection } from './OverviewDocsSection';
 import { OverviewDoorsSection } from './OverviewDoorsSection';
 import { OverviewTimersSection } from './OverviewTimersSection';
 import { OverviewWorkStateSection } from './OverviewWorkStateSection';
@@ -27,9 +30,13 @@ import { TasksSection } from './TasksSection';
 import { WorktreesSection } from './WorktreesSection';
 import './inspector.css';
 
-export function OverviewSections({ view, landingSlot = null, strips = true }: {
+export function OverviewSections({ view, landingSlot = null, docsRead = null, strips = true }: {
   view: SessionHeaderView;
   landingSlot?: ReactNode;
+  /** The programme's key documents as the card holds them (desktop polish wave 242), or null: no programme, so no Docs section
+   *  and the Overview section keeps the project's Docs door. The card reads once above every placement and hands the answer
+   *  here, so this body never reads. */
+  docsRead?: KeyDocsRead | null;
   /** Whether the card holds the task, mail and helpers lists (`overviewHoldsStrips`): false on a phone, where the chat's
    *  strips hold them and the sheet draws the rest in this order (wave C, the coordinator's ruling Q3 on C2), so each is
    *  mounted once at every width. Work state and Timers are not among them: the card draws both at every placement. */
@@ -37,11 +44,12 @@ export function OverviewSections({ view, landingSlot = null, strips = true }: {
 }): ReactNode {
   return (
     <>
-      <OverviewDoorsSection view={view} />
+      <OverviewDoorsSection view={view} programmeDocs={docsRead !== null} />
       <SessionSection view={view} />
       <WorktreesSection view={view} />
       <ProgrammeSection view={view} />
       <OverviewWorkStateSection />
+      {docsRead !== null && <OverviewDocsSection read={docsRead} />}
       {landingSlot}
       {strips && <TasksSection fold />}
       <OverviewTimersSection />

@@ -346,6 +346,45 @@
   background: var(--bg-sheet);
 }
 
+/* The Docs section (desktop polish wave 242, spec §2.8): under a small label each, Specs and Plans, one row in the Overview
+   rows' own form (`.insp-doors`: an icon, the title cut with an ellipsis, the row's highlight), then See all. A row with no
+   address is the same row as text: no highlight, no underline. A state with no rows says its sentence in the goals note's
+   size and ink. Inks beside their grounds, the page's at a desk and the sheet's on a phone. */
+.overview .insp-docs-group {
+  display: grid;
+  min-width: 0;
+}
+.overview .insp-docs-label {
+  margin: 0;
+  padding-top: var(--sp-1);
+  font-size: var(--fs-2xs);
+  font-weight: var(--weight-medium);
+}
+.overview .insp-doc-text {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  min-width: 0;
+  min-height: var(--tap-min);
+}
+.overview .insp-docs-note {
+  margin: 0;
+  font-size: var(--fs-meta);
+}
+.overview .insp-docs-label,
+.overview .insp-docs-note {
+  color: var(--ink-secondary);
+  background: var(--bg-page);
+}
+.overview--sheet .insp-docs-label,
+.overview--sheet .insp-docs-note {
+  color: var(--ink-secondary);
+  background: var(--bg-sheet);
+}
+.overview .insp-docs-all {
+  justify-self: start;
+}
+
 /* The Session section (wave 231): the chips' row, the lane's meter under it, then the details, one under the other. */
 .overview .insp-session-facts {
   display: grid;

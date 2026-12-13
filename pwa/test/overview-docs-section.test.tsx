@@ -23,7 +23,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, screen, within } from '@testing-library/react';
 import { useRef } from 'react';
-import type { ReactNode } from 'react';
+import type { ReactElement, ReactNode } from 'react';
 import type { FleetSession, RunSummary, UpdatesView } from '../../shared/api';
 import {
   DOC_SECTION_SLUGS, DOC_SECTION_WORDS, type DocsFailureBody, type DocsProgrammeEntry, type DocsProgrammeOk, type DocsProgrammeResponse,
@@ -74,8 +74,8 @@ const PLAN_1 = pe({ section: 'plans', path: '2026-12-02-prog-a.md', keyRank: 1 }
 const SPEC_2 = pe({ path: '2026-12-01-prog-a-design.md', keyRank: 2 });
 const SPEC_3 = pe({ path: '2026-11-20-prog-a-older-design.md', keyRank: 3 });
 const PLAN_4 = pe({ section: 'plans', path: '2026-11-21-prog-a-older.md', keyRank: 4 });
-const DESIGN_5 = pe({ section: 'design', path: 'prog-a-mock.md', keyRank: 5 });
-const NOTE_6 = pe({ section: 'programmes', path: 'prog-a/w1-note.md', keyRank: 6 });
+const DESIGN_5 = pe({ section: 'product-design', path: 'prog-a-mock.md', keyRank: 5 });
+const NOTE_6 = pe({ section: 'programs', path: 'prog-a/w1-note.md', keyRank: 6 });
 const GONE_SPEC = pe({ path: '2026-11-01-gone-design.md', keyRank: 1, where: { word: 'nowhere' } });
 
 /** The read a card holds for `answer`, through the real helper: what `useProgrammeKeyDocs` hands the section. */
@@ -220,8 +220,9 @@ function Card({ placement, programme = { slug: 'prog-a', title: 'Prog A' }, docs
 const docsSection = (): HTMLElement | null => document.querySelector<HTMLElement>('#overview [data-section="docs"]');
 const foldButton = (): HTMLElement => docsSection()!.querySelector<HTMLElement>('.insp-fold')!;
 const docsDoor = (): Element | null => document.querySelector('#overview [data-command="session-docs"]');
-async function mount(placement: OverviewPlacement, el: ReactNode = <Card placement={placement} />): Promise<ReturnType<typeof renderFleet>> {
-  const view = renderFleet(<>{el}</>, fleetStore());
+async function mount(placement: OverviewPlacement, el: ReactElement = <Card placement={placement} />): Promise<ReturnType<typeof renderFleet>> {
+  // The element itself, never wrapped in a fragment: a rerender with `<Card>` must meet the same type, or React remounts it.
+  const view = renderFleet(el, fleetStore());
   if (placement !== 'column') fireEvent.click(screen.getByTestId('door'));
   await flush();
   return view;
@@ -291,6 +292,7 @@ describe('the card\'s Docs section (wave 242)', () => {
     for (const p of ['float', 'sheet', 'column'] as const) {
       view.rerender(<Card placement={p} />);
       await flush();
+      expect(reads, `after the crossing to ${p}`).toHaveLength(1);
     }
     fireEvent.click(screen.getByTestId('door'));
     await flush();
