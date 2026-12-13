@@ -116,18 +116,22 @@ _authdead_sweep_staged() { rm -f -- "$REG"/*-authdead.tmp.* 2>/dev/null; }   # t
 # the doctor and the setup finish; a test holds the two bounds equal and the two answers in step.
 readonly AH_LOGIN_PROBE_S=30
 # THE DEADLINE WATCHER BELOW IS THIS FILE'S OWN, and it cleans up after itself (D-9619). It is not the doctor's: macOS installs no
-# `ccd-account-health` (the macOS bin list in ccd/ccrc), so this Darwin arm is a test seam (`CCRC_LOGIN_OS`), and what the doctor and the
-# setup finish run on a Mac is `_claude_logged_in` under `_plat_timeout`'s pure-bash arm (ccd/ccrc), which still signals one pid
-# (D-2764) and is not touched here. This function widens the signal to a whole group because `set -m` gives the probe a fresh process
-# group whose id is the probe's own pid, and this function still holds that pid unreaped (its `wait` has not returned while the
-# watcher can signal), so D-2764's recycled-pid hazard does not apply to it. Two things the first copy got wrong, both measured: a
+# `ccd-account-health` (the macOS bin list in ccd/ccrc), so this Darwin arm is a test seam (`CCRC_LOGIN_OS`). What the doctor and the
+# setup finish run on a Mac is `_claude_logged_in` under `_plat_timeout` (ccd/ccrc), which is not touched here: `_plat_timeout` takes
+# its pure-bash arm, which signals one pid (D-2764), only on a box with neither `timeout` nor `gtimeout` on PATH (the one command
+# installs coreutils on macOS, and the doctor's `timeout` check FAILs a box with neither); with either binary it runs GNU
+# `timeout -k` without `--foreground`, which signals its whole group. This function signals a whole group too, because `set -m` gives
+# the probe a fresh process group whose id is the probe's own pid, and POSIX does not reuse a process group id while the group lives,
+# so the group signal cannot reach another process while any member lives. The one window is a probe that ends at the very instant
+# the deadline fires, the same instant `_plat_timeout`'s own single TERM has, and no signal waits on a grace, which is what D-2764
+# ruled out (D-9619). Two things the first copy got wrong, both measured: a
 # probe that answered at once left the watcher and its `sleep` running for the whole bound (the fleet test runner's leak check named
 # three `sleep 30` and exited 1), and the deadline signalled only the pid of `env`, which is the launcher itself once `env` has exec'd
 # it, never what the launcher started beneath it. So the watcher subshell traps TERM and takes its own `sleep` with it, the early
 # return TERMs and reaps the watcher, and the probe runs in a process group of its own (job control, held for these two lines only)
 # that the deadline signals whole: one TERM, then a CONT, as GNU `timeout` does, because a probe stopped by SIGTTIN or SIGTTOU (a
 # launcher touching the terminal on a hand run) takes no TERM until it is continued. No KILL, as `_plat_timeout`'s pure-bash arm has
-# none (D-2764). Plain bash 3.2 constructs only, the Mac bash's, so the arm stays the one a Mac would run.
+# none (D-2764). Plain bash 3.2 constructs only, so a hand run under the Mac's bash 3.2 works.
 _ah_logged_in() {   # <id> <config dir>
   local f out rc pid watcher
   f="$(mktemp "${TMPDIR:-/tmp}/ccrc-account-health-login.XXXXXX")" || return 1
