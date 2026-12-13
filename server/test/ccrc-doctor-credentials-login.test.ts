@@ -14,6 +14,7 @@ import { mkdirSync, writeFileSync, rmSync, symlinkSync, readFileSync, existsSync
 import { join, resolve } from 'node:path';
 import { removeTmpFixturesEachTest, mkTmp } from './tmpHelpers.js';
 import { spawnSyncGroup } from './spawnGroup.js';
+import { scaled } from './timeScale.js';
 import { installDoctorHooks, writeRoster, runDoctor, healthy, anyVerdictFor, linkReal, stubBin } from './ccrc-doctorFixture.js';
 
 removeTmpFixturesEachTest();
@@ -136,10 +137,14 @@ function healthSaysLogin(c: Case): boolean {
   return healthRun(c).stderr.match(/claude: refused — OAuth usage probe has no declared setup-token credential/) !== null;
 }
 
-/** One account-health pass over a fixture HOME built from the case; `probe` names another copy of the script and `bin` plants
- *  extra stubs in the HOME's `.local/bin` (first on PATH) before it runs; `timeoutMs` bounds the run (default 60 s) and `timedOut`
- *  says it was cut off. */
-function healthRun(c: Case, opts: { probe?: (home: string) => string; bin?: (home: string) => void; timeoutMs?: number } = {}): { home: string; stderr: string; timedOut: boolean } {
+/** A health pass's own bound (a hung probe is cut off here), and the explicit per-test timeout that stays above it: the suite's
+ *  default is 20 s on Linux, shorter than this bound. */
+const HEALTH_RUN_MS = 60_000;
+const PROBE_TEST_MS = scaled(HEALTH_RUN_MS + 30_000);
+
+/** One account-health pass over a fixture HOME built from the case; `bin` plants extra stubs in the HOME's `.local/bin` (first on
+ *  PATH) before it runs; `timeoutMs` bounds the run (default `HEALTH_RUN_MS`) and `timedOut` says it was cut off. */
+function healthRun(c: Case, opts: { bin?: (home: string) => void; timeoutMs?: number } = {}): { home: string; stderr: string; timedOut: boolean } {
   const home = mkTmp('ccrc-ah-login-');
   mkdirSync(join(home, '.cc-sessions'), { recursive: true });
   mkdirSync(join(home, '.ccrc'), { recursive: true });
@@ -159,7 +164,7 @@ function healthRun(c: Case, opts: { probe?: (home: string) => string; bin?: (hom
   opts.bin?.(home);
   // In a process group of its own (spawn-group pin, #896): a timeout ends the whole tree, and a watcher left in the
   // probe's group after it returns is a thrown failure, never a leak into the next test.
-  const r = spawnSyncGroup('bash', [opts.probe ? opts.probe(home) : PROBE], { encoding: 'utf8', timeout: opts.timeoutMs ?? 60_000,
+  const r = spawnSyncGroup('bash', [PROBE], { encoding: 'utf8', timeout: opts.timeoutMs ?? HEALTH_RUN_MS,
     env: { ...process.env, HOME: home, PATH: `${join(home, '.local', 'bin')}:${process.env['PATH'] ?? ''}`,
       CCRC_HEALTH_URL: 'https://fixture.invalid/x', CCRC_LOGIN_OS: c.os ?? 'Linux' } });
   return { home, stderr: r.stderr, timedOut: (r.error as NodeJS.ErrnoException | undefined)?.code === 'ETIMEDOUT' };
@@ -246,14 +251,21 @@ describe('account health: the login probe\'s deadline watcher (D-9619)', () => {
     }
   };
   const mac = { token: false, login: false, declared: false, os: 'Darwin' as const };
-  /** A copy of the script whose probe bound is one second, which the pin above keeps equal to the doctor's number in the original. */
-  const oneSecondProbe = (h: string): string => {
-    const src = readFileSync(PROBE, 'utf8');
-    const short = src.replace('readonly AH_LOGIN_PROBE_S=30', 'readonly AH_LOGIN_PROBE_S=1');
-    expect(short, 'the bound line was not found, so the copy is not short').not.toBe(src);
-    const p = join(h, 'ccd-account-health-1s');
-    writeFileSync(p, short);
-    return p;
+  /** A `sleep` stub (first on PATH) that lets the probe's own deadline run only once the stub launcher has recorded where this test
+   *  needs it, so the deadline never races the launcher on a loaded box. Only the watcher's sleep, the one whose argument is the
+   *  probe's bound (read from the script, which runs unchanged), is held: it polls `ready` with a builtin `read -t` on a FIFO nobody
+   *  writes (no PATH `sleep`, which would be this stub) for at most ten seconds, then sleeps one second and lets the deadline fire.
+   *  Any other `sleep` (the launcher's own) runs as the real one. `ready` is a shell test over the launcher's own records. */
+  const gatedSleep = (h: string, ready: string): void => {
+    const bound = /^readonly AH_LOGIN_PROBE_S=(\d+)$/m.exec(readFileSync(PROBE, 'utf8'))?.[1];
+    expect(bound, 'the probe bound line was not found').toBeDefined();
+    writeFileSync(join(h, '.local', 'bin', 'sleep'),
+      '#!/bin/bash\nPATH="${PATH#"$HOME/.local/bin:"}"\n'
+      + `[ "$1" = "${bound}" ] || exec sleep "$@"\n`
+      + `ready() { ${ready}; }\n`
+      + 'mkfifo "$HOME/gate.$$" && exec 3<> "$HOME/gate.$$"\nend=$((SECONDS + 10))\n'
+      + 'until ready || [ "$SECONDS" -ge "$end" ]; do read -t 0.05 -u 3 2>/dev/null || :; done\n'
+      + 'exec sleep 1\n', { mode: 0o755 });
   };
 
   it('a probe that answers at once leaves neither the watcher subshell nor its sleep running', () => {
@@ -281,31 +293,40 @@ describe('account health: the login probe\'s deadline watcher (D-9619)', () => {
   });
 
   it('the deadline stops the launcher AND what the launcher started, not only the launcher\'s own pid', () => {
-    // A launcher that starts a child and waits on it, so killing the launcher's pid alone orphans the child. The bound is cut to one
-    // second in a copy of the script, which the pin above keeps equal to the doctor's number in the original.
+    // A launcher that starts a child and waits on it, so killing the launcher's pid alone orphans the child. The script runs
+    // unchanged, with its real bound: a gated `sleep` stub holds the deadline until the launcher has recorded its child's pid, so
+    // the deadline fires after the child started on every run, however loaded the box (it was one real second before, and a
+    // launcher slower than that failed the case with "never started its child").
     const { home } = healthRun({ ...mac }, {
-      probe: oneSecondProbe,
-      bin: (h) => writeFileSync(join(h, '.local', 'bin', 'claude'),
-        '#!/bin/bash\nsleep 25 &\necho $! > "$HOME/launcher-child"\nwait\n', { mode: 0o755 }) });
+      bin: (h) => {
+        gatedSleep(h, '[ -s "$HOME/launcher-child" ]');
+        writeFileSync(join(h, '.local', 'bin', 'claude'), '#!/bin/bash\nsleep 25 &\necho $! > "$HOME/launcher-child"\nwait\n', { mode: 0o755 });
+      } });
     const child = Number(recordOf(join(home, 'launcher-child')).trim());
     expect(Number.isInteger(child) && child > 0, 'the launcher never started its child').toBe(true);
     const alive = stillAlive([child]);
     reap(alive);
     expect(alive, 'what the launcher started outlived the probe\'s deadline').toEqual([]);
-  });
+  }, PROBE_TEST_MS);
 
   // A probe in a process group of its own can be STOPPED (SIGTTIN, SIGTTOU) when a launcher touches the terminal on a hand run,
   // and a stopped process does not act on a TERM until it is continued: GNU `timeout` sends CONT after its signal for that reason,
   // and so does the watcher. The stub launcher stops itself, which is the same state; without the CONT the probe never returns.
+  // The gated `sleep` holds the deadline until `ps` reports the launcher STOPPED (state T), not merely until it has recorded its
+  // pid, so the TERM always meets a stopped process and the CONT is what ends it: on a loaded box a deadline that fired before the
+  // launcher reached its `kill -STOP` would kill a running launcher and pass without the CONT.
   it('a probe stopped before the deadline is still ended by it (a CONT follows the TERM)', () => {
     const { home, timedOut } = healthRun({ ...mac }, {
-      probe: oneSecondProbe, timeoutMs: 30_000,
-      bin: (h) => writeFileSync(join(h, '.local', 'bin', 'claude'), '#!/bin/bash\necho $$ > "$HOME/launcher-pid"\nkill -STOP $$\n', { mode: 0o755 }) });
+      timeoutMs: 30_000,
+      bin: (h) => {
+        gatedSleep(h, 'local p; [ -s "$HOME/launcher-pid" ] && read -r p < "$HOME/launcher-pid" && [[ "$(ps -o stat= -p "$p" 2>/dev/null)" == T* ]]');
+        writeFileSync(join(h, '.local', 'bin', 'claude'), '#!/bin/bash\necho $$ > "$HOME/launcher-pid"\nkill -STOP $$\n', { mode: 0o755 });
+      } });
     const pid = Number(recordOf(join(home, 'launcher-pid')).trim());
     expect(Number.isInteger(pid) && pid > 0, 'the launcher never stopped itself').toBe(true);
     const alive = stillAlive([pid]);
     reap(alive, 'SIGKILL');
     expect(timedOut, 'the probe never returned: a stopped launcher does not take the TERM until it is continued').toBe(false);
     expect(alive, 'the stopped launcher outlived the probe').toEqual([]);
-  });
+  }, PROBE_TEST_MS);
 });
