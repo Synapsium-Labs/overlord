@@ -173,10 +173,20 @@ export function openRunRequestRefusalOf(db: DatabaseSync, id: number, programme:
   return v.ok ? null : { error: v.refuse, detail: v.detail };
 }
 
+const moveRowsOf = (db: DatabaseSync, id: number): Record<string, unknown>[] =>
+  db.prepare(`SELECT ${MOVE_COLS} FROM overlord_request_moves WHERE requestId = ? ORDER BY id`).all(id) as Record<string, unknown>[];
+
 /** Every move of one request, oldest first. */
 export function movesOf(db: DatabaseSync, id: number): readonly RequestMoveRow[] {
-  return (db.prepare(`SELECT ${MOVE_COLS} FROM overlord_request_moves WHERE requestId = ? ORDER BY id`).all(id) as Record<string, unknown>[])
-    .map(moveOf);
+  return moveRowsOf(db, id).map(moveOf);
+}
+
+/** `movesOf`, or `unreadable` when a move's time is not an integer this build can read (label queue PR B, review 5846 F1):
+ *  the `routed-to` label reader labels at the accepted move's time, so a time it cannot read is unmeasured, never `moveOf`'s
+ *  fold to 0. */
+export function movesMeasuredOf(db: DatabaseSync, id: number): readonly RequestMoveRow[] | 'unreadable' {
+  const rows = moveRowsOf(db, id);
+  return rows.every((r) => num(r.at) !== null) ? rows.map(moveOf) : 'unreadable';
 }
 
 /** Every request whose stored state is not terminal (a word this build lacks counts as open: it is never dropped from view). */

@@ -16,7 +16,7 @@ import { openCoordDb } from '../src/coord/db.js';
 import { recordDecision } from '../src/coord/decisionModelStore.js';
 import { acceptedOwner, goalsConflictJoin, goalsConflictLabel, routedToLabel, routingCheckRecord } from '../src/coord/labelQueue.js';
 import {
-  applyRequestInsertInTx, applyRequestMoveInTx, planRequestInsertInTx, planRequestMoveInTx, type RequestMoveInput,
+  applyRequestInsertInTx, applyRequestMoveInTx, movesMeasuredOf, movesOf, planRequestInsertInTx, planRequestMoveInTx, type RequestMoveInput,
 } from '../src/coord/overlordRequestStore.js';
 import { openRequestActChecks } from '../src/coord/overlordActsStore.js';
 import { tx } from '../src/coord/tx.js';
@@ -118,11 +118,30 @@ describe('operator-answer: goals.conflict from the ruling of the episode a recor
     ]);
   });
 
-  it('a record whose pair holds no episode with its token gives none', () => {
+  it('a record whose pair holds episodes, none with its token, throws: a changed hash would otherwise drop every label unseen', () => {
     const db = freshDb();
     episode(db, 1, { ruled: 'a-first' });
     askRecord(db, 2);
+    expect(() => measuredLabelsOf(db, { stateHash: hash }).labelsFor(GC, GC_REV)).toThrow(/goals\.conflict/);
+  });
+
+  it('a record whose pair holds no episode at all gives none', () => {
+    const db = freshDb();
+    askRecord(db, 2);
     expect(measuredLabelsOf(db, { stateHash: hash }).labelsFor(GC, GC_REV)).toEqual([]);
+  });
+
+  it('an unjoinable record throws: a ref that is not one slug, or a signal with no token before its colon (coordinator ruling F3)', () => {
+    const a = freshDb();
+    episode(a, 1, { ruled: 'a-first' });
+    const ra = askRecord(a, 1);
+    a.prepare(`UPDATE decision_records SET refs = json_set(refs, '$.b', json('["${B}"]')) WHERE id = ?`).run(ra.id);
+    expect(() => measuredLabelsOf(a, { stateHash: hash }).labelsFor(GC, GC_REV)).toThrow(/goals\.conflict/);
+    const b = freshDb();
+    episode(b, 1, { ruled: 'a-first' });
+    const rb = askRecord(b, 1);
+    b.prepare("UPDATE decision_records SET inline = json_set(inline, '$.signal', 'short: 2 A, B, A') WHERE id = ?").run(rb.id);
+    expect(() => measuredLabelsOf(b, { stateHash: hash }).labelsFor(GC, GC_REV)).toThrow(/goals\.conflict/);
   });
 
   it('a ruling the store cannot read throws: unread is never "no label"', () => {
@@ -212,9 +231,15 @@ describe('the operator-answer deciders (Task 7, L1)', () => {
       { episode: 3, ruled: ruled('b-first', 30) }], hash)).toEqual({ label: 'no', at: 20 });
     expect(goalsConflictLabel(join, [{ episode: 2, ruled: ruled('b-first', 25) }], hash)).toEqual({ label: 'yes', at: 25 });
     expect(goalsConflictLabel(join, [{ episode: 2, ruled: null }], hash)).toBe('unruled');
-    expect(goalsConflictLabel(join, [{ episode: 1, ruled: ruled('a-first', 10) }, { episode: 3, ruled: ruled('a-first', 30) }], hash)).toBe('no-episode');
+    expect(goalsConflictLabel(join, [{ episode: 1, ruled: ruled('a-first', 10) }, { episode: 3, ruled: ruled('a-first', 30) }], hash)).toBe('token-unmatched');
     expect(goalsConflictLabel(join, [], hash)).toBe('no-episode');
     expect(goalsConflictLabel(join, [{ episode: 2, ruled: 'unreadable' }], hash)).toBe('unreadable');
+  });
+
+  it('goalsAskToken: a golden value, so the ask that writes the token and the join that reads it are not pinned only against each other', () => {
+    const plain = (s: unknown): string => createHash('sha256').update(String(s)).digest('hex');
+    expect(goalsAskToken(plain, 'goal-conflict:prog-a:prog-b', 3)).toBe('e6e111f7d384aa69');
+    expect(goalsAskToken(plain, 'goal-conflict:prog-a:prog-b', 4)).toBe('cfcc81e5bd682ffe');
   });
 });
 
@@ -392,6 +417,30 @@ describe('routed-to: the owner that acknowledged and never declined labels both 
     expect(() => labels(c, PICK)).toThrow(/programme\.pick/);
   });
 
+  it('an act whose request id this build cannot read throws: never request 0, never "no label" (review 5846 F1)', () => {
+    const db = freshDb();
+    acknowledged(db, 's1');
+    db.prepare("UPDATE overlord_acts SET requestId = 'garbage'").run();
+    expect(() => labels(db, PICK)).toThrow(/programme\.pick/);
+  });
+
+  it('a move whose time this build cannot read throws: never a label at time 0 (review 5846 F1)', () => {
+    const db = freshDb();
+    const { request: id } = acknowledged(db, 's1');
+    db.prepare("UPDATE overlord_request_moves SET at = 'later' WHERE requestId = ? AND move = 'acknowledge'").run(id);
+    expect(() => labels(db, PICK)).toThrow(/programme\.pick/);
+  });
+
+  it('movesMeasuredOf answers unreadable for a move time that is not an integer, and the moves otherwise', () => {
+    const db = freshDb();
+    const id = request(db, [['route', OWNER], 'acknowledge']);
+    const read = movesMeasuredOf(db, id);
+    expect(read).not.toBe('unreadable');
+    expect(typeof read === 'string' ? [] : read.map((m) => m.move)).toEqual(movesOf(db, id).map((m) => m.move));
+    db.prepare("UPDATE overlord_request_moves SET at = 'later' WHERE requestId = ? AND move = 'route'").run(id);
+    expect(movesMeasuredOf(db, id)).toBe('unreadable');
+  });
+
   it('an acts table that cannot be read throws; an act naming a request the store does not hold gives none', () => {
     const a = freshDb();
     acknowledged(a, 's1');
@@ -444,6 +493,14 @@ describe('routed-to: the owner that acknowledged and never declined labels both 
     act(db, null, []);
     const r = openRequestActChecks(db);
     expect(r).toEqual({ kind: 'measured', value: [{ actId: a1, requestId: 7, checks: [] }, { actId: a2, requestId: 8, checks: 'unreadable' }] });
+  });
+
+  it('openRequestActChecks answers unreadable for a request id that is not an integer, as for checks text it cannot parse', () => {
+    const db = freshDb();
+    const a1 = act(db, 7, []);
+    const a2 = act(db, 8, []);
+    db.prepare("UPDATE overlord_acts SET requestId = 'garbage' WHERE id = ?").run(a2);
+    expect(openRequestActChecks(db)).toEqual({ kind: 'measured', value: [{ actId: a1, requestId: 7, checks: [] }, { actId: a2, requestId: 'unreadable', checks: [] }] });
   });
 });
 

@@ -523,6 +523,7 @@
   "server/src/coord/labelQueue.ts#routingCheckRecord": 1,
   "server/src/coord/labelQueue.ts#acceptedOwner": 1,
   "server/src/coord/labelQueue.ts#routedToLabel": 1,
+  "server/src/coord/overlaps.ts#goalsAskToken": 1,
   "server/src/coord/labelCards.ts#cardFieldsOf": 1,
   "server/src/coord/followUp.ts#followUpDue": 1,
   "server/src/coord/followUp.ts#followUpStreak": 1,

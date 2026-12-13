@@ -493,11 +493,14 @@ function rawChecksOf(v: unknown): readonly unknown[] | 'unreadable' {
 /** The decision checks of every `open-request` act that names a request and was not refused, oldest first (label queue PR B,
  *  Task 8: the `routed-to` reader joins a `programme.pick` or `programme.any` record to its request by them). The checks are the
  *  act rows plan's canonical JSON of `DecisionCheck[]`, read raw (`rawChecksOf`). No production writer yet: the open door that
- *  asks the two rows and records their checks is request record B's (RQ15), so until it lands this answers an empty list. */
-export function openRequestActChecks(db: DatabaseSync): ActRead<readonly { actId: number; requestId: number; checks: readonly unknown[] | 'unreadable' }[]> {
+ *  asks the two rows and records their checks is request record B's (RQ15), so until it lands this answers an empty list. A
+ *  request id that is not an integer is `unreadable`, as checks text is (review 5846 F1): folded to 0 it would read as an absent
+ *  request, and so as no label. */
+export function openRequestActChecks(db: DatabaseSync):
+  ActRead<readonly { actId: number; requestId: number | 'unreadable'; checks: readonly unknown[] | 'unreadable' }[]> {
   return read(() => (db.prepare("SELECT id, requestId, checks FROM overlord_acts WHERE kind = ? AND requestId IS NOT NULL AND state <> 'refused' ORDER BY id")
     .all(OPEN_REQUEST_KIND) as Record<string, unknown>[])
-    .map((r) => ({ actId: num(r.id) ?? 0, requestId: num(r.requestId) ?? 0, checks: rawChecksOf(r.checks) })));
+    .map((r) => ({ actId: num(r.id) ?? 0, requestId: num(r.requestId) ?? 'unreadable', checks: rawChecksOf(r.checks) })));
 }
 
 /** One target of the row names `kind` and one of `ids` (the targets text is a JSON array of `{ kind, id, revision }`). */

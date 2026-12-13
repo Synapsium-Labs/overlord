@@ -14,8 +14,10 @@
 // asks them, and holds no admission logic (that stays the decision model's).
 //
 // UNREAD IS NOT "NO LABEL". A source the reader cannot read throws, as the port's failure contract says, and its caller reads the
-// row as unmeasured: a ruling the store cannot read, a table that cannot be read. A record whose own parts this build cannot read
-// is skipped, because the store already counts that state unmeasured and leaves it out of the cases.
+// row as unmeasured: a ruling the store cannot read, a table that cannot be read, a `goals.conflict` record whose pair or token
+// this build cannot read or whose key holds episodes none of which carries its token, and an act's request id or a move's time
+// that is not an integer (review 5846 F1 and F3). A record whose own parts this build cannot read is skipped, because the store
+// already counts that state unmeasured and leaves it out of the cases.
 import { DECISION_QUESTIONS, type DecisionRowId } from '../../../shared/decisionModel.js';
 import {
   acceptedOwner, goalsConflictJoin, goalsConflictLabel, routedToLabel, routingCheckRecord, type LabelSource,
@@ -23,7 +25,7 @@ import {
 import type { MeasuredLabels } from './labelQueuePorts.js';
 import { newestRecordPartsOf, recordStatesOf } from './labelQueueStore.js';
 import { openRequestActChecks } from './overlordActsStore.js';
-import { movesOf, requestById } from './overlordRequestStore.js';
+import { movesMeasuredOf, requestById } from './overlordRequestStore.js';
 import { pairEpisodeRulings } from './programmePairsStore.js';
 
 type MeasuredSource = Exclude<LabelSource, 'label-queue'>;
@@ -53,7 +55,7 @@ function operatorAnswerLabels(db: Db, deps: LabelSourceDeps, row: DecisionRowId,
   for (const r of newestRecordPartsOf(db, row, revision)) {
     if (r.parts === 'unreadable') continue;
     const join = goalsConflictJoin(r.parts.refs, r.parts.inline);
-    if (join === 'unjoinable') continue;
+    if (join === 'unjoinable') throw new Error(`${row}: a record's pair or token could not be read, so the row's measured labels are unmeasured`);
     let episodes = episodesOf.get(join.key);
     if (episodes === undefined) {
       episodes = pairEpisodeRulings(db, join.key);
@@ -61,6 +63,7 @@ function operatorAnswerLabels(db: Db, deps: LabelSourceDeps, row: DecisionRowId,
     }
     const label = goalsConflictLabel(join, episodes, deps.stateHash);
     if (label === 'unreadable') throw new Error(`${row}: a pair's ruling could not be read, so the row's measured labels are unmeasured`);
+    if (label === 'token-unmatched') throw new Error(`${row}: no episode of a record's pair carries its token, so the row's measured labels are unmeasured`);
     if (typeof label === 'object') out.push({ stateHash: r.stateHash, source: 'operator-answer', label: label.label, at: label.at });
   }
   return out;
@@ -76,6 +79,7 @@ function routedToLabels(db: Db, _deps: LabelSourceDeps, row: DecisionRowId, revi
   for (const a of acts.value) {
     const recordId = routingCheckRecord(a.checks, row);
     if (recordId === 'unreadable') throw new Error(`${row}: act ${a.actId}'s checks could not be read, so the row's measured labels are unmeasured`);
+    if (a.requestId === 'unreadable') throw new Error(`${row}: act ${a.actId}'s request could not be read, so the row's measured labels are unmeasured`);
     if (recordId !== 'none') requestsOf.set(recordId, [...(requestsOf.get(recordId) ?? []), a.requestId]);
   }
   if (requestsOf.size === 0) return [];
@@ -89,7 +93,8 @@ function routedToLabels(db: Db, _deps: LabelSourceDeps, row: DecisionRowId, revi
     for (const id of requests) {
       const req = requestById(db, id);
       if (req === 'absent') continue;
-      const owner = acceptedOwner(req.owner, movesOf(db, id));
+      const moves = movesMeasuredOf(db, id);
+      const owner = moves === 'unreadable' ? 'unreadable' : acceptedOwner(req.owner, moves);
       if (owner === 'unreadable') throw new Error(`${row}: request ${id}'s moves could not be read, so the row's measured labels are unmeasured`);
       if (owner === 'none') continue;
       const label = routedToLabel(row, owner.owner, parts.refs);

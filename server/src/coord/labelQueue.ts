@@ -314,13 +314,15 @@ export function goalsConflictJoin(refs: Readonly<Record<string, string | readonl
 
 /** Task 7 (H6, `operator-answer`): a joined record's label is the operator's ruling of the one episode whose token is the
  *  record's, through the choice table's `conflict` column (`overlaps.ts#pairOperatorAnswer`): `yes` for a conflict, `no` for
- *  none, at the ruling's time. Another episode's ruling never labels it. `unruled` and `no-episode` give no label; `unreadable`
- *  (a ruling the store could not read) is the caller's to raise, never folded into no label. */
+ *  none, at the ruling's time. Another episode's ruling never labels it. `unruled`, and `no-episode` (the key holds no episode at
+ *  all), give no label. `token-unmatched` (the key holds episodes and none carries the record's token, which a changed hash would
+ *  make of every record) and `unreadable` (a ruling the store could not read) are the caller's to raise as unmeasured, never
+ *  folded into no label (coordinator ruling F3 of review 5846). */
 export function goalsConflictLabel(join: { key: string; token: string },
   episodes: readonly { episode: number; ruled: StandingPairRow['ruled'] }[], hash: (state: unknown) => string):
-  { label: 'yes' | 'no'; at: number } | 'unruled' | 'no-episode' | 'unreadable' {
+  { label: 'yes' | 'no'; at: number } | 'unruled' | 'no-episode' | 'token-unmatched' | 'unreadable' {
   const e = episodes.find((x) => goalsAskToken(hash, join.key, x.episode) === join.token);
-  if (e === undefined) return 'no-episode';
+  if (e === undefined) return episodes.length === 0 ? 'no-episode' : 'token-unmatched';
   if (e.ruled === 'unreadable') return 'unreadable';
   const conflict = pairOperatorAnswer(e.ruled);
   if (e.ruled === null || conflict === null) return 'unruled';

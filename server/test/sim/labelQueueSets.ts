@@ -2,7 +2,8 @@
 // `labelsNeeded`, `pickLabelCards`, `labelFor` and `cardShown` in server/src/coord/labelQueue.ts, and `cardAnswerVerdict` and
 // `cardView` in server/src/coord/labelCards.ts, each run against suite cases that load the mutated copy; and the read's two
 // deciders, `handOverOrder` and `readDraws` (review fix round 2); and PR B's measured sources, `goalsConflictJoin`,
-// `goalsConflictLabel`, `routingCheckRecord`, `acceptedOwner` and `routedToLabel`. Each `old` text occurs once in its module.
+// `goalsConflictLabel`, `routingCheckRecord`, `acceptedOwner` and `routedToLabel`; and the token those two read, `goalsAskToken` in
+// server/src/coord/overlaps.ts (review 5846 F2). Each `old` text occurs once in its module.
 import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -14,6 +15,7 @@ import { DECISION_QUESTIONS, type DecisionLabelSource, type DecisionQuestionRow,
 import type * as LabelCardsModule from '../../src/coord/labelCards.js';
 import type { LabelledAnswer } from '../../src/coord/decisionLines.js';
 import type * as LabelQueueModule from '../../src/coord/labelQueue.js';
+import type * as OverlapsModule from '../../src/coord/overlaps.js';
 import type { MutantSet, SuiteCase } from './mutate.js';
 
 type Queue = typeof LabelQueueModule;
@@ -617,7 +619,8 @@ const GOALS_LABEL_SET: MutantSet<Queue> = {
     { id: 'GL2', old: "if (e.ruled === 'unreadable') return 'unreadable';", new: '' },
     { id: 'GL3', old: "label: conflict ? 'yes' : 'no'", new: "label: conflict ? 'no' : 'yes'" },
     { id: 'GL4', old: 'at: e.ruled.at };', new: 'at: 0 };' },
-    { id: 'GL5', old: "if (e === undefined) return 'no-episode';", new: "if (e === undefined) return 'unruled';" },
+    { id: 'GL5', old: "episodes.length === 0 ? 'no-episode'", new: "episodes.length === 0 ? 'unruled'" },
+    { id: 'GL6', old: ": 'token-unmatched';", new: ": 'no-episode';" },
   ],
   suite(m): Record<string, SuiteCase> {
     const join = { key: GC_KEY, token: tok(2) };
@@ -628,10 +631,32 @@ const GOALS_LABEL_SET: MutantSet<Queue> = {
           .toEqual({ label: 'no', at: 20 });
         expect(m.goalsConflictLabel(join, [{ episode: 2, ruled: ruled('a-first', 25) }], sha)).toEqual({ label: 'yes', at: 25 });
       },
-      'unruled, no episode and unreadable are three words': () => {
+      'unruled, no episode, an unmatched token and unreadable are four words': () => {
         expect(m.goalsConflictLabel(join, [{ episode: 2, ruled: null }], sha)).toBe('unruled');
-        expect(m.goalsConflictLabel(join, [{ episode: 1, ruled: ruled('a-first', 10) }], sha)).toBe('no-episode');
+        expect(m.goalsConflictLabel(join, [], sha)).toBe('no-episode');
+        expect(m.goalsConflictLabel(join, [{ episode: 1, ruled: ruled('a-first', 10) }], sha)).toBe('token-unmatched');
         expect(m.goalsConflictLabel(join, [{ episode: 2, ruled: 'unreadable' }], sha)).toBe('unreadable');
+      },
+    };
+  },
+};
+
+// `overlaps.ts#goalsAskToken` (review 5846 F2): the one place the token is made, written by the overlaps arm's ask and read by the
+// join. Its cases pin golden values under a plain hash, so the two sides are not pinned only against each other.
+const OVERLAPS_TS = path.resolve(HERE, '../../src/coord/overlaps.ts');
+type Overlaps = typeof OverlapsModule;
+const ASK_TOKEN_SET: MutantSet<Overlaps> = {
+  modulePath: OVERLAPS_TS,
+  mutants: [
+    { id: 'GT1', old: 'return hash(`pair:${key}#${episode}`).slice(0, GOALS_ASK_TOKEN_HEX);', new: 'return `pair:${key}#${episode}`.slice(0, GOALS_ASK_TOKEN_HEX);' },
+    { id: 'GT2', old: 'return hash(`pair:${key}#${episode}`).slice(0, GOALS_ASK_TOKEN_HEX);', new: 'return hash(`pair:${key}#`).slice(0, GOALS_ASK_TOKEN_HEX);' },
+  ],
+  suite(m): Record<string, SuiteCase> {
+    const plain = (s: unknown): string => createHash('sha256').update(String(s)).digest('hex');
+    return {
+      'golden values: the hash of the pair key and the episode, cut to 16 hex': () => {
+        expect(m.goalsAskToken(plain, 'goal-conflict:prog-a:prog-b', 3)).toBe('e6e111f7d384aa69');
+        expect(m.goalsAskToken(plain, 'goal-conflict:prog-a:prog-b', 4)).toBe('cfcc81e5bd682ffe');
       },
     };
   },
@@ -748,4 +773,5 @@ export const LABEL_QUEUE_MUTANT_SETS: Record<string, MutantSet<never>> = {
   [`${KEY_Q}routingCheckRecord`]: CHECK_RECORD_SET as MutantSet<never>,
   [`${KEY_Q}acceptedOwner`]: OWNER_SET as MutantSet<never>,
   [`${KEY_Q}routedToLabel`]: ROUTED_LABEL_SET as MutantSet<never>,
+  'server/src/coord/overlaps.ts#goalsAskToken': ASK_TOKEN_SET as MutantSet<never>,
 };

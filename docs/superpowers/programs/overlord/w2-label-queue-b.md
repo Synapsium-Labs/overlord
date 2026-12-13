@@ -37,7 +37,10 @@ the overlaps lane wrote when it asked. That episode's ruling goes through `GOAL_
 
 - `a-first` and `b-first` label `yes`, and `both-stand` labels `no`, each at the ruling's time;
 - an unruled episode gives no label;
-- a key with no episode carrying that token gives no label.
+- a key with no episode at all gives no label;
+- a key that holds episodes, none of which carries the token, is unmeasured: the reader throws (fix round 2, F3);
+- a record whose pair or token cannot be read (a ref that is not one slug, or a signal without a 16-hex token before the colon)
+  is unmeasured too: the reader throws (F3).
 
 So a later episode's ruling never labels an earlier record, and an earlier ruling never labels a later one. The token is
 recomputed through the decision model's own hash port, which `index.ts` now names once, as `decisionStateHash`, for both callers.
@@ -63,6 +66,24 @@ no `decline` does; its time is the first such acknowledge's. Then:
 - **C, `programme.any`.** `yes` when the accepting owner is on the shortlist and `no` when it is not, so `programme.pick` and
   `programme.any` cannot contradict each other (`programme-any-no-off-shortlist`).
 
+## Fix round 2: review 5846 and the coordinator's rulings (61282)
+
+- **F1, folds at the seam.** `openRequestActChecks` answers `unreadable` for a `requestId` that is not an integer, as it does for
+  checks text, and the `routed-to` reader throws; folded to 0, the id read as an absent request, and so as no label. A move's time
+  is read the same way: the request store's new `movesMeasuredOf` answers `unreadable` when a move's `at` is not an integer, and
+  the reader throws, where `movesOf` (kept for every other caller) folds it to 0. The act id's fold stays: it is used only in a
+  message.
+- **F2, the token's own set.** `overlaps.ts#goalsAskToken` has a mutant set with a floor of 1 (the hash dropped; the episode
+  dropped from the hashed text), whose cases pin two golden values under a plain SHA-256, and `label-sources.test.ts` pins the
+  same values, so the ask that writes the token and the join that reads it are not pinned only against each other. LA-4 and LA-8
+  stay as retargeted.
+- **F3, ruled (the call recorded here).** Both paths the review asked about read as unmeasured, as the brief's point (a) asked.
+  A `goals.conflict` record the join cannot read throws. So does a record whose key has episodes, none carrying its token: that
+  is the silent-loss case if the hash ever changed, when every record would stop joining and every label would vanish as "no
+  label". A record whose key has no episode at all stays no label. `goalsConflictLabel` gives the new case its own word,
+  `token-unmatched`, beside `no-episode`.
+- **F4, the note's sentence** about a decline after an acknowledge is corrected below.
+
 ## What was built
 
 | Piece | Where | Ring |
@@ -72,7 +93,8 @@ no `decline` does; its time is the first such acknowledge's. Then:
 | `goalsAskToken`, the token the overlaps lane writes, extracted so the lane and the reader share one function | `server/src/coord/overlaps.ts` (the lane now calls it) | L1 |
 | `pairEpisodeRulings`, every episode's ruling of one key, through the store's `rulingOf` | `server/src/coord/programmePairsStore.ts` | L3 |
 | `newestRecordPartsOf`, `recordStatesOf`, reads beside PR A's own record reads | `server/src/coord/labelQueueStore.ts` | L3 |
-| `openRequestActChecks`, the raw checks of open-request acts | `server/src/coord/overlordActsStore.ts` | L3 |
+| `openRequestActChecks`, the raw checks of open-request acts, an unreadable request id kept apart | `server/src/coord/overlordActsStore.ts` | L3 |
+| `movesMeasuredOf`, a request's moves or `unreadable` for a move time it cannot read (fix round 2) | `server/src/coord/overlordRequestStore.ts` | L3 |
 | `measuredLabelsOf`, the adapter, a table of one reader per source | `server/src/coord/labelSources.ts` | L3 |
 | The wiring, and `decisionStateHash` named once | `server/src/index.ts` | L5 |
 
@@ -80,7 +102,9 @@ Peer packets, each a unified diff against main `911164e871`, sent to the claim's
 
 - `overlaps.ts`, `overlapsLane.ts` and `programmePairsStore.ts` to the pair-mail run (yes, 61150);
 - `index.ts` and `mutation-floors.json` to the request-doors run (yes, 61166);
-- `test/sim/overlapsSets.ts` (LA-4 and LA-8 retargeted) to the pair-mail run.
+- `test/sim/overlapsSets.ts` (LA-4 and LA-8 retargeted) to the pair-mail run (yes, 61203);
+- in fix round 2, against this branch's tip `fed9a265e4`: `overlordRequestStore.ts` (`movesMeasuredOf`) and one floors key
+  (`overlaps.ts#goalsAskToken`) to the request-doors run (yes, 61284).
 
 The applied hunks were compared with each packet and are the same.
 
@@ -109,10 +133,14 @@ plan that defines them is on `main`, because a number above the tree's ledger hi
 - **New store reads (no number).** Three reads were added beside their owners rather than querying their tables from the
   adapter: `pairEpisodeRulings`, `newestRecordPartsOf` and `recordStatesOf`. The adapter has no SQL of its own except through them.
 - **A decline after an acknowledge is unreachable (no number).** Through the request table, a decline needs the request in
-  `routed`, and only an owner-setting move or a hand-back after a take returns it there. A take is allowed only from `routed`,
-  so the fixture "acknowledge, then decline" cannot be built from real moves. The decider's unit cases hold that guard, and the
-  store-level case pins the reachable shapes instead: a take and hand-back keep an acknowledge's label, and a decline after a
-  hand-back gives none.
+  `routed`. A take is allowed from `routed`, `in-progress` and `blocked`, and a hand-back returns the request to the state the
+  take came from (`route, acknowledge, needs-you, hand-back-routed` is refused `not-taken-from`, since that take came from
+  `in-progress`). So after an acknowledge only an owner-setting move puts the request back in `routed`, and no move sequence
+  puts a decline after an acknowledge without an owner-setting move between them. The store level therefore cannot build the
+  fixture "acknowledge, then decline" from real moves. That guard, "a decline after the acknowledge drops the label", is pinned
+  at decider level: `acceptedOwner`'s mutant AO2 and its case "none for a route alone, a decline, or no owner-setting move".
+  The store-level case pins the reachable shapes instead: a take and hand-back keep an acknowledge's label, and a decline after
+  a hand-back gives none.
 - **A slip (reported).** One test-fixture edit, a source word `claims` corrected to `claim-history`, was made by a script rather
   than the file tools. Every other edit went through the file tools.
 - **A slip (caught before the push).** The first pass of the floors file was filtered by name and missed the lane's set, so the
@@ -121,15 +149,18 @@ plan that defines them is on `main`, because a number above the tree's ledger hi
 ## Mutation table
 
 Every new decider has a set in `server/test/sim/labelQueueSets.ts`, registered in `LABEL_QUEUE_MUTANT_SETS`, with a floor of 1
-in `server/test/sim/mutation-floors.json`. The five keys were added after `labelQueue.ts#readDraws`, and no other line changed.
+in `server/test/sim/mutation-floors.json`. The six keys were added after `labelQueue.ts#readDraws` (the sixth, in fix round 2,
+after `routedToLabel`), and no other line changed. In fix round 2, `goalsConflictLabel`'s GL5 was retargeted at the new
+`no-episode` arm and GL6 added for `token-unmatched`; `goalsAskToken`'s set is new (F2).
 
 | Set | Mutants | Killed | Floor |
 |---|---|---|---|
 | `labelQueue.ts#goalsConflictJoin` | 5 | 5 | 1 |
-| `labelQueue.ts#goalsConflictLabel` | 5 | 5 | 1 |
+| `labelQueue.ts#goalsConflictLabel` | 6 | 6 | 1 |
 | `labelQueue.ts#routingCheckRecord` | 6 | 6 | 1 |
 | `labelQueue.ts#acceptedOwner` | 6 | 6 | 1 |
 | `labelQueue.ts#routedToLabel` | 5 | 5 | 1 |
+| `overlaps.ts#goalsAskToken` | 2 | 2 | 1 |
 
 The adapter's own guards were mutated by hand against `label-sources.test.ts`. Each was measured red, then reverted:
 
@@ -148,6 +179,12 @@ The adapter's own guards were mutated by hand against `label-sources.test.ts`. E
 | other kinds not read | `kind` filter dropped | another kind of act is not read |
 | null `requestId` not read | filter dropped | `openRequestActChecks` skips a null request |
 | a non-array checks text is unreadable | answers `[]` | checks text that is not a JSON array throws |
+| a non-integer `requestId` is unreadable (F1) | folds to 0 | an act whose request id this build cannot read throws; `openRequestActChecks` answers unreadable for it |
+| an unreadable request id throws (F1) | `continue` | an act whose request id this build cannot read throws |
+| a non-integer move time is unreadable (F1) | `rows.map(moveOf)`, the fold | a move whose time this build cannot read throws; `movesMeasuredOf` answers unreadable |
+| unreadable moves throw (F1) | answers `none` | a move whose time this build cannot read throws |
+| an unjoinable record throws (F3) | `continue` | an unjoinable record throws |
+| a token no episode carries throws (F3) | line removed | a record whose pair holds episodes, none with its token, throws |
 
 ## Known limits
 
@@ -162,7 +199,8 @@ The adapter's own guards were mutated by hand against `label-sources.test.ts`. E
 - **The operator re-route arm** (H6's second clause) waits for the piece that gives the operator an owner-setting request move.
   That piece adds the move to `REQUEST_MOVE_FIELDS` with `owner`. `OWNER_SETTING_MOVES` is derived from that table, so the
   owner arm reads the new move at once; whether an operator re-route alone labels, with no acknowledge, is that piece's call.
-- **Fail-closed per row.** One unreadable ruling, act checks entry or request move makes the whole row's measured labels
+- **Fail-closed per row.** One unreadable ruling, unjoinable or token-unmatched record, act checks entry, act request id, request
+  move or move time makes the whole row's measured labels
   unmeasured for that read, not just the one record's. That is the port's contract; it never mislabels.
 - **A record whose refs or inline fields cannot be parsed** is skipped by both readers, since the store already counts it as
   unmeasured on its own read.
@@ -181,6 +219,12 @@ From `server/`, one file at a time, through `ccrc test`:
   `single-definition` and `rings` suite;
 - not `typecheck-tests`: it type-checks the pwa and agent trees too, and could not load here for the same reason. CI's fast run
   runs it.
+
+Fix round 2, the same way: `label-sources` (39 cases; the six new or flipped ones red first), `overlord-acts-store`,
+`label-queue-deciders`, `label-queue-store`, `label-queue-lane`, `overlaps-goals-ask`, `overlaps-lane`,
+`overlord-request-store`, `follow-up-facts` and `request-ack-door`; both `tsc` runs; `sim/mutation-floors` for the label-queue
+sets, the token's set and the lane's set (18 of 18; the lane's set failed once in that batch after 138 s under load, with no
+detail kept, and passed alone and on the batch's re-run), then the whole file; the named gates.
 
 ## Deviations defined
 
