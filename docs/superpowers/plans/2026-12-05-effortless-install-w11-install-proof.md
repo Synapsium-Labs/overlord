@@ -252,16 +252,18 @@ Each wave defines its own issued number here, and the programme's ledger pull re
     until D-9601 is ruled, for example with `continue-on-error: ${{ matrix.arch == 'intel' }}`, and the pin is updated
     with that change.
   - **The macOS job's bounded budget (review run 5840, F7):** every step that can take long is bounded, and a pin sums
-    the bounds from the workflow text and holds the sum at least 5 minutes under the job's 100-minute limit:
+    the bounds from the workflow text, adds `bounded.sh`'s 10 s kill grace per attempt (read from its own
+    `timeout -k 10` line), and holds the sum at least 4 minutes under the job's 100-minute limit:
     - brew, two 900 s attempts: 30 minutes;
     - the driver's `npm ci`, two 300 s attempts: 10 minutes;
     - the release build, a 10-minute step limit (measured at 6.4 minutes on Apple silicon and 5.5 on Intel in run
       49028440390): 10 minutes;
     - the drive: 45 minutes.
 
-    That is 95 of 100 minutes. The 5 left cover the unbounded setup steps: checkout, Node, serving the release, making
-    the user and the uploads. A step that reaches its own limit fails the step, so the job ends failed, which the
-    advisory covers.
+    That is 95 of 100 minutes, and about 95.7 with `bounded.sh`'s 10 s kill grace on each of its four attempts. The
+    rest, about 4.3 minutes, covers the unbounded setup steps: checkout, Node, serving the release, making the user and
+    the uploads. Those took about 1.9 minutes on Intel and 1.2 on Apple silicon in run 49028440390. A step that
+    reaches its own limit fails the step, so the job ends failed, which the advisory covers.
   - **Two residuals, accepted by the coordinator (call 5196, review fix round 1) and unchanged:**
     - A macOS leg cut off at the job's 100-minute limit ends cancelled, not failed. `continue-on-error` does not cover a
       cancelled leg, so the call can end cancelled, and `full-suite`'s first refusal step turns red on `cancelled`.
@@ -275,7 +277,7 @@ Each wave defines its own issued number here, and the programme's ledger pull re
     Debian legs because the new project had no exclude lines, and the proof asserts a doctor with no FAIL. The doctor's check is
     unchanged; the finish now leaves the project the way that check expects.
   - **The sign-in check.** The finish's check that Claude is signed in now calls the shared, bounded
-    `_claude_logged_in` (`auth status --json`, 30 s, stdin closed), the same decider the doctor uses for a macOS login
+    `_claude_logged_in` (`auth status --json`, 30 s, stdin from `/dev/null`), the same decider the doctor uses for a macOS login
     lane (D-9591). Why here: the finish signs Claude in with `auth login --claudeai`, and D-9591 made that login a valid
     lane. One decider keeps the finish and the doctor from disagreeing about the same login, and the bound keeps a hung
     `claude` from holding the finish open.
@@ -312,9 +314,17 @@ Each wave defines its own issued number here, and the programme's ledger pull re
   - No code change in this wave. The `_svc_domain` comment in both copies names the risk and this number.
   - It joins D-9600's launchd follow-up wave, which will record each job's domain or boot out in both domains.
 - **D-9619** (`account-health-probe-watcher`). Account health's login probe (D-9591) started a deadline watcher that was
-  never stopped when the probe returned early, so a `sleep` outlived every early return, and on the deadline it
-  signalled only the `env` process, not the Claude Code launcher beneath it (review run 5840, F6). On the fleet's test
-  runner the leftover `sleep` made the credentials-login suite exit 1 with every case passing.
-  - The fix: an early return stops the watcher and its `sleep`, and a deadline stops the whole child tree, as the
-    doctor's `_plat_timeout` does.
-  - A test, red first, fails while a watcher or its `sleep` outlives an early return.
+  never stopped when the probe returned early, so a `sleep` outlived every early return (review run 5840, F6). On the
+  deadline it signalled only the probe's own pid: `env` execs the launcher, which execs Claude Code, so that signal
+  reached Claude Code itself, but not the processes Claude Code had started. On the fleet's test runner the leftover
+  `sleep` made the credentials-login suite exit 1 with every case passing.
+  - The fix: the probe runs in its own process group. An early return stops the watcher and its `sleep`. A deadline
+    sends the group TERM and then CONT, so a probe stopped at a terminal still ends, as GNU `timeout` does. The
+    doctor's `_plat_timeout` stops the whole tree in its `timeout` arm only; its pure-bash arm signals the pid alone.
+  - Narrowed, not closed: if the early return's signal reaches the watcher just after it forks its `sleep`, before
+    that child execs, the `sleep` can still live out the bound. It is `_plat_timeout`'s watcher pattern (D-6123), and a
+    real launcher starts far slower than that window. Seen once in 120 runs with a stub launcher, never in 600 with the
+    real `sleep`.
+  - Three tests, each red first: one fails while a watcher or its `sleep` outlives an early return; one fails while what
+    the launcher started outlives the deadline; one fails while a probe stopped at a terminal is not ended (the CONT).
+  - Context: account health is not installed on macOS, and its macOS login arm runs only in tests and in a hand run.

@@ -164,7 +164,8 @@ as red, because Homebrew builds the installer's dependencies from source on that
   - D-9618 (`svc-domain-recomputed-per-call`): after a later desktop login, a `user/<uid>` job can be missed and a
     second copy bootstrapped into `gui/<uid>`. It joins D-9600's follow-up.
   - D-9619 (`account-health-probe-watcher`): the login probe's deadline watcher is stopped on an early return, and a
-    deadline stops the whole child tree.
+    deadline signals the probe's whole process group, TERM then CONT. A narrow fork window remains (narrowed, not
+    closed).
 - **D-9472** (`macos-user-domain-fallback`) is defined in the wave plan's "Deviations found":
   - On macOS, `_svc_domain` answers `user/<uid>` when the user has no `gui/<uid>` domain. The operator ruled it (ask
     1130), within the coordinator's bounds (mail 60574).
@@ -215,8 +216,8 @@ as red, because Homebrew builds the installer's dependencies from source on that
   other red leg reds it, and its first refusal step then exits before the step that prints the call's result.
 - D-9602 covers a leg that fails, not one cut off at the job's 100-minute limit, which ends cancelled and can still turn
   `full-suite` red. Every long macOS step is bounded now, and the bounds sum to 95 of the 100 minutes: brew 30, the
-  driver's `npm ci` 10, the release build 10 and the drive 45, pinned from the workflow text with a 5-minute margin
-  (review run 5840, F7).
+  driver's `npm ci` 10, the release build 10 and the drive 45. With `bounded.sh`'s 10 s kill grace per attempt, that
+  is about 95.7. The pin reads them from the workflow text (review run 5840, F7).
 - The `times` job is not advisory, and `times.mjs` refuses a malformed times file with exit 1, so a driver bug that wrote
   a bad macOS times file would turn the call red despite D-9602. Accepted by the coordinator, unchanged.
 
