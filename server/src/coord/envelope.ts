@@ -10,7 +10,7 @@ import { SPOT_PROBE_SUBJECT } from '../continuity/renewalFeed.js';
 import { isProviderRetryMail, renderProviderRetryLine } from '../../../shared/provider-retry.js';
 import { OVERLORD_IDENTITY, type DesignationFact } from '../roleOf.js';
 import { TIMER_MAIL_SENDER } from '../../../shared/continuity-timers.js';
-import { MAIL_ROLE_IDS } from './rundefs.js';
+import { MAIL_ROLE_IDS, SERVER_MAIL_SENDER } from './rundefs.js';
 import {
   isInboxWakeMail, readInboxWakeBody, renderInboxWakeLine, renderSpotProbeLine,
 } from '../../../shared/overlordInbox.js';
@@ -374,7 +374,7 @@ export const FIXED_LINE_MAIL: readonly FixedLineMailRow[] = [
   // A new programme pair (Overlord W2 overlaps B, Task 5): the server's own notice to the role, matched on the MAIL ROW's recipient, so
   // a session-keyed mail keeps the generic nudge. The Overlord has no mail verb, so the generic nudge would send it to a verb it lacks
   // (the timers plan's question 3 ruled that out for timer mail); the line is built from the subject only, and waits for the card.
-  { name: 'pair', matches: (m) => m.fromId === 'server' && m.mailToId === OVERLORD_IDENTITY,
+  { name: 'pair', matches: (m) => m.fromId === SERVER_MAIL_SENDER && m.mailToId === OVERLORD_IDENTITY,
     designatedOnly: true, firstDelivery: 'none', push: 'record-only', hold: 'card', line: (m) => renderPairStandsLine(m.subject) },
   // A coordinator's report on its request (W2, request ids A, RI6 and RI17): mail a session sent to the role, which the mail door
   // admits only from the owner of an open request it names. Held, never typed, whatever session the delivery names (a report to a

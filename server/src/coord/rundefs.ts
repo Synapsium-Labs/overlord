@@ -208,7 +208,7 @@ export const survivorOf = (s: readonly OpenSibling[]): OpenSibling | null => s[s
 
 /**
  * The SYSTEM MAIL senders. None is a registry row: each is a fixed ROLE
- * identities, the same way `coordinatorOfRun`'s own docstring already treats
+ * identity, the same way `coordinatorOfRun`'s own docstring already treats
  * `toId:'coordinator'`. Enumerated once, here, and DERIVED into `MAIL_ROLE_IDS`
  * below rather than hand-listed twice — `watch.ts` is the second reader and a
  * second copy is exactly the drift `single-definition.test.ts` exists to refuse.
@@ -252,8 +252,10 @@ export const survivorOf = (s: readonly OpenSibling[]): OpenSibling | null => s[s
  * `server` JOINED WITH OVERLAPS B (Overlord W2, plan w2-overlaps.md Task 5, question 9). The server's own measured notice,
  * facts only and no one's words (a pair of programmes the overlaps arm saw). It is treated as `timer` is: no park notice,
  * no session can send as it (`POST /api/mail` finds no registry row), `runLastMoves` never counts it, and it is record-only
- * for the operator. Its mail is run-less, so the revive select never re-sends it.
+ * for the operator. Its mail is run-less, so the revive select never re-sends it. Its one mail today is the pair notice,
+ * whose recorded text (the paths) is quoted line by line (`overlaps.ts#pairNoticeBody`).
  */
+export const SERVER_MAIL_SENDER = 'server';
 const SYSTEM_MAIL_SENDER_MAP = {
   coordinator: "the program's own coordinator session, speaking as the role",
   operator: 'the operator — either through a PWA-surface route or raised by the ' +
@@ -262,7 +264,7 @@ const SYSTEM_MAIL_SENDER_MAP = {
     'words, untrusted',
   [OVERLORD_IDENTITY]: "the designated Overlord, through its relay and kickoff doors: its own part, and the operator's " +
     'words only as ids',
-  server: "the server's own measured notice: facts only, no one's words",
+  [SERVER_MAIL_SENDER]: "the server's own measured notice: facts only, no one's words",
 } as const;
 
 export type SystemMailSender = keyof typeof SYSTEM_MAIL_SENDER_MAP;
@@ -273,7 +275,7 @@ export type SystemMailSender = keyof typeof SYSTEM_MAIL_SENDER_MAP;
  *  shown, never pushed", so the Overlord's relays are record-only (RI14). */
 const SYSTEM_MAIL_SENDER_PUSH = {
   coordinator: 'push', operator: 'push', [TIMER_MAIL_SENDER]: 'record-only', [OVERLORD_IDENTITY]: 'record-only',
-  server: 'record-only',
+  [SERVER_MAIL_SENDER]: 'record-only',
 } as const satisfies Record<SystemMailSender, 'push' | 'record-only'>;
 /** The one predicate `pushNewMail` asks of a mail's sender, in place of a name test. */
 export const isRecordOnlySystemSender = (id: string): boolean =>

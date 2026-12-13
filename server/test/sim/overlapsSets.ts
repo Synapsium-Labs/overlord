@@ -283,7 +283,9 @@ export const PAIR_NOTICE_BODY_SET = setM(NOTICE_CASES, [
   { id: 'PN-11', old: "`First seen: ${new Date(row.firstSeenAt).toISOString()}`", new: "`First seen: ${new Date(row.lastSeenAt).toISOString()}`" },
   { id: 'PN-12', old: "lines.push(`Sources: ${e.sources.join(', ')}`);", new: '' },
   { id: 'PN-13', old: "`pair: ${row.key}#${row.episode}`", new: "`pair: ${row.key}`" },
-  { id: 'PN-14', old: "lines.push(`Paths: ${shown.join(', ')}`);", new: "lines.push(`Paths: ${shown.join(', ')}`);\n    if (row.ruled !== null && row.ruled !== 'unreadable') lines.push(`Ruled by ${row.ruled.by}`);" },
+  { id: 'PN-14', old: '...shown.map((p) => `  ${JSON.stringify(p)}`));', new: "...shown.map((p) => `  ${JSON.stringify(p)}`));\n    if (row.ruled !== null && row.ruled !== 'unreadable') lines.push(`Ruled by ${row.ruled.by}`);" },
+  // The quoting of recorded text (the security review of the first cut): a raw path could forge a line of the notice.
+  { id: 'PN-16', old: '...shown.map((p) => `  ${JSON.stringify(p)}`));', new: '...shown.map((p) => `  ${p}`));' },
   { id: 'PN-15', old: "`Kind: ${row.kind}`", new: "`Kind: overlap`" },
 ]);
 export const PAIR_MAIL_VERDICT_SET = setM(MAIL_VERDICT_CASES, [

@@ -256,7 +256,7 @@ const FIXED_LINE_MAIL_OF_SET: MutantSet<EnvelopeModule> = {
     { id: 'F44 the sweep filter drops a row whose mail is not found', old: "return due.filter((d) => !heldUntilAcked(d.toId, origins.mailOrigin(d.mailId), { kind: 'not-designated' }));", new: "return due.filter((d) => origins.mailOrigin(d.mailId) !== null && !heldUntilAcked(d.toId, origins.mailOrigin(d.mailId), { kind: 'not-designated' }));" },
     { id: 'F45 the sweep filter reorders', old: "return due.filter((d) => !heldUntilAcked(", new: "return [...due].reverse().filter((d) => !heldUntilAcked(" },
     // Overlord W2 overlaps B: the pair row.
-    { id: 'F30 the pair row matched on the recipient alone', old: "m.fromId === 'server' && m.mailToId === OVERLORD_IDENTITY", new: 'm.mailToId === OVERLORD_IDENTITY' },
+    { id: 'F30 the pair row matched on the recipient alone', old: 'm.fromId === SERVER_MAIL_SENDER && m.mailToId === OVERLORD_IDENTITY', new: 'm.mailToId === OVERLORD_IDENTITY' },
     { id: 'F31 the pair row open to every session', old: "designatedOnly: true, firstDelivery: 'none', push: 'record-only', hold: 'card',", new: "designatedOnly: false, firstDelivery: 'none', push: 'record-only', hold: 'card'," },
     { id: 'F32 the pair row types before the card', old: "push: 'record-only', hold: 'card', line: (m) => renderPairStandsLine", new: "push: 'record-only', line: (m) => renderPairStandsLine" },
     { id: 'F33 the pair row pushes', old: "firstDelivery: 'none', push: 'record-only', hold: 'card', line: (m) => renderPairStandsLine", new: "firstDelivery: 'none', hold: 'card', line: (m) => renderPairStandsLine" },

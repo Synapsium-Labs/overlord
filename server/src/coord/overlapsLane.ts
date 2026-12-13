@@ -3,15 +3,15 @@
 // context Coordination (C5). The overlaps arm's one pass: it GATHERS (the standing pairs, the refused claims' collisions,
 // the radar's conflicts with each side's programmes, the claims history), ASKS `overlaps.ts`'s deciders and APPLIES their
 // answer through `applyPairMoves`. It decides nothing. Since PR B it asks `goals.conflict` after its moves (Task 6), an ask
-// whose answer moves nothing; it sends no push and no feed row.
+// whose answer moves nothing, and then mails a bound Overlord once per standing episode not yet mailed (Task 5, from the
+// `server` sender, record-only for the operator); it sends no push and no feed row.
 //
 // UNREAD IS NEVER "NO PAIR". A read the pass cannot make records nothing it would need (`unread` names the first), warns
 // once that pass with its detail, and keeps every lapse that needed it from firing: a failed collisions read, a radar side
 // whose bindings failed, or a radar project that was not read sets `overlapSourcesRead` false, so no overlap lapses that
 // pass; a failed history read sets `goalHistoryRead` false, so no goal conflict lapses. A fact the moves need that throws
 // (a programme's plan end, an open run, a goals stamp) answers `unmeasured`, which moves nothing for that pair.
-import type { SessionLanding } from '../../../shared/api.js';
-import type { MarkerState } from '../../../shared/api.js';
+import type { MarkerState, SessionLanding } from '../../../shared/api.js';
 import type { DecisionRowId } from '../../../shared/decisionModel.js';
 import type { DesignationRead } from '../../../shared/overlord-designation.js';
 import {
@@ -26,6 +26,7 @@ import {
 } from './overlaps.js';
 import { pairMailVerdict, pairNoticeBody, pairNoticeSubject, type PairMailHold } from './overlaps.js';
 import type { WatcherCoordPort } from './ports.js';
+import { SERVER_MAIL_SENDER } from './rundefs.js';
 import { insertSystemMailTx } from './rundefsTx.js';
 import { tx } from './tx.js';
 
@@ -204,7 +205,8 @@ export async function overlapsPass(deps: OverlapsPassDeps): Promise<OverlapsPass
  */
 function sendPairMails(coord: OverlapsCoord, mailDisabled: (() => MarkerState) | undefined, now: number):
   { mailed: number; held: PairMailHold | 'no-gate' | null } {
-  if (mailDisabled === undefined) return { mailed: 0, held: 'no-gate' };  let designation: DesignationRead;
+  if (mailDisabled === undefined) return { mailed: 0, held: 'no-gate' };
+  let designation: DesignationRead;
   try { designation = coord.designationRead(); } catch (e) {
     designation = { kind: 'unmeasured', why: e instanceof Error ? e.message : String(e) };
   }
@@ -221,7 +223,7 @@ function sendPairMails(coord: OverlapsCoord, mailDisabled: (() => MarkerState) |
   for (const row of read.rows) {
     try {
       tx(coord.db, () => {
-        insertSystemMailTx(coord, null, { fromId: 'server', toId: OVERLORD_IDENTITY, deliverTo: verdict.to, runId: null,
+        insertSystemMailTx(coord, null, { fromId: SERVER_MAIL_SENDER, toId: OVERLORD_IDENTITY, deliverTo: verdict.to, runId: null,
           kind: 'finding', subject: pairNoticeSubject(row), body: pairNoticeBody(row) });
         coord.markPairMailedInTx(row.id, now);
       });

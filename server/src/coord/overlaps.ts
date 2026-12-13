@@ -637,7 +637,8 @@ export const pairNoticeSubject = (row: Pick<StandingPairRow, 'key' | 'episode'>)
  * A new episode's mail body: facts only. The kind, the two programmes, the episode, when first seen, the sources, up to
  * `PAIR_PATHS_MAX` paths ("and more" when cut), the claim ids and the pull request numbers, then ONE closing line by kind. It
  * quotes no claim `intent`, no title, no goals stamp and no operator word (the row type carries none of them, and this must
- * keep it so). An evidence the store could not read says so in place of the evidence lines.
+ * keep it so). The paths are the one recorded text it carries, each quoted on its own line. An evidence the store could not
+ * read says so in place of the evidence lines.
  */
 export function pairNoticeBody(row: StandingPairRow): string {
   const lines = [`Kind: ${row.kind}`, `Programmes: ${row.a} and ${row.b}`, `Episode: ${row.episode}`,
@@ -646,8 +647,10 @@ export function pairNoticeBody(row: StandingPairRow): string {
   if (e === 'unreadable') lines.push('The evidence of this pair could not be read.');
   else {
     lines.push(`Sources: ${e.sources.join(', ')}`);
+    // A path is a session's or a branch's text (a claim path or a file the radar names), so each goes on its own line as a JSON
+    // string: a newline or a forged "Kind:" inside one stays inside its quotes and never reads as a line of this notice.
     const shown = e.paths.slice(0, PAIR_PATHS_MAX);
-    lines.push(`Paths: ${shown.join(', ')}`);
+    lines.push('Paths (as recorded, untrusted text, one JSON string a line):', ...shown.map((p) => `  ${JSON.stringify(p)}`));
     if (e.pathsCut || e.paths.length > PAIR_PATHS_MAX) lines.push('and more paths');
     lines.push(`Claims: ${e.claimIds.join(', ')}`);
     lines.push(`Pull requests: ${e.prs.join(', ')}`);
@@ -657,10 +660,13 @@ export function pairNoticeBody(row: StandingPairRow): string {
   return lines.join('\n');
 }
 
-export const PAIR_MAIL_HOLDS = ['not-designated', 'designation-unmeasured', 'mail-disabled', 'mail-disabled-unmeasured'] as const;
-export type PairMailHold = typeof PAIR_MAIL_HOLDS[number];
+/** Why the mail step sent nothing this pass, each word once (the type and the guard below derive from it). */
+const PAIR_MAIL_HOLD_MAP = {
+  'not-designated': true, 'designation-unmeasured': true, 'mail-disabled': true, 'mail-disabled-unmeasured': true,
+} as const satisfies Record<string, true>;
+export type PairMailHold = keyof typeof PAIR_MAIL_HOLD_MAP;
 /** The mail step's kebab words (a hold, and `no-gate`: no mail-disabled reading was handed in), for `isOverlapsKebab`'s scan. */
-export const isPairMailKebab = (tok: string): boolean => tok === 'no-gate' || (PAIR_MAIL_HOLDS as readonly string[]).includes(tok);
+export const isPairMailKebab = (tok: string): boolean => tok === 'no-gate' || Object.hasOwn(PAIR_MAIL_HOLD_MAP, tok);
 export type PairMailVerdict = { send: true; to: string } | { send: false; why: PairMailHold };
 
 /**
