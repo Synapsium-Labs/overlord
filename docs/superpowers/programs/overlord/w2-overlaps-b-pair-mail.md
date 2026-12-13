@@ -169,6 +169,5 @@ unchanged.
 
 The wave was issued three numbers, and it uses all three, in the order of the departures above: the `pair` delivery row
 (ruled option A), the paths quoted one JSON string a line, and the missing census of `toId: 'overlord'` writers. None
-other was used. The numbers themselves are in the wave-done mail and the PR body, not here. They sit above this tree's
-ledger high-water mark, which `deviation-refs.test.ts`' floor case refuses in any tracked file until the ledger defines
-them.
+other was used. The coordinator's ledger pull request defines them as D-9609, D-9610 and D-9611, in
+`docs/superpowers/plans/2026-12-13-overlord-ledger-departures.md`.
