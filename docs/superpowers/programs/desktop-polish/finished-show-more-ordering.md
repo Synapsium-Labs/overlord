@@ -33,6 +33,12 @@ own draw found no press to settle.
 The polite region, its fresh node per saying, the reading word, the failed-page alert with Try again, and cancellation are
 unchanged. There is no new read, word or layout.
 
+A press in the window after a failed answer never reaches the new settle in `pressMore`. The guard above it returns first,
+because a press waits only when it asks past the held rows, and a failed answer adds none. The two failure cases therefore
+prove that the guard ignores such a press and that the effect still settles the earlier press as before. The failed-page
+branch of `settle` is reached only from the effect; the task reviewer could not construct a schedule that reaches it from a
+press.
+
 ## Evidence
 
 ### Scripted timing, jsdom (`pwa/test/runs-claims-tab.test.tsx`, "a press after a page answer draws but before its effects settle")
@@ -74,6 +80,9 @@ fleet box.
 - `runs-claims-words`, `programme-runs-answered`, `quiet-control`, and the browser-folder guards (`browser-dist`,
   `browser-leg`, `browser-theme-ids`): green.
 - PWA typecheck (`tsc --noEmit -p .`): clean.
+- A Sonnet task reviewer traced the success window, the last held rows, a still-waiting answer, the fold closed in the window,
+  a failed page, the reach of `upTo`, ordinary presses, focus and Retry. It found no defect, and it re-ran the tab suite
+  (53 of 53). It did not run the browser file.
 
 ## Not measured
 
