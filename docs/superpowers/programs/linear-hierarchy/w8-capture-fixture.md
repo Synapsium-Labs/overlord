@@ -94,7 +94,8 @@ is marked, so the next pass asks again.
 workspace once per URL, so at most ten calls a workspace (twenty on the fixture), for one project a pass. A workspace
 stops at its first failure word. Every call is a `sync`-lane ask of that workspace's slot
 (`LINEAR_LANE_CALLS_PER_HOUR.sync`, 200 an hour, 50 after a restart). So in the worst case, where every pass finds a
-project due, the PR sweep's two-minute beat could ask up to 300 calls a slot an hour. That is more than the lane holds,
+project due, the PR sweep's two-minute beat could ask up to 300 calls a slot an hour, and its 30 s beat while any open
+pull request has pending checks up to about 1200 (review 5897's F1). That is more than the lane holds,
 and the rate service would then refuse the surplus, which the read keeps as unmeasured. In steady state a project is due
 once a day, or when its ten newest merged URLs change, so the expected spend is far lower. No live read has run (the live
 project is keyed), so neither number is measured. To measure it, run the read on a box with an unkeyed project and Linear
@@ -185,7 +186,8 @@ reached the visibility step.
 | A2 | No measurement (none was asked). The note now says plainly that the cost is an estimate, and how to measure it (above, under the wiring). |
 
 Each mutant was applied by hand, the wiring suite run, and the mutant restored (`git diff` clean against the commit
-afterwards). Each was green on the tip the review read, as the review measured. The suite was green, 13 of 13, before
+afterwards). M2 to M5 were green on the tip the review read; M1 already turned the three L1 cadence cases red there (3
+failed, 8 passed of 11), and only the watcher-level cases stayed green (review 5897's F4). The suite was green, 13 of 13, before
 the mutants and again after every restore:
 
 | Mutant | Wiring suite |
@@ -201,7 +203,7 @@ Suites run for this round, from `server/`, through the fleet test slice with `--
 | Run | Result |
 |---|---|
 | `linking-attached-wiring` | 13 of 13 |
-| Every `linking-*` and `watch*` suite (23 files), `linking-team-link`, `deviation-refs`, `anchors`, `citations`, `dtbd`, `topology-clean`, `linear-fixtures`, `linear-key-containment`, `test/single-definition/` and `test/rings/`, in one run | 104 files, 2950 passed, 1 skipped, in 344 s at a load average near 6.5 |
+| Every `linking-*` and `watch*` suite (22 test files; `watcherTeardown.ts` is a helper), `linking-team-link`, `deviation-refs`, `anchors`, `citations`, `dtbd`, `topology-clean`, `linear-fixtures`, `linear-key-containment`, `test/single-definition/` and `test/rings/`, in one run | 104 files, 2950 passed, 1 skipped, in 344 s at a load average near 6.5. Review 5897 counts 103 files in the named set (its F5), and its run of the set gave 103 files, 2949 passed, with one load timeout that passed alone |
 | `npx tsc --noEmit -p tsconfig.json` | exit 0, no `error TS` line |
 | `npx tsc --noEmit -p test/tsconfig.tests.json` | exit 0, no `error TS` line, no memory kill this time |
 | `node .github/ci/ledger-guard.mjs --base origin/main` | passes: no existing programme or plan file is edited, and the layout holds |
