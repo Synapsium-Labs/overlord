@@ -6764,6 +6764,38 @@ _hook_deny_text() {   # <file> -> APF_DENY (its text up to the first NUL; empty 
   (( ${#t} <= APF_DENY_BYTES )) && APF_DENY=$t
   return 0
 }
+# A WORD NAMED IS NOT A WORD RUN (hook-pattern-false-refusals). The program above refuses on words anywhere in a Bash
+# command, so a commit message, a grep pattern or a mail body in a heredoc that only names a verb was refused as if it
+# ran it. When it would refuse, `_hook_mask_clears` asks `ccrc test --mask-shell` (ccd/ccrc-test's THE MASK, the one
+# reader of what no command on the line can run, which the test arm's classifier reads with too) for the command with
+# those regions turned to `_`, and asks the SAME program again of that: no second matcher, only less text. The mask is
+# all or nothing: one shell, `eval`, `xargs`, prefix runner, interpreter, `sed`, `awk`, backquote or substitution it
+# cannot follow anywhere on the line, and nothing is masked. It fails closed every way: no `ccrc` on PATH, no answer
+# within the bound, an answer that is not the command with only characters turned to `_` (checked here, character by
+# character, so the reader can hide and never add), or any verdict from the second reading keeps the first. Two rows
+# keep their own reading and are never relaxed here: a command that names the approval surface (`approval` anywhere,
+# case ignored), whose row refuses a name in prose by design, and one that names `prune` and `worktree` (quotes,
+# backslashes, `$` and newlines removed, as the prune row's anchors read them), whose row has its own text model with
+# pinned refusals of its own (review 1493). Only the Bash tool's command is masked; every other tool's input is read
+# as before.
+_hook_mask_clears() {   # -> 0 when the command, its inert regions masked, names nothing the program refuses
+  local cmd m p2 v bare
+  command -v ccrc >/dev/null 2>&1 || return 1
+  cmd=$(jq -r '(.tool_input.command // "" | strings) + "."' <<<"$payload" 2>/dev/null) || return 1
+  cmd=${cmd%.}
+  [[ -n "$cmd" && "${cmd,,}" != *approval* ]] || return 1
+  bare=${cmd//[\'\"\\\$$'\n']/}
+  [[ "$bare" != *prune* || "$bare" != *worktree* ]] || return 1
+  m=$({ ${hooktmo:+"$hooktmo" 5} ccrc test --mask-shell -- "$cmd" 2>/dev/null && printf .; }) || return 1
+  m=${m%.}
+  [[ -n "$m" ]] || return 1
+  p2=$(jq -c --arg m "$m" '(.tool_input.command | explode) as $a | ($m | explode) as $b
+    | if ($a | length) == ($b | length) and all(range(0; $a | length); $a[.] == $b[.] or $b[.] == 95)
+      then .tool_input.command = $m else empty end' <<<"$payload" 2>/dev/null) || return 1
+  [[ -n "$p2" ]] || return 1
+  v=$(jq -r --arg q "'" --arg mode "$amode" "${adeny[@]}" "$APPROVAL_FORBIDDEN_JQ" <<<"$p2" 2>/dev/null) || return 1
+  [[ -z "$v" ]]
+}
 if [[ -n "$apf" ]]; then
   case "${tool:-}" in
     Bash|Write|Edit|MultiEdit|NotebookEdit|Read|Grep|Glob)
@@ -6773,6 +6805,7 @@ if [[ -n "$apf" ]]; then
         [[ -n "$APF_DENY" ]] && adeny=(--arg deny "$APF_DENY")
       fi
       afw=$(jq -r --arg q "'" --arg mode "$amode" "${adeny[@]}" "$APPROVAL_FORBIDDEN_JQ" <<<"$payload" 2>/dev/null) || afw=""
+      [[ -n "$afw" && "${tool:-}" == Bash ]] && _hook_mask_clears && afw=""
       areason=""
       case "$afw" in
         verb$'\t'*)

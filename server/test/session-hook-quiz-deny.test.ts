@@ -127,9 +127,11 @@ describe('the quiz row reads a tab and an act in a variable (review 3254 F2)', (
   }
 });
 
+// An unquoted mention: a quoted one in a commit message is masked as inert where `ccrc test --mask-shell` is on PATH
+// (hook-pattern-false-refusals), so it would pass there and be refused here, by the box this suite runs on.
 describe('the deny reason names the way past a text-only refusal (review 3254 F3)', () => {
   it.each(CALLERS)('%s', (_c, id) => {
-    expect(fire(id, 'Bash', { command: 'git commit -m "note ccrc-api quiz record"' }))
+    expect(fire(id, 'Bash', { command: 'echo note: ccrc-api quiz record' }))
       .toMatch(/Text that only names it is refused too; reword it or write it through a file/);
   });
 });

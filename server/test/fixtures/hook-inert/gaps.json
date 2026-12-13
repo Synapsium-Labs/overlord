@@ -1,0 +1,11 @@
+[
+  {"id": "test/python-heredoc", "command": "python3 - <<'EOF'\nimport os\nos.system('npx vitest run')\nEOF"},
+  {"id": "test/node-heredoc", "command": "node <<'EOF'\nrequire('child_process').execSync('npx tsc')\nEOF"},
+  {"id": "test/xargs-sh", "command": "echo 'npx tsc --noEmit' | xargs -I{} sh -c '{}'"},
+  {"id": "test/printf-pipe-sh", "command": "printf 'npx tsc\\n' | sh"},
+  {"id": "test/xargs-npx", "command": "echo tsc | xargs npx"},
+  {"id": "test/env-S", "command": "env -S 'npx vitest run'"},
+  {"id": "test/jq-pipe-bash", "command": "jq -r '.cmd' f.json | bash"},
+  {"id": "test/body-assign-prompt", "command": "cat <<EOF\n${x:=\\$}${y:=(npx vitest run)}${z:=$x$y}${z@P}\nEOF"},
+  {"id": "account/xargs","command": "echo add | xargs ccrc account"}
+]
