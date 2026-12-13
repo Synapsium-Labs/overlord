@@ -23,6 +23,7 @@ import { parsePoolAnswer, type PoolAnswerRead } from '../poolrule.js';
 import { classifyProjectAddFailure } from '../projectAdd.js';
 import type { SessionRecord, SingleRead } from '../registry.js';
 import type { CcdResult, RunCcd } from './ports.js';
+import { redactCommand } from './redact.js';
 import { classifyAddFailure } from '../workspaceCreate.js';
 import type { BodyAnswer, CreateAnswer, KeepAwakeAnswer, OverlordBody, StopAnswer } from './overlordRoutes.js';
 
@@ -63,11 +64,12 @@ const firstSaid = (s: string): string =>
   s.split('\n').map((l) => l.trim()).find((l) => l !== '' && !WARNING.test(l)) ?? firstLine(s);
 
 /** Why a ccd call failed, in one line: the runner's own words for a call that never ran, else ccd's first line that is not a
- *  warning. */
+ *  warning. Every token-shaped string in it is masked (`redactCommand`, the one egress redactor): the detail is answered to the
+ *  console and written to the log, and ccd's words are text it did not choose (overlord-start-own-repo). */
 function detailOf(verb: string, r: CcdResult): string {
-  if (r.ran === false) return `${verb} did not run (${r.reason}): ${r.detail}`;
+  if (r.ran === false) return redactCommand(`${verb} did not run (${r.reason}): ${r.detail}`);
   const said = firstSaid(r.stderr) || firstSaid(r.stdout);
-  return `${verb} exited ${r.exitCode ?? 'with an unmeasured code'}${said === '' ? '' : `: ${said}`}`;
+  return redactCommand(`${verb} exited ${r.exitCode ?? 'with an unmeasured code'}${said === '' ? '' : `: ${said}`}`);
 }
 
 /** `run`, with `CLAUDECODE` out of `env` while the child starts. The runner starts its child before its first await, so the

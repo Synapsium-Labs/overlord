@@ -94,6 +94,19 @@ describe('create', () => {
       .toMatchObject({ ok: false, detail: `ws-add exited 1: ccd: warn: ${ID}: the deny file is missing` });
   });
 
+  it('a token ccd printed is masked before the detail leaves the adapter, on the answered arm and the not-ran arm', async () => {
+    const token = 'not-a-real-secret-0123';
+    const said = await bodyOf(fake(() => refused(`ccd: error: ${ID}: fetch refused: https://lane-a:${token}@example.invalid/r.git\n`)))
+      .create(SLUG, ID, 'lane-a', ROUTE, null);
+    expect(said).toMatchObject({ ok: false });
+    expect(JSON.stringify(said)).not.toContain(token);
+    expect((said as { detail: string }).detail).toMatch(/^ws-add exited 1: ccd: error: overlord-a1b2c3d4: fetch refused: .*\[REDACTED\]/);
+    const lostAnswer: CcdResult = { ran: false, ok: false, stdout: '', stderr: '', killed: 'unmeasured', signal: 'unmeasured', reason: 'spawn',
+      detail: `spawn failed for https://lane-a:${token}@example.invalid/r.git` };
+    const notRan = await bodyOf(fake(() => lostAnswer)).create(SLUG, ID, 'lane-a', ROUTE, null);
+    expect(JSON.stringify(notRan)).not.toContain(token);
+  });
+
   it('a ws-add that ccd answered with rc 3 to 6 and "spawn failed" made the session, whatever the registry reads (review 2349 F1)', async () => {
     for (const rc of [3, 4, 5, 6]) {
       const f = fake(() => refused(`ccd: ws-add spawn failed for ${ID} (spawn rc ${rc}) — see /reg/${ID}.spawn`, rc));
