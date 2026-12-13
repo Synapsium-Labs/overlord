@@ -2,8 +2,8 @@
 
 Run 5902, wave 13 of 14 (ticket `proof-launchd-1`). The plan is
 [`docs/superpowers/plans/2026-12-13-effortless-install-w13-macos-launchd.md`](../../plans/2026-12-13-effortless-install-w13-macos-launchd.md),
-bound by the plan index's Global constraints. A block of four deviation numbers was issued to this run; the three used,
-D-9638, D-9639 and D-9640, are defined in the plan.
+bound by the plan index's Global constraints. A block of four deviation numbers was issued to this run; all four,
+D-9638 to D-9641, are defined in the plan.
 
 ## What this wave fixes
 
@@ -17,6 +17,7 @@ nothing records the domain a job was started in (D-9618), and the macOS legs wer
 |---|---|---|---|---|---|
 | 1 | 49136099552 | `7c00f5795e` | the temporary probe, Intel left out | red at the drive step, as expected: the probe step reported, then the unfixed install failed as in wave 11 | the cause, below |
 | 2 | 49138952327 | `3278102ba5` | the fix, the real workflow, Intel back | red, one step later | the job bootstrapped into `user/502` and stayed up; drive checks a to d passed; timed run 138.3 s; the final doctor failed `secrets-backup-excluded` (D-9640). Every Linux leg and `times` green; Intel red (D-9601, advisory) |
+| 3 | 49146965462 | `84d0f1f7b2` | the D-9640 fix | red at the one command's exit | drive checks a to e passed, the driver's own doctor with no FAIL (`secrets-backup-excluded` PASS); timed run 124.4 s, first question at 95.9 s. The one command exited 1: its own final doctor failed `graphify-path`, run on the bootstrap's PATH, which lacks `~/.local/bin` on a fresh Mac (D-9641; dispatch 2 had it too, behind D-9640). Every Linux leg green |
 
 ## The cause
 
@@ -32,6 +33,12 @@ so a later desktop login does not start a second copy in `gui/<uid>`.
 Dispatch 2, the first run past the service step, then met the next thing on a fresh Mac: the secret directory is made
 after the install, by the console's server, and nothing excluded it from Time Machine (D-9640, plan task 6).
 
+Dispatch 3 got the driver's doctor clean, and left one FAIL in the bootstrap's own final doctor: `graphify-path`. That
+doctor ran on the PATH the bootstrap started with. A Mac's doctor cannot read a running session's PATH (Linux reads it
+from `/proc`), so it measures its own, and on a fresh Mac that PATH lacks `~/.local/bin` until a new terminal reads the
+profile line the bootstrap wrote. The final doctor now runs with `~/.local/bin` first once that line stands (D-9641,
+plan task 7).
+
 ## D-9618: recorded, not booted out in both
 
 Each box records `user` in `~/.ccrc/launchd-domain` when launchd accepts a job into `user/<uid>`. `_svc_bootstrap` is the
@@ -40,4 +47,18 @@ one writer and the one place `launchctl bootstrap` runs, and `_svc_domain` reads
 
 ## Local runs
 
-_Pending._
+Every run went through `ccrc test` on the test box, from `server/`, after `git fetch origin main`.
+
+- The first full set after the implementation was red: `ccrc-auth.test.ts` failed 126 cases, because the job proof
+  expected one variant of the job file's bytes (plan task 2 fixed it: 419 passed, 15 skipped).
+- On the D-9640 tip: `ccrc-svc-domain` 38/38, `ci-pipeline` 160/160, `deviation-refs` 35/35, and `macos-platform`,
+  `ccrc-install-tree`, `ccrc-update-fetch` and `ccrc-update-kept` 505 passed, 20 skipped. `ccrc-expose`,
+  `ccrc-darwin-job-helpers`, `ccrc-doctor-core-auth`, `ccrc-install-landing`, `ccrc-settings-census`,
+  `ccrc-versioned-audit`, `ccd-svc-real-home`, `ccd-harness-containment` and `ccd-supervised-start` passed. The two
+  update suites timed out once in a large batch under load and passed alone.
+- On the D-9641 tip: `install-bootstrap`, `install-sh`, `install-e2e`, `ci-pipeline`, `ccrc-svc-domain`,
+  `deviation-refs`, `topology-clean`, `anchors` and `citations`, 9 files, 990 passed; `ccrc-install-tree`,
+  `macos-platform` and `runbook-holds`, 267 passed, 14 skipped. The D-9641 cases were red before the change (the two
+  positive ones), and their two controls green.
+- Shellcheck, run directly (the ratchet suite did not finish on the test box): `ccd/ccrc` and `install.sh` give the same
+  findings on this branch as on `main`.

@@ -44,6 +44,8 @@ reached over the leg's ssh login (D-9638):
   - `ccd/ccrc`'s `_auth_job_cmp`: the job proof asks the writer for the session line the job file carries (task 2).
   - `ccd/ccrc`'s `_inst_lane_state` and `server/test/macos-platform.test.ts`: on a Mac the install makes the secret
     directory and excludes it from Time Machine (task 6, D-9640).
+  - `install.sh`'s final doctor and `server/test/install-bootstrap.test.ts`: the doctor runs with `~/.local/bin` first
+    once the profile line stands (task 7, D-9641).
 - Temporary, removed before review: `.github/e2e/macos-launchd-probe.sh` and its two steps in `install-e2e.yml`, and
   the Intel leg's removal from the matrix for the diagnostic dispatches.
 
@@ -119,6 +121,24 @@ owns the exclusion (`_inst_lane_state`, D-5756) but only for a directory that ex
   then the existing step excludes it. The server's writer is not touched: it finds the directory there and writes into
   it, so the exclusion has one owner.
 
+### Task 7: the final doctor reads the PATH a new terminal gets (D-9641, red first)
+
+Dispatch 3 (run 49146965462) ran the one command to its end, and the driver's own doctor found no FAIL. The one command
+still exited 1, because the bootstrap's final doctor failed `graphify-path`. That doctor runs on the PATH the bootstrap
+was started with, and on a fresh Mac that PATH lacks `~/.local/bin`; the bootstrap writes the profile line that adds it,
+but only a new terminal reads that. On Linux the check reads each running session's PATH from `/proc`, which a Mac does
+not have, so a Mac's doctor measures its own PATH instead. Dispatch 2 had the same FAIL behind the D-9640 one.
+
+- [x] Red: `install-bootstrap.test.ts`, under "the profile line": with the profile line written, or already standing,
+  the final doctor's PATH starts with `~/.local/bin`, and the install's and the setup's PATH do not hold it. With an
+  unwritable profile, or under fish (which may not read it), the doctor's PATH does not hold it. The two positive cases
+  were red before the change, and the two controls green.
+- [x] Green: `_bs_profile` sets `PROFILE_PATH_STANDS` once every wanted line stands in the profile. Step 10 then runs
+  the doctor with `~/.local/bin` first when that holds and no shell is named as one that may not read the profile. The
+  install and the setup are unchanged: they reach what they place by its full path.
+- Why here and not in the doctor: a doctor run by hand from an old terminal should still say that terminal cannot find
+  graphify, which is true there. Only the installer's own last run is answering for a terminal opened after it.
+
 ### Task 5: the proof
 
 - [ ] Remove the probe, restore the Intel leg, and dispatch `install-e2e.yml` with `macos=true` on the final tip. The
@@ -128,8 +148,7 @@ owns the exclusion (`_inst_lane_state`, D-5756) but only for a directory that ex
 
 ## Deviations found
 
-Run 5902 was issued a block of four numbers from D-9638. This wave defines three, D-9638, D-9639 and D-9640; the
-fourth stays unused and is not named here, so it raises no floor.
+Run 5902 was issued a block of four numbers from D-9638. This wave defines all four, D-9638 to D-9641.
 
 - **D-9638** (`launchd-user-domain-needs-background-session`). D-9600's cause, measured: `user/<uid>` is a Background
   session, and launchd refuses a job file there unless it names that session (`LimitLoadToSessionType` `Background`).
@@ -149,3 +168,8 @@ fourth stays unused and is not named here, so it raises no floor.
   Fixed in task 6: on darwin the install makes the directory, 0700, and excludes it.
   - Also found on the way, and fixed in task 2 rather than numbered: the job file's bytes now depend on the domain, so
     `ccrc auth`'s job proof asks the writer for the variant the file carries, and still demands it exactly.
+- **D-9641** (`install-final-doctor-reads-new-terminal-path`). The bootstrap's final doctor ran on the PATH the
+  bootstrap was started with, so on a fresh Mac it failed `graphify-path` while a new terminal finds graphify, and the
+  one command exited 1 (install-e2e run 49146965462, where the driver's own doctor had no FAIL; run 49138952327 had the
+  same FAIL behind D-9640's). Fixed in task 7: once the profile line stands, in a profile the login shell reads, the
+  final doctor runs with `~/.local/bin` first.
