@@ -36,13 +36,14 @@ export type LabelSource = (typeof DECISION_LABEL_SOURCES)[number];
 const DAY_MS = 86_400_000;
 
 /** Whether a quoted kebab token is one of this piece's words (the answer words, a card's outcomes, the door's refusals and the
- *  label sources), derived from L0's lists so the mail-routes census admits them without a hand-kept list of its own. */
+ *  label sources), and the goals-conflict decider's no-label words (`GOALS_CONFLICT_GAPS`), derived from L0's lists and that one so the mail-routes census admits them without a hand-kept list of its own. */
 export const isLabelQueueKebab = (token: string): boolean =>
   (LABEL_ANSWER_WORDS as readonly string[]).includes(token)
   || (LABEL_CARD_OUTCOMES as readonly string[]).includes(token)
   || (LABEL_DOOR_REFUSALS as readonly string[]).includes(token)
   || (LABEL_SKIP_WORDS as readonly string[]).includes(token)
-  || (DECISION_LABEL_SOURCES as readonly string[]).includes(token);
+  || (DECISION_LABEL_SOURCES as readonly string[]).includes(token)
+  || (GOALS_CONFLICT_GAPS as readonly string[]).includes(token);
 
 /** LQ3: the rows a card may serve, in catalogue order: those whose `labelSources` name `label-queue`. */
 export function cardRowsOf(q: typeof DECISION_QUESTIONS): readonly DecisionRowId[] {
@@ -312,6 +313,11 @@ export function goalsConflictJoin(refs: Readonly<Record<string, string | readonl
   return { key: pairKeyOf('goal-conflict', a, b), token: signal.slice(0, GOALS_ASK_TOKEN_HEX) };
 }
 
+/** The words `goalsConflictLabel` answers when it gives no label, declared once here so the mail-routes census admits them
+ *  through `isLabelQueueKebab` and the return type derives from the list. */
+export const GOALS_CONFLICT_GAPS = ['unruled', 'no-episode', 'token-unmatched', 'unreadable'] as const;
+export type GoalsConflictGap = (typeof GOALS_CONFLICT_GAPS)[number];
+
 /** Task 7 (H6, `operator-answer`): a joined record's label is the operator's ruling of the one episode whose token is the
  *  record's, through the choice table's `conflict` column (`overlaps.ts#pairOperatorAnswer`): `yes` for a conflict, `no` for
  *  none, at the ruling's time. Another episode's ruling never labels it. `unruled`, and `no-episode` (the key holds no episode at
@@ -320,7 +326,7 @@ export function goalsConflictJoin(refs: Readonly<Record<string, string | readonl
  *  folded into no label (coordinator ruling F3 of review 5846). */
 export function goalsConflictLabel(join: { key: string; token: string },
   episodes: readonly { episode: number; ruled: StandingPairRow['ruled'] }[], hash: (state: unknown) => string):
-  { label: 'yes' | 'no'; at: number } | 'unruled' | 'no-episode' | 'token-unmatched' | 'unreadable' {
+  { label: 'yes' | 'no'; at: number } | GoalsConflictGap {
   const e = episodes.find((x) => goalsAskToken(hash, join.key, x.episode) === join.token);
   if (e === undefined) return episodes.length === 0 ? 'no-episode' : 'token-unmatched';
   if (e.ruled === 'unreadable') return 'unreadable';

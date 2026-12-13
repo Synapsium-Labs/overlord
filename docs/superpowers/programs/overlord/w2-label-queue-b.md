@@ -81,7 +81,9 @@ no `decline` does; its time is the first such acknowledge's. Then:
   A `goals.conflict` record the join cannot read throws. So does a record whose key has episodes, none carrying its token: that
   is the silent-loss case if the hash ever changed, when every record would stop joining and every label would vanish as "no
   label". A record whose key has no episode at all stays no label. `goalsConflictLabel` gives the new case its own word,
-  `token-unmatched`, beside `no-episode`.
+  `token-unmatched`, beside `no-episode`. Its no-label words are declared once in `labelQueue.ts#GOALS_CONFLICT_GAPS`, the
+  return type derives from it, and `isLabelQueueKebab` admits it, so the mail-routes census of quoted kebab words in
+  `server/src/coord` knows the new word (the first fast run on this round's head was red there).
 - **F4, the note's sentence** about a decline after an acknowledge is corrected below.
 
 ## What was built
@@ -224,7 +226,12 @@ Fix round 2, the same way: `label-sources` (39 cases; the six new or flipped one
 `label-queue-deciders`, `label-queue-store`, `label-queue-lane`, `overlaps-goals-ask`, `overlaps-lane`,
 `overlord-request-store`, `follow-up-facts` and `request-ack-door`; both `tsc` runs; `sim/mutation-floors` for the label-queue
 sets, the token's set and the lane's set (18 of 18; the lane's set failed once in that batch after 138 s under load, with no
-detail kept, and passed alone and on the batch's re-run), then the whole file; the named gates.
+detail kept, and passed alone and on the batch's re-run), then the whole file; the named gates. Not run here was
+`mail-routes`, whose census of quoted kebab words in `server/src/coord` failed on the first fast run at `870c0613d2`:
+`token-unmatched` was not declared. After the fix it passes (63 cases), and with the new admission line removed it fails on that
+word, which is the guard's mutant. With the fix: both `tsc` runs, `label-sources` (39), `label-queue-deciders` (53), the
+label-queue and token floors (17), `single-definition` (62 files) and the `rings` folder (two of its files timed out at 20 s
+under load 9 in the batch and passed alone).
 
 ## Deviations defined
 
