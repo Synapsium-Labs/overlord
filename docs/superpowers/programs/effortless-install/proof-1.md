@@ -1,7 +1,9 @@
 # effortless-install, wave 11 (`proof-1`): the proof on clean machines
 
 What the ledger should learn from wave 11 (run 5766). The coordinator folds it into the ledger on its own ledger branch.
-Besides this note, the wave's only plan edits are the "What runs" line and the Deviations entry in its own plan.
+Besides this note, the wave edits its own plan in four places: the header's line on where deviations live, "What runs"
+(the macOS row and "The macOS leg's fresh user", for the round 3 method, D-9616), the D-9472 entry, and its own
+"Deviations found".
 
 - **Plan:** `docs/superpowers/plans/2026-12-05-effortless-install-w11-install-proof.md`, with the index's global
   constraint 5, its Known limits, D-9450 and D-9449. Spec: §5.
@@ -11,12 +13,13 @@ Besides this note, the wave's only plan edits are the "What runs" line and the D
 ## Steps and their commits
 
 - **Step 1, the pipeline pins** (`df6475603a`):
-  - `.github/workflows/install-e2e.yml`, with jobs `release` (30 min), `linux` (45 min), `macos` (60 min) and `times`
-    (10 min).
+  - `.github/workflows/install-e2e.yml`, with jobs `release` (30 min), `linux` (45 min), `macos` (60 min at this step,
+    100 since round 2, D-9617) and `times` (10 min).
   - `ci.yml`'s `install-e2e` job, in `full-suite`'s `needs` and `RESULTS`.
   - `verdict.mjs` refuses a `full-suite` whose `install-e2e` was skipped on purpose (`NEVER_SKIPPED`).
   - Pins in `ci-pipeline.test.ts` and `ci-verdict.test.ts`.
-  - The D-7689 bounded-install census now accepts `../ci/bounded.sh`. Its 300 s cap is unchanged.
+  - The D-7689 bounded-install census now accepts `../ci/bounded.sh`. Its 300 s cap is unchanged at this step; since
+    round 2 it allows 900 s for the one macOS brew command (D-9617).
 - **Step 2, the stable upload** (`7ff6df0c3f`, fix rounds `e707f801ec` and `f9f4c13463`):
   - `main-artifact.mjs green-full-suite --run-out` names the gate's run, and `release-stable.sh --install-times <file>`
     uploads `install-times.json`.
@@ -99,6 +102,15 @@ Besides this note, the wave's only plan edits are the "What runs" line and the D
   - The macOS install legs report without gating `full-suite` for now (D-9602). The Linux legs keep gating.
   - No further full run before review. The wave's last one goes to the accepted tip after review (D-8266, call 5149).
 
+- **Review fix round 1** (review run 5840 at `ef74777c7d`, 13 findings, 1 refuted; the coordinator's rulings, mail
+  61179):
+  - Fixed: the macOS build step's limit and the summed budget pin (F7, D-9602); account health's probe watcher (F6,
+    D-9619); the `_svc_domain` comment in both copies (F3, F5, D-9618); the install-e2e deadline pin's title and the two
+    CI loosenings (F4, D-9617); the function headers in `ccd/ccrc` (F13); stale text (F11).
+  - Ledgered: the setup finish's two edits (F2, D-9615) and the round 3 macOS method (F3, D-9616).
+  - The pull request body names the index's branch collisions (F1).
+  - Recorded as follow-ups under Residuals: F8, F9, F10 and F12.
+
 ## What runs
 
 - `install-e2e` always runs on the daily run, a dispatched full run and the called full run (release-stable's gate).
@@ -141,6 +153,18 @@ as red, because Homebrew builds the installer's dependencies from source on that
     silicon is owed to a product follow-up (call 5195).
   - D-9601: Intel's Homebrew dependencies build from source past 25 minutes. The leg is accepted as measured (call 5197).
   - D-9602: the macOS install legs do not gate `full-suite` until the launchd follow-up lands (call 5196).
+- **D-9615** to **D-9619** come from review run 5840 (fix round 1, mail 61179) and are defined in the wave plan's
+  "Deviations found":
+  - D-9615 (`setup-finish-two-edits`): the setup finish converges the first project's graph excludes, and its sign-in
+    check calls the shared bounded `_claude_logged_in`.
+  - D-9616 (`macos-ssh-login-shared-brew`): since round 3 the macOS legs reach the fresh user by an ssh login to
+    localhost, and the command under test uses the runner's Homebrew prefix, handed to that user.
+  - D-9617 (`ci-pin-loosenings-macos`): the 60-minute job ceiling allows 100 for install-e2e's `macos` job, and D-7689's
+    300 s bound allows 900 s for its one brew command.
+  - D-9618 (`svc-domain-recomputed-per-call`): after a later desktop login, a `user/<uid>` job can be missed and a
+    second copy bootstrapped into `gui/<uid>`. It joins D-9600's follow-up.
+  - D-9619 (`account-health-probe-watcher`): the login probe's deadline watcher is stopped on an early return, and a
+    deadline stops the whole child tree.
 - **D-9472** (`macos-user-domain-fallback`) is defined in the wave plan's "Deviations found":
   - On macOS, `_svc_domain` answers `user/<uid>` when the user has no `gui/<uid>` domain. The operator ruled it (ask
     1130), within the coordinator's bounds (mail 60574).
@@ -189,16 +213,42 @@ as red, because Homebrew builds the installer's dependencies from source on that
   from the call's own state in the run graph of the next full run on the accepted tip. Once this file is on the default
   branch, it can also be read from the conclusion of a run of `install-e2e.yml` alone. `full-suite` cannot show it: any
   other red leg reds it, and its first refusal step then exits before the step that prints the call's result.
-- D-9602 covers a leg that fails, not one cut off at the job's 100-minute limit, which ends cancelled and may still turn
-  the call red. The pinned bounds take 75 of those minutes on Intel.
+- D-9602 covers a leg that fails, not one cut off at the job's 100-minute limit, which ends cancelled and can still turn
+  `full-suite` red. Every long macOS step is bounded now, and the bounds sum to 95 of the 100 minutes: brew 30, the
+  driver's `npm ci` 10, the release build 10 and the drive 45, pinned from the workflow text with a 5-minute margin
+  (review run 5840, F7).
+- The `times` job is not advisory, and `times.mjs` refuses a malformed times file with exit 1, so a driver bug that wrote
+  a bad macOS times file would turn the call red despite D-9602. Accepted by the coordinator, unchanged.
+
+- **Follow-ups from review run 5840, recorded with no code change (the coordinator's rulings):**
+  - **F8, the stable-gate upload has never run in a promotion.** The `install-times` handover job and
+    `release-stable.sh --install-times` are proved by static and unit tests only. The first promotion after this lands
+    is the first real run of that path.
+  - **F9, Fedora's Python.** The install plan puts `python3.13` in on Fedora and the survey checks it, but the engine
+    build uses it only when the default `python3` is 3.15 or later. With a 3.13 or 3.14 default the build uses
+    `python3`, which the survey did not check. The extra package is harmless; the survey's verdict is about an
+    interpreter the build may not use.
+  - **F10, the liveness probe's user-bus arm.** In `.github/e2e/lib.mjs`, the unit arm reads
+    `systemctl --user is-active`. If systemctl cannot reach the user bus, the reading is empty and the arm exits 1, so
+    two such readings in a row stop the venv wait as "the build died". The tests check the exit mapping, not that arm's
+    own exit.
+  - **F12, the Linux drive step's limit.** The Linux "Drive the install" step is limited to 35 minutes. The driver's
+    own bounds on the fallback case add up to more (a 25-minute plain run, a 25-minute finish and a 15-minute venv
+    wait). So a slow venv build can be cut off by the step limit before the plan's "a build past the bound fails the
+    leg by name" applies.
+  - **F13, the setup finish's projects root.** `ccd/ccrc-setup` spells the new project's path `$HOME/projects/<name>`,
+    a second spelling of ccd's `PROJECTS_ROOT`, which only `ccd/ccd` defines. The setup finish sources `ccd/ccrc`,
+    which does not define it either, so this round leaves the spelling as it is. The two agree today. The follow-up is
+    to give the setup finish ccd's projects root (for example, by asking `ccd`) instead of spelling it again.
 - D-9602's exit is per leg: Apple silicon gates again once D-9600's follow-up lands. Intel stays advisory until D-9601
   is ruled.
 
 - Round 2's scoped re-review approved with seven minors. The seventh, a suite not run whole, was closed when it ran whole
   and green. Six are parked for the review run:
   - the account-health side of the malformed-suffix rows is not exercised;
-  - the shared login helper sits between another function's doc comment and that function;
-  - account health's pure-bash bound leaves a sleep child of up to 30 s;
+  - the shared login helper sits between another function's doc comment and that function (closed in review fix round
+    1: each function has its own header, F13);
+  - account health's pure-bash bound leaves a sleep child of up to 30 s (closed in review fix round 1, D-9619);
   - the engine build's header does not name its `CCRC_BOOTSTRAP_OS_RELEASE` seam, and one test's name says more than it
     plants;
   - `CONTAINED_CCRC_SEAMS`'s docstring still counts three seams;

@@ -1,6 +1,7 @@
 # Effortless install wave 11: the proof on clean machines (`proof-1`)
 
-Bound by the [index's global constraints](2026-12-05-effortless-install.md#global-constraints); deviations live in the index only.
+Bound by the [index's global constraints](2026-12-05-effortless-install.md#global-constraints). This wave's deviations are
+defined in its own "Deviations found" section below.
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or
 > superpowers:executing-plans to implement this wave task by task. Steps use checkbox (`- [ ]`) syntax for tracking.
@@ -49,7 +50,7 @@ Go core collision).
 | Leg | Runner | Cases |
 |---|---|---|
 | Ubuntu 24.04, Debian 12, Fedora | `ubuntu-24.04`, one container each | The one command over SSH (remote, so the tunnel line is checked by opening it from the runner); the fallback (`--yes`, no terminal, then `/api/setup` shows step 1 open, the PWA is served, and `overlord setup` over the pty finishes); the pipe case with stdin closed; doctor exits 0 with only the GitHub WARN |
-| macOS | `macos-latest` | The one command in a fresh user's login shell, after `brew uninstall` of every formula the bootstrap installs (D-9450); the same assertions; doctor exits 0 with only the GitHub WARN (linger reads as not applicable, wave 10) |
+| macOS | `macos-latest` | The one command in a fresh user's login shell, reached by an ssh login to localhost (D-9616), after `brew uninstall` of every formula the bootstrap installs (D-9450); the same assertions; doctor exits 0 with only the expected WARNs (linger reads as not applicable, wave 10). Advisory for now: red on the launchd user domain (D-9600, D-9602) |
 | macOS on Intel | a hosted Intel runner, only if one exists when this wave is built | The platform-free tarball with the private Node and no Node on `PATH`; the same assertions. Without such a runner, the index's known limit stands and the pull request says so. |
 
 - `install-e2e` always runs on the daily run, a dispatched full run and the called full run. Only its macOS legs follow
@@ -62,9 +63,12 @@ Go core collision).
   `~/.ccrc/graphify-venv` exists and wave 6's `~/.ccrc/graphify-venv.building` marker is gone. Only then does it run
   doctor. A build past the bound fails the leg by name. A `building` WARN is never accepted.
 - **The macOS leg's fresh user.** The leg creates a throwaway admin user with
-  `sudo sysadminctl -addUser e2e-user -password <random> -admin` and a fresh home, and runs the one command in that
-  user's login shell through `sudo -iu e2e-user`, under node-pty. The driver answers the bootstrap's `sudo` prompt with
-  the generated password. The runner's own user and its Homebrew are never used by the command under test.
+  `sudo sysadminctl -addUser e2e-user -password <random> -admin` and a fresh home. Since round 3 the leg reaches that
+  user by an ssh login to localhost, with a key installed for it and Remote Login turned on, and runs the one command in
+  that user's login shell under node-pty (D-9616). The driver answers the bootstrap's `sudo` prompt with the generated
+  password. The runner's own user never runs the command under test. The runner's Homebrew prefix is shared: the leg
+  uninstalls the formulae the bootstrap installs and then hands the prefix to the fresh user (`chown`), so the command
+  under test runs `brew` from that prefix (D-9616).
 - **Timing.**
   - Linux is measured under the 50 Mbit/s shaping, from the command to the finish's first question. The driver timestamps
     the first prompt string.
@@ -98,13 +102,18 @@ Each wave defines its own issued number here, and the programme's ledger pull re
 - **D-9472** (`macos-user-domain-fallback`). On macOS, ccrc's launchd jobs go to the `user/<uid>` domain when the user has
   no `gui/<uid>` domain. Until now they went only to `gui/<uid>`. The operator ruled it with "product fallback here" (ask
   1130), and the coordinator's mail 60574 set its bounds. The wave's final review found the gap: the macOS leg's fresh
-  user is reached through `sudo -iu`, never logs in at the desktop, and so has no `gui/<uid>` domain, so
-  `launchctl bootstrap gui/<uid>` refused every job. An ssh-only Mac is in the same position.
+  user, then reached through `sudo -iu`, never logs in at the desktop, and so has no `gui/<uid>` domain, so
+  `launchctl bootstrap gui/<uid>` refused every job. An ssh-only Mac is in the same position. Since round 3 the leg
+  reaches the user by an ssh login to localhost instead (D-9616), and there `launchctl bootstrap` into `user/<uid>`
+  fails with EIO too (D-9600), so the fallback is not yet proved where it was built.
   - **Where it is decided:** `_svc_domain`, identical in `ccd/ccd` and `ccd/ccrc`.
     - If this user owns the console, the answer is `gui/<uid>`. The check is a builtin `-O` test, so it costs no fork
       and makes no launchctl call.
-    - Otherwise `launchctl print gui/<uid>` is asked once per shell. If the domain answers, the answer is `gui/<uid>`;
-      if not, it is `user/<uid>`.
+    - Otherwise `launchctl print gui/<uid>` is asked. If the domain answers, the answer is `gui/<uid>`; if not, it is
+      `user/<uid>`. The answer is kept only for a later caller in the same shell; every product caller writes
+      `$(_svc_domain)`, a subshell, so in practice it is asked on each call.
+    - Nothing records the domain a job was started in, so a later desktop login can leave a `user/<uid>` job unseen
+      and a second copy bootstrapped into `gui/<uid>` (D-9618).
     - A box with a desktop login keeps today's `gui/<uid>` path byte for byte.
     - `server/test/ccrc-svc-domain.test.ts` pins the fallback (it goes red when the fallback is removed), the gui path
       (the console owner makes no launchctl call; a probe that answers gives gui) and the two copies as identical.
@@ -160,8 +169,9 @@ Each wave defines its own issued number here, and the programme's ledger pull re
     - The RHEL family keeps `python3`.
     - Ubuntu, Debian and macOS are unchanged.
     - `server/test/install-bootstrap.test.ts` pins the plan lines.
-  - **The engine build:** `ccd/graphify-engine-build.sh` makes the venv with `python3.13` when the default `python3` is
-    3.15 or later and a `python3.13` is installed. Every other box keeps `python3`.
+  - **The engine build:** `ccd/graphify-engine-build.sh` makes the venv with `python3.13` only on Fedora (os-release ID
+    `fedora`, read as `install.sh` reads it), when the default `python3` is 3.15 or later and a `python3.13` is
+    installed. Every other box keeps `python3`, Fedora with a default that has wheels included.
     - A failed `pip install` no longer blames the package index when a wheel build failed. A missing compiler is named,
       with the build tools to install. Any other failed build is named as a failed build.
     - The `.building` marker behaves as before.
@@ -241,6 +251,70 @@ Each wave defines its own issued number here, and the programme's ledger pull re
   - **Temporary, per leg:** once the launchd follow-up (D-9600) lands, Apple silicon gates again. Intel stays advisory
     until D-9601 is ruled, for example with `continue-on-error: ${{ matrix.arch == 'intel' }}`, and the pin is updated
     with that change.
-  - **What it does not cover:** a leg cut off at the job's 100-minute limit ends cancelled, not failed, and a cancelled
-    leg may still turn the call red. The pinned bounds take 75 of those minutes on Intel (two 900 s brew attempts and
-    the 45-minute drive).
+  - **The macOS job's bounded budget (review run 5840, F7):** every step that can take long is bounded, and a pin sums
+    the bounds from the workflow text and holds the sum at least 5 minutes under the job's 100-minute limit:
+    - brew, two 900 s attempts: 30 minutes;
+    - the driver's `npm ci`, two 300 s attempts: 10 minutes;
+    - the release build, a 10-minute step limit (measured at 6.4 minutes on Apple silicon and 5.5 on Intel in run
+      49028440390): 10 minutes;
+    - the drive: 45 minutes.
+
+    That is 95 of 100 minutes. The 5 left cover the unbounded setup steps: checkout, Node, serving the release, making
+    the user and the uploads. A step that reaches its own limit fails the step, so the job ends failed, which the
+    advisory covers.
+  - **Two residuals, accepted by the coordinator (call 5196, review fix round 1) and unchanged:**
+    - A macOS leg cut off at the job's 100-minute limit ends cancelled, not failed. `continue-on-error` does not cover a
+      cancelled leg, so the call can end cancelled, and `full-suite`'s first refusal step turns red on `cancelled`.
+    - The `times` job (`needs: [linux, macos]`, `if: !cancelled()`, not advisory) merges every leg's times file, and
+      `times.mjs` refuses a malformed one with exit 1. So a driver bug that wrote a bad macOS times file would turn the
+      call red despite the advisory.
+- **D-9615** (`setup-finish-two-edits`). The setup finish, `ccd/ccrc-setup`, changes in two places in this wave (review run
+  5840, F2):
+  - **The first project's graph excludes.** The finish now converges the graphify exclude lines on the project it
+    creates (`_setup_excludes`). Why here: full run 48997378567's final doctor FAILed `graphify` on the Ubuntu and
+    Debian legs because the new project had no exclude lines, and the proof asserts a doctor with no FAIL. The doctor's check is
+    unchanged; the finish now leaves the project the way that check expects.
+  - **The sign-in check.** The finish's check that Claude is signed in now calls the shared, bounded
+    `_claude_logged_in` (`auth status --json`, 30 s, stdin closed), the same decider the doctor uses for a macOS login
+    lane (D-9591). Why here: the finish signs Claude in with `auth login --claudeai`, and D-9591 made that login a valid
+    lane. One decider keeps the finish and the doctor from disagreeing about the same login, and the bound keeps a hung
+    `claude` from holding the finish open.
+  - `server/test/ccrc-setup.test.ts` covers both (the ccd stub's project add now runs `git init`, and two cases are
+    added).
+- **D-9616** (`macos-ssh-login-shared-brew`). The macOS legs' method changed in round 3, so this wave's plan text changed with
+  it (review run 5840, F3):
+  - **The login.** The fresh user is reached by an ssh login to localhost (`macos-user.sh` turns Remote Login on if it is
+    off, installs a key for the user and proves a `BatchMode` login), not by `sudo -iu`. Why: a process reached through
+    `sudo` stays in the runner's own login session, where launchd refused the install's user units with EIO (full run
+    49014657967). An ssh login is what an ssh-only Mac is, so it is the real case to prove (the coordinator's call
+    5147). Nothing in the installer runs as root.
+  - **The Homebrew prefix.** The command under test uses the runner's own Homebrew prefix, handed to the fresh user
+    (`chown -R` of `brew --prefix`), after the formulae the bootstrap installs are uninstalled (D-9450). Why: the
+    bootstrap's `brew install` runs as the person (D-9470), and Homebrew refuses a prefix that user cannot write. So
+    the prefix is not a clean machine's: formulae the image ships beyond the uninstalled ones stay installed. This
+    started in round 1; the plan's text said the runner's Homebrew was never used, which was wrong from then on.
+  - Corrected to match: "What runs" (the macOS row and "The macOS leg's fresh user"), D-9472's text, the `_svc_domain`
+    comment in `ccd/ccd` and `ccd/ccrc`, the pull request body's D-9472 section and the task note.
+- **D-9617** (`ci-pin-loosenings-macos`). Two standing CI guards in `server/test/ci-pipeline.test.ts` allow one narrow
+  exception each for this wave's macOS job (review run 5840, F4; the coordinator accepts both as narrow and disclosed):
+  - The all-jobs deadline ceiling of 60 minutes allows 100 for install-e2e's `macos` job alone: two brew attempts, the
+    build and the 45-minute drive do not fit in 60 (D-9602's budget).
+  - D-7689's 300 s bound on a bounded install command allows 900 s for the one `brew install bash gnu-tar` in
+    install-e2e.yml: Intel Homebrew builds from source (D-9601).
+  - The install-e2e deadline pin's title now says 60 minutes, 100 for `macos`. Both exceptions are keyed to the file
+    and the job or command, so no other job gains room. Plan Step 1's "a deadline of 60 minutes or less" holds for every
+    other job.
+- **D-9618** (`svc-domain-recomputed-per-call`). `_svc_domain` is recomputed on every call, and nothing records the
+  domain a job was started in (review run 5840, F5). A box installed over ssh puts its jobs in `user/<uid>`. After a later
+  desktop login the user owns the console, `_svc_domain` answers `gui/<uid>`, and stop, bootout and the loaded check miss
+  the running `user/<uid>` job, so the next install or update bootstraps a second copy into `gui/<uid>` beside it.
+  - Unmeasured: nobody has run this on a Mac, and launchd may load the plist itself at that login.
+  - No code change in this wave. The `_svc_domain` comment in both copies names the risk and this number.
+  - It joins D-9600's launchd follow-up wave, which will record each job's domain or boot out in both domains.
+- **D-9619** (`account-health-probe-watcher`). Account health's login probe (D-9591) started a deadline watcher that was
+  never stopped when the probe returned early, so a `sleep` outlived every early return, and on the deadline it
+  signalled only the `env` process, not the Claude Code launcher beneath it (review run 5840, F6). On the fleet's test
+  runner the leftover `sleep` made the credentials-login suite exit 1 with every case passing.
+  - The fix: an early return stops the watcher and its `sleep`, and a deadline stops the whole child tree, as the
+    doctor's `_plat_timeout` does.
+  - A test, red first, fails while a watcher or its `sleep` outlives an early return.
