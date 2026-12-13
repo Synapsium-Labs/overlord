@@ -19,6 +19,7 @@ import {
 } from '../../shared/claudeBuildTrust.js';
 import type { NotifyEvent } from '../../shared/api.js';
 import { UNTRUSTED_BUILD_ITEM_PROGRAMME, untrustedBuildItemOf } from '../src/coord/untrustedBuildItem.js';
+import { CAPTURE_LOGIN_SETTLED_NOTE } from '../src/coord/captureLoginItem.js';
 import { mkTmp, removeTmpFixtures } from './tmpHelpers.js';
 
 afterEach(removeTmpFixtures);
@@ -487,5 +488,82 @@ describe('the copy after a build-absent refusal (spec §2.2, D7)', () => {
     await s.lane.sweep(['2.1.320']);
     expect(c.copies).toEqual([]);
     expect(row(s.coord, '2.1.320')).toMatchObject({ attempts: 0, notSent: w });
+  });
+});
+
+// Overlord wave 197 (capture-new-builds-stall; the coordinator's ruling 2, option A). The test box refused the admin lane's
+// login for ten days after a fleet host move, and every new build sat queued behind a copy the console called a failure ccrc
+// would retry within the hour. The refusal now has its own word, and the lane raises ONE Waiting on you item for it, which
+// settles by itself once a capture gets through again. The copier and the box here are FAKES: nothing reaches a box.
+describe('a refused admin login (overlord wave 197)', () => {
+  /** A copier whose answer the test changes: the box refuses the lane's login until the operator re-places its line. */
+  function copier(): BuildCopyTransport & { copies: string[]; answer: BuildCopyAnswer } {
+    const c = { copies: [] as string[], answer: 'admin-login-refused' as BuildCopyAnswer,
+      copy: async (job: BuildCaptureJob): Promise<BuildCopyAnswer> => { c.copies.push(job.build); return c.answer; } };
+    return c;
+  }
+  /** A box that holds only what was copied to it. */
+  const boxOf = (c: { copies: string[]; answer: BuildCopyAnswer }) =>
+    fake((job) => (c.answer === 'copied' && c.copies.includes(job.build) ? pass(job) : { kind: 'unavailable', why: 'build-absent' }));
+  const loginItems = (coord: CoordStore, now: number) =>
+    coord.itemsFor('overlord', now).open.filter((i) => i.action?.verb === 'testbox-login-refused');
+
+  it('the row records the refusal as itself, counts no attempt, and the pass raises one item; later passes raise no second', async () => {
+    const c = copier();
+    const s = await setup(boxOf(c), c);
+    await s.lane.sweep(['2.1.346', '2.1.345']);
+    expect(row(s.coord, '2.1.346')).toMatchObject({ capture: 'queued', attempts: 0, notSent: 'admin-login-refused', verdictAt: null });
+    expect(captureBlockedBy(s.coord.claudeBuilds())).toBe('admin-login-refused');
+    expect(loginItems(s.coord, s.now())).toHaveLength(1);
+    s.tick(BUILD_CAPTURE_SWEEP_MS);
+    await s.lane.sweep(['2.1.346', '2.1.345']);
+    expect(c.copies, 'the next build is tried on the next pass').toEqual(['2.1.346', '2.1.345']);
+    s.tick(BUILD_CAPTURE_RETRY_MS);
+    await s.lane.sweep(['2.1.346', '2.1.345']);
+    expect(c.copies.length, 'tried again after the spacing').toBe(3);
+    expect(loginItems(s.coord, s.now()), 'no duplicate while one is open').toHaveLength(1);
+    expect(s.notices, 'the item pushes nothing; the given-up push is a verdict\'s alone').toHaveLength(0);
+  });
+
+  it('a refused try whose item was lost (a restart, a raise that threw) raises it on the next pass, before any job is sent', async () => {
+    const s = await setup(undefined);
+    s.coord.noteClaudeBuildsSeen(['2.1.346'], s.now());
+    expect(s.coord.markClaudeBuildAttempt('2.1.346', s.now(), 'admin-login-refused')).toBe(true);
+    await s.lane.sweep(['2.1.346']);
+    expect(loginItems(s.coord, s.now())).toHaveLength(1);
+  });
+
+  it('a pass whose box is down after the refusal leaves the item open', async () => {
+    const c = copier();
+    let down = false;
+    const box = boxOf(c);
+    const s = await setup(fake((job) => (down ? { kind: 'unavailable', why: 'no-test-box' } : box.capture(job))), c);
+    await s.lane.sweep(['2.1.346']);
+    expect(loginItems(s.coord, s.now())).toHaveLength(1);
+    down = true;
+    s.tick(BUILD_CAPTURE_RETRY_MS);
+    await s.lane.sweep(['2.1.346']);
+    expect(row(s.coord, '2.1.346')).toMatchObject({ notSent: 'no-test-box' });
+    expect(loginItems(s.coord, s.now()), 'a box that did not answer says nothing about the login').toHaveLength(1);
+  });
+
+  it('once the box lets the lane in again, the next tries copy and capture each build, and the item settles with no other step', async () => {
+    const c = copier();
+    const s = await setup(boxOf(c), c);
+    await s.lane.sweep(['2.1.346', '2.1.345']);
+    s.tick(BUILD_CAPTURE_SWEEP_MS);
+    await s.lane.sweep(['2.1.346', '2.1.345']);
+    const id = loginItems(s.coord, s.now())[0]!.id;
+    c.answer = 'copied';
+    s.tick(BUILD_CAPTURE_RETRY_MS);
+    await s.lane.sweep(['2.1.346', '2.1.345']);
+    expect(row(s.coord, '2.1.346')).toMatchObject({ capture: 'pass', attempts: 1, notSent: null });
+    expect(loginItems(s.coord, s.now()), 'settled in the pass whose capture got through').toHaveLength(0);
+    expect(s.coord.itemsFor('overlord', s.now()).cleared.find((i) => i.id === id)).toMatchObject({ state: 'done' });
+    expect(s.coord.itemHistory(id).at(-1)).toMatchObject({ act: 'settle', actor: 'ccrc', note: CAPTURE_LOGIN_SETTLED_NOTE });
+    s.tick(BUILD_CAPTURE_SWEEP_MS);
+    await s.lane.sweep(['2.1.346', '2.1.345']);
+    expect(buildTrustOf(s.coord.claudeBuilds(), '2.1.345')).toEqual({ kind: 'trusted', cwd: true });
+    expect(loginItems(s.coord, s.now())).toHaveLength(0);
   });
 });

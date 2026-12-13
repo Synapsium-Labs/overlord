@@ -674,6 +674,27 @@ describe('the section: Replace returns to step 1 and shows the new fingerprint a
   };
   const card = (): HTMLElement => screen.getByRole('region', { name: SETTINGS_CARDS.automation.testbox.title });
 
+  // Overlord wave 197 (capture-new-builds-stall): the build list's word reaches the connected card through the section.
+  it('a build list whose newest try was refused at the login shows the card\'s access line; one that sent its job does not', async () => {
+    atBand('laptop');
+    const rowOf = (notSent: string | null) => ({
+      build: '2.1.346', source: 'fleet', capture: 'queued', cwd: false, seenAt: 1, attempts: notSent === null ? 1 : 0, lastAttemptAt: 9, notSent,
+      verdictAt: null, output: null, fails: 0,
+    });
+    for (const [notSent, shown] of [['admin-login-refused', true], [null, false], ['copy-failed', false]] as const) {
+      fakeFleet();
+      const inner = globalThis.fetch;
+      vi.stubGlobal('fetch', vi.fn(async (url: unknown, init?: RequestInit) => (String(url) === '/api/testbox/builds'
+        ? json(200, { ok: true, claudeBuilds: [rowOf(notSent)] }) : inner(String(url), init))));
+      render(<TestBoxSection poll={poll(block({ admin: admin() }))} />);
+      await settle();
+      await settle();
+      expect(card().querySelector('[data-testbox="builds-blocked"]') !== null, String(notSent)).toBe(notSent !== null);
+      expect(card().querySelector('[data-testbox="manage"] [data-blocked="access"]') !== null, String(notSent)).toBe(shown);
+      cleanup();
+    }
+  });
+
   it('Replace removes the old box, opens step 1 with no tap first, and its step 3 shows the new fingerprint', async () => {
     atBand('laptop');
     const f = fakeFleet();
@@ -854,6 +875,32 @@ describe('blocked: one line and the one control that resolves it', () => {
     typeIn(within(form).getByLabelText(C.sourceLabel), '10.0.0.250');
     await press(q('[data-testbox="show-access"]'));
     expect(f.posts('key')[0]!.body).toEqual({ fields: { address: ADDRESS, port: '22', user: 'root', source: '10.0.0.250' } });
+  });
+
+  // Overlord wave 197 (capture-new-builds-stall): the capture lane's copy was refused at the login, which records no act, so the
+  // card said nothing while every new build waited. The build list tells the section, and the card shows the same access line.
+  it('a login the capture lane\'s copy was refused at shows the access line with no failed act, and a passed check clears it', async () => {
+    const f = fakeFleet(connected({ act: actState({ sub: 'repair', outcome: 'ok', code: null, phase: null }) }));
+    f.box.on.key = () => ({ result: { line: LINE } });
+    f.box.on.preflight = () => ({ result: { pass: true, checks: [{ check: 'os', ok: true, code: null }] } });
+    await mount({ loginRefused: true });
+    expect(q('[data-blocked="access"]')!.textContent).toContain(T.blockedAccess);
+    typeIn(manage().querySelector<HTMLInputElement>('[data-blocked="access"] input')!, ADDRESS);
+    await press(q('[data-testbox="show-access"]'));
+    expect(q('[data-testbox="access-line"]')!.textContent).toBe(LINE);
+    await press(q('[data-testbox="check-access"]'));
+    expect(screen.getByText(T.accessChecked)).toBeInTheDocument();
+    expect(q('[data-blocked]')).toBeNull();
+  });
+
+  it('without the build list\'s word, the same status shows no access line; a changed host key still wins over it', async () => {
+    fakeFleet(connected({ act: actState({ sub: 'repair', outcome: 'ok', code: null, phase: null }) }));
+    await mount();
+    expect(q('[data-blocked]')).toBeNull();
+    cleanup();
+    fakeFleet(connected({ hostKey: 'changed', act: null }));
+    await mount({ loginRefused: true });
+    expect(q('[data-blocked="host-key"]')).not.toBeNull();
   });
 
   it('a failed access check names the failing check and keeps the line', async () => {

@@ -26,7 +26,7 @@
 // ONE LAYOUT AT EVERY WIDTH. Each build is one short row that wraps: the build and its verdict on one line, where it came
 // from under it, and for a failure the output (pre-wrapped, so a long line never pushes the card sideways) and the button
 // (full width on a phone, its own width otherwise, the card's `data-band`).
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
 import { Button, elapsedWords, useNow } from '@overlord/ui';
 import {
@@ -62,6 +62,7 @@ export const TESTBOX_BUILDS_TEXT = {
     'copy-refused': 'Waiting for its capture: not sent, the fleet copy of this build is not one ccrc sends',
     'copy-failed': 'Waiting for its capture: not sent, the copy of this build to the test box failed',
     'no-admin-lane': 'Waiting for its capture: not sent, no test box is connected to copy this build to',
+    'admin-login-refused': 'Waiting for its capture: not sent, the test box refused ccrc\'s admin login',
   } satisfies Record<BuildCaptureNotSent, string>,
   /** A not-sent row whose reason the card already says above the list. */
   notSentSaid: 'Waiting for its capture: not sent',
@@ -75,6 +76,10 @@ export const TESTBOX_BUILDS_TEXT = {
     'copy-refused': 'The fleet copy of the build ccrc tried last is not one it sends to the test box (missing, not a plain file, or too large), so it cannot be captured yet.',
     'copy-failed': 'Copying the build ccrc tried last to the test box failed, so it cannot be captured yet: ccrc tries again within the hour.',
     'no-admin-lane': 'No test box is connected for ccrc to copy builds to, so no build can be captured: connect one above.',
+    // Overlord wave 197: never "tries again within the hour". A retry cannot help until the box lets the lane in again.
+    'admin-login-refused': 'The test box refused ccrc\'s admin login when it tried to copy a build there, so no new build can be '
+      + 'captured, and trying again does not help: add the access line the card above shows to the box again, or Disconnect '
+      + 'the box and connect it again. The waiting builds are then captured with no other step.',
   } satisfies Record<BuildCaptureNotSent, string>,
   failed: 'Capture failed, not trusted: ccrc has stopped retrying',
   failedRetrying: (n: number) => `Capture failed (${n} of ${BUILD_CAPTURE_FAIL_CEILING}): ccrc tries again by itself while a session runs it`,
@@ -119,7 +124,9 @@ export function foldBuilds(builds: readonly ClaudeBuildRecord[]): { readonly sho
   };
 }
 
-export function TestBoxBuilds({ band }: { band: TestboxBand }): ReactNode {
+/** `onBlocked` hears the queue's newest not-sent word (`captureBlockedBy`) each time it changes, null when there is none: the
+ *  section hands a refused admin login to the connected card, which shows its access line (overlord wave 197). */
+export function TestBoxBuilds({ band, onBlocked }: { band: TestboxBand; onBlocked?: (w: BuildCaptureNotSent | null) => void }): ReactNode {
   const now = useNow(30_000);
   const [builds, setBuilds] = useState<readonly ClaudeBuildRecord[] | null>(null);
   const [failed, setFailed] = useState(false);
@@ -138,6 +145,7 @@ export function TestBoxBuilds({ band }: { band: TestboxBand }): ReactNode {
 
   const blocked = builds === null ? null : captureBlockedBy(builds);
   const fold = builds === null ? null : foldBuilds(builds);
+  useEffect(() => { onBlocked?.(blocked); }, [blocked, onBlocked]);
 
   const again = (build: string): void => {
     if (sending !== null) return;

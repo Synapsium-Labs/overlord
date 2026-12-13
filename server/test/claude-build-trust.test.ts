@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest';
 import {
   BUILD_CAPTURE_FAIL_CEILING, BUILD_CAPTURE_NOT_SENT_MAP, BUILD_CAPTURE_OUTPUT_MAX, BUILD_CAPTURE_RETRY_MS,
   BUILD_UNTRUSTED_REASONS, CAPTURE_RUNNER_RETRY_MS, CAPTURE_RUNNER_REVISION, buildTrustOf, buildUntrustedSentence, captureBlockedBy,
-  captureGivenUp, captureNextAct, captureRetryAfterMs, captureRunnerLine, captureRunnerRevisionOf, captureStandingOf, capturesToRetry,
+  captureGivenUp, captureLoginStanding, captureNextAct, captureRetryAfterMs, captureRunnerLine, captureRunnerRevisionOf, captureStandingOf, capturesToRetry,
   capturesToRetryForRunner, captureTryOf, givenUpToTell, nextCaptureJob,
   readBuildCaptureResult, readClaudeBuildRecords, unrecordedBuilds, type CapturePassStep, type ClaudeBuildRecord,
 } from '../../shared/claudeBuildTrust.js';
@@ -267,7 +267,7 @@ describe('captureNextAct and captureTryOf: the copy rule (spec §2.2, D7)', () =
   it('a build-absent refusal copies, a copy that placed the build sends again, and a failed copy stops', () => {
     expect(next('build-absent')).toBe('copy');
     expect(next('build-absent', 'copied')).toBe('send');
-    for (const w of ['copy-refused', 'copy-failed', 'no-admin-lane'] as const) expect(next('build-absent', w), w).toBe('stop');
+    for (const w of ['copy-refused', 'copy-failed', 'no-admin-lane', 'admin-login-refused'] as const) expect(next('build-absent', w), w).toBe('stop');
   });
   it('at most one copy a pass: a second build-absent after the copy stops, whatever came before', () => {
     expect(next('build-absent', 'copied', 'build-absent')).toBe('stop');
@@ -275,7 +275,7 @@ describe('captureNextAct and captureTryOf: the copy rule (spec §2.2, D7)', () =
   });
   it('whatever the answers, a pass ends within two sends and one copy', () => {
     const words = ['sent', ...Object.keys(BUILD_CAPTURE_NOT_SENT_MAP)] as CapturePassStep[];
-    for (const first of words) for (const copy of ['copied', 'copy-refused', 'copy-failed', 'no-admin-lane'] as const) for (const second of words) {
+    for (const first of words) for (const copy of ['copied', 'copy-refused', 'copy-failed', 'no-admin-lane', 'admin-login-refused'] as const) for (const second of words) {
       const steps: CapturePassStep[] = [];
       let sends = 0; let copies = 0;
       for (let act = captureNextAct(steps), i = 0; act !== 'stop'; act = captureNextAct(steps), i++) {
@@ -298,9 +298,10 @@ describe('captureNextAct and captureTryOf: the copy rule (spec §2.2, D7)', () =
 });
 
 describe('the not-sent words, each its own (spec §2.5, Table 6)', () => {
-  it('nine words, and the wire reader takes each; a job that went out is still none of them', () => {
+  it('ten words, and the wire reader takes each; a job that went out is still none of them', () => {
     expect(Object.keys(BUILD_CAPTURE_NOT_SENT_MAP).sort()).toEqual([
-      'build-absent', 'busy', 'copy-failed', 'copy-refused', 'no-admin-lane', 'no-runner', 'no-test-box', 'not-started', 'path-refused',
+      'admin-login-refused', 'build-absent', 'busy', 'copy-failed', 'copy-refused', 'no-admin-lane', 'no-runner', 'no-test-box',
+      'not-started', 'path-refused',
     ]);
     for (const w of Object.keys(BUILD_CAPTURE_NOT_SENT_MAP)) {
       expect(readClaudeBuildRecords([rec('2.1.321', { lastAttemptAt: 5, notSent: w as ClaudeBuildRecord['notSent'] })])?.[0]?.notSent, w).toBe(w);
@@ -308,5 +309,33 @@ describe('the not-sent words, each its own (spec §2.5, Table 6)', () => {
     }
     expect(readClaudeBuildRecords([{ ...rec('2.1.321'), notSent: 'copied' }])).toBeNull();
     expect(readClaudeBuildRecords([{ ...rec('2.1.321'), notSent: 'sent' }])).toBeNull();
+  });
+});
+
+// Overlord wave 197 (capture-new-builds-stall): whether the test box lets the admin lane in, read from the queue's newest try
+// alone. Its one asker is the capture lane's item (`server/src/coord/captureLoginItem.ts`): raised on `refused`, settled on `through`,
+// and left as it stands on `unmeasured`, so a box or agent link that is down for a pass neither settles nor raises it.
+describe('captureLoginStanding: does the box let the admin lane in (overlord wave 197)', () => {
+  const tried = (notSent: ClaudeBuildRecord['notSent'], at = 5): ClaudeBuildRecord => rec('2.1.341', { lastAttemptAt: at, notSent });
+  it('the newest try refused at the login: refused', () => {
+    expect(captureLoginStanding([tried('admin-login-refused')])).toBe('refused');
+    expect(captureLoginStanding([tried('admin-login-refused', 9), rec('2.1.339', { lastAttemptAt: 5, attempts: 1 })]), 'the newest try wins').toBe('refused');
+  });
+  it('a job that went out, or a copy that placed the build before the box asked again: through', () => {
+    expect(captureLoginStanding([tried(null)])).toBe('through');
+    expect(captureLoginStanding([tried('build-absent')]), 'a pass ends on build-absent only after a copy that placed the build').toBe('through');
+    expect(captureLoginStanding([tried('admin-login-refused', 5), rec('2.1.345', { lastAttemptAt: 9, attempts: 1 })])).toBe('through');
+    expect(captureLoginStanding([tried('admin-login-refused', 5), rec('2.1.302', { capture: 'pass', lastAttemptAt: 9, attempts: 1 })]),
+      'a sent try whose row has its verdict since is still the newest try').toBe('through');
+  });
+  it('every other word says nothing about the login, and no try at all is unmeasured', () => {
+    const others = Object.keys(BUILD_CAPTURE_NOT_SENT_MAP).filter((w) => w !== 'admin-login-refused' && w !== 'build-absent');
+    expect(others.sort()).toEqual(['busy', 'copy-failed', 'copy-refused', 'no-admin-lane', 'no-runner', 'no-test-box', 'not-started', 'path-refused']);
+    for (const w of others) {
+      expect(captureLoginStanding([tried(w as ClaudeBuildRecord['notSent'])]), w).toBe('unmeasured');
+      expect(captureLoginStanding([tried('admin-login-refused', 5), tried(w as ClaudeBuildRecord['notSent'], 9)]), `${w} after a refusal`).toBe('unmeasured');
+    }
+    expect(captureLoginStanding([])).toBe('unmeasured');
+    expect(captureLoginStanding([rec('2.1.341')]), 'never tried').toBe('unmeasured');
   });
 });

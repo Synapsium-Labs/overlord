@@ -118,6 +118,10 @@ export type ItemAction =
   // Temp-root cleanup spec 2026-12-02 §7: the cleanup fell back to the strict checkout rule. It names nothing to act on;
   // the item settles itself once neither half of the stop stands.
   | { verb: 'temp-cleanup-stop' }
+  // Overlord wave 197 (capture-new-builds-stall): the test box refuses the admin lane's login, so no new Claude Code build can be
+  // copied to it for its capture. One open item at a time; the capture lane settles it once a capture gets through again, so it
+  // names nothing to act on and no run.
+  | { verb: 'testbox-login-refused' }
   // Programme lifecycle W2 (D-8987, spec §8): the programme's coordinator proposes its end; the operator's `act` confirms it
   // (behind a step-up) and `decline` keeps it open. It names no run, so it abandons none; the programme is the item's own.
   | { verb: 'end-programme'; outcome: 'done' | 'abandoned' }
@@ -144,6 +148,9 @@ export const isDiskLaneStallAction = (a: ItemAction | null): a is DiskLaneStallA
 /** The temp-root cleanup stop's verb, the one spelling its readers bind (spec 2026-12-02 §7). */
 export const TEMP_CLEANUP_STOP_VERB = 'temp-cleanup-stop' as const;
 export const isTempCleanupStopAction = (a: ItemAction | null): boolean => a !== null && a.verb === TEMP_CLEANUP_STOP_VERB;
+/** The refused test box login's verb, the one spelling its readers bind (overlord wave 197). */
+export const TESTBOX_LOGIN_REFUSED_VERB = 'testbox-login-refused' as const;
+export const isTestboxLoginRefusedAction = (a: ItemAction | null): boolean => a !== null && a.verb === TESTBOX_LOGIN_REFUSED_VERB;
 /** The untrusted-build action's verb, the one spelling its readers bind (approvals PR 2, Task 2.2). */
 export const UNTRUSTED_BUILD_VERB = 'untrusted-build' as const;
 export type UntrustedBuildAction = Extract<ItemAction, { verb: 'untrusted-build' }>;
@@ -253,6 +260,7 @@ export function parseItemAction(text: string): ItemAction | null {
     return lane === null || reason === null ? null : { verb: DISK_LANE_STALL_VERB, lane, reason };
   }
   if (o['verb'] === TEMP_CLEANUP_STOP_VERB) return { verb: TEMP_CLEANUP_STOP_VERB };
+  if (o['verb'] === TESTBOX_LOGIN_REFUSED_VERB) return { verb: TESTBOX_LOGIN_REFUSED_VERB };
   if (o['verb'] === END_PROGRAMME_VERB) {
     return o['outcome'] === 'done' || o['outcome'] === 'abandoned' ? endProgrammeAction(o['outcome']) : null;
   }

@@ -27,18 +27,19 @@ export const CLAUDE_BUILD_SOURCE_MAP: Record<ClaudeBuildSource, true> = { rig: t
  *  `no-test-box`: no box answers. `no-runner`: the box has no capture runner. `build-absent`: the box holds no checked copy of
  *  the build, and the copy that follows it (below) did not change that. `path-refused`: the box's write guard refused a path
  *  the capture would write. `not-started`: the frame never left the server (the agent link was down). `busy`: the fleet agent
- *  is waiting on another capture. The copy's own three: `copy-refused` (the fleet's copy is not one ccrc sends: absent, not a
- *  regular file, or over the size cap), `copy-failed` (it did not arrive intact, or the lane failed on the way) and
- *  `no-admin-lane` (no admin lane is connected to carry it). A job that went out and got no answer is not one of these: it
- *  was sent, and counts as an attempt. */
+ *  is waiting on another capture. The copy's own four: `copy-refused` (the fleet's copy is not one ccrc sends: absent, not a
+ *  regular file, or over the size cap), `copy-failed` (it did not arrive intact, or the lane failed on the way),
+ *  `no-admin-lane` (no admin lane is connected to carry it) and `admin-login-refused` (overlord wave 197: the box refused the
+ *  lane's own login, its access key or its host key, which no retry changes until the operator acts on the Test box card). A
+ *  job that went out and got no answer is not one of these: it was sent, and counts as an attempt. */
 export type BuildCaptureNotSent =
   | 'no-test-box' | 'no-runner' | 'build-absent' | 'path-refused' | 'not-started' | 'busy'
   | BuildCopyFailure;
 
 /** Why the copy of a build to the test box did not place it (spec §2.2): the not-sent words a failed copy leaves. */
-export type BuildCopyFailure = 'copy-refused' | 'copy-failed' | 'no-admin-lane';
+export type BuildCopyFailure = 'copy-refused' | 'copy-failed' | 'no-admin-lane' | 'admin-login-refused';
 const BUILD_COPY_FAILURE_MAP: Record<BuildCopyFailure, true> = {
-  'copy-refused': true, 'copy-failed': true, 'no-admin-lane': true,
+  'copy-refused': true, 'copy-failed': true, 'no-admin-lane': true, 'admin-login-refused': true,
 };
 
 export const BUILD_CAPTURE_NOT_SENT_MAP: Record<BuildCaptureNotSent, true> = {
@@ -266,12 +267,34 @@ export function captureTryOf(steps: readonly CapturePassStep[]): BuildCaptureTry
  *  to an older queued build's refusal, one the fleet no longer held). The console says it, so the operator is never left
  *  waiting on a capture that cannot happen. */
 export function captureBlockedBy(records: readonly ClaudeBuildRecord[]): BuildCaptureNotSent | null {
+  return newestTry(records)?.notSent ?? null;
+}
+
+/** The row the queue tried last, sent or not; null when no row was ever tried. */
+function newestTry(records: readonly ClaudeBuildRecord[]): ClaudeBuildRecord | null {
   let last: ClaudeBuildRecord | null = null;
   for (const r of records) {
     if (r.lastAttemptAt === null) continue;
     if (last === null || r.lastAttemptAt > (last.lastAttemptAt ?? 0)) last = r;
   }
-  return last?.notSent ?? null;
+  return last;
+}
+
+/** Whether the test box lets the admin lane in, as far as the queue's newest try shows (overlord wave 197). */
+export type CaptureLoginStanding = 'refused' | 'through' | 'unmeasured';
+const CAPTURE_LOGIN_STANDING_MAP: Record<CaptureLoginStanding, true> = { refused: true, through: true, unmeasured: true };
+export const CAPTURE_LOGIN_STANDINGS = Object.keys(CAPTURE_LOGIN_STANDING_MAP) as CaptureLoginStanding[];
+
+/** THE LOGIN STANDING, read from the queue's newest try alone. `refused`: that try's copy was refused at the box's login.
+ *  `through`: a job went out, or the try ended on `build-absent`, which a pass reaches only after a copy that placed the build
+ *  (`captureNextAct`). `unmeasured`: no try, or one that stopped before the lane logged in or for another reason (the box or the
+ *  agent link was down, the fleet's copy was refused, a copy failed on the way). Its one asker is the capture lane's item
+ *  (`server/src/coord/captureLoginItem.ts`), which an `unmeasured` pass neither raises nor settles. */
+export function captureLoginStanding(records: readonly ClaudeBuildRecord[]): CaptureLoginStanding {
+  const last = newestTry(records);
+  if (last === null) return 'unmeasured';
+  if (last.notSent === 'admin-login-refused') return 'refused';
+  return last.notSent === null || last.notSent === 'build-absent' ? 'through' : 'unmeasured';
 }
 
 // ── the job and its answer ───────────────────────────────────────────────────────────────────────────────────────

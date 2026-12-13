@@ -247,4 +247,36 @@ describe('the build list (D-8289)', () => {
     await settle();
     expect(document.querySelector('[data-testbox="builds-blocked"]')).toBeNull();
   });
+
+  // Overlord wave 197 (capture-new-builds-stall): for ten days the box refused the admin lane's login, and this card said the
+  // copy failed and ccrc would try again within the hour. The refusal now says what it is and what the operator does.
+  it('a refused admin login is never a failed copy ccrc retries: it names the refusal and the card\'s access line', async () => {
+    stub(() => json({ ok: true, claudeBuilds: [rec('2.1.346', { lastAttemptAt: 9, notSent: 'admin-login-refused' }), ...BUILDS.slice(2)] }));
+    render(<TestBoxBuilds band="laptop" />);
+    await settle();
+    const said = document.querySelector('[data-testbox="builds-blocked"]')!;
+    expect(said).toHaveTextContent(T.blocked['admin-login-refused']);
+    expect(T.blocked['admin-login-refused']).not.toBe(T.blocked['copy-failed']);
+    expect(T.blocked['admin-login-refused']).not.toMatch(/tries again within the hour/);
+    expect(T.blocked['admin-login-refused']).toMatch(/refused/);
+    expect(T.blocked['admin-login-refused']).toMatch(/access line/);
+    expect(T.blocked['admin-login-refused']).toMatch(/connect/i);
+    expect(T.notSent['admin-login-refused']).not.toBe(T.notSent['copy-failed']);
+    expect(rowOf('2.1.346')).toHaveTextContent(T.notSentSaid);
+  });
+
+  it('tells the section what the newest try says, and again when a fresh list says otherwise', async () => {
+    const failed = rec('2.1.321', { capture: 'fail', attempts: 1, verdictAt: 1, fails: 3, output: 'replay: 1 failed' });
+    stub((url) => (url.endsWith('/capture')
+      ? json({ ok: true, claudeBuilds: [rec('2.1.346', { lastAttemptAt: 99, attempts: 1 }), rec('2.1.321', { attempts: 1 })] })
+      : json({ ok: true, claudeBuilds: [rec('2.1.346', { lastAttemptAt: 9, notSent: 'admin-login-refused' }), failed] })));
+    const seen: (string | null)[] = [];
+    render(<TestBoxBuilds band="laptop" onBlocked={(w) => seen.push(w)} />);
+    await settle();
+    expect(seen.at(-1)).toBe('admin-login-refused');
+    fireEvent.click(within(rowOf('2.1.321')).getByRole('button', { name: T.again }));
+    await settle();
+    expect(seen.at(-1)).toBeNull();
+    expect(seen.filter((w) => w === 'admin-login-refused'), 'said once per change, not once per render').toHaveLength(1);
+  });
 });

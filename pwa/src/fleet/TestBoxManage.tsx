@@ -98,6 +98,9 @@ export interface TestBoxManageProps {
   runsInProgress?: number;
   /** An access key act left something to say beyond this card's life (D-8337): Revoke's end, or a line to remove by hand. */
   onKeyNotice?: (n: TestboxKeyNotice) => void;
+  /** The build list's newest try was refused at the box's login (overlord wave 197): the card shows its access line, as after
+   *  an act the box refused, since the capture lane's copy records no act. */
+  loginRefused?: boolean;
   /** Tests only: the step-up's seams. */
   stepUpDeps?: StepUpDeps;
   /** Tests only: the cadence while a long act runs. */
@@ -123,7 +126,7 @@ function refusalKeysOf(err: unknown): string[] {
 }
 
 export function TestBoxManage(p: TestBoxManageProps): ReactNode {
-  const { band, onChanged, onReplaced, fleetRows = null, onFleetChanged, boxRelease = null, runsInProgress = 0, onKeyNotice, stepUpDeps, runningPollMs } = p;
+  const { band, onChanged, onReplaced, fleetRows = null, onFleetChanged, boxRelease = null, runsInProgress = 0, onKeyNotice, loginRefused = false, stepUpDeps, runningPollMs } = p;
   const admin = useTestboxAdmin({ runningPollMs });
   const stepUp = useStepUp(ASSUME_FRESH, stepUpDeps);
   const line = useResultLine();
@@ -201,7 +204,7 @@ export function TestBoxManage(p: TestBoxManageProps): ReactNode {
   const running = act?.outcome === 'running';
   const phased = act !== null && Object.hasOwn(TESTBOX_PHASED_SUB_MAP, act.sub) ? (act.sub as TestboxPhasedSub) : null;
   const busy = admin.busy || checking || running;
-  const rawBlocked = blockedOf(status);
+  const rawBlocked = blockedOf(status, loginRefused);
   // A lost access key the operator has just fixed and checked stops blocking until the status says otherwise.
   const blocked = accessChecked && rawBlocked?.kind === 'access' ? null : rawBlocked;
   const hostKeyHeld = blocked?.kind === 'host-key';

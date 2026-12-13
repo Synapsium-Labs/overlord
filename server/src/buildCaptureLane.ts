@@ -26,7 +26,9 @@
 // THE COPY (capture runner spec 2026-11-22 §2.2, D7). A box that holds no checked copy of the build refuses the capture
 // `build-absent`; the pass then copies the fleet's own copy over the admin lane (`BuildCopyTransport`) and sends the capture
 // again. WHEN is `shared/claudeBuildTrust.ts#captureNextAct`'s decision, read after each act; this file only carries it out,
-// and no adapter sequences two ops.
+// and no adapter sequences two ops. A copy the box refused at the lane's own login (`admin-login-refused`, overlord wave 197)
+// is the operator's to clear on the Test box card: each pass, and again once its try is recorded, the lane raises ONE Waiting
+// on you item for it while none is open and settles it once a capture gets through (`coord/captureLoginItem.ts` decides).
 //
 // NO VERDICT IS NOT A FAILURE. A box that is not there, a runner that is not built, a throw or an answer off its shape keeps
 // the build `queued`, its retry clock stamped, so it is tried again after the spacing. ONLY A JOB THAT WENT OUT IS AN
@@ -67,6 +69,7 @@ import { FRAMES_PARTS, readFramesCaptureResult } from '../../shared/framesResult
 import { framesShapeToStore } from '../../shared/framesStanding.js';
 import { framesScan } from '../../shared/framesScan.mjs';
 import type { SecretMasker } from './accounts/mask.js';
+import { CAPTURE_LOGIN_ITEM_PROGRAMME, captureLoginItemMoves, openCaptureLoginItems } from './coord/captureLoginItem.js';
 import type { WatcherCoordPort } from './coord/ports.js';
 import {
   openUntrustedBuildItems, UNTRUSTED_BUILD_ITEM_PROGRAMME, untrustedBuildItemsToRaise, untrustedBuildItemsToSettle,
@@ -159,6 +162,7 @@ export class BuildCaptureLane {
     }
     this.settleItems(coord, records, at);
     this.raiseItems(coord, records, versions, at);
+    this.loginItem(coord, records, at);
     const transport = d.buildCapture;
     const build = transport === undefined ? null : nextCaptureJob(records, at, versions);
     if (transport === undefined) return;
@@ -177,6 +181,8 @@ export class BuildCaptureLane {
       steps.push(answer.kind === 'unavailable' && answer.why !== 'unanswered' && answer.why !== 'recipe-not-run' ? answer.why : 'sent');
     }
     if (!coord.markClaudeBuildAttempt(build, at, captureTryOf(steps))) return;
+    // The try just recorded is the queue's newest: the refused-login item moves on it in this pass, not the next.
+    this.loginItem(coord, coord.claudeBuilds(), at);
     if (answer === null || answer.kind === 'unavailable') return;
     const result = readBuildCaptureResult(answer.result, build);
     if (result === null) {
@@ -306,6 +312,20 @@ export class BuildCaptureLane {
       for (const input of untrustedBuildItemsToRaise(open, records, versions)) coord.raiseItem(input, at, 'ccrc');
     } catch (err) {
       console.warn(`ccrc-server: build capture: an untrusted-build item was not raised (${err instanceof Error ? err.message : String(err)}) — the next pass retries`);
+    }
+  }
+
+  /** The refused test box login's item (overlord wave 197): L1's `captureLoginItemMoves` decides from the queue's newest try,
+   *  and this settles and raises what it names, with no await between the read and the raise. A move that is refused (the item
+   *  moved meanwhile) is left; a raise or a read that throws is logged, and a later pass retries it. */
+  private loginItem(coord: NonNullable<BuildCaptureLaneDeps['coord']>, records: readonly ClaudeBuildRecord[], at: number): void {
+    try {
+      const open = openCaptureLoginItems(coord.itemsFor(CAPTURE_LOGIN_ITEM_PROGRAMME, at).open);
+      const moves = captureLoginItemMoves(open, records);
+      for (const s of moves.settle) coord.moveItem(s.id, 'settle', 'ccrc', { note: s.note }, at, { programmeHasOpenRun: false });
+      if (moves.raise !== null) coord.raiseItem(moves.raise, at, 'ccrc');
+    } catch (err) {
+      console.warn(`ccrc-server: build capture: the refused-login item was not moved (${err instanceof Error ? err.message : String(err)}) — the next pass retries`);
     }
   }
 

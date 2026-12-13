@@ -111,13 +111,48 @@ operator to place. `key-rotate` logs in with the refused key, so it is refused t
 
 ## 2. The fix
 
-<!-- Written once the coordinator rules on mail 61873 (ruling 2). -->
+The coordinator ruled (mail 61884): re-placing the access line is the operator's act, raised as item 1165; the product
+change is option A, in this pull request. A refused login is its own word, never a failed copy; the console names it and
+the operator's remedy; one Waiting on you item is raised for it and settles itself; each guard has a test that goes red
+without it. It uses the existing item raiser and the capture lane as the one owner, with no second mechanism. Built
+red-first: the first run of the new and changed server tests failed in five files (10 tests), before any source changed.
+
+| Where | What changed |
+|---|---|
+| `shared/claudeBuildTrust.ts` | A tenth not-sent word, `admin-login-refused`, among the copy's own (`BuildCopyFailure`). Like `copy-failed`, the copy rule stops on it and counts no attempt; unlike it, no retry can cure it. `captureLoginStanding` reads the queue's newest try: `refused` when it was refused at the login; `through` when it was sent, or refused `build-absent`, which a pass reaches only after a copy that placed the build; `unmeasured` otherwise. `captureBlockedBy` and the standing share one selection of the newest try. |
+| `server/src/testboxBuildCopy.ts` | The copy adapter maps the admin lane's `auth-refused`, `host-key-changed` and `host-key-unknown` to `admin-login-refused`, not `copy-failed`. Its log line still prints the lane's own code beside the recorded word. |
+| `server/src/coord/schema.ts` | Migration 172 rebuilds `claude_builds`, as entry 124 did, so the `notSent` CHECK admits the tenth word. Every row is copied as it stands. |
+| `shared/ledgers.ts`, `server/src/coord/askClass.ts` | A new item action, `testbox-login-refused`, with no fields, read by `parseItemAction`, classed O4 (credentials and access). |
+| `server/src/coord/captureLoginItem.ts` (new) | The item's decider (L1, pure), beside the untrusted-build item: raise one on `refused` while none is open, settle every open one on `through` with a note, nothing on `unmeasured` or an unread list. The item is a `do`, needed `soon` (no push), on the Overlord's programme. Its words name the Test box card, Show the access line, Check and the reconnect, and no host, address or key. |
+| `server/src/buildCaptureLane.ts` | The lane moves the item at the head of each pass and again right after it records a try, from a fresh read, so the item is raised in the pass the refusal happens and settled in the pass a capture gets through. It raises and settles through `CoordStore`'s `raiseItem` and `moveItem`, the untrusted-build item's own calls. |
+| `pwa/src/fleet/TestBoxBuilds.tsx` | The row says "not sent, the test box refused ccrc's admin login". The queue's line names the refusal, the card's access line and a reconnect, and never says ccrc tries again within the hour. The list tells its section the newest not-sent word. |
+| `pwa/src/fleet/TestBoxSection.tsx`, `TestBoxManage.tsx`, `testboxAdminWords.ts` | The section hands a refused login to the connected card, and `blockedOf` shows the card's access block for it, below a changed host key and never over a running act. The copy records no admin act, so before this the card never showed that block for it. Show the access line, then Check, clears it as it clears a refused act. |
+
+What each test pins, each measured red against a mutant of its guard and green again once the mutant was reverted:
+
+- the copy adapter's three login codes map to the new word; every other code still maps as before;
+- the copy rule stops on the word, and `captureLoginStanding` gives each answer for each kind of newest try;
+- the migration adds the word, keeps every row and refuses nothing it allowed before;
+- the decider raises once, never while one is open, settles on `through`, and moves nothing on `unmeasured` or an unread
+  list. Mutants of each branch go red;
+- the lane, through the real store, records the refusal with no attempt counted and raises one item in the first pass
+  and none in later ones. Its item stays open while the box is down, and settles in the pass whose capture got through,
+  with the next build then captured too. An item raised from the pass head, when the try was recorded before a restart,
+  goes red without the head call. Removing the call after the recorded try reds the raise and the settle;
+- the console's row and queue words, the list's report to its section, the card's access block from that report alone,
+  and the section's hand-off. Mutants of `blockedOf`'s new line, the list's callback and the section's hand-off each go
+  red.
+
+Guards that read the whole tree were updated for the new entry and the new verb: the class census and the raise census
+(`server-item-class`), the schema version pins (`coord-db`), the cleanup stop's own entry pin (it read the last entry,
+which is now 172), and a runtime list beside `CaptureLoginStanding` for wire totality.
 
 ## 3. What the operator does, and what follows
 
 **The one act no product step can do:** place the admin lane's access line on the box again for this fleet host, by the
 test box card's access line (which `key` re-derives with the new host's address) placed on the box by hand, or by a
-reconnect. The coordinator takes it to the operator (mail 61873).
+reconnect. The coordinator raised it to the operator as item 1165. Once this pull request is live, the console says the same
+by itself: the Test box card shows its access line, and the item the lane raises names the act.
 
 **What follows with no further step:** each queued build is sent on its next pass, about an hour after its last try. The
 box refuses it `build-absent`, the copy now places it, the capture is sent again, revision 2 judges it, and it passes (as
@@ -127,10 +162,26 @@ and none was given up.
 
 ## 4. Departures
 
-None yet.
+By slug; none needed a number.
+
+- **`login-word-takes-host-key-refusals`.** The ruling named a lasting refusal distinct from `build-absent`. The word
+  covers both host-key refusals as well as `auth-refused`: each stops every copy until the operator acts on the card, and
+  none is cured by a retry. A changed host key still shows the card's own host-key block first.
+- **`login-item-in-coord`.** The item's decider sits in `server/src/coord/`, beside the untrusted-build item, not at the top
+  of `server/src` beside the disk-lane item. The ring table places a new top-level file only by a row in the architecture
+  spec, which this pull request may not edit. The directory row places a file under `coord/`.
 
 ## 5. Known limits
 
 - **The `from=` mechanism is the best fit, not a measurement** (section 1.3). A box-side read would settle it.
 - **The verdict rows were not read.** The builds list is session-only, and a worker holds no session. Facts (b) and (c) are
   derived from the logs and the queue's rules.
+- **The item settles on any capture that gets through,** including one of a build the box already holds, which needs no
+  copy and no login. If the login is still refused, the next build that needs a copy raises a new item.
+- **The card reads the refusal from the queue's newest try.** After the operator's Check passes, the build list still
+  says the login was refused until the queue's next try, within the hour. A card mounted again in that window shows the
+  access block again, until that try gets through.
+- **A host key the box does not know** (`host-key-unknown`) shows the access block, whose words speak of the access key.
+- **An older server after a rollback** opens the rebuilt table under rule 3 of `db.ts`. It reads the new word as no reason,
+  and every word it writes is still allowed. Its item parser does not know the new action and reads it as none, so the
+  item stands as a plain item with nothing to settle it by itself.

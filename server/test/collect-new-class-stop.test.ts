@@ -104,8 +104,10 @@ const fresh = (): CoordStore => new CoordStore(openCoordDb(path.join(mkTmp('ccrc
 
 describe('collect_new_class_stop', () => {
   it('is one entry: the table and its one seed row, clear', () => {
-    expect(MIGRATIONS.filter((m) => m.includes('collect_new_class_stop')).length).toBe(1);
-    expect(MIGRATIONS.at(-1)).toContain('INSERT INTO collect_new_class_stop (id, cause, at) VALUES (1, NULL, NULL)');
+    const own = MIGRATIONS.filter((m) => m.includes('collect_new_class_stop'));
+    expect(own.length).toBe(1);
+    // Its own entry, wherever it sits: a later migration (overlord wave 197's rebuild, entry 172) follows it.
+    expect(own[0]).toContain('INSERT INTO collect_new_class_stop (id, cause, at) VALUES (1, NULL, NULL)');
   });
 
   it('reads clear on a new database; the first stop stands; a clear stamps its instant', () => {

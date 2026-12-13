@@ -5614,6 +5614,38 @@ export const MIGRATIONS: readonly string[] = [
   );
   INSERT INTO collect_new_class_stop (id, cause, at) VALUES (1, NULL, NULL);
   `,
+
+  // ── 172: user_version 171 -> 172 ──────────────────────────────────────────
+  // Overlord wave 197 (`docs/superpowers/programs/overlord/capture-new-builds-stall.md`): the test box refusing the admin
+  // lane's own login gets its own not-sent word, `admin-login-refused`, instead of folding into `copy-failed` (which the
+  // console read as a failure ccrc retries within the hour), so `claude_builds.notSent`'s CHECK widens to
+  // `shared/claudeBuildTrust.ts#BUILD_CAPTURE_NOT_SENT_MAP`'s ten words. SQLite cannot alter a CHECK, so the table is rebuilt
+  // as entry 124 rebuilt it: the same columns in the same order, every row copied as it stands, the old table dropped and the
+  // new one renamed. No index, trigger, view or foreign key names `claude_builds`. An older build opening a file at this
+  // entry's version takes `db.ts` rule 3 (it warns, reads as-is and migrates nothing): it reads the word as no reason
+  // (`claudeBuildsStore.ts#claudeBuildRecords`), and every word it writes is still allowed. The slot is POSITIONAL (main may be
+  // ahead): whoever lands later renumbers; RE-MEASURE before merge (it must print 171 before this entry is counted):
+  //     git show origin/main:server/src/coord/schema.ts | grep -c '^  // ── [0-9]*: user_version'
+  `
+  CREATE TABLE claude_builds_172 (
+    build         TEXT    PRIMARY KEY,
+    source        TEXT    NOT NULL CHECK (source IN ('rig', 'fleet')),
+    capture       TEXT    NOT NULL CHECK (capture IN ('queued', 'pass', 'fail')),
+    cwd           INTEGER NOT NULL DEFAULT 0,
+    seenAt        INTEGER NOT NULL,
+    attempts      INTEGER NOT NULL DEFAULT 0,
+    lastAttemptAt INTEGER,
+    notSent       TEXT    CHECK (notSent IS NULL OR notSent IN ('no-test-box', 'no-runner', 'build-absent', 'path-refused',
+                    'not-started', 'busy', 'copy-refused', 'copy-failed', 'no-admin-lane', 'admin-login-refused')),
+    verdictAt     INTEGER,
+    output        TEXT,
+    fails         INTEGER NOT NULL DEFAULT 0
+  );
+  INSERT INTO claude_builds_172 (build, source, capture, cwd, seenAt, attempts, lastAttemptAt, notSent, verdictAt, output, fails)
+    SELECT build, source, capture, cwd, seenAt, attempts, lastAttemptAt, notSent, verdictAt, output, fails FROM claude_builds;
+  DROP TABLE claude_builds;
+  ALTER TABLE claude_builds_172 RENAME TO claude_builds;
+  `,
 ];
 
 /** The version this build writes. `MIGRATIONS.length` and nothing else: a

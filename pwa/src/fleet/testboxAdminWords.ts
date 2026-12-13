@@ -545,10 +545,13 @@ export type TestboxBlocked =
 const FAILURE_SUBS: ReadonlySet<string> = new Set(['repair', 'apply-release', 'settings-box', 'settings-fleet', 'disconnect']);
 const ACCESS_CODES: ReadonlySet<string> = new Set(['no-access-key', 'auth-refused']);
 
-/** One blocked line for a status, or null: read from the status the verb wrote, never inferred. */
-export function blockedOf(status: TestboxAdminStatus): TestboxBlocked | null {
+/** One blocked line for a status, or null: read from the status the verb wrote, never inferred. `loginRefused` is the one fact
+ *  read from elsewhere (overlord wave 197): the build list's newest try, whose copy the box refused at the admin lane's login.
+ *  That copy records no act, so it blocks as a lost access key does, below a changed host key and never over a running act. */
+export function blockedOf(status: TestboxAdminStatus, loginRefused = false): TestboxBlocked | null {
   if (status.hostKey === 'changed') return { kind: 'host-key' };
   const act = status.act;
+  if (loginRefused && act?.outcome !== 'running') return { kind: 'access' };
   if (act === null || act.outcome !== 'failed') return null;
   if (act.code !== null && ACCESS_CODES.has(act.code)) return { kind: 'access' };
   if (!FAILURE_SUBS.has(act.sub)) return null;
