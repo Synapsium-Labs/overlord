@@ -11,7 +11,7 @@ import { assertNoRealTool } from './containedTools.js';
 import { itLinux, itDarwin } from './platformFixtures.js';
 import { installFixtureTree, installVersionedTree, keepDigest } from './installTreeFixture.js';
 import { NO_DIST, PN_OLD_VERSION, PN_PIN_VERSION, npmRan, plantPrivateNode, writeDotNode } from './privateNodeFixture.js';
-import { here, REPO, realPath, BASH, treeRoot, ccrcIn, placed, healthyDoctorBox, freshBox, ccrcEnv, runInstall, itInstalls, SHA256_TOOL, pathWithout, read, strays, gitInit, type Result } from './ccrc-installFixture.js';
+import { here, REPO, realPath, BASH, treeRoot, ccrcIn, placed, healthyDoctorBox, freshBox, ccrcEnv, runInstall, itInstalls, installBudgetMs, SHA256_TOOL, pathWithout, read, strays, gitInit, type Result } from './ccrc-installFixture.js';
 
 removeTmpFixturesEachTest();
 
@@ -574,7 +574,8 @@ describe('ccrc install: the versioned tree (W6 Task 2)', () => {
     expect(existsSync(join(home, 'npm-argv')), 'npm ci ran').toBe(false);
     expect(readlinkSync(join(home, 'ccrc'))).toBe(vroot(home, 'v9.9.0'));
     expect(treeBytes(vroot(home, 'v9.9.0'))).toEqual(running);
-  });
+    // One install a row; a `.each` table cannot open through `itInstalls`, so it takes the count's bound (budget-1).
+  }, installBudgetMs(1));
 
   itInstalls(1)('a re-run from the version ~/ccrc points at: the pre-W6 sentence, no copy, no npm ci, no flip — and the stamp comes from the version\'s own kept copy', () => {
     const home = mkTmp('ccrc-install-ver-rerun-');
@@ -622,7 +623,7 @@ describe('ccrc install: the versioned tree (W6 Task 2)', () => {
     expect(readlinkSync(join(inc, 'ccrc'))).toBe(vroot(inc, 'v9.9.1'));
   });
 
-  it('an npm ci that fails leaves ~/ccrc where it was — the flip is the LAST act of _inst_tree', () => {
+  itInstalls(1)('an npm ci that fails leaves ~/ccrc where it was — the flip is the LAST act of _inst_tree', () => {
     const home = freshBox('ccrc-install-ver-npmfail-');
     installVersionedTree(home, 'v9.9.0', { stamp: { sha: '9'.repeat(40), version: 'v9.9.0' } });
     shipStamp(treeRoot(home), 'b'.repeat(40), 'v9.9.1');
@@ -655,7 +656,7 @@ describe('ccrc install: the versioned tree (W6 Task 2)', () => {
       'a version whose re-placement died still carries the digest of the bytes it replaced').toBe(false);
   });
 
-  it('refuses to place or flip over a ~/ccrc this ccrc did not make — a foreign link, a regular file — and touches neither it nor the versions root', () => {
+  itInstalls(2)('refuses to place or flip over a ~/ccrc this ccrc did not make — a foreign link, a regular file — and touches neither it nor the versions root', () => {
     const home = freshBox('ccrc-install-ver-foreign-');
     mkdirSync(join(home, 'elsewhere'));
     symlinkSync(join(home, 'elsewhere'), join(home, 'ccrc'));
@@ -1241,7 +1242,7 @@ describe('ccrc install: the versioned tree (W6 Task 2)', () => {
   // (the one this run is placing), and another run's automatic GC removes a
   // complete one that nothing protects yet. `_plat_ln_swap` never checks its
   // target, so the flip measures it again (D-3456).
-  it('a new version removed before the flip — a prune beside a plain install — is refused, and ~/ccrc keeps the version it names (W6 Task 5)', () => {
+  itInstalls(1)('a new version removed before the flip — a prune beside a plain install — is refused, and ~/ccrc keeps the version it names (W6 Task 5)', () => {
     const home = freshBox('ccrc-install-w6-vanished-');
     installVersionedTree(home, 'v9.9.0', { stamp: { sha: '9'.repeat(40), version: 'v9.9.0' } });
     shipStamp(treeRoot(home), 'b'.repeat(40), 'v9.9.1');

@@ -335,8 +335,9 @@ describe('defaults-1: the settings-defaults census', () => {
 // ── I: what a fresh install writes, measured ───────────────────────────────────────────────────────────────────────
 const listing = (dir: string): string[] => (existsSync(dir) ? readdirSync(dir).sort() : []);
 /** Two installs (or two settings reads and two doctor runs) in one hook or case. The family's formula, `installBudgetMs(2)`,
- *  is written from a hosted runner's figures; measured here, the two installs of the hook outran its 45 s on a loaded fleet
- *  box (the test slice's local fallback), so this census takes three times the formula. A bound, not a watchdog. */
+ *  is written from a hosted runner's figures; measured here, the two installs of the hook outran its 45 s of the time on a
+ *  loaded fleet box (the test slice's local fallback), so this census takes three times the formula (80 s since follow-up
+ *  budget-1, D-9623). A bound, not a watchdog. */
 const CENSUS_BUDGET_MS = 3 * installBudgetMs(2);
 const present = (entries: string[], key: string): boolean =>
   key.endsWith('-') ? entries.some((e) => e.startsWith(key)) : entries.includes(key);

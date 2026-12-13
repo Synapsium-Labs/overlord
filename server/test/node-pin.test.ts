@@ -6,7 +6,7 @@ import { describe, it, expect } from 'vitest';
 import { readFileSync, existsSync, copyFileSync, mkdirSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { removeTmpFixturesEachTest } from './tmpHelpers.js';
-import { REPO, freshBox, runInstall, treeFile, versionDir } from './ccrc-installFixture.js';
+import { REPO, freshBox, runInstall, itInstalls, treeFile, versionDir } from './ccrc-installFixture.js';
 
 removeTmpFixturesEachTest();
 
@@ -49,7 +49,7 @@ describe('deploy/node-pin.conf reaches a placed tree', () => {
     copyFileSync(PIN, treeFile(home, `deploy/${name}`));
   };
 
-  it('the real _inst_tree places it byte-identical in the version tree', () => {
+  itInstalls(1)('the real _inst_tree places it byte-identical in the version tree', () => {
     const home = freshBox('ccrc-node-pin-placed-');
     plant(home, 'node-pin.conf');
     const r = runInstall(home);
@@ -59,7 +59,7 @@ describe('deploy/node-pin.conf reaches a placed tree', () => {
     expect(readFileSync(out)).toEqual(readFileSync(PIN));
   });
 
-  it('control: the same file named node-pin.env is excluded by the install (why the pin is .conf)', () => {
+  itInstalls(1)('control: the same file named node-pin.env is excluded by the install (why the pin is .conf)', () => {
     const home = freshBox('ccrc-node-pin-env-');
     plant(home, 'node-pin.env');
     const r = runInstall(home);

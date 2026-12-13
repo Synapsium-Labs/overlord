@@ -63,7 +63,7 @@ describe('ccrc install: the shipped tree lands at $HOME/ccrc', () => {
   // `$CCRC_HERE/../{server,agent}/package.json`, and both deploy lanes rsync
   // into exactly this directory. An install that left the tree in a checkout
   // would leave a box that works only as long as nobody deletes the clone.
-  it('refuses BY ARTIFACT when the checkout carries no server build', () => {
+  itInstalls(1)('refuses BY ARTIFACT when the checkout carries no server build', () => {
     // The refusal names the artifact and the command that makes it. "install
     // failed" would send an operator to read this script; "no server build at
     // <path>" sends them to `bash install.sh`, which is the whole distance
@@ -80,7 +80,7 @@ describe('ccrc install: the shipped tree lands at $HOME/ccrc', () => {
     expect(existsSync(join(home, 'rsync-argv')), 'rsync ran anyway').toBe(false);
   });
 
-  it('refuses BY ARTIFACT when the PWA bundle is missing — a different sentence', () => {
+  itInstalls(1)('refuses BY ARTIFACT when the PWA bundle is missing — a different sentence', () => {
     // Two artifacts, two builds, two remedies (`npm run build` in server/ vs
     // in pwa/). Collapsing them into one "the tree is not built" is the
     // overloaded-seam mistake this file's own header bans.
@@ -93,7 +93,7 @@ describe('ccrc install: the shipped tree lands at $HOME/ccrc', () => {
     expect(existsSync(placed(home))).toBe(false);
   });
 
-  it('refuses BY ARTIFACT when the agent build is missing — and only for a role that runs one (D-1159)', () => {
+  itInstalls(1)('refuses BY ARTIFACT when the agent build is missing — and only for a role that runs one (D-1159)', () => {
     // The third artifact, the third sentence. This one is role-gated because
     // the artifact is: `fleet` is the ONLY role that installs the agent unit
     // (`_inst_units`) or enables and restarts it (`_inst_enable`) — both test
@@ -126,7 +126,7 @@ describe('ccrc install: the shipped tree lands at $HOME/ccrc', () => {
     expect(existsSync(join(home, 'rsync-argv')), 'rsync ran anyway').toBe(false);
   });
 
-  it('does NOT demand an agent build for --role both, the DEFAULT role (D-1161)', () => {
+  itInstalls(1)('does NOT demand an agent build for --role both, the DEFAULT role (D-1161)', () => {
     // The gate's sharp edge. `both` is a single box that serves AND runs
     // sessions, and it drives ccd directly in `local` mode — `_inst_units`
     // gives it `ccrc.service`, never `ccrc-agent.service`, and `_inst_enable`
@@ -141,7 +141,7 @@ describe('ccrc install: the shipped tree lands at $HOME/ccrc', () => {
     expect(r.code, r.stderr).toBe(0);
   });
 
-  it('--role server skips every per-account step — no config dir, hooks, skills, wrappers or session files are written on a box that hosts no sessions', () => {
+  itInstalls(1)('--role server skips every per-account step — no config dir, hooks, skills, wrappers or session files are written on a box that hosts no sessions', () => {
     // 2026-09-19, measured on the live server box: the spine converged 17
     // accounts there — dirs, settings.json hooks (the operator's own ~/.claude
     // included), skills, wrappers, and their statusline moved aside — while
@@ -161,7 +161,7 @@ describe('ccrc install: the shipped tree lands at $HOME/ccrc', () => {
     expect(existsSync(join(home, '.ccrc', 'installed'))).toBe(true);
   });
 
-  it('does NOT demand an agent build for --role server (D-1159)', () => {
+  itInstalls(1)('does NOT demand an agent build for --role server (D-1159)', () => {
     // The gate is not decoration: a server-only box runs no agent unit, so an
     // absent agent build is not a fault there. Without this the preflight would
     // refuse installs it has no business refusing.
@@ -172,7 +172,7 @@ describe('ccrc install: the shipped tree lands at $HOME/ccrc', () => {
       .not.toMatch(/no agent build at/);
   });
 
-  it('installs the AGENT runtime deps too, on a fleet box (D-1161)', () => {
+  itInstalls(1)('installs the AGENT runtime deps too, on a fleet box (D-1161)', () => {
     // D-1159 made the agent's ENTRY POINT exist. It did not make the tree
     // STARTABLE: `_inst_tree`'s rsync excludes `node_modules` in both
     // directions and this step ran npm in `server/` only, so a fleet install
@@ -202,7 +202,7 @@ describe('ccrc install: the shipped tree lands at $HOME/ccrc', () => {
     expect(r.stdout).toMatch(/^install: tree: agent runtime deps in place$/m);
   });
 
-  it('does NOT run npm in the agent on a role that runs no agent (D-1161)', () => {
+  itInstalls(1)('does NOT run npm in the agent on a role that runs no agent (D-1161)', () => {
     // The other side of the same gate: a `both` box has no agent unit, so an
     // npm ci there is work for nothing — and would fail on a tree whose agent
     // lockfile the box never needed.
@@ -213,7 +213,7 @@ describe('ccrc install: the shipped tree lands at $HOME/ccrc', () => {
     expect(r.stdout).not.toMatch(/agent runtime deps/);
   });
 
-  it('places the five directories a box runs out of, with the builds inside them', () => {
+  itInstalls(1)('places the five directories a box runs out of, with the builds inside them', () => {
     const home = freshBox('ccrc-install-tree-placed-');
     const r = runInstall(home);
     expect(r.code, r.stderr).toBe(0);
@@ -233,7 +233,7 @@ describe('ccrc install: the shipped tree lands at $HOME/ccrc', () => {
     expect(r.stdout).toMatch(/^install: tree: placed unstamped-[0-9a-f]{12} at \$HOME\/ccrc-versions\/unstamped-[0-9a-f]{12}$/m);
   });
 
-  it('leaves node_modules, .git, env files and the mail token in the checkout', () => {
+  itInstalls(1)('leaves node_modules, .git, env files and the mail token in the checkout', () => {
     // Every one of these is a real thing a checkout holds at install time. The
     // two secrets are the sharp ones: `deploy/ccrc.env` and
     // `deploy/ccrc-mail.token` are gitignored files carrying live tokens, and
@@ -261,7 +261,7 @@ describe('ccrc install: the shipped tree lands at $HOME/ccrc', () => {
     }
   });
 
-  it('installs the server runtime deps INTO THE PLACED TREE, production only', () => {
+  itInstalls(1)('installs the server runtime deps INTO THE PLACED TREE, production only', () => {
     // `npm ci --omit=dev` and not `npm run build`: the divergence from deploy
     // recorded in the step's own comment. deploy builds on the box because it
     // ships sources across boxes; install IS the box, so the build is already
@@ -277,7 +277,7 @@ describe('ccrc install: the shipped tree lands at $HOME/ccrc', () => {
     expect(r.stdout).toMatch(/^install: tree: server runtime deps in place$/m);
   });
 
-  it('lets npm SAY WHY when the dependency install fails', () => {
+  itInstalls(1)('lets npm SAY WHY when the dependency install fails', () => {
     // FIX ROUND 1, IMPORTANT 2. This is the verb's most likely failure — a
     // registry hiccup, no network, a lockfile out of step with package.json —
     // and `>/dev/null 2>&1` left the operator with "npm ci … failed" and no
@@ -308,7 +308,7 @@ describe('ccrc install: the shipped tree lands at $HOME/ccrc', () => {
     expect(r.stdout).not.toMatch(/^install: tree: server runtime deps in place$/m);
   });
 
-  it('run FROM a real $HOME/ccrc, it MIGRATES rather than copying onto itself: the tree is placed as a version, $HOME/ccrc becomes the link, and the old directory goes only once the doctor gate has passed (W6 Task 3)', () => {
+  itInstalls(1)('run FROM a real $HOME/ccrc, it MIGRATES rather than copying onto itself: the tree is placed as a version, $HOME/ccrc becomes the link, and the old directory goes only once the doctor gate has passed (W6 Task 3)', () => {
     // The box a deploy already touched, and the box a second pre-W6 `ccrc
     // install` ran on: `ccrc` is at `~/ccrc/ccd/ccrc`, a real directory. It
     // is no longer the destination — the tree goes to ~/ccrc-versions/<name>,
@@ -348,7 +348,7 @@ describe('ccrc install: the shipped tree lands at $HOME/ccrc', () => {
     expect(read(join(home, 'npm-cwd')).trim()).toBe(join(home, 'ccrc-versions', name, 'server'));
   });
 
-  it('refuses BY NAME when rsync is not on this box', () => {
+  itInstalls(1)('refuses BY NAME when rsync is not on this box', () => {
     // The one tool this verb cannot substitute for. Without a by-name refusal
     // the failure arrives as `rsync: command not found` on stderr plus
     // "placing the tree at … failed", which names neither the missing package
@@ -480,20 +480,22 @@ describe('ccrc install: the fixture tree', () => {
     // Each one's closing line, found from its own title: dropping a bound
     // reds here rather than as a load flake a week later.
     const src = INSTALL_FAMILY_FILES.map((f) => read(f)).join('\n');
-    for (const title of [
-      'writes ~/.ccrc/installed LAST, naming the stamped sha',
-      'floor: written by the LAST step from the stamped tag',
-      'ccrc version says when the install was placed unsigned',
-      'a codex lane and a passing runtime: built, stamped',
-      'a runtime whose probe FAILS degrades the install',
-    ]) {
-      const at = src.indexOf(`  it('${title}`);
-      expect(at, `no case titled ${title}`).toBeGreaterThan(-1);
-      // The bound is scaled for a slow environment (D-8277), so the closing line is `}, scaled(60_000));`, or
-      // `}, platformDeadline(60_000));` where the Mac measured the case past it (D-8398), which scales the same way.
-      const close = /^ {2}\}(?:, (?:(?:scaled|platformDeadline)\(([0-9_]+)\)|([0-9_]+)))?\);$/m.exec(src.slice(at));
-      expect(close?.[2], `'${title}' sets a bound the trace's clock scale cannot reach`).toBeUndefined();
-      expect(close?.[1], `'${title}' runs under the default bound again`).toBe('60_000');
+    // Each was `}, scaled(60_000));` (D-8277), or `platformDeadline(60_000)` where the Mac measured it past that (D-8398),
+    // until follow-up budget-1 (D-9623) opened each through `itInstalls` with its install count, whose bound is higher on
+    // both platforms (80 or 110 s, three times that on the Mac) and scales the same way. So each must open through the
+    // wrapper with its count, and close with no bound of its own, which would replace the wrapper's.
+    for (const [title, installs] of [
+      ['writes ~/.ccrc/installed LAST, naming the stamped sha', 3],
+      ['floor: written by the LAST step from the stamped tag', 3],
+      ['ccrc version says when the install was placed unsigned', 2],
+      ['a codex lane and a passing runtime: built, stamped', 2],
+      ['a runtime whose probe FAILS degrades the install', 2],
+    ] as const) {
+      const at = src.indexOf(`  itInstalls(${installs})('${title}`);
+      expect(at, `no case titled ${title} opening through itInstalls(${installs})`).toBeGreaterThan(-1);
+      const close = /^ {2}\}(?:, ([^\n]+))?\);$/m.exec(src.slice(at));
+      expect(close, `no closing line for '${title}'`).not.toBeNull();
+      expect(close?.[1], `'${title}' sets a bound of its own over the wrapper's`).toBeUndefined();
     }
   });
 
@@ -517,7 +519,9 @@ describe('ccrc install: the fixture tree', () => {
     expect(fixture, 'runInstall no longer counts the install verb').toMatch(/if \(args\[0\] === 'install'\) installerRuns\+\+;/);
     expect(fixture, 'the bound is no longer held at the suite default').toMatch(/Math\.max\(platformDeadline\([^\n]*SUITE_CASE_MS\)/);
     const dflt = "scaled(process.platform === 'darwin' ? 90_000 : 20_000)";
-    expect(fixture, 'the fixture spells the suite default differently from vitest.config.ts').toContain(`const SUITE_CASE_MS = ${dflt};`);
+    // The floor is defined once, in `timeScale.ts`, where the doctor fixture's wrapper reads it too (follow-up budget-1).
+    expect(read(join(here, 'timeScale.ts')), 'timeScale.ts spells the suite default differently from vitest.config.ts').toContain(`export const SUITE_CASE_MS = ${dflt};`);
+    expect(fixture, 'the install fixture no longer takes the floor from timeScale.ts').toMatch(/^import \{[^}\n]*\bSUITE_CASE_MS\b[^}\n]*\} from '\.\/timeScale\.js';$/m);
     expect(read(join(REPO, 'server', 'vitest.config.ts')), 'vitest.config.ts spells testTimeout differently from the fixture').toContain(`testTimeout: ${dflt},`);
     // The SIZE of the bound, which the shape above cannot hold: with both constants at zero every bound falls back to the
     // suite default and the shape is intact (issue #3408 again, with a green suite).
@@ -582,6 +586,25 @@ describe('ccrc install: the fixture tree', () => {
       ['names a BROKEN link for what it measured — not for a cause it guessed (D-1352)', 2],
       ['install creates the store root with its .ccrc-graph-store marker, and a second r', 2],
       ['install (and so update, whose spine it is) leaves ~/.ccrc/graph-sweep-paused in', 2],
+      // One install each, timed out at the 20 s default in a loaded full-ci shard (job 150963588347; follow-up budget-1).
+      ['treats markers QUOTED in the operator\'s prose as prose, not as markers', 1],
+      ['WRITES the link when nothing is there', 1],
+      ['REPLACES a pip console-script shim — detected by content, not assumed', 1],
+      ['is a NO-OP on a link that already points into the venv, and cuts no backup', 1],
+    ]],
+    // One install each, timed out at the 20 s default on #4809's fast runs (follow-up budget-1): the unmeasured-lock case
+    // and the build-stamp cases.
+    ['ccrc-install-units.test.ts', [
+      ['a lock that cannot be MEASURED is neither free nor held', 1],
+      ['stamps the box with the sha, ref and cleanliness of the checkout it installed from', 1],
+      ['stamps the version when a v* tag points at the installed commit', 1],
+      ['H2: an install from a checkout tagged v9.9.9, on a farm PATH, stamps version v9.9.9', 1],
+      ['says dirty when the checkout has uncommitted work', 1],
+      ['skips — and says what that costs — when the tree is not a git checkout', 1],
+      ['does not call a real checkout "not a git checkout" when git REFUSES it', 1],
+      ['says GIT IS ABSENT when git is absent — a different sentence again', 1],
+      ['never echoes raw control bytes out of git', 1],
+      ['and `ccrc version` on the installed box reads exactly what it wrote', 1],
     ]],
     // Two installs each, timed out on the 20 s default (effortless install wave 5, coordinator call 3821).
     ['ccrc-install-landing.test.ts', [
@@ -613,7 +636,7 @@ describe('ccrc install: the fixture tree', () => {
 });
 
 describe('ccrc install: a fresh box', () => {
-  it('seeds the roster with the shipped default, byte for byte', () => {
+  itInstalls(1)('seeds the roster with the shipped default, byte for byte', () => {
     // BYTE FOR BYTE, not "an equivalent roster": `~/.ccrc/accounts.json` is
     // USER-OWNED config that ccrc will never rewrite, so whatever lands here
     // is what the operator inherits and edits. A seed that had been
@@ -626,7 +649,7 @@ describe('ccrc install: a fresh box', () => {
     expect(r.stdout).toMatch(/^install: roster: seeded single-account default$/m);
   });
 
-  it('generates accounts.sh from it — marked, parseable, and 644 under any umask', () => {
+  itInstalls(1)('generates accounts.sh from it — marked, parseable, and 644 under any umask', () => {
     // RUN UNDER `umask 077`, deliberately (round-1 review, Minor 1). The mode
     // assertion below is about `_inst_accounts_sh`'s explicit `chmod 644`, and
     // under the ordinary `umask 022` a plain `>` redirect produces 0644 all by
@@ -652,7 +675,7 @@ describe('ccrc install: a fresh box', () => {
     expect(r.stdout).toMatch(/^install: accounts\.sh: generated from \$HOME\/\.ccrc\/accounts\.json$/m);
   });
 
-  it('writes ccrc.env for a single box: local fleet mode, localhost, this HOME', () => {
+  itInstalls(1)('writes ccrc.env for a single box: local fleet mode, localhost, this HOME', () => {
     const home = freshBox('ccrc-install-fresh-env-');
     const r = runInstall(home);
     expect(r.code, r.stderr).toBe(0);
@@ -671,7 +694,7 @@ describe('ccrc install: a fresh box', () => {
     expect(r.stdout).toMatch(/^install: ccrc\.env: written \(localhost, local fleet mode\)$/m);
   });
 
-  it("seeds the remote-control flag OFF — one line, and the trailing newline its reader requires", () => {
+  itInstalls(1)("seeds the remote-control flag OFF — one line, and the trailing newline its reader requires", () => {
     // Stage 2e, Task 2. THE ASSERTION IS ON THE BYTES, and that is the whole
     // point of it: `ccd`'s `_rc_enabled` reads this file with
     // `IFS= read -r first < "$CCRC_RC_FILE"`, and bash's `read` returns
@@ -695,7 +718,7 @@ describe('ccrc install: a fresh box', () => {
       /^install: remote-control: off \(fresh installs default off — edit ~\/\.ccrc\/remote-control to 'on' for claude\.ai discoverability\)$/m);
   });
 
-  it('names the box and the tree — the two things it measured — before it changes anything', () => {
+  itInstalls(1)('names the box and the tree — the two things it measured — before it changes anything', () => {
     // The two inputs every step is computed from. A run under the wrong HOME
     // (sudo) or out of the wrong tree (a stale `~/ccrc` rather than the
     // checkout just edited) SUCCEEDS at the wrong thing, so both are stated in
@@ -716,7 +739,7 @@ describe('ccrc install: a fresh box', () => {
     expect(lines[0]).not.toMatch(/fleet mode|localhost|127\.0\.0\.1/);
   });
 
-  it('finishes clean: exit 0, nothing on stderr, no temp files left behind', () => {
+  itInstalls(1)('finishes clean: exit 0, nothing on stderr, no temp files left behind', () => {
     const home = freshBox('ccrc-install-clean-');
     const r = runInstall(home);
     expect(r.code, r.stderr).toBe(0);
@@ -896,7 +919,7 @@ describe('ccrc install: the files the operator owns', () => {
   // The rule `deploy/deploy.sh#ship_roster` and `#ship_env` state and this verb inherits:
   // `accounts.json` and `ccrc.env` are created once and never overwritten.
   // Everything in this describe is one half of that.
-  it('keeps a roster the box already had, and generates accounts.sh FROM IT', () => {
+  itInstalls(1)('keeps a roster the box already had, and generates accounts.sh FROM IT', () => {
     // The five-account test roster. `claude-b` appears in
     // it and in nothing the seed could produce, so its presence in the
     // generated bash is proof the generator read the INSTALLED roster rather
@@ -920,7 +943,7 @@ describe('ccrc install: the files the operator owns', () => {
     expect(r.stdout).toMatch(/^install: roster: kept \(user-owned, never overwritten\)$/m);
   });
 
-  it('keeps a ccrc.env the operator wrote, byte for byte', () => {
+  itInstalls(1)('keeps a ccrc.env the operator wrote, byte for byte', () => {
     // A real one carries tokens. Overwriting it — or "merging" into it — would
     // be this verb's most damaging possible bug, so the assertion is on the
     // whole file's bytes rather than on the keys it happens to name.
@@ -991,7 +1014,7 @@ describe('ccrc install: a roster that does not validate', () => {
   // (never overwritten) is what stops the next run from repairing it.
   const BROKEN = '{"version":1,"accounts":[]}';
 
-  it('refuses, passes the generator\'s own remedy through, and writes nothing', () => {
+  itInstalls(1)('refuses, passes the generator\'s own remedy through, and writes nothing', () => {
     const home = freshBox('ccrc-install-bad-roster-');
     preexisting(home, 'accounts.json', BROKEN);
     const r = runInstall(home);
@@ -1010,7 +1033,7 @@ describe('ccrc install: a roster that does not validate', () => {
     expect(strays(home)).toEqual([]);
   });
 
-  it('refuses to SEED a shipped seed that does not validate — before it lands', () => {
+  itInstalls(1)('refuses to SEED a shipped seed that does not validate — before it lands', () => {
     // The tree's own seed, corrupted. This is `deploy.sh`'s `check_local_roster`
     // (F1) translated to one box, and the assertion that matters is the
     // ORDERING one: `accounts.json` must not exist afterwards. Placing it and
@@ -1032,7 +1055,7 @@ describe('ccrc install: a roster that does not validate', () => {
     expect(strays(home)).toEqual([]);
   });
 
-  it('refuses by NAME when the tree has no seed at all', () => {
+  itInstalls(1)('refuses by NAME when the tree has no seed at all', () => {
     // "Run install from inside the shipped tree" is a different instruction
     // from "your roster is broken", and an operator who ran `ccrc install` off
     // a half-copied directory needs the first one.
@@ -1054,7 +1077,7 @@ describe('ccrc install: a box with no node', () => {
   // collapsed into one signal, which is the overloaded-seam mistake this
   // file's own header bans and which `cmd_wrappers` (ccd/ccrc:1184-1190)
   // already refuses in exactly this shape, ten lines up.
-  it('refuses by name, before touching anything, and does not blame the config', () => {
+  itInstalls(1)('refuses by name, before touching anything, and does not blame the config', () => {
     const home = freshBox('ccrc-install-no-node-');
     const r = runInstall(home, ['install'], { PATH: pathWithout(home, 'node') }, { omit: ['graphify-venv'] });
     expect(r.code).toBe(1);
@@ -1069,7 +1092,7 @@ describe('ccrc install: a box with no node', () => {
     expect(existsSync(join(home, '.ccrc'))).toBe(false);
   });
 
-  it('never tells the operator to move a roster they already have aside', () => {
+  itInstalls(1)('never tells the operator to move a roster they already have aside', () => {
     // The sharper half of the same finding: on an already-seeded box the
     // collapsed message read "$HOME/.ccrc/accounts.json does not validate — fix
     // it (or move it aside to reseed) and re-run" — a confident instruction to
@@ -1095,7 +1118,7 @@ describeLinux('ccrc install: a box with no systemd', () => {
   // `~/.local/bin`, `~/ccrc` and the operator's `~/.tmux.conf`, and it said so
   // in a sentence whose remedy named the command the box does not have
   // (`systemctl --user status ccrc.service`).
-  it('refuses by name BEFORE the first write, and does not blame the units', () => {
+  itInstalls(1)('refuses by name BEFORE the first write, and does not blame the units', () => {
     const home = freshBox('ccrc-install-nosystemd-');
     const r = runInstall(home, ['install'], { PATH: pathWithout(home, 'systemctl') },
       { omit: ['systemctl', 'graphify-venv'] });
@@ -1394,9 +1417,10 @@ describe('ccrc install: the executables and files it installs', () => {
     expect(readFileSync(settingsLib(home))).toEqual(readFileSync(join(REPO, 'ccd', 'lib', 'ccrc-settings.sh')));
     expect(mode(settingsLib(home))).toBe(0o644);
     expect(libLines(stdout)).toEqual([LIB_LINE]);
-  });
+    // One install a row; a `.each` table cannot open through `itInstalls`, so it takes the count's bound (budget-1).
+  }, installBudgetMs(1));
 
-  it('W29-I2: a server-role box places it too', () => {
+  itInstalls(1)('W29-I2: a server-role box places it too', () => {
     const home = freshBox('ccrc-install-settings-lib-server-');
     gitInit(treeRoot(home));
     const r = runInstall(home, ['install', '--role', 'server'], {}, { umask: '077' });
@@ -1571,7 +1595,7 @@ describe('ccrc install: the executables and files it installs', () => {
     expect(r.stdout).toMatch(/^install: bins: .*(?<![\w-])ccrc-api(?![\w-])/m);
   });
 
-  itLinux('ccrc-api: README\'s link to the tree survives an install, still a link to the tree file (wave 17, D-5313)', () => {
+  itInstalls(1, itLinux)('ccrc-api: README\'s link to the tree survives an install, still a link to the tree file (wave 17, D-5313)', () => {
     // README links `~/.local/bin/ccrc-api` to the tree's file with `ln -sfn`.
     // The source `_inst_atomic` compares is that link's own target, so its
     // `cmp` branch keeps the link; a copy that always replaced the file would

@@ -12,7 +12,7 @@ import { assertNoRealTool } from './containedTools.js';
 import { describeLinux, itLinux } from './platformFixtures.js';
 import { installFixtureTree } from './installTreeFixture.js';
 import { assertSpineFrontContained, SPINE_CONTAINMENT_PROBE, spineRunCalls, GPT_LANE_BINS } from './codexLaneFixture.js';
-import { here, REPO, LANE_BINS_IN_LINE, BASH, treeRoot, placed, freshBox, ccrcEnv, runInstall, read, dotCcrc, mtime, gitInit, unitDir, UNIT_FILES, systemctlCalls, FLEET_URL, FLEET_TOKEN, runInstallTty, type Result } from './ccrc-installFixture.js';
+import { here, REPO, LANE_BINS_IN_LINE, BASH, treeRoot, placed, freshBox, ccrcEnv, runInstall, itInstalls, read, dotCcrc, mtime, gitInit, unitDir, UNIT_FILES, systemctlCalls, FLEET_URL, FLEET_TOKEN, runInstallTty, type Result } from './ccrc-installFixture.js';
 
 removeTmpFixturesEachTest();
 
@@ -256,7 +256,7 @@ describe('ccrc install --role: the fleet lane (Stage 4, Task 5)', () => {
     expect(r.stdout).not.toContain('install: gate:');
   });
 
-  it('a re-run needs no terminal and keeps agent.env byte for byte (seed-once)', async () => {
+  itInstalls(1)('a re-run needs no terminal and keeps agent.env byte for byte (seed-once)', async () => {
     // LAST in this describe, because it re-runs the verb against the shared
     // box. Piped stdin on purpose: the file exists, so the tty gate must not
     // even be reached — which is what makes `ccrc update`'s non-interactive
@@ -274,7 +274,7 @@ describe('ccrc install --role: the fleet lane (Stage 4, Task 5)', () => {
 });
 
 describe('ccrc install --role: the refusals and the default', () => {
-  it('with no terminal on a fresh box, --role fleet refuses before prompting and writes no agent.env', () => {
+  itInstalls(1)('with no terminal on a fresh box, --role fleet refuses before prompting and writes no agent.env', () => {
     // `cmd_passwd`'s refusal, for the same hazard: under `curl … | bash` stdin
     // is the INSTALLER SCRIPT, so a read here would take a line of shell as
     // the fleet's bearer token.
@@ -288,7 +288,7 @@ describe('ccrc install --role: the refusals and the default', () => {
     expect(existsSync(join(home, 'systemctl-calls'))).toBe(false);
   });
 
-  itLinux('--role both is byte-identical to a plain install — same units, same calls, no agent.env', () => {
+  itInstalls(1, itLinux)('--role both is byte-identical to a plain install — same units, same calls, no agent.env', () => {
     const home = freshBox('ccrc-install-role-both-');
     const r = runInstall(home, ['install', '--role', 'both']);
     expect(r.code, r.stderr).toBe(0);
@@ -355,7 +355,7 @@ describe('ccrc install --role: the refusals and the default', () => {
       /^install: units: ccrc\.service, claude-session@\.service, ccd-cap-scopes\.\{service,timer\}, both drop-ins and the two OOMPolicy=continue scope drop-ins in \$HOME\/\.config\/systemd\/user$/m);
   });
 
-  itLinux('--role server is today\'s spine minus nothing — the difference from both is reserved', () => {
+  itInstalls(1, itLinux)('--role server is today\'s spine minus nothing — the difference from both is reserved', () => {
     const home = freshBox('ccrc-install-role-server-');
     const r = runInstall(home, ['install', '--role', 'server']);
     expect(r.code, r.stderr).toBe(0);
@@ -466,7 +466,7 @@ describe('ccrc install --role: the refusals and the default', () => {
     expect(r.stdout).toMatch(/^install: gate: /m);
   });
 
-  it('an unknown role is a usage error at exit 2, refused before the first step', () => {
+  itInstalls(1)('an unknown role is a usage error at exit 2, refused before the first step', () => {
     const home = freshBox('ccrc-install-role-bogus-');
     // No planted engine (the fixture plants a ready one under ~/.ccrc by default), so `~/.ccrc` is absent unless ccrc made it.
     const r = runInstall(home, ['install', '--role', 'bogus'], {}, { omit: ['graphify-venv'] });
@@ -476,7 +476,7 @@ describe('ccrc install --role: the refusals and the default', () => {
     expect(existsSync(join(home, '.ccrc'))).toBe(false);
   });
 
-  it('--role with no value is the same usage error', () => {
+  itInstalls(1)('--role with no value is the same usage error', () => {
     const home = freshBox('ccrc-install-role-empty-');
     const r = runInstall(home, ['install', '--role'], {}, { omit: ['graphify-venv'] });
     expect(r.code).toBe(2);
@@ -597,7 +597,7 @@ describe('ccrc install: the node\'s three files (design 2026-09-20 §3, §9)', (
   const CAPS_LINUX = [...CAPS_ALL, 'detach', 'settings'];
   const CAPS_HERE = process.platform === 'darwin' ? CAPS_ALL : CAPS_LINUX;
 
-  it('node-id: minted once as a lowercase uuid, kept byte-identical by a second run', () => {
+  itInstalls(2)('node-id: minted once as a lowercase uuid, kept byte-identical by a second run', () => {
     const home = freshBox('ccrc-install-nodeid-');
     gitInit(treeRoot(home));
     const a = runInstall(home);
@@ -612,9 +612,9 @@ describe('ccrc install: the node\'s three files (design 2026-09-20 §3, §9)', (
     // AN EXPLICIT BOUND, as the floor case below: two whole install spines. 6.8 s in a full-suite
     // queue shard; 33 s in a PR shard that ran it beside the session-hook and typecheck suites,
     // twice in a row — past the 20 s Linux default though nothing here was wrong.
-  }, scaled(60_000));
+  });
 
-  it('node-id: a file that is not a uuid is refused, never overwritten — it identifies this node to the console', () => {
+  itInstalls(1)('node-id: a file that is not a uuid is refused, never overwritten — it identifies this node to the console', () => {
     const home = freshBox('ccrc-install-nodeid-bad-');
     gitInit(treeRoot(home));
     mkdirSync(join(home, '.ccrc'), { recursive: true });
@@ -625,7 +625,7 @@ describe('ccrc install: the node\'s three files (design 2026-09-20 §3, §9)', (
     expect(readFileSync(join(home, '.ccrc', 'node-id'), 'utf8')).toBe('not-a-uuid\n');
   });
 
-  it('ccrc-caps: line 1 is the os, then each wave\'s words — W1\'s three, W4\'s four, W6\'s versions, token-sync, detach on Linux only (§18 "_inst_caps writes each wave\'s words")', () => {
+  itInstalls(1)('ccrc-caps: line 1 is the os, then each wave\'s words — W1\'s three, W4\'s four, W6\'s versions, token-sync, detach on Linux only (§18 "_inst_caps writes each wave\'s words")', () => {
     const home = freshBox('ccrc-install-caps-');
     gitInit(treeRoot(home));
     const r = runInstall(home);
@@ -729,7 +729,7 @@ describe('ccrc install: the node\'s three files (design 2026-09-20 §3, §9)', (
     expect(statSync(join(REPO, 'ccd', 'ccrc-token-sync')).isFile(), 'ccd/ccrc-token-sync does not ship').toBe(true);
   });
 
-  it('floor: written by the LAST step from the stamped tag; only ever raised (§18 "the floor never lowers")', () => {
+  itInstalls(3)('floor: written by the LAST step from the stamped tag; only ever raised (§18 "the floor never lowers")', () => {
     const home = freshBox('ccrc-install-floor-');
     gitInit(treeRoot(home));
     tagFixture(home, 'v1.0.0');
@@ -757,8 +757,9 @@ describe('ccrc install: the node\'s three files (design 2026-09-20 §3, §9)', (
     // AN EXPLICIT BOUND (final review F4): three whole install spines. Measured alone (one file, `-t`):
     // 8.2 s at load average 12 (2026-09-28), 10.1 s at load 30 (the final review) — half the 20 s default.
     // A Darwin deadline (D-8398), measured: the three spines ran to their end in 62.0 s on the Mac, past its 60 (macos.yml
-    // run 47628446721, where one install alone took 18 to 22 s); slow there, never a hang.
-  }, platformDeadline(60_000));
+    // run 47628446721, where one install alone took 18 to 22 s); slow there, never a hang. Since follow-up budget-1
+    // (D-9623) the bound is its three installs' (110 s here, 330 s on the Mac), above that 60 s.
+  });
 
   it('_ver_newer agrees with sort -V on a fixture list, and the v is stripped nowhere else', () => {
     const src = read(join(REPO, 'ccd', 'ccrc'));
@@ -783,7 +784,7 @@ describe('ccrc install: the node\'s three files (design 2026-09-20 §3, §9)', (
     ]);
   });
 
-  it('ccrc version says when the install was placed unsigned', () => {
+  itInstalls(2)('ccrc version says when the install was placed unsigned', () => {
     const home = freshBox('ccrc-install-version-unsigned-');
     gitInit(treeRoot(home));
     expect(runInstall(home).code).toBe(0);
@@ -800,9 +801,9 @@ describe('ccrc install: the node\'s three files (design 2026-09-20 §3, §9)', (
     gitInit(treeRoot(verified));
     expect(runInstall(verified, ['install'], { CCRC_UPDATE_VERIFIED: '1' }).code).toBe(0);
     expect(runInstall(verified, ['version']).stdout).toMatch(/^install: complete \(unsigned — placed without a verified provenance bundle/m);
-  }, scaled(60_000));
+  });
 
-  it('ccrc version: the incomplete arm carries no provenance suffix — the record names a different, stale install (D-3136 minor 5)', () => {
+  itInstalls(1)('ccrc version: the incomplete arm carries no provenance suffix — the record names a different, stale install (D-3136 minor 5)', () => {
     const home = freshBox('ccrc-install-version-incomplete-');
     gitInit(treeRoot(home));
     expect(runInstall(home).code).toBe(0);
@@ -815,7 +816,7 @@ describe('ccrc install: the node\'s three files (design 2026-09-20 §3, §9)', (
     expect(r.stdout).toMatch(/^install: incomplete — stamp [0-9a-f]{40}, completed-install record names stalesha00000000000000000000000000000000$/m);
   });
 
-  it('ccrc-caps: rewritten on every install — a stale file is replaced with current content, not merged (D-3136 minor 6)', () => {
+  itInstalls(1)('ccrc-caps: rewritten on every install — a stale file is replaced with current content, not merged (D-3136 minor 6)', () => {
     const home = freshBox('ccrc-install-caps-rewrite-');
     gitInit(treeRoot(home));
     mkdirSync(join(home, '.ccrc'), { recursive: true });
@@ -825,7 +826,7 @@ describe('ccrc install: the node\'s three files (design 2026-09-20 §3, §9)', (
     expect(readFileSync(join(home, '.ccrc', 'ccrc-caps'), 'utf8')).toBe(`os ${os}\n${CAPS_HERE.join('\n')}\n`);
   });
 
-  it('floor: a malformed ~/.ccrc/floor is left untouched, never treated as absent (D-3136)', () => {
+  itInstalls(1)('floor: a malformed ~/.ccrc/floor is left untouched, never treated as absent (D-3136)', () => {
     const home = freshBox('ccrc-install-floor-malformed-');
     gitInit(treeRoot(home));
     tagFixture(home, 'v1.0.0');
@@ -845,7 +846,7 @@ describe('ccrc install: the node\'s three files (design 2026-09-20 §3, §9)', (
   // test (Task 11, D-3136) and the idiom of the update-side unreadable-floor
   // pin: root bypasses permission bits, so this is not measurable running
   // as root — skipped there, and said so.
-  it.skipIf(process.getuid?.() === 0)('floor: an UNREADABLE ~/.ccrc/floor is left untouched and named by its own sentence, distinct from "malformed" (D-3146)', () => {
+  itInstalls(1, it.skipIf(process.getuid?.() === 0))('floor: an UNREADABLE ~/.ccrc/floor is left untouched and named by its own sentence, distinct from "malformed" (D-3146)', () => {
     const home = freshBox('ccrc-install-floor-unreadable-');
     gitInit(treeRoot(home));
     tagFixture(home, 'v1.0.0');
@@ -885,7 +886,7 @@ describe('ccrc install: the node\'s three files (design 2026-09-20 §3, §9)', (
     expect(fn![0]).toMatch(/\}\s*>\s*"\$tmp"\s*&&\s*chmod 644 "\$tmp" && mv -f "\$tmp" "\$dest"/);
   });
 
-  it('_inst_installed: a directory at ~/.ccrc/installed blocks the mv, dies loudly, and leaves no half-record (D-3135)', () => {
+  itInstalls(1)('_inst_installed: a directory at ~/.ccrc/installed blocks the mv, dies loudly, and leaves no half-record (D-3135)', () => {
     const home = freshBox('ccrc-install-installed-mvfail-');
     gitInit(treeRoot(home));
     // A pre-existing DIRECTORY at the record's own path, made non-writable:
@@ -977,7 +978,7 @@ describe('ccrc install: the node\'s three files (design 2026-09-20 §3, §9)', (
 });
 
 describe('ccrc install: install-step names the step the spine is entering (design §11; W4 Task 4)', () => {
-  it('a completed install leaves NO install-step — _inst_installed removes it once the record is placed', () => {
+  itInstalls(1)('a completed install leaves NO install-step — _inst_installed removes it once the record is placed', () => {
     const home = freshBox('ccrc-install-step-done-');
     gitInit(treeRoot(home));
     const r = runInstall(home);
@@ -986,7 +987,7 @@ describe('ccrc install: install-step names the step the spine is entering (desig
     expect(existsSync(dotCcrc(home, 'install-step')), 'a completed spine left its step marker').toBe(false);
   });
 
-  it('a spine that dies leaves install-step naming the step it died IN — not the one before it', () => {
+  itInstalls(1)('a spine that dies leaves install-step naming the step it died IN — not the one before it', () => {
     const home = freshBox('ccrc-install-step-died-');
     gitInit(treeRoot(home));
     mkdirSync(join(home, '.ccrc'), { recursive: true });
@@ -997,7 +998,7 @@ describe('ccrc install: install-step names the step the spine is entering (desig
     expect(read(dotCcrc(home, 'install-step'))).toBe('_inst_node_id\n');
   });
 
-  it('a marker that cannot be written refuses BEFORE its step runs — nothing of that step happens', () => {
+  itInstalls(1)('a marker that cannot be written refuses BEFORE its step runs — nothing of that step happens', () => {
     const home = freshBox('ccrc-install-step-blocked-');
     // A directory at the marker's path: `_plat_mv_notdir` refuses to place a
     // file over it, where a bare `mv -f` would drop the temp INSIDE it and
@@ -1012,7 +1013,7 @@ describe('ccrc install: install-step names the step the spine is entering (desig
 });
 
 describeLinux('ccrc install and uninstall leave another repository\'s GPT-lane files alone (D-3478)', () => {
-  it('a foreign ccgpt, ccgpt-proxy and ccgpt-usage in ~/.local/bin, and an alias to the first, survive install --role fleet and uninstall, byte for byte', () => {
+  itInstalls(1)('a foreign ccgpt, ccgpt-proxy and ccgpt-usage in ~/.local/bin, and an alias to the first, survive install --role fleet and uninstall, byte for byte', () => {
     // The fleet box's shape before the cutover (m-livebox): three dotless files
     // another repository owned — the launcher both live Codex lanes exec'd, its
     // shim, its publisher (retired by Plan 4) — and a lane alias symlinked to the
