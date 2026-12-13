@@ -267,3 +267,10 @@ wording: where 5b asks the operator with AskUserQuestion, raise an item instead.
 - Never review your own work: every wave is read by a review run (clause 12).
 - Never retry without backoff.
 - Never treat a recorded call as an operator ruling on an operator-only matter, and never cite one as such.
+
+## Before the turn ends: the turn-close check
+
+"End the turn only when no unblocked work is left or children hold all of it" (the stops section above) is checked,
+not assumed. Before every turn end that is not the operator's stop, run the check in `references/turn-close.md`: read
+the measured state, then advance, sequence or hand over each ready step, and leave the evidence it names. A call made
+by this procedure never ends a turn; the check does, once no ready step waits on this session.
