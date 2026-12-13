@@ -339,6 +339,58 @@ tools before any run, so the committed text is the edit tools'; the slip is repo
 | the same merge: `npx tsc --noEmit -p tsconfig.json` and `-p test/tsconfig.tests.json` (`--local`) | both exit 0 |
 | the same merge: `vitest run` (`--local`) the request, overlord skill, act writer, gate doors, other lanes census, act ceiling and label suites, with the anchors, citations, docs-grammar, topology-clean and deviation-refs guards | 21 files, 774 passed |
 
+The coordinator's ruling on round 2's partial mutation-floors run (mail 61966): the reviewer's run at round 2's tip,
+`--local --maxWorkers=1`, counts as measured green. Vitest finished with 625 passed and exit 0, and `ccrc test` printed
+"1 OOM kill(s) in ccrctests.slice" for that window. The slice is shared, and the line named no process of the run.
+
+### Review round 3 (review 5918, the last round the cap allows): what changed, and the commands
+
+| Finding | What changed |
+|---|---|
+| F1 | The open door reads the ladder cell again after its last await (the citing reads, `readShortlist`, `gatherDecisions`) and immediately before its transaction, and the transaction and the act decide on that fresh cell. The prelude and this read share one reader, `cellNow`. Two cases lower the rung to `off` inside the door's awaits (its turn read, and the shortlist's `links` read) and are refused `rung-below`, writing nothing. Both were red before the fix, and M23 (the read put back) is red. §2's reason now holds for all four doors |
+| F2 | M7 has two killing cases through the door: a loser whose citing read saw `settled` (the double does not advance) is refused `root-taken` inside the transaction, and a child of a closed parent is refused `parent-not-open` inside it. The race case's comment now says the loser reads `spent` and is refused before the transaction. M1 to M20 re-run in round 3: all killed (below) |
+| F3 | §2 `request-doors-file-of-their-own` names the `server.ts` registration's growth (13 added, 3 removed, under the cap of 40) against Table 12's 0 |
+| F4 | `overlord-op-key-no-header.test.ts`'s comment gives the runner's read order: the plain facts are read before the gate decides, then step 2 refuses |
+| F5 | The act writer pin counts every `moveAfterGate(` call in a registration's segment against its literal-door calls; a new CONTROL mutant (a literal call beside a call by a variable) is red, and with the pin's count put back to round 2's check it is not caught (F5c killed) |
+| A2 | `citationMovesOf` asks `messageMove(...).ok` for the `citing-door` actor, and the private-store double answers from `messageMove` too; M24 (the boot pass as actor) is red |
+| Nit | §6 is in the past tense |
+| Deviations | The coordinator issued D-9642 to D-9646 for the five §2 slugs. Asked where the eight numbers go (the `w2-requests.md` subfolder plan leaves `deviation-refs.test.ts`'s floor case red), the coordinator chose a new top-level plan, `docs/superpowers/plans/2026-12-13-overlord-request-doors-departures.md` (§7) |
+
+Each mutant below ran in a scratch copy of the working tree in the session's temp root, through `ccrc test --local --`, and
+its file was restored before the next. The baseline over the six files the mutants use passed first: 194 passed.
+
+| Mutant | Result |
+|---|---|
+| M1, M2 | killed: 1 failed each (`overlord-request-stamp-precheck`) |
+| M3 | killed: 2 failed |
+| M4, M5 | killed: 1 failed each |
+| M6 | killed: 3 failed |
+| M7 | killed: 2 failed, the two F2 cases |
+| M8 | killed: 2 failed |
+| M9 | killed: 1 failed |
+| M10, M11 | killed: 4 failed each |
+| M12 | killed: 15 failed |
+| M13 | killed: 4 failed (act writer pin and gate census) |
+| M14, M15 | killed: 2 failed each |
+| M16 | killed: 3 failed (the happy path and the sequence stamp census) |
+| M17 | killed: 2 failed |
+| M18, M19 | killed: 1 failed each |
+| M20 | killed: 5 failed |
+| M23 | killed: 2 failed, the two F1 cases |
+| M24 | killed: 1 failed |
+| F5c | killed: 1 failed, the new CONTROL case |
+
+| Command | Result |
+|---|---|
+| `vitest run test/overlord-request-open.test.ts -t rung`, before the F1 fix | the two lowering cases failed (200, not 403); the off rung case passed |
+| `vitest run test/overlord-request-open.test.ts test/overlord-request-moves.test.ts`, after F1, F2 and A2 | 89 passed |
+| `npx tsc --noEmit -p tsconfig.json` and `-p test/tsconfig.tests.json` (`--local`) | both exit 0 |
+| `vitest run test/rings` (`--local`), after A2's new import | 12 files, 138 passed |
+| `vitest run` (`--local`) the 31 request, door, gate, census, act, skill, message and growth files that read the changed sources, with `test/rings` | 2236 passed, 3 skipped, 1 failed: `rings/outward-edges`'s "the outward runtime edges are exactly the exemptions" timed out at 20 s under load. Alone (`--local`) it timed out again; alone on the test box it passed (8 passed, that case 12.3 s) |
+| `vitest run` (`--local`) deviation-refs, dtbd, docs-grammar, anchors, citations, topology-clean, docs-ledger-scan, ledger-crosstree, ledgerseed and ci-ledger-guard | with the numbers in `w2-requests.md`: deviation-refs' floor case red (D-9646 above the high-water D-9637); with the new top-level plan: 10 files, 534 passed |
+| `node .github/ci/ledger-guard.mjs --base origin/main` | ok: no existing programme or plan file is edited, and the new plan takes the layout |
+| `vitest run test/sim/mutation-floors.test.ts` (`--local --maxWorkers=1`) | 625 passed, exit 0, 250 s; no OOM line this time |
+
 ## 10. What the ledger and the index should learn
 
 - **Table W2's request record row:** PR B's second part is these four doors, in `overlordRequestRoutes.ts` (`request-doors-file-of-their-own`, §7).
@@ -348,3 +400,5 @@ tools before any run, so the committed text is the edit tools'; the slip is repo
 - **The two follow-ups** `request-store-plans-run-the-stamp-check` and `act-and-request-writers-precheck-the-stamp` are closed
   by this pull request (§4).
 - **The expected-failure label case is flipped** to a plain passing case, after #4818 landed (§6); no follow-up is left.
+- **The eight departures are defined** in `docs/superpowers/plans/2026-12-13-overlord-request-doors-departures.md` (D-9626 to
+  D-9628 and D-9642 to D-9646, §7), so the ledger pull request does not define them again.
