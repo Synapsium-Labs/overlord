@@ -2,7 +2,7 @@
 // halves (`pairNoticeSubject`, `pairNoticeBody`, `pairMailVerdict`) and the mail step of `overlapsPass` over a real store.
 import { describe, it, expect, afterEach, vi } from 'vitest';
 import path from 'node:path';
-import { mkdirSync } from 'node:fs';
+import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import type { MarkerState } from '../../shared/api.js';
 import type { DesignationRead } from '../../shared/overlord-designation.js';
 import { PAIR_MAILS_PER_PASS, type PairEvidence } from '../../shared/programmeFacts.js';
@@ -197,15 +197,45 @@ describe('the mail step', () => {
 
 describe('the watcher wiring', () => {
   // The lane has a cadence, so a second sweep on one watcher answers null: each reading gets its own watcher on one store.
-  const build = (): { coord: CoordStore; watcher: () => FleetWatcher } => {
+  const build = (): { coord: CoordStore; watcher: () => FleetWatcher; home: string } => {
     const home = mkTmp('ccrc-overlaps-mail-wire-');
     seedRoster(home);
     mkdirSync(path.join(home, '.cc-sessions'), { recursive: true });
     const cfg = loadConfig({ CCRC_HOME: home, CCRC_PROJECTS_ROOT: mkTmp('ccrc-projects-') } as never);
     const coord = new CoordStore(openCoordDb(path.join(home, '.ccrc', 'coord.db')));
     const wdeps = { ...testDeps(home, async () => ({ ran: true, code: 1, stdout: '', stderr: '' })), cfg, coord };
-    return { coord, watcher: () => quietAtTestEnd(new FleetWatcher(wdeps as never, new Bus(), 10_000)) };
+    return { coord, home, watcher: () => quietAtTestEnd(new FleetWatcher(wdeps as never, new Bus(), 10_000)) };
   };
+  /** One real tick; the overlaps arm it dispatches without awaiting is captured and awaited, so its writes are in the store. */
+  const tickOnce = async (w: FleetWatcher): Promise<void> => {
+    const passes: Promise<unknown>[] = [];
+    const real = w.sweepOverlaps.bind(w);
+    vi.spyOn(w, 'sweepOverlaps').mockImplementation((records, mail) => { const p = real(records, mail); passes.push(p); return p; });
+    await w.tick();
+    expect(passes).toHaveLength(1);
+    await Promise.all(passes);
+  };
+  const serverMails = (coord: CoordStore): string[][] => mails(coord).filter((m) => m.fromId === 'server').map((m) => [m.fromId, m.toId]);
+
+  // Review 5849 F1: the tick hands the arm its own registry read's `mail-disabled` reading (`watch.ts`, the `sweepOverlaps`
+  // call after the listed check). The real tick reads the marker from the fixture registry, so a tick that passed 'clear'
+  // instead goes red here.
+  it('the real tick with the mail-disabled marker set sends nothing and stamps nothing; with it removed, it mails', async () => {
+    const { coord, watcher, home } = build();
+    designate(coord);
+    const id = open(coord, sighting('prog-a', 'prog-b', evidence()), Date.now() - 5 * MIN);
+    coord.db.prepare('UPDATE programme_pairs SET lastSeenAt = ? WHERE id = ?').run(Date.now(), id);
+    warnSpy();
+    const marker = path.join(home, '.cc-sessions', 'mail-disabled');
+    writeFileSync(marker, '');
+    await tickOnce(watcher());
+    expect(serverMails(coord)).toEqual([]);
+    expect(mailedAtOf(coord, id)).toBeNull();
+    rmSync(marker);
+    await tickOnce(watcher());
+    expect(serverMails(coord)).toEqual([['server', 'overlord']]);
+    expect(mailedAtOf(coord, id)).not.toBeNull();
+  });
 
   it("sweepOverlaps(records, 'set') sends nothing and sweepOverlaps(records, 'clear') mails the bound session", async () => {
     const { coord, watcher } = build();

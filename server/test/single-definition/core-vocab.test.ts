@@ -950,10 +950,9 @@ describe('Build 7 nouns', () => {
       // `docs_page_memory` and their reads, in `docCommentsStore.ts`' idiom: it takes the handle by argument and names it by
       // `import type`; the doors reach it through the composition root's binding.
       'pageMemoryStore.ts',
-      // The overlaps arm's mail step (Overlord W2 overlaps B, Task 5): each new episode's mail and the stamp of its row are ONE
-      // `tx(coord.db, …)`, in `timerLane.ts`' idiom (`insertSystemMailTx`, then the stamp writer, which opens no transaction of
-      // its own); it names the handle on its `OverlapsCoord` port and imports `./tx.js`, never `./db.js`.
-      'overlapsLane.ts']);
+      // The pair notice's write (Overlord W2 overlaps B, Task 5; review 5849 F2): `pairMailTx.ts` holds each new episode's mail
+      // and the stamp of its row in ONE `tx(coord.db, …)`, in `turnReportTx.ts`' idiom, so the overlaps lane only calls it.
+      'pairMailTx.ts']);
     const coordFiles = sources(coordDir);
 
     it('visits the whole directory — a moved directory must turn this red, not disarm it', () => {

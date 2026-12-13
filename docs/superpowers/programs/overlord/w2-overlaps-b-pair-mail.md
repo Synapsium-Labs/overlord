@@ -37,8 +37,9 @@ This note is what the ledger should learn; the coordinator folds it.
   1. It reads the designation; a read that throws counts as unmeasured.
   2. It reads the tick's `mail-disabled` reading and asks the verdict.
   3. It reads at most `PAIR_MAILS_PER_PASS` unmailed episodes.
-  4. For each episode it opens one transaction, `insertSystemMailTx` from `server` to `overlord` with `deliverTo` the
-     bound session, `kind: 'finding'`, then `markPairMailedInTx`. A throw rolls back that one mail and the loop goes on.
+  4. For each episode it calls `pairMailTx.ts#mailPairEpisode`, which opens one transaction: `insertSystemMailTx` from
+     `server` to `overlord` with `deliverTo` the bound session, `kind: 'finding'`, then `markPairMailedInTx`. A throw rolls
+     back that one mail and the loop goes on.
 
   The result gains `mailed` and `mailHeld`. The step never uses `POST /api/mail`, which refuses `toId: 'overlord'`.
   `FleetWatcher#sweepOverlaps` takes the tick's `registryRead.switches[MAIL_DISABLED_MARKER]`.
@@ -62,6 +63,19 @@ This note is what the ledger should learn; the coordinator folds it.
   or a closing line included. The body now puts each path on its own line as `JSON.stringify(path)`, under a header that
   calls them recorded, untrusted text. Mutant PN-16 (raw paths) is killed by a forged-line case. The sender's gloss stays
   as question 9 ruled it: the paths are measured facts of what was claimed, not anyone's message.
+
+  Review 5849 (F3) found that JSON quoting still leaves some characters raw: U+2028, U+2029, NEL (U+0085), DEL and the
+  bidi controls. A reader that breaks lines on Unicode separators would see a break inside a quoted path. The quoting
+  (`overlaps.ts`, the private `quotedPath`) now also escapes, as `\uXXXX`, every character JSON leaves raw that is in the
+  shared unprintable set (`shared/unprintable.ts#UNPRINTABLE`, the one owner of that set). That set covers the ruled
+  list and more: the C1 controls and every format character. So no second list of control characters was written. A
+  quoted line still parses back to the path, and other non-ASCII letters stay raw. The new cases cover:
+  - a quote and a backslash;
+  - an accented letter, left raw;
+  - U+2028 and U+202E;
+  - each ruled character.
+
+  Mutant PN-17 (the quoting is JSON's alone again) is killed.
 - **No census of `toId: 'overlord'` writers exists on main** (the third issued number). The brief asks to add the overlaps arm to "the
   census the Overlord's timers piece added for `toId: 'overlord'` writers". The timers plan states it as a one-writer
   rule ("`toId: 'overlord'` mail: only the timer lane"), but no test enforces it on main. Main already has a second
@@ -72,34 +86,62 @@ This note is what the ledger should learn; the coordinator folds it.
   - `POST /api/mail`'s `unknown-recipient` for a session sending to `overlord`.
 
   A real census is a follow-up for the coordinator to file, if wanted.
+
+  **The lane does not hold the database handle** (review 5849 F2, ruled by the coordinator, recorded here under the
+  third number). The first cut opened `tx(coord.db, …)` in `overlapsLane.ts` and added that file to `core-vocab.test.ts`'s
+  handle-holder list. The coordinator ruled that list is not widened for the lane. The mail and the stamp of its row now
+  sit in one transaction in a new coord-ring helper, `pairMailTx.ts#mailPairEpisode`, in `turnReportTx.ts`' idiom. That
+  helper joins the holder list as the other `*Tx.ts` files did, and `overlapsLane.ts` leaves it. The lane (L4) gathers,
+  asks the verdict and calls the helper once per episode. A throw still rolls back that one mail, and the mutant "stamp
+  after the mail's transaction returns", now applied in the helper, still goes red.
 - **`pairMailVerdict` is a decider of its own.** The plan places the gate in the step's prose. It is in L1 so the lane
   decides nothing, and it joins the mutant sets.
-- **Two holder lists gain a row with a reason.** `core-vocab.test.ts`'s handle-holder list gains `overlapsLane.ts`: the
-  mail and its stamp are one `tx(coord.db, …)`, in `timerLane.ts`' idiom. `vocabularies.test.ts`'s `mail-disabled`
-  holders gain `overlaps.ts`, for the hold word, as `overlordInbox.ts` holds it. Neither is a count ratchet.
+- **Two holder lists gain a row with a reason.** `core-vocab.test.ts`'s handle-holder list gains `pairMailTx.ts` (see
+  the ruling above). `vocabularies.test.ts`'s `mail-disabled` holders gain `overlaps.ts`, for the hold word, as
+  `overlordInbox.ts` holds it. Neither is a count ratchet.
 - **`isOverlapsKebab` also admits the mail step's hold words** (`mail-routes.test.ts`'s kebab scan).
 
 ## Mutation table
 
-Each set measured 1.0 on its cases. The floors file's three new keys are each 1. The keys are `envelope.ts#renderPairStandsLine`, then
-`overlaps.ts#pairNoticeBody` and `overlaps.ts#pairMailVerdict`.
+Each set measured 1.0 on its cases. The floors file's four new keys are each 1: `envelope.ts#renderPairStandsLine`, then
+`overlaps.ts#pairNoticeBody`, `overlaps.ts#pairNoticeSubject` and `overlaps.ts#pairMailVerdict`.
 
 | Key | Mutants | Score |
 |---|---|---|
-| `server/src/coord/overlaps.ts#pairNoticeBody` | PN-1 to PN-16 | 1.0 |
+| `server/src/coord/overlaps.ts#pairNoticeBody` | PN-1 to PN-17, less PN-13 | 1.0 |
+| `server/src/coord/overlaps.ts#pairNoticeSubject` | PN-13 (review 5849 F4: filed under the function it mutates) | 1.0 |
 | `server/src/coord/overlaps.ts#pairMailVerdict` | 8 | 1.0 |
 | `server/src/coord/envelope.ts#renderPairStandsLine` | 6 | 1.0 |
-| `server/src/coord/envelope.ts#fixedLineMailOf` (existing key) | gains F30 to F33 for the `pair` row | 1.0 |
+| `server/src/coord/envelope.ts#fixedLineMailOf` (existing key) | gains four mutants for the `pair` row | 1.0 |
 
-The plan's red checks (Step 6) each went red and were reverted:
+The four new mutants of `fixedLineMailOf` are in `fixedLineMailSets.ts`'s `FIXED_LINE_MAIL_OF_SET`. Their ids begin F30 to
+F33 and name the pair row:
+- "F30 the pair row matched on the recipient alone";
+- "F31 the pair row open to every session";
+- "F32 the pair row types before the card";
+- "F33 the pair row pushes".
+
+The same set already held four other mutants whose ids begin F30 to F33 and name the report row and the sweep. Ids are
+compared whole, so the scores are not affected.
+
+The plan's red checks (Step 6), and the review's, each went red and were reverted:
 
 | Mutant | Went red |
 |---|---|
-| Stamp `mailedAt` after the mail's transaction returns | `overlaps-mail`: a throw from `markPairMailedInTx` leaves no mail row |
-| Send while `mail-disabled` stands | `overlaps-mail`: the two mail-disabled holds and the watcher wiring case |
+| Stamp `mailedAt` after the mail's transaction returns (in `pairMailTx.ts` since review 5849 F2) | `overlaps-mail`: a throw from `markPairMailedInTx` leaves no mail row |
+| Send while `mail-disabled` stands, in `pairMailVerdict` or in the lane's read of the reading | `overlaps-mail`: the two mail-disabled holds |
+| The tick hands the arm `'clear'` in place of its registry read's `mail-disabled` reading (`watch.ts`, the `sweepOverlaps` call; review 5849 F1) | `overlaps-mail`: the real tick with the marker set (1 failed: a server mail row where none was expected) |
 | Put a claim's intent in the body | `overlaps-mail`: the real refused claim whose intent carries a marker |
 | Map `server` to `push` | `push-copy`, `push-outbox-characterization` (the pair cases), `mail-role-senders` |
 | The timer name test back in `pushNewMail` in place of the predicate | `push-copy`, `push-outbox-characterization` (the pair and overlord cases) |
+
+Before review 5849, this table credited the watcher wiring case with the `mail-disabled` check. That case calls
+`sweepOverlaps` with a literal reading, so it never saw the tick's hand-over. The new tick case does.
+
+Record-only is decided twice for the real pair mail: by the `pair` row's `push: 'record-only'` and by
+`SYSTEM_MAIL_SENDER_PUSH`. So the last two red checks show only on mail from `server` addressed to a session. A mail from
+`server` to `overlord` stays record-only through the row alone. The behaviour is as intended, but those two checks are
+weaker evidence for the role's mail than they read.
 
 ## What the merge arms
 

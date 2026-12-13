@@ -26,6 +26,7 @@ import {
 import type { DecisionRowMode } from '../../../shared/decisionModel.js';
 import type { MarkerState } from '../../../shared/api.js';
 import type { DesignationRead } from '../../../shared/overlord-designation.js';
+import { UNPRINTABLE } from '../../../shared/unprintable.js';
 
 const HOUR_MS = 3_600_000;
 const DAY_MS = 24 * HOUR_MS;
@@ -634,6 +635,17 @@ export function pairRateOf(rows: readonly { kind: string; firstSeenAt: number }[
 export const pairNoticeSubject = (row: Pick<StandingPairRow, 'key' | 'episode'>): string => `pair: ${row.key}#${row.episode}`;
 
 /**
+ * A recorded path as one JSON string (the task note's quoting departure, `w2-overlaps-b-pair-mail.md`). JSON quoting escapes newline, quote, backslash and the C0 controls, but leaves
+ * DEL, the C1 controls (NEL among them), the line and paragraph separators and the format characters (the bidi embeddings,
+ * overrides and isolates among them) raw. So every character of the shared unprintable set (`shared/unprintable.ts`, the one
+ * owner of that set) that is left is escaped too, one UTF-16 unit at a time (review 5849 F3). A reader that breaks lines on
+ * Unicode separators, or a viewer that obeys a bidi control, then sees only the one quoted string, and the line still parses
+ * back to the path. Other non-ASCII characters (a letter with an accent) stay as they are.
+ */
+const quotedPath = (p: string): string => JSON.stringify(p).replace(UNPRINTABLE, (run) =>
+  Array.from({ length: run.length }, (_, i) => `\\u${run.charCodeAt(i).toString(16).padStart(4, '0')}`).join(''));
+
+/**
  * A new episode's mail body: facts only. The kind, the two programmes, the episode, when first seen, the sources, up to
  * `PAIR_PATHS_MAX` paths ("and more" when cut), the claim ids and the pull request numbers, then ONE closing line by kind. It
  * quotes no claim `intent`, no title, no goals stamp and no operator word (the row type carries none of them, and this must
@@ -648,9 +660,9 @@ export function pairNoticeBody(row: StandingPairRow): string {
   else {
     lines.push(`Sources: ${e.sources.join(', ')}`);
     // A path is a session's or a branch's text (a claim path or a file the radar names), so each goes on its own line as a JSON
-    // string: a newline or a forged "Kind:" inside one stays inside its quotes and never reads as a line of this notice.
+    // string (`quotedPath`): a newline or a forged "Kind:" inside one stays inside its quotes and never reads as a line here.
     const shown = e.paths.slice(0, PAIR_PATHS_MAX);
-    lines.push('Paths (as recorded, untrusted text, one JSON string a line):', ...shown.map((p) => `  ${JSON.stringify(p)}`));
+    lines.push('Paths (as recorded, untrusted text, one JSON string a line):', ...shown.map((p) => `  ${quotedPath(p)}`));
     if (e.pathsCut || e.paths.length > PAIR_PATHS_MAX) lines.push('and more paths');
     lines.push(`Claims: ${e.claimIds.join(', ')}`);
     lines.push(`Pull requests: ${e.prs.join(', ')}`);

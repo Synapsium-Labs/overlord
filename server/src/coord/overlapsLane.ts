@@ -17,18 +17,15 @@ import type { DesignationRead } from '../../../shared/overlord-designation.js';
 import {
   CLAIM_HISTORY_ROWS_MAX, GOAL_CONFLICT_WINDOW_DAYS, OVERLAP_LAPSE_HOURS, PAIR_MAILS_PER_PASS,
 } from '../../../shared/programmeFacts.js';
-import { OVERLORD_IDENTITY } from '../roleOf.js';
 import { gatherDecisions, type DecisionAskDeps } from './decisionModelAsk.js';
 import {
   GOALS_ASK_TOKEN_HEX, goalConflictSightings, goalsConflictAsks, overlapSightings, pairMoves,
   type AskRowRead, type CollisionFact, type Fact, type PairMoves, type PairSighting, type ProgrammeGoalsFact,
   type RadarConflictFact, type SideProgrammes,
 } from './overlaps.js';
-import { pairMailVerdict, pairNoticeBody, pairNoticeSubject, type PairMailHold } from './overlaps.js';
+import { pairMailVerdict, type PairMailHold } from './overlaps.js';
+import { mailPairEpisode } from './pairMailTx.js';
 import type { WatcherCoordPort } from './ports.js';
-import { SERVER_MAIL_SENDER } from './rundefs.js';
-import { insertSystemMailTx } from './rundefsTx.js';
-import { tx } from './tx.js';
 
 const HOUR_MS = 60 * 60_000;
 const DAY_MS = 24 * HOUR_MS;
@@ -61,7 +58,8 @@ export interface OverlapsPassResult {
   /** The `goals.conflict` asks made this pass (PR B, Task 6); 0 while the row reads off. */
   readonly asked: number;
   /** The new-episode mails sent this pass (PR B, Task 5), and why the step sent none when it was held (`no-gate`: no
-   *  `mailDisabled` dep); null when it ran. */
+   *  `mailDisabled` dep). `mailHeld` is null when the step ran, and also when the pass had the dep but the step could not run
+   *  for a failed read: the pairs read at the top of the pass (`unread: 'pairs'`) or the unmailed read (warned). */
   readonly mailed: number;
   readonly mailHeld: PairMailHold | 'no-gate' | null;
 }
@@ -200,8 +198,8 @@ export async function overlapsPass(deps: OverlapsPassDeps): Promise<OverlapsPass
 /**
  * PR B, Task 5: the mail step, after the moves and the ask. It GATHERS the designation and the unmailed episodes and ASKS
  * `overlaps.ts#pairMailVerdict`; it sends nothing while the verdict holds (counted in the result, not warned each pass). Each
- * mail is its own transaction with the stamp of its row (a throw rolls that mail back alone and the loop goes on). Never
- * `POST /api/mail`, which refuses `toId: 'overlord'`.
+ * mail is its own transaction with the stamp of its row, written by `pairMailTx.ts#mailPairEpisode` (a throw rolls that mail
+ * back alone and the loop goes on). Never `POST /api/mail`, which refuses `toId: 'overlord'`.
  */
 function sendPairMails(coord: OverlapsCoord, mailDisabled: (() => MarkerState) | undefined, now: number):
   { mailed: number; held: PairMailHold | 'no-gate' | null } {
@@ -222,11 +220,7 @@ function sendPairMails(coord: OverlapsCoord, mailDisabled: (() => MarkerState) |
   let mailed = 0;
   for (const row of read.rows) {
     try {
-      tx(coord.db, () => {
-        insertSystemMailTx(coord, null, { fromId: SERVER_MAIL_SENDER, toId: OVERLORD_IDENTITY, deliverTo: verdict.to, runId: null,
-          kind: 'finding', subject: pairNoticeSubject(row), body: pairNoticeBody(row) });
-        coord.markPairMailedInTx(row.id, now);
-      });
+      mailPairEpisode(coord, row, verdict.to, now);
       mailed += 1;
     } catch (e) {
       console.warn(`ccrc-server: overlaps: pair ${row.key}#${row.episode} not mailed: ${e instanceof Error ? e.message : String(e)}`);

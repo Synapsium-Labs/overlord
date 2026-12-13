@@ -282,11 +282,18 @@ export const PAIR_NOTICE_BODY_SET = setM(NOTICE_CASES, [
   { id: 'PN-10', old: "`Episode: ${row.episode}`", new: "`Episode: 1`" },
   { id: 'PN-11', old: "`First seen: ${new Date(row.firstSeenAt).toISOString()}`", new: "`First seen: ${new Date(row.lastSeenAt).toISOString()}`" },
   { id: 'PN-12', old: "lines.push(`Sources: ${e.sources.join(', ')}`);", new: '' },
-  { id: 'PN-13', old: "`pair: ${row.key}#${row.episode}`", new: "`pair: ${row.key}`" },
-  { id: 'PN-14', old: '...shown.map((p) => `  ${JSON.stringify(p)}`));', new: "...shown.map((p) => `  ${JSON.stringify(p)}`));\n    if (row.ruled !== null && row.ruled !== 'unreadable') lines.push(`Ruled by ${row.ruled.by}`);" },
+  { id: 'PN-14', old: '...shown.map((p) => `  ${quotedPath(p)}`));', new: "...shown.map((p) => `  ${quotedPath(p)}`));\n    if (row.ruled !== null && row.ruled !== 'unreadable') lines.push(`Ruled by ${row.ruled.by}`);" },
   // The quoting of recorded text (the security review of the first cut): a raw path could forge a line of the notice.
-  { id: 'PN-16', old: '...shown.map((p) => `  ${JSON.stringify(p)}`));', new: '...shown.map((p) => `  ${p}`));' },
+  { id: 'PN-16', old: '...shown.map((p) => `  ${quotedPath(p)}`));', new: '...shown.map((p) => `  ${p}`));' },
   { id: 'PN-15', old: "`Kind: ${row.kind}`", new: "`Kind: overlap`" },
+  // Review 5849 F3: the quoting is JSON's alone again, so U+2028, NEL, DEL and the bidi controls reach the body raw.
+  { id: 'PN-17', old: 'const quotedPath = (p: string): string => JSON.stringify(p).replace(UNPRINTABLE, (run) =>',
+    new: 'const quotedPath = (p: string): string => JSON.stringify(p); void ((run: string) =>' },
+]);
+// Review 5849 F4: the subject has its own floor key, so PN-13 is filed under the function it mutates.
+export const PAIR_NOTICE_SUBJECT_KEY = 'server/src/coord/overlaps.ts#pairNoticeSubject';
+export const PAIR_NOTICE_SUBJECT_SET = setM(NOTICE_CASES, [
+  { id: 'PN-13', old: "`pair: ${row.key}#${row.episode}`", new: "`pair: ${row.key}`" },
 ]);
 export const PAIR_MAIL_VERDICT_SET = setM(MAIL_VERDICT_CASES, [
   { id: 'PV-1', old: "if (designation.kind === 'unmeasured') return { send: false, why: 'designation-unmeasured' };", new: '' },
@@ -301,6 +308,7 @@ export const PAIR_MAIL_VERDICT_SET = setM(MAIL_VERDICT_CASES, [
 
 export const OVERLAPS_MUTANT_SETS: Record<string, MutantSet<never>> = {
   [PAIR_NOTICE_BODY_KEY]: PAIR_NOTICE_BODY_SET as MutantSet<never>,
+  [PAIR_NOTICE_SUBJECT_KEY]: PAIR_NOTICE_SUBJECT_SET as MutantSet<never>,
   [PAIR_MAIL_VERDICT_KEY]: PAIR_MAIL_VERDICT_SET as MutantSet<never>,
   [ASK_GOALS_CONFLICT_KEY]: ASK_GOALS_CONFLICT_SET as MutantSet<never>,
   [GOALS_CONFLICT_ASKS_KEY]: GOALS_CONFLICT_ASKS_SET as MutantSet<never>,

@@ -15,6 +15,8 @@ const NOW = 1_786_000_000_000;
 const MIN = 60_000;
 export const BOUND = 'lane-a-overlord';
 const IO = 'server/src/io.ts';
+const [NEL, LS, PS, RLO] = [0x85, 0x2028, 0x2029, 0x202e].map((c) => String.fromCharCode(c)) as [string, string, string, string];
+const UNICODE_BREAKS = new RegExp(`[\\n\\r${NEL}${LS}${PS}]`);
 
 const evidence = (over: Partial<PairEvidence> = {}): PairEvidence => ({
   sources: ['claim-collision'], paths: [IO], pathsCut: false, claimIds: [1], prs: [], triples: 0, hotPaths: [], ...over,
@@ -94,6 +96,43 @@ export const NOTICE_CASES: OverlapsMailCase[] = [
     expect(lines).toContain(`  ${JSON.stringify(forged)}`);
     expect(lines.filter((l) => l.startsWith('Relays that deepen'))).toStrictEqual([]);
     expect(lines.at(-1)).toBe('Check it before a relay to either programme');
+  } },
+  // Review 5849 F3: JSON quoting leaves the Unicode line breaks, DEL and the bidi controls raw, so the quoting escapes them too.
+  // These characters are built from their code points, so no editor or tool turns an escape in this file into the raw one.
+  { name: 'a quote and a backslash in a path are escaped as JSON, and the quoted line parses back to the path', run: (m) => {
+    const p = 'a"b\\c.ts';
+    const lines = m.pairNoticeBody(row({ evidence: evidence({ paths: [p] }) })).split('\n');
+    expect(lines).toContain('  "a\\"b\\\\c.ts"');
+    expect(JSON.parse(lines.find((l) => l.startsWith('  "a'))!.slice(2))).toBe(p);
+  } },
+  { name: 'a non-ASCII letter in a path is left raw', run: (m) => {
+    expect(m.pairNoticeBody(row({ evidence: evidence({ paths: ['données/été.ts'] }) }))).toContain('\n  "données/été.ts"\n');
+  } },
+  { name: 'U+2028 in a path is escaped as \\u2028: no Unicode line break reads inside the quotes, and the line parses back', run: (m) => {
+    const forged = `a.ts${LS}Kind: goal-conflict`;
+    const body = m.pairNoticeBody(row({ evidence: evidence({ paths: [forged] }) }));
+    for (const c of [NEL, LS, PS]) expect(body.includes(c)).toBe(false);
+    expect(body.split(UNICODE_BREAKS).filter((l) => l.startsWith('Kind:'))).toStrictEqual(['Kind: overlap']);
+    const line = body.split('\n').find((l) => l.startsWith('  "a.ts'))!;
+    expect(line).toBe('  "a.ts\\u2028Kind: goal-conflict"');
+    expect(JSON.parse(line.slice(2))).toBe(forged);
+  } },
+  { name: 'U+202E (right-to-left override) in a path is escaped as \\u202e and never reaches the body raw', run: (m) => {
+    const body = m.pairNoticeBody(row({ evidence: evidence({ paths: [`invoice${RLO}gpj.ts`] }) }));
+    expect(body.includes(RLO)).toBe(false);
+    expect(body).toContain('\n  "invoice\\u202egpj.ts"\n');
+  } },
+  { name: 'DEL, NEL, LS, PS and every bidi embedding, override and isolate is escaped as \\uXXXX, each line parsing back', run: (m) => {
+    const codes = [0x7f, 0x85, 0x2028, 0x2029, 0x202a, 0x202b, 0x202c, 0x202d, 0x202e, 0x2066, 0x2067, 0x2068, 0x2069];
+    for (const code of codes) {
+      const c = String.fromCharCode(code);
+      const hex = code.toString(16).padStart(4, '0');
+      const body = m.pairNoticeBody(row({ evidence: evidence({ paths: [`x${c}y.ts`] }) }));
+      expect(body.includes(c), `U+${hex} raw`).toBe(false);
+      const line = body.split('\n').find((l) => l.startsWith('  "x'));
+      expect(line, `U+${hex}`).toBe(`  "x\\u${hex}y.ts"`);
+      expect(JSON.parse(line!.slice(2))).toBe(`x${c}y.ts`);
+    }
   } },
 ];
 

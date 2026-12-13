@@ -296,6 +296,7 @@
   "server/src/coord/overlaps.ts#pairsForOperator": 1,
   "server/src/coord/overlaps.ts#pairRateOf": 1,
   "server/src/coord/overlaps.ts#pairNoticeBody": 1,
+  "server/src/coord/overlaps.ts#pairNoticeSubject": 1,
   "server/src/coord/overlaps.ts#pairMailVerdict": 1,
   "server/src/coord/overlaps.ts#pairOperatorAnswer": 1,
   "server/src/coord/overlapsLane.ts#askGoalsConflict": 1,
