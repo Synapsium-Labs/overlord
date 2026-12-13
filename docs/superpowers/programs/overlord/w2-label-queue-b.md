@@ -114,8 +114,8 @@ nothing: every decision row still ships `off`, and the readers still write nothi
 - **Where the revision is read.** The check's revision is read in the adapter, by `labelSources.ts`' `checkRevisionOf`, beside
   its one caller, rather than by widening the L1 decider `routingCheckRecord`, which is outside this wave's scope and has its own
   mutant set. It decides nothing beyond "skip a check of another revision", which the plan specifies.
-- **No deviation number used.** D-9620, D-9621 and D-9622 were issued to this wave; every item above is a ruling, not a
-  departure, so none is defined.
+- **No deviation number used.** Three numbers were issued to this wave (the wave-done mail names them); every item above is a
+  ruling, not a departure, so none is defined.
 - **A slip (reported).** The source and test edits of this round were made with a script; the note's were made with the file tools.
 
 ## What was built
@@ -285,6 +285,13 @@ detail kept, and passed alone and on the batch's re-run), then the whole file; t
 word, which is the guard's mutant. With the fix: both `tsc` runs, `label-sources` (39), `label-queue-deciders` (53), the
 label-queue and token floors (17), `single-definition` (62 files) and the `rings` folder (two of its files timed out at 20 s
 under load 9 in the batch and passed alone).
+
+Wave 368, through `ccrc test` with two workers: `label-sources` (42 cases; the four new or flipped ones red first, then each of
+the five new guards removed alone and the F1 check inverted, each red on its own case), `programme-pairs-store` (26; the A2
+case red without the check), `label-queue-store`, `anchors`, `citations`, `deviation-refs`, `dtbd`, `growth-check` (with
+`GROWTH_CHECK=1`), `topology-clean`, the `single-definition` and `rings` folders, and `tsc --noEmit` on `server/tsconfig.json`.
+In that batch two failed: `deviation-refs`, because this note first wrote the wave's issued numbers out (now reworded), and
+`rings/outward-edges`, which timed out at 20 s under load; both passed alone after the fix.
 
 ## Deviations defined
 
