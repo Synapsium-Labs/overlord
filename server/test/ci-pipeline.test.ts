@@ -1625,6 +1625,7 @@ describe('every install command runs under a deadline, at most twice (D-7689)', 
 
   it('every npm ci, brew install and playwright browser download goes through bounded.sh, with a deadline of at most 5 minutes', () => {
     let seen = 0;
+    let exceptions = 0;
     for (const [f, code] of sources()) {
       for (const m of code.matchAll(/^.*\b(?:npm ci|brew install|playwright install(?!-deps))\b.*$/gm)) {
         if (/^\s*(?:- )?(?:name|description):/.test(m[0])) continue; // prose, not a command
@@ -1633,12 +1634,15 @@ describe('every install command runs under a deadline, at most twice (D-7689)', 
         const bound = /(?:^|\s)(?:(?:\.\.\/)?\.github\/ci|\.\.\/ci)\/bounded\.sh (\d+) (?:npm ci|brew install|\.\/node_modules\/\.bin\/playwright install)\b/.exec(m[0]);
         expect(bound, `${f}: an install with no deadline: ${m[0].trim()}`).not.toBeNull();
         // The install proof's Intel brew step builds from source (fix round 2, M2; ledgered as D-9617): the one 900 s bound,
-        // keyed to install-e2e.yml's one `brew install bash gnu-tar` command and to no other file or command.
-        const cap = f === E2E && /brew install bash gnu-tar/.test(m[0]) ? 900 : 300;
-        expect(Number(bound![1]), `${f}: ${m[0].trim()}`).toBeLessThanOrEqual(cap);
+        // keyed to the exact command line of install-e2e.yml's one such step (the whole line, not a substring of it, so
+        // `brew install bash gnu-tar coreutils`, or the same command in another job, gets the 300 s cap like any other).
+        const exempt = f === E2E && /^run: \.github\/ci\/bounded\.sh \d+ brew install bash gnu-tar$/.test(m[0].trim());
+        if (exempt) exceptions++;
+        expect(Number(bound![1]), `${f}: ${m[0].trim()}`).toBeLessThanOrEqual(exempt ? 900 : 300);
       }
     }
     expect(seen, 'the install census went vacuous').toBeGreaterThanOrEqual(14);
+    expect(exceptions, 'D-9617\'s 900 s exception is for exactly one line: the macos job\'s brew install bash gnu-tar').toBe(1);
   });
 
   it('every cache restore (actions/cache/restore and setup-node\'s npm cache) gives up on a stalled download after 3 minutes', () => {
