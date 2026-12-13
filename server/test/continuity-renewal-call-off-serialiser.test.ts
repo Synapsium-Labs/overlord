@@ -465,6 +465,66 @@ describe('the pre-call re-read (wave 360, D-7552\'s step for the renewal)', () =
     await w.app.close();
   });
 
+  it('review 5732 F3: a try whose claim was answered between the turns is held `claim`, and the act feeds no step', async () => {
+    // The act-level gate at the call site (`heldCallFeeds(turn.held)`) is what stops this feed: the generation is still the
+    // same live try, so the feed's own re-read would take the event. No writer answers a claim but the act itself: the task
+    // queued between the turns stands in for a second one.
+    const w = world(false);
+    const planned = w.owedRenew('coordinator');
+    const g = w.gen();
+    const key = { generationId: g.id, episode: g.enteredAt, try: 1 };
+    w.beforeQueueTurn = (n) => {
+      if (n === 2) void w.queue.run(COORD, async () => { expect(w.s.answerRenewCall(key, 'started')).toEqual({ ok: true, recorded: true }); });
+    };
+    const step = vi.spyOn(w.s, 'stepGeneration');
+    const r = await w.run(planned);
+    expect(w.calls, 'no ccd call for a claim already answered').toEqual([]);
+    expect(r).toMatchObject({ renewed: 0, skipped: 1, failed: 0 });
+    expect(w.claims(), 'the first answer stands').toEqual([{ try: 1, answer: 'started' }]);
+    expect(w.logs.some((l) => l.includes('try 1 not made: try 1 was already answered (started)'))).toBe(true);
+    expect(step, 'no step fed for a claim that is not this act\'s to answer').not.toHaveBeenCalled();
+    expect(w.gen(), 'the generation as the claim left it').toEqual(g);
+    await w.app.close();
+  });
+
+  it('review 5732 F1: a try 1 claimed past the clearing deadline, after the act waited on the serialiser, whose answer is lost goes back, not degraded', async () => {
+    // Section 2 of the task note (F8): the claim is stamped after the wait for the serialiser, so a wait across the clearing
+    // deadline stamps it past the deadline; the lane's feed then drops the lost-answer event (`beforeDeadline`), and on try 1
+    // the deadline reads the half as not taken. The call is in flight when the deadline pass runs, so to the lane its answer is
+    // lost; the answer that comes later finds the generation moved on and feeds nothing.
+    const w = world();
+    const planned = w.owedRenew('coordinator');
+    const deadlineAt = w.gen().deadlineAt;
+    expect(w.gen()).toMatchObject({ state: 'clearing', attempts: 1, hostEnded: false });
+    if (deadlineAt === null) throw new Error('clearing has a deadline');
+    // A door holds the serialiser when the act starts, and keeps it until the clearing deadline has passed.
+    let release!: () => void;
+    const door = w.handle.serial(async () => { await new Promise<void>((r) => { release = r; }); });
+    const acts = w.run(planned);
+    await settle();
+    expect(w.claims(), 'the act waits on the serialiser, unclaimed').toEqual([]);
+    w.t.advance(deadlineAt - w.t.ports.clock.wall() + 1_000);
+    release();
+    await door;
+    await settle();
+    expect(w.calls.map((c) => c.argv[0]), 'the call is in flight').toEqual(['hibernate']);
+    const stamped = w.s.db.prepare('SELECT at FROM continuity_renew_calls WHERE try = 1').get() as { at: number };
+    expect(Number(stamped.at), 'the claim stamped past the deadline').toBeGreaterThanOrEqual(deadlineAt);
+    expect(w.claims()).toEqual([{ try: 1, answer: null }]);
+    // The deadline pass: the unanswered claim's event falls past the deadline and is dropped, so try 1 goes back.
+    w.t.advance(1_000);
+    expect(w.renewsNow(), 'no retry owed').toEqual([]);
+    expect(w.gen(), 'back, not degraded').toMatchObject({ state: 'active', hostEnded: false });
+    // The call then ends with its answer lost on the agent link (`unreachable`): recorded on its claim, fed to nothing.
+    w.answer({ ok: false, ran: false, reason: 'transport', detail: 'the agent link closed', stdout: '', stderr: 'the agent link closed',
+      killed: false, signal: null });
+    await acts;
+    expect(w.claims()).toEqual([{ try: 1, answer: 'unreachable' }]);
+    expect(w.gen()).toMatchObject({ state: 'active', hostEnded: false });
+    expect(w.logs.some((l) => l.includes("try 1's answer was not fed: the generation moved on"))).toBe(true);
+    await w.app.close();
+  });
+
   it('control: an unmoved generation is renewed, its claim answered started', async () => {
     const w = world(false);
     expect(await w.run(w.owedRenew('coordinator'))).toMatchObject({ renewed: 1, skipped: 0, failed: 0 });
