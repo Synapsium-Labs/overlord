@@ -56,11 +56,17 @@ export interface OverlordBodyDeps {
 
 const messageOf = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 const firstLine = (s: string): string => s.split('\n').find((l) => l.trim() !== '')?.trim() ?? '';
+/** The first line that is not one of ccd's warnings (`ccd: warn: …` or `warn: …`), else the first line: a warning printed
+ *  before the refusal (a missing deny file, a failed fetch) is not why the call failed (overlord-start-own-repo). */
+const WARNING = /^(ccd: )?warn: /;
+const firstSaid = (s: string): string =>
+  s.split('\n').map((l) => l.trim()).find((l) => l !== '' && !WARNING.test(l)) ?? firstLine(s);
 
-/** Why a ccd call failed, in one line: the runner's own words for a call that never ran, else ccd's first line. */
+/** Why a ccd call failed, in one line: the runner's own words for a call that never ran, else ccd's first line that is not a
+ *  warning. */
 function detailOf(verb: string, r: CcdResult): string {
   if (r.ran === false) return `${verb} did not run (${r.reason}): ${r.detail}`;
-  const said = firstLine(r.stderr) || firstLine(r.stdout);
+  const said = firstSaid(r.stderr) || firstSaid(r.stdout);
   return `${verb} exited ${r.exitCode ?? 'with an unmeasured code'}${said === '' ? '' : `: ${said}`}`;
 }
 

@@ -85,6 +85,15 @@ describe('create', () => {
     expect(await bodyOf(f).create(SLUG, ID, 'lane-a', ROUTE, null)).toMatchObject({ ok: false, created: 'no' });
   });
 
+  it('the detail is ccd\'s refusal line, not a warning printed before it; warnings alone still say something (overlord-start-own-repo)', async () => {
+    const why = `ccd: error: ${ID}: launch profile refused: the workspace's .gitignore is not ccd's: its first line is not ccd's mark`;
+    const warned = fake(() => refused(`ccd: warn: ${ID}: the deny file is missing\nwarn: fetch failed; basing on the last known origin\n${why}\nccd: ${ID}: launch profile refused, no pane started\n`));
+    expect(await bodyOf(warned).create(SLUG, ID, 'lane-a', ROUTE, null)).toMatchObject({ ok: false, detail: `ws-add exited 1: ${why}` });
+    const only = fake(() => refused(`\nccd: warn: ${ID}: the deny file is missing\n`));
+    expect(await bodyOf(only).create(SLUG, ID, 'lane-a', ROUTE, null))
+      .toMatchObject({ ok: false, detail: `ws-add exited 1: ccd: warn: ${ID}: the deny file is missing` });
+  });
+
   it('a ws-add that ccd answered with rc 3 to 6 and "spawn failed" made the session, whatever the registry reads (review 2349 F1)', async () => {
     for (const rc of [3, 4, 5, 6]) {
       const f = fake(() => refused(`ccd: ws-add spawn failed for ${ID} (spawn rc ${rc}) — see /reg/${ID}.spawn`, rc));
