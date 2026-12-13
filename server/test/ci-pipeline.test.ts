@@ -1626,6 +1626,7 @@ describe('every install command runs under a deadline, at most twice (D-7689)', 
   it('every npm ci, brew install and playwright browser download goes through bounded.sh, with a deadline of at most 5 minutes', () => {
     let seen = 0;
     let exceptions = 0;
+    const macosBrewStep = step(e2eJob('macos'), 'Install bash and GNU tar for the build');
     for (const [f, code] of sources()) {
       for (const m of code.matchAll(/^.*\b(?:npm ci|brew install|playwright install(?!-deps))\b.*$/gm)) {
         if (/^\s*(?:- )?(?:name|description):/.test(m[0])) continue; // prose, not a command
@@ -1633,16 +1634,19 @@ describe('every install command runs under a deadline, at most twice (D-7689)', 
         // `../ci/bounded.sh` is the spelling of a step whose working directory is `.github/e2e` (install-e2e.yml).
         const bound = /(?:^|\s)(?:(?:\.\.\/)?\.github\/ci|\.\.\/ci)\/bounded\.sh (\d+) (?:npm ci|brew install|\.\/node_modules\/\.bin\/playwright install)\b/.exec(m[0]);
         expect(bound, `${f}: an install with no deadline: ${m[0].trim()}`).not.toBeNull();
-        // The install proof's Intel brew step builds from source (fix round 2, M2; ledgered as D-9617): the one 900 s bound,
-        // keyed to the exact command line of install-e2e.yml's one such step (the whole line, not a substring of it, so
-        // `brew install bash gnu-tar coreutils`, or the same command in another job, gets the 300 s cap like any other).
-        const exempt = f === E2E && /^run: \.github\/ci\/bounded\.sh \d+ brew install bash gnu-tar$/.test(m[0].trim());
+        // The install proof's Intel brew step builds from source (fix round 2, M2; ledgered as D-9617): the one 900 s bound.
+        // The key is the whole `run:` line (not a substring of it) AND its sitting in the macos job's step of that name, and
+        // the exception is used at most once in the file. So `brew install bash gnu-tar coreutils`, and the exact line moved to
+        // another job, fall to the 300 s cap like any other install, and a second copy of the exact line trips the count below.
+        const line = m[0].trim();
+        const exempt = f === E2E && /^run: \.github\/ci\/bounded\.sh \d+ brew install bash gnu-tar$/.test(line)
+          && macosBrewStep.split('\n').some((l) => l.trim() === line);
         if (exempt) exceptions++;
-        expect(Number(bound![1]), `${f}: ${m[0].trim()}`).toBeLessThanOrEqual(exempt ? 900 : 300);
+        expect(Number(bound![1]), `${f}: ${line}`).toBeLessThanOrEqual(exempt ? 900 : 300);
       }
     }
     expect(seen, 'the install census went vacuous').toBeGreaterThanOrEqual(14);
-    expect(exceptions, 'D-9617\'s 900 s exception is for exactly one line: the macos job\'s brew install bash gnu-tar').toBe(1);
+    expect(exceptions, 'D-9617\'s 900 s exception is for exactly one line: the `run:` line of the macos job\'s "Install bash and GNU tar for the build" step, used once in the file').toBe(1);
   });
 
   it('every cache restore (actions/cache/restore and setup-node\'s npm cache) gives up on a stalled download after 3 minutes', () => {
