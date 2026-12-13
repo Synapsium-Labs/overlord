@@ -831,8 +831,9 @@ _svc_plist() { local __p; _svc_plist_to __p "$1"; printf '%s' "$__p"; }   # <uni
 #
 # WHICH DOMAIN (D-9472). launchd makes a `gui/<uid>` domain only for a user who
 # is logged in at the window server. A user who never logged in at the desktop —
-# a Mac reached only over ssh, and the install proof's fresh user reached through
-# `sudo -iu` — has no gui domain: `launchctl bootstrap gui/<uid>` fails for them.
+# a Mac reached only over ssh, such as the install proof's fresh user, reached by
+# an ssh login to localhost — has no gui domain: `launchctl bootstrap gui/<uid>`
+# fails for them.
 # They have the `user/<uid>` domain, where Background agents run. So the answer
 # stays `gui/<uid>` for everyone who has it, byte for byte, and falls back to
 # `user/<uid>` only when it is absent:
@@ -852,7 +853,12 @@ _svc_plist() { local __p; _svc_plist_to __p "$1"; printf '%s' "$__p"; }   # <uni
 # `$(…)` call pays them again, and the answer is kept for the shell's life
 # (a login that comes later is not seen by a long-lived process). A job in the
 # user domain has no GUI session, which nothing here needs (no job opens a
-# window). `server/test/ccrc-svc-domain.test.ts` pins the answers, that the
+# window). THE RISK (D-9618): the domain is recomputed on every call and nothing
+# records the domain a job was started in, so after a later desktop login a job
+# bootstrapped into `user/<uid>` can be missed by stop, bootout and the loaded
+# check, and a second copy bootstrapped into `gui/<uid>`; D-9600's launchd
+# follow-up records each job's domain or boots out in both.
+# `server/test/ccrc-svc-domain.test.ts` pins the answers, that the
 # console owner makes no launchctl call, and the two copies (ccd/ccd and
 # ccd/ccrc) as identical.
 _SVC_CONSOLE="${CCRC_SVC_CONSOLE:-/dev/console}"
