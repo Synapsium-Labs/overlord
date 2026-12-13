@@ -516,12 +516,14 @@ describe('the pre-call re-read (wave 360, D-7552\'s step for the renewal)', () =
     expect(w.renewsNow(), 'no retry owed').toEqual([]);
     expect(w.gen(), 'back, not degraded').toMatchObject({ state: 'active', hostEnded: false });
     // The call then ends with its answer lost on the agent link (`unreachable`): recorded on its claim, fed to nothing.
+    const step = vi.spyOn(w.s, 'stepGeneration');
     w.answer({ ok: false, ran: false, reason: 'transport', detail: 'the agent link closed', stdout: '', stderr: 'the agent link closed',
       killed: false, signal: null });
     await acts;
     expect(w.claims()).toEqual([{ try: 1, answer: 'unreachable' }]);
     expect(w.gen()).toMatchObject({ state: 'active', hostEnded: false });
     expect(w.logs.some((l) => l.includes("try 1's answer was not fed: the generation moved on"))).toBe(true);
+    expect(step, 'no step fed for a try the generation has moved on from').not.toHaveBeenCalled();
     await w.app.close();
   });
 
