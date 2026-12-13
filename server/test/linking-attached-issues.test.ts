@@ -1,9 +1,13 @@
 // D-8808 (Linear hierarchy wave 8, Task 8.3): the attached-issues reader and its counting. Linear is faked at
-// `callLinear`'s FetchLike with the CONSTRUCTED fixture `read-attachments-for-url-constructed` (the read awaits the operator's
-// live capture); nothing reaches a network. Neutral data: teams `AAA`/`BBB`, workspaces `ws-a`/`ws-b`, `owner/repo`.
+// `callLinear`'s FetchLike, twice over: with the CONSTRUCTED fixture `read-attachments-for-url-constructed` and hand-built
+// answers (neutral data: teams `AAA`/`BBB`, workspaces `ws-a`/`ws-b`, `owner/repo`), which keep every failure case, and with
+// the LIVE fixture (`attachedLiveFixture.ts`), built from the one live capture of Linear's answer (#3123), in which every call
+// succeeded. Nothing reaches a network.
 import { describe, expect, it } from 'vitest';
 import path from 'node:path';
 import { ATTACHED_URLS_MAX, readAttachedIssues } from '../src/linking/attachedIssues.js';
+import { LINEAR_HIERARCHY_DOCUMENTS } from '../src/linear/ops.js';
+import { LIVE, LIVE_TEAM, liveAnswer } from './attachedLiveFixture.js';
 import type { CcrcCallDeps } from '../src/linear/ccrcCall.js';
 import type { FetchLike } from '../src/linear/client.js';
 import type { LinearRouteSlot } from '../src/linear/route.js';
@@ -94,5 +98,46 @@ describe('readAttachedIssues', () => {
     expect(await readAttachedIssues(r.deps, [slotOf('a')], [url(1)])).toBe('unmeasured');
     expect(await readAttachedIssues(r.deps, [slotOf('a')], [])).toBe('unmeasured');
     expect(await readAttachedIssues(r.deps, [], [url(1)])).toBe('unmeasured');
+  });
+});
+
+// The live answer: two slots, ten URLs, twenty calls, every call a success. The capture's first slot (`workspace-1`) is the rig's
+// slot a and its second (`workspace-2`) slot b, each answering as it answered the capture. No failure is in it, so the failure
+// cases above stay on the constructed fixture and the hand-built answers.
+describe('readAttachedIssues on the live fixture (the one capture, #3123)', () => {
+  const liveRig = (): Promise<Rig> => rig((key, u) => {
+    const a = liveAnswer(key === WS.a.key ? 0 : 1, u);
+    expect(a.status).toBe(200);
+    return a.body;
+  });
+
+  it('was asked with the document the reader sends, of the ten URLs the reader may ask', () => {
+    expect(LIVE.document).toBe(LINEAR_HIERARCHY_DOCUMENTS.attachmentsForUrl);
+    expect(LIVE.urls).toHaveLength(ATTACHED_URLS_MAX);
+    expect(LIVE.slots.map((s) => s.answers.map((a) => a.url))).toEqual([LIVE.urls, LIVE.urls]);
+  });
+
+  it('counts the ten issues one workspace attached, all of one team, and asks each slot once per URL in order', async () => {
+    const r = await liveRig();
+    const out = await readAttachedIssues(r.deps, [slotOf('a'), slotOf('b')], LIVE.urls);
+    expect(out).toEqual({ total: 10, pairs: [{ workspaceId: WS.b.id, key: LIVE_TEAM, ids: 10 }] });
+    expect(r.asked).toEqual([...LIVE.urls.map((u) => ({ key: WS.a.key, url: u })), ...LIVE.urls.map((u) => ({ key: WS.b.key, url: u }))]);
+  });
+
+  it('a workspace that answered an empty list for every URL is a measured zero, never unmeasured', async () => {
+    const r = await liveRig();
+    expect(await readAttachedIssues(r.deps, [slotOf('a')], LIVE.urls)).toEqual({ total: 0, pairs: [] });
+    expect(r.asked).toHaveLength(ATTACHED_URLS_MAX);
+  });
+
+  it('the capture\'s own stand-ins are not Linear-shaped, which is why the fixture maps them: answered as stored, the read is unmeasured', async () => {
+    const r = await rig(() => answerOf([{ issue: { id: 'issue-1', identifier: 'TEAM-M-1', team: { key: 'TEAM-M' } } }]));
+    expect(await readAttachedIssues(r.deps, [slotOf('b')], [LIVE.urls[0]!])).toBe('unmeasured');
+  });
+
+  it('one issue a URL is one distinct issue each: the first three URLs are three issues of the team', async () => {
+    const r = await liveRig();
+    expect(await readAttachedIssues(r.deps, [slotOf('a'), slotOf('b')], LIVE.urls.slice(0, 3)))
+      .toEqual({ total: 3, pairs: [{ workspaceId: WS.b.id, key: LIVE_TEAM, ids: 3 }] });
   });
 });

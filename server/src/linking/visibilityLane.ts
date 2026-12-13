@@ -26,9 +26,9 @@ export interface TeamLinkInputs {
   tally: (project: string) => ReadonlyMap<string, number>;
   /** The repository slug the PR sweep measured for the project, or null. */
   slug: (project: string) => string | null;
-  /** D-8808: the distinct issues attached to the project's repository's merged pull requests, or null when unmeasured.
-   *  OPTIONAL and unwired: nothing passes it until the operator's go for one live capture of the read, so the live lane
-   *  decides exactly as it did without it. */
+  /** D-8808: the distinct issues attached to the project's repository's merged pull requests, or null when never measured.
+   *  OPTIONAL: the watcher passes the tally its attached-issues read last measured (`watch.ts`, `readAttached`); absent or null,
+   *  the lane decides exactly as it did without it. */
   attached?: (project: string) => AttachedTally | null;
 }
 

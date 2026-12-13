@@ -10,7 +10,7 @@ import { cpSync, mkdirSync, readFileSync, writeFileSync, existsSync, statSync, l
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { mkTmp, removeTmpFixturesEachTest } from './tmpHelpers.js';
-import { scaled } from './timeScale.js';
+import { scaled, platformDeadline } from './timeScale.js';
 import { ccrcContainedEnv } from './ccrcContainment.js';
 import { assertNoRealTool, takeExpectedPoison } from './containedTools.js';
 import { itLinux, itDarwin, platformContrast } from './platformFixtures.js';
@@ -90,10 +90,11 @@ import {
 /** The bound of a case that runs a whole update spine (a real install), taken from the install family's one formula
  *  (`installBudgetMs`, ccrc-installFixture.ts, #3408), never the 20 s suite default those cases sat on. Measured
  *  (effortless install wave 5, coordinator call 3821), median of three runs on the fleet box through the test slice:
- *  13.6 to 13.9 s for the four cases that carry it. Hosted Linux runners ran them at 20.4 to 21.9 s and timed them out at
+ *  13.6 to 13.9 s for the four cases that carry it (five since follow-up budget-1, which gave it to the same-second
+ *  restore, 11.4 s hosted). Hosted Linux runners ran them at 20.4 to 21.9 s and timed them out at
  *  20 s (four runs across three PRs on 2026-12-06). One install runs about 7 to 10 s; the arm-2 case installs twice. The
- *  two-install bound (45 s on Linux; on macOS the platform factor makes it 135 s, above Darwin's 90 s default) is at
- *  least twice the slowest hosted figure. */
+ *  two-install bound (80 s on Linux since effortless install follow-up budget-1, D-9623, 45 s before it; on macOS the
+ *  platform factor makes it 240 s, above Darwin's 90 s default) is at least twice the slowest hosted figure. */
 const UPDATE_SPINE_CASE_MS = installBudgetMs(2);
 
 describe('ccrc update: the floor, on every path (design §9, decision 8)', () => {
@@ -170,7 +171,11 @@ describe('ccrc update: the floor, on every path (design §9, decision 8)', () =>
     expect(r.code, `stderr: ${r.stderr}\nstdout: ${r.stdout}`).toBe(1);
     expect(r.stderr).toContain(`v1.0.0 (resolved by --to v1.0.0) is below this box's floor v2.0.0 (`);
     expect(r.stderr).toContain(`${RAISED_BY('v2.0.0')} — moving down is a typed act: ccrc update --to v1.0.0 --downgrade. Nothing on this box was changed`);
-  }, scaled(60_000));
+    // Its own bound (follow-up budget-1), above the spine bound: 31.1 s on a green merge-queue shard (run 49075601010),
+    // but 92.6 s and 94.4 s on the loaded test box (two runs of the install family's files at four workers, 2026-12-13),
+    // the same threefold a loaded CI shard showed for the install cases (D-9623). 190 s is at least twice the slowest
+    // figure; it was 60 s, which the test box ran past both times.
+  }, platformDeadline(190_000));
 
   it.each([
     ['a report that says the update to the floor tag was restored', REVERTED_REPORT('v3.0.0'), true],
@@ -3211,7 +3216,9 @@ describe('ccrc update: the automatic restore (arms 2 and 3)', () => {
     const last = lastReport(home);
     expect(last['phase']).toBe('reverted');
     expect(String(last['detail'])).toMatch(/^arm3: /);
-  });
+    // A whole spine and its restore: 11.4 s on a green merge-queue shard (run 49075601010), more than half the 20 s
+    // default it sat on, so it takes the spine bound (follow-up budget-1).
+  }, UPDATE_SPINE_CASE_MS);
 
   it('arm 3 leaves the collector\'s generation journal byte-identical: no backup holds it, so nothing copies it back (path-identity spec 2026-10-12 §5.3)', () => {
     const home = freshUpdateBox('ccrc-update-restore-arm3-journal-');
@@ -6282,15 +6289,18 @@ describe('ccrc update: the migration keeps the old tree until the gate (W6 Task 
   });
 });
 
-// The bounds pin (effortless install wave 6, item 12a; the style of the wrapper pin in ccrc-install-tree.test.ts). The four
-// cases that run a whole update spine take `UPDATE_SPINE_CASE_MS` as their timeout, and that is the install family's
-// two-install bound. A text check: it goes red when one loses its bound, or when the constant is not that bound.
+// The bounds pin (effortless install wave 6, item 12a; the style of the wrapper pin in ccrc-install-tree.test.ts). The five
+// cases that run a whole update spine take `UPDATE_SPINE_CASE_MS` as their timeout (four since wave 6, the same-second
+// restore since follow-up budget-1, which gave the floor's END TO END case a measured bound of its own, above this one),
+// and that is the install family's two-install bound. A text check: it goes red when one loses its
+// bound, or when the constant is not that bound.
 describe('the update cases that run a real spine are bounded by the install family\'s formula', () => {
   const STEMS = [
     'FULL flavour: the arm-2 child is a REAL `ccrc update`',
     'a pre-W6 box migrates inside the staged spine',
     'a FAILED gate never removes ~/ccrc.migrating',
     '--no-gate measured nothing, so ~/ccrc.migrating is kept',
+    'the same-second parent and child: the child',
   ];
   const src = readFileSync(fileURLToPath(import.meta.url), 'utf8');
   // Each case from its opener to the next two-space opener or the end of its describe.
@@ -6307,7 +6317,7 @@ describe('the update cases that run a real spine are bounded by the install fami
   it.each(STEMS)('%s takes UPDATE_SPINE_CASE_MS as its timeout', (stem) => {
     expect(caseText(stem), `'${stem}' lost its bound`).toMatch(/^ {2}\}, UPDATE_SPINE_CASE_MS\);$/m);
   });
-  it('exactly four cases carry it', () => {
+  it('exactly the listed cases carry it', () => {
     expect(src.match(/^ {2}\}, UPDATE_SPINE_CASE_MS\);$/gm)?.length).toBe(STEMS.length);
   });
 });

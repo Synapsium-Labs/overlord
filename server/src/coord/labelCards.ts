@@ -17,7 +17,7 @@ export type CardRefText = { kind: 'resolved'; text: string } | { kind: 'absent' 
  * malformed ref, or one read proven absent), then `unmeasured` (a read that could not answer, or a ref not read).
  */
 export function cardFieldsOf(row: DecisionQuestionRow, refs: Readonly<Record<string, string | readonly string[]>>,
-  inline: Readonly<Record<string, string>> | null, texts: ReadonlyMap<string, CardRefText>):
+  inline: Readonly<Record<string, string | readonly string[]>> | null, texts: ReadonlyMap<string, CardRefText>):
   { kind: 'fields'; fields: Record<string, string | readonly string[]> } | { kind: 'skip'; word: LabelSkipWord } {
   const needs = cardRefNeeds(row, refs);
   if (needs.kind === 'no-reader') return { kind: 'skip', word: 'no-reader' };

@@ -81,7 +81,8 @@ They decide every question the plan leaves open.
 | 8 attached capture | `w8-attached-capture`: the one attached-issues capture item 498 allows, built and off until that capture (Task 8.3) | D-9585, D-9586 | #4759 | **merged** 2026-12-12 as `56f1f3112b` (head `2bda9d17e6`, by the merge queue; run 5745 closed done): reviews 5751, 5767 and 5770; squashed under item 1120; landed at the cutoff with six minors as known limits (call 5035), carried to run 5775 (`w8-capture-minors`). [Task note](linear-hierarchy/w8-attached-capture.md) |
 | 8 capture minors | `w8-capture-minors`: review 5770's F1 (an underscore-joined key in an error code), F6 (the holds inside the `try`) and F2 to F5 (comments and a count) | D-9587 | #4782 | **merged** 2026-12-12 as `240b643835` (head `e8728d31d9`, by the merge queue; run 5775 closed done): reviews 5786, 5797 and 5806, two text-only fix rounds (calls 5082, 5098), landed at the cap with advisory text carried to run 5810 (call 5120). [Task note](linear-hierarchy/w8-capture-minors.md) |
 | 8 capture second pass | `w8-capture-second-pass`: every failed call's error codes scrubbed against the capture's final known words (review 5797's A2), and review 5806's text points | — | #4792 | **merged** 2026-12-12 as `8b225c446f` (head `ce2714acb9`, by the merge queue on its second entry; run 5810 closed done): review 5817 confirmed nothing; one advisory test-comment point carried to run 5820 (call 5139); the first queue entry was cancelled at a shard's time limit and re-entered once (call 5162). [Task note](linear-hierarchy/w8-capture-second-pass.md) |
-| 8 capture fixture | `w8-capture-fixture`: item 498's one live capture recorded as a scrubbed fixture, and the attached-issues read wired into the team link | — | — | run 5820 open (planned); the capture waits on a rollout of v0.0.1777 or later (item 1136) |
+| 8 capture fixture | `w8-capture-fixture`: item 498's one live capture recorded as a scrubbed fixture, and the attached-issues read wired into the team link | D-9635 to D-9637 | #4844 | **merged** 2026-12-13 as `816b9b5855` (head `dcef419762`, by the merge queue; run 5820 closed done): reviews 5894 and 5897, one fix round (call 5377); landed at the review-round cutoff with three test minors as known limits (call 5380), carried to run 5898 (`w8-attached-pins`). [Task note](linear-hierarchy/w8-capture-fixture.md) |
+| 8 attached pins | `w8-attached-pins`: review 5897's test minors: a refused read that never takes effect goes red (F3), the negative checks wait on a positive signal (F2), the read stays off without its services (O1) | — | #4850 | **merged** 2026-12-13 as `f71305e7bf` (head `eddc69f3be`, by the merge queue on its first entry; run 5898 closed done): tests only, 13 cases to 18; review 5901 accepted it in one round with seven minor findings (call 5387): F2, F4 and F7 reworded in the task note here, F1, F3, F5 and F6 kept as known limits. [Task note](linear-hierarchy/w8-attached-pins.md) |
 
 ## Decisions & deviations
 
@@ -656,6 +657,40 @@ They decide every question the plan leaves open.
   wiring take a new follow-up ticket, `w8-capture-fixture` (run 5820). The boxes run a build from before the capture
   door, so the capture waits on the operator's rollout of v0.0.1777 or later (item 1136, O1).
 
+- **2026-12-13 — the capture is taken, and the attached-issues read is wired and merged (the coordinator; calls 5362,
+  5373, 5377 and 5380, routine).** The operator ticked item 1136 and the console applied the rollout. Call 5362 took item
+  498's one live capture once the server answered health again on a build that holds #4792: 20 calls, every one a
+  success, stored scrubbed outside every work tree. Item 498 is spent and item 1136 is confirmed. Run 5820 recorded the
+  answer as a fixture and wired the read (#4844). Its first suite run was red with load timeouts only, and call 5373
+  kept its route. Review 5894 confirmed two test-strength findings (two cases that could not go red), and call 5377 sent
+  one fix round. Review 5897 confirmed nothing; each of the round's five mutants went red. The review-round cutoff was
+  reached, so call 5380 landed #4844 with three test minors as known limits, carried to run 5898: the refused-read case
+  cannot see a refusal that never takes effect, the negative checks wait a fixed 300 ms, and nothing pins that the read
+  stays off without its services. Call 5380 asks for no pin of the services guard yet: removing it leaves the decision
+  unchanged. The plan defines D-9635 (the read's cadence), D-9636 (the manual's paragraph, edited with its holder's
+  agreement) and D-9637 (the fixtures README). The read's cost is still an estimate. In the worst case every pass finds a
+  project due, and while any open pull request has pending checks the PR sweep beats every 30 s, so up to about 1200
+  calls a slot an hour against the `sync` lane's 200. The rate service refuses the surplus, and the read keeps it
+  unmeasured. The pilot measures it, by the recipe in the task note.
+
+- **2026-12-13 — the attached-issues pins are merged (the coordinator; call 5387, routine).** Run 5898 changed one test
+  file and added its task note; nothing under `server/src`, `shared` or `ccd` changed. The refused-read case now asks
+  URLs whose measured answer would link, so a refusal that never takes effect goes red; the "not asked" checks wait for
+  the team link's decision of the project instead of a fixed 300 ms; three cases and a control pin that the read is not
+  attempted without `linearRate`, `linearJournal` or `linearPolicy`. Review 5901 re-ran every mutant it named and matched
+  the note's counts; it found no critical or important finding, so call 5387 landed #4850 in round 1. The ledger round
+  rewords three of the note's sentences: the two control cases were the brief's own, not departures (F2); the unawaited
+  read turns the suite red through other cases, not through every "not asked" check (F4); the team link decides every
+  project only while the Linear store is listed, and the capture door's read is pinned by its own reach suite (F7). Known
+  limits, kept: the note's 39-file suite run exceeds the plan's "at most 12 files per command" without saying so (F1;
+  the capture fixture's note did the same); the worker measured all five of review 5894's mutants without naming which
+  are M2 and M5, a superset, all red (F3); without `linearRate` a read attempted anyway throws in the rate service before
+  the fetch, and the journal and policy cases pin a guard on services the read-class ask never uses, so the test's "an
+  ask would still be counted" holds only partly; each case still goes red under E2 (F5); two test comments call
+  `ccrcDir` the rig's fixture HOME (it is `<HOME>/.ccrc`) and say the team link "writes" candidates where the store
+  skips an unchanged write (F6). The review's Sonnet refute pass did not run: it returned minors only and checked each
+  against the tree itself. Wave 8's tickets are all done.
+
 ## Carried constraints
 
 Reviewers of every wave get these.
@@ -695,15 +730,11 @@ Reviewers of every wave get these.
 
 ## Next-wave brief
 
-Run 5820 (`w8-capture-fixture`) is the one open run, planned and not yet dispatched. The scrub is complete on main:
-#4759, #4782 and #4792. The coordinator takes item 498's one live capture once the boxes run v0.0.1777 or later (item
-1136), then dispatches run 5820 to record the scrubbed answer as a fixture, wire the attached-issues read into the team
-link, and fix review 5817's advisory test comment. Waves left: 2 to 4 (the capture and its fixture, then the pilot and
-the rollout, each with its review rounds); the pilot and the rollout wait on the operator's go in the console.
+No run is open. Wave 8's last ticket, `w8-attached-pins`, merged as #4850 on 2026-12-13 (run 5898 closed done), so
+the mapping epic's tickets are all done. Waves left: 2 to 3 (the pilot, then the rollout, each with its review rounds,
+and perhaps one fix round); both wait on the operator's go in the console, and no worker wave is due until then.
 
-The live capture is taken once, with only the central key ccrc already holds, and spends itself even when every call
-fails for a reason other than a local refusal (F7, by design). Before taking it the coordinator re-measures the
-installed version and the client's capture verb.
+The capture is spent: nothing reads Linear live for this task again until the pilot, which measures the read's cost.
 
 Known limits carried from review 5687: the plan `2026-12-09-linear-automation-w9-rollout-followups.md` still gives the
 six order cases' old reason and says "a failed read" (F1, F2), and the comment in `LinearItemControls.tsx` says a settled
@@ -722,6 +753,4 @@ Wave 8's follow-ups are merged: #3242 (`w8-linking-measurement-record`), #3245 (
 door's `team-ambiguous` lead, a ninth or later holder counted but not named, the omitted-workspace changed-key unreadable
 case without a separating test, and one no-op prose case in the pair pins.
 
-Remaining: `w8-capture-fixture` (run 5820, in place of `w8-attached-wire`) needs the one live read-only capture item
-498 allows and a scrubbed fixture from it. The capture door is built (#4759, #4782, #4792) and is taken after the
-rollout of item 1136; nothing else reads Linear live.
+Remaining: the pilot and the rollout, on the operator's go.

@@ -256,6 +256,8 @@ function machine(o: MachineOpts = {}): Machine {
   if (!missing.has('python3')) {
     stub(bin, 'python3', missing.has('venv') ? 'exit 1' : 'exit 0');
   }
+  // Fedora's venv row is the 3.13 interpreter (fix round 2, L3): present unless the case lists `venv` as missing.
+  if (os.startsWith('fedora') && !missing.has('venv')) stub(bin, 'python3.13', 'exit 0');
 
   const script = join(dist, 'install.sh');
   copyFileSync(INSTALL_SH, script);
@@ -595,7 +597,15 @@ describe('install.sh bootstrap: the survey and the plan, per machine', () => {
     { label: 'Debian 12 arm64 (apt), jq and gh missing', opts: { os: 'debian-12', arch: 'aarch64', missing: ['jq', 'gh'] },
       survey: /^install\.sh: survey: .*12.* \(linux-arm64\), package manager apt, /m, plan: 'jq gh' },
     { label: 'Fedora 41 (dnf), flock, venv and diff missing', opts: { os: 'fedora-41', missing: ['flock', 'venv', 'diff'] },
-      survey: /^install\.sh: survey: .*41.* \(linux-amd64\), package manager dnf, /m, plan: 'util-linux python3 diffutils' },
+      survey: /^install\.sh: survey: .*41.* \(linux-amd64\), package manager dnf, /m, plan: 'util-linux python3.13 diffutils' },
+    // Fix round 2 (L3): Fedora's code-map Python is 3.13 (the engine has wheels for it, not for the newest default), and the
+    // RHEL family keeps its default python3.
+    { label: 'Fedora 41 (dnf), python3 and venv missing: python3 and the 3.13 interpreter', opts: { os: 'fedora-41', missing: ['python3', 'venv'] },
+      survey: /\(linux-amd64\), package manager dnf, /, plan: 'python3 python3.13' },
+    { label: 'Fedora 41 (dnf), only venv missing: the 3.13 interpreter alone', opts: { os: 'fedora-41', missing: ['venv'] },
+      survey: /\(linux-amd64\), package manager dnf, /, plan: 'python3.13' },
+    { label: 'Rocky 9 (dnf), venv missing: the default python3, as before', opts: { os: 'rocky-9', missing: ['venv'] },
+      survey: /\(linux-amd64\), package manager dnf, /, plan: 'python3' },
     { label: 'Fedora 41 (dnf), gh missing: Fedora\'s repositories carry gh, so no repository step', opts: { os: 'fedora-41', missing: ['gh'] },
       survey: /\(linux-amd64\), package manager dnf, /, plan: 'gh' },
     { label: 'Rocky 9 (dnf), git and gh missing: GitHub\'s rpm repository first, then the dnf line with gh', opts: { os: 'rocky-9', missing: ['git', 'gh'] },
@@ -715,7 +725,7 @@ describe('install.sh bootstrap: the survey and the plan, per machine', () => {
     const r = runFile(machine({ os: 'fedora-39' }));
     expect(r.code, `stdout: ${r.stdout}\nstderr: ${r.stderr}`).toBe(1);
     expect(r.stderr).toContain(`install.sh: refused: Fedora Linux 39 is not supported — ${SUPPORTED}`);
-    expect(r.stderr).toContain('install.sh: Overlord needs: git tmux jq rsync curl util-linux python3 diffutils gh');
+    expect(r.stderr).toContain('install.sh: Overlord needs: git tmux jq rsync curl util-linux python3 python3.13 diffutils gh');
     expect(r.stdout).not.toMatch(/plan:/);
   });
 

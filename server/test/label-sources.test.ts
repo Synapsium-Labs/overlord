@@ -21,8 +21,8 @@ import {
 import { openRequestActChecks } from '../src/coord/overlordActsStore.js';
 import { tx } from '../src/coord/tx.js';
 import { measuredLabelsOf } from '../src/coord/labelSources.js';
-import { labelledCasesOf } from '../src/coord/labelQueueStore.js';
-import { goalsAskToken, goalsConflictAsks } from '../src/coord/overlaps.js';
+import { labelledCasesOf, labelRecordOf } from '../src/coord/labelQueueStore.js';
+import { GOALS_ASK_TOKEN_HEX, goalsAskToken, goalsConflictAsks } from '../src/coord/overlaps.js';
 import { mkTmp, removeTmpFixtures } from './tmpHelpers.js';
 
 afterAll(() => removeTmpFixtures());
@@ -151,7 +151,7 @@ describe('operator-answer: goals.conflict from the ruling of the episode a recor
     expect(() => measuredLabelsOf(db, { stateHash: hash }).labelsFor(GC, GC_REV)).toThrow(/goals\.conflict/);
   });
 
-  it('a record whose parts this build cannot read is skipped (the store counts it unmeasured), and the others still label', () => {
+  it('a record whose parts this build cannot read is skipped (the skip only withholds a label), and the others still label', () => {
     const db = freshDb();
     episode(db, 1, { closed: true, ruled: 'a-first' });
     episode(db, 2, { ruled: 'both-stand' });
@@ -279,17 +279,17 @@ function request(db: DatabaseSync, moves: readonly (RequestMove | [RequestMove, 
 
 /** A routing row's record, its shortlist the `candidates` ref (the record's programme refs). */
 function routingRecord(db: DatabaseSync, row: DecisionRowId, stateHash: string, o: { candidates?: readonly string[]; revision?: string;
-  modelId?: string } = {}): number {
+  modelId?: string; inline?: Record<string, string | readonly string[]> } = {}): number {
   return recordDecision(db, {
     row, revision: o.revision ?? DECISION_QUESTIONS[row].revision, modelId: o.modelId ?? 'model-a', hostKind: 'local', origin: 'http://127.0.0.1:1',
     stateHash, lineGen: 0, verdict: row === PICK ? { option: OWNER } : 'yes', p: 0.9, band: 'likely', ms: 5,
-    refs: { candidates: [...(o.candidates ?? [OWNER, 'prog-b'])] }, inline: { request: 'route this', goals: 'the goals' }, at: (recAt += 1000),
+    refs: { candidates: [...(o.candidates ?? [OWNER, 'prog-b'])] }, inline: o.inline ?? { request: 'route this', goals: 'the goals' }, at: (recAt += 1000),
   }).id;
 }
 
 /** A stored check, as `gatherDecisions` answers one. */
-const answered = (row: DecisionRowId, recordId: number | null): DecisionCheck => ({
-  row, outcome: 'answered', revision: DECISION_QUESTIONS[row].revision, modelId: 'model-a', hostKind: 'local', origin: 'http://127.0.0.1:1',
+const answered = (row: DecisionRowId, recordId: number | null, revision = DECISION_QUESTIONS[row].revision): DecisionCheck => ({
+  row, outcome: 'answered', revision, modelId: 'model-a', hostKind: 'local', origin: 'http://127.0.0.1:1',
   lineGen: 0, recordId, verdict: 'yes', p: 0.9, band: 'likely', ms: 5, attempts: 1, reused: false, egress: 'not-hosted',
 });
 
@@ -394,10 +394,10 @@ describe('routed-to: the owner that acknowledged and never declined labels both 
     expect(labels(db, PICK)).toEqual([{ stateHash: 's1', source: 'routed-to', label: { option: OWNER }, at: T0 + 2000 }]);
   });
 
-  it('a record of another revision is not labelled at the current one', () => {
+  it('a record of another revision is not labelled at the current one: its check, of that revision, is skipped (review 5865 A3)', () => {
     const db = freshDb();
     const pick = routingRecord(db, PICK, 's1', { revision: 'older-revision-00' });
-    act(db, request(db, [['route', OWNER], 'acknowledge']), [answered(PICK, pick)]);
+    act(db, request(db, [['route', OWNER], 'acknowledge']), [answered(PICK, pick, 'older-revision-00')]);
     expect(labels(db, PICK)).toEqual([]);
     expect(measuredLabelsOf(db, { stateHash: hash }).labelsFor(PICK, 'older-revision-00')).toHaveLength(1);
   });
@@ -405,30 +405,45 @@ describe('routed-to: the owner that acknowledged and never declined labels both 
   it('checks text that is not a JSON array throws, and so does an entry this build cannot read: unread is never "no label"', () => {
     const a = freshDb();
     acknowledged(a, 's1');
-    act(a, 1, '{not json');
-    expect(() => labels(a, PICK)).toThrow(/programme\.pick/);
+    const bad = act(a, 1, '{not json');
+    expect(() => labels(a, PICK)).toThrow(new RegExp(`programme\\.pick: act ${bad}'s checks could not be read`));
     const b = freshDb();
     acknowledged(b, 's1');
-    act(b, 1, [42]);
-    expect(() => labels(b, PICK)).toThrow(/programme\.pick/);
+    const bad2 = act(b, 1, [42]);
+    expect(() => labels(b, PICK)).toThrow(new RegExp(`programme\\.pick: act ${bad2}'s checks could not be read`));
     const c = freshDb();
     acknowledged(c, 's1');
-    act(c, 1, '{"row":"programme.pick"}');
-    expect(() => labels(c, PICK)).toThrow(/programme\.pick/);
+    const bad3 = act(c, 1, '{"row":"programme.pick"}');
+    expect(() => labels(c, PICK)).toThrow(new RegExp(`programme\\.pick: act ${bad3}'s checks could not be read`));
+  });
+
+  it('a check whose record id is not a safe integer throws: never read as a record the row does not hold (review 5884 F1)', () => {
+    const db = freshDb();
+    const pick = routingRecord(db, PICK, 's1');
+    const id = act(db, request(db, [['route', OWNER], 'acknowledge']), [{ ...answered(PICK, pick), recordId: pick + 0.5 }]);
+    expect(() => labels(db, PICK)).toThrow(new RegExp(`programme\\.pick: act ${id}'s checks could not be read`));
   });
 
   it('an act whose request id this build cannot read throws: never request 0, never "no label" (review 5846 F1)', () => {
     const db = freshDb();
     acknowledged(db, 's1');
     db.prepare("UPDATE overlord_acts SET requestId = 'garbage'").run();
-    expect(() => labels(db, PICK)).toThrow(/programme\.pick/);
+    expect(() => labels(db, PICK)).toThrow(/programme\.pick: act \d+'s request could not be read/);
+  });
+
+  it('an act of another revision whose request id this build cannot read throws too: its ids are read before its revision (review 5884 F1)', () => {
+    const db = freshDb();
+    const pick = routingRecord(db, PICK, 's1', { revision: 'older-revision-00' });
+    const id = act(db, request(db, [['route', OWNER], 'acknowledge']), [answered(PICK, pick, 'older-revision-00')]);
+    db.prepare("UPDATE overlord_acts SET requestId = 'garbage' WHERE id = ?").run(id);
+    expect(() => labels(db, PICK)).toThrow(new RegExp(`programme\\.pick: act ${id}'s request could not be read`));
   });
 
   it('a move whose time this build cannot read throws: never a label at time 0 (review 5846 F1)', () => {
     const db = freshDb();
     const { request: id } = acknowledged(db, 's1');
     db.prepare("UPDATE overlord_request_moves SET at = 'later' WHERE requestId = ? AND move = 'acknowledge'").run(id);
-    expect(() => labels(db, PICK)).toThrow(/programme\.pick/);
+    expect(() => labels(db, PICK)).toThrow(new RegExp(`programme\\.pick: request ${id}'s moves could not be read`));
   });
 
   it('movesMeasuredOf answers unreadable for a move time that is not an integer, and the moves otherwise', () => {
@@ -441,7 +456,7 @@ describe('routed-to: the owner that acknowledged and never declined labels both 
     expect(movesMeasuredOf(db, id)).toBe('unreadable');
   });
 
-  it('an acts table that cannot be read throws; an act naming a request the store does not hold gives none', () => {
+  it('an acts table that cannot be read throws, and so does an act naming a request the store does not hold (review 5865 A3)', () => {
     const a = freshDb();
     acknowledged(a, 's1');
     a.exec('DROP TABLE overlord_acts');
@@ -449,7 +464,61 @@ describe('routed-to: the owner that acknowledged and never declined labels both 
     const b = freshDb();
     const pick = routingRecord(b, PICK, 's1');
     act(b, 999, [answered(PICK, pick)]);
+    expect(() => labels(b, PICK)).toThrow(/programme\.pick: request 999, which an open act names, is not held/);
+  });
+
+  it('an act naming a request the store does not hold throws even when its record\'s parts cannot be read: the skip never hides it (review 5876 R-F2)', () => {
+    const db = freshDb();
+    const pick = routingRecord(db, PICK, 's1');
+    db.prepare("UPDATE decision_records SET inline = '[1]' WHERE id = ?").run(pick);
+    act(db, 999, [answered(PICK, pick)]);
+    expect(() => labels(db, PICK)).toThrow(/programme\.pick: request 999, which an open act names, is not held/);
+  });
+
+  it('an act holding two checks of the row reads the revision of the check whose record it reads, the first (review 5876 R-F4)', () => {
+    const a = freshDb();
+    const current = routingRecord(a, PICK, 's1');
+    const older = routingRecord(a, PICK, 's2', { revision: 'older-revision-00' });
+    act(a, request(a, [['route', OWNER], 'acknowledge']), [answered(PICK, current), answered(PICK, older, 'older-revision-00')]);
+    expect(labels(a, PICK)).toEqual([{ stateHash: 's1', source: 'routed-to', label: { option: OWNER }, at: T0 + 2000 }]);
+    const b = freshDb();
+    const older2 = routingRecord(b, PICK, 's1', { revision: 'older-revision-00' });
+    const current2 = routingRecord(b, PICK, 's2');
+    act(b, request(b, [['route', OWNER], 'acknowledge']), [answered(PICK, older2, 'older-revision-00'), answered(PICK, current2)]);
     expect(labels(b, PICK)).toEqual([]);
+  });
+
+  it('a check of the asked revision naming a record the row does not hold at it throws: nothing deletes a record (review 5865 A3)', () => {
+    const a = freshDb();
+    act(a, request(a, [['route', OWNER], 'acknowledge']), [answered(PICK, 999)]);
+    expect(() => labels(a, PICK)).toThrow(/programme\.pick: a check of this revision names record 999, which the row does not hold/);
+    const b = freshDb();
+    const pick = routingRecord(b, PICK, 's1', { revision: 'older-revision-00' });
+    act(b, request(b, [['route', OWNER], 'acknowledge']), [answered(PICK, pick)]);
+    expect(() => labels(b, PICK)).toThrow(new RegExp(`programme\\.pick: a check of this revision names record ${pick}, which the row does not hold`));
+  });
+
+  it('a check whose stored revision this build cannot read throws, never read as another revision (review 5865 A3)', () => {
+    const db = freshDb();
+    const pick = routingRecord(db, PICK, 's1');
+    act(db, request(db, [['route', OWNER], 'acknowledge']), [{ ...answered(PICK, pick), revision: 7 }]);
+    expect(() => labels(db, PICK)).toThrow(/programme\.pick: act \d+'s check revision could not be read/);
+  });
+
+  it('a routing record whose refs carry no candidates throws: unread is never "no label" (review 5865 F1)', () => {
+    const db = freshDb();
+    const one = acknowledged(db, 's1');
+    db.prepare("UPDATE decision_records SET refs = '{}' WHERE id IN (?, ?)").run(one.pick, one.any);
+    expect(() => labels(db, PICK)).toThrow(new RegExp(`programme\\.pick: record ${one.pick}'s refs carry no candidates`));
+    expect(() => labels(db, ANY)).toThrow(new RegExp(`programme\\.any: record ${one.any}'s refs carry no candidates`));
+  });
+
+  it('a routing record whose refs carry no candidates throws with no accepted owner too: the shortlist is read whoever owns the request (review 5876 R-F3)', () => {
+    const db = freshDb();
+    const pick = routingRecord(db, PICK, 's1');
+    db.prepare("UPDATE decision_records SET refs = '{}' WHERE id = ?").run(pick);
+    act(db, request(db, [['route', OWNER]]), [answered(PICK, pick)]);
+    expect(() => labels(db, PICK)).toThrow(new RegExp(`programme\\.pick: record ${pick}'s refs carry no candidates`));
   });
 
   it('a routing record whose parts this build cannot read is skipped, and the others still label', () => {
@@ -460,12 +529,35 @@ describe('routed-to: the owner that acknowledged and never declined labels both 
     expect(labels(db, PICK)).toEqual([{ stateHash: 's2-pick', source: 'routed-to', label: { option: OWNER }, at: T0 + 2000 }]);
   });
 
+  it('a pick record whose inline goals is a list, as decisionInlineOf stores it, reads as parts and labels (review 5884 P1)', () => {
+    const db = freshDb();
+    const inline = { request: 'r', goals: ['g1', 'g2'] };
+    const pick = routingRecord(db, PICK, 's1', { inline });
+    act(db, request(db, [['route', OWNER], 'acknowledge']), [answered(PICK, pick)]);
+    expect(labelRecordOf(db, pick)).toEqual({ refs: { candidates: [OWNER, 'prog-b'] }, inline });
+    expect(labels(db, PICK)).toEqual([{ stateHash: 's1', source: 'routed-to', label: { option: OWNER }, at: T0 + 2000 }]);
+    expect(labelledCasesOf(db, measuredLabelsOf(db, { stateHash: hash })).casesFor(PICK, DECISION_QUESTIONS[PICK].revision))
+      .toEqual([{ refs: { candidates: [OWNER, 'prog-b'] }, inline, label: { option: OWNER } }]);
+  });
+
+  it('an inline list holding a value that is not a string still reads unreadable (review 5884 P1)', () => {
+    const db = freshDb();
+    const pick = routingRecord(db, PICK, 's1', { inline: { request: 'r', goals: ['g1', 'g2'] } });
+    db.prepare(`UPDATE decision_records SET inline = '{"request":"r","goals":["g1",2]}' WHERE id = ?`).run(pick);
+    expect(labelRecordOf(db, pick)).toBe('unreadable');
+  });
+
+  it('a goals.conflict record whose signal is a list is unjoinable, never read as its token (review 5884 P1)', () => {
+    const signal = [...Array<string>(GOALS_ASK_TOKEN_HEX).fill('f'), ':', 'the rest'];
+    expect(goalsConflictJoin({ a: A, b: B }, { signal })).toBe('unjoinable');
+  });
+
   it('a request move this build does not know throws (it may set an owner)', () => {
     const db = freshDb();
     const { request: id } = acknowledged(db, 's1');
     db.prepare(`INSERT INTO overlord_request_moves (requestId, move, actorKind, actor, fromState, toState, reason, actId, revision, at)
       VALUES (?, 'teleport', 'overlord', 'overlord-a', 'in-progress', 'in-progress', NULL, NULL, 9, ?)`).run(id, T0 + 9000);
-    expect(() => labels(db, PICK)).toThrow(/programme\.pick/);
+    expect(() => labels(db, PICK)).toThrow(new RegExp(`programme\\.pick: request ${id}'s moves could not be read`));
   });
 
   it('the reader writes nothing: every statement it prepares is a SELECT', () => {
