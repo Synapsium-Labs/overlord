@@ -175,6 +175,17 @@ describe('plan ticket-done (POST /api/programmes/:slug/plan/tickets/done)', () =
     expect(typeof f.doneAt).toBe('number');
   });
 
+  it('the act the door records names the caller as its session (coordinator unattended work M1-3, review 5916 F2)', async () => {
+    const x = await world();
+    await planVerb(x, 'prog-a', '', SIX);
+    const run = await doneBareRun(x);
+    const res = await done(x, { ticket: 'w0-t2', evidence: { runId: run } });
+    expect(res.statusCode, res.body).toBe(200);
+    const acts = x.coord.db.prepare("SELECT a.session, a.program, a.kind FROM coord_plan_acts a JOIN plan_tickets t ON t.id = a.ticketId WHERE t.key = 'w0-t2'")
+      .all().map((r) => ({ ...r }));
+    expect(acts).toEqual([{ session: CHAR_COORD, program: 'prog-a', kind: 'ticket-done' }]);
+  });
+
   it('with a landed pull request of the ticket\'s project', async () => {
     const x = await world([], true);
     await planVerb(x, 'prog-a', '', SIX);

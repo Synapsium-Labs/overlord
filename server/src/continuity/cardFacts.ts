@@ -140,12 +140,13 @@ function workStateFactOf(
 const LEAD_UNREAD_WHAT = 'whether this generation has moved since its start';
 
 /** What ended the handover's lead since the generation's start, or that it could not be read (never folded into "nothing yet"):
- *  the earliest of the session's first move in any of the programmes (`firstMoveSince`, the one reader of moves) and its first
- *  compaction start received after `since` (`firstStartSince`, with no window: review 5906 F4). `since` is the start row's
- *  `receivedAt`, the server's clock, the clock every move and compaction is compared on (review 5906 F2; never the hook's
- *  `startReportedAt`, as `hookReportStore.ts` says of every floor). Until R1 stores a start scope, M1's lead rule reads any act
- *  of the session (`UNSCOPED`; spec 2026-12-12 §10.1, revision 2 review round 4). Decides nothing: the rule that a move ends
- *  the lead is the renderer's. */
+ *  the earliest of the session's first move in `programmes`, the card ledger's programmes (`firstMoveSince`, the one reader of
+ *  moves), and its first compaction start received after `since` (`firstStartSince`, with no window: review 5906 F4). `since`
+ *  and the compaction's time are both `receivedAt`, the server's clock, the clock every move and compaction is compared on
+ *  (review 5906 F2; never the hook's `reportedAt`, as `hookReportStore.ts` says of every floor). Until R1 stores a start scope,
+ *  M1's lead rule reads any act of the session in the card ledger's programmes (`UNSCOPED`; spec 2026-12-12 §10.1, revision 2
+ *  review round 4; D-9633), so an act in a programme outside the ledger never ends the lead (review 5916 F4, call 5413).
+ *  Decides nothing: the rule that a move ends the lead is the renderer's. */
 export function leadMoveOf(
   coord: Pick<CoordStore, 'firstMoveSince' | 'firstStartSince'>, id: string, programmes: readonly string[], since: number,
 ): { readonly ok: true; readonly moved: CardNextSteps['moved'] } | { readonly ok: false } {

@@ -338,13 +338,19 @@ function checkpointSections(f: CardFacts): readonly CardSection[] {
   });
 }
 
-/** How the moved line names what ended the handover's lead. */
-const LEAD_END_WORDS: Readonly<Record<CardLeadEnd, string>> = { move: 'your first ready-step move', compaction: 'your first compaction' };
+/** The Next steps section's key: the section `trimCard` keeps last. */
+const NEXT_STEPS_KEY = 'next-steps';
+
+/** How the moved line names what ended the handover's lead. Until R1 stores a start scope the reader counts any plan or run act
+ *  of the session in the card ledger's programmes (`UNSCOPED`), so a move is worded as that, not as a ready-step move (review
+ *  5916 F8). */
+const LEAD_END_WORDS: Readonly<Record<CardLeadEnd, string>> = { move: 'your first plan or run act', compaction: 'your first compaction' };
 
 /** The Next steps block (coordinator unattended work M1-2, spec 2026-12-12 §10.1): the last section of a coordinator's card,
- *  after the history line, kept (never trimmed by rank). It lists, in order, the handover note's resume and threads while they
- *  lead, then every live note newest first. They lead until the generation's first ready-step move or first compaction
- *  (`nextSteps.moved`, the gatherer's reading); then they sit under the checkpoint line only, and the block says so. A lead
+ *  after the history line, kept (never trimmed by rank), and last on a trimmed card too (`trimCard` puts its notices before it).
+ *  It lists, in order, the handover note's resume and threads while they lead, then every live note newest first. They lead
+ *  until the generation's first plan or run act or first compaction (`nextSteps.moved`, the gatherer's reading); then they sit
+ *  under the checkpoint line only, and the block says so when the checkpoint was read with a handover note. A lead
  *  that could not be read keeps them here and says so. A checkpoint or notes fact that could not be read is said inside the
  *  block, and the block's "nothing recorded" line then names only what was read (no overloaded null: an unread fact is never
  *  "none"). Every line a session wrote rides one fenced block, escaped field by field. Past `NEXT_STEPS_CAP_BYTES` the block
@@ -386,12 +392,13 @@ function nextStepsSections(f: CardFacts): readonly CardSection[] {
     if (notes.length > 0) out.push(`notes: ${notes.map((n) => n.id).join(', ')}`);
     out.push(`read each note whole with \`ccrc-api note list ${oneLine(f.sessionId)} --before <id+1> --limit 1\``);
   }
-  if (lead !== null && lead !== 'unread') {
+  // The pointer names a handover that is there to point at: a swap, crash or wake mint has none (review 5916 F7).
+  if (lead !== null && lead !== 'unread' && handover !== null) {
     out.push(`Your handover note's resume and threads now sit under the checkpoint line: ${LEAD_END_WORDS[lead.by]} came at ${iso(lead.at)}.`);
   } else if (lead === 'unread' && fact.kind === 'unmeasured') {
     out.push(`Could not read ${oneLine(fact.what)}; the handover note's resume and threads stay here.`);
   }
-  return [{ key: 'next-steps', rank: RANK.keep, keep: true, text: out.join('\n') }];
+  return [{ key: NEXT_STEPS_KEY, rank: RANK.keep, keep: true, text: out.join('\n') }];
 }
 
 /** The pending timers (the timers piece, plan `w1a-timers.md` Task 10): one trusted line with the count and the next due
@@ -566,8 +573,12 @@ function leftOutLine(keys: readonly string[], budgetTokens: number): string {
 /** The same line without the keys, for a card whose kept parts fit but not with the keys named. */
 const leftOutCount = (keys: readonly string[]): string => `Left out ${keys.length} part(s) of this card to fit its budget.`;
 
-/** Drops the lowest-ranked `keep: false` sections until the text fits, then adds one line naming how many it left out.
- *  Ties in rank drop the later section first.
+/** The sections that close a card: kept, and after trimming's notices too, so the act to take sits at the end (spec
+ *  2026-12-12 §10.1; review 5916 F6). */
+const CLOSING_KEYS: ReadonlySet<string> = new Set([NEXT_STEPS_KEY]);
+
+/** Drops the lowest-ranked `keep: false` sections until the text fits, then adds one line naming how many it left out,
+ *  before the closing sections (`CLOSING_KEYS`). Ties in rank drop the later section first.
  *  - The kept sections are measured alone first. When they exceed the budget, every droppable section is left out and a
  *    last line says so, with the kept sections' own size.
  *  - When they fit, the result fits, or is never longer than the untrimmed text (review 1892, F3): if the left-out line
@@ -579,16 +590,20 @@ export function trimCard(s: readonly CardSection[], budgetTokens: number): { rea
   const keptTokens = cardTokens(s.filter((x) => x.keep).map((x) => x.text).join('\n'));
   const order = s.map((_, i) => i).filter((i) => !s[i]!.keep).sort((a, b) => s[a]!.rank - s[b]!.rank || b - a);
   const dropped = new Set<number>();
-  const withLine = (line: (keys: readonly string[]) => string): string => {
-    const lines = s.filter((_, i) => !dropped.has(i)).map((x) => x.text);
-    if (dropped.size > 0) lines.push(line(s.filter((_, i) => dropped.has(i)).map((x) => x.key)));
-    return lines.join('\n');
+  // The card's text with trimming's notices before the closing sections, which stay last (review 5916 F6).
+  const assemble = (notices: readonly string[]): string => {
+    const kept = s.filter((_, i) => !dropped.has(i));
+    return [...kept.filter((x) => !CLOSING_KEYS.has(x.key)).map((x) => x.text), ...notices,
+      ...kept.filter((x) => CLOSING_KEYS.has(x.key)).map((x) => x.text)].join('\n');
   };
+  const noticeOf = (line: (keys: readonly string[]) => string): string[] =>
+    dropped.size > 0 ? [line(s.filter((_, i) => dropped.has(i)).map((x) => x.key))] : [];
+  const withLine = (line: (keys: readonly string[]) => string): string => assemble(noticeOf(line));
   const named = (keys: readonly string[]): string => leftOutLine(keys, budgetTokens);
   if (keptTokens > budgetTokens) {
     for (const i of order) dropped.add(i);
     const over = `The parts this card always keeps come to ${keptTokens} tokens, over its budget of ${budgetTokens}; none of them was cut.`;
-    return { text: `${withLine(named)}\n${over}`, leftOut: dropped.size };
+    return { text: assemble([...noticeOf(named), over]), leftOut: dropped.size };
   }
   for (const i of order) {
     dropped.add(i);

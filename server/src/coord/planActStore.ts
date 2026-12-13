@@ -5,8 +5,10 @@
 // `outward-edges.test.ts`).
 // ONE writer, `notePlanActInTx`, which the plan writers (`planStore.ts`) call inside their own transaction and which opens
 // none: an act and the plan change it records commit together or not at all. ONE reader, `firstMoveSince`: the earliest move
-// of one session in one programme inside a window, held to a span's steps (`moveScope.ts`). It reads runs and acts only, never
-// mail, a call record or an item.
+// of one session in one programme inside a window, held to a span's steps (`moveScope.ts`). It reads runs and acts, and
+// `plan_tickets` only to name a scoped ticket's epic for an `epic-dropped` act; never mail, a call record or an item (review
+// 5916 F9). A whole-epic reference's act (`ref-added`, `ref-removed` with `ticketId` null) is not matched by a ticket scope
+// yet: inert under `UNSCOPED`, and left to R1, which stores a scope (task note `uw-m1-next-steps.md`).
 import type { DatabaseSync } from 'node:sqlite';
 import type { MoveScope, UNSCOPED } from './moveScope.js';
 

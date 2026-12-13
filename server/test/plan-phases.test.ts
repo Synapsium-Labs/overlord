@@ -9,7 +9,7 @@ import type { PhaseView, PlanView } from '../../shared/plan.js';
 import { PHASE_CASES } from './planPhasesCases.js';
 import {
   buildCharacterizationPlans, charWorld, CHAR_TOKEN, closeAndConfirm, openRun, planVerb, readCharacterizationPlans, ONE, SIX, type CharWorld,
-  CHAR_COORD_B,
+  CHAR_COORD, CHAR_COORD_B,
 } from './helpers/planPhasesFixture.js';
 
 let w: CharWorld | undefined;
@@ -160,6 +160,18 @@ describe('plan phase-ref (D17, F12)', () => {
     expect(phaseOf(v, 'p2').refs.find((r) => r.key === 'w1-t2')).toMatchObject({ carriedTo: 'p3' });
     expect(typeof phaseOf(v, 'p2').refs.find((r) => r.key === 'w1-t2')!.carriedAt).toBe('number');
     expect(refsOf(v, 'p3')).toEqual(['ticket:w1-t2']);
+  });
+
+  it('each act the door records names the caller as its session (coordinator unattended work M1-3, review 5916 F2)', async () => {
+    const x = await world();
+    await planVerb(x, 'prog-a', '', PHASED);
+    const floor = (x.coord.db.prepare('SELECT COALESCE(MAX(id), 0) AS n FROM coord_plan_acts').get() as { n: number }).n;
+    for (const body of [{ op: 'add', phase: 'p3', ref: t('w2-t1') }, { op: 'remove', phase: 'p1', ref: e('w0') }, { op: 'carry', from: 'p2', to: 'p3', ticket: 'w1-t2' }]) {
+      const res = await phaseRef(x, body);
+      expect(res.statusCode, res.body).toBe(200);
+    }
+    const acts = x.coord.db.prepare('SELECT session, program, kind FROM coord_plan_acts WHERE id > ? ORDER BY id').all(floor).map((r) => ({ ...r }));
+    expect(acts).toEqual(['ref-added', 'ref-removed', 'carry'].map((kind) => ({ session: CHAR_COORD, program: 'prog-a', kind })));
   });
 
   it('a carry out of a whole-epic reference is stored on a ticket reference', async () => {

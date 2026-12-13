@@ -1,6 +1,7 @@
 // Coordinator unattended work, Task M1-2 (plan `docs/superpowers/plans/2026-12-12-coordinator-unattended-work.md`, spec §10.1):
 // the card ends with a Next steps block: the handover's resume and threads while they lead, then the live notes. A first
-// ready-step move or a first compaction since the generation's start moves the resume and threads under the checkpoint line.
+// plan or run act in the card ledger's programmes (until R1 stores a scope) or a first compaction since the generation's start
+// moves the resume and threads under the checkpoint line.
 // Render cases build facts literals; gather cases use a real CoordStore over a fixture coord.db only.
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { copyFileSync, mkdirSync } from 'node:fs';
@@ -8,7 +9,7 @@ import path from 'node:path';
 import { openCoordDb } from '../src/coord/db.js';
 import { CoordStore } from '../src/coord/store.js';
 import { applyPlanChanges, markTicketDone, NO_PLAN_CHANGES, type PlanChanges } from '../src/coord/planStore.js';
-import { CARD_AUTHORITY_LINE, iso, renderCard, snapshotFactsJson, snapshotFactsOf, trimCard } from '../src/continuity/card.js';
+import { CARD_AUTHORITY_LINE, cardTokens, iso, renderCard, snapshotFactsJson, snapshotFactsOf, trimCard } from '../src/continuity/card.js';
 import { CARD_REGISTRY_UNREAD } from '../src/continuity/card.js';
 import { gatherCardFacts, type CardFactsDeps } from '../src/continuity/cardFacts.js';
 import {
@@ -152,6 +153,54 @@ describe('the Next steps block, rendered', () => {
     expect(small).not.toContain('listed by id');
   });
 
+  it('past its byte budget the threads\' line is itself held to that budget, cut, and the cut announced', () => {
+    // Review 5916 F10: 120 threads whose references alone come to about twice the budget.
+    const threads = Array.from({ length: 120 }, (_, i) => ({ ref: `run ${1000 + i} ${'r'.repeat(60)}`, waitsOn: 'ci', next: 'merge' }));
+    const t = nextOf(renderCard('coordinator', facts({ checkpoint: read(cpOf({ threads })), nextSteps: leading }))).text;
+    expect(t).toContain(`Next steps past this block's budget of ${NEXT_STEPS_CAP_BYTES} bytes, listed by id (121 item(s)):`);
+    expect(t).toContain('threads on: run 1000 ');
+    expect(t).toMatch(new RegExp(`\\(Cut at ${NEXT_STEPS_CAP_BYTES} of \\d+ bytes; the full input is in the checkpoint\\.\\)`));
+    expect(t).not.toContain('run 1119 ');
+  });
+
+  it('on a trimmed card the trim notices come before the block, which stays the last thing on the card', () => {
+    // Review 5916 F6 (spec §10.1: the act to take sits at the end), on both of trimCard's paths.
+    const s = renderCard('coordinator', facts({
+      checkpoint: read(cpOf()), nextSteps: leading, notes: read([noteOf(9, AT - 5, 'newer note')]),
+      mailOutstanding: read([{ deliveryId: 1, fromId: 'lane-b', at: AT - 1, subject: 'x'.repeat(900), parked: false }]),
+    }));
+    const block = nextOf(s).text;
+    const keptTokens = cardTokens(s.filter((x) => x.keep).map((x) => x.text).join('\n'));
+    // The kept parts fit: droppable parts are left out, and the left-out line comes before the block.
+    const budget = keptTokens + 100;
+    expect(cardTokens(s.map((x) => x.text).join('\n'))).toBeGreaterThan(budget);
+    const fitted = trimCard(s, budget);
+    expect(fitted.leftOut).toBeGreaterThan(0);
+    expect(fitted.text.endsWith(block)).toBe(true);
+    expect(fitted.text.indexOf('Left out ')).toBeLessThan(fitted.text.indexOf(block));
+    // The kept parts alone are over: the left-out line and the over-budget line both come before the block.
+    const over = trimCard(s, 1);
+    expect(over.text.endsWith(block)).toBe(true);
+    expect(over.text.indexOf('Left out ')).toBeLessThan(over.text.indexOf(block));
+    expect(over.text.indexOf('The parts this card always keeps come to')).toBeGreaterThan(over.text.indexOf('Left out '));
+    expect(over.text.indexOf('The parts this card always keeps come to')).toBeLessThan(over.text.indexOf(block));
+  });
+
+  it('a lead ended on a card with no handover to point at says nothing of the checkpoint line', () => {
+    // Review 5916 F7: a swap, crash or wake mint carries no checkpoint, a hard renewal's carries no handover note, and an
+    // unread checkpoint is none to point at either.
+    const none: Fact<CardCheckpoint | null>[] = [read(null), read({ at: AT - 1_000, handover: null }), unmeasured('the checkpoint')];
+    for (const checkpoint of none) {
+      for (const by of CARD_LEAD_ENDS) {
+        const t = nextOf(renderCard('coordinator', facts({ checkpoint, nextSteps: movedBy(by), notes: read([noteOf(9, AT - 5, 'newer note')]) }))).text;
+        expect(t, `${checkpoint.kind} ${by}`).not.toContain('now sit under the checkpoint line');
+        expect(t, `${checkpoint.kind} ${by}`).toContain('note 9 (thread, on run 11): next: newer note');
+      }
+    }
+    expect(nextOf(renderCard('coordinator', facts({ checkpoint: read(cpOf()), nextSteps: movedBy('move') }))).text)
+      .toContain('now sit under the checkpoint line');
+  });
+
   it('after the first move or compaction the resume and threads sit under the checkpoint line only, and the notes stay', () => {
     for (const by of CARD_LEAD_ENDS) {
       const s = renderCard('coordinator', facts({ checkpoint: read(cpOf()), nextSteps: movedBy(by), notes: read([noteOf(9, AT - 5, 'newer note')]) }));
@@ -159,7 +208,7 @@ describe('the Next steps block, rendered', () => {
       expect(t, by).not.toContain('resume:');
       expect(t, by).not.toContain('thread on run 4');
       expect(t, by).toContain('note 9 (thread, on run 11): next: newer note');
-      expect(t, by).toContain(`Your handover note's resume and threads now sit under the checkpoint line: ${by === 'move' ? 'your first ready-step move' : 'your first compaction'} came at ${iso(AT - 2_000)}.`);
+      expect(t, by).toContain(`Your handover note's resume and threads now sit under the checkpoint line: ${by === 'move' ? 'your first plan or run act' : 'your first compaction'} came at ${iso(AT - 2_000)}.`);
       const cp = checkpointOf(s);
       expect(cp, by).toContain('resume: open the review first');
       expect(cp, by).toContain('thread on run 4');
@@ -321,7 +370,10 @@ describe('gatherCardFacts: the next steps fact', () => {
     expect(c.insertStart({ sessionId: ME, reportId: 'cmp-1', uuid: 'u', source: 'compact', model: null, rowIncarnation: null, reportedAt: SINCE + 50, receivedAt: SINCE + 50 }).ok).toBe(true);
     const compacted = await gather(c);
     expect(leadOf(compacted.facts)).toEqual({ since: SINCE, moved: { at: SINCE + 50, by: 'compaction' } });
-    expect(nextOf(renderCard(compacted.renderer, compacted.facts)).text).toContain('next: file the report');
+    const after = nextOf(renderCard(compacted.renderer, compacted.facts)).text;
+    expect(after).toContain('next: file the report');
+    // Review 5916 F7: the swap's mint carries no checkpoint, so the block points at no handover under it.
+    expect(after).not.toContain('now sit under the checkpoint line');
   });
 
   it('a start that is not a compaction, or a compaction at or before the start, is no lead end', async () => {
@@ -334,7 +386,7 @@ describe('gatherCardFacts: the next steps fact', () => {
     expect(leadOf((await gather(c)).facts).moved).toBeNull();
   });
 
-  it('resume and threads leave Next steps after the first ready-step move and stay under the checkpoint line', async () => {
+  it('resume and threads leave Next steps after the first plan or run act and stay under the checkpoint line', async () => {
     const c = store();
     renewedWithHandover(c);
     const runId = coordinator(c);
@@ -400,6 +452,24 @@ describe('gatherCardFacts: the next steps fact', () => {
     expect(leadOf((await gather(c)).facts).moved).toEqual({ at: SINCE + 30, by: 'move' });
   });
 
+  it('a first act in a programme outside the card ledger does not end the lead; the same act in a ledger programme does', async () => {
+    // Review 5916 F4, call 5413: the lead reads the card ledger's programmes (D-9633); R1 revisits it when it stores a scope.
+    const { c, ticketId } = withTicket();
+    const other: PlanChanges = { ...NO_PLAN_CHANGES(),
+      epics: { insert: [{ key: 'e2', project: 'project-a', waves: [1], ordinal: 1, title: 'e2', summary: 's' }], update: [], drop: [] },
+      tickets: { insert: [{ program: null, epicKey: 'e2', checkpointKey: null, key: 'tb', kind: 'work', title: 'tb', body: 'b', project: 'project-a', source: 'plan' }], update: [], drop: [] } };
+    applyPlanChanges(c.db, 'prog-b', other, 'someone-else', 50, { home: 'project-a', title: 'prog-b', state: 'paused' } as never);
+    const tb = (c.db.prepare("SELECT id FROM plan_tickets WHERE key = 'tb'").get() as { id: number }).id;
+    applyPlanChanges(c.db, 'prog-b', { ...NO_PLAN_CHANGES(), tickets: { insert: [], update: [], drop: [{ id: tb, why: 'w' }] } }, ME, SINCE + 20, null);
+    expect(c.db.prepare('SELECT session, program FROM coord_plan_acts').all().map((r) => ({ ...r }))).toEqual([{ session: ME, program: 'prog-b' }]);
+    const g = await gather(c);
+    expect(g.facts.ledger.kind === 'read' ? g.facts.ledger.value.map((p) => p.slug) : g.facts.ledger).toEqual(['prog-a']);
+    expect(leadOf(g.facts).moved).toBeNull();
+    // The control: the session's act in prog-a, on the ledger, ends it.
+    dropTicket(c, ticketId, ME, SINCE + 30);
+    expect(leadOf((await gather(c)).facts).moved).toEqual({ at: SINCE + 30, by: 'move' });
+  });
+
   it('a wait: mail, a call record and an item leave the resume and threads in Next steps', async () => {
     const c = store();
     renewedWithHandover(c);
@@ -449,6 +519,21 @@ describe('gatherCardFacts: the next steps fact', () => {
     // And a move the server records after the start ends it.
     c.db.prepare('UPDATE runs SET openedAt = ? WHERE id = ?').run(SINCE + 10, runId);
     expect(leadOf((await gather(c)).facts).moved).toEqual({ at: SINCE + 10, by: 'move' });
+  });
+
+  it('a compaction is placed on the server\'s clock too: its receivedAt, never its reportedAt, decides whether and when it ends the lead', async () => {
+    // Review 5916 F1. Reported before the start but received after it: it ends the lead, at the time the server received it.
+    const c = store();
+    mint(c, 'renewed');
+    coordinator(c);
+    c.insertStart({ sessionId: ME, reportId: 'cmp-late', uuid: 'u', source: 'compact', model: null, rowIncarnation: null, reportedAt: SINCE - 50, receivedAt: SINCE + 40 });
+    expect(leadOf((await gather(c)).facts).moved).toEqual({ at: SINCE + 40, by: 'compaction' });
+    // Reported after the start but received before it: no end.
+    const d = store();
+    mint(d, 'renewed');
+    coordinator(d);
+    d.insertStart({ sessionId: ME, reportId: 'cmp-early', uuid: 'u', source: 'compact', model: null, rowIncarnation: null, reportedAt: SINCE + 40, receivedAt: SINCE - 50 });
+    expect(leadOf((await gather(d)).facts).moved).toBeNull();
   });
 
   it('finds the first compaction after the start however many starts follow it', async () => {

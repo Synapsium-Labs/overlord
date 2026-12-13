@@ -227,10 +227,10 @@ export interface CardFacts {
   readonly nextSteps?: Fact<CardNextSteps>;
 }
 
-/** What ended the lead of the handover's resume and threads on the card: the generation's first ready-step move, or its first
- *  compaction. */
+/** What ended the lead of the handover's resume and threads on the card: the generation's first plan or run act in the card
+ *  ledger's programmes (until R1 stores a start scope, review 5916 F8), or its first compaction. */
 const CARD_LEAD_END_MAP = {
-  move: "the generation's first ready-step move",
+  move: "the generation's first plan or run act",
   compaction: "the generation's first compaction",
 } as const;
 export type CardLeadEnd = keyof typeof CARD_LEAD_END_MAP;
