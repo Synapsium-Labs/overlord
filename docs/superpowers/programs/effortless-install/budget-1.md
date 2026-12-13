@@ -167,7 +167,10 @@ not this ticket's (the review that read this diff raised it as minor).
 and its pin listed four. Two more measured past half of their bound on the green queue run 49075601010, and both timed out on
 the test box (below): the floor's "END TO END: a real update whose gate failed and restored …" (31,099 ms against
 `scaled(60_000)`) and "the same-second parent and child: the child's backup refuses …" (11,417 ms against the 20 s default).
-Each now takes `UPDATE_SPINE_CASE_MS` (80 s on Linux, 240 s on the Mac), and the pin lists six.
+The same-second case now takes `UPDATE_SPINE_CASE_MS` (80 s on Linux, 240 s on the Mac; 34.7 s on the test box), and the
+pin lists five. The END TO END case ran 92.6 s and 94.4 s on the test box (runs 1 and 2), three times its hosted figure,
+the same factor a loaded CI shard showed for the install cases, so the spine bound is not enough for it: it takes its own,
+`platformDeadline(190_000)`, at least twice the slowest figure, with that reason beside it.
 
 ## Mutation checks
 
@@ -203,7 +206,22 @@ install took 30 to 40 s there, 7 s hosted). The 25:
 
 So run 1 is red, and that is the suite word this wave reports.
 
-<!-- run 2 -->
+**Run 2, test box, the same 15 files after those fixes** (2,640.2 s wall): 3 failed, 1,062 passed, 45 skipped; files: 12
+passed, 3 failed.
+
+- update-phases' END TO END case, 94.4 s past the spine bound's 80 s: it takes its own measured bound now (above).
+- codex's "one usage timer per codex lane …", 80.7 s past the two-install bound's 80 s. This file's two-install cases are the
+  family's heaviest (22 to 31 s on the green queue shard) and its own convention gives them a 180 s minimum; the four that
+  had 60 s or the default before this ticket ran 78 to 81 s here in both runs, so each takes `itInstalls(2, it, 180_000)` now,
+  at least twice the slowest. The F4 pin takes a minimum beside the count.
+- role's pty case, as in run 1.
+
+**Run 3, test box, the files touched after run 2, each run alone:** `ccrc-install-codex.test.ts` whole, 86 passed (503.8 s
+wall; its two-install cases 24.9 to 36.4 s); `ccrc-install-tree.test.ts` with `-t` on its two wrapper pins, 2 passed;
+`ccrc-update-phases.test.ts` with `-t` on the END TO END case and the spine bounds pin, 8 passed (END TO END 43.5 s).
+
+So every file this ticket changes passed in run 2 or run 3, except role's pty case, which the pty runner's 19 s guard cuts
+on a loaded box and which this ticket leaves (above).
 
 Typecheck, `ccrc test --local -- ./node_modules/.bin/tsc --noEmit -p test/tsconfig.tests.json`: no error in `server/`
 (the only errors are in `../agent/src`, whose dependencies this checkout does not install).

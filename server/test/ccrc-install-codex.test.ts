@@ -783,7 +783,9 @@ describe('ccrc install: the codex runtime step on a real spine (Plan 2b-2 Task 1
     expect(r.code).toBe(installCodeOf(home));
   });
 
-  itInstalls(2)('a codex lane and a passing runtime: built, stamped from the declared requirement and probe; a re-run re-measures it current and builds nothing', async () => {
+  // This file's two-install cases are the family's heaviest (22 to 31 s on a green queue shard, run 49075601010) and ran
+  // 78 to 81 s on the loaded test box (follow-up budget-1, two runs), so each takes the file's 180 s two-install minimum.
+  itInstalls(2, it, 180_000)('a codex lane and a passing runtime: built, stamped from the declared requirement and probe; a re-run re-measures it current and builds nothing', async () => {
     const home = codexBox('ccrc-codex-steps-built-', await freeLanes(['codex-a']));
     const r = runInstall(home);
     expect(existsSync(dotCcrc(home, 'installed')), `${r.stdout}\n${r.stderr}`).toBe(true);
@@ -831,7 +833,7 @@ describe('ccrc install: the codex runtime step on a real spine (Plan 2b-2 Task 1
     // opened it through its two installs' bound.
   });
 
-  itInstalls(2)('a runtime whose probe FAILS degrades the install, never fails it, and the previous runtime stays current', async () => {
+  itInstalls(2, it, 180_000)('a runtime whose probe FAILS degrades the install, never fails it, and the previous runtime stays current', async () => {
     const home = codexBox('ccrc-codex-steps-probe-fails-', await freeLanes(['codex-a']));
     const first = runInstall(home);
     expect(first.stdout, first.stderr).toMatch(/^install: codex runtime: \S+ built, probed and current/m);
@@ -1073,7 +1075,7 @@ describeLinux('ccrc install: the codex lanes step on a real spine (codex bridge 
 });
 
 describeLinux('ccrc install: the codex usage converge on a real spine (Plan 3a Task 6)', () => {
-  itInstalls(2)('one usage timer per codex lane and none for an external lane; a re-run arms the same one again and nothing else', async () => {
+  itInstalls(2, it, 180_000)('one usage timer per codex lane and none for an external lane; a re-run arms the same one again and nothing else', async () => {
     const lanes = await freeLanes(['codex-a']);
     const home = codexBox('ccrc-codex-usage-spine-', lanes);
     // `ext-a`: the live lanes' shape before the cutover (exec.kind external, telemetry codex; retired by Plan 4), a fixture id.
@@ -1100,7 +1102,7 @@ describeLinux('ccrc install: a timer systemd refuses is a COUNTED degraded step 
     return m === null ? [] : m[1]!.split(',').map((s) => s.trim()).filter(Boolean);
   };
 
-  itInstalls(2)('every timer enable systemd refuses is NAMED in the closing line — derived from what the run asked, nine across both and fleet', () => {
+  itInstalls(2, it, 180_000)('every timer enable systemd refuses is NAMED in the closing line — derived from what the run asked, nine across both and fleet', () => {
     // Until Plan 3a nine refusals printed a remedy and appended nothing, so
     // the closing line said "every step above converged" over a timer that
     // never armed. The expected set is what THIS run asked systemd to enable,

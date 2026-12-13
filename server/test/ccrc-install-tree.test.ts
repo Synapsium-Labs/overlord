@@ -491,7 +491,8 @@ describe('ccrc install: the fixture tree', () => {
       ['a codex lane and a passing runtime: built, stamped', 2],
       ['a runtime whose probe FAILS degrades the install', 2],
     ] as const) {
-      const at = src.indexOf(`  itInstalls(${installs})('${title}`);
+      // The count, with or without a minimum of the case's own (codex's two carry the file's 180 s).
+      const at = src.search(new RegExp(`^ {2}itInstalls\\(${installs}(?:, it, [0-9_]+)?\\)\\('${title.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`, 'm'));
       expect(at, `no case titled ${title} opening through itInstalls(${installs})`).toBeGreaterThan(-1);
       const close = /^ {2}\}(?:, ([^\n]+))?\);$/m.exec(src.slice(at));
       expect(close, `no closing line for '${title}'`).not.toBeNull();
