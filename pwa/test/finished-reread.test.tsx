@@ -23,7 +23,9 @@
 //        aria-busy "true" ("expected 'true' not to be 'true'"), and the page's lowest count stays 50. The final rows (after
 //        the next page) and the silent status already hold: only the drop and the busy flag are red.
 //   A'   a first page that proves the end drops to exactly what it measured ........ GREEN, both triggers
-//   A'   a next page that proves the end leaves exactly what was measured .......... GREEN, both triggers
+//   A'   a next page that proves the end leaves exactly what was measured .......... RED, both triggers, since fix round 1 added
+//        its first-moment assertion ("at the first page's answer the 60 drawn stay": the base drops to 50); its end-of-pages
+//        assertions hold on the base (review 5896 F5)
 //   A''  a next page that fails keeps the drawn rows, shows Try again (re-reads) .. RED, both triggers: "the rows drawn were
 //        not proven gone: they stay: expected 50 to be greater than or equal to 60"; and the same drop while Try again's retried
 //        page is still being read: "the rows drawn stay while Try again re-reads: expected 50 to be greater than or equal to
@@ -41,6 +43,13 @@
 // carry's stop term, its "a run left out of a first page of the same length" term, the settle path's focus hand-offs and the
 // layout effect's each have a case that goes red when that one guard is deleted (F3, F8, F4, the early branch, edge B). F2's cases
 // show the removed in-flight guard was not needed: a superseded page changes nothing, and two callers never read twice.
+//
+// FIX ROUND 2 (review 5896). A count proves no run: the carry keeps each run until a page returns it or a page answers the end.
+// R4, R6 and the press case answer every read as the real `find` does (`answerAsFind`: at most 50 runs, a cursor only when more
+// remain) and watch the previously drawn ids, not a count. Their cursor sequences are the base's, measured by running these same
+// cases on the base's product files: R4 reads from the 50th, 100th and 150th run when a run leaves the live frame and from the
+// 50th and 100th on Refresh; R6 and the press case from the 50th and 100th. The reviewed tip's count rule makes 4 cases red, R4's
+// on run 51 leaving at the third page and the press case's on 20 drawn rows leaving.
 import { afterEach, describe, expect, it } from 'vitest';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import type { ReactNode } from 'react';

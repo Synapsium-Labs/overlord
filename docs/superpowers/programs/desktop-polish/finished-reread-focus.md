@@ -3,7 +3,8 @@
 Desktop polish wave 244, run 5877, plan task 6e (`runs-claims-review-round-3-carries`) in
 `docs/superpowers/plans/2026-11-23-desktop-polish-completion.md`, as committed on `main` at `2a5cda561b`. Built on `main` at
 `4e55247441`, which holds #4318 (`b831e6a90c`) and #4816 (`2a5cda561b`). No deviation number was assigned, and this wave found
-no deviation from the plan. Fix round 1 answers review 5886 (findings F1 to F8) under the coordinator's call 5355.
+no deviation from the plan. Fix round 1 answers review 5886 (findings F1 to F8) under the coordinator's call 5355. Fix round 2
+answers review 5896 (findings F1 to F7) under the coordinator's second fix-round mail.
 
 ## In short
 
@@ -13,10 +14,13 @@ auto-load read the next page and brought them back. A reread that shrank the lis
 more, and the focus fell to the page.
 
 The fix keeps the one read owner, `useClosedWaves` in `ProgrammeRuns.tsx`. When a reread's first page has a next cursor and
-leaves out rows that were exposed before, it keeps those rows on screen, at the end of the list, until a page read proves
-them or reaches the end of the pages. A first page that answers the end drops them at once. **The kept rows never read a
-page.** Every next-page read is still the panel's own auto-load or Try again. The auto-load compares the drawn count with the
-rows actually measured, never the kept ones, so it reads at exactly the moments the base read (fix round 1, F1).
+leaves out rows that were exposed before, it keeps those rows, at the end of the list, until a page read returns each of them
+or a page read reaches the end of the pages. A count proves nothing (fix round 2): new runs on top can bring the measured runs
+to the number exposed before while older drawn runs are still unread. A first page that answers the end drops them at once.
+**The kept rows never read a page.** Every next-page read is still the panel's own auto-load or Try again. The auto-load
+compares the drawn count with the rows actually measured, never the kept ones, so it reads at exactly the moments the base
+read (fix round 1, F1). Fix round 2 measured the read sequences on the base and on the fix under the same schedules, with
+pages a real `find` can answer.
 
 `RunsPanel.tsx` hands the focus of a Show more that left to the nearest surviving control in the Finished section. Neither
 path writes the status, so a passive reread announces nothing. `StuckBand.tsx` changes one comment.
@@ -34,17 +38,22 @@ path writes the status, so a passive reread announces nothing. `StuckBand.tsx` c
 
 ## The fix
 
-- **`useClosedWaves` (`ProgrammeRuns.tsx`): a carry, on screen only.**
+- **`useClosedWaves` (`ProgrammeRuns.tsx`): a carry.**
   - **When it is made.** A reread's first page with a next cursor, which leaves out at least one run that was exposed before,
-    carries those runs, with the earlier exposed count as the target. A first page of the same length counts too: a newly
-    closed run that pushes one old run off the first page carries that old run.
+    carries those runs. A first page of the same length counts too: a newly closed run that pushes one old run off the first
+    page carries that old run.
   - **What is exposed.** The measured runs, then the carried runs the measured ones do not hold, uncut. The `ok` read gains an
     optional `carried` count of the runs at the end that are carried, not measured. With no carry, the exposed read is the
     state's own object, so row identities and render counts are as before.
-  - **How it ends.** A page read that lands with no next cursor, or that brings the measured runs to the target, resolves the
-    carry. Then only what the read measured is exposed, so a run that was really removed goes. A failed page keeps the carry.
-    A first page that answers the end carries nothing.
+  - **How it ends.** Each page read that lands keeps only the carried runs no page has returned yet (fix round 2: by id, not by
+    count). A page read that lands with no next cursor resolves the carry: then only what the reads measured is exposed, so a
+    run that was really removed goes. A failed page keeps the carry. A first page that answers the end carries nothing.
   - **What it does not do.** The hook makes no page read of its own.
+  - **Who sees the carried runs** (review 5896 F3). Every reader of the exposed runs sees them as it saw them before the
+    reread: the drawn Finished rows, the fold heading's count, the Claims panel's project list and run scope
+    (`RunsClaimsTab.tsx`), and the head's Resume target (`newestRun`). So the Claims scope keeps what it had instead of dipping
+    and regrowing as on the base. Only the panel's page reads count the measured rows alone. No test pins the heading count or
+    the Claims scope while a carry is held.
 - **`RunsPanel.tsx`: eligibility on the measured rows.** The auto-load's condition is the base's, with the drawn count
   compared with the rows of the measured runs (`measuredRows`). It is the same as before whenever nothing is carried, so a
   carry neither adds a read nor removes one. Everything that draws (the drawn rows, Show more, its `aria-busy`) reads the
@@ -74,7 +83,7 @@ again and cancellation are unchanged.
 |---|---|---|
 | F1: the hook's refill read pages the base did not (20 drawn of 50; fold closed; another tab) | No next-page request where the landed path makes none | The refill effect is deleted; the panel's auto-load counts measured rows only |
 | F2: the in-flight guard and its reset had no red case | Pin them, or remove them with evidence | Removed: with the refill gone the page-read callers are the base's again, and the base's `more === 'reading'` guard governs. Two characterisations pin it: a superseding reread, and a press or Try again during a page read |
-| F3: the carry's stop term had no red case | Prove it with a non-null cursor at the target | Pinned: one page read reaching the target with a next cursor, a carried run it did not return is gone, and no further read |
+| F3: the carry's stop term had no red case | Prove it with a non-null cursor at the target | Pinned then by a count target. Superseded by fix round 2: a count proves no run, so the case now pins the opposite, and its "no further read" could not fail for the stop term (review 5896 F4: only 60 of 100 measured rows were drawn, so no read was eligible either way) |
 | F4: the press-path hand-off had no red case | Drive a real focus, a pending press and a shrink with no first new row | Pinned, with its no-steal twin |
 | F5: a new run displaced the last carried row; Show more busy (advisory) | Measure; address only within F1 and task 6e | The exposure is no longer cut, so no old row leaves (measured below). Show more is busy then because the base's own auto-load reads that page at that moment |
 | F6: `focusSurvivor`'s on-the-page check had no red case | Pin it, or remove it | Removed: the record is set only when the removed button held the focus, and it is consumed in that commit (or, with a press waiting, when the press settles, which a removal of its button forces at once) |
@@ -84,6 +93,18 @@ again and cancellation are unchanged.
 The removed settle-early-branch hand-off of `da2af7f5b6` is back, because review 5886 found the schedule that reaches it. A
 press waits on its page while Show more holds the focus, and a live run arriving folds the Finished list: the fold follows
 `finishedStartsOpen` until the operator toggles it. It is now pinned by its own case.
+
+### What fix round 2 changed, and why (review 5896)
+
+| Finding | What changed |
+|---|---|
+| F1: with new runs on top, the carry ended when the measured count reached the count exposed before, while older drawn runs were still unread, so a page with a cursor dropped them until the next page | The carry keeps each run until a page returns that run's id, or a page answers the end. Reproduced first on the reviewed tip: run 51 left at R4's third page, and in the press case 20 rows a press had drawn left at the second page |
+| F2: R4's third page held 51 runs with no cursor, which a real `find` cannot answer, and R4 watched only a count | R4, R6 and the press case answer every read as the real `find` does (at most 50 runs, a cursor only when more remain) and record, at each answered boundary, the cursor read, the previously drawn ids not drawn, the drawn count and the carried count. The read sequences were measured on the base, not inferred |
+| F3: the carry was called "on screen only" while the heading count, the Claims scope and Resume read it | The comments and this note name every reader (above). No reader's scope changed |
+| F4: F3's "no further read" could not fail for the stop term; schedule (e) had no case | R6 covers schedule (e): on Refresh the carry ends on a page that still has a cursor, the measured rows exceed the drawn ones, and no read follows. F3 is rewritten for the new rule |
+| F5: the test file's base matrix said A' next-page was green on the base | Corrected: red on both triggers since fix round 1 added its first-moment assertion |
+| F6: the note said every remaining guard fails when deleted, but the ref's attach branch has no red case | Corrected below: the attach branch (`else moreLeftFocused.current = false`) is a defensive reset with no red case; deleting it leaves the files green, and no reachable schedule needing it was found |
+| F7: an unconfirmed schedule (a failed reread whose passive effect runs a task later, with a click in the gap) | Not traced and not reproduced, so no product change; listed under Limits |
 
 ## Evidence
 
@@ -115,7 +136,7 @@ each, the `find` fake records every next-page read with its cursor.
 | R1: 20 drawn of 50; the reread answers 40 with a next cursor: zero next-page reads (both triggers) | green | red (reads one) | green |
 | R2: the fold closed: zero reads while closed; opening it reads one page, from the 50th run (both) | green | red | green |
 | R3: the hook alone (another tab), 70 held, a shrinking reread: zero reads | green | red | green |
-| R4: 150 runs over three pages, all drawn, one Refresh: exactly two reads, from the 50th and 100th runs, none after; the drawn rows never fall below 150 (both) | count green, rows red (fall to 50) | green | green |
+| R4 as fix round 1 wrote it: 150 runs over three pages, all drawn: two reads, from the 50th and 100th runs; the drawn count never below 150 (both). **Superseded by fix round 2**: for a run leaving the live frame its third page held 51 runs with no cursor, which a real `find` cannot answer, and it watched a count, not ids | count green, rows red (fall to 50) | green | green |
 | R5: 60 drawn; the next page ends short: the 60 stay at the first answer, exactly the measured rows at the end, one read (both) | red at the first answer | red (no `carried`) | green |
 | F3: 100 held, 50 carried; one page read reaches the target with a next cursor and leaves out one carried run: it is gone, `carried` is 0, no further read | red | red | green |
 | F8: 50 runs all drawn; a new run pushes one old run off a same-length first page: no old row leaves, one read, 51 at the end | red | red (the 50th old row leaves) | green |
@@ -125,8 +146,39 @@ each, the `find` fake records every next-page read with its cursor.
 | F4: focused Show more, a pending press, a shrink below the press's first new row: the focus on the last drawn row, nothing counted said, one read; and its no-steal twin | red; twin green | green | green |
 | Early branch: focused Show more, a pending press, a live run folds the list: the focus on the toggle, one read | red | green | green |
 
-R4's two reads are the base's own: with every row drawn, main's auto-load refills the same two pages. F2's cases are
-characterisations, green everywhere, which show the removed in-flight guard is not needed. On main, 17 of the 35 cases are red.
+Fix round 1 said R4's two reads were the base's own for both triggers. That held only for its fixture: with real pages, a run
+leaving the live frame takes three (fix round 2, below). F2's cases are characterisations, green everywhere, which show the
+removed in-flight guard is not needed. On main, 17 of fix round 1's 35 cases are red.
+
+**Fix round 2, red first and the read sequences.** Every page in R4, R6 and the press case is one a real `find` answers (at
+most 50 runs; a cursor only when more remain). "Reviewed tip" is `5f1cbed0fe`'s product code under the new tests; "main" is
+`4e55247441`'s, run in a scratch worktree with the new tests (removed afterwards). The cursor named is the run whose id the read
+starts after, counted from the top of the reread's first page.
+
+| Case | Next-page reads, main | Next-page reads, now | Rows: main | Rows: reviewed tip | Rows: now |
+|---|---|---|---|---|---|
+| R4, a run leaves the live frame: 150 old runs, all drawn (three pages, the third with no cursor); the reread's pages are 50, 50, 50 with a cursor, and 1 | 50th, 100th, 150th | 50th, 100th, 150th | drop to 50, 100, 150, then 151 | run 51 missing at the third page (150 drawn, carried 0) | 151 drawn at every answer; carried 101, 51, 1, 0 |
+| R4, Refresh: the same 150 runs; pages 50, 50, 50 with no cursor | 50th, 100th | 50th, 100th | drop to 50, 100, then 150 | green | 150 at every answer; carried 100, 50, 0 |
+| R6, Refresh: 170 closed, 120 drawn of 150 held; the reread's third page has a cursor (schedule (e)) | 50th, 100th | 50th, 100th | rows drop | green | no drawn run leaves; the carry ends on that page with a cursor; no read after |
+| R6, a run leaves the live frame: the same, 171 closed | 50th, 100th | 50th, 100th | not reached: red first at the carried count | red (the oldest held run, unread, is not carried; it was below the drawn rows) | the oldest held run stays carried below the drawn rows and causes no read |
+| The press case: 100 old runs all drawn, 25 runs leave the live frame, Show more pressed while the second page is out | 50th, 100th | 50th, 100th | the press draws nothing: the base is already waiting on a page then (100 shown, 50 measured), so it ignores the press; 100 drawn at the end | 20 rows the press drew leave at the second page (it brings the measured runs to 100, with a cursor) | 120 drawn throughout; the press says "20 more" once; the focus stays on Show more |
+| F3 (rewritten): a carried run no page returns stays carried while a cursor remains; the page that answers the end drops it | not measured (red at its first carry assertion) | 2 | n/a | red | green |
+
+The final true shrink is tested separately and unchanged: a first page that answers the end, and a next page that answers
+the end with fewer rows (edge A'), drop to exactly what was measured. On the reviewed tip 4 cases of the new file are red (R4
+and R6 for a run leaving the live frame, F3, the press case). On main 20 of 38 are red, and in R4, R6 and the press case the
+read-sequence assertions pass there, so the sequences above are measured, not inferred. The file has 38 cases now, all green.
+
+**Fix round 2, the stop rule's mutants** (one edit at a time in the scratch worktree, the three focused files each time):
+
+| Edit | Red |
+|---|---|
+| The reviewed tip's count rule (its product file) | 4: R4 and R6 for a run leaving the live frame (R4 on row presence: run 51 missing at the third page), F3, the press case (on row presence: 20 drawn rows leave) |
+| The end-of-pages term deleted (the carry outlives a page that answers the end) | 3: edge A' next page (both triggers), F3 |
+| Any page read ends the carry | 6: R4 and R6 (both triggers), F3, the press case |
+| The emptiness term deleted (an empty carry is kept) | 0: equivalent, since an empty carry appends nothing; not claimed as pinned |
+
+No mutant changed a read sequence.
 
 **F5, measured** (70 runs all drawn, a run leaves the live frame, the first page holds it and 49 old runs with a next
 cursor): the drawn rows never fell below 70 and no old row left; at the first page's answer 71 rows are drawn (50 measured,
@@ -134,11 +186,15 @@ cursor): the drawn rows never fell below 70 and no old row left; at the first pa
 auto-load reads the next page at that moment, as main's does (on main the rows also fall to 50 then). At the end, 71 are
 drawn: the new run and the 70 old ones.
 
-**Each remaining guard fails when it is deleted** (one edit at a time, `test/finished-reread.test.tsx`, restored after):
+**Fix round 1's guards and their red cases** (one edit at a time, `test/finished-reread.test.tsx`, restored after). Not every
+guard has one: the ref's attach branch (`else moreLeftFocused.current = false`) has none. Deleting it leaves this file and
+`runs-claims-tab.test.tsx` green (review 5896 F6). It is a defensive reset with no reachable schedule found. The layout effect's
+`pressedAt.current === null` term is pinned by two `runs-claims-tab.test.tsx` cases, not by this file. The first row's stop
+term is the count target fix round 2 replaced (its mutants are above).
 
 | Deleted or changed | Red |
 |---|---|
-| The carry's stop term (`runs.length < carry.target`) | 1 (F3) |
+| The carry's stop term (`runs.length < carry.target`, fix round 1) | 1 (F3) |
 | The carry term back to `prev.length > answered.length` | 1 (F8) |
 | `settle`'s fallback when the first new row is not there | 1 (F4) |
 | `settle`'s early-branch hand-off | 1 (early branch) |
@@ -173,12 +229,20 @@ must stay green.
   reader, and nothing was tried signed in on an installed console. "Says nothing" means no node was added to the status region.
 - The reread is triggered in jsdom by re-rendering with a different live list or calling the view's reload, and in Chrome by
   a runs frame on the fleet socket. Refresh in Chrome was not driven.
-- Carried rows are drawn as they were last read until a page read proves them or reaches the end of the pages. A run that
-  was really removed stays drawn until then. If the drawn rows never reach the measured ones (fewer drawn, the fold closed,
-  another tab), nothing is read, so the carry stays held. Rows beyond what is drawn are not on screen, but the fold's count
-  includes them. The next reread or page read settles it.
+- Carried rows are drawn as they were last read until a page read returns each of them or reaches the end of the pages. A run
+  that was really removed stays drawn until then, in its place by close time, and the fold's count includes it. If the drawn
+  rows never reach the measured ones (fewer drawn, the fold closed, another tab), nothing is read, so the carry stays held:
+  R6 measures one such run, the oldest held, carried below the drawn rows with a cursor left and no read. Rows beyond what is
+  drawn are not on screen, but the fold's count, the Claims scope and Resume include them. The next reread or page read
+  settles it.
+- New runs on top push the oldest drawn rows below the number shown, as on the base once its pages are read: the press case
+  shows 100, so 25 new runs push 25 old rows below the fold. Only rows within the number shown are kept drawn.
 - A press made while rows are carried can draw carried rows before the page that proves them lands. It is counted and said
-  by the rows it drew, as any press is.
+  by the rows it drew, as any press is. In the press case that differs from the base, where the same press is ignored
+  because a page is already awaited, and the rows the base draws at the end are the 100 it showed.
 - When every row is drawn and a newly closed run joins the first page, Show more comes back busy while the next page is read,
   as it did on main.
+- Review 5896 F7 named an untraced schedule: a reread that fails while a press waits, with its effect run a task after its
+  commit, and a click into another field in that gap, which the early branch's hand-off would undo. It was not reproduced
+  here and nothing was changed for it.
 - Other browsers, human key timing, StrictMode's double effects and the other Runs & claims carry tickets were not in scope.
