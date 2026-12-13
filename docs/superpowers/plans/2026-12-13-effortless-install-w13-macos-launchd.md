@@ -176,6 +176,11 @@ not have, so a Mac's doctor measures its own PATH instead. Dispatch 2 had the sa
 - [x] A4 (ruled, no code change): D-9641's text no longer says a fresh Mac only.
 - [x] F2 (no code change): the PR body names the collision with the unmerged Go core and Windows port branches, since
   this wave edits `ccd/ccrc`.
+- [x] The round's growth: the PR's fast run on `1b2869b5ff` failed the god-file growth check. Against the merge-base,
+  `ccd/ccd` grew by 47 net code lines (26 before this round) and `ccd/ccrc` by 58 (34 before), over the limit of 40.
+  The launchd helpers must stay identical in the two files, so each file gets one reviewed waiver at its measured
+  delta, under D-9639 (`server/test/growth-waivers/D-9639-ccd-ccd.json` and `D-9639-ccd-ccrc.json`); the `ccd/ccd`
+  waiver also raises the program row.
 
 ## Deviations found
 

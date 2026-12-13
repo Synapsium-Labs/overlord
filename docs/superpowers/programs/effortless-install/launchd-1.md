@@ -105,3 +105,10 @@ Every run went through `ccrc test` on the test box, from `server/`, after `git f
   `ccd-svc-real-home`, 134 passed, 7 skipped. The shellcheck ratchet did not finish here: the test slice's memory cap
   killed it twice, beside other sessions' runs. The changed functions, linted alone at its severity (`-S warning`), give
   no finding, and the PR's fast run runs the ratchet.
+- The PR's fast run on `1b2869b5ff` was red on two files. The god-file growth check (`growth-check`, which measures only
+  in CI unless `GROWTH_CHECK=1` is set, so this set had skipped its rows) failed `ccd/ccd` at +47, `ccd/ccrc` at +58
+  and the program row at +47, over the limit of 40; plan task 8 adds the two waivers. Reproduced here with
+  `GROWTH_CHECK=1`: 3 failed, then 104 passed with the waivers committed. `session-hook-atcmd-linear` failed one
+  CPU-time ratio case on the loaded runner (10296 against 7317 cpu ms, bound 9512); this branch does not touch the
+  session hook, and the case passed alone here (8597 against 8092, bound 10520). `deviation-refs`, `topology-clean`,
+  `anchors` and `citations` on the waiver commit: 113 passed.
