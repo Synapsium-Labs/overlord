@@ -306,17 +306,24 @@ describe('account health: the login probe\'s deadline watcher (D-9619)', () => {
     // A launcher that starts a child and waits on it, so killing the launcher's pid alone orphans the child. The script runs
     // unchanged, with its real bound: a gated `sleep` stub holds the deadline until the launcher has recorded its child's pid, so
     // the deadline fires after the child started on every run, however loaded the box (it was one real second before, and a
-    // launcher slower than that failed the case with "never started its child").
-    const { home } = healthRun({ ...mac }, {
+    // launcher slower than that failed the case with "never started its child"). The child sleeps longer than the health pass's
+    // own bound (HEALTH_RUN_MS) and never ends inside the test, so a deadline that signals nothing at all (no TERM to anyone)
+    // reds this case on its own: the pass is cut off at its bound and the child and the launcher are still alive after it.
+    const childSleepS = Math.ceil(HEALTH_RUN_MS / 1000) + 30;
+    const { home, timedOut } = healthRun({ ...mac }, {
       bin: (h) => {
         gatedSleep(h, '[ -s "$HOME/launcher-child" ]');
-        writeFileSync(join(h, '.local', 'bin', 'claude'), '#!/bin/bash\nsleep 25 &\necho $! > "$HOME/launcher-child"\nwait\n', { mode: 0o755 });
+        writeFileSync(join(h, '.local', 'bin', 'claude'),
+          `#!/bin/bash\necho $$ > "$HOME/launcher-pid"\nsleep ${childSleepS} &\necho $! > "$HOME/launcher-child"\nwait\n`, { mode: 0o755 });
       } });
-    const child = Number(recordOf(join(home, 'launcher-child')).trim());
+    const pidOf = (name: string): number => Number(recordOf(join(home, name)).trim());
+    const child = pidOf('launcher-child');
     expect(Number.isInteger(child) && child > 0, 'the launcher never started its child').toBe(true);
-    const alive = stillAlive([child]);
+    // The launcher too: it is in the probe's own process group, which neither the pass's timeout kill nor its leak check reaches.
+    const alive = stillAlive([child, pidOf('launcher-pid')].filter((p) => Number.isInteger(p) && p > 0));
     reap(alive);
-    expect(alive, 'what the launcher started outlived the probe\'s deadline').toEqual([]);
+    expect(timedOut, 'the probe never returned: the deadline did not end the launcher').toBe(false);
+    expect(alive, 'the launcher, or what it started, outlived the probe\'s deadline').toEqual([]);
   }, PROBE_TEST_MS);
 
   // A probe in a process group of its own can be STOPPED (SIGTTIN, SIGTTOU) when a launcher touches the terminal on a hand run,
