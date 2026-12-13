@@ -53,8 +53,11 @@ Definition of done (spec §5, copied verbatim in meaning):
 | 8 | Packages, linger, profile line, Node and bundle fetch, Claude Code, the hand-off and the final doctor (run 5657, ticket `bootstrap-2`) | #4724 | done: merged 2026-12-12 at f180db85e8 (head c29139230b) after review runs 5723, 5731 and 5760 and two fix rounds; its carried points and those of reviews 5659, 5660 and 5666 landed with follow-up `bootstrap-4` (run 5761, #4765, merged 2026-12-12 at 08a8a4f658) | bootstrap |
 | 9 | `overlord setup`: Claude, GitHub, git identity, the first project, the first session, the address (run 5123, ticket `finish-1`) | #4429 | done: merged 2026-12-06 at 92eb934af1 | finish |
 | 10 | The first-run screen and its server read; doctor's first-session WARNs and linger (ticket `finish-2`) | #4473 | done: merged 2026-12-07 at 4a35fe6f48 | finish |
-| 11 | The end-to-end install jobs and the timed runs recorded with the release (ticket `proof-1`) | | building: run 5766, dispatched 2026-12-12 to a fresh workspace (calls 5007 and 5008); D-9472 is its | proof |
+| 11 | The end-to-end install jobs and the timed runs recorded with the release (ticket `proof-1`) | #4785 | done: merged 2026-12-13 at e79a86953a (head a7f1506a44) after three review rounds (the third accepted with known limits, call 5317) and full run 49083790185, whose Linux legs were green. Ubuntu, Debian and Fedora install end to end; the macOS legs stay red and advisory (D-9600, D-9601, D-9602), and Fedora's disk WARN on a tmpfs `/tmp` is expected by the driver only (D-9598). D-9472, D-9591 to D-9593, D-9597 to D-9602 and D-9615 to D-9619 are its | proof |
 | 12 | Rightsizing derives the test slice's memory cap and CPU quota, `CCRC_TEST_SLICE_MEMORY_MAX` and `CCRC_TEST_SLICE_CPU_QUOTA` (ticket `sizing-3`, plan `2026-12-08-effortless-install-w12-test-slice-sizing.md`) | #4668, #4680 | done: #4668 merged 2026-12-10 at c59608fa9d (head 364cecd5be) after review run 5651; follow-up sizing-4 (run 5656, #4680) merged 2026-12-10 at d27afb298c (head 8edef9d901) after review runs 5660 and 5666 | sizing |
+| 12 | Follow-up: per-case time budgets for the server tests that run a real install or doctor in each case, from their measured count (ticket `proof-budget-1`, calls 5296 and 5315) | #4826 | done: merged 2026-12-13 at 673ad6b49d (head a5f283ec93) after review run 5888, accepted with one finding ruled configuration (call 5366); D-9623 and D-9624 are its, D-9625 unused | proof |
+| 13 | Follow-up: the macOS launchd service step over an ssh login on Apple silicon, each job's recorded domain, and the Apple silicon leg gating again (ticket `proof-launchd-1`; D-9600, D-9618, D-9602) | | building: run 5902, dispatched 2026-12-13 to a fresh workspace (call 5388), with a deviation block of its own | proof |
+| 14 | Follow-up: on a box whose `/tmp` is a tmpfs, session temp moves to a disk-backed root, so Fedora's doctor reads no disk WARN (ticket `proof-tmpfs-1`; D-9598, call 5146) | | planned: after wave 13, since both touch `ccd/ccd` (call 5388) | proof |
 
 ## Decisions & deviations
 
@@ -244,6 +247,42 @@ Definition of done (spec §5, copied verbatim in meaning):
   Review 5760's N1, fixed in the code by `bootstrap-4`, left them for this ledger: they now say the arm proves only that
   the install wrote its completed-install record in this run.
 
+- 2026-12-12 and 2026-12-13, wave 11 (run 5766), rulings made while it was built, each recorded as a big call:
+  - The macOS legs enter the fresh user through `sudo -iu`, which has no `gui/<uid>` domain, so `ccrc install` died at
+    its service step. A box reached only by SSH must work (done-when 2), so the product gained a `user/<uid>` fallback
+    that acts only when `gui/<uid>` is absent (call 5019, D-9472).
+  - Every Linux leg ended with doctor FAIL `credentials`: doctor read the seeded upstream row as a setup-token lane. Doctor
+    now accepts the login lane the finish signs in (call 5107, D-9591).
+  - Doctor FAIL `graphify` on Ubuntu and Debian, a failed code-map venv on Fedora, and the one-box
+    `approval-key-colocated` WARN: the first two fixed in the wave, the WARN kept (call 5108, D-9592, D-9593).
+  - The proof's driver expects three true WARNs only where the leg measures their cause, and doctor keeps each:
+    `snapshot-posture` on every fresh Linux box (call 5145), `disk` on a tmpfs `/tmp` with a product follow-up owed
+    (call 5146, D-9598), and `filevault` when `fdesetup` reads Off (call 5168, D-9599).
+  - Full run 49028440390: Apple silicon fails at `launchctl bootstrap` into `user/<uid>` under a real ssh login. A product
+    follow-up wave fixes it, and the leg stays honestly red until then (call 5195, D-9600). The macOS install legs report
+    but do not gate `full-suite` until that follow-up proves Apple silicon green (call 5196, D-9602). The per-call service
+    domain (review 5840's F5) goes to the same follow-up (call 5219, D-9618).
+  - Review round 3 (run 5870) found four advisory points and no major ones, read without the held-out panel. Accepted
+    with known limits: N1 to N4 go to follow-ups, and nothing is pushed to the branch (call 5317). Full run 49083790185's
+    Linux legs cleared it for landing after #4826 (call 5348).
+- 2026-12-13, the operator amended done-when 3 (item 1135): doctor is green apart from a WARN the person chose and two
+  advisory WARNs, named, `snapshot-posture` on a fresh Linux box and `approval-key-colocated` on a one-box install (#4827,
+  goals modification 208).
+- 2026-12-13, follow-up `proof-budget-1` (run 5872, #4826), review run 5888: one finding stands, F1. The END TO END
+  case's 190 s bound, codex's 180 s minimums and the F4 pin's now optional minimum are pinned by no test. Ruled
+  configuration, not a guard: deleting a timeout shows up as that case timing out, never as a weaker assertion, and the
+  wave's guards, the count checks, went red under both mutations. The F4 pin no longer holds a value, which is the one
+  real loss; pinning the minimums is a follow-up (call 5366). The reviewer's A1 and A3, words in the task note and the
+  plan, are corrected in this ledger PR; A4 to A6 are follow-ups.
+- 2026-12-13, #4785's reopen ran its checks on a merge commit composed before #4826 landed (GitHub recomputes the test
+  merge some minutes after `main` moves). Its only red was one load timeout in `ccd-fresh-pick`, green on a re-run of the
+  failed jobs; it entered the queue on that, since the queue runs the real composition (call 5384).
+- 2026-12-13, after wave 11: done needs two follow-ups, run one after the other because both touch `ccd/ccd`. Wave 13
+  makes launchd work over ssh on Apple silicon (done-when 1 names Apple silicon), and wave 14 moves session temp off a
+  tmpfs `/tmp` (done-when 3 on Fedora). Intel (D-9601) is not in done-when 1, and `defaults-1` and `defaults-2` may go
+  to the settings-file programme (item 1075), so neither is needed for done (call 5388). Whether a FileVault-off WARN
+  counts as one the person chose is the operator's reading of done-when 3 (item 1158).
+
 ## Carried constraints
 
 - The repository is public: no private names, hosts or paths in code, docs, commits or PRs.
@@ -276,17 +315,30 @@ Definition of done (spec §5, copied verbatim in meaning):
   removing a stood drop-in and then updating while the slice's use is above the new cap, and a `sized.env` line the
   reader refuses falling to the 24G default over a refused drop-in (review 5762's F1). 5760's N3 was amended on #4763 and
   N4 is a merged PR's body; neither changes.
+- Open follow-ups, not needed for done: Intel's Homebrew dependency step has no bound and no progress line of its own
+  (D-9601); review 5870's N1 to N4 on wave 11 (call 5317); review 5888's F1, the F4 pin's minimum, END TO END's
+  190 s and codex's minimums pinned by a test, and its A4 to A6 (call 5366); the role suite's pty-runner guard
+  (`platformDeadline(19_000)`), which a loaded test box can still trip; `defaults-1` and `defaults-2`.
 - Kept as residuals in `bootstrap-2.md` (wave 8): A3 (the runbook's eleven-asset count is not tied to the release
   workflow), A11 (the "doctor exited 3" report string, kept because `rollout` matches it), A13, the TLS-only trust of
   Claude Code's and Homebrew's installers, and linger inside the grant.
 
 ## Next-wave brief
 
-State on 2026-12-12: wave 8 (#4724) and follow-up `bootstrap-4` (#4765) have merged. Wave 11, the proof on clean
-machines (run 5766), is building, and it is the last build wave: waves left, 1 (wave 11), and 1 to 3 if the review
-rounds or the proof itself open a follow-up. The merge-queue timeout (item 1097, 60 to 120 minutes)
-waits on the operator. The two settings-defaults follow-ups (`defaults-1`, `defaults-2`) are still open in the plan; the
+State on 2026-12-13: wave 11 (#4785) and follow-up `proof-budget-1` (#4826) have merged. Ubuntu, Debian and Fedora
+install end to end. Done still needs two follow-ups (call 5388): wave 13 (run 5902, building) makes launchd work over
+an ssh login on Apple silicon and makes that leg gate again, and wave 14 moves session temp off a tmpfs `/tmp`. Waves
+left: 2 to 3. The merge-queue timeout (item 1097, 60 to 120 minutes) and the FileVault reading (item 1158) wait on the
+operator. The two settings-defaults follow-ups (`defaults-1`, `defaults-2`) are still open in the plan; the
 settings-file programme (item 1075) may take them.
+
+Wave 13's brief: measure the cause on a real Apple silicon runner before building on the `LimitLoadToSessionType`
+lead, which is unmeasured; dispatch `install-e2e.yml` alone on the branch, at most four times, never `ci.yml`; fix the
+service step red-first in `ccd/ccrc` and `ccd/ccd` and keep the two `_svc_domain` copies agreeing; record each job's
+domain or boot out in both (D-9618); flip the `macos` job's advisory to Intel only and update its pin (D-9602); done
+when one dispatched run shows the Apple silicon leg green end to end with its timed run. Wave 14's brief, when it is
+dispatched: the disk-backed temp root is chosen from the filesystem type measured on the box, never from the distro;
+doctor's thresholds do not change; the proof's driver stops expecting the tmpfs disk WARN once the product moves temp.
 
 Waves 2, 4, 7 and 9 were dispatched together on 2026-12-06, each on a fresh workspace, routed as the matrix's
 "worker executing a spec'd plan" row (Opus · high, Sonnet · high subagents, no workflow, compact at 40). Each brief
