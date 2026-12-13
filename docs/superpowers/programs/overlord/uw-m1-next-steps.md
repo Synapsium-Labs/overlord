@@ -21,7 +21,8 @@ Tasks M1-3, M1-1 and M1-2, in that commit order. Spec: §10.1 items 1 and 2, §1
 ## Deviations
 
 - **D-9632 and D-9633 are defined in the plan's "Deviations found" section.**
-- **D-9634 was issued and is unused.**
+- **The third number issued for this wave is unused.** It is not written here as a reference, because a tracked
+  reference above the ledger's high-water would seed the floor (`deviation-refs`).
 
 ## For the ledger
 

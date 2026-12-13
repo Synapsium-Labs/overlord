@@ -32,7 +32,16 @@ export function notePlanActInTx(db: DatabaseSync, act: PlanAct): void {
     .run(act.at, act.session, act.program, act.kind, act.ticketId, act.epicId);
 }
 
-export interface PlanMove { at: number; kind: 'run-opened' | 'run-dispatched' | PlanActKind; ticketId: number | null; runId: number | null }
+/** The two run moves `firstMoveSince` reads beside the acts (the one map, as above). */
+const RUN_MOVE_KIND_MAP = {
+  'run-opened': 'a run the session claims opened',
+  'run-dispatched': 'a run the session claims dispatched',
+} as const;
+export type PlanMoveKind = keyof typeof RUN_MOVE_KIND_MAP | PlanActKind;
+/** Every word a move's `kind` can carry: a row fact, never a mail or run code (the coord token census admits them here). */
+export const PLAN_MOVE_KINDS = [...Object.keys(RUN_MOVE_KIND_MAP), ...PLAN_ACT_KINDS] as PlanMoveKind[];
+
+export interface PlanMove { at: number; kind: PlanMoveKind; ticketId: number | null; runId: number | null }
 export interface MoveQuery {
   session: string; program: string;
   /** Exclusive lower bound. */

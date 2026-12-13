@@ -49,8 +49,10 @@ const HANDOVER_VERDICT_SET: MutantSet<typeof NotesModule> = {
     { id: 'H21 a message reference accepted', old: "  if (h.threads.some((t) => t.ref.kind === 'message')) return { ok: false, refusal: NOTE_REFUSALS.referenceUnknown };\n", new: '' },
     { id: 'H7 an unknown reference answers unmeasured', old: "refused === 'unmeasured' ? 'unmeasured' : NOTE_REFUSALS.referenceUnknown", new: "'unmeasured'" },
     { id: 'H8 an unreadable reference answers reference-unknown', old: "refused === 'unmeasured' ? 'unmeasured' : NOTE_REFUSALS.referenceUnknown", new: 'NOTE_REFUSALS.referenceUnknown' },
-    { id: 'H9 status words kept in the tone', old: '    tone: clean(h.tone),', new: '    tone: h.tone,' },
-    { id: 'H10 status words kept in the cautions', old: '    cautions: h.cautions.map(clean),', new: '    cautions: h.cautions,' },
+    // H9 and H10 mutate the verdict's one call of the shared text mapper (`shared/continuity.ts#mapHandoverText`, M1-1),
+    // which now holds the per-field mapping, by putting the raw field back over the cleaned note.
+    { id: 'H9 status words kept in the tone', old: 'mapHandoverText(h, clean);', new: '{ ...mapHandoverText(h, clean), tone: h.tone };' },
+    { id: 'H10 status words kept in the cautions', old: 'mapHandoverText(h, clean);', new: '{ ...mapHandoverText(h, clean), cautions: h.cautions };' },
     { id: 'H11 the drop count not kept', old: 'dropped += r.dropped;', new: '' },
     { id: 'H12 status words matched case-sensitively', old: "'giu');", new: "'gu');" },
     { id: 'H13 a word inside a word dropped', old: '(?<![\\\\p{L}\\\\p{N}_-])(?:', new: '(?:' },
