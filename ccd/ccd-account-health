@@ -115,15 +115,24 @@ _authdead_sweep_staged() { rm -f -- "$REG"/*-authdead.tmp.* 2>/dev/null; }   # t
 # doctor does). This file is installed alone and keeps its own copy of the reading that `_claude_logged_in` (ccd/ccrc) makes for
 # the doctor and the setup finish; a test holds the two bounds equal and the two answers in step.
 readonly AH_LOGIN_PROBE_S=30
+# THE DEADLINE WATCHER IS THE DOCTOR'S (`_plat_timeout`'s pure-bash arm, ccd/ccrc), and it cleans up after itself (D-9619). Two things the
+# first copy got wrong, both measured: a probe that answered at once left the watcher and its `sleep` running for the whole bound (the
+# fleet test runner's leak check named three `sleep 30` and exited 1), and the deadline signalled only the pid of `env`, which is the
+# launcher itself once `env` has exec'd it, never what the launcher started beneath it. So the watcher subshell traps TERM and takes its
+# own `sleep` with it, the early return TERMs and reaps the watcher, and the probe runs in a process group of its own (job control, held
+# for these two lines only) that the deadline signals whole. Still ONE TERM and no KILL: `_plat_timeout`'s pure-bash arm rules that out
+# (D-2764), because a sibling watcher can signal a recycled pid. Plain bash 3.2 constructs only, as this file may run on a Mac.
 _ah_logged_in() {   # <id> <config dir>
   local f out rc pid watcher
   f="$(mktemp "${TMPDIR:-/tmp}/ccrc-account-health-login.XXXXXX")" || return 1
+  set -m
   env -u CLAUDE_CODE_OAUTH_TOKEN CLAUDE_CONFIG_DIR="$2" "$HOME/.local/bin/$1" auth status --json </dev/null >"$f" 2>/dev/null &
   pid=$!
-  { sleep "$AH_LOGIN_PROBE_S"; kill -TERM "$pid" 2>/dev/null; } >/dev/null 2>&1 &
+  set +m
+  ( t=''; trap 't=1' TERM; sleep "$AH_LOGIN_PROBE_S" 2>/dev/null & s=$!; trap 'kill "$s" 2>/dev/null; exit 0' TERM; [ -z "$t" ] || { kill "$s" 2>/dev/null; exit 0; }; wait "$s" || exit 0; trap 'exit 0' TERM; kill -TERM -- "-$pid" 2>/dev/null || kill -TERM "$pid" 2>/dev/null ) >/dev/null 2>&1 &
   watcher=$!
   wait "$pid" 2>/dev/null; rc=$?
-  kill "$watcher" 2>/dev/null; wait "$watcher" 2>/dev/null
+  kill -TERM "$watcher" 2>/dev/null; wait "$watcher" 2>/dev/null
   out="$(cat -- "$f" 2>/dev/null)"; rm -f -- "$f"
   [ "$rc" -eq 0 ] && [[ "$out" =~ \"loggedIn\"[[:space:]]*:[[:space:]]*true ]]
 }

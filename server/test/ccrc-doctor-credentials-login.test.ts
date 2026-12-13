@@ -129,6 +129,12 @@ type Case = {
 
 /** Account health's answer for an upstream row `claude`: true when it refused it as a login lane. */
 function healthSaysLogin(c: Case): boolean {
+  return healthRun(c).stderr.match(/claude: refused — OAuth usage probe has no declared setup-token credential/) !== null;
+}
+
+/** One account-health pass over a fixture HOME built from the case; `probe` names another copy of the script and `bin` plants
+ *  extra stubs in the HOME's `.local/bin` (first on PATH) before it runs. */
+function healthRun(c: Case, opts: { probe?: (home: string) => string; bin?: (home: string) => void } = {}): { home: string; stderr: string } {
   const home = mkTmp('ccrc-ah-login-');
   mkdirSync(join(home, '.cc-sessions'), { recursive: true });
   mkdirSync(join(home, '.ccrc'), { recursive: true });
@@ -145,10 +151,11 @@ function healthSaysLogin(c: Case): boolean {
   if (c.launcher !== undefined) launcher(home, c.launcher);
   // A curl that answers nothing real: a token row reaches it, a login row never does.
   writeFileSync(join(home, '.local', 'bin', 'curl'), '#!/bin/bash\nprintf "\\n429"\nexit 0\n', { mode: 0o755 });
-  const r = spawnSync('bash', [PROBE], { encoding: 'utf8',
+  opts.bin?.(home);
+  const r = spawnSync('bash', [opts.probe ? opts.probe(home) : PROBE], { encoding: 'utf8', timeout: 60_000,
     env: { ...process.env, HOME: home, PATH: `${join(home, '.local', 'bin')}:${process.env['PATH'] ?? ''}`,
       CCRC_HEALTH_URL: 'https://fixture.invalid/x', CCRC_LOGIN_OS: c.os ?? 'Linux' } });
-  return /claude: refused — OAuth usage probe has no declared setup-token credential/.test(r.stderr);
+  return { home, stderr: r.stderr };
 }
 
 /** The doctor's answer for the same row: true when its credentials line is neither a FAIL nor a PASS (a login-only box SKIPs: no row owes a setup token). */
@@ -201,5 +208,68 @@ describe('the doctor and account health read the same login lane', () => {
     expect(num('ccd-account-health', 'AH_LOGIN_PROBE_S')).toBe(num('ccrc', 'CLAUDE_LOGIN_PROBE_S'));
     expect(readFileSync(join(ROOT, 'ccd', 'ccrc-setup'), 'utf8')).toMatch(/^_setup_claude_in\(\) \{ _claude_logged_in "\$SETUP_ID" "\$SETUP_CFG"; \}/m);
     expect(readFileSync(join(ROOT, 'ccd', 'ccrc-doctor-checks'), 'utf8')).toContain('_claude_logged_in "$id" "$HOME/$probe"');
+  });
+});
+
+// ── the login probe's deadline watcher leaves nothing behind (D-9619) ─────────────────────────────────────────────────────────
+// `_ah_logged_in` (ccd/ccd-account-health) bounds the launcher with a watcher that sleeps `AH_LOGIN_PROBE_S` and then signals it.
+// Two things were wrong, both measured by PROCESS here and never by a clock: a probe that answered at once left the watcher and its
+// `sleep` running for the whole bound (the test runner's leak check then named three `sleep 30` and exited 1 although every case
+// passed), and the deadline signalled only the launcher's own pid, so what the launcher had started outlived it.
+describe('account health: the login probe\'s deadline watcher (D-9619)', () => {
+  const stateOf = (pid: number): string => spawnSync('ps', ['-o', 'stat=', '-p', String(pid)], { encoding: 'utf8' }).stdout.trim();
+  /** A process is gone when it has no row, or is a zombie waiting for its reaper (a killed orphan is reaped a moment later). */
+  const gone = (pid: number): boolean => { const s = stateOf(pid); return s === '' || s.startsWith('Z'); };
+  /** The pids still alive after a short wait for a signalled process to go. A leak lives for the whole 30 s bound, so a few seconds separates it. */
+  const stillAlive = (pids: number[]): number[] => {
+    const end = Date.now() + 4000;
+    let alive = pids.filter((p) => !gone(p));
+    while (alive.length > 0 && Date.now() < end) {
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50);
+      alive = alive.filter((p) => !gone(p));
+    }
+    return alive;
+  };
+  /** A red run must not leave its own processes behind: stop what this test's stubs started, and only a `sleep` or the probe's own subshell. */
+  const reap = (pids: number[]): void => {
+    for (const p of pids) {
+      const cmd = spawnSync('ps', ['-o', 'command=', '-p', String(p)], { encoding: 'utf8' }).stdout;
+      if (/sleep|ccd-account-health/.test(cmd)) { try { process.kill(p, 'SIGTERM'); } catch { /* already gone */ } }
+    }
+  };
+  const mac = { token: false, login: false, declared: false, os: 'Darwin' as const };
+
+  it('a probe that answers at once leaves neither the watcher subshell nor its sleep running', () => {
+    // A `sleep` stub first on PATH records its own pid and its parent's (the watcher subshell), then becomes the real sleep.
+    const { home, stderr } = healthRun({ ...mac, launcher: true }, { bin: (h) => writeFileSync(join(h, '.local', 'bin', 'sleep'),
+      '#!/bin/bash\necho "$$ $PPID" >> "$HOME/sleep-calls"\nPATH="${PATH#"$HOME/.local/bin:"}"\nexec sleep "$@"\n', { mode: 0o755 }) });
+    expect(stderr, 'the launcher answered loggedIn true, so the probe returned early').toMatch(/claude: refused — OAuth usage probe has no declared setup-token credential/);
+    const calls = spawnSync('cat', [join(home, 'sleep-calls')], { encoding: 'utf8' }).stdout.trim();
+    expect(calls, 'the watcher never started its sleep, so nothing below would measure anything').not.toBe('');
+    const pids = calls.split(/\s+/).map(Number);
+    const alive = stillAlive(pids);
+    reap(alive);
+    expect(alive, 'a process the probe started is still running after it returned').toEqual([]);
+  });
+
+  it('the deadline stops the launcher AND what the launcher started, not only the launcher\'s own pid', () => {
+    // A launcher that starts a child and waits on it, so killing the launcher's pid alone orphans the child. The bound is cut to one
+    // second in a copy of the script, which the pin above keeps equal to the doctor's number in the original.
+    const { home } = healthRun({ ...mac }, {
+      probe: (h) => {
+        const src = readFileSync(PROBE, 'utf8');
+        const short = src.replace('readonly AH_LOGIN_PROBE_S=30', 'readonly AH_LOGIN_PROBE_S=1');
+        expect(short, 'the bound line was not found, so the copy is not short').not.toBe(src);
+        const p = join(h, 'ccd-account-health-1s');
+        writeFileSync(p, short);
+        return p;
+      },
+      bin: (h) => writeFileSync(join(h, '.local', 'bin', 'claude'),
+        '#!/bin/bash\nsleep 25 &\necho $! > "$HOME/launcher-child"\nwait\n', { mode: 0o755 }) });
+    const child = Number(spawnSync('cat', [join(home, 'launcher-child')], { encoding: 'utf8' }).stdout.trim());
+    expect(Number.isInteger(child) && child > 0, 'the launcher never started its child').toBe(true);
+    const alive = stillAlive([child]);
+    reap(alive);
+    expect(alive, 'what the launcher started outlived the probe\'s deadline').toEqual([]);
   });
 });
