@@ -1571,7 +1571,7 @@ describe('the write-set before a renewal (designation B, Task 10: RenewalActsDep
         expect(one[0]!.how).not.toContain('the reason was not recorded');
       });
 
-      it(`review 5833 F1 (${role}): exit 6 that degrades a generation again while an earlier stay's plain item is still open raises the degrade-after-exit-6 item, so exit 6 is always reported`, async () => {
+      it(`review 5833 F1 (${role}): exit 6 that degrades a generation again while an earlier stay's plain item is still open raises the degrade-after-exit-6 item, so exit 6 is reported`, async () => {
         const { f, renews } = await degradedTryOne(role, true);
         const before = rows(f);
         expect(before[0]!.title.startsWith(renewalItemPrefix(COORD, 1))).toBe(true);
@@ -1616,6 +1616,9 @@ describe('the write-set before a renewal (designation B, Task 10: RenewalActsDep
       const r = await runRenewalActs({ coord: f.s, host, now: () => f.t.ports.clock.wall(), log: (l) => f.logs.push(l), memo: new Set(), mail: () => true }, planned);
       expect(r).toMatchObject({ raised: 1 });
       expect(f.gen()).toMatchObject({ state: 'degraded' });
+      // One row: the raw step above writes the degrade without the deadline's own acts, so its plain item is not raised here,
+      // and exit 6's answer adds exactly one item (review 5843 H). The R3-2 case covers a degrade with its item after exit 6.
+      expect(rows(f)).toHaveLength(1);
       const [item] = rows(f);
       expect(item!.title.startsWith(renewalItemPrefix(COORD, 1, 'unit'))).toBe(true);
       expect(item!.why).toContain('Its renewal had already degraded when ccd answered');

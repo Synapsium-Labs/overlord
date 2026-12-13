@@ -849,8 +849,9 @@ const RAISE_ACT_SET: MutantSet<ActsModule> = {
     // Wave 356: a second decider of standing beside `renewalItemStanding` (the settle's open-only rule read as standing).
     { id: 'R2 a second decider of standing', old: 'if (renewalItemStanding(deps.coord.itemsTitledFrom(program, t.sessionId, prefix), prefix, stay))',
       new: 'if (itemsToSettle(deps.coord.itemsTitledFrom(program, t.sessionId, prefix), prefix).length > 0)' },
-    // Review 5833 F1: a degrade after exit 6 held back by any degrade item, so an earlier stay's plain one hides exit 6.
-    { id: 'R3 a degrade after exit 6 held back by a plain degrade item', old: '  const prefix = head;\n',
+    // Review 5833 F1: a degrade after exit 6 held back by any degrade item, so an earlier stay's plain one hides exit 6. Its id
+    // is RA3, not R3, which the order set already holds (review 5843 I).
+    { id: 'RA3 a degrade after exit 6 held back by a plain degrade item', old: '  const prefix = head;\n',
       new: "  const prefix = renewalItemPrefix(t.sessionId, t.n, a.after === undefined ? 'degrade' : 'unit');\n" },
   ],
   suite: raiseActCases,

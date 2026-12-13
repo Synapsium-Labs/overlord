@@ -469,8 +469,8 @@ function raiseDegraded(deps: RenewalActsDeps, t: ActTarget, a: Extract<RenewalAc
   if (program === undefined) { r.skipped += 1; once(`${a.why}; it claims no programme that could be read, so no item was raised`); return; }
   const now = deps.now();
   // Match per kind (review 5813 R3-1, R3-2): a degrade looks for a degrade's item (its prefix covers one after exit 6 too), and
-  // exit 6's own item for its own, so neither holds the other back. A degrade after exit 6 looks only for an item that itself
-  // says the unit stopped (review 5833 F1): an earlier stay's plain degrade item, still open, never hides exit 6.
+  // exit 6's own item for its own, so neither holds the other back. A degrade after exit 6 looks only for an item with its own
+  // tailed head (review 5833 F1): an earlier stay's plain degrade item, still open, never hides exit 6.
   const prefix = head;
   if (renewalItemStanding(deps.coord.itemsTitledFrom(program, t.sessionId, prefix), prefix, stay)) { r.skipped += 1; return; }
   const words = itemWordsOf(a, home);
