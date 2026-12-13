@@ -4165,8 +4165,14 @@ pass) and keeps a reading for a day. A repository nothing has measured is treate
 write a tracker id, so a wrong guess never leaks one. Sessions read the answer with `ccrc-api linking show` (mode, team
 key, override and the reading); the worker and coordinator skills and `ccrc-linear` state the rule by that mode.
 
-The team link will one day also weigh which Linear issues are attached to a repository's merged pull requests. That read
-waits for one live capture of Linear's answer, which the operator allowed once: a coordinator takes it with
+The team link also weighs which Linear issues are attached to a repository's merged pull requests. On the PR sweep, one
+project a pass, Overlord asks every connected workspace which issues are attached to the project's recent merged pull
+requests (the sweep's own list, at most ten), read-only and within the Linear rate limits, and counts the distinct issues
+of each team in each workspace. It asks a project again a day later, or at once when a new pull request has merged, and
+never asks a project that has a team key. One team holding at least three of those issues and at least 80% of them is
+decisive (evidence `pr-attachments`), in public and private repositories alike, and the read names that team's workspace,
+so it also decides a key two workspaces share. A read Linear refused changes nothing. The read's test fixture is built
+from one live capture of Linear's answer, which the operator allowed once: a coordinator takes it with
 `overlord-api linking capture` (a body of `project` and `programme`; the caller must be the coordinator of that programme,
 and the programme must be homed in that project). The server asks every connected workspace about the project's recent merged pull
 requests (the PR sweep's own list, at most ten), keeps each answer or failure word, and replaces every workspace id, issue
