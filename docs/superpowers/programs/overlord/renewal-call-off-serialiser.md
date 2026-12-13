@@ -183,7 +183,7 @@ timer.
 | F1 (round 2): a held try whose feed cannot write its step is counted failed and logged | the feed's `unwritten` arm in the held count | (fix round 2) |
 | F1 (round 2): a held `moved` try whose feed re-read cannot read the generation is counted failed, nothing fed | the feed's `unread` arm in the held count | (fix round 2) |
 | review 5732 F3: a try whose claim was answered between the turns is held `claim`, and the act feeds no step | the act-level gate at the call site (`heldCallFeeds(turn.held)`): the generation is still the same live try, so only that gate stops the feed; no step written, the generation as the claim left it, `skipped` | (wave 370) |
-| review 5732 F1: a try 1 claimed past the clearing deadline, after the act waited on the serialiser, whose answer is lost goes back, not degraded | section 2's F8 paragraph: a door holds the serialiser across the deadline, so the claim is stamped past it; the deadline pass, with the call still in flight, drops the lost-answer event and takes try 1 back to `active`; the late `unreachable` answer is recorded on its claim and fed to nothing | (wave 370) |
+| review 5732 F1: a try 1 claimed past the clearing deadline, after the act waited on the serialiser, whose answer is lost goes back, not degraded | section 2's F8 paragraph: a door holds the serialiser across the deadline, so the claim is stamped past it; the deadline pass, with the call still in flight, drops the lost-answer event and takes try 1 back to `active`; the late `unreachable` answer is recorded on its claim and fed to nothing, no step written after it | (wave 370) |
 | control: an unmoved generation is renewed, its claim answered started | the go path | green |
 | the call's rules (L1): one row per role, one per verdict, which held calls are fed, the held answer | `renewCallHoldsSerialiser`, `preCallVerdict`, `heldCallFeeds`, `heldCallAnswer` | (added with the change and in fix round 1) |
 
@@ -222,9 +222,10 @@ cases), and review 5732 measured fix round 1's F2 and F1 rows again on the same 
 | Fix round 2, F1: the feed's `unread` not counted on the held path | `renewalActs.ts#renew` | 1: the held `moved` try whose feed re-read cannot read the generation |
 | Fix round 2, F1: the feed's `unwritten` not counted on the held path | `renewalActs.ts#renew` | 1: the held try whose feed cannot write its step |
 | Review 5732, F3: the act-level gate forced true (`heldCallFeeds(turn.held) \|\| true`) | `renewalActs.ts#renew` | 0 of the 141 renewal tests: it survives. The rule is pinned by the L1 table (`heldCallFeeds`), not by its call site; for a `gone` hold it is an equivalent mutant (the feed's re-read finds no live row), and no case reaches a `claim` hold. A known limit (section 5) until wave 370, whose row follows |
-| Wave 370, review 5732 F3: the act-level gate forced true, measured again | `renewalActs.ts#renew` | 1 of the 504 renewal tests (every `continuity-renewal*` file, 35 cases in this suite): "review 5732 F3: a try whose claim was answered between the turns is held \`claim\`, and the act feeds no step", on its assertion that no step is fed (`stepGeneration` called once) |
-| Wave 370, review 5732 F1: the claim stamped before the wait for the serialiser (the act's time taken before `turns.locked`, the pre-wave order) | `renewalActs.ts#renew` | 2 of the 504: "review 5732 F1: a try 1 claimed past the clearing deadline, after the act waited on the serialiser, whose answer is lost goes back, not degraded", on its stamp assertion (the claim stamped 90 s before the deadline); and wave 359's "the renewal's own generation: a call that outlasts clearing's 90 s is judged only after it returns, and a timeout then degrades it" |
+| Wave 370, review 5732 F3: the act-level gate forced true, measured again | `renewalActs.ts#renew` | 1 of the 504 renewal tests (every `continuity-renewal*` file, 35 cases in this suite): "review 5732 F3: a try whose claim was answered between the turns is held \`claim\`, and the act feeds no step", on its assertion that no step is fed (under the mutant `stepGeneration` is called once) |
+| Wave 370, review 5732 F1: the claim stamped before the wait for the serialiser (the act's time taken before `turns.locked`, the pre-wave order) | `renewalActs.ts#renew` | 1 of the 504: "review 5732 F1: a try 1 claimed past the clearing deadline, after the act waited on the serialiser, whose answer is lost goes back, not degraded", on its stamp assertion (the claim stamped 90 s before the deadline). Measured again in wave 370's fix round 1 with only the claim's time taken before `turns.locked` (section 8) |
 | Wave 370, review 5732 F1: the lost-answer event kept past the deadline (`renewalFeed`'s `beforeDeadline` filter passes every `host-failed`) | `renewalFeed.ts#renewalFeed` | 1 of the 504: the same F1 case, on its outcome assertion "back, not degraded": the generation `degraded`, not `active` |
+| Wave 370 fix round 1, review 5885 F2: the late answer fed anyway (`tryGeneration`'s same-try check dropped, and `feedEvent`'s `step.changed` check with it) | `renewalActs.ts#feedEvent` | The same F1 case, on its assertion that no step is fed after the late answer ("no step fed for a try the generation has moved on from": under the mutant `stepGeneration` is called once). With the same-try check dropped alone, the case goes red on its log line ("the generation moved on"), and the step assertion stays green: the generation is `active`, which takes no step on the event, so nothing reaches `stepGeneration` |
 
 ## 5. Departures and rulings
 
@@ -303,7 +304,8 @@ behaves as section 2 says: both new cases were green on the tree as first writte
 `ccrc test --` with `--maxWorkers=2`:
 - `test/continuity-renewal-call-off-serialiser.test.ts`: 35 of 35 green, before and after each mutant.
 - The three mutants of section 4's wave 370 rows, each against every `continuity-renewal*` file (11 files, 504 tests): the
-  gate forced true, 1 red (the F3 case); the claim stamped before the wait, 2 red (the F1 case and wave 359's case); the
+  gate forced true, 1 red (the F3 case); the claim stamped before the wait, 1 red (the F1 case; corrected in fix round 1,
+  below); the
   lost-answer event kept past the deadline, 1 red (the F1 case). After each was put back, 504 of 504 green.
 - One run of 17 files, 669 tests, green: every `continuity-renewal*` file, `anchors`, `citations`, `deviation-refs` (after
   `git fetch origin main`), `dtbd`, `growth-check` (`GROWTH_CHECK=1` through `env`) and `typecheck-tests` (after `npm ci`
@@ -313,6 +315,22 @@ behaves as section 2 says: both new cases were green on the tree as first writte
   `anchors`' tree census, timed out at 20 s on a loaded box (no assertion failed), and `anchors` alone was then 9 of 9 green.
 - `topology-clean` (`ccrc test --local`), before the push: twice 64 of 65, its hashed private-name tree walk timed out at
   60 s (load near 10, no assertion failed); then with `CCRC_TIME_SCALE=4` and `--testTimeout=240000`, 65 of 65 green.
+
+Wave 370 fix round 1 (review run 5885; tests and this note only, no source change), all through `ccrc test --` with
+`--maxWorkers=2`:
+- The count for the claim stamped before the wait was wrong: it is 1 red, not 2. The first measurement froze `deps.now()` for
+  the whole act, not only for the claim, and that broader mutant also turned wave 359's case red. With only the claim's time
+  taken before `turns.locked` and every other clock read left alone, every `continuity-renewal*` file (11 files, 504 tests)
+  measured 1 failed, 503 passed: the F1 case, on "the claim stamped past the deadline" (`1786000060000` against
+  `1786000150000`). Wave 359's case stays green, as review 5885 read: that suite runs `runRenewalActs` with no `turns`, so
+  there is no wait before its claim.
+- The F1 case now spies on `stepGeneration` from the deadline pass on, and asserts it is never called after the late answer.
+  With `tryGeneration`'s same-try check dropped (a moved generation read as the same try), the suite measured 4 red of 35:
+  the F1 case, on its log line, and the three round-2 "moved between the turns" cases. With the log line commented out for
+  that one measurement, the F1 case stayed green: the `active` generation takes no step on the event, so `feedEvent` stops at
+  `step.changed`. With `step.changed` dropped as well (the answer fed anyway), the F1 case went red on the new assertion
+  (`expected "stepGeneration" to not be called at all, but actually been called 1 times`). Source and the log line put
+  back after each.
 
 Fix round 2 (tests and this note only; no source change: every new case was green on the code as it stood, and each mutant
 of section 4's fix round 2 rows red), all through `ccrc test --`:
