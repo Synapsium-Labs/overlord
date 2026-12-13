@@ -18,6 +18,12 @@ nothing records the domain a job was started in (D-9618), and the macOS legs wer
 | 1 | 49136099552 | `7c00f5795e` | the temporary probe, Intel left out | red at the drive step, as expected: the probe step reported, then the unfixed install failed as in wave 11 | the cause, below |
 | 2 | 49138952327 | `3278102ba5` | the fix, the real workflow, Intel back | red, one step later | the job bootstrapped into `user/502` and stayed up; drive checks a to d passed; timed run 138.3 s; the final doctor failed `secrets-backup-excluded` (D-9640). Every Linux leg and `times` green; Intel red (D-9601, advisory) |
 | 3 | 49146965462 | `84d0f1f7b2` | the D-9640 fix | red at the one command's exit | drive checks a to e passed, the driver's own doctor with no FAIL (`secrets-backup-excluded` PASS); timed run 124.4 s, first question at 95.9 s. The one command exited 1: its own final doctor failed `graphify-path`, run on the bootstrap's PATH, which lacks `~/.local/bin` on a fresh Mac (D-9641; dispatch 2 had it too, behind D-9640). Every Linux leg green |
+| 4 | 49153099052 | `d19ec54ef1` | the D-9641 fix | **green end to end** | the one command ended with exit 0; timed run 142.2 s, first question at 110.8 s; drive checks a to e passed; the bootstrap's final doctor "85 checks (31 skipped), 54 verdicts: 51 passed, 3 warned, 0 failed". Every Linux leg green; Intel advisory (D-9601) and still running when this row was written |
+
+Dispatch 4 is the proof the plan's task 5 asks for. One observation, left for the coordinator: the doctor `ccrc install`
+prints at its own end, before `setup` runs, still shows three FAIL lines on a fresh Mac (`git_email` and `credentials`,
+which `setup` then answers, and `graphify-path`, the PATH D-9641 corrects for the final doctor only). The one command
+does not exit on that doctor, so the leg is green, but a person reading the transcript sees them.
 
 ## The cause
 

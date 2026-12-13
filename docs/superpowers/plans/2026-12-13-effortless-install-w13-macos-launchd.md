@@ -141,9 +141,9 @@ not have, so a Mac's doctor measures its own PATH instead. Dispatch 2 had the sa
 
 ### Task 5: the proof
 
-- [ ] Remove the probe, restore the Intel leg, and dispatch `install-e2e.yml` with `macos=true` on the final tip. The
+- [x] Remove the probe, restore the Intel leg, and dispatch `install-e2e.yml` with `macos=true` on the final tip. The
   Apple silicon leg is green end to end, with its timed run (done-when 4). Cite the run in the task note and the PR.
-- [ ] Local: every changed test file, plus `ccrc-install-tree.test.ts`, `ci-pipeline.test.ts`, `macos-platform.test.ts`
+- [x] Local: every changed test file, plus `ccrc-install-tree.test.ts`, `ci-pipeline.test.ts`, `macos-platform.test.ts`
   and `deviation-refs.test.ts` (after `git fetch origin main`), through `ccrc test`. Record the counts in the task note.
 
 ## Deviations found
