@@ -421,7 +421,7 @@ describe('routed-to: the owner that acknowledged and never declined labels both 
     const db = freshDb();
     acknowledged(db, 's1');
     db.prepare("UPDATE overlord_acts SET requestId = 'garbage'").run();
-    expect(() => labels(db, PICK)).toThrow(/programme\.pick/);
+    expect(() => labels(db, PICK)).toThrow(/programme\.pick: act \d+'s request could not be read/);
   });
 
   it('a move whose time this build cannot read throws: never a label at time 0 (review 5846 F1)', () => {
@@ -449,32 +449,61 @@ describe('routed-to: the owner that acknowledged and never declined labels both 
     const b = freshDb();
     const pick = routingRecord(b, PICK, 's1');
     act(b, 999, [answered(PICK, pick)]);
-    expect(() => labels(b, PICK)).toThrow(/request 999/);
+    expect(() => labels(b, PICK)).toThrow(/programme\.pick: request 999, which an open act names, is not held/);
+  });
+
+  it('an act naming a request the store does not hold throws even when its record\'s parts cannot be read: the skip never hides it (review 5876 R-F2)', () => {
+    const db = freshDb();
+    const pick = routingRecord(db, PICK, 's1');
+    db.prepare("UPDATE decision_records SET inline = '[1]' WHERE id = ?").run(pick);
+    act(db, 999, [answered(PICK, pick)]);
+    expect(() => labels(db, PICK)).toThrow(/programme\.pick: request 999, which an open act names, is not held/);
+  });
+
+  it('an act holding two checks of the row reads the revision of the check whose record it reads, the first (review 5876 R-F4)', () => {
+    const a = freshDb();
+    const current = routingRecord(a, PICK, 's1');
+    const older = routingRecord(a, PICK, 's2', { revision: 'older-revision-00' });
+    act(a, request(a, [['route', OWNER], 'acknowledge']), [answered(PICK, current), answered(PICK, older, 'older-revision-00')]);
+    expect(labels(a, PICK)).toEqual([{ stateHash: 's1', source: 'routed-to', label: { option: OWNER }, at: T0 + 2000 }]);
+    const b = freshDb();
+    const older2 = routingRecord(b, PICK, 's1', { revision: 'older-revision-00' });
+    const current2 = routingRecord(b, PICK, 's2');
+    act(b, request(b, [['route', OWNER], 'acknowledge']), [answered(PICK, older2, 'older-revision-00'), answered(PICK, current2)]);
+    expect(labels(b, PICK)).toEqual([]);
   });
 
   it('a check of the asked revision naming a record the row does not hold at it throws: nothing deletes a record (review 5865 A3)', () => {
     const a = freshDb();
     act(a, request(a, [['route', OWNER], 'acknowledge']), [answered(PICK, 999)]);
-    expect(() => labels(a, PICK)).toThrow(/record 999/);
+    expect(() => labels(a, PICK)).toThrow(/programme\.pick: a check of this revision names record 999, which the row does not hold/);
     const b = freshDb();
     const pick = routingRecord(b, PICK, 's1', { revision: 'older-revision-00' });
     act(b, request(b, [['route', OWNER], 'acknowledge']), [answered(PICK, pick)]);
-    expect(() => labels(b, PICK)).toThrow(/programme\.pick/);
+    expect(() => labels(b, PICK)).toThrow(new RegExp(`programme\\.pick: a check of this revision names record ${pick}, which the row does not hold`));
   });
 
   it('a check whose stored revision this build cannot read throws, never read as another revision (review 5865 A3)', () => {
     const db = freshDb();
     const pick = routingRecord(db, PICK, 's1');
     act(db, request(db, [['route', OWNER], 'acknowledge']), [{ ...answered(PICK, pick), revision: 7 }]);
-    expect(() => labels(db, PICK)).toThrow(/revision/);
+    expect(() => labels(db, PICK)).toThrow(/programme\.pick: act \d+'s check revision could not be read/);
   });
 
   it('a routing record whose refs carry no candidates throws: unread is never "no label" (review 5865 F1)', () => {
     const db = freshDb();
     const one = acknowledged(db, 's1');
     db.prepare("UPDATE decision_records SET refs = '{}' WHERE id IN (?, ?)").run(one.pick, one.any);
-    expect(() => labels(db, PICK)).toThrow(/programme\.pick/);
-    expect(() => labels(db, ANY)).toThrow(/programme\.any/);
+    expect(() => labels(db, PICK)).toThrow(new RegExp(`programme\\.pick: record ${one.pick}'s refs carry no candidates`));
+    expect(() => labels(db, ANY)).toThrow(new RegExp(`programme\\.any: record ${one.any}'s refs carry no candidates`));
+  });
+
+  it('a routing record whose refs carry no candidates throws with no accepted owner too: the shortlist is read whoever owns the request (review 5876 R-F3)', () => {
+    const db = freshDb();
+    const pick = routingRecord(db, PICK, 's1');
+    db.prepare("UPDATE decision_records SET refs = '{}' WHERE id = ?").run(pick);
+    act(db, request(db, [['route', OWNER]]), [answered(PICK, pick)]);
+    expect(() => labels(db, PICK)).toThrow(new RegExp(`programme\\.pick: record ${pick}'s refs carry no candidates`));
   });
 
   it('a routing record whose parts this build cannot read is skipped, and the others still label', () => {
