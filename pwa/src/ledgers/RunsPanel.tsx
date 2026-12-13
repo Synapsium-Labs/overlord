@@ -321,21 +321,23 @@ export function RunsPanel({
   // press. A press that drew nothing before its page failed, as when every held row was already drawn, empties the reading status
   // with no count (the failed page's own alert says it). A fold closed while a press waits draws nothing and says nothing. While the
   // next page has failed with nothing more held, a press does nothing; Try again reads it.
+  //
+  // A PRESS BETWEEN A PAGE'S DRAW AND ITS EFFECTS (desktop polish task 6f). A page answer draws its rows in one task and runs its
+  // effects in a later one, so a press can land between them. That press first settles the press before it, saying what that one
+  // drew, and then records its own. An effect skips a press its render has not drawn yet; the render that draws it settles it.
   const moreToCome = held !== null && (shown < table.finished.length || held.next !== null);
   const waitingOnPage = isOpen && held !== null && held.next !== null && held.more !== 'failed' && shown > table.finished.length;
   const [moreSaid, setMoreSaid] = useState<{ readonly n: number; readonly text: string } | null>(null);
   const saidCount = useRef(0);
   const sayMore = (text: string | null): void => setMoreSaid(text === null ? null : { n: ++saidCount.current, text });
-  const pressedAt = useRef<number | null>(null);
+  const pressedAt = useRef<{ readonly from: number; readonly upTo: number } | null>(null);
   const finishedList = useRef<HTMLUListElement>(null);
   const moreButton = useRef<HTMLButtonElement>(null);
   const drawnCount = drawnFinished.length;
   const heldCount = table.finished.length;
   const pageFailed = held?.more === 'failed';
-  useEffect(() => {
-    const from = pressedAt.current;
-    if (from === null) return;
-    if (waitingOnPage) { setMoreSaid((s) => (s?.text === READING_MORE ? s : { n: ++saidCount.current, text: READING_MORE })); return; }
+  // One decision for a press that is drawn: the effect and a later press both settle through it.
+  const settle = (from: number): void => {
     pressedAt.current = null;
     if (pageFailed || !isOpen) {
       setShown((n) => Math.min(n, Math.max(FINISHED_FOLD, heldCount)));
@@ -351,10 +353,21 @@ export function RunsPanel({
       finishedList.current?.querySelectorAll<HTMLElement>(':scope > li.prc-row')[from]?.querySelector<HTMLElement>('.prc-run-link')
         ?.focus();
     }
-  }, [waitingOnPage, pageFailed, isOpen, drawnCount, heldCount]);
+  };
+  useEffect(() => {
+    const press = pressedAt.current;
+    if (press === null) return;
+    if (waitingOnPage) { setMoreSaid((s) => (s?.text === READING_MORE ? s : { n: ++saidCount.current, text: READING_MORE })); return; }
+    // A press made after this render committed is drawn by the next render, which settles it.
+    if (isOpen && !pageFailed && shown < press.upTo) return;
+    settle(press.from);
+  }, [waitingOnPage, pageFailed, isOpen, drawnCount, heldCount, shown]);
   const pressMore = (): void => {
     if (waitingOnPage || (pageFailed && shown >= heldCount)) return;
-    pressedAt.current = drawnCount;
+    // A press still recorded here, with this render not waiting on its page, is drawn but unsettled: settle it first, with the
+    // values its own effect would read (this render's).
+    if (pressedAt.current !== null) settle(pressedAt.current.from);
+    pressedAt.current = { from: drawnCount, upTo: shown + FINISHED_FOLD };
     setShown((n) => n + FINISHED_FOLD);
   };
 

@@ -3,7 +3,9 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import path from 'node:path';
+import { useState, type ReactNode } from 'react';
 import type { ClaimSummary, ClaimsListAnswer, RunHit, RunSummary } from '../../shared/api';
 import { createApi, type RunSignalsAnswer } from '../src/lib/api';
 import { ApiError } from '../src/lib/apiError';
@@ -442,6 +444,148 @@ describe('the Runs panel', () => {
     view.rerender(<RunsPanel {...panel({ closed: okClosed(many(30), { next: null }) })} />);
     expect(drawnIds()).toHaveLength(30);
     expect(moreSaid()).toBe('');
+  });
+
+  // A PRESS BETWEEN A PAGE ANSWER'S DRAW AND ITS EFFECTS (desktop polish task 6f, `runs-claims-show-more-ordering-carry`; reported
+  // on #4318, reproduced by review 5075). The page answer lands the way the read lands it: a state update made outside any event,
+  // so React draws it in the default lane and runs its effects in a later task. The press is a native click made in the microtask
+  // right after that draw commits (a MutationObserver on the fold), so it lands after the answer's rows are on screen and before
+  // their effects have said them. No timer and no sleep decide the order: the observer runs before any later task can. Each case
+  // first proves the press landed in that window (the status still says the page is reading), then what the press drew and what
+  // the one polite region said, node by node.
+  describe('a press after a page answer draws but before its effects settle', () => {
+    const next = { beforeAt: 1, beforeId: 1 };
+    // React's own scheduler, the instance react-dom runs on (both resolve `scheduler` from this package's tree). A task at idle
+    // priority runs only once no other task waits, so it runs after the answer's pending effects: the cases wait on React's
+    // queue itself, never on a clock.
+    const scheduler = createRequire(import.meta.url)('scheduler') as {
+      unstable_scheduleCallback: (priority: number, task: () => void) => unknown; unstable_IdlePriority: number;
+    };
+    const reactSettled = (): Promise<void> =>
+      new Promise((resolve) => { scheduler.unstable_scheduleCallback(scheduler.unstable_IdlePriority, () => resolve()); });
+    let answer: (c: ClosedRead) => void = () => {};
+    function Harness({ first }: { first: ClosedRead }): ReactNode {
+      const [closed, setClosed] = useState(first);
+      answer = setClosed;
+      return <RunsPanel {...panel({ closed })} />;
+    }
+    /** The texts the status said, one per node put in it, from the moment this is called. */
+    function sayings(): string[] {
+      const said: string[] = [];
+      const region = document.querySelector('.prc-more-said')!;
+      const watch = new MutationObserver((records) => {
+        for (const r of records) for (const n of r.addedNodes) said.push(n.textContent ?? '');
+      });
+      watch.observe(region, { childList: true });
+      observers.push(watch);
+      return said;
+    }
+    const observers: MutationObserver[] = [];
+    afterEach(() => { for (const o of observers.splice(0)) o.disconnect(); });
+    /** Lands `page` as the read would (outside act and outside any event), and runs `press` in the microtask after its draw
+     *  commits, before its effects; answers what the status said at that moment, once React has settled. */
+    async function landThenPress(page: ClosedRead, press: () => void): Promise<string> {
+      // What only the answer's draw changes: a page with rows adds rows to the list, and a failed page adds its alert to the fold.
+      // Nothing deeper is watched, so a row's suite cell settling cannot open the window early.
+      const failed = page.kind === 'ok' && page.more === 'failed';
+      const target = document.querySelector(failed ? '.prc-fold-body' : '.prc-fold-body ul.prc-rows')!;
+      const g = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean };
+      const was = g.IS_REACT_ACT_ENVIRONMENT;
+      g.IS_REACT_ACT_ENVIRONMENT = false;
+      let before: string;
+      try {
+        before = await new Promise<string>((resolve) => {
+          const watch = new MutationObserver(() => {
+            watch.disconnect();
+            const at = moreSaid();
+            press();
+            resolve(at);
+          });
+          watch.observe(target, { childList: true });
+          answer(page);
+        });
+      } finally {
+        g.IS_REACT_ACT_ENVIRONMENT = was;
+      }
+      // The window is past. What the answer's draw still owes (its effects, which the scheduler runs in a later task) runs inside
+      // act, which then drains every draw and effect those ask for.
+      await act(async () => { await reactSettled(); });
+      return before;
+    }
+    /** Rows 41 to 60 asked for: 40 held and drawn by the first press, the second press waiting on the next page. */
+    function waitingSecondPress(): void {
+      render(<Harness first={okClosed(many(40), { next })} />);
+      fireEvent.click(more());
+      expect(drawnIds()).toHaveLength(40);
+      act(() => answer(okClosed(many(40), { next, more: 'reading' })));
+      fireEvent.click(more());
+      expect(moreSaid()).toBe(READING_MORE);
+    }
+    const nativeClick = (): void => { screen.getByRole('button', { name: 'Show 20 more' }).click(); };
+
+    it('success: the waiting press says the rows its page drew, and the next press says the rows it draws', async () => {
+      waitingSecondPress();
+      const said = sayings();
+      const atPress = await landThenPress(okClosed(many(80), { next }), nativeClick);
+      expect(atPress, 'the press landed after the answer drew and before its effects ran').toBe(READING_MORE);
+      expect(drawnIds(), 'the answer drew rows 41 to 60 and the press drew rows 61 to 80').toHaveLength(80);
+      expect(said, 'each press said what it drew, each in a fresh node').toEqual([moreShownWords(20), moreShownWords(20)]);
+      expect(moreSaid()).toBe(moreShownWords(20));
+      expect(more().getAttribute('aria-busy')).toBe('false');
+    });
+
+    it('success: a press that draws the last held rows says them, and the focus goes to the first of them as the button leaves', async () => {
+      waitingSecondPress();
+      more().focus();
+      const said = sayings();
+      const atPress = await landThenPress(okClosed(many(70), { next: null }), nativeClick);
+      expect(atPress).toBe(READING_MORE);
+      expect(drawnIds()).toHaveLength(70);
+      expect(said).toEqual([moreShownWords(20), moreShownWords(10)]);
+      expect(screen.queryByRole('button', { name: 'Show 20 more' })).toBeNull();
+      expect(document.activeElement).toBe(screen.getByRole('link', { name: 'Open run 40' }));
+    });
+
+    it('success: a press whose rows need the page after says it is reading, and says its rows once that page lands', async () => {
+      waitingSecondPress();
+      const said = sayings();
+      const atPress = await landThenPress(okClosed(many(60), { next }), nativeClick);
+      expect(atPress).toBe(READING_MORE);
+      expect(drawnIds()).toHaveLength(60);
+      expect(moreSaid()).toBe(READING_MORE);
+      expect(more().getAttribute('aria-busy')).toBe('true');
+      // Async act: the status observer's records are delivered in a microtask after the draw.
+      await act(async () => { answer(okClosed(many(90), { next })); });
+      expect(drawnIds()).toHaveLength(80);
+      expect(said).toEqual([moreShownWords(20), READING_MORE, moreShownWords(20)]);
+    });
+
+    it('failure: a press after a failed answer draws and says nothing; the alert says the failure and Try again stays', async () => {
+      waitingSecondPress();
+      const said = sayings();
+      const atPress = await landThenPress(okClosed(many(40), { next, more: 'failed' }), nativeClick);
+      expect(atPress).toBe(READING_MORE);
+      expect(drawnIds()).toHaveLength(40);
+      expect(said).toEqual([]);
+      expect(moreSaid()).toBe('');
+      expect(screen.getByRole('alert').textContent).toContain(CLOSED_FAILED);
+      expect(screen.getByRole('button', { name: 'Try again' })).toBeTruthy();
+    });
+
+    it('failure: a press that drew held rows before its page failed still says them when a further press lands in the window', async () => {
+      render(<Harness first={okClosed(many(50), { next })} />);
+      fireEvent.click(more());
+      act(() => answer(okClosed(many(50), { next, more: 'reading' })));
+      fireEvent.click(more());
+      expect(drawnIds()).toHaveLength(50);
+      expect(moreSaid()).toBe(READING_MORE);
+      const said = sayings();
+      const atPress = await landThenPress(okClosed(many(50), { next, more: 'failed' }), nativeClick);
+      expect(atPress).toBe(READING_MORE);
+      expect(drawnIds()).toHaveLength(50);
+      expect(said).toEqual([moreShownWords(10)]);
+      expect(screen.getByRole('alert').textContent).toContain(CLOSED_FAILED);
+    });
   });
 
   it('a failed next page keeps the held rows and says so with Try again, which reads that page again', () => {
