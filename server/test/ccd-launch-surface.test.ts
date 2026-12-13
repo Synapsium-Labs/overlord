@@ -365,6 +365,54 @@ describe('the workspace entries and the workspace refusal (PR A2, Task 6; questi
     expect(fs.existsSync(path.join(wt, '.gitignore'))).toBe(false);
     expect(fs.existsSync(path.join(wt, 'CLAUDE.md'))).toBe(false);
   });
+  it('the git read of whether the .gitignore is tracked runs no program the repository\'s config names (core.fsmonitor)', () => {
+    seed(OVERLORD);
+    const { parent, wt } = linked();
+    const marker = path.join(h.home, 'fsmonitor-ran');
+    const monitor = path.join(h.home, 'fsmonitor.sh');
+    fs.writeFileSync(monitor, `#!/bin/sh\necho ran >> '${marker}'\n`, { mode: 0o755 });
+    execFileSync('git', ['-C', parent, 'config', 'core.fsmonitor', monitor]);
+    h.sh(`_profile_launch_ok ${ID}`);
+    expect(spawn('new').lines).toHaveLength(1);
+    expect(fs.existsSync(path.join(wt, '.gitignore'))).toBe(true);
+    expect(fs.existsSync(marker)).toBe(false);
+  });
+  it('refuses a .gitignore it cannot read, saying so, and writes nothing', () => {
+    seed(OVERLORD);
+    const { wt } = linked();
+    const gi = path.join(wt, '.gitignore');
+    fs.writeFileSync(gi, `${HEAD()}\n/.gitignore\n`, { mode: 0o000 });
+    try {
+      refused(spawn('new'), 'the workspace\'s .gitignore could not be checked: it cannot be read');
+      expect(fs.existsSync(path.join(wt, 'CLAUDE.md'))).toBe(false);
+    } finally { fs.chmodSync(gi, 0o644); }
+    expect(fs.readFileSync(gi, 'utf8')).toBe(`${HEAD()}\n/.gitignore\n`);
+  });
+  it('ccd\'s own .gitignore that lost its self-ignore line gets it back, so the file never shows as untracked', () => {
+    seed(OVERLORD);
+    const { wt } = linked();
+    fs.writeFileSync(path.join(wt, '.gitignore'), `${HEAD()}\n/CLAUDE.md\n`);
+    expect(spawn('new').lines).toHaveLength(1);
+    expect(gitignore(wt)).toStrictEqual([HEAD(), '/CLAUDE.md', '/.gitignore', `/${SKILL}`]);
+    expect(clean(wt)).toStrictEqual(['', '', '']);
+  });
+  // A link planted where the .gitignore goes AFTER the checks passed (here, as the bounded find returns, so the find never sees it):
+  // ccd never follows it to make a file elsewhere or to append to one, and makes no entry.
+  for (const [name, target] of [['a dangling link', 'escape-gitignore'], ['a link to the parent repository\'s exclude file', null]] as const) {
+    it(`a make that finds ${name} where it checked for none writes through nothing and makes no entry`, () => {
+      seed(OVERLORD);
+      const { parent, wt } = linked();
+      const exclude = path.join(parent, '.git', 'info', 'exclude');
+      const to = target === null ? exclude : path.join(h.home, target);
+      const before = fs.existsSync(exclude) ? fs.readFileSync(exclude, 'utf8') : null;
+      const out = h.sh(`_plat_timeout() { local rc; shift; "$@"; rc=$?; ln -s '${to}' '${wt}/.gitignore'; return $rc; }; _profile_launch_ok ${ID} make; echo "rc=$?"`);
+      expect(out.trim().split('\n').pop()).toBe('rc=1');
+      expect(fs.lstatSync(path.join(wt, '.gitignore')).isSymbolicLink()).toBe(true);
+      if (target !== null) expect(fs.existsSync(to)).toBe(false);
+      expect(fs.existsSync(exclude) ? fs.readFileSync(exclude, 'utf8') : null).toBe(before);
+      expect(fs.existsSync(path.join(wt, 'CLAUDE.md'))).toBe(false);
+    });
+  }
   it('the check every move asks writes no .gitignore in a linked worktree (fix round 1 F1)', () => {
     seed(OVERLORD);
     const { wt } = linked();
