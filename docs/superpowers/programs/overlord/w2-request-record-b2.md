@@ -139,12 +139,14 @@ Measured at `4e55247441` (the operator request doors, #4807), before any test wa
   the only rows that reach the count, and pins that read. The coordinator ruled (review 5905, wave question 1): the code meets
   the rule; only this note's prose was wrong, and it is corrected here and in §2 (review 5905 F4).
 
-## 6. A residual outside this wave: the routed-to label read of a pick record
+## 6. A residual outside this wave, now closed: the routed-to label read of a pick record
 
-The label store's `parseInline` (`labelQueueStore.ts`, wave 368's file, PR #4818) accepts string values only. A `programme.pick`
-check stores its goals as a list, so `recordPartsOf` reads such a record `unreadable` and the routed-to label reader skips it.
-The case "an owner who accepts the routed request labels the pick record routed-to, through the real label reader" is an
-expected failure (`it.fails`) until that fix lands. The coordinator's rulings (mails 61597 and 61607): the fix goes in wave 368's
+Before #4818, the label store's `parseInline` (`labelQueueStore.ts`, wave 368's file) accepted string values only. A
+`programme.pick` check stores its goals as a list, so `recordPartsOf` read such a record `unreadable` and the routed-to label
+reader skipped it. The case "an owner who accepts the routed request labels the pick record routed-to, through the real label
+reader" was an expected failure (`it.fails`) until that fix landed. #4818 merged during review round 2, and the coordinator's
+mail 61913 asked for the flip: this branch merged `origin/main` and the case is now a plain passing case. It asserts that the
+newest pick records read (none `unreadable`) and that the owner's acceptance labels the pick routed-to `prog-a`. The coordinator's rulings (mails 61597 and 61607): the fix goes in wave 368's
 fix round; this wave keeps the expected failure, and flips it to a passing case once #4818 lands if this wave is still open,
 otherwise the coordinator files the follow-up. The peer packet to that file's holder is mail 61590; its answer confirmed the
 defect at #4818's tip. Call 5289's own case, which reads the act back through `openRequestActChecks` and the routed-to reader
@@ -163,7 +165,8 @@ and the wave-done mail, and the coordinator writes them in on the ledger pull re
   `drop_request`, `close_request` and `escalate_request`, not the hyphenated names of Task B5, and `escalate_request` is a
   door-only tool taught in prose, because Table 11.1e gives `escalate` to W3.
 - **Third: `pick-record-label-read-waits`.** The routed-to label reader cannot read a `programme.pick` record until wave 368's
-  `parseInline` fix lands, so the full label case of call 5289 ships as an expected failure (§6).
+  `parseInline` fix lands, so the full label case of call 5289 shipped as an expected failure. #4818 has since landed, and the
+  case passes (§6).
 
 ## 8. Mutation rows
 
@@ -289,7 +292,7 @@ does not compile the tests, so it passed. The pin now reads `word` from the Over
 | F7 | The act writer pin checks the door literal each registration hands `moveAfterGate`, with two mutant cases |
 | F8 | §2 `route-file-transactions` |
 | F9 | `moveReasonOf` (L1), beside `REQUEST_DOOR_MOVES`, called from the route |
-| F10 | The `it.fails` case may throw only while every newest pick record reads `unreadable`; #4818 had not merged, so it stays an expected failure |
+| F10 | The `it.fails` case may throw only while every newest pick record reads `unreadable`. #4818 then merged, so the case is flipped to a passing one (below) |
 | F11 | §2 `ladder-reread-for-the-cell` states its reason: a TOCTOU re-check |
 
 A slip against the coordinator's standing rule, again: the `citationMovesOf` cases were first appended to
@@ -304,6 +307,9 @@ tools before any run, so the committed text is the edit tools'; the slip is repo
 | `vitest run` the 45 door, overlord, relay, request, census and single-definition test files that read the changed sources | first: 4 failed, the request move callers census by a 20 s timeout under load and three install cases whose compile met a type error of this round in `moveReasonOf`'s return type, since fixed; the two files again: 31 passed; the other 43: 2664 passed, 1 expected failure |
 | `npx tsc --noEmit -p tsconfig.json` and `-p test/tsconfig.tests.json` (`--local`) | first: two errors (`moveReasonOf` returned `string`); after the fix: both exit 0 |
 | `vitest run test/sim/mutation-floors.test.ts` (`--local`) | the whole file: killed by the test slice's memory cap (two OOM kills in the shared slice); with one worker, the relay, relay body and request record sets and the floor guards: 19 passed |
+| after `git merge origin/main` (#4818 landed) and the flip: `vitest run test/overlord-request-open.test.ts test/overlord-request-moves.test.ts` | 84 passed |
+| the same merge: `npx tsc --noEmit -p tsconfig.json` and `-p test/tsconfig.tests.json` (`--local`) | both exit 0 |
+| the same merge: `vitest run` (`--local`) the request, overlord skill, act writer, gate doors, other lanes census, act ceiling and label suites, with the anchors, citations, docs-grammar, topology-clean and deviation-refs guards | 21 files, 774 passed |
 
 ## 10. What the ledger and the index should learn
 
@@ -313,4 +319,4 @@ tools before any run, so the committed text is the edit tools'; the slip is repo
   "at merge no production caller exists".
 - **The two follow-ups** `request-store-plans-run-the-stamp-check` and `act-and-request-writers-precheck-the-stamp` are closed
   by this pull request (§4).
-- **A follow-up for wave 368 or after:** flip the expected-failure label case to passing once `parseInline` reads a list (§6).
+- **The expected-failure label case is flipped** to a plain passing case, after #4818 landed (§6); no follow-up is left.

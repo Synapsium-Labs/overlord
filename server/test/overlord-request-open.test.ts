@@ -341,21 +341,19 @@ describe('the open door (Task B3)', () => {
     expect(() => measuredLabelsOf(h.rig.db, { stateHash: (s) => `h-${JSON.stringify(s).length}` }).labelsFor('programme.pick', rev)).not.toThrow();
   });
 
-  // A KNOWN DEFECT OUTSIDE THIS WAVE (task note w2-request-record-b2 §6; peer packet to the label store's holder, mail 61590): the
-  // decision model keeps programme.pick's quoted `goals` inline as a LIST aligned with its candidates, while the label store's
-  // `parseInline` accepts string values only, so `recordPartsOf` answers `unreadable` for every real pick record and
-  // `routedToLabels` skips it. This case asserts the label the plan asks for, as an expected failure: it turns red the day the
-  // reader is fixed, and then becomes a plain case. It may throw for that defect alone (review 5905 F10): it reads the newest pick
-  // records' parts first, and unless every one reads `unreadable` it returns before the label's assertion, so a pick record
-  // that reads but still yields the wrong label is a case that does not throw, which `it.fails` reports red.
-  it.fails('an owner who accepts the routed request labels the pick record routed-to, through the real label reader', async () => {
+  // This case was an expected failure until #4818 landed (task note w2-request-record-b2 §6): the decision model keeps
+  // programme.pick's quoted `goals` inline as a LIST aligned with its candidates, and the label store's `parseInline` once
+  // accepted string values only, so every real pick record read `unreadable` and `routedToLabels` skipped it. Now the newest
+  // pick records must read, and the owner's acceptance must label the pick routed-to.
+  it('an owner who accepts the routed request labels the pick record routed-to, through the real label reader', async () => {
     const h = await harness({ decisions: { arming: { 'programme.pick': SHADOW, 'programme.any': SHADOW } } });
     const id = await openWithShadowPick(h);
     moveRequest(h.rig, id, 'route', { set: { owner: 'prog-a' } });
     moveRequest(h.rig, id, 'acknowledge', { actorId: 'lane-a', promiseAt: NOW + 3_600_000 });
     const rev = DECISION_QUESTIONS['programme.pick'].revision;
     const parts = newestRecordPartsOf(h.rig.db, 'programme.pick', rev).map((r) => r.parts);
-    if (parts.length === 0 || parts.some((p) => p !== 'unreadable')) return;
+    expect(parts.length).toBeGreaterThan(0);
+    expect(parts.filter((p) => p === 'unreadable')).toEqual([]);
     const labels = measuredLabelsOf(h.rig.db, { stateHash: (s) => `h-${JSON.stringify(s).length}` }).labelsFor('programme.pick', rev);
     const routed = labels.filter((l) => l.source === 'routed-to');
     expect(routed).toHaveLength(1);
