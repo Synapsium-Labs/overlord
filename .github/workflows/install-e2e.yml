@@ -219,7 +219,8 @@ jobs:
 
   # One artifact for the release: every one-command leg's times, merged (times.mjs). It runs whatever the legs did,
   # because a red leg's times are still a measurement; the legs' own results are what gate (the Linux legs; the macOS
-  # legs are advisory for now, D-9602).
+  # legs are advisory, D-9602). This job is NOT advisory: times.mjs refuses a malformed times file, a macOS one included,
+  # with exit 1, which reds the call (D-9602's second residual).
   times:
     needs: [linux, macos]
     if: ${{ !cancelled() }}
