@@ -10177,12 +10177,11 @@ _acct_check_seed() {   # <id> -> ACCT_SEED_OUT, the seed op's answer
   ACCT_SEED_OUT="$(_acct_node seed --file "$(_acct_roster_path)" --id "$1")"
 }
 
-# `ccrc account seed --id X` (spec §13.3, G1): the same step on its own, a CLI
-# verb and never an agent sub. It runs no Claude Code.
-
 # `_claude_logged_in <id> <config dir>`: rc 0 when Claude Code itself reports the account signed in, which is its `auth status
 # --json` printing `"loggedIn": true`, run through the account's launcher with that config dir and no setup token in the
-# environment, under a deadline. The ONE decider of that reading in ccrc: `ccrc setup`'s sign-in step (`_setup_claude_in`) and the
+# environment, with stdin closed, under a deadline of `CLAUDE_LOGIN_PROBE_S` seconds (30; `_plat_timeout`, so a Mac with no
+# `timeout` binary still gets one). Unlike the seed that follows it, this DOES run Claude Code. The ONE decider of that reading in
+# ccrc: `ccrc setup`'s sign-in step (`_setup_claude_in`) and the
 # doctor's `credentials` check (its macOS arm) both ask it. `ccd/ccd-account-health` is installed alone and keeps its own copy
 # (`_ah_logged_in`); a test holds the two bounds equal and the two answers in step.
 readonly CLAUDE_LOGIN_PROBE_S=30
@@ -10192,6 +10191,8 @@ _claude_logged_in() {   # <id> <config dir>
   [[ "$out" =~ \"loggedIn\"[[:space:]]*:[[:space:]]*true ]]
 }
 
+# `ccrc account seed --id X` (spec §13.3, G1): the same step on its own, a CLI
+# verb and never an agent sub. It runs no Claude Code.
 _acct_seed() {   # [--id X]
   _acct_one_id seed "$@"
   _acct_id_or_refuse "$ACCT_ONE_ID"
