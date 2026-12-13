@@ -342,6 +342,10 @@ export const REQUEST_DONE_SHOWN_MS = 7 * 24 * 3_600_000;
 /** Why a tap was refused `bad-transition` (OD3): `raced` when an act a race wrote left the row where the tap cannot apply, and
  *  `state` when nothing raced it. Never the revision alone. */
 export type OperatorTapRefusalDetail = 'raced' | 'state';
+const OPERATOR_TAP_REFUSAL_DETAIL_MAP: Readonly<Record<OperatorTapRefusalDetail, true>> = { raced: true, state: true };
+export const OPERATOR_TAP_REFUSAL_DETAILS = Object.keys(OPERATOR_TAP_REFUSAL_DETAIL_MAP) as readonly OperatorTapRefusalDetail[];
+export const isOperatorTapRefusalDetail = (v: unknown): v is OperatorTapRefusalDetail =>
+  typeof v === 'string' && Object.hasOwn(OPERATOR_TAP_REFUSAL_DETAIL_MAP, v);
 
 /** One raced act's outcome, as a tap's answer names it (OD2): never `overturned`, the correction door's word. */
 export interface OperatorTapOutcome { readonly actId: number; readonly outcome: 'concurred' | 'superseded' }

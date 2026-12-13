@@ -8,7 +8,7 @@ import { ARCHIVE_REFUSALS, type ArchiveRefusal } from '../../../shared/api';
 import { SWAP_REFUSALS, TESTBOX_ADMIN_ROUTE_REFUSALS, TESTBOX_PARITY_REQUIRED_SENTENCE, type SwapRefusal, type TestboxAdminRouteRefusal } from '../../../shared/api';
 import { TESTBOX_ADMIN_CODE_SENTENCE, readTestboxBusyHolder } from '../../../shared/testbox-admin';
 import type { LinkingRefusal } from '../../../shared/linking';
-import type { OperatorTapRefusalDetail } from '../../../shared/overlordRequests';
+import { isOperatorTapRefusalDetail, type OperatorTapRefusalDetail } from '../../../shared/overlordRequests';
 import type { DecisionModelRefusal, HandoffRefusal, NextStepTapRefusal, RouteRefusal } from '../../../shared/refusal';
 import { ANSWER_MAX, type LinearItemAct } from '../../../shared/ledgers';
 import { LANE_ARM_TEXT, isLaneArmLane } from '../../../shared/lane-arm';
@@ -1048,8 +1048,7 @@ export function requestDoorRefusalText(err: unknown): string {
   if (typeof word !== 'string') return err.message;
   const said = refusalText(err, REQUEST_DOOR_REFUSAL_TEXT);
   if (said === null) return `Refused: ${word}`;
-  const detail = typeof body.detail === 'string' && Object.hasOwn(REQUEST_TAP_DETAIL_TEXT, body.detail)
-    ? REQUEST_TAP_DETAIL_TEXT[body.detail as OperatorTapRefusalDetail] : null;
+  const detail = isOperatorTapRefusalDetail(body.detail) ? REQUEST_TAP_DETAIL_TEXT[body.detail] : null;
   if (detail === null) return said;
   return Array.isArray(body.raced) && body.raced.length > 0 ? `${detail} (${body.raced.length} act${body.raced.length === 1 ? '' : 's'} raced it.)` : detail;
 }
