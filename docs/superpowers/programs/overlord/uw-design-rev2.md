@@ -29,20 +29,24 @@ pull request. This is a design wave: no code changes.
   names a ticket as the only record besides a carry that says "this waits".
 - **The turn-close check** (spec §5.1): revision 1's "check owed by the next generation" exit is removed. Only the
   operator's stop skips the check; the handover note is written after it.
-- **Q3 re-argued** (spec §5.3, Table 6b): recommend rewording clauses 7 and 19 (+47 bytes, a budget raise from 16,950
-  to 16,991), because a compaction re-attaches only the contract, and both clauses say a dispatch ends the turn.
-- **Acceptance** (spec §13, new): R1 time to resume by start kind, R2 turns ended with ready work, R3 health beside them.
+- **Q3 re-argued** (spec §5.3, Table 6b): recommend rewording clauses 7 and 19 in the same number of bytes (option
+  C, measured +0 and +0), because a compaction re-attaches only the contract, and both clauses say a dispatch ends the
+  turn. No cap, budget or ratchet rule moves; option B (+47, a raise to 16,992) stays only as the fallback.
+- **Acceptance** (spec §13, new): R1 time to resume by start kind, R2 turns ended with ready work, R3 health beside them,
+  R4 programmes with no phase.
 - **Decisions:** D1 to D13 are kept as written. D14, D15 and D16 are amended, and D17 to D25 are added.
-- **Plan:** new waves M1, M2 (absorbs U3), C1, R1, C2 and A1, in seven orders. Everything that edits `renewalFeed.ts`,
-  `renewalActs.ts` or the renewal tests (M2, C2) waits for #4799. Waves left: 11 to 12.
+- **Plan:** new waves M1, M2 (absorbs U3), C1, R1, C2 and A1, in seven orders, no two waves of one order claiming the
+  same file. Everything that edits `renewalFeed.ts`, `renewalActs.ts` or the renewal tests and simulator sets waits for
+  #4799: M2, C1 (its decider set holds the coordinator's rows) and C2. Waves left: 10 to 12.
 
 ## The design lenses
 
 Three lenses read the draft (false positives; fit with owners and rings; whether the renewal and compaction claims hold
 in code), and a second reader tried to refute each finding. What survived is folded in:
 
-- **The size ratchet has no door for a rewrite:** it allows growth only for an appended clause, so option B also adds a
-  named list of reworded clauses. The budget raise is 41 bytes, and the file cap's is 47.
+- **The size ratchet has no door for a rewrite:** it allows growth only for an appended clause, so option B would also
+  add a named list of reworded clauses. Review round 1 then measured a byte for byte neutral rewording (option C), which
+  needs no door at all; it is now the recommendation.
 - **ccd's own compaction starts no turn** (550 of the 706): "compaction keeps momentum" holds inside a turn only, and
   the continue nudge now also follows ccd's compaction. The idle nudge's absence for coordinators is conditional on
   the route carrying a compact window.
@@ -53,7 +57,8 @@ in code), and a second reader tried to refute each finding. What survived is fol
   `suspendedBy` column, one writer).
 - **The soft wait** is read in `softInputsOf`, applies to two rows only, runs before the on-schedule early start, and
   records why an unmeasured read does not wait.
-- **`resume`** passes through the three places that rebuild a note today, and leaves Next steps after the first act.
+- **`resume`** passes through the three places that rebuild a note today, and leaves Next steps after the first
+  ready-step move (narrowed in review round 1).
 - **The no-current-phase line** moves to R1, beside the ready list, through the work map's reader.
 - **`ready N`** sits outside the counts the Overlord's delta shares, and the inbox gets an additive field and a client
   change.
@@ -63,16 +68,52 @@ in code), and a second reader tried to refute each finding. What survived is fol
 - **Refuted:** an operator-recency guard on the wake. The wake is idle-gated and one-shot, and an operator message in
   flight is a queued delivery.
 
+## Review round 1 (review 5841 at a487c55085, fix round 1)
+
+The coordinator's rulings on the review's nine findings and six advisories, and what each changed:
+
+- **One reader of "ready"** (F2, ruled): `readyStepsOf` decides it; the card and the wake call it, and the soft wait,
+  the inbox count, R1 and R2 read the episodes the lane opened from it (spec §3). An unphased plan's active-epic
+  candidates read `unsequenced` (counted as `unsequencedActiveEpic`, no episode); its R1 and R2 read
+  `unmeasured: no phase declared` (a new R4 row); its wake asks for a phase once a generation (§10.4, Figure 1).
+- **Q3 option C** (F7, F4, ruled): clauses 7 and 19 reworded at +0 bytes each, measured against `main` 911164e871 (87
+  and 47 bytes before and after). Three pins move (two `CONTRACT` literals and the third clause-19 `toContain`, F5),
+  and the routing matrix's coordinator sentence follows. If B is ever chosen, its raise is 42 to 16,992, not 41.
+- **The plan's global constraints and spec §15** (F8) are restated for option C and for M2-2 in place of U3.
+- **A ready-step move** (F1): only a run opened holding a ticket or its dispatch, a carry or phase edit, or a block that
+  names a ticket counts. The wake, the next-steps lead rule, R1 and R2 read it through one store reader,
+  `firstMoveSince`. Mail, other calls and items do not count.
+- **R1's baseline at the mint** (F3): recorded at the generation machine's mint edge, not on the lane's next pass; a
+  compaction end counts the episodes open at its time. R2 is a lower bound (at most one turn end a pass). A disabled
+  stall watch and an in-place run read unmeasured, named. Found while writing it: an episode suspended `renewing` (the
+  start's own suspension, which lasts until the first turn ends) must count as ready for R1, R2 and the wake, or every
+  start would read 0. The spec says so.
+- **C1's pins** (F6): `launchProfileSets.ts` (the coordinator's cases and one `COMPACT_AT` map split by role),
+  `fleet-roles.test.ts` and the mutation floors. #4799's file list holds the renewal decider and act sets but not these,
+  so C1 waits for #4799 because of `renewalDeciderSets.ts` only. The measured coordinator point on a 400,000-token window
+  is 40 percent and 194,000; the review's 234,000 does not match `compactThresholdFor`.
+- **A1** (F9) has its files, tests, mutants and moved pins, and it runs alone in order 6, after U4's migration, so the
+  two migrations take consecutive slots in separate orders.
+- **Order** (ruling 10): C1 shares `shared/fleetRoles.ts` and `generationsLane.ts` with M2, so C1 moved to order 4,
+  after M2. R1 moved up beside M2. The orders are U0/M1; U1/U2; M2/R1; C1/U4; C2/U5; A1; U6. No two waves of one order
+  claim the same file. Waves left: 10 to 12.
+- **Advisories:** the kill switch through `IDLE_NUDGE_DISABLED_MARKER` (`idle-compact-nudge-disabled`); "never
+  reaches a coordinator" narrowed to name the `auto` compaction after a finished turn; "550 `manual` (ccd's or the
+  operator's)", with the `operator-typed` hold on the compaction wake; the floor's edge at 1,315,790 tokens and the 77
+  and 645 sums; test files and commit messages named in M1, M2-3, C1, R1, C2, A1 and U4; `readyStepsOf` declared in U1-4
+  and `suspendedBy` in U1-5; Q6 given its reason.
+
 ## Measured for this wave (2026-12-12)
 
-- Fleet box, top-level sessions, seven days, from the hook's own journals (read only): 706 compactions (550 typed by
-  ccd, 156 by Claude Code); 7 proactive compactions refused; `steered` on 0 of 706; the graph card served on 45. The
+- Fleet box, top-level sessions, seven days, from the hook's own journals (read only): 706 compactions (550 `manual`,
+  ccd's `/compact` or the operator's, which the journal does not tell apart; 156 `auto`, Claude Code's); 7 proactive compactions refused; `steered` on 0 of 706; the graph card served on 45. The
   readable transcript folders held 59 fresh conversations across 23 sessions. The journals do not record the role, so
   the figures mix coordinators with plain sessions.
 - The largest plan on the fleet (`plan show`): no phases, 238 not-started tickets (none with a `reason`, 3 with a failed
   last run), 169 done.
-- The coordinator contract ends at 16,944 of 16,950 bytes (the ratchet's own comment). The coordinator's compact text
-  is 496 characters, and 573 with the proposed clause.
+- The coordinator contract ends at byte offset 16,945 of 16,950 (measured the ratchet's way, `text.slice(0, next +
+  1)`; the ratchet's own comment says 16,944). SKILL.md is 25,825 bytes, at its cap. The coordinator's compact text is
+  496 characters, and 573 with the proposed clause; the Overlord's is 568, and the clause is 77 characters.
 
 ## What could not be measured
 
