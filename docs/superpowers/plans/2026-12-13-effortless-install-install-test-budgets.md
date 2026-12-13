@@ -28,7 +28,8 @@ extends their adoption and re-measures the two constants. No shipped code change
 - File text goes through the Edit and Write tools only (no `sed -i`, no script rewriting a tracked file).
 - Every test runs through `ccrc test -- <command>` from `server/`, in fixture HOMEs only. Never bare `npx vitest`.
 - Every assertion is kept. A case changes only its opener (the bound and the count check); its body does not change.
-- Out of scope: `server/test/ccrc-doctor-core-state.test.ts` (review run 5870 measures it), `vitest.config.*` (no global
+- Out of scope at first: `server/test/ccrc-doctor-core-state.test.ts` (review run 5870 measured it; the coordinator's
+  addendum later brought its land-probe case in, as Task 4b and D-9624), `vitest.config.*` (no global
   timeout change), anything under `.github/`, `quarantine.json`, and the paths wave 11's worker holds (`ccd/ccd`, `ccd/ccrc`,
   `ccd/ccd-account-health`, `server/test/ccrc-svc-domain.test.ts`, `server/test/ccrc-doctor-credentials-login.test.ts`,
   `server/test/ci-pipeline.test.ts`, `.github/workflows/install-e2e.yml`, the wave 11 plan and `proof-1.md`).
@@ -94,8 +95,8 @@ formula's seconds in `ccrc-update-phases.test.ts`, `ccrc-update-private-node.tes
 - [x] One wrapped case's declared count is set wrong and its file run: red with the count message; restored: green. Done for
   both wrappers (an install case and the eight-run doctor case), recorded in the task note.
 - [x] Every changed file and `ccrc-install-tree.test.ts` run through `ccrc test`; pass counts in the task note. The first run
-  also found two counts the measurement had credited wrong and two update spine cases with too little headroom, which
-  take `UPDATE_SPINE_CASE_MS` now; all are in the task note.
+  also found two counts the measurement had credited wrong and two update spine cases with too little headroom: the same-second case
+  takes `UPDATE_SPINE_CASE_MS`, and END TO END takes `platformDeadline(190_000)` (review 5888's A3); all are in the task note.
 
 ## Deviations found
 

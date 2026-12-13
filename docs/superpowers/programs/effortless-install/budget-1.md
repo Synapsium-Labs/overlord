@@ -57,8 +57,9 @@ hang. Every assertion is kept: a case changes only its opener (the bound and the
 
 The five whole-spine cases final review F4 pinned at `}, scaled(60_000));` (or `platformDeadline(60_000)`) open through
 `itInstalls` too, with their counts (codex's two at 2, landing's at 3, role's at 3 and 2). Their bound rises on both
-platforms (80 or 110 s on Linux, 240 or 330 s on the Mac, against 60 s and the Mac's 180 s), and the F4 pin now requires the
-wrapper with that count and no bound of the case's own, which would replace the wrapper's.
+platforms (80 or 110 s on Linux, 240 or 330 s on the Mac, against 60 s and the Mac's 180 s; codex's two take a 180 s
+minimum, below), and the F4 pin now requires the wrapper with that count and no closing bound of the case's own, which would
+replace the wrapper's; a minimum passed to the wrapper is allowed but not required (review 5888's A1 and F1(b), call 5366).
 
 ### Cases the wrapper cannot open, given the count's bound by hand
 
@@ -185,7 +186,8 @@ The first test-box run also caught two counts of mine wrong, unprompted, which i
 credited them wrong: codex's "box-token live shape …" (declared 1, ran 2: the measuring run failed it on this box's
 environment after its first install) and private-node's "installs onto the private Node …" (declared 2, ran 1: the next
 block's `beforeAll` install ran while this case's name was still current). Both are corrected; private-node keeps the
-two-install bound it carried on purpose as its minimum (80 s), with its true count of 1. Every other wrapped case that ran
+80 s minimum, a literal equal to today's two-install bound (before D-9623 its bound was `installBudgetMs(2)`, 45 s), with its
+true count of 1 (review 5888's A3). Every other wrapped case that ran
 there passed its count.
 
 ## Test runs
@@ -212,7 +214,7 @@ passed, 3 failed.
 - update-phases' END TO END case, 94.4 s past the spine bound's 80 s: it takes its own measured bound now (above).
 - codex's "one usage timer per codex lane …", 80.7 s past the two-install bound's 80 s. This file's two-install cases are the
   family's heaviest (22 to 31 s on the green queue shard) and its own convention gives them a 180 s minimum; the four that
-  had 60 s or the default before this ticket ran 78 to 81 s here in both runs, so each takes `itInstalls(2, it, 180_000)` now,
+  had `scaled(60_000)` before this ticket ran 78 to 81 s here in both runs, so each takes `itInstalls(2, it, 180_000)` now,
   at least twice the slowest. The F4 pin takes a minimum beside the count.
 - role's pty case, as in run 1.
 
