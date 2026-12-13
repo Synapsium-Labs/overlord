@@ -2950,8 +2950,9 @@ describe('install-e2e.yml: a called or dispatched workflow, read-only, with only
   //     grace from BOTH of its arms (`timeout` and `gtimeout`, the larger, since a runner may take either); a step with
   //     several calls pays for each;
   //   - a `timeout-minutes` step costs that many minutes;
-  //   - a step with both is cut at whichever comes first, so it costs the smaller of the two (the step limit also cuts a
-  //     bounded.sh call that would run past it);
+  //   - a step with both costs its `timeout-minutes` (review round 2b, M2): the step limit is the hard cap on everything the
+  //     step does, while a bounded.sh call bounds only itself, so counting the smaller would undercount a step that runs more
+  //     than its bounded.sh call (`bounded.sh 60 npm ci && npm run build` under `timeout-minutes: 30` can take 30 minutes);
   //   - a step that mentions bounded.sh or `timeout-minutes` and whose bound this pin cannot parse FAILS ("cannot place"),
   //     never counts as zero, so a new bounded step cannot slip past by being written in a spelling the pin does not read.
   // The margin is for the steps nothing bounds (checkout, setup-node, the pin read, serve, make-user, the uploads). It is 4
@@ -2976,9 +2977,9 @@ describe('install-e2e.yml: a called or dispatched workflow, read-only, with only
       if (!mentionsBounded && !mentionsLimit) return { seconds: 0 };
       if (mentionsBounded && calls.length === 0) return { cannot: 'it names bounded.sh but no `bounded.sh <seconds> <command>` call with literal seconds' };
       if (mentionsLimit && limits.length !== 1) return { cannot: 'it names timeout-minutes but not as one literal `timeout-minutes: <n>` step key' };
-      const viaBounded = calls.length > 0 ? calls.reduce((a, s) => a + attempts * (s + grace), 0) : Infinity;
-      const viaLimit = limits.length > 0 ? limits[0] : Infinity;
-      return { seconds: Math.min(viaBounded, viaLimit) };
+      // A step limit is the hard cap on the whole step, whatever else it runs; only a step with none is summed from its calls.
+      if (limits.length > 0) return { seconds: limits[0] };
+      return { seconds: calls.reduce((a, s) => a + attempts * (s + grace), 0) };
     };
     /** The macos job's worst case in minutes, with the name of each step that carries a bound. */
     const worstCase = (jobBlock: string, boundedSh: string): { minutes: number; placed: string[]; cannot: string[] } => {
@@ -3021,9 +3022,10 @@ describe('install-e2e.yml: a called or dispatched workflow, read-only, with only
       // A bounded.sh call counts every attempt and the grace.
       const call = worstCase(extra('        run: .github/ci/bounded.sh 600 brew install other\n'), boundedSh);
       expect(call.minutes - base.minutes).toBeCloseTo((2 * (600 + 10)) / 60, 5);
-      // A step with both is counted by the smaller bound, whichever it is.
+      // A step with both is counted at its step limit, whichever bound is smaller: the limit caps everything the step does, and a
+      // bounded.sh call bounds only itself (M2).
       expect(worstCase(extra('        timeout-minutes: 3\n        run: .github/ci/bounded.sh 600 brew install other\n'), boundedSh).minutes - base.minutes).toBeCloseTo(3, 5);
-      expect(worstCase(extra('        timeout-minutes: 30\n        run: .github/ci/bounded.sh 60 brew install other\n'), boundedSh).minutes - base.minutes).toBeCloseTo((2 * 70) / 60, 5);
+      expect(worstCase(extra('        timeout-minutes: 30\n        run: .github/ci/bounded.sh 60 brew install other && npm run build\n'), boundedSh).minutes - base.minutes).toBeCloseTo(30, 5);
       // Spellings it cannot read are named, never counted as zero.
       expect(worstCase(extra('        run: .github/ci/bounded.sh "$LIMIT" brew install other\n'), boundedSh).cannot).toHaveLength(base.cannot.length + 1);
       expect(worstCase(extra('        timeout-minutes: ${{ matrix.limit }}\n        run: true\n'), boundedSh).cannot).toHaveLength(base.cannot.length + 1);
