@@ -37,6 +37,37 @@ export function callerGateProblems(callers: readonly string[], rows: readonly Do
   return out;
 }
 
+/** The shared move tail of the request doors: reached only from a registration, after its gate (ask 1205, condition 2). */
+const MOVE_TAIL = 'moveAfterGate';
+/** Every problem with one caller file's registrations: each `app.post` must call the gate with its own row's key, a row of its
+ *  path under `overlord-route-v1`, before any call that reaches the act writer (the writer itself, or the shared move tail).
+ *  The tail's own definition, which runs from its `const` to the next registration, is set aside, and every other writer call
+ *  must sit inside a registration after its gate. The gate refuses `capability-missing` at step 2 for a word the server does not
+ *  advertise (`overlord-gate-run.test.ts`), so a registration that holds this rule is unreachable until the word ships. */
+export function doorGateProblems(file: string, src: string, table: Readonly<Record<string, DoorRow>>): string[] {
+  const out: string[] = [];
+  const tailAt = src.indexOf(`const ${MOVE_TAIL} =`);
+  const tailEnd = tailAt < 0 ? -1 : src.indexOf('app.post(', tailAt);
+  const text = tailAt < 0 ? src : src.slice(0, tailAt) + src.slice(tailEnd < 0 ? src.length : tailEnd);
+  const starts = [...text.matchAll(/app\.post\('([^']+)'/g)].map((m) => ({ at: m.index!, path: m[1]! }));
+  const reach = new RegExp(`\\b(?:${WRITE}|${MOVE_TAIL})\\(`, 'g');
+  const firstReach = [...text.matchAll(reach)].map((m) => m.index!);
+  if (starts.length === 0) out.push(`${file} registers no door`);
+  for (const at of firstReach) if (starts.length === 0 || at < starts[0]!.at) out.push(`${file}: a writer call sits outside every registration`);
+  starts.forEach((s, i) => {
+    const seg = text.slice(s.at, i + 1 < starts.length ? starts[i + 1]!.at : text.length);
+    const gate = /deps\.gate\(req, reply, '([a-z-]+)'/.exec(seg);
+    const reaches = [...seg.matchAll(reach)].map((m) => m.index!);
+    if (gate === null) { out.push(`${file}: POST ${s.path} calls no gate`); return; }
+    const row = Object.prototype.hasOwnProperty.call(table, gate[1]!) ? table[gate[1]!] : undefined;
+    if (row === undefined || row.group !== 'overlord') { out.push(`${file}: POST ${s.path} names gate row ${gate[1]}, which is not an Overlord row`); return; }
+    if (row.path !== s.path || row.file !== file) out.push(`${file}: POST ${s.path} names gate row ${gate[1]}, whose door is ${row.path}`);
+    if (row.word !== FIRST_CALLER_WORD) out.push(`${file}: POST ${s.path} gates on ${row.word}, not ${FIRST_CALLER_WORD}`);
+    if (reaches.some((r) => r < gate.index)) out.push(`${file}: POST ${s.path} reaches the act writer before its gate`);
+  });
+  return out;
+}
+
 const STORE = 'server/src/coord/overlordActsStore.ts';
 const WRITE = 'writeActInTx';
 const SETTLE = 'settleActInTx';
@@ -148,6 +179,31 @@ describe('every act write passes the allow its own function took from the decide
   it('CONTROL (mutant): a request door row moved to another word is red', () => {
     const rows = Object.values(OVERLORD_DOORS).map((r) => (r.group === 'overlord' && r.path === '/api/overlord/requests/:id/drop' ? { ...r, word: 'overlord-v1' } : r));
     expect(callerGateProblems(['server/src/coord/overlordRequestRoutes.ts'], rows, SERVER_CAPS).join('\n')).toMatch(/carries overlord-v1/);
+  });
+
+  // Ask 1205, condition 2: every caller is a door whose handler refuses capability-missing until overlord-route-v1 before it
+  // can reach the writer. Read registration by registration from the caller file's own text.
+  const REQUEST_ROUTES = 'server/src/coord/overlordRequestRoutes.ts';
+  const requestSrc = (): string => readFileSync(SERVER_SRC.find((f) => rel(f) === REQUEST_ROUTES)!, 'utf8');
+  it('each caller file\'s every registration calls the gate with its own overlord-route-v1 row before it can reach the act writer', () => {
+    const src = requestSrc();
+    expect((src.match(/app\.post\('/g) ?? []).length, 'CONTROL: the four request doors are read').toBe(4);
+    expect(doorGateProblems(REQUEST_ROUTES, src, OVERLORD_DOORS)).toEqual([]);
+  });
+  it.each([
+    ['one door\'s gate call dropped', (s: string) => s.replace(/const g = await deps\.gate\(req, reply, 'drop-request'[^;]*;/, "const g = { kind: 'pass' } as never;"), /POST \/api\/overlord\/requests\/:id\/drop calls no gate/],
+    ['one door gated on another door\'s row', (s: string) => s.replace("deps.gate(req, reply, 'escalate-request'", "deps.gate(req, reply, 'research'"), /names gate row research, whose door is/],
+    ['the open door writing before its gate', (s: string) => s.replace("app.post('/api/overlord/requests', {", "app.post('/api/overlord/requests', { pre: writeActInTx(db, j, w, at),"), /reaches the act writer before its gate/],
+    ['a writer call outside every registration', (s: string) => s.replace('export function registerOverlordRequestRoutes', 'writeActInTx(db, j, w, at);\nexport function registerOverlordRequestRoutes'), /outside every registration/],
+  ] as const)('CONTROL (mutant): %s is red', (_name, mutate, re) => {
+    const src = requestSrc();
+    const mutated = mutate(src);
+    expect(mutated, 'CONTROL: the mutant changed the text').not.toBe(src);
+    expect(doorGateProblems(REQUEST_ROUTES, mutated, OVERLORD_DOORS).join('\n')).toMatch(re);
+  });
+  it('CONTROL (mutant): a request door row under a shipped word is red at its registration', () => {
+    const table = { ...OVERLORD_DOORS, 'close-request': { ...OVERLORD_DOORS['close-request']!, word: 'overlord-v1' } as DoorRow };
+    expect(doorGateProblems(REQUEST_ROUTES, requestSrc(), table).join('\n')).toMatch(/requests\/:id\/close gates on overlord-v1/);
   });
   it('the store itself defines both writers', () => {
     const src = readFileSync(SERVER_SRC.find((f) => rel(f) === STORE)!, 'utf8');
