@@ -9,15 +9,18 @@ gate: the dispatch cap, the pause, review, landing and every SAFETY rule. The de
 ## Where it sits in a turn
 
 Run it after ordinary handling (mail, acks, asks, the probe) and before every turn end. A wake is a mail, a first
-prompt after a renewal, the server's post-probe wake or a compaction; each one is handled first, then checked.
+prompt after a renewal, a compaction or, once it lands, the server's post-probe wake; each one is handled first, then
+checked.
 
 - Only the operator's stop skips the check: end the turn then, naming the next wake.
-- A soft renewal's handover note is written after the check, so its `resume` field names the next act and what is
-  left. Run the check first, then write the note, then end the turn.
+- A soft renewal's handover note is written after the check, so what the note says is left is what the check left,
+  and its next act is the one the check chose (in its `resume` field, once the note carries one). Run the check
+  first, then write the note, then end the turn.
 - A compaction continues in the same turn and is not a turn end. Carry on with the act you were taking, and run the
   check before the turn does end.
-- A hard renewal asks for no note and cuts the turn at its end; the successor's first prompt and the server's
-  post-probe wake make the next generation run the check. No check is owed to a later generation in any other way.
+- A hard renewal asks for no note and cuts the turn at its end; the next generation runs the check in its first turn.
+  A coordinator's own first prompt and the server's post-probe wake, which will ask for it, come in later waves; until
+  they land, a resumed coordinator runs it unasked (`references/resume.md` §8).
 - If any ready step is neither moved nor explained when the check ends, run it again. The turn ends only once every
   ready step is one of the outcomes below.
 
@@ -26,14 +29,18 @@ prompt after a renewal, the server's post-probe wake or a compaction; each one i
 For each programme this session coordinates:
 
 1. **Read the measured state, not memory.** `ccrc-api runs list`, `ccrc-api plan show <slug>` (its work map and its
-   phases), the open items (`ccrc-api items list <slug>`), this session's live blocks and notes (`ccrc-api card`) and
-   the held mail (`ccrc-api mail inbox`, run bare: no pipe, no redirect, no head or tail). Clause 23 already asks for this after a compaction or a renewal; the check
-   asks for it at every turn end.
+   phases), the open items (`ccrc-api items list <slug>`), this session's notes (`ccrc-api card`) and the held mail
+   (`ccrc-api mail inbox`, run bare: no pipe, no redirect, no head or tail). No client verb reads back the blocks you
+   recorded with `ccrc-api calls record`, so keep each one, with its wake, in the thread note of the run or programme
+   it holds. Clause 23 already asks for this read after a compaction or a renewal; the check asks for it at every turn
+   end.
 2. **Name each open thread** as one of:
-   - **moving**: a run of the programme whose worker's own work moved within the last 30 minutes;
+   - **moving**: a run of the programme whose worker's own work moved within the last 30 minutes, whose worker is
+     inside a turn, or that stands at `merging` or `closing`;
    - **parked**: an owner that waits on something named;
-   - **ready**: a declared ticket of the current phase that the work map reads `not-started`, held by no open run,
-     whose last run did not fail, not carried out of the phase and named by no live block.
+   - **ready**: a ticket of kind `work`, `task` or `bug` that the current phase lists, in a live epic, that the work
+     map reads `not-started`, held by no open run, whose last run did not fail, not carried out of the phase and named
+     by no live block, while no programme-wide hold stands. The spec's §3 gives every condition.
 3. **For each ready step, do exactly one:**
    - **Advance it:** open its run with its ticket and dispatch it, under the cap and every gate. Clause 21 decides by
      default, so a step inside the goals needs no one's consent.
@@ -66,7 +73,9 @@ waiting, with no carry, block or item behind it, is still ready, and the server 
 
 The next build work goes into the plan as a ticket (`plan ticket-add`) and is placed in a phase in the same turn (`plan phase-ref`, op `add`), never only as ledger prose,
 because the ready list carries only what a phased ticket carries. A follow-up a review leaves, a wave the ledger
-plans next and a fix the operator asks for are each a ticket before the turn ends.
+plans next and a fix the operator asks for are each a ticket before the turn ends. File work that is to be done as
+kind `work`, `task` or `bug`: a `follow-up` ticket is never ready by itself, so one filed for work you mean to
+dispatch never reaches the ready list.
 
 A step waits only in two ways: it is carried to a later phase, or a live block names it. No other record says a step
 waits: a note, a mail, an item about something else and a sentence of the ledger all leave it ready. Until the call
@@ -76,8 +85,9 @@ recorded on the run or programme it waits on.
 ## Answering an `unattended:` mail
 
 The server's unattended-step lane mails this session when a ready step has stood unmoved: a first nudge after
-30 minutes, a second 60 minutes later, and 4 hours after that it may tell the operator instead. Until the lane's row
-reads Live it records feed lines only and sends no mail. Its sender is `operator`,
+30 minutes, a second 60 minutes later, and 4 hours after that a push to the operator instead, when escalation is on
+and nothing is owed by the operator. The lane comes in later waves and runs in shadow first: until its row reads Live
+it records feed lines only and sends no mail. Its sender is `operator`,
 as for the stall watch, and its subject is the oldest step it names, `unattended:<program>:<ticketId>:<startedAt>:r<n>`,
 never `stall:`. One mail covers every programme with a nudge due on that pass: per programme, its oldest step, the
 phase that lists it, when it started standing ready, the programme's parked runs and the count of its other due steps.

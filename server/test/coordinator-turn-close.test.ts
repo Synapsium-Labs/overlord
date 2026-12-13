@@ -67,9 +67,17 @@ describe('references/turn-close.md: the check (spec §5.2)', () => {
   it('lets only the operator\'s stop skip the check, and writes the handover note after it (Figure 3, revision 2)', () => {
     const t = turnClose();
     expect(t).toContain('Only the operator\'s stop skips the check: end the turn then, naming the next wake.');
-    expect(t).toContain('A soft renewal\'s handover note is written after the check, so its `resume` field names the next act and what is left.');
+    expect(t).toContain('A soft renewal\'s handover note is written after the check, so what the note says is left is what the check left');
     expect(t).toContain('A compaction continues in the same turn and is not a turn end.');
-    expect(t).toContain('A hard renewal asks for no note and cuts the turn at its end; the successor\'s first prompt and the server\'s post-probe wake make the next generation run the check.');
+    expect(t).toContain('A hard renewal asks for no note and cuts the turn at its end; the next generation runs the check in its first turn.');
+    // The first prompt and the post-probe wake that will ask for it land in a later wave (M2): the reference says so,
+    // and a resumed coordinator runs the check unasked meanwhile (review of 8c6e3f71f0, finding C).
+    expect(t).toContain('until they land, a resumed coordinator runs it unasked (`references/resume.md` §8)');
+  });
+
+  it('names the ticket kinds that can be ready, so next work is never filed as a follow-up that never surfaces (spec §3.1)', () => {
+    const t = turnClose();
+    expect(t).toContain('File work that is to be done as kind `work`, `task` or `bug`: a `follow-up` ticket is never ready by itself');
   });
 
   it('states the next-work-is-a-ticket rule (spec §12.1) and the block that names a ticket (Q2)', () => {

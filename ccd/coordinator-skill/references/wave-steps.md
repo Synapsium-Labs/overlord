@@ -299,7 +299,7 @@ the restore budget (collaboration section 3, D-9432).
 A dispatch is not a turn end. After the steps above, and before every turn end that is not the operator's stop, run
 the check in `references/turn-close.md` for each programme you coordinate: every ready step is advanced, sequenced
 or handed over, every parked `working` run has its `wait:` mail and its wake, and the next work is a phased ticket.
-A soft renewal's handover note is written after the check, so its `resume` field names what is left.
+A soft renewal's handover note is written after the check, so it names what the check left.
 
 ## The brief and clause 5
 
