@@ -251,9 +251,11 @@ Each wave defines its own issued number here, and the programme's ledger pull re
   - **Temporary, per leg:** once the launchd follow-up (D-9600) lands, Apple silicon gates again. Intel stays advisory
     until D-9601 is ruled, for example with `continue-on-error: ${{ matrix.arch == 'intel' }}`, and the pin is updated
     with that change.
-  - **The macOS job's bounded budget (review run 5840, F7):** every step that can take long is bounded, and a pin sums
-    the bounds from the workflow text, adds `bounded.sh`'s 10 s kill grace per attempt (read from its own
-    `timeout -k 10` line), and holds the sum at least 4 minutes under the job's 100-minute limit:
+  - **The macOS job's bounded budget (review run 5840, F7; review run 5858, F2):** every step that can take long is
+    bounded. A pin derives the sum from every step of the `macos` job that carries `timeout-minutes` or calls
+    `bounded.sh`, and fails on a step it cannot place. A `bounded.sh` call costs its attempts times (its seconds plus
+    the kill grace), and the grace is the larger of `bounded.sh`'s two arms (`timeout -k` and `gtimeout -k`). A step
+    with both bounds counts the smaller. The pin holds the sum at least 4 minutes under the job's 100-minute limit:
     - brew, two 900 s attempts: 30 minutes;
     - the driver's `npm ci`, two 300 s attempts: 10 minutes;
     - the release build, a 10-minute step limit (measured at 6.4 minutes on Apple silicon and 5.5 on Intel in run
@@ -264,7 +266,7 @@ Each wave defines its own issued number here, and the programme's ledger pull re
     rest, about 4.3 minutes, covers the unbounded setup steps: checkout, Node, serving the release, making the user and
     the uploads. Those took about 1.9 minutes on Intel and 1.2 on Apple silicon in run 49028440390. A step that
     reaches its own limit fails the step, so the job ends failed, which the advisory covers.
-  - **Two residuals, accepted by the coordinator (call 5196, review fix round 1) and unchanged:**
+  - **Two residuals, accepted by the coordinator in its ruling on review run 5840 (review fix round 1), unchanged:**
     - A macOS leg cut off at the job's 100-minute limit ends cancelled, not failed. `continue-on-error` does not cover a
       cancelled leg, so the call can end cancelled, and `full-suite`'s first refusal step turns red on `cancelled`.
     - The `times` job (`needs: [linux, macos]`, `if: !cancelled()`, not advisory) merges every leg's times file, and
@@ -293,8 +295,9 @@ Each wave defines its own issued number here, and the programme's ledger pull re
   - **The Homebrew prefix.** The command under test uses the runner's own Homebrew prefix, handed to the fresh user
     (`chown -R` of `brew --prefix`), after the formulae the bootstrap installs are uninstalled (D-9450). Why: the
     bootstrap's `brew install` runs as the person (D-9470), and Homebrew refuses a prefix that user cannot write. So
-    the prefix is not a clean machine's: formulae the image ships beyond the uninstalled ones stay installed. This
-    started in round 1; the plan's text said the runner's Homebrew was never used, which was wrong from then on.
+    the prefix is not a clean machine's: formulae the image ships beyond the uninstalled ones stay installed. The
+    handover was in the first `macos-user.sh` (task 3a, commit 0d013cff14), so the plan's text, which said the
+    runner's Homebrew was never used, was wrong from the start (review run 5858, F5b).
   - Corrected to match: "What runs" (the macOS row and "The macOS leg's fresh user"), D-9472's text, the `_svc_domain`
     comment in `ccd/ccd` and `ccd/ccrc`, the pull request body's D-9472 section and the task note.
 - **D-9617** (`ci-pin-loosenings-macos`). Two standing CI guards in `server/test/ci-pipeline.test.ts` allow one narrow
@@ -304,7 +307,8 @@ Each wave defines its own issued number here, and the programme's ledger pull re
   - D-7689's 300 s bound on a bounded install command allows 900 s for the one `brew install bash gnu-tar` in
     install-e2e.yml: Intel Homebrew builds from source (D-9601).
   - The install-e2e deadline pin's title now says 60 minutes, 100 for `macos`. Both exceptions are keyed to the file
-    and the job or command, so no other job gains room. Plan Step 1's "a deadline of 60 minutes or less" holds for every
+    and the job or the exact command (the 900 s one on the whole command, not a substring of it, review run 5858, F6),
+    so no other job or line gains room. Plan Step 1's "a deadline of 60 minutes or less" holds for every
     other job.
 - **D-9618** (`svc-domain-recomputed-per-call`). `_svc_domain` is recomputed on every call, and nothing records the
   domain a job was started in (review run 5840, F5). A box installed over ssh puts its jobs in `user/<uid>`. After a later
@@ -318,13 +322,30 @@ Each wave defines its own issued number here, and the programme's ledger pull re
   deadline it signalled only the probe's own pid: `env` execs the launcher, which execs Claude Code, so that signal
   reached Claude Code itself, but not the processes Claude Code had started. On the fleet's test runner the leftover
   `sleep` made the credentials-login suite exit 1 with every case passing.
-  - The fix: the probe runs in its own process group. An early return stops the watcher and its `sleep`. A deadline
-    sends the group TERM and then CONT, so a probe stopped at a terminal still ends, as GNU `timeout` does. The
-    doctor's `_plat_timeout` stops the whole tree in its `timeout` arm only; its pure-bash arm signals the pid alone.
-  - Narrowed, not closed: if the early return's signal reaches the watcher just after it forks its `sleep`, before
-    that child execs, the `sleep` can still live out the bound. It is `_plat_timeout`'s watcher pattern (D-6123), and a
-    real launcher starts far slower than that window. Seen once in 120 runs with a stub launcher, never in 600 with the
-    real `sleep`.
+  - **Where it runs (review run 5858, F1).** The watcher is account health's own, in `_ah_logged_in`; it is not the
+    doctor's. Account health asks Claude Code only on the Darwin arm, and macOS installs no `ccd-account-health` (its
+    timer is systemd-only, and the macOS install's bin list leaves it out), so that arm is a test seam and a hand run's;
+    on Linux the `.credentials.json` test decides and the probe never runs. The leaked `sleep` it fixes existed only in
+    this copy: `_plat_timeout` already traps TERM and takes its `sleep` with it.
+  - The fix: the probe runs in its own process group (`set -m`). An early return stops the watcher and its `sleep`. A
+    deadline sends the group TERM and then CONT, so a probe stopped at a terminal still ends, as GNU `timeout` does.
+  - **Why a group here and one pid in `_plat_timeout` (F5f).** `_plat_timeout`'s pure-bash arm signals the pid alone
+    under D-2764, because a pid it no longer holds may have been recycled. Here `set -m` gives the probe a fresh process
+    group whose id is the probe's own pid, and this function still holds that pid unreaped when the deadline fires, so
+    the group cannot be another process's and D-2764's hazard does not apply. `_plat_timeout` is unchanged: it is
+    byte-pinned across copies.
+  - **Residuals, narrowed, not closed:**
+    - The fork window: if the early return's signal reaches the watcher just after it forks its `sleep`, before that
+      child execs and the watcher records it, the `sleep` can still live out the bound. The `t=''` guard narrows it.
+      It is `_plat_timeout`'s watcher pattern (D-6123), and a real launcher starts far slower than that window. No test
+      goes red on the guard's removal (F7); the early-return test synchronises past the window on purpose.
+    - The fallback: where the group signal fails (no such group), the deadline sends `kill -TERM "$pid"` to the pid
+      alone and no CONT, so a stopped probe there is never ended. No test goes red on it (F7).
+    - A hand run (F4): the probe's group is a background group, so a terminal Ctrl-C no longer reaches it before the
+      deadline, and a launcher that touches the terminal can be stopped by SIGTTIN or SIGTTOU until the deadline's CONT.
+    - Follow-up, the doctor's and setup's path: on a real Mac the doctor's `credentials` check and the setup finish ask
+      Claude Code through `_claude_logged_in` and `_plat_timeout`'s pure-bash arm, which signals the pid alone, so a
+      launcher's descendant that holds stdout keeps them blocked past their 30 s bound. Not changed here.
   - Three tests, each red first: one fails while a watcher or its `sleep` outlives an early return; one fails while what
     the launcher started outlives the deadline; one fails while a probe stopped at a terminal is not ended (the CONT).
-  - Context: account health is not installed on macOS, and its macOS login arm runs only in tests and in a hand run.
+    Each waits on the stub's own records before the deadline can fire, so none depends on load (F3a).

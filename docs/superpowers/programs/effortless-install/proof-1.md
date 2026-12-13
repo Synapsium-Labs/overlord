@@ -109,7 +109,25 @@ Besides this note, the wave edits its own plan in four places: the header's line
     CI loosenings (F4, D-9617); the function headers in `ccd/ccrc` (F13); stale text (F11).
   - Ledgered: the setup finish's two edits (F2, D-9615) and the round 3 macOS method (F3, D-9616).
   - The pull request body names the index's branch collisions (F1).
-  - Recorded as follow-ups under Residuals: F8, F9, F10 and F12.
+  - Recorded as follow-ups under Residuals: F8, F9, F10, F12, and F13's projects root.
+  - Commits: a940d54951 (F6), 4a860820d9 (F7), 23b08c8c3d (F4), 42c2b511b1 (F3, F5), a676d34060 (F11), c442c162cf
+    (F13) and f0ca11a48c (the plan and this note). The worker's own review of the round (changes needed, then approved
+    on re-review): c3e78d7596 (a synchronised early-return test, and the CONT), c11b07a8a4 (the budget pin counts
+    `bounded.sh`'s kill grace; the all-jobs pin's title), dc67bece52 (two header comments) and 7606b470d5 (the plan and
+    this note). The PR's checks then found two faults in tests this round added: 7aefad425b (the probe helper through
+    `spawnSyncGroup`, the spawn-group pin) and d254cedcda (CodeQL's five alerts in this PR's tests).
+
+- **Review round 2** (review run 5858 at `d254cedcda`, 1 important and 6 minor findings; the coordinator's rulings,
+  mail 61384): see the plan's D-9602, D-9615, D-9616, D-9617 and D-9619, amended in place.
+  - F1: the group kill and CONT stay; the comment and D-9619 say they are account health's own, whose Darwin arm is a
+    test seam (macOS installs no account health). The doctor's and setup's path is a follow-up under Residuals.
+  - F2: the macOS budget pin derives its sum from every bounded step of the job and fails on one it cannot place.
+  - F3: the three probe tests wait on the stub's own records; a timed-out health probe fails its row.
+  - F4: the test helper's comment says the probe's group is not the one `spawnSyncGroup` sees; a hand run's Ctrl-C is a
+    D-9619 residual.
+  - F5: stale or misdated words in the workflow, the plan, this note and the PR body; D-9615 and D-9616 cited in code.
+  - F6: D-9617's 900 s exception is keyed on the exact command.
+  - F7: the fallback and the fork window are recorded as untested residuals in D-9619.
 
 ## What runs
 
@@ -163,9 +181,10 @@ as red, because Homebrew builds the installer's dependencies from source on that
     300 s bound allows 900 s for its one brew command.
   - D-9618 (`svc-domain-recomputed-per-call`): after a later desktop login, a `user/<uid>` job can be missed and a
     second copy bootstrapped into `gui/<uid>`. It joins D-9600's follow-up.
-  - D-9619 (`account-health-probe-watcher`): the login probe's deadline watcher is stopped on an early return, and a
-    deadline signals the probe's whole process group, TERM then CONT. A narrow fork window remains (narrowed, not
-    closed).
+  - D-9619 (`account-health-probe-watcher`): account health's own login probe (a test seam and a hand run's: macOS
+    installs no account health) stops its deadline watcher on an early return, and a deadline signals the probe's whole
+    process group, TERM then CONT. Narrowed, not closed: the fork window, the pid-only fallback and a hand run's Ctrl-C
+    remain (D-9619's residuals).
 - **D-9472** (`macos-user-domain-fallback`) is defined in the wave plan's "Deviations found":
   - On macOS, `_svc_domain` answers `user/<uid>` when the user has no `gui/<uid>` domain. The operator ruled it (ask
     1130), within the coordinator's bounds (mail 60574).
@@ -241,6 +260,10 @@ as red, because Homebrew builds the installer's dependencies from source on that
     a second spelling of ccd's `PROJECTS_ROOT`, which only `ccd/ccd` defines. The setup finish sources `ccd/ccrc`,
     which does not define it either, so this round leaves the spelling as it is. The two agree today. The follow-up is
     to give the setup finish ccd's projects root (for example, by asking `ccd`) instead of spelling it again.
+  - **The doctor's and setup's login probe on a Mac (review run 5858, F1).** The doctor's `credentials` check and the
+    setup finish ask Claude Code through `_claude_logged_in` and `_plat_timeout`'s pure-bash arm, which signals the pid
+    alone (D-2764), so a launcher's descendant that holds stdout keeps them blocked past their 30 s bound. D-9619's group
+    kill is account health's alone. The follow-up is to bound that path's whole tree without reopening D-2764.
 - D-9602's exit is per leg: Apple silicon gates again once D-9600's follow-up lands. Intel stays advisory until D-9601
   is ruled.
 
@@ -249,7 +272,8 @@ as red, because Homebrew builds the installer's dependencies from source on that
   - the account-health side of the malformed-suffix rows is not exercised;
   - the shared login helper sits between another function's doc comment and that function (closed in review fix round
     1: each function has its own header, F13);
-  - account health's pure-bash bound leaves a sleep child of up to 30 s (closed in review fix round 1, D-9619);
+  - account health's pure-bash bound leaves a sleep child of up to 30 s (fixed in review fix round 1, D-9619; narrowed,
+    not closed: a fork window remains, see D-9619's residuals);
   - the engine build's header does not name its `CCRC_BOOTSTRAP_OS_RELEASE` seam, and one test's name says more than it
     plants;
   - `CONTAINED_CCRC_SEAMS`'s docstring still counts three seams;
