@@ -129,7 +129,9 @@ const answerFail = (c: FindCall): Promise<void> => act(async () => { c.reject(ne
  *  cursor, and a next cursor only when more runs remain past them (it reads one more than its limit to know). */
 async function answerAsFind(c: FindCall, all: readonly number[]): Promise<void> {
   expect(c.q.limit).toBe(CLOSED_PAGE);
-  const from = c.q.beforeId === undefined ? 0 : all.indexOf(c.q.beforeId) + 1;
+  const at = c.q.beforeId === undefined ? -1 : all.indexOf(c.q.beforeId);
+  if (c.q.beforeId !== undefined) expect(at, `the cursor ${c.q.beforeId} names a run this find holds`).toBeGreaterThanOrEqual(0);
+  const from = at + 1;
   const ids = all.slice(from, from + CLOSED_PAGE);
   await answerOk(c, ids, from + CLOSED_PAGE < all.length ? cursorAt(ids.at(-1)!) : null);
 }
@@ -493,7 +495,9 @@ describe.each(TRIGGERS)('Finished reread: $name', (trigger) => {
     });
 
     it('R6: 120 drawn of 150 held (170 closed): the base\'s reads; on Refresh the carry ends on a page with a cursor, and a run still carried reads nothing', async () => {
-      // Review 5896 F4, schedule (e). 170 closed; 120 drawn of 150 held, the third page with a cursor. On Refresh the reread's
+      // Review 5896 F4, schedule (e), with 120 drawn rather than all: with every measured row drawn and a cursor left, the base's
+      // own auto-load reads the next page, which R4's third page shows the fix making too, and no other. 170 closed; 120 drawn of
+      // 150 held, the third page with a cursor. On Refresh the reread's
       // third page proves the last carried runs with 20 still unread: the carry ends there, and the measured 150 exceed the 120
       // drawn, so no page is read after it. When a run leaves the live frame the third page leaves the oldest held run (51)
       // unread: it stays carried, below the drawn rows, and justifies no read (the auto-load counts measured rows only).
