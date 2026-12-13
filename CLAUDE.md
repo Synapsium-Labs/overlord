@@ -763,7 +763,14 @@ generated value is never hand-edited, and the contrast gate rules on the result 
   behind a step-up, and every one is session-gated when armed. They are
   registered by `registerLedgerOperatorRoutes` in `server/src/coord/ledgersRoutes.ts`, called from `server.ts`; the census reads
   that file as a lane source of its own and keeps their names in a hand-kept `LEDGER_OPERATOR_DOORS`, checked against it in both
-  directions. The operator's read and cancel of a session's timers (Overlord W1a, the timers piece), `GET /api/sessions/:id/timers`
+  directions. The operator's request doors (Overlord W2), `GET /api/requests` (every open request and every one ended in the last
+  seven days, grouped, with ids and words only) and the five taps `POST /api/requests/:id/answer`, `POST /api/requests/:id/confirm`,
+  `POST /api/requests/:id/withdraw`, `POST /api/requests/:id/take` and `POST /api/requests/:id/hand-back` (each one move of the
+  request record's writer as the operator, behind the account gate, so each refuses `auth-off` while sign-in is dark, and hand back
+  behind the step-up; a tap is never refused for its revision alone, and each act it raced is marked `concurred` or `superseded`),
+  consult no box token either and are session-gated when armed; they register from `server/src/coord/requestRoutes.ts` beside the
+  coordinator's four lanes, through `registerOperatorRequestRoutes`, called from `server.ts`, and the census keeps their names in a
+  hand-kept `OVERLORD_REQUEST_DOORS`, checked against that file less its lanes in both directions. The operator's read and cancel of a session's timers (Overlord W1a, the timers piece), `GET /api/sessions/:id/timers`
   and `POST /api/sessions/:id/timers/:timerId/cancel`, the operator's daily backstop setting (Overlord W1, the renewal readings),
   `GET` and `POST /api/continuity/renewal-backstop`, the operator's Renew now, `POST /api/sessions/:id/renew`, the Setting
   "when soft renewals happen", `GET`/`POST /api/coord/renewal-mode` (the renewal hand-offs), and the account holds' read and clear

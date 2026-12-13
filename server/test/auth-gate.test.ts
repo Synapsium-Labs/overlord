@@ -513,8 +513,10 @@ describe('the scanner is looking at something', () => {
     // box-token machine lane IN EXEMPT.
     expect(scanRoutes('coord/programmeRemainingRoute.ts').length).toBe(1);
     // 4 in `coord/requestRoutes.ts` (Overlord W2 coordinator doors): `POST /api/requests/:id/ack`, `/decline`, `/blocked` and
-    // `/failed`, four box-token machine lanes IN EXEMPT.
-    expect(scanRoutes('coord/requestRoutes.ts').length).toBe(4);
+    // `/failed`, four box-token machine lanes IN EXEMPT. 10 since the operator's request doors (Overlord W2): `GET /api/requests`
+    // and the five taps `POST /api/requests/:id/answer`, `/confirm`, `/withdraw`, `/take` and `/hand-back`, session-gated and
+    // NOT EXEMPT, no box token; the taps take the account gate (`auth-off` dark), hand back with the step-up (so in FLAG_AWARE).
+    expect(scanRoutes('coord/requestRoutes.ts').length).toBe(10);
     // 3 in `accounts/routes.ts` (accounts plan Task A14, D-7732): `POST /api/accounts/:id/check`, `/enable` and
     // `/disable`, session-gated and NOT EXEMPT, no box token; each takes the account gate on the `account-v2` cap.
     // 8 since the write routes (accounts plan Task A17, D-7739): `POST /api/accounts`, `/:id/credential`, `/:id/set`,
@@ -1025,7 +1027,10 @@ describe('the scanner is looking at something', () => {
     // 412 with the one attached-issues capture (linear-hierarchy wave 8), `POST /api/linking/attached-capture` in
     // `linking/routes.ts`, a box-token machine lane IN EXEMPT beside the suggest and confirm doors: the HTTP half 408 -> 409,
     // the gated count stays 266 (409 - 143), the exempt-HTTP count 142 -> 143.
-    expect(ROUTES.length).toBe(412);
+    // 418 with the operator's request doors (Overlord W2), `GET /api/requests` and five taps in `coord/requestRoutes.ts`,
+    // session-gated and NOT EXEMPT, no box token: the HTTP half 409 -> 415, the gated count 266 -> 272 (415 - 143), the
+    // exempt-HTTP count stays 143.
+    expect(ROUTES.length).toBe(418);
     expect(scanRoutes('laneModelsRoutes.ts').length).toBe(1);
     expect(scanRoutes('coord/delegationBackfillRoutes.ts').length).toBe(2);
     expect(scanRoutes('coord/approvalCensusRoutes.ts').length).toBe(1);
@@ -1228,7 +1233,7 @@ describe('the scanner is COMPLETE — measured against Fastify\'s own route tabl
     const w = await openApp(); app = w.app;
     const real = realRouteTable(app);
     expect([...real].filter((r) => r.startsWith('UNPARSED'))).toEqual([]);
-    // 412 scanned + the static wildcard when the bundle is built.
+    // 418 scanned + the static wildcard when the bundle is built.
     // (59 stood here across several waves; the account-pools merge is where
     // it was finally re-measured, not where it went stale.)
     expect(real.size).toBe(ROUTES.length + (HAS_PWA ? 1 : 0));
@@ -2027,6 +2032,10 @@ describe('with CCRC_AUTH off — the shipped default', () => {
     // The label card doors (Overlord W2 label queue): the account gate with `cap: null` and no step-up, refused while sign-in is off
     // before any read, so dark each answers `auth-off` (501): BY DESIGN (index F14: a label comes from an event under the cookie).
     'GET /api/labels', 'POST /api/labels/:id',
+    // The operator's request hand back (Overlord W2 operator request doors, OD4): the account gate with `cap: null` and a step-up,
+    // so dark it answers `auth-off` (501) and armed with a session that has not stepped up `step-up-required` (403): BY DESIGN.
+    // Its four sibling taps take the gate with no step-up, and with no store both their answers are 501, so they stay compared.
+    'POST /api/requests/:id/hand-back',
     // Kit's layer and source writes take the account gate with `cap: null`: dark they answer `auth-off` (501), but an
     // authenticated request without a body reaches validation (400). They still take the anonymous probe below.
     // The seed apply stays in the comparison: the sweep's fleet does not advertise its cap, so dark `auth-off` and
@@ -2122,6 +2131,7 @@ describe('with CCRC_AUTH off — the shipped default', () => {
       'POST /api/overlord/restore/confirm',
       'POST /api/overlord/witness',
       'POST /api/programmes/:slug/coordinator',
+      'POST /api/requests/:id/hand-back',
       'PUT /api/decision-model/key',
       'PUT /api/flows/:id/draft',
       'PUT /api/flows/default',
@@ -2138,7 +2148,7 @@ describe('with CCRC_AUTH off — the shipped default', () => {
   });
 
   it('the gate changes the status of EXACTLY the gated routes, and of nothing else', async () => {
-    // THE PROPERTY, in one loop over all 409 HTTP routes, with THREE probes each:
+    // THE PROPERTY, in one loop over all 415 HTTP routes, with THREE probes each:
     // dark, armed-anonymous, and armed-with-a-live-session. Comparing dark
     // against AUTHENTICATED is what makes this a real status assertion for the
     // gated routes too (review R1) — the earlier version asserted only
@@ -2202,7 +2212,7 @@ describe('with CCRC_AUTH off — the shipped default', () => {
           }
 
           // 3. Armed WITH a live session: identical to dark, for every route that
-          //    is not itself flag-aware — the assertion that covers all 409 HTTP routes, not the 143 exempt.
+          //    is not itself flag-aware — the assertion that covers all 415 HTTP routes, not the 143 exempt.
           //    (Both counts are derived and checked against this very sentence at the
           //    bottom of this file. They read fifty-five and fifteen for several builds
           //    after the tree had grown past both — D-1223.)

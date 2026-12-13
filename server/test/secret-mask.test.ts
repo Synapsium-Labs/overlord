@@ -1285,6 +1285,9 @@ describe('the rulings: every egress of session-derived text goes through the mas
     // The sign-in's status (accounts plan Task A21, D-7792): the helper's file is session-writable, so after N2 the answer
     // is masked and one the mask changed is refused `auth-url-untrusted`.
     '/api/accounts/:id/auth': /authAnswerMasked\(verdict\.answer, deps\.mask\)/,
+    // The operator's requests read (Overlord W2 operator request doors, plan §5): each row's news line, the one stored text a row
+    // carries, is masked before it leaves; every other field is an id, a closed word, a time or the revision.
+    '/api/requests': /news: row\.news === null \? null : deps\.masker\.maskText\(row\.news\)/,
   };
   /** Carries no session-derived text: path → why. */
   const EXEMPT: Record<string, string> = {

@@ -340,10 +340,18 @@ const LABEL_DOORS = ['/api/labels', '/api/labels/:id'];
  *  registrations less its one lane, the read, in both directions below. It consults no box token and sits in no EXEMPT row. */
 const ACT_DOORS = ['/api/acts/:id/seen'];
 
+/** The operator's request doors (Overlord W2, plan `w2-operator-request-doors.md` §6, OD11), registered from `coord/requestRoutes.ts`
+ *  beside the coordinator's four box-token lanes: the requests read and the five taps, behind the session gate (the taps behind the
+ *  account gate, hand back with its step-up), no box token, in no EXEMPT row. Hand-kept for the NAMES only, beside
+ *  `OVERLORD_OPERATOR_DOORS`: the describe below compares them with the file's registrations less its lanes, in both directions. */
+const OVERLORD_REQUEST_DOORS = ['/api/requests', '/api/requests/:id/answer', '/api/requests/:id/confirm',
+  '/api/requests/:id/withdraw', '/api/requests/:id/take', '/api/requests/:id/hand-back'];
+
 /** Every session-only route the bullet must describe as carrying no box token. */
 const SESSION_ONLY_ALL = [...SESSION_ONLY_DOORS, KICKOFF, ARCHIVE, DIGEST_CORRECT, PROMPT, ...LEDGER_OPERATOR_DOORS, ...UPDATE_DOORS, ...TOKEN_DOORS,
   ...CONTINUITY_SESSION_DOORS, ...OVERLORD_OPERATOR_DOORS, ...NAME_LIST_DOORS, ...QUIZ_SESSION_DOORS,
-  ...DECISION_MODEL_DOORS, ...DELEGATION_BACKFILL_DOORS, ...MODELS_DOORS,...APPROVAL_CENSUS_DOORS, ...LABEL_DOORS, ...ACT_DOORS];
+  ...DECISION_MODEL_DOORS, ...DELEGATION_BACKFILL_DOORS, ...MODELS_DOORS,...APPROVAL_CENSUS_DOORS, ...LABEL_DOORS, ...ACT_DOORS,
+  ...OVERLORD_REQUEST_DOORS];
 
 /** Number words, index-addressed. Starts the SCAN at `two` for the same reason
  *  `coord-pause-route.test.ts`'s `CARD_RE` does: `one` and `zero` are ordinary
@@ -667,7 +675,8 @@ describe('the box-token surface is derived, and no prose site under-claims it', 
     // …and the coordinator's request doors' four (Overlord W2 coordinator doors).
     expect(REQUEST_LANES, 'coord/requestRoutes.ts lost a box-token lane, or gained a door with no census row')
       .toEqual(['POST /api/requests/:id/ack', 'POST /api/requests/:id/decline', 'POST /api/requests/:id/blocked', 'POST /api/requests/:id/failed']);
-    expect(registrationsIn(REQUEST_SRC).map((r) => r.key), 'coord/requestRoutes.ts registers a route that is not a box-token lane')
+    // Its other registrations are the operator's request doors, held by OVERLORD_REQUEST_DOORS' own describe below.
+    expect(registrationsIn(REQUEST_SRC).map((r) => r.key).filter((k) => !OVERLORD_REQUEST_DOORS.includes(k.slice(k.indexOf(' ') + 1))), 'coord/requestRoutes.ts registers a route that is not a box-token lane')
       .toEqual(REQUEST_LANES);
     // …and the act read's one (Overlord W2, act reads A): the Seen door beside it consults no token.
     expect(ACT_LANES, 'coord/overlordActRoutes.ts lost its box-token lane, or gained a door with no census row')
@@ -734,6 +743,18 @@ describe('the box-token surface is derived, and no prose site under-claims it', 
     expect(lanesIn(OVERLORD_SRC), 'a designation door consults the box token — they are the operator\'s').toEqual([]);
     for (const key of regs) expect(GATE_SRC, `${key} is EXEMPT — the operator's doors sit behind the auth gate`).not.toContain(`  ['${key}',`);
     for (const door of OVERLORD_OPERATOR_DOORS) {
+      expect(ALL_LANES.map((k) => k.slice(k.indexOf(' ') + 1)), `${door} consults the box token — it is the operator's door`).not.toContain(door);
+    }
+  });
+
+  it('OVERLORD_REQUEST_DOORS is exactly the rest of what the request doors file registers, in both directions; none is a lane or EXEMPT', () => {
+    const rest = registrationsIn(REQUEST_SRC).map((r) => r.key).filter((k) => !REQUEST_LANES.includes(k));
+    expect(rest.map((k) => k.slice(k.indexOf(' ') + 1)).sort(),
+      'coord/requestRoutes.ts and OVERLORD_REQUEST_DOORS disagree — a door was registered, or a name listed, on one side only')
+      .toEqual([...OVERLORD_REQUEST_DOORS].sort());
+    expect(rest.length, 'the operator\'s request doors are six registrations: the read and five taps').toBe(6);
+    for (const key of rest) expect(GATE_SRC, `${key} is EXEMPT — the operator's doors sit behind the auth gate`).not.toContain(`  ['${key}',`);
+    for (const door of OVERLORD_REQUEST_DOORS) {
       expect(ALL_LANES.map((k) => k.slice(k.indexOf(' ') + 1)), `${door} consults the box token — it is the operator's door`).not.toContain(door);
     }
   });
