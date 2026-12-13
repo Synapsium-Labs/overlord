@@ -331,3 +331,35 @@ export function requestGroupOfCases(m: OperatorRequestTaps): Record<string, Suit
     },
   };
 }
+
+type OrderRow = Parameters<OperatorRequestTaps['requestListOrder']>[0];
+
+export function requestListOrderCases(m: OperatorRequestTaps): Record<string, SuiteCase> {
+  const r = (id: number, state: string, group: RequestGroup, lastNewsAt: number | null = null): OrderRow =>
+    ({ id, state, group, lastNewsAt });
+  const order = (rows: OrderRow[]): number[] => [...rows].sort(m.requestListOrder).map((x) => x.id);
+  return {
+    'the open requests come before the ended ones, whatever their group': () => {
+      expect(order([r(1, 'done', 'review', 900), r(2, 'routed', 'idle', 10)])).toEqual([2, 1]);
+      expect(order([r(3, 'failed', 'needs-you'), r(4, 'blocked', 'done')])).toEqual([4, 3]);
+    },
+    'a state word this build lacks counts as open': () => {
+      expect(order([r(5, 'dropped', 'needs-you', 50), r(6, 'brand-new', 'idle', 1)])).toEqual([6, 5]);
+    },
+    'within a part, by group in REQUEST_GROUPS order': () => {
+      expect(order([r(1, 'routed', 'idle', 900), r(2, 'in-progress', 'working', 800), r(3, 'routed', 'landing', 1),
+        r(4, 'routed', 'review', 2), r(5, 'needs-you', 'needs-you', 3)])).toEqual([5, 4, 3, 2, 1]);
+    },
+    'within a group, the newest news first, and none last': () => {
+      expect(order([r(1, 'routed', 'idle', 100), r(2, 'routed', 'idle', 300), r(3, 'routed', 'idle', null),
+        r(4, 'routed', 'idle', 200)])).toEqual([2, 4, 1, 3]);
+    },
+    'news at zero still sorts above none': () => {
+      expect(order([r(2, 'routed', 'idle', null), r(1, 'routed', 'idle', 0)])).toEqual([1, 2]);
+    },
+    'a tie on news falls to the newest id': () => {
+      expect(order([r(1, 'routed', 'idle', 50), r(3, 'routed', 'idle', 50), r(2, 'routed', 'idle', 50)])).toEqual([3, 2, 1]);
+      expect(order([r(7, 'done', 'done'), r(9, 'done', 'done')])).toEqual([9, 7]);
+    },
+  };
+}

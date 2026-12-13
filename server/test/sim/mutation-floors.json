@@ -602,5 +602,6 @@
   "pwa/src/overlord/startLine.ts#laneArmKeyOf": 1,
   "server/src/coord/operatorRequestTaps.ts#operatorTapPlan": 1,
   "server/src/coord/operatorRequestTaps.ts#racedActOutcomes": 1,
-  "server/src/coord/operatorRequestTaps.ts#requestGroupOf": 1
+  "server/src/coord/operatorRequestTaps.ts#requestGroupOf": 1,
+  "server/src/coord/operatorRequestTaps.ts#requestListOrder": 1
 }

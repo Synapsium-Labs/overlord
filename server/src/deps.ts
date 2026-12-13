@@ -63,6 +63,7 @@ import type { LinearRateService } from './linear/rate.js';
 import type { LinearRefresher } from './linear/refresher.js';
 import type { PerfRecorder } from './perf/recorder.js';
 import type { IsolationReader } from './isolationFacts.js';
+import type { ActJournalPort } from './coord/overlordActsStore.js';
 import type { readActHeadAnswer } from './coord/overlordActHeadLane.js';
 import type { ReviewFs, ReviewStore } from './review/store.js';
 import type { ResponseStamp } from '../../shared/responses.js';
@@ -293,6 +294,9 @@ export interface Deps {
   /** The isolation word's one reader (Overlord W1, §7.4, H28), built once in `index.ts` over the server's boot facts and the
    *  live fleet state. Absent (a test, a script): the ladder's `shared-user` input reads `unmeasured: not-wired`, which caps. */
   isolation?: IsolationReader;
+  /** The act journal's port, set once by `index.ts`. Absent in a narrow test, and then the operator's request doors answer
+   *  `not-configured`. */
+  actJournal?: ActJournalPort;
   ladderServerCaps?: readonly string[];
   /** The sandbox settle step's test seams (W1 sandbox B, review 3325 F4 and F6): isolated own lists in place of the release's
    *  (`CLAUDE_CODE_OWN_LISTS`, which lists no build), and a completion signal per settle. Absent: the release's lists, no signal. */

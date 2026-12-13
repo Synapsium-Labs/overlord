@@ -8,7 +8,7 @@
 // overturned). `requestGroupOf` is Table 3: the group a request shows in on the home, or null when it ended long enough ago to
 // leave the operator's list. A stored state or `takenFrom` word may be one this build lacks, so each is guarded and none throws.
 import {
-  OPERATOR_REQUEST_NOTES, REQUEST_DONE_SHOWN_MS, REQUEST_TRANSITIONS, TAP_INTENT_STATES, isRequestState, isTerminalRequestState, movesOfDoor,
+  OPERATOR_REQUEST_NOTES, REQUEST_DONE_SHOWN_MS, REQUEST_GROUPS, REQUEST_TRANSITIONS, TAP_INTENT_STATES, isRequestState, isTerminalRequestState, movesOfDoor,
   type OperatorRequestDoor, type OperatorTapOutcome, type OperatorTapRefusalDetail, type RequestGroup, type RequestMove,
   type RequestMoveReason, type RequestState,
 } from '../../../shared/overlordRequests.js';
@@ -99,4 +99,17 @@ export function requestGroupOf(row: GroupRow, runStates: readonly string[], now:
   if (s === 'done' || s === 'failed' || s === 'dropped') return 'done';
   // 7. a state word this build lacks is never dropped from view
   return 'idle';
+}
+
+export interface ListOrderRow { readonly state: string; readonly group: RequestGroup; readonly lastNewsAt: number | null; readonly id: number }
+
+/** The requests read's order (plan §5), as a sort comparator: the open requests first, then the ended ones (a state word this build
+ *  lacks counts as open); within each part by group in `REQUEST_GROUPS` order, then the newest news first (none last), then the
+ *  newest id. */
+export function requestListOrder(a: ListOrderRow, b: ListOrderRow): number {
+  const ended = (s: string): number => (isRequestState(s) && isTerminalRequestState(s) ? 1 : 0);
+  return ended(a.state) - ended(b.state)
+    || REQUEST_GROUPS.indexOf(a.group) - REQUEST_GROUPS.indexOf(b.group)
+    || (b.lastNewsAt ?? -1) - (a.lastNewsAt ?? -1)
+    || b.id - a.id;
 }

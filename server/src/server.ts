@@ -77,6 +77,7 @@ import { Viewers } from './viewer.js';
 import { MAIL_TOKEN_HEADER, checkMailToken } from './coord/token.js';
 import { registerCoordRoutes, sendCloseOutcome, type OperatorDoorWiring } from './coord/routes.js';
 import { registerLedgerOperatorRoutes, waitingViewOf } from './coord/ledgersRoutes.js';
+import { registerOperatorRequestRoutes } from './coord/requestRoutes.js';
 import { registerDecisionModelRoutes } from './coord/decisionModelRoutes.js';
 import { registerLabelCardRoutes } from './coord/labelCardRoutes.js';
 import { registerDocCommentsRoutes } from './coord/docCommentsRoutes.js';
@@ -3336,6 +3337,9 @@ export async function buildServer(deps: Deps, bus = new Bus(), watcher?: FleetWa
       registryUuidOf: (s: string) => registryUuidOf(deps.io, deps.cfg, s),
       registryRowOf: (s: string) => registryRowOf(deps.io, deps.cfg, s) } }),
   });
+  // The operator's request doors (Overlord W2): five taps behind the account gate and the requests read.
+  registerOperatorRequestRoutes(app, { coord: deps.coord, gate: accountGate, identity, journal: deps.actJournal,
+    masker: deps.masker ?? SHAPE_ONLY_MASKER, emitRequests: () => { bus.emit('requests'); }, now: () => deps.time.clock.wall() });
 
   /**
    * `POST /api/digest/correct` (spec §10, D-5300): the operator's correction of one digest line, `{rowKind, id,

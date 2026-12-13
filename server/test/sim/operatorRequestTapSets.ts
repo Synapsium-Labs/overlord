@@ -7,7 +7,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { MutantSet } from './mutate.js';
 import {
-  operatorTapPlanCases, racedActOutcomesCases, requestGroupOfCases, type OperatorRequestTaps,
+  operatorTapPlanCases, racedActOutcomesCases, requestGroupOfCases, requestListOrderCases, type OperatorRequestTaps,
 } from '../operatorRequestTapCases.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
@@ -87,9 +87,21 @@ const GROUP_SET = set(requestGroupOfCases, [
   { id: 'G14 needs-you is not first: runs win', old: ROW1G + ROW2G, new: ROW2G + ROW1G },
 ]);
 
+const ORDER_SET = set(requestListOrderCases, [
+  { id: 'L1 ended requests first', old: 'return ended(a.state) - ended(b.state)', new: 'return ended(b.state) - ended(a.state)' },
+  { id: 'L2 no open-then-ended part', old: 'return ended(a.state) - ended(b.state)\n    || ', new: 'return ' },
+  { id: 'L3 an unknown state counts as ended', old: '(isRequestState(s) && isTerminalRequestState(s) ? 1 : 0)', new: '(isRequestState(s) && !isTerminalRequestState(s) ? 0 : 1)' },
+  { id: 'L4 groups reversed', old: 'REQUEST_GROUPS.indexOf(a.group) - REQUEST_GROUPS.indexOf(b.group)', new: 'REQUEST_GROUPS.indexOf(b.group) - REQUEST_GROUPS.indexOf(a.group)' },
+  { id: 'L5 no group order', old: '    || REQUEST_GROUPS.indexOf(a.group) - REQUEST_GROUPS.indexOf(b.group)\n', new: '' },
+  { id: 'L6 oldest news first', old: '(b.lastNewsAt ?? -1) - (a.lastNewsAt ?? -1)', new: '(a.lastNewsAt ?? -1) - (b.lastNewsAt ?? -1)' },
+  { id: 'L7 none counts as zero', old: '(b.lastNewsAt ?? -1) - (a.lastNewsAt ?? -1)', new: '(b.lastNewsAt ?? 0) - (a.lastNewsAt ?? 0)' },
+  { id: 'L8 oldest id first', old: '|| b.id - a.id;', new: '|| a.id - b.id;' },
+]);
+
 /** One entry per decider, keyed `<path>#<function>`; `mutation-floors.test.ts` spreads it into `MUTANT_SETS`. */
 export const OPERATOR_REQUEST_TAP_MUTANT_SETS: Record<string, MutantSet<never>> = {
   [`${KEY}#operatorTapPlan`]: PLAN_SET as MutantSet<never>,
   [`${KEY}#racedActOutcomes`]: OUTCOME_SET as MutantSet<never>,
   [`${KEY}#requestGroupOf`]: GROUP_SET as MutantSet<never>,
+  [`${KEY}#requestListOrder`]: ORDER_SET as MutantSet<never>,
 };

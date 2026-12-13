@@ -34,7 +34,8 @@ export interface RowReading { readonly listedAt: number }
  * Build 7 — see `FleetWatcher.emitRuns`), 'coord' (CoordStatus, Build 4 — see
  * `FleetWatcher.emitCoord`), 'session:<id>' (SessionStreamMsg), 'answered:<id>' (Dialog | null),
  * 'pane:<id>' / 'hook:<id>' (the watcher's per-tick readings, for a session's feed), 'row:<id>' (the row changed), 'waiting' (no payload: the
- * programme ledgers changed, PL3; the live frame's listener re-reads the list, PL4).
+ * programme ledgers changed, PL3; the live frame's listener re-reads the list, PL4), 'requests' (no payload: a request moved or a raced
+ * act's outcome was written, the operator's request doors).
  */
 export class Bus extends EventEmitter {
   constructor() {
@@ -62,6 +63,9 @@ export class Bus extends EventEmitter {
   override emit(event: 'delegation', delegation: DelegationProjectionWire | null): boolean;
   /** Programme ledgers (PL3): an item, the spec pin or a modification was written. No payload; a listener re-reads. */
   override emit(event: 'waiting'): boolean;
+  /** The operator's request doors (Overlord W2, OD12): a request moved, or a raced act's outcome was written. No payload; the
+   *  home's Requests part re-reads `GET /api/requests`. */
+  override emit(event: 'requests'): boolean;
   override emit(event: SessionEventName, msg: SessionStreamMsg): boolean;
   override emit(event: AnsweredEventName, next: Dialog | null): boolean;
   override emit(event: PaneEventName, reading: PaneReading): boolean;
@@ -79,6 +83,7 @@ export class Bus extends EventEmitter {
   override on(event: 'pools', listener: (pools: ProjectPoolsWire) => void): this;
   override on(event: 'delegation', listener: (delegation: DelegationProjectionWire | null) => void): this;
   override on(event: 'waiting', listener: () => void): this;
+  override on(event: 'requests', listener: () => void): this;
   override on(event: SessionEventName, listener: (msg: SessionStreamMsg) => void): this;
   override on(event: AnsweredEventName, listener: (next: Dialog | null) => void): this;
   override on(event: PaneEventName, listener: (reading: PaneReading) => void): this;
@@ -96,6 +101,7 @@ export class Bus extends EventEmitter {
   override off(event: 'pools', listener: (pools: ProjectPoolsWire) => void): this;
   override off(event: 'delegation', listener: (delegation: DelegationProjectionWire | null) => void): this;
   override off(event: 'waiting', listener: () => void): this;
+  override off(event: 'requests', listener: () => void): this;
   override off(event: SessionEventName, listener: (msg: SessionStreamMsg) => void): this;
   override off(event: AnsweredEventName, listener: (next: Dialog | null) => void): this;
   override off(event: PaneEventName, listener: (reading: PaneReading) => void): this;

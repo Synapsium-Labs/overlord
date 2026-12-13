@@ -21,8 +21,9 @@ export const REQUEST_MOVE_CALLERS: Readonly<Record<string, readonly RequestActor
   'server/src/coord/doneTestLane.ts': ['server'],
   // Overlord W2, the follow-up (plan w2-follow-up.md Task 5, F3, F4): a lane file, whose one move is the server's `needs-you`.
   'server/src/coord/followUpLane.ts': ['server'],
-  // The coordinator's request doors (Overlord W2 coordinator doors): the owner, with one recorded carve-out below.
-  'server/src/coord/requestRoutes.ts': ['owner'],
+  // The coordinator's request doors (Overlord W2 coordinator doors): the owner, with one recorded carve-out below; and the
+  // operator's request doors (Overlord W2 operator doors), which pass 'operator'.
+  'server/src/coord/requestRoutes.ts': ['owner', 'operator'],
 };
 
 /** A recorded carve-out: a file whose row does not allow an actor, but which may make EXACTLY `count` calls that pass it, for the

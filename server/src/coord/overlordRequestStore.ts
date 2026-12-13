@@ -185,6 +185,12 @@ export function openRequests(db: DatabaseSync): readonly RequestRow[] {
     .map(rowOf).filter((r) => !(isRequestState(r.state) && isTerminalRequestState(r.state)));
 }
 
+/** Every request row, ordered by id, ended ones too: the operator's requests read (Overlord W2, the operator's request doors) cuts
+ *  it in L1 (`requestGroupOf`'s seven-day row). Throws on an unreadable database. */
+export function allRequests(db: DatabaseSync): readonly RequestRow[] {
+  return (db.prepare(`SELECT ${ROW_COLS} FROM overlord_requests ORDER BY id`).all() as Record<string, unknown>[]).map(rowOf);
+}
+
 export function highestRequestId(db: DatabaseSync): number | null {
   return num((db.prepare('SELECT max(id) AS m FROM overlord_requests').get() as { m: unknown }).m);
 }
