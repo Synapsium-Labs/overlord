@@ -321,7 +321,9 @@ cause clears, the lane resumes from its receipts and mails the coordinator once.
 
 A pause never sends the scope to Linear. `trackerScopeOf` answers `not-scoped`, `scoped`, `off` or `unreadable`. The
 Linear sync and the Linear verbs treat `off` and `unreadable` as `scoped` for the programme they are asked about, so
-they skip it. Dispatch refuses all three (section 7.2). A missing or unreadable tracker key changes nothing on the
+they skip it. Engineering dispatch refuses all three (section 7.2); the one exception is the report-only review of
+an already-admitted work run during the off drain, which section 7.2 allows and an unreadable scope or the floor build
+still refuses. A missing or unreadable tracker key changes nothing on the
 Linear side.
 
 **Zero Linear traffic, and where the proof applies.** The proof covers the pilot's isolated scope: a programme in a
@@ -747,6 +749,9 @@ reads the work run's branch in its own worktree and mails one report, as review 
   evidence when the review closes (section 6).
 - **While the scope is on**, such a review is dispatched like any review run. A paused lane does not hold it, since
   it makes no tracker call (section 4.2).
+- **Its evidence is never dropped or redirected.** When the lane is paused, the review's `review` evidence is queued
+  durably on that exact work run and kept through the off drain, then delivered when the lane resumes on a verified
+  key. It is never discarded, never sent for another run and never sent to Linear.
 - **While the scope is off and draining, on a drain-capable build**, it is the one dispatch the scope still allows:
   the read-only review of an already-admitted work run that still holds the off drain (section 4.1), a run waiting
   at `awaiting-review` among them. So turning off never strands a run waiting for its review. A review of a work
@@ -1081,6 +1086,7 @@ The acceptance list, each against the fake tracker in CI, and once against the r
 | No dispatch without a bound item | A `Proposed` ticket whose draft is pending: refused `tracker-item-unbound`, and no tracker call. A ticket whose item the fake tracker has filed but ccrc has not yet attached: refused the same. A run of the programme opened with no ticket, and one whose ticket has no binding: refused the same. Each again with the lane paused: still refused `tracker-item-unbound`, never dispatched as local work. No operator item and no session-gated door is involved in any of them |
 | A review run rides its exact admitted work run | Scope `on`: a review run of a work run that consumed an admission dispatches with no admission call, and its scope, binding and revision are the work run's; a review body naming another binding or revision changes none of them. A review whose parent is another programme's run, a run with no consumed admission, or no run, is refused `tracker-item-unbound` |
 | Off never strands a review | Scope `off` and draining, on a drain-capable build: a review of an admitted work run waiting at `awaiting-review` in the drain is dispatched, makes no tracker call, and the drain completes once that run ends. In the same state: an engineering dispatch is refused `tracker-scope-off`; a review whose parent is unrelated or not admitted is refused `tracker-item-unbound`; one whose parent has left the drain, or any after the drain, is refused `tracker-scope-off` |
+| A paused lane keeps a review's evidence | Pause the lane, then close a review of an admitted work run: its `review` evidence is queued on that exact work run, survives a restart and the off drain, is sent once when the lane resumes on a verified key, and is never sent for another run or to Linear |
 | No review exception on an unreadable scope or the floor | With the scope row unreadable, a review of an admitted work run is refused `tracker-scope-unreadable`. On the guard floor build, with a scope row `on`, `off` or unreadable, a review run is refused `tracker-admission-unsupported` |
 | A paused lane refuses scoped engineering dispatch | Pause the lane, then dispatch a `Planned` ticket: refused `tracker-admission-pending`, no call. Pause it between admission and the transaction: no launch. A review of an admitted work run is still dispatched, with no call |
 | A newer revision before the transaction stops launch | Admit at r, record r+1, then run the transaction. Assert `tracker-revision-stale`, the run undispatched and no brief sent |
@@ -1251,12 +1257,9 @@ The joint approval is still held until the tracker side's held-out review of the
    *Recommended: yes. To go below the floor, retire the scope first.*
 6. **Tracker text in a public project.** *Recommended: never in branch names, commits or PR bodies.*
 
-**For the tracker side to check in its review** (two small choices this revision made on its own):
-
-- A scope, binding or revision in a review run's own dispatch body is not read, rather than refused. The values come
-  from the work run's consumed attempt either way.
-- A paused lane does not hold a review run, which makes no tracker call. Its `review` evidence waits for the lane to
-  resume, as all evidence does.
+**Settled in the cross-check:** a scope, binding or revision in a review run's own dispatch body is not read; the
+values come from the work run's consumed attempt. A paused lane does not hold an already-admitted review; its
+`review` evidence is queued durably on that work run and delivered when the lane resumes.
 
 ### Later
 
