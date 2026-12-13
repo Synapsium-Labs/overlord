@@ -250,11 +250,13 @@ export const ASK_GOALS_CONFLICT_SET: MutantSet<OverlapsLaneModule> = {
       new: "      if (check !== undefined && check.outcome !== 'answered') console.warn(`ccrc-server: overlaps: ${ASK_ROW}: 1 of 1 ask(s) not answered (${check.outcome} 1); no pair moved`);" },
     { id: 'LA-2', old: 'of ${plan.asks.length + plan.unmeasured} ask(s)', new: 'of ${plan.asks.length} ask(s)' },
     { id: 'LA-3', old: '  if (missed.length > 0) {', new: '  if (missed.length > plan.unmeasured) {' },
-    { id: 'LA-4', old: 'ask.stateHash(`pair:${key}#${episode}`).slice(0, GOALS_ASK_TOKEN_HEX)', new: '`pair:${key}#${episode}`' },
+    // LA-4 and LA-8 aim at the lane's call to `overlaps.ts#goalsAskToken`, which the label queue's PR B extracted so its reader
+    // recomputes the token the lane writes: LA-4 drops the hash, LA-8 cuts the token short.
+    { id: 'LA-4', old: 'goalsAskToken((s) => ask.stateHash(s), key, episode)', new: 'goalsAskToken((s) => String(s), key, episode)' },
     { id: 'LA-5', old: "try { row = ask.arming(ASK_ROW).mode; } catch { row = 'unreadable'; }", new: "row = 'shadow';" },
     { id: 'LA-6', old: "if (check !== undefined && check.outcome !== 'answered')", new: 'if (check !== undefined)' },
     { id: 'LA-7', old: 'if (plan.unmeasured > 0) missed.push(', new: 'if (plan.unmeasured > 99) missed.push(' },
-    { id: 'LA-8', old: '.slice(0, GOALS_ASK_TOKEN_HEX)', new: '.slice(0, 8)' },
+    { id: 'LA-8', old: 'goalsAskToken((s) => ask.stateHash(s), key, episode);', new: 'goalsAskToken((s) => ask.stateHash(s), key, episode).slice(0, 8);' },
     // Fix round 2 (review 4295 A): the guard `ask-plan-never-fails-the-pass` unwrapped, so a plan that throws fails the pass.
     { id: 'LA-9', old: '  try { plan = goalsConflictAsks(opened, row, goalsOf, tokenOf); } catch {',
       new: '  plan = goalsConflictAsks(opened, row, goalsOf, tokenOf); if (plan === undefined) {' },

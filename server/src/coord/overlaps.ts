@@ -512,6 +512,12 @@ export function relayConflictVerdict(
 
 /** The length, in hex characters, of the signal's token: 64 bits of a hash of `pair:<key>#<episode>`. */
 export const GOALS_ASK_TOKEN_HEX = 16;
+/** The signal's token: the first `GOALS_ASK_TOKEN_HEX` hex of the caller's hash port over `pair:<key>#<episode>`. One definition:
+ *  the arm writes it into the ask's signal, and the label queue's `operator-answer` reader joins a record back to the episode it
+ *  was asked under by it (label queue PR B, Task 7). */
+export function goalsAskToken(hash: (state: unknown) => string, key: string, episode: number): string {
+  return hash(`pair:${key}#${episode}`).slice(0, GOALS_ASK_TOKEN_HEX);
+}
 /** The `goals.conflict` row's state as the arm read it; a read that threw is `unreadable`. */
 export type AskRowRead = DecisionRowMode | 'unreadable';
 /** One programme's goals as the ask sends them (`CoordStore#goalsFor`'s `inShort` and stored `doneWhen`). */

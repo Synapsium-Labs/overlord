@@ -97,7 +97,7 @@ interface PairDbRow {
   ruledAt: number | null; ruledBy: string | null;
 }
 
-function rulingOf(r: PairDbRow): StandingPairRow['ruled'] {
+function rulingOf(r: Pick<PairDbRow, 'ruled' | 'ruledAt' | 'ruledBy'>): StandingPairRow['ruled'] {
   if (r.ruled === null && r.ruledAt === null && r.ruledBy === null) return null;
   if (r.ruled === null || !isGoalConflictChoice(r.ruled) || r.ruledAt === null || r.ruledBy === null) return 'unreadable';
   return { choice: r.ruled, at: r.ruledAt, by: r.ruledBy };
@@ -131,6 +131,15 @@ export function standingPairs(db: DatabaseSync): StandingPairsRead {
   } catch (e) {
     return { ok: false, detail: detailOf(e) };
   }
+}
+
+/** Every episode of one pair key, oldest first, each with its ruling through `rulingOf`; a closed episode keeps its ruling (label
+ *  queue PR B, Task 7: the `goals.conflict` row's `operator-answer` reader joins a record to the episode it was asked under). A
+ *  read that fails throws: the label port reads a throw as unmeasured, never as no episode. */
+export function pairEpisodeRulings(db: DatabaseSync, key: string): readonly { episode: number; ruled: StandingPairRow['ruled'] }[] {
+  const rows = db.prepare('SELECT episode, ruled, ruledAt, ruledBy FROM programme_pairs WHERE pairKey = ? ORDER BY episode')
+    .all(key) as unknown as Pick<PairDbRow, 'episode' | 'ruled' | 'ruledAt' | 'ruledBy'>[];
+  return rows.map((r) => ({ episode: r.episode, ruled: rulingOf(r) }));
 }
 
 /** The highest episode the table holds for each key, closed ones included. */
