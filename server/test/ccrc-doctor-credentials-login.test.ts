@@ -134,13 +134,18 @@ type Case = {
 
 /** Account health's answer for an upstream row `claude`: true when it refused it as a login lane. */
 function healthSaysLogin(c: Case): boolean {
-  return healthRun(c).stderr.match(/claude: refused — OAuth usage probe has no declared setup-token credential/) !== null;
+  const r = healthRun(c);
+  // A pass that hung past its bound answers nothing on stderr, which every row expecting `false` would read as a pass.
+  expect(r.timedOut, `account health did not return within ${HEALTH_RUN_MS} ms, so it answered nothing`).toBe(false);
+  return r.stderr.match(/claude: refused — OAuth usage probe has no declared setup-token credential/) !== null;
 }
 
 /** A health pass's own bound (a hung probe is cut off here), and the explicit per-test timeout that stays above it: the suite's
  *  default is 20 s on Linux, shorter than this bound. */
 const HEALTH_RUN_MS = 60_000;
 const PROBE_TEST_MS = scaled(HEALTH_RUN_MS + 30_000);
+/** A case runs a health pass and then a doctor pass, which has no bound of its own beyond its 30 s login probe. */
+const CASE_TEST_MS = scaled(HEALTH_RUN_MS + 90_000);
 
 /** One account-health pass over a fixture HOME built from the case; `bin` plants extra stubs in the HOME's `.local/bin` (first on
  *  PATH) before it runs; `timeoutMs` bounds the run (default `HEALTH_RUN_MS`) and `timedOut` says it was cut off. */
@@ -212,7 +217,7 @@ describe('the doctor and account health read the same login lane', () => {
       expect(health, 'account health').toBe(expected);
       expect(doctor, 'doctor').toBe(expected);
       expect(health, 'the two deciders agree').toBe(doctor);
-    });
+    }, CASE_TEST_MS);
   }
 
   it('the two probe bounds are the same number, and the setup finish asks the same decider as the doctor', () => {
@@ -290,7 +295,7 @@ describe('account health: the login probe\'s deadline watcher (D-9619)', () => {
     const alive = stillAlive(pids);
     reap(alive);
     expect(alive, 'a process the probe started is still running after it returned').toEqual([]);
-  });
+  }, PROBE_TEST_MS);
 
   it('the deadline stops the launcher AND what the launcher started, not only the launcher\'s own pid', () => {
     // A launcher that starts a child and waits on it, so killing the launcher's pid alone orphans the child. The script runs
