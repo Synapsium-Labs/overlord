@@ -24,7 +24,7 @@ Measured on `main` at `911164e871`:
 | OD9: add `operator-took-it` to the reason words | It is in `REQUEST_MOVE_REASON_MAP` already | Read from there; no word added |
 | Request ids A: `insertSystemMailTx` gains `requestId` | It has it | The owner mail passes it |
 | OD10: `CoordStore#runsForRequest` and `#programmeCoordinator` | Both exist | Read through them; no reader added to `store.ts` |
-| §4: `setActOutcomeInTx` writes a raced act's outcome | It exists, with no caller, and takes the act journal's port (its append is the act reads' PR B) | Called with the server's act journal, carried into the doors through `Deps` (`operator-doors-wired-from-server-ts`) |
+| §4: `setActOutcomeInTx` writes a raced act's outcome | It exists, with no caller. Its signature takes the act journal's port, which it discards today (`void journal;`): the append is the act reads' PR B | Called with the server's act journal, carried into the doors through `Deps` (`operator-doors-wired-from-server-ts`) |
 | §3: register beside the coordinator's doors | `CallerIdentity` is built in `server.ts` after `registerCoordRoutes` runs | `registerOperatorRequestRoutes` lives in `requestRoutes.ts` and is called from `server.ts`, after the identity, beside `registerLedgerOperatorRoutes` (`operator-doors-wired-from-server-ts`) |
 
 ## What was built
@@ -33,12 +33,14 @@ Measured on `main` at `911164e871`:
   door's intent states, the fixed close notes, the fixed owner mail keyed by move (`OPERATOR_REQUEST_MAIL`), the request
   groups, the seven-day cut, the refusal detail (`raced` or `state`) with its runtime list, and the wire types of the
   answer and the read.
-- **L1, `server/src/coord/operatorRequestTaps.ts`:** `operatorTapPlan` (Table 2, first match), `racedActOutcomes`
-  (`concurred` or `superseded`, never `overturned`), `requestGroupOf` (Table 3, first match) and `requestListOrder` (the
-  read's order, `requests-read-order-in-l1`).
+- **L1, `server/src/coord/operatorRequestTaps.ts`:** `operatorTapPlan` (Table 2, first match; a `satisfied` plan says
+  whether it is row 1, a repeated tap, or row 2, the intent already held), `racedActOutcomes` (`concurred` or
+  `superseded`, never `overturned`; none for a refusal or a repeated tap), `requestGroupOf` (Table 3, first match) and
+  `requestListOrder` (the read's order, `requests-read-order-in-l1`).
 - **L3, `server/src/coord/operatorRequestFacts.ts`:** `tapFactsOf`, which composes `movesOf` and `actById`: whether the
-  owner acknowledged, the newest move, and the acts whose moves took the row past the tap's revision, settled and with no
-  outcome yet, whoever's move wrote them.
+  owner acknowledged (through the move writer's own `ownerAcknowledgedOf`, exported from the store), the newest move, and
+  the acts whose moves took the row past the tap's revision, settled and with no outcome yet, whoever's move wrote them,
+  each with its newest move's state.
 - **L4, `server/src/coord/requestRoutes.ts`:** `registerOperatorRequestRoutes`. Each tap asks the account gate first
   (hand back with the step-up), then parses `{revision}` and nothing else, then in one transaction reads the row and the
   facts, asks the deciders, moves through `planRequestMoveInTx` and `applyRequestMoveInTx` as `'operator'`, writes each raced
@@ -46,7 +48,8 @@ Measured on `main` at `911164e871`:
   commit it emits `requests` once when a move applied or an outcome was written. `GET /api/requests` sits behind the auth
   gate only. It lists every open request and every request ended in the last seven days, grouped and ordered in L1, with
   the news line masked.
-- **The store:** one reader, `allRequests`, in `overlordRequestStore.ts` (the table's one SQL owner).
+- **The store:** one reader, `allRequests`, in `overlordRequestStore.ts` (the table's one SQL owner), and the move writer's
+  acknowledge test exported as `ownerAcknowledgedOf`, which the writer itself now calls.
 - **The bus:** a `requests` topic with no payload.
 - **Wiring:** `Deps.actJournal`, set once in `index.ts`; the registration in `server.ts` (+4 lines).
 - **pwa:** `api.requests()` and `api.requestTap(id, door, revision)`, and `requestDoorRefusalText`, with one sentence per
@@ -54,17 +57,20 @@ Measured on `main` at `911164e871`:
 - **Censuses:** `OVERLORD_REQUEST_DOORS` in `box-token-census.test.ts`, checked against `requestRoutes.ts` less its four
   lanes in both directions and spread into `SESSION_ONLY_ALL`; `auth-gate.test.ts`'s counts (requestRoutes 4 to 10, routes
   412 to 418, HTTP 409 to 415, gated 266 to 272) and hand back in `FLAG_AWARE`; the read's inline mask in
-  `secret-mask.test.ts`; `'operator'` on `requestRoutes.ts`'s row of `request-move-callers.test.ts`; and the sentence in
-  `CLAUDE.md`'s box-token bullet, which the census checks.
+  `secret-mask.test.ts`; in `request-move-callers.test.ts`, `requestRoutes.ts`'s row stays `['owner']` and the taps' one
+  move call is an `'operator'` carve-out of count 1 (a file now holds a list of carve-outs, one per actor), so a
+  coordinator lane passing `'operator'` and a tap passing `'owner'` are both red; and the sentence in `CLAUDE.md`'s
+  box-token bullet, which the census checks.
 
 ## Deviations defined
 
 - **`operator-doors-wired-from-server-ts`** (the first issued number): the operator's request doors register from `server.ts`, through
   `registerOperatorRequestRoutes` in `requestRoutes.ts`, rather than from `registerCoordRoutes`. The reason is that
   `CallerIdentity` and the account gate are built after `registerCoordRoutes` runs. The act journal reaches them through
-  `Deps.actJournal`, which `index.ts` sets once. The outcome writer still applies inside the journal port's `apply()`, so
-  the outcome is a journalled write once act reads B makes that port append. Without a store or a journal, every door
-  answers `not-configured`.
+  `Deps.actJournal`, which `index.ts` sets once, because the outcome writer's signature takes that port
+  (`ActJournalPort | 'replay'`). The writer discards the port today and appends nothing, so an outcome is a row with no
+  journal record until act reads B makes the port append (see Known limits). The doors still require the port and fail
+  closed without it: without a store or a journal, every tap answers `not-configured`.
 - **`requests-read-order-in-l1`** (the second): the read's order (open before ended, then group order, then the newest
   news, then the newest id) is a fourth L1 decider, `requestListOrder`, with its own cases and eight mutants in
   `MUTANT_SETS` and its own floor. The plan wrote the order in prose for the route; deciding it in delivery code would
@@ -80,9 +86,14 @@ Other departures, too small for a number:
 - `operatorTapPlan(door, row, facts)` takes no tap revision: the facts reader has already kept only the acts past it.
 - Take's `set` is `{}`. The move writer owns `takenFrom` and sets it to the row's state on `take`.
 - A state word this build lacks groups as `idle`, never `null`, so a newer server's row is never hidden.
-- Two of the plan's named mutants are equivalent: rows 1 and 2 of Table 2 swapped (both answer `satisfied`), and
-  `blocked` dropped from Table 3's row 5 (the fall-through answers `idle` too). Each was replaced by one that a case can
-  kill: row 1 moved after the answer rows, and an unknown state answered as `done`.
+- A repeated tap (Table 2 row 1) writes no raced-act outcome. Plan OD3's "Repeated" bullet says it "answers `satisfied`,
+  writes nothing", and the coordinator read that as no outcome either (review 5862 F2). Only row 2, where the door's
+  intent was reached by a real move, marks raced acts `concurred` or `superseded`. Otherwise a second device's stale tap
+  would mark an act the operator's real tap had in view, and an act's first outcome stands.
+- One of the plan's named mutants is equivalent: `blocked` dropped from Table 3's row 5 (the fall-through answers `idle`
+  too). It was replaced by one that a case can kill: an unknown state answered as `done`. The plan's other one, rows 1 and
+  2 of Table 2 swapped, was equivalent in the first cut (both answered `satisfied`); since the plan tells the two rows
+  apart, it is killed as written (T15).
 - The TypeScript deciders are proven through `mutation-floors.test.ts`'s text mutants, as every server decider is.
   `mutation-run.py` mutates Python only.
 - `operatorRequestFacts.ts` names the database handle through `movesOf`'s parameter type. Importing `node:sqlite` would
@@ -92,14 +103,15 @@ Other departures, too small for a number:
 
 | Guard | Mutants | Killed |
 |---|---|---|
-| `operatorTapPlan` | 14 | 14 (floor 1) |
-| `racedActOutcomes` | 7 | 7 (floor 1) |
+| `operatorTapPlan` | 17 | 17 (floor 1); fix round 1 added rows 1 and 2 swapped, row 1 not repeated, row 2 repeated |
+| `racedActOutcomes` | 8 | 8 (floor 1); fix round 1 added a repeated tap naming outcomes |
 | `requestGroupOf` | 14 | 14 (floor 1) |
 | `requestListOrder` | 8 | 8 (floor 1); two survived the first cases (an unknown state counted as ended, none counted as zero) and the cases were tightened |
-| `tapFactsOf`, by hand | 3: the actor-kind filter, the outcome check dropped, the revision comparison changed by one | 3 |
-| The doors, by hand | `stepUp` dropped on hand back; the gate call skipped on one door; the outcome write dropped; the owner mail skipped on `answer`; the emit dropped; the refusal sending the whole row | 6 |
-| The read, by hand | the news mask dropped; the seven-day cut dropped; the summary added to a row | 3 |
+| `tapFactsOf`, by hand | 4: the actor-kind filter, the outcome check dropped, the revision comparison changed by one, and (fix round 1) an act named with its first move's state instead of its newest | 4 |
+| The doors, by hand | `stepUp` dropped on hand back; the gate call skipped on one door; the outcome write dropped; the owner mail skipped on `answer`; the emit dropped; the refusal sending the whole row; (fix round 1) a repeated tap writing outcomes, by the two-device case | 7 |
+| The read, by hand | the news mask dropped; the seven-day cut dropped; the summary added to a row; (fix round 1) the read listed in the auth gate's EXEMPT table, by the armed case | 4 |
 | The census | hand back left out of `OVERLORD_REQUEST_DOORS` | red in two cases |
+| `request-move-callers`, by hand (fix round 1) | a coordinator lane passing `'operator'`; the tap passing `'owner'` | 2 (beyond the carve-out; the carve-out unused) |
 
 ## Known limits
 
@@ -107,6 +119,11 @@ Other departures, too small for a number:
 - The answer door takes no words (OD1): the operator's words stay in the chat.
 - `setActOutcomeInTx`'s journal append is the act reads' PR B, so an outcome written today is a row with no journal record
   until that lands.
+- `GET /api/requests` reads every stored request, and each one's runs, inside one write transaction before it drops those
+  that ended over seven days ago. So its cost, and how long it holds the write lock, grow with the history, and the console
+  re-reads on each `requests` emit (review 5862 A4; the coordinator ruled it a known limit, not this round's).
+- The read's private-store case seeds a message in a separate private store and cites its id. The read holds no handle to
+  that store, so the case pins the answer's shape; no mutant of the route can reach the store's text.
 - Two checks could not run on the fleet test box. `typecheck-tests.test.ts` cannot resolve `typescript` there, so I ran
   the type checks it wraps directly (server `tsconfig.json`, server `test/tsconfig.tests.json`, pwa): all clean. In
   `mutation-floors.test.ts`, the two `pwa/src/face/mood.ts` floors fail their baseline because the box cannot resolve

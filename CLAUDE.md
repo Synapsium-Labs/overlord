@@ -767,8 +767,9 @@ generated value is never hand-edited, and the contrast gate rules on the result 
   seven days, grouped, with ids and words only) and the five taps `POST /api/requests/:id/answer`, `POST /api/requests/:id/confirm`,
   `POST /api/requests/:id/withdraw`, `POST /api/requests/:id/take` and `POST /api/requests/:id/hand-back` (each one move of the
   request record's writer as the operator, behind the account gate, so each refuses `auth-off` while sign-in is dark, and hand back
-  behind the step-up; a tap is never refused for its revision alone, and each act it raced is marked `concurred` or `superseded`),
-  consult no box token either and are session-gated when armed; they register from `server/src/coord/requestRoutes.ts` beside the
+  behind the step-up; a tap is never refused for its revision alone; a tap that moves the request, or finds its intent already
+  reached, marks each act it raced `concurred` or `superseded`, a tap a race made impossible answers `bad-transition` with detail
+  `raced` and marks no act, and a repeated tap marks none), consult no box token either and are session-gated when armed; they register from `server/src/coord/requestRoutes.ts` beside the
   coordinator's four lanes, through `registerOperatorRequestRoutes`, called from `server.ts`, and the census keeps their names in a
   hand-kept `OVERLORD_REQUEST_DOORS`, checked against that file less its lanes in both directions. The operator's read and cancel of a session's timers (Overlord W1a, the timers piece), `GET /api/sessions/:id/timers`
   and `POST /api/sessions/:id/timers/:timerId/cancel`, the operator's daily backstop setting (Overlord W1, the renewal readings),
