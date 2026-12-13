@@ -93,6 +93,8 @@ function fakeFind() {
     read,
     /** The calls made and not yet taken by the case. */
     pending: (): number => calls.length - taken,
+    /** The cursor (`beforeId`) of every next-page read made so far, taken or not: the read budget of a case. */
+    nextReads: (): (number | undefined)[] => calls.filter((c) => c.nextPage).map((c) => c.q.beforeId),
     /** The oldest call not yet taken. */
     take(): FindCall {
       const c = calls[taken];
@@ -137,7 +139,7 @@ const TRIGGERS: readonly Trigger[] = [
   { name: 'Refresh', live: NO_LIVE, top: [] },
 ];
 
-interface Started { readonly find: Fake; readonly trigger: Trigger; reread: () => Promise<void> }
+interface Started { readonly find: Fake; readonly trigger: Trigger; reread: () => Promise<void>; view: ReturnType<typeof render> }
 
 /** Renders the hook and the panel, answers the first page, and opens the fold (a live run folds it; with none it starts open). */
 async function start(trigger: Trigger, firstIds: readonly number[], firstNext: Cursor | null): Promise<Started> {
@@ -152,7 +154,7 @@ async function start(trigger: Trigger, firstIds: readonly number[], firstNext: C
     if (trigger.live.length > 0) await act(async () => { view.rerender(<Harness liveRuns={NO_LIVE} find={find.read} />); });
     else await act(async () => { latest!.reload(); });
   };
-  return { find, trigger, reread };
+  return { find, trigger, reread, view };
 }
 
 // ---------------------------------------------------------------- what a case reads off the page
@@ -179,6 +181,37 @@ function watchDrawn(): { lowest: () => number } {
   watch.observe(document.body, { childList: true, subtree: true });
   observers.push(watch);
   return { lowest: () => lowest };
+}
+
+/** Every id of the Finished rows that is absent at some DOM change from the moment this is called, of the ids given. */
+function watchPresent(ids: readonly number[]): { missing: () => number[] } {
+  const gone = new Set<number>();
+  const watch = new MutationObserver(() => {
+    const here = new Set(drawnIds());
+    for (const id of ids) if (!here.has(id)) gone.add(id);
+  });
+  watch.observe(document.body, { childList: true, subtree: true });
+  observers.push(watch);
+  return { missing: () => [...gone] };
+}
+/** How many runs at the end of the hook's exposed runs are carried, not measured (0 when the hook says nothing of it). */
+const carriedOf = (v: ProgrammeRunsView): number => (v.closed.kind === 'ok' ? (v.closed as { carried?: number }).carried ?? 0 : 0);
+const exposedIds = (v: ProgrammeRunsView): number[] => (v.closed.kind === 'ok' ? v.closed.runs.map((r) => r.id) : []);
+const foldToggle = (): HTMLElement => document.querySelector<HTMLElement>('.prc-fold')!;
+const lastRowLink = (): HTMLElement => rowsOf().at(-1)!.querySelector<HTMLElement>('.prc-run-link')!;
+
+/** Presses Show more until it is gone, answering each next page the panel asks for with the page given, in order. */
+async function drawAll(s: Started, pages: readonly (readonly number[])[]): Promise<void> {
+  let i = 0;
+  for (let n = 0; n < 60 && moreButton() !== null; n++) {
+    fireEvent.click(more());
+    while (s.find.pending() > 0) {
+      const c = s.find.take();
+      expect(c.nextPage).toBe(true);
+      const ids = pages[i++]!;
+      await answerOk(c, ids, i < pages.length ? cursorAt(ids.at(-1)!) : null);
+    }
+  }
 }
 
 /** Draws 60 of the 70 held: 20 at first, Show more twice, the second reaching the end of page one, so the next page is read. */
@@ -226,8 +259,10 @@ describe.each(TRIGGERS)('Finished reread: $name', (trigger) => {
       expect.soft(moreButton()?.getAttribute('aria-busy'), 'Show more is not busy: no press waits').not.toBe('true');
       expect.soft(said, 'nothing is announced').toEqual([]);
       expect.soft(moreSaid(), 'the status does not say a page is being read').not.toBe(READING_MORE);
+      expect.soft(carriedOf(latest!), 'the runs the first page did not return are exposed as carried, after the measured ones')
+        .toBe(OLD.length - (50 - trigger.top.length));
 
-      expect(s.find.pending(), 'the refill is read, from the new page\'s own cursor').toBe(1);
+      expect(s.find.pending(), 'the next page is read by the panel\'s auto-load (60 drawn >= 50 measured), from the new page\'s own cursor').toBe(1);
       const refill = s.find.take();
       expect(refill.nextPage).toBe(true);
       expect(refill.q.beforeId).toBe(page1[49]);
@@ -285,11 +320,18 @@ describe.each(TRIGGERS)('Finished reread: $name', (trigger) => {
       const full = [...trigger.top, ...OLD];
       const page1 = full.slice(0, 50);
       const measured = full.slice(0, 55);
+      const reads = s.find.nextReads().length;
       await s.reread();
       await answerOk(s.find.take(), page1, cursorAt(page1[49]!));
+      // R5, the first moment: the first page proves nothing gone, so the 60 stay drawn.
+      expect.soft(drawnIds().length, 'at the first page\'s answer the 60 drawn stay').toBeGreaterThanOrEqual(60);
       const refill = s.find.take();
       expect(refill.nextPage).toBe(true);
       await answerOk(refill, full.slice(50, 55), null);
+      // The second moment: the end of the pages is measured, so exactly the measured runs are drawn.
+      expect(s.find.nextReads().length - reads, 'one next-page read in all').toBe(1);
+      expect(s.find.pending()).toBe(0);
+      expect(carriedOf(latest!), 'no run is carried once the end is measured').toBe(0);
       expect(drawnIds(), '50 + 5 = 55 measured, fewer than the 60 drawn').toEqual(measured);
       for (const id of full.slice(55)) expect(document.querySelector(`.prc-fold-body li[data-run="${id}"]`), `run ${id} was never returned`).toBeNull();
       expect(moreButton()).toBeNull();
@@ -336,6 +378,75 @@ describe.each(TRIGGERS)('Finished reread: $name', (trigger) => {
       expect(after.length).toBeGreaterThanOrEqual(60);
       expect(after, 'the final rows are the measured ones').toEqual(full.slice(0, after.length));
       expect(document.querySelector('.prc-fold-body .prc-failed')).toBeNull();
+      expect(said).toEqual([]);
+    });
+  });
+
+  // THE READ BUDGET (fix round 1, review 5886 F1). A reread makes no page read the base would not have made: the next page is read
+  // only by the panel's auto-load, and only when the drawn rows reach the end of the MEASURED rows, exactly as on main.
+  describe('read budget: a reread reads the pages the base read, no more', () => {
+    it('R1: 20 drawn of 50 held, a reread answering 40 with a next page: no next-page read, the 20 stay drawn', async () => {
+      const s = await start(trigger, OLD.slice(0, 50), cursorAt(OLD[49]!));
+      expect(drawnIds()).toEqual(OLD.slice(0, 20));
+      const page1 = rereadIds(trigger, 40);
+      await s.reread();
+      await answerOk(s.find.take(), page1, cursorAt(page1[39]!));
+      await act(async () => {});
+      expect(s.find.nextReads(), 'no next page is read: 20 drawn < 40 measured').toEqual([]);
+      expect(s.find.pending()).toBe(0);
+      expect(drawnIds(), 'the 20 rows stay drawn').toEqual(page1.slice(0, 20));
+    });
+
+    it('R2: with the fold closed a shrinking reread reads no page; opening the fold reads exactly one, from the 50th run', async () => {
+      const s = await startSixty(trigger);
+      fireEvent.click(foldToggle());
+      expect(document.querySelector('.prc-fold-body'), 'the fold is closed').toBeNull();
+      const reads = s.find.nextReads().length;
+      const full = [...trigger.top, ...OLD];
+      const page1 = full.slice(0, 50);
+      await s.reread();
+      await answerOk(s.find.take(), page1, cursorAt(page1[49]!));
+      await act(async () => {});
+      expect(s.find.pending(), 'no page is read while the fold is closed').toBe(0);
+      expect(s.find.nextReads().length - reads).toBe(0);
+      fireEvent.click(foldToggle());
+      expect(s.find.pending(), 'opening the fold reads one page (60 drawn >= 50 measured)').toBe(1);
+      const page = s.find.take();
+      expect(page.nextPage).toBe(true);
+      expect(page.q.beforeId, 'from the 50th run').toBe(page1[49]);
+      await answerOk(page, full.slice(50), null);
+      expect(s.find.nextReads().length - reads, 'exactly one read in all').toBe(1);
+      expect(drawnIds()).toEqual(full.slice(0, 60));
+    });
+
+    it('R4: 150 drawn over three pages, one reread: exactly two next-page reads, from the 50th and the 100th run, and the drawn rows never fall below 150', async () => {
+      const big = range(200, 51);
+      const s = await start(trigger, big.slice(0, 50), cursorAt(big[49]!));
+      await drawAll(s, [big.slice(50, 100), big.slice(100)]);
+      expect(drawnIds(), 'all 150 drawn before the reread').toEqual(big);
+      const full = [...trigger.top, ...big];
+      const reads = s.find.nextReads().length;
+      const low = watchDrawn();
+      const said = sayings();
+      await s.reread();
+      const page1 = full.slice(0, 50);
+      await answerOk(s.find.take(), page1, cursorAt(page1[49]!));
+      expect.soft(drawnIds().length, 'at the first page\'s answer').toBeGreaterThanOrEqual(150);
+      const cursors: (number | undefined)[] = [];
+      const pages = [full.slice(50, 100), full.slice(100)];
+      for (let i = 0; s.find.pending() > 0; i++) {
+        const c = s.find.take();
+        expect(c.nextPage).toBe(true);
+        cursors.push(c.q.beforeId);
+        const ids = pages[i]!;
+        await answerOk(c, ids, i === 0 ? cursorAt(ids.at(-1)!) : null);
+      }
+      await act(async () => {});
+      expect(cursors, 'the 50th and the 100th run, as on main').toEqual([full[49], full[99]]);
+      expect(s.find.nextReads().length - reads, 'and no read after').toBe(2);
+      expect(s.find.pending()).toBe(0);
+      expect(drawnIds(), 'the final rows are the measured ones').toEqual(full);
+      expect(low.lowest(), 'the drawn rows never fall below the 150').toBeGreaterThanOrEqual(150);
       expect(said).toEqual([]);
     });
   });
@@ -402,5 +513,231 @@ describe.each(TRIGGERS)('Finished reread: $name', (trigger) => {
       expect(retry).not.toBeNull();
       expect(document.activeElement).toBe(retry);
     });
+  });
+});
+
+// ---------------------------------------------------------------- fix round 1 (review 5886): the hook alone, and the guards
+
+const REFRESH = TRIGGERS[1]!;
+const LIVE_LEAVES = TRIGGERS[0]!;
+
+function HookOnly({ find }: { find: FindReader }): ReactNode {
+  latest = useProgrammeRuns('prog-a', NO_LIVE, { programmes, find });
+  return null;
+}
+
+describe('the hook alone (another tab)', () => {
+  it('R3: with no panel mounted, a shrinking reread of 70 held runs makes no page read of its own', async () => {
+    const find = fakeFind();
+    render(<HookOnly find={find.read} />);
+    await answerOk(find.take(), OLD.slice(0, 50), cursorAt(OLD[49]!));
+    await act(async () => { latest!.moreClosed(); });
+    const second = find.take();
+    expect(second.nextPage).toBe(true);
+    await answerOk(second, OLD.slice(50), null);
+    expect(exposedIds(latest!)).toEqual(OLD);
+    expect(find.nextReads()).toEqual([OLD[49]]);
+    await act(async () => { latest!.reload(); });
+    await answerOk(find.take(), OLD.slice(0, 40), cursorAt(OLD[39]!));
+    await act(async () => {});
+    await act(async () => {});
+    expect(find.pending(), 'no read is made by the hook on its own').toBe(0);
+    expect(find.nextReads(), 'only the one page read through moreClosed').toEqual([OLD[49]]);
+  });
+});
+
+describe('the carry', () => {
+  it('F3: a read that reaches the carry target resolves the carry even with a next page; a run it left out is gone', async () => {
+    const held = range(250, 151);
+    const s = await start(REFRESH, held.slice(0, 50), cursorAt(held[49]!));
+    fireEvent.click(more());
+    fireEvent.click(more());
+    const second = s.find.take();
+    await answerOk(second, held.slice(50), cursorAt(held[99]!));
+    expect(exposedIds(latest!)).toEqual(held);
+    await act(async () => {}); // 60 drawn of 100 held: the panel reads no more
+    expect(s.find.pending()).toBe(0);
+    const reads = s.find.nextReads().length;
+    // The reread's first page: the first 50 and a next page, so 50 runs are carried.
+    await s.reread();
+    await answerOk(s.find.take(), held.slice(0, 50), cursorAt(held[49]!));
+    expect(carriedOf(latest!), '50 carried').toBe(50);
+    expect(s.find.pending(), 'the panel reads one page (60 >= 50)').toBe(1);
+    const page = s.find.take();
+    expect(page.nextPage).toBe(true);
+    expect(page.q.beforeId).toBe(held[49]);
+    // 50 runs and a next page, but the run at index 50 (id 200) was removed and an older run (id 150) came in.
+    const answered = [...held.slice(51), 150];
+    await answerOk(page, answered, cursorAt(150));
+    await act(async () => {});
+    expect(s.find.nextReads().length - reads, 'exactly one next-page read').toBe(1);
+    expect(s.find.pending()).toBe(0);
+    expect(exposedIds(latest!), 'exactly the measured 100: the removed run is gone').toEqual([...held.slice(0, 50), ...answered]);
+    expect(carriedOf(latest!), 'the measured runs reached the target: nothing is carried').toBe(0);
+    expect(drawnIds()).toEqual(exposedIds(latest!).slice(0, 60));
+  });
+
+  it('F8: a new run pushing one old run off a first page of the same length keeps that run drawn until the pages prove it', async () => {
+    const s = await start(LIVE_LEAVES, OLD.slice(0, 50), null);
+    fireEvent.click(more());
+    fireEvent.click(more());
+    expect(drawnIds(), 'all 50 drawn').toEqual(OLD.slice(0, 50));
+    expect(s.find.pending()).toBe(0);
+    const old = OLD.slice(0, 50);
+    const reads = s.find.nextReads().length;
+    const present = watchPresent(old);
+    const low = watchDrawn();
+    await s.reread();
+    const page1 = [300, ...OLD.slice(0, 49)];
+    await answerOk(s.find.take(), page1, cursorAt(OLD[48]!));
+    expect(drawnIds(), 'the intermediate answer: 51 drawn, the 50th old row still there').toEqual([300, ...old]);
+    expect(carriedOf(latest!)).toBe(1);
+    expect(s.find.pending(), 'one page is read (60 drawn >= 50 measured)').toBe(1);
+    const page = s.find.take();
+    expect(page.q.beforeId).toBe(OLD[48]);
+    await answerOk(page, [OLD[49]!], null);
+    expect(s.find.nextReads().length - reads).toBe(1);
+    expect(present.missing(), 'no old row left the drawn list at any DOM change').toEqual([]);
+    expect(low.lowest()).toBeGreaterThanOrEqual(50);
+    expect(drawnIds(), 'final: 51 drawn').toEqual([300, ...old]);
+  });
+
+  it('F5 measurement: 70 drawn, a new run on top of 49 old with a next page: no old row leaves (final 71)', async () => {
+    const s = await startSixty(LIVE_LEAVES);
+    fireEvent.click(more());
+    expect(drawnIds(), 'all 70 drawn').toEqual(OLD);
+    const old = [...OLD];
+    const present = watchPresent(old);
+    const low = watchDrawn();
+    await s.reread();
+    const page1 = [300, ...OLD.slice(0, 49)];
+    await answerOk(s.find.take(), page1, cursorAt(OLD[48]!));
+    const intermediate = { drawn: drawnIds().length, busy: moreButton()?.getAttribute('aria-busy') };
+    // eslint-disable-next-line no-console
+    console.log(`F5 intermediate: drawn ${intermediate.drawn}, Show more aria-busy ${String(intermediate.busy)}, carried ${carriedOf(latest!)}`);
+    expect(present.missing(), 'no old row left').toEqual([]);
+    expect(low.lowest()).toBeGreaterThanOrEqual(70);
+    expect(intermediate.drawn).toBe(71);
+    await answerOk(s.find.take(), OLD.slice(49), null);
+    expect(drawnIds(), 'final 71').toEqual([300, ...OLD]);
+    // eslint-disable-next-line no-console
+    console.log(`F5 lowest drawn ${low.lowest()}, old rows displaced ${present.missing().length}`);
+  });
+});
+
+describe('dropping the in-flight guard is safe (F2: characterisations, green on main too)', () => {
+  it('(a) a reread while a page read is in flight: the stale page changes nothing, and current paging still works', async () => {
+    const s = await startSixtyInFlight();
+    const stale = s.stale;
+    await s.s.reread();
+    expect(s.s.find.pending(), 'the reread\'s first page').toBe(1);
+    const first = s.s.find.take();
+    expect(first.nextPage).toBe(false);
+    await answerOk(stale, OLD.slice(50), null);
+    expect(drawnIds().length, 'the stale answer changes nothing').toBe(50);
+    await answerOk(first, OLD.slice(0, 50), cursorAt(OLD[49]!));
+    await act(async () => {});
+    expect(s.s.find.pending(), 'current paging: the next eligible read is made').toBe(1);
+    const page = s.s.find.take();
+    expect(page.nextPage).toBe(true);
+    expect(page.q.beforeId).toBe(OLD[49]);
+    await answerOk(page, OLD.slice(50), null);
+    const ids = drawnIds();
+    expect(new Set(ids).size, 'no duplicate row').toBe(ids.length);
+    expect(ids).toEqual(OLD.slice(0, 60));
+    expect(s.s.find.nextReads().length, 'the stale read and the current one').toBe(2);
+  });
+
+  it('(b) while a page read is in flight, Show more and moreClosed start no second read; Try again starts one only when the page failed', async () => {
+    const { s, stale } = await startSixtyInFlight();
+    expect(s.find.pending()).toBe(0);
+    fireEvent.click(more());
+    await act(async () => { latest!.moreClosed(); });
+    expect(s.find.nextReads(), 'one read is pending').toEqual([OLD[49]]);
+    await answerFail(stale);
+    const retry = document.querySelector<HTMLElement>('.prc-fold-body .prc-retry');
+    expect(retry, 'Try again shows on the failed page').not.toBeNull();
+    fireEvent.click(retry!);
+    await act(async () => { latest!.moreClosed(); });
+    expect(s.find.nextReads(), 'Try again starts one read, and a second caller none').toEqual([OLD[49], OLD[49]]);
+    expect(s.find.pending()).toBe(1);
+  });
+});
+
+/** 60 of 70 wanted: 20 drawn, two presses; the second reaches the end of page one, so the next page is in flight (taken, not answered). */
+async function startSixtyInFlight(): Promise<{ s: Started; stale: FindCall }> {
+  const s = await start(REFRESH, OLD.slice(0, 50), cursorAt(OLD[49]!));
+  fireEvent.click(more());
+  fireEvent.click(more());
+  expect(s.find.pending()).toBe(1);
+  const stale = s.find.take();
+  expect(stale.nextPage).toBe(true);
+  return { s, stale };
+}
+
+describe('the focus hand-offs', () => {
+  /** 50 held with a next page, 20 drawn; Show more pressed twice, so a page read waits for the second press (60 > 50). */
+  async function pressedTwice(focus: 'more' | 'outside'): Promise<{ s: Started; stale: FindCall }> {
+    const s = await start(REFRESH, OLD.slice(0, 50), cursorAt(OLD[49]!));
+    expect(drawnIds()).toEqual(OLD.slice(0, 20));
+    more().focus();
+    fireEvent.click(more());
+    expect(drawnIds()).toEqual(OLD.slice(0, 40));
+    fireEvent.click(more());
+    expect(s.find.pending()).toBe(1);
+    const stale = s.find.take();
+    expect(stale.nextPage).toBe(true);
+    if (focus === 'outside') document.querySelector<HTMLElement>('.outside')!.focus();
+    else expect(document.activeElement).toBe(more());
+    return { s, stale };
+  }
+
+  it('F4: a settled press whose rows a measured shrink took leaves the focus on the last drawn row, with nothing counted', async () => {
+    const { s, stale } = await pressedTwice('more');
+    const said = sayings();
+    await s.reread();
+    await answerOk(s.find.take(), OLD.slice(0, 30), null);
+    await act(async () => {});
+    expect(drawnIds()).toEqual(OLD.slice(0, 30));
+    expect(moreButton(), 'Show more left').toBeNull();
+    expect(document.activeElement, 'the last drawn row\'s link, not the page').toBe(lastRowLink());
+    expect(lastRowLink().getAttribute('aria-label')).toBe(`Open run ${OLD[29]}`);
+    expect(moreSaid(), 'the reading status is emptied and nothing is counted').toBe('');
+    expect(said).toEqual([]);
+    await answerOk(stale, OLD.slice(50), null);
+    expect(drawnIds(), 'the stale page changes nothing').toEqual(OLD.slice(0, 30));
+    expect(s.find.nextReads(), 'one next-page read in all, the press\'s').toEqual([OLD[49]]);
+  });
+
+  it('F4 no steal: with the focus on another control the same shrink leaves it there', async () => {
+    const { s } = await pressedTwice('outside');
+    await s.reread();
+    await answerOk(s.find.take(), OLD.slice(0, 30), null);
+    await act(async () => {});
+    expect(drawnIds()).toEqual(OLD.slice(0, 30));
+    expect(moreButton()).toBeNull();
+    expect(document.activeElement).toBe(document.querySelector('.outside'));
+    expect(moreSaid()).toBe('');
+  });
+
+  it('early branch: a live run folds the Finished list while a press waits on its page: the fold\'s toggle takes the focus, nothing counted', async () => {
+    const find = fakeFind();
+    const view = render(<Harness liveRuns={NO_LIVE} find={find.read} />);
+    await answerOk(find.take(), OLD.slice(0, 50), cursorAt(OLD[49]!));
+    more().focus();
+    fireEvent.click(more());
+    fireEvent.click(more());
+    expect(find.pending()).toBe(1);
+    const stale = find.take();
+    expect(stale.nextPage).toBe(true);
+    expect(document.activeElement).toBe(more());
+    const said = sayings();
+    await act(async () => { view.rerender(<Harness liveRuns={[live(300)]} find={find.read} />); });
+    await act(async () => {});
+    expect(document.querySelector('.prc-fold-body'), 'the fold is folded').toBeNull();
+    expect(document.activeElement, 'the fold\'s toggle takes the focus').toBe(foldToggle());
+    expect(moreSaid()).toBe('');
+    expect(said).toEqual([]);
+    expect(find.nextReads(), 'one next-page read, the press\'s').toEqual([OLD[49]]);
   });
 });
