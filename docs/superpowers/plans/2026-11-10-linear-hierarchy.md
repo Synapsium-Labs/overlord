@@ -607,6 +607,21 @@ number from `POST /api/ledger/deviations`.
   back every hold it took before a throw, then rethrows, and the door's `finally` releases every hold it got back. The
   finding is latent: neither `hold` nor `take` throws today. Record:
   `docs/superpowers/programs/linear-hierarchy/w8-capture-minors.md` (#4782).
+- **D-9635 (2026-12-13)** — attached-read-cadence: Task 8.3's Files line names the attached-issues lane's inputs but no
+  cadence, and asking every project on every PR pass would spend up to twenty Linear calls a project a pass. The watcher
+  asks one due project a pass, decided by `attachedReadDue` (L1), built on the visibility reading's own `visibilityDue`
+  rather than a scheduler of its own: once a day, at once when a project's ten newest merged pull request URLs change,
+  and after the retry interval when Linear refused the read. A keyed project is never asked. The cost is an estimate:
+  in the worst case, at the PR sweep's 30 s beat while checks are pending, about 1200 calls a slot an hour against the
+  `sync` lane's 200, the surplus refused and kept unmeasured; the pilot measures it. Record:
+  `docs/superpowers/programs/linear-hierarchy/w8-capture-fixture.md` (#4844).
+- **D-9636 (2026-12-13)** — manual-paragraph-under-claim: the manual's "Linking PRs to Linear" paragraph said the
+  attached-issues read waited for the capture. Another run held `docs/manual/README.md`, so run 5820 sent its holder a
+  one-paragraph diff, and the holder agreed, its own changes being far from that paragraph. The paragraph now says what
+  the read does, how often it asks, what is decisive and where the fixture comes from. Record: the same note.
+- **D-9637 (2026-12-13)** — fixtures-readme-capture: `server/test/fixtures/linear/README.md`, which the brief did not
+  name, said the constructed attached-issues answer awaited the live capture. Its two sentences now say the capture was
+  taken and where its fixture lives. Record: the same note.
 
 ## Global Constraints
 
