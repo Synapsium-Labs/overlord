@@ -226,7 +226,7 @@ describe('the coordinator\'s item 5: no door of today but the request doors reac
     const reaching = overlordRows.filter(([, r]) => r.ladderClass !== 'card-probe-note' && r.act !== null
       && OVERLORD_ACT_KINDS[r.act].ceiling.kind === 'counted').map(([k]) => k);
     expect(reaching.sort()).toEqual([...REQUEST_DOORS].sort());
-    for (const k of reaching) expect(OVERLORD_DOORS[k]!.word, k).toBe('overlord-route-v1');
+    for (const [k, r] of overlordRows) if (reaching.includes(k)) expect(r.word, k).toBe('overlord-route-v1');
     for (const [k, r] of overlordRows) expect(gateReads(r).ceiling === null, k).toBe(!isRequestDoor(k));
   });
   it('every Overlord door row, through the read gate with a reader that records every call, answers as before; only a request door asks a count, and it still refuses at step 2', async () => {

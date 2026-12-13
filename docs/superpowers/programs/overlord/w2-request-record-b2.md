@@ -240,6 +240,15 @@ tools, against the coordinator's standing rule; its later changes were made with
 | `vitest run test/sim/mutation-floors.test.ts` (`--local`) | 623 passed; two sets timed out at 120 s under load (`overlordMayAct`, `applyWrite`), and the two alone passed |
 | `npx tsc --noEmit -p tsconfig.json` | exit 0 |
 
+The second fast run, on that fix, was red once more, in one case: the tests' typecheck. The item 5 pin read `word` through
+`OVERLORD_DOORS[k]`, whose row type also holds the operator's rows, which carry no `word`; the source's own typecheck above
+does not compile the tests, so it passed. The pin now reads `word` from the Overlord rows it has already narrowed.
+
+| Command | Result |
+|---|---|
+| `npx tsc --noEmit -p test/tsconfig.tests.json` | first: one error (`overlord-act-ceiling.test.ts`, `word` on `DoorRow`); after the fix: exit 0 |
+| `vitest run test/overlord-act-ceiling.test.ts` | 31 passed |
+
 ## 10. What the ledger and the index should learn
 
 - **Table W2's request record row:** PR B's second part is these four doors, in `overlordRequestRoutes.ts` (`request-doors-file-of-their-own`, §7).
