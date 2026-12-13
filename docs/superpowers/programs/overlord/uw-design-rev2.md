@@ -206,6 +206,45 @@ The coordinator raised the review cap to six rounds; round 4 reviews this fix. I
   footer says which it shows. **Small** (A10): D19's "Agreed" line, this note's stale lines, §15's intro, C2's
   dependency on M2, and A1's "next free slot".
 
+## Review round 4 (review 5853 at a625770345, fix round 5)
+
+Round 5 of the six reviews this fix. The rulings, and what each changed:
+
+- **The scope, stored once at the start** (F1, ruled): a new start scope record, `coord_start_scopes`, written by M2
+  (which owns the mint path) at the mint, holding the ready list, the open episodes and whether no phase was current
+  with a candidate left, and at a compaction end, holding the episodes from the history at the line's time and the
+  ready list as read at that pass, with the gap named on the row (`scopeReadAt`; an approximation for compaction and
+  turn-end rows only). R1's lead rule, M2's wake and A1 read it by the start's key and never recompute it; A1's mint
+  reads the same stored union, not the episodes alone. Cases and mutants for a phase declared after a no-phase start
+  and for a step ready at the start with no episode, dispatched afterwards. Because R1 now reads what M2 stores, R1
+  moved from order 4 to order 5 (beside C1 and U4, no shared file), and M2 takes a migration slot in order 4.
+- **`limit` is coordinator-side** (F2, ruled, amending round 3's F1 ruling): the step-side words are `moving`,
+  `cap-full` and `block`. Every list moved (glossary, §3, §3.9, Table 5a and its caption, Table 9, §7's inputs, §9.2,
+  §10.1, the inbox footer, §15, the Agreed lines; the plan's header, U1-2, U1-4, U1-5, U1-8, R1, C2 and A1). Figure 2's
+  Blocked group shows the kind, not the side, and is unchanged. A swap-landing mint case with a limited coordinator and
+  a ready step counts at least 1, and a mutant classes `limit` step-side.
+- **R2's scope at the turn's start** (F3, ruled): a turn's start is the previous turn-end row's time for the session
+  and programme, or else its newest start row; a first marker with neither counts nothing (a lower bound). Every
+  observed turn end now writes a row (with `counted`) and the next turn's scope row. `turnEndCounts` passes
+  `from` = the turn's start and `until` = the marker's `at`. The case "closed B while C stood ready: counted moved",
+  with a mutant that takes the scope at the marker's `at`.
+- **Bounds both ways, and the unread journal** (A1, in scope): `openResumption` gives a new row the smallest later
+  `at` as its `untilAt`, lowers an earlier row's when sooner, and clears a fill at or past the new bound; a gated start
+  writes a bound-only row so late rows still find their bound. An unreadable journal marks the session's open rows
+  `compaction-unread` and no fill is made for them. "New" lines are those after the last pass that judged the journal
+  (the scope record is the cursor); a line first read while the stall watch is disabled writes a bound-only row. The
+  compaction-end rows moved from the unattended lane to the generations pass, which already reads every journal, so
+  no second journal read exists and `unattendedWiring.ts` is not edited.
+- **Folded** (A2 to A9): M2-3 names the census file and `ports.ts`, and the order paragraphs no longer claim a file
+  is unshared when it is not (A2); `sweepGenerations` gains an optional registry listing, with `watch.ts`'s growth
+  re-measured (A3); U1-3 says why `programmeOf` is not used and what the rows carry (A4); Step 1b names each row's
+  keyed function, moves the mint out of `MOVE_CONSUMERS`, adds `SCOPE_WRITERS`, and `turnEndCounts` takes its readers
+  injected (A5); `coordWord` and `stepWordAt` are dropped, and `stepWord` is read only by its writer's change check
+  (A6); the wake defers only through its own live holds, and each case says whether it is pass-driven or seeded (A7);
+  the candidate qualifier on every no-current-phase line (A8); the anchors' `ready N` names its number, "three tables"
+  where three, "plan act" for what the record stores, one route per reader (`readyListOf` carries the ready list only),
+  and R1 removes `UNSCOPED` (A9).
+
 ## Measured for this wave (2026-12-12)
 
 - Fleet box, top-level sessions, seven days, from the hook's own journals (read only): 706 compactions (550 `manual`,

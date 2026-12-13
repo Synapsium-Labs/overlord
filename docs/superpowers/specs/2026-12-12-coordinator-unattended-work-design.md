@@ -215,8 +215,9 @@ These terms are used with one meaning throughout.
 | ready list | the ready steps of a programme as §3 reads them, without the lane's suspensions (§11.1) |
 | ready-step move | an act that moves one of the ready steps a span started with: a run opened holding one of their tickets, or its dispatch; a plan act on one of them (a reference added or removed, a carry, a ticket closed or dropped, its epic dropped), read from the plan act record; a phase declared, only in a span that started with no current phase; and, once U4 lands, a block that names one of their tickets (§13). Mail, `wait:` mail included, call records of any other kind, items and acts on other tickets are not |
 | plan act record | `coord_plan_acts`: one row per plan act that changed a row (time, session, programme, kind, ticket, epic), written in the same transaction by the plan door's existing writer of that act, so each fact keeps one writer (§13). Named apart from the Linear migration's `linear_migration_moves` |
-| step-side word | a suspension about the step or its programme: `moving`, `cap-full`, `limit`, `block` (Table 5a's side column). Stored per episode with the time it took effect, and kept as a history (§6.4) |
-| coordinator-side word | a suspension about the coordinator: `busy`, `dialog`, `queued-mail`, `coordinator-unmeasured`, `renewing`. It defers delivery and never changes a count (§3) |
+| step-side word | a suspension about the step or its programme: `moving`, `cap-full`, `block` (Table 5a's side column). Stored per episode, and kept as a history with the time each value took effect (§6.4) |
+| coordinator-side word | a suspension about the coordinator: `busy`, `dialog`, `queued-mail`, `coordinator-unmeasured`, `limit` (the coordinator's own account limit), `renewing`. Read live by each pass, never stored; it defers delivery and never changes a count (§3) |
+| start scope | the tickets a span starts with (those in the ready list and those holding an open episode at its start) and whether no phase was current with a candidate left, stored once in the start scope record (§13) at a generation's mint, at a compaction end and at an observed turn end. Every reader of moves reads it there and none recomputes it (§13) |
 | standing ready | an open episode whose step-side word is null: the one predicate `unattended.ts#standsReady` decides it from the step-side word only, and every count of the stored episodes calls it (§3) |
 | resumption | a generation's first ready-step move after its start while ready work exists (§13) |
 | hard renewal | a renewal due on a hard row of `renewalDue` (no handover note); a soft one waits for its preconditions |
@@ -232,8 +233,8 @@ or a suspension stops the lane nudging, but it does not make a step any less rea
 names the step anyway. So two numbers exist, and the design keeps them apart by name: the **ready list**
 (`readyStepsOf`'s answer, which the card and the anchors show) and the **standing-ready count** (the open episodes
 whose step-side word is null, which the inbox, the waits and the measures count). They differ whenever a run of the
-programme moves (no episode opens while one moves, and an open one reads `moving`) and while `cap-full`, `limit` or
-`block` holds. Neither is wrong; each surface says which one it shows (§11.2, revision 2's review round 3).
+programme moves (no episode opens while one moves, and an open one reads `moving`) and while `cap-full` or `block`
+holds. Neither is wrong; each surface says which one it shows (§11.2, revision 2's review round 3).
 
 **One reader decides "ready": `unattended.ts#readyStepsOf`.** It is pure, and no consumer applies a filter of its own.
 The card and the wake call it at their own time. The lane calls it inside Figure 1 and opens an episode only for a step
@@ -243,17 +244,22 @@ every other reading is a record of it.
 
 **One predicate decides which stored episodes still count as ready: `unattended.ts#standsReady`.** It takes the
 episode's step-side word only, and answers true when that word is null. Only a step-side word (`moving`, `cap-full`,
-`limit`, `block`) stops a step standing ready, because only those are facts about the step: a run moves it, or a cap,
-a limit or a block stops its dispatch. The coordinator-side words (`busy`, `dialog`, `queued-mail`,
-`coordinator-unmeasured`, and `renewing`, the start's own) are facts about the coordinator, and the step stays its to
-take: they defer delivery (the lane's rungs, the post-probe wake, the soft wait's nudge) as they always did, and they
-never change a count. The first turn after a renewal is a turn at work, so a pass in it reads `busy`; that turn's
-counts still see the ready steps (revision 2's review round 3).
+`block`) stops a step standing ready, because only those are facts about the step: a run moves it, or the fleet cap
+or a programme block stops its dispatch. The coordinator-side words (`busy`, `dialog`, `queued-mail`,
+`coordinator-unmeasured`, `limit`, and `renewing`, the start's own) are facts about the coordinator, and the step
+stays its to take. `limit` is the coordinator's own account limit: the only source of the word is the coordinator's
+live reading (`stall.ts#stallLimited` over its own account, through the judged session input, §7), and nothing on `main` refuses a dispatch for an
+account limit, so it says nothing about the step (revision 2's review round 4). The coordinator-side words defer the
+lane's rungs and the soft wait's nudge, as they always did, and they never change a count. The post-probe wake does not
+read them: it defers only through its own live holds (§10.4). The first turn after a renewal is a turn at work, so a
+pass in it reads `busy`, and a swap usually lands on a limit; those starts' counts still see the ready steps (revision
+2's review rounds 3 and 4).
 
-The lane stores the two sides apart (Table 9): `stepWord`, the first step-side word that holds in Table 5a's order,
-with `stepWordAt`, when it took effect; and `coordWord`, the first coordinator-side word that holds. Each change of an
-episode's step-side word also appends a row to its history (Table 9c), so a count is taken at its own time: a
-compaction end and a renewal start each read the words in force at their own moment, never the latest pass's reading.
+The lane stores the step side only (Table 9): `stepWord`, the first step-side word that holds in Table 5a's order,
+which the pass writer reads as its change check. Each change of it appends a row to its history (Table 9c), with the
+time it took effect, so a count is taken at its own time: a compaction end and a renewal start each read the words in
+force at their own moment, never the latest pass's reading. The coordinator-side word is read live by each pass from
+the judged inputs and never stored: no count and no wake reads it from a row (revision 2's review round 4).
 Every count calls the predicate, never a filter of its own: the soft renewal wait (§9.2), the inbox count (§11.2), the
 post-probe wake (§10.4), R2 and the count recorded at a start (§13). The one store reader,
 `unattendedStore.ts#stepWordsAt(programs, at)`, returns the stored step-side words of the episodes open at `at` and
@@ -628,8 +634,9 @@ sends nothing, and is counted on the programme's record (§6.4) so a broken read
   turn whatever the live word says (§3.5).
 
 Coordinator-side doubt is not an input to readiness. That covers an absent coordinator (no `sessions` entry, no live
-pane) and an unmeasured live word: suspension `coordinator-unmeasured`, a deferring one. A pending dialog and an
-account limit have their own suspensions. Each only suspends acting (§4.1).
+pane) and an unmeasured live word: suspension `coordinator-unmeasured`, a deferring one. A pending dialog and the
+coordinator's own account limit have their own coordinator-side suspensions (`dialog`, `limit`, Table 5a). Each only
+suspends acting (§4.1), and none changes a count.
 
 ### 3.10 Cases argued and their answers
 
@@ -681,14 +688,16 @@ Suspensions stop the lane acting without ending the episode. There are two kinds
 | Kind | Step side (`StepSuspension`) | Coordinator side (`CoordSuspension`) | After it clears |
 |---|---|---|---|
 | deferring | `moving` (a run of the programme is moving, §3.5) | `busy` (the coordinator's live word is not `idle` under the keystroke reading), `dialog`, `queued-mail`, `coordinator-unmeasured` (no judged input for the coordinator, or its live word unmeasured, §3.9) | the next idle pass may act at once: a busy housekeeping turn, or a parked run's own turn, must never buy time |
-| blocking | `cap-full`, `limit` (an account limit), `block` (a programme block) | `renewing` (a renewal in progress) | a 10-minute grace before a rung, so a coordinator gets one chance to act after the obstacle goes. The grace counts from the episode's stored `lastBlockedAt` (§6.4), which every pass writes for each episode a blocking suspension still suspends, so a restart keeps it. `cap-full` can hold while a freed slot would admit a dispatch: §3.6's known limit, counted in `capFullFreedSlot` |
+| blocking | `cap-full` (the fleet cap), `block` (a programme block) | `limit` (the coordinator's own account limit), `renewing` (a renewal in progress) | a 10-minute grace before a rung, so a coordinator gets one chance to act after the obstacle goes. The grace counts from the episode's stored `lastBlockedAt` (§6.4), which every pass writes for each episode a blocking suspension still suspends, so a restart keeps it. `cap-full` can hold while a freed slot would admit a dispatch: §3.6's known limit, counted in `capFullFreedSlot` |
 
 *Table 5a. The nine suspensions, by kind and by side. None moves `startedAt`, and each adds its time to
-`suspendedMs`; any one of them stops the lane acting. The episode stores one word per side (Table 9): `stepWord`, the
-first step-side word that holds, in the order `moving`, `cap-full`, `limit`, `block`; and `coordWord`, the first
-coordinator-side word that holds, in the order `busy`, `dialog`, `queued-mail`, `coordinator-unmeasured`, `renewing`.
-Only the step-side word decides whether the step stands ready (§3, `standsReady`), so no coordinator-side word can
-mask a step-side one, or hide a ready step from a count.*
+`suspendedMs`; any one of them stops the lane acting. The episode stores its step-side word only (Table 9):
+`stepWord`, the first step-side word that holds, in the order `moving`, `cap-full`, `block`. Each pass reads the
+coordinator-side word live, the first that holds in the order `busy`, `dialog`, `queued-mail`,
+`coordinator-unmeasured`, `limit`, `renewing`, and stores none. Only the step-side word decides whether the step stands
+ready (§3, `standsReady`), so no coordinator-side word can mask a step-side one, or hide a ready step from a count.
+`limit` sits on the coordinator side because its one source is the coordinator's own account (revision 2's review
+round 4).*
 
 **The suspension ceiling.** Time an episode spends suspended by a programme `block` is also added to its
 `blockSuspendedMs` (§6.4). A block lapses a day after it is recorded (`coordCalls.ts#BLOCK_CONDITION_TTL_MS`), but
@@ -941,7 +950,7 @@ pause bypass. What it adds:
 
 - a lane called from the stall pass;
 - a Shadow lanes row with its floor;
-- two tables;
+- three tables (the episodes, the programmes and the step-side history);
 - record-only feed lines.
 
 `stall-produced` already has this shape.
@@ -1116,7 +1125,7 @@ measures whether they fit (§6.6).*
   coordinator-written text, so they ride inside the fenced untrusted block (`untrustedBlock`), as the block-wake mail
   does (A6 R6). The coordinator answers by acting; the mail asks for no reply.
 
-### 6.4 The record: two tables and feed lines
+### 6.4 The record: three tables and feed lines
 
 | Field | Meaning |
 |---|---|
@@ -1131,8 +1140,7 @@ measures whether they fit (§6.6).*
 | `parkedRuns` | the programme's `working` runs that were not moving at open: the failure shape |
 | `contextAtR1` | at r1: the runs in review or merging, open items and asks of this episode's programme, from its own due rung (§6.4); then `carryAfter`, whether a carry followed within 30 minutes |
 | `suspendedMs`, `blockSuspendedMs` | time spent under any of Table 5a's nine suspensions while open, a moving run included; and the part a programme block caused (the ceiling's reading, which a moving run never adds to) |
-| `stepWord`, `stepWordAt` | nullable: the step-side suspension this pass read for the episode (Table 5a: `moving`, `cap-full`, `limit`, `block`), the first that holds in that side's order, null when none holds; and the time it took that value (the pass that first read it). Written by the same pass beside `suspendedMs`, and only when the word changes, with a history row (Table 9c) in the same transaction (revision 2's review round 3). The counts read it through `stepWordsAt` and `standsReady` (§3) |
-| `coordWord` | nullable: the coordinator-side suspension this pass read (`busy`, `dialog`, `queued-mail`, `coordinator-unmeasured`, `renewing`), the first in that side's order. It defers delivery and never enters a count (§3) |
+| `stepWord` | nullable: the step-side suspension the newest pass read for the episode (Table 5a: `moving`, `cap-full`, `block`), the first that holds in that side's order, null when none holds. Written by the same pass beside `suspendedMs`, and only when the word changes, with a history row (Table 9c) carrying its time in the same transaction (revision 2's review round 3). Its one reader is that writer's change check (`unattendedStore.ts#judgeUnattendedProgramme` compares the pass's word with it to decide whether a history row is due). No count reads it: the counts read the history through `stepWordsAt` and `standsReady` (§3). The coordinator-side word has no column: each pass reads it live (revision 2's review round 4) |
 | `lastBlockedAt` | nullable: the newest pass that read a blocking suspension (Table 5a) for this episode, written by that pass, per episode and only while the block still suspends it (an episode past its 24-hour block ceiling is not re-stamped). The 10-minute grace after a blocking suspension clears counts from it, so a restart keeps the grace |
 | `rungsInLongTurn` | how many of this episode's rungs were done while a run of the programme had a turn past `UNATTENDED_TURN_CEILING_MS` (marker view `working`, live word busy): the false positive §3.5 counts, so the first live decision sees its rate. It counts every such turn, a frozen one included, so it is an upper bound. Marked per episode, from the due rung's own flag (§6.4) |
 
@@ -1165,14 +1173,13 @@ first at its open (revision 2's review round 3). The word in force at a time `t`
 
 **Writers.** The three tables have one writer, the store methods the lane calls:
 
-- **opening an episode** writes `startedAt`, `coordinator`, `source` and `parkedRuns`, its first `stepWord` and
-  `coordWord`, and its first history row (Table 9c);
+- **opening an episode** writes `startedAt`, `coordinator`, `source` and `parkedRuns`, its first `stepWord`, and
+  its first history row (Table 9c);
 - **each judged pass** writes, in one transaction per programme:
   - its programme row's `lastJudgedAt` and counts, `unmeasured` plus one on an unmeasured reading, and
     `capFullFreedSlot` plus one when it suspended an episode `cap-full` under a `full` fact with `freedSlot` set;
   - each open episode's suspended time, from the time since the previous stamp, when the pass reads it suspended;
-  - each open episode's `coordWord`, and its `stepWord` and `stepWordAt` with a history row when the step-side word
-    changed;
+  - each open episode's `stepWord`, with a history row, when the step-side word changed;
   - each open episode's `lastBlockedAt`, set to the pass's `now`, per episode, while a blocking suspension still
     suspends that episode (never for an episode past its block ceiling);
 - **a rung** marks `rNAt` (a compare-and-set), `delivery` and `viaCeiling`, adds one to `rungsInLongTurn` when the pass
@@ -1199,7 +1206,7 @@ arms. `lastJudgedAt` is a second stamp of "was the watch observing", beside it, 
 different on two counts: it is durable, so a restart longer than the threshold reads as a gap for the lane's stored episodes, where the in-memory
 stamp is lost with the process and the arms' clocks with it; and it is per programme, because the lane judges a
 programme only on the passes that read it (a count-only pass stamps nothing). The stall arms keep D-3750's rule
-unchanged, and the lane reads the pass's `STALL_CLOCK_GAP_MS` (§6.1), so the two rules share one threshold. Both tables and the row's `lane_arm_settings` seed
+unchanged, and the lane reads the pass's `STALL_CLOCK_GAP_MS` (§6.1), so the two rules share one threshold. The three tables and the row's `lane_arm_settings` seed
 (`'stall-unattended', 'shadow'`) go in one migration entry, as the produced clock's did.
 
 **Feed lines.** Each shadow digest writes one record-only feed line through `notify(…, 'record-only', { dedupeKey,
@@ -1304,7 +1311,7 @@ list for the build, and the check for the "one writer per fact" rule.
 | a run's marker `producedAt`, its turn in progress (marker view, `turnAt`, live word), mail, notices; its own dispatch time and state | the stall pass's judged `StallInput` and the subject's `StallRunRow` | the `UnattendedJudged.runs` map, keyed by run id (§6.1) |
 | a turn's ceiling | **new constant** `UNATTENDED_TURN_CEILING_MS`, 2 hours, in `unattended.ts` (L1) | no stall-watch constant bounds a working turn's age, and `READINESS_LONG_TURN_MS` (10 minutes, too short) and `TURN_STALL_MS` (90 minutes, a different clock and meaning) were considered and not reused (§3.5); 2 hours rests on `TURN_STALL_MS`'s measured turn distribution (p97.5 about 102 minutes, p99 about 271), so 1 to 2.5 percent of turns pass it, a false positive the record counts; the frozen arm owns a turn with no hook event |
 | a branch tip's first-seen time | the produced lane's tip row (`noteRunTip`), of the worker's primary run | a read-only store method, never a ref read |
-| the coordinator's live word, dialog, limit, queued mail | the stall pass's judged `StallSessionInput`, the fill included (§6.1) | the `UnattendedJudged.sessions` map, `stallSessionHolds`, the keystroke reading |
+| the coordinator's live word, dialog, its own account limit, queued mail: the coordinator-side words, read live and never stored (§3, Table 5a; `limit` is coordinator-side, revision 2's review round 4) | the stall pass's judged `StallSessionInput`, the fill included (§6.1) | the `UnattendedJudged.sessions` map, `stallSessionHolds`, the keystroke reading |
 | programme blocks | call record | `liveProgrammeBlocksOf`, a new reader beside `liveBlocksOf`, through a `CoordStore` delegate named in `WatcherCoordMember` |
 | pause, kill switches | registry markers, stall settings | the stall pass's `paused` and arming, handed to the lane |
 | the cap | dispatch's cap reading and decider | `dispatch.ts#capsMeasured`, the one dispatch refuses on, read by the stall pass through the wiring file (today's count first, then, only when it reads full and `cap-counts-working` is Live, the armed reading as dispatch re-reads it), decided by `dispatchDecide.ts#capRefusalOf`, and handed to the lane as its own `UnattendedCap` fact (`full` with `freedSlot`, `room`, `unmeasured`). The armed reading measures the freed slot and does not change the `full` answer. `admitFreedSlot` is never called and the window is never read; the admission it gives dispatch is §3.6's counted known limit, an upper bound |
@@ -1314,8 +1321,9 @@ list for the build, and the check for the "one writer per fact" rule.
 | the row's Live reading and its floor | Shadow lanes card | `laneArmRowViewOf` and `laneArmGate`, `laneArmRowRefusal` with the count from `laneRecordCount(lane)` |
 | the gap stamp | **new**: the lane | `coord_unattended_programmes.lastJudgedAt`, one writer |
 | the episode and the programme's counts | **new**: the lane | `coord_unattended_episodes` (with `lastBlockedAt`, the blocking grace's clock), `coord_unattended_programmes`, one writer |
-| revision 2: an episode's current suspensions, one per side, and its step-side history | **new**: the lane | `coord_unattended_episodes.stepWord`, `stepWordAt` and `coordWord`, beside `suspendedMs`, and `coord_unattended_step_words`, one writer (§3, Table 9c) |
-| revision 2: the ready count at a start, the first ready-step move, the next start, why a start is unmeasured, turns ended with ready work | **new**: `unattendedStore.ts`, its one writer module, called at the mint and by the lane | `coord_unattended_resumption`, one row per start or counted turn end per programme (§13) |
+| revision 2: an episode's current step-side word and its step-side history | **new**: the lane | `coord_unattended_episodes.stepWord` (read only by the writer's change check), beside `suspendedMs`, and `coord_unattended_step_words`, one writer (§3, Table 9c) |
+| revision 2: the scope each span starts with | **new**: `unattendedStore.ts#noteStartScope`, called at the mint and at a compaction end by the generations lane (M2) and at an observed turn end by the unattended lane (A1) | `coord_start_scopes`, one row per start per programme (§13) |
+| revision 2: the ready count at a start, the first ready-step move, the next start, why a start is unmeasured, turns ended with ready work | **new**: `unattendedStore.ts`, its one writer module, called by the generations lane at the mint and at a compaction end, and by the unattended lane | `coord_unattended_resumption`, one row per start or observed turn end per programme (§13) |
 | revision 2: a plan act (a phase declared, a reference added or removed, a carry, a ticket closed or dropped, an epic dropped) | **new row of an existing write**: the plan door's own writer of that act (`planStore.ts#applyPlanChanges`, `writePhaseRef`, `markTicketDone`), in the same transaction, only when its statement changed a row | `coord_plan_acts`, one row per act (§13); U4 adds `block-ticket`, written by the call record's writer |
 | revision 2: a handover note's `resume` | the handover door | the one reader of a stored note shared by the route, the verdict and the store (§10.2) |
 | revision 2: a wake sent | the generations lane | a notice keyed by generation and edge, or by compaction, through the store's notice table (§10.4, §11.4) |
@@ -1492,13 +1500,14 @@ step before its conversation is replaced. Of the coordinator's soft rows:
 
 - **The reading.** "Ready work is unheld" is an open episode of the unattended lane, on a programme the coordinator is
   bound to, that stands ready (§3, `standsReady`: its step-side word is null). An episode stays open under `moving`,
-  `block`, `cap-full` and `limit` (Table 5a's step side), and in each of those the coordinator cannot move the step, or
-  children hold the work, so waiting for it would only delay the renewal. A coordinator-side word is different: `busy`
-  in the first turn after a renewal, `renewing`, a dialog or queued mail say nothing about the step, so the step still
-  counts, and a soft row that comes due then waits for it as for any step that stands ready. They still defer the
-  wait's nudge, as every coordinator-side word defers delivery. So the soft wait calls the same predicate as every
-  other count and records no difference of its own. The lane stores the step-side word on the episode row (`stepWord`,
-  with its time and history, Table 9 and 9c), with the lane as its one writer, beside `suspendedMs`. It is the lane's
+  `block` and `cap-full` (Table 5a's step side): a run of the programme moves, or the fleet cap or a programme block
+  stops the step's dispatch, so waiting for it would only delay the renewal. A coordinator-side word is different:
+  `busy` in the first turn after a renewal, `renewing`, the coordinator's own account `limit`, a dialog or queued mail
+  say nothing about the step, so the step still counts, and a soft row that comes due then waits for it as for any
+  step that stands ready. They still defer the wait's nudge, as every coordinator-side word defers delivery. So the
+  soft wait calls the same predicate as every other count and records no difference of its own. The lane keeps the
+  step-side word's history (Table 9c, with its time; `stepWord` on the episode row is only its writer's change check),
+  with the lane as its one writer, beside `suspendedMs`. It is the lane's
   own fact, so the wait adds no second judge of readiness: an episode exists only for a step `readyStepsOf` answered
   ready (§3), so a plan with no current phase never makes a renewal wait.
 - **Where it is read.** In `generationsLane.ts#softInputsOf` (L4): the bound programmes are the store's
@@ -1609,13 +1618,14 @@ order:
 2. each parked thread: the handover note's threads and the live notes, each with its key, its `waitsOn` and its `next`,
    as untrusted data;
 3. the ready list (§11.1), from server rows, each ticket with its key, its phase and the act clause 21 allows (open its
-   run and dispatch). A step the lane holds suspended carries the suspension word (`moving`, `block`, `cap-full`,
-   `limit`, the episode's step-side word, Table 9), so the coordinator sees that children or a cap hold it and
-   clause 21's "its children hold the work" applies;
-4. when the plan has no current phase, one line saying so, naming the door to declare one (§12.1), and saying that
-   the programme's resumption reads `unmeasured: no current phase` until one is declared (§13). "No current phase"
-   covers a plan with no phases and one whose phases are all finished or empty with candidates left (§3.2). This item
-   reads the
+   run and dispatch). A step the lane holds suspended carries the suspension word (`moving`, `block`, `cap-full`, the
+   episode's step-side word from the history, Table 9c), so the coordinator sees that children, a block or the cap
+   hold it and clause 21's "its children hold the work" applies;
+4. when the plan has no current phase and a candidate is left, one line saying so, naming the door to declare one
+   (§12.1), and saying that the programme's resumption reads `unmeasured: no current phase` until one is declared
+   (§13). "No current phase" covers a plan with no phases and one whose phases are all finished or empty; either
+   counts here only while a candidate is left (§3.2). A plan with no current phase and no candidate left has no work:
+   no line, and its reading is `read`, count 0 (Table 9b). This item reads the
    current phase through U0's reader (`workMapFacts.ts#workMapFactsOf`), never a judgement of its own, so it lands with
    item 3 (R1), not with items 1 and 2.
 
@@ -1626,10 +1636,12 @@ Rules:
 - **Items 1 and 2 lead only until the work moves.** They come from the checkpoint the generation started with
   (`cardFacts.ts` reads `checkpointBefore`, served unchanged for the whole generation), and compaction first makes a
   generation long. So they sit in Next steps only until the generation's first ready-step move (§2, read by §13's one
-  reader of moves, scoped to the ready list the generation started with) or its first compaction, whichever comes
-  first. A `wait:` mail, a call record, an item or a follow-up filed on another ticket does not move them out: the
-  parked-run housekeeping of §1.1 is exactly what must not read as resumed. M1 ships the block before the card has a
-  ready list, so until R1 lands its rule reads any act of the session, and R1 scopes it. After that they stay where the
+  reader of moves, with the scope the generation's mint stored in the start scope record, §13, never one recomputed
+  from the current ready list) or its first compaction, whichever comes first. A `wait:` mail, a call record, an item
+  or a follow-up filed on another ticket does not move them out: the parked-run housekeeping of §1.1 is exactly what
+  must not read as resumed. A start with no stored scope (one minted before M2) counts no move, so the items keep the
+  lead. M1 ships the block before the start scope record exists, so until R1 lands its rule reads any act of the
+  session, and R1 scopes it with the stored scope (revision 2's review round 4). After that they stay where the
   checkpoint is shown today, under its "Checkpoint from" line, and Next steps holds the live notes, the ready list and
   item 4.
 - **It is never trimmed by rank.** Like open holds, it is listed whole or by ids with a count of what was left out
@@ -1699,14 +1711,17 @@ Rules:
   - no delivery to the session is queued, because the mail nudge is then the wake;
   - `readyStepsOf` does not read `held`, so a pause marker, a paused, done or abandoned programme, or an ended plan
     stops the wake;
-  - the session made no ready-step move since the generation started (§2; §13's one reader of moves, scoped to the
-    steps that stood ready at the start), so a first prompt that already resumed the work is not pushed again. A
+  - the session made no ready-step move since the generation started (§2; §13's one reader of moves, with the scope
+    the mint stored for this start in the start scope record, §13, so a step dispatched since, or a phase declared
+    since, still reads as the move it is), so a first prompt that already resumed the work is not pushed again. A
     `wait:` mail, a call record, an item or a plan act on another ticket in the probe turn does not count, so
     housekeeping on a parked run, a follow-up filed for it included, never cancels the wake;
   - the block holds something to take: `resume`, a thread, a ready step that stands ready (`standsReady`, §3: its
-    step-side word is null; `renewing` and `busy` are coordinator-side, so the start's own suspension never hides a
-    step from the wake, though a coordinator-side word still defers the typing itself, as above), or a phase to
-    declare (below);
+    step-side word is null; `renewing`, `busy` and `limit` are coordinator-side, so the start's own suspension never
+    hides a step from the wake), or a phase to declare (below). The wake reads no coordinator-side word at all, stored
+    or live: it defers only through its own live holds above (the generation's liveness, idle by `drainVerdict`, the
+    idle nudge's holds and kill switch, a queued delivery), which the revision 2 review round 4 states so that no
+    reader takes the lane's suspension words for a hold of the wake;
   - no wake was recorded for this generation and edge. The record is durable, a notice keyed `wake:<genId>:<edge>`
     through the store's notice table, as the idle nudge's once-only record is, so a restart never types it twice.
 - **A programme with no current phase.** When a bound programme has no current phase (`readyStepsOf`'s
@@ -1768,13 +1783,13 @@ list (§3.2, §10.1).
 
 | Wake | Carrier | Its budget | What it gains |
 |---|---|---|---|
-| any start (renewal, swap, restart, wake, `/clear`, a compaction's start) | the start anchor (`anchor.ts`, start form) | `ANCHOR_CARD_MAX_CHARS`, 1,500 | `ready N`, a number, in a coordinator-only part after the counts line, never inside `anchor.ts#counts()`, which the Overlord's delta form spreads |
-| the next prompt after an automatic compaction | the prompt anchor | `ANCHOR_PROMPT_MAX_CHARS`, 600 | `ready N` as a new coordinator-only part beside its canaries (the prompt form has no counts line); its pinned worst case moves |
+| any start (renewal, swap, restart, wake, `/clear`, a compaction's start) | the start anchor (`anchor.ts`, start form) | `ANCHOR_CARD_MAX_CHARS`, 1,500 | `ready N`, a number, in a coordinator-only part after the counts line, never inside `anchor.ts#counts()`, which the Overlord's delta form spreads. N is the ready list's length (`readyStepsOf`, the card's number of §3's two), so it matches the card the anchor points at |
+| the next prompt after an automatic compaction | the prompt anchor | `ANCHOR_PROMPT_MAX_CHARS`, 600 | `ready N`, the ready list's length as in the start anchor, as a new coordinator-only part beside its canaries (the prompt form has no counts line); its pinned worst case moves |
 | ccd's own `/compact` at a turn boundary | the continue nudge (§11.4) | one line | the same pointer as the post-probe wake |
 | every card read | the card | 15k tokens, the next-steps block never trimmed by rank | the whole list (§10.1) |
 | a renewal or a mint | the first prompt | one line | "take the next steps your card ends with" (§10.3) |
 | probes passed, or a failed walk | the continue nudge | one line | the same pointer (§10.4) |
-| a mail nudge | the inbox (`GET /api/mail/inbox` in `coord/routes.ts`, printed by `cmd_inbox` in `ccd/ccrc-api`) | its text | one footer line for a coordinator: "N steps stand ready; your card's ready list can name more while a run moves or a cap, a limit or a block holds". The route answers an additive field, `readySteps`: the standing-ready count (§3), the step-side words now (`stepWordsAt`) of the caller's bound programmes (`activeBoundProgrammesOf` filtered to the caller, never the open-run claims) counted by `unattended.ts#openUnsuspendedCountOf`, which applies `standsReady`. A coordinator-side word never lowers it, so a step in the first turn after a renewal, where the pass reads `busy`, is counted. It is the lane's record as of its last pass, never recomputed on every fetch and never a filter of its own; it is not `readyStepsOf`'s list, which the card shows (§3's two numbers). Absent for every other role; the client prints the line only when the field is present |
+| a mail nudge | the inbox (`GET /api/mail/inbox` in `coord/routes.ts`, printed by `cmd_inbox` in `ccd/ccrc-api`) | its text | one footer line for a coordinator: "N steps stand ready; your card's ready list can name more while a run moves or the cap or a block holds". The route answers an additive field, `readySteps`: the standing-ready count (§3), the step-side words now (`stepWordsAt`) of the caller's bound programmes (`activeBoundProgrammesOf` filtered to the caller, never the open-run claims) counted by `unattended.ts#openUnsuspendedCountOf`, which applies `standsReady`. A coordinator-side word never lowers it, so a step in the first turn after a renewal, where the pass reads `busy`, is counted. It is the lane's record as of its last pass, never recomputed on every fetch and never a filter of its own; it is not `readyStepsOf`'s list, which the card shows (§3's two numbers). Absent for every other role; the client prints the line only when the field is present |
 | a compaction | the coordinator's compact text | 600 characters (573 with the clause, measured) | "the act you were about to take and every ready step, and take that act next" |
 | the lane's nudge | the `unattended:` mail (§6.3) | its body | the step, already |
 
@@ -1794,7 +1809,8 @@ Claude Code's automatic compaction mid-turn continues in the same turn, so it ne
 typed at an idle turn boundary, starts no turn (§1.3), and under compaction first it is the common case. So the
 continue nudge of §10.4 also follows a coordinator's ccd compaction: when the compaction journal
 (`$REG/<id>.compactions`, read by `compactions.ts`) shows a new `manual` end and every condition of §10.4 holds, with
-no ready-step move since that end in place of the generation's start, the lane types `renewal-continue-nudge` once,
+no ready-step move since that end in place of the generation's start (read with the scope the generations pass stored
+for that end, §13), the lane types `renewal-continue-nudge` once,
 keyed `wake:compact:<the journal line's time>`. A `manual` end is ccd's `/compact` or the operator's own (§1.3), so the
 idle nudge's `operator-typed` hold applies: a user entry after the compaction types nothing. It is the same decider
 with one more trigger kind, not a second nudge.
@@ -1856,9 +1872,9 @@ it end turns with ready work.
 | Measure | Definition | Reported by |
 |---|---|---|
 | R1, time to resume | from a generation's start (renewal, swap landing, crash restart, wake) or a compaction's end, to the coordinator's first ready-step move in that programme before the session's next start, counted only when the ready count recorded at the start (below) was not 0. A start with a count of 1 or more and no move before the next start is its own share, "no move before the next start": a failure, counted and never dropped. A row with no next start and no move 24 hours after its start (an idle session, a hand-over, an ended programme) is reported as censored, with its age, never as a pass and never as resumed | start kind: renewal against compaction first, then swap, restart, wake; each with its "no move before the next start" share, its censored rows, and its rows whose next start came within 2 minutes, shown apart so a burst of restarts is visible |
-| R2, turns ended with ready work | turn ends of a coordinator while at least one ready step of the programme stood ready (`standsReady`, §3), and the turn made no ready-step move in it. A recorded explanation (a carry, a block that names a ticket) is itself a move, so "explained" needs no reader of its own. A step handed over to the operator by an item stays ready and is counted, as the lane counts it, though the contract lets that turn end (clause 7 under option C: the step no longer waits on the coordinator); so R2 is read beside the open items that name a step | per coordinator per day; a lower bound (below) |
+| R2, turns ended with ready work | turn ends of a coordinator where at least one ready step of the programme stood ready at the turn's start (`standsReady`, §3), and the turn made no ready-step move between its start and its end, with the scope stored at its start (below). A recorded explanation (a carry, a block that names a ticket) is itself a move, so "explained" needs no reader of its own. A step handed over to the operator by an item stays ready and is counted, as the lane counts it, though the contract lets that turn end (clause 7 under option C: the step no longer waits on the coordinator); so R2 is read beside the open items that name a step | per coordinator per day; a lower bound (below) |
 | R3, health beside them | the share of compactions with `steered` and `served`, and probe passes after each start kind (M13) | start kind |
-| R4, programmes with no current phase, and the other unmeasured starts | a coordinator's starts while a bound programme has no current phase (§3.2): its R1 and R2 read `unmeasured: no current phase` and count toward neither, and the card says so (§10.1 item 4); counted here instead, with the phase-declaration wakes typed (§10.4) and the time from the start to the first phase declared, read from the plan act record (kind `phase-declared`). Starts and spans unmeasured for any other cause are reported here by their word, never as zero | per programme; per unmeasured word |
+| R4, programmes with no current phase, and the other unmeasured starts | a coordinator's starts while a bound programme has no current phase and a candidate is left (§3.2; with no candidate left it has no work and reads `read`, count 0, Table 9b): its R1 and R2 read `unmeasured: no current phase` and count toward neither, and the card says so (§10.1 item 4); counted here instead, with the phase-declaration wakes typed (§10.4) and the time from the start to the first phase declared, read from the plan act record (kind `phase-declared`). Starts and spans unmeasured for any other cause are reported here by their word, never as zero | per programme; per unmeasured word |
 
 *Table 19. The resumption measures. A ready-step move (§2) acts on a step the span started with: a run opened holding
 one of its tickets or its dispatch, a plan act on one of them in the plan act record (a reference added or removed, a
@@ -1868,7 +1884,8 @@ for a parked run, is not a move. Mail of any kind (`wait:` mail and mail to a wo
 reviewer included), call records of any other kind, items, acks, notes, work-state updates, probes and card reads are
 not, so the §1.1 shape (touch the parked run, end the turn, a ready step waits) reads as not resumed in R1 and is
 counted by R2. One store reader answers "the first move in this programme between t and the next start" for a
-session, and §10.1's lead rule, §10.4's wake and R1 and R2 all call it.*
+session, and §10.1's lead rule, §10.4's wake and R1 and R2 all call it, each with the scope stored at its span's start
+in the start scope record.*
 
 What each needs that is not readable today:
 
@@ -1890,14 +1907,34 @@ What each needs that is not readable today:
   in the same transaction, if Q2 is answered so.
 - **One reader of moves, scoped to the span's steps.** `firstMoveSince({ session, program, from, until, scope })` in
   `coord/planActStore.ts` reads the plan act record with the run and dispatch rows, strictly after `from` and before
-  `until` (the session's next start, or none). `scope` is the set the span started with (`coord/moveScope.ts#moveScopeOf`,
-  pure, added by M1):
-  the tickets that stood in the ready list or held an open episode at `from`, and whether the programme had no current
-  phase. An act counts only when its ticket is in the set (an `epic-dropped` act when one of the set's tickets belongs
-  to that epic, which the reader matches through the ticket's own `epicId`);
-  `phase-declared` counts only when the span started with no current phase. A start row stores its scope, so the
-  answer never depends on when it is asked. M1 writes both, and §10.1, §10.4 and this section call it (revision 2's
-  review round 3).
+  `until` (the session's next start, or none). `scope` is the set the span started with, built by
+  `coord/moveScope.ts#moveScopeOf` (pure, added by M1): the tickets that stood in the ready list or held an open
+  episode at `from`, and whether the programme had no current phase with a candidate left. An act counts only when its
+  ticket is in the set (an `epic-dropped` act when one of the set's tickets belongs to that epic, which the reader
+  matches through the ticket's own `epicId`); `phase-declared` counts only when the span started with no current
+  phase. M1 writes the plan act record, the reader and `moveScopeOf`; the scope a reader passes is the one stored at
+  the span's start (next bullet), never rebuilt from the current ready list (revision 2's review rounds 3 and 4).
+- **The scope, stored once at the start.** The ready list at a past time is stored nowhere (`plan_phases` has no time
+  column), and a scope rebuilt from the current list loses a step dispatched since, or a phase declared since. So each
+  start stores its scope once, in the start scope record `coord_start_scopes` (session, programme, start kind, `at`,
+  the tickets, `noCurrentPhase`, `readyRead`, `scopeReadAt`), written through `unattendedStore.ts#noteStartScope`, and
+  every reader of moves reads it there by the start's key (`startScopeOf`) and never recomputes it. It is written:
+  - **at a generation's mint**, by the generations lane at `coord.mintGeneration`'s two call sites when the answer is
+    ok, once per bound programme: the union of the ready list as `readyStepsOf` answers it at the mint and the episodes
+    open at the mint (`stepWordsAt`, every word), with `noCurrentPhase` from the same reading, `scopeReadAt` equal to
+    `at`. M2 writes it, because M2 owns the mint path in `generationsLane.ts`;
+  - **at a compaction end**, by the same generations pass when it first reads the journal line (the pass already
+    reads every session's journal, `GenReadings.compactions`): the episodes open at the line's time from the step-side
+    history, and the ready list as read at that pass, so its `scopeReadAt` is the pass's time, not the line's. The
+    ready half of a compaction row is therefore an approximation, off by the gap between the line and the pass (one
+    generations poll while the journal reads, longer after a failed read); the row names that gap (`at` against
+    `scopeReadAt`), and only compaction and turn-end rows carry one;
+  - **at an observed turn end**, by the unattended lane (A1), the same way: the episodes at the marker's `at` and the
+    ready list as read at that pass, the gap named. It is the next turn's start scope (R2, below).
+  A ready list that reads unmeasured at the write stores the episode half only, with `readyRead` naming the word, and
+  a span whose scope reads so counts toward neither R1 nor R2 (`scope-unread`). A start with no stored scope (one
+  minted before the record existed) counts no move. R1's lead rule, §10.4's wake and A1 all read this record, so the
+  answer never depends on when it is asked (revision 2's review round 4).
 - **Closing a step is a move.** A ticket closed (`plan ticket-done`) or dropped, or its epic dropped, takes a ready step
   out of the list as surely as a dispatch does. Counting it keeps R1 from leaving a generation unresolved when its first
   act closes the only ready step, and R2 from counting a turn that closed one while another stood. The wake and the
@@ -1915,14 +1952,30 @@ What each needs that is not readable today:
   `coord.mintGeneration` at its two call sites (the batch mint and a first mint), in the same pass, only when that
   answer is ok (a `superseded` answer mints nothing and writes no row), one row per bound programme
   (`activeBoundProgrammesOf` filtered to the session), with the count of that programme's episodes that stood ready at
-  the start (`openUnsuspendedCountOf` over `stepWordsAt(programs, at)`, §3). A compaction end has no machine edge, so
-  the unattended lane records it on its next pass, counting the step-side words in force at the journal line's time
-  from the history (Table 9c), never from the pass's live reading, so a move before that pass does not drop it and the
-  two start kinds are sampled the same way.
-- **The mint is gated, and asks why it cannot measure.** The generations lane writes no start row while the stall
-  watch is disabled, as the one stall settings resolver answers it (`FleetWatcher.stallResolveNow`'s arming,
+  the start (`openUnsuspendedCountOf` over `stepWordsAt(programs, at)`, §3), and the scope the same mint stored (the
+  union of the ready list and the episodes, never the episodes alone). A swap landing while the coordinator is
+  limited counts its ready steps, because `limit` is coordinator-side. A compaction end has no machine edge, so the
+  generations pass records it when it first reads the journal line, in the same pass and transaction as its scope row,
+  counting the step-side words in force at the line's time from the history (Table 9c), never from the pass's live
+  reading, so a move before that pass does not drop it and the two start kinds are sampled the same way. Only the
+  scope's ready half is read late, and the scope row names that gap.
+- **Which compaction ends are new.** A journal line is new when its time is after the last pass that judged this
+  session's journal: the newest compaction row the start scope record holds for the session, or, with none, the
+  generation's start. Every line the pass reads gets a scope row, even while the stall watch is disabled, so this
+  cursor never skips a line and never counts one twice. A line first read while the stall watch is disabled lies
+  inside the disabled span: it bounds the rows before it and writes a bound-only row (no count, `unmeasuredWhy`
+  `stall-watch-disabled`), never a counted one.
+- **A journal that cannot be read.** A pass whose read of the whole journal is unmeasured (`compactions` reads
+  `unreadable`) marks the session's open rows (no `untilAt`) `unmeasuredWhy: compaction-unread`, since an end it
+  cannot see may bound them, and no `firstMoveAt` is filled for a row that carries a word. A line whose time cannot
+  be read does the same. Both are conservative: a passing failure loses a row to R4's report, never adds a pass.
+- **The mint is gated, and asks why it cannot measure.** The generations lane writes no counted start row while the
+  stall watch is disabled, as the one stall settings resolver answers it (`FleetWatcher.stallResolveNow`'s arming,
   `disabled`: the `stall-watch-disabled` marker or a level of Off chosen in Settings), bound through the generations
-  pass, so no count is taken from episode rows the lane stopped keeping. Otherwise it asks one L1 function,
+  pass from the tick's registry listing, so no count is taken from episode rows the lane stopped keeping. It writes a
+  bound-only row instead (no count, `unmeasuredWhy: stall-watch-disabled`), so a row recorded later still finds its
+  bound. A pass handed no listing cannot read the marker, and writes a bound-only row with `stall-watch-unread`.
+  Otherwise it asks one L1 function,
   `unattended.ts#resumptionUnmeasured(row, gapMs, now)`, per bound programme, from that programme's stored row: the
   last judged pass's reading (`lastReading`, Table 9b) and its `lastUnmeasuredWhy`, and how old `lastJudgedAt` is
   against `gapMs` (the stall pass's `STALL_CLOCK_GAP_MS`, handed over as an argument, as the stall pass hands it to the
@@ -1930,37 +1983,47 @@ What each needs that is not readable today:
   `no-judged-input`, `no-plan-store`, a failed read's name), `no-current-phase`, or `no-recent-pass` when the
   programme was not judged within `gapMs`. A row carrying a word counts toward neither R1 nor R2, and R4 reports it.
 - **One writer module.** Every row of the new table, `coord_unattended_resumption` (session, programme, kind `start`
-  or `turn-end`, start kind, time, the ready count, the move scope, the next start's time `untilAt`, `unmeasuredWhy`,
-  and for a start the first move's time), is written through `unattendedStore.ts`, its one writer module:
-  `boundEarlierRows(session, at)`, called at every start, a gated or unmeasured one included, which sets `untilAt` on
-  that session's rows with an earlier `at` and no `untilAt`; `openResumption` at the mint and on the lane's pass for a
-  compaction end, which calls it in the same transaction; a compaction end whose journal time cannot be read writes no
-  row and marks the session's open rows `unmeasuredWhy: compaction-unread`, since their span's end is unknown;
-  `noteFirstMove`; `noteResumptionUnmeasured`, the writer of `unmeasuredWhy` after the start, a
-  compare-and-set from null, when a pass inside the row's span reads the programme unmeasured; and `countTurnEnd`. The
-  keys carry the programme: a start is unique on `(session, program, startKind, at)` and a turn end on
-  `(session, program, at)`, so a coordinator bound to a phased and an unphased programme keeps two rows. No hook path
-  and no other module writes it.
-- **Bounded by the next start.** A start's span ends at the session's next start. `noteFirstMove` fills `firstMoveAt`
-  only with a move `firstMoveSince` found before `untilAt`, so a later generation's move never resolves an earlier
-  start, and renewal against compaction stays a clean comparison. A row with a count of 1 or more, `untilAt` set and no
-  `firstMoveAt` is read as "no move before the next start", its own share of R1, and is never dropped as open. A row
-  with no `untilAt` and no `firstMoveAt` 24 hours after its `at` is reported as censored, with its age. "Earlier"
-  always means earlier by `at`, never by insertion order.
+  or `turn-end`, start kind, time, the ready count (null on a bound-only row), the next start's time `untilAt`,
+  `unmeasuredWhy`, for a start the first move's time, and for a turn end whether it `counted`), is written through
+  `unattendedStore.ts`, its one writer module, which also writes the start scope record. Its scope is not a column:
+  each row reads it from the start scope record by its own key. The writers: `openResumption` at the mint and, on the
+  generations pass, at a compaction end, bound-only rows included, which sets the bounds both ways in the same
+  transaction (next bullet); `noteFirstMove`; `noteResumptionUnmeasured`, the writer of `unmeasuredWhy` after the
+  start, a compare-and-set from null, when a pass inside the row's span reads the programme unmeasured, or the journal
+  cannot be read (`compaction-unread`); and `noteTurnEnd`. The keys carry the programme: a start is unique on
+  `(session, program, startKind, at)` and a turn end on `(session, program, at)`, so a coordinator bound to a phased
+  and an unphased programme keeps two rows. No hook path and no other module writes it.
+- **Bounded by the next start, whatever the order of recording.** A start's span ends at the session's next start by
+  `at`. A row can be recorded after a later one (a compaction line read late, a mint recorded before an older line), so
+  `openResumption` keeps the bounds true both ways in one transaction: the new row's `untilAt` is the smallest later
+  `at` among the session's start rows (null when none is later); every earlier row whose `untilAt` is null or later
+  than the new `at` has it lowered to the new `at`; and a `firstMoveAt` filled at or past a row's new bound is cleared,
+  so the lane fills it again inside the new span. Bound-only rows take part, so a gated start bounds its neighbours
+  though it counts nothing. `noteFirstMove` fills `firstMoveAt` only with a move `firstMoveSince` found before
+  `untilAt`, and never on a row that carries an unmeasured word, so a later generation's move never resolves an
+  earlier start, and renewal against compaction stays a clean comparison. A row with a count of 1 or more, `untilAt`
+  set and no `firstMoveAt` is read as "no move before the next start", its own share of R1, and is never dropped as
+  open. A row with no `untilAt` and no `firstMoveAt` 24 hours after its `at` is reported as censored, with its age.
+  "Earlier" always means earlier by `at`, never by insertion order (revision 2's review round 4).
 - **Turn ends, a lower bound.** The turn marker keeps only the newest line (`$REG/<id>.turn.json`), so a turn end is
-  seen only by a pass. The stall pass already reads each coordinator's marker, once a pass. The lane counts at most one
-  turn end per coordinator and programme per pass, once per new marker `at`, when a ready step of that programme stood
-  ready (`standsReady` over the step-side words at the marker's `at`; a coordinator-side word such as `busy` never
-  lowers it) and the turn made no ready-step move in it, and never while the programme reads unmeasured. Several turn ends inside one 60-second pass count as one, so R2 is
-  reported as a lower bound. Turns that end on the wake's own "say so and stop" are counted, because they are turns
-  with ready work the coordinator did not take; the operator reads them beside R1.
+  seen only by a pass. The stall pass already reads each coordinator's marker, once a pass. The unattended lane writes
+  one turn-end row per coordinator and programme for each new marker `at` it sees, and a scope row for it (the next
+  turn's start). A turn's start is the session's previous turn-end row for that programme, or else its newest start
+  row; a first marker with neither counts nothing, and so does one after a restart that left no row, a lower bound.
+  The turn counts (`counted`) when at least one step of its start scope stood ready at the turn's start (`standsReady`
+  over the step-side words at that time; a coordinator-side word such as `busy` never lowers it), the programme read
+  no unmeasured word, and `firstMoveSince({ from: the turn's start, until: the marker's at, scope: the start's stored
+  scope })` found no move. So a turn that closed one ready step while another stood is a turn that moved, because the
+  closed step is in the scope taken at the start, not at the end. Several turn ends inside one 60-second pass read as
+  one turn, so R2 is reported as a lower bound. Turns that end on the wake's own "say so and stop" are counted,
+  because they are turns with ready work the coordinator did not take; the operator reads them beside R1.
 - **Where the lane is blind, the measure says so.** While the stall watch is disabled (the marker, or Off in
-  Settings) neither lane writes, so the
-  measure holds nothing for that span. The reading reports the span from the programme rows' `lastJudgedAt` gaps as
+  Settings) the unattended lane does not run and the mint and compaction ends write bound-only rows, so the
+  measure counts nothing for that span. The reading reports the span from the programme rows' `lastJudgedAt` gaps as
   `unmeasured: stall watch disabled`, never as zero. Every other cause reaches the row through
   `resumptionUnmeasured` at the start, or `noteResumptionUnmeasured` during its span: an open in-place run reads
   `unmeasured: in-place-run`, each of §3.9's other causes reads its own word, and a programme with no current phase
-  reads `unmeasured: no-current-phase` (R4).
+  while a candidate is left reads `unmeasured: no-current-phase` (R4).
 
 **Targets, as starting values (judgement), and why.** R1 after a renewal no worse than after a compaction, and R2
 halved within two weeks of the momentum waves landing. The first target compares the two start kinds the
@@ -1980,7 +2043,7 @@ Each decision is marked Agreed when it follows from a ruling or from the code, a
 | # | Decision | Options considered | Chosen, and why | Status |
 |---|---|---|---|---|
 | D1 | Items and waits as holds | any blocking item holds (coord-ball, §8.3); only programme-scoped ones; none | none for r1 and r2: clause 21 says a parked thread never parks the programme, and the brief says a scoped item never holds (D-9588); r3 holds while the operator owes anything | Agreed |
-| D2 | The shadow record | `run_events` rows; run-less log lines (A6 R10); feed rows alone; tables plus feed lines | two tables plus record-only feed lines: the lane is run-less, a log line is not countable, and an episode needs a stored start, a closed state and a gap stamp (D-9589) | Agreed |
+| D2 | The shadow record | `run_events` rows; run-less log lines (A6 R10); feed rows alone; tables plus feed lines | tables plus record-only feed lines (three tables since revision 2's review round 3: the episodes, the programmes and the step-side history): the lane is run-less, a log line is not countable, and an episode needs a stored start, a closed state and a gap stamp (D-9589) | Agreed |
 | D3 | The switch | stall levels and `stall-watch-w2-live` (§8.3's arming); a new marker; a Shadow lanes row | a Shadow lanes row with its floor from the first merge, as `stall-produced` did, gated until delivery exists; it stays shadow while other rungs are live (D-9590) | Agreed (gate: ruling, review round 2) |
 | D4 | Where the age lives | the coordinator's exchange or turn clock; the step's episode | the step's episode, stored at open, ended only by §4.1's list: progress, a hold, a changed coordinator, a not-ready reading, a gap past 24 hours | Agreed |
 | D5 | Subjects | open-run claimants; programmes with an open run (`lifecycleOf`); stored state `active` with a bound coordinator | the stored state and binding, so a programme with no open run is covered, plus every programme holding an open episode, so the state holds are reached | Agreed (ruling, review round 2) |
@@ -1997,13 +2060,13 @@ Each decision is marked Agreed when it follows from a ruling or from the code, a
 | D16 | Layer 1's home (Q3); amended in revision 2 and in its review round 1 | references only; clauses 7 and 19 reworded with growth and a ratchet change; clauses 7 and 19 reworded byte for byte neutral; a new clause 26 | recommend: clauses 7 and 19 reworded byte for byte neutral (option C, measured +0 and +0), the procedure in references, because a compaction keeps only the contract and C moves no ratchet; option B (+47, a raise to 16,992 and a list that widens R4 and R5) only as the fallback (§5.3, Table 6b) | Open |
 | D17 | Compaction or renewal first for a coordinator (Q4) | keep C39; compaction first with renewal for hard triggers and a failed probe; compaction first behind a health gate | recommend: compaction first, the compact point 10 points below the hard cap, `two-compactions` and `compaction-refused` off the coordinator's rows; amends the Overlord spec (§9.1, §9.5) | Open |
 | D18 | The health gate on compaction (Q5) | gate on history and the graph card; gate on history only; record, do not gate | recommend: record both facts on every compaction, gate on neither: a compaction never loses more than a renewal, and measured, the gate would be shut (§9.4) | Open |
-| D19 | Soft renewals while ready work waits | no wait; every soft row waits; chosen rows wait, bounded | `wave-boundary` and `new-install` wait while an unattended episode is open and stands ready (`standsReady`: its step-side word is null; a coordinator-side word, `renewing` and `busy` included, defers the nudge and never the count; review round 3's ruling), at most 2 hours, read before the on-schedule early start; `probe-failed` and the hard rows never wait (§9.2) | Agreed (judgement; follows the brief) |
+| D19 | Soft renewals while ready work waits | no wait; every soft row waits; chosen rows wait, bounded | `wave-boundary` and `new-install` wait while an unattended episode is open and stands ready (`standsReady`: its step-side word is null; a coordinator-side word, `renewing`, `busy` and `limit` included, defers the nudge and never the count; review rounds 3 and 4), at most 2 hours, read before the on-schedule early start; `probe-failed` and the hard rows never wait (§9.2) | Agreed (judgement; follows the brief) |
 | D20 | Where the next steps live | in the first prompt's text; in the handover mail; a card section | the card's last section, assembled by the server from `resume`, threads, notes and the ready list, on every card, never trimmed by rank (§10.1) | Agreed (judgement; follows the brief) |
 | D21 | The handover note and its ask | unchanged; a `resume` field only; `resume` and a reworded ask | both: `resume` (500 characters, optional on the wire), and a coordinator ask that names the check and says the work continues (§10.2) | Agreed (judgement; follows the brief) |
 | D22 | The first prompt by role | one shared row; a coordinator row; rows for workers and reviewers too | a coordinator row that continues in the same turn; workers and reviewers Later, because they get no generation and ccd's resume prompt already continues (§10.3) | Agreed (judgement) |
 | D23 | The wake after the probes, and after a failed walk | nothing; system mail; a typed row through `SessionHost.deliver` | a typed `renewal-continue-nudge`, decided in L1 (`wakeOwed`), once per generation and edge by a durable notice, on every edge into `active` after a start and after ccd's compaction, only on an idle session with a step that stands ready, a carried act or (once a generation) a phase to declare when there is no current phase, no hold, the operator's own entry after a compaction held, no queued mail and no ready-step move yet (§10.4, §11.4, Table 16). The `operator-typed` hold on a `manual` end is measured first (§11.4): if ccd's `/compact` echo lands before the boundary, or is no user entry, the hold is used as it is; if it lands after, the compaction wake sets aside that one echo and reads the hold from the entries after it, and without that the common-case wake would never fire | Agreed (judgement; the move reader and the phase wake by ruling, review round 1; the measure-first step, review round 2) |
 | D24 | The ready list on wakes | the card only; every typed line; counts on anchors, the list on the card, a footer on the inbox, a clause in the compact text | the last, each inside its existing ceiling; the typed mail nudge unchanged (§11.2) | Agreed (judgement; budgets measured) |
-| D25 | Acceptance | the lane's shadow record only; resumption measures beside it | R1 to R4 of Table 19, in shadow, read in U6: R1's count recorded at the mint per programme from the step-side words at that time, gated by the stall settings resolver's `disabled`, and bounded by the session's next start, with "no move before the next start" its own share and censored rows apart; R2 a lower bound; a ready-step move as the only act, scoped to the steps the span started with, plan acts read from the plan act record M1 adds; a programme with no current phase and a candidate left, a disabled stall watch, an in-place run and each of §3.9's causes read unmeasured by word (§13) | Agreed (follows the brief; the act, the baseline and the unmeasured spans by ruling, review round 1; the record, the bound and the keys by ruling, review round 2; the sides, the scope and the censored rows by ruling, review round 3) |
+| D25 | Acceptance | the lane's shadow record only; resumption measures beside it | R1 to R4 of Table 19, in shadow, read in U6: R1's count recorded at the mint per programme from the step-side words at that time, gated by the stall settings resolver's `disabled`, and bounded by the session's next start, with "no move before the next start" its own share and censored rows apart; R2 a lower bound; a ready-step move as the only act, scoped to the steps the span started with, that scope stored once at the start in the start scope record M2 adds, plan acts read from the plan act record M1 adds; R2's scope taken at the turn's start; a programme with no current phase and a candidate left, a disabled stall watch, an in-place run and each of §3.9's causes read unmeasured by word (§13) | Agreed (follows the brief; the act, the baseline and the unmeasured spans by ruling, review round 1; the record, the bound and the keys by ruling, review round 2; the sides, the scope and the censored rows by ruling, review round 3; the stored scope, `limit`'s side, R2's turn start and the two-way bound by ruling, review round 4) |
 
 ## 15. Testing and proof
 
@@ -2023,9 +2086,9 @@ pins of layer 1, with revision 2's tests last.
   history plan's "How a mutant runs"): copy the file and take its sha256, make one in-place edit, run the named case
   under `ccrc test --`, then restore from the copy and check it with `cmp` and the sha256. The coordinator references'
   `mutation-run.py` mutates Python only. Required:
-  - each hold, and each of the nine suspensions (busy, dialog, queued mail, coordinator-unmeasured, moving, cap-full,
-    limit, renewing, block), and each word stored on the wrong side (a coordinator-side word written to `stepWord`
-    reds the count cases whose coordinator reads `busy` or `coordinator-unmeasured`);
+  - each hold, and each of the nine suspensions (busy, dialog, queued mail, coordinator-unmeasured, limit, renewing,
+    moving, cap-full, block), and each word stored on the wrong side (a coordinator-side word written to `stepWord`
+    reds the count cases whose coordinator reads `busy`, `coordinator-unmeasured` or `limit`);
   - the moving run made to end the episode again (the old `held:moving`);
   - the turn in progress: the fact dropped (C27 reds), the ceiling dropped (C28 reds), the ceiling moved off 2 hours
     (the decider's boundary cases at 1:59:59 and 2:00:00 red it either way, and C28 reds a raised one), the live-word
@@ -2116,22 +2179,30 @@ pins of layer 1, with revision 2's tests last.
     byte for byte unchanged, the inbox's `readySteps` field and footer for a coordinator only, the compact text at
     most 600 characters with the Overlord's byte for byte unchanged;
   - **resumption**: R1 counted from each start kind, per programme, with its count recorded at the mint (a move before
-    the lane's next pass still counts), only for an ok mint, and none written while the stall watch is disabled by the
-    marker or by Off in Settings; a mint and an inbox read whose coordinator reads `busy` or `coordinator-unmeasured`
-    still count the ready steps; a compaction end's count read from the step-side history at its time; each row
-    bounded by the session's next start by `at`, a gated start bounding it too, a later generation's move never filling
-    it, a start with no move before the next start read as its own share, and a row with no next start reported
-    censored after 24 hours; a follow-up filed for a parked run with ready step B untouched is no move; R2's turn end
-    counted at most once per marker `at`, nothing counted while no step stands ready (`standsReady`) or after the
-    turn's ready-step move; a `wait:` mail never a move, a ticket closed or dropped always one, a guarded write that
+    the lane's next pass still counts), only for an ok mint, and only bound-only rows written while the stall watch is
+    disabled by the marker or by Off in Settings; a mint and an inbox read whose coordinator reads `busy`,
+    `coordinator-unmeasured` or `limit` still count the ready steps (a swap landing on a limited coordinator with a
+    ready step counts at least 1); a compaction end's count read from the step-side history at its time; the scope
+    read from the start scope record, never recomputed, so a phase declared after a no-phase start and a step ready at
+    the start with no episode, dispatched afterwards, each still count as a move; each row bounded by the session's
+    next start by `at` whatever the order of recording (a row recorded late gets its own bound and lowers an earlier
+    one, clearing a fill past it), a gated start bounding it too, a later generation's move never filling it, a start
+    with no move before the next start read as its own share, and a row with no next start reported censored after 24
+    hours; an unreadable journal marks the open rows `compaction-unread` and fills none; a follow-up filed for a parked
+    run with ready step B untouched is no move; R2's turn end counted at most once per marker `at`, its scope taken at
+    the turn's start, so a turn that closed B while C stood ready counted moved, nothing counted while no step stood
+    ready (`standsReady`) or after the turn's ready-step move; a `wait:` mail never a move, a ticket closed or dropped always one, a guarded write that
     changed no row never one; a programme with no current phase and a candidate left, a disabled stall watch, an
     in-place run and §3.9's causes read unmeasured by word, and a finished plan with no candidate reads `read` with a
     count of 0; R4's counts and its time to the first phase declared from the plan act record; `unattendedStore.ts`
     the only writer of the table, and each plan door's writer the only writer of its act;
-  - **one source per rule**: a `sourceOfSymbol` census over the consumers (the soft wait's `softInputsOf`, the inbox
-    handler, the `wakeWork` binding, the mint call and `turnEndCounts`), each naming `openUnsuspendedCountOf` (or
-    `standsReady`) and `stepWordsAt`, none reading `stepWord` itself, with the mutant "inline `stepWord === null` in
-    one consumer";
+  - **one source per rule**: a `sourceOfSymbol` census over the consumers, each row naming the nearest keyed function
+    and each consumer naming only the readers it calls: the counts (the soft wait's `softInputsOf`, the inbox's
+    helper, the wake's facts, the mint's resumption rows and `turnEndCounts`) name `openUnsuspendedCountOf` (or
+    `standsReady`) and `stepWordsAt` and never `stepWord`; the moves (the wake's facts, the card's lead rule, the
+    lane's first-move fill and `turnEndCounts`) name `firstMoveSince` and read the stored scope, never
+    `moveScopeOf`; and only the scope writers name `moveScopeOf`; with the mutant "inline `stepWord === null` in one
+    consumer";
   - **the contract** (option C): the two reworded clauses and the third clause-19 pin read Table 6b's wording, and
     SKILL.md's size, the caps file and `CONTRACT_BUDGET_BYTES` are unchanged (a byte added to either clause reds the
     ratchet's R5).
@@ -2176,14 +2247,21 @@ none - a design spec that ships no behaviour; its build pull requests carry any 
   unmeasured word, a writer for it, and the programme in both keys (§13); the routing row changed in both its homes
   (§5.3); the compact-point oracle split by role, with figures measured through `compactThresholdFor` (§9.1); and the
   `operator-typed` hold measured on a real ccd `/compact` before any wave relies on it (§11.4, D23).
-- Revision 2's review round 3 rulings: only step-side words (`moving`, `cap-full`, `limit`, `block`) stop a step
-  standing ready; coordinator-side words (`busy`, `dialog`, `queued-mail`, `coordinator-unmeasured`, `renewing`) defer
-  delivery and never change a count; the step-side word is stored in its own column with its time and a history, so a
-  compaction end and a renewal start are each counted at their own time (§3, Tables 5a, 9 and 9c). Every reader of a
+- Revision 2's review round 3 rulings, as amended by round 4: only step-side words (`moving`, `cap-full`, `block`)
+  stop a step standing ready; coordinator-side words (`busy`, `dialog`, `queued-mail`, `coordinator-unmeasured`,
+  `limit`, `renewing`) defer delivery and never change a count; the step-side word is kept as a history with its time,
+  so a compaction end and a renewal start are each counted at their own time (§3, Tables 5a, 9 and 9c). Every reader of a
   coordinator's programmes names `activeBoundProgrammesOf` filtered by session, never the open-run claims (§9.2, §11.2,
   §13). `no-current-phase` is written only while a candidate is left (Table 9b). A plan act counts as a move only on a
   ticket the span started with, and a phase declared only in a span that started with no current phase (§13). The
   record is named the plan act record (`coord_plan_acts`).
+- Revision 2's review round 4 rulings: each span's scope is stored once at its start in the start scope record
+  (`coord_start_scopes`), written by M2 at the mint (the ready list, the open episodes and whether no phase was
+  current) and at a compaction end (the episodes at the line's time and the ready list as read at that pass, the gap
+  named), and read by R1's lead rule, M2's wake and A1, never recomputed (§13). `limit` is the coordinator's own
+  account limit, so it is coordinator-side (Table 5a). R2 takes a turn's scope at the turn's start (§13). A row
+  recorded late is bounded both ways, and an unreadable journal marks the open rows `compaction-unread` (§13). Only
+  the step-side word is stored; the coordinator-side word is read live (Table 9).
 - The turn-close check runs before every turn end but the operator's stop; revision 1's "check owed by the next
   generation" exit is removed (§5.1).
 - The two layers and their order (layer 2 in shadow first, layer 1 beside it), with the release gate as layer 2's first
