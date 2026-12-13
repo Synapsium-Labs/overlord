@@ -324,7 +324,7 @@ const TABLES = ['run_events', 'mail_deliveries', 'feed_events', 'lifecycle_event
   'overlord_invariant_findings', 'overlord_readiness', 'overlord_readiness_items', 'overlord_account_holds',
   'overlord_requests', 'overlord_request_messages', 'overlord_request_moves', 'overlord_acts', 'label_cards', 'decision_labels',
   'overlord_act_journal_head', 'overlord_act_heads', 'flows', 'flow_versions', 'flow_settings', 'flow_outcomes', 'work_state_entries',
-  'run_tip_seen'] as const;
+  'run_tip_seen', 'coord_plan_acts'] as const;
 
 /** Each table's writers, `file#Class.method`, sorted and unique, read off the one scan (`sqlStatements.ts#sqlWrites`). `tables`
  *  is the table list to read: coord.db's by default, and the private store's for its own describe (Overlord W1 private store A). */
@@ -540,6 +540,8 @@ describe(TABLES_PIN, () => {
       work_state_entries: ['server/src/continuity/workStateStore.ts#appendWorkStateEntry'],
       // The produced clock's tip row (collaboration 6.1 A, D-9387): one writer, the stall lane's, through `CoordStore.noteRunTip`.
       run_tip_seen: ['server/src/coord/runTipStore.ts#noteRunTip'],
+      // The plan act record (coordinator unattended work M1-3): one writer, called inside each plan writer's own transaction.
+      coord_plan_acts: ['server/src/coord/planActStore.ts#notePlanActInTx'],
     });
   });
 

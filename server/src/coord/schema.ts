@@ -5614,6 +5614,19 @@ export const MIGRATIONS: readonly string[] = [
   );
   INSERT INTO collect_new_class_stop (id, cause, at) VALUES (1, NULL, NULL);
   `,
+
+  // ── 172: user_version 171 -> 172 ──────────────────────────────────────────
+  // Coordinator unattended work, M1-3 (spec 2026-12-12 §13): the plan act record, one row per act a session did to a
+  // programme's plan (`kind` is `planActStore.ts`'s PLAN_ACT_KINDS), so the one reader of moves can tell a session's move
+  // from a sync's. ONE writer, `planActStore.ts#notePlanActInTx`, called inside each plan writer's own transaction. A NEW
+  // TABLE an older build never names: it takes `db.ts` rule 3 and boots. The slot is POSITIONAL (main may be ahead): whoever
+  // lands later renumbers; RE-MEASURE before merge (it must print 171 before this entry is counted):
+  //     git show origin/main:server/src/coord/schema.ts | grep -c '^  // ── [0-9]*: user_version'
+  `
+  CREATE TABLE coord_plan_acts (id INTEGER PRIMARY KEY, at INTEGER NOT NULL, session TEXT NOT NULL, program TEXT NOT NULL,
+    kind TEXT NOT NULL, ticketId INTEGER, epicId INTEGER);
+  CREATE INDEX coord_plan_acts_session_at ON coord_plan_acts (session, at);
+  `,
 ];
 
 /** The version this build writes. `MIGRATIONS.length` and nothing else: a

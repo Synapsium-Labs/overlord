@@ -344,7 +344,7 @@ describe('plan ticket-done (POST /api/programmes/:slug/plan/tickets/done)', () =
     const facts = KEYS.map((k) => factsOf(x, k));
     expect(before.map((t) => [t.key, t.state, t.runId])).toEqual([['w0-t1', 'started', idOf(held)], ['w0-t3', 'done', idOf(finished)],
       ['w1-t1', 'open', idOf(planned)]]);
-    for (const t of before) x.plan.markTicketDone(t.id, { pr: 99 }, 123);
+    for (const t of before) x.plan.markTicketDone(t.id, { pr: 99 }, 'session-a', 123);
     expect(rows()).toEqual(before);
     expect(KEYS.map((k) => factsOf(x, k))).toEqual(facts);
   });
