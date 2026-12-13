@@ -198,6 +198,50 @@ export interface HandoverNote {
   readonly threads: readonly HandoverThread[];
   readonly cautions: readonly string[];
   readonly tone: string;
+  /** The act the next turn takes first, at most `NOTES_CAP.chars`. Optional on the wire (absence permits: a note from before
+   *  the field, or one that names none, carries no key at all). Untrusted text: never read as done, an id, a promise or
+   *  authority (C37). */
+  readonly resume?: string;
+}
+
+/**
+ * The ONE reader of a handover note's fields (a refusal says why: `lists` the lists or tone, `thread` one thread, `resume`), as sent or as stored: the handover route, the store's read-back (and so a
+ * checkpoint's stored note) all rebuild a note through it, so a new field is added once. `keyOf` reads a thread's
+ * reference (each caller's own key reader). `resume` present must be a string; absent stays absent (never written as
+ * `undefined`, so the JSON of a note without it does not move).
+ */
+export function readHandoverNote(
+  v: Record<string, unknown>, keyOf: (raw: unknown) => NoteKey | null,
+): { readonly ok: true; readonly note: HandoverNote } | { readonly ok: false; readonly why: 'lists' | 'thread' | 'resume' } {
+  const { threads: rawThreads, cautions, tone, resume } = v;
+  if (!Array.isArray(rawThreads) || !Array.isArray(cautions) || !cautions.every((x) => typeof x === 'string') || typeof tone !== 'string') {
+    return { ok: false, why: 'lists' };
+  }
+  const threads: HandoverThread[] = [];
+  for (const t of rawThreads as unknown[]) {
+    const o = (typeof t === 'object' && t !== null ? t : {}) as Record<string, unknown>;
+    const ref = keyOf(o['ref']);
+    if (ref === null || typeof o['waitsOn'] !== 'string' || typeof o['next'] !== 'string') return { ok: false, why: 'thread' };
+    threads.push({ ref, waitsOn: o['waitsOn'], next: o['next'] });
+  }
+  if (resume !== undefined && typeof resume !== 'string') return { ok: false, why: 'resume' };
+  const base = { threads, cautions: cautions as string[], tone };
+  return { ok: true, note: resume === undefined ? base : { ...base, resume } };
+}
+/** `readHandoverNote` for a reader that only needs the note or nothing (the store's read-back). */
+export function handoverNoteFrom(v: Record<string, unknown>, keyOf: (raw: unknown) => NoteKey | null): HandoverNote | null {
+  const r = readHandoverNote(v, keyOf);
+  return r.ok ? r.note : null;
+}
+/** Every free text of a handover note through `f`, in the order threads (waitsOn, next), cautions, tone, resume (when it
+ *  has one). The verdict's status-word drop is this; a new free text is added here once. */
+export function mapHandoverText(h: HandoverNote, f: (s: string) => string): HandoverNote {
+  const base = {
+    threads: h.threads.map((t) => ({ ref: t.ref, waitsOn: f(t.waitsOn), next: f(t.next) })),
+    cautions: h.cautions.map(f),
+    tone: f(h.tone),
+  };
+  return h.resume === undefined ? base : { ...base, resume: f(h.resume) };
 }
 /** A note's key as one short phrase (`run 12`, `programme prog-a`), for the card and the door's details. */
 export function noteKeyText(k: NoteKey): string {

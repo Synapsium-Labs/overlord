@@ -8,8 +8,8 @@
 import type { DatabaseSync, StatementSync } from 'node:sqlite';
 import {
   GENERATION_STATES, HOLD_OFF_MS, STATE_DEADLINE_S, isBookState, isGenerationOutcome, isGenerationState, isNoteKeyKind, isNoteKind,
-  isProbeClass, isProbeGrade, isProbeRoundKind, isRenewalTrigger, isTriggerClass, startSourceOf, type BookState, type ContinuityReadDoor,
-  type GenerationOutcome, type GenerationState, type HandoverNote, type HandoverThread, type NoteKey, type NoteKind, type ProbeClass,
+  isProbeClass, isProbeGrade, isProbeRoundKind, isRenewalTrigger, isTriggerClass, handoverNoteFrom, startSourceOf, type BookState, type ContinuityReadDoor,
+  type GenerationOutcome, type GenerationState, type HandoverNote, type NoteKey, type NoteKind, type ProbeClass,
   type ProbeGrade, type ProbeRoundKind, type RenewalTrigger, type StartRow, type TriggerClass,
 } from '../../../shared/continuity.js';
 import { isFleetRole, type FleetRole } from '../../../shared/fleetRoles.js';
@@ -1296,16 +1296,8 @@ function noteKeyOfJson(ref: unknown): NoteKey | null {
 
 function handoverNoteOf(text: string): HandoverNote | null {
   try {
-    const v = JSON.parse(text) as Record<string, unknown>;
-    const strings = (a: unknown): a is string[] => Array.isArray(a) && a.every((x) => typeof x === 'string');
-    if (!Array.isArray(v.threads) || !strings(v.cautions) || typeof v.tone !== 'string') return null;
-    const threads: HandoverThread[] = [];
-    for (const t of v.threads as Record<string, unknown>[]) {
-      const key = noteKeyOfJson(t?.ref);
-      if (typeof t?.waitsOn !== 'string' || typeof t.next !== 'string' || key === null) return null;
-      threads.push({ ref: key, waitsOn: t.waitsOn, next: t.next });
-    }
-    return { threads, cautions: v.cautions, tone: v.tone };
+    const v: unknown = JSON.parse(text);
+    return typeof v === 'object' && v !== null && !Array.isArray(v) ? handoverNoteFrom(v as Record<string, unknown>, noteKeyOfJson) : null;
   } catch {
     return null;
   }

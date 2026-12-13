@@ -323,6 +323,7 @@ export async function gatherCardFacts(deps: CardFactsDeps, who: NoteKeysCaller, 
         at,
         handover: handover === null ? null : {
           generation: handover.n, dropped: handover.dropped, cautions: handover.note.cautions, tone: handover.note.tone,
+          ...(handover.note.resume === undefined ? {} : { resume: handover.note.resume }),
           threads: handover.note.threads.map((t) => ({ ref: noteKeyText(t.ref), waitsOn: t.waitsOn, next: t.next })),
         },
         notes: held.map((n) => ({ id: n.id, at: n.at, kind: n.kind, key: noteKeyText(n.key), waitsOn: n.waitsOn, next: n.next })),

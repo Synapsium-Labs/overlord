@@ -131,6 +131,9 @@ export interface CardHandover {
   readonly threads: readonly CardHandoverThread[];
   readonly cautions: readonly string[];
   readonly tone: string;
+  /** The act the next turn takes first, as the note named it. Untrusted. Absent on a note without one and on a snapshot
+   *  stored before the field. */
+  readonly resume?: string;
 }
 /** One live note as the checkpoint kept it when the generation before this one renewed: the note's own fields, its key as one
  *  phrase (`noteKeyText`), and no key fact (the row is read as it was then). Its `waitsOn` and `next` are untrusted. */
