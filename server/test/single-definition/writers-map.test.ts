@@ -455,10 +455,10 @@ describe(TABLES_PIN, () => {
       response_settings: ['server/src/coord/responsesStore.ts#setResponseRetention', 'server/src/coord/schema.ts#(module)'],
       // Overlaps and goal conflicts (Overlord W2, plan w2-overlaps.md Task 3): a refused claim's record, prune included, written
       // only after the claim's own transaction committed; the pairs' rows by the arm's apply, and their goals stamps by the one
-      // stamp writer, and the operator's ruling by `rulePair` (PR B), whose columns get their own case below. `mailedAt`'s is PR
-      // B's stage 2.
+      // stamp writer, and the operator's ruling by `rulePair` (PR B), whose columns get their own case below. `mailedAt`'s is
+      // `markPairMailedInTx`, the arm's mail step (PR B, Task 5).
       claim_collisions: ['server/src/coord/claimCollisions.ts#recordCollisions'],
-      programme_pairs: ['applyPairMoves', 'rulePair', 'stampPairGoalsInTx'].map((f) => `server/src/coord/programmePairsStore.ts#${f}`),
+      programme_pairs: ['applyPairMoves', 'markPairMailedInTx', 'rulePair', 'stampPairGoalsInTx'].map((f) => `server/src/coord/programmePairsStore.ts#${f}`),
       // The renewal hand-offs (Overlord W1a): the Renew now door's request, the prompt route's mark and the lane's quiet of it.
       continuity_renew_requests: ['server/src/continuity/continuityStore.ts#insertRenewRequest'],
       operator_marks: ['server/src/continuity/continuityStore.ts#putOperatorMark'],
@@ -1025,6 +1025,11 @@ describe('programme_pairs\' ruled and goals columns: each written by its one wri
     const files = ALL.filter((f) => !rel(f).startsWith('pwa/'));
     for (const col of ['ruled', 'ruledAt', 'ruledBy']) expect(columnWrites(files, 'programme_pairs', col), col).toEqual([`${store}#rulePair SET`]);
     for (const col of ['goalsA', 'goalsB']) expect(columnWrites(files, 'programme_pairs', col), col).toEqual([`${store}#stampPairGoalsInTx SET`]);
+  });
+
+  it('mailedAt is set by markPairMailedInTx alone (the arm\'s mail step, Task 5)', () => {
+    const files = ALL.filter((f) => !rel(f).startsWith('pwa/'));
+    expect(columnWrites(files, 'programme_pairs', 'mailedAt')).toEqual([`${store}#markPairMailedInTx SET`]);
   });
 });
 

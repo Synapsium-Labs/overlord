@@ -1821,6 +1821,17 @@ describe('the stall watch on the phone — pushNewMail\'s stall classes', () => 
     expect(sent.filter((p) => p.tag?.startsWith('mail-')).map((p) => p.body)).toEqual(['relay: a note']);
   });
 
+  it('a pair mail from the role server is recorded, never pushed; the same mail from a session is pushed (Overlord W2 overlaps B)', async () => {
+    const { sent, log, w, mail } = await stallRig();
+    mail('server', 'cc-a', 'cc-a', 'pair: overlap:prog-a:prog-b#1');
+    await w.tick();
+    expect(sent.filter((p) => p.tag?.startsWith('mail-'))).toEqual([]);
+    expect(log.seq).toBeGreaterThanOrEqual(1);
+    mail('cc-b', 'cc-a', 'cc-a', 'pair: overlap:prog-a:prog-b#1');
+    await w.tick();
+    expect(sent.filter((p) => p.tag?.startsWith('mail-')).map((p) => p.body)).toEqual(['pair: overlap:prog-a:prog-b#1']);
+  });
+
   it('a BOUND reply (the run\'s worker, after the first check on that run) is recorded, never pushed', async () => {
     const { sent, log, w, mail, check } = await stallRig();
     check();
