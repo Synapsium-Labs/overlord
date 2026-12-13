@@ -83,6 +83,19 @@ Playwright Chromium build (`CCRC_CHROME` pointed at it), since the default Chrom
   (Enter past every page boundary, the focus kept on Show more while a page reads and ending on the first new row) and the
   task 6f scripted-press case are unchanged and green.
 
+**At the pushed tip** (after `da2af7f5b6`, which drops one focus hand-off the implementer added to `settle`'s early branch;
+it had no test, and neither a failed page nor a closed fold removes a focused Show more there):
+
+- The three focused files: 78 of 78 again.
+- The pwa census files and the guards that read the browser folder (15 files, 204 tests): 202 passed. The two failures were
+  `markup-census` cases that timed out at 5 s while the box's load average was about 25 on 16 cores, alone as well; with a
+  60 s per-case limit the file passed 11 of 11.
+- `anchors`, `citations`, `delegation-census`, `hibernate-census` (67 of 67), `topology-clean` and `deviation-refs` (100 of 100, local).
+- `browser/programme-runs-tab.browser.test.ts`: 18 of 18, with the load average about 3 when the run started. Two earlier
+  runs at the same tip, at load averages of about 25 and 9, failed only the two 200-run draw-budget cases. Every Show more
+  press was slow there, the first ones too, which read no page: 200 to 620 ms, and 108 to 290 ms. That is the
+  load-dependence task 6h measured; at that time a press cost 87 to 111 ms on a quiet box. No budget was changed.
+
 **What a guard's red case is.** Each new guard was measured red on the unchanged base, as listed. The cases that guard against
 over-retention and against stealing focus were measured green on the base, and must stay green.
 
