@@ -26,7 +26,8 @@ import {
 } from '../../shared/docs';
 import type { DocsProgrammeAnswer } from '../src/docs/failures';
 import { api } from '../src/lib/api';
-import { ProgrammeDocsPanel, useProgrammeKeyDocs, type KeyDocsReader } from '../src/ledgers/ProgrammeDocsPanel';
+import { ProgrammeDocsPanel } from '../src/ledgers/ProgrammeDocsPanel';
+import { useProgrammeKeyDocs, type KeyDocsReader } from '../src/ledgers/useProgrammeKeyDocs';
 import { FOLDS_KEY, foldsFor, rememberFold } from '../src/ledgers/workTreeFolds';
 import type { KeyDocsRead } from '../src/ledgers/programmeDocsWords';
 import { DocsDrawerOpenerContext } from '../src/session/docsDrawerOpener';
