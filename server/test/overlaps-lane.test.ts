@@ -145,7 +145,7 @@ describe('overlaps from refused claims', () => {
   it('a collision between prog-a and prog-b runs opens overlap:prog-a:prog-b episode 1, and the next pass refreshes it', async () => {
     const f = fake();
     f.collisions = { ok: true, rows: [collision('prog-b', 'prog-a')] };
-    expect(await overlapsPass(deps(f))).toEqual({ opened: 1, refreshed: 0, closed: 0, unattributed: 0, unread: null, historyCut: false, signalCut: false, asked: 0 });
+    expect(await overlapsPass(deps(f))).toEqual({ opened: 1, refreshed: 0, closed: 0, unattributed: 0, unread: null, historyCut: false, signalCut: false, asked: 0, mailed: 0, mailHeld: 'no-gate' });
     expect(f.standing).toHaveLength(1);
     expect(f.standing[0]).toMatchObject({ key: 'overlap:prog-a:prog-b', episode: 1, kind: 'overlap' });
     expect(f.standing[0]!.evidence).toMatchObject({ sources: ['claim-collision'], paths: [IO], claimIds: [7] });
@@ -300,7 +300,7 @@ describe('a source the pass could not read closes nothing', () => {
     warnSpy();
     f.standingRead = 'fail';
     f.collisions = { ok: true, rows: [collision('prog-b', 'prog-a')] };
-    expect(await overlapsPass(deps(f))).toEqual({ opened: 0, refreshed: 0, closed: 0, unattributed: 0, unread: 'pairs', historyCut: false, signalCut: false, asked: 0 });
+    expect(await overlapsPass(deps(f))).toEqual({ opened: 0, refreshed: 0, closed: 0, unattributed: 0, unread: 'pairs', historyCut: false, signalCut: false, asked: 0, mailed: 0, mailHeld: 'no-gate' });
     expect(f.applied).toEqual([]);
   });
 });
@@ -383,7 +383,7 @@ describe('the watcher wiring', () => {
     const wdeps = { ...testDeps(home, async () => ({ ran: true, code: 1, stdout: '', stderr: '' })), cfg, coord };
     const w = quietAtTestEnd(new FleetWatcher(wdeps as never, new Bus(), 10_000));
     warnSpy();   // the radar has not run, so the pass warns that it read no radar: expected and not the case's subject
-    await w.sweepOverlaps([]);
+    await w.sweepOverlaps([], 'clear');
     const read = coord.standingPairs();
     if (!read.ok) throw new Error('unreachable');
     expect(read.rows.map((r) => [r.key, r.episode])).toEqual([['overlap:prog-a:prog-b', 1]]);
@@ -426,7 +426,7 @@ describe('the watcher wiring', () => {
     });
     const w = quietAtTestEnd(new FleetWatcher(wdeps as never, new Bus(), 10_000));
     const warn = warnSpy();   // the radar has not run, and the ask fails: both warn, neither is the case's subject
-    await w.sweepOverlaps([]);
+    await w.sweepOverlaps([], 'clear');
     const read = coord.standingPairs();
     if (!read.ok) throw new Error('unreachable');
     expect(read.rows.map((r) => [r.key, r.episode])).toEqual([['goal-conflict:prog-a:prog-b', 1]]);

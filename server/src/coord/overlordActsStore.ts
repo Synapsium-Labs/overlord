@@ -482,6 +482,27 @@ export function actRowById(db: DatabaseSync, id: number): ActRead<ActRow | 'abse
   return read(() => { const r = db.prepare(`SELECT ${ACT_ROW_COLS} FROM overlord_acts WHERE id = ?`).get(id) as Record<string, unknown> | undefined;
     return r === undefined ? 'absent' : actRowOf(r); });
 }
+/** The act kind whose row carries the open door's routing checks (request record B, RQ15). */
+const OPEN_REQUEST_KIND: OverlordActKind = 'open-request';
+/** A stored checks text read raw: a JSON array, or `unreadable` for any other text. `checksOf` folds a bad text to an empty list
+ *  for the views, which draw only what they can read; a reader that labels from the checks must tell the two apart. */
+function rawChecksOf(v: unknown): readonly unknown[] | 'unreadable' {
+  if (typeof v !== 'string') return 'unreadable';
+  try { const raw: unknown = JSON.parse(v); return Array.isArray(raw) ? raw : 'unreadable'; } catch { return 'unreadable'; }
+}
+/** The decision checks of every `open-request` act that names a request and was not refused, oldest first (label queue PR B,
+ *  Task 8: the `routed-to` reader joins a `programme.pick` or `programme.any` record to its request by them). The checks are the
+ *  act rows plan's canonical JSON of `DecisionCheck[]`, read raw (`rawChecksOf`). No production writer yet: the open door that
+ *  asks the two rows and records their checks is request record B's (RQ15), so until it lands this answers an empty list. A
+ *  request id that is not an integer is `unreadable`, as checks text is (review 5846 F1): folded to 0 it would read as an absent
+ *  request, and so as no label. */
+export function openRequestActChecks(db: DatabaseSync):
+  ActRead<readonly { actId: number; requestId: number | 'unreadable'; checks: readonly unknown[] | 'unreadable' }[]> {
+  return read(() => (db.prepare("SELECT id, requestId, checks FROM overlord_acts WHERE kind = ? AND requestId IS NOT NULL AND state <> 'refused' ORDER BY id")
+    .all(OPEN_REQUEST_KIND) as Record<string, unknown>[])
+    .map((r) => ({ actId: num(r.id) ?? 0, requestId: num(r.requestId) ?? 'unreadable', checks: rawChecksOf(r.checks) })));
+}
+
 /** One target of the row names `kind` and one of `ids` (the targets text is a JSON array of `{ kind, id, revision }`). */
 const TARGET_NAMES = (kind: string): string => 'EXISTS (SELECT 1 FROM json_each(overlord_acts.targets) t WHERE '
   + `json_extract(t.value, '$.kind') = '${kind}' AND json_extract(t.value, '$.id') IN (SELECT value FROM json_each(?)))`;

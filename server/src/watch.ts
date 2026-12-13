@@ -58,7 +58,7 @@ import { APPROVAL_RULED_GRACE_MS, ASK_SETTLE_TICKS } from './askwindow.js';
 import type { SessionRecord } from './registry.js';
 import type {
   ArchivedHeld, ChildMark, ChildReclaimAttention, ChildReclaimGeneration, ChildReclaimKeptWord, CoordStatus, DeadCoordinatorAttention, Dialog, ExpiryAttention, FleetSession, HookAsk, HookAskQuestion,
-  LifecycleHealth, MailGate, MirroredLifecycleEvent, NotifyEvent, ProjectPoolsWire, ProjectRepoWire, PrState, RunSummary,
+  LifecycleHealth, MailGate, MarkerState, MirroredLifecycleEvent, NotifyEvent, ProjectPoolsWire, ProjectRepoWire, PrState, RunSummary,
   SessionLanding, SessionStatus, SessionUsage, TaskProgress,
 } from '../../shared/api.js';
 import { APPROVAL_HOOK_WAIT_S, repoLabel } from '../../shared/api.js';
@@ -3074,8 +3074,8 @@ export class FleetWatcher {
       void this.sweepUntold().catch(() => { /* one bad sweep must not kill the poll */ });
       // NEVER awaited, the same reasons: the CASE lane (Overlord §10.5, Table 11.1c's `cases` row), in shadow: it records cases and sends nothing.
       void this.sweepCases().catch(() => { /* one bad sweep must not kill the poll */ });
-      // NEVER awaited, the same reasons: the OVERLAPS arm (Overlord §5.5, §5.6, W2), after the radar's dispatch: it records pairs, sends nothing.
-      void this.sweepOverlaps(records).catch(() => { /* one bad sweep must not kill the poll */ });
+      // NEVER awaited, the same reasons: the OVERLAPS arm (Overlord §5.5, §5.6, W2), after the radar's dispatch: it records pairs, mails a bound Overlord once each.
+      void this.sweepOverlaps(records, registryRead.switches[MAIL_DISABLED_MARKER]).catch(() => { /* one bad sweep must not kill the poll */ });
       // NEVER awaited, the same reasons: the GENERATIONS lane (Overlord §3.3.11, W1a), in shadow: it mints and records, and acts on no session.
       void this.sweepGenerations(records, listedAt).catch(() => { /* one bad sweep must not kill the poll */ });
       // NEVER awaited, the same reasons: the LAUNCH-PROFILE lane (Overlord §3.6 H1, W1a), in shadow until its row is live.
@@ -6462,14 +6462,14 @@ export class FleetWatcher {
 
   /** The overlaps arm (Overlord spec §5.5 and §5.6, W2; plan w2-overlaps.md Task 4): one read-and-record pass on the wall
    *  clock the time ports carry. A session's project comes from the tick's listing through `radarRowsOf` (measured only). */
-  async sweepOverlaps(records: readonly SessionRecord[]): Promise<void> {
+  async sweepOverlaps(records: readonly SessionRecord[], mailDisabled: MarkerState): Promise<void> {
     const coord = this.deps.coord;
     if (!coord) return;
     const projects = new Map([...radarRowsOf(records, (r) => ({ id: r.id, branch: null, pr: null })).byProject]
       .flatMap(([project, rows]) => rows.map((r) => [r.id, project] as const)));
     await this.runLane('overlaps', () => overlapsPass({ coord, now: () => this.deps.time.clock.wall(),
       landings: () => this.currentLandings(), projectOf: (id) => projects.get(id) ?? null, radarUnread: () => this.radarUnread(),
-      ask: this.deps.decisions?.ask }));
+      ask: this.deps.decisions?.ask, mailDisabled: () => mailDisabled }));
   }
 
   /** When the node's current ccrc install completed (`~/.ccrc/installed`'s time): the roll's release read and the

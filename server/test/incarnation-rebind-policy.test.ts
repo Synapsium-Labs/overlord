@@ -264,7 +264,7 @@ describe('tickRebindVerdict (L1, review A4): the tick stands only when its rebin
 describe('renewalItemGenerationOf: the generation a renewal item is about, read back from the server\'s title', () => {
   it('reads n from either prefix, and nothing from another session\'s or a malformed title', () => {
     expect(renewalItemGenerationOf('lane-a', `${renewalItemPrefix('lane-a', 2)}: probes failed twice`)).toBe(2);
-    expect(renewalItemGenerationOf('lane-a', `${renewalItemPrefix('lane-a', 17, 'kill-failed')}: x`)).toBe(17);
+    expect(renewalItemGenerationOf('lane-a', `${renewalItemPrefix('lane-a', 17, 'unit')}: x`)).toBe(17);
     expect(renewalItemGenerationOf('lane-ab', `${renewalItemPrefix('lane-a', 2)}: x`)).toBeNull();
     expect(renewalItemGenerationOf('lane-a', `${renewalItemPrefix('lane-ab', 2)}: x`)).toBeNull();
     expect(renewalItemGenerationOf('lane-a', 'Renewal of lane-a (generation 02) degraded: x')).toBeNull();

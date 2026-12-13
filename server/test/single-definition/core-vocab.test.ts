@@ -949,7 +949,10 @@ describe('Build 7 nouns', () => {
       // Page memory (Docs interactive pages M1.2): `pageMemoryStore.ts` is the one writer of `docs_page_memory_pages` and
       // `docs_page_memory` and their reads, in `docCommentsStore.ts`' idiom: it takes the handle by argument and names it by
       // `import type`; the doors reach it through the composition root's binding.
-      'pageMemoryStore.ts']);
+      'pageMemoryStore.ts',
+      // The pair notice's write (Overlord W2 overlaps B, Task 5; review 5849 F2): `pairMailTx.ts` holds each new episode's mail
+      // and the stamp of its row in ONE `tx(coord.db, …)`, in `turnReportTx.ts`' idiom, so the overlaps lane only calls it.
+      'pairMailTx.ts']);
     const coordFiles = sources(coordDir);
 
     it('visits the whole directory — a moved directory must turn this red, not disarm it', () => {

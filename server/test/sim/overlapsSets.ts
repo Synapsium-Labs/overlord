@@ -9,6 +9,7 @@ import { BLOCK_CASES, GOAL_CASES, MOVE_CASES, OVERLAP_CASES, VERDICT_CASES, type
 import type { MutantSet, SuiteCase } from './mutate.js';
 import { ANSWER_CASES, ASK_CASES, ORDER_CASES, RATE_CASES, RULING_CASES, type OverlapsBCase, type OverlapsBModule } from '../overlapsBCases.js';
 import { LANE_ASK_CASES, type OverlapsLaneModule } from '../overlapsLaneCases.js';
+import { NOTICE_CASES, MAIL_VERDICT_CASES, type OverlapsMailCase, type OverlapsMailModule } from '../overlapsMailCases.js';
 
 const OVERLAPS_TS = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../src/coord/overlaps.ts');
 export const OVERLAP_SIGHTINGS_KEY = 'server/src/coord/overlaps.ts#overlapSightings';
@@ -249,11 +250,13 @@ export const ASK_GOALS_CONFLICT_SET: MutantSet<OverlapsLaneModule> = {
       new: "      if (check !== undefined && check.outcome !== 'answered') console.warn(`ccrc-server: overlaps: ${ASK_ROW}: 1 of 1 ask(s) not answered (${check.outcome} 1); no pair moved`);" },
     { id: 'LA-2', old: 'of ${plan.asks.length + plan.unmeasured} ask(s)', new: 'of ${plan.asks.length} ask(s)' },
     { id: 'LA-3', old: '  if (missed.length > 0) {', new: '  if (missed.length > plan.unmeasured) {' },
-    { id: 'LA-4', old: 'ask.stateHash(`pair:${key}#${episode}`).slice(0, GOALS_ASK_TOKEN_HEX)', new: '`pair:${key}#${episode}`' },
+    // LA-4 and LA-8 aim at the lane's call to `overlaps.ts#goalsAskToken`, which the label queue's PR B extracted so its reader
+    // recomputes the token the lane writes: LA-4 drops the hash, LA-8 cuts the token short.
+    { id: 'LA-4', old: 'goalsAskToken((s) => ask.stateHash(s), key, episode)', new: 'goalsAskToken((s) => String(s), key, episode)' },
     { id: 'LA-5', old: "try { row = ask.arming(ASK_ROW).mode; } catch { row = 'unreadable'; }", new: "row = 'shadow';" },
     { id: 'LA-6', old: "if (check !== undefined && check.outcome !== 'answered')", new: 'if (check !== undefined)' },
     { id: 'LA-7', old: 'if (plan.unmeasured > 0) missed.push(', new: 'if (plan.unmeasured > 99) missed.push(' },
-    { id: 'LA-8', old: '.slice(0, GOALS_ASK_TOKEN_HEX)', new: '.slice(0, 8)' },
+    { id: 'LA-8', old: 'goalsAskToken((s) => ask.stateHash(s), key, episode);', new: 'goalsAskToken((s) => ask.stateHash(s), key, episode).slice(0, 8);' },
     // Fix round 2 (review 4295 A): the guard `ask-plan-never-fails-the-pass` unwrapped, so a plan that throws fails the pass.
     { id: 'LA-9', old: '  try { plan = goalsConflictAsks(opened, row, goalsOf, tokenOf); } catch {',
       new: '  plan = goalsConflictAsks(opened, row, goalsOf, tokenOf); if (plan === undefined) {' },
@@ -261,7 +264,54 @@ export const ASK_GOALS_CONFLICT_SET: MutantSet<OverlapsLaneModule> = {
   suite: (m: OverlapsLaneModule): Record<string, SuiteCase> => Object.fromEntries(LANE_ASK_CASES.map((c) => [c.name, () => c.run(m)])),
 };
 
+// PR B, Task 5: the new-episode mail's body and its send verdict, judged by `../overlapsMailCases.ts`.
+export const PAIR_NOTICE_BODY_KEY = 'server/src/coord/overlaps.ts#pairNoticeBody';
+export const PAIR_MAIL_VERDICT_KEY = 'server/src/coord/overlaps.ts#pairMailVerdict';
+const setM = (cases: readonly OverlapsMailCase[], mutants: MutantSet<OverlapsMailModule>['mutants']): MutantSet<OverlapsMailModule> => ({
+  modulePath: OVERLAPS_TS, mutants,
+  suite: (m: OverlapsMailModule): Record<string, SuiteCase> => Object.fromEntries(cases.map((c) => [c.name, () => c.run(m)])),
+});
+export const PAIR_NOTICE_BODY_SET = setM(NOTICE_CASES, [
+  { id: 'PN-1', old: "if (e.pathsCut || e.paths.length > PAIR_PATHS_MAX) lines.push('and more paths');", new: '' },
+  { id: 'PN-2', old: "if (e.pathsCut || e.paths.length > PAIR_PATHS_MAX) lines.push('and more paths');", new: "if (e.pathsCut) lines.push('and more paths');" },
+  { id: 'PN-3', old: "e.pathsCut || e.paths.length > PAIR_PATHS_MAX)", new: "e.pathsCut || e.paths.length >= PAIR_PATHS_MAX)" },
+  { id: 'PN-4', old: 'const shown = e.paths.slice(0, PAIR_PATHS_MAX);', new: 'const shown = e.paths;' },
+  { id: 'PN-5', old: "row.kind === 'goal-conflict' ? 'Relays that deepen it are refused until the operator rules'\n    : 'Check it before a relay to either programme'", new: "row.kind === 'goal-conflict' ? 'Check it before a relay to either programme'\n    : 'Relays that deepen it are refused until the operator rules'" },
+  { id: 'PN-6', old: "lines.push(`Claims: ${e.claimIds.join(', ')}`);", new: '' },
+  { id: 'PN-7', old: "lines.push(`Pull requests: ${e.prs.join(', ')}`);", new: '' },
+  { id: 'PN-8', old: "if (e === 'unreadable') lines.push('The evidence of this pair could not be read.');", new: "if (e === 'unreadable') { /* silent */ }" },
+  { id: 'PN-9', old: "`Programmes: ${row.a} and ${row.b}`", new: "`Programmes: ${row.a}`" },
+  { id: 'PN-10', old: "`Episode: ${row.episode}`", new: "`Episode: 1`" },
+  { id: 'PN-11', old: "`First seen: ${new Date(row.firstSeenAt).toISOString()}`", new: "`First seen: ${new Date(row.lastSeenAt).toISOString()}`" },
+  { id: 'PN-12', old: "lines.push(`Sources: ${e.sources.join(', ')}`);", new: '' },
+  { id: 'PN-14', old: '...shown.map((p) => `  ${quotedPath(p)}`));', new: "...shown.map((p) => `  ${quotedPath(p)}`));\n    if (row.ruled !== null && row.ruled !== 'unreadable') lines.push(`Ruled by ${row.ruled.by}`);" },
+  // The quoting of recorded text (the security review of the first cut): a raw path could forge a line of the notice.
+  { id: 'PN-16', old: '...shown.map((p) => `  ${quotedPath(p)}`));', new: '...shown.map((p) => `  ${p}`));' },
+  { id: 'PN-15', old: "`Kind: ${row.kind}`", new: "`Kind: overlap`" },
+  // Review 5849 F3: the quoting is JSON's alone again, so U+2028, NEL, DEL and the bidi controls reach the body raw.
+  { id: 'PN-17', old: 'const quotedPath = (p: string): string => JSON.stringify(p).replace(UNPRINTABLE, (run) =>',
+    new: 'const quotedPath = (p: string): string => JSON.stringify(p); void ((run: string) =>' },
+]);
+// Review 5849 F4: the subject has its own floor key, so PN-13 is filed under the function it mutates.
+export const PAIR_NOTICE_SUBJECT_KEY = 'server/src/coord/overlaps.ts#pairNoticeSubject';
+export const PAIR_NOTICE_SUBJECT_SET = setM(NOTICE_CASES, [
+  { id: 'PN-13', old: "`pair: ${row.key}#${row.episode}`", new: "`pair: ${row.key}`" },
+]);
+export const PAIR_MAIL_VERDICT_SET = setM(MAIL_VERDICT_CASES, [
+  { id: 'PV-1', old: "if (designation.kind === 'unmeasured') return { send: false, why: 'designation-unmeasured' };", new: '' },
+  { id: 'PV-2', old: "if (designation.kind === 'not-designated') return { send: false, why: 'not-designated' };", new: '' },
+  { id: 'PV-3', old: "if (mailDisabled === 'set') return { send: false, why: 'mail-disabled' };", new: '' },
+  { id: 'PV-4', old: "if (mailDisabled === 'unmeasurable') return { send: false, why: 'mail-disabled-unmeasured' };", new: '' },
+  { id: 'PV-5', old: "if (mailDisabled === 'unmeasurable') return { send: false, why: 'mail-disabled-unmeasured' };", new: "if (mailDisabled === 'unmeasurable') return { send: true, to: designation.sessionId };" },
+  { id: 'PV-6', old: "return { send: true, to: designation.sessionId };", new: "return { send: true, to: 'overlord' };" },
+  { id: 'PV-7', old: "if (mailDisabled === 'set') return { send: false, why: 'mail-disabled' };", new: "if (mailDisabled !== 'clear') return { send: false, why: 'mail-disabled' };" },
+  { id: 'PV-8', old: "if (designation.kind === 'unmeasured') return { send: false, why: 'designation-unmeasured' };", new: "if (designation.kind === 'unmeasured') return { send: false, why: 'not-designated' };" },
+]);
+
 export const OVERLAPS_MUTANT_SETS: Record<string, MutantSet<never>> = {
+  [PAIR_NOTICE_BODY_KEY]: PAIR_NOTICE_BODY_SET as MutantSet<never>,
+  [PAIR_NOTICE_SUBJECT_KEY]: PAIR_NOTICE_SUBJECT_SET as MutantSet<never>,
+  [PAIR_MAIL_VERDICT_KEY]: PAIR_MAIL_VERDICT_SET as MutantSet<never>,
   [ASK_GOALS_CONFLICT_KEY]: ASK_GOALS_CONFLICT_SET as MutantSet<never>,
   [GOALS_CONFLICT_ASKS_KEY]: GOALS_CONFLICT_ASKS_SET as MutantSet<never>,
   [PAIR_RULING_VERDICT_KEY]: PAIR_RULING_VERDICT_SET as MutantSet<never>,
