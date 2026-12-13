@@ -1,12 +1,13 @@
 // `_svc_domain`, the launchd domain every service call names (effortless install wave 11, final fix wave 1; D-9472).
 //
 // launchd makes a `gui/<uid>` domain only for a user logged in at the window server. A user reached over ssh (a Mac
-// nobody sits at, or the install proof's fresh user reached through `sudo -iu`) has the `user/<uid>` domain, where
+// nobody sits at, or the install proof's fresh user, reached by an ssh login to localhost) has the `user/<uid>` domain, where
 // Background agents run, and `launchctl bootstrap gui/<uid>` fails for them. The function keeps today's answer for
 // everyone who has the gui domain and falls back only when it is absent:
 //   - this user owns the console -> `gui/<uid>`, with NO launchctl call;
 //   - else one `_svc_launchctl print gui/<uid>` probe: it succeeds -> `gui/<uid>` (a desktop user who does not own the
-//     console), it fails -> `user/<uid>`; the answer is kept in a global for the shell.
+//     console), it fails -> `user/<uid>`; the answer is kept in a global, but every product caller writes `$(_svc_domain)`,
+//     a subshell, so the probe is asked on each call and the kept answer helps only a caller in the same shell that asked first.
 // Both `ccd/ccd` and `ccd/ccrc` carry it, each with its own spelling by design, and the two copies are kept identical.
 //
 // The cases cut the function (and the two variables beside it) out of each script and run it in a bash of its own,
