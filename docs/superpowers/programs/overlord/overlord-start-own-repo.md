@@ -51,12 +51,24 @@ What B does, in `_profile_workspace`:
   - `… it is not a regular file`;
   - `… its first line is not ccd's mark` (a project's file, an empty one, the mark on a later line or with a trailing space);
   - `… it is tracked` (git tracks it, even one that reads as ccd's, or one deleted from the tree);
+  - `the workspace's .gitignore could not be checked: it cannot be read`;
   - `the workspace's .gitignore could not be checked: git could not read the work tree`.
+- The one git read in the check (is the `.gitignore` tracked) runs under `_ws_reclaim_contained`, ccd's owner for contained git
+  calls: no hook, no `core.fsmonitor` and no inherited `GIT_DIR` of the tree's repository. Measured: the bare call ran a
+  configured fsmonitor. Before this wave the check ran no git command at all.
+- The spawn creates the `.gitignore` with noclobber, so a link planted after the checks is never followed and ccd's own file is
+  never truncated. The file must then be a regular file before any append, and a lost self-ignore line is restored.
 - Any other `.git` (a link, or none) refuses: `the workspace is not a git work tree: .git is neither a directory nor a
   regular file`.
 
-The file is claimed by run 5902. Its holder agreed to the hunk as an exact packet against main (r2, mail 61918), and the
-committed `ccd/ccd` is byte for byte the packet it read. The holder's hunks are in the launchd helpers, far from this one.
+The file is claimed by run 5902. Its holder agreed to each hunk as an exact packet against main before it was committed
+(r2, mail 61918; r3, after the review below), and the committed `ccd/ccd` is byte for byte the packet it read. The holder's
+hunks are in the launchd helpers, far from this one.
+
+A review of the change against A2's guarantees (one Opus reviewer) found no blocker. It found two items to fix, both in r3:
+the git read was not contained, and the spawn's writes followed a link planted after the checks. A third, the lost
+self-ignore line, is also in r3. Of its notes, the unreadable file's own reason and the path cut's brackets are taken, and
+the checkout that replaces the file is under Known limits.
 
 ## The refusal's reason in the console
 
@@ -103,16 +115,19 @@ markers off, the route's set and profile cleared, the stop), so each is stopped,
 | File | What it pins |
 |---|---|
 | `server/test/ccd-overlord-ws-add.test.ts` (new) | The server's argv through the real `ws-add`: it starts; the tree reads clean; a sibling starts clean; the move check passes and a respawn makes nothing new; the tree is removable and nothing in it reads sensitive; a project that tracks a `.gitignore` is refused, and the body adapter carries ccd's reason, past the warning ccd prints first, into the detail. |
-| `server/test/ccd-launch-surface.test.ts` | F5's case flipped: a linked worktree is accepted with its own `.gitignore`, the parent's exclude untouched, a sibling unaffected; ccd's file kept and added to, and a rerun idempotent; the move check writes nothing; nine refusals of a `.gitignore` that is not ccd's, each naming why, with nothing written; a `.git` link to a directory or to a gitfile, and a tree git cannot read, refused. An own repository still writes `.git/info/exclude` and no `.gitignore`. |
+| `server/test/ccd-launch-surface.test.ts` | F5's case flipped: a linked worktree is accepted with its own `.gitignore`, the parent's exclude untouched, a sibling unaffected; ccd's file kept and added to, a lost self-ignore line restored, and a rerun idempotent; the move check writes nothing; nine refusals of a `.gitignore` that is not ccd's and one it cannot read, each naming why, with nothing written; a `.git` link to a directory or to a gitfile, and a tree git cannot read, refused; a configured `core.fsmonitor` never runs; a link planted after the checks (dangling, or to the parent's exclude file) is never written through. An own repository still writes `.git/info/exclude` and no `.gitignore`. |
 | `server/test/overlord-body.test.ts` | The detail skips ccd's warnings; a token in ccd's words is masked on both arms. |
 | `pwa/test/overlord-refusal-words.test.ts` | `fleetFailed` draws its sentence and the reason for Start, Rebind and Restart; no reason, or one this console cannot read, draws the sentence alone; one line, paths cut, a runaway line bounded; a one-segment name and a URL are left as they are. |
 
 Every new or changed case is red on main (the `ws-add` suite with the exact refusal). Mutants, one text change each, run in
 a scratch checkout and restored: ten of `ccd`'s new checks (any `.gitignore` accepted, no tracked check, no link check,
 no self-ignore line, a `.git` link to a gitfile accepted, a prefix match on the mark, no regular-file check, a git failure
-passing, the warning not skipped, the common exclude written), two of the masking (each arm unmasked) and four of the
-console words (no path cut, no reason drawn, no cap, every line drawn). All sixteen are killed. The skill's mutation
-runner mutates Python modules only, so these were run by hand.
+passing, the warning not skipped, the common exclude written), five of the review's fixes (no noclobber, no regular-file
+test before the appends, the git read uncontained, no unreadable arm, no self-ignore repair), two of the masking (each arm
+unmasked) and four of the console words (no path cut, no reason drawn, no cap, every line drawn). All twenty-one are killed.
+Two race cases first passed against the code they were meant to fail (the link was planted before the `find`, which refuses
+any link); they now plant it after the `find` returns, and are red against the earlier hunk. The skill's mutation runner
+mutates Python modules only, so these were run by hand.
 
 ## Departures (by slug)
 
@@ -132,7 +147,12 @@ runner mutates Python modules only, so these were run by hand.
 - A profiled workspace on a project that tracks a top-level `.gitignore` is refused, naming why. The `overlord` project,
   made by `project-add --empty`, tracks none.
 - The `.gitignore` stands in the tree, ignored. If the Overlord force-adds and commits it, a later spawn refuses it as
-  tracked, with that reason in the console.
+  tracked, with that reason in the console. Git also treats an ignored file as expendable: a checkout or merge on the
+  workspace branch of a commit that tracks a top-level `.gitignore` replaces ccd's file without a word, and the next
+  renewal or resume is refused as tracked.
+- A link swapped in for ccd's own `.gitignore` between the spawn's last test and its appends is still followed: bash cannot
+  close that window. The own-repository arm's `.git/info/exclude` has the same one. Only another process of the same user
+  could do it: the Overlord's launch profile gives it no command or editing tool (spec R12).
 - The check runs one `git ls-files` for a linked worktree on every move that asks it.
 - The fix is in `ccd`, so it reaches the fleet box with an update. Until then a start stays refused, and once the server
   carries the words, the console says why.

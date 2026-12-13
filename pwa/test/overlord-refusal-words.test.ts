@@ -106,6 +106,7 @@ describe('fleetFailed: the fleet box refused to start the session, and why', () 
     expect(fleetDetailText('ws-add exited 1: ccd: git worktree add failed for /srv/box/worktrees/overlord/a1b2c3d4 (path=/srv/x/y)'))
       .toBe('ws-add exited 1: ccd: git worktree add failed for …/a1b2c3d4 (path=…/y)');
     // A one-segment name is a git pattern or a top-level file, not a place on the box; a URL's path is not a file path.
+    expect(fleetDetailText('a lock stands [/srv/a/b.lock]; <a/x> <;/srv/c/d>')).toBe('a lock stands […/b.lock]; <a/x> <;…/d>');
     expect(fleetDetailText('excluded /CLAUDE.md and /.gitignore')).toBe('excluded /CLAUDE.md and /.gitignore');
     expect(fleetDetailText('fetch from https://example.invalid/org/repo.git failed')).toBe('fetch from https://example.invalid/org/repo.git failed');
     const long = fleetDetailText(`ws-add exited 1: ${'x'.repeat(FLEET_DETAIL_MAX * 2)}`)!;

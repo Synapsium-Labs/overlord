@@ -938,8 +938,8 @@ export const OVERLORD_PLACE_REFUSAL_TEXT: Readonly<Record<
 /** The longest reason from the fleet box drawn beside a refusal, in code points: ccd's line is one line already, so this only
  *  bounds a runaway one. */
 export const FLEET_DETAIL_MAX = 300;
-/** An absolute path in ccd's words: a `/` after a start, a space or a separator, then two or more segments. */
-const ABSOLUTE_PATH = /(^|[\s:=(,'"`])\/(?:[^\s/'"`]+\/)+([^\s/'"`]*)/g;
+/** An absolute path in ccd's words: a `/` after a start, a space, a bracket or a separator, then two or more segments. */
+const ABSOLUTE_PATH = /(^|[\s:;=(\[<,'"`])\/(?:[^\s/'"`]+\/)+([^\s/'"`]*)/g;
 
 /** The fleet box's reason as the console draws it (overlord-start-own-repo): its first line, every absolute path cut to its last
  *  segment (`…/CLAUDE.md`), since the console names workspaces and files and never where they sit on the fleet box, and at most
