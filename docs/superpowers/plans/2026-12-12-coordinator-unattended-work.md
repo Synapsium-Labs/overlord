@@ -9,7 +9,13 @@ and Q3's byte for byte neutral rewording (option C); the waves below follow it. 
 predicate for which stored suspension words still count as ready (`standsReady`), R1 bounded by the next start, a move
 record the plan doors write, every phase reader keyed on "no current phase", the mint gated and keyed per programme,
 the routing row's second home, the compact-point oracle split by role, and the measure-first step for the
-`operator-typed` hold; M1 now carries the move record, so it runs in order 1 and U0 follows in order 2.
+`operator-typed` hold; M1 now carries the plan act record, so it runs in order 1 and U0 follows in order 2. Its review
+round 3 split the suspension words by side: only a step-side word (`moving`, `cap-full`, `limit`, `block`) stops a
+step standing ready, and the lane stores it in its own column with its time and a history, so every count is taken at
+its own time; every reader of a coordinator's programmes names `activeBoundProgrammesOf` filtered by session;
+`no-current-phase` is written only while a candidate is left; a move counts only on a ticket the span started with;
+and what round 2 called the move record is renamed the plan act record (`coord_plan_acts`, `planActStore.ts`), apart
+from the Linear migration's `linear_migration_moves`.
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or
 > superpowers:executing-plans to implement this plan task by task. File text goes through the Edit and Write tools only.
@@ -95,7 +101,7 @@ packet to the claim's holder first.
   - `shared/api.ts` has an absolute cap (`growth-caps/shared-api-ts.json`).
   - `server/src/watch.ts`, `server/src/server.ts`, `server/src/coord/store.ts`, `server/src/coord/schema.ts` and
     `server/src/coord/routes.ts` are listed in `growthCheck.ts#GROWTH_FILES`: at most 40 net code lines each per PR.
-  - A new store file (`moveStore.ts`, `unattendedStore.ts`) declares L3 in its header, as `planStore.ts` does
+  - A new store file (`planActStore.ts`, `unattendedStore.ts`) declares L3 in its header, as `planStore.ts` does
     (D-9148): its only `node:sqlite` import is a type, so `rings/ring.ts` would otherwise read it L1, and an L1 file
     that loads a value from it would then pass the outward-edge guard unseen.
   - `server/src/coord/stall.ts` stands 10 code lines under its cap (1,503 of 1,513, D-8635, measured 2026-12-12).
@@ -110,29 +116,29 @@ packet to the claim's holder first.
 
 | Order | Wave | One PR | Needs | Builds |
 |---|---|---|---|---|
-| 1 | M1 | the next-steps block, the handover note's `resume`, and the move record | nothing (touches no renewal file and no lane) | spec §10.1, §10.2's field: momentum that needs no phases; §13's move record (`coord_plan_moves`), written by the plan doors and read by `firstMoveSince`; it takes the next `coord.db` migration slot |
+| 1 | M1 | the next-steps block, the handover note's `resume`, and the plan act record | nothing (touches no renewal file and no lane) | spec §10.1, §10.2's field: momentum that needs no phases; §13's plan act record (`coord_plan_acts`), written by the plan doors and read by `firstMoveSince`; it takes the next `coord.db` migration slot |
 | 1 | U2 | layer 1's references, and clauses 7 and 19 if Q3 is C (or B) | Q3 | the turn-close check (spec §5), the reworded clauses, byte for byte neutral under C |
 | 2 | U0 | move the plan view and the work map's facts out of the route | M1 merged (both edit `coord/planRoutes.ts`) | one reader the route and the lane share |
 | 3 | U1 | the shadow lane, red-first gate first | U0 | layer 2 in shadow, with `readyStepsOf`, `standsReady` and the wiring's ready list split out (spec §3, §11.1); no mail; the migration slot after M1's |
 | 4 | M2 (absorbs U3) | the renewal acts: the coordinator's ask, its continuing first prompt, the wakes (post-probe, late proof, failed walk, ccd's compaction, the phase wake), the compact text | #4799 merged, M1, U1 and U2 | spec §10.2 to §10.4, §11.4, Table 7's code rows |
 | 4 | R1 | the ready list on the card, the anchors and the inbox, and the no-current-phase line | U1, M1 | spec §10.1 items 3 and 4, §11.1 to §11.3 |
 | 5 | C1 | compaction first for coordinators, with the Overlord spec's amendment | Q4 (and Q5) ruled, M2 merged (it shares `shared/fleetRoles.ts` and `generationsLane.ts`), and #4799 merged (its simulator set holds the coordinator's rows) | spec §9.1, §9.4, §9.5 |
-| 5 | U4 | step-scoped blocks | Q2 answered "a block names a ticket", and U1 and U2 merged | the call record's optional ticket, read by the decider and the reference, and the move record's `block-ticket` kind; the migration slot after U1's |
+| 5 | U4 | step-scoped blocks | Q2 answered "a block names a ticket", and U1 and U2 merged | the call record's optional ticket, read by the decider and the reference, and the plan act record's `block-ticket` kind; the migration slot after U1's |
 | 6 | C2 | soft renewals wait while ready work is unheld | U1 and #4799 merged, and C1 unless Q4 keeps C39 | spec §9.2 |
 | 6 | U5 | live delivery | U1 and U2 merged, and Q2 answered (U4 merged, or "carry only" ruled) | the row's gate lifted; r1 and r2 digest mail, r3 push, behind the row's Live |
-| 7 | A1 | the resumption measure, in shadow | U1, M1, M2, U4 (or Q2 ruled "carry only"), C2 and U5 merged | spec §13; the migration slot after U4's |
+| 7 | A1 | the resumption measure, in shadow | U1, M1, M2, U4 (or Q2 ruled "carry only"), C2 and U5 merged | spec §13; the next free migration slot (after U4's, or after U1's if Q2 drops U4) |
 | 8 | U6 | rollout, the shadow observation and the resumption reading | U5 and A1 merged | the four facts, R1 to R4, and the switch item |
 
 **Each order waits for the previous order to merge.** A wave of order N is dispatched only once every wave of order
 N−1 it does not drop has merged, whatever its own "Needs" column says; "Needs" names the waves whose code it builds
 on, and the order is the gate. Waves of one order can run side by side, and no two of one order claim the same file:
 - **Order 1.** M1 goes first because it carries momentum with no plan, no lane and no renewal file. It also adds the
-  move record (spec §13), because the move record's writers are the plan doors' own (`planStore.ts`), and M1's two
+  plan act record (spec §13), because the plan act record's writers are the plan doors' own (`planStore.ts`), and M1's two
   call sites in `coord/planRoutes.ts` pass the caller's session to them. U2 edits only the skill, its references, the
   installer's `REQUIRED_REFS`, the 2026-09-14 routing spec's coordinator row and their tests, so it shares no file
   with M1.
 - **Order 2.** U0 moves the plan route's closures out of `coord/planRoutes.ts`, which M1 edits, so it follows M1
-  (review round 2's F1: the move record had to land in order 1, and two waves in one file of one order conflict).
+  (review round 2's F1: the plan act record had to land in order 1, and two waves in one file of one order conflict).
 - **Order 4.** M2 and R1 share no file. M2 edits the renewal files, `shared/fleetRoles.ts` (the compact text),
   `generationsLane.ts` (the wakes and one optional deps field), `watch.ts` (that field's binding in the generations
   pass) and the injected prompts. R1 edits `cardFacts.ts`, `card.ts`, `anchor.ts`, `coord/routes.ts`, `server.ts`
@@ -145,13 +151,13 @@ on, and the order is the gate. Waves of one order can run side by side, and no t
 - **Order 6.** C2 edits `softRenewal.ts`, `generationsLane.ts` and `renewalDeciderSets.ts`. U5 edits the lane and its
   mail, and the lane-arm test its gate re-keys. They share no file.
 - **Order 7.** A1 is alone: it edits `generationsLane.ts` (the mint write) as C2 does, `unattendedLane.ts` as U5 does,
-  `unattendedWiring.ts`, `watch.ts`, `store.ts`, and `schema.ts` after U4's migration.
+  `unattendedWiring.ts`, `watch.ts`, `store.ts`, `coord/ports.ts`, and `schema.ts` in the next free migration slot.
 - **Migration slots.** Four new `coord.db` migrations, each in its own order, so no slot is taken twice: M1's move
   record (order 1), U1's episode tables (order 3), U4's `ticketKey` (order 5) and A1's resumption table (order 7).
   Each wave takes the next free slot when it is built and re-reads `migration-slots.test.ts` first; a slot another
   programme took meanwhile moves it up one, never two waves onto one.
 - **#4799.** M2, C1 and C2 wait for it.
-- **Q2.** U4 edits `unattended.ts` (U1), `references/turn-close.md` (U2) and `coord/moveStore.ts` (M1), so it waits for
+- **Q2.** U4 edits `unattended.ts` (U1), `references/turn-close.md` (U2) and `coord/planActStore.ts` (M1), so it waits for
   all three, and it is dropped if Q2 is answered "carry only"; A1 then follows U5 directly, and no move of kind
   `block-ticket` is ever written.
 - **Q1** changes no wave. Under the recommendation the tickets of a plan with no current phase (no phases, or every
@@ -254,13 +260,15 @@ holds the placement.
 **Revision 2:** U1-4's decider exports the ticket half of Figure 1 as its own pure function, `readyStepsOf` (spec §3's
 opening, §11.1), declared in U1-4's interface block. It is the one reader of "ready": the lane's readiness calls it
 inside Figure 1 and opens an episode only for a step it answers ready, and R1's card, M2's wake, C2's soft wait, R1's
-inbox count and A1's measure read it or those episodes, never a filter of their own; which stored suspension words
-still count as ready is decided once, by `standsReady` (review round 2). A plan with no current phase (no phases, or
+inbox count and A1's measure read it or those episodes, never a filter of their own; which stored episodes still
+count as ready is decided once, by `standsReady`, from the step-side word only (review rounds 2 and 3). A plan with no current phase (no phases, or
 every phase finished or empty) answers no ready step: its active-epic candidates come back `unsequenced` with the `active-epic` sub-word and are counted on the
 programme row (`unsequencedActiveEpic`), with no episode. Its cases are U1-4's ticket cases, run against it directly;
 one more mutant makes the lane's reading and `readyStepsOf` disagree, and both red. The episode table also gains
-`suspendedBy` (spec §9.2, Table 9), the current suspension word or null, written by the lane beside `suspendedMs` on
-the same pass (U1-5).
+one word per side (spec §3, Tables 5a, 9 and 9c): `stepWord` and `stepWordAt`, the step-side word and when it took
+effect, and `coordWord`, the coordinator-side word, written by the lane beside `suspendedMs` on the same pass; and a
+history table, `coord_unattended_step_words`, one row per change of an episode's step-side word, so a count is taken
+at its own time (U1-5, review round 3).
 
 **Watched files in this wave:**
 - `watch.ts`: about 30 net lines: the seam's maps, one fill line per judge, the bound-coordinator read, the fill's
@@ -374,9 +382,11 @@ Step 4.
 - Create `shared/unattended.ts` (L0): class words (`failed-retry`, `unsequenced`, `sequenced`, `deferred`,
   `not-candidate`) and the `unsequenced` sub-word `active-epic` (spec §3.2, revision 2's review round 1: not a source
   word, because an unphased plan's tickets are never ready); end words (`progress:<what>`, `held:<word>` with Table 3's
-  words, `coordinator-changed`, `not-ready:<class>`, `gap`); the nine suspension words, in Table 5a's order with
-  `renewing` last of all (the precedence U1-5 stores by); the unmeasured reasons (`in-place-run`, `no-judged-input`,
-  `no-plan-store`, and for the start's measure `no-current-phase` and `no-recent-pass`, spec §13); rung numbers 1 to 3;
+  words, `coordinator-changed`, `not-ready:<class>`, `gap`); the nine suspension words as one table of word to kind
+  and side (`SUSPENSIONS`), with `StepSuspension` (`moving`, `cap-full`, `limit`, `block`) and `CoordSuspension`
+  (`busy`, `dialog`, `queued-mail`, `coordinator-unmeasured`, `renewing`) derived from it, each list in its side's
+  order (the precedence U1-5 stores by); the unmeasured reasons (`in-place-run`, `no-judged-input`, `no-plan-store`,
+  and for the start's measure `no-current-phase`, `no-recent-pass` and `compaction-unread`, spec §13); rung numbers 1 to 3;
   the mail prefix `unattended:`. No source words: an episode keeps the ticket's own source (spec Table 9).
 - Modify `shared/lane-arm.ts`:
   - `STALL_UNATTENDED_LANE = 'stall-unattended'` appended to `LANE_ARM_LANES`;
@@ -456,9 +466,10 @@ inward.
 
 ```ts
 export type ProgrammeHold = 'paused' | 'programme-paused' | 'programme-done' | 'programme-abandoned' | 'plan-ended';
-export type Suspension =
-  | 'busy' | 'dialog' | 'queued-mail' | 'coordinator-unmeasured' | 'moving'   // deferring
-  | 'cap-full' | 'limit' | 'renewing' | 'block';                              // blocking
+// `Suspension`, `StepSuspension` and `CoordSuspension` are L0's (`shared/unattended.ts`, U1-2), derived from one table
+// of word to kind (deferring, blocking) and side (spec Table 5a):
+//   step side:        'moving' (deferring), 'cap-full' | 'limit' | 'block' (blocking)
+//   coordinator side: 'busy' | 'dialog' | 'queued-mail' | 'coordinator-unmeasured' (deferring), 'renewing' (blocking)
 /** Spec §3.5: no stall-watch constant bounds a working turn's age (FROZEN_NO_EVENT_MS bounds the time since the
  *  newest hook event). READINESS_LONG_TURN_MS (10 minutes, too short) and TURN_STALL_MS (90 minutes, the live word's
  *  age, another clock) were considered and not reused. 2 hours rests on TURN_STALL_MS's measured turn distribution
@@ -515,17 +526,19 @@ export type ReadyList =
       counts: { skippedEmpty: number; unsequenced: number; unsequencedActiveEpic: number; failedRetry: number };
       hasCurrentPhase: boolean };
 export function readyStepsOf(f: TicketFacts): ReadyList;
-/** Spec §3, review round 2's F5: the one predicate of which stored suspension words still count as ready. Null (no
- *  suspension) and `renewing` (the start's own, which lasts until the new generation's first turn ends) do; every
- *  other word does not. The soft wait (C2), the inbox count (R1), the wake (M2), R2 and the start's count (A1) call it
- *  or the count below; none of them filters `suspendedBy` itself. */
-export function standsReady(word: Suspension | null): boolean;
-/** The count every count-reader uses: the rows whose stored word `standsReady`. Pure; the store reader
- *  (`unattendedStore.ts#openEpisodeWordsOf`) answers the stored words only and decides nothing. */
-export function openUnsuspendedCountOf(rows: readonly { suspendedBy: Suspension | null }[]): number;
-/** The stored word when several suspensions hold this pass: the first in Table 5a's order, with `renewing` read last
- *  of all, so `renewing` never masks `cap-full`, `moving` or any other word. `episodeSteps` calls it for the writer. */
-export function suspensionOf(held: readonly Suspension[]): Suspension | null;
+/** Spec §3, review round 3's F1: the one predicate of which stored episodes still count as ready. It takes the
+ *  step-side word only and answers true for null. A coordinator-side word (`busy`, `dialog`, `queued-mail`,
+ *  `coordinator-unmeasured`, `renewing`) never reaches it: it defers delivery and never changes a count. The soft
+ *  wait (C2), the inbox count (R1), the wake (M2), R2 and the start's count (A1) call it or the count below; none of
+ *  them reads `stepWord` itself (U1-8's source census pins that). */
+export function standsReady(stepWord: StepSuspension | null): boolean;
+/** The count every count-reader uses: the rows whose step-side word `standsReady`. Pure; the store reader
+ *  (`unattendedStore.ts#stepWordsAt`) answers the stored words in force at a time and decides nothing. */
+export function openUnsuspendedCountOf(rows: readonly { stepWord: StepSuspension | null }[]): number;
+/** The stored words when several suspensions hold this pass: per side, the first in that side's order (Table 5a), so
+ *  no coordinator-side word masks a step-side one. `episodeSteps` calls it for the writer. */
+export function suspensionsOf(held: readonly Suspension[]):
+  { step: StepSuspension | null; coord: CoordSuspension | null };
 export function readinessOf(f: UnattendedFacts, now: number): Readiness;
 /** Opens, suspends and ends episodes: §4.1's ends (progress, a hold, a changed coordinator, not-ready on a `read`
  *  reading, a gap past 24 hours), never on `unmeasured`; opens none while `moving`. A step it suspends with a blocking
@@ -536,7 +549,9 @@ export function episodeSteps(open: readonly EpisodeRow[], r: Readiness, coordina
 /** What a rung reads beyond the episode row. */
 export type RungFacts = {
   coordinator: StallSessionInput | null;  // the `sessions` entry, the fill included; none reads coordinator-unmeasured
-  suspension: Suspension | null;          // this pass's reading for this episode (a block past its ceiling: none)
+  suspensions: { step: StepSuspension | null; coord: CoordSuspension | null };
+                                          // this pass's reading for this episode, both sides (a block past its
+                                          // ceiling: none); any word holds the rung, each by its own kind's grace
   lastBlockedAt: number | null;           // the episode's stored column, as this pass wrote it (spec Table 9)
   watchNoticeAt: number | null;           // `stallSelfNoticeAt` of the coordinator's session input
   gapPass: boolean;                       // this is the first judged pass after a gap (§4.1)
@@ -572,9 +587,12 @@ export function unattendedMailHold(v: UnattendedVerdict, mailDisabled: boolean, 
     step and `unsequencedActiveEpic` 1; a plan whose phases are all finished, with a candidate left, answers the same;
     one whose phases are all finished, with no candidate left, answers `hasCurrentPhase: false` and every count 0; a
     plan with phases and a current one answers `hasCurrentPhase: true`;
-  - `standsReady`: null and `renewing` answer true, each of the other eight words false; `openUnsuspendedCountOf` over
-    rows of null, `renewing`, `cap-full` and `moving` answers 2; `suspensionOf` of `renewing` with `cap-full` answers
-    `cap-full`, of `renewing` with `moving` answers `moving`, of `renewing` alone answers `renewing`, of none null;
+  - `standsReady`: null answers true, each of the four step-side words false, and the type admits no
+    coordinator-side word; `openUnsuspendedCountOf` over rows whose step words are null, null, `cap-full` and `moving`
+    answers 2; `suspensionsOf` of `busy` with `cap-full` answers `{ step: 'cap-full', coord: 'busy' }`, of `renewing`
+    with `moving` answers `{ step: 'moving', coord: 'renewing' }`, of `busy` alone `{ step: null, coord: 'busy' }`,
+    of `coordinator-unmeasured` alone `{ step: null, coord: 'coordinator-unmeasured' }`, of none both null, and each
+    side takes its first word in its own order;
   - Table 2's moving rule, per run kind. `producedAt`, a tip first-seen or the run's own dispatch inside 30 minutes is
     moving. A turn in progress is moving while `now - turnAt` is under `UNATTENDED_TURN_CEILING_MS`, asked of
     `turnFactOf`: a `working` view under a busy word at 1:59:59 answers `at` (moving), at 2:00:00 and past it `none`
@@ -641,27 +659,33 @@ the ceiling or the order decided outside `turnFactOf` (its boundary cases and tu
 `viaCeiling` or `contextAtR1` carried per digest instead of per key (the due-rung case and C19's variant red), the grace
 counted from anything but `lastBlockedAt` (C9), the not-ready ending dropped (C25), the gap ending dropped (C26),
 `not-ready` applied on an `unmeasured` reading, `hasCurrentPhase` keyed on "the plan has phases" (the all-finished case
-reds), `standsReady` reading `renewing` as holding (its case and the count case red), `openUnsuspendedCountOf` counting
-null only (the count case reds), and `suspensionOf` reading `renewing` first (the `renewing` with `cap-full` case
-reds).
+reds), `standsReady` widened to a coordinator-side word (its case and the count case red), `openUnsuspendedCountOf`
+counting a row with a step word (the count case reds), `suspensionsOf` putting a coordinator-side word on the step side
+(the `busy` with `cap-full` and the `coordinator-unmeasured` alone cases red), and either side's order reversed (the
+first-word cases red).
 
-### Task U1-5: the two tables and their one writer
+### Task U1-5: the three tables and their one writer
 
 **Files:**
 - Modify `server/src/coord/schema.ts`. The next migration entry holds:
   - `coord_unattended_episodes` (spec Table 9, unique on `(program, ticketId, startedAt)`);
   - `coord_unattended_programmes` (spec Table 9b, keyed on `program`);
+  - `coord_unattended_step_words` (spec Table 9c, unique on `(program, ticketId, startedAt, at)`), the step-side
+    history (review round 3);
   - the seed row `('stall-unattended', 'shadow')` of `lane_arm_settings`, as the produced clock's entry did.
 - Create the store methods in a new `server/src/coord/unattendedStore.ts`, with one-line delegates on `CoordStore`.
-  Together they are the one writer of both tables:
-  - `openUnattended(row)`: `startedAt`, `coordinator`, `source` (the ticket's own), `parkedRuns`.
+  Together they are the one writer of the three tables:
+  - `openUnattended(row)`: `startedAt`, `coordinator`, `source` (the ticket's own), `parkedRuns`, its first `stepWord`
+    (with `stepWordAt` = `startedAt`) and `coordWord`, and its first history row, in one transaction.
   - `judgeUnattendedProgramme(program, pass)`, one transaction per programme per judged pass:
     - the programme row's `lastJudgedAt`, `skippedEmpty`, `unsequenced`, `unsequencedActiveEpic` and `failedRetry`;
-    - the programme row's `lastReading` (spec Table 9b): `read`, `held`, `unmeasured` or `no-current-phase` (a `read`
-      whose `hasCurrentPhase` is false), which A1's mint asks through `unattended.ts#resumptionUnmeasured`;
-    - each open episode's `suspendedBy`: the suspension word this pass read for it, chosen by
-      `unattended.ts#suspensionOf` when several hold (Table 5a's order, `renewing` last), or null when none holds
-      (spec §9.2, Table 9), beside its `suspendedMs`;
+    - the programme row's `lastReading` (spec Table 9b): `read`, `held`, `unmeasured` or `no-current-phase`, the last
+      only for a `read` whose `hasCurrentPhase` is false **and** whose `unsequenced` count is above 0; a `read` with no
+      current phase and no candidate left writes `read` (counts 0, no unmeasured word: it has no work, spec §3.2,
+      review round 3's F3). A1's mint asks it through `unattended.ts#resumptionUnmeasured`;
+    - each open episode's two words, chosen by `unattended.ts#suspensionsOf` (per side, the first in that side's
+      order, spec Table 5a): `coordWord` always, and `stepWord` with `stepWordAt` = the pass's `now` and one history
+      row only when the step-side word changed (spec Tables 9 and 9c), beside its `suspendedMs`;
     - `unmeasured` plus one and `lastUnmeasuredWhy` on an unmeasured reading;
     - `capFullFreedSlot` plus one when the pass suspended an episode `cap-full` under a `full` cap fact with
       `freedSlot` set (spec §3.6's known limit, Table 9b);
@@ -683,12 +707,15 @@ reds).
     answers `{ digests, programmes, days }`: the number of **distinct** `r1Mail` keys among shadow r1 rungs, always,
     and as separate facts the programmes and calendar days those digests span. It never answers 0 for a short span.
   - `laneRecordCount(lane)` on `CoordStore` (U1-6) calls `unattendedFloorRecord` for `stall-unattended`.
-- The migration entry also gives `coord_unattended_episodes` its nullable `lastBlockedAt` and `suspendedBy` columns
-  and its `rungsInLongTurn` count, default 0 (spec Table 9), and `coord_unattended_programmes` its `capFullFreedSlot`
-  and `unsequencedActiveEpic` counts, default 0, and its nullable `lastReading` (spec Table 9b).
-- `openEpisodeWordsOf(programs)`: the one store reader C2's soft wait, R1's inbox field, M2's wake facts and A1's mint
-  share. It answers each open episode's stored `{ program, ticketId, suspendedBy }` and decides nothing: every caller
-  counts through `unattended.ts#openUnsuspendedCountOf` (U1-4), so which words count as ready is decided once, in L1.
+- The migration entry also gives `coord_unattended_episodes` its nullable `lastBlockedAt`, `stepWord`, `stepWordAt`
+  and `coordWord` columns and its `rungsInLongTurn` count, default 0 (spec Table 9), and `coord_unattended_programmes`
+  its `capFullFreedSlot` and `unsequencedActiveEpic` counts, default 0, and its nullable `lastReading` (spec Table 9b).
+- `stepWordsAt(programs, at)`: the one store reader C2's soft wait, R1's inbox field, M2's wake facts, A1's mint and
+  compaction-end counts and R2 share. For the named programmes it answers each episode open at `at` (`startedAt` at or
+  before `at`, `endedAt` null or after it) as `{ program, ticketId, stepWord }`, `stepWord` the history's newest
+  row at or before `at` (a current read passes `now`), and decides nothing: every caller counts through
+  `unattended.ts#openUnsuspendedCountOf` (U1-4), so which words count as ready is decided once, in L1. It never answers
+  `coordWord`.
 - The file's header declares ring L3 (D-9148): its only `node:sqlite` import is a type, so `rings/ring.ts` would read
   it L1 without the declaration.
 
@@ -709,13 +736,17 @@ reds).
     its own, the second's 0, unset and its own;
   - a programme pass with a `full` cap fact and `freedSlot` set adds one to `capFullFreedSlot`, and one without it
     adds nothing;
-  - `suspendedBy` is set to the pass's word for each of Table 5a's nine suspensions and cleared to null on the first
-    pass none holds, and it survives a store reopen; a pass that reads `renewing` and `cap-full` together stores
-    `cap-full`;
-  - `openEpisodeWordsOf` answers the stored words, `renewing` included, for the named programmes only, and none of
-    another programme's;
-  - `lastReading` is written by each pass: `read`, `held`, `unmeasured` by the count-only pass, and `no-current-phase`
-    for a pass over a plan with no current phase;
+  - each of Table 5a's nine words lands on its own side: a step-side word in `stepWord`, a coordinator-side one in
+    `coordWord`, each cleared to null on the first pass none of its side holds, and both survive a store reopen; a
+    pass that reads `busy` and `cap-full` together stores `stepWord = 'cap-full'` and `coordWord = 'busy'`;
+  - the history: an open writes one row; three passes reading null, `moving`, `moving` write one more row (at the
+    second pass's `now`), and a fourth reading null a third; `stepWordAt` follows the newest row;
+  - `stepWordsAt` answers, for the named programmes only, the word in force at the asked time: asked between the
+    second and fourth passes it answers `moving`, asked before the second null, asked after an episode's end nothing
+    for it; an episode opened after the asked time is not answered;
+  - `lastReading` is written by each pass: `read`, `held`, `unmeasured` by the count-only pass, `no-current-phase` for
+    a pass over a plan with no current phase and a candidate left, and `read` (counts 0) for a plan whose phases are
+    all finished with no candidate left;
   - a pass over a plan with no current phase writes `unsequencedActiveEpic` and opens no episode.
 - [ ] **Step 2:** Red. **Step 3:** Implement. **Step 4:** Green, including the migration census.
   - The gate file gains its table assertions: C4's `unmeasured` count, C12's `skippedEmpty`, C17's `failedRetry`,
@@ -740,8 +771,8 @@ for one table, read from its stat; each moved, none re-keyed):
   `overlord-consent-store.test.ts` and `run-close-switch.test.ts`. Each gains the new entry where it undoes past it;
   read each before the edit;
 - moved: `migration-slots.test.ts`, whose `NEWEST_SLOTS` gains the new slot with a fragment of each `CREATE TABLE`;
-- moved: `single-definition/writers-map.test.ts`, its table-name list gains both tables, and its writer map one entry
-  per table naming the `unattendedStore.ts` methods that write it;
+- moved: `single-definition/writers-map.test.ts`, its table-name list gains the three tables, and its writer map one
+  entry per table naming the `unattendedStore.ts` methods that write it;
 - moved: `single-definition/core-vocab.test.ts`, whose store-file allow-list gains `'unattendedStore.ts'` with its
   reason, as `runTipStore.ts` joined it.
 
@@ -751,10 +782,13 @@ stamping `lastJudgedAt`; `lastBlockedAt` never written (C9 reds); `lastBlockedAt
 (C18 reds); `rungsInLongTurn` never incremented (C28 and the store case red); one `longTurn`, `viaCeiling` or
 `contextAtR1` applied to every key of a mark instead of each key's own (the two-`DueRung` store case and C19's variant
 red);
-`capFullFreedSlot` never incremented (the store case reds); `suspendedBy` left set after its suspension ends, or
-never written (the `suspendedBy` case reds); `renewing` stored over `cap-full` (the precedence case reds);
-`openEpisodeWordsOf` filtering out `renewing` itself (its case reds); `lastReading` never written (its case reds); an
-active-epic candidate opened as an episode (the no-current-phase case reds).
+`capFullFreedSlot` never incremented (the store case reds); `stepWord` left set after its suspension ends, or never
+written (the sides case reds); `busy` stored as the step word (the sides case reds); a history row written on every
+pass instead of on a change, or never (the history case reds); `stepWordsAt` answering the current word for a past
+time (the history case asked between passes reds); `stepWordsAt` filtering words itself (its case reds);
+`lastReading` never written (its case reds); `no-current-phase` written for a finished plan with no candidate (the
+all-finished, no-candidate case reds); an active-epic candidate opened as an episode (the no-current-phase case
+reds).
 
 **The fixture for C19.** Two programmes of one coordinator are built under two uuids of one session id, because the
 unique index and `ownedLiveProgrammeOf` key on the pair. In production one incarnation owns one programme, so the
@@ -883,9 +917,13 @@ answering the Flows count for `stall-unattended` (the second case reds it); a la
     inside the file's 80.
 - Modify `server/src/coord/ports.ts`: `WatcherCoordMember` gains exactly the `WorkMapFactsCoordPort` members it lacks
   (`programmeWorkRuns`, `linkingOf`, and any other U0-2 named), the `CoordStore` delegates of U1-3
-  (`liveProgrammeBlocksOf`, `runTipSeenAt`, `activeBoundProgrammesOf`) and U1-5 the lane calls, and the members
-  `capsMeasured`'s `coord` parameter reads that it lacks (`caps`, `capMode`, `capsCountedRuns`, `adaptiveCapRead`,
-  `laneArmSetting`; the build adds only the missing ones). A port census that lists the members moves with them.
+  (`liveProgrammeBlocksOf`, `runTipSeenAt`, `activeBoundProgrammesOf`) and U1-5 the lane calls, the readers the
+  later waves' bindings call through the watcher's `coord` (`stepWordsAt` of U1-5, and `firstMoveSince`, M1's
+  delegate: M2's `wakeWork` closure and A1's mint read them), and the members `capsMeasured`'s `coord` parameter reads
+  that it lacks (`caps`, `capMode`, `capsCountedRuns`, `adaptiveCapRead`, `laneArmSetting`; the build adds only the
+  missing ones). A port census that lists the members moves with them. The writers A1 adds (`openResumption`,
+  `boundEarlierRows`, `noteResumptionUnmeasured`, `noteFirstMove`, `countTurnEnd`) join it in A1, which names
+  `ports.ts` in its Files.
 - Modify `server/src/watch.ts`:
   - `stallPass` creates one `UnattendedJudged` per pass:
     - `runs`: run id to `{ input: StallInput; row: StallRunRow }`. `judgeStall` sets one entry per run of its
@@ -1009,6 +1047,16 @@ read the two differ, and the lane passing `false` is spec §3.6's counted known 
   arrives as the lane's own `UnattendedCap`, built in the wiring file (U1-7), and the blocks through the `CoordStore`
   delegate, so the census is never loosened to fit. The wiring file is not in the census: it is the stall pass's side
   of the seam.
+- [ ] **Step 1b:** One source census for the one-reader rules (review round 3's A7), in the same file: a table
+  `READY_COUNT_CONSUMERS` of `{ file, symbol }`, each read through `server/test/scan/symbols.ts#sourceOfSymbol`. Each
+  consumer's source names `openUnsuspendedCountOf` (or `standsReady`) and `stepWordsAt`, and none names `stepWord` or
+  `coordWord` outside those calls, so no consumer reads a stored word itself. A second table, `MOVE_CONSUMERS`, holds
+  each consumer of moves, whose source names `firstMoveSince` and builds its scope with `moveScope.ts#moveScopeOf`.
+  U1 lands both tables with the rows that exist in its tree (none yet; the census asserts each row's symbol resolves,
+  so a row is never a dead name), and each later wave adds its own row in the same commit as its consumer: M2 the
+  `wakeWork` binding (`watch.ts`) and the wake's facts, R1 the inbox handler (`coord/routes.ts`) and the card's lead
+  rule, C2 `generationsLane.ts#softInputsOf`, A1 the mint call (`generationsLane.ts`) and `unattended.ts#turnEndCounts`.
+  Each wave's mutants include "inline `stepWord === null` in this consumer", which this census reds.
 - [ ] **Step 2:** A behavioural case: with `stall-watch-disabled` standing, a sweep writes no programme row and no line,
   and no count rises.
 - [ ] **Step 3:** Run the mutants, one at a time, by the global "How a mutant runs" practice (never `mutation-run.py`,
@@ -1019,7 +1067,9 @@ read the two differ, and the lane passing `false` is spec §3.6's counted known 
     `setTimeout` call added reds Step 1;
   - **holds:** each programme-wide hold removed, the programme state rows included;
   - **suspensions:** each of the nine removed: busy, dialog, queued mail, coordinator unmeasured, moving, cap-full,
-    limit, renewing, block;
+    limit, renewing, block; and each moved to the other side in L0's table (a coordinator-side word on the step side
+    reds the count cases whose coordinator reads `busy` or `coordinator-unmeasured`; a step-side word on the
+    coordinator side reds the `moving` and `cap-full` count cases);
   - **the moving suspension:** made to end the episode `held:moving` again (C20 and C21 red); made to add to
     `blockSuspendedMs` (the ceiling case reds);
   - **the grace:** a deferring suspension given it, and a blocking one losing it; the grace counted from the pass's
@@ -1146,8 +1196,8 @@ Table 7's two code rows (spec §5.3). The revive kickoff (`programResumeKickoff`
 byte by `resume-reclaim-l0.test.ts` and `coord-kickoff.test.ts`, and `references/resume.md` §4 calls its last two
 sentences "the load-bearing half".
 **Depends on:** #4799 merged (it holds `renewalFeed.ts`, `renewalActs.ts` and the renewal tests), M1 (the card's next
-steps the prompt and the wake point at), U1 (`readyStepsOf` and the episode's `suspendedBy`, which the wake reads)
-and U2.
+steps the prompt and the wake point at), U1 (`readyStepsOf`, `activeBoundProgrammesOf` and `stepWordsAt`, which the
+wake reads) and U2.
 
 ### Task M2-0: the momentum release gate, red by behaviour
 
@@ -1159,15 +1209,18 @@ and U2.
   probes pass and the session reads idle with no queued delivery, one `renewal-continue-nudge` is typed and a second
   pass types none. A variant fails the walk after the ask (`host-failed` before the first half): a proven `back()`
   types one nudge, and an unproven one (`degrade()`) types none. A late proof (`degraded` to `active`) types one.
-  Variants that type none: an empty next-steps block, only suspended ready steps and no carried act, a queued
+  Variants that type none: an empty next-steps block, only ready steps with a step-side word and no carried act, a queued
   delivery, an open ask, the coordinator-paused marker, the idle nudge's kill switch (written through
   `shared/switches.ts#IDLE_NUDGE_DISABLED_MARKER`, `idle-compact-nudge-disabled`, never a literal), a ready-step move
   already made in the probe turn (a dispatch of a run holding the ticket), and a restart of the lane after the wake
-  (the durable notice). Variants that still type one: a `wait:` mail, a call record and an item in the probe turn
-  (none is a move, spec §2), and a programme with no current phase and an active-epic candidate (the phase wake, once
-  a generation, keyed `wake:<genId>:phase`), once with no phases and once with every phase finished. In the main case
-  the ready ticket's episode stands suspended `renewing` when the probes pass (the lane suspends it so at the mint and
-  until the first turn ends, spec §4.1), so a wake that read `renewing` as holding types nothing and the gate reds.
+  (the durable notice). Variants that still type one: a `wait:` mail, a call record, an item and a follow-up filed
+  for a parked run (a `ref-added` on another ticket) in the probe turn (none is a move, spec §2), and a programme with
+  no current phase and an active-epic candidate (the phase wake, once a generation, keyed `wake:<genId>:phase`), once
+  with no phases and once with every phase finished and a candidate left. In the main case the ready ticket's episode
+  carries `coordWord = 'renewing'` when the probes pass, and a pass during the probe turn wrote `coordWord = 'busy'`
+  (spec §4.1, §3), with its step-side word null, so a wake that read a coordinator-side word as holding types nothing
+  and the gate reds. The ready programme has no open run, so a wake that took its programmes from the open-run claims
+  instead of `activeBoundProgrammesOf` types nothing and the gate reds too.
 - [ ] **Step 2:** Red on `main` by behaviour (nothing of it is typed). **Step 4:** Green at the end of M2-3.
 
 ### Task M2-1: the coordinator's handover ask
@@ -1251,24 +1304,37 @@ constant (spec §10.2's words); `RENEWAL_HANDOVER_BODY` and `OVERLORD_HANDOVER_B
   marker `shared/switches.ts#IDLE_NUDGE_DISABLED_MARKER` names (`idle-compact-nudge-disabled`), a queued delivery to
   the session, `readyStepsOf`'s `held` word and `hasCurrentPhase` with `unsequencedActiveEpic` (the phase wake fires
   on no current phase with a candidate, never on "no phases"), the first ready-step move since the start
-  (`firstMoveSince(session, startAt, null, program)`, M1-3's reader: a run opened holding a ticket or its dispatch, a
-  plan move from the move record; never mail, another call or an item), whether the block holds `resume`, a thread or
-  a ready step that stands ready (`unattended.ts#openUnsuspendedCountOf` over the stored words, so `renewing` counts),
+  (`firstMoveSince({ session, program, from: startAt, until: null, scope })`, M1-3's reader, with `scope` =
+  `moveScope.ts#moveScopeOf` over the ready list and the episodes open at `startAt`: a run opened holding a scoped
+  ticket or its dispatch, a plan act on a scoped ticket from the plan act record; never mail, another call, an item
+  or an act on another ticket), whether the block holds `resume`, a thread or a ready step that stands ready
+  (`unattended.ts#openUnsuspendedCountOf` over `stepWordsAt(programs, now)`, so a coordinator-side word never hides
+  one),
   and the durable notices keyed `wake:<genId>:<edge>` and `wake:<genId>:phase` (`coord.hasNotice`). It also plans the
   compaction wake (spec §11.4): a new `manual` end in the compaction journal (`compactions.ts`) of a coordinator's live
   generation, keyed `wake:compact:<the line's time>`, with the move read since that end and the `operator-typed` hold
   read for it as Step 0 found.
-- `server/src/watch.ts`: the generations pass's deps literal (`generationsPass({…})`, beside its existing
-  `compactions` reading) binds the new optional field, about 3 lines.
+- `server/src/watch.ts`: the generations pass's deps literal (the first argument of `generationsPass({ coord, clock,
+  … })`, not `gatherGenerationReadings`' readings, where `compactions` is bound) binds the new optional field, about
+  3 lines.
+- `server/src/continuity/generationsLane.ts`'s `GenerationsCoord` (a `Pick` of `CoordStore`) gains
+  `activeBoundProgrammesOf`, `stepWordsAt` and `firstMoveSince`, the members the wake's gather calls through `coord`.
+- `server/src/coord/ports.ts`: `WatcherCoordMember` already holds those three from U1-7; M2 adds any member
+  `GenerationsCoord`'s widening needs that it lacks (the watcher's `coord` is passed as `GenerationsCoord`), and the
+  build checks the list rather than assuming it.
 
 **Where it gets its arguments** (review round 2's F10). `GenerationsDeps` (`generationsLane.ts`) carries `coord`,
 `clock`, `entropy`, `proc`, `log`, `observe`, `decide`, `gate`, `retried`, `emptyTries`, `latch` and `holdsSettled`
 today: no plan store, no work map and no run verdicts. So M2-3 adds one optional field, `wakeWork?: (session: string,
-program: string, now: number) => WakeWork`, answering the ready list, the stored episode words and the first move.
-`watch.ts` binds it in the generations pass's deps literal, where it already binds `compactions`, with a closure over
+program: string, now: number) => WakeWork`, answering the ready list, the stored step-side words and the first move.
+`watch.ts` binds it in the generations pass's deps literal (`generationsPass`'s first argument), with a closure over
 U1-7's `unattendedWiring.ts#readyListFor` (the work map's facts through U0's `workMapFactsOf`, with the watcher's
-`runVerdicts`), the store's `openEpisodeWordsOf` and `firstMoveSince`. The bound programme comes from
-`activeBoundProgrammesOf`, which `coord` already answers. M2 edits neither `unattendedWiring.ts` nor the lane. An
+`runVerdicts`), the store's `stepWordsAt` and `firstMoveSince`. The bound programmes come from U1-3's
+`activeBoundProgrammesOf` (the active programmes with a bound coordinator, read through `coord`), filtered to this
+session. The lane file's own `coordinatorProgrammes` is a different question and is not reused: it answers the
+programmes where the session holds an open run's claim, which is empty for an active programme with ready tickets and
+no open run, the very case the wake exists for (review round 3's F2). M2 edits neither `unattendedWiring.ts` nor the
+lane. An
 absent field reads as no work, so an older wiring wakes nobody. Growth: `watch.ts` is in `GROWTH_FILES` (40 net code
 lines a PR) and gains about 3; `generationsLane.ts` is not listed and gains the field, its gather and the compaction
 wake's plan.
@@ -1289,8 +1355,10 @@ wake's plan.
 - [ ] **Step 1:** Failing tests, in `server/test/continuity-renewal-wake.test.ts` (new) and M2-0's gate: the machine's
   three edges carry `wake-if-work` and no other edge does (`generationMachine`'s exhaustive table, which moves with the
   action); `wakeOwed`'s table, one case per condition of spec §10.4, the phase wake and its once-a-generation key
-  included; a `wait:` mail, a call record and an item never count as the move; an episode suspended only `renewing`
-  still counts as ready; a move by the same session after its next start never cancels this generation's wake (the
+  included; a `wait:` mail, a call record, an item and an act on an unscoped ticket never count as the move; an
+  episode whose only word is coordinator-side (`renewing`, `busy`, `coordinator-unmeasured`) still counts as ready;
+  a programme with no open run still wakes (its programmes are `activeBoundProgrammesOf`'s); a move by the same
+  session after its next start never cancels this generation's wake (the
   `until` bound); the phase wake fires on a plan whose phases are all finished with a candidate left, and not on one
   with no candidate; the act types once, and types nothing on a second pass or after a restart (the notice); the
   compaction wake once per journal line, and none after a user entry (`operator-typed`), with ccd's own echo handled as
@@ -1301,15 +1369,17 @@ wake's plan.
   Commit `feat(continuity): a proven or returned generation with work is woken`.
 **Mutants:** each condition of `wakeOwed` dropped in turn (idle, the idle nudge's holds, the kill switch, the queued
 delivery, `held`, the move made, the block's content, the notice, the phase key, `operator-typed`); the move reader
-widened to count a `wait:` mail; `renewing` read as holding (M2-0's main case reds); the phase wake keyed on "no
-phases" (the all-finished case reds); the kill switch spelled as a literal other than the
+widened to count a `wait:` mail or an unscoped act (the follow-up variant reds); a coordinator-side word read as
+holding (M2-0's main case reds); the programmes taken from `coordinatorProgrammes` (M2-0's main case reds); `stepWord
+=== null` inlined in the `wakeWork` binding (U1-8's source census reds); the phase wake keyed on "no phases" (the
+all-finished case reds); the kill switch spelled as a literal other than the
 constant (the kill-switch case reds); `wake-if-work` removed from `back()` or the late proof; it added to `degrade()`
 (the exhaustive table reds).
 
-## Wave M1: the next-steps block, `resume` and the move record
+## Wave M1: the next-steps block, `resume` and the plan act record
 
 **Builds:** spec §10.1 (items 1 and 2; items 3 and 4 join in R1, because item 4 reads the current phase through U0's
-reader), §10.2's field and §13's move record. Touches no renewal file and no lane, so it does not wait for #4799.
+reader), §10.2's field and §13's plan act record. Touches no renewal file and no lane, so it does not wait for #4799.
 **Depends on:** nothing (order 1). It runs beside U2, with which it shares no file, and before U0, which moves the
 closures of `coord/planRoutes.ts` that M1-3 edits.
 
@@ -1340,7 +1410,11 @@ paths rebuilding the note without the shared reader (its path's case reds).
 **Files:** `server/src/continuity/cardFacts.ts` (gathers `resume`, the threads and the live notes, and the first
 ready-step move since the start), `server/src/continuity/card.ts` (renders Next steps last, after the history line),
 `CardFacts`'s new optional field and its reader in `card.ts#snapshotFactsOf`. It reads the first move through M1-3's
-`firstMoveSince`, never a reader of its own.
+`firstMoveSince`, never a reader of its own. M1's card has no ready list yet, so its lead rule passes
+`moveScope.ts#UNSCOPED` (any act of the session counts, the round-2 reading); R1, which brings the ready list to the
+card in order 4, replaces it with `moveScopeOf` over the start's ready list, and R1's mutant "the lead rule left
+unscoped" reds its follow-up case. `UNSCOPED` has no other caller, which U1-8's `MOVE_CONSUMERS` census holds once R1
+lands.
 
 - [ ] **Step 1:** Failing tests, in `server/test/continuity-card-next-steps.test.ts` (new): the block's order; it renders with no plan and no phases; untrusted text fenced; never
   trimmed by rank (listed by ids with a count past the budget); present on a card served after a compaction start and
@@ -1353,46 +1427,69 @@ ready-step move since the start), `server/src/continuity/card.ts` (renders Next 
 **Mutants:** the block moved before the history line; the trim-by-rank applied to it; the fence dropped; `resume` kept
 in Next steps after the first move.
 
-### Task M1-3: the move record, and the one reader of moves
+### Task M1-3: the plan act record, and the one reader of moves
 
 M1-2 is built on this task, so M1-3's commits come first in the PR.
 
 **Files:**
 - `server/src/coord/schema.ts`: the next `coord.db` migration slot (order 1, spec §13; re-read
-  `migration-slots.test.ts` before taking it), adding `coord_plan_moves` (`at`, `session`, `program`, `kind`,
-  `ticketId` nullable), indexed on (`session`, `at`), and its undo step;
-- `server/src/coord/planStore.ts`: the move written inside each writer's own transaction, never by a second writer.
-  `applyPlanChangesInTx` writes `phase-declared` for a phase inserted, `ref-added` for each reference it adds, `ticket-dropped` and `epic-dropped` for its drops, with `by` as the session; `writePhaseRef` gains a
-  `by: string` parameter and writes `ref-added`, `ref-removed` or `carry`; `markTicketDone` gains `by: string` and
-  writes `ticket-done`. A writer whose caller is not a session (a sync, a migration map, the put-back) passes its own
-  word, which no session id equals, so no session's reader finds it;
+  `migration-slots.test.ts` before taking it), adding `coord_plan_acts` (`at`, `session`, `program`, `kind`,
+  `ticketId` nullable, `epicId` nullable), indexed on (`session`, `at`), and its undo step. The name keeps it apart from
+  the Linear migration's `linear_migration_moves` and `insertMove` in the same store (review round 3's A6);
+- `server/src/coord/planStore.ts`: the act written inside each writer's own transaction, never by a second writer, and
+  only when the statement it records changed a row (`changes > 0`): `markTicketDone`'s update is guarded (`state =
+  'open' AND runId IS NULL`) and the reference inserts are `ON CONFLICT DO NOTHING`, so a raced or repeated call writes
+  no act. `applyPlanChangesInTx` writes `phase-declared` for a phase inserted, `ref-added` for each reference it adds,
+  `ticket-dropped` and `epic-dropped` for its drops, with `by` as the session and the programme it already holds;
+  `writePhaseRef` gains a `by: string` parameter and writes `ref-added`, `ref-removed` or `carry`, its programme read
+  in the same transaction from the phase's `plan_phases.program` (by `phaseId`, `fromPhaseId`, or for a delete the
+  deleted reference's phase, read before the delete), since `PhaseRefWrite` carries no programme; `markTicketDone`
+  gains `by: string` and writes `ticket-done` with the ticket's own programme. A writer whose caller is not a session
+  (a sync, a migration map, the put-back) passes its own word, which no session id equals, so no session's reader
+  finds it;
 - `server/src/coord/planRoutes.ts`: its two call sites of `writePhaseRef` and `markTicketDone` pass the owner-checked
   `caller`, as `applyPlanChanges`' call sites already do; nothing else in the file changes, so U0 (order 2) carries the
   two edits along;
-- the `CoordStore` plan facade's two delegates gain the parameter, and a new one-line delegate for the reader, inside
-  `store.ts`'s headroom (`GROWTH_FILES`: three lines changed or added, measured before the push);
-- new `server/src/coord/moveStore.ts` (L3 by its header, D-9148, in `runTipStore.ts`'s idiom): the move kinds as one
-  list, the one writer function the three plan writers call (`noteMoveInTx`), and the one reader,
-  `firstMoveSince(session, from, until, program?)`: the earliest of the session's run rows opened holding a ticket, its
-  dispatches and its moves in `coord_plan_moves`, strictly after `from` and before `until` (null reads no upper bound),
-  in the named programme when one is given. No mail, no call record, no item (spec §2, Table 19). M2's wake, M1-2's
-  lead rule, R1's turn-end check and A1's measure call it.
-- Test create `server/test/coord-move-record.test.ts`.
+- `server/test/plan-routes.test.ts` (its seven direct calls of `writePhaseRef` and `markTicketDone`) and
+  `server/test/plan-ticket-done.test.ts` (its one direct call of `markTicketDone`): each passes a `by`, since the
+  parameter is required;
+- `store.ts`: no plan facade with delegates exists to extend. `PlanStorePort` is built from `planStore.ts`'s
+  `PORT_FUNCTIONS`, so the new `by` parameter reaches the port by type with no edit there. `store.ts` gains only the
+  reader's one-line delegate, `firstMoveSince`, measured at one line of its 40 before the push;
+- new `server/src/coord/moveScope.ts` (L1, C5, pure): `MoveScope` and `moveScopeOf(readyTickets, openEpisodeTickets,
+  hasCurrentPhase)`, the set a span starts with (spec §13): the union of the ready list's tickets and the tickets of
+  the episodes open at the span's start, and `noCurrentPhase`. It also exports `UNSCOPED`, which only M1-2's lead
+  rule passes until R1 brings the ready list to the card (below);
+- new `server/src/coord/planActStore.ts` (L3 by its header, D-9148, in `runTipStore.ts`'s idiom): the act kinds as one
+  list, the one writer function the three plan writers call (`notePlanActInTx`), and the one reader,
+  `firstMoveSince({ session, program, from, until, scope })`: the earliest of the session's runs opened holding a
+  ticket of the scope (`runs.claimedBy` the session, `openedAt`), their dispatches (`dispatchedAt`), and its acts in
+  `coord_plan_acts` on a ticket of the scope (an `epic-dropped` act when a scoped ticket's own `epicId` is that epic;
+  `phase-declared` only when `scope.noCurrentPhase`), strictly after `from` and before `until` (null reads no upper
+  bound), in the named programme. No mail, no call record, no item (spec §2, Table 19). M2's wake, M1-2's lead rule,
+  R1's turn-end check and A1's measure call it, each with its own scope.
+- Test create `server/test/coord-plan-act-record.test.ts`.
 
-- [ ] **Step 1:** Failing tests: each plan door writes its move in the same transaction (a throw after the plan write
+- [ ] **Step 1:** Failing tests: each plan door writes its act in the same transaction (a throw after the plan write
   leaves neither row); each kind is written by its door and by no other; a reference removed leaves a `ref-removed` row
-  although its `plan_phase_refs` row is deleted; a carry names its session; a sync's write names no session;
-  `firstMoveSince` answers the earliest of a run opened, a dispatch and each move kind, never one at or before `from`,
-  never one at or after `until`, only the named programme's when one is given, and null when none stands; a mail, a
-  call record and an item are never answered.
+  although its `plan_phase_refs` row is deleted; a carry names its session and the phase's programme; a sync's write
+  names no session; a second `markTicketDone` of a done ticket and a repeated reference insert write no second act;
+  `firstMoveSince` answers the earliest of a run opened, a dispatch and each act kind on a scoped ticket, never one at
+  or before `from`, never one at or after `until`, only the named programme's, and null when none stands; a
+  follow-up filed (a `ref-added` on a new ticket) for a parked run, with ready step B untouched, is no move for a scope
+  of B; a `phase-declared` counts for a scope with `noCurrentPhase` and not for one without; a mail, a call record and
+  an item are never answered.
 - [ ] **Step 2:** Red. **Step 3:** Implement. **Step 4:** Green, and the schema pins move: `coord-db`'s schema
   version, the migration undo chain, `migration-slots.test.ts`, `writers-map.test.ts` (the new table's one writer,
-  `moveStore.ts#noteMoveInTx`, called from the plan writers' transactions) and `single-definition/core-vocab.test.ts`'s
-  store-file allow-list, which gains `'moveStore.ts'` with its reason, as `runTipStore.ts` joined it.
-  **Step 5:** Commit `feat(coord): the plan doors record each move, and one reader finds the first`.
-**Mutants:** the move written outside the writer's transaction; a kind dropped from a writer (its case reds); the
-session parameter ignored (every move under the sync word); the upper bound ignored (the `until` case reds); the
-programme filter ignored; `firstMoveSince` counting a mail row, a call record or an item.
+  `planActStore.ts#notePlanActInTx`, called from the plan writers' transactions) and `single-definition/core-vocab.test.ts`'s
+  store-file allow-list, which gains `'planActStore.ts'` with its reason, as `runTipStore.ts` joined it.
+  **Step 5:** Commit `feat(coord): the plan doors record each act, and one reader finds the first move`.
+**Mutants:** the act written outside the writer's transaction; the act written when the statement changed no row (the
+repeat case reds); a kind dropped from a writer (its case reds); the session parameter ignored (every act under the
+sync word); `writePhaseRef`'s programme taken from anything but the phase row (the carry case reds); the upper bound
+ignored (the `until` case reds); the programme filter ignored; the scope filter dropped (the follow-up case reds);
+`phase-declared` counted in a scope with a current phase; `firstMoveSince` counting a mail row, a call record or an
+item.
 
 The block arm of the move, a call record of kind `block` that names a ticket, is U4's: it needs U4's `ticketKey`
 column, so U4 adds the `block-ticket` kind and writes it from the call record's writer.
@@ -1482,31 +1579,41 @@ coordinator (the Overlord's unchanged cases red); the coordinator set's inverted
 ## Wave R1: the ready list on every wake
 
 **Builds:** spec §11.1 to §11.3, and §10.1's items 3 and 4.
-**Depends on:** U1 (`readyStepsOf`, `standsReady`, the episode's `suspendedBy` and `readyListFor`) and M1 (order 4).
+**Depends on:** U1 (`readyStepsOf`, `standsReady`, `stepWordsAt`, `activeBoundProgrammesOf` and `readyListFor`) and
+M1 (`firstMoveSince` and `moveScope.ts`) (order 4).
 
 ### Task R1-1: the card, the anchors and the inbox
 
 **Files:**
 - `cardFacts.ts`: the ready list and the current phase through U1-7's `unattendedWiring.ts#readyListFor` (which
   calls `workMapFacts.ts#workMapFactsOf` and `readyStepsOf` with the same programme-wide hold inputs the lane passes:
-  the pause marker, the plan's end), and each step's suspension word from the episode row; no time-derived field, so
-  the card's hash stays stable. `CardFacts` gains an optional field, read by `card.ts#snapshotFactsOf`.
+  the pause marker, the plan's end), and each step's step-side word from `stepWordsAt`; no time-derived field, so the
+  card's hash stays stable. `CardFacts` gains an optional field, read by `card.ts#snapshotFactsOf`. The lead rule of
+  M1-2 is scoped here: it passes `moveScope.ts#moveScopeOf` over the start's ready list and the episodes open at the
+  start, in place of M1's `UNSCOPED`, so a follow-up filed for a parked run no longer takes `resume` out of Next steps.
 - `server/src/server.ts`: one closure in the card-facts deps (`continuityCardRegistry`'s), binding `readyListFor`
-  and the store's `openEpisodeWordsOf`, about 3 lines.
+  and the store's `stepWordsAt` and `activeBoundProgrammesOf`, about 3 lines.
 - `card.ts`: items 3 and 4 of Next steps.
+- `server/test/stall-unattended-census.test.ts`: `READY_COUNT_CONSUMERS` gains the inbox handler, and
+  `MOVE_CONSUMERS` the card's lead rule (U1-8 Step 1b).
 - `anchor.ts`: `ready N` in a coordinator-only part after the start form's counts line and a new coordinator-only part
   of the prompt form; never inside `counts()`, which the Overlord's delta form spreads.
 - The inbox: `GET /api/mail/inbox` (`server/src/coord/routes.ts`) answers an additive `readySteps` for a coordinator:
-  the store's `openEpisodeWordsOf` for the caller's bound programmes, counted by U1-4's
-  `unattended.ts#openUnsuspendedCountOf` (so a step suspended `renewing` is counted, and no second filter is written);
-  `cmd_inbox` in `ccd/ccrc-api` prints the footer only when the field is present.
+  the standing-ready count (spec §3), the store's `stepWordsAt(programs, now)` for the caller's bound programmes
+  (`activeBoundProgrammesOf` filtered to the caller, never the open-run claims), counted by U1-4's
+  `unattended.ts#openUnsuspendedCountOf` (so a step whose coordinator reads `busy` or `renewing` is counted, and no
+  second filter is written); `cmd_inbox` in `ccd/ccrc-api` prints the footer only when the field is present, worded as
+  the spec's Table 17 row: "N steps stand ready; your card's ready list can name more while a run moves or a cap, a
+  limit or a block holds", so the footer never claims to be the card's number (review round 3's A9).
 
 **Where it gets its arguments** (review round 2's F10). `CardFactsDeps` (`cardFacts.ts`) is built from closures in
 `server.ts`'s card registry, not from the watcher, and has no plan store, no work map and no episode reader. So R1
 adds one optional member, `readyWork?: (session: string, now: number) => ReadyWork`, and `server.ts` binds it there to
 `readyListFor` (U1-7, over the server's own `CoordStore` and the work-map deps the plan route already builds) and to
-`openEpisodeWordsOf`. The bound programme is the store's `activeBoundProgrammesOf`, not the stored programme row,
-which holds counts only and cannot answer the hold word or `hasCurrentPhase`. The inbox route reads the store it
+`stepWordsAt`. The bound programmes are the store's `activeBoundProgrammesOf` filtered to the session: not the stored
+programme row, which holds counts only and cannot answer the hold word or `hasCurrentPhase`, and not the open-run
+claims (`generationsLane.ts`'s `coordinatorProgrammes`), which read empty for an active programme with ready tickets
+and no open run (review round 3's F2). The inbox route reads the store it
 already holds in `coord/routes.ts`. An absent member renders no items 3 and 4. Growth: `server.ts` and `coord/routes.ts`
 are in `GROWTH_FILES` (40 net code lines a PR): about 3 lines in `server.ts` and about 8 in `routes.ts`.
 
@@ -1515,21 +1622,27 @@ are in `GROWTH_FILES` (40 net code lines a PR): about 3 lines in `server.ts` and
   `readyStepsOf`'s answer, suspended steps with their word; `unmeasured` and `held` render as words, never as an empty
   list; the no-current-phase line from `hasCurrentPhase`, naming `unmeasured: no current phase`, for a plan with no
   phases and for one whose phases are all finished with a candidate left, and absent for one with no candidate; such a
-  plan lists no ready step and no active-epic ticket as ready; the inbox count includes a step suspended `renewing`
-  and excludes one suspended `cap-full`; the anchors stay inside `ANCHOR_CARD_MAX_CHARS` and `ANCHOR_PROMPT_MAX_CHARS` with the canaries whole and
+  plan lists no ready step and no active-epic ticket as ready; the inbox count includes a step whose coordinator reads
+  `busy`, and one whose coordinator reads `coordinator-unmeasured` (each the ready steps' number, review round 3's F1),
+  and excludes one whose step word is `cap-full`; it counts a bound programme with no open run; the footer's words; the
+  card's lead rule keeps `resume` in Next steps after a follow-up filed for a parked run, and takes it out after a
+  dispatch of the ready step; the anchors stay inside `ANCHOR_CARD_MAX_CHARS` and `ANCHOR_PROMPT_MAX_CHARS` with the canaries whole and
   the prompt form's pinned worst case moved; the Overlord's delta byte for byte unchanged; the inbox's field and footer
   only for a coordinator with a step; an older client ignores the field; the typed `mail-nudge` row unchanged.
 - [ ] **Step 2:** Red. **Step 3:** Implement. **Step 4:** Green, with the anchor and inbox pins that move.
   **Step 5:** Commit `feat(continuity): every wake carries the ready list`.
 **Mutants:** the list computed by a second filter instead of `readyStepsOf`; an active-epic ticket listed as ready (the
-unphased case reds); the line keyed on "no phases" (the all-finished case reds); the inbox counting null only (the
-`renewing` case reds); `unmeasured` rendered as zero; the footer for every role; `ready N` put inside `counts()` (the
+unphased case reds); the line keyed on "no phases" (the all-finished case reds); the inbox lowering its count for a
+coordinator-side word (the `busy` and `coordinator-unmeasured` cases red); the inbox's programmes taken from the
+open-run claims (the no-open-run case reds); `stepWord === null` inlined in the inbox handler (U1-8's source census
+reds); the lead rule left `UNSCOPED` (the follow-up case reds); `unmeasured` rendered as zero; the footer for every role; `ready N` put inside `counts()` (the
 delta case reds).
 
 ## Wave C2: soft renewals wait while ready work is unheld
 
 **Builds:** spec §9.2.
-**Depends on:** U1 (the episode table) and #4799 merged, and C1 unless Q4 keeps C39.
+**Depends on:** U1 (the episode table, `stepWordsAt` and `activeBoundProgrammesOf`), M2 (the `wakeWork` field it
+binds through, and `GenerationsCoord`'s widening) and #4799 merged, and C1 unless Q4 keeps C39.
 
 ### Task C2-1: `readyUnheld`
 
@@ -1538,121 +1651,159 @@ delta case reds).
   `READY_WAIT_MAX_MS`, read before the on-schedule early start; the module header records the stated departure (an
   unmeasured read does not wait).
 - `server/src/continuity/generationsLane.ts#softInputsOf` (L4): the reading, through U1-5's store reader
-  `openEpisodeWordsOf` for the coordinator's bound programmes, counted by U1-4's `unattended.ts#openUnsuspendedCountOf`
-  (open episodes that stand ready: no suspension, or only `renewing`; so steps `readyStepsOf` answered ready and
-  nothing else), and `not-applicable` unless the role is the coordinator and `g.dueWhy` is `wave-boundary` or
-  `new-install`. The soft wait records no difference of its own from the other readers (spec §9.2: a step under the
-  start's own `renewing` is the new generation's to take, so a soft row waits for it as for any ready step).
-  `renewalFeed.ts` stays pure. It binds the store reader through M2-3's optional `wakeWork` field, so C2 adds no
-  wiring of its own.
+  `stepWordsAt(programs, now)` for the coordinator's bound programmes, counted by U1-4's
+  `unattended.ts#openUnsuspendedCountOf` (open episodes whose step-side word is null; so steps `readyStepsOf`
+  answered ready and nothing else), and `not-applicable` unless the role is the coordinator and `g.dueWhy` is
+  `wave-boundary` or `new-install`. The programmes are `activeBoundProgrammesOf` (through `GenerationsCoord`, which M2
+  widened) filtered to the generation's session. The file's own `coordinatorProgrammes` (open-run claims), which
+  `softInputsOf` already calls for the operator-quiet reading, is not reused for this input: it reads empty for an
+  active programme with ready tickets and no open run, the case the wait exists for (review round 3's F2). The soft
+  wait records no difference of its own from the other readers (spec §9.2): a coordinator-side word (`busy`,
+  `renewing`) never lowers the count, and still defers the wait's nudge. `renewalFeed.ts` stays pure. It binds the
+  store reader through M2-3's optional `wakeWork` field, so C2 adds no wiring of its own.
+- `server/test/stall-unattended-census.test.ts`: `READY_COUNT_CONSUMERS` gains `softInputsOf` (U1-8 Step 1b).
 - `server/test/sim/renewalDeciderSets.ts`: its `expectedSoft` oracle gains the input.
 
 - [ ] **Step 1:** Failing tests, in `server/test/continuity-soft-ready-wait.test.ts` (new) and the oracle: a
-  coordinator's `wave-boundary` and `new-install` wait while an episode that stands ready is open (one suspended
-  `renewing` included), and not while every open episode is suspended by another word, nor for a plan with no current
-  phase (no episode); they go on past `READY_WAIT_MAX_MS` from `dueSince`; the
+  coordinator's `wave-boundary` and `new-install` wait while an episode that stands ready is open (one whose
+  coordinator reads `busy` or `renewing` included), and not while every open episode carries a step-side word, nor for
+  a plan with no current phase (no episode); a bound programme with no open run still waits; they go on past `READY_WAIT_MAX_MS` from `dueSince`; the
   on-schedule mode's 30-minute start waits for it too; `probe-failed` and every hard row never wait; an unmeasured
   read never waits; every other role reads `not-applicable`.
 - [ ] **Step 2:** Red. **Step 3:** Implement. **Step 4:** Green. **Step 5:** Commit
   `feat(continuity): a coordinator's soft renewal waits while ready work is unheld`.
-**Mutants:** the ceiling dropped; `probe-failed` made to wait; unmeasured read as waiting; a suspended episode read as
-unheld; a filter of its own in place of `openUnsuspendedCountOf` that reads `renewing` as holding (the `renewing` case
-reds); the input read after the on-schedule start.
+**Mutants:** the ceiling dropped; `probe-failed` made to wait; unmeasured read as waiting; an episode with a step-side
+word read as unheld; a filter of its own in place of `openUnsuspendedCountOf` that reads a coordinator-side word as
+holding (the `busy` case reds); `stepWord === null` inlined (U1-8's source census reds); the programmes taken from
+`coordinatorProgrammes` (the no-open-run case reds); the input read after the on-schedule start.
 
 ## Wave A1: the resumption measure, in shadow
 
 **Builds:** spec §13 (R1 to R4).
-**Depends on:** U1 (the episode rows, `suspendedBy` and the programme row's `lastReading`), M1 (the move record and
-`firstMoveSince`), M2 (the phase wake's notices and the `wakeWork` field) and, for the files below, C2
+**Depends on:** U1 (the episode rows, `stepWordsAt`, `activeBoundProgrammesOf` and the programme row's `lastReading`),
+M1 (the plan act record, `firstMoveSince` and `moveScope.ts`), M2 (the phase wake's notices and the `wakeWork` field) and, for the files below, C2
 (`generationsLane.ts`), U5 (`unattendedLane.ts`) and U4's migration (or Q2 ruled "carry only") merged. So it runs alone
 in order 7.
 
 ### Task A1-1: the resumption record, R1 to R4
 
 **Files:**
-- `server/src/coord/schema.ts`: the next migration entry, after U4's (one slot, never shared): the table
+- `server/src/coord/schema.ts`: the next free migration entry (one slot, never shared): the table
   `coord_unattended_resumption` (`id`, `session`, `program`, `kind` `start` or `turn-end`, `startKind` (renewal, swap,
-  restart, wake, compaction), `at`, `untilAt` nullable (the session's next start), `readyCount`, `firstMoveAt`
-  nullable, `unmeasuredWhy` nullable), unique on (`session`, `program`, `startKind`, `at`) for a start and on
+  restart, wake, compaction), `at`, `untilAt` nullable (the session's next start), `readyCount`, `scope` (the move
+  scope the span started with, as JSON: its tickets and `noCurrentPhase`), `firstMoveAt` nullable, `unmeasuredWhy`
+  nullable), unique on (`session`, `program`, `startKind`, `at`) for a start and on
   (`session`, `program`, `at`) for a turn end, with an index on (`session`, `at`). Under its 40 net lines.
 - `server/src/coord/unattendedStore.ts` (U1-5's file), the table's one writer module:
-  - `openResumption(row)`: one `start` row per bound programme, idempotent on its key; in the same transaction it sets
-    `untilAt = row.at` on the session's earlier start rows whose `untilAt` is null, so each start is bounded by the
-    next one (spec §13, review round 2's F4);
+  - `boundEarlierRows(session, at)`: sets `untilAt = at` on the session's start rows with an `at` earlier than `at`
+    (earlier by `at`, never by insertion) and `untilAt` null, so each start is bounded by the next one (spec §13,
+    review round 2's F4). It is called at **every** start, a gated or an unmeasured one included, so a start that
+    writes no row of its own still ends the span before it (review round 3's A2);
+  - `openResumption(row)`: one `start` row per bound programme, idempotent on its key, with its `scope`; it calls
+    `boundEarlierRows` in the same transaction;
   - `noteFirstMove(id, at)`: a compare-and-set of `firstMoveAt` from null, refused when `at` is not before the row's
     `untilAt`;
   - `noteResumptionUnmeasured(id, why)`: a compare-and-set of `unmeasuredWhy` from null, for a span the lane finds
-    blind after the mint (an in-place run opened, the stall watch disabled, a §3.9 cause);
+    blind after the mint (an in-place run opened, the stall watch disabled, a §3.9 cause, or `compaction-unread`: a
+    compaction end whose journal time cannot be read, which writes no row and so cannot bound the span before it);
   - `countTurnEnd(row)`: one `turn-end` row per coordinator and programme, idempotent on its key;
   - `resumptionOf(session, since)`: the reader U6 reports from.
-- `server/src/coord/store.ts`: four one-line delegates (`openResumption`, `noteFirstMove`, `noteResumptionUnmeasured`,
-  `countTurnEnd`; `resumptionOf` is read by U6 through the same file), four code lines, inside the file's 40-line
-  `GROWTH_FILES` budget; the builder measures the headroom with `growth-check.test.ts` before the push.
-- `server/src/continuity/generationsLane.ts` (L4): at the mint edge it already journals (`GEN_MINTED`, the
-  `mint-next` act), in the same pass, for a coordinator, it calls `openResumption` once per bound programme with its
-  start kind, the count of that programme's open episodes that stand ready (`unattended.ts#openUnsuspendedCountOf`
-  over `openEpisodeWordsOf`, so episodes suspended `renewing` by this very start count) and the start's unmeasured
-  word from `unattended.ts#resumptionUnmeasured`. **It writes nothing while `stall-watch-disabled` stands** (spec §13,
-  review round 2's F3): the lane is off, so no count can be read, and U6 reports the span from the `lastJudgedAt` gap.
-  It decides nothing itself: the count and the word are L1 below.
+- `server/src/coord/store.ts`: five one-line delegates (`boundEarlierRows`, `openResumption`, `noteFirstMove`,
+  `noteResumptionUnmeasured`, `countTurnEnd`; `resumptionOf` is read by U6 through the same file), five code lines,
+  inside the file's 40-line `GROWTH_FILES` budget for this PR; the builder measures the headroom with
+  `growth-check.test.ts` before the push.
+- `server/src/coord/ports.ts`: `WatcherCoordMember` gains the five writers and `resumptionOf` (the lane and the
+  generations pass call them through the watcher's `coord`), and `GenerationsCoord` (`generationsLane.ts`) gains
+  `boundEarlierRows`, `openResumption` and `unattendedProgrammeOf` (review round 3's A5).
+- `server/src/continuity/generationsLane.ts` (L4): at the mint, the lane's `coord.mintGeneration` at its two call
+  sites (the batch mint and a first mint), in the same pass, for a coordinator, and only when that answer is ok (a
+  `superseded` answer minted nothing and writes no row): it calls `boundEarlierRows(session, at)` always, then, unless
+  the stall watch is disabled, `openResumption` once per bound programme (`activeBoundProgrammesOf` filtered to the
+  session, never `coordinatorProgrammes`) with its start kind, the count of that programme's episodes that stood ready
+  at the start (`unattended.ts#openUnsuspendedCountOf` over `stepWordsAt([program], at)`, so a coordinator-side word,
+  `renewing` or `busy`, never lowers it), its scope (`moveScope.ts#moveScopeOf` over those episodes' tickets and the
+  programme row's reading of no current phase) and the start's unmeasured word from
+  `unattended.ts#resumptionUnmeasured`. **It writes no row while the stall watch is disabled** (spec §13, review round
+  3's A3): `disabled` as the one stall settings resolver answers it (`FleetWatcher.stallResolveNow`'s arming: the
+  `stall-watch-disabled` marker or a level of Off chosen in Settings), bound through the generations pass; the lane is
+  off, so no count can be read, and U6 reports the span from the `lastJudgedAt` gap. It decides nothing itself: the
+  count, the scope and the word are L1.
 - `server/src/coord/unattended.ts` (L1):
-  - `resumptionReadyCount(episodes, at)`: the count rule, `standsReady` over the episodes open at `at` by `startedAt`
-    and `endedAt`;
-  - `resumptionUnmeasured(row: { lastReading; lastUnmeasuredWhy; lastJudgedAt } | null, inPlaceRun: boolean, now)`:
-    `in-place-run`; the programme row's `lastUnmeasuredWhy` when its `lastReading` is `unmeasured` (§3.9's
+  - `resumptionUnmeasured(row: { lastReading; lastUnmeasuredWhy; lastJudgedAt } | null, gapMs: number, now)`: the
+    programme row's `lastUnmeasuredWhy` when its `lastReading` is `unmeasured` (§3.9's `in-place-run`,
     `no-judged-input`, `no-plan-store` or a failed read's name, so each cause reaches the row by word, never as count
-    0); `no-current-phase` when `lastReading` is `no-current-phase`; `no-recent-pass` when there is no row or
-    `lastJudgedAt` is older than `STALL_CLOCK_GAP_MS`; otherwise null;
+    0, and the in-place run needs no argument of its own: the lane recorded it as the row's word); `no-current-phase`
+    when `lastReading` is `no-current-phase`; `no-recent-pass` when there is no row or `lastJudgedAt` is older than
+    `gapMs`; otherwise null. `gapMs` is the stall pass's `STALL_CLOCK_GAP_MS`, module-local in `watch.ts` and handed
+    over as an argument, as the stall pass hands it to the lane (review round 3's A4);
   - `turnEndCounts(…)`, the small L1 rule R2 uses (review round 2's A5 names its file): a turn end counts when at least
-    one of the programme's steps stood ready (`openUnsuspendedCountOf` at least 1), the programme read no unmeasured
-    word, and `firstMoveSince` found no move in the turn.
+    one of the programme's steps stood ready at the marker's `at` (`openUnsuspendedCountOf` over `stepWordsAt` at that
+    time, at least 1), the programme read no unmeasured word, and `firstMoveSince` found no move in the turn with the
+    scope of the steps that stood ready.
 - `server/src/coord/unattendedLane.ts` (L4): on each pass, for each bound coordinator and programme, it records a new
-  compaction end from the journal (`compactions.ts`) with `resumptionReadyCount` over the stored rows at the line's
-  time; it fills `firstMoveAt` from `firstMoveSince(session, at, untilAt, program)`; it writes
+  compaction end from the journal (`compactions.ts`) with the count over `stepWordsAt([program], lineAt)`, the
+  step-side history at the line's time, and calls `boundEarlierRows`; a journal line whose time cannot be read records
+  nothing and marks the session's open rows `compaction-unread`; it fills `firstMoveAt` from `firstMoveSince({
+  session, program, from: at, until: untilAt, scope })` with the row's stored scope; it writes
   `noteResumptionUnmeasured` when a later pass reads the programme unmeasured inside the row's span; and it counts at
   most one turn end per coordinator and programme per pass, once per new marker `at`, when `turnEndCounts` says so.
   A start with no move whose `untilAt` is set is "no move before the next start": U6 reports it as its own share of
   R1, counted as a failure and never dropped.
+- `server/test/stall-unattended-census.test.ts`: `READY_COUNT_CONSUMERS` and `MOVE_CONSUMERS` gain the mint call and
+  `turnEndCounts` (U1-8 Step 1b).
 - `server/src/unattendedWiring.ts` and `server/src/watch.ts`: see "Where it gets its arguments".
 - No hook path writes the table, and no module but `unattendedStore.ts` does.
 
 **Where it gets its arguments** (review round 2's F10). The mint runs in the generations pass, whose deps
-(`GenerationsDeps`) M2-3 extended with `wakeWork` (the ready list, the stored episode words and the first move): A1
-reads the episode words through it. The pass gains two more readings, bound in `watch.ts`'s `generationsPass({…})`
-literal beside `compactions`: the `stall-watch-disabled` marker (read as the stall pass reads it, through
-`shared/switches.ts`), and the programme row (`unattendedProgrammeOf`, U1-5) for `resumptionUnmeasured`, about 3
-lines in `watch.ts` inside its 40. The compaction journal is read asynchronously over `FleetIO`
+(`GenerationsDeps`) M2-3 extended with `wakeWork` (the ready list, the stored step-side words and the first move): A1
+reads the step-side words through it. The pass gains three more readings, bound in `watch.ts`'s `generationsPass`
+deps literal (its first argument, not `gatherGenerationReadings`' readings): `stallDisabled`, the one resolver's
+`disabled` (`this.stallResolveNow(…)`'s arming, so a level of Off chosen in Settings stops the mint as the marker
+does), `gapMs` (`STALL_CLOCK_GAP_MS`, as the stall pass hands it to the lane), and the programme row
+(`unattendedProgrammeOf`, U1-5, through `GenerationsCoord`) for `resumptionUnmeasured`, about 4 lines in `watch.ts`
+inside its 40. The compaction journal is read asynchronously over `FleetIO`
 (`readCompactionsMeasured`), so the lane's compaction-end record takes the journal's lines from the stall pass's
 wiring: `unattendedWiring.ts`'s `unattendedStep` gains the journal read (awaited before the synchronous lane call), and
-an unmeasured read records nothing that pass. The in-place-run fact is the lane's own verdict. The programme row
+an unmeasured read records nothing that pass. The in-place-run fact is the lane's own verdict, and it reaches the mint
+only as the programme row's `lastUnmeasuredWhy`, so no `inPlaceRun` argument exists. The programme row
 itself holds counts and the last reading only, so the hold word and `hasCurrentPhase` come from the reading the pass
 stored in `lastReading`, never re-derived.
 
 - [ ] **Step 1:** Failing tests, in `server/test/stall-unattended-resumption.test.ts` (new):
   - R1: a start row per bound programme from each start kind, recorded at the mint, so a dispatch before the lane's
     next pass still leaves a non-zero count and a `firstMoveAt`; the mint case is a renewal start whose programme's
-    episodes the lane has just suspended `renewing`, and its count is their number, not 0; a compaction end's count
-    read from the episodes open at its time, not from the pass; no R1 when the count is 0; two programmes of one
+    episodes carry `coordWord = 'renewing'`, and its count is their number, not 0; a second mint case whose
+    coordinator's pass read `busy`, and a third whose coordinator read `coordinator-unmeasured`, each count the ready
+    steps (review round 3's F1); a `superseded` mint answer writes no row; a programme with no open run writes its
+    row (`activeBoundProgrammesOf`); a compaction end's count read from the step-side history at its time (a step that
+    read `moving` then and null since counts 0), not from the pass; no R1 when the count is 0; two programmes of one
     coordinator write two rows, neither colliding with the other on its key;
-  - the bound: a second start of the session sets the first row's `untilAt`; a move after it never fills the first
-    row's `firstMoveAt` (the later generation's move), and fills the second's; a start with count at least 1 and no move
-    before the next start reads as "no move before the next start", its own share of R1, counted as a failure;
+  - the bound: a second start of the session sets the first row's `untilAt`, and so does a gated second start that
+    writes no row of its own; rows written out of order are bounded by `at`, never by insertion; a move after the bound
+    never fills the first row's `firstMoveAt` (the later generation's move), and fills the second's; a start with
+    count at least 1 and no move before the next start reads as "no move before the next start", its own share of R1,
+    counted as a failure; a row with no next start and no move 24 hours on is reported censored with its age, never as
+    a pass; a compaction line whose time cannot be read marks the open rows `compaction-unread`;
   - the move: a `wait:` mail, an item, a routine call record, an ack, a note, a probe and a card read never fill
-    `firstMoveAt`; a dispatch, a carry, a phase declared, a reference added or removed, a ticket closed or dropped, an
-    epic dropped, and (with U4) a block naming a ticket each do;
+    `firstMoveAt`; a dispatch, a carry, a reference added or removed, a ticket closed or dropped and an epic dropped on
+    a scoped ticket, a phase declared in a span that started with no current phase, and (with U4) a block naming a
+    scoped ticket each do; a follow-up filed for a parked run, with ready step B untouched, does not (review round 3's
+    A1);
   - R2: one turn end counted per coordinator, programme and marker `at`, at most one per pass (a lower bound), only
-    while a step stood ready (`standsReady`) and the turn made no move; an episode suspended `moving` counts nothing; a
-    turn that closed the only ready step is not counted;
-  - the mint gate: while `stall-watch-disabled` stands the mint writes no row, and `resumptionOf` reports the span
-    from the `lastJudgedAt` gap as `stall-watch-disabled`, never as zero;
+    while a step stood ready (`standsReady`) and the turn made no move; an episode whose step word is `moving` counts
+    nothing; one whose coordinator reads `busy` counts; a turn that closed the only ready step is not counted;
+  - the mint gate: while `stall-watch-disabled` stands the mint writes no row, and while a level of Off is chosen in
+    Settings it writes none either (the resolver's `disabled`); `resumptionOf` reports the span from the `lastJudgedAt`
+    gap as `stall-watch-disabled`, never as zero;
   - the unmeasured words: a programme row reading `unmeasured` with `no-plan-store` writes that word on the start, as
-    does `no-judged-input` and a failed read's name; `lastReading` `no-current-phase` writes `no-current-phase`; no row,
-    or a `lastJudgedAt` older than `STALL_CLOCK_GAP_MS`, writes `no-recent-pass`; an in-place run writes `in-place-run`;
-    a programme that turns unmeasured after the mint gets its word through `noteResumptionUnmeasured`, once; none of
-    these counts toward R1 or R2;
-  - R4: a programme with no current phase writes `unmeasuredWhy: no-current-phase`, a plan whose phases are all
-    finished included; its time to the first phase declared reads the move record's first `phase-declared` row; the
-    phase wakes it reads from M2's notices;
+    does `no-judged-input`, `in-place-run` and a failed read's name; `lastReading` `no-current-phase` writes
+    `no-current-phase`; no row, or a `lastJudgedAt` older than the `gapMs` passed in, writes `no-recent-pass`; a
+    programme that turns unmeasured after the mint gets its word through `noteResumptionUnmeasured`, once; none of these
+    counts toward R1 or R2;
+  - R4: a programme with no current phase and a candidate left writes `unmeasuredWhy: no-current-phase`, a plan whose
+    phases are all finished with a candidate left included; a plan whose phases are all finished with no candidate left
+    writes no word and a count of 0 (it has no work, review round 3's F3); its time to the first phase declared reads
+    the plan act record's first `phase-declared` row; the phase wakes it reads from M2's notices;
   - R3 reads `steered` and `served` from the compaction journal;
   - a census: no writer of `coord_unattended_resumption` outside `unattendedStore.ts`, through the writers map.
 - [ ] **Step 2:** Red. **Step 3:** Implement. **Step 4:** Green, with the pins below. **Step 5:** Commit
@@ -1663,20 +1814,27 @@ stored in `lastReading`, never re-derived.
 - the newest-first migration undo chains in `limit-samples-store.test.ts`, `overlord-autostart-store.test.ts`,
   `overlord-consent-store.test.ts` and `run-close-switch.test.ts`, each by one entry where it undoes past it;
 - `migration-slots.test.ts`: `NEWEST_SLOTS` gains the slot with a fragment of the `CREATE TABLE`;
-- `single-definition/writers-map.test.ts`: the table name, and its writer entry naming `openResumption`,
-  `noteFirstMove`, `noteResumptionUnmeasured` and `countTurnEnd`;
+- `single-definition/writers-map.test.ts`: the table name, and its writer entry naming `boundEarlierRows`,
+  `openResumption`, `noteFirstMove`, `noteResumptionUnmeasured` and `countTurnEnd`;
+- the watcher port's member list, where a census lists it (the five writers and `resumptionOf`);
 - `single-definition/core-vocab.test.ts`: nothing new (`unattendedStore.ts` is on its allow-list since U1-5).
 
 **Mutants** (by the global practice): an ack, a `wait:` mail or an item counted as the move; a turn end counted twice
-for one `at`; the zero-count start counted; a turn with a move counted; an episode suspended `moving` counted as
-ready; `renewing` read as holding (every start reads 0, and the mint case reds); the count taken on the lane's pass
-instead of at the mint (the early-dispatch case reds); a compaction end counted from the live pass (its case reds);
-the programme with no current phase counted in R1 (the R4 case reds); a disabled span reported as zero; the mint's
-`stall-watch-disabled` gate dropped (the gate case reds); `untilAt` never set, or `noteFirstMove` ignoring it (the
-bound case reds); the "no move before the next start" share dropped from the report (its case reds); `program` left
-out of the start key (the two-programme case reds); `resumptionUnmeasured` dropping a §3.9 word (its case reds);
-`noteResumptionUnmeasured` never called (the later-unmeasured case reds); a ticket closed not counted as a move (the
-close case reds).
+for one `at`; the zero-count start counted; a turn with a move counted; an episode whose step word is `moving`
+counted as ready; a coordinator-side word read as holding (the `renewing`, `busy` and `coordinator-unmeasured` mint
+cases red); `stepWord === null` inlined in the mint call or `turnEndCounts` (U1-8's source census reds); the
+programmes taken from `coordinatorProgrammes` (the no-open-run case reds); a row written for a `superseded` mint (its
+case reds); the count taken on the lane's pass instead of at the mint (the early-dispatch case reds); a compaction end
+counted from the live pass, or from the current step word instead of the history (its case reds); the programme with
+no current phase counted in R1 (the R4 case reds); `no-current-phase` written for a finished plan with no candidate
+(its R4 case reds); a disabled span reported as zero; the mint's gate dropped, or reading the marker only (the
+Settings-Off case reds); `untilAt` never set, set only by a row-writing start (the gated-start case reds), set by
+insertion order (the out-of-order case reds), or `noteFirstMove` ignoring it (the bound case reds); the "no move before
+the next start" share dropped from the report (its case reds); an open row past 24 hours reported as a pass (the
+censored case reds); `program` left out of the start key (the two-programme case reds); `resumptionUnmeasured`
+dropping a §3.9 word, or comparing against a constant instead of `gapMs` (their cases red);
+`noteResumptionUnmeasured` never called (the later-unmeasured case reds); the scope dropped from `firstMoveSince`'s
+call (the follow-up case reds); a ticket closed not counted as a move (the close case reds).
 
 ## Wave U4: a block that names a ticket (only if Q2 is answered so)
 
@@ -1690,10 +1848,11 @@ ticket (`not-ready:deferred`).
 - `server/src/coord/schema.ts`: a nullable `ticketKey` on `coordinator_calls`, one migration entry.
 - `coordCalls.ts`: the call body's optional `ticket`, checked against the programme's plan at the door.
 - `coordCallsStore.ts`: live blocks carry it, and the call record's writer records a `block-ticket` move (M1-3's
-  `moveStore.ts#noteMoveInTx`, in the call record's own transaction) for a block that names a ticket, with the
+  `planActStore.ts#notePlanActInTx`, in the call record's own transaction) for a block that names a ticket, with the
   caller's session; no other call kind records a move.
-- `server/src/coord/moveStore.ts`: the kind list gains `block-ticket`, and `firstMoveSince` answers it.
-- Test modify `server/test/coord-move-record.test.ts` (M1-3's file): the `block-ticket` case.
+- `server/src/coord/planActStore.ts`: the kind list gains `block-ticket`, and `firstMoveSince` answers it.
+- Test modify `server/test/coord-plan-act-record.test.ts` (M1-3's file): the `block-ticket` case, on a scoped ticket
+  and on an unscoped one (no move).
 - `unattended.ts`: a live block naming the ticket makes it not ready, and ends an open episode `not-ready:deferred`
   (spec §4.1, Table 5 and Table 9 use the same word; it is not progress).
 - The client's `calls record` help text, and `references/turn-close.md`.
@@ -1711,8 +1870,8 @@ ticket (`not-ready:deferred`).
   `feat(coord): a block can name a ticket, the one record besides a carry that says it waits`.
 
 **Pins that move:** `coord-db.test.ts`'s schema version, the migration undo chains of U1-5 and `migration-slots.test.ts`'s
-`NEWEST_SLOTS`, each by one entry. U4 takes the migration slot after U1's, in order 5; A1 takes the one after it in
-order 7.
+`NEWEST_SLOTS`, each by one entry. U4 takes the next free migration slot in order 5 (after U1's); A1 takes the next free one
+in order 7.
 **Mutants** (by the global practice): the programme check at the door; the defer applied to every ticket; the lapse
 ignored; the end word changed (for example to `progress:deferred`), which the `endedBy` assertions red; the
 `block-ticket` move written for a block that names no ticket, or outside the call's transaction.
@@ -1790,9 +1949,10 @@ ignored; the end word changed (for example to `progress:deferred`), which the `e
     `failedRetry`;
   - suspended time, by suspension word.
 - [ ] **Resumption**, read from A1's record over the same window: R1 by start kind (renewal against compaction first),
-  with "no move before the next start" as its own share, counted as a failure, R2 per coordinator and programme per
-  day (a lower bound), R3's health shares, R4's programmes with no current phase with their phase wakes and their time
-  to the first phase declared (from the move record), the other spans read unmeasured and their words, and the share
+  with "no move before the next start" as its own share, counted as a failure and inside Q6's "no worse", its censored
+  rows (no next start and no move 24 hours on) with their ages, never as passes, and its rows whose next start came
+  within 2 minutes shown apart, R2 per coordinator and programme per day (a lower bound), R3's health shares, R4's programmes with no current phase with their phase wakes and their time
+  to the first phase declared (from the plan act record), the other spans read unmeasured and their words, and the share
   of renewals among starts, against Q6's targets.
 - [ ] Report the four as four lines in the coordinator's ledger PR, never as one. When the record holds the floor,
   raise the switch item for the `stall-unattended` row with the shadow numbers, so the Overlord or the operator turns it

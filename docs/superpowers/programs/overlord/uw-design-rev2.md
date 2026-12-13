@@ -53,8 +53,9 @@ in code), and a second reader tried to refute each finding. What survived is fol
 - **The wake** is decided in L1 (`wakeOwed`), shares the idle nudge's hold vocabulary, reader and kill switch, keeps a
   durable once-only record, stops under a programme-wide hold, skips a session that already acted, reads idle through
   `drainVerdict`, and also follows a late proof. An unproven `back()` (a degrade) carries none.
-- **The ready list marks suspended steps**, and the wake, the soft wait and R2 count only unsuspended ones (a new
-  `suspendedBy` column, one writer).
+- **The ready list marks suspended steps**, and the wake, the soft wait and R2 count only the steps that stand ready.
+  Review round 3 settled that only a step-side word stops a step standing ready, stored apart from the
+  coordinator-side word with its time and history (see "Review round 3" below).
 - **The soft wait** is read in `softInputsOf`, applies to two rows only, runs before the on-schedule early start, and
   records why an unmeasured read does not wait.
 - **`resume`** passes through the three places that rebuild a note today, and leaves Next steps after the first
@@ -76,7 +77,8 @@ The coordinator's rulings on the review's nine findings and six advisories, and 
 - **One reader of "ready"** (F2, ruled): `readyStepsOf` decides it; the card and the wake call it, and the soft wait,
   the inbox count, R1 and R2 read the episodes the lane opened from it (spec §3). An unphased plan's active-epic
   candidates read `unsequenced` (counted as `unsequencedActiveEpic`, no episode); its R1 and R2 read
-  `unmeasured: no phase declared` (a new R4 row); its wake asks for a phase once a generation (§10.4, Figure 1).
+  `unmeasured: no current phase` (a new R4 row; round 2 keyed every phase reader on "no current phase"); its wake asks
+  for a phase once a generation (§10.4, Figure 1).
 - **Q3 option C** (F7, F4, ruled): clauses 7 and 19 reworded at +0 bytes each, measured against `main` 911164e871 (87
   and 47 bytes before and after). Three pins move (two `CONTRACT` literals and the third clause-19 `toContain`, F5),
   and the routing matrix's coordinator sentence follows. If B is ever chosen, its raise is 42 to 16,992, not 41.
@@ -156,6 +158,53 @@ The coordinator's rulings on the review's ten findings and five advisories, and 
   polls. It ends a turn once no ready step waits on it; mail wakes it." (87 bytes, measured), so a step handed to the
   operator lets the turn end (A4); the order gate stated, U5-2's commit message and test files named, R1's L1 rule
   given its file, A1's four `store.ts` delegates given their headroom, and the new store files' L3 header (A5).
+
+## Review round 3 (review 5850 at 0d1573ec70, fix round 4)
+
+The coordinator raised the review cap to six rounds; round 4 reviews this fix. Its rulings, and what each changed:
+
+- **The two sides of a suspension** (F1, ruled): only step-side words (`moving`, `cap-full`, `limit`, `block`) stop a
+  step standing ready. Coordinator-side words (`busy`, `dialog`, `queued-mail`, `coordinator-unmeasured`, and
+  `renewing`) still defer delivery (the lane's rungs, the wake, the soft wait's nudge) and never change a count. Each
+  episode stores one word per side (`stepWord` with `stepWordAt`, and `coordWord`), and each change of the step-side
+  word appends a row to a history table (`coord_unattended_step_words`), so a compaction end and a renewal start are
+  each counted at their own time through one reader, `stepWordsAt(programs, at)`. `standsReady` takes the step-side
+  word only; `suspensionsOf` picks the first word of each side. The mint and the inbox each gain a case whose
+  coordinator reads `busy` or `coordinator-unmeasured` and whose count is still the ready steps, with a mutant. Round
+  2's "`renewing` read last" precedence is gone: no word of one side can mask the other.
+- **Bound programmes** (F2, ruled): M2-3, C2-1, A1-1 and R1-1 each name U1-3's `activeBoundProgrammesOf`, filtered by
+  session; M2 widens `GenerationsCoord` with it. The plan records why `generationsLane.ts`'s `coordinatorProgrammes`
+  (open-run claims) is a different question: it is empty for an active programme with ready tickets and no open run.
+- **`no-current-phase` only with a candidate left** (F3, ruled): a finished plan with no candidate writes `read`, count
+  0, no word; a U1-5 case, an A1 case and a mutant.
+- **Moves scoped to the span's steps** (A1, ruled): `firstMoveSince({ session, program, from, until, scope })`, the
+  scope from a new pure `coord/moveScope.ts#moveScopeOf` (M1): the tickets in the ready list or with an open episode at
+  the span's start, and whether it had no current phase; `phase-declared` counts only then. A start row stores its
+  scope. M1's lead rule passes `UNSCOPED` until R1 brings the ready list to the card and scopes it. The case "a
+  follow-up filed for a parked run, ready step B untouched: no move" with a mutant.
+- **Unbounded rows** (A2): rows still open 24 hours on are reported censored with their age; `boundEarlierRows` runs at
+  every start, a gated one included; "earlier" is by `at`; a compaction end whose time cannot be read marks the open
+  rows `compaction-unread`. The "no move before the next start" share is inside Q6's "no worse"; starts within 2
+  minutes of the next are shown apart, not excluded.
+- **The mint's gate** (A3): the one stall settings resolver's `disabled` (the marker or Off in Settings), bound through
+  the generations pass, with a Settings-Off case and mutant. **`resumptionUnmeasured`** (A4) takes `gapMs`; its
+  `inPlaceRun` argument is dropped (the in-place run reaches it as the row's word).
+- **Ports** (A5): U1-7's member list gains `stepWordsAt` and `firstMoveSince`; M2 and A1 name `ports.ts`; the field sits
+  in `generationsPass`'s deps literal, not beside `compactions` (which `gatherGenerationReadings` binds).
+- **The plan act record** (A6): renamed from the move record (`coord_plan_acts`, `planActStore.ts`,
+  `notePlanActInTx`), apart from the Linear migration's `linear_migration_moves`; an act is written only when its
+  statement changed a row (with a mutant); `writePhaseRef` reads its programme from `plan_phases.program`; the
+  "plan facade with two delegates" claim is dropped (`PlanStorePort` is built from `PORT_FUNCTIONS`), and `store.ts`
+  gains one line in M1; the seven direct calls in `plan-routes.test.ts` and the one in `plan-ticket-done.test.ts` are in
+  M1's Files.
+- **One source census** (A7): `READY_COUNT_CONSUMERS` and `MOVE_CONSUMERS` in U1-8's census file, each wave adding its
+  consumer, with the mutant "inline `stepWord === null` in one consumer".
+- **Code claims** (A8): the mint is `coord.mintGeneration` at its two call sites, writing a row only for an ok answer;
+  `firstMoveSince`'s run arm names `claimedBy`, `openedAt` and `dispatchedAt`; `planViewOf` has four importers; the
+  67,001 to 132,999 span holds with the oracle's measured buffer (33,500), and is 68,001 to 131,999 with the code's
+  34,000. **Two numbers called ready** (A9): the spec names the ready list and the standing-ready count, and the inbox
+  footer says which it shows. **Small** (A10): D19's "Agreed" line, this note's stale lines, §15's intro, C2's
+  dependency on M2, and A1's "next free slot".
 
 ## Measured for this wave (2026-12-12)
 
