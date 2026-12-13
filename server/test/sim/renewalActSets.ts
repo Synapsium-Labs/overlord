@@ -12,6 +12,7 @@ import { GENERATION_STATES, RENEWAL_LANE_PERIOD_MS, type GenerationState } from 
 import { ITEM_STATES, OPEN_ITEM_STATES, type ItemState } from '../../../shared/ledgers.js';
 import type { HibernateLive, HibernateMark, HibernateRow } from '../../src/coord/hibernate.js';
 import type { RenewKind, RenewResult, SessionHost } from '../../src/continuity/sessionHost.js';
+import type { RenewalAct } from '../../src/continuity/renewalFeed.js';
 import { openCoordDb } from '../../src/coord/db.js';
 import { CoordStore } from '../../src/coord/store.js';
 import { mkTmp } from '../tmpHelpers.js';
@@ -286,12 +287,16 @@ export function answerCases(m: FeedModule): Record<string, SuiteCase> {
       const kill = ANSWERS['kill-failed']!;
       const raise = { kind: 'raise-item', why: 'ccd could not end its conversation', about: 'kill-failed' };
       for (const [k, r] of Object.entries(ANSWERS)) {
-        for (const s of [...GENERATION_STATES, null]) {
-          if (k !== 'kill-failed') { expect(m.answerActs(r, s), `${k} ${s}`).toEqual([]); continue; }
+        for (const s of GENERATION_STATES) {
+          if (k !== 'kill-failed') { expect(m.answerActs(r, { kind: 'fed', next: s }), `${k} ${s}`).toEqual([]); continue; }
           const after = s === 'degraded' ? null : s === 'active' ? 'active' : s === 'clearing' ? 'retry' : 'unread';
-          expect(m.answerActs(kill, s), String(s)).toEqual(after === null ? [] : [{ ...raise, after }]);
+          expect(m.answerActs(kill, { kind: 'fed', next: s }), String(s)).toEqual(after === null ? [] : [{ ...raise, after }]);
+          // Review 5833 F5: a generation that moved on says it degraded only when it holds `degraded` now.
+          expect(m.answerActs(kill, { kind: 'moved', now: s }), `moved ${s}`).toEqual([{ ...raise, after: s === 'degraded' ? 'degraded' : 'unread' }]);
         }
       }
+      expect(m.answerActs(kill, { kind: 'moved', now: 'gone' })).toEqual([{ ...raise, after: 'unread' }]);
+      expect(m.answerActs(kill, { kind: 'unfed' })).toEqual([{ ...raise, after: 'unread' }]);
       // The degrade's own item, raised by the step, names exit 6 (review 5813 R3-1); no other host failure does.
       const failed = { kind: 'host-failed', afterEnd: false } as const;
       expect(m.degradeWhy('clearing', failed, 'kill-failed')).toBe('ccd could not end its conversation');
@@ -304,9 +309,10 @@ export function answerCases(m: FeedModule): Record<string, SuiteCase> {
       const o = m.RENEWAL_ITEM_HOME.overlord!;
       const c = m.RENEWAL_ITEM_HOME.coordinator!;
       const kill = { kind: 'raise-item', why: 'w', about: 'kill-failed' } as const;
-      for (const after of ['active', 'retry', 'unread'] as const) {
+      for (const after of ['active', 'retry', 'degraded', 'unread'] as const) {
         const w = m.itemWordsOf({ ...kill, after }, o);
-        expect(w.stands, after).not.toMatch(/degraded|chat rung/);
+        // The one arm that met a degrade says so as a fact; none carries the role's degraded sentence, which the degrade's own item does.
+        expect(w.stands, after).not.toMatch(after === 'degraded' ? /chat rung/ : /degraded|chat rung/);
         expect(w.stands, after).toBe(`${m.itemStandsWords('kill-failed')} ${o.killed!.after[after]}`);
         expect(w.how, after).toEqual(o.killed!.how);
         // A role with no `killed` words keeps the item it had: the session's words and its how lines.
@@ -317,6 +323,9 @@ export function answerCases(m: FeedModule): Record<string, SuiteCase> {
       expect(o.killed!.after.active).not.toMatch(/back at work/);
       expect(o.killed!.after.retry).toMatch(/goes on to another try/);
       expect(o.killed!.after.retry).not.toMatch(/is tried again/);
+      // Review 5833 F6: no promise of a later item, which an item already open, or no programme, can stand in for.
+      expect(o.killed!.after.retry).not.toMatch(/separate item/);
+      expect(o.killed!.after.degraded).toMatch(/had already degraded when ccd answered/);
       // A degrade's exit-6 item, and every other item, is a degrade's: the role's sentence follows the session's.
       expect(m.itemWordsOf(kill, o)).toEqual({ stands: `${m.itemStandsWords('kill-failed')} ${o.degraded}`, how: o.how });
       expect(m.itemWordsOf({ kind: 'raise-item', why: 'w' }, o)).toEqual({ stands: o.degraded, how: o.how });
@@ -559,11 +568,17 @@ export function raiseActCases(m: ActsModule): Record<string, SuiteCase> {
     s.db.exec("INSERT INTO programs (slug, title, createdAt, state) VALUES ('prog-a', 'P', 1, 'active')");
     s.db.prepare("INSERT INTO runs (program, wave, waveOf, project, state, claimedBy, openedAt, kind) VALUES ('prog-a', 1, 2, 'project-a', 'working', ?, 1, 'work')").run(ACT_COORD);
     // No live generation row: the act takes the target's episode as the stay.
-    const run = (now: number) => m.runRenewalActs({ coord: s, host: {} as SessionHost, mail: () => true, now: () => now, log: () => {}, memo: new Set() },
-      [{ target, act: { kind: 'raise-item', why: 'its renewal did not complete' } }]);
+    const actOf = (act: RenewalAct, now: number) => m.runRenewalActs({ coord: s, host: {} as SessionHost, mail: () => true, now: () => now,
+      log: () => {}, memo: new Set() }, [{ target, act }]);
+    const run = (now: number) => actOf({ kind: 'raise-item', why: 'its renewal did not complete' }, now);
     const items = () => s.db.prepare('SELECT state FROM operator_items ORDER BY id').all();
-    return { s, run, items };
+    // An item of an earlier stay, still open, raised as the act raises them (review 5833 F1).
+    const earlier = (title: string) => s.raiseItem({ program: 'prog-a', runId: null, raisedBy: ACT_COORD, kind: 'do', title, why: 'w', how: ['h'],
+      options: null, neededBy: 'soon', soonLabel: 'renewal', secretSlot: null, operatorClass: 'O5' }, STAY - 100, 'ccrc');
+    const titles = () => (s.db.prepare('SELECT title FROM operator_items ORDER BY id').all() as { title: string }[]).map((x) => x.title);
+    return { s, run, actOf, items, earlier, titles };
   };
+  const KILL_DEGRADE: RenewalAct = { kind: 'raise-item', why: 'ccd could not end its conversation', about: 'kill-failed' };
   return {
     'with no item for the stay, the act raises one (control)': async () => {
       const f = setUp();
@@ -577,6 +592,18 @@ export function raiseActCases(m: ActsModule): Record<string, SuiteCase> {
       expect(f.s.moveItem(id, 'dismiss', 'operator', {}, STAY + 2, { programmeHasOpenRun: false }).ok).toBe(true);
       expect((await f.run(STAY + 3)).raised).toBe(0);
       expect(f.items()).toEqual([{ state: 'dismissed' }]);
+    },
+    'a degrade after exit 6 is raised while an earlier stay\'s plain degrade item is still open, so exit 6 is reported (review 5833 F1)': async () => {
+      const f = setUp();
+      f.earlier(`Renewal of ${ACT_COORD} (generation 1) degraded: its renewal did not complete`);
+      expect((await f.actOf(KILL_DEGRADE, STAY + 1)).raised).toBe(1);
+      expect(f.titles()[1]).toBe(`Renewal of ${ACT_COORD} (generation 1) degraded with its unit stopped: ccd could not end its conversation`);
+    },
+    'an earlier stay\'s item that already says the unit stopped, still open, stands for a degrade after exit 6 (control)': async () => {
+      const f = setUp();
+      f.earlier(`Renewal of ${ACT_COORD} (generation 1) degraded with its unit stopped: ccd could not end its conversation`);
+      expect((await f.actOf(KILL_DEGRADE, STAY + 1)).raised).toBe(0);
+      expect(f.items()).toEqual([{ state: 'open' }]);
     },
   };
 }
@@ -741,7 +768,8 @@ const ANSWER_SET: MutantSet<FeedModule> = {
     { id: 'S10 every refusal marked, a passing one too', old: "about, event.kind === 'refused-before-call' && event.lasting));", new: "about, event.kind === 'refused-before-call'));" },
     { id: 'S11 the degraded sentence back on exit 6\'s own item', old: 'stands: `${itemStandsWords(a.about)} ${home.killed.after[a.after]}`',
       new: 'stands: `${itemStandsWords(a.about, home.degraded)} ${home.killed.after[a.after]}`' },
-    // Wave 363 (review 5813): S12 moved with `answerActs` (raised after the feed), and now reads as R3-1's second item.
+    // Wave 363 (review 5813): S12 moved with `answerActs` (raised after the feed), and now reads as R3-1's second item; its line
+    // sits in `afterStepOf`, the written step's arm, since review 5833 F5 split the feed's outcome.
     { id: 'S12 exit 6 raises its own item beside the degrade\'s', old: "    case 'degraded': return null;\n", new: "    case 'degraded': return 'unread';\n" },
     { id: 'S13 the standing raise reads the role\'s own lines', old: "[{ kind: 'raise-item', why: 'its renewal did not complete', standing: true }]", new: "[{ kind: 'raise-item', why: 'its renewal did not complete' }]" },
     { id: 'S14 a degrade after exit 6 spelled as exit 6\'s own item (R3-1)', old: "${kind === 'degrade' && a.about === 'kill-failed' ? UNIT_STOPPED_TAIL : ''}`;",
@@ -749,7 +777,9 @@ const ANSWER_SET: MutantSet<FeedModule> = {
     { id: 'S15 exit 6\'s own item read as a degrade (R3-2)', old: "(a.after === undefined ? 'degrade' : 'unit')", new: "('degrade' as const)" },
     { id: 'S16 a late proof settles a degrade after exit 6', old: " && !i.title.startsWith(`${prefix}${UNIT_STOPPED_TAIL}`)", new: '' },
     { id: 'S17 the degrade after exit 6 does not name it', old: "  if (event.kind === 'host-failed' && about === 'kill-failed') return KILL_FAILED_WHY;\n", new: '' },
-    { id: 'S18 an unfed exit 6 read as back to active (R3-3)', old: "case null: case 'draining':", new: "case null: return 'active';\n    case 'draining':" },
+    { id: 'S18 an unfed exit 6 read as back to active (R3-3)', old: "    case 'unfed': return 'unread';\n", new: "    case 'unfed': return 'active';\n" },
+    { id: 'S19 a generation the deadline degraded read as not known (review 5833 F5)', old: "case 'moved': return fed.now === 'degraded' ? 'degraded' : 'unread';",
+      new: "case 'moved': return 'unread';" },
   ],
   suite: allFeed,
 };
@@ -819,6 +849,9 @@ const RAISE_ACT_SET: MutantSet<ActsModule> = {
     // Wave 356: a second decider of standing beside `renewalItemStanding` (the settle's open-only rule read as standing).
     { id: 'R2 a second decider of standing', old: 'if (renewalItemStanding(deps.coord.itemsTitledFrom(program, t.sessionId, prefix), prefix, stay))',
       new: 'if (itemsToSettle(deps.coord.itemsTitledFrom(program, t.sessionId, prefix), prefix).length > 0)' },
+    // Review 5833 F1: a degrade after exit 6 held back by any degrade item, so an earlier stay's plain one hides exit 6.
+    { id: 'R3 a degrade after exit 6 held back by a plain degrade item', old: '  const prefix = head;\n',
+      new: "  const prefix = renewalItemPrefix(t.sessionId, t.n, a.after === undefined ? 'degrade' : 'unit');\n" },
   ],
   suite: raiseActCases,
 };

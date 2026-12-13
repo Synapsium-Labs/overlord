@@ -14,7 +14,7 @@ import { runOverlordAttempt, runRenewalActs, type OverlordAttemptPort, type Rene
 import { renewalActsOf } from '../src/continuity/renewalWiring.js';
 import {
   OVERLORD_HANDOVER_BODY, OVERLORD_SPOT_PROBE_BODY, RENEWAL_HANDOVER_BODY, RENEWAL_HANDOVER_SUBJECT, SPOT_PROBE_BODY, SPOT_PROBE_SUBJECT,
-  isDegradedRenewalItem, renewalItemPrefix, renewalItemStanding,
+  isDegradedRenewalItem, renewalItemPrefix, renewalItemStanding, UNIT_STOPPED_TAIL,
 } from '../src/continuity/renewalFeed.js';
 import { OVERLORD_ITEM_PROGRAMME } from '../../shared/overlord-sequence.js';
 import type { DeliverResult, ReceiptRead, RenewalPrompt, RenewResult, SessionHost } from '../src/continuity/sessionHost.js';
@@ -1416,7 +1416,7 @@ describe('the write-set before a renewal (designation B, Task 10: RenewalActsDep
     expect(item!.how).not.toContain('within 10 minutes of this item waits');
   });
 
-  it('review 5795 N1: an Overlord\'s exit 6 that goes back to active raises its own item, which says it is back at work and never that it is degraded or on the chat rung', async () => {
+  it('review 5795 N1: an Overlord\'s exit 6 that goes back to active raises its own item, which says the server stepped it back to active (not that it works: review 5813 R3-6) and never that it is degraded or on the chat rung', async () => {
     const f = await overlordAtRest();
     f.host.answers = [{ kind: 'kill-failed' }];
     const r = await run(f, await owedRenew(f, 'overlord'));
@@ -1522,11 +1522,19 @@ describe('the write-set before a renewal (designation B, Task 10: RenewalActsDep
     type ItemRow = { program: string; title: string; why: string; how: string };
     const rows = (f: Fx): ItemRow[] => f.s.db.prepare('SELECT program, title, why, how FROM operator_items ORDER BY id').all() as ItemRow[];
     /** A generation of the role, degraded and unproven (no hold-off stands), walked by a hard trigger to its first try. The
-     *  standing raise is left out on the way, so every item read after is the try's own. */
-    async function degradedTryOne(role: 'overlord' | 'coordinator'): Promise<{ f: Fx; renews: PlannedAct[] }> {
+     *  standing raise is left out on the way, so every item read after is the try's own; with `standingFirst` it is taken, so
+     *  the earlier stay's item ("the reason was not recorded") is open when the try answers (review 5833 F1). */
+    async function degradedTryOne(role: 'overlord' | 'coordinator', standingFirst = false): Promise<{ f: Fx; renews: PlannedAct[] }> {
       const f = role === 'overlord' ? await overlordAtRest() : await atRest();
       const g = f.gen();
       if (!f.s.stepGeneration(g.id, genExpectOf(g), { ...GEN_ACTIVE, state: 'degraded', proven: false }, true, f.t.ports.clock.wall()).changed) throw new Error('not stepped');
+      if (standingFirst) {
+        // A pass with no trigger leaves it degraded, so the lane plans its standing raise (planned only for a pass that ends degraded).
+        const quiet: GenReadings = { usage: usage(10_000, 1_000_000), compactions: { kind: 'absent' }, turn: { ok: false, reason: 'absent' } as never,
+          behind: { kind: 'measured', value: false }, drain: FREE };
+        f.t.advance(PERIOD);
+        await run(f, f.pass(() => quiet).planned);
+      }
       let renews: PlannedAct[] = [];
       for (let k = 1; k <= 6 && renews.length === 0; k++) {
         f.t.advance(PERIOD);
@@ -1535,7 +1543,7 @@ describe('the write-set before a renewal (designation B, Task 10: RenewalActsDep
         if (renews.length === 0) await run(f, p.planned.filter((x) => x.act.kind !== 'raise-item'));
       }
       expect(renews).toHaveLength(1);
-      expect(items(f)).toBe(0);
+      expect(items(f)).toBe(standingFirst ? 1 : 0);
       return { f, renews };
     }
 
@@ -1562,7 +1570,57 @@ describe('the write-set before a renewal (designation B, Task 10: RenewalActsDep
         if (role === 'overlord') expect(one[0]!.why).toContain('degraded to the chat rung');
         expect(one[0]!.how).not.toContain('the reason was not recorded');
       });
+
+      it(`review 5833 F1 (${role}): exit 6 that degrades a generation again while an earlier stay's plain item is still open raises the degrade-after-exit-6 item, so exit 6 is always reported`, async () => {
+        const { f, renews } = await degradedTryOne(role, true);
+        const before = rows(f);
+        expect(before[0]!.title.startsWith(renewalItemPrefix(COORD, 1))).toBe(true);
+        expect(before[0]!.title).not.toContain(UNIT_STOPPED_TAIL);
+        f.host.answers = [{ kind: 'kill-failed' }];
+        expect(await run(f, renews)).toMatchObject({ raised: 1 });
+        expect(f.host.renews).toHaveLength(1);
+        expect(f.gen()).toMatchObject({ state: 'degraded', proven: false });
+        const after = rows(f);
+        expect(after, 'rows differ from the earlier stay\'s').toHaveLength(2);
+        expect(after[0]!.title).toBe(before[0]!.title);
+        expect(after[1]!.title.startsWith(`${renewalItemPrefix(COORD, 1)}${UNIT_STOPPED_TAIL}`)).toBe(true);
+        expect(after[1]!.title).toContain('ccd could not end its conversation');
+        // The lane's standing check finds both under the degraded head, so no later pass raises a third.
+        for (let k = 0; k < 3; k++) {
+          f.t.advance(PERIOD);
+          const p = f.pass(() => hardCap(HELD));
+          expect(p.planned.filter((x) => x.act.kind === 'raise-item'), `pass ${k}`).toEqual([]);
+          await run(f, p.planned.filter((x) => x.act.kind !== 'renew'));
+        }
+        expect(rows(f)).toHaveLength(2);
+      });
     }
+
+    it('review 5833 F5: exit 6 answered after the clearing deadline degraded the generation says it had already degraded, not that where it goes is not known', async () => {
+      const f = await overlordAtRest();
+      const planned = await owedRenew(f, 'overlord');
+      // The deadline degrades the generation while the call is in flight; ccd then answers exit 6.
+      const host = new Proxy(f.host, {
+        get(target, key) {
+          if (key === 'renew') {
+            return async (): Promise<RenewResult> => {
+              const g = f.gen();
+              if (!f.s.stepGeneration(g.id, genExpectOf(g), { ...genViewOf(g, true), state: 'degraded', proven: false }, true, f.t.ports.clock.wall()).changed) throw new Error('not stepped');
+              return { kind: 'kill-failed' };
+            };
+          }
+          const v = Reflect.get(target, key, target) as unknown;
+          return typeof v === 'function' ? (v as (...a: unknown[]) => unknown).bind(target) : v;
+        },
+      });
+      const r = await runRenewalActs({ coord: f.s, host, now: () => f.t.ports.clock.wall(), log: (l) => f.logs.push(l), memo: new Set(), mail: () => true }, planned);
+      expect(r).toMatchObject({ raised: 1 });
+      expect(f.gen()).toMatchObject({ state: 'degraded' });
+      const [item] = rows(f);
+      expect(item!.title.startsWith(renewalItemPrefix(COORD, 1, 'unit'))).toBe(true);
+      expect(item!.why).toContain('Its renewal had already degraded when ccd answered');
+      expect(item!.why).not.toContain('not known');
+    });
 
     it('review 5813 R3-2: an Overlord\'s exit 6 on a retry raises its own item, and the clearing deadline\'s degrade after it raises the degrade\'s item beside it, with the reason and the chat rung', async () => {
       const f = await overlordAtRest();
@@ -1578,8 +1636,9 @@ describe('the write-set before a renewal (designation B, Task 10: RenewalActsDep
       const notice = rows(f);
       expect(notice).toHaveLength(1);
       expect(notice[0]!.title.startsWith(renewalItemPrefix(COORD, 1, 'unit'))).toBe(true);
-      // Only what is true when it is raised: another try is owed; nothing about how it ends.
-      expect(notice[0]!.why).toContain('Its renewal goes on to another try.');
+      // Only what is true when it is raised: another try is owed; nothing about how it ends (review 5833 F6: no later item promised).
+      expect(notice[0]!.why).toContain('Its renewal goes on to another try; how that try ends is not known yet.');
+      expect(notice[0]!.why).not.toContain('separate item');
       expect(notice[0]!.why).not.toMatch(/degraded|chat rung/);
       // No further try is made; the clearing deadline degrades it.
       for (let k = 0; k < 400 && f.gen().state === 'clearing'; k++) {

@@ -292,31 +292,53 @@ export function itemAboutOf(answer: string | null): ItemAbout | undefined {
 }
 
 /** Where a generation went after exit 6, when the step its answer fed did not degrade it (review 5795 N1): back to `active`
- *  (`back()` of a proven generation), on to another try (one ccd already ended), or not known (the answer was not fed). */
-export type KillAfter = 'active' | 'retry' | 'unread';
+ *  (`back()` of a proven generation), on to another try (one ccd already ended), already degraded when the answer came back
+ *  (`degraded`: it moved on, the clearing deadline having degraded it while the call was in flight, review 5833 F5), or not
+ *  known (the answer was not fed for any other reason). */
+export type KillAfter = 'active' | 'retry' | 'degraded' | 'unread';
+
+/** What feeding exit 6's answer did, as the act measured it (review 5833 F5, no overloaded null at this seam): the step
+ *  written (`fed`, with the state it wrote); not fed because the generation moved on from the try (`moved`, with the state it
+ *  holds now, or `gone`); or not fed for any other reason (`unfed`: the generation could not be read, the machine took no
+ *  step, or the store refused the step), which all leave where it goes not known. */
+export type AnswerFed =
+  | { readonly kind: 'fed'; readonly next: GenerationState }
+  | { readonly kind: 'moved'; readonly now: GenerationState | 'gone' }
+  | { readonly kind: 'unfed' };
 
 /** Exit 6's words for why the renewal stopped (an item's title, and the degrade's reason when its step degrades). */
 const KILL_FAILED_WHY = 'ccd could not end its conversation';
 
 /** The acts a `renew` answer asks for besides its event (review 2149 F4): exit 6 stopped the unit and wrote the marker
  *  without ending the conversation, so the operator is told, whatever the generation steps to. Raised AFTER the answer is fed
- *  (review 5813 R3-3): `next` is the state the feed wrote, or null when it wrote none (the generation unread, moved on, or the
- *  step refused). A step into `degraded` raised the degrade's own item, which carries exit 6's words (`actsOfStep`), so this
- *  raises none (R3-1: one item per degrade); every other outcome raises exit 6's own item, saying where the generation went. */
-export function answerActs(answer: RenewResult, next: GenerationState | null): readonly RenewalAct[] {
+ *  (review 5813 R3-3), from what the feed did (`fed`). A step into `degraded` raised the degrade's own item, which carries exit
+ *  6's words and the tail (`actsOfStep`, `renewalItemHead`), so this raises none (R3-1: one item per degrade); that raise is
+ *  held back only by an item that itself says the unit stopped (review 5833 F1), so exit 6 is always reported. Every other
+ *  outcome raises exit 6's own item, saying where the generation went. */
+export function answerActs(answer: RenewResult, fed: AnswerFed): readonly RenewalAct[] {
   if (answer.kind !== 'kill-failed') return [];
-  const after = killAfterOf(next);
+  const after = killAfterOf(fed);
   return after === null ? [] : [{ kind: 'raise-item', why: KILL_FAILED_WHY, about: 'kill-failed', after }];
 }
 
-/** Where exit 6 left a generation, by the state its fed step wrote (review 5813 R3-5: exhaustive over the states). Exit 6 is
- *  fed in `clearing` only, so it can step only to `active`, `clearing` or `degraded`; any other state reads as not known. */
-function killAfterOf(next: GenerationState | null): KillAfter | null {
+/** Where exit 6 left a generation, by what the feed did (review 5813 R3-5 and review 5833 F5: exhaustive over both). */
+function killAfterOf(fed: AnswerFed): KillAfter | null {
+  switch (fed.kind) {
+    case 'fed': return afterStepOf(fed.next);
+    case 'moved': return fed.now === 'degraded' ? 'degraded' : 'unread';
+    case 'unfed': return 'unread';
+    default: { const never: never = fed; return never; }
+  }
+}
+
+/** Where a written step took the generation. Exit 6 is fed in `clearing` only, so it can step only to `active`, `clearing` or
+ *  `degraded`; any other state reads as not known. */
+function afterStepOf(next: GenerationState): KillAfter | null {
   switch (next) {
     case 'degraded': return null;
     case 'active': return 'active';
     case 'clearing': return 'retry';
-    case null: case 'draining': case 'checkpointed': case 'carded': case 'probing': case 'ended': return 'unread';
+    case 'draining': case 'checkpointed': case 'carded': case 'probing': case 'ended': return 'unread';
     default: { const never: never = next; return never; }
   }
 }
@@ -443,9 +465,11 @@ export const RENEWAL_ITEM_HOME: Readonly<Record<FleetRole, RenewalItemHome | nul
     killed: {
       // Review 5813: only what the server measured when the item is raised, after the answer was fed (R3-3): the step it wrote
       // (R3-6: not that the Overlord works, which the how line asks the operator to check), another try owed and nothing about
-      // how it ends (R3-2: a degrade after it raises its own item), or no step written.
+      // how it ends (review 5833 F6: no promise of a later item, which an item already open, or no programme, can stand in for),
+      // the degrade it met when the answer came back (F5), or no step written.
       after: { active: 'The server stepped the Overlord back to active on its current conversation; whether it works is not measured.',
-        retry: 'Its renewal goes on to another try. If the renewal then degrades, a separate item says so.',
+        retry: 'Its renewal goes on to another try; how that try ends is not known yet.',
+        degraded: 'Its renewal had already degraded when ccd answered, so this answer changed nothing.',
         unread: 'Where its renewal goes next is not known.' },
       how: ['Open the Overlord\'s session and check that it is working.', 'Nothing else is needed while it works: its next hard trigger renews it again.'] } },
   auditor: null, replay: null, researcher: null, worker: null, reviewer: null, plain: null,
