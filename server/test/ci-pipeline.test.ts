@@ -701,19 +701,21 @@ describe('ci.yml: modes, concurrency and the selection switch (design 2026-09-23
       const m = /^ {4}timeout-minutes: (\d+)$/m.exec(b);
       expect(m, `job ${id} has no timeout-minutes`).not.toBeNull();
       expect(Number(m![1]), `job ${id}`).toBeGreaterThan(0);
-      // The install proof's macOS leg is the one exception (fix round 2, M2): see the pin beside the install-e2e pins.
+      // The install proof's macOS leg is the one exception (fix round 2, M2; ledgered as D-9617): see the pin beside the install-e2e pins.
       const cap = id === 'macos' && e2eIds.has('macos') && b === jobs(read(E2E)).get('macos') ? 100 : 60;
       expect(Number(m![1]), `job ${id}`).toBeLessThanOrEqual(cap);
     }
   });
 
-  it('install-e2e.yml names its jobs and every one declares a deadline between 1 and 60 minutes', () => {
+  it('install-e2e.yml names its jobs and every one declares a deadline of at most 60 minutes, the macos job 100 (D-9617)', () => {
     const all = jobs(read(E2E));
     expect([...all.keys()].sort()).toEqual(['linux', 'macos', 'release', 'times']);
     for (const [id, b] of all) {
       const m = /^ {4}timeout-minutes: (\d+)$/m.exec(b);
       expect(m, `install-e2e job ${id} has no timeout-minutes`).not.toBeNull();
       expect(Number(m![1]), `install-e2e job ${id}`).toBeGreaterThan(0);
+      // D-9617: the macos job's 100 minutes loosens the 60-minute ceiling above, for its two 900 s brew attempts, the driver
+      // install, the build and the 45-minute drive (the sum is pinned beside the install-e2e pins).
       expect(Number(m![1]), `install-e2e job ${id}`).toBeLessThanOrEqual(id === 'macos' ? 100 : 60);
     }
   });
@@ -1630,7 +1632,8 @@ describe('every install command runs under a deadline, at most twice (D-7689)', 
         // `../ci/bounded.sh` is the spelling of a step whose working directory is `.github/e2e` (install-e2e.yml).
         const bound = /(?:^|\s)(?:(?:\.\.\/)?\.github\/ci|\.\.\/ci)\/bounded\.sh (\d+) (?:npm ci|brew install|\.\/node_modules\/\.bin\/playwright install)\b/.exec(m[0]);
         expect(bound, `${f}: an install with no deadline: ${m[0].trim()}`).not.toBeNull();
-        // The install proof's Intel brew step builds from source (fix round 2, M2): the one 900 s bound.
+        // The install proof's Intel brew step builds from source (fix round 2, M2; ledgered as D-9617): the one 900 s bound,
+        // keyed to install-e2e.yml's one `brew install bash gnu-tar` command and to no other file or command.
         const cap = f === E2E && /brew install bash gnu-tar/.test(m[0]) ? 900 : 300;
         expect(Number(bound![1]), `${f}: ${m[0].trim()}`).toBeLessThanOrEqual(cap);
       }
