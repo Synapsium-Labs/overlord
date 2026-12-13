@@ -48,6 +48,7 @@ import { mayActAllowState, spendMayActAllow, type MayActAllow } from './overlord
 import { redactCommand } from './redact.js';
 import { cutWhole } from './reviewcap.js';
 import { stampSequenceInTx } from './overlordSequenceStore.js';
+import { sequenceLineVerdict } from './overlordSequence.js';
 
 // ---------------------------------------------------------------------------------------------------------------------- the port
 
@@ -273,6 +274,11 @@ function planWrite(db: DatabaseSync, w: ActWrite, at: number): WritePlanAnswer {
   const highest = highestActId(db);
   if (highest.kind === 'unmeasured') return { ok: false, error: 'unmeasured', detail: `highest act id: ${highest.why}` };
   const id = nextActId(highest.value, w.journalHighest);
+  // The act line's verdict (its time, its actor) and the checks' serialisation, asked before the append, so the apply cannot
+  // refuse after its record is written (act rows A1, limit 6).
+  const line = sequenceLineVerdict({ kind: 'act', id: String(id), state: w.state, actor: w.actor.subject, actorKind: w.actor.kind, at });
+  if (!line.ok) return { ok: false, error: 'bad-row', detail: `act line: ${line.refusal}` };
+  try { JSON.stringify(w.checks); } catch (e) { return { ok: false, error: 'bad-row', detail: `checks: ${errText(e)}` }; }
   const body: ActRecordBody = {
     opKey: w.op.key, actId: id, act: w.kind, effect: w.allow.effect, natural: recordNatural(natural!), targets: sortedTargets(w.targets),
     requestId: w.requestId, authority: w.authority, term: w.fence.term, generationId: w.fence.generationId,
@@ -506,6 +512,13 @@ export function openRequestActChecks(db: DatabaseSync):
 /** One target of the row names `kind` and one of `ids` (the targets text is a JSON array of `{ kind, id, revision }`). */
 const TARGET_NAMES = (kind: string): string => 'EXISTS (SELECT 1 FROM json_each(overlord_acts.targets) t WHERE '
   + `json_extract(t.value, '$.kind') = '${kind}' AND json_extract(t.value, '$.id') IN (SELECT value FROM json_each(?)))`;
+
+/** The kinds of the acts on one request that were not refused, by id: each act whose `requestId` is the request or whose target
+ *  names it. The close door's rule reads them (RQ12, `closeUnownedVerdict`). */
+export function actKindsOnRequest(db: DatabaseSync, requestId: number): ActRead<readonly string[]> {
+  return read(() => (db.prepare(`SELECT kind FROM overlord_acts WHERE state <> 'refused' AND (requestId = ? OR ${TARGET_NAMES('request')}) ORDER BY id`)
+    .all(requestId, JSON.stringify([String(requestId)])) as Record<string, unknown>[]).map((r) => String(r.kind)));
+}
 
 /** A programme's acts (AR4), made at or after `since`, newest first, at most `limit`: an act belongs to it when its stored
  *  programme or its widened programme is the slug, a `programme` target names it, or a `request` target names one of

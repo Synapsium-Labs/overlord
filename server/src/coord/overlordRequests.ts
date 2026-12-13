@@ -147,6 +147,17 @@ export function answeredSinceNeedsYou(moves: readonly { readonly move: string; r
   return answered;
 }
 
+/** The move plan's refusals that mean the operator holds the row (Table 5, F5): a stale revision, a taken row, or `needs-you`
+ *  before the operator's answer. */
+const OPERATOR_HAS_IT_WHYS: readonly string[] = ['stale-revision', 'taken', 'not-answered'];
+/** A refused move plan's door word, for a row that was read (the caller answers `not-found` for an absent row first): one of
+ *  the three above is `operator-has-it`, the plan run outside its transaction `unavailable`, and every other why `bad-transition`.
+ *  One home for the relay's rows 2 and 3 and the Overlord's three move doors (request record B). */
+export function movePlanRefusalWord(why: string): 'operator-has-it' | 'unavailable' | 'bad-transition' {
+  if (OPERATOR_HAS_IT_WHYS.includes(why)) return 'operator-has-it';
+  return why === 'not-in-transaction' ? 'unavailable' : 'bad-transition';
+}
+
 // ------------------------------------------------------------------------------------------------------------ the close door
 
 /** The act kinds that leave a request closable from `received` (RQ12): its own `open-request`. The operator-answer piece (W3) adds

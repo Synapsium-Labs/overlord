@@ -33,6 +33,7 @@ import {
   type RequestMoveRefusal,
 } from './overlordRequests.js';
 import { stampSequenceInTx, type SequenceLineInput } from './overlordSequenceStore.js';
+import { sequenceLineVerdict } from './overlordSequence.js';
 import { endRecorded } from '../../../shared/programmeLifecycle.js';
 import { FOLLOW_ON_ACTOR_ID } from './doneTests.js';
 import { programmeRowOf, runFactsOf } from './programmeLifecycleStore.js';
@@ -323,6 +324,11 @@ export function planRequestInsertInTx(db: DatabaseSync, r: RequestInsertInput):
     if (parent.origin !== r.origin) return { ok: false, why: 'bad-field', detail: "origin: a child takes its root's" };
   }
   const id = nextRequestId(highestRequestId(db), r.journalHighest);
+  // The stamp's own verdict, asked here so the apply's stamp cannot refuse after a door's journal record (review 4156 C1): the
+  // line the apply writes, with its actor and its time (a safe, non-negative integer).
+  const line = sequenceLineVerdict({ kind: 'request', id: String(id), state: actor.to, actor: r.actorId,
+    actorKind: REQUEST_ACTOR_SEQUENCE_KIND[r.actor], at: r.at });
+  if (!line.ok) return { ok: false, why: 'bad-field', detail: `line: ${line.refusal}` };
   const followUpAt = followUpAfterMove({ to: actor.to, openChildren: 0, at: r.at, promiseAt: null });
   return { ok: true, plan: { input: r, id, followUpAt } };
 }
@@ -388,6 +394,10 @@ export function planRequestMoveInTx(db: DatabaseSync, m: RequestMoveInput): Move
   });
   if (!verdict.ok) return refuse(verdict.why);
   if (fieldFault(m.set) !== null) return refuse('bad-field');
+  // The times and the stamp's own verdict, asked here so the apply cannot refuse after a door's journal record (review 4156 C1).
+  if (!isCount(m.at) || !(m.promiseAt === null || isCount(m.promiseAt))) return refuse('bad-field');
+  if (verdict.to !== row.state && !sequenceLineVerdict({ kind: 'request', id: String(m.id), state: verdict.to, actor: m.actorId,
+    actorKind: REQUEST_ACTOR_SEQUENCE_KIND[m.actor], at: m.at }).ok) return refuse('bad-field');
   const leavesNeedsYou = row.state === 'needs-you' && verdict.to !== 'needs-you';
   return {
     ok: true,
