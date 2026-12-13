@@ -7,11 +7,11 @@
 // EDGE A. With more than one page drawn (60 of 70 held: 50 rows with a next cursor, then 20 with none), a reread with no press
 // (a live run leaves the live frame, or Refresh) replaces the held runs with the new first page alone, so the rows drawn past
 // row 50 vanish, Show more reports `aria-busy`, and only then does the auto-load read the next page and bring them back.
-// Expected (the fix): the rows already drawn stay drawn through the first page's answer, until the refill resolves; the final
-// rows are what the new read measured; the status region says nothing and Show more is never busy.
+// Expected (the fix): the rows already drawn stay drawn through the first page's answer, until the next page's read resolves
+// them; the final rows are what the new read measured; the status region says nothing and Show more is never busy.
 // EDGE A'. A genuine shrink still drops rows: the read PROVES the rest are gone, so nothing obsolete is kept.
-// EDGE A''. The refill page rejects: the rows already drawn stay drawn (they were not proven gone), the failed line shows with
-// Try again, nothing is announced, and Try again reads the refill again.
+// EDGE A''. The next page's read rejects: the rows already drawn stay drawn (they were not proven gone), the failed line shows
+// with Try again, nothing is announced, and Try again reads that page again.
 // EDGE B. A shrinking reread that removes a focused Show more drops the focus on the page. Expected (the fix): the run link of
 // the LAST drawn Finished row takes it; a reread that FAILS puts it on the failed line's Try again; focus on any other control
 // (or on nothing) is never moved.
@@ -21,15 +21,15 @@
 //   A    keeps the drawn rows through the reread ........ RED, both triggers: "the drawn rows never fall below the 60 the
 //        operator drew: expected 50 to be greater than or equal to 60", the rows past the first page are gone, Show more reads
 //        aria-busy "true" ("expected 'true' not to be 'true'"), and the page's lowest count stays 50. The final rows (after
-//        the refill) and the silent status already hold: only the drop and the busy flag are red.
+//        the next page) and the silent status already hold: only the drop and the busy flag are red.
 //   A'   a first page that proves the end drops to exactly what it measured ........ GREEN, both triggers
-//   A'   a refill that proves the end leaves exactly what was measured ............ GREEN, both triggers
-//   A''  a refill that fails keeps the drawn rows, shows Try again, which re-reads . RED, both triggers: "the rows drawn were
+//   A'   a next page that proves the end leaves exactly what was measured .......... GREEN, both triggers
+//   A''  a next page that fails keeps the drawn rows, shows Try again (re-reads) .. RED, both triggers: "the rows drawn were
 //        not proven gone: they stay: expected 50 to be greater than or equal to 60"; and the same drop while Try again's retried
 //        page is still being read: "the rows drawn stay while Try again re-reads: expected 50 to be greater than or equal to
 //        60" (the failed line, the silent status and Try again's re-read already hold)
 //   A    no steal: a focused Show more that stays on the page keeps the focus at the first page's answer and at the
-//        refill's ................................................................. GREEN, both triggers
+//        next page's ............................................................. GREEN, both triggers
 //   B    Show more removed by a shrink hands the focus to the last drawn row's link . RED, both triggers: "not the page:
 //        expected <body> not to be <body>"
 //   B    a reread that fails hands the focus to Try again ............................ RED, both triggers: the same line
@@ -245,7 +245,7 @@ const rereadIds = (t: Trigger, n: number): number[] => [...t.top, ...OLD].slice(
 
 describe.each(TRIGGERS)('Finished reread: $name', (trigger) => {
   describe('edge A: the rows drawn stay drawn through a passive reread', () => {
-    it('no row that was drawn disappears between the first page and its refill; nothing is announced, Show more is never busy', async () => {
+    it('no row that was drawn disappears between the first page and the next page\'s read; nothing is announced, Show more is never busy', async () => {
       const s = await startSixty(trigger);
       const before = drawnIds();
       const said = sayings();
@@ -259,7 +259,7 @@ describe.each(TRIGGERS)('Finished reread: $name', (trigger) => {
       expect(reread.nextPage, 'the reread reads the first page again').toBe(false);
       await answerOk(reread, page1, cursorAt(page1[49]!));
 
-      // The intermediate answer: the new first page is held, the refill is not read yet. Soft, so every red line is measured.
+      // The intermediate answer: the new first page is held, the next page is not read yet. Soft, so every red line is measured.
       expect.soft(drawnIds().length, 'the drawn rows never fall below the 60 the operator drew').toBeGreaterThanOrEqual(60);
       expect.soft(drawnIds(), 'no row that was drawn disappears (the run on top pushes one out at most)')
         .toEqual(expect.arrayContaining(before.slice(0, 60 - trigger.top.length)));
@@ -270,16 +270,16 @@ describe.each(TRIGGERS)('Finished reread: $name', (trigger) => {
         .toBe(OLD.length - (50 - trigger.top.length));
 
       expect(s.find.pending(), 'the next page is read by the panel\'s auto-load (60 drawn >= 50 measured), from the new page\'s own cursor').toBe(1);
-      const refill = s.find.take();
-      expect(refill.nextPage).toBe(true);
-      expect(refill.q.beforeId).toBe(page1[49]);
-      await answerOk(refill, full.slice(50), null);
+      const nextRead = s.find.take();
+      expect(nextRead.nextPage).toBe(true);
+      expect(nextRead.q.beforeId).toBe(page1[49]);
+      await answerOk(nextRead, full.slice(50), null);
 
       // The final answer: what the new read measured, at least the 60 drawn.
       const after = drawnIds();
       expect(after.length).toBeGreaterThanOrEqual(60);
       expect(after, 'the final rows are the new read\'s, in its order').toEqual(full.slice(0, after.length));
-      expect(said, 'nothing was announced through the reread and the refill').toEqual([]);
+      expect(said, 'nothing was announced through the reread and the next page').toEqual([]);
       expect(moreSaid()).not.toBe(READING_MORE);
       expect(moreButton()?.getAttribute('aria-busy')).not.toBe('true');
       expect(low.lowest(), 'no change of the page left fewer than 60 rows').toBeGreaterThanOrEqual(60);
@@ -288,7 +288,7 @@ describe.each(TRIGGERS)('Finished reread: $name', (trigger) => {
 
   describe('edge A: a focused Show more that stays is not moved', () => {
     // GREEN on the base, and it must stay green: more rows remain, so the same button is on the page through the whole reread.
-    it('focus on Show more is still on it at the first page\'s answer and at the refill\'s', async () => {
+    it('focus on Show more is still on it at the first page\'s answer and at the next page\'s', async () => {
       const s = await startSixty(trigger);
       const button = more();
       button.focus();
@@ -321,7 +321,7 @@ describe.each(TRIGGERS)('Finished reread: $name', (trigger) => {
       expect(said).toEqual([]);
     });
 
-    it('a refill that answers the end with fewer rows than before leaves exactly the rows measured; a run the read never returned is not drawn', async () => {
+    it('a next page that answers the end with fewer rows than before leaves exactly the rows measured; a run the read never returned is not drawn', async () => {
       const s = await startSixty(trigger);
       const said = sayings();
       const full = [...trigger.top, ...OLD];
@@ -332,9 +332,9 @@ describe.each(TRIGGERS)('Finished reread: $name', (trigger) => {
       await answerOk(s.find.take(), page1, cursorAt(page1[49]!));
       // R5, the first moment: the first page proves nothing gone, so the 60 stay drawn.
       expect.soft(drawnIds().length, 'at the first page\'s answer the 60 drawn stay').toBeGreaterThanOrEqual(60);
-      const refill = s.find.take();
-      expect(refill.nextPage).toBe(true);
-      await answerOk(refill, full.slice(50, 55), null);
+      const nextRead = s.find.take();
+      expect(nextRead.nextPage).toBe(true);
+      await answerOk(nextRead, full.slice(50, 55), null);
       // The second moment: the end of the pages is measured, so exactly the measured runs are drawn.
       expect(s.find.nextReads().length - reads, 'one next-page read in all').toBe(1);
       expect(s.find.pending()).toBe(0);
@@ -346,8 +346,8 @@ describe.each(TRIGGERS)('Finished reread: $name', (trigger) => {
     });
   });
 
-  describe('edge A\'\': the refill page fails', () => {
-    it('the rows drawn stay drawn, the failed line shows with Try again and says nothing aloud, and Try again reads the refill again', async () => {
+  describe('edge A\'\': the next page fails', () => {
+    it('the rows drawn stay drawn, the failed line shows with Try again and says nothing aloud, and Try again reads that page again', async () => {
       const s = await startSixty(trigger);
       const before = drawnIds();
       const said = sayings();
@@ -357,9 +357,9 @@ describe.each(TRIGGERS)('Finished reread: $name', (trigger) => {
       await s.reread();
       await answerOk(s.find.take(), page1, cursorAt(page1[49]!));
       expect(s.find.pending()).toBe(1);
-      const refill = s.find.take();
-      expect(refill.nextPage).toBe(true);
-      await answerFail(refill);
+      const nextRead = s.find.take();
+      expect(nextRead.nextPage).toBe(true);
+      await answerFail(nextRead);
 
       expect.soft(drawnIds().length, 'the rows drawn were not proven gone: they stay').toBeGreaterThanOrEqual(60);
       expect.soft(drawnIds()).toEqual(expect.arrayContaining(before.slice(0, 60 - trigger.top.length)));
@@ -372,7 +372,7 @@ describe.each(TRIGGERS)('Finished reread: $name', (trigger) => {
       const retry = document.querySelector<HTMLElement>('.prc-fold-body .prc-retry');
       expect(retry, 'Try again is on the page').not.toBeNull();
       fireEvent.click(retry!);
-      expect(s.find.pending(), 'Try again reads the refill page again').toBe(1);
+      expect(s.find.pending(), 'Try again reads the next page again').toBe(1);
       const again = s.find.take();
       expect(again.nextPage).toBe(true);
       expect(again.q.beforeId).toBe(page1[49]);

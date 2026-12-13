@@ -405,10 +405,10 @@ describe('a scripted press between a page answer\'s draw and its effects', () =>
 // A PASSIVE REREAD OF THE FINISHED FOLD (desktop polish task 6e). No press is made: a runs frame on the fleet socket in which one
 // live run has left moves the programme's open-run key, so the fold re-reads the first closed page on its own. Two edges, both
 // pinned in jsdom by `test/finished-reread.test.tsx`. (1) With three pages' worth of presses drawn (60 rows), the reread's first
-// page must not take the rows past row 50 away until the refill lands, and the status says nothing. (2) A reread that proves
-// the list shrank, so that the focused Show more goes, must leave the focus on the run link of the last drawn row, never the page.
-// Every page behind a cursor is held until the case lets it go, so the state between the first page and its refill is seen at
-// any runner load.
+// page must not take the rows past row 50 away until the next page lands (the panel's own auto-load reads it, 60 drawn being
+// past the 50 measured), and the status says nothing. (2) A reread that proves the list shrank, so that the focused Show more
+// goes, must leave the focus on the run link of the last drawn row, never the page. Every page behind a cursor is held until
+// the case lets it go, so the state between the first page and the next is seen at any runner load.
 describe('a passive reread of the Finished fold', () => {
   const open = async (opts: { held?: (() => void)[]; closed?: () => Record<string, unknown>[] }) => {
     const app = await openApp(browser!, { skin: REFINED, theme: 'light', width: 1280 }, FIXTURE);
@@ -420,7 +420,7 @@ describe('a passive reread of the Finished fold', () => {
     return app;
   };
 
-  it('keeps the rows already drawn until the refill lands, and says nothing', async () => {
+  it('keeps the rows already drawn until the next page lands, and says nothing', async () => {
     const held: (() => void)[] = [];
     const { ctx, page, errors, send } = await open({ held });
     try {
@@ -487,20 +487,20 @@ describe('a passive reread of the Finished fold', () => {
       page.on('request', (r) => {
         if (r.url().includes('/api/runs/find') && r.url().includes('beforeId=')) nextPageAsked.push(new URL(r.url()).searchParams.get('beforeId') ?? '');
       });
-      // The refill is the one read behind a cursor from here; its answer is awaited, so the end state is taken after it landed.
-      const refillAnswered = page.waitForResponse((r) => r.url().includes('/api/runs/find') && r.url().includes('beforeId='), { timeout: 30_000 });
-      refillAnswered.catch(() => undefined); // a case that fails earlier never awaits it: no unhandled rejection from its timeout
-      // One live run leaves: the programme's open-run key moves, and the fold re-reads the first closed page, then its refill.
+      // The next page is the one read behind a cursor from here; its answer is awaited, so the end state is taken after it landed.
+      const nextPageAnswered = page.waitForResponse((r) => r.url().includes('/api/runs/find') && r.url().includes('beforeId='), { timeout: 30_000 });
+      nextPageAnswered.catch(() => undefined); // a case that fails earlier never awaits it: no unhandled rejection from its timeout
+      // One live run leaves: the programme's open-run key moves, and the fold re-reads the first closed page, then the next one.
       send('/ws/fleet', { type: 'runs', runs: LIVE.slice(1), stallQuietMs: 2 * H });
       for (let i = 0; i < 400 && held.length === 0; i++) await new Promise((r) => setTimeout(r, 25));
-      expect(held.length, 'the refill page was asked for, and is held').toBeGreaterThan(0);
-      // The first page has landed; the refill has not. Give the draw a few frames, then look.
+      expect(held.length, 'the next page was asked for, and is held').toBeGreaterThan(0);
+      // The first page has landed; the next page has not. Give the draw a few frames, then look.
       await page.evaluate(async () => { for (let i = 0; i < 6; i++) await new Promise((r) => requestAnimationFrame(() => r(null))); });
       const between = await record();
-      expect(await rows(), 'the rows drawn stay drawn until the refill lands').toBeGreaterThanOrEqual(60);
-      expect(between.gone, 'none of the drawn rows went while the refill is held').toEqual([]);
+      expect(await rows(), 'the rows drawn stay drawn until the next page lands').toBeGreaterThanOrEqual(60);
+      expect(between.gone, 'none of the drawn rows went while the next page is held').toEqual([]);
       for (const go of held.splice(0)) go();
-      await refillAnswered;
+      await nextPageAnswered;
       // The answer is in; give its draw and its effects a few frames, then look.
       await page.evaluate(async () => { for (let i = 0; i < 6; i++) await new Promise((r) => requestAnimationFrame(() => r(null))); });
       await page.waitForFunction(() => document.querySelector('.prc-fold-body .prc-more')?.getAttribute('aria-busy') !== 'true'

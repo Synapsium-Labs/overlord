@@ -319,9 +319,10 @@ export function RunsPanel({
   //
   // A SHRINK THAT REMOVES A FOCUSED SHOW MORE (desktop polish task 6e). A reread with no press can answer fewer runs, or fail, and
   // so take the button away while it holds the focus. The button's ref is a stable callback that sees it detach before React
-  // removes it, while it is still the active element, and records that the focus left with it. That record is consumed in the
-  // very commit that made it, before any input can move the focus: by the layout effect when no press is recorded, else by
-  // `settle`, the one decider of a recorded press, which reads and clears it first. The focus goes to the nearest control the
+  // removes it, while it is still the active element, and records that the focus left with it. With no press recorded, the
+  // layout effect of that commit consumes the record. With a press recorded, `settle`, the one decider of a recorded press,
+  // reads and clears it first, when that press settles; the button stays while its page is awaited, and a fold that closes or
+  // a reread that fails settles the press in the commit that removed the button. The focus goes to the nearest control the
   // Finished section still has (`focusSurvivor`): Try again on the failed line, else the last drawn row's link, else the fold's
   // toggle. A focus that was anywhere else when the button went never sets the record, so it is never moved.
   //
@@ -378,7 +379,7 @@ export function RunsPanel({
     if (moreLeftFocused.current && pressedAt.current === null) { moreLeftFocused.current = false; focusSurvivor(); }
   });
   // One decision for a press that is drawn: the effect and a later press both settle through it. It reads and clears the record
-  // that Show more left holding the focus, so the record never outlives the commit that made it.
+  // that Show more left holding the focus, so the record never outlives the press it waited with.
   const settle = (from: number): void => {
     const left = moreLeftFocused.current;
     moreLeftFocused.current = false;
