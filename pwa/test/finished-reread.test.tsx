@@ -45,9 +45,9 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import type { RunFindQuery, RunHit, RunSummary } from '../../shared/api';
-import { useProgrammeRuns, type ProgrammeRunsView } from '../src/ledgers/ProgrammeRuns';
+import { CLOSED_PAGE, useProgrammeRuns, type ProgrammeRunsView } from '../src/ledgers/ProgrammeRuns';
 import { RunsPanel } from '../src/ledgers/RunsPanel';
-import { CLOSED_FAILED, READING_MORE } from '../src/ledgers/runsClaimsWords';
+import { CLOSED_FAILED, READING_MORE, moreShownWords } from '../src/ledgers/runsClaimsWords';
 import type { FindReader } from '../src/screens/useRunList';
 import type { ProgrammesReader } from '../src/screens/usePrograms';
 
@@ -116,6 +116,14 @@ type Fake = ReturnType<typeof fakeFind>;
 const answerOk = (c: FindCall, ids: readonly number[], next: Cursor | null): Promise<void> =>
   act(async () => { c.resolve({ ok: true, exact: null, runs: ids.map(hit), reviewsOf: [], next }); });
 const answerFail = (c: FindCall): Promise<void> => act(async () => { c.reject(new TypeError('offline')); });
+/** Answers a read as the real `find` does (`runFind` in `server/src/coord/runFind.ts`): at most a page of runs after the read's
+ *  cursor, and a next cursor only when more runs remain past them (it reads one more than its limit to know). */
+async function answerAsFind(c: FindCall, all: readonly number[]): Promise<void> {
+  expect(c.q.limit).toBe(CLOSED_PAGE);
+  const from = c.q.beforeId === undefined ? 0 : all.indexOf(c.q.beforeId) + 1;
+  const ids = all.slice(from, from + CLOSED_PAGE);
+  await answerOk(c, ids, from + CLOSED_PAGE < all.length ? cursorAt(ids.at(-1)!) : null);
+}
 
 // ---------------------------------------------------------------- the harness: the real hook and the real panel
 
@@ -426,35 +434,90 @@ describe.each(TRIGGERS)('Finished reread: $name', (trigger) => {
       expect(drawnIds()).toEqual(full.slice(0, 60));
     });
 
-    it('R4: 150 drawn over three pages, one reread: exactly two next-page reads, from the 50th and the 100th run, and the drawn rows never fall below 150', async () => {
+    // Fix round 2 (review 5896 F1, F2). Every page is a real `find` page (`answerAsFind`): at most 50 runs, a cursor only when more
+    // remain. The 150 runs before the reread are three full pages, the third with no cursor. When a run leaves the live frame the
+    // closed runs are 151, so the reread's pages are 50, 50, 50 with a cursor, and 1: the third page brings the measured runs to
+    // the 150 that were exposed while the oldest drawn run (51) is still unread. Each answered boundary records the cursor read,
+    // the previously drawn runs not drawn, the drawn count and the carried count, so the read sequence and the rows are measured
+    // apart. The cursors are the panel's auto-load's own, identical on the base (measured there with this same case).
+    it('R4: 150 drawn over three real pages, one reread: the base\'s next-page reads and cursors, and every drawn run stays drawn at each answer', async () => {
       const big = range(200, 51);
       const s = await start(trigger, big.slice(0, 50), cursorAt(big[49]!));
       await drawAll(s, [big.slice(50, 100), big.slice(100)]);
       expect(drawnIds(), 'all 150 drawn before the reread').toEqual(big);
+      expect(s.find.nextReads(), 'two next-page reads drew them').toEqual([big[49], big[99]]);
       const full = [...trigger.top, ...big];
       const reads = s.find.nextReads().length;
-      const low = watchDrawn();
+      const present = watchPresent(big);
       const said = sayings();
+      const boundaries: { read: number | undefined; missing: number[]; drawn: number; carried: number }[] = [];
+      const answered = (read: number | undefined): void => {
+        const here = new Set(drawnIds());
+        boundaries.push({ read, missing: big.filter((id) => !here.has(id)), drawn: here.size, carried: carriedOf(latest!) });
+      };
       await s.reread();
-      const page1 = full.slice(0, 50);
-      await answerOk(s.find.take(), page1, cursorAt(page1[49]!));
-      expect.soft(drawnIds().length, 'at the first page\'s answer').toBeGreaterThanOrEqual(150);
-      const cursors: (number | undefined)[] = [];
-      const pages = [full.slice(50, 100), full.slice(100)];
-      for (let i = 0; s.find.pending() > 0; i++) {
+      const first = s.find.take();
+      expect(first.nextPage, 'the reread reads the first page again').toBe(false);
+      await answerAsFind(first, full);
+      answered(undefined);
+      while (s.find.pending() > 0) {
         const c = s.find.take();
         expect(c.nextPage).toBe(true);
-        cursors.push(c.q.beforeId);
-        const ids = pages[i]!;
-        await answerOk(c, ids, i === 0 ? cursorAt(ids.at(-1)!) : null);
+        await answerAsFind(c, full);
+        answered(c.q.beforeId);
       }
       await act(async () => {});
-      expect(cursors, 'the 50th and the 100th run, as on main').toEqual([full[49], full[99]]);
-      expect(s.find.nextReads().length - reads, 'and no read after').toBe(2);
-      expect(s.find.pending()).toBe(0);
+      expect(s.find.pending(), 'no read after the last answer').toBe(0);
+      const k = trigger.top.length;
+      // The read sequence alone: the cursor of each next-page read, in order.
+      expect.soft(boundaries.slice(1).map((b) => b.read), 'the next-page reads, by cursor')
+        .toEqual(k === 1 ? [full[49], full[99], full[149]] : [full[49], full[99]]);
+      expect.soft(s.find.nextReads().length - reads, 'and no other read').toBe(k === 1 ? 3 : 2);
+      // The rows alone, at every answered boundary: nothing drawn before is missing, and the carry shrinks as pages prove it.
+      expect.soft(boundaries.map((b) => b.missing), 'no previously drawn run is missing at any answer').toEqual(boundaries.map(() => []));
+      expect.soft(boundaries.map((b) => b.drawn), 'drawn at each answer').toEqual(k === 1 ? [151, 151, 151, 151] : [150, 150, 150]);
+      expect.soft(boundaries.map((b) => b.carried), 'carried at each answer').toEqual(k === 1 ? [101, 51, 1, 0] : [100, 50, 0]);
+      expect.soft(present.missing(), 'and at no DOM change between them').toEqual([]);
+      // The final answer: exactly what the new read measured.
       expect(drawnIds(), 'the final rows are the measured ones').toEqual(full);
-      expect(low.lowest(), 'the drawn rows never fall below the 150').toBeGreaterThanOrEqual(150);
-      expect(said).toEqual([]);
+      expect(said, 'nothing is announced').toEqual([]);
+    });
+
+    it('R6: 120 drawn of 150 held (170 closed): the base\'s reads; on Refresh the carry ends on a page with a cursor, and a run still carried reads nothing', async () => {
+      // Review 5896 F4, schedule (e). 170 closed; 120 drawn of 150 held, the third page with a cursor. On Refresh the reread's
+      // third page proves the last carried runs with 20 still unread: the carry ends there, and the measured 150 exceed the 120
+      // drawn, so no page is read after it. When a run leaves the live frame the third page leaves the oldest held run (51)
+      // unread: it stays carried, below the drawn rows, and justifies no read (the auto-load counts measured rows only).
+      const all = range(220, 51);
+      const s = await start(trigger, all.slice(0, 50), cursorAt(all[49]!));
+      for (let n = 0; n < 10 && drawnIds().length < 120; n++) {
+        fireEvent.click(more());
+        while (s.find.pending() > 0) await answerAsFind(s.find.take(), all);
+      }
+      expect(drawnIds(), '120 drawn').toEqual(all.slice(0, 120));
+      expect(exposedIds(latest!), '150 held').toEqual(all.slice(0, 150));
+      const full = [...trigger.top, ...all];
+      const reads = s.find.nextReads().length;
+      const before = all.slice(0, 120 - trigger.top.length);
+      const present = watchPresent(before);
+      await s.reread();
+      await answerAsFind(s.find.take(), full);
+      const cursors: (number | undefined)[] = [];
+      while (s.find.pending() > 0) {
+        const c = s.find.take();
+        cursors.push(c.q.beforeId);
+        await answerAsFind(c, full);
+      }
+      await act(async () => {});
+      const k = trigger.top.length;
+      expect(cursors, 'the reads the base makes: the 50th and the 100th run').toEqual([full[49], full[99]]);
+      expect(s.find.nextReads().length - reads, 'no read after the third page').toBe(2);
+      expect(s.find.pending()).toBe(0);
+      expect(latest!.closed.kind === 'ok' && latest!.closed.next !== null, 'a next page remains').toBe(true);
+      expect(carriedOf(latest!), k === 1 ? 'the unread oldest run stays carried' : 'every carried run is proven: nothing is carried').toBe(k);
+      expect(exposedIds(latest!), 'the measured 150, then the carried').toEqual([...full.slice(0, 150), ...all.slice(150 - k, 150)]);
+      expect(present.missing(), 'no drawn run left at any DOM change').toEqual([]);
+      expect(drawnIds()).toEqual(full.slice(0, 120));
     });
   });
 
@@ -554,7 +617,7 @@ describe('the hook alone (another tab)', () => {
 });
 
 describe('the carry', () => {
-  it('F3: a read that reaches the carry target resolves the carry even with a next page; a run it left out is gone', async () => {
+  it('F3: a carried run the pages have not returned stays carried while a next page remains, though the count is reached; the page that answers the end drops it', async () => {
     const held = range(250, 151);
     const s = await start(REFRESH, held.slice(0, 50), cursorAt(held[49]!));
     fireEvent.click(more());
@@ -573,15 +636,27 @@ describe('the carry', () => {
     const page = s.find.take();
     expect(page.nextPage).toBe(true);
     expect(page.q.beforeId).toBe(held[49]);
-    // 50 runs and a next page, but the run at index 50 (id 200) was removed and an older run (id 150) came in.
+    // 50 runs and a next page, but the run at index 50 (id 200) was removed and an older run (id 150) came in: the measured runs
+    // reach the 100 exposed before, yet run 200 is not proven, so it stays carried (fix round 2: a count proves no run).
     const answered = [...held.slice(51), 150];
     await answerOk(page, answered, cursorAt(150));
     await act(async () => {});
     expect(s.find.nextReads().length - reads, 'exactly one next-page read').toBe(1);
-    expect(s.find.pending()).toBe(0);
-    expect(exposedIds(latest!), 'exactly the measured 100: the removed run is gone').toEqual([...held.slice(0, 50), ...answered]);
-    expect(carriedOf(latest!), 'the measured runs reached the target: nothing is carried').toBe(0);
-    expect(drawnIds()).toEqual(exposedIds(latest!).slice(0, 60));
+    expect(s.find.pending(), 'and no other: 60 drawn < 100 measured, and the carried run counts for no read').toBe(0);
+    expect(exposedIds(latest!), 'the measured 100, then run 200, still carried').toEqual([...held.slice(0, 50), ...answered, 200]);
+    expect(carriedOf(latest!)).toBe(1);
+    expect(drawnIds()).toEqual(held.slice(0, 60));
+    // Two presses reach the measured 100, so the panel reads the next page; it answers the end, which proves run 200 gone.
+    fireEvent.click(more());
+    fireEvent.click(more());
+    expect(s.find.pending(), 'the panel reads one page (100 drawn >= 100 measured)').toBe(1);
+    const last = s.find.take();
+    expect(last.q.beforeId).toBe(150);
+    await answerOk(last, [149], null);
+    expect(s.find.nextReads().length - reads, 'two next-page reads in all').toBe(2);
+    expect(carriedOf(latest!), 'the end of the pages is measured: nothing is carried').toBe(0);
+    expect(exposedIds(latest!), 'exactly the measured 101: the removed run is gone').toEqual([...held.slice(0, 50), ...answered, 149]);
+    expect(document.querySelector('.prc-fold-body li[data-run="200"]'), 'run 200 is not drawn').toBeNull();
   });
 
   it('F8: a new run pushing one old run off a first page of the same length keeps that run drawn until the pages prove it', async () => {
@@ -607,6 +682,55 @@ describe('the carry', () => {
     expect(present.missing(), 'no old row left the drawn list at any DOM change').toEqual([]);
     expect(low.lowest()).toBeGreaterThanOrEqual(50);
     expect(drawnIds(), 'final: 51 drawn').toEqual([300, ...old]);
+  });
+
+  it('F1 with a press: 25 runs leave the live frame, a press draws 20 carried rows, and a page that reaches the old count with a cursor takes none of them away', async () => {
+    // Review 5896 F1, the correctness lens's variant. 100 closed, all drawn (two real pages). 25 runs leave the live frame, so
+    // the closed runs are 125: the reread's first page holds the 25 new and 25 old with a cursor, and 75 old are carried. The
+    // auto-load reads the second page (100 drawn >= 50 measured). Show more is focused and pressed while that page is out: it
+    // draws 20 carried rows at once and says so. The second page brings the measured runs to 100, the count exposed before,
+    // with a cursor (25 remain): the 20 rows the press drew must stay drawn until the third page proves them.
+    const leaving = range(325, 301);
+    const trigger: Trigger = { name: '25 runs leave', live: leaving.map(live), top: leaving };
+    const old = range(200, 101);
+    const s = await start(trigger, old.slice(0, 50), cursorAt(old[49]!));
+    for (let n = 0; n < 10 && moreButton() !== null; n++) {
+      fireEvent.click(more());
+      while (s.find.pending() > 0) await answerAsFind(s.find.take(), old);
+    }
+    expect(drawnIds(), 'all 100 drawn').toEqual(old);
+    const full = [...leaving, ...old];
+    const reads = s.find.nextReads().length;
+    // 100 are shown, so the 25 new runs on top push the 25 oldest below the fold, as on the base once its pages are read: the
+    // first watch is of the 75 that stay within the 100 shown.
+    const present = watchPresent(old.slice(0, 75));
+    await s.reread();
+    await answerAsFind(s.find.take(), full);
+    expect.soft(drawnIds(), 'the 25 new on top and the 75 newest old: nothing within the 100 shown leaves').toEqual(full.slice(0, 100));
+    expect(s.find.pending(), 'the auto-load reads the second page').toBe(1);
+    const second = s.find.take();
+    const said = sayings();
+    more().focus();
+    fireEvent.click(more());
+    await act(async () => {}); // the status region's observer reports on a microtask
+    expect(drawnIds(), 'the press draws 20 carried rows at once: 120 of the 125 exposed').toEqual(full.slice(0, 120));
+    expect(said, 'the press says what it drew').toEqual([moreShownWords(20)]);
+    const pressed = watchPresent(full.slice(0, 120));
+    await answerAsFind(second, full);
+    expect.soft(drawnIds(), 'at the second page\'s answer the 120 stay drawn').toEqual(full.slice(0, 120));
+    expect.soft(carriedOf(latest!), 'the 25 runs the pages have not returned stay carried').toBe(25);
+    expect(s.find.pending(), 'the auto-load reads the third page (120 drawn >= 100 measured)').toBe(1);
+    const third = s.find.take();
+    await answerAsFind(third, full);
+    await act(async () => {});
+    expect(s.find.pending()).toBe(0);
+    expect(s.find.nextReads().slice(reads), 'the base\'s two reads, from the 50th and the 100th run').toEqual([full[49], full[99]]);
+    expect(present.missing(), 'no old row within the 100 shown left the drawn list at any DOM change').toEqual([]);
+    expect(pressed.missing(), 'no row the press drew left the drawn list at any DOM change').toEqual([]);
+    expect(drawnIds(), 'final: the measured 125, 120 drawn').toEqual(full.slice(0, 120));
+    expect(carriedOf(latest!)).toBe(0);
+    expect(said, 'nothing more is said').toEqual([moreShownWords(20)]);
+    expect(document.activeElement, 'the focus stays on Show more, which stays').toBe(more());
   });
 
   it('F5 measurement: 70 drawn, a new run on top of 49 old with a next page: no old row leaves (final 71)', async () => {
