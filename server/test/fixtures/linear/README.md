@@ -53,7 +53,7 @@ the HTTP status, every response header in the order Linear sent it, the parsed `
 | `error-graphql-validation-milestone-creator` | FX2: `changedMilestones` as merged before D-8407, selecting a milestone `creator` | the document before D-8407 |
 | `error-project-name-too-long` | FX2: a project name of 85 characters | `LINEAR_HIERARCHY_DOCUMENTS.projectCreate` |
 | `read-{changed-projects,changed-milestones,changed-issues,team-open-issues}-constructed`, `mutation-{initiative-to-project-delete,project-update}-constructed` | **constructed, not recorded**: the six hierarchy documents FX2 did not record (D-8180), see below | `LINEAR_HIERARCHY_DOCUMENTS.<name>` |
-| `read-attachments-for-url-constructed` | **constructed, not recorded** (D-8808): awaits the operator's one live capture. Its `attachmentsForURL(url)` answer shape (a connection of attachments, each with `issue { id identifier team { key } }`) is an accepted schema assumption, never measured | `LINEAR_HIERARCHY_DOCUMENTS.attachmentsForUrl` |
+| `read-attachments-for-url-constructed` | **constructed, not recorded** (D-8808). Its `attachmentsForURL(url)` answer shape (a connection of attachments, each with `issue { id identifier team { key } }`) was an accepted schema assumption; the one live capture has since answered in that shape, and its answers are the live fixture `../linking/attached-issues-live.json` (see below) | `LINEAR_HIERARCHY_DOCUMENTS.attachmentsForUrl` |
 
 ## What the fixtures show
 
@@ -176,7 +176,7 @@ replaced by a recorded `mutation-attachment-link-url.json` against a throwaway i
 
 ## The constructed hierarchy answers
 
-`read-attachments-for-url-constructed.json` (D-8808, the team link's attached-issues read) is a seventh: it was written when no session may call Linear, and the read is not called until the operator gives the go for one live capture of its answer. Its answer shape is an assumption about Linear's `attachmentsForURL` query that no capture has measured, so its `AWAITING_RECAPTURE` row stays until a recording replaces it.
+`read-attachments-for-url-constructed.json` (D-8808, the team link's attached-issues read) is a seventh: it was written when no session may call Linear, before the operator's go for one live capture of the read's answer. That capture has been taken (#3123), through its door, which scrubs every value to a stand-in and keeps no headers, no clock and no failure text. Its answers are recorded as the read's live fixture, `../linking/attached-issues-live.json`, whose own fields say how its stand-ins were mapped to this directory's vocabulary. They answered in the shape this file assumes. They are not a record of this directory, though: the capture kept none of a record's headers or clock, and every call it made succeeded. So this file stays, for the read's failure cases, and so does its `AWAITING_RECAPTURE` row.
 
 Six hierarchy `*-constructed.json` files (D-8180) are **not recorded**: the documents FX2 did not record (above). The
 22 constructed files D-8180 landed, one for each of the 21 `LINEAR_HIERARCHY_DOCUMENTS` and the directory's page of

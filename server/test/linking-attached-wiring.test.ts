@@ -28,10 +28,11 @@ const PROJECT = 'demo';
 const SESSION = 'demo-quiet-basin';
 /** The capture's two workspaces, as fixture slots: `workspace-1` and `workspace-2`, each with a key built at run time. */
 const SLOTS = [
-  { id: '00000000-0498-4000-8000-0000000000a1', urlKey: 'ws-one', name: 'Workspace One', key: `lin_api_${'a'.repeat(40)}` },
-  { id: '00000000-0498-4000-8000-0000000000a2', urlKey: 'ws-two', name: 'Workspace Two', key: `lin_api_${'b'.repeat(40)}` },
+  { id: '00000000-0000-4000-8000-0000000000a1', urlKey: 'ws-one', name: 'Workspace One', key: `lin_api_${'a'.repeat(40)}` },
+  { id: '00000000-0000-4000-8000-0000000000a2', urlKey: 'ws-two', name: 'Workspace Two', key: `lin_api_${'b'.repeat(40)}` },
 ] as const;
-const teamId = (slot: number, i: number): string => `00000000-0498-4000-8000-0000000b${slot}0${String(i).padStart(2, '0')}`;
+/** A team's fixture UUID (kind word 1): serial `<slot><i>` in hex, so `10`..`1a` and `20`..`26`. */
+const teamId = (slot: number, i: number): string => `00000000-0001-4000-8000-0000000000${slot}${i.toString(16)}`;
 
 interface Rig { coord: CoordStore; watcher: FleetWatcher; asked: { slot: number; url: string }[] }
 
