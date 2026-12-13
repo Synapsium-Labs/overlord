@@ -341,8 +341,12 @@ export function RunsPanel({
   // A PRESS BETWEEN A PAGE'S DRAW AND ITS EFFECTS (desktop polish task 6f). A page answer draws its rows in one task and runs its
   // effects in a later one, so a press can land between them. That press first settles the press before it, saying what that one
   // drew, and then records its own. An effect skips a press its render has not drawn yet; the render that draws it settles it.
+  //
+  // A CARRIED ROW MAKES NO PRESS ELIGIBLE (review 5899 K2). Whether a press waits on a page, and whether a press after a failed
+  // page does nothing, are decided on the measured rows, as the auto-load is, so a press during a carry is taken or refused
+  // exactly when the base took or refused it, and a taken press never brings a page read the base would not make.
   const moreToCome = held !== null && (shown < table.finished.length || held.next !== null);
-  const waitingOnPage = isOpen && held !== null && held.next !== null && held.more !== 'failed' && shown > table.finished.length;
+  const waitingOnPage = isOpen && held !== null && held.next !== null && held.more !== 'failed' && shown > measuredRows;
   const [moreSaid, setMoreSaid] = useState<{ readonly n: number; readonly text: string } | null>(null);
   const saidCount = useRef(0);
   const sayMore = (text: string | null): void => setMoreSaid(text === null ? null : { n: ++saidCount.current, text });
@@ -390,7 +394,9 @@ export function RunsPanel({
       // The rows a press drew from what was held before its page failed stay drawn, and are said (review 5061 R3-F1).
       const drew = isOpen ? drawnCount - from : 0;
       sayMore(drew > 0 ? moreShownWords(drew) : null);
-      if (left) focusSurvivor();
+      // This runs in the passive effect after the commit that removed Show more, so a focus already moved to another control in
+      // between stays there (review 5899 F4).
+      if (left && onPage()) focusSurvivor();
       return;
     }
     const added = drawnCount - from;
@@ -410,7 +416,7 @@ export function RunsPanel({
     settle(press.from);
   }, [waitingOnPage, pageFailed, isOpen, drawnCount, heldCount, shown]);
   const pressMore = (): void => {
-    if (waitingOnPage || (pageFailed && shown >= heldCount)) return;
+    if (waitingOnPage || (pageFailed && shown >= measuredRows)) return;
     // A press still recorded here, with this render not waiting on its page, is drawn but unsettled: settle it first, with the
     // values its own effect would read (this render's).
     if (pressedAt.current !== null) settle(pressedAt.current.from);

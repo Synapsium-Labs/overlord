@@ -58,7 +58,9 @@ const cursorOf = (next: unknown): Cursor | null =>
  *  new runs on top can bring the measured runs to the number exposed before while older drawn runs are still unread (review 5896
  *  F1). A failed page keeps it. */
 interface Carry { readonly rows: readonly RunHit[] }
-interface Held { readonly slug: string; readonly read: ClosedRead; readonly carry: Carry | null }
+/** `epoch` is the read whose first page this chain of pages starts from: a page is read only from a cursor of the current read's
+ *  own chain (review 5899 F1). */
+interface Held { readonly slug: string; readonly read: ClosedRead; readonly carry: Carry | null; readonly epoch: number }
 
 const LOADING: ClosedRead = { kind: 'loading' };
 const FAILED: ClosedRead = { kind: 'failed' };
@@ -82,7 +84,7 @@ function withCarry(measured: readonly RunHit[], carry: Carry): { readonly runs: 
  *  first read keeps nothing it cannot draw and says so; a failed next page keeps the pages held and the carry, and says so
  *  beside Show more. */
 function useClosedWaves(slug: string, key: string, read: FindReader): { read: ClosedRead; retry: () => void; more: () => void } {
-  const [state, setState] = useState<Held>({ slug, read: LOADING, carry: null });
+  const [state, setState] = useState<Held>({ slug, read: LOADING, carry: null, epoch: 0 });
   const [attempt, setAttempt] = useState(0);
   const current = useRef(state);
   current.current = state;
@@ -94,7 +96,7 @@ function useClosedWaves(slug: string, key: string, read: FindReader): { read: Cl
       (a) => {
         if (!live || mine !== epoch.current) return;
         setState((s) => {
-          if (!Array.isArray(a.runs)) return { slug, read: FAILED, carry: null };
+          if (!Array.isArray(a.runs)) return { slug, read: FAILED, carry: null, epoch: mine };
           const answered = a.runs;
           const next = cursorOf(a.next);
           const prev = s.slug === slug && s.read.kind === 'ok' ? (s.carry === null ? s.read.runs : withCarry(s.read.runs, s.carry).runs) : null;
@@ -102,10 +104,10 @@ function useClosedWaves(slug: string, key: string, read: FindReader): { read: Cl
           // Runs exposed before that this page leaves out, with a next page still to read: carried, not yet proven gone.
           const rows = prev === null ? [] : prev.filter((r) => !ids.has(r.id));
           const carry = prev !== null && next !== null && rows.length > 0 ? { rows } : null;
-          return { slug, read: { kind: 'ok', runs: answered, next, more: 'idle' }, carry };
+          return { slug, read: { kind: 'ok', runs: answered, next, more: 'idle' }, carry, epoch: mine };
         });
       },
-      () => { if (live && mine === epoch.current) setState({ slug, read: FAILED, carry: null }); },
+      () => { if (live && mine === epoch.current) setState({ slug, read: FAILED, carry: null, epoch: mine }); },
     );
     return () => { live = false; };
   }, [slug, key, attempt, read]);
@@ -113,11 +115,14 @@ function useClosedWaves(slug: string, key: string, read: FindReader): { read: Cl
   const more = useCallback(() => {
     const held = current.current;
     if (held.slug !== slug || held.read.kind !== 'ok' || held.read.next === null || held.read.more === 'reading') return;
+    // While a re-read's first page is out, the cursor held is the superseded chain's: no page is read from it. The first page
+    // brings this read's own cursor, and the panel's auto-load reads from it then (review 5899 F1).
+    if (held.epoch !== epoch.current) return;
     const { next } = held.read;
-    const mine = epoch.current;
+    const mine = held.epoch;
     const land = (r: (prev: Ok, carry: Carry | null) => { read: ClosedRead; carry: Carry | null }): void => {
       if (mine !== epoch.current) return;
-      setState((s) => (s.slug === slug && s.read.kind === 'ok' ? { slug, ...r(s.read, s.carry) } : s));
+      setState((s) => (s.slug === slug && s.read.kind === 'ok' ? { ...s, ...r(s.read, s.carry) } : s));
     };
     land((p, carry) => ({ read: { ...p, more: 'reading' }, carry }));
     read({ program: slug, scope: 'closed', limit: CLOSED_PAGE, beforeAt: next.beforeAt, beforeId: next.beforeId }).then(
