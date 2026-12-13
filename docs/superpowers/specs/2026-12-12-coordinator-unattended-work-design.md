@@ -1,6 +1,6 @@
 # Coordinator unattended work: renewal keeps momentum, a turn-close check and a stall-watch lane
 
-**Spec** · 2026-12-12 · Status: Proposed (revision 2) · Owner: the coordinator · Linear: none · Related:
+**Spec** · 2026-12-12 · Status: Approved (revision 2, by the operator on 2026-12-13; Q1 to Q4 and Q6 ruled, Q5 under discussion) · Owner: the coordinator · Linear: none · Related:
 [coordinator autonomy](2026-11-09-coordinator-autonomy-default-design.md),
 [worker stall watch](2026-09-29-worker-stall-watch-design.md),
 [stall watch settings](2026-10-05-stall-watch-settings-design.md),
@@ -45,8 +45,9 @@ This spec now fixes that in four parts, recommended in this order:
 
 Plans must be able to say what is ready (§12). An acceptance measure for resumption is added (§13).
 
-The reader must check §1.3 (the diagnosis), §9 and §10 (what changes for renewal and compaction), and the six points
-under "Waiting on you". Q4 amends the approved Overlord spec.
+The reader must check §1.3 (the diagnosis), §9 and §10 (what changes for renewal and compaction), and "Where things
+stand": the operator approved revision 2 on 2026-12-13 and ruled Q1 to Q4 and Q6; Q1 departs from the recommendation
+(every plan fully phased, §3.2 and §12.1), and Q5 is still under discussion. Q4 amends the approved Overlord spec.
 
 ## 1. Context
 
@@ -269,7 +270,9 @@ A plan with no current phase has no ready step: that is a plan with no phases, a
 or empty. Its candidates read `unsequenced`, and those in an active epic carry the sub-word `active-epic`, counted,
 never ready (§3.2, Q1). While a candidate is left, such a programme's resumption reads unmeasured, never a pass
 (§13), and its wake asks for a phase, not a ready list (§10.4). With no candidate left it has no work: its reading is
-`read`, its counts 0, and no unmeasured word is written (Table 9b).
+`read`, its counts 0, and no unmeasured word is written (Table 9b). Every plan must be fully phased (the operator's
+Q1 ruling, §12.1): a candidate in no live phase reads `unsequenced` in any plan, current phase or not, and is a gap the
+coordinator closes, which the card, the wake and R4 name (§3.2).
 
 ```mermaid
 flowchart TD
@@ -367,8 +370,29 @@ are all finished or empty. Neither has a declared next step, and treating every 
 every backlog ticket an alert. So their candidates read `unsequenced`, never ready, as every ticket in no live phase
 does. Those in an `active` epic (one some run has already started) carry the sub-word `active-epic` and are counted on
 the programme row (`unsequencedActiveEpic`, Table 9b), so the shadow record still shows how many a default order
-would have raised. They open no episode, so no consumer of §3's one reader sees them as ready. If the operator rules
-Q1's default order instead, `readyStepsOf` alone changes to answer them ready.
+would have raised. They open no episode, so no consumer of §3's one reader sees them as ready.
+
+**Every plan fully phased (Q1, ruled by the operator on 2026-12-13).** A plan is fully phased when no candidate (§3.1)
+reads `unsequenced`, that is, when a live phase references every one of them. The ruling makes an unsequenced
+candidate a gap to close, never a resting state, in every plan. It changes no class: an unsequenced candidate is still
+never ready, and the current phase's tickets stay ready while gaps remain elsewhere, so one stray follow-up filed
+without a phase does not hide the steps a phase already declares. What it adds is that the gap is said, by the readers
+this section already feeds, keyed on the programme row's `unsequenced` count above 0 (Table 9b), with or without a
+current phase:
+
+- the card's item 4 names the count and the door that closes it (`plan phase-ref`, op `add`; §10.1);
+- the phase wake asks for it, at most once a generation (§10.4);
+- R4 counts the programme's starts while the gap stands, beside its starts with no current phase (§13);
+- the turn-close check's step 3 says to phase every unsequenced ticket, and a ticket filed for next work is phased in
+  the same turn (§12.1).
+
+A start's resumption is still measured on the current phase's ready steps while one stands: a gap elsewhere makes no
+start unmeasured, because the steps the coordinator declared are a fair test of whether it moved them. Only "no
+current phase" with a candidate left reads `unmeasured: no-current-phase`, as below.
+
+The plans that exist on the day the waves land are phased once, by each programme's coordinator, through the existing
+phase doors: the one-off chore the operator accepted with this answer (Table 18). It is each coordinator's own act on
+its own plan, and no wave does it for them.
 
 Every reader that depends on the phase keys on this one condition, "no current phase", read from the phases U0's
 `workMapFacts.ts#workMapFactsOf` gathers, never on "no phases": `readyStepsOf`'s `hasCurrentPhase`, the
@@ -1625,7 +1649,10 @@ order:
    (§12.1), and saying that the programme's resumption reads `unmeasured: no current phase` until one is declared
    (§13). "No current phase" covers a plan with no phases and one whose phases are all finished or empty; either
    counts here only while a candidate is left (§3.2). A plan with no current phase and no candidate left has no work:
-   no line, and its reading is `read`, count 0 (Table 9b). This item reads the
+   no line, and its reading is `read`, count 0 (Table 9b). With a current phase standing and candidates in no live
+   phase (`unsequenced` above 0), one line instead names their count and the door that phases them (`plan phase-ref`,
+   op `add`), because every plan must be fully phased (Q1, §3.2); that line says nothing about resumption, which the
+   current phase still measures. This item reads the
    current phase through U0's reader (`workMapFacts.ts#workMapFactsOf`), never a judgement of its own, so it lands with
    item 3 (R1), not with items 1 and 2.
 
@@ -1728,7 +1755,11 @@ Rules:
   `hasCurrentPhase` false: no phases, or every phase finished or empty) and at least one candidate in an active epic
   (`unsequencedActiveEpic` above 0), and the block holds no ready step, the wake still fires, at most once a generation across every edge and compaction (its notice keyed
   `wake:<genId>:phase`). The typed text is the same row; the card's item 4 is what it points at, so it asks for a phase
-  declaration, the act that makes work ready, not a ready list. §13 counts these wakes.
+  declaration, the act that makes work ready, not a ready list. §13 counts these wakes. Because every plan must be
+  fully phased (Q1, §3.2), it fires too, on the same key and the same once-a-generation bound, when a current phase
+  stands, the block holds no ready step and candidates sit in no live phase (`unsequenced` above 0): it then asks for
+  them to be phased. When ready steps stand, the ordinary wake already points at the card, whose item 4 names the gap,
+  so no second wake is typed.
 - **Why not reuse the idle nudge's decider.** `decideIdleCompactNudge` is keyed to a compaction notice; this wake is
   keyed to a generation edge. That is a different trigger ("legitimately different", another clock and another key),
   so the wake gets its own decider and shares the idle nudge's hold vocabulary, its reader and its kill switch, never a
@@ -1833,26 +1864,34 @@ characters today, 573 with the clause, under the 600 cap.
 This section answers Q1 and Q2 for the ready list, because §10.1 carries momentum without phases but cannot say what is
 ready without them.
 
-### 12.1 Q1: one declared current phase
+### 12.1 Q1: every plan fully phased (ruled)
 
 | Option | Day one in the largest plan (238 not-started, no phases) | Against |
 |---|---|---|
 | A default order: every not-started ticket of an active epic, in plan order | 238 ready | the noise revision 1 refused: every backlog ticket an alert |
-| Required phasing of the whole plan | nothing ready until 238 tickets are sequenced | a large one-off chore for each programme, and a stale order after |
-| One declared current phase (recommended) | nothing ready until the coordinator names the next steps in one phase; the rest stays unphased | needs one act per programme, which the next-steps block asks for |
+| Required phasing of the whole plan (**ruled by the operator, 2026-12-13**) | nothing ready until 238 tickets are sequenced | a large one-off chore for each programme, and a stale order after |
+| One declared current phase (revision 2's recommendation) | nothing ready until the coordinator names the next steps in one phase; the rest stays unphased | needs one act per programme, which the next-steps block asks for |
 
-*Table 18. Q1's options against the measured plan.*
+*Table 18. Q1's options against the measured plan. The operator ruled required phasing (item 1146).*
 
-- **The rule.** An unphased plan's tickets read `unsequenced` (counted, never ready) until its coordinator declares one
-  phase holding the steps it means to take next, through the existing phase doors (`plan phase-ref`). Other tickets may
-  stay unphased.
+- **The rule.** Every plan is fully phased: a live phase references every candidate (§3.1), through the existing phase
+  doors (`plan phase-ref`). The current phase's tickets are the ready ones (§3.2). A candidate in no live phase reads
+  `unsequenced` (counted, never ready) and is a gap: the card's item 4 names the count and the door, the phase wake asks
+  for it once a generation, and R4 counts the starts while it stands (§3.2, §10.1, §10.4, §13). No door refuses an
+  unphased ticket, and no wave adds a door: the requirement is the coordinator's, made visible and counted.
 - **Meanwhile.** A plan with no current phase (unphased, or every phase finished or empty) has no ready step, and no
   consumer treats it as having one (§3). The lane counts its active-epic candidates as `unsequenced`
   (`unsequencedActiveEpic`, Table 9b) and opens no episode for them. The next-steps block's last line says the plan has
   no current phase, the wake asks for one once a generation (§10.4), and the programme's resumption reads
-  `unmeasured: no current phase`, so such a programme never scores a pass (§13). The turn-close check's step 3 gains "declare one". Notes and `resume` still carry momentum.
-- **Next work is a ticket.** The turn-close reference adds that the next build work goes into the plan as a ticket
-  (`plan ticket-add`), never only as ledger prose, because the ready list can carry only what a ticket carries.
+  `unmeasured: no current phase`, so such a programme never scores a pass (§13). The turn-close check's step 3 gains
+  "phase every unsequenced ticket, and declare the current phase if none stands". Notes and `resume` still carry
+  momentum.
+- **The chore.** The plans standing when the waves land are phased once by their own coordinators, each on its own
+  plan, before U1's shadow record is read (U6): until then their candidates read `unsequenced` and the record counts
+  them. No wave does it for them.
+- **Next work is a ticket, phased.** The turn-close reference adds that the next build work goes into the plan as a
+  ticket (`plan ticket-add`) and is placed in a phase in the same turn (`plan phase-ref`, op `add`), never only as
+  ledger prose, because the ready list can carry only what a phased ticket carries.
 
 ### 12.2 Q2: a block that names a ticket, and the only way to say "this waits"
 
@@ -1874,7 +1913,7 @@ it end turns with ready work.
 | R1, time to resume | from a generation's start (renewal, swap landing, crash restart, wake) or a compaction's end, to the coordinator's first ready-step move in that programme before the session's next start, counted only when the ready count recorded at the start (below) was not 0. A start with a count of 1 or more and no move before the next start is its own share, "no move before the next start": a failure, counted and never dropped. A row with no next start and no move 24 hours after its start (an idle session, a hand-over, an ended programme) is reported as censored, with its age, never as a pass and never as resumed | start kind: renewal against compaction first, then swap, restart, wake; each with its "no move before the next start" share, its censored rows, and its rows whose next start came within 2 minutes, shown apart so a burst of restarts is visible |
 | R2, turns ended with ready work | turn ends of a coordinator where at least one ready step of the programme stood ready at the turn's start (`standsReady`, §3), and the turn made no ready-step move between its start and its end, with the scope stored at its start (below). A recorded explanation (a carry, a block that names a ticket) is itself a move, so "explained" needs no reader of its own. A step handed over to the operator by an item stays ready and is counted, as the lane counts it, though the contract lets that turn end (clause 7 under option C: the step no longer waits on the coordinator); so R2 is read beside the open items that name a step | per coordinator per day; a lower bound on the turns seen, each judged on its start's scope, approximate in two named cases (below) |
 | R3, health beside them | the share of compactions with `steered` and `served`, and probe passes after each start kind (M13) | start kind |
-| R4, programmes with no current phase, and the other unmeasured starts | a coordinator's starts while a bound programme has no current phase and a candidate is left (§3.2; with no candidate left it has no work and reads `read`, count 0, Table 9b): its R1 and R2 read `unmeasured: no current phase` and count toward neither, and the card says so (§10.1 item 4); counted here instead, with the phase-declaration wakes typed (§10.4) and the time from the start to the first phase declared, read from the plan act record (kind `phase-declared`). Starts and spans unmeasured for any other cause are reported here by their word, never as zero | per programme; per unmeasured word |
+| R4, programmes with no current phase, and the other unmeasured starts | a coordinator's starts while a bound programme has no current phase and a candidate is left (§3.2; with no candidate left it has no work and reads `read`, count 0, Table 9b): its R1 and R2 read `unmeasured: no current phase` and count toward neither, and the card says so (§10.1 item 4); counted here instead, with the phase-declaration wakes typed (§10.4) and the time from the start to the first phase declared, read from the plan act record (kind `phase-declared`). Beside them, because every plan must be fully phased (Q1, §3.2), the starts while a current phase stands and candidates sit in no live phase (`unsequenced` above 0 at the start): these stay measured in R1 and R2 and are counted here only as the gap, with its size at the start. Starts and spans unmeasured for any other cause are reported here by their word, never as zero | per programme; per unmeasured word; the phasing gap per programme |
 
 *Table 19. The resumption measures. A ready-step move (§2) acts on a step the span started with: a run opened holding
 one of its tickets or its dispatch, a plan act on one of them in the plan act record (a reference added or removed, a
@@ -2080,11 +2119,11 @@ Each decision is marked Agreed when it follows from a ruling or from the code, a
 | D11 | The Live floor | one shared count; a per-lane count of episodes; a per-lane count of would-be mails across programmes and days | 20 would-be r1 mails (distinct digests) from 3 programmes over 3 days, read per lane through `laneRecordCount` at the two doors that can arm the row, the span a separate fact named in the refusal, landed with the row | Agreed |
 | D12 | The lane's inputs | the lane gathers its own; the judges hand theirs over through a seam; programmes the judges build nothing for read unmeasured | the seam: the judges fill `UnattendedJudged`, keyed by run id, and the same pass fills a bound coordinator's session input before the orphan arm's early returns; the lane gathers nothing the pass already built | Agreed (rulings, review rounds 1 and 2) |
 | D13 | Failed-run tickets | ready for r1; with the retry path | with the retry path, recorded as `failed-retry` with its count | Agreed (ruling, review round 1) |
-| D14 | Unphased plans (Q1); amended in revision 2 | nothing measured; active-epic tickets nudge; active-epic in shadow only; a default order; required phasing; one declared current phase | recommend: one declared current phase makes tickets ready; while none stands (no phases, or every phase finished or empty) they read `unsequenced` (active-epic ones counted, no episode), the wake asks for a phase once a generation, and the programme's resumption reads unmeasured (§3, §12.1, §13) | Open |
-| D15 | A step-scoped dependency (Q2); amended in revision 2 | carry to a later phase only; a block that names a ticket; a new per-ticket `after` field | recommend: a block that names a ticket, one optional column on the call record, and the only record besides a carry that says "this waits" (§12.2) | Open |
-| D16 | Layer 1's home (Q3); amended in revision 2 and in its review round 1 | references only; clauses 7 and 19 reworded with growth and a ratchet change; clauses 7 and 19 reworded byte for byte neutral; a new clause 26 | recommend: clauses 7 and 19 reworded byte for byte neutral (option C, measured +0 and +0), the procedure in references, because a compaction keeps only the contract and C moves no ratchet; option B (+47, a raise to 16,992 and a list that widens R4 and R5) only as the fallback (§5.3, Table 6b) | Open |
-| D17 | Compaction or renewal first for a coordinator (Q4) | keep C39; compaction first with renewal for hard triggers and a failed probe; compaction first behind a health gate | recommend: compaction first, the compact point 10 points below the hard cap, `two-compactions` and `compaction-refused` off the coordinator's rows; amends the Overlord spec (§9.1, §9.5) | Open |
-| D18 | The health gate on compaction (Q5) | gate on history and the graph card; gate on history only; record, do not gate | recommend: record both facts on every compaction, gate on neither: a compaction never loses more than a renewal, and measured, the gate would be shut (§9.4) | Open |
+| D14 | Unphased plans (Q1); amended in revision 2 | nothing measured; active-epic tickets nudge; active-epic in shadow only; a default order; required phasing; one declared current phase | ruled by the operator on 2026-12-13: required phasing. The current phase makes its tickets ready, as before; a candidate in no live phase reads `unsequenced`, never ready, and is a gap to close, not a resting state: the card names the count, the wake asks for it once a generation, and R4 counts it; with no current phase the programme's resumption reads unmeasured (§3.2, §12.1, §13) | Ruled (operator, Q1, item 1146) |
+| D15 | A step-scoped dependency (Q2); amended in revision 2 | carry to a later phase only; a block that names a ticket; a new per-ticket `after` field | recommend: a block that names a ticket, one optional column on the call record, and the only record besides a carry that says "this waits" (§12.2) | Ruled as recommended (operator, Q2, item 1147) |
+| D16 | Layer 1's home (Q3); amended in revision 2 and in its review round 1 | references only; clauses 7 and 19 reworded with growth and a ratchet change; clauses 7 and 19 reworded byte for byte neutral; a new clause 26 | recommend: clauses 7 and 19 reworded byte for byte neutral (option C, measured +0 and +0), the procedure in references, because a compaction keeps only the contract and C moves no ratchet; option B (+47, a raise to 16,992 and a list that widens R4 and R5) only as the fallback (§5.3, Table 6b) | Ruled: option C (operator, Q3, item 1148) |
+| D17 | Compaction or renewal first for a coordinator (Q4) | keep C39; compaction first with renewal for hard triggers and a failed probe; compaction first behind a health gate | recommend: compaction first, the compact point 10 points below the hard cap, `two-compactions` and `compaction-refused` off the coordinator's rows; amends the Overlord spec (§9.1, §9.5) | Ruled as recommended (operator, Q4, item 1144) |
+| D18 | The health gate on compaction (Q5) | gate on history and the graph card; gate on history only; record, do not gate | recommend: record both facts on every compaction, gate on neither: a compaction never loses more than a renewal, and measured, the gate would be shut (§9.4) | Open: the operator asked to discuss it first (item 1145) |
 | D19 | Soft renewals while ready work waits | no wait; every soft row waits; chosen rows wait, bounded | `wave-boundary` and `new-install` wait while an unattended episode is open and stands ready (`standsReady`: its step-side word is null; a coordinator-side word, `renewing`, `busy` and `limit` included, defers the nudge and never the count; review rounds 3 and 4), at most 2 hours, read before the on-schedule early start; `probe-failed` and the hard rows never wait (§9.2) | Agreed (judgement; follows the brief) |
 | D20 | Where the next steps live | in the first prompt's text; in the handover mail; a card section | the card's last section, assembled by the server from `resume`, threads, notes and the ready list, on every card, never trimmed by rank (§10.1) | Agreed (judgement; follows the brief) |
 | D21 | The handover note and its ask | unchanged; a `resume` field only; `resume` and a reworded ask | both: `resume` (500 characters, optional on the wire), and a coordinator ask that names the check and says the work continues (§10.2) | Agreed (judgement; follows the brief) |
@@ -2323,55 +2362,28 @@ none - a design spec that ships no behaviour; its build pull requests carry any 
     carries `longTurn`; `contextAtR1` carried per episode on `DueRung`; C6's own run past r3's time; C18's one-minute
     cadence kept, with its own measured timeout; and the wording of C9's block and restart variant.
 
+- **The operator's rulings of 2026-12-13** (items 1143, 1144 and 1146 to 1149):
+  - revision 2 approved, with review 5860's F1 fixed in the M2, R1 and A1 briefs under call 5273's rule (a start's
+    kind is read from the outcome stored on the generation it replaced, as `handoverBefore` does; a first mint reads
+    unmeasured) and advisories A1 to A6 carried there;
+  - **Q4:** compaction first for coordinators, as §9 recommends; the Overlord keeps C39 (D17);
+  - **Q1:** every plan fully phased, not the single declared current phase revision 2 recommended. The current phase's
+    tickets stay the ready ones; a candidate in no live phase is a gap the card, the phase wake and R4 name, and each
+    coordinator phases its own plan once (§3.2, §12.1, D14);
+  - **Q2:** a block that names a ticket, one optional column on the call record (D15; wave U4 stays);
+  - **Q3:** option C, clauses 7 and 19 reworded at +0 bytes (D16);
+  - **Q6:** the resumption targets as recommended: resume after a renewal no worse than after a compaction, and turns
+    ended with ready work halved within two weeks of the momentum waves; either may be set again after U6's first
+    readings (D25).
+
 ### Waiting on you
 
-- **Q4. Compaction first for coordinators, amending the approved Overlord spec (D17).**
-  - **Recommended:** a coordinator compacts in the same turn (the PreCompact arm allows it, and its compact point moves
-    10 points of the window below its hard cap), and renews only on a hard trigger or a failed probe. `two-compactions`
-    and `compaction-refused` leave its rows. The Overlord keeps C39. The amendment and what the ledger owes are in §9.5.
-  - **Against keeping C39 for coordinators:** it is the failure measured in §1.3. The turn in flight is lost at every
-    renewal, and history and the graph card are bypassed.
-  - **Against a health gate (Q5 below):** measured, it would be shut nearly everywhere, so it would change nothing.
-- **Q5. Gate compaction on the history store and the graph card? (D18)**
+- **Q5. Gate compaction on the history store and the graph card? (D18)** The operator asked to discuss it before
+  ruling (item 1145, 2026-12-13). Only wave C1 waits on it.
   - **Recommended:** record both on every compaction, gate on neither. A compaction never loses more than a renewal,
     and both reach the same history.
   - **Against the gate:** W3 steering wrote 0 of 706 compactions in a week, the graph card served 45, and no server
     reading of either exists, so the gate would stay shut until a new reading lands.
-- **Q1. Unphased plans (D14, amended).**
-  - **Recommended:** a plan's tickets become ready only inside one current phase the coordinator declares. While none
-    stands (no phases, or every phase finished or empty) they read `unsequenced` (those in an active epic counted apart, with no episode), the card's next steps and one
-    wake a generation ask for the phase, and the programme's resumption reads unmeasured, never a pass. The
-    largest plan has 238 not-started tickets and no phases, so a default order would raise 238 alerts, and full phasing
-    would be a 238-ticket chore.
-- **Q2. A block that names a ticket, as the only record besides a carry that says "this waits" (D15, amended).**
-  - **Recommended:** one optional ticket column on the call record's `block`. Inside the current phase every other
-    not-started ticket reads ready. Nothing new refuses at a door.
-  - **Against carry-only:** a phase is a stage, not a dependency. **Against an `after` field:** a second mechanism
-    with no wake and no lapse.
-  - The lane's Live waits on this answer (§6.6).
-- **Q3. Reword contract clauses 7 and 19 in the same number of bytes (D16, amended).**
-  - **Recommended:** option C of Table 6b. Clause 7 becomes "This session never polls. It ends a turn once no ready
-    step waits on it; mail wakes it." (a step handed to the operator, or held by its children, no longer waits on it).
-    Clause 19's "it dispatches, ends its turn, and wakes on mail" becomes "it
-    dispatches each ready step and wakes on mail". Both are measured at +0 bytes, so SKILL.md stays at its cap of
-    25,825 bytes, the contract still ends at 16,945 of its 16,950 budget, and no cap, budget or ratchet rule changes.
-    Three test pins move with the text, and one routing-matrix sentence follows it, in the matrix and in its second
-    home, the 2026-09-14 routing spec's row. The procedure stays in the references.
-  - **Why the change from revision 1:** a compaction re-attaches only the contract, and with compaction first (Q4) the
-    contract must not say "after a dispatch it ends its turn". 5 bytes are left today.
-  - **Why not option B (the same rewording with 47 more bytes):** it needs a budget raise to 16,992 and a hand-kept
-    list of reworded clauses in the ratchet. That list is a second way to grow a file already at its cap, widens the
-    ratchet's cap and growth checks, and never empties. C says the same in the same bytes.
-  - **Other alternatives:** references only (revision 1's answer), or a new clause 26 of about 200 bytes. D-8807 does
-    not forbid any of them: its holder no longer binds, and clause 19 is one of its four deferred rewrites.
-- **Q6. The resumption targets (D25).**
-  - **Recommended starting values:** time to resume after a renewal no worse than after a compaction, and turns ended
-    with ready work halved within two weeks of the momentum waves. Confirm or set others.
-  - **Why these:** the first compares the two kinds of start that Q4 trades. If compaction first is right, the now rare
-    renewal must not resume worse than the common compaction. A fixed time would be a guess, because today's
-    resumption is unmeasured. The second is relative because R2's level is unknown until the lane records it. Halving
-    in two weeks is big enough to tell from noise and soon enough to inform the live decision (U5). Either can be set
-    again once the first readings are in (U6).
 
 ### Later
 

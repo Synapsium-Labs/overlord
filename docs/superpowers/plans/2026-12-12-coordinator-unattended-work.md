@@ -117,6 +117,21 @@ packet to the claim's holder first.
     re-measures with `growth-caps.test.ts` and `growth-check.test.ts` before its push.
 - **One push per wave** (or fix round), with code, tests and notes together. Each PR opens as a draft.
 - **Waves left.** Every wave states the waves left as a range in its PR body (coordinator clause 24).
+- **Known limits carried from #4804 (M2, R1 and A1; the operator's approval, item 1143).** Review 5860's F1 and A1 to
+  A6 are in the task note `docs/superpowers/programs/overlord/uw-design-rev2.md`, section "Review round 6". Each of
+  those waves reads that section before its first commit and closes the parts that touch its tasks.
+  - **F1, under call 5273's rule.** Wherever this plan passes `startKeyOf` a mint source (`{ by: 'mint', outcome,
+    startReportedAt }`: M2-3's `wakeFactsOf` and the mint's writer, R1's `leadMoveOf`, A1's `resumptionRowsOf` and
+    later passes), `outcome` is the one stored on the generation the minted row replaced, found by place in the line
+    as `continuityStore.ts#handoverBefore` does, never the live row's own `outcome`, which is null while the row is
+    live. A first mint (no predecessor) reads `unmeasured`. The mint's writer keys its row from that same stored
+    predecessor after the mint's transaction, not from `MintInput.outcome`. `startReportedAt` is the live row's own
+    column. M2's pass-driven mint-then-wake case gains a first mint and a renewal, each read back through the live row.
+  - **A1 to A6.** A1 (a turn end unique on its `turnAt`, `turnAt <= stopAt`, the raw marker, provider failures apart),
+    A2 (the fallback strictly before the `turnAt`, and the named R2 mutants), A3 (`scopeReadAt` is the pass's time),
+    A4 (the start kinds enumerated once in `moveScope.ts`), A5 (the fold's smaller gaps) and A6 (R2 read as an
+    estimate, not a bound) are folded by the wave whose tasks they touch: A3, A4 and A5's part (b) (the compaction
+    wake's key) by M2; A1, A2, A6 and A5's other parts by A1; R1 reads F1's rule.
 
 ## Waves
 
@@ -169,18 +184,23 @@ on, and the order is the gate. Waves of one order can run side by side, and no t
   A1's resumption table (order 7).
   Each wave takes the next free slot when it is built and re-reads `migration-slots.test.ts` first; a slot another
   programme took meanwhile moves it up one, never two waves onto one.
-- **#4799.** M2, C1 and C2 wait for it.
-- **Q2.** U4 edits `unattended.ts` (U1), `references/turn-close.md` (U2) and `coord/planActStore.ts` (M1), so it waits for
-  all three, and it is dropped if Q2 is answered "carry only"; A1 then follows U5 directly, and no move of kind
-  `block-ticket` is ever written.
-- **Q1** changes no wave. Under the recommendation the tickets of a plan with no current phase (no phases, or every
-  phase finished or empty) read `unsequenced` (U1-4), and R1's
-  no-current-phase line, M2's phase wake, A1's R4 and U5's delivery read the ruling. Under a default order only
-  `readyStepsOf` changes.
-- **Q4.** C1 is dropped if Q4 keeps C39 for coordinators, and C2 then keeps only its `wave-boundary` and
-  `new-install` wait.
-- **Waves left after this design:** 10 to 12, in eight orders. Twelve are listed, and C1 (Q4) and U4 (Q2) can each
-  drop; review round 2 moved U0 behind M1 but added no wave.
+- **#4799.** M2, C1 and C2 wait for it. It merged on 2026-12-13.
+- **The operator's rulings of 2026-12-13** (spec "Where things stand"): revision 2 approved; Q1 every plan fully phased;
+  Q2 a block that names a ticket; Q3 option C; Q4 compaction first; Q6 as recommended. Q5 is under discussion, and only
+  C1 waits on it.
+- **Q2 (ruled: a block names a ticket).** U4 stays. It edits `unattended.ts` (U1), `references/turn-close.md` (U2) and
+  `coord/planActStore.ts` (M1), so it waits for all three.
+- **Q1 (ruled: every plan fully phased).** No wave is added or dropped, and no door changes. U1-4's classes are as
+  written: the current phase's tickets are ready, and a candidate in no live phase reads `unsequenced`. The gap is said
+  by readers keyed on the programme row's `unsequenced` count above 0, with or without a current phase (spec §3.2):
+  R1's item 4 line also names the count and `plan phase-ref` (op `add`) while a current phase stands; M2's phase wake
+  also fires, on the same key and bound, when a current phase stands, no ready step does and `unsequenced` is above 0;
+  A1's R4 also counts starts with that gap, which stay measured in R1 and R2; U2's turn-close step 3 says "phase every
+  unsequenced ticket, and declare the current phase if none stands", and a ticket filed for next work is phased in the
+  same turn. Each programme's coordinator phases its own standing plan once, before U6 reads the shadow record.
+- **Q4 (ruled: compaction first).** C1 stays, and waits for Q5 as well.
+- **Waves left after this design:** 12, in eight orders: both C1 and U4 stay. With M1 dispatched on 2026-12-13 (run
+  5889), 11 are left after it.
 
 ## Wave U0: the plan view and the work map's facts, out of the route
 
