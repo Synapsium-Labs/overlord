@@ -167,8 +167,13 @@ function healthRun(c: Case, opts: { bin?: (home: string) => void; timeoutMs?: nu
   // A curl that answers nothing real: a token row reaches it, a login row never does.
   writeFileSync(join(home, '.local', 'bin', 'curl'), '#!/bin/bash\nprintf "\\n429"\nexit 0\n', { mode: 0o755 });
   opts.bin?.(home);
-  // In a process group of its own (spawn-group pin, #896): a timeout ends the whole tree, and a watcher left in the
-  // probe's group after it returns is a thrown failure, never a leak into the next test.
+  // The script runs in a process group of its own (spawn-group pin, #896). That group holds the script, its watcher subshell and
+  // the watcher's `sleep` (the watcher is started with job control off): a timeout SIGKILLs it whole, and a member left in it after
+  // the script returns is a thrown failure, never a leak into the next test. It does NOT hold the probe: `_ah_logged_in` runs the
+  // launcher under `set -m` (D-9619), which puts it in a process group of its own (its id is the launcher's pid), so neither the
+  // timeout kill nor the leak check sees the launcher or what it starts. The three D-9619 tests below check their own pids and
+  // reap what they planted, and the table's Darwin rows, whose launchers answer at once and start nothing, have no leak check on
+  // the probe's group.
   const r = spawnSyncGroup('bash', [PROBE], { encoding: 'utf8', timeout: opts.timeoutMs ?? HEALTH_RUN_MS,
     env: { ...process.env, HOME: home, PATH: `${join(home, '.local', 'bin')}:${process.env['PATH'] ?? ''}`,
       CCRC_HEALTH_URL: 'https://fixture.invalid/x', CCRC_LOGIN_OS: c.os ?? 'Linux' } });
