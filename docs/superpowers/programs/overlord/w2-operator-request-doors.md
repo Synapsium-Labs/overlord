@@ -4,7 +4,9 @@ The task note of the operator's request doors: five session-gated taps on a requ
 deciders the plan names and one more, the facts reader, the `requests` bus topic, the console's client calls and refusal
 sentences, and the census list. Plan: `docs/superpowers/plans/2026-11-16-overlord-w2/w2-operator-request-doors.md`,
 Tasks 1 to 5. Spec: `docs/superpowers/specs/2026-11-09-overlord-design.md` §4, §5.1, §5.4, §10.3 and Table 11.1e. Three
-deviation numbers were issued for this wave, D-9606 to D-9608; all three are defined below.
+deviation numbers were issued for this wave, and all three are used. This note names each one by its slug: a tracked file
+that spells a number above the plans' defined high-water reds `deviation-refs.test.ts` until the coordinator folds the
+entry into a ledger. The wave-done mail gives the number for each slug.
 
 ## Nothing changes at merge
 
@@ -22,8 +24,8 @@ Measured on `main` at `911164e871`:
 | OD9: add `operator-took-it` to the reason words | It is in `REQUEST_MOVE_REASON_MAP` already | Read from there; no word added |
 | Request ids A: `insertSystemMailTx` gains `requestId` | It has it | The owner mail passes it |
 | OD10: `CoordStore#runsForRequest` and `#programmeCoordinator` | Both exist | Read through them; no reader added to `store.ts` |
-| §4: `setActOutcomeInTx` writes a raced act's outcome | It exists, with no caller, and takes the act journal's port (its append is the act reads' PR B) | Called with the server's act journal, carried into the doors through `Deps` (D-9606) |
-| §3: register beside the coordinator's doors | `CallerIdentity` is built in `server.ts` after `registerCoordRoutes` runs | `registerOperatorRequestRoutes` lives in `requestRoutes.ts` and is called from `server.ts`, after the identity, beside `registerLedgerOperatorRoutes` (D-9606) |
+| §4: `setActOutcomeInTx` writes a raced act's outcome | It exists, with no caller, and takes the act journal's port (its append is the act reads' PR B) | Called with the server's act journal, carried into the doors through `Deps` (`operator-doors-wired-from-server-ts`) |
+| §3: register beside the coordinator's doors | `CallerIdentity` is built in `server.ts` after `registerCoordRoutes` runs | `registerOperatorRequestRoutes` lives in `requestRoutes.ts` and is called from `server.ts`, after the identity, beside `registerLedgerOperatorRoutes` (`operator-doors-wired-from-server-ts`) |
 
 ## What was built
 
@@ -33,7 +35,7 @@ Measured on `main` at `911164e871`:
   answer and the read.
 - **L1, `server/src/coord/operatorRequestTaps.ts`:** `operatorTapPlan` (Table 2, first match), `racedActOutcomes`
   (`concurred` or `superseded`, never `overturned`), `requestGroupOf` (Table 3, first match) and `requestListOrder` (the
-  read's order, D-9607).
+  read's order, `requests-read-order-in-l1`).
 - **L3, `server/src/coord/operatorRequestFacts.ts`:** `tapFactsOf`, which composes `movesOf` and `actById`: whether the
   owner acknowledged, the newest move, and the acts whose moves took the row past the tap's revision, settled and with no
   outcome yet, whoever's move wrote them.
@@ -57,17 +59,17 @@ Measured on `main` at `911164e871`:
 
 ## Deviations defined
 
-- **D-9606 (slug `operator-doors-wired-from-server-ts`):** the operator's request doors register from `server.ts`, through
+- **`operator-doors-wired-from-server-ts`** (the first issued number): the operator's request doors register from `server.ts`, through
   `registerOperatorRequestRoutes` in `requestRoutes.ts`, rather than from `registerCoordRoutes`. The reason is that
   `CallerIdentity` and the account gate are built after `registerCoordRoutes` runs. The act journal reaches them through
   `Deps.actJournal`, which `index.ts` sets once. The outcome writer still applies inside the journal port's `apply()`, so
   the outcome is a journalled write once act reads B makes that port append. Without a store or a journal, every door
   answers `not-configured`.
-- **D-9607 (slug `requests-read-order-in-l1`):** the read's order (open before ended, then group order, then the newest
+- **`requests-read-order-in-l1`** (the second): the read's order (open before ended, then group order, then the newest
   news, then the newest id) is a fourth L1 decider, `requestListOrder`, with its own cases and eight mutants in
   `MUTANT_SETS` and its own floor. The plan wrote the order in prose for the route; deciding it in delivery code would
   break "decide in L1, act in L4".
-- **D-9608 (slug `tap-refusal-carries-no-stored-text`):** a refusal names the request by `{id, state, revision,
+- **`tap-refusal-carries-no-stored-text`** (the third): a refusal names the request by `{id, state, revision,
   takenFrom}` and its last move by `{move, actorKind, toState, at}`, the same projection the answer uses. §3 said "with
   the row and its last move". Sent whole, the row would carry the summary, the close note and the unmasked news, and the
   move row would carry its actor id. An automated security review of the first cut caught the whole row going out, and a
