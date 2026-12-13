@@ -4,9 +4,10 @@ The task note of the operator's request doors: five session-gated taps on a requ
 deciders the plan names and one more, the facts reader, the `requests` bus topic, the console's client calls and refusal
 sentences, and the census list. Plan: `docs/superpowers/plans/2026-11-16-overlord-w2/w2-operator-request-doors.md`,
 Tasks 1 to 5. Spec: `docs/superpowers/specs/2026-11-09-overlord-design.md` §4, §5.1, §5.4, §10.3 and Table 11.1e. Three
-deviation numbers were issued for this wave, and all three are used. This note names each one by its slug: a tracked file
-that spells a number above the plans' defined high-water reds `deviation-refs.test.ts` until the coordinator folds the
-entry into a ledger. The wave-done mail gives the number for each slug.
+deviation numbers were issued for this wave, and all three are used. This note names each one by its slug. The
+coordinator's ledger pull request defines them as D-9606 (`operator-doors-wired-from-server-ts`), D-9607
+(`requests-read-order-in-l1`) and D-9608 (`tap-refusal-carries-no-stored-text`), in
+`docs/superpowers/plans/2026-12-13-overlord-ledger-departures-2.md`.
 
 ## Nothing changes at merge
 
@@ -24,7 +25,7 @@ Measured on `main` at `911164e871`:
 | OD9: add `operator-took-it` to the reason words | It is in `REQUEST_MOVE_REASON_MAP` already | Read from there; no word added |
 | Request ids A: `insertSystemMailTx` gains `requestId` | It has it | The owner mail passes it |
 | OD10: `CoordStore#runsForRequest` and `#programmeCoordinator` | Both exist | Read through them; no reader added to `store.ts` |
-| §4: `setActOutcomeInTx` writes a raced act's outcome | It exists, with no caller. Its signature takes the act journal's port, which it discards today (`void journal;`): the append is the act reads' PR B | Called with the server's act journal, carried into the doors through `Deps` (`operator-doors-wired-from-server-ts`) |
+| §4: `setActOutcomeInTx` writes a raced act's outcome | It exists, with no caller. Its signature takes the act journal's port, which it discards today (`void journal;`): the append, for `overturned` only, is the act reads' PR B | Called with the server's act journal, carried into the doors through `Deps` (`operator-doors-wired-from-server-ts`) |
 | §3: register beside the coordinator's doors | `CallerIdentity` is built in `server.ts` after `registerCoordRoutes` runs | `registerOperatorRequestRoutes` lives in `requestRoutes.ts` and is called from `server.ts`, after the identity, beside `registerLedgerOperatorRoutes` (`operator-doors-wired-from-server-ts`) |
 
 ## What was built
@@ -68,9 +69,10 @@ Measured on `main` at `911164e871`:
   `registerOperatorRequestRoutes` in `requestRoutes.ts`, rather than from `registerCoordRoutes`. The reason is that
   `CallerIdentity` and the account gate are built after `registerCoordRoutes` runs. The act journal reaches them through
   `Deps.actJournal`, which `index.ts` sets once, because the outcome writer's signature takes that port
-  (`ActJournalPort | 'replay'`). The writer discards the port today and appends nothing, so an outcome is a row with no
-  journal record until act reads B makes the port append (see Known limits). The doors still require the port and fail
-  closed without it: without a store or a journal, every tap answers `not-configured`.
+  (`ActJournalPort | 'replay'`). The writer discards the port today and appends nothing. The doors write only `concurred`
+  and `superseded`, and these outcomes are row-only: act reads B appends a journal record only for `overturned`
+  (`overlordActsStore.ts`'s writer header says so; see Known limits). The doors still require the port and fail closed
+  without it: without a store or a journal, every tap answers `not-configured`.
 - **`requests-read-order-in-l1`** (the second): the read's order (open before ended, then group order, then the newest
   news, then the newest id) is a fourth L1 decider, `requestListOrder`, with its own cases and eight mutants in
   `MUTANT_SETS` and its own floor. The plan wrote the order in prose for the route; deciding it in delivery code would
@@ -117,8 +119,8 @@ Other departures, too small for a number:
 
 - No console screen yet: the client calls and sentences ship, and the home's Requests part is a later piece.
 - The answer door takes no words (OD1): the operator's words stay in the chat.
-- `setActOutcomeInTx`'s journal append is the act reads' PR B, so an outcome written today is a row with no journal record
-  until that lands.
+- The outcomes the doors write, `concurred` and `superseded`, are row-only: `setActOutcomeInTx` appends no journal record
+  for them, and the act reads' PR B adds an append only for `overturned`, which the doors never write.
 - `GET /api/requests` reads every stored request, and each one's runs, inside one write transaction before it drops those
   that ended over seven days ago. So its cost, and how long it holds the write lock, grow with the history, and the console
   re-reads on each `requests` emit (review 5862 A4; the coordinator ruled it a known limit, not this round's).

@@ -235,5 +235,6 @@ under load 9 in the batch and passed alone).
 
 ## Deviations defined
 
-The three slugged departures above take the three numbers issued to this run, in that order. The wave-done mail names the
-numbers, for the ledger.
+The three slugged departures above take the three numbers issued to this run, in that order. The coordinator's ledger pull
+request defines them as D-9603 (`programme-any-no-off-shortlist`), D-9604 (`routed-to-owner-arm-only`) and D-9605
+(`routed-to-built-before-its-producer`), in `docs/superpowers/plans/2026-12-13-overlord-ledger-departures-2.md`.
