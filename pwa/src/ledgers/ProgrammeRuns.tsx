@@ -37,8 +37,10 @@ type Cursor = { beforeAt: number; beforeId: number };
 /** The closed runs read so far: not answered, failed, or the runs held with the cursor of the next page (null at the end) and
  *  whether that next page is being read or failed. A re-read of the first page that leaves out runs that were exposed before,
  *  with a next page still to read, keeps those runs at the END of `runs` (`carried` counts them) so a passive re-read never
- *  pulls drawn rows away (desktop polish task 6e). The carry only holds rows on screen: it never reads a page. A first page that
- *  answers the end drops them at once, since the read measured that they are gone. */
+ *  pulls drawn rows away (desktop polish task 6e). The carry never reads a page. Every reader of the exposed runs sees the carried
+ *  ones as it saw them before the re-read: the Finished rows and the fold heading's count, the Claims panel's projects and run
+ *  scope, and the head's Resume target; only the panel's page reads count measured runs alone. A first page that answers the end
+ *  drops them at once, since the read measured that they are gone. */
 export type ClosedRead =
   | { kind: 'loading' }
   | { kind: 'ok'; runs: readonly RunHit[]; next: Cursor | null; more: 'idle' | 'reading' | 'failed';
@@ -51,17 +53,18 @@ const cursorOf = (next: unknown): Cursor | null =>
   typeof next === 'object' && next !== null && Number.isFinite((next as Cursor).beforeAt) && Number.isFinite((next as Cursor).beforeId)
     ? { beforeAt: (next as Cursor).beforeAt, beforeId: (next as Cursor).beforeId } : null;
 
-/** The runs a re-read's first page did not return, held on screen only: `target` is how many runs were exposed before it. The
- *  carry is resolved when a page read lands with no next page (the end of the pages is measured), or once the measured runs
- *  reach `target` (they prove the rows the carry held). A failed page keeps it. */
-interface Carry { readonly rows: readonly RunHit[]; readonly target: number }
+/** The runs a re-read's first page did not return and no page read since has returned: each is kept until a page returns it (its
+ *  own id proves it) or a page read lands with no next page (the end of the pages proves the rest gone). A count proves nothing:
+ *  new runs on top can bring the measured runs to the number exposed before while older drawn runs are still unread (review 5896
+ *  F1). A failed page keeps it. */
+interface Carry { readonly rows: readonly RunHit[] }
 interface Held { readonly slug: string; readonly read: ClosedRead; readonly carry: Carry | null }
 
 const LOADING: ClosedRead = { kind: 'loading' };
 const FAILED: ClosedRead = { kind: 'failed' };
 
 /** What the hook exposes of a held read: the measured runs, then the carried runs the measured ones do not hold, and how many
- *  carried runs were appended. Nothing is cut: the carry is display only. */
+ *  carried runs were appended. Nothing is cut. */
 function withCarry(measured: readonly RunHit[], carry: Carry): { readonly runs: readonly RunHit[]; readonly carried: number } {
   const have = new Set(measured.map((r) => r.id));
   const extra = carry.rows.filter((r) => !have.has(r.id));
@@ -74,8 +77,8 @@ function withCarry(measured: readonly RunHit[], carry: Carry): { readonly runs: 
  *  runs so a passive re-read never pulls drawn rows away (desktop polish task 6e). THE CARRY NEVER READS: the hook makes no
  *  page read of its own, and the only page reads are the panel's auto-load and Try again, through `more()`. The panel compares
  *  its drawn count with the MEASURED rows (`carried` says how many of the exposed runs are not), so it reads the next pages at
- *  exactly the moments it did before the carry. A page read that proves the rows (the measured runs reach the count that was
- *  exposed) or the end of the pages resolves the carry. A first page that answers the end drops the rows at once. A failed
+ *  exactly the moments it did before the carry. A page read that returns a carried run proves it, and one that answers the end of
+ *  the pages resolves the whole carry. A first page that answers the end drops the rows at once. A failed
  *  first read keeps nothing it cannot draw and says so; a failed next page keeps the pages held and the carry, and says so
  *  beside Show more. */
 function useClosedWaves(slug: string, key: string, read: FindReader): { read: ClosedRead; retry: () => void; more: () => void } {
@@ -98,7 +101,7 @@ function useClosedWaves(slug: string, key: string, read: FindReader): { read: Cl
           const ids = new Set(answered.map((r) => r.id));
           // Runs exposed before that this page leaves out, with a next page still to read: carried, not yet proven gone.
           const rows = prev === null ? [] : prev.filter((r) => !ids.has(r.id));
-          const carry = prev !== null && next !== null && rows.length > 0 ? { rows, target: prev.length } : null;
+          const carry = prev !== null && next !== null && rows.length > 0 ? { rows } : null;
           return { slug, read: { kind: 'ok', runs: answered, next, more: 'idle' }, carry };
         });
       },
@@ -123,8 +126,10 @@ function useClosedWaves(slug: string, key: string, read: FindReader): { read: Cl
         const have = new Set(p.runs.map((r) => r.id));
         const runs = [...p.runs, ...a.runs.filter((r) => !have.has(r.id))];
         const after = cursorOf(a.next);
-        // The carry is resolved at the end of the pages, or once the measured runs reach the count that was exposed before.
-        return { read: { kind: 'ok', runs, next: after, more: 'idle' }, carry: carry !== null && after !== null && runs.length < carry.target ? carry : null };
+        // The carry keeps the runs no page has returned yet, until the end of the pages is measured.
+        const measured = new Set(runs.map((r) => r.id));
+        const unproven = carry === null ? [] : carry.rows.filter((r) => !measured.has(r.id));
+        return { read: { kind: 'ok', runs, next: after, more: 'idle' }, carry: after !== null && unproven.length > 0 ? { rows: unproven } : null };
       }),
       () => land((p, carry) => ({ read: { ...p, more: 'failed' }, carry })),
     );

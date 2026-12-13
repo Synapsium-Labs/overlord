@@ -301,8 +301,9 @@ export function RunsPanel({
   ];
   const suites = useRunSuites(wanted, readSignals);
 
-  // The next page is read when the drawn rows reach the end of what is MEASURED. A reread's carried rows are on screen only: they
-  // never count here, so a carry neither adds a read nor takes one away from what the base made (review 5886 F1).
+  // The next page is read when the drawn rows reach the end of what is MEASURED. A reread's carried rows are drawn and counted in
+  // the heading, but they never count here, so a carry neither adds a read nor takes one away from what the base made (review
+  // 5886 F1).
   const held = closed.kind === 'ok' ? closed : null;
   const measuredRows = useMemo(
     () => (held === null || !held.carried ? table.finished.length
