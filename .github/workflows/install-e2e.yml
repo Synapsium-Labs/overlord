@@ -148,8 +148,9 @@ jobs:
     runs-on: ${{ matrix.runner }}
     # The bounded steps, worst case: brew 2 x 900 s (Intel builds its dependencies from source), the driver's npm ci 2 x 300 s,
     # the build 10 minutes and the drive 45 minutes: about 95.7 minutes with bounded.sh's 10 s kill grace on each attempt. The
-    # unbounded setup steps (measured under 2 minutes) fit in the rest of the 100. A pin in ci-pipeline.test.ts sums them from
-    # this file and bounded.sh.
+    # unbounded setup steps (measured under 2 minutes) fit in the rest of the 100. A pin in ci-pipeline.test.ts sums EVERY step
+    # of this job that carries `timeout-minutes` or calls bounded.sh (read from this file and bounded.sh, the larger kill grace
+    # of its two arms), and fails on a bounded step it cannot place, so a new one has to fit under the limit less 4 minutes.
     timeout-minutes: 100
     strategy:
       fail-fast: false

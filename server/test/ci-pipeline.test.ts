@@ -2938,35 +2938,98 @@ describe('install-e2e.yml: a called or dispatched workflow, read-only, with only
     expect(needs(job('full-suite'))).toContain('install-e2e');
   });
 
-  // D-9602, amended by review fix round 1 (F7): the 100-minute job limit must hold EVERY bounded step of the macos job, not
-  // the brew attempts and the drive alone. A job cut off at its own limit ends cancelled, which `continue-on-error` does not
-  // cover (a step timeout ends the step failed, which it does), so each bounded step is summed from the workflow text:
-  // brew and the driver's `npm ci` through bounded.sh (every attempt it makes, and the 10 s kill grace each attempt can add
-  // after its deadline, both read from bounded.sh), the release build and the drive through their own `timeout-minutes`.
+  // D-9602, amended by review fix round 1 (F7) and review round 2 (F2): the 100-minute job limit must hold EVERY bounded step
+  // of the macos job, not four named ones. A job cut off at its own limit ends cancelled, which `continue-on-error` does not
+  // cover (a step timeout ends the step failed, which it does), so the sum is derived from the workflow text, one step at a
+  // time, over every step that carries `timeout-minutes` or calls bounded.sh:
+  //   - a bounded.sh call costs attempts x (its seconds + the kill grace), the attempts read from bounded.sh's loop and the
+  //     grace from BOTH of its arms (`timeout` and `gtimeout`, the larger, since a runner may take either); a step with
+  //     several calls pays for each;
+  //   - a `timeout-minutes` step costs that many minutes;
+  //   - a step with both is cut at whichever comes first, so it costs the smaller of the two (the step limit also cuts a
+  //     bounded.sh call that would run past it);
+  //   - a step that mentions bounded.sh or `timeout-minutes` and whose bound this pin cannot parse FAILS ("cannot place"),
+  //     never counts as zero, so a new bounded step cannot slip past by being written in a spelling the pin does not read.
   // The margin is for the steps nothing bounds (checkout, setup-node, the pin read, serve, make-user, the uploads). It is 4
   // minutes, not 5, because the grace takes the worst case to about 95.7 of 100; those steps were measured at under 2 minutes
   // (about 1.9 on Intel, 1.2 on Apple silicon), so 4 minutes is about twice what they took.
-  it('the macOS job\'s bounded steps (brew and the driver install, each twice with its kill grace, the build and the drive), summed from the workflow, fit the job limit less 4 minutes for the unbounded setup steps (D-9602)', () => {
-    const mac = e2eJob('macos');
-    const boundedSh = read('.github/ci/bounded.sh');
-    const attempts = (/^for try in ([\d ]+); do$/m.exec(boundedSh)?.[1] ?? '').trim().split(/\s+/).filter(Boolean).length;
-    expect(attempts, 'bounded.sh\'s attempts, read from its loop').toBeGreaterThan(0);
-    const grace = Number(/^ {2}deadline=\(timeout -k (\d+) "\$limit"\)$/m.exec(boundedSh)?.[1]);
-    expect(Number.isInteger(grace) && grace > 0, 'bounded.sh\'s kill grace, read from its `timeout -k` line').toBe(true);
-    const bounded = (name: string, command: string): number => {
-      const m = new RegExp(`bounded\\.sh (\\d+) ${command}`).exec(step(mac, name));
-      expect(m, `"${name}" is not run through bounded.sh (${command})`).not.toBeNull();
-      return Number(m![1]);
+  describe('the macOS job\'s step bounds, summed from the workflow (D-9602)', () => {
+    /** One step's worst-case cost in seconds, or a "cannot place" message when it names a bound this pin cannot read. */
+    const BOUNDED_CALL = /bounded\.sh[ \t]+(\d+)[ \t]+\S/g;
+    const STEP_LIMIT = /^ {8}timeout-minutes: (\d+)$/gm;
+    const boundedShBounds = (src: string): { attempts: number; grace: number } => {
+      const attempts = (/^for try in ([\d ]+); do$/m.exec(src)?.[1] ?? '').trim().split(/\s+/).filter(Boolean).length;
+      // Both arms that carry a kill grace (the perl arm ends the command with SIGALRM and has none); the larger one is used.
+      const arms = new Map([...src.matchAll(/^ {2}deadline=\((g?timeout) -k (\d+) "\$limit"\)$/gm)].map((m): [string, number] => [m[1], Number(m[2])]));
+      expect([...arms.keys()].sort(), 'bounded.sh\'s arms that carry a kill grace, read from their `-k`').toEqual(['gtimeout', 'timeout']);
+      return { attempts, grace: Math.max(...arms.values()) };
     };
-    const stepMinutes = (name: string): number => {
-      const m = /^ {8}timeout-minutes: (\d+)$/m.exec(step(mac, name));
-      expect(m, `"${name}" has no timeout-minutes, so nothing bounds it inside the job limit`).not.toBeNull();
-      return Number(m![1]);
+    const place = (st: string, attempts: number, grace: number): { seconds: number } | { cannot: string } => {
+      const calls = [...st.matchAll(BOUNDED_CALL)].map((m) => Number(m[1]));
+      const limits = [...st.matchAll(STEP_LIMIT)].map((m) => Number(m[1]) * 60);
+      const mentionsBounded = /bounded\.sh/.test(st);
+      const mentionsLimit = /timeout-minutes/.test(st);
+      if (!mentionsBounded && !mentionsLimit) return { seconds: 0 };
+      if (mentionsBounded && calls.length === 0) return { cannot: 'it names bounded.sh but no `bounded.sh <seconds> <command>` call with literal seconds' };
+      if (mentionsLimit && limits.length !== 1) return { cannot: 'it names timeout-minutes but not as one literal `timeout-minutes: <n>` step key' };
+      const viaBounded = calls.length > 0 ? calls.reduce((a, s) => a + attempts * (s + grace), 0) : Infinity;
+      const viaLimit = limits.length > 0 ? limits[0] : Infinity;
+      return { seconds: Math.min(viaBounded, viaLimit) };
     };
-    const brew = bounded('Install bash and GNU tar for the build', 'brew install bash gnu-tar');
-    const driver = bounded('Install the driver', 'npm ci');
-    const sum = (attempts * (brew + grace) + attempts * (driver + grace)) / 60 + stepMinutes('Build the release') + stepMinutes('Drive the install');
-    const job = Number(jobKey(mac, 'timeout-minutes'));
-    expect(sum, 'brew and the driver install (every attempt, with its kill grace), the build and the drive, in minutes').toBeLessThanOrEqual(job - 4);
+    /** The macos job's worst case in minutes, with the name of each step that carries a bound. */
+    const worstCase = (jobBlock: string, boundedSh: string): { minutes: number; placed: string[]; cannot: string[] } => {
+      const { attempts, grace } = boundedShBounds(boundedSh);
+      expect(attempts, 'bounded.sh\'s attempts, read from its loop').toBeGreaterThan(0);
+      expect(grace, 'bounded.sh\'s kill grace, the larger `-k` of its `timeout` and `gtimeout` arms').toBeGreaterThan(0);
+      let seconds = 0;
+      const placed: string[] = [];
+      const cannot: string[] = [];
+      for (const st of steps(jobBlock)) {
+        const name = /^ {6}- (?:name: )?(.*)$/m.exec(st)?.[1] ?? st.split('\n')[0];
+        const r = place(st, attempts, grace);
+        if ('cannot' in r) { cannot.push(`${name}: ${r.cannot}`); continue; }
+        if (r.seconds > 0) { seconds += r.seconds; placed.push(name); }
+      }
+      return { minutes: seconds / 60, placed, cannot };
+    };
+
+    it('every step that carries timeout-minutes or calls bounded.sh is placed, and their sum fits the job limit less 4 minutes for the unbounded setup steps', () => {
+      const mac = e2eJob('macos');
+      const { minutes, placed, cannot } = worstCase(mac, read('.github/ci/bounded.sh'));
+      expect(cannot, 'a step the pin cannot place (cannot place)').toEqual([]);
+      // The four known bounded steps are in the sum (a new one may join them; the sum below is what limits it), so a rename or a
+      // respelling cannot make the derivation vacuous.
+      expect(placed, 'the bounded steps of the macos job').toEqual(expect.arrayContaining(
+        ['Build the release', 'Drive the install', 'Install bash and GNU tar for the build', 'Install the driver']));
+      const limit = Number(jobKey(mac, 'timeout-minutes'));
+      expect(minutes, `the macos job's bounded steps (${placed.join(', ')}), each bounded.sh call with every attempt and its kill grace, in minutes`).toBeLessThanOrEqual(limit - 4);
+    });
+
+    it('goes red on a new bounded step, on a step it cannot place, and takes the larger of the two kill graces (the pin\'s own mutations)', () => {
+      const mac = e2eJob('macos');
+      const boundedSh = read('.github/ci/bounded.sh');
+      const base = worstCase(mac, boundedSh);
+      const extra = (body: string): string => `${mac}\n      - name: A new step\n${body}`;
+      // An extra 11-minute step is counted (the pin then reds: 95.67 + 11 is past 96).
+      const added = worstCase(extra('        timeout-minutes: 11\n        run: true\n'), boundedSh);
+      expect(added.minutes - base.minutes).toBeCloseTo(11, 5);
+      expect(added.placed).toContain('A new step');
+      // A bounded.sh call counts every attempt and the grace.
+      const call = worstCase(extra('        run: .github/ci/bounded.sh 600 brew install other\n'), boundedSh);
+      expect(call.minutes - base.minutes).toBeCloseTo((2 * (600 + 10)) / 60, 5);
+      // A step with both is counted by the smaller bound, whichever it is.
+      expect(worstCase(extra('        timeout-minutes: 3\n        run: .github/ci/bounded.sh 600 brew install other\n'), boundedSh).minutes - base.minutes).toBeCloseTo(3, 5);
+      expect(worstCase(extra('        timeout-minutes: 30\n        run: .github/ci/bounded.sh 60 brew install other\n'), boundedSh).minutes - base.minutes).toBeCloseTo((2 * 70) / 60, 5);
+      // Spellings it cannot read are named, never counted as zero.
+      expect(worstCase(extra('        run: .github/ci/bounded.sh "$LIMIT" brew install other\n'), boundedSh).cannot).toHaveLength(base.cannot.length + 1);
+      expect(worstCase(extra('        timeout-minutes: ${{ matrix.limit }}\n        run: true\n'), boundedSh).cannot).toHaveLength(base.cannot.length + 1);
+      // The larger kill grace of the two arms is the one used.
+      const arms = (t: number, g: number): string => boundedSh.replace('(timeout -k 10 "$limit")', () => `(timeout -k ${t} "$limit")`).replace('(gtimeout -k 10 "$limit")', () => `(gtimeout -k ${g} "$limit")`);
+      expect(arms(10, 10), 'the arm rewrite found both lines').toBe(boundedSh);
+      expect(arms(11, 10), 'the arm rewrite found the timeout line').not.toBe(boundedSh);
+      expect(arms(10, 11), 'the arm rewrite found the gtimeout line').not.toBe(boundedSh);
+      expect(worstCase(mac, arms(10, 40)).minutes).toBeGreaterThan(worstCase(mac, arms(10, 10)).minutes);
+      expect(worstCase(mac, arms(40, 10)).minutes).toBeCloseTo(worstCase(mac, arms(10, 40)).minutes, 5);
+    });
   });
 });
