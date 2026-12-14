@@ -1878,7 +1878,9 @@ describe('ci.yml: the browser leg (native Docs reader spec 2026-10-01 §5.7)', (
     expect(jobKey(b, 'name')).toBe('browser (pwa) ${{ matrix.shard }}/${{ matrix.total }}');
     const named = [...jobs(read(CI)).values()].map((x) => jobKey(x, 'name'));
     expect(named.filter((n) => n?.startsWith('browser (pwa)')), 'two jobs report `browser (pwa)`').toHaveLength(1);
-    expect(jobKey(b, 'runs-on')).toBe('ubuntu-24.04');
+    // Hosted, unless the spot routing sends a queue run there (fast-merge spec §15.8, D-9683; `ci-pool-routing.test.ts`
+    // evaluates the expression): its fallback is ubuntu-24.04, and it reads the pool switch.
+    expect(jobKey(b, 'runs-on')).toMatch(/^\$\{\{ .*vars\.CI_POOL_EVENTS.* \|\| 'ubuntu-24\.04' \}\}$/);
     // 30 minutes (D-9055): a shard expects about eleven, and a slow runner ran a green shard past 20 at about 1.7
     // times a fast runner's time. The limit is for a wedged job, with room for a runner at about twice the usual time.
     expect(jobKey(b, 'timeout-minutes')).toBe('30');

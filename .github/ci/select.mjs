@@ -86,6 +86,19 @@ export function decideMode({ event, inputMode, fullGreen, queueDocsOnly = false 
 }
 
 /**
+ * The routing's one input from the plan (fast-merge spec §15.8, D-9683): `full` for a merge-queue group whose plan runs
+ * the whole suite, which stays on hosted runners, and `light` for every other run. The spot routing in `ci.yml` reads
+ * it only for events `CI_POOL_EVENTS` names, never for a pull request.
+ *
+ * @param {string} event
+ * @param {'selected'|'full'|'none'} tests
+ * @returns {'full'|'light'}
+ */
+export function routeWeight(event, tests) {
+  return event === 'merge_group' && tests === 'full' ? 'full' : 'light';
+}
+
+/**
  * What a trigger can never answer (ruling T2), checked on decideMode's answer before anything runs: a pull
  * request, and a merge-queue run (landing-order wave 2), always runs server tests (never `none`), a
  * merge-queue run never a SELECTION (operator ruling 2026-10-25: the queue runs everything) unless its group is
@@ -586,6 +599,7 @@ function main() {
   writeOutputs({
     floor: String(floor),
     tests: testsOut,
+    weight: routeWeight(event, testsOut),
     trace: decide.trace,
     shadow: String(shadowFlag),
     count: String(testFileList.length),
