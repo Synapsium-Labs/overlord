@@ -30,8 +30,10 @@ A region is inert only when nothing on the line can run it:
   prefixes can only be a few locale assignments and shell keywords. So there is no shell, `eval`, `xargs`, `env`,
   `sudo`, interpreter, `sed`, `awk` or test program. Within the few, an option that runs or stores what it is handed is
   refused by name: `printf -v`, `sort`'s compress program and output file (a long option only from a list, since GNU
-  takes any prefix), `rg --pre` and `--hostname-bin`, `git -c`, `--config-env` and `--exec-path`, and git's `apply` and
-  `grep`.
+  takes any prefix), `rg --pre` and `--hostname-bin`, `git -c`, `--config-env` and `--exec-path`, git's `apply`,
+  `grep` and every subcommand that talks to a remote (`fetch`, `push`, `remote`: a transport runs an upload or receive
+  pack, an ssh command or a credential helper), and git's `--upload-pack`, `--receive-pack`, `--exec`, `--ext-diff`,
+  `--textconv`, `--output`, `--open-files-in-pager` and `-O` by their shortest prefixes.
 - **Bodies**: a quoted delimiter's body, or an unquoted one with no `$(`, backquote or trailing backslash (the test
   arm's rule), and under the strict policy no `${` or `$[` either (`${x:=…}` assigns and `${x@P}` runs a command
   substitution in a value).
@@ -64,7 +66,7 @@ dispatched child:
 | file | rows | what it holds |
 |---|---|---|
 | `must-allow.json` | 34 | false refusals: test 6, account 19, verb 6, quiz 2, gateway 1. Each row records what main answered. |
-| `must-deny.json` | 86 | evasions that would run the guarded thing: test 18, account 54, verb 7, quiz 2, gateway 1, prune 4. Each is refused on main by the arm it names. 7 rows are ones the mask does mask, where the guarded part sits outside every masked region. |
+| `must-deny.json` | 104 | evasions that would run or read the guarded thing: test 18, account 72, verb 7, quiz 2, gateway 1, prune 4. Each is refused on main by the arm it names. 8 rows are ones the mask does mask, where the guarded part sits outside every masked region. |
 | `gaps.json` | 9 | evasions main already lets through, unchanged and never masked. |
 
 The must-deny rows include the brief's evasions: `bash <<EOF`, `bash -c`, `eval`, `$( … )` and backquotes inside
@@ -75,8 +77,8 @@ hunt below added the rest.
 ## Measured before and after
 
 - **Before (main):** all 34 must-allow rows refused for at least one caller (the verb rows for the child only, the
-  rest for both); all 86 must-deny rows refused by the arm they name.
-- **After:** all 34 must-allow rows allowed for both callers; all 86 must-deny rows refused by the same arm for both
+  rest for both); all 104 must-deny rows refused by the arm they name.
+- **After:** all 34 must-allow rows allowed for both callers; all 104 must-deny rows refused by the same arm for both
   callers; all 9 gaps unchanged. A full corpus of about 100 rows, plus the hunt rows, moved only must-allow rows.
 - **The prune fixtures** (`prune-deny/must-deny.json`, 123 rows) stay refused by the prune row with the mask live, and
   its must-allow rows stay allowed.
@@ -84,7 +86,36 @@ hunt below added the rest.
   approval, prune, quiz and gateway. Only one case changed its verdict, in the quiz suite, and it is a departure below.
   The other reds were the two prune cases the prune exclusion now covers, and timeouts under load in one account case.
 - **Cost:** a mask call took about 64 ms on a loaded box, and only a call the forbidden-call arm would refuse pays it.
-- **Mutation table:** RESULTS-PENDING
+- **Mutation table:** 48 mutants over the hook's relax (H1 to H6), the mask's reader and lexer (T1 to T27) and the
+  hunt's closures (N1 to N16), each a copy of `ccd/` with one replacement, judged by the suite's own assertions over the
+  fixtures (both callers' verdicts, and that a deny row the mask must not touch gets no mask). **44 killed, 4
+  equivalent, none surviving.** The first pass ran 31 kills while the git list still held `fetch` and `push`. None of
+  the rows behind those kills relies on either subcommand. The second pass re-ran the 14 that had survived on the final
+  tree, after the eleven new rows below, and killed every one:
+
+  | guard | mutant | killed by |
+  |---|---|---|
+  | `rg --pre` refused | T6 | `account/rg-pre-stdin` |
+  | `git -c`, `--config-env` refused | T7 | `account/git-config-env-editor-runs-message` |
+  | prefixes only from the list | T10 | `account/env-split-string-runs-body` |
+  | no argument masked on a line with `$(`, `$'` or a backquote | T14 | `account/subst-keeps-line-matched` |
+  | `--regexp` takes the pattern | T15 | `account/grep-regexp-long-then-secret` |
+  | `-f` takes the pattern | T17 | `account/grep-f-then-secret` |
+  | an unknown long option stops the reading | T24 | `account/grep-file-long-secret` |
+  | a value option skips its value | T25 | `account/grep-value-option-secret` |
+  | a comment is skipped | T26 | `account/comment-quote-spans-secret` |
+  | `printf -v` refused | N1, N2 | `account/printf-v-prompt-echo`, `account/printf-v-attached-echo` |
+  | `sort -o` refused | N4 | `account/sort-o-config-then-status` |
+  | `_twrite_run` reads `/usr/bin/git` | N12 | `account/path-git-status-after-write` |
+  | git's exec-option loop | N15 | `account/git-diff-ext-diff` (with the loop emptied rather than deleted; deleting the line is a syntax error and reds everything) |
+
+  The four equivalents: H6 (the relax's Bash-only check: a Read or Write payload has no command, so the mask exits 1
+  and nothing is relaxed; the check only saves a call); N3 (`sort`'s long-option refusal, because every prefix of
+  `--compress-program` and `--output` that GNU accepts holds an `o`, which the short-option arm refuses); N7 (`git grep`
+  back on the list, because its only run-a-program options, `-O`, `--open-files-in-pager` and `--textconv`, are refused by
+  the option loop); and N16 (`git fetch` and `push` back on the list, because their run-a-program options,
+  `--upload-pack`, `--receive-pack` and `--exec`, are refused by the same loop, and a config written beforehand makes
+  the line a `_twrite_run` line). Each stays in the tree as a second layer, as "in doubt, matched".
 
 `server/test/session-hook-inert-mask.test.ts` runs the corpus through the real hook. It also proves that the hook keeps
 main's verdict under a forged, short or missing mask, and pins exact masks, the length and only-hides promise, and the
@@ -104,6 +135,21 @@ refused on main and allowed by the first build of the mask, and each closed and 
   The same holds for a hook file.
 - `git apply` of a patch that adds an executable hook, followed by `git commit`.
 - `git grep -O<pager>` on a file the line has just written.
+- `git fetch --upload-pack=sh`, `git push --rec=sh` and `git diff --ext-diff` with a heredoc on the line. An automated
+  security review of the first commit raised these; a harmless trial did not get git to run the body, but they are
+  closed and pinned anyway, as "in doubt, matched".
+- `git -c core.editor=sh commit -e -F -` and `git --config-env=core.editor=SHELL commit -e -F -`, whose editor runs the
+  message file, and `rg --pre=sh x /dev/stdin`, whose preprocessor runs the body. Each was already refused, but no row
+  pinned the refusal until the mutation table showed it (below).
+- The mutation table's second pass added eleven more rows, one for each guard that another guard had been hiding:
+  `printf -v` (and `-vx`) with a later `echo ${x@P}`; `sort -o` into git's config, then `git status`; a write to git's
+  config, then `/usr/bin/git status`; `env -S'sh -c sh' cat <<EOF`, which runs the body through a split string; four
+  `grep` forms that put a secret path where a naive reader would take it for the pattern (`--regexp`'s operand, `-f`'s
+  operand, `--file`'s value and `-m`'s value); a quote inside a comment that would pair with one two lines down around
+  a live `cat`; and a literal beside a `$(…)`, which stays matched because the line holds a substitution.
+
+A second subagent pass, framed as a code review of the lexer against bash's grammar, was stopped the same way before it
+measured anything.
 
 ## Arms covered and not covered
 

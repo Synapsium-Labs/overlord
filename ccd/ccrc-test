@@ -613,11 +613,18 @@ _tquiet() {   # <command> [<arg>...] -> 0 when the strict policy clears it: it r
           *) break ;;
         esac
       done
+      # No subcommand that talks to a remote (its transport runs programs: an upload or receive pack, an ssh command, a
+      # credential helper), and none of the options left that name a program or a file git writes (git takes any
+      # unambiguous prefix of a long option, so each is matched by its shortest one).
       case "${g[i]:-}" in
-        commit|tag|log|show|diff|status|add|rev-parse|rev-list|ls-files|ls-tree|cat-file|hash-object|branch|fetch|push \
-          |merge-base|merge-tree|notes|describe|shortlog|blame|remote|for-each-ref|show-ref|symbolic-ref) return 0 ;;
+        commit|tag|log|show|diff|status|add|rev-parse|rev-list|ls-files|ls-tree|cat-file|hash-object|branch \
+          |merge-base|merge-tree|notes|describe|shortlog|blame|for-each-ref|show-ref|symbolic-ref) ;;
+        *) return 1 ;;
       esac
-      return 1 ;;
+      for a in "${g[@]:i+1}"; do
+        case "$a" in --up*|--rec*|--exe*|--ext*|--textc*|--ou*|--op*|-O*) return 1 ;; esac
+      done
+      return 0 ;;
     gh)
       case "${2:-}" in pr|issue|api|run|repo|release|search|label|workflow|status) return 0 ;; esac
       return 1 ;;
