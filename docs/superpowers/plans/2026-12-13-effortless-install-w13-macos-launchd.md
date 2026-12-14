@@ -213,9 +213,11 @@ not have, so a Mac's doctor measures its own PATH instead. Dispatch 2 had the sa
   left, and D-9639's Unmeasured note names A-b. A-c: the `ccd/ccd` waiver's reason says why it carries the `none` arm.
 - [x] Growth: against the merge-base, `ccd/ccd` +54 (+7 this round) and `ccd/ccrc` +73 (+15). Both waivers carry
   those `maxDelta` values and figures, and the growth check passed armed (`GROWTH_CHECK=1`, `ccrc test --local`).
-- [ ] One `install-e2e.yml` dispatch on this round's final tip (the coordinator's grant), since the new loop in
+- [x] One `install-e2e.yml` dispatch on this round's final tip (the coordinator's grant), since the new loop in
   `_svc_desktop_refusal` runs on every bootstrap into `user/<uid>`, a fresh ssh install's included, and no Mac has run
-  it. The run id and its result go in the task note and the PR body.
+  it. The run id and its result go in the task note and the PR body. Run 49184357671 on the code tip `5b2f87d15c`:
+  the Apple silicon leg green end to end (exit 0, timed run 98.6 s, the console's job bootstrapped into `user/502`,
+  nothing refused, the final doctor with no FAIL). The commit that records it changes only the task note and this plan.
 
 ## Deviations found
 

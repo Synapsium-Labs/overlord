@@ -18,7 +18,8 @@ nothing records the domain a job was started in (D-9618), and the macOS legs wer
 | 1 | 49136099552 | `7c00f5795e` | the temporary probe, Intel left out | red at the drive step, as expected: the probe step reported, then the unfixed install failed as in wave 11 | the cause, below |
 | 2 | 49138952327 | `3278102ba5` | the fix, the real workflow, Intel back | red, one step later | the job bootstrapped into `user/502` and stayed up; drive checks a to d passed; timed run 138.3 s; the final doctor failed `secrets-backup-excluded` (D-9640). Every Linux leg and `times` green; Intel red (D-9601, advisory) |
 | 3 | 49146965462 | `84d0f1f7b2` | the D-9640 fix | red at the one command's exit | drive checks a to e passed, the driver's own doctor with no FAIL (`secrets-backup-excluded` PASS); timed run 124.4 s, first question at 95.9 s. The one command exited 1: its own final doctor failed `graphify-path`, run on the bootstrap's PATH, which lacks `~/.local/bin` on a fresh Mac (D-9641; dispatch 2 had it too, behind D-9640). Every Linux leg green |
-| 4 | 49153099052 | `d19ec54ef1` | the D-9641 fix | **green end to end** | the one command ended with exit 0; timed run 142.2 s, first question at 110.8 s; drive checks a to e passed; the bootstrap's final doctor "85 checks (31 skipped), 54 verdicts: 51 passed, 3 warned, 0 failed". Every Linux leg green; Intel advisory (D-9601) and still running when this row was written |
+| 4 | 49153099052 | `d19ec54ef1` | the D-9641 fix | **green end to end** | the one command ended with exit 0; timed run 142.2 s, first question at 110.8 s; drive checks a to e passed; the bootstrap's final doctor "85 checks (31 skipped), 54 verdicts: 51 passed, 3 warned, 0 failed". Every Linux leg green; Intel advisory (D-9601), red at the drive step |
+| 5 | 49184357671 | `5b2f87d15c` | fix round 2's code tip, the coordinator's one further grant: the refusal's check now runs before every write and bootstrap into `user/<uid>` | **green end to end** | the one command ended with exit 0; timed run 98.6 s, first question at 70.1 s; the transcript reads "app.ccrc.ccrc bootstrapped into user/502 and re-measured still up", and the session's job was enabled too, so the check ran on a fresh box and refused nothing; drive checks a to e passed; the bootstrap's final doctor "85 checks (31 skipped), 54 verdicts: 51 passed, 3 warned, 0 failed". Every Linux leg green; Intel advisory (D-9601), red at the drive step as in dispatch 4: the one command did not finish within 25 minutes and asked no question past consent |
 
 Dispatch 4 is the proof the plan's task 5 asks for. One observation, left for the coordinator: the doctor `ccrc install`
 prints at its own end, before `setup` runs, still shows three FAIL lines on a fresh Mac (`git_email` and `credentials`,
@@ -92,7 +93,8 @@ and granted one more `install-e2e.yml` dispatch on this round's final tip. Plan 
 - F3: the DuckDNS job's DEGRADED line names the refusal and the file, with no launchctl line to run around it.
 - F4: `uninstall --purge` keeps `~/.ccrc/launchd-domain` while a ccrc job file stands, and says so.
 - A-a, A-b (plan text) and A-c (the `ccd/ccd` waiver's reason).
-- The round's install-e2e dispatch: see the dispatches table above.
+- The round's install-e2e dispatch, row 5 of the dispatches table above: green end to end on the round's code tip.
+  This note's row is the one commit after it, and it changes only this note and the plan.
 
 ## Local runs
 
@@ -132,3 +134,13 @@ Every run went through `ccrc test` on the test box, from `server/`, after `git f
   CPU-time ratio case on the loaded runner (10296 against 7317 cpu ms, bound 9512); this branch does not touch the
   session hook, and the case passed alone here (8597 against 8092, bound 10520). `deviation-refs`, `topology-clean`,
   `anchors` and `citations` on the waiver commit: 113 passed.
+- Fix round 2, red first, in a scratch checkout of `f914c4d95e` with the new cases: W1, C1 and D1 failed, eight cases,
+  each at its byte check; W3, E1, F4 (a job file standing) and R8 failed on what they pin; W2 and F4's control passed.
+  After the fix: `ccrc-svc-domain`, `ccrc-uninstall`, `ccrc-expose`, `ccrc-expose-artifacts`, `ccrc-doctor-exposure`,
+  `darwin-role-plist`, `ccrc-install-units`, `macos-platform`, `darwin-process-type` and `ccrc-darwin-job-helpers`,
+  796 passed, 40 skipped; `install-census`, `ccrc-auth`, `ccrc-settings-census`, `ccd-tick-diet-equivalence-static`,
+  `ccrc-svc-domain`, `settings-defaults-census`, `ccd-supervised-start`, `ccd-swap-pin`, `ccd-harness-containment`,
+  `spawn-group-pin`, `ccd-svc-real-home` and `ccrc-install-tree`, 833 passed, 22 skipped; `deviation-refs`,
+  `topology-clean`, `anchors`, `citations` and `ccd-contexts`, 128 passed; the growth check armed (`GROWTH_CHECK=1`,
+  `ccrc test --local`), 104 passed. Each changed function, linted alone at `-S warning`, gives the same findings as
+  before (none, or the one it already had).
