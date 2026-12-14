@@ -327,8 +327,8 @@ while IFS=$'\t' read -r _a _p _l; do
 done <<<"$LIVE_ROOTS"
 LIVE_ROOTS="$_ts_rootsp"
 _ts_root_pressure() {   # physical -> 0 when its live-arm line was measured under pressure (a root it lacks: not)
-  local a p l f
-  while IFS=$'\t' read -r a p l f; do [ "$p" = "$1" ] && [ "$f" = 1 ] && return 0; done <<<"$LIVE_ROOTS"
+  local p f
+  while IFS=$'\t' read -r _ p _ f; do [ "$p" = "$1" ] && [ "$f" = 1 ] && return 0; done <<<"$LIVE_ROOTS"
   return 1
 }
 TS_MAX_MIN0="$MAX_MIN"

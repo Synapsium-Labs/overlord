@@ -189,3 +189,8 @@ Through `ccrc test`, `--maxWorkers=2`, at the round's code:
   `single-definition` suite: 66 files green.
 - `growth-check`, armed: 104 green.
 - The test type pass (`tsc -p test/tsconfig.tests.json`): no errors.
+- The shellcheck ratchet, in this box's test slice (`ccrc test --local`; the test box caps a run at 4 GiB, and the
+  `ccd/ccd` program's lint peaks near 12): one run completed, 28 of 29 green. It found one new SC2034 in
+  `ccd/ccd-tmp-sweep`, an unread field of the round's pressure helper. That is fixed, and shellcheck with the ratchet's
+  own arguments now finds one SC2034 there, as at `59ba8ef2e3`, the file's pin. Two later full runs were killed by the
+  slice's memory cap while it linted the `ccd/ccd` program, so the PR's fast run is the full run after the fix.
