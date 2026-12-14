@@ -125,7 +125,9 @@ decides it and `overlordAutoStart.ts#autoStartLastFailureLine` words it:
 So the operator can tell a start the sandbox check refused from one ccd refused before its session existed.
 `overlordAutoStartStore.ts#autoStartFailedItemInput` puts the line after the stop's words, and the lane's one write hands the
 failure to it. Pinned in a new file, `server/test/overlord-autostart-failed-property.test.ts` (the item test file stays
-untouched).
+untouched). The decider's match of ccd's kept words to the last start's session is a comparison the run/session census
+counts, so it is named in `server/test/runSessionCensus.ts`'s `NOT_BINDING_SITES` beside the start lane's other
+attempt-id matches: it reads no run. The PR's first fast run was red on that census; the entry is the fix.
 
 Departures:
 
