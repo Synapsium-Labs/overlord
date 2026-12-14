@@ -2048,7 +2048,7 @@ describe('ccrc models <id> rm (§4.1 Lifecycle, §10, §11) — reap, not a muta
     expect(r.code).toBe(0);
     const b = oneObject(r);
     expect(b['ok']).toBe(true);
-    expect((b['removed'] as string[]).length).toBe(4);
+    expect((b['removed'] as string[]).length).toBe(5);   // D-9708: the session windows table among them
     expect(b['settings']).toBe('cleared');
     expect(fs.existsSync(join(home, '.ccrc', 'models', 'gpt.classes.json'))).toBe(false);
     expect(fs.existsSync(join(home, '.ccrc', 'models', 'gpt.json'))).toBe(false);

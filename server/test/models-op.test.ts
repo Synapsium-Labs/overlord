@@ -1115,7 +1115,8 @@ describe('the registry write', () => {
     const r = op('init', '--file', rosterPath(), '--id', 'codex-a', '--probe', 'codex');
     expect(r.body['created'], r.stderr).toBe(true);
     expect(fs.readdirSync(path.join(home, '.ccrc', 'models')).sort())
-      .toEqual(['codex-a.advance.json', 'codex-a.classes.json', 'codex-a.classes.tsv', 'codex-a.effort.json']);
+      .toEqual(['codex-a.advance.json', 'codex-a.classes.json', 'codex-a.classes.tsv', 'codex-a.classwindows.tsv',
+        'codex-a.effort.json']);   // D-9708: the session windows table
   });
 
   it('keeps 2-space indent and a trailing newline', () => {
@@ -1580,7 +1581,7 @@ describe('lane.json (spec §5.4) — the codex lane manifest', () => {
     const r = check();
     expect(r.code, JSON.stringify(r.body)).toBe(0);
     expect(r.body).toEqual({ ok: true, op: 'materialise', id: 'codex-a', check: true,
-      changed: { lane: false, classes: false, effort: false } });
+      changed: { lane: false, classes: false, classwindows: false, effort: false } });
     expect(stateOf()).toEqual(before);
   });
 
@@ -1717,6 +1718,7 @@ describe('rm (§4.1 Lifecycle, §10, §11) — reap, not a mutation', () => {
       regPath('gpt'),
       path.join(home, '.ccrc', 'models', 'gpt.json'),
       path.join(home, '.ccrc', 'models', 'gpt.classes.tsv'),
+      path.join(home, '.ccrc', 'models', 'gpt.classwindows.tsv'),   // D-9708
       path.join(home, '.ccrc', 'models', 'gpt.effort.json'),
     ]);
     expect(r.body['settings']).toBe('cleared');
@@ -2100,7 +2102,7 @@ describe('the measured windows file — read, applied, reported, reaped (codex-b
     plantWindows(ID, all(400000));
     const r = op('rm', '--file', rosterPath(), '--id', ID);
     expect(r.code).toBe(0);
-    expect(r.body['removed'] as string[]).toHaveLength(5);
+    expect(r.body['removed'] as string[]).toHaveLength(6);   // D-9708: the session windows table among them
     expect((r.body['removed'] as string[]).slice(-1)).toEqual([winPath(ID)]);
     expect(fs.existsSync(winPath(ID))).toBe(false);
   });
@@ -2863,7 +2865,7 @@ describe('the advance file through init, set-class, rm and advance-backfill (aut
     expect(r.code, r.stdout + r.stderr).toBe(0);
     const dir = path.join(home, '.ccrc', 'models');
     expect(r.body['removed']).toEqual([regPath(ID), path.join(dir, `${ID}.json`), path.join(dir, `${ID}.classes.tsv`),
-      path.join(dir, `${ID}.effort.json`), winPath(ID), advPath(ID)]);
+      path.join(dir, `${ID}.classwindows.tsv`), path.join(dir, `${ID}.effort.json`), winPath(ID), advPath(ID)]);   // D-9708
     expect(fs.existsSync(advPath(ID))).toBe(false);
   });
 
