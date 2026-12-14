@@ -49,7 +49,6 @@ export function canon(v: unknown): string {
   return JSON.stringify(v === undefined ? null : v);
 }
 const isUnreadableMark = (v: unknown): boolean => sameJson(v, UNREADABLE);
-const READ_ONLY_SECTIONS: ReadonlySet<SettingSection> = new Set(['stops', 'measured']);
 
 // ── Where each key sits in the text ─────────────────────────────────────────────────────────────────────────────────
 
@@ -279,7 +278,7 @@ export function changesOf(live: SettingsDocument, paste: SettingsPaste): Change[
     const path = keys.join('.');
     const entry = keys.length > 1 ? entryFor(path) : null;
     if (entry !== null) {
-      if (entry.write === 'read-only' || READ_ONLY_SECTIONS.has(entry.section)) return;
+      if (entry.write === 'read-only') return;
       const from = valueAt(live, keys);
       if (!sameJson(v, from)) out.push({ path, from: from === undefined ? null : from, to: v });
       return;
@@ -287,7 +286,7 @@ export function changesOf(live: SettingsDocument, paste: SettingsPaste): Change[
     if (isObj(v)) for (const k of Object.keys(v)) visit([...keys, k], v[k]);
   };
   for (const section of SETTING_SECTIONS) {
-    if (READ_ONLY_SECTIONS.has(section) || !Object.hasOwn(paste, section)) continue;
+    if (!Object.hasOwn(paste, section)) continue;
     visit([section], paste[section]);
   }
   return out;
