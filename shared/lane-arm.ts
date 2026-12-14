@@ -158,9 +158,11 @@ export const LANE_ARM_SHADOW_LOGS: Readonly<Record<LaneArmLane, string | null>> 
 export const LANE_ARM_RECORD_MIN: Readonly<Partial<Record<LaneArmLane, number>>> = {
   [FLOWS_ENGINE_LANE]: 3,
   // Counted in would-be mail digests, not sends (spec §6.6): the lane's floor lands with its row, so Live is refused from the
-  // first merge. The count and its refusal are U1-6's.
+  // first merge (`CoordStore.laneRecordCount` counts it).
   [STALL_UNATTENDED_LANE]: 20,
 };
+/** The span that floor's digests must cover (spec §6.6): at least this many programmes and calendar days. */
+export const UNATTENDED_FLOOR_SPAN = { programmes: 3, days: 3 } as const;
 /** The kit rows' shared confirm line: a package whose bytes are not on the fleet box stops the launch (K14). */
 const kitPackageLine = (who: string, layer: string): string => `${who} whose kit names a package that is not on the fleet box `
   + `will not start. Only the ccrc package is there today, so trim the ${layer} layer to ccrc first.`;
@@ -594,6 +596,10 @@ export const LANE_ARM_TEXT = {
   /** `shadow-record-short`'s detail (Kit wave 15): the count the server read, and the floor. */
   recordShort: (count: number, min: number): string => `This lane goes live only after its shadow record holds ${min} `
     + `recorded sends to read first; it holds ${count} of ${min}.`,
+  /** `shadow-record-short`'s detail for a floor counted in digests (spec §6.6): the floor and its span, then what the record holds. */
+  recordShortDigests: (count: number, min: number, spanShort: string | null): string => `This lane goes live only after its shadow record holds ${min} `
+    + `would-be digests from at least ${UNATTENDED_FLOOR_SPAN.programmes} programmes over at least ${UNATTENDED_FLOOR_SPAN.days} days; `
+    + `it holds ${count}${spanShort === null ? '' : `, over ${spanShort}`}.`,
   recordUnreadable: 'The server could not count this lane\'s shadow record',
   quizBaseline: {
     recorded: (date: string): string => `Replay quiz baseline: recorded ${date}`,

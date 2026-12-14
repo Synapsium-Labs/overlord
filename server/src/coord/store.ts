@@ -156,8 +156,8 @@ import { STALL_SETTINGS_SEED, stallPatchIsNoOp } from './stallsettings.js';
 import type { StallObservationRow, StallSettingsPatch, StallSettingsRead } from './stallsettings.js';
 import type { DispatchAbandonRead } from './deadDispatch.js';
 import type { DispatchAbandonChoice } from '../../../shared/dispatch-abandon.js';
-import { decideLaneArmImport, type LaneArmRead } from './laneArm.js';
-import type { LaneArmChoice, LaneArmImport, LaneArmLane } from '../../../shared/lane-arm.js';
+import { decideLaneArmImport, type LaneArmRead, type LaneArmRecordCount } from './laneArm.js';
+import { FLOWS_ENGINE_LANE, STALL_UNATTENDED_LANE, UNATTENDED_FLOOR_SPAN, type LaneArmChoice, type LaneArmImport, type LaneArmLane } from '../../../shared/lane-arm.js';
 import { isRunCloseGroup, runCloseChoiceOf, type RunCloseChoice, type RunCloseGroup } from '../../../shared/run-close.js';
 
 /** The `run_close_settings` column each group's choice lives in. */
@@ -7066,6 +7066,16 @@ export class CoordStore {
   openUnattendedPrograms(): string[] { return unattendedStore.openUnattendedPrograms(this.db); }
   unattendedProgrammeOf(program: string): unattendedStore.UnattendedProgrammeRow | null { return unattendedStore.unattendedProgrammeOf(this.db, program); }
   unattendedFloorRecord(): { digests: number; programmes: number; days: number } { return unattendedStore.unattendedFloorRecord(this.db); }
+  /** One lane's floor count (spec §6.6, plan U1-6): a lane with no reader is unmeasured, never a 0 a floor would read as short. */
+  laneRecordCount(lane: LaneArmLane): LaneArmRecordCount {
+    if (lane === FLOWS_ENGINE_LANE) return this.flowShadowSends();
+    if (lane !== STALL_UNATTENDED_LANE) return { ok: false, detail: `no record reader for ${lane}` };
+    try {
+      const f = this.unattendedFloorRecord();
+      const short = f.programmes < UNATTENDED_FLOOR_SPAN.programmes || f.days < UNATTENDED_FLOOR_SPAN.days;
+      return { ok: true, value: f.digests, digests: { spanShort: short ? `${f.programmes} programmes over ${f.days} days` : null } };
+    } catch (e) { return { ok: false, detail: e instanceof Error ? e.message : String(e) }; }
+  }
   stepWordsAt(programs: readonly string[], at: number): unattendedStore.StepWordAt[] { return unattendedStore.stepWordsAt(this.db, programs, at); }
   /** One `queued` row per build that has none; answers the builds recorded. */
   noteClaudeBuildsSeen(seen: readonly string[], now: number): string[] { return builds.noteClaudeBuildsSeen(this.db, seen, now); }
