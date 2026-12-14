@@ -696,10 +696,10 @@ of the PR can race GitHub's recompute of the merge ref. Where you take the
 route, say so in your turn's text with the reads that showed it.
 
 **The latest attempt decides** (D-7546, which amends the strict reading of
-D-7495). The verdict judges only the latest attempt of each required name, which
-is GitHub's own merge rule: of the runs of that name (and App, where the rule
-names one), read 5 keeps the one with the greatest `started_at`, a run still
-queued (no `started_at` yet) ranking newest and the higher `id` breaking a tie,
+D-7495). The verdict judges only the latest attempt of each required name, its
+newest run: of the runs of that name (and App, where the rule names one), read
+5 keeps the one with the greatest `started_at`, a run still queued (no
+`started_at` yet) ranking newest and the higher `id` breaking a tie,
 so a name that failed and then passed on a rerun of the same head reads passing,
 and a queued rerun reads pending, never passing. The list alone is not enough:
 `commits/<sha>/check-runs` with no `filter` answers the newest run of each name

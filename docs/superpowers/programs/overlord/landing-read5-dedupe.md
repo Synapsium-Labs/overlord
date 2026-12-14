@@ -50,11 +50,27 @@ would raise the allocator's floor before the definition exists.
 - `merge-queue-clause-unchanged`. The new-head route's other condition, that a passing read on `main`'s tip counts only
   when at least one check run of that name concluded success in a merge-queue run, is a test of which suite ran, not of
   which run is newest, so it was left as it is.
+- `newest-run-not-attributed`. The paragraph **The latest attempt decides** called the newest-run key "GitHub's own
+  merge rule". D-7546 names no key, GitHub documents its own `filter=latest` as ordering by `completed_at`, and the merge
+  gate's key is unmeasured, so the sentence now says "its newest run" and attributes nothing to GitHub. The sentence is
+  outside the verdict fence, so the fence control did not move; the 5d pin now also refuses the old wording.
+
+## Known limits
+
+- `new-head-refresh-green`. The new-head route judges a name on a `main` sha by the newest run of that name. A scheduled
+  refresh run reports the required summary names green on `main`'s head without running a test leg, so on a commit that
+  was `main`'s tip at a refresh, a later refresh green can outrank an earlier red full run. That fails closed: the
+  route's other condition (a passing read on `main`'s tip counts only from a merge-queue run) still holds, a masked red
+  leaves the stop standing for the operator, and the merge queue re-runs the whole suite before any merge. No change
+  in this wave.
 
 ## Mutants
 
-Each was run against the five newest-run cases in `server/test/coordinator-landing-verdict.test.ts`, by hand (the
-mutation runner takes Python modules only), with the line restored after each run.
+The first four were run by hand against the five newest-run cases in `server/test/coordinator-landing-verdict.test.ts`
+(the mutation runner takes Python modules only), with the line restored after each run. The review's round added six
+cases (two where `started_at` and `id` disagree, two listing the newest run last, two with another App's newer run
+beside a pinned name) and the five mutants below them, each applied to a copy of the tree under the session's temp root
+and run against the whole file (772 cases); every one failed exactly the two cases named and passed the other 770.
 
 | Mutant | Change | Killed by |
 |---|---|---|
@@ -62,8 +78,14 @@ mutation runner takes Python modules only), with the line restored after each ru
 | M2, flipped order | `max_by` becomes `min_by` | all five |
 | M3, no tie-break | the key drops `.id // 0` | the same-second tie (each fixture lists the kept run first, and `max_by` keeps the last of equal keys) |
 | M4, queued ranks oldest | the key drops `.started_at == null` | queued over older green; queued over older red |
+| O2, id only | `max_by(.id // 0)` | the two cases where the lower id started later |
+| O3, id before time | the key is `[.started_at == null, .id // 0]` | the two cases where the lower id started later |
+| O10, id ranks above time | the key is `[.started_at == null, .id // 0, .started_at // ""]` | the two cases where the lower id started later |
+| O7b, first listed | `.[0:1]` in place of the `max_by` | the newer red listed last; the queued run listed last |
+| O6, filter after dedupe | the newest run is chosen over every App's runs of the name, then the App filter | the two cases with another App's newer run beside a pinned name |
 
 ## Tests run
 
 Through `ccrc test`, vitest `--maxWorkers=2` from `server/`: `coordinator-landing-verdict.test.ts` and
-`coordinator-skill.test.ts` (1061 passed), then the guards named in the brief, listed in the wave-done mail.
+`coordinator-skill.test.ts` (1061 passed), then the guards named in the brief, listed in the wave-done mail. The review
+round's runs are listed in its own wave-done mail.
