@@ -91,7 +91,7 @@ advisory, every one ruled), and in fix round 2, after review 5931 (9 important, 
   Measured by what the page must do: copy out, paste in, and show each problem at its line and column. A `<textarea>`
   and the checker's `at` do all three, and S2's editor test pins each.
 - **Server `settings/**` is context K** (the plan's G11), with the reason written into S1. S1 adds the row to the
-  architecture spec's context table, and S2 and S4 add file rows for their new top-level and `coord/` files.
+  architecture spec's context table, and S2, S3 and S4 add file rows for their new top-level and `coord/` files.
 
 ## How the plan was checked
 
@@ -127,8 +127,8 @@ advisory, every one ruled), and in fix round 2, after review 5931 (9 important, 
 
 ## Where the spec no longer matches `main`
 
-The plan's Table 2 lists twenty-four gaps, G1 to G24, each with the reading chosen. Ten readings depart from the spec,
-and each is a deviation in the plan:
+The plan's Table 2 lists twenty-four gaps, G1 to G24, each with the reading chosen. Twelve of its rows depart from the
+spec, under ten deviations (D-9657 covers G4, G6 and G7), and each deviation is defined in the plan:
 
 - **D-9650:** the release mirror is a per-box key;
 - **D-9651:** the box op carries a compare-and-set, not a minted token;
