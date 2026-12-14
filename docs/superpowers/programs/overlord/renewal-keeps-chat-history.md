@@ -1,7 +1,7 @@
 # Renewal keeps chat history (wave 375, run 5923)
 
-Plan: `docs/superpowers/plans/2026-12-13-renewal-keeps-chat-history.md`. Deviations D-9647, D-9648 and D-9649 are defined in
-the plan's ledger. The coordinator's ruling on the plain-session question (option A) is recorded in the plan's "Where things
+Plan: `docs/superpowers/plans/2026-12-13-renewal-keeps-chat-history.md`. Deviations D-9647, D-9648, D-9649, D-9662 and
+D-9663 are defined in the plan's ledger (the last two in fix round 1). The coordinator's ruling on the plain-session question (option A) is recorded in the plan's "Where things
 stand".
 
 **Harness dependence.** None added. The chain read uses the continuity store's generation lineage and the registry's row
@@ -55,10 +55,26 @@ found the gap above (finding 1), now fixed and pinned by a table row and a strea
 It found no browser-reachable forgery or cross-session read. Its other notes, left as known limits:
 
 - an earlier conversation found only through the foreign-account rung is served without a foreign-account mark on the page
-  answer (the stream's backlog frame still carries it);
+  answer (the stream's backlog frame still carries it). The coordinator ruled it a known limit in fix round 1 (review F8):
+  the rung stays, because dropping it would lose the case this feature is for, the session's own earlier conversation left
+  in the previous account's dir by a swap. It is found by its uuid from the chain alone, and a test now pins it (that
+  uuid served from a second account's dir, another uuid there never read). The additive mark is a follow-up the
+  coordinator tickets;
 - an Overlord session after a retire, with no live generation, ends at `start`;
 - every page of an earlier conversation runs the resolve ladder afresh, with no cache;
-- a read that throws inside a page sends no answer (this predates the wave).
+- a read that throws inside a page sends no answer (this predates the wave);
+- (review F5) some states that answer `earlier-unmeasured` cannot heal on their own, so Try again cannot help there: a live
+  generation that recorded no row incarnation, a registry row with no incarnation, a stream still serving the previous
+  Overlord body after a rebind, a backlog read that carried no identity token, and an unreadable designation (which turns
+  every session's earlier end into this word). Before the wave these ended at `start`. The wire has no word for "asking
+  again cannot help" short of `earlier-absent`, which says the transcript is gone, so they keep the Try again;
+- (review F6) the chain names proven conversations only (a card read by the conversation's own uuid). A conversation with
+  no such proof is never paged to: one older than the oldest proven conversation ends paging at `start`, and one between
+  two proven ones is skipped (the boundary goes straight from the later to the earlier). The `start` words ("the oldest
+  message available here") stay true; the wire's doc comment no longer says nothing older exists;
+- (review F2, J) the earlier page's own read masks with the stream's masker before it counts a page's size, as the
+  current file's page does; no test pins that the earlier page passes the masker there rather than an identity, because
+  the only difference is the count (every frame is masked again on `send`, and that is pinned).
 
 ## Lower pages after a rotation (D-9649)
 
@@ -66,6 +82,37 @@ When the backlog after a rotation has older rows of its own, those pages go belo
 conversation. The list holds the reader's row across each of them, but a reader near the top stays near the top, so the
 near-top load asks again until paging crosses into the conversation above. This is bounded by the live conversation's own
 older pages.
+
+## Fix round 1 (review of the wave)
+
+The review found nothing blocking. The coordinator's rulings, and what changed:
+
+- **F1.** The browser rotation case now asserts a row of the earlier conversation is still drawn and the rotation row's
+  words (plan T4).
+- **F2.** Pinned: an earlier transcript whose tail names a successor is read as itself (`resolveHead`, no follow);
+  `earlier-absent` and `earlier-unmeasured` held apart for the ladder's answer and a failed read. The binding mask is a
+  known limit above.
+- **F3.** The stream's tamper case changes only the MAC, so the payload stays valid and only the MAC check refuses it; it
+  asserts no read at all after each tampered request.
+- **F4, F11 (D-9662).** An unbound newest window of an earlier file answers `earlier-unmeasured` unless the file's size
+  measures 0; one record with no newline yet is no longer read as empty. Plan §2.4 names the fifth read.
+- **F5, F6.** Known limits above; the wire's `start` comment reworded; the closed-store case is titled for what it pins,
+  and the registry case now asks again once the registry agrees and gets the earlier page.
+- **F7.1.** A boundary row a renewed page drew counts as a crossing, as a rotation row does (`olderPages.ts#placePage`), so
+  a rotation while an earlier conversation is drawn never draws a second boundary inside it, and that conversation's older
+  rows go under its own boundary.
+- **F7.2 (D-9663).** A same-conversation shrink sends no `rotated`; the store reads an older server's same-uuid `rotated`
+  as a redraw of the conversation on screen. What can produce one is measured in D-9663.
+- **F8.** Known limit above; the rung-6 comment in `sessionws.ts` now says earlier pages reach it too.
+- **F9.** Comments that still named the old reset divider now name the rotation row; the fused comment in `ChatList.tsx`
+  and a missing space in `continuation.ts` fixed; the chain uses `IncarnationRead`; the current conversation and the
+  entry-when-wired choice moved into `olderPageGate.ts` (`currentConversationOf`, `entryBeforeOf`).
+- **F10.** The duplicate table case now carries `otherRows`; a stream case (another identity of the same session id that
+  recorded the conversation under another row) goes red without the gate's own filter, which the lineage, filtering within
+  one identity, does not cover.
+
+Each new guard was measured red with its code removed: the gate's filter, the no-follow, the empty-file rule, the shrink's
+`rotated`, the MAC check, the boundary count, and the store's same-uuid rule.
 
 ## Edits outside the file tools
 

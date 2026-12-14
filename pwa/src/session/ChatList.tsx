@@ -1196,7 +1196,8 @@ function ChatScroller({
     const below = !top && older.pages > indexing.current.pages && anchor.current.length > 0
       ? belowTopShift(was.map(shiftKeyOf), items.map(shiftKeyOf), anchor.current[0]?.key ?? null)
       : 0;
-    const shift = found === null ? below : found + ln - lw;    // A stretch an older page's calls joined (fix round 1, F2): its open state follows it, and the hold reads its new key.
+    const shift = found === null ? below : found + ln - lw;
+    // A stretch an older page's calls joined (fix round 1, F2): its open state follows it, and the hold reads its new key.
     const joins = top ? renamedAcross(was, items) : null;
     if (joins !== null && joins.size > 0) {
       keepOpenAcross(was, items, expansion);

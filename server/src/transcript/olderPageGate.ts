@@ -5,7 +5,9 @@ import type { ChatEvent } from '../../../shared/api.js';
 import type { OlderPageAnswer, OlderPageEnd } from '../../../shared/olderPage.js';
 import type { ReadFailure } from '../../../shared/agent-protocol.js';
 import type { ContinuationKey, OpenedEntry, OpenedPage } from './continuation.js';
+import type { IncarnationRead } from '../coord/incarnationRebindPolicy.js';
 import type { OlderPageBinding, OlderPageRead } from './olderPage.js';
+import type { TranscriptResolution } from './resolve.js';
 import type { BacklogRead } from './tail.js';
 
 /** What a stream serves, for an older page's checks. `ok`: the file the stream serves now, and the identity token its
@@ -100,6 +102,19 @@ export function pageAnswer(key: ContinuationKey, c: OpenedPage, page: OlderPageR
   return { ...olderAnswer('more', page.events, page.gap), continuation: key.reissue(c, page.next.cursor) };
 }
 
+/** The conversation a stream serves now: the file's own uuid when the ladder found one (a `continued-in` follow
+ *  included), else the registry's. The entry a page of it ends in names this one. */
+export function currentConversationOf(tailed: TranscriptResolution | null, registryUuid: string | null): string | null {
+  return tailed !== null && tailed.kind === 'found' ? tailed.uuid : registryUuid;
+}
+
+/** What a page of the current file that reaches its start names as the conversation to go back from (`pageAnswer`'s
+ *  `entryBefore`): the current conversation, only when the stream can read chains (a coordination store is wired); with
+ *  none it answers `start`, as before wave 375. */
+export function entryBeforeOf(chainsReadable: boolean, current: string | null): string | undefined {
+  return chainsReadable && current !== null ? current : undefined;
+}
+
 /** An earlier conversation's newest page, from a backlog read of its file: a failed read's word, or none. */
 export function earlierBacklogEnd(read: BacklogRead): OlderPageEnd | null {
   // `missing` with `measured` is a proven absence; unmeasured and unreadable are both "asking again may help".
@@ -109,19 +124,28 @@ export function earlierBacklogEnd(read: BacklogRead): OlderPageEnd | null {
 
 /** The answer to an entry once the earlier conversation `uuid`'s newest window is read from `file`: that window's events,
  *  `renewed` (the boundary sits at their newer edge), and the continuation for what is older in it, bound to that file and
- *  conversation. An empty file has nothing in it: the continuation is an entry for the conversation before it. Any other
- *  window with nothing bound (no identity token, or no whole record) is unmeasured, never a silent jump: the backlog read
- *  answers only the newest records even of a window that began at the file's first byte, so the records before them would
- *  be skipped. A file the whole of which the window covered is bound at offset 0, and its first page answers its start.
- *  A failed read is its own word. */
-export function earlierNewestAnswer(key: ContinuationKey, session: string, uuid: string, file: string, read: BacklogRead): OlderPageAnswer {
+ *  conversation. A file measured EMPTY (`empty`, its size read as 0) has nothing in it: the continuation is an entry for the
+ *  conversation before it. Any other window with nothing bound (no identity token, no whole record, or one record with no
+ *  newline yet, which frames exactly as an empty file does: review of wave 375, F11) is unmeasured, never a silent jump:
+ *  the backlog read answers only the newest records even of a window that began at the file's first byte, so the records
+ *  before them would be skipped. That is where this departs from the plan's §2.5, which offered an entry there (D-9662).
+ *  A file the whole of which the window covered is bound at offset 0, and its first page answers its start. A failed read
+ *  is its own word. */
+export function earlierNewestAnswer(
+  key: ContinuationKey, session: string, uuid: string, file: string, read: BacklogRead, empty: boolean,
+): OlderPageAnswer {
   const failed = earlierBacklogEnd(read);
   if (failed !== null) return olderAnswer(failed);
   const page = olderOf(key, session, file, read, uuid);
   if (page !== undefined) return { ...olderAnswer('more', read.events), continuation: page, renewed: true };
-  if (read.offset !== 0 || read.events.length > 0) return olderAnswer('earlier-unmeasured');
+  if (!empty) return olderAnswer('earlier-unmeasured');
   return { ...olderAnswer('more', []), continuation: key.issueEntry({ session, before: uuid }), renewed: true };
 }
+
+/** Whether a backlog read of an earlier file may be an empty file, which only the file's measured size can tell apart from
+ *  one record with no newline yet (both frame no record at offset 0). */
+export const mayBeEmpty = (read: BacklogRead): boolean =>
+  read.measured && !read.missing && read.offset === 0 && read.events.length === 0 && read.older === undefined;
 
 /** What the ladder answered for an earlier conversation's uuid: its file, or why it cannot be read. A fallback that searched
  *  everywhere and found nothing is a proven absence; an incomplete one, and an answer for another uuid, are unmeasured. */
@@ -133,11 +157,6 @@ export function earlierFileOf(
   return { end: r.complete ? 'earlier-absent' : 'earlier-unmeasured' };
 }
 
-/** The registry row's incarnation as the chain read it: three words, never one null (the shape of
- *  `incarnationRebindPolicy.ts#IncarnationRead`, declared here by its consumer). */
-export type RegistryIncarnation =
-  | { readonly kind: 'measured'; readonly incarnation: string } | { readonly kind: 'absent' } | { readonly kind: 'unmeasured'; readonly detail: string };
-
 /** A session's conversation chain as `conversationChain.ts` read it: no live generation (`none`), a read that failed
  *  (`unmeasured`), or the live generation's lineage (`generationLineageOf`): its session, its recorded row incarnation
  *  (`null`: it recorded none), the registry row's incarnation now, its conversation, whether that conversation read its own
@@ -148,7 +167,7 @@ export type RegistryIncarnation =
 export type ChainFacts =
   | { readonly kind: 'none' }
   | { readonly kind: 'unmeasured'; readonly detail: string }
-  | { readonly kind: 'read'; readonly session: string; readonly incarnation: string | null; readonly registryIncarnation: RegistryIncarnation;
+  | { readonly kind: 'read'; readonly session: string; readonly incarnation: string | null; readonly registryIncarnation: IncarnationRead;
       readonly conversation: string; readonly ownRead: boolean; readonly earlier: readonly string[]; readonly otherRows: readonly string[] };
 
 /** The chain's usable part: the proven conversations oldest first, with the live one last and whether it may be read as an

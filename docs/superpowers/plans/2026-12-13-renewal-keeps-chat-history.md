@@ -82,8 +82,10 @@ Two shapes, both under the same key and MAC; `open` answers a discriminated unio
 ### 2.4 The reads (L3)
 
 - `server/src/transcript/conversationChain.ts` (new): `readConversationChain(coord, cfg-io, sessionId)`: the designation
-  (`coord.designationRead()`, `identityOf`), `liveGenerationOfIdentity`, `generationLineageOf`, and
-  `registryIncarnationOf`, as one fact (`read` / `none` / `unmeasured`). A throw is `unmeasured`.
+  (`coord.designationRead()`, `identityOf`), `liveGenerationOfIdentity`, `generationLineageOf`,
+  `registryIncarnationOf`, and a fifth read added by the wave's own review (task note, finding 1):
+  `registryRowOfSession`, the conversations other row incarnations of the session id recorded, so other-row wins for the
+  live conversation too. One fact (`read` / `none` / `unmeasured`). A throw is `unmeasured`.
 - `resolve.ts` gains `resolveHead(io, opts)`: the ladder's answer with no `continued-in` follow, so an earlier
   conversation's own file is read, never its successor.
 
@@ -94,6 +96,7 @@ Two shapes, both under the same key and MAC; `open` answers a discriminated unio
   foreign accounts, read its newest page with `readBacklog` (the backlog's own read, `BACKLOG_N` events), and answer
   `more` with `renewed: true` and a page continuation bound to that file and that conversation (`generation`). A backlog
   read with nothing older to bind (`older` absent) and measured answers `more` with an entry before that conversation.
+  (As built, only a file measured empty does; see D-9662.)
   On `earlier`: read the chain, `earlierMember`, resolve its head, check the path tag (`changed` if not), read the page
   with `readOlderPage` under the continuation's binding; a page that reaches `start` answers `more` with an entry before
   that conversation.
@@ -165,3 +168,22 @@ Two shapes, both under the same key and MAC; `open` answers a discriminated unio
   every such page), but a reader near the top stays near the top, so the near-top load asks again until paging crosses
   into the conversation above. It is bounded by the live conversation's older pages. A renewal's fresh conversation
   normally fits in its first backlog, so the common path pages straight into the earlier conversation at the top.
+- **D-9662** (slug `earlier-newest-unbound-is-unmeasured`): §2.5 says a measured backlog read of an earlier file with
+  nothing to bind answers `more` with an entry before that conversation. As built (`olderPageGate.ts#earlierNewestAnswer`),
+  only a file whose size measures 0 does; any other unbound window answers `earlier-unmeasured`, because the backlog read
+  answers only the newest records even of a window that began at the file's first byte, and an entry there would skip
+  the records before them in silence. A file holding one record with no newline yet frames exactly as an empty one, so
+  the L3 read asks the file's size before it calls the file empty (review of the wave, F4 and F11). The safe direction,
+  kept by the coordinator's ruling.
+- **D-9663** (slug `same-uuid-shrink-is-not-a-renewal`): a transcript that shrinks in place (the tailer reads a size
+  below its offset, while the registry still names the same conversation) is not a renewal. The server's shrink handler
+  (`sessionws.ts`, `onFileShrunk`) sends `rotated` only when the re-resolve finds a new conversation, and otherwise the
+  backlog alone, as the re-point does. The store reads a `rotated` that names the conversation on screen (an older
+  server's frame) as the same case: it draws no row, drops that conversation's rows (everything after the last rotation
+  row), and lets the backlog redraw it, so no older page of it is left below a row of it. Before the wave that path reset
+  the whole list; the coordinator's ruling accepted the reset for this case, and this keeps the earlier conversations
+  instead. Measured for the ruling (review of the wave, F7.2): the one trigger is the tail read finding the file's size
+  below the offset it has read to (`io.ts`, `tailFile`); no writer in this tree (`ccd`, the server, the agent) writes
+  into a transcript path; and a renewal, a clear and a `continued-in` fork each start a new file under a new uuid. So a
+  same-path shrink comes from a writer outside the tree, such as a restore of an older copy or a truncation by hand.
+  Not measured: whether any Claude Code version rewrites its own transcript in place.

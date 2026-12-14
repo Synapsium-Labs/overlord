@@ -19,7 +19,9 @@ import { openCoordDb } from '../src/coord/db.js';
 import { CoordStore } from '../src/coord/store.js';
 import { genExpectOf, type GenRow } from '../src/continuity/continuityStore.js';
 import { ContinuationKey, PROCESS_CONTINUATION_KEY, readContinuationPayload } from '../src/transcript/continuation.js';
-import { chainStep, earlierMember, earlierNewestAnswer, gateOlderPage, type ChainFacts } from '../src/transcript/olderPageGate.js';
+import {
+  chainStep, earlierEnd, earlierFileOf, earlierMember, earlierNewestAnswer, gateOlderPage, type ChainFacts,
+} from '../src/transcript/olderPageGate.js';
 import type { SessionStreamMsg } from '../../shared/api.js';
 import { OLDER_PAGE_ENDS, type OlderPageAnswer } from '../../shared/olderPage.js';
 import { mkTmp } from './tmpHelpers.js';
@@ -167,9 +169,11 @@ describe('the chain decisions', () => {
       expect(chainStep(read(), SESSION, is(UUID_X), UUID_B)).toEqual({ kind: 'unmeasured' });
       expect(chainStep(read(), SESSION, is(UUID_X), null)).toEqual({ kind: 'unmeasured' });
     });
-    it('a conversation of another row incarnation is not in `earlier`, so it never answers', () => {
-      // `otherRows` is excluded from `earlier` by the store: the table holds the same line for a tag of such a conversation.
-      expect(chainStep(read(), SESSION, is(UUID_X), UUID_B)).toEqual({ kind: 'unmeasured' });
+    it('a conversation the registry\'s read lists for another row is never a step, even when the lineage lists it as earlier', () => {
+      // The lineage filters other rows by identity; the registry's read (`registryRowOfSession`) by session id alone, so a
+      // conversation can be in both lists. Other-row wins: the gate drops it from `earlier` (review of wave 375, F10).
+      expect(chainStep(read({ otherRows: [UUID_A] }), SESSION, is(UUID_B), UUID_C)).toEqual({ kind: 'none' });
+      expect(chainStep(read({ otherRows: [UUID_B] }), SESSION, is(UUID_C), UUID_C)).toEqual({ kind: 'previous', uuid: UUID_A });
     });
     it("another session's lineage, a null incarnation and a registry that disagrees or did not measure are unmeasured", () => {
       expect(chainStep(read({ session: 'other-session' }), SESSION, is(UUID_B), UUID_C)).toEqual({ kind: 'unmeasured' });
@@ -217,16 +221,37 @@ describe('the chain decisions', () => {
     it('a window that began at byte 0 but bound nothing (no identity token) is unmeasured, never an entry past its older records', () => {
       // `readBacklog` answers only the newest records even of a window that began at the file's first byte, so an entry
       // here would skip every record before them in silence.
-      const a = earlierNewestAnswer(key, SESSION, UUID_A, '/f', { events: ev(50), offset: 9000, missing: false, measured: true, scanEnd: 0 });
+      const a = earlierNewestAnswer(key, SESSION, UUID_A, '/f', { events: ev(50), offset: 9000, missing: false, measured: true, scanEnd: 0 }, false);
       expect(a.end).toBe('earlier-unmeasured');
       expect(a.events).toEqual([]);
     });
     it('an empty earlier transcript goes straight on to the conversation before it, with the boundary', () => {
-      const a = earlierNewestAnswer(key, SESSION, UUID_A, '/f', { events: [], offset: 0, missing: false, measured: true, scanEnd: 0 });
+      const a = earlierNewestAnswer(key, SESSION, UUID_A, '/f', { events: [], offset: 0, missing: false, measured: true, scanEnd: 0 }, true);
       expect(a.end).toBe('more');
       expect(a.renewed).toBe(true);
       const opened = key.open(a.continuation);
       expect(opened.ok && opened.value.kind).toBe('entry');
+    });
+    it('the same empty window from a file whose size is not 0 (one record with no newline yet) is unmeasured (F11)', () => {
+      const a = earlierNewestAnswer(key, SESSION, UUID_A, '/f', { events: [], offset: 0, missing: false, measured: true, scanEnd: 0 }, false);
+      expect(a).toEqual({ type: 'older-page', events: [], gap: false, end: 'earlier-unmeasured' });
+    });
+  });
+
+  describe('the end words of an earlier file, held apart (review of wave 375, F2)', () => {
+    it('a ladder that searched everywhere and found nothing is `earlier-absent`; an incomplete search is `earlier-unmeasured`', () => {
+      expect(earlierFileOf({ kind: 'fallback', complete: true }, UUID_A)).toEqual({ end: 'earlier-absent' });
+      expect(earlierFileOf({ kind: 'fallback', complete: false }, UUID_A)).toEqual({ end: 'earlier-unmeasured' });
+    });
+    it('a found file is read only when it is the requested conversation\'s own', () => {
+      expect(earlierFileOf({ kind: 'found', path: '/p/a.jsonl', uuid: UUID_A }, UUID_A)).toEqual({ file: '/p/a.jsonl' });
+      expect(earlierFileOf({ kind: 'found', path: '/p/b.jsonl', uuid: UUID_B }, UUID_A)).toEqual({ end: 'earlier-unmeasured' });
+    });
+    it('a read that failed: absent is `earlier-absent`, unreadable and unmeasured are `earlier-unmeasured`, changed stays', () => {
+      expect(earlierEnd('absent')).toBe('earlier-absent');
+      expect(earlierEnd('unreadable')).toBe('earlier-unmeasured');
+      expect(earlierEnd('unmeasured')).toBe('earlier-unmeasured');
+      expect(earlierEnd('changed')).toBe('changed');
     });
   });
 });
@@ -297,8 +322,11 @@ const range = (prefix: string, from: number, to: number): string[] => Array.from
 
 let reports = 0;
 /** One generation of the session: a start report, an optional card read by its own conversation, and the mint. */
-const mintOf = (coord: CoordStore, uuid: string, o: { incarnation?: string; read?: boolean; previous?: GenRow } = {}): GenRow => {
+const mintOf = (
+  coord: CoordStore, uuid: string, o: { incarnation?: string; read?: boolean; previous?: GenRow; identity?: string } = {},
+): GenRow => {
   reports += 1;
+  const identity = o.identity ?? SESSION;
   const s = coord.insertStart({ sessionId: SESSION, reportId: `r-${reports}`, uuid, source: 'clear', model: null,
     rowIncarnation: o.incarnation ?? INC, reportedAt: 1, receivedAt: 1 });
   if (!s.ok) throw new Error('start not recorded');
@@ -308,11 +336,11 @@ const mintOf = (coord: CoordStore, uuid: string, o: { incarnation?: string; read
     const c = coord.insertCardRead({ sessionId: SESSION, uuid, snapshotId: `snap-${reports}`, hash: `hash-${reports}`, pages: 1, at: 10 });
     if (!c.ok) throw new Error('card read not recorded');
   }
-  const m = coord.mintGeneration({ identity: SESSION, sessionId: SESSION, role: 'coordinator', term: 1, rowIncarnation: o.incarnation ?? INC,
+  const m = coord.mintGeneration({ identity, sessionId: SESSION, role: 'coordinator', term: 1, rowIncarnation: o.incarnation ?? INC,
     startId: s.id, startReportedAt: 1, resumed: false, model: null, lane: 'lane-a', host: null, outcome: 'renewed', mono: 1, proc: 'p', now: 1 },
   o.previous === undefined ? null : genExpectOf(o.previous), true);
   if (!m.ok) throw new Error(`mint: ${m.kind}`);
-  const live = coord.liveGenerationOfIdentity(SESSION);
+  const live = coord.liveGenerationOfIdentity(identity);
   if (!live.ok || live.row === null) throw new Error('no live generation');
   return live.row;
 };
@@ -448,20 +476,25 @@ describe('what the client cannot forge, and what reads nothing', () => {
     const p2 = await ask(f, p1.continuation!);
     return p2.continuation!;
   };
-  const flipPayload = (token: string): string => {
-    const at = token.indexOf('.', token.indexOf('.') + 1) + 5;
-    return token.slice(0, at) + (token[at] === '0' ? '1' : '0') + token.slice(at + 1);
+  /** The token with one hex digit of its MAC changed: the payload stays valid JSON, so only the MAC check can refuse it
+   *  (review of wave 375, F3). */
+  const flipMac = (token: string): string => {
+    const at = token.length - 1;
+    expect(token.lastIndexOf('.')).toBe(token.length - 65);
+    return token.slice(0, at) + (token[at] === '0' ? '1' : '0');
   };
 
   it('a tampered entry, and a tampered page of the earlier conversation, are invalid and read nothing of A', async () => {
     const f = await open(UUID_B, { [UUID_A]: transcriptOf(120, 'a'), [UUID_B]: transcriptOf(120, 'b') }, { generations: twoGenerations });
     const entry = await toTheEntry(f);
     const before = f.reads.length;
-    expect(await ask(f, flipPayload(entry))).toMatchObject({ end: 'invalid', events: [] });
+    expect(await ask(f, flipMac(entry))).toMatchObject({ end: 'invalid', events: [] });
+    expect(f.reads.length).toBe(before);
     const good = await ask(f, entry);
     expect(good).toMatchObject({ end: 'more', renewed: true });
-    expect(await ask(f, flipPayload(good.continuation!))).toMatchObject({ end: 'invalid', events: [] });
-    expect(f.reads.slice(before).every((p) => p === f.paths[UUID_A])).toBe(true);
+    const after = f.reads.length;
+    expect(await ask(f, flipMac(good.continuation!))).toMatchObject({ end: 'invalid', events: [] });
+    expect(f.reads.length).toBe(after);
   });
 
   it('an entry or a generation page this process issued for another session is invalid and reads nothing', async () => {
@@ -507,6 +540,32 @@ describe('what the client cannot forge, and what reads nothing', () => {
     expect(f.reads.slice(before).includes(f.paths[UUID_A]!)).toBe(false);
   });
 
+  it('an earlier conversation another identity of this session id recorded under another row is never entered (F10)', async () => {
+    // The lineage filters other rows within its own identity; the registry's read sees every generation of the session id.
+    const f = await open(UUID_B, { [UUID_A]: transcriptOf(60, 'a'), [UUID_B]: transcriptOf(30, 'b') }, { generations: (c) => {
+      const a = mintOf(c, UUID_A);
+      mintOf(c, UUID_A, { incarnation: INC_OTHER, identity: 'another-identity' });
+      mintOf(c, UUID_B, { previous: a });
+    } });
+    const p1 = await ask(f, f.first.older!);
+    const before = f.reads.length;
+    const entry = await ask(f, p1.continuation!);
+    expect(entry).toMatchObject({ end: 'start', events: [] });
+    expect(entry).not.toHaveProperty('renewed');
+    expect(f.reads.slice(before).includes(f.paths[UUID_A]!)).toBe(false);
+  });
+
+  it('an earlier transcript whose tail names a successor is read as itself, never followed on (F2: resolveHead)', async () => {
+    const marker = `${JSON.stringify({ type: 'continued-in', sessionId: UUID_A, continuedInSessionId: UUID_X })}\n`;
+    const f = await open(UUID_B, { [UUID_A]: transcriptOf(30, 'a') + marker, [UUID_X]: transcriptOf(30, 'x'), [UUID_B]: transcriptOf(30, 'b') },
+      { generations: twoGenerations });
+    const p1 = await ask(f, f.first.older!);
+    const entry = await ask(f, p1.continuation!);
+    expect(entry).toMatchObject({ end: 'more', renewed: true });
+    expect(uuidsOf(entry)).toEqual(range('a', 0, 30));
+    expect(f.reads.includes(f.paths[UUID_X]!)).toBe(false);
+  });
+
   it('a page of a member whose file is not the one it was issued for is `changed`', async () => {
     const f = await open(UUID_B, { [UUID_A]: transcriptOf(120, 'a'), [UUID_B]: transcriptOf(120, 'b') }, { generations: twoGenerations });
     const tok = PROCESS_CONTINUATION_KEY.issue({ session: SESSION, path: f.paths[UUID_B]!, ident: TOKEN,
@@ -522,7 +581,7 @@ describe('what cannot be measured or read ends paging with its own word', () => 
   };
   const files = (): Record<string, string> => ({ [UUID_A]: transcriptOf(120, 'a'), [UUID_B]: transcriptOf(120, 'b') });
 
-  it('a chain that cannot be read (the store is closed) is `earlier-unmeasured`, and Try again is possible once it reads', async () => {
+  it('a chain that cannot be read (the store is closed) is `earlier-unmeasured`, with no continuation', async () => {
     const f = await open(UUID_B, files(), { generations: twoGenerations });
     const entry = await toTheEntry(f);
     f.coord!.db.close();
@@ -531,13 +590,46 @@ describe('what cannot be measured or read ends paging with its own word', () => 
     expect(a).not.toHaveProperty('continuation');
   });
 
-  it('the registry\'s incarnation differing from the generation\'s, or absent, is `earlier-unmeasured`', async () => {
+  it('the registry\'s incarnation differing from the generation\'s, or absent, is `earlier-unmeasured`; Try again reads once it agrees', async () => {
     const f = await open(UUID_B, files(), { generations: twoGenerations });
     const entry = await toTheEntry(f);
     writeFileSync(path.join(f.home, '.cc-sessions', `${SESSION}.generation`), INC_OTHER);
     expect(await ask(f, entry)).toMatchObject({ end: 'earlier-unmeasured', events: [] });
     rmSync(path.join(f.home, '.cc-sessions', `${SESSION}.generation`));
     expect(await ask(f, entry)).toMatchObject({ end: 'earlier-unmeasured', events: [] });
+    // The same continuation, asked again once the registry reads this row's incarnation: the earlier conversation's page.
+    writeFileSync(path.join(f.home, '.cc-sessions', `${SESSION}.generation`), INC);
+    const again = await ask(f, entry);
+    expect(again).toMatchObject({ end: 'more', renewed: true });
+    expect(uuidsOf(again)).toEqual(range('a', 70, 120));
+  });
+
+  it('an earlier transcript holding one record with no newline yet is `earlier-unmeasured`; an empty one goes on past it (F11)', async () => {
+    const torn = userLine('a0', 'message 0').trimEnd();
+    const f = await open(UUID_B, { [UUID_A]: torn, [UUID_B]: transcriptOf(30, 'b') }, { generations: twoGenerations });
+    const p1 = await ask(f, f.first.older!);
+    expect(await ask(f, p1.continuation!)).toMatchObject({ end: 'earlier-unmeasured', events: [] });
+    writeFileSync(f.paths[UUID_A]!, '');
+    const empty = await ask(f, p1.continuation!);
+    expect(empty).toMatchObject({ end: 'more', renewed: true, events: [] });
+    // A is the first conversation of the chain: nothing before it.
+    expect(await ask(f, empty.continuation!)).toMatchObject({ end: 'start', events: [] });
+  });
+
+  it('an earlier conversation left in another account\'s dir is served by its own uuid; another uuid there is never read (F8)', async () => {
+    const f = await open(UUID_B, { [UUID_B]: transcriptOf(30, 'b') }, { generations: twoGenerations });
+    const elsewhere = path.join(f.home, '.claude-b', 'projects', MUNGED);
+    mkdirSync(elsewhere, { recursive: true });
+    writeFileSync(path.join(elsewhere, `${UUID_A}.jsonl`), transcriptOf(30, 'a'));
+    writeFileSync(path.join(elsewhere, `${UUID_X}.jsonl`), transcriptOf(30, 'x'));
+    const p1 = await ask(f, f.first.older!);
+    const entry = await ask(f, p1.continuation!);
+    expect(entry).toMatchObject({ end: 'more', renewed: true });
+    expect(uuidsOf(entry)).toEqual(range('a', 0, 30));
+    // A gone from there too: the conversation before B is absent, and the other uuid's file beside it is not read for it.
+    rmSync(path.join(elsewhere, `${UUID_A}.jsonl`));
+    expect(await ask(f, p1.continuation!)).toMatchObject({ end: 'earlier-absent', events: [] });
+    expect(f.reads.includes(path.join(elsewhere, `${UUID_X}.jsonl`))).toBe(false);
   });
 
   it('an earlier transcript that is gone is `earlier-absent`, on the entry and on a page of it', async () => {
@@ -572,5 +664,32 @@ describe('the masker applies to an earlier conversation exactly as to the curren
     const a1 = await ask(f, entry.continuation!);
     expect(JSON.stringify(a1)).not.toContain(SECRET);
     expect(JSON.stringify(a1.events)).toContain('key ');
+  });
+});
+
+describe('a transcript that shrinks under the stream (D-9663)', () => {
+  const untilBacklogs = async (frames: SessionStreamMsg[], n: number): Promise<void> => {
+    const until = Date.now() + 8000;
+    while (backlogsOf(frames).length < n && Date.now() < until) await new Promise((r) => setTimeout(r, 20));
+    expect(backlogsOf(frames)).toHaveLength(n);
+  };
+
+  it('the same conversation\'s file shrinking in place sends the backlog alone: no `rotated`, nothing claims a renewal', async () => {
+    const f = await open(UUID_B, { [UUID_B]: transcriptOf(60, 'b') });
+    writeFileSync(f.paths[UUID_B]!, transcriptOf(5, 'n'));
+    await untilBacklogs(f.frames, 2);
+    expect(f.frames.filter((m) => m.type === 'rotated')).toEqual([]);
+    const second = backlogsOf(f.frames)[1]!;
+    expect(second.uuid).toBe(UUID_B);
+    expect(uuidsOf({ events: second.events } as OlderPageAnswer)).toEqual(range('n', 0, 5));
+  });
+
+  it('a shrink that finds the registry on a new conversation is a renewal: `rotated` with the new uuid, then its backlog', async () => {
+    const f = await open(UUID_B, { [UUID_A]: transcriptOf(10, 'a'), [UUID_B]: transcriptOf(60, 'b') });
+    writeFileSync(path.join(f.home, '.cc-sessions', `${SESSION}.uuid`), UUID_A);
+    writeFileSync(f.paths[UUID_B]!, transcriptOf(5, 'n'));
+    await untilBacklogs(f.frames, 2);
+    expect(f.frames.filter((m) => m.type === 'rotated')).toEqual([{ type: 'rotated', uuid: UUID_A }]);
+    expect(backlogsOf(f.frames)[1]!.uuid).toBe(UUID_A);
   });
 });

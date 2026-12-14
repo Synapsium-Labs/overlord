@@ -315,6 +315,13 @@ const boundaryRow = (prefix: typeof ROTATION_PREFIX | typeof BOUNDARY_PREFIX, ts
   return { kind: 'system', uuid: `${prefix}${localSeq}`, ts, text: RENEWED_WORDS };
 };
 
+/** The index of the last rotation row, or -1 with none (wave 375: the rows before it are kept conversations). */
+const lastRotationOf = (events: readonly ChatEvent[]): number => {
+  let last = -1;
+  events.forEach((e, i) => { if (isRotationRow(e)) last = i; });
+  return last;
+};
+
 /** Both files known and equal: the same session dir (D-5560). */
 const sameTranscript = (was: string | null | undefined, now: string | null | undefined): boolean =>
   typeof was === 'string' && was !== '' && was === now;
@@ -344,8 +351,7 @@ export function applySessionMsg(s: SessionSnapshot, msg: SessionStreamMsg): Sess
       // A rotation keeps the events drawn and appends a rotation row (wave 375). The backlog that follows keeps everything
       // up to and including the LAST rotation row (the store is one session's, so whatever the uuid), and draws its own
       // events after it, minus any the kept rows already hold. With no rotation row the backlog replaces the list.
-      let last = -1;
-      s.events.forEach((e, i) => { if (isRotationRow(e)) last = i; });
+      const last = lastRotationOf(s.events);
       const keep = last < 0 ? [] : s.events.slice(0, last + 1);
       return {
         ...s,
@@ -444,10 +450,14 @@ export function applySessionMsg(s: SessionSnapshot, msg: SessionStreamMsg): Sess
       // Every one of the five is re-stated by the backlog that follows.
       // The events themselves are KEPT (wave 375): a rotation is a new transcript of the same session, and the
       // conversation drawn so far is still its history. One rotation row marks where the new one begins (two in a row,
-      // a rotation with no backlog between, draw one).
+      // a rotation with no backlog between, draw one). A `rotated` that names the conversation already on screen is no
+      // renewal (an older server's frame for a file that shrank in place, D-9663): it draws no row, and the rows of
+      // that conversation go (everything after the last rotation row), so the backlog that follows redraws it from the
+      // file and no older page of it is ever left below a row of it.
       return {
         ...s,
-        events: s.events.length > 0 && isRotationRow(s.events[s.events.length - 1]!)
+        events: msg.uuid === s.uuid ? s.events.slice(0, lastRotationOf(s.events) + 1)
+          : s.events.length > 0 && isRotationRow(s.events[s.events.length - 1]!)
           ? s.events
           : [...s.events, boundaryRow(ROTATION_PREFIX, new Date().toISOString())],
         uuid: msg.uuid,

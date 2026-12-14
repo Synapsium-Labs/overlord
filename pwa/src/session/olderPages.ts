@@ -282,18 +282,29 @@ export function placePage(
   events: readonly ChatEvent[], p: OlderPaging, page: NonNullable<Answered['page']>,
   mint: { readonly gap: (ts: string) => ChatEvent; readonly boundary: (ts: string) => ChatEvent },
 ): { events: ChatEvent[]; paging: OlderPaging } {
-  const rotations = rotationsOf(events);
-  const n = rotations.length;
+  // A boundary row a `renewed` page drew is a crossing already held, as a rotation row is (review of wave 375, F7.1): a
+  // rotation after it, and paging back through it again, must reuse it, never draw a second one inside that conversation.
+  const bounds = boundsOf(events);
+  const n = bounds.length;
   const region = Math.max(0, n - p.crossed);
-  // A renewed page that moved into a region a rotation row bounds uses that row as its boundary; with none left to cross,
-  // the page draws its own.
+  // A renewed page that moved into a region a held row bounds uses that row as its boundary; with none left to cross, the
+  // page draws its own.
   const bounded = page.renewed === true && p.crossed - 1 < n;
-  const out = prependPage(
-    events, page, mint.gap, insertionOf(events, rotations, region), page.renewed === true && !bounded ? mint.boundary : undefined,
-  );
+  const at = insertionOf(events, bounds, region);
+  const out = prependPage(events, page, mint.gap, at, page.renewed === true && !bounded ? mint.boundary : undefined);
   const added = out.length - events.length;
-  return { events: out, paging: region === n ? { ...p, rows: p.rows + added } : p };
+  // The live region's paged rows: a page put after the last rotation row (anywhere, with none held).
+  const rotations = rotationsOf(events);
+  const live = rotations.length === 0 || at > rotations[rotations.length - 1]!;
+  return { events: out, paging: live ? { ...p, rows: p.rows + added } : p };
 }
+
+/** The indexes of the rows that bound a conversation's region, oldest first: the rotation rows and the boundary rows. */
+const boundsOf = (events: readonly ChatEvent[]): number[] => {
+  const at: number[] = [];
+  events.forEach((e, i) => { if (isRotationRow(e) || isBoundaryRow(e)) at.push(i); });
+  return at;
+};
 
 /** The rows an item is drawn from, as `chatItems.ts` builds them and the mail fold folds them (`mailRows.ts`): a message,
  *  mail or task card and a mail prompt its event, a tool card its call, a run of mail prompts its members; a time

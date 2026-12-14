@@ -68,7 +68,7 @@ export function continuationShaped(token: unknown): token is string {
 /** What a tag is of: `conv` (Overlord wave 375) is a conversation's uuid, domain `ccrc-older-conv-v1`. */
 export type TagKind = 'path' | 'ident' | 'witness' | 'conv';
 
-const safeOffset =(n: unknown): n is number => typeof n === 'number' && Number.isSafeInteger(n) && n >= 0;
+const safeOffset = (n: unknown): n is number => typeof n === 'number' && Number.isSafeInteger(n) && n >= 0;
 
 export class ContinuationKey {
   readonly #key = randomBytes(32);

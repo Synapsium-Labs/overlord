@@ -252,7 +252,7 @@ describe('the gap marker draws one time divider (fix round 1, A4)', () => {
 
 describe('the reducer: pages before the rows held, in order, each row once', () => {
   it('repeated pages prepend oldest first, below a rotation row (the current conversation\'s region)', () => {
-    let s = applySessionMsg(snap({ uuid: 'u' }), { type: 'rotated', uuid: 'u' });
+    let s = applySessionMsg(snap({ uuid: 'u0' }), { type: 'rotated', uuid: 'u' });
     s = applySessionMsg(s, backlog(rows('b', 3), C0));
     s = applySessionMsg(asked(s, C0), answer('more', { for: C0, continuation: C1, events: rows('p1-', 2) }));
     s = applySessionMsg(asked(s, C1), answer('start', { for: C1, events: rows('p0-', 2) }));
@@ -384,6 +384,21 @@ describe('renewal keeps chat history: regions, boundaries and the live start (wa
     s = answerOn(s, answer('more', { continuation: C2, renewed: true, events: [user('a0'), user('a1')] }));
     s = answerOn(s, answer('more', { continuation: 'c1.0000000000000000.33.' + '3'.repeat(64), renewed: true, events: rows('q', 1) }));
     expect(tags(s.events)).toEqual(['q0', 'BND', 'a0', 'a1', 'ROT', 'b0', 'b1']);
+  });
+
+  it('a rotation while an earlier conversation is drawn: paging back through it reuses the boundary row, never a second (F7.1)', () => {
+    // B live, paged back into A (a boundary row), then B rotates to C and C pages back through B to A again.
+    let s = applySessionMsg(snap({ uuid: 'u' }), backlog(rows('b', 2), C0));
+    s = answerOn(s, answer('more', { continuation: C1, renewed: true, events: rows('a', 2) }));
+    s = applySessionMsg(s, { type: 'rotated', uuid: 'u2' });
+    s = applySessionMsg(s, backlog(rows('c', 1), C1));
+    expect(tags(s.events)).toEqual(['a0', 'a1', 'BND', 'b0', 'b1', 'ROT', 'c0']);
+    s = answerOn(s, answer('more', { continuation: C2, renewed: true, events: [user('bx'), user('b0'), user('b1')] }));
+    // B's older row goes at the top of B's region, under the boundary row, never above A.
+    expect(tags(s.events)).toEqual(['a0', 'a1', 'BND', 'bx', 'b0', 'b1', 'ROT', 'c0']);
+    s = answerOn(s, answer('more', { continuation: C0, renewed: true, events: [user('ax'), user('a0'), user('a1')] }));
+    expect(tags(s.events)).toEqual(['ax', 'a0', 'a1', 'BND', 'bx', 'b0', 'b1', 'ROT', 'c0']);
+    expect(s.older).toMatchObject({ crossed: 2, rows: 0 });
   });
 
   it('the boundary and every paging count are reset by a backlog and by a rotation', () => {

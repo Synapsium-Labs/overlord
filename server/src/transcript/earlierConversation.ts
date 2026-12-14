@@ -15,7 +15,7 @@ import type { ContinuationKey, OpenedEntry, OpenedPage } from './continuation.js
 import { readConversationChain, type ChainStore } from './conversationChain.js';
 import { readOlderPage } from './olderPage.js';
 import {
-  chainStep, earlierFileOf, earlierMember, earlierNewestAnswer, olderAnswer, pageAnswer, pageBinding, type ChainFacts,
+  chainStep, earlierFileOf, earlierMember, earlierNewestAnswer, mayBeEmpty, olderAnswer, pageAnswer, pageBinding, type ChainFacts,
 } from './olderPageGate.js';
 import { resolveHead, type ResolveOpts } from './resolve.js';
 import { readBacklog } from './tail.js';
@@ -61,5 +61,8 @@ export async function entryPage(d: EarlierDeps, c: OpenedEntry): Promise<OlderPa
   if (step.kind === 'unmeasured') return olderAnswer('earlier-unmeasured');
   const head = await earlierHead(d, step.uuid);
   if ('end' in head) return olderAnswer(head.end);
-  return earlierNewestAnswer(d.key, d.session, step.uuid, head.file, await readBacklog(d.io, head.file, d.backlogN));
+  const read = await readBacklog(d.io, head.file, d.backlogN);
+  // A window that framed no record at offset 0 is an empty file only when its size measures 0 (F11 of the wave's review).
+  const size = mayBeEmpty(read) ? await d.io.statMeasured(head.file) : null;
+  return earlierNewestAnswer(d.key, d.session, step.uuid, head.file, read, size !== null && size.ok && size.size === 0);
 }

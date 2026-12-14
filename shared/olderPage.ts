@@ -21,8 +21,11 @@ export interface OlderPageRequest { type: 'older-page'; continuation: string }
  *  Overlord wave 375 (renewal keeps chat history): paging goes on past the start of the current transcript into the
  *  session's earlier conversations, newest first, along its generation chain. `earlier-unmeasured`: the chain, or the
  *  earlier conversation's transcript, could not be measured or read (asking again may help). `earlier-absent`: the earlier
- *  conversation's transcript is no longer there (asking again cannot help). `start` stays the one end that says nothing
- *  older exists: the start of the oldest conversation the chain names, or of the current one when there is no chain. */
+ *  conversation's transcript is no longer there (asking again cannot help). `start` is where paging stops: the start of the
+ *  oldest conversation the chain names, or of the current one when there is no chain. It does not prove nothing older
+ *  exists: the chain names proven conversations only, so one before them with no proof (or between two of them) is not
+ *  paged to, and a session that keeps no chain (a plain session after a reload, the Overlord after a retire) stops at the
+ *  start of the transcript it serves. */
 export type OlderPageEnd =
   | 'more' | 'start' | 'changed' | ReadFailure | 'unmeasured' | 'invalid' | 'expired' | 'busy' | 'earlier-unmeasured'
   | 'earlier-absent';

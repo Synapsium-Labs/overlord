@@ -241,6 +241,33 @@ describe('applySessionMsg', () => {
     expect(absent.missingFile).toBe('/t/gone.jsonl');
   });
 
+  it('a rotated that names the conversation on screen is no renewal: no row, its own rows go, the backlog redraws it (D-9663)', () => {
+    let s = applySessionMsg(emptySnap(), {
+      type: 'backlog', uuid: 'u1', events: [user('a', 'hi')], offset: 90, file: '/t/u1.jsonl', missing: false,
+    });
+    s = applySessionMsg(s, { type: 'rotated', uuid: 'u2' });
+    s = applySessionMsg(s, {
+      type: 'backlog', uuid: 'u2', events: [user('z', 'fresh start'), user('z2', 'more')], offset: 40, file: '/t/u2.jsonl', missing: false,
+    });
+    const tagged = (events: readonly ChatEvent[]): string[] => ids(events).map((id) => (id.startsWith('local-rotated-') ? 'ROT' : id));
+    // u2's file shrank in place (an older server still says `rotated`): the kept conversation stays, u2's rows go.
+    s = applySessionMsg(s, { type: 'rotated', uuid: 'u2' });
+    expect(tagged(s.events)).toEqual(['a', 'ROT']);
+    expect(s.offset).toBe(0);
+    s = applySessionMsg(s, {
+      type: 'backlog', uuid: 'u2', events: [user('z', 'fresh start')], offset: 20, file: '/t/u2.jsonl', missing: false,
+    });
+    expect(tagged(s.events)).toEqual(['a', 'ROT', 'z']);
+    // With no rotation held, the list empties and the backlog draws it again: no row claims a fresh conversation.
+    let plain = applySessionMsg(emptySnap(), {
+      type: 'backlog', uuid: 'u1', events: [user('a', 'hi'), user('b', 'there')], offset: 90, file: '/t/u1.jsonl', missing: false,
+    });
+    plain = applySessionMsg(plain, { type: 'rotated', uuid: 'u1' });
+    expect(plain.events).toEqual([]);
+    plain = applySessionMsg(plain, { type: 'backlog', uuid: 'u1', events: [user('a', 'hi')], offset: 30, file: '/t/u1.jsonl', missing: false });
+    expect(ids(plain.events)).toEqual(['a']);
+  });
+
   it('the backlog that follows a rotation keeps the earlier events and the boundary row, and adds the new ones after it', () => {
     let s = applySessionMsg(emptySnap(), {
       type: 'backlog', uuid: 'u1', events: [user('a', 'hi')], offset: 90, file: '/t/u1.jsonl', missing: false,

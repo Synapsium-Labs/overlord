@@ -361,6 +361,27 @@ describe('a rotation with a request in flight', () => {
       const keys = await page.evaluate(() => [...document.querySelectorAll<HTMLElement>('.chat-scroller [data-row-key]')].map((r) => r.dataset.rowKey!));
       // The old file's rows the reader had are kept (above the boundary row); the page it never got is not drawn late.
       expect(keys.some((k) => lateIds.has(k) || lateIds.has(k.replace(/^activity-/, ''))), 'the late page\'s rows are shown').toBe(false);
+      // Plan T4 (review of wave 375, F1): a row of the earlier conversation is still drawn, and so is the rotation row, in
+      // its words. Read the list down, half a view at a time, until the rotation row is drawn, keeping every key seen.
+      const keptIds = new Set(first.slice(-PAGE).flatMap((e) => [e.uuid, e.toolId].filter((v): v is string => typeof v === 'string')));
+      const keysNow = () => page.evaluate(() => [...document.querySelectorAll<HTMLElement>('.chat-scroller [data-row-key]')].map((r) => r.dataset.rowKey!));
+      const seen = new Set<string>();
+      let rotation: string | undefined;
+      for (let n = 0; n < 40 && rotation === undefined; n += 1) {
+        const now = await keysNow();
+        now.forEach((k) => seen.add(k));
+        rotation = now.find((k) => k.startsWith('local-rotated-'));
+        if (rotation !== undefined) break;
+        await page.evaluate(async () => {
+          const sc = document.querySelector<HTMLElement>('.chat-scroller')!;
+          sc.dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaY: 100 }));
+          sc.scrollTop += sc.clientHeight / 2;
+          await new Promise((d) => requestAnimationFrame(() => requestAnimationFrame(d)));
+        });
+      }
+      expect(rotation, 'the rotation row is drawn').toBeDefined();
+      expect([...seen].some((k) => keptIds.has(k) || keptIds.has(k.replace(/^activity-/, ''))), 'a row of the earlier conversation is kept').toBe(true);
+      expect(await page.locator(`.chat-scroller [data-row-key="${rotation!}"]`).innerText()).toContain(RENEWED_WORDS);
     } finally {
       await ctx.close();
     }

@@ -5,16 +5,18 @@
 // the session's live generation, of the same identity, session id and registry row incarnation. This file reads it as ONE
 // fact, `ChainFacts`, and decides nothing: `olderPageGate.ts#chainStep` and `earlierMember` do, from these facts.
 //
-// Four reads make the fact, and a failure of any is `unmeasured`, never `none` (no overloaded null): the designation (the
-// identity's spelling), the identity's live generation, that generation's lineage, and the registry row's incarnation now.
-// The first three are synchronous reads of the coordination store, so a throw (a closed database) is caught here.
+// Five reads make the fact, and a failure of any is `unmeasured`, never `none` (no overloaded null): the designation (the
+// identity's spelling), the identity's live generation, that generation's lineage, the registry row's incarnation now, and
+// the conversations other row incarnations of the session recorded (`registryRowOfSession`, the review of wave 375's finding
+// 1). All but the registry's are synchronous reads of the coordination store, so a throw (a closed database) is caught here.
 import type { CoordStore } from '../coord/store.js';
 import { registryIncarnationOf } from '../coord/attribution.js';
 import { generationLineageOf, registryRowOfSession } from '../continuity/continuityStore.js';
 import { designationFactFrom, identityOf } from '../roleOf.js';
 import type { CcrcConfig } from '../config.js';
 import type { FleetIO } from '../io.js';
-import type { ChainFacts, RegistryIncarnation } from './olderPageGate.js';
+import type { IncarnationRead } from '../coord/incarnationRebindPolicy.js';
+import type { ChainFacts } from './olderPageGate.js';
 
 /** The part of the coordination store the chain reads. */
 export type ChainStore = Pick<CoordStore, 'db' | 'designationRead' | 'liveGenerationOfIdentity'>;
@@ -38,8 +40,8 @@ export async function readConversationChain(coord: ChainStore, io: FleetIO, cfg:
   if (lineage.sessionId === null || lineage.lineage.kind !== 'read') {
     return unmeasured(lineage.lineage.kind === 'unreadable' ? lineage.lineage.detail : 'the generation lineage names no session');
   }
-  const registryIncarnation: RegistryIncarnation = await registryIncarnationOf(io, cfg, session)
-    .catch((e: unknown): RegistryIncarnation => ({ kind: 'unmeasured', detail: String(e) }));
+  const registryIncarnation: IncarnationRead = await registryIncarnationOf(io, cfg, session)
+    .catch((e: unknown): IncarnationRead => ({ kind: 'unmeasured', detail: String(e) }));
   // Every conversation another row recorded, by the registry's incarnation now (the rebind's own read, D-9495), so the
   // gate can keep the live conversation out too when another row recorded it (review of wave 375, finding 1). Only when
   // the registry measured the row: otherwise the gate refuses the chain anyway.
