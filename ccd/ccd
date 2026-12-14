@@ -26832,16 +26832,33 @@ _profile_digest_ok() {   # id -> 0 iff no `profiledigest` stands, or the row `pr
 # `.mcp.json`, `CLAUDE.local.md`, a `CLAUDE.md` below the top, and any link but ccd's, so a linked `.claude` or a linked
 # directory cannot hide one from a `find` that does not follow links: one bounded `find`, `.git` pruned), and no directory above
 # it, to `/`, a `CLAUDE.md` or `CLAUDE.local.md`: Task 1's M2 measured the pinned launch loading both, and M1 and M2 links
-# loading. The workdir must be an absolute, slash-clean directory (the walk above it ends at `/`) and its own repository:
-# a `.git` that is a directory, never a linked worktree's `.git` file, whose `info/exclude` is the parent repository's
-# file, shared by every sibling worktree, which ccd must not write (fix round 1 F4, F5). Only with `make` (the spawn) are
-# the missing links then made, and each name added once to `.git/info/exclude`, so it is never committed; without it this
-# is the read-only check every move asks before it ends a pane or writes (F1). Every check comes before the first write,
-# so a refusal makes nothing. rc 1 and PROFILE_DIGEST_WHY.
+# loading. The workdir must be an absolute, slash-clean directory (the walk above it ends at `/`) and the top of a git work
+# tree: its `.git` a directory (its own repository) or a regular file (a linked worktree, as `ws-add` makes every workspace),
+# never a link. The entries are excluded in a file of this tree alone, never one shared with a sibling worktree or the parent
+# repository (fix round 1 F4, F5): an own repository's `.git/info/exclude`, and for a linked worktree, whose `info/exclude` is
+# the parent repository's file, the tree's own `.gitignore` (`PROFILE_GITIGNORE_HEAD`; overlord-start-own-repo: requiring an
+# own repository refused every start, since no path makes a profiled workspace one). Only with `make` (the spawn) are the
+# missing links then made, and each name added once to that file, so it is never committed; without it this is the read-only
+# check every move asks before it ends a pane or writes (F1). Every check comes before the first write, so a refusal makes
+# nothing. rc 1 and PROFILE_DIGEST_WHY.
+# A linked worktree's own exclude file: its top-level `.gitignore`, which names itself, so it is never committed either. ccd
+# writes one only where none stands, and appends only to an untracked regular file whose first line is exactly this one; any
+# other `.gitignore` (a project's, a tracked one, a link) refuses, naming the file and why, and is never written.
+PROFILE_GITIGNORE_HEAD="# ccd: launch profile entries, never committed (this file ignores itself)"
 _profile_workspace() {   # id row [make] -> 0 iff the entries are ccd's links and no other project source stands; else 1
-  local LC_ALL=C IFS=' ' wd n t l ok=" " out e d found
+  local LC_ALL=C IFS=' ' wd n t l ok=" " out e d found ex g why=""
   PROFILE_DIGEST_WHY="workspace entries could not be made"; wd=$(_reg_get "$1" workdir); [[ "$wd" == /* && "$wd" != */ && -d "$wd" ]] || return 1
-  [[ -d "$wd/.git" && ! -L "$wd/.git" ]] || { PROFILE_DIGEST_WHY="the workspace is not its own repository: .git is not a directory"; return 1; }
+  if [[ -d "$wd/.git" && ! -L "$wd/.git" ]]; then ex="$wd/.git/info/exclude"
+  elif [[ -f "$wd/.git" && ! -L "$wd/.git" ]]; then ex="$wd/.gitignore"
+    if [[ -L "$ex" ]]; then why="is not ccd's: it is a link"
+    elif [[ -e "$ex" && ! -f "$ex" ]]; then why="is not ccd's: it is not a regular file"
+    elif [[ -e "$ex" && ! -r "$ex" ]]; then why="could not be checked: it cannot be read"
+    elif [[ -e "$ex" ]] && ! { IFS= read -r g <"$ex" && [[ "$g" == "$PROFILE_GITIGNORE_HEAD" ]]; }; then why="is not ccd's: its first line is not ccd's mark"
+    # Contained (no hook, no fsmonitor, no inherited GIT_DIR): the tree's repository config names programs git would run.
+    elif ! g=$(_ws_reclaim_contained git -C "$wd" ls-files -- .gitignore 2>/dev/null); then why="could not be checked: git could not read the work tree"
+    elif [[ -n "$g" ]]; then why="is not ccd's: it is tracked"; fi
+    [[ -z "$why" ]] || { PROFILE_DIGEST_WHY="the workspace's .gitignore $why"; return 1; }
+  else PROFILE_DIGEST_WHY="the workspace is not a git work tree: .git is neither a directory nor a regular file"; return 1; fi
   out=$(jq -r '[(.stagedSkills | to_entries[] | [".claude/skills/" + .key, .value]), ["CLAUDE.md", .memory]][] | map(strings) | if length == 2 then join("\t") else error("shape") end' <<<"$2" 2>/dev/null) || return 1
   while IFS=$'\t' read -r n t; do
     [[ "$n" =~ ^(\.claude/skills/[a-z0-9-]+|CLAUDE\.md)$ && "$t" =~ ^[a-z0-9.-]+(/[a-z0-9.-]+)*$ && "/$t/" != */../* && "/$t/" != */./* ]] || return 1
@@ -26854,10 +26871,15 @@ _profile_workspace() {   # id row [make] -> 0 iff the entries are ccd's links an
   done <<<"$found"
   d="$wd"; while [[ -n "$d" ]]; do d="${d%/*}"; for e in CLAUDE.md CLAUDE.local.md; do [[ ! -e "$d/$e" && ! -L "$d/$e" ]] || { PROFILE_DIGEST_WHY="a CLAUDE.md stands above the workspace: $d/$e"; return 1; }; done; done
   [[ "${3-}" == make ]] || return 0
-  mkdir -p "$wd/.git/info" || return 1
+  # The `.gitignore` is created with noclobber, so a link planted since the checks is never followed and ccd's own file is never
+  # truncated; it must then be a regular file, and its self-ignore line is restored if it was lost. A link swapped in between that
+  # test and an append below is a residual bash cannot close (the own-repository arm's `.git/info` has the same one).
+  if [[ "$ex" == "$wd/.gitignore" ]]; then ( set -C; printf '%s\n' "$PROFILE_GITIGNORE_HEAD" >"$ex" ) 2>/dev/null
+    [[ -f "$ex" && ! -L "$ex" ]] && { grep -qxF /.gitignore "$ex" || printf '/.gitignore\n' >> "$ex"; } || return 1
+  else mkdir -p "$wd/.git/info" || return 1; fi
   while IFS=$'\t' read -r n t; do
     [[ -L "$wd/$n" ]] || { mkdir -p "$(dirname "$wd/$n")" && ln -s "$REG/$t" "$wd/$n"; } || return 1
-    grep -qxF "/$n" "$wd/.git/info/exclude" 2>/dev/null || printf '/%s\n' "$n" >> "$wd/.git/info/exclude" || return 1
+    grep -qxF "/$n" "$ex" 2>/dev/null || printf '/%s\n' "$n" >> "$ex" || return 1
   done <<<"$out"
 }
 _profile_launch_ok() {   # id [make] -> 0 iff the digest holds and, under a standing one, the workspace (made with `make`); else 1 and PROFILE_DIGEST_WHY

@@ -207,6 +207,8 @@ describe('the workspace entries and the workspace refusal (PR A2, Task 6; questi
     expect(linkOf(SKILL)).toBe(path.join(h.home, '.cc-sessions', 'overlord-skill'));
     expect(linkOf('CLAUDE.md')).toBe(path.join(h.home, '.cc-sessions', 'lib', 'overlord-constitution.md'));
     expect(exclude().sort()).toStrictEqual([`/${SKILL}`, '/CLAUDE.md']);
+    // An own repository keeps its exclude file: the linked worktree's .gitignore is not written here (overlord-start-own-repo).
+    expect(fs.existsSync(path.join(wsDir(), '.gitignore'))).toBe(false);
   });
   it('a respawn finds its own links and makes nothing new', () => {
     seed(OVERLORD);
@@ -261,25 +263,201 @@ describe('the workspace entries and the workspace refusal (PR A2, Task 6; questi
     fs.writeFileSync(path.join(wsDir(), '.git', 'CLAUDE.md'), 'x\n');
     expect(spawn('new').lines).toHaveLength(1);
   });
-  it('refuses a workspace that is not a git repository (no exclude file to write)', () => {
+  const NOT_A_WORK_TREE = 'the workspace is not a git work tree: .git is neither a directory nor a regular file';
+  it('refuses a workspace that is not a git work tree (no exclude file of its own to write)', () => {
     seed(OVERLORD);
     fs.rmSync(path.join(wsDir(), '.git'), { recursive: true });
-    refused(spawn('new'), 'the workspace is not its own repository');
+    refused(spawn('new'), NOT_A_WORK_TREE);
   });
-  it('refuses a linked worktree, whose exclude file is the parent repository\'s, and writes nothing there (fix round 1 F5)', () => {
+  it('refuses a .git that is a link, whatever it points at', () => {
     seed(OVERLORD);
+    const real = path.join(h.home, 'projects', 'overlord-git');
+    fs.renameSync(path.join(wsDir(), '.git'), real);
+    fs.symlinkSync(real, path.join(wsDir(), '.git'));
+    refused(spawn('new'), NOT_A_WORK_TREE);
+    expect(fs.existsSync(path.join(wsDir(), 'CLAUDE.md'))).toBe(false);
+  });
+
+  // A LINKED WORKTREE, as `ws-add` makes every workspace (overlord-start-own-repo). Its `info/exclude` is the parent repository's
+  // file, shared by every sibling worktree, so ccd never writes there (fix round 1 F5's guarantee, kept); the entries are excluded
+  // by the tree's own top-level .gitignore, which names itself, and which ccd writes only where none stands or the one that
+  // stands is ccd's (its first line). `ccd-overlord-ws-add.test.ts` runs the same through ws-add itself.
+  const HEAD = (): string => h.sh('printf %s "$PROFILE_GITIGNORE_HEAD"');
+  /** A linked worktree of a parent repository, the workspace's registry workdir; `tracked` is a .gitignore the parent commits first. */
+  const linked = (name = 'overlord-wt', tracked?: string): { parent: string; wt: string } => {
     const parent = path.join(h.home, 'projects', 'parent');
-    const wt = path.join(h.home, 'projects', 'overlord-wt');
-    fs.mkdirSync(parent, { recursive: true });
-    execFileSync('git', ['-C', parent, 'init', '-q']);
-    execFileSync('git', ['-C', parent, '-c', 'user.name=t', '-c', 'user.email=t@example.invalid', 'commit', '-q', '--allow-empty', '-m', 'x']);
+    const wt = path.join(h.home, 'projects', name);
+    if (!fs.existsSync(parent)) {
+      fs.mkdirSync(parent, { recursive: true });
+      execFileSync('git', ['-C', parent, 'init', '-q']);
+      if (tracked !== undefined) {
+        fs.writeFileSync(path.join(parent, '.gitignore'), tracked);
+        execFileSync('git', ['-C', parent, 'add', '-f', '.gitignore']); // -f: ccd's own file ignores itself
+      }
+      execFileSync('git', ['-C', parent, '-c', 'user.name=t', '-c', 'user.email=t@example.invalid', 'commit', '-q', '--allow-empty', '-m', 'x']);
+    }
     execFileSync('git', ['-C', parent, 'worktree', 'add', '-q', wt]);
     h.sh(`_reg_set ${ID} workdir '${wt}'`);
-    refused(spawn('new'), 'the workspace is not its own repository: .git is not a directory');
+    return { parent, wt };
+  };
+  const parentLines = (parent: string): string[] => {
     const ex = path.join(parent, '.git', 'info', 'exclude');
-    expect(fs.existsSync(ex) ? fs.readFileSync(ex, 'utf8').split('\n').filter((l) => l.startsWith('/')) : []).toStrictEqual([]);
+    return fs.existsSync(ex) ? fs.readFileSync(ex, 'utf8').split('\n').filter((l) => l.startsWith('/')) : [];
+  };
+  const gitignore = (wt: string): string[] => fs.readFileSync(path.join(wt, '.gitignore'), 'utf8').split('\n').filter(Boolean);
+  /** What git would show or stage in `wt`: `status`, `status -uall` and an `add -A` dry run, each empty when the tree is clean. */
+  const clean = (wt: string): string[] => [['status', '--porcelain'], ['status', '--porcelain', '--untracked-files=all'], ['add', '-A', '--dry-run']]
+    .map((args) => execFileSync('git', ['-C', wt, ...args], { encoding: 'utf8' }));
+  it('a linked worktree, whose exclude file is the parent repository\'s, excludes its entries in its own .gitignore and writes nothing there (fix round 1 F5)', () => {
+    seed(OVERLORD);
+    const { parent, wt } = linked();
+    expect(spawn('new').lines).toHaveLength(1);
+    expect(fs.readlinkSync(path.join(wt, 'CLAUDE.md'))).toBe(path.join(h.home, '.cc-sessions', 'lib', 'overlord-constitution.md'));
+    expect(fs.readlinkSync(path.join(wt, SKILL))).toBe(path.join(h.home, '.cc-sessions', 'overlord-skill'));
+    expect(gitignore(wt)).toStrictEqual([HEAD(), '/.gitignore', `/${SKILL}`, '/CLAUDE.md']);
+    expect(clean(wt)).toStrictEqual(['', '', '']);
+    expect(parentLines(parent)).toStrictEqual([]);
+  });
+  it('a sibling worktree of the same parent sees none of it', () => {
+    seed(OVERLORD);
+    const { parent } = linked();
+    const sibling = path.join(h.home, 'projects', 'sibling-wt');
+    execFileSync('git', ['-C', parent, 'worktree', 'add', '-q', sibling]);
+    expect(spawn('new').lines).toHaveLength(1);
+    fs.writeFileSync(path.join(sibling, 'CLAUDE.md'), 'its own\n');
+    expect(clean(sibling)).toStrictEqual(['?? CLAUDE.md\n', '?? CLAUDE.md\n', 'add \'CLAUDE.md\'\n']);
+  });
+  it('a respawn in a linked worktree finds its own .gitignore and links, and makes nothing new', () => {
+    seed(OVERLORD);
+    const { wt } = linked();
+    spawn('new');
+    const before = fs.readFileSync(path.join(wt, '.gitignore'), 'utf8');
+    const ino = fs.lstatSync(path.join(wt, 'CLAUDE.md')).ino;
+    expect(spawn('resume').status).toBe(0);
+    expect(fs.readFileSync(path.join(wt, '.gitignore'), 'utf8')).toBe(before);
+    expect(fs.lstatSync(path.join(wt, 'CLAUDE.md')).ino).toBe(ino);
+  });
+  it('ccd\'s own .gitignore with a line an older profile wrote is kept and added to, never replaced', () => {
+    seed(OVERLORD);
+    const { wt } = linked();
+    fs.writeFileSync(path.join(wt, '.gitignore'), `${HEAD()}\n/.gitignore\n/.claude/skills/old-skill\n`);
+    expect(spawn('new').lines).toHaveLength(1);
+    expect(gitignore(wt)).toStrictEqual([HEAD(), '/.gitignore', '/.claude/skills/old-skill', `/${SKILL}`, '/CLAUDE.md']);
+    // A second spawn over it is idempotent: every name already stands once.
+    expect(spawn('resume').status).toBe(0);
+    expect(gitignore(wt)).toStrictEqual([HEAD(), '/.gitignore', '/.claude/skills/old-skill', `/${SKILL}`, '/CLAUDE.md']);
+  });
+  it('refuses a linked worktree whose .git file is a link, whatever it points at', () => {
+    seed(OVERLORD);
+    const { wt } = linked();
+    const real = path.join(h.home, 'projects', 'overlord-wt-gitfile');
+    fs.renameSync(path.join(wt, '.git'), real);
+    fs.symlinkSync(real, path.join(wt, '.git'));
+    refused(spawn('new'), NOT_A_WORK_TREE);
+    expect(fs.existsSync(path.join(wt, '.gitignore'))).toBe(false);
     expect(fs.existsSync(path.join(wt, 'CLAUDE.md'))).toBe(false);
   });
+  it('refuses a linked worktree git cannot read, since it cannot say whether a .gitignore is tracked, and writes nothing', () => {
+    seed(OVERLORD);
+    const { wt } = linked();
+    fs.writeFileSync(path.join(wt, '.git'), `gitdir: ${path.join(h.home, 'no-such-gitdir')}\n`);
+    refused(spawn('new'), 'the workspace\'s .gitignore could not be checked: git could not read the work tree');
+    expect(fs.existsSync(path.join(wt, '.gitignore'))).toBe(false);
+    expect(fs.existsSync(path.join(wt, 'CLAUDE.md'))).toBe(false);
+  });
+  it('the git read of whether the .gitignore is tracked runs no program the repository\'s config names (core.fsmonitor)', () => {
+    seed(OVERLORD);
+    const { parent, wt } = linked();
+    const marker = path.join(h.home, 'fsmonitor-ran');
+    const monitor = path.join(h.home, 'fsmonitor.sh');
+    fs.writeFileSync(monitor, `#!/bin/sh\necho ran >> '${marker}'\n`, { mode: 0o755 });
+    execFileSync('git', ['-C', parent, 'config', 'core.fsmonitor', monitor]);
+    h.sh(`_profile_launch_ok ${ID}`);
+    expect(spawn('new').lines).toHaveLength(1);
+    expect(fs.existsSync(path.join(wt, '.gitignore'))).toBe(true);
+    expect(fs.existsSync(marker)).toBe(false);
+  });
+  it('refuses a .gitignore it cannot read, saying so, and writes nothing', () => {
+    seed(OVERLORD);
+    const { wt } = linked();
+    const gi = path.join(wt, '.gitignore');
+    fs.writeFileSync(gi, `${HEAD()}\n/.gitignore\n`, { mode: 0o000 });
+    try {
+      refused(spawn('new'), 'the workspace\'s .gitignore could not be checked: it cannot be read');
+      expect(fs.existsSync(path.join(wt, 'CLAUDE.md'))).toBe(false);
+    } finally { fs.chmodSync(gi, 0o644); }
+    expect(fs.readFileSync(gi, 'utf8')).toBe(`${HEAD()}\n/.gitignore\n`);
+  });
+  it('ccd\'s own .gitignore that lost its self-ignore line gets it back, so the file never shows as untracked', () => {
+    seed(OVERLORD);
+    const { wt } = linked();
+    fs.writeFileSync(path.join(wt, '.gitignore'), `${HEAD()}\n/CLAUDE.md\n`);
+    expect(spawn('new').lines).toHaveLength(1);
+    expect(gitignore(wt)).toStrictEqual([HEAD(), '/CLAUDE.md', '/.gitignore', `/${SKILL}`]);
+    expect(clean(wt)).toStrictEqual(['', '', '']);
+  });
+  // A link planted where the .gitignore goes AFTER the checks passed (here, as the bounded find returns, so the find never sees it):
+  // ccd never follows it to make a file elsewhere or to append to one, and makes no entry.
+  for (const [name, target] of [['a dangling link', 'escape-gitignore'], ['a link to the parent repository\'s exclude file', null]] as const) {
+    it(`a make that finds ${name} where it checked for none writes through nothing and makes no entry`, () => {
+      seed(OVERLORD);
+      const { parent, wt } = linked();
+      const exclude = path.join(parent, '.git', 'info', 'exclude');
+      const to = target === null ? exclude : path.join(h.home, target);
+      const before = fs.existsSync(exclude) ? fs.readFileSync(exclude, 'utf8') : null;
+      const out = h.sh(`_plat_timeout() { local rc; shift; "$@"; rc=$?; ln -s '${to}' '${wt}/.gitignore'; return $rc; }; _profile_launch_ok ${ID} make; echo "rc=$?"`);
+      expect(out.trim().split('\n').pop()).toBe('rc=1');
+      expect(fs.lstatSync(path.join(wt, '.gitignore')).isSymbolicLink()).toBe(true);
+      if (target !== null) expect(fs.existsSync(to)).toBe(false);
+      expect(fs.existsSync(exclude) ? fs.readFileSync(exclude, 'utf8') : null).toBe(before);
+      expect(fs.existsSync(path.join(wt, 'CLAUDE.md'))).toBe(false);
+    });
+  }
+  it('the check every move asks writes no .gitignore in a linked worktree (fix round 1 F1)', () => {
+    seed(OVERLORD);
+    const { wt } = linked();
+    h.sh(`_profile_launch_ok ${ID}`);
+    expect(fs.existsSync(path.join(wt, '.gitignore'))).toBe(false);
+    expect(fs.existsSync(path.join(wt, 'CLAUDE.md'))).toBe(false);
+  });
+  // What stands where ccd would write its .gitignore, and why ccd refuses it: ccd's file is known by its first line alone, never
+  // overwritten when that line differs, and never one git tracks (a tracked file is the project's, and a change to it is not ignored).
+  const mine = (): string => `${HEAD()}\n/.gitignore\n`;
+  const foreign: [string, string, { tracked?: () => string; plant?: (wt: string) => void }][] = [
+    ['a project\'s .gitignore', 'its first line is not ccd\'s mark', { plant: (wt) => fs.writeFileSync(path.join(wt, '.gitignore'), 'node_modules\n') }],
+    ['an empty .gitignore', 'its first line is not ccd\'s mark', { plant: (wt) => fs.writeFileSync(path.join(wt, '.gitignore'), '') }],
+    ['a .gitignore whose second line is ccd\'s mark', 'its first line is not ccd\'s mark', { plant: (wt) => fs.writeFileSync(path.join(wt, '.gitignore'), `node_modules\n${mine()}`) }],
+    ['a .gitignore whose first line is ccd\'s mark and a space', 'its first line is not ccd\'s mark', { plant: (wt) => fs.writeFileSync(path.join(wt, '.gitignore'), `${HEAD()} \n/.gitignore\n`) }],
+    ['a .gitignore that is a link to a file that reads as ccd\'s', 'it is a link', { plant: (wt) => {
+      const f = path.join(h.home, 'elsewhere-gitignore');
+      fs.writeFileSync(f, mine());
+      fs.symlinkSync(f, path.join(wt, '.gitignore'));
+    } }],
+    ['a .gitignore that is a directory', 'it is not a regular file', { plant: (wt) => fs.mkdirSync(path.join(wt, '.gitignore')) }],
+    ['a tracked project .gitignore', 'its first line is not ccd\'s mark', { tracked: () => 'node_modules\n' }],
+    ['a tracked .gitignore that reads as ccd\'s', 'it is tracked', { tracked: mine }],
+    ['a tracked .gitignore deleted from the tree', 'it is tracked', { tracked: mine, plant: (wt) => fs.rmSync(path.join(wt, '.gitignore')) }],
+  ];
+  /** What stands at `f`, by kind and content, so a refusal is seen to leave it as it was. */
+  const snapshot = (f: string): string => {
+    const st = fs.lstatSync(f, { throwIfNoEntry: false });
+    if (st === undefined) return 'absent';
+    return st.isSymbolicLink() ? `link:${fs.readlinkSync(f)}` : st.isDirectory() ? 'dir' : `file:${fs.readFileSync(f, 'utf8')}`;
+  };
+  for (const [name, why, { tracked, plant }] of foreign) {
+    it(`refuses a linked worktree holding ${name}, naming the file and why, with no pane and nothing written`, () => {
+      seed(OVERLORD);
+      const { parent, wt } = linked('overlord-wt', tracked?.());
+      plant?.(wt);
+      const target = path.join(wt, '.gitignore');
+      const was = snapshot(target);
+      refused(spawn('new'), `the workspace's .gitignore is not ccd's: ${why}`);
+      expect(snapshot(target)).toBe(was);
+      expect(fs.existsSync(path.join(wt, 'CLAUDE.md'))).toBe(false);
+      expect(fs.existsSync(path.join(wt, '.claude'))).toBe(false);
+      expect(parentLines(parent)).toStrictEqual([]);
+    });
+  }
   it('a workspace reached through a link is walked through it: a source behind the link refuses (fix round 1 F3)', () => {
     seed(OVERLORD);
     const via = path.join(h.home, 'projects', 'overlord-via');
