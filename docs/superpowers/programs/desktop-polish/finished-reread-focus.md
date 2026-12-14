@@ -10,7 +10,11 @@ under the coordinator's call 5355. Fix round 2 answers review 5896 (findings F1 
 fix-round mail. Fix round 3 answers review 5899 (F1, the K2 measurement and F4, with evidence for F2, F3, F5 and F6) under the
 coordinator's third, bounded, fix-round mail. Fix round 4 answers review 5900 (F1 to F3, with F4 to F10 taken as listed below)
 under the coordinator's fourth fix-round mail and the operator's ruling of 2026-12-14: press-by-press parity with the base,
-without dropping shown rows.
+without dropping shown rows. Fix round 5 answers review 5971 (F2, F3, F5 and F6) with tests and this note only, under the
+coordinator's last fix-round mail (calls 5533 and 5534). Call 5533 reads parity as the page read at each press, the presses
+taken or ignored and Show more's busy flag, which review 5971 measured equal to the base's on 13 schedules, and accepts three
+differences of rows and words as known limits (F1, F4 and F5, under Limits). That reading is the coordinator's, not an
+operator ruling.
 
 ## In short
 
@@ -160,8 +164,22 @@ press waits on its page while Show more holds the focus, and a live run arriving
 | F7 (minor): carried rows carry no mark, and press-drawn carried rows can leave silently | Left as disclosed under Limits |
 | F8 (minor): decision logic in L4 with no named follow-up | A follow-up is named under Limits and asked of the coordinator to file |
 | F9 (minor): stale text and incomplete mutant tables | The test header's "never busy" is corrected; the file counts are named; this round's mutant table includes the guards that already had red cases (the failed page's two carry pass-throughs, the first page's cursor term) |
-| F10 (minor): the order cases, the control and the browser runs prove less than they seem | Disclosed: unchanged this round (see Limits); no browser case drives a press or a settle |
+| F10 (minor): the order cases, the control and the browser runs prove less than they seem | Disclosed: unchanged this round (see Limits); no browser case drives an early settle (this row said "a press or a settle" until review 5971 F6) |
 | Advisory: the F4 synthetic case did not record the order at the move | Both synthetic cases now record the status and the active element at the move, so a scheduler that settled first would turn them red |
+
+### What fix round 5 changed, and why (review 5971)
+
+No product file changed in this round: the coordinator scoped it to tests and this note.
+
+| Finding | What changed |
+|---|---|
+| F1 (important; accepted as a known limit by call 5533): a press draws 160 rows where the base draws 150, and says "10 more" where the base says "20 more", for one press | Named under Limits with the reviewer's figures |
+| F2: the two traced cases run 5 to 6.4 s and timed out at vitest's 5 s default under load | Each has an explicit 60 s limit, as other slow pwa cases do, and so do this round's two new cases |
+| F3 (important as to guard strength): three one-edit mutants of the two counts survived (N2, N14, N6) | Two committed cases for the reviewer's schedules S11 and S12. Each asserts the reads equal the base's at every action (the next page's cursor, the finds left out, Show more's busy flag; a press the base takes is taken here too, or every later read would move by a press) and that no drawn row leaves the page, since no page proves a run gone. Neither asserts what a press draws or says while the rows kept stand above the press count. N2, N14 and N6 are each red against them (table under Evidence) |
+| F4 (minor; accepted as a known limit by call 5533): after an early settle with the rows kept far above the press count, up to seven taken presses draw nothing and say nothing | Named under Limits with the reviewer's figures. No case pins it as required: S11 and S12 assert the rows and the reads only |
+| F5 (minor; accepted as a known limit by call 5533): the positions case | The Limits wording now says it happens only on the last page, and that the server has no path today for a closed run to leave the closed read |
+| F6 (minor): the browser sentence was inaccurate | Corrected: the keyboard, scripted-press and passive-reread browser cases press Show more and settle presses that waited on a page; none drives an early settle |
+| N10 (`mine = epoch.current` in `more()`) | No change: it is equivalent, as the review says, since the guard before it has already returned unless the two are equal |
 
 ## Evidence
 
@@ -386,6 +404,9 @@ focused files, 112 cases each; the unmutated tree is 112 of 112 at the same comm
 | Waiting on a page decided on the exposed rows | 6 |
 | The failed page's press refusal on the exposed rows | 1 |
 | The auto-load on the exposed rows | 21 |
+| `kept` bounded by the press count on an early settle (review 5971 N2; measured at fix round 5) | 1: S12, whose second early settle takes rows 1190 to 1101 off the page |
+| `kept` cleared on a successful settle (N14; fix round 5) | 2: S11 and S12, 130 drawn rows taken off at press 1 |
+| The auto-load on the drawn rows (N6; fix round 5) | 2: S11 and S12, on the reads: pages read right after Try again with no press |
 
 **At fix round 4's tip, before the push** (each through `ccrc test`, in the foreground):
 
@@ -394,8 +415,11 @@ focused files, 112 cases each; the unmutated tree is 112 of 112 at the same comm
 - The pwa census files and the guards that read the browser folder: 16 files, 216 tests (60 s per-case limit).
 - `anchors`, `citations`, `delegation-census` and `hibernate-census` (67 of 67), and `topology-clean` and `deviation-refs`
   (100 of 100, local).
-- `browser/programme-runs-tab.browser.test.ts` in real Chrome: 18 of 18, at its first start (load about 5). No browser case
-  drives a press, a settle or this round's schedules (review 5900 F10): they are jsdom only.
+- `browser/programme-runs-tab.browser.test.ts` in real Chrome: 18 of 18, at its first start (load about 5). Its keyboard
+  Show more, scripted-press and passive-reread cases press Show more and settle presses that waited on a page, but none drives
+  an early settle (a failed page, Try again, a fold closed while a press waits, or a press that draws carried rows), so this
+  round's schedules are jsdom only (review 5900 F10; this sentence said "no browser case drives a press, a settle" until
+  review 5971 F6).
 - A merge-tree probe against `origin/HEAD`: clean. A scan of the diff and the commit messages for private names: clean.
 - A task review of this round's diff (one Sonnet reviewer): spec ✅ on the operator's ruling and F1 to F3, approved, no
   critical or important finding. Its minors: `kept` is not cleared when the carry resolves (disclosed under Limits); the slug
@@ -403,6 +427,37 @@ focused files, 112 cases each; the unmutated tree is 112 of 112 at the same comm
   above: 4 red); the status differs from main's after a cut-back (disclosed). It re-ran no counts. The text added after it
   had no second review.
 - One slip: the round's first test additions were appended to the test file with a shell heredoc, not the file tools.
+
+**Fix round 5, the reviewer's schedules S11 and S12.** The setup: 300 closed runs (1300 to 1001), 200 drawn, the auto-load's
+read of the fifth page out, then a press to 220 that waits on it, and Refresh. The new first page carries the 150 runs below
+it; the stale fifth page lands on nothing; the new second page fails; Try again's page lands. S11 then presses twelve times;
+S12 presses twice, then a third press waits on a page that fails, and Try again's page lands, then seven more presses. Run on
+`4e55247441`'s two product files in a scratch worktree (removed afterwards), with the one assertion of the carry, which main
+does not make, taken out of the copy: the reads, the finds left out and Show more's busy flag equal the committed literals at
+every action (S11: pages from 1251 at the first page and again at Try again, 1201 at press 3, 1151 at press 5, 1101 at press 8,
+1051 at press 10; S12: 1251 twice, 1201 at press 3 and again at Try again, 1151 at press 6, 1101 at press 8), and both cases are
+red there on the rows only: 150 drawn rows leave the page at the first page's answer. At this tip both are green, no drawn row
+leaves, and from press 10 (S11) and press 9 (S12) the rows drawn are main's. The three mutants are in the table above; each
+mutant run was the three focused files, 114 cases, in a scratch worktree at fix round 4's tip with S11 and S12 as committed
+(the older cases' 60 s limits and the header paragraph came after), restored after, and the unmutated tree there was 114 of
+114 (load about 10). Review 5971's N10 is equivalent and was not run.
+
+**At fix round 5's tip, before the push** (each through `ccrc test`, in the foreground, the load being the one-minute average
+read before and after the run):
+
+- The three focused files: 114 of 114 (56, 53 and 5), at load 18 falling to 7, with the per-case timings read: the two
+  review 5900 traces 7.6 s and 7.5 s, S11 12.9 s, S12 9.7 s, R4 4.1 s per trigger, F1 with a press 3.9 s. Again after the
+  last test edit: 114 of 114, at load 27 falling to 13. `tsc --noEmit -p .`: clean, twice.
+- The 23 files matching `test/programme`, `test/runs` and `test/stuck`, plus `finished-reread`: first 780 of 782 at load 18
+  falling to 6: R4 (a run leaves the live frame) timed out at the 5 s default, and R6 for that trigger failed after it, its
+  rows read while R4's timed-out case was still running. The cases that ran about 2 s or more under load (R4, R6, edge A's
+  first case, F1 with a press, review 5899's F1 cases, its control and K2's first case) then took the same 60 s limit as the
+  traces. Again: 782 of 782, at load 5 rising to 27.
+- The four pwa census files that review 5971 could not load (`markup-census`, `control-census`, `literal-census`,
+  `browser-theme-ids`): 45 of 45 (60 s per-case limit, load about 5).
+- `anchors`, `citations`, `delegation-census` and `hibernate-census`: 67 of 67 (load about 4). `topology-clean` and
+  `deviation-refs` (after one `git fetch origin`): 100 of 100, before and after this note's commit.
+- The browser file was not re-run: this round changes no product file and no browser case.
 
 **What a guard's red case is.** Each guard was measured red on main or on round 0, as listed, and by deleting it. The cases
 that guard against over-retention, against extra reads and against stealing the focus were measured green on main, and they
@@ -435,14 +490,34 @@ must stay green.
   removed Show more). No test covers that disappearance (review 5899 F3).
 - **A press that drew carried rows and settled early** (review 5900 F1; fix round 3 recorded only the failed-page path, as
   a conflict, and guessed wrongly that the fold-closed path agreed). Since fix round 4 both paths read every page at the press
-  main reads it, measured action by action in two committed cases. What still differs is what is on screen and said, by
-  design: the 10 carried rows the press drew stay drawn after the cut-back (main draws 150, the fix 160), so the press that
-  later reaches them draws 10 rows and says "10 more" where main's draws and says 20. When a later page answers the end with
-  every exposed row already on screen, Show more is gone, where main still shows it and its next press draws the rows the fix
-  already shows; no page is left to read either way. Other early settles were not driven. `kept` counts rows, not runs, and is
-  not cleared when the carry resolves (this round's task review): if a later page proves some kept runs gone while a cursor is
-  left, other runs fill those places at once, without a press, up to the count the operator had on screen. Clearing it then
-  would pull proven rows off the screen instead. No case drives that schedule.
+  main reads it, measured action by action in two committed cases, and fix round 5 adds two more (S11 and S12, below). What
+  still differs is what is on screen and said. The coordinator's call 5533 accepts the three differences below as known limits,
+  on its reading that parity means the reads, the presses taken or ignored and Show more's busy flag; that is not an operator
+  ruling. When a later page answers the end with every exposed row already on screen, Show more is gone, where main still shows
+  it and its next press draws the rows the fix already shows; no page is left to read either way. Early settles other than
+  those in the committed cases were not driven.
+- **Known limit, review 5971 F1: one press draws ten rows more than main, and says a different number.** In the reviewer's S1
+  (300 earlier rows, 120 of 150 drawn, 25 runs leave the live frame), press 2 draws 160 rows (525 to 266) where main draws 150
+  (525 to 276). Runs 275 to 266 were held before the reread but never on screen, and the press draws them from the carry. The
+  cut-back keeps them, so after the early settle the fix says "20 more" where main says "10 more", and the first later press
+  draws 10 rows and says "10 more" where main draws and says 20. From the second later press on, the rows and the words equal
+  main's (S1 to S10, line by line).
+- **Known limit, review 5971 F4: taken presses that draw nothing and say nothing.** When an early settle leaves the rows kept
+  far above the press count, the presses that bring the count back up are taken, as main takes them, but draw no row. In the
+  reviewer's S11 (200 drawn, a press to 220 waiting on the fifth page, Refresh, the new second page fails, Try again's page
+  lands), presses 1 to 7 are taken and draw nothing; press 3 shows "Reading more finished runs…" while its page is read, then
+  the status empties; press 8 first draws (10 rows). Main drops from 200 to 50 rows at the first page and every press then
+  draws 20 and says "20 more". The reads are main's at every action. S11 and S12 pin the reads and the rows, not this
+  silence: a different design that drew past the kept rows could change it.
+- **Known limit, review 5971 F5: the positions case, on the last page only.** `kept` counts rows, not runs, and is not cleared
+  when the carry resolves (fix round 4's task review): clearing it would pull rows off the screen that were shown. A page that
+  still has a cursor keeps every carried run, so only the page that answers the end can prove a kept carried run gone. When it
+  does, other runs fill those places at once, with no press and no word. The reviewer drove it synthetically (S13): an end page
+  that proves the 10 kept carried runs (275 to 266) gone leaves exactly those rows, and runs 265 to 256, never drawn before,
+  appear in their places (160 drawn where main draws 150; main's next press says "20 more", the fix's "10 more"). The rows that
+  leave are proven gone, so no shown row is taken back without proof. The server has no path today for a closed run to leave
+  the closed read: as read from the code, `done` and `failed` have no outgoing state edge, and nothing in `server/src` deletes
+  a run or clears its `closedAt`. No committed case drives it.
 - A press made while a reread's first page is out draws what is held and says so, as on the base, but reads no page (F1). A
   Try again pressed in that window reads nothing either; the first page clears the failed page, and the auto-load reads
   from the new cursor if the drawn rows reach the measured ones. No case drives Try again in that window.
