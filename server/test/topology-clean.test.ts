@@ -344,7 +344,7 @@ const FIXTURES: Record<string, { catches: string[]; passes: string[] }> = {
     // The browser-version rows (X3 R2, the coordinator's ruling of 2026-11-25): a quad of the form N.0.0.0 directly
     // after a browser product token and its slash is the reduced user agent's version, decided at the token; the
     // same token with a non-zero part, a bare N.0.0.0, and a real address on the same line as a user agent are caught.
-    // The link-local rows (D-TBD-spot-runners): 169.254/16 passes, its neighbours on either side still score.
+    // The link-local rows (D-9683): 169.254/16 passes, its neighbours on either side still score.
     catches: ['1.2.3.4', '100.200.0.1', '172.32.0.1', '169.253.169.254', '169.255.0.1',
       'Chrome/130.0.0.7', 'Chrome/130.1.0.0', '130.0.0.0', 'Chrome /130.0.0.0', 'XChrome/130.0.0.0',
       'Chrome/130.0.0.0 Safari/537.36 from 1.2.3.4'],

@@ -1,4 +1,4 @@
-// Which jobs may run on a spot runner (fast-merge spec §15.1, revised for AWS spot runners, D-TBD-spot-runners).
+// Which jobs may run on a spot runner (fast-merge spec §15.1, revised for AWS spot runners, D-9683).
 //
 // This repository is public, and a label routes a job without granting anything: a pull request can name the spot
 // runners' label in its own copy of a workflow. So each spot runner runs this module's `hook` arm before the first

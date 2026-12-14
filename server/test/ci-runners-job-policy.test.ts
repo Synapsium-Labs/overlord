@@ -1,4 +1,4 @@
-// The spot runners' pre-job policy (fast-merge spec §15.1 and §15.4, revised for AWS spot runners, D-TBD-spot-runners).
+// The spot runners' pre-job policy (fast-merge spec §15.1 and §15.4, revised for AWS spot runners, D-9683).
 //
 // This repository is public, and GitHub's labels route jobs without granting anything: a pull request can name the
 // spot runners' label in its own workflow. So every spot runner runs `deploy/ci-runners/ami/job-policy.mjs hook` before

@@ -327,11 +327,11 @@ Files: `.github/workflows/release-main.yml`, `.github/workflows/ci.yml` (the com
 
 ## Track B: spot runners on AWS
 
-The design is spec §15, as revised on 2026-12-11 (spec §14, ruling 6, D-TBD-spot-runners): ephemeral Graviton spot
+The design is spec §15, as revised on 2026-12-11 (spec §14, ruling 6, D-9683): ephemeral Graviton spot
 instances, one per job, in an AWS account that also runs other workloads, built with the maintained
 `github-aws-runners/terraform-aws-github-runner` module. It replaces the fleet-box pool (#4742, closed). Its deviations:
-D-9579, D-9580, D-9582 and D-9581 (still standing), and D-TBD-spot-runners, D-TBD-spot-budget-filter,
-D-TBD-spot-no-sudo, D-TBD-spot-arm64 and D-TBD-spot-pickup.
+D-9579, D-9580, D-9582 and D-9581 (still standing), and D-9683, D-9684,
+D-9685, D-9686 and D-9687.
 
 ### P1: the spot runners' code (no routing)
 
@@ -362,7 +362,7 @@ state bucket and lock table) live in the operator's private directory, never in 
   job user's metadata rule removed, the tag renamed, the cap's bound removed) was measured red.
 - [x] **P1.4 The budget.** 300 USD a month, mails at 80% actual and 100% forecast, and an action that attaches a deny of
   `RunInstances` and `CreateFleet` to the scale-up role at 100% actual. It measures spot usage by usage type, because
-  the account cannot activate a cost-allocation tag (D-TBD-spot-budget-filter).
+  the account cannot activate a cost-allocation tag (D-9684).
 - [x] **P1.5 The image.** Ubuntu 24.04 arm64 from Canonical, the Packer plugin pinned, the runner and both Node versions
   by pinned sha256, tmux, jq, strace, python3, git and build tools, Chromium and its libraries in `/opt/ms-playwright`,
   a warm npm cache from the four lockfiles, the hook, an nftables rule that drops the job user's traffic to the metadata
@@ -375,7 +375,7 @@ state bucket and lock table) live in the operator's private directory, never in 
   (`github.tf`, the GitHub provider pinned at 6.13.0, authenticated only by the applying operator's `gh` login); the
   App's three SSM parameters are created with a placeholder under `ignore_changes = [value]` (`ssm.tf`); the App is a
   checked-in manifest (`app/manifest.json`) with `app/new-app.sh`, `app/store-app.sh` and `app/set-webhook.sh`. One
-  warm runner on weekdays 08:00 to 19:00 Europe/London (`pool_config` and `idle_config`, D-TBD-spot-warm-runner); the
+  warm runner on weekdays 08:00 to 19:00 Europe/London (`pool_config` and `idle_config`, D-9688); the
   pool function is the second that starts instances, so the budget's stop attaches to its role too, and the boundary
   admits invoking the stack's own functions for its scheduler. Function logs kept 7 days. Each is pinned, red-first.
 - [x] **P1.8 The first apply** (2026-12-14, operator GO): the bootstrap's state bucket and lock table, the root on the
@@ -407,10 +407,10 @@ Files: `.github/workflows/ci.yml`, `.github/workflows/culprit.yml`, `.github/ci/
   on `pull_request` alone (`ledger-guard`) uses it, and that no release workflow uses it. `ci-runner-pin.test.ts`'s
   count of `ubuntu-24.04` pins counts the expression's fallback too. Red-first: a job with a bare `runs-on: ccrc-spot`
   reds.
-- [ ] **P3.2 No sudo on the image** (D-TBD-spot-no-sudo). No routed step needs sudo: `server-deps` runs apt only for a
+- [ ] **P3.2 No sudo on the image** (D-9685). No routed step needs sudo: `server-deps` runs apt only for a
   missing binary, and the image has them all; `storybook-a11y`, whose `playwright install-deps` needs it, stays hosted.
   Red-first: a pin that no routed job's step calls `sudo` or `apt-bounded.sh` unconditionally.
-- [ ] **P3.3 arm64** (D-TBD-spot-arm64). `shellcheck-install.sh` picks `linux.aarch64` on `RUNNER_ARCH=ARM64`, with its
+- [ ] **P3.3 arm64** (D-9686). `shellcheck-install.sh` picks `linux.aarch64` on `RUNNER_ARCH=ARM64`, with its
   own pinned digest in `shellcheck-baseline.json`. The browser shards find no `/usr/bin/google-chrome` (no arm64 build);
   the image's `.env` sets `CCRC_CHROME` to Playwright's Chromium, which the harness reads first. Any other test that is red only on arm64 in P2.7's run gets its own
   pull request.
@@ -440,7 +440,7 @@ throwaway branch whose only change is a workflow job with `runs-on: ccrc-spot`. 
 - [ ] **P2.7 One full run on spot.** `CI_POOL_EVENTS=["workflow_dispatch"]` for one dispatched full run on `main`
   (about 45 minutes, about 0.85 USD). If it is green, go to P2.8. If not, set `[]` and stop: each test that is red only
   on spot gets its own pull request, and P2.7 and P2.8 run again later as two commands. Record the measured pickup per
-  stage (D-TBD-spot-pickup).
+  stage (D-9687).
 - [ ] **P2.8** O6, the switch: `CI_POOL_EVENTS=["merge_group","workflow_run"]`. The orchestrator then watches the first
   ten queue runs, the scale-up function's log and the month's spend, and reports. The way back is `[]`.
 
@@ -543,23 +543,23 @@ pull request red until each placeholder is replaced.
 - **D-9581** (`verify-on-hosted`): decision 3 allows the pool for `push`. The full post-merge suite stays
   on hosted runners, at about 31 vCPU-hours a run (spec §15.7). Ruled on 2026-12-10 (orchestrator, under the operator's
   "keep it simple"). `CI_POOL_EVENTS` would move `push` to the pool with one edit.
-- **D-TBD-spot-runners** (`spot-runners`): the operator's decision of 2026-12-11 moves track B from the fleet box to
+- **D-9683** (`spot-runners`): the operator's decision of 2026-12-11 moves track B from the fleet box to
   ephemeral Graviton spot instances on AWS, one per job, no warm runners, in an existing account isolated by its own VPC,
   a security group with no ingress, IMDSv2 with a hop limit of 1, a minimal instance role and a permissions boundary on
   every role, with a 300 USD monthly ceiling (spec §14, ruling 6; §15). Decision 3's trust rule stands; its "on the fleet
   box" does not. The fleet-box pool (#4742) is closed, and P1 to P5 are rewritten for AWS.
-- **D-TBD-spot-budget-filter** (`spot-budget-filter`): the ceiling's budget measures spot usage of the runner types by
+- **D-9684** (`spot-budget-filter`): the ceiling's budget measures spot usage of the runner types by
   usage type, not the `ci-runners` tag the operator asked every resource to carry, because the account is a member of an
   organisation and cannot activate a cost-allocation tag (measured 2026-12-11). The tag is still on every resource; the
   small fixed costs, about a tenth, sit outside the budget's filter (spec §15.6).
-- **D-TBD-spot-no-sudo** (`spot-no-sudo`): the job user has no sudo, unlike a hosted runner's, so no step can lift the
+- **D-9685** (`spot-no-sudo`): the job user has no sudo, unlike a hosted runner's, so no step can lift the
   metadata block and borrow the instance role. No routed step needs it today (P3.2).
-- **D-TBD-spot-arm64** (`spot-arm64`): the runners are arm64 where the hosted image is x64. `shellcheck-install.sh`
+- **D-9686** (`spot-arm64`): the runners are arm64 where the hosted image is x64. `shellcheck-install.sh`
   downloads an x86_64 build today, and Google Chrome has no arm64 build, so the image names Playwright's Chromium in
   `CCRC_CHROME` (P3.3); P2.7's full run on spot finds any other difference before the switch.
-- **D-TBD-spot-warm-runner** (`spot-warm-runner`): the operator's ruling of 2026-12-14 keeps ONE warm runner on weekdays
-  from 08:00 to 19:00 Europe/London, about 23 USD a month, where ruling 6 kept none; every other hour still scales to
-  zero. The same ruling makes every manual step code but the ones that hold a credential (spec §14, ruling 7).
-- **D-TBD-spot-pickup** (`spot-pickup`): with at most one runner kept warm, every stage of a queue run pays a cold pickup of about 1
+- **D-9687** (`spot-pickup`): with at most one runner kept warm, every stage of a queue run pays a cold pickup of about 1
   to 1.5 minutes, so spec §10's spot median is about 10 to 14 minutes, not the fleet-box pool's 6 to 9. An estimate
   until P2.7 measures it.
+- **D-9688** (`spot-warm-runner`): the operator's ruling of 2026-12-14 keeps ONE warm runner on weekdays
+  from 08:00 to 19:00 Europe/London, about 23 USD a month, where ruling 6 kept none; every other hour still scales to
+  zero. The same ruling makes every manual step code but the ones that hold a credential (spec §14, ruling 7).

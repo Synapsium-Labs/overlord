@@ -1,4 +1,4 @@
-// The spot runners' isolation pins (fast-merge spec §15, track B as revised for AWS spot runners, D-TBD-spot-runners).
+// The spot runners' isolation pins (fast-merge spec §15, track B as revised for AWS spot runners, D-9683).
 //
 // `deploy/ci-runners/` is a Terraform root and a Packer template that build ephemeral Graviton spot runners for this
 // public repository in an AWS account that also runs other things. What keeps those other things safe, and keeps a

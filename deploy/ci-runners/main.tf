@@ -1,4 +1,4 @@
-# Ephemeral Graviton spot runners for one public repository (fast-merge spec §15, track B as revised, D-TBD-spot-runners).
+# Ephemeral Graviton spot runners for one public repository (fast-merge spec §15, track B as revised, D-9683).
 #
 # Layout: network.tf (the runners' own VPC, no NAT), iam.tf (the permissions boundary and the runner's role),
 # runners.tf (the maintained runner module, ephemeral JIT on spot), budget.tf (the alarm and the automatic stop).

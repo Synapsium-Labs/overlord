@@ -81,7 +81,7 @@ ejections were timing flakes in tests the change did not touch.
 
 Decision 3 is built as a parallel track (§14, ruling 5, which supersedes the same day's deferral). The hosted track
 lands independently and does not wait for it. **Where the runners live was changed on 2026-12-11** (§14, ruling 6,
-D-TBD-spot-runners): ephemeral spot instances on AWS, one per job, instead of the fleet box. Decision 3's trust rule
+D-9683): ephemeral spot instances on AWS, one per job, instead of the fleet box. Decision 3's trust rule
 (which events may reach them, and that the operator alone handles their secret) stands. The design is §15. Three places read decision 3 narrowly, each a
 deviation: the full post-merge suite stays hosted (§15.7); the pool's secret is a GitHub App key rather than a
 registration token, because a one-job runner needs a fresh registration for every job (§15.3); and the culprit's bisect,
@@ -471,7 +471,7 @@ Relayed by the coordinator on #4698:
    hosted track lands on its own and pays off first. The pool's deviations are restored (D-9579,
    D-9580, D-9582).
 6. **Spot runners on AWS, not the fleet box** (the operator, 2026-12-11, superseding where ruling 5 put the runners;
-   D-TBD-spot-runners). Ephemeral EC2 spot instances, Graviton (arm64), one virtual machine per job, terminated after
+   D-9683). Ephemeral EC2 spot instances, Graviton (arm64), one virtual machine per job, terminated after
    it, and no warm runners: the stack scales to zero. They live in an existing AWS account that runs other workloads,
    so everything they need is isolated (its own VPC, a security group with no ingress, an instance role with only what
    the runner needs, IMDSv2 with a hop limit of 1, a permissions boundary on every role, every resource tagged
@@ -479,7 +479,7 @@ Relayed by the coordinator on #4698:
    budget alarm at 80% and a hard cap on concurrent instances. The build uses the maintained
    `github-aws-runners/terraform-aws-github-runner` module, pinned, in ephemeral JIT mode, with an image built by
    Packer. The trust rule of §15.1 and the routing switch `CI_POOL_EVENTS` are unchanged.
-7. **Everything as code, and one warm runner** (the operator, 2026-12-14, on #4746; D-TBD-spot-warm-runner). The runner
+7. **Everything as code, and one warm runner** (the operator, 2026-12-14, on #4746; D-9688). The runner
    group is a Terraform resource (the GitHub provider, authenticated by the applying operator's own `gh` login, never a
    token Terraform holds); the App's three SSM parameters are Terraform resources created with a placeholder whose value
    Terraform never manages again; the App is a checked-in manifest, created and stored by two scripts; the webhook's
@@ -489,7 +489,7 @@ Relayed by the coordinator on #4698:
 
 ## 15. Spot runners on AWS (the parallel track)
 
-Revised 2026-12-11 (§14, ruling 6, D-TBD-spot-runners). This section first described a pool on the fleet box (closed
+Revised 2026-12-11 (§14, ruling 6, D-9683). This section first described a pool on the fleet box (closed
 as #4742); it now describes ephemeral spot instances on AWS, one virtual machine per job. Built beside the hosted track,
 which depends on nothing here. The routing (§15.8) is inert until the operator sets `CI_POOL_EVENTS`, so the spot
 track's pull requests can merge before anything is applied. The code is `deploy/ci-runners/`: a Terraform root over the
@@ -630,7 +630,7 @@ it is pinned by `ci-runners-isolation.test.ts`.
   spend, a budget action attaches a deny of `RunInstances` and `CreateFleet` to the roles of the scale-up and pool
   functions, the two that start instances, so no new instance starts until the operator reverses it. Billing data lags by hours, so the stop lands late by at most a few
   hours of the capped burn (about 1.9 USD an hour).
-- **What the budget measures** (D-TBD-spot-budget-filter): spot usage of the runner types, by usage type. The account is
+- **What the budget measures** (D-9684): spot usage of the runner types, by usage type. The account is
   a member of an organisation and cannot activate a cost-allocation tag itself (measured: "Linked account doesn't have
   access to cost allocation tags"), and filtering by service would count the account's other workloads (two NAT
   gateways today). Spot instance-hours are about nine tenths of the stack's cost; the rest is below.
@@ -702,11 +702,11 @@ the queue's 60-minute timeout; the scale-up function's log names why it started 
 The `pull_request` term is hygiene, not the boundary. A pull request's own copy of `ci.yml` could drop it, and §15.4's
 hook is what refuses such a job.
 
-Steps on a hosted runner may assume sudo, which the job user does not have (D-TBD-spot-no-sudo). Among the routed
+Steps on a hosted runner may assume sudo, which the job user does not have (D-9685). Among the routed
 jobs, only `server-deps`' `apt-bounded.sh` uses it, and only when a binary is missing; the image carries every package
 it checks for. `storybook-a11y`'s `playwright install-deps` is not routed. The browser shards take
 `/usr/bin/google-chrome` on a hosted runner, which has no arm64 build; the image sets `CCRC_CHROME`, which the harness
-reads first, to Playwright's Chromium (D-TBD-spot-arm64).
+reads first, to Playwright's Chromium (D-9686).
 
 ### 15.9 The secrets, and who touches them
 
@@ -733,7 +733,7 @@ reads first, to Playwright's Chromium (D-TBD-spot-arm64).
 | **Total** | **36** | **≈ 14** | **≈ 10.5** |
 
 A group that reaches the browser tests adds about 2 minutes (3 shards of related browser tests, Chromium in the image).
-The pickup figures are estimates until P2 measures them (D-TBD-spot-pickup). In working hours the warm runner takes the
+The pickup figures are estimates until P2 measures them (D-9687). In working hours the warm runner takes the
 first job of a stage with no pickup, which shortens a run whose stages are one job wide (`select`, the summaries); the
 model above leaves it out.
 
@@ -756,8 +756,8 @@ model above leaves it out.
 | A job reaches the account | Code that reaches a spot runner was enqueued by a maintainer, and a pull request's job is refused by the hook before any step | Its own VPC, no ingress, IMDSv2 with hop limit 1, the job user blocked from the metadata service with no sudo, a minimal instance role, a boundary on every role, one job per instance |
 | A pull request burns money by naming the label (a collaborator only; forks need approval) | Each costs one boot, about 1 to 2 minutes of spot, under a cent | The hook refuses it; the cap of 20 bounds the burn at about 1.9 USD an hour; the budget alarms at 80% and stops at 100%; `CI_POOL_EVENTS: []` |
 | A spot interruption kills a job | The job fails and its queue entry is ejected; interruptions are rarer the more types and AZs a request may draw from | Four types in every AZ with `price-capacity-optimized`; jobs of a few minutes; P5 measures the interruption rate; on-demand failover is deliberately off, for cost |
-| arm64 differs from the hosted x64 image | A test or a tool goes red only on spot. Known now: `shellcheck-install.sh` downloads an x86_64 build (D-TBD-spot-arm64) | The canary runs the full suite once on spot before the switch (plan P2.7); the shellcheck pin gains an aarch64 build and digest in P3 |
-| The job user has no sudo | A step that runs `sudo` fails | The image carries what those steps install; P3 skips the browser job's `install-deps` on the image (D-TBD-spot-no-sudo) |
+| arm64 differs from the hosted x64 image | A test or a tool goes red only on spot. Known now: `shellcheck-install.sh` downloads an x86_64 build (D-9686) | The canary runs the full suite once on spot before the switch (plan P2.7); the shellcheck pin gains an aarch64 build and digest in P3 |
+| The job user has no sudo | A step that runs `sudo` fails | The image carries what those steps install; P3 skips the browser job's `install-deps` on the image (D-9685) |
 | The image goes stale | GitHub stops sending jobs to a runner 30 days behind its latest release (the runner's self-update is off) | Rebuild the image at least monthly (README step 6); P4 adds a scheduled reminder |
 | The budget stop lands late | Billing data lags by hours | The cap bounds the burn between the line and the stop |
 | The module changes under us | An upgrade changes the functions, the IAM and the start script at once | One exact version, the Lambda bundles by pinned digest, the boundary caps any widening, and an upgrade is a reviewed edit with a fresh image |
