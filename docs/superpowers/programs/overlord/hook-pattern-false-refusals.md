@@ -31,9 +31,14 @@ A region is inert only when nothing on the line can run it:
 **The rule (fix round 1):** when the lexer cannot be sure how bash will read a word, it refuses the mask: it exits 1
 and nothing is relaxed. It never guesses toward "inert".
 
+**The rule for options (fix round 3, replacing round 1's reading of options):** the mask clears an option only if it
+is on an explicit list, for that command, of options whose arity is known. Every other option word refuses the mask.
+Nothing the reader does not model is ever treated as harmless. Rounds 1 to 3 each found an option the reader had not
+modelled and took as harmless, so this round changes the shape instead of adding a fourth patch.
+
 - **Strict policy** (`_tquiet`): every command on the line is one of these, by the name `_tclient` reads (its plain
   name, `/bin/X` or `/usr/bin/X`, or the box client's `~/.local/bin` forms): `echo`, `printf`,
-  `cat`, `tee`, `grep`, `egrep`, `fgrep`, `rg`, `jq`, `wc`, `head`, `tail`, `sort`, `uniq`, `cut`, `tr`, `ls`, `pwd`,
+  `cat`, `tee`, `grep`, `egrep`, `fgrep`, `rg`, `wc`, `head`, `tail`, `sort`, `uniq`, `cut`, `tr`, `ls`, `pwd`,
   `cd`, `mkdir`, `touch`, `true`, `false`, `:`, `date`, `sleep`, the box client (`ccrc-api`,
   `overlord-api`), `git` by one of 23 subcommands (`commit`, `tag`, `log`, `show`, `diff`, `status`, `add`, `rev-parse`,
   `rev-list`, `ls-files`, `ls-tree`, `cat-file`, `hash-object`, `branch`, `merge-base`, `merge-tree`, `notes`,
@@ -42,8 +47,10 @@ and nothing is relaxed. It never guesses toward "inert".
   reader does not follow). Before the command word may stand only an assignment of `LC_*`, `LANG`, `TZ`, `NO_COLOR` or
   `COLUMNS`, and the words `!`, `{`, `}`, `then`, `do`, `else`, `elif`, `if`, `while`, `until`, `time`, `command`,
   `builtin` and `nohup` (the last four run the rest, which the policy reads as the command). So there is no shell,
-  `eval`, `xargs`, `env`, `sudo`, interpreter, `sed`, `awk` or test program. Within the few, an option that runs or
-  stores what it is handed is refused by name: `printf -v`, `sort`'s compress program and output file (a long option
+  `eval`, `xargs`, `env`, `sudo`, interpreter, `sed`, `awk`, test program or `jq` (since fix round 3: jq takes its
+  program, and the modules that program loads, from a file or stdin, so a body beside it may be its program). Within
+  the few, an option that runs or stores what it is handed, or reads the names of files from what it is handed, is
+  refused by name: `wc --files0-from` (by its GNU prefix `--f`), `printf -v`, `sort`'s compress program and output file (a long option
   only from a list, since GNU takes any prefix, and no short cluster holding `o`), `rg --pre`, `--pre-glob` and
   `--hostname-bin`, every git global option but those whose arity is known (`-C`, `--git-dir`, `--work-tree` and
   `--namespace` with their value, the `=` spellings of the last three, and `--no-pager`, `-P`, `--bare`,
@@ -53,8 +60,11 @@ and nothing is relaxed. It never guesses toward "inert".
   every one that talks to a remote: `fetch`, `push`, `remote`, whose transport runs an upload or receive pack, an ssh
   command or a credential helper), and git's `--upload-pack`, `--receive-pack`, `--exec`, `--ext-diff`, `--textconv`,
   `--output`, `--open-files-in-pager` and `-O` by their shortest prefixes, `-O` also clustered after other short flags
-  (`-iO<pager>`).
-- **Every word past `printf`'s, `sort`'s, `rg`'s and git's command word is read as written** (`_tplain`): one holding
+  (`-iO<pager>`), and git's options that read the names of files from stdin or a file (fix round 3): `--stdin`,
+  `--stdin-paths`, `--pathspec-from-file`, `--exclude-from` and `-X` (also clustered), so `hash-object`, `add`,
+  `commit` and `ls-files` stay listed and never read a body as paths.
+- **Every word past `printf`'s, `sort`'s, `rg`'s, `grep`'s, `egrep`'s, `fgrep`'s, `wc`'s and git's command word is read
+  as written** (`_tplain`; grep's three and `wc` since fix round 3): one holding
   `$`, a glob or brace character, a `~` or a substitution refuses the mask, so `$'-o'`, `${u}-o`, `"$u"-o`, `$"-o"`,
   `{-o,-o}` and `-[o]` never reach an option check that would not know them. The value of `git -C`, `--git-dir`,
   `--work-tree` and `--namespace` is read the same way. The one exception is a commit or tag message that is exactly
@@ -70,20 +80,39 @@ and nothing is relaxed. It never guesses toward "inert".
 - **Bodies**: a quoted delimiter's body, or an unquoted one with no `$(`, backquote or trailing backslash (the test
   arm's rule), and under the strict policy no `${` or `$[` either (`${x:=…}` assigns and `${x@P}` runs a command
   substitution in a value).
-- **Quoted arguments**: one whole `'…'`, or one `"…"` with no `$`, backquote or backslash, at a data position only:
-  any argument of `echo` and `printf`, the pattern of `grep` and `rg`, the filter and `--arg` values of `jq`, the
-  message of `git commit` and `git tag`, and the title and body of `gh pr`, `gh issue` and `gh release` (but no quoted
-  title or `-m` subject on a line that also holds the `"$(cat <<'EOF'` body shape: see Known limits). Never a
-  redirection target, a file operand or another option's value. A `grep` or `rg` pattern operand, or a `jq` filter, is
-  masked only when no later word (quotes off) is `-e`, `-f`, `--regexp`, `--file` or `--from-file`, or a short cluster
-  holding `e` or `f` (for jq, `f`): such an option makes the operand a file the program reads, so the mask is refused.
-  A jq command whose words (quotes off) hold `import`, `include` or `modulemeta`, or `-L`, `--library-path` or a short
-  cluster holding `L`, refuses the mask outright: jq loads a module's `.json` or `.jq` file from a directory the filter
-  or that option names.
-- **A line that may write a file and also runs git, gh or the box client** is refused whole (`_twrite_run`). Git runs
-  programs that its config, attributes and hooks name, gh runs those its config names, and the client is a file on disk
-  the same line can overwrite and then run. The check reads the text with its quotes and backslashes off, as the policy
-  reads a word, and leans toward "writes": every `>` except a duplication or `/dev/null`, and every `tee` and `uniq`.
+- **Quoted arguments** (`_targs_cmd`, rewritten in fix round 3): one whole `'…'`, or one `"…"` with no `$`, backquote
+  or backslash, at a data position only: the operands of `echo` and `printf`, the pattern of `grep`, `egrep`, `fgrep`
+  and `rg` (the value of `-e` or `--regexp`, or else the first operand), the message of `git commit` and `git tag`
+  (`-m`, `--message`), and the title and body of `gh pr` and `gh issue`'s `create`, `edit` and `comment` (`-t`,
+  `--title`, `-b`, `--body`). Never a redirection target, a file operand, a pathspec or another option's value (but no
+  quoted title or `-m` subject on a line that also holds the `"$(cat <<'EOF'` body shape: see Known limits). The reader
+  reads every word of the command, as the tool does (GNU grep, rg, git and gh take an option after an operand; echo and
+  printf only before the first), against one list per command: `TA_ECHO`, `TA_PRINTF` (empty), `TA_GREP` (grep,
+  egrep, fgrep), `TA_RG`, `TA_COMMIT`, `TA_TAG` and `TA_GH` (one list for the six gh subcommands, since no letter has
+  two arities among them). Each entry names an option and its arity: `0` takes no value; `1` takes the next word (or
+  `--name=value`), never hidden; `p` takes the next word as a pattern or message, hidden when it is one quoted literal;
+  `o` takes a value only as `--name=value`. A short cluster is read left to right, as the tools read it: valueless
+  letters, then at most one value letter, last, whose value is the next word. A redirection, `</dev/null` or a `2>`
+  descriptor is no word: bash hands neither to the tool.
+
+  Every word the reader cannot place refuses the mask: an option its command's list does not name; a cluster whose
+  value letter is not its last (its value is glued: `-A3`, `-vf<file>`, `-rA`); a `--name=value` of a valueless option;
+  an option word holding a quote or a backslash (`'-e'`, `-'e'`, `\-e`); and any unquoted word holding `$`, a backquote,
+  a brace, a glob character or a `~`, which bash makes or widens into words this reader never sees. The refusal is for
+  the whole line, whenever the command holds a quoted literal it could have hidden; a command with none hides nothing.
+  No option that reads or lists files is on any list (grep's `-f`, `--file`, `--exclude-from`; rg's `-f`, `--file`,
+  `--files`, `--ignore-file`, `--pre`; git's `-F`, `--file`, `-t`, `--template`, `--pathspec-from-file`; gh's `-F`,
+  `--body-file`, `-T`, `--template`), nor one that runs a program (gh's `-e`, `--editor`). GNU tools and git take any
+  unambiguous prefix of a long option; only whole names are listed, so a prefix refuses.
+
+  Not read at all, so their words keep main's verdict: `jq` (its program, modules and files come from too many places:
+  a filter, `-f`, stdin, `--run-tests`, `~/.jq`, `-L` and `import`), `gh release` (its operands are files it uploads)
+  and gh's other subcommands.
+- **A line that may write a file and also runs git, gh, jq or the box client** is refused whole (`_twrite_run`). Git
+  runs programs that its config, attributes and hooks name, gh runs those its config names, jq loads `~/.jq` and any
+  module or program file the line wrote (fix round 3), and the client is a file on disk the same line can overwrite and
+  then run. The check reads the text with its quotes and backslashes off, as the policy reads a word, and leans toward
+  "writes": every `>` except a duplication or `/dev/null`, and every `tee` and `uniq`.
 - **Two arms are never relaxed**: the approval surface, which refuses names in prose by design, and the prune row,
   which keeps its own text model and pinned cases. The hook reads both exclusions on a copy normalised at least as far
   as the approval row's own (`bare`: quotes, backslashes, `$` and newlines removed, which takes off everything the row's
@@ -108,9 +137,9 @@ dispatched child:
 
 | file | rows | what it holds |
 |---|---|---|
-| `must-allow.json` | 35 | false refusals: test 6, account 20, verb 6, quiz 2, gateway 1. Each row records what main answered. |
-| `must-deny.json` | 197 | evasions that would run or read the guarded thing: test 18, account 156, verb 9, quiz 3, gateway 2, build 1, prune 5, approval surface 3. Each is refused on main by the arm it names. 12 rows are ones the mask does mask, where the guarded part sits outside every masked region (or, for the surface and prune rows, where the hook never asks). |
-| `gaps.json` | 9 | evasions main already lets through, unchanged and never masked. |
+| `must-allow.json` | 39 | false refusals: test 6, account 24, verb 6, quiz 2, gateway 1. Each row records what main answered. |
+| `must-deny.json` | 258 | evasions that would run or read the guarded thing: test 18, account 217, verb 9, quiz 3, gateway 2, build 1, prune 5, approval surface 3. Each is refused on main by the arm it names. 14 rows are ones the mask does mask, where the guarded part sits outside every masked region (or, for the surface and prune rows, where the hook never asks). |
+| `gaps.json` | 12 | nine evasions main already lets through, unchanged and never masked; one this branch opens (`test/client-path-overwritten-then-run`, review 5953 F11, a follow-up); and two false refusals kept (`account/jq-arg`, `account/jq-pipe-client`, moved here from must-allow in fix round 3), each with why and the way round. |
 
 Fix round 1 added 76 must-deny rows and one must-allow row, `git -C sub commit -m '…'`. The reviewed tip `c72813bc8e`
 allowed 62 of the 76. Of the other fourteen, six are the second security review's rows (below) that an older layer
@@ -118,19 +147,24 @@ already refused; the other eight it already refused: `account/ansi-octal-word`; 
 `git fetch --stdin` and `git commit -m -m`, pinned now as the review asked; the two `subst-cat-second-delimiter` rows,
 which pin this round's own exception (a command after the body's first delimiter line, inside the same `$(…)`, is never
 stepped over); and `prune/heredoc-split-worktree`, which pins the prune exclusion's normalised reading. Fix round 2
-added 17 must-deny rows (below); the tip it reviewed, `54d66a4fe3`, allowed 11 of them, and main refuses all 17.
+added 17 must-deny rows (below); the tip it reviewed, `54d66a4fe3`, allowed 11 of them, and main refuses all 17. Fix
+round 3 added 61 must-deny rows and six must-allow rows, and moved two must-allow rows to `gaps.json` (below); the tip
+it reviewed, `cd73c59a39`, allowed 48 of the 61 for both callers, main refuses all 61, and main refuses all six allow
+rows. The 13 that tip already refused pin a guard the lists must keep (lens B's four, the namespace, the descriptor,
+and the per-list rows).
 
-The suite also holds a table-driven differential, 277 lines that must be refused for both callers:
+The suite also holds a table-driven differential, 310 lines that must be refused for both callers:
 - twelve of the options the strict policy refuses by name (not all of them: see Known limits) in ten spellings (plain,
   quoted, quote-split, escaped, `$'…'`, after `${u}`, after `"$u"`, `$"…"`, brace, glob), 120 lines;
-- each `grep` and `rg` operand it masks, followed by six later options in the first five spellings, 60 lines, and
-  eight `jq` filters followed by `-f` forms;
+- each `grep` and `rg` operand it masks, followed by six later options in all ten spellings (the first five only until
+  fix round 3, which is how the brace spelling of review 5953 F4 went unseen), 120 lines;
 - from fix round 2, seven git global options of unknown arity (`--attr-source`, `--shallow-file`, `--super-prefix`,
   `--list-cmds=x`, `-p`, `--paginate`, and `--future-option` for the next one git adds), before a heredoc body and
-  before a commit message, in the first five spellings, 70 lines;
-- jq's `-L` and `--library-path` in the first five spellings, and nine more jq lines (the glued, bundled and `=`
-  library paths, a library path after the filter, `import` and `include` with a search key, `modulemeta`, and `import`
-  after `--arg` and with `-r`).
+  before a commit message, in the first five spellings, 70 lines.
+
+Fix round 3 took the jq families out of the differential (the jq `-L` and `--library-path` spellings, the nine jq
+reads and the jq `-f` forms, 27 lines): they protected jq masking, which is gone. In their place, seven jq lines are
+asked of the mask directly, which must mask nothing in any of them; their hook verdicts are the jq must-deny rows.
 
 The must-deny rows include the brief's evasions: `bash <<EOF`, `bash -c`, `eval`, `$( … )` and backquotes inside
 double quotes, a heredoc fed to an interpreter or piped to a shell, `env sh -c`, `sudo`, `xargs`, `watch`, `source`,
@@ -139,25 +173,30 @@ hunt below added the rest.
 
 ## Measured before and after
 
-- **Before (main, `1f4c44aae8` for the round-1 rows):** all 35 must-allow rows refused for at least one caller (the
-  verb rows for the child only, the rest for both); all 197 must-deny rows refused by the arm they name.
-- **After:** all 35 must-allow rows allowed for both callers; all 197 must-deny rows answered exactly as each row's
+- **Before (main, `1f4c44aae8` for the round-1 rows, `1793cce59a` for the round-3 rows):** all 39 must-allow rows
+  refused for at least one caller (the verb rows for the child only, the rest for both); all 258 must-deny rows refused
+  by the arm they name.
+- **After:** all 39 must-allow rows allowed for both callers; all 258 must-deny rows answered exactly as each row's
   `arm` records, as on main (for both callers, but 13 rows that refuse only the child: 9 verb, 1 build and 3 approval
-  surface rows); all 9 gaps unchanged. A full corpus of about 100 rows, plus the hunt rows, moved only must-allow rows.
+  surface rows); the 12 gaps keep their verdicts. A full corpus of about 100 rows, plus the hunt rows, moved only
+  must-allow rows.
 - **The prune fixtures** (`prune-deny/must-deny.json`, 123 rows) stay refused by the prune row with the mask live, and
   its must-allow rows stay allowed.
 - **What the other deny suites measure:** CI has no `ccrc` on PATH, and the fleet's installed `ccrc` predates
   `--mask-shell`, so the deny suites (account, approval, prune, quiz, gateway and the rest) measure only the refusal
   side. `session-hook-inert-mask.test.ts`, which puts its own `ccrc` on PATH, pins the allow side.
 - **Cost (known limit, accepted in fix round 1):** a short mask call takes about 60 to 90 ms directly and about 100 to
-  140 ms through the `ccrc` dispatcher under load. It grows faster than the line: 16 KB is about 1 s, and near 64 KB
-  it passes the hook's 5 s bound. Past the bound the hook fails closed, so a large note is not relaxed and its refusal
+  140 ms through the `ccrc` dispatcher under load. It grows faster than the line: review 5953 measured 16 KB at about
+  1.5 s and 32 KB at about 4.85 s on the fleet box, so a line a little past 32 KB passes the hook's 5 s bound (this note
+  said 1 s for 16 KB and near 64 KB for the bound, measured on a quieter box; the review's figures stand). Past the
+  bound the hook fails closed, so a large note is not relaxed and its refusal
   comes about 5 s late. Only a call the forbidden-call arm already refuses pays any of it; a clean call's path is
   unchanged.
-- **Mutation table:** 48 mutants over the hook's relax (H1 to H6), the mask's reader and lexer (T1 to T27) and the
+- **Mutation table:** 49 mutants over the hook's relax (H1 to H6), the mask's reader and lexer (T1 to T27) and the
   hunt's closures (N1 to N16), each a copy of `ccd/` with one replacement, judged by the suite's own assertions over the
-  fixtures (both callers' verdicts, and that a deny row the mask must not touch gets no mask). **44 killed, 4
-  equivalent, none surviving**, as first recorded; fix round 1 re-measured it (below) and moved T27 to the second
+  fixtures (both callers' verdicts, and that a deny row the mask must not touch gets no mask). **45 killed, 4
+  equivalent, none surviving**: 31 kills on the first pass and 14 on the second. This note first said 44 of 48, one
+  short of its own labels (review 5953 F12); the runs' logs give 49. Fix round 1 re-measured it (below) and moved T27 to the second
   layers and N3, N7 and N16 to the kills. The first pass ran 31 kills while the git list still held `fetch` and `push`. None of
   the rows behind those kills relies on either subcommand. The second pass re-ran the 14 that had survived on the final
   tree, after the eleven new rows below, and killed every one:
@@ -305,7 +344,100 @@ line whose mask now cleared went through the real hook for both callers:
 
 Two are equivalent: G2 and G3, each reader's `|| return 1` after `_tgit_sub`. On a refusal `_tgit_sub` leaves its
 index at 0, so the word either reader then takes for the subcommand is the option itself, which no list names: the
-policy refuses it and the argument mask masks nothing. Each check stays as written.
+policy refuses it and the argument mask masks nothing. Each check stays as written. The labels skip G4: no mutant was
+built under it.
+
+## Fix round 3 (review 5953)
+
+The review found the same root a third time: each round's reader took an option it did not model as harmless (a jq
+option that reads stdin or runs its tests, an `rg` cluster whose value letter came first, a `-f` glued to its file, a
+brace or a quoted `-e` it never saw as an option). The coordinator ruled default-deny: the mask clears an option only
+from an explicit list of options with known arities, per command, and every other option word refuses it. The
+argument mask was rewritten to that rule (What changed), and jq is no longer read at all.
+
+| finding | what got through | disposition | rows |
+|---|---|---|---|
+| F1 | `jq --run-tests`, `--seq` and an unknown option took a masked filter or operand as data while jq read a file or the body | fixed by deletion: jq operands are not masked | `jq-run-tests-operand`, `jq-seq-operand`, `jq-unknown-option-operand` |
+| F2 | jq took a masked body as its program from stdin (`-f /dev/stdin`, `--from-file`, a body piped into jq), and a line wrote `~/.jq` or a program file and then ran jq | fixed by deletion (jq off the strict list) and `_twrite_run` counts jq as a runner | `jq-program-from-stdin-body`, `cat-body-pipe-jq-program`, `echo-pipe-jq-program`, `jq-from-file-stdin-body`, `jq-run-tests-body`, `write-home-jq-then-jq`, `tee-home-jq-then-jq`, `echo-home-jq-then-jq`, `write-program-file-then-jq` |
+| F3 | `rg -rA`, `-gA`, `-rB`, `-rm`, `-nrA`: the reader took the cluster's value letter as valueless and the next word as the pattern | fixed by the allowlist: a cluster is read left to right, and a value letter must be its last | `rg-cluster-rA`, `-gA`, `-rB`, `-rm`, `-nrA` |
+| F4 | `grep -vf<file>`, `-f<file>`, `-vfe`, and a `{-e,-e}` brace: the glued and brace forms reached no option check | fixed by the allowlist and the expanding-word refusal; grep, egrep and fgrep now take `_tplain` in the strict policy; the differential's grep and rg family runs in all ten spellings | `grep-vf-glued`, `rg-vf-glued`, `grep-f-glued`, `grep-vfe`, `grep-brace-e-after`, `grep-brace-f-stdin`, `egrep-brace-e-after`, `fgrep-brace-e-after`, `jq-brace-f-stdin`, `jq-brace-from-file` |
+| F5 | `git hash-object --stdin-paths`, `add` and `commit --pathspec-from-file=-`, `ls-files --stdin`, `--exclude-from`, `-X`, and `wc --files0-from=-` read a masked body as the names of files | fixed by refusal: the strict policy refuses those options for every git subcommand, so the subcommands stay listed; `wc` refuses any `--f…` | `git-hash-object-stdin-paths` (and `-no-w`, `-unquoted`), `echo-pipe-git-hash-object-stdin-paths`, `git-add-pathspec-from-stdin`, `git-commit-pathspec-from-stdin`, `git-ls-files-stdin`, `git-ls-files-exclude-from-stdin`, `git-ls-files-cluster-X`, `wc-files0-from-stdin`, `-prefix`, `-brace` |
+| F6 | `rg --files` lists files, so its masked first operand was a path | fixed by the allowlist: `--files` is not on rg's list | `rg-files-operand` |
+| F7 | a quoted option word (`'--ignore-file'`, `"--exclude-from"`) was not seen as an option | fixed by the allowlist: every word is read with its quotes off, and a quoted or escaped option word refuses | `rg-quoted-ignore-file`, `grep-quoted-exclude-from` |
+| F8 | `git --namespace commit push -m '…'` had no row; lens B's three guards had none | rows | `git-namespace-value-is-commit` (and must-allow `git-namespace-then-commit`), `git-log-exec-body`, `git-show-open-files-body`, `git-remote-body`, `gh-repo-body` |
+| F9 | the jq substring rule (`import`, `include`, `modulemeta`) matched inside other words | fixed by deletion, with jq | none; Known limits |
+| F10 | the message reader counted a redirection or its target (`git -C </dev/null commit …`, `git 2>x commit …`) as a word when it looked for git's subcommand | fixed: redirection targets are skipped, and a `2>` descriptor is no word | `git-redirect-before-subcommand`, `git-descriptor-before-subcommand`, must-allow `commit-descriptor-after` |
+| F11 | the test arm takes the client by its path, so a write over that path and its run on one line passes | follow-up `client-path-write-then-run`, no code | `gaps.json` `test/client-path-overwritten-then-run` |
+| F12 | the note's counts and cost figures | corrected (Measured before and after; the mutation table's labels; G4) | none |
+
+Each reproduction shape in F1 to F7 and F10 is a must-deny row, refused on main (`1793cce59a`) and on the new tip for
+both callers. The reader's lists needed rows of their own, one per unlisted option and per arity: `grep-f-then-file`,
+`grep-context-takes-the-path`, `echo-unlisted-option`, `printf-v-before-text`, `printf-unlisted-option`,
+`grep-valueless-option-given-a-value`, `commit-unlisted-option-after-message`, `tag-unlisted-option-after-message`,
+`gh-editor-option`, `gh-body-file-reads-path`, `gh-release-notes-file-then-title` and `rg-pattern-glob-after`.
+
+Three rows changed their `masks` flag. `grep-operand-then-e`, `rg-operand-then-e` and `grep-operand-then-bundled-e`
+now mask the empty pattern after `-e` and leave the file operand visible, so the guarded path is still matched; and
+`gh-body-file-secret` is no longer masked at all, since `--body-file` is on no list.
+
+**The must-allow rows lost:** `account/jq-arg` and `account/jq-pipe-client`, moved to `gaps.json` with the way round
+(Known limits). The six rows added are `git-namespace-then-commit`, `echo-n`, `grep-context-then-pattern`,
+`gh-issue-comment-body`, `commit-descriptor-after` and `grep-double-dash`.
+
+**Deleted, since they protected only masking that is gone:** the reader's later-option pre-scan (`-e`, `-f`,
+`--regexp`, `--file`, `--from-file` and the clusters holding `e` or `f`), the jq library and module substring rule,
+the jq branch of the reader, grep's old value-option skip list, git's old `-C`/`-c`/`-F` skip list and its `-m`
+cluster pattern, the masking of `gh release`, and the jq families of the differential (27 lines) with the suite's jq
+directory fixtures.
+
+**The round's mutation table.** 37 mutants, each a copy of `ccd/` with one replacement (or, for Z1 to Z3, two),
+judged as round 2's were, but over the must-allow rows too: every must-deny row, every must-allow row and every
+differential line (607 lines) was asked of the mutant's mask, and each line whose mask changed went through the real
+hook for both callers. A mutant is killed when a deny line is no longer refused by its arm, or an allow line no longer
+allowed. For each option list, one mutant adds an unlisted option and one changes an arity:
+
+| list or guard | adds an unlisted option | killed by | changes an arity | killed by |
+|---|---|---|---|---|
+| `TA_ECHO` | E1 (`-x`) | `echo-unlisted-option` | E2 (`-n` takes a value) | must-allow `echo-n` |
+| `TA_PRINTF` (empty) | P1b (`-x`) | `printf-unlisted-option` | none: the list is empty | |
+| `TA_GREP` | GR1 (`-f`) | `grep-f-then-secret`, `grep-operand-then-f`, `grep-f-then-file` and the differential's `-f`, `-if` lines | GR2 (`-A` valueless) | `grep-context-takes-the-path`, must-allow `grep-context-then-pattern` |
+| `TA_RG` | RG1 (`--files`) | `rg-files-operand` | RG2 (`-r` valueless) | `rg-cluster-rA`, `-rB`, `-rm`, `-nrA` |
+| `TA_COMMIT` | C1 (`-F`) | `commit-unlisted-option-after-message` | C2 (`-m` not hidden) | must-allow `commit-m`, `commit-am`, `commit-in-subdir` and the verb rows |
+| `TA_TAG` | T1 (`-F`) | `tag-unlisted-option-after-message` | T2 (`-m` not hidden) | must-allow `tag-m` |
+| `TA_GH` | H1 (`-e`) | `gh-editor-option` | H2 (`--title` not hidden) | must-allow `gh-pr-title` |
+| git's global options | | | N1 (`--namespace` dropped), N1b (`--namespace` valueless) | must-allow `git-namespace-then-commit`; `git-namespace-value-is-commit` |
+
+| guard | mutant | killed by |
+|---|---|---|
+| git's `--exe*` refused | B1 | `git-log-exec-body` |
+| git's `--op*` refused | B2 | `git-show-open-files-body` |
+| `remote` off git's list | B3 | `git-remote-body` |
+| `repo` off gh's list | B4 | `gh-repo-body` |
+| git's options that read file names from stdin | Q1 | eight rows, the `hash-object --stdin-paths` four, `add --pathspec-from-file` among them |
+| `wc --f…` refused | Q2 | `wc-files0-from-stdin`, `wc-files0-from-prefix` |
+| `wc`'s words read as written | Q3 | `wc-files0-from-brace` |
+| jq off the strict list | Q5 | the five rows that feed jq a program from a body |
+| a `2>` descriptor is no word | K1 | `git-descriptor-before-subcommand` |
+| a redirection is skipped when finding git's subcommand | K2 | `git-redirect-before-subcommand` |
+| an unsure command keeps no partial mask | X3 | `commit-unlisted-option-after-message`, `tag-unlisted-option-after-message` |
+| a value letter must end its cluster | X4 | the five `rg-cluster-*` rows |
+| a valueless option given `=value` refuses | X5 | `grep-valueless-option-given-a-value` |
+| grep's first operand is the pattern only with no `-e` | X6 | five rows (`secret-grep-quoted-path`, `grep-regexp-long-then-secret` and the three `*-operand-then-e` rows) and six differential lines |
+
+Five are equivalent alone, each a second layer behind another guard, and each pair is killed when both are removed:
+
+- **P1** (`printf -v` listed): the strict policy refuses `printf -v` before the reader is asked. Z1, both removed, is
+  killed by `printf-v-before-text` and three differential lines.
+- **Q4** (grep's words not read as written in the strict policy) and **X1** (the reader's refusal of a word bash
+  expands) hide each other for grep, egrep, fgrep, rg and git. X1 alone also covers `echo` and `gh`, but no row can
+  show it there: the reader hides only the word right after a literal listed option, and an expansion cannot come
+  between the two, while an expanded word that becomes an `echo` option changes only what is printed. Z2, both
+  removed, is killed by the four brace rows and six differential lines.
+- **W1** (`_twrite_run` without jq): with jq off the strict list, a line that runs jq is refused before the
+  write-then-run check. Z3, W1 with Q5, is killed by nine rows, the `~/.jq` and program-file writes among them.
+- **X2** (the refusal of a quoted or escaped option word): equivalent outright. The reader looks every option up by
+  its spelling with quotes and backslashes off, which is the word bash hands the tool, so a quoted option is read as
+  the tool reads it, and an unlisted one still refuses. The check stays as a second layer.
 
 ## The evasion hunt
 
@@ -370,6 +502,15 @@ measured anything.
   all four ask. Ruled in fix round 2 not to fold in this wave.
 - **`manual-test-arm-mask`**: the manual's account of the test arm (`docs/manual/README.md`) leaves out the client and
   `/bin` forms, and says nothing of the forbidden-call relaxation or `--mask-shell`.
+- **`jq-operand-allowlist`** (fix round 3): jq is not read, so a jq filter or `--arg` value that names a guarded
+  command keeps main's refusal (`gaps.json` `account/jq-arg`, `account/jq-pipe-client`). Reading it again needs an
+  allowlist of jq's options with their arities, and a rule for what a filter may load (`import`, `include`,
+  `modulemeta`, `~/.jq`, `-L`), on the same default-deny terms as the other lists.
+- **`client-path-write-then-run`** (review 5953 F11, no code this wave): the test arm takes the installed box client
+  by its path, so a heredoc written over `~/.local/bin/ccrc-api` and that path run on the same line is allowed where
+  main answered `test` (`gaps.json` `test/client-path-overwritten-then-run`). The plain-name spelling was allowed on
+  main too. The test arm should refuse a line that writes the client's path and runs it, as `_twrite_run` does for
+  the mask.
 
 ## Known limits
 
@@ -408,11 +549,26 @@ measured anything.
 - **Any line holding `git push` or `sed` is never masked** (`push` and every remote subcommand are off the list, and
   `sed` is no strict-policy command), so `git add … && git commit -m '…' && git push` stays refused when the message
   names a guarded word. Commit and push in two calls.
-- **Guards with no killing row of their own**: git's `--exe*` and `--op*` prefixes, `remote` off the subcommand list and
-  `gh repo` off gh's. The differential's option table omits `--config-env`, `--upload-pack`, `--receive-pack`,
-  `--exec`, `--open-files-in-pager` and the clustered `-iO`, though rows elsewhere pin `--config-env`, `--upload-pack`,
-  `--rec` (for `--receive-pack`) and `-iO`. `--exec` and `--open-files-in-pager` are second layers on subcommands
-  already off the list (`fetch`, `push`, `grep`).
+- **The differential's option table** omits `--config-env`, `--upload-pack`, `--receive-pack`, `--exec`,
+  `--open-files-in-pager` and the clustered `-iO`. Rows pin each of them: `--config-env`, `--upload-pack`, `--rec` (for
+  `--receive-pack`) and `-iO` since fix round 1, and `--exec` and `--open-files-in-pager` since fix round 3
+  (`git-log-exec-body`, `git-show-open-files-body`), beside `remote` off git's list (`git-remote-body`) and `repo`
+  off gh's (`gh-repo-body`).
+- **No jq line is relaxed** (fix round 3). A jq filter or `--arg` value that names a guarded command keeps main's
+  refusal, and so does a line that pipes a heredoc into the box client through jq (`gaps.json` `account/jq-arg` and
+  `account/jq-pipe-client`). The way round: put the text in a quoted heredoc fed to the box client itself
+  (`ccrc-api … --json - <<'JSON'`), whose body the mask clears. `jq --rawfile x /dev/stdin <<'EOF'` was a way round in
+  rounds 1 and 2 and is not one now, since jq is off the strict list. An allowlist of jq's own options and of what
+  a filter may load is follow-up `jq-operand-allowlist`.
+- **What the argument mask no longer reads**: `gh release`'s title and notes, gh's other subcommands, an
+  abbreviated long option (`--mess` for `--message`), an option the lists do not name (`git commit -F`, `--body-file`,
+  `grep -f`), a glued value (`grep -A3`, `-m5`), an echo or printf option off its list, and a command holding a glob,
+  a brace or a `~` in any unquoted word (`grep 'x' *.md`). A quoted literal on such a line keeps main's verdict. Spell
+  the option in full and its value as a separate word, or name the file without a glob.
+- **What the argument mask still relaxes**: the quoted literal operands of `echo` and `printf` (past any listed
+  option), the pattern of `grep`, `egrep`, `fgrep` and `rg` (by `-e`, `--regexp` or as the first operand), `git commit`
+  and `git tag`'s `-m` and `--message`, and `gh pr` and `gh issue`'s title and body on `create`, `edit` and `comment`,
+  each read against its command's option list; and quoted heredoc bodies under the strict policy, as before.
 - **Two near-equivalent checks in the hook**: the second jq reading's `|| return 1` (no input was found that makes that
   jq fail where the first succeeded) and the `timeout`-not-found guard (an empty command name fails and refuses anyway).
 - The tool check at `_hook_mask_clears`' call site (Bash only) is an equivalent mutant. A Read or Write payload has no

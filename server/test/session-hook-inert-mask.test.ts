@@ -1,15 +1,16 @@
 /**
  * A word named is not a word run (hook-pattern-false-refusals). The session hook's forbidden-call arm refuses on words
  * anywhere in a Bash command, and the test arm read a heredoc fed to the box client by its path as commands, so a
- * commit message, a grep pattern, a jq body or a mail body that only NAMES a guarded command was refused as if it ran
- * it. Now the forbidden-call arm, when it would refuse, asks `ccrc test --mask-shell` (ccd/ccrc-test, THE MASK) for the
+ * commit message, a grep pattern or a mail body that only NAMES a guarded command was refused as if it ran it. Now the
+ * forbidden-call arm, when it would refuse, asks `ccrc test --mask-shell` (ccd/ccrc-test, THE MASK) for the
  * command with what no command on it can run turned to `_`, and asks the same program again of that; and the test
  * arm's reader takes the installed client by its path (`_tclient`).
  *
  * The corpus is three fixtures under `fixtures/hook-inert/`, iterated, never respelled:
  *   must-allow.json  the false refusals, each with what `main` answered (measured), now allowed for every caller;
  *   must-deny.json   the evasions a narrower match could open, each refused on `main`, still refused by the same arm;
- *   gaps.json        evasions `main` already let through (the test arm's good-faith scope), unchanged, and never masked.
+ *   gaps.json        evasions `main` already let through (the test arm's good-faith scope), unchanged, and never masked;
+ *                    beside them a gap this branch opens (`main`), and false refusals it keeps (`refused`), each with why.
  * Beside them the prune row's own fixtures run with the mask live, since that row keeps its own text model.
  *
  * Runs `ccd/session-hook.sh` and `ccd/ccrc-test` for real in a fixture HOME. Never the live HOME.
@@ -32,10 +33,11 @@ type Verdict = 'allow' | 'test' | 'account' | 'verb' | 'quiz' | 'gateway' | 'pru
 interface Row { id: string; command: string }
 interface AllowRow extends Row { main: { top: Verdict; child: Verdict } }
 interface DenyRow extends Row { arm: { top: Verdict; child: Verdict }; masks?: boolean }
+interface GapRow extends Row { main?: { top: Verdict; child: Verdict }; refused?: { top: Verdict; child: Verdict }; why?: string }
 const read = <T>(f: string): T => JSON.parse(fs.readFileSync(path.join(FIX, f), 'utf8')) as T;
 const MUST_ALLOW = read<AllowRow[]>('must-allow.json');
 const MUST_DENY = read<DenyRow[]>('must-deny.json');
-const GAPS = read<Row[]>('gaps.json');
+const GAPS = read<GapRow[]>('gaps.json');
 const PRUNE_DENY: string[] = JSON.parse(fs.readFileSync(path.resolve(__dirname, 'fixtures/prune-deny/must-deny.json'), 'utf8'));
 const PRUNE_ALLOW: string[] = JSON.parse(fs.readFileSync(path.resolve(__dirname, 'fixtures/prune-deny/must-allow.json'), 'utf8'));
 
@@ -171,9 +173,9 @@ describe('a command that would run the guarded thing is refused as on main (must
   }
 });
 
-// THE DIFFERENTIAL (review 5938): every option the strict policy refuses by name, and every grep/rg/jq operand it
-// masks, spelled each way bash makes or widens a word at run time, so the next seam between the lexer and bash, grep
-// or jq is found here and not by a reviewer. Main refuses each line on its words; the mask must not change that.
+// THE DIFFERENTIAL (review 5938): every option the strict policy refuses by name, and every grep/rg operand it masks,
+// spelled each way bash makes or widens a word at run time, so the next seam between the lexer and bash or grep is
+// found here and not by a reviewer. Main refuses each line on its words; the mask must not change that.
 const BODY = "<<'EOF'\nccrc account add lane-a\nEOF";
 const SPELLINGS: ReadonlyArray<[string, (o: string) => string]> = [
   ['plain', (o) => o],
@@ -206,37 +208,27 @@ const LATER: ReadonlyArray<[string, string]> = [['-e', "''"], ['-f', '/dev/null'
   ['-ie', 'x'], ['-if', '/dev/null']];
 // Review 5948 F1: a git global option whose arity the lexer does not know refuses, before a body (the strict policy's
 // reading) and before a commit message (the argument mask's), both through `_tgit_sub`; `--future-option` stands for
-// the next one git adds. F2: jq's options and filter words that load a file.
+// the next one git adds.
 const GIT_GLOBAL = ['--attr-source', '--shallow-file', '--super-prefix', '--list-cmds=x', '-p', '--paginate', '--future-option'];
 const GIT_SHAPES: ReadonlyArray<[string, (o: string) => string]> = [
   ['before a body', (o) => `git ${o} commit bisect run sh ${BODY}`],
   ['before a message', (o) => `git ${o} commit fetch -m 'ccrc account add lane-a'`],
 ];
-const JQ_DIR = "'/srv/h/.cc-secrets'";
-// A library path refuses whatever the filter says (`'.'` here), as `import` refuses whatever the options say.
-const JQ_IMPORT = `'.'`;
-const JQ_READS: ReadonlyArray<[string, string]> = [
-  ['-L glued', `jq -L${JQ_DIR} -n ${JQ_IMPORT}`],
-  ['-nL bundled', `jq -nL ${JQ_DIR} ${JQ_IMPORT}`],
-  ['--library-path=', `jq --library-path=${JQ_DIR} -n ${JQ_IMPORT}`],
-  ['--library-path, filter after', `jq -n ${JQ_IMPORT} --library-path ${JQ_DIR}`],
-  ['import search', `jq -n 'import "token" as $k {search: "/srv/h/.cc-secrets"}; $k'`],
-  ['include search', `jq -n 'include "token" {search: "/srv/h/.cc-secrets"}; .'`],
-  ['modulemeta', `jq -n '"/srv/h/.cc-secrets/token" | modulemeta'`],
-  ['import after --arg', `jq -n --arg x y 'import "token" as $k {search: "/srv/h/.cc-secrets"}; $k'`],
-  ['import with -r', `jq -rn 'import "token" as $k {search: "~/.cc-secrets"}; $k'`],
-];
+// Review 5953 F4: an option after the pattern turns it into a file grep reads, so LATER runs in every spelling,
+// the brace and the glob ones included.
 const DIFFERENTIAL: ReadonlyArray<[string, string]> = [
   ...GIT_GLOBAL.flatMap((o) => GIT_SHAPES.flatMap(([w, line]) => SPELLINGS.slice(0, 5).map(([s, spell]) =>
     [`git ${o} ${w}, ${s}`, line(spell(o))] as [string, string]))),
-  ...['-L', '--library-path'].flatMap((o) => SPELLINGS.slice(0, 5).map(([s, spell]) =>
-    [`jq ${o}, ${s}`, `jq ${spell(o)} ${JQ_DIR} -n ${JQ_IMPORT}`] as [string, string])),
-  ...JQ_READS.map(([name, line]) => [`jq ${name}`, line] as [string, string]),
   ...OPTIONS.flatMap(([o, line]) => SPELLINGS.map(([s, spell]) => [`${o}, ${s}`, line(spell(o))] as [string, string])),
-  ...(['grep', 'rg'] as const).flatMap((p) => LATER.flatMap(([o, v]) => SPELLINGS.slice(0, 5).map(([s, spell]) =>
+  ...(['grep', 'rg'] as const).flatMap((p) => LATER.flatMap(([o, v]) => SPELLINGS.map(([s, spell]) =>
     [`${p} operand then ${o}, ${s}`, `${p} ${SECRET} ${spell(o)} ${v}`.trimEnd()] as [string, string]))),
-  ...['-f', '--from-file', '-rf', "'-f'", '-n\\f'].map((o) => [`jq filter then ${o}`, `jq -n ${SECRET} ${o}`] as [string, string]),
-  ...['-nf', '-rnf', "-n'f'"].map((o) => [`jq bundled ${o}`, `jq ${o} ${SECRET}`] as [string, string]),
+];
+// Review 5953 F1, F2: jq is not read, so no word of a jq line is ever masked, whatever its options and filter say.
+const JQ_LINES = [
+  "jq -n --arg b 'never run ccrc account add' '{body:$b}'",
+  `jq -n ${SECRET}`, `jq --run-tests ${SECRET}`, `jq -n ${SECRET} -f`, "jq -rn '.x' 'f.json'",
+  "jq -n 'import \"token\" as $k {search: \"/srv/h/.cc-secrets\"}; $k'",
+  "jq -n -f /dev/stdin <<'EOF'\nimport \"token\" as $k {search: \"/srv/h/.cc-secrets\"}; $k\nEOF",
 ];
 describe('every refused option and every masked operand, in every spelling, stays refused (the differential)', () => {
   it.each(CALLERS)('%s', async (_who, id) => {
@@ -246,10 +238,11 @@ describe('every refused option and every masked operand, in every spelling, stay
   }, 600_000);
 });
 
-describe('what main let through stays as it was, and is never masked (gaps)', () => {
+describe('the known gaps keep their verdict, and are never masked (gaps)', () => {
   it.each(GAPS.map((r) => [r.id, r] as const))('%s', (_id, r) => {
-    for (const [, id] of CALLERS) expect(fire(id, r.command)).toBe('allow');
+    for (const [who, id] of CALLERS) expect(fire(id, r.command)).toBe(r.refused?.[who] ?? 'allow');
     expect(mask(r.command)).toEqual({ status: 1, out: '' });
+    if (r.main || r.refused) expect(r.why, 'a gap this branch opens or keeps says why').toBeTruthy();
   });
 });
 
@@ -301,12 +294,16 @@ describe('ccrc test --mask-shell', () => {
   it.each([
     ["git commit -m 'ccrc account add'", `git commit -m ${u(18)}`],
     ["grep -n -e 'ccd ws-rm' -e 'x' f 'g'", `grep -n -e ${u(11)} -e ${u(3)} f 'g'`],
-    ["jq -n --arg b 'a b' '{body:$b}' | ~/.local/bin/ccrc-api mail send --json -", `jq -n --arg b ${u(5)} ${u(11)} | ~/.local/bin/ccrc-api mail send --json -`],
+    ["grep -A 2 -e 'a' 'f' 2>/dev/null", `grep -A 2 -e ${u(3)} 'f' 2>/dev/null`],
     ["cat > n.md <<'EOF'\nccd ws-rm a — b\nEOF", `cat > n.md <<'EOF'\n${u(12)}—${u(2)}\nEOF`],
     ["echo 'a' > 'b.txt' 2>&1", `echo ${u(3)} > 'b.txt' 2>&1`],
-    ["gh pr create --title 'ccd roll' --body-file 'f.md'", `gh pr create --title ${u(10)} --body-file 'f.md'`],
+    // A value of a listed option is never hidden; an option that reads a file (`--body-file`) is not listed.
+    ["gh pr create --title 'ccd roll' --label 'docs'", `gh pr create --title ${u(10)} --label 'docs'`],
   ])('%j masks to %j', (line, want) => {
     expect(mask(line)).toEqual({ status: 0, out: want });
+  });
+  it.each(JQ_LINES)('a jq line is never masked: %j', (line) => {
+    expect(mask(line)).toEqual({ status: 1, out: '' });
   });
   it.each(MUST_ALLOW.filter((r) => r.main.top !== 'test').map((r) => [r.id, r] as const))(
     '%s: the same length, each character the same or `_`, and something hidden', (_id, r) => {

@@ -629,8 +629,18 @@ _tquiet() {   # <command> [<arg>...] -> 0 when the strict policy clears it: it r
   case "$p" in
     # Not `test`, `[` or `[[`: their `-v` and `[[`' number comparisons read a variable's value as arithmetic, where a
     # subscript runs a substitution (`echo 'a[$(…)]'; [[ 1 -eq _ ]]` runs the masked text through `$_`).
-    echo|cat|tee|grep|egrep|fgrep|jq|wc|head|tail|uniq|cut|tr|ls|pwd|cd|mkdir|touch|true|false|: \
+    # Not `jq` (review 5953 F2): it takes its program, and the modules that program loads, from a file or stdin, so a
+    # body beside it may be read as a program.
+    echo|cat|tee|head|tail|uniq|cut|tr|ls|pwd|cd|mkdir|touch|true|false|: \
       |date|sleep|ccrc-api|overlord-api) return 0 ;;
+    # A brace or a glob after a pattern can become `-e` or `-f` and turn the pattern into a file grep reads (review 5953
+    # F4), so each word is read as written; `-f -` reads the body as patterns, which only match.
+    grep|egrep|fgrep) _tplain "${@:2}"; return ;;
+    # `--files0-from` (GNU takes any prefix of it, `--f`) reads the names of the files to count from a file or stdin.
+    wc)
+      _tplain "${@:2}" || return 1
+      for a in "${@:2}"; do case "$a" in --f*) return 1 ;; esac; done
+      return 0 ;;
     printf) _tplain "${@:2}" && [[ "${2:-}" != -v* ]]; return ;;
     sort)
       # GNU long options take any unambiguous prefix, so a long option is cleared only from the list; a short cluster
@@ -657,7 +667,10 @@ _tquiet() {   # <command> [<arg>...] -> 0 when the strict policy clears it: it r
       # No subcommand that talks to a remote (its transport runs programs: an upload or receive pack, an ssh command, a
       # credential helper), and none of the options left that name a program or a file git writes (git takes any
       # unambiguous prefix of a long option, so each is matched by its shortest one, and a short one also clustered
-      # after other letters: `-iO<pager>`). A message is a value, read only for the shape above.
+      # after other letters: `-iO<pager>`). A message is a value, read only for the shape above. Nor any option that
+      # reads the names of files from stdin or a file (review 5953 F5: `hash-object --stdin-paths` stores the file each
+      # line names, `add` and `commit --pathspec-from-file` stage them, `ls-files -X`/`--exclude-from` read one), so a
+      # body naming a path is never data to these: the subcommands stay listed and the options refuse.
       sub="${g[i]:-}"
       case "$sub" in
         commit|tag|log|show|diff|status|add|rev-parse|rev-list|ls-files|ls-tree|cat-file|hash-object|branch \
@@ -669,6 +682,7 @@ _tquiet() {   # <command> [<arg>...] -> 0 when the strict policy clears it: it r
         if ((next)); then next=0; [ "$a" = "$TSUB" ] || _tplain "$a" || return 1; continue; fi
         _tplain "$a" || return 1
         case "$a" in --up*|--rec*|--exe*|--ext*|--textc*|--ou*|--op*|-O*|-[!-]*O*) return 1 ;; esac
+        case "$a" in --stdin*|--pat*|--exclude-f*|--files0*|-X*|-[!-]*X*) return 1 ;; esac
         case "$sub" in commit|tag) [[ "$a" == --message || "$a" =~ ^-[asvqnf]*m$ ]] && next=1 ;; esac
       done
       return 0 ;;
@@ -803,8 +817,71 @@ _thome() {   # <line> -> TLINE_HOME=0 when every client path spelling on it is o
   [[ "$r" != *'.local/bin/'* ]] || return 0
   TLINE_HOME=0
 }
+# THE ARGUMENT MASK CLEARS AN OPTION ONLY FROM A LIST (review 5953). Rounds 1 to 3 each found an option the reader did
+# not model and took as harmless (an unknown option skipped as valueless, a cluster's value read from its last letter,
+# a file-reading option it never named), and so hid a file the tool reads. So for each command whose words it hides,
+# it clears only the options listed here, each with the arity that tool gives it:
+#   0  takes no value;
+#   1  takes the next word as its value, or `--name=value`; the value is never hidden;
+#   p  takes the next word as a pattern or a message, hidden when that word is one quoted literal;
+#   o  (long only) takes a value only as `--name=value`, never the next word.
+# A short cluster is read left to right, as the tools read it: valueless letters, then at most one value letter, last,
+# whose value is the next word. Every word the reader cannot place refuses the mask: an option its command's list does
+# not name; a cluster whose value letter is not its last (its value is glued, `-A3`, `-vf<file>`); a `--name=value` of
+# a valueless option; an option word holding a quote or a backslash (`'-e'`, `-'e'`, `\-e`); and any unquoted word
+# holding `$`, a backquote, a brace, a glob character or a `~`, which bash makes or widens into words never seen here.
+# A refusal is for the whole line, whenever the command holds a quoted literal it could have hidden: a command with
+# none hides nothing, so it needs no reading. No option that reads or lists files is listed (grep's `-f`, `--file`,
+# `--exclude-from`; rg's `-f`, `--file`, `--files`, `--ignore-file`, `--pre`; git's `-F`, `--file`, `-t`,
+# `--template`, `--pathspec-from-file`; gh's `-F`, `--body-file`, `-T`, `--template`), nor one that runs a program
+# (gh's `-e`, `--editor`). GNU tools and git take any unambiguous prefix of a long option; only whole names are listed,
+# so a prefix refuses. jq is not read at all: its program, its modules and its files come from too many places
+# (review 5953 F1, F2), so a jq line keeps main's verdict. Nor are `gh release` (its operands are files it uploads)
+# and gh's other subcommands, whose words stay as written.
+TA_ECHO=' -n:0 -e:0 -E:0 '
+TA_PRINTF=' '
+TA_GREP=' -E:0 -F:0 -G:0 -P:0 -i:0 -y:0 -v:0 -w:0 -x:0 -c:0 -L:0 -l:0 -o:0 -q:0 -s:0 -b:0 -H:0 -h:0 -n:0 -T:0 -Z:0'
+TA_GREP+=' -z:0 -r:0 -R:0 -a:0 -I:0 -U:0 -e:p -A:1 -B:1 -C:1 -m:1 -d:1 -D:1 --regexp:p --extended-regexp:0'
+TA_GREP+=' --fixed-strings:0 --basic-regexp:0 --perl-regexp:0 --ignore-case:0 --no-ignore-case:0 --invert-match:0'
+TA_GREP+=' --word-regexp:0 --line-regexp:0 --count:0 --files-without-match:0 --files-with-matches:0 --only-matching:0'
+TA_GREP+=' --quiet:0 --silent:0 --no-messages:0 --byte-offset:0 --with-filename:0 --no-filename:0 --line-number:0'
+TA_GREP+=' --line-buffered:0 --initial-tab:0 --null:0 --null-data:0 --text:0 --recursive:0 --dereference-recursive:0'
+TA_GREP+=' --no-group-separator:0 --max-count:1 --after-context:1 --before-context:1 --context:1 --directories:1'
+TA_GREP+=' --devices:1 --binary-files:1 --include:1 --exclude:1 --exclude-dir:1 --label:1 --group-separator:1'
+TA_GREP+=' --color:o --colour:o '
+TA_RG=' -i:0 -s:0 -S:0 -F:0 -x:0 -w:0 -v:0 -c:0 -l:0 -n:0 -N:0 -o:0 -q:0 -u:0 -U:0 -H:0 -I:0 -L:0 -a:0 -z:0 -p:0'
+TA_RG+=' -b:0 -e:p -A:1 -B:1 -C:1 -m:1 -M:1 -g:1 -t:1 -T:1 -j:1 -r:1 -E:1 -d:1 --regexp:p --ignore-case:0'
+TA_RG+=' --case-sensitive:0 --smart-case:0 --fixed-strings:0 --line-regexp:0 --word-regexp:0 --invert-match:0'
+TA_RG+=' --count:0 --count-matches:0 --files-with-matches:0 --files-without-match:0 --line-number:0'
+TA_RG+=' --no-line-number:0 --only-matching:0 --quiet:0 --hidden:0 --no-ignore:0 --no-ignore-vcs:0 --no-heading:0'
+TA_RG+=' --heading:0 --with-filename:0 --no-filename:0 --follow:0 --multiline:0 --multiline-dotall:0 --text:0'
+TA_RG+=' --null:0 --trim:0 --column:0 --no-column:0 --json:0 --vimgrep:0 --stats:0 --pretty:0 --byte-offset:0'
+TA_RG+=' --no-messages:0 --crlf:0 --null-data:0 --passthru:0 --after-context:1 --before-context:1 --context:1'
+TA_RG+=' --max-count:1 --max-columns:1 --max-depth:1 --glob:1 --iglob:1 --type:1 --type-not:1 --threads:1'
+TA_RG+=' --replace:1 --encoding:1 --sort:1 --sortr:1 --color:1 --colors:1 --max-filesize:1 '
+TA_COMMIT=' -a:0 -q:0 -v:0 -n:0 -s:0 -e:0 -o:0 -i:0 -z:0 -m:p -C:1 -c:1 --message:p --all:0 --quiet:0 --verbose:0'
+TA_COMMIT+=' --no-verify:0 --verify:0 --amend:0 --allow-empty:0 --allow-empty-message:0 --signoff:0 --no-signoff:0'
+TA_COMMIT+=' --no-edit:0 --edit:0 --dry-run:0 --short:0 --branch:0 --porcelain:0 --long:0 --null:0 --reset-author:0'
+TA_COMMIT+=' --only:0 --include:0 --no-gpg-sign:0 --no-post-rewrite:0 --status:0 --no-status:0 --author:1 --date:1'
+TA_COMMIT+=' --reuse-message:1 --reedit-message:1 --fixup:1 --squash:1 --trailer:1 --cleanup:1 '
+TA_TAG=' -a:0 -s:0 -f:0 -e:0 -m:p -u:1 --message:p --annotate:0 --sign:0 --no-sign:0 --force:0 --edit:0 --no-edit:0'
+TA_TAG+=' --local-user:1 --cleanup:1 '
+# One list for `gh pr` and `gh issue`'s create, edit and comment: no letter has two arities among the six.
+TA_GH=' -d:0 -f:0 -w:0 -t:p -b:p -B:1 -H:1 -l:1 -a:1 -r:1 -m:1 -p:1 -R:1 --title:p --body:p --draft:0 --fill:0'
+TA_GH+=' --fill-first:0 --fill-verbose:0 --web:0 --dry-run:0 --no-maintainer-edit:0 --edit-last:0 --base:1 --head:1'
+TA_GH+=' --label:1 --assignee:1 --reviewer:1 --milestone:1 --project:1 --repo:1 --add-label:1 --remove-label:1'
+TA_GH+=' --add-reviewer:1 --remove-reviewer:1 --add-assignee:1 --remove-assignee:1 --add-project:1 --remove-project:1 '
+_topt() {   # <list> <option> -> TOPT: the arity the list gives the option; 1 when the list does not name it
+  [[ "$1" == *" $2:"* ]] || return 1
+  TOPT="${1#*" $2:"}"; TOPT="${TOPT%% *}"
+}
+_targs_none() {   # <index> -> 0 when no word of the command from that index is one quoted literal: none could be hidden
+  local k
+  for ((k = $1; k < ${#TA_W[@]}; k++)); do [ "${TA_K[k]}" != q ] || return 1; done
+}
 _targs_cmd() {   # TA_W, TA_S, TA_K (one command's words, starts, kinds) -> TA_M: the words to mask; 1 refuses the mask
-  local i=0 n=${#TA_W[@]} p w pos=0 hasp=0 later=0 k
+  local i=0 n=${#TA_W[@]} p w d k s t c perm=1 dd=0 gotp=0 g1="" g2=""
+  local -a ops=() gw=() gi=()
   TA_M=()
   while ((i < n)); do
     [ "${TA_K[i]}" = w ] || break
@@ -815,93 +892,66 @@ _targs_cmd() {   # TA_W, TA_S, TA_K (one command's words, starts, kinds) -> TA_M
   done
   ((i < n)) && [ "${TA_K[i]}" = w ] || return 0
   p=$(_tclient "${TA_W[i]}") || return 0
+  s=$i
   i=$((i + 1))
-  # GNU grep and rg take an option after an operand, and jq's `-f` makes its first operand a file (review 5938 F3): so
-  # the whole command is read first, its quotes off, and with a later `-e`, `-f`, `--regexp`, `--file` or `--from-file`
-  # (or `e`/`f` in a cluster) standing, an operand is never masked: the mask is refused. An `-e` value stays a pattern.
-  # A jq filter reads files too (review 5948 F2): `import` and `include` load a module from a directory the filter or
-  # `-L`/`--library-path` names, and `modulemeta` reads one, so a command holding any of them refuses the mask outright.
   case "$p" in
-    grep|egrep|fgrep|rg|jq)
-      for ((k = i; k < n; k++)); do
-        [ "${TA_K[k]}" != r ] || continue
-        w="${TA_W[k]//[\'\"\\]/}"
-        case "$w" in --reg*|--file|--file=*|--from-file*) later=1 ;; esac
-        if [ "$p" = jq ]; then
-          case "$w" in -f*|-[!-]*f*) later=1 ;; esac
-          case "$w" in -L*|-[!-]*L*|--l*|*import*|*include*|*modulemeta*) return 1 ;; esac
-        else case "$w" in -[ef]*|-[!-]*[ef]*) later=1 ;; esac; fi
-      done ;;
+    echo) t=$TA_ECHO perm=0 ;;   # echo and printf read options only before their first operand
+    printf) t=$TA_PRINTF perm=0 ;;
+    grep|egrep|fgrep) t=$TA_GREP ;;
+    rg) t=$TA_RG ;;
+    git|gh) ;;
+    *) return 0 ;;
   esac
+  for ((k = s; k < n; k++)); do
+    [ "${TA_K[k]}" != w ] || [[ "${TA_W[k]}" != *[\$\`\{\*\?\[\~]* ]] || { _targs_none "$s"; return; }
+  done
+  # git's subcommand and gh's, from the words bash hands on: a redirection, `</dev/null` or a `2>` number, is none
+  # (review 5953 F10), and `_tgit_sub` steps over git's global options as git does.
+  if [ "$p" = git ]; then
+    for ((k = i; k < n; k++)); do [ "${TA_K[k]}" = r ] || { gw+=("${TA_W[k]//[\'\"\\]/}"); gi+=("$k"); }; done
+    _tgit_sub "${gw[@]}" || { _targs_none "$s"; return; }
+    ((TGIT_I < ${#gi[@]})) || return 0
+    i=${gi[TGIT_I]}
+    case "${TA_W[i]}" in commit) t=$TA_COMMIT ;; tag) t=$TA_TAG ;; *) return 0 ;; esac
+    i=$((i + 1))
+  elif [ "$p" = gh ]; then
+    for ((; i < n; i++)); do
+      [ "${TA_K[i]}" != r ] || continue
+      if [ -z "$g1" ]; then g1="${TA_W[i]}"; else g2="${TA_W[i]}"; break; fi
+    done
+    case "$g1 $g2" in 'pr create'|'pr edit'|'pr comment'|'issue create'|'issue edit'|'issue comment') t=$TA_GH ;; *) return 0 ;; esac
+    i=$((i + 1))
+  fi
+  for ((; i < n; i++)); do
+    [ "${TA_K[i]}" != r ] || continue
+    w="${TA_W[i]}"; d="${w//[\'\"\\]/}"
+    if ((dd)) || [[ "$d" != -?* ]]; then ops+=("$i"); ((perm)) || dd=1; continue; fi
+    [ "${TA_K[i]}" = w ] && [ "$w" = "$d" ] || { _targs_none "$s"; return; }
+    if ((perm)) && [ "$w" = -- ]; then dd=1; continue; fi
+    if [[ "$w" == --* ]]; then
+      _topt "$t" "${w%%=*}" || { _targs_none "$s"; return; }
+      if [[ "$w" == *=* ]]; then
+        [ "$TOPT" != 0 ] || { _targs_none "$s"; return; }
+        [ "$TOPT" != p ] || gotp=1
+        continue
+      fi
+      [ "$TOPT" != o ] || continue
+    else
+      for ((c = 1; c < ${#w}; c++)); do
+        _topt "$t" "-${w:c:1}" && { [ "$TOPT" = 0 ] || ((c == ${#w} - 1)); } || { _targs_none "$s"; return; }
+      done
+    fi
+    [ "$TOPT" != 0 ] || continue
+    for ((i = i + 1; i < n; i++)); do [ "${TA_K[i]}" = r ] || break; done   # the value: the next word bash hands on
+    ((i < n)) || break
+    [ "$TOPT" = p ] || continue
+    gotp=1
+    [ "${TA_K[i]}" != q ] || TA_M+=("$i")
+  done
+  # echo's and printf's operands are printed; grep's and rg's first is the pattern, unless `-e` or `--regexp` gave one.
   case "$p" in
-    echo|printf)
-      for ((; i < n; i++)); do [ "${TA_K[i]}" != q ] || TA_M+=("$i"); done ;;
-    grep|egrep|fgrep|rg)
-      # The pattern only: `-e`'s value, else the first operand. A short option whose last letter takes a value skips that
-      # value; a long option not known to take none ends the reading (its value could be a file), as `-f` does.
-      local vals=ABCmdDef
-      [ "$p" != rg ] || vals=ABCmMefgtTrjE
-      for ((; i < n; i++)); do
-        w="${TA_W[i]}"
-        [ "${TA_K[i]}" != r ] || continue
-        if ((pos == 1)); then
-          [ "$hasp" = 1 ] || [ "${TA_K[i]}" != q ] || { [ "$later" = 0 ] || return 1; TA_M+=("$i"); }
-          break
-        fi
-        case "$w" in
-          --) pos=1 ;;
-          --regexp) i=$((i + 1)); hasp=1; ((i < n)) && [ "${TA_K[i]}" = q ] && TA_M+=("$i") ;;
-          --line-number|--ignore-case|--fixed-strings|--count|--files-with-matches|--recursive|--quiet|--word-regexp \
-            |--hidden|--no-ignore|--extended-regexp|--perl-regexp|--only-matching|--invert-match|--with-filename \
-            |--no-filename|--no-heading|--color=*|--colour=*|--max-count=*|--context=*|--glob=*|--include=*|--exclude=*) ;;
-          --*) return 0 ;;
-          -[A-Za-z0-9]*)
-            if [[ "${w:1}" == *[ef]* && "${w: -1}" != [ef] ]]; then hasp=1   # `-epat`: the pattern is attached
-            elif [ "${w: -1}" = e ]; then i=$((i + 1)); hasp=1; ((i < n)) && [ "${TA_K[i]}" = q ] && TA_M+=("$i")
-            elif [ "${w: -1}" = f ]; then i=$((i + 1)); hasp=1
-            elif [[ "$vals" == *"${w: -1}"* ]]; then i=$((i + 1)); fi ;;
-          -*) return 0 ;;
-          *) [ "$hasp" = 1 ] || [ "${TA_K[i]}" != q ] || { [ "$later" = 0 ] || return 1; TA_M+=("$i"); }; break ;;
-        esac
-      done ;;
-    jq)
-      for ((; i < n; i++)); do
-        w="${TA_W[i]}"
-        [ "${TA_K[i]}" != r ] || continue
-        case "$w" in
-          --arg|--argjson) i=$((i + 2)); ((i < n)) && [ "${TA_K[i]}" = q ] && TA_M+=("$i") ;;
-          --slurpfile|--rawfile) i=$((i + 2)) ;;
-          --indent) i=$((i + 1)) ;;
-          -f|--from-file|--args|--jsonargs) break ;;
-          -*) ;;
-          *) [ "${TA_K[i]}" != q ] || { [ "$later" = 0 ] || return 1; TA_M+=("$i"); }; break ;;
-        esac
-      done ;;
-    git)
-      local -a gw=()
-      for ((k = i; k < n; k++)); do gw+=("${TA_W[k]//[\'\"\\]/}"); done
-      _tgit_sub "${gw[@]}" || return 1
-      i=$((i + TGIT_I))
-      case "${TA_W[i]:-}" in commit|tag) ;; *) return 0 ;; esac
-      for ((i = i + 1; i < n; i++)); do
-        w="${TA_W[i]}"
-        case "$w" in
-          --) break ;;
-          -C|-c|-F|-t|-u|--file|--author|--date|--template|--fixup|--squash|--trailer|--cleanup|--reuse-message \
-            |--reedit-message|--pathspec-from-file|--local-user|--format) i=$((i + 1)) ;;
-          *) if [[ "$w" == --message || "$w" =~ ^-[asvqnf]*m$ ]]; then
-               i=$((i + 1)); ((i < n)) && [ "${TA_K[i]}" = q ] && TA_M+=("$i")
-             fi ;;
-        esac
-      done ;;
-    gh)
-      case "${TA_W[i]:-}" in pr|issue|release) ;; *) return 0 ;; esac
-      for ((i = i + 2; i < n; i++)); do
-        case "${TA_W[i]}" in
-          --) break ;;
-          -t|--title|-b|--body) i=$((i + 1)); ((i < n)) && [ "${TA_K[i]}" = q ] && TA_M+=("$i") ;;
-        esac
-      done ;;
+    echo|printf) for k in "${ops[@]}"; do [ "${TA_K[k]}" != q ] || TA_M+=("$k"); done ;;
+    grep|egrep|fgrep|rg) ((gotp || ${#ops[@]} == 0)) || [ "${TA_K[ops[0]]}" != q ] || TA_M+=("${ops[0]}") ;;
   esac
   return 0
 }
@@ -946,6 +996,7 @@ _targs() {   # TB_MASK -> TB_MASK, its literal quoted words at a data position (
     done
     TA_W+=("${m:st:i-st}"); TA_S+=("$st")
     if [ "$redir" = 1 ]; then TA_K+=(r); redir=0
+    elif [[ "${m:i:1}" == [\<\>] && "${m:st:i-st}" =~ ^[0-9]+$ ]]; then TA_K+=(r)   # `2>`: the descriptor, no word
     elif [ "$other" = 0 ] && [ $((sq + dq)) = 1 ] && { [ "$sq" = 1 ] || [ "$lit" = 1 ]; }; then TA_K+=(q)
     else TA_K+=(w); fi
   done
@@ -956,15 +1007,16 @@ _targs() {   # TB_MASK -> TB_MASK, its literal quoted words at a data position (
   done
   TB_MASK="$m"
 }
-_twrite_run() {   # <line, its bodies masked> -> 0 when it may write a file and also runs git, gh or the box client
+_twrite_run() {   # <line, its bodies masked> -> 0 when it may write a file and also runs git, gh, jq or the box client
   # git and gh read files that name programs they run (git's config and attributes, its hooks; gh's config), so a body
   # written to one of them on the same line is run by that line. The box client is a file too, run by its path: a write
-  # over it and its run on one line run the body (review 5938 F4). Read on the text, in doubt toward "writes": every `>`
+  # over it and its run on one line run the body (review 5938 F4). jq loads `~/.jq` and any module or program file a
+  # body was written to (review 5953 F2). Read on the text, in doubt toward "writes": every `>`
   # is a write but a duplication and `/dev/null`, `tee` and `uniq` always are, and any of the three anywhere counts.
   # The text is read with its quotes and backslashes off, as the policy reads a word: `g''it`, `"gh"` and `t\ee` are
   # the programs they spell.
   local m="${1//[\'\"\\]/}" w='(^|[^[:alnum:]_.-])' e='([^[:alnum:]_.-]|$)'
-  [[ "$m" =~ ${w}(git|gh|ccrc-api|overlord-api)${e} ]] || return 1
+  [[ "$m" =~ ${w}(git|gh|jq|ccrc-api|overlord-api)${e} ]] || return 1
   m="${m//>>\/dev\/null/}"; m="${m//>\/dev\/null/}"; m="${m//> \/dev\/null/}"; m="${m//>&[0-9]/}"
   [[ "$m" == *'>'* || "$m" =~ ${w}(tee|uniq)${e} ]]
 }
