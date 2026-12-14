@@ -84,7 +84,21 @@ of evidence the server reads the PR phase it already measured and accepts the re
 leads to plus `ccrc records your choice on the Flows page and tells the coordinator.`, `neededBy: 'soon'`, no action (an
 action blocks the tick), `operatorClass: 'O8'` (a choice the operator reserved, by writing the gate into the flow) with
 `classProof` `flow <id> v<version> step <block>`. A decide item must carry a recommendation (`recommendationOf`):
-`recommended: 0`, `recommendedWhy: 'Listed first in the flow; ccrc does not judge this step, you do.'` (open choice 2).
+`recommended: 0`, `recommendedWhy: 'Listed first in the flow; ccrc does not judge this step, you do.'` (ruling 1 of mail
+62719). The `classProof` follows the server-raise precedent (`linear/rolloutPolicy.ts#rolloutSummaryInput`: O8 with a
+sentence naming where the operator reserved the choice): `The operator reserved this choice by writing the approval gate
+"<title>" into flow <id> version <version> (step <block>).`
+
+**The gate's outcome count** (ruling 2 of mail 62719; the validator, `shared/flows.ts#validateFlow`, gives a gate at least
+one outcome and no upper bound, so both branches below are reachable and both are built):
+- **Two to `ITEM_OPTIONS_MAX` (6) outcomes:** the decide item above (D-9712).
+- **One outcome:** a `do` item with no options and no recommendation, class O8 with the same proof; its `how` names the one
+  block the gate leads to. Its tick passes the one outcome; the tick's optional note is the operator's note, never an
+  outcome (D-9712).
+- **More than 6:** nothing is raised. Live answers `held too-many-outcomes <n>`; the shadow verdict reads
+  `hold approval <block> outcomes=<n>`. No decide row the item door would refuse is ever stored (D-9714).
+- **The raise check:** `ledgersStore.ts#checkRaise` gains the item door's rule (a decide item carries 2 to
+  `ITEM_OPTIONS_MAX` options), so `raiseItemCheckedInTx` refuses any server raise the door would refuse. Pinned in Task 2.
 
 **Store.** `recordFlowEntry`'s input gains `{ kind: 'raise'; item: RaiseItemInput }`. Inside its one transaction, after the
 key check: `raiseItemCheckedInTx(db, item, at, 'ccrc')`, then `recordFlowOutcome` with `entry` `raised approval item <id>`
@@ -101,6 +115,13 @@ coordinator, the gate's row and any `flow-step` mail are one transaction; a refu
 
 A withdrawn or dismissed item never passes its gate. A tick while the row has since gone back to Shadow records the pass
 with the next block's entry `shadow`.
+
+**The tick is the operator's act** (note c of mail 62719): a coordinator never reports an approval gate (the door keeps
+refusing it, red-first in Task 1), and the Overlord does not settle an O8 item.
+
+**In Shadow an approval gate never passes in the record** (note a of mail 62719): nothing raises an item, so nothing is
+ticked. The coordinator reports the block after the gate, which the outcome door accepts (it has no position check). The
+task note and the Flows page's shadow words say so, so nobody reads a stalled shadow gate as a fault (Task 5).
 
 ### Decision 3. Gates reached from a protocol step
 
@@ -158,7 +179,10 @@ words column would make `entry` an overloaded seam.
   `approvalItemOf(i: { doc: FlowDoc; block: FlowBlock; flowId: number; version: number; slug: string; runId: number | null }): RaiseItemInput`;
   `decideGatePass(i: { doc: FlowDoc; blockId: string; answer: string | null }): { ok: true; outcome: string; next: string } | { ok: false; detail: string }`.
 
-- [ ] **Step 1: failing tests.** `flows-outcome-route.test.ts`: a pr-state report passes with `measured merged` and records
+- [ ] **Step 1: failing tests.** `flows-gate-pass.test.ts` also: a one-outcome gate passes its outcome on a null answer
+  and on a note; `approvalItemOf` gives a `do` item for one outcome, a decide item for 2 to 6, and `decideEntry` holds
+  `too-many-outcomes 7` for 7 (Live) and `wouldSendOf` reads `hold approval <block> outcomes=7` (Shadow).
+  `flows-outcome-route.test.ts`: a pr-state report passes with `measured merged` and records
   `evidence 'pr #40 merged'`; refused 409 with the phase in the detail for `open`, `unchecked`, `unknown`, `no-run`; an
   `open` gate passes on `draft`; `approval` reported by the coordinator is still refused (`the operator answers it`).
   `flows-entry.test.ts`: approval `next` in Shadow is `shadow`; Live with an open item is `held open-item 7`; Live with no key
@@ -186,7 +210,9 @@ words column would make `entry` an overloaded seam.
   `flowEntryFacts` fills `openGateItems` (rows with `gateItemId` whose item is `open` or `checking`);
   `CoordStore#tickWithMail(id, answer, now, queue, renewal?, flow?: (db) => void)`.
 
-- [ ] **Step 1: failing tests.** `flows-gate-store.test.ts`: a `raise` write makes one `operator_items` row (kind decide, class
+- [ ] **Step 1: failing tests.** `ledgers-store` (the existing raise tests' file): `raiseItemCheckedInTx` and `raiseItem`
+  throw on a decide item with 1 option and with 7, and store one with 2 and 6.
+  `flows-gate-store.test.ts`: a `raise` write makes one `operator_items` row (kind decide, class
   O8) and one `flow_outcomes` row with `gateItemId` = the item and entry `raised approval item <id>`, in one transaction (a
   forced throw in the item insert leaves neither); a keyed repeat answers `repeat` and raises nothing; `flowGateOfItem`
   answers the gate for that item and null for another item; `openGateItems` lists it while open, not once dismissed.
@@ -224,7 +250,8 @@ words column would make `entry` an overloaded seam.
 **Files:**
 - Modify: `server/src/coord/ledgersRoutes.ts` (`tickItem`, `tickNow`), and the prefix/PR deps it needs from
   `registerLedgerOperatorRoutes`'s caller in `coord/routes.ts` if not already reachable (no `server.ts` edit: if the
-  registration lives there, mail the holder of claim 10896 a peer packet first)
+  registration lives there, mail the holder of claim 10896 a peer packet first and tell the coordinator; note b of mail
+  62719: reach the flow store through the coord store the routes already get)
 - Test: new `server/test/flows-gate-tick.test.ts`
 
 **Interfaces:**
@@ -242,7 +269,9 @@ words column would make `entry` an overloaded seam.
 ### Task 5: the PWA's words
 
 **Files:**
-- Modify: `pwa/src/flows/flowWords.ts` (`raised approval item <id>` → `asked you (item <id>)`)
+- Modify: `pwa/src/flows/flowWords.ts` (`raised approval item <id>` → `asked you (item <id>)`; the shadow verdict
+  `raise approval …` says Live would ask you and that in Shadow nothing is raised, so the coordinator reports the step
+  after the gate; `hold approval … outcomes=<n>` says the gate has more outcomes than an item offers)
 - Test: `pwa/test/flow-words*.test.ts` (the existing one), and a Waiting on you test pinning that a decide item's tap sends
   the option text as `answer` (Review Focus 5; if it does not, stop and mail the coordinator)
 
@@ -275,15 +304,15 @@ words column would make `entry` an overloaded seam.
 
 - [ ] Commit `docs(flows): the coordinator reference for the two gates; wave 16 task note`.
 
-## Open choices for the coordinator
+## The coordinator's rulings (mail 62719, 2026-12-14)
 
-1. **PR-state in Shadow and Live alike (D-9709).** Alternative: in Shadow, accept every pr-state report and record the
-   measured verdict without refusing. Recommended as written: the check is a read and today's answer is a refusal anyway.
-2. **The approval item's recommendation.** `recommendationOf` requires one on a decide item. Recommended: the first outcome,
-   with the honest reason above. Alternative: a `do` item for a single-outcome gate and a decide item otherwise (still needs
-   a recommendation when there are two or more).
-3. **The shadow floor (Decision 4).** Recommended: unchanged, sends only. Alternative: count `raise` verdicts too, which a
-   programme on `ccrc@1` produces at `brainstorm → spec-approved`, so its record would build up without an edited flow.
+1. **PR-state in Shadow and Live alike (D-9709):** yes, as written.
+2. **The approval item:** a decide item, O8, recommended 0, for 2 or more outcomes; a `do` item for one outcome; a hold for
+   more than `ITEM_OPTIONS_MAX`; `checkRaise` enforces the door's option count (Decision 2).
+3. **The shadow floor stays sends-only (Decision 4):** yes.
+
+Notes a to d are folded in above: the shadow words (Decision 2, Task 5), the tick door's dependencies (Task 4), the tick
+as the operator's act (Decision 2, Task 1), and one push when the build is complete.
 
 ## Claims and peers
 
@@ -299,6 +328,10 @@ touched by this plan. Every other path above is claimed before its first edit.
   the coordinator reporting it, checked against the measured phase. Spec §5 does not say how a gate is reached.
 - **D-9711:** a PR-state gate naming `open` passes on a measured `open` or `draft`; `merged` passes on `merged` only.
 - **D-9712:** the approval item is a decide item of class O8 (a choice the operator reserved), its options the gate's
-  outcomes in the flow's order, its recommendation the first outcome with the reason that ccrc does not judge the step.
+  outcomes in the flow's order, its recommendation the first outcome with the reason that ccrc does not judge the step; a
+  gate with one outcome raises a `do` item of class O8 instead, whose tick passes that outcome.
 - **D-9713:** one open approval item per programme and gate; a second report into the gate while one is open or checking is
   held (`held open-item <id>`).
+- **D-9714:** an approval gate with more outcomes than an item offers (`ITEM_OPTIONS_MAX`, 6) raises nothing: Live holds it
+  `held too-many-outcomes <n>`, and the server's raise check refuses a decide item outside 2 to 6 options, as the item door
+  does.
