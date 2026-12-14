@@ -1,7 +1,8 @@
 # The spend ceiling. Two layers:
 #   - a monthly budget that mails at 80% of actual spend and at 100% of forecast spend, and
-#   - a budget action that, at 100% of actual spend, attaches a deny of RunInstances and CreateFleet to the scale-up
-#     function's role, so no new instance starts until the operator detaches it (README, "When the budget stops").
+#   - a budget action that, at 100% of actual spend, attaches a deny of RunInstances and CreateFleet to the roles of
+#     both functions that start instances (scale-up, and the pool that keeps the warm runner), so no new instance
+#     starts until the operator reverses it (README, "When the budget stops").
 # The concurrent-instance cap (runners.tf) bounds the burn rate; the action bounds the month. Billing data lags by
 # several hours, so the stop lands after the line, by at most a few hours of the capped burn.
 #
@@ -100,7 +101,7 @@ data "aws_iam_policy_document" "budget_action" {
 
   statement {
     actions   = ["iam:AttachRolePolicy", "iam:DetachRolePolicy"]
-    resources = [module.runners[0].runners.role_scale_up.arn]
+    resources = [module.runners[0].runners.role_scale_up.arn, module.runners[0].runners.role_pool.arn]
 
     condition {
       test     = "ArnEquals"
@@ -154,7 +155,7 @@ resource "aws_budgets_budget_action" "stop" {
   definition {
     iam_action_definition {
       policy_arn = aws_iam_policy.stop_scale_up.arn
-      roles      = [module.runners[0].runners.role_scale_up.name]
+      roles      = [module.runners[0].runners.role_scale_up.name, module.runners[0].runners.role_pool.name]
     }
   }
 

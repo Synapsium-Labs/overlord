@@ -12,6 +12,13 @@ provider "aws" {
   }
 }
 
+# GitHub: the runner group (github.tf). No token is configured here, by design: with none, the provider falls back to
+# the GitHub CLI's own login (`gh auth token`), so whoever applies uses their own gh session and no token is ever
+# exported, printed or stored. Creating an organisation runner group needs the admin:org scope on that login.
+provider "github" {
+  owner = local.github_owner
+}
+
 data "aws_caller_identity" "current" {}
 data "aws_partition" "current" {}
 
@@ -21,6 +28,8 @@ locals {
   tags = {
     "ci-runners" = "true"
   }
+
+  github_owner = split("/", var.github_repository)[0]
 
   account   = data.aws_caller_identity.current.account_id
   partition = data.aws_partition.current.partition

@@ -6,5 +6,9 @@ terraform {
       source  = "hashicorp/aws"
       version = "~> 6.33"
     }
+    github = {
+      source  = "integrations/github"
+      version = "6.13.0"
+    }
   }
 }

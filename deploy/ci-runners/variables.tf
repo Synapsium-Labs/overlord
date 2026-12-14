@@ -104,7 +104,7 @@ variable "root_volume_gb" {
 }
 
 variable "log_retention_days" {
-  description = "Retention of the functions' log groups."
+  description = "Retention of the functions' log groups. Short on purpose: the logs are for debugging the last few days."
   type        = number
-  default     = 14
+  default     = 7
 }

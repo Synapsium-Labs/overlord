@@ -10,7 +10,8 @@ A pull request takes about 36 minutes from its last enqueue to its merge, and a 
 at least once, mostly by flakes. The design lands in two parallel tracks (§14, ruling 5). The **hosted track** runs on
 GitHub-hosted runners and pays off first: a median of about 18 to 22 minutes, the mean down about 60% and the tail
 (first enqueue to merge, p90 156) down about 70%. The **spot track** adds ephemeral self-hosted runners on AWS: one
-Graviton spot instance per job, booted from a pre-built image and terminated after it, with nothing kept warm. They
+Graviton spot instance per job, booted from a pre-built image and terminated after it, with one warm runner on
+weekdays from 08:00 to 19:00 London time and none otherwise. They
 remove the hosted runner wait and most of the setup that remain: a median of about 10 to 14 minutes, about 72 to 77% off
 the mean and close to 90% off the tail (§10, §15.10). The parts, from the operator's decisions of 2026-12-10 and
 2026-12-11:
@@ -397,7 +398,8 @@ and most of the ejections, which is where the tail came from. What remains is ov
   again before each later stage.
 
 Together they are about 70% of the remaining median and almost all of the busy-hour time. Spot runners remove the busy
-hour entirely and most of the setup, but each stage pays a cold pickup, because nothing is kept warm (§14, ruling 6).
+hour entirely and most of the setup, but each stage pays a cold pickup, because at most one runner is kept warm (§14,
+rulings 6 and 7).
 With them, "about 90%" holds for the tail, the mean gets about 72 to 77%, and the median about 61 to 71%. Plan task 9
 measures the hosted remainders, and P5 measures the spot runners against them. The 60-second shard target is deferred
 until then (§14).
@@ -477,6 +479,13 @@ Relayed by the coordinator on #4698:
    budget alarm at 80% and a hard cap on concurrent instances. The build uses the maintained
    `github-aws-runners/terraform-aws-github-runner` module, pinned, in ephemeral JIT mode, with an image built by
    Packer. The trust rule of §15.1 and the routing switch `CI_POOL_EVENTS` are unchanged.
+7. **Everything as code, and one warm runner** (the operator, 2026-12-14, on #4746; D-TBD-spot-warm-runner). The runner
+   group is a Terraform resource (the GitHub provider, authenticated by the applying operator's own `gh` login, never a
+   token Terraform holds); the App's three SSM parameters are Terraform resources created with a placeholder whose value
+   Terraform never manages again; the App is a checked-in manifest, created and stored by two scripts; the webhook's
+   URL is set by a script. The operator's only manual acts are the ones that hold a credential. One runner is kept warm
+   on weekdays from 08:00 to 19:00 Europe/London (the module's pool and idle schedule); every other hour scales to
+   zero. Function logs are kept 7 days. Every recurring cost is listed in §15.6 before the first apply.
 
 ## 15. Spot runners on AWS (the parallel track)
 
@@ -489,7 +498,7 @@ pre-job hook. Its README holds the operator's steps.
 
 What it buys over the hosted track, by §15.10's model: no wait for the organisation's 60 hosted jobs (16 to 24 minutes
 on a busy hour), and most of each job's setup done in the image. What it costs: a cold pickup per job, about 1 to 1.5
-minutes, because nothing is kept warm.
+minutes, except the one job a stage that finds the warm runner in working hours.
 
 ### 15.1 The trust boundary, and what GitHub can and cannot enforce
 
@@ -536,12 +545,16 @@ terminates. That costs a minute or two of spot time, under a cent (§15.11).
 ### 15.2 GitHub-side settings (operator-run)
 
 - An organisation runner group `ccrc-spot`, with repository access set to this repository only and **Allow public
-  repositories** on, accepting GitHub's warning for the reasons in §15.1.
+  repositories** on, accepting GitHub's warning for the reasons in §15.1. It is a Terraform resource
+  (`deploy/ci-runners/github.tf`); creating it needs the `admin:org` scope on the applying operator's `gh` login.
 - Fork pull-request approval stays at **Require approval for all external contributors** (measured as set).
 - A GitHub App with one organisation permission, **Self-hosted runners: Read and write**, and repository permissions
   **Actions: read**, **Checks: read** and **Metadata: read** (the module's documented set for organisation runners). Its
   webhook is the module's endpoint, signed with a secret, subscribed to **Workflow job** only. It is installed on this
-  repository alone, and it has its own REST budget, apart from the fleet's shared login. Organisation runners are chosen
+  repository alone, and it has its own REST budget, apart from the fleet's shared login. It is created from the
+  checked-in manifest (`deploy/ci-runners/app/manifest.json`); `app/store-app.sh` exchanges GitHub's one-hour code for
+  its id, key and webhook secret and writes them into SSM without printing them, and `app/set-webhook.sh` points the
+  webhook at the endpoint once it exists. Organisation runners are chosen
   over repository runners because a repository runner would need the App to hold **Administration: write** on the
   repository.
 - Repository variable `CI_POOL_EVENTS`, a JSON list (§15.8), and `AUTO_REVERT` (§7.3).
@@ -559,6 +572,10 @@ terminates. That costs a minute or two of spot time, under a cent (§15.11).
    deletes the token, and runs the runner once as the user `runner`. GitHub assigns it one job, the hook checks it, the
    job runs, and the start script terminates the instance.
 4. Every 5 minutes the scale-down function removes a runner that never got a job (another runner took it).
+5. On weekdays from 08:00 to 19:00 London time, the pool function tops the idle runners up to one every 5 minutes, and
+   the scale-down function's idle config keeps that one. The warm runner is ephemeral like every other: the job that
+   takes it is its only one, and the pool starts the next. Outside those hours neither runs, and the last idle runner is
+   removed.
 
 **Why an App key and not a registration token.** A JIT runner needs a new registration for every job, and a
 registration token expires in an hour. Persistent runners registered once with a token would do without a stored
@@ -607,31 +624,38 @@ it is pinned by `ci-runners-isolation.test.ts`.
 ### 15.6 Capacity and the spend ceiling
 
 - **At most 20 instances at once** (`max_concurrent_instances`, validated at 40 or fewer). A scoped run's widest stage
-  is about 12 to 15 jobs, so no job waits for a slot. Nothing is kept warm: the stack costs almost nothing when idle.
+  is about 12 to 15 jobs, so no job waits for a slot. One runner is kept warm on weekdays from 08:00 to 19:00 London
+  time; outside those hours the stack costs almost nothing.
 - **A budget of 300 USD a month.** It mails at 80% of actual spend and at 100% of forecast spend. At 100% of actual
-  spend, a budget action attaches a deny of `RunInstances` and `CreateFleet` to the scale-up function's role, so no new
-  instance starts until the operator reverses it. Billing data lags by hours, so the stop lands late by at most a few
+  spend, a budget action attaches a deny of `RunInstances` and `CreateFleet` to the roles of the scale-up and pool
+  functions, the two that start instances, so no new instance starts until the operator reverses it. Billing data lags by hours, so the stop lands late by at most a few
   hours of the capped burn (about 1.9 USD an hour).
 - **What the budget measures** (D-TBD-spot-budget-filter): spot usage of the runner types, by usage type. The account is
   a member of an organisation and cannot activate a cost-allocation tag itself (measured: "Linked account doesn't have
   access to cost allocation tags"), and filtering by service would count the account's other workloads (two NAT
   gateways today). Spot instance-hours are about nine tenths of the stack's cost; the rest is below.
 
-**Cost** (prices measured 2026-12-11 for eu-west-1: spot from EC2's spot price history, everything else from the AWS
-Price List API; spot moves hourly):
+**Every recurring cost** (re-checked 2026-12-14 before the first apply, at the operator's request after an earlier
+runner setup proved too expensive. Prices for eu-west-1, measured 2026-12-11: spot from EC2's spot price history,
+everything else from the AWS Price List API; spot moves hourly):
 
 | Item | Price | Per month |
 |---|---|---|
-| NAT gateway | none (a NAT would be 0.048 USD an hour per AZ) | 0 |
-| VPC, subnets, internet gateway, security groups, launch template, IAM | free | 0 |
-| API Gateway HTTP API (about 3 webhook calls per job of the repository) | 1.11 USD a million requests | under 0.50 |
-| Lambda (arm64; the webhook per call, scale-down every 5 minutes, the token housekeeper daily) | 0.0000133 USD a GB-second | under 1 |
-| SQS, SSM standard parameters, KMS through the managed key | free tier or fractions of a cent | under 0.20 |
-| CloudWatch Logs, 14 days | 0.57 USD a GB ingested | under 1 |
-| The image's snapshot (about 8 GB used, two kept) | 0.05 USD a GB-month | about 0.80 |
+| NAT gateway | none (a NAT would be 0.048 USD an hour per AZ, plus 0.048 USD a GB) | 0 |
+| VPC endpoints | none (each would be 0.011 USD an hour per AZ) | 0 |
+| VPC, subnets, internet gateway, security groups, launch template, IAM, SSM standard parameters | free | 0 |
+| **The warm runner**: one instance, weekdays 08:00 to 19:00 London (about 239 hours a month) | spot about 0.085, its public IPv4 0.005 and its 40 GB volume 0.005 USD an hour | **about 23** |
+| Anything always on, outside those hours | nothing: no instance, no NAT, no endpoint | 0 |
+| API Gateway HTTP API (about 3 webhook calls per job of the repository, all of its workflows) | 1.11 USD a million requests | under 0.50 |
+| Lambda (arm64): the webhook per call, scale-down every 5 minutes all day, the pool every 5 minutes in working hours, the token housekeeper daily | 0.0000133 USD a GB-second | under 1 |
+| EventBridge rules and Scheduler, SQS | free tier | 0 |
+| KMS through the AWS-managed SSM key (no key fee) | 0.03 USD per 10,000 requests | under 1 |
+| CloudWatch Logs, kept 7 days | 0.57 USD a GB ingested | under 1 |
+| Data transfer out (uploads to GitHub: logs, artifacts, cache saves; about 0.05 to 0.2 GB a scoped run, an estimate). Inbound is free | 0.09 USD a GB past the account's free 100 GB, which its other workloads share | 0 to 13 |
+| The image's snapshot (about 8 GB used; keep one or two) | 0.05 USD a GB-month | about 0.50 to 1 |
 | The budget with one action (free if it is the account's first or second action-enabled budget) | 0.10 USD a day otherwise | 0 to 3.10 |
-| State bucket and lock table | | under 0.10 |
-| **Fixed, idle** | | **about 2 to 6** |
+| State bucket (versioned) and lock table (on demand) | | under 0.10 |
+| **Fixed, before any queue run** | | **about 25 to 45** |
 
 | Per instance-hour (4 vCPU) | Price |
 |---|---|
@@ -645,6 +669,7 @@ Price List API; spot moves hourly):
 | (a) A scoped queue run: about 20 jobs, 60 to 100 runner-minutes of work (§9) plus about 1.5 minutes of boot and teardown each | about 1.5 to 2.2 | **about 0.14 to 0.21 USD** |
 | (b) The full suite: about 470 runner-minutes, 31 vCPU-hours, on 4-vCPU instances, plus about 36 boots | about 8.7 | **about 0.80 to 0.85 USD** |
 | A month of the queue at 0.9 merges an hour (about 650 merges, about 730 scoped runs with reruns) | about 1,100 to 1,600 | **about 100 to 155 USD** |
+| **A month in all**: fixed, the warm runner and the queue | | **about 125 to 200 USD**, under the 300 USD ceiling |
 | The same month with the post-merge verify on spot too (about one coalesced full run an hour) | about 4,000 to 6,000 more | about 400 to 600 USD more: past the ceiling |
 
 ### 15.7 Capacity: why the full suite after the merge stays on hosted runners
@@ -677,17 +702,19 @@ the queue's 60-minute timeout; the scale-up function's log names why it started 
 The `pull_request` term is hygiene, not the boundary. A pull request's own copy of `ci.yml` could drop it, and §15.4's
 hook is what refuses such a job.
 
-Two steps on a hosted runner assume sudo, which the job user does not have: `apt-bounded.sh` (only on a miss, and the
-image carries every package `server-deps` checks for) and the browser job's `playwright install-deps chromium`, which
-always runs. The routing pull request (plan P3) skips the latter when `CCRC_RUNNER_IMAGE` is set, because the image
-carries Chromium's libraries and Chromium itself (D-TBD-spot-no-sudo).
+Steps on a hosted runner may assume sudo, which the job user does not have (D-TBD-spot-no-sudo). Among the routed
+jobs, only `server-deps`' `apt-bounded.sh` uses it, and only when a binary is missing; the image carries every package
+it checks for. `storybook-a11y`'s `playwright install-deps` is not routed. The browser shards take
+`/usr/bin/google-chrome` on a hosted runner, which has no arm64 build; the image sets `CCRC_CHROME`, which the harness
+reads first, to Playwright's Chromium (D-TBD-spot-arm64).
 
 ### 15.9 The secrets, and who touches them
 
 | Secret | Where | Who handles it |
 |---|---|---|
-| The spot runners' App private key | SSM SecureString `/github-action-runners/ci-runners/app/github_app_key_base64` in the runners' account | the operator generates it and writes it straight into SSM from their own shell (README step 5); the scale-up and scale-down functions read it; it is in no Terraform variable or state, no instance, and no session |
-| The App's webhook secret | SSM SecureString beside it, and the App's webhook settings | the operator generates it and places both |
+| The spot runners' App private key | SSM SecureString `/github-action-runners/ci-runners/app/github_app_key_base64` in the runners' account; Terraform creates it with a placeholder and never manages its value | GitHub generates it when the operator creates the App from the manifest; `app/store-app.sh`, run by the operator, writes it into SSM from a file only they can read; the scale-up, scale-down and pool functions read it; it is in no Terraform variable or state, no instance, and no session |
+| The App's webhook secret | SSM SecureString beside it, and the App's webhook settings | GitHub generates it with the App; `app/store-app.sh` stores it |
+| The operator's `gh` login with `admin:org` | the operator's machine | the GitHub provider borrows it for the runner group, through the `gh` CLI's fallback; no token is configured, exported or printed |
 | `auto-revert` App private key | environment secret `AUTO_REVERT_APP_KEY` in the `auto-revert` environment (branches: `main`) | the operator generates and stores it |
 | JIT configs | minted per instance into an SSM parameter tagged with its instance id; the start script reads it once and deletes it; void after one job | nobody |
 
@@ -706,8 +733,9 @@ carries Chromium's libraries and Chromium itself (D-TBD-spot-no-sudo).
 | **Total** | **36** | **≈ 14** | **≈ 10.5** |
 
 A group that reaches the browser tests adds about 2 minutes (3 shards of related browser tests, Chromium in the image).
-The pickup figures are estimates until P2 measures them (D-TBD-spot-pickup). Keeping one runner warm would remove about
-one pickup a stage; the operator ruled warm runners out (§14, ruling 6).
+The pickup figures are estimates until P2 measures them (D-TBD-spot-pickup). In working hours the warm runner takes the
+first job of a stage with no pickup, which shortens a run whose stages are one job wide (`select`, the summaries); the
+model above leaves it out.
 
 #### The arithmetic on spot runners
 
@@ -734,13 +762,15 @@ one pickup a stage; the operator ruled warm runners out (§14, ruling 6).
 | The budget stop lands late | Billing data lags by hours | The cap bounds the burn between the line and the stop |
 | The module changes under us | An upgrade changes the functions, the IAM and the start script at once | One exact version, the Lambda bundles by pinned digest, the boundary caps any widening, and an upgrade is a reviewed edit with a fresh image |
 | No spot capacity | Jobs wait until the queue's timeout | Four types in three AZs; the scale-up function's log; `CI_POOL_EVENTS: []` |
+| The warm runner idles | About 23 USD a month whether or not a job comes | Weekday working hours only, one instance, ephemeral; a pull request's job that takes it is refused and the pool replaces it within 5 minutes |
 
 ### 15.12 Alternatives rejected for the spot runners
 
 - **The fleet-box pool** (this section as first ruled, closed as #4742): superseded by the operator on 2026-12-11. CI on
   the box competes with the live sessions for its cores and needs rootless Podman, nftables and a controller on a box
   the fleet depends on.
-- **Warm runners** (the module's pool): ruled out by the operator; the stack scales to zero.
+- **More than one warm runner, or warm runners at all hours** (the module's pool): the operator ruled one, in weekday
+  working hours (§14, ruling 7).
 - **A NAT gateway and private subnets**, or **VPC endpoints**: cost without isolation the empty ingress list does not
   already give (§15.5).
 - **x86_64 spot**: the operator chose Graviton, which is cheaper per vCPU-hour for the same work.

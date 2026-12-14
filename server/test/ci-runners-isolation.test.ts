@@ -117,12 +117,25 @@ describe('ephemeral Graviton spot runners, one job each', () => {
     expect(attr(mod(), 'instance_allocation_strategy')).toBe('"price-capacity-optimized"');
   });
 
-  it('caps concurrent instances with a bounded variable and keeps no warm runners', () => {
+  it('caps concurrent instances with a bounded variable', () => {
     expect(attr(mod(), 'runners_maximum_count')).toBe('var.max_concurrent_instances');
     const cap = block(terraform(), String.raw`variable\s+"max_concurrent_instances"`);
     expect(cap).toMatch(/validation\s*\{[^}]*var\.max_concurrent_instances\s*<=\s*\d+/s);
-    expect(terraform()).not.toMatch(/\bpool_config\s*=/);
-    expect(terraform()).not.toMatch(/\bidle_config\s*=/);
+  });
+
+  // The operator's ruling of 2026-12-14: ONE warm runner on weekdays 08:00 to 19:00 Europe/London, zero otherwise.
+  // The pool tops it up every 5 minutes in those hours; the idle config stops scale-down from removing it then.
+  it('keeps exactly one warm runner, on weekdays 08:00 to 19:00 London time only', () => {
+    const pool = block(mod(), String.raw`pool_config\s*=`);
+    expect([...pool.matchAll(/\{/g)].length, 'one pool schedule').toBe(1);
+    expect(attr(pool, 'size')).toBe('1');
+    expect(attr(pool, 'schedule_expression')).toBe('"cron(*/5 8-18 ? * MON-FRI *)"');
+    expect(attr(pool, 'schedule_expression_timezone')).toBe('"Europe/London"');
+    const idle = block(mod(), String.raw`idle_config\s*=`);
+    expect([...idle.matchAll(/\{/g)].length, 'one idle window').toBe(1);
+    expect(attr(idle, 'idleCount')).toBe('1');
+    expect(attr(idle, 'cron')).toBe('"* * 8-18 * * 1-5"');
+    expect(attr(idle, 'timeZone')).toBe('"Europe/London"');
   });
 
   it('runs from the pre-built AMI, with the runner binary in the image and no user data', () => {
@@ -134,8 +147,28 @@ describe('ephemeral Graviton spot runners, one job each', () => {
   it('serves this one repository, through an organisation runner group, under its own label', () => {
     expect(attr(mod(), 'repository_white_list')).toBe('[var.github_repository]');
     expect(attr(mod(), 'enable_organization_runners')).toBe('true');
-    expect(attr(mod(), 'runner_group_name')).toBe('var.runner_group_name');
+    expect(attr(mod(), 'runner_group_name')).toBe('github_actions_runner_group.spot.name');
     expect(attr(mod(), 'runner_extra_labels')).toBe('[var.runner_label]');
+  });
+
+  it('creates the runner group as code, limited to the one repository', () => {
+    const g = block(terraform(), String.raw`resource\s+"github_actions_runner_group"\s+"spot"`);
+    expect(attr(g, 'name')).toBe('var.runner_group_name');
+    expect(attr(g, 'visibility')).toBe('"selected"');
+    expect(attr(g, 'selected_repository_ids')).toBe('[data.github_repository.this.repo_id]');
+    expect(attr(g, 'allows_public_repositories')).toBe('true');
+    const repo = block(terraform(), String.raw`data\s+"github_repository"\s+"this"`);
+    expect(attr(repo, 'full_name')).toBe('var.github_repository');
+  });
+
+  it('authenticates to GitHub only through the gh login fallback, and pins the provider', () => {
+    const p = block(terraform(), String.raw`provider\s+"github"`);
+    expect(p).not.toMatch(/\btoken\s*=/);
+    expect(p).not.toMatch(/app_auth/);
+    expect(attr(p, 'owner')).toBe('local.github_owner');
+    const req = block(terraform(), String.raw`required_providers`);
+    expect(block(req, String.raw`github\s*=`)).toMatch(/source\s*=\s*"integrations\/github"[\s\S]*version\s*=\s*"\d+\.\d+\.\d+"/);
+    expect(read('.terraform.lock.hcl')).toMatch(/provider "registry\.terraform\.io\/integrations\/github"/);
   });
 
   it('reads the GitHub App from parameters the operator creates, never from a Terraform value', () => {
@@ -145,6 +178,30 @@ describe('ephemeral Graviton spot runners, one job each', () => {
     expect(app).not.toMatch(/\bwebhook_secret\s*=/);
     // A data source over a parameter would copy the private key into the state file.
     expect(terraform()).not.toMatch(/data\s+"aws_ssm_parameter"/);
+  });
+
+  it('creates the three App parameters with a placeholder and never manages their value again', () => {
+    const tf = terraform();
+    for (const name of ['github_app_id', 'github_app_key_base64', 'github_app_webhook_secret']) {
+      const r = block(tf, String.raw`resource\s+"aws_ssm_parameter"\s+"${name}"`);
+      expect(attr(r, 'type'), name).toBe('"SecureString"');
+      expect(attr(r, 'value'), name).toMatch(/^"placeholder/);
+      expect(block(r, 'lifecycle'), name).toMatch(/ignore_changes\s*=\s*\[\s*value\s*\]/);
+    }
+    const app = block(block(tf, String.raw`module\s+"runners"`), String.raw`github_app\s*=`);
+    expect(app).toMatch(/key_base64_ssm\s*=\s*\{[^}]*aws_ssm_parameter\.github_app_key_base64\.arn/);
+    expect(app).toMatch(/id_ssm\s*=\s*\{[^}]*aws_ssm_parameter\.github_app_id\.arn/);
+    expect(app).toMatch(/webhook_secret_ssm\s*=\s*\{[^}]*aws_ssm_parameter\.github_app_webhook_secret\.arn/);
+  });
+
+  it('checks in the App manifest with exactly the permissions the runners need', () => {
+    const m = JSON.parse(read('app/manifest.json')) as Record<string, unknown>;
+    expect(m.default_permissions).toEqual({
+      actions: 'read', checks: 'read', metadata: 'read', organization_self_hosted_runners: 'write',
+    });
+    expect(m.default_events).toEqual(['workflow_job']);
+    expect(m.public).toBe(false);
+    expect((m.hook_attributes as Record<string, unknown>).active).toBe(true);
   });
 });
 
@@ -197,7 +254,7 @@ describe('the instance cannot be reached, and its jobs cannot reach the account'
 
   it('bounds every role to its own parameters, queues, logs, VPC and runner role', () => {
     const b = block(terraform(), String.raw`data\s+"aws_iam_policy_document"\s+"boundary"`);
-    for (const sid of ['OnlyOwnParameters', 'OnlyOwnInstances', 'OnlyOwnNetwork', 'OnlyOwnRunnerRole', 'OnlyOwnQueues', 'OnlyOwnLogs']) {
+    for (const sid of ['OnlyOwnParameters', 'OnlyOwnInstances', 'OnlyOwnNetwork', 'OnlyOwnRunnerRole', 'OnlyOwnQueues', 'OnlyOwnLogs', 'OnlyOwnFunctions']) {
       const st = statement(b, sid);
       expect(attr(st, 'effect'), sid).toBe('"Deny"');
     }
@@ -207,7 +264,7 @@ describe('the instance cannot be reached, and its jobs cannot reach the account'
     const actions = [...list.matchAll(/"([^"]+)"/g)].map((m) => m[1]);
     expect(actions.length).toBeGreaterThan(0);
     for (const a of actions) {
-      expect(a, `${a} is within the ceiling's services`).toMatch(/^(ec2|ssm|sqs|logs):\*$|^kms:(Decrypt|GenerateDataKey)$|^iam:PassRole$/);
+      expect(a, `${a} is within the ceiling's services`).toMatch(/^(ec2|ssm|sqs|logs):\*$|^kms:(Decrypt|GenerateDataKey)$|^iam:PassRole$|^lambda:InvokeFunction$/);
     }
   });
 
@@ -233,7 +290,7 @@ describe('the spend ceiling', () => {
     expect(block(terraform(), String.raw`variable\s+"monthly_budget_usd"`)).toMatch(/default\s*=\s*300\b/);
   });
 
-  it('stops new instances automatically at 100% by attaching a deny to the scale-up role', () => {
+  it('stops new instances automatically at 100% by attaching a deny to the scale-up and pool roles', () => {
     const a = block(terraform(), String.raw`resource\s+"aws_budgets_budget_action"\s+"\w+"`);
     expect(attr(a, 'action_type')).toBe('"APPLY_IAM_POLICY"');
     expect(attr(a, 'approval_model')).toBe('"AUTOMATIC"');
@@ -242,6 +299,15 @@ describe('the spend ceiling', () => {
     expect(deny).toMatch(/effect\s*=\s*"Deny"/);
     expect(deny).toMatch(/"ec2:RunInstances"/);
     expect(deny).toMatch(/"ec2:CreateFleet"/);
+    // Both functions that start instances: the scale-up for queued jobs, the pool for the warm runner.
+    const roles = block(a, 'iam_action_definition');
+    expect(roles).toMatch(/role_scale_up\.name/);
+    expect(roles).toMatch(/role_pool\.name/);
+  });
+
+  it('keeps the functions\' logs for a short time', () => {
+    expect(attr(block(terraform(), String.raw`variable\s+"log_retention_days"`), 'default')).toBe('7');
+    expect(attr(block(terraform(), String.raw`module\s+"runners"`), 'logging_retention_in_days')).toBe('var.log_retention_days');
   });
 });
 
@@ -263,7 +329,7 @@ describe('tags and account neutrality', () => {
   it('tracks no state, no variable file, no backend values and no account number', () => {
     const tracked = execFileSync('git', ['ls-files', 'deploy/ci-runners'], { cwd: REPO }).toString().trim().split('\n');
     for (const f of tracked) {
-      expect(f).not.toMatch(/\.tfstate|\.tfvars$|backend\.hcl$|\.pem$|\.zip$|manifest\.json$/);
+      expect(f).not.toMatch(/\.tfstate|\.tfvars$|backend\.hcl$|\.pem$|\.zip$|ami\/manifest\.json$/);
       const text = statSync(path.join(REPO, f)).isFile() ? readFileSync(path.join(REPO, f), 'utf8') : '';
       // Twelve-digit runs are AWS account ids. The one allowed is Canonical's public image owner, named as such.
       const ids = [...text.matchAll(/(?<![0-9a-f])\d{12}(?![0-9a-f])/g)].map((m) => m[0]).filter((id) => id !== '099720109477');

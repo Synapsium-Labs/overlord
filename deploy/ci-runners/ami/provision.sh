@@ -7,7 +7,8 @@
 #     container), and no route to the instance metadata service, so no step can borrow the instance role;
 #   - tmux, jq, strace, python3 and git, so server-deps installs no apt package; build tools for node-pty;
 #   - Node 22.24.0 and 22.16.0 in the toolcache, where setup-node looks first;
-#   - Chromium and its libraries for the browser tests, in /opt/ms-playwright;
+#   - Chromium and its libraries for the browser tests, in /opt/ms-playwright, named by CCRC_CHROME (the hosted
+#     image's /usr/bin/google-chrome has no arm64 build, and the browser harness takes CCRC_CHROME first);
 #   - a warm npm cache for server, agent, ui and pwa, so an `npm ci` on a cache miss downloads little;
 #   - the Actions runner at a pinned version and checksum, and the pre-job policy hook (job-policy.mjs).
 set -euo pipefail
@@ -82,11 +83,14 @@ for pkg in server agent ui pwa; do
     "cd '$build/warm/$pkg' && npm ci --ignore-scripts --no-audit --no-fund --loglevel=error"
 done
 
-# --- Chromium and its libraries for the browser tests, at the version pwa's lockfile pins --------------------------
+# --- Chromium and its libraries for the browser tests, by the Playwright ui's lockfile pins --------------------------
 mkdir -p /opt/ms-playwright
-(cd "$build/warm/pwa" && PATH="$node_bin:$PATH" PLAYWRIGHT_BROWSERS_PATH=/opt/ms-playwright \
+(cd "$build/warm/ui" && PATH="$node_bin:$PATH" PLAYWRIGHT_BROWSERS_PATH=/opt/ms-playwright \
   ./node_modules/.bin/playwright install --with-deps chromium)
 chmod -R a+rX /opt/ms-playwright
+chrome="$(find /opt/ms-playwright -path '*/chromium-*' -name chrome -type f -perm -u+x | grep -v headless | head -n 1)"
+[ -n "$chrome" ] || { echo "provision.sh: Playwright's Chromium is missing" >&2; exit 1; }
+echo "CCRC_CHROME=$chrome" >> /opt/actions-runner/.env
 rm -rf "$build/warm"
 
 # --- no route from the job user to the instance metadata service ----------------------------------------------------

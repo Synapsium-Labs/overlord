@@ -6,7 +6,8 @@
 two parallel tracks. **Track A, hosted**, pays off first and on its own: the queue runs a scoped check; the full suite runs
 after the merge, with automatic culprit-finding and a revert; only verified heads are released; flakes are retried once
 or quarantined. That alone gives a median of about 18 to 22 minutes. **Track B, spot runners**, builds ephemeral
-Graviton spot runners on AWS, one instance per job, nothing kept warm (revised 2026-12-11; it replaces the fleet-box
+Graviton spot runners on AWS, one instance per job, one warm runner in weekday working hours (revised 2026-12-11 and
+2026-12-14; it replaces the fleet-box
 pool). They take the queue and the bisect behind one variable, `CI_POOL_EVENTS`, which stays `[]` until the operator's
 one session switches it on. The spec has the design, the arithmetic and the risks. This plan has
 the order, the tests and the operator's steps.
@@ -352,7 +353,7 @@ state bucket and lock table) live in the operator's private directory, never in 
   run with fixture environments: exit 0 for a push to `main`, 1 for a pull request, 1 with `GITHUB_EVENT_NAME` unset, 1
   with no baked repository, 2 for an unknown arm.
 - [x] **P1.3 The Terraform root.** The module at one exact version, ephemeral with JIT config, arm64 spot over four
-  Graviton types, `price-capacity-optimized`, a cap of 20 (validated at 40 or fewer), no warm runners, organisation
+  Graviton types, `price-capacity-optimized`, a cap of 20 (validated at 40 or fewer), organisation
   runners in a group limited to the repository, the App from operator-created SSM parameters only, IMDSv2 with hop limit
   1, a security group with no ingress and egress to 443 and 80, its own VPC with no NAT, a permissions boundary on every
   role, the runner's own minimal role, the Spot service-linked role, every resource tagged `ci-runners`.
@@ -370,7 +371,17 @@ state bucket and lock table) live in the operator's private directory, never in 
 - [x] **P1.6 The read-only plan and `packer validate`** (2026-12-11, against the account, local backend): the network,
   boundary and budget first (19 to add), then the whole stack previewed against Canonical's public image (71 to add),
   0 to change and 0 to destroy in both. `packer validate` passes.
-- [ ] **P1.7 `ci-pool-canary.yml`.** `workflow_dispatch` only, on `runs-on: ccrc-spot`. Its steps assert the isolation
+- [x] **P1.7 Everything as code** (the operator's ruling of 2026-12-14). The runner group is a Terraform resource
+  (`github.tf`, the GitHub provider pinned at 6.13.0, authenticated only by the applying operator's `gh` login); the
+  App's three SSM parameters are created with a placeholder under `ignore_changes = [value]` (`ssm.tf`); the App is a
+  checked-in manifest (`app/manifest.json`) with `app/new-app.sh`, `app/store-app.sh` and `app/set-webhook.sh`. One
+  warm runner on weekdays 08:00 to 19:00 Europe/London (`pool_config` and `idle_config`, D-TBD-spot-warm-runner); the
+  pool function is the second that starts instances, so the budget's stop attaches to its role too, and the boundary
+  admits invoking the stack's own functions for its scheduler. Function logs kept 7 days. Each is pinned, red-first.
+- [x] **P1.8 The first apply** (2026-12-14, operator GO): the bootstrap's state bucket and lock table, the root on the
+  S3 backend, phase 1 (`runners_enabled=false`) less the runner group, whose creation needs `admin:org` on the
+  operator's `gh` login, and the image. Runners and the webhook are not enabled.
+- [ ] **P1.9 `ci-pool-canary.yml`.** `workflow_dispatch` only, on `runs-on: ccrc-spot`. Its steps assert the isolation
   from inside: `id -u` is not 0; `sudo -n true` fails; a request to the metadata service fails within 3 seconds; a TCP
   connect to a port other than 80 and 443 fails; `github.com:443` connects; `/opt/ccrc-ci/job-policy.mjs` is not
   writable. It then runs `node-floor.test.ts` as a smoke test. The pin checks it has no other trigger. (A pull request of
@@ -396,12 +407,12 @@ Files: `.github/workflows/ci.yml`, `.github/workflows/culprit.yml`, `.github/ci/
   on `pull_request` alone (`ledger-guard`) uses it, and that no release workflow uses it. `ci-runner-pin.test.ts`'s
   count of `ubuntu-24.04` pins counts the expression's fallback too. Red-first: a job with a bare `runs-on: ccrc-spot`
   reds.
-- [ ] **P3.2 No sudo on the image** (D-TBD-spot-no-sudo). The browser job's `playwright install-deps chromium` step
-  skips when `CCRC_RUNNER_IMAGE` is set (the image's `.env` sets it; Chromium and its libraries are in the image).
-  `server-deps` needs no change: it runs apt only for a missing binary, and the image has them all. Red-first: a pin that
-  the step carries the condition.
+- [ ] **P3.2 No sudo on the image** (D-TBD-spot-no-sudo). No routed step needs sudo: `server-deps` runs apt only for a
+  missing binary, and the image has them all; `storybook-a11y`, whose `playwright install-deps` needs it, stays hosted.
+  Red-first: a pin that no routed job's step calls `sudo` or `apt-bounded.sh` unconditionally.
 - [ ] **P3.3 arm64** (D-TBD-spot-arm64). `shellcheck-install.sh` picks `linux.aarch64` on `RUNNER_ARCH=ARM64`, with its
-  own pinned digest in `shellcheck-baseline.json`. Any other test that is red only on arm64 in P2.7's run gets its own
+  own pinned digest in `shellcheck-baseline.json`. The browser shards find no `/usr/bin/google-chrome` (no arm64 build);
+  the image's `.env` sets `CCRC_CHROME` to Playwright's Chromium, which the harness reads first. Any other test that is red only on arm64 in P2.7's run gets its own
   pull request.
 - [ ] **P3.4 The docs, in the same pull request.** In `CLAUDE.md`, add one sentence to "What CI runs": a merge-queue
   run's jobs and the culprit's bisect run on ephemeral spot runners on AWS when `vars.CI_POOL_EVENTS` names their event
@@ -415,10 +426,12 @@ Presented to the operator once P1 and P3 have merged, as one session with the ex
 `deploy/ci-runners/README.md`. Before it, the orchestrator opens the negative-test pull request: a draft from a
 throwaway branch whose only change is a workflow job with `runs-on: ccrc-spot`. In the session:
 
-- [ ] **P2.1** README steps 1 and 2: the runner group and the App.
-- [ ] **P2.2** README steps 3 and 4: the state bucket, then the network, the boundary and the budget.
-- [ ] **P2.3** README step 5: the App's three SSM parameters, by the operator only.
-- [ ] **P2.4** README steps 6 and 7: the image, the runners, the webhook.
+- [x] **P2.1** README steps 1 and 3: the state, the network, the boundary, the budget, the parameter placeholders and
+  the image (done 2026-12-14 under the operator's GO, P1.8).
+- [ ] **P2.2** README step 2: `gh auth refresh -s admin:org`, then the apply that creates the runner group.
+- [ ] **P2.3** README step 4: the App from the manifest; `app/store-app.sh` writes its credentials into SSM; install it
+  on the repository.
+- [ ] **P2.4** README step 5: the runners (`terraform apply` with runners enabled), then `app/set-webhook.sh`.
 - [ ] **P2.5 The canary.** `ci-pool-canary.yml`, which must come back green. If it is red, stop everything and fix it in
   a pull request.
 - [ ] **P2.6 The negative test.** The throwaway pull request's job starts an instance whose hook prints
@@ -471,10 +484,11 @@ gh variable set AUTO_REVERT --repo <owner>/<repo> --body off
 
 ### Track B: the operator session (P2), once P1 and P3 have merged
 
-The exact commands are `deploy/ci-runners/README.md`'s "Operator steps", in order: the runner group, the App, the state
-bucket, the network and budget, the App's three SSM parameters (the key goes from the `.pem` into SSM through a file
-only the operator can read, never through a command line, a Terraform value or a session), the image, the runners and
-the webhook. Then, from the operator's shell:
+The exact commands are `deploy/ci-runners/README.md`'s "Operator steps", in order: the state, the network, the budget,
+the runner group and the parameter placeholders (`admin:org` on the operator's `gh` login), the image, the App from the
+manifest (`app/store-app.sh` writes its id, key and webhook secret into SSM from files only the operator can read, never
+through a command line, a Terraform value or a session), the runners and the webhook (`app/set-webhook.sh`). Steps 1
+and 3 and the rest of step 2 were applied on 2026-12-14 under the operator's GO. Then, from the operator's shell:
 
 **Canary and the negative test.**
 ```
@@ -539,10 +553,13 @@ pull request red until each placeholder is replaced.
   organisation and cannot activate a cost-allocation tag (measured 2026-12-11). The tag is still on every resource; the
   small fixed costs, about a tenth, sit outside the budget's filter (spec §15.6).
 - **D-TBD-spot-no-sudo** (`spot-no-sudo`): the job user has no sudo, unlike a hosted runner's, so no step can lift the
-  metadata block and borrow the instance role. The browser job's `playwright install-deps` step must skip on the image
-  (P3.2).
+  metadata block and borrow the instance role. No routed step needs it today (P3.2).
 - **D-TBD-spot-arm64** (`spot-arm64`): the runners are arm64 where the hosted image is x64. `shellcheck-install.sh`
-  downloads an x86_64 build today (P3.3); P2.7's full run on spot finds any other difference before the switch.
-- **D-TBD-spot-pickup** (`spot-pickup`): with nothing kept warm, every stage of a queue run pays a cold pickup of about 1
+  downloads an x86_64 build today, and Google Chrome has no arm64 build, so the image names Playwright's Chromium in
+  `CCRC_CHROME` (P3.3); P2.7's full run on spot finds any other difference before the switch.
+- **D-TBD-spot-warm-runner** (`spot-warm-runner`): the operator's ruling of 2026-12-14 keeps ONE warm runner on weekdays
+  from 08:00 to 19:00 Europe/London, about 23 USD a month, where ruling 6 kept none; every other hour still scales to
+  zero. The same ruling makes every manual step code but the ones that hold a credential (spec §14, ruling 7).
+- **D-TBD-spot-pickup** (`spot-pickup`): with at most one runner kept warm, every stage of a queue run pays a cold pickup of about 1
   to 1.5 minutes, so spec §10's spot median is about 10 to 14 minutes, not the fleet-box pool's 6 to 9. An estimate
   until P2.7 measures it.

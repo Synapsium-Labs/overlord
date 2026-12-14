@@ -1,22 +1,29 @@
 # Spot runners on AWS
 
 Ephemeral Graviton (arm64) spot instances that run this repository's merge-queue jobs and the culprit's bisect, one job
-per instance, created when a job asks for one and terminated when it ends. Nothing stays warm. The design is the
-fast-merge spec's track B (`docs/superpowers/specs/2026-12-10-fast-merge-design.md`, §15); the steps that switch it on
-are the plan's P2 (`docs/superpowers/plans/2026-12-10-fast-merge.md`). Until the operator sets `CI_POOL_EVENTS`, no
-workflow routes a job here.
+per instance, created when a job asks for one and terminated when it ends. One warm runner waits on weekdays from 08:00
+to 19:00 London time; at every other hour the stack scales to zero. The design is the fast-merge spec's track B
+(`docs/superpowers/specs/2026-12-10-fast-merge-design.md`, §15); the steps that switch it on are the plan's P2
+(`docs/superpowers/plans/2026-12-10-fast-merge.md`). Until the operator sets `CI_POOL_EVENTS`, no workflow routes a job
+here.
 
-What is in this directory:
+Everything is code. What stays manual is what only the operator may hold: the GitHub App's credentials (created from
+the checked-in manifest and written straight into SSM by a script, never printed), and the admin scope of their own
+`gh` login.
 
 | File | What it is |
 |---|---|
 | `main.tf`, `variables.tf`, `outputs.tf`, `versions.tf`, `backend.tf` | The Terraform root. No value in it names an account, a region, the repository or a person |
 | `network.tf` | The runners' own VPC: three public subnets, an internet gateway, no NAT gateway, the default security group emptied |
 | `iam.tf` | The permissions boundary on every role of the stack, and the runner's own minimal role |
-| `runners.tf` | The maintained [`github-aws-runners`](https://github.com/github-aws-runners/terraform-aws-github-runner) module, pinned to one version: ephemeral JIT runners on spot |
+| `runners.tf` | The maintained [`github-aws-runners`](https://github.com/github-aws-runners/terraform-aws-github-runner) module, pinned to one version: ephemeral JIT runners on spot, one warm runner in working hours |
+| `github.tf` | The organisation runner group, limited to the one repository (GitHub provider, authenticated by the `gh` login) |
+| `ssm.tf` | The App's three SecureString parameters, created with a placeholder; Terraform never manages their value |
 | `spot.tf` | EC2 Spot's service-linked role |
 | `budget.tf` | The monthly budget, its 80% alarm, and the action that stops new instances at 100% |
 | `fetch-lambdas.sh` | Downloads the module's two Lambda bundles and checks their pinned sha256 |
+| `app/manifest.json` | The GitHub App, as a manifest: exactly the permissions and the one event the runners need |
+| `app/new-app.sh`, `app/store-app.sh`, `app/set-webhook.sh` | Create the App from the manifest, write its credentials into SSM, point its webhook at the runners |
 | `ami/runner.pkr.hcl`, `ami/provision.sh` | The image: Ubuntu 24.04 arm64, the runner, Node 22.24.0 and 22.16.0, the server suite's packages, Chromium, a warm npm cache |
 | `ami/job-policy.mjs`, `ami/job-started.sh` | The pre-job hook baked into the image, which refuses every job that is not a trusted row of spec §15.1 |
 
@@ -37,88 +44,56 @@ and the hook's rule.
   has no sudo and no docker group. So a job's steps never hold an AWS credential.
 - **The instance role** may read its config parameters, read and delete its own one-job token, and terminate its own
   instance. Nothing else.
-- **A permissions boundary on every role** (the module's functions and the runner's): it caps each at EC2, SSM, SQS,
-  CloudWatch Logs, `iam:PassRole` and KMS through SSM and SQS, then denies any parameter outside this stack's root, any
-  instance not tagged with this stack's environment, any launch outside this VPC, any role but the runner's, and any
-  queue or log group not named for this stack. A module upgrade cannot widen a role past it.
+- **A permissions boundary on every role** (the module's functions, the pool's scheduler and the runner's): it caps
+  each at EC2, SSM, SQS, CloudWatch Logs, `iam:PassRole`, invoking the stack's own functions, and KMS through SSM and
+  SQS, then denies any parameter outside this stack's root, any instance not tagged with its environment, any launch
+  outside its VPC, any role but the runner's, and any queue, log group or function not named for it. A module upgrade
+  cannot widen a role past it.
 - **One job per instance.** The runner registers just in time for one job, the pre-job hook checks that job against
-  spec §15.1 before any step runs, and the instance terminates itself afterwards.
+  spec §15.1 before any step runs, and the instance terminates itself afterwards. The warm runner is no exception: the
+  job that takes it is its only one, and the pool starts the next.
 - **One repository.** The webhook ignores every other repository, the runners register into an organisation runner
   group limited to this repository, and the hook refuses any other.
 - **Spend.** At most `max_concurrent_instances` (20) instances at once. A monthly budget (300 USD) mails at 80% of
   actual spend and at 100% of forecast spend, and at 100% of actual spend attaches a deny of `RunInstances` and
-  `CreateFleet` to the scale-up function's role. The budget measures spot usage of the runner types: a member account of
-  an organisation cannot activate a cost-allocation tag itself.
+  `CreateFleet` to the roles of both functions that start instances. The budget measures spot usage of the runner
+  types: a member account of an organisation cannot activate a cost-allocation tag itself. Function logs are kept 7
+  days.
 - **Tags.** Every resource carries `ci-runners = true`.
 
 ## Where the private values live
 
 In a directory of the operator's own, **outside this repository**: `terraform.tfvars` (from `terraform.tfvars.example`),
-`backend.hcl` (the state bucket, key, region and lock table), and a small bootstrap that creates the state bucket and
-the lock table. The GitHub App's key and the webhook secret never touch a file in either place: they go straight into
-SSM (step 5).
+`backend.hcl` (the state bucket, key, region and lock table), a small bootstrap that creates the state bucket and the
+lock table (its own state stays local there), and Terraform's working directory (`TF_DATA_DIR`): the repository's
+text-scanning tests walk `deploy/`, and a provider binary there breaks them. The GitHub App's key and webhook secret
+never touch either place, or the Terraform state: `app/store-app.sh` writes them straight into SSM.
 
 ## Operator steps, in order
 
-Run these from a shell of your own, never from a session. `<private>` is your private directory, `<owner>/<repo>` this
-repository, `<org>` its organisation, and `AWS_PROFILE` names your credentials for the runners' account.
+Run these from a shell of your own, never from a session, in `deploy/ci-runners` of a checkout of `main`, with
+`AWS_PROFILE` naming your credentials for the runners' account and, for every Terraform and Packer step,
+`export TF_DATA_DIR=<private>/tf-data` (an absolute path). `<private>` is your private directory, `<org>` the
+organisation and `<owner>/<repo>` this repository. A session may run the read-only `terraform plan` and
+`packer validate`; every `apply`, `build` and `destroy` is yours.
 
-**1. The runner group** (once):
+**1. State.** `cd <private>/bootstrap && terraform init && terraform apply`, then, back here:
+
+```
+./fetch-lambdas.sh
+terraform init -backend-config=<private>/backend.hcl
+```
+
+**2. The network, the boundary, the budget, the runner group and the App's parameter placeholders.** Creating an
+organisation runner group needs the `admin:org` scope on your `gh` login; Terraform uses that login and nothing else.
 
 ```
 gh auth refresh -h github.com -s admin:org
-REPO_ID=$(gh api repos/<owner>/<repo> --jq .id)
-gh api -X POST orgs/<org>/actions/runner-groups -f name=ccrc-spot -f visibility=selected \
-  -F allows_public_repositories=true -F "selected_repository_ids[]=$REPO_ID" --jq .id
-```
-
-Check, in the organisation's Actions settings, that fork pull-request workflows still "Require approval for all external
-contributors".
-
-**2. The GitHub App** (once). In the organisation's settings: Developer settings, GitHub Apps, New GitHub App.
-- Name: any free name. Homepage URL: this repository's URL.
-- Webhook: untick **Active** for now (step 7 turns it on).
-- Repository permissions: **Actions: Read-only**, **Checks: Read-only**, **Metadata: Read-only**.
-- Organization permissions: **Self-hosted runners: Read and write**. Nothing else.
-- Where can this App be installed: **Only on this account**.
-
-Create it and note the App ID. Generate a private key (a `.pem` download). Install the App on the organisation with
-**Only select repositories**, and pick this repository.
-
-**3. The state bucket and lock table** (once):
-
-```
-cd <private>/bootstrap && terraform init && terraform apply
-```
-
-**4. The network, the boundary and the budget** (from a checkout of `main`). Keep Terraform's working directory
-outside the checkout: the repository's text-scanning tests walk `deploy/`, and a provider binary there breaks them.
-
-```
-cd deploy/ci-runners
-export TF_DATA_DIR=<private>/tf-data      # an absolute path; keep it set for every later step
-./fetch-lambdas.sh
-terraform init -backend-config=<private>/backend.hcl
 terraform apply -var-file=<private>/terraform.tfvars -var runners_enabled=false
 ```
 
-**5. The App's three parameters in SSM, by the operator only.** The key goes from the `.pem` into SSM through a file
-only you can read, never through a command line or a Terraform value:
-
-```
-P=/github-action-runners/ci-runners/app
-umask 077; T=$(mktemp -d)
-aws ssm put-parameter --name "$P/github_app_id" --type SecureString --value '<app id>' --tags Key=ci-runners,Value=true
-base64 < <path to the .pem> | tr -d '\n' > "$T/key"
-aws ssm put-parameter --name "$P/github_app_key_base64" --type SecureString --value "file://$T/key" --tags Key=ci-runners,Value=true
-openssl rand -hex 32 > "$T/webhook-secret"
-aws ssm put-parameter --name "$P/github_app_webhook_secret" --type SecureString --value "file://$T/webhook-secret" --tags Key=ci-runners,Value=true
-```
-
-Keep `$T/webhook-secret` for step 7, then `rm -rf "$T"`, and delete the `.pem` or move it to your password manager.
-
-**6. The image** (and again at least monthly, because the runner's self-update is off). Packer reads the runner
-module's start script from `$TF_DATA_DIR/modules/runners`, so it is the pinned version's:
+**3. The image** (and again at least monthly: the runner's self-update is off, and GitHub stops sending jobs to a
+runner more than 30 days behind its latest release):
 
 ```
 packer init ami
@@ -126,17 +101,31 @@ packer build -var region=<region> -var github_repository=<owner>/<repo> \
   -var subnet_id=$(terraform output -raw image_build_subnet_id) ami
 ```
 
-**7. The runners, then the webhook:**
+**4. The GitHub App, from the manifest.** `./app/new-app.sh <org>` opens GitHub's create-from-manifest page with
+`app/manifest.json` (permissions: Actions, Checks and Metadata read; organisation Self-hosted runners read and write;
+the one event Workflow job). Rename the App there if its name is taken, and create it. GitHub then redirects to a local
+address nothing listens on: copy the `code` from the browser's address bar (it is valid for one hour, and it can be
+exchanged for the App's private key, so keep it to yourself), and:
+
+```
+./app/store-app.sh <code>
+```
+
+It exchanges the code, writes the App's id, private key and webhook secret straight into the three SSM parameters from
+files only you can read, deletes those files and prints only the parameter names and the App's install link. Open the
+link, choose **Only select repositories**, and pick this repository.
+
+**5. The runners, then the webhook:**
 
 ```
 terraform apply -var-file=<private>/terraform.tfvars
-terraform output -raw webhook_endpoint
+./app/set-webhook.sh
 ```
 
-In the App's settings: tick Webhook **Active**, set the URL to that endpoint, the secret to the contents of
-`$T/webhook-secret`, content type `application/json`, and under Subscribe to events tick **Workflow job** only. Save.
+`set-webhook.sh` points the App's webhook at the endpoint the apply created; the secret is already the one GitHub made
+from the manifest.
 
-**8. Canary and switch.** The plan's P2 steps: the canary, the negative test, one full run, then
+**6. Canary and switch.** The plan's P2 steps: the canary, the negative test, one full run, then
 `CI_POOL_EVENTS=["merge_group","workflow_run"]`. The way back at any time:
 
 ```
@@ -145,9 +134,9 @@ gh variable set CI_POOL_EVENTS --repo <owner>/<repo> --body '[]'
 
 ## When the budget stops
 
-At 100% of the month's ceiling the budget action attaches `ci-runners-budget-stop` to the scale-up function's role, and
-no new instance starts; queued jobs wait, so set `CI_POOL_EVENTS` to `[]` to send them to hosted runners. To resume
-after raising the ceiling or at the month's turn:
+At 100% of the month's ceiling the budget action attaches `ci-runners-budget-stop` to the scale-up and pool functions'
+roles, and no new instance starts; queued jobs wait, so set `CI_POOL_EVENTS` to `[]` to send them to hosted runners. To
+resume after raising the ceiling or at the month's turn:
 
 ```
 aws budgets describe-budget-actions-for-budget --account-id <account> --budget-name ci-runners-monthly --query 'Actions[].ActionId'
@@ -156,6 +145,6 @@ aws budgets execute-budget-action --account-id <account> --budget-name ci-runner
 
 ## Teardown
 
-`terraform destroy -var-file=<private>/terraform.tfvars` removes everything it created, the Spot service-linked role
-included. Then delete the three SSM parameters, deregister the images and their snapshots, and delete the App and the
-runner group.
+`terraform destroy -var-file=<private>/terraform.tfvars` removes everything it created: the network, the functions,
+the runner group, the App's parameters and the Spot service-linked role. Then deregister the images and their
+snapshots, delete the App, and destroy the bootstrap's bucket and table.

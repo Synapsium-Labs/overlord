@@ -5,8 +5,9 @@
 # What it builds here: a webhook (API Gateway HTTP API and a function) that GitHub calls for every workflow_job event
 # of the App's installation; a queue; a scale-up function that, for each queued job carrying the runner label of the
 # one allowed repository, mints a just-in-time runner configuration, stores it as this instance's one-job token and
-# starts ONE spot instance from the pre-built image; and a scale-down function that removes runners that never got a
-# job. The instance runs one job, then terminates itself. Nothing stays warm.
+# starts ONE spot instance from the pre-built image; a scale-down function that removes runners that never got a
+# job; and a pool function that keeps one warm runner in working hours. Each instance runs one job, then terminates
+# itself.
 
 module "runners" {
   source  = "github-aws-runners/github-runner/aws"
@@ -19,18 +20,19 @@ module "runners" {
   prefix     = var.prefix
   tags       = local.tags
 
-  # The GitHub App, from three SecureString parameters the operator creates (README, step 5). The module reads them
-  # at run time; nothing of the key passes through a Terraform variable or the state.
+  # The GitHub App, from the three SecureString parameters ssm.tf creates with a placeholder. The operator writes the
+  # real values (README, step 5); the module reads them at run time; nothing of the key passes through a Terraform
+  # variable or the state.
   github_app = {
-    key_base64_ssm     = { name = local.app_parameters.github_app_key_base64, arn = "arn:${local.partition}:ssm:${var.aws_region}:${local.account}:parameter${local.app_parameters.github_app_key_base64}" }
-    id_ssm             = { name = local.app_parameters.github_app_id, arn = "arn:${local.partition}:ssm:${var.aws_region}:${local.account}:parameter${local.app_parameters.github_app_id}" }
-    webhook_secret_ssm = { name = local.app_parameters.github_app_webhook_secret, arn = "arn:${local.partition}:ssm:${var.aws_region}:${local.account}:parameter${local.app_parameters.github_app_webhook_secret}" }
+    key_base64_ssm     = { name = aws_ssm_parameter.github_app_key_base64.name, arn = aws_ssm_parameter.github_app_key_base64.arn }
+    id_ssm             = { name = aws_ssm_parameter.github_app_id.name, arn = aws_ssm_parameter.github_app_id.arn }
+    webhook_secret_ssm = { name = aws_ssm_parameter.github_app_webhook_secret.name, arn = aws_ssm_parameter.github_app_webhook_secret.arn }
   }
 
   # One repository, through an organisation runner group that the operator limits to it (README, step 1). The App
   # then needs only the organisation permission "Self-hosted runners", not the repository's Administration.
   enable_organization_runners = true
-  runner_group_name           = var.runner_group_name
+  runner_group_name           = github_actions_runner_group.spot.name
   repository_white_list       = [var.github_repository]
   runner_extra_labels         = [var.runner_label]
   runner_name_prefix          = "${var.runner_label}-"
@@ -44,6 +46,22 @@ module "runners" {
   enable_job_queued_check       = true
   eventbridge                   = { enable = false }
   enable_runner_binaries_syncer = false
+
+  # ONE warm runner on weekdays 08:00 to 19:00 London time, none otherwise (the operator's ruling of 2026-12-14). The
+  # pool tops the idle count up to 1 every 5 minutes in those hours, and the idle config keeps scale-down from removing
+  # that runner then. It is ephemeral like the rest: the job that takes it is its only one, and the pool starts the
+  # next. Outside those hours the pool does not run and scale-down removes the last idle runner.
+  pool_runner_owner = local.github_owner
+  pool_config = [{
+    size                         = 1
+    schedule_expression          = "cron(*/5 8-18 ? * MON-FRI *)"
+    schedule_expression_timezone = "Europe/London"
+  }]
+  idle_config = [{
+    cron      = "* * 8-18 * * 1-5"
+    timeZone  = "Europe/London"
+    idleCount = 1
+  }]
 
   # Graviton, on spot, drawing from several types and every AZ of the VPC.
   runner_architecture           = "arm64"

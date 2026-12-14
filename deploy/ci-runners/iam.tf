@@ -23,6 +23,7 @@ data "aws_iam_policy_document" "boundary" {
       "sqs:*",
       "logs:*",
       "iam:PassRole",
+      "lambda:InvokeFunction",
       "kms:Decrypt",
       "kms:GenerateDataKey",
     ]
@@ -127,6 +128,14 @@ data "aws_iam_policy_document" "boundary" {
     effect        = "Deny"
     actions       = ["logs:*"]
     not_resources = ["arn:${local.partition}:logs:${var.aws_region}:${local.account}:log-group:/aws/lambda/${var.prefix}-*"]
+  }
+
+  # Functions: the pool's scheduler may invoke this stack's functions only.
+  statement {
+    sid           = "OnlyOwnFunctions"
+    effect        = "Deny"
+    actions       = ["lambda:InvokeFunction"]
+    not_resources = ["arn:${local.partition}:lambda:${var.aws_region}:${local.account}:function:${var.prefix}-*"]
   }
 
   # Keys: only through SSM and SQS, for this stack's SecureString parameters and encrypted queues.
