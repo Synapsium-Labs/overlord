@@ -11,7 +11,7 @@ section S1. Base `1f4c44aae8`. This note is what the programme ledger should lea
 | 2. The document's check | `shared/settingsDoc.ts`, `server/test/settings-doc-check.test.ts` | Done |
 | 3. Composition and revision | `server/src/settings/compose.ts`, `revision.ts`, `readings.ts`, `server/test/settings-compose.test.ts`, `server/test/settingsFixture.ts` | Done |
 | 4. `GET /api/settings` | `server/src/settings/routes.ts`, `server.ts`, `auth/gate.ts`, the auth-gate and box-token censuses, `fastify-l4.data.ts`, `CLAUDE.md`, the manual, the architecture spec's K row, `server/test/settings-route.test.ts` | Done |
-| 5. Edit as JSON, read only | `pwa/src/screens/settings/EditAsJsonSection.tsx`, `editAsJsonWords.ts`, `SettingsIndex.tsx`, `pwa/src/lib/routes.ts`, `pwa/src/lib/api.ts`, `pwa/test/edit-as-json.test.tsx` and the three settings tests | See the PR |
+| 5. Edit as JSON, read only | `pwa/src/screens/settings/EditAsJsonSection.tsx`, `editAsJsonWords.ts`, `SettingsIndex.tsx`, `pwa/src/lib/routes.ts`, `pwa/src/lib/api.ts`, `pwa/test/edit-as-json.test.tsx` and the three settings tests; the section id also touched `settingsText.ts`, `SettingsFrame.tsx`, `sectionStatus.ts` and `settings.css` | Done |
 
 The carried fixes of review 5935 are applied in the plan: F2 (`"auto"` is Export's spelling of a derived value; `null`
 and `"auto"` both resolve to `{clear:true}`), F3 (v) (a test box key in a paste routes to the one `integrations.testBox`
@@ -80,8 +80,15 @@ Run in a scratch linked worktree, one mutant at a time, each against the test fi
   partial catalogue, and every named mutation was then shown red against the finished one.
 - One edit to `shared/settingsCatalogue.ts` (the stall watch's words gaining `follow`) was made with a script, not the
   file tools the plan requires. The content was checked by the census afterwards; every later edit used the file tools.
+- The PWA page was built by a subagent, which twice used `sed -i` on test files (the 8 to 9 count pins and three lines
+  of `settings-frame.test.tsx`) instead of the file tools. Its diff was reviewed line by line before commit.
 - The wire-totality ring found five literal unions without their `Record<X, true>` maps; each now has its map and
   derived list.
+- `single-definition` holds each marker name to one spelling, in `shared/switches.ts`, and pins exactly which files name
+  each marker's constant. The catalogue now names every switch by the switchboard's constant, never a literal, and
+  seventeen holder pins in four area files (`switches-history`, `late-census`, `child-reclaim`, `ask-digest`) admit
+  `shared/settingsCatalogue.ts` as a holder. It is a read-only view, and each pin's no-write arm still holds it.
+  A later wave that names a new marker in the catalogue must extend that marker's holder pin the same way.
 
 ## What S2 relies on
 

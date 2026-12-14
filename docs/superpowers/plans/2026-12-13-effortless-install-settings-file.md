@@ -567,9 +567,13 @@ arm (g).*
   need saying here", not among the dual-credential reads, because the census reads every route named in that list as a
   counted box-token lane. Mutations shown red: the credential check removed; the snapshot not held; the held map
   unbounded.
-- [ ] **Task 5: Edit as JSON, read only.** The page shows the live document in a read-only `<textarea>`, with Copy all and
+- [x] **Task 5: Edit as JSON, read only.** The page shows the live document in a read-only `<textarea>`, with Copy all and
   Download (`overlord-settings.json`). A PWA test renders it from a fixture and checks that Copy all writes exactly the
   fetched text. A second test checks that the page offers no Paste yet.
+  *As built (settings S1):* `pwa/src/screens/settings/EditAsJsonSection.tsx` (L4) and `editAsJsonWords.ts` (L1), section
+  id `edit-as-json` just before Debug. A failed read, or an answer with no document, shows an error line and Retry, never
+  an empty box. `pwa/test/edit-as-json.test.tsx` has five cases: Copy all, Download, no Paste, failed read, no document.
+  The new section id also touched `settingsText.ts`, `SettingsFrame.tsx`, `sectionStatus.ts` and `settings.css`.
 
 **Produces:** the catalogue, `UNREADABLE`, `ownerOf`, `restartOf`, `widestClassOf`, `checkDocumentText`, `changesOf`,
 `resolveChange`, `composeDocument`, `revisionOf`, the `BoxSettingsSource` port, the held-snapshot map's
