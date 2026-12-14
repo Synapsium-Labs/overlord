@@ -1,0 +1,174 @@
+# The Overlord's start loads the constitution alone (#4932)
+
+Ticket `overlord-start-ancestor-instructions` (epic `follow-ups`). Every start of the Overlord ended `overlord-sandbox-unmet`:
+its loads report named three instruction files, `<home>/.claude/CLAUDE.md` (read as an ancestor project file, because the
+workspace lies under `<home>`), a file that one imports with `@`, and the workspace's own `CLAUDE.md` (the constitution). The
+sandbox check wants the constitution alone, so `instructions` failed ("3 instruction files") and so did `workspace` ("an
+instruction file lies outside the workspace"). This wave keeps every instruction file outside the workspace out of the start,
+and makes the start lane's stop item say why the latest start failed. No deviation number was used.
+
+## 1. The fix: `claudeMdExcludes` in the Overlord's launch row
+
+`shared/fleetRoles.ts#ANCESTOR_INSTRUCTION_EXCLUDES` is the list, carried by a new `LaunchSurface` field,
+`instructionExcludes`. `server/src/continuity/launchProfile.ts#launchRowOf` renders it into the row's `surfaceSettings` as
+`claudeMdExcludes` (an empty list renders no key), and `ccd/lib/launch-profiles.json` carries the projection, byte for byte, as
+`launch-profiles-file.test.ts` requires. ccd already merges a surfaced row's `surfaceSettings` into the one `--settings` it
+passes (`ccd/ccd#_profile_spawn_compose`), whenever the route carries `profiledigest`, which every Overlord start does. No
+ccd code changed.
+
+The list is two workspace-independent patterns: `**/.claude*/CLAUDE.md` and `**/.claude*/rules/**`. No pattern can match a
+plain `CLAUDE.md` in any directory, so the constitution always loads.
+
+### What Claude Code does with the setting (measured on 2.1.335, UNMEASURED on 2.1.346)
+
+Read with grep from the build's own text (no copy of the build, and no build run):
+
+- The setting is read from the merged settings and matched with picomatch, `{dot: true}`, against each file's absolute path,
+  for the User, Project and Local types only. An absolute pattern also gets its link-resolved twin.
+- A file is skipped when it, or any file in the chain that `@`-imported it, matches. So an excluded file's imports go with
+  it, which is what removes the third file of the report.
+- The ancestor walk reads, in each directory above the working directory, `CLAUDE.md`, `.claude/CLAUDE.md`,
+  `.claude/rules/**` and, only with the local source on, `CLAUDE.local.md`.
+
+In 2.1.346 the setting's name appears only in compiled string tables, so its matching rule could not be read there. This
+wave takes the documented behaviour, the same as the one measured on 2.1.335, and marks it UNMEASURED for 2.1.346.
+
+### Which carrier, and why
+
+1. **A per-start value from the server through an input ccd already accepts: does not exist.** ccd's route fields are a
+   closed list (`ROUTE_FIELDS`), and none carries per-start settings. A new one would be a ccd edit, which this wave may not
+   make.
+2. **A workspace-independent pattern in the static row: taken** (the coordinator's ruling). Pinned both ways with mutants
+   (§3).
+
+### Departures
+
+- `plain-claude-md-left-to-ccd`: a plain `CLAUDE.md` or `CLAUDE.local.md` in a directory above the workspace gets no
+  pattern. ccd already refuses that spawn, "a CLAUDE.md stands above the workspace" (`ccd/ccd#_profile_workspace`), pinned
+  in `server/test/ccd-launch-surface.test.ts` by the cases "a CLAUDE.md in a directory above the workspace" and "a
+  CLAUDE.local.md in a directory above the workspace". A pattern that matched a plain `CLAUDE.md` could also match the
+  constitution, and the excludes test refuses one.
+- `config-dir-pattern-widened`: the patterns read `.claude*`, not `.claude`. Measured on one fleet's roster (17 accounts):
+  each account's config directory is `<home>/<its config dir>`; one is named exactly `.claude` and holds a `CLAUDE.md`, and
+  sixteen are named `.claude<suffix>`, six of which hold a `CLAUDE.md` (four of those are links). The `.claude<suffix>`
+  files load only as User memory, which the Overlord's `--setting-sources project,local` drops, so they did not reach the
+  measured reports. The wider pattern also excludes them, and their `rules/`, should the user source ever be on. The
+  fixture carries such a directory (`<home>/.claude-lane-a`).
+- `researcher-row-unchanged`: the researcher's row keeps an empty list. It has the same exposure. Follow-up
+  `researcher-start-ancestor-instructions`.
+- `excludes-test-models-the-walk`: the pin cannot run a Claude Code build, so it models the walk and the matching measured
+  above, over a fixture tree of stand-in paths, and pins the model against the list the row and the file carry.
+
+## 2. The pins
+
+`server/test/overlord-start-instruction-excludes.test.ts`, committed red alone first (3 failed, 3 passed), then the fix:
+
+- the walk over the fixture tree loads the workspace's `CLAUDE.md` and no ancestor file;
+- with no list, it loads every one of the ten files in the fixture (listed in the test);
+- each pattern is needed;
+- no pattern can match a plain `CLAUDE.md` in any directory;
+- the list is the one `FLEET_ROLES.overlord` carries, in the row and in `ccd/lib/launch-profiles.json`;
+- the sandbox check over the measured report fails `instructions` with "3 instruction files" and `workspace` with "an
+  instruction file lies outside the workspace". The case "the constitution alone holds every property" already existed
+  (`server/test/sim/sandboxSets.ts`'s held report), so no other `sandboxVerdict` case was added.
+
+## 3. The mutants
+
+| Mutant | Killed by |
+|---|---|
+| drop the `CLAUDE.md` pattern | the walk loads the workspace's `CLAUDE.md` and no ancestor file; the list is the one the row carries |
+| drop the `rules/**` pattern | the same two cases |
+| exclude the workspace's file too (`**/CLAUDE.md`) | the walk case; no pattern can match a plain `CLAUDE.md` |
+| narrow `.claude*` to `.claude` | the walk case (the lane's own config directory loads) |
+| the lane write drops the failure on its way to the item | a stop stored with a failure handed in raises one item whose why names it |
+| the item input ignores the failure | that case, and "with a failure, the why is the stop's own words and then the failure's line" |
+| the pass never keeps ccd's words | a start ccd refused before its session existed |
+| the pass never reads the failed start's report again | a start the sandbox check failed |
+
+## 4. The profile digest moves: what each reader makes of the old one
+
+The row changed, so `launchDigestOf('overlord')` changed. A start made before the rollout carries the old digest, both in its
+loads report and in its registry route (`$REG/<id>.profiledigest`).
+
+| Reader | What a start under the old digest reads |
+|---|---|
+| `renewalReadings.ts#startDigestDiffersOf`, folded into `renewalReadings.ts#overlordInstallBehindOf` | a live body: `installBehind` true while the builds agree, so the soft `new-install` renewal is due; unmeasured `build skew` while they differ |
+| `renewalReadings.ts#holdOfStart` | the `profile` property not held: settled with no account hold |
+| `sandboxCheck.ts#sandboxVerdict` | a start still pending at the rollout fails `profile` (it would also fail `instructions` under the old row) |
+| the start lane's own digest (`overlordAutoStart.ts`'s `autoStartDigestOf`, which covers the profile digest) | a fresh count: the first pass that sees the new digest resets the wait and lifts a stored `third`. A stored `ceiling` stands until Try again |
+| ccd's spawn check (`ccd/ccd#_profile_digest_ok`, through `_profile_launch_ok`) | a respawn, start, swap or restart of a session whose route holds the old digest is refused: "row overlord does not hash to profiledigest" |
+
+The last row is a residual: `restart-under-old-digest-refused`. A bound body made under an old digest that is stopped (not
+absent) is answered `restart` by the lane, and ccd refuses that restart, so it counts as a failed start rather than reading
+as a renewal; three in 24 hours stop the lane `ceiling`. A body that is gone absent is rebound, and the rebind's create
+writes the new digest. A live body reads a renewal due; whether that renewal ever respawns the pane under the old route digest
+was not traced (UNMEASURED). Nothing in this wave changes any of this, and it holds
+for every change of the row, not only this one. On the fleet the ticket measured, no start ever went live, so no bound body
+carries the old digest there. The coordinator accepted it as a residual and filed follow-up ticket
+`restart-under-old-digest-refused`, which carries both fixes (the lane answers rebind, or the restart rewrites the route's
+digest first) and the untraced question about the live body's renewal.
+
+What the operator sees after the rollout: a lane stopped `third` starts again by itself; a lane stopped `ceiling` (three
+failures in the 24-hour window, which the ticket's fleet reached) waits for Try again.
+
+## 5. The stop item names the latest failed start
+
+"Three starts of the Overlord failed" now adds one line after its own words. `overlordAutoStart.ts#autoStartLastFailureOf`
+decides it and `overlordAutoStart.ts#autoStartLastFailureLine` words it:
+
+- the sandbox check failed: "The latest start (`<id>`) failed the sandbox check: instructions: 3 instruction files.", each
+  failed property with its detail, read again from that start's stored report (or "its report could not be read again");
+- ccd refused the create: "ccd could not create the latest start's session (`<id>`): `<ccd's first line>`.", for example
+  "launch profile refused: a CLAUDE.md stands above the workspace" (or "its words were not kept");
+- any other failing outcome: its meaning from `ATTEMPT_OUTCOME_MAP`.
+
+So the operator can tell a start the sandbox check refused from one ccd refused before its session existed.
+`overlordAutoStartStore.ts#autoStartFailedItemInput` puts the line after the stop's words, and the lane's one write hands the
+failure to it. Pinned in a new file, `server/test/overlord-autostart-failed-property.test.ts` (the item test file stays
+untouched).
+
+Departures:
+
+- `create-words-in-memory`: ccd's words are kept only in the pass's memory, for the create this process made; no column was
+  added. After a server restart, the item names the outcome alone ("its words were not kept").
+- `stop-item-names-instructions-not-workspace`: the pass re-runs the sandbox check over the stored report without reading
+  the workspace (the settle reads it, the start lane does not), so the workspace property reads unmeasured and the item
+  names only the properties the report alone decides. For the ticket's failure that is `instructions: 3 instruction files`.
+
+## 6. Does a failed sandbox check leave no live generation, so that the first card read is refused `stale-designation`?
+
+Read from the code; nothing was run against a fleet.
+
+**The order.** The start's own steps (`overlordStartSteps.ts#createBody`) create the body and then type its first prompt at
+once, before any start or loads report exists. The body's session hook then reports its start and its loads. The loads door
+answers 202 and only then queues the settle on the serialiser (`continuity/routes.ts#settleLoads`). The generations lane
+mints the start's generation on the watcher's next pass, from the start row (`continuity/generationsLane.ts#generationsPass`).
+The settle is event-driven and the mint is periodic, and neither waits for the other, so the code fixes no order between
+them; which comes first on a fleet is UNMEASURED.
+
+**A failed check does leave no live generation.** The settle's failure is recorded by
+`overlordDesignationStore.ts#failPending`, which clears the pending attempt and, in the same transaction, ends every
+generation of that session under the identity `overlord` or its own id (`continuity/continuityStore.ts#endOverlordGeneration`).
+A mint after that is made under the session's own id (`roleOf.ts#identityOf`: no longer pending).
+
+**But that is not what refuses the card.** The card is read through two doors: `card` (a read) and `card-record` (the page
+that completes the read, a fenced write). Only the write runs the gate's step 5, the term (`overlordGate.ts#fenceVerdict`),
+and it refuses `stale-designation`, "no live generation for this identity", when the caller's identity has no live
+generation (`overlordGateRun.ts#callerGenerationOf`).
+
+- While the attempt is pending (a designate), the body's identity is `overlord`. A first card read that completes before
+  the generations lane has minted the start is refused `stale-designation` at step 5, whatever the sandbox check will say.
+  That race between the first prompt and the mint is follow-up `overlord-start-card-before-generation`.
+- After a failed check the body is no longer pending, so step 1 reads it as another session, and the continuity doors send
+  another session down the hook path (`others: 'hook'`). Its card read is not refused `stale-designation`, and the settle
+  then stops the body.
+
+A lead for the same follow-up, not measured: a pending rebind's body mints under its own id with the lane's default term
+(`GENERATIONS_TERM`, 1), and step 5 compares that with the designation's term, so its `card-record` may be refused
+`stale-designation` even after the mint when the designation's term is above 1.
+
+## Follow-ups
+
+- `researcher-start-ancestor-instructions` (filed by the coordinator): the researcher's row, the same exclusion.
+- `overlord-start-card-before-generation`: §6.
+- `restart-under-old-digest-refused` (filed by the coordinator): §4's residual.
