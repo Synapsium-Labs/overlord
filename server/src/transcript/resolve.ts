@@ -693,6 +693,13 @@ export async function resolveTranscript(io: FleetIO, o: ResolveOpts): Promise<Tr
   return (await walk(io, o)).answer;
 }
 
+/** The ladder's answer for `o.uuid` alone, with NO `continued-in` follow (Overlord wave 375). An earlier conversation of a
+ *  session is read as the file of that conversation itself: `resolveTranscript` would walk its marker on to the successor and
+ *  answer the next conversation's file, which an older page must never read in its place. Same ladder, same rungs. */
+export async function resolveHead(io: FleetIO, o: ResolveOpts): Promise<TranscriptResolution> {
+  return (await ladder(io, o)).answer;
+}
+
 /** `resolveTranscript`, with the stamp `TranscriptResolver` needs (D-4948). */
 async function walk(io: FleetIO, o: ResolveOpts): Promise<Walked> {
   const { answer: head, homes } = await ladder(io, o);

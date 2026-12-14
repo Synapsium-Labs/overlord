@@ -360,7 +360,7 @@ describe('a request the stream refuses before any file I/O', () => {
   it('one from another session\'s stream: `invalid`', async () => {
     await refusedWithNoRead((b) => {
       const opened = PROCESS_CONTINUATION_KEY.open(b.older!);
-      if (!opened.ok) throw new Error('fixture');
+      if (!opened.ok || opened.value.kind !== 'page') throw new Error('fixture');
       return PROCESS_CONTINUATION_KEY.reissue({ ...opened.value, session: 'claude-b-project-g' }, opened.value.cursor);
     }, 'invalid', true);
   });
@@ -372,7 +372,7 @@ describe('a request the stream refuses before any file I/O', () => {
   it('one for another file of this session: `changed`', async () => {
     await refusedWithNoRead((b) => {
       const opened = PROCESS_CONTINUATION_KEY.open(b.older!);
-      if (!opened.ok) throw new Error('fixture');
+      if (!opened.ok || opened.value.kind !== 'page') throw new Error('fixture');
       return PROCESS_CONTINUATION_KEY.reissue({ ...opened.value, pathTag: PROCESS_CONTINUATION_KEY.tag('path', '/elsewhere.jsonl') }, opened.value.cursor);
     }, 'changed', true);
   });
@@ -380,7 +380,7 @@ describe('a request the stream refuses before any file I/O', () => {
   it('one for this file under another identity: `changed`', async () => {
     await refusedWithNoRead((b) => {
       const opened = PROCESS_CONTINUATION_KEY.open(b.older!);
-      if (!opened.ok) throw new Error('fixture');
+      if (!opened.ok || opened.value.kind !== 'page') throw new Error('fixture');
       return PROCESS_CONTINUATION_KEY.reissue({ ...opened.value, identTag: PROCESS_CONTINUATION_KEY.tag('ident', TOKEN_B) }, opened.value.cursor);
     }, 'changed', true);
   });
@@ -434,8 +434,9 @@ describe('the socket\'s client-frame parser', () => {
 });
 
 describe('the reply words', () => {
-  it('are nine, each its own word', () => {
-    expect(OLDER_PAGE_ENDS).toEqual(['more', 'start', 'changed', 'absent', 'unreadable', 'unmeasured', 'invalid', 'expired', 'busy']);
+  it('are eleven, each its own word (the last two are Overlord wave 375\'s)', () => {
+    expect(OLDER_PAGE_ENDS).toEqual(['more', 'start', 'changed', 'absent', 'unreadable', 'unmeasured', 'invalid', 'expired', 'busy',
+      'earlier-unmeasured', 'earlier-absent']);
   });
 
   it('what a stream serves after each backlog outcome: ok (with its token or none), absent, unreadable, unmeasured', () => {

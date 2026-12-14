@@ -17,7 +17,7 @@ import { appendFileSync } from 'node:fs';
 import { deflateSync } from 'node:zlib';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { chromium, type Browser, type BrowserContext, type Page, type WebSocketRoute } from 'playwright-core';
-import { INSTRUMENT, OLDER_WORDS, PHOSPHOR, REFINED } from '@overlord/ui';
+import { INSTRUMENT, OLDER_WORDS, PHOSPHOR, REFINED, RENEWED_WORDS } from '@overlord/ui';
 import { resolveChrome } from './harness';
 import { openApp, serveDist, sharedDist, type AppFixture, type AppView, type DistServer } from './app';
 
@@ -122,7 +122,7 @@ interface Stream {
   release(): void;
   answered: number;
 }
-async function stream(ctx: BrowserContext, all: () => Ev[], o: { older?: boolean } = {}): Promise<Stream> {
+async function stream(ctx: BrowserContext, all: () => Ev[], o: { older?: boolean; earlier?: Ev[] } = {}): Promise<Stream> {
   let held: (() => void)[] | null = null;
   const s: Stream = {
     asked: [], ws: null, answered: 0,
@@ -148,6 +148,18 @@ async function stream(ctx: BrowserContext, all: () => Ev[], o: { older?: boolean
       if (m.type !== 'older-page' || typeof m.continuation !== 'string') return;
       const c = m.continuation;
       s.asked.push({ continuation: c, at: Date.now() });
+      // Wave 375: past the start of this transcript the stream offers the session's earlier conversation (`o.earlier`), whose
+      // newest page is `renewed` and, here, also its start.
+      if (c === 'c-earlier') {
+        const page = (): void => {
+          s.answered += 1;
+          ws.send(JSON.stringify({
+            type: 'older-page', events: o.earlier ?? [], gap: false, for: c, end: 'start', renewed: true, conversation: 'u-0',
+          }));
+        };
+        if (held !== null) held.push(page); else page();
+        return;
+      }
       // Read from the file the stream serves when the request arrives: a held answer is that file's page.
       const k = Number(c.slice(2));
       const from = Math.max(0, k - PAGE);
@@ -156,7 +168,7 @@ async function stream(ctx: BrowserContext, all: () => Ev[], o: { older?: boolean
         s.answered += 1;
         ws.send(JSON.stringify({
           type: 'older-page', events: evs, gap: false, for: c,
-          ...(from === 0 ? { end: 'start' } : { end: 'more', continuation: `c-${from}` }),
+          ...(from === 0 && o.earlier === undefined ? { end: 'start' } : { end: 'more', continuation: from === 0 ? 'c-earlier' : `c-${from}` }),
         }));
       };
       if (held !== null) held.push(answer); else answer();
@@ -213,7 +225,7 @@ async function waitAsked(s: Stream, n: number): Promise<void> {
   while (s.asked.length < n && Date.now() < until) await new Promise((r) => setTimeout(r, 20));
   expect(s.asked.length, 'the page asked for no older page').toBeGreaterThanOrEqual(n);
 }
-async function open(view: AppView, all: () => Ev[], o: { older?: boolean; fixture?: AppFixture } = {}) {
+async function open(view: AppView, all: () => Ev[], o: { older?: boolean; fixture?: AppFixture; earlier?: Ev[] } = {}) {
   const app = await openApp(browser!, view, o.fixture ?? FIXTURE);
   const s = await stream(app.ctx, all, o);
   await app.page.goto(`${server!.origin}/s/${SESSION.id}`);
@@ -327,12 +339,14 @@ describe('live rows arriving during a page load', () => {
 });
 
 describe('a rotation with a request in flight', () => {
-  it('voids it: the new file\'s rows only, and the late answer never applied', async () => {
+  it('voids it: the earlier conversation is kept, and the late answer never applied', async () => {
     const first = transcript(4);
     const other = transcript(3, 'r');
     let serving = first;
     const { ctx, page, s } = await open(VIEWS[0]!, () => serving);
     try {
+      // What the old file's held page carries (the events before its backlog window): none of it may be drawn later.
+      const lateIds = new Set(first.slice(0, -PAGE).flatMap((e) => [e.uuid, e.toolId].filter((v): v is string => typeof v === 'string')));
       s.hold();
       await scrollList(page, 40);
       await waitAsked(s, 1);
@@ -347,7 +361,65 @@ describe('a rotation with a request in flight', () => {
       await page.waitForTimeout(600);
       expect(s.answered, 'the held answer was never sent').toBeGreaterThanOrEqual(1);
       const keys = await page.evaluate(() => [...document.querySelectorAll<HTMLElement>('.chat-scroller [data-row-key]')].map((r) => r.dataset.rowKey!));
-      expect(keys.some((k) => /^e[mut]/.test(k) || /activity-e/.test(k)), 'a row of the old file is shown').toBe(false);
+      // The old file's rows the reader had are kept (above the boundary row); the page it never got is not drawn late.
+      expect(keys.some((k) => lateIds.has(k) || lateIds.has(k.replace(/^activity-/, ''))), 'the late page\'s rows are shown').toBe(false);
+      // Plan T4 (review of wave 375, F1): a row of the earlier conversation is still drawn, and so is the rotation row, in
+      // its words. Read the list down, half a view at a time, until the rotation row is drawn, keeping every key seen.
+      const keptIds = new Set(first.slice(-PAGE).flatMap((e) => [e.uuid, e.toolId].filter((v): v is string => typeof v === 'string')));
+      const keysNow = () => page.evaluate(() => [...document.querySelectorAll<HTMLElement>('.chat-scroller [data-row-key]')].map((r) => r.dataset.rowKey!));
+      const seen = new Set<string>();
+      let rotation: string | undefined;
+      for (let n = 0; n < 40 && rotation === undefined; n += 1) {
+        const now = await keysNow();
+        now.forEach((k) => seen.add(k));
+        rotation = now.find((k) => k.startsWith('local-rotated-'));
+        if (rotation !== undefined) break;
+        await page.evaluate(async () => {
+          const sc = document.querySelector<HTMLElement>('.chat-scroller')!;
+          sc.dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaY: 100 }));
+          sc.scrollTop += sc.clientHeight / 2;
+          await new Promise((d) => requestAnimationFrame(() => requestAnimationFrame(d)));
+        });
+      }
+      expect(rotation, 'the rotation row is drawn').toBeDefined();
+      expect([...seen].some((k) => keptIds.has(k) || keptIds.has(k.replace(/^activity-/, ''))), 'a row of the earlier conversation is kept').toBe(true);
+      expect(await page.locator(`.chat-scroller [data-row-key="${rotation!}"]`).innerText()).toContain(RENEWED_WORDS);
+    } finally {
+      await ctx.close();
+    }
+  }, 60_000);
+});
+
+describe('a renewed older page (wave 375)', () => {
+  it('draws the earlier conversation above the current one with one boundary row between them', async () => {
+    const all = transcript(2);
+    const earlier = transcript(1, 'z');
+    const view = VIEWS.find((v) => v.width === 1280 && v.theme === PHOSPHOR)!;
+    const { ctx, page, s } = await open(view, () => all, { earlier });
+    try {
+      const keysNow = () => page.evaluate(() => [...document.querySelectorAll<HTMLElement>('.chat-scroller [data-row-key]')].map((r) => r.dataset.rowKey!));
+      // The page of the current transcript reaches its start and offers the earlier conversation; the list asks for it.
+      for (let n = 1; n <= 2 && s.asked.length < 2; n += 1) { await scrollList(page, 0); await page.waitForTimeout(800); }
+      await waitAsked(s, 2);
+      expect(s.asked.at(-1)!.continuation, 'the earlier conversation was never asked').toBe('c-earlier');
+      // The boundary stands below the earlier conversation's rows, out of the drawn window while the view is at the top:
+      // read the list down, half a view at a time, until it is drawn.
+      await page.waitForTimeout(800);
+      for (let n = 0; n < 40 && !(await keysNow()).some((k) => k.startsWith('local-boundary-')); n += 1) {
+        await page.evaluate(async () => {
+          const sc = document.querySelector<HTMLElement>('.chat-scroller')!;
+          sc.dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaY: 100 }));
+          sc.scrollTop += sc.clientHeight / 2;
+          await new Promise((d) => requestAnimationFrame(() => requestAnimationFrame(d)));
+        });
+      }
+      const keys = await keysNow();
+      const boundary = keys.findIndex((k) => k.startsWith('local-boundary-'));
+      expect(keys.filter((k) => k.startsWith('local-boundary-')), 'one boundary row').toHaveLength(1);
+      const text = await page.locator('.chat-scroller [data-row-key^="local-boundary-"]').first().innerText();
+      expect(text).toContain(RENEWED_WORDS);
+      expect(keys.slice(0, boundary).some((k) => /^z[mut]/.test(k) || /activity-z/.test(k)), 'the earlier conversation is not drawn above the boundary').toBe(true);
+      expect(keys.slice(boundary + 1).some((k) => /^z[mut]/.test(k) || /activity-z/.test(k)), 'a row of the earlier conversation below the boundary').toBe(false);
     } finally {
       await ctx.close();
     }
@@ -734,14 +806,13 @@ async function movedBy(page: Page, before: { key: string; top: number }[]): Prom
   }, before);
 }
 
-describe('a page after a context reset holds the reader like any other (fix round 2, F1)', () => {
+describe('a page after a rotation holds the reader like any other (fix round 2, F1; wave 375)', () => {
   for (const view of [VIEWS.find((v) => v.width === 390)!, VIEWS.find((v) => v.width === 1280)!]) {
-    it(`${named(view)}: each page, put below the "Session context reset" row, keeps the row the reader is on`, async () => {
+    it(`${named(view)}: each page, put below the rotation's boundary row, keeps the row the reader is on`, async () => {
       const first = transcript(3);
       const other = transcript(8, 'r');
       let serving = first;
-      const { ctx, page, errors, s } = await open(view, () => serving);
-      try {
+      const { ctx, page, errors, s } = await open(view, () => serving);      try {
         serving = other;
         s.send({ type: 'rotated', uuid: 'u-2' });
         s.send({
@@ -765,9 +836,10 @@ describe('a page after a context reset holds the reader like any other (fix roun
           expect(shift, `page ${n}: none of the rows in view could be found again`).not.toBeNull();
           expect(Math.abs(shift!), `page ${n}: the row in view moved ${shift}px`).toBeLessThanOrEqual(1);
         }
-        const keys = await page.evaluate(() => [...document.querySelectorAll<HTMLElement>('.chat-scroller [data-row-key]')].map((r) => r.dataset.rowKey!));
-        expect(keys.some((k) => /^e[mut]/.test(k) || /activity-e/.test(k)), 'a row of the old file is shown').toBe(false);
-        expect(s.asked.length, 'pages chained past the reader').toBe(3);
+        // A page of the live conversation goes below the rotation row, under the kept conversation the reader is on, so
+        // the reader stays near the top and the near-top load asks again until paging reaches the conversation above
+        // (D-9649): what holds on every page is the reader's row, never the count of pages.
+        expect(s.asked.length, 'fewer pages than the case asked for').toBeGreaterThanOrEqual(3);
         expect(errors).toEqual([]);
       } finally {
         await ctx.close();
@@ -868,12 +940,13 @@ describe('a list that is only the reset row and its divider (follow-up A3)', () 
       const { ctx, page, errors, s } = await open(view, () => serving, { fixture });
       try {
         serving = other;
-        s.send({ type: 'rotated', uuid: 'u-2' });
-        // A new file whose backlog holds no event yet but offers a continuation: the list is the reset row and its divider.
+        // A rotation now keeps the rows drawn, so the lone leading local row is a notice (a local divider like the old
+        // reset row: the lead a page goes after) on a new file whose backlog holds no event yet but offers a continuation.
         s.send({
           type: 'backlog', uuid: 'u-2', events: [], offset: 1, file: '/w/r.jsonl', missing: false,
           searchComplete: true, fileMeasured: true, older: `c-${other.length}`,
         });
+        s.send({ type: 'notice', message: 'Session context reset' });
         await page.waitForSelector('.chat-scroller [data-row-key^="local-"]', { state: 'attached', timeout: 10_000 });
         await page.waitForTimeout(800);
         const keysNow = () => page.evaluate(() => [...document.querySelectorAll<HTMLElement>('.chat-scroller [data-row-key]')].map((r) => r.dataset.rowKey!));
