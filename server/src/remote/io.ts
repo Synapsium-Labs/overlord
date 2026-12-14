@@ -6,7 +6,7 @@ import {
 } from '../../../shared/agent-protocol.js';
 import { buildTestboxAdminArgv, testboxAdminIsLong } from '../../../shared/testbox-admin.js';
 import { readDiskMeasured } from '../../../shared/disk.js';
-import { readHeadroomBytes, readHostMachine, readHostPsi } from '../../../shared/pressure.js';
+import { readHeadroomBytes, readHostMachine, readHostPsi, readScopeStalls } from '../../../shared/pressure.js';
 import { readBackupRead } from '../../../shared/backup.js';
 import type { FleetIO, MeasuredDirectoryRead, ReadFailure } from '../io.js';
 import type { ModelClass } from '../../../shared/models.js';
@@ -324,7 +324,7 @@ export function createIo(client: FleetClient): FleetIO {
         // `pressure.ts#testQueueAfter` (through `readTestQueue`), which reads a missing key as an older agent.
         const q = typeof reply === 'object' && reply !== null && 'testQueue' in reply
           ? { testQueue: (reply as { testQueue?: unknown }).testQueue } : {};
-        return psi === null ? { ok: false, reason: 'unanswered', machine, ...q } : { ok: true, psi, headroomBytes: readHeadroomBytes(reply), machine, ...q };
+        return psi === null ? { ok: false, reason: 'unanswered', machine, ...q } : { ok: true, psi, headroomBytes: readHeadroomBytes(reply), machine, ...q, scopes: readScopeStalls(reply) };
       } catch {
         return { ok: false, reason: 'unanswered', machine: { kind: 'unmeasured', why: 'no-reading' } };
       }
