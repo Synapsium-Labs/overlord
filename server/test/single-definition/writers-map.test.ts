@@ -324,7 +324,7 @@ const TABLES = ['run_events', 'mail_deliveries', 'feed_events', 'lifecycle_event
   'overlord_invariant_findings', 'overlord_readiness', 'overlord_readiness_items', 'overlord_account_holds',
   'overlord_requests', 'overlord_request_messages', 'overlord_request_moves', 'overlord_acts', 'label_cards', 'decision_labels',
   'overlord_act_journal_head', 'overlord_act_heads', 'flows', 'flow_versions', 'flow_settings', 'flow_outcomes', 'work_state_entries',
-  'run_tip_seen', 'coord_plan_acts'] as const;
+  'run_tip_seen', 'coord_plan_acts', 'coord_unattended_episodes', 'coord_unattended_programmes', 'coord_unattended_step_words'] as const;
 
 /** Each table's writers, `file#Class.method`, sorted and unique, read off the one scan (`sqlStatements.ts#sqlWrites`). `tables`
  *  is the table list to read: coord.db's by default, and the private store's for its own describe (Overlord W1 private store A). */
@@ -542,6 +542,13 @@ describe(TABLES_PIN, () => {
       run_tip_seen: ['server/src/coord/runTipStore.ts#noteRunTip'],
       // The plan act record (coordinator unattended work M1-3): one writer, called inside each plan writer's own transaction.
       coord_plan_acts: ['server/src/coord/planActStore.ts#notePlanActInTx'],
+      // The unattended lane's record (coordinator unattended work U1-5, Tables 9, 9b and 9c): `unattendedStore.ts` is the one
+      // writer of all three. An episode's row: its open, its end, a kept pass's suspended time and step word, a rung's mark and the
+      // after-r1 write. The programme's row: the judged pass and the unmeasured count (the count-only pass shares the latter's
+      // writer). The history: one row a change of the step-side word, from the open and from a kept pass.
+      coord_unattended_episodes: ['endInTx', 'keepInTx', 'markUnattendedRungs', 'noteCarryAfter', 'openInTx'].map((f) => `server/src/coord/unattendedStore.ts#${f}`),
+      coord_unattended_programmes: ['judgeUnattendedProgramme', 'noteUnmeasured'].map((f) => `server/src/coord/unattendedStore.ts#${f}`),
+      coord_unattended_step_words: ['server/src/coord/unattendedStore.ts#noteStepWord'],
     });
   });
 

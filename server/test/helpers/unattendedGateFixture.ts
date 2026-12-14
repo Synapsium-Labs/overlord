@@ -111,6 +111,14 @@ export interface RunOpts {
 
 export interface FeedLine { round: number; ticket: string; startedOff: number; startedAt: number; at: number }
 
+/** One episode row (Table 9) as the gate reads it: every time is minutes from +0, `null` when the column is null. */
+export interface EpisodeLine {
+  ticket: string; startedOff: number; endedOff: number | null; endedBy: string | null;
+  r1Off: number | null; r2Off: number | null; r3Off: number | null; viaCeiling: boolean; r1Mail: string | null; delivery: string | null;
+  rungsInLongTurn: number; lastBlockedOff: number | null; suspendedMs: number; blockSuspendedMs: number; stepWord: string | null;
+  contextAtR1: Record<string, unknown> | null;
+}
+
 export class World {
   readonly home: string;
   readonly coord: CoordStore;
@@ -478,22 +486,22 @@ export class World {
 
   // ── what the lane leaves, read from the surfaces `main` has ──────────────────────────────────────────────────────────
 
-  /** The lane's dedupe key (`unattended:<program>:<ticketId>:<startedAt>:r<n>`), the ticket named by its plan key or its id. */
-  static keyOf(program: string, ticket: string | number, startedAt: number, round: number): string {
-    return `unattended:${program}:${ticket}:${startedAt}:r${round}`;
+  /** The lane's dedupe key (`unattended:<program>:<ticketId>:<startedAt>:r<n>`), the ticket named by its numeric id (`plan_tickets.id`). */
+  static keyOf(program: string, ticketId: number, startedAt: number, round: number): string {
+    return `unattended:${program}:${ticketId}:${startedAt}:r${round}`;
   }
   /** Every line the lane wrote for the standard tickets, rounds 1 to 3, whose episode started in `[-10, maxOff]` minutes: found
-   *  by the stored SHA-256 of its key, in the feed archive, whatever kind and session the new lane files it under. */
+   *  by the stored SHA-256 of its key (the numeric ticket id form only), in the feed archive, whatever kind and session the new
+   *  lane files it under. */
   lines(o: { program?: string; maxOff?: number; tickets?: readonly string[] } = {}): FeedLine[] {
     const program = o.program ?? PROG;
     const hash = (k: string): string => createHash('sha256').update(k).digest('hex');
     const known = new Map<string, Omit<FeedLine, 'at'>>();
     for (const ticket of o.tickets ?? [...this.ticketIds.keys()]) {
-      const forms: (string | number)[] = [ticket, ...(this.ticketIds.has(ticket) ? [this.ticketIds.get(ticket)!] : [])];
+      const id = this.ticketIds.get(ticket);
+      if (id === undefined) continue;
       for (let off = -10; off <= (o.maxOff ?? 400); off += 1) {
-        for (const round of [1, 2, 3]) {
-          for (const f of forms) known.set(hash(World.keyOf(program, f, min(off), round)), { round, ticket, startedOff: off, startedAt: min(off) });
-        }
+        for (const round of [1, 2, 3]) known.set(hash(World.keyOf(program, id, min(off), round)), { round, ticket, startedOff: off, startedAt: min(off) });
       }
     }
     const rows = this.coord.db.prepare('SELECT dedupe_key AS k, at FROM feed_events WHERE dedupe_key IS NOT NULL ORDER BY id').all() as { k: string; at: number }[];
@@ -504,6 +512,34 @@ export class World {
     return this.lines({ ...(o.maxOff === undefined ? {} : { maxOff: o.maxOff }) }).filter((l) => l.round === round && l.ticket === ticket)
       .map((l) => ({ startedOff: l.startedOff, atOff: (l.at - T0) / MIN }));
   }
+  // ── the lane's own record (U1-5's tables), read with plain SELECTs, times as minutes from +0 ────────────────────────
+
+  /** The programme's episode rows (all of them, ended or not), oldest first; `ticket` is the ticket's key. */
+  episodes(o: { program?: string; ticket?: string } = {}): EpisodeLine[] {
+    const rows = this.coord.db.prepare('SELECT * FROM coord_unattended_episodes WHERE program = ? ORDER BY startedAt, ticketId').all(o.program ?? PROG) as unknown as Record<string, unknown>[];
+    const off = (v: unknown): number | null => (v === null || v === undefined ? null : ((v as number) - T0) / MIN);
+    return rows.filter((r) => o.ticket === undefined || r.ticketKey === o.ticket).map((r) => ({
+      ticket: r.ticketKey as string, startedOff: off(r.startedAt)!, endedOff: off(r.endedAt), endedBy: r.endedBy as string | null,
+      r1Off: off(r.r1At), r2Off: off(r.r2At), r3Off: off(r.r3At), viaCeiling: r.viaCeiling === 1, r1Mail: r.r1Mail as string | null,
+      delivery: r.delivery as string | null, rungsInLongTurn: r.rungsInLongTurn as number, lastBlockedOff: off(r.lastBlockedAt),
+      suspendedMs: r.suspendedMs as number, blockSuspendedMs: r.blockSuspendedMs as number, stepWord: r.stepWord as string | null,
+      contextAtR1: r.contextAtR1 === null ? null : JSON.parse(r.contextAtR1 as string) as Record<string, unknown>,
+    }));
+  }
+  /** The programme's row of counts (Table 9b), or null when the lane never counted it. */
+  programmeRow(program = PROG): Record<string, unknown> | null {
+    return (this.coord.db.prepare('SELECT * FROM coord_unattended_programmes WHERE program = ?').get(program) ?? null) as Record<string, unknown> | null;
+  }
+  /** The step-side word's history of one ticket's episodes (Table 9c), as `{ atOff, word }`, oldest first. */
+  stepWords(ticket = 'tb', program = PROG): { startedOff: number; atOff: number; word: string | null }[] {
+    const rows = this.coord.db.prepare(
+      `SELECT w.startedAt AS startedAt, w.at AS at, w.word AS word FROM coord_unattended_step_words w
+       JOIN coord_unattended_episodes e ON e.program = w.program AND e.ticketId = w.ticketId AND e.startedAt = w.startedAt
+       WHERE w.program = ? AND e.ticketKey = ? ORDER BY w.startedAt, w.at`,
+    ).all(program, ticket) as { startedAt: number; at: number; word: string | null }[];
+    return rows.map((r) => ({ startedOff: (r.startedAt - T0) / MIN, atOff: (r.at - T0) / MIN, word: r.word }));
+  }
+
   /** A feed row whose words name the lane, whatever its key: the broad net for "nothing was said". The old arms' own shadow
    *  lines never use the word. */
   unattendedFeedText(): string[] {

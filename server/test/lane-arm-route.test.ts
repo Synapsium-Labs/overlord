@@ -172,7 +172,7 @@ describe('GET/POST /api/coord/lane-arm (D-8274)', () => {
       lane: 'stall-produced', stored: 'shadow', detail: null, live: false, updatedAt: 0, imported: null, marker: null,
     }, {
       // coordinator unattended work U1-2: the row lands unseeded; its migration seed arrives with its tables (U1-5)
-      lane: 'stall-unattended', stored: 'absent', detail: null, live: false, updatedAt: null, imported: null, marker: null,
+      lane: 'stall-unattended', stored: 'shadow', detail: null, live: false, updatedAt: 0, imported: null, marker: null,
     }], quizBaseline: { baseline: { state: 'not-yet' }, pending: { ok: true, runs: [] }, unattended: { state: 'none' } } });
   });
 

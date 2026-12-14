@@ -8,7 +8,9 @@
 // `unattended:<program>:<ticketId>:<startedAt>:r<n>`, which the archive stores as SHA-256 hex) and the mail store. So on
 // `main` the sweep runs and records nothing, and each case that expects a record fails on its ASSERTION, never on a
 // missing module. A case that expects no line passes on `main` today: it is the control the lane must keep green.
-// The episode and programme tables join the gate in U1-5, where each `// U1-5 adds:` marker names the assertion it brings.
+// The episode, programme and step-word tables joined the gate in U1-5, as plain SELECTs through the fixture (`episodes`,
+// `programmeRow`, `stepWords`): those assertions fail today too, on the assertion and never on a setup error, because the
+// tables exist and the lane that fills them does not (U1-7 makes them green).
 //
 // TIME. `min(n)` is the instant of pass +n (minutes from the first pass). Passes run one minute apart, under
 // `STALL_CLOCK_GAP_MS` (150 s), except the cases that need a gap (C4's third way, C9's restarts, C13, C26). An event "between
@@ -57,6 +59,14 @@ const fWorld = async (o: Parameters<typeof World.standard>[0] = {}): Promise<{ w
 const saysNothing = (world: World, o: { maxOff?: number } = {}): void => {
   expect(world.anything(o)).toEqual({ lines: [], text: [], mail: [] });
 };
+/** Table assertions run through the fixture. `count` reads one of the programme row's counters (0 before its row exists). */
+const count = (world: World, field: string, program = PROG): number => Number(world.programmeRow(program)?.[field] ?? 0);
+/** Before pass `n` (the state after pass `n - 1`), at every pass from `from` on: `check(n)` holds. */
+const eachPass = (from: number, check: (n: number) => void): Before => (n) => { if (n >= from) check(n); };
+/** B's episode keeps its first `startedAt` (+0) at every pass: it never moves. */
+const startsAtZero = (world: World): Before => eachPass(1, () => expect(world.episodes({ ticket: 'tb' }).map((e) => e.startedOff)).toEqual([0]));
+/** No episode row of any ticket exists at any pass. */
+const noEpisodeEver = (world: World): Before => eachPass(0, () => expect(world.episodes()).toEqual([]));
 /** A case of several hundred passes: measured at about 1.5 s on `main` (no lane yet); the lane adds its own reads each pass. */
 const LONG = 60_000;
 /** C18's 1500 one-minute passes: measured at about 4.8 s wall under `ccrc test --` on `main`, with no lane yet. The lane reads the
@@ -66,12 +76,14 @@ const C18_TIMEOUT = 120_000;
 describe('F: the operator\'s fixture', () => {
   it('F: B\'s episode opens at the first pass and r1 is one shadow "would nudge" line at +30, with no mail', async () => {
     const { world, hk } = await fWorld();
-    await world.run(60, { before: hk });
+    await world.run(60, { before: compose(hk, startsAtZero(world)) });
     // r1 of B's episode, which opened at the first pass (`startedAt` +0, in the key), filed at +30 and never again.
     expect(world.lineAt(1)).toEqual([{ startedOff: 0, atOff: 30 }]);
     expect(world.unattendedMail()).toEqual([]);
     expect(world.sent).toEqual([]);
-    // U1-5 adds: B's episode row holds startedAt +0 at every pass to +60 (it never moves), r1At +30, and no r2 row before +90.
+    // B's episode row holds startedAt +0 at every pass to +60 (it never moves), r1At +30, and no r2 row before +90.
+    expect(world.episodes().map((e) => e.ticket)).toEqual(['tb']);
+    expect(world.episodes()[0]).toMatchObject({ startedOff: 0, endedBy: null, r1Off: 30, r2Off: null, r3Off: null });
   });
 });
 
@@ -94,9 +106,9 @@ describe('C1 to C6: the named controls', () => {
 
   it('C3: with `coordinator-paused` standing there is no episode and no rung', async () => {
     const { world, hk } = await fWorld({ names: [COORDINATOR_PAUSE_MARKER] });
-    await world.run(60, { before: hk });
+    await world.run(60, { before: compose(hk, noEpisodeEver(world)) });
     saysNothing(world);
-    // U1-5 adds: no episode row for B at any pass.
+    expect(world.episodes()).toEqual([]);                  // no episode row for B at any pass
   });
 
   it('C3: an open episode ends when the pause begins, so the r1 that would have come at +30 never does', async () => {
@@ -104,7 +116,9 @@ describe('C1 to C6: the named controls', () => {
     const pauses: Before = (n) => { if (n === 10) world.names = [COORDINATOR_PAUSE_MARKER]; };
     await world.run(60, { before: compose(hk, pauses) });
     saysNothing(world);
-    // U1-5 adds: B's episode (started +0) holds endedBy `held:paused`, ended at the +10 pass.
+    // B's episode (started +0) holds endedBy `held:paused`, ended at the +10 pass.
+    expect(world.episodes()).toHaveLength(1);
+    expect(world.episodes()[0]).toMatchObject({ ticket: 'tb', startedOff: 0, endedBy: 'held:paused', endedOff: 10, r1Off: null });
   });
 
   // C3a to C3c: the programme's stored state. An end also releases the binding (`decideInTx`), so the state hold is read before the
@@ -121,7 +135,11 @@ describe('C1 to C6: the named controls', () => {
     await world.run(75, { before: compose(hk, moves) });
     // The old episode's r1 (+30) falls inside the hold and is never filed; the resumed programme opens a fresh episode at +40.
     expect(world.lineAt(1)).toEqual([{ startedOff: 40, atOff: 70 }]);
-    // U1-5 adds: the first episode (started +0) holds endedBy `held:programme-<state>`, ended at the +10 pass; the second starts +40.
+    // The first episode (started +0) holds endedBy `held:programme-<state>`, ended at the +10 pass; the second starts +40.
+    const rows = world.episodes({ ticket: 'tb' });
+    expect(rows).toHaveLength(2);
+    expect(rows[0]).toMatchObject({ startedOff: 0, endedBy: `held:programme-${state}`, endedOff: 10, r1Off: null });
+    expect(rows[1]).toMatchObject({ startedOff: 40, endedBy: null, endedOff: null, r1Off: 70 });
   };
   it('C3a: the programme stored `paused` ends the episode at the next pass; a resume opens a new one', stateCase('paused'));
   it('C3b: the programme stored `done` ends the episode at the next pass; a reopen and a rebind open a new one', stateCase('done'));
@@ -133,11 +151,19 @@ describe('C1 to C6: the named controls', () => {
       if (n === 10) world.moveProgramme(PROG, 'unknown', 'repaired', min(10) - 30_000);
       if (n === 20) world.moveProgramme(PROG, 'active', 'repaired', min(20) - 30_000);
     };
-    await world.run(75, { before: compose(hk, moves) });
+    // The programme's `unmeasured` count rose on each pass from +10 to +19 (before pass n it holds the passes since +10), and no
+    // episode row ended or opened in them: the one episode goes on.
+    const rising = eachPass(11, (n) => {
+      if (n <= 20) expect(count(world, 'unmeasured')).toBe(n - 10);
+      expect(world.episodes({ ticket: 'tb' }).map((e) => ({ startedOff: e.startedOff, endedBy: e.endedBy }))).toEqual([{ startedOff: 0, endedBy: null }]);
+    });
+    await world.run(75, { before: compose(hk, moves, rising) });
     const r1 = world.lineAt(1);
     expect(r1).toHaveLength(1);
     expect(r1[0]!.startedOff).toBe(0);
-    // U1-5 adds: the programme's `unmeasured` count rose on each pass from +10 to +19, and no episode row ended or opened in them.
+    expect(count(world, 'unmeasured')).toBe(10);
+    expect(world.programmeRow()).toMatchObject({ lastUnmeasuredWhy: 'programme-state-unknown' });
+    expect(world.episodes()).toHaveLength(1);
   });
 
   it('C3e: the coordinator unbound in a hand-over gap ends the episode `coordinator-changed`; a later rebind opens a new one', async () => {
@@ -148,23 +174,31 @@ describe('C1 to C6: the named controls', () => {
     };
     await world.run(75, { before: compose(hk, moves) });
     expect(world.lineAt(1)).toEqual([{ startedOff: 40, atOff: 70 }]);
-    // U1-5 adds: the first episode holds endedBy `coordinator-changed`, ended at the +10 pass.
+    // The first episode holds endedBy `coordinator-changed`, ended at the +10 pass; the rebind opens a new one at +40.
+    const rows = world.episodes({ ticket: 'tb' });
+    expect(rows).toHaveLength(2);
+    expect(rows[0]).toMatchObject({ startedOff: 0, endedBy: 'coordinator-changed', endedOff: 10, r1Off: null });
+    expect(rows[1]).toMatchObject({ startedOff: 40, endedBy: null });
   });
 
   it('C4: the plan read fails: no episode and no rung', async () => {
     const { world, hk } = await fWorld();
     world.breakPlan();
-    await world.run(35, { before: hk });
+    // The programme's `unmeasured` count rose on every pass (before pass n it holds the n passes before it).
+    await world.run(35, { before: compose(hk, eachPass(1, (n) => expect(count(world, 'unmeasured')).toBe(n)), noEpisodeEver(world)) });
     saysNothing(world);
-    // U1-5 adds: the programme's `unmeasured` count rose on every pass.
+    expect(count(world, 'unmeasured')).toBe(36);
+    expect(world.episodes()).toEqual([]);
   });
 
   it('C4: the programme state reads `unknown`: no episode and no rung', async () => {
     const { world, hk } = await fWorld();
     world.moveProgramme(PROG, 'unknown', 'repaired', T0 - 30 * MIN);
-    await world.run(35, { before: hk });
+    await world.run(35, { before: compose(hk, eachPass(1, (n) => expect(count(world, 'unmeasured')).toBe(n)), noEpisodeEver(world)) });
     saysNothing(world);
-    // U1-5 adds: the programme's `unmeasured` count rose on every pass.
+    expect(count(world, 'unmeasured')).toBe(36);
+    expect(world.programmeRow()).toMatchObject({ lastUnmeasuredWhy: 'programme-state-unknown' });
+    expect(world.episodes()).toEqual([]);
   });
 
   it('C4: the candidate list unreadable for two passes; the next judged pass is past STALL_CLOCK_GAP_MS, so the gap rule holds that pass and r1 comes one pass later', async () => {
@@ -177,7 +211,11 @@ describe('C1 to C6: the named controls', () => {
     // Passes 28 and 29 read it unreadable; there is no pass at +30 or +31; +32 is three minutes after the last stamp.
     await world.run(60, { before: compose(hk, unreadable), skip: (n) => n === 30 || n === 31 });
     expect(world.lineAt(1)).toEqual([{ startedOff: 0, atOff: 33 }]);
-    // U1-5 adds: the programme's `unmeasured` count rose on passes +28 and +29, and no episode opened or ended in them.
+    // The programme's `unmeasured` count rose on passes +28 and +29 (the count-only pass, for the programme's working run A),
+    // and no episode opened or ended in them: B's one episode goes on from +0.
+    expect(count(world, 'unmeasured')).toBe(2);
+    expect(world.programmeRow()).toMatchObject({ lastReading: 'read' });   // the judged pass after the gap reads the programme again
+    expect(world.episodes().map((e) => ({ ticket: e.ticket, startedOff: e.startedOff, endedBy: e.endedBy }))).toEqual([{ ticket: 'tb', startedOff: 0, endedBy: null }]);
   });
 
   it('C5: the parked run\'s `wait:` is the only wait, so B\'s episode opens and r1 is done at +30', async () => {
@@ -195,7 +233,9 @@ describe('C1 to C6: the named controls', () => {
     expect(world.lineAt(3)).toEqual([]);
     expect(world.unattendedFeedText().filter((t) => /would tell the operator/i.test(t))).toEqual([]);
     expect(world.sent).toEqual([]);
-    // U1-5 adds: B's episode holds r1At, and its r3At stays null (the operator rung holds while the operator owes anything, §3.8).
+    // B's episode holds r1At, and its r3At stays null (the operator rung holds while the operator owes anything, §3.8).
+    expect(world.episodes({ ticket: 'tb' })).toHaveLength(1);
+    expect(world.episodes({ ticket: 'tb' })[0]).toMatchObject({ startedOff: 0, r1Off: 30, r3Off: null });
   }, LONG);
 });
 
@@ -244,15 +284,19 @@ describe('C7 to C13: the moving-run rule, suspensions, progress, rebind, phases 
       const world = await blockWorld(() => false);
       // Not +53 (a grace counted from the wake) and not +130 (one counted from `expiresAt`).
       expect(world.lineAt(1)).toEqual([{ startedOff: 0, atOff: 52 }]);
-      // U1-5 adds: the episode's `lastBlockedAt` is +42, the last pass that read the block, and its startedAt is +0.
+      // The episode's `lastBlockedAt` is +42, the last pass that read the block, and its startedAt is +0.
+      expect(world.episodes({ ticket: 'tb' })).toHaveLength(1);
+      expect(world.episodes({ ticket: 'tb' })[0]).toMatchObject({ startedOff: 0, lastBlockedOff: 42, r1Off: 52, endedBy: null });
     });
     it('C9: with no pass from +44 to +47 the +48 pass is a gap pass and r1 still comes at +52 (the grace reads the stored +42, never a memory)', async () => {
       const world = await blockWorld((n) => n >= 44 && n <= 47);
       expect(world.lineAt(1)).toEqual([{ startedOff: 0, atOff: 52 }]);
+      expect(world.episodes({ ticket: 'tb' })[0]).toMatchObject({ startedOff: 0, lastBlockedOff: 42, r1Off: 52 });
     });
     it('C9: with no pass from +49 to +51 the +52 pass is the first after a restart and a gap pass, so r1 comes at +53', async () => {
       const world = await blockWorld((n) => n >= 49 && n <= 51);
       expect(world.lineAt(1)).toEqual([{ startedOff: 0, atOff: 53 }]);
+      expect(world.episodes({ ticket: 'tb' })[0]).toMatchObject({ startedOff: 0, lastBlockedOff: 42, r1Off: 53 });
     });
   });
 
@@ -264,7 +308,9 @@ describe('C7 to C13: the moving-run rule, suspensions, progress, rebind, phases 
     await world.run(60, { before: compose(hk, opens) });
     expect(world.lineAt(1)).toEqual([{ startedOff: 0, atOff: 30 }]);
     expect(world.unattendedFeedText().concat(world.coord.feedEvents(2000).map((e) => `${e.title} ${e.body}`)).filter((t) => /moved anyway/i.test(t))).toHaveLength(1);
-    // U1-5 adds: the episode holds endedBy `progress:run-opened`, ended at the +35 pass.
+    // The episode holds endedBy `progress:run-opened`, ended at the +35 pass, five minutes after its shadow r1.
+    expect(world.episodes({ ticket: 'tb' })).toHaveLength(1);
+    expect(world.episodes({ ticket: 'tb' })[0]).toMatchObject({ startedOff: 0, r1Off: 30, endedBy: 'progress:run-opened', endedOff: 35 });
   });
 
   it('C11: the binding moves to a new conversation of the same session at +15: the episode keeps its startedAt', async () => {
@@ -272,7 +318,9 @@ describe('C7 to C13: the moving-run rule, suspensions, progress, rebind, phases 
     const rebinds: Before = (n) => { if (n === 15) world.rebindCoordinator('e'.repeat(36), min(15) - 30_000); };
     await world.run(60, { before: compose(hk, rebinds) });
     expect(world.lineAt(1)).toEqual([{ startedOff: 0, atOff: 30 }]);
-    // U1-5 adds: the episode row's startedAt is +0 and endedBy is null at +60 (no `coordinator-changed`).
+    // The episode row's startedAt is +0 and endedBy is null at +60 (no `coordinator-changed`).
+    expect(world.episodes({ ticket: 'tb' })).toHaveLength(1);
+    expect(world.episodes({ ticket: 'tb' })[0]).toMatchObject({ startedOff: 0, endedBy: null, endedOff: null });
   });
 
   it('C12: phase 1 empty (a dropped ticket), phase 2 all carried out, A and B in phase 3: phase 3 is current and the episode opens', async () => {
@@ -283,7 +331,8 @@ describe('C7 to C13: the moving-run rule, suspensions, progress, rebind, phases 
     world.carry('tb', 'p2', 'p3', COORD, T0 - 3 * H);
     await world.run(40, { before: hk });
     expect(world.lineAt(1)).toEqual([{ startedOff: 0, atOff: 30 }]);
-    // U1-5 adds: the programme's `skippedEmpty` is 1, and the carried-out phase counts nothing.
+    // The programme's `skippedEmpty` is 1 (phase 1, empty), and the carried-out phase 2 counts nothing: it is passed, not skipped.
+    expect(world.programmeRow()).toMatchObject({ skippedEmpty: 1, lastReading: 'read' });
   });
 
   it('C13: no judged pass between +10 and +50: no rung at +50 (a gap pass), and r1 at the next judged pass with the first startedAt', async () => {
@@ -304,7 +353,7 @@ describe('C14 and C31: delivery behind the row\'s gate', () => {
     const mail = world.unattendedMail();
     expect(mail).toHaveLength(1);
     // The subject is the oldest named episode's key; its ticket is named by its id (the key of Table 9), and r1 goes to the coordinator.
-    expect([World.keyOf(PROG, world.tid('tb'), min(0), 1), World.keyOf(PROG, 'tb', min(0), 1)]).toContain(mail[0]!.subject);
+    expect(mail[0]!.subject).toBe(World.keyOf(PROG, world.tid('tb'), min(0), 1));
     expect(mail[0]!.toId).toBe(COORD);
     expect(world.sent).toEqual([]);
     await world.pass(30.5);
@@ -319,7 +368,11 @@ describe('C14 and C31: delivery behind the row\'s gate', () => {
     expect(world.lineAt(1)).toEqual([{ startedOff: 0, atOff: 30 }]);
     expect(world.unattendedMail()).toEqual([]);
     expect(world.sent).toEqual([]);
-    // U1-5 adds: every rung row marked reads `delivery = 'shadow'`, B's r1 among them.
+    // Every rung row marked reads `delivery = 'shadow'`, B's r1 among them.
+    const marked = world.episodes().filter((e) => e.r1Off !== null || e.r2Off !== null || e.r3Off !== null);
+    expect(marked.map((e) => e.ticket)).toEqual(['tb']);
+    expect(marked.every((e) => e.delivery === 'shadow')).toBe(true);
+    expect(marked[0]).toMatchObject({ r1Off: 30 });
   });
 });
 
@@ -361,9 +414,11 @@ describe('C15 to C21: what moves a run, and what does not', () => {
     at(T0 - 2 * H);
     const closed = world.coord.closeRun({ runId: failedRun, finalState: 'failed', causedBy: 'coordinator', handoffCommit: null, program: PROG, viaClosing: true });
     if (closed.ok === false) throw new Error(`fixture: the failed close was refused: ${JSON.stringify(closed)}`);
-    await world.run(60, { before: hk });
+    // The programme's `failedRetry` count is 1 at every pass, and no episode row opens for B.
+    await world.run(60, { before: compose(hk, eachPass(1, () => expect(count(world, 'failedRetry')).toBe(1)), noEpisodeEver(world)) });
     saysNothing(world);
-    // U1-5 adds: the programme's `failedRetry` count is 1 at every pass, and no episode row opens for B.
+    expect(count(world, 'failedRetry')).toBe(1);
+    expect(world.episodes()).toEqual([]);
   });
 
   it('C18: a programme block re-recorded every 20 hours, with passes every minute for 25 hours: past 24 hours of block time the episode reaches r1 via the ceiling', async () => {
@@ -381,10 +436,20 @@ describe('C15 to C21: what moves a run, and what does not', () => {
     // Past 24 hours of block time (the block was first read at +5): 10 minutes after the last stamp, not before the ceiling.
     expect(r1[0]!.atOff).toBeGreaterThanOrEqual(24 * 60);
     expect(r1[0]!.atOff).toBeLessThanOrEqual(24 * 60 + 40);
-    // U1-5 adds: the episode row holds `viaCeiling` set and a `lastBlockedAt` that no pass after the ceiling re-stamped.
+    // The episode row holds `viaCeiling` set and a `lastBlockedAt` that no pass after the ceiling re-stamped: its block time stopped
+    // at 24 hours, so the last stamp is the pass that reached it, and r1 comes exactly the 10-minute grace after that stamp.
+    const row = world.episodes({ ticket: 'tb' });
+    expect(row).toHaveLength(1);
+    expect(row[0]).toMatchObject({ startedOff: 0, viaCeiling: true, endedBy: null });
+    expect(row[0]!.blockSuspendedMs).toBeGreaterThanOrEqual(24 * H);
+    expect(row[0]!.blockSuspendedMs).toBeLessThan(24 * H + 5 * MIN);
+    expect(row[0]!.lastBlockedOff).toBeLessThanOrEqual(24 * 60 + 5);
+    expect(row[0]!.r1Off! - row[0]!.lastBlockedOff!).toBe(10);
   }, C18_TIMEOUT);
 
-  it('C19: two programmes of one coordinator, built under two uuids of one session id, three due episodes: one digest line, the oldest programme first', async () => {
+  /** C19's world: two programmes of one coordinator, built under two uuids of one session id. `prog-a` holds ticket A (a working
+   *  run) and B and C ready; `prog-b` holds Q-A (a working run) and Q-B ready, so three episodes open at +0. */
+  const twoProgrammes = async (): Promise<World> => {
     const world = await World.standard({ plan: { tickets: ['ta', 'tb', 'tc'], phases: [{ key: 'p1', refs: ['ta', 'tb', 'tc'] }] } });
     const UUID_2 = 'f'.repeat(36);
     world.setUuid(COORD, UUID_2);
@@ -394,6 +459,10 @@ describe('C15 to C21: what moves a run, and what does not', () => {
     world.openRun({ ticket: 'qa', wave: 1, worker: 'worker-q', dispatchedAt: T0 - 4 * H, state: 'working', workerMailAt: T0 - 3 * H - 50 * MIN,
       waitAt: T0 - 3 * H - 40 * MIN, program: 'prog-b', claimedBy: COORD, claimedByUuid: UUID_2 });
     world.setIdle('worker-q', T0 - 2 * H);
+    return world;
+  };
+  it('C19: two programmes of one coordinator, built under two uuids of one session id, three due episodes: one digest line, the oldest programme first', async () => {
+    const world = await twoProgrammes();
     await world.run(40);
     const first = world.lines({ program: PROG }).filter((l) => l.round === 1);
     const second = world.lines({ program: 'prog-b' }).filter((l) => l.round === 1);
@@ -401,10 +470,37 @@ describe('C15 to C21: what moves a run, and what does not', () => {
     expect(first).toHaveLength(1);
     expect(second).toEqual([]);
     expect(first[0]!.at).toBe(min(30));
-    // U1-5 adds: all three episodes' r1At are marked; their rows hold exactly one distinct `r1Mail` key; the floor reader's digest
-    // count is 1 with a span of 2 programmes and 1 day (short). Variant: only one programme has a run in a turn past the ceiling
-    // and only the other a run in review: the first programme's episodes hold `rungsInLongTurn` 1 and the other's 0, and each
-    // episode's `contextAtR1` holds its own programme's runs in review or merging, items and asks.
+    // All three episodes' r1At are marked; their rows hold exactly one distinct `r1Mail` key (the digest's subject, which names the
+    // oldest programme's oldest episode), and never a floor count, which reads a short span here.
+    const rows = [...world.episodes({ program: PROG }), ...world.episodes({ program: 'prog-b' })];
+    expect(rows.map((e) => e.ticket).sort()).toEqual(['qb', 'tb', 'tc']);
+    expect(rows.map((e) => e.r1Off)).toEqual([30, 30, 30]);
+    expect([...new Set(rows.map((e) => e.r1Mail))]).toEqual([World.keyOf(PROG, world.tid('tb'), min(0), 1)]);
+    // The floor reader's digest count is 1 with a span of 2 programmes and 1 day (short).
+    expect(world.coord.unattendedFloorRecord()).toEqual({ digests: 1, programmes: 2, days: 1 });
+  });
+
+  it('C19 variant: one digest over two programmes marks each episode by its own programme\'s readings: a turn past the ceiling on one, a run in review on the other', async () => {
+    const world = await twoProgrammes();
+    // prog-a's worker is inside a turn that began 2 hours 10 minutes before +0 with a busy live word (C28's counted false positive);
+    // prog-b's run Q-A is in review, which counts in its own context at r1 and in nobody else's.
+    world.setBusy(WORKER, T0 - 130 * MIN);
+    world.setLiveWordOnly(WORKER, 'busy', min(-1));
+    const qRun = (world.coord.db.prepare("SELECT id FROM runs WHERE program = 'prog-b' ORDER BY id LIMIT 1").get() as { id: number }).id;
+    at(T0 - 90 * MIN);
+    const adv = world.coord.advance(qRun, 'awaiting-review', 'coordinator');
+    if (!adv.ok) throw new Error(`fixture: the review state was refused: ${JSON.stringify(adv)}`);
+    await world.run(40);
+    const own = world.episodes({ program: PROG });
+    const other = world.episodes({ program: 'prog-b' });
+    expect(own.map((e) => e.ticket)).toEqual(['tb', 'tc']);
+    expect(other.map((e) => e.ticket)).toEqual(['qb']);
+    // Each programme's episodes hold their own `rungsInLongTurn` (1 against 0) and their own `contextAtR1`, though one mail covered them.
+    expect(own.map((e) => e.rungsInLongTurn)).toEqual([1, 1]);
+    expect(other.map((e) => e.rungsInLongTurn)).toEqual([0]);
+    expect(own.map((e) => e.contextAtR1)).toEqual([expect.objectContaining({ runsInReviewOrMerging: 0 }), expect.objectContaining({ runsInReviewOrMerging: 0 })]);
+    expect(other[0]!.contextAtR1).toMatchObject({ runsInReviewOrMerging: 1 });
+    expect(new Set([...own, ...other].map((e) => e.r1Mail)).size).toBe(1);
   });
 
   // C20 and C21: A is moving for 30 minutes from a first sign of work, so B's episode is SUSPENDED `moving`, keeps its startedAt,
@@ -416,7 +512,20 @@ describe('C15 to C21: what moves a run, and what does not', () => {
     expect(r1[0]!.startedOff).toBe(0);
     expect(r1[0]!.atOff).toBeGreaterThanOrEqual(50);
     expect(r1[0]!.atOff).toBeLessThanOrEqual(80);
-    // U1-5 adds: the episode (started +0) is suspended `moving` from +20 to the window's end, never ended or reset.
+    // The episode (started +0) is suspended `moving` from +20 to the window's end, never ended or reset: its row keeps its startedAt
+    // and grows `suspendedMs` by about the 30 minutes of the window, never `blockSuspendedMs`; the step-side history holds the word
+    // from its first sighting (+20 or the pass after) to the window's end, and the word is cleared by the end of the case.
+    const row = world.episodes({ ticket: 'tb' });
+    expect(row).toHaveLength(1);
+    expect(row[0]).toMatchObject({ startedOff: 0, endedBy: null, blockSuspendedMs: 0, stepWord: null });
+    expect(row[0]!.suspendedMs).toBeGreaterThanOrEqual(25 * MIN);
+    expect(row[0]!.suspendedMs).toBeLessThanOrEqual(40 * MIN);
+    const words = world.stepWords('tb');
+    expect(words.map((w) => w.word)).toEqual([null, 'moving', null]);
+    expect(words[1]!.atOff).toBeGreaterThanOrEqual(20);
+    expect(words[1]!.atOff).toBeLessThanOrEqual(21);
+    expect(words[2]!.atOff).toBeGreaterThanOrEqual(50);
+    expect(words[2]!.atOff).toBeLessThanOrEqual(55);
   };
   it('C20: A\'s tip row is first seen at the sweep after the coordinator\'s mail at +20 (written at sweep time): A reads moving for 30 minutes', async () => {
     // The produced lane consults the tip only where the marker ladder decides r1 (`stall-watch-w2-live`), and the worker holds the ball.
@@ -455,7 +564,8 @@ describe('C22 to C31: the fill, the readings and the ceiling', () => {
     const { world } = await fWorld({ run: null });
     await world.run(40);
     expect(world.lineAt(1)).toEqual([{ startedOff: 0, atOff: 30 }]);
-    // U1-5 adds: with the fill removed r1 never comes (the mutant of §6.1); B's episode row holds startedAt +0.
+    // With the fill removed r1 never comes (the mutant of §6.1); B's episode row holds startedAt +0.
+    expect(world.episodes({ ticket: 'tb' })[0]).toMatchObject({ startedOff: 0, r1Off: 30 });
   });
 
   it('C23: one worker holds run X of programme P (dispatched 2 hours ago) and run Y of programme Q (dispatched 10 minutes ago, its primary): P reads X by its own dispatch time, so P\'s ready step opens an episode', async () => {
@@ -478,9 +588,12 @@ describe('C22 to C31: the fill, the readings and the ceiling', () => {
     const inPlace = world.openRun({ ticket: 'ta', wave: 1, worker: COORD, dispatchedAt: T0 - 4 * H, state: 'planned' });
     const bound = world.coord.bindInPlace(inPlace, COORD, 'ws/coord-a-sibling', [], T0 - 4 * H);
     if (!bound.ok) throw new Error(`fixture: bindInPlace refused: ${JSON.stringify(bound)}`);
-    await world.run(40);
+    // The programme's `unmeasured` count rose on every pass, with reason `in-place-run`; no episode row opened or ended.
+    await world.run(40, { before: compose(eachPass(1, (n) => expect(count(world, 'unmeasured')).toBe(n)), noEpisodeEver(world)) });
     saysNothing(world);
-    // U1-5 adds: the programme's `unmeasured` count rose on every pass, with reason `in-place-run`; no episode row opened or ended.
+    expect(count(world, 'unmeasured')).toBe(41);
+    expect(world.programmeRow()).toMatchObject({ lastUnmeasuredWhy: 'in-place-run' });
+    expect(world.episodes()).toEqual([]);
   });
 
   it('C25: B is removed from phase 1\'s references at +20: the episode ends `not-ready:unsequenced` at the next pass, with no rung', async () => {
@@ -488,7 +601,9 @@ describe('C22 to C31: the fill, the readings and the ceiling', () => {
     const drop: Before = (n) => { if (n === 20) world.removeRef('p1', 'tb', COORD, min(20) - 30_000); };
     await world.run(60, { before: compose(hk, drop) });
     saysNothing(world);
-    // U1-5 adds: the episode holds endedBy `not-ready:unsequenced`, ended at the +20 pass. An unmeasured pass in between ends nothing.
+    // The episode holds endedBy `not-ready:unsequenced`, ended at the +20 pass. An unmeasured pass in between ends nothing.
+    expect(world.episodes({ ticket: 'tb' })).toHaveLength(1);
+    expect(world.episodes({ ticket: 'tb' })[0]).toMatchObject({ startedOff: 0, endedBy: 'not-ready:unsequenced', endedOff: 20, r1Off: null });
   });
 
   it('C26: no judged pass for 30 hours: the first pass after the gap ends the episode `gap`; B, still ready, opens a new one with a fresh startedAt and no rung on that pass', async () => {
@@ -498,7 +613,12 @@ describe('C22 to C31: the fill, the readings and the ceiling', () => {
     // The first episode never reached r1 (it was 10 minutes old); the second starts at the first pass back and rings 30 minutes on.
     expect(world.lines({ maxOff: back + 40 }).filter((l) => l.round === 1).map((l) => ({ startedOff: l.startedOff, atOff: (l.at - T0) / MIN })))
       .toEqual([{ startedOff: back, atOff: back + 30 }]);
-    // U1-5 adds: the first episode holds endedBy `gap`, ended at pass +${back}; the second holds startedAt +${back} and no rung then.
+    // The first episode holds endedBy `gap`, ended at pass +${back}; the second holds startedAt +${back} and no rung on that pass
+    // (its r1 is the +30 line above).
+    const rows = world.episodes({ ticket: 'tb' });
+    expect(rows).toHaveLength(2);
+    expect(rows[0]).toMatchObject({ startedOff: 0, endedBy: 'gap', endedOff: back, r1Off: null });
+    expect(rows[1]).toMatchObject({ startedOff: back, endedBy: null, r1Off: back + 30 });
   }, LONG);
 
   it('C27: A\'s worker is inside one turn from +5 (marker `working`, live word busy, no production since): A reads moving while the turn holds, so B gets no r1', async () => {
@@ -506,7 +626,14 @@ describe('C22 to C31: the fill, the readings and the ceiling', () => {
     const turn: Before = (n) => { if (n === 6) world.setBusy(WORKER, min(5)); };
     await world.run(60, { before: compose(hk, turn) });
     saysNothing(world);
-    // U1-5 adds: B's episode is suspended `moving` from +6, never ended or reset, with no r1 row.
+    // B's episode is suspended `moving` from +6, never ended or reset, with no r1 row: it keeps its startedAt, its suspended time
+    // grows by the minutes of the turn (about 55 by +60) and never its block time, and the history holds `moving` from +6.
+    const row = world.episodes({ ticket: 'tb' });
+    expect(row).toHaveLength(1);
+    expect(row[0]).toMatchObject({ startedOff: 0, endedBy: null, r1Off: null, blockSuspendedMs: 0, stepWord: 'moving' });
+    expect(row[0]!.suspendedMs).toBeGreaterThanOrEqual(50 * MIN);
+    expect(row[0]!.suspendedMs).toBeLessThanOrEqual(60 * MIN);
+    expect(world.stepWords('tb').map((w) => [w.word, w.atOff])).toEqual([[null, 0], ['moving', 6]]);
   });
 
   it('C28: A\'s turn began 2 hours 10 minutes before the first pass, past the turn ceiling at every pass, with a busy live word still firing hook events: the turn fact lapses, A reads still, r1 at +30', async () => {
@@ -515,7 +642,8 @@ describe('C22 to C31: the fill, the readings and the ceiling', () => {
     world.setLiveWordOnly(WORKER, 'busy', min(-1));
     await world.run(60, { before: hk });
     expect(world.lineAt(1)).toEqual([{ startedOff: 0, atOff: 30 }]);
-    // U1-5 adds: B's episode row holds `rungsInLongTurn` 1 (the counted false positive).
+    // B's episode row holds `rungsInLongTurn` 1 (the counted false positive), for its one rung.
+    expect(world.episodes({ ticket: 'tb' })[0]).toMatchObject({ startedOff: 0, r1Off: 30, rungsInLongTurn: 1 });
   });
 
   it('C29: A\'s marker reads `working` (turnAt +5) but its live word reads idle with no stamp: the marker\'s `working` alone counts for nothing, A reads still, r1 at +30', async () => {

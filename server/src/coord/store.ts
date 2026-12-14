@@ -58,6 +58,7 @@ import * as limitSamples from './limitSamplesStore.js';
 import * as namePool from './namePoolStore.js';
 import * as runTip from './runTipStore.js';
 import * as planActs from './planActStore.js';
+import * as unattendedStore from './unattendedStore.js';
 import type { LimitSample } from '../poolRunway.js';
 import type { BuildCaptureResult, BuildCaptureTry, ClaudeBuildRecord } from '../../../shared/claudeBuildTrust.js';
 import type { DeliveryRow } from '../../../shared/deliveryLane.js';
@@ -7054,6 +7055,18 @@ export class CoordStore {
   runTipSeenAt(runId: number): number | null { return runTip.runTipSeenAt(this.db, runId); }
   /** The one reader of moves (`coord/planActStore.ts`, plan M1-3): the session's earliest move in the programme inside the window. */
   firstMoveSince(q: planActs.MoveQuery): planActs.PlanMove | null { return planActs.firstMoveSince(this.db, q); }
+  /** The unattended lane's record (`coord/unattendedStore.ts`, plan U1-5): its three tables' one writer, and their readers. */
+  openUnattended(step: unattendedStore.OpenStep): boolean { return unattendedStore.openUnattended(this.db, step); }
+  judgeUnattendedProgramme(program: string, pass: unattendedStore.UnattendedPass): void { unattendedStore.judgeUnattendedProgramme(this.db, program, pass); }
+  countUnmeasured(program: string, why: string): void { unattendedStore.countUnmeasured(this.db, program, why); }
+  markUnattendedRungs(due: readonly unattendedStore.DueRung[], at: number, delivery: 'shadow' | 'live', mailKey: string): unattendedStore.RungMarks { return unattendedStore.markUnattendedRungs(this.db, due, at, delivery, mailKey); }
+  noteCarryAfter(key: unattendedStore.EpisodeKey, carried: boolean): boolean { return unattendedStore.noteCarryAfter(this.db, key, carried); }
+  endUnattended(key: unattendedStore.EpisodeKey, endedBy: unattendedStore.UnattendedEnd, now: number): boolean { return unattendedStore.endUnattended(this.db, key, endedBy, now); }
+  openUnattendedOf(program: string): unattendedStore.EpisodeRow[] { return unattendedStore.openUnattendedOf(this.db, program); }
+  openUnattendedPrograms(): string[] { return unattendedStore.openUnattendedPrograms(this.db); }
+  unattendedProgrammeOf(program: string): unattendedStore.UnattendedProgrammeRow | null { return unattendedStore.unattendedProgrammeOf(this.db, program); }
+  unattendedFloorRecord(): { digests: number; programmes: number; days: number } { return unattendedStore.unattendedFloorRecord(this.db); }
+  stepWordsAt(programs: readonly string[], at: number): unattendedStore.StepWordAt[] { return unattendedStore.stepWordsAt(this.db, programs, at); }
   /** One `queued` row per build that has none; answers the builds recorded. */
   noteClaudeBuildsSeen(seen: readonly string[], now: number): string[] { return builds.noteClaudeBuildsSeen(this.db, seen, now); }
   /** The queue tried a `queued` build: a job went out, or why none could. */
