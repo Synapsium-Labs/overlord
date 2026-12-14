@@ -5,7 +5,8 @@
 // lines (the CONTROL below), and each is measured red under mutation (the plan's table):
 //   1. ONE TMPDIR COMPOSER. `_child_tmpdir` is called from ONE line, in `_spawn_start`, which composes the child's
 //      TMPDIR from its answer; no other line composes a TMPDIR from a value, exports one, or points one under
-//      `.cc-tmp`. (`ccd-child-tmpdir.test.ts` pins the FUNCTION that calls it; this pins the LINE.)
+//      `.cc-tmp`, except the two named lines of D-9667, which serve a non-child only (the scan lists them).
+//      (`ccd-child-tmpdir.test.ts` pins the FUNCTION that calls it; this pins the LINE.)
 //   2. ONE `.child` WRITER. `cmd_ws_add`'s `_reg_set "$id" child …`. Nothing else writes the marker by name, by a
 //      redirect or by a file verb into the registry, and every `_reg_set` whose FIELD is a variable — any of which
 //      could be handed `child` — is on a reviewed census.
@@ -92,8 +93,14 @@ describe('premise 1 — ONE TMPDIR composer', () => {
   });
 
   it('no other line composes a TMPDIR from a value, and none exports one or points one under `.cc-tmp`', () => {
+    // D-9667 adds two lines, neither of which can hand out a child's leaf: `_spawn_start`'s moved root is composed only on
+    // `ctrc == 1` (`_child_tmpdir` answered "not a child") from `_spawn_session_tmpdir`, whose root is the platform
+    // decider's, never under `.cc-tmp`; and the sweep sets its own TMPDIR, unexported, from `ws-audit --session-tmp` when
+    // the timer gave it none. The `.cc-tmp` and export scan below still holds both.
     expect(hits(files, COMPOSES_TMPDIR)).toEqual([
       `ccd/ccd _spawn_start: ctmp=$(_child_tmpdir "$id") && tmpenv="TMPDIR='$ctmp'"`,
+      `ccd/ccd _spawn_start: if (( ctrc == 1 )) && movedtmp=$(_spawn_session_tmpdir "$id"); then sesstmp="$movedtmp"; tmpenv="TMPDIR='$sesstmp'"; fi`,
+      `ccd/ccd-tmp-sweep (top level): case "$_ts_st" in /?*) TMPDIR="$_ts_st"; export -n TMPDIR ;; esac`,
     ]);
     expect(hits(files, TMPDIR_UNDER_CC_TMP)).toEqual([]);
   });

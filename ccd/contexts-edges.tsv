@@ -269,6 +269,7 @@ _swap_refuse -> _kit_launch_ok
 _swap_refuse -> _kit_refused
 _swap_refuse -> _profile_launch_ok
 _swap_refuse -> _profile_refused
+_swap_refuse -> _start_refused_say
 _swap_refuse -> _svc_reset_failed
 _swap_refuse -> _svc_start
 _swap_refuse -> cmd_ensure
@@ -598,6 +599,7 @@ cmd_swap -> _operator_choice_keep
 cmd_swap -> _operator_choice_unmark
 cmd_swap -> _profile_launch_ok
 cmd_swap -> _profile_refused
+cmd_swap -> _start_refused_say
 cmd_swap -> _svc_run_detached
 cmd_swap -> _svc_start
 cmd_swap -> _svc_stop
