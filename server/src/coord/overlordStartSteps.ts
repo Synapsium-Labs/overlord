@@ -25,6 +25,7 @@ import { laneFactsOf } from '../limits.js';
 import type { SharesRead } from '../shares.js';
 import type { Clock } from '../time/ports.js';
 import { laneArmRowViewOf } from './laneArm.js';
+import type { CreateBodyStep } from './overlordAutoStart.js';
 import { DESIGNATE_LANES, laneReadingOf, type AccountFacts, type DesignateVerdict, type HistoryAgentFact } from './overlordDesignation.js';
 import { historyAgentFor } from './overlordHistory.js';
 import { OVERLORD_PROJECT, type OverlordModelClass } from '../../../shared/overlord-designation.js';
@@ -175,8 +176,11 @@ export function raiseForeignMarker(d: Pick<StartStepsDeps, 'coord' | 'clock'>, i
 const warnFail = (id: string, err: unknown): void =>
   console.warn(`ccrc-server: the failed Overlord attempt ${id} could not be written: ${err instanceof Error ? err.message : String(err)}`);
 
-/** What the create answered: the first prompt's outcome, or the failure the door turns into its 502 (`fleetFailed`). */
-export type CreateBodyAnswer = { ok: true; prompted: boolean } | { ok: false; detail: string; sessionId: string };
+/** What the create answered: the first prompt's outcome, or the failure the door turns into its 502 (`fleetFailed`). A failure also
+ *  says which step failed and whether ccd made the session (`made`, the drain's own `owes`), so the start lane's stop item can tell a
+ *  create ccd refused from one that failed after the session existed (#4932, review 5982 F6); the doors read `detail` alone. */
+export type CreateBodyAnswer = { ok: true; prompted: boolean }
+  | { ok: false; detail: string; sessionId: string; step: CreateBodyStep; made: 'yes' | 'no' | 'unknown' };
 
 /** The create's steps after the pending row (designate's, and a rebind's for its new body, plan Task 6): the project, the named
  *  create, the generation bound, the set and the list, keep-awake on, then the first prompt (X4). Any failure from here ends the
@@ -189,7 +193,7 @@ export async function createBody(d: StartStepsDeps, c: { id: string; slug: strin
   /** Any failure after the row is written ends the attempt: record it, owe the stop of what may exist, drain, answer the failure.
    *  The id is stopped even when the row no longer names it (a retire that ran between the steps), so nothing runs with no row.
    *  `owes` is whether ccd may have made the body: `yes`, `no`, or `unknown` (a lost `ws-add` answer re-measured absent). */
-  const fail = async (detail: string, owes: 'yes' | 'no' | 'unknown'): Promise<CreateBodyAnswer> => {
+  const fail = async (detail: string, owes: 'yes' | 'no' | 'unknown', step: CreateBodyStep): Promise<CreateBodyAnswer> => {
     // A `failPending` that throws (a busy database) must not skip the drain: the pending row then stands and the id is drained
     // from here, and a stop that fails retries the write once so the id lands on `stopsOwed` (review 2349 F7).
     // An `unknown` id is recorded owed and NEVER drained in this call (review 2366 N2, the Global Constraint): ccd may still be
@@ -211,21 +215,21 @@ export async function createBody(d: StartStepsDeps, c: { id: string; slug: strin
     if (!written && owes !== 'unknown' && drained.owed.includes(id)) {
       try { coord.failPending(id, 'create-failed', d.clock.wall(), true); } catch (err) { warnFail(id, err); }
     }
-    return { ok: false, detail, sessionId: id };
+    return { ok: false, detail, sessionId: id, step, made: owes };
   };
 
   const project = await body.ensureProject();
-  if (!project.ok) return fail(project.detail, 'no');
+  if (!project.ok) return fail(project.detail, 'no', 'project');
   const profiled: RouteFields = { class: c.model, profile: 'overlord', profiledigest: launchDigestOf('overlord') };
   const route = d.kitRoute?.(profiled) ?? profiled;
   const made = await body.create(slug, id, verdict.wrapper, route, dec);
-  if (!made.ok) return fail(made.detail, made.created);
+  if (!made.ok) return fail(made.detail, made.created, 'create');
   const bound = coord.bindPendingGeneration(id, made.generation, d.clock.wall());
-  if (!bound.ok) return fail(bound.reason === 'unmeasured' ? bound.detail : `the attempt is no longer pending (${bound.reason})`, 'yes');
+  if (!bound.ok) return fail(bound.reason === 'unmeasured' ? bound.detail : `the attempt is no longer pending (${bound.reason})`, 'yes', 'bind');
   const set = await body.writeSet(id, { poolset: verdict.poolset, acctorder: verdict.acctorder });
-  if (!set.ok) return fail(set.detail, 'yes');
+  if (!set.ok) return fail(set.detail, 'yes', 'set');
   const awake = await body.keepAwake(id, 'on');
-  if (!awake.ok) return fail(awake.detail, 'yes');
+  if (!awake.ok) return fail(awake.detail, 'yes', 'awake');
   if (awake.foreign.length > 0) raiseForeignMarker(d, id, awake.foreign);
   const sent = await d.host.deliver(id, 'overlord-first-prompt');
   return { ok: true, prompted: sent.kind === 'sent' };

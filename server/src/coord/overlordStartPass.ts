@@ -31,7 +31,7 @@ import type { ItemReachOf } from './pushOutboxStore.js';
 import type { CoordStore } from './store.js';
 import {
   autoStartDigestOf, autoStartLastFailureOf, autoStartMayAskProbe, autoStartSignInOf, autoStartVerdict, type AutoStartAct, type AutoStartActVerdict,
-  type AutoStartFacts, type AutoStartVerdict,
+  type AutoStartFacts, type AutoStartVerdict, type CreateBodyStep,
 } from './overlordAutoStart.js';
 import { consentKeyOf } from './overlordConsent.js';
 import { overlordMembers } from './overlordDesignation.js';
@@ -89,11 +89,13 @@ const REPAIR = 'Retire the Overlord, or switch the automatic start off, to rewri
 export function startPassOf(d: StartPassDeps): (itemReach?: ItemReachOf) => Promise<StartPassAnswer> {
   let probe: { readonly read: PoolAnswerRead; readonly at: number } | null = null;
   let unreadableWarned = false;
-  // ccd's words for the lane's own latest create that failed (#4932): the attempt row keeps the outcome alone, so the stop item
-  // names them only while this process holds them; another door's create, or a restart since, names the outcome alone.
-  let createFailed: { readonly sessionId: string; readonly detail: string } | null = null;
+  // The lane's own latest create that failed (#4932): its step, whether ccd made the session, and ccd's words, which the decider
+  // reads for a closed refusal word and drops (review 5982 F1). The attempt row keeps the outcome alone, so the stop item names
+  // them only while this process holds them; another door's create, or a restart since, names the outcome alone.
+  let createFailed: { readonly sessionId: string; readonly step: CreateBodyStep; readonly made: 'yes' | 'no' | 'unknown'; readonly detail: string } | null = null;
   /** The sandbox verdict's properties of a failed attempt's newest start, read again from its stored report, or null when it is
-   *  not read. The workspace is not read here, so that property reads unmeasured and the item names only the ones that failed. */
+   *  not read. The workspace is not read here, so that property reads unmeasured, and the item names it so beside the others that
+   *  are not held. The check runs against this server's surface and default own lists, not the settle's (`recheck-uses-current-surface`). */
   const sandboxOf = (last: DesignationView['lastAttempt']) => {
     if (last === null || last.outcome !== 'overlord-sandbox-unmet' || d.coord.startLoadsOfNewestStart === undefined) return null;
     const expected = expectedSurfaceOf('overlord');
@@ -193,7 +195,7 @@ export function startPassOf(d: StartPassDeps): (itemReach?: ItemReachOf) => Prom
         });
         if (!p.ok) return { act: 'start', ok: false, detail: refusalOf(p) };
         const made = await createBody(steps, { id: i.newId, slug: i.slug, verdict: { act: 'create', wrapper: v.wrapper, acctorder: v.acctorder, poolset: v.poolset }, model: v.model, dec: null });
-        if (!made.ok) createFailed = { sessionId: made.sessionId, detail: made.detail };
+        if (!made.ok) createFailed = { sessionId: made.sessionId, step: made.step, made: made.made, detail: made.detail };
         return made.ok ? { act: 'start', ok: true } : { act: 'start', ok: false, detail: made.detail };
       }
       case 'rebind': {
@@ -201,7 +203,7 @@ export function startPassOf(d: StartPassDeps): (itemReach?: ItemReachOf) => Prom
         const p = d.coord.rebindPending({ sessionId: i.newId, deadlineAt, actor, at: i.now });
         if (!p.ok) return { act: 'rebind', ok: false, detail: refusalOf(p) };
         const made = await createBody(steps, { id: i.newId, slug: i.slug, verdict: { act: 'create', wrapper: v.wrapper, acctorder: v.acctorder, poolset: v.poolset }, model: v.model, dec: null });
-        if (!made.ok) createFailed = { sessionId: made.sessionId, detail: made.detail };
+        if (!made.ok) createFailed = { sessionId: made.sessionId, step: made.step, made: made.made, detail: made.detail };
         return made.ok ? { act: 'rebind', ok: true } : { act: 'rebind', ok: false, detail: made.detail };
       }
       case 'restart': {

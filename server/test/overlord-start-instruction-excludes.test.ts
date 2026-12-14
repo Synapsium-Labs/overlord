@@ -36,7 +36,7 @@ const SHAPE = /^\*\*\/((?:[A-Za-z0-9._-]+\*?)(?:\/[A-Za-z0-9._-]+\*?)*)(\/\*\*)?
 function matches(pattern: string, abs: string): boolean {
   const m = SHAPE.exec(pattern);
   if (m === null) throw new Error(`the model does not read the pattern ${pattern}`);
-  const segs = m[1]!.split('/').map((s) => s.endsWith('*') ? `${s.slice(0, -1).replace(/\./g, '\\.')}[^/]*` : s.replace(/\./g, '\\.'));
+  const segs = m[1]!.split('/').map((s) => s.endsWith('*') ? `${s.slice(0, -1).replace(/[.\\]/g, '\\$&')}[^/]*` : s.replace(/[.\\]/g, '\\$&'));
   return new RegExp(`/${segs.join('/')}${m[2] === undefined ? '$' : '/.+$'}`).test(abs);
 }
 

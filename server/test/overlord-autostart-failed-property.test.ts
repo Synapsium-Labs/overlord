@@ -13,7 +13,8 @@ import { CoordStore } from '../src/coord/store.js';
 import { consentRead } from '../src/coord/overlordConsentStore.js';
 import { autoStartFailedItemInput, recordLaneBoot } from '../src/coord/overlordAutoStartStore.js';
 import {
-  AUTOSTART_FAILED_ITEM_WORDS, autoStartLastFailureLine, autoStartLastFailureOf, type AutoStartLastFailure, type AutoStartVerdict,
+  AUTOSTART_FAILED_ITEM_WORDS, autoStartCreateRefusalOf, autoStartLastFailureLine, autoStartLastFailureOf, type AutoStartLastFailure,
+  type AutoStartVerdict,
 } from '../src/coord/overlordAutoStart.js';
 import { consentKeyOf } from '../src/coord/overlordConsent.js';
 import * as sandbox from '../src/continuity/sandboxCheck.js';
@@ -23,7 +24,7 @@ import { mkTmp, removeTmpFixtures } from './tmpHelpers.js';
 import { startPassOf } from '../src/coord/overlordStartPass.js';
 import type { StartLoadsReport } from '../src/continuity/startLoads.js';
 import { GEN } from './overlordConsentRig.js';
-import { NEW_ID, T0, closeRigs, passRig, type PassRig } from './overlordStartPassRig.js';
+import { NEW_ID, T0, bindOld, closeRigs, passRig, type PassRig } from './overlordStartPassRig.js';
 
 const NOW = 1_800_000_000_000;
 const ID = 'overlord-a1b2c3d4';
@@ -39,30 +40,105 @@ const issueVerdict = () => {
   return sandbox.sandboxVerdict(e, heldReport(e, {}, { instructions: [ancestor, con, imported] as never }),
     { kind: 'unmeasured', reason: 'not read by the start lane' }).properties;
 };
-const CCD_REFUSAL = 'ws-add exited 1: ccd: error: overlord-a1b2c3d4: launch profile refused: a CLAUDE.md stands above the workspace';
+/** ccd's real refusal line for #4932's case, as the body adapter keeps it (`overlordBody.ts#detailOf`): `_profile_refused`'s
+ *  sentence, ending in the instruction file's absolute path. The path is a stand-in; the shape is ccd's. */
+const CCD_REFUSAL = 'ws-add exited 1: ccd: error: overlord-a1b2c3d4: launch profile refused: a CLAUDE.md stands above the workspace: /<home>/.claude-x/CLAUDE.md';
+/** ccd's account refusal (`_ws_wrapper_why`), which names a lane and its reason. `lane-a` is a stand-in. */
+const CCD_LANE_REFUSAL = 'ws-add exited 1: ccd: error: --wrapper refused — lane-a:limit; the account was named by the caller';
+const kept = (detail: string, step: 'project' | 'create' | 'bind' | 'set' | 'awake' = 'create', made: 'yes' | 'no' | 'unknown' = 'no') =>
+  ({ sessionId: ID, step, made, detail });
+const createLine = (c: ReturnType<typeof kept> | null) =>
+  autoStartLastFailureLine(autoStartLastFailureOf(attempt('create-failed'), { sandbox: null, create: c })!);
+/** No path and no lane name survives into a line. */
+const expectNoPrivateText = (line: string): void => {
+  expect(line).not.toMatch(/\//);
+  expect(line).not.toContain('lane-a');
+  expect(line).not.toContain('<home>');
+};
 
 describe('autoStartLastFailureOf: what the latest failed start was', () => {
-  it('a sandbox failure names each failed property with its detail, and leaves out what was not measured', () => {
+  it('a sandbox failure names every property that is not held, with its state and detail (#4932\'s report)', () => {
     const f = autoStartLastFailureOf(attempt('overlord-sandbox-unmet'), { sandbox: issueVerdict(), create: null });
-    expect(f).toStrictEqual({ kind: 'sandbox', sessionId: ID, properties: [{ property: 'instructions', detail: '3 instruction files' }] });
-    expect(autoStartLastFailureLine(f!)).toBe(`The latest start (${ID}) failed the sandbox check: instructions: 3 instruction files.`);
+    expect(f).toStrictEqual({ kind: 'sandbox', sessionId: ID, report: { read: true, unheld: [
+      { property: 'instructions', state: 'failed', detail: '3 instruction files' },
+      { property: 'workspace', state: 'unmeasured', detail: 'not read by the start lane' },
+    ] } });
+    expect(autoStartLastFailureLine(f!)).toBe(
+      `The latest start (${ID}) failed the sandbox check: instructions failed: 3 instruction files; workspace unmeasured: not read by the start lane.`);
   });
 
-  it('a sandbox failure whose report was not read again says so, and names no property', () => {
-    const f = autoStartLastFailureOf(attempt('overlord-sandbox-unmet'), { sandbox: null, create: null })!;
-    expect(autoStartLastFailureLine(f)).toBe(`The latest start (${ID}) failed the sandbox check; its report could not be read again.`);
+  it('a workspace-only failure: read again, the workspace is the one property not held, and the line names it', () => {
+    const e = sandbox.expectedSurfaceOf('overlord', FIXTURE_OWN_LISTS)!;
+    const props = sandbox.sandboxVerdict(e, heldReport(e), { kind: 'unmeasured', reason: 'not read by the start lane' }).properties;
+    expect(autoStartLastFailureLine(autoStartLastFailureOf(attempt('overlord-sandbox-unmet'), { sandbox: props, create: null })!))
+      .toBe(`The latest start (${ID}) failed the sandbox check: workspace unmeasured: not read by the start lane.`);
   });
 
-  it('a create that failed names ccd\'s own words when the pass kept them for that session, and only then', () => {
-    const kept = autoStartLastFailureOf(attempt('create-failed'), { sandbox: null, create: { sessionId: ID, detail: CCD_REFUSAL } })!;
-    expect(autoStartLastFailureLine(kept)).toBe(`ccd could not create the latest start's session (${ID}): ${CCD_REFUSAL}.`);
-    const other = autoStartLastFailureOf(attempt('create-failed'), { sandbox: null, create: { sessionId: 'overlord-other', detail: CCD_REFUSAL } })!;
-    expect(autoStartLastFailureLine(other)).toBe(`ccd could not create the latest start's session (${ID}); its words were not kept.`);
+  it('an unmeasured-only failure: no property failed, and the unmeasured ones are named as unmeasured', () => {
+    const e = sandbox.expectedSurfaceOf('overlord', FIXTURE_OWN_LISTS)!;
+    const props = sandbox.sandboxVerdict(e, heldReport(e), { kind: 'project', project: e.project }).properties
+      .map((p) => p.property === 'skills' ? { ...p, state: 'unmeasured' as const, detail: 'the own lists were not measured' } : p);
+    expect(autoStartLastFailureLine(autoStartLastFailureOf(attempt('overlord-sandbox-unmet'), { sandbox: props, create: null })!))
+      .toBe(`The latest start (${ID}) failed the sandbox check: skills unmeasured: the own lists were not measured.`);
+  });
+
+  it('a report not read again says so, and a report read again with every property held says that, never the same line', () => {
+    const unread = autoStartLastFailureOf(attempt('overlord-sandbox-unmet'), { sandbox: null, create: null })!;
+    expect(unread).toStrictEqual({ kind: 'sandbox', sessionId: ID, report: { read: false } });
+    expect(autoStartLastFailureLine(unread)).toBe(`The latest start (${ID}) failed the sandbox check; its report could not be read again.`);
+    const e = sandbox.expectedSurfaceOf('overlord', FIXTURE_OWN_LISTS)!;
+    const allHeld = sandbox.sandboxVerdict(e, heldReport(e), { kind: 'project', project: e.project }).properties;
+    expect(allHeld.every((p) => p.state === 'held')).toBe(true);
+    expect(autoStartLastFailureLine(autoStartLastFailureOf(attempt('overlord-sandbox-unmet'), { sandbox: allHeld, create: null })!))
+      .toBe(`The latest start (${ID}) failed the sandbox check; read again now, its report holds every property.`);
+  });
+
+  it('ccd\'s real refusal line, path included, becomes the server\'s phrase: no path survives', () => {
+    const line = createLine(kept(CCD_REFUSAL));
+    expect(line).toBe(`ccd did not create the latest start's session (${ID}): its launch profile was refused because an instruction file stands above the workspace.`);
+    expectNoPrivateText(line);
+  });
+
+  it('a lane-named account refusal becomes the server\'s phrase: no lane name survives', () => {
+    const line = createLine(kept(CCD_LANE_REFUSAL));
+    expect(line).toBe(`ccd did not create the latest start's session (${ID}): the account was refused.`);
+    expectNoPrivateText(line);
+  });
+
+  it('each refusal word has its fixed sentence; anything else is ccd answered an error, with none of ccd\'s text', () => {
+    expect(autoStartCreateRefusalOf(CCD_REFUSAL)).toBe('instruction-file-above');
+    expect(autoStartCreateRefusalOf('ws-add exited 1: ccd: error: overlord-a1b2c3d4: launch profile refused: row overlord does not hash to profiledigest')).toBe('profile-refused');
+    expect(autoStartCreateRefusalOf('ws-add exited 2: ccd: error: overlord-a1b2c3d4: launch profile refused, no pane started (swap.log names the step)')).toBe('profile-refused');
+    expect(autoStartCreateRefusalOf(CCD_LANE_REFUSAL)).toBe('account-refused');
+    expect(autoStartCreateRefusalOf('ws-add exited 1: ccd: error: slug in use: overlord-a1b2c3d4')).toBe('slug-taken');
+    const other = createLine(kept('ws-add exited 1: ccd: error: worktree add failed at /<home>/worktrees/lane-a/x'));
+    expect(other).toBe(`ccd did not create the latest start's session (${ID}): ccd answered an error.`);
+    expectNoPrivateText(other);
+  });
+
+  it('a create that failed after ccd made the session says ccd made it, never that ccd could not create it (review 5982 F6)', () => {
+    expect(createLine(kept('the attempt is no longer pending (moved)', 'bind', 'yes')))
+      .toBe(`ccd made the latest start's session (${ID}), but binding its generation failed.`);
+    expect(createLine(kept('route exited 1: ccd: error: /<home>/x', 'set', 'yes')))
+      .toBe(`ccd made the latest start's session (${ID}), but writing its account set failed.`);
+    expect(createLine(kept('keep-awake exited 1', 'awake', 'yes'))).toBe(`ccd made the latest start's session (${ID}), but keeping it awake failed.`);
+    expect(createLine(kept('ws-add exited 2: ccd: error: overlord-a1b2c3d4: launch profile refused, no pane started (swap.log names the step)', 'create', 'yes')))
+      .toBe(`ccd made the latest start's session (${ID}) but did not start it: its launch profile was refused.`);
+    expect(createLine(kept("ws-add's answer was lost: ws-add did not run (timeout): /<home>/x", 'create', 'unknown')))
+      .toBe(`ccd's answer to the latest start's create (${ID}) was lost, so whether it made the session is not known: ccd answered an error.`);
+    expect(createLine(kept('project-add exited 1: ccd: error: /<home>/projects', 'project', 'no')))
+      .toBe(`The latest start (${ID}) failed before its session was made: the Overlord's project could not be made ready.`);
+  });
+
+  it('the kept create is used only for the same session; otherwise the line says its cause was not kept', () => {
+    expect(createLine({ ...kept(CCD_REFUSAL), sessionId: 'overlord-other' }))
+      .toBe(`The latest start's create (${ID}) failed; why, and whether ccd made its session, were not kept.`);
+    expect(createLine(null)).toBe(`The latest start's create (${ID}) failed; why, and whether ccd made its session, were not kept.`);
   });
 
   it('ccd\'s refusal and the sandbox check\'s failure read apart: each names its own words, never the other\'s', () => {
     const s = autoStartLastFailureLine(autoStartLastFailureOf(attempt('overlord-sandbox-unmet'), { sandbox: issueVerdict(), create: null })!);
-    const c = autoStartLastFailureLine(autoStartLastFailureOf(attempt('create-failed'), { sandbox: null, create: { sessionId: ID, detail: CCD_REFUSAL } })!);
+    const c = createLine(kept(CCD_REFUSAL));
     expect(s).toContain('sandbox check');
     expect(s).not.toContain('stands above the workspace');
     expect(c).toContain('stands above the workspace');
@@ -80,7 +156,8 @@ describe('autoStartLastFailureOf: what the latest failed start was', () => {
 });
 
 describe('autoStartFailedItemInput: the stop\'s words, then the latest failure', () => {
-  const failure: AutoStartLastFailure = { kind: 'sandbox', sessionId: ID, properties: [{ property: 'instructions', detail: '3 instruction files' }] };
+  const failure: AutoStartLastFailure = { kind: 'sandbox', sessionId: ID,
+    report: { read: true, unheld: [{ property: 'instructions', state: 'failed', detail: '3 instruction files' }] } };
   it('with a failure, the why is the stop\'s own words and then the failure\'s line; the title is the stop\'s', () => {
     const input = autoStartFailedItemInput('ceiling', failure);
     expect(input.title).toBe(AUTOSTART_FAILED_ITEM_WORDS.ceiling.title);
@@ -134,7 +211,8 @@ describe('the lane\'s one write raises the stop item with the latest failure nam
     const rows = coord.db.prepare('SELECT title, why FROM operator_items ORDER BY id').all() as Array<{ title: string; why: string }>;
     expect(rows).toHaveLength(1);
     expect(rows[0]!.title).toBe(AUTOSTART_FAILED_ITEM_WORDS.ceiling.title);
-    expect(rows[0]!.why).toContain('instructions: 3 instruction files');
+    expect(rows[0]!.why).toBe(`${AUTOSTART_FAILED_ITEM_WORDS.ceiling.why} The latest start (${ID}) failed the sandbox check: `
+      + 'instructions failed: 3 instruction files; workspace unmeasured: not read by the start lane.');
   });
 });
 
@@ -153,7 +231,9 @@ describe('the pass names the latest failed start in the item its stop raises (#4
   const whys = (g: PassRig): string[] =>
     (g.r.db.prepare("SELECT why FROM operator_items WHERE program = 'overlord' ORDER BY id").all() as Array<{ why: string }>).map((r) => r.why);
 
-  it('a start ccd refused before its session existed: the item names ccd\'s words, and no sandbox property', async () => {
+  const REFUSED_LINE = `ccd did not create the latest start's session (${NEW_ID}): its launch profile was refused because an instruction file stands above the workspace.`;
+
+  it('a start ccd refused before its session existed: the item names the server\'s phrase for ccd\'s refusal, and no path', async () => {
     const g = await passRig({ act: true });
     twoFailedBefore(g);
     (g.body as { create: unknown }).create = async () => { g.calls.push('create'); return { ok: false, detail: CCD_REFUSAL, created: 'no' }; };
@@ -162,9 +242,49 @@ describe('the pass names the latest failed start in the item its stop raises (#4
     expect(await pass()).toMatchObject({ verdict: { word: 'start' }, acted: { act: 'start', ok: false, detail: CCD_REFUSAL } });
     g.clock.t = T0 + 1000;
     await pass();
-    expect(whys(g)).toHaveLength(1);
-    expect(whys(g)[0]).toContain(`ccd could not create the latest start's session (${NEW_ID}): ${CCD_REFUSAL}.`);
-    expect(whys(g)[0]).not.toContain('sandbox check');
+    expect(whys(g)).toEqual([`${AUTOSTART_FAILED_ITEM_WORDS.ceiling.why} ${REFUSED_LINE}`]);
+    expectNoPrivateText(whys(g)[0]!);
+  });
+
+  it('a start whose set write failed after ccd made the session: the item says ccd made it (createBody\'s step and made)', async () => {
+    const g = await passRig({ act: true });
+    twoFailedBefore(g);
+    (g.body as { writeSet: unknown }).writeSet = async () => { g.calls.push('writeSet'); return { ok: false, detail: 'route exited 1: ccd: error: /<home>/x' }; };
+    const pass = startPassOf(g.deps);
+    g.clock.t = T0;
+    expect(await pass()).toMatchObject({ verdict: { word: 'start' }, acted: { act: 'start', ok: false } });
+    g.clock.t = T0 + 1000;
+    await pass();
+    expect(whys(g)).toEqual([`${AUTOSTART_FAILED_ITEM_WORDS.ceiling.why} ccd made the latest start's session (${NEW_ID}), but writing its account set failed.`]);
+  });
+
+  it('a create ccd refused at the spawn, after its row existed: the item says ccd made the session but did not start it', async () => {
+    const g = await passRig({ act: true });
+    twoFailedBefore(g);
+    const spawnRefusal = 'ws-add exited 2: ccd: error: overlord-12345678: launch profile refused, no pane started (swap.log names the step)';
+    (g.body as { create: unknown }).create = async () => { g.calls.push('create'); return { ok: false, detail: spawnRefusal, created: 'yes' }; };
+    const pass = startPassOf(g.deps);
+    g.clock.t = T0;
+    expect(await pass()).toMatchObject({ verdict: { word: 'start' }, acted: { act: 'start', ok: false, detail: spawnRefusal } });
+    g.clock.t = T0 + 1000;
+    await pass();
+    expect(whys(g)).toEqual([`${AUTOSTART_FAILED_ITEM_WORDS.ceiling.why} ccd made the latest start's session (${NEW_ID}) but did not start it: its launch profile was refused.`]);
+  });
+
+  it('a rebind whose create ccd refused: the item names the same phrase (the rebind arm keeps the create too)', async () => {
+    const g = await passRig({ act: true, bodyState: () => ({ kind: 'gone', cause: 'absent' }) });
+    bindOld(g.r);
+    twoFailedBefore(g);
+    (g.body as { create: unknown }).create = async () => { g.calls.push('create'); return { ok: false, detail: CCD_REFUSAL, created: 'no' }; };
+    const pass = startPassOf(g.deps);
+    g.clock.t = T0;
+    expect(await pass()).toMatchObject({ verdict: { word: 'rebind' }, acted: { act: 'rebind', ok: false, detail: CCD_REFUSAL } });
+    g.clock.t = T0 + 1000;
+    await pass();
+    const lines = whys(g);
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toContain(REFUSED_LINE);
+    expectNoPrivateText(lines[0]!);
   });
 
   it('a start the sandbox check failed: the item names the failed property from the start\'s stored report', async () => {
@@ -197,6 +317,9 @@ describe('the pass names the latest failed start in the item its stop raises (#4
     g.clock.t = T0 + 1000;
     await pass();
     expect(whys(g)).toHaveLength(1);
-    expect(whys(g)[0]).toContain(`The latest start (${NEW_ID}) failed the sandbox check: instructions: 3 instruction files.`);
+    // A build with no measured own lists leaves skills and agents unmeasured (review 5982 F2): the line names them as unmeasured.
+    expect(whys(g)).toEqual([`${AUTOSTART_FAILED_ITEM_WORDS.ceiling.why} The latest start (${NEW_ID}) failed the sandbox check: `
+      + 'instructions failed: 3 instruction files; skills unmeasured: Claude Code 9.9.9-unlisted has no measured own lists; '
+      + 'agents unmeasured: Claude Code 9.9.9-unlisted has no measured own lists; workspace unmeasured: not read by the start lane.']);
   });
 });
