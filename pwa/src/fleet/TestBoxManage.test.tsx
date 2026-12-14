@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { DESK_QUERY } from '@overlord/ui';
 import { TESTBOX_ADMIN_CODE_SENTENCE, TESTBOX_ADMIN_PHASES, type TestboxAdminStatus } from '../../../shared/testbox-admin';
-import type { BoxSettingRow } from '../../../shared/api';
+import type { BoxSettingRow, FleetSession } from '../../../shared/api';
 import { TESTBOX_PROTO, type StatusAnswer } from '../../../shared/testbox';
 import type { StepUpDeps } from '../accounts/useStepUp';
 import { SETTINGS_CARDS } from './settingsText';
@@ -15,7 +15,6 @@ import { TestBoxManage, type TestBoxManageProps } from './TestBoxManage';
 import { PAIRED_BOX_KEYS, TESTBOX_CONNECT_TEXT, TESTBOX_MANAGE_TEXT, codeSentence, fleetRowsOf, ledgerLine, manageRowLine } from './testboxAdminWords';
 import type { TestboxBlock, TestboxBlockAdmin, TestboxPoll } from './useTestboxView';
 import { useFleetStore } from '../stores/fleet';
-import { fleetSession } from '../../test/fleetFixture';
 
 const T = TESTBOX_MANAGE_TEXT;
 const C = TESTBOX_CONNECT_TEXT;
@@ -680,7 +679,9 @@ describe('the section: Replace returns to step 1 and shows the new fingerprint a
   // each refusal shows the block whose remedy clears it (fix round 1 F4). The fleet runs the build, so the queue tries it.
   it('a build list whose newest try was refused at the login shows the card\'s remedy for that refusal; one that sent its job does not', async () => {
     atBand('laptop');
-    act(() => useFleetStore.setState({ sessions: [fleetSession({ version: '2.1.346' })] }));
+    // The section reads only each fleet row's build, and a test under pwa/src may not import pwa/test's row fixture
+    // (docs-scans M4.H17), so the row carries that one field.
+    act(() => useFleetStore.setState({ sessions: [{ version: '2.1.346' } as FleetSession] }));
     const rowOf = (notSent: string | null) => ({
       build: '2.1.346', source: 'fleet', capture: 'queued', cwd: false, seenAt: 1, attempts: notSent === null ? 1 : 0, lastAttemptAt: 9, notSent,
       verdictAt: null, output: null, fails: 0,

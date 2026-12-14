@@ -12,7 +12,7 @@ import { TESTBOX_TEXT, TESTBOX_WIDE_QUERY, TestBoxSection, fallbackLabel } from 
 import { asTestboxRead, type TestboxBlock, type TestboxPoll } from './useTestboxView';
 import type { ClaudeBuildRecord } from '../../../shared/claudeBuildTrust';
 import { useFleetStore } from '../stores/fleet';
-import { fleetSession } from '../../test/fleetFixture';
+import type { FleetSession } from '../../../shared/api';
 
 const T = TESTBOX_TEXT;
 const NOW = Date.parse('2026-10-30T12:00:00Z');
@@ -347,17 +347,20 @@ describe('the builds the fleet runs (overlord wave 197)', () => {
   });
   // 2.1.345 was refused during an outage; 2.1.346 was queued again since and not tried yet.
   const BUILDS = { ok: true, claudeBuilds: [rec('2.1.345', { lastAttemptAt: 5, notSent: 'admin-login-refused' }), rec('2.1.346', { attempts: 1, fails: 1 })] };
+  // A fleet row that runs `version`. The section reads only each row's build, and a test under pwa/src may not import
+  // pwa/test's row fixture (docs-scans M4.H17), so the row carries that one field.
+  const runs = (version: string): FleetSession => ({ version }) as FleetSession;
   afterEach(() => { act(() => useFleetStore.setState({ sessions: [] })); });
 
   it('a refusal at a build no session runs is not named; at a build one runs, it is', async () => {
     atBand('laptop');
     stubFetch(BUILDS);
-    act(() => useFleetStore.setState({ sessions: [fleetSession({ version: '2.1.346' })] }));
+    act(() => useFleetStore.setState({ sessions: [runs('2.1.346')] }));
     render(<TestBoxSection poll={poll(block())} />);
     await settle();
     expect(q('[data-testbox="builds-blocked"]')).toBeNull();
     cleanup();
-    act(() => useFleetStore.setState({ sessions: [fleetSession({ version: '2.1.346' }), fleetSession({ id: 'demo-still-cove', version: '2.1.345' })] }));
+    act(() => useFleetStore.setState({ sessions: [runs('2.1.346'), runs('2.1.345')] }));
     render(<TestBoxSection poll={poll(block())} />);
     await settle();
     expect(q('[data-testbox="builds-blocked"]')).not.toBeNull();
