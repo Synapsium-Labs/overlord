@@ -66,7 +66,7 @@ export type { StallArm };
  *  error until it is placed. */
 const STALL_ARM_WAVE: Record<StallArm, 1 | 2> = {
   quiet: 1, 'limit-cap': 1, 'dialog-cap': 1, 'coord-ball': 1, 'coord-blocked': 1,
-  'orphan-d': 2, restarted: 2, 'orphan-e': 2, failed: 2, frozen: 2, dead: 2, 'coord-deaf': 2, 'mail-stuck': 2, 'marker-unreadable': 2,
+  'orphan-d': 2, restarted: 2, 'orphan-e': 2, failed: 2, frozen: 2, dead: 2, 'coord-deaf': 2, 'mail-stuck': 2, 'marker-unreadable': 2, asleep: 2,
 };
 
 /** Why a verdict holds (§4.2 holds 1 to 4, in §10's order). A hold defers a rung and never cancels it. */
@@ -409,7 +409,7 @@ export const STALL_PLUMBING_EVENTS: readonly HookEvent[] = ['SessionStart', 'Pre
 // ── the report classifier (Contract note 8) ──────────────────────────────────────────────────────────────────
 /** Every report is a `stall:` subject from the operator role. A wave-2 report names its kind right after the run,
  *  `stall: run <id> — <kind>: …`; the wave-1 r2 names none and reads `stall`. */
-const STALL_REPORT_KINDS = ['stall', 'frozen', 'dead', 'failed'] as const;
+const STALL_REPORT_KINDS = ['stall', 'frozen', 'dead', 'failed', 'asleep'] as const;
 export type StallReportKind = (typeof STALL_REPORT_KINDS)[number];
 export function stallReportKind(subject: string): StallReportKind {
   if (!subject.startsWith(STALL_REPORT_PREFIX)) return 'stall';
@@ -833,7 +833,7 @@ const STALL_RUNG_RECIPIENTS: Record<StallArm, readonly StallRecipient[]> = {
   restarted: ['worker', 'coordinator'],
   'orphan-e': ['worker'],
   failed: ['worker', 'coordinator'],
-  frozen: ['coordinator'], dead: ['coordinator'],
+  frozen: ['coordinator'], dead: ['coordinator'], asleep: ['coordinator', 'operator'],
 };
 
 export function rungRecipient(arm: StallArm, rung: 1 | 2 | 3): StallRecipient {
@@ -1309,7 +1309,7 @@ export function stallSpan(ms: number): string {
 }
 
 /** `run 67 — demo-program wave 9/9`. */
-function stallRunLabel(run: StallRunRow): string {
+export function stallRunLabel(run: StallRunRow): string {
   const wave = run.waveOf === null ? stallInt(run.wave) : `${stallInt(run.wave)}/${stallInt(run.waveOf)}`;
   return `run ${stallInt(run.id)} — ${stallSafe(run.program)} wave ${wave}`;
 }
@@ -1350,7 +1350,7 @@ export function stallR1QuietFrom(input: StallInput, facts: StallFacts): number {
  *  it. `at` formats the key. When the key IS the dispatch time the worker has never mailed on this run, and the
  *  text says `dispatch`. A coordinator's `wait:` can also move the key, and so can the run's re-activation
  *  (`quiet-restarts-on-reactivation` (D-3788)); "no mail from the worker since" either moment is still true. */
-function stallSilence(run: StallRunRow, facts: StallFacts, now: number, at: (ms: number) => string): string {
+export function stallSilence(run: StallRunRow, facts: StallFacts, now: number, at: (ms: number) => string): string {
   const since = run.dispatchedAt !== null && facts.episodeKeyMs === run.dispatchedAt ? 'dispatch' : at(facts.episodeKeyMs);
   return `since ${since} (${stallSpan(now - facts.episodeKeyMs)})`;
 }
@@ -2167,7 +2167,7 @@ const STALL_RESTARTED_WORD = STALL_RESTARTED_PREFIX.slice(0, -1);
 type OkTurnMark = Extract<TurnMarkRead, { readonly ok: true }>;
 
 /** Non-empty sentences, joined by one space. */
-function stallSentences(...parts: readonly string[]): string {
+export function stallSentences(...parts: readonly string[]): string {
   return parts.filter((p) => p !== '').join(' ');
 }
 
@@ -2362,7 +2362,7 @@ function stallUnreported(role: StallSessionRole, paused: boolean, claimedBy: str
   return claimedBy === null ? STALL_NO_COORDINATOR_LINE : '';
 }
 
-function stallRunWho(input: StallInput): StallPushWho {
+export function stallRunWho(input: StallInput): StallPushWho {
   const run = input.subject.primary;
   return {
     ws: stallSafe(run.workspace ?? run.sessionId),
@@ -2458,7 +2458,7 @@ export function stallSessionPushText(input: StallSessionInput, n: StallNotify, n
  *  tagged `orphaned-<toId>-<restartAt>` for EVERY session, a run worker's included. Every other push is tagged
  *  `stall-<runId>-<arm>-<rung>-<key>`, or `stall-<toId>-…` for a run-less session. The tag is also the lane's
  *  run-less push latch key. */
-export function stallPushRoute(n: Pick<StallNotify, 'arm' | 'rung' | 'key'>, toId: string, runId: number | null): { readonly kind: 'run' | 'mail'; readonly tag: string } {
+export function stallPushRoute(n: { readonly arm: StallArm; readonly rung: 1 | 2 | 3; readonly key: number }, toId: string, runId: number | null): { readonly kind: 'run' | 'mail'; readonly tag: string } {
   if (n.arm === 'orphan-d' && n.rung === 2) return { kind: runId === null ? 'mail' : 'run', tag: `orphaned-${toId}-${n.key}` };
   return { kind: 'run', tag: `stall-${runId ?? toId}-${n.arm}-${n.rung}-${n.key}` };
 }
