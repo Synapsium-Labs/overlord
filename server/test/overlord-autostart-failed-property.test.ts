@@ -1,6 +1,7 @@
-// The start lane's stop item names the latest failed start (#4932, slug autostart-item-names-the-failure): the sandbox check's failed
-// properties with their details, ccd's own line when the create failed, or the outcome's meaning, so the operator can tell a start the
-// sandbox check refused from one ccd refused before its session existed. `overlordAutoStart.ts#autoStartLastFailureOf` decides it,
+// The start lane's stop item names the latest failed start (#4932, slug autostart-item-names-the-failure): the sandbox check's
+// properties that are not held with their details, the server's phrase for why a create failed (never ccd's own text), or the
+// outcome's meaning, so the operator can tell a start the sandbox check refused from one ccd refused. Fixtures carry ccd's real line
+// shapes with stand-in paths and lanes. `overlordAutoStart.ts#autoStartLastFailureOf` decides it,
 // `#autoStartLastFailureLine` words it, and `overlordAutoStartStore.ts#autoStartFailedItemInput` puts it after the stop's own words;
 // the last case runs it through `CoordStore.recordActIntent` over a migrated fixture coord db, with the real item writers.
 // Fixture homes and temp `coord.db` files only.
@@ -43,10 +44,20 @@ const issueVerdict = () => {
 /** ccd's real refusal line for #4932's case, as the body adapter keeps it (`overlordBody.ts#detailOf`): `_profile_refused`'s
  *  sentence, ending in the instruction file's absolute path. The path is a stand-in; the shape is ccd's. */
 const CCD_REFUSAL = 'ws-add exited 1: ccd: error: overlord-a1b2c3d4: launch profile refused: a CLAUDE.md stands above the workspace: /<home>/.claude-x/CLAUDE.md';
-/** ccd's account refusal (`_ws_wrapper_why`), which names a lane and its reason. `lane-a` is a stand-in. */
-const CCD_LANE_REFUSAL = 'ws-add exited 1: ccd: error: --wrapper refused — lane-a:limit; the account was named by the caller';
-const kept = (detail: string, step: 'project' | 'create' | 'bind' | 'set' | 'awake' = 'create', made: 'yes' | 'no' | 'unknown' = 'no') =>
-  ({ sessionId: ID, step, made, detail });
+/** ccd's account refusal before anything is made (`cmd_ws_add`'s `die`, which prints `ccd: ` and no `error:`), naming a lane and its
+ *  reason. `lane-a` is a stand-in. */
+const CCD_LANE_REFUSAL = 'ws-add exited 1: ccd: --wrapper refused — lane-a:limit; the account was named, so ccd will not place this '
+  + 'workspace on another — pick a different account, or leave --wrapper off to let ccd place it — nothing was touched';
+/** The same refusal after the worktree was made: the worktree and its branch stand, and no registry row names them. The body answers
+ *  `created: 'yes'` for it (`overlordBody.ts#create`). */
+const CCD_LANE_LEFT_BEHIND = 'ws-add exited 1: ccd: --wrapper refused — lane-a:limit; the account was named, so ccd will not place this '
+  + 'workspace on another. The worktree /<home>/worktrees/overlord/a1b2c3d4 and the branch ws/a1b2c3d4 EXIST and no registry row '
+  + 'names them: fix the account or choose another, then adopt them';
+/** ccd's spawn's own line when tmux lost the session (`ws-add spawn failed`'s rc 3 arm). */
+const CCD_TMUX_VANISHED = 'ws-add exited 3: ccd: overlord-a1b2c3d4: the tmux session vanished during startup — nothing is running. A retry '
+  + 'will --resume this uuid; if the session never came up, clear /<home>/.cc-sessions/overlord-a1b2c3d4.started first.';
+const kept = (detail: string, step: 'project' | 'create' | 'bind' | 'set' | 'awake' = 'create', made: 'yes' | 'no' | 'unknown' = 'no',
+  ran = true) => ({ sessionId: ID, step, made, ran, detail });
 const createLine = (c: ReturnType<typeof kept> | null) =>
   autoStartLastFailureLine(autoStartLastFailureOf(attempt('create-failed'), { sandbox: null, create: c })!);
 /** No path and no lane name survives into a line. */
@@ -105,15 +116,46 @@ describe('autoStartLastFailureOf: what the latest failed start was', () => {
     expectNoPrivateText(line);
   });
 
-  it('each refusal word has its fixed sentence; anything else is ccd answered an error, with none of ccd\'s text', () => {
-    expect(autoStartCreateRefusalOf(CCD_REFUSAL)).toBe('instruction-file-above');
-    expect(autoStartCreateRefusalOf('ws-add exited 1: ccd: error: overlord-a1b2c3d4: launch profile refused: row overlord does not hash to profiledigest')).toBe('profile-refused');
-    expect(autoStartCreateRefusalOf('ws-add exited 2: ccd: error: overlord-a1b2c3d4: launch profile refused, no pane started (swap.log names the step)')).toBe('profile-refused');
-    expect(autoStartCreateRefusalOf(CCD_LANE_REFUSAL)).toBe('account-refused');
-    expect(autoStartCreateRefusalOf('ws-add exited 1: ccd: error: slug in use: overlord-a1b2c3d4')).toBe('slug-taken');
-    const other = createLine(kept('ws-add exited 1: ccd: error: worktree add failed at /<home>/worktrees/lane-a/x'));
-    expect(other).toBe(`ccd did not create the latest start's session (${ID}): ccd answered an error.`);
+  it('each refusal word has its fixed sentence, read from ccd\'s real lines; anything else names no reason, with none of ccd\'s text', () => {
+    expect(autoStartCreateRefusalOf(CCD_REFUSAL, true)).toBe('instruction-file-above');
+    expect(autoStartCreateRefusalOf(
+      'ws-add exited 1: ccd: error: overlord-a1b2c3d4: launch profile refused: a CLAUDE.md stands above the workspace: /<home>/CLAUDE.local.md',
+      true)).toBe('instruction-file-above');
+    expect(autoStartCreateRefusalOf('ws-add exited 1: ccd: error: overlord-a1b2c3d4: launch profile refused: row overlord does not hash to profiledigest', true))
+      .toBe('profile-refused');
+    // The spawn's `die` after `_profile_refused` prints no `error:`; the body keeps ccd's first line, `_profile_refused`'s, so this
+    // line alone is never ccd's refusal sentence and reads `other` (review 5992 F5: the `, ` arm matched no real line and is gone).
+    expect(autoStartCreateRefusalOf('ws-add exited 1: ccd: overlord-a1b2c3d4: launch profile refused, no pane started (swap.log names the step)', true))
+      .toBe('other');
+    expect(autoStartCreateRefusalOf(CCD_LANE_REFUSAL, true)).toBe('account-refused');
+    expect(autoStartCreateRefusalOf(CCD_LANE_LEFT_BEHIND, true)).toBe('account-refused');
+    expect(autoStartCreateRefusalOf('ws-add exited 1: ccd: slug in use: a1b2c3d4 — in /<home>/.cc-sessions: overlord-a1b2c3d4.uuid', true)).toBe('slug-taken');
+    const other = createLine(kept(CCD_TMUX_VANISHED, 'create', 'no'));
+    expect(other).toBe(`ccd did not create the latest start's session (${ID}): its reason is not one this item names.`);
     expectNoPrivateText(other);
+  });
+
+  it('words that did not come from ccd are never read as its refusal: a lost answer is "ccd gave no answer" (review 5992 F7)', () => {
+    const lostDetail = "ws-add's answer was lost: ws-add did not run (timeout): --wrapper refused — lane-a:limit";
+    expect(autoStartCreateRefusalOf(lostDetail, true)).toBe('account-refused');
+    expect(autoStartCreateRefusalOf(lostDetail, false)).toBe('no-answer');
+    expect(autoStartCreateRefusalOf(CCD_REFUSAL, false)).toBe('no-answer');
+    const line = createLine(kept(lostDetail, 'create', 'unknown', false));
+    expect(line).toBe(`The latest start's create step failed: ccd gave no answer; whether ccd made its session (${ID}) is not known.`);
+    expectNoPrivateText(line);
+  });
+
+  it('at the create step, made yes is "ccd may have made its session", in each of the body\'s three such answers (review 5992 F4)', () => {
+    // (a) ws-add exited 0 and only the generation read failed: the session was made, and may be running.
+    const a = createLine(kept('the session was made but its generation could not be read', 'create', 'yes'));
+    expect(a).toBe(`The latest start's create step failed: its reason is not one this item names; ccd may have made its session (${ID}).`);
+    // (b) an account refusal that left a worktree but no registry row: no session exists.
+    const b = createLine(kept(CCD_LANE_LEFT_BEHIND, 'create', 'yes'));
+    expect(b).toBe(`The latest start's create step failed: the account was refused; ccd may have made its session (${ID}).`);
+    // (c) a lost answer re-read to a present row: whether ccd started it is not known.
+    const c = createLine(kept("ws-add's answer was lost: ws-add exited with an unmeasured code", 'create', 'yes', false));
+    expect(c).toBe(`The latest start's create step failed: ccd gave no answer; ccd may have made its session (${ID}).`);
+    for (const l of [a, b, c]) expectNoPrivateText(l);
   });
 
   it('a create that failed after ccd made the session says ccd made it, never that ccd could not create it (review 5982 F6)', () => {
@@ -122,10 +164,8 @@ describe('autoStartLastFailureOf: what the latest failed start was', () => {
     expect(createLine(kept('route exited 1: ccd: error: /<home>/x', 'set', 'yes')))
       .toBe(`ccd made the latest start's session (${ID}), but writing its account set failed.`);
     expect(createLine(kept('keep-awake exited 1', 'awake', 'yes'))).toBe(`ccd made the latest start's session (${ID}), but keeping it awake failed.`);
-    expect(createLine(kept('ws-add exited 2: ccd: error: overlord-a1b2c3d4: launch profile refused, no pane started (swap.log names the step)', 'create', 'yes')))
-      .toBe(`ccd made the latest start's session (${ID}) but did not start it: its launch profile was refused.`);
-    expect(createLine(kept("ws-add's answer was lost: ws-add did not run (timeout): /<home>/x", 'create', 'unknown')))
-      .toBe(`ccd's answer to the latest start's create (${ID}) was lost, so whether it made the session is not known: ccd answered an error.`);
+    expect(createLine(kept(CCD_REFUSAL, 'create', 'yes'))).toBe(`The latest start's create step failed: its launch profile was refused because `
+      + `an instruction file stands above the workspace; ccd may have made its session (${ID}).`);
     expect(createLine(kept('project-add exited 1: ccd: error: /<home>/projects', 'project', 'no')))
       .toBe(`The latest start (${ID}) failed before its session was made: the Overlord's project could not be made ready.`);
   });
@@ -233,7 +273,7 @@ describe('the pass names the latest failed start in the item its stop raises (#4
 
   const REFUSED_LINE = `ccd did not create the latest start's session (${NEW_ID}): its launch profile was refused because an instruction file stands above the workspace.`;
 
-  it('a start ccd refused before its session existed: the item names the server\'s phrase for ccd\'s refusal, and no path', async () => {
+  it('a start whose create the body answers made no: the item says ccd did not create it, in the server\'s phrase, and no path', async () => {
     const g = await passRig({ act: true });
     twoFailedBefore(g);
     (g.body as { create: unknown }).create = async () => { g.calls.push('create'); return { ok: false, detail: CCD_REFUSAL, created: 'no' }; };
@@ -258,17 +298,35 @@ describe('the pass names the latest failed start in the item its stop raises (#4
     expect(whys(g)).toEqual([`${AUTOSTART_FAILED_ITEM_WORDS.ceiling.why} ccd made the latest start's session (${NEW_ID}), but writing its account set failed.`]);
   });
 
-  it('a create ccd refused at the spawn, after its row existed: the item says ccd made the session but did not start it', async () => {
+  it('#4932\'s own case: ccd refuses at the spawn, after its row exists, so the body answers made yes, and the item says ccd may have made it', async () => {
+    // `_profile_refused` runs at the spawn, after the registry row is written; the body re-reads the row and answers `created: 'yes'`
+    // (review 5992 F5): this is the combination production gives the ticket's refusal.
     const g = await passRig({ act: true });
     twoFailedBefore(g);
-    const spawnRefusal = 'ws-add exited 2: ccd: error: overlord-12345678: launch profile refused, no pane started (swap.log names the step)';
-    (g.body as { create: unknown }).create = async () => { g.calls.push('create'); return { ok: false, detail: spawnRefusal, created: 'yes' }; };
+    (g.body as { create: unknown }).create = async () => { g.calls.push('create'); return { ok: false, detail: CCD_REFUSAL, created: 'yes' }; };
     const pass = startPassOf(g.deps);
     g.clock.t = T0;
-    expect(await pass()).toMatchObject({ verdict: { word: 'start' }, acted: { act: 'start', ok: false, detail: spawnRefusal } });
+    expect(await pass()).toMatchObject({ verdict: { word: 'start' }, acted: { act: 'start', ok: false, detail: CCD_REFUSAL } });
     g.clock.t = T0 + 1000;
     await pass();
-    expect(whys(g)).toEqual([`${AUTOSTART_FAILED_ITEM_WORDS.ceiling.why} ccd made the latest start's session (${NEW_ID}) but did not start it: its launch profile was refused.`]);
+    expect(whys(g)).toEqual([`${AUTOSTART_FAILED_ITEM_WORDS.ceiling.why} The latest start's create step failed: its launch profile was refused `
+      + `because an instruction file stands above the workspace; ccd may have made its session (${NEW_ID}).`]);
+    expectNoPrivateText(whys(g)[0]!);
+  });
+
+  it('a start whose ws-add answer was lost: the body\'s lost mark reaches the words, so the runner\'s text is never ccd\'s refusal (review 5992 F7)', async () => {
+    const g = await passRig({ act: true });
+    twoFailedBefore(g);
+    const lost = "ws-add's answer was lost: ws-add did not run (timeout): --wrapper refused — lane-a:limit";
+    (g.body as { create: unknown }).create = async () => { g.calls.push('create'); return { ok: false, detail: lost, created: 'unknown', lost: true }; };
+    const pass = startPassOf(g.deps);
+    g.clock.t = T0;
+    expect(await pass()).toMatchObject({ verdict: { word: 'start' }, acted: { act: 'start', ok: false, detail: lost } });
+    g.clock.t = T0 + 1000;
+    await pass();
+    expect(whys(g)).toEqual([`${AUTOSTART_FAILED_ITEM_WORDS.ceiling.why} The latest start's create step failed: ccd gave no answer; whether ccd `
+      + `made its session (${NEW_ID}) is not known.`]);
+    expectNoPrivateText(whys(g)[0]!);
   });
 
   it('a rebind whose create ccd refused: the item names the same phrase (the rebind arm keeps the create too)', async () => {
@@ -282,8 +340,7 @@ describe('the pass names the latest failed start in the item its stop raises (#4
     g.clock.t = T0 + 1000;
     await pass();
     const lines = whys(g);
-    expect(lines).toHaveLength(1);
-    expect(lines[0]).toContain(REFUSED_LINE);
+    expect(lines).toEqual([`${AUTOSTART_FAILED_ITEM_WORDS.ceiling.why} ${REFUSED_LINE}`]);
     expectNoPrivateText(lines[0]!);
   });
 

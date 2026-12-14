@@ -178,9 +178,11 @@ const warnFail = (id: string, err: unknown): void =>
 
 /** What the create answered: the first prompt's outcome, or the failure the door turns into its 502 (`fleetFailed`). A failure also
  *  says which step failed and whether ccd made the session (`made`, the drain's own `owes`), so the start lane's stop item can tell a
- *  create ccd refused from one that failed after the session existed (#4932, review 5982 F6); the doors read `detail` alone. */
+ *  create ccd refused from one that failed after the session existed (#4932, review 5982 F6); the doors read `detail` alone. `ran`
+ *  is false only for a `ws-add` that did not run or whose answer was lost (the body's `lost`), so `detail` is not ccd's answer
+ *  (review 5992 F7). */
 export type CreateBodyAnswer = { ok: true; prompted: boolean }
-  | { ok: false; detail: string; sessionId: string; step: CreateBodyStep; made: 'yes' | 'no' | 'unknown' };
+  | { ok: false; detail: string; sessionId: string; step: CreateBodyStep; made: 'yes' | 'no' | 'unknown'; ran: boolean };
 
 /** The create's steps after the pending row (designate's, and a rebind's for its new body, plan Task 6): the project, the named
  *  create, the generation bound, the set and the list, keep-awake on, then the first prompt (X4). Any failure from here ends the
@@ -193,7 +195,7 @@ export async function createBody(d: StartStepsDeps, c: { id: string; slug: strin
   /** Any failure after the row is written ends the attempt: record it, owe the stop of what may exist, drain, answer the failure.
    *  The id is stopped even when the row no longer names it (a retire that ran between the steps), so nothing runs with no row.
    *  `owes` is whether ccd may have made the body: `yes`, `no`, or `unknown` (a lost `ws-add` answer re-measured absent). */
-  const fail = async (detail: string, owes: 'yes' | 'no' | 'unknown', step: CreateBodyStep): Promise<CreateBodyAnswer> => {
+  const fail = async (detail: string, owes: 'yes' | 'no' | 'unknown', step: CreateBodyStep, ran = true): Promise<CreateBodyAnswer> => {
     // A `failPending` that throws (a busy database) must not skip the drain: the pending row then stands and the id is drained
     // from here, and a stop that fails retries the write once so the id lands on `stopsOwed` (review 2349 F7).
     // An `unknown` id is recorded owed and NEVER drained in this call (review 2366 N2, the Global Constraint): ccd may still be
@@ -215,7 +217,7 @@ export async function createBody(d: StartStepsDeps, c: { id: string; slug: strin
     if (!written && owes !== 'unknown' && drained.owed.includes(id)) {
       try { coord.failPending(id, 'create-failed', d.clock.wall(), true); } catch (err) { warnFail(id, err); }
     }
-    return { ok: false, detail, sessionId: id, step, made: owes };
+    return { ok: false, detail, sessionId: id, step, made: owes, ran };
   };
 
   const project = await body.ensureProject();
@@ -223,7 +225,7 @@ export async function createBody(d: StartStepsDeps, c: { id: string; slug: strin
   const profiled: RouteFields = { class: c.model, profile: 'overlord', profiledigest: launchDigestOf('overlord') };
   const route = d.kitRoute?.(profiled) ?? profiled;
   const made = await body.create(slug, id, verdict.wrapper, route, dec);
-  if (!made.ok) return fail(made.detail, made.created, 'create');
+  if (!made.ok) return fail(made.detail, made.created, 'create', made.lost !== true);
   const bound = coord.bindPendingGeneration(id, made.generation, d.clock.wall());
   if (!bound.ok) return fail(bound.reason === 'unmeasured' ? bound.detail : `the attempt is no longer pending (${bound.reason})`, 'yes', 'bind');
   const set = await body.writeSet(id, { poolset: verdict.poolset, acctorder: verdict.acctorder });

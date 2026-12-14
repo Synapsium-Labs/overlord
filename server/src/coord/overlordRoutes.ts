@@ -92,10 +92,12 @@ export type StopAnswer = { ok: true; absent: boolean } | { ok: false; detail: st
  *  marker it cannot read, or a lost answer, is `ok: false`. */
 export type KeepAwakeAnswer = { ok: true; foreign: readonly string[] } | { ok: false; detail: string };
 
-/** What the create learned: the incarnation, or why not and whether ccd may have made the session. `unknown` is read as `yes`. */
+/** What the create learned: the incarnation, or why not and whether ccd may have made the session. `unknown` is read as `yes`.
+ *  `lost`, as on `BodyAnswer`, marks a `ws-add` that did not run or whose answer was lost, so `detail` holds the runner's words,
+ *  never ccd's (review 5992 F7): the start lane's stop item never reads them as ccd's refusal. */
 export type CreateAnswer =
   | { ok: true; generation: string }
-  | { ok: false; detail: string; created: 'yes' | 'no' | 'unknown' };
+  | { ok: false; detail: string; created: 'yes' | 'no' | 'unknown'; lost?: true };
 
 /** The Overlord's body, as the doors need it: every ccd call, behind one port (declared by its consumer; ring L2). */
 export interface OverlordBody {

@@ -97,8 +97,10 @@ const AUTOSTART_KEBABS: ReadonlySet<string> = new Set(
 );
 /** The lane's own two words and every kebab word of its four maps (`shared/overlord-autostart.ts`): verdicts, stops, causes and
  *  gates, which the decider spells as literals and the lane's reading carries; none is sent as a refusal. With them, the words
- *  that name ccd's refusal of a create (`AUTOSTART_CREATE_REFUSAL_MAP`, below): each picks the stop item's server-worded phrase,
- *  never a refusal of this server's. The map is read at the call, not at load, since it is declared further down. */
+ *  that name why a create failed (`AUTOSTART_CREATE_REFUSAL_MAP`, below), each of which picks the stop item's phrase. Three are
+ *  new admissions: `instruction-file-above`, `profile-refused` and `no-answer`; `account-refused` and `slug-taken` were
+ *  admitted already, through the designation's and the programme door's words (review 5992 F9). The map is read at the call,
+ *  not at load, since it is declared further down. */
 export const isStartLaneKebab = (word: string): boolean =>
   Object.hasOwn(START_LANE_WORD_MAP, word) || AUTOSTART_KEBABS.has(word) || Object.hasOwn(AUTOSTART_CREATE_REFUSAL_MAP, word);
 
@@ -628,29 +630,35 @@ const CREATE_STEP_MAP: Readonly<Record<Exclude<CreateBodyStep, 'project' | 'crea
   bind: 'binding its generation', set: 'writing its account set', awake: 'keeping it awake',
 };
 
-/** Why ccd refused a create, in the server's words (#4932, review 5982 F1): a closed set, chosen from ccd's line by its fixed
- *  sentences, so the stop item never carries ccd's own text, which names a path, an account or a worktree. */
-export type AutoStartCreateRefusal = 'instruction-file-above' | 'profile-refused' | 'account-refused' | 'slug-taken' | 'other';
+/** Why a create failed, in the server's words (#4932, review 5982 F1): a closed set, chosen from ccd's line by its fixed
+ *  sentences, so the stop item never carries ccd's own text, which names a path, an account or a worktree. `no-answer` is a
+ *  `ws-add` that did not run or whose answer was lost, whose words are the runner's (review 5992 F7); `other` is every other
+ *  failure, ccd's own answer or the server's step around it (the generation read, a ccd without the create's capabilities), so
+ *  its phrase claims no answer of ccd's (review 5992 F4). */
+export type AutoStartCreateRefusal = 'instruction-file-above' | 'profile-refused' | 'account-refused' | 'slug-taken' | 'no-answer' | 'other';
 export const AUTOSTART_CREATE_REFUSAL_MAP: Readonly<Record<AutoStartCreateRefusal, string>> = {
   'instruction-file-above': 'its launch profile was refused because an instruction file stands above the workspace',
   'profile-refused': 'its launch profile was refused',
   'account-refused': 'the account was refused',
   'slug-taken': 'the workspace name is taken',
-  other: 'ccd answered an error',
+  'no-answer': 'ccd gave no answer',
+  other: 'its reason is not one this item names',
 };
-/** ccd's launch-profile refusal, as `_profile_refused` and the spawn's `die` print it after the session id: `ccd: error: <id>: launch
- *  profile refused: <why>` and `ccd: error: <id>: launch profile refused, no pane started …`. */
-const PROFILE_REFUSED = /ccd: error: \S+: launch profile refused(: |, )/;
+/** ccd's launch-profile refusal, as `_profile_refused` prints it after the session id: `ccd: error: <id>: launch profile refused:
+ *  <why>`. The spawn's `die` after it prints `ccd: <id>: launch profile refused, no pane started …`, with no `error:`; the body
+ *  keeps ccd's first line, which is `_profile_refused`'s, so that line alone reads `other` (review 5992 F5). */
+const PROFILE_REFUSED = /ccd: error: \S+: launch profile refused: /;
 /** `_profile_workspace`'s reason for an instruction file above the workspace (`a CLAUDE.md stands above the workspace: <path>`). */
 const INSTRUCTION_ABOVE = /ccd: error: \S+: launch profile refused: a CLAUDE\.md stands above the workspace/;
 
-/** The refusal word of ccd's line. The launch-profile family by its fixed sentence; the account and the slug by the workspace
- *  create's one reader of ccd's `ws-add` refusals (`classifyAddFailure`); anything else `other`. Pure. */
-export function autoStartCreateRefusalOf(detail: string): AutoStartCreateRefusal {
-  if (INSTRUCTION_ABOVE.test(detail)) return 'instruction-file-above';
-  if (PROFILE_REFUSED.test(detail)) return 'profile-refused';
-  const f = classifyAddFailure({ stderr: detail });
-  return f.kind === 'account-refused' ? 'account-refused' : f.kind === 'slug-taken' ? 'slug-taken' : 'other';
+/** The refusal word of a create's failure. Words that did not come from ccd (`ran` false) are `no-answer`, never read for a
+ *  refusal; ccd's own line by the launch-profile family's fixed sentence, then by the workspace create's one reader of ccd's
+ *  `ws-add` refusals (`classifyAddFailure`, handed `ran`); anything else `other`. Pure. */
+export function autoStartCreateRefusalOf(detail: string, ran: boolean): AutoStartCreateRefusal {
+  if (ran && INSTRUCTION_ABOVE.test(detail)) return 'instruction-file-above';
+  if (ran && PROFILE_REFUSED.test(detail)) return 'profile-refused';
+  const f = classifyAddFailure({ ran, stderr: detail });
+  return f.kind === 'account-refused' ? 'account-refused' : f.kind === 'slug-taken' ? 'slug-taken' : ran ? 'other' : 'no-answer';
 }
 
 /** A property of the start's report that is not `held`, read again: its state and the sandbox check's own detail. */
@@ -675,7 +683,8 @@ export type AutoStartLastFailure =
  *  (none, `retired`, `consent-off`) names none. Pure. */
 export function autoStartLastFailureOf(last: DesignationView['lastAttempt'], i: {
   readonly sandbox: readonly { readonly property: string; readonly state: 'held' | 'failed' | 'unmeasured'; readonly detail: string }[] | null;
-  readonly create: { readonly sessionId: string; readonly step: CreateBodyStep; readonly made: 'yes' | 'no' | 'unknown'; readonly detail: string } | null;
+  readonly create: { readonly sessionId: string; readonly step: CreateBodyStep; readonly made: 'yes' | 'no' | 'unknown'; readonly ran: boolean;
+    readonly detail: string } | null;
 }): AutoStartLastFailure | null {
   if (last === null || !FAILING_OUTCOMES.has(last.outcome)) return null;
   const sessionId = last.sessionId;
@@ -687,12 +696,15 @@ export function autoStartLastFailureOf(last: DesignationView['lastAttempt'], i: 
   if (last.outcome === 'create-failed') {
     const c = i.create?.sessionId === sessionId ? i.create : null;
     return { kind: 'create', sessionId, cause: c === null ? null
-      : { step: c.step, made: c.made, refusal: c.step === 'create' ? autoStartCreateRefusalOf(c.detail) : null } };
+      : { step: c.step, made: c.made, refusal: c.step === 'create' ? autoStartCreateRefusalOf(c.detail, c.ran) : null } };
   }
   return { kind: 'other', sessionId, outcome: last.outcome };
 }
 
-/** The create arm's sentence: whether ccd made the session, then why the create failed, in the server's words only. */
+/** The create arm's sentence: whether ccd made the session, then why the create failed, in the server's words only. At the create
+ *  step `yes` is the body's "ccd may have made the session" (`overlordRoutes.ts#CreateAnswer`): a create ccd answered with a zero
+ *  exit whose generation read failed, an account refusal that left a worktree but no row, and a lost answer re-read to a row all
+ *  answer it, so the sentence says "may have" (review 5992 F4). Only the bind, set and awake steps follow a made session. */
 function createFailureLine(id: string, c: Extract<AutoStartLastFailure, { kind: 'create' }>['cause']): string {
   if (c === null) return `The latest start's create (${id}) failed; why, and whether ccd made its session, were not kept.`;
   if (c.step === 'project') return `The latest start (${id}) failed before its session was made: the Overlord's project could not be made ready.`;
@@ -700,8 +712,8 @@ function createFailureLine(id: string, c: Extract<AutoStartLastFailure, { kind: 
   const why = AUTOSTART_CREATE_REFUSAL_MAP[c.refusal ?? 'other'];
   switch (c.made) {
     case 'no': return `ccd did not create the latest start's session (${id}): ${why}.`;
-    case 'yes': return `ccd made the latest start's session (${id}) but did not start it: ${why}.`;
-    case 'unknown': return `ccd's answer to the latest start's create (${id}) was lost, so whether it made the session is not known: ${why}.`;
+    case 'yes': return `The latest start's create step failed: ${why}; ccd may have made its session (${id}).`;
+    case 'unknown': return `The latest start's create step failed: ${why}; whether ccd made its session (${id}) is not known.`;
   }
 }
 
