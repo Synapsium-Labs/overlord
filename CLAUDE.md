@@ -837,6 +837,11 @@ while sign-in is dark) consults no box token and is session-gated when armed. Al
   refuses `auth-off` while sign-in is dark; the callback's flow must be the same console session's, and it answers a 303 to
   the Kit page with a word, never its query, a refusal of its account gate included (`signin=auth-off`). None is EXEMPT. They register from `server/src/kit/oauthRoutes.ts`, which the
   census checks against a hand-kept `KIT_OAUTH_DOORS` in both directions, outside the coordination-write counts.
+  The settings document's read, `GET /api/settings` (settings plan 2026-12-13, wave S1), is a dual-credential read in
+  `auth/gate.ts`'s EXEMPT table, the `GET /api/landing` shape: the console's Edit as JSON page reads it with a session, the
+  settings CLI will read it cookieless through `ccrc-api` with the box token (its `ccrc-api` row is wave S6's), and with
+  sign-in armed a caller holding neither is refused before any read. It writes nothing. It registers from `server/src/settings/routes.ts`, which the census checks against a
+  hand-kept `SETTINGS_DOORS` in both directions, outside the coordination-write counts and the lane totals.
   The credential gateway's two doors (Kit W4), `POST /api/gateway/tools` and `POST /api/gateway/call`, are box-token
   machine lanes: a launch's MCP gateway calls them through `ccrc-api` with the box token and its launch credential, each
   checks the token in its own `onRequest` before any body is read, and both sit in `auth/gate.ts`'s EXEMPT table. A

@@ -47,6 +47,7 @@ export const SETTINGS_INDEX_TEXT = {
     integrations: 'Linear keys and project linking, GitHub, and the folders, item links and default branches used by Docs.',
     overlord: 'The Overlord: start, rebind, restart or retire it, how far it acts alone, its model class and accounts, when it '
       + 'renews, and the facts it reads about each account.',
+    'edit-as-json': 'The whole settings document as text, to copy or save as a file.',
     // Polish wave 214: the Debug section's purpose line, the design note's (§2.3) words.
     debug: 'Measurements, test lanes and raw readings for developing ccrc. Nothing here is needed to run the fleet.',
   } satisfies Record<SettingsSectionId, string>,
@@ -529,6 +530,8 @@ export const SETTINGS_CARDS = {
       purpose: 'Names the relay checks outgoing text for. The list is never shown back.',
     },
   },
+  /** Settings plan S1 Task 5: Edit as JSON is one document and no cards; its words are `editAsJsonWords.ts`'s. */
+  'edit-as-json': {},
   /** Polish wave 214: Settings › Debug holds cards moved from Automation (shadowLanes, testbox, transcripts), Updates
    *  (boxSettings) and Security (approvalCensus). Each keeps its head under the key above that its component reads, so this
    *  list is empty: the page's order is `DebugSection.tsx`'s. */

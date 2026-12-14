@@ -91,7 +91,7 @@ advisory, every one ruled), and in fix round 2, after review 5931 (9 important, 
   Measured by what the page must do: copy out, paste in, and show each problem at its line and column. A `<textarea>`
   and the checker's `at` do all three, and S2's editor test pins each.
 - **Server `settings/**` is context K** (the plan's G11), with the reason written into S1. S1 adds the row to the
-  architecture spec's context table, and S2 and S4 add file rows for their new top-level and `coord/` files.
+  architecture spec's context table, and S2, S3 and S4 add file rows for their new top-level and `coord/` files.
 
 ## How the plan was checked
 
@@ -119,7 +119,8 @@ advisory, every one ruled), and in fix round 2, after review 5931 (9 important, 
      `resolveChange` with the defaults it reads, the required paste revision, `UNREADABLE`, and the planner's
      `unresolved` input.
   3. **Every spec departure numbered.** Re-read against the spec: ten departures, D-9650 to D-9659, each defined once;
-     the other gaps fill silences. No `D-TBD`.
+     the other gaps fill silences. No `D-TBD`. Settings S1's first fix round added an eleventh, D-9676 (review 5959's
+     F6).
   4. **Facts against `main`.** Every door body, owner, default, function name and test file the plan names was
      re-measured at `531b51092d`.
 - The three plan guards (`deviation-refs`, `anchors`, `citations`) pass on the committed tree.
@@ -127,8 +128,10 @@ advisory, every one ruled), and in fix round 2, after review 5931 (9 important, 
 
 ## Where the spec no longer matches `main`
 
-The plan's Table 2 lists twenty-four gaps, G1 to G24, each with the reading chosen. Ten readings depart from the spec,
-and each is a deviation in the plan:
+The plan's Table 2 lists twenty-five gaps, G1 to G25 (settings S1's first fix round added G25, which fills a silence),
+each with the reading chosen. Twelve of its rows depart from the spec, under ten deviations (D-9657 covers G4, G6 and
+G7); with D-9676, from the spec's Table 8, the plan departs from the spec eleven times, and each deviation is defined in
+the plan:
 
 - **D-9650:** the release mirror is a per-box key;
 - **D-9651:** the box op carries a compare-and-set, not a minted token;
@@ -145,7 +148,9 @@ and each is a deviation in the plan:
   already owns are added (`fleet.update.auto`, `.notify`, `.pinnedTag`, `decisionModel.ceilings.<row>`,
   `overlord.autoStart`); every other key keeps the spec's name, `overlord.accountPools` and the agent op
   `settings-write` included;
-- **D-9659:** a stale answer's list of what moved is unknown once that export's snapshot is gone; Apply still refuses.
+- **D-9659:** a stale answer's list of what moved is unknown once that export's snapshot is gone; Apply still refuses;
+- **D-9676** (settings S1's first fix round): marking a project public confirms, as making it private does, until S7 adds
+  a reversed direction.
 
 The spec's own corrections (Table 8's gate examples, its "retiring timing number" example, the census arms it lacks) go
 on the coordinator's ledger PR; this wave does not edit the spec.

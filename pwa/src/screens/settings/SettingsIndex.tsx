@@ -36,6 +36,7 @@ export const SECTION_ICON: Readonly<Record<SettingsSectionId, IconName>> = {
   integrations: 'network',
   // The Overlord place's own door icon, so the section and the place are drawn alike (one definition).
   overlord: OVERLORD_PLACE.icon,
+  'edit-as-json': 'file-text',
   // Debug (polish wave 214): measurement pages, test lanes and raw readings for developing ccrc.
   debug: 'folder-code',
 };

@@ -56,6 +56,7 @@ import type {
   DocsFoldersPathsResponse, DocsRangeFrameResponse, DocsRangePrepareResponse,
 } from '../../../shared/docs';
 import type { DocsSettings, DocsSettingsResponse } from '../../../shared/docsTracker';
+import type { SettingsDocument } from '../../../shared/settingsDoc';
 import type { DocsFolderLoaders } from '../docs/folderPage';
 import type { RangeLoader } from '../docs/range/readRange';
 import { artifactRefusalOf, type ArtifactAnswer, type ArtifactDoors } from '../docs/artifact/tier';
@@ -1244,6 +1245,10 @@ export function createApi(fetchImpl: typeof fetch = (...args) => fetch(...args))
      *  `settingsReadFailure`, a 503 `state-unmeasurable` as its own kind). Session-gated when armed, open dark; no
      *  box token. */
     collectLane: (opts?: ReadOpts) => getJson<CollectLaneView>('/api/coord/collect-lane', opts),
+    /** `GET /api/settings` (settings plan 2026-12-13, S1 Task 4): the settings document as the server composes it now,
+     *  `{ ok: true, document }`. Session-gated when armed, open dark; every non-2xx rejects with `ApiError`. Settings › Edit as
+     *  JSON reads it and shows `JSON.stringify(document, null, 2)`. */
+    settingsDocument: (opts?: ReadOpts) => getJson<{ readonly ok: true; readonly document: SettingsDocument }>('/api/settings', opts),
     /** `POST /api/coord/collect-lane`: `{choice}`, plus `confirm` only as the key a 409 `confirm-required` or
      *  `confirm-stale` answered with. The server decides the confirm, so a 409 rejects with `ApiError` like every
      *  non-2xx, and the section reads its body through `collectLanePostRefusal`. Session-gated when armed, open dark,
