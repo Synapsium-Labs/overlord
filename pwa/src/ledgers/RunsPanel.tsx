@@ -285,8 +285,13 @@ export function RunsPanel({
   const table = useMemo(() => runsTableOf(open, closedRuns), [open, closedRuns]);
   const [finishedOpen, setFinishedOpen] = useState<boolean | null>(null);
   const isOpen = finishedOpen ?? table.finishedStartsOpen;
+  // `shown` is the press count every paging decision reads, kept exactly as the base keeps it. `kept` is how many rows a cut-back of
+  // a settled press left on screen past it (rows that press drew from a reread's carry), so the rows drawn are the larger of the two
+  // and no drawn row is taken back, while the next page is still read at the press the base reads it (review 5900 F1).
   const [shown, setShown] = useState(FINISHED_FOLD);
-  const drawnFinished = isOpen ? table.finished.slice(0, shown) : [];
+  const [kept, setKept] = useState(0);
+  const drawUpTo = Math.max(shown, kept);
+  const drawnFinished = isOpen ? table.finished.slice(0, drawUpTo) : [];
   const [target, setTarget] = useState<RunSummary | null>(null);
   const byId = useMemo(() => new Map(sessions.map((s) => [s.id, s] as const)), [sessions]);
   const keep = useRef(onReload);
@@ -346,7 +351,12 @@ export function RunsPanel({
   // A CARRIED ROW MAKES NO PRESS ELIGIBLE (review 5899 K2). Whether a press waits on a page, and whether a press after a failed
   // page does nothing, are decided on the measured rows, as the auto-load is, so a press during a carry is taken or refused
   // exactly when the base took or refused it, and a taken press never brings a page read the base would not make.
-  const moreToCome = held !== null && (shown < table.finished.length || held.next !== null);
+  //
+  // A SETTLED PRESS IS CUT BACK AS THE BASE CUTS IT (review 5900 F1). A press settled by a failed page or a closed fold has its
+  // count cut back to the measured rows, as the base does, so every later press reads the next page when the base's does. Rows that
+  // press drew from a carry are not taken off the screen: `kept` holds them, so a later press draws only the rows past them and says
+  // that smaller count.
+  const moreToCome = held !== null && (drawUpTo < table.finished.length || held.next !== null);
   const waitingOnPage = isOpen && held !== null && held.next !== null && held.more !== 'failed' && shown > measuredRows;
   const [moreSaid, setMoreSaid] = useState<{ readonly n: number; readonly text: string } | null>(null);
   const saidCount = useRef(0);
@@ -391,7 +401,8 @@ export function RunsPanel({
     moreLeftFocused.current = false;
     pressedAt.current = null;
     if (pageFailed || !isOpen) {
-      setShown((n) => Math.min(n, Math.max(FINISHED_FOLD, heldCount)));
+      setShown((n) => Math.min(n, Math.max(FINISHED_FOLD, measuredRows)));
+      setKept(Math.min(drawUpTo, Math.max(FINISHED_FOLD, heldCount)));
       // The rows a press drew from what was held before its page failed stay drawn, and are said (review 5061 R3-F1).
       const drew = isOpen ? drawnCount - from : 0;
       sayMore(drew > 0 ? moreShownWords(drew) : null);

@@ -124,9 +124,11 @@ function useClosedWaves(slug: string, key: string, read: FindReader): { read: Cl
     if (held.epoch !== epoch.current) return;
     const { next } = held.read;
     const mine = held.epoch;
+    // A page lands only on the chain it was read from. The state's slug changes only by a first read, which is a newer chain, so
+    // the epoch check also keeps a page of another programme off it (review 5900 F2: a slug test here could never be the one deciding).
     const land = (r: (prev: Ok, carry: Carry | null) => { read: ClosedRead; carry: Carry | null }): void => {
       if (mine !== epoch.current) return;
-      setState((s) => (s.slug === slug && s.read.kind === 'ok' ? { ...s, ...r(s.read, s.carry) } : s));
+      setState((s) => (s.read.kind === 'ok' ? { ...s, ...r(s.read, s.carry) } : s));
     };
     land((p, carry) => ({ read: { ...p, more: 'reading' }, carry }));
     read({ program: slug, scope: 'closed', limit: CLOSED_PAGE, beforeAt: next.beforeAt, beforeId: next.beforeId }).then(

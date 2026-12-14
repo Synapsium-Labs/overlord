@@ -63,7 +63,7 @@
 // the press's passive settle stays there (synthetic, outside `act`; the base has no hand-off; human timing is unmeasured).
 import { afterEach, describe, expect, it } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { useState, type ReactNode } from 'react';
+import { Suspense, use, useState, type ReactNode } from 'react';
 import type { RunFindQuery, RunHit, RunSummary } from '../../shared/api';
 import { CLOSED_PAGE, useProgrammeRuns, type ProgrammeRunsView } from '../src/ledgers/ProgrammeRuns';
 import { RunsPanel } from '../src/ledgers/RunsPanel';
@@ -1099,6 +1099,33 @@ describe('the focus hand-offs', () => {
     expect(document.activeElement, 'the other control keeps the focus').toBe(outside);
   });
 
+  it('a focused Show more hidden and shown again by a suspending boundary is no removal: nothing moves the focus (review 5900 F2)', async () => {
+    // A boundary that suspends again hides what it shows and detaches its refs, and attaches them when it shows them again, so the
+    // button's ref sees it leave while it holds the focus and then come back.
+    const find = fakeFind();
+    function Gate({ wait }: { wait: Promise<void> | null }): ReactNode {
+      if (wait !== null) use(wait);
+      return null;
+    }
+    const tree = (wait: Promise<void> | null): ReactNode => (
+      <Suspense fallback={<p className="waiting">Waiting</p>}><Harness liveRuns={NO_LIVE} find={find.read} /><Gate wait={wait} /></Suspense>
+    );
+    const view = render(tree(null));
+    await answerOk(find.take(), OLD.slice(0, 50), cursorAt(OLD[49]!));
+    const button = more();
+    button.focus();
+    let release: () => void = () => {};
+    const wait = new Promise<void>((r) => { release = r; });
+    await act(async () => { view.rerender(tree(wait)); });
+    expect(document.querySelector('.waiting'), 'the boundary shows its fallback').not.toBeNull();
+    await act(async () => { release(); await wait; });
+    await act(async () => {});
+    expect(document.querySelector('.waiting'), 'the boundary shows the panel again').toBeNull();
+    expect(more(), 'the same Show more').toBe(button);
+    expect(document.activeElement, 'no hand-off ran').toBe(button);
+    expect(moreSaid()).toBe('');
+  });
+
   it('early branch, nothing focused (review 5900 F2): a live run folds the list while a press waits: the focus stays on the page', async () => {
     const find = fakeFind();
     const view = render(<Harness liveRuns={NO_LIVE} find={find.read} />);
@@ -1267,7 +1294,7 @@ describe('review 5900: a press that drew carried rows and settled early pages as
       'press 3: 170 drawn, "10 more finished runs shown"', //                                  base: 170, "20 more"
       'press 4: 190 drawn, "20 more finished runs shown"', //                                  base: the same
       'press 5: 200 drawn, "Reading more finished runs…"', //                                  base: the same
-      'press 5, its page lands: 210 drawn, "10 more finished runs shown"', //                  base: the same
+      'press 5, its page lands: 210 drawn, "20 more finished runs shown"', //                  base: the same
     ]);
   });
 
@@ -1308,7 +1335,7 @@ describe('review 5900: a press that drew carried rows and settled early pages as
       'press 3: 170 drawn, "10 more finished runs shown"', //                                  base: 170, "20 more"
       'press 4: 190 drawn, "20 more finished runs shown"', //                                  base: the same
       'press 5: 200 drawn, "Reading more finished runs…"', //                                  base: the same
-      'press 5, its page lands: 210 drawn, "10 more finished runs shown"', //                  base: the same
+      'press 5, its page lands: 210 drawn, "20 more finished runs shown"', //                  base: the same
     ]);
   });
 });
