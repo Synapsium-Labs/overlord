@@ -29,7 +29,9 @@ export const COLLECT_NEW_CLASS_ROWS_MAX = 5_000;
 /** The journal act the collector's rows carry. */
 export const COLLECT_NEW_CLASS_ACT = 'collect';
 /** A move back for these words, twice in the window, is a cause: something used the leaf, or its containment or identity
- *  could not be proven once it was in its slot (`ccd/ccd#_ws_collect_reprove`, and the removal's own refusal). */
+ *  could not be proven once it was in its slot (`ccd/ccd#_ws_collect_reprove`, and the removal's own refusal). A move back
+ *  for `rescue-kept` (a repository the removal could neither rescue nor archive) is no containment failure, so it is not
+ *  counted (operator, 2026-12-14): the root is kept and listed for the operator by the lane's terminal run instead. */
 const MOVED_BACK_WORDS: readonly string[] = ['in-use', 'containment-unproven'];
 const MOVED_BACK_TIMES = 2;
 const TITLE = 'Temp-root cleanup fell back to the strict rule';

@@ -44,6 +44,14 @@ describe('collectNewClassCause (L1)', () => {
     expect(collectNewClassCause([back(NOW - 2 * HOUR), back(NOW)], NOW - HOUR)).toBeNull();
   });
 
+  it('a move back for a failed rescue (`rescue-kept`) is its own word: known, and never counted (operator, 2026-12-14)', () => {
+    const kept = [1, 2, 3, 4].map((k) => back(NOW - k * 60_000, 'rescue-kept'));
+    expect(collectNewClassCause(kept, 0)).toBeNull();
+    expect(collectNewClassCause([...kept, back(NOW - HOUR)], 0)).toBeNull();
+    expect(collectNewClassCause([...kept, back(NOW - HOUR), back(NOW - 2 * HOUR, 'containment-unproven')], 0))
+      .toBe('a collection moved a temp root back after its move 2 times within a day (in-use, containment-unproven)');
+  });
+
   it('a refusal word the collector does not know is a cause at once; a known word is not', () => {
     expect(collectNewClassCause([row('refused', NOW, 'frobnicated')], 0))
       .toBe('ccd answered the temp-root collector with a word it does not know (frobnicated)');

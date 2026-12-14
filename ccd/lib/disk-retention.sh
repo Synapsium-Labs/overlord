@@ -643,7 +643,11 @@ _ws_scratch_rescue_run() {   # id main path -> `_ws_nested_rescue`'s answer for 
 # today's. An UNBORN repository has no history (its files are the leaf's like any other); a clean, pushed one is skipped
 # (`_ws_reclaim_foreign_clean`). A rescue that fails keeps the leaf (1); a clean check that could not be read, a walk
 # that did not finish, or more than WS_LEAF_RESCUE_MAX repositories to rescue keeps it unmeasured (2). Its caller runs
-# it under `_ws_reclaim_contained`, so no repository's hook or fsmonitor runs.
+# it under `_ws_reclaim_contained`, so no repository's hook or fsmonitor runs. A repository the G3 rescue cannot fetch
+# (any of its failure shapes: a shallow, partial, LFS or busy one, a broken fixture) is kept instead as a RAW ARCHIVE of its
+# git directory (`_ws_leaf_raw_archive`, below; operator ruling 2026-12-14). Only when that fails too does the leaf stay,
+# rc 1 with `_WS_LEAF_WORD=rescue-kept`: the collector's own refusal word for it, which the stop never counts as a
+# containment failure (`server/src/collectNewClassStop.ts`).
 WS_LEAF_RESCUE_MAX=64   # repositories one leaf's removal may rescue; more keeps the leaf, unmeasured
 _ws_leaf_rescue() {   # leaf -> 0 nothing to rescue, or every one rescued; 1 a rescue failed; 2 unmeasured (_WS_LEAF_WHY)
   [[ -n "${_WS_LEAF_RESCUE-}" ]] && _ws_nested_rescue_live || return 0
@@ -662,9 +666,32 @@ _ws_leaf_rescue() {   # leaf -> 0 nothing to rescue, or every one rescued; 1 a r
     (( rc != 2 )) || { rm -f "$outf"; _WS_LEAF_WHY="$_WS_FOREIGN_WHY — nothing under $leaf was removed"; return 2; }
     (( ++k <= WS_LEAF_RESCUE_MAX )) || { rm -f "$outf"; _WS_LEAF_WHY="$leaf holds more than $WS_LEAF_RESCUE_MAX repositories with history on none of their remotes — nothing under it was removed"; return 2; }
     _ws_nested_rescue "$main" "$n" "refs/ccrc/attic/$id/tmproot/$run/$(_ws_hex "$rel")" "$id" "$run" "$rel/" \
-      || { rm -f "$outf"; _WS_LEAF_WHY="$RECLAIM_PIN_WHY ($RECLAIM_PIN_WORD) — nothing under $leaf was removed"; return 1; }
+      || _ws_leaf_raw_archive "$n" "$id" "$run" "$(_ws_hex "$rel")" \
+      || { rm -f "$outf"; _WS_LEAF_WORD='rescue-kept'; _WS_LEAF_WHY="$_WS_RAW_WHY, after $RECLAIM_PIN_WHY ($RECLAIM_PIN_WORD) — nothing under $leaf was removed"; return 1; }
   done < "$outf"
   rm -f "$outf"
+}
+# THE RAW ARCHIVE (operator ruling 2026-12-14). A repository the rescue above could not fetch is kept as a gzipped tar of
+# its git directory, at `$REG/tmproot-attic/<id>/<run>/<pathhex>.<epoch>.<pid>.tar.gz` (named as the attic refs are), the
+# file 0600 in directories this uid made 0700, and only when that directory measures at most WS_LEAF_RAW_MAX_KB (`du`).
+# The tar is written under a dot name, listed back (`tar -t`) and non-empty before it takes its name, and only then may
+# the removal go on. FAIL-CLOSED: a size that cannot be measured, one over the cap, an attic that is a link, not a
+# directory or not this uid's, and any tar or rename error answer 1 (`_WS_RAW_WHY`), and the leaf stays. RETENTION: each
+# write first deletes the archives (and any half-written `.tmp` a crash left) older than WS_LEAF_RAW_KEEP_DAYS
+# (`find -mtime +30`) and the directories that leaves empty; nothing else sweeps them. NOT IN IT: the working tree (its uncommitted files go with the leaf), objects an
+# `alternates` file borrows, and the files of a linked worktree outside the leaf, whose git directory this was.
+WS_LEAF_RAW_MAX_KB=51200   # 50 MiB, the largest git directory kept raw
+WS_LEAF_RAW_KEEP_DAYS=30
+_ws_leaf_raw_archive() {   # repo id run pathhex -> 0 its git directory archived and read back; 1 not, the leaf stays (_WS_RAW_WHY)
+  local n="$1" top="$REG/tmproot-attic" d="$REG/tmproot-attic/$2/$3" kb tmp
+  kb=$(du -skx -- "$n/.git" 2>/dev/null | cut -f1) && [[ "$kb" =~ ^[0-9]+$ ]] || { _WS_RAW_WHY="the size of the git directory at $n could not be measured, so it was not archived"; return 1; }
+  (( kb <= WS_LEAF_RAW_MAX_KB )) || { _WS_RAW_WHY="a git directory of $(( kb / 1024 )) MiB, over the $(( WS_LEAF_RAW_MAX_KB / 1024 )) MiB a raw archive keeps, stands at $n"; return 1; }
+  [[ -L "$top" || ! -d "$top" ]] || find -P "$top" -xdev -mindepth 1 \( -type f \( -name '*.tar.gz' -o -name '.*.tmp' \) -mtime +"$WS_LEAF_RAW_KEEP_DAYS" -delete \) -o \( -type d -empty -delete \) 2>/dev/null
+  [[ ! -L "$top" ]] && (umask 077 && mkdir -p -- "$d") 2>/dev/null && [[ -O "$top" && -d "$d" && ! -L "$d" && -O "$d" ]] \
+    || { _WS_RAW_WHY="the attic $d could not be made, or is not this uid's own directory"; return 1; }
+  tmp="$d/.$4.$$.tmp"
+  (umask 077 && tar -czf "$tmp" --one-file-system -C "$n" .git) 2>/dev/null && tar -tzf "$tmp" >/dev/null 2>&1 && [[ -s "$tmp" ]] \
+    && mv -- "$tmp" "$d/$4.$(date +%s).$$.tar.gz" || { rm -f -- "$tmp"; _WS_RAW_WHY="the git directory at $n could not be archived into $d and read back"; return 1; }
 }
 # The collector's project (§4.1.1): read from the id's tombstone, and only when its `childOf` is the witness's run, so a
 # later incarnation's tombstone never names an earlier one's project. Prints "<main> <id> <run>", or nothing.
