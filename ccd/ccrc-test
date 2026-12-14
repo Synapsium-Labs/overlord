@@ -275,7 +275,7 @@ _tstrip() {   # <word>... -> TW: the words from the command word on; TSR=1 when 
         i=$((i + 1))
         while ((i < n)); do
           case "${TW[i]}" in
-            -u|-C|--unset|--chdir) i=$((i + 2)) ;;
+            -u|-C|-a|--unset|--chdir|--argv0) i=$((i + 2)) ;;
             -*) i=$((i + 1)) ;;
             *) [[ "${TW[i]}" =~ ^[A-Za-z_][A-Za-z0-9_]*= ]] && i=$((i + 1)) || break ;;
           esac
@@ -284,7 +284,9 @@ _tstrip() {   # <word>... -> TW: the words from the command word on; TSR=1 when 
         i=$((i + 1))
         while ((i < n)); do
           case "${TW[i]}" in
-            -n|-c|-s|-k|--signal|--kill-after) i=$((i + 2)) ;;
+            # stdbuf's three modes, nice's adjustment and ionice's class and level take a value too (review 5980 F2).
+            -n|-c|-s|-k|--signal|--kill-after|-i|-o|-e|--input|--output|--error|--adjustment|--class|--classdata)
+              i=$((i + 2)) ;;
             -*) i=$((i + 1)) ;;
             *) break ;;
           esac
@@ -359,21 +361,21 @@ _tstrip() {   # <word>... -> TW: the words from the command word on; TSR=1 when 
   done
   TW=("${TW[@]:i}")
 }
-# One line per simple command in a shell string, its words joined by US (octal 037), quotes removed. A word is cut at
-# blanks outside quotes; a command at `;`, `&`, `|`, a newline, `(`, `)`, a backquote and `$(`, outside single quotes, so
-# a command substitution is read as a command of its own. A redirection and its target are dropped, and so is a comment.
-# Not a shell: an accident guard's reader, which errs towards reading a command (heavy) rather than missing one.
 _tfdword() {   # <word, unquoted> -> 0 when bash reads it, right before `<` or `>`, as a descriptor and not as a word
   # Measured on bash 5.3 (review 5969 root hunt): a digit run whose value fits an int, leading zeros not counted
   # (`00000000000000000002>` is descriptor 2, `2147483648>` is a word), and `{name}` or `{name[…]}` (`{9x}` is a word).
   local v="$1"
   if [[ "$v" =~ ^[0-9]+$ ]]; then
     while ((${#v} > 1)) && [ "${v:0:1}" = 0 ]; do v="${v:1}"; done
-    ((${#v} < 10)) || { ((${#v} == 10)) && [[ "$v" < 2147483648 ]]; }
+    ((${#v} < 10)) || { ((${#v} == 10)) && ((10#$v < 2147483648)); }
     return
   fi
   [[ "$v" =~ ^\{[A-Za-z_][A-Za-z0-9_]*(\[[^]]*\])?\}$ ]]
 }
+# One line per simple command in a shell string, its words joined by US (octal 037), quotes removed. A word is cut at
+# blanks outside quotes; a command at `;`, `&`, `|`, a newline, `(`, `)`, a backquote and `$(`, outside single quotes, so
+# a command substitution is read as a command of its own. A redirection and its target are dropped, and so is a comment.
+# Not a shell: an accident guard's reader, which errs towards reading a command (heavy) rather than missing one.
 _tsegments() {   # <string>
   local s="$1" i n=${#1} c q="" back="" w="" have=0 wq=0 skip=0 seg="" US=$'\037'
   for ((i = 0; i < n; i++)); do
@@ -408,7 +410,7 @@ _tsegments() {   # <string>
         if [ "$c" = '&' ] && [[ "${s:i+1:1}" == [0-9-] ]]; then
           while ((i + 1 < n)) && [[ "${s:i+1:1}" == [0-9-] ]]; do i=$((i + 1)); done
           # `>&2x` is the file `2x`: a target that goes on after its digits is one word, dropped whole.
-          ((i + 1 >= n)) || [[ "${s:i+1:1}" == [[:blank:]\;\&\|\(\)\<\>$'\n'] ]] || skip=1
+          ((i + 1 >= n)) || [[ "${s:i+1:1}" == [[:blank:]\;\&\|\(\)\<\>] || "${s:i+1:1}" == $'\n' ]] || skip=1
         else skip=1; fi
         continue ;;
       ' '|$'\t'|';'|'&'|'|'|$'\n'|'('|')'|'`') ;;
@@ -991,16 +993,62 @@ _targs_cmd() {   # TA_W, TA_S, TA_K (one command's words, starts, kinds) -> TA_M
   esac
   return 0
 }
+_tfndef() {   # <line, its bodies masked> -> 0 when a word stands before an unquoted `(` in one of its commands
+  # A word before `(` names a function (`echo() { … }`, `grep () ( … )`): bash then runs it for that name on the rest of
+  # the line, and a mask of its operands would mask what the body does with them (review 5969 hunt). Read before
+  # `_targs` gives up on a line holding `$(`, `$'` or a backquote, so the refusal holds there too (review 5980 F6).
+  # It follows quotes, `$'…'`, backslashes, comments and the commands inside `$( )` and backquotes, at any depth inside
+  # double quotes; `$(` and a `(` with no word before it (a subshell, `((`) open no function. In doubt (a quote left
+  # open), it answers that one stands, and `_targs` refuses the mask.
+  local m="$1" n=${#1} i=0 j c st="" have=0
+  while ((i < n)); do
+    c="${m:i:1}"
+    if [ "${st: -1}" = d ]; then
+      case "$c" in
+        '\') i=$((i + 1)) ;;
+        '"') st="${st%?}"; have=1 ;;
+        '`') st+=b; have=0 ;;
+        '$') if [ "${m:i+1:1}" = '(' ]; then st+=c; have=0; i=$((i + 1)); fi ;;
+      esac
+      i=$((i + 1)); continue
+    fi
+    case "$c" in
+      "'") j=$((i + 1)); while ((j < n)) && [ "${m:j:1}" != "'" ]; do j=$((j + 1)); done
+           ((j < n)) || return 0
+           have=1; i=$j ;;
+      '"') st+=d; have=1 ;;
+      '\') [ "${m:i+1:1}" = $'\n' ] || have=1; i=$((i + 1)) ;;
+      '$') case "${m:i+1:1}" in
+             '(') st+=c; have=0; i=$((i + 1)) ;;
+             "'") j=$((i + 2))
+                  while ((j < n)) && [ "${m:j:1}" != "'" ]; do [ "${m:j:1}" != '\' ] || j=$((j + 1)); j=$((j + 1)); done
+                  ((j < n)) || return 0
+                  have=1; i=$j ;;
+             *) have=1 ;;
+           esac ;;
+      '`') if [ "${st: -1}" = b ]; then st="${st%?}"; have=1; else st+=b; have=0; fi ;;
+      '(') ((have == 0)) || return 0 ;;
+      ')') if [ "${st: -1}" = c ]; then st="${st%?}"; have=1; else have=0; fi ;;
+      '&') [ "${m:i+1:1}" = '>' ] || have=0 ;;
+      ';'|'|'|$'\n') have=0 ;;
+      '#') if ((i == 0)) || [[ "${m:i-1:1}" == [[:blank:]\;\&\|\(\)] || "${m:i-1:1}" == $'\n' ]]; then
+             while ((i + 1 < n)) && [ "${m:i+1:1}" != $'\n' ]; do i=$((i + 1)); done
+           else have=1; fi ;;
+      [[:blank:]]|'<'|'>') ;;
+      *) have=1 ;;
+    esac
+    i=$((i + 1))
+  done
+  return 1
+}
 _targs() {   # TB_MASK -> TB_MASK, its literal quoted words at a data position (`_targs_cmd`) made `_` too
   local m="$TB_MASK" n=${#TB_MASK} i=0 j c st redir=0 other sq dq lit k
   local -a TA_W=() TA_S=() TA_K=() TA_M=() cut=()
+  ! _tfndef "$m" || return 1
   case "$m" in *'$('*|*"\$'"*|*'`'*) return 0 ;; esac
   while ((i <= n)); do
     c="${m:i:1}"
     if ((i == n)) || [[ "$c" == [\;\|\(\)$'\n'] ]] || { [ "$c" = '&' ] && [ "${m:i+1:1}" != '>' ]; }; then
-      # A word before `(` names a function (`echo() { … }`, `grep () ( … )`): bash then runs it for that name on the
-      # rest of the line, and a mask of its operands would mask what the body does with them (review 5969 hunt).
-      [ "$c" != '(' ] || ((${#TA_W[@]} == 0)) || return 1
       _targs_cmd || return 1
       for k in "${TA_M[@]}"; do cut+=("${TA_S[k]}:${#TA_W[k]}"); done
       TA_W=() TA_S=() TA_K=() redir=0
