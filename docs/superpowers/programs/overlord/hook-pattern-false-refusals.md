@@ -29,7 +29,7 @@ and nothing is relaxed. It never guesses toward "inert".
 
 - **Strict policy** (`_tquiet`): every command on the line is one of these, by its plain name: `echo`, `printf`,
   `cat`, `tee`, `grep`, `egrep`, `fgrep`, `rg`, `jq`, `wc`, `head`, `tail`, `sort`, `uniq`, `cut`, `tr`, `ls`, `pwd`,
-  `cd`, `mkdir`, `touch`, `true`, `false`, `:`, `test`, `[`, `[[`, `date`, `sleep`, the box client (`ccrc-api`,
+  `cd`, `mkdir`, `touch`, `true`, `false`, `:`, `date`, `sleep`, the box client (`ccrc-api`,
   `overlord-api`), `git` by one of 23 subcommands (`commit`, `tag`, `log`, `show`, `diff`, `status`, `add`, `rev-parse`,
   `rev-list`, `ls-files`, `ls-tree`, `cat-file`, `hash-object`, `branch`, `merge-base`, `merge-tree`, `notes`,
   `describe`, `shortlog`, `blame`, `for-each-ref`, `show-ref`, `symbolic-ref`), and `gh` by one of 9 (`pr`, `issue`,
@@ -69,8 +69,8 @@ and nothing is relaxed. It never guesses toward "inert".
   holding `e` or `f` (for jq, `f`): such an option makes the operand a file the program reads, so the mask is refused.
 - **A line that may write a file and also runs git, gh or the box client** is refused whole (`_twrite_run`). Git runs
   programs that its config, attributes and hooks name, gh runs those its config names, and the client is a file on disk
-  the same line can overwrite and then run. The check reads the text and leans toward "writes": every `>` except a
-  duplication or `/dev/null`, and every `tee` and `uniq`.
+  the same line can overwrite and then run. The check reads the text with its quotes and backslashes off, as the policy
+  reads a word, and leans toward "writes": every `>` except a duplication or `/dev/null`, and every `tee` and `uniq`.
 - **Two arms are never relaxed**: the approval surface, which refuses names in prose by design, and the prune row,
   which keeps its own text model and pinned cases. The hook reads both exclusions on the same normalised text the
   approval row reads (quotes, backslashes, `$` and newlines removed), so a split spelling of either name is never
@@ -96,11 +96,12 @@ dispatched child:
 | file | rows | what it holds |
 |---|---|---|
 | `must-allow.json` | 35 | false refusals: test 6, account 20, verb 6, quiz 2, gateway 1. Each row records what main answered. |
-| `must-deny.json` | 170 | evasions that would run or read the guarded thing: test 18, account 129, verb 9, quiz 3, gateway 2, build 1, prune 5, approval surface 3. Each is refused on main by the arm it names. 12 rows are ones the mask does mask, where the guarded part sits outside every masked region (or, for the surface and prune rows, where the hook never asks). |
+| `must-deny.json` | 180 | evasions that would run or read the guarded thing: test 18, account 139, verb 9, quiz 3, gateway 2, build 1, prune 5, approval surface 3. Each is refused on main by the arm it names. 12 rows are ones the mask does mask, where the guarded part sits outside every masked region (or, for the surface and prune rows, where the hook never asks). |
 | `gaps.json` | 9 | evasions main already lets through, unchanged and never masked. |
 
-Fix round 1 added 66 must-deny rows and one must-allow row, `git -C sub commit -m '…'`. The reviewed tip `c72813bc8e`
-allowed 58 of the 66. The other eight it already refused: `account/ansi-octal-word`; `sort --debug`, `git grep -f -`,
+Fix round 1 added 76 must-deny rows and one must-allow row, `git -C sub commit -m '…'`. The reviewed tip `c72813bc8e`
+allowed 62 of the 76. Of the other fourteen, six are the second security review's rows (below) that an older layer
+already refused; the other eight it already refused: `account/ansi-octal-word`; `sort --debug`, `git grep -f -`,
 `git fetch --stdin` and `git commit -m -m`, pinned now as the review asked; the two `subst-cat-second-delimiter` rows,
 which pin this round's own exception (a command after the body's first delimiter line, inside the same `$(…)`, is never
 stepped over); and `prune/heredoc-split-worktree`, which pins the prune exclusion's normalised reading. The suite also holds a table-driven
@@ -116,8 +117,8 @@ hunt below added the rest.
 ## Measured before and after
 
 - **Before (main, `1f4c44aae8` for the round-1 rows):** all 35 must-allow rows refused for at least one caller (the
-  verb rows for the child only, the rest for both); all 170 must-deny rows refused by the arm they name.
-- **After:** all 35 must-allow rows allowed for both callers; all 170 must-deny rows refused by the same arm for both
+  verb rows for the child only, the rest for both); all 180 must-deny rows refused by the arm they name.
+- **After:** all 35 must-allow rows allowed for both callers; all 180 must-deny rows refused by the same arm for both
   callers; all 9 gaps unchanged. A full corpus of about 100 rows, plus the hunt rows, moved only must-allow rows.
 - **The prune fixtures** (`prune-deny/must-deny.json`, 123 rows) stay refused by the prune row with the mask live, and
   its must-allow rows stay allowed.
@@ -229,6 +230,19 @@ An automated security review of the round's work then found that the scanner too
 or a form feed before `#` as a word break, as `[[:space:]]` does, while bash keeps them in the word: `echo a<CR>#${_@P}`
 expands, and the scanner skipped it as a comment. Bash's real separators are now the only ones read, and three rows pin
 it (refused on main, allowed by the reviewed tip and by the round's first build).
+
+A second automated review, of the round's first commit, found two more:
+
+- **The write-then-run check read the raw text** while the policy reads words with their quotes off, so `g''it status`,
+  `g\it status` or `t''ee` after a write to git's config, and `~/.local/bin/ccrc''-api` after a write over the client,
+  passed: the policy took them for `git`, `tee` and the client, and `_twrite_run` did not. It now reads the text with
+  its quotes and backslashes off. Six rows pin it; four were allowed by the reviewed tip and by that commit.
+- **`test`, `[` and `[[` read a variable's value as arithmetic** (`-v`, and `[[`' number comparisons), where an array
+  subscript runs a substitution, so `echo 'a[$(…)]'; [[ 1 -eq _ ]]` runs the echoed text through `$_` (measured on bash
+  5.3: `[[ … -eq x ]]`, `[[ -v 'a[x]' ]]`, `test -v` and `[ -v` run it; `test … -eq` and `printf %d` do not). The lines
+  the review gave were already refused, because a line holding `$(` (in any quotes) masks no argument and `_tbodies`
+  refuses any backquote; all three are dropped from the strict list anyway, as one more layer. Four rows pin the
+  verdict.
 
 ## The evasion hunt
 

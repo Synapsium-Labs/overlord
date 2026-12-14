@@ -607,7 +607,9 @@ _tquiet() {   # <command> [<arg>...] -> 0 when the strict policy clears it: it r
     *) for a in "${@:2}"; do [[ "$a" != *"$TSUB"* ]] || return 1; done ;;
   esac
   case "$p" in
-    echo|cat|tee|grep|egrep|fgrep|jq|wc|head|tail|uniq|cut|tr|ls|pwd|cd|mkdir|touch|true|false|:|test|'['|'[[' \
+    # Not `test`, `[` or `[[`: their `-v` and `[[`' number comparisons read a variable's value as arithmetic, where a
+    # subscript runs a substitution (`echo 'a[$(…)]'; [[ 1 -eq _ ]]` runs the masked text through `$_`).
+    echo|cat|tee|grep|egrep|fgrep|jq|wc|head|tail|uniq|cut|tr|ls|pwd|cd|mkdir|touch|true|false|: \
       |date|sleep|ccrc-api|overlord-api) return 0 ;;
     printf) _tplain "${@:2}" && [[ "${2:-}" != -v* ]]; return ;;
     sort)
@@ -943,7 +945,9 @@ _twrite_run() {   # <line, its bodies masked> -> 0 when it may write a file and 
   # written to one of them on the same line is run by that line. The box client is a file too, run by its path: a write
   # over it and its run on one line run the body (review 5938 F4). Read on the text, in doubt toward "writes": every `>`
   # is a write but a duplication and `/dev/null`, `tee` and `uniq` always are, and any of the three anywhere counts.
-  local m="$1" w='(^|[^[:alnum:]_.-])' e='([^[:alnum:]_.-]|$)'
+  # The text is read with its quotes and backslashes off, as the policy reads a word: `g''it`, `"gh"` and `t\ee` are
+  # the programs they spell.
+  local m="${1//[\'\"\\]/}" w='(^|[^[:alnum:]_.-])' e='([^[:alnum:]_.-]|$)'
   [[ "$m" =~ ${w}(git|gh|ccrc-api|overlord-api)${e} ]] || return 1
   m="${m//>>\/dev\/null/}"; m="${m//>\/dev\/null/}"; m="${m//> \/dev\/null/}"; m="${m//>&[0-9]/}"
   [[ "$m" == *'>'* || "$m" =~ ${w}(tee|uniq)${e} ]]
