@@ -163,6 +163,7 @@ is a deviation (section "Deviations found"). The rest only fill a silence.
 | G22 | A stale answer whose snapshot is gone | The answer's `moved` is `null`, unknown, once the revision's snapshot has left the held map or the server has restarted. Apply still refuses `stale`: only the list is unknown, never the guard (D-9659) |
 | G23 | A paste with no `revision` | Refused `revision-missing`: the spec's rule that Apply refuses a document whose revision is not the live one, read plainly. `SettingsPaste.revision` is required. Only a `SettingsChanges` body is guarded per key instead. Fills a silence |
 | G24 | A value Export cannot read | Written `{"unreadable":true}`, with its path listed under `measured.unreadable`; that shape is refused in a paste. `null` keeps its one meaning, the default (spec Table 3). Fills a silence |
+| G25 | The Overlord's account set in the document (S7's writer) | The designation stores `{pools, untagged}`. `overlord.accountPools` exports the named pools whenever the set holds any, untagged or not, and `"auto"` only for an untagged set with no named pools. A pasted list sets `pools` and leaves `untagged` as stored (carry 5924-r3 F8(c)), so the list Export shows is the list a paste round-trips (S1 as built, review 5952's F8). Fills a silence |
 
 *Table 2. Gaps and the readings chosen.*
 
@@ -210,7 +211,7 @@ Files more than one wave touches, and how they meet:
 |---|---|---|
 | `server/src/server.ts` | S1, S2, S3, S4, S6, S7, S8 | S1 and S2 register routes. Each writer wave adds one `register…Writers` call line of its own, and S4 also lifts the two pool doors' acts out of it. Parallel waves (S3, S4, S6, S7) conflict at most on adjacent call lines: the second to land merges `main` |
 | `server/src/coord/routes.ts` | S2 (roll idle), S3 | In order |
-| `server/src/settings/readings.ts` | S1, S6 | In order |
+| `server/src/settings/readings.ts` | S1, S2, S3, S4, S6 | Each writer wave adds its owners' readers in their own section of `gatherReadings` (D-9665). S3, S4 and S6 run side by side, so the second to land merges `main` |
 | `server/src/settings/routes.ts` | S1, S6 | In order: S1 registers `GET /api/settings` and the held snapshots; S6 reads them for its CLI |
 | `shared/switches.ts`, `server/test/switches.test.ts` | S2 | One wave |
 | `pwa/src/lib/api.ts`, `pwa/src/screens/settings/EditAsJsonSection.tsx`, `pwa/src/screens/settings/editAsJsonWords.ts` | S1, S2 | In order: S1 makes the page read only, S2 adds Paste, Check and Apply |
@@ -339,10 +340,11 @@ export interface SettingsApplyAnswer { readonly lines: readonly ApplyLine[]; rea
 (`revision-missing`), every key known to the catalogue, each value's shape, `{"unreadable":true}` refused in a paste,
 `secrets.*` status only, and no string value that `redactCount` counts as a secret. It never echoes a value.
 
-`resolveChange` turns a `null` into the entry's default: a `value` entry's literal, a `switch` entry's row default from
-`SWITCHES`, a `box` entry's default from `defaults` (a box that cannot answer gives `unmeasured`, and the line is refused
-`unmeasured`), and an `auto` entry's `{clear:true}`, which its writer turns into its own act (for a box key, the line is
-removed from `ccrc.env`). A resolved change whose value equals the live one is dropped: it plans no line.
+`resolveChange(change, entry)` turns a `null` into the entry's default: a `value` entry's literal, a `switch` entry's row
+default from `SWITCHES`, and an `auto` entry's `{clear:true}` (for `null` and for `"auto"` alike), which its writer turns
+into its own act (for a box key, the line is removed from `ccrc.env`, so the sized layer or the built-in default answers
+again). It reads no box default, so nothing it answers is unmeasured (review 5935's F4, as built in S1). A resolved change
+whose value equals the live one is dropped: it plans no line.
 
 **Two guards against a moved key, and which body each governs.**
 - A paste (`SettingsPaste`) carries the revision of the export it came from. Apply refuses the whole paste `stale` when
@@ -389,13 +391,13 @@ nested inside another (`CoordMutex.run` is not re-entrant). A box round trip (S6
 inside a hold.
 
 **`server/src/settings/planner.ts` (S2; L1, K).**
-`planSettings(input: { live: SettingsDocument; body: SettingsPaste | SettingsChanges; changes: readonly ResolvedChange[]; unresolved: ReadonlyMap<string, string>; written: ReadonlySet<string>; checks: ReadonlyMap<string, OwnerCheck>; stepUps: ReadonlyMap<string, boolean>; held: (revision: string) => SettingsDocument | null; authority: AuthorityView; decisionRows: DecisionRowsView }): SettingsPlan`
+`planSettings(input: { live: SettingsDocument; body: SettingsPaste | SettingsChanges; changes: readonly ResolvedChange[]; written: ReadonlySet<string>; checks: ReadonlyMap<string, OwnerCheck>; stepUps: ReadonlyMap<string, boolean>; held: (revision: string) => SettingsDocument | undefined; authority: AuthorityView; decisionRows: DecisionRowsView }): SettingsPlan`
 and `applyOrder(plan: SettingsPlan): readonly PlanLine[]` (narrowing first, then the rest, each group in catalogue order).
 The catalogue lists `overlord.modelClass` and `overlord.accountPools` before `overlord.running`, so a paste that changes
 them and starts the Overlord applies them first, and designate reads them live (S7).
-L4 takes the changes (`changesOf` for a paste, the body's own for a changes file), resolves each with `resolveChange` and
-the box defaults it read (`unresolved` holds the paths that answered `unmeasured`), and gathers `checks` and `stepUps` by
-calling each writer on the resolved change; the writers' deciders are the owners' L1 rules. The planner decides on
+L4 takes the changes (`changesOf` for a paste, the body's own for a changes file), resolves each with
+`resolveChange(change, entry)`, which reads no default from a box, and gathers `checks` and `stepUps` by calling each
+writer on the resolved change; the writers' deciders are the owners' L1 rules. The planner decides on
 those verdicts and makes no call of its own. It decides a line in this order: the class from the catalogue and the
 direction, then the writer. A `confirm` line with no writer plans `do-it-there` with `stepUp` still shown, and Apply
 reports it `skipped` with its place, never drops it.
@@ -437,6 +439,15 @@ through the real writer.
 section, row and `go-settings-*` lists), `pwa/src/lib/api.ts`, `server/test/box-token-census.test.ts`, `CLAUDE.md`,
 `docs/manual/README.md` (the auth paragraph and its dual-credential reads), `docs/superpowers/specs/2026-08-10-architecture-ddd-clean-solid.md`
 (the K row gains `settings/**`), the new tests below.
+
+As built (review 5952's F23), S1 also changed files this list did not name, each under one of the wave's claims:
+- the console's source: `pwa/src/fleet/settingsText.ts`, `pwa/src/screens/settings/SettingsFrame.tsx`, `sectionStatus.ts`
+  and `settings.css` (the page's section id, and the document box's three-floor minimum);
+- the console's pin tests: `pwa/test/app.test.tsx`, `command-layer.test.tsx`, `control-census.test.ts`,
+  `literal-census.test.ts`, `settings-integrations.test.tsx` and `tap-targets.test.tsx`;
+- the server's holder pins: `server/test/landing-words.test.ts`, `plain-auto-memory-route.test.ts`, `testbox-pins.test.ts`
+  (also held by another run's claim; the task note) and four `server/test/single-definition/` area files
+  (`switches-history`, `late-census`, `child-reclaim`, `ask-digest`).
 
 | New file | Ring | Context |
 |---|---|---|
@@ -583,7 +594,8 @@ arm (g).*
 
 **Claims:** `server/src/settings/{ports,planner,direction,applyRoutes}.ts`, `server/src/coord/rollIdleDecide.ts` (new),
 `server/src/coord/rollIdleAct.ts` (new), `server/src/coord/routes.ts` (the roll idle door only), `server/src/server.ts`,
-`shared/switches.ts` (the `roll-idle-targets` row), `server/test/switches.test.ts`,
+`server/src/settings/readings.ts` (roll idle's reader, D-9665), `shared/switches.ts` (the `roll-idle-targets` row),
+`server/test/switches.test.ts`,
 `pwa/src/screens/settings/EditAsJsonSection.tsx`, `editAsJsonWords.ts`, `pwa/src/lib/api.ts`,
 `server/test/box-token-census.test.ts`, `server/test/auth-gate.test.ts` (`ROUTES`, its `ROUTES.length` pin, and Apply in
 `FLAG_AWARE`), `server/test/rings/fastify-l4.data.ts`, `CLAUDE.md`,
@@ -609,7 +621,8 @@ arm (g).*
   - a revision mismatch gives `stale` with `moved` from `held`, or `moved: null` (unknown, D-9659) when nothing is held;
   - a changes body whose one line's `from` is not the live value plans that line `moved`, naming the key, and plans the
     other lines as usual;
-  - a change in `unresolved` (its box default could not be read) gives `refused` with `unmeasured`;
+  - a `null` or `"auto"` at an `auto` box key resolves to `{clear:true}` and plans one line, with no box read (the
+    resolver reads no default, so no change is unmeasured);
   - a value the owner check refuses gives `refused` with the owner's words;
   - an owner check with a warning and no refusal gives `applies` with the warning on the line;
   - a writable path with no writer gives `do-it-there` with its `place`;
@@ -662,7 +675,9 @@ arm (g).*
 
 **Claims:** `server/src/coord/routes.ts`, `server/src/continuity/routes.ts` (renewal mode and the backstop),
 `server/src/update/routes.ts` (the intent's fleet fields), the new files below, `server/src/server.ts` (one registration
-line), `docs/superpowers/specs/2026-08-10-architecture-ddd-clean-solid.md` (file rows under C2, C3 and C4), tests.
+line), `server/src/settings/readings.ts` (the readers of the Automation and continuity rows it writes, the Shadow lanes
+rows included, D-9665), `docs/superpowers/specs/2026-08-10-architecture-ddd-clean-solid.md` (file rows under C2, C3 and
+C4), tests.
 
 One rule for S2 and S3: a new decider is its own L1 file, `<door>Decide.ts`, and its act is in an L4 file. Each file's
 context is its door's owner on `main` (the owner `shared/switches.ts` names, or the directory's own context). A file in
@@ -715,7 +730,8 @@ characterization test pins all three.
 **Claims:** `server/src/accounts/routes.ts`, `server/src/accounts/rosterFactsDecide.ts` (new),
 `server/src/accounts/settingWriters.ts` (new), `server/src/server.ts` (the two pool doors, and one registration line),
 `server/src/poolSettingDecide.ts` (new), `server/src/poolSettingWriters.ts` (new), `server/src/linking/routes.ts`,
-`server/src/linking/policy.ts`, `server/src/linking/settingWriters.ts` (new),
+`server/src/linking/policy.ts`, `server/src/linking/settingWriters.ts` (new), `server/src/settings/readings.ts` (an
+account's enabled and costliest-class readers and the projects' readers, D-9665),
 `docs/superpowers/specs/2026-08-10-architecture-ddd-clean-solid.md` (two file rows), tests.
 
 | New file | Ring | Context |
@@ -864,8 +880,13 @@ agreement on the act catalogue.
     designate has no live values to use: its line plans "Do it there" on the Overlord card. Designate widens and retire
     narrows (`designation`). Both ask the step-up every time, and keep it. Both are yours alone, so neither is ever an
     Overlord act.
+  - `overlord.accountPools` (G25): Export shows the set's named pools whenever it holds any, untagged or not, and
+    `"auto"` only for an untagged set with no named pools. The writer sends a pasted list as `pools` and leaves
+    `untagged` as stored, so the list Export shows is the list a paste round-trips.
   - `overlord.autoStart`: `on` asks the step-up; `off` narrows; `unconfirmed` over `on` or `off` plans "Do it there"
     (Table 6).
+  - `projects.<name>.treatAsPublic` is S4's writer, but its direction is S7's to widen: both moves confirm until S7 adds a
+    reversed form, if the Overlord is to mark a project public without a confirmation (D-9676).
   - `decisionModel.gates.<row>`: `shadow` and `armed` go to the arm door with no `line`, `off` to the off door; each
     sends the live row side as `expected`. `decisionModel.ceilings.<row>` goes to the ceiling door.
   - Each writer's `stepUp` is its door's rule: `decisionStepUp` for the decision doors (arm always), the rung door's for
@@ -1119,8 +1140,10 @@ writes its file, and the pinned list moves with it.
   pairing keys, the ssh port, the login and the 32 box-side keys, and writes one "Do it there" pointer at
   `integrations.testBox` naming the console's Test box card. A paste naming any of them plans `do-it-there`: the
   catalogue's `entryFor` answers every test box key, under `integrations.testBox` or under `retiring.<node>`, with the
-  one `integrations.testBox` entry (`elsewhere`, `never`), so `changesOf` returns the change at its own path and the
-  planner reads that entry (S1's `settings-doc-check.test.ts` pins both routes, review 5935's F3 (v)). Export makes no
+  one `integrations.testBox` entry (`elsewhere`, `never`). So `changesOf` returns keys pasted under the pointer as one
+  change at `integrations.testBox`, carrying what was pasted there (`{sshPort: …}`), and a key pasted under
+  `retiring.<node>` as a change at its own path; the planner reads that one entry for both (S1's
+  `settings-doc-check.test.ts` pins both routes, review 5935's F3 (v); review 5952's F24 corrected this sentence). Export makes no
   test-box round trip (in S1 it reads only the held box-settings files). The census names every key, as a named
   exclusion. The test box's remote switch, `retiring.testBox.remote` (`testbox-remote-live`), is in the document for the
   same reason and has no writer in version 1: it plans "Do it there" on the Test box card (review 5935's F13 (b)).
@@ -1172,25 +1195,48 @@ writes its file, and the pinned list moves with it.
     (`GET /api/kit/route`), also a box-token read outside the counts, is worded in the same place.
 - **D-9665** (S1's `readings.ts` row: "It reads each owner's existing reader"). In S1 the readings read the coordination
   store's caps, update intent, stall watch, dispatch abandon and run-close rows, the roster with its resolved pools, the
-  Overlord's designation and start consent, the decision model's rows, each box's held box-settings read, sign-in, and the
-  registry markers and `~/.ccrc` switch files. Every other key answers `unreadable` with the reason "no reader for it in
-  this build (settings S1)", and the projects collection is listed as unreadable whole: Export shows `{"unreadable":true}`
-  and lists the path under `measured.unreadable`.
-  - Those owners have no reader the settings context can call without a new one: the account's enabled and costliest-class
-    facts, the project pools and the treat-as-public marker, the Overlord's rung and model-class rows, the secrets' slot
-    metadata, roll idle, plain auto memory, the coordinator advisor, the collector, the scope sweep, the pane-scope stop,
-    delegation adopt, the renewal mode and backstop, the hand files, and each box's address, public name, ports and proxy
-    bind. A guessed value would export a default as fact, which G24 forbids; the S2 and S6 waves add each reader with its
-    writer. `fleet.workersCap` and `measured.workersCap` are read from the cap's one reader, `capNow` (`coord/dispatch.ts`,
+  Overlord's designation (running, model class and account set), its operator rung (`CoordStore.ladderRungRead`, the
+  ladder store's own read, which the board and the rung door share) and its start consent, the decision model's rows,
+  each box's held box-settings read, sign-in, and the registry markers and `~/.ccrc` switch files. Every other key answers
+  `unreadable` with the reason "no reader for it in this build (settings S1)", and a collection S1 cannot list (the
+  projects, the Shadow lanes rows, the Linear secret slots) is marked unreadable whole: Export shows `{"unreadable":true}`
+  and lists the path under `measured.unreadable` (review 5952's F11).
+  - S1 does not read the rest: each is read by the wave that writes it, so a reader and its writer land and are reviewed
+    together, and a guessed value would export a default as fact, which G24 forbids. The owner of each reader:
+    - S2: roll idle (`retiring.automation.rollIdle`), the planner's first writer;
+    - S3: plain auto memory, the coordinator advisor and its cap, the collector, the scope sweep, the pane-scope stop,
+      delegation adopt, the Shadow lanes rows, and the renewal mode and backstop;
+    - S4: an account's enabled and costliest-class facts, and the projects (pool, treat as public);
+    - S6: each box's address, public name, ports and proxy bind.
+  - No wave of this plan owns a reader for the secrets' slot metadata (the four secrets and the Linear slots), the hand
+    files (`retiring.handFiles.*`, D2's), `fleet.approvalsOnSingleBox` (D-9655) or `retiring.testBox.remote` (D-9654).
+    They stay unreadable in version 1, a residual in S1's task note.
+  - `fleet.workersCap` and `measured.workersCap` are read from the cap's one reader, `capNow` (`coord/dispatch.ts`,
     D-8920), handed to Export as a port: in automatic mode the setting exports `"auto"`, under an override the operator's
-    number, and the measured row is the cap in force. Export never reads the stored number or the mode itself
-    (`run-cap-derived.test.ts`). The first build read the stored number, which the PR's first fast run caught.
+    number, which is the cap's ceiling (`caps.ts#ceilingOf`), and the measured row is the cap in force, which a live
+    adaptive block may lower beneath the ceiling (review 5952's F1). Export never reads the stored number or the mode
+    itself (`run-cap-derived.test.ts`). The first build read the stored number, which the PR's first fast run caught.
+  - An is-set box key's `{"set": …}` is its `from` word alone (`file` or `environment` set it): a version-2 box's is-set
+    row carries no value (review 5952's F2).
+  - The first build marked the rung unreadable on the stated reason that no reader existed; one did (review 5952's F3),
+    and the rung's revision leaf was constant, so a rung move never made a paste stale.
 - **D-9666** (section 3's `SettingValue` and `SettingLiteral`). The catalogue as built adds three value kinds, `pool` (one
   pool name or `null`), `release-tag` (the pinned tag, `isReleaseTag`) and `status` reused for an is-set box key, and lets
   a literal be `null`.
   - An account's and a project's pool are one name or none, not a list, and the update intent's tag has its own grammar;
     neither fits `pools` or `text`. An is-set box key shows whether it is set and never its value, which is the secrets'
     `{ "set": boolean }` shape.
+  - Tests (review 5952's F10): `settings-doc-check.test.ts` sends a release tag through the check both ways, and
+    `settings-route.test.ts` feeds `boxSourceOf` version-2 is-set rows for the `status` kind. An account centrally tagged
+    into several pools exports `{"unreadable":true}`, because `pool` holds one name (F18, carried to S4).
+- **D-9676** (the spec's Table 8, which lists "a project marked public" as a narrowing the Overlord may make as a journalled
+  act). `projects.<name>.treatAsPublic` is `fixed('widening')`, so both of its moves ask a confirmation, the move to public
+  included.
+  - The direction type cannot say that `true` narrows while `false` widens: `order` reads `false` to `true` as widening,
+    the wrong way for this key, and a `fixed` class is one class for both moves. The catalogue errs to widening both ways,
+    which fails closed.
+  - S7, the Overlord's journalled acts, owns adding a reversed form, if the Overlord is to mark a project public without a
+    confirmation (review 5952's F6).
 
 ## Where things stand
 

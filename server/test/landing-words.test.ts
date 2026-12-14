@@ -154,7 +154,7 @@ describe('the switches', () => {
     };
     for (const d of ['server/src', 'shared', 'agent/src']) walk(path.join(root, d));
     // The definer and the one L1 reader, and the settings catalogue (settings S1), which names both markers by the
-    // switchboard's constants as read-only stops; a write verb beside the name in any of them would be a writer.
+    // switchboard's constants as read-only retiring rows; a write verb beside the name in any of them would be a writer.
     expect(hits.sort()).toEqual(['server/src/coord/landing.ts', 'shared/settingsCatalogue.ts', 'shared/switches.ts']);
     for (const f of hits) {
       expect(readFileSync(path.join(root, f), 'utf8'), f).not.toMatch(/\b(?:writeFile|appendFile|rename|unlink|mkdir|rm)(?:Sync)?\s*\(/);

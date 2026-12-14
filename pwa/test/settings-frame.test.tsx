@@ -20,8 +20,9 @@ import { renderSettings } from './settingsHost';
 import { updatesView } from './settingsViewFixture';
 
 const SRC = path.join(import.meta.dirname, '..', 'src');
-/** The sections drawn while the server does not advertise `overlord-v1`: every one but the Overlord's (home C), eight since
- *  Debug (polish wave 214). These cases run without the word, as every server does today; the Overlord's own cases are at the end. */
+/** The sections drawn while the server does not advertise `overlord-v1`: every one but the Overlord's (home C), seven since
+ *  Debug (polish wave 214) and eight since Edit as JSON (settings S1). These cases run without the word, as every server does
+ *  today; the Overlord's own cases are at the end. */
 const DRAWN = SETTINGS_SECTIONS.filter((s) => s.id !== 'overlord');
 
 afterEach(() => {

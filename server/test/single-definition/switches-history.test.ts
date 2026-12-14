@@ -38,7 +38,8 @@ describe('the pane-scope sweep: its arming file has no writer in the tree', () =
     expect(ALL.filter((f) => stallCode(f).includes(NAME)).map(rel), 'spelled on a code line outside shared/switches.ts').toEqual(['shared/switches.ts']);
     const WRITE = /\b(?:writeFile|appendFile|rename|symlink|copyFile|mkdir|truncate|unlink|rm)(?:Sync)?\s*\(|\.write\w*\s*\(/;
     const holders = ALL.filter((f) => stallCode(f).includes('SCOPE_SWEEP_BUSY_LIVE_MARKER')).map(rel).sort();
-    // Settings S1: the settings catalogue names it as a read-only retiring row, and writes nothing.
+    // Settings S1: the settings catalogue names it for its writable row `retiring.automation.scopeSweep` (a row of data,
+    // whose writer is the door's, from S3); the catalogue itself writes nothing, and the arm below holds it to that.
     expect(holders).toEqual(['shared/scope-sweep.ts', 'shared/settingsCatalogue.ts', 'shared/switches.ts']);
     for (const f of holders) expect(stallCode(path.join(ccrcRoot, f)), `${f} reaches a write`).not.toMatch(WRITE);
   });
@@ -908,6 +909,8 @@ describe('the pane-scope stop switch: its definer, the verb\'s one write, the ac
     expect(ALL.filter((f) => stallCode(f).includes(NAME)).map(rel).sort(), `spelled on a code line outside ${DEFINER}`).toEqual([DEFINER]);
     const WRITE = /\b(?:writeFile|appendFile|rename|symlink|copyFile|mkdir|truncate|unlink|rm)(?:Sync)?\s*\(|\.write\w*\s*\(/;
     const holders = ALL.filter((f) => stallCode(f).includes('PANE_SCOPE_STOP_LIVE_MARKER')).map(rel).sort();
+    // Settings S1: the settings catalogue names it for its writable row `retiring.automation.paneScopeStop`. This pin's
+    // no-write arm checks the definer only, so it pins who holds the constant, not that the catalogue writes nothing.
     expect(holders).toEqual([DEFINER, 'server/src/watch.ts', 'shared/settingsCatalogue.ts'].sort());
     for (const f of holders.filter((h) => h === DEFINER)) expect(stallCode(path.join(ccrcRoot, f)), `${f} reaches a write`).not.toMatch(WRITE);
   });

@@ -32,6 +32,11 @@ D-9664, D-9665 and D-9666 are issued to this wave and all three are defined in t
 - **D-9666:** the catalogue's value kinds as built: `pool`, `release-tag`, `status` for is-set box keys, and a `null`
   literal.
 
+Fix round 1 was issued **D-9676** and defines it in the plan: `projects.<name>.treatAsPublic` is `fixed('widening')` both
+ways, against the spec's Table 8, which lists marking a project public as a narrowing. The direction type cannot say that
+`true` narrows while `false` widens, so the catalogue errs to widening, and S7 owns a reversed form. The fix round also
+amended D-9654 (F24), D-9665 (F3, F9, F1, F2) and D-9666 (F10, F18) in place.
+
 ## Pins measured
 
 | Pin | At `764d9f1eab` (the plan) | At `1f4c44aae8` (S1's base) | After S1 |
@@ -68,7 +73,7 @@ Run in a scratch linked worktree, one mutant at a time, each against the test fi
 | A derived value not exported as `"auto"` | compose |
 | A value outside its check passed through | compose |
 | A literal entry with no reader exported as `null` | compose |
-| The revision taken over stops | revision |
+| The revision taken over stops | compose's "moving a stop or a measured value leaves it unchanged", through the read-only entry skip in `revisedLeaves`. The first build also skipped the `stops` section by name, a second guard that let a mutant of the entry skip survive; review 5952's F7 removed it, and the entry skip's mutant is red |
 | The revision's leaves unsorted | revision |
 | The route's credential check removed | the route test (two cases) |
 | The snapshot not held | the route test |
@@ -87,8 +92,12 @@ Run in a scratch linked worktree, one mutant at a time, each against the test fi
 - `single-definition` holds each marker name to one spelling, in `shared/switches.ts`, and pins exactly which files name
   each marker's constant. The catalogue now names every switch by the switchboard's constant, never a literal, and
   seventeen holder pins in four area files (`switches-history`, `late-census`, `child-reclaim`, `ask-digest`) admit
-  `shared/settingsCatalogue.ts` as a holder. It is a read-only view, and each pin's no-write arm still holds it.
-  A later wave that names a new marker in the catalogue must extend that marker's holder pin the same way.
+  `shared/settingsCatalogue.ts` as a holder. The catalogue is data and writes nothing. Fifteen of those pins' no-write
+  arms check every holder, the catalogue included. Two check one named file only: the pane-scope stop's
+  (`switches-history`, its definer) and the collector switch's wave 10 pin (`child-reclaim`, its executor). There the pin
+  holds who names the constant, not that the catalogue writes nothing; the collector's wave 9 pin covers its no-write,
+  and the pane-scope stop's has none. Each of the two now says so in a comment (review 5952's F19; no write-check arm was
+  added, as ruled). A later wave that names a new marker in the catalogue must extend that marker's holder pin the same way.
 
 - The first full server run was red on `secret-mask.test.ts`'s egress inventory: every GET route must be masked by the
   one answer hook, masked inline, or exempt with a reason, and `GET /api/settings` was none of them. The plan does not
@@ -132,9 +141,67 @@ Run in a scratch linked worktree, one mutant at a time, each against the test fi
   where `{ mode: 'automatic' }` is how a paste of `"auto"` clears an override.
 - `switchDoor(name)` in the catalogue: a switch entry's door, read from its switch row's `writer`.
 
+## Fix round 1 (review 5952 at `14f13656ea`)
+
+Each code finding was reproduced red on `14f13656ea`, with the fix's test applied to the tip's code, before it was fixed.
+"Guard" marks a case that was green on the tip because the tip was right there; it stays to hold the fix's other side.
+
+| Finding | What changed | On the tip |
+|---|---|---|
+| F1 | `fleet.workersCap` under an override exports the cap's ceiling, `ceilingOf(now)`, which is the operator's number; `measured.workersCap` stays the cap in force, `now.cap`. `capNow` is still the one reader | Red: an override of 12 with the adaptive lane Live, a recent pass and a block at 6 exported 6. The automatic case with the same block, `"auto"` and 6, is a guard |
+| F2 | An is-set box key's `set` is its `from` word: `file` or `environment` is set, every other word is not. `boxSourceOf` has its own test over real version-2 is-set rows | Red: `file` and `environment` exported `{"set":false}`. `default`, `empty` and `sized` are guards (the tip answered them right) |
+| F3 | `overlord.rung` reads `CoordStore.ladderRungRead()`; the unread list in D-9665 no longer names it, and the deviation states no false reason | Red: a rung moved through `setRung` on a real store left the export unreadable and the revision unchanged |
+| F4 | Every string value and key is scanned with `linear-egress` (its shapes from `credentialMaskSource`) as well as `docs`; a change's `from` is scanned; an unknown key or path is masked before it is echoed. Neither profile was widened, `shared/redact.mjs` is untouched, and no redactor was added to `settingsDoc.ts` | Red: an Anthropic-shaped key, a JWT and a PEM block each passed at a box's public name, at `integrations.testBox.sshHost` and in a change's `from` (9 cases), and an unknown key holding one was echoed whole (1 case) |
+| F7 | `revisedLeaves` no longer skips the `stops` section by name; the read-only entry skip is the one guard | The mutation row above |
+| F8 | `overlord.accountPools` exports the named pools whenever the set holds any, and `"auto"` only for an untagged set with none | Red: `{pools:["pool-a"], untagged:true}` exported `"auto"`. The untagged empty set is a guard |
+| F10 | `settings-doc-check.test.ts` accepts `v1.2.3` and refuses `latest` at `fleet.update.pinnedTag` | Guards: the check was right; the test was missing |
+| F11 | A collection with no reader is marked unreadable whole: the Shadow lanes rows and the Linear secret slots. An unmeasured box's `sessionSliceMemoryMax` is unreadable under `measured`. A collection the store measures as empty stays `{}` | Red: both collections exported `{}`, and the measured row was absent. The empty boxes collection is a guard |
+| F12 | An unknown key whose value is `{}` is refused `unknown-key` | Red: it was accepted. Empty known sections and placeholder prefixes (`privacy`, `accounts.lane-a`, `decisionModel.gates`) are guards |
+| F14 | A revised leaf is keyed by its keys as a JSON array, never their dotted join | Red: `accounts:{"a.b":{pool}}` and `accounts:{a:{"b.pool":…}}` had one revision |
+| F15 | A lost run-close row exports unreadable (the store's read answers `updatedAt: null` for it, while the migration's seeded row carries a write time) | Red: the lost row exported `null` three times. The seeded row is a guard |
+| F16 | `valueFits`, text maxima included, runs on read-only readings too; a reading outside its check exports unreadable | Red: a 65-character launchd class was exported. 64 characters is a guard |
+
+- **The fixture's stand-in (F16).** `restAtDefault` in `server/test/settingsFixture.ts` gave every `auto` entry the
+  stand-in `1`, which the five hand files' text entries now fail. The stand-in fits its kind (`"derived"` for text). The
+  three compose tests that read those entries are unedited and green, and no live export changes: the hand files' readers
+  answer "no reader for it in this build (settings S1)" today.
+- **The F4 probes.** No text entry is `writable` in S1: each is `never` or `read-only`. The probes therefore sit at
+  `boxes.<node>.publicName`, a text entry a paste may carry, and at `integrations.testBox`. `docs` and `linear-egress`
+  together refused all three shapes, so neither the `egress` profile nor a new `settings` profile was needed. The one
+  F4 sub-claim the refuter found false (that read-only and elsewhere entries skip the scan) was left unchanged: the scan
+  runs before the read-only skip.
+- **The F8 rule** is the plan's G25, and S7's writer section repeats it: the named pools whenever the set holds any,
+  `"auto"` only for an untagged set with none, and a pasted list leaves `untagged` as stored.
+- **F15's other half.** The store's run-close read still folds an unknown stored token into `shadow`, and nothing in the
+  read tells it from a chosen shadow. That half is a residual (below), for S3, which owns run close's writer.
+- **Text only:** F5 (section 3 and S2 Task 3 state the built `resolveChange(change, entry)`, with no defaults and nothing
+  unmeasured, and `held` answers `undefined`); F6 (D-9676, the catalogue comment, and S7); F9 (D-9665 names an owner wave for
+  each owed reader, and S2, S3 and S4 claim `readings.ts`); F19 (above); F20 (CLAUDE.md's joined line restored, and the
+  census comment says where the sentence stands); F21 (the settings CLI reads through `ccrc-api` from S6: CLAUDE.md, the
+  manual, `gate.ts`'s reason, the route's header and its refusal detail); F22 (`settings-frame.test.tsx` counts seven since
+  Debug and eight since Edit as JSON); F23 (S1's claim list names the sixteen files it also changed); F24 (D-9654's sentence
+  on `changesOf`).
+- **Carried, unchanged:** F13 and F17 to S2, and F18 to S4 (below).
+- **Pins re-measured** after the round: `ROUTES.length` 423, the `ccrc-api` rows 131, the lane total 135 and the door
+  tools 29, as before. No pin moved. The collector switch's wave 10 pin changed its failure message only ("a fifth holder").
+
 ## Residuals
 
 - The readers D-9665 lists are owed; until each lands its keys export `{"unreadable":true}`, so a live export does not
-  pass `checkDocumentText` as a paste until the paste drops or replaces those keys.
+  pass `checkDocumentText` as a paste until the paste drops or replaces those keys. Each has an owner wave in D-9665; the
+  secrets' slot metadata, the hand files, approvals on a single box and the test box's remote switch have none in this plan.
+- F13 (S2): a `SettingsChanges` body may name a read-only key (`stops.coordinationPaused`); a paste skips read-only keys,
+  the changes form does not, so S2's planner adds the skip.
+- F17 (S2): a masked value under a `never` text entry passes the text check, so an unchanged paste of a masked export
+  plans a spurious "Do it there" line. S2's planner treats a value the masker would change as `bad-value`, or as no
+  change when it equals the masked current value (above, Masking).
+- F18 (S4): an account centrally tagged into several pools exports `{"unreadable":true}`, because the `pool` kind holds one
+  name.
+- F15 (S3): run close's read folds an unknown stored token into `shadow`; a lost row is now told apart, an unknown token is
+  not.
+- F12: a placeholder segment matches a name holding a dot, so `accounts.lane-a.bogus: {}` reads as a known prefix. It plans
+  nothing.
+- F11: when the box listing itself fails, `boxes` is unreadable whole, and the per-box rows under `measured` are not marked
+  one by one.
 - A box key a box's build does not report exports unreadable ("this box's build does not report it"), so an older
   fleet box shows more unreadable keys than a current one.

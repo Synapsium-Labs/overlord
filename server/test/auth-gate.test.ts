@@ -83,7 +83,7 @@ const EXEMPT_BUT_AUTHENTICATED = new Set(
    'GET /api/acts',
    // Collaboration section 3: a session's work state, the console with a session, the hook's `form=hook` read with the box token.
    'GET /api/sessions/:id/work-state',
-   // Settings S1: the settings document, the settings CLI through `ccrc-api` cookieless, the console with a session.
+   // Settings S1: the settings document, the console with a session; the settings CLI through `ccrc-api` cookieless from S6.
    'GET /api/settings']);
 
 /** DERIVED from `EXEMPT`'s own reason strings, and asserted equal to the
