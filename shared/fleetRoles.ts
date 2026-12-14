@@ -106,9 +106,12 @@ const PLAIN_COMPACT = compactText('plain', 'every id, path and sha you were give
 const MEMORY_OFF: LaunchProfile = { env: {}, settings: {}, autoMemory: 'off', compaction: null, surface: null };
 /** The instruction files of a directory above the workspace that the project source alone still loads (#4932): Claude Code walks
  *  the workspace's ancestors, so the account-level file in the home's `.claude` arrives as an ancestor's `.claude/CLAUDE.md`, with
- *  what it imports, and any ancestor's `.claude/rules/` with it. A plain `CLAUDE.md` or `CLAUDE.local.md` above the workspace is
- *  ccd's to refuse (its profile workspace check), since no workspace-independent pattern could take it without the workspace's own. */
-const ANCESTOR_INSTRUCTION_EXCLUDES = ['**/.claude/CLAUDE.md', '**/.claude/rules/**'] as const;
+ *  what it imports, and any ancestor's `.claude/rules/` with it. `.claude*` also takes an account's own config directory
+ *  (`<home>/.claude<suffix>`), whose `CLAUDE.md` and `rules/` the project source drops today: the start never loads them if a
+ *  source ever changes. A workspace's directory never starts with a dot, so neither can match its own `CLAUDE.md`. A plain
+ *  `CLAUDE.md` or `CLAUDE.local.md` above the workspace is ccd's to refuse (its profile workspace check), since no
+ *  workspace-independent pattern could take it without the workspace's own. */
+const ANCESTOR_INSTRUCTION_EXCLUDES = ['**/.claude*/CLAUDE.md', '**/.claude*/rules/**'] as const;
 /** The Overlord's surface (spec §3.6 H1, W0-15 to W0-19, the W0 results' proposals 1, 3 and 5): its doors' tools only,
  *  every other tool denied (the cron tools included, proposal 3), one reader type on `sonnet` with one read tool (C55),
  *  the project source alone, and the staged `ccrc-overlord` skill and the constitution, linked by ccd. */

@@ -28,15 +28,16 @@ const excludesOfRow = (): readonly string[] => {
   return Array.isArray(v) ? v as string[] : [];
 };
 
-/** The one pattern shape this model reads, exactly as picomatch reads it with `{ dot: true }` against an absolute path:
- *  `**\/<literal>` matches a path that ends in `/<literal>`, and `**\/<literal>/**` a path with `/<literal>/` in it. Any other
- *  shape throws, so the model never guesses what a glob means. */
-const SHAPE = /^\*\*\/([A-Za-z0-9._-]+(?:\/[A-Za-z0-9._-]+)*)(\/\*\*)?$/;
+/** The one pattern shape this model reads, as picomatch reads it with `{ dot: true }` against an absolute path: `**\/` then
+ *  segments, each a literal that may end in `*` (any characters but `/`), then optionally `/**` (one or more segments below).
+ *  So `**\/a*\/b` matches a path whose last two segments are a segment starting `a` and `b`. Any other shape throws, so the
+ *  model never guesses what a glob means. */
+const SHAPE = /^\*\*\/((?:[A-Za-z0-9._-]+\*?)(?:\/[A-Za-z0-9._-]+\*?)*)(\/\*\*)?$/;
 function matches(pattern: string, abs: string): boolean {
   const m = SHAPE.exec(pattern);
   if (m === null) throw new Error(`the model does not read the pattern ${pattern}`);
-  const lit = `/${m[1]}`;
-  return m[2] === undefined ? abs.endsWith(lit) : abs.includes(`${lit}/`);
+  const segs = m[1]!.split('/').map((s) => s.endsWith('*') ? `${s.slice(0, -1).replace(/\./g, '\\.')}[^/]*` : s.replace(/\./g, '\\.'));
+  return new RegExp(`/${segs.join('/')}${m[2] === undefined ? '$' : '/.+$'}`).test(abs);
 }
 
 /** A fixture tree: each instruction file and the files it imports with `@`. The stand-ins name no real home or root. */
@@ -45,7 +46,13 @@ const ROOT = `${HOME}/<projects-root>`;
 const WS = `${ROOT}/project-a/overlord-a1b2c3d4`;
 const CONSTITUTION = `${WS}/CLAUDE.md`;
 type Tree = Readonly<Record<string, readonly string[]>>;
+/** An account's own config directory, `<home>/.claude<suffix>`: the user source reads its `CLAUDE.md` and `rules/`. The
+ *  profile's `--setting-sources project` drops that source today; the list keeps them out if it ever stops. */
+const LANE = `${HOME}/.claude-lane-a`;
 const TREE: Tree = {
+  [`${LANE}/CLAUDE.md`]: [`${LANE}/house-rules.md`],
+  [`${LANE}/house-rules.md`]: [],
+  [`${LANE}/rules/style.md`]: [],
   [`${HOME}/.claude/CLAUDE.md`]: [`${HOME}/.claude/policy.md`],
   [`${HOME}/.claude/policy.md`]: [],
   [`${HOME}/.claude/rules/house.md`]: [],
@@ -67,8 +74,13 @@ const dirsDownTo = (ws: string): string[] => {
 const projectFilesIn = (tree: Tree, dir: string): string[] => Object.keys(tree).filter((f) =>
   f === `${dir}/CLAUDE.md` || f === `${dir}/.claude/CLAUDE.md` || f.startsWith(`${dir}/.claude/rules/`));
 
-/** What the start loads: the walk's files and, from each, the files it imports; a file is skipped when it, or any file in the
- *  chain that imported it, matches a pattern (measured: an excluded file's imports go with it). */
+/** The files the user source reads from an account's config directory (measured: its `CLAUDE.md` and the files under `rules/`). */
+const userFilesIn = (tree: Tree, configDir: string): string[] => Object.keys(tree).filter((f) =>
+  f === `${configDir}/CLAUDE.md` || f.startsWith(`${configDir}/rules/`));
+
+/** What the start loads: the account's user files as if the user source were on (the strict case), then the walk's files, and
+ *  from each the files it imports; a file is skipped when it, or any file in the chain that imported it, matches a pattern
+ *  (measured: an excluded file's imports go with it). */
 function loads(tree: Tree, ws: string, patterns: readonly string[]): string[] {
   const excluded = (f: string): boolean => patterns.some((p) => matches(p, f));
   const out: string[] = [];
@@ -77,6 +89,7 @@ function loads(tree: Tree, ws: string, patterns: readonly string[]): string[] {
     out.push(f);
     for (const child of tree[f] ?? []) visit(child);
   };
+  for (const f of userFilesIn(tree, LANE)) visit(f);
   for (const d of dirsDownTo(ws)) for (const f of projectFilesIn(tree, d)) visit(f);
   return out;
 }
@@ -88,6 +101,7 @@ describe('the Overlord\'s start loads the constitution alone (#4932)', () => {
 
   it('without the list, the same walk loads the ancestors\' files and their imports: the fixture is one the list must work on', () => {
     expect(loads(TREE, WS, [])).toStrictEqual([
+      `${LANE}/CLAUDE.md`, `${LANE}/house-rules.md`, `${LANE}/rules/style.md`,
       `${HOME}/.claude/CLAUDE.md`, `${HOME}/.claude/policy.md`, `${HOME}/.claude/rules/house.md`,
       `${ROOT}/.claude/CLAUDE.md`, `${ROOT}/notes/shared.md`, `${ROOT}/project-a/.claude/rules/nested/deep.md`, CONSTITUTION,
     ]);

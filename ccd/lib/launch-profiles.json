@@ -53,8 +53,8 @@
     },
     "surfaceSettings": {
       "claudeMdExcludes": [
-        "**/.claude/CLAUDE.md",
-        "**/.claude/rules/**"
+        "**/.claude*/CLAUDE.md",
+        "**/.claude*/rules/**"
       ],
       "hooks": {
         "PermissionRequest": [
