@@ -944,8 +944,10 @@ export class SessionStream implements FeedSubscriber {
    *  tailer alone rather than tearing it down on a guess; the next row event, fleet frame or backstop
    *  retries. Only a shrink that finds a new conversation is a `rotated` frame (a renewal: the client keeps the rows drawn
    *  and marks where the new one begins). The same conversation's file shrinking in place (a truncation or a rewrite of the
-   *  same path; Claude Code itself only appends) is not a renewal, so it sends the backlog alone, as the re-point does, and
-   *  the client redraws that conversation from it (D-9663). */
+   *  same path) is not a renewal, so it sends the backlog alone, as the re-point does, and the client redraws that
+   *  conversation from it (D-9663). What D-9663 measured: the only trigger is the tailer finding the file shorter than the
+   *  offset it read to; nothing in `ccd`, this server or the agent writes a transcript path; a renewal, a clear and a fork
+   *  each start a new file. Not measured: whether any Claude Code version rewrites its own transcript in place. */
   private async onFileShrunk(): Promise<void> {
     if (this.stopped) return;
     const r = await this.resolve();

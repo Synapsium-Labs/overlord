@@ -71,7 +71,13 @@ It found no browser-reachable forgery or cross-session read. Its other notes, le
 - (review F6) the chain names proven conversations only (a card read by the conversation's own uuid). A conversation with
   no such proof is never paged to: one older than the oldest proven conversation ends paging at `start`, and one between
   two proven ones is skipped (the boundary goes straight from the later to the earlier). The `start` words ("the oldest
-  message available here") stay true; the wire's doc comment no longer says nothing older exists;
+  message available here") stay true; the wire's doc comment no longer says nothing older exists. In a view that drew
+  the skipped conversation, its rows and its rotation row stay where they were drawn and it gets no older pages; the
+  earlier conversation's pages go under the row that names it (fix round 2, F1);
+- (fix round 2, F1) a conversation this view never drew, because the stream saw two renewals as one, has no row of its
+  own: its page goes on top of the list under a boundary of its own, above the conversations held, even when it is newer
+  than the topmost of them. The held conversations' rows are never split by it: their own pages still go under the rows
+  that name them. A case in `older-pages.test.ts` pins this;
 - (review F2, J) the earlier page's own read masks with the stream's masker before it counts a page's size, as the
   current file's page does; no test pins that the earlier page passes the masker there rather than an identity, because
   the only difference is the count (every frame is masked again on `send`, and that is pinned).
@@ -113,6 +119,56 @@ The review found nothing blocking. The coordinator's rulings, and what changed:
 
 Each new guard was measured red with its code removed: the gate's filter, the no-follow, the empty-file rule, the shrink's
 `rotated`, the MAC check, the boundary count, and the store's same-uuid rule.
+
+## Fix round 2 (review round 2 of the wave, the last)
+
+The review found nothing blocking. The coordinator's rulings, and what changed:
+
+- **F1.** A held rotation or boundary row is now spent only on the page of the conversation it names. Of the two ways the
+  ruling offered, this is the one that can be proven from what the client holds: matching each row to its conversation.
+  Capping the crossings by what the chain answered cannot work, because the chain never names a conversation it skips,
+  so the client cannot count it. How it works:
+  - a `renewed` answer carries `conversation`, the earlier conversation's uuid, which the session's `rotated` frame
+    already sends;
+  - every rotation or boundary row names the conversation above it in its own local id (`localDivider.ts#boundaryRowId`);
+  - `placePage` puts a renewed page at the top of the region above the nearest row naming its conversation, and spends
+    no other row. A conversation the chain skips keeps its rows and its row.
+  - A page whose conversation no row names goes on top with its own boundary. One with nothing to draw (a file measured
+    empty) draws nothing and spends nothing.
+
+  So that every conversation change has its row, two rotations with no backlog between now draw a row each (before, one
+  row), and a backlog of a conversation other than the one on screen, after a rotation this view missed, draws one too.
+  Cases, measured red against the round-1 `placePage`:
+  - (a) A, B and C drawn, chain [A, C]: A's older rows go above A's own rows, B's stay, and a conversation before A draws
+    its own boundary, with no row reused;
+  - (b) an earlier conversation measured empty spends no row and draws none, on a view with rows held and on a fresh open.
+
+  The ordering limit left is in the known limits above, pinned by its own case.
+- **F2.** The wire's comment on `earlier-unmeasured` now says asking again helps only once what failed reads, names the
+  causes that clear only on a respawn, and says such a session no longer ends at `start` (the F5 limit above).
+- **F3.** A `rotated` on an empty list draws no row. That covers before the first backlog, and right after a
+  same-conversation `rotated` took that conversation's rows.
+- **F4.** The split of the earlier pages' reads into `earlierConversation.ts`, with the gate's helpers, is in the plan's
+  Deviations found under the slug `earlier-page-reads-split-out`, with its number left for the coordinator to issue at
+  landing. It is spelt so the tree's D-TBD guard (which refuses a concrete placeholder) stays green.
+- **F5.** The shrink handler's comment in `sessionws.ts` says what D-9663 measured, its not-measured clause included,
+  and no longer states that Claude Code only appends.
+- **F6.** The arm of `earlierFileOf` that re-checked a found file's uuid could never fire: every rung builds
+  `<uuid>.jsonl` and stamps its answer with the uuid it was asked. It is removed, with its unit case. A stream case now
+  pins that an earlier page asks about `<chain uuid>.jsonl` only, on the exact path, the own-account search and the
+  foreign rung, with another conversation's file in every place a rung looks. It measured red with a rung that also looks
+  at another name, and with the earlier page resolving the stream's own conversation.
+- **F7.** A stream case asks with a page token whose identity token and witness are true of A but whose path tag names
+  B's file: it answers `changed` and reads no page, and the same token bound to A's path reads A. With the path-tag check
+  in `earlierPage` deleted it measured red (one case).
+
+Each new guard was measured red with its code removed:
+- the row matching in `placePage`, cases (a) and (b);
+- the search below the paging region, the limit case;
+- the row for a missed conversation;
+- the empty-list rule;
+- the path-tag check;
+- the rung names.
 
 ## Edits outside the file tools
 

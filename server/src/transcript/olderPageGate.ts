@@ -123,8 +123,9 @@ export function earlierBacklogEnd(read: BacklogRead): OlderPageEnd | null {
 }
 
 /** The answer to an entry once the earlier conversation `uuid`'s newest window is read from `file`: that window's events,
- *  `renewed` (the boundary sits at their newer edge), and the continuation for what is older in it, bound to that file and
- *  conversation. A file measured EMPTY (`empty`, its size read as 0) has nothing in it: the continuation is an entry for the
+ *  `renewed` (the boundary sits at their newer edge) with the `conversation` it is (the client spends a held boundary row
+ *  only on the conversation that row names: review round 2 of wave 375, F1), and the continuation for what is older in it,
+ *  bound to that file and conversation. A file measured EMPTY (`empty`, its size read as 0) has nothing in it: the continuation is an entry for the
  *  conversation before it. Any other window with nothing bound (no identity token, no whole record, or one record with no
  *  newline yet, which frames exactly as an empty file does: review of wave 375, F11) is unmeasured, never a silent jump:
  *  the backlog read answers only the newest records even of a window that began at the file's first byte, so the records
@@ -137,9 +138,9 @@ export function earlierNewestAnswer(
   const failed = earlierBacklogEnd(read);
   if (failed !== null) return olderAnswer(failed);
   const page = olderOf(key, session, file, read, uuid);
-  if (page !== undefined) return { ...olderAnswer('more', read.events), continuation: page, renewed: true };
+  if (page !== undefined) return { ...olderAnswer('more', read.events), continuation: page, renewed: true, conversation: uuid };
   if (!empty) return olderAnswer('earlier-unmeasured');
-  return { ...olderAnswer('more', []), continuation: key.issueEntry({ session, before: uuid }), renewed: true };
+  return { ...olderAnswer('more', []), continuation: key.issueEntry({ session, before: uuid }), renewed: true, conversation: uuid };
 }
 
 /** Whether a backlog read of an earlier file may be an empty file, which only the file's measured size can tell apart from
@@ -148,12 +149,13 @@ export const mayBeEmpty = (read: BacklogRead): boolean =>
   read.measured && !read.missing && read.offset === 0 && read.events.length === 0 && read.older === undefined;
 
 /** What the ladder answered for an earlier conversation's uuid: its file, or why it cannot be read. A fallback that searched
- *  everywhere and found nothing is a proven absence; an incomplete one, and an answer for another uuid, are unmeasured. */
+ *  everywhere and found nothing is a proven absence; an incomplete one is unmeasured. What keeps the file the conversation's
+ *  own is the ladder itself: every rung looks only at `<uuid>.jsonl` (`resolve.ts#resolveHead`), which a stream case pins
+ *  rung by rung (review round 2 of wave 375, F6: the arm that re-checked a found answer's uuid here could never fire). */
 export function earlierFileOf(
-  r: { readonly kind: 'found'; readonly path: string; readonly uuid: string } | { readonly kind: 'fallback'; readonly complete: boolean },
-  uuid: string,
+  r: { readonly kind: 'found'; readonly path: string } | { readonly kind: 'fallback'; readonly complete: boolean },
 ): { file: string } | { end: OlderPageEnd } {
-  if (r.kind === 'found') return r.uuid === uuid ? { file: r.path } : { end: 'earlier-unmeasured' };
+  if (r.kind === 'found') return { file: r.path };
   return { end: r.complete ? 'earlier-absent' : 'earlier-unmeasured' };
 }
 

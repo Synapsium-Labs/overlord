@@ -35,9 +35,11 @@
 // (`localDivider.ts#isRotationRow`), so the rotation rows split the list into regions, oldest first, and paging starts in
 // the last one (the conversation now live). A page goes at the top of the region paging is in: after that region's
 // rotation row, or after the leading local rows for the first region. A `renewed` page (the newest page of an earlier
-// conversation) crosses one boundary: `OlderPaging.crossed` counts the crossings. When a rotation row bounds the region
-// it moves into, that row is the boundary (the kept conversation is above it) and only the page's rows not already held
-// are put at the top of that region; when none does, the page goes at the top with a boundary row at its newer edge.
+// conversation) names that conversation, and every rotation or boundary row names the conversation above it. A held row
+// is spent only on the page of the conversation it names (review round 2, F1): that row is the boundary, and only the
+// page's rows not already held go at the top of the region above it. A conversation the chain skips keeps its rows and
+// its row. A page whose conversation no held row names goes at the top with a boundary row at its newer edge, and one
+// with nothing to draw (a file measured empty) draws nothing. `OlderPaging.crossed` counts the held rows paging is above.
 //
 // DISPLAY ONLY. A page's events are rows to read: this module returns them for the store to prepend, and nothing else of
 // the store's state reads an answer.
@@ -46,7 +48,7 @@
 import type { ChatEvent } from '../../../shared/api';
 import type { OlderPageAnswer, OlderPageEnd } from '../../../shared/olderPage';
 import { freshOf } from './eventIdentity';
-import { isBoundaryRow, isLocalDivider, isRotationRow } from './localDivider';
+import { conversationAboveOf, isBoundaryRow, isLocalDivider, isRotationRow } from './localDivider';
 
 /** What the top of the chat says about older messages, one word each, never two collapsed:
  *  - `none`: there is nothing to offer (no continuation: an older server, or a stream that cannot page). The view is
@@ -89,7 +91,8 @@ export interface OlderPaging {
   readonly rows: number;
   /** How many `busy` answers came in a row for the request being asked (`BUSY_RETRIES`). */
   readonly busy: number;
-  /** How many boundaries `renewed` pages crossed since the last backlog (see REGIONS in the header). */
+  /** How many held boundary rows paging is above since the last backlog: the region it pages in is that many from the last
+   *  (see REGIONS in the header). */
   readonly crossed: number;
 }
 
@@ -147,7 +150,9 @@ const busyOf = (p: OlderPaging): OlderPaging =>
 /** What an answer does: the paging after it, and the page to prepend, if any. */
 export interface Answered {
   readonly paging: OlderPaging;
-  readonly page: { readonly events: readonly ChatEvent[]; readonly gap: boolean; readonly renewed?: boolean } | null;
+  readonly page: {
+    readonly events: readonly ChatEvent[]; readonly gap: boolean; readonly renewed?: boolean; readonly conversation?: string;
+  } | null;
 }
 
 /** Decide one `older-page` answer (see WHICH REQUEST AN ANSWER IS FOR in the header). */
@@ -202,8 +207,10 @@ export function answerPaging(p: OlderPaging, a: OlderPageAnswer): Answered {
   }
 }
 
-const pageOf = (a: OlderPageAnswer): Answered['page'] =>
-  ({ events: Array.isArray(a.events) ? a.events : [], gap: a.gap === true, ...(a.renewed === true ? { renewed: true } : {}) });
+const pageOf = (a: OlderPageAnswer): Answered['page'] => ({
+  events: Array.isArray(a.events) ? a.events : [], gap: a.gap === true, ...(a.renewed === true ? { renewed: true } : {}),
+  ...(a.renewed === true && typeof a.conversation === 'string' && a.conversation !== '' ? { conversation: a.conversation } : {}),
+});
 
 /** A `renewed` page that is applied crosses one boundary. */
 const crossedBy = (p: OlderPaging, a: OlderPageAnswer): number => p.crossed + (a.renewed === true ? 1 : 0);
@@ -280,23 +287,37 @@ export function prependPage(
  *  the last rotation row). */
 export function placePage(
   events: readonly ChatEvent[], p: OlderPaging, page: NonNullable<Answered['page']>,
-  mint: { readonly gap: (ts: string) => ChatEvent; readonly boundary: (ts: string) => ChatEvent },
+  mint: { readonly gap: (ts: string) => ChatEvent; readonly boundary: (ts: string, above: string | null) => ChatEvent },
 ): { events: ChatEvent[]; paging: OlderPaging } {
   // A boundary row a `renewed` page drew is a crossing already held, as a rotation row is (review of wave 375, F7.1): a
   // rotation after it, and paging back through it again, must reuse it, never draw a second one inside that conversation.
   const bounds = boundsOf(events);
   const n = bounds.length;
-  const region = Math.max(0, n - p.crossed);
-  // A renewed page that moved into a region a held row bounds uses that row as its boundary; with none left to cross, the
-  // page draws its own.
-  const bounded = page.renewed === true && p.crossed - 1 < n;
-  const at = insertionOf(events, bounds, region);
-  const out = prependPage(events, page, mint.gap, at, page.renewed === true && !bounded ? mint.boundary : undefined);
-  const added = out.length - events.length;
-  // The live region's paged rows: a page put after the last rotation row (anywhere, with none held).
-  const rotations = rotationsOf(events);
-  const live = rotations.length === 0 || at > rotations[rotations.length - 1]!;
-  return { events: out, paging: live ? { ...p, rows: p.rows + added } : p };
+  const put = (at: number, crossed: number, boundary?: (ts: string) => ChatEvent): { events: ChatEvent[]; paging: OlderPaging } => {
+    const out = prependPage(events, page, mint.gap, at, boundary);
+    // The live region's paged rows: a page put after the last rotation row (anywhere, with none held).
+    const rotations = rotationsOf(events);
+    const live = rotations.length === 0 || at > rotations[rotations.length - 1]!;
+    return { events: out, paging: { ...p, crossed, rows: live ? p.rows + out.length - events.length : p.rows } };
+  };
+  if (page.renewed !== true) return put(insertionOf(events, bounds, Math.max(0, n - p.crossed)), p.crossed);
+  // A renewed page steps back from the region paging was in (`p` already counts the step) into its own conversation. A
+  // held row is spent only on the conversation it names (review round 2 of wave 375, F1): the nearest one above that
+  // region naming `page.conversation` bounds it, and the page goes at the top of the region above that row. A conversation
+  // the chain skips (unproven) keeps its rows and its row, unspent.
+  const from = Math.max(0, n - (p.crossed - 1));
+  const conversation = page.conversation ?? null;
+  // Nearest above first; then below, for a row a page put on top of the list moved down (the known limit below).
+  const order = [...Array.from({ length: from }, (_, i) => from - 1 - i), ...Array.from({ length: n - from }, (_, i) => n - 1 - i)];
+  for (const b of conversation === null ? [] : order) {
+    if (conversationAboveOf(events[bounds[b]!]!) === conversation) return put(insertionOf(events, bounds, b), n - b);
+  }
+  // No held row names it: every conversation change this view saw drew a row naming the conversation above it, so this one
+  // is older than every conversation held, or one the view never drew (two renewals the stream saw as one), which is then
+  // drawn above the held ones (the task note's known limit). It goes at the top with its own boundary row, unless it has
+  // nothing to draw (a file measured empty), which spends nothing and draws nothing.
+  if (page.events.length === 0 && !page.gap) return { events: events as ChatEvent[], paging: { ...p, crossed: p.crossed - 1 } };
+  return put(insertionOf(events, bounds, 0), n + 1, (ts) => mint.boundary(ts, conversation));
 }
 
 /** The indexes of the rows that bound a conversation's region, oldest first: the rotation rows and the boundary rows. */

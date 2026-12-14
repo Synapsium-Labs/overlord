@@ -6,7 +6,7 @@ import { fleetSession as baseSession } from './fleetFixture';
 import { FLEET_PROTO, SECRET_MASK } from '../../shared/api';
 import { ApiError, sendErrorText } from '../src/lib/api';
 import { RENEWED_WORDS } from '@overlord/ui';
-import { isLocalDivider } from '../src/session/localDivider';
+import { conversationAboveOf, isLocalDivider } from '../src/session/localDivider';
 import { applySessionMsg, createSessionStore, getSessionStore, type SessionSnapshot } from '../src/stores/session';
 import { createFleetStore, type FleetStore } from '../src/stores/fleet';
 import { setUpdater } from '../src/lib/swupdate';
@@ -185,8 +185,23 @@ describe('applySessionMsg', () => {
     expect('uuid' in divider && divider.uuid.startsWith('local-rotated-')).toBe(true);
     expect(isLocalDivider(divider)).toBe(true);
     expect(divider && 'text' in divider ? divider.text : '').toBe(RENEWED_WORDS);
-    // Two rotations with no backlog between draw one row.
-    expect(applySessionMsg(s, { type: 'rotated', uuid: 'u3' }).events).toHaveLength(2);
+    // The row names the conversation above it; two rotations with no backlog between draw a row each, each naming the
+    // conversation it leaves, so a page of the one between has its own place (review round 2 of wave 375, F1).
+    expect(conversationAboveOf(divider)).toBe('u1');
+    const twice = applySessionMsg(s, { type: 'rotated', uuid: 'u3' }).events;
+    expect(twice).toHaveLength(3);
+    expect(conversationAboveOf(twice[2]!)).toBe('u2');
+  });
+
+  it('a rotated on an empty list draws no row: there is nothing above it (review round 2 of wave 375, F3)', () => {
+    expect(applySessionMsg(emptySnap(), { type: 'rotated', uuid: 'u2' }).events).toEqual([]);
+    // Nor right after a same-conversation rotated took that conversation's rows: the list is empty again.
+    let s = applySessionMsg(emptySnap(), {
+      type: 'backlog', uuid: 'u1', events: [user('a', 'hi')], offset: 90, file: '/t/u1.jsonl', missing: false,
+    });
+    s = applySessionMsg(s, { type: 'rotated', uuid: 'u1' });
+    expect(s.events).toEqual([]);
+    expect(applySessionMsg(s, { type: 'rotated', uuid: 'u2' }).events).toEqual([]);
   });
 
   // Final review, Minor 6 — measured through this very reducer: a `rotated`

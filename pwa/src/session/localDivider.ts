@@ -19,3 +19,15 @@ export const BOUNDARY_PREFIX = 'local-boundary-';
 export const isRotationRow = (e: ChatEvent): boolean => e.kind === 'system' && e.uuid.startsWith(ROTATION_PREFIX);
 
 export const isBoundaryRow = (e: ChatEvent): boolean => e.kind === 'system' && e.uuid.startsWith(BOUNDARY_PREFIX);
+
+/** A rotation or boundary row's id names the conversation ABOVE it (review round 2 of wave 375, F1): `<prefix><seq>.<uuid>`,
+ *  so a `renewed` page spends only the row that names its own conversation. With none on screen the id names nothing. */
+export const boundaryRowId = (prefix: string, seq: number, above: string | null): string =>
+  above === null || above === '' ? `${prefix}${seq}` : `${prefix}${seq}.${above}`;
+
+/** The conversation a rotation or boundary row names above it, or null (another row, or one that names none). */
+export const conversationAboveOf = (e: ChatEvent): string | null => {
+  if (e.kind !== 'system' || (!isRotationRow(e) && !isBoundaryRow(e))) return null;
+  const at = e.uuid.indexOf('.');
+  return at < 0 ? null : e.uuid.slice(at + 1);
+};

@@ -3,6 +3,7 @@
 // pure decisions over the generation chain (`chainStep`, `earlierMember`), and the stream over fixture homes with a real
 // coordination store. Fixture homes only; the identity tokens are set by a wrapper over the local adapter, as
 // `session-older-page.test.ts` does.
+import { createHash } from 'node:crypto';
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -229,6 +230,7 @@ describe('the chain decisions', () => {
       const a = earlierNewestAnswer(key, SESSION, UUID_A, '/f', { events: [], offset: 0, missing: false, measured: true, scanEnd: 0 }, true);
       expect(a.end).toBe('more');
       expect(a.renewed).toBe(true);
+      expect(a.conversation).toBe(UUID_A);
       const opened = key.open(a.continuation);
       expect(opened.ok && opened.value.kind).toBe('entry');
     });
@@ -240,12 +242,9 @@ describe('the chain decisions', () => {
 
   describe('the end words of an earlier file, held apart (review of wave 375, F2)', () => {
     it('a ladder that searched everywhere and found nothing is `earlier-absent`; an incomplete search is `earlier-unmeasured`', () => {
-      expect(earlierFileOf({ kind: 'fallback', complete: true }, UUID_A)).toEqual({ end: 'earlier-absent' });
-      expect(earlierFileOf({ kind: 'fallback', complete: false }, UUID_A)).toEqual({ end: 'earlier-unmeasured' });
-    });
-    it('a found file is read only when it is the requested conversation\'s own', () => {
-      expect(earlierFileOf({ kind: 'found', path: '/p/a.jsonl', uuid: UUID_A }, UUID_A)).toEqual({ file: '/p/a.jsonl' });
-      expect(earlierFileOf({ kind: 'found', path: '/p/b.jsonl', uuid: UUID_B }, UUID_A)).toEqual({ end: 'earlier-unmeasured' });
+      expect(earlierFileOf({ kind: 'fallback', complete: true })).toEqual({ end: 'earlier-absent' });
+      expect(earlierFileOf({ kind: 'fallback', complete: false })).toEqual({ end: 'earlier-unmeasured' });
+      expect(earlierFileOf({ kind: 'found', path: '/p/a.jsonl' })).toEqual({ file: '/p/a.jsonl' });
     });
     it('a read that failed: absent is `earlier-absent`, unreadable and unmeasured are `earlier-unmeasured`, changed stays', () => {
       expect(earlierEnd('absent')).toBe('earlier-absent');
@@ -284,11 +283,15 @@ const seedHome = (home: string, current: string, files: Record<string, string>):
   return paths;
 };
 
-/** The local adapter whose bounded reads carry one identity token, and a log of every file it read bytes of. */
+/** The local adapter whose bounded reads carry one identity token, a log of every file it read bytes of, and a log of every
+ *  path any of its calls was asked about (`touched`: a stat, a listing or a read). */
 const identIO = () => {
   const reads: string[] = [];
-  const io: FleetIO = Object.create(localIO, {
+  const touched: string[] = [];
+  const base: FleetIO = Object.create(localIO, {
     readFileFromBytesMeasured: {
+      // Configurable, so the logging proxy below may hand out a wrapper of it.
+      configurable: true,
       value: async (...args: Parameters<FleetIO['readFileFromBytesMeasured']>) => {
         reads.push(args[0]);
         const r = await localIO.readFileFromBytesMeasured(...args);
@@ -298,7 +301,17 @@ const identIO = () => {
       },
     },
   });
-  return { io, reads };
+  const io = new Proxy(base, {
+    get: (t, k, r) => {
+      const v: unknown = Reflect.get(t, k, r);
+      if (typeof v !== 'function') return v;
+      return (...args: unknown[]) => {
+        if (typeof args[0] === 'string') touched.push(args[0]);
+        return (v as (...a: unknown[]) => unknown).apply(t, args);
+      };
+    },
+  });
+  return { io, reads, touched };
 };
 
 const depsFor = (home: string, io: FleetIO, coord?: CoordStore): Deps => {
@@ -352,7 +365,7 @@ const newCoord = (home: string): CoordStore => {
 
 interface Fixture {
   home: string; paths: Record<string, string>; frames: SessionStreamMsg[]; stream: SessionStream; coord: CoordStore | undefined;
-  reads: string[]; first: Backlog;
+  reads: string[]; touched: string[]; first: Backlog;
 }
 
 /** A started stream whose current conversation is `current`, over transcripts `files`, with a coordination store unless `coord`
@@ -365,12 +378,12 @@ const open = async (
   const paths = seedHome(home, current, files);
   const coord = o.coord === false ? undefined : newCoord(home);
   if (coord !== undefined) o.generations?.(coord);
-  const { io, reads } = identIO();
+  const { io, reads, touched } = identIO();
   const frames: SessionStreamMsg[] = [];
   const stream = new SessionStream(depsFor(home, io, coord), new Bus(), SESSION, (m) => frames.push(m), undefined, NO_TICK);
   streams.push(stream);
   await stream.start();
-  return { home, paths, frames, stream, coord, reads, first: backlogsOf(frames)[0]! };
+  return { home, paths, frames, stream, coord, reads, touched, first: backlogsOf(frames)[0]! };
 };
 
 const ask = async (f: Pick<Fixture, 'stream' | 'frames'>, continuation: string, ms = 3000): Promise<OlderPageAnswer> => {
@@ -407,11 +420,13 @@ describe('paging past the start of the current transcript into the earlier conve
     expect(p2.continuation).toMatch(/^c1\.[0-9a-f]{16}\.[0-9a-f]+\.[0-9a-f]{64}$/);
 
     const entry = await ask(f, p2.continuation!);
-    expect(entry).toMatchObject({ end: 'more', renewed: true, for: p2.continuation });
+    // The newest page of A names its conversation (review round 2, F1): the client spends only the row that names A on it.
+    expect(entry).toMatchObject({ end: 'more', renewed: true, conversation: UUID_A, for: p2.continuation });
     expect(uuidsOf(entry)).toEqual(range('a', 70, 120));
     const a1 = await ask(f, entry.continuation!);
     expect(a1).toMatchObject({ end: 'more' });
     expect(a1).not.toHaveProperty('renewed');
+    expect(a1).not.toHaveProperty('conversation');
     expect(uuidsOf(a1)).toEqual(range('a', 20, 70));
     const a2 = await ask(f, a1.continuation!);
     expect(a2).toMatchObject({ end: 'more' });
@@ -572,6 +587,23 @@ describe('what the client cannot forge, and what reads nothing', () => {
       cursor: { kind: 'line-start', before: 10 }, witness: { at: 10, len: 4, sha256: '0'.repeat(64) }, generation: UUID_A });
     expect(await ask(f, tok)).toMatchObject({ end: 'changed', events: [] });
   });
+
+  it('a generation page whose witness is A\'s own bytes but whose path tag names another file is `changed`, and reads no page (round 2, F7)', async () => {
+    const f = await open(UUID_B, { [UUID_A]: transcriptOf(120, 'a'), [UUID_B]: transcriptOf(120, 'b') }, { generations: twoGenerations });
+    // Every binding but the path is true of A: its identity token, and the hash of the bytes the page re-reads as its witness.
+    const before = Buffer.byteLength(userLine('a0', 'message 0') + userLine('a1', 'message 1'));
+    const len = Buffer.byteLength(userLine('a2', 'message 2'));
+    const sha256 = createHash('sha256').update(Buffer.from(transcriptOf(120, 'a')).subarray(before, before + len)).digest('hex');
+    const bound = { session: SESSION, ident: TOKEN, cursor: { kind: 'line-start' as const, before }, witness: { at: before, len, sha256 },
+      generation: UUID_A };
+    const reads = f.reads.length;
+    expect(await ask(f, PROCESS_CONTINUATION_KEY.issue({ ...bound, path: f.paths[UUID_B]! }))).toMatchObject({ end: 'changed', events: [] });
+    expect(f.reads.slice(reads)).toEqual([]);
+    // The same token bound to A's own path is a page of A: only the path tag refused the one above.
+    const own = await ask(f, PROCESS_CONTINUATION_KEY.issue({ ...bound, path: f.paths[UUID_A]! }));
+    expect(own).toMatchObject({ end: 'more' });
+    expect(uuidsOf(own)).toEqual(['a0', 'a1']);
+  });
 });
 
 describe('what cannot be measured or read ends paging with its own word', () => {
@@ -630,6 +662,34 @@ describe('what cannot be measured or read ends paging with its own word', () => 
     rmSync(path.join(elsewhere, `${UUID_A}.jsonl`));
     expect(await ask(f, p1.continuation!)).toMatchObject({ end: 'earlier-absent', events: [] });
     expect(f.reads.includes(path.join(elsewhere, `${UUID_X}.jsonl`))).toBe(false);
+  });
+
+  it('an earlier page looks only at `<chain uuid>.jsonl` on every rung: the exact path, the own-account search, the foreign one (round 2, F6)', async () => {
+    // Another conversation's file sits in every place a rung looks; A lives first under another project dir of this account
+    // (the own-account search), then only in another account's dir (the foreign rung).
+    const f = await open(UUID_B, { [UUID_B]: transcriptOf(30, 'b'), [UUID_X]: transcriptOf(30, 'x') }, { generations: twoGenerations });
+    const own = path.join(f.home, '.claude-a', 'projects', '-data-projects-other');
+    const foreign = path.join(f.home, '.claude-b', 'projects', MUNGED);
+    for (const d of [own, foreign]) {
+      mkdirSync(d, { recursive: true });
+      writeFileSync(path.join(d, `${UUID_X}.jsonl`), transcriptOf(30, 'x'));
+    }
+    const p1 = await ask(f, f.first.older!);
+    const onlyA = async (): Promise<void> => {
+      const from = f.touched.length;
+      const entry = await ask(f, p1.continuation!);
+      expect(entry).toMatchObject({ end: 'more', renewed: true, conversation: UUID_A });
+      expect(uuidsOf(entry)).toEqual(range('a', 0, 30));
+      const files = f.touched.slice(from).filter((p) => p.endsWith('.jsonl'));
+      // The exact rung missed first, so more than one place was looked at, every one of them A's own name.
+      expect(files.length).toBeGreaterThan(1);
+      expect(files.filter((p) => path.basename(p) !== `${UUID_A}.jsonl`)).toEqual([]);
+    };
+    writeFileSync(path.join(own, `${UUID_A}.jsonl`), transcriptOf(30, 'a'));
+    await onlyA();
+    rmSync(path.join(own, `${UUID_A}.jsonl`));
+    writeFileSync(path.join(foreign, `${UUID_A}.jsonl`), transcriptOf(30, 'a'));
+    await onlyA();
   });
 
   it('an earlier transcript that is gone is `earlier-absent`, on the entry and on a page of it', async () => {

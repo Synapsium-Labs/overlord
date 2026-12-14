@@ -187,3 +187,11 @@ Two shapes, both under the same key and MAC; `open` answers a discriminated unio
   into a transcript path; and a renewal, a clear and a `continued-in` fork each start a new file under a new uuid. So a
   same-path shrink comes from a writer outside the tree, such as a restore of an older copy or a truncation by hand.
   Not measured: whether any Claude Code version rewrites its own transcript in place.
+- **D-TBD** (slug `earlier-page-reads-split-out`; the coordinator issues the number at landing): §2.4 and §2.5 put the
+  earlier pages' reads in the stream. As built, the stream (`sessionws.ts`, L4) only wires them in: the reads of an
+  earlier page (the chain, the earlier file through the resolve ladder with no follow, its page or newest window, and the
+  size of a window that may be empty) are `server/src/transcript/earlierConversation.ts` (L3), and the decisions they
+  need are the gate's (`olderPageGate.ts`, L1): `currentConversationOf`, `entryBeforeOf`, `earlierFileOf` and
+  `mayBeEmpty`, beside `chainStep` and `earlierMember`. Why: the stream grew past its growth-check limit with the reads
+  in it (the wave's first fast run measured it), and the rings ask for it anyway (decide in L1, read in L3, act in L4).
+  No behaviour moved with the split (review round 2 of the wave, F4).

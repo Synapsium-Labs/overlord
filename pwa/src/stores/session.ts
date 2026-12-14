@@ -24,7 +24,7 @@ import { OLDER_GAP_WORDS, RENEWED_WORDS } from '@overlord/ui';
 import { api, ApiError, sendErrorText, type Api } from '../lib/api';
 import { ReconnectingSocket, wsUrl } from '../lib/ws';
 import { onOnline, onPageHidden, onPageVisible } from '../lib/pageClock';
-import { BOUNDARY_PREFIX, ROTATION_PREFIX, isLocalDivider, isRotationRow } from '../session/localDivider';
+import { BOUNDARY_PREFIX, ROTATION_PREFIX, boundaryRowId, isLocalDivider, isRotationRow } from '../session/localDivider';
 import { freshOf } from '../session/eventIdentity';
 import {
   BUSY_PAUSE_MS, GAP_PREFIX, NO_PAGING, answerPaging, opensFresh, pagingAsked, pagingOfBacklog, pagingOfDrop, pagingOfRotated,
@@ -309,10 +309,11 @@ const gapMarker = (ts: string): ChatEvent => {
 
 /** Overlord wave 375: the row a boundary between two conversations of this session is drawn as, with `RENEWED_WORDS`. A
  *  `rotated` frame mints one (`local-rotated-`); a `renewed` older page with no rotation row to reuse mints one
- *  (`local-boundary-`). Both are local rows, so no reader of transcript time counts them. */
-const boundaryRow = (prefix: typeof ROTATION_PREFIX | typeof BOUNDARY_PREFIX, ts: string): ChatEvent => {
+ *  (`local-boundary-`). Both are local rows, so no reader of transcript time counts them. Each names the conversation above
+ *  it (`above`; `localDivider.ts#boundaryRowId`). */
+const boundaryRow = (prefix: typeof ROTATION_PREFIX | typeof BOUNDARY_PREFIX, ts: string, above: string | null): ChatEvent => {
   localSeq += 1;
-  return { kind: 'system', uuid: `${prefix}${localSeq}`, ts, text: RENEWED_WORDS };
+  return { kind: 'system', uuid: boundaryRowId(prefix, localSeq, above), ts, text: RENEWED_WORDS };
 };
 
 /** The index of the last rotation row, or -1 with none (wave 375: the rows before it are kept conversations). */
@@ -350,12 +351,16 @@ export function applySessionMsg(s: SessionSnapshot, msg: SessionStreamMsg): Sess
     case 'backlog': {
       // A rotation keeps the events drawn and appends a rotation row (wave 375). The backlog that follows keeps everything
       // up to and including the LAST rotation row (the store is one session's, so whatever the uuid), and draws its own
-      // events after it, minus any the kept rows already hold. With no rotation row the backlog replaces the list.
+      // events after it, minus any the kept rows already hold. With no rotation row the backlog replaces the list. A backlog
+      // of another conversation than the one on screen (a rotation this view missed) marks the change with a row naming
+      // the one it leaves, as a `rotated` does, so every row names the conversation above it (review round 2, F1).
       const last = lastRotationOf(s.events);
       const keep = last < 0 ? [] : s.events.slice(0, last + 1);
+      const missed = last >= 0 && typeof s.uuid === 'string' && s.uuid !== '' && msg.uuid !== s.uuid
+        ? [boundaryRow(ROTATION_PREFIX, new Date().toISOString(), s.uuid)] : [];
       return {
         ...s,
-        events: last < 0 ? msg.events : [...keep, ...freshOf(keep, msg.events)],
+        events: last < 0 ? msg.events : [...keep, ...missed, ...freshOf(keep, msg.events)],
         uuid: msg.uuid,
         offset: msg.offset,
         // D-5560: the rows belong to the session dir — the transcript path
@@ -449,17 +454,18 @@ export function applySessionMsg(s: SessionSnapshot, msg: SessionStreamMsg): Sess
       // forward in particular would echo a path belonging to the OLD uuid.
       // Every one of the five is re-stated by the backlog that follows.
       // The events themselves are KEPT (wave 375): a rotation is a new transcript of the same session, and the
-      // conversation drawn so far is still its history. One rotation row marks where the new one begins (two in a row,
-      // a rotation with no backlog between, draw one). A `rotated` that names the conversation already on screen is no
+      // conversation drawn so far is still its history. One rotation row marks where the new one begins, naming the
+      // conversation above it; on an empty list there is nothing above, so none is drawn (review round 2, F3). Two
+      // rotations with no backlog between draw a row each, so a page of the conversation between them has its own place
+      // (review round 2, F1). A `rotated` that names the conversation already on screen is no
       // renewal (an older server's frame for a file that shrank in place, D-9663): it draws no row, and the rows of
       // that conversation go (everything after the last rotation row), so the backlog that follows redraws it from the
       // file and no older page of it is ever left below a row of it.
       return {
         ...s,
         events: msg.uuid === s.uuid ? s.events.slice(0, lastRotationOf(s.events) + 1)
-          : s.events.length > 0 && isRotationRow(s.events[s.events.length - 1]!)
-          ? s.events
-          : [...s.events, boundaryRow(ROTATION_PREFIX, new Date().toISOString())],
+          : s.events.length === 0 ? s.events
+          : [...s.events, boundaryRow(ROTATION_PREFIX, new Date().toISOString(), s.uuid)],
         uuid: msg.uuid,
         offset: 0,
         file: null,
@@ -480,7 +486,7 @@ export function applySessionMsg(s: SessionSnapshot, msg: SessionStreamMsg): Sess
       const { paging, page } = answerPaging(s.older ?? NO_PAGING, msg);
       if (page === null) return { ...s, older: paging };
       const placed = placePage(s.events, paging, page, {
-        gap: gapMarker, boundary: (ts) => boundaryRow(BOUNDARY_PREFIX, ts),
+        gap: gapMarker, boundary: (ts, above) => boundaryRow(BOUNDARY_PREFIX, ts, above),
       });
       return { ...s, events: placed.events, older: placed.paging };
     }

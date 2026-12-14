@@ -20,12 +20,14 @@ export interface OlderPageRequest { type: 'older-page'; continuation: string }
  *  request did nothing. An empty page is never by itself the end: only `start` is.
  *  Overlord wave 375 (renewal keeps chat history): paging goes on past the start of the current transcript into the
  *  session's earlier conversations, newest first, along its generation chain. `earlier-unmeasured`: the chain, or the
- *  earlier conversation's transcript, could not be measured or read (asking again may help). `earlier-absent`: the earlier
- *  conversation's transcript is no longer there (asking again cannot help). `start` is where paging stops: the start of the
- *  oldest conversation the chain names, or of the current one when there is no chain. It does not prove nothing older
- *  exists: the chain names proven conversations only, so one before them with no proof (or between two of them) is not
- *  paged to, and a session that keeps no chain (a plain session after a reload, the Overlord after a retire) stops at the
- *  start of the transcript it serves. */
+ *  earlier conversation's transcript, could not be measured or read. Asking again helps only once what failed reads: some
+ *  causes clear only on a respawn (a live generation that recorded no row incarnation, a registry row with none, an
+ *  unreadable designation), and a session in one of those, which before wave 375 ended at `start`, now ends here (the task
+ *  note's known limit, review F5). `earlier-absent`: the earlier conversation's transcript is no longer there (asking again
+ *  cannot help). `start` is where paging stops: the start of the oldest conversation the chain names, or of the current one
+ *  when the session keeps no chain (a plain session after a reload, the Overlord after a retire). It does not prove nothing
+ *  older exists: the chain names proven conversations only, so one before them with no proof (or between two of them) is
+ *  not paged to. */
 export type OlderPageEnd =
   | 'more' | 'start' | 'changed' | ReadFailure | 'unmeasured' | 'invalid' | 'expired' | 'busy' | 'earlier-unmeasured'
   | 'earlier-absent';
@@ -45,7 +47,10 @@ export const OLDER_PAGE_ENDS: readonly OlderPageEnd[] = Object.keys(OLDER_PAGE_E
  *  to dropping the first answer after a void. One reader: `pwa/src/session/olderPages.ts#answerPaging`.
  *  `renewed` (Overlord wave 375): this page is the newest page of an earlier conversation of the session, so the boundary
  *  between that conversation and the one after it sits at the page's newer edge. Present only as `true`. ADDITIVE: an
- *  older client prepends the page with no boundary. */
+ *  older client prepends the page with no boundary.
+ *  `conversation` (review round 2 of wave 375, F1): with `renewed`, and only with it, the uuid of the earlier conversation
+ *  this page is, so the client spends a boundary row it holds only on the conversation that row names (a conversation the
+ *  chain skips, unproven, never takes another's row). The session's own conversation uuid, as `rotated` already carries. */
 export interface OlderPageAnswer {
   type: 'older-page';
   events: ChatEvent[];
@@ -54,4 +59,5 @@ export interface OlderPageAnswer {
   continuation?: string;
   for?: string;
   renewed?: true;
+  conversation?: string;
 }

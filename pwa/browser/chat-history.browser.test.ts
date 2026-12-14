@@ -153,7 +153,9 @@ async function stream(ctx: BrowserContext, all: () => Ev[], o: { older?: boolean
       if (c === 'c-earlier') {
         const page = (): void => {
           s.answered += 1;
-          ws.send(JSON.stringify({ type: 'older-page', events: o.earlier ?? [], gap: false, for: c, end: 'start', renewed: true }));
+          ws.send(JSON.stringify({
+            type: 'older-page', events: o.earlier ?? [], gap: false, for: c, end: 'start', renewed: true, conversation: 'u-0',
+          }));
         };
         if (held !== null) held.push(page); else page();
         return;

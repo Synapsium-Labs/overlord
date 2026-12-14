@@ -40,7 +40,7 @@ function readChain(d: EarlierDeps): Promise<ChainFacts> {
  *  follow; or the end word for why it cannot be. */
 async function earlierHead(d: EarlierDeps, uuid: string): Promise<{ file: string } | { end: OlderPageEnd }> {
   if (d.resolveBase === null) return { end: 'earlier-unmeasured' };
-  return earlierFileOf(await resolveHead(d.io, { ...d.resolveBase, uuid }), uuid);
+  return earlierFileOf(await resolveHead(d.io, { ...d.resolveBase, uuid }));
 }
 
 /** One page of an earlier conversation: its membership in the chain, its file, then the page, each re-proved here. */
