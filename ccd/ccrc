@@ -4824,6 +4824,19 @@ cmd_doctor() {
       "_fix_$name" || true
       out="$( "_check_$name" )"; rc=$?
     fi
+    # D-9668: the closing doctor of an install whose setup step follows (`CCRC_SETUP_NEXT=1`, from install.sh) defers a FAIL
+    # of a check that step settles: the check's first FAIL line becomes the one SKIP line, counted as a skip below, which
+    # its cross-checks (exit 3, one SKIP line, no verdict line) hold. `_dr_setup_defers` decides; a FAIL with no FAIL line
+    # of its own (a check that died) is printed as measured.
+    if _dr_setup_defers "$name" "$rc"; then
+      local dline dtext=""
+      while IFS= read -r dline; do
+        case "$dline" in "FAIL $name: "*) dtext="${dline#"FAIL $name: "}"; break ;; esac
+      done <<< "$out"
+      if [[ -n "$dtext" ]]; then
+        out="$(_dr_skip "$name" "measured after the setup step, which runs next: $dtext")"; rc=3
+      fi
+    fi
     [[ -z "$out" ]] || printf '%s\n' "$out"
 
     # THE VERDICT LINES ARE COUNTED, NOT THE RETURN CODE, because a check may

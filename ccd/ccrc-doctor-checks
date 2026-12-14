@@ -319,6 +319,20 @@ _dr_first_line() {
   printf '%s' ""
 }
 
+# D-9668: does the closing doctor of `ccrc install` defer this check's FAIL to the final doctor? `<name> <rc>` -> rc 0 when
+# `CCRC_SETUP_NEXT` is exactly `1` (install.sh says it only when the setup step follows the install it hands off to), the
+# check FAILed (rc 1: a WARN or a PASS is printed as measured) and its name is one of the three below, else rc 1. Before the
+# setup step these answer for a box that step is about to change (the git identity and the Claude sign-in) or one whose PATH
+# only a new terminal has (`graphify-path` on a fresh Mac, D-9641), so measuring them there reports a FAIL the next step cures.
+# A doctor with no `CCRC_SETUP_NEXT`, the final doctor included, is unchanged. Pure: no I/O. ONE list, the table's own names.
+_dr_setup_defers() {
+  [ "${CCRC_SETUP_NEXT:-}" = 1 ] && [ "${2:-}" = 1 ] || return 1
+  case "${1:-}" in
+    git_email|credentials|graphify-path) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
 # The one shape shared by the six "is this binary installed" checks.
 _dr_need_bin() {
   local name="$1" why="$2" remedy="$3" p
