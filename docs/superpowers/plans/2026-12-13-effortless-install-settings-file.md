@@ -91,7 +91,8 @@ facts were re-measured on `main` at `531b51092d`.
    `revision-missing`. It never applies over the change. (S2: `settings-apply-stale.test.ts`.)
 2. **A secret pasted into a non-secret key** (a token typed into `releaseMirror` or a project name). The browser
    refuses any string the shared masker (`shared/redact.ts`, `redactCount`) counts as a secret, naming the key and never
-   the value. The server refuses it again, and its refusal echoes no value. (S1 browser check, S2 server check.)
+   the value. The server refuses it again, and its refusal echoes no value. (The check is built in S1, run in the
+   browser from S2; server check in S2.)
 3. **A partial paste**: a document holding only `{"version":1,"revision":"…","overlord":{"rung":"chat"}}`. It plans one
    line and leaves every other key alone. A key set to `null` returns to its default (spec Table 3). A key set to
    `{"unreadable":true}`, an export's mark for a value it could not read, is refused `bad-value`. A missing account or
@@ -164,7 +165,7 @@ is a deviation (section "Deviations found"). The rest only fill a silence.
 | G22 | A stale answer whose snapshot is gone | The answer's `moved` is `null`, unknown, once the revision's snapshot has left the held map or the server has restarted. Apply still refuses `stale`: only the list is unknown, never the guard (D-9659) |
 | G23 | A paste with no `revision` | Refused `revision-missing`: the spec's rule that Apply refuses a document whose revision is not the live one, read plainly. `SettingsPaste.revision` is required. Only a `SettingsChanges` body is guarded per key instead. Fills a silence |
 | G24 | A value Export cannot read | Written `{"unreadable":true}`, with its path listed under `measured.unreadable`; that shape is refused in a paste. `null` keeps its one meaning, the default (spec Table 3). Fills a silence |
-| G25 | The Overlord's account set in the document (S7's writer) | The designation stores `{pools, untagged}`. `overlord.accountPools` exports the named pools whenever the set holds any, untagged or not, and `"auto"` only for an untagged set with no named pools. A pasted list sets `pools` and leaves `untagged` as stored (carry 5924-r3 F8(c)), so the list Export shows is the list a paste round-trips (S1 as built, review 5952's F8). A pasted `null` or `"auto"` over a stored set other than `{pools: [], untagged: true}` plans "Do it there" on the Overlord card, as `overlord.autoStart` does (Table 6): it never writes a set that turns `untagged` on, a widening the line's direction, built from the document's spellings, cannot show. The revision cannot see an `untagged` flip: `{pools: [a], untagged: true}` and `{pools: [a], untagged: false}` export the same value (review 5959's F3). Fills a silence |
+| G25 | The Overlord's account set in the document (S7's writer) | The designation stores `{pools, untagged}`. `overlord.accountPools` exports the named pools whenever the set holds any, untagged or not, and `"auto"` only for an untagged set with no named pools. A pasted list sets `pools` and leaves `untagged` as stored (carry 5924-r3 F8(c)), so the list Export shows is the list a paste round-trips (S1 as built, review 5952's F8). A pasted `null` or `"auto"` returns the set to its derived value, `{pools: [], untagged: true}` (spec Table 3); when that widens the pools, the line plans `confirm`, "Needs your confirmation" (spec Table 8). The coordinator struck this row's earlier "Do it there" half as a departure from those two tables (call 5496, review 5961's F5), so the departure count stays eleven. The revision cannot see an `untagged` flip: `{pools: [a], untagged: true}` and `{pools: [a], untagged: false}` export the same value (review 5959's F3). Fills a silence |
 
 *Table 2. Gaps and the readings chosen.*
 
@@ -212,7 +213,8 @@ Files more than one wave touches, and how they meet:
 |---|---|---|
 | `server/src/server.ts` | S1, S2, S3, S4, S6, S7, S8 | S1 and S2 register routes. Each writer wave adds one `register…Writers` call line of its own, and S4 also lifts the two pool doors' acts out of it. Parallel waves (S3, S4, S6, S7) conflict at most on adjacent call lines: the second to land merges `main` |
 | `server/src/coord/routes.ts` | S2 (roll idle), S3 | In order |
-| `server/src/settings/readings.ts` | S1, S2, S3, S4, S6 | Each writer wave adds its owners' readers in their own section of `gatherReadings` (D-9665). S3, S4 and S6 run side by side, so the second to land merges `main` |
+| `server/src/settings/readings.ts` | S1, S2, S3, S4, S6, S7 | Each writer wave adds its owners' readers in their own section of `gatherReadings` (D-9665); S7 makes the account set's `untagged` part of the revised document (review 5961's F6). S3, S4, S6 and S7 run side by side, so the second to land merges `main` |
+| `server/src/settings/direction.ts` | S2, S7 | In order: S2 builds it, S7 adds the reversed direction D-9676 allows (review 5961's F6) |
 | `server/src/settings/routes.ts` | S1, S6 | In order: S1 registers `GET /api/settings` and the held snapshots; S6 reads them for its CLI |
 | `shared/switches.ts`, `server/test/switches.test.ts` | S2 | One wave |
 | `pwa/src/lib/api.ts`, `pwa/src/screens/settings/EditAsJsonSection.tsx`, `pwa/src/screens/settings/editAsJsonWords.ts` | S1, S2 | In order: S1 makes the page read only, S2 adds Paste, Check and Apply |
@@ -868,7 +870,8 @@ count words move from 131 to 132), `docs/manual/README.md` (the verb list), test
 **Claims:** `server/src/coord/overlordRoutes.ts`, `server/src/coord/decisionModelRoutes.ts`,
 `server/src/coord/overlordSettingWriters.ts` (new), `server/src/server.ts` (one registration line),
 `shared/settingsCatalogue.ts` and `server/src/settings/direction.ts` (the reversed direction D-9676 allows, review 5959's
-F4), tests. These files
+F4), `server/src/settings/readings.ts` (the account set's `untagged`, so the revision sees it; review 5961's F6), tests.
+These files
 are the `overlord` programme's hot paths. The dispatch waits for that programme's claims on them to clear. It needs no
 agreement on the act catalogue.
 
@@ -891,10 +894,11 @@ agreement on the act catalogue.
     Overlord act.
   - `overlord.accountPools` (G25): Export shows the set's named pools whenever it holds any, untagged or not, and
     `"auto"` only for an untagged set with no named pools. The writer sends a pasted list as `pools` and leaves
-    `untagged` as stored, so the list Export shows is the list a paste round-trips. A pasted `null` or `"auto"` over a
-    stored set other than `{pools: [], untagged: true}` plans "Do it there" on the Overlord card, as `overlord.autoStart`
-    does: the writer never writes a set that turns `untagged` on. Tests: `{pools: [a], untagged: false}` to `"auto"`
-    plans "Do it there"; and the revision is made to see `untagged`, which S1's cannot (G25, review 5959's F3).
+    `untagged` as stored, so the list Export shows is the list a paste round-trips. A pasted `null` or `"auto"` returns
+    the set to its derived value, `{pools: [], untagged: true}` (spec Table 3), and when that widens the pools the line
+    plans `confirm`, "Needs your confirmation" (spec Table 8; call 5496, review 5961's F5). Tests: `{pools: [a],
+    untagged: false}` to `"auto"` plans `confirm`; and the revision is made to see `untagged`, which S1's cannot (G25,
+    review 5959's F3), through `server/src/settings/readings.ts` (claimed above, review 5961's F6).
   - `overlord.autoStart`: `on` asks the step-up; `off` narrows; `unconfirmed` over `on` or `off` plans "Do it there"
     (Table 6).
   - `projects.<name>.treatAsPublic` is S4's writer, but its direction is S7's to widen: both moves confirm until S7 adds a
