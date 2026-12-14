@@ -104,6 +104,14 @@ export function liveBlocksOf(db: DatabaseSync, madeBy: string, now: number): Cal
   ).all(madeBy, now) as unknown as CallRowRaw[]).map(callRowOf).filter((r) => isLiveBlock(r, now));
 }
 
+/** The live blocks that name a programme and no run, whoever made them (unattended work U1-3, spec §3.7): the same live
+ *  predicate as `liveBlocksOf`, read by `program`, so a hand-over does not hide the old coordinator's block. */
+export function liveProgrammeBlocksOf(db: DatabaseSync, program: string, now: number): CallRow[] {
+  return (db.prepare(
+    `SELECT ${CALL_COLS} FROM coordinator_calls WHERE program = ? AND runId IS NULL AND class = 'block' AND wokenAt IS NULL AND expiresAt > ? ORDER BY at, id`,
+  ).all(program, now) as unknown as CallRowRaw[]).map(callRowOf).filter((r) => isLiveBlock(r, now));
+}
+
 /** The blocks the wake lanes judge for `madeBy` (P7): every unwoken block whose condition has not lapsed, and every unwoken
  *  `time:` block however long ago its time passed (it lapses AT its time, and the wake is what it waits for). A lapsed
  *  condition block is not read: it is no longer a wake, and `coord-ball` may fire for the coordinator again. */

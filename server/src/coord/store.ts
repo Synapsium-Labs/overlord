@@ -5841,6 +5841,7 @@ export class CoordStore {
 
   /** The programme lifecycle's reads and the boot re-measure, delegates over `programmeLifecycleStore.ts`. */
   programmeLifecycleRow(slug: string): lifecycle.ProgrammeLifecycleRow | null { return lifecycle.programmeRowOf(this.db, slug); }
+  activeBoundProgrammesOf(): lifecycle.ActiveBoundProgramme[] { return lifecycle.activeBoundProgrammesOf(this.db); }
   programmeOf(session: string, uuid: string | null): { slug: string; placeholder: string | null } | null { return lifecycle.programmeOf(this.db, session, uuid); }
   /** One stored-decision edge through `decideInTx`, in its own transaction (a door that holds none). */
   /** One stored-decision edge through `decideInTx`, in its own transaction (a door that holds none). `onReleased` (W2) runs
@@ -7050,6 +7051,7 @@ export class CoordStore {
   /** The produced clock's tip row (`coord/runTipStore.ts`, collaboration 6.1 A): notes the tip a sweep measured and answers
    *  when it was first seen. Throws when the table cannot be written. */
   noteRunTip(runId: number, tip: string, now: number): { changed: boolean; seenAt: number } { return runTip.noteRunTip(this.db, runId, tip, now); }
+  runTipSeenAt(runId: number): number | null { return runTip.runTipSeenAt(this.db, runId); }
   /** The one reader of moves (`coord/planActStore.ts`, plan M1-3): the session's earliest move in the programme inside the window. */
   firstMoveSince(q: planActs.MoveQuery): planActs.PlanMove | null { return planActs.firstMoveSince(this.db, q); }
   /** One `queued` row per build that has none; answers the builds recorded. */
@@ -12497,6 +12499,7 @@ export class CoordStore {
   /** The Overlord's answers made in `[from, to)` (Overlord W2 act reads, `callsFor.ts`), through the act rows' one SQL owner. */
   answerActsIn(from: number, to: number): ReturnType<typeof answerActsIn> { return answerActsIn(this.db, from, to); }
   liveBlocksOf(madeBy: string, now: number): CallRow[] { return calls.liveBlocksOf(this.db, madeBy, now); }
+  liveProgrammeBlocksOf(program: string, now: number): CallRow[] { return calls.liveProgrammeBlocksOf(this.db, program, now); }
   blockClaimants(now: number): string[] { return calls.blockClaimants(this.db, now); }
   blocksToWake(madeBy: string, now: number): CallRow[] { return calls.blocksToWake(this.db, madeBy, now); }
   callById(id: number): CallRow | null { return calls.callById(this.db, id); }
