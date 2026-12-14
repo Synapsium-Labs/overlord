@@ -710,7 +710,7 @@ describe('the Temp root collector section (path-identity spec §5.7, §5.9)', ()
     const STOPPED = { state: 'stopped', cause: 'a collection moved a temp root back twice (containment-unproven)', at: 1_900 } as const;
 
     it('Live stored and the stop standing: its cause in amber and "Clear the stop", which posts {choice:\'live\'} with no key', async () => {
-      const v = cv({ ...LIVE_HERE, cleanupStop: STOPPED });
+      const v = cv({ ...LIVE_HERE, collectStop: STOPPED });
       expect(collectOffersStopClear(v)).toBe(true);
       await mount(v);
       const line = within(section()).getByText(collectStopLine(v)!);
@@ -725,7 +725,7 @@ describe('the Temp root collector section (path-identity spec §5.7, §5.9)', ()
     });
 
     it('the clear goes through the confirm sheet: a 409 opens it, and Set re-posts the key', async () => {
-      await mount(cv({ ...LIVE_HERE, cleanupStop: STOPPED }));
+      await mount(cv({ ...LIVE_HERE, collectStop: STOPPED }));
       const write = vi.spyOn(api, 'setCollectLane').mockRejectedValueOnce(confirm409('confirm-required', 'abcd1234'))
         .mockReturnValue(new Promise(() => {}));
       fireEvent.click(within(section()).getByRole('button', { name: COLLECT_STOP_TEXT.clear }));
@@ -734,14 +734,14 @@ describe('the Temp root collector section (path-identity spec §5.7, §5.9)', ()
     });
 
     it('offered only while the stop stands with Live stored: not when clear, absent, Off stored or beside "Confirm Live again"', async () => {
-      expect(collectOffersStopClear(cv({ ...LIVE_HERE, cleanupStop: { state: 'clear' } }))).toBe(false);
+      expect(collectOffersStopClear(cv({ ...LIVE_HERE, collectStop: { state: 'clear' } }))).toBe(false);
       expect(collectOffersStopClear(LIVE_HERE), 'a server older than the field').toBe(false);
       expect(collectStopLine(LIVE_HERE)).toBeNull();
-      expect(collectOffersStopClear(cv({ ...LIVE_HERE, cleanupStop: { state: 'unreadable', detail: 'x' } }))).toBe(false);
-      const offStopped = cv({ ...OFF_LATCHED, cleanupStop: STOPPED });
+      expect(collectOffersStopClear(cv({ ...LIVE_HERE, collectStop: { state: 'unreadable', detail: 'x' } }))).toBe(false);
+      const offStopped = cv({ ...OFF_LATCHED, collectStop: STOPPED });
       expect(collectOffersStopClear(offStopped), 'with Off stored, the Live radio clears it').toBe(false);
-      expect(collectOffersStopClear(cv({ ...OTHER_NODE, cleanupStop: STOPPED })), '"Confirm Live again" clears it too').toBe(false);
-      expect(collectOffersStopClear(cv({ ...MISMATCH, cleanupStop: STOPPED }))).toBe(false);
+      expect(collectOffersStopClear(cv({ ...OTHER_NODE, collectStop: STOPPED })), '"Confirm Live again" clears it too').toBe(false);
+      expect(collectOffersStopClear(cv({ ...MISMATCH, collectStop: STOPPED }))).toBe(false);
       await mount(offStopped);
       expect(within(section()).getByText(collectStopLine(offStopped)!)).toBeInTheDocument();
       expect(within(section()).queryByRole('button', { name: COLLECT_STOP_TEXT.clear })).toBeNull();
@@ -753,7 +753,7 @@ describe('the Temp root collector section (path-identity spec §5.7, §5.9)', ()
     });
 
     it('an unreadable stop says so, with its detail, and offers no clear', async () => {
-      const v = cv({ ...LIVE_HERE, cleanupStop: { state: 'unreadable', detail: 'the stop row is absent' } });
+      const v = cv({ ...LIVE_HERE, collectStop: { state: 'unreadable', detail: 'the stop row is absent' } });
       await mount(v);
       expect(within(section()).getByText(collectStopLine(v)!).textContent).toContain('the stop row is absent');
       expect(within(section()).queryByRole('button', { name: COLLECT_STOP_TEXT.clear })).toBeNull();
@@ -762,11 +762,11 @@ describe('the Temp root collector section (path-identity spec §5.7, §5.9)', ()
     it('the guard reads the field absent (an older server) or whole, and refuses a part of one', () => {
       expect(asCollectLaneView(LIVE_HERE)).not.toBeNull();
       for (const stop of [{ state: 'clear' }, STOPPED, { state: 'unreadable', detail: '' }]) {
-        expect(asCollectLaneView({ ...LIVE_HERE, cleanupStop: stop }), JSON.stringify(stop)).not.toBeNull();
+        expect(asCollectLaneView({ ...LIVE_HERE, collectStop: stop }), JSON.stringify(stop)).not.toBeNull();
       }
       for (const bad of [null, {}, { state: 'stopped', at: 1 }, { state: 'stopped', cause: '', at: 1 },
         { state: 'stopped', cause: 'c', at: -1 }, { state: 'unreadable' }, { state: 'held' }]) {
-        expect(asCollectLaneView({ ...LIVE_HERE, cleanupStop: bad }), JSON.stringify(bad)).toBeNull();
+        expect(asCollectLaneView({ ...LIVE_HERE, collectStop: bad }), JSON.stringify(bad)).toBeNull();
       }
     });
   });

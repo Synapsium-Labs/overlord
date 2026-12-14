@@ -3131,7 +3131,7 @@ export function registerCoordRoutes(
     return reply.code(200).send({ ok: true, ...collectLaneView({
       row, journal, switches, epoch: { before, after: link.epochNow() }, node: link.current(),
       caps: collectLaneCaps(deps.fleetState), counts: watcher?.currentCollectCounts() ?? null, notice: null,
-      cleanupStop: collectCleanupStopView(coord.collectNewClassStopRead()),
+      collectStop: collectCleanupStopView(coord.collectNewClassStopRead()),
     }) });
   });
 
@@ -3208,7 +3208,7 @@ export function registerCoordRoutes(
     }
     return reply.code(200).send({ ok: true, ...collectLaneView({
       row: proofRow, journal: proofJournal, switches, epoch, node, caps, counts, notice: COLLECT_LANE_APPLIES_TEXT,
-      cleanupStop: collectCleanupStopView(coord.collectNewClassStopRead()),
+      collectStop: collectCleanupStopView(coord.collectNewClassStopRead()),
     }) });
   });
 

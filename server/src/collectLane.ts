@@ -2724,7 +2724,7 @@ export interface CollectLaneViewInput {
   readonly switches: CollectLaneSwitches; readonly epoch: CollectEpochPair; readonly node: CollectCurrentNode;
   readonly caps: CollectLaneCaps; readonly counts: CollectLaneCounts | null; readonly notice: string | null;
   /** The temp-root cleanup's server stop, as `collectNewClassStop.ts#collectCleanupStopView` maps the store's read. */
-  readonly cleanupStop: NonNullable<CollectLaneView['cleanupStop']>;
+  readonly collectStop: NonNullable<CollectLaneView['collectStop']>;
 }
 
 type CollectViewState = CollectLaneView['effective']['state'];
@@ -2848,6 +2848,6 @@ export function collectLaneView(i: CollectLaneViewInput): CollectLaneView {
     attention: i.counts === null ? null : { wouldCollect: i.counts.wouldCollect, held: i.counts.held, boxLines: i.counts.boxLines },
     remedy: collectLaneRemedy(control, listing, effective),
     notice: i.notice,
-    cleanupStop: i.cleanupStop,
+    collectStop: i.collectStop,
   };
 }

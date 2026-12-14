@@ -25,7 +25,7 @@ const LIVE_HERE: Partial<CollectLaneViewInput> = { row: liveFor(NODE), journal: 
 const LATCHED: Partial<CollectLaneViewInput> = { row: row({ markerRetiredAt: 9n, generation: 1n, updatedAt: 9n }), journal: OK1 };
 const base = (o: Partial<CollectLaneViewInput> = {}): CollectLaneViewInput => ({
   row: row(), journal: { kind: 'missing' }, switches: { paused: false, marker: false }, epoch: { before: 3, after: 3 },
-  node: known(), caps: { collect: true, reclaimPause: true }, counts: null, notice: null, cleanupStop: { state: 'clear' }, ...o,
+  node: known(), caps: { collect: true, reclaimPause: true }, counts: null, notice: null, collectStop: { state: 'clear' }, ...o,
 });
 const view = (o: Partial<CollectLaneViewInput> = {}): CollectLaneView => collectLaneView(base(o));
 
@@ -176,8 +176,8 @@ describe('temp-root cleanup §7: the view carries the cleanup stop, each read ke
 
   it('passes the stop through the composer unchanged, beside a Live stored for this node', () => {
     const stopped = { state: 'stopped', cause: 'two move-backs', at: 7 } as const;
-    expect(view({ ...LIVE_HERE, cleanupStop: stopped }).cleanupStop).toEqual(stopped);
-    expect(view({ cleanupStop: { state: 'unreadable', detail: 'x' } }).cleanupStop).toEqual({ state: 'unreadable', detail: 'x' });
-    expect(view().cleanupStop).toEqual({ state: 'clear' });
+    expect(view({ ...LIVE_HERE, collectStop: stopped }).collectStop).toEqual(stopped);
+    expect(view({ collectStop: { state: 'unreadable', detail: 'x' } }).collectStop).toEqual({ state: 'unreadable', detail: 'x' });
+    expect(view().collectStop).toEqual({ state: 'clear' });
   });
 });

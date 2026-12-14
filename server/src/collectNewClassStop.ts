@@ -21,8 +21,8 @@ import { WAITING_URL } from './pushOutbox.js';
 import type { RaiseItemInput } from './coord/ledgersStore.js';
 import type { CollectLaneView } from '../../shared/api.js';
 
-/** The stop as the collector view carries it (`CollectLaneView.cleanupStop`). */
-export type CollectCleanupStopView = NonNullable<CollectLaneView['cleanupStop']>;
+/** The stop as the collector view carries it (`CollectLaneView.collectStop`). */
+export type CollectCleanupStopView = NonNullable<CollectLaneView['collectStop']>;
 
 /** ccd's latch file in the session registry (`ccd/ccd#_ws_leaf_newclass_check`, its one writer). */
 export const COLLECT_NEW_CLASS_BOX_LATCH = 'leaf-newclass-stop';
@@ -56,7 +56,7 @@ export interface CollectNewClassRow {
   readonly tx: string | null;
 }
 
-/** The server's latch as the collector view carries it (`CollectLaneView.cleanupStop`): each of the three reads kept, the
+/** The server's latch as the collector view carries it (`CollectLaneView.collectStop`): each of the three reads kept, the
  *  clear's instant dropped because the Settings section names none. */
 export function collectCleanupStopView(stored: CollectNewClassStopRead): CollectCleanupStopView {
   switch (stored.kind) {

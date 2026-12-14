@@ -12218,7 +12218,7 @@ export interface CollectLaneView {
   readonly remedy: string | null;
   readonly notice: string | null;
   /** The temp-root cleanup stop (spec 2026-12-02 §7), its three reads never folded. Additive: an older server omits it. */
-  readonly cleanupStop?: { readonly state: 'clear' } | { readonly state: 'unreadable'; readonly detail: string }
+  readonly collectStop?: { readonly state: 'clear' } | { readonly state: 'unreadable'; readonly detail: string }
     | { readonly state: 'stopped'; readonly cause: string; readonly at: number };
 }
 

@@ -91,7 +91,7 @@ export function asCollectLaneView(raw: unknown): CollectLaneView | null {
     && (raw.attention === null || isCounts(raw.attention))
     && isTextOrNull(raw.remedy) && isTextOrNull(raw.notice)
     // Additive: a server older than the field omits it (absence permits); one that sends it sends it whole.
-    && (raw.cleanupStop === undefined || isCleanupStop(raw.cleanupStop));
+    && (raw.collectStop === undefined || isCleanupStop(raw.collectStop));
   return whole ? (raw as unknown as CollectLaneView) : null;
 }
 

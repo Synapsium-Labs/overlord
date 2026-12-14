@@ -243,7 +243,7 @@ export function collectConfirmLines(facts: CollectLaneConfirmRequired['facts'], 
 
 /** The cleanup stop's line, or null: nothing while it is clear, or from a server older than the field. */
 export function collectStopLine(v: CollectLaneView): string | null {
-  const s = v.cleanupStop;
+  const s = v.collectStop;
   if (s === undefined || s.state === 'clear') return null;
   return s.state === 'stopped' ? `${COLLECT_STOP_TEXT.stopped} ${s.cause}.` : `${COLLECT_STOP_TEXT.unreadable} (${s.detail}).`;
 }
@@ -251,6 +251,6 @@ export function collectStopLine(v: CollectLaneView): string | null {
 /** Whether the section offers "Clear the stop": the stop stands while Live is stored under coherent control, and no
  *  "Confirm Live again" is offered already (it clears the stop too). With Off stored, choosing Live clears it. */
 export function collectOffersStopClear(v: CollectLaneView): boolean {
-  return v.cleanupStop?.state === 'stopped' && v.stored.read === 'row' && v.stored.choice === 'live'
+  return v.collectStop?.state === 'stopped' && v.stored.read === 'row' && v.stored.choice === 'live'
     && v.control.state === 'coherent' && !collectOffersReconfirm(v);
 }
