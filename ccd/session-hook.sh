@@ -6771,22 +6771,28 @@ _hook_deny_text() {   # <file> -> APF_DENY (its text up to the first NUL; empty 
 # those regions turned to `_`, and asks the SAME program again of that: no second matcher, only less text. The mask is
 # all or nothing: one shell, `eval`, `xargs`, prefix runner, interpreter, `sed`, `awk`, backquote or substitution it
 # cannot follow anywhere on the line, and nothing is masked. It fails closed every way: no `ccrc` on PATH, no answer
-# within the bound, an answer that is not the command with only characters turned to `_` (checked here, character by
+# within the bound (five seconds; with no pane, a forked job, the `timeout` is found here, and with none nothing is
+# asked), an answer that is not the command with only characters turned to `_` (checked here, character by
 # character, so the reader can hide and never add), or any verdict from the second reading keeps the first. Two rows
-# keep their own reading and are never relaxed here: a command that names the approval surface (`approval` anywhere,
-# case ignored), whose row refuses a name in prose by design, and one that names `prune` and `worktree` (quotes,
-# backslashes, `$` and newlines removed, as the prune row's anchors read them), whose row has its own text model with
-# pinned refusals of its own (review 1493). Only the Bash tool's command is masked; every other tool's input is read
-# as before.
+# keep their own reading and are never relaxed here, each read on the command with quotes, backslashes, `$` and
+# newlines removed, as their rows read a split spelling (review 5938 F6): a command that names the approval surface
+# (`approval` anywhere, case ignored), whose row refuses a name in prose by design, and one that names `prune` and
+# `worktree`, whose row has its own text model with pinned refusals of its own (review 1493). Only the Bash tool's
+# command is masked; every other tool's input is read as before.
 _hook_mask_clears() {   # -> 0 when the command, its inert regions masked, names nothing the program refuses
-  local cmd m p2 v bare
+  local cmd m p2 v bare tmo="${hooktmo:-}" b
   command -v ccrc >/dev/null 2>&1 || return 1
+  if [[ -z "$tmo" ]]; then   # no pane (a forked job): the bound is found here, and with no `timeout` nothing is asked
+    for b in timeout gtimeout; do command -v "$b" >/dev/null 2>&1 && { tmo=$b; break; }; done
+    [[ -n "$tmo" ]] || return 1
+  fi
   cmd=$(jq -r '(.tool_input.command // "" | strings) + "."' <<<"$payload" 2>/dev/null) || return 1
   cmd=${cmd%.}
-  [[ -n "$cmd" && "${cmd,,}" != *approval* ]] || return 1
+  [[ -n "$cmd" ]] || return 1
   bare=${cmd//[\'\"\\\$$'\n']/}
+  [[ "${bare,,}" != *approval* ]] || return 1
   [[ "$bare" != *prune* || "$bare" != *worktree* ]] || return 1
-  m=$({ ${hooktmo:+"$hooktmo" 5} ccrc test --mask-shell -- "$cmd" 2>/dev/null && printf .; }) || return 1
+  m=$({ "$tmo" 5 ccrc test --mask-shell -- "$cmd" 2>/dev/null && printf .; }) || return 1
   m=${m%.}
   [[ -n "$m" ]] || return 1
   p2=$(jq -c '(.tool_input.command | explode) as $a | ($m | explode) as $b
@@ -6818,13 +6824,13 @@ if [[ -n "$apf" ]]; then
           areason+=" Carry on with your task; a prompt you raise reaches them by itself." ;;
         account$'\t'*)
           _hook_names
-          areason="ccrc: this call is $(_hook_named "${afw#*$'\t'}"): an account-management act no fleet session runs, in any form (CLAUDE.md's SAFETY section; spec 2026-10-18 §3.1; D-6202). Adding, signing in, checking, enabling, disabling or removing a fleet account, and reading its secrets, are the operator's, from the PWA's Accounts screen or their own shell. Switching accounts is never refused: \`$HN_CCD swap-self <lane>\`, \`$HN_CCD prefer\` and \`$HN_CCD swap\` stay open. Text that only names it is refused too; reword it or write it through a file (\`git commit -F <file>\`, \`gh pr create --body-file <file>\`)." ;;
+          areason="ccrc: this call is $(_hook_named "${afw#*$'\t'}"): an account-management act no fleet session runs, in any form (CLAUDE.md's SAFETY section; spec 2026-10-18 §3.1; D-6202). Adding, signing in, checking, enabling, disabling or removing a fleet account, and reading its secrets, are the operator's, from the PWA's Accounts screen or their own shell. Switching accounts is never refused: \`$HN_CCD swap-self <lane>\`, \`$HN_CCD prefer\` and \`$HN_CCD swap\` stay open. Text that only names it is refused too, unless the hook can show nothing on the line runs it (a quoted literal, a quoted heredoc); reword it or write it through a file (\`git commit -F <file>\`, \`gh pr create --body-file <file>\`)." ;;
         quiz$'\t'*)
           _hook_names
-          areason="ccrc: this call runs \`$(_hook_named "${afw#*$'\t'}")\`: the replay quiz's record, confirmation and status are the weekly timer's acts (\`ccd-quiz-weekly.timer\`), never a session's, in any form (the operator's ruling of 2026-11-22; review 3232 F1). A session reads the quiz on the Shadow lanes card; the Overlord coordinator's Live (\`$HN_API quiz live\`) stays open. Text that only names it is refused too; reword it or write it through a file (\`git commit -F <file>\`)." ;;
+          areason="ccrc: this call runs \`$(_hook_named "${afw#*$'\t'}")\`: the replay quiz's record, confirmation and status are the weekly timer's acts (\`ccd-quiz-weekly.timer\`), never a session's, in any form (the operator's ruling of 2026-11-22; review 3232 F1). A session reads the quiz on the Shadow lanes card; the Overlord coordinator's Live (\`$HN_API quiz live\`) stays open. Text that only names it is refused too, unless the hook can show nothing on the line runs it (a quoted literal, a quoted heredoc); reword it or write it through a file (\`git commit -F <file>\`)." ;;
         gateway$'\t'*)
           _hook_names
-          areason="ccrc: this call runs \`$HN_API gateway\`: the credential gateway's rows are called only by ccrc's own tool server, which sends this launch's credential (Kit W4). A session uses a gateway service through that server's tools (\`mcp__plugin_ccrc_ccrc__…\`), never through its shell. An accident guard, as the launch credential itself is. Text that only names it is refused too; reword it or write it through a file (\`git commit -F <file>\`)." ;;
+          areason="ccrc: this call runs \`$HN_API gateway\`: the credential gateway's rows are called only by ccrc's own tool server, which sends this launch's credential (Kit W4). A session uses a gateway service through that server's tools (\`mcp__plugin_ccrc_ccrc__…\`), never through its shell. An accident guard, as the launch credential itself is. Text that only names it is refused too, unless the hook can show nothing on the line runs it (a quoted literal, a quoted heredoc); reword it or write it through a file (\`git commit -F <file>\`)." ;;
         prune$'\t'*)
           areason="ccrc: this call runs \`git worktree prune\`, which deletes git's records of every gone worktree of the repository at once, and ccd's cleanup reads those records: one prune holds the cleanup of every lane on this box (the cleanup un-wedge spec, section 5)."
           areason+=" To remove one stale record, use \`git -C <main> worktree remove <path>\`; a dry run (\`-n\`) is allowed."

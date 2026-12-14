@@ -61,6 +61,8 @@
    "command": "git commit -m 'docs: ccrc update is the operator act'"},
   {"id": "verb/echo-pipe-grep", "main": {"top": "allow", "child": "verb"},
    "command": "echo 'ccd keep-awake' | grep -c keep"},
+  {"id": "account/commit-in-subdir", "main": {"top": "account", "child": "account"},
+   "command": "git -C sub commit -m 'ccrc account add lane-a'"},
   {"id": "quiz/grep", "main": {"top": "quiz", "child": "quiz"},
    "command": "grep -n 'ccrc-api quiz record' ccd/ccrc-api"},
   {"id": "gateway/grep", "main": {"top": "gateway", "child": "gateway"},

@@ -28,7 +28,7 @@ const TOP = 'project-a-calm-mesa';
 const CHILD = 'project-b-quiet-basin';
 const CWD = '/srv/work/project-a';
 
-type Verdict = 'allow' | 'test' | 'account' | 'verb' | 'quiz' | 'gateway' | 'prune' | 'surface' | 'other';
+type Verdict = 'allow' | 'test' | 'account' | 'verb' | 'quiz' | 'gateway' | 'prune' | 'surface' | 'build' | 'other';
 interface Row { id: string; command: string }
 interface AllowRow extends Row { main: { top: Verdict; child: Verdict } }
 interface DenyRow extends Row { arm: { top: Verdict; child: Verdict }; masks?: boolean }
@@ -40,38 +40,60 @@ const PRUNE_DENY: string[] = JSON.parse(fs.readFileSync(path.resolve(__dirname, 
 const PRUNE_ALLOW: string[] = JSON.parse(fs.readFileSync(path.resolve(__dirname, 'fixtures/prune-deny/must-allow.json'), 'utf8'));
 
 let home: string;
-/** One `bin` per kind of `ccrc`: the real classifier, and three that answer `--mask-shell` wrongly. */
-const bins: Record<'real' | 'forged' | 'short' | 'none', string> = { real: '', forged: '', short: '', none: '' };
+type BinKind = 'real' | 'forged' | 'short' | 'long1' | 'long3' | 'none' | 'slow' | 'absent';
+/** One `bin` per kind of `ccrc`: the real classifier, five that answer `--mask-shell` wrongly, and none at all. */
+const bins: Record<BinKind, string> = { real: '', forged: '', short: '', long1: '', long3: '', none: '', slow: '', absent: '' };
+/** The fork's own id, as the registry names it: a process with no pane takes its row by it (the hook's fallback, D-4953). */
+const FORK_UUID = 'uuid-fork-child';
 beforeAll(() => {
   home = mkTmp('ccrc-inert-mask-hook-');
   const reg = path.join(home, '.cc-sessions');
   fs.mkdirSync(reg, { recursive: true });
   for (const id of [TOP, CHILD]) fs.writeFileSync(path.join(reg, `${id}.generation`), GENERATION);
   fs.writeFileSync(path.join(reg, `${CHILD}.child`), '7');
+  fs.writeFileSync(path.join(reg, `${CHILD}.uuid`), FORK_UUID);
   const real = `exec bash '${CCRC_TEST}' "$@"`;
-  const scripts = {
+  const scripts: Record<Exclude<BinKind, 'absent'>, string> = {
     real,
     // Each character of the real mask that is `_` becomes `x`: text added, so the hook must not read it.
     forged: `if [ "$1" = --mask-shell ]; then bash '${CCRC_TEST}' "$@" | tr _ x; exit 0; fi\n${real}`,
     // The real mask without its last character: a different length.
     short: `if [ "$1" = --mask-shell ]; then m=$(bash '${CCRC_TEST}' "$@") || exit 1; printf '%s' "\${m%?}"; exit 0; fi\n${real}`,
+    // The real mask with one character, and with three, added at its end: longer, each first character the same.
+    long1: `if [ "$1" = --mask-shell ]; then m=$(bash '${CCRC_TEST}' "$@") || exit 1; printf '%sx' "$m"; exit 0; fi\n${real}`,
+    long3: `if [ "$1" = --mask-shell ]; then m=$(bash '${CCRC_TEST}' "$@") || exit 1; printf '%sxyz' "$m"; exit 0; fi\n${real}`,
     // An older ccrc, which does not know the mode.
     none: `if [ "$1" = --mask-shell ]; then exit 2; fi\n${real}`,
+    // A mask that answers past the hook's bound.
+    slow: `if [ "$1" = --mask-shell ]; then sleep 8; fi\n${real}`,
   };
-  for (const [kind, body] of Object.entries(scripts) as Array<[keyof typeof bins, string]>) {
+  for (const kind of Object.keys(bins) as BinKind[]) {
     const bin = path.join(home, `bin-${kind}`);
     fs.mkdirSync(bin, { recursive: true });
     fs.writeFileSync(path.join(bin, 'tmux'), '#!/bin/sh\nprintf "cc-%s\\n" "${TMUX_PANE#%}"\n', { mode: 0o755 });
-    fs.writeFileSync(path.join(bin, 'ccrc'), `#!/bin/bash\n[ "$1" = test ] || exit 2\nshift\n${body}\n`, { mode: 0o755 });
+    if (kind !== 'absent') {
+      fs.writeFileSync(path.join(bin, 'ccrc'), `#!/bin/bash\n[ "$1" = test ] || exit 2\nshift\n${scripts[kind]}\n`, { mode: 0o755 });
+    }
     bins[kind] = bin;
   }
 });
 afterAll(() => { fs.rmSync(home, { recursive: true, force: true }); });
 
+/** This box's PATH with every directory that holds a `ccrc` taken out: the `absent` bin's, so none is found. */
+const pathWithoutCcrc = (): string =>
+  (process.env['PATH'] ?? '').split(':').filter((d) => d !== '' && !fs.existsSync(path.join(d, 'ccrc'))).join(':');
 const env = (id: string, bin: string): NodeJS.ProcessEnv => ({
-  ...process.env, HOME: home, PATH: `${bin}:${process.env['PATH'] ?? ''}`,
+  ...process.env, HOME: home, PATH: `${bin}:${bin === bins.absent ? pathWithoutCcrc() : process.env['PATH'] ?? ''}`,
   TMUX_PANE: `%${id}`, CLAUDE_CODE_SESSION_ID: 'uuid-1', CLAUDE_PID: '4242', CCRC_SESSION_GENERATION: GENERATION,
 });
+/** A forked job's hook: no pane, the job marker, and the session id the registry names as the child's. */
+const forkEnv = (bin: string): NodeJS.ProcessEnv => {
+  const e: NodeJS.ProcessEnv = { ...process.env, HOME: home, PATH: `${bin}:${process.env['PATH'] ?? ''}`,
+    CLAUDE_JOB_DIR: path.join(home, 'job'), CLAUDE_CODE_SESSION_ID: FORK_UUID, CLAUDE_PID: '4242',
+    CCRC_SESSION_GENERATION: GENERATION };
+  delete e['TMUX_PANE']; delete e['TMUX'];
+  return e;
+};
 const payload = (command: string): string =>
   JSON.stringify({ hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command }, cwd: CWD });
 
@@ -89,10 +111,11 @@ const verdictOf = (stdout: string): Verdict => {
   if (/credential gateway/.test(why)) return 'gateway';
   if (/git worktree prune/.test(why)) return 'prune';
   if (/reaches the approval surface/.test(why)) return 'surface';
+  if (/selecting a Claude Code build/.test(why)) return 'build';
   return 'other';
 };
-const fire = (id: string, command: string, bin = bins.real): Verdict => {
-  const r = spawnSync('bash', [HOOK], { input: payload(command), encoding: 'utf8', env: env(id, bin) });
+const fire = (id: string, command: string, bin = bins.real, e = env(id, bin)): Verdict => {
+  const r = spawnSync('bash', [HOOK], { input: payload(command), encoding: 'utf8', env: e });
   expect(r.status, 'the hook contract: exit 0 on every path').toBe(0);
   expect(r.stderr, 'the hook contract: silent on stderr').toBe('');
   return verdictOf(r.stdout);
@@ -148,6 +171,54 @@ describe('a command that would run the guarded thing is refused as on main (must
   }
 });
 
+// THE DIFFERENTIAL (review 5938): every option the strict policy refuses by name, and every grep/rg/jq operand it
+// masks, spelled each way bash makes or widens a word at run time, so the next seam between the lexer and bash, grep
+// or jq is found here and not by a reviewer. Main refuses each line on its words; the mask must not change that.
+const BODY = "<<'EOF'\nccrc account add lane-a\nEOF";
+const SPELLINGS: ReadonlyArray<[string, (o: string) => string]> = [
+  ['plain', (o) => o],
+  ['single-quoted', (o) => `'${o}'`],
+  ['quote-split', (o) => `${o[0]}'${o.slice(1)}'`],
+  ['escaped', (o) => `\\${o}`],
+  ['ansi-c', (o) => `$'${o}'`],
+  ['after ${u}', (o) => `\${u}${o}`],
+  ['after "$u"', (o) => `"$u"${o}`],
+  ['locale', (o) => `$"${o}"`],
+  ['brace', (o) => `{${o},${o}}`],
+  ['glob', (o) => `${o.slice(0, -1)}[${o.slice(-1)}]`],
+];
+const OPTIONS: ReadonlyArray<[string, (o: string) => string]> = [
+  ['-v', (o) => `printf ${o} y x ${BODY}`],
+  ['-o', (o) => `sort ${o} .git/config ${BODY}\ngit status`],
+  ['--compress-program=sh', (o) => `sort -S 1K ${o} ${BODY}`],
+  ['--pre=sh', (o) => `rg ${o} x /dev/stdin ${BODY}`],
+  ['--pre-glob=x', (o) => `rg --pre=cat ${o} x /dev/stdin ${BODY}`],
+  ['--hostname-bin=sh', (o) => `rg ${o} -e x - ${BODY}`],
+  ['-c', (o) => `git ${o} core.pager=sh log ${BODY}`],
+  ['--exec-path=.', (o) => `git ${o} log ${BODY}`],
+  ['--ext-diff', (o) => `git diff ${o} --no-index a b ${BODY}`],
+  ['--textconv', (o) => `git log ${o} ${BODY}`],
+  ['-Ox', (o) => `git log ${o} ${BODY}`],
+  ['--output=x', (o) => `git log ${o} ${BODY}`],
+];
+const SECRET = "'/srv/h/.cc-secrets/token'";
+const LATER: ReadonlyArray<[string, string]> = [['-e', "''"], ['-f', '/dev/null'], ['--regexp=x', ''], ['--file=/dev/null', ''],
+  ['-ie', 'x'], ['-if', '/dev/null']];
+const DIFFERENTIAL: ReadonlyArray<[string, string]> = [
+  ...OPTIONS.flatMap(([o, line]) => SPELLINGS.map(([s, spell]) => [`${o}, ${s}`, line(spell(o))] as [string, string])),
+  ...(['grep', 'rg'] as const).flatMap((p) => LATER.flatMap(([o, v]) => SPELLINGS.slice(0, 5).map(([s, spell]) =>
+    [`${p} operand then ${o}, ${s}`, `${p} ${SECRET} ${spell(o)} ${v}`.trimEnd()] as [string, string]))),
+  ...['-f', '--from-file', '-rf', "'-f'", '-n\\f'].map((o) => [`jq filter then ${o}`, `jq -n ${SECRET} ${o}`] as [string, string]),
+  ...['-nf', '-rnf', "-n'f'"].map((o) => [`jq bundled ${o}`, `jq ${o} ${SECRET}`] as [string, string]),
+];
+describe('every refused option and every masked operand, in every spelling, stays refused (the differential)', () => {
+  it.each(CALLERS)('%s', async (_who, id) => {
+    const got = await fireMany(id, DIFFERENTIAL.map(([, line]) => line));
+    expect(DIFFERENTIAL.map(([name, line], i) => [name, line, got[i]] as const).filter(([, , v]) => v !== 'account')
+      .map(([name, line, v]) => `${name}: ${v}: ${line}`)).toEqual([]);
+  }, 600_000);
+});
+
 describe('what main let through stays as it was, and is never masked (gaps)', () => {
   it.each(GAPS.map((r) => [r.id, r] as const))('%s', (_id, r) => {
     for (const [, id] of CALLERS) expect(fire(id, r.command)).toBe('allow');
@@ -157,12 +228,27 @@ describe('what main let through stays as it was, and is never masked (gaps)', ()
 
 describe('the hook takes a mask that only hides, and nothing else (fails closed)', () => {
   const rows = MUST_ALLOW.filter((r) => r.main.child !== 'test');
-  it.each(rows.map((r) => [r.id, r] as const))('%s keeps main\'s verdict under a forged, a short or a missing mask', (_id, r) => {
-    for (const bin of [bins.forged, bins.short, bins.none]) {
-      expect(fire(TOP, r.command, bin)).toBe(r.main.top);
-      expect(fire(CHILD, r.command, bin)).toBe(r.main.child);
-    }
+  it.each(rows.map((r) => [r.id, r] as const))(
+    '%s keeps main\'s verdict under a forged, a short, a longer or a missing mask, and with no ccrc on PATH', (_id, r) => {
+      for (const bin of [bins.forged, bins.short, bins.long1, bins.long3, bins.none, bins.absent]) {
+        expect(fire(TOP, r.command, bin)).toBe(r.main.top);
+        expect(fire(CHILD, r.command, bin)).toBe(r.main.child);
+      }
+    });
+  it('the `absent` PATH really has no ccrc, and still has the hook\'s own tools', () => {
+    const r = spawnSync('bash', ['-c', 'command -v ccrc; command -v jq >/dev/null && echo jq'],
+      { encoding: 'utf8', env: env(TOP, bins.absent) });
+    expect(r.stdout).toBe('jq\n');
   });
+  it('a mask one character longer, whose first characters match, is not read: the verb it would hide stays refused', () => {
+    // `echo ___ ccd ws-rm` plus `x` reads as `ws-rmx`, which the second reading would not refuse (review 5938 F7, O1).
+    expect(fire(CHILD, "echo 'x' ccd ws-rm", bins.long1)).toBe('verb');
+    expect(fire(CHILD, "echo 'x' ccd ws-rm", bins.long3)).toBe('verb');
+  });
+  it('with no pane (a forked job), a mask past the bound is not waited for: the hook refuses (review 5938 F10)', () => {
+    // Unbounded, the hook waits the eight seconds out and takes the mask: allowed.
+    expect(fire(CHILD, "git commit -m 'ccrc account add lane-a'", bins.slow, forkEnv(bins.slow))).toBe('account');
+  }, 30_000);
   it('a mention of the approval surface is never relaxed: its row refuses a name in prose by design', () => {
     const surface = ['appro', 'vals'].join('');
     for (const command of [`grep -n 'ccrc-api ${surface}' ccd/ccrc-api`, `git commit -m 'docs: ccrc-api ${surface} list'`]) {
