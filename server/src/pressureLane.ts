@@ -69,7 +69,7 @@ export class PressureLane {
     const machine = machineAfter(this.state.machine, read.machine);
     // D-9334: and the test slots' queue, read in one place (`testQueueAfter`), on every answer.
     const testQueue = testQueueAfter(this.state, read, done);
-    if (read.ok) this.state = { last: { at: done, psi: read.psi, headroomBytes: read.headroomBytes ?? null }, unansweredAt: null, inflightSince: null, machine, testQueue };
+    if (read.ok) this.state = { last: { at: done, psi: read.psi, headroomBytes: read.headroomBytes ?? null, scopes: read.scopes ?? { kind: 'unmeasured', why: 'agent-older' } }, unansweredAt: null, inflightSince: null, machine, testQueue };
     else if (read.reason === 'unanswered') this.state = { ...this.state, unansweredAt: done, inflightSince: null, machine, testQueue };
     else this.state = { ...this.state, inflightSince: null, machine, testQueue };
     this.noteAutomaticCap();
