@@ -114,11 +114,11 @@ Files: `.github/ci/retry.mjs` (new), `.github/ci/file-times-reporter.mjs`, `.git
 
 Files: `.github/ci/shards.mjs`, `.github/ci/select.mjs`, `server/test/ci-shards.test.ts`.
 
-- [ ] **2.1** Add `PROFILES.linuxFull = { targetMs: 600_000, min: 1, max: 24, workers: 2, defaultMs: 5000 }`.
+- [x] **2.1** Add `PROFILES.linuxFull = { targetMs: 600_000, min: 1, max: 24, workers: 2, defaultMs: 5000 }`.
   `serverProfile` returns it for every `full` and `verify` plan. Dispatches with `workers: 4` scale it as today, to a cap
   of `max · workers / 4`. `linux` stays for any caller that still names it. Red-first: a plan of the current `testtimes`
   fixture at 531 file-minutes gives 24 shards, and the old cap gives 12.
-- [ ] **2.2** `planShards` reports its lower bound, the longest file, in the summary. A test pins that the summary names
+- [x] **2.2** `planShards` reports its lower bound, the longest file, in the summary. A test pins that the summary names
   it.
 - [ ] **2.3 Measure** on one dispatched full run: each shard's Test step against about 11 minutes. If the longest file
   holds a shard over 15 minutes, split that file in its own pull request first. The browser suite did the same with the
