@@ -396,6 +396,13 @@ focused files, 112 cases each; the unmutated tree is 112 of 112 at the same comm
   (100 of 100, local).
 - `browser/programme-runs-tab.browser.test.ts` in real Chrome: 18 of 18, at its first start (load about 5). No browser case
   drives a press, a settle or this round's schedules (review 5900 F10): they are jsdom only.
+- A merge-tree probe against `origin/HEAD`: clean. A scan of the diff and the commit messages for private names: clean.
+- A task review of this round's diff (one Sonnet reviewer): spec ✅ on the operator's ruling and F1 to F3, approved, no
+  critical or important finding. Its minors: `kept` is not cleared when the carry resolves (disclosed under Limits); the slug
+  term's removal is sound; the slug case's red under the epoch check's deletion was not shown to it (it is in the mutant table
+  above: 4 red); the status differs from main's after a cut-back (disclosed). It re-ran no counts. The text added after it
+  had no second review.
+- One slip: the round's first test additions were appended to the test file with a shell heredoc, not the file tools.
 
 **What a guard's red case is.** Each guard was measured red on main or on round 0, as listed, and by deleting it. The cases
 that guard against over-retention, against extra reads and against stealing the focus were measured green on main, and they
@@ -432,7 +439,10 @@ must stay green.
   design: the 10 carried rows the press drew stay drawn after the cut-back (main draws 150, the fix 160), so the press that
   later reaches them draws 10 rows and says "10 more" where main's draws and says 20. When a later page answers the end with
   every exposed row already on screen, Show more is gone, where main still shows it and its next press draws the rows the fix
-  already shows; no page is left to read either way. Other early settles were not driven.
+  already shows; no page is left to read either way. Other early settles were not driven. `kept` counts rows, not runs, and is
+  not cleared when the carry resolves (this round's task review): if a later page proves some kept runs gone while a cursor is
+  left, other runs fill those places at once, without a press, up to the count the operator had on screen. Clearing it then
+  would pull proven rows off the screen instead. No case drives that schedule.
 - A press made while a reread's first page is out draws what is held and says so, as on the base, but reads no page (F1). A
   Try again pressed in that window reads nothing either; the first page clears the failed page, and the auto-load reads
   from the new cursor if the drawn rows reach the measured ones. No case drives Try again in that window.
