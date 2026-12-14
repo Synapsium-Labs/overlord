@@ -19,6 +19,7 @@ import type { CoordStore } from '../coord/store.js';
 import type { DecisionArmingReads } from '../coord/decisionModelPort.js';
 import type { BoxSettingsHeld } from '../update/boxSettings.js';
 import type { BoxSettingSource } from '../../../shared/api.js';
+import type { CoordCapNow } from '../../../shared/runCap.js';
 import { DECISION_ROW_IDS } from '../../../shared/decisionModel.js';
 import { SETTINGS_CATALOGUE, type SettingEntry } from '../../../shared/settingsCatalogue.js';
 import { SWITCHES, readSwitches, type SwitchName } from '../../../shared/switches.js';
@@ -62,6 +63,10 @@ export interface SettingsReadDeps {
   readonly coord: CoordStore | undefined;
   readonly decisions: Pick<DecisionArmingReads, 'rowRead'> | undefined;
   readonly box: BoxSettingsSource;
+  /** THE CAP NOW, from its one reader (`coord/dispatch.ts#capNow`, which `server.ts` calls with the watcher's host reading):
+   *  its mode says whether `fleet.workersCap` is the operator's override or derived, and its `cap` is the cap in force. Absent
+   *  with no coordination store. This file never reads the stored number or the mode itself (`run-cap-derived.test.ts`). */
+  readonly capNow: (() => CoordCapNow) | undefined;
 }
 
 const NO_READER = 'no reader for it in this build (settings S1)';
@@ -88,9 +93,12 @@ export async function gatherReadings(d: SettingsReadDeps): Promise<SettingsReadi
   // Security and the fleet.
   at('security.signIn', val(d.cfg.authEnabled));
   at('fleet.approvalsOnSingleBox', bad(NO_READER));
-  const caps = store((s) => val(s.caps().maxConcurrentWorkers));
-  at('fleet.workersCap', caps);
-  at('measured.workersCap', caps);
+  // The workers cap: an override is the operator's number; automatic is derived, and Export spells it `"auto"`. The measured
+  // row is the cap in force now, whichever mode decided it.
+  const capNow = d.capNow;
+  const cap = (pick: (now: CoordCapNow) => Reading): Reading => (capNow === undefined ? bad(NO_STORE) : guard(() => pick(capNow())));
+  at('fleet.workersCap', cap((now) => val(now.cap, now.mode !== 'override')));
+  at('measured.workersCap', cap((now) => val(now.cap)));
   const intent = (pick: (i: ReturnType<CoordStore['intents']>[number]) => unknown): Reading => store((s) => {
     const row = s.intents().find((i) => i.scope === '*');
     return val(row === undefined ? null : pick(row));

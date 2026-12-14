@@ -195,10 +195,19 @@ const stop = (path: string, name: SwitchName, door: string): SettingEntry => ({
   yoursAlone: false, write: 'read-only', switch: name,
 });
 
-/** A setting-column Automation row the audit removes; writable through its door. */
-const automation = (path: string, name: SettingSwitchName, door: string, auditStep: number): SettingEntry => ({
-  path, section: 'retiring', door, place: AT_AUTOMATION, value: { kind: 'switch-choice' }, default: SWITCH_DEFAULT,
-  direction: fixed('ordinary'), yoursAlone: false, write: 'writable', switch: name, auditStep,
+/** A switch row's door, read from its own `writer` (the fast run on PR #4907: a door spelled here as well was copy that
+ *  drifts). A setting-column row's writer is its door; a verb-backed row's reads `ccd <verb>, through <door>`. */
+const THROUGH = ', through ';
+export const switchDoor = (name: SwitchName): string => {
+  const writer = SWITCHES[name].writer;
+  const at = writer.indexOf(THROUGH);
+  return at < 0 ? writer : writer.slice(at + THROUGH.length);
+};
+
+/** A setting-column Automation row the audit removes; writable through its door, its switch row's writer. */
+const automation = (path: string, name: SettingSwitchName, auditStep: number): SettingEntry => ({
+  path, section: 'retiring', door: switchDoor(name), place: AT_AUTOMATION, value: { kind: 'switch-choice' },
+  default: SWITCH_DEFAULT, direction: fixed('ordinary'), yoursAlone: false, write: 'writable', switch: name, auditStep,
 });
 
 const secret = (path: string, owner: SwitchOwner, place: string): SettingEntry => ({
@@ -311,28 +320,28 @@ export const SETTINGS_CATALOGUE: readonly SettingEntry[] = [
 
   // ── retiring: every setting still read today that the audit removes (spec D8) ────────────────────────────────────
   ...retiringBoxEntries(),
-  automation('retiring.automation.stallWatch', 'stall-watch-level', 'POST /api/coord/stall-watch', 4),
-  automation('retiring.automation.rollIdle', 'roll-idle-targets', 'POST /api/coord/roll-idle', 3),
-  automation('retiring.automation.plainAutoMemory', 'plain-auto-memory', 'POST /api/coord/plain-auto-memory', 3),
-  automation('retiring.automation.coordinatorAdvisor', 'coordinator-advisor', 'POST /api/coord/coordinator-advisor', 3),
+  automation('retiring.automation.stallWatch', 'stall-watch-level', 4),
+  automation('retiring.automation.rollIdle', 'roll-idle-targets', 3),
+  automation('retiring.automation.plainAutoMemory', 'plain-auto-memory', 3),
+  automation('retiring.automation.coordinatorAdvisor', 'coordinator-advisor', 3),
   { path: 'retiring.automation.coordinatorAdvisorCap', section: 'retiring', owner: 'C3',
-    door: 'POST /api/coord/coordinator-advisor', place: AT_AUTOMATION,
+    door: switchDoor('coordinator-advisor'), place: AT_AUTOMATION,
     value: { kind: 'int', min: ADVISOR_CAP_MIN, max: ADVISOR_CAP_MAX }, default: lit(ADVISOR_CAP_DEFAULT),
     direction: order('spend'), yoursAlone: true, write: 'writable', auditStep: 3 },
-  automation('retiring.automation.dispatchAbandon', 'dispatch-abandon-choice', 'POST /api/coord/dispatch-abandon', 3),
-  automation('retiring.automation.runClose.neverStarted', 'run-close-never-started-choice', 'POST /api/coord/run-close', 11),
-  automation('retiring.automation.runClose.claimantCrashed', 'run-close-claimant-crashed-choice', 'POST /api/coord/run-close', 11),
-  automation('retiring.automation.runClose.claimantGone', 'run-close-claimant-gone-choice', 'POST /api/coord/run-close', 11),
-  automation('retiring.automation.collectLane', 'collect-lane-choice', 'POST /api/coord/collect-lane', 11),
+  automation('retiring.automation.dispatchAbandon', 'dispatch-abandon-choice', 3),
+  automation('retiring.automation.runClose.neverStarted', 'run-close-never-started-choice', 11),
+  automation('retiring.automation.runClose.claimantCrashed', 'run-close-claimant-crashed-choice', 11),
+  automation('retiring.automation.runClose.claimantGone', 'run-close-claimant-gone-choice', 11),
+  automation('retiring.automation.collectLane', 'collect-lane-choice', 11),
   // The verb-backed Automation doors (review 5935's F13 (a)): scope sweep's door takes `{on}`, pane scope stop's
   // `{state: 'live' | 'shadow'}`, delegation adopt's `{state: 'on' | 'off'}`.
-  { path: 'retiring.automation.scopeSweep', section: 'retiring', door: 'POST /api/coord/scope-sweep', place: AT_AUTOMATION,
+  { path: 'retiring.automation.scopeSweep', section: 'retiring', door: switchDoor(SCOPE_SWEEP_BUSY_LIVE_MARKER), place: AT_AUTOMATION,
     value: { kind: 'bool' }, default: lit(false), direction: fixed('ordinary'), yoursAlone: false, write: 'writable',
     switch: SCOPE_SWEEP_BUSY_LIVE_MARKER, auditStep: 11 },
-  { path: 'retiring.automation.paneScopeStop', section: 'retiring', door: 'POST /api/coord/pane-scope-stop',
+  { path: 'retiring.automation.paneScopeStop', section: 'retiring', door: switchDoor(PANE_SCOPE_STOP_LIVE_MARKER),
     place: AT_AUTOMATION, value: { kind: 'choice', words: ['shadow', 'live'] }, default: lit('shadow'),
     direction: fixed('ordinary'), yoursAlone: false, write: 'writable', switch: PANE_SCOPE_STOP_LIVE_MARKER, auditStep: 5 },
-  { path: 'retiring.automation.delegationAdopt', section: 'retiring', door: 'POST /api/coord/delegation-adopt',
+  { path: 'retiring.automation.delegationAdopt', section: 'retiring', door: switchDoor(DELEGATION_ADOPT_MARKER),
     place: AT_AUTOMATION, value: { kind: 'bool' }, default: lit(false), direction: fixed('ordinary'), yoursAlone: false,
     write: 'writable', switch: DELEGATION_ADOPT_MARKER, auditStep: 3 },
   { path: 'retiring.lanes.<row>', section: 'retiring', owner: 'C5', door: 'POST /api/coord/lane-arm', place: AT_SHADOW_LANES,

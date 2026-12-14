@@ -232,4 +232,15 @@ describe('settings catalogue census (S1 Task 1)', () => {
   it("the workers cap's bounds are the caps door's own", () => {
     expect(entryFor('fleet.workersCap')!.value).toEqual({ kind: 'int', min: CAP_MIN, max: CAP_MAX });
   });
+
+  it('a writable switch entry takes its door from its switch row, as one route and never the verb before it', () => {
+    const writable = SETTINGS_CATALOGUE.filter((e) => e.switch !== undefined && e.write === 'writable');
+    expect(writable.length).toBeGreaterThan(10);
+    for (const e of writable) {
+      expect(e.door, e.path).toMatch(/^POST \/api\/[a-z/:-]+$/);
+      expect(SWITCHES[e.switch as SwitchName].writer, e.path).toContain(e.door);
+    }
+    // A verb-backed row: its writer names the verb first, and the entry keeps only the route.
+    expect(entryFor('retiring.automation.paneScopeStop')!.door).toBe('POST /api/coord/pane-scope-stop');
+  });
 });

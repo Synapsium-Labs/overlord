@@ -7,6 +7,9 @@ import { checkDocumentText } from '../../shared/settingsDoc.js';
 import type { GateDecision } from '../src/auth/gate.js';
 import { MAIL_TOKEN_HEADER } from '../src/coord/token.js';
 import { SETTINGS_HELD_MAX, SettingsSnapshots, registerSettingsRoutes } from '../src/settings/routes.js';
+import { composeDocument } from '../src/settings/compose.js';
+import { gatherReadings } from '../src/settings/readings.js';
+import type { CoordCapNow } from '../../shared/runCap.js';
 import { example1 } from './settingsFixture.js';
 
 const TOKEN = 'fixture-box-token-0123456789abcdef';
@@ -64,6 +67,37 @@ describe('GET /api/settings (S1 Task 4)', () => {
   it('dark, it answers with no credential, as every dual-credential read does', async () => {
     const w = open(false);
     expect((await w.app.inject({ method: 'GET', url: '/api/settings' })).statusCode).toBe(200);
+  });
+});
+
+describe('the workers cap is read from the cap now, never from the stored number (S1, fast run on PR #4907)', () => {
+  // No coordination store is handed over, so a reading of the stored number or its mode could only come from `capNow`.
+  const readWith = async (capNow: (() => CoordCapNow) | undefined) => composeDocument(await gatherReadings({
+    cfg: { roster: { accounts: [] } as never, authEnabled: false, registryDir: '/nonexistent/registry', ccrcDir: '/nonexistent/ccrc' },
+    io: { readdirMeasured: async () => ({ ok: false }) as never, statMeasured: async () => ({ ok: false, reason: 'absent' }) as never },
+    coord: undefined, decisions: undefined, box: { nodes: () => ({ ok: true, nodes: [] }), key: () => ({ unmeasured: 'none' }) },
+    capNow,
+  }));
+  const derived = { kind: 'measured', cap: 16 } as unknown as CoordCapNow['derived'];
+  const fleet = (doc: Record<string, unknown>) => (doc['fleet'] as Record<string, unknown>)['workersCap'];
+  const measured = (doc: Record<string, unknown>) => (doc['measured'] as Record<string, unknown>)['workersCap'];
+
+  it('automatic: the setting is "auto" and the measured row is the cap in force', async () => {
+    const doc = await readWith(() => ({ mode: 'automatic', cap: 16, derived })) as unknown as Record<string, unknown>;
+    expect(fleet(doc)).toBe('auto');
+    expect(measured(doc)).toBe(16);
+  });
+
+  it('override: the setting is the operator\'s number, and so is the cap in force', async () => {
+    const doc = await readWith(() => ({ mode: 'override', cap: 12, derived })) as unknown as Record<string, unknown>;
+    expect(fleet(doc)).toBe(12);
+    expect(measured(doc)).toBe(12);
+  });
+
+  it('with no reader, both are unreadable, never a default', async () => {
+    const doc = await readWith(undefined) as unknown as Record<string, unknown>;
+    expect(fleet(doc)).toEqual({ unreadable: true });
+    expect(measured(doc)).toEqual({ unreadable: true });
   });
 });
 

@@ -36,6 +36,11 @@ function saveAs(name: string, text: string): void {
   URL.revokeObjectURL(url);
 }
 
+/** The page's one status line, written once (the markup census): a failed read's, or Copy all's outcome. */
+function StatusLine({ which, children }: { which: 'failed' | 'copy'; children: string }): ReactNode {
+  return <p className="settings-note" role="status" data-edit-as-json={which}>{children}</p>;
+}
+
 export function EditAsJsonSection({ settingsApi = api }: { settingsApi?: EditAsJsonApi }): ReactNode {
   const [slot, setSlot] = useState<Slot>({ s: 'loading' });
   const [nonce, setNonce] = useState(0);
@@ -58,7 +63,7 @@ export function EditAsJsonSection({ settingsApi = api }: { settingsApi?: EditAsJ
   if (slot.s === 'failed') {
     return (
       <>
-        <p className="settings-note" data-edit-as-json="failed" role="status">{EDIT_AS_JSON_READ_FAILED}</p>
+        <StatusLine which="failed">{EDIT_AS_JSON_READ_FAILED}</StatusLine>
         <Button variant="ghost" size="fit" onClick={() => { setSlot({ s: 'loading' }); setCopy('idle'); reread(); }}>{EDIT_AS_JSON_RETRY}</Button>
       </>
     );
@@ -89,7 +94,7 @@ export function EditAsJsonSection({ settingsApi = api }: { settingsApi?: EditAsJ
         <Button variant="ghost" size="fit" onClick={() => saveAs(EDIT_AS_JSON_FILE_NAME, text)}>{EDIT_AS_JSON_DOWNLOAD}</Button>
       </div>
       {copy !== 'idle' && (
-        <p className="settings-note" role="status" data-edit-as-json="copy">{copy === 'copied' ? EDIT_AS_JSON_COPIED : EDIT_AS_JSON_COPY_FAILED}</p>
+        <StatusLine which="copy">{copy === 'copied' ? EDIT_AS_JSON_COPIED : EDIT_AS_JSON_COPY_FAILED}</StatusLine>
       )}
     </>
   );
