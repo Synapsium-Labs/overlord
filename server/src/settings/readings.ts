@@ -35,14 +35,18 @@ export interface BoxSettingsSource {
   key(nodeId: string, key: string): BoxKeyRead;
 }
 
-/** The port's one filling, from the inventory's node rows and its held box-settings reads. */
+/** The port's one filling, from the inventory's node rows and its held box-settings reads. With no coordination store the
+ *  nodes are unmeasured, never an empty list, so `boxes` exports unreadable (review 5959's F8). */
 export function boxSourceOf(
-  nodes: () => readonly { readonly nodeId: string; readonly role: string | null }[],
+  store: Pick<CoordStore, 'nodes'> | undefined,
   held: () => ReadonlyMap<string, BoxSettingsHeld> | undefined,
 ): BoxSettingsSource {
   return {
     nodes: () => {
-      try { return { ok: true, nodes: nodes() }; } catch (e) { return { ok: false, why: e instanceof Error ? e.message : String(e) }; }
+      if (store === undefined) return { ok: false, why: NO_STORE };
+      try {
+        return { ok: true, nodes: store.nodes().map((n) => ({ nodeId: n.nodeId, role: n.role })) };
+      } catch (e) { return { ok: false, why: e instanceof Error ? e.message : String(e) }; }
     },
     key: (nodeId, key) => {
       const h = held()?.get(nodeId);

@@ -3306,8 +3306,7 @@ export async function buildServer(deps: Deps, bus = new Bus(), watcher?: FleetWa
   registerSettingsRoutes(app, { authEnabled: deps.cfg.authEnabled, sessionAuth, mailToken: () => deps.mailToken ?? null,
     snapshots: settingsSnapshots,
     read: () => gatherReadings({ cfg: deps.cfg, io: deps.io, coord: deps.coord, decisions: deps.decisions?.store,
-      box: boxSourceOf(() => (deps.coord?.nodes() ?? []).map((n) => ({ nodeId: n.nodeId, role: n.role })),
-        () => watcher?.boxSettingsHeld()),
+      box: boxSourceOf(deps.coord, () => watcher?.boxSettingsHeld()),
       // The cap now, asked of its one reader with the watcher's host reading and adaptive pass, as the caps view asks it.
       capNow: deps.coord === undefined ? undefined : ((coord) => () => capNow(coord,
         watcher === undefined ? undefined : () => watcher.hostMachine(),

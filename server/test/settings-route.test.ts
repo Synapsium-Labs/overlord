@@ -150,14 +150,15 @@ describe('boxSourceOf, fed a version-2 box document (review 5952\'s F2)', () => 
     v: 2, at: 1, reader: 'timer', settings: rows.map((r) => ({ key: r.key, state: 'ok', from: r.from })),
     deadline: { plainMs: 1, minMs: 1, maxMs: 1 }, backups: { state: 'unmeasured', why: 'none' }, disk: { state: 'unmeasured', why: 'none' },
   } as never } });
+  const nodeA = { nodes: () => [{ nodeId: 'node-a', role: 'fleet' }] } as unknown as Pick<CoordStore, 'nodes'>;
   const exportOf = async (from: string) => {
-    const box = boxSourceOf(() => [{ nodeId: 'node-a', role: 'fleet' }], () => new Map([['node-a', held(isSet.map((key) => ({ key, from })))]]));
+    const box = boxSourceOf(nodeA, () => new Map([['node-a', held(isSet.map((key) => ({ key, from })))]]));
     const doc = await gatherWith({ box });
     return isSet.map((key) => (doc['retiring']!['node-a'] as Record<string, unknown>)[key]);
   };
 
   it('the port hands the row over as it came: no value, and its from', () => {
-    const box = boxSourceOf(() => [{ nodeId: 'node-a', role: 'fleet' }], () => new Map([['node-a', held([{ key: isSet[0]!, from: 'file' }])]]));
+    const box = boxSourceOf(nodeA, () => new Map([['node-a', held([{ key: isSet[0]!, from: 'file' }])]]));
     expect(box.key('node-a', isSet[0]!)).toEqual({ value: null, from: 'file' });
   });
 
@@ -198,6 +199,13 @@ describe('a collection whose source is unmeasured is unreadable, never dropped (
     const box: BoxSettingsSource = { nodes: () => ({ ok: true, nodes: [{ nodeId: 'node-a', role: 'fleet' }] }), key: () => ({ unmeasured: 'not read yet' }) };
     const doc = await gatherWith({ box });
     expect((doc['measured']!['node-a'] as Record<string, unknown>)['sessionSliceMemoryMax']).toEqual({ unreadable: true });
+  });
+  it('with no coordination store the box source answers why, so the boxes are unreadable, never {} (review 5959\'s F8)', async () => {
+    const box = boxSourceOf(undefined, () => undefined);
+    expect(box.nodes()).toEqual({ ok: false, why: 'this server has no coordination store' });
+    const doc = await gatherWith({ box });
+    expect(doc['boxes']).toEqual({ unreadable: true });
+    expect(doc['measured']!['unreadable']).toContain('boxes');
   });
   it('a collection the store measures as empty stays empty', async () => {
     const doc = await gatherWith({ box: { nodes: () => ({ ok: true, nodes: [] }), key: () => ({ unmeasured: 'none' }) } });

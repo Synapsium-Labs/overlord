@@ -229,6 +229,12 @@ describe('settings catalogue census (S1 Task 1)', () => {
     expect(widestClassOf(entryFor('fleet.workersCap')!)).toBe('spend');
   });
 
+  it('treat as public confirms both ways: its direction is fixed widening (D-9676, review 5959\'s F5)', () => {
+    // D-9676 fails closed: marking a project public and making it private again both confirm until S7 builds the reversed
+    // form. A change to `ordinary` or to an order would let one of the two moves go unconfirmed.
+    expect(entryFor('projects.<name>.treatAsPublic')!.direction).toEqual({ kind: 'fixed', cls: 'widening' });
+  });
+
   it("the workers cap's bounds are the caps door's own", () => {
     expect(entryFor('fleet.workersCap')!.value).toEqual({ kind: 'int', min: CAP_MIN, max: CAP_MAX });
   });

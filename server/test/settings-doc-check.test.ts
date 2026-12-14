@@ -50,6 +50,15 @@ describe('checkDocumentText (S1 Task 2)', () => {
     expect(r.problems.map((p) => [p.path, p.word])).toEqual([['secrets.consolePassphrase', 'secret-value']]);
   });
 
+  it('an export\'s unreadable mark under secrets answers bad-value, as in every other section (review 5959\'s F11)', () => {
+    for (const key of ['consolePassphrase', 'linear:<name>']) {
+      const r = checkDocumentText(text({ version: 1, revision: 'c41f9a07', secrets: { [key]: { unreadable: true } } }));
+      expect(r.ok).toBe(false);
+      if (r.ok) return;
+      expect(r.problems.map((p) => [p.path, p.word]), key).toEqual([[`secrets.${key}`, 'bad-value']]);
+    }
+  });
+
   it('a token shape in a project pool answers secret-shape, and the answer holds no part of it', () => {
     const r = checkDocumentText(text({ version: 1, revision: 'c41f9a07', projects: { 'project-a': { pool: FIXTURE_TOKEN } } }));
     expect(r.ok).toBe(false);
@@ -193,17 +202,71 @@ describe('the paste check\'s secret scan (review 5952\'s F4)', () => {
     expect(refused(r, fragment)).toEqual([['boxes.node-1.publicName', 'secret-shape']]);
   });
 
-  it('an unknown key or change path holding a secret is refused unknown-key, its secret masked out of the path', () => {
+  it('an unknown key or change path holding a secret is refused secret-shape, its secret masked out of the path', () => {
+    // Review 5959's F1: every key is scanned before the check descends into it, so a secret key is `secret-shape` before
+    // it is `unknown-key` (round 1 answered `unknown-key` here, its path masked as now).
     const [, secret, fragment] = SECRETS[0]!;
     const keyed = refused(checkDocumentText(text({ version: 1, revision: 'c41f9a07', fleet: { [secret]: 3 } })), fragment);
-    expect(keyed.map(([, word]) => word)).toEqual(['unknown-key']);
+    expect(keyed.map(([, word]) => word)).toEqual(['secret-shape']);
     expect(keyed[0]![0]).toMatch(/^fleet\./);
     const changed = refused(checkDocumentText(text({ version: 1, changes: [{ path: `overlord.${secret}`, from: 1, to: 2 }] })), fragment);
-    expect(changed.map(([, word]) => word)).toEqual(['unknown-key']);
+    expect(changed.map(([, word]) => word)).toEqual(['secret-shape']);
   });
 
   it('every text in an export the check accepted before is still accepted', () => {
     expect(checkDocumentText(text(live())).ok).toBe(true);
+  });
+
+  // Review 5959's F1: a key that fills a placeholder of the catalogue is the person's own text. Review Focus 2 names a token
+  // typed into a project name, and a project name is only ever a key.
+  it('the plan\'s own case: a token as a project name answers secret-shape, and the answer holds no part of it', () => {
+    const got = refused(checkDocumentText(text({ version: 1, revision: 'c41f9a07', projects: { [FIXTURE_TOKEN]: { treatAsPublic: true } } })),
+      FIXTURE_TOKEN.slice(4, 12));
+    expect(got.map(([, word]) => word)).toEqual(['secret-shape']);
+    expect(got[0]![0]).toMatch(/^projects\./);
+  });
+
+  const PLACES: readonly [string, (secret: string) => Record<string, unknown>, string][] = [
+    ['an account id', (s) => ({ accounts: { [s]: { pool: 'pool-a' } } }), 'accounts.'],
+    ['a node', (s) => ({ boxes: { [s]: { publicName: 'box-a' } } }), 'boxes.'],
+    ['a decision row', (s) => ({ decisionModel: { gates: { [s]: 'shadow' } } }), 'decisionModel.gates.'],
+    ['a retiring node', (s) => ({ retiring: { [s]: { CCRC_GRAPH_BUDGET: 'auto' } } }), 'retiring.'],
+    ['a lane row', (s) => ({ retiring: { lanes: { [s]: 'shadow' } } }), 'retiring.lanes.'],
+    ['a Linear slot name', (s) => ({ secrets: { [`linear:${s}`]: { set: true } } }), 'secrets.'],
+  ];
+  it.each(PLACES)('a secret as %s answers secret-shape, naming the masked path', (_place, build, prefix) => {
+    for (const [name, secret, fragment] of SECRETS) {
+      const got = refused(checkDocumentText(text({ version: 1, revision: 'c41f9a07', ...build(secret) })), fragment);
+      expect(got.map(([, word]) => word), name).toEqual(['secret-shape']);
+      expect(got[0]![0].startsWith(prefix), name).toBe(true);
+    }
+  });
+
+  it.each(SECRETS)('%s in a change\'s path answers secret-shape, whole or by segment', (_name, secret, fragment) => {
+    const r = checkDocumentText(text({ version: 1, changes: [{ path: `projects.${secret}.pool`, from: null, to: 'pool-a' }] }));
+    const got = refused(r, fragment);
+    expect(got.map(([, word]) => word)).toEqual(['secret-shape']);
+    expect(got[0]![0]).toMatch(/^projects\./);
+  });
+
+  it('changesOf never returns a path that carries a secret whole (review 5959\'s F1)', () => {
+    for (const [name, secret, fragment] of SECRETS) {
+      const paste = { version: 1 as const, revision: 'c41f9a07', accounts: { 'lane-a': { pool: 'pool-b' }, [secret]: { pool: 'pool-b' } } };
+      const out = changesOf(live(), paste);
+      expect(JSON.stringify(out), name).not.toContain(fragment);
+      expect(out, name).toEqual([{ path: 'accounts.lane-a.pool', from: 'pool-a', to: 'pool-b' }]);
+    }
+  });
+
+  it('a JWT spread over nested keys is found in the path they make, by the check and by changesOf (review 5959\'s F1)', () => {
+    // No one key holds it: the account id `<id>` of `accounts.<id>.pool` matches the three keys joined with their dots.
+    const paste = { version: 1 as const, revision: 'c41f9a07', accounts: { eyJfixtureA0: { eyJfixtureB1: { fixtureC2: { pool: 'pool-b' } } } } };
+    expect(refused(checkDocumentText(text(paste)), 'fixtureB1').map(([, word]) => word)).toEqual(['secret-shape']);
+    expect(changesOf(live(), paste)).toEqual([]);
+  });
+
+  it.each(SECRETS)('%s as the revision answers secret-shape (review 5959\'s F2)', (_name, secret, fragment) => {
+    expect(refused(checkDocumentText(text({ version: 1, revision: secret })), fragment)).toEqual([['revision', 'secret-shape']]);
   });
 });
 
