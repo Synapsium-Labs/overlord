@@ -10,8 +10,13 @@
 //     `build-too-large`): nothing reached the box, and trying again changes nothing ........... `copy-refused`
 //   - a refusal that says no lane is there to carry it (`not-connected`, `no-access-key`) ..... `no-admin-lane`
 //   - an agent or a server-side arm that has no such op (`unsupported`) ...................... `no-admin-lane`
-//   - every other refusal (`build-hash-mismatch`, `build-store-refused`, `build-copy-failed`, `busy`, the lane's own
-//     ssh codes such as `unreachable` or `host-key-changed`), an exit off the verb's grammar,
+//   - a refusal of the lane's own login by the box. Nothing reached the box, and no retry changes it until the operator
+//     acts on the Test box card (overlord wave 197), so each keeps its own word, whose remedy differs:
+//       `auth-refused` (the box refused the access key) ...................................... `admin-login-refused`
+//       `host-key-changed` (the box presented another host key than the pinned one) ........... `admin-host-key-changed`
+//       `host-key-unknown` (no host key is pinned for the box) .................................. `admin-host-key-unknown`
+//   - every other refusal (`build-hash-mismatch`, `build-store-refused`, `build-copy-failed`, `busy`, the lane's
+//     `unreachable`), an exit off the verb's grammar,
 //     a builder refusal, a frame that never left, a deadline or a lost answer ................. `copy-failed`
 // A copy whose answer says the box's check, made before the stream, saw a link at the build's name (`"replaced":"link"`,
 // capture runner PR 3b's fix round 1) is `copied` like any other, and this adapter writes one server log line saying so.
@@ -20,11 +25,20 @@
 // THE FOLD, and why it is safe: the lane needs only whether to try again within the hour, which every not-sent word answers
 // the same way, and it counts no attempt for any of them. What tells the operator why is the verb's own code, which this
 // adapter writes into one server log line on every typed refusal (and the fleet host's admin log keeps with the box's word).
+// THE ONES THE FOLD MUST NOT TAKE (overlord wave 197): a refused login. Folded into `copy-failed`, the console said for ten
+// days that ccrc would try again within the hour while the box refused every copy. Folded into one word, the card and the item
+// chose the remedy from a status read on another clock, and a host key the box never had pinned was sent to the access line,
+// which cannot clear it (fix round 1 F4). So each of the three keeps its own word, the console names its remedy and the capture
+// lane raises its one item (`coord/captureLoginItem.ts`).
+import type { BuildLoginRefusal } from '../../shared/claudeBuildTrust.js';
 import type { BuildCopyAnswer, BuildCopyTransport } from './buildCaptureLane.js';
 import type { TestboxAdminOps } from './testboxAdmin.js';
 
 const REFUSED: ReadonlySet<string> = new Set(['build-not-on-fleet', 'build-not-regular', 'build-too-large']);
 const NO_LANE: ReadonlySet<string> = new Set(['not-connected', 'no-access-key']);
+const LOGIN_REFUSED: Readonly<Record<string, BuildLoginRefusal>> = {
+  'auth-refused': 'admin-login-refused', 'host-key-changed': 'admin-host-key-changed', 'host-key-unknown': 'admin-host-key-unknown',
+};
 
 /** A refusal code as the log line carries it: the verb's word when it is one, never free text from the answer. */
 const codeWord = (code: string): string => (/^[a-z0-9-]{1,64}$/.test(code) ? code : 'unreadable');
@@ -62,7 +76,9 @@ export function testboxBuildCopy(ops: () => Pick<TestboxAdminOps, 'run'> | undef
           if (line.replacedLink) console.warn(`ccrc-server: build copy of ${job.build}: the test box's check before the stream saw a link at the build's name`);
           return 'copied';
         }
-        const word: BuildCopyAnswer = REFUSED.has(line.code) ? 'copy-refused' : NO_LANE.has(line.code) ? 'no-admin-lane' : 'copy-failed';
+        const login = Object.hasOwn(LOGIN_REFUSED, line.code) ? LOGIN_REFUSED[line.code] : undefined;
+        const word: BuildCopyAnswer = REFUSED.has(line.code) ? 'copy-refused' : NO_LANE.has(line.code) ? 'no-admin-lane'
+          : login ?? 'copy-failed';
         // The fold keeps the lane's one not-sent word; the verb's own code survives in this one line (and the admin log).
         console.warn(`ccrc-server: build copy of ${job.build} refused by the test box admin lane: ${codeWord(line.code)} (recorded as ${word})`);
         return word;

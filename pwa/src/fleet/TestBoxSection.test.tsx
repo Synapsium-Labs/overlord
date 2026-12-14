@@ -10,6 +10,9 @@ import { TESTBOX_FALLBACK, TESTBOX_PROTO, TESTBOX_STATE_MAP, type StatusAnswer, 
 import { SETTINGS_CARDS } from './settingsText';
 import { TESTBOX_TEXT, TESTBOX_WIDE_QUERY, TestBoxSection, fallbackLabel } from './TestBoxSection';
 import { asTestboxRead, type TestboxBlock, type TestboxPoll } from './useTestboxView';
+import type { ClaudeBuildRecord } from '../../../shared/claudeBuildTrust';
+import { useFleetStore } from '../stores/fleet';
+import type { FleetSession } from '../../../shared/api';
 
 const T = TESTBOX_TEXT;
 const NOW = Date.parse('2026-10-30T12:00:00Z');
@@ -331,5 +334,35 @@ describe('the read', () => {
     expect(asTestboxRead({ ok: true, testbox: { ...STATES.ok, state: 'armed' } })).toBeNull();
     expect(asTestboxRead({ ok: true, testbox: { ...STATES.ok, switch: 'maybe' } })).toBeNull();
     expect(asTestboxRead({ ok: true, testbox: { ...STATES.ok, box: { ...STATUS, proto: 'one' } } })).toBeNull();
+  });
+});
+
+// Overlord wave 197, fix round 1 F2: the capture queue sends only a build a session runs, so a refusal at a build the fleet
+// no longer runs is one nobody tries again. The section hands the list the fleet store's builds, the field the server's queue
+// reads, and the list reads the newest try among them alone.
+describe('the builds the fleet runs (overlord wave 197)', () => {
+  const rec = (build: string, over: Partial<ClaudeBuildRecord>): ClaudeBuildRecord => ({
+    build, source: 'fleet', capture: 'queued', cwd: false, seenAt: NOW - 3_600_000, attempts: 0, lastAttemptAt: null,
+    notSent: null, verdictAt: null, output: null, fails: 0, ...over,
+  });
+  // 2.1.345 was refused during an outage; 2.1.346 was queued again since and not tried yet.
+  const BUILDS = { ok: true, claudeBuilds: [rec('2.1.345', { lastAttemptAt: 5, notSent: 'admin-login-refused' }), rec('2.1.346', { attempts: 1, fails: 1 })] };
+  // A fleet row that runs `version`. The section reads only each row's build, and a test under pwa/src may not import
+  // pwa/test's row fixture (docs-scans M4.H17), so the row carries that one field.
+  const runs = (version: string): FleetSession => ({ version }) as FleetSession;
+  afterEach(() => { act(() => useFleetStore.setState({ sessions: [] })); });
+
+  it('a refusal at a build no session runs is not named; at a build one runs, it is', async () => {
+    atBand('laptop');
+    stubFetch(BUILDS);
+    act(() => useFleetStore.setState({ sessions: [runs('2.1.346')] }));
+    render(<TestBoxSection poll={poll(block())} />);
+    await settle();
+    expect(q('[data-testbox="builds-blocked"]')).toBeNull();
+    cleanup();
+    act(() => useFleetStore.setState({ sessions: [runs('2.1.346'), runs('2.1.345')] }));
+    render(<TestBoxSection poll={poll(block())} />);
+    await settle();
+    expect(q('[data-testbox="builds-blocked"]')).not.toBeNull();
   });
 });
