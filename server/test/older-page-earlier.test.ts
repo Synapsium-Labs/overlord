@@ -139,7 +139,7 @@ describe('the continuation codec: page and entry', () => {
 describe('the chain decisions', () => {
   const read = (over: Partial<Extract<ChainFacts, { kind: 'read' }>> = {}): ChainFacts => ({
     kind: 'read', session: SESSION, incarnation: INC, registryIncarnation: { kind: 'measured', incarnation: INC },
-    conversation: UUID_C, ownRead: true, earlier: [UUID_A, UUID_B], ...over,
+    conversation: UUID_C, ownRead: true, earlier: [UUID_A, UUID_B], otherRows: [], ...over,
   });
   const is = (u: string) => (x: string): boolean => x === u;
 
@@ -189,6 +189,14 @@ describe('the chain decisions', () => {
       expect(earlierMember(read(), SESSION, is(UUID_C), UUID_X)).toEqual({ kind: 'member', uuid: UUID_C });
       expect(earlierMember(read(), SESSION, is(UUID_C), UUID_C)).toEqual({ kind: 'unmeasured' });
       expect(earlierMember(read({ ownRead: false }), SESSION, is(UUID_C), UUID_X)).toEqual({ kind: 'unmeasured' });
+    });
+    it('OTHER-ROW WINS for the live conversation too: one another row recorded is never a member nor a step (review finding 1)', () => {
+      expect(earlierMember(read({ otherRows: [UUID_C] }), SESSION, is(UUID_C), UUID_X)).toEqual({ kind: 'unmeasured' });
+      expect(chainStep(read({ otherRows: [UUID_C] }), SESSION, is(UUID_X), UUID_X)).toEqual({ kind: 'unmeasured' });
+      // And an earlier one listed there by the registry's read, whatever the lineage's own list says.
+      expect(earlierMember(read({ otherRows: [UUID_A] }), SESSION, is(UUID_A), UUID_C)).toEqual({ kind: 'unmeasured' });
+      // Another row's conversation that is not this chain's changes nothing.
+      expect(earlierMember(read({ otherRows: [UUID_X] }), SESSION, is(UUID_C), UUID_X)).toEqual({ kind: 'member', uuid: UUID_C });
     });
     it('a tag that names no member (another row incarnation, an unknown conversation) is unmeasured', () => {
       expect(earlierMember(read(), SESSION, is(UUID_X), UUID_C)).toEqual({ kind: 'unmeasured' });
@@ -484,6 +492,19 @@ describe('what the client cannot forge, and what reads nothing', () => {
     expect(await ask(f, page(UUID_C))).toMatchObject({ end: 'earlier-unmeasured', events: [] });
     expect(await ask(f, PROCESS_CONTINUATION_KEY.issueEntry({ session: SESSION, before: UUID_X }))).toMatchObject({ end: 'earlier-unmeasured', events: [] });
     expect(f.reads.length).toBe(before);
+  });
+
+  it('a live conversation another row incarnation also recorded is never entered: a start planted under this row proves nothing (review finding 1)', async () => {
+    const f = await open(UUID_B, { [UUID_A]: transcriptOf(60, 'a'), [UUID_B]: transcriptOf(30, 'b') }, { generations: (c) => {
+      const old = mintOf(c, UUID_A, { incarnation: INC_OTHER });
+      mintOf(c, UUID_A, { previous: old });
+    } });
+    const p1 = await ask(f, f.first.older!);
+    const before = f.reads.length;
+    const entry = await ask(f, p1.continuation!);
+    expect(entry).toMatchObject({ end: 'earlier-unmeasured', events: [] });
+    expect(entry).not.toHaveProperty('renewed');
+    expect(f.reads.slice(before).includes(f.paths[UUID_A]!)).toBe(false);
   });
 
   it('a page of a member whose file is not the one it was issued for is `changed`', async () => {

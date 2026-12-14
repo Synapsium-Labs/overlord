@@ -10,7 +10,7 @@
 // The first three are synchronous reads of the coordination store, so a throw (a closed database) is caught here.
 import type { CoordStore } from '../coord/store.js';
 import { registryIncarnationOf } from '../coord/attribution.js';
-import { generationLineageOf } from '../continuity/continuityStore.js';
+import { generationLineageOf, registryRowOfSession } from '../continuity/continuityStore.js';
 import { designationFactFrom, identityOf } from '../roleOf.js';
 import type { CcrcConfig } from '../config.js';
 import type { FleetIO } from '../io.js';
@@ -40,7 +40,21 @@ export async function readConversationChain(coord: ChainStore, io: FleetIO, cfg:
   }
   const registryIncarnation: RegistryIncarnation = await registryIncarnationOf(io, cfg, session)
     .catch((e: unknown): RegistryIncarnation => ({ kind: 'unmeasured', detail: String(e) }));
+  // Every conversation another row recorded, by the registry's incarnation now (the rebind's own read, D-9495), so the
+  // gate can keep the live conversation out too when another row recorded it (review of wave 375, finding 1). Only when
+  // the registry measured the row: otherwise the gate refuses the chain anyway.
+  let otherRows: readonly string[] = [];
+  if (registryIncarnation.kind !== 'unmeasured') {
+    let row: ReturnType<typeof registryRowOfSession>;
+    try {
+      row = registryRowOfSession(coord.db, lineage.sessionId, registryIncarnation);
+    } catch (e) {
+      return unmeasured(`the session's recorded conversations could not be read: ${e instanceof Error ? e.message : String(e)}`);
+    }
+    if (row.kind === 'unmeasured') return unmeasured(row.detail);
+    otherRows = row.otherRows;
+  }
   const l = lineage.lineage;
   return { kind: 'read', session: lineage.sessionId, incarnation: l.incarnation, registryIncarnation, conversation: l.conversation,
-    ownRead: l.ownRead, earlier: l.earlier };
+    ownRead: l.ownRead, earlier: l.earlier, otherRows };
 }

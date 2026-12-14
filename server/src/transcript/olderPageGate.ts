@@ -141,21 +141,28 @@ export type RegistryIncarnation =
 /** A session's conversation chain as `conversationChain.ts` read it: no live generation (`none`), a read that failed
  *  (`unmeasured`), or the live generation's lineage (`generationLineageOf`): its session, its recorded row incarnation
  *  (`null`: it recorded none), the registry row's incarnation now, its conversation, whether that conversation read its own
- *  card (`ownRead`: proven), and the proven conversations before it (`earlier`; another row's are never in it). */
+ *  card (`ownRead`: proven), the proven conversations before it (`earlier`; another row's are never in it), and every
+ *  conversation a generation of this session under another row incarnation than the registry's now ever recorded
+ *  (`otherRows`, `continuityStore.ts#registryRowOfSession`: the live conversation is NOT filtered out of it, as the
+ *  lineage's own list filters it). */
 export type ChainFacts =
   | { readonly kind: 'none' }
   | { readonly kind: 'unmeasured'; readonly detail: string }
   | { readonly kind: 'read'; readonly session: string; readonly incarnation: string | null; readonly registryIncarnation: RegistryIncarnation;
-      readonly conversation: string; readonly ownRead: boolean; readonly earlier: readonly string[] };
+      readonly conversation: string; readonly ownRead: boolean; readonly earlier: readonly string[]; readonly otherRows: readonly string[] };
 
-/** The chain's usable part: the proven conversations oldest first, with the live one last and whether it is proven. `null`
- *  when the lineage is not this stream's session's, or not this registry row's incarnation now (a recreated workspace under
- *  a reused id), or either incarnation is unmeasured. */
-function usableChain(chain: Extract<ChainFacts, { kind: 'read' }>, streamSession: string): { earlier: readonly string[]; live: string; ownRead: boolean } | null {
+/** The chain's usable part: the proven conversations oldest first, with the live one last and whether it may be read as an
+ *  earlier conversation (`liveProven`). `null` when the lineage is not this stream's session's, or not this registry row's
+ *  incarnation now (a recreated workspace under a reused id), or either incarnation is unmeasured. OTHER-ROW WINS for the
+ *  live conversation too (the rebind's security ruling, D-9495): a start report is stored as sent, so a start planted under
+ *  this row naming a conversation another row recorded, and a card read by it, never make that conversation this row's
+ *  (review of wave 375, finding 1). */
+function usableChain(chain: Extract<ChainFacts, { kind: 'read' }>, streamSession: string): { earlier: readonly string[]; live: string; liveProven: boolean } | null {
   if (chain.session !== streamSession || chain.incarnation === null) return null;
   const now = chain.registryIncarnation;
   if (now.kind !== 'measured' || now.incarnation !== chain.incarnation) return null;
-  return { earlier: chain.earlier, live: chain.conversation, ownRead: chain.ownRead };
+  const other = new Set(chain.otherRows);
+  return { earlier: chain.earlier.filter((u) => !other.has(u)), live: chain.conversation, liveProven: chain.ownRead && !other.has(chain.conversation) };
 }
 
 export type ChainStep = { kind: 'none' } | { kind: 'previous'; uuid: string } | { kind: 'unmeasured' };
@@ -177,7 +184,7 @@ export function chainStep(
   if (at > 0) return { kind: 'previous', uuid: full[at - 1]! };
   if (at === 0) return { kind: 'none' };
   if (current !== null && reachedMatches(current)) {
-    return usable.ownRead && usable.live !== current ? { kind: 'previous', uuid: usable.live } : { kind: 'unmeasured' };
+    return usable.liveProven && usable.live !== current ? { kind: 'previous', uuid: usable.live } : { kind: 'unmeasured' };
   }
   return { kind: 'unmeasured' };
 }
@@ -193,7 +200,7 @@ export function earlierMember(
   if (chain.kind !== 'read') return { kind: 'unmeasured' };
   const usable = usableChain(chain, streamSession);
   if (usable === null) return { kind: 'unmeasured' };
-  const members = usable.ownRead && usable.live !== current ? [...usable.earlier, usable.live] : usable.earlier;
+  const members = usable.liveProven && usable.live !== current ? [...usable.earlier, usable.live] : usable.earlier;
   const hit = members.find(tagMatches);
   return hit === undefined ? { kind: 'unmeasured' } : { kind: 'member', uuid: hit };
 }
