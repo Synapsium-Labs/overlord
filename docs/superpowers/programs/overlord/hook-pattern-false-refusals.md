@@ -160,7 +160,9 @@ round 3 added 61 must-deny rows and six must-allow rows, and moved two must-allo
 it reviewed, `cd73c59a39`, allowed 48 of the 61 for both callers, main refuses all 61, and main refuses all six allow
 rows. The 13 that tip already refused pin a guard the lists must keep (lens B's four, the namespace, the descriptor,
 and the per-list rows). Fix round 4 added 15 must-deny rows and two must-allow rows (below); the tip it reviewed,
-`57f847f47e`, allowed 12 of the 15 for both callers, main refuses all 15, and main refuses both allow rows.
+`57f847f47e`, allowed 13 of the 15 for both callers (it already refused `continued-in-double-quotes` and
+`grep-file-separate-word`, each a second layer the lists must keep), main refuses all 15, and main refuses both allow
+rows (that tip refused `continued-grep-pattern` and allowed `continued-commit-message`).
 
 The suite also holds a table-driven differential, 334 lines that must be refused for both callers:
 - twelve of the options the strict policy refuses by name (not all of them: see Known limits) in eleven spellings
