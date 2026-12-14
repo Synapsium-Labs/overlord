@@ -12,8 +12,7 @@ const RECOMMENDED_WHY = 'Listed first in the flow; ccrc does not judge this step
 const TITLE_CUT = 140;
 
 /** The item for an approval gate of 1 to `ITEM_OPTIONS_MAX` outcomes: two or more are a `decide` item whose options are the
- *  outcomes in the flow's order; one is a `do` item (its tick passes the one outcome). Class O8, a choice the operator reserved
- *  by writing the gate into the flow, and no action (an action blocks the tick). Throws `RangeError` for a block that is not an
+ *  outcomes in the flow's order; one is a `do` item (its tick passes the one outcome). Class O8 (see the item's `classProof`), and no action (an action blocks the tick). Throws `RangeError` for a block that is not an
  *  approval gate and for a count outside 1 to 6: the caller (`entry.ts#decideEntry`) holds those and never asks. */
 export function approvalItemOf(i: {
   doc: FlowDoc; block: FlowBlock; flowId: number; version: number; slug: string; runId: number | null;
