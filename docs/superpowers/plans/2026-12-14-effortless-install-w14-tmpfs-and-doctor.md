@@ -118,12 +118,16 @@ a FAIL). Step 9 runs the setup step; step 10 the final doctor. Run 49184357671's
   (an older tree has no setup, and ignores the variable). An environment variable, not a flag: an older release's
   `ccrc install` would refuse an unknown flag.
 - [x] `ccrc-doctor-checks`: `_dr_setup_defers <name> <rc>` → 0 when `CCRC_SETUP_NEXT` is `1`, the check FAILed, and its
-  name is one setup settles or the final doctor re-measures on a new terminal's PATH: `git_email`, `credentials`,
-  `graphify-path`. `cmd_doctor` then prints one `SKIP <name>: …` line, naming what it measured and that the final doctor
-  measures it after setup, and counts a skip. A WARN or PASS of the same check is printed as measured.
-- [x] Red-first tests: with the variable, those three FAILs become SKIP lines and the doctor exits 0 when nothing else
-  FAILs; without it they FAIL as before; another check's FAIL is never deferred; install.sh sets it only for a tree
-  with a setup step.
+  FAIL is for a cause setup settles, or one the final doctor re-measures on a new terminal's PATH. The causes are one
+  table of the cured FAILs' texts, `_DR_SETUP_CURES`: the git email unset (`git_email`), Claude not signed in
+  (`credentials`), and the pinned engine there but off the PATH (`graphify-path`). Any other FAIL of those three checks
+  keeps its FAIL and its remedy (review 5951 F8, D-9668). `cmd_doctor` then prints one `SKIP <name>: …` line, naming what
+  it measured, the FAIL's remedy, and that the final doctor measures it after setup, and counts a skip. A WARN or PASS of
+  the same check is printed as measured.
+- [x] Red-first tests: with the variable, each cured FAIL becomes a SKIP line and the doctor exits 0 when nothing else
+  FAILs; a FAIL of the same checks for another cause keeps its FAIL (the real `graphify-path` check with no engine
+  included, review 5958 F7); without the variable they FAIL as before; another check's FAIL is never deferred;
+  install.sh sets it only for a tree with a setup step.
 
 ### Task C: wave 13's review carry (review 5936, call 5447, red first where a guard is new)
 
@@ -152,8 +156,10 @@ a FAIL). Step 9 runs the setup step; step 10 the final doctor. Run 49184357671's
 ### Task D: the proof
 
 - [x] The local suites the brief names, through `ccrc test`, and the growth check armed.
-- [ ] One `install-e2e` dispatch on the final code tip: Fedora shows no disk WARN, the macOS legs no pre-setup FAIL
-  lines. Intel macOS stays advisory (D-9601). The run id goes in the task note.
+- [x] One `install-e2e` dispatch on the final code tip: Fedora shows no disk WARN, the macOS legs no pre-setup FAIL
+  lines. Intel macOS stays advisory (D-9601). The run ids go in the task note: 49227911862 on the wave's tip and
+  49259270928 on review 5951's round's. Review 5958's round dispatches once more, on its pushed tip, and its id and tip
+  go in that round's wave-done, because a commit naming the run would move the tip off it.
 
 ## Deviations found
 
@@ -165,31 +171,46 @@ Numbers D-9667 to D-9669 were issued to this wave by the coordinator.
   - **Why there:** under `~/.cc-tmp` the loose arm would collect it; under `~/.ccrc` it would join the private store's
     guards. `~/.cache` is the user's own cache directory, on the home filesystem the doctor already measures.
   - **What does not change:** a box whose `/tmp` is not a tmpfs (every fleet box measured so far, and every Mac); a set
-    `TMPDIR`, which always wins; a child's `~/.cc-tmp/<id>`; the doctor's thresholds; the L0 table's strings.
+    `TMPDIR`, which always wins for the decided root; a child's `~/.cc-tmp/<id>`; the doctor's thresholds; the L0
+    table's strings. The sweep's second base is always the old `/tmp` root, whatever the caller's `TMPDIR`, because
+    sessions from before the update wrote there (review 5958 F12).
   - **Both roots (review 5951 F2, F3, F7):** where the decided root and `/tmp`'s differ, the sweep's dead pass and its
     test-run arm walk both, an absent moved root no longer ends the pass, the residue probe sums both (or answers
     unmeasured, never a `0` for a root it did not look at), `_ws_slug_leftover` names a leftover under either, and the
-    doctor keeps `/tmp/claude-<uid>` in view while it stands. A spawn from inside a moved pane puts `TMPDIR` on the
-    pane's line, because tmux starts the pane in the server's environment.
+    doctor keeps `/tmp/claude-<uid>` in view while it holds an entry (review 5958 F2). A spawn from inside a moved pane
+    puts `TMPDIR` on the pane's line, because tmux starts the pane in the server's environment. The sweep skips `/tmp`'s
+    root when it is a link or resolves anywhere but its own base's `claude-<uid>`, the live arm's rule (review 5958
+    F5), and with no root standing the live and test-run arms still run (review 5958 F6).
+  - **The disk WARN on a tmpfs box (review 5958 F2):** a tmpfs box with files left under `/tmp/claude-<uid>` (sessions
+    from before the update, hand runs) shows the disk WARN until the sweep ages them out.
   - **What changes on update (review 5951 F5):** an installed tmpfs box moves new spawns, the residue root, the sweep's
     root and the doctor's measurement at the update, with no opt-in, because D8 and D12 do not cover temp roots.
   - **Residual:** the agent's `disk` op still resolves `claude-tmp` from its own environment, so on a tmpfs box it names
     `/tmp`. It alarms on percent only, and the moved root sits on the home filesystem, which the `home` row measures.
   - **Residual (review 5951 F4):** on a tmpfs box, files a session writes through `mktemp` or another tool that honours
     `TMPDIR`, outside `claude-<uid>/` and `ccrc-testrun-*`, are not aged out. They sit on disk until
-    `uninstall --purge`, which removes `~/.cache/ccrc/tmp`; Claude Code's own `claude-<uid>` is the bulk. An age-based
+    `uninstall --purge`, which removes `~/.cache/ccrc/tmp` without crossing into another file system, then an empty
+    `~/.cache/ccrc` (review 5958 F11); Claude Code's own `claude-<uid>` is the bulk. An age-based
     collector for the rest is a later wave's row.
   - **Residual (review 5951 F12):** only the root's last component is tested for a link, so a link at `~/.cache` or
     `~/.cache/ccrc` is followed; nothing checks that `~/.cache` itself is off RAM (the doctor measures the root's mount);
     and the root is decided again at every spawn, with nothing recording it. The single-user threat model is why this
     is accepted.
+  - **Residual (review 5958 F4):** Claude Code's current builds also write `claude-<uid>/s/<n>/scratchpad/` (a
+    twelve-digit `<n>` per session; no `tasks` measured there on the fleet box), with no session uuid in the path, so
+    the sweep reads `s` as one loose unit that only the in-use check and the newest entry keep. On a moved tmpfs box, `/tmp`'s `s` holds only the scratch of sessions from before the update, so
+    such a session that is still live but idle past the age limit, with no process inside it, can have its scratch aged
+    out. That predates this wave; teaching the live check that layout is a follow-up row.
+  - **Residual (review 5958 F8):** a top-level `ensure` or `swap` run from a child's environment, or a child whose own
+    temp could not be made, takes the tmux server's `/tmp`, which is RAM on a tmpfs box. It is not unsafe.
 - **D-9668** (`closing-doctor-defers-setup-owned-checks`). `ccrc install`'s closing doctor, run by `install.sh` before
   the setup step, prints `SKIP` for a FAIL of `git_email`, `credentials` or `graphify-path`, and only when
   `install.sh` says the setup step follows (`CCRC_SETUP_NEXT=1`). The final doctor and every other doctor are unchanged.
   - **By cause (review 5951 F8):** only the FAIL the next step cures is deferred: the git email unset, Claude not
     signed in, and the engine off a fresh Mac's PATH (D-9641). Any other FAIL of those checks (git or node not on PATH,
     an invalid declared credential path, no engine at all) keeps its FAIL and its remedy. A deferred line carries the
-    FAIL's remedy in its detail, since a `SKIP` has no remedy line.
+    FAIL's remedy in its detail, since a `SKIP` has no remedy line. With no session PATH to read, the check's own arm
+    for nothing on the PATH now says when there is no engine either, so that FAIL is kept too (review 5958 F7).
 - **D-9669** (`desktop-console-only-mac-moves-to-user`). Wave 13's exclusion ("the file about to be replaced is not
   counted") moves a desktop-installed Mac whose only ccrc job file is the console's to `user/<uid>` on an install or
   update over ssh. The box does not stay the desktop's, as wave 13's plan and comments said. That is the behaviour this
@@ -203,3 +224,13 @@ Numbers D-9667 to D-9669 were issued to this wave by the coordinator.
     replaced. An install asks it before the private Node is fetched. Its way out for the console's or the agent's own
     job file is to reinstall the running version through the update verb the doctor's hint names, since an install
     rewrites its own role's file; the other role's file still refuses, and uninstall takes that one away.
+  - **An update from an older build (review 5958 F1):** an updater from before this wave asks no refusal of its own. It
+    clears the record, the step marker and the caps, then runs this tree's install, which refuses at its top. Under
+    that updater's spine (`CCRC_UPDATE_SPINE`, set for a verified update), the refused install first records the
+    spine's first step, `_inst_banner`, as the step marker and runs nothing. The updater's own reader takes a step before
+    `_inst_tree` for "nothing was replaced": it puts the record and the caps back and reports that the spine died there.
+    Its reader, classifier and unwind are byte for byte this branch's. A direct install still writes nothing, and says
+    so; a refused install under a spine says the step marker is the one thing it wrote.
+  - **Residual (review 5958 F1):** an unsigned update by an older build runs the staged install without
+    `CCRC_UPDATE_SPINE`, so the refused install writes no marker, and that updater puts neither the record nor the caps
+    back. The box keeps running the build it had, and reads `install: incomplete` until its next install or update.

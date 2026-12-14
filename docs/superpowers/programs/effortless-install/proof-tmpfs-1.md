@@ -53,9 +53,10 @@ Corrections to wave 13's plan text, made here because this pull request does not
 
 ## The dispatch of `install-e2e.yml` on this branch
 
-One dispatch, run 49227911862, with the macOS legs, on `ec125806a1`. Every code change after it is to a test, except
-one comment line in `ccd/ccd` (a shellcheck directive). The run concluded success. Each leg's transcript and doctor log
-were read from its artifacts:
+The wave's dispatch was run 49227911862, with the macOS legs, on `ec125806a1`. Up to the wave's handoff (`59ba8ef2e3`),
+every change after it was to a test, except one comment line in `ccd/ccd` (a shellcheck directive). Both review rounds
+changed shipped code after that, so each round has a proof run of its own, below. The wave's run concluded success.
+Each leg's transcript and doctor log were read from its artifacts:
 
 | Leg | Result | What the logs show |
 |---|---|---|
@@ -194,3 +195,73 @@ Through `ccrc test`, `--maxWorkers=2`, at the round's code:
   `ccd/ccd-tmp-sweep`, an unread field of the round's pressure helper. That is fixed, and shellcheck with the ratchet's
   own arguments now finds one SC2034 there, as at `59ba8ef2e3`, the file's pin. Two later full runs were killed by the
   slice's memory cap while it linted the `ccd/ccd` program, so the PR's fast run is the full run after the fix.
+
+### The proof run, this round
+
+One `install-e2e` dispatch, run 49259270928, with the macOS legs, on the round's pushed tip `a7c22088fc`. It concluded
+success: every gating leg passed; the three Fedora legs printed no `WARN disk`; the Apple silicon leg printed no FAIL in
+either doctor (its one WARN is FileVault, D-9599); the Intel leg failed, advisory (D-9601), its one command past 25
+minutes. The PR's run on that tip was red on the spawn-group pin, a timed spawn in this round's sweep helper. The fix
+went through the group helper, in `d397892e3e`, whose diff from `a7c22088fc` is that one test file. The coordinator's
+call 5472 accepted the run on `a7c22088fc` for it, and dispatched no second run.
+
+## Review 5958's fix round (mail 62317)
+
+No new deviation numbers: every change amends D-9667, D-9668 or D-9669, or fixes a test or a comment.
+
+| finding | what this round did |
+|---|---|
+| F1 | Fixed with the marker. Under an update's spine (`CCRC_UPDATE_SPINE`), the install's early refusal first records the spine's first step, `_inst_banner`, as the step marker (`_inst_step <fn> mark`, which runs nothing), then dies saying the marker is the one thing it wrote. An updater from before this wave reads a step before `_inst_tree` as "nothing was replaced", and puts the record and the caps back. Skipping the refusal under the spine would have given that updater the `moved=1` path, which restores neither, so the marker is the smaller change that gives the outcome. A direct install still writes nothing (P1). P4 runs the staged install under the spine on a box with a desktop-only job file, and asks the classifier the old updater runs, `_upd_spine_step` and `_upd_step_moved`: it reads `_inst_banner`, not moved. That reader and `_upd_unwind` are byte for byte the merge base's, measured. The merge base's `cmd_update` was not driven itself: it needs a staged, verified release tree. D-9669 says what the transition does, and its residual: an unsigned update from an older build carries no spine variable, so it keeps the old outcome |
+| F2 | Fixed. The doctor measures `/tmp/claude-<uid>` only while it holds an entry; an empty or absent one, or a link there, measures nothing. The comment says so. Two cases assert the verdict: an empty one gives no WARN; one with a file on a small tmpfs gives the WARN. D-9667 has the sentence the ruling gave |
+| F3 | The note names run 49259270928 and call 5472 (above), the sentence about the first dispatch is reworded, and the plan's Task D is ticked. This round's proof run is dispatched once on the pushed tip, after the push: its id and tip are in the wave-done, because a commit naming them would move the tip off the run |
+| F4 | As ruled: no code. The sweep's header describes the `s/<n>` layout, and D-9667 has the residual. On the fleet box `s/<n>` held `scratchpad` and loose files and no `tasks` (65 of 65 measured), so the header and the residual name `scratchpad` only. The follow-up row is `tmpfs-s-layout-1` in the `proof` epic |
+| F5 | Fixed. The sweep skips `/tmp`'s root with a warning when it is a link, or resolves anywhere but its own base's `claude-<uid>`, the live arm's `_ts_add_root` rule. A link planted there, to an owned directory inside `TMPDIR` holding a dead unit, is not walked. The review's other direction, to dedupe the two roots by nesting, was not ruled, and is not done |
+| F6 | Fixed. The early `exit 0` is gone: with no root standing, the dead pass walks nothing, and the live arm and the test-run arm run when either has a root or a base to read. The summary then names `root none`. The base suite's absent-root case now expects that line. With neither root present, a dead `ccrc-testrun-*` under each base is aged out |
+| F7 | Fixed. The check's arm for nothing on the PATH tests for the engine, and with none prints the no-engine text, which the cure table does not match. A kept row and a case that runs the real check with no engine and no session PATH, before the setup step, which keeps its FAIL |
+| F8 | As ruled: the narrowing stands, with a D-9667 residual (below) |
+| F9 | Fixed. `cmd_update` reads `CCRC_ROLE` once, with its normalisation, above the refusal. U6 pins the one read and its order |
+| F10 | The comment is corrected instead. The failed-ask and relative-answer cases fall back to today's `/tmp/claude-<uid>` as the DECIDED root, because the ask failed or answered nothing usable and no `TMPDIR` is set. That fallback is the shipped behaviour under test, and moving it needs a seam in the shipped sweep. Both cases dry-run, and remove nothing |
+| F11 | Fixed as ruled. The purge removes `~/.cache/ccrc/tmp` without crossing into another file system (`--one-file-system`, a Mac's `-x`), then `rmdir`s an empty `~/.cache/ccrc`, in a helper of its own because the uninstall pin allows `_uninst_purge` one `rmdir`, the kept set's guard. The closing text says session scratch under it is gone. U4, U5 |
+| F12 | A case: `/tmp`'s root that fails the root check (a file planted there) is skipped with its reason while the decided root is still swept. Shown red with the warn arm deleted. D-9667's "What does not change" says the sweep's second base is always the old `/tmp` root, whatever the caller's `TMPDIR` |
+| F13 | Plan Task B1 and the PR body's part B describe the deferral by cause |
+| F14 | As ruled: a residual (below) |
+
+### Red first, this round
+
+The new and changed tests were run against the three scripts as `d397892e3e` held them (`ccd/ccrc`,
+`ccd/ccrc-doctor-checks`, `ccd/ccd-tmp-sweep`), then the scripts were restored: 10 failed and 162 passed of 172 in
+`ccd-session-tmp`, `tmp-sweep`, `ccrc-svc-domain` and `doctor-setup-next`. The ten: F1 (P4), F2 (the empty root's WARN),
+F5 (the link), F6 (the test-run arm with no root, and the base suite's absent root), F7 (the real check, and the source
+fragment), F9 (U6), F11 (U4, U5). Two new cases stay green there by construction, so each was shown red against a
+mutation of the shipped code, one at a time, then restored:
+
+| change | the case that went red |
+|---|---|
+| the doctor never measures `/tmp/claude-<uid>` (its entry test replaced by `continue`) | the RAM root that holds a file WARNs (F2) |
+| the sweep's "not swept" arm deleted (the check's answer ignored) | `/tmp`'s root that fails the root check (F12) |
+
+The kept table row for F7's text is green there too: the old cure table never matched that text, and the real check
+never printed it, which the real-check case shows.
+
+### Growth, this round
+
+Measured armed against the merge base: `ccd/ccrc` +58 (+5 this round: F1 +1, F9 −2, F11's helper +6), so its waiver
+now allows 58 with the round's reason. `ccd/ccd` and the ccd program row stay +50, under the ccd/ccd waiver.
+`ccd/ccrc-doctor-checks` is +27 (F2, F7), under the limit; `ccd/ccd-tmp-sweep` is not a counted file.
+
+### Residuals, this round
+
+- **F1:** an unsigned update from an older build keeps the old outcome: no marker, so neither the record nor the caps
+  go back, and the box reads `install: incomplete` until its next install or update (D-9669).
+- **F2:** a tmpfs box with files left under `/tmp/claude-<uid>` (sessions from before the update, hand runs) shows the
+  disk WARN until the sweep ages them out (D-9667).
+- **F4:** on a moved tmpfs box, a live session from before the update that is idle past the age limit, with no process
+  inside its scratch, can have its `s/<n>` scratch aged out (D-9667; follow-up `tmpfs-s-layout-1`).
+- **F8:** a top-level `ensure` or `swap` run from a child's environment, or a child whose own temp could not be made,
+  takes the tmux server's `/tmp`, which is RAM on a tmpfs box. It is not unsafe (D-9667).
+- **F11:** `~/.cache/ccrc/tmp` is written out a third time, in the purge, beside the decider's literal in each of
+  `ccd/ccd` and `ccd/ccrc`. A later change of the root must change all three.
+- **F14, a trap for a later caller:** "the other root" is spelled four ways. The sweep's dead pass takes
+  `${CCD_TMP_SWEEP_TMP_BASE:-/tmp}` only when no explicit root is set, and its live arm takes the same base always; the
+  residue probe takes `${TMPDIR:-/tmp}`, and the doctor the literal `/tmp/claude-$UID`. From a moved pane the residue
+  probe never looks at `/tmp` while the sweep does. They are not consolidated in this wave.
