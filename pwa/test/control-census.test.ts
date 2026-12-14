@@ -609,7 +609,8 @@ const CONTROLS: Record<string, string> = {
   'docs/DocsTreeView.tsx <button> docs-row': 'TOKEN. A section or entry row of a Docs directory, the same rule.',
   'screens/settings/EditAsJsonSection.tsx <textarea> edit-as-json-text':
     'TOKEN. Settings › Edit as JSON\'s document box (settings S1): `.edit-as-json-text` is `min-height: calc(var(--tap-min) * 3)`, '
-    + 'three floors tall, and opens at 24 rows with its own resize handle. It is read only in S1: a thumb scrolls and selects in it.',
+    + 'three floors tall, and opens at 24 rows with its own resize handle. Since S2 it is edited in place: a thumb scrolls, selects '
+    + 'and types in it.',
   'docs/DocsTreeView.tsx <a> (computed)':
     'SELECTOR .docs-action, .docs-hint-link, .docs-owner-link. `DocsPageLink`, the in-app <a> every Docs view navigates through, takes its class from '
     + 'the call site: each standalone use passes one whose rule carries the floor (`.docs-crumb`, `.docs-action`, '

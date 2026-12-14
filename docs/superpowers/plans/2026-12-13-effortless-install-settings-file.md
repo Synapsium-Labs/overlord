@@ -613,16 +613,16 @@ arm (g).*
 | `server/src/coord/rollIdleDecide.ts` (the roll idle validator; a file row under C4, the owner `shared/switches.ts` names, beside `coord/rollTarget.ts`) | L1 | C4 |
 | `server/src/coord/rollIdleAct.ts` (its act; a file row under C4) | L4 | C4 |
 
-- [ ] **Task 1: the roll idle row's default.** `SWITCHES['roll-idle-targets'].default` reads `coordinators`, but the
+- [x] **Task 1: the roll idle row's default.** `SWITCHES['roll-idle-targets'].default` reads `coordinators`, but the
   default in force is `'all'` (`CLAUDE_ROLL_TARGETS_DEFAULT`, D-8276). Add a `switches.test.ts` arm, red first, that the
   row's default equals `CLAUDE_ROLL_TARGETS_DEFAULT`, then correct the row. The migration's seed still spells
   `coordinators`; it needs no change, because `rollTargetsOf` reads a seeded row (never written by an operator) as the
   default.
-- [ ] **Task 2: roll idle, the proving writer.** Characterize `POST /api/coord/roll-idle`: a good body, a bad body and
+- [x] **Task 2: roll idle, the proving writer.** Characterize `POST /api/coord/roll-idle`: a good body, a bad body and
   the feed row's text, green on `main`. Lift it into `decideRollTargets` (`rollIdleDecide.ts`) and `applyRollTargets`
   (`rollIdleAct.ts`). Register its writer for `retiring.automation.rollIdle`.
   - Add the reader for this wave's key in `readings.ts`, with a test that reds before it (D-9665, review 5959's F7).
-- [ ] **Task 3: the planner.** `server/test/settings-planner.test.ts`, red first, with these cases:
+- [x] **Task 3: the planner.** `server/test/settings-planner.test.ts`, red first, with these cases:
   - a revision mismatch gives `stale` with `moved` from `held`, or `moved: null` (unknown, D-9659) when nothing is held;
   - a changes body whose one line's `from` is not the live value plans that line `moved`, naming the key, and plans the
     other lines as usual;
@@ -646,7 +646,7 @@ arm (g).*
   raised widens; `off` to `shadow` widens; `armed` to `shadow` widens; a held gate let through widens; an armed line
   moved to one not strictly stricter widens. Also: a rung `advise` to `chat` narrows; retire narrows; a decision row
   neither the fold nor the decision model's read can measure answers `unmeasured`.
-- [ ] **Task 4: `POST /api/settings/plan` and `POST /api/settings/apply`.**
+- [x] **Task 4: `POST /api/settings/plan` and `POST /api/settings/apply`.**
   - Plan is session-gated, answers while sign-in is dark (D-9656), and runs `checkDocumentText` and then the planner.
   - Apply holds the coordination serialiser for the re-plan only, then releases it. It refuses `auth-off` while sign-in
     is dark. It asks the account gate's step-up once when `stepUp`. It writes in `applyOrder`, outside the hold, and
@@ -668,7 +668,7 @@ arm (g).*
   time, so Apply never nests a hold.
   `settings-writers-census.test.ts` pins that every registered path is a `writable` entry, so no writer can register a
   `never` or `read-only` key.
-- [ ] **Task 5: the editor.** Paste, Format, Check, Apply and Reset. The browser runs `checkDocumentText` before any
+- [x] **Task 5: the editor.** Paste, Format, Check, Apply and Reset. The browser runs `checkDocumentText` before any
   request and refuses a secret by key name. The plan list shows the six verdicts in the spec's words, and a line's
   warning beside its why. Apply shows the step-up once. PWA tests: a pasted secret sends no request; a problem shows at
   its line and column; Check renders each verdict; Apply's answer replaces the text with the live document.
@@ -1278,6 +1278,15 @@ writes its file, and the pinned list moves with it.
     F17: a pasted value holding the mask word is no change when it equals the masked live value, and is refused
     `bad-value` otherwise. Absent, every such value is refused. `OwnerCheck` is declared in `planner.ts`, its consumer,
     and `ports.ts` re-exports it, so no import points from the policy file to the port.
+- **D-9691** (section 3's planner rules; S2). A body that sets one key more than once plans every line for that key
+  `refused`, `repeated-key: this key is set more than once; keep one`; the other lines plan as usual.
+  - The case: two changes lines for one path, or a paste that spells one key both nested and dotted with two values
+    that differ from the live one. The owner check, the step-up and the write were keyed by path, so the last change
+    won: a line was planned against one value and written with another (the S2 review's finding 1, reproduced).
+  - A paste with such a key is then refused whole (`has-refused`); a changes body writes its other lines. A spelling
+    equal to the live value is no change (`changesOf`), so it never makes a key repeated.
+  - With it, a changes line's `from` reads `null` as the default in force on both sides of the `moved` test, as
+    `unchanged` already did (the review's nit 2).
 
 ## Where things stand
 
