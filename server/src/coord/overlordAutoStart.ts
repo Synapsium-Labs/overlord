@@ -96,8 +96,11 @@ const AUTOSTART_KEBABS: ReadonlySet<string> = new Set(
   [AUTOSTART_VERDICT_MAP, AUTOSTART_STOP_MAP, AUTOSTART_CAUSE_MAP, AUTOSTART_GATE_MAP].flatMap((m) => Object.keys(m)).filter((w) => w.includes('-')),
 );
 /** The lane's own two words and every kebab word of its four maps (`shared/overlord-autostart.ts`): verdicts, stops, causes and
- *  gates, which the decider spells as literals and the lane's reading carries; none is sent as a refusal. */
-export const isStartLaneKebab = (word: string): boolean => Object.hasOwn(START_LANE_WORD_MAP, word) || AUTOSTART_KEBABS.has(word);
+ *  gates, which the decider spells as literals and the lane's reading carries; none is sent as a refusal. With them, the words
+ *  that name ccd's refusal of a create (`AUTOSTART_CREATE_REFUSAL_MAP`, below): each picks the stop item's server-worded phrase,
+ *  never a refusal of this server's. The map is read at the call, not at load, since it is declared further down. */
+export const isStartLaneKebab = (word: string): boolean =>
+  Object.hasOwn(START_LANE_WORD_MAP, word) || AUTOSTART_KEBABS.has(word) || Object.hasOwn(AUTOSTART_CREATE_REFUSAL_MAP, word);
 
 /** Beside `decideLaneArmPost` and `decideLaneArmCoordLive`, on their shared rule: a W1a row only, never one whose gate stands,
  *  never over an unreadable row, only once the replay quiz's baseline exists, and never below a floored row's shadow record

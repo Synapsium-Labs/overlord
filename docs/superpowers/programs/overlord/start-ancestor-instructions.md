@@ -174,6 +174,11 @@ failure to it. Pinned in a new file, `server/test/overlord-autostart-failed-prop
 untouched). The decider's match of ccd's kept words to the last start's session is a comparison the run/session census
 counts, so it is named in `server/test/runSessionCensus.ts`'s `NOT_BINDING_SITES` beside the start lane's other
 attempt-id matches: it reads no run. The PR's first fast run was red on that census; the entry is the fix.
+The second round's fast run was red on two more whole-tree guards, which the round had not run before its push. First,
+the coordination directory's kebab-token census (`mail-routes.test.ts`): the refusal words of
+`AUTOSTART_CREATE_REFUSAL_MAP` are now admitted through `overlordAutoStart.ts#isStartLaneKebab`, read from the map
+itself. Second, the ws-add refusal disposition list (`ccd-workspaces.test.ts`): the stop-item test's one stubbed
+`slug in use:` detail now has its own entry, beside the Overlord body adapter's.
 
 Departures:
 
