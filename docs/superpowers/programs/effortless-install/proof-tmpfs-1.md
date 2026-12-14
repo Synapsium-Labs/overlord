@@ -213,10 +213,10 @@ No new deviation numbers: every change amends D-9667, D-9668 or D-9669, or fixes
 |---|---|
 | F1 | Fixed with the marker. Under an update's spine (`CCRC_UPDATE_SPINE`), the install's early refusal first records the spine's first step, `_inst_banner`, as the step marker (`_inst_step <fn> mark`, which runs nothing), then dies saying the marker is the one thing it wrote. An updater from before this wave reads a step before `_inst_tree` as "nothing was replaced", and puts the record and the caps back. Skipping the refusal under the spine would have given that updater the `moved=1` path, which restores neither, so the marker is the smaller change that gives the outcome. A direct install still writes nothing (P1). P4 runs the staged install under the spine on a box with a desktop-only job file, and asks the classifier the old updater runs, `_upd_spine_step` and `_upd_step_moved`: it reads `_inst_banner`, not moved. That reader and `_upd_unwind` are byte for byte the merge base's, measured. The merge base's `cmd_update` was not driven itself: it needs a staged, verified release tree. D-9669 says what the transition does, and its residual: an unsigned update from an older build carries no spine variable, so it keeps the old outcome |
 | F2 | Fixed. The doctor measures `/tmp/claude-<uid>` only while it holds an entry; an empty or absent one, or a link there, measures nothing. The comment says so. Two cases assert the verdict: an empty one gives no WARN; one with a file on a small tmpfs gives the WARN. D-9667 has the sentence the ruling gave |
-| F3 | The note names run 49259270928 and call 5472 (above), the sentence about the first dispatch is reworded, and the plan's Task D is ticked. This round's proof run is dispatched once on the pushed tip, after the push: its id and tip are in the wave-done, because a commit naming them would move the tip off the run |
+| F3 | The note names run 49259270928 and call 5472 (above), the sentence about the first dispatch is reworded, and the plan's Task D is ticked. This round's proof run is run 49284600517 on `d9d50fafe6`, below |
 | F4 | As ruled: no code. The sweep's header describes the `s/<n>` layout, and D-9667 has the residual. On the fleet box `s/<n>` held `scratchpad` and loose files and no `tasks` (65 of 65 measured), so the header and the residual name `scratchpad` only. The follow-up row is `tmpfs-s-layout-1` in the `proof` epic |
 | F5 | Fixed. The sweep skips `/tmp`'s root with a warning when it is a link, or resolves anywhere but its own base's `claude-<uid>`, the live arm's `_ts_add_root` rule. A link planted there, to an owned directory inside `TMPDIR` holding a dead unit, is not walked. The review's other direction, to dedupe the two roots by nesting, was not ruled, and is not done |
-| F6 | Fixed. The early `exit 0` is gone: with no root standing, the dead pass walks nothing, and the live arm and the test-run arm run when either has a root or a base to read. The summary then names `root none`. The base suite's absent-root case now expects that line. With neither root present, a dead `ccrc-testrun-*` under each base is aged out |
+| F6 | Fixed. The early `exit 0` is gone: with no root standing, the dead pass walks nothing, and the live arm and the test-run arm run when either has a root or a base to read. The summary then names `root none`. The base suite's absent-root case now expects that line. With neither root present, a dead `ccrc-testrun-*` under each base is aged out. The prune relay's pin (#4407) pinned the sweep's exact output with an absent root, on the old early exit ("the pass ends at its first check"); it now expects the relayed line and then the one summary line naming `root none`, because the pass goes on to its other arms (shadow under a fixture HOME). The PR's run on `d9d50fafe6` caught it; it was not in this round's local runs, and the fix is that test file alone |
 | F7 | Fixed. The check's arm for nothing on the PATH tests for the engine, and with none prints the no-engine text, which the cure table does not match. A kept row and a case that runs the real check with no engine and no session PATH, before the setup step, which keeps its FAIL |
 | F8 | As ruled: the narrowing stands, with a D-9667 residual (below) |
 | F9 | Fixed. `cmd_update` reads `CCRC_ROLE` once, with its normalisation, above the refusal. U6 pins the one read and its order |
@@ -248,6 +248,37 @@ never printed it, which the real-check case shows.
 Measured armed against the merge base: `ccd/ccrc` +58 (+5 this round: F1 +1, F9 −2, F11's helper +6), so its waiver
 now allows 58 with the round's reason. `ccd/ccd` and the ccd program row stay +50, under the ccd/ccd waiver.
 `ccd/ccrc-doctor-checks` is +27 (F2, F7), under the limit; `ccd/ccd-tmp-sweep` is not a counted file.
+
+### Local runs, this round
+
+Through `ccrc test`, `--maxWorkers=2`, at the round's code:
+
+- `ccd-session-tmp` and the tmp-sweep family (`tmp-sweep`, `-live`, `-test-runs`, `-retired`, `-census-warn`, `-mail`,
+  `-output-cap`): 253 green.
+- `ccrc-svc-domain`, `doctor-setup-next`, `ccrc-uninstall`, `ccrc-doctor-graphify`, `ccrc-doctor-session-path`,
+  `ccrc-install-graphify`, `ccrc-doctor-fleet`: 556 green, 7 skipped.
+- `disk-twins`, `ccd-collect-recycle-pins`, `macos-platform`, `install-e2e`, `ccd-contexts`, `spawn-group-pin`,
+  `ccd-harness-integrity`, `ccd-launch-credential`, `settings-defaults-census`, `deviation-refs`, citations, anchors,
+  `oss-metadata`, `topology-clean`: 602 green, 11 skipped. The git-reading ones ran again in this box's slice
+  (`ccrc test --local`) after the docs commit, `deviation-refs` after fetching `origin/main`: 143 green.
+- Every `single-definition` suite: 62 files, 1986 green. The test type pass: no errors. `growth-check`, armed: 104 green.
+- The shellcheck ratchet, in this box's slice: the first run was killed by the slice's memory cap; the second
+  completed, 29 of 29 green. Each changed script, linted alone with the ratchet's arguments, matches its baseline row.
+- After the PR's run on `d9d50fafe6` (the prune relay's pin, in the F6 row): every other suite that executes the sweep
+  (`ccd-reg-lock-prune`, `lifecycle`, `session-reading-truth-table`, `update-branch-absent`, `ccrc-install-role`,
+  `ccrc-install-tree`, `ccrc-doctor-core`): 434 green, 6 skipped. And the suites that only name it
+  (`ccd-child-reclaim-verb-tail`, `ccd-verb-sets`, `ccrc-install-landing`, `ccrc-install-units`, `hibernate-census`,
+  `history-sweep`): 266 green, 18 skipped.
+
+### The proof run, this round
+
+One `install-e2e` dispatch, run 49284600517, with the macOS legs, on the round's pushed tip `d9d50fafe6`. It concluded
+success: every gating leg passed; the three Fedora legs printed no `WARN disk` in any doctor; the Apple silicon leg's
+closing doctor deferred three SKIPs and neither of its doctors printed a FAIL (its WARNs are FileVault, D-9599, and the
+`$HOME/.local/bin` PATH line, as in round 1's run); the Intel leg failed, advisory (D-9601), its one command past 25
+minutes while Homebrew built openssl from source. The e2e cannot see F1, F2 or F4: a fresh runner has no older updater
+and no `/tmp/claude-<uid>`. The commit after it changes only the prune relay's test and this note (the coordinator's
+ruling (i)).
 
 ### Residuals, this round
 
