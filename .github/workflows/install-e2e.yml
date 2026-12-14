@@ -11,8 +11,8 @@
 # called full run (release-stable's gate), never on a pull request or a merge-queue run (index global constraint 5).
 # The job always runs there; only the macOS legs follow the `macos` input, as ci.yml's own macOS legs do (D-8396,
 # call 5008): a dispatched full run without `-f macos=true` skips them, and its full-suite then reads as "macOS
-# skipped". `workflow_dispatch` is here for a run of this file alone once it is on the default branch. The macOS legs
-# report without gating for now (D-9602, on the macos job): a red one does not fail this call.
+# skipped". `workflow_dispatch` is here for a run of this file alone once it is on the default branch. The Intel leg
+# reports without gating (D-9602, on the macos job): a red one does not fail this call. The Apple silicon leg gates.
 #
 # `times` merges each one-command leg's install-times-<platform>.json into the `install-times` artifact, which
 # release-stable.yml uploads to the release it promotes as install-times.json.
@@ -137,14 +137,12 @@ jobs:
   macos:
     name: macos ${{ matrix.platform }}
     if: inputs.macos
-    # ADVISORY, temporarily (D-9602, call 5196): a red macOS leg shows red here but does not fail this call, so it does
-    # not turn full-suite red on the daily run or the stable gate. Apple silicon is red on a product bug owed to a
-    # follow-up (D-9600: launchctl bootstrap into user/<uid> fails with EIO under a real ssh login), and Intel on Tier 3
-    # Homebrew source builds (D-9601). The Linux legs keep gating. Exit per leg: Apple silicon gates again once the
-    # launchd follow-up lands; Intel stays advisory until D-9601 is ruled (for example `${{ matrix.arch == 'intel' }}`
-    # here, and the pin updated with it). It covers a leg that fails, not one cut off at the job's 100-minute limit,
-    # which ends cancelled.
-    continue-on-error: true
+    # THE INTEL LEG IS ADVISORY (D-9602, call 5196): a red Intel leg shows red here but does not fail this call, so it
+    # does not turn full-suite red on the daily run or the stable gate. Intel is red on Tier 3 Homebrew source builds
+    # (D-9601), and stays advisory until D-9601 is ruled. The Apple silicon leg gates again since effortless install
+    # wave 13 fixed its launchd bootstrap (D-9600), as the Linux legs always did. It covers a leg that fails, not one
+    # cut off at the job's 100-minute limit, which ends cancelled.
+    continue-on-error: ${{ matrix.arch == 'intel' }}
     runs-on: ${{ matrix.runner }}
     # The bounded steps, worst case: brew 2 x 900 s (Intel builds its dependencies from source), the driver's npm ci 2 x 300 s,
     # the build 10 minutes and the drive 45 minutes: about 95.7 minutes with bounded.sh's 10 s kill grace on each attempt. The
@@ -218,8 +216,8 @@ jobs:
           retention-days: 90
 
   # One artifact for the release: every one-command leg's times, merged (times.mjs). It runs whatever the legs did,
-  # because a red leg's times are still a measurement; the legs' own results are what gate (the Linux legs; the macOS
-  # legs are advisory, D-9602). This job is NOT advisory: times.mjs refuses a malformed times file, a macOS one included,
+  # because a red leg's times are still a measurement; the legs' own results are what gate (the Linux legs and Apple
+  # silicon; the Intel leg is advisory, D-9602). This job is NOT advisory: times.mjs refuses a malformed times file, a macOS one included,
   # with exit 1, which reds the call (D-9602's second residual).
   times:
     needs: [linux, macos]

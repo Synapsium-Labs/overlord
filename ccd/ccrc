@@ -880,22 +880,62 @@ _svc_plist() { local __p; _svc_plist_to __p "$1"; printf '%s' "$__p"; }   # <uni
 # `$(…)` call pays them again, and the answer is kept for the shell's life
 # (a login that comes later is not seen by a long-lived process). A job in the
 # user domain has no GUI session, which nothing here needs (no job opens a
-# window). THE RISK (D-9618): the domain is recomputed on every call and nothing
-# records the domain a job was started in, so after a later desktop login a job
-# bootstrapped into `user/<uid>` can be missed by stop, bootout and the loaded
-# check, and a second copy bootstrapped into `gui/<uid>`; D-9600's launchd
-# follow-up records each job's domain or boots out in both.
+# window).
+# THE RECORD, ANSWERED FIRST (D-9618). A box installed over ssh puts its jobs in
+# `user/<uid>`. After a later desktop login this user owns the console, so a
+# recomputed answer would be `gui/<uid>`: stop, bootout and the loaded check
+# would miss the running job, and the next install would bootstrap a second
+# copy beside it. So `_svc_bootstrap` records `user` in `~/.ccrc/launchd-domain`
+# once launchd has accepted a job into `user/<uid>`, and this function answers
+# that record before anything else, read with builtins (no fork). The record is
+# for the whole box, not per job, and every caller (the hints, doctor's remedy
+# lines) asks this function rather than naming a domain. One record holds
+# because a box stays in one domain: nothing writes or starts a job for
+# `user/<uid>` while a ccrc job file admits the desktop (a box installed at the
+# desktop, reached over ssh after a logout), since the next desktop login loads
+# those files into `gui/<uid>` (`_svc_desktop_refusal`, D-9639). A plain
+# uninstall takes the record away once no ccrc job file is left, and so does
+# `--purge`. Only the word `user` on the
+# first line counts; a `gui/<uid>` box writes nothing and answers as before.
+# Recording was chosen over booting out in both domains: a bootout in both
+# still leaves print, kickstart and the hints to guess the domain, and costs a
+# launchctl call per domain on every stop. The record is read with `&& :` after
+# the `read`: a record with no final newline makes `read` answer 1 with the word
+# read, and a command before `&&` never trips `set -e` (no `||`, since the S6 pin
+# refuses any pipe character in this function).
 # `server/test/ccrc-svc-domain.test.ts` pins the answers, that the
 # console owner makes no launchctl call, and the two copies (ccd/ccd and
 # ccd/ccrc) as identical.
 _SVC_CONSOLE="${CCRC_SVC_CONSOLE:-/dev/console}"
 _SVC_DOMAIN_PROBED=
 _svc_domain() {
+  local rec=""
+  if [ -r "$HOME/.ccrc/launchd-domain" ]; then IFS= read -r rec < "$HOME/.ccrc/launchd-domain" && :; fi
+  if [ "$rec" = user ]; then printf 'user/%s' "$UID"; return 0; fi
   if [ -O "$_SVC_CONSOLE" ]; then printf 'gui/%s' "$UID"; return 0; fi
   if [ -z "$_SVC_DOMAIN_PROBED" ]; then
     if _svc_launchctl print "gui/$UID" >/dev/null 2>&1; then _SVC_DOMAIN_PROBED=gui; else _SVC_DOMAIN_PROBED=user; fi
   fi
   printf '%s/%s' "$_SVC_DOMAIN_PROBED" "$UID"
+}
+# THE JOB FILE SAYS WHICH SESSION IT IS FOR (D-9600). `user/<uid>` is a
+# Background session, and launchd refuses a job there unless its file names
+# that session: with no `LimitLoadToSessionType` (which means Aqua, the desktop)
+# `launchctl bootstrap user/<uid>` answers `5: Input/output error`, as root too.
+# Measured on Apple silicon, the fresh user over an ssh login (install-e2e run
+# 49136099552): `Background` is accepted and runs, no key and `Aqua` are
+# refused. So every job file this box writes carries the line below when its
+# jobs go to `user/<uid>`, and nothing, today's bytes, when they go to
+# `gui/<uid>`. Only `Background`, never an array with Aqua beside it: a desktop
+# login loads every agent whose file admits Aqua into `gui/<uid>`, which would
+# start a second copy beside the one running in `user/<uid>` (D-9618).
+# The writers put `${_svc_st}` at the start of their ProcessType line.
+_svc_session_type_to() {   # <var> [<domain>] -> sets var to the LimitLoadToSessionType line and its newline, or to nothing
+  local __d="${2:-}"; [ -n "$__d" ] || __d="$(_svc_domain)"
+  case "$__d" in
+    user/*) printf -v "$1" '  <key>LimitLoadToSessionType</key><string>Background</string>\n' ;;
+    *)      printf -v "$1" '%s' '' ;;
+  esac
 }
 
 # THE BOX'S SERVICE MANAGER, whatever it is called here — systemd on Linux,
@@ -968,6 +1008,77 @@ _svc_launchctl() {   # <launchctl args...>
   "$bin" "$@"
 }
 
+# THE ONE WRITER OF `~/.ccrc/launchd-domain` (D-9618, the record `_svc_domain`
+# answers first). It writes only `user`: a `gui/<uid>` job leaves no record, so
+# a desktop box answers as it always did. Written by rename, so a reader never
+# sees half a word. Given `none` (a plain uninstall, once it has removed its
+# jobs), it takes the record away, but only when no ccrc job file is left: an
+# uninstall leaves a session's job file to ccd, and while one stands the record
+# still says where that job runs (review 5903 A3).
+_svc_record_domain() {   # <domain>|none -> 0, or 1 when the record could not be written or taken away
+  local __f
+  case "$1" in
+    user/*) ;;
+    none)
+      for __f in "$HOME"/Library/LaunchAgents/app.ccrc.*.plist; do [ -e "$__f" ] && return 0; done
+      rm -f "$HOME/.ccrc/launchd-domain" 2>/dev/null || return 1
+      return 0 ;;
+    *) return 0 ;;
+  esac
+  mkdir -p "$HOME/.ccrc" 2>/dev/null || return 1
+  printf 'user\n' > "$HOME/.ccrc/launchd-domain.tmp.$$" 2>/dev/null \
+    && mv -f "$HOME/.ccrc/launchd-domain.tmp.$$" "$HOME/.ccrc/launchd-domain" 2>/dev/null \
+    || { rm -f "$HOME/.ccrc/launchd-domain.tmp.$$" 2>/dev/null; return 1; }
+}
+# NOT BESIDE THE DESKTOP'S JOBS, DECIDED BEFORE ANYTHING IS WRITTEN (D-9639,
+# reviews 5903 F1 and 5922 F1, F2). A ccrc job file that lacks the line
+# `_svc_session_type_to` writes for `user/<uid>` admits the desktop, and the
+# next desktop login loads it into `gui/<uid>`. A box installed at the desktop
+# has only such files. Starting a job in `user/<uid>` there (its desktop user
+# logged out, the box reached over ssh) would record `user` while those load
+# into `gui/<uid>`: stop, the loaded check and uninstall's bootout would miss
+# them, and a later start would put a second supervisor beside one. So every act
+# that would start a job in `user/<uid>` asks this first: the three job writers
+# (a session's, the console's, the DuckDNS job's) before they write, passing the
+# file they are about to replace, and `_svc_bootstrap` before launchd. While any
+# other ccrc job file admits the desktop the act is refused: no job file is
+# written or changed, nothing is recorded, and the box stays the desktop's, as
+# it was before D-9638, when launchd itself refused that bootstrap. The answer
+# is `_SVC_REFUSED`, a status no launchctl call gives, so a caller tells the
+# refusal from launchd's own failure, and the reason, naming that file, is in
+# `_SVC_REFUSED_WHY`. This prints nothing; each caller says it. Read with
+# builtins.
+_SVC_REFUSED=210
+_svc_desktop_refusal() {   # <domain> <plist> [<the job file the caller will replace>] -> 0, or $_SVC_REFUSED and _SVC_REFUSED_WHY
+  local __f __all __line
+  _SVC_REFUSED_WHY=
+  case "$1" in user/*) ;; *) return 0 ;; esac
+  _svc_session_type_to __line "$1"
+  for __f in "$HOME"/Library/LaunchAgents/app.ccrc.*.plist; do
+    [ -f "$__f" ] && [ "$__f" != "${3-}" ] || continue
+    __all=""; IFS= read -r -d '' __all 2>/dev/null < "$__f" && :
+    case "$__all" in
+      *"$__line"*) ;;
+      *) _SVC_REFUSED_WHY="$2 was not started in $1: $__f admits the desktop, and a desktop login would load it into gui/$UID while this box ran its jobs in $1; start it from a desktop login, or take that job file away first"
+         return "$_SVC_REFUSED" ;;
+    esac
+  done
+}
+# EVERY `launchctl bootstrap` GOES THROUGH HERE, so the domain a job was started
+# in is recorded by the act that started it. launchctl's own status is returned
+# (5 for a label already loaded, which some callers tolerate), and the record is
+# written only when launchd accepted the job. Refused beside the desktop's jobs
+# (above) with no launchctl call.
+_svc_bootstrap() {   # <domain> <plist> -> launchctl bootstrap's status, or $_SVC_REFUSED with no launchctl call (above)
+  local rc=0
+  _svc_desktop_refusal "$1" "$2" || return
+  _svc_launchctl bootstrap "$1" "$2" || rc=$?
+  if [ "$rc" -eq 0 ] && ! _svc_record_domain "$1"; then
+    printf 'launchd: %s was started in %s, and %s could not be written, so a later desktop login may hide it\n' "$2" "$1" "$HOME/.ccrc/launchd-domain" >&2
+  fi
+  return "$rc"
+}
+
 # THE PER-SESSION PLIST, written on demand rather than installed once: systemd
 # has ONE template unit and instantiates it per id with `%i`, and launchd has
 # no templates at all — every job is its own file. So the file `_svc_enable`
@@ -1008,10 +1119,12 @@ _svc_job_path() {
   printf '%s' "$p"
 }
 
-_svc_write_session_plist() {   # <unit> -> 0 iff its plist is on disk
-  local unit="$1" id label plist tmp
+_svc_write_session_plist() {   # <unit> -> 0 iff its plist is on disk; $_SVC_REFUSED, writing nothing, beside the desktop's jobs
+  local unit="$1" id label plist tmp _svc_st d
   id="${unit%.service}"; id="${id#claude-session@}"
   label="$(_svc_label "$unit")"; plist="$(_svc_plist "$unit")"
+  d="$(_svc_domain)"; _svc_desktop_refusal "$d" "$plist" "$plist" || return
+  _svc_session_type_to _svc_st "$d"
   mkdir -p "$HOME/Library/LaunchAgents" || return 1
   tmp="$plist.tmp.$$"
   cat > "$tmp" <<PLIST || { rm -f -- "$tmp"; return 1; }
@@ -1030,7 +1143,7 @@ _svc_write_session_plist() {   # <unit> -> 0 iff its plist is on disk
   <key>KeepAlive</key><true/>
   <key>ThrottleInterval</key><integer>3</integer>
   <key>AbandonProcessGroup</key><true/>
-  <key>ProcessType</key><string>$(if declare -F _launchd_class >/dev/null; then _launchd_class; else printf Background; fi)</string>
+${_svc_st}  <key>ProcessType</key><string>$(if declare -F _launchd_class >/dev/null; then _launchd_class; else printf Background; fi)</string>
   <key>EnvironmentVariables</key>
   <dict>
     <key>PATH</key><string>$(_svc_job_path)</string>
@@ -1049,21 +1162,22 @@ PLIST
 # starts), which is why `_svc_enable` below drops the start (and, on systemd, the reload):
 # a plist in ~/Library/LaunchAgents IS boot persistence, exactly as an enable
 # symlink is under systemd.
-_svc_enable_now() {   # <unit>
+_svc_enable_now() {   # <unit> -> 0, or the kickstart's status, or $_SVC_REFUSED (with _SVC_REFUSED_WHY) beside the desktop's jobs
   if [ "$CCD_OS" != darwin ]; then systemctl --user enable --now "$1" 2>/dev/null; return $?; fi
-  case "$1" in claude-session@*) _svc_write_session_plist "$1" || return 1 ;; esac
+  case "$1" in claude-session@*) _svc_write_session_plist "$1" || return ;; esac
   local d; d="$(_svc_domain)"
   _svc_launchctl enable "$d/$(_svc_label "$1")" 2>/dev/null
   # ALREADY-BOOTSTRAPPED IS SUCCESS, not an error to relay: `enable --now` on a
   # running unit is a no-op under systemd, and every caller here is written
   # against that. `bootstrap` returns 5 ("Input/output error") for a label that
-  # is already loaded, so the kickstart below is what makes the two agree.
-  _svc_launchctl bootstrap "$d" "$(_svc_plist "$1")" 2>/dev/null
+  # is already loaded, so the kickstart below is what makes the two agree. Its
+  # refusal (`_svc_desktop_refusal`) is relayed, as the caller's to say.
+  _svc_bootstrap "$d" "$(_svc_plist "$1")" 2>/dev/null || [ "$?" -ne "$_SVC_REFUSED" ] || return "$_SVC_REFUSED"
   _svc_launchctl kickstart "$d/$(_svc_label "$1")" >/dev/null 2>&1
 }
 _svc_enable() {   # <unit> — boot persistence only, no start, no reload
   if [ "$CCD_OS" != darwin ]; then systemctl --user enable --no-reload "$1" 2>/dev/null; return $?; fi
-  case "$1" in claude-session@*) _svc_write_session_plist "$1" || return 1 ;; esac
+  case "$1" in claude-session@*) _svc_write_session_plist "$1" || return ;; esac
   _svc_launchctl enable "$(_svc_domain)/$(_svc_label "$1")" 2>/dev/null
   return 0
 }
@@ -1086,11 +1200,11 @@ _svc_disable_now() {   # <unit>
   rm -f -- "$(_svc_plist "$1")" 2>/dev/null
   return 0
 }
-_svc_start() {   # <unit>
+_svc_start() {   # <unit> -> 0, or the kickstart's status, or $_SVC_REFUSED (with _SVC_REFUSED_WHY) beside the desktop's jobs
   if [ "$CCD_OS" != darwin ]; then systemctl --user start "$1" 2>/dev/null; return $?; fi
-  case "$1" in claude-session@*) _svc_write_session_plist "$1" || return 1 ;; esac
+  case "$1" in claude-session@*) _svc_write_session_plist "$1" || return ;; esac
   local d; d="$(_svc_domain)"
-  _svc_launchctl bootstrap "$d" "$(_svc_plist "$1")" 2>/dev/null
+  _svc_bootstrap "$d" "$(_svc_plist "$1")" 2>/dev/null || [ "$?" -ne "$_SVC_REFUSED" ] || return "$_SVC_REFUSED"
   _svc_launchctl kickstart "$d/$(_svc_label "$1")" >/dev/null 2>&1
 }
 _svc_stop() {   # <unit>
@@ -6833,13 +6947,21 @@ _auth_job_cmp() {   # <unit dir> <recorded role or "">
   fi
   if [ ! -f "$jf" ] || [ ! -r "$jf" ]; then AUO_WHY="$jf cannot be read, so whether it is the job ccrc installs was not measured"
     AUO_FIX="ccrc install --role $AIR_ROLE writes the shipped job in its place and loads it into launchd (an update does not, on a box already on its version$AIR_NONE); or set the keys by hand (the manual's 'The session gate')"; return 2; fi
-  exp="$(_inst_plist_server "$label" "$HOME/.ccrc/logs/$label.log" server "$AUTH_JOB_SPATH" "$AUTH_JOB_SCLASS" 2>/dev/null)" \
-    || { AUO_WHY="the job ccrc installs could not be printed here, so whether $jf is that job was not measured"
-      AUO_FIX="this verb cannot prove the job on this box without that print; set the keys by hand (the manual's 'The session gate')"; return 2; }
-  mapfile -t ajc_want <<< "$exp"
   # The read stops at a NUL, so it answering 0 (a NUL found) is a difference whatever follows (fix round 3, ruling 4b:
   # the installer's bytes, a NUL, then anything compared equal); 1 is the end of the file, with no NUL in it.
   { IFS= read -r -d '' all && nul=1; } < "$jf" 2>/dev/null
+  # THE SESSION LINE (D-9600) is the job's own, not this run's: the installer writes it when the box's jobs went to
+  # user/<uid>, and an auth run may see another domain than the install did (installed at the desktop, then run over ssh
+  # after a logout). So the writer is asked for the variant the file carries, and the bytes must still be exactly that
+  # variant's: the line, whole and in its place, or no such line at all. The line is `_svc_session_type_to`'s, the one
+  # function that defines it, never spelled here (review 5903 A1).
+  local sdom="gui/$UID" sline
+  _svc_session_type_to sline "user/$UID"
+  case $'\n'"$all" in *$'\n'"$sline"*) sdom="user/$UID" ;; esac
+  exp="$(_inst_plist_server "$label" "$HOME/.ccrc/logs/$label.log" server "$AUTH_JOB_SPATH" "$AUTH_JOB_SCLASS" "$sdom" 2>/dev/null)" \
+    || { AUO_WHY="the job ccrc installs could not be printed here, so whether $jf is that job was not measured"
+      AUO_FIX="this verb cannot prove the job on this box without that print; set the keys by hand (the manual's 'The session gate')"; return 2; }
+  mapfile -t ajc_want <<< "$exp"
   mapfile -t ajc_have <<< "${all%$'\n'}"
   AUO_WHY="$jf is not the job ccrc installs, and this verb acts only on its own"
   AUO_FIX="ccrc install --role $AIR_ROLE puts the shipped job back and loads it into launchd (an update does not, on a box already on its version$AIR_NONE); or set the keys by hand (the manual's 'The session gate')"
@@ -7908,8 +8030,15 @@ _exp_ddns_units() {
     # cannot be read places no job, with no literal to fall back on.
     period="$(_timer_period_s "$tree/deploy/systemd/$CCRC_DDNS_UNIT.timer")" \
       || _ccrc_die "cannot place the $lbl job: the period of $CCRC_DDNS_UNIT.timer cannot be read from the shipped tree. Nothing was placed."
+    # One domain for the refusal, the file and the bootstrap. Refused beside the desktop's jobs BEFORE the file is
+    # written, so it stays as it was, and with no launchctl line to run by hand around the refusal (D-9639, review 5922
+    # F1, F3).
+    local _svc_st d brc=1; d="$(_svc_domain)"
+    _svc_desktop_refusal "$d" "$dir/$lbl.plist" "$dir/$lbl.plist" \
+      || { echo "expose: DEGRADED — $lbl was not placed: $_SVC_REFUSED_WHY"; return 0; }
     mkdir -p "$dir" || _ccrc_die "cannot create $dir"
     gen="$dir/$lbl.plist.tmp.$$.new"
+    _svc_session_type_to _svc_st "$d"   # D-9600: the session the job is for
     cat > "$gen" <<PL || { rm -f -- "$gen"; _ccrc_die "could not generate the $lbl job"; }
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -7924,7 +8053,7 @@ _exp_ddns_units() {
   </array>
   <key>RunAtLoad</key><true/>
   <key>StartInterval</key><integer>$period</integer>
-  <key>ProcessType</key><string>Background</string>
+${_svc_st}  <key>ProcessType</key><string>Background</string>
 </dict>
 </plist>
 PL
@@ -7945,12 +8074,14 @@ PL
     # its .service — the pair collapses into this single plist, per the
     # header above. bootout first for `_inst_enable_darwin`'s reason: it is
     # how launchd spells "load the file I just rewrote".
-    _svc_launchctl bootout "$(_svc_domain)/$lbl" 2>/dev/null
-    if _svc_launchctl enable "$(_svc_domain)/$lbl" 2>/dev/null \
-       && _svc_launchctl bootstrap "$(_svc_domain)" "$dir/$lbl.plist" 2>/dev/null; then
+    _svc_launchctl bootout "$d/$lbl" 2>/dev/null
+    _svc_launchctl enable "$d/$lbl" 2>/dev/null && { brc=0; _svc_bootstrap "$d" "$dir/$lbl.plist" 2>/dev/null || brc=$?; }
+    if [ "$brc" -eq 0 ]; then
       echo "expose: $lbl enabled — the DuckDNS record refreshes every $(_timer_period_words "$period" noun)"
+    elif [ "$brc" -eq "$_SVC_REFUSED" ]; then
+      echo "expose: DEGRADED — $_SVC_REFUSED_WHY"
     else
-      echo "expose: DEGRADED — could not bootstrap $lbl. The job file is installed; when you can, run: launchctl bootstrap $(_svc_domain) $dir/$lbl.plist"
+      echo "expose: DEGRADED — could not bootstrap $lbl. The job file is installed; when you can, run: launchctl bootstrap $d $dir/$lbl.plist"
     fi
     return 0
   fi
@@ -20819,11 +20950,15 @@ _inst_caps() {   # what THIS install's ccrc can do (design 2026-09-20 §9, decis
 # The two fields that belong to the moment of the install, the job's PATH (`_svc_job_path`) and its ProcessType
 # (`_launchd_class`), are the fourth and fifth arguments when a caller gives them, and today's values when it does not:
 # `ccrc auth`'s job proof asks this same writer for the bytes it expects, with a sentinel in each (wave 193).
-_inst_plist_server() {   # <label> <log> [<role>] [<path>] [<class>] -> the plist bytes, on stdout
+# The sixth argument, a domain, picks the session line (D-9600) for a caller that must print a given variant:
+# `ccrc auth`'s job proof asks for the one the job file on disk carries. Every other caller leaves it to this box's
+# domain.
+_inst_plist_server() {   # <label> <log> [<role>] [<path>] [<class>] [<domain>] -> the plist bytes, on stdout
   local label="$1" log="$2" role="${3:-}" env1="$BOX_ENV_FILE" env2="$CCRC_EXPOSURE_FILE" jpath="${4-}" jclass="${5-}"
   [ $# -ge 4 ] || jpath="$(_svc_job_path)"
   [ $# -ge 5 ] || jclass="$(if declare -F _launchd_class >/dev/null; then _launchd_class; else printf Background; fi)"
   local entry="$HOME/ccrc/server/dist/server/src/index.js" shim="$HOME/.local/libexec/ccrc/ccrc-node"   # the units' Node (wave 5)
+  local _svc_st; _svc_session_type_to _svc_st "${6-}"   # D-9600: the session the job is for, from the domain this box runs in
   # `&amp;&amp;` — this string lands inside XML, where a bare `&` is a parse
   # error and `plutil` refuses the whole file.
   local cmd="set -a; [ -f '$env1' ] &amp;&amp; . '$env1'; [ -f '$env2' ] &amp;&amp; . '$env2'; set +a; exec '$shim' '$entry'"
@@ -20847,7 +20982,7 @@ _inst_plist_server() {   # <label> <log> [<role>] [<path>] [<class>] -> the plis
   <key>RunAtLoad</key><true/>
   <key>KeepAlive</key><true/>
   <key>ThrottleInterval</key><integer>3</integer>
-  <key>ProcessType</key><string>$jclass</string>
+${_svc_st}  <key>ProcessType</key><string>$jclass</string>
   <key>EnvironmentVariables</key>
   <dict>
     <key>PATH</key><string>$jpath</string>
@@ -20874,6 +21009,8 @@ _inst_units_darwin() {
   local dir="$BOX_UNIT_DIR" label log gen
   label="$(_svc_label "$role_unit")"
   log="$HOME/.ccrc/logs/${label}.log"
+  # Refused beside the desktop's jobs BEFORE the file is written, so it stays as it was (D-9639, review 5922 F1).
+  _svc_desktop_refusal "$(_svc_domain)" "$dir/$label.plist" "$dir/$label.plist" || _ccrc_die "$_SVC_REFUSED_WHY. Nothing was written."
   mkdir -p "$dir" "$HOME/.ccrc/logs" || _ccrc_die "cannot create $dir and \$HOME/.ccrc/logs"
   _inst_own_file "$dir/$label.plist"
   gen="$dir/$label.plist.tmp.$$.new"
@@ -20915,13 +21052,16 @@ _inst_enable_darwin() {
   # takes seconds), and `bootstrap` on a label it still holds fails with 5.
   # Measured on a macOS box: every update after one build died here and was
   # reverted, while the revert's own bootstrap (nothing left running) passed.
-  # So a refused bootstrap waits, bounded, for the label to leave and tries once more.
-  if ! _svc_launchctl bootstrap "$(_svc_domain)" "$BOX_UNIT_DIR/$label.plist"; then
+  # So a refused bootstrap waits, bounded, for the label to leave and tries once more. Not a refusal beside the
+  # desktop's jobs: launchd was never asked, so this stops at once and says why (D-9639, review 5922 F2).
+  local brc=0; _svc_bootstrap "$(_svc_domain)" "$BOX_UNIT_DIR/$label.plist" || brc=$?
+  [ "$brc" -ne "$_SVC_REFUSED" ] || _ccrc_die "$_SVC_REFUSED_WHY"
+  if [ "$brc" -ne 0 ]; then
     local waited=0
     while _svc_is_loaded "$main" && [ "$waited" -lt "${CCRC_BOOTOUT_WAIT_S:-60}" ]; do
       sleep 1 & wait $!; waited=$((waited + 1))
     done
-    _svc_launchctl bootstrap "$(_svc_domain)" "$BOX_UNIT_DIR/$label.plist" \
+    _svc_bootstrap "$(_svc_domain)" "$BOX_UNIT_DIR/$label.plist" \
       || _ccrc_die "launchctl bootstrap failed for $label (again after ${waited}s waiting for the old job to leave), so this box has the job file and not the service — read what it says: launchctl print $(_svc_domain)/$label"
   fi
   # ── AND THEN THE STAY-UP GATE, WHOSE FAILURE IS FATAL ────────────────────
@@ -22782,6 +22922,16 @@ _inst_lane_state() {
   if [ "$INST_ROLE" = server ]; then echo "install: lane-state: skipped — a server-role box hosts no sessions"; return 0; fi
   # D-5756: an upgraded darwin node's existing `~/.cc-secrets` was never
   # excluded from Time Machine; this step excludes it (advisory, silent on Linux).
+  # D-9640: on a fresh Mac the directory is not there yet, and the console's
+  # server makes it later (0700) to write the box token into, excluding
+  # nothing. So on darwin this step makes it first, 0700 and only when absent
+  # (an existing directory keeps the operator's mode, as `_acct_write_secret`'s
+  # rule says), and excludes it; the server then writes into an excluded one.
+  # shellcheck disable=SC2174  # -m on the one directory made is the intent
+  if [ "$CCD_OS" = darwin ] && [ ! -e "$ACCT_SECRETS_DIR" ]; then
+    mkdir -p -m 0700 "$ACCT_SECRETS_DIR" 2>/dev/null \
+      || echo "install: lane-state: could not make $ACCT_SECRETS_DIR (0700), so it is not excluded from Time Machine yet; '$NAME_CCRC doctor' reports it" >&2
+  fi
   [ ! -d "$ACCT_SECRETS_DIR" ] || _acct_backup_exclude "$ACCT_SECRETS_DIR"
   local sh="$HOME/.ccrc/accounts.sh" op="$CCRC_HERE/../deploy/account-op.mjs" locks
   locks="$(_acct_locks_dir)"
@@ -31114,6 +31264,12 @@ _uninst_units() {
       rm -f -- "$dir/$(_svc_label "$u").plist" \
         || _ccrc_die "removing the job files under $dir failed"
     done
+    # THE DOMAIN RECORD GOES WITH THE JOBS IT DESCRIBES (D-9639, review 5903 A3), through its one writer. A session's
+    # job file and the DuckDNS job's outlive this step (above), and while one stands the writer keeps the record, which
+    # still says where that job runs; only on a box with no ccrc job file left does a later install, at the desktop or
+    # over ssh, decide its domain afresh (review 5922 A-a).
+    _svc_record_domain none \
+      || echo "uninstall: units: ~/.ccrc/launchd-domain could not be removed, so a later install starts its jobs in user/$UID until it is"
     echo "uninstall: units: stopped, disabled and removed (no drop-ins or slice on macOS — launchd has neither)"
     return 0
   fi
@@ -32009,6 +32165,9 @@ _uninst_purge() {
   local -a kept=() left=() stray=()
   [ "$purge_memory" -eq 1 ] || kept+=(memory)
   [ "$purge_history" -eq 1 ] || kept+=(history 'history-*')
+  # The launchd domain record stays while a ccrc job file stands (an uninstall leaves a session's job to ccd): it
+  # still says where that job runs, as `_svc_record_domain none` keeps it (D-9639, review 5922 F4).
+  local job; for job in "$HOME"/Library/LaunchAgents/app.ccrc.*.plist; do [ -e "$job" ] && { kept+=(launchd-domain); break; }; done
   [ -e "$HOME/.ccrc/memory" ] && had_memory=1
   UNINST_PURGE_KEPT=()
   [ "$purge_history" -eq 1 ] && _uninst_purge_history_store
@@ -32058,6 +32217,7 @@ _uninst_purge() {
       case "$n" in
         memory) said+="; ~/.ccrc/memory (every project's durable memory — the sole live copy since 'ccrc memory --apply') was PRESERVED. Pass --purge-memory too to remove it as well" ;;
         history) said+="; $(_uninst_history_kept_line)" ;;
+        launchd-domain) said+="; kept: ~/.ccrc/launchd-domain, since a ccrc job file still stands in ~/Library/LaunchAgents and the record says where it runs (user/$UID); it goes with the last of them" ;;
         *) said+="; kept: ~/.ccrc/$n (beside the history store; --purge --purge-history removes it)" ;;
       esac
     done

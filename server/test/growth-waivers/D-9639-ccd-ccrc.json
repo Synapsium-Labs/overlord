@@ -1,0 +1,8 @@
+{
+  "file": "ccd/ccrc",
+  "maxDelta": 73,
+  "d": "D-9639",
+  "reason": "launchd on a Mac reached over ssh (effortless install wave 13, PR #4861): the launchd helpers ccd/ccd carries byte for byte, `_svc_session_type_to` (the LimitLoadToSessionType Background line, D-9638), `_svc_domain` and its one writer `_svc_record_domain` (the box's recorded domain, D-9639), `_svc_desktop_refusal` (nothing starts in user/<uid> while another ccrc job file admits the desktop, decided before any job file is written, with a status of its own and the reason, reviews 5903 F1, 5922 F1 and F2) and `_svc_bootstrap` (asks it, and records the domain); the install's job writer `_inst_plist_server` writing the line for the box's domain, `_inst_units_darwin` and the DuckDNS job asking the refusal before they write, `_inst_enable_darwin` stopping at once on its status and the DuckDNS job's DEGRADED line naming it (review 5922 F1 to F3), the sign-in verb's job proof `_auth_job_cmp` asking `_svc_session_type_to` for the line (review 5903 A1), `_uninst_units` taking the record away with the jobs (A3) and `--purge` keeping it while a ccrc job file stands (review 5922 F4), and the install making the secret directory 0700 on a Mac before excluding it (D-9640); measured against the merge-base, +34 net code lines at the wave's tip, +58 after fix round 1 (+24) and +73 after fix round 2 (+15); kept inline because the helpers must stay identical to ccd/ccd's (the svc-domain suite pins it) and install, expose, auth and uninstall are their callers here, so they leave the file together when ccd/ccrc is split, never one alone",
+  "added": "2026-12-13",
+  "createdAt": "2026-12-13"
+}

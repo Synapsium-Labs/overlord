@@ -168,6 +168,7 @@ function machine(o: MachineOpts = {}): Machine {
   stub(join(home, '.local', 'bin'), 'ccrc', [
     'if [ -n "${CCRC_TEST_READ_STDIN:-}" ]; then n=0; while read -r x; do n=$((n + 1)); done; printf \'%s\\n\' "$n" > "$CCRC_TEST_REC/$1-stdin"; fi',
     'printf \'%s\\n\' "$*" >> "$CCRC_TEST_REC/order"',
+    'printf \'%s %s\\n\' "$1" "$PATH" >> "$CCRC_TEST_REC/verb-path"',
     'printf \'%s %s\\n\' "$1" "${CCRC_TEST_BASH:-plain}" >> "$CCRC_TEST_REC/interp"',
     'printf \'%s %s %s\\n\' "$1" "${CCRC_NODE:-unset}" "${CCRC_NODE_PATH_PREFIX:-unset}" >> "$CCRC_TEST_REC/node-seen"',
     'case "$1" in setup) exit "${CCRC_TEST_SETUP_RC:-0}" ;; doctor) exit "${CCRC_TEST_DOCTOR_RC:-0}" ;; esac',
@@ -346,6 +347,7 @@ function fixtureRelease(m: Machine, opts: ReleaseOpts = {}): void {
       'done',
       'printf \'%s\\n\' "$*" >> "$CCRC_TEST_REC/order"',
       'printf \'%s\\n\' "$PATH" > "$CCRC_TEST_REC/install-path"',
+      'printf \'%s %s\\n\' "$1" "$PATH" >> "$CCRC_TEST_REC/verb-path"',
       'printf \'%s\\n\' ccrc-install >> "$CCRC_TEST_REC/events"',
       'printf \'%s %s\\n\' "$1" "${CCRC_TEST_BASH:-plain}" >> "$CCRC_TEST_REC/interp"',
       'printf \'%s %s %s\\n\' "$1" "${CCRC_NODE:-unset}" "${CCRC_NODE_PATH_PREFIX:-unset}" >> "$CCRC_TEST_REC/node-seen"',
@@ -1935,6 +1937,71 @@ describe('install.sh bootstrap: the privilege half (one grant, packages, linger,
       const out = `${r.stdout}${r.stderr}`;
       expect(out).toContain('install.sh: could not write ~/.profile — add these lines to it yourself: export PATH="$HOME/.local/bin:$PATH"');
       expect(order(m)).toEqual(['install --private-node', 'setup --yes', 'doctor']);
+    });
+
+    // D-9641: the final doctor reads the PATH a new terminal gets. The bootstrap runs on the PATH it was started with, which
+    // on a fresh Mac lacks ~/.local/bin (a Mac's doctor cannot read a running session's PATH, so it measures its own), and
+    // its final doctor then reported graphify off PATH while a new terminal finds it. Once the profile line stands, in a
+    // profile the login shell reads, that doctor runs with ~/.local/bin first; the install and the setup keep the PATH
+    // they had, and the doctor keeps it too when the line does not stand or the shell may not read the profile.
+    describe('the final doctor reads the PATH a new terminal gets (D-9641)', () => {
+      const verbPath = (m: Machine, verb: string): string[] => {
+        const line = recLines(m, 'verb-path').find((l) => l.startsWith(`${verb} `));
+        expect(line, `no ${verb} call recorded`).toBeDefined();
+        return line!.slice(verb.length + 1).split(':');
+      };
+
+      it('the profile line written: the doctor has ~/.local/bin first; the install and the setup do not have it', () => {
+        const m = machine();
+        fixtureRelease(m);
+        const lb = join(m.home, '.local', 'bin');
+        const r = runFile(m, ['--yes'], { SHELL: '/bin/bash' });
+        expect(r.code, `stdout: ${r.stdout}\nstderr: ${r.stderr}`).toBe(0);
+        expect(profileOf(m)).toBe(BLOCK);
+        expect(verbPath(m, 'doctor')[0]).toBe(lb);
+        expect(verbPath(m, 'install')).not.toContain(lb);
+        expect(verbPath(m, 'setup')).not.toContain(lb);
+      });
+
+      it('the profile line already standing from an earlier run: the doctor has ~/.local/bin first', () => {
+        const m = machine();
+        fixtureRelease(m);
+        writeFileSync(join(m.home, '.profile'), BLOCK);
+        const r = runFile(m, ['--yes'], { SHELL: '/bin/bash' });
+        expect(r.code, `stdout: ${r.stdout}\nstderr: ${r.stderr}`).toBe(0);
+        expect(r.stdout).not.toMatch(/install\.sh: added Overlord's PATH/);
+        expect(verbPath(m, 'doctor')[0]).toBe(join(m.home, '.local', 'bin'));
+      });
+
+      // Review 5903 A2: the profile line prepends ~/.local/bin, so a new terminal has it first even when its PATH already
+      // held it further back; the doctor's PATH is that one, not this script's order.
+      it('~/.local/bin already on the PATH behind another directory: the doctor still has it first; the install keeps the order it had', () => {
+        const m = machine();
+        fixtureRelease(m);
+        const lb = join(m.home, '.local', 'bin');
+        const r = runFile(m, ['--yes'], { SHELL: '/bin/bash', PATH: `${m.bin}:${lb}` });
+        expect(r.code, `stdout: ${r.stdout}\nstderr: ${r.stderr}`).toBe(0);
+        expect(verbPath(m, 'doctor')[0]).toBe(lb);
+        expect(verbPath(m, 'install').indexOf(lb), 'the install runs on the PATH it was given').toBe(1);
+      });
+
+      it('an unwritable profile: the doctor keeps the bootstrap\'s PATH', () => {
+        const m = machine();
+        fixtureRelease(m);
+        mkdirSync(join(m.home, '.profile'));
+        const r = runFile(m, ['--yes'], { SHELL: '/bin/bash' });
+        expect(r.code, `stdout: ${r.stdout}\nstderr: ${r.stderr}`).toBe(0);
+        expect(verbPath(m, 'doctor')).not.toContain(join(m.home, '.local', 'bin'));
+      });
+
+      it('fish, which may not read ~/.profile: the doctor keeps the bootstrap\'s PATH', () => {
+        const m = machine();
+        fixtureRelease(m);
+        const r = runFile(m, ['--yes'], { SHELL: '/usr/bin/fish' });
+        expect(r.code, `stdout: ${r.stdout}\nstderr: ${r.stderr}`).toBe(0);
+        expect(profileOf(m)).toBe(BLOCK);
+        expect(verbPath(m, 'doctor')).not.toContain(join(m.home, '.local', 'bin'));
+      });
     });
 
     it('a read-only ~/.profile file: the same line, the run goes on', () => {

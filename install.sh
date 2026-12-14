@@ -894,6 +894,9 @@ _bs_profile_file() {
 _bs_profile() {
   local f="" marker="# added by the Overlord installer" bp="" l="" have_marker=false nonl=false
   local want=() add=() one found
+  # PROFILE_PATH_STANDS: true once every wanted line stands in the profile (found there, or written now). The final
+  # doctor reads it (D-9641).
+  PROFILE_PATH_STANDS=false
   _bs_profile_file
   f="$PROFILE_FILE"
   if [ "$BS_OS" = darwin ]; then
@@ -918,7 +921,7 @@ _bs_profile() {
   if [ -n "$PROFILE_UNREAD" ]; then
     echo "install.sh: $PROFILE_UNREAD may not read $PROFILE_SHOW, so add ~/.local/bin to its PATH yourself"
   fi
-  if [ "${#add[@]}" -eq 0 ]; then return 0; fi
+  if [ "${#add[@]}" -eq 0 ]; then PROFILE_PATH_STANDS=true; return 0; fi
   # M4: a profile that cannot be written (read-only, a link into a read-only store) is told about, never an abort. The
   # test is the POSITIVE form of `if`: bash 5.3 reads a failed redirection on a group under `if !` as success.
   if {
@@ -926,6 +929,7 @@ _bs_profile() {
     if [ "$have_marker" = false ]; then echo "$marker"; fi
     printf '%s\n' "${add[@]}"
   } 2>/dev/null >> "$f"; then
+    PROFILE_PATH_STANDS=true
     echo "install.sh: added Overlord's PATH to $PROFILE_SHOW (a new terminal reads it)"
   else
     local joined="" w
@@ -1240,8 +1244,23 @@ if [ "$MODE" = release ]; then
   fi
 
   # ── STEP 10: THE FINAL DOCTOR. Its exit code is the bootstrap's.
+  # D-9641: it reads the PATH a new terminal gets. This script runs on the PATH it was started with, which on a fresh box
+  # lacks ~/.local/bin (or holds it behind another directory), and a Mac's doctor cannot read a running session's PATH,
+  # so it measures its own: run on this script's PATH it failed graphify-path while a new terminal finds graphify. So
+  # once step 7's profile line stands, in a profile the login shell reads, the doctor runs with ~/.local/bin first, as
+  # that terminal does: the line prepends it, so it is first there even when the PATH already held it further back
+  # (review 5903 A2). This is every OS's bootstrap, Linux's too, and no installed box's (A4). The install and the setup
+  # keep the PATH they had (they reach what they place by its full path), and so does the doctor when the line does not
+  # stand or the shell may not read the profile: then the doctor's path WARN is the truth.
+  DOCTOR_PATH="$PATH"
+  if [ "${PROFILE_PATH_STANDS:-false}" = true ] && [ -z "${PROFILE_UNREAD:-}" ]; then
+    case "$PATH" in
+      "$HOME/.local/bin"|"$HOME/.local/bin:"*) ;;
+      *) DOCTOR_PATH="$HOME/.local/bin:$PATH" ;;
+    esac
+  fi
   RC=0
-  "$BS_BASH" "$HOME/.local/bin/ccrc" doctor < "$CHILD_IN" || RC=$?
+  PATH="$DOCTOR_PATH" "$BS_BASH" "$HOME/.local/bin/ccrc" doctor < "$CHILD_IN" || RC=$?
   exit "$RC"
 fi
 
