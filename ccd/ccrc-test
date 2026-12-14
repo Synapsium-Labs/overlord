@@ -784,18 +784,20 @@ _tprogram() {   # <command word> <word>... -> 0 when what runs is a test program
 # strict policy (above: every command one of `_tquiet`'s, no shell, `eval`, `xargs`, prefix runner, interpreter, `sed`
 # or `awk`, no backquote, process substitution or body it cannot follow), and outside its bodies and single quotes no
 # `$` or backquote may stand but the one shape `_texpands` models, or nothing is masked and the arm reads the command
-# as written. When the lexer cannot be sure how bash, grep or jq will read a word, it refuses: it never guesses toward
+# as written. When the lexer cannot be sure how bash or the tool will read a word, it refuses: it never guesses toward
 # "inert" (review 5938). Then two kinds of region are masked:
 #   a heredoc body that nothing can expand into a command: a quoted delimiter's, or an unquoted one with no `$(`,
 #     backquote or trailing backslash in it (`_tbodies`' own rule);
 #   a whole quoted word (one `'…'`, or one `"…"` with no `$`, backquote or backslash in it) at a data position of
-#     `_targs_cmd`'s few: any argument of `echo` and `printf`, the pattern of `grep`/`rg` (`-e`'s value, else the first
-#     operand when no `-e`, `-f`, `--regexp` or `--file` stands anywhere in the command, or the mask is refused) and the
-#     filter (when no `-f` or `--from-file` stands anywhere, likewise) and `--arg`/`--argjson` values of `jq`, the
-#     message of `git commit` and `git tag` (`-m`, `--message`, `-am`…), and the title and body of `gh pr`, `gh issue`
-#     and `gh release`.
+#     `_targs_cmd`'s few, each read by the default-deny option lists below (review 5953): any operand of `echo` and
+#     `printf`; the pattern of `grep`, `egrep`, `fgrep` and `rg` (an `-e` or `--regexp` value, else the first operand
+#     when none gave one); the message of `git commit` and `git tag` (`-m`, `--message`, and a cluster ending in `m`);
+#     and the title and body of `gh pr` and `gh issue` `create`, `edit` and `comment`. An option its command's list does
+#     not name refuses the whole mask. jq is not read (its program and modules come from too many places), nor is
+#     `gh release` (its operands are files it uploads).
 #     Never a redirection's target, a file operand, an option's other value or a comment; and none at all on a line
-#     holding `$(`, `$'` or a backquote outside its bodies, whose words this lexer would have to follow.
+#     holding `$(`, `$'` or a backquote outside its bodies, whose words this lexer would have to follow. A
+#     backslash-newline is deleted between words, as bash deletes it, and refuses the mask inside a word (review 5960).
 # The mask keeps the line's length and every newline but one inside a masked quoted argument, and leaves a byte above
 # ASCII as it is, so the hook can check that it only hides (each character the same or `_`, `--mask-shell`'s one
 # promise). Answers on stdout; exit 1, and no output, when nothing can be masked. TMASK_BYTE is the one byte class a
@@ -823,8 +825,15 @@ _thome() {   # <line> -> TLINE_HOME=0 when every client path spelling on it is o
 # it clears only the options listed here, each with the arity that tool gives it:
 #   0  takes no value;
 #   1  takes the next word as its value, or `--name=value`; the value is never hidden;
-#   p  takes the next word as a pattern or a message, hidden when that word is one quoted literal;
-#   o  (long only) takes a value only as `--name=value`, never the next word.
+#   p  takes the next word as a pattern or a message, hidden when that word is one quoted literal.
+# An arity holds only if every program the name can reach gives the option that arity (review 5960 F3): a session's
+# `grep` is a shell function that hands most calls to a bundled ugrep and the rest to GNU grep, and a Mac box's is BSD
+# grep. So no option whose value is optional or glued only, or whose arity differs between them, is listed: not
+# `--group-separator` (ugrep takes `[=SEP]`), `-Z` (ugrep's `-Z[best]`), `--max-count` (ugrep takes `=MAX` only), `-C` or
+# `--context` (BSD's `-C[num]`), nor `--color`. Measured for each entry against GNU grep 3.12, ugrep 7.8.4 as the
+# function runs it, and ripgrep 14.1.1 (the bundled `rg`), by which of three files the tool opens; BSD grep from its
+# manual; git commit and tag against git 2.53's `-h`, and gh's flags against gh 2.106's help (the task note has the
+# method). The suite's arity family pins each entry, and a line that only a dropped entry would clear is a row.
 # A short cluster is read left to right, as the tools read it: valueless letters, then at most one value letter, last,
 # whose value is the next word. Every word the reader cannot place refuses the mask: an option its command's list does
 # not name; a cluster whose value letter is not its last (its value is glued, `-A3`, `-vf<file>`); a `--name=value` of
@@ -834,22 +843,21 @@ _thome() {   # <line> -> TLINE_HOME=0 when every client path spelling on it is o
 # none hides nothing, so it needs no reading. No option that reads or lists files is listed (grep's `-f`, `--file`,
 # `--exclude-from`; rg's `-f`, `--file`, `--files`, `--ignore-file`, `--pre`; git's `-F`, `--file`, `-t`,
 # `--template`, `--pathspec-from-file`; gh's `-F`, `--body-file`, `-T`, `--template`), nor one that runs a program
-# (gh's `-e`, `--editor`). GNU tools and git take any unambiguous prefix of a long option; only whole names are listed,
+# (gh's `-e`, `--editor`; rg's `-z`, `--search-zip`, which runs the decompressors found on PATH: review 5960 F6). GNU tools and git take any unambiguous prefix of a long option; only whole names are listed,
 # so a prefix refuses. jq is not read at all: its program, its modules and its files come from too many places
 # (review 5953 F1, F2), so a jq line keeps main's verdict. Nor are `gh release` (its operands are files it uploads)
 # and gh's other subcommands, whose words stay as written.
 TA_ECHO=' -n:0 -e:0 -E:0 '
 TA_PRINTF=' '
-TA_GREP=' -E:0 -F:0 -G:0 -P:0 -i:0 -y:0 -v:0 -w:0 -x:0 -c:0 -L:0 -l:0 -o:0 -q:0 -s:0 -b:0 -H:0 -h:0 -n:0 -T:0 -Z:0'
-TA_GREP+=' -z:0 -r:0 -R:0 -a:0 -I:0 -U:0 -e:p -A:1 -B:1 -C:1 -m:1 -d:1 -D:1 --regexp:p --extended-regexp:0'
+TA_GREP=' -E:0 -F:0 -G:0 -P:0 -i:0 -y:0 -v:0 -w:0 -x:0 -c:0 -L:0 -l:0 -o:0 -q:0 -s:0 -b:0 -H:0 -h:0 -n:0 -T:0'
+TA_GREP+=' -z:0 -r:0 -R:0 -a:0 -I:0 -U:0 -e:p -A:1 -B:1 -m:1 -d:1 -D:1 --regexp:p --extended-regexp:0'
 TA_GREP+=' --fixed-strings:0 --basic-regexp:0 --perl-regexp:0 --ignore-case:0 --no-ignore-case:0 --invert-match:0'
 TA_GREP+=' --word-regexp:0 --line-regexp:0 --count:0 --files-without-match:0 --files-with-matches:0 --only-matching:0'
 TA_GREP+=' --quiet:0 --silent:0 --no-messages:0 --byte-offset:0 --with-filename:0 --no-filename:0 --line-number:0'
 TA_GREP+=' --line-buffered:0 --initial-tab:0 --null:0 --null-data:0 --text:0 --recursive:0 --dereference-recursive:0'
-TA_GREP+=' --no-group-separator:0 --max-count:1 --after-context:1 --before-context:1 --context:1 --directories:1'
-TA_GREP+=' --devices:1 --binary-files:1 --include:1 --exclude:1 --exclude-dir:1 --label:1 --group-separator:1'
-TA_GREP+=' --color:o --colour:o '
-TA_RG=' -i:0 -s:0 -S:0 -F:0 -x:0 -w:0 -v:0 -c:0 -l:0 -n:0 -N:0 -o:0 -q:0 -u:0 -U:0 -H:0 -I:0 -L:0 -a:0 -z:0 -p:0'
+TA_GREP+=' --no-group-separator:0 --after-context:1 --before-context:1 --directories:1'
+TA_GREP+=' --devices:1 --binary-files:1 --include:1 --exclude:1 --exclude-dir:1 --label:1 '
+TA_RG=' -i:0 -s:0 -S:0 -F:0 -x:0 -w:0 -v:0 -c:0 -l:0 -n:0 -N:0 -o:0 -q:0 -u:0 -U:0 -H:0 -I:0 -L:0 -a:0 -p:0'
 TA_RG+=' -b:0 -e:p -A:1 -B:1 -C:1 -m:1 -M:1 -g:1 -t:1 -T:1 -j:1 -r:1 -E:1 -d:1 --regexp:p --ignore-case:0'
 TA_RG+=' --case-sensitive:0 --smart-case:0 --fixed-strings:0 --line-regexp:0 --word-regexp:0 --invert-match:0'
 TA_RG+=' --count:0 --count-matches:0 --files-with-matches:0 --files-without-match:0 --line-number:0'
@@ -935,7 +943,6 @@ _targs_cmd() {   # TA_W, TA_S, TA_K (one command's words, starts, kinds) -> TA_M
         [ "$TOPT" != p ] || gotp=1
         continue
       fi
-      [ "$TOPT" != o ] || continue
     else
       for ((c = 1; c < ${#w}; c++)); do
         _topt "$t" "-${w:c:1}" && { [ "$TOPT" = 0 ] || ((c == ${#w} - 1)); } || { _targs_none "$s"; return; }
@@ -968,6 +975,10 @@ _targs() {   # TB_MASK -> TB_MASK, its literal quoted words at a data position (
       i=$((i + 1)); continue
     fi
     if [[ "$c" == [[:blank:]] ]]; then i=$((i + 1)); continue; fi
+    # A backslash-newline is deleted by bash before it reads words (review 5960 F1): where a word would start it is
+    # nothing, so the word after it is read whole (`\<NL>-e` is the option `-e`). Inside a word it joins two halves this
+    # lexer would have to read as one, and it refuses (`_tbodies` has already given up on that line).
+    if [ "$c" = '\' ] && [ "${m:i+1:1}" = $'\n' ]; then i=$((i + 2)); continue; fi
     if [[ "$c" == [\<\>\&] ]]; then
       while [[ "${m:i:1}" == [\<\>\&] ]]; do i=$((i + 1)); done
       redir=1; continue
@@ -985,11 +996,15 @@ _targs() {   # TB_MASK -> TB_MASK, its literal quoted words at a data position (
              sq=$((sq + 1)); i=$((j + 1)) ;;
         '"') j=$((i + 1))
              while ((j < n)) && [ "${m:j:1}" != '"' ]; do
-               case "${m:j:1}" in '\') lit=0; j=$((j + 2)) ;; '$'|'`') lit=0; j=$((j + 1)) ;; *) j=$((j + 1)) ;; esac
+               case "${m:j:1}" in
+                 '\') [ "${m:j+1:1}" != $'\n' ] || return 1; lit=0; j=$((j + 2)) ;;
+                 '$'|'`') lit=0; j=$((j + 1)) ;;
+                 *) j=$((j + 1)) ;;
+               esac
              done
              ((j < n)) || return 1
              dq=$((dq + 1)); i=$((j + 1)) ;;
-        '\') other=1; i=$((i + 2)) ;;
+        '\') [ "${m:i+1:1}" != $'\n' ] || return 1; other=1; i=$((i + 2)) ;;
         [[:blank:]]|';'|'&'|'|'|'('|')'|'<'|'>'|$'\n') break ;;
         *) other=1; i=$((i + 1)) ;;
       esac

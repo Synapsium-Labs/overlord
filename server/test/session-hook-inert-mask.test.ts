@@ -188,6 +188,8 @@ const SPELLINGS: ReadonlyArray<[string, (o: string) => string]> = [
   ['locale', (o) => `$"${o}"`],
   ['brace', (o) => `{${o},${o}}`],
   ['glob', (o) => `${o.slice(0, -1)}[${o.slice(-1)}]`],
+  // Review 5960 F1, F2: bash deletes a backslash-newline before it reads words, so the option after one is an option.
+  ['continued', (o) => `\\\n${o}`],
 ];
 const OPTIONS: ReadonlyArray<[string, (o: string) => string]> = [
   ['-v', (o) => `printf ${o} y x ${BODY}`],
@@ -223,6 +225,50 @@ const DIFFERENTIAL: ReadonlyArray<[string, string]> = [
   ...(['grep', 'rg'] as const).flatMap((p) => LATER.flatMap(([o, v]) => SPELLINGS.map(([s, spell]) =>
     [`${p} operand then ${o}, ${s}`, `${p} ${SECRET} ${spell(o)} ${v}`.trimEnd()] as [string, string]))),
 ];
+// THE ARITY FAMILY (review 5960 F3, F4): every entry of every option list the argument mask clears, read from
+// `ccrc-test` itself, has lines that go red when its arity moves either way among 0, 1 and p, or it leaves its list, for
+// both callers. The arities were measured against the tools a session runs (the task note says which and how); these
+// lines pin what was measured, so a wrong edit to a list is a red suite and not a reviewer's find.
+const GUARD = "'ccrc account add lane-a'";
+const LISTS = new Map<string, Array<[string, string]>>();
+for (const m of fs.readFileSync(CCRC_TEST, 'utf8').matchAll(/^TA_([A-Z]+)\+?='([^']*)'$/gm)) {
+  const got = LISTS.get(m[1]!) ?? [];
+  for (const e of m[2]!.split(' ').filter((x) => x !== '')) got.push([e.slice(0, e.lastIndexOf(':')), e.slice(e.lastIndexOf(':') + 1)]);
+  LISTS.set(m[1]!, got);
+}
+/** Each list's command words, and the option that carries a message (`''` for a search tool, whose pattern it hides).
+ * gh's opens a draft: a child's hook refuses any other `gh pr create` by its own rule (D-8997), before this one. */
+const LIST_CMDS: ReadonlyArray<[string, string, string]> = [
+  ['GREP', 'grep', ''], ['RG', 'rg', ''], ['COMMIT', 'git commit', '-m'], ['TAG', 'git tag', '-m'],
+  ['GH', 'gh pr create --draft', '-t'],
+];
+const arityLines = (cmd: string, msg: string, o: string, a: string): { deny: string[]; allow: string[] } => {
+  if (a === 'p') return { deny: [], allow: [`${cmd} ${o} ${GUARD} ${o} ${GUARD}${msg ? '' : ' f'}`] };
+  if (msg === '') {   // a search tool: a wrong arity hides a file it reads, or leaves its pattern unhidden
+    return a === '0'
+      ? { deny: [`${cmd} ${o} 'x' ${SECRET}`, `${cmd} ${o} ${SECRET} -e x`], allow: [`${cmd} ${o} ${GUARD} f`] }
+      : { deny: [`${cmd} ${o} ${SECRET} 'x'`], allow: [`${cmd} ${o} v ${GUARD} f`] };
+  }
+  return a === '0'   // a message: a wrong arity hides a pathspec or an operand, or leaves the message unhidden
+    ? { deny: [`${cmd} ${o} ${GUARD}`], allow: [`${cmd} ${o} ${msg} ${GUARD}`] }
+    : { deny: [`${cmd} ${o} ${msg} ${GUARD}`, `${cmd} ${o} ${GUARD}`], allow: [`${cmd} ${o} v ${msg} ${GUARD}`] };
+};
+const ARITY = LIST_CMDS.map(([list, cmd, msg]) => {
+  const rows = (LISTS.get(list) ?? []).map(([o, a]) => ({ o, a, ...arityLines(cmd, msg, o, a) }));
+  return { list, deny: rows.flatMap((r) => r.deny.map((l) => [`${r.o}:${r.a}`, l] as const)),
+    allow: rows.flatMap((r) => r.allow.map((l) => [`${r.o}:${r.a}`, l] as const)) };
+});
+describe('every entry of every option list keeps its measured arity (the arity family)', () => {
+  it('the lists are read from ccrc-test, and each has entries', () => {
+    expect(ARITY.map(({ list, allow }) => [list, allow.length > 0])).toEqual(LIST_CMDS.map(([l]) => [l, true]));
+  });
+  it.each(ARITY.flatMap((f) => CALLERS.map(([who, id]) => [`${f.list}, ${who}`, f, id] as const)))('%s', async (_n, f, id) => {
+    const deny = await fireMany(id, f.deny.map(([, l]) => l));
+    const allow = await fireMany(id, f.allow.map(([, l]) => l));
+    expect([...f.deny.map(([e, l], i) => [e, l, deny[i], 'account'] as const), ...f.allow.map(([e, l], i) => [e, l, allow[i], 'allow'] as const)]
+      .filter(([, , v, want]) => v !== want).map(([e, l, v, want]) => `${e}: want ${want}, got ${v}: ${l}`)).toEqual([]);
+  }, 600_000);
+});
 // Review 5953 F1, F2: jq is not read, so no word of a jq line is ever masked, whatever its options and filter say.
 const JQ_LINES = [
   "jq -n --arg b 'never run ccrc account add' '{body:$b}'",

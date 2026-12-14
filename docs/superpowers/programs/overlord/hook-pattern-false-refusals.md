@@ -90,10 +90,17 @@ modelled and took as harmless, so this round changes the shape instead of adding
   printf only before the first), against one list per command: `TA_ECHO`, `TA_PRINTF` (empty), `TA_GREP` (grep,
   egrep, fgrep), `TA_RG`, `TA_COMMIT`, `TA_TAG` and `TA_GH` (one list for the six gh subcommands, since no letter has
   two arities among them). Each entry names an option and its arity: `0` takes no value; `1` takes the next word (or
-  `--name=value`), never hidden; `p` takes the next word as a pattern or message, hidden when it is one quoted literal;
-  `o` takes a value only as `--name=value`. A short cluster is read left to right, as the tools read it: valueless
-  letters, then at most one value letter, last, whose value is the next word. A redirection, `</dev/null` or a `2>`
-  descriptor is no word: bash hands neither to the tool.
+  `--name=value`), never hidden; `p` takes the next word as a pattern or message, hidden when it is one quoted literal.
+  A short cluster is read left to right, as the tools read it: valueless letters, then at most one value letter, last,
+  whose value is the next word. A redirection, `</dev/null` or a `2>` descriptor is no word: bash hands neither to the
+  tool. A backslash-newline between words is nothing, as bash deletes it before it reads words, so `\<NL>-e` is the
+  option `-e`; inside a word, or inside double quotes, it refuses the mask (fix round 4).
+
+  An arity holds only if every program the name reaches gives the option that arity (fix round 4). A session's `grep`
+  is a shell function that hands most calls to a bundled ugrep, and some (`-f`, `-z`, `-Z`, `--null`) to GNU grep; a
+  Mac box's is BSD grep. So no option whose value is optional or glued only, or whose arity differs between them, is
+  listed. Each entry was measured against GNU grep 3.12, ugrep 7.8.4 as the function runs it, and ripgrep 14.1.1, git
+  2.53 and gh 2.106, and BSD grep was read from its manual (Fix round 4 has the method and the results).
 
   Every word the reader cannot place refuses the mask: an option its command's list does not name; a cluster whose
   value letter is not its last (its value is glued: `-A3`, `-vf<file>`, `-rA`); a `--name=value` of a valueless option;
@@ -102,8 +109,9 @@ modelled and took as harmless, so this round changes the shape instead of adding
   the whole line, whenever the command holds a quoted literal it could have hidden; a command with none hides nothing.
   No option that reads or lists files is on any list (grep's `-f`, `--file`, `--exclude-from`; rg's `-f`, `--file`,
   `--files`, `--ignore-file`, `--pre`; git's `-F`, `--file`, `-t`, `--template`, `--pathspec-from-file`; gh's `-F`,
-  `--body-file`, `-T`, `--template`), nor one that runs a program (gh's `-e`, `--editor`). GNU tools and git take any
-  unambiguous prefix of a long option; only whole names are listed, so a prefix refuses.
+  `--body-file`, `-T`, `--template`), nor one that runs a program (gh's `-e`, `--editor`; rg's `-z`, `--search-zip`,
+  which runs the decompressors found on PATH). GNU tools and git take any unambiguous prefix of a long option; only
+  whole names are listed, so a prefix refuses.
 
   Not read at all, so their words keep main's verdict: `jq` (its program, modules and files come from too many places:
   a filter, `-f`, stdin, `--run-tests`, `~/.jq`, `-L` and `import`), `gh release` (its operands are files it uploads)
@@ -137,8 +145,8 @@ dispatched child:
 
 | file | rows | what it holds |
 |---|---|---|
-| `must-allow.json` | 39 | false refusals: test 6, account 24, verb 6, quiz 2, gateway 1. Each row records what main answered. |
-| `must-deny.json` | 258 | evasions that would run or read the guarded thing: test 18, account 217, verb 9, quiz 3, gateway 2, build 1, prune 5, approval surface 3. Each is refused on main by the arm it names. 14 rows are ones the mask does mask, where the guarded part sits outside every masked region (or, for the surface and prune rows, where the hook never asks). |
+| `must-allow.json` | 41 | false refusals: test 6, account 26, verb 6, quiz 2, gateway 1. Each row records what main answered. |
+| `must-deny.json` | 273 | evasions that would run or read the guarded thing: test 18, account 232, verb 9, quiz 3, gateway 2, build 1, prune 5, approval surface 3. Each is refused on main by the arm it names. 14 rows are ones the mask does mask, where the guarded part sits outside every masked region (or, for the surface and prune rows, where the hook never asks). |
 | `gaps.json` | 12 | nine evasions main already lets through, unchanged and never masked; one this branch opens (`test/client-path-overwritten-then-run`, review 5953 F11, a follow-up); and two false refusals kept (`account/jq-arg`, `account/jq-pipe-client`, moved here from must-allow in fix round 3), each with why and the way round. |
 
 Fix round 1 added 76 must-deny rows and one must-allow row, `git -C sub commit -m '…'`. The reviewed tip `c72813bc8e`
@@ -151,13 +159,15 @@ added 17 must-deny rows (below); the tip it reviewed, `54d66a4fe3`, allowed 11 o
 round 3 added 61 must-deny rows and six must-allow rows, and moved two must-allow rows to `gaps.json` (below); the tip
 it reviewed, `cd73c59a39`, allowed 48 of the 61 for both callers, main refuses all 61, and main refuses all six allow
 rows. The 13 that tip already refused pin a guard the lists must keep (lens B's four, the namespace, the descriptor,
-and the per-list rows).
+and the per-list rows). Fix round 4 added 15 must-deny rows and two must-allow rows (below); the tip it reviewed,
+`57f847f47e`, allowed 12 of the 15 for both callers, main refuses all 15, and main refuses both allow rows.
 
-The suite also holds a table-driven differential, 310 lines that must be refused for both callers:
-- twelve of the options the strict policy refuses by name (not all of them: see Known limits) in ten spellings (plain,
-  quoted, quote-split, escaped, `$'…'`, after `${u}`, after `"$u"`, `$"…"`, brace, glob), 120 lines;
-- each `grep` and `rg` operand it masks, followed by six later options in all ten spellings (the first five only until
-  fix round 3, which is how the brace spelling of review 5953 F4 went unseen), 120 lines;
+The suite also holds a table-driven differential, 334 lines that must be refused for both callers:
+- twelve of the options the strict policy refuses by name (not all of them: see Known limits) in eleven spellings
+  (plain, quoted, quote-split, escaped, `$'…'`, after `${u}`, after `"$u"`, `$"…"`, brace, glob, and after a
+  backslash-newline from fix round 4), 132 lines;
+- each `grep` and `rg` operand it masks, followed by six later options in all eleven spellings (the first five only
+  until fix round 3, which is how the brace spelling of review 5953 F4 went unseen), 132 lines;
 - from fix round 2, seven git global options of unknown arity (`--attr-source`, `--shallow-file`, `--super-prefix`,
   `--list-cmds=x`, `-p`, `--paginate`, and `--future-option` for the next one git adds), before a heredoc body and
   before a commit message, in the first five spellings, 70 lines.
@@ -166,6 +176,14 @@ Fix round 3 took the jq families out of the differential (the jq `-L` and `--lib
 reads and the jq `-f` forms, 27 lines): they protected jq masking, which is gone. In their place, seven jq lines are
 asked of the mask directly, which must mask nothing in any of them; their hook verdicts are the jq must-deny rows.
 
+From fix round 4 the suite also holds the arity family: each entry of `TA_GREP`, `TA_RG`, `TA_COMMIT`, `TA_TAG` and
+`TA_GH`, read from `ccd/ccrc-test` itself so a new entry gets its lines with no edit to the suite, has lines that go red
+when its arity moves either way among 0, 1 and p or it leaves its list: 262 entries, 401 lines that must be refused
+and 262 that must be allowed, for both callers. For a search tool, a valueless option has `<cmd> <opt> 'x' <secret>`
+and `<cmd> <opt> <secret> -e x` (refused) and `<cmd> <opt> '<verb text>' f` (allowed); a valued one has
+`<cmd> <opt> <secret> 'x'` and `<cmd> <opt> v '<verb text>' f`; a pattern option has `<cmd> <opt> '…' <opt> '…' f`. A
+message command has the same three shapes with its message option (`-m`, gh's `-t`) in place of the pattern.
+
 The must-deny rows include the brief's evasions: `bash <<EOF`, `bash -c`, `eval`, `$( … )` and backquotes inside
 double quotes, a heredoc fed to an interpreter or piped to a shell, `env sh -c`, `sudo`, `xargs`, `watch`, `source`,
 git pager and alias forms, `rg --pre`, `tee >(sh)`, `sed …e`, `awk system()`, and a reassigned `HOME` or `PATH`. The
@@ -173,10 +191,10 @@ hunt below added the rest.
 
 ## Measured before and after
 
-- **Before (main, `1f4c44aae8` for the round-1 rows, `1793cce59a` for the round-3 rows):** all 39 must-allow rows
-  refused for at least one caller (the verb rows for the child only, the rest for both); all 258 must-deny rows refused
-  by the arm they name.
-- **After:** all 39 must-allow rows allowed for both callers; all 258 must-deny rows answered exactly as each row's
+- **Before (main, `1f4c44aae8` for the round-1 rows, `1793cce59a` for the round-3 rows, `0c908e99a3` for the round-4
+  rows):** all 41 must-allow rows refused for at least one caller (the verb rows for the child only, the rest for
+  both); all 273 must-deny rows refused by the arm they name.
+- **After:** all 41 must-allow rows allowed for both callers; all 273 must-deny rows answered exactly as each row's
   `arm` records, as on main (for both callers, but 13 rows that refuse only the child: 9 verb, 1 build and 3 approval
   surface rows); the 12 gaps keep their verdicts. A full corpus of about 100 rows, plus the hunt rows, moved only
   must-allow rows.
@@ -435,9 +453,94 @@ Five are equivalent alone, each a second layer behind another guard, and each pa
   removed, is killed by the four brace rows and six differential lines.
 - **W1** (`_twrite_run` without jq): with jq off the strict list, a line that runs jq is refused before the
   write-then-run check. Z3, W1 with Q5, is killed by nine rows, the `~/.jq` and program-file writes among them.
-- **X2** (the refusal of a quoted or escaped option word): equivalent outright. The reader looks every option up by
-  its spelling with quotes and backslashes off, which is the word bash hands the tool, so a quoted option is read as
-  the tool reads it, and an unlisted one still refuses. The check stays as a second layer.
+- **X2** (the refusal of a quoted or escaped option word): equivalent for safety only, a second layer like the four
+  above (corrected in fix round 4: this note first said equivalent outright). The reader looks every option up by its
+  spelling with quotes and backslashes off, which is the word bash hands the tool, so a quoted option is read as the
+  tool reads it, and an unlisted one still refuses. Inputs do tell the mutant apart: on `--opt='quoted value'`, as in
+  `grep -rn --include='a.md' '<verb text>' docs`, the tip refuses the mask and the mutant hides the pattern. That value
+  is never hidden either way, so the mutant opens nothing; the tip's refusal there is a false refusal (Known limits).
+
+## Fix round 4 (review 5960)
+
+The coordinator labels this round fix round 5. Review 5960 read `57f847f47e` and found two seams of the same root as
+every round before: a word the reader and the tool read differently. One was a spelling, a backslash-newline before an
+option; the other was a list entry whose arity is GNU grep's and not the session's grep's.
+
+| finding | what got through | disposition | rows |
+|---|---|---|---|
+| F1 | a backslash-newline before an option word: the lexer kept it in the word, so `\<NL>-e` failed the option test and was filed as an operand, and the list was never asked; bash deletes it, so the tool got the option and read the masked operand as a file (grep `-e`, `-f`, rg `--files`, `--fil`, git commit `-F`, gh `--body-file`, `-F`) | fixed: between words a backslash-newline is nothing, as bash makes it; inside a word or inside double quotes it refuses the mask (`_tbodies` already gave up on the unquoted in-word case) | `continued-grep-e`, `-grep-f`, `-rg-files`, `-rg-prefix`, `-commit-F`, `-commit-F-then-m`, `-gh-body-file`, `-gh-F`, `continued-in-double-quotes`; must-allow `continued-commit-message`, `continued-grep-pattern` |
+| F2 | the differential never spelled an option after a backslash-newline | fixed: a `continued` spelling. At `57f847f47e` its 12 grep and rg lines are allowed for both callers, and on this tip all 24 are refused | the differential, 24 lines |
+| F3 | `--group-separator` listed with GNU's arity 1, where the session's grep (ugrep) takes `[=SEP]`: the next word was the pattern and the masked word a file | fixed by measuring every entry against the tools (below) and dropping each option whose value is optional or glued only, or whose arity differs: `--group-separator`, `-Z`, `--max-count`, `-C`, `--context`, `--color`, `--colour` (the `o` arity went with the last two) | `grep-group-separator-then-path`, `grep-recursive-group-separator-dir`, `grep-context-optional-value`, `grep-context-long-optional-value` |
+| F4 | one arity mutant per list: a wrong arity on any other entry went unseen (grep `-i` 0 to 1 kept the suite green) | fixed: the arity family, every entry of every list, both directions, both callers (The corpus); the separate-word `--file` pinned | the arity family, 663 lines; `grep-file-separate-word` |
+| F5 | X2 called equivalent outright; the false refusal of a quoted value glued after `=` not named | note: X2 corrected (Fix round 3's table), the false refusal in Known limits | none |
+| F6 | rg `-z` (`--search-zip`) runs decompressors found on PATH, against the list's own rule | dropped | `rg-search-zip-runs-a-program` |
+| F7 | the `THE MASK` header still described the pre-scan, jq masking and `gh release` masking | rewritten to the round-4 policy | none |
+
+**How the arities were measured.** For grep and rg, a scratch probe ran each listed option as `<tool> <opt> <value>
+p2 f3` under `strace -e trace=openat` in an empty directory where the value word, `p2` and `f3` are all files with no
+match, and read which of the three the tool opened: `p2` and `f3` means the value word was the pattern (arity 0), `f3`
+only means the option took it (arity 1). It ran against GNU grep 3.12 (`/usr/bin/grep`), ugrep 7.8.4 invoked as the
+session's `grep` function invokes it (the bundled binary named `ugrep`, with the function's leading options), and
+ripgrep 14.1.1 (the bundled `rg`). Optional values were read from ugrep's `--help`. BSD grep was read from its manual,
+not run: there `-C[num]` and `--context[=num]` take an optional value. Results: every entry of `TA_RG` matched
+ripgrep. In `TA_GREP`, ugrep takes `--group-separator[=SEP]`, `-Z[best]` and `--color[=WHEN]` glued only, and
+`--max-count=MAX` only with `=` (a separate word is refused); BSD's `-C` and `--context` are optional; every other entry
+matched all three. The probe's `-e` and `--regexp` answers read as 0 because their value is the pattern, which is what
+`p` means. git commit and tag were compared with git 2.53's `-h`, where `<arg>` is a value and `[=<arg>]` an optional
+one: every entry matched, but `--allow-empty` and `--allow-empty-message`, which `-h` does not list, so they were run in
+a scratch repository (`=x` is refused: "takes no value"). gh's six subcommands were compared with gh 2.106's `--help`:
+every entry matched wherever it exists, and gh refuses a flag a subcommand does not have. gh prints its boolean flags as
+`--draft[=true|false]`, a value glued only; they are listed 0, and the reader refuses a `--name=value` of a valueless
+option, so that spelling refuses the mask.
+
+**Mutation, fix round 4.** Two runs, each mutant a copy of `ccd/` with its `ccrc-test` changed, every line first asked
+of the mutant's mask and each line whose mask changed put through the real hook for both callers. Killed: a deny line no
+longer refused, or an allow line refused. Before each run two controls ran: the unmutated copy answers every line as the
+tree does, and mutation (b) flips its deny line through the hook. (A first sweep wrote each mutant as a lone
+`ccrc-test`, which cannot load its sibling `ccrc` and exits 1 on every line, so every allow line read as a kill; it was
+thrown away, and the controls are why.)
+
+The sweep: every entry of every list, moved to each other arity among 0, 1 and p, and removed. **786 mutants, 786 killed**,
+784 by their own entry's lines of the arity family. The other two are gh's `--draft` moved to 1 and to p: the family's gh
+lines open a draft (a child's hook refuses any other `gh pr create`), so `--draft`'s own lines hold it twice and the
+first takes the second as its value; every other gh line kills them.
+
+| list | entries | mutants | killed by a deny line | killed by an allow line |
+|---|---|---|---|---|
+| `TA_GREP` | 70 | 210 | 136 | 74 |
+| `TA_RG` | 92 | 276 | 180 | 96 |
+| `TA_COMMIT` | 46 | 138 | 54 | 84 |
+| `TA_TAG` | 15 | 45 | 16 | 29 |
+| `TA_GH` | 39 | 117 | 58 | 59 |
+
+Named mutants, each judged on every arity-family line and every corpus row, with the count of lines that kill it:
+
+| mutant | killed by |
+|---|---|
+| (b) grep `-i` 0 to 1 (review 5960's, which the suite let through at `57f847f47e`) | 2: `-i`'s family deny and allow lines |
+| (a) grep adds `--file:1` | 1: `grep-file-separate-word` (the differential's glued `--file=` lines also kill it) |
+| grep `-A` 1 to 0 | 4: `-A`'s two family lines, `grep-context-takes-the-path`, must-allow `grep-context-then-pattern` |
+| grep puts back `--group-separator:1` | 2: `grep-group-separator-then-path`, `grep-recursive-group-separator-dir` |
+| grep puts back `-C:1`; `--context:1` | 1 each: `grep-context-optional-value`; `grep-context-long-optional-value` |
+| rg `-i` 0 to 1 | 2: `-i`'s family lines |
+| rg adds `--files:0` | 2: `rg-files-operand`, `continued-rg-files` |
+| rg puts back `-z:0` | 1: `rg-search-zip-runs-a-program` |
+| commit `-a` 0 to 1 | 2: `-a`'s family allow line, must-allow `commit-am` |
+| commit adds `-F:1` | 2: `commit-unlisted-option-after-message`, `continued-commit-F` |
+| tag `-a` 0 to 1; tag adds `-F:1` | 1 each: `-a`'s family allow line; `tag-unlisted-option-after-message` |
+| gh `-d` 0 to 1; gh adds `--body-file:1` | 1 each: `-d`'s family allow line; `continued-gh-body-file` |
+
+The lexer's continuation rule has three parts, each mutated through the real hook over the `continued-*` rows and the
+differential's 24 `continued` lines:
+
+| mutant | alone | with another removed |
+|---|---|---|
+| L1: a backslash-newline between words is not deleted | killed by must-allow `continued-commit-message` and `continued-grep-pattern` (the deny rows stay refused: L3 then refuses the word that starts with it) | L1 with L3: killed by the eight `continued-*` deny rows of F1's shapes and `continued-grep-pattern` |
+| L2: no refusal of a backslash-newline inside double quotes | equivalent alone: `_tbodies` already gives up on that line (`continued-in-double-quotes` is refused at `57f847f47e` too) | L2 with L3: equivalent too, for the same reason |
+| L3: no refusal of a backslash-newline inside an unquoted word | a second layer, behind L1 at a word's start and behind `_tbodies` inside a word | see L1 |
+
+So L2 and L3 are second layers, kept because `_tbodies` gives up on a line for its own reasons, which a later change to
+it could narrow.
 
 ## The evasion hunt
 
@@ -506,6 +609,10 @@ measured anything.
   command keeps main's refusal (`gaps.json` `account/jq-arg`, `account/jq-pipe-client`). Reading it again needs an
   allowlist of jq's options with their arities, and a rule for what a filter may load (`import`, `include`,
   `modulemeta`, `~/.jq`, `-L`), on the same default-deny terms as the other lists.
+- **`mask-arity-probe-in-suite`** (fix round 4): the lists' arities were measured by hand (Fix round 4), and the suite
+  pins what was measured, not what the tools do. The session's ugrep ships inside Claude Code and changes with its
+  builds, so an option whose arity a later build changes goes unseen until a review. A probe that asks each tool on PATH
+  (GNU grep, rg, ugrep where present) which word it opens, as the round's measurement did, would make that a red suite.
 - **`client-path-write-then-run`** (review 5953 F11, no code this wave): the test arm takes the installed box client
   by its path, so a heredoc written over `~/.local/bin/ccrc-api` and that path run on the same line is allowed where
   main answered `test` (`gaps.json` `test/client-path-overwritten-then-run`). The plain-name spelling was allowed on
@@ -564,7 +671,11 @@ measured anything.
   abbreviated long option (`--mess` for `--message`), an option the lists do not name (`git commit -F`, `--body-file`,
   `grep -f`), a glued value (`grep -A3`, `-m5`), an echo or printf option off its list, and a command holding a glob,
   a brace or a `~` in any unquoted word (`grep 'x' *.md`). A quoted literal on such a line keeps main's verdict. Spell
-  the option in full and its value as a separate word, or name the file without a glob.
+  the option in full and its value as a separate word, or name the file without a glob. Fix round 4 adds four more:
+  a quoted value glued after `=` (`--include='a.md'`, `--colour='never'`), which the reader cannot tell from a quoted
+  option word, so write it unquoted (`--include=a.md`); the grep options dropped as measured (`-C`, `--context`,
+  `--color`, `--colour`, `--max-count`, `--group-separator`, `-Z`), so write `-A 2 -B 2` for `-C 2` and `-m 5` for
+  `--max-count`; rg's `-z`; and a backslash-newline inside a word or inside double quotes.
 - **What the argument mask still relaxes**: the quoted literal operands of `echo` and `printf` (past any listed
   option), the pattern of `grep`, `egrep`, `fgrep` and `rg` (by `-e`, `--regexp` or as the first operand), `git commit`
   and `git tag`'s `-m` and `--message`, and `gh pr` and `gh issue`'s title and body on `create`, `edit` and `comment`,

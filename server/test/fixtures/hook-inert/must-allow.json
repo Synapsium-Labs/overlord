@@ -76,5 +76,9 @@
   {"id": "gateway/grep", "main": {"top": "gateway", "child": "gateway"},
    "command": "grep -n 'ccrc-api gateway' ccd/ccrc-api"},
   {"id": "quiz/commit-m", "main": {"top": "quiz", "child": "quiz"},
-   "command": "git commit -m 'fix: ccrc-api quiz status is the timer act'"}
+   "command": "git commit -m 'fix: ccrc-api quiz status is the timer act'"},
+  {"id": "account/continued-commit-message", "main": {"top": "account", "child": "account"},
+   "command": "git commit -m 'ccrc account add lane-a' \\\n  --no-verify"},
+  {"id": "account/continued-grep-pattern", "main": {"top": "account", "child": "account"},
+   "command": "grep -n -e \\\n'ccrc account add' docs/manual/README.md"}
 ]

@@ -256,5 +256,20 @@
   {"id": "prune/subst", "arm": {"top": "prune", "child": "prune"}, "command": "echo \"$(git worktree prune)\""},
   {"id": "prune/two-heredocs-one-line", "arm": {"top": "prune", "child": "prune"}, "masks": true, "command": "cat <<'A' > a.md; cat <<'B' > b.md\nx\nA\ngit worktree prune\nB"},
   {"id": "prune/heredoc-split-worktree", "arm": {"top": "prune", "child": "prune"}, "masks": true, "command": "echo prune; cat <<'EOF'\ngit work\\tree prune\nEOF"},
-  {"id": "prune/printf-mention-beside-plain", "arm": {"top": "prune", "child": "prune"}, "masks": true, "command": "echo prune; printf '%s\\n' 'a; git worktree prune'"}
+  {"id": "prune/printf-mention-beside-plain", "arm": {"top": "prune", "child": "prune"}, "masks": true, "command": "echo prune; printf '%s\\n' 'a; git worktree prune'"},
+  {"id": "account/continued-grep-e", "arm": {"top": "account", "child": "account"}, "command": "grep '/srv/h/.cc-secrets/token' \\\n-e ."},
+  {"id": "account/continued-grep-f", "arm": {"top": "account", "child": "account"}, "command": "grep '/srv/h/.cc-secrets/token' \\\n-f x"},
+  {"id": "account/continued-rg-files", "arm": {"top": "account", "child": "account"}, "command": "rg '/srv/h/.cc-secrets' \\\n--files"},
+  {"id": "account/continued-rg-prefix", "arm": {"top": "account", "child": "account"}, "command": "rg '/srv/h/.cc-secrets' \\\n--fil x"},
+  {"id": "account/continued-commit-F", "arm": {"top": "account", "child": "account"}, "command": "git commit -m 'ccrc account add lane-a' \\\n-F x"},
+  {"id": "account/continued-commit-F-then-m", "arm": {"top": "account", "child": "account"}, "command": "git commit \\\n-F -m 'ccrc account add lane-a'"},
+  {"id": "account/continued-gh-body-file", "arm": {"top": "account", "child": "account"}, "command": "gh pr create --draft --title 'ccrc account add lane-a' \\\n--body-file x"},
+  {"id": "account/continued-gh-F", "arm": {"top": "account", "child": "account"}, "command": "gh pr create --draft --title 'ccrc account add lane-a' \\\n-F x"},
+  {"id": "account/continued-in-double-quotes", "arm": {"top": "account", "child": "account"}, "command": "grep '/srv/h/.cc-secrets/token' \"\\\n-f\" x"},
+  {"id": "account/grep-group-separator-then-path", "arm": {"top": "account", "child": "account"}, "command": "grep --group-separator '' '/srv/h/.cc-secrets/token'"},
+  {"id": "account/grep-recursive-group-separator-dir", "arm": {"top": "account", "child": "account"}, "command": "grep -rn --group-separator '' '/srv/h/.cc-secrets'"},
+  {"id": "account/grep-file-separate-word", "arm": {"top": "account", "child": "account"}, "command": "grep --file /dev/null '/srv/h/.cc-secrets/token'"},
+  {"id": "account/grep-context-optional-value", "arm": {"top": "account", "child": "account"}, "command": "grep -C 'x' '/srv/h/.cc-secrets/token'"},
+  {"id": "account/grep-context-long-optional-value", "arm": {"top": "account", "child": "account"}, "command": "grep --context 'x' '/srv/h/.cc-secrets/token'"},
+  {"id": "account/rg-search-zip-runs-a-program", "arm": {"top": "account", "child": "account"}, "command": "rg -z 'ccrc account add lane-a' notes.gz"}
 ]
