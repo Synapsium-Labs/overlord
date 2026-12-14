@@ -53,7 +53,32 @@ Corrections to wave 13's plan text, made here because this pull request does not
 
 ## The dispatch of `install-e2e.yml` on this branch
 
-Pending.
+One dispatch, run 49227911862, with the macOS legs, on `ec125806a1`. Every code change after it is to a test, except
+one comment line in `ccd/ccd` (a shellcheck directive). The run concluded success. Each leg's transcript and doctor log
+were read from its artifacts:
+
+| Leg | Result | What the logs show |
+|---|---|---|
+| fedora, three modes | pass | No `WARN disk` in any doctor. The doctor's `disk` row is a PASS that names `claude-tmp` on `/`, the disk, not the RAM `/tmp` (A) |
+| debian-12 and ubuntu-24.04, three modes each | pass | No `WARN disk` |
+| every Linux leg | pass | The closing doctor of install prints `SKIP git_email` and `SKIP credentials`, each "measured after the setup step, which runs next", and no FAIL (B). In the pipe and fallback modes, the final doctor after setup (which has no Claude token to sign in with) still prints `FAIL credentials`, as B means it to |
+| darwin-arm64 | pass, gating | The closing doctor prints three deferred SKIPs (`git_email`, `credentials`, `graphify-path`) and no FAIL line (B) |
+| darwin-amd64 | fail, advisory (D-9601) | It stopped inside Homebrew while cmake was built from source, before any install step ran: an outdated Xcode on the runner, not this wave's |
+
+## The pull request's first fast run
+
+Run 49227895000, on `ec125806a1`, was red in four guards that the local runs above had not included:
+
+- `ccd-collect-recycle-pins` premise 1 (one TMPDIR composer) now names D-9667's two lines. Neither line can hand out a
+  child's leaf: the spawn's line composes only when `_child_tmpdir` answered "not a child", and the sweep's sets its
+  own unexported variable.
+- `ccd-harness-integrity`: the new suite's planted `_fix_git_email` is listed as a helper the test defines for itself.
+- `ccrc-settings-census` C5: `CCRC_SETUP_NEXT` is a handshake, with its reason.
+- `shellcheck-ratchet`: SC2174 on the session root's `mkdir -p -m 0700` carries a disable with its reason. The mode on
+  the deepest directory only is the intent.
+
+All four are fixed in one commit. The first three suites ran green locally afterwards, with `doctor-setup-next`,
+growth-check (armed), `ccd-contexts`, anchors and citations. The ratchet runs in CI only.
 
 ## Red first, A and B
 
