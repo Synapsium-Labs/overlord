@@ -21,6 +21,7 @@ import type { BoxSettingsHeld } from '../update/boxSettings.js';
 import type { BoxSettingSource } from '../../../shared/api.js';
 import type { CoordCapNow } from '../../../shared/runCap.js';
 import { ceilingOf } from '../coord/caps.js';
+import { rollTargetsOf } from '../coord/rollTarget.js';
 import { DECISION_ROW_IDS } from '../../../shared/decisionModel.js';
 import { SETTINGS_CATALOGUE, type SettingEntry } from '../../../shared/settingsCatalogue.js';
 import { SWITCHES, readSwitches, type SwitchName } from '../../../shared/switches.js';
@@ -211,7 +212,14 @@ export async function gatherReadings(d: SettingsReadDeps): Promise<SettingsReadi
   at('retiring.automation.runClose.neverStarted', runClose((r) => r.neverStarted));
   at('retiring.automation.runClose.claimantCrashed', runClose((r) => r.claimantCrashed));
   at('retiring.automation.runClose.claimantGone', runClose((r) => r.claimantGone));
-  for (const p of ['rollIdle', 'plainAutoMemory', 'coordinatorAdvisor', 'coordinatorAdvisorCap', 'collectLane', 'scopeSweep',
+  // Roll idle (settings S2, its writer's wave, D-9665): the one narrowing `rollTargetsOf`, so the seed reads as the default; a
+  // row that cannot be read, or holds a value this build does not know, is unreadable, never the default.
+  at('retiring.automation.rollIdle', store((s) => {
+    const r = s.rollSettings();
+    const t = rollTargetsOf(r);
+    return t !== null ? val(t) : bad(r.kind === 'unreadable' ? r.detail : 'the roll setting holds a value this build does not know');
+  }));
+  for (const p of ['plainAutoMemory', 'coordinatorAdvisor', 'coordinatorAdvisorCap', 'collectLane', 'scopeSweep',
     'paneScopeStop', 'delegationAdopt']) at(`retiring.automation.${p}`, bad(NO_READER));
   for (const p of ['retiring.continuity.renewalMode', 'retiring.continuity.renewalBackstop', 'retiring.testBox.remote']) at(p, bad(NO_READER));
   // The shadow lanes' rows: this build has no reader for them, so the collection is unreadable, never dropped (F11).

@@ -93,7 +93,8 @@ import {
 import { registerOverlordActRoutes } from './coord/overlordActRoutes.js';
 import { SettingsSnapshots, registerSettingsRoutes } from './settings/routes.js';
 import { registerSettingsApplyRoutes } from './settings/applyRoutes.js';
-import type { SettingWriter } from './settings/ports.js';
+import { registerSettingWriters, type SettingWriter } from './settings/ports.js';
+import { rollIdleWriters } from './coord/rollIdleAct.js';
 import { authorityFold } from './coord/overlordAuthority.js';
 import { boxSourceOf, gatherReadings } from './settings/readings.js';
 import { capNow } from './coord/dispatch.js';
@@ -3316,6 +3317,9 @@ export async function buildServer(deps: Deps, bus = new Bus(), watcher?: FleetWa
     snapshots: settingsSnapshots, read: settingsRead });
   // Settings S2 (Task 4): Check and Apply. Each writer wave adds its `registerSettingWriters` line here.
   const settingWriters = new Map<string, SettingWriter>();
+  if (deps.coord !== undefined) {
+    registerSettingWriters(settingWriters, rollIdleWriters({ coord: deps.coord, notice: deps.notifyLog ? notice : undefined, now: () => Date.now() }));
+  }
   registerSettingsApplyRoutes(app, { read: settingsRead, snapshots: settingsSnapshots, writers: settingWriters, gate: accountGate,
     operator: (a) => identity.operator(a), serial: coordRoutes.serial,
     // The journal's fold; a journal that cannot be read folds as no record, and each owner's door re-checks it when it writes.
