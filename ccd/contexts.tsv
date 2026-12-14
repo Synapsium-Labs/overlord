@@ -736,7 +736,7 @@ _ws_reclaim_kept_json	C4
 _ws_tombstone_patch	C4
 _ws_reclaim_pin_absent	C4
 _ws_reclaim_pin_absent_contained	C4
-_ws_claude_tmpdir	C4
+_ws_claude_tmpdirs	C4
 _ws_reclaim_residue	C4
 _ws_reclaim_failed_json	C4
 _ws_reclaim_children_merge	C4

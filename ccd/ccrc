@@ -1099,7 +1099,8 @@ _svc_desktop_refusal() {   # <domain> <plist> [<the job file the caller will rep
       *"$__line"*) ;;
       *) case "${__f##*/}" in   # the real verb per job kind (review 5936 F7)
            app.ccrc.session.*.plist) __how="${__f##*/app.ccrc.session.}"; __how="ccd stop ${__how%.plist}" ;;
-           app.ccrc.ccrc.plist|app.ccrc.ccrc-agent.plist) __how="ccrc uninstall" ;;
+           app.ccrc.ccrc.plist|app.ccrc.ccrc-agent.plist)   # an install excludes its own file (D-9669, review 5951 F13)
+             __how="reinstall the version this box runs (ccrc update --to <the version ccrc version prints> --downgrade --force), which rewrites its own role's job file for $1 (the console's on a server or both box, the agent's on a fleet box); a fleet-role install is still refused by the console's file, and a console install by the agent's, which ccrc uninstall takes away" ;;
            *) __how="no command does, so delete $__f" ;;
          esac
          _SVC_REFUSED_WHY="$2 was not started in $1: $__f admits the desktop, and a desktop login would load it into gui/$UID while this box ran its jobs in $1. Log in at this Mac's desktop (launchd then loads that job in gui/$UID), or take that job file away: $__how"
@@ -4849,16 +4850,16 @@ cmd_doctor() {
     fi
     # D-9668: the closing doctor of an install whose setup step follows (`CCRC_SETUP_NEXT=1`, from install.sh) defers a FAIL
     # of a check that step settles: the check's first FAIL line becomes the one SKIP line, counted as a skip below, which
-    # its cross-checks (exit 3, one SKIP line, no verdict line) hold. `_dr_setup_defers` decides; a FAIL with no FAIL line
-    # of its own (a check that died) is printed as measured.
-    if _dr_setup_defers "$name" "$rc"; then
-      local dline dtext=""
-      while IFS= read -r dline; do
-        case "$dline" in "FAIL $name: "*) dtext="${dline#"FAIL $name: "}"; break ;; esac
-      done <<< "$out"
-      if [[ -n "$dtext" ]]; then
-        out="$(_dr_skip "$name" "measured after the setup step, which runs next: $dtext")"; rc=3
-      fi
+    # its cross-checks (exit 3, one SKIP line, no verdict line) hold. `_dr_setup_defers` decides, by that FAIL's cause; a FAIL
+    # with no FAIL line of its own (a check that died) is printed as measured. The FAIL's remedy goes in the SKIP's detail,
+    # where the doctor's SKIP contract puts what would make it answer (review 5951 F8).
+    local dline dtext="" drem="" dnext=0
+    while [[ "$rc" -eq 1 ]] && IFS= read -r dline; do
+      if [[ "$dnext" -eq 1 ]]; then case "$dline" in "  remedy: "*) drem="${dline#"  remedy: "}" ;; esac; break; fi
+      case "$dline" in "FAIL $name: "*) dtext="${dline#"FAIL $name: "}"; dnext=1 ;; esac
+    done <<< "$out"
+    if [[ -n "$dtext" ]] && _dr_setup_defers "$name" "$rc" "$dtext"; then
+      out="$(_dr_skip "$name" "measured after the setup step, which runs next: $dtext${drem:+ — if it still fails then: $drem}")"; rc=3
     fi
     [[ -z "$out" ]] || printf '%s\n' "$out"
 
@@ -18436,6 +18437,15 @@ cmd_install() {
   # may legitimately not have node yet. (Round-1 review, Important 1; measured
   # on a PATH holding every coreutil and no node.) A box opting in to the private Node with no Node at all fetches it
   # first (`_pn_preflight`, from this tree's pin), so the probe finds it.
+  #
+  # NOT BESIDE THE DESKTOP'S JOBS, asked BEFORE ANYTHING IS WRITTEN (review 5936 F3, D-9639; review 5951 F11: before
+  # `_pn_preflight`, which writes `~/.ccrc/node`): `_inst_units_darwin` decides the same question where it writes the
+  # job file, step six of the spine, after the tree, the bins and the stamp have moved, where a refusal could not say
+  # "nothing was written". Same domain, same file set, same file excluded, so the answer is the same one, and a refused
+  # install (or a refused update's staged install) has changed nothing.
+  if [ "$CCD_OS" = darwin ]; then
+    _inst_desktop_refusal || _ccrc_die "$_SVC_REFUSED_WHY. Nothing on this box was written or changed."
+  fi
   _pn_preflight "${CCRC_HERE%/*}" || _ccrc_die "install: the private Node: $PN_WHY — nothing on this box was changed"
   command -v "$CCRC_NODE" >/dev/null 2>&1 \
     || _ccrc_die "node is required by '$NAME_CCRC install' — it runs ${CCRC_HERE%/*}/deploy/gen-accounts.mjs to write \$HOME/.ccrc/accounts.sh — but is not on PATH. Install Node (this repo's floor is in server/package.json's \"engines\") or put it on PATH, then re-run. Nothing on this box was written or changed."
@@ -18511,13 +18521,6 @@ cmd_install() {
     # (`DARWIN_PYTHON3_PROGRAMS`, server/test/platformFixtures.ts).
     python3 -c 'import os' >/dev/null 2>&1 \
       || _ccrc_die "python3 is required by '$NAME_CCRC install' on macOS — the \$HOME/ccrc flip is one rename(2) through os.replace, and macOS's mv cannot replace a symlink to a directory in one step; no python3 on PATH runs (/usr/bin/python3 is only a stub until the Xcode Command Line Tools are installed). Install them: xcode-select --install. Nothing on this box was written or changed."
-    # NOT BESIDE THE DESKTOP'S JOBS, asked BEFORE THE FIRST STEP (review 5936 F3, D-9639): `_inst_units_darwin` decides
-    # the same question where it writes the job file, which is step six of the spine, after the tree, the bins and the
-    # stamp have moved; a refusal there could not say "nothing was written". Same domain, same file set, same file
-    # excluded, so the answer is the same one, and a refused install (or a refused update's staged install, a spine
-    # that dies before `_inst_tree`, whose box nothing replaced) has changed nothing.
-    _inst_desktop_refusal \
-      || _ccrc_die "$_SVC_REFUSED_WHY. Nothing on this box was written or changed."
   else
     command -v systemctl >/dev/null 2>&1 \
     || _ccrc_die "systemctl is required by '$NAME_CCRC install' — every ccrc service and every ccd session is a systemd --user unit, and this box has no systemctl on PATH. Install/enable systemd, or do not run a fleet on this box. Nothing on this box was written or changed."
@@ -23746,6 +23749,15 @@ cmd_update() {
   # reporting window and before anything is installed. It covers the rollout's per-box update, a rollback's fall-through
   # and restore arm 2's child (`--from restore`, which warns and proceeds).
   _upd_cap_floor_check "$UPD_TREE/build.json" "$UPD_FROM" "$below"
+  # THE DESKTOP REFUSAL, ASKED BEFORE ANYTHING IS CLEARED (D-9669, review 5951 F1). The staged spine asks it too, but
+  # by then this run has taken the record, the step marker and the caps away, and a spine that stops before its first
+  # step reads as one that may have replaced the tree. Asked here, for the recorded role, a refused update keeps them.
+  if [ "$CCD_OS" = darwin ]; then
+    local refuse_role=""
+    if [ -f "$BOX_ENV_FILE" ] && [ -r "$BOX_ENV_FILE" ]; then refuse_role="$(_box_env_value "$BOX_ENV_FILE" CCRC_ROLE)"; fi
+    INST_ROLE="$refuse_role" _inst_desktop_refusal \
+      || _ccrc_die "update: $_SVC_REFUSED_WHY. Nothing on this box was replaced: its completed-install record and capabilities stand"
+  fi
   _upd_phase backing-up
   _upd_backup
   # THE BASELINE (design §10): written after the backup and BEFORE the staged
@@ -32300,6 +32312,10 @@ _uninst_purge() {
   fi
   UNINST_PURGE_KEPT=(${left[@]+"${left[@]}"})
   rm -rf -- "$BOX_BACKUP_ROOT" || _ccrc_die "purging $BOX_BACKUP_ROOT failed"
+  # The session temp root a tmpfs box moved to disk (D-9667, review 5951 F4): nothing ages out what a session wrote there
+  # outside `claude-<uid>/` and `ccrc-testrun-*`, so the purge takes it, and `~/.cache/ccrc` when that leaves it empty.
+  rm -rf -- "$HOME/.cache/ccrc/tmp" || _ccrc_die "purging $HOME/.cache/ccrc/tmp failed"
+  rmdir -- "$HOME/.cache/ccrc" 2>/dev/null || :
   # THE CLOSE CHAIN READS THE LIST: it names each kept name present, and says
   # "inspect it by hand" only for a name outside the list.
   if [ ! -d "$HOME/.ccrc" ]; then

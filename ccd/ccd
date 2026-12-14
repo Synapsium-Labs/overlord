@@ -1072,7 +1072,8 @@ _svc_desktop_refusal() {   # <domain> <plist> [<the job file the caller will rep
       *"$__line"*) ;;
       *) case "${__f##*/}" in   # the real verb per job kind (review 5936 F7)
            app.ccrc.session.*.plist) __how="${__f##*/app.ccrc.session.}"; __how="ccd stop ${__how%.plist}" ;;
-           app.ccrc.ccrc.plist|app.ccrc.ccrc-agent.plist) __how="ccrc uninstall" ;;
+           app.ccrc.ccrc.plist|app.ccrc.ccrc-agent.plist)   # an install excludes its own file (D-9669, review 5951 F13)
+             __how="reinstall the version this box runs (ccrc update --to <the version ccrc version prints> --downgrade --force), which rewrites its own role's job file for $1 (the console's on a server or both box, the agent's on a fleet box); a fleet-role install is still refused by the console's file, and a console install by the agent's, which ccrc uninstall takes away" ;;
            *) __how="no command does, so delete $__f" ;;
          esac
          _SVC_REFUSED_WHY="$2 was not started in $1: $__f admits the desktop, and a desktop login would load it into gui/$UID while this box ran its jobs in $1. Log in at this Mac's desktop (launchd then loads that job in gui/$UID), or take that job file away: $__how"
@@ -7555,8 +7556,10 @@ _ws_slug_residue() {   # project slug -> the $REG-relative basenames the registr
 # an earlier id is about one in 242 million, and refusing would stop every ws-add on a permission fault.
 _ws_slug_leftover() {   # project slug -> the leftovers found, `, `-joined; rc 0 iff any stands
   local id="$1-$2" wt="$WORKTREES_ROOT/$1/$2" tomb p out=""
+  local -a claude=()   # every root's dir, for the path as ccd spells it and as it resolves (review 5951 F7)
+  mapfile -t claude < <(_ws_claude_tmpdirs "$wt"; _ws_claude_tmpdirs "$(_ws_realpath "$wt")")
   tomb="$REG/.reaped/$id.json"   # a read: an existence test, classified in writers-map.test.ts
-  for p in "$tomb" "$HOME/.cc-tmp/$id" "$HOME/.cc-tmp/$id"+* "$(_ws_claude_tmpdir "$wt")" "$(_ws_claude_tmpdir "$(_ws_realpath "$wt")")"; do
+  for p in "$tomb" "$HOME/.cc-tmp/$id" "$HOME/.cc-tmp/$id"+* ${claude[@]+"${claude[@]}"}; do
     [[ ( -e "$p" || -L "$p" ) && ", $out, " != *", $p, "* ]] && out+="${out:+, }$p"
   done
   printf '%s' "$out"; [[ -n "$out" ]]
@@ -26567,9 +26570,14 @@ _tool_adj_env() {   # -> one line of KEY=value assignments for `env`, or nothing
 # directory the reclaim tail removes, so tool scratch that follows TMPDIR
 # (`cdk.out` foremost) dies with the child by construction instead of by a
 # second collector chasing paths. Every other session keeps the box's own
-# TMPDIR: exporting this fleet-wide would move uncollected scratch out of an
-# OS-reclaimed /tmp into $HOME for sessions that have no collector, which is a
-# different spec (§5.2, "Children only").
+# TMPDIR, with one exception: exporting a root fleet-wide would move uncollected
+# scratch out of an OS-reclaimed /tmp into $HOME for sessions that have no
+# collector (§5.2, "Children only"), and since D-9667 a top-level session on a
+# box whose /tmp is a tmpfs does exactly that, to `$HOME/.cache/ccrc/tmp`
+# (`_spawn_session_tmpdir`), because temp in RAM is charged to the session's
+# memory and filled one box's /tmp. ccd-tmp-sweep ages out its `claude-<uid>/`
+# and `ccrc-testrun-*`; other files a session writes there stay until
+# `ccrc uninstall --purge` (review 5951 F4, D-9667's residual).
 #
 # DRIVEN BY THE MARKER, NEVER BY ws-add's ARGV, and read in the one function
 # every spawn path funnels through — `cmd_ws_add`, `cmd_ws_restore`,
@@ -27675,10 +27683,16 @@ _spawn_mode() {   # id -> `new` or `resume`: what a spawn of the row passes Clau
 # NEVER A REFUSAL, `_child_tmpdir`'s rc 2 reason (a supervisor restart that died here would leave no session), so the
 # caller spawns with the box's own TMPDIR. NEVER THROUGH A LINK: a link at the root is refused and its target untouched;
 # `chmod -- 0700` is the ownership check, as `_child_tmpdir`'s is. A quote in the path would break the single-quoted splice.
+# A SPAWN FROM INSIDE A MOVED PANE (review 5951 F3) inherits the moved root as its TMPDIR, so the decider answers that TMPDIR,
+# but tmux starts the pane in the SERVER's environment, which holds the box's own: the line must carry it, so the moved
+# root counts as moved when it is what the decider answers with no TMPDIR. Any other set TMPDIR (a hand one, a child's
+# leaf) and every box whose /tmp is not a tmpfs spawn byte for byte as before.
 _spawn_session_tmpdir() {   # id -> rc 0 + root on stdout | 1 not moved | 2 moved, root unusable (warned)
   local id="$1" root
   root=$(_plat_session_tmpdir)
-  [[ "$root" != "${TMPDIR:-/tmp}" ]] || return 1
+  if [[ "$root" == "${TMPDIR:-/tmp}" ]]; then
+    [[ -n "${TMPDIR:-}" && "$TMPDIR" != /tmp && "$(TMPDIR='' _plat_session_tmpdir)" == "$TMPDIR" ]] || return 1
+  fi
   # shellcheck disable=SC2174  # -m on the deepest directory only is the intent: ~/.cache and ~/.cache/ccrc keep the umask's mode, the root is private
   if [[ "$root" == *"'"* || -L "$root" ]] || ! mkdir -p -m 0700 -- "$root" 2>/dev/null \
      || [[ ! -d "$root" ]] || ! chmod -- 0700 "$root" 2>/dev/null; then
@@ -31310,7 +31324,7 @@ _swap_refuse() {   # id cur target reason restart(0|1) — a swap that cannot ca
     # StartLimitBurst, which is precisely why `_supervised_start` carries a
     # reset-failed. A refusal's restart is a revival too, and needs the same key.
     _svc_reset_failed "claude-session@$id" 2>/dev/null
-    _svc_start "claude-session@$id" 2>/dev/null || { [ "$?" -ne "$_SVC_REFUSED" ] || echo "ccd: warn: $_SVC_REFUSED_WHY" >&2; cmd_ensure "$id"; }
+    _svc_start "claude-session@$id" 2>/dev/null || { _start_refused_say "$?"; cmd_ensure "$id"; }
   fi
   if [[ -n "$hint" ]]; then
     echo "ccd: refusing to swap $id: $reason — it stays on $cur. $hint" >&2
@@ -33332,7 +33346,7 @@ cmd_swap() {   # [--force] [--cross-pool] [--interrupt] id target-wrapper — mo
   local _oc_from=0 _oc_to=0; _is_anthropic_backend "$cur" && _oc_from=1; _is_anthropic_backend "$target" && _oc_to=1
   (( _oc_from == _oc_to )) || _typed_note "$id" moved   # a move between an Anthropic and a non-Anthropic lane: no command typed on the other lane is read by a later stop (§5.7)
   _reg_set "$id" supervised "$(date +%s)"   # the carry may have taken minutes
-  _svc_start "claude-session@$id" 2>/dev/null || { [ "$?" -ne "$_SVC_REFUSED" ] || echo "ccd: warn: $_SVC_REFUSED_WHY" >&2; cmd_ensure "$id"; }
+  _svc_start "claude-session@$id" 2>/dev/null || { _start_refused_say "$?"; cmd_ensure "$id"; }
   # Optional user notification (swap kills any attached remote session — give them a ping).
   # Drop an executable ~/.cc-sessions/notify.sh taking the message as its LAST argument (the models
   # step passes a leading --push; curl to a Discord webhook / ntfy topic / anything); absent hook = silent.
@@ -39506,12 +39520,17 @@ _ws_reclaim_pin_absent_contained() {   # `_ws_reclaim_pin_absent`'s body, run un
   return 0
 }
 
-# Claude Code's per-directory temp dir for a path: `${TMPDIR:-/tmp}/claude-<uid>/` plus the path with
-# `/` turned into `-` (`ccd/ccd-tmp-sweep`'s header states the layout). One derivation, read by the
-# residue probe below and by `_ws_slug_leftover`; `CCD_RECLAIM_RESIDUE_ROOT` overrides the root for
-# the test harness only.
-_ws_claude_tmpdir() {   # path -> the temp dir Claude Code keys on it, on stdout
-  printf '%s/%s' "${CCD_RECLAIM_RESIDUE_ROOT:-$(_plat_session_tmpdir)/claude-$(id -u)}" "${1//\//-}"   # D-9667: the box's own temp root, the platform layer's one decider
+# Claude Code's per-directory temp dirs for a path: `<temp root>/claude-<uid>/` plus the path with `/` turned into `-`
+# (`ccd/ccd-tmp-sweep`'s header states the layout). One derivation, read by the residue probe below and by
+# `_ws_slug_leftover`. TWO ROOTS WHEN THEY DIFFER (D-9667, review 5951 F7): the platform layer's decider's (a tmpfs
+# box's sessions write under the disk root) and `${TMPDIR:-/tmp}`'s, where a session started before the update, or by
+# a ccd running under the box's own TMPDIR, wrote. `CCD_RECLAIM_RESIDUE_ROOT` overrides both for the test harness only.
+_ws_claude_tmpdirs() {   # path -> each temp dir Claude Code may key on it, one per line
+  local key="${1//\//-}" a b
+  if [[ -n "${CCD_RECLAIM_RESIDUE_ROOT:-}" ]]; then printf '%s/%s\n' "$CCD_RECLAIM_RESIDUE_ROOT" "$key"; return 0; fi
+  a="$(_plat_session_tmpdir)/claude-$(id -u)"; b="${TMPDIR:-/tmp}/claude-$(id -u)"
+  printf '%s/%s\n' "$a" "$key"
+  [[ "$b" == "$a" ]] || printf '%s/%s\n' "$b" "$key"
 }
 
 _ws_reclaim_residue() {   # workdir -> bytes under the harness's path-keyed temp dir for it, 0 when
@@ -39526,21 +39545,26 @@ _ws_reclaim_residue() {   # workdir -> bytes under the harness's path-keyed temp
   # bounded claim into a measurement. `CCD_RECLAIM_RESIDUE_ROOT` overrides the
   # root for the test harness only.
   #
-  # THE DEFAULT ROOT IS THE BOX'S OWN, not the child's: `${TMPDIR:-/tmp}/claude-<uid>`,
-  # the exact derivation `ccd-tmp-sweep`'s own `ROOT=` line uses (`ccd/ccd-tmp-sweep`).
+  # THE DEFAULT ROOTS ARE THE BOX'S OWN, not the child's: the platform layer's decider's
+  # `claude-<uid>` (D-9667, the root `ccd-tmp-sweep` asks for) and, where it differs,
+  # `${TMPDIR:-/tmp}/claude-<uid>` (`_ws_claude_tmpdirs`). Both are measured and summed;
+  # one that cannot be measured makes the answer `null`, never a part sum (review 5951 F7).
   # Claude Code's scratch FOLLOWS the session's TMPDIR (child-reclamation ledger,
   # Measurement (a)): a child spawned with `_child_tmpdir`'s TMPDIR keeps it under its
   # own `$HOME/.cc-tmp/<id>/claude-<uid>/`, which dies with that root. What lands here
   # is the scratch of a child spawned WITHOUT that TMPDIR (`_child_tmpdir`'s rc 2), under
-  # whatever TMPDIR the ccd process runs under, so this is the root to measure (D-5888).
+  # whatever TMPDIR the ccd process runs under, so those are the roots to measure (D-5888).
   # Non-child sessions (rc 1) land here too, but ws-reclaim never measures them. A bare
   # `/tmp/claude-$(id -u)` measured nothing on a box whose TMPDIR points elsewhere —
   # macOS scan, mail 2375.
-  local d b
-  d=$(_ws_claude_tmpdir "$1")
-  _ws_reclaim_absent "$d"; case $? in 0) echo 0; return 0 ;; 2) echo null; return 0 ;; esac
-  b=$(_ws_gc_bytes "$d")
-  if [[ "$b" =~ ^[0-9]+$ ]]; then echo "$b"; else echo null; fi
+  local d b sum=0
+  while IFS= read -r d; do
+    _ws_reclaim_absent "$d"; case $? in 0) continue ;; 2) echo null; return 0 ;; esac
+    b=$(_ws_gc_bytes "$d")
+    [[ "$b" =~ ^[0-9]+$ ]] || { echo null; return 0; }
+    sum=$((sum + b))
+  done < <(_ws_claude_tmpdirs "$1")
+  echo "$sum"
 }
 
 # WHETHER A FAILURE WAS PRINTED PAST THE ACT'S BREADCRUMB (spec §5.6, §7 item 6):

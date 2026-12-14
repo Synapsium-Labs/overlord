@@ -88,6 +88,7 @@ a FAIL). Step 9 runs the setup step; step 10 the final doctor. Run 49184357671's
   to the spawn line's environment, beside `CCRC_SESSION_TMPDIR`. A root that cannot be made warns and spawns as today
   (never a refusal: the `_child_tmpdir` rc 2 reason). On every other box the spawn line is byte for byte today's.
 - [x] `_ws_claude_tmpdir`: its default root is `$(_plat_session_tmpdir)/claude-<uid>` (the box's own, as its comment says).
+  Review 5951 F7 renamed it `_ws_claude_tmpdirs`: it lists `${TMPDIR:-/tmp}`'s root as well where the two differ.
 - [x] `ccd ws-audit --session-tmp`: prints the decided root, one line, read-only. No new verb.
 - [x] `ccd-tmp-sweep`: when neither `CCD_TMP_SWEEP_ROOT` nor `TMPDIR` is set, it sets `TMPDIR` from
   `ccd ws-audit --session-tmp` before computing `ROOT`, so its population and its "strictly inside `/tmp` or `$TMPDIR`"
@@ -165,11 +166,30 @@ Numbers D-9667 to D-9669 were issued to this wave by the coordinator.
     guards. `~/.cache` is the user's own cache directory, on the home filesystem the doctor already measures.
   - **What does not change:** a box whose `/tmp` is not a tmpfs (every fleet box measured so far, and every Mac); a set
     `TMPDIR`, which always wins; a child's `~/.cc-tmp/<id>`; the doctor's thresholds; the L0 table's strings.
+  - **Both roots (review 5951 F2, F3, F7):** where the decided root and `/tmp`'s differ, the sweep's dead pass and its
+    test-run arm walk both, an absent moved root no longer ends the pass, the residue probe sums both (or answers
+    unmeasured, never a `0` for a root it did not look at), `_ws_slug_leftover` names a leftover under either, and the
+    doctor keeps `/tmp/claude-<uid>` in view while it stands. A spawn from inside a moved pane puts `TMPDIR` on the
+    pane's line, because tmux starts the pane in the server's environment.
+  - **What changes on update (review 5951 F5):** an installed tmpfs box moves new spawns, the residue root, the sweep's
+    root and the doctor's measurement at the update, with no opt-in, because D8 and D12 do not cover temp roots.
   - **Residual:** the agent's `disk` op still resolves `claude-tmp` from its own environment, so on a tmpfs box it names
     `/tmp`. It alarms on percent only, and the moved root sits on the home filesystem, which the `home` row measures.
+  - **Residual (review 5951 F4):** on a tmpfs box, files a session writes through `mktemp` or another tool that honours
+    `TMPDIR`, outside `claude-<uid>/` and `ccrc-testrun-*`, are not aged out. They sit on disk until
+    `uninstall --purge`, which removes `~/.cache/ccrc/tmp`; Claude Code's own `claude-<uid>` is the bulk. An age-based
+    collector for the rest is a later wave's row.
+  - **Residual (review 5951 F12):** only the root's last component is tested for a link, so a link at `~/.cache` or
+    `~/.cache/ccrc` is followed; nothing checks that `~/.cache` itself is off RAM (the doctor measures the root's mount);
+    and the root is decided again at every spawn, with nothing recording it. The single-user threat model is why this
+    is accepted.
 - **D-9668** (`closing-doctor-defers-setup-owned-checks`). `ccrc install`'s closing doctor, run by `install.sh` before
   the setup step, prints `SKIP` for a FAIL of `git_email`, `credentials` or `graphify-path`, and only when
   `install.sh` says the setup step follows (`CCRC_SETUP_NEXT=1`). The final doctor and every other doctor are unchanged.
+  - **By cause (review 5951 F8):** only the FAIL the next step cures is deferred: the git email unset, Claude not
+    signed in, and the engine off a fresh Mac's PATH (D-9641). Any other FAIL of those checks (git or node not on PATH,
+    an invalid declared credential path, no engine at all) keeps its FAIL and its remedy. A deferred line carries the
+    FAIL's remedy in its detail, since a `SKIP` has no remedy line.
 - **D-9669** (`desktop-console-only-mac-moves-to-user`). Wave 13's exclusion ("the file about to be replaced is not
   counted") moves a desktop-installed Mac whose only ccrc job file is the console's to `user/<uid>` on an install or
   update over ssh. The box does not stay the desktop's, as wave 13's plan and comments said. That is the behaviour this
@@ -178,3 +198,8 @@ Numbers D-9667 to D-9669 were issued to this wave by the coordinator.
     line stands, no longer while any ccrc job file stands. A file without that line cannot run in `user/<uid>`, so it
     does not hold that record. That is what lets update's restore arm 3 clear the record when it puts a desktop-era
     console job file back, so the record never names `user` beside a file that only the desktop loads.
+  - **Asked first (review 5951 F1, F11, F13):** an update asks the refusal, for the recorded role, before it clears the
+    completed-install record, the step marker and the caps, so a refused update keeps all three and says nothing was
+    replaced. An install asks it before the private Node is fetched. Its way out for the console's or the agent's own
+    job file is to reinstall the running version through the update verb the doctor's hint names, since an install
+    rewrites its own role's file; the other role's file still refuses, and uninstall takes that one away.
