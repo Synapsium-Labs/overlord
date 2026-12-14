@@ -120,6 +120,11 @@ after both and was still red by behaviour, because no lane code existed yet.
 - In step 0, the import lines of `planRoutes.ts` were edited with `sed -i`, not with the file tools.
 - In U1-4, a subagent rewrote the decide test's imports with a Python script and appended to `unattended.ts` with a
   shell heredoc. The content was reviewed afterwards.
+- The run/session census (`run-session-census.test.ts`) was not among the guards run before the first push, and the
+  PR's first fast run was red on it: the lane added three mail-recipient tests (one more `m.toId === input.sessionId`
+  in `stall.ts`, for `stallSelfNoticeAt`, and two `d.toId === c.sessionId` in `coord/unattended.ts`). None reads a run.
+  The fix names them in `NOT_BINDING_SITES` with their reasons, as the census's other mail-recipient rows are; the
+  file's holder agreed to the hunk before it was made.
 
 ## Mutants
 
