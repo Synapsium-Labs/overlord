@@ -76,7 +76,7 @@ describe('autoStartLastFailureOf: what the latest failed start was', () => {
 
   it('an unmeasured-only failure: no property failed, and the unmeasured ones are named as unmeasured', () => {
     const e = sandbox.expectedSurfaceOf('overlord', FIXTURE_OWN_LISTS)!;
-    const props = sandbox.sandboxVerdict(e, heldReport(e), { kind: 'project', project: e.project }).properties
+    const props = sandbox.sandboxVerdict(e, heldReport(e), { kind: 'measured', project: e.project }).properties
       .map((p) => p.property === 'skills' ? { ...p, state: 'unmeasured' as const, detail: 'the own lists were not measured' } : p);
     expect(autoStartLastFailureLine(autoStartLastFailureOf(attempt('overlord-sandbox-unmet'), { sandbox: props, create: null })!))
       .toBe(`The latest start (${ID}) failed the sandbox check: skills unmeasured: the own lists were not measured.`);
@@ -87,7 +87,7 @@ describe('autoStartLastFailureOf: what the latest failed start was', () => {
     expect(unread).toStrictEqual({ kind: 'sandbox', sessionId: ID, report: { read: false } });
     expect(autoStartLastFailureLine(unread)).toBe(`The latest start (${ID}) failed the sandbox check; its report could not be read again.`);
     const e = sandbox.expectedSurfaceOf('overlord', FIXTURE_OWN_LISTS)!;
-    const allHeld = sandbox.sandboxVerdict(e, heldReport(e), { kind: 'project', project: e.project }).properties;
+    const allHeld = sandbox.sandboxVerdict(e, heldReport(e), { kind: 'measured', project: e.project }).properties;
     expect(allHeld.every((p) => p.state === 'held')).toBe(true);
     expect(autoStartLastFailureLine(autoStartLastFailureOf(attempt('overlord-sandbox-unmet'), { sandbox: allHeld, create: null })!))
       .toBe(`The latest start (${ID}) failed the sandbox check; read again now, its report holds every property.`);
