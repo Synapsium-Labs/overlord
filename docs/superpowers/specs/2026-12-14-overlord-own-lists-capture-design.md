@@ -293,6 +293,33 @@ This section says how each wave proves itself.
 - Live: the first own-lists row appears on the builds read for the fleet's build, and the operator's next Start settles
   or names its extras.
 
+## 10. Promise delta
+
+This repository's review judge requires the block below in every spec. This spec ships no behaviour.
+
+```promise-delta
+none - a design spec that ships no behaviour; its build pull requests carry any Promise change
+```
+
+## 11. Departures from the brief, for the ledger
+
+This section records, by slug, where the findings differ from what the brief assumed. The brief asked for them in a
+separate task note. The review judge refuses a new spec's pull request that holds any file besides the spec, so they
+live here instead (slug `task-note-folded-into-spec`). No deviation number was taken: the wave's allocated block stays unused.
+Base: main `fd938dae94`.
+
+| Slug | The brief said | What was found |
+|---|---|---|
+| `overlord-setting-sources-is-project` | The Overlord runs with `--setting-sources project,local` | Its profile pins `project` only (`shared/fleetRoles.ts`, both surfaced roles); `project,local` is the Kit live compose's. Section 5 uses the real value |
+| `no-per-name-source-in-the-listing` | Provenance might come per name from the start report | `skill_listing` carries no per-name source; `agent_listing_delta` marks built-in agent types only inside an account's session, which review 3325 F4 ruled out (section 4.1) |
+| `capture-home-empty-but-unasserted` | The capture home is set up by ccrc | Empty by construction, but nothing asserts it, parents and managed settings go unchecked, and no `--setting-sources` is passed. The recipe adds the check and fails closed (section 3) |
+| `gated-bundled-skills-unmeasurable-on-the-box` | (not asked) | A capture has no account, so it cannot list account-gated bundled skills. The first Start after wave 3 measures it, fail closed (section 6) |
+| `own-lists-keyed-by-digest-too` | The table is keyed by build | Keyed by build and profile digest, so a profile change captures again by itself (section 4.3) |
+| `task-note-folded-into-spec` | A task note under the programme folder | Folded into this section, because the judge's rule for a new spec's pull request allows the spec alone |
+
+For the ledger's row `own-lists-list-no-build`: the "queued capture inventory" it names is this design, and it also
+answers review 3346 F7 (a new build needs no ccrc release).
+
 ## Where things stand
 
 ### Agreed
