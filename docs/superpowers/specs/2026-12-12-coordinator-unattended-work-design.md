@@ -1,6 +1,6 @@
 # Coordinator unattended work: renewal keeps momentum, a turn-close check and a stall-watch lane
 
-**Spec** · 2026-12-12 · Status: Approved (revision 2, by the operator on 2026-12-13; Q1 to Q4 and Q6 ruled, Q5 under discussion) · Owner: the coordinator · Linear: none · Related:
+**Spec** · 2026-12-12 · Status: Approved (revision 2, by the operator on 2026-12-13; Q1 to Q4 and Q6 ruled; Q5 ruled 2026-12-14) · Owner: the coordinator · Linear: none · Related:
 [coordinator autonomy](2026-11-09-coordinator-autonomy-default-design.md),
 [worker stall watch](2026-09-29-worker-stall-watch-design.md),
 [stall watch settings](2026-10-05-stall-watch-settings-design.md),
@@ -47,7 +47,7 @@ Plans must be able to say what is ready (§12). An acceptance measure for resump
 
 The reader must check §1.3 (the diagnosis), §9 and §10 (what changes for renewal and compaction), and "Where things
 stand": the operator approved revision 2 on 2026-12-13 and ruled Q1 to Q4 and Q6; Q1 departs from the recommendation
-(every plan fully phased, §3.2 and §12.1), and Q5 is still under discussion. Q4 amends the approved Overlord spec.
+(every plan fully phased, §3.2 and §12.1). Q5 was ruled on 2026-12-14: record both facts, gate on neither. Q4 amends the approved Overlord spec.
 
 ## 1. Context
 
@@ -2123,7 +2123,7 @@ Each decision is marked Agreed when it follows from a ruling or from the code, a
 | D15 | A step-scoped dependency (Q2); amended in revision 2 | carry to a later phase only; a block that names a ticket; a new per-ticket `after` field | recommend: a block that names a ticket, one optional column on the call record, and the only record besides a carry that says "this waits" (§12.2) | Ruled as recommended (operator, Q2, item 1147) |
 | D16 | Layer 1's home (Q3); amended in revision 2 and in its review round 1 | references only; clauses 7 and 19 reworded with growth and a ratchet change; clauses 7 and 19 reworded byte for byte neutral; a new clause 26 | recommend: clauses 7 and 19 reworded byte for byte neutral (option C, measured +0 and +0), the procedure in references, because a compaction keeps only the contract and C moves no ratchet; option B (+47, a raise to 16,992 and a list that widens R4 and R5) only as the fallback (§5.3, Table 6b) | Ruled: option C (operator, Q3, item 1148) |
 | D17 | Compaction or renewal first for a coordinator (Q4) | keep C39; compaction first with renewal for hard triggers and a failed probe; compaction first behind a health gate | recommend: compaction first, the compact point 10 points below the hard cap, `two-compactions` and `compaction-refused` off the coordinator's rows; amends the Overlord spec (§9.1, §9.5) | Ruled as recommended (operator, Q4, item 1144) |
-| D18 | The health gate on compaction (Q5) | gate on history and the graph card; gate on history only; record, do not gate | recommend: record both facts on every compaction, gate on neither: a compaction never loses more than a renewal, and measured, the gate would be shut (§9.4) | Open: the operator asked to discuss it first (item 1145) |
+| D18 | The health gate on compaction (Q5) | gate on history and the graph card; gate on history only; record, do not gate | recommend: record both facts on every compaction, gate on neither: a compaction never loses more than a renewal, and measured, the gate would be shut (§9.4) | Ruled 2026-12-14 (item 1145): record both, gate on neither |
 | D19 | Soft renewals while ready work waits | no wait; every soft row waits; chosen rows wait, bounded | `wave-boundary` and `new-install` wait while an unattended episode is open and stands ready (`standsReady`: its step-side word is null; a coordinator-side word, `renewing`, `busy` and `limit` included, defers the nudge and never the count; review rounds 3 and 4), at most 2 hours, read before the on-schedule early start; `probe-failed` and the hard rows never wait (§9.2) | Agreed (judgement; follows the brief) |
 | D20 | Where the next steps live | in the first prompt's text; in the handover mail; a card section | the card's last section, assembled by the server from `resume`, threads, notes and the ready list, on every card, never trimmed by rank (§10.1) | Agreed (judgement; follows the brief) |
 | D21 | The handover note and its ask | unchanged; a `resume` field only; `resume` and a reworded ask | both: `resume` (500 characters, optional on the wire), and a coordinator ask that names the check and says the work continues (§10.2) | Agreed (judgement; follows the brief) |
@@ -2378,18 +2378,20 @@ none - a design spec that ships no behaviour; its build pull requests carry any 
   - **Q6:** the resumption targets as recommended: resume after a renewal no worse than after a compaction, and turns
     ended with ready work halved within two weeks of the momentum waves; either may be set again after U6's first
     readings (D25).
+- **Q5, ruled 2026-12-14** (item 1145, under the operator's delegation of that day; the operator may overturn it):
+  record on every compaction whether the history store steered and whether the graph card was served, and gate
+  compaction on neither (D18, §9.4). The reason: measured, W3 steering wrote 0 of 706 compactions in a week, the graph
+  card served 45, and no server reading of either exists, so a gate would stay shut and take compaction first away
+  from coordinators; and a compaction loses no more than a renewal does. Wave C1 is unblocked.
 
 ### Waiting on you
 
-- **Q5. Gate compaction on the history store and the graph card? (D18)** The operator asked to discuss it before
-  ruling (item 1145, 2026-12-13). Only wave C1 waits on it.
-  - **Recommended:** record both on every compaction, gate on neither. A compaction never loses more than a renewal,
-    and both reach the same history.
-  - **Against the gate:** W3 steering wrote 0 of 706 compactions in a week, the graph card served 45, and no server
-    reading of either exists, so the gate would stay shut until a new reading lands.
+Nothing.
 
 ### Later
 
+- **A health gate on compaction** (Q5's follow-up). If a later reading shows compactions losing context the history
+  store or the graph card would have kept, a gate comes back as a new question.
 - **Queued runs.** A `planned` run that holds a ticket and is not blocked is also a step nobody moves. But
   open-before-close (wave N+1 opened while wave N is in review) makes most of them dependent. It comes back when the
   shadow record shows how many episodes it would add.
