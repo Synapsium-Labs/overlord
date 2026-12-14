@@ -284,9 +284,12 @@ const OTHERS = (): ReturnType<typeof run>[] => [run('test (agent)'), run('test (
 
 /** Read 5 judges only the newest run of each required name. GitHub's unfiltered check-runs list answers the latest run
  *  per check SUITE, so one head with several suites of `ci` lists every older suite's run beside the newest. The newest
- *  is the greatest `started_at`, a queued run (no `started_at`) ranking newest, and the higher `id` breaks a tie. Each
- *  fixture lists the run the fix keeps FIRST, so a mutant that ignores the order or the tie-break and takes the last of
- *  the runs it compares keeps the other one. */
+ *  is the greatest `started_at`, a queued run (no `started_at`) ranking newest, and the higher `id` breaks a tie. GitHub
+ *  promises no order for the list, so the cases list the run the fix keeps in both places: FIRST in most, so a mutant
+ *  that takes the last listed run keeps the other one, and LAST in two, so a mutant that takes the first listed run
+ *  does. Two cases let `started_at` and `id` disagree (a rerun of failed jobs copies its passing jobs with their
+ *  original `started_at` and a higher `id`), so a key that ranks by `id` first picks the wrong run; and two let another
+ *  App's newer run stand beside a name pinned to one App, so the App filter must run before the newest is chosen. */
 const NEWEST_RUN: Case[] = [
   ['two suites of one name, the older red and the newer green: the newest run decides, and it passes', with_(measured, {
     checkruns: runs(at(run('test (server)'), 2, T2), at(run('test (server)', 'failure'), 1, T1), ...OTHERS()) }),
@@ -303,6 +306,26 @@ const NEWEST_RUN: Case[] = [
   ['two runs of one name started at the same second: the higher id is the newer, and it passes', with_(measured, {
     checkruns: runs(at(run('test (server)'), 7, T2), at(run('test (server)', 'failure'), 5, T2), ...OTHERS()) }),
     'ROUTE Q method=squash admin=never strict=no'],
+  ['the lower id started later and passed, the higher id started earlier and failed: started_at decides, and it passes',
+    with_(measured, { checkruns: runs(at(run('test (server)'), 10, T2), at(run('test (server)', 'failure'), 11, T1),
+      ...OTHERS()) }), 'ROUTE Q method=squash admin=never strict=no'],
+  ['the lower id started later and failed, the higher id started earlier and passed: started_at decides, and it is red',
+    with_(measured, { checkruns: runs(at(run('test (server)', 'failure'), 10, T2), at(run('test (server)'), 11, T1),
+      ...OTHERS()) }), 'RED test (server) [github-actions]'],
+  ['the newer red run listed LAST, after the older green: the newest run decides wherever it is listed, and it is red',
+    with_(measured, { checkruns: runs(at(run('test (server)'), 1, T1), at(run('test (server)', 'failure'), 2, T2),
+      ...OTHERS()) }), 'RED test (server) [github-actions]'],
+  ['a queued run listed LAST, after an older green: it ranks newest wherever it is listed, so the name waits',
+    with_(measured, { checkruns: runs(at(run('test (server)'), 1, T1), at(run('test (server)', null, 'queued'), 2, null),
+      ...OTHERS()) }), 'WAIT pending: test (server)'],
+  ['a name pinned to the Actions App: its older success counts, and another App\'s newer failure is not its run',
+    with_(measured, { checkruns: runs(at(run('test (server)'), 1, T1),
+      at(run('test (server)', 'failure', 'completed', OTHER_APP), 2, T2), ...OTHERS()) }),
+    'ROUTE Q method=squash admin=never strict=no'],
+  ['a name pinned to the Actions App: its older red counts, and another App\'s newer success does not hide it',
+    with_(measured, { checkruns: runs(at(run('test (server)', 'failure'), 1, T1),
+      at(run('test (server)', 'success', 'completed', OTHER_APP), 2, T2), ...OTHERS()) }),
+    'RED test (server) [github-actions]'],
 ];
 
 const CHECKS: Case[] = [
