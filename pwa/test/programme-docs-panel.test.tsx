@@ -25,7 +25,9 @@ import {
   DOC_SECTION_SLUGS, DOC_SECTION_WORDS, type DocsFailureBody, type DocsProgrammeEntry, type DocsProgrammeOk, type DocsProgrammeResponse,
 } from '../../shared/docs';
 import type { DocsProgrammeAnswer } from '../src/docs/failures';
-import { ProgrammeDocsPanel, useProgrammeKeyDocs, type KeyDocsReader } from '../src/ledgers/ProgrammeDocsPanel';
+import { api } from '../src/lib/api';
+import { ProgrammeDocsPanel } from '../src/ledgers/ProgrammeDocsPanel';
+import { useProgrammeKeyDocs, type KeyDocsReader } from '../src/ledgers/useProgrammeKeyDocs';
 import { FOLDS_KEY, foldsFor, rememberFold } from '../src/ledgers/workTreeFolds';
 import type { KeyDocsRead } from '../src/ledgers/programmeDocsWords';
 import { DocsDrawerOpenerContext } from '../src/session/docsDrawerOpener';
@@ -73,6 +75,13 @@ describe('the read hook', () => {
     rerender({ project: 'project-a', ready: true, epoch: 0, slug: 'prog-a' });
     expect(reader).toHaveBeenCalledTimes(1);
     expect(reader).toHaveBeenCalledWith('project-a', 'prog-a');
+  });
+
+  it('with no reader handed in, reads through the Docs reader\'s own client at the default view (wave 242 characterization)', async () => {
+    const programme = vi.spyOn(api.docs, 'programme').mockResolvedValue(ok([SPEC]));
+    const { result } = renderHook(() => useProgrammeKeyDocs({ slug: 'prog-a', project: 'project-a', ready: true, epoch: 0 }));
+    await waitFor(() => expect(result.current.s).toBe('shown'));
+    expect(programme.mock.calls).toEqual([['project-a', 'prog-a', null]]);
   });
 
   it('reads again on a new epoch (the screen\'s Refresh), keeping the last answer drawn until the new one arrives', async () => {

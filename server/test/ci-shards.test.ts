@@ -22,6 +22,7 @@ import {
   toMatrix,
   PROFILES,
   serverProfile,
+  shardLowerBound,
 } from '../../.github/ci/shards.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -93,6 +94,7 @@ describe('PROFILES', () => {
   it('matches the contract exactly', () => {
     expect(PROFILES).toEqual({
       linux: { targetMs: 240_000, min: 1, max: 12, workers: 2, defaultMs: 5000 },
+      linuxFull: { targetMs: 600_000, min: 1, max: 24, workers: 2, defaultMs: 5000 },
       linuxFast: { targetMs: 120_000, min: 1, max: 12, workers: 2, defaultMs: 5000 },
       macosSelected: { targetMs: 900_000, min: 1, max: 2, workers: 2, defaultMs: 5000, scale: 1.6 },
       macosFull: { targetMs: 900_000, min: 1, max: 20, workers: 2, defaultMs: 5000, scale: 1.6 },
@@ -208,6 +210,45 @@ describe('the macOS plan packs by macOS durations where they are known (D-9360)'
       expect(planMacosShards(files, linux, null, profile)).toEqual(planShards(files, linux, profile));
       expect(planMacosShards(files, null, null, profile)).toEqual(planShards(files, null, profile));
     }
+  });
+});
+
+describe('linuxFull: the full suite over 24 shards (fast-merge plan task 2.1)', () => {
+  // About 531 file-minutes, the suite's size on 2026-12-04: 1,062 files of 30 s.
+  const files = Array.from({ length: 1062 }, (_, i) => `server/test/f${String(i).padStart(4, '0')}.test.ts`);
+  const durations = Object.fromEntries(files.map((f) => [f, 30_000]));
+
+  it('a full plan of the suite takes 24 shards, where the old profile capped it at 12', () => {
+    expect(planShards(files, durations, PROFILES.linuxFull)).toHaveLength(24);
+    expect(planShards(files, durations, PROFILES.linux)).toHaveLength(12);
+  });
+
+  it('serverProfile answers linuxFull for every full plan, whatever the event, and linux for a selected one', () => {
+    for (const event of ['pull_request', 'merge_group', 'push', 'schedule', 'workflow_call', 'workflow_dispatch', '']) {
+      expect(serverProfile(event, undefined, 'full'), event).toBe(PROFILES.linuxFull);
+      expect(serverProfile(event, undefined, 'selected'), event).toBe(PROFILES.linux);
+      expect(serverProfile(event, undefined), event).toBe(PROFILES.linux);
+    }
+  });
+
+  it("a full dispatch at 4 workers keeps linuxFull's worker slots on half the runners", () => {
+    expect(serverProfile('workflow_dispatch', '4', 'full')).toEqual({ ...PROFILES.linuxFull, workers: 4, max: 12 });
+    expect(serverProfile('workflow_dispatch', '2', 'full')).toBe(PROFILES.linuxFull);
+  });
+});
+
+describe('shardLowerBound: the longest file, which no shard count can beat (fast-merge plan task 2.2)', () => {
+  it('names the longest known file and its time; a file with no time costs the median, as the plan packs it', () => {
+    const files = ['server/test/a.test.ts', 'server/test/b.test.ts', 'server/test/c.test.ts', 'server/test/new.test.ts'];
+    expect(shardLowerBound(files, { 'server/test/a.test.ts': 9_000, 'server/test/b.test.ts': 90_000, 'server/test/c.test.ts': 30_000 }, PROFILES.linuxFull))
+      .toEqual({ file: 'server/test/b.test.ts', ms: 90_000 });
+  });
+
+  it('ties go to the path that sorts first; no times at all, or no files, give no bound', () => {
+    expect(shardLowerBound(['server/test/z.test.ts', 'server/test/y.test.ts'], { 'server/test/z.test.ts': 5, 'server/test/y.test.ts': 5 }, PROFILES.linuxFull))
+      .toEqual({ file: 'server/test/y.test.ts', ms: 5 });
+    expect(shardLowerBound(['server/test/a.test.ts'], null, PROFILES.linuxFull)).toBeNull();
+    expect(shardLowerBound([], {}, PROFILES.linuxFull)).toBeNull();
   });
 });
 

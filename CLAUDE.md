@@ -198,6 +198,8 @@ real values: `deploy/reference-fleet.md` (gitignored).
   preflight, no actor added. So does — UNATTENDED — a `server`/`both` Linux box's `ccrc-update-watchdog.timer`,
   whose `ccrc rollback --from watchdog` sweeps that box's supervisors with no human in the loop, by either route
   (design 2026-09-20 §11: R1 inherited, never re-argued). The gate-failure restore (`--from restore`) never sweeps.
+- **`deploy/ci-runners/` is the operator's** (fast-merge spec §15.9): applied, rebuilt and destroyed by the operator
+  only, from their own shell, never by a session; no session reads the runners' SSM parameters or the App's key.
 - **In tests, use FIXTURE HOMEs only — never run `ccd` or `ovd` against the live `$HOME`.** `HOME` is the single isolation
   boundary the whole ccd suite relies on. Harness: `makeCcdHarness(prefix)` (`server/test/ccdWsHelpers.ts`);
   cleanup in `tmpHelpers.ts`, inside one per-run `$TMPDIR/ccrc-testrun-*` parent that teardown or a signal removes at once and a later run under
@@ -405,6 +407,10 @@ generated value is never hand-edited, and the contrast gate rules on the result 
   gate; never a pull request's). **A promotion to `stable`** needs such a green `full-suite` on the commit:
   `release-stable.yml`'s `gate` finds one or runs `ci.yml` in full mode first. So a green PR proves its fast checks,
   not the whole suite; the merge queue runs the whole Linux suite before a merge, and the daily run and the stable gate catch the rest.
+  **Spot runners** (fast-merge spec §15.8): the queue's jobs run on ephemeral arm64 spot runners on AWS only when the
+  repository variable `CI_POOL_EVENTS` names their event (unset or `[]`, the default, keeps every job hosted, and `[]` is
+  the way back); a queue group that runs the whole suite stays hosted, and a pull request's job is refused there before
+  its first step (spec §15.1). `ci-pool-routing.test.ts` evaluates the one routing expression.
 - **Node floor `>=22.16.0`, identical across the three engines**, pinned by `server/test/node-floor.test.ts`
   (server-only; CI's `node-floor` job runs it on exactly 22.16.0). Two reasons: `server/src/coord/db.ts` imports
   `node:sqlite` unconditionally (below 22.13 the server fails to boot), and below 22.16 that `node:sqlite` has no

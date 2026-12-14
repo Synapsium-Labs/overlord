@@ -160,8 +160,12 @@ function BrowserSwitchRow({ entry, view }: { entry: SessionMenuEntry; view: Sess
   );
 }
 
-export function OverviewDoorsSection({ view }: { view: SessionHeaderView }): ReactNode {
-  const doors = overviewDoors(view.menu);
+export function OverviewDoorsSection({ view, programmeDocs = false }: {
+  view: SessionHeaderView;
+  /** The card draws the programme's Docs section (wave 242), so the Docs door gives way to it (`overviewDoors`). */
+  programmeDocs?: boolean;
+}): ReactNode {
+  const doors = overviewDoors(view.menu, programmeDocs);
   const browser = view.menu.find((e) => e.id === OVERVIEW_SWITCH_ID);
   const acts = overviewActs(view.menu);
   if (doors.length === 0 && browser === undefined && acts.length === 0) return null;

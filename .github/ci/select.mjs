@@ -24,7 +24,7 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { readMap, FAILED_UNDER_TRACE } from './testmap.mjs';
 import { readChanges, liveTestFiles, unsafeTestPaths, gitExistsAt, selectTests, gitStaleChanges, selectIgnoringUncertainty, uncertainTests, vitestFollows, RULE_NAMES } from './select-tests.mjs';
-import { planMacosShards, planShards, planTraceBatch, toMatrix, PROFILES, serverProfile } from './shards.mjs';
+import { planMacosShards, planShards, planTraceBatch, toMatrix, PROFILES, serverProfile, shardLowerBound } from './shards.mjs';
 import { queueScope } from './reach.mjs';
 
 /** @typedef {import('./testmap.mjs').TestMap} TestMap */
@@ -89,6 +89,19 @@ export function decideMode({ event, inputMode, fullGreen, queueDocsOnly = false 
     return { tests: 'none', trace: 'rebuild', skip: false };
   }
   return { tests: 'full', trace: 'none', skip: false };
+}
+
+/**
+ * The routing's one input from the plan (fast-merge spec §15.8, D-9683): `full` for a merge-queue group whose plan runs
+ * the whole suite, which stays on hosted runners, and `light` for every other run. The spot routing in `ci.yml` reads
+ * it only for events `CI_POOL_EVENTS` names, never for a pull request.
+ *
+ * @param {string} event
+ * @param {'selected'|'full'|'none'} tests
+ * @returns {'full'|'light'}
+ */
+export function routeWeight(event, tests) {
+  return event === 'merge_group' && tests === 'full' ? 'full' : 'light';
 }
 
 /**
@@ -559,9 +572,10 @@ function main() {
   // full run (D-8265, D-9360, overlord waves 343 and 349).
   const macosProfile = event !== 'pull_request' && testsOut === 'full' ? PROFILES.macosFull : PROFILES.macosSelected;
 
-  // A dispatch's `workers` input (2 or 4) plans the server shards at that many vitest workers; every other event
-  // keeps PROFILES.linux (serverProfile). Resolved before anything is written, so a refused count writes no matrix.
-  const linuxProfile = serverProfile(event, opt.workers);
+  // A full plan packs with PROFILES.linuxFull, a selected one with PROFILES.linux (fast-merge plan task 2.1); a
+  // dispatch's `workers` input (2 or 4) plans the server shards at that many vitest workers; every other event keeps
+  // the profile's (serverProfile). Resolved before anything is written, so a refused count writes no matrix.
+  const linuxProfile = serverProfile(event, opt.workers, testsOut);
   const serverPlan = planShards(testFileList, durations, linuxProfile);
   const macosPlan = planMacosShards(testFileList, durations, macosTimes, macosProfile);
   // `durations ?? {}`, never null: trace-run.mjs takes an exact list and has
@@ -595,6 +609,7 @@ function main() {
     // The post-merge verify run (fast-merge plan 3.2): ci.yml's `post-merge verify` job runs on it, and the macOS
     // call, storybook-a11y, the trace shards, the install proof (D-9696) and full-suite skip it.
     verify: String(decide.verify === true),
+    weight: routeWeight(event, testsOut),
     trace: decide.trace,
     shadow: String(shadowFlag),
     count: String(testFileList.length),
@@ -633,8 +648,13 @@ function main() {
     const total = queued.unmapped.length + queued.uncertain.length;
     if (total > 0) process.stdout.write(`::notice::this light run left ${total} server test(s) to the merge queue's full run (${queued.unmapped.length} unmapped, ${queued.uncertain.length} uncertain); the step summary lists them\n`);
   }
-  if (linuxProfile !== PROFILES.linux) {
+  if (linuxProfile.workers !== PROFILES.linux.workers) {
     notes.push(`server shards planned at ${linuxProfile.workers} vitest workers each (this dispatch's workers input; the profile's is ${PROFILES.linux.workers})`);
+  }
+  // The plan's lower bound (fast-merge plan task 2.2): no shard finishes before its longest file does.
+  const floorFile = shardLowerBound(testFileList, durations, linuxProfile);
+  if (floorFile) {
+    notes.push(`server shards: ${serverPlan.length} (max ${linuxProfile.max}); lower bound ${Math.round(floorFile.ms / 1000)} s, the longest file \`${floorFile.file}\``);
   }
   const nowMs = opt.now ? Date.parse(opt.now) : Date.now();
   // Main's head, where this run can name it: a pull request's base, or the checked-out main of a refresh.

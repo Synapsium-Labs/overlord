@@ -93,6 +93,10 @@ const CENSUS: readonly Row[] = [
     why: 'the temp-root cleanup stop\'s own latch (`kind === \'stopped\'`), not a session (D-9543)' },
   { source: 'stopped-compare', file: 'server/src/coord/collectTempRoot.ts', hits: 2, stances: ['other-meaning'],
     why: 'the collector\'s own lane state (`lane.kind === \'stopped\'`) and the cleanup stop\'s latch, not a session' },
+  { source: 'stopped-compare', file: 'pwa/src/fleet/collectLaneRead.ts', hits: 1, stances: ['other-meaning'],
+    why: 'the wire guard of the collector view\'s `collectStop` (`state === \'stopped\'`), the cleanup stop\'s latch, not a session' },
+  { source: 'stopped-compare', file: 'pwa/src/fleet/collectLaneWords.ts', hits: 2, stances: ['other-meaning'],
+    why: 'the cleanup stop\'s line and the Clear the stop offer read `collectStop.state === \'stopped\'`, the latch, not a session' },
   { source: 'tmux-verdict', file: 'server/src/coord/claims.ts', hits: 7, stances: ['held-awake'],
     why: '`LivenessVerdict`, `claimVerdictOf`, `claimExpiry` and the re-chain deciders (D-8395): a session holding a claim '
       + 'is never put to sleep (`claim`), and a sleeping session takes none; were one met, `asleep` reads `gone` (D-6908)' },
