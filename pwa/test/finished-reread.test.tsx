@@ -8,7 +8,8 @@
 // (a live run leaves the live frame, or Refresh) replaces the held runs with the new first page alone, so the rows drawn past
 // row 50 vanish, Show more reports `aria-busy`, and only then does the auto-load read the next page and bring them back.
 // Expected (the fix): the rows already drawn stay drawn through the first page's answer, until the next page's read resolves
-// them; the final rows are what the new read measured; the status region says nothing and Show more is never busy.
+// them; the final rows are what the new read measured; the status region says nothing. Show more is busy while the base's own
+// page read is out, as on the base (fix round 3; fix rounds 0 to 2 asserted it never busy).
 // EDGE A'. A genuine shrink still drops rows: the read PROVES the rest are gone, so nothing obsolete is kept.
 // EDGE A''. The next page's read rejects: the rows already drawn stay drawn (they were not proven gone), the failed line shows
 // with Try again, nothing is announced, and Try again reads that page again.
@@ -61,6 +62,16 @@
 // 201 and 151, and it said "20 more finished runs shown"); the failed-page case is the same rule after a failed page; and round
 // 2's press case now waits as on the base. F4: a focus moved to another control after the commit that folds the list and before
 // the press's passive settle stays there (synthetic, outside `act`; the base has no hand-off; human timing is unmeasured).
+//
+// FIX ROUND 4 (review 5900). F1: a press that drew carried rows and then settled early (its page failed, or the fold closed while it
+// waited) kept its count, so the next page was read one press before the base read it. The panel now keeps the base's press count
+// for every paging decision and keeps the rows on screen apart from it. The two traced cases record, per action, the reads and
+// Show more's busy flag, which equal the base's (measured by running them on the base's product files), and the rows and status,
+// which differ by the carried rows kept; the reviewed tip read the next page at press 4, the base and the fix at press 5. F2: each
+// focus guard that a one-edit mutant could delete with no case going red now has one (nothing focused on either path, a focus moved
+// on the fallback path, a suspending boundary that hides and shows Show more again), and a page of another programme lands on
+// nothing. The cut-back cases pin the carry kept through a failed page in both its forms and Show more gone once every exposed row
+// is on screen.
 import { afterEach, describe, expect, it } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { Suspense, use, useState, type ReactNode } from 'react';
@@ -1337,6 +1348,41 @@ describe('review 5900: a press that drew carried rows and settled early pages as
       'press 5: 200 drawn, "Reading more finished runs…"', //                                  base: the same
       'press 5, its page lands: 210 drawn, "20 more finished runs shown"', //                  base: the same
     ]);
+  });
+});
+
+// REVIEW 5900: THE ROWS A CUT-BACK KEEPS. A run leaves the live frame, so the reread's first page (run 300, then 49 old runs) leaves
+// the 50th old run carried. A press from 40 draws to 51, that one carried run included, and waits on the next page, which fails:
+// rejected, or answered without runs. The press is cut back to the 50 measured, as the base cuts it, and the 51 drawn stay. The
+// carry is kept through the failure either way. Try again's page returns that run and answers the end: every exposed run is then
+// on screen, so Show more is gone (the base, holding 50 drawn, still shows it, and its next press draws that run).
+describe.each([
+  { how: 'rejected', fail: (c: FindCall) => answerFail(c) },
+  { how: 'answered without runs', fail: (c: FindCall) => act(async () => { c.resolve({ ok: false, error: 'unavailable' }); }) },
+])('review 5900: a cut-back keeps the rows its press drew (the page $how)', ({ fail }) => {
+  it('the carry stays through the failure, and with every exposed row on screen Show more is gone', async () => {
+    const leave = TRIGGERS[0]!;
+    const s = await start(leave, OLD.slice(0, 50), cursorAt(OLD[49]!));
+    fireEvent.click(more());
+    expect(drawnIds()).toEqual(OLD.slice(0, 40));
+    await s.reread();
+    await answerOk(s.find.take(), [300, ...OLD.slice(0, 49)], cursorAt(OLD[48]!));
+    expect(carriedOf(latest!), 'the 50th old run is carried').toBe(1);
+    fireEvent.click(more());
+    await act(async () => {});
+    expect(drawnIds(), 'the press draws the carried run too').toEqual([300, ...OLD.slice(0, 50)]);
+    const page = s.find.take();
+    expect(page.q.beforeId).toBe(OLD[48]);
+    await fail(page);
+    expect(carriedOf(latest!), 'a failed page keeps the carry').toBe(1);
+    expect(drawnIds(), 'the rows the press drew stay').toEqual([300, ...OLD.slice(0, 50)]);
+    expect(moreSaid()).toBe(moreShownWords(11));
+    fireEvent.click(document.querySelector<HTMLElement>('.prc-fold-body .prc-retry')!);
+    await answerOk(s.find.take(), [OLD[49]!], null);
+    expect(carriedOf(latest!)).toBe(0);
+    expect(drawnIds()).toEqual([300, ...OLD.slice(0, 50)]);
+    expect(moreButton(), 'every exposed row is on screen and no page is left: no Show more').toBeNull();
+    expect(s.find.nextReads(), 'the failed page, then Try again\'s').toEqual([OLD[48], OLD[48]]);
   });
 });
 
