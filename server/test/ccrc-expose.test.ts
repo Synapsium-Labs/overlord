@@ -894,7 +894,7 @@ describe('ccrc expose: the duckdns updater units', () => {
     expect(r.stdout).not.toMatch(/DEGRADED — could not bootstrap/);
   });
 
-  itDarwin('a refusing launchctl DEGRADES, never dies: the job file installed, exit 0, the exact bootstrap command printed', async () => {
+  itDarwin('a refusing launchctl DEGRADES, never dies: the job file installed, exit 0, the verb that retries it through the writer printed', async () => {
     // The sibling of "a failing systemctl DEGRADES". No launchctl stub is
     // planted, so the platform layer's sandbox-HOME guard refuses the call —
     // the same "no manager reachable" shape the Linux poison stands in for.
@@ -904,7 +904,9 @@ describe('ccrc expose: the duckdns updater units', () => {
     expect(existsSync(join(home, 'Library', 'LaunchAgents', 'app.ccrc.ccrc-ddns.plist')),
       'the job file must land even when the bootstrap cannot').toBe(true);
     expect(r.stdout).toMatch(/^expose: DEGRADED — could not bootstrap app\.ccrc\.ccrc-ddns/m);
-    expect(r.stdout).toMatch(/launchctl bootstrap gui\/\d+ \S*app\.ccrc\.ccrc-ddns\.plist/);
+    // Review 5936 F2: a hand `launchctl bootstrap` would skip the refusal and never write the record.
+    expect(r.stdout).toMatch(/run: ccrc expose duckdns/);
+    expect(r.stdout).not.toMatch(/launchctl bootstrap gui/);
   });
 
   itLinux('duckdns installs ccrc-ddns.service + ccrc-ddns.timer (0644) — the shipped templates, byte for byte', async () => {

@@ -1208,8 +1208,10 @@ describe('ccrc doctor: services', () => {
     expect(lines[i]).toContain('ccrc.service is installed but inactive');
     if (process.platform === 'darwin') {
       expect(lines[i + 1]).toMatch(
-        /^ {2}remedy: launchctl bootstrap gui\/\d+ \S*app\.ccrc\.ccrc\.plist, then read what it says: launchctl print gui\/\d+\/app\.ccrc\.ccrc, tail -n 50 \S*\/\.ccrc\/logs\/app\.ccrc\.ccrc\.log$/);
-      expect(lines[i + 1]).not.toMatch(/systemctl|journalctl/);
+        // Review 5936 F2: the remedy goes through the one door that checks the desktop's job files and writes the domain
+        // record (a reinstall of the recorded build), never a hand `launchctl bootstrap`.
+        /^ {2}remedy: ccrc update --force, then read what it says: launchctl print gui\/\d+\/app\.ccrc\.ccrc, tail -n 50 \S*\/\.ccrc\/logs\/app\.ccrc\.ccrc\.log$/);
+      expect(lines[i + 1]).not.toMatch(/systemctl|journalctl|launchctl bootstrap/);
     } else {
       expect(lines[i + 1]).toMatch(
         /^ {2}remedy: systemctl --user enable --now ccrc\.service, then read what it says: systemctl --user status ccrc\.service, journalctl --user -u ccrc\.service -n 50$/);

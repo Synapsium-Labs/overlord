@@ -171,6 +171,7 @@ function machine(o: MachineOpts = {}): Machine {
     'printf \'%s %s\\n\' "$1" "$PATH" >> "$CCRC_TEST_REC/verb-path"',
     'printf \'%s %s\\n\' "$1" "${CCRC_TEST_BASH:-plain}" >> "$CCRC_TEST_REC/interp"',
     'printf \'%s %s %s\\n\' "$1" "${CCRC_NODE:-unset}" "${CCRC_NODE_PATH_PREFIX:-unset}" >> "$CCRC_TEST_REC/node-seen"',
+    'printf \'%s %s\\n\' "$1" "${CCRC_SETUP_NEXT-unset}" >> "$CCRC_TEST_REC/setup-next-seen"',
     'case "$1" in setup) exit "${CCRC_TEST_SETUP_RC:-0}" ;; doctor) exit "${CCRC_TEST_DOCTOR_RC:-0}" ;; esac',
     'exit 0',
   ].join('\n'));
@@ -351,6 +352,7 @@ function fixtureRelease(m: Machine, opts: ReleaseOpts = {}): void {
       'printf \'%s\\n\' ccrc-install >> "$CCRC_TEST_REC/events"',
       'printf \'%s %s\\n\' "$1" "${CCRC_TEST_BASH:-plain}" >> "$CCRC_TEST_REC/interp"',
       'printf \'%s %s %s\\n\' "$1" "${CCRC_NODE:-unset}" "${CCRC_NODE_PATH_PREFIX:-unset}" >> "$CCRC_TEST_REC/node-seen"',
+      'printf \'%s %s\\n\' "$1" "${CCRC_SETUP_NEXT-unset}" >> "$CCRC_TEST_REC/setup-next-seen"',
       'read -r a < "${0%/*}/../ASSET"; printf \'%s\\n\' "$a" > "$CCRC_TEST_REC/asset"',
       'rc="${CCRC_TEST_INSTALL_RC:-0}"',
       // An OLDER tree (D-9573) writes the record the way every real tree does, to a temp file moved onto the name (a new
@@ -1169,6 +1171,18 @@ describe('install.sh bootstrap: the asset, the private Node, the install and the
       expect(r.stdout).toMatch(/^install\.sh: this release has no setup step \(an older release\), so going on to the final doctor$/m);
       expect(order(m)).toEqual(['install', 'doctor']);
       expect(existsSync(join(m.home, '.ccrc', 'node'))).toBe(false);
+      // D-9668: and with no setup step following, the staged install is not told one does
+      expect(recLines(m, 'setup-next-seen')).toEqual(['install unset', 'doctor unset']);
+    });
+
+    // D-9668: the staged install's closing doctor defers what the setup step settles, so it is told the step follows
+    // (an environment variable: an older release's install would refuse an unknown flag). Only that one command sees it.
+    it('a tree with a setup step: the staged install sees CCRC_SETUP_NEXT=1; the setup and the final doctor do not', () => {
+      const m = machine();
+      fixtureRelease(m);
+      const r = runFile(m, ['--yes']);
+      expect(r.code, `stdout: ${r.stdout}\nstderr: ${r.stderr}`).toBe(0);
+      expect(recLines(m, 'setup-next-seen')).toEqual(['install 1', 'setup unset', 'doctor unset']);
     });
 
     // C1: `cmd_install` refuses `--private-node` on a box with a completed-install record, so a re-run after a finished
