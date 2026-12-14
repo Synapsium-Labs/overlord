@@ -307,7 +307,7 @@ describe('C7 to C13: the moving-run rule, suspensions, progress, rebind, phases 
     };
     await world.run(60, { before: compose(hk, opens) });
     expect(world.lineAt(1)).toEqual([{ startedOff: 0, atOff: 30 }]);
-    expect(world.unattendedFeedText().concat(world.coord.feedEvents(2000).map((e) => `${e.title} ${e.body}`)).filter((t) => /moved anyway/i.test(t))).toHaveLength(1);
+    expect(world.coord.feedEvents(2000).map((e) => `${e.title} ${e.body}`).filter((t) => /moved anyway/i.test(t))).toHaveLength(1);
     // The episode holds endedBy `progress:run-opened`, ended at the +35 pass, five minutes after its shadow r1.
     expect(world.episodes({ ticket: 'tb' })).toHaveLength(1);
     expect(world.episodes({ ticket: 'tb' })[0]).toMatchObject({ startedOff: 0, r1Off: 30, endedBy: 'progress:run-opened', endedOff: 35 });
@@ -563,7 +563,9 @@ describe('C22 to C31: the fill, the readings and the ceiling', () => {
   it('C22: the programme has no open run and the coordinator is an idle registry row: the fill gives it a sessions entry, B\'s episode opens and r1 is done at +30', async () => {
     const { world } = await fWorld({ run: null });
     await world.run(40);
-    expect(world.lineAt(1)).toEqual([{ startedOff: 0, atOff: 30 }]);
+    // With no run, A is ready too (both open at +0), and the one digest line names the oldest episode, ties by ticket id (§6.5,
+    // `unattendedDigest`): A's key. B's episode is marked in the same digest.
+    expect(world.lineAt(1, 'ta')).toEqual([{ startedOff: 0, atOff: 30 }]);
     // With the fill removed r1 never comes (the mutant of §6.1); B's episode row holds startedAt +0.
     expect(world.episodes({ ticket: 'tb' })[0]).toMatchObject({ startedOff: 0, r1Off: 30 });
   });
@@ -576,8 +578,11 @@ describe('C22 to C31: the fill, the readings and the ceiling', () => {
     world.startProgramme('prog-q', COORD_B, UUID_B, T0 - 3 * H);
     world.putPlan('prog-q', { tickets: ['qa'], phases: [{ key: 'q1', refs: ['qa'] }] }, T0 - 3 * H + MIN, 'eq');
     world.setIdle(COORD_B, T0 - H);
-    world.openRun({ ticket: 'qa', wave: 1, worker: WORKER, dispatchedAt: min(-10), state: 'working', workerMailAt: null, waitAt: null,
+    const yRun = world.openRun({ ticket: 'qa', wave: 1, worker: WORKER, dispatchedAt: min(-10), state: 'working', workerMailAt: null, waitAt: null,
       program: 'prog-q', claimedBy: COORD_B, claimedByUuid: UUID_B });
+    // The tip fact reads the primary's row (Table 2): Y's row is dated with Y's dispatch by the fixture, so it is set back with X's, to
+    // leave the dispatch time the one fact that differs between the two runs (the spec's "no production since").
+    world.coord.db.prepare('UPDATE run_tip_seen SET seenAt = ? WHERE runId = ?').run(T0 - 2 * H, yRun);
     await world.run(40, { before: hk });
     // Reading the primary's dispatch time (Y, 10 minutes old) would hold P until +20 and put r1 at +51.
     expect(world.lineAt(1)).toEqual([{ startedOff: 0, atOff: 30 }]);

@@ -82,10 +82,12 @@ export interface ActiveBoundProgramme {
 /** The programmes whose stored `state` is `active`, whose `placeholder` is null and whose `coordinator` is bound (unattended
  *  work U1-3, spec §3.6): the one list the stall pass reads for its fill and the lane for its subjects. It is not
  *  `programmeOf`, which keys on one incarnation, answers one row and admits paused and placeholder rows. Plural, slug order;
- *  the lanes filter by session id only, so an older incarnation's row that is still active counts with the new one. */
+ *  the lanes filter by session id only, so an older incarnation's row that is still active counts with the new one. A stored
+ *  state that reads `unknown` is listed too (spec Table 12, C4): an undecidable state is never folded into "not active", so the
+ *  lane counts it unmeasured. */
 export function activeBoundProgrammesOf(db: DatabaseSync): ActiveBoundProgramme[] {
   return db.prepare(
-    "SELECT slug AS program, coordinator, coordinatorUuid FROM programs WHERE state = 'active' AND placeholder IS NULL "
+    "SELECT slug AS program, coordinator, coordinatorUuid FROM programs WHERE state IN ('active', 'unknown') AND placeholder IS NULL "
     + 'AND coordinator IS NOT NULL ORDER BY slug',
   ).all() as unknown as ActiveBoundProgramme[];
 }

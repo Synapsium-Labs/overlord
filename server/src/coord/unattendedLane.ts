@@ -1,0 +1,379 @@
+// The unattended-step lane (coordinator unattended work design 2026-12-12 §6.1 to §6.6; plan
+// `2026-12-12-coordinator-unattended-work.md` Task U1-7). Ring L4, context C5 (Coordination): it reads the facts through their
+// owners, hands them to the pure decider (`unattended.ts`) and writes what the decider decides, through the store's one writer
+// (`unattendedStore.ts`) and the notice funnel. SHADOW ONLY: every rung records `delivery: shadow` while the row's gate stands, the
+// lane never queues mail, never pushes and never types into a pane. Its one outward act is a record-only feed line.
+//
+// What it imports, and what it refuses to (U1-8's census reads this block, type-only edges included): no dispatch module (the cap
+// reaches it as the tagged fact `UnattendedCap`, read by the wiring file), no module that execs, drives tmux or sends a prompt, no
+// plan writer, not the call-record writer (`coordCallsStore.ts`; blocks are read through the store's `liveProgrammeBlocksOf`), no
+// scheduler and no timer. A pass is synchronous: the stall pass awaited every read this one takes before it was called.
+//
+// The seam is one gatherer (§6.1): the stall pass's judges fill `UnattendedJudged` (the judged run inputs by run id, the judged
+// session inputs by session id) and this file reads those, never a marker, a live file or a mail row of its own. A read that fails
+// answers `unmeasured` for the programme, named by the read, warned once per pass; nothing opens, ends or sends on it.
+import { ACTIVE_RUN_STATES, isProgramState, type ProgramState, type RunState } from '../../../shared/api.js';
+import { STALL_UNATTENDED_LANE } from '../../../shared/lane-arm.js';
+import type { PlanView } from '../../../shared/plan.js';
+import { STEP_SUSPENSIONS, UNMEASURED_REASONS } from '../../../shared/unattended.js';
+import { ratificationOf } from '../../../shared/ledgers.js';
+import { fleetGenerationOf, type FleetGenerationReads } from '../continuity/fleetGeneration.js';
+import { designationFactFrom } from '../roleOf.js';
+import { notify } from '../notice.js';
+import type { NotifyLog } from '../notifylog.js';
+import { laneArmRowViewOf } from './laneArm.js';
+import type { PlanStorePort } from './planStore.js';
+import type { WatcherCoordPort } from './ports.js';
+import { currentFor } from './questions.js';
+import { actsOnClaimant } from './rundefs.js';
+import { stallMarkView, stallSelfNoticeAt, type StallArming, type StallInput, type StallRunRow, type StallSessionInput, type TurnMarkRead } from './stall.js';
+import {
+  episodeSteps, readinessOf, suspensionsOf, turnFactOf, unattendedDigest, unattendedRung,
+  type DigestMail, type DueRung, type EpisodeStep, type Fact, type Measured, type Readiness, type RunFacts,
+  type RungFacts, type TicketFacts, type UnattendedCap, type UnattendedContext, type UnattendedFacts, type UnattendedRun,
+} from './unattended.js';
+import { workMapOf, type WorkMapInput } from './workMap.js';
+import { readPlanView, workMapFactsOf } from './workMapFacts.js';
+
+/** The store calls the lane makes: exactly the members it reaches (`rings/watcher-store-port.test.ts` holds this list equal to the
+ *  port's, both ways). The last row is `workMapFactsOf`'s own reads. */
+export type UnattendedLaneCoord = Pick<WatcherCoordPort,
+  | 'activeBoundProgrammesOf' | 'countUnmeasured' | 'currentAsksFor' | 'designationRead' | 'goalsFor' | 'hasNotice' | 'itemsFor'
+  | 'judgeUnattendedProgramme' | 'laneArmSetting' | 'liveGenerations' | 'liveProgrammeBlocksOf' | 'markUnattendedRungs' | 'openEdgesOf'
+  | 'openUnattendedOf' | 'openUnattendedPrograms' | 'programmeLifecycleRow' | 'programmeWorkRuns' | 'recordFeedEvent' | 'runTipSeenAt'
+  | 'unattendedProgrammeOf'
+  | 'linkingOf' | 'readLanding' | 'run' | 'runLastMoves'>;
+
+/** What the lane takes beyond the store: the plan store (none: every programme reads unmeasured) and the feed's ring. */
+export interface UnattendedLaneDeps { readonly plan?: PlanStorePort | undefined; readonly notifyLog?: NotifyLog | undefined }
+
+/** The stall pass's judged inputs, which its judges fill (§6.1). `runs`: run id to the worker's one `StallInput` and that run's own
+ *  `StallRunRow`; `sessions`: session id to the judged `StallSessionInput`, the fill's registry rows included. */
+export interface UnattendedJudged {
+  readonly runs: Map<number, { input: StallInput; row: StallRunRow }>;
+  readonly sessions: Map<string, StallSessionInput>;
+}
+
+/** What one pass is handed beyond the judged inputs: the fleet pause, the arming, the pass's clock, the gap threshold the stall
+ *  pass owns (`STALL_CLOCK_GAP_MS`), the work map's verdicts read and the cap fact. */
+export interface UnattendedPassArgs {
+  readonly paused: boolean; readonly arming: StallArming; readonly now: number; readonly gapMs: number;
+  readonly verdicts: WorkMapInput['verdicts']; readonly cap: UnattendedCap;
+}
+
+// The words, each taken from the list that holds it (the decider's idiom), so this file quotes no kebab word of its own.
+const [, CAP_FULL] = STEP_SUSPENSIONS;
+const [, NO_JUDGED_INPUT, NO_PLAN_STORE] = UNMEASURED_REASONS;
+/** The feed lines' lane name, as the notice funnel prints it in a degrade sentence. */
+const LANE_NAME = 'stall unattended';
+/** The span after a shadow r1 inside which an episode that ends by progress writes the "moved anyway" line (§6.4). */
+const MOVED_ANYWAY_MS = 30 * 60_000;
+
+const unmeasured = (why: string): Fact => ({ kind: 'unmeasured', why });
+/** A run's facts when its state alone decides (`planned`, `merging`, `closing`) or no fact can be read (in place). */
+const shellFacts = (state: RunState): RunFacts => ({
+  state, producedAt: unmeasured('state'), turn: unmeasured('state'), tipSeenAt: unmeasured('state'), dispatchedAt: unmeasured('state'), longTurn: false,
+});
+
+// ── facts: runs ────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+/** Table 2 for one judged worker run: `producedAt` from the marker, `turn` by `turnFactOf` over the marker's view and the raw live
+ *  read, `tipSeenAt` from the primary's tip row, `dispatchedAt` from this run's own row. Reads one store call (the tip). */
+function workerRunFacts(store: UnattendedLaneCoord, state: RunState, entry: { input: StallInput; row: StallRunRow }, now: number): RunFacts {
+  const { input, row } = entry;
+  const mark: TurnMarkRead | undefined = input.w2?.mark;
+  const w = input.worker;
+  const live = w.present === true ? w.live : ({ ok: false, reason: 'unmeasured' } as const);
+  const producedAt: Fact = mark === undefined || !mark.ok || mark.producedAt === undefined ? unmeasured('producedUnread')
+    : mark.producedAt === 'none' ? { kind: 'none' } : { kind: 'at', at: mark.producedAt };
+  const turn = turnFactOf(mark !== undefined && mark.ok ? stallMarkView(mark, live).state : null, mark !== undefined && mark.ok ? mark.turnAt : null, live, now);
+  let tipSeenAt: Fact;
+  try {
+    const seen = store.runTipSeenAt(input.subject.primary.id);
+    tipSeenAt = seen === null ? { kind: 'none' } : { kind: 'at', at: seen };
+  } catch {
+    tipSeenAt = unmeasured('tipUnread');
+  }
+  const dispatchedAt: Fact = row.dispatchedAt === null ? unmeasured('dispatchUnread') : { kind: 'at', at: row.dispatchedAt };
+  return { state, producedAt, turn: turn.fact, tipSeenAt, dispatchedAt, longTurn: turn.longTurn };
+}
+
+type RunsRead =
+  | { kind: 'read'; runs: UnattendedRun[]; sessions: string[]; inReviewOrMerging: number }
+  | { kind: 'unmeasured'; why: string };
+
+/** The programme's runs as the readiness reads them (§3.5): its work runs by state (an active one by its judged input, an in-place
+ *  one by its claimant's, `planned`, `merging` and `closing` by state alone), and its active review runs by their judged input. */
+function runsOf(store: UnattendedLaneCoord, judged: UnattendedJudged, program: string, now: number): RunsRead {
+  const read = store.programmeWorkRuns(program);
+  if (!read.ok) return { kind: 'unmeasured', why: 'programmeWorkRuns' };
+  const runs: UnattendedRun[] = [];
+  const sessions: string[] = [];
+  let inReviewOrMerging = 0;
+  for (const r of read.runs) {
+    if (r.sessionId !== null) sessions.push(r.sessionId);
+    if (r.state === 'awaiting-review' || r.state === 'merging' || r.state === 'closing') inReviewOrMerging += 1;
+    const inPlace = actsOnClaimant(r);
+    if ((ACTIVE_RUN_STATES as readonly string[]).includes(r.state)) {
+      if (inPlace) {
+        // The claimant's judged input stands for the run; no source reads a turn, a tip or a dispatch time for it.
+        runs.push({ runId: r.id, inPlace, facts: r.sessionId !== null && judged.sessions.has(r.sessionId) ? shellFacts(r.state) : null });
+      } else {
+        const entry = judged.runs.get(r.id);
+        runs.push({ runId: r.id, inPlace, facts: entry === undefined ? null : workerRunFacts(store, r.state, entry, now) });
+      }
+    } else if (r.state === 'planned' || r.state === 'merging' || r.state === 'closing') {
+      runs.push({ runId: r.id, inPlace, facts: shellFacts(r.state) });
+    }
+  }
+  for (const [runId, entry] of judged.runs) {
+    const row = entry.row;
+    if (row.kind !== 'review' || row.program !== program) continue;
+    const state = ACTIVE_RUN_STATES.find((s) => s === row.state);
+    runs.push({ runId, inPlace: false, facts: state === undefined ? null : workerRunFacts(store, state, entry, now) });
+  }
+  return { kind: 'read', runs, sessions, inReviewOrMerging };
+}
+
+// ── facts: the ticket half ─────────────────────────────────────────────────────────────────────────────────────────────
+
+/** The plan, work-map and hold half of one programme's facts (`TicketFacts`), gathered through U0's one reader. The caller hands the
+ *  programme's stored state and the fleet pause; a plan store that is absent, a read that throws or an unreadable work map is
+ *  `unmeasured` in the facts, which `readyStepsOf` answers. The one composition of these facts: the readiness card and the wake's
+ *  facts call it through the wiring file's `readyListFor`. */
+export function ticketFactsOf(
+  plan: PlanStorePort | undefined, coord: UnattendedLaneCoord, program: string, now: number, verdicts: WorkMapInput['verdicts'],
+  pause: TicketFacts['pause'], state: ProgramState, warn: (line: string) => void,
+): TicketFacts {
+  const base = { program, pause, state, blockedTickets: new Set<string>() };
+  const none = (why: string): TicketFacts => ({ ...base, plan: { kind: 'unmeasured', why }, ticketIds: new Map() });
+  if (plan === undefined) return none(NO_PLAN_STORE);
+  try {
+    const view: PlanView = readPlanView(plan, coord, program);
+    const facts = workMapFactsOf(plan, coord, program, view, now, verdicts, warn);
+    if (!facts.ok) return none(facts.unreadable);
+    const ticketIds = new Map(plan.planOf(program).epics.flatMap((e) => e.tickets.map((t) => [t.key, t.id] as const)));
+    return { ...base, plan: { kind: 'read', view, work: workMapOf(facts.input) }, ticketIds };
+  } catch (err) {
+    warn(`ccrc-server: the unattended lane could not read the plan of ${program} (${err instanceof Error ? err.message : String(err)})`);
+    return none('plan');
+  }
+}
+
+// ── facts: what the operator owes, and the context at r1 ───────────────────────────────────────────────────────────────
+
+interface OperatorFacts { readonly owes: boolean; readonly context: UnattendedContext }
+
+/** §3.8: an open operator item or an ask, an unratified goals version, a pending end proposal (an item) or modification (an
+ *  unratified version), a `needs-decision` edge. The same reads give the r1 context (§6.4): the runs in review or merging, the open
+ *  items and the asks. Throws on a failed read, which the caller turns into an unmeasured programme. */
+function operatorFactsOf(store: UnattendedLaneCoord, program: string, now: number, runs: Extract<RunsRead, { kind: 'read' }>): OperatorFacts {
+  const items = store.itemsFor(program, now).open.length;
+  const asked = currentFor(store, runs.sessions, 'ask');   // the question owner's reader, never the store's own call (single-definition/ask-digest)
+  if (!asked.ok) throw new Error(asked.detail);
+  const asks = [...asked.asks.values()].filter((a) => a.state === 'held' || a.state === 'answering').length;
+  const goals = store.goalsFor(program);
+  const unratified = (goals.specPath !== null && !ratificationOf(goals.pinRatification).ratified)
+    || goals.modifications.some((m) => !ratificationOf(m.ratification).ratified);
+  const edges = store.openEdgesOf([program]).some((e) => e.kind === 'needs-decision');
+  return { owes: items > 0 || asks > 0 || unratified || edges, context: { runsInReviewOrMerging: runs.inReviewOrMerging, openItems: items, asks } };
+}
+
+// ── one programme's reading ────────────────────────────────────────────────────────────────────────────────────────────
+
+/** What a pass reads once for every programme: the generation machine's renewal reading and the Shadow lanes row. */
+interface PassReads { readonly generations: FleetGenerationReads; readonly rowLive: boolean }
+
+function passReadsOf(store: UnattendedLaneCoord, warn: (line: string) => void): PassReads {
+  const failed = (what: string, why: string): FleetGenerationReads => {
+    warn(`ccrc-server: the unattended lane could not read ${what} (${why}) — every programme reads unmeasured this pass`);
+    return { ok: false, what };
+  };
+  const reason = (err: unknown): string => (err instanceof Error ? err.message : String(err));
+  let generations: FleetGenerationReads;
+  try {
+    const gens = store.liveGenerations();
+    const designation = designationFactFrom(store.designationRead());
+    generations = !gens.ok ? failed('the generations', gens.detail)
+      : designation === 'unmeasured' ? failed('the designation', 'its read answered unmeasured') : { ok: true, rows: gens.rows, designation };
+  } catch (err) {
+    generations = failed('the generations', reason(err));
+  }
+  let rowLive = false;
+  try { rowLive = laneArmRowViewOf(STALL_UNATTENDED_LANE, store.laneArmSetting(STALL_UNATTENDED_LANE)).live; } catch { rowLive = false; }
+  return { generations, rowLive };
+}
+
+/** The programme's `UnattendedFacts`, or the name of the first read that failed (a failed read's own name rides as the reason). */
+function factsOf(
+  deps: UnattendedLaneDeps, store: UnattendedLaneCoord, judged: UnattendedJudged, args: UnattendedPassArgs, reads: PassReads, program: string,
+  coordinator: string | null, state: ProgramState, wantOperator: boolean, warn: (line: string) => void,
+): { facts: UnattendedFacts; operator: OperatorFacts | null; failure: string | null } {
+  const { now } = args;
+  let failure: string | null = null;
+  const fail = (why: string): void => { failure ??= why; };
+  const ticket = ticketFactsOf(deps.plan, store, program, now, args.verdicts, args.paused ? 'set' : 'clear', state, warn);
+  let runs: UnattendedRun[] = [];
+  let operator: OperatorFacts | null = null;
+  try {
+    const read = runsOf(store, judged, program, now);
+    if (read.kind === 'unmeasured') fail(read.why);
+    else {
+      runs = read.runs;
+      if (wantOperator) operator = operatorFactsOf(store, program, now, read);
+    }
+  } catch (err) {
+    warn(`ccrc-server: the unattended lane could not read the runs or the operator's facts of ${program} (${err instanceof Error ? err.message : String(err)})`);
+    fail('runs');
+  }
+  let blocks: Measured<boolean>;
+  try { blocks = { kind: 'read', value: store.liveProgrammeBlocksOf(program, now).length > 0 }; } catch { blocks = { kind: 'unmeasured', why: 'liveProgrammeBlocksOf' }; }
+  let renewing = false;
+  if (!reads.generations.ok) fail(reads.generations.what);
+  else if (coordinator !== null) {
+    const g = fleetGenerationOf(reads.generations, coordinator);
+    renewing = g.kind === 'live' && g.phase === 'renewing';
+  }
+  const facts: UnattendedFacts = {
+    ...ticket, runs, cap: args.cap, blocks, coordinator: coordinator === null ? null : (judged.sessions.get(coordinator) ?? null), renewing,
+  };
+  return { facts, operator, failure };
+}
+
+/** The feed line of one shadow rung, once per key: the archive is asked first, so a restart or a repeat writes nothing twice. */
+function raise(deps: UnattendedLaneDeps, store: UnattendedLaneCoord, dedupeKey: string, title: string, body: string): void {
+  if (store.hasNotice('coord', '', dedupeKey)) return;
+  notify({ notifyLog: deps.notifyLog, coord: store }, { kind: 'coord', sessionId: '', runId: null, title, body }, 'record-only',
+    { dedupeKey, lane: LANE_NAME, degraded: 'the unattended lane would have spoken, feed archive degraded' });
+}
+
+const keyOf = (e: { program: string; ticketId: number; startedAt: number }, suffix: string): string =>
+  `unattended:${e.program}:${e.ticketId}:${e.startedAt}:${suffix}`;
+
+/** The shadow digest's line: "would nudge" for an r1, "would nudge again" for an r2, named by the digest's own key. */
+function digestLine(deps: UnattendedLaneDeps, store: UnattendedLaneCoord, d: DigestMail): void {
+  const first = d.due.find((r) => `unattended:${r.key.program}:${r.key.ticketId}:${r.key.startedAt}:r${r.rung}` === d.key) ?? d.due[0]!;
+  const words = first.rung === 1 ? 'would nudge' : 'would nudge again';
+  const named = d.programmes.map((p) => `${p.program}: ${p.named.detail?.ticketKey ?? p.named.key.ticketId}${p.others > 0 ? ` and ${p.others} more` : ''}`).join('; ');
+  raise(deps, store, d.key, `Unattended step: ${words} ${d.coordinator}`,
+    `Shadow only: the unattended-step lane ${words} ${d.coordinator} about ${d.due.length} step${d.due.length === 1 ? '' : 's'} (${named}). No mail was sent.`);
+}
+
+/** One programme's judged pass: the reading, the episode steps written in one transaction, and the rungs due, which it appends to
+ *  `due` (r1 and r2) or handles at once (r3). */
+function judgeProgramme(
+  deps: UnattendedLaneDeps, store: UnattendedLaneCoord, judged: UnattendedJudged, args: UnattendedPassArgs, reads: PassReads, program: string,
+  due: DueRung[], warn: (line: string) => void,
+): void {
+  const { now } = args;
+  const row = store.programmeLifecycleRow(program);
+  const state: ProgramState = row === null || !isProgramState(row.state) ? 'unknown' : row.state;
+  const coordinator = row === null || row.placeholder !== null ? null : row.coordinator;
+  const open = store.openUnattendedOf(program);
+  const last = store.unattendedProgrammeOf(program)?.lastJudgedAt ?? null;
+  const gapPass = last === null || now - last > args.gapMs;
+  const { facts, operator, failure } = factsOf(deps, store, judged, args, reads, program, coordinator, state, open.length > 0, warn);
+  let readiness: Readiness = readinessOf(facts, now);
+  if (failure !== null && readiness.kind === 'read') readiness = { kind: 'unmeasured', why: failure };
+  const steps = episodeSteps(open, readiness, coordinator, last, now);
+  const freed = readiness.kind === 'read' && readiness.capFreedSlot
+    && steps.some((s) => (s.kind === 'keep' || s.kind === 'open') && s.stepWord === CAP_FULL);
+  store.judgeUnattendedProgramme(program, { now, readiness, steps, capFullFreedSlot: freed });
+  for (const s of steps) {
+    if (s.kind !== 'end' || !s.endedBy.startsWith('progress:')) continue;
+    const e = open.find((x) => x.ticketId === s.key.ticketId && x.startedAt === s.key.startedAt);
+    if (e !== undefined && e.r1At !== null && e.delivery === 'shadow' && now - e.r1At <= MOVED_ANYWAY_MS) {
+      raise(deps, store, keyOf(e, 'moved'), 'Unattended step: moved anyway',
+        `Shadow only: ${program}: ${e.ticketKey} moved on its own (${s.endedBy}) ${Math.round((now - e.r1At) / 60_000)} minutes after the unattended-step lane's shadow nudge.`);
+    }
+  }
+  if (readiness.kind !== 'read') return;
+  const kept = new Map<number, Extract<EpisodeStep, { kind: 'keep' }>>();
+  for (const s of steps) if (s.kind === 'keep') kept.set(s.key.ticketId, s);
+  const coordinatorInput = coordinator === null ? null : (judged.sessions.get(coordinator) ?? null);
+  for (const e of store.openUnattendedOf(program)) {
+    const sides = kept.get(e.ticketId)?.suspensions ?? suspensionsOf(readiness.suspensions);
+    const facts2: RungFacts = {
+      coordinator: coordinatorInput, suspensions: sides, lastBlockedAt: e.lastBlockedAt,
+      watchNoticeAt: coordinatorInput === null ? null : stallSelfNoticeAt(coordinatorInput), gapPass,
+      operatorOwes: operator?.owes ?? false, escalate: args.arming.escalate, mailDisabled: args.arming.mailDisabled === true, live: reads.rowLive,
+    };
+    const verdict = unattendedRung(e, facts2, now);
+    if (verdict.act !== 'notify') continue;
+    const step = readiness.ready.find((r) => r.ticketKey === e.ticketKey);
+    const rung = verdict.rung;
+    const d: DueRung = {
+      key: { program, ticketId: e.ticketId, startedAt: e.startedAt }, coordinator: e.coordinator, rung, viaCeiling: verdict.viaCeiling,
+      longTurn: readiness.longTurn, contextAtR1: rung === 1 ? (operator?.context ?? null) : null,
+      detail: { ticketKey: e.ticketKey, title: step?.title ?? null, phase: step?.phase ?? null, parkedRuns: e.parkedRuns },
+    };
+    if (rung === 3) markOperatorRung(deps, store, d, now);
+    else due.push(d);
+  }
+}
+
+/** r3 goes to the operator, which shadow only records: marked on its own, then its line, "would tell the operator". */
+function markOperatorRung(deps: UnattendedLaneDeps, store: UnattendedLaneCoord, d: DueRung, now: number): void {
+  const key = keyOf(d.key, 'r3');
+  const marked = store.markUnattendedRungs([d], now, 'shadow', key);
+  if (!marked.changed) return;
+  raise(deps, store, key, 'Unattended step: would tell the operator',
+    `Shadow only: the unattended-step lane would tell the operator that ${d.key.program}: ${d.detail?.ticketKey ?? d.key.ticketId} has waited for ${d.coordinator} since its nudges. No push was sent.`);
+}
+
+/** The subjects of a pass (§3.6): the programmes the lister answers and every programme holding an open episode, in name order. */
+function subjectsOf(store: UnattendedLaneCoord): string[] {
+  return [...new Set([...store.activeBoundProgrammesOf().map((p) => p.program), ...store.openUnattendedPrograms()])].sort();
+}
+
+/** One judged pass of the lane over the stall pass's filled inputs (§6.1). Never throws: a failure of one programme is warned and
+ *  counted unmeasured, and the others still run. */
+export function unattendedPass(deps: UnattendedLaneDeps, store: UnattendedLaneCoord, judged: UnattendedJudged, args: UnattendedPassArgs): void {
+  const warned = new Set<string>();
+  const warn = (line: string): void => { if (!warned.has(line)) { warned.add(line); console.warn(line); } };
+  let subjects: string[];
+  try { subjects = subjectsOf(store); } catch (err) {
+    warn(`ccrc-server: the unattended lane could not list its programmes (${err instanceof Error ? err.message : String(err)}) — nothing judged this pass`);
+    return;
+  }
+  const reads = passReadsOf(store, warn);
+  const due: DueRung[] = [];
+  for (const program of subjects) {
+    try {
+      judgeProgramme(deps, store, judged, args, reads, program, due, warn);
+    } catch (err) {
+      warn(`ccrc-server: the unattended lane failed on ${program} (${err instanceof Error ? err.message : String(err)}) — the next programme still runs`);
+    }
+  }
+  for (const digest of unattendedDigest(due)) {
+    try {
+      const marked = store.markUnattendedRungs(digest.due, args.now, 'shadow', digest.key);
+      if (marked.changed) digestLine(deps, store, digest);
+    } catch (err) {
+      warn(`ccrc-server: the unattended lane could not record its digest for ${digest.coordinator} (${err instanceof Error ? err.message : String(err)})`);
+    }
+  }
+}
+
+/** The count-only pass (§6.1), for a stall pass that judged nothing (its candidate read threw or answered not-ok): every subject
+ *  programme with a `dispatched` or `working` run reads unmeasured (`no-judged-input`) and its count rises, with no episode opened or
+ *  ended, no rung done and no `lastJudgedAt` stamped, so the next judged pass reads a gap. `why` is the stall pass's own sentence for
+ *  the warning. A programme whose runs cannot be read is counted too, the safe direction. */
+export function unattendedCountOnly(store: Pick<UnattendedLaneCoord, 'activeBoundProgrammesOf' | 'countUnmeasured' | 'openUnattendedPrograms' | 'programmeWorkRuns'>, why: string): void {
+  let subjects: string[];
+  try {
+    subjects = [...new Set([...store.activeBoundProgrammesOf().map((p) => p.program), ...store.openUnattendedPrograms()])].sort();
+  } catch (err) {
+    console.warn(`ccrc-server: the unattended lane could not list its programmes for a count-only pass (${err instanceof Error ? err.message : String(err)})`);
+    return;
+  }
+  for (const program of subjects) {
+    try {
+      const read = store.programmeWorkRuns(program);
+      if (read.ok && !read.runs.some((r) => (ACTIVE_RUN_STATES as readonly string[]).includes(r.state))) continue;
+      store.countUnmeasured(program, NO_JUDGED_INPUT);
+    } catch (err) {
+      console.warn(`ccrc-server: the unattended lane could not count ${program} (${err instanceof Error ? err.message : String(err)}) (${why})`);
+    }
+  }
+}

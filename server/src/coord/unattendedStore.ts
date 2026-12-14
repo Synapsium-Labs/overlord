@@ -8,9 +8,9 @@
 // so `rings/ring.ts` would read its facts alone as L1 and an L1 file that loaded a value from it would pass the outward-edge
 // guard unseen. In `runTipStore.ts`'s idiom: every function takes the store's `DatabaseSync` and is synchronous. It decides
 // nothing: the words and the numbers it writes are the decider's (`unattended.ts`: `episodeSteps`, `Readiness`, `DueRung`), and
-// each writer here applies one of its answers. A function that opens its own transaction says so; `markUnattendedRungs` runs in
-// the caller's (one per digest, the lane's), because the lane marks the rungs of one digest together, and `DatabaseSync`
-// transactions do not nest.
+// each writer here applies one of its answers. A function that opens its own transaction says so; `markUnattendedRungs` opens its
+// own, one per digest (U1-7: the lane marks the rungs of one digest together and holds no database handle, `single-definition/
+// core-vocab.test.ts`), and `DatabaseSync` transactions do not nest, so no caller opens one around it.
 import type { DatabaseSync } from 'node:sqlite';
 import { tx } from './tx.js';
 import { UNMEASURED_START_REASONS, type StepSuspension, type UnattendedEnd } from '../../../shared/unattended.js';
@@ -164,24 +164,26 @@ const RUNG_SQL = {
   1: 'r1At', 2: 'r2At', 3: 'r3At',
 } as const;
 
-/** Marks the due rungs of one digest, IN THE CALLER'S TRANSACTION: per due episode a compare-and-set on its own `rNAt` (null, and
+/** Marks the due rungs of one digest, in ONE transaction of its own (no caller opens one): per due episode a compare-and-set on its own `rNAt` (null, and
  *  the episode open), writing `delivery`, `viaCeiling` (sticky) and, when that `DueRung`'s own `longTurn` is set, one more
  *  `rungsInLongTurn`; at r1 also `r1Mail`, the digest's key, and that `DueRung`'s own `contextAtR1`. Every per-programme reading
  *  is read from the episode's own `DueRung`, never one for the whole call (spec §6.4, C19's variant). `at` is the mark's time. */
 export function markUnattendedRungs(db: DatabaseSync, due: readonly DueRung[], at: number, delivery: 'shadow' | 'live', mailKey: string): RungMarks {
-  const marks: RungMarks['marks'] = [];
-  for (const d of due) {
-    const col = RUNG_SQL[d.rung];
-    const r1 = d.rung === 1;
-    const done = db.prepare(
-      `UPDATE coord_unattended_episodes SET ${col} = ?, delivery = ?, viaCeiling = max(viaCeiling, ?), rungsInLongTurn = rungsInLongTurn + ?,
-         r1Mail = CASE WHEN ? THEN ? ELSE r1Mail END, contextAtR1 = CASE WHEN ? THEN ? ELSE contextAtR1 END
-       WHERE program = ? AND ticketId = ? AND startedAt = ? AND ${col} IS NULL AND endedAt IS NULL`,
-    ).run(at, delivery, d.viaCeiling ? 1 : 0, d.longTurn ? 1 : 0, r1 ? 1 : 0, mailKey, r1 ? 1 : 0, contextText(d.contextAtR1),
-      d.key.program, d.key.ticketId, d.key.startedAt);
-    marks.push({ key: d.key, rung: d.rung, changed: done.changes > 0 });
-  }
-  return { changed: marks.some((m) => m.changed), marks };
+  return tx(db, () => {
+    const marks: RungMarks['marks'] = [];
+    for (const d of due) {
+      const col = RUNG_SQL[d.rung];
+      const r1 = d.rung === 1;
+      const done = db.prepare(
+        `UPDATE coord_unattended_episodes SET ${col} = ?, delivery = ?, viaCeiling = max(viaCeiling, ?), rungsInLongTurn = rungsInLongTurn + ?,
+           r1Mail = CASE WHEN ? THEN ? ELSE r1Mail END, contextAtR1 = CASE WHEN ? THEN ? ELSE contextAtR1 END
+         WHERE program = ? AND ticketId = ? AND startedAt = ? AND ${col} IS NULL AND endedAt IS NULL`,
+      ).run(at, delivery, d.viaCeiling ? 1 : 0, d.longTurn ? 1 : 0, r1 ? 1 : 0, mailKey, r1 ? 1 : 0, contextText(d.contextAtR1),
+        d.key.program, d.key.ticketId, d.key.startedAt);
+      marks.push({ key: d.key, rung: d.rung, changed: done.changes > 0 });
+    }
+    return { changed: marks.some((m) => m.changed), marks };
+  });
 }
 const contextText = (c: UnattendedContext | null): string | null => (c === null ? null : JSON.stringify({ ...c, carryAfter: null }));
 
