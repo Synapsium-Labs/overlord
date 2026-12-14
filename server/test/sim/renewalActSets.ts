@@ -254,6 +254,7 @@ export function answerCases(m: FeedModule): Record<string, SuiteCase> {
     },
     'a step\'s acts: the checkpoint, the ask, the nudge, the hold-off and the item; never a renew, a hold or a mint': () => {
       expect(m.actsOfStep(['hold-deliveries', 'release-deliveries', 'start-probes', 'mint-next', 'end-this', 'renew'], 'clearing', { kind: 'deadline' })).toEqual([]);
+      expect(m.actsOfStep(['release-deliveries', 'resume-work'], 'probing', { kind: 'probes', passed: true })).toEqual([{ kind: 'resume-work' }]);
       expect(m.actsOfStep(['assemble-checkpoint', 'ask-handover'], 'draining', { kind: 'drained' }))
         .toEqual([{ kind: 'assemble-checkpoint' }, { kind: 'ask-handover' }]);
       expect(m.actsOfStep(['release-deliveries', 'set-hold-off'], 'clearing', { kind: 'host-failed', afterEnd: false })).toEqual([{ kind: 'set-hold-off' }]);
@@ -752,9 +753,11 @@ const ANSWER_SET: MutantSet<FeedModule> = {
     { id: 'A3 a kill failure read as after', old: "case 'refused': case 'kill-failed': case 'capability-missing':", new: "case 'kill-failed': return { kind: 'host-failed', afterEnd: true };\n    case 'refused': case 'capability-missing':" },
     { id: 'O1 a claimed try owed again', old: 'return claimedTries.includes(attempts) ? null : attempts;', new: 'return attempts;' },
     { id: 'O2 owed outside clearing', old: "if (state !== 'clearing' || attempts < 1) return null;", new: 'if (attempts < 1) return null;' },
-    { id: 'S1 a renew run straight off a step', old: "if (a === 'assemble-checkpoint' || a === 'ask-handover' || a === 'renudge-card' || a === 'set-hold-off') out.push({ kind: a });",
-      new: "if (a === 'assemble-checkpoint' || a === 'ask-handover' || a === 'renudge-card' || a === 'set-hold-off') out.push({ kind: a });\n    else if (a === 'renew') out.push({ kind: 'renew', try: 1 });" },
-    { id: 'S2 the hold-off dropped', old: "a === 'renudge-card' || a === 'set-hold-off')", new: "a === 'renudge-card')" },
+    { id: 'S1 a renew run straight off a step', old: "if (a === 'assemble-checkpoint' || a === 'ask-handover' || a === 'renudge-card' || a === 'set-hold-off' || a === 'resume-work') out.push({ kind: a });",
+      new: "if (a === 'assemble-checkpoint' || a === 'ask-handover' || a === 'renudge-card' || a === 'set-hold-off' || a === 'resume-work') out.push({ kind: a });\n    else if (a === 'renew') out.push({ kind: 'renew', try: 1 });" },
+    { id: 'S2 the hold-off dropped', old: "a === 'renudge-card' || a === 'set-hold-off' ||", new: "a === 'renudge-card' ||" },
+    // D-9704: the carry-on line a passed probe round asks for.
+    { id: 'S4 the carry-on line dropped', old: " || a === 'resume-work') out.push({ kind: a });", new: ") out.push({ kind: a });" },
     { id: 'S3 a degraded generation sets no hold-off', old: "  if (actions.includes('raise-item') && !actions.includes('set-hold-off'))", new: "  if (false && actions.includes('raise-item') && !actions.includes('set-hold-off'))" },
     // Wave 356, the late proof's settle.
     { id: 'S5 the settle ignores the item\'s state', old: "i.title.startsWith(prefix) && i.state === 'open'", new: 'i.title.startsWith(prefix)' },
