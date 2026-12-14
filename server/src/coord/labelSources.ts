@@ -15,9 +15,16 @@
 //
 // UNREAD IS NOT "NO LABEL". A source the reader cannot read throws, as the port's failure contract says, and its caller reads the
 // row as unmeasured: a ruling the store cannot read, a table that cannot be read, a `goals.conflict` record whose pair or token
-// this build cannot read or whose key holds episodes none of which carries its token, and an act's request id or a move's time
-// that is not an integer (review 5846 F1 and F3). A record whose own parts this build cannot read is skipped, because the store
-// already counts that state unmeasured and leaves it out of the cases.
+// this build cannot read or whose key holds episodes none of which carries its token, an act's request id or a move's time that
+// is not an integer (review 5846 F1 and F3), and for `routed-to` (review 5865 F1 and A3): a routing record whose refs carry no
+// `candidates` (whether or not its request has an accepted owner), a check whose stored revision this build cannot read, a check
+// of the asked revision naming a record the row does not hold at it, and an act naming a request the store does not hold (even
+// when its record's parts cannot be read). Nothing deletes a record or a request, so the last two are inconsistencies, not
+// absences. A readable check of another revision is skipped, which follows the revision key (LQ7): it is told apart by its own
+// stored `revision`. An act whose ids cannot be read (its check's record id, its request id) throws first, whatever its revision
+// (review 5876 R-F7). A record whose own parts this build cannot read is skipped. That skip only withholds a label (the store's
+// cases leave such a record out as well); for these three rows, which do not list `label-queue`, nothing counts it unmeasured
+// (review 5865 A1, a known limit).
 import { DECISION_QUESTIONS, type DecisionRowId } from '../../../shared/decisionModel.js';
 import {
   acceptedOwner, goalsConflictJoin, goalsConflictLabel, routedToLabel, routingCheckRecord, type LabelSource,
@@ -69,6 +76,15 @@ function operatorAnswerLabels(db: Db, deps: LabelSourceDeps, row: DecisionRowId,
   return out;
 }
 
+/** The stored `revision` of the row's check, the one `routingCheckRecord` read a record from (its first check of the row), as
+ *  stored: a caller that finds no string reads it as unreadable (review 5865 A3). Only called after `routingCheckRecord` answered
+ *  a record, so the checks are an array of objects each with a string `row`. */
+function checkRevisionOf(checks: readonly unknown[] | 'unreadable', row: DecisionRowId): unknown {
+  if (checks === 'unreadable') return undefined;
+  const check = checks.find((c) => (c as { row: string }).row === row) as { revision?: unknown } | undefined;
+  return check?.revision;
+}
+
 /** Task 8: each routing record that an `open-request` act's checks name, labelled by its request's accepted owner. A record may be
  *  named by more than one request; each gives its label, and `labelFor` keeps the newest. */
 function routedToLabels(db: Db, _deps: LabelSourceDeps, row: DecisionRowId, revision: string): readonly MeasuredLabel[] {
@@ -80,7 +96,11 @@ function routedToLabels(db: Db, _deps: LabelSourceDeps, row: DecisionRowId, revi
     const recordId = routingCheckRecord(a.checks, row);
     if (recordId === 'unreadable') throw new Error(`${row}: act ${a.actId}'s checks could not be read, so the row's measured labels are unmeasured`);
     if (a.requestId === 'unreadable') throw new Error(`${row}: act ${a.actId}'s request could not be read, so the row's measured labels are unmeasured`);
-    if (recordId !== 'none') requestsOf.set(recordId, [...(requestsOf.get(recordId) ?? []), a.requestId]);
+    if (recordId === 'none') continue;
+    const checkRevision = checkRevisionOf(a.checks, row);
+    if (typeof checkRevision !== 'string') throw new Error(`${row}: act ${a.actId}'s check revision could not be read, so the row's measured labels are unmeasured`);
+    if (checkRevision !== revision) continue;
+    requestsOf.set(recordId, [...(requestsOf.get(recordId) ?? []), a.requestId]);
   }
   if (requestsOf.size === 0) return [];
   const stateOf = recordStatesOf(db, row, revision);
@@ -88,17 +108,26 @@ function routedToLabels(db: Db, _deps: LabelSourceDeps, row: DecisionRowId, revi
   const out: MeasuredLabel[] = [];
   for (const [recordId, requests] of requestsOf) {
     const stateHash = stateOf.get(recordId);
-    const parts = stateHash === undefined ? undefined : partsOf.get(stateHash);
-    if (stateHash === undefined || parts === undefined || parts === 'unreadable') continue;
-    for (const id of requests) {
+    if (stateHash === undefined) throw new Error(`${row}: a check of this revision names record ${recordId}, which the row does not hold at it, so the row's measured labels are unmeasured`);
+    // A request the store does not hold throws before the unreadable-parts skip, so that skip (A1's known limit) never hides it
+    // (review 5876 R-F2).
+    const held = requests.map((id) => {
       const req = requestById(db, id);
-      if (req === 'absent') continue;
+      if (req === 'absent') throw new Error(`${row}: request ${id}, which an open act names, is not held, so the row's measured labels are unmeasured`);
+      return { id, req };
+    });
+    const parts = partsOf.get(stateHash);
+    if (parts === undefined || parts === 'unreadable') continue;
+    for (const { id, req } of held) {
       const moves = movesMeasuredOf(db, id);
       const owner = moves === 'unreadable' ? 'unreadable' : acceptedOwner(req.owner, moves);
       if (owner === 'unreadable') throw new Error(`${row}: request ${id}'s moves could not be read, so the row's measured labels are unmeasured`);
+      // The shortlist is read whoever owns the request, as the goals.conflict reader joins before it reads a ruling: a record with
+      // no candidates throws with no accepted owner too (review 5876 R-F3). With no owner, the label asked for no owner is dropped.
+      const label = routedToLabel(row, owner === 'none' ? '' : owner.owner, parts.refs);
+      if (label === 'unjoinable') throw new Error(`${row}: record ${recordId}'s refs carry no candidates, so the row's measured labels are unmeasured`);
       if (owner === 'none') continue;
-      const label = routedToLabel(row, owner.owner, parts.refs);
-      if (label !== 'unjoinable') out.push({ stateHash, source: 'routed-to', label, at: owner.at });
+      out.push({ stateHash, source: 'routed-to', label, at: owner.at });
     }
   }
   return out;

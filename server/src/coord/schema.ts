@@ -5616,6 +5616,19 @@ export const MIGRATIONS: readonly string[] = [
   `,
 
   // ── 172: user_version 171 -> 172 ──────────────────────────────────────────
+  // Coordinator unattended work, M1-3 (spec 2026-12-12 §13): the plan act record, one row per act a session did to a
+  // programme's plan (`kind` is `planActStore.ts`'s PLAN_ACT_KINDS), so the one reader of moves can tell a session's move
+  // from a sync's. ONE writer, `planActStore.ts#notePlanActInTx`, called inside each plan writer's own transaction. A NEW
+  // TABLE an older build never names: it takes `db.ts` rule 3 and boots. The slot is POSITIONAL (main may be ahead): whoever
+  // lands later renumbers; RE-MEASURE before merge (it must print 171 before this entry is counted):
+  //     git show origin/main:server/src/coord/schema.ts | grep -c '^  // ── [0-9]*: user_version'
+  `
+  CREATE TABLE coord_plan_acts (id INTEGER PRIMARY KEY, at INTEGER NOT NULL, session TEXT NOT NULL, program TEXT NOT NULL,
+    kind TEXT NOT NULL, ticketId INTEGER, epicId INTEGER);
+  CREATE INDEX coord_plan_acts_session_at ON coord_plan_acts (session, at);
+  `,
+
+  // ── 173: user_version 172 -> 173 ──────────────────────────────────────────
   // Overlord wave 197 (`docs/superpowers/programs/overlord/capture-new-builds-stall.md`): the test box refusing the admin
   // lane's own login gets its own not-sent words instead of folding into `copy-failed` (which the console read as a failure
   // ccrc retries within the hour), one for each refusal the lane tells apart, because each has its own remedy (fix round 1
@@ -5625,10 +5638,10 @@ export const MIGRATIONS: readonly string[] = [
   // new one renamed. No index, trigger, view or foreign key names `claude_builds`. An older build opening a file at this
   // entry's version takes `db.ts` rule 3 (it warns, reads as-is and migrates nothing): it reads the word as no reason
   // (`claudeBuildsStore.ts#claudeBuildRecords`), and every word it writes is still allowed. The slot is POSITIONAL (main may be
-  // ahead): whoever lands later renumbers; RE-MEASURE before merge (it must print 171 before this entry is counted):
+  // ahead): whoever lands later renumbers; RE-MEASURE before merge (it must print 172 before this entry is counted):
   //     git show origin/main:server/src/coord/schema.ts | grep -c '^  // ── [0-9]*: user_version'
   `
-  CREATE TABLE claude_builds_172 (
+  CREATE TABLE claude_builds_173 (
     build         TEXT    PRIMARY KEY,
     source        TEXT    NOT NULL CHECK (source IN ('rig', 'fleet')),
     capture       TEXT    NOT NULL CHECK (capture IN ('queued', 'pass', 'fail')),
@@ -5643,10 +5656,10 @@ export const MIGRATIONS: readonly string[] = [
     output        TEXT,
     fails         INTEGER NOT NULL DEFAULT 0
   );
-  INSERT INTO claude_builds_172 (build, source, capture, cwd, seenAt, attempts, lastAttemptAt, notSent, verdictAt, output, fails)
+  INSERT INTO claude_builds_173 (build, source, capture, cwd, seenAt, attempts, lastAttemptAt, notSent, verdictAt, output, fails)
     SELECT build, source, capture, cwd, seenAt, attempts, lastAttemptAt, notSent, verdictAt, output, fails FROM claude_builds;
   DROP TABLE claude_builds;
-  ALTER TABLE claude_builds_172 RENAME TO claude_builds;
+  ALTER TABLE claude_builds_173 RENAME TO claude_builds;
   `,
 ];
 

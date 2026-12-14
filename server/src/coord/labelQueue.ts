@@ -303,12 +303,13 @@ export function pickRowFactsOf(f: {
 
 /** Task 7: the pair episode a `goals.conflict` record was asked under. Its key is the pair of its two `programme` refs, and its
  *  episode is named by the token its `signal` field opens with (`overlaps.ts#goalsConflictAsks` writes `<token>: …`, the token
- *  `overlaps.ts#goalsAskToken`'s). `unjoinable` when the record holds no two distinct slugs or no token before the colon. */
+ *  `overlaps.ts#goalsAskToken`'s). `unjoinable` when the record holds no two distinct slugs, no `signal` text (absent, or a list:
+ *  an inline field may be a list since review 5884 P1) or no token before the colon. */
 export function goalsConflictJoin(refs: Readonly<Record<string, string | readonly string[]>>,
-  inline: Readonly<Record<string, string>> | null): { key: string; token: string } | 'unjoinable' {
+  inline: Readonly<Record<string, string | readonly string[]>> | null): { key: string; token: string } | 'unjoinable' {
   const { a, b } = refs;
   const signal = inline?.signal;
-  if (typeof a !== 'string' || typeof b !== 'string' || a === b || signal === undefined) return 'unjoinable';
+  if (typeof a !== 'string' || typeof b !== 'string' || a === b || typeof signal !== 'string') return 'unjoinable';
   if (signal.indexOf(':') !== GOALS_ASK_TOKEN_HEX) return 'unjoinable';
   return { key: pairKeyOf('goal-conflict', a, b), token: signal.slice(0, GOALS_ASK_TOKEN_HEX) };
 }

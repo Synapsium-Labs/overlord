@@ -590,10 +590,10 @@ const tok = (n: number): string => goalsAskToken(sha, GC_KEY, n);
 const GOALS_JOIN_SET: MutantSet<Queue> = {
   modulePath: QUEUE_TS,
   mutants: [
-    { id: 'GJ1', old: 'a === b || signal', new: 'signal' },
+    { id: 'GJ1', old: 'a === b || typeof signal', new: 'typeof signal' },
     { id: 'GJ2', old: "if (signal.indexOf(':') !== GOALS_ASK_TOKEN_HEX) return 'unjoinable';", new: '' },
     { id: 'GJ3', old: "key: pairKeyOf('goal-conflict', a, b)", new: 'key: `goal-conflict:${a}:${b}`' },
-    { id: 'GJ4', old: '|| signal === undefined) return', new: ') return' },
+    { id: 'GJ4', old: "|| typeof signal !== 'string') return", new: ') return' },
     { id: 'GJ5', old: "typeof b !== 'string' || a === b", new: 'a === b' },
   ],
   suite(m): Record<string, SuiteCase> {
