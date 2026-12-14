@@ -131,10 +131,12 @@ mutates Python modules only, so these were run by hand.
 
 ## Departures (by slug)
 
-- **`profiled-linked-worktree-gitignore`**: F5 ruled `overlord-workdir-is-its-own-repository` (`notes-a2.md`). That rule
+- **`profiled-linked-worktree-gitignore`** (D-9660): F5 ruled `overlord-workdir-is-its-own-repository` (`notes-a2.md`).
+  That rule
   is replaced: a linked worktree is accepted, its entries excluded in its own self-ignoring `.gitignore`, F5's reason (the
   shared exclude file) kept. Ruled B (mail 61887).
-- **`fleet-detail-mask-on-the-server`**: the brief placed the redaction in the console's words module. The credential
+- **`fleet-detail-mask-on-the-server`** (D-9661): the brief placed the redaction in the console's words module.
+  The credential
   shapes have one reader, and a guard refuses another (`single-definition/late-census.test.ts`), so the mask runs on the
   server, in `detailOf`, through the existing redactor. The console's words keep the sentence, the one line, the path cut
   and the bound.

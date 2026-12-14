@@ -140,7 +140,9 @@ the answer taken.
      its target under `~/.cc-sessions`) and `memory` (a target). ccd, which owns Claude Code's on-disk layout, maps the
      kinds to paths: at every spawn of a surfaced row it links `.claude/skills/<name>` to the staged skill and
      `CLAUDE.md` to the installed constitution, and writes both names into the repository's `info/exclude`, so they are
-     never committed. A name that stands and is not ccd's link refuses the spawn, and so does any other project source
+     never committed (F5 made that `<workdir>/.git/info/exclude`; for a linked worktree D-9660 writes them into the
+     workspace's own self-ignoring `.gitignore` instead). A name that stands and is not ccd's link refuses the
+     spawn, and so does any other project source
      in the workspace (Task 6). If Task 1 finds that Claude Code does not follow a linked skill or memory file, ccd
      copies both at each spawn instead (one writer, a cache refreshed every launch), in the same task.
 3. **The designate door's answer** (slug `sandbox-unmet-is-an-outcome`). **Ruled: accepted.**
@@ -908,7 +910,8 @@ test is on `main`, the word also joins that test's exception list and wave map i
 **What it does.** For a route with `profiledigest` standing, after the digest check:
 - each `stagedSkills` entry is linked at `.claude/skills/<name>` and `memory` at `CLAUDE.md`, each to
   `$HOME/.cc-sessions/<target>` (Task 1 may make them copies), and each name is added once to the file
-  `git rev-parse --git-path info/exclude` names. ccd re-checks each name and target by shape (`^[a-z0-9-]+$` for a
+  `git rev-parse --git-path info/exclude` names (amended: F5 writes `<workdir>/.git/info/exclude`, and D-9660 a linked
+  worktree's own self-ignoring `.gitignore`). ccd re-checks each name and target by shape (`^[a-z0-9-]+$` for a
   name; a relative target of `[a-z0-9.-]` segments with no `..` and no leading `/`) before it makes anything. A name
   that stands and is not that link refuses;
 - the spawn is refused when the workspace holds any other project source Claude Code reads under
@@ -1178,6 +1181,9 @@ These are the departures from the spec's text that this plan makes, by slug. The
   build equals the server's; the lane writes the digest only then too.
 - **`remote-control-read-from-the-spawn-record`**: where the session records nothing that tells Remote Control apart
   (M6), the property reads ccd's `CCRC_LAUNCH_RC`, which says what ccd spliced, not what the running session did.
+- **`profiled-linked-worktree-gitignore`** (D-9660, wave 373) replaces F5's `overlord-workdir-is-its-own-repository` for a
+  linked worktree, and **`fleet-detail-mask-on-the-server`** (D-9661, wave 373) moves the start detail's redaction to the
+  server. Both are defined in `docs/superpowers/plans/2026-12-14-overlord-start-departures.md`.
 
 ## Where things stand
 
