@@ -33,6 +33,7 @@ const NEWEST_SLOTS: ReadonlyArray<readonly [number, string]> = [
   [164, 'CREATE TABLE work_state_entries'],
   [165, 'ALTER TABLE flow_outcomes ADD COLUMN clientKey TEXT'],
   [166, 'CREATE TABLE run_tip_seen'],
+  [171, 'CREATE TABLE coord_plan_acts'],
 ];
 
 /** A migration's text with SQL line comments dropped and whitespace collapsed, so a banner's wording never matches. */

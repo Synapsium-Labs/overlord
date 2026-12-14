@@ -324,7 +324,7 @@ const TABLES = ['run_events', 'mail_deliveries', 'feed_events', 'lifecycle_event
   'overlord_invariant_findings', 'overlord_readiness', 'overlord_readiness_items', 'overlord_account_holds',
   'overlord_requests', 'overlord_request_messages', 'overlord_request_moves', 'overlord_acts', 'label_cards', 'decision_labels',
   'overlord_act_journal_head', 'overlord_act_heads', 'flows', 'flow_versions', 'flow_settings', 'flow_outcomes', 'work_state_entries',
-  'run_tip_seen'] as const;
+  'run_tip_seen', 'coord_plan_acts'] as const;
 
 /** Each table's writers, `file#Class.method`, sorted and unique, read off the one scan (`sqlStatements.ts#sqlWrites`). `tables`
  *  is the table list to read: coord.db's by default, and the private store's for its own describe (Overlord W1 private store A). */
@@ -455,10 +455,10 @@ describe(TABLES_PIN, () => {
       response_settings: ['server/src/coord/responsesStore.ts#setResponseRetention', 'server/src/coord/schema.ts#(module)'],
       // Overlaps and goal conflicts (Overlord W2, plan w2-overlaps.md Task 3): a refused claim's record, prune included, written
       // only after the claim's own transaction committed; the pairs' rows by the arm's apply, and their goals stamps by the one
-      // stamp writer, and the operator's ruling by `rulePair` (PR B), whose columns get their own case below. `mailedAt`'s is PR
-      // B's stage 2.
+      // stamp writer, and the operator's ruling by `rulePair` (PR B), whose columns get their own case below. `mailedAt`'s is
+      // `markPairMailedInTx`, the arm's mail step (PR B, Task 5).
       claim_collisions: ['server/src/coord/claimCollisions.ts#recordCollisions'],
-      programme_pairs: ['applyPairMoves', 'rulePair', 'stampPairGoalsInTx'].map((f) => `server/src/coord/programmePairsStore.ts#${f}`),
+      programme_pairs: ['applyPairMoves', 'markPairMailedInTx', 'rulePair', 'stampPairGoalsInTx'].map((f) => `server/src/coord/programmePairsStore.ts#${f}`),
       // The renewal hand-offs (Overlord W1a): the Renew now door's request, the prompt route's mark and the lane's quiet of it.
       continuity_renew_requests: ['server/src/continuity/continuityStore.ts#insertRenewRequest'],
       operator_marks: ['server/src/continuity/continuityStore.ts#putOperatorMark'],
@@ -540,6 +540,8 @@ describe(TABLES_PIN, () => {
       work_state_entries: ['server/src/continuity/workStateStore.ts#appendWorkStateEntry'],
       // The produced clock's tip row (collaboration 6.1 A, D-9387): one writer, the stall lane's, through `CoordStore.noteRunTip`.
       run_tip_seen: ['server/src/coord/runTipStore.ts#noteRunTip'],
+      // The plan act record (coordinator unattended work M1-3): one writer, called inside each plan writer's own transaction.
+      coord_plan_acts: ['server/src/coord/planActStore.ts#notePlanActInTx'],
     });
   });
 
@@ -1025,6 +1027,11 @@ describe('programme_pairs\' ruled and goals columns: each written by its one wri
     const files = ALL.filter((f) => !rel(f).startsWith('pwa/'));
     for (const col of ['ruled', 'ruledAt', 'ruledBy']) expect(columnWrites(files, 'programme_pairs', col), col).toEqual([`${store}#rulePair SET`]);
     for (const col of ['goalsA', 'goalsB']) expect(columnWrites(files, 'programme_pairs', col), col).toEqual([`${store}#stampPairGoalsInTx SET`]);
+  });
+
+  it('mailedAt is set by markPairMailedInTx alone (the arm\'s mail step, Task 5)', () => {
+    const files = ALL.filter((f) => !rel(f).startsWith('pwa/'));
+    expect(columnWrites(files, 'programme_pairs', 'mailedAt')).toEqual([`${store}#markPairMailedInTx SET`]);
   });
 });
 

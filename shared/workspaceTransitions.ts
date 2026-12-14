@@ -170,6 +170,7 @@ const ROWS = [
   { verb: 'collect', from: ['rowless'], refusal: 'witness-mismatch', by: 'ccd', precondition: 'the directory is not the one its witness names' },
   { verb: 'collect', from: ['rowless'], refusal: 'quarantine-kept', by: 'ccd', precondition: 'a quarantine record or slot cannot be read, proved or cleared' },
   { verb: 'collect', from: ['rowless'], refusal: 'containment-unproven', by: 'ccd', precondition: 'the temp root is not proven the witnessed directory’s own' },
+  { verb: 'collect', from: ['rowless'], refusal: 'rescue-kept', by: 'ccd', precondition: 'a repository in the temp root could be neither rescued nor archived' },
   { verb: 'collect', from: ['rowless'], refusal: 'state-changed', by: 'ccd', precondition: 'the temp root changed since the audit the token fingerprints' },
   { verb: 'collect', from: ['rowless'], refusal: 'in-use', by: 'ccd', precondition: 'a process has its working directory inside the temp root' },
   { verb: 'collect', from: ['rowless'], refusal: 'in-progress', by: 'ccd', precondition: 'another collection holds the lock' },

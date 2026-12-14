@@ -323,6 +323,67 @@ const BASE_TOOLS = [
     body: (i) => ({ askId: i.askId, character: i.character, names: i.names }),
   },
   {
+    // The Overlord's four request doors (W2, request record PR B): fenced writes behind `overlord-route-v1`. The client sends each
+    // body on `--json -` and appends the pane's pair last, so no input names it. The escalate reason is checked by the server
+    // against `ESCALATE_REASONS` (shared/overlordRequests.ts), the one list; this row keeps no copy of it.
+    name: 'open_request', verb: 'request.open', class: 'operate', fenced: true, reader: false,
+    description: 'Open a request: its summary in your words, the operator messages it cites (none, or up to eight ids, each settled and found within a day), the paths you expect it to touch, its parent request, and the slugs of up to six programmes you consulted. A root request spends what it cites.',
+    input: object({
+      summary: { type: 'string' },
+      cites: { type: 'array', items: { type: 'integer', minimum: 1 } },
+      expectedPaths: { type: 'array', items: object({ project: { type: 'string' }, path: { type: 'string' } }, ['project', 'path']) },
+      parentRequestId: { type: 'integer', minimum: 1 },
+      consulted: { type: 'array', items: { type: 'string' } },
+    }, ['summary']),
+    argv: (i) => {
+      need(typeof i.summary === 'string' && i.summary.length > 0, 'summary is text');
+      need(i.cites === undefined || (Array.isArray(i.cites) && i.cites.every(isId)), 'cites is a list of message ids');
+      need(i.parentRequestId === undefined || isId(i.parentRequestId), 'parentRequestId is a request id');
+      return ['request', 'open', '--json', '-'];
+    },
+    body: (i) => ({
+      summary: i.summary, ...(i.cites === undefined ? {} : { cites: i.cites }),
+      ...(i.expectedPaths === undefined ? {} : { expectedPaths: i.expectedPaths }),
+      ...(i.parentRequestId === undefined ? {} : { parentRequestId: i.parentRequestId }),
+      ...(i.consulted === undefined ? {} : { consulted: i.consulted }),
+    }),
+  },
+  {
+    name: 'drop_request', verb: 'request.drop', class: 'operate', fenced: true, reader: false,
+    description: 'Drop a request you hold, at the revision you read, with your reason (masked before it is kept).',
+    input: object({ id: { type: 'integer', minimum: 1 }, revision: { type: 'integer', minimum: 0 }, reason: { type: 'string' } }, ['id', 'revision', 'reason']),
+    argv: (i) => {
+      need(isId(i.id), 'id is a request id');
+      need(Number.isInteger(i.revision) && i.revision >= 0, 'revision is the revision you read');
+      need(typeof i.reason === 'string' && i.reason.length > 0, 'reason is text');
+      return ['request', 'drop', String(i.id), '--json', '-'];
+    },
+    body: (i) => ({ revision: i.revision, reason: i.reason }),
+  },
+  {
+    name: 'close_request', verb: 'request.close', class: 'operate', fenced: true, reader: false,
+    description: 'Close a request no owner took, at the revision you read: one you answered yourself, with no other act on it and no open child.',
+    input: object({ id: { type: 'integer', minimum: 1 }, revision: { type: 'integer', minimum: 0 } }, ['id', 'revision']),
+    argv: (i) => {
+      need(isId(i.id), 'id is a request id');
+      need(Number.isInteger(i.revision) && i.revision >= 0, 'revision is the revision you read');
+      return ['request', 'close', String(i.id), '--json', '-'];
+    },
+    body: (i) => ({ revision: i.revision }),
+  },
+  {
+    name: 'escalate_request', verb: 'request.escalate', class: 'operate', fenced: true, reader: false,
+    description: 'Move a request to the operator (needs-you), at the revision you read, with one reason: needs-start, needs-proposal or unnamed-widening. No mail is sent.',
+    input: object({ id: { type: 'integer', minimum: 1 }, revision: { type: 'integer', minimum: 0 }, reason: { type: 'string' } }, ['id', 'revision', 'reason']),
+    argv: (i) => {
+      need(isId(i.id), 'id is a request id');
+      need(Number.isInteger(i.revision) && i.revision >= 0, 'revision is the revision you read');
+      need(typeof i.reason === 'string' && /^[a-z][a-z-]{0,31}$/.test(i.reason), 'reason is a reason word');
+      return ['request', 'escalate', String(i.id), '--json', '-'];
+    },
+    body: (i) => ({ revision: i.revision, reason: i.reason }),
+  },
+  {
     // D-8809: the Overlord's confirm of one current team candidate for a project with no Linear key, a call made in the
     // operator's name. Fenced like the note door; the gate allows it at the full rung only.
     name: 'link_team', verb: 'linking.confirm', class: 'operate', fenced: true, reader: false,
@@ -380,6 +441,7 @@ export const DOOR_ONLY_TOOLS = Object.freeze({
   read: "starting.md's door table is the Overlord's; the read tool is the readers' one door, and the Overlord itself never calls it",
   probe: "starting.md's door table has no row for reading a probe round; the first line sends the Overlord to it",
   note_handover: "starting.md's door table has no row for the handover note, which the renewal asks for",
+  escalate_request: "the spec's door table gives the word escalate to W3's escalate doors on items and questions, so the request's own escalate move (plan w2-requests, Table 8) is taught in routing.md's doors paragraph, outside starting.md's table",
 });
 
 /** Does `v` name an attribution field as a key, at any depth? */

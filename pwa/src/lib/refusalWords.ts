@@ -8,6 +8,7 @@ import { ARCHIVE_REFUSALS, type ArchiveRefusal } from '../../../shared/api';
 import { SWAP_REFUSALS, TESTBOX_ADMIN_ROUTE_REFUSALS, TESTBOX_PARITY_REQUIRED_SENTENCE, type SwapRefusal, type TestboxAdminRouteRefusal } from '../../../shared/api';
 import { TESTBOX_ADMIN_CODE_SENTENCE, readTestboxBusyHolder } from '../../../shared/testbox-admin';
 import type { LinkingRefusal } from '../../../shared/linking';
+import { isOperatorTapRefusalDetail, type OperatorTapRefusalDetail } from '../../../shared/overlordRequests';
 import type { DecisionModelRefusal, HandoffRefusal, NextStepTapRefusal, RouteRefusal } from '../../../shared/refusal';
 import { ANSWER_MAX, type LinearItemAct } from '../../../shared/ledgers';
 import { LANE_ARM_TEXT, isLaneArmLane } from '../../../shared/lane-arm';
@@ -913,7 +914,7 @@ export function testboxRouteText(err: unknown): string | null {
 export const OVERLORD_PLACE_REFUSAL_TEXT: Readonly<Record<
   | 'capability-missing' | 'authority-rolled-back' | 'journal-unreadable' | 'unavailable' | 'overlord-exists' | 'overlord-single-account'
   | 'launch-profile-unmet' | 'overlord-sandbox-unmet' | 'overlord-body-alive' | 'overlord-attempt-pending' | 'auth-off' | 'not-found'
-  | 'overlord-lanes-unarmed',
+  | 'overlord-lanes-unarmed' | 'fleetFailed',
   string>> = {
   'capability-missing': 'This server does not advertise a capability word this needs, so nothing was changed.',
   'authority-rolled-back': "The Overlord's authority reads rolled back, so nothing was changed. Confirm the restore first.",
@@ -930,7 +931,28 @@ export const OVERLORD_PLACE_REFUSAL_TEXT: Readonly<Record<
   // overlord-v1's guard (call 1887): Start and a Rebind that starts a body, while a lane the body needs is not live; and Restart,
   // while the anchor slot is not live (call 1941).
   'overlord-lanes-unarmed': 'A lane The Overlord needs is not live, so it was not started. Set it live in Settings, on the Shadow lanes card.',
+  // Start, Rebind and Restart, when ccd refused to make or wake the session (overlord-start-own-repo); its reason rides `detail`.
+  fleetFailed: "The fleet box refused to start The Overlord's session, so it is not running.",
 };
+
+/** The longest reason from the fleet box drawn beside a refusal, in code points: ccd's line is one line already, so this only
+ *  bounds a runaway one. */
+export const FLEET_DETAIL_MAX = 300;
+/** An absolute path in ccd's words: a `/` after a start, a space, a bracket or a separator, then two or more segments. */
+const ABSOLUTE_PATH = /(^|[\s:;=(\[<,'"`])\/(?:[^\s/'"`]+\/)+([^\s/'"`]*)/g;
+
+/** The fleet box's reason as the console draws it (overlord-start-own-repo): its first line, every absolute path cut to its last
+ *  segment (`…/CLAUDE.md`), since the console names workspaces and files and never where they sit on the fleet box, and at most
+ *  `FLEET_DETAIL_MAX` code points. The server masks token-shaped strings before it answers (`detailOf`, `coord/redact.ts`), so
+ *  nothing here masks a secret; null when no line is left. */
+export function fleetDetailText(detail: unknown): string | null {
+  if (typeof detail !== 'string') return null;
+  const line = detail.split('\n').map((l) => l.trim()).find((l) => l !== '');
+  if (line === undefined) return null;
+  const cut = line.replace(ABSOLUTE_PATH, (_m, pre: string, last: string) => `${pre}…/${last}`);
+  const points = [...cut];
+  return points.length <= FLEET_DETAIL_MAX ? cut : `${points.slice(0, FLEET_DETAIL_MAX - 1).join('')}…`;
+}
 
 /** How a lane the refusal names reads, in the card's words (overlord-v1's guard): the server's three readings only. */
 const LANE_READING_TEXT: Readonly<Record<string, string>> = { shadow: 'in shadow', gated: 'set live, but its gate is closed', unread: 'could not be read' };
@@ -986,6 +1008,7 @@ const OVERLORD_NAMED_TEXT: Readonly<Record<string, (body: Record<string, unknown
   'capability-missing': (b) => (typeof b.needs === 'string' ? `It needs ${b.needs}.` : null),
   'overlord-single-account': (b) => (typeof b.count === 'number' ? `It counts ${b.count}.` : null),
   'overlord-lanes-unarmed': unarmedLanesText,
+  fleetFailed: (b) => { const why = fleetDetailText(b.detail); return why === null ? null : `(${why})`; },
 };
 
 /** A failed Overlord door in words: its word's sentence, with the capability word a raise `needs`, the accounts counted, or the
@@ -1004,6 +1027,52 @@ export function overlordRefusalText(err: unknown, act: OverlordDoorAct): string 
   if (named !== null) return `${said} ${named}`;
   if (OVERLORD_DETAIL_WORDS.has(word) && typeof body.detail === 'string' && body.detail.length > 0) return `${said} (${body.detail})`;
   return said;
+}
+
+/** The words a request door can answer (Overlord W2, the operator's request doors; plan §3, Table 1): the account gate's five,
+ *  `step-up-required` among them (hand back only), then the door's own. Declared once, so `REQUEST_DOOR_REFUSAL_TEXT` is a compile
+ *  error until each word has its sentence. */
+export const REQUEST_DOOR_REFUSAL_WORDS = [
+  'auth-off', 'insecure-origin', 'unauthenticated', 'unsupported', 'step-up-required',
+  'not-configured', 'bad-request', 'not-found', 'run-unreadable', 'internal', 'bad-transition',
+] as const;
+export type RequestDoorRefusalWord = (typeof REQUEST_DOOR_REFUSAL_WORDS)[number];
+
+/** A tap's refusal in words, one sentence per word. Each says nothing was changed (a refused door writes nothing) and what to do
+ *  next, and none quotes a value the operator sent. `bad-transition` is the generic sentence; `requestDoorRefusalText` prefers the
+ *  answer's detail (`REQUEST_TAP_DETAIL_TEXT`) when it carries one. */
+export const REQUEST_DOOR_REFUSAL_TEXT: Readonly<Record<RequestDoorRefusalWord, string>> = {
+  'auth-off': 'Sign-in must be on to act on a request, so nothing was changed.',
+  'insecure-origin': 'Open the console over its secure address to act on a request, so nothing was changed.',
+  unauthenticated: 'Sign in first, then tap again. Nothing was changed.',
+  unsupported: "This server's box does not support that tap yet, so nothing was changed. Update it, then tap again.",
+  'step-up-required': 'Handing a request back needs a fresh sign-in. Confirm it, then tap again. Nothing was changed.',
+  'not-configured': 'The console cannot reach what it needs for requests yet, so nothing was changed. Try again shortly.',
+  'bad-request': 'That tap was not understood, so nothing was changed. Reload the console and try again.',
+  'not-found': 'That request is gone from this server, so nothing was changed. Reload the list.',
+  'run-unreadable': "The request's run could not be read, so nothing was changed. Try again shortly.",
+  internal: 'The server failed before it could act, so nothing is known to have changed. Reload and look before tapping again.',
+  'bad-transition': 'That request is not where this tap applies, so nothing was changed. Reload the list.',
+};
+
+/** What a `bad-transition` means by its answer's `detail` (OD3). Keyed by the L0 word, read by `Object.hasOwn`, never a literal branch. */
+export const REQUEST_TAP_DETAIL_TEXT: Readonly<Record<OperatorTapRefusalDetail, string>> = {
+  raced: 'The Overlord or the server acted on this request after the version you saw, so nothing was changed. Look at what it did, and Overturn it if it is wrong.',
+  state: 'That request is not in a state this tap applies to, and nothing raced it, so nothing was changed. Reload the list.',
+};
+
+/** A failed request tap in words: its word's sentence; a `bad-transition` by its detail, with how many acts raced it; a word this
+ *  build does not know is drawn `Refused: <word>`; a failure with no word (a network failure, a timeout) is its message. */
+export function requestDoorRefusalText(err: unknown): string {
+  if (!(err instanceof ApiError) || typeof err.body !== 'object' || err.body === null) return err instanceof Error ? err.message : String(err);
+  const body = err.body as { error?: unknown; detail?: unknown; raced?: unknown };
+  const word = body.error;
+  if (typeof word !== 'string') return err.message;
+  const said = refusalText(err, REQUEST_DOOR_REFUSAL_TEXT);
+  if (said === null) return `Refused: ${word}`;
+  const detail = isOperatorTapRefusalDetail(body.detail) ? REQUEST_TAP_DETAIL_TEXT[body.detail] : null;
+  if (detail === null) return said;
+  return Array.isArray(body.raced) && body.raced.length > 0 ? `${detail} (${body.raced.length} act${body.raced.length === 1 ? '' : 's'} raced it.)` : detail;
 }
 
 /**

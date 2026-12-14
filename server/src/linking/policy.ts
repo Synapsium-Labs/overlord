@@ -302,6 +302,31 @@ export function visibilityDue(rows: readonly { project: string; at: number | nul
   return best ? best.project : null;
 }
 
+/** D-8808 (Task 8.3): the attached-issues read's last answer for a project: the URLs it asked, when, and whether it measured. */
+export interface AttachedReadMark { urls: readonly string[]; at: number; measured: boolean }
+
+/**
+ * D-8808 (Task 8.3): the project whose recent merged pull request URLs the attached-issues read asks next, with those URLs, or
+ * null. The visibility reading's cadence (`visibilityDue`, one project a pass): a project never read goes first, then the oldest
+ * due one; a measured read is due again after a day, an unmeasured one after `VISIBILITY_RETRY_MS`. A read of OTHER URLs than the
+ * sweep now holds counts as never read, so a new merged pull request is asked at once. Never asked: a project with a key (the
+ * team link keeps no candidates for one, so its answer would change nothing) and a project the sweep has read no merged pull
+ * request of (`urls` null or empty).
+ */
+export function attachedReadDue(
+  rows: readonly { project: string; urls: readonly string[] | null; keyed: boolean; last: AttachedReadMark | null }[], now: number,
+): { project: string; urls: readonly string[] } | null {
+  const asked = rows.filter((r): r is typeof r & { urls: readonly string[] } => !r.keyed && r.urls !== null && r.urls.length > 0);
+  const same = (a: readonly string[], b: readonly string[]): boolean => a.length === b.length && a.every((u, i) => u === b[i]);
+  const due = visibilityDue(asked.map((r) => ({
+    project: r.project,
+    at: r.last === null || !same(r.last.urls, r.urls) ? null : r.last.at,
+    failed: r.last !== null && !r.last.measured,
+  })), now);
+  const row = asked.find((r) => r.project === due);
+  return row === undefined ? null : { project: row.project, urls: row.urls };
+}
+
 /** The path a text is read as by the hashed class: its exemptions key on a file, and plan text is nobody's file. */
 const TEXT_FILE = 'plan-text';
 

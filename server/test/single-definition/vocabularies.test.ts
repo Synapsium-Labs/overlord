@@ -50,6 +50,7 @@ describe('Build 4 — one MarkerState, one coordinator-paused literal', () => {
     expect(holders).toEqual([
       'server/src/coord/dispatch.ts',   // the refusal CODE (the outcome union's member)
       'server/src/coord/dispatchDecide.ts', // the refusal CODE, decided (ARCH-22, #553)
+      'server/src/coord/overlaps.ts',   // the pair mail's hold word for a set marker (`pairMailVerdict`, Overlord W2 overlaps B)
       'server/src/coord/overlordInbox.ts', // the inbox wake's hold named for the marker it honours (the Overlord W1 inbox piece)
       'server/src/coord/overlordReadiness.ts', // the readiness word's `off` fact, named for the marker it honours (Overlord W1, H20)
       'server/src/coord/stall.ts',      // the hold named for the marker it honours

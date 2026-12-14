@@ -5,6 +5,11 @@
 // request record's one move writer (`planRequestMoveInTx`, then `applyRequestMoveInTx`); every line of news goes through its one
 // stamp (`stampRequestNewsInTx`). A lane source of its own for every census, registered from `registerCoordRoutes`.
 //
+// IT NOW ALSO HOLDS THE OPERATOR'S REQUEST DOORS (Overlord W2, plan 2026-11-16-overlord-w2/w2-operator-request-doors.md Tasks 3 and 4),
+// from `registerOperatorRequestRoutes` down: the five session-gated taps `answer`, `confirm`, `withdraw`, `take` and `hand-back` behind
+// the account gate (hand back behind the step-up too), and the requests read behind the auth gate only. Each tap is one move of the
+// request record's one writer with actor `'operator'`; no operator words reach the database.
+//
 // THE ORDER (RD1, Figure 1): the box token, before any await; the capability word (`overlord-route-v1`, 501 `capability-missing`
 // until it ships, RD2); not configured; the path's id, `byId` and `byUuid`; the masked body through its decider; attribution;
 // for `ack` only, the read-back's ask of the decision model, before the transaction as `gatherDecisions` requires (RD12); then
@@ -21,7 +26,8 @@ import {
   REQUEST_UNREAD_DETAIL, requestNotYoursDetail, requestOwnerReadOf,
 } from './requestMail.js';
 import {
-  applyRequestMoveInTx, citedMessagesForBoot, dependencyEdges, planRequestMoveInTx, requestById, stampRequestNewsInTx,
+  allRequests, applyRequestMoveInTx, citedMessagesForBoot, dependencyEdges, movesOf, planRequestMoveInTx, requestById,
+  requestCitationsOf, stampRequestNewsInTx,
   type RequestMoveInput, type RequestMoveRow, type RequestRow,
 } from './overlordRequestStore.js';
 import {
@@ -34,6 +40,17 @@ import type { RouteRefusal } from '../../../shared/refusal.js';
 import { SERVER_CAPS } from '../../../shared/api.js';
 import { tx } from './db.js';
 import type { CoordStore } from './store.js';
+import type { AccountGate, AccountGateAsk } from '../accounts/gate.js';
+import type { CallerIdentity } from '../auth/callerIdentity.js';
+import { setActOutcomeInTx, type ActJournalPort } from './overlordActsStore.js';
+import { insertSystemMailTx } from './rundefsTx.js';
+import { tapFactsOf } from './operatorRequestFacts.js';
+import { operatorTapPlan, racedActOutcomes, requestGroupOf, requestListOrder } from './operatorRequestTaps.js';
+import {
+  OPERATOR_REQUEST_MAIL, isOperatorMailMove,
+  type OperatorRequestDoor, type OperatorTapAnswer, type OperatorTapOutcome, type RequestGroup, type RequestListRow, type RequestMove,
+  type RequestsReadAnswer,
+} from '../../../shared/overlordRequests.js';
 
 /** The word that opens these doors (§11.4, RD2). It is not yet a server capability: `overlord-route-v1` moves it into
  *  `SERVER_CAP_MAP`, so until then every door answers `capability-missing`. */
@@ -298,4 +315,170 @@ export function registerRequestRoutes(app: FastifyInstance, deps: RequestRoutesD
     });
   });
 
+}
+
+// ══ THE OPERATOR'S REQUEST DOORS (plan 2026-11-16-overlord-w2/w2-operator-request-doors.md, Tasks 3 and 4) ══════════════════════
+// Five session-gated taps and one read, registered beside the coordinator's doors. A tap parses its one field (`revision`), asks the
+// account gate first, then reads, asks the deciders (`operatorTapPlan` and `racedActOutcomes`, L1) and writes in one `tx()`:
+// the request's one move writer with actor `'operator'`, the act outcome writer, and the owner's system mail. No operator words
+// reach the database: the body carries the revision only, and the notes and mail text are L0 maps. Hand back is the one tap that
+// takes the step-up; the read sits behind the auth gate alone, like every console read.
+
+/** What the operator's doors need. `emitRequests` is `bus.emit('requests')`; `journal` is the act journal's port, absent in a
+ *  narrow test, and then every door answers `not-configured`. */
+export interface OperatorRequestRoutesDeps {
+  coord: CoordStore | undefined;
+  gate: AccountGate;
+  identity: Pick<CallerIdentity, 'operator'>;
+  /** The act journal's port, for the outcome writer; absent, the doors answer `not-configured`. */
+  journal: ActJournalPort | undefined;
+  masker: { maskText(text: string): string };
+  /** `bus.emit('requests')`. */
+  emitRequests: () => void;
+  now: () => number;
+}
+
+/** The tap body: exactly `{ revision }`, a safe integer from zero. Anything else is null: the doors take no operator words. */
+function tapRevisionOf(raw: unknown): number | null {
+  if (!isObject(raw)) return null;
+  const keys = Object.keys(raw);
+  const revision = raw['revision'];
+  if (keys.length !== 1 || keys[0] !== 'revision') return null;
+  return typeof revision === 'number' && Number.isSafeInteger(revision) && revision >= 0 ? revision : null;
+}
+
+/** The request as a tap's answer or refusal names it: its id, state, revision and hold, never its stored text. */
+const tapRequestOf = (r: RequestRow): OperatorTapAnswer['request'] =>
+  ({ id: r.id, state: r.state, revision: r.revision, takenFrom: r.takenFrom });
+
+type TapTxAnswer =
+  | { ok: true; applied: boolean; request: RequestRow; outcomes: OperatorTapOutcome[]; mailed?: boolean }
+  | { ok: false; word: RouteRefusal; extra: Record<string, unknown> };
+
+export function registerOperatorRequestRoutes(app: FastifyInstance, deps: OperatorRequestRoutesDeps): void {
+  /** One tap, from the gate to the emit (plan §4's order). The door word and the gate's ask are the registration's. */
+  const tap = (req: FastifyRequest, reply: FastifyReply, door: OperatorRequestDoor, ask: AccountGateAsk): FastifyReply => {
+    const g = deps.gate(req, reply, ask);
+    if (!g.pass) return reply;
+    const actorId = deps.identity.operator(g.actor).subject;
+    const coord = deps.coord;
+    const journal = deps.journal;
+    if (coord === undefined || journal === undefined) return refuseRoute(reply, 'not-configured');
+    const idText = (req.params as { id: string }).id;
+    if (!ID_RE.test(idText) || !Number.isSafeInteger(Number(idText))) {
+      return refuseRoute(reply, 'bad-request', { detail: 'the request is a positive integer id' });
+    }
+    const revision = tapRevisionOf(req.body);
+    if (revision === null) return refuseRoute(reply, 'bad-request', { detail: 'the body is {revision}: a whole number from zero, and nothing else' });
+    const id = Number(idText);
+    const now = deps.now();
+    let out: TapTxAnswer;
+    try {
+      out = tx(coord.db, () => tapInTx(coord, journal, door, id, revision, actorId, now));
+    } catch (err) {
+      if (err instanceof ReadUnmeasured) return refuseRoute(reply, 'run-unreadable', { detail: REQUEST_UNREAD_DETAIL });
+      console.warn(`ccrc-server: operator request door ${door}: request ${id}: the transaction failed and was rolled back: ${errText(err)}`);
+      return refuseRoute(reply, 'internal', { detail: `the ${door} door failed for request ${id}; nothing was written` });
+    }
+    if (!out.ok) return refuseRoute(reply, out.word, out.extra);
+    if (out.applied || out.outcomes.length > 0) deps.emitRequests();
+    const answer: OperatorTapAnswer = {
+      ok: true, applied: out.applied, request: tapRequestOf(out.request),
+      outcomes: out.outcomes, ...(out.mailed === undefined ? {} : { mailed: out.mailed }),
+    };
+    return reply.code(200).send(answer);
+  };
+
+  /** Inside the transaction, in plan §4's order: the row, the facts, the plan; then the move, the outcomes and the owner's mail. */
+  const tapInTx = (coord: CoordStore, journal: ActJournalPort, door: OperatorRequestDoor, id: number, revision: number,
+    actorId: string, now: number): TapTxAnswer => {
+    const row = measured(() => requestById(coord.db, id));
+    if (row === 'absent') return { ok: false, word: 'not-found', extra: { detail: `no request ${id}` } };
+    const read = tapFactsOf(coord.db, id, revision);
+    if (read.kind === 'unmeasured') throw new ReadUnmeasured(read.why);
+    const facts = read.facts;
+    const plan = operatorTapPlan(door, { state: row.state, takenFrom: row.takenFrom }, facts);
+    // A refusal names the row and its last move by ids, words and times only, as the answer does: never the summary, the close
+    // note, the news or a move's actor id.
+    const last = movesOf(coord.db, id).at(-1);
+    const refused = (detail: string): TapTxAnswer => ({ ok: false, word: 'bad-transition', extra: {
+      detail, request: tapRequestOf(row),
+      lastMove: last === undefined ? null : { move: last.move, actorKind: last.actorKind, toState: last.toState, at: last.at },
+      ...(detail === 'raced' ? { raced: facts.raced.map((a) => a.actId) } : {}) } });
+    if (plan.kind === 'refuse') return refused(plan.detail);
+    const outcomes = racedActOutcomes(plan, door, facts.raced);
+    let mailed: boolean | undefined;
+    if (plan.kind === 'apply') {
+      const p = planRequestMoveInTx(coord.db, { id, move: plan.move, actor: 'operator', actorId, at: now, expectRevision: null,
+        reason: plan.reason, promiseAt: null, set: plan.set });
+      if (!p.ok) return refused('state');
+      applyRequestMoveInTx(coord.db, p.plan, null);
+      mailed = mailOwner(coord, plan.move, row.owner, id);
+    }
+    const written: OperatorTapOutcome[] = [];
+    for (const o of outcomes) {
+      const set = setActOutcomeInTx(coord.db, journal, { id: o.actId, outcome: o.outcome, note: null,
+        actor: { kind: 'operator', subject: actorId }, opKey: `request-door:${door}:${id}:${revision}:${o.actId}`, at: now });
+      if (set === 'set') written.push(o);
+      else if (typeof set === 'object') throw new Error(`request ${id}: the outcome of act ${o.actId} was not written: ${set.error}`);
+    }
+    return { ok: true, applied: plan.kind === 'apply', request: reread(coord, id), outcomes: written,
+      ...(mailed === undefined ? {} : { mailed }) };
+  };
+
+  /** The owner's mail of one operator move (OD7): from `operator` to the owning programme's coordinator, fixed text, the request
+   *  id. Answers undefined when the move sends none or the request has no owner, false when no coordinator resolves. */
+  const mailOwner = (coord: CoordStore, move: RequestMove, owner: string | null, id: number): boolean | undefined => {
+    if (!isOperatorMailMove(move) || owner === null) return undefined;
+    const to = coord.programmeCoordinator(owner);
+    if (to === null) return false;
+    insertSystemMailTx(coord, null, { fromId: 'operator', toId: to, runId: null, kind: 'status', ...OPERATOR_REQUEST_MAIL[move](id),
+      requestId: id });
+    return true;
+  };
+
+  const reread = (coord: CoordStore, id: number): RequestRow => {
+    const row = requestById(coord.db, id);
+    if (row === 'absent') throw new Error(`request ${id} not read back after its tap`);
+    return row;
+  };
+
+  // The five taps, each its own literal registration so every census sees the path. Hand back alone takes the step-up (OD4).
+  app.post('/api/requests/:id/answer', async (req, reply) => tap(req, reply, 'answer', { cap: null }));
+  app.post('/api/requests/:id/confirm', async (req, reply) => tap(req, reply, 'confirm', { cap: null }));
+  app.post('/api/requests/:id/withdraw', async (req, reply) => tap(req, reply, 'withdraw', { cap: null }));
+  app.post('/api/requests/:id/take', async (req, reply) => tap(req, reply, 'take', { cap: null }));
+  app.post('/api/requests/:id/hand-back', async (req, reply) => tap(req, reply, 'hand-back', { cap: null, stepUp: true }));
+
+  /** `GET /api/requests` (plan §5): every request the operator still sees, grouped by Table 3 and ordered, as ids, words, times
+   *  and the revision. The auth gate covers it, as it covers `GET /api/waiting`; no account gate. */
+  app.get('/api/requests', async (_req, reply) => {
+    const coord = deps.coord;
+    if (coord === undefined) return refuseRoute(reply, 'not-configured');
+    const now = deps.now();
+    let requests: RequestListRow[];
+    try {
+      requests = tx(coord.db, () => listFor(coord, now));
+    } catch (err) {
+      console.warn(`ccrc-server: operator requests read: the read failed: ${errText(err)}`);
+      return refuseRoute(reply, 'run-unreadable', { detail: REQUEST_UNREAD_DETAIL });
+    }
+    const answer: RequestsReadAnswer = { ok: true, requests, at: now };
+    return reply.code(200).send(answer);
+  });
+
+  const listFor = (coord: CoordStore, now: number): RequestListRow[] => {
+    const rows: { row: RequestRow; group: RequestGroup }[] = [];
+    for (const row of allRequests(coord.db)) {
+      const runStates = row.owner === null ? [] : coord.runsForRequest(row.id, row.owner).map((r) => r.state);
+      const group = requestGroupOf({ state: row.state, closedAt: row.closedAt }, runStates, now);
+      if (group !== null) rows.push({ row, group });
+    }
+    rows.sort((a, b) => requestListOrder({ ...a.row, group: a.group }, { ...b.row, group: b.group }));
+    return rows.map(({ row, group }) => ({
+      id: row.id, state: row.state, group, owner: row.owner, news: row.news === null ? null : deps.masker.maskText(row.news),
+      lastNewsAt: row.lastNewsAt, openedAt: row.openedAt, closedAt: row.closedAt, takenFrom: row.takenFrom, revision: row.revision,
+      parentRequestId: row.parentRequestId, citedMessageIds: requestCitationsOf(coord.db, row.id).map((c) => c.messageId),
+    }));
+  };
 }

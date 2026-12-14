@@ -1,15 +1,21 @@
 // The label queue's mutant sets (Overlord W2, plan w2-label-queue.md Task 2 Step 3; the floors rule is D-8217): `cardRowsOf`,
 // `labelsNeeded`, `pickLabelCards`, `labelFor` and `cardShown` in server/src/coord/labelQueue.ts, and `cardAnswerVerdict` and
 // `cardView` in server/src/coord/labelCards.ts, each run against suite cases that load the mutated copy; and the read's two
-// deciders, `handOverOrder` and `readDraws` (review fix round 2). Each `old` text occurs once in its module.
+// deciders, `handOverOrder` and `readDraws` (review fix round 2); and PR B's measured sources, `goalsConflictJoin`,
+// `goalsConflictLabel`, `routingCheckRecord`, `acceptedOwner` and `routedToLabel`; and the token those two read, `goalsAskToken` in
+// server/src/coord/overlaps.ts (review 5846 F2). Each `old` text occurs once in its module.
+import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { expect } from 'vitest';
 import { upperBound95 } from '../../../shared/binomialBound.js';
+import { pairKeyOf } from '../../../shared/programmeFacts.js';
+import { goalsAskToken } from '../../src/coord/overlaps.js';
 import { DECISION_QUESTIONS, type DecisionLabelSource, type DecisionQuestionRow, type DecisionRowId } from '../../../shared/decisionModel.js';
 import type * as LabelCardsModule from '../../src/coord/labelCards.js';
 import type { LabelledAnswer } from '../../src/coord/decisionLines.js';
 import type * as LabelQueueModule from '../../src/coord/labelQueue.js';
+import type * as OverlapsModule from '../../src/coord/overlaps.js';
 import type { MutantSet, SuiteCase } from './mutate.js';
 
 type Queue = typeof LabelQueueModule;
@@ -576,6 +582,176 @@ const READ_DRAWS_SET: MutantSet<Queue> = {
   },
 };
 
+// The measured sources' deciders (PR B, Tasks 7 and 8): the goals.conflict join and label, and the routed-to check, owner and label.
+const sha = (state: unknown): string => createHash('sha256').update(JSON.stringify(state)).digest('hex');
+const GC_KEY = pairKeyOf('goal-conflict', 'prog-a', 'prog-b');
+const tok = (n: number): string => goalsAskToken(sha, GC_KEY, n);
+
+const GOALS_JOIN_SET: MutantSet<Queue> = {
+  modulePath: QUEUE_TS,
+  mutants: [
+    { id: 'GJ1', old: 'a === b || typeof signal', new: 'typeof signal' },
+    { id: 'GJ2', old: "if (signal.indexOf(':') !== GOALS_ASK_TOKEN_HEX) return 'unjoinable';", new: '' },
+    { id: 'GJ3', old: "key: pairKeyOf('goal-conflict', a, b)", new: 'key: `goal-conflict:${a}:${b}`' },
+    { id: 'GJ4', old: "|| typeof signal !== 'string') return", new: ') return' },
+    { id: 'GJ5', old: "typeof b !== 'string' || a === b", new: 'a === b' },
+  ],
+  suite(m): Record<string, SuiteCase> {
+    const signal = `${tok(3)}: 2 A, B, A claim round trips within 14 days`;
+    return {
+      'the key in either ref order, and the token': () => {
+        expect(m.goalsConflictJoin({ a: 'prog-b', b: 'prog-a' }, { signal })).toEqual({ key: GC_KEY, token: tok(3) });
+      },
+      'unjoinable without two distinct slugs, a signal, or a token before the colon': () => {
+        expect(m.goalsConflictJoin({ a: 'prog-a', b: 'prog-a' }, { signal })).toBe('unjoinable');
+        expect(m.goalsConflictJoin({ a: 'prog-a', b: ['prog-b'] }, { signal })).toBe('unjoinable');
+        expect(m.goalsConflictJoin({ a: 'prog-a', b: 'prog-b' }, null)).toBe('unjoinable');
+        expect(m.goalsConflictJoin({ a: 'prog-a', b: 'prog-b' }, { signal: 'short: 2 A, B, A' })).toBe('unjoinable');
+      },
+    };
+  },
+};
+
+const GOALS_LABEL_SET: MutantSet<Queue> = {
+  modulePath: QUEUE_TS,
+  mutants: [
+    { id: 'GL1', old: '=== join.token);', new: '!== join.token);' },
+    { id: 'GL2', old: "if (e.ruled === 'unreadable') return 'unreadable';", new: '' },
+    { id: 'GL3', old: "label: conflict ? 'yes' : 'no'", new: "label: conflict ? 'no' : 'yes'" },
+    { id: 'GL4', old: 'at: e.ruled.at };', new: 'at: 0 };' },
+    { id: 'GL5', old: "episodes.length === 0 ? 'no-episode'", new: "episodes.length === 0 ? 'unruled'" },
+    { id: 'GL6', old: ": 'token-unmatched';", new: ": 'no-episode';" },
+  ],
+  suite(m): Record<string, SuiteCase> {
+    const join = { key: GC_KEY, token: tok(2) };
+    const ruled = (choice: 'a-first' | 'both-stand', at: number) => ({ choice, at, by: 'operator' });
+    return {
+      'only the matching episode, through the choice table, at its time': () => {
+        expect(m.goalsConflictLabel(join, [{ episode: 1, ruled: ruled('a-first', 10) }, { episode: 2, ruled: ruled('both-stand', 20) }], sha))
+          .toEqual({ label: 'no', at: 20 });
+        expect(m.goalsConflictLabel(join, [{ episode: 2, ruled: ruled('a-first', 25) }], sha)).toEqual({ label: 'yes', at: 25 });
+      },
+      'unruled, no episode, an unmatched token and unreadable are four words': () => {
+        expect(m.goalsConflictLabel(join, [{ episode: 2, ruled: null }], sha)).toBe('unruled');
+        expect(m.goalsConflictLabel(join, [], sha)).toBe('no-episode');
+        expect(m.goalsConflictLabel(join, [{ episode: 1, ruled: ruled('a-first', 10) }], sha)).toBe('token-unmatched');
+        expect(m.goalsConflictLabel(join, [{ episode: 2, ruled: 'unreadable' }], sha)).toBe('unreadable');
+      },
+    };
+  },
+};
+
+// `overlaps.ts#goalsAskToken` (review 5846 F2): the one place the token is made, written by the overlaps arm's ask and read by the
+// join. Its cases pin golden values under a plain hash, so the two sides are not pinned only against each other.
+const OVERLAPS_TS = path.resolve(HERE, '../../src/coord/overlaps.ts');
+type Overlaps = typeof OverlapsModule;
+const ASK_TOKEN_SET: MutantSet<Overlaps> = {
+  modulePath: OVERLAPS_TS,
+  mutants: [
+    { id: 'GT1', old: 'return hash(`pair:${key}#${episode}`).slice(0, GOALS_ASK_TOKEN_HEX);', new: 'return `pair:${key}#${episode}`.slice(0, GOALS_ASK_TOKEN_HEX);' },
+    { id: 'GT2', old: 'return hash(`pair:${key}#${episode}`).slice(0, GOALS_ASK_TOKEN_HEX);', new: 'return hash(`pair:${key}#`).slice(0, GOALS_ASK_TOKEN_HEX);' },
+  ],
+  suite(m): Record<string, SuiteCase> {
+    const plain = (s: unknown): string => createHash('sha256').update(String(s)).digest('hex');
+    return {
+      'golden values: the hash of the pair key and the episode, cut to 16 hex': () => {
+        expect(m.goalsAskToken(plain, 'goal-conflict:prog-a:prog-b', 3)).toBe('e6e111f7d384aa69');
+        expect(m.goalsAskToken(plain, 'goal-conflict:prog-a:prog-b', 4)).toBe('cfcc81e5bd682ffe');
+      },
+    };
+  },
+};
+
+const PICK_ROW = 'programme.pick' as const;
+const ANY_ROW = 'programme.any' as const;
+const answeredCheck = (row: DecisionRowId, recordId: number | null) => ({ row, outcome: 'answered', recordId });
+const CHECK_RECORD_SET: MutantSet<Queue> = {
+  modulePath: QUEUE_TS,
+  mutants: [
+    { id: 'CR1', old: "if (checks === 'unreadable') return 'unreadable';", new: "if (checks === 'unreadable') return 'none';" },
+    { id: 'CR2', old: 'if (check.row !== row) continue;', new: '' },
+    { id: 'CR3', old: "if (check.outcome !== 'answered' || check.recordId === null)", new: 'if (check.recordId === null)' },
+    { id: 'CR4', old: 'Number.isSafeInteger(check.recordId)', new: 'true' },
+    { id: 'CR5', old: "typeof (c as { row?: unknown }).row !== 'string'", new: 'false' },
+    { id: 'CR6', old: "  return 'none';\n}\n\n/** The moves that set", new: "  return 'unreadable';\n}\n\n/** The moves that set" },
+  ],
+  suite(m): Record<string, SuiteCase> {
+    return {
+      'the row\'s recorded answer, past another row\'s': () => {
+        expect(m.routingCheckRecord([answeredCheck(ANY_ROW, 4), answeredCheck(PICK_ROW, 9)], PICK_ROW)).toBe(9);
+      },
+      'none without a recorded answer of the row': () => {
+        expect(m.routingCheckRecord([answeredCheck(ANY_ROW, 4)], PICK_ROW)).toBe('none');
+        expect(m.routingCheckRecord([answeredCheck(PICK_ROW, null)], PICK_ROW)).toBe('none');
+        expect(m.routingCheckRecord([{ row: PICK_ROW, outcome: 'disarmed', why: null }], PICK_ROW)).toBe('none');
+      },
+      'unreadable for what this build cannot read': () => {
+        expect(m.routingCheckRecord('unreadable', PICK_ROW)).toBe('unreadable');
+        expect(m.routingCheckRecord([{ outcome: 'answered', recordId: 3 }], PICK_ROW)).toBe('unreadable');
+        expect(m.routingCheckRecord([answeredCheck(PICK_ROW, 1.5)], PICK_ROW)).toBe('unreadable');
+      },
+    };
+  },
+};
+
+const OWNER_SET: MutantSet<Queue> = {
+  modulePath: QUEUE_TS,
+  mutants: [
+    { id: 'AO1', old: 'if (OWNER_SETTING_MOVES.includes(word)) relay = i;', new: "if (word === 'route') relay = i;" },
+    { id: 'AO2', old: "if (m.move === 'decline') return 'none';", new: '' },
+    { id: 'AO3', old: "if (m.move === 'acknowledge' && ack === null) ack = m.at;", new: "if (m.move === 'acknowledge') ack = m.at;" },
+    { id: 'AO4', old: "if (!isRequestMove(word)) return 'unreadable';", new: '' },
+    { id: 'AO5', old: "return owner === null ? 'unreadable' : { owner, at: ack };", new: "return owner === null ? 'none' : { owner, at: ack };" },
+    { id: 'AO6', old: "if (relay < 0) return 'none';", new: '' },
+  ],
+  suite(m): Record<string, SuiteCase> {
+    const mv = (move: string, at: number) => ({ move, at });
+    return {
+      'the first acknowledge after the newest owner-setting move': () => {
+        expect(m.acceptedOwner('prog-a', [mv('open', 1), mv('route', 2), mv('acknowledge', 3), mv('acknowledge', 4)])).toEqual({ owner: 'prog-a', at: 3 });
+        expect(m.acceptedOwner('prog-a', [mv('open', 1), mv('route', 2), mv('decline', 3), mv('route-elsewhere', 4), mv('acknowledge', 5)]))
+          .toEqual({ owner: 'prog-a', at: 5 });
+      },
+      'none for a route alone, a decline, or no owner-setting move': () => {
+        expect(m.acceptedOwner('prog-a', [mv('open', 1), mv('route', 2)])).toBe('none');
+        expect(m.acceptedOwner('prog-a', [mv('open', 1), mv('route', 2), mv('acknowledge', 3), mv('decline', 4)])).toBe('none');
+        expect(m.acceptedOwner('prog-a', [mv('open', 1), mv('acknowledge', 2)])).toBe('none');
+      },
+      'unreadable for an unknown move or an accepted request with no owner': () => {
+        expect(m.acceptedOwner('prog-a', [mv('open', 1), mv('route', 2), mv('teleport', 3), mv('acknowledge', 4)])).toBe('unreadable');
+        expect(m.acceptedOwner(null, [mv('open', 1), mv('route', 2), mv('acknowledge', 3)])).toBe('unreadable');
+      },
+    };
+  },
+};
+
+const ROUTED_LABEL_SET: MutantSet<Queue> = {
+  modulePath: QUEUE_TS,
+  mutants: [
+    { id: 'RL1', old: "return listed ? { option: owner } : 'none';", new: 'return { option: owner };' },
+    { id: 'RL2', old: "return listed ? 'yes' : 'no';", new: "return 'yes';" },
+    { id: 'RL3', old: "if (c === undefined) return 'unjoinable';", new: '' },
+    { id: 'RL4', old: "(typeof c === 'string' ? [c] : c)", new: "(typeof c === 'string' ? [] : c)" },
+    { id: 'RL5', old: "if (row === 'programme.pick') return", new: "if (row !== 'programme.pick') return" },
+  ],
+  suite(m): Record<string, SuiteCase> {
+    return {
+      'listed: the option, and yes': () => {
+        expect(m.routedToLabel(PICK_ROW, 'prog-a', { candidates: ['prog-a', 'prog-b'] })).toEqual({ option: 'prog-a' });
+        expect(m.routedToLabel(PICK_ROW, 'prog-a', { candidates: 'prog-a' })).toEqual({ option: 'prog-a' });
+        expect(m.routedToLabel(ANY_ROW, 'prog-a', { candidates: ['prog-a'] })).toBe('yes');
+      },
+      'not listed: none, and no': () => {
+        expect(m.routedToLabel(PICK_ROW, 'prog-a', { candidates: ['prog-b'] })).toBe('none');
+        expect(m.routedToLabel(ANY_ROW, 'prog-a', { candidates: ['prog-b'] })).toBe('no');
+      },
+      'no shortlist: unjoinable': () => {
+        expect(m.routedToLabel(PICK_ROW, 'prog-a', {})).toBe('unjoinable');
+      },
+    };
+  },
+};
+
 /** One set per decider; registered in mutation-floors.test.ts with a floor each. */
 export const LABEL_QUEUE_MUTANT_SETS: Record<string, MutantSet<never>> = {
   [`${KEY_Q}handOverOrder`]: HAND_OVER_SET as MutantSet<never>,
@@ -592,4 +768,10 @@ export const LABEL_QUEUE_MUTANT_SETS: Record<string, MutantSet<never>> = {
   [`${KEY_Q}cardShown`]: CARD_SHOWN_SET as MutantSet<never>,
   [`${KEY_C}cardAnswerVerdict`]: ANSWER_VERDICT_SET as MutantSet<never>,
   [`${KEY_C}cardView`]: CARD_VIEW_SET as MutantSet<never>,
+  [`${KEY_Q}goalsConflictJoin`]: GOALS_JOIN_SET as MutantSet<never>,
+  [`${KEY_Q}goalsConflictLabel`]: GOALS_LABEL_SET as MutantSet<never>,
+  [`${KEY_Q}routingCheckRecord`]: CHECK_RECORD_SET as MutantSet<never>,
+  [`${KEY_Q}acceptedOwner`]: OWNER_SET as MutantSet<never>,
+  [`${KEY_Q}routedToLabel`]: ROUTED_LABEL_SET as MutantSet<never>,
+  'server/src/coord/overlaps.ts#goalsAskToken': ASK_TOKEN_SET as MutantSet<never>,
 };

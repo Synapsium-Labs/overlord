@@ -77,6 +77,7 @@ import { Viewers } from './viewer.js';
 import { MAIL_TOKEN_HEADER, checkMailToken } from './coord/token.js';
 import { registerCoordRoutes, sendCloseOutcome, type OperatorDoorWiring } from './coord/routes.js';
 import { registerLedgerOperatorRoutes, waitingViewOf } from './coord/ledgersRoutes.js';
+import { registerOperatorRequestRoutes } from './coord/requestRoutes.js';
 import { registerDecisionModelRoutes } from './coord/decisionModelRoutes.js';
 import { registerLabelCardRoutes } from './coord/labelCardRoutes.js';
 import { registerDocCommentsRoutes } from './coord/docCommentsRoutes.js';
@@ -90,6 +91,9 @@ import {
   programmeFactsOf as commentProgrammeFacts, replayOf as commentReplayOf,
 } from './coord/docCommentsStore.js';
 import { registerOverlordActRoutes } from './coord/overlordActRoutes.js';
+import { SettingsSnapshots, registerSettingsRoutes } from './settings/routes.js';
+import { boxSourceOf, gatherReadings } from './settings/readings.js';
+import { capNow } from './coord/dispatch.js';
 import { actDoorsStoreOf } from './coord/overlordActsStore.js';
 import { labelCardStoreOf } from './coord/labelQueueStore.js';
 import { registerKitRoutes } from './kit/routes.js';
@@ -184,6 +188,7 @@ import { readTurnMarkMeasured } from './turnmark.js';
 import { actKeyFact, advanceCounterGuarded, recordFenceRefusal } from './coord/overlordGateStore.js';
 import { CONTINUITY_LANE, KIT_GATEWAY_LANE, OVERLORD_RESEARCH_LANE, WORK_STATE_LANE, laneArmGate } from '../../shared/lane-arm.js';
 import { registerOverlordResearchRoutes } from './coord/overlordResearchRoutes.js';
+import { registerOverlordRequestRoutes } from './coord/overlordRequestRoutes.js';
 import { fleetBoxNamesOf, researchFactsOf, serverResearchSourcesOf } from './coord/researchFacts.js';
 import { NO_LADDER_AUTHORITY } from './coord/overlordAuthorityJournal.js';
 import { renewalHostOf } from './continuity/renewalWiring.js';
@@ -425,6 +430,10 @@ export const MASKED_GET_ROUTES: ReadonlySet<string> = new Set([
   '/api/programmes/:slug/doc-comments',
   // The programmes on a flow (Flows wave 3a): each programme's title and (wave 3b) newest outcome, which its coordinator wrote.
   '/api/flows/:id/programmes',
+  // The settings document (settings S1): account names, origins, pool names and other values an operator wrote. A secret
+  // key exports only whether it is set, so the hook should change nothing; a value it does change no longer passes the
+  // document's check when pasted back, so the mask fails safe.
+  '/api/settings',
 ]);
 /** Whether the one answer hook masks a route's answer (D-5995). */
 export const answerMasked = (method: string, url: string | undefined): boolean =>
@@ -2466,11 +2475,13 @@ export async function buildServer(deps: Deps, bus = new Bus(), watcher?: FleetWa
   // door process B's (`continuity/witnessPorts.ts`): `unmeasured` (502) until the fleet's ccd advertises `door-witness-v1`.
   const noCoord = 'no coordination store';
   const continuityLive = () => deps.coord !== undefined && laneArmRowViewOf(CONTINUITY_LANE, deps.coord.laneArmSetting(CONTINUITY_LANE)).live;
+  // The gate's ladder read, named once: the request doors re-read step 10's cell through the same port.
+  const gateLadder: OverlordGateDeps['ladder'] = () => { if (ladderDeps === undefined) return { kind: 'unmeasured', why: noCoord }; const r = ladderRead(ladderDeps.coord, ladderDeps.inputs, ladderDeps.witness ?? NO_WITNESS_YET, ladderDeps.serverCaps); return r.kind === 'measured' ? { kind: 'read', rung: r.effective } : r; };
   const gateDeps: OverlordGateDeps = {
     identity, serverWords: () => SERVER_CAPS, now: () => deps.time.clock.wall(),
     designation: () => deps.coord?.designationRead() ?? { kind: 'unmeasured', why: noCoord },
     authority: () => deps.overlordAuthorityGuard?.state() ?? { kind: 'unmeasured', why: 'journal' },
-    ladder: () => { if (ladderDeps === undefined) return { kind: 'unmeasured', why: noCoord }; const r = ladderRead(ladderDeps.coord, ladderDeps.inputs, ladderDeps.witness ?? NO_WITNESS_YET, ladderDeps.serverCaps); return r.kind === 'measured' ? { kind: 'read', rung: r.effective } : r; },
+    ladder: gateLadder,
     generations: () => deps.coord?.liveGenerations() ?? { ok: false, detail: noCoord },
     continuityLive,
     cardRead: (startId) => deps.coord?.cardReadOfStart(startId) ?? { ok: false, detail: noCoord },
@@ -2501,6 +2512,16 @@ export async function buildServer(deps: Deps, bus = new Bus(), watcher?: FleetWa
     readRecord: (id) => readSessionRecord(deps.io, deps.cfg, id),
     runCcd: deps.runCcd, fleetState: () => deps.fleetState, readLinearStore: () => readLinearStore(deps.cfg.ccrcDir),
     privateTrackerKeys: deps.cfg.privateTrackerKeys, gate, notice, bus, build: deps.build?.version ?? null,
+    // Linear-hierarchy wave 8 (#3123): the one attached-issues capture, through the plan sync's own call deps (the central key,
+    // the one rate service), and the URLs the watcher's PR sweep last read. No Linear services built: the door is `unavailable`.
+    attachedCapture: {
+      ccrcDir: deps.cfg.ccrcDir,
+      call: () => (deps.linearRate === undefined || deps.linearJournal === undefined || deps.linearPolicy === undefined ? null : {
+        ccrcDir: deps.cfg.ccrcDir, rate: deps.linearRate, journal: deps.linearJournal, policy: deps.linearPolicy,
+        fetch: deps.linear?.fetch, timeoutMs: deps.linear?.timeoutMs,
+      }),
+      mergedUrls: (project) => watcher?.mergedPullUrlsOf(project) ?? null,
+    },
   });
   // The Overlord's designation store and body (designation A), built once: the designation doors below and the continuity routes'
   // settle step (W1 sandbox B) share one body, with the stop route's own path as `stopCreated`, and so one owed-stop drain.
@@ -2527,8 +2548,9 @@ export async function buildServer(deps: Deps, bus = new Bus(), watcher?: FleetWa
   });
   // The Overlord's inbox doors (W1 inbox piece) and its history door (W1 PR B1): box-token lanes behind the gate above, each read
   // counted and recorded by the one runner; the history door's link is the fleet state's, the one agent link this server holds.
-  const readRunner = runOverlordRead({ ledger: deps.operatorModel, now: () => deps.time.clock.wall(),
-    turn: (id, uuid) => readTurnMarkMeasured(deps.io, deps.cfg.registryDir, id, uuid, null).then((r) => (r.ok ? r.state : r.reason), () => 'unmeasured' as const) });
+  const overlordTurn = (id: string, uuid: string) =>
+    readTurnMarkMeasured(deps.io, deps.cfg.registryDir, id, uuid, null).then((r) => (r.ok ? r.state : r.reason), () => 'unmeasured' as const);
+  const readRunner = runOverlordRead({ ledger: deps.operatorModel, now: () => deps.time.clock.wall(), turn: overlordTurn });
   registerOverlordInboxRoutes(app, {
     mailToken: () => deps.mailToken ?? null, gate, inboxStore: deps.operatorModel, reads: deps.coord, continuityLive, now: () => deps.time.clock.wall(), readRunner,
   });
@@ -2559,7 +2581,7 @@ export async function buildServer(deps: Deps, bus = new Bus(), watcher?: FleetWa
   // The first prompt's host and the Overlord's kit route (Kit W3): one of each for the designation doors and the start lane's pass.
   // Wave 357, fix B: the doors' host remembers each Overlord first prompt it sent, so the renewal act types no second one.
   const overlordPrompts = recordFirstPrompts(
-    renewalHostOf(deps, deps.coord ?? { startsOf: () => ({ ok: false, detail: 'no coordination store' }) }, null), () => deps.time.clock.wall());
+    renewalHostOf(deps, deps.coord ?? { startsOf: () => ({ ok: false, detail: 'no coordination store' }) }), () => deps.time.clock.wall());
   const overlordHost = overlordPrompts.host;
   const overlordKitRoute = (route: RouteFields): RouteFields => routeWithKit(deps.coord, deps.fleetState, 'overlord', OVERLORD_PROJECT, route) ?? route;
   // The loads door's settle step (W1 sandbox B, Task 9): the designation's writers and its one drain, on the serialiser.
@@ -2838,6 +2860,12 @@ export async function buildServer(deps: Deps, bus = new Bus(), watcher?: FleetWa
       return { question: researchFactsOf(sources), maskText: sources.maskText,
         registeredSpans: (deps.masker ?? SHAPE_ONLY_MASKER).researchSubstringSpans() };
     }, now: () => deps.time.clock.wall() });
+  // The Overlord's four request doors (W2 request record PR B): box-token lanes behind the gate, each refused at its step 2 until
+  // `overlord-route-v1` ships; the shortlist reads through the history door's one link.
+  registerOverlordRequestRoutes(app, { mailToken: () => deps.mailToken ?? null, gate, coord: deps.coord, journal: deps.actJournal,
+    citations: deps.operatorModel, shortlist: { links: overlordLinks, io: deps.io, time: deps.time }, ask: deps.decisions?.ask,
+    ladder: gateLadder, isolation: () => deps.isolation?.read() ?? { kind: 'unmeasured', why: 'not-wired' }, turn: overlordTurn,
+    masker: deps.masker ?? SHAPE_ONLY_MASKER, now: () => deps.time.clock.wall() });
   // The Overlord's designation doors (Overlord W1 designation A, plan Tasks 4 and 5): the body over ccd, with the stop route's own
   // path as `stopCreated`, and the first prompt through the renewal lane's `SessionHost`.
   registerOverlordRoutes(app, {
@@ -3272,6 +3300,17 @@ export async function buildServer(deps: Deps, bus = new Bus(), watcher?: FleetWa
   registerOverlordActRoutes(app, { gate: accountGate, authEnabled: deps.cfg.authEnabled, sessionAuth, mailToken: () => deps.mailToken ?? null,
     serverWords: () => SERVER_CAPS, store: () => (deps.coord ? actDoorsStoreOf(deps.coord.db) : undefined), now: () => deps.time.clock.wall(),
     changed: () => { bus.emit('waiting'); } });
+  // Settings S1 (Task 4): `GET /api/settings`, the settings document, exempt but authenticated; the box keys come through the
+  // readings' port, filled from the inventory's held box-settings reads. The snapshots are this server's own (S2's plan reads them).
+  const settingsSnapshots = new SettingsSnapshots();
+  registerSettingsRoutes(app, { authEnabled: deps.cfg.authEnabled, sessionAuth, mailToken: () => deps.mailToken ?? null,
+    snapshots: settingsSnapshots,
+    read: () => gatherReadings({ cfg: deps.cfg, io: deps.io, coord: deps.coord, decisions: deps.decisions?.store,
+      box: boxSourceOf(deps.coord, () => watcher?.boxSettingsHeld()),
+      // The cap now, asked of its one reader with the watcher's host reading and adaptive pass, as the caps view asks it.
+      capNow: deps.coord === undefined ? undefined : ((coord) => () => capNow(coord,
+        watcher === undefined ? undefined : () => watcher.hostMachine(),
+        watcher === undefined ? undefined : () => watcher.adaptiveLanePass()))(deps.coord) }) });
   registerLabelCardRoutes(app, { gate: accountGate, store: () => (deps.coord ? labelCardStoreOf(deps.coord.db) : undefined),
     messages: () => deps.operatorModel, mail: () => deps.coord, now: () => deps.time.clock.wall() });
   // The kit's six operator doors (Kit W1 A8): the store is coord.db's, the fleet and the launch-profile lane's roles are the watcher's.
@@ -3326,6 +3365,9 @@ export async function buildServer(deps: Deps, bus = new Bus(), watcher?: FleetWa
       registryUuidOf: (s: string) => registryUuidOf(deps.io, deps.cfg, s),
       registryRowOf: (s: string) => registryRowOf(deps.io, deps.cfg, s) } }),
   });
+  // The operator's request doors (Overlord W2): five taps behind the account gate and the requests read.
+  registerOperatorRequestRoutes(app, { coord: deps.coord, gate: accountGate, identity, journal: deps.actJournal,
+    masker: deps.masker ?? SHAPE_ONLY_MASKER, emitRequests: () => { bus.emit('requests'); }, now: () => deps.time.clock.wall() });
 
   /**
    * `POST /api/digest/correct` (spec §10, D-5300): the operator's correction of one digest line, `{rowKind, id,

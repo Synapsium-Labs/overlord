@@ -116,7 +116,7 @@ describe('ccrc install: the one-time migration and its crash recovery (W6 Task 3
     const { home, name, before } = preW6Box('ccrc-install-migrate-doctor-fail-');
     failDoctor(home);
     let r = runInstall(home);
-    expect(r.code, 'the lever did not make doctor fail — the keep below would be vacuous').toBe(1);
+    expect(r.code, 'the lever did not make doctor fail — the keep below would be vacuous').toBe(3);
     expect(readlinkSync(placed(home))).toBe(join(home, 'ccrc-versions', name));
     expect(treeBytes(migrating(home))).toEqual(before);
     expect(read(dotCcrc(home, 'migrating-to'))).toBe(`${name}\n`);
@@ -188,7 +188,7 @@ describe('ccrc install: the one-time migration and its crash recovery (W6 Task 3
     expect(lkind(migrating(home))).toBe('absent');
   });
 
-  it('the resume links what ~/.ccrc/migrating-to names — never a guess such as the newest directory (D-3432)', () => {
+  itInstalls(1)('the resume links what ~/.ccrc/migrating-to names — never a guess such as the newest directory (D-3432)', () => {
     const home = freshBox('ccrc-install-migrate-marker-');
     installFixtureTree(home, 'ccrc.migrating');
     const kept = installVersionedTree(home, 'v1.0.0', { link: false });
@@ -221,9 +221,10 @@ describe('ccrc install: the one-time migration and its crash recovery (W6 Task 3
     expect(r.stdout, 'a step ran past the refusal').not.toMatch(/^install: /m);
     expect(lkind(placed(home))).toBe('absent');
     expect(treeBytes(migrating(home))).toEqual(before);
-  });
+    // One install a row; a `.each` table cannot open through `itInstalls`, so it takes the count's bound (budget-1).
+  }, installBudgetMs(1));
 
-  it('a lock that cannot be MEASURED is neither free nor held: ~/ccrc.migrating is kept with its own sentence even though the doctor passed (ruling R16)', () => {
+  itInstalls(1)('a lock that cannot be MEASURED is neither free nor held: ~/ccrc.migrating is kept with its own sentence even though the doctor passed (ruling R16)', () => {
     const { home, name } = preW6Box('ccrc-install-migrate-lock-unmeasured-');
     // A DIRECTORY at the lock path: the open fails whatever the uid (wave 4
     // Task 3's idiom), so `_ver_lock_try` answers 3.
@@ -259,7 +260,7 @@ describe('ccrc install: the one-time migration and its crash recovery (W6 Task 3
     expect(r.stdout.split('\n')).toContain(REMOVED);
   });
 
-  it('a link nested INSIDE a real directory that appeared at ~/ccrc is refused by the [ -L ] check, never reported as placed (D-3434)', () => {
+  itInstalls(1)('a link nested INSIDE a real directory that appeared at ~/ccrc is refused by the [ -L ] check, never reported as placed (D-3434)', () => {
     const { home, name } = preW6Box('ccrc-install-migrate-ln-nest-');
     writeFileSync(join(home, 'fixture-ln-nest-once'), 'yes\n');
     const r = runInstall(home, ['install'], {}, { stubs: { ln: lnOnce('fixture-ln-nest-once', 'mkdir -p "$HOME/ccrc"') } });
@@ -290,7 +291,7 @@ describe('ccrc install: the one-time migration and its crash recovery (W6 Task 3
 });
 
 describe('ccrc install: workspace build-artifact excludes (_inst_ws_build_excludes)', () => {
-  it('converges node_modules/cdk.out into a project AND its worktree, ignoring a node_modules SYMLINK there', () => {
+  itInstalls(2)('converges node_modules/cdk.out into a project AND its worktree, ignoring a node_modules SYMLINK there', () => {
     const home = freshBox('ccrc-install-ws-excl-');
     const repoA = join(home, 'projects', 'repoA');
     mkdirSync(repoA, { recursive: true });
@@ -336,9 +337,9 @@ describe('ccrc install: workspace build-artifact excludes (_inst_ws_build_exclud
     // 23.8 s and 26.2 s in one fast PR run's two red attempts, past the 20 s Linux default with no assertion
     // mismatch. The cause was not isolated (runner load and co-running typechecks are plausible, not proved).
     // The 60 s is a Linux figure, so it goes through `platformDeadline` (D-8398): macOS keeps its longer deadline.
-  }, platformDeadline(60_000));
+  });
 
-  it('retrofits a repository reachable only through $HOME/worktrees', () => {
+  itInstalls(1)('retrofits a repository reachable only through $HOME/worktrees', () => {
     const home = freshBox('ccrc-install-ws-excl-worktree-only-');
     const externalRepo = join(home, 'external', 'repoB');
     mkdirSync(externalRepo, { recursive: true });
@@ -367,7 +368,7 @@ describe('ccrc install: workspace build-artifact excludes (_inst_ws_build_exclud
     expect(excl).not.toContain('cdk.out/');
   });
 
-  it('is skipped entirely on a server-role box', () => {
+  itInstalls(1)('is skipped entirely on a server-role box', () => {
     const home = freshBox('ccrc-install-ws-excl-server-');
     const repoA = join(home, 'projects', 'repoA');
     mkdirSync(repoA, { recursive: true });
@@ -395,7 +396,7 @@ describe('ccrc install: the build stamp', () => {
   const stampOf = (home: string): Record<string, unknown> =>
     JSON.parse(read(dotCcrc(home, 'build.json'))) as Record<string, unknown>;
 
-  it('stamps the box with the sha, ref and cleanliness of the checkout it installed from', () => {
+  itInstalls(1)('stamps the box with the sha, ref and cleanliness of the checkout it installed from', () => {
     const home = freshBox('ccrc-install-stamp-');
     const sha = gitInit(treeRoot(home));
     const r = runInstall(home, ['install'], {}, { umask: '077' });
@@ -414,7 +415,7 @@ describe('ccrc install: the build stamp', () => {
     expect(r.stdout).toMatch(new RegExp(`^install: stamp: ${sha}`, 'm'));
   });
 
-  it('stamps the version when a v* tag points at the installed commit (Stage 4, Task 1)', () => {
+  itInstalls(1)('stamps the version when a v* tag points at the installed commit (Stage 4, Task 1)', () => {
     // The tag IS the release identity, measured by `git tag --points-at HEAD`
     // — never assumed. The transcript line carries it too, so an operator
     // watching an install sees the release they got.
@@ -453,7 +454,7 @@ describe('ccrc install: the build stamp', () => {
     expect(runnable(farmOf(pathWithout(home, 'head'))), 'head was linked although it is the named absence').toBe(false);
   });
 
-  it('H2: an install from a checkout tagged v9.9.9, on a farm PATH, stamps version v9.9.9 (wave 17 R8f, D-5317)', () => {
+  itInstalls(1)('H2: an install from a checkout tagged v9.9.9, on a farm PATH, stamps version v9.9.9 (wave 17 R8f, D-5317)', () => {
     const home = freshBox('ccrc-install-stamp-farm-tag-');
     const root = treeRoot(home);
     const sha = gitInit(root);
@@ -470,7 +471,7 @@ describe('ccrc install: the build stamp', () => {
     expect(stamp['version'], 'the release tag was not read through the farm PATH').toBe('v9.9.9');
   });
 
-  it('says dirty when the checkout has uncommitted work', () => {
+  itInstalls(1)('says dirty when the checkout has uncommitted work', () => {
     const home = freshBox('ccrc-install-stamp-dirty-');
     gitInit(treeRoot(home));
     writeFileSync(treeFile(home, 'ccd/tmux.conf'),
@@ -481,7 +482,7 @@ describe('ccrc install: the build stamp', () => {
     expect(r.stdout).toMatch(/^install: stamp: [0-9a-f]{40} \(fixture-branch, dirty\)$/m);
   });
 
-  it('skips — and says what that costs — when the tree is not a git checkout', () => {
+  itInstalls(1)('skips — and says what that costs — when the tree is not a git checkout', () => {
     // The ordinary state of a DEPLOYED box: `~/ccrc` is an rsync of a tree,
     // never a repository (`deploy.sh#stamp_build` says so), so a re-install there has
     // nothing to measure. Skipping is the honest answer; inventing a sha, or
@@ -501,7 +502,7 @@ describe('ccrc install: the build stamp', () => {
     expect(existsSync(dotCcrc(home, 'build.json'))).toBe(false);
   });
 
-  it('does not call a real checkout "not a git checkout" when git REFUSES it', () => {
+  itInstalls(1)('does not call a real checkout "not a git checkout" when git REFUSES it', () => {
     // FIX ROUND 1, IMPORTANT 1 — measured by the reviewer, reproduced here.
     // `detected dubious ownership` is git exiting 128 on a repository that IS
     // one: a clone owned by another user, or the same clone reached under
@@ -532,7 +533,7 @@ describe('ccrc install: the build stamp', () => {
     expect(existsSync(dotCcrc(home, 'build.json'))).toBe(false);
   });
 
-  it('says GIT IS ABSENT when git is absent — a different sentence again', () => {
+  itInstalls(1)('says GIT IS ABSENT when git is absent — a different sentence again', () => {
     // The third cause the one sentence used to cover. "not a git checkout"
     // sends an operator to inspect a directory; `apt install git` is the fix.
     // Same rule as `cmd_install`'s own node probe (round-1 review, Important
@@ -545,20 +546,20 @@ describe('ccrc install: the build stamp', () => {
       /^install: stamp: skipped \(no git on PATH\) — ccrc version will say unstamped$/m);
     expect(r.stdout).not.toMatch(/not a git checkout/);
     expect(existsSync(dotCcrc(home, 'build.json'))).toBe(false);
-    // …AND THE VERB EXITS 1, which is doctor's verdict and not this step's:
+    // …AND THE VERB EXITS 3, which is doctor's verdict and not this step's:
     // every install step converged (the transcript above says so, and the
     // wrappers summary is the last of them), and then doctor said this box has
     // no git. That is the coupling Task 8 introduced — `cmd_install` ends with
     // `cmd_doctor` and hands back its exit code — and a box with no git really
     // is not a finished fleet box: `ccd` clones a workspace per session. The
-    // two FAIL lines name the cause, so the 1 cannot be mistaken for the stamp
+    // two FAIL lines name the cause, so the 3 cannot be mistaken for the stamp
     // step having failed (it did not; it SKIPPED, at exit 0).
-    expect(r.code).toBe(1);
+    expect(r.code).toBe(3);
     expect(r.stdout).toMatch(/^FAIL git: /m);
     expect(r.stdout).toMatch(/^install: wrappers: converged/m);
   });
 
-  it('never echoes raw control bytes out of git', () => {
+  itInstalls(1)('never echoes raw control bytes out of git', () => {
     // Passing a foreign tool's stderr through is only safe if what reaches the
     // terminal cannot MOVE THE CURSOR: `_box_build_fields:264-267` rejects a
     // stamp field carrying a control byte for exactly this reason ("a
@@ -584,7 +585,7 @@ describe('ccrc install: the build stamp', () => {
     expect(line).toContain('fatal:');
   });
 
-  it('and `ccrc version` on the installed box reads exactly what it wrote', () => {
+  itInstalls(1)('and `ccrc version` on the installed box reads exactly what it wrote', () => {
     // The cross-verb proof, run through the launcher this same install put on
     // PATH: one writer, one reader, one box. A stamp only this suite can parse
     // would be a file, not a fact.
@@ -667,7 +668,7 @@ describeLinux('ccrc install: the units, and the one this box must not be given',
     }
   });
 
-  itLinux('places ccrc\'s OWN usage pair on both and fleet, and still writes no ccgpt-usage@ name on any role (Plan 3a Task 6)', () => {
+  itInstalls(1, itLinux)('places ccrc\'s OWN usage pair on both and fleet, and still writes no ccgpt-usage@ name on any role (Plan 3a Task 6)', () => {
     // 2b-1 item 13, rewritten deliberately. Until Plan 3a no role placed a
     // usage pair at all (D-3172): its only name was another repository's live
     // template on the fleet box (final review F-1). The pair now ships as
@@ -954,7 +955,7 @@ describeLinux('ccrc install: the units, and the one this box must not be given',
     }
   });
 
-  it('refuses BY UNIT when systemd will not enable one', () => {
+  itInstalls(1)('refuses BY UNIT when systemd will not enable one', () => {
     // The remedy names the unit and the command that says why. "install failed"
     // would send an operator to read this script; `systemctl --user status
     // ccd-cap-scopes.timer` sends them to systemd's own sentence about it.
@@ -969,7 +970,7 @@ describeLinux('ccrc install: the units, and the one this box must not be given',
     expect(r.stdout).not.toMatch(/^install: linger:/m);
   });
 
-  it('a systemd that will not take the watchdog timer DEGRADES the install, never fails it', () => {
+  itInstalls(1)('a systemd that will not take the watchdog timer DEGRADES the install, never fails it', () => {
     // The watchdog bounds a FUTURE update; an install that converged must not
     // be failed over it. `_inst_linger`'s idiom, and every other timer's here.
     const home = freshBox('ccrc-install-watchdog-enable-fails-');
@@ -1104,7 +1105,7 @@ describeLinux('ccrc install: the units, and the one this box must not be given',
     expect(rcOld).toBeLessThanOrEqual(254);
   });
 
-  it('a systemd that will not take the settings timer DEGRADES the install, never fails it', () => {
+  itInstalls(1)('a systemd that will not take the settings timer DEGRADES the install, never fails it', () => {
     const home = freshBox('ccrc-install-settings-enable-fails-');
     writeFileSync(join(home, 'fixture-enable-fail'), 'ccrc-settings.timer\n');
     const r = runInstall(home);
@@ -1114,7 +1115,7 @@ describeLinux('ccrc install: the units, and the one this box must not be given',
     expect(r.stdout).toMatch(/^install: done — converged with \d+ degraded steps? \([^)]*\bccrc-settings\.timer\b[^)]*\)$/m);
   });
 
-  it('fails the install when the started service does not stay up', () => {
+  itInstalls(1)('fails the install when the started service does not stay up', () => {
     // `systemctl enable --now` returns the moment systemd FORKS, which is the
     // whole reason `deploy/verify-service.sh` exists: a server that throws
     // during ESM evaluation crash-loops every RestartSec=3 behind an install
@@ -1135,7 +1136,7 @@ describeLinux('ccrc install: the units, and the one this box must not be given',
       'the failure path asked the journal for the server unit\'s tail').toBe(true);
   });
 
-  it('refuses when the restart itself fails — the old server is still the one running', () => {
+  itInstalls(1)('refuses when the restart itself fails — the old server is still the one running', () => {
     // A restart systemd refuses (a unit that will not start at all) is a
     // different condition from a service that starts and then dies, and the two
     // remedies an operator reaches for are the same command with different

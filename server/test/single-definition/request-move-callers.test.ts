@@ -1,7 +1,8 @@
 // THE REQUEST MOVE'S CALL SITES (Overlord W2, plan docs/superpowers/plans/2026-11-16-overlord-w2/w2-requests.md Task A3, F8).
 // Every call of `planRequestMoveInTx` or `planRequestInsertInTx` in `server/src` passes its `actor` as a LITERAL, and that literal is
 // the one its file's door group may pass: the Overlord's routes only `'overlord'`, the coordinator doors only `'owner'`, the
-// operator's doors only `'operator'`, the lane modules only `'server'`. An actor that is not a literal is red, and so is a call
+// operator's doors only `'operator'`, the lane modules only `'server'`. Where two door groups share a file, the second group's
+// calls are a counted carve-out, so the row stays per handler in effect. An actor that is not a literal is red, and so is a call
 // from a file with no row. Today nothing calls either (the record writes no row until a door exists), so the census holds with
 // an empty map; each later piece adds its file's row in its own pull request. The store's own apply re-runs its plan with the
 // input it was given, so the store file is the one exemption.
@@ -21,19 +22,38 @@ export const REQUEST_MOVE_CALLERS: Readonly<Record<string, readonly RequestActor
   'server/src/coord/doneTestLane.ts': ['server'],
   // Overlord W2, the follow-up (plan w2-follow-up.md Task 5, F3, F4): a lane file, whose one move is the server's `needs-you`.
   'server/src/coord/followUpLane.ts': ['server'],
-  // The coordinator's request doors (Overlord W2 coordinator doors): the owner, with one recorded carve-out below.
+  // The coordinator's request doors (Overlord W2 coordinator doors): the owner, with two recorded carve-outs below, one of them
+  // the operator's request doors (Overlord W2 operator doors), registered from the same file. The row is per handler in intent, so
+  // the file's row stays the coordinator lanes' 'owner' and the operator taps' one call is counted, never allowed file-wide.
   'server/src/coord/requestRoutes.ts': ['owner'],
+  // The Overlord's request doors (W2 request record PR B): the open door's insert and the drop and escalate moves are the
+  // Overlord's, with one recorded carve-out below for the close door's `close-unowned`, the server's move.
+  'server/src/coord/overlordRequestRoutes.ts': ['overlord'],
 };
 
 /** A recorded carve-out: a file whose row does not allow an actor, but which may make EXACTLY `count` calls that pass it, for the
  *  stated reason. A call past the count is red, like a call with an actor the row never allowed; a carve-out no call uses is red
- *  too, so a removed call cannot leave the allowance standing. */
+ *  too, so a removed call cannot leave the allowance standing. A file may hold one carve-out per actor. */
 export interface RequestMoveCarveOut { readonly actor: RequestActor; readonly count: number; readonly reason: string }
-export const REQUEST_MOVE_CARVE_OUTS: Readonly<Record<string, RequestMoveCarveOut>> = {
-  'server/src/coord/requestRoutes.ts': {
-    actor: 'server', count: 1,
-    reason: "the owner's second counter's `needs-you` move is the server's, not the owner's (plan RD7): one call in the file passes 'server'",
-  },
+export const REQUEST_MOVE_CARVE_OUTS: Readonly<Record<string, readonly RequestMoveCarveOut[]>> = {
+  'server/src/coord/requestRoutes.ts': [
+    {
+      actor: 'server', count: 1,
+      reason: "the owner's second counter's `needs-you` move is the server's, not the owner's (plan RD7): one call in the file passes 'server'",
+    },
+    {
+      actor: 'operator', count: 1,
+      reason: "the operator's five taps (Overlord W2 operator doors) share one move call, the file's one call passing 'operator': a "
+        + "coordinator lane passing 'operator' is a second call, and a tap passing 'owner' leaves this carve-out unused, both red",
+    },
+  ],
+  'server/src/coord/overlordRequestRoutes.ts': [
+    {
+      actor: 'server', count: 1,
+      reason: "the close door's `close-unowned` is the server's move (slug close-unowned-is-its-own-move), so the decider skips the " +
+        "owner guards and the door checks taken and unanswered needs-you itself: one call in the file passes 'server'",
+    },
+  ],
 };
 
 const ACTOR = /\bactor\s*:\s*'([a-z-]+)'/;
@@ -50,8 +70,8 @@ function callerProblems(file: string, parsed: Pick<ParsedFile, 'calls'>, callers
   carveOuts: typeof REQUEST_MOVE_CARVE_OUTS = REQUEST_MOVE_CARVE_OUTS): string[] {
   if (file === STORE) return [];
   const problems: string[] = [];
-  const carve = carveOuts[file];
-  let carved = 0;
+  const carves = carveOuts[file] ?? [];
+  const carved = new Map<string, number>();
   for (const c of plannerCalls(parsed)) {
     const allowed = callers[file];
     if (allowed === undefined) { problems.push(`${file} calls ${c.name} and has no REQUEST_MOVE_CALLERS row`); continue; }
@@ -59,9 +79,11 @@ function callerProblems(file: string, parsed: Pick<ParsedFile, 'calls'>, callers
     const m = ACTOR.exec(arg);
     if (m === null) { problems.push(`${file}: ${c.name}'s actor is not a literal: ${arg}`); continue; }
     if ((allowed as readonly string[]).includes(m[1]!)) continue;
-    if (carve !== undefined && m[1] === carve.actor) {
-      carved += 1;
-      if (carved > carve.count) problems.push(`${file}: ${c.name} passes actor '${m[1]}' beyond its recorded carve-out of ${carve.count}`);
+    const carve = carves.find((x) => x.actor === m[1]);
+    if (carve !== undefined) {
+      const n = (carved.get(carve.actor) ?? 0) + 1;
+      carved.set(carve.actor, n);
+      if (n > carve.count) problems.push(`${file}: ${c.name} passes actor '${m[1]}' beyond its recorded carve-out of ${carve.count}`);
       continue;
     }
     problems.push(`${file}: ${c.name} passes actor '${m[1]}', its row allows [${allowed.join(', ')}]`);
@@ -83,7 +105,8 @@ describe('the request move\'s call sites (W2 request record A, F8)', () => {
   });
 
   it('every carve-out is used by exactly its recorded number of calls, and names an actor its row does not already allow', () => {
-    for (const [f, c] of Object.entries(REQUEST_MOVE_CARVE_OUTS)) {
+    for (const [f, c] of Object.entries(REQUEST_MOVE_CARVE_OUTS).flatMap(([g, cs]) => cs.map((x) => [g, x] as const))) {
+      expect(REQUEST_MOVE_CARVE_OUTS[f]!.filter((x) => x.actor === c.actor), `${f} holds two carve-outs for '${c.actor}'`).toHaveLength(1);
       const used = SERVER_SRC.filter((g) => rel(g) === f).reduce((n, g) => n + callsPassing(parsedFile(g), c.actor), 0);
       expect(used, `${f}'s carve-out for '${c.actor}' is not used by exactly ${c.count} call(s): ${c.reason}`).toBe(c.count);
       expect(REQUEST_MOVE_CALLERS[f], `${f} has a carve-out but no row`).toBeDefined();
@@ -98,14 +121,18 @@ describe('the request move\'s call sites (W2 request record A, F8)', () => {
     ['the wrong literal', "planRequestInsertInTx(db, { summary, actor: 'operator' });", { [F]: ['overlord'] }, /passes actor 'operator'/],
     ['the right literal holds', "planRequestMoveInTx(db, { id, move: 'drop', actor: 'overlord' });", { [F]: ['overlord'] }, null],
     ['one carved-out actor call passes', "planRequestMoveInTx(db, { id, move: 'needs-you', actor: 'server' });", { [F]: ['overlord'] }, null,
-      { [F]: { actor: 'server', count: 1, reason: 'control' } }],
+      { [F]: [{ actor: 'server', count: 1, reason: 'control' }] }],
     ['a second carved-out actor call is red',
       "planRequestMoveInTx(db, { id, move: 'needs-you', actor: 'server' }); planRequestMoveInTx(db, { id, move: 'needs-you', actor: 'server' });",
-      { [F]: ['overlord'] }, /beyond its recorded carve-out of 1/, { [F]: { actor: 'server', count: 1, reason: 'control' } }],
+      { [F]: ['overlord'] }, /beyond its recorded carve-out of 1/, { [F]: [{ actor: 'server', count: 1, reason: 'control' }] }],
     ['an actor call in a file with no carve-out is red', "planRequestMoveInTx(db, { id, move: 'needs-you', actor: 'server' });",
       { [F]: ['overlord'] }, /passes actor 'server', its row allows \[overlord\]/, {}],
     ['a carve-out does not widen another actor', "planRequestMoveInTx(db, { id, move: 'drop', actor: 'operator' });",
-      { [F]: ['overlord'] }, /passes actor 'operator'/, { [F]: { actor: 'server', count: 1, reason: 'control' } }],
+      { [F]: ['overlord'] }, /passes actor 'operator'/, { [F]: [{ actor: 'server', count: 1, reason: 'control' }] }],
+    ['two carve-outs in one file each count their own actor',
+      "planRequestMoveInTx(db, { id, move: 'needs-you', actor: 'server' }); planRequestMoveInTx(db, { id, move: 'take', actor: 'operator' }); planRequestMoveInTx(db, { id, move: 'take', actor: 'operator' });",
+      { [F]: ['overlord'] }, /passes actor 'operator' beyond its recorded carve-out of 1/,
+      { [F]: [{ actor: 'server', count: 1, reason: 'control' }, { actor: 'operator', count: 1, reason: 'control' }] }],
   ];
   it.each(CONTROLS)('CONTROL: %s', (_name, src, callers, red, carveOuts) => {
     const problems = callerProblems(F, parseSource(`function f() { ${src} }`), callers, carveOuts ?? {});

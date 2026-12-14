@@ -24,6 +24,9 @@ case "$1 $2" in
     IFS= read -r line || { echo "stub claude: no code was typed" >&2; exit 1; }
     if [ "$line" = fail ]; then echo "stub claude: sign-in failed" >&2; exit 1; fi
     mkdir -p "$cfg" && : > "$cfg/stub-logged-in"
+    # As Claude Code does on Linux, the login also leaves an (empty) credentials file in the config home, mode 0600. On Darwin
+    # it keeps only the marker (the real one uses the Keychain there), so the Mac legs measure the doctor's launcher probe.
+    [ "$(uname -s)" = Darwin ] || { umask 077; : > "$cfg/.credentials.json"; }
     echo "Signed in."
     exit 0 ;;
 esac

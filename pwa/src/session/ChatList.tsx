@@ -483,6 +483,19 @@ const SETTLE_FRAMES = 2;
  *  common (wave 179, fix round 1, F1). */
 const shiftKeyOf = (item: TranscriptItem): string | null => (fromNoFile(item) ? null : item.key);
 
+/** Wave 375 (renewal keeps chat history): how far the reader's row moved when an older page was put lower down the list,
+ *  below a rotation row, where `prependShift`'s test of the row at the top sees nothing. By the reader's row (`preferred`),
+ *  over the whole lists: the rows put above it, so virtuoso's first index moves by them as for a prepend and the settle
+ *  puts the row back; 0 when the page went below it, or when the row is not in both lists (nothing to hold). */
+export function belowTopShift(
+  before: readonly (string | null)[], after: readonly (string | null)[], preferred: string | null,
+): number {
+  if (preferred === null) return 0;
+  const i = before.indexOf(preferred);
+  const j = after.indexOf(preferred);
+  return i < 0 || j < 0 ? 0 : j - i;
+}
+
 /** Fix round 1, F1: tell `wrote` where each of the list's own instant writes of `el` left it (virtuoso moves its scroller
  *  only through the element's `scrollTo` and `scrollBy`), or null for a smooth one, whose steps land wherever its easing
  *  puts them. The two methods are wrapped on this element alone; the returned undo puts them back. A measure, not a
@@ -1161,7 +1174,7 @@ function ChatScroller({
   // once the scroller is quiet, `settlePrepend` puts the reader's row back, by its key, in one write. Two writers that never
   // write in the same frame: virtuoso's while it moves, the hold's after. Decided here, in the render that hands virtuoso
   // the new rows, because virtuoso reads both together.
-  const indexing = useRef({ items, first: FIRST_INDEX, settles: 0 });
+  const indexing = useRef({ items, first: FIRST_INDEX, settles: 0, pages: older.pages });
   if (indexing.current.items !== items) {
     const was = indexing.current.items;
     // A read of the reader's place still owed to the frame after a scroll is made here, off the rows still drawn, before
@@ -1177,7 +1190,13 @@ function ChatScroller({
     const found = top
       ? prependShift(was.slice(lw).map(shiftKeyOf), items.slice(ln).map(shiftKeyOf), anchor.current[0]?.key ?? null)
       : null;
-    const shift = found === null ? 0 : found + ln - lw;
+    // Wave 375: a page put below a rotation row (the live conversation's own older rows, under the kept earlier one)
+    // changes no row at the top. Only when a page came: the reader's row moved by the rows put above it, and by nothing
+    // when they went below it.
+    const below = !top && older.pages > indexing.current.pages && anchor.current.length > 0
+      ? belowTopShift(was.map(shiftKeyOf), items.map(shiftKeyOf), anchor.current[0]?.key ?? null)
+      : 0;
+    const shift = found === null ? below : found + ln - lw;
     // A stretch an older page's calls joined (fix round 1, F2): its open state follows it, and the hold reads its new key.
     const joins = top ? renamedAcross(was, items) : null;
     if (joins !== null && joins.size > 0) {
@@ -1186,7 +1205,10 @@ function ChatScroller({
     }
     // A join that adds no row (a page of calls only, fix round 1, F2) settles exactly as a prepend does: virtuoso corrects
     // the stretch's new height over a frame or two, and the hold then keeps the reader's place by the stretch's foot.
-    const settles = shift !== 0 || (joins !== null && joins.size > 0);
+    // Wave 375: so does a page put lower down (below a rotation row), even below the reader: the rows above the reader
+    // (the older-messages control among them) can still change as it lands, and the hold puts the reader's row back.
+    const lower = !top && older.pages > indexing.current.pages;
+    const settles = shift !== 0 || (joins !== null && joins.size > 0) || lower;
     if (settles) {
       const settling = adjusting.current;
       // Set in this render: virtuoso reports the new height in its own layout effect, before this list's effects run.
@@ -1202,7 +1224,9 @@ function ChatScroller({
         moved: settling && prepend.current !== null ? prepend.current.moved : false,
       };
     }
-    indexing.current = { items, first: indexing.current.first - shift, settles: indexing.current.settles + (settles ? 1 : 0) };
+    indexing.current = {
+      items, first: indexing.current.first - shift, settles: indexing.current.settles + (settles ? 1 : 0), pages: older.pages,
+    };
   }
   const firstIndex = indexing.current.first;
   const settles = indexing.current.settles;

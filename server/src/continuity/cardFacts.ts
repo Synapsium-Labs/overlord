@@ -28,13 +28,14 @@
 import { OUTSTANDING_DELIVERY_STATES, type ChildMark, type ChildReclaimGeneration, type RunKind } from '../../../shared/api.js';
 import {
   CARD_MAIL_MAX, type CardCharacterName, type CardCheckpoint, type CardClaim, type CardFacts, type CardGoal, type CardHistory, type CardItem, type CardMail,
-  type CardMessage, type CardNote, type CardProgramme, type CardRenderer, type CardRun, type CardTimer, type CardWorkState, type Fact,
+  type CardMessage, type CardNextSteps, type CardNote, type CardProgramme, type CardRenderer, type CardRun, type CardTimer, type CardWorkState, type Fact,
 } from '../../../shared/continuity-card.js';
 import { noteKeyText } from '../../../shared/continuity.js';
 import { ratificationOf, type Ratification } from '../../../shared/ledgers.js';
 import { itemPlainText } from '../../../shared/itemText.js';
 import type { CoordStore } from '../coord/store.js';
 import type { Incarnation } from '../coord/runBinding.js';
+import { UNSCOPED } from '../coord/moveScope.js';
 import type { WorkState } from '../../../shared/work-state.js';
 import { workStatePrintable, type WorkStateRun } from './workState.js';
 import { operatorWasShown, type ItemRow } from '../coord/ledgersStore.js';
@@ -48,7 +49,7 @@ import { timerPreview } from './timers.js';
 /** The store reads the gatherer makes, declared by this consumer. */
 export type CardFactsCoord = Pick<CoordStore, 'bindingsOf' | 'bindingRunsOf' | 'openCoordinatorIds' | 'run' | 'activeClaims'
   | 'outstandingMailFor' | 'itemsFor' | 'goalsFor' | 'liveNotes' | 'claimsProgramme' | 'itemById' | 'liveGenerations'
-  | 'checkpointBefore' | 'pendingTimersOf' | 'designationRead' | 'faceSettings' | 'faceNames'>;
+  | 'checkpointBefore' | 'pendingTimersOf' | 'designationRead' | 'faceSettings' | 'faceNames' | 'firstMoveSince' | 'startById' | 'firstStartSince'>;
 
 export interface CardFactsDeps {
   readonly coord: CardFactsCoord;
@@ -134,6 +135,35 @@ function workStateFactOf(
     tried: state.tried.map((t) => ({ what: t.what, why: t.why })), artifacts: state.artifacts.map((a) => ({ label: a.label, ref: a.ref })),
     unreadable: state.unreadable,
   });
+}
+
+const LEAD_UNREAD_WHAT = 'whether this generation has moved since its start';
+
+/** What ended the handover's lead since the generation's start, or that it could not be read (never folded into "nothing yet"):
+ *  the earliest of the session's first move in `programmes`, the card ledger's programmes (`firstMoveSince`, the one reader of
+ *  moves), and its first compaction start received after `since` (`firstStartSince`, with no window: review 5906 F4). `since`
+ *  and the compaction's time are both `receivedAt`, the server's clock, the clock every move and compaction is compared on
+ *  (review 5906 F2; never the hook's `reportedAt`, as `hookReportStore.ts` says of every floor). Until R1 stores a start scope,
+ *  M1's lead rule reads any act of the session in the card ledger's programmes (`UNSCOPED`; spec 2026-12-12 §10.1, revision 2
+ *  review round 4; D-9633), so an act in a programme outside the ledger never ends the lead (review 5916 F4, call 5413).
+ *  Decides nothing: the rule that a move ends the lead is the renderer's. */
+export function leadMoveOf(
+  coord: Pick<CoordStore, 'firstMoveSince' | 'firstStartSince'>, id: string, programmes: readonly string[], since: number,
+): { readonly ok: true; readonly moved: CardNextSteps['moved'] } | { readonly ok: false } {
+  try {
+    let best: NonNullable<CardNextSteps['moved']> | null = null;
+    for (const program of programmes) {
+      const m = coord.firstMoveSince({ session: id, program, from: since, until: null, scope: UNSCOPED });
+      if (m !== null && (best === null || m.at < best.at)) best = { at: m.at, by: 'move' };
+    }
+    const compaction = coord.firstStartSince(id, 'compact', since);
+    if (!compaction.ok) return { ok: false };
+    const s = compaction.row;
+    if (s !== null && (best === null || s.receivedAt < best.at)) best = { at: s.receivedAt, by: 'compaction' };
+    return { ok: true, moved: best };
+  } catch {
+    return { ok: false };
+  }
 }
 
 /** The history line's verb (C52). No read names a session's newest node yet (slug history-line-without-a-node). */
@@ -323,6 +353,7 @@ export async function gatherCardFacts(deps: CardFactsDeps, who: NoteKeysCaller, 
         at,
         handover: handover === null ? null : {
           generation: handover.n, dropped: handover.dropped, cautions: handover.note.cautions, tone: handover.note.tone,
+          ...(handover.note.resume === undefined ? {} : { resume: handover.note.resume }),
           threads: handover.note.threads.map((t) => ({ ref: noteKeyText(t.ref), waitsOn: t.waitsOn, next: t.next })),
         },
         notes: held.map((n) => ({ id: n.id, at: n.at, kind: n.kind, key: noteKeyText(n.key), waitsOn: n.waitsOn, next: n.next })),
@@ -358,6 +389,28 @@ export async function gatherCardFacts(deps: CardFactsDeps, who: NoteKeysCaller, 
   // other card's facts, snapshot JSON and snapshot id are main's (slug card-work-state-field-is-optional). The null card reads none.
   const workState = role.renderer === 'none' ? undefined : workStateFactOf(deps, id, role.incarnation, binding);
 
+  // The next steps (coordinator unattended work M1-2): the coordinator renderer's only, so no other card's facts, snapshot JSON
+  // or id move. `since` is the live generation's start as the server received it (its start row's `receivedAt`, read by id);
+  // the programmes are the ledger's. Any read that fails, or a start row that is gone, is unmeasured.
+  const nextSteps = role.renderer !== 'coordinator' ? undefined : ((): Fact<CardNextSteps> => {
+    try {
+      if (designation === 'unmeasured') return unmeasured(LEAD_UNREAD_WHAT);
+      const gens = coord.liveGenerations();
+      if (!gens.ok) return unmeasured(LEAD_UNREAD_WHAT);
+      const identity = identityOf(id, designation);
+      const live = gens.rows.find((g) => g.identity === identity);
+      if (live === undefined) return read({ since: null, moved: null });
+      if (ledger.kind === 'unmeasured') return unmeasured(LEAD_UNREAD_WHAT);
+      const start = coord.startById(live.startId);
+      if (!start.ok || start.row === null) return unmeasured(LEAD_UNREAD_WHAT);
+      const since = start.row.receivedAt;
+      const lead = leadMoveOf(coord, id, ledger.value.map((p) => p.slug), since);
+      return lead.ok ? read({ since, moved: lead.moved }) : unmeasured(LEAD_UNREAD_WHAT);
+    } catch {
+      return unmeasured(LEAD_UNREAD_WHAT);
+    }
+  })();
+
   return {
     renderer: role.renderer,
     facts: {
@@ -365,6 +418,7 @@ export async function gatherCardFacts(deps: CardFactsDeps, who: NoteKeysCaller, 
       notes, checkpoint, timers, history: read(CARD_HISTORY), ...(messages === undefined ? {} : { messages }),
       ...(characterName === undefined ? {} : { characterName }),
       ...(workState === undefined ? {} : { workState }),
+      ...(nextSteps === undefined ? {} : { nextSteps }),
     },
   };
 }

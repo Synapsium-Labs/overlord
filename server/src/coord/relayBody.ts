@@ -80,12 +80,12 @@ export function relayBodyDetail(r: BodyRefusal): string {
 // ------------------------------------------------------------------------------------------------------------- the readers
 
 /** A field's value, or why it cannot be one. Each reader is total over `unknown`. */
-type Read<T> = { readonly ok: true; readonly v: T } | { readonly ok: false; readonly why: RelayBodyWhy };
+export type Read<T> = { readonly ok: true; readonly v: T } | { readonly ok: false; readonly why: RelayBodyWhy };
 const bad = (why: RelayBodyWhy): { readonly ok: false; readonly why: RelayBodyWhy } => ({ ok: false, why });
 const good = <T>(v: T): { readonly ok: true; readonly v: T } => ({ ok: true, v });
 
 /** A plain object: `{}` or a parsed JSON object, never an array, a class instance or a null. */
-const isPlainObject = (v: unknown): v is Record<string, unknown> => {
+export const isPlainObject = (v: unknown): v is Record<string, unknown> => {
   if (typeof v !== 'object' || v === null || Array.isArray(v)) return false;
   const proto: unknown = Object.getPrototypeOf(v);
   return proto === Object.prototype || proto === null;
@@ -99,7 +99,7 @@ const LINE_CONTROL = /[\u0000-\u001F\u007F-\u009F\u{2028}\u{2029}\u{202A}-\u{202
 const utf8Bytes = (s: string): number => new TextEncoder().encode(s).length;
 
 /** A text of 1 to `max` UTF-16 units (the request record's measure) with no control character. */
-function readText(v: unknown, max: number): Read<string> {
+export function readText(v: unknown, max: number): Read<string> {
   if (typeof v !== 'string') return bad('wrong-type');
   if (v.length === 0) return bad('empty');
   if (v.length > max) return bad('over-bound');
@@ -107,13 +107,14 @@ function readText(v: unknown, max: number): Read<string> {
   return good(v);
 }
 
-const readPositiveId = (v: unknown): Read<number> =>
+export const readPositiveId = (v: unknown): Read<number> =>
   (typeof v === 'number' && Number.isSafeInteger(v) && v > 0 ? good(v) : bad('wrong-type'));
-const readRevision = (v: unknown): Read<number> =>
+export const readRevision = (v: unknown): Read<number> =>
   (typeof v === 'number' && Number.isSafeInteger(v) && v >= 0 ? good(v) : bad('wrong-type'));
 
-/** A programme slug exactly as the programme ingress shapes it: no trimming here, so ` a` is refused, never read as `a`. */
-function readSlug(v: unknown): Read<string> {
+/** A programme slug exactly as the programme ingress shapes it: no trimming here, so ` a` is refused, never read as `a`.
+ *  The open request door reads its `consulted` entries with it too (review 5905 F2). */
+export function readSlug(v: unknown): Read<string> {
   if (typeof v !== 'string') return bad('wrong-type');
   if (v === '') return bad('empty');
   const shaped = shapeProgramSlug(v);
@@ -134,13 +135,13 @@ function readEntries(v: unknown): Read<readonly number[]> {
   return good(out);
 }
 
-type PathRead = { readonly ok: true; readonly v: readonly ExpectedPath[] }
+export type PathRead = { readonly ok: true; readonly v: readonly ExpectedPath[] }
   | { readonly ok: false; readonly why: RelayBodyWhy; readonly field: RelayBodyField };
 
 /** The expected paths (RQ3, RQ16): at most `REQUEST_BOUNDS.expectedPaths` entries of exactly `{ project, path }`, each string
  *  at most `REQUEST_BOUNDS.pathBytes` UTF-8 bytes with no control character, the path read by the request record's one reader
  *  (`overlordRequests.ts#readExpectedPath`: a claim path's normal form, never a glob), no two alike once read. */
-function readPaths(v: unknown): PathRead {
+export function readPaths(v: unknown): PathRead {
   const at = (why: RelayBodyWhy, field: RelayBodyField): PathRead => ({ ok: false, why, field });
   if (!Array.isArray(v)) return at('wrong-type', 'expectedPaths');
   if (v.length > REQUEST_BOUNDS.expectedPaths) return at('over-bound', 'expectedPaths');

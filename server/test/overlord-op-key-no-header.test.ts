@@ -153,7 +153,7 @@ async function walk(door: string): Promise<Record<string, Seen | Seen[]>> {
 
 /** What `main` answered at ec0c856580, door by door (measured, then written down). */
 const P = (answer: string, checks: string[] = [], unwitnessed = 0, fence: string[] = []): Seen => ({ status: answer.startsWith('pass:') ? 200 : STATUS[answer.split('@')[0]!]!, answer, checks, fence, unwitnessed });
-const STATUS: Record<string, number> = { unwitnessed: 409, 'stale-generation': 409, 'not-the-overlord': 403 };
+const STATUS: Record<string, number> = { unwitnessed: 409, 'stale-generation': 409, 'not-the-overlord': 403, 'capability-missing': 501 };
 const READ = { pass: P('pass:pass'), retry: [P('pass:pass'), P('pass:pass'), P('pass:pass')], fork: [P('pass:pass'), P('pass:pass')], noWitness: P('pass:pass') };
 const WRITE = {
   pass: P('pass:pass', ['used:-']),
@@ -163,6 +163,8 @@ const WRITE = {
 };
 const HOOK = P('pass:hook');
 const REFUSED = P('not-the-overlord@1');
+const CAP = P('capability-missing@2');
+const UNSHIPPED = { pass: CAP, retry: [CAP, CAP, CAP], fork: [CAP, CAP], noWitness: CAP, other: REFUSED };
 const EXPECTED: Record<string, Record<string, Seen | Seen[]>> = {
   card: { ...READ, other: HOOK },
   'card-record': { ...WRITE, other: HOOK },
@@ -191,6 +193,14 @@ const EXPECTED: Record<string, Record<string, Seen | Seen[]>> = {
   'timer-set': { ...WRITE, other: HOOK },
   'timer-list': { ...READ, other: HOOK },
   'timer-cancel': { ...WRITE, other: HOOK },
+  // The request doors (W2 request record PR B): every row carries `overlord-route-v1`, which no server holds yet, so the
+  // Overlord's own call refuses at step 2 in every situation, and another session is refused at step 1 first. The gate runner
+  // reads its plain facts (the registry, the designation, the fence, the operation key, the witness and the act count) before
+  // the gate decides, so step 2's refusal comes after those reads and before any append (review 5918 F4). None existed on `main` at ec0c856580; these are measured on this branch.
+  'open-request': UNSHIPPED,
+  'drop-request': UNSHIPPED,
+  'close-request': UNSHIPPED,
+  'escalate-request': UNSHIPPED,
 };
 
 describe('the no-header walk: every Overlord door, through the runner, answers as main did', () => {

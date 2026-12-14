@@ -33,6 +33,7 @@ import {
   type RequestMoveRefusal,
 } from './overlordRequests.js';
 import { stampSequenceInTx, type SequenceLineInput } from './overlordSequenceStore.js';
+import { sequenceLineVerdict } from './overlordSequence.js';
 import { endRecorded } from '../../../shared/programmeLifecycle.js';
 import { FOLLOW_ON_ACTOR_ID } from './doneTests.js';
 import { programmeRowOf, runFactsOf } from './programmeLifecycleStore.js';
@@ -173,16 +174,36 @@ export function openRunRequestRefusalOf(db: DatabaseSync, id: number, programme:
   return v.ok ? null : { error: v.refuse, detail: v.detail };
 }
 
+/** Whether the request's owner ever acknowledged it: the move writer's own test, which the operator's tap facts read too, so the
+ *  decider never plans an `answer` the writer would refuse (Overlord W2 operator doors, review 5862 A5). */
+export const ownerAcknowledgedOf = (moves: readonly { readonly move: string }[]): boolean => moves.some((x) => x.move === 'acknowledge');
+
+const moveRowsOf = (db: DatabaseSync, id: number): Record<string, unknown>[] =>
+  db.prepare(`SELECT ${MOVE_COLS} FROM overlord_request_moves WHERE requestId = ? ORDER BY id`).all(id) as Record<string, unknown>[];
+
 /** Every move of one request, oldest first. */
 export function movesOf(db: DatabaseSync, id: number): readonly RequestMoveRow[] {
-  return (db.prepare(`SELECT ${MOVE_COLS} FROM overlord_request_moves WHERE requestId = ? ORDER BY id`).all(id) as Record<string, unknown>[])
-    .map(moveOf);
+  return moveRowsOf(db, id).map(moveOf);
+}
+
+/** `movesOf`, or `unreadable` when a move's time is not an integer this build can read (label queue PR B, review 5846 F1):
+ *  the `routed-to` label reader labels at the accepted move's time, so a time it cannot read is unmeasured, never `moveOf`'s
+ *  fold to 0. */
+export function movesMeasuredOf(db: DatabaseSync, id: number): readonly RequestMoveRow[] | 'unreadable' {
+  const rows = moveRowsOf(db, id);
+  return rows.every((r) => num(r.at) !== null) ? rows.map(moveOf) : 'unreadable';
 }
 
 /** Every request whose stored state is not terminal (a word this build lacks counts as open: it is never dropped from view). */
 export function openRequests(db: DatabaseSync): readonly RequestRow[] {
   return (db.prepare(`SELECT ${ROW_COLS} FROM overlord_requests ORDER BY id`).all() as Record<string, unknown>[])
     .map(rowOf).filter((r) => !(isRequestState(r.state) && isTerminalRequestState(r.state)));
+}
+
+/** Every request row, ordered by id, ended ones too: the operator's requests read (Overlord W2, the operator's request doors) cuts
+ *  it in L1 (`requestGroupOf`'s seven-day row). Throws on an unreadable database. */
+export function allRequests(db: DatabaseSync): readonly RequestRow[] {
+  return (db.prepare(`SELECT ${ROW_COLS} FROM overlord_requests ORDER BY id`).all() as Record<string, unknown>[]).map(rowOf);
 }
 
 export function highestRequestId(db: DatabaseSync): number | null {
@@ -303,6 +324,11 @@ export function planRequestInsertInTx(db: DatabaseSync, r: RequestInsertInput):
     if (parent.origin !== r.origin) return { ok: false, why: 'bad-field', detail: "origin: a child takes its root's" };
   }
   const id = nextRequestId(highestRequestId(db), r.journalHighest);
+  // The stamp's own verdict, asked here so the apply's stamp cannot refuse after a door's journal record (review 4156 C1): the
+  // line the apply writes, with its actor and its time (a safe, non-negative integer).
+  const line = sequenceLineVerdict({ kind: 'request', id: String(id), state: actor.to, actor: r.actorId,
+    actorKind: REQUEST_ACTOR_SEQUENCE_KIND[r.actor], at: r.at });
+  if (!line.ok) return { ok: false, why: 'bad-field', detail: `line: ${line.refusal}` };
   const followUpAt = followUpAfterMove({ to: actor.to, openChildren: 0, at: r.at, promiseAt: null });
   return { ok: true, plan: { input: r, id, followUpAt } };
 }
@@ -363,11 +389,15 @@ export function planRequestMoveInTx(db: DatabaseSync, m: RequestMoveInput): Move
   const openChildren = children.filter((s) => !(isRequestState(s) && isTerminalRequestState(s))).length;
   const takenFrom = row.takenFrom !== null && isRequestState(row.takenFrom) ? row.takenFrom : row.takenFrom === null ? null : 'needs-you';
   const verdict = nextRequestState(row.state, m.move, m.actor, {
-    answered: answeredSinceNeedsYou(moves), takenFrom, ownerAcknowledged: moves.some((x) => x.move === 'acknowledge'),
+    answered: answeredSinceNeedsYou(moves), takenFrom, ownerAcknowledged: ownerAcknowledgedOf(moves),
     openChildren, hasChildren: children.length > 0, fields: Object.keys(m.set) as RequestColumn[], reason: m.reason,
   });
   if (!verdict.ok) return refuse(verdict.why);
   if (fieldFault(m.set) !== null) return refuse('bad-field');
+  // The times and the stamp's own verdict, asked here so the apply cannot refuse after a door's journal record (review 4156 C1).
+  if (!isCount(m.at) || !(m.promiseAt === null || isCount(m.promiseAt))) return refuse('bad-field');
+  if (verdict.to !== row.state && !sequenceLineVerdict({ kind: 'request', id: String(m.id), state: verdict.to, actor: m.actorId,
+    actorKind: REQUEST_ACTOR_SEQUENCE_KIND[m.actor], at: m.at }).ok) return refuse('bad-field');
   const leavesNeedsYou = row.state === 'needs-you' && verdict.to !== 'needs-you';
   return {
     ok: true,

@@ -397,18 +397,22 @@ describe('COLLECT_REFUSAL_CLASS — total over the words ws-collect refuses with
     expect([...COLLECT_REFUSAL_WORDS].sort()).toEqual(verbRefusalsFromCcd());
   });
 
-  it('the audit refuses with the same words, save state-changed, which only the verb’s token comparison answers', () => {
-    expect(auditRefusalsFromCcd()).toEqual(COLLECT_REFUSAL_WORDS.filter((w) => w !== 'state-changed').sort());
+  // `state-changed` only the verb's token comparison answers, and `rescue-kept` only the verb's removal (operator,
+  // 2026-12-14): the audit runs no rescue.
+  const VERB_ONLY = ['rescue-kept', 'state-changed'];
+  it('the audit refuses with the same words, save the two only the verb answers', () => {
+    expect(auditRefusalsFromCcd()).toEqual(COLLECT_REFUSAL_WORDS.filter((w) => !VERB_ONLY.includes(w)).sort());
   });
 
-  it('the terminal words are exactly the ones the audit journals', () => {
-    expect(COLLECT_REFUSAL_WORDS.filter((w) => COLLECT_REFUSAL_CLASS[w] === 'terminal').sort()).toEqual(auditJournaledFromCcd());
+  it('the terminal words are exactly the ones the audit journals, and the verb-only rescue-kept', () => {
+    expect(COLLECT_REFUSAL_WORDS.filter((w) => COLLECT_REFUSAL_CLASS[w] === 'terminal').sort())
+      .toEqual([...auditJournaledFromCcd(), 'rescue-kept'].sort());
   });
 
-  it('five are L0’s collect words, and five are the shared tokens wsaudit.ts words', () => {
+  it('six are L0’s collect words, and five are the shared tokens wsaudit.ts words', () => {
     const api = readFileSync(path.join(ccrcRoot, 'shared/api.ts'), 'utf8');
-    const l0 = uniq([...api.matchAll(/^\s+\| '([a-z-]+)'\s*;?\s*\/\/ ws-audit --collect and ws-collect\b/gm)].map((m) => m[1]!));
-    expect(l0).toEqual(['changed-recently', 'not-witnessed', 'quarantine-kept', 'registered', 'witness-mismatch']);
+    const l0 = uniq([...api.matchAll(/^\s+\| '([a-z-]+)'\s*;?\s*\/\/ (?:ws-audit --collect and ws-collect|ws-collect \(temp-root cleanup)\b/gm)].map((m) => m[1]!));
+    expect(l0).toEqual(['changed-recently', 'not-witnessed', 'quarantine-kept', 'registered', 'rescue-kept', 'witness-mismatch']);
     expect(COLLECT_REFUSAL_WORDS.filter((w) => isLcRefusalToken(w)).sort()).toEqual(l0);
     const shared = COLLECT_REFUSAL_WORDS.filter((w) => !isLcRefusalToken(w)).sort();
     expect(shared).toEqual(['containment-unproven', 'in-progress', 'in-use', 'paused', 'state-changed']);

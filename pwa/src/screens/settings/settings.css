@@ -459,3 +459,13 @@
   .linking-template { grid-column: auto; }
   .linking-hier { grid-column: 1 / -1; }
 }
+/* Edit as JSON (settings plan S1 Task 5). Layout only: the box keeps the page's own ink and ground (a transparent field on the
+   page's paper, so no well ink is needed), and its words wear `.settings-note`. */
+.edit-as-json-text {
+  display: block; width: 100%; min-height: calc(var(--tap-min) * 3); max-height: 60vh; box-sizing: border-box; resize: vertical;
+  overflow: auto;
+  padding: var(--pad-card); border: 1px solid currentColor; border-radius: 4px; background: transparent; color: inherit;
+  font: var(--weight-regular) var(--fs-sm) / var(--lh-mono) var(--family-mono);
+  white-space: pre; tab-size: 2;
+}
+.edit-as-json-actions { display: flex; flex-wrap: wrap; gap: var(--pad-card); margin-block: var(--pad-card); }

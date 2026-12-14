@@ -14,7 +14,7 @@
 import { TERMINAL_RUN_STATES, type RunState } from '../../../shared/api.js';
 import { TOOL_RESULT_CUT_BYTES } from '../../../shared/continuity-card.js';
 import {
-  HANDOVER_MAX_BYTES, HANDOVER_TONE_MAX_CHARS, KEY_FACTS, NOTES_CAP, isBlankText, type GenerationState, type HandoverNote, type KeyFact, type NoteKey, type NoteKind,
+  HANDOVER_MAX_BYTES, KEY_FACTS, NOTES_CAP, isBlankText, mapHandoverText, type GenerationState, type HandoverNote, type KeyFact, type NoteKey, type NoteKind,
 } from '../../../shared/continuity.js';
 import { OPEN_ITEM_STATES, type ItemState } from '../../../shared/ledgers.js';
 import { NOTE_REFUSALS, type NoteRefusal } from '../../../shared/refusal.js';
@@ -133,16 +133,17 @@ export type HandoverVerdict =
   | { readonly ok: true; readonly cleaned: HandoverNote; readonly dropped: number }
   | { readonly ok: false; readonly refusal: typeof NOTE_REFUSALS.referenceUnknown | typeof NOTE_REFUSALS.tooLong | 'unmeasured' };
 
-/** Is a handover over a cap: a field, the tone, the counts, or its whole JSON in bytes? */
+/** Is a handover over a cap: a free text over its field's cap (each field and its cap read through the one reader, so a new
+ *  field is checked with no edit here: review 5906 F5), the counts, or its whole JSON in bytes? */
 function handoverOverCap(h: HandoverNote): boolean {
-  return h.threads.length > NOTES_CAP.count || h.cautions.length > NOTES_CAP.count
-    || h.threads.some((t) => overCap(t.waitsOn, NOTES_CAP.chars) || overCap(t.next, NOTES_CAP.chars))
-    || h.cautions.some((c) => overCap(c, NOTES_CAP.chars)) || overCap(h.tone, HANDOVER_TONE_MAX_CHARS)
+  let fieldOver = false;
+  mapHandoverText(h, (s, cap) => { if (overCap(s, cap)) fieldOver = true; return s; });
+  return fieldOver || h.threads.length > NOTES_CAP.count || h.cautions.length > NOTES_CAP.count
     || utf8Bytes(JSON.stringify(h)) > HANDOVER_MAX_BYTES;
 }
 
 /**
- * May this handover note be stored, and as what? In order: a thread's field or a caution over `NOTES_CAP.chars`, the tone
+ * May this handover note be stored, and as what? In order: a thread's field, a caution or `resume` over `NOTES_CAP.chars`, the tone
  * over `HANDOVER_TONE_MAX_CHARS`, more threads or cautions than `NOTES_CAP.count`, or the whole note's JSON over
  * `HANDOVER_MAX_BYTES` (`note-too-long`), measured on the note as sent and again on the note as it would be stored; then each thread's
  * reference, `refs[i]` for `threads[i]` (one that is not a live row of the caller's is `reference-unknown`, one that could
@@ -157,11 +158,7 @@ export function handoverVerdict(h: HandoverNote, refs: readonly KeyFact[]): Hand
   if (refused !== null) return { ok: false, refusal: refused === 'unmeasured' ? 'unmeasured' : NOTE_REFUSALS.referenceUnknown };
   let dropped = 0;
   const clean = (s: string): string => { const r = dropStatusWords(s); dropped += r.dropped; return r.text; };
-  const cleaned: HandoverNote = {
-    threads: h.threads.map((t) => ({ ref: t.ref, waitsOn: clean(t.waitsOn), next: clean(t.next) })),
-    cautions: h.cautions.map(clean),
-    tone: clean(h.tone),
-  };
+  const cleaned: HandoverNote = mapHandoverText(h, clean);
   // The caps measure what is STORED (review 2046, F1): a mark is longer than the word it replaces, so a note that fits as
   // sent can be over as stored.
   if (handoverOverCap(cleaned)) return { ok: false, refusal: NOTE_REFUSALS.tooLong };

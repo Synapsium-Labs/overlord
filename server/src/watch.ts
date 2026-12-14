@@ -58,7 +58,7 @@ import { APPROVAL_RULED_GRACE_MS, ASK_SETTLE_TICKS } from './askwindow.js';
 import type { SessionRecord } from './registry.js';
 import type {
   ArchivedHeld, ChildMark, ChildReclaimAttention, ChildReclaimGeneration, ChildReclaimKeptWord, CoordStatus, DeadCoordinatorAttention, Dialog, ExpiryAttention, FleetSession, HookAsk, HookAskQuestion,
-  LifecycleHealth, MailGate, MirroredLifecycleEvent, NotifyEvent, ProjectPoolsWire, ProjectRepoWire, PrState, RunSummary,
+  LifecycleHealth, MailGate, MarkerState, MirroredLifecycleEvent, NotifyEvent, ProjectPoolsWire, ProjectRepoWire, PrState, RunSummary,
   SessionLanding, SessionStatus, SessionUsage, TaskProgress,
 } from '../../shared/api.js';
 import { APPROVAL_HOOK_WAIT_S, repoLabel } from '../../shared/api.js';
@@ -107,7 +107,12 @@ import { DiskLaneStallLane } from './diskLaneStallLane.js';
 import { PressureLane } from './pressureLane.js';
 import { AdaptiveCapLane } from './adaptiveCapLane.js';
 import { VisibilityLane, type TeamLinkInputs } from './linking/visibilityLane.js';
-import { ticketTally } from './linking/teamLink.js';
+import { ticketTally, type AttachedTally } from './linking/teamLink.js';
+import { mergedPullUrls } from './linking/attachedUrls.js';
+import { readAttachedIssues } from './linking/attachedIssues.js';
+import { attachedReadDue, type AttachedReadMark } from './linking/policy.js';
+import { readLinearStore } from './linear/store.js';
+import { routableSlots } from './linear/route.js';
 import { ProjectWalkCache, listProjects, ccdEnding } from './lifecycle.js';
 import { BackupLane } from './backupLane.js';
 import type { BackupHealth } from '../../shared/backup.js';
@@ -1176,6 +1181,17 @@ export class FleetWatcher {
   /** D-8405: each project's ticket ids per key (`ticketTally`) from the PR sweep's last full read of it: its branches, pull
    *  request titles and commits. Written by `prPass` alone and read by the team link; in memory, re-read every sweep. */
   private readonly ticketTallies = new Map<string, ReadonlyMap<string, number>>();
+  /** Linear-hierarchy wave 8 (#3123): each project's recent merged pull request URLs (`mergedPullUrls`) from the PR sweep's last
+   *  full read of it, newest first: the URL source of the one capture door and of the attached-issues read (`readAttached`).
+   *  Written by `prPass` alone, beside the tallies; in memory, re-read every sweep. Nothing here asks Linear. */
+  private readonly mergedPulls = new Map<string, readonly string[]>();
+  /** D-8808 (Task 8.3): each project's attached-issues tally as the read last MEASURED it, the team link's `attached` input (an
+   *  unmeasured read keeps the tally before it), and each project's last read, the cadence's input (`attachedReadDue`). Written by
+   *  `readAttached` alone; in memory, so a restarted server reads each project again. */
+  private readonly attachedTallies = new Map<string, AttachedTally>();
+  private readonly attachedReads = new Map<string, AttachedReadMark>();
+  /** D-8808: one attached-issues read at a time; a pass that finds one running skips its own. */
+  private attachedReading = false;
   private readonly projectWalk = new ProjectWalkCache();
   /** D-8126 (A7-5, review 2807 F6): the accounts whose `skill-ensure` call is still running, kept across the self-install
    *  lane's passes so an overdue call still holds its home (`SkillInstallLaneDeps.inFlight`). */
@@ -3069,8 +3085,8 @@ export class FleetWatcher {
       void this.sweepUntold().catch(() => { /* one bad sweep must not kill the poll */ });
       // NEVER awaited, the same reasons: the CASE lane (Overlord §10.5, Table 11.1c's `cases` row), in shadow: it records cases and sends nothing.
       void this.sweepCases().catch(() => { /* one bad sweep must not kill the poll */ });
-      // NEVER awaited, the same reasons: the OVERLAPS arm (Overlord §5.5, §5.6, W2), after the radar's dispatch: it records pairs, sends nothing.
-      void this.sweepOverlaps(records).catch(() => { /* one bad sweep must not kill the poll */ });
+      // NEVER awaited, the same reasons: the OVERLAPS arm (Overlord §5.5, §5.6, W2), after the radar's dispatch: it records pairs, mails a bound Overlord once each.
+      void this.sweepOverlaps(records, registryRead.switches[MAIL_DISABLED_MARKER]).catch(() => { /* one bad sweep must not kill the poll */ });
       // NEVER awaited, the same reasons: the GENERATIONS lane (Overlord §3.3.11, W1a), in shadow: it mints and records, and acts on no session.
       void this.sweepGenerations(records, listedAt).catch(() => { /* one bad sweep must not kill the poll */ });
       // NEVER awaited, the same reasons: the LAUNCH-PROFILE lane (Overlord §3.6 H1, W1a), in shadow until its row is live.
@@ -6457,14 +6473,14 @@ export class FleetWatcher {
 
   /** The overlaps arm (Overlord spec §5.5 and §5.6, W2; plan w2-overlaps.md Task 4): one read-and-record pass on the wall
    *  clock the time ports carry. A session's project comes from the tick's listing through `radarRowsOf` (measured only). */
-  async sweepOverlaps(records: readonly SessionRecord[]): Promise<void> {
+  async sweepOverlaps(records: readonly SessionRecord[], mailDisabled: MarkerState): Promise<void> {
     const coord = this.deps.coord;
     if (!coord) return;
     const projects = new Map([...radarRowsOf(records, (r) => ({ id: r.id, branch: null, pr: null })).byProject]
       .flatMap(([project, rows]) => rows.map((r) => [r.id, project] as const)));
     await this.runLane('overlaps', () => overlapsPass({ coord, now: () => this.deps.time.clock.wall(),
       landings: () => this.currentLandings(), projectOf: (id) => projects.get(id) ?? null, radarUnread: () => this.radarUnread(),
-      ask: this.deps.decisions?.ask }));
+      ask: this.deps.decisions?.ask, mailDisabled: () => mailDisabled }));
   }
 
   /** When the node's current ccrc install completed (`~/.ccrc/installed`'s time): the roll's release read and the
@@ -9368,17 +9384,58 @@ export class FleetWatcher {
       const listed = await listProjects(this.deps.io, this.deps.cfg, records, this.projectWalk);
       const projects = [...new Set(listed.projects.map((p) => p.name))];
       await this.visibilityLane.tick(projects, now);
+      await this.readAttached(projects, now);
       await this.visibilityLane.linkTeams(projects, now, this.teamLinkInputs());
     } catch (e) {
       console.warn(`ccrc-server: visibility project list failed (${e instanceof Error ? e.message.slice(0, 120) : 'unknown'})`);
     }
   }
 
-  /** D-8405: what the team link reads of the PR sweep's memory. */
+  /**
+   * D-8808 (Task 8.3): the attached-issues read of the one project `attachedReadDue` names, of its recent merged pull request URLs
+   * (`mergedPulls`), asked of every connected workspace (`routableSlots`) read-only as the ccrc actor, through `runCcrcOp` and the
+   * one rate service (`readAttachedIssues`, the reader's own ask). Its answer is kept for the team link. Nothing is asked without
+   * the Linear services or a coordination store, or while the Linear store cannot be listed (then nothing is marked, so the next
+   * pass asks again). One read at a time. Never throws.
+   */
+  private async readAttached(projects: readonly string[], now: number): Promise<void> {
+    const { coord, cfg, linearRate, linearJournal, linearPolicy, linear } = this.deps;
+    if (this.attachedReading || coord === undefined || linearRate === undefined || linearJournal === undefined || linearPolicy === undefined) return;
+    this.attachedReading = true;
+    try {
+      const known = coord.linkingAll();
+      const due = attachedReadDue(projects.map((project) => ({
+        project, urls: this.mergedPulls.get(project) ?? null, keyed: (known.get(project)?.teamKey ?? null) !== null,
+        last: this.attachedReads.get(project) ?? null,
+      })), now);
+      if (due === null) return;
+      const store = await readLinearStore(cfg.ccrcDir);
+      if (store.kind !== 'listed') return;
+      const answer = await readAttachedIssues({
+        ccrcDir: cfg.ccrcDir, rate: linearRate, journal: linearJournal, policy: linearPolicy, fetch: linear?.fetch, timeoutMs: linear?.timeoutMs,
+      }, routableSlots(store), due.urls);
+      this.attachedReads.set(due.project, { urls: due.urls, at: now, measured: answer !== 'unmeasured' });
+      if (answer !== 'unmeasured') this.attachedTallies.set(due.project, answer);
+    } catch (e) {
+      console.warn(`ccrc-server: attached-issues read failed (${e instanceof Error ? e.message.slice(0, 120) : 'unknown'})`);
+    } finally {
+      this.attachedReading = false;
+    }
+  }
+
+  /** Linear-hierarchy wave 8 (#3123): the project's recent merged pull request URLs as the PR sweep last read them, newest first,
+   *  or null when the sweep has read none of this project. The capture door's URL source, and the attached-issues read's. */
+  mergedPullUrlsOf(project: string): readonly string[] | null {
+    return this.mergedPulls.get(project) ?? null;
+  }
+
+  /** D-8405: what the team link reads of the PR sweep's memory, and (D-8808) the attached issues the read last measured (null:
+   *  never measured, so the decision is exactly as it is without the read). */
   private teamLinkInputs(): TeamLinkInputs {
     return {
       tally: (project) => this.ticketTallies.get(project) ?? new Map(),
       slug: (project) => repoLabel(this.projectRepos.get(project)),
+      attached: (project) => this.attachedTallies.get(project) ?? null,
     };
   }
 
@@ -9492,6 +9549,8 @@ export class FleetWatcher {
       }
       // D-8405: the team link's evidence, from what this read already holds (no call of its own).
       this.ticketTallies.set(project, ticketTally(lines.filter(isFullLine).flatMap(ticketTexts)));
+      // Linear-hierarchy wave 8: the project's recent merged pull request URLs, from the same rows (no call of their own).
+      this.mergedPulls.set(project, mergedPullUrls(lines.filter(isFullLine).flatMap((l) => l.rows)));
       // THE BOUNDED TRAIN PROVER (D-7378), a separate step with its own timeout row: `pr-state --project` has no room
       // for a train read, so a member a merge train landed and closed reads `train-unread` (unmeasured) until its proof
       // is kept. One `ccd pr-train-prove` proves a few such members once and keeps the proofs; the NEXT sweep reads

@@ -23,6 +23,7 @@ import { parsePoolAnswer, type PoolAnswerRead } from '../poolrule.js';
 import { classifyProjectAddFailure } from '../projectAdd.js';
 import type { SessionRecord, SingleRead } from '../registry.js';
 import type { CcdResult, RunCcd } from './ports.js';
+import { redactCommand } from './redact.js';
 import { classifyAddFailure } from '../workspaceCreate.js';
 import type { BodyAnswer, CreateAnswer, KeepAwakeAnswer, OverlordBody, StopAnswer } from './overlordRoutes.js';
 
@@ -56,12 +57,19 @@ export interface OverlordBodyDeps {
 
 const messageOf = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 const firstLine = (s: string): string => s.split('\n').find((l) => l.trim() !== '')?.trim() ?? '';
+/** The first line that is not one of ccd's warnings (`ccd: warn: …` or `warn: …`), else the first line: a warning printed
+ *  before the refusal (a missing deny file, a failed fetch) is not why the call failed (overlord-start-own-repo). */
+const WARNING = /^(ccd: )?warn: /;
+const firstSaid = (s: string): string =>
+  s.split('\n').map((l) => l.trim()).find((l) => l !== '' && !WARNING.test(l)) ?? firstLine(s);
 
-/** Why a ccd call failed, in one line: the runner's own words for a call that never ran, else ccd's first line. */
+/** Why a ccd call failed, in one line: the runner's own words for a call that never ran, else ccd's first line that is not a
+ *  warning. Every token-shaped string in it is masked (`redactCommand`, the one egress redactor): the detail is answered to the
+ *  console and written to the log, and ccd's words are text it did not choose (overlord-start-own-repo). */
 function detailOf(verb: string, r: CcdResult): string {
-  if (r.ran === false) return `${verb} did not run (${r.reason}): ${r.detail}`;
-  const said = firstLine(r.stderr) || firstLine(r.stdout);
-  return `${verb} exited ${r.exitCode ?? 'with an unmeasured code'}${said === '' ? '' : `: ${said}`}`;
+  if (r.ran === false) return redactCommand(`${verb} did not run (${r.reason}): ${r.detail}`);
+  const said = firstSaid(r.stderr) || firstSaid(r.stdout);
+  return redactCommand(`${verb} exited ${r.exitCode ?? 'with an unmeasured code'}${said === '' ? '' : `: ${said}`}`);
 }
 
 /** `run`, with `CLAUDECODE` out of `env` while the child starts. The runner starts its child before its first await, so the
@@ -144,7 +152,10 @@ export function ccdOverlordBody(deps: OverlordBodyDeps): OverlordBody {
     if (!isRegistryId(id)) return refuse('the session id is not a registry id');
     if (!ccdCan(state(), 'routeSet')) return refuse('the deployed ccd cannot write a route (route-v1)');
     const res = await ran(CCD_ARGV.routeSet(id, fields));
-    return res.ok ? { ok: true } : refuse(detailOf('route', res));
+    if (res.ok) return { ok: true };
+    // Wave 361: a call that never ran or was cut short (or whose ending cannot be measured) keeps that distinction (`lost`), so
+    // the renewal's write-set can tell a passing refusal from ccd's own answer (`renewalPreCall.ts#writeRefusalLasts`).
+    return res.ran === false || cutShort(res) !== false ? { ...refuse(detailOf('route', res)), lost: true } : refuse(detailOf('route', res));
   }
 
   async function writeSet(id: string, set: { poolset: string; acctorder: string }): Promise<BodyAnswer> {

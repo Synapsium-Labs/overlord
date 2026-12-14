@@ -893,6 +893,9 @@ describe('Build 7 nouns', () => {
       'limitSamplesStore.ts',
       // The produced clock's tip row (collaboration 6.1 A): `runTipStore.ts` is the one writer and reader of `run_tip_seen`; the handle comes by argument.
       'runTipStore.ts',
+      // The plan act record (coordinator unattended work M1-3): `planActStore.ts` is `coord_plan_acts`' one writer, inside the
+      // plan writers' transactions, and its one reader of moves; it names the handle by `import type`, and takes it as an argument.
+      'planActStore.ts',
       // The programme lifecycle (W1, D-8983): `programmeLifecycleStore.ts` is the decision's, the binding's and the events' one
       // writer, inside its caller's transaction; it names the handle by `import type`, and every function takes it as an argument.
       'programmeLifecycleStore.ts',
@@ -934,6 +937,10 @@ describe('Build 7 nouns', () => {
       // `applyRequestMoveInTx`, `stampRequestNewsInTx`), as `routes.ts` does for the run doors, so it imports `./db.js` for `tx`
       // and names the handle on its `CoordStore`. A recorded departure from "a routes file never holds the handle".
       'requestRoutes.ts',
+      // The Overlord's request doors (W2 request record PR B, plan Figure 3): `overlordRequestRoutes.ts` runs each door's plan, its
+      // act and its apply in a single `tx(coord.db, …)` through the record's and the act journal's in-transaction writers, as
+      // `requestRoutes.ts` does, for the same reason; a recorded departure of the same kind.
+      'overlordRequestRoutes.ts',
       // Comments on a document section (spec 2026-11-30, SC1): `docCommentsStore.ts` is the comments' SQL, `coordCallsStore.ts`'s
       // idiom: every function takes the store's handle by argument and names it by `import type`. The doors reach it only through
       // the composition root's binding, never by a handle of their own.
@@ -949,7 +956,10 @@ describe('Build 7 nouns', () => {
       // Page memory (Docs interactive pages M1.2): `pageMemoryStore.ts` is the one writer of `docs_page_memory_pages` and
       // `docs_page_memory` and their reads, in `docCommentsStore.ts`' idiom: it takes the handle by argument and names it by
       // `import type`; the doors reach it through the composition root's binding.
-      'pageMemoryStore.ts']);
+      'pageMemoryStore.ts',
+      // The pair notice's write (Overlord W2 overlaps B, Task 5; review 5849 F2): `pairMailTx.ts` holds each new episode's mail
+      // and the stamp of its row in ONE `tx(coord.db, …)`, in `turnReportTx.ts`' idiom, so the overlaps lane only calls it.
+      'pairMailTx.ts']);
     const coordFiles = sources(coordDir);
 
     it('visits the whole directory — a moved directory must turn this red, not disarm it', () => {

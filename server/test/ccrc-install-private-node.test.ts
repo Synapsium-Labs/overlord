@@ -52,7 +52,7 @@ function noNodePath(home: string): string {
 const SHIM = (home: string): string => join(home, '.local', 'libexec', 'ccrc', 'ccrc-node');
 
 describe('ccrc install --private-node: a box with no Node on PATH', () => {
-  it('installs onto the private Node: npm ci runs on it, the tree names it, the units and the shim carry it', () => {
+  itInstalls(1, it, 80_000)('installs onto the private Node: npm ci runs on it, the tree names it, the units and the shim carry it', () => {
     // RED on main: `--private-node` is not a flag, and with no Node on PATH the install refuses ("node is required").
     const home = pnBox('ccrc-install-pn-nonode-');
     const r = runInstall(home, ['install', '--private-node'], { PATH: noNodePath(home), ...NO_DIST });
@@ -86,7 +86,9 @@ describe('ccrc install --private-node: a box with no Node on PATH', () => {
       expect(unit).not.toMatch(/^ExecStart=.*env node/m);
     }
     // One install, with no Node on PATH (every Node call goes through the wrapper): its own bound, not the one-install one.
-  }, installBudgetMs(2));
+    // It was `installBudgetMs(2)`; since follow-up budget-1 the case asserts its one install and keeps that bound, 80 s
+    // (D-9623's two-install figure), as its minimum.
+  });
 });
 
 describe('ccrc install --private-node: the install of a tree', () => {
@@ -137,7 +139,7 @@ describe('ccrc install --private-node: the install of a tree', () => {
 });
 
 describe('ccrc install --private-node on an installed box: refused by name (review 5250 F5, coordinator call 3904)', () => {
-  it('an installed box (its completed-install record) is refused with exit 2 and one line naming the update route; nothing is written', () => {
+  itInstalls(1)('an installed box (its completed-install record) is refused with exit 2 and one line naming the update route; nothing is written', () => {
     // RED on febcf8f089: the flag is taken on any box, so this run installs, fetches nothing (the Node is pre-placed) and
     // switches the box onto the private Node: the install route the ruling removed (`update --private-node` is the one).
     const home = pnBox('ccrc-install-pn-installed-');
@@ -152,7 +154,7 @@ describe('ccrc install --private-node on an installed box: refused by name (revi
     expect(r.stdout, 'a step ran before the refusal').toBe('');
     expect(readDotNode(join(home, 'ccrc'))).toBeNull();
     expect(existsSync(join(home, 'ccrc-versions')), 'a tree was placed').toBe(false);
-  }, installBudgetMs(1));
+  });
 });
 
 describe('ccrc install: no opt-in, no private Node', () => {

@@ -117,6 +117,9 @@ real values: `deploy/reference-fleet.md` (gitignored).
   the run its marker reads as), with a token that binds that archive and is re-proved on the box (for a child it binds the run too) — never a session's verb, and never run against the live host from a shell or a test.
   **`ws-collect` is forbidden to every session too**: it is the SERVER's act on an ORPHANED, WITNESSED temp root only,
   behind a token re-proved on the box — never a session's verb, and never run against the live host from a shell or a test.
+  Its `--newclass-stop` form (`ccd ws-collect --expect <digest> --newclass-stop`, forbidden as `ovd ws-collect` too) is the server's act on a confirmed Live
+  of the collector switch only: it removes the temp-root cleanup stop's box latch `$REG/leaf-newclass-stop` and nothing
+  else, while the latch's bytes still hash to the digest the server read, behind the same direct entry.
   **`ws-orphan` is forbidden to every session too** (D-6629): it is the SERVER's act on an ORPHANED worktree only (a linked
   worktree no registry row names, under the ccd worktree root or a `.claude`/`.superpowers` worktrees directory), behind a
   token re-proved on the box, never `--force` — never a session's verb, and never run against the live host from a shell or a test.
@@ -763,7 +766,15 @@ generated value is never hand-edited, and the contrast gate rules on the result 
   behind a step-up, and every one is session-gated when armed. They are
   registered by `registerLedgerOperatorRoutes` in `server/src/coord/ledgersRoutes.ts`, called from `server.ts`; the census reads
   that file as a lane source of its own and keeps their names in a hand-kept `LEDGER_OPERATOR_DOORS`, checked against it in both
-  directions. The operator's read and cancel of a session's timers (Overlord W1a, the timers piece), `GET /api/sessions/:id/timers`
+  directions. The operator's request doors (Overlord W2), `GET /api/requests` (every open request and every one ended in the last
+  seven days, grouped, with ids and words only) and the five taps `POST /api/requests/:id/answer`, `POST /api/requests/:id/confirm`,
+  `POST /api/requests/:id/withdraw`, `POST /api/requests/:id/take` and `POST /api/requests/:id/hand-back` (each one move of the
+  request record's writer as the operator, behind the account gate, so each refuses `auth-off` while sign-in is dark, and hand back
+  behind the step-up; a tap is never refused for its revision alone; a tap that moves the request, or finds its intent already
+  reached, marks each act it raced `concurred` or `superseded`, a tap a race made impossible answers `bad-transition` with detail
+  `raced` and marks no act, and a repeated tap marks none), consult no box token either and are session-gated when armed; they register from `server/src/coord/requestRoutes.ts` beside the
+  coordinator's four lanes, through `registerOperatorRequestRoutes`, called from `server.ts`, and the census keeps their names in a
+  hand-kept `OVERLORD_REQUEST_DOORS`, checked against that file less its lanes in both directions. The operator's read and cancel of a session's timers (Overlord W1a, the timers piece), `GET /api/sessions/:id/timers`
   and `POST /api/sessions/:id/timers/:timerId/cancel`, the operator's daily backstop setting (Overlord W1, the renewal readings),
   `GET` and `POST /api/continuity/renewal-backstop`, the operator's Renew now, `POST /api/sessions/:id/renew`, the Setting
   "when soft renewals happen", `GET`/`POST /api/coord/renewal-mode` (the renewal hand-offs), and the account holds' read and clear
@@ -826,6 +837,11 @@ while sign-in is dark) consults no box token and is session-gated when armed. Al
   refuses `auth-off` while sign-in is dark; the callback's flow must be the same console session's, and it answers a 303 to
   the Kit page with a word, never its query, a refusal of its account gate included (`signin=auth-off`). None is EXEMPT. They register from `server/src/kit/oauthRoutes.ts`, which the
   census checks against a hand-kept `KIT_OAUTH_DOORS` in both directions, outside the coordination-write counts.
+  The settings document's read, `GET /api/settings` (settings plan 2026-12-13, wave S1), is a dual-credential read in
+  `auth/gate.ts`'s EXEMPT table, the `GET /api/landing` shape: the console's Edit as JSON page reads it with a session, the
+  settings CLI will read it cookieless through `ccrc-api` with the box token (its `ccrc-api` row is wave S6's), and with
+  sign-in armed a caller holding neither is refused before any read. It writes nothing. It registers from `server/src/settings/routes.ts`, which the census checks against a
+  hand-kept `SETTINGS_DOORS` in both directions, outside the coordination-write counts and the lane totals.
   The credential gateway's two doors (Kit W4), `POST /api/gateway/tools` and `POST /api/gateway/call`, are box-token
   machine lanes: a launch's MCP gateway calls them through `ccrc-api` with the box token and its launch credential, each
   checks the token in its own `onRequest` before any body is read, and both sit in `auth/gate.ts`'s EXEMPT table. A

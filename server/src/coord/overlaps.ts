@@ -24,6 +24,9 @@ import {
   type GoalConflictChoice, type PairClosedWhy, type PairEvidence, type PairKind, type PairRateWire, type PairSource,
 } from '../../../shared/programmeFacts.js';
 import type { DecisionRowMode } from '../../../shared/decisionModel.js';
+import type { MarkerState } from '../../../shared/api.js';
+import type { DesignationRead } from '../../../shared/overlord-designation.js';
+import { UNPRINTABLE } from '../../../shared/unprintable.js';
 
 const HOUR_MS = 3_600_000;
 const DAY_MS = 24 * HOUR_MS;
@@ -479,7 +482,7 @@ export type RelayConflictVerdict = { ok: true }
 /** Every kebab word this context spells: a pair's kind, source and close, the relay's refusal word and its reasons. For
  *  `mail-routes.test.ts`'s scan, which admits it through this guard; none is a mail rejection or a run refusal. */
 export const isOverlapsKebab = (tok: string): boolean => isPairKind(tok) || isPairSource(tok) || isPairClosedWhy(tok)
-  || tok === 'goal-conflict-open' || Object.hasOwn(RELAY_CONFLICT_WHY_MAP, tok);
+  || tok === 'goal-conflict-open' || Object.hasOwn(RELAY_CONFLICT_WHY_MAP, tok) || isPairMailKebab(tok);
 
 /** The relay's verdict (Table 3, question 1), over `blockingPairs`, first refusal wins. A pair the relay does not deepen is
  *  never consulted. Only the `waits` column of the choice table is read; a choice word outside the table fails closed as
@@ -509,6 +512,12 @@ export function relayConflictVerdict(
 
 /** The length, in hex characters, of the signal's token: 64 bits of a hash of `pair:<key>#<episode>`. */
 export const GOALS_ASK_TOKEN_HEX = 16;
+/** The signal's token: the first `GOALS_ASK_TOKEN_HEX` hex of the caller's hash port over `pair:<key>#<episode>`. One definition:
+ *  the arm writes it into the ask's signal, and the label queue's `operator-answer` reader joins a record back to the episode it
+ *  was asked under by it (label queue PR B, Task 7). */
+export function goalsAskToken(hash: (state: unknown) => string, key: string, episode: number): string {
+  return hash(`pair:${key}#${episode}`).slice(0, GOALS_ASK_TOKEN_HEX);
+}
 /** The `goals.conflict` row's state as the arm read it; a read that threw is `unreadable`. */
 export type AskRowRead = DecisionRowMode | 'unreadable';
 /** One programme's goals as the ask sends them (`CoordStore#goalsFor`'s `inShort` and stored `doneWhen`). */
@@ -520,7 +529,8 @@ export interface GoalsConflictAsk {
   readonly refs: { readonly a: string; readonly b: string };
 }
 
-const goalsText = (g: ProgrammeGoalsFact): string =>
+/** The goals text an ask quotes: also the open request door's `programme.pick` candidates' (request record B, F15). */
+export const goalsText = (g: ProgrammeGoalsFact): string =>
   [...(g.inShort === null ? [] : [g.inShort]), ...(g.doneWhen ?? []).map((d) => `Done when: ${d}`)].join('\n');
 
 /**
@@ -623,4 +633,69 @@ export function pairRateOf(rows: readonly { kind: string; firstSeenAt: number }[
     weeks[week]!.opened[r.kind] += 1;
   }
   return weeks;
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// PR B, Task 5: the one mail to the Overlord per new episode (question 10).
+
+/** A new episode's mail subject: the pair's key and its episode. */
+export const pairNoticeSubject = (row: Pick<StandingPairRow, 'key' | 'episode'>): string => `pair: ${row.key}#${row.episode}`;
+
+/**
+ * A recorded path as one JSON string (the task note's quoting departure, `w2-overlaps-b-pair-mail.md`). JSON quoting escapes newline, quote, backslash and the C0 controls, but leaves
+ * DEL, the C1 controls (NEL among them), the line and paragraph separators and the format characters (the bidi embeddings,
+ * overrides and isolates among them) raw. So every character of the shared unprintable set (`shared/unprintable.ts`, the one
+ * owner of that set) that is left is escaped too, one UTF-16 unit at a time (review 5849 F3). A reader that breaks lines on
+ * Unicode separators, or a viewer that obeys a bidi control, then sees only the one quoted string, and the line still parses
+ * back to the path. Other non-ASCII characters (a letter with an accent) stay as they are.
+ */
+const quotedPath = (p: string): string => JSON.stringify(p).replace(UNPRINTABLE, (run) =>
+  Array.from({ length: run.length }, (_, i) => `\\u${run.charCodeAt(i).toString(16).padStart(4, '0')}`).join(''));
+
+/**
+ * A new episode's mail body: facts only. The kind, the two programmes, the episode, when first seen, the sources, up to
+ * `PAIR_PATHS_MAX` paths ("and more" when cut), the claim ids and the pull request numbers, then ONE closing line by kind. It
+ * quotes no claim `intent`, no title, no goals stamp and no operator word (the row type carries none of them, and this must
+ * keep it so). The paths are the one recorded text it carries, each quoted on its own line. An evidence the store could not
+ * read says so in place of the evidence lines.
+ */
+export function pairNoticeBody(row: StandingPairRow): string {
+  const lines = [`Kind: ${row.kind}`, `Programmes: ${row.a} and ${row.b}`, `Episode: ${row.episode}`,
+    `First seen: ${new Date(row.firstSeenAt).toISOString()}`];
+  const e = row.evidence;
+  if (e === 'unreadable') lines.push('The evidence of this pair could not be read.');
+  else {
+    lines.push(`Sources: ${e.sources.join(', ')}`);
+    // A path is a session's or a branch's text (a claim path or a file the radar names), so each goes on its own line as a JSON
+    // string (`quotedPath`): a newline or a forged "Kind:" inside one stays inside its quotes and never reads as a line here.
+    const shown = e.paths.slice(0, PAIR_PATHS_MAX);
+    lines.push('Paths (as recorded, untrusted text, one JSON string a line):', ...shown.map((p) => `  ${quotedPath(p)}`));
+    if (e.pathsCut || e.paths.length > PAIR_PATHS_MAX) lines.push('and more paths');
+    lines.push(`Claims: ${e.claimIds.join(', ')}`);
+    lines.push(`Pull requests: ${e.prs.join(', ')}`);
+  }
+  lines.push(row.kind === 'goal-conflict' ? 'Relays that deepen it are refused until the operator rules'
+    : 'Check it before a relay to either programme');
+  return lines.join('\n');
+}
+
+/** Why the mail step sent nothing this pass, each word once (the type and the guard below derive from it). */
+const PAIR_MAIL_HOLD_MAP = {
+  'not-designated': true, 'designation-unmeasured': true, 'mail-disabled': true, 'mail-disabled-unmeasured': true,
+} as const satisfies Record<string, true>;
+export type PairMailHold = keyof typeof PAIR_MAIL_HOLD_MAP;
+/** The mail step's kebab words (a hold, and `no-gate`: no mail-disabled reading was handed in), for `isOverlapsKebab`'s scan. */
+export const isPairMailKebab = (tok: string): boolean => tok === 'no-gate' || Object.hasOwn(PAIR_MAIL_HOLD_MAP, tok);
+export type PairMailVerdict = { send: true; to: string } | { send: false; why: PairMailHold };
+
+/**
+ * Whether the mail step may send this pass, and to whom: only to a live bound designation, and never while `mail-disabled`
+ * stands. First match: an unmeasured designation holds, no designation holds, a set marker holds, an unmeasurable one holds.
+ */
+export function pairMailVerdict(designation: DesignationRead, mailDisabled: MarkerState): PairMailVerdict {
+  if (designation.kind === 'unmeasured') return { send: false, why: 'designation-unmeasured' };
+  if (designation.kind === 'not-designated') return { send: false, why: 'not-designated' };
+  if (mailDisabled === 'set') return { send: false, why: 'mail-disabled' };
+  if (mailDisabled === 'unmeasurable') return { send: false, why: 'mail-disabled-unmeasured' };
+  return { send: true, to: designation.sessionId };
 }

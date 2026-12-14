@@ -247,8 +247,17 @@ directory and each `.git` file classes B to E pass:
   calls. The refs go to `refs/ccrc/attic/<id>/tmproot/<run>/<pathhex>/` in the project's main repository.
   `<pathhex>` is the repository's path relative to the leaf, so two fixture repositories with one base name
   never collide. `<run>` is the witness's run, so two incarnations of one id never collide.
-- **A failed or too-large rescue** keeps the leaf: `refused` (`nested-rescue-failed` or
-  `nested-rescue-too-large`, the G3 words), with the repository named. Nothing is removed.
+- **A failed or too-large rescue** is archived raw instead (operator ruling 2026-12-14). When the fetch cannot carry
+  the repository, whatever the reason (a shallow, partial, LFS or busy clone, or a deliberately broken test fixture),
+  and its git directory measures at most 50 MiB (`du`), ccd writes a gzipped tar of that directory to
+  `$REG/tmproot-attic/<id>/<run>/<pathhex>.<epoch>.<pid>.tar.gz` (a 0600 file in 0700 directories), lists it back
+  with `tar -t`, and only then goes on with the removal (`ccd/lib/disk-retention.sh#_ws_leaf_raw_archive`). Each
+  archive write first deletes archives older than 30 days. A git directory over 50 MiB, a size that cannot be measured,
+  an attic that is a link or not this uid's, or any tar error keeps the leaf: `refused` with the collector's own word
+  `rescue-kept`, its detail naming the size or the failure, and nothing is removed. `rescue-kept` is terminal (listed
+  for the operator), and the stop (§7) never counts it as a move back for containment. The archive does not carry the
+  working tree's uncommitted files, objects an `alternates` file borrows, or a linked worktree's files outside the
+  leaf.
 - **The bound** is the G3 bound (`WS_NESTED_RESCUE_MAX_MB`) per repository, plus `WS_LEAF_RESCUE_MAX`
   repositories (64) per leaf under the scan's time bound. More is `unmeasured` and keeps the leaf, so a leaf of
   35,000 fixture clones stays.
@@ -406,13 +415,17 @@ The reclaim tail, the collector and the loose arm all share the helper, so they 
 attention row and one push. It adds two causes of its own, kept on its existing `collect_lane_settings` row
 (`newClassStop`, written by the L4 executor from an L1 decider `collectNewClassStop` in
 `coord/collectTempRoot.ts`):
-- a verb's re-prove moves a leaf back for identity or in-use reasons twice in 24 hours;
+- a verb's re-prove moves a leaf back for identity or in-use reasons twice in 24 hours (a move back for
+  `rescue-kept`, §4.1.1, is not one: a repository the removal could neither rescue nor archive is no containment
+  failure);
 - a verb answers a word the lane does not know.
 
 On either cause it stops composing acts for a root whose audit says a new class released it (the audit
 document names the class). Setting the existing collector switch to Live in Settings clears the server's latch.
-Until that PR lands, the box latch is cleared by hand. It should never fire, because a fire means git wrote what
-§4.1 argues it never writes.
+The same confirmed Live clears the box latch too (the operator's ruling of 2026-12-10: the operator never needs a
+terminal). The door reads the latch's bytes and has ccd remove that one file, only while its bytes still hash to
+what the door read (`ws-collect --expect <digest> --newclass-stop`). Until that lands, the box latch is cleared by
+hand. It should never fire, because a fire means git wrote what §4.1 argues it never writes.
 
 No new marker arms anything. `nested-rescue-live` arms §4.1.1, `orphan-tree-live` arms §4.3, and the dead pass's
 rule (§4.4) rides `tmp-sweep-live-arm`. The latch is a stop with a writer, not an arming marker.

@@ -171,20 +171,38 @@ const parseRefs = (text: string): Record<string, string | readonly string[]> | n
     return null;
   }
 };
-const parseInline = (text: string | null): Record<string, string> | null | 'bad' => {
+/** A record's inline fields, as `decisionModel.ts#decisionInlineOf` stores them: each a string or a list of strings, as the refs
+ *  are (programme.pick's and programme.any's `goals` is a list aligned with `candidates`, review 5884 P1). Anything else is `bad`. */
+const parseInline = (text: string | null): Record<string, string | readonly string[]> | null | 'bad' => {
   if (text === null) return null;
-  const v = parseRefs(text);
-  if (v === null || Object.values(v).some((x) => typeof x !== 'string')) return 'bad';
-  return v as Record<string, string>;
+  return parseRefs(text) ?? 'bad';
 };
 /** The one reader of a record's two stored parts: its refs and its inline fields, or `unreadable` when this build cannot read
  *  either (review 4185, C3: the waiting arm, a card's rebuild and the labelled cases all ask this, so one record has one word). */
 const recordPartsOf = (refsText: string, inlineText: string | null):
-  { refs: Record<string, string | readonly string[]>; inline: Record<string, string> | null } | 'unreadable' => {
+  { refs: Record<string, string | readonly string[]>; inline: Record<string, string | readonly string[]> | null } | 'unreadable' => {
   const refs = parseRefs(refsText);
   const inline = parseInline(inlineText);
   return refs === null || inline === 'bad' ? 'unreadable' : { refs, inline };
 };
+
+/** The newest record of each state at a revision with its two stored parts, through the one parts reader: what the measured
+ *  sources' readers join (`labelSources.ts`, PR B). A record this build cannot read answers `unreadable`, and a reader skips it.
+ *  The skip only withholds a label: the cases leave such a record out too, and only the label-queue lane counts it unmeasured
+ *  (`waitingStates`), for a row that lists `label-queue`. For a row whose sources are all measured nothing counts it (review
+ *  5865 A1, a known limit). */
+export function newestRecordPartsOf(db: DatabaseSync, row: DecisionRowId, revision: string): readonly { stateHash: string;
+  recordId: number; parts: { refs: Record<string, string | readonly string[]>; inline: Record<string, string | readonly string[]> | null } | 'unreadable' }[] {
+  return newestRecords(db, row, revision).map((r) => ({ stateHash: r.stateHash, recordId: r.id, parts: recordPartsOf(r.refs, r.inline) }));
+}
+
+/** Every record's state at a revision, by record id, whatever its host, model or line: a stored check names the record it was
+ *  answered with, which need not be its state's newest (the `routed-to` reader, PR B). */
+export function recordStatesOf(db: DatabaseSync, row: DecisionRowId, revision: string): ReadonlyMap<number, string> {
+  const rows = db.prepare('SELECT id, stateHash FROM decision_records WHERE row = ? AND revision = ?').all(row, revision) as unknown as
+    { id: number; stateHash: string }[];
+  return new Map(rows.map((r) => [Number(r.id), r.stateHash]));
+}
 
 /** The states with a record, no label from any source and never a card, at the row's revision (LQ6), each its newest
  *  record. A record this build cannot read answers `refs: null`, which the lane counts unmeasured and never picks. */
@@ -204,7 +222,7 @@ export function waitingStates(db: DatabaseSync, measured: MeasuredLabels, row: D
 /** One record's refs and inline fields, for a card's rebuild: `absent` when no record holds the id, `unreadable` when this
  *  build cannot read them. */
 export function labelRecordOf(db: DatabaseSync, recordId: number):
-  { refs: Record<string, string | readonly string[]>; inline: Record<string, string> | null } | ReadFailure {
+  { refs: Record<string, string | readonly string[]>; inline: Record<string, string | readonly string[]> | null } | ReadFailure {
   const r = db.prepare('SELECT refs, inline FROM decision_records WHERE id = ?').get(recordId) as { refs: string; inline: string | null } | undefined;
   return r === undefined ? 'absent' : recordPartsOf(r.refs, r.inline);
 }
@@ -228,7 +246,7 @@ export function labelledCasesOf(db: DatabaseSync, measured: MeasuredLabels): Lab
   return {
     casesFor(row, revision) {
       const labelled = labelsByState(db, measured, row, revision);
-      const out: { refs: Record<string, string | readonly string[]>; inline: Record<string, string> | null; label: Label }[] = [];
+      const out: { refs: Record<string, string | readonly string[]>; inline: Record<string, string | readonly string[]> | null; label: Label }[] = [];
       for (const r of newestRecords(db, row, revision)) {
         const label = labelled.get(r.stateHash);
         if (label === undefined) continue;

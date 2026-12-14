@@ -79,7 +79,7 @@ spec  →  plan  →  waves of subagents  →  per-PR review lenses  →  whole-
 | **One whitelisted socket** | Split across two boxes, the server never SSHes the fleet host. It drives it through a closed set of whitelisted operations, and nothing else. |
 | **Signed releases, updates that undo themselves** | Every merge to `main` that changes what ships becomes a provenance-attested `dev` release (a merge that changes only `docs/` or the root's Markdown starts no release run, and one whose build comes out identical, a tests-only merge for one, cuts none), and `stable` is a promotion behind a full-suite gate. A box moves with one verb or one tap in Settings, behind a health gate that restores the previous build when it fails. |
 | **Public in one verb** | `overlord expose` writes the Caddy config for a DuckDNS name, your own domain or a bare IP, arms the session gate, and prints the root steps instead of running them. |
-| **A doctor that names the fix** | `overlord doctor` prints one verdict per check, with a remedy under every WARN and FAIL, and the install's own exit code is doctor's. |
+| **A doctor that names the fix** | `overlord doctor` prints one verdict per check, with a remedy under every WARN and FAIL, and `overlord install` ends with it: exit 0 when it passes, 3 when it FAILs. |
 
 ## Quickstart
 
@@ -98,7 +98,8 @@ seeds `~/.ccrc` (the roster, `ccrc.env`, a node id), places the tree under
 LaunchAgent) — one timer, the telemetry keepalive, spends a little account usage on
 purpose ([Privacy](#privacy)) —
 registers the session hook and Overlord's skills in every account home the roster names,
-and ends by running `ccrc doctor`, whose exit code is the install's. The server comes up
+and ends by running `ccrc doctor`: the install exits 0 when it passes and 3 when it FAILs (every
+step ran, so the box is installed and the FAIL lines are its health). A step that failed exits 1. The server comes up
 on `127.0.0.1:7788`. Keep the checkout out of `~/ccrc`: that is where the installed tree's
 link goes, and a real directory there is moved aside and removed after a green install.
 
@@ -147,16 +148,20 @@ install does not create it. In the app, the floating **+** starts a session
 <details>
 <summary><b>Installing from a release artifact instead of a checkout</b></summary>
 
-Release mode skips the clone and the build of Overlord itself — the dists ship prebuilt — but
-not the runtime: the staged `ccrc install` it hands off to refuses without `node`, runs
-`npm ci --omit=dev` for the server's runtime dependencies (and the agent's on a fleet box),
-and on every role but `server` builds the graph engine's venv from PyPI. So the box needs
-everything in "Requirements" below, network access to the npm registry and PyPI included.
-`install.sh` fetches `SHA256SUMS` first, then the tarball, and verifies it against the digest on the
-tarball's own `SHA256SUMS` line (`sha256sum`; `shasum -a 256` on macOS; never `-c`, which would open
-every path the file names, D-8390) **before extracting a single file** — that checksum, from the
-same origin as the tarball, is the whole of the first install's verification; every
-`ccrc update` after it also verifies the provenance attestation ("Releases"):
+Release mode skips the clone and the build of Overlord itself — the dists ship prebuilt — and, on a
+box with no install yet, the box's own Node: `install.sh` places the private Node the release pins in
+`~/.ccrc/node` (an installed box keeps the Node it runs). The runtime is not skipped: the staged
+`ccrc install` it hands off to runs `npm ci --omit=dev` for the server's runtime dependencies (and
+the agent's on a fleet box), and on every role but `server` builds the graph engine's venv from PyPI.
+So the box needs network access to the npm registry and PyPI, and the tools in "Requirements" below,
+most of which `install.sh` installs (on Linux its packages and linger go behind one administrator
+grant; on macOS only Homebrew's own installer needs one). It surveys the box, prints a
+plan and asks once ("Install from a release", below). It then fetches `SHA256SUMS` first, then this
+platform's tarball, and verifies it against the digest on the tarball's own `SHA256SUMS` line
+(`sha256sum`; `shasum -a 256` on macOS; never `-c`, which would open every path the file names,
+D-8390) **before extracting a single file** — that checksum, from the same origin as the tarball,
+is the whole of the first install's verification; every `ccrc update` after it also verifies the
+provenance attestation ("Releases"):
 
 ```bash
 curl -fsSLO https://raw.githubusercontent.com/Synapsium-Labs/overlord/main/install.sh
@@ -182,9 +187,10 @@ channels. This README describes `main`, so a stable install can predate parts of
 `ccrc version` names what a box runs. To build an artifact yourself:
 `bash deploy/build-release.sh --untagged --out release-out`.
 
-Note that `curl … | bash` (piping the script into a shell) does **not** work: read from
-stdin, `BASH_SOURCE` is unset and the script dies under `set -u` before its argument loop.
-Download it, or use `bash <(curl -fsSL …)`.
+Piping the script into a shell works too, as release mode: `curl -fsSL … | bash -s -- [--yes] [--role <role>]`.
+Read from stdin, `BASH_SOURCE` is unset, so there is no checkout beside the script and it takes release
+mode. It asks its one question on the terminal (`/dev/tty`); with no terminal and no `--yes` it exits 2,
+having changed nothing.
 
 </details>
 
@@ -197,8 +203,9 @@ Download it, or use `bash <(curl -fsSL …)`.
   name without `rsync` (it places the tree) or `diff` (every skill installer compares
   with it). **`openssl`** only mints the agent token by hand (`openssl rand -hex 32`).
 - **`gh`** (the GitHub CLI, authenticated with `repo` scope: `gh auth login --scopes repo`)
-  — PR state, opening a PR and the merges your sessions make go through it. Doctor FAILs
-  without it, or with a token that lacks `repo`, so the install's own exit code does too.
+  — PR state, opening a PR and the merges your sessions make go through it. Doctor's `gh`
+  check FAILs without it, so the install then exits 3; a `gh` that is not signed in, or whose
+  token lacks `repo`, is only a `gh_auth` WARN, and the install exits 0.
 - **`jq`**, **`python3`**, **`flock`** — `jq` reads the box's small JSON files and is what
   the session hook parses its events with; `python3` is what `~/.local/bin/ccd` itself
   starts under — a standard-library launcher in front of the Bash body, which
@@ -253,7 +260,8 @@ brew install bash tmux flock gh jq coreutils
   `[[ -v arr[k] ]]`, `mapfile`, `BASHPID` — and empty-array `"${a[@]}"` expansions under
   `set -u`, which bash treated as fatal until 4.4 — and macOS ships **3.2.57** as `/bin/bash`
   for licensing reasons. Make sure Homebrew's `bin` comes before `/bin` on your `PATH`.
-  `install.sh` refuses by version before it builds anything.
+  In checkout mode `install.sh` refuses by version before it builds anything; in `--release`
+  mode it installs Homebrew's bash for you.
 - **tmux** and **flock**, neither of which macOS ships. Homebrew's `flock` formula is the
   portable implementation and takes the flags ccd passes.
 - **GNU coreutils** (`gtimeout`). macOS ships no `timeout`, and the session hook and the status
@@ -389,7 +397,7 @@ release tag their only variable. The agent refuses to bind `0.0.0.0` or `::`; `C
 | `ccd/` | The bash layer: `ccd` (the fleet host's sessions), `ccrc` (install, update, doctor and every box's other lifecycle verbs), the Claude Code hook that reports each session's state and its installer, the five skills (coordinator, worker, reviewer, history and linear) and the Overlord's own skill, and the helpers the timers run. |
 | `shared/` | The wire vocabulary — server↔agent and server↔PWA types — imported by the server, the agent and the PWA alike. |
 | `deploy/` | systemd units and env templates, the release builders (`build-release.sh`, `release-main.sh`, `release-stable.sh`), the provenance verifier with its vendored Sigstore root, the read-only program instruments (`measure-*.py`), and `deploy.sh`, the fallback that pushes a working tree onto an already-installed box. |
-| `install.sh` | The bootstrap: build a checkout, or fetch and verify a release, then hand off to `ccrc install`. |
+| `install.sh` | The bootstrap: build a checkout, or survey the box, fetch and verify a release and prepare the box (packages, private Node, Claude Code, `PATH`), then hand off to `ccrc install`. |
 
 ccd's flat files stay the fleet's own authority for sessions, workspaces and PRs: the
 database re-measures them and holds what coordination adds *on top*, never replacing them.
@@ -483,10 +491,13 @@ instead (the server's own release catalogue reads the GitHub API at `CCRC_RELEAS
 tag, which is how a `dev` prerelease is taken ("Channels", below). To build an artifact yourself:
 `bash deploy/build-release.sh --untagged --out release-out`, or take the checkout lane.
 
-**What the box needs first.** Three layers refuse, in order. `install.sh` refuses when `node` is
-missing or below the floor `server/package.json`'s `engines.node` declares (naming both versions)
-and, on macOS, before any build, on a bash older than 4.4 or no `tmux` or `flock` — in checkout
-mode; in `--release` mode it refuses only on `curl` and on a download or checksum it cannot verify.
+**What the box needs first.** Three layers refuse, in order. In checkout mode `install.sh` refuses
+when `node` is missing or below the floor `server/package.json`'s `engines.node` declares (naming
+both versions) and, on macOS, before any build, on a bash older than 4.4 or no `tmux` or `flock`.
+In `--release` mode it installs what is missing instead (on Linux the packages and linger behind one
+administrator grant, on macOS only Homebrew's own installer; with no grant it prints the
+administrator's commands and exits 5), and refuses by name a machine it does not support
+or one with under 3 GiB free, and a download or checksum it cannot verify.
 `overlord install` then refuses, before it writes anything, without `node`, without `systemctl` (Linux)
 or `launchctl` (macOS), and without a `python3` that runs in isolated mode (`-IS`) —
 `~/.local/bin/ccd` is a standard-library Python launcher (D-3696); on macOS it repeats the bash,
@@ -494,7 +505,8 @@ or `launchctl` (macOS), and without a `python3` that runs in isolated mode (`-IS
 Mid-install it dies by name on `rsync` (placing the tree), on `npm ci --omit=dev` (no registry, or
 on Linux no compiler for `node-pty`) and — on every role but `server` — on `python3 -m venv`/`pip`
 for the pinned graph engine and on `diff`, which all seven skill installers need. Everything else is
-measured by the `ccrc doctor` run the install ends with, whose exit code is the install's. The full
+measured by the `ccrc doctor` run the install ends with: a FAIL there makes the install exit 3, the
+box is installed and the FAIL lines are its health. The full
 list, with the macOS additions, is "Requirements", above.
 
 Past those refusals `install.sh` builds the server, the PWA and the agent (checkout mode; `--release`
@@ -503,7 +515,9 @@ skips the build and hands off to the staged tree — "Releases" below) and hands
 `~/ccrc-versions/<name>/`, and points the `~/ccrc` symlink at it ("Versioned installs", below),
 installs the systemd user units, converges the wrappers your roster declares (the seeded default
 roster declares one `upstream`-kind account, so a fresh install writes none), and ends by running
-`ccrc doctor` — the install's own exit code is doctor's. **Green means the box is ready**; the PWA
+`ccrc doctor`. The install exits 0 when doctor passes, 3 when every step ran and doctor FAILs (the box
+is installed; the FAIL lines are its health, as `overlord update` reads it), and 1 when a step failed.
+**Green means the box is ready**; the PWA
 answers at `http://127.0.0.1:7788/`. Re-running either script converges rather than damaging an
 existing install. `rsync` and `diff` are hard by-name dependencies of `overlord install` — `rsync` places
 the tree, and `diff` is what all seven skill installers (coordinator, worker, reviewer, history, linear,
@@ -636,8 +650,8 @@ under "Attention, notifications and answering" below.
 
 **What `overlord doctor` measures.** Each check prints a verdict line — `PASS`, `WARN`, `FAIL`, or
 `SKIP` when there is nothing to measure — every WARN and FAIL followed by its `remedy:`, then one
-summary line; it exits 1 when anything FAILs (a WARN does not), which is the exit code `overlord install`
-ends with. A `server`-role box SKIPs the checks that measure per-account or per-session state — `wrappers`,
+summary line; it exits 1 when anything FAILs (a WARN does not). `overlord install` ends with it and exits 3
+on that FAIL, 0 on a pass. A `server`-role box SKIPs the checks that measure per-account or per-session state — `wrappers`,
 `skills`, `accounts`, `pools`, `memory`, `routing`, `codex`, `graphify`, `graphify-path` (D-3111), `playwright`,
 `timeout`, `model-default`, `history`, `transcripts`, `transcript_work`, `auto-memory`, `model-advance-held-back`,
 `model-held-behind`, `model-sessions-behind`, `model-advance-blocked`, and `jq_regex` (no session hook runs there).
@@ -856,15 +870,24 @@ someone runs `ccrc update` — and that update refuses a step backwards on its o
 version floor (design §9), unless `--downgrade` is typed.
 
 **Install from a release.** `bash install.sh --release [vX.Y.Z]` (default: the newest stable release —
-`latest/download` never serves a prerelease, so a `dev` build needs its tag) downloads the
-tarball and `SHA256SUMS`, verifies it against the digest on the tarball's own `SHA256SUMS` line (`sha256sum`;
-`shasum -a 256` on macOS; the updater does the same, D-8390) **before extracting a single file**, extracts to a
-staging dir and hands off to the STAGED `ccrc install` — no build of Overlord on the box, though its runtime
-dependencies are still fetched (`npm ci --omit=dev`, which compiles `node-pty` on Linux) and, on every role but `server`, the graph engine is installed from PyPI into `~/.ccrc/graphify-venv`
-("Requirements" and "What the box needs first", above, list the toolchain, `python3 -m venv` and the registry
-access this takes). The first install trusts the transport checksum only and says so; every update from
-then on verifies provenance. Everything after `--release [tag]` passes through to that verb; `--role` rides here. Checkout mode
-(`bash install.sh` from a clone, as in "Install" above) is unchanged.
+`latest/download` never serves a prerelease, so a `dev` build needs its tag) surveys the box, prints a
+plan and asks once; `--yes` skips the question, with or without a terminal, and never asks for a
+password. The missing packages and linger go behind one administrator grant (on macOS only Homebrew's
+own installer needs it; `brew install` runs as you). With no grant it does what needs none, prints the
+administrator's commands and exits 5; a missing linger alone only prints its command and goes on. It
+fetches the release and checks it **before extracting a single file** ("Quickstart", above, has the
+checks), places the private Node the release pins in `~/.ccrc/node` on a box with no install yet (an
+installed box keeps its Node), installs Claude Code with its official installer when
+`~/.local/bin/claude` is absent, and writes the `PATH` line in the login shell's profile (on macOS,
+Homebrew's line too). Then it hands off to the STAGED `ccrc install`: no build of Overlord on the box,
+and the runtime dependencies it still fetches are in "What the box needs first", above. An install
+that exits 3 (every step ran, doctor FAILed) does not stop the run, nor does any other failing
+exit when its install wrote its completed-install record in this run, unless its step marker shows it
+died writing its floor; any other failure does, as exit 1.
+After it come the terminal finish (`overlord setup`) and a final `overlord doctor`, whose exit is the
+script's. The first install trusts the transport checksum only and says so; every update from then on
+verifies provenance. Everything after `--release [tag]` passes through to that verb; `--role` rides
+here. Checkout mode (`bash install.sh` from a clone, as in "Install" above) is unchanged.
 
 **Roles.** `overlord install --role server|fleet|both` (default `both` = the single-box shape above;
 the role is recorded as `CCRC_ROLE` in `ccrc.env`'s first write). `--role fleet` is the fleet
@@ -1610,7 +1633,7 @@ step 10 of
      named here, derived from `gate.ts`'s own EXEMPT reasons (D-1233/D-1234). -->
 
 What is gated, and what is not: **everything except** `/health` (deploy's own
-liveness gate reads the shipped sha out of it), the one hundred and thirty machine lanes the
+liveness gate reads the shipped sha out of it), the one hundred and thirty-five machine lanes the
 fleet host reaches (thirty-nine box-token-consulting coordination routes plus
 the Linear proxy's routes under `/api/linear/proxy/`, which a session's `ccrc-api linear`
 verbs call and which refuse any call without the token whatever `CCRC_AUTH` says,
@@ -1642,7 +1665,9 @@ history door (`POST /api/overlord/history`, a read whose search words ride the b
 since board B2, so a read is attributed to the Overlord, not proven its own), the
 Overlord's cursor read of the sequence (`GET /api/overlord/sequence`, server words and ids only, behind the same gate, its row not
 fenced), the Overlord's board (`GET /api/overlord/board`, one composed read of the fleet, ids, counts and marked one-liners, behind
-the same gate, its row not fenced), the Overlord's act read (`GET /api/acts`, a coordinator's few word-free fields with the token, asked first, the
+the same gate, its row not fenced), the Overlord's request doors (`POST /api/overlord/requests` and
+`POST /api/overlord/requests/:id/{drop,close,escalate}`, attributed, then behind the same gate and its fence, each refused
+`capability-missing` until the server advertises `overlord-route-v1`), the Overlord's act read (`GET /api/acts`, a coordinator's few word-free fields with the token, asked first, the
 console's view of each row with a session; its Seen door, `POST /api/acts/:id/seen`, is gated, behind a session), the coordinator's
 section comment doors (`GET /api/programmes/:slug/doc-comments`, `POST /api/doc-comments/:id/read` and
 `POST /api/doc-comments/:id/answer`, attributed and owned; a comment's words reach the coordinator only inside the read's fenced
@@ -1656,7 +1681,8 @@ Claude Code session, `ccd-pool-sync.timer` and, from update-management W4, `ccd-
 exempt-but-authenticated GETs among them (`/api/runs`, `/api/runs/:id/items`,
 `/api/runs/:id`, `/api/runs/:id/record`, `/api/runs/:id/signals`, `/api/feed`, `/api/lifecycle`, `/api/peers`, `/api/claims`,
 `/api/asks`, `/api/pools/epoch`, `/api/updates/intent/:nodeId`, `/api/testbox`, `/api/testbox/frames`, `/api/programmes/:slug/goals`, `/api/programmes/:slug/plan`, `/api/landing`,
-`/api/programmes/:slug/history`, `/api/sessions/:id/programme`, `/api/acts`, `/api/sessions/:id/work-state`, and the
+`/api/programmes/:slug/history`, `/api/sessions/:id/programme`, `/api/acts`, `/api/sessions/:id/work-state`, `/api/settings`
+(the settings document, read by the console's Edit as JSON page, and by the settings CLI once settings wave S6 adds it), and the
 one POST of the kind, `/api/testbox/tools-sync`) take a live session
 cookie **or** the token, which is how a coordinator reads its own wave ledger from
 the fleet host), `POST /api/token/claim` (the box token's claim door, which
@@ -3688,7 +3714,7 @@ fleet), leaving a non-empty directory or a link pointing elsewhere exactly as fo
 conditions it never collapses into one, each its own severity: **forked** pairs are a
 **WARN** (remedy: `overlord memory --apply`) — a fork is the expected state of every multi-home
 box before its one-time migration, not a misconfiguration, and FAILing it would end every
-`overlord install` at exit 1 and every `ccrc update` that installs at exit 3 (D-3114), coercing an
+`overlord install` and every `ccrc update` that installs at exit 3 (D-3114), coercing an
 unrelated verb into demanding that migration; homes the hook **cannot reach at all** are a **FAIL**, because
 `install-session-hooks.sh` builds its default list from the roster (remedy: add the account to
 the roster, or register `session-hook.sh` in that home's `settings.json` by hand) — nothing
@@ -4141,6 +4167,27 @@ Overlord reads visibility itself (`ccd repo-visibility`, one `gh api` call a pro
 pass) and keeps a reading for a day. A repository nothing has measured is treated as public for every act that would
 write a tracker id, so a wrong guess never leaks one. Sessions read the answer with `ccrc-api linking show` (mode, team
 key, override and the reading); the worker and coordinator skills and `ccrc-linear` state the rule by that mode.
+
+The team link also weighs which Linear issues are attached to a repository's merged pull requests. On the PR sweep, one
+project a pass, Overlord asks every connected workspace which issues are attached to the project's recent merged pull
+requests (the sweep's own list, at most ten), read-only and within the Linear rate limits, and counts the distinct issues
+of each team in each workspace. It asks a project again a day later, or at once when a new pull request has merged, and
+never asks a project that has a team key. One team holding at least three of those issues and at least 80% of them is
+decisive (evidence `pr-attachments`), in public and private repositories alike, and the read names that team's workspace,
+so it also decides a key two workspaces share. A read Linear refused changes nothing. The read's test fixture is built
+from one live capture of Linear's answer, which the operator allowed once: a coordinator takes it with
+`overlord-api linking capture` (a body of `project` and `programme`; the caller must be the coordinator of that programme,
+and the programme must be homed in that project). The server asks every connected workspace about the project's recent merged pull
+requests (the PR sweep's own list, at most ten), keeps each answer or failure word, and replaces every workspace id, issue
+id, issue identifier and team key with a stand-in (`workspace-1`, `issue-1`, `TEAM-A-1`, `TEAM-A`) before it stores or
+answers anything. The project and the session that took it are stand-ins too (`project-1`, `session-1`), and a repository
+not measured public gets stand-ins for its URLs (an override of `public` does not count). No free text is kept: a failure
+keeps its word, the HTTP status and Linear's error codes, never Linear's message. The capture is taken once, even when
+every call failed: a second call answers `capture-taken` with when and by whom, and a coordinator of the same project also
+gets the stored capture, which is how a caller whose own call timed out reads it. Every call is granted from the Linear
+rate limits before the capture is taken: when a workspace is closed by Linear's own rate limit, or has fewer calls left
+than the capture needs, the answer is `rate-limited` with the wait, nothing is taken, and a later call can take it. It is
+kept in `~/.ccrc/linking-attached-capture.json` and changes no team link.
 
 ### Linear plans and automatic tickets
 

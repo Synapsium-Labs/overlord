@@ -57,7 +57,11 @@ When a request's clock comes due, the server marks it followed up on its row and
 
 ## The doors
 
-**The doors.** `relay`, `close-request`, `drop-request` and `nudge-owner` (`overlord-route-v1`); `start` (`overlord-start-v1`).
+**The doors.** `open request`, `drop request`, `close request`, `escalate request`, `relay` and `nudge-owner`
+(`overlord-route-v1`); `start` (`overlord-start-v1`). `drop request`, `close request` and `escalate request` each take
+the revision you read (`open request` takes none: it makes a new request); a stale one, a request the operator has taken,
+or one waiting on the operator's answer is refused `operator-has-it` with the row and its last move, so read it again
+before you act. `escalate request` sends no mail: the request shows on the operator's list.
 
 Until `overlord-route-v1` ships, every step ends the same way: tell the operator in the chat what you would route
 where and why, as the operator's own decision to make. Until `overlord-start-v1` ships, a request that needs a start

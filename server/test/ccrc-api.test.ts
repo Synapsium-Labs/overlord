@@ -240,6 +240,11 @@ describe('the closed route table', () => {
     [['request', 'decline', '7', '--json', '-'], 'POST', '/api/requests/7/decline'],
     [['request', 'blocked', '7', '--json', '-'], 'POST', '/api/requests/7/blocked'],
     [['request', 'failed', '7', '--json', '-'], 'POST', '/api/requests/7/failed'],
+    // The Overlord's four request doors (request record PR B), behind the same word and the same splice.
+    [['request', 'open', '--json', '-'], 'POST', '/api/overlord/requests'],
+    [['request', 'drop', '7', '--json', '-'], 'POST', '/api/overlord/requests/7/drop'],
+    [['request', 'close', '7', '--json', '-'], 'POST', '/api/overlord/requests/7/close'],
+    [['request', 'escalate', '7', '--json', '-'], 'POST', '/api/overlord/requests/7/escalate'],
     [['linear', 'workspaces'], 'GET', '/api/linear/proxy/workspaces'],
     [['linear', 'teams'], 'GET', '/api/linear/proxy/teams'],
     [['linear', 'issue', 'AAA-12'], 'GET', '/api/linear/proxy/issues/AAA-12'],
@@ -260,6 +265,8 @@ describe('the closed route table', () => {
     [['linking', 'suggest', '--json', '-'], 'POST', '/api/linking/suggest'],
     // The Overlord's confirm of a team candidate (D-8809): the suggestion row's form; the door process sends it fenced.
     [['linking', 'confirm', '--json', '-'], 'POST', '/api/linking/confirm'],
+    // The one attached-issues capture (linear-hierarchy wave 8): the suggestion row's form, taken once by a coordinator.
+    [['linking', 'capture', '--json', '-'], 'POST', '/api/linking/attached-capture'],
     // The start report (Overlord W1a): the session hook's report of its own SessionStart.
     [['sessions', 'start', 'lane-a-project-a'], 'POST', '/api/sessions/lane-a-project-a/start'],
     [['sessions', 'loads', 'lane-a-project-a'], 'POST', '/api/sessions/lane-a-project-a/start/loads'],
@@ -420,7 +427,10 @@ describe('the closed route table', () => {
     // (Overlord W2r PR 1, the reader doors, C94).
     // One hundred and twenty-four with `overlord.name-pool-read` and `overlord.name-pool` (delegated rulings PR 13, the name pool).
     // One hundred and twenty-six with `work-state.set` and `work-state.show` (collaboration section 3, Task 7).
-    expect(keys).toHaveLength(126);
+    // One hundred and twenty-seven with `linking.capture` (linear-hierarchy wave 8, the one attached-issues capture).
+    // One hundred and thirty-one with `request.open`, `request.drop`, `request.close` and `request.escalate` (Overlord W2, request
+    // record PR B, the Overlord's four request doors).
+    expect(keys).toHaveLength(131);
   });
 
   it('states the row count in prose as the number the table actually holds', () => {
@@ -439,6 +449,8 @@ describe('the closed route table', () => {
       114: 'one-hundred-and-fourteen', 115: 'one-hundred-and-fifteen', 116: 'one-hundred-and-sixteen', 117: 'one-hundred-and-seventeen',
       118: 'one-hundred-and-eighteen', 119: 'one-hundred-and-nineteen', 120: 'one-hundred-and-twenty', 121: 'one-hundred-and-twenty-one',
       122: 'one-hundred-and-twenty-two', 123: 'one-hundred-and-twenty-three', 124: 'one-hundred-and-twenty-four', 125: 'one-hundred-and-twenty-five', 126: 'one-hundred-and-twenty-six',
+      127: 'one-hundred-and-twenty-seven', 128: 'one-hundred-and-twenty-eight', 129: 'one-hundred-and-twenty-nine',
+      130: 'one-hundred-and-thirty', 131: 'one-hundred-and-thirty-one',
     };
     const want = WORDS[n];
     expect(want, `the ROUTES table outgrew this test's word list at ${n}`).toBeDefined();
@@ -613,8 +625,10 @@ describe('the four claimant rows send the question door family, and refuse local
 
   it('with that same current file, every non-claimant row sends a request byte-identical to its no-file request', async () => {
     // The coordinator's request doors (Overlord W2) are left out too: their word, `overlord-route-v1`, is not one of the defaults
-    // yet, so a current file of the defaults refuses them; `ccrc-api-request-doors.test.ts` holds that gate.
-    const keys = new Set([...CLAIMANT.map(([g, v]) => `${g}.${v}`), 'request.ack', 'request.decline', 'request.blocked', 'request.failed']);
+    // yet, so a current file of the defaults refuses them; `ccrc-api-request-doors.test.ts` holds that gate. The Overlord's four
+    // request doors (request record PR B) carry the same word and are left out for the same reason.
+    const keys = new Set([...CLAIMANT.map(([g, v]) => `${g}.${v}`), 'request.ack', 'request.decline', 'request.blocked', 'request.failed',
+      'request.open', 'request.drop', 'request.close', 'request.escalate']);
     const rows: string[][] = [
       ['runs', 'list', '--closed', '1'], ['runs', 'open', '--json', '-'], ['runs', 'dispatch', '12'], ['runs', 'advance', '12'],
       ['runs', 'close', '12'], ['runs', 'items', '12'], ['runs', 'items-list', '12'], ['runs', 'end-request', '12'], ['runs', 'signals', '12'],
@@ -635,6 +649,7 @@ describe('the four claimant rows send the question door family, and refuse local
       ['linear', 'projects'], ['linear', 'labels'], ['linear', 'users'], ['linear', 'create', '--json', '-'],
       ['linear', 'update', 'AAA-12', '--json', '-'], ['linear', 'comment', 'AAA-12', '--json', '-'],
       ['linear', 'link', 'AAA-12', '--json', '-'], ['linking', 'show'], ['linking', 'suggest', '--json', '-'], ['linking', 'confirm', '--json', '-'],
+      ['linking', 'capture', '--json', '-'],
       ['plan', 'put', 'prog-a', '--json', '-'], ['plan', 'show', 'prog-a'], ['plan', 'met', 'prog-a', '--json', '-'],
       ['plan', 'ticket-add', 'prog-a', '--json', '-'], ['plan', 'ticket-move', 'prog-a', '--json', '-'],
       ['plan', 'epic-drop', 'prog-a', '--json', '-'], ['plan', 'close', 'prog-a', '--json', '-'],
@@ -675,7 +690,9 @@ describe('the four claimant rows send the question door family, and refuse local
     const withFile = await sendAll();
     expect(without).toHaveLength(rows.length);
     expect(withFile).toEqual(without);
-  });
+    // Two real client runs a row, about two hundred and forty in all: 14 s alone on a quiet box, and past the suite's 20 s
+    // beside the rest of this file (measured when linear-hierarchy wave 8 added a row), so it carries a budget of its own.
+  }, 60_000);
 });
 
 describe('goals show is gated on goals-read-v1 the way the claimant rows are gated on questions-v1 (D-8126)', () => {
@@ -945,6 +962,7 @@ describe('a nested or whitespace-padded byId or byUuid is refused on every door 
   const DOORS: ReadonlyArray<readonly [string, string[], string]> = [
     ['linking.suggest', ['linking', 'suggest', '--json', '-'], '/api/linking/suggest'],
     ['linking.confirm', ['linking', 'confirm', '--json', '-'], '/api/linking/confirm'],
+    ['linking.capture', ['linking', 'capture', '--json', '-'], '/api/linking/attached-capture'],
     ['calls.record', ['calls', 'record', 'prog-a', '--json', '-'], '/api/coord/programmes/prog-a/calls'],
     ['note.add', ['note', 'add', 'lane-a-project-a', '--json', '-'], '/api/sessions/lane-a-project-a/notes'],
     ['note.close', ['note', 'close', 'lane-a-project-a', '--json', '-'], '/api/sessions/lane-a-project-a/notes'],
@@ -2369,6 +2387,37 @@ describe('linking suggest fills identity from the pane and refuses a caller-name
   });
 });
 
+describe('linking capture fills identity from the pane and refuses a caller-named identity (linear-hierarchy wave 8)', () => {
+  const pane = { TMUX_PANE: '%7' };
+  const BODY = '{"project":"project-a","programme":"prog-a"}';
+  const capture = (body?: string): Promise<Run> => run(['linking', 'capture', ...(body === undefined ? [] : ['--json', '-'])], body, pane);
+  const errorOf = (r: Run): string => (JSON.parse(r.stdout) as { error: string }).error;
+
+  it('the row is a POST that takes no id and no query key', () => {
+    const row = clientRoutes().find((r) => r.key === 'linking.capture');
+    expect([row!.method, row!.path, row!.needsId, row!.query]).toEqual(['POST', '/api/linking/attached-capture', false, []]);
+  });
+
+  it('sends the body with the pane\'s pair added and the box token, and nothing in the query', async () => {
+    plantPane('demo-ws', 'uuid-7');
+    const r = await capture(BODY);
+    expect(r.status, r.stdout + r.stderr).toBe(0);
+    expect([seen[0]!.method, seen[0]!.url, seen[0]!.auth]).toEqual(['POST', '/api/linking/attached-capture', TOKEN]);
+    expect(JSON.parse(seen[0]!.body)).toEqual({ ...JSON.parse(BODY), byId: 'demo-ws', byUuid: 'uuid-7' });
+  });
+
+  it('refuses a body naming byId or byUuid, no body, and a non-object, each unsent', async () => {
+    plantPane('demo-ws', 'uuid-7');
+    for (const b of ['{"byId":"someone-else","project":"project-a"}', '{"project":"project-a","byUuid" : "x"}']) {
+      const r = await capture(b);
+      expect([r.status, errorOf(r)], b).toEqual([2, 'bad-body']);
+    }
+    expect(errorOf(await capture())).toBe('no-body');
+    expect(errorOf(await capture('[]'))).toBe('bad-body');
+    expect(seen).toEqual([]);
+  });
+});
+
 // The pane's pair goes LAST on the linking and call doors (review 3245 A2, the note doors' rule of review 2039 F7): the server's
 // JSON parse keeps the later of two duplicate keys, so a spelling of `byId` or `byUuid` the textual refusal misses (a `\u` escape)
 // never outranks the pane's. Red when the client splices the pair first.
@@ -2377,6 +2426,7 @@ describe('the linking and call doors put the pane\'s pair last (review 3245 A2, 
   it.each([
     [['linking', 'suggest', '--json', '-'], '/api/linking/suggest', '{"project":"project-a","team":"AAA","why":"w"}'],
     [['linking', 'confirm', '--json', '-'], '/api/linking/confirm', '{"project":"project-a","team":"AAA","workspace":null}'],
+    [['linking', 'capture', '--json', '-'], '/api/linking/attached-capture', '{"project":"project-a","programme":"prog-a"}'],
     [['calls', 'record', 'prog-a', '--json', '-'], '/api/coord/programmes/prog-a/calls', '{"class":"routine","text":"t","options":["a"],"chosen":0,"why":"w"}'],
   ])('%j: an escaped byId or byUuid key cannot outrank the pane\'s pair', async (args, url, plain) => {
     plantPane('demo-ws', 'uuid-7');

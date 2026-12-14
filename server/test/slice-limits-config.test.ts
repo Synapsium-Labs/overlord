@@ -17,7 +17,7 @@ import path, { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { mkTmp, removeTmpFixturesEachTest } from './tmpHelpers.js';
 import { describeLinux } from './platformFixtures.js';
-import { freshBox, runInstall, unitDir, placed, SLICE_DIR as INSTALL_SLICE_DIR } from './ccrc-installFixture.js';
+import { freshBox, runInstall, itInstalls, unitDir, placed, SLICE_DIR as INSTALL_SLICE_DIR } from './ccrc-installFixture.js';
 
 removeTmpFixturesEachTest();
 
@@ -422,7 +422,7 @@ describeLinux('ccrc install renders the slice drop-in from the box\'s config', (
   const rendered = (home: string): string => readFileSync(unitDir(home, INSTALL_SLICE_DIR, 'limits.conf'), 'utf8');
   const template = (home: string): string => readFileSync(placed(home, ...TEMPLATE_REL.split('/')), 'utf8');
 
-  it('the keys in the box\'s ccrc.env reach the placed limits.conf', () => {
+  itInstalls(1)('the keys in the box\'s ccrc.env reach the placed limits.conf', () => {
     const home = freshBox('slice-limits-install-');
     mkdirSync(join(home, '.ccrc'), { recursive: true });
     writeFileSync(join(home, '.ccrc', 'ccrc.env'), [
@@ -435,7 +435,7 @@ describeLinux('ccrc install renders the slice drop-in from the box\'s config', (
     expect(statSync(unitDir(home, INSTALL_SLICE_DIR, 'limits.conf')).mode & 0o777).toBe(0o644);
   });
 
-  it('garbage in ccrc.env keeps the default, warns, and the install still succeeds', () => {
+  itInstalls(1)('garbage in ccrc.env keeps the default, warns, and the install still succeeds', () => {
     const home = freshBox('slice-limits-install-bad-');
     mkdirSync(join(home, '.ccrc'), { recursive: true });
     writeFileSync(join(home, '.ccrc', 'ccrc.env'), [

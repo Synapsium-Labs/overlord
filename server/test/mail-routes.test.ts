@@ -10,7 +10,9 @@ import type { FastifyInstance } from 'fastify';
 import { isItemMoveRefusal } from '../../shared/ledgers.js';
 import { NAME_POOL_REFUSALS, isOverlordRefusal, isReviewRoundsRefusal } from '../../shared/refusal.js';
 import { isNamePoolWord } from '../../shared/namePool.js';
+import { isMessageActor } from '../../shared/operatorMessages.js';
 import { isIncarnationRebindWord } from '../src/coord/incarnationRebindPolicy.js';
+import { isBeforeRenewStep } from '../src/continuity/renewalPreCall.js';
 import { isOtherLaneKebab } from '../src/coord/otherLanes.js';
 import { PROGRAMME_MIGRATION_RULES, PROGRAMME_STORE_REFUSALS, isProgrammeDoorWord } from '../../shared/programmeLifecycle.js';
 import { MAIL_REJECT_CODES, RUN_REFUSE_CODES, ASK_REFUSE_CODES, isRunRefuseCode, isLifecycleGapReason, isClaimRefuseCode, isSessionLifecycle, isReclaimRefuseCode, isAskRefuseCode, isRunRouteRefuseCode, isSetAccountPoolsRefuseCode, isUpdateStoreRefuseCode, isCollectLaneRefusal, isTestboxAdminRouteRefusal } from '../../shared/api.js';
@@ -68,6 +70,7 @@ import {
 import { isServiceClass } from '../../shared/portfolio.js';
 import { isApprovalCensusWord } from '../../shared/approval-census.js';
 import { BUILD_CAPTURE_NOT_SENT_MAP, BUILD_UNTRUSTED_REASONS } from '../../shared/claudeBuildTrust.js';
+import { PLAN_MOVE_KINDS } from '../src/coord/planActStore.js';
 import { CAP_BOUNDS } from '../../shared/runCap.js';
 import { HOST_UNMEASURED_WHYS } from '../../shared/pressure.js';
 import { isClaimsMoveRefusal, isDriftKind, isRunSpendUnmeasuredReason, isStuckCause, isStuckReason, isRunWaitsOn } from '../../shared/api.js';
@@ -687,6 +690,22 @@ describe('the rejection table is total, in both directions', () => {
     expect(self.includes('|| isResearchWord' + '(tok)')).toBe(false);
   });
 
+  // The plan act record's words (coordinator unattended work M1-3, review 5906 F11): admitted only in the act store and the
+  // plan writers' file. The same word quoted in any other coordination file (a refusal code, say) needs a guard of its own.
+  const PLAN_ACT_FILES = ['planActStore.ts', 'planStore.ts'];
+  const isPlanMoveWordHere = (tok: string, elsewhere: string): boolean =>
+    (PLAN_MOVE_KINDS as readonly string[]).includes(tok) && !elsewhere.includes(`'${tok}'`);
+
+  it('CONTROL (review 5906 F11): a plan move word is admitted only while no other coordination file quotes it', () => {
+    expect(isPlanMoveWordHere('ticket-done', "export const x = 'not-this-word';")).toBe(true);
+    expect(isPlanMoveWordHere('ticket-done', "export const planted = 'ticket-done';")).toBe(false);
+    expect(isPlanMoveWordHere('run-opened', '// run-opened, unquoted')).toBe(true);
+    expect(isPlanMoveWordHere('mail-nudge', '')).toBe(false);
+    const self = readFileSync(fileURLToPath(import.meta.url), 'utf8');
+    expect(self).toContain('|| isPlanMoveWordHere(tok, outsidePlanActs)');
+    expect(self.includes('...PLAN_MOVE' + '_KINDS')).toBe(false);
+  });
+
   it('every declared INGRESS/DONE-AUTHORITY code is emitted somewhere in server/src/coord', () => {
     // 'undeliverable' is the one DELIVERY-group code (MAIL_REJECT_CODES's own
     // comment names three groups: ingress, delivery, done-authority). It is
@@ -1040,6 +1059,7 @@ describe('the rejection table is total, in both directions', () => {
     const outsideDoors = outsideIdentityHome('overlordDoors.ts');
     const outsideIssuers = outsideIdentityHome('schema.ts');
     const outsideResearch = outsideIdentityHome(...RESEARCH_FILES);
+    const outsidePlanActs = outsideIdentityHome(...PLAN_ACT_FILES);
     for (const m of sources().matchAll(/'([a-z]+(?:-[a-z]+)+)'/g)) {
       const tok = m[1]!;
       if (NOT_CODES.has(tok)) continue;
@@ -1539,6 +1559,11 @@ describe('the rejection table is total, in both directions', () => {
         // a mail or run code. Admitted through L0's guard, derived from `shared/research.ts`'s declared lists, never NOT_CODES,
         // and only while no other coordination file quotes the word (review 4893 A3).
         || isResearchWordHere(tok, outsideResearch)
+        // THE PLAN ACT RECORD (coordinator unattended work M1-3): the kinds a plan writer records and the two run moves
+        // `firstMoveSince` reads beside them, derived from `coord/planActStore.ts`'s maps. A row fact, not a refusal. Admitted
+        // only while no coordination file but the act store and its writers' file (`planStore.ts`, which names the kind each
+        // writer records) quotes the word (review 5906 F11).
+        || isPlanMoveWordHere(tok, outsidePlanActs)
         // THE START LANE AND THE START CONSENT (auto-start PR 1, §3.2.1): `coord/overlordAutoStart.ts` names its verdict's own
         // kinds (`'not-ticked'`, `'mark-spent'`) and `coord/overlordConsent.ts` its door's act (`'try-again'`) as literals. Each
         // picks a step, never a `refused` or `reject.code`. Admitted through each module's guard, derived from its map, never
@@ -1565,8 +1590,17 @@ describe('the rejection table is total, in both directions', () => {
         // THE RENEWAL REBIND (D-9495): `coord/incarnationRebindPolicy.ts` names its proof kinds, its refusals and why nothing
         // moved as literals. A word rides the decision to the continuity lane's log line or the tick's refusal `why`, never a
         // mail or run code. Admitted through the module's guard, derived from its lists, never NOT_CODES.
-        || isIncarnationRebindWord(tok),
-        `${tok} is not a declared MailRejectCode, RunRefuseCode, LifecycleGapReason, ClaimRefuseCode, SessionLifecycle, ReclaimRefuseCode, AskRefuseCode, RunRouteRefuseCode, SetAccountPoolsRefuseCode, UpdateStoreRefuseCode, child-reclaim word, stall-watch word, expiry word, stall-watch settings word, dead-coordinator word, temp-root collector word, delegation word, collector switch word, collector-switch route refusal, hibernation word, drift kind, notice mode, archive gate, stale-archive outcome, drift lane tag, stale-sibling claimant state, coord-blocked gate reason, question-sweep word, dead-dispatch word, automatic-roll word, item-move refusal, run stuck word, review-rounds refusal, run-close word, shadow-lane word, wake-gate word, claims-move word, answer-mark word, overlaps word, receipt drop word, decision-model word, remaining-work refusal, edge predicate, edge state, health word, edge kind, spend state, service class, Overlord door word, actor issuer, Overlord refusal, designation word, unforecastable reason, approval census word, untrusted-build reason, Overlord gate word, Overlord inbox word, Overlord history word, linking refusal, block-wake word, sequence stamp word, invariant monitor word, readiness word, sequence door word, board word, chat word, read-ledger word, request record word, follow-up word, act row word, code shortlist word, mail fetch word, request measures word, next-step word, spend word, doc comment word, name pool word, ask class word, turn report word, research move word or renewal rebind word`).toBe(true);
+        || isIncarnationRebindWord(tok)
+        // THE STEP BEFORE THE RENEW CALL (overlord wave 361): `coord/overlordRoutes.ts` names which step of the Overlord's
+        // write-set refused (`'set-write'`, `'class-write'`) as literals. A step rides the write-set's answer to the act's log
+        // line and the degraded item's words, never a mail or run code. Admitted through the module's guard, derived from
+        // `BEFORE_RENEW_STEP_WORDS`, never NOT_CODES.
+        || isBeforeRenewStep(tok)
+        // THE MESSAGE ACTORS (W2 request record PR B): `coord/overlordRequestRoutes.ts` names the actor of a cited message's
+        // move (`'citing-door'`) as a literal. An actor rides the private store's move and its sequence line, never a mail or
+        // run code. Admitted through L0's guard, derived from `shared/operatorMessages.ts`'s map, never NOT_CODES.
+        || isMessageActor(tok),
+        `${tok} is not a declared MailRejectCode, RunRefuseCode, LifecycleGapReason, ClaimRefuseCode, SessionLifecycle, ReclaimRefuseCode, AskRefuseCode, RunRouteRefuseCode, SetAccountPoolsRefuseCode, UpdateStoreRefuseCode, child-reclaim word, stall-watch word, expiry word, stall-watch settings word, dead-coordinator word, temp-root collector word, delegation word, collector switch word, collector-switch route refusal, hibernation word, drift kind, notice mode, archive gate, stale-archive outcome, drift lane tag, stale-sibling claimant state, coord-blocked gate reason, question-sweep word, dead-dispatch word, automatic-roll word, item-move refusal, run stuck word, review-rounds refusal, run-close word, shadow-lane word, wake-gate word, claims-move word, answer-mark word, overlaps word, receipt drop word, decision-model word, remaining-work refusal, edge predicate, edge state, health word, edge kind, spend state, service class, Overlord door word, actor issuer, Overlord refusal, designation word, unforecastable reason, approval census word, untrusted-build reason, Overlord gate word, Overlord inbox word, Overlord history word, linking refusal, block-wake word, sequence stamp word, invariant monitor word, readiness word, sequence door word, board word, chat word, read-ledger word, request record word, follow-up word, act row word, code shortlist word, mail fetch word, request measures word, next-step word, spend word, doc comment word, name pool word, ask class word, turn report word, research move word, renewal rebind word or before-renew step`).toBe(true);
     }
   });
 });

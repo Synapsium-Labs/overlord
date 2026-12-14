@@ -10,7 +10,7 @@ import { scaled } from './timeScale.js';
 import { itLinux, itDarwin, IS_DARWIN } from './platformFixtures.js';
 import { golden } from './authGolden.js';
 import { GPT_LANE_BINS } from './codexLaneFixture.js';
-import { here, REPO, BASH, PYTHON3, treeRoot, ccrcIn, treeFile, placed, FIXTURE_BINS, freshBox, freshBoxNoUpstream, ccrcEnv, replantDoctorStubs, runInstall, itInstalls, LANDING_TWO_INSTALL_MS, read, mtime, preexisting, strays, FIVE_ACCOUNT_ROSTER, gitInit, unitDir, UNIT_FILES, systemctlCalls, loginctlCalls, type Result } from './ccrc-installFixture.js';
+import { here, REPO, BASH, PYTHON3, treeRoot, ccrcIn, treeFile, placed, FIXTURE_BINS, freshBox, freshBoxNoUpstream, ccrcEnv, replantDoctorStubs, runInstall, itInstalls, installBudgetMs, LANDING_TWO_INSTALL_MS, read, mtime, preexisting, strays, FIVE_ACCOUNT_ROSTER, gitInit, unitDir, UNIT_FILES, systemctlCalls, loginctlCalls, type Result } from './ccrc-installFixture.js';
 
 removeTmpFixturesEachTest();
 
@@ -35,7 +35,7 @@ describe('ccrc install: linger, the account dirs, the hooks and the wrappers', (
     expect(r.stdout).toMatch(/^install: linger: enabled for uid \d+ — this box's units survive logout$/m);
   });
 
-  itLinux('reports a linger it cannot enable and CONTINUES — doctor is what says so, as a WARN', () => {
+  itInstalls(1, itLinux)('reports a linger it cannot enable and CONTINUES — doctor is what says so, as a WARN', () => {
     // THE ONE STEP THAT SURVIVES ITS OWN FAILURE. Enabling linger needs a
     // privilege the operator may not have (`sudo loginctl enable-linger` is the
     // remedy, and this process is not root). Dying here would abort an install
@@ -79,7 +79,7 @@ describe('ccrc install: linger, the account dirs, the hooks and the wrappers', (
     expect(converged.r.stdout).toMatch(/^install: done — every step above converged$/m);
   });
 
-  it('creates every account config dir the roster names, so the hooks land in all of them', () => {
+  itInstalls(1)('creates every account config dir the roster names, so the hooks land in all of them', () => {
     // THE GAP THIS STEP CLOSES: `install-session-hooks.sh` iterates the roster's
     // config dirs and `continue`s past any that is not there — right for a
     // deploy onto a months-old fleet host, and exactly wrong on a fresh box,
@@ -294,7 +294,7 @@ describe('ccrc install: linger, the account dirs, the hooks and the wrappers', (
     // into "no orphans are ever named".
   });
 
-  it('a refused wrapper is a failed install', () => {
+  itInstalls(1)('a refused wrapper is a failed install', () => {
     // `--force`/`--adopt` are the flags that decide what may be overwritten and
     // this step passes neither, so a file ccrc did not write is REFUSED — with
     // the converger's own remedy — and the install stops. The alternative is an
@@ -475,7 +475,7 @@ describe('ccrc install: all four skills reach every rostered account', () => {
     expect(strays(home)).toEqual([]);
   });
 
-  it('an installer that refuses is a FAILED install, named, and doctor never runs', () => {
+  itInstalls(1)('an installer that refuses is a FAILED install, named, and doctor never runs', () => {
     // The step contract, and `_inst_hooks`' reasoning applied to skills: a box
     // whose sessions have no protocol is not a finished install, and the one
     // thing worse than failing here is reporting success over it. The die names
@@ -506,7 +506,7 @@ describe('ccrc install: all four skills reach every rostered account', () => {
 });
 
 describe('ccrc install: the landing block, and doctor as the last word', () => {
-  it("the doctor tail's tmux_skew verdict comes from the FIXTURE's tmux, never the host's (branch review)", () => {
+  itInstalls(1)("the doctor tail's tmux_skew verdict comes from the FIXTURE's tmux, never the host's (branch review)", () => {
     // Hermeticity pin: before the fixture grew its own tmux stub, the skew
     // check dialed whatever server holds this UID's real socket — the verdict
     // depended on the HOST (red on a legitimately-skewed box, a 15s stall per
@@ -519,7 +519,7 @@ describe('ccrc install: the landing block, and doctor as the last word', () => {
     expect(r.stdout).toMatch(/^PASS tmux_skew: client 9\.9, running server 9\.9 — versions agree$/m);
   });
 
-  it('ends with doctor, and a fresh box ends green: 0 warned (D-139), 0 failed, exit 0', () => {
+  itInstalls(1)('ends with doctor, and a fresh box ends green: 0 warned (D-139), 0 failed, exit 0', () => {
     const home = freshBox('ccrc-install-doctor-ok-');
     const r = runInstall(home);
     expect(r.code, r.stderr).toBe(0);
@@ -562,7 +562,7 @@ describe('ccrc install: the landing block, and doctor as the last word', () => {
     else expect(r.stdout).toMatch(/^PASS history: first-tick-pending: /m);
   });
 
-  it('writes ~/.ccrc/installed LAST, naming the stamped sha — and a spine that dies before its end leaves none', () => {
+  itInstalls(3)('writes ~/.ccrc/installed LAST, naming the stamped sha — and a spine that dies before its end leaves none', () => {
     // The completed-install record (spec §5). It cannot ride in build.json:
     // `_inst_stamp` sits mid-spine because the server restarted by
     // `_inst_enable` reads the stamp at boot, so a stamp-only signal would
@@ -603,8 +603,9 @@ describe('ccrc install: the landing block, and doctor as the last word', () => {
     expect(existsSync(join(broken, '.ccrc', 'installed')), 'a spine that died must leave NO completed-install record').toBe(false);
     // AN EXPLICIT BOUND (final review F4): three whole install spines, legitimately. Measured alone
     // (one file, `-t`): 6.8 s at load average 12 (2026-09-28), 7.6 s at load 30 (the final review) —
-    // a third of the 20 s default before any load spike, which is the bound that was wrong.
-  }, scaled(60_000));
+    // a third of the 20 s default before any load spike, which is the bound that was wrong. It was 60 s until follow-up
+    // budget-1 (D-9623), which opened it through its three installs' bound.
+  });
 
   // Review fix round 1 I1: EVERY released `cmd_update` before this wave ran
   // its staged spine as `env CCRC_UPDATE_VERIFIED=1 bash "$UPD_TREE/ccd/ccrc"
@@ -631,7 +632,8 @@ describe('ccrc install: the landing block, and doctor as the last word', () => {
       + 'exit $?\n', { mode: 0o755 });
     expect(runInstall(legacy, ['update'], {}, { from: legacyCcrc }).code).toBe(0);
     expect(readFileSync(join(legacy, '.ccrc', 'installed'), 'utf8')).toBe(`${legacySha}\n`);
-  });
+    // One install, through a forked parent `countInstallerRun` cannot see, so the bound is the count's own (budget-1).
+  }, installBudgetMs(1));
 
   // Pin (2): the SAME fixture, but the parent's own verb is NOT `update` —
   // the transition arm must not fire, and the record stays unsigned.
@@ -647,7 +649,7 @@ describe('ccrc install: the landing block, and doctor as the last word', () => {
       + 'exit $?\n', { mode: 0o755 });
     expect(runInstall(legacyOther, ['rollback'], {}, { from: legacyOtherCcrc }).code).toBe(0);
     expect(readFileSync(join(legacyOther, '.ccrc', 'installed'), 'utf8')).toBe(`${legacyOtherSha}\nunsigned\n`);
-  });
+  }, installBudgetMs(1));
 
   // Pin (3), fix round 1 item 0 / batch A rereview N1: the tightened regex is
   // ANCHORED at the start of the parent's own argv, not a substring search —
@@ -679,7 +681,7 @@ describe('ccrc install: the landing block, and doctor as the last word', () => {
     const r = spawnSync(BASH, ['-c', cmd], { env, encoding: 'utf8' });
     expect(r.status, r.stderr ?? '').toBe(0);
     expect(readFileSync(join(home, '.ccrc', 'installed'), 'utf8')).toBe(`${sha}\nunsigned\n`);
-  });
+  }, installBudgetMs(1));
 
   // Pin (4), fix round 1 item 0(a) / batch B rereview N1: the regex's
   // optional leading word is narrowed to a bash/sh interpreter (basename
@@ -712,7 +714,7 @@ describe('ccrc install: the landing block, and doctor as the last word', () => {
     const r = spawnSync(PYTHON3, [pyCcrc, 'update'], { env, encoding: 'utf8' });
     expect(r.status, r.stderr ?? '').toBe(0);
     expect(readFileSync(join(home, '.ccrc', 'installed'), 'utf8')).toBe(`${sha}\nunsigned\n`);
-  });
+  }, installBudgetMs(1));
 
   // The proved command in the gate line (rebrand phase 3 PR B, review 4877 F3): every `freshBox` install places the second
   // names as our links and asks the decider again after its spine, so the gate line, printed after the spine, names
@@ -721,7 +723,7 @@ describe('ccrc install: the landing block, and doctor as the last word', () => {
   const N = 'overlord';
   const AUTH_ON = /\b(?:ccrc|overlord) auth on\b/;
 
-  it('says, in one line, that it wrote no passphrase and what arming the gate takes', () => {
+  itInstalls(1)('says, in one line, that it wrote no passphrase and what arming the gate takes', () => {
     // Three variables in one sentence, because `CCRC_AUTH=on` alone produces a
     // console that can read and cannot act: the same unvalidated `CCRC_ORIGIN`
     // gates every /ws/* upgrade and every non-exempt write, and the server
@@ -746,7 +748,7 @@ describe('ccrc install: the landing block, and doctor as the last word', () => {
     expect(existsSync(join(home, '.ccrc', 'auth.scrypt'))).toBe(false);
   });
 
-  it('wave 181: on a loopback-only server box the arming remedy is passwd, then auth on, by the proved command', () => {
+  itInstalls(1)('wave 181: on a loopback-only server box the arming remedy is passwd, then auth on, by the proved command', () => {
     const home = freshBox('ccrc-install-gate-auth-verb-');
     const r = runInstall(home);
     const line = r.stdout.split('\n').find((l) => l.startsWith('install: gate: ')) ?? '';
@@ -775,7 +777,7 @@ describe('ccrc install: the landing block, and doctor as the last word', () => {
   // no file at all) prints main's else-arm line, naming ccrc.env.
   const gateLine = (out: string): string => out.split('\n').find((l) => l.startsWith('install: gate: ')) ?? '';
 
-  it('G2b: a passphrase file at the default path with the flag OFF — "a PWA passphrase file is at", and the OFF remedy names ccrc.env', () => {
+  itInstalls(1)('G2b: a passphrase file at the default path with the flag OFF — "a PWA passphrase file is at", and the OFF remedy names ccrc.env', () => {
     // A box reached from elsewhere (a wildcard bind), so the remedy is the hand edit in ccrc.env (wave 181).
     const home = freshBox('ccrc-install-gate-file-off-');
     preexisting(home, 'auth.scrypt', 'fixture-not-a-real-secret\n');
@@ -792,7 +794,7 @@ describe('ccrc install: the landing block, and doctor as the last word', () => {
     expect(line).not.toMatch(/(?:ccrc|overlord) expose(?! (?:duckdns|byo|ip|status)\b)/);
   });
 
-  it('G2b (wave 181): the same on a loopback-only server box — the OFF remedy is auth on, by the proved command, with no restart line', () => {
+  itInstalls(1)('G2b (wave 181): the same on a loopback-only server box — the OFF remedy is auth on, by the proved command, with no restart line', () => {
     const home = freshBox('ccrc-install-gate-file-off-local-');
     preexisting(home, 'auth.scrypt', 'fixture-not-a-real-secret\n');
     const r = runInstall(home);
@@ -828,7 +830,8 @@ describe('ccrc install: the landing block, and doctor as the last word', () => {
       expect(line).toContain('CCRC_AUTH=on');
     }
     expect(line).not.toMatch(AUTH_ON);
-  });
+    // One install a row; a `.each` table cannot open through `itInstalls`, so it takes the count's bound (budget-1).
+  }, installBudgetMs(1));
 
   // Fix round 3 (ruling 2): the same answer on a simulated darwin, so a Linux run goes red where a Mac would. The gate
   // line's block is cut out of cmd_install by its first and last lines and run alone, with ccrc sourced, then
@@ -880,7 +883,7 @@ describe('ccrc install: the landing block, and doctor as the last word', () => {
     });
   });
 
-  it('G2c: an absolute CCRC_AUTH_SECRET_PATH, with the file present there and absent at the default — the present arm, naming the redirected path', () => {
+  itInstalls(1)('G2c: an absolute CCRC_AUTH_SECRET_PATH, with the file present there and absent at the default — the present arm, naming the redirected path', () => {
     const home = freshBox('ccrc-install-gate-redirect-');
     const elsewhere = join(home, 'secrets', 'gate.scrypt');
     mkdirSync(join(home, 'secrets'), { recursive: true });
@@ -893,7 +896,7 @@ describe('ccrc install: the landing block, and doctor as the last word', () => {
     expect(line).not.toContain(join(home, '.ccrc', 'auth.scrypt'));
   });
 
-  it('G2d: a RELATIVE CCRC_AUTH_SECRET_PATH — install cannot say whether this box has a passphrase', () => {
+  itInstalls(1)('G2d: a RELATIVE CCRC_AUTH_SECRET_PATH — install cannot say whether this box has a passphrase', () => {
     const home = freshBox('ccrc-install-gate-relative-');
     preexisting(home, 'ccrc.env', 'CCRC_AUTH_SECRET_PATH=secrets/gate.scrypt\n');
     const r = runInstall(home);
@@ -903,7 +906,7 @@ describe('ccrc install: the landing block, and doctor as the last word', () => {
     expect(line).toContain(`${N} doctor's auth check`);
   });
 
-  it('G2e: a passphrase present and the exposure file CCRC_AUTH=on — names the file that decided it, and never says "armed"', () => {
+  itInstalls(1)('G2e: a passphrase present and the exposure file CCRC_AUTH=on — names the file that decided it, and never says "armed"', () => {
     const home = freshBox('ccrc-install-gate-exp-on-');
     preexisting(home, 'auth.scrypt', 'fixture-not-a-real-secret\n');
     preexisting(home, 'exposure.env', 'CCRC_ORIGIN=https://box.example.com\nCCRC_RP_ID=box.example.com\nCCRC_AUTH=on\n');
@@ -919,7 +922,7 @@ describe('ccrc install: the landing block, and doctor as the last word', () => {
     expect(line).not.toContain('armed');
   });
 
-  it('G2f: no passphrase file and the exposure file CCRC_AUTH=on — failing SHUT, no "To arm the gate"', () => {
+  itInstalls(1)('G2f: no passphrase file and the exposure file CCRC_AUTH=on — failing SHUT, no "To arm the gate"', () => {
     const home = freshBox('ccrc-install-gate-exp-shut-');
     preexisting(home, 'exposure.env', 'CCRC_ORIGIN=https://box.example.com\nCCRC_RP_ID=box.example.com\nCCRC_AUTH=on\n');
     const r = runInstall(home);
@@ -934,7 +937,7 @@ describe('ccrc install: the landing block, and doctor as the last word', () => {
   // own: the exposure file there and unreadable (rc 2) — "not measured", as the present-passphrase arm says — and
   // the exposure file deciding the flag (`BUE_SRC` is the exposure file), whose arming remedy names that file, as
   // that arm's `gate_how` already does. The fresh-box line (the pin above) is byte-identical in every other case.
-  it.skipIf(IS_DARWIN || process.getuid?.() === 0)('G2g: no passphrase and an UNREADABLE exposure file — now the path\'s "not measured" line (wave 204), naming the file, never the fresh-box arming line (wave 9 R10b)', () => {
+  itInstalls(1, it.skipIf(IS_DARWIN || process.getuid?.() === 0))('G2g: no passphrase and an UNREADABLE exposure file — now the path\'s "not measured" line (wave 204), naming the file, never the fresh-box arming line (wave 9 R10b)', () => {
     // Wave 204 (ticket auth-readers-one-reader): the path is read as the unit receives it, so an exposure file that
     // cannot be read leaves the PATH unmeasured, and the line says that, before any word about the flag.
     const home = freshBox('ccrc-install-gate-nopass-exp-unreadable-');
@@ -964,7 +967,7 @@ describe('ccrc install: the landing block, and doctor as the last word', () => {
     expect(line).not.toContain(`${elsewhere}${tail}`);
     expect(line).not.toContain('NO PWA passphrase');
     expect(readdirSync(dir).filter((n) => /\s$/.test(n))).toEqual([]);
-  });
+  }, installBudgetMs(1));
 
   // Wave 204 fix round 1, A1: three shapes main's plain reader of ccrc.env refused as RELATIVE, which systemd's
   // EnvironmentFile= accepts and which the one reader now takes as systemd does. Linux only: a Mac's launchd job sources
@@ -993,9 +996,9 @@ describe('ccrc install: the landing block, and doctor as the last word', () => {
       expect(gl).toContain(`a PWA passphrase file is at ${join(home, '.ccrc', 'auth.scrypt')}`);
       expect(gl).not.toContain(elsewhere);
     }
-  });
+  }, installBudgetMs(1));
 
-  it('wave 204: CCRC_AUTH_SECRET_PATH set only in the exposure file (readable, 0600), absolute — the gate line names that path', () => {
+  itInstalls(1)('wave 204: CCRC_AUTH_SECRET_PATH set only in the exposure file (readable, 0600), absolute — the gate line names that path', () => {
     const home = freshBox('ccrc-install-gate-exp-only-path-');
     const dir = join(home, 'secrets');
     const elsewhere = join(dir, 'gate.scrypt');
@@ -1010,7 +1013,7 @@ describe('ccrc install: the landing block, and doctor as the last word', () => {
     expect(line).not.toContain(join(home, '.ccrc', 'auth.scrypt'));
   });
 
-  it('G2h: no passphrase and the exposure file CCRC_AUTH=off — the arming remedy names the exposure file, which overrides ccrc.env, not ccrc.env alone (wave 9 R10b)', () => {
+  itInstalls(1)('G2h: no passphrase and the exposure file CCRC_AUTH=off — the arming remedy names the exposure file, which overrides ccrc.env, not ccrc.env alone (wave 9 R10b)', () => {
     const home = freshBox('ccrc-install-gate-nopass-exp-off-');
     const exposure = join(home, '.ccrc', 'exposure.env');
     preexisting(home, 'exposure.env', 'CCRC_ORIGIN=https://box.example.com\nCCRC_RP_ID=box.example.com\nCCRC_AUTH=off\n');
@@ -1038,17 +1041,17 @@ describe('ccrc install: the landing block, and doctor as the last word', () => {
       expect(line, r.stdout).not.toBe('');
       golden(prefix.replace(/^ccrc-install-gold-/, 'install-').replace(/-$/, ''), home, line);
     };
-    itLinux('(a) no passphrase and the gate off', () => { gate('ccrc-install-gold-no-passphrase-gate-off-', () => undefined); });
-    itLinux('(b) a usable passphrase and the gate off', () => {
+    itInstalls(1, itLinux)('(a) no passphrase and the gate off', () => { gate('ccrc-install-gold-no-passphrase-gate-off-', () => undefined); });
+    itInstalls(1, itLinux)('(b) a usable passphrase and the gate off', () => {
       gate('ccrc-install-gold-passphrase-gate-off-', (h) => preexisting(h, 'auth.scrypt', 'fixture-not-a-real-secret\n'));
     });
-    itLinux('(c) a usable passphrase and the gate armed, with CCRC_RP_ID and CCRC_ORIGIN', () => {
+    itInstalls(1, itLinux)('(c) a usable passphrase and the gate armed, with CCRC_RP_ID and CCRC_ORIGIN', () => {
       gate('ccrc-install-gold-passphrase-armed-', (h) => {
         preexisting(h, 'auth.scrypt', 'fixture-not-a-real-secret\n');
         preexisting(h, 'ccrc.env', 'CCRC_FLEET=local\nCCRC_HOST=127.0.0.1\nCCRC_PORT=7788\nCCRC_AUTH=on\nCCRC_RP_ID=localhost\nCCRC_ORIGIN=http://localhost:7788\n');
       });
     });
-    itLinux('(d) an absolute CCRC_AUTH_SECRET_PATH in ccrc.env, with a passphrase there', () => {
+    itInstalls(1, itLinux)('(d) an absolute CCRC_AUTH_SECRET_PATH in ccrc.env, with a passphrase there', () => {
       gate('ccrc-install-gold-absolute-override-', (h) => {
         const elsewhere = join(h, 'secrets', 'gate.scrypt');
         mkdirSync(join(h, 'secrets'), { recursive: true });
@@ -1072,7 +1075,7 @@ describe('ccrc install: the landing block, and doctor as the last word', () => {
 
   // Wave 207 (the coordinator's 44229): I1 and I2 are Linux rows; a Mac's own answer for both shapes is a row in the Mac
   // describe above (the path not measured, naming the line), run on Linux as a simulated darwin.
-  itLinux('I1: a passphrase present and the exposure file `CCRC_AUTH = on` — "not measured", worded from the reader\'s own cause, never as an unreadable file', () => {
+  itInstalls(1, itLinux)('I1: a passphrase present and the exposure file `CCRC_AUTH = on` — "not measured", worded from the reader\'s own cause, never as an unreadable file', () => {
     const home = freshBox('ccrc-install-gate-exp-spaced-');
     preexisting(home, 'auth.scrypt', 'fixture-not-a-real-secret\n');
     const exposure = join(home, '.ccrc', 'exposure.env');
@@ -1085,7 +1088,7 @@ describe('ccrc install: the landing block, and doctor as the last word', () => {
     expectUndecided(line, exposure);
   });
 
-  itLinux('I2: no passphrase and ccrc.env `CCRC_AUTH = on` — the rc-3 line naming ccrc.env, not the fresh-box line', () => {
+  itInstalls(1, itLinux)('I2: no passphrase and ccrc.env `CCRC_AUTH = on` — the rc-3 line naming ccrc.env, not the fresh-box line', () => {
     const home = freshBox('ccrc-install-gate-env-spaced-');
     preexisting(home, 'ccrc.env', 'CCRC_FLEET=local\nCCRC_AUTH = on\n');
     const envFile = join(home, '.ccrc', 'ccrc.env');
@@ -1098,7 +1101,7 @@ describe('ccrc install: the landing block, and doctor as the last word', () => {
     expect(line).not.toContain('install never writes one');
   });
 
-  it('reads the PWA address back out of the env file it installed', () => {
+  itInstalls(1)('reads the PWA address back out of the env file it installed', () => {
     // ONE SOURCE OF TRUTH, and the case that makes it matter: an operator whose
     // `ccrc.env` says something other than the default. That file is
     // user-owned, so a re-run keeps it — and a landing block that printed
@@ -1118,7 +1121,7 @@ describe('ccrc install: the landing block, and doctor as the last word', () => {
     expect(r.stdout).toMatch(/^install: next: add your first session with: ovd menu {3}\(and read .*\/\.ccrc\/ccrc\.env\)$/m);
   });
 
-  it('falls back to the documented default when the env file names neither key', () => {
+  itInstalls(1)('falls back to the documented default when the env file names neither key', () => {
     // The fallback is not a guess either: `server/src/config.ts` boots on the
     // same two values when the file is silent, so this line describes the box
     // rather than merely being polite about it.
@@ -1128,10 +1131,10 @@ describe('ccrc install: the landing block, and doctor as the last word', () => {
     expect(r.stdout).toMatch(/^install: PWA: http:\/\/127\.0\.0\.1:7788\//m);
   });
 
-  it('a box doctor fails on exits 1, with every install step still printed', () => {
-    // The two halves are one contract: the exit code is doctor's verdict, and
-    // the transcript above it is the install's. Losing either — a 0 beside a
-    // FAIL, or a 1 with no record of what converged — leaves an operator with a
+  itInstalls(1)('a box doctor fails on exits 3, with every install step still printed', () => {
+    // The two halves are one contract: the exit code is doctor's verdict (3: every step done, doctor failed; a step
+    // that died is 1), and the transcript above it is the install's. Losing either — a 0 beside a
+    // FAIL, or a 3 with no record of what converged — leaves an operator with a
     // number and no way to tell which half of the run it is about.
     const home = freshBox('ccrc-install-doctor-fails-');
     // THE LEVER WAS PLATFORM-SPECIFIC, THE CONTRACT IS NOT. Linger once made a
@@ -1156,7 +1159,7 @@ describe('ccrc install: the landing block, and doctor as the last word', () => {
       { mode: 0o644 });
     if (process.platform !== 'darwin') writeFileSync(join(home, 'fixture-linger-refuse'), 'yes\n');
     const r = runInstall(home);
-    expect(r.code).toBe(1);
+    expect(r.code).toBe(3);
     expect(r.stdout).toMatch(new RegExp(`^FAIL ${failing}: `, 'm'));
     for (const step of ['roster', 'accounts\\.sh', 'ccrc\\.env', 'tree', 'bins', 'files',
       'stamp', 'units', 'services', 'linger', 'dirs', 'hooks', 'skills', 'wrappers']) {
@@ -1184,7 +1187,7 @@ describe('ccrc install: the landing block, and doctor as the last word', () => {
     }
   });
 
-  it('a fresh VM with no Claude Code installed is told to install it, not to edit its roster (A2-NEW)', () => {
+  itInstalls(1)('a fresh VM with no Claude Code installed is told to install it, not to edit its roster (A2-NEW)', () => {
     // The e2e the 2d fixtures hid: `freshBox` always planted the fake upstream
     // binary, so no test in this file ever ran the FULL `ccrc install`
     // transcript against the box a real fresh VM actually is — `bash
@@ -1194,7 +1197,7 @@ describe('ccrc install: the landing block, and doctor as the last word', () => {
     // fresh operator reads has to be actionable.
     const home = freshBoxNoUpstream('ccrc-install-no-claude-');
     const r = runInstall(home);
-    expect(r.code).toBe(1);
+    expect(r.code).toBe(3);
     const lines = r.stdout.split('\n');
     const i = lines.findIndex((l) => l.startsWith('FAIL wrappers: '));
     expect(i, r.stdout).toBeGreaterThan(-1);

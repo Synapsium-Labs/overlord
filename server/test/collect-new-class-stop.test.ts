@@ -44,6 +44,14 @@ describe('collectNewClassCause (L1)', () => {
     expect(collectNewClassCause([back(NOW - 2 * HOUR), back(NOW)], NOW - HOUR)).toBeNull();
   });
 
+  it('a move back for a failed rescue (`rescue-kept`) is its own word: known, and never counted (operator, 2026-12-14)', () => {
+    const kept = [1, 2, 3, 4].map((k) => back(NOW - k * 60_000, 'rescue-kept'));
+    expect(collectNewClassCause(kept, 0)).toBeNull();
+    expect(collectNewClassCause([...kept, back(NOW - HOUR)], 0)).toBeNull();
+    expect(collectNewClassCause([...kept, back(NOW - HOUR), back(NOW - 2 * HOUR, 'containment-unproven')], 0))
+      .toBe('a collection moved a temp root back after its move 2 times within a day (in-use, containment-unproven)');
+  });
+
   it('a refusal word the collector does not know is a cause at once; a known word is not', () => {
     expect(collectNewClassCause([row('refused', NOW, 'frobnicated')], 0))
       .toBe('ccd answered the temp-root collector with a word it does not know (frobnicated)');
@@ -105,7 +113,7 @@ const fresh = (): CoordStore => new CoordStore(openCoordDb(path.join(mkTmp('ccrc
 describe('collect_new_class_stop', () => {
   it('is one entry: the table and its one seed row, clear', () => {
     expect(MIGRATIONS.filter((m) => m.includes('collect_new_class_stop')).length).toBe(1);
-    expect(MIGRATIONS.at(-1)).toContain('INSERT INTO collect_new_class_stop (id, cause, at) VALUES (1, NULL, NULL)');
+    expect(MIGRATIONS[170]).toContain('INSERT INTO collect_new_class_stop (id, cause, at) VALUES (1, NULL, NULL)');
   });
 
   it('reads clear on a new database; the first stop stands; a clear stamps its instant', () => {

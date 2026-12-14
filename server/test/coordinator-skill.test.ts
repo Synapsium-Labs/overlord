@@ -134,7 +134,7 @@ const CONTRACT = [
   'This session never unpauses itself. `$REG/coordinator-paused` is the operator’s file; a dispatch refused `paused` is a stop, and the next act is a report, not a retry.',
   'A wave brief is written prose, reviewed like code. The template is the shape; the content is this session’s judgement, and a brief that is missing something the next wave needs is a defect in the ledger.',
   'A `wave-done` is a claim, not a fact. Re-measure it, then submit the fingerprint to `POST /api/runs/:id/advance` and believe the server’s answer over your own.',
-  'This session does not poll in a loop. After a dispatch it ends its turn; mail wakes it.',
+  'This session never polls. It ends a turn once no ready step waits on it; mail wakes it.',
   'One coordinator per program. If `POST /api/runs` answers `claimed-by-another`, stop — another coordinator owns this program.',
   'This session never sends `/clear` to a worker directly, by any route, at any wave. `POST /api/runs/:id/dispatch` is the one writer of that step.',
   'This session allocates the program’s deviation block once, at run-open (`POST /api/ledger/deviations`), and names it in every brief; no worker calls the allocator. Before splitting a wave it reads `GET /api/claims?project=<project>`: two workers on overlapping claims is a defect in this session’s ledger, and a `recentlyLapsed` row on a path the wave uses is its holder’s until it confirms.',
@@ -158,7 +158,7 @@ const CONTRACT = [
   // Fleet disk retention, DR-25 (spec 2026-10-23 §2.7.2, §10). ASCII only, no apostrophe, no quote.
   'A workflow script, a worker brief or a test step never sets `TMPDIR` to a path inside a work tree and never writes scratch inside one: it uses the temp root this session was started with (`TMPDIR`, or `CCRC_SESSION_TMPDIR` where `TMPDIR` has been overridden). Long command output goes to a file there, or through `tail`, never into the work tree. Work, scratch repositories, reports and build output never go under the `projects/` transcript folders of a Claude config dir (`~/.claude*/projects/`): they belong in the workspace or in that temp root. Every test and typecheck runs through `ccrc test -- <command>` (for example `ccrc test -- npx vitest run --maxWorkers=2 test/foo.test.ts` or `ccrc test -- npx tsc --noEmit -p test/tsconfig.tests.json`), which runs it in the fleet test slice and queues heavy runs fleet-wide; never run one bare, and never under a `systemd-run` of your own, which the session hook denies.',
   // Workflow rule, operator ruling 2026-10-25. ASCII only, no apostrophe, no quote.
-  'Workflows are not a default. This session launches a workflow only for short, self-contained work that needs nothing from its own children and finishes in minutes: a review, a verification or an audit, or at least three independent items worth running in parallel. Each such workflow carries a time cap, its agents run at `medium` effort, and its vitest runs pass `--maxWorkers=2`. Nobody uses a workflow for a mechanical edit: a D-number substitution, a PR body edit, a rebase or a re-pin. This session never holds its turn open on anything that waits for its own children: it dispatches, ends its turn, and wakes on mail. Mail to a coordinator is held while it reads busy or waiting, so child mail has sat undelivered for hours behind a background workflow that died still reading busy and behind an operator question left open overnight. While any child is active, this session asks the operator in its closing turn text and ends the turn, never with an AskUserQuestion dialog, which reads waiting and holds every child mail behind it (`POST /api/mail` takes no `operator` recipient), and it never leaves a blocking question open while a child waits. A background workflow that stops, for any reason, is a wake: on its task notification, read the held mail (`GET /api/mail?to=<your id>`) in that turn.',
+  'Workflows are not a default. This session launches a workflow only for short, self-contained work that needs nothing from its own children and finishes in minutes: a review, a verification or an audit, or at least three independent items worth running in parallel. Each such workflow carries a time cap, its agents run at `medium` effort, and its vitest runs pass `--maxWorkers=2`. Nobody uses a workflow for a mechanical edit: a D-number substitution, a PR body edit, a rebase or a re-pin. This session never holds its turn open on anything that waits for its own children: it dispatches each ready step and wakes on mail. Mail to a coordinator is held while it reads busy or waiting, so child mail has sat undelivered for hours behind a background workflow that died still reading busy and behind an operator question left open overnight. While any child is active, this session asks the operator in its closing turn text and ends the turn, never with an AskUserQuestion dialog, which reads waiting and holds every child mail behind it (`POST /api/mail` takes no `operator` recipient), and it never leaves a blocking question open while a child waits. A background workflow that stops, for any reason, is a wake: on its task notification, read the held mail (`GET /api/mail?to=<your id>`) in that turn.',
   // Programme ledgers PL7 (D-7715), operator-approved text. Its two apostrophes are straight, in `operator's` and `spec's`; its two
   // double quotes are escaped here and typed straight in SKILL.md.
   "The operator's own work is on the Waiting-on-you list. As soon as this session can see the operator will be needed, it raises an item with `ccrc-api items raise`, saying what, how and why, and a `decide` item names the option this session recommends and why it beats each alternative, a link to a document is its repository path, which the console opens in the Docs reader, never an artifact page or another document server, and it sets the item blocking only when work has stopped on it. A question this session asks the operator in its closing turn text is raised as an item too. When the operator ticks an item, this session re-measures the result before `ccrc-api items confirm`, and if the result does not hold it returns the item with what it found. A secret never reaches this session: it asks for one with a `secret` item and reads only whether it is set. When the operator approves a spec, this session pins it with `ccrc-api goals pin` and raises an item for each open point in the spec's own \"Waiting on you\" box. Whenever the operator steers, this session rewrites the spec on its ledger PR, records the change with `ccrc-api goals modify`, and marks it with `ccrc-api goals merged` once that PR reads MERGED.",
@@ -622,7 +622,9 @@ describe('the coordinator skill: clause 19, workflows are not a default (operato
   });
 
   it('never holds the turn open on its own children, and cites the hold mechanism in one sentence', () => {
-    expect(CLAUSE_19).toContain('never holds its turn open on anything that waits for its own children: it dispatches, ends its turn, and wakes on mail');
+    // Read from SKILL.md alone (skillFile), not the CONTRACT literal, so putting clause 19's old part back reds it
+    // (review 5919, F2; review 5929, F3).
+    expect(skillFile).toContain('never holds its turn open on anything that waits for its own children: it dispatches each ready step and wakes on mail');
     expect(CLAUSE_19).toContain('Mail to a coordinator is held while it reads busy or waiting');
     // The public repo carries the mechanism, never a session, host or account name.
     expect(CLAUSE_19).not.toMatch(/ccrc-pwa-|quiet-|calm-|clear-mesa|bright-delta/);
@@ -3669,7 +3671,7 @@ describe('the landing route from the repository\'s own rules (landing-order wave
       'Not a stop: a required check red on the head that is the PR\'s own; that goes to the fix-round rule, on route G exactly as on route Q.',
       'A `red-unreachable` whose red is `main`\'s own and already fixed on `main` needs a new head, and this session takes the new-head route itself (D-7588).',
       'It disarms first on route Q and, on every route, turns the PR back into a draft with `gh pr ready <pr> --undo`, then sends a fix round to the owning worker on the `merging → working` edge, in SKILL.md step 6\'s `ejected: new-head:#<pr>` form, which records the base on the advance, for one clean merge of `main` and nothing else, then dispatches a review run whose brief names that merge commit as the change under review; the reviewer still reads the whole diff (reviewer clause 5).',
-      'Show both facts with reads you can type, after one `git fetch origin`: read that one required name on a `main` sha with `gh api --paginate \'repos/{owner}/{repo}/commits/<sha>/check-runs\'` and `gh api --paginate \'repos/{owner}/{repo}/commits/<sha>/status\'`, judged as read 5 judges it: red when a completed run of it concluded other than success, neutral or skipped, or a status of it reads failure or error; passing only when neither is red, none is pending, and a run of it or a success status reports it.',
+      'Show both facts with reads you can type, after one `git fetch origin`: read that one required name on a `main` sha with `gh api --paginate \'repos/{owner}/{repo}/commits/<sha>/check-runs\'` and `gh api --paginate \'repos/{owner}/{repo}/commits/<sha>/status\'`, judged as read 5 judges it, on the newest run of that name only (**The latest attempt decides**, below): red when that run completed with a conclusion other than success, neutral or skipped, or a status of it reads failure or error; passing only when neither is red, none is pending, and that run or a success status reports it.',
       'The red is `main`\'s own when that name reads red on a commit that `git rev-list --first-parent --max-count=20 <handoffCommit>..origin/main` lists, read newest first and stopping at the first red (first parents only, so the branch commits of a PR merged into `main` are never read as `main`\'s own), and it is already fixed on `main` when that name reads passing on `main`\'s current tip (`git rev-parse origin/main`) from a merge-queue run.',
       'A passing read on `main`\'s tip counts only when at least one check run of that name concluded success in a merge-queue run: the check run\'s `check_suite.id`, from the check-runs read, equals the `check_suite_id` of a workflow run on that sha whose `event` reads `merge_group`, from `gh api --paginate \'repos/{owner}/{repo}/actions/runs?head_sha=<sha>\'`.',
       'No other run counts: the fields these reads return cannot tell a scheduled or dispatched full run from a refresh run, and a refresh run runs no test legs yet reports the required summaries green.',
@@ -3678,7 +3680,8 @@ describe('the landing route from the repository\'s own rules (landing-order wave
       'The one rerun the RED bullet allows does not clear a red that is `main`\'s own, and no close and reopen does either: a rerun replays its run\'s original merge commit, which still carries `main`\'s red, and a close and reopen of the PR can race GitHub\'s recompute of the merge ref.',
       'Where you take the route, say so in your turn\'s text with the reads that showed it.',
       '**The latest attempt decides** (D-7546, which amends the strict reading of D-7495).',
-      'The verdict judges the latest attempt of each required name, which is GitHub\'s own merge rule and all read 5 lists: `commits/<sha>/check-runs` with no `filter` answers only the newest run of each name, so a name that failed and then passed on a rerun of the same head reads passing.',
+      'The verdict judges only the latest attempt of each required name, its newest run: of the runs of that name (and App, where the rule names one), read 5 keeps the one with the greatest `started_at`, a run still queued (no `started_at` yet) ranking newest and the higher `id` breaking a tie, so a name that failed and then passed on a rerun of the same head reads passing, and a queued rerun reads pending, never passing.',
+      'The list alone is not enough: `commits/<sha>/check-runs` with no `filter` answers the newest run of each name in each check suite, not on the head, so a head with several suites of one workflow (a push, a close and reopen, a rerun into a new suite) lists every older suite\'s red beside the newest run.',
       'So a red that the one rerun the RED bullet allows turns green is cleared. A red that no rerun reaches, or one still red after that rerun, stays the stop `red-unreachable`.',
       'Before each enqueue, direct merge and re-enqueue, read every attempt as well, with `gh api --paginate \'repos/{owner}/{repo}/commits/<handoffCommit>/check-runs?filter=all\'`, and name in your turn\'s text, apart from the verdict\'s line, each check name of which any completed run concluded other than success, neutral or skipped, or none.',
       'That line is a report: it is never a stop and decides nothing, and a read of it that fails is named as unread and is no stop either.',
@@ -3958,10 +3961,10 @@ describe('landing order wave 5a: §5b names the train-landed proof and the new-h
     expect(prose).toContain('for it the verdict prints `STOP not-at-head: the PR is CLOSED`');
   });
 
-  it('the red arm is the block\'s own, over the latest attempt read 5 lists (D-7495, D-7546)', () => {
+  it('the red arm is the block\'s own, over the newest run runs() keeps per name and App (D-7495, D-7546)', () => {
     expect(block).toContain('elif any($r[]; .status == "completed" and (.conclusion | IN("success", "neutral", "skipped") | not))');
     expect(block, 'read 5 no longer reads the head\'s check runs').toContain('"repos/{owner}/{repo}/commits/$HC/check-runs"');
-    expect(block, 'read 5 now reads every attempt: the prose\'s latest-attempt rule is false').not.toContain('filter=');
+    expect(block, 'read 5\'s check-runs read carries a filter: runs() must rank every run of the list, and ?filter=all belongs to the report line').not.toContain('filter=');
   });
 
   it('no 5a sentence holds a double quote', () => {
@@ -4305,8 +4308,11 @@ describe('landing order wave 5d: the latest attempt decides (D-7546)', () => {
 
   it('states the latest-attempt rule, and keeps the every-attempt read a report line in the turn text, never a stop (D-7546)', () => {
     expect(prose).toContain('**The latest attempt decides** (D-7546, which amends the strict reading of D-7495).');
-    expect(prose).toContain('The verdict judges the latest attempt of each required name, which is GitHub\'s own merge rule and all read 5 lists');
-    expect(prose).toContain('`commits/<sha>/check-runs` with no `filter` answers only the newest run of each name');
+    expect(prose).toContain('The verdict judges only the latest attempt of each required name, its newest run: of the runs');
+    expect(prose, 'the newest-run key is read 5\'s own, not attributed to GitHub').not.toContain('GitHub\'s own merge rule');
+    expect(prose).toContain('read 5 keeps the one with the greatest `started_at`, a run still queued (no `started_at` yet) ranking newest and the higher `id` breaking a tie');
+    expect(prose).toContain('`commits/<sha>/check-runs` with no `filter` answers the newest run of each name in each check suite, not on the head');
+    expect(prose, 'the unfiltered list is not one run per name (D-7546 corrected)').not.toContain('answers only the newest run of each name');
     expect(prose).toContain('So a red that the one rerun the RED bullet allows turns green is cleared. A red that no rerun reaches, or one still red after that rerun, stays the stop `red-unreachable`.');
     expect(prose).toContain('`gh api --paginate \'repos/{owner}/{repo}/commits/<handoffCommit>/check-runs?filter=all\'`');
     expect(prose).toContain('and name in your turn\'s text, apart from the verdict\'s line, each check name of which any completed run concluded other than success, neutral or skipped, or none.');
@@ -4339,7 +4345,8 @@ describe('landing order wave 5d: the latest attempt decides (D-7546)', () => {
   it('no 5d sentence holds a double quote', () => {
     const flatAll = flat(allSkillText);
     for (const s of [
-      '**The latest attempt decides**', 'The verdict judges the latest attempt', 'So a red that the one rerun',
+      '**The latest attempt decides**', 'The verdict judges only the latest attempt', 'The list alone is not enough',
+      'So a red that the one rerun',
       'Before each enqueue, direct merge and re-enqueue, read every attempt', 'That line is a report',
     ]) {
       const from = flatAll.indexOf(s);
@@ -4436,17 +4443,18 @@ describe('landing order wave 5f: the attributed landing writes in both coordinat
   ].join('\n');
   const count = (hay: string, needle: string): number => hay.split(needle).length - 1;
 
-  it('controls: the protected 5b verdict fence is 256 body lines, ends in a line feed and keeps its SHA-256 (the fence control)', async () => {
+  it('controls: the protected 5b verdict fence is 259 body lines, ends in a line feed and keeps its SHA-256 (the fence control)', async () => {
     const { createHash } = await import('node:crypto');
     const at = wl.indexOf('### 5b — The landing route, from the repository\'s own rules');
     expect(at).toBeGreaterThanOrEqual(0);
     const sec = wl.slice(at, wl.indexOf('\n## ', at));
     const body = /```bash\n([\s\S]*?)```/.exec(sec)?.[1] ?? '';
     expect(body.endsWith('\n'), 'the verdict fence lost its trailing line feed').toBe(true);
-    expect(body.split('\n').length - 1, 'the verdict fence changed its line count').toBe(256);
+    expect(body.split('\n').length - 1, 'the verdict fence changed its line count').toBe(259);
     // D-8124 amended the fence once: the route comment's admin-merge sentence and the approval-missing stop line (256 lines, was 254).
+    // Read 5's newest-run fix amended it again: two comment lines and the newest-run line of runs() (259 lines, was 256).
     expect(createHash('sha256').update(body).digest('hex'))
-      .toBe('910acd8e24f088d599a9ce9babfef4a13f72deed446c4f375b878c13a8b2d620');
+      .toBe('f5448263035cddac317b33e872ce97a1e3632bdf866bc048a067891bc30f3764');
     // The new block is outside the fence, the section and its latest-attempt paragraph.
     expect(sec, 'the WRITES block moved into 5b').not.toContain(WRITES_OPEN);
     expect(wl.indexOf(WRITES_OPEN), 'the WRITES block sits after the 5b heading').toBeLessThan(at);

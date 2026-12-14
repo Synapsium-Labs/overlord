@@ -126,6 +126,7 @@ export const SERVER_ITEM_CLASS: Readonly<Record<ItemAction['verb'], StatedClass 
   'untrusted-build': 'O4',
   'disk-lane-stall': 'O5',
   'temp-cleanup-stop': 'O1',
+  'testbox-login-refused': 'O4',
   'end-programme': 'O3',
   'lane-arm': 'raiser-states',
 };
