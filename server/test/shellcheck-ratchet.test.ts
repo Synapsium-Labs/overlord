@@ -63,7 +63,7 @@ const PARSE_STOPPED = new Set(['SC1070', 'SC1072', 'SC1073', 'SC1088', 'SC1089']
 type Finding = { file: string; line: number; code: string; text: string };
 type Pin = { count: number; codes: Record<string, number> };
 type Pins = Record<string, Pin>;
-type Baseline = { shellcheckVersion: string; shellcheckSha256: string; files: Pins };
+type Baseline = { shellcheckVersion: string; shellcheckSha256: string; shellcheckSha256Aarch64: string; files: Pins };
 
 const baseline = JSON.parse(readFileSync(path.join(REPO, BASELINE), 'utf8')) as Baseline;
 
@@ -446,6 +446,9 @@ describe('the baseline and its install', () => {
   it('pins one version and one tarball, and each entry\'s codes add up to its count', () => {
     expect(baseline.shellcheckVersion).toMatch(/^\d+\.\d+\.\d+$/);
     expect(baseline.shellcheckSha256).toMatch(/^[0-9a-f]{64}$/);
+    // The arm64 tarball (`linux.aarch64`) the spot runners install (D-9686), from the same release: its own digest, never the x86_64 one.
+    expect(baseline.shellcheckSha256Aarch64).toMatch(/^[0-9a-f]{64}$/);
+    expect(baseline.shellcheckSha256Aarch64).not.toBe(baseline.shellcheckSha256);
     for (const [key, pin] of Object.entries(baseline.files)) {
       expect(Object.values(pin.codes).reduce((a, b) => a + b, 0), key).toBe(pin.count);
     }
