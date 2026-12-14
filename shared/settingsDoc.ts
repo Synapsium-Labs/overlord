@@ -152,6 +152,9 @@ function fits(entry: SettingEntry, v: unknown): boolean {
   }
 }
 
+/** Whether a value fits an entry's value kind: the export's own check (`compose.ts`) of what a reader answered. */
+export const valueFits = (entry: SettingEntry, v: unknown): boolean => fits(entry, v);
+
 /** The first string under `v` (itself included) that the shared masker counts as a secret, as a path suffix; or null. */
 function secretUnder(v: unknown, at: string): string | null {
   if (typeof v === 'string') return redactCount('docs', v).masked > 0 ? at : null;
