@@ -415,3 +415,38 @@ _held_model_env_to() {   # var wrapper [id] -> var = the env words (each followe
   fi
   return 0
 }
+
+# THE WINDOW A LANE'S SETTINGS STATE (D-9708): the one reader of the window `shared/modelenv.mjs#contextWindowFor` writes into
+# the lane's settings.json, for `_provider_move_fits` and the session window below. rc 0 with var = the stated tokens; rc 1 when
+# nothing states one (no settings file, or no window in it); rc 2 when the settings file stands and cannot be read.
+_lane_stated_window_to() {   # var wrapper -> rc 0 stated | 1 none stated | 2 unreadable
+  local __lw_d __lw_t __lw_re='"CLAUDE_CODE_MAX_CONTEXT_TOKENS"[[:space:]]*:[[:space:]]*"?([0-9]{1,8})"?[[:space:]]*[,}]'
+  printf -v "$1" '%s' ""
+  _cfg_dir_to __lw_d "$2"
+  if [[ -f "$__lw_d/settings.json" ]] && _file_read_to __lw_t "$__lw_d/settings.json"; then
+    [[ "$__lw_t" =~ $__lw_re ]] || return 1
+    printf -v "$1" '%s' "${BASH_REMATCH[1]}"; return 0
+  fi
+  [[ -e "$__lw_d/settings.json" || -L "$__lw_d/settings.json" ]] && return 2
+  return 1
+}
+
+# ONE SESSION'S OWN WINDOW (D-9708). A lane's settings state ONE window, the smallest of every class model's, because Claude
+# Code applies it to every model in a session; so a lane whose Fable or Haiku model holds a smaller window than its Opus model
+# held every Opus session to it, and the renewal thresholds that follow the window fired early (measured 2026-12-14: 272k for
+# a model that promises 500k). The models writer renders, per class and for `default`, the window of the models that carry a
+# session's conversation (its own class model and the subagent's) and the settings fragment that states it
+# (`<lane>.classwindows.tsv`, `shared/modelenv.mjs#classWindowsTsv`). Here the spawn merges that fragment into its one
+# `--settings`, ONLY when it RAISES the window the lane states: a lane with no stated window, an unreadable settings file, an
+# absent or malformed row, or a window not above the lane's composes nothing, so a session never runs below the lane's rule.
+_class_window_compose() {   # id wrapper class launchflags -> CLASSWIN_SPAWN_FLAGS (raised, or the flags as they were); never fails
+  CLASSWIN_SPAWN_FLAGS="$4"
+  local f="$MODEL_ALIASES_DIR/$2.classwindows.tsv" key="${3:-default}" c="" t="" frag="" lane=""
+  [[ -f "$f" && ! -L "$f" ]] || return 0
+  _lane_stated_window_to lane "$2" || return 0
+  while IFS=$'\t' read -r c t frag; do [[ "$c" == "$key" ]] && break; c=""; done < "$f"
+  [[ "$c" == "$key" && "$t" =~ ^[1-9][0-9]{3,7}$ && "$frag" == "{"* && "$frag" != *"'"* ]] || return 0
+  (( 10#$t > 10#$lane )) || return 0
+  _spawn_settings_last "$1" "$4" "$frag" "the session's own window" && CLASSWIN_SPAWN_FLAGS="$SPAWN_SETTINGS_FLAGS"
+  return 0
+}
