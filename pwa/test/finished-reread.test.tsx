@@ -72,6 +72,12 @@
 // on the fallback path, a suspending boundary that hides and shows Show more again), and a page of another programme lands on
 // nothing. The cut-back cases pin the carry kept through a failed page in both its forms and Show more gone once every exposed row
 // is on screen.
+//
+// FIX ROUND 5 (review 5971; tests and the task note only, no product change). F3: S11 and S12, the reviewer's schedules where the
+// rows a cut-back kept stand far above the press count, assert the reads equal the base's at every action (measured by running
+// them on the base's product files, where they go red only on the rows: 150 drawn rows leave at the first page) and that no drawn
+// row leaves the page. They do not assert what a press draws or says while the kept rows stand (review 5971 F4, a known limit).
+// F2: the cases that run longer than about 2 s under load carry an explicit 60 s limit, since vitest's 5 s default timed them out.
 import { afterEach, describe, expect, it } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { Suspense, use, useState, type ReactNode } from 'react';
@@ -346,7 +352,7 @@ describe.each(TRIGGERS)('Finished reread: $name', (trigger) => {
       expect(moreSaid()).not.toBe(READING_MORE);
       expect(moreButton()?.getAttribute('aria-busy')).not.toBe('true');
       expect(low.lowest(), 'no change of the page left fewer than 60 rows').toBeGreaterThanOrEqual(60);
-    });
+    }, 60_000);
   });
 
   describe('edge A: a focused Show more that stays is not moved', () => {
@@ -536,7 +542,7 @@ describe.each(TRIGGERS)('Finished reread: $name', (trigger) => {
       // The final answer: exactly what the new read measured.
       expect(drawnIds(), 'the final rows are the measured ones').toEqual(full);
       expect(said, 'nothing is announced').toEqual([]);
-    });
+    }, 60_000);
 
     it('R6: 120 drawn of 150 held (170 closed): the base\'s reads; on Refresh the carry ends on a page with a cursor, and a run still carried reads nothing', async () => {
       // Review 5896 F4, schedule (e), with 120 drawn rather than all: with every measured row drawn and a cursor left, the base's
@@ -575,7 +581,7 @@ describe.each(TRIGGERS)('Finished reread: $name', (trigger) => {
       expect(exposedIds(latest!), 'the measured 150, then the carried').toEqual([...full.slice(0, 150), ...all.slice(150 - k, 150)]);
       expect(present.missing(), 'no drawn run left at any DOM change').toEqual([]);
       expect(drawnIds()).toEqual(full.slice(0, 120));
-    });
+    }, 60_000);
   });
 
   describe('edge B: the focus when a shrinking reread removes a focused Show more', () => {
@@ -789,7 +795,7 @@ describe('the carry', () => {
     expect(carriedOf(latest!)).toBe(0);
     expect(said, 'nothing is said').toEqual([]);
     expect(document.activeElement, 'the focus stays on Show more, which stays').toBe(more());
-  });
+  }, 60_000);
 
   it('F5 measurement: 70 drawn, a new run on top of 49 old with a next page: no old row leaves (final 71)', async () => {
     const s = await startSixty(LIVE_LEAVES);
@@ -881,7 +887,7 @@ describe.each([
     expect(carriedOf(latest!)).toBe(0);
     expect(said, 'nothing more is said').toEqual([moreShownWords(20)]);
     expect(document.activeElement, 'the focus stays on Show more').toBe(more());
-  });
+  }, 60_000);
 });
 
 describe('F1 control (review 5899): a page read made before the reread is superseded by it', () => {
@@ -912,7 +918,7 @@ describe('F1 control (review 5899): a page read made before the reread is supers
     expect(present.missing()).toEqual([]);
     expect(drawnIds()).toEqual(full.slice(0, 100));
     expect(carriedOf(latest!)).toBe(0);
-  });
+  }, 60_000);
 });
 
 describe('K2 (review 5899): two presses on Refresh while the reread\'s second page is out', () => {
@@ -951,7 +957,7 @@ describe('K2 (review 5899): two presses on Refresh while the reread\'s second pa
     expect(drawnIds()).toEqual(all.slice(0, 60));
     expect(said, 'nothing is said').toEqual([]);
     expect(document.activeElement, 'the focus stays on Show more').toBe(more());
-  });
+  }, 60_000);
 
   it('after the second page fails, a press with every measured row drawn does nothing, as on the base, though carried rows are undrawn', async () => {
     // 60 drawn of 70 held. Refresh: the first page answers 50 with a cursor, 20 are carried, and the auto-load's page fails. The
@@ -1307,7 +1313,7 @@ describe('review 5900: a press that drew carried rows and settled early pages as
       'press 5: 200 drawn, "Reading more finished runs…"', //                                  base: the same
       'press 5, its page lands: 210 drawn, "20 more finished runs shown"', //                  base: the same
     ]);
-  });
+  }, 60_000);
 
   it('the fold closed while the press waits, its page landing, the fold opened: the next page is read at the press the base reads it', async () => {
     const { s, step, trace } = await carried();
@@ -1348,7 +1354,7 @@ describe('review 5900: a press that drew carried rows and settled early pages as
       'press 5: 200 drawn, "Reading more finished runs…"', //                                  base: the same
       'press 5, its page lands: 210 drawn, "20 more finished runs shown"', //                  base: the same
     ]);
-  });
+  }, 60_000);
 });
 
 // REVIEW 5900: THE ROWS A CUT-BACK KEEPS. A run leaves the live frame, so the reread's first page (run 300, then 49 old runs) leaves
@@ -1410,4 +1416,156 @@ describe.each(['before', 'after'] as const)('a page of another programme, answer
     expect(carriedOf(latest!)).toBe(0);
     expect(latest!.closed.kind === 'ok' && latest!.closed.next, 'the new chain\'s cursor').toEqual(cursorAt(B[49]!));
   });
+});
+
+// REVIEW 5971 F3: THE ROWS KEPT FAR ABOVE THE PRESS COUNT (the reviewer's schedules S11 and S12). 300 closed runs, 200 drawn, and the
+// auto-load's read of the fifth page out. A press to 220 waits on it, then Refresh: the new first page carries the 150 runs below
+// it, the stale fifth page lands on nothing, the new second page fails, and Try again's page lands. The press count is cut back to
+// the 50 measured, as the base cuts it, while the 200 rows drawn stay. S12 then settles a second press early: press 3 waits on a
+// page that fails, and Try again's page lands. Each case asserts two things only. The reads equal the base's at every action: the
+// next page's cursor, the finds left unanswered and Show more's busy flag (PAGING, measured by running these cases on the base's
+// product files; a press the base takes is taken here too, or every later read would move by a press). No drawn row leaves the page,
+// since no page proves a run gone, and from the press where the base's rows catch up the rows are the base's. What a press says, and
+// whether it draws a row while `kept` stands above the press count, is not asserted (review 5971 F4, a known limit).
+describe('review 5971: the rows a cut-back kept stay while the reads follow the base\'s press count', () => {
+  const L = range(1300, 1001);
+
+  interface Step { readonly action: string; readonly reads: string; readonly busy: string; readonly pending: number; readonly drawn: number }
+  /** Every drawn id that some DOM change left off the page from the moment this is called (the fold stays open throughout). */
+  function watchLost(): { lost: () => number[] } {
+    const seen = new Set(drawnIds());
+    const lost = new Set<number>();
+    const watch = new MutationObserver(() => {
+      const here = new Set(drawnIds());
+      for (const id of seen) if (!here.has(id)) lost.add(id);
+      for (const id of here) seen.add(id);
+    });
+    watch.observe(document.body, { childList: true, subtree: true });
+    observers.push(watch);
+    return { lost: () => [...lost] };
+  }
+  async function keptAboveShown(): Promise<{ s: Started; step: (action: string) => void; trace: Step[]; lost: () => number[] }> {
+    const s = await start(REFRESH, L.slice(0, 50), cursorAt(L[49]!));
+    for (let n = 0; n < 30 && drawnIds().length < 200; n++) {
+      fireEvent.click(more());
+      await act(async () => {});
+      if (drawnIds().length >= 200) break;
+      while (s.find.pending() > 0) await answerAsFind(s.find.take(), L);
+    }
+    expect(drawnIds()).toEqual(L.slice(0, 200));
+    expect(s.find.nextReads(), 'the fifth page\'s read is out').toEqual([1251, 1201, 1151, 1101]);
+    expect(s.find.pending()).toBe(1);
+    const trace: Step[] = [];
+    let seen = s.find.nextReads().length;
+    const step = (action: string): void => {
+      const reads = s.find.nextReads().slice(seen);
+      seen += reads.length;
+      trace.push({ action, reads: reads.length === 0 ? '-' : reads.join(','), busy: moreButton()?.getAttribute('aria-busy') ?? 'gone',
+        pending: s.find.pending(), drawn: drawnIds().length });
+      expect(drawnIds(), `${action}: the rows drawn are the newest, in order`).toEqual(L.slice(0, drawnIds().length));
+    };
+    const { lost } = watchLost();
+    fireEvent.click(more());
+    await act(async () => {});
+    step('press to 220');
+    await s.reread();
+    step('Refresh');
+    const stale = s.find.take();
+    await answerAsFind(s.find.take(), L);
+    step('the first page lands');
+    expect(carriedOf(latest!), 'the 150 runs below the first page are carried').toBe(150);
+    await answerAsFind(stale, L);
+    step('the stale fifth page lands');
+    await answerFail(s.find.take());
+    step('page 2 fails');
+    fireEvent.click(document.querySelector<HTMLElement>('.prc-fold-body .prc-retry')!);
+    await act(async () => {});
+    step('Try again');
+    await answerAsFind(s.find.take(), L);
+    step('its page lands');
+    return { s, step, trace, lost };
+  }
+  async function pressAndAnswer(s: Started, step: (action: string) => void, action: string): Promise<void> {
+    fireEvent.click(more());
+    await act(async () => {});
+    step(action);
+    while (s.find.pending() > 0) {
+      await answerAsFind(s.find.take(), L);
+      step(`${action}, its page lands`);
+    }
+  }
+  const paging = (trace: readonly Step[]): string[] => trace.map((t) => `${t.action}: reads ${t.reads}, busy ${t.busy}, ${t.pending} out`);
+  const SETTLED_ONCE = [
+    'press to 220: reads -, busy true, 1 out',
+    'Refresh: reads -, busy true, 2 out',
+    'the first page lands: reads 1251, busy true, 1 out',
+    'the stale fifth page lands: reads -, busy true, 1 out',
+    'page 2 fails: reads -, busy false, 0 out',
+    'Try again: reads 1251, busy false, 1 out',
+    'its page lands: reads -, busy false, 0 out',
+  ];
+
+  it('S11: presses after one early settle read the pages the base reads, at its presses, and take no row away', async () => {
+    const { s, step, trace, lost } = await keptAboveShown();
+    for (let n = 1; n <= 12; n++) await pressAndAnswer(s, step, `press ${n}`);
+    expect(paging(trace)).toEqual([
+      ...SETTLED_ONCE,
+      'press 1: reads -, busy false, 0 out',
+      'press 2: reads -, busy false, 0 out',
+      'press 3: reads 1201, busy true, 1 out',
+      'press 3, its page lands: reads -, busy false, 0 out',
+      'press 4: reads -, busy false, 0 out',
+      'press 5: reads 1151, busy false, 1 out',
+      'press 5, its page lands: reads -, busy false, 0 out',
+      'press 6: reads -, busy false, 0 out',
+      'press 7: reads -, busy false, 0 out',
+      'press 8: reads 1101, busy true, 1 out',
+      'press 8, its page lands: reads -, busy false, 0 out',
+      'press 9: reads -, busy false, 0 out',
+      'press 10: reads 1051, busy false, 1 out',
+      'press 10, its page lands: reads -, busy false, 0 out',
+      'press 11: reads -, busy false, 0 out',
+      'press 12: reads -, busy false, 0 out',
+    ]);
+    expect(lost(), 'no page proved a run gone, so no drawn row left the page').toEqual([]);
+    // The base drops to 50 rows at the first page and draws 20 a press from there; from press 9 its rows are these.
+    expect(trace.slice(-4).map((t) => t.drawn), 'press 10 to press 12: the base\'s rows').toEqual([250, 250, 270, 290]);
+  }, 60_000);
+
+  it('S12: a second early settle while the rows kept stand keeps them, and the reads stay the base\'s', async () => {
+    const { s, step, trace, lost } = await keptAboveShown();
+    for (const n of [1, 2]) await pressAndAnswer(s, step, `press ${n}`);
+    fireEvent.click(more());
+    await act(async () => {});
+    step('press 3');
+    await answerFail(s.find.take());
+    step('its page fails');
+    fireEvent.click(document.querySelector<HTMLElement>('.prc-fold-body .prc-retry')!);
+    await act(async () => {});
+    step('Try again');
+    await answerAsFind(s.find.take(), L);
+    step('its page lands');
+    for (let n = 4; n <= 10; n++) await pressAndAnswer(s, step, `press ${n}`);
+    expect(paging(trace)).toEqual([
+      ...SETTLED_ONCE,
+      'press 1: reads -, busy false, 0 out',
+      'press 2: reads -, busy false, 0 out',
+      'press 3: reads 1201, busy true, 1 out',
+      'its page fails: reads -, busy false, 0 out',
+      'Try again: reads 1201, busy false, 1 out',
+      'its page lands: reads -, busy false, 0 out',
+      'press 4: reads -, busy false, 0 out',
+      'press 5: reads -, busy false, 0 out',
+      'press 6: reads 1151, busy true, 1 out',
+      'press 6, its page lands: reads -, busy false, 0 out',
+      'press 7: reads -, busy false, 0 out',
+      'press 8: reads 1101, busy false, 1 out',
+      'press 8, its page lands: reads -, busy false, 0 out',
+      'press 9: reads -, busy false, 0 out',
+      'press 10: reads -, busy false, 0 out',
+    ]);
+    expect(lost(), 'no page proved a run gone, so no drawn row left the page').toEqual([]);
+    // The base drops to 50 rows at the first page; from press 9 its rows are these.
+    expect(trace.slice(-2).map((t) => t.drawn), 'press 9 and press 10: the base\'s rows').toEqual([220, 240]);
+  }, 60_000);
 });
