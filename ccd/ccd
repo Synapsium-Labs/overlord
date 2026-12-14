@@ -467,6 +467,28 @@ _plat_mktemp_d() {   # -> a new temp DIRECTORY, honouring $TMPDIR on both
   if [ "$CCD_OS" = darwin ]; then mktemp -d "${TMPDIR:-/tmp}/ccd.XXXXXXXXXX"; else mktemp -d; fi
 }
 
+# THE SESSION TEMP ROOT, DECIDED ONCE (D-9667). A tmpfs /tmp is RAM: Claude Code's per-directory temp and every task
+# `.output` a session writes would be charged to memory (and the doctor's `disk` row measured a 7 GiB /tmp on a Fedora
+# box). So a top-level session's temp root is one function's answer, asked by the spawn, the residue root, `ccd ws-audit
+# --session-tmp` (the sweep's ask) and the doctor's disk check: `$TMPDIR` when it is set and not empty (it always wins);
+# else `$HOME/.cache/ccrc/tmp` when /tmp is a tmpfs; else /tmp, today's root. It is OUTSIDE `~/.cc-tmp`, whose loose arm
+# collects an unnamed entry after 48 hours, and outside `~/.ccrc`, whose private store has guards of its own.
+# `_plat_session_tmpdir` is pure apart from one measurement: it makes no directory (`_spawn_session_tmpdir` does).
+# `_plat_tmp_is_ram`: rc 0 /tmp is a tmpfs, 1 it is not, 2 it could not be measured. An unmeasured /tmp keeps today's
+# root. Linux only: a Mac's /tmp is a link to the data volume, so it answers 1 without asking.
+_plat_tmp_is_ram() {
+  [ "$CCD_OS" = darwin ] && return 1
+  local t
+  t=$(stat -f -c %T -- /tmp 2>/dev/null) || return 2
+  case "$t" in tmpfs) return 0 ;; '') return 2 ;; *) return 1 ;; esac
+}
+_plat_session_tmpdir() {   # -> the session temp root, on stdout, no newline (a `$( )` reads it)
+  if [ -n "${TMPDIR:-}" ]; then printf '%s' "$TMPDIR"
+  elif _plat_tmp_is_ram; then printf '%s' "$HOME/.cache/ccrc/tmp"
+  else printf '%s' /tmp
+  fi
+}
+
 _plat_mode() {    # <file> -> its permission bits, octal, e.g. 600
   # `%Mp%Lp`, NOT `%Lp` ALONE. `%Lp` is the low NINE bits (user/group/other)
   # and `%Mp` the special nibble (setuid/setgid/sticky); GNU's `%a` prints
@@ -15618,7 +15640,7 @@ cmd_ws_audit() {   # ccd ws-audit --session <id> — read-only about the WORKSPA
   # against a default the remote had deleted (measured, git 2.43).
   # `--reclaim` is the one exception to that: see "WS-AUDIT --RECLAIM" in the RECLAIM region.
   local mode=reap defer=0 _WS_STALE_WORD="" _WS_STALE_DIGEST=""
-  case "${1-}" in --orphans) shift; _ws_orphan_census "$@"; return ;; --orphan-hex) shift; _ws_orphan_audit "$@"; return ;; --retired-uuids) shift; _ws_retired_uuids "$@"; return ;; esac   # DR-16 (D-6628): the orphan census and ladder; temp-root cleanup §4.4: the retired uuids, ccd/lib/disk-retention.sh. All read-only
+  case "${1-}" in --orphans) shift; _ws_orphan_census "$@"; return ;; --orphan-hex) shift; _ws_orphan_audit "$@"; return ;; --retired-uuids) shift; _ws_retired_uuids "$@"; return ;; --session-tmp) [[ $# -eq 1 ]] || die "usage: ccd ws-audit --session-tmp"; printf '%s\n' "$(_plat_session_tmpdir)"; return 0 ;; esac   # DR-16 (D-6628): the orphan census and ladder; temp-root cleanup §4.4: the retired uuids, ccd/lib/disk-retention.sh; D-9667: the session temp root. All read-only
   [[ ( $# -ge 2 && $# -le 8 ) && $1 == --session ]] \
     || { _ws_loose_route "$@"; _WS_LR=$?; (( _WS_LR == 99 )) || return "$_WS_LR"; die "usage: ccd ws-audit --session <id> [--reclaim [--defer-expired] | --expire | --collect]"; }   # the loose arm's two forms ride this line
   if (( $# >= 3 )); then [[ $3 != --expire || ( $# -ne 3 && ( $# -ne 5 || $4 != --child-of ) ) ]] || { local EXPIRE_CHILDOF=''; (( $# == 3 )) || { _child_runid_valid "$5" || die "bad run id"; EXPIRE_CHILDOF=$5; }; _ws_expire_audit "$2"; return; }; [[ $3 != --collect || $# -ne 3 ]] || { _ws_collect_audit "$2"; return; }   # "WS-AUDIT --EXPIRE" and "WS-AUDIT --COLLECT", in their regions
@@ -27615,6 +27637,24 @@ _spawn_mode() {   # id -> `new` or `resume`: what a spawn of the row passes Clau
   f=$(_reg_get "$1" fresh); u=$(_reg_get "$1" uuid); _reg_get_to w "$1" wrapper
   if [[ -n "$f" && "$f" == "$u" ]] || _transcript_absent_all "$u" "$w"; then echo new; else echo resume; fi
 }
+# THE TOP-LEVEL SESSION'S MOVED TEMP ROOT (D-9667), made here, once per spawn, and only when `_plat_session_tmpdir` (the
+# platform layer's one decider) moved it off `${TMPDIR:-/tmp}`: a tmpfs /tmp's session temp lives on disk. rc 0 and the
+# root on stdout, made and private | 1 the decider did not move it, nothing printed and nothing made (every box whose /tmp
+# is not a tmpfs, and every box with a TMPDIR) | 2 it moved it and the root cannot be made a private directory, warned:
+# NEVER A REFUSAL, `_child_tmpdir`'s rc 2 reason (a supervisor restart that died here would leave no session), so the
+# caller spawns with the box's own TMPDIR. NEVER THROUGH A LINK: a link at the root is refused and its target untouched;
+# `chmod -- 0700` is the ownership check, as `_child_tmpdir`'s is. A quote in the path would break the single-quoted splice.
+_spawn_session_tmpdir() {   # id -> rc 0 + root on stdout | 1 not moved | 2 moved, root unusable (warned)
+  local id="$1" root
+  root=$(_plat_session_tmpdir)
+  [[ "$root" != "${TMPDIR:-/tmp}" ]] || return 1
+  if [[ "$root" == *"'"* || -L "$root" ]] || ! mkdir -p -m 0700 -- "$root" 2>/dev/null \
+     || [[ ! -d "$root" ]] || ! chmod -- 0700 "$root" 2>/dev/null; then
+    echo "ccd: warn: $id's session temp root $root could not be made a private directory — spawning with the box's own TMPDIR, so this session's temp stays where /tmp is" >&2
+    return 2
+  fi
+  printf '%s' "$root"
+}
 # @ccd-lib:aliaslaunch — the launch marker `$REG/<id>.aliaslaunch` and the tick's step that fills it (D-8744) live in ccd/lib/model-aliases.sh
 # @ccd-lib:held — a held Anthropic class's launch environment, `_held_model_env_to` (D24), lives in ccd/lib/model-aliases.sh; `_spawn_start` splices it
 _spawn_start() {   # id mode(new|resume) -> creates the tmux session, sets SPAWN_FROMSWAP. NEVER WAITS ON THE TUI.
@@ -28005,8 +28045,9 @@ _spawn_start() {   # id mode(new|resume) -> creates the tmux session, sets SPAWN
   # of its own (only the session-root token below; `ccd-spawn-split.test.ts` pins it).
   # `_child_tmpdir`'s rc 2 has already said on stderr why a child spawns
   # uncontained; the spawn proceeds either way.
-  local tmpenv="" ctmp
+  local tmpenv="" ctmp ctrc
   ctmp=$(_child_tmpdir "$id") && tmpenv="TMPDIR='$ctmp'"
+  ctrc=$?   # 1 = not a child; 2 = a child whose leaf is unusable (it stays uncontained, as it always did)
   # THE OWNER'S DELEGATION SPOOL DIRECTORY (delegation broker wave 3, `_delegation_spool_dir`): made here, once per spawn, for every
   # session and not only a child; a failure has already warned and never refuses the spawn.
   _delegation_spool_dir "$id" || true
@@ -28016,7 +28057,11 @@ _spawn_start() {   # id mode(new|resume) -> creates the tmux session, sets SPAWN
   # D-6636: the session's OWN temp root, exported on both spawn lines (they splice `$resenv`) so an agent that later
   # overrides TMPDIR cannot hide where its temp belongs; the test suite moves its run parent here when TMPDIR is in a
   # work tree. A quote in the path would break the single-quoted splice: such a path is not exported.
-  local sesstmp="${ctmp:-${TMPDIR:-/tmp}}" sesstmpenv=""
+  # D-9667: a TOP-LEVEL session (not a child, whether its leaf is usable or not) on a box whose /tmp is a tmpfs gets the
+  # decider's disk root, both as its own `TMPDIR` (beside `$tmpenv`'s slot, in the env string both spawn lines splice)
+  # and as the session root below. Any other box, and a root that cannot be made, spawn byte for byte as before.
+  local sesstmp="${ctmp:-${TMPDIR:-/tmp}}" sesstmpenv="" movedtmp
+  if (( ctrc == 1 )) && movedtmp=$(_spawn_session_tmpdir "$id"); then sesstmp="$movedtmp"; tmpenv="TMPDIR='$sesstmp'"; fi
   [[ "$sesstmp" == *"'"* ]] || sesstmpenv="CCRC_SESSION_TMPDIR='$sesstmp'"
   resenv="$resenv${adjenv:+ $adjenv}${routeenv:+ $routeenv}${tmpenv:+ $tmpenv}${sesstmpenv:+ $sesstmpenv}${heldenv:+ ${heldenv% }}"
   local launchflags="$rcflag${routeflags:+${rcflag:+ }$routeflags}"
@@ -39434,7 +39479,7 @@ _ws_reclaim_pin_absent_contained() {   # `_ws_reclaim_pin_absent`'s body, run un
 # residue probe below and by `_ws_slug_leftover`; `CCD_RECLAIM_RESIDUE_ROOT` overrides the root for
 # the test harness only.
 _ws_claude_tmpdir() {   # path -> the temp dir Claude Code keys on it, on stdout
-  printf '%s/%s' "${CCD_RECLAIM_RESIDUE_ROOT:-${TMPDIR:-/tmp}/claude-$(id -u)}" "${1//\//-}"
+  printf '%s/%s' "${CCD_RECLAIM_RESIDUE_ROOT:-$(_plat_session_tmpdir)/claude-$(id -u)}" "${1//\//-}"   # D-9667: the box's own temp root, the platform layer's one decider
 }
 
 _ws_reclaim_residue() {   # workdir -> bytes under the harness's path-keyed temp dir for it, 0 when

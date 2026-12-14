@@ -340,9 +340,10 @@ async function venvBoundPassed(ctx) {
 
 /**
  * The filesystem of the box's `/tmp` (D-9598), from the box's own `df -P /tmp` and `mount`, never from the distro or the
- * platform name: the doctor's disk WARN is expected on a leg only when this says tmpfs (session temp is `/tmp`, which
- * is RAM on Fedora). Answers lib.tmpAllowance's `{tmpIsTmpfs, measured, line}`; a probe that fails is an answer that
- * allows nothing and says why, not a throw.
+ * platform name. Since D-9667 it allows nothing: on a tmpfs `/tmp` (RAM on Fedora) session temp lives on disk and the
+ * doctor measures that root, so no leg expects a disk WARN. What it measured is the leg's one log line, and a red that
+ * carries a disk WARN names it. Answers lib.tmpAllowance's `{tmpIsTmpfs, measured, line}`; a probe that fails is an
+ * answer that says why, not a throw.
  */
 async function measureTmpFs(ctx) {
   const df = await probe(ctx, 'df -P /tmp');
@@ -365,8 +366,9 @@ async function measureFileVault(ctx) {
 }
 
 async function assertDoctor(ctx) {
-  // Once per leg, before the doctor runs: its answers decide whether the disk WARN (D-9598) and, on macOS only, the
-  // FileVault WARN (D-9599) are expected. Linux never asks about FileVault: the doctor skips that check there.
+  // Once per leg, before the doctor runs: /tmp's filesystem is logged, and named by a red that carries a disk WARN (no
+  // leg expects one, D-9667); on macOS only, FileVault's answer decides whether the FileVault WARN (D-9599) is expected.
+  // Linux never asks about FileVault: the doctor skips that check there.
   const tmp = await measureTmpFs(ctx);
   say(tmp.line);
   const fileVault = ctx.linux ? null : await measureFileVault(ctx);
@@ -374,7 +376,7 @@ async function assertDoctor(ctx) {
   const run = await probe(ctx, '"$HOME/.local/bin/ccrc" doctor', 5 * MIN);
   writeFileSync(path.join(ctx.args.logs, `doctor-${ctx.args.platform}-${ctx.args.caseName}.log`), `${run.stdout}${run.stderr ? `\n--- stderr ---\n${run.stderr}` : ''}\n--- exit ${run.timedOut ? 'timeout' : run.code} ---\n`);
   if (run.timedOut) return 'doctor did not answer within 5 minutes';
-  const verdict = lib.doctorVerdict(run.code, run.stdout, { tmpIsTmpfs: tmp.tmpIsTmpfs, measured: tmp.measured, fileVaultOff: fileVault?.fileVaultOff === true, fileVaultMeasured: fileVault?.measured ?? '' });
+  const verdict = lib.doctorVerdict(run.code, run.stdout, { measured: tmp.measured, fileVaultOff: fileVault?.fileVaultOff === true, fileVaultMeasured: fileVault?.measured ?? '' });
   return verdict.ok ? null : verdict.reason;
 }
 

@@ -141,6 +141,17 @@ ACCOUNTS_SH="$HOME/.ccrc/accounts.sh"
 # process title to `claude`. Overridable so the harness can name its own fake
 # claude and never be confused by a real one on the box running the suite.
 : "${CCD_TMP_SWEEP_CLAUDE_RE:=(^|/)claude\$|/claude/versions/[^/]+\$}"
+# THE SESSION TEMP ROOT FOLLOWS ccd (D-9667). The timer sets no TMPDIR, and on a box whose /tmp is a tmpfs the sessions'
+# temp lives on disk, under the root `ccd ws-audit --session-tmp` names (the platform layer's one decider). So with
+# neither an explicit root nor a TMPDIR, TMPDIR is read from that answer, BEFORE ROOT is computed: the population root and
+# its "strictly inside /tmp or $TMPDIR" allowance then follow the moved root. A failed ask, an empty answer or one that is
+# not an absolute path keeps today's root. The variable is NOT exported: a child process (mktemp, python) keeps the
+# environment it always had, and the moved root may not exist yet (the first spawn makes it).
+if [ -z "${CCD_TMP_SWEEP_ROOT:-}" ] && [ -z "${TMPDIR:-}" ]; then
+  if _ts_st="$("${CCD_TMP_SWEEP_CCD:-$HOME/.local/bin/ccd}" ws-audit --session-tmp 2>/dev/null)"; then
+    case "$_ts_st" in /?*) TMPDIR="$_ts_st"; export -n TMPDIR ;; esac
+  fi
+fi
 ROOT="${CCD_TMP_SWEEP_ROOT:-${TMPDIR:-/tmp}/claude-$(id -u)}"
 ROOT_LIT="$ROOT"
 UUID_RE='^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'

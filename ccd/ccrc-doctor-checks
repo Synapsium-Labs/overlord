@@ -2855,7 +2855,13 @@ _check_disk() {
   fi
 
   # Resolve every template to (label, path) pairs, in table order.
-  local row label tmpl path tmpdir="${TMPDIR:-/tmp}"
+  # D-9667: the temp template resolves through the platform layer's ONE decider (`_plat_session_tmpdir`, in ccrc, which
+  # sources this file), so on a box whose /tmp is a tmpfs the check measures the disk root session temp lives on, and
+  # the literal `/tmp` template is skipped: no session temp lives in RAM there, and its 10 GiB floor read a small tmpfs
+  # as a WARN. A set TMPDIR still wins. The table's strings stay equal to L0's (`disk-twins.test.ts`).
+  local row label tmpl path tmpdir ram=1
+  tmpdir="$(_plat_session_tmpdir)"
+  _plat_tmp_is_ram && ram=0
   local -a pairs=()
   local -a fields
   for row in "${_DR_DISK_WORK_ROOTS[@]}"; do
@@ -2868,6 +2874,7 @@ _check_disk() {
         done <<< "$cfgdirs"
         continue
       fi
+      [ "$tmpl" = /tmp ] && [ "$ram" -eq 0 ] && continue
       path="${tmpl//'${TMPDIR:-/tmp}'/$tmpdir}"
       path="${path//'${HOME}'/$HOME}"
       pairs+=("$label|$path")

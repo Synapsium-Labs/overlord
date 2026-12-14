@@ -10,7 +10,8 @@
 //     first-question time, the console URL, the tunnel line, a sign-in that did not take);
 //   - parseEnvFile / parseArgs: the env files the scripts write and the driver's own argument list;
 //   - doctorVerdict, isRunning, sessionIdOf, setupOpen: what the box's own answers must say; fix round 3 added
-//     tmpFsType and tmpAllowance (the measured filesystem of /tmp, which alone allows the doctor's disk WARN, D-9598),
+//     tmpFsType and tmpAllowance (the measured filesystem of /tmp, a log line and what a red names; D-9598 had it allow the
+//     doctor's disk WARN on a tmpfs, and D-9667 took that allowance away: session temp is on disk there),
 //     and fileVaultState and fileVaultAllowance (a macOS leg's `fdesetup status`, which alone allows the doctor's
 //     "FileVault is Off" WARN, D-9599, call 5168);
 //   - tunnelArgv, consolePort: the tunnel the finish printed, checked and turned into an argv;
@@ -240,17 +241,10 @@ export function parseArgs(argv) {
  *     `~/.cc-secrets`, is the operator's own question. No fresh box can answer it, and the doctor does not guess, so
  *     every Linux leg prints this WARN; on macOS the check SKIPs (a provider's snapshots are a Linux box's question), and
  *     the name stays in the set only so that a box which does print it is not a red.
- * `disk` is not in this set: it is expected only on a leg whose `/tmp` was measured to be a tmpfs (see `doctorVerdict`).
+ * `disk` is in no leg's set (D-9667, closing D-9598's allowance): on a box whose `/tmp` is a tmpfs, session temp lives on
+ * disk and the doctor measures that root, not `/tmp`, so no leg expects a `WARN disk:` line any more.
  */
 const EXPECTED_WARNS = new Set(['gh_auth', 'approval-key-colocated', 'snapshot-posture']);
-
-/**
- * The doctor's per-mount disk line for `/tmp` itself: `<n> GiB free on /tmp (<labels>), …`. Only this shape is the true
- * "getting tight" that D-9598 rules on. It is not `/var/tmp`, `/tmpfs-data` or `/tmp/x`, and it is not the combined
- * UNKNOWN line (`df printed nothing this check could read for home (…), claude-tmp (/tmp/claude-1000), …`), which names
- * paths under `/tmp` too and can hide an unreadable home root.
- */
-const FREE_ON_TMP = / free on \/tmp \(/;
 
 /**
  * The doctor's darwin FileVault WARN when the disk is unencrypted (`_check_filevault`, ccd/ccrc-doctor-checks):
@@ -264,26 +258,23 @@ const FILEVAULT_OFF_WARN = /^WARN filevault: FileVault is Off, so the secrets st
  * Doctor's verdict: ok only when it exited 0, `WARN gh_auth:` appears, and every other `WARN <name>:` is in EXPECTED_WARNS. `reason` lists the
  * offending lines (doctor's own verdict lines start at column 0: `PASS|WARN|FAIL|SKIP <name>: …`).
  *
- * The optional third argument carries what the driver measured of the leg, and each field allows one WARN:
- *   - `{ tmpIsTmpfs, measured }` is the leg's `/tmp` (`tmpAllowance`). A `WARN disk:` line is allowed only when
- *     `tmpIsTmpfs === true` AND it is the doctor's `<n> GiB free on /tmp (` line (D-9598): session temp is `/tmp`,
- *     which is RAM on Fedora, so the doctor's "getting tight" is TRUE there.
- *     Fedora's done-when 3 is not met by this allowance: the leg only stops failing on a warning that is correct.
- *     The product follow-up (on a tmpfs `/tmp`, session temp moves to a disk-backed root) is owed and is NOT built here.
+ * No `WARN disk:` line is allowed, on any leg (D-9667): D-9598 allowed it on a leg whose `/tmp` was a tmpfs, because
+ * session temp WAS `/tmp` there; session temp now lives on disk on such a box and the doctor measures that root, so a
+ * disk WARN is a real finding. `{ measured }` (`tmpAllowance`, the leg's `/tmp` as the box measured it) is only added to
+ * a red that carries a disk WARN, so it names what was measured. The optional third argument also carries:
  *   - `{ fileVaultOff, fileVaultMeasured }` is a macOS leg's FileVault (`fileVaultAllowance`). A `WARN filevault:` line
  *     is allowed only when `fileVaultOff === true` AND it is the "FileVault is Off, so the secrets stored in" line
  *     (D-9599, call 5168): hosted macOS runners run with FileVault off. Every other filevault WARN stays unexpected,
  *     and on Linux the driver does not ask, so any filevault WARN there is unexpected.
- * With no third argument, with anything but `true`, and for any other line of the two checks (another mount, the UNKNOWN
- * line for roots df could not read, the other filevault shapes), the WARN stays unexpected; `measured` or
- * `fileVaultMeasured` (what the probe saw, or why it failed) is then added as a reason of its own, so a red names what
- * was measured.
+ * With no third argument, with anything but `true`, and for any other line of the filevault check (the other filevault
+ * shapes), the WARN stays unexpected; `measured` or `fileVaultMeasured` (what the probe saw, or why it failed) is then
+ * added as a reason of its own, so a red names what was measured.
  *
  * @param {number} exitCode
  * @param {string} text
- * @param {{ tmpIsTmpfs?: boolean | null, measured?: string, fileVaultOff?: boolean | null, fileVaultMeasured?: string }} [allow]
+ * @param {{ measured?: string, fileVaultOff?: boolean | null, fileVaultMeasured?: string }} [allow]
  */
-export function doctorVerdict(exitCode, text, { tmpIsTmpfs = false, measured = '', fileVaultOff = false, fileVaultMeasured = '' } = {}) {
+export function doctorVerdict(exitCode, text, { measured = '', fileVaultOff = false, fileVaultMeasured = '' } = {}) {
   const lines = stripAnsi(text).split('\n');
   const warns = [];
   const fails = [];
@@ -293,7 +284,6 @@ export function doctorVerdict(exitCode, text, { tmpIsTmpfs = false, measured = '
     (m[1] === 'WARN' ? warns : fails).push({ name: m[2], line: line.trim() });
   }
   const allowed = (w) => EXPECTED_WARNS.has(w.name)
-    || (w.name === 'disk' && tmpIsTmpfs === true && FREE_ON_TMP.test(w.line))
     || (w.name === 'filevault' && fileVaultOff === true && FILEVAULT_OFF_WARN.test(w.line));
   const reasons = [];
   if (exitCode !== 0) reasons.push(`doctor exited ${exitCode}`);
@@ -339,21 +329,22 @@ export function tmpFsType(dfText, mountText) {
 }
 
 /**
- * What a `tmpFsType` answer allows the doctor verdict, and the sentences that say so: `tmpIsTmpfs` is true only for a
+ * What a `tmpFsType` answer says of the leg's `/tmp`, and the sentences that say so: `tmpIsTmpfs` is true only for a
  * measured `tmpfs`; `measured` is the sentence a red adds; `line` is the driver's one log line (its `drive: ` prefix is
- * added by the caller).
+ * added by the caller). Since D-9667 it allows nothing: no leg expects a disk WARN, so the line says that, and on a
+ * tmpfs says why (session temp is on disk there).
  *
  * @param {{ type: string | null, reason: string }} fsType
  */
 export function tmpAllowance(fsType) {
   if (fsType.type === 'tmpfs') {
-    return { tmpIsTmpfs: true, measured: '/tmp is tmpfs', line: "/tmp is tmpfs, so the doctor's disk WARN is expected (D-9598)" };
+    return { tmpIsTmpfs: true, measured: '/tmp is tmpfs', line: '/tmp is tmpfs; session temp is on disk (D-9667), so no disk WARN is expected' };
   }
   if (fsType.type === null) {
     const measured = `the filesystem of /tmp could not be measured: ${fsType.reason}`;
-    return { tmpIsTmpfs: false, measured, line: `${measured}, so the doctor's disk WARN is not expected (D-9598)` };
+    return { tmpIsTmpfs: false, measured, line: `${measured}; no disk WARN is expected (D-9667)` };
   }
-  return { tmpIsTmpfs: false, measured: `/tmp is ${fsType.type}`, line: `/tmp is ${fsType.type}, not tmpfs, so the doctor's disk WARN is not expected (D-9598)` };
+  return { tmpIsTmpfs: false, measured: `/tmp is ${fsType.type}`, line: `/tmp is ${fsType.type}, not tmpfs, so no disk WARN is expected (D-9667)` };
 }
 
 /**

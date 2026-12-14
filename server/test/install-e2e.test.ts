@@ -6,8 +6,8 @@
 //   - serve-release.sh: its argument refusals only (a build needs a release build);
 //   - the stub installer's URL fallback, with a stub `curl` first on PATH;
 //   - static pins over boot-linux.sh, macos-user.sh and the three Containerfiles: the lines the legs depend on;
-//   - fix round 3 (D-9597, D-9598): the doctor verdict's expected WARNs and its tmpfs-only disk allowance (only the
-//     "<n> GiB free on /tmp (" line, only when the leg measured /tmp as a tmpfs), the /tmp filesystem parser
+//   - fix round 3 (D-9597, D-9598; D-9667): the doctor verdict's expected WARNs (D-9598's tmpfs-only disk allowance is
+//     gone: session temp lives on disk on a tmpfs box, so no leg expects a disk WARN), the /tmp filesystem parser
 //     (`tmpFsType`, `tmpAllowance`), the ssh argv of both platforms (`sshBoxArgv`), the static pins over macos-user.sh's
 //     ssh login (RUNNER_TEMP refusal, key, authorized_keys, sshd, config, proof, Intel node check) and over drive.mjs
 //     (`boxCommand`, the `--user-env` keys, `measureTmpFs` before the doctor, no `sudo -iu` anywhere);
@@ -744,25 +744,22 @@ describe('the install driver: lib.mjs', () => {
       expect(other.reason).not.toContain('WARN snapshot-posture:');
     });
 
-    // Fix round 3 (D-9598): the WARN is true when session temp is RAM, so it is expected only on a leg whose /tmp was
-    // measured to be a tmpfs.
+    // D-9667 (closing D-9598's allowance): session temp lives on disk on a box whose /tmp is a tmpfs, and the doctor
+    // measures that root, so a disk WARN is expected on NO leg, a tmpfs one included. D-9598 had allowed the
+    // "<n> GiB free on /tmp (" line there, because session temp was RAM.
     const DISK_TMP = 'WARN disk: 7 GiB free on /tmp (claude-tmp), 0% of bytes and 0% of inodes used — getting tight (a ccd workspace is a full clone, and every deploy leaves another ~/ccrc-backups/<ts>/)\n';
-    it('a disk WARN naming /tmp is expected only when the leg measured /tmp as a tmpfs (D-9598)', () => {
-      expect(lib.doctorVerdict(0, ok + DISK_TMP, { tmpIsTmpfs: true })).toMatchObject({ ok: true, reason: '', warnNames: ['disk', 'gh_auth'] });
-    });
     it.each([
       ['no third argument', undefined],
       ['an empty object', {}],
-      ['tmpIsTmpfs false', { tmpIsTmpfs: false }],
-      ['tmpIsTmpfs null (the probe failed)', { tmpIsTmpfs: null }],
-      ['a truthy word that is not true', { tmpIsTmpfs: 'tmpfs' as never }],
+      ['a leg that measured /tmp as a tmpfs (D-9598 allowed it; D-9667 does not)', { tmpIsTmpfs: true, measured: '/tmp is tmpfs' } as never],
+      ['tmpIsTmpfs false', { tmpIsTmpfs: false } as never],
+      ['tmpIsTmpfs null (the probe failed)', { tmpIsTmpfs: null } as never],
     ])('a disk WARN naming /tmp is unexpected with %s', (_name, allow) => {
       const v = lib.doctorVerdict(0, ok + DISK_TMP, allow);
       expect(v.ok).toBe(false);
       expect(v.reason).toContain('unexpected warning: WARN disk: 7 GiB free on /tmp');
     });
-    // Review fix M1: only the doctor's per-mount "<n> GiB free on /tmp (" line is the true "getting tight" that D-9598
-    // rules on. The combined UNKNOWN line names session-temp paths under /tmp too, and can hide an unreadable home root.
+    // Every other disk WARN is unexpected too (the other mounts, the UNKNOWN line), tmpfs leg or not.
     it.each([
       ['the root', 'WARN disk: 7 GiB free on / (home, claude-tmp), 40% of bytes and 1% of inodes used — getting tight (a ccd workspace)'],
       ['another mount', 'WARN disk: 9 GiB free on /mnt/data (home), 80% of bytes and 1% of inodes used — getting tight'],
@@ -772,25 +769,24 @@ describe('the install driver: lib.mjs', () => {
       ['no path at all', 'WARN disk: df printed nothing this check could read'],
       ['the UNKNOWN line, which names a session-temp path under /tmp and an unreadable home', 'WARN disk: df printed nothing this check could read for home (/home/e2e-user), claude-tmp (/tmp/claude-1000), so free space was never measured there'],
       ['the UNKNOWN line for /tmp itself', 'WARN disk: df printed nothing this check could read for claude-tmp (/tmp), so free space was never measured there'],
-    ])('even on a tmpfs leg a disk WARN that is not the "free on /tmp (" line is unexpected: %s', (_name, line) => {
-      const v = lib.doctorVerdict(0, `${ok}${line}\n`, { tmpIsTmpfs: true });
+    ])('a disk WARN that is not the "free on /tmp (" line is unexpected too: %s', (_name, line) => {
+      const v = lib.doctorVerdict(0, `${ok}${line}\n`, { measured: '/tmp is tmpfs' });
       expect(v.ok).toBe(false);
       expect(v.reason).toContain(`unexpected warning: ${line}`);
     });
-    it('a failed probe or a disk-backed /tmp adds what was measured beside the unexpected disk WARN, and only then', () => {
-      const failed = lib.doctorVerdict(0, ok + DISK_TMP, { tmpIsTmpfs: false, measured: 'the filesystem of /tmp could not be measured: df -P /tmp exited 255' });
-      expect(failed.ok).toBe(false);
-      expect(failed.reason).toContain('unexpected warning: WARN disk:');
-      expect(failed.reason).toContain('the filesystem of /tmp could not be measured: df -P /tmp exited 255');
-      // nothing to add when the WARN is allowed, or when no disk WARN stands
-      expect(lib.doctorVerdict(0, ok + DISK_TMP, { tmpIsTmpfs: true, measured: '/tmp is tmpfs' }).reason).toBe('');
-      expect(lib.doctorVerdict(0, ok, { tmpIsTmpfs: false, measured: 'x was measured' }).reason).toBe('');
+    it('what the leg measured of /tmp is added beside an unexpected disk WARN, and only then', () => {
+      const red = lib.doctorVerdict(0, ok + DISK_TMP, { measured: 'the filesystem of /tmp could not be measured: df -P /tmp exited 255' });
+      expect(red.ok).toBe(false);
+      expect(red.reason).toContain('unexpected warning: WARN disk:');
+      expect(red.reason).toContain('what was measured of /tmp: the filesystem of /tmp could not be measured: df -P /tmp exited 255');
+      // nothing to add when no disk WARN stands
+      expect(lib.doctorVerdict(0, ok, { measured: '/tmp is tmpfs' }).reason).toBe('');
     });
-    it('the other verdict rules are unchanged by the allowance: a FAIL disk line, a failing exit and a missing gh_auth still stand', () => {
-      const failDisk = lib.doctorVerdict(1, ok + 'FAIL disk: 1024 MiB free on /tmp (claude-tmp), 90% of bytes used — past the FAIL line\n', { tmpIsTmpfs: true });
+    it('the other verdict rules are unchanged: a FAIL disk line, a failing exit and a missing gh_auth still stand', () => {
+      const failDisk = lib.doctorVerdict(1, ok + 'FAIL disk: 1024 MiB free on /tmp (claude-tmp), 90% of bytes used — past the FAIL line\n');
       expect(failDisk.ok).toBe(false);
       expect(failDisk.reason).toContain('failing check: FAIL disk:');
-      expect(lib.doctorVerdict(0, lines('PASS tmux: ok', DISK_TMP.trim()), { tmpIsTmpfs: true }).reason).toContain('gh_auth');
+      expect(lib.doctorVerdict(0, lines('PASS tmux: ok', 'PASS disk: 90 GiB free on /home/e2e-user (home), 3% of bytes and 0% of inodes used')).reason).toContain('gh_auth');
     });
     // Fix round 3 addendum (D-9599, call 5168): hosted macOS runners run with FileVault off, so the doctor's darwin check
     // WARNs there. The driver allows that one WARN only when it read `fdesetup status` on the leg and the first line was
@@ -811,7 +807,7 @@ describe('the install driver: lib.mjs', () => {
       ['fileVaultOff false', { fileVaultOff: false }],
       ['fileVaultOff null (the probe failed)', { fileVaultOff: null }],
       ['a truthy word that is not true', { fileVaultOff: 'Off' as never }],
-      ['only the tmpfs flag', { tmpIsTmpfs: true }],
+      ['only the tmpfs flag (no longer an option at all)', { tmpIsTmpfs: true } as never],
     ])('the Off filevault WARN is unexpected with %s', (_name, allow) => {
       const v = lib.doctorVerdict(0, ok + FV_OFF, allow);
       expect(v.ok).toBe(false);
@@ -822,10 +818,11 @@ describe('the install driver: lib.mjs', () => {
       expect(v.ok).toBe(false);
       expect(v.reason).toContain(`unexpected warning: ${line}`);
     });
-    it('the two allowances are separate: Off does not allow the disk WARN, and tmpfs does not allow the filevault WARN', () => {
+    it('the filevault allowance does not reach the disk WARN, and a tmpfs leg does not allow the filevault WARN', () => {
       expect(lib.doctorVerdict(0, ok + DISK_TMP, { fileVaultOff: true }).ok).toBe(false);
-      expect(lib.doctorVerdict(0, ok + FV_OFF, { tmpIsTmpfs: true }).ok).toBe(false);
-      expect(lib.doctorVerdict(0, ok + DISK_TMP + FV_OFF, { tmpIsTmpfs: true, fileVaultOff: true })).toMatchObject({ ok: true, reason: '' });
+      expect(lib.doctorVerdict(0, ok + FV_OFF, { measured: '/tmp is tmpfs' } as never).ok).toBe(false);
+      expect(lib.doctorVerdict(0, ok + DISK_TMP + FV_OFF, { fileVaultOff: true }).ok).toBe(false);
+      expect(lib.doctorVerdict(0, ok + FV_OFF, { fileVaultOff: true })).toMatchObject({ ok: true, reason: '' });
     });
     it('what the leg measured of FileVault is added beside an unexpected filevault WARN, and only then', () => {
       const failed = lib.doctorVerdict(0, ok + FV_OFF, { fileVaultOff: false, fileVaultMeasured: 'the state of FileVault could not be measured: fdesetup status exited 1' });
@@ -839,11 +836,13 @@ describe('the install driver: lib.mjs', () => {
       expect(source).toContain('D-9599');
       expect(source).toContain('call 5168');
     });
-    it('lib.mjs says why the two warnings are expected, citing D-9597 and D-9598', () => {
+    it('lib.mjs says why the snapshot warning is expected (D-9597) and why no disk warning is (D-9667, closing D-9598)', () => {
       const source = text('lib.mjs');
       expect(source).toContain('D-9597');
       expect(source).toContain('D-9598');
-      expect(source).toMatch(/Fedora's done-when 3 is not met by this allowance/);
+      expect(source).toContain('D-9667');
+      expect(source).not.toMatch(/Fedora's done-when 3 is not met by this allowance/);
+      expect(source, 'the disk allowance is gone: no per-mount line shape is read any more').not.toContain('FREE_ON_TMP');
       // Review fix M3: the snapshot check is measured on the Linux legs; on macOS it SKIPs.
       expect(source).toContain('every Linux leg prints this WARN');
       expect(source).not.toMatch(/every leg prints/);
@@ -911,21 +910,21 @@ describe('the install driver: lib.mjs', () => {
       expect(lib.tmpFsType(undefined as never, null as never).reason).not.toBe('');
     });
 
-    it('tmpAllowance: only a measured tmpfs allows the disk WARN, and every answer says what was measured', () => {
+    it('tmpAllowance: the leg\'s log line (D-9667) says no disk WARN is expected on any /tmp, and every answer says what was measured', () => {
       expect(lib.tmpAllowance({ type: 'tmpfs', reason: '' })).toEqual({
         tmpIsTmpfs: true,
         measured: '/tmp is tmpfs',
-        line: "/tmp is tmpfs, so the doctor's disk WARN is expected (D-9598)",
+        line: '/tmp is tmpfs; session temp is on disk (D-9667), so no disk WARN is expected',
       });
       const ext4 = lib.tmpAllowance({ type: 'ext4', reason: '' });
       expect(ext4.tmpIsTmpfs).toBe(false);
       expect(ext4.measured).toBe('/tmp is ext4');
-      expect(ext4.line).toBe("/tmp is ext4, not tmpfs, so the doctor's disk WARN is not expected (D-9598)");
+      expect(ext4.line).toBe('/tmp is ext4, not tmpfs, so no disk WARN is expected (D-9667)');
       const failed = lib.tmpAllowance({ type: null, reason: 'df -P /tmp exited 255' });
       expect(failed.tmpIsTmpfs).toBe(false);
       expect(failed.measured).toBe('the filesystem of /tmp could not be measured: df -P /tmp exited 255');
       expect(failed.line).toContain('df -P /tmp exited 255');
-      expect(failed.line).toContain('not expected');
+      expect(failed.line).toContain('no disk WARN is expected');
     });
   });
 
@@ -1354,7 +1353,7 @@ describe('the install driver: lib.mjs', () => {
       expect(source).toContain("readEnv(args.bootEnv, ['E2E_SSH_CONFIG', 'E2E_SSH_HOST', 'E2E_HOST_ADDR', 'E2E_VETH'], 'boot')");
     });
 
-    it('fix round 3 (D-9598): /tmp\'s filesystem is measured once, before the doctor runs, logged, and its allowance reaches doctorVerdict', () => {
+    it('fix round 3 (D-9598, D-9667): /tmp\'s filesystem is measured once, before the doctor runs, logged, and only what was measured reaches doctorVerdict (no allowance)', () => {
       const source = text('drive.mjs');
       const start = source.indexOf('async function assertDoctor');
       expect(start).toBeGreaterThan(-1);
@@ -1362,7 +1361,8 @@ describe('the install driver: lib.mjs', () => {
       const measure = body.indexOf('measureTmpFs(ctx)');
       expect(measure).toBeGreaterThan(-1);
       expect(measure).toBeLessThan(body.indexOf('doctor\', 5 * MIN)'));
-      expect(body).toMatch(/lib\.doctorVerdict\(run\.code, run\.stdout, \{ tmpIsTmpfs: \w+\.tmpIsTmpfs, measured: \w+\.measured, [^}]*\}\)/);
+      expect(body).toMatch(/lib\.doctorVerdict\(run\.code, run\.stdout, \{ measured: \w+\.measured, [^}]*\}\)/);
+      expect(body, 'no leg allows the disk WARN (D-9667)').not.toContain('tmpIsTmpfs');
       expect(body).toMatch(/say\(\w+\.line\)/);
       // the measurement is the box's own df and mount, read through lib.tmpFsType, never decided from a name
       const fn = source.slice(source.indexOf('async function measureTmpFs'), start);

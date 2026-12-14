@@ -494,6 +494,28 @@ _plat_mktemp_d() {   # -> a new temp DIRECTORY, honouring $TMPDIR on both
   if [ "$CCD_OS" = darwin ]; then mktemp -d "${TMPDIR:-/tmp}/ccd.XXXXXXXXXX"; else mktemp -d; fi
 }
 
+# THE SESSION TEMP ROOT, DECIDED ONCE (D-9667). A tmpfs /tmp is RAM: Claude Code's per-directory temp and every task
+# `.output` a session writes would be charged to memory (and the doctor's `disk` row measured a 7 GiB /tmp on a Fedora
+# box). So a top-level session's temp root is one function's answer, asked by the spawn, the residue root, `ccd ws-audit
+# --session-tmp` (the sweep's ask) and the doctor's disk check: `$TMPDIR` when it is set and not empty (it always wins);
+# else `$HOME/.cache/ccrc/tmp` when /tmp is a tmpfs; else /tmp, today's root. It is OUTSIDE `~/.cc-tmp`, whose loose arm
+# collects an unnamed entry after 48 hours, and outside `~/.ccrc`, whose private store has guards of its own.
+# `_plat_session_tmpdir` is pure apart from one measurement: it makes no directory (`_spawn_session_tmpdir` does).
+# `_plat_tmp_is_ram`: rc 0 /tmp is a tmpfs, 1 it is not, 2 it could not be measured. An unmeasured /tmp keeps today's
+# root. Linux only: a Mac's /tmp is a link to the data volume, so it answers 1 without asking.
+_plat_tmp_is_ram() {
+  [ "$CCD_OS" = darwin ] && return 1
+  local t
+  t=$(stat -f -c %T -- /tmp 2>/dev/null) || return 2
+  case "$t" in tmpfs) return 0 ;; '') return 2 ;; *) return 1 ;; esac
+}
+_plat_session_tmpdir() {   # -> the session temp root, on stdout, no newline (a `$( )` reads it)
+  if [ -n "${TMPDIR:-}" ]; then printf '%s' "$TMPDIR"
+  elif _plat_tmp_is_ram; then printf '%s' "$HOME/.cache/ccrc/tmp"
+  else printf '%s' /tmp
+  fi
+}
+
 _plat_mode() {    # <file> -> its permission bits, octal, e.g. 600
   # `%Mp%Lp`, NOT `%Lp` ALONE. `%Lp` is the low NINE bits (user/group/other)
   # and `%Mp` the special nibble (setuid/setgid/sticky); GNU's `%a` prints
