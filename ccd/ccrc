@@ -1099,8 +1099,8 @@ _svc_desktop_refusal() {   # <domain> <plist> [<the job file the caller will rep
       *"$__line"*) ;;
       *) case "${__f##*/}" in   # the real verb per job kind (review 5936 F7)
            app.ccrc.session.*.plist) __how="${__f##*/app.ccrc.session.}"; __how="ccd stop ${__how%.plist}" ;;
-           app.ccrc.ccrc.plist|app.ccrc.ccrc-agent.plist)   # an install excludes its own file (D-9669, review 5951 F13)
-             __how="reinstall the version this box runs (ccrc update --to <the version ccrc version prints> --downgrade --force), which rewrites its own role's job file for $1 (the console's on a server or both box, the agent's on a fleet box); a fleet-role install is still refused by the console's file, and a console install by the agent's, which ccrc uninstall takes away" ;;
+           # an install excludes its own file (D-9669, review 5951 F13)
+           app.ccrc.ccrc.plist|app.ccrc.ccrc-agent.plist) __how="reinstall the version this box runs (ccrc update --to <the version ccrc version prints> --downgrade --force), which rewrites its own role's job file for $1 (the console's on a server or both box, the agent's on a fleet box); a fleet-role install is still refused by the console's file, and a console install by the agent's, which ccrc uninstall takes away" ;;
            *) __how="no command does, so delete $__f" ;;
          esac
          _SVC_REFUSED_WHY="$2 was not started in $1: $__f admits the desktop, and a desktop login would load it into gui/$UID while this box ran its jobs in $1. Log in at this Mac's desktop (launchd then loads that job in gui/$UID), or take that job file away: $__how"
