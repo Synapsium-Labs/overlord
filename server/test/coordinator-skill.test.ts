@@ -3671,7 +3671,7 @@ describe('the landing route from the repository\'s own rules (landing-order wave
       'Not a stop: a required check red on the head that is the PR\'s own; that goes to the fix-round rule, on route G exactly as on route Q.',
       'A `red-unreachable` whose red is `main`\'s own and already fixed on `main` needs a new head, and this session takes the new-head route itself (D-7588).',
       'It disarms first on route Q and, on every route, turns the PR back into a draft with `gh pr ready <pr> --undo`, then sends a fix round to the owning worker on the `merging → working` edge, in SKILL.md step 6\'s `ejected: new-head:#<pr>` form, which records the base on the advance, for one clean merge of `main` and nothing else, then dispatches a review run whose brief names that merge commit as the change under review; the reviewer still reads the whole diff (reviewer clause 5).',
-      'Show both facts with reads you can type, after one `git fetch origin`: read that one required name on a `main` sha with `gh api --paginate \'repos/{owner}/{repo}/commits/<sha>/check-runs\'` and `gh api --paginate \'repos/{owner}/{repo}/commits/<sha>/status\'`, judged as read 5 judges it: red when a completed run of it concluded other than success, neutral or skipped, or a status of it reads failure or error; passing only when neither is red, none is pending, and a run of it or a success status reports it.',
+      'Show both facts with reads you can type, after one `git fetch origin`: read that one required name on a `main` sha with `gh api --paginate \'repos/{owner}/{repo}/commits/<sha>/check-runs\'` and `gh api --paginate \'repos/{owner}/{repo}/commits/<sha>/status\'`, judged as read 5 judges it, on the newest run of that name only (**The latest attempt decides**, below): red when that run completed with a conclusion other than success, neutral or skipped, or a status of it reads failure or error; passing only when neither is red, none is pending, and that run or a success status reports it.',
       'The red is `main`\'s own when that name reads red on a commit that `git rev-list --first-parent --max-count=20 <handoffCommit>..origin/main` lists, read newest first and stopping at the first red (first parents only, so the branch commits of a PR merged into `main` are never read as `main`\'s own), and it is already fixed on `main` when that name reads passing on `main`\'s current tip (`git rev-parse origin/main`) from a merge-queue run.',
       'A passing read on `main`\'s tip counts only when at least one check run of that name concluded success in a merge-queue run: the check run\'s `check_suite.id`, from the check-runs read, equals the `check_suite_id` of a workflow run on that sha whose `event` reads `merge_group`, from `gh api --paginate \'repos/{owner}/{repo}/actions/runs?head_sha=<sha>\'`.',
       'No other run counts: the fields these reads return cannot tell a scheduled or dispatched full run from a refresh run, and a refresh run runs no test legs yet reports the required summaries green.',
@@ -3680,7 +3680,8 @@ describe('the landing route from the repository\'s own rules (landing-order wave
       'The one rerun the RED bullet allows does not clear a red that is `main`\'s own, and no close and reopen does either: a rerun replays its run\'s original merge commit, which still carries `main`\'s red, and a close and reopen of the PR can race GitHub\'s recompute of the merge ref.',
       'Where you take the route, say so in your turn\'s text with the reads that showed it.',
       '**The latest attempt decides** (D-7546, which amends the strict reading of D-7495).',
-      'The verdict judges the latest attempt of each required name, which is GitHub\'s own merge rule and all read 5 lists: `commits/<sha>/check-runs` with no `filter` answers only the newest run of each name, so a name that failed and then passed on a rerun of the same head reads passing.',
+      'The verdict judges only the latest attempt of each required name, its newest run: of the runs of that name (and App, where the rule names one), read 5 keeps the one with the greatest `started_at`, a run still queued (no `started_at` yet) ranking newest and the higher `id` breaking a tie, so a name that failed and then passed on a rerun of the same head reads passing, and a queued rerun reads pending, never passing.',
+      'The list alone is not enough: `commits/<sha>/check-runs` with no `filter` answers the newest run of each name in each check suite, not on the head, so a head with several suites of one workflow (a push, a close and reopen, a rerun into a new suite) lists every older suite\'s red beside the newest run.',
       'So a red that the one rerun the RED bullet allows turns green is cleared. A red that no rerun reaches, or one still red after that rerun, stays the stop `red-unreachable`.',
       'Before each enqueue, direct merge and re-enqueue, read every attempt as well, with `gh api --paginate \'repos/{owner}/{repo}/commits/<handoffCommit>/check-runs?filter=all\'`, and name in your turn\'s text, apart from the verdict\'s line, each check name of which any completed run concluded other than success, neutral or skipped, or none.',
       'That line is a report: it is never a stop and decides nothing, and a read of it that fails is named as unread and is no stop either.',
@@ -3960,10 +3961,10 @@ describe('landing order wave 5a: §5b names the train-landed proof and the new-h
     expect(prose).toContain('for it the verdict prints `STOP not-at-head: the PR is CLOSED`');
   });
 
-  it('the red arm is the block\'s own, over the latest attempt read 5 lists (D-7495, D-7546)', () => {
+  it('the red arm is the block\'s own, over the newest run runs() keeps per name and App (D-7495, D-7546)', () => {
     expect(block).toContain('elif any($r[]; .status == "completed" and (.conclusion | IN("success", "neutral", "skipped") | not))');
     expect(block, 'read 5 no longer reads the head\'s check runs').toContain('"repos/{owner}/{repo}/commits/$HC/check-runs"');
-    expect(block, 'read 5 now reads every attempt: the prose\'s latest-attempt rule is false').not.toContain('filter=');
+    expect(block, 'read 5\'s check-runs read carries a filter: runs() must rank every run of the list, and ?filter=all belongs to the report line').not.toContain('filter=');
   });
 
   it('no 5a sentence holds a double quote', () => {
@@ -4307,8 +4308,11 @@ describe('landing order wave 5d: the latest attempt decides (D-7546)', () => {
 
   it('states the latest-attempt rule, and keeps the every-attempt read a report line in the turn text, never a stop (D-7546)', () => {
     expect(prose).toContain('**The latest attempt decides** (D-7546, which amends the strict reading of D-7495).');
-    expect(prose).toContain('The verdict judges the latest attempt of each required name, which is GitHub\'s own merge rule and all read 5 lists');
-    expect(prose).toContain('`commits/<sha>/check-runs` with no `filter` answers only the newest run of each name');
+    expect(prose).toContain('The verdict judges only the latest attempt of each required name, its newest run: of the runs');
+    expect(prose, 'the newest-run key is read 5\'s own, not attributed to GitHub').not.toContain('GitHub\'s own merge rule');
+    expect(prose).toContain('read 5 keeps the one with the greatest `started_at`, a run still queued (no `started_at` yet) ranking newest and the higher `id` breaking a tie');
+    expect(prose).toContain('`commits/<sha>/check-runs` with no `filter` answers the newest run of each name in each check suite, not on the head');
+    expect(prose, 'the unfiltered list is not one run per name (D-7546 corrected)').not.toContain('answers only the newest run of each name');
     expect(prose).toContain('So a red that the one rerun the RED bullet allows turns green is cleared. A red that no rerun reaches, or one still red after that rerun, stays the stop `red-unreachable`.');
     expect(prose).toContain('`gh api --paginate \'repos/{owner}/{repo}/commits/<handoffCommit>/check-runs?filter=all\'`');
     expect(prose).toContain('and name in your turn\'s text, apart from the verdict\'s line, each check name of which any completed run concluded other than success, neutral or skipped, or none.');
@@ -4341,7 +4345,8 @@ describe('landing order wave 5d: the latest attempt decides (D-7546)', () => {
   it('no 5d sentence holds a double quote', () => {
     const flatAll = flat(allSkillText);
     for (const s of [
-      '**The latest attempt decides**', 'The verdict judges the latest attempt', 'So a red that the one rerun',
+      '**The latest attempt decides**', 'The verdict judges only the latest attempt', 'The list alone is not enough',
+      'So a red that the one rerun',
       'Before each enqueue, direct merge and re-enqueue, read every attempt', 'That line is a report',
     ]) {
       const from = flatAll.indexOf(s);
@@ -4438,17 +4443,18 @@ describe('landing order wave 5f: the attributed landing writes in both coordinat
   ].join('\n');
   const count = (hay: string, needle: string): number => hay.split(needle).length - 1;
 
-  it('controls: the protected 5b verdict fence is 256 body lines, ends in a line feed and keeps its SHA-256 (the fence control)', async () => {
+  it('controls: the protected 5b verdict fence is 259 body lines, ends in a line feed and keeps its SHA-256 (the fence control)', async () => {
     const { createHash } = await import('node:crypto');
     const at = wl.indexOf('### 5b — The landing route, from the repository\'s own rules');
     expect(at).toBeGreaterThanOrEqual(0);
     const sec = wl.slice(at, wl.indexOf('\n## ', at));
     const body = /```bash\n([\s\S]*?)```/.exec(sec)?.[1] ?? '';
     expect(body.endsWith('\n'), 'the verdict fence lost its trailing line feed').toBe(true);
-    expect(body.split('\n').length - 1, 'the verdict fence changed its line count').toBe(256);
+    expect(body.split('\n').length - 1, 'the verdict fence changed its line count').toBe(259);
     // D-8124 amended the fence once: the route comment's admin-merge sentence and the approval-missing stop line (256 lines, was 254).
+    // Read 5's newest-run fix amended it again: two comment lines and the newest-run line of runs() (259 lines, was 256).
     expect(createHash('sha256').update(body).digest('hex'))
-      .toBe('910acd8e24f088d599a9ce9babfef4a13f72deed446c4f375b878c13a8b2d620');
+      .toBe('f5448263035cddac317b33e872ce97a1e3632bdf866bc048a067891bc30f3764');
     // The new block is outside the fence, the section and its latest-attempt paragraph.
     expect(sec, 'the WRITES block moved into 5b').not.toContain(WRITES_OPEN);
     expect(wl.indexOf(WRITES_OPEN), 'the WRITES block sits after the 5b heading').toBeLessThan(at);

@@ -128,7 +128,11 @@ describe('auto memory for plain sessions, the Settings row and its door (Task 6)
     const ROW = 'shared/switches.ts';
     expect(naming.length, 'the setting\'s readers were found').toBeGreaterThan(3);
     expect(naming.map(rel), 'the switchboard names the setting in its row').toContain(ROW);
-    expect(naming.filter((f) => rel(f) !== ROW && /\bSWITCHES\b/.test(text(f))).map(rel)).toEqual([]);
+    // The settings document (settings S1) names the setting beside `SWITCHES` and reads none of its value through it: the
+    // catalogue reads a switch row's owner and writer, which are the row's description, and the readings walk `SWITCHES` for
+    // the read-only markers only and answer this setting `unreadable` until S2 reads it from the store.
+    const DESCRIBERS = ['server/src/settings/readings.ts', 'shared/settingsCatalogue.ts'];
+    expect(naming.filter((f) => rel(f) !== ROW && /\bSWITCHES\b/.test(text(f))).map(rel).sort()).toEqual(DESCRIBERS);
     expect(files.filter((f) => /\bplain_memory_settings\b/.test(text(f))).map(rel).sort())
       .toEqual(['server/src/coord/schema.ts', 'server/src/coord/store.ts', ROW]);
     // The exemption is the row and nothing else: in code, the switchboard names the setting as its row's key and in its

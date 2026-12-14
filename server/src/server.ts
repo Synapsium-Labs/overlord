@@ -91,6 +91,9 @@ import {
   programmeFactsOf as commentProgrammeFacts, replayOf as commentReplayOf,
 } from './coord/docCommentsStore.js';
 import { registerOverlordActRoutes } from './coord/overlordActRoutes.js';
+import { SettingsSnapshots, registerSettingsRoutes } from './settings/routes.js';
+import { boxSourceOf, gatherReadings } from './settings/readings.js';
+import { capNow } from './coord/dispatch.js';
 import { actDoorsStoreOf } from './coord/overlordActsStore.js';
 import { labelCardStoreOf } from './coord/labelQueueStore.js';
 import { registerKitRoutes } from './kit/routes.js';
@@ -427,6 +430,10 @@ export const MASKED_GET_ROUTES: ReadonlySet<string> = new Set([
   '/api/programmes/:slug/doc-comments',
   // The programmes on a flow (Flows wave 3a): each programme's title and (wave 3b) newest outcome, which its coordinator wrote.
   '/api/flows/:id/programmes',
+  // The settings document (settings S1): account names, origins, pool names and other values an operator wrote. A secret
+  // key exports only whether it is set, so the hook should change nothing; a value it does change no longer passes the
+  // document's check when pasted back, so the mask fails safe.
+  '/api/settings',
 ]);
 /** Whether the one answer hook masks a route's answer (D-5995). */
 export const answerMasked = (method: string, url: string | undefined): boolean =>
@@ -3293,6 +3300,17 @@ export async function buildServer(deps: Deps, bus = new Bus(), watcher?: FleetWa
   registerOverlordActRoutes(app, { gate: accountGate, authEnabled: deps.cfg.authEnabled, sessionAuth, mailToken: () => deps.mailToken ?? null,
     serverWords: () => SERVER_CAPS, store: () => (deps.coord ? actDoorsStoreOf(deps.coord.db) : undefined), now: () => deps.time.clock.wall(),
     changed: () => { bus.emit('waiting'); } });
+  // Settings S1 (Task 4): `GET /api/settings`, the settings document, exempt but authenticated; the box keys come through the
+  // readings' port, filled from the inventory's held box-settings reads. The snapshots are this server's own (S2's plan reads them).
+  const settingsSnapshots = new SettingsSnapshots();
+  registerSettingsRoutes(app, { authEnabled: deps.cfg.authEnabled, sessionAuth, mailToken: () => deps.mailToken ?? null,
+    snapshots: settingsSnapshots,
+    read: () => gatherReadings({ cfg: deps.cfg, io: deps.io, coord: deps.coord, decisions: deps.decisions?.store,
+      box: boxSourceOf(deps.coord, () => watcher?.boxSettingsHeld()),
+      // The cap now, asked of its one reader with the watcher's host reading and adaptive pass, as the caps view asks it.
+      capNow: deps.coord === undefined ? undefined : ((coord) => () => capNow(coord,
+        watcher === undefined ? undefined : () => watcher.hostMachine(),
+        watcher === undefined ? undefined : () => watcher.adaptiveLanePass()))(deps.coord) }) });
   registerLabelCardRoutes(app, { gate: accountGate, store: () => (deps.coord ? labelCardStoreOf(deps.coord.db) : undefined),
     messages: () => deps.operatorModel, mail: () => deps.coord, now: () => deps.time.clock.wall() });
   // The kit's six operator doors (Kit W1 A8): the store is coord.db's, the fleet and the launch-profile lane's roles are the watcher's.

@@ -176,6 +176,12 @@ const REGISTERED: Record<string, string> = {
   'not 32 lowercase hex characters': 'TWO READERS, TWO COPIES, agreeing today. `runId` (shared/testbox.ts) refuses a run id and `actState` '
     + '(shared/testbox-admin.ts) an act id, each its own reader of its own wire (the shared readers say each refusal in its own file, '
     + 'which names the field), so folding them would make one reader\'s rewording silently reword the other.',
+  // Settings S1 (the fast run on PR #4907): the catalogue's switch doors are read from the switchboard's writers; this one door has
+  // no switch row to read it from.
+  'POST /api/projects/:project/linking': 'ONE ROUTE, TWO TABLES. `COMPENSATOR_MAP` (shared/overlord.ts) names it as the act that '
+    + 'overturns the Overlord\'s team link, and `SETTINGS_CATALOGUE` (shared/settingsCatalogue.ts) as the door of '
+    + '`projects.<name>.treatAsPublic`. Both name the one route the server registers; folding one table into the other would make '
+    + 'the settings catalogue read an Overlord act table for a project setting.',
 };
 
 describe('literal census', () => {

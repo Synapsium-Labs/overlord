@@ -77,12 +77,15 @@ export function collectProbeClass(probe: string): CollectProbeClass {
  *  A word this table does not know is a `retry`, never `terminal`. */
 export type CollectRefusalClass = 'terminal' | 'retry';
 
-/** Every word `ws-collect` prints as `refused`: the collector's five journal words, declared in L0's `LcRefusalToken`,
- *  and the five shared tokens `wsaudit.ts` words. The audit's refusal verdicts are the same words, save `state-changed`.
+/** Every word `ws-collect` prints as `refused`: the collector's six journal words, declared in L0's `LcRefusalToken`,
+ *  and the five shared tokens `wsaudit.ts` words. The audit's refusal verdicts are the same words, save `state-changed`
+ *  and `rescue-kept`, which only the verb's removal answers: a repository in the root that its rescue could not fetch
+ *  and its raw archive could not keep (operator, 2026-12-14). It is terminal, listed for the operator, and the stop's
+ *  move-back count (`collectNewClassStop.ts`) never counts it.
  *  The words are the collect edges of `WORKSPACE_TRANSITIONS` (ARCH-41): the table below must name exactly those, or it
  *  does not compile. `collect-readers.test.ts` holds the keys equal to ccd's text, both ways. */
 const COLLECT_REFUSAL_CLASS_TABLE = {
-  'witness-mismatch': 'terminal', 'quarantine-kept': 'terminal', 'containment-unproven': 'terminal',
+  'witness-mismatch': 'terminal', 'quarantine-kept': 'terminal', 'containment-unproven': 'terminal', 'rescue-kept': 'terminal',
   'not-witnessed': 'retry', registered: 'retry', 'changed-recently': 'retry',
   'state-changed': 'retry', 'in-use': 'retry', 'in-progress': 'retry', paused: 'retry',
 } as const satisfies Readonly<Record<WorkspaceRefusal<'collect'>, CollectRefusalClass>>;

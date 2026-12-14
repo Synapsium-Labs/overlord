@@ -1,0 +1,8 @@
+{
+  "file": "ccd/ccd",
+  "maxDelta": 50,
+  "d": "D-9667",
+  "reason": "effortless install wave 14 (run 5945): the platform layer's session temp root decider `_plat_tmp_is_ram` and `_plat_session_tmpdir`, which ccd/ccd carries byte for byte with ccd/ccrc, the spawn's `_spawn_session_tmpdir` and `ws-audit --session-tmp` (D-9667), and wave 13's review carry, `_start_refused_say` and the refusal's recovery text (D-9669); measured against the merge-base with the check's own counter, +39 net code lines at the wave's first tip, +50 after review 5951's fix round (+11: `_ws_claude_tmpdirs` and the residue probe and slug check measuring both temp roots, never a 0 for a root not read, F7; a spawn from inside a moved pane carrying TMPDIR, F3); kept inline because the decider must stay identical to ccd/ccrc's (macos-platform and the svc-domain suite pin it) and the spawn, the residue probe and the slug check are ccd/ccd's own callers, so they leave the file with the workspace helpers when ccd/ccd is split, never one alone",
+  "added": "2026-12-14",
+  "createdAt": "2026-12-14"
+}

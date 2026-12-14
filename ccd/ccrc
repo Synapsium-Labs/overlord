@@ -494,6 +494,28 @@ _plat_mktemp_d() {   # -> a new temp DIRECTORY, honouring $TMPDIR on both
   if [ "$CCD_OS" = darwin ]; then mktemp -d "${TMPDIR:-/tmp}/ccd.XXXXXXXXXX"; else mktemp -d; fi
 }
 
+# THE SESSION TEMP ROOT, DECIDED ONCE (D-9667). A tmpfs /tmp is RAM: Claude Code's per-directory temp and every task
+# `.output` a session writes would be charged to memory (and the doctor's `disk` row measured a 7 GiB /tmp on a Fedora
+# box). So a top-level session's temp root is one function's answer, asked by the spawn, the residue root, `ccd ws-audit
+# --session-tmp` (the sweep's ask) and the doctor's disk check: `$TMPDIR` when it is set and not empty (it always wins);
+# else `$HOME/.cache/ccrc/tmp` when /tmp is a tmpfs; else /tmp, today's root. It is OUTSIDE `~/.cc-tmp`, whose loose arm
+# collects an unnamed entry after 48 hours, and outside `~/.ccrc`, whose private store has guards of its own.
+# `_plat_session_tmpdir` is pure apart from one measurement: it makes no directory (`_spawn_session_tmpdir` does).
+# `_plat_tmp_is_ram`: rc 0 /tmp is a tmpfs, 1 it is not, 2 it could not be measured. An unmeasured /tmp keeps today's
+# root. Linux only: a Mac's /tmp is a link to the data volume, so it answers 1 without asking.
+_plat_tmp_is_ram() {
+  [ "$CCD_OS" = darwin ] && return 1
+  local t
+  t=$(stat -f -c %T -- /tmp 2>/dev/null) || return 2
+  case "$t" in tmpfs) return 0 ;; '') return 2 ;; *) return 1 ;; esac
+}
+_plat_session_tmpdir() {   # -> the session temp root, on stdout, no newline (a `$( )` reads it)
+  if [ -n "${TMPDIR:-}" ]; then printf '%s' "$TMPDIR"
+  elif _plat_tmp_is_ram; then printf '%s' "$HOME/.cache/ccrc/tmp"
+  else printf '%s' /tmp
+  fi
+}
+
 _plat_mode() {    # <file> -> its permission bits, octal, e.g. 600
   # `%Mp%Lp`, NOT `%Lp` ALONE. `%Lp` is the low NINE bits (user/group/other)
   # and `%Mp` the special nibble (setuid/setgid/sticky); GNU's `%a` prints
@@ -891,11 +913,12 @@ _svc_plist() { local __p; _svc_plist_to __p "$1"; printf '%s' "$__p"; }   # <uni
 # for the whole box, not per job, and every caller (the hints, doctor's remedy
 # lines) asks this function rather than naming a domain. One record holds
 # because a box stays in one domain: nothing writes or starts a job for
-# `user/<uid>` while a ccrc job file admits the desktop (a box installed at the
-# desktop, reached over ssh after a logout), since the next desktop login loads
-# those files into `gui/<uid>` (`_svc_desktop_refusal`, D-9639). A plain
-# uninstall takes the record away once no ccrc job file is left, and so does
-# `--purge`. Only the word `user` on the
+# `user/<uid>` while another ccrc job file admits the desktop (a box installed at
+# the desktop, reached over ssh after a logout), since the next desktop login
+# loads those files into `gui/<uid>` (`_svc_desktop_refusal`, D-9639; the one
+# file a caller is about to replace is not counted, D-9669). A plain uninstall,
+# `--purge` and `ccd stop` take the record away once no ccrc job file that
+# runs in `user/<uid>` is left (`_svc_record_domain none`). Only the word `user` on the
 # first line counts; a `gui/<uid>` box writes nothing and answers as before.
 # Recording was chosen over booting out in both domains: a bootout in both
 # still leaves print, kickstart and the hints to guess the domain, and costs a
@@ -1012,15 +1035,25 @@ _svc_launchctl() {   # <launchctl args...>
 # answers first). It writes only `user`: a `gui/<uid>` job leaves no record, so
 # a desktop box answers as it always did. Written by rename, so a reader never
 # sees half a word. Given `none` (a plain uninstall, once it has removed its
-# jobs), it takes the record away, but only when no ccrc job file is left: an
-# uninstall leaves a session's job file to ccd, and while one stands the record
-# still says where that job runs (review 5903 A3).
+# jobs), it takes the record away, but only when no ccrc job file that runs in
+# `user/<uid>` is left: an uninstall leaves a session's job file to ccd, and
+# while one that carries the session line stands the record still says where
+# that job runs (review 5903 A3). A job file that lacks the line admits the
+# desktop and does not run in `user/<uid>`, so it does not keep the record
+# (review 5936 F1: update's restore puts one back). Every remover asks this
+# function: a plain uninstall, `--purge`, update's restore and `ccd stop`'s
+# removal of the last session job file (review 5936 F10, F11).
 _svc_record_domain() {   # <domain>|none -> 0, or 1 when the record could not be written or taken away
-  local __f
+  local __f __all __line
   case "$1" in
     user/*) ;;
     none)
-      for __f in "$HOME"/Library/LaunchAgents/app.ccrc.*.plist; do [ -e "$__f" ] && return 0; done
+      _svc_session_type_to __line "user/$UID"
+      for __f in "$HOME"/Library/LaunchAgents/app.ccrc.*.plist; do
+        [ -f "$__f" ] || continue
+        __all=""; IFS= read -r -d '' __all 2>/dev/null < "$__f" && :
+        case "$__all" in *"$__line"*) return 0 ;; esac
+      done
       rm -f "$HOME/.ccrc/launchd-domain" 2>/dev/null || return 1
       return 0 ;;
     *) return 0 ;;
@@ -1042,15 +1075,20 @@ _svc_record_domain() {   # <domain>|none -> 0, or 1 when the record could not be
 # (a session's, the console's, the DuckDNS job's) before they write, passing the
 # file they are about to replace, and `_svc_bootstrap` before launchd. While any
 # other ccrc job file admits the desktop the act is refused: no job file is
-# written or changed, nothing is recorded, and the box stays the desktop's, as
-# it was before D-9638, when launchd itself refused that bootstrap. The answer
+# written or changed and nothing is recorded, as before D-9638, when launchd
+# itself refused that bootstrap. THE EXCLUSION MOVES ONE KIND OF BOX (D-9669):
+# the file a caller is about to replace is not counted, so a box installed at the
+# desktop whose only ccrc job file is the console's is not refused, and an install
+# or update over ssh rewrites that file with the session line and moves the box
+# to `user/<uid>`. It does not stay the desktop's. The answer
 # is `_SVC_REFUSED`, a status no launchctl call gives, so a caller tells the
-# refusal from launchd's own failure, and the reason, naming that file, is in
+# refusal from launchd's own failure, and the reason, naming that file and the
+# way out (a desktop login, or the command that takes that job file away), is in
 # `_SVC_REFUSED_WHY`. This prints nothing; each caller says it. Read with
 # builtins.
 _SVC_REFUSED=210
 _svc_desktop_refusal() {   # <domain> <plist> [<the job file the caller will replace>] -> 0, or $_SVC_REFUSED and _SVC_REFUSED_WHY
-  local __f __all __line
+  local __f __all __line __how
   _SVC_REFUSED_WHY=
   case "$1" in user/*) ;; *) return 0 ;; esac
   _svc_session_type_to __line "$1"
@@ -1059,7 +1097,13 @@ _svc_desktop_refusal() {   # <domain> <plist> [<the job file the caller will rep
     __all=""; IFS= read -r -d '' __all 2>/dev/null < "$__f" && :
     case "$__all" in
       *"$__line"*) ;;
-      *) _SVC_REFUSED_WHY="$2 was not started in $1: $__f admits the desktop, and a desktop login would load it into gui/$UID while this box ran its jobs in $1; start it from a desktop login, or take that job file away first"
+      *) case "${__f##*/}" in   # the real verb per job kind (review 5936 F7)
+           app.ccrc.session.*.plist) __how="${__f##*/app.ccrc.session.}"; __how="ccd stop ${__how%.plist}" ;;
+           # an install excludes its own file (D-9669, review 5951 F13)
+           app.ccrc.ccrc.plist|app.ccrc.ccrc-agent.plist) __how="reinstall the version this box runs (ccrc update --to <the version ccrc version prints> --downgrade --force), which rewrites its own role's job file for $1 (the console's on a server or both box, the agent's on a fleet box); a fleet-role install is still refused by the console's file, and a console install by the agent's, which ccrc uninstall takes away" ;;
+           *) __how="no command does, so delete $__f" ;;
+         esac
+         _SVC_REFUSED_WHY="$2 was not started in $1: $__f admits the desktop, and a desktop login would load it into gui/$UID while this box ran its jobs in $1. Log in at this Mac's desktop (launchd then loads that job in gui/$UID), or take that job file away: $__how"
          return "$_SVC_REFUSED" ;;
     esac
   done
@@ -1198,6 +1242,8 @@ _svc_disable_now() {   # <unit>
   { [ "$rc" -eq 0 ] || [ "$rc" -eq 3 ]; } || return 1
   _svc_launchctl disable "$d/$(_svc_label "$1")" 2>/dev/null
   rm -f -- "$(_svc_plist "$1")" 2>/dev/null
+  # THE RECORD DOES NOT OUTLIVE THE LAST JOB FILE THAT RUNS IN user/<uid> (review 5936 F11): the writer keeps it while one stands.
+  _svc_record_domain none || :
   return 0
 }
 _svc_start() {   # <unit> -> 0, or the kickstart's status, or $_SVC_REFUSED (with _SVC_REFUSED_WHY) beside the desktop's jobs
@@ -4802,6 +4848,19 @@ cmd_doctor() {
       "_fix_$name" || true
       out="$( "_check_$name" )"; rc=$?
     fi
+    # D-9668: the closing doctor of an install whose setup step follows (`CCRC_SETUP_NEXT=1`, from install.sh) defers a FAIL
+    # of a check that step settles: the check's first FAIL line becomes the one SKIP line, counted as a skip below, which
+    # its cross-checks (exit 3, one SKIP line, no verdict line) hold. `_dr_setup_defers` decides, by that FAIL's cause; a FAIL
+    # with no FAIL line of its own (a check that died) is printed as measured. The FAIL's remedy goes in the SKIP's detail,
+    # where the doctor's SKIP contract puts what would make it answer (review 5951 F8).
+    local dline dtext="" drem="" dnext=0
+    while [[ "$rc" -eq 1 ]] && IFS= read -r dline; do
+      if [[ "$dnext" -eq 1 ]]; then case "$dline" in "  remedy: "*) drem="${dline#"  remedy: "}" ;; esac; break; fi
+      case "$dline" in "FAIL $name: "*) dtext="${dline#"FAIL $name: "}"; dnext=1 ;; esac
+    done <<< "$out"
+    if [[ -n "$dtext" ]] && _dr_setup_defers "$name" "$rc" "$dtext"; then
+      out="$(_dr_skip "$name" "measured after the setup step, which runs next: $dtext${drem:+ — if it still fails then: $drem}")"; rc=3
+    fi
     [[ -z "$out" ]] || printf '%s\n' "$out"
 
     # THE VERDICT LINES ARE COUNTED, NOT THE RETURN CODE, because a check may
@@ -8081,7 +8140,9 @@ PL
     elif [ "$brc" -eq "$_SVC_REFUSED" ]; then
       echo "expose: DEGRADED — $_SVC_REFUSED_WHY"
     else
-      echo "expose: DEGRADED — could not bootstrap $lbl. The job file is installed; when you can, run: launchctl bootstrap $d $dir/$lbl.plist"
+      # A hand `launchctl bootstrap` would skip the refusal and never write the record (review 5936 F2): the retry is this
+      # verb again, which places the job and starts it through `_svc_bootstrap`.
+      echo "expose: DEGRADED — could not bootstrap $lbl. The job file is installed; when you can, run: $NAME_CCRC expose duckdns"
     fi
     return 0
   fi
@@ -18259,8 +18320,8 @@ CCRC_INST_SPINE=(
 # which classifies right as well — the surviving marker names the step
 # before, and that is before-the-tree exactly when `_inst_tree` had not run.
 # `_plat_mv_notdir`, not `mv -f`: a bare `mv -f` onto a directory standing at
-# the path moves the temp INSIDE it and answers 0.
-_inst_step() {   # <fn>
+# the path moves the temp INSIDE it and answers 0. `mark` records the step and runs nothing (review 5958 F1).
+_inst_step() {   # <fn> [mark]
   local fn="$1" tmp="$BOX_INSTALL_STEP_FILE.tmp.$$"
   _tmp_guard "$tmp"
   if ! { mkdir -p "$HOME/.ccrc" && printf '%s\n' "$fn" > "$tmp" && chmod 644 "$tmp" \
@@ -18268,7 +18329,7 @@ _inst_step() {   # <fn>
     rm -f -- "$tmp" 2>/dev/null
     _ccrc_die "could not record the install step marker ~/.ccrc/install-step before $fn — nothing of $fn ran"
   fi
-  "$fn"
+  [ "${2:-}" = mark ] || "$fn"
 }
 
 # `_inst_cleanup_arms <armed|shadow>` — create `CCRC_CLEANUP_MARKERS`' files on a FIRST install (#4395). Not a spine
@@ -18376,6 +18437,19 @@ cmd_install() {
   # may legitimately not have node yet. (Round-1 review, Important 1; measured
   # on a PATH holding every coreutil and no node.) A box opting in to the private Node with no Node at all fetches it
   # first (`_pn_preflight`, from this tree's pin), so the probe finds it.
+  #
+  # NOT BESIDE THE DESKTOP'S JOBS, asked BEFORE ANYTHING IS WRITTEN (review 5936 F3, D-9639; review 5951 F11: before
+  # `_pn_preflight`, which writes `~/.ccrc/node`): `_inst_units_darwin` decides the same question where it writes the
+  # job file, step six of the spine, after the tree, the bins and the stamp have moved, where a refusal could not say
+  # "nothing was written". Same domain, same file set, same file excluded, so the answer is the same one, and a refused
+  # install (or a refused update's staged install) has changed nothing.
+  # UNDER AN UPDATE'S SPINE it first names the spine's first step (review 5958 F1, D-9669): an updater from before this
+  # wave cleared the record and the caps before running this, and it reads no marker beside an unmoved stamp as "replaced
+  # or not, not known", so it puts neither back; a step before `_inst_tree` reads "nothing was replaced", and both go back.
+  if [ "$CCD_OS" = darwin ] && ! _inst_desktop_refusal; then
+    [ -z "${CCRC_UPDATE_SPINE:-}" ] || _inst_step "${CCRC_INST_SPINE[0]}" mark
+    _ccrc_die "$_SVC_REFUSED_WHY. Nothing on this box was written or changed${CCRC_UPDATE_SPINE:+ but the update step marker, ~/.ccrc/install-step}."
+  fi
   _pn_preflight "${CCRC_HERE%/*}" || _ccrc_die "install: the private Node: $PN_WHY — nothing on this box was changed"
   command -v "$CCRC_NODE" >/dev/null 2>&1 \
     || _ccrc_die "node is required by '$NAME_CCRC install' — it runs ${CCRC_HERE%/*}/deploy/gen-accounts.mjs to write \$HOME/.ccrc/accounts.sh — but is not on PATH. Install Node (this repo's floor is in server/package.json's \"engines\") or put it on PATH, then re-run. Nothing on this box was written or changed."
@@ -21003,14 +21077,28 @@ ${_svc_st}  <key>ProcessType</key><string>$jclass</string>
 PL
 }
 
+# THE INSTALL'S ONE QUESTION TO THE REFUSAL (review 5936 F3, F4): may this install write and start the role's job
+# (the console's, or the agent's on a fleet box) in this box's domain, the file it will replace not counted
+# (D-9669)? Asked ONCE BEFORE THE FIRST STEP by `cmd_install`, so a refused install has written nothing, and again where
+# the file is written and before the bootout that precedes its bootstrap, where the answer is the same unless a job file
+# came or went in between. On a box whose jobs go to `gui/<uid>` it answers 0 at once.
+_inst_desktop_refusal() {   # -> 0, or $_SVC_REFUSED with _SVC_REFUSED_WHY: the install's own job file beside the desktop's
+  local main=ccrc.service plist
+  [ "$INST_ROLE" = fleet ] && main=ccrc-agent.service
+  plist="$BOX_UNIT_DIR/$(_svc_label "$main").plist"
+  _svc_desktop_refusal "$(_svc_domain)" "$plist" "$plist"
+}
+
 _inst_units_darwin() {
   local role_unit=ccrc.service
   [ "$INST_ROLE" = fleet ] && role_unit=ccrc-agent.service
   local dir="$BOX_UNIT_DIR" label log gen
   label="$(_svc_label "$role_unit")"
   log="$HOME/.ccrc/logs/${label}.log"
-  # Refused beside the desktop's jobs BEFORE the file is written, so it stays as it was (D-9639, review 5922 F1).
-  _svc_desktop_refusal "$(_svc_domain)" "$dir/$label.plist" "$dir/$label.plist" || _ccrc_die "$_SVC_REFUSED_WHY. Nothing was written."
+  # Refused beside the desktop's jobs BEFORE the file is written, so it stays as it was (D-9639, review 5922 F1). The
+  # install asked once already, before its first step (`cmd_install`); this is the same question where the file is
+  # written. It says only what is true of this file: by now the tree and the bins may have moved (review 5936 F3).
+  _inst_desktop_refusal || _ccrc_die "$_SVC_REFUSED_WHY. The job file was not written."
   mkdir -p "$dir" "$HOME/.ccrc/logs" || _ccrc_die "cannot create $dir and \$HOME/.ccrc/logs"
   _inst_own_file "$dir/$label.plist"
   gen="$dir/$label.plist.tmp.$$.new"
@@ -21035,6 +21123,10 @@ _inst_enable_darwin() {
   local main=ccrc.service
   [ "$INST_ROLE" = fleet ] && main=ccrc-agent.service
   local label; label="$(_svc_label "$main")"
+  # REFUSED BEFORE THE FIRST LAUNCHCTL CALL (review 5936 F4): the bootout and the enable below would otherwise run, and
+  # a refused bootstrap after them would leave the console booted out with nothing to start it again. Stops at once with
+  # the reason, with no wait and no second bootstrap.
+  _inst_desktop_refusal || _ccrc_die "$_SVC_REFUSED_WHY"
   # NO daemon-reload EQUIVALENT AND NONE NEEDED — launchd reads the plist at
   # bootstrap, so the read systemd needs forcing has already happened by the
   # time the next line returns.
@@ -21053,7 +21145,8 @@ _inst_enable_darwin() {
   # Measured on a macOS box: every update after one build died here and was
   # reverted, while the revert's own bootstrap (nothing left running) passed.
   # So a refused bootstrap waits, bounded, for the label to leave and tries once more. Not a refusal beside the
-  # desktop's jobs: launchd was never asked, so this stops at once and says why (D-9639, review 5922 F2).
+  # desktop's jobs, which the check above decided before any launchctl call; one that still comes here (a job file
+  # arrived since) stops at once and says why, with no wait (D-9639, review 5922 F2).
   local brc=0; _svc_bootstrap "$(_svc_domain)" "$BOX_UNIT_DIR/$label.plist" || brc=$?
   [ "$brc" -ne "$_SVC_REFUSED" ] || _ccrc_die "$_SVC_REFUSED_WHY"
   if [ "$brc" -ne 0 ]; then
@@ -23660,6 +23753,26 @@ cmd_update() {
   # reporting window and before anything is installed. It covers the rollout's per-box update, a rollback's fall-through
   # and restore arm 2's child (`--from restore`, which warns and proceeds).
   _upd_cap_floor_check "$UPD_TREE/build.json" "$UPD_FROM" "$below"
+  # THE RECORDED ROLE (spec §5): `ccrc.env`'s CCRC_ROLE, written by
+  # `_inst_env` at first install. Absent — an older box whose env file
+  # predates the key — means the staged install runs BARE and its own
+  # default (both, today's single-box shape) decides, exactly as a fresh
+  # `ccrc install` would. An unrecognisable value is treated as absent for
+  # the same reason: passing it through would make the staged install refuse
+  # a run this box's operator never mistyped. Read once, here, so the refusal
+  # below and the staged spine act on the same role (review 5958 F9).
+  local role=""
+  if [ -f "$BOX_ENV_FILE" ] && [ -r "$BOX_ENV_FILE" ]; then
+    role="$(_box_env_value "$BOX_ENV_FILE" CCRC_ROLE)"
+  fi
+  case "$role" in server|fleet|both) ;; *) role="" ;; esac
+  # THE DESKTOP REFUSAL, ASKED BEFORE ANYTHING IS CLEARED (D-9669, review 5951 F1). The staged spine asks it too, but
+  # by then this run has taken the record, the step marker and the caps away, and a spine that stops before its first
+  # step reads as one that may have replaced the tree. Asked here, for the recorded role, a refused update keeps them.
+  if [ "$CCD_OS" = darwin ]; then
+    INST_ROLE="$role" _inst_desktop_refusal \
+      || _ccrc_die "update: $_SVC_REFUSED_WHY. Nothing on this box was replaced: its completed-install record and capabilities stand"
+  fi
   _upd_phase backing-up
   _upd_backup
   # THE BASELINE (design §10): written after the backup and BEFORE the staged
@@ -23667,19 +23780,6 @@ cmd_update() {
   # `ccrc rollback` — returns to what ran before THIS run, never to the tag
   # this run is installing.
   _upd_write_previous "$old_version" "$old_sha"
-
-  # THE RECORDED ROLE (spec §5): `ccrc.env`'s CCRC_ROLE, written by
-  # `_inst_env` at first install. Absent — an older box whose env file
-  # predates the key — means the staged install runs BARE and its own
-  # default (both, today's single-box shape) decides, exactly as a fresh
-  # `ccrc install` would. An unrecognisable value is treated as absent for
-  # the same reason: passing it through would make the staged install refuse
-  # a run this box's operator never mistyped.
-  local role=""
-  if [ -f "$BOX_ENV_FILE" ] && [ -r "$BOX_ENV_FILE" ]; then
-    role="$(_box_env_value "$BOX_ENV_FILE" CCRC_ROLE)"
-  fi
-  case "$role" in server|fleet|both) ;; *) role="" ;; esac
 
   _upd_phase installing
   echo "update: installing $UPD_VERSION from the verified staged tree${role:+ (recorded role: $role)}"
@@ -27739,6 +27839,13 @@ _upd_restore_arm3() {
     # (`_svc_stop`, `_svc_start`); `_svc_start` answers the kickstart's rc,
     # which fails when the bootstrap did.
     _svc_stop "$main"
+    # THE COPY-BACK MAY HAVE PUT A DESKTOP-ERA JOB FILE BESIDE A RECORD THAT SAYS `user` (review 5936 F1): the failed
+    # update's install had rewritten the console's file with the session line and bootstrapped it into `user/<uid>`,
+    # and the backup's file has no such line, so the next desktop login would load it into `gui/<uid>`. The one writer
+    # takes the record away when no job file that runs in `user/<uid>` is left (it keeps it for a file that carries the
+    # line), after the bootout above, which needed the record to find the job, and before the start below, which
+    # `_svc_bootstrap` then refuses beside that file (rc `_SVC_REFUSED`, said below).
+    _svc_record_domain none || :
     _svc_start "$main" || rrc=$?
   else
     # The bus contingency `_inst_enable` and `_upd_sweep` carry, for their
@@ -27750,7 +27857,11 @@ _upd_restore_arm3() {
       || echo "update: arm 3: systemctl --user daemon-reload failed — systemd may still hold the new unit definitions"
     _svc_restart "$main" || rrc=$?
   fi
-  if [ "$rrc" -ne 0 ]; then
+  if [ "$rrc" -eq "$_SVC_REFUSED" ]; then
+    # The refusal's reason is the whole story: no job is loaded, so a kickstart hint would name nothing to restart.
+    echo "update: arm 3: $main was not restarted (rc $rrc): $_SVC_REFUSED_WHY"
+    note=" (restart of $main refused)"
+  elif [ "$rrc" -ne 0 ]; then
     echo "update: arm 3: restarting $main failed (rc $rrc) — the copied-back files are in place, but $main may still run the new build: $(_svc_restart_hint "$main")"
     note=" (restart of $main failed)"
   fi
@@ -31033,7 +31144,7 @@ cmd_uninstall() {
     # READ FROM THE ONE LIST: `_uninst_purge` left UNINST_PURGE_KEPT naming each
     # kept name still under ~/.ccrc, so this line can claim nothing it did not
     # measure — the old one said memory was PRESERVED on a box that had none.
-    local done_say="uninstall: done — this box is off ccrc. Worktrees and the session registry rows were preserved; ~/.ccrc's config and ~/ccrc-backups are gone (--purge" n
+    local done_say="uninstall: done — this box is off ccrc. Worktrees and the session registry rows were preserved (any session scratch under ~/.cache/ccrc/tmp is gone); ~/.ccrc's config and ~/ccrc-backups are gone (--purge" n
     [ "$purge_memory" -eq 1 ] && done_say+=" --purge-memory"
     [ "$purge_history" -eq 1 ] && done_say+=" --purge-history"
     done_say+=")"
@@ -32160,14 +32271,27 @@ _uninst_purge_history_store() {
   rm -f -- "$link" || _ccrc_die "removing the link $link failed"
 }
 
+# The session temp root a tmpfs box moved to disk (D-9667, review 5951 F4): nothing ages out what a session wrote there
+# outside `claude-<uid>/` and `ccrc-testrun-*`, so the purge takes it, on its own file system only, then an empty
+# `~/.cache/ccrc` (review 5958 F11). A function of its own because `_uninst_purge`'s one rmdir is the kept set's guard.
+_uninst_purge_session_tmp() {
+  local d="$HOME/.cache/ccrc/tmp" one=--one-file-system
+  [ "$CCD_OS" = darwin ] && one=-x
+  if [ -e "$d" ] || [ -L "$d" ]; then rm -rf "$one" -- "$d" || _ccrc_die "purging $d failed"; fi
+  rmdir -- "$HOME/.cache/ccrc" 2>/dev/null || :
+}
+
 _uninst_purge() {
   local purge_memory="${1:-0}" purge_history="${2:-0}" had_memory=0
   local -a kept=() left=() stray=()
   [ "$purge_memory" -eq 1 ] || kept+=(memory)
   [ "$purge_history" -eq 1 ] || kept+=(history 'history-*')
-  # The launchd domain record stays while a ccrc job file stands (an uninstall leaves a session's job to ccd): it
-  # still says where that job runs, as `_svc_record_domain none` keeps it (D-9639, review 5922 F4).
-  local job; for job in "$HOME"/Library/LaunchAgents/app.ccrc.*.plist; do [ -e "$job" ] && { kept+=(launchd-domain); break; }; done
+  # The launchd domain record has ONE remover, `_svc_record_domain none` (review 5936 F10): ask it, so the purge decides
+  # nothing about the record itself. It keeps the record while a ccrc job file that runs in user/<uid> stands (an
+  # uninstall leaves a session's job to ccd), where it still says where that job runs (D-9639, review 5922 F4), and the
+  # sweep below keeps whatever is still there.
+  _svc_record_domain none || :
+  [ -e "$HOME/.ccrc/launchd-domain" ] && kept+=(launchd-domain)
   [ -e "$HOME/.ccrc/memory" ] && had_memory=1
   UNINST_PURGE_KEPT=()
   [ "$purge_history" -eq 1 ] && _uninst_purge_history_store
@@ -32200,6 +32324,7 @@ _uninst_purge() {
   fi
   UNINST_PURGE_KEPT=(${left[@]+"${left[@]}"})
   rm -rf -- "$BOX_BACKUP_ROOT" || _ccrc_die "purging $BOX_BACKUP_ROOT failed"
+  _uninst_purge_session_tmp
   # THE CLOSE CHAIN READS THE LIST: it names each kept name present, and says
   # "inspect it by hand" only for a name outside the list.
   if [ ! -d "$HOME/.ccrc" ]; then

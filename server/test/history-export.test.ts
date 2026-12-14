@@ -78,6 +78,9 @@ interface SweepExport {
   idsFromFiles(P: unknown): { storeId: string; writer: string } | null;
   tick(db: unknown, ctx: unknown): Promise<void>;
   budgetLeft(budget: Record<string, unknown>): boolean;
+  exportFileClock(db: DatabaseSync, homeDays: Record<string, number>): {
+    filesOf(pk: number): readonly object[]; transcripts: Array<{ key: unknown; files: readonly object[] }>;
+  };
 }
 let SW: SweepExport;
 beforeAll(async () => { SW = (await import('../../ccd/history/sweep.mjs')) as unknown as SweepExport; });
@@ -288,6 +291,41 @@ describe('the export pass, in-process (W1-B4 Task 5; spec §9.15 "What is due", 
     const next = await onStore(box, (db) => SW.exportPass(db, exportCtx(box, ids)));
     expect(next).toMatchObject({ state: 'written', segment: `1.${ids.writer}.db`, rows: 2, complete: true });
     expect(marks(box)).toEqual({ [rid(1)]: `1.${ids.writer}.db`, [rid(2)]: `1.${ids.writer}.db` });
+  }, 120_000);
+
+  it('the file clock builds a transcript\'s file list once: every row of that transcript is offered the same frozen list, not a copy a row (a transcript kept in many lane homes once ran the pass out of heap)', async () => {
+    const rows = [row(1, 'one', 2 * DAY), row(2, 'two', DAY)];
+    const { box } = ingestedBox('ccrc-history-export-fileclock-', rows, { plant: (b) => { plantTranscript(b, 'claude-b', SLUG, U, rows); } });
+    expect(q(box, 'SELECT count(*) AS n FROM ingest_files')[0]!['n'], 'the fixture must hold two copies').toBe(2);
+    const pk = Number(q(box, 'SELECT transcript_pk AS pk FROM transcripts')[0]!['pk']);
+    await onStore(box, (db) => {
+      const clock = SW.exportFileClock(db, Object.fromEntries(box.homes.map((h) => [h, 30])));
+      const list = clock.filesOf(pk);
+      expect(list).toHaveLength(2);
+      expect(clock.filesOf(pk), 'a second call answers the same list, not a new one').toBe(list);
+      expect(clock.transcripts.find((t) => Number(t.key) === pk)!.files, 'and the transcripts the due rule reads hold it too').toBe(list);
+      expect(Object.isFrozen(list) && list.every((f) => Object.isFrozen(f)), 'shared by every row, so frozen').toBe(true);
+    });
+  }, 120_000);
+
+  it('a segment\'s memberships follow its entries, every copy of every written row, read in one scan and never held: each still names its entry\'s uuid and a file the segment placed before it', async () => {
+    const rows = [row(1, 'one', 2 * DAY), row(2, 'two', DAY)];
+    const { box, ids } = ingestedBox('ccrc-history-export-copies-', rows, { plant: (b) => { plantTranscript(b, 'claude-b', SLUG, U, rows); } });
+    for (const t of q(box, 'SELECT DISTINCT p.path FROM file_paths p')) fs.rmSync(String(t['path']));   // every copy gone: the rows are due
+    const r = await onStore(box, (db) => SW.exportPass(db, exportCtx(box, ids)));
+    expect(r).toMatchObject({ state: 'written', rows: 2, complete: true });
+    const seg = path.join(exportDirOf(box), r.segment!);
+    const entries = segmentRows(seg, 'entries');
+    const files = segmentRows(seg, 'files');
+    const members = segmentRows(seg, 'memberships');
+    expect(members.map((m) => String(m['uuid'])).sort(), 'two rows, two copies each').toEqual([rid(1), rid(1), rid(2), rid(2)]);
+    const lastEntry = Math.max(...entries.map((e) => Number(e['ord'])));
+    expect(members.every((m) => Number(m['ord']) > lastEntry), 'every membership after the last entry (CONTROL: the old per-row copies sat between the entries)').toBe(true);
+    for (const m of members) {
+      const f = files.find((x) => x['path'] === m['path'] && x['dev'] === m['dev'] && x['ino'] === m['ino']);
+      expect(f, `the file of ${String(m['path'])}`).toBeDefined();
+      expect(Number(f!['ord'])).toBeLessThan(Number(m['ord']));
+    }
   }, 120_000);
 
   it('per copy: a transcript whose every holding file is gone has its rows taken whatever their own time, though the ts prefilter (the shortest home\'s horizon) would pass over them: that text may already be the store\'s only copy', async () => {

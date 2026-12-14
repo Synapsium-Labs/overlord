@@ -915,8 +915,10 @@ export function makeCcdHarness(prefix: string): CcdHarness {
   // `CCRC_BROWSER_MCP_DEFAULT=on` (D-8121): the box default is `off`, which adds the browser servers' denial to every
   // spawn's one `--settings`; the suites that pin a spawn argv byte for byte predate it and measure everything else, so
   // the harness keeps the servers on and `ccd-browser-spawn.test.ts` measures the default (an empty value is unset).
+  // `CCD_CHILD_TMPDIR_SUN_MAX`: a fixture HOME is longer than a box's, so a child's incarnation root would pass the
+  // 108-byte socket-path limit and every spawn would fall back (temp-root cleanup spec 2026-12-02 §5.6, D-9549).
   const env = (extra: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv =>
-    ghContainedEnv(home, { ...inheritedEnv(), HOME: home,
+    ghContainedEnv(home, { ...inheritedEnv(), HOME: home, CCD_CHILD_TMPDIR_SUN_MAX: '4096',
       CCD_MOUNTINFO: path.join(home, FIXTURE_MOUNTINFO), CCRC_BROWSER_MCP_DEFAULT: 'on', ...extra }, { systemd: true, tmux: true, net: true });
   // The ccd path and the caller's snippet ride the ENVIRONMENT, not argv (wave 18 fix round 3, D-5259): CodeQL reads
   // every argv element of a `bash -c` as part of the command (js/shell-command-injection-from-environment), and a
