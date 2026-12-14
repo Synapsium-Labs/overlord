@@ -38,8 +38,8 @@ Measured against `main` at `30405740d7`. Revised after review 5926 (fix round 1)
 - **The writer table grows one context per wave, and the catalogue does not change for it.** A key is writable or not in
   the catalogue. Whether Apply writes it today depends only on whether its writer is registered. Until then, its plan
   line says "Do it there" and names its Settings card, so every wave ships working software.
-- **S8 needs the `overlord` programme's coordinator's agreement before dispatch** (section 6). It is written so that the
-  narrow reading of each open question is what gets built. The wider readings are marked conditional.
+- **S8 needs the `overlord` programme's coordinator's agreement before dispatch** (section 6). That coordinator has
+  already ruled on its four open questions (call 5428), each on the narrow reading, and S8 is written to those rulings.
 - **S9 waits for #4861** (wave 13, `install.sh`) and for S6's `settings apply --box-only`.
 - **`defaults-1` is met by #4522** (wave 6). S1's census adds "every catalogue entry has a defined default", which is the
   part of the ruling this programme's document owns. **`defaults-2` stays a wave of its own (D2), after wave 14 and
@@ -147,7 +147,8 @@ is a deviation (section "Deviations found"). The rest only fill a silence.
 | G16 | Table 8's decision-gate examples | `main`'s `decisionRowDirection` governs: arming a gate narrows what passes, and a gate back to `shadow` or `off` widens. A decision line's step-up is its door's own rule (`decisionStepUp`), never derived from direction alone (D-9653) |
 | G17 | The test box's keys in the document | The 12 fleet-host keys, the four pairing keys, the ssh port, the login and the 32 box-side keys are shown read-only, each with its value or `{set}` as today, and "Do it there" on the Test box card (D-9654) |
 | G18 | Which box entry a settings file's box keys are for (S9) | After install, the entry keyed by this box's node id (`~/.ccrc/node-id`) wins. Before install, or when no entry carries that id, the single entry whose `role` equals the install's role. Zero or several matches refuse, naming the entries, and the person passes `--box <key>`. Fills a silence |
-| G19 | The Overlord's critical list (spec §5, "anything on the critical list") | No such list exists in code; the Overlord design names it as proposed. Until it exists, the entries that design counts critical (every workers cap and dispatch cap change, O2) are yours alone in the catalogue, and a census arm lists them. Fills a silence |
+| G19 | The Overlord's critical list (spec §5, "anything on the critical list") | No such list exists in code yet: the Overlord design's §7.5.1 (C81) puts it in `shared/overlord.ts` as `OVERLORD_CRITICAL`, shipping with the autonomy rung (R23). Until it ships, every entry of a kind C81 counts critical is yours alone in the catalogue: every dispatch cap and workers cap change and every spend entry (O2), secrets and access, accounts, and anything irreversible. A census arm lists them (call 5428). Fills a silence |
+| G20 | Table 8's "a one-tap proposal at every rung" | Read as R22 reads the dispatch cap: at any rung where the Overlord acts, `advise` and `full`, it never does more than propose. `propose-setting` is refused at `chat`, like every `propose-*` row (call 5428). Fills a silence |
 
 *Table 2. Gaps and the readings chosen.*
 
@@ -410,8 +411,11 @@ switch or a box key is behind an entry, the entry names it and derives the rest 
     the Overlord's settings doors, the decision-model row doors, the update intent, the renewal backstop, the test box's
     remote switch, the default flow, the accounts, pool and linking doors) is some entry's `door` or a named exclusion;
   - (h) every entry with a `box`, and every account, sign-in, sizing and update entry, is `yoursAlone`;
-  - (i) the critical entries of G19 are `yoursAlone`. The arm holds them as a hand list, `CRITICAL_UNTIL_LISTED`, with a
-    comment that a later wave re-points the arm at the Overlord's critical list once it exists.
+  - (i) the critical entries of G19 are `yoursAlone`: every dispatch cap and workers cap entry, every entry of class
+    `spend` or `secret`, every sign-in and box-token entry, every account entry, and every irreversible entry. The arm
+    holds the cap and irreversible paths as a hand list, `CRITICAL_UNTIL_LISTED`, and its comment
+    names `OVERLORD_CRITICAL` in `shared/overlord.ts` (Overlord design §7.5.1, C81, shipping with the autonomy rung, R23)
+    as the list the arm is re-pointed at once it exists.
 
   Mutations to show red: drop one CCRC key from the catalogue; give a setting-column switch entry a literal default; mark
   an `origin` key `writable`; drop the entry of one switch row; clear `yoursAlone` on one box entry; clear it on the
@@ -721,44 +725,46 @@ agreement on the act catalogue.
 `server/test/sim/actCatalogueSets.ts` (`TABLE_5`), `server/test/overlord-doors-census.test.ts`,
 `server/test/overlord-op-key-no-header.test.ts`, `server/test/box-token-census.test.ts`, `ccd/ccrc-api` (the Overlord's
 rows), `CLAUDE.md`, `docs/manual/README.md` (the auth paragraph), `pwa/src/ledgers/**` (the item's tap), tests.
-`ccd/overlord-skill/SKILL.md` only if that programme's coordinator asks. Conditional on C-c's wider answer only:
-`server/test/overlord-v1-word.test.ts` and `server/test/ccrc-api-overlord-word.test.ts`.
+`ccd/overlord-skill/SKILL.md` only if that programme's coordinator asks. Not the `overlord-v1` word tests: that word
+does not change.
 
 | New file | Ring | Context |
 |---|---|---|
 | `server/src/coord/settingsItem.ts` (the item's verdict: actors, done note, decline note; `switchItem.ts`'s shape) | L1 | C5 |
 | `server/src/coord/overlordSettingsRoutes.ts` (the reader, propose and change doors) | L4 | C5 |
 
-The interface the `overlord` coordinator agrees to, in one place. Each open question is written as what gets built (the
-narrow reading), with the wider reading marked **Conditional** and switched on only by that coordinator's answer.
+The interface below is the one the `overlord` coordinator ruled on in its call 5428, which answered the four questions
+this plan had put to it (the proposal rung, `change-setting` and O1, the doors' shape, the critical list). Each answer
+took the narrow reading, so nothing below is conditional.
 
 - **Act rows.**
   - `'propose-setting'` asks the operator for a settings change. `routeOrPropose`'s shape with `rungs: ADVISE_UP`, like
-    every `propose-*` row: refused at `chat`. Its ceiling group is `proposal`.
-    **Conditional C-a:** `rungs: ALL` (spec Table 8, "a one-tap proposal at every rung"), a new capability at `chat`
-    that no other proposal row has (`shared/overlord.ts#OVERLORD_ACT_KINDS`, pinned by
-    `overlord-act-catalogue.test.ts`).
+    every `propose-*` row: refused at `chat`, a one-tap proposal at `advise` and `full`. Its ceiling group is `proposal`.
+    Table 8's "a one-tap proposal at every rung" is read as R22 reads the dispatch cap: at any rung where the Overlord
+    acts, it never does more than propose (G20; call 5428). A reading, not a departure.
   - `'change-setting'` performs one narrowing change. Its fields: class none (`classes: []`),
     `reversibility: 'compensable'`, a new compensator `'operator-setting'` whose door is `POST /api/settings/apply`,
     `rungs: ADVISE_UP`, a new ceiling group `setting` with `perProgramme: null` and `all: 6`, and
-    `leastStrength: 'attributed'`. It excludes every Automation row (stall watch, collect lane, scope sweep, delegation
-    adopt, `lane-arm`, pane scope stop and the rest of `retiring.automation.*`), which the Overlord design reads as
-    D-8126's O1 ("writing live box config"); a narrowing of one of them raises an item. It also excludes every change
-    whose writer's `stepUp` is true, and every yours-alone entry.
-    **Conditional C-b:** the Automation rows join `change-setting` if that coordinator rules it outside O1.
-- **Doors.** One act per door, and a new server word `overlord-settings-v1` for the three, so `overlord-v1` does not
-  change.
+    `leastStrength: 'attributed'`; every act is journalled. Class none holds only because the act's reach is narrow
+    (call 5428): an entry that is not under D-8126's O1, not on the critical list (G19) and not yours alone. So it
+    excludes every Automation row (stall watch, collect lane, scope sweep, delegation adopt, `lane-arm`, pane scope stop
+    and the rest of `retiring.automation.*`), which the Overlord design reads as O1's "writing live box config"; every
+    change whose writer's `stepUp` is true; and every yours-alone entry. A narrowing of any of them raises an item.
+    Item 1167, raised to the operator and not blocking, asks whether the Automation exclusion stands, and recommends that
+    it does. It is the one thing that could widen this act in a later wave; this plan builds no branch for it.
+- **Doors.** One act per door (call 5428): the propose door journals only `propose-setting` rows, the change door only
+  `change-setting` rows, and no door journals a second kind. A new server word, `overlord-settings-v1`, which no existing
+  door uses, gates the settings doors; `overlord-v1` does not change.
   - `GET /api/overlord/settings` is a reader door (act `read`, not fenced, under a read ceiling).
   - `POST /api/overlord/settings/propose` is a write door with its own fenced row, act `propose-setting`.
   - `POST /api/overlord/settings/change` is a write door with its own fenced row, act `change-setting`, one change per
     call.
-  - Each checks the box token in its own `onRequest`, then asks the Overlord gate with its row's key. Each row goes into
-    `server/src/coord/overlordDoors.ts#OVERLORD_DOORS`, `TABLE_5` and the two door censuses, with an `EXEMPT` row in `auth/gate.ts`. The
-    box-token census reads `overlordSettingsRoutes.ts` as a lane source of its own, with a hand-kept
-    `OVERLORD_SETTINGS_LANES`, checked in both directions, and CLAUDE.md gains the sentence. `ccd/ccrc-api` gains the
-    rows `overlord settings show`, `overlord settings propose` and `overlord settings change`.
-  - **Conditional C-c:** the doors ride `overlord-v1` (then the two server-word tests are claimed), or one door journals
-    both act kinds through a mechanism that coordinator names.
+  - Each checks the box token in its own `onRequest`, checks attribution, then asks the Overlord gate with its row's
+    key. Each row goes into `server/src/coord/overlordDoors.ts#OVERLORD_DOORS`, `TABLE_5` and the two door censuses,
+    with an `EXEMPT` row in `auth/gate.ts`. The box-token census reads `overlordSettingsRoutes.ts` as a lane source of
+    its own, with a hand-kept `OVERLORD_SETTINGS_LANES`, checked in both directions, and CLAUDE.md gains the sentence.
+    `ccd/ccrc-api`'s overlord group gains one box-token row per door: `overlord settings show`,
+    `overlord settings propose` and `overlord settings change`.
 - **Per line.** The Overlord plans a proposal with S2's planner (through its reader door), then:
   - a narrowing line on an entry `change-setting` admits goes to the change door, and is applied as an act when the
     cell allows it;
@@ -774,10 +780,12 @@ narrow reading), with the wider reading marked **Conditional** and switched on o
   `server/test/sim/actCatalogueSets.ts`. Then add them to `shared/overlord.ts`. D-8126's class test holds unchanged.
 - [ ] **Task 2: the three doors and the item.** Tests:
   - a token holder that is not the Overlord is refused `not-the-overlord`;
-  - at `chat` the propose door is refused, like every `propose-*` row (built case);
-  - **Conditional C-a:** at `chat` a narrowing becomes an item;
+  - at `chat` the propose door is refused, like every `propose-*` row;
   - at `advise` a narrowing on an admitted entry is applied and journalled as a `change-setting` act;
-  - a narrowing of the stall watch becomes an item (built case); **Conditional C-b:** it is applied as an act;
+  - a narrowing of the stall watch becomes an item;
+  - `change-setting-reach.test.ts`: no Automation row, no yours-alone entry and no entry whose writer asks the step-up is
+    reachable by the change door. It walks the catalogue, so a new Automation entry that the act admits reds it;
+  - the propose door writes no `change-setting` row and the change door no `propose-setting` row;
   - an account pool narrowing, which is yours alone, becomes an item;
   - arming a decision gate, which narrows but asks the step-up, becomes an item;
   - an ordinary, spend or widening change raises one `settings` item and applies nothing;
@@ -842,14 +850,13 @@ writes its file, and the pinned list moves with it.
 - **S7, S8 and the `overlord` programme.**
   - S7 changes `overlordRoutes.ts` and `decisionModelRoutes.ts`, where that programme's waves are often in flight. Its
     dispatch waits for those claims to clear, and needs no other agreement.
-  - Before S8 is dispatched, this programme's coordinator mails that programme's coordinator with S8's interface block
-    (section 4, S8), asking for agreement on the two act rows, the compensator, the ceiling group (values `null` and 6),
-    the three door rows, their server word and `ccrc-api` rows, and the `settings` item action. The mail names the three
-    open questions:
-    - C-a: may a `chat`-rung Overlord raise a settings item at all (`rungs: ALL`, new at `chat`)?
-    - C-b: is `change-setting` outside D-8126's O1, so the Automation rows may join it?
-    - C-c: a new server word and one act per door, or `overlord-v1` and a door that journals two kinds?
-  - The critical list (G19): when the Overlord's list exists, a later wave re-points S1's arm (i) at it.
+  - That programme's coordinator ruled on S8's four open questions in its call 5428: `propose-setting` refused at
+    `chat`; the Automation rows excluded from `change-setting` (item 1167 asks the operator, without blocking, whether
+    that stands); two write doors with one act each and a new server word; the interim critical list. Before S8 is
+    dispatched, this programme's coordinator sends that coordinator the final S8 block (section 4, S8) for agreement on
+    the rest: the two act rows, the compensator, the ceiling group (values `null` and 6), the three door rows, their
+    `ccrc-api` rows and the `settings` item action.
+  - The critical list (G19): when `OVERLORD_CRITICAL` ships, a later wave re-points S1's arm (i) at it.
 - **S9 and wave 13 (#4861).** S9 is dispatched only after #4861 merges, against that `main`. It depends on #4861's
   `_bs_profile` and step 10 only by position. If #4861 changes shape before merging, S9's brief re-reads it.
 - **D2, wave 14 and #4861.** D2 is dispatched after both, since all three change `ccd/ccd`, and #4861 also changes the
@@ -914,13 +921,17 @@ writes its file, and the pinned list moves with it.
 - The spec, D1 to D8, approved 2026-12-09; D7 superseded by item 1075 (this programme builds it).
 - Review 5926's rulings (fix round 1): `main`'s decision-gate direction, the test box's keys, approvals on a single box,
   Check while dark and the three exclusions are recorded as D-9653 to D-9657.
+- The `overlord` coordinator's call 5428 on S8: the proposal rung, `change-setting`'s reach, the doors' shape and the
+  interim critical list.
 
 ### Waiting on you
 
-- Nothing for the operator in this plan. The coordinator:
+- Item 1167 (not blocking): whether the Automation rows stay out of the Overlord's `change-setting`. The plan builds the
+  exclusion.
+- The coordinator:
   - adds the four new tickets;
   - closes `defaults-1` on #4522's evidence;
-  - asks the `overlord` coordinator about S8 (C-a, C-b, C-c) and the critical list (G19).
+  - sends the `overlord` coordinator the final S8 block for agreement before dispatch.
 
 ### Later
 

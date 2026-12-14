@@ -49,8 +49,8 @@ Revised in fix round 1, after review 5926 (1 critical, 17 important, 13 advisory
   waves never edit the catalogue, so S3, S4, S6 and S7 run side by side. A writable key with no writer plans "Do it
   there".
 - **"Yours alone" is a flag beside the class, pinned by census arms.** Every box, account, sign-in, sizing and update
-  entry is yours alone, and so is every entry the Overlord design counts critical (the workers cap), until that design's
-  critical list exists.
+  entry is yours alone, and so is every entry of a kind the Overlord design's C81 counts critical (the dispatch and
+  workers caps, spend, secrets and access, accounts, anything irreversible), until `OVERLORD_CRITICAL` ships.
 - **Two guards against a moved key.** A pasted document keeps the whole-document revision; a changes file (the
   Overlord's item, the installer's console-side lines) guards each line by its own `from`.
 - **`defaults-1` is met by #4522** (wave 6), which shipped its ruling's census and templates. Its owed rows became
@@ -74,15 +74,18 @@ Revised in fix round 1, after review 5926 (1 critical, 17 important, 13 advisory
   plan.
 - **One Sonnet fact check** on the measured claims. It found five: the switchboard has 51 rows, not 52; the D2 function
   names; the remote-control and fast-tier readers; a type name. All five are corrected.
-- **Review 5926 and fix round 1.** Every finding is applied as ruled: F1 to F18 and A1 to A13. The open items (F5 (a),
-  F15, F16, F17) are written so that the narrow reading is what S8 builds, with the wider readings marked
-  conditional (C-a, C-b, C-c) and the critical list as G19.
+- **Review 5926 and fix round 1.** Every finding is applied as ruled: F1 to F18 and A1 to A13. The four items left to
+  the `overlord` coordinator (F5 (a), F15, F16, F17) were answered by its call 5428 during the round, each on the
+  narrow reading, and S8 is written to those answers with no conditional branch: `propose-setting` refused at `chat`
+  (G20); the Automation rows out of `change-setting`, with a reach test, and item 1167 to the operator as the one
+  thing that could widen it later; two write doors with one act each and the new server word `overlord-settings-v1`;
+  the interim critical list (G19), whose census arm names `OVERLORD_CRITICAL` as its later target.
 - The three plan guards (`deviation-refs`, `anchors`, `citations`) pass on the committed tree.
 - The one Mermaid figure was checked by hand for syntax only. It is unchecked on the rendered page.
 
 ## Where the spec no longer matches `main`
 
-The plan's Table 2 lists nineteen gaps, G1 to G19, each with the reading chosen. Eight readings depart from the spec,
+The plan's Table 2 lists twenty gaps, G1 to G20, each with the reading chosen. Eight readings depart from the spec,
 and each is a deviation in the plan:
 
 - **D-9650:** the release mirror is a per-box key;
@@ -113,12 +116,10 @@ in the plan's "Deviations found" section. None is unused. No `D-TBD` was needed.
    - `settings-3b`: the box op and the command line;
    - `settings-4a`: the authority writers.
 2. Close `defaults-1` on #4522's evidence, or name what it still owes.
-3. Agree S8's interface with the `overlord` coordinator before dispatch: the act rows `propose-setting` and
-   `change-setting`, the compensator `operator-setting`, the ceiling group `setting` (`perProgramme: null`, `all: 6`), the
-   three doors with the server word `overlord-settings-v1` and their `ccrc-api` rows, and the item action `settings`.
-   Three questions are open there, each with what is built until it answers:
-   - C-a: may a `chat`-rung Overlord raise a settings item (`rungs: ALL`, new at `chat`)? Built: `ADVISE_UP`.
-   - C-b: is `change-setting` outside D-8126's O1, so the Automation rows may join it? Built: they raise an item.
-   - C-c: a new server word and one act per door, or `overlord-v1` and one door for both kinds? Built: the former.
-4. The Overlord's critical list (G19). Until that programme makes it, the workers cap is yours alone in the catalogue,
-   and a later wave re-points S1's census arm at the list.
+3. Before S8 is dispatched, send the `overlord` coordinator the final S8 block for agreement on what call 5428 did not
+   rule: the act rows' remaining fields, the compensator `operator-setting`, the ceiling group `setting`
+   (`perProgramme: null`, `all: 6`), the three door rows and their `ccrc-api` rows, and the item action `settings`.
+4. Item 1167 waits on the operator, without blocking: whether the Automation rows stay out of `change-setting`. The plan
+   builds the exclusion; a later wave would widen it only on the operator's answer.
+5. The Overlord's critical list (G19). Until `OVERLORD_CRITICAL` ships, the kinds C81 counts critical are yours alone in
+   the catalogue, and a later wave re-points S1's census arm at the list.
