@@ -193,8 +193,8 @@ the remedy not recording the list's try (1).
 
 The merge queue's full run went red in the build list's browser file, which a pull request's fast run does not run. Its
 fixture's fleet frame had no session, so after fix round 1's F2, which reads the newest try only among the builds the
-fleet's sessions run, the card said nothing above the list, and the not-sent row repeated the card's reason at every
-width. The fixture now has one session running the build the queue tried last; the file's assertions are unchanged. With
+fleet's sessions run, the card said nothing above the list, so the case asserting that a not-sent row repeats the card's
+reason failed at every width. The fixture now has one session running the build the queue tried last; the file's assertions are unchanged. With
 the session taken out, all three widths fail with the queue's assertion again.
 
 ## 3. What the operator does, and what follows
