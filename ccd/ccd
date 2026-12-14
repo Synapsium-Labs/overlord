@@ -20804,7 +20804,7 @@ _swap_target() {   # id cur home [force] [hrc] -> destination on stdout (asked, 
   # must not leave a trail (slice 1, fix round 2). `default` and no record are
   # the same thing here: today's walk, byte for byte — every rc-2/3/4 pin in the
   # pool suites holds by construction because nothing below runs without `cls`.
-  local cls src pass pcls unserv unmeas corg="" corgr="" bsame osame; local -A corgs=()
+  local cls src pass pcls unserv unmeas corg="" corgr="" bsame osame; local -A corgs=(); local curstay=""
   _route_peek_to cls "$id" class; [[ "$cls" == default ]] && cls=""   # D-4963: the out-var form, no subshell
   # D-8123: `CCD_CLASS_GATE_OFF=1` reads as "no class". Only the rescue arm of `_auto_swap_check` sets it, once, for a
   # hard-blocked session whose class window came back undecidable (rc 5): a stranded session is worse than one placed
@@ -20999,6 +20999,18 @@ _swap_target() {   # id cur home [force] [hrc] -> destination on stdout (asked, 
   for pass in 1 2; do
     pcls="$cls"; [[ "$pass" -eq 2 ]] && pcls=$(_class_below "$cls")
     unserv=0; unmeas=0; bsame=999; osame=999
+    # THE RUNG BELOW NEVER PING-PONGS (D-9703). The candidate loop skips `cur`, so a pass-2 answer always
+    # names ANOTHER lane, and that lane's next tick past SWAP_COOLDOWN names this one back: measured on a fleet, a session
+    # whose class no lane in its pool could serve was moved between two lanes 46 times in a day, every move a restart
+    # that killed the turn in flight. So an UNFORCED move at the rung below is taken only when `cur` cannot serve that
+    # rung itself. When it can, the session stays (below, after the loop), save one affinity return home when home
+    # is the rung's winner, so the row converges on home. A `cur` UNMEASURED at the rung decides nothing (rc 5): an
+    # unmeasured figure never relocates a healthy session. A forced call (a hard block, a wrong pool) is untouched.
+    if [[ "$pass" -eq 2 && -z "$force" ]] && _avail "$cur"; then
+      _class_gate "$cur" "$pcls" "$1"; src=$?
+      [[ "$src" -eq 2 ]] && return 5
+      [[ "$src" -eq 0 ]] && curstay=1
+    fi
     for cand in $(_pool_for "$id"); do
       [[ "$cand" == "$cur" || " ${SWAP_TARGET_SKIP:-} " == *" $cand "* ]] && continue
       # THE FILTER LIVES HERE, AFTER `_pool_for`, AND NEVER INSIDE `_default_pool`:
@@ -21223,6 +21235,10 @@ _swap_target() {   # id cur home [force] [hrc] -> destination on stdout (asked, 
   # name itself stays exactly what an rc-0 move would have carried. Nothing is
   # stamped here: this function writes nothing, and `_auto_swap_check` is what
   # turns rc 6 into the `degraded` stamp and the journal row.
+  if [[ -n "$curstay" && "$pass" -eq 2 ]]; then   # D-9703: cur serves the rung below — stay, or return home once
+    if [[ "$cur" != "$home" && -n "$best" && "$best" == "$home" ]]; then echo "$home"; _org_near_say "$home" "$bsame"; return 6; fi
+    return 0
+  fi
   if [[ -n "$best" ]]; then echo "$best"; _org_near_say "$best" "$bsame"
   elif [[ -n "$obest" ]]; then echo "$obest"; _org_near_say "$obest" "$osame"; else return 1; fi
   [[ "$pass" -eq 2 ]] && return 6
