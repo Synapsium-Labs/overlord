@@ -245,6 +245,24 @@ test file:
 - **Pins re-measured:** `ROUTES.length` 423, the `ccrc-api` rows 131, the lane total 135 and the door tools 29. No pin
   moved in this round.
 
+## The full run's red (`test (pwa)`, at `5c9c752952`)
+
+The coordinator's full run on `5c9c752952` failed browser shard 3/5, in the run and in its retry, on one file:
+`pwa/browser/settings-diagnostics.browser.test.ts`. Its index case counted seven section rows before the Kit door, and
+the index now draws eight, with Edit as JSON just before Debug. The fixture advertises no `overlord-v1`, so the Overlord's
+row is not drawn. Its four views (two skins at 390 and 1280) failed, and the file's other four cases passed.
+
+- **The miss.** A pull request's run skips the browser tests, so neither fast run measured this file. The jsdom
+  pins of the same order (`settings-frame`, `command-registry`) were updated in the wave; this engine pin was not.
+- **The fix.** The case counts eight section rows, checks that Edit as JSON sits just before Debug, and keeps Debug the
+  last. Its title and comments say why the count is eight.
+- **Measured here.** The file passes 8 of 8 in Chromium. The browser-folder guards (`browser-dist`, `browser-leg`,
+  `browser-theme-ids`, `review-built`) and the settings, section-status and command-registry tests pass, and so does the
+  console's type check. `command-registry`'s first case parses every console source file and timed out at vitest's 5 s
+  default at load 7 to 8.5, alone too. It passes 30 of 30 with a longer timeout, and CI passed it on this tip in both
+  runs.
+- The full run's other browser shards (1, 2, 4 and 5) passed, so no other browser file pins what this wave changed.
+
 ## Residuals
 
 - The readers D-9665 lists are owed; until each lands its keys export `{"unreadable":true}`, so a live export does not
