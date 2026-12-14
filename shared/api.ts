@@ -11010,6 +11010,8 @@ export const BOX_SETTING_REFUSAL_WORDS = [
   'space-separated repository keys (<name>-<8 hex digits>)',
   'warn, critical or off',
   'auto or off',
+  // D-9701: the pane scope's task cap (`_pane_tasks_says`, ccd/ccrc).
+  'a whole number of tasks from 64 to 65536',
 ] as const;
 export type BoxSettingRefusalWord = typeof BOX_SETTING_REFUSAL_WORDS[number];
 
