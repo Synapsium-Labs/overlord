@@ -8,7 +8,7 @@ import path from 'node:path';
 import { openCoordDb, tx } from '../src/coord/db.js';
 import { MIGRATIONS } from '../src/coord/schema.js';
 import { CoordStore } from '../src/coord/store.js';
-import { BUILD_CAPTURE_NOT_SENT_MAP, buildTrustOf } from '../../shared/claudeBuildTrust.js';
+import { BUILD_CAPTURE_NOT_SENT_MAP, BUILD_LOGIN_REFUSALS, buildTrustOf } from '../../shared/claudeBuildTrust.js';
 import { mkTmp, removeTmpFixtures } from './tmpHelpers.js';
 
 afterEach(removeTmpFixtures);
@@ -198,17 +198,21 @@ describe('the not-sent words widen by a table rebuild (capture runner PR 2)', ()
   });
 });
 
-// Overlord wave 197 (capture-new-builds-stall): the box refusing the admin lane's login gets its own not-sent word,
-// `admin-login-refused`, so `notSent`'s CHECK is rebuilt once more. Found by its DDL and its word, never by number.
+// Overlord wave 197 (capture-new-builds-stall): the box refusing the admin lane's login gets its own not-sent words, one per
+// refusal the lane tells apart (fix round 1 F4), so `notSent`'s CHECK is rebuilt once more. Found by its DDL and its words,
+// never by number.
 describe('the refused admin login widens the not-sent words by a second rebuild (overlord wave 197)', () => {
   const REBUILD = /CREATE TABLE claude_builds_\d+ \(/;
   const FIRST = MIGRATIONS.findIndex((m) => REBUILD.test(m)) + 1;
   const AT = MIGRATIONS.findIndex((m) => REBUILD.test(m) && m.includes("'admin-login-refused'")) + 1;
   const COLUMNS = 'build, source, capture, cwd, seenAt, attempts, lastAttemptAt, notSent, verdictAt, output, fails';
 
-  it('is one entry, after the first rebuild, and the only one that names the word', () => {
-    expect(AT, 'no entry rebuilds claude_builds with the word').toBeGreaterThan(FIRST);
-    expect(MIGRATIONS.filter((m) => m.includes("'admin-login-refused'"))).toHaveLength(1);
+  it('is one entry, after the first rebuild, and the only one that names each word', () => {
+    expect(AT, 'no entry rebuilds claude_builds with the words').toBeGreaterThan(FIRST);
+    for (const w of BUILD_LOGIN_REFUSALS) {
+      expect(MIGRATIONS.filter((m) => m.includes(`'${w}'`)), w).toHaveLength(1);
+      expect(MIGRATIONS[AT - 1]!, w).toContain(`'${w}'`);
+    }
   });
 
   it('every row survives as it stood, a row on each of the nine older words included, and nothing is left beside the table', () => {
@@ -216,14 +220,16 @@ describe('the refused admin login widens the not-sent words by a second rebuild 
     mkdirSync(path.dirname(p), { recursive: true });
     const raw = new DatabaseSync(p);
     tx(raw, () => { for (let v = 0; v < AT - 1; v++) raw.exec(MIGRATIONS[v]!); raw.exec(`PRAGMA user_version = ${AT - 1}`); });
-    const older = Object.keys(BUILD_CAPTURE_NOT_SENT_MAP).filter((w) => w !== 'admin-login-refused');
+    const older = Object.keys(BUILD_CAPTURE_NOT_SENT_MAP).filter((w) => !(BUILD_LOGIN_REFUSALS as readonly string[]).includes(w));
     expect(older).toHaveLength(9);
     older.forEach((w, i) => {
       raw.prepare(`INSERT INTO claude_builds (${COLUMNS}) VALUES (?, 'fleet', 'queued', 0, 100, 0, ?, ?, NULL, NULL, 0)`).run(`2.1.${400 + i}`, 150 + i, w);
     });
     raw.prepare(`INSERT INTO claude_builds (${COLUMNS}) VALUES ('2.1.318', 'fleet', 'fail', 0, 90, 3, 140, NULL, 145, 'replay: 1 failed', 2)`).run();
-    expect(() => raw.prepare(`INSERT INTO claude_builds (${COLUMNS}) VALUES ('2.1.399', 'fleet', 'queued', 0, 1, 0, 1, 'admin-login-refused', NULL, NULL, 0)`).run(),
-      'the word is refused before the entry').toThrow();
+    const insertWord = (build: string, w: string): void => {
+      raw.prepare(`INSERT INTO claude_builds (${COLUMNS}) VALUES (?, 'fleet', 'queued', 0, 1, 0, 1, ?, NULL, NULL, 0)`).run(build, w);
+    };
+    for (const w of BUILD_LOGIN_REFUSALS) expect(() => insertWord('2.1.399', w), `${w} is refused before the entry`).toThrow();
     const before = raw.prepare(`SELECT ${COLUMNS} FROM claude_builds ORDER BY build`).all();
     const names = (): string[] => (raw.prepare("SELECT name FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' ORDER BY name").all() as unknown as { name: string }[]).map((r) => r.name);
     const had = names();
@@ -231,7 +237,7 @@ describe('the refused admin login widens the not-sent words by a second rebuild 
     expect(raw.prepare(`SELECT ${COLUMNS} FROM claude_builds ORDER BY build`).all()).toEqual(before);
     expect(names()).toEqual(had);
     expect(before).toHaveLength(14);
-    raw.prepare(`INSERT INTO claude_builds (${COLUMNS}) VALUES ('2.1.399', 'fleet', 'queued', 0, 1, 0, 1, 'admin-login-refused', NULL, NULL, 0)`).run();
+    BUILD_LOGIN_REFUSALS.forEach((w, i) => insertWord(`2.1.${397 + i}`, w));
     raw.close();
   });
 });

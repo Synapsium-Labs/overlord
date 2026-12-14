@@ -264,11 +264,11 @@ describe('the capture queue (D-8289)', () => {
     const s = await setup(testboxCaptureTransport(() => ({ testboxCapture: async () => asked })));
     for (let m = 0; m < 24 * 60; m++) { await s.lane.sweep(['2.1.318', '2.1.320']); s.tick(BUILD_CAPTURE_SWEEP_MS); }
     for (const b of ['2.1.318', '2.1.320']) expect(row(s.coord, b)).toMatchObject({ capture: 'queued', attempts: 0, notSent: 'no-runner' });
-    expect(captureBlockedBy(s.coord.claudeBuilds())).toBe('no-runner');
+    expect(captureBlockedBy(s.coord.claudeBuilds(), ['2.1.318', '2.1.320'])).toBe('no-runner');
     asked = { ok: true, reply: { outcome: 'unconfigured', refusal: null, result: null, detail: null } };
     s.tick(BUILD_CAPTURE_RETRY_MS);
     await s.lane.sweep(['2.1.318', '2.1.320']);
-    expect(captureBlockedBy(s.coord.claudeBuilds())).toBe('no-test-box');
+    expect(captureBlockedBy(s.coord.claudeBuilds(), ['2.1.318', '2.1.320'])).toBe('no-test-box');
   });
 });
 
@@ -394,7 +394,7 @@ describe('a build given up under an older runner is captured again by itself (ov
     const s = await setup(t);
     s.coord.noteClaudeBuildsSeen(['2.1.312', '2.1.328'], s.now());
     for (const b of ['2.1.312', '2.1.328']) s.coord.markClaudeBuildAttempt(b, s.now(), 'copy-refused');
-    expect(captureBlockedBy(s.coord.claudeBuilds())).toBe('copy-refused');
+    expect(captureBlockedBy(s.coord.claudeBuilds(), ['2.1.312', '2.1.328'])).toBe('copy-refused');
     s.tick(BUILD_CAPTURE_RETRY_MS);
     await s.lane.sweep(['2.1.332']);
     expect(t.jobs).toEqual(['2.1.332']);
@@ -402,7 +402,9 @@ describe('a build given up under an older runner is captured again by itself (ov
     await s.lane.sweep(['2.1.332']);
     expect(t.jobs, 'never the builds no session runs').toEqual(['2.1.332']);
     expect(row(s.coord, '2.1.312')).toMatchObject({ capture: 'queued', notSent: 'copy-refused' });
-    expect(captureBlockedBy(s.coord.claudeBuilds())).toBeNull();
+    expect(captureBlockedBy(s.coord.claudeBuilds(), ['2.1.332'])).toBeNull();
+    // Wave 281's own rule still holds with the dropped builds counted: the sent try that got its verdict is the newest.
+    expect(captureBlockedBy(s.coord.claudeBuilds(), ['2.1.312', '2.1.328', '2.1.332'])).toBeNull();
   });
 });
 
@@ -493,18 +495,24 @@ describe('the copy after a build-absent refusal (spec §2.2, D7)', () => {
 
 // Overlord wave 197 (capture-new-builds-stall; the coordinator's ruling 2, option A). The test box refused the admin lane's
 // login for ten days after a fleet host move, and every new build sat queued behind a copy the console called a failure ccrc
-// would retry within the hour. The refusal now has its own word, and the lane raises ONE Waiting on you item for it, which
-// settles by itself once a capture gets through again. The copier and the box here are FAKES: nothing reaches a box.
+// would retry within the hour. The refusal now has its own words, and the lane raises ONE Waiting on you item for it, which
+// settles by itself only once a pass's copy reaches the box again (fix round 1 F1). The copier and the box here are FAKES:
+// nothing reaches a box.
 describe('a refused admin login (overlord wave 197)', () => {
-  /** A copier whose answer the test changes: the box refuses the lane's login until the operator re-places its line. */
-  function copier(): BuildCopyTransport & { copies: string[]; answer: BuildCopyAnswer } {
-    const c = { copies: [] as string[], answer: 'admin-login-refused' as BuildCopyAnswer,
-      copy: async (job: BuildCaptureJob): Promise<BuildCopyAnswer> => { c.copies.push(job.build); return c.answer; } };
+  /** A copier whose answer the test changes: the box refuses the lane's login until the operator re-places its line. `copies`
+   *  is every copy tried; `held` only those that placed the build. */
+  function copier(): BuildCopyTransport & { copies: string[]; held: string[]; answer: BuildCopyAnswer } {
+    const c = { copies: [] as string[], held: [] as string[], answer: 'admin-login-refused' as BuildCopyAnswer,
+      copy: async (job: BuildCaptureJob): Promise<BuildCopyAnswer> => {
+        c.copies.push(job.build);
+        if (c.answer === 'copied') c.held.push(job.build);
+        return c.answer;
+      } };
     return c;
   }
-  /** A box that holds only what was copied to it. */
-  const boxOf = (c: { copies: string[]; answer: BuildCopyAnswer }) =>
-    fake((job) => (c.answer === 'copied' && c.copies.includes(job.build) ? pass(job) : { kind: 'unavailable', why: 'build-absent' }));
+  /** A box that holds only what a copy placed on it. */
+  const boxOf = (c: { held: string[] }) =>
+    fake((job) => (c.held.includes(job.build) ? pass(job) : { kind: 'unavailable', why: 'build-absent' }));
   const loginItems = (coord: CoordStore, now: number) =>
     coord.itemsFor('overlord', now).open.filter((i) => i.action?.verb === 'testbox-login-refused');
 
@@ -513,7 +521,7 @@ describe('a refused admin login (overlord wave 197)', () => {
     const s = await setup(boxOf(c), c);
     await s.lane.sweep(['2.1.346', '2.1.345']);
     expect(row(s.coord, '2.1.346')).toMatchObject({ capture: 'queued', attempts: 0, notSent: 'admin-login-refused', verdictAt: null });
-    expect(captureBlockedBy(s.coord.claudeBuilds())).toBe('admin-login-refused');
+    expect(captureBlockedBy(s.coord.claudeBuilds(), ['2.1.346', '2.1.345'])).toBe('admin-login-refused');
     expect(loginItems(s.coord, s.now())).toHaveLength(1);
     s.tick(BUILD_CAPTURE_SWEEP_MS);
     await s.lane.sweep(['2.1.346', '2.1.345']);
@@ -565,5 +573,52 @@ describe('a refused admin login (overlord wave 197)', () => {
     await s.lane.sweep(['2.1.346', '2.1.345']);
     expect(buildTrustOf(s.coord.claudeBuilds(), '2.1.345')).toEqual({ kind: 'trusted', cwd: true });
     expect(loginItems(s.coord, s.now())).toHaveLength(0);
+  });
+
+  it.each(['admin-login-refused', 'admin-host-key-changed', 'admin-host-key-unknown'] as const)(
+    'a copy refused %s records that word, and the item names it (fix round 1 F4)', async (w) => {
+      const c = copier();
+      c.answer = w;
+      const s = await setup(boxOf(c), c);
+      await s.lane.sweep(['2.1.346']);
+      expect(row(s.coord, '2.1.346')).toMatchObject({ attempts: 0, notSent: w });
+      expect(loginItems(s.coord, s.now()).map((i) => i.action)).toEqual([{ verb: 'testbox-login-refused', refusal: w }]);
+    });
+
+  it('a send that needed no copy leaves the item open: the box held the build, so the lane never logged in (fix round 1 F1)', async () => {
+    const c = copier();
+    // The box already holds 2.1.345 (copied before the outage) and nothing newer.
+    const s = await setup(fake((job) => (job.build === '2.1.345' ? pass(job) : { kind: 'unavailable', why: 'build-absent' })), c);
+    await s.lane.sweep(['2.1.346', '2.1.345']);
+    expect(loginItems(s.coord, s.now())).toHaveLength(1);
+    s.tick(BUILD_CAPTURE_SWEEP_MS);
+    await s.lane.sweep(['2.1.346', '2.1.345']);
+    expect(row(s.coord, '2.1.345')).toMatchObject({ capture: 'pass', attempts: 1, notSent: null });
+    expect(c.copies, 'the held build was never copied').toEqual(['2.1.346']);
+    expect(loginItems(s.coord, s.now()), 'a capture that went out with no copy proves nothing about the login').toHaveLength(1);
+  });
+
+  it('a stale refused row of a build no session runs raises nothing once the newest try was queued again (fix round 1 F2)', async () => {
+    const c = copier();
+    let verdict: (job: BuildCaptureJob) => BuildCaptureAnswer = fail;
+    const s = await setup(fake((job) => (c.held.includes(job.build) ? verdict(job) : { kind: 'unavailable', why: 'build-absent' })), c);
+    // The outage: a session ran 2.1.345, whose copy the box refused; the item is raised.
+    await s.lane.sweep(['2.1.345']);
+    expect(loginItems(s.coord, s.now())).toHaveLength(1);
+    // The operator fixed the login and the fleet moved on to 2.1.346: copied, sent, its verdict a failure. The copy proves the
+    // login, so the item settles; 2.1.345's refused row stays, and no session runs that build any more.
+    c.answer = 'copied';
+    s.tick(BUILD_CAPTURE_SWEEP_MS);
+    await s.lane.sweep(['2.1.346']);
+    expect(row(s.coord, '2.1.346')).toMatchObject({ capture: 'fail', fails: 1 });
+    expect(loginItems(s.coord, s.now())).toHaveLength(0);
+    // Capture again clears 2.1.346's own try, so the stale refusal would be the newest try left.
+    expect(s.coord.requeueClaudeBuild('2.1.346')).toBe('queued');
+    expect(captureBlockedBy(s.coord.claudeBuilds(), ['2.1.346']), 'the console names no refusal').toBeNull();
+    verdict = pass;
+    s.tick(BUILD_CAPTURE_SWEEP_MS);
+    await s.lane.sweep(['2.1.346']);
+    expect(loginItems(s.coord, s.now()), 'no item raised on the stale row').toHaveLength(0);
+    expect(row(s.coord, '2.1.346')).toMatchObject({ capture: 'pass' });
   });
 });

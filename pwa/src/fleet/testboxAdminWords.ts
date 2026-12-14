@@ -19,6 +19,7 @@ import {
 import { TESTBOX_PARITY_REQUIRED_SENTENCE, type BoxSettingRow, type NodeWire } from '../../../shared/api';
 import type { TestboxEventRow } from '../../../shared/api';
 import { isTestboxName, isVitestProgram, parseRepoRow } from '../../../shared/testbox';
+import type { BuildLoginRefusal } from '../../../shared/claudeBuildTrust';
 import { boxSettingsOf } from './boxSettingsWords';
 
 /** The preflight's one code that carries a corrected access line (`fixLine`), spelled once. */
@@ -449,6 +450,9 @@ export const TESTBOX_MANAGE_TEXT = {
   showNewFingerprint: 'Show the new fingerprint',
   newFingerprintLabel: 'Host key fingerprint the box presents now',
   confirmNewFingerprint: 'Confirm',
+  // Overlord wave 197, fix round 1 F4: the box refused the capture lane's copy because no host key is pinned for it.
+  blockedHostKeyUnknown: 'Overlord has no pinned host key for the box, so the box refused its login when it copied a Claude Code build. Check the fingerprint the box presents and confirm it, or disconnect.',
+  showFingerprint: 'Show the fingerprint',
   blockedAccess: 'Overlord can no longer log in to the box with its access key.',
   showAccessLine: 'Show the access line',
   accessWhere: "Add this line to the login user's authorized_keys on the box, then check it.",
@@ -535,9 +539,12 @@ export const TESTBOX_MANAGE_TEXT = {
   noticeDone: 'Done',
 } as const;
 
-/** What blocks the connected card, in the order they win: a changed host key (C9), a lost access key, a failed act. */
+/** What blocks the connected card, in the order they win: a changed host key (C9), a lost access key or a failed act, then a
+ *  refused login the capture lane's copy met, by its word: a lost access key, a changed host key, or no pinned host key
+ *  (`host-key-unknown`, overlord wave 197). */
 export type TestboxBlocked =
   | { readonly kind: 'host-key' }
+  | { readonly kind: 'host-key-unknown' }
   | { readonly kind: 'access' }
   | { readonly kind: 'failed'; readonly sub: TestboxAdminSub; readonly phase: string | null; readonly code: string | null };
 
@@ -545,17 +552,26 @@ export type TestboxBlocked =
 const FAILURE_SUBS: ReadonlySet<string> = new Set(['repair', 'apply-release', 'settings-box', 'settings-fleet', 'disconnect']);
 const ACCESS_CODES: ReadonlySet<string> = new Set(['no-access-key', 'auth-refused']);
 
-/** One blocked line for a status, or null: read from the status the verb wrote, never inferred. `loginRefused` is the one fact
- *  read from elsewhere (overlord wave 197): the build list's newest try, whose copy the box refused at the admin lane's login.
- *  That copy records no act, so it blocks as a lost access key does, below a changed host key and never over a running act. */
-export function blockedOf(status: TestboxAdminStatus, loginRefused = false): TestboxBlocked | null {
+/** The block each refused login shows, the remedy its word names (overlord wave 197, fix round 1 F4): the access line again,
+ *  the new fingerprint to confirm, or the fingerprint to pin. */
+const LOGIN_REFUSAL_BLOCK: Readonly<Record<BuildLoginRefusal, TestboxBlocked>> = {
+  'admin-login-refused': { kind: 'access' }, 'admin-host-key-changed': { kind: 'host-key' }, 'admin-host-key-unknown': { kind: 'host-key-unknown' },
+};
+
+/** One blocked line for a status, or null: read from the status the verb wrote, never inferred. `loginRefusal` is the one fact
+ *  read from elsewhere (overlord wave 197): the build list's newest try, whose copy the box refused at the admin lane's login,
+ *  and which way. That copy records no act, so it blocks with the remedy its word names. It sits below a changed host key and
+ *  a failed act of the card's own (repair, apply-release, settings, disconnect, or any act the box refused at its login), so a
+ *  failure the status names still shows (review 5921 F6), and above nothing else; it never shows over a running act. */
+export function blockedOf(status: TestboxAdminStatus, loginRefusal: BuildLoginRefusal | null = null): TestboxBlocked | null {
   if (status.hostKey === 'changed') return { kind: 'host-key' };
   const act = status.act;
-  if (loginRefused && act?.outcome !== 'running') return { kind: 'access' };
-  if (act === null || act.outcome !== 'failed') return null;
-  if (act.code !== null && ACCESS_CODES.has(act.code)) return { kind: 'access' };
-  if (!FAILURE_SUBS.has(act.sub)) return null;
-  return { kind: 'failed', sub: act.sub, phase: act.phase, code: act.code };
+  if (act !== null && act.outcome === 'failed') {
+    if (act.code !== null && ACCESS_CODES.has(act.code)) return { kind: 'access' };
+    if (FAILURE_SUBS.has(act.sub)) return { kind: 'failed', sub: act.sub, phase: act.phase, code: act.code };
+  }
+  if (loginRefusal === null || act?.outcome === 'running') return null;
+  return LOGIN_REFUSAL_BLOCK[loginRefusal];
 }
 
 /** A setting row as the settings panel shows it: the text, and the value the input starts from. A value the card was never

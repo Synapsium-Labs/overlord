@@ -5617,9 +5617,10 @@ export const MIGRATIONS: readonly string[] = [
 
   // ── 172: user_version 171 -> 172 ──────────────────────────────────────────
   // Overlord wave 197 (`docs/superpowers/programs/overlord/capture-new-builds-stall.md`): the test box refusing the admin
-  // lane's own login gets its own not-sent word, `admin-login-refused`, instead of folding into `copy-failed` (which the
-  // console read as a failure ccrc retries within the hour), so `claude_builds.notSent`'s CHECK widens to
-  // `shared/claudeBuildTrust.ts#BUILD_CAPTURE_NOT_SENT_MAP`'s ten words. SQLite cannot alter a CHECK, so the table is rebuilt
+  // lane's own login gets its own not-sent words instead of folding into `copy-failed` (which the console read as a failure
+  // ccrc retries within the hour), one for each refusal the lane tells apart, because each has its own remedy (fix round 1
+  // F4): `admin-login-refused` (the access key), `admin-host-key-changed` and `admin-host-key-unknown`. So
+  // `claude_builds.notSent`'s CHECK widens to `shared/claudeBuildTrust.ts#BUILD_CAPTURE_NOT_SENT_MAP`'s twelve words. SQLite cannot alter a CHECK, so the table is rebuilt
   // as entry 124 rebuilt it: the same columns in the same order, every row copied as it stands, the old table dropped and the
   // new one renamed. No index, trigger, view or foreign key names `claude_builds`. An older build opening a file at this
   // entry's version takes `db.ts` rule 3 (it warns, reads as-is and migrates nothing): it reads the word as no reason
@@ -5636,7 +5637,8 @@ export const MIGRATIONS: readonly string[] = [
     attempts      INTEGER NOT NULL DEFAULT 0,
     lastAttemptAt INTEGER,
     notSent       TEXT    CHECK (notSent IS NULL OR notSent IN ('no-test-box', 'no-runner', 'build-absent', 'path-refused',
-                    'not-started', 'busy', 'copy-refused', 'copy-failed', 'no-admin-lane', 'admin-login-refused')),
+                    'not-started', 'busy', 'copy-refused', 'copy-failed', 'no-admin-lane', 'admin-login-refused',
+                    'admin-host-key-changed', 'admin-host-key-unknown')),
     verdictAt     INTEGER,
     output        TEXT,
     fails         INTEGER NOT NULL DEFAULT 0

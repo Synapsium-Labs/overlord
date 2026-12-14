@@ -3,9 +3,10 @@
 // typed reason, never a guess. The same L0 file holds the queue's two pure choices and the capture result's one reader.
 import { describe, expect, it } from 'vitest';
 import {
-  BUILD_CAPTURE_FAIL_CEILING, BUILD_CAPTURE_NOT_SENT_MAP, BUILD_CAPTURE_OUTPUT_MAX, BUILD_CAPTURE_RETRY_MS,
+  BUILD_CAPTURE_FAIL_CEILING, BUILD_CAPTURE_NOT_SENT_MAP, BUILD_CAPTURE_OUTPUT_MAX, BUILD_CAPTURE_RETRY_MS, BUILD_LOGIN_REFUSALS,
   BUILD_UNTRUSTED_REASONS, CAPTURE_RUNNER_RETRY_MS, CAPTURE_RUNNER_REVISION, buildTrustOf, buildUntrustedSentence, captureBlockedBy,
-  captureGivenUp, captureLoginStanding, captureNextAct, captureRetryAfterMs, captureRunnerLine, captureRunnerRevisionOf, captureStandingOf, capturesToRetry,
+  captureGivenUp, captureLoginProved, captureLoginRefusal, captureNextAct, captureRetryAfterMs, captureRunnerLine, captureRunnerRevisionOf,
+  captureStandingOf, capturesToRetry, isBuildLoginRefusal,
   capturesToRetryForRunner, captureTryOf, givenUpToTell, nextCaptureJob,
   readBuildCaptureResult, readClaudeBuildRecords, unrecordedBuilds, type CapturePassStep, type ClaudeBuildRecord,
 } from '../../shared/claudeBuildTrust.js';
@@ -13,6 +14,8 @@ import {
 const rec = (build: string, over: Partial<ClaudeBuildRecord> = {}): ClaudeBuildRecord => ({
   build, source: 'fleet', capture: 'queued', cwd: false, seenAt: 1, attempts: 0, lastAttemptAt: null, notSent: null, verdictAt: null, output: null, fails: 0, ...over,
 });
+/** The blocked line when a session runs every listed build: the cases that predate the `versions` filter (overlord wave 197). */
+const blockedAll = (rs: readonly ClaudeBuildRecord[]): ReturnType<typeof captureBlockedBy> => captureBlockedBy(rs, rs.map((r) => r.build));
 
 describe('buildTrustOf: a build is trusted only when its capture passed (D-8289)', () => {
   const records = [
@@ -80,31 +83,41 @@ describe('the queue\'s two choices (D-8289)', () => {
 
 describe('captureBlockedBy: why the queue cannot send anything, from the record alone (D-8289)', () => {
   it('the queued build tried last says it: not sent for want of a box or a runner, or null once a job went out', () => {
-    expect(captureBlockedBy([rec('2.1.320')]), 'never tried').toBeNull();
-    expect(captureBlockedBy([rec('2.1.320', { lastAttemptAt: 5, notSent: 'no-runner' })])).toBe('no-runner');
-    expect(captureBlockedBy([
+    expect(blockedAll([rec('2.1.320')]), 'never tried').toBeNull();
+    expect(blockedAll([rec('2.1.320', { lastAttemptAt: 5, notSent: 'no-runner' })])).toBe('no-runner');
+    expect(blockedAll([
       rec('2.1.320', { lastAttemptAt: 5, notSent: 'no-runner' }),
       rec('2.1.318', { lastAttemptAt: 9, notSent: 'no-test-box' }),
     ]), 'the latest try wins').toBe('no-test-box');
-    expect(captureBlockedBy([
+    expect(blockedAll([
       rec('2.1.320', { lastAttemptAt: 5, notSent: 'no-runner' }),
       rec('2.1.318', { lastAttemptAt: 9, attempts: 1 }),
     ]), 'a later job that went out clears it').toBeNull();
     // Overlord wave 281: a sent try whose row has since got its verdict is still the queue's newest try. Read as "not a try"
     // (as before), the line fell back to an older not-sent queued row, which named a build the fleet no longer held.
-    expect(captureBlockedBy([
+    expect(blockedAll([
       rec('2.1.302', { capture: 'pass', lastAttemptAt: 99, attempts: 1 }),
       rec('2.1.320', { lastAttemptAt: 5, notSent: 'no-runner' }),
     ]), 'a later job that went out clears it, whatever its row says now').toBeNull();
-    expect(captureBlockedBy([
+    expect(blockedAll([
       rec('2.1.302', { capture: 'pass', lastAttemptAt: 5, attempts: 1 }),
       rec('2.1.320', { lastAttemptAt: 99, notSent: 'no-runner' }),
     ]), 'a queued build tried after it still says why').toBe('no-runner');
-    expect(captureBlockedBy([rec('2.1.302', { source: 'rig', capture: 'pass', lastAttemptAt: null })]), 'a row never tried is no try').toBeNull();
+    expect(blockedAll([rec('2.1.302', { source: 'rig', capture: 'pass', lastAttemptAt: null })]), 'a row never tried is no try').toBeNull();
+  });
+
+  it('only a build a session runs is read (overlord wave 197, fix round 1 F2): a requeue clears its own try, never naming a stale refusal', () => {
+    // 2.1.345 was refused during an outage and no session runs it any more. 2.1.346 was copied and sent since, failed its verdict
+    // and was queued again (`requeueClaudeBuild` clears its try), so it is no try at all.
+    const records = [rec('2.1.345', { lastAttemptAt: 5, notSent: 'admin-login-refused' }), rec('2.1.346', { attempts: 1, fails: 1 })];
+    expect(captureBlockedBy(records, ['2.1.346'])).toBeNull();
+    expect(captureBlockedBy(records, ['2.1.345', '2.1.346']), 'the control: run, the row is the newest try').toBe('admin-login-refused');
+    expect(captureBlockedBy(records, []), 'no session runs a build').toBeNull();
+    expect(captureBlockedBy(records, [null, '2.1.346']), 'an unread build runs nothing').toBeNull();
   });
 
   it('the stale line (overlord wave 281): builds the fleet dropped, tried before the three given-up builds were captured again, are not named', () => {
-    expect(captureBlockedBy([
+    expect(blockedAll([
       rec('2.1.332', { capture: 'fail', fails: 1, attempts: 4, lastAttemptAt: 900, verdictAt: 960 }),
       rec('2.1.328', { lastAttemptAt: 800, notSent: 'copy-refused' }),
       rec('2.1.312', { lastAttemptAt: 700, notSent: 'copy-refused' }),
@@ -298,44 +311,68 @@ describe('captureNextAct and captureTryOf: the copy rule (spec §2.2, D7)', () =
 });
 
 describe('the not-sent words, each its own (spec §2.5, Table 6)', () => {
-  it('ten words, and the wire reader takes each; a job that went out is still none of them', () => {
+  it('twelve words, and the wire reader takes each; a job that went out is still none of them', () => {
     expect(Object.keys(BUILD_CAPTURE_NOT_SENT_MAP).sort()).toEqual([
-      'admin-login-refused', 'build-absent', 'busy', 'copy-failed', 'copy-refused', 'no-admin-lane', 'no-runner', 'no-test-box',
-      'not-started', 'path-refused',
+      'admin-host-key-changed', 'admin-host-key-unknown', 'admin-login-refused', 'build-absent', 'busy', 'copy-failed', 'copy-refused',
+      'no-admin-lane', 'no-runner', 'no-test-box', 'not-started', 'path-refused',
     ]);
     for (const w of Object.keys(BUILD_CAPTURE_NOT_SENT_MAP)) {
       expect(readClaudeBuildRecords([rec('2.1.321', { lastAttemptAt: 5, notSent: w as ClaudeBuildRecord['notSent'] })])?.[0]?.notSent, w).toBe(w);
-      expect(captureBlockedBy([rec('2.1.321', { lastAttemptAt: 5, notSent: w as ClaudeBuildRecord['notSent'] })]), w).toBe(w);
+      expect(blockedAll([rec('2.1.321', { lastAttemptAt: 5, notSent: w as ClaudeBuildRecord['notSent'] })]), w).toBe(w);
     }
     expect(readClaudeBuildRecords([{ ...rec('2.1.321'), notSent: 'copied' }])).toBeNull();
     expect(readClaudeBuildRecords([{ ...rec('2.1.321'), notSent: 'sent' }])).toBeNull();
   });
 });
 
-// Overlord wave 197 (capture-new-builds-stall): whether the test box lets the admin lane in, read from the queue's newest try
-// alone. Its one asker is the capture lane's item (`server/src/coord/captureLoginItem.ts`): raised on `refused`, settled on `through`,
-// and left as it stands on `unmeasured`, so a box or agent link that is down for a pass neither settles nor raises it.
-describe('captureLoginStanding: does the box let the admin lane in (overlord wave 197)', () => {
+// Overlord wave 197 (capture-new-builds-stall, fix round 1): the record says when the box refused the admin lane's login, and
+// which way (`captureLoginRefusal`); only a pass's own acts say the login works again (`captureLoginProved`). Their one asker
+// for the item is the capture lane (`server/src/coord/captureLoginItem.ts`); the Test box card reads the refusal too.
+describe('captureLoginRefusal and captureLoginProved: does the box let the admin lane in (overlord wave 197)', () => {
+  const RUN = ['2.1.339', '2.1.341', '2.1.345', '2.1.302'];
   const tried = (notSent: ClaudeBuildRecord['notSent'], at = 5): ClaudeBuildRecord => rec('2.1.341', { lastAttemptAt: at, notSent });
-  it('the newest try refused at the login: refused', () => {
-    expect(captureLoginStanding([tried('admin-login-refused')])).toBe('refused');
-    expect(captureLoginStanding([tried('admin-login-refused', 9), rec('2.1.339', { lastAttemptAt: 5, attempts: 1 })]), 'the newest try wins').toBe('refused');
-  });
-  it('a job that went out, or a copy that placed the build before the box asked again: through', () => {
-    expect(captureLoginStanding([tried(null)])).toBe('through');
-    expect(captureLoginStanding([tried('build-absent')]), 'a pass ends on build-absent only after a copy that placed the build').toBe('through');
-    expect(captureLoginStanding([tried('admin-login-refused', 5), rec('2.1.345', { lastAttemptAt: 9, attempts: 1 })])).toBe('through');
-    expect(captureLoginStanding([tried('admin-login-refused', 5), rec('2.1.302', { capture: 'pass', lastAttemptAt: 9, attempts: 1 })]),
-      'a sent try whose row has its verdict since is still the newest try').toBe('through');
-  });
-  it('every other word says nothing about the login, and no try at all is unmeasured', () => {
-    const others = Object.keys(BUILD_CAPTURE_NOT_SENT_MAP).filter((w) => w !== 'admin-login-refused' && w !== 'build-absent');
-    expect(others.sort()).toEqual(['busy', 'copy-failed', 'copy-refused', 'no-admin-lane', 'no-runner', 'no-test-box', 'not-started', 'path-refused']);
-    for (const w of others) {
-      expect(captureLoginStanding([tried(w as ClaudeBuildRecord['notSent'])]), w).toBe('unmeasured');
-      expect(captureLoginStanding([tried('admin-login-refused', 5), tried(w as ClaudeBuildRecord['notSent'], 9)]), `${w} after a refusal`).toBe('unmeasured');
+  it('three refusals, each its own word (fix round 1 F4), and each a copy failure', () => {
+    expect([...BUILD_LOGIN_REFUSALS].sort()).toEqual(['admin-host-key-changed', 'admin-host-key-unknown', 'admin-login-refused']);
+    for (const w of BUILD_LOGIN_REFUSALS) {
+      expect(isBuildLoginRefusal(w)).toBe(true);
+      expect(captureNextAct(['build-absent', w]), `${w} ends the pass`).toBe('stop');
     }
-    expect(captureLoginStanding([])).toBe('unmeasured');
-    expect(captureLoginStanding([rec('2.1.341')]), 'never tried').toBe('unmeasured');
+    expect(isBuildLoginRefusal('copy-failed')).toBe(false);
+    expect(isBuildLoginRefusal(null)).toBe(false);
+  });
+  it('the newest try at a build a session runs, refused at the login: its word', () => {
+    for (const w of BUILD_LOGIN_REFUSALS) expect(captureLoginRefusal([tried(w)], RUN), w).toBe(w);
+    expect(captureLoginRefusal([tried('admin-host-key-unknown', 9), rec('2.1.339', { lastAttemptAt: 5, attempts: 1 })], RUN), 'the newest try wins')
+      .toBe('admin-host-key-unknown');
+  });
+  it('a sent try is no refusal, and proves nothing either: the box may have held the build (fix round 1 F1)', () => {
+    expect(captureLoginRefusal([tried(null)], RUN)).toBeNull();
+    expect(captureLoginRefusal([tried('admin-login-refused', 5), rec('2.1.345', { lastAttemptAt: 9, attempts: 1 })], RUN)).toBeNull();
+    expect(captureLoginRefusal([tried('admin-login-refused', 5), rec('2.1.302', { capture: 'pass', lastAttemptAt: 9, attempts: 1 })], RUN),
+      'a sent try whose row has its verdict since is still the newest try').toBeNull();
+    expect(captureLoginProved(['sent']), 'a plain sent try needed no login').toBe(false);
+  });
+  it('only a pass whose copy placed the build and whose capture then went out proves the login', () => {
+    expect(captureLoginProved(['build-absent', 'copied', 'sent'])).toBe(true);
+    const unproved: CapturePassStep[][] = [
+      [], ['build-absent'], ['build-absent', 'copied'], ['build-absent', 'copied', 'build-absent'], ['build-absent', 'copied', 'not-started'],
+      ['build-absent', 'copied', 'busy'], ['build-absent', 'admin-login-refused'], ['build-absent', 'copy-failed'], ['no-test-box'],
+    ];
+    for (const s of unproved) expect(captureLoginProved(s), s.join(' > ')).toBe(false);
+  });
+  it('every other word says nothing about the login, and no try at all is no refusal', () => {
+    const others = Object.keys(BUILD_CAPTURE_NOT_SENT_MAP).filter((w) => !isBuildLoginRefusal(w));
+    expect(others.sort()).toEqual(['build-absent', 'busy', 'copy-failed', 'copy-refused', 'no-admin-lane', 'no-runner', 'no-test-box', 'not-started', 'path-refused']);
+    for (const w of others) {
+      expect(captureLoginRefusal([tried(w as ClaudeBuildRecord['notSent'])], RUN), w).toBeNull();
+      expect(captureLoginRefusal([tried('admin-login-refused', 5), tried(w as ClaudeBuildRecord['notSent'], 9)], RUN), `${w} after a refusal`).toBeNull();
+    }
+    expect(captureLoginRefusal([], RUN)).toBeNull();
+    expect(captureLoginRefusal([rec('2.1.341')], RUN), 'never tried').toBeNull();
+  });
+  it('a refusal at a build no session runs is no refusal now (fix round 1 F2)', () => {
+    const records = [rec('2.1.345', { lastAttemptAt: 5, notSent: 'admin-login-refused' }), rec('2.1.346', { attempts: 1, fails: 1 })];
+    expect(captureLoginRefusal(records, ['2.1.346'])).toBeNull();
+    expect(captureLoginRefusal(records, ['2.1.345', '2.1.346'])).toBe('admin-login-refused');
   });
 });

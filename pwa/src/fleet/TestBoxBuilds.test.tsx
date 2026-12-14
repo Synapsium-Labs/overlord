@@ -18,6 +18,8 @@ const BUILDS: ClaudeBuildRecord[] = [
   rec('2.1.310', { capture: 'pass', cwd: false, attempts: 1 }),
   rec('2.1.302', { source: 'rig', capture: 'pass', cwd: true, seenAt: 0, verdictAt: 0 }),
 ];
+/** The fleet's builds: a session runs every build these cases list (overlord wave 197 reads the newest try among them only). */
+const RUN = ['2.1.302', '2.1.310', '2.1.312', '2.1.320', '2.1.321', '2.1.329', '2.1.330', '2.1.346'];
 
 const json = (body: unknown, status = 200): Response => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
 const settle = async (): Promise<void> => { await act(async () => { await new Promise((r) => setTimeout(r, 0)); }); };
@@ -34,7 +36,7 @@ afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 describe('the build list (D-8289)', () => {
   it('every build in its row, newest first, with its verdict and where it came from', async () => {
     stub(() => json({ ok: true, claudeBuilds: BUILDS }));
-    render(<TestBoxBuilds band="laptop" />);
+    render(<TestBoxBuilds band="laptop" versions={RUN} />);
     await settle();
     const list = screen.getByRole('list', { name: T.title });
     // The newest trusted build stays in the list; the older one is folded (below), still drawn in its row.
@@ -50,7 +52,7 @@ describe('the build list (D-8289)', () => {
 
   it('only a failed build carries its output and Capture again', async () => {
     stub(() => json({ ok: true, claudeBuilds: BUILDS }));
-    render(<TestBoxBuilds band="laptop" />);
+    render(<TestBoxBuilds band="laptop" versions={RUN} />);
     await settle();
     expect(within(rowOf('2.1.321')).getByText(T.output)).toBeInTheDocument();
     expect(rowOf('2.1.321').querySelector('pre')?.textContent).toBe('replay: 1 failed\nStop: the field background is missing');
@@ -62,7 +64,7 @@ describe('the build list (D-8289)', () => {
     const calls = stub((url) => (url.endsWith('/capture')
       ? json({ ok: true, claudeBuilds: [rec('2.1.321', { attempts: 1 }), ...BUILDS.slice(1)] })
       : json({ ok: true, claudeBuilds: BUILDS })));
-    render(<TestBoxBuilds band="phone" />);
+    render(<TestBoxBuilds band="phone" versions={RUN} />);
     await settle();
     fireEvent.click(within(rowOf('2.1.321')).getByRole('button', { name: T.again }));
     await settle();
@@ -78,7 +80,7 @@ describe('the build list (D-8289)', () => {
     stub((url) => (url.endsWith('/capture')
       ? json({ ok: true, claudeBuilds: [rec('2.1.321'), ...BUILDS.slice(1)] })
       : json({ ok: true, claudeBuilds: BUILDS })));
-    render(<TestBoxBuilds band="laptop" />);
+    render(<TestBoxBuilds band="laptop" versions={RUN} />);
     await settle();
     fireEvent.click(within(rowOf('2.1.321')).getByRole('button', { name: T.again }));
     await settle();
@@ -91,7 +93,7 @@ describe('the build list (D-8289)', () => {
     stub((url) => (url.endsWith('/capture')
       ? json({ ok: false, error: 'conflict', detail: 'build 2.1.321 has not failed its capture' }, 409)
       : json({ ok: true, claudeBuilds: BUILDS })));
-    render(<TestBoxBuilds band="wide" />);
+    render(<TestBoxBuilds band="wide" versions={RUN} />);
     await settle();
     fireEvent.click(within(rowOf('2.1.321')).getByRole('button', { name: T.again }));
     await settle();
@@ -104,7 +106,7 @@ describe('the build list (D-8289)', () => {
       if (String(url).endsWith('/capture')) throw new TypeError('Failed to fetch');
       return json({ ok: true, claudeBuilds: BUILDS });
     }));
-    render(<TestBoxBuilds band="laptop" />);
+    render(<TestBoxBuilds band="laptop" versions={RUN} />);
     await settle();
     fireEvent.click(within(rowOf('2.1.321')).getByRole('button', { name: T.again }));
     await settle();
@@ -126,7 +128,7 @@ describe('the build list (D-8289)', () => {
       reads += 1;
       return reads === 1 ? json({ ok: true, claudeBuilds: BUILDS }) : json({ ok: true, claudeBuilds: 'garbled' });
     });
-    render(<TestBoxBuilds band="laptop" />);
+    render(<TestBoxBuilds band="laptop" versions={RUN} />);
     await settle();
     fireEvent.click(within(rowOf('2.1.321')).getByRole('button', { name: T.again }));
     await settle();
@@ -148,7 +150,7 @@ describe('the build list (D-8289)', () => {
       rec('2.1.302', { source: 'rig', capture: 'pass', cwd: true, seenAt: 0, verdictAt: 0 }),
     ];
     stub(() => json({ ok: true, claudeBuilds: many }));
-    render(<TestBoxBuilds band="phone" />);
+    render(<TestBoxBuilds band="phone" versions={RUN} />);
     await settle();
     const list = screen.getByRole('list', { name: T.title });
     expect(within(list).getAllByRole('listitem').map((li) => li.getAttribute('data-build'))).toEqual(['2.1.330', '2.1.321', '2.1.320', '2.1.312']);
@@ -162,7 +164,7 @@ describe('the build list (D-8289)', () => {
 
   it('one trusted build folds nothing', async () => {
     stub(() => json({ ok: true, claudeBuilds: BUILDS.slice(0, 3) }));
-    render(<TestBoxBuilds band="laptop" />);
+    render(<TestBoxBuilds band="laptop" versions={RUN} />);
     await settle();
     expect(document.querySelector('[data-testbox="builds-older"]')).toBeNull();
     expect(T.older(1)).toBe('Show 1 older trusted build');
@@ -170,7 +172,7 @@ describe('the build list (D-8289)', () => {
 
   it('a read the wire reader refuses says so, never an empty list', async () => {
     stub(() => json({ ok: true, claudeBuilds: [{ build: '2.1.321', capture: 'maybe' }] }));
-    render(<TestBoxBuilds band="laptop" />);
+    render(<TestBoxBuilds band="laptop" versions={RUN} />);
     await settle();
     expect(screen.getByText(T.unread)).toBeInTheDocument();
     expect(screen.queryByText(T.empty)).toBeNull();
@@ -186,7 +188,7 @@ describe('the build list (D-8289)', () => {
     expect(buildVerdict(rec('2.1.321', { capture: 'fail', verdictAt: 1, fails: 2 })).amber).toBe(false);
     expect(buildVerdict(rec('2.1.321', { capture: 'fail', verdictAt: 1, fails: 3 }))).toEqual({ text: T.failed, amber: true });
     stub(() => json({ ok: true, claudeBuilds: [rec('2.1.321', { capture: 'fail', attempts: 1, verdictAt: 1, fails: 1, output: 'x' })] }));
-    render(<TestBoxBuilds band="laptop" />);
+    render(<TestBoxBuilds band="laptop" versions={RUN} />);
     await settle();
     expect(rowOf('2.1.321')).toHaveTextContent(T.failedRetrying(1));
     expect(within(rowOf('2.1.321')).getByRole('button', { name: T.again }), 'Capture again stays as a manual option').toBeInTheDocument();
@@ -199,7 +201,7 @@ describe('the build list (D-8289)', () => {
 
   it('a row queued again by itself keeps its last replay output behind the disclosure, with no Capture again (review 3234 F12)', async () => {
     stub(() => json({ ok: true, claudeBuilds: [rec('2.1.321', { attempts: 1, verdictAt: 1, fails: 1, output: 'replay: 1 failed' }), rec('2.1.320')] }));
-    render(<TestBoxBuilds band="laptop" />);
+    render(<TestBoxBuilds band="laptop" versions={RUN} />);
     await settle();
     expect(rowOf('2.1.321')).toHaveTextContent('replay: 1 failed');
     expect(within(rowOf('2.1.321')).queryByRole('button', { name: T.again })).toBeNull();
@@ -209,7 +211,7 @@ describe('the build list (D-8289)', () => {
   it('a build the queue could not send says so, never "sent N times", and the card says no build can be captured', async () => {
     const blocked = [rec('2.1.330', { lastAttemptAt: 9, notSent: 'no-runner' }), rec('2.1.329', { lastAttemptAt: 5, notSent: 'no-runner' }), ...BUILDS.slice(2)];
     stub(() => json({ ok: true, claudeBuilds: blocked }));
-    render(<TestBoxBuilds band="phone" />);
+    render(<TestBoxBuilds band="phone" versions={RUN} />);
     await settle();
     for (const b of ['2.1.330', '2.1.329']) {
       // The card says why once; each row says only that it was not sent.
@@ -227,7 +229,7 @@ describe('the build list (D-8289)', () => {
     stub(() => json({ ok: true, claudeBuilds: [
       rec('2.1.330', { lastAttemptAt: 9, notSent: 'no-runner' }), rec('2.1.329', { lastAttemptAt: 5, notSent: 'no-test-box' }),
     ] }));
-    render(<TestBoxBuilds band="laptop" />);
+    render(<TestBoxBuilds band="laptop" versions={RUN} />);
     await settle();
     expect(rowOf('2.1.330')).toHaveTextContent(T.notSentSaid);
     expect(rowOf('2.1.330')).not.toHaveTextContent(T.notSent['no-runner']);
@@ -236,14 +238,14 @@ describe('the build list (D-8289)', () => {
 
   it('no test box answering is said the same way; a queue that sends its jobs shows no such note', async () => {
     stub(() => json({ ok: true, claudeBuilds: [rec('2.1.330', { lastAttemptAt: 9, notSent: 'no-test-box' })] }));
-    render(<TestBoxBuilds band="laptop" />);
+    render(<TestBoxBuilds band="laptop" versions={RUN} />);
     await settle();
     expect(rowOf('2.1.330')).toHaveTextContent(T.notSentSaid);
     expect(rowOf('2.1.330')).not.toHaveTextContent(T.notSent['no-test-box']);
     expect(document.querySelector('[data-testbox="builds-blocked"]')).toHaveTextContent(T.blocked['no-test-box']);
     cleanup();
     stub(() => json({ ok: true, claudeBuilds: BUILDS }));
-    render(<TestBoxBuilds band="laptop" />);
+    render(<TestBoxBuilds band="laptop" versions={RUN} />);
     await settle();
     expect(document.querySelector('[data-testbox="builds-blocked"]')).toBeNull();
   });
@@ -252,7 +254,7 @@ describe('the build list (D-8289)', () => {
   // copy failed and ccrc would try again within the hour. The refusal now says what it is and what the operator does.
   it('a refused admin login is never a failed copy ccrc retries: it names the refusal and the card\'s access line', async () => {
     stub(() => json({ ok: true, claudeBuilds: [rec('2.1.346', { lastAttemptAt: 9, notSent: 'admin-login-refused' }), ...BUILDS.slice(2)] }));
-    render(<TestBoxBuilds band="laptop" />);
+    render(<TestBoxBuilds band="laptop" versions={RUN} />);
     await settle();
     const said = document.querySelector('[data-testbox="builds-blocked"]')!;
     expect(said).toHaveTextContent(T.blocked['admin-login-refused']);
@@ -265,13 +267,43 @@ describe('the build list (D-8289)', () => {
     expect(rowOf('2.1.346')).toHaveTextContent(T.notSentSaid);
   });
 
+  it('each refused login names its own remedy, never a retry (fix round 1 F4)', () => {
+    const words = ['admin-login-refused', 'admin-host-key-changed', 'admin-host-key-unknown'] as const;
+    for (const w of words) {
+      expect(T.blocked[w], w).not.toMatch(/tries again within the hour/);
+      expect(T.blocked[w], w).toMatch(/no other step/);
+    }
+    expect(T.blocked['admin-host-key-changed']).toMatch(/new fingerprint/);
+    expect(T.blocked['admin-host-key-unknown']).toMatch(/no pinned host key/);
+    // A host key nobody pinned is not cleared by the access line.
+    for (const w of ['admin-host-key-changed', 'admin-host-key-unknown'] as const) expect(T.blocked[w], w).not.toMatch(/access line/);
+    expect(new Set(words.map((w) => T.blocked[w])).size).toBe(3);
+    expect(new Set(words.map((w) => T.notSent[w])).size).toBe(3);
+  });
+
+  it('a refusal at a build no session runs is never named, once the newest try was queued again (fix round 1 F2)', async () => {
+    // 2.1.345 was refused during an outage and the fleet no longer runs it; 2.1.346, the build it runs, was queued again.
+    const records = [rec('2.1.345', { lastAttemptAt: 5, notSent: 'admin-login-refused' }), rec('2.1.346', { attempts: 1, fails: 1 })];
+    stub(() => json({ ok: true, claudeBuilds: records }));
+    const seen: (string | null)[] = [];
+    render(<TestBoxBuilds band="laptop" versions={['2.1.346']} onBlocked={(w) => seen.push(w)} />);
+    await settle();
+    expect(document.querySelector('[data-testbox="builds-blocked"]')).toBeNull();
+    expect(seen.at(-1), 'the section hears no refusal, so the card shows no block').toBeNull();
+    cleanup();
+    // The control: were the fleet still running 2.1.345, its refusal is the newest try.
+    render(<TestBoxBuilds band="laptop" versions={['2.1.345', '2.1.346']} />);
+    await settle();
+    expect(document.querySelector('[data-testbox="builds-blocked"]')).toHaveTextContent(T.blocked['admin-login-refused']);
+  });
+
   it('tells the section what the newest try says, and again when a fresh list says otherwise', async () => {
     const failed = rec('2.1.321', { capture: 'fail', attempts: 1, verdictAt: 1, fails: 3, output: 'replay: 1 failed' });
     stub((url) => (url.endsWith('/capture')
       ? json({ ok: true, claudeBuilds: [rec('2.1.346', { lastAttemptAt: 99, attempts: 1 }), rec('2.1.321', { attempts: 1 })] })
       : json({ ok: true, claudeBuilds: [rec('2.1.346', { lastAttemptAt: 9, notSent: 'admin-login-refused' }), failed] })));
     const seen: (string | null)[] = [];
-    render(<TestBoxBuilds band="laptop" onBlocked={(w) => seen.push(w)} />);
+    render(<TestBoxBuilds band="laptop" versions={RUN} onBlocked={(w) => seen.push(w)} />);
     await settle();
     expect(seen.at(-1)).toBe('admin-login-refused');
     fireEvent.click(within(rowOf('2.1.321')).getByRole('button', { name: T.again }));

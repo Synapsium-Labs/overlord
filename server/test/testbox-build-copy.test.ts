@@ -54,9 +54,12 @@ describe('testboxBuildCopy: one sub, mapped onto the copy port (spec §2.2)', ()
   });
 
   // Overlord wave 197 (capture-new-builds-stall): the box refusing the lane's own login is a lasting refusal, never a failed copy
-  // ccrc tries again within the hour: its own word, so the console and the capture lane's item can name the operator's remedy.
-  it.each(['auth-refused', 'host-key-changed', 'host-key-unknown'])('refused %s: admin-login-refused', async (c) => {
-    expect(await copy(refusedWith(c))).toBe('admin-login-refused');
+  // ccrc tries again within the hour. Each code keeps its own word (fix round 1 F4: an adapter may not narrow a distinction it
+  // received), so the console and the capture lane's item name the remedy that code needs.
+  it.each([
+    ['auth-refused', 'admin-login-refused'], ['host-key-changed', 'admin-host-key-changed'], ['host-key-unknown', 'admin-host-key-unknown'],
+  ])('refused %s: %s', async (c, word) => {
+    expect(await copy(refusedWith(c))).toBe(word);
   });
 
   it('every other code the verb can answer is copy-failed', async () => {
