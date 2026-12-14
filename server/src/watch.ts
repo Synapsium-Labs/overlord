@@ -7459,7 +7459,9 @@ export class FleetWatcher {
           console.warn(`ccrc-server: stall-watch coordinator ${c.sessionId} failed (${err instanceof Error ? err.message : String(err)}) — the next subject still runs`);
         }
       }
-      // The fill (§6.1): a bound coordinator no judge reached gets its judged input here, built as the orphan arm builds it, before that arm runs.
+      // The fill (§6.1): every bound coordinator outside `judged` gets its judged input here, built as the orphan arm builds it, before
+      // that arm runs. A ball-only coordinator is among them: the coord-ball judge filled its entry above, and the fill reads it again
+      // (one more live and marker read a pass) and overwrites it with the orphan-shaped input.
       const bound = unattendedBoundOf(store);
       const fill = { io: this.deps.io, registryDir: this.deps.cfg.registryDir, store, sessions, panePids: tick.panePids, now, arming, paused,
         live: (id: string, wrapper: string) => this.stallLiveRead(id, wrapper, tick), worker: (s: FleetSession | undefined, lr: StallLive | null) => this.stallWorkerFor(store, s, lr, STALL_HOOK_ASK_UNREAD, false) };

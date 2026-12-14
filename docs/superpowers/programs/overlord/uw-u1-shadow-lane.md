@@ -68,8 +68,8 @@ after both and was still red by behaviour, because no lane code existed yet.
 
 | File | Net code lines (cap) | Note |
 |---|---|---|
-| `watch.ts` | +22 (40) | 31 added, 9 removed; no new `FleetWatcher` method |
-| `store.ts` | about +24 (40) | one-line delegates, `laneRecordCount` and imports |
+| `watch.ts` | +19 (40) | the growth check's own count; no new `FleetWatcher` method |
+| `store.ts` | +30 (40) | one-line delegates, `laneRecordCount`, `programmeReviewRuns` (fix round 1) and imports |
 | `schema.ts` | +16 (40) | one migration entry, several columns to a line |
 | `routes.ts` | 0 (40) | one replaced argument |
 | `stall.ts` | +3 | 1506 lines against its cap of 1513 |
@@ -79,7 +79,9 @@ after both and was still red by behaviour, because no lane code existed yet.
 ## The two per-pass costs U1-7 names
 
 - **The fill:** 2 extra agent reads per bound idle coordinator per pass (its turn marker and its live-state file), plus
-  one SQLite mail read. A coordinator that a judge already reached costs nothing extra.
+  one SQLite mail read. A coordinator in the stall pass's `judged` set costs nothing extra. A ball-only coordinator
+  is outside that set: the coord-ball judge fills its entry, and the fill reads it again (one more live and marker
+  read a pass) and overwrites it with the orphan-shaped input. That is harmless to the record (review F6c).
 - **The armed cap read:** one `workerFactsFor` call per counted session, only on a pass where the unarmed count reads
   full while `cap-counts-working` is Live. The wiring test counts 2 calls for 2 counted sessions, and 0 when there is
   room or the row is not Live. `admitFreedSlot` is never called.
@@ -112,8 +114,27 @@ after both and was still red by behaviour, because no lane code existed yet.
   - **C23:** Y's tip row is set back two hours, so the dispatch time is the only fact that differs.
 - **`wiring-test-after-code`**: `unattended-wiring.test.ts` was written after the wiring, not red first. U1-8's
   mutants 81 to 87 and 139 show its cases red against the wiring they pin.
-- **Open residual**: a skipped review run cannot be detected, because review runs reach the lane only from the judged
-  runs map.
+- **`unmeasured-words-beyond-three`** (D-9679): five reasons beyond U1-2's three, each a value the decider cannot
+  decide; a run's unmeasured fact rides by its own name, and `run-fact-unread` is gone.
+- **Known limit `unattended-plan-read-pick`** (review F4): the lane's `plan` dependency is still the whole
+  `PlanStorePort` type, writers included, and the census reads imports, not calls. Narrowing it to a read-only `Pick`
+  needs U0's `readPlanView` and `workMapFactsOf` to take that `Pick` too, which reaches outside the lane's own files,
+  so this round stops at the comment fix. Follow-up: `unattended-plan-read-pick`.
+
+## Fix round 1 (review of the first wave-done)
+
+- **F1:** `CoordStore.programmeReviewRuns` reads a programme's active review runs from stored columns, and `runsOf`
+  pairs each with its judged input. One the judges skipped answers `no-judged-input`, so the programme reads
+  unmeasured. Gate case "F1" (a dispatched review run whose mail read fails) shows no episode and no rung; mutant 141
+  kills it.
+- **F2:** each programme-level call in `judgeProgramme` throws by its own name, and the pass's catch counts it with
+  `countUnmeasured` inside its own `try`. Gate case "F2"; mutant 142.
+- **F3:** D-9679; decide case "named by that fact"; mutant 145.
+- **F4:** the census comment and the lane's header now say the scan is of imports; the known limit above.
+- **F5:** the gate's r3 case (C6's control) asserts the stored `delivery` is `shadow`; mutant 143. O4 is E6.
+- **F6:** `unattendedCountOnly`'s doc and C4d name `ACTIVE_RUN_STATES` with its `unknown` arm (mutant 144); the
+  count-only comment says a gap is read only after two or more missed sweeps; the fill's comment and the cost note
+  are corrected; the `watch.ts` row gives the growth check's +19.
 
 ## Process slips
 
@@ -174,7 +195,7 @@ At the end, every source file matched its committed state.
 
 **U1-8's ledger:**
 - **Totals:** 140 rows. 128 killed, 4 equivalent and 1 invalid run. Seven survived at first; each was killed by a
-  new case, and its rerun is its own row.
+  new case, and its rerun is its own row. Fix round 1 adds rows 141 to 145, all killed, and E6 (stated, not run).
 - **Required kills:** all of them are in the table.
 - **C14:** it stays an expected failure, because the Live delivery belongs to U5.
 
@@ -320,6 +341,11 @@ At the end, every source file matched its committed state.
 | 138 | coord/unattended.ts | an acked delivery (any state) held as queued mail in the rung's own hold | stall-unattended-gate.test.ts stall-unattended-decide.test.ts | killed |
 | 139 | unattendedWiring.ts | armed worker reading taken even under the cap | unattended-wiring.test.ts | killed |
 | 140 | coord/unattended.ts | capFreedSlot set by any full cap (freedSlot flag ignored) | the U1 unit files | killed |
+| 141 | coord/store.ts | `programmeReviewRuns`' rows dropped (review F1) | stall-unattended-gate.test.ts -t "F1: an active review run" | killed (B's episode opened) |
+| 142 | coord/unattendedLane.ts | the per-programme catch's `countUnmeasured` removed (review F2) | stall-unattended-gate.test.ts -t "F2: a programme-level read" | killed |
+| 143 | coord/unattendedLane.ts | `markOperatorRung` marks r3 with delivery `live` (review F5, the review's O7) | stall-unattended-gate.test.ts -t "control: with nothing owed" | killed (`live` read for `shadow`) |
+| 144 | coord/unattendedLane.ts | the count-only filter takes `dispatched` and `working` only, not `unknown` (review F6a) | stall-unattended-mutants.test.ts -t "C4d" | killed |
+| 145 | coord/unattended.ts | `readinessOf` answers one fixed word for every unmeasured run fact (review F3) | stall-unattended-decide.test.ts -t "named by that fact" | killed |
 
 "The U1 unit files" means the decide, store, readers, wiring, lane-arm and lane-record-count test files together.
 Paths are under `server/src/` unless they start with `test/` (under `server/`) or `shared/`.
@@ -339,6 +365,10 @@ Paths are under `server/src/` unless they start with `test/` (under `server/`) o
 - **E5** (the plan's stated equivalence, not run): on the unarmed read, `capRefusalOf(reading, false)` and
   `capRefusalOf(reading, true)` answer the same, because the unarmed reading carries no freed-slot facts. The armed
   read never goes through `capRefusalOf`.
+- **E6** (the review's O4, equivalent in effect, not pinned by a test): the feed line's notice mode `record-only`
+  changed to `push`. `raise` hands the notice funnel only `{ notifyLog, coord }`, with no push service, so no push can
+  be reached. Two changes together would make it live: a push service added to the funnel deps the lane passes, and a
+  mode other than `record-only`. The live wave (U5) makes that change on purpose and pins its delivery then.
 
 ## Waves left after U1
 

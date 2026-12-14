@@ -237,6 +237,45 @@ describe('C1 to C6: the named controls', () => {
     expect(world.episodes({ ticket: 'tb' })).toHaveLength(1);
     expect(world.episodes({ ticket: 'tb' })[0]).toMatchObject({ startedOff: 0, r1Off: 30, r3Off: null });
   }, LONG);
+
+  it('C6\'s control: with nothing owed, r3 is marked about +330, stored `delivery = shadow`, one "would tell the operator" line, no push (review F5, O7)', async () => {
+    const { world, hk } = await fWorld();
+    await world.run(340, { before: hk });
+    expect(world.unattendedFeedText().filter((t) => /would tell the operator/i.test(t))).toHaveLength(1);
+    expect(world.sent).toEqual([]);
+    expect(world.unattendedMail()).toEqual([]);
+    const b = world.episodes({ ticket: 'tb' });
+    expect(b).toHaveLength(1);
+    expect(b[0]!.r3Off).not.toBeNull();
+    // The r3 mark writes the row's `delivery`; shadow only, so it reads `shadow`, never `live`.
+    expect(b[0]!.delivery).toBe('shadow');
+  }, LONG);
+});
+
+describe('Review F1 and F2: a reader the pass could not take is counted, never folded into absent', () => {
+  it('F1: an active review run the judges skipped leaves the programme unmeasured: no episode opens and no rung is marked (§3.5, §3.9)', async () => {
+    const { world, runA, hk } = await fWorld();
+    world.addSession({ id: 'reviewer-r', uuid: 'e'.repeat(36), pid: 5555 });
+    world.openRun({ ticket: 'ta', wave: 1, worker: 'reviewer-r', dispatchedAt: T0 - 2 * H, state: 'dispatched', kind: 'review', reviews: runA });
+    // The judges skip the reviewer: its mail read answers not-ok, so the stall pass holds that subject and fills nothing for it.
+    const real = world.coord.stallMailFor.bind(world.coord);
+    vi.spyOn(world.coord, 'stallMailFor').mockImplementation((id, runIds, since) => (id === 'reviewer-r'
+      ? { ok: false, kind: 'mail-unreadable', detail: 'fixture: the reviewer\'s mail is unreadable' } : real(id, runIds, since)));
+    await world.run(60, { before: compose(hk, noEpisodeEver(world)) });
+    saysNothing(world);
+    expect(world.programmeRow()).toMatchObject({ lastReading: 'unmeasured', lastUnmeasuredWhy: 'no-judged-input' });
+    expect(count(world, 'unmeasured')).toBe(61);
+  }, LONG);
+
+  it('F2: a programme-level read that throws is warned and counted unmeasured by its own name', async () => {
+    const { world, hk } = await fWorld();
+    vi.spyOn(world.coord, 'unattendedProgrammeOf').mockImplementation(() => { throw new Error('fixture: the programme row is unreadable'); });
+    await world.run(5, { before: hk });
+    expect(world.episodes()).toEqual([]);
+    expect(world.programmeRow()).toMatchObject({ lastReading: 'unmeasured', lastUnmeasuredWhy: 'unattendedProgrammeOf' });
+    expect(count(world, 'unmeasured')).toBe(6);
+    expect(world.warns.filter((w) => w.includes('at unattendedProgrammeOf'))).toHaveLength(6);   // once a pass
+  });
 });
 
 describe('C7 to C13: the moving-run rule, suspensions, progress, rebind, phases and the gap', () => {

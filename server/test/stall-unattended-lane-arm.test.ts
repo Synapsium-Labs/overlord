@@ -100,7 +100,7 @@ describe('shared/unattended.ts: the vocabulary', () => {
     expect(END_WORDS).toEqual(['coordinator-changed', 'gap']);
     expect(UNMEASURED_REASONS).toEqual([
       'in-place-run', 'no-judged-input', 'no-plan-store',
-      'pause-unread', 'programme-state-unknown', 'ticket-state-unknown', 'evidence-unread', 'run-fact-unread', 'ticket-id-unread',
+      'pause-unread', 'programme-state-unknown', 'ticket-state-unknown', 'evidence-unread', 'ticket-id-unread',
     ]);
     expect(UNMEASURED_START_REASONS).toEqual([
       'no-current-phase', 'no-recent-pass', 'compaction-unread', 'stall-watch-disabled', 'stall-watch-unread', 'scope-unread',

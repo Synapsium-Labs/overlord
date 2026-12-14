@@ -4664,6 +4664,16 @@ export class CoordStore {
     return { ok: true, runs: read.runs.map((run, i) => ({ ...run, ticketKey: rows[i]!.ticketKey ?? null })) };
   }
 
+  /** Every active review run of one programme (an `ACTIVE_RUN_STATES` state, from stored columns), in id order, ALL-OR-FAILURE as
+   *  `runs()`: the unattended lane pairs each with its judged input, and one the judges skipped reads the programme unmeasured
+   *  (coordinator unattended work §3.5, §3.9; U1 review F1). */
+  programmeReviewRuns(program: string): RunsReadResult {
+    return this.hydrateRuns(this.db.prepare(
+      `SELECT ${RUN_ROW_COLUMNS} FROM runs r JOIN programs p ON p.slug = r.program ` +
+      `WHERE r.program = ? AND r.kind = 'review' AND r.state NOT IN ${INACTIVE_RUN_STATES_SQL} ORDER BY r.id`,
+    ).all(program) as unknown as RunRowDb[]);
+  }
+
   /** `GET /api/runs/find` (D-8071, spec §11.4): the lookup and the close-order list, over stored columns. The query is
    *  `runFind.ts`'s; this delegate hands it the terminal-state list. */
   /** The runs that review run `id`, as hits (D-8071; spec §11.5 `reviewedBy`). */

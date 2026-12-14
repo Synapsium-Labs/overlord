@@ -89,13 +89,18 @@ describe('the count-only pass names the programmes holding an open episode too',
 describe('the count-only pass counts only a programme with a dispatched or working run', () => {
   // A programme with no active run has no worker the stall pass failed to judge, so an unreadable candidate list costs it nothing
   // (spec §6.1). Kills: `unattendedCountOnly` counting every subject, the active-run filter dropped.
-  it('C4d: the candidate list is unreadable for two passes over a programme whose only run is in review: its unmeasured count stays 0 and it gets no row', async () => {
+  it('C4d: the candidate list is unreadable: a programme whose only run is in review gets no row, and one whose only run reads `unknown` (in `ACTIVE_RUN_STATES`) is counted each pass', async () => {
     const world = await World.standard();
     const runA = (world.coord.db.prepare('SELECT id FROM runs WHERE program = ? ORDER BY id LIMIT 1').get(PROG) as { id: number }).id;
     expect(world.coord.advance(runA, 'awaiting-review', 'coordinator').ok).toBe(true);
     world.coord.stallCandidates = () => ({ ok: false, kind: 'run-unreadable', detail: 'fixture: the run list is unreadable' });
     await world.run(2);
     expect(world.programmeRow()).toBeNull();
+    // The `unknown` arm (review F6a): a run whose state is in doubt counts, the safe direction. The fixture writes the state
+    // directly, since no transition of the store leads there from `awaiting-review`.
+    world.coord.db.prepare("UPDATE runs SET state = 'unknown' WHERE id = ?").run(runA);
+    await world.run(4, { from: 3 });
+    expect(world.programmeRow()).toMatchObject({ unmeasured: 2, lastUnmeasuredWhy: 'no-judged-input' });
   });
 });
 

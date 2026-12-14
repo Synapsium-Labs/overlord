@@ -492,8 +492,13 @@ describe('readinessOf: the programme\'s reading', () => {
     expect(readinessOf(ufacts({ runs: [facts('working')] }), NOW)).toEqual({ kind: 'unmeasured', why: 'in-place-run' });
     expect(reading({ runs: [facts('merging')] }).moving).toBe(true);
   });
-  it('a fact whose read failed makes the programme unmeasured', () => {
-    expect(readinessOf(ufacts({ runs: [urun({ producedAt: NONE, tipSeenAt: UNM })] }), NOW)).toEqual({ kind: 'unmeasured', why: 'run-fact-unread' });
+  it('a fact whose read failed makes the programme unmeasured, named by that fact\'s own reason (Table 9b; D-9679)', () => {
+    const tip: Fact = { kind: 'unmeasured', why: 'tipUnread' };
+    const live: Fact = { kind: 'unmeasured', why: 'liveUnread' };
+    expect(readinessOf(ufacts({ runs: [urun({ producedAt: NONE, tipSeenAt: tip })] }), NOW)).toEqual({ kind: 'unmeasured', why: 'tipUnread' });
+    expect(readinessOf(ufacts({ runs: [urun({ producedAt: NONE, tipSeenAt: NONE, turn: live })] }), NOW)).toEqual({ kind: 'unmeasured', why: 'liveUnread' });
+    // Two unread facts: the first in `movingOf`'s order (produced, tip, dispatch, turn) names the reading.
+    expect(readinessOf(ufacts({ runs: [urun({ producedAt: UNM, tipSeenAt: tip })] }), NOW)).toEqual({ kind: 'unmeasured', why: 'unread' });
   });
   it('longTurn is carried from a run\'s facts to the reading: one run with it set gives it, none gives false', () => {
     expect(reading({ runs: [urun({ longTurn: true }, 7), urun({}, 8)] }).longTurn).toBe(true);

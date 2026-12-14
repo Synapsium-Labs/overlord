@@ -214,8 +214,8 @@ describe('the programme pass: counts, reading and stamps', () => {
     const s = store();
     s.openUnattended(openStep(1));
     judge(s, T + MIN, { kind: 'unmeasured', why: 'no-judged-input' });
-    judge(s, T + 2 * MIN, { kind: 'unmeasured', why: 'run-fact-unread' });
-    expect(programme(s)).toMatchObject({ lastJudgedAt: T + 2 * MIN, unmeasured: 2, lastUnmeasuredWhy: 'run-fact-unread', lastReading: 'unmeasured' });
+    judge(s, T + 2 * MIN, { kind: 'unmeasured', why: 'tipUnread' });
+    expect(programme(s)).toMatchObject({ lastJudgedAt: T + 2 * MIN, unmeasured: 2, lastUnmeasuredWhy: 'tipUnread', lastReading: 'unmeasured' });
     expect(episode(s, 1)).toMatchObject({ endedAt: null, suspendedMs: 0 });
   });
 

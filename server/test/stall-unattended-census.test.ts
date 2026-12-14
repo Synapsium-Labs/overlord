@@ -2,7 +2,7 @@
 // `2026-12-12-coordinator-unattended-work.md` Task U1-8). Three guards, each red by a mutant of its own:
 //
 // 1. THE IMPORT CENSUS. `coord/unattendedLane.ts` and `coord/unattended.ts` import no dispatch module, nothing that execs, drives
-//    tmux or types a prompt, no plan writer, not the call-record writer, nothing that schedules; and neither calls `setTimeout`
+//    tmux or types a prompt, no plan writer by import, not the call-record writer, nothing that schedules; and neither calls `setTimeout`
 //    or `setInterval`. Read through the scan parser's import list, type-only edges included (`ImportEdge.typeOnly` is NOT filtered
 //    out), so neither file may even NAME a type declared in a forbidden module. The designed lane passes it: the cap arrives as
 //    the lane's own `UnattendedCap`, built in the wiring file, and the blocks through the store's delegate. The wiring file is
@@ -40,8 +40,11 @@ const FORBIDDEN_SHAPE = /(^|\/)(inject\/[^/]*|[^/]*tmux[^/]*|[^/]*sendPrompt[^/]
 const FORBIDDEN_NODE = /^node:(child_process|cluster|worker_threads|timers|timers\/promises)$/;
 /** Names no import may bind, wherever it comes from. */
 const FORBIDDEN_NAMES = new Set(['sendPrompt', 'exec', 'execFile', 'spawn', 'fork', 'setTimeout', 'setInterval', 'setImmediate']);
-/** The ONE planStore edge a lane file may hold: the read port's type, which `ticketFactsOf` takes. (`planStore.ts` also holds the
- *  plan's writers, so nothing else of it may be named.) */
+/** The ONE planStore edge a lane file may hold: the plan store port's type, which `ticketFactsOf` takes. (`planStore.ts` also holds
+ *  the plan's writers, so nothing else of it may be named.) This is an IMPORT census (spec §6.7's scope): the port's type is a
+ *  shape over every plan-store function, its writers included, so a writer CALL through `deps.plan` would pass it. Known limit
+ *  (U1 review F4): narrowing `deps.plan` to a read-only `Pick` needs U0's `readPlanView` and `workMapFactsOf` to take that `Pick`
+ *  too; follow-up `unattended-plan-read-pick`. */
 const ALLOWED_PLAN_STORE_NAMES = new Set(['PlanStorePort']);
 const TIMER_CALLS = new Set(['setTimeout', 'setInterval']);
 
@@ -104,7 +107,7 @@ describe('U1-8 Step 1: the lane files\' import census', () => {
       }
       expect(violations("import { sendPrompt } from '../somewhere.js';")).toHaveLength(1);
     });
-    it('the plan store: its read port\'s type passes, any other name of it does not', () => {
+    it('the plan store: its port\'s type passes, any other name of it does not', () => {
       expect(violations("import type { PlanStorePort } from './planStore.js';")).toEqual([]);
       expect(violations("import { applyPlanChanges } from './planStore.js';")).toHaveLength(1);
     });

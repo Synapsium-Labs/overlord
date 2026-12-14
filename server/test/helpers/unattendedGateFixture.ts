@@ -107,6 +107,8 @@ export interface RunOpts {
   tipRow?: boolean;
   /** `claimedBy` of the run: the programme's coordinator unless a case builds another programme's. */
   claimedBy?: string; claimedByUuid?: string; program?: string;
+  /** A review run (review F1): it reads the work run `reviews` and holds no ticket (`ticket` is then only the case's label). */
+  kind?: 'review'; reviews?: number;
 }
 
 export interface FeedLine { round: number; ticket: string; startedOff: number; startedAt: number; at: number }
@@ -366,7 +368,8 @@ export class World {
     const claimedByUuid = o.claimedByUuid ?? COORD_UUID;
     at(o.dispatchedAt - MIN);
     const opened = this.coord.openRun({ program, title: `run of ${o.ticket}`, project: PROJECT, wave: o.wave, waveOf: 4, claimedBy, claimedByUuid,
-      homeProject: PROJECT, ticket: { kind: 'existing', id: this.tid(o.ticket), epicId: this.epicIds.get(program)!, reproject: null } });
+      homeProject: PROJECT, ...(o.kind === 'review' ? { kind: 'review' as const, reviews: o.reviews ?? null, ticket: null }
+        : { ticket: { kind: 'existing' as const, id: this.tid(o.ticket), epicId: this.epicIds.get(program)!, reproject: null } }) });
     if (!('id' in opened)) throw new Error(`openRun refused: ${JSON.stringify(opened)}`);
     const state = o.state ?? 'working';
     if (state === 'planned') return opened.id;

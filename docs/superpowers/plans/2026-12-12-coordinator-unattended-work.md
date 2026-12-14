@@ -2358,3 +2358,20 @@ ignored; the end word changed (for example to `progress:deferred`), which the `e
   - **Why:** `rings/watcher-store-port.test.ts` fails a port member that no file in its scope reaches ("in the port but
     reached by nothing in scope"). Both readers stay on `CoordStore`.
   - **Meanwhile:** the wave whose binding first calls either reader adds it to the port in the same change.
+- **D-9679 (2026-12-14):** `shared/unattended.ts#UNMEASURED_REASONS` holds five words beyond U1-2's three
+  (`in-place-run`, `no-judged-input`, `no-plan-store`). Each is a value the ticket half read but cannot decide, not a
+  read that failed:
+  - `pause-unread`: the fleet's `coordinator-paused` marker could not be read, so whether the fleet is paused is unknown.
+  - `programme-state-unknown`: the programme's stored lifecycle state reads `unknown` (D-9677 makes it a subject).
+  - `ticket-state-unknown`: the work map answers a ticket `state-unknown`, so whether it is done is unknown.
+  - `evidence-unread`: a ticket of the current phase reads done but unverified because its evidence could not be read,
+    so whether it is done is unknown.
+  - `ticket-id-unread`: a ready ticket's numeric `plan_tickets.id`, the episode's key, was not in the stored plan.
+  - **Against:** Task U1-2's list of three words, and §3.9's "a failed read … no new cause word".
+  - **Why:** in each case the value reached the decider and cannot be decided; no call threw at that point. A failed read's
+    name would say a call threw when none did, and the spec's three words name other causes. A run's unmeasured fact
+    is not one of these: `readinessOf` answers that fact's own reason (its marker, turn, tip, dispatch time or live
+    word unread, as the lane or `turnFactOf` names it), so Table 9b's `lastUnmeasuredWhy` holds the failed read's name.
+    The word `run-fact-unread`, which folded those reasons into one, is gone (U1 review F3).
+  - **Meanwhile:** the five words reach the programme row's `lastUnmeasuredWhy` like a read's name, and A1's start
+    measure copies them as it copies the three.

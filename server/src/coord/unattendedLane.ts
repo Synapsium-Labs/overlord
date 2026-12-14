@@ -6,7 +6,8 @@
 //
 // What it imports, and what it refuses to (U1-8's census reads this block, type-only edges included): no dispatch module (the cap
 // reaches it as the tagged fact `UnattendedCap`, read by the wiring file), no module that execs, drives tmux or sends a prompt, no
-// plan writer, not the call-record writer (`coordCallsStore.ts`; blocks are read through the store's `liveProgrammeBlocksOf`), no
+// plan writer by import (its `plan` dependency is the whole port type, writers included: the census reads imports, not calls; the
+// lane calls `planOf` and U0's two readers only), not the call-record writer (`coordCallsStore.ts`; blocks are read through the store's `liveProgrammeBlocksOf`), no
 // scheduler and no timer. A pass is synchronous: the stall pass awaited every read this one takes before it was called.
 //
 // The seam is one gatherer (§6.1): the stall pass's judges fill `UnattendedJudged` (the judged run inputs by run id, the judged
@@ -40,7 +41,7 @@ import { readPlanView, workMapFactsOf } from './workMapFacts.js';
 export type UnattendedLaneCoord = Pick<WatcherCoordPort,
   | 'activeBoundProgrammesOf' | 'countUnmeasured' | 'currentAsksFor' | 'designationRead' | 'goalsFor' | 'hasNotice' | 'itemsFor'
   | 'judgeUnattendedProgramme' | 'laneArmSetting' | 'liveGenerations' | 'liveProgrammeBlocksOf' | 'markUnattendedRungs' | 'openEdgesOf'
-  | 'openUnattendedOf' | 'openUnattendedPrograms' | 'programmeLifecycleRow' | 'programmeWorkRuns' | 'recordFeedEvent' | 'runTipSeenAt'
+  | 'openUnattendedOf' | 'openUnattendedPrograms' | 'programmeLifecycleRow' | 'programmeReviewRuns' | 'programmeWorkRuns' | 'recordFeedEvent' | 'runTipSeenAt'
   | 'unattendedProgrammeOf'
   | 'linkingOf' | 'readLanding' | 'run' | 'runLastMoves'>;
 
@@ -126,11 +127,13 @@ function runsOf(store: UnattendedLaneCoord, judged: UnattendedJudged, program: s
       runs.push({ runId: r.id, inPlace, facts: shellFacts(r.state) });
     }
   }
-  for (const [runId, entry] of judged.runs) {
-    const row = entry.row;
-    if (row.kind !== 'review' || row.program !== program) continue;
-    const state = ACTIVE_RUN_STATES.find((s) => s === row.state);
-    runs.push({ runId, inPlace: false, facts: state === undefined ? null : workerRunFacts(store, state, entry, now) });
+  // Its active review runs come from the store, not from what the judges filled: one the judges skipped (a refused id, unreadable
+  // mail, a subject that threw) has no judged input and answers `no-judged-input`, so the programme reads unmeasured (§3.5, §3.9).
+  const reviews = store.programmeReviewRuns(program);
+  if (!reviews.ok) return { kind: 'unmeasured', why: 'programmeReviewRuns' };
+  for (const r of reviews.runs) {
+    const entry = judged.runs.get(r.id);
+    runs.push({ runId: r.id, inPlace: false, facts: entry === undefined ? null : workerRunFacts(store, r.state, entry, now) });
   }
   return { kind: 'read', runs, sessions, inReviewOrMerging };
 }
@@ -259,18 +262,26 @@ function digestLine(deps: UnattendedLaneDeps, store: UnattendedLaneCoord, d: Dig
     `Shadow only: the unattended-step lane ${words} ${d.coordinator} about ${d.due.length} step${d.due.length === 1 ? '' : 's'} (${named}). No mail was sent.`);
 }
 
+/** A programme-level read or write that threw, carrying the call's own name, which the pass counts on the programme's row (§3.9). */
+class ProgrammeReadFailed extends Error {
+  constructor(readonly read: string, cause: unknown) { super(cause instanceof Error ? cause.message : String(cause)); }
+}
+const named = <T>(read: string, call: () => T): T => {
+  try { return call(); } catch (err) { throw new ProgrammeReadFailed(read, err); }
+};
+
 /** One programme's judged pass: the reading, the episode steps written in one transaction, and the rungs due, which it appends to
- *  `due` (r1 and r2) or handles at once (r3). */
+ *  `due` (r1 and r2) or handles at once (r3). A programme-level call that throws throws by its own name (`ProgrammeReadFailed`). */
 function judgeProgramme(
   deps: UnattendedLaneDeps, store: UnattendedLaneCoord, judged: UnattendedJudged, args: UnattendedPassArgs, reads: PassReads, program: string,
   due: DueRung[], warn: (line: string) => void,
 ): void {
   const { now } = args;
-  const row = store.programmeLifecycleRow(program);
+  const row = named('programmeLifecycleRow', () => store.programmeLifecycleRow(program));
   const state: ProgramState = row === null || !isProgramState(row.state) ? 'unknown' : row.state;
   const coordinator = row === null || row.placeholder !== null ? null : row.coordinator;
-  const open = store.openUnattendedOf(program);
-  const last = store.unattendedProgrammeOf(program)?.lastJudgedAt ?? null;
+  const open = named('openUnattendedOf', () => store.openUnattendedOf(program));
+  const last = named('unattendedProgrammeOf', () => store.unattendedProgrammeOf(program))?.lastJudgedAt ?? null;
   const gapPass = last === null || now - last > args.gapMs;
   const { facts, operator, failure } = factsOf(deps, store, judged, args, reads, program, coordinator, state, open.length > 0, warn);
   let readiness: Readiness = readinessOf(facts, now);
@@ -278,7 +289,7 @@ function judgeProgramme(
   const steps = episodeSteps(open, readiness, coordinator, last, now);
   const freed = readiness.kind === 'read' && readiness.capFreedSlot
     && steps.some((s) => (s.kind === 'keep' || s.kind === 'open') && s.stepWord === CAP_FULL);
-  store.judgeUnattendedProgramme(program, { now, readiness, steps, capFullFreedSlot: freed });
+  named('judgeUnattendedProgramme', () => store.judgeUnattendedProgramme(program, { now, readiness, steps, capFullFreedSlot: freed }));
   for (const s of steps) {
     if (s.kind !== 'end' || !s.endedBy.startsWith('progress:')) continue;
     const e = open.find((x) => x.ticketId === s.key.ticketId && x.startedAt === s.key.startedAt);
@@ -291,7 +302,7 @@ function judgeProgramme(
   const kept = new Map<number, Extract<EpisodeStep, { kind: 'keep' }>>();
   for (const s of steps) if (s.kind === 'keep') kept.set(s.key.ticketId, s);
   const coordinatorInput = coordinator === null ? null : (judged.sessions.get(coordinator) ?? null);
-  for (const e of store.openUnattendedOf(program)) {
+  for (const e of named('openUnattendedOf', () => store.openUnattendedOf(program))) {
     const sides = kept.get(e.ticketId)?.suspensions ?? suspensionsOf(readiness.suspensions);
     const facts2: RungFacts = {
       coordinator: coordinatorInput, suspensions: sides, lastBlockedAt: e.lastBlockedAt,
@@ -315,7 +326,7 @@ function judgeProgramme(
 /** r3 goes to the operator, which shadow only records: marked on its own, then its line, "would tell the operator". */
 function markOperatorRung(deps: UnattendedLaneDeps, store: UnattendedLaneCoord, d: DueRung, now: number): void {
   const key = keyOf(d.key, 'r3');
-  const marked = store.markUnattendedRungs([d], now, 'shadow', key);
+  const marked = named('markUnattendedRungs', () => store.markUnattendedRungs([d], now, 'shadow', key));
   if (!marked.changed) return;
   raise(deps, store, key, 'Unattended step: would tell the operator',
     `Shadow only: the unattended-step lane would tell the operator that ${d.key.program}: ${d.detail?.ticketKey ?? d.key.ticketId} has waited for ${d.coordinator} since its nudges. No push was sent.`);
@@ -342,7 +353,10 @@ export function unattendedPass(deps: UnattendedLaneDeps, store: UnattendedLaneCo
     try {
       judgeProgramme(deps, store, judged, args, reads, program, due, warn);
     } catch (err) {
-      warn(`ccrc-server: the unattended lane failed on ${program} (${err instanceof Error ? err.message : String(err)}) — the next programme still runs`);
+      // Warned and counted unmeasured, named by the call that threw (§3.9: a broken reader is visible on the programme's record).
+      const read = err instanceof ProgrammeReadFailed ? err.read : 'judgeProgramme';
+      warn(`ccrc-server: the unattended lane failed on ${program} at ${read} (${err instanceof Error ? err.message : String(err)}) — the next programme still runs`);
+      try { store.countUnmeasured(program, read); } catch { /* the store itself is failing: the warning above stands */ }
     }
   }
   for (const digest of unattendedDigest(due)) {
@@ -356,9 +370,11 @@ export function unattendedPass(deps: UnattendedLaneDeps, store: UnattendedLaneCo
 }
 
 /** The count-only pass (§6.1), for a stall pass that judged nothing (its candidate read threw or answered not-ok): every subject
- *  programme with a `dispatched` or `working` run reads unmeasured (`no-judged-input`) and its count rises, with no episode opened or
- *  ended, no rung done and no `lastJudgedAt` stamped, so the next judged pass reads a gap. `why` is the stall pass's own sentence for
- *  the warning. A programme whose runs cannot be read is counted too, the safe direction. */
+ *  programme with a work run in an `ACTIVE_RUN_STATES` state (`dispatched`, `working` or `unknown`) reads unmeasured
+ *  (`no-judged-input`) and its count rises, with no episode opened or ended, no rung done and no `lastJudgedAt` stamped. A judged
+ *  pass after two or more missed sweeps then reads a gap (`STALL_CLOCK_GAP_MS` is 2.5 sweeps); after one, the next judged pass
+ *  is about two sweeps on and reads none. `why` is the stall pass's own sentence for the warning. A programme whose runs cannot be
+ *  read is counted too, the safe direction. */
 export function unattendedCountOnly(store: Pick<UnattendedLaneCoord, 'activeBoundProgrammesOf' | 'countUnmeasured' | 'openUnattendedPrograms' | 'programmeWorkRuns'>, why: string): void {
   let subjects: string[];
   try {

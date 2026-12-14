@@ -45,7 +45,7 @@ const [PAUSED, PROGRAMME_PAUSED, PROGRAMME_DONE, PROGRAMME_ABANDONED, PLAN_ENDED
 const [COORDINATOR_CHANGED, GAP] = END_WORDS;
 const [FAILED_RETRY, UNSEQUENCED, SEQUENCED, DEFERRED, NOT_CANDIDATE] = UNATTENDED_CLASSES;
 const [RUN_OPENED, TICKET_DROPPED, TICKET_DONE, CARRIED_OUT, EPIC_DROPPED] = PROGRESS_WORDS;
-const [IN_PLACE_RUN, NO_JUDGED_INPUT, , PAUSE_UNREAD, STATE_UNKNOWN, TICKET_STATE_UNKNOWN, EVIDENCE_UNREAD, RUN_FACT_UNREAD, TICKET_ID_UNREAD] =
+const [IN_PLACE_RUN, NO_JUDGED_INPUT, , PAUSE_UNREAD, STATE_UNKNOWN, TICKET_STATE_UNKNOWN, EVIDENCE_UNREAD, TICKET_ID_UNREAD] =
   UNMEASURED_REASONS;
 /** The third end prefix, the not-ready ending's, typed as itself so `endWordOf` checks its class word. */
 const NOT_READY = END_PREFIXES[2] as Extract<EndPrefix, `not${string}`>;
@@ -125,6 +125,12 @@ export function movingOf(run: RunFacts, now: number): 'moving' | 'still' | 'unme
   if (run.turn.kind === 'at') return 'moving';
   return [...timed, run.turn].every((f) => f.kind !== 'unmeasured') ? 'still' : 'unmeasured';
 }
+
+/** The failed read's own name for a run `movingOf` answered `unmeasured` (§3.9, Table 9b's `lastUnmeasuredWhy`): the first
+ *  unmeasured fact in `movingOf`'s order, whose `why` the lane or `turnFactOf` wrote (the marker, the turn, the tip, the dispatch
+ *  time or the live word unread). `movingOf` answers `unmeasured` only when one is, so the find always lands. */
+const unreadFactOf = (run: RunFacts): string =>
+  [run.producedAt, run.tipSeenAt, run.dispatchedAt, run.turn].find((f): f is Extract<Fact, { kind: 'unmeasured' }> => f.kind === 'unmeasured')!.why;
 
 // ── the facts the lane gathers ─────────────────────────────────────────────────────────────────────────────────────────
 
@@ -369,7 +375,7 @@ export function readinessOf(f: UnattendedFacts, now: number): Readiness {
     if (run.facts === null) return { kind: 'unmeasured', why: NO_JUDGED_INPUT };
     if (run.facts.state === 'planned') continue;
     const reading = movingOf(run.facts, now);
-    if (reading === 'unmeasured') return { kind: 'unmeasured', why: run.inPlace ? IN_PLACE_RUN : RUN_FACT_UNREAD };
+    if (reading === 'unmeasured') return { kind: 'unmeasured', why: run.inPlace ? IN_PLACE_RUN : unreadFactOf(run.facts) };
     if (reading === 'moving') moving = true;
     else if (run.facts.state === 'working') parkedRuns += 1;
     if (run.facts.longTurn) longTurn = true;
