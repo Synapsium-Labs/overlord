@@ -7,17 +7,19 @@ check suite, not per name. A head with several suites of one workflow (a push, a
 suite) therefore listed every older suite's red beside a green newest run, and the verdict read `RED` while
 `gh pr checks --required` exited 0 (measured on #4722 at c0fed209 and #4809 at d00147ac).
 
-Two deviation numbers were taken from this wave's block, D-9692 and D-9693, because the plan ledger must carry both.
+The plan ledger must carry the two deviations below. Two numbers were issued to this wave for them; they are given in
+the wave-done mail and not here, because no plan defines them yet, and a tracked mention above the ledger's high-water
+would raise the allocator's floor before the definition exists.
 
 ## Deviations found
 
-- **D-9692** — `read-5-newest-run-per-suite`. D-7546's sentence, that the unfiltered check-runs list "answers only the
+- `read-5-newest-run-per-suite`. D-7546's sentence, that the unfiltered check-runs list "answers only the
   newest run of each name", is wrong: it answers the newest run of each name in each check suite. Read 5 now keeps, of
   the runs of a required name (and App, where the rule names one), only the newest, and judges that one. The paragraph
   **The latest attempt decides** says so and says why the list alone was not enough; the `filter=all` report line is
   unchanged. The new-head route's "judged as read 5 judges it" sentence now says it judges the newest run of the name
   only, so both texts keep one meaning.
-- **D-9693** — `admin-merge-door-any-red`. The rule is defined a second time, in `ccd/ccd`'s admin-merge door:
+- `admin-merge-door-any-red`. The rule is defined a second time, in `ccd/ccd`'s admin-merge door:
   `_AM_JUDGE_JQ` over `commits/<sha>/check-runs?filter=latest` (which is GitHub's default, the same per-suite answer)
   reads a name red when any listed run of it is red, so the door has the same defect. This wave leaves it alone, as the
   brief asked: no third copy was added, and changing `ccd/ccd` is outside this wave's claims. Filed as a follow-up
