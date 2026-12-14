@@ -276,6 +276,35 @@ const ROUTES: Case[] = [
     pr: ok({ baseRefName: 'main', headRefOid: HC, state: 'MERGED', reviewDecision: '' }) }), `MERGED head=${HC}`],
 ];
 
+/** One check run with the two fields read 5 ranks by: its `id` and its `started_at` (null for a run still queued). */
+const at = (r: ReturnType<typeof run>, id: number, started: string | null) => ({ ...r, id, started_at: started });
+const T1 = '2026-12-12T10:00:00Z';
+const T2 = '2026-12-13T10:00:00Z';
+const OTHERS = (): ReturnType<typeof run>[] => [run('test (agent)'), run('test (pwa)'), run('build-pwa')];
+
+/** Read 5 judges only the newest run of each required name. GitHub's unfiltered check-runs list answers the latest run
+ *  per check SUITE, so one head with several suites of `ci` lists every older suite's run beside the newest. The newest
+ *  is the greatest `started_at`, a queued run (no `started_at`) ranking newest, and the higher `id` breaks a tie. Each
+ *  fixture lists the run the fix keeps FIRST, so a mutant that ignores the order or the tie-break and takes the last of
+ *  the runs it compares keeps the other one. */
+const NEWEST_RUN: Case[] = [
+  ['two suites of one name, the older red and the newer green: the newest run decides, and it passes', with_(measured, {
+    checkruns: runs(at(run('test (server)'), 2, T2), at(run('test (server)', 'failure'), 1, T1), ...OTHERS()) }),
+    'ROUTE Q method=squash admin=never strict=no'],
+  ['two suites of one name, the older green and the newer red: the newest run decides, and it is red', with_(measured, {
+    checkruns: runs(at(run('test (server)', 'failure'), 2, T2), at(run('test (server)'), 1, T1), ...OTHERS()) }),
+    'RED test (server) [github-actions]'],
+  ['a newer run still queued, with no started_at, over an older green: it ranks newest, so the name waits', with_(measured, {
+    checkruns: runs(at(run('test (server)', null, 'queued'), 2, null), at(run('test (server)'), 1, T1), ...OTHERS()) }),
+    'WAIT pending: test (server)'],
+  ['a newer run still queued, with no started_at, over an older red: it ranks newest, so the name waits', with_(measured, {
+    checkruns: runs(at(run('test (server)', null, 'queued'), 2, null), at(run('test (server)', 'failure'), 1, T1), ...OTHERS()) }),
+    'WAIT pending: test (server)'],
+  ['two runs of one name started at the same second: the higher id is the newer, and it passes', with_(measured, {
+    checkruns: runs(at(run('test (server)'), 7, T2), at(run('test (server)', 'failure'), 5, T2), ...OTHERS()) }),
+    'ROUTE Q method=squash admin=never strict=no'],
+];
+
 const CHECKS: Case[] = [
   ['a required check still running waits', with_(measured, { checkruns: runs(run('test (server)', null, 'in_progress'),
     run('test (agent)'), run('test (pwa)'), run('build-pwa')) }), 'WAIT pending: test (server)'],
@@ -300,6 +329,7 @@ const CHECKS: Case[] = [
     checkruns: runs(run('ci/app', 'action_required', 'completed', OTHER_APP)) }), 'RED ci/app [app 999]'],
   ['a required commit status in error', with_(bare, { ...rules(rsc([{ context: 'legacy/ci' }])),
     status: ok({ state: 'failure', statuses: [{ context: 'legacy/ci', state: 'error' }] }) }), 'RED legacy/ci [status]'],
+  ...NEWEST_RUN,
   ['the bounded wait: a name that never reports within the bound is a stop',
     with_(measured, { checkruns: runs(run('test (agent)'), run('test (pwa)'), run('build-pwa')) }),
     'STOP not-reported: test (server) within 1s', { BOUND_S: '1', POLL_S: '1' }],
