@@ -71,86 +71,86 @@ a FAIL). Step 9 runs the setup step; step 10 the final doctor. Run 49184357671's
 
 ### Task A1: one decider for the session temp root (D-9667, red first)
 
-- [ ] In the platform layer of both scripts, byte-identical:
+- [x] In the platform layer of both scripts, byte-identical:
   - `_plat_tmp_is_ram` → rc 0 when `/tmp` is a tmpfs, 1 when it is not, 2 when it could not be measured. Linux only (a
     Mac answers 1: its `/tmp` is a link to the data volume). Measured with `stat -f -c %T -- /tmp`.
   - `_plat_session_tmpdir` → the session temp root on stdout: `$TMPDIR` when it is set and not empty; else
     `$HOME/.cache/ccrc/tmp` when `_plat_tmp_is_ram` answers 0; else `/tmp`. Pure apart from that one measurement: it makes
     no directory. An unmeasured `/tmp` keeps today's root.
-- [ ] Red-first test: a fixture whose `stat` stub answers `tmpfs` gets the disk root; `ext2/ext3` gets `/tmp`; a set
+- [x] Red-first test: a fixture whose `stat` stub answers `tmpfs` gets the disk root; `ext2/ext3` gets `/tmp`; a set
   `TMPDIR` wins over both; a failing `stat` gets `/tmp`. A box without a tmpfs `/tmp` keeps today's root.
-- [ ] `ccd/contexts.tsv`: two `K` rows.
+- [x] `ccd/contexts.tsv`: two `K` rows.
 
 ### Task A2: the spawn, the residue root and the sweep ask it (D-9667, red first)
 
-- [ ] `_spawn_start`: `sesstmp="${ctmp:-$(_plat_session_tmpdir)}"`. For a top-level session only, when that root is not
+- [x] `_spawn_start`: `sesstmp="${ctmp:-$(_plat_session_tmpdir)}"`. For a top-level session only, when that root is not
   `${TMPDIR:-/tmp}` (the decider moved it), make it (`mkdir -p -m 0700`, never through a link) and add `TMPDIR='<root>'`
   to the spawn line's environment, beside `CCRC_SESSION_TMPDIR`. A root that cannot be made warns and spawns as today
   (never a refusal: the `_child_tmpdir` rc 2 reason). On every other box the spawn line is byte for byte today's.
-- [ ] `_ws_claude_tmpdir`: its default root is `$(_plat_session_tmpdir)/claude-<uid>` (the box's own, as its comment says).
-- [ ] `ccd ws-audit --session-tmp`: prints the decided root, one line, read-only. No new verb.
-- [ ] `ccd-tmp-sweep`: when neither `CCD_TMP_SWEEP_ROOT` nor `TMPDIR` is set, it sets `TMPDIR` from
+- [x] `_ws_claude_tmpdir`: its default root is `$(_plat_session_tmpdir)/claude-<uid>` (the box's own, as its comment says).
+- [x] `ccd ws-audit --session-tmp`: prints the decided root, one line, read-only. No new verb.
+- [x] `ccd-tmp-sweep`: when neither `CCD_TMP_SWEEP_ROOT` nor `TMPDIR` is set, it sets `TMPDIR` from
   `ccd ws-audit --session-tmp` before computing `ROOT`, so its population and its "strictly inside `/tmp` or `$TMPDIR`"
   allowance follow the moved root. A failed ask keeps today's root.
-- [ ] Red-first tests: a tmpfs fixture's top-level spawn line carries `TMPDIR` and `CCRC_SESSION_TMPDIR` naming the disk
+- [x] Red-first tests: a tmpfs fixture's top-level spawn line carries `TMPDIR` and `CCRC_SESSION_TMPDIR` naming the disk
   root, and the directory stands at 0700; a non-tmpfs fixture's spawn line is unchanged; a child keeps its leaf; the
   sweep's root follows `--session-tmp`.
 
 ### Task A3: the doctor measures where session temp lives (D-9667, red first)
 
-- [ ] `_check_disk` resolves `${TMPDIR:-/tmp}` through `_plat_session_tmpdir`, and skips the literal `/tmp` template
+- [x] `_check_disk` resolves `${TMPDIR:-/tmp}` through `_plat_session_tmpdir`, and skips the literal `/tmp` template
   when `_plat_tmp_is_ram` answers 0: no session temp lives there then. The table's strings stay equal to L0's
   (`disk-twins.test.ts`). The `cc-tmp` row is unchanged.
-- [ ] Red-first test: a tmpfs fixture with a small `/tmp` prints no `disk` line naming `/tmp`; a non-tmpfs fixture still
+- [x] Red-first test: a tmpfs fixture with a small `/tmp` prints no `disk` line naming `/tmp`; a non-tmpfs fixture still
   measures `/tmp`.
 
 ### Task A4: the proof driver stops allowing it (D-9598 closed by D-9667)
 
-- [ ] `.github/e2e/lib.mjs`: `doctorVerdict` no longer allows `WARN disk`. `tmpFsType`/`tmpAllowance` stay as the leg's
+- [x] `.github/e2e/lib.mjs`: `doctorVerdict` no longer allows `WARN disk`. `tmpFsType`/`tmpAllowance` stay as the leg's
   log line ("/tmp is tmpfs; session temp is on disk, so no disk WARN is expected"), and a red still names what was
   measured.
-- [ ] `server/test/install-e2e.test.ts`: the allowance cases flip to "not allowed".
+- [x] `server/test/install-e2e.test.ts`: the allowance cases flip to "not allowed".
 
 ### Task B1: the closing doctor defers what setup settles (D-9668, red first)
 
-- [ ] `install.sh` step 8 runs the staged install with `CCRC_SETUP_NEXT=1` only when the tree has `ccd/ccrc-setup`
+- [x] `install.sh` step 8 runs the staged install with `CCRC_SETUP_NEXT=1` only when the tree has `ccd/ccrc-setup`
   (an older tree has no setup, and ignores the variable). An environment variable, not a flag: an older release's
   `ccrc install` would refuse an unknown flag.
-- [ ] `ccrc-doctor-checks`: `_dr_setup_defers <name> <rc>` → 0 when `CCRC_SETUP_NEXT` is `1`, the check FAILed, and its
+- [x] `ccrc-doctor-checks`: `_dr_setup_defers <name> <rc>` → 0 when `CCRC_SETUP_NEXT` is `1`, the check FAILed, and its
   name is one setup settles or the final doctor re-measures on a new terminal's PATH: `git_email`, `credentials`,
   `graphify-path`. `cmd_doctor` then prints one `SKIP <name>: …` line, naming what it measured and that the final doctor
   measures it after setup, and counts a skip. A WARN or PASS of the same check is printed as measured.
-- [ ] Red-first tests: with the variable, those three FAILs become SKIP lines and the doctor exits 0 when nothing else
+- [x] Red-first tests: with the variable, those three FAILs become SKIP lines and the doctor exits 0 when nothing else
   FAILs; without it they FAIL as before; another check's FAIL is never deferred; install.sh sets it only for a tree
   with a setup step.
 
 ### Task C: wave 13's review carry (review 5936, call 5447, red first where a guard is new)
 
-- [ ] **F1.** Update's restore arm 3: when the job file it copies back carries no Background line, it clears the record
+- [x] **F1.** Update's restore arm 3: when the job file it copies back carries no Background line, it clears the record
   through the one writer (`_svc_record_domain none`) before it restarts, and a refused restart prints
   `_SVC_REFUSED_WHY`, not only the status.
-- [ ] **F2.** `_dr_enable_now_hint` and expose's non-refusal DEGRADED line print a command that goes through the writer,
+- [x] **F2.** `_dr_enable_now_hint` and expose's non-refusal DEGRADED line print a command that goes through the writer,
   or name the refusal; no printed hand `launchctl bootstrap`. R7 widens to see a printed bootstrap.
-- [ ] **F3.** The install refusal is decided in a preflight before `_inst_tree` when the same call can be made there;
+- [x] **F3.** The install refusal is decided in a preflight before `_inst_tree` when the same call can be made there;
   otherwise its text says truly what moved.
-- [ ] **F4.** `_inst_enable_darwin` asks the refusal before its bootout and enable; E1 updates.
-- [ ] **F5.** `_ws_supervise`, the supervisor's self-heal and the swap and revival paths through `cmd_ensure` print
+- [x] **F4.** `_inst_enable_darwin` asks the refusal before its bootout and enable; E1 updates.
+- [x] **F5.** `_ws_supervise`, the supervisor's self-heal and the swap and revival paths through `cmd_ensure` print
   `_SVC_REFUSED_WHY` on a 210.
-- [ ] **F6.** The comments say what the code does: a desktop-installed Mac whose only job file is the console's moves to
+- [x] **F6.** The comments say what the code does: a desktop-installed Mac whose only job file is the console's moves to
   `user/` under the exclusion (D-9669).
-- [ ] **F7.** The refusal's reason names the recovery: a desktop login, or the command that takes that job file away.
-- [ ] **F8.** Decided in the task note (fix or why not).
-- [ ] **F9.** A test that goes red when each is deleted, measured: the bootstrap-level 210 relay in `_svc_start` and
+- [x] **F7.** The refusal's reason names the recovery: a desktop login, or the command that takes that job file away.
+- [x] **F8.** Decided in the task note (fix or why not).
+- [x] **F9.** A test that goes red when each is deleted, measured: the bootstrap-level 210 relay in `_svc_start` and
   `_svc_enable_now` (both scripts), and `cmd_start`'s boot-persistence message.
-- [ ] **F10.** `_uninst_purge` removes the record through `_svc_record_domain none`.
-- [ ] **F11.** `ccd stop`'s job-file removal asks `_svc_record_domain none` too, so the record does not outlive the last
+- [x] **F10.** `_uninst_purge` removes the record through `_svc_record_domain none`.
+- [x] **F11.** `ccd stop`'s job-file removal asks `_svc_record_domain none` too, so the record does not outlive the last
   job file. The wave 13 plan's text (its Files list, D-9640's "fresh Mac") is corrected in this wave's task note, not in
   that plan (a plan this pull request does not own).
-- [ ] The `_svc_*` helpers stay byte-identical between `ccd/ccd` and `ccd/ccrc`.
+- [x] The `_svc_*` helpers stay byte-identical between `ccd/ccd` and `ccd/ccrc`.
 
 ### Task D: the proof
 
-- [ ] The local suites the brief names, through `ccrc test`, and the growth check armed.
+- [x] The local suites the brief names, through `ccrc test`, and the growth check armed.
 - [ ] One `install-e2e` dispatch on the final code tip: Fedora shows no disk WARN, the macOS legs no pre-setup FAIL
   lines. Intel macOS stays advisory (D-9601). The run id goes in the task note.
 
@@ -174,3 +174,7 @@ Numbers D-9667 to D-9669 were issued to this wave by the coordinator.
   counted") moves a desktop-installed Mac whose only ccrc job file is the console's to `user/<uid>` on an install or
   update over ssh. The box does not stay the desktop's, as wave 13's plan and comments said. That is the behaviour this
   wave keeps (the console must run over ssh), and the comments now say it.
+  - **With it (F1):** `_svc_record_domain none` keeps the record only while a job file carrying the Background session
+    line stands, no longer while any ccrc job file stands. A file without that line cannot run in `user/<uid>`, so it
+    does not hold that record. That is what lets update's restore arm 3 clear the record when it puts a desktop-era
+    console job file back, so the record never names `user` beside a file that only the desktop loads.
