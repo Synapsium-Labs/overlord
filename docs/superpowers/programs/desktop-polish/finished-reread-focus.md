@@ -2,10 +2,15 @@
 
 Desktop polish wave 244, run 5877, plan task 6e (`runs-claims-review-round-3-carries`) in
 `docs/superpowers/plans/2026-11-23-desktop-polish-completion.md`, as committed on `main` at `2a5cda561b`. Built on `main` at
-`4e55247441`, which holds #4318 (`b831e6a90c`) and #4816 (`2a5cda561b`). No deviation number was assigned, and this wave found
-no deviation from the plan. Fix round 1 answers review 5886 (findings F1 to F8) under the coordinator's call 5355. Fix round 2
-answers review 5896 (findings F1 to F7) under the coordinator's second fix-round mail. Fix round 3 answers review 5899 (F1, the
-K2 measurement and F4, with evidence for F2, F3, F5 and F6) under the coordinator's third, bounded, fix-round mail.
+`4e55247441`, which holds #4318 (`b831e6a90c`) and #4816 (`2a5cda561b`). No deviation number was assigned. Fix round 3's tip
+departed from the plan's "No new read or operator action": after a press that drew carried rows settled early, it read the
+next page one press before the base read it (review 5900 F1). This note said then that the wave had found no deviation, which
+was wrong. Fix round 4 removes the departure, so none is known at its tip. Fix round 1 answers review 5886 (findings F1 to F8)
+under the coordinator's call 5355. Fix round 2 answers review 5896 (findings F1 to F7) under the coordinator's second
+fix-round mail. Fix round 3 answers review 5899 (F1, the K2 measurement and F4, with evidence for F2, F3, F5 and F6) under the
+coordinator's third, bounded, fix-round mail. Fix round 4 answers review 5900 (F1 to F3, with F4 to F10 taken as listed below)
+under the coordinator's fourth fix-round mail and the operator's ruling of 2026-12-14: press-by-press parity with the base,
+without dropping shown rows.
 
 ## In short
 
@@ -23,7 +28,10 @@ compares the drawn count with the rows actually measured, never the kept ones, s
 read (fix round 1, F1). Fix round 2 measured the read sequences on the base and on the fix under the same schedules, with
 pages a real `find` can answer. Fix round 3 closes the two press schedules where the carry still differed: a page is read only
 from the current reread's own chain, never from the cursor a superseded chain left (F1), and whether a press waits on a page,
-or does nothing after a failed one, is decided on the measured rows, as the base decides it (K2).
+or does nothing after a failed one, is decided on the measured rows, as the base decides it (K2). Fix round 4 closes the last
+one: a press that drew carried rows and then settled early (its page failed, or the fold closed while it waited) is cut back
+to the measured rows as the base cuts it, while the rows it drew stay on screen, so the next page is read at the press the base
+reads it (review 5900 F1).
 
 `RunsPanel.tsx` hands the focus of a Show more that left to the nearest surviving control in the Finished section. Neither
 path writes the status, so a passive reread announces nothing. `StuckBand.tsx` changes one comment.
@@ -58,19 +66,26 @@ path writes the status, so a passive reread announces nothing. `StuckBand.tsx` c
     nothing when it lands, so its end releases no carried run.
   - **Who sees the carried runs** (review 5896 F3). Every reader of the exposed runs sees them as it saw them before the
     reread: the drawn Finished rows, the fold heading's count, the Claims panel's project list and run scope
-    (`RunsClaimsTab.tsx`), and the head's Resume target (`newestRun`). So the Claims scope keeps what it had instead of dipping
-    and regrowing as on the base. Only the panel's page reads and its press decisions count the measured rows alone. No test
+    (`RunsClaimsTab.tsx`), and the head's Resume target (`newestRun`). Read from the code, not measured: the Claims scope keeps
+    what it had instead of dipping and regrowing as on the base. Only the panel's page reads and its press decisions count the measured rows alone. No test
     pins the heading count or the Claims scope while a carry is held. How long a carry can last is under Limits.
 - **`RunsPanel.tsx`: eligibility on the measured rows.** The auto-load's condition is the base's, with the drawn count
   compared with the rows of the measured runs (`measuredRows`). Since fix round 3, so are the two press decisions: a press
   waits on a page (and Show more reads `aria-busy`) when the drawn count is past the measured rows, and a press after a failed
   page does nothing when every measured row is drawn (review 5899 K2). Each is the same as before whenever nothing is carried,
-  so a carried row never makes a press eligible by itself. The drawn rows, whether Show more is drawn, and how far a failed
-  page's press is cut back (`settle`'s clamp) read the exposed rows; that clamp is the one measured conflict under Limits.
+  so a carried row never makes a press eligible by itself.
+- **`RunsPanel.tsx`: the rows on screen apart from the press count** (fix round 4, review 5900 F1). The panel keeps two
+  counts. `shown` is the base's press count, and every paging decision reads it: the auto-load, a press waiting on a page,
+  the refusal after a failed page, and when a press is drawn. When a press settles early (a failed page, or the fold closed
+  while it waited), `settle` cuts `shown` back to the measured rows, as the base does. `kept` is how far that cut-back would
+  otherwise have pulled rows off the screen: the rows that press drew from a carry. The rows drawn are the larger of the two,
+  and Show more is drawn while that is short of the exposed rows or a page is left. A later press draws only the rows past
+  the kept ones, and says that count. With nothing carried the two counts are equal, so nothing changes from the base.
 - **`RunsPanel.tsx`: the focus.**
   - **The record.** Show more takes a stable callback ref. React detaches a ref before it removes the node, so when the ref
     is detached while the button is the active element, the panel records that the focus left with it. An attach clears the
-    record.
+    record: a suspending boundary that hides the panel detaches the ref and attaches it again when it shows the panel, and that
+    is no removal (pinned since fix round 4).
   - **Where it is consumed.** With no press recorded, the layout effect of the commit that removed the button hands the focus
     on. With a press recorded, `settle` (task 6f's one decider) reads and clears the record when that press settles. A press's
     button stays while its page is awaited, and a fold that closes or a reread that fails settles the press in the passive
@@ -84,10 +99,11 @@ path writes the status, so a passive reread announces nothing. `StuckBand.tsx` c
 - **`StuckBand.tsx`.** The `StuckRow` comment named the programme page as a caller. The Runs & claims tab's Runs panel draws a
   stuck row's Abandon itself, so the comment now names the Stuck band alone.
 
-There is no new route, fetch, poll, timer, button, operator action, word or layout. No page is read in a state where the base
-made none, with one measured exception after a failed page (the conflict under Limits); before fix round 3, two presses on a
-carry could also read one page more (review 5899 K2). The one read the base makes that the fix does not is the read of a
-superseded chain's cursor, from a press in a reread's window (F1). Task 6f's press ordering, the one stable polite region with a fresh node per saying, the partial-failure count, Try
+There is no new route, fetch, poll, timer, button, operator action, word or layout. On every schedule measured, each action
+starts the page read the base starts, at the same press. Before fix round 3, two presses on a carry could read one page more
+(review 5899 K2). Before fix round 4, a press that drew carried rows and settled early moved the next page's read one press
+earlier (review 5900 F1). The one read the base makes that the fix does not is the read of a superseded chain's cursor, from a
+press in a reread's window (F1). Task 6f's press ordering, the one stable polite region with a fresh node per saying, the partial-failure count, Try
 again and cancellation are unchanged.
 
 ### What fix round 1 changed, and why (review 5886)
@@ -131,13 +147,29 @@ press waits on its page while Show more holds the focus, and a live run arriving
 | F5 (minor): stale comments, counts and wording | Corrected: the test header's "rows on screen" and its edge A base line, the panel header's "end of what is held", R6's oldest held run (71, not 51), the settle comment's "in the commit", and this note's "now", case counts and the auto-load mutant's count |
 | F6 (minor): with the fold closed a carry outlives a reread | Disclosed under Limits, with the readers that see it |
 
+### What fix round 4 changed, and why (review 5900)
+
+| Finding | What changed |
+|---|---|
+| F1 (accepted, must fix): after a press that drew carried rows settled early, by a failed page and Try again or by the fold closing while it waited, the next page was read one press before the base read it | The panel keeps the base's press count for every paging decision, cut back on an early settle as the base cuts it, and a separate count of the rows that cut-back kept on screen. The header's "no deviation" and the old "without a failed page they agree" are corrected; both early-settle paths were measured |
+| F2 (accepted, must fix): five one-edit mutants of guards survived | Each now has a red case: the early branch with nothing focused; the fallback with nothing focused; a focus moved on the fallback path between the commit and the settle; a suspending boundary that hides and shows Show more again (the attach branch, which is reachable and stays); and a page of another programme. The slug test inside the page's landing could never decide, since the state's programme changes only by a first read, which is a newer chain, so it is removed and the epoch check it duplicated is pinned by the new case (4 red when deleted) |
+| F3 (accepted, must fix): the failure-then-Try-again schedule and the fold-closed one had no committed case | Two committed cases trace each action: the reads it started and Show more's busy flag, which equal the base's (measured on the base's product files), and the rows and status, with the base's beside them |
+| F4 (minor): the slug term had no red case | As F2 |
+| F5 (minor): Try again in a reread's window reads nothing | Left as disclosed under Limits; no case added |
+| F6 (minor): the carry's other readers are unpinned | Left as disclosed under Limits. The line that said the Claims scope "keeps what it had" now says it is read from the code |
+| F7 (minor): carried rows carry no mark, and press-drawn carried rows can leave silently | Left as disclosed under Limits |
+| F8 (minor): decision logic in L4 with no named follow-up | A follow-up is named under Limits and asked of the coordinator to file |
+| F9 (minor): stale text and incomplete mutant tables | The test header's "never busy" is corrected; the file counts are named; this round's mutant table includes the guards that already had red cases (the failed page's two carry pass-throughs, the first page's cursor term) |
+| F10 (minor): the order cases, the control and the browser runs prove less than they seem | Disclosed: unchanged this round (see Limits); no browser case drives a press or a settle |
+| Advisory: the F4 synthetic case did not record the order at the move | Both synthetic cases now record the status and the active element at the move, so a scheduler that settled first would turn them red |
+
 ## Evidence
 
 Every run is through `ccrc test` from `pwa/`, with package-local binaries and bounded workers. The real-Chrome runs used the
 Playwright Chromium build (`CCRC_CHROME` pointed at it), since the default Chrome path is absent on this box. "main" below is
 `4e55247441`'s product code and "round 0" is the first pushed tip `47d80e8905`. Each section names its own tip: "now" in fix
-round 1's table is fix round 1's tip (`5f1cbed0fe`), in fix round 2's tables fix round 2's (`76b1e461a4`), and in fix round
-3's this round's.
+round 1's table is fix round 1's tip (`5f1cbed0fe`), in fix round 2's tables fix round 2's (`76b1e461a4`), in fix round 3's
+fix round 3's (`19c804b23f`), and in fix round 4's this round's.
 
 **Red first, on main** (the first build):
 
@@ -250,8 +282,9 @@ drawn: the new run and the 70 old ones.
 
 **Fix round 1's guards and their red cases** (one edit at a time at fix round 1's tip `5f1cbed0fe`,
 `test/finished-reread.test.tsx`, restored after). Not every
-guard has one: the ref's attach branch (`else moreLeftFocused.current = false`) has none. Deleting it leaves this file and
-`runs-claims-tab.test.tsx` green (review 5896 F6). It is a defensive reset with no reachable schedule found. The layout effect's
+guard had one then: the ref's attach branch (`else moreLeftFocused.current = false`) had none. Deleting it left this file and
+`runs-claims-tab.test.tsx` green (review 5896 F6). It was called a defensive reset with no reachable schedule found; fix round 4
+found one (a suspending boundary) and pins it. The layout effect's
 `pressedAt.current === null` term is pinned by two `runs-claims-tab.test.tsx` cases, not by this file. The first row's stop
 term is the count target fix round 2 replaced (its mutants are above).
 
@@ -294,7 +327,8 @@ panel's comment on when the focus record is consumed):
 
 **At fix round 3's tip, before the push** (each through `ccrc test`, in the foreground):
 
-- The three focused files: 102 of 102 (44 in `finished-reread`). `tsc --noEmit -p .`: clean.
+- The three focused files: 102 of 102 (44 in `finished-reread`, 53 in `runs-claims-tab`, 5 in `programme-runs-answered`).
+  `tsc --noEmit -p .`: clean.
 - The files matching `test/programme`, `test/runs` and `test/stuck`, plus `finished-reread`: 23 files, 770 tests.
 - The pwa census files and the guards that read the browser folder: 16 files, 216 tests (60 s per-case limit).
 - `anchors`, `citations`, `delegation-census` and `hibernate-census` (67 of 67), and `topology-clean` and `deviation-refs`
@@ -306,6 +340,62 @@ panel's comment on when the focus record is consumed):
   minor is the measured conflict under Limits. Two others became comments: the F1 order cases run alike with the fix,
   and only the press's settle empties the status the F4 case waits on. Its fourth: it re-ran none of the counts. The
   focused files were re-run after those comments (102 of 102); the wording changes had no second review.
+
+**Fix round 4, red first and the traces.** Ten new cases: the two traced early-settle cases, the cut-back case once per kind
+of failed page (rejected, answered without runs), four focus cases (nothing focused on the early branch and on the fallback, a
+focus moved on the fallback path, the suspending boundary) and the slug change in two answer orders. "Reviewed tip" is
+`19c804b23f`'s two product files under the new tests; "main" is `4e55247441`'s, both in a scratch worktree removed afterwards.
+On the reviewed tip 2 of 54 cases are red, the two traces; the other new cases pin behaviour the reviewed tip already had,
+and exist to kill mutants. On main 29 of 54 are red. The traces' setup asserts the carry main does not make, so main's trace
+was measured in a scratch copy with those assertions softened. The schedule: 300 old closed runs (400 to 101), 120 drawn of
+150 held, 25 runs (525 to 501) leave the live frame, and the reread's pages from runs 376 and 326 leave 25 old runs carried
+below the 150 measured; then:
+
+| Action | Page reads started: main | reviewed tip | now | Rows drawn: main / now |
+|---|---|---|---|---|
+| Press 1 | none | none | none | 140 / 140 |
+| Press 2 | from 276 | from 276 | from 276 | 150 / 160 (10 carried) |
+| Its page fails, or the fold is closed | none | none | none | 150 / 160 (0 / 0 with the fold closed) |
+| Try again (failure path) | from 276, Show more not busy | from 276, Show more busy | from 276, not busy | 150 / 160 |
+| The page lands, and the fold is opened (fold path) | none | none | none | 150 / 160 |
+| Press 3 | none | none | none | 170 / 170 |
+| Press 4 | none | **from 226** | none | 190 / 190 |
+| Press 5 | from 226 | none | from 226 | 200 / 200, then 210 |
+
+Main says "10 more finished runs shown" after the failed page and "20 more" at press 3; the fix says "20 more" and then "10
+more", since its press 2 drew the 10 carried rows that main's press 3 draws. With the fold closed, the status says nothing
+either way.
+
+**Fix round 4, the guards' mutants** (one edit at a time in a scratch worktree at the round's last test commit, the three
+focused files, 112 cases each; the unmutated tree is 112 of 112 at the same commit, and each mutant's own run is restored after):
+
+| Edit | Red |
+|---|---|
+| The early branch's `left` term deleted (review 5900 M1) | 1: the early branch with nothing focused |
+| The fallback's `else if (left)` made `else` (M2) | 1: the fallback with nothing focused |
+| The success path's outer on-the-page term deleted (M4) | 1: the focus moved on the fallback path |
+| The page landing's epoch check deleted (what M5's removed slug term duplicated) | 4: the slug change answered after the new first page, the F1 control, F2 (a) and F4 |
+| The ref's attach branch deleted (M6) | 1: the suspending boundary |
+| The cut-back on the exposed rows again | 2: both traces |
+| `kept` never set (the rows are cut back with the count) | 4: both traces and both cut-back cases |
+| Show more drawn on the press count rather than the rows drawn | 2: both cut-back cases (Show more stays with every exposed row drawn) |
+| A page answered without runs drops the carry | 1: the cut-back case for that kind |
+| A rejected page drops the carry | 5 |
+| A first page carries with no cursor | 14 |
+| Fix round 3's reread-window term deleted | 2 |
+| Waiting on a page decided on the exposed rows | 6 |
+| The failed page's press refusal on the exposed rows | 1 |
+| The auto-load on the exposed rows | 21 |
+
+**At fix round 4's tip, before the push** (each through `ccrc test`, in the foreground):
+
+- The three focused files: 112 of 112 (54, 53 and 5). `tsc --noEmit -p .`: clean.
+- The files matching `test/programme`, `test/runs` and `test/stuck`, plus `finished-reread`: 23 files, 780 tests.
+- The pwa census files and the guards that read the browser folder: 16 files, 216 tests (60 s per-case limit).
+- `anchors`, `citations`, `delegation-census` and `hibernate-census` (67 of 67), and `topology-clean` and `deviation-refs`
+  (100 of 100, local).
+- `browser/programme-runs-tab.browser.test.ts` in real Chrome: 18 of 18, at its first start (load about 5). No browser case
+  drives a press, a settle or this round's schedules (review 5900 F10): they are jsdom only.
 
 **What a guard's red case is.** Each guard was measured red on main or on round 0, as listed, and by deleting it. The cases
 that guard against over-retention, against extra reads and against stealing the focus were measured green on main, and they
@@ -336,17 +426,13 @@ must stay green.
   base would read it. It is counted and said by the rows it drew. If a later page that answers the end proves some of those
   rows gone, they leave without a word, and a focus on one of their run links falls to the page (`focusSurvivor` covers only a
   removed Show more). No test covers that disappearance (review 5899 F3).
-- **A measured conflict: rows a press drew from the carry, then a failed page** (found by this round's task review, measured
-  in a scratch probe on the fix and on main, not committed as a case). Schedule: 300 old closed runs, 120 drawn of 150
-  held; 25 runs leave the live frame; the reread's three pages leave 25 old runs carried below the 150 measured; two presses
-  (140, then 160) and the second's page (from run 276) fails; Try again; then presses. Main draws 150 at the second press,
-  says "10 more finished runs shown", keeps 150 after the failure, and reads the next page (from run 226) at the third press
-  after Try again. The fix draws 160 (10 of them carried), says "20 more", keeps 160 after the failure (`settle` cuts a
-  failed page's press back to the exposed rows, so the 10 rows it drew stay), and reads the same page at the second press
-  after Try again: one press earlier than main. Cutting back to the measured rows instead would take the 10 drawn rows away
-  silently after a failure; avoiding it otherwise needs new state recording which carried rows a press drew. Neither was
-  done: this is reported to the coordinator as the conflict between keeping drawn rows and the base's paging eligibility.
-  Without a failed page they should agree, since a successful page cuts nothing back (by reading the code; not measured).
+- **A press that drew carried rows and settled early** (review 5900 F1; fix round 3 recorded only the failed-page path, as
+  a conflict, and guessed wrongly that the fold-closed path agreed). Since fix round 4 both paths read every page at the press
+  main reads it, measured action by action in two committed cases. What still differs is what is on screen and said, by
+  design: the 10 carried rows the press drew stay drawn after the cut-back (main draws 150, the fix 160), so the press that
+  later reaches them draws 10 rows and says "10 more" where main's draws and says 20. When a later page answers the end with
+  every exposed row already on screen, Show more is gone, where main still shows it and its next press draws the rows the fix
+  already shows; no page is left to read either way. Other early settles were not driven.
 - A press made while a reread's first page is out draws what is held and says so, as on the base, but reads no page (F1). A
   Try again pressed in that window reads nothing either; the first page clears the failed page, and the auto-load reads
   from the new cursor if the drawn rows reach the measured ones. No case drives Try again in that window.
@@ -359,6 +445,12 @@ must stay green.
   gap is unmeasured; the layout effect's hand-off runs inside the commit and has no such gap. General focus ownership of
   removed row links was not widened.
 - The carry rule is decided inside `useClosedWaves`, an L4 hook, and the panel decides `measuredRows` and `focusSurvivor` in
-  its own body, though its header says it decides nothing (review 5899 F2). The base paged inside the same hook; extracting
-  the rule into a pure L1 function was ruled out of this round.
+  its own body, though its header says it decides nothing (review 5899 F2). Since fix round 4 it also keeps the two counts
+  there. The base paged inside the same hook; extracting the rule into a pure L1 function was ruled out of fix rounds 3 and 4.
+  Follow-up (review 5900 F8), asked of the coordinator to file: move the carry rule, the measured-rows count, the two press
+  counts and the press decisions into one pure L1 module of the Runs & claims context, with characterization cases first.
+- The two F1 answer-order cases run one schedule on the fix, since only the first page is out at once; their orders differ on
+  main and on fix round 2's tip only. The order no case drives is a page read in flight when a reread starts, answered before
+  the reread's first page (the F1 control answers it after). The control pins the land's epoch check, not the reread-window
+  term (review 5900 F10).
 - Other browsers, human key timing, StrictMode's double effects and the other Runs & claims carry tickets were not in scope.
