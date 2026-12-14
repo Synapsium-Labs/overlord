@@ -62,7 +62,7 @@ It found no browser-reachable forgery or cross-session read. Its other notes, le
   the rung stays, because dropping it would lose the case this feature is for, the session's own earlier conversation left
   in the previous account's dir by a swap. It is found by its uuid from the chain alone, and a test now pins it (that
   uuid served from a second account's dir, another uuid there never read). The additive mark is a follow-up the
-  coordinator tickets;
+  coordinator ticketed as `w375-registry-catchup-followups`;
 - an Overlord session after a retire, with no live generation, ends at `start`;
 - every page of an earlier conversation runs the resolve ladder afresh, with no cache;
 - a read that throws inside a page sends no answer (this predates the wave);
@@ -166,8 +166,7 @@ The review found nothing blocking. The coordinator's rulings, and what changed:
 - **F3.** A `rotated` on an empty list draws no row. That covers before the first backlog, and right after a
   same-conversation `rotated` took that conversation's rows.
 - **F4.** The split of the earlier pages' reads into `earlierConversation.ts`, with the gate's helpers, is in the plan's
-  Deviations found under the slug `earlier-page-reads-split-out`, with its number left for the coordinator to issue at
-  landing. It is spelt so the tree's D-TBD guard (which refuses a concrete placeholder) stays green.
+  Deviations found under the slug `earlier-page-reads-split-out`, as D-9670 (issued at landing).
 - **F5.** The shrink handler's comment in `sessionws.ts` says what D-9663 measured, its not-measured clause included,
   and no longer states that Claude Code only appends.
 - **F6.** The arm of `earlierFileOf` that re-checked a found file's uuid could never fire: every rung builds

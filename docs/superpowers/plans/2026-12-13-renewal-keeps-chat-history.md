@@ -199,7 +199,7 @@ Two shapes, both under the same key and MAC; `open` answers a discriminated unio
   into a transcript path; and a renewal, a clear and a `continued-in` fork each start a new file under a new uuid. So a
   same-path shrink comes from a writer outside the tree, such as a restore of an older copy or a truncation by hand.
   Not measured: whether any Claude Code version rewrites its own transcript in place.
-- **D-TBD** (slug `earlier-page-reads-split-out`; the coordinator issues the number at landing): §2.4 and §2.5 put the
+- **D-9670** (slug `earlier-page-reads-split-out`): §2.4 and §2.5 put the
   earlier pages' reads in the stream. As built, the stream (`sessionws.ts`, L4) only wires them in: the reads of an
   earlier page (the chain, the earlier file through the resolve ladder with no follow, its page or newest window, and the
   size of a window that may be empty) are `server/src/transcript/earlierConversation.ts` (L3), and the decisions they
@@ -207,13 +207,13 @@ Two shapes, both under the same key and MAC; `open` answers a discriminated unio
   `mayBeEmpty`, beside `chainStep` and `earlierMember`. Why: the stream grew past its growth-check limit with the reads
   in it (the wave's first fast run measured it), and the rings ask for it anyway (decide in L1, read in L3, act in L4).
   No behaviour moved with the split (review round 2 of the wave, F4).
-- **D-TBD** (slug `older-page-conversation-field`; the coordinator issues the number at landing): §2.1 and §2.6 cross
+- **D-9671** (slug `older-page-conversation-field`): §2.1 and §2.6 cross
   boundaries by count. Counting put an earlier page under the wrong row when the chain skips a conversation it cannot
   prove, or when an earlier file is empty, because the chain never names what it skips (review round 2 of the wave, F1).
   As built, the `renewed` answer carries `conversation`, every boundary row names the conversation above it, and the store
   places a page under the row naming its conversation (§2.1 and §2.6 now say so). The wire change is additive, with
   absence read as before. Recorded at review round 3, F6.
-- **D-TBD** (slug `missed-renewal-resets-view`; the coordinator issues the number at landing): R25 ("a renewal never
+- **D-9672** (slug `missed-renewal-resets-view`): R25 ("a renewal never
   resets what a session view shows") is not met on a renewal missed while the socket is down. The reconnect gets a
   backlog of the new conversation and no `rotated` (`server/src/sessionws.ts#start`): with no rotation row held the
   backlog replaces the list and draws no row, and with one held the row is drawn but the rows of the conversation left
