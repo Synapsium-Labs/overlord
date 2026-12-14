@@ -5661,6 +5661,33 @@ export const MIGRATIONS: readonly string[] = [
   DROP TABLE claude_builds;
   ALTER TABLE claude_builds_173 RENAME TO claude_builds;
   `,
+
+  // ── 174: user_version 173 -> 174 ──────────────────────────────────────────
+  // Coordinator unattended work, U1-5 (spec 2026-12-12 §6.4, Tables 9, 9b and 9c): the unattended-step lane's record. One row an
+  // episode, keyed `(program, ticketId, startedAt)` with `ticketId` the numeric `plan_tickets.id`; one row a programme (what §3 counts
+  // when no episode is open); and the history of each episode's step-side word, one row a change. The seed row `stall-unattended` =
+  // `shadow` adds the lane's switch to the Shadow lanes card (`OR IGNORE`, as entries 111 and 167 seed). ONE writer for the three
+  // tables, `unattendedStore.ts`. No CHECK: a word a newer build writes must not stop an older one opening the file. THREE NEW TABLES AND
+  // ONE SEED ROW: an older build opening a file at this `user_version` takes `db.ts` rule 3 and never names them. The slot is POSITIONAL
+  // (main may be ahead): slot 173 was another wave's, so this entry moved up; whoever lands later renumbers; RE-MEASURE before merge (it
+  // must print 173 before this entry is counted):
+  //     git show origin/main:server/src/coord/schema.ts | grep -c '^  // ── [0-9]*: user_version'
+  `
+  CREATE TABLE coord_unattended_episodes (
+    program TEXT NOT NULL, ticketId INTEGER NOT NULL, startedAt INTEGER NOT NULL, ticketKey TEXT NOT NULL, source TEXT NOT NULL,
+    coordinator TEXT NOT NULL, endedAt INTEGER, endedBy TEXT, r1At INTEGER, r2At INTEGER, r3At INTEGER, viaCeiling INTEGER NOT NULL DEFAULT 0,
+    r1Mail TEXT, delivery TEXT, parkedRuns INTEGER NOT NULL DEFAULT 0, contextAtR1 TEXT, suspendedMs INTEGER NOT NULL DEFAULT 0,
+    blockSuspendedMs INTEGER NOT NULL DEFAULT 0, stepWord TEXT, lastBlockedAt INTEGER, rungsInLongTurn INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (program, ticketId, startedAt));
+  CREATE TABLE coord_unattended_programmes (
+    program TEXT PRIMARY KEY, lastJudgedAt INTEGER, unmeasured INTEGER NOT NULL DEFAULT 0, lastUnmeasuredWhy TEXT,
+    skippedEmpty INTEGER NOT NULL DEFAULT 0, unsequenced INTEGER NOT NULL DEFAULT 0, unsequencedActiveEpic INTEGER NOT NULL DEFAULT 0,
+    failedRetry INTEGER NOT NULL DEFAULT 0, lastReading TEXT, capFullFreedSlot INTEGER NOT NULL DEFAULT 0);
+  CREATE TABLE coord_unattended_step_words (
+    program TEXT NOT NULL, ticketId INTEGER NOT NULL, startedAt INTEGER NOT NULL, at INTEGER NOT NULL, word TEXT,
+    PRIMARY KEY (program, ticketId, startedAt, at));
+  INSERT OR IGNORE INTO lane_arm_settings (lane, choice, updatedAt) VALUES ('stall-unattended', 'shadow', 0);
+  `,
 ];
 
 /** The version this build writes. `MIGRATIONS.length` and nothing else: a

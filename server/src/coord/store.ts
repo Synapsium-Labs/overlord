@@ -58,6 +58,7 @@ import * as limitSamples from './limitSamplesStore.js';
 import * as namePool from './namePoolStore.js';
 import * as runTip from './runTipStore.js';
 import * as planActs from './planActStore.js';
+import * as unattendedStore from './unattendedStore.js';
 import type { LimitSample } from '../poolRunway.js';
 import type { BuildCaptureResult, BuildCaptureTry, ClaudeBuildRecord } from '../../../shared/claudeBuildTrust.js';
 import type { DeliveryRow } from '../../../shared/deliveryLane.js';
@@ -155,8 +156,8 @@ import { STALL_SETTINGS_SEED, stallPatchIsNoOp } from './stallsettings.js';
 import type { StallObservationRow, StallSettingsPatch, StallSettingsRead } from './stallsettings.js';
 import type { DispatchAbandonRead } from './deadDispatch.js';
 import type { DispatchAbandonChoice } from '../../../shared/dispatch-abandon.js';
-import { decideLaneArmImport, type LaneArmRead } from './laneArm.js';
-import type { LaneArmChoice, LaneArmImport, LaneArmLane } from '../../../shared/lane-arm.js';
+import { decideLaneArmImport, type LaneArmRead, type LaneArmRecordCount } from './laneArm.js';
+import { FLOWS_ENGINE_LANE, STALL_UNATTENDED_LANE, UNATTENDED_FLOOR_SPAN, type LaneArmChoice, type LaneArmImport, type LaneArmLane } from '../../../shared/lane-arm.js';
 import { isRunCloseGroup, runCloseChoiceOf, type RunCloseChoice, type RunCloseGroup } from '../../../shared/run-close.js';
 
 /** The `run_close_settings` column each group's choice lives in. */
@@ -4663,6 +4664,16 @@ export class CoordStore {
     return { ok: true, runs: read.runs.map((run, i) => ({ ...run, ticketKey: rows[i]!.ticketKey ?? null })) };
   }
 
+  /** Every active review run of one programme (an `ACTIVE_RUN_STATES` state, from stored columns), in id order, ALL-OR-FAILURE as
+   *  `runs()`: the unattended lane pairs each with its judged input, and one the judges skipped reads the programme unmeasured
+   *  (coordinator unattended work §3.5, §3.9; U1 review F1). */
+  programmeReviewRuns(program: string): RunsReadResult {
+    return this.hydrateRuns(this.db.prepare(
+      `SELECT ${RUN_ROW_COLUMNS} FROM runs r JOIN programs p ON p.slug = r.program ` +
+      `WHERE r.program = ? AND r.kind = 'review' AND r.state NOT IN ${INACTIVE_RUN_STATES_SQL} ORDER BY r.id`,
+    ).all(program) as unknown as RunRowDb[]);
+  }
+
   /** `GET /api/runs/find` (D-8071, spec §11.4): the lookup and the close-order list, over stored columns. The query is
    *  `runFind.ts`'s; this delegate hands it the terminal-state list. */
   /** The runs that review run `id`, as hits (D-8071; spec §11.5 `reviewedBy`). */
@@ -5841,6 +5852,7 @@ export class CoordStore {
 
   /** The programme lifecycle's reads and the boot re-measure, delegates over `programmeLifecycleStore.ts`. */
   programmeLifecycleRow(slug: string): lifecycle.ProgrammeLifecycleRow | null { return lifecycle.programmeRowOf(this.db, slug); }
+  activeBoundProgrammesOf(): lifecycle.ActiveBoundProgramme[] { return lifecycle.activeBoundProgrammesOf(this.db); }
   programmeOf(session: string, uuid: string | null): { slug: string; placeholder: string | null } | null { return lifecycle.programmeOf(this.db, session, uuid); }
   /** One stored-decision edge through `decideInTx`, in its own transaction (a door that holds none). */
   /** One stored-decision edge through `decideInTx`, in its own transaction (a door that holds none). `onReleased` (W2) runs
@@ -7050,8 +7062,31 @@ export class CoordStore {
   /** The produced clock's tip row (`coord/runTipStore.ts`, collaboration 6.1 A): notes the tip a sweep measured and answers
    *  when it was first seen. Throws when the table cannot be written. */
   noteRunTip(runId: number, tip: string, now: number): { changed: boolean; seenAt: number } { return runTip.noteRunTip(this.db, runId, tip, now); }
+  runTipSeenAt(runId: number): number | null { return runTip.runTipSeenAt(this.db, runId); }
   /** The one reader of moves (`coord/planActStore.ts`, plan M1-3): the session's earliest move in the programme inside the window. */
   firstMoveSince(q: planActs.MoveQuery): planActs.PlanMove | null { return planActs.firstMoveSince(this.db, q); }
+  /** The unattended lane's record (`coord/unattendedStore.ts`, plan U1-5): its three tables' one writer, and their readers. */
+  openUnattended(step: unattendedStore.OpenStep): boolean { return unattendedStore.openUnattended(this.db, step); }
+  judgeUnattendedProgramme(program: string, pass: unattendedStore.UnattendedPass): void { unattendedStore.judgeUnattendedProgramme(this.db, program, pass); }
+  countUnmeasured(program: string, why: string): void { unattendedStore.countUnmeasured(this.db, program, why); }
+  markUnattendedRungs(due: readonly unattendedStore.DueRung[], at: number, delivery: 'shadow' | 'live', mailKey: string): unattendedStore.RungMarks { return unattendedStore.markUnattendedRungs(this.db, due, at, delivery, mailKey); }
+  noteCarryAfter(key: unattendedStore.EpisodeKey, carried: boolean): boolean { return unattendedStore.noteCarryAfter(this.db, key, carried); }
+  endUnattended(key: unattendedStore.EpisodeKey, endedBy: unattendedStore.UnattendedEnd, now: number): boolean { return unattendedStore.endUnattended(this.db, key, endedBy, now); }
+  openUnattendedOf(program: string): unattendedStore.EpisodeRow[] { return unattendedStore.openUnattendedOf(this.db, program); }
+  openUnattendedPrograms(): string[] { return unattendedStore.openUnattendedPrograms(this.db); }
+  unattendedProgrammeOf(program: string): unattendedStore.UnattendedProgrammeRow | null { return unattendedStore.unattendedProgrammeOf(this.db, program); }
+  unattendedFloorRecord(): { digests: number; programmes: number; days: number } { return unattendedStore.unattendedFloorRecord(this.db); }
+  /** One lane's floor count (spec §6.6, plan U1-6): a lane with no reader is unmeasured, never a 0 a floor would read as short. */
+  laneRecordCount(lane: LaneArmLane): LaneArmRecordCount {
+    if (lane === FLOWS_ENGINE_LANE) return this.flowShadowSends();
+    if (lane !== STALL_UNATTENDED_LANE) return { ok: false, detail: `no record reader for ${lane}` };
+    try {
+      const f = this.unattendedFloorRecord();
+      const short = f.programmes < UNATTENDED_FLOOR_SPAN.programmes || f.days < UNATTENDED_FLOOR_SPAN.days;
+      return { ok: true, value: f.digests, digests: { spanShort: short ? `${f.programmes} programmes over ${f.days} days` : null } };
+    } catch (e) { return { ok: false, detail: e instanceof Error ? e.message : String(e) }; }
+  }
+  stepWordsAt(programs: readonly string[], at: number): unattendedStore.StepWordAt[] { return unattendedStore.stepWordsAt(this.db, programs, at); }
   /** One `queued` row per build that has none; answers the builds recorded. */
   noteClaudeBuildsSeen(seen: readonly string[], now: number): string[] { return builds.noteClaudeBuildsSeen(this.db, seen, now); }
   /** The queue tried a `queued` build: a job went out, or why none could. */
@@ -12497,6 +12532,7 @@ export class CoordStore {
   /** The Overlord's answers made in `[from, to)` (Overlord W2 act reads, `callsFor.ts`), through the act rows' one SQL owner. */
   answerActsIn(from: number, to: number): ReturnType<typeof answerActsIn> { return answerActsIn(this.db, from, to); }
   liveBlocksOf(madeBy: string, now: number): CallRow[] { return calls.liveBlocksOf(this.db, madeBy, now); }
+  liveProgrammeBlocksOf(program: string, now: number): CallRow[] { return calls.liveProgrammeBlocksOf(this.db, program, now); }
   blockClaimants(now: number): string[] { return calls.blockClaimants(this.db, now); }
   blocksToWake(madeBy: string, now: number): CallRow[] { return calls.blocksToWake(this.db, madeBy, now); }
   callById(id: number): CallRow | null { return calls.callById(this.db, id); }
