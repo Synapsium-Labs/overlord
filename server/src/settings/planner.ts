@@ -1,0 +1,158 @@
+// The settings planner (settings plan 2026-12-13, wave S2, section 3; spec 2026-12-08 §4, Tables 7 and 8). L1, context K:
+// pure, no I/O. L4 hands it the live document, the body, the changes resolved (`resolveChange`), which keys have a writer,
+// and each writer's owner check and step-up, gathered by calling the writers on the resolved changes; it decides each line
+// on those verdicts and makes no call of its own.
+//
+// A line is decided in this order: a read-only key is skipped (S1's F13: a changes body may name one); an `elsewhere` pointer
+// plans "Do it there" and never echoes what was pasted under it (S1's F16); a changes body's line whose `from` is not the live
+// value is `moved`; a value holding the console's mask word is `refused` unless it is the masked live value, which is no change
+// (S1's F17); a change that resolves to the live value plans nothing. Then the class, from the catalogue and the direction,
+// and only then the writer: a key with no writer plans "Do it there" with its class and step-up still shown.
+import { SECRET_MASK, SECRET_MASK_TOO_LARGE } from '../../../shared/api.js';
+import { SWITCHES, type SettingSwitchName } from '../../../shared/switches.js';
+import { SETTINGS_CATALOGUE, entryFor, restartOf, widestClassOf, type SettingClass, type SettingEntry } from '../../../shared/settingsCatalogue.js';
+import {
+  canon, doItThere, liveValueAt, type PlanLine, type PlanVerdict, type ResolvedChange, type SettingsChanges, type SettingsDocument,
+  type SettingsPaste, type SettingsPlan,
+} from '../../../shared/settingsDoc.js';
+import type { AuthorityView } from '../coord/overlordAuthority.js';
+import { AUTO_WORD, settingDirection, type DecisionRowsView } from './direction.js';
+import { revisedLeaves } from './revision.js';
+
+/** The owner's decider over one resolved change: a refusal, or none; and a warning, which is not a refusal. Declared here, by
+ *  the planner that consumes it, and re-exported by the port (`ports.ts`). */
+export interface OwnerCheck { readonly refusal: { readonly word: string; readonly detail: string } | null; readonly warning: string | null }
+
+export interface PlanInput {
+  readonly live: SettingsDocument;
+  readonly body: SettingsPaste | SettingsChanges;
+  /** The changes, resolved: `changesOf(live, paste)` for a paste, the body's own for a changes file. */
+  readonly changes: readonly ResolvedChange[];
+  /** The catalogue path patterns that have a registered writer. */
+  readonly written: ReadonlySet<string>;
+  /** Each writer's owner check and step-up, by change path. */
+  readonly checks: ReadonlyMap<string, OwnerCheck>;
+  readonly stepUps: ReadonlyMap<string, boolean>;
+  /** The document an export answered, by revision, or undefined once it has left the held map (D-9659). */
+  readonly held: (revision: string) => SettingsDocument | undefined;
+  readonly authority: AuthorityView;
+  readonly decisionRows: DecisionRowsView;
+  /** The live document as the console was answered it, masked by the one answer hook (S1's F17): a pasted value equal to its
+   *  masked live value is no change. Absent, a value holding the mask word is always refused. */
+  readonly maskedLive?: SettingsDocument;
+}
+
+const isPaste = (body: SettingsPaste | SettingsChanges): body is SettingsPaste => !Object.hasOwn(body, 'changes');
+
+/** Whether a value holds the mask word the answer hook writes over a secret, anywhere inside it. */
+function holdsMask(v: unknown): boolean {
+  if (typeof v === 'string') return v.includes(SECRET_MASK) || v.includes(SECRET_MASK_TOO_LARGE);
+  if (Array.isArray(v)) return v.some(holdsMask);
+  if (typeof v === 'object' && v !== null) return Object.values(v).some(holdsMask);
+  return false;
+}
+
+/** A document value with `null` read as its entry's default, as the resolver reads it. */
+function asResolved(entry: SettingEntry, v: unknown): unknown {
+  if (v !== null && v !== undefined) return v;
+  const d = entry.default;
+  if (d.kind === 'value') return d.value;
+  if (d.kind === 'auto') return AUTO_WORD;
+  return SWITCHES[entry.switch as SettingSwitchName].default;
+}
+
+/** Whether a resolved change leaves the live value as it is: it plans no line (plan section 3). */
+function unchanged(entry: SettingEntry, liveV: unknown, change: ResolvedChange): boolean {
+  if ('clear' in change.to) return liveV === AUTO_WORD;
+  return canon(asResolved(entry, liveV)) === canon(change.to.value);
+}
+
+/** The keys whose revised value moved between the export a paste came from and the live document (D-9659). */
+function movedPaths(held: SettingsDocument, live: SettingsDocument): string[] {
+  const a = new Map(revisedLeaves(held).map(([k, v]) => [k, canon(v)]));
+  const b = new Map(revisedLeaves(live).map(([k, v]) => [k, canon(v)]));
+  const out = new Set<string>();
+  for (const k of new Set([...a.keys(), ...b.keys()])) if (a.get(k) !== b.get(k)) out.add((JSON.parse(k) as string[]).join('.'));
+  return [...out].sort();
+}
+
+const confirms = (cls: SettingClass): boolean => cls === 'widening' || cls === 'spend';
+
+function line(change: ResolvedChange, entry: SettingEntry, verdict: PlanVerdict, cls: SettingClass, stepUp: boolean,
+  why: string | null, warning: string | null = null, to = change.to): PlanLine {
+  return { path: change.path, from: change.from, to, verdict, cls, yoursAlone: entry.yoursAlone, stepUp, why, warning, place: entry.place };
+}
+
+/** One change's line, or null when it plans nothing. */
+function planLine(input: PlanInput, change: ResolvedChange): PlanLine | null {
+  const entry = entryFor(change.path);
+  if (entry === null) {
+    return { path: change.path, from: change.from, to: change.to, verdict: 'refused', cls: 'ordinary', yoursAlone: false, stepUp: false,
+      why: 'unknown-key: the catalogue has no such key', warning: null, place: null };
+  }
+  if (entry.write === 'read-only') return null;
+  const fixedCls = widestClassOf(entry);
+  if (entry.value.kind === 'elsewhere') {
+    return line(change, entry, 'do-it-there', fixedCls, false, `not set from the file; set it on ${entry.place}`, null,
+      { value: doItThere(entry.place) });
+  }
+  const liveV = liveValueAt(input.live, change.path);
+  if (!isPaste(input.body) && canon(liveV ?? null) !== canon(change.from)) {
+    return line(change, entry, 'moved', fixedCls, false, 'moved: the live value is no longer this change\'s from');
+  }
+  if ('value' in change.to && holdsMask(change.to.value)) {
+    const masked = input.maskedLive === undefined ? undefined : liveValueAt(input.maskedLive, change.path);
+    if (masked !== undefined && canon(masked) === canon(change.to.value)) return null;
+    return line(change, entry, 'refused', fixedCls, false, 'bad-value: a masked value; paste the real value or leave the key out');
+  }
+  if (unchanged(entry, liveV ?? null, change)) return null;
+
+  const to = 'value' in change.to ? change.to.value : AUTO_WORD;
+  const move = settingDirection(entry, change.path, change.from, to, input.authority, input.decisionRows);
+  if (move === 'unmeasured') {
+    return line(change, entry, 'refused', fixedCls, true, 'unmeasured: which way this change moves could not be read');
+  }
+  const cls: SettingClass = entry.direction.kind === 'fixed' ? entry.direction.cls : move === 'narrows' ? 'narrowing' : fixedCls;
+  const stepUp = confirms(cls) || input.stepUps.get(change.path) === true;
+  if (entry.write === 'never' || cls === 'secret') {
+    return line(change, entry, 'do-it-there', cls, stepUp, `not set from the file; set it on ${entry.place}`);
+  }
+  if (!input.written.has(entry.path)) {
+    return line(change, entry, 'do-it-there', cls, stepUp, `not written from the file in this build yet; set it on ${entry.place}`);
+  }
+  const check = input.checks.get(change.path);
+  const warning = check?.warning ?? null;
+  if (check?.refusal) return line(change, entry, 'refused', cls, stepUp, `${check.refusal.word}: ${check.refusal.detail}`, warning);
+  if (confirms(cls)) return line(change, entry, 'confirm', cls, stepUp, null, warning);
+  const restart = restartOf(entry);
+  if (restart !== null) return line(change, entry, 'restart', cls, stepUp, `takes effect at ${restart}`, warning);
+  return line(change, entry, 'applies', cls, stepUp, null, warning);
+}
+
+/** The verdicts Apply writes. */
+export const WRITTEN_VERDICTS: ReadonlySet<PlanVerdict> = new Set<PlanVerdict>(['applies', 'confirm', 'restart']);
+
+/** The plan for one body against the live document. */
+export function planSettings(input: PlanInput): SettingsPlan {
+  const lines = input.changes.map((c) => planLine(input, c)).filter((l): l is PlanLine => l !== null);
+  const body = input.body;
+  const stale = isPaste(body) && body.revision !== input.live.revision
+    ? { moved: ((held) => (held === undefined ? null : movedPaths(held, input.live)))(input.held(body.revision)) }
+    : null;
+  return { revision: input.live.revision, stale, lines, stepUp: lines.some((l) => l.stepUp && WRITTEN_VERDICTS.has(l.verdict)) };
+}
+
+const catalogueIndex = (path: string): number => {
+  const entry = entryFor(path);
+  return entry === null ? SETTINGS_CATALOGUE.length : SETTINGS_CATALOGUE.indexOf(entry);
+};
+
+/** The order Apply writes in: narrowing lines first, then the rest, each group in catalogue order, ties in plan order. The
+ *  catalogue lists `overlord.modelClass` and `overlord.accountPools` before `overlord.running`, so a paste that changes them
+ *  and starts the Overlord writes them first (S7). */
+export function applyOrder(plan: SettingsPlan): readonly PlanLine[] {
+  return plan.lines
+    .map((l, n) => ({ l, n, g: l.cls === 'narrowing' ? 0 : 1, c: catalogueIndex(l.path) }))
+    .sort((a, b) => a.g - b.g || a.c - b.c || a.n - b.n)
+    .map((x) => x.l);
+}

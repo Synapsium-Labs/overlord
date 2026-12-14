@@ -1270,6 +1270,14 @@ writes its file, and the pinned list moves with it.
     key's value, while a size cap is the whole text's. The word is additive, so S1's readers are unchanged.
   - A depth problem names its path, masked, and no line and column: finding one would walk the text as deep as it nests,
     which is the work the cap refuses.
+- **D-9690** (section 3's `settingDirection` and `planSettings` signatures; S2). Two additive parameters.
+  - `settingDirection(entry, path, from, to, authority, decisionRows)` takes the change's concrete path after the entry.
+    The entry of a decision-model key is the pattern `decisionModel.gates.<row>`, so the row whose side the move starts
+    from is named only by the path. S7 calls it the same way.
+  - `planSettings`'s input takes an optional `maskedLive`, the live document as the answer hook masks it, for S1's carried
+    F17: a pasted value holding the mask word is no change when it equals the masked live value, and is refused
+    `bad-value` otherwise. Absent, every such value is refused. `OwnerCheck` is declared in `planner.ts`, its consumer,
+    and `ports.ts` re-exports it, so no import points from the policy file to the port.
 
 ## Where things stand
 
