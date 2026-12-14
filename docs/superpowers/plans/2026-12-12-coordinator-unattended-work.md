@@ -2344,3 +2344,17 @@ ignored; the end word changed (for example to `progress:deferred`), which the `e
   - **A second delegate:** `store.ts` also gains `firstStartSince` (and its `StartSource` type import), the one-line
     delegate of `continuityStore.ts#firstStartSince`, the unbounded read of a session's first start of one source after
     a time, which finds the lead's first compaction with no window (review 5906 F4).
+- **D-9677 (2026-12-14):** `activeBoundProgrammesOf` lists a programme whose stored `state` reads `unknown` as well as
+  `active`.
+  - **Against:** Task U1-3's bullet, "the programmes whose stored `state` is `active`".
+  - **Why:** Table 12's C4 has a programme whose state reads unknown counted `unmeasured` (spec §6.4). With `active`
+    only, that programme is never a subject, so nothing counts it and the undecidable state folds into "not active".
+  - **Meanwhile:** the fill and the lane both read this one list. A programme in `unknown` is judged, and
+    `readyStepsOf` answers it unmeasured (`programme-state-unknown`), so it opens no episode.
+- **D-9678 (2026-12-14):** `WatcherCoordMember` gains only the members wave U1 reaches. It does not gain `stepWordsAt`
+  or `firstMoveSince`.
+  - **Against:** Task U1-7's `ports.ts` bullet, which also adds "the readers the later waves' bindings call through the
+    watcher's `coord` (`stepWordsAt` of U1-5, and `firstMoveSince`, M1's verdict)".
+  - **Why:** `rings/watcher-store-port.test.ts` fails a port member that no file in its scope reaches ("in the port but
+    reached by nothing in scope"). Both readers stay on `CoordStore`.
+  - **Meanwhile:** the wave whose binding first calls either reader adds it to the port in the same change.
