@@ -3698,6 +3698,14 @@ The operator asked for the checks to be made robust first ("ensure what we're se
 
 The operator answered the plan's last open questions: "Q7 don't lower, and rest accepted". Q7 is ruled B: the fleet's worker cap stays at 14. Q2, Q3, Q4, Q5, Q6 and Q8 are ruled A and Q9 B, as recommended, which ratifies the defaults the tasks already shipped (T2a, T1b, T3b and T3c, T2f, B1 to B5, T4a, and no heading colour). No code change follows.
 
+## 2026-12-14: waves 242 and 244 landed; the next two tickets planned
+
+- **Wave 244 (completion plan Task 6e, `runs-claims-review-round-3-carries`).** [#4823](https://github.com/Synapsium-Labs/ccrc-pwa/pull/4823) landed through the merge queue from its reviewed head `463d08d7` and merged as `f12c6781` at 18:56Z. Review 5978 closed with six of six lenses. The coordinator ruled to land with known limits (call 5552), which are stated in the PR body. Item 1193 (the one press-ordering difference) was accepted on 2026-12-14. Run 5877 is closed.
+- **Wave 242 (Task 6c, `overview-card-programme-docs`, plan `2026-12-12-overview-programme-docs.md`).** [#4809](https://github.com/Synapsium-Labs/ccrc-pwa/pull/4809) waited behind #4823 on the landing line (calls 5549, 5555). It stayed a draft until the binding named its own entry (call 5559). One CI rerun brought the newest `test (server)` to green, and the landing verdict read the queue route. It landed through the merge queue from its reviewed head `d00147ac` and merged as `291d652f` at 22:29Z. Run 5854 is closed. What is still owed is the check of the installed drawer's breadcrumb and title: item 1214 asks for it on the signed-in console once a release that contains #4809 is on both boxes.
+- **A landing lesson.** A landing verdict copied before the newest-run fix in v0.0.1800 counted an older failed run on the same head and read RED. The coordinator now extracts the verdict from the installed skill before every landing.
+- **Plan tickets.** `chat-disclosure` (#3243) and `paste-chips` (#3244) merged on 2026-11-24 but still read open in the plan. Both are now recorded done with their pull requests as evidence. The phase `remaining-product` keeps two open tickets, `chat-history-server-leftovers` and `attach-hardening`. This PR adds them as completion plan Tasks 6l and 6m so each can be briefed; each is dispatched after this PR lands, behind the claims read.
+- **Waves remaining:** 1 to 11 (statement 151). Run 5081 (wave 236) stays parked until the mail write-time provenance design is approved. The note 2503 Task 7 corrections and the review 5978 follow-ups are for the next ledger PR.
+
 ## Current blockers
 
 | Task | Measured work state | What prevents progress | Next authorized action |
