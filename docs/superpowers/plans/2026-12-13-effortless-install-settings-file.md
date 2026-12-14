@@ -46,7 +46,7 @@ facts were re-measured on `main` at `531b51092d`.
 - **`defaults-1` is met by #4522** (wave 6). S1's census adds "every catalogue entry has a defined default", which is the
   part of the ruling this programme's document owns. **`defaults-2` stays a wave of its own (D2), after wave 14 and
   #4861** (section 5).
-- **Ten departures from the spec**, each a deviation (section "Deviations found"):
+- **Eleven departures from the spec**, each a deviation (section "Deviations found"):
   - D-9650: the release mirror is a per-box key;
   - D-9651: the box op carries a compare-and-set, not a minted token;
   - D-9652: the console reaches `ccrc settings set` with `--from console`, not through the terminal-only entry;
@@ -56,7 +56,8 @@ facts were re-measured on `main` at `531b51092d`.
   - D-9656: Check answers while sign-in is dark;
   - D-9657: history capture, publish to the vendor's app and an account's fast tier are left out of version 1;
   - D-9658: two key paths follow `main`'s names where the spec's differ, and five keys `main` already owns are added;
-  - D-9659: a stale answer's list of what moved is unknown once that export's snapshot is gone.
+  - D-9659: a stale answer's list of what moved is unknown once that export's snapshot is gone;
+  - D-9676: marking a project public confirms, as making it private does, until S7 adds a reversed direction.
 
 ## Global Constraints
 
@@ -163,7 +164,7 @@ is a deviation (section "Deviations found"). The rest only fill a silence.
 | G22 | A stale answer whose snapshot is gone | The answer's `moved` is `null`, unknown, once the revision's snapshot has left the held map or the server has restarted. Apply still refuses `stale`: only the list is unknown, never the guard (D-9659) |
 | G23 | A paste with no `revision` | Refused `revision-missing`: the spec's rule that Apply refuses a document whose revision is not the live one, read plainly. `SettingsPaste.revision` is required. Only a `SettingsChanges` body is guarded per key instead. Fills a silence |
 | G24 | A value Export cannot read | Written `{"unreadable":true}`, with its path listed under `measured.unreadable`; that shape is refused in a paste. `null` keeps its one meaning, the default (spec Table 3). Fills a silence |
-| G25 | The Overlord's account set in the document (S7's writer) | The designation stores `{pools, untagged}`. `overlord.accountPools` exports the named pools whenever the set holds any, untagged or not, and `"auto"` only for an untagged set with no named pools. A pasted list sets `pools` and leaves `untagged` as stored (carry 5924-r3 F8(c)), so the list Export shows is the list a paste round-trips (S1 as built, review 5952's F8). Fills a silence |
+| G25 | The Overlord's account set in the document (S7's writer) | The designation stores `{pools, untagged}`. `overlord.accountPools` exports the named pools whenever the set holds any, untagged or not, and `"auto"` only for an untagged set with no named pools. A pasted list sets `pools` and leaves `untagged` as stored (carry 5924-r3 F8(c)), so the list Export shows is the list a paste round-trips (S1 as built, review 5952's F8). A pasted `null` or `"auto"` over a stored set other than `{pools: [], untagged: true}` plans "Do it there" on the Overlord card, as `overlord.autoStart` does (Table 6): it never writes a set that turns `untagged` on, a widening the line's direction, built from the document's spellings, cannot show. The revision cannot see an `untagged` flip: `{pools: [a], untagged: true}` and `{pools: [a], untagged: false}` export the same value (review 5959's F3). Fills a silence |
 
 *Table 2. Gaps and the readings chosen.*
 
@@ -228,7 +229,8 @@ Files more than one wave touches, and how they meet:
 | `shared/agent-protocol.ts` | S6 | One wave |
 | `server/test/settings-defaults-census.test.ts` | D2; #4861 | D2 is dispatched after #4861 lands |
 
-*Table 4. Shared files. `shared/settingsCatalogue.ts` is S1's alone: later waves register writers and never edit it.*
+*Table 4. Shared files. `shared/settingsCatalogue.ts` is S1's alone: later waves register writers and never edit it,
+except S7's one edit, the reversed direction D-9676 allows (review 5959's F4).*
 
 The counts this plan calls "on `main`" were measured at `764d9f1eab` (review 5935's A2): `ROUTES.length` 422, the
 `ccrc-api` rows 131, the census's lane total 135 and the door tools 29. S1 measured all four again at its own base,
@@ -617,6 +619,7 @@ arm (g).*
 - [ ] **Task 2: roll idle, the proving writer.** Characterize `POST /api/coord/roll-idle`: a good body, a bad body and
   the feed row's text, green on `main`. Lift it into `decideRollTargets` (`rollIdleDecide.ts`) and `applyRollTargets`
   (`rollIdleAct.ts`). Register its writer for `retiring.automation.rollIdle`.
+  - Add the reader for this wave's key in `readings.ts`, with a test that reds before it (D-9665, review 5959's F7).
 - [ ] **Task 3: the planner.** `server/test/settings-planner.test.ts`, red first, with these cases:
   - a revision mismatch gives `stale` with `moved` from `held`, or `moved: null` (unknown, D-9659) when nothing is held;
   - a changes body whose one line's `from` is not the live value plans that line `moved`, naming the key, and plans the
@@ -724,6 +727,8 @@ characterization test pins all three.
   - pane scope stop to `live` answers `unmeasured` until the marker is measured;
   - the backstop `{hour: 23, zone: "UTC"}` applies; a value with no `zone` is refused with the door's own words;
   - `null` on the backstop resolves to `BACKSTOP_DEFAULT`.
+- [ ] **Task 4: the readers.** Add the reader for this wave's keys in `readings.ts`, with a test that reds before it
+  (D-9665, review 5959's F7).
 
 ### S4. Accounts and projects (`settings-2c`)
 
@@ -754,6 +759,8 @@ writer of `testbox.env` or `ccrc.env` exists.
   `confirm`. Turning one off applies. An unrostered pool name gives the door's warning as the line's `warning`, not a
   refusal (`OwnerCheck.warning`). The account pool is one name or `null` in the document, as in the spec, and the writer
   sends the door's `pools` list of one or none.
+- [ ] **Task 3: the readers.** Add the reader for this wave's keys in `readings.ts`, with a test that reds before it
+  (D-9665, review 5959's F7).
 
 ### S5. `ccrc settings set` and its guards (`settings-3`)
 
@@ -859,7 +866,9 @@ count words move from 131 to 132), `docs/manual/README.md` (the verb list), test
 ### S7. The Overlord's authority writers (`settings-4a`)
 
 **Claims:** `server/src/coord/overlordRoutes.ts`, `server/src/coord/decisionModelRoutes.ts`,
-`server/src/coord/overlordSettingWriters.ts` (new), `server/src/server.ts` (one registration line), tests. These files
+`server/src/coord/overlordSettingWriters.ts` (new), `server/src/server.ts` (one registration line),
+`shared/settingsCatalogue.ts` and `server/src/settings/direction.ts` (the reversed direction D-9676 allows, review 5959's
+F4), tests. These files
 are the `overlord` programme's hot paths. The dispatch waits for that programme's claims on them to clear. It needs no
 agreement on the act catalogue.
 
@@ -882,7 +891,10 @@ agreement on the act catalogue.
     Overlord act.
   - `overlord.accountPools` (G25): Export shows the set's named pools whenever it holds any, untagged or not, and
     `"auto"` only for an untagged set with no named pools. The writer sends a pasted list as `pools` and leaves
-    `untagged` as stored, so the list Export shows is the list a paste round-trips.
+    `untagged` as stored, so the list Export shows is the list a paste round-trips. A pasted `null` or `"auto"` over a
+    stored set other than `{pools: [], untagged: true}` plans "Do it there" on the Overlord card, as `overlord.autoStart`
+    does: the writer never writes a set that turns `untagged` on. Tests: `{pools: [a], untagged: false}` to `"auto"`
+    plans "Do it there"; and the revision is made to see `untagged`, which S1's cannot (G25, review 5959's F3).
   - `overlord.autoStart`: `on` asks the step-up; `off` narrows; `unconfirmed` over `on` or `off` plans "Do it there"
     (Table 6).
   - `projects.<name>.treatAsPublic` is S4's writer, but its direction is S7's to widen: both moves confirm until S7 adds a
@@ -1201,16 +1213,22 @@ writes its file, and the pinned list moves with it.
   `unreadable` with the reason "no reader for it in this build (settings S1)", and a collection S1 cannot list (the
   projects, the Shadow lanes rows, the Linear secret slots) is marked unreadable whole: Export shows `{"unreadable":true}`
   and lists the path under `measured.unreadable` (review 5952's F11).
-  - S1 does not read the rest: each is read by the wave that writes it, so a reader and its writer land and are reviewed
-    together, and a guessed value would export a default as fact, which G24 forbids. The owner of each reader:
+  - S1 does not read the rest. A key a wave of this plan writes is read by that wave, so a reader and its writer land and
+    are reviewed together; a guessed value would export a default as fact, which G24 forbids. Each owner wave has a task
+    step that adds its keys' reader in `readings.ts`, with a test that reds before it (review 5959's F7):
     - S2: roll idle (`retiring.automation.rollIdle`), the planner's first writer;
     - S3: plain auto memory, the coordinator advisor and its cap, the collector, the scope sweep, the pane-scope stop,
       delegation adopt, the Shadow lanes rows, and the renewal mode and backstop;
-    - S4: an account's enabled and costliest-class facts, and the projects (pool, treat as public);
-    - S6: each box's address, public name, ports and proxy bind.
-  - No wave of this plan owns a reader for the secrets' slot metadata (the four secrets and the Linear slots), the hand
-    files (`retiring.handFiles.*`, D2's), `fleet.approvalsOnSingleBox` (D-9655) or `retiring.testBox.remote` (D-9654).
-    They stay unreadable in version 1, a residual in S1's task note.
+    - S4: an account's enabled and costliest-class facts, and the projects (pool, treat as public).
+  - No wave of this plan owns a reader for these, which stay unreadable in version 1, a residual in S1's task note:
+    - the secrets' slot metadata (the four secrets and the Linear slots). The Linear slots export under one stand-in key,
+      `secrets["linear:<name>"]`, which is not a slot's name and is listed under `measured.unreadable`; a paste of it is
+      refused `bad-value`, and the wave that adds a real slot reader removes it (review 5959's F12);
+    - each box's address, public name, ports and proxy bind. These `never` keys are written only by install and
+      `overlord expose`, not by a wave of this plan, and carry no `box` key, so S6's fresh read of each box (`show`)
+      cannot supply them (review 5959's F7);
+    - the hand files (`retiring.handFiles.*`, D2's), `fleet.approvalsOnSingleBox` (D-9655) and `retiring.testBox.remote`
+      (D-9654).
   - `fleet.workersCap` and `measured.workersCap` are read from the cap's one reader, `capNow` (`coord/dispatch.ts`,
     D-8920), handed to Export as a port: in automatic mode the setting exports `"auto"`, under an override the operator's
     number, which is the cap's ceiling (`caps.ts#ceilingOf`), and the measured row is the cap in force, which a live
@@ -1226,6 +1244,9 @@ writes its file, and the pinned list moves with it.
   - An account's and a project's pool are one name or none, not a list, and the update intent's tag has its own grammar;
     neither fits `pools` or `text`. An is-set box key shows whether it is set and never its value, which is the secrets'
     `{ "set": boolean }` shape.
+  - An is-set key is set when its `from` is `file` or `environment`; `default`, `empty` and `sized` export
+    `{"set": false}`. The box CLI prints "set" for a sized key, so the two disagree on `sized`; no is-set key is sized
+    today (review 5959's F18).
   - Tests (review 5952's F10): `settings-doc-check.test.ts` sends a release tag through the check both ways, and
     `settings-route.test.ts` feeds `boxSourceOf` version-2 is-set rows for the `status` kind. An account centrally tagged
     into several pools exports `{"unreadable":true}`, because `pool` holds one name (F18, carried to S4).

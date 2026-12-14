@@ -35,7 +35,8 @@ D-9664, D-9665 and D-9666 are issued to this wave and all three are defined in t
 Fix round 1 was issued **D-9676** and defines it in the plan: `projects.<name>.treatAsPublic` is `fixed('widening')` both
 ways, against the spec's Table 8, which lists marking a project public as a narrowing. The direction type cannot say that
 `true` narrows while `false` widens, so the catalogue errs to widening, and S7 owns a reversed form. The fix round also
-amended D-9654 (F24), D-9665 (F3, F9, F1, F2) and D-9666 (F10, F18) in place.
+amended D-9654 (F24), D-9665 (F3, F9, F1, F2) and D-9666 (F10, F18) in place. Fix round 2 was issued no number; it
+amended D-9665 (review 5959's F7, F12) and D-9666 (review 5959's F18) in place.
 
 ## Pins measured
 
@@ -136,9 +137,10 @@ Run in a scratch linked worktree, one mutant at a time, each against the test fi
 - `entryFor`, `wordsOf`, `widestClassOf`, `ownerOf`, `restartOf` and `SWITCH_CHOICE_WORDS` in the catalogue.
 - `SettingsSnapshots#held(revision)` in `server/src/settings/routes.ts`; the instance is `server.ts`'s
   `settingsSnapshots`, which S2's plan route reads.
-- `gatherReadings` and the `BoxSettingsSource` port in `readings.ts`; S2 and S6 add readers in its sections as they add
-  writers (D-9665). Its `capNow` port is the workers cap's one reader; S2's cap writer goes through `POST /api/coord/caps`,
-  where `{ mode: 'automatic' }` is how a paste of `"auto"` clears an override.
+- `gatherReadings` and the `BoxSettingsSource` port in `readings.ts`, filled by `boxSourceOf(store, held)`; S2, S3 and S4
+  add readers in its sections as they add writers, and S6 adds its fresh box read (D-9665). Its `capNow` port is the
+  workers cap's one reader; S2's cap writer goes through `POST /api/coord/caps`, where `{ mode: 'automatic' }` is how a
+  paste of `"auto"` clears an override.
 - `switchDoor(name)` in the catalogue: a switch entry's door, read from its switch row's `writer`.
 
 ## Fix round 1 (review 5952 at `14f13656ea`)
@@ -151,11 +153,11 @@ Each code finding was reproduced red on `14f13656ea`, with the fix's test applie
 | F1 | `fleet.workersCap` under an override exports the cap's ceiling, `ceilingOf(now)`, which is the operator's number; `measured.workersCap` stays the cap in force, `now.cap`. `capNow` is still the one reader | Red: an override of 12 with the adaptive lane Live, a recent pass and a block at 6 exported 6. The automatic case with the same block, `"auto"` and 6, is a guard |
 | F2 | An is-set box key's `set` is its `from` word: `file` or `environment` is set, every other word is not. `boxSourceOf` has its own test over real version-2 is-set rows | Red: `file` and `environment` exported `{"set":false}`. `default`, `empty` and `sized` are guards (the tip answered them right) |
 | F3 | `overlord.rung` reads `CoordStore.ladderRungRead()`; the unread list in D-9665 no longer names it, and the deviation states no false reason | Red: a rung moved through `setRung` on a real store left the export unreadable and the revision unchanged |
-| F4 | Every string value and key is scanned with `linear-egress` (its shapes from `credentialMaskSource`) as well as `docs`; a change's `from` is scanned; an unknown key or path is masked before it is echoed. Neither profile was widened, `shared/redact.mjs` is untouched, and no redactor was added to `settingsDoc.ts` | Red: an Anthropic-shaped key, a JWT and a PEM block each passed at a box's public name, at `integrations.testBox.sshHost` and in a change's `from` (9 cases), and an unknown key holding one was echoed whole (1 case) |
+| F4 | Every string value, and every key inside a value, is scanned with `linear-egress` (its shapes from `credentialMaskSource`) as well as `docs`; a change's `from` is scanned; an unknown key or path is masked before it is echoed. A key that fills a placeholder, a change's `path` and the revision were not scanned until fix round 2 (review 5959's F1, F2). Neither profile was widened, `shared/redact.mjs` is untouched, and no redactor was added to `settingsDoc.ts` | Red: an Anthropic-shaped key, a JWT and a PEM block each passed at a box's public name, at `integrations.testBox.sshHost` and in a change's `from` (9 cases), and an unknown key holding one was echoed whole (1 case) |
 | F7 | `revisedLeaves` no longer skips the `stops` section by name; the read-only entry skip is the one guard | The mutation row above |
 | F8 | `overlord.accountPools` exports the named pools whenever the set holds any, and `"auto"` only for an untagged set with none | Red: `{pools:["pool-a"], untagged:true}` exported `"auto"`. The untagged empty set is a guard |
 | F10 | `settings-doc-check.test.ts` accepts `v1.2.3` and refuses `latest` at `fleet.update.pinnedTag` | Guards: the check was right; the test was missing |
-| F11 | A collection with no reader is marked unreadable whole: the Shadow lanes rows and the Linear secret slots. An unmeasured box's `sessionSliceMemoryMax` is unreadable under `measured`. A collection the store measures as empty stays `{}` | Red: both collections exported `{}`, and the measured row was absent. The empty boxes collection is a guard |
+| F11 | A collection with no reader is marked unreadable whole: the Shadow lanes rows and the Linear secret slots. An unmeasured box's `sessionSliceMemoryMax` is unreadable under `measured`. A collection the store measures as empty stays `{}` | Red: both collections were absent from the export, and the measured row was absent. The empty boxes collection is a guard |
 | F12 | An unknown key whose value is `{}` is refused `unknown-key` | Red: it was accepted. Empty known sections and placeholder prefixes (`privacy`, `accounts.lane-a`, `decisionModel.gates`) are guards |
 | F14 | A revised leaf is keyed by its keys as a JSON array, never their dotted join | Red: `accounts:{"a.b":{pool}}` and `accounts:{a:{"b.pool":…}}` had one revision |
 | F15 | A lost run-close row exports unreadable (the store's read answers `updatedAt: null` for it, while the migration's seeded row carries a write time) | Red: the lost row exported `null` three times. The seeded row is a guard |
@@ -179,17 +181,76 @@ Each code finding was reproduced red on `14f13656ea`, with the fix's test applie
   each owed reader, and S2, S3 and S4 claim `readings.ts`); F19 (above); F20 (CLAUDE.md's joined line restored, and the
   census comment says where the sentence stands); F21 (the settings CLI reads through `ccrc-api` from S6: CLAUDE.md, the
   manual, `gate.ts`'s reason, the route's header and its refusal detail); F22 (`settings-frame.test.tsx` counts seven since
-  Debug and eight since Edit as JSON); F23 (S1's claim list names the sixteen files it also changed); F24 (D-9654's sentence
-  on `changesOf`).
-- **Carried, unchanged:** F13 and F17 to S2, and F18 to S4 (below).
+  Debug and eight since Edit as JSON); F23 (S1's claim list names the seventeen files it also changed: four console source
+  files, six console tests and seven server pins); F24 (D-9654's sentence on `changesOf`).
+- **Carried, unchanged:** F13 and F17 to S2, F18 to S4, and F15's unknown-token half to S3 (below).
 - **Pins re-measured** after the round: `ROUTES.length` 423, the `ccrc-api` rows 131, the lane total 135 and the door
-  tools 29, as before. No pin moved. The collector switch's wave 10 pin changed its failure message only ("a fifth holder").
+  tools 29, as before. No count pin moved. One holder pin moved: `late-census.test.ts`'s credential-shape pin now lists
+  `shared/settingsDoc.ts` beside `server/src/coord/redact.ts` as a reader of `credentialMaskSource('genericSk')` and
+  `('jwt')` (F4). The collector switch's wave 10 pin changed its failure message only ("a fifth holder").
+
+## Fix round 2 (review 5959 at `a68b962693`)
+
+Each code finding's new test was run on `a68b962693`'s code before the fix. Sixteen paste-check cases and the box
+source's case were red. Five is-set cases were red too, only because their store stub changed shape with F8. With the fix,
+all are green. No new D-number: the round amends D-9665, D-9666, G25, Table 4's caption, S7's section and the S2, S3 and
+S4 tasks.
+
+| Finding | What changed | On the tip |
+|---|---|---|
+| F1 | The paste check scans every key before it descends into it, and the path that key ends, so a JWT spread over nested keys is found. A change's `path` is scanned whole and by segment before the catalogue is asked. `changesOf` never descends into such a key, so no path it returns carries a secret whole. Each hit is refused `secret-shape`, naming the path with the secret masked, never the key | Red: the plan's own case (a `ghp_` token as a project name); each of three shapes as an account id, a node, a decision row, a retiring node, a lane row and a Linear slot name, and in a change's path; the nested JWT; and `changesOf` returning `accounts.<key>.pool` with the key whole |
+| F2 | The paste's `revision` is scanned as any other string; its 8-hex shape stays S2's to check | Red: each of three shapes was accepted as the revision |
+| F5 | A census arm pins `treatAsPublic`'s direction as `{kind: 'fixed', cls: 'widening'}` (D-9676) | Guard: the tip was right. Its mutant M8 is red (below) |
+| F8 | `boxSourceOf` takes the coordination store; with none it answers `{ok: false, why}`, so `boxes` exports unreadable and is listed under `measured.unreadable`, never `{}`. `server.ts` passes `deps.coord` and decides nothing | Red: the tip's adapter took a list function, which `server.ts` answered with `[]` when there was no store; called with no store, it answered a type error's words, not the reason |
+| F11 | The unreadable mark is tested before the secrets check, so it is `bad-value` under `secrets`, as in every other section | Red: `secrets.consolePassphrase` and `secrets.linear:<name>` answered `secret-value` |
+| F15 | The late-census pin's reason now says the console imports `settingsDoc.ts` as a type only today, and bundles the check from S2 | Text |
+
+Each new guard's mutant, applied to a scratch export of the committed tree (never the work tree) and run against its
+test file:
+
+| Mutant | Result |
+|---|---|
+| M1: the key scan in `walk` removed | Red: 9 cases |
+| M2: the key scan's path arm removed | Red: the nested JWT |
+| M2b: the key scan's key arm removed, its path arm kept | Survived |
+| M3: the change-path scan removed | Red: 4 cases |
+| M3b: the change-path scan's whole-path arm removed | Red: the JWT in a change's path |
+| M3c: the change-path scan's segment arm removed | Survived |
+| M4: `changesOf`'s key filter removed | Red: 2 cases |
+| M5: the revision scan removed | Red: 3 cases |
+| M6: the unreadable mark's check before the secrets check removed | Red: 1 case |
+| M7: the box source's no-store arm removed | Red: 1 case |
+| M8 (F5): `treatAsPublic`'s direction set to `fixed('ordinary')` | Red: the census arm |
+
+- **The two survivors.** Today every rule the `docs` and `linear-egress` profiles run also matches a key, or a segment,
+  inside the dotted path: none starts at the string's start or refuses a dot beside a secret. So the whole-path scan finds
+  what each arm finds. Both arms stay, as the ruling words them ("each key", "segment by segment"), for a rule that
+  would.
+- **Round 1's unknown-key case.** A secret-holding unknown key and change path now answer `secret-shape`, not
+  `unknown-key`, as F1 rules; the path is masked as before.
+- **F8's signature.** Two existing `boxSourceOf` calls in `settings-route.test.ts` pass a store stub; their assertions are
+  unedited.
+- **Text only:**
+  - F6: eleven departures in the plan and in `settings-plan.md`, G1 to G25, the owner waves under "What S2 relies on",
+    seventeen files, the moved holder pin, F11's collections absent, and the PR body's carried line;
+  - F7: the four `never` box keys move to D-9665's no-owner list, its reason is narrowed to keys a wave of this plan
+    writes, and S2 Task 2, S3 Task 4 and S4 Task 3 each add that wave's reader with a test that reds before it;
+  - F12: D-9665 names the Linear slots' stand-in key, which the wave adding a real slot reader removes;
+  - F18: D-9666 states that `sized` exports `{"set": false}` while the box CLI prints "set".
+- **Ruled as plan text:**
+  - F3: G25 and S7's writer: a pasted `null` or `"auto"` over a set other than `{pools: [], untagged: true}` plans "Do it
+    there", and the revision cannot see `untagged`;
+  - F4: S7 claims the catalogue and S2's `direction.ts`, and Table 4's caption names S7's one edit.
+- **No action:** F20.
+- **Pins re-measured:** `ROUTES.length` 423, the `ccrc-api` rows 131, the lane total 135 and the door tools 29. No pin
+  moved in this round.
 
 ## Residuals
 
 - The readers D-9665 lists are owed; until each lands its keys export `{"unreadable":true}`, so a live export does not
-  pass `checkDocumentText` as a paste until the paste drops or replaces those keys. Each has an owner wave in D-9665; the
-  secrets' slot metadata, the hand files, approvals on a single box and the test box's remote switch have none in this plan.
+  pass `checkDocumentText` as a paste until the paste drops or replaces those keys. Each has an owner wave in D-9665;
+  these have none in this plan: the secrets' slot metadata (the Linear slots under their stand-in key), each box's
+  address, public name, ports and proxy bind, the hand files, approvals on a single box and the test box's remote switch.
 - F13 (S2): a `SettingsChanges` body may name a read-only key (`stops.coordinationPaused`); a paste skips read-only keys,
   the changes form does not, so S2's planner adds the skip.
 - F17 (S2): a masked value under a `never` text entry passes the text check, so an unchanged paste of a masked export
@@ -199,9 +260,29 @@ Each code finding was reproduced red on `14f13656ea`, with the fix's test applie
   name.
 - F15 (S3): run close's read folds an unknown stored token into `shadow`; a lost row is now told apart, an unknown token is
   not.
-- F12: a placeholder segment matches a name holding a dot, so `accounts.lane-a.bogus: {}` reads as a known prefix. It plans
-  nothing.
+- F12, widened by review 5959's F9: a placeholder segment matches a name holding a dot, so any unknown key holding `{}`
+  under `retiring`, `boxes`, `measured`, `accounts` or `projects` passes the check (`{"accounts":{"a":{"bogus":{}}}}`,
+  `{"retiring":{"automation":{"bogus":{}}}}`, `{"measured":{"x":{"y":{}}}}`). It plans nothing.
 - F11: when the box listing itself fails, `boxes` is unreadable whole, and the per-box rows under `measured` are not marked
   one by one.
 - A box key a box's build does not report exports unreadable ("this box's build does not report it"), so an older
   fleet box shows more unreadable keys than a current one.
+- From review 5959:
+  - F3 (S7): a test from `{pools: [a], untagged: false}` to `"auto"`, and making the revision see `untagged`, which S1's
+    cannot (G25);
+  - F10 (S2): the paste side still joins keys with dots. With account `a.b` live, `{accounts:{a:{"b.pool":"pool-b"}}}` is
+    accepted and planned as `{path:"accounts.a.b.pool", from:null}`, where the true `from` is that account's pool;
+  - F13 (the wave that adds the origins reader): a read-only text holding a secret shape, such as an origin URL with
+    userinfo, reaches the document guarded only by the answer hook;
+  - F14 (the masker's owner): shapes neither `docs` nor `linear-egress` refuses, among them a PGP private key block, a
+    lowercase PEM header, a scheme-less `user:pw@host`, `password: …`, an AWS secret key, an upper-cased `SK-ANT-` or
+    `GHP_`, and a token with a zero-width character inside. `docs` is not widened. The reviewer's suggestion for S6: give
+    `boxes.<node>.address`, `publicName` and `proxyBind` a host-name kind in place of free text, which refuses userinfo
+    with no redactor;
+  - F15's mechanical arm (S2): a single-definition arm that `holdsSecret` and `maskedPath` call only `redactCount`, and
+    that `settingsDoc.ts` holds no secret-shape RegExp. The gap predates this branch;
+  - F16 (S2): the scan runs after `JSON.parse`, so a secret under a duplicate key whose later copy wins is never seen.
+    S2 never journals or logs the raw paste, only the parsed document;
+  - F17 (S6): the revision and the held snapshot come from the unmasked document, while the wire answer is masked. Safe
+    today, as no covered leaf can be masked. S6, whose fresh box read brings the box values in, shape-checks host values,
+    or the revision is computed over masked leaves.
