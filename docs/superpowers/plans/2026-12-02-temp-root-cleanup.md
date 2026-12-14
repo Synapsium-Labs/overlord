@@ -248,6 +248,30 @@ once the pressure is gone, and nothing moves. That is pinned instead. L0's `ws-c
 skill's verbatim pin (`worker-skill.test.ts`, `coordinator-skill.test.ts`, `reviewer-skill.test.ts`) changes in
 the same PR.
 
+## Follow-up — a failed rescue is archived raw, or kept under its own word (operator ruling 2026-12-14)
+
+**Measured on the fleet (2026-12-14):** the server's stop tripped on "a collection moved a temp root back after its move
+20 times within a day (containment-unproven)". In the day before, 120 move-backs over 71 roots all came from PR 1's
+rescue failing on nested repositories that are deliberately broken test fixtures ("has a shape a fetch cannot carry",
+"could not fetch the nested repository"). Nothing was wrongly removed, but those roots could never be collected, and the
+stop counted each keep as a containment failure.
+
+**Changes (spec §4.1.1, §7):**
+- `ccd/lib/disk-retention.sh#_ws_leaf_raw_archive`: when `_ws_nested_rescue` fails for any reason and the repository's
+  git directory measures at most 50 MiB, a gzipped tar of it goes to `$REG/tmproot-attic/<id>/<run>/<pathhex>.<epoch>.<pid>.tar.gz`
+  (0600 in 0700), is listed back, and only then may the removal go on. Retention: each write deletes archives older than
+  30 days. Fail-closed: over the cap, unmeasured, an attic that is a link or not this uid's, or any tar error keeps the
+  leaf.
+- A leaf kept that way answers `rescue-kept` (`_WS_LEAF_WORD`), and the collector's step 6 refuses with it instead of
+  `containment-unproven`. It is a collect edge in `shared/workspaceTransitions.ts`, terminal in `collectLane.ts`, an
+  `LcRefusalToken` with its sentence, and the stop's move-back count (`collectNewClassStop.ts`) leaves it out.
+
+**Tests:** `ccd-leaf-rescue.test.ts` (a broken fixture and a shallow clone archived then removed; over the cap kept
+`rescue-kept`; four fail-closed cases; retention; on Linux, the collector's refusal and its journal row),
+`collect-new-class-stop.test.ts` (the counter ignores `rescue-kept`), and the vocabulary censuses.
+
+**Rollout:** the server box first (`ccrc rollout --server-first`), see the deviation below.
+
 ## Merge order
 
 PRs 1 to 9 merge in order. PRs 1 and 2 free the backlog, about 134 GB on the first live passes after the fleet box
@@ -271,3 +295,6 @@ updates. The fleet box deploys first, then the server box.
 - **D-9259** — The operator's ruling of 2026-12-02: the widening ships live, with an automatic stop, and no shadow-only phase (spec §7).
 - **D-9541** — PR 7 says the dead pass reads the tombstones (`$REG/.reaped/*.json`, `uuid`) itself. `server/test/single-definition/writers-map.test.ts` holds that no shell outside ccd names that path, so the tombstone's grammar has one reader. The sweep asks ccd instead: `ccd ws-audit --retired-uuids` (`ccd/lib/disk-retention.sh#_ws_retired_uuids`), once a pass, under the live arm's marker. It is a read-only mode of an existing verb, so no new verb or capability word.
 - **D-9542** — `server/src/orphanTreeLane.ts#parseOrphanCensus` reads a census row of a class it does not know as an unreadable census. So a fleet box whose ccd prints `tmproot` before its server knows the class pauses the orphan lane, which keeps every tree, until the server updates. That is the safe direction, but the gap is a full stop of the lane. `ccrc rollout --server-first` avoids it for the release that carries PR 7.
+- **D-TBD-rescue-kept-word** — Spec §4.1.1 said a failed rescue keeps the leaf `refused` with the G3 words, and the collector answered it `containment-unproven`, which the stop (§7) counts as a move back for containment. On the fleet (2026-12-14) every one of 120 move-backs in a day was a failed rescue of a broken fixture repository, and the stop tripped. By the operator's ruling of 2026-12-14 a failed rescue is archived raw when it can be, and otherwise answers its own terminal word, `rescue-kept`, which the stop never counts.
+- **D-TBD-rescue-kept-server-first** — An older server reads `rescue-kept` as a word it does not know, and that is itself a stop cause (`server/src/collectNewClassStop.ts#collectNewClassCause`). So the release that carries this change moves the server box first (`ccrc rollout --server-first`), the reader-widening order CLAUDE.md names.
+- **D-TBD-raw-archive-residuals** — The raw archive holds the repository's git directory only, as the ruling says. It does not hold the working tree's uncommitted files (unless the rescue's WIP capture wrote them as objects before it failed), objects an `alternates` file borrows from another store, or the files of a linked worktree outside the leaf, whose git directory this was. Retention runs only when a later archive is written, so archives stand past 30 days on a box that writes no new one.
