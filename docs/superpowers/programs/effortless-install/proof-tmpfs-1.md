@@ -118,3 +118,32 @@ Through `ccrc test`, the package's own vitest, `--maxWorkers=2`, at the wave's c
 
 - The agent's `disk` op resolves `claude-tmp` from its own environment, so on a tmpfs box it still names `/tmp`. It alarms
   on percent only, and the moved root sits on the home filesystem, which its `home` row measures (D-9667).
+- On a tmpfs box, files a session writes through `mktemp` or another tool that honours `TMPDIR`, outside `claude-<uid>/`
+  and `ccrc-testrun-*`, are not aged out. They stay on disk until `uninstall --purge` (review 5951 F4, D-9667).
+- Only the temp root's last component is tested for a link; nothing checks that `~/.cache` is off RAM; the root is
+  decided again at every spawn and not recorded. Accepted under the single-user threat model (review 5951 F12, D-9667).
+- The Fedora legs' doctor before setup has no `claude-tmp` class, because the moved root does not exist before the first
+  spawn (the absent-root skip). That is expected, not a lost measurement.
+
+## Review 5951's fix round (mail 62267)
+
+No new deviation numbers: every change amends D-9667, D-9668 or D-9669, or fixes a test or a comment.
+
+| finding | what this round did |
+|---|---|
+| F1 | Fixed. `cmd_update` asks the desktop refusal, for the role `ccrc.env` records, after the capability floor and before the backup, so before the completed-install record, the step marker and the caps are cleared. A refused update says nothing was replaced. U2 (through `cmd_update`), U3 (the server role's own file goes on to the backup) |
+| F2 | Fixed. (a) The dead pass walks the decided root and `/tmp/claude-<uid>` whenever they differ, each by its physical path, each with its own pressure and its own `/proc` cut; a unit of `/tmp`'s is named by its full path in a dry run, and the summary names every root. A `/tmp` root that is not ours is skipped with a warning instead of ending the pass. (b) An absent moved root no longer ends the sweep; the comment now says the spawn makes only the parent and Claude Code makes `claude-<uid>`. (c) The test-run arm reads `/tmp` as a second base. (d) On a tmpfs box the doctor's literal `/tmp` row is measured as `/tmp/claude-<uid>`, under `claude-tmp` with the same thresholds, and the absent-root skip drops it when nothing stands there. Tests: the absent-root window, both roots, an explicit root alone, the test-run arm under both bases, the doctor with a `claude-<uid>` on the RAM `/tmp` |
+| F3 | Fixed. A spawn from inside a moved pane (its `TMPDIR` is already the moved root, which the decider would choose without it) puts `TMPDIR` on the spawn line, because tmux starts the pane in the server's environment. Narrowed from "differs from what the tmux server holds" to that one test, which needs no tmux read: a `TMPDIR` the operator set elsewhere is still honoured and not repeated. A non-tmpfs box with `TMPDIR` set spawns as before. Tests on both |
+| F4 | Fixed as ruled. `uninstall --purge` removes `~/.cache/ccrc/tmp` (U4). D-9667's residual sentence is in the plan, and the child-temp comment in `ccd/ccd` now says the wave moves top-level sessions on a tmpfs box, and why |
+| F5 | As ruled: one sentence under D-9667, "What changes on update": an installed tmpfs box moves new spawns, the residue root, the sweep's root and the doctor's measurement at the update, with no opt-in, because D8 and D12 do not cover temp roots |
+| F6 | Fixed. The Mac remedy stays the update verb and names the recorded tag, `update --to <tag> --downgrade --force`, when the stamp has one (`_dr_recorded_to`); bare `update --force` otherwise. The comment says why: a Mac has no control plane, and the bare form follows the newest stable. The private-Node remedy uses the same form. H1, H2 pin the printed text |
+| F7 | Fixed. `_ws_claude_tmpdir` is now `_ws_claude_tmpdirs`: the decided root and `${TMPDIR:-/tmp}`'s where they differ. The residue probe sums both and answers `null` when either cannot be measured, never a `0` for a root it did not read; `_ws_slug_leftover` looks under both. Tests for the sum, a `/tmp`-only residue, an unmeasurable root and the slug check |
+| F8 | Fixed. `_dr_setup_defers` defers by cause, from one table of the cured FAILs' texts: the git email unset, Claude not signed in, and the engine off a fresh Mac's PATH (D-9641's new-terminal case, which setup's new shell cures). Git or node not on PATH, an invalid declared credential path and no engine keep their FAIL and remedy. A deferred line carries the FAIL's remedy in its detail, since a `SKIP` has no remedy line. One test per kept FAIL |
+| F9 | Fixed. `_swap_refuse` and `cmd_swap` call `_start_refused_say`; S3 accepts the helper only, and exactly one line prints the reason. The two calls are new edges in `ccd/contexts-edges.tsv` (C1 to C2): the helper is the one printer, as F9 asks |
+| F10 | Fixed. The failed ask now prints a usable answer and exits 1, so only the exit status keeps it out; the relative answer names a root that stands; the link case matches its own warning text. Each was shown red against a mutation (below) |
+| F11 | Fixed. `cmd_install` asks the refusal before `_pn_preflight`, so a refused install fetches no Node. P3 |
+| F12 | As ruled: a D-9667 residual sentence, no code |
+| F13 | Fixed. The recovery text for the console's and the agent's job files is to reinstall the running version through the update verb, which rewrites its own role's file, with the caveat that a fleet-role install is still refused by the console's file. R12 |
+
+Left as ruled: the citations baseline and the `cmd_account_pane -> _tmux_new_session` edge, which this change does not
+cause.

@@ -854,13 +854,13 @@ describe('review 5936 in ccd/ccrc: the install and update paths', () => {
     expect(existsSync(join(r.home, '.ccrc', 'launchd-domain')), 'the writer did not remove it, and the purge does not either').toBe(true);
   });
 
-  it('U4 --purge removes the session temp root a tmpfs box moved to disk, and ~/.cache/ccrc once empty, leaving the rest of ~/.cache (review 5951 F4)', () => {
+  it('U4 --purge removes the session temp root a tmpfs box moved to disk, leaving the rest of ~/.cache (review 5951 F4)', () => {
     const body = [
       'mkdir -p "$HOME/.cache/ccrc/tmp/claude-1/-w-a" "$HOME/.cache/other"; : > "$HOME/.cache/ccrc/tmp/loose.txt"; : > "$HOME/.cache/other/keep"',
       '_uninst_purge 0 0',
     ].join('\n');
     const r = overSsh('ccd/ccrc', {}, body);
-    expect(existsSync(join(r.home, '.cache', 'ccrc')), r.out).toBe(false);
+    expect(existsSync(join(r.home, '.cache', 'ccrc', 'tmp')), r.out).toBe(false);
     expect(existsSync(join(r.home, '.cache', 'other', 'keep'))).toBe(true);
   });
 });

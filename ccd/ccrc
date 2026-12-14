@@ -32313,9 +32313,8 @@ _uninst_purge() {
   UNINST_PURGE_KEPT=(${left[@]+"${left[@]}"})
   rm -rf -- "$BOX_BACKUP_ROOT" || _ccrc_die "purging $BOX_BACKUP_ROOT failed"
   # The session temp root a tmpfs box moved to disk (D-9667, review 5951 F4): nothing ages out what a session wrote there
-  # outside `claude-<uid>/` and `ccrc-testrun-*`, so the purge takes it, and `~/.cache/ccrc` when that leaves it empty.
+  # outside `claude-<uid>/` and `ccrc-testrun-*`, so the purge takes it.
   rm -rf -- "$HOME/.cache/ccrc/tmp" || _ccrc_die "purging $HOME/.cache/ccrc/tmp failed"
-  rmdir -- "$HOME/.cache/ccrc" 2>/dev/null || :
   # THE CLOSE CHAIN READS THE LIST: it names each kept name present, and says
   # "inspect it by hand" only for a name outside the list.
   if [ ! -d "$HOME/.ccrc" ]; then

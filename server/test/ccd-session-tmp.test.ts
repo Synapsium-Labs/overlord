@@ -2,12 +2,15 @@
 //
 // On a box whose /tmp is a tmpfs, a top-level session's temp root is `$HOME/.cache/ccrc/tmp` (disk), decided by ONE
 // function in the platform layer, `_plat_session_tmpdir`, and asked by five readers: the spawn (`_spawn_start`), the
-// residue root (`_ws_claude_tmpdir`), `ccd ws-audit --session-tmp`, `ccd-tmp-sweep`'s population root and the doctor's
+// residue roots (`_ws_claude_tmpdirs`), `ccd ws-audit --session-tmp`, `ccd-tmp-sweep`'s population root and the doctor's
 // disk check. A box whose /tmp is not a tmpfs keeps today's root byte for byte, a set TMPDIR always wins, and a
-// dispatched child keeps its `~/.cc-tmp/<id>` leaf.
+// dispatched child keeps its `~/.cc-tmp/<id>` leaf. Where the decided root and /tmp's differ, the sweep, the residue
+// probe, the slug check and the doctor look at both (review 5951 F2, F7).
 //
 // FIXTURE HOMES ONLY (`makeCcdHarness`). A RAM /tmp is simulated by a `stat` stub on the fixture PATH that answers the one
-// argv the decider asks (`-f -c %T`) and runs the real `stat` for everything else; nothing here touches the box's /tmp.
+// argv the decider asks (`-f -c %T`) and runs the real `stat` for everything else. Nothing here writes to the box's /tmp:
+// /tmp's second root is moved to a fixture path for the sweep (`CCD_TMP_SWEEP_TMP_BASE`) and the doctor
+// (`_DR_DISK_RAM_TMP`), and the two cases that keep today's root run the sweep as a dry run, which only lists.
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
