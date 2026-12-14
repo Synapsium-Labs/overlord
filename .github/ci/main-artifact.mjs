@@ -156,7 +156,10 @@ export function lastVerified({ runs, jobsByRun, isAncestor, head, repoId }) {
   return null;
 }
 
-async function api(route) {
+/** One REST read with the job's own token (`GITHUB_TOKEN`); a non-2xx answer throws. Exported for culprit.mjs, which reads
+ *  the same API the same way.
+ *  @param {string} route @returns {Promise<any>} */
+export async function api(route) {
   const base = process.env.GITHUB_API_URL || 'https://api.github.com';
   const res = await fetch(`${base}${route}`, {
     headers: {
@@ -177,13 +180,13 @@ function parseArgs(argv) {
   return out;
 }
 
-const PER_PAGE = 100;
+export const PER_PAGE = 100;
 const MAX_PAGES = 100;
 
 /** Every item of a paginated listing (`route` already carries `per_page=100`), page after page until a short
  *  one. A response without the `key` array is malformed, and throws.
  *  @param {string} route @param {string} key @returns {Promise<unknown[]>} */
-async function apiList(route, key) {
+export async function apiList(route, key) {
   const out = [];
   for (let page = 1; page <= MAX_PAGES; page++) {
     const body = await api(`${route}&page=${page}`);
