@@ -1,10 +1,12 @@
 // "Roll idle sessions", the door's decider (settings plan 2026-12-13, wave S2, Task 2; D-7453, D-8276). L1, context C4 (the
 // owner `shared/switches.ts` names for `roll-idle-targets`, beside `coord/rollTarget.ts`): pure. Lifted out of
 // `POST /api/coord/roll-idle` so the door and the settings writer (`rollIdleAct.ts#rollIdleWriters`) decide with one rule.
-import {
-  CLAUDE_ROLL_TARGETS, CLAUDE_ROLL_TARGETS_DEFAULT, isClaudeRollTargets, type ClaudeRollTargets,
-} from '../../../shared/claudeVersion.js';
+import { CLAUDE_ROLL_TARGETS, isClaudeRollTargets, type ClaudeRollTargets } from '../../../shared/claudeVersion.js';
+import { SWITCHES } from '../../../shared/switches.js';
 import { rollTargetsOf, type RollSettingsRead } from './rollTarget.js';
+
+/** The switch row this door writes, spelled once in the server: the act finds its catalogue entry by it. */
+export const ROLL_IDLE_SWITCH = 'roll-idle-targets' as const;
 
 export type RollTargetsDecision =
   | { readonly ok: true; readonly next: ClaudeRollTargets }
@@ -21,8 +23,9 @@ export function decideRollTargets(body: unknown, _live?: RollSettingsRead): Roll
 }
 
 /** What the settings writer does with one change (plan section 3, the writer contract): the door's refusal, unchanged; an
- *  unreadable row `unmeasured`; a live value that is not the change's `from` (`null`, the document's default, read as
- *  `CLAUDE_ROLL_TARGETS_DEFAULT`) `moved`; the live value again `unchanged`; else the write. */
+ *  unreadable row `unmeasured`; a live value that is not the change's `from` (`null`, the document's default, read as the
+ *  switch row's default, as the planner reads it, so the two never disagree on what null meant) `moved`; the live value
+ *  again `unchanged`; else the write. */
 export type RollWriteDecision =
   | { readonly kind: 'refused'; readonly word: 'bad-request'; readonly detail: string }
   | { readonly kind: 'unmeasured'; readonly why: string }
@@ -35,7 +38,7 @@ export function decideRollWrite(from: unknown, to: unknown, live: RollSettingsRe
   if (!d.ok) return { kind: 'refused', word: d.word, detail: d.detail };
   const now = rollTargetsOf(live);
   if (now === null) return { kind: 'unmeasured', why: 'the roll setting could not be read' };
-  const was = from === null ? CLAUDE_ROLL_TARGETS_DEFAULT : from;
+  const was = from === null ? SWITCHES[ROLL_IDLE_SWITCH].default : from;
   if (was !== now) return { kind: 'moved', detail: `the setting is ${now} now` };
   return d.next === now ? { kind: 'unchanged' } : { kind: 'write', next: d.next };
 }

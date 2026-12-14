@@ -3,6 +3,7 @@
 import { describe, it, expect } from 'vitest';
 import { SECRET_MASK } from '../../shared/api.js';
 import { entryFor } from '../../shared/settingsCatalogue.js';
+import { SWITCHES } from '../../shared/switches.js';
 import {
   changesOf, resolveChange, type Change, type SettingsChanges, type SettingsDocument, type SettingsPaste,
 } from '../../shared/settingsDoc.js';
@@ -213,13 +214,16 @@ describe('planSettings: one key, one line (D-9691; the S2 review\'s finding 1, a
     const p = planSettings(input(paste, { live, written: ['fleet.update.channel'] }));
     expect(p.lines.filter((l) => l.path === 'fleet.update.channel').map((l) => l.verdict)).toEqual(['refused', 'refused']);
   });
-  it('a changes line\'s from reads null as the default in force, on both sides', () => {
+  it('a changes line\'s from reads null as the catalogue default, on both sides', () => {
+    // The switch row's default, whichever word it holds: S3's first task moves it to the default in force (call 5572).
+    const DEF: string = SWITCHES['roll-idle-targets'].default;
+    const OTHER = DEF === 'all' ? 'coordinators' : 'all';
     const live = liveDoc();
     const atDefault = withLeaf(live, ['retiring', 'automation', 'rollIdle'], null);
-    const spelt = withLeaf(live, ['retiring', 'automation', 'rollIdle'], 'all');
-    expect(onlyLine(input(changes({ path: ROLL, from: 'all', to: 'off' }), { live: atDefault, written: [ROLL] })).verdict).toBe('applies');
+    const spelt = withLeaf(live, ['retiring', 'automation', 'rollIdle'], DEF);
+    expect(onlyLine(input(changes({ path: ROLL, from: DEF, to: 'off' }), { live: atDefault, written: [ROLL] })).verdict).toBe('applies');
     expect(onlyLine(input(changes({ path: ROLL, from: null, to: 'off' }), { live: spelt, written: [ROLL] })).verdict).toBe('applies');
-    expect(onlyLine(input(changes({ path: ROLL, from: 'coordinators', to: 'off' }), { live: spelt, written: [ROLL] })).verdict).toBe('moved');
+    expect(onlyLine(input(changes({ path: ROLL, from: OTHER, to: 'off' }), { live: spelt, written: [ROLL] })).verdict).toBe('moved');
   });
 });
 

@@ -11,7 +11,7 @@ import type { ClaudeRollTargets } from '../../../shared/claudeVersion.js';
 import { SETTINGS_CATALOGUE } from '../../../shared/settingsCatalogue.js';
 import type { NoticeSink } from '../notice.js';
 import type { SettingWriter } from '../settings/ports.js';
-import { decideRollTargets, decideRollWrite, rollIdleFeedLine } from './rollIdleDecide.js';
+import { ROLL_IDLE_SWITCH, decideRollTargets, decideRollWrite, rollIdleFeedLine } from './rollIdleDecide.js';
 import type { RollSettingsRead } from './rollTarget.js';
 
 export interface RollIdleActDeps {
@@ -25,7 +25,7 @@ export interface RollIdleActDeps {
 }
 
 /** The catalogue entry the writer writes: the `roll-idle-targets` row's, found by its switch, never spelled twice. */
-export const ROLL_IDLE_SETTING = SETTINGS_CATALOGUE.find((e) => e.switch === 'roll-idle-targets')!.path;
+export const ROLL_IDLE_SETTING = SETTINGS_CATALOGUE.find((e) => e.switch === ROLL_IDLE_SWITCH)!.path;
 
 /** Writes the choice and records the feed row when it moved. */
 export function applyRollTargets(deps: RollIdleActDeps, next: ClaudeRollTargets, actor: string): { before: RollSettingsRead; after: RollSettingsRead } {
