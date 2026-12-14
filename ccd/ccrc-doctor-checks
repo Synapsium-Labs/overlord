@@ -2896,9 +2896,10 @@ _check_disk() {
   # D-9667: the temp template resolves through the platform layer's ONE decider (`_plat_session_tmpdir`, in ccrc, which
   # sources this file), so on a box whose /tmp is a tmpfs the check measures the disk root session temp lives on, and
   # the literal `/tmp` template is measured as `/tmp/claude-<uid>` (`_DR_DISK_RAM_TMP`) instead: its 10 GiB floor read a
-  # small tmpfs as a WARN while no session temp lived in RAM, so it is measured only while a `claude-<uid>` stands there
-  # (sessions from before the move, or anything run with the box's own TMPDIR, still writing to RAM; review 5951 F2),
-  # under the same label and thresholds, and the absent-root skip below drops it otherwise. A set TMPDIR still wins.
+  # small tmpfs as a WARN while no session temp lived in RAM, so it is measured only while a `claude-<uid>` there holds
+  # files (sessions from before the move, or anything run with the box's own TMPDIR, still writing to RAM; review 5951
+  # F2), under the same label and thresholds. An empty or absent one, or a link standing there, measures nothing
+  # (review 5958 F2). A set TMPDIR still wins.
   # The table's strings stay equal to L0's (`disk-twins.test.ts`).
   local row label tmpl path tmpdir ram=1
   tmpdir="$(_plat_session_tmpdir)"
@@ -2915,7 +2916,10 @@ _check_disk() {
         done <<< "$cfgdirs"
         continue
       fi
-      [ "$tmpl" = /tmp ] && [ "$ram" -eq 0 ] && tmpl="$_DR_DISK_RAM_TMP"
+      if [ "$tmpl" = /tmp ] && [ "$ram" -eq 0 ]; then
+        [ -n "$(find "$_DR_DISK_RAM_TMP" -mindepth 1 -maxdepth 1 -print -quit 2>/dev/null)" ] || continue
+        tmpl="$_DR_DISK_RAM_TMP"
+      fi
       path="${tmpl//'${TMPDIR:-/tmp}'/$tmpdir}"
       path="${path//'${HOME}'/$HOME}"
       pairs+=("$label|$path")
@@ -5918,9 +5922,16 @@ _check_graphify-path() {
     fi
     return 1
   fi
+  # No engine at all is said as such, so D-9668's cure (which names only the engine that is there) never defers it
+  # (review 5958 F7).
   if [ -z "$found" ]; then
-    _dr_fail graphify-path "nothing on \$PATH answers 'graphify' — the pinned engine at $engine is reachable only by absolute path, so every bare invocation a session makes fails" \
-      "run: $DR_CCRC install — it links \$HOME/.local/bin/graphify at the pinned venv"
+    if [ -e "$engine" ]; then
+      _dr_fail graphify-path "nothing on \$PATH answers 'graphify' — the pinned engine at $engine is reachable only by absolute path, so every bare invocation a session makes fails" \
+        "run: $DR_CCRC install — it links \$HOME/.local/bin/graphify at the pinned venv"
+    else
+      _dr_fail graphify-path "nothing on \$PATH answers 'graphify', and there is no pinned engine at $engine either" \
+        "run: $DR_CCRC install — it builds the pinned venv and links \$HOME/.local/bin/graphify at it"
+    fi
     return 1
   fi
   # `realpath` is explicitly ALLOWED by `macos-platform.test.ts` (so is

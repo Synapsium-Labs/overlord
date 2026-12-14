@@ -255,8 +255,10 @@ describe('the spawn line (A2)', () => {
 });
 
 describe('the doctor measures where session temp lives (A3)', () => {
-  /** `df` answering any path with a generous, healthy figure and the path itself as its mount, so a line names the root it measured. */
-  const plantDf = (): void => {
+  /** `df` answering any path with a generous, healthy figure and the path itself as its mount, so a line names the root it
+   *  measured; a path under `small` answers an 8 GiB tmpfs with 5 GiB free: under claude-tmp's 10 GiB floor, above the FAIL
+   *  line (review 5958 F2). */
+  const plantDf = (small = '/nowhere/'): void => {
     fs.writeFileSync(path.join(h.home, '.local', 'bin', 'df'), [
       '#!/bin/sh',
       'for a in "$@"; do last="$a"; done',
@@ -265,7 +267,8 @@ describe('the doctor measures where session temp lives (A3)', () => {
       '  echo "fixture 1000000 1000 999000 1% $last"',
       'else',
       '  echo "Filesystem 1024-blocks Used Available Capacity Mounted on"',
-      '  echo "fixture 104857600 1048576 103809024 1% $last"',
+      `  case "$last" in '${small}'*) echo "tmpfs 8388608 3145728 5242880 38% $last" ;;`,
+      '  *) echo "fixture 104857600 1048576 103809024 1% $last" ;; esac',
       'fi',
     ].join('\n') + '\n', { mode: 0o755 });
   };
@@ -294,14 +297,28 @@ describe('the doctor measures where session temp lives (A3)', () => {
     expect(out).not.toMatch(/WARN disk|FAIL disk/);
   });
 
-  it('a tmpfs /tmp where a claude-<uid> still stands: /tmp stays in view, under claude-tmp, beside the disk root (review 5951 F2)', () => {
+  it('a small tmpfs /tmp where a claude-<uid> holds files: /tmp stays in view under claude-tmp, beside the disk root, and WARNs (review 5951 F2, 5958 F2)', () => {
+    plantDf(path.dirname(ramTmp()));
     fs.mkdirSync(diskRoot(), { recursive: true });
     fs.mkdirSync(ramTmp(), { recursive: true });
+    fs.writeFileSync(path.join(ramTmp(), 'left-by-a-pre-update-session'), '');
     const out = disk(RAM);
     const lines = claudeTmpLines(out);
     expect(lines, out).toHaveLength(2);
     expect(lines.some((l) => l.includes(`on ${ramTmp()} (`)), out).toBe(true);
     expect(lines.some((l) => l.includes(`on ${diskRoot()} (`)), out).toBe(true);
+    expect(out, 'the RAM root is under the claude-tmp floor').toMatch(/WARN disk/);
+  });
+
+  it('a small tmpfs /tmp where an EMPTY claude-<uid> stands: nothing is measured there, and no WARN (review 5958 F2)', () => {
+    plantDf(path.dirname(ramTmp()));
+    fs.mkdirSync(diskRoot(), { recursive: true });
+    fs.mkdirSync(ramTmp(), { recursive: true });
+    const out = disk(RAM);
+    const lines = claudeTmpLines(out);
+    expect(lines, out).toHaveLength(1);
+    expect(lines[0]).toContain(`on ${diskRoot()} (`);
+    expect(out).not.toMatch(/WARN disk|FAIL disk/);
   });
 
   it('a /tmp that is not a tmpfs is still measured', () => {
@@ -343,8 +360,11 @@ describe('ccd-tmp-sweep takes its root from `ccd ws-audit --session-tmp` (A2)', 
     const p = path.join(h.home, 'ccd-stub-calls');
     return fs.existsSync(p) ? fs.readFileSync(p, 'utf8').split('\n').filter(Boolean) : [];
   };
-  // /tmp's own root (review 5951 F2) is moved to a fixture path that does not exist unless a case plants it, so no case
-  // reads the box's /tmp/claude-<uid>; no real claude process is ever taken for a live session.
+  // /tmp's own root, the dead pass's SECOND root (review 5951 F2), is moved to a fixture path that does not exist unless a
+  // case plants it, so no case walks the box's /tmp/claude-<uid> as that root. Two cases do read it as the DECIDED root:
+  // the failed ask and the relative answer fall back to today's `/tmp/claude-<uid>` with no TMPDIR, a fallback with no
+  // seam short of a shipped change (review 5958 F10). They dry-run over it and remove nothing. No real claude process is
+  // ever taken for a live session.
   const sweepEnv = (extra: NodeJS.ProcessEnv): NodeJS.ProcessEnv => {
     const env: NodeJS.ProcessEnv = {
       ...process.env, HOME: h.home, CCD_TMP_SWEEP_DF: fakeDf(h.home), CCD_TMP_SWEEP_TMP_BASE: path.join(h.home, 'no-tmp-base'),
@@ -472,9 +492,8 @@ describe('ccd-tmp-sweep takes its root from `ccd ws-audit --session-tmp` (A2)', 
     expect(fs.existsSync(two)).toBe(true);
   }, 120_000);
 
-  it('the test-run arm looks under both bases (review 5951 F2)', () => {
-    const b = bases();
-    fs.mkdirSync(path.join(b.moved, `claude-${uid}`), { mode: 0o700 });   // a root stands, so the pass runs
+  /** A dead `ccrc-testrun-*` under each base, swept seven hours on with no socket open: the census's test-run rows. */
+  const sweepTestRuns = (b: { moved: string; tmp: string }): { r: ReturnType<typeof sweep>; runs: string[] } => {
     const mkRun = (parent: string, name: string): void => {
       const d = path.join(parent, name);
       fs.mkdirSync(path.join(d, 'tmp'), { recursive: true });
@@ -491,10 +510,48 @@ describe('ccd-tmp-sweep takes its root from `ccd ws-audit --session-tmp` (A2)', 
       TMPDIR: b.moved, CCD_TMP_SWEEP_ROOT: undefined, CCD_TMP_SWEEP_TMP_BASE: b.tmp, CCD_SRC: CCD, CCD_TMP_SWEEP_CCD: pathUsers,
       CCD_TMP_SWEEP_UNIX: unix, CCD_TMP_SWEEP_NOW: String(Math.floor(Date.now() / 1000) + 7 * 3600),
     }, false);
+    const censusFile = path.join(h.home, '.ccrc', 'tmp-sweep.json');
+    const census = fs.existsSync(censusFile)
+      ? JSON.parse(fs.readFileSync(censusFile, 'utf8')) as { moved: Array<{ kind: string; name: string; root: string }> }
+      : { moved: [] };
+    return { r, runs: census.moved.filter((m) => m.kind === 'test-run').map((m) => `${m.root}/${m.name}`).sort() };
+  };
+
+  it('the test-run arm looks under both bases (review 5951 F2)', () => {
+    const b = bases();
+    fs.mkdirSync(path.join(b.moved, `claude-${uid}`), { mode: 0o700 });
+    const { r, runs } = sweepTestRuns(b);
     expect(r.code, r.err).toBe(0);
-    const census = JSON.parse(fs.readFileSync(path.join(h.home, '.ccrc', 'tmp-sweep.json'), 'utf8')) as { moved: Array<{ kind: string; name: string; root: string }> };
-    const runs = census.moved.filter((m) => m.kind === 'test-run').map((m) => `${m.root}/${m.name}`).sort();
     expect(runs, r.out + r.err).toEqual([`${b.moved}/ccrc-testrun-aB3dE9`, `${b.tmp}/ccrc-testrun-cD4eF0`].sort());
+  }, 120_000);
+
+  it('with no claude-<uid> root under either base, the test-run arm still runs and ages out both dead runs (review 5958 F6)', () => {
+    const b = bases();
+    const { r, runs } = sweepTestRuns(b);
+    expect(r.code, r.err).toBe(0);
+    expect(runs, r.out + r.err).toEqual([`${b.moved}/ccrc-testrun-aB3dE9`, `${b.tmp}/ccrc-testrun-cD4eF0`].sort());
+    expect(r.out).toContain('root none');
+  }, 120_000);
+
+  it('a link planted at /tmp\'s claude-<uid> is not walked, though its target is ours and inside TMPDIR (review 5958 F5)', () => {
+    const b = bases();
+    const target = path.join(b.moved, 'planted');
+    const unit = plantDead(target, UUID_B);
+    fs.symlinkSync(target, path.join(b.tmp, `claude-${uid}`));
+    const r = sweep({ TMPDIR: b.moved, CCD_TMP_SWEEP_ROOT: undefined, CCD_TMP_SWEEP_TMP_BASE: b.tmp }, false);
+    expect(r.code, r.err).toBe(0);
+    expect(fs.existsSync(unit), r.out + r.err).toBe(true);
+    expect(r.err).toContain(`tmp-sweep: warn: ${b.tmp}/claude-${uid} is not swept: it is a link`);
+  }, 120_000);
+
+  it('/tmp\'s claude-<uid> that fails the root check is skipped with its reason, and the decided root is still swept (review 5958 F12)', () => {
+    const b = bases();
+    const unit = plantDead(path.join(b.moved, `claude-${uid}`), UUID_A);
+    fs.writeFileSync(path.join(b.tmp, `claude-${uid}`), 'a file planted where the root would be');
+    const r = sweep({ TMPDIR: b.moved, CCD_TMP_SWEEP_ROOT: undefined, CCD_TMP_SWEEP_TMP_BASE: b.tmp }, false);
+    expect(r.code, r.err).toBe(0);
+    expect(r.err).toContain(`tmp-sweep: warn: ${b.tmp}/claude-${uid} is not swept: root-not-dir: `);
+    expect(fs.existsSync(unit), r.out + r.err).toBe(false);
   }, 120_000);
 });
 

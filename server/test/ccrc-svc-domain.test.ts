@@ -749,6 +749,31 @@ describe('review 5936 in ccd/ccrc: the install and update paths', () => {
     expect(existsSync(join(r.home, '.ccrc', 'node'))).toBe(false);
   });
 
+  // Review 5958 F1: an updater from before this wave clears the record and the caps, then runs this tree's install under
+  // `CCRC_UPDATE_SPINE`. It puts both back only when the step marker names a step before `_inst_tree` (the classifier
+  // below, `_upd_spine_step` and `_upd_step_moved`, which that updater carries too); no marker beside an unmoved stamp
+  // reads "not known", and it puts back neither. So the refused staged install names the spine's first step, and nothing
+  // else: the first step itself never runs.
+  it('P4 a refused install under an update\'s spine names the spine\'s first step, which reads as "nothing was replaced", and runs no step (review 5958 F1)', () => {
+    const jobs = { 'app.ccrc.session.demo-a.plist': desktopJob('app.ccrc.session.demo-a') };
+    const stubs = [
+      'node() { :; }; launchctl() { :; }; tmux() { :; }; flock() { :; }; python3() { :; }',
+      '_pn_preflight() { echo PREFLIGHT; }; _inst_entry_python() { return 0; }; _inst_migrate_resume() { :; }; _ccrc_ask_names() { :; }',
+      '_inst_cleanup_arms() { :; }; _inst_banner() { echo "STEP RAN"; exit 17; }',
+    ].join('\n');
+    const after = 's="$(_upd_spine_step)"; printf "step=%s\\n" "$s"; if _upd_step_moved "$s"; then echo moved=1; else echo moved=0; fi';
+    const r = overSsh('ccd/ccrc', jobs, `${stubs}\n( export CCRC_UPDATE_SPINE=4242; cmd_install --role server ); printf 'rc=%s\\n' "$?"\n${after}`);
+    expect(r.out).toContain('rc=1');
+    expect(r.out).toContain('admits the desktop');
+    expect(r.out).toContain('Nothing on this box was written or changed but the update step marker, ~/.ccrc/install-step.');
+    expect(r.out, 'no step ran, and the private Node was not fetched').not.toMatch(/STEP RAN|PREFLIGHT/);
+    expect(readFileSync(join(r.home, '.ccrc', 'install-step'), 'utf8')).toBe('_inst_banner\n');
+    expect(r.out).toContain('step=_inst_banner');
+    expect(r.out, 'the classifier the updater runs reads: before the tree').toContain('moved=0');
+    expectUnchanged(r.home, jobs);
+    expect(r.calls).toEqual([]);
+  });
+
   // Review 5951 F1: `cmd_update` cleared the completed-install record, the step marker and the caps before its staged
   // spine asked the refusal, so a refused update read as one that may have replaced the tree and kept none of them. It
   // asks first now, for the recorded role. Driven through `cmd_update` itself; only its network and install halves are
@@ -854,14 +879,47 @@ describe('review 5936 in ccd/ccrc: the install and update paths', () => {
     expect(existsSync(join(r.home, '.ccrc', 'launchd-domain')), 'the writer did not remove it, and the purge does not either').toBe(true);
   });
 
-  it('U4 --purge removes the session temp root a tmpfs box moved to disk, leaving the rest of ~/.cache (review 5951 F4)', () => {
+  /** `rm` recording its arguments to `~/rm-calls`, then running for real, less a Mac's `-x` (GNU rm has none); and the
+   *  recorded lines that name `~/.cache/ccrc/tmp`. */
+  const RM_REC = 'rm() { printf "%s\\n" "$*" >> "$HOME/rm-calls"; local a=() x; for x in "$@"; do [ "$x" = -x ] || a+=("$x"); done; command rm "${a[@]}"; }';
+  const tmpRm = (home: string): string[] => readFileSync(join(home, 'rm-calls'), 'utf8').split('\n').filter((l) => l.includes('.cache/ccrc/tmp'));
+
+  it('U4 --purge removes the session temp root a tmpfs box moved to disk, on its own file system only, then an empty ~/.cache/ccrc, leaving the rest of ~/.cache (review 5951 F4, 5958 F11)', () => {
     const body = [
+      'CCD_OS=linux',   // the moved root is a Linux tmpfs box's, and the test box's rm is GNU rm
+      RM_REC,
       'mkdir -p "$HOME/.cache/ccrc/tmp/claude-1/-w-a" "$HOME/.cache/other"; : > "$HOME/.cache/ccrc/tmp/loose.txt"; : > "$HOME/.cache/other/keep"',
       '_uninst_purge 0 0',
     ].join('\n');
     const r = overSsh('ccd/ccrc', {}, body);
     expect(existsSync(join(r.home, '.cache', 'ccrc', 'tmp')), r.out).toBe(false);
+    expect(existsSync(join(r.home, '.cache', 'ccrc')), 'the empty ~/.cache/ccrc goes too').toBe(false);
     expect(existsSync(join(r.home, '.cache', 'other', 'keep'))).toBe(true);
+    expect(tmpRm(r.home)).toEqual([`-rf --one-file-system -- ${join(r.home, '.cache', 'ccrc', 'tmp')}`]);
+  });
+
+  it('U5 a ~/.cache/ccrc holding anything else stays; on a Mac the purge asks rm for -x, its spelling of one file system (review 5958 F11)', () => {
+    const body = [
+      RM_REC,
+      'mkdir -p "$HOME/.cache/ccrc/tmp/claude-1" "$HOME/.cache/ccrc/other"',
+      '_uninst_purge 0 0',
+    ].join('\n');
+    const r = overSsh('ccd/ccrc', {}, body);
+    expect(existsSync(join(r.home, '.cache', 'ccrc', 'tmp')), r.out).toBe(false);
+    expect(existsSync(join(r.home, '.cache', 'ccrc', 'other')), r.out).toBe(true);
+    expect(tmpRm(r.home)).toEqual([`-rf -x -- ${join(r.home, '.cache', 'ccrc', 'tmp')}`]);
+  });
+
+  it('U6 cmd_update reads the recorded role once, normalised, above the desktop refusal (review 5958 F9)', () => {
+    const src = readFileSync(join(REPO, 'ccd/ccrc'), 'utf8');
+    const body = src.slice(src.indexOf('\ncmd_update() {'), src.indexOf('\n}\n', src.indexOf('\ncmd_update() {')));
+    const code = body.split('\n').filter((l) => !/^\s*#/.test(l));
+    const reads = code.filter((l) => l.includes('CCRC_ROLE)'));
+    expect(reads, 'one read of CCRC_ROLE').toHaveLength(1);
+    const norm = code.findIndex((l) => l.includes('case "$role" in server|fleet|both) ;; *) role="" ;; esac'));
+    const refusal = code.findIndex((l) => l.includes('INST_ROLE="$role" _inst_desktop_refusal'));
+    expect(norm, 'the normalisation').toBeGreaterThan(-1);
+    expect(refusal, 'the refusal asks the normalised role').toBeGreaterThan(norm);
   });
 });
 

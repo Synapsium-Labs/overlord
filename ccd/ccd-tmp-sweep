@@ -7,7 +7,12 @@
 # background-task output under `${TMPDIR:-/tmp}/claude-<uid>/`, laid out as
 # `<project-slug>/<session-uuid>/{scratchpad,tasks}/...` — the project slug is
 # the session's cwd with `/` turned into `-`, so every one of them starts with a
-# dash (`-home-<user>-worktrees-<repo>-<name>`). Agents also write
+# dash (`-home-<user>-worktrees-<repo>-<name>`). Claude Code's current builds use
+# a second layout beside it, `claude-<uid>/s/<n>/scratchpad/...` (a twelve-digit
+# directory per session, with no uuid anywhere in the path), so this sweep sees
+# `s` as one loose unit that check (a) never calls live: only (b), and (c)'s
+# newest entry under the whole of `s`, keep it (review 5958 F4, D-9667's
+# residual). Agents also write
 # straight into the root: the fleet host carried ~1800 loose top-level files and
 # dirs beside the project dirs. NOTHING EVER CLEANS ANY OF IT. Claude Code does
 # not, tmpfiles.d does not (the dir is not on tmpfs and the box is rebooted
@@ -249,9 +254,11 @@ _ts_root_check() {   # literal -> 0 and TS_REAL, or 1 and TS_WHY
 }
 # The dead pass's roots, each once by its physical path: the decided root, which refuses the pass when it is not ours,
 # as it always did, and /tmp's, which is skipped with a warning instead, so an entry planted in /tmp cannot stop the
-# pass over the root the sessions use. AN ABSENT ROOT IS THE NORMAL STATE of a box no session has run on since boot, and
-# the other is still looked at (review 5951 F2): only when no root stands is there nothing to do, and nothing worth a
-# journal line.
+# pass over the root the sessions use. /tmp's is also skipped when it is a link, or resolves anywhere but its own base's
+# `claude-<uid>`: on a shared /tmp another user can plant one (review 5958 F5; the live arm's `_ts_add_root` rule). AN
+# ABSENT ROOT IS THE NORMAL STATE of a box no session has run on since boot: the other is still looked at (review 5951
+# F2), and with no root standing the dead pass has nothing to walk, but the live arm and the test-run arm still run over
+# their own roots and bases (review 5958 F6).
 DEAD_ROOTS=(); TS_DECIDED=""
 if [ -e "$ROOT" ] || [ -L "$ROOT" ]; then
   _ts_root_check "$ROOT" || _ts_die "$TS_WHY"
@@ -261,10 +268,11 @@ if [ -n "$TS_SECOND_BASE" ]; then
   _ts_lit2="$TS_SECOND_BASE/claude-$(id -u)"
   if [ -e "$_ts_lit2" ] || [ -L "$_ts_lit2" ]; then
     if ! _ts_root_check "$_ts_lit2"; then echo "tmp-sweep: warn: $_ts_lit2 is not swept: $TS_WHY" >&2
+    elif [ -L "$_ts_lit2" ] || [ "$TS_REAL" != "$(realpath -e -- "$TS_SECOND_BASE" 2>/dev/null)/claude-$(id -u)" ]; then
+      echo "tmp-sweep: warn: $_ts_lit2 is not swept: it is a link, or resolves to $TS_REAL" >&2
     elif [ "$TS_REAL" != "${DEAD_ROOTS[0]:-}" ]; then DEAD_ROOTS+=("$TS_REAL"); fi
   fi
 fi
-[ "${#DEAD_ROOTS[@]}" -gt 0 ] || exit 0
 
 # /proc is what checks (a) and (b) read. Without it both would answer "nothing
 # live, nothing in use" — the one answer this script must never reach by
@@ -1220,7 +1228,7 @@ if [ -n "$_ts_cctmp" ]; then
   done
 fi
 live_line=""
-if [ -z "$aborted" ] && [ -n "$LIVE_ROOTS" ]; then
+if [ -z "$aborted" ] && { [ -n "$LIVE_ROOTS" ] || [ -n "$TR_BASES" ]; }; then
   if ! command -v python3 >/dev/null 2>&1; then
     echo "tmp-sweep: live arm skipped: python3 is not installed" >&2
   elif ! _ts_collect_live; then
@@ -1243,7 +1251,7 @@ fi
 
 verb="removed"; [ "$DRY" -eq 1 ] && verb="dry run: would remove"
 _ts_said=""; for _r in "${DEAD_ROOTS[@]}"; do _ts_said+="${_ts_said:+, }$_r"; done
-echo "tmp-sweep: $verb $removed unit(s) ($rm_sessions session dir(s), $rm_loose loose), freed $((freed_kb / 1024)) MB; skipped $sk_live live, $sk_inuse in-use, $sk_recent recent, $sk_unreadable unreadable; $rmdirs empty project dir(s) removed; $failed failed; max age ${CCD_TMP_SWEEP_MAX_AGE_DAYS}d; root $_ts_said${live_line:+; $live_line}"
+echo "tmp-sweep: $verb $removed unit(s) ($rm_sessions session dir(s), $rm_loose loose), freed $((freed_kb / 1024)) MB; skipped $sk_live live, $sk_inuse in-use, $sk_recent recent, $sk_unreadable unreadable; $rmdirs empty project dir(s) removed; $failed failed; max age ${CCD_TMP_SWEEP_MAX_AGE_DAYS}d; root ${_ts_said:-none}${live_line:+; $live_line}"
 if [ -n "$aborted" ]; then
   _ts_die "pass aborted mid-way — $aborted"
 fi

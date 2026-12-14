@@ -18320,8 +18320,8 @@ CCRC_INST_SPINE=(
 # which classifies right as well — the surviving marker names the step
 # before, and that is before-the-tree exactly when `_inst_tree` had not run.
 # `_plat_mv_notdir`, not `mv -f`: a bare `mv -f` onto a directory standing at
-# the path moves the temp INSIDE it and answers 0.
-_inst_step() {   # <fn>
+# the path moves the temp INSIDE it and answers 0. `mark` records the step and runs nothing (review 5958 F1).
+_inst_step() {   # <fn> [mark]
   local fn="$1" tmp="$BOX_INSTALL_STEP_FILE.tmp.$$"
   _tmp_guard "$tmp"
   if ! { mkdir -p "$HOME/.ccrc" && printf '%s\n' "$fn" > "$tmp" && chmod 644 "$tmp" \
@@ -18329,7 +18329,7 @@ _inst_step() {   # <fn>
     rm -f -- "$tmp" 2>/dev/null
     _ccrc_die "could not record the install step marker ~/.ccrc/install-step before $fn — nothing of $fn ran"
   fi
-  "$fn"
+  [ "${2:-}" = mark ] || "$fn"
 }
 
 # `_inst_cleanup_arms <armed|shadow>` — create `CCRC_CLEANUP_MARKERS`' files on a FIRST install (#4395). Not a spine
@@ -18443,8 +18443,12 @@ cmd_install() {
   # job file, step six of the spine, after the tree, the bins and the stamp have moved, where a refusal could not say
   # "nothing was written". Same domain, same file set, same file excluded, so the answer is the same one, and a refused
   # install (or a refused update's staged install) has changed nothing.
-  if [ "$CCD_OS" = darwin ]; then
-    _inst_desktop_refusal || _ccrc_die "$_SVC_REFUSED_WHY. Nothing on this box was written or changed."
+  # UNDER AN UPDATE'S SPINE it first names the spine's first step (review 5958 F1, D-9669): an updater from before this
+  # wave cleared the record and the caps before running this, and it reads no marker beside an unmoved stamp as "replaced
+  # or not, not known", so it puts neither back; a step before `_inst_tree` reads "nothing was replaced", and both go back.
+  if [ "$CCD_OS" = darwin ] && ! _inst_desktop_refusal; then
+    [ -z "${CCRC_UPDATE_SPINE:-}" ] || _inst_step "${CCRC_INST_SPINE[0]}" mark
+    _ccrc_die "$_SVC_REFUSED_WHY. Nothing on this box was written or changed${CCRC_UPDATE_SPINE:+ but the update step marker, ~/.ccrc/install-step}."
   fi
   _pn_preflight "${CCRC_HERE%/*}" || _ccrc_die "install: the private Node: $PN_WHY — nothing on this box was changed"
   command -v "$CCRC_NODE" >/dev/null 2>&1 \
@@ -23749,13 +23753,24 @@ cmd_update() {
   # reporting window and before anything is installed. It covers the rollout's per-box update, a rollback's fall-through
   # and restore arm 2's child (`--from restore`, which warns and proceeds).
   _upd_cap_floor_check "$UPD_TREE/build.json" "$UPD_FROM" "$below"
+  # THE RECORDED ROLE (spec §5): `ccrc.env`'s CCRC_ROLE, written by
+  # `_inst_env` at first install. Absent — an older box whose env file
+  # predates the key — means the staged install runs BARE and its own
+  # default (both, today's single-box shape) decides, exactly as a fresh
+  # `ccrc install` would. An unrecognisable value is treated as absent for
+  # the same reason: passing it through would make the staged install refuse
+  # a run this box's operator never mistyped. Read once, here, so the refusal
+  # below and the staged spine act on the same role (review 5958 F9).
+  local role=""
+  if [ -f "$BOX_ENV_FILE" ] && [ -r "$BOX_ENV_FILE" ]; then
+    role="$(_box_env_value "$BOX_ENV_FILE" CCRC_ROLE)"
+  fi
+  case "$role" in server|fleet|both) ;; *) role="" ;; esac
   # THE DESKTOP REFUSAL, ASKED BEFORE ANYTHING IS CLEARED (D-9669, review 5951 F1). The staged spine asks it too, but
   # by then this run has taken the record, the step marker and the caps away, and a spine that stops before its first
   # step reads as one that may have replaced the tree. Asked here, for the recorded role, a refused update keeps them.
   if [ "$CCD_OS" = darwin ]; then
-    local refuse_role=""
-    if [ -f "$BOX_ENV_FILE" ] && [ -r "$BOX_ENV_FILE" ]; then refuse_role="$(_box_env_value "$BOX_ENV_FILE" CCRC_ROLE)"; fi
-    INST_ROLE="$refuse_role" _inst_desktop_refusal \
+    INST_ROLE="$role" _inst_desktop_refusal \
       || _ccrc_die "update: $_SVC_REFUSED_WHY. Nothing on this box was replaced: its completed-install record and capabilities stand"
   fi
   _upd_phase backing-up
@@ -23765,19 +23780,6 @@ cmd_update() {
   # `ccrc rollback` — returns to what ran before THIS run, never to the tag
   # this run is installing.
   _upd_write_previous "$old_version" "$old_sha"
-
-  # THE RECORDED ROLE (spec §5): `ccrc.env`'s CCRC_ROLE, written by
-  # `_inst_env` at first install. Absent — an older box whose env file
-  # predates the key — means the staged install runs BARE and its own
-  # default (both, today's single-box shape) decides, exactly as a fresh
-  # `ccrc install` would. An unrecognisable value is treated as absent for
-  # the same reason: passing it through would make the staged install refuse
-  # a run this box's operator never mistyped.
-  local role=""
-  if [ -f "$BOX_ENV_FILE" ] && [ -r "$BOX_ENV_FILE" ]; then
-    role="$(_box_env_value "$BOX_ENV_FILE" CCRC_ROLE)"
-  fi
-  case "$role" in server|fleet|both) ;; *) role="" ;; esac
 
   _upd_phase installing
   echo "update: installing $UPD_VERSION from the verified staged tree${role:+ (recorded role: $role)}"
@@ -31142,7 +31144,7 @@ cmd_uninstall() {
     # READ FROM THE ONE LIST: `_uninst_purge` left UNINST_PURGE_KEPT naming each
     # kept name still under ~/.ccrc, so this line can claim nothing it did not
     # measure — the old one said memory was PRESERVED on a box that had none.
-    local done_say="uninstall: done — this box is off ccrc. Worktrees and the session registry rows were preserved; ~/.ccrc's config and ~/ccrc-backups are gone (--purge" n
+    local done_say="uninstall: done — this box is off ccrc. Worktrees and the session registry rows were preserved (any session scratch under ~/.cache/ccrc/tmp is gone); ~/.ccrc's config and ~/ccrc-backups are gone (--purge" n
     [ "$purge_memory" -eq 1 ] && done_say+=" --purge-memory"
     [ "$purge_history" -eq 1 ] && done_say+=" --purge-history"
     done_say+=")"
@@ -32269,6 +32271,16 @@ _uninst_purge_history_store() {
   rm -f -- "$link" || _ccrc_die "removing the link $link failed"
 }
 
+# The session temp root a tmpfs box moved to disk (D-9667, review 5951 F4): nothing ages out what a session wrote there
+# outside `claude-<uid>/` and `ccrc-testrun-*`, so the purge takes it, on its own file system only, then an empty
+# `~/.cache/ccrc` (review 5958 F11). A function of its own because `_uninst_purge`'s one rmdir is the kept set's guard.
+_uninst_purge_session_tmp() {
+  local d="$HOME/.cache/ccrc/tmp" one=--one-file-system
+  [ "$CCD_OS" = darwin ] && one=-x
+  if [ -e "$d" ] || [ -L "$d" ]; then rm -rf "$one" -- "$d" || _ccrc_die "purging $d failed"; fi
+  rmdir -- "$HOME/.cache/ccrc" 2>/dev/null || :
+}
+
 _uninst_purge() {
   local purge_memory="${1:-0}" purge_history="${2:-0}" had_memory=0
   local -a kept=() left=() stray=()
@@ -32312,9 +32324,7 @@ _uninst_purge() {
   fi
   UNINST_PURGE_KEPT=(${left[@]+"${left[@]}"})
   rm -rf -- "$BOX_BACKUP_ROOT" || _ccrc_die "purging $BOX_BACKUP_ROOT failed"
-  # The session temp root a tmpfs box moved to disk (D-9667, review 5951 F4): nothing ages out what a session wrote there
-  # outside `claude-<uid>/` and `ccrc-testrun-*`, so the purge takes it.
-  rm -rf -- "$HOME/.cache/ccrc/tmp" || _ccrc_die "purging $HOME/.cache/ccrc/tmp failed"
+  _uninst_purge_session_tmp
   # THE CLOSE CHAIN READS THE LIST: it names each kept name present, and says
   # "inspect it by hand" only for a name outside the list.
   if [ ! -d "$HOME/.ccrc" ]; then

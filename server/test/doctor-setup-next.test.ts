@@ -9,7 +9,8 @@
 // below reads them in the shipped file.
 import { describe, it, expect } from 'vitest';
 import { spawnSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { readFileSync, rmSync } from 'node:fs';
+import { join } from 'node:path';
 import { removeTmpFixturesEachTest } from './tmpHelpers.js';
 import { installDoctorHooks, BASH, CHECKS_SRC, doctorEnv, healthy, runDoctor, shq, writeChecks } from './ccrc-doctorFixture.js';
 
@@ -32,6 +33,8 @@ const KEPT: Array<[Deferred, string]> = [
   ['credentials', 'node is not on PATH, so $HOME/.ccrc/accounts.json cannot be read'],
   ['credentials', 'claude has an invalid declared setup-token credential path'],
   ['graphify-path', "2 sessions with nothing on PATH that answers 'graphify', and there is no pinned engine at /e/graphify-venv/bin/graphify either (their environment)"],
+  // Review 5958 F7: no engine and no session PATH to read (every fresh Mac, and Linux with no sessions).
+  ['graphify-path', "nothing on $PATH answers 'graphify', and there is no pinned engine at /e/graphify-venv/bin/graphify either"],
 ];
 /** Where each text above is written in the shipped check file, its variables as the source spells them. */
 const SOURCE_FRAGMENTS = [
@@ -42,6 +45,7 @@ const SOURCE_FRAGMENTS = [
   '_dr_fail credentials "node is not on PATH, so \\$HOME/.ccrc/accounts.json cannot be read"',
   'has an invalid declared setup-token credential path',
   "with nothing on PATH that answers 'graphify', and there is no pinned engine at $engine either",
+  "nothing on \\$PATH answers 'graphify', and there is no pinned engine at $engine either",
 ];
 
 /** The real table file, then a short table and stubs after it (a later definition wins). */
@@ -102,6 +106,20 @@ describe('D-9668: CCRC_SETUP_NEXT=1 defers the FAILs the setup step settles', ()
     const r = run(home, { [ENV[n]]: 'fail', [`${ENV[n]}_TEXT`]: text, CCRC_SETUP_NEXT: '1' });
     expect(r.stdout).toContain(`FAIL ${n}: ${text}\n  remedy: do the thing for ${n}\n`);
     expect(r.stdout).not.toMatch(new RegExp(`^SKIP ${n}: `, 'm'));
+    expect(r.code, r.stdout).toBe(1);
+  });
+
+  it('the real graphify-path check, with no engine and no session PATH to read, keeps its FAIL before the setup step (review 5958 F7)', () => {
+    // Not a stub: the shipped check measures a box with neither the pinned venv nor a `graphify` on PATH, and no session
+    // running whose PATH it could read, so it answers from its own `-z "$found"` arm, the arm a fresh Mac's doctor reaches.
+    const home = healthy('doctor-setup-next-noengine-');
+    rmSync(join(home, '.ccrc', 'graphify-venv'), { recursive: true, force: true });
+    rmSync(join(home, '.local', 'bin', 'graphify'), { force: true });
+    writeChecks(home, `${readFileSync(CHECKS_SRC, 'utf8')}\nCCRC_DOCTOR_CHECKS=(graphify-path)\n`);
+    const r = run(home, { CCRC_SETUP_NEXT: '1' });
+    const engine = join(home, '.ccrc', 'graphify-venv', 'bin', 'graphify');
+    expect(r.stdout).toContain(`FAIL graphify-path: nothing on $PATH answers 'graphify', and there is no pinned engine at ${engine} either\n`);
+    expect(r.stdout).not.toMatch(/^SKIP graphify-path: /m);
     expect(r.code, r.stdout).toBe(1);
   });
 
