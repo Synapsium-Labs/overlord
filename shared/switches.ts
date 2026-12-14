@@ -350,10 +350,8 @@ export const SWITCHES = {
     writer: 'POST /api/coord/collect-lane',
   },
   'roll-idle-targets': {
-    // The default in force since D-8276 (`CLAUDE_ROLL_TARGETS_DEFAULT`); the migration's seed still spells `coordinators`,
-    // which `rollTargetsOf` reads as this default (settings plan S2 Task 1).
-    storage: { setting: 'roll_settings.targets' }, default: 'all', owner: 'C4',
-    meaning: 'Which idle sessions the automatic roll restarts onto the current release: all, coordinators, or off (D-7453, D-8276).',
+    storage: { setting: 'roll_settings.targets' }, default: 'coordinators', owner: 'C4',
+    meaning: 'Which idle sessions the automatic roll restarts onto the current release: coordinators, or off (D-7453).',
     writer: 'POST /api/coord/roll-idle',
   },
   'dispatch-abandon-choice': {
