@@ -598,8 +598,7 @@ arm (g).*
 
 **Claims:** `server/src/settings/{ports,planner,direction,applyRoutes}.ts`, `server/src/coord/rollIdleDecide.ts` (new),
 `server/src/coord/rollIdleAct.ts` (new), `server/src/coord/routes.ts` (the roll idle door only), `server/src/server.ts`,
-`server/src/settings/readings.ts` (roll idle's reader, D-9665), `shared/switches.ts` (the `roll-idle-targets` row),
-`server/test/switches.test.ts`,
+`server/src/settings/readings.ts` (roll idle's reader, D-9665),
 `pwa/src/screens/settings/EditAsJsonSection.tsx`, `editAsJsonWords.ts`, `pwa/src/lib/api.ts`,
 `server/test/box-token-census.test.ts`, `server/test/auth-gate.test.ts` (`ROUTES`, its `ROUTES.length` pin, and Apply in
 `FLAG_AWARE`), `server/test/rings/fastify-l4.data.ts`, `CLAUDE.md`,
@@ -613,11 +612,12 @@ arm (g).*
 | `server/src/coord/rollIdleDecide.ts` (the roll idle validator; a file row under C4, the owner `shared/switches.ts` names, beside `coord/rollTarget.ts`) | L1 | C4 |
 | `server/src/coord/rollIdleAct.ts` (its act; a file row under C4) | L4 | C4 |
 
-- [x] **Task 1: the roll idle row's default.** `SWITCHES['roll-idle-targets'].default` reads `coordinators`, but the
-  default in force is `'all'` (`CLAUDE_ROLL_TARGETS_DEFAULT`, D-8276). Add a `switches.test.ts` arm, red first, that the
-  row's default equals `CLAUDE_ROLL_TARGETS_DEFAULT`, then correct the row. The migration's seed still spells
-  `coordinators`; it needs no change, because `rollTargetsOf` reads a seeded row (never written by an operator) as the
-  default.
+- **Task 1: moved to S3, its first task (call 5572).** `consolidation-path-guard.test.ts` (D-5855) refuses a diff that
+  touches `shared/switches.ts` beside a `pwa/` path, and that guard is another programme's rule, so S2's PR, which carries
+  Task 5's editor, does not edit the switch row. Until S3 lands, the row's default still reads `coordinators`: the
+  document shows a seeded row as `all` (not `null`), and a `null` `from` means `coordinators` to both the planner and the
+  roll idle writer (`decideRollWrite` reads the switch row's default, as the planner does). The S2 tests derive that word
+  from the row, so they hold before and after S3's change.
 - [x] **Task 2: roll idle, the proving writer.** Characterize `POST /api/coord/roll-idle`: a good body, a bad body and
   the feed row's text, green on `main`. Lift it into `decideRollTargets` (`rollIdleDecide.ts`) and `applyRollTargets`
   (`rollIdleAct.ts`). Register its writer for `retiring.automation.rollIdle`.
@@ -682,7 +682,8 @@ arm (g).*
 `server/src/update/routes.ts` (the intent's fleet fields), the new files below, `server/src/server.ts` (one registration
 line), `server/src/settings/readings.ts` (the readers of the Automation and continuity rows it writes, the Shadow lanes
 rows included, D-9665), `docs/superpowers/specs/2026-08-10-architecture-ddd-clean-solid.md` (file rows under C2, C3 and
-C4), tests.
+C4), `shared/switches.ts` (the `roll-idle-targets` row, moved from S2 by call 5572), `server/test/switches.test.ts`, tests.
+S3's PR touches no `pwa/` path, because `consolidation-path-guard.test.ts` refuses `shared/switches.ts` beside one.
 
 One rule for S2 and S3: a new decider is its own L1 file, `<door>Decide.ts`, and its act is in an L4 file. Each file's
 context is its door's owner on `main` (the owner `shared/switches.ts` names, or the directory's own context). A file in
@@ -712,6 +713,12 @@ row the migration seeds. The backstop's entry is the door's whole body, `{hour, 
 call. A missing backstop row reads `unavailable`, which composes as `{"unreadable":true}`, never as the default. The
 characterization test pins all three.
 
+- [ ] **Task 0 (moved from S2, call 5572): the roll idle row's default.** `SWITCHES['roll-idle-targets'].default` reads
+  `coordinators`, but the default in force is `'all'` (`CLAUDE_ROLL_TARGETS_DEFAULT`, D-8276). Add a `switches.test.ts`
+  arm, red first, that the row's default equals `CLAUDE_ROLL_TARGETS_DEFAULT`, then correct the row. The migration's seed
+  still spells `coordinators`; it needs no change, because `rollTargetsOf` reads a seeded row (never written by an
+  operator) as the default. S2's roll idle tests derive the default from the row, so they stay green across the change
+  (a seeded row then composes as `null`). Do this first: S2's commit `32efc2be08`, reverted on its branch, is the change.
 - [ ] **Task 1: characterize** every door above in `server/test/settings-automation-characterization.test.ts`, green on
   `main`.
 - [ ] **Task 2: extract.** Reuse the existing decider (`decideStallSettings`, `decideCollectLaneBody` and

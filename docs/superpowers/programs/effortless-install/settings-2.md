@@ -10,7 +10,7 @@ section S2. Base `2c89336080` (S1 merged). This note is what the programme ledge
 | Text fixes (F4, F5, F6, F7, F11 first half, F12) | the plan, `settings-1.md` | Done |
 | Must-closes (review 5961 F1, F2, F3, F4, F8, F9, F10, F11, round 2's F10; S1's F13, F16, F17) | `shared/settingsDoc.ts`, `server/src/settings/readings.ts`, the planner (F13, F16, F17), `server/test/settings-doc-check.test.ts`, `server/test/settings-route.test.ts` | Done |
 | F15's mechanical arm | `server/test/single-definition/late-census.test.ts` | Done |
-| 1. Roll idle's default | `shared/switches.ts`, `server/test/switches.test.ts` | Done |
+| 1. Roll idle's default | `shared/switches.ts`, `server/test/switches.test.ts` | Moved to S3, its first task (call 5572); reverted here |
 | 2. Roll idle, the proving writer | `server/src/coord/rollIdleDecide.ts` (L1, C4), `server/src/coord/rollIdleAct.ts` (L4, C4), the roll idle door in `server/src/coord/routes.ts`, its reader in `readings.ts`, `server.ts`, the architecture spec's two C4 rows, `server/test/settings-roll-idle-writer.test.ts` | Done |
 | 3. The planner, direction and ports | `server/src/settings/{ports,planner,direction}.ts`, `server/test/settings-{planner,direction}.test.ts` | Done |
 | 4. Check and Apply | `server/src/settings/applyRoutes.ts`, `shared/refusal.ts`, `server.ts`, `auth/gate.ts` (its docstring count), the auth-gate and box-token censuses, `fastify-l4.data.ts`, `CLAUDE.md`, `server/test/settingsApplyFixture.ts`, `settings-apply-{route,stale,serial}.test.ts`, `settings-writers-census.test.ts` | Done |
@@ -45,8 +45,8 @@ D-9689, D-9690 and D-9691 were issued to this wave.
   `check` answers `OwnerCheck { refusal: {word, detail} | null, warning: string | null }` and never writes. `write` answers
   `WriteResult`: `applied`, `unchanged`, `refused {word, detail}`, `moved {detail}` or `unmeasured {why}`. A writer keeps
   every distinction it receives: an unreadable row is `unmeasured`, never `moved` or `unchanged`.
-- **`write` re-reads.** A live value that is no longer the change's `from` answers `moved`; `from: null` is the default
-  in force. The roll idle writer (`rollIdleAct.ts#rollIdleWriters`) is the worked example: its check is the door's own
+- **`write` re-reads.** A live value that is no longer the change's `from` answers `moved`; `from: null` is the catalogue
+  entry's default (for a switch row, the row's `default`), read exactly as the planner reads it. The roll idle writer (`rollIdleAct.ts#rollIdleWriters`) is the worked example: its check is the door's own
   decider, and its write goes through the door's own act, so the door and Apply cannot drift.
 - **Registration** is `registerSettingWriters(settingWriters, <your map>)` in `server.ts`, keyed by the catalogue path.
   It throws, before adding any, on a path the catalogue does not name, a path whose entry is not `writable`, or a path
@@ -79,4 +79,23 @@ D-9689, D-9690 and D-9691 were issued to this wave.
 - **Process slips, reported:** the first must-close test block was appended with a shell heredoc, and one import was
   changed by a python rewrite, before the file-tools rule was re-read. Task 3's implementation was drafted before its
   tests; red was measured afterwards by deleting the module (32 and 20 cases red) and by one mutant per branch, all
-  killed.
+  killed. The editor's subagent used one `sed -i`. `consolidation-path-guard.test.ts` was not run before the first push,
+  which is how the PR's first fast run went red.
+
+## Fix round 1 (call 5572): Task 1 leaves this PR
+
+The first fast run at `56f8f83e73` was red on one case: `consolidation-path-guard.test.ts` (D-5855) refuses a diff that
+touches `shared/switches.ts` beside a `pwa/` path. That guard is another programme's rule, as the delegation programme's
+2026-11-08 split already ruled, so Task 1's commit `32efc2be08` is reverted here and S3 carries it as its first task.
+
+- **What the interim means.** Until S3 lands, the `roll-idle-targets` row's default reads `coordinators`, while the
+  default in force is `all`. The settings document therefore shows a seeded row as `all`, not `null`, and a `null` there
+  means `coordinators`.
+- **One rule for null, found by the revert.** The planner reads a `null` `from` as the switch row's default, and the
+  roll idle writer's `decideRollWrite` read it as `CLAUDE_ROLL_TARGETS_DEFAULT`. With the row reverted, those two
+  disagreed: a stored `coordinators`, which the document spells `null`, was refused `moved` at Apply. A route test
+  reproduced it (red: `the setting is coordinators now`). `decideRollWrite` now reads `null` as the switch row's default,
+  the planner's rule, through `ROLL_IDLE_SWITCH`, the one server spelling of the row's name. The two agree before and
+  after S3.
+- **Tests that held the corrected default** now derive it from the row: the reader's seed case, the planner's
+  null-from case and the decider's cases. They stay green across S3's change.
