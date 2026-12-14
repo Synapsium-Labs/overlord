@@ -1181,7 +1181,10 @@ writes its file, and the pinned list moves with it.
     metadata, roll idle, plain auto memory, the coordinator advisor, the collector, the scope sweep, the pane-scope stop,
     delegation adopt, the renewal mode and backstop, the hand files, and each box's address, public name, ports and proxy
     bind. A guessed value would export a default as fact, which G24 forbids; the S2 and S6 waves add each reader with its
-    writer. `fleet.workersCap` exports the stored cap as a value, never `"auto"`, because the store holds no derived cap yet.
+    writer. `fleet.workersCap` and `measured.workersCap` are read from the cap's one reader, `capNow` (`coord/dispatch.ts`,
+    D-8920), handed to Export as a port: in automatic mode the setting exports `"auto"`, under an override the operator's
+    number, and the measured row is the cap in force. Export never reads the stored number or the mode itself
+    (`run-cap-derived.test.ts`). The first build read the stored number, which the PR's first fast run caught.
 - **D-9666** (section 3's `SettingValue` and `SettingLiteral`). The catalogue as built adds three value kinds, `pool` (one
   pool name or `null`), `release-tag` (the pinned tag, `isReleaseTag`) and `status` reused for an is-set box key, and lets
   a literal be `null`.

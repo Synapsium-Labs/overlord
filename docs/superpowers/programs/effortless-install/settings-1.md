@@ -95,6 +95,26 @@ Run in a scratch linked worktree, one mutant at a time, each against the test fi
   mention masking. The route is now in `MASKED_GET_ROUTES` (`server/src/server.ts`): the document carries values an
   operator wrote, and a secret key exports only whether it is set, so the hook should change nothing.
 
+- The PR's first fast run (on f4e9b6f9fa) was red on thirteen tests this wave's local runs had not reached. One was a real
+  defect: Export read the workers cap's stored number, but since D-8920 the cap has a mode and is derived from the host.
+  Export now asks the cap's one reader, `capNow`, through a port `server.ts` fills, as the caps view does:
+  `fleet.workersCap` is `"auto"` in automatic mode and the operator's number under an override, and `measured.workersCap`
+  is the cap in force (`run-cap-derived.test.ts` holds the one reader; `settings-route.test.ts` holds the three cases).
+  The rest were censuses and pins that now saw the new files:
+  - The literal census found the catalogue spelling seven switch doors that each switch row already holds as its
+    `writer`. The catalogue now reads a switch entry's door from its row (`switchDoor`; a verb-backed row's writer reads
+    `ccd <verb>, through <door>`, and the entry keeps the route). That also removed the catalogue's one spelling of the
+    delegation-adopt word, which `delegation-wave3`'s scope census allows only in its listed files. The linking door,
+    which no switch row holds, is registered in the census beside the Overlord's compensator table.
+  - Holder pins admit the new files as read-only describers: `landing-words` (the catalogue names both landing markers
+    by constant), `testbox-pins` (the two settings tests name test-box box keys) and `plain-auto-memory-route` (the
+    catalogue reads the switch row's owner and writer, and the readings answer that setting unreadable).
+  - The console: the ROUTES probe list, the Settings index row count (7 to 8), the palette's Go-to count (10 to 11) and
+    Integrations' place (now before Edit as JSON and Debug); the control census registers the document box, which gains
+    the three-floor minimum its sibling text boxes carry; and the markup census's duplicated status line is now one
+    `StatusLine` component.
+  - `ccrc-install-role` exited -1 on CI with every doctor line passing; it passed alone here (40 of 40).
+
 ## What S2 relies on
 
 - **Masking:** `GET /api/settings` passes the one answer hook. If the hook ever changes a value, the pasted-back value
@@ -108,12 +128,13 @@ Run in a scratch linked worktree, one mutant at a time, each against the test fi
 - `SettingsSnapshots#held(revision)` in `server/src/settings/routes.ts`; the instance is `server.ts`'s
   `settingsSnapshots`, which S2's plan route reads.
 - `gatherReadings` and the `BoxSettingsSource` port in `readings.ts`; S2 and S6 add readers in its sections as they add
-  writers (D-9665).
+  writers (D-9665). Its `capNow` port is the workers cap's one reader; S2's cap writer goes through `POST /api/coord/caps`,
+  where `{ mode: 'automatic' }` is how a paste of `"auto"` clears an override.
+- `switchDoor(name)` in the catalogue: a switch entry's door, read from its switch row's `writer`.
 
 ## Residuals
 
 - The readers D-9665 lists are owed; until each lands its keys export `{"unreadable":true}`, so a live export does not
   pass `checkDocumentText` as a paste until the paste drops or replaces those keys.
-- `fleet.workersCap` exports the stored cap, never `"auto"`: the store holds no derived cap.
 - A box key a box's build does not report exports unreadable ("this box's build does not report it"), so an older
   fleet box shows more unreadable keys than a current one.
