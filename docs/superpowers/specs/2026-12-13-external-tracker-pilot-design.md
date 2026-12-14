@@ -1,6 +1,6 @@
 # The external tracker pilot: one opted-in programme tracked outside Linear
 
-**Spec** · 2026-12-13 · Status: Draft, for the operator's approval · Owner: the operator · Linear: none (this spec
+**Spec** · 2026-12-13 · Status: Draft; approved on its six recommended answers once the joint hold lifts (2026-12-14) · Owner: the operator · Linear: none (this spec
 decides a scope that leaves Linear) · Related:
 [Linear hierarchy](2026-11-10-linear-hierarchy-design.md),
 [Linear automation](2026-11-30-linear-automation-design.md),
@@ -2198,6 +2198,13 @@ Each is `Proposed` until every revision is cross-checked and the amended clauses
     counted (section 13).
 - The tracker side's recheck of the sixteenth revision (2026-12-14): two textual corrections to decision 72's
   wording in sections 4.2 and 9 and the receipt schema, and a granted-withdrawal control in section 13.
+- The six questions below, ruled 2026-12-14 under the operator's delegation (the operator may overturn it): each takes
+  its recommended answer. One programme, in a project with no Linear team key; the filing difference accepted;
+  opting in refused for a programme with a plan, runs or Linear bindings; off and retirement as written; the
+  rollback fence with no bypass; and no tracker text in branch names, commits or PR bodies. The spec is approved on
+  those answers once the joint hold lifts, that is, once the independent review of decisions 30 to 72 and the
+  two-sided cross-check return no finding that changes an answer or adds an operator step. If one does, a single
+  short question names only that change. Nothing is built before the hold lifts.
 
 ### Waiting on you
 
@@ -2207,6 +2214,8 @@ independently. The recheck's second fix round (decisions 39 to 46), the third (d
 (decisions 55 to 59), the fifth (decisions 60 to 62), the sixth (decisions 63 to 66), the seventh (decisions 67 to
 69), the eighth (decision 67 amended, decision 70) and the ninth (decisions 71 and 72) are written in too; none of them lifts the hold. Nothing here authorises an implementation, a
 rollout, any access or credential, a deployment or the pilot.
+
+The six questions have their answers (Agreed, above); they stay here until the hold lifts.
 
 1. **Opt-in unit.** Programme or whole project? *Recommended: one programme, in a project with no Linear team key
    (the door enforces that).*
