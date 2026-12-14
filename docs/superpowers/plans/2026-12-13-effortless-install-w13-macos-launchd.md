@@ -93,14 +93,17 @@ reached over the leg's ssh login (D-9638):
 - A `gui/<uid>` box writes nothing, so it answers exactly as before. A plain uninstall takes the record away through
   its one writer (`_svc_record_domain none`) once no ccrc job file is left. It keeps the record while a session's job
   file stands, because an uninstall leaves sessions to ccd and the record still says where that job runs.
-  `--purge` empties `~/.ccrc` as well (review 5903 A3, task 8).
+  `--purge` keeps it on the same terms (review 5922 F4, task 9). So a later install decides its domain afresh only on a
+  box with no ccrc job file left: a session's job file and the DuckDNS job's outlive a plain uninstall and keep the
+  record (review 5903 A3, task 8; review 5922 A-a).
 - Why recording: every caller already asks `_svc_domain`, including stop, bootout, the loaded check, kickstart, the
   status and restart hints and doctor's remedy lines. Fixing that one answer fixes them all. Booting out in both
   domains would fix only stop and bootout: print, kickstart and the hints would still have to guess, and every stop
   would cost a launchctl call per domain on the supervise path.
 - Why one record per box and not per job: a session started after a desktop login must land beside the server, not in
-  a second domain. One domain holds because `_svc_bootstrap` refuses a bootstrap into `user/<uid>` while any ccrc job
-  file admits the desktop (task 8): a box installed at the desktop stays the desktop's.
+  a second domain. One domain holds because nothing writes or starts a job for `user/<uid>` while any other ccrc job
+  file admits the desktop (`_svc_desktop_refusal`, tasks 8 and 9): a box installed at the desktop stays the desktop's,
+  its job files unchanged.
 - Why the record is not `gui`: a box whose record said `gui` would be wrong after a reboot reached only over ssh, where
   no `gui/<uid>` exists. Without a record, that box falls back as before and then records `user`.
 - [x] Cases R1 to R7, red on `main`. They cover the ssh-then-desktop sequence (bootstrap into `user/<uid>`, then this
@@ -162,8 +165,9 @@ not have, so a Mac's doctor measures its own PATH instead. Dispatch 2 had the sa
   ssh, where `ccd start` bootstraps a session into `user/<uid>`. Before this round the bootstrap was accepted and `user`
   recorded, and the next desktop login loaded the desktop's job files into `gui/<uid>`, which every caller then missed.
   Now `_svc_bootstrap` refuses a bootstrap into `user/<uid>`, with no launchctl call, while any ccrc job file
-  (`~/Library/LaunchAgents/app.ccrc.*.plist`) lacks the line `_svc_session_type_to` writes for `user/<uid>`. The box
-  stays the desktop's, as before D-9638, when launchd itself refused that bootstrap; the message names the file. One
+  (`~/Library/LaunchAgents/app.ccrc.*.plist`) lacks the line `_svc_session_type_to` writes for `user/<uid>`; the
+  message names the file. (Review 5922 F1 found that the writer had already rewritten its job file by then, so the box
+  did not stay the desktop's; task 9 moves the refusal before the writers, and only then does it hold.) One
   writer of the record and one reader, as before. The header's "share one domain" sentence now says what keeps it true.
   Cases R8 to R11 in `ccrc-svc-domain.test.ts`; R8 (the sequence) and R11 were red before the fix.
 - [x] A3: a plain uninstall takes the record away through `_svc_record_domain none`, which removes it only when no ccrc
@@ -182,6 +186,37 @@ not have, so a Mac's doctor measures its own PATH instead. Dispatch 2 had the sa
   delta, under D-9639 (`server/test/growth-waivers/D-9639-ccd-ccd.json` and `D-9639-ccd-ccrc.json`); the `ccd/ccd`
   waiver also raises the program row.
 
+### Task 9: fix round 2 (review 5922, the coordinator's rulings, red first)
+
+- [x] F1: the refusal is decided before any writer lands a job file, so a refused act leaves every job file byte for
+  byte as it was. One helper, `_svc_desktop_refusal <domain> <plist> [<file the caller will replace>]`, identical in
+  `ccd/ccd` and `ccd/ccrc`, is asked by the three writers before they write (the session job's
+  `_svc_write_session_plist`, the console job's `_inst_units_darwin`, the DuckDNS job's `_exp_ddns_units`), each passing
+  the file it is about to replace, and by `_svc_bootstrap` before launchd. Before this round the writer rewrote its file
+  for `user/<uid>` first, and the refusal came after, so that job's file then admitted neither session. Cases W1 (the
+  session job through `_svc_start`, `_svc_enable_now` and `_svc_enable`, in both scripts), C1 (the console's job) and
+  D1 (the DuckDNS job) read every job file's bytes back after the refused act, and all eight were red at the byte check
+  before the fix. W2 is the control: the session's own desktop-era file alone does not refuse, since the writer
+  replaces it. The comments, task 3 and task 8 now say what is true.
+- [x] F2: the refusal reaches the operator. Its status is `_SVC_REFUSED` (210, a status no launchctl call gives) and its
+  reason, naming the file, is in `_SVC_REFUSED_WHY`; the helper prints nothing and each caller says it.
+  `_svc_start`, `_svc_enable_now` and `_svc_enable` relay the status. `_inst_enable_darwin` stops at once on it with the
+  reason (no wait loop, no second bootstrap, no "launchctl bootstrap failed"). `ccd start` (`_supervised_start`) and
+  `ccd enable` (`_resupervise_live`, and the boot-persistence line in `cmd_start`) print the reason instead of "unit
+  installed? lingering?". Cases W1 (the status and the reason), W3 (`_supervised_start` and `_resupervise_live`) and E1
+  (`_inst_enable_darwin`), each red before. R8 now reads the status and the reason, and checks that nothing is printed.
+- [x] F3: when the refusal fired, the DuckDNS job's DEGRADED line names it and the file, and prints no launchctl line to
+  run around `_svc_bootstrap` (case D1). Its refusal, its file and its bootstrap use one domain, read once.
+- [x] F4: `uninstall --purge` keeps `~/.ccrc/launchd-domain` while any ccrc job file stands, and says so. Cases F4 (a
+  session's job file stands: kept, and said; red before) and its control (none: removed).
+- [x] A-a and A-b (text): task 3 says a later install decides its domain afresh only on a box with no ccrc job file
+  left, and D-9639's Unmeasured note names A-b. A-c: the `ccd/ccd` waiver's reason says why it carries the `none` arm.
+- [x] Growth: against the merge-base, `ccd/ccd` +54 (+7 this round) and `ccd/ccrc` +73 (+15). Both waivers carry
+  those `maxDelta` values and figures, and the growth check passed armed (`GROWTH_CHECK=1`, `ccrc test --local`).
+- [ ] One `install-e2e.yml` dispatch on this round's final tip (the coordinator's grant), since the new loop in
+  `_svc_desktop_refusal` runs on every bootstrap into `user/<uid>`, a fresh ssh install's included, and no Mac has run
+  it. The run id and its result go in the task note and the PR body.
+
 ## Deviations found
 
 Run 5902 was issued a block of four numbers from D-9638. This wave defines all four, D-9638 to D-9641.
@@ -195,14 +230,22 @@ Run 5902 was issued a block of four numbers from D-9638. This wave defines all f
 - **D-9639** (`launchd-domain-recorded-per-box`). D-9618 is closed by recording, not by booting out in both domains.
   The argument is in task 3: one record per box, written only by `_svc_bootstrap` after launchd accepted a job into
   `user/<uid>`, and answered first by `_svc_domain`.
-  - The record matches the jobs (review 5903 F1, task 8): `_svc_bootstrap` starts nothing in `user/<uid>` while a ccrc
-    job file admits the desktop, so a box installed at the desktop and reached over ssh after a logout stays the
-    desktop's, and a plain uninstall takes the record away once no ccrc job file is left (A3).
+  - The record matches the jobs (review 5903 F1, task 8; review 5922 F1 to F3, task 9): nothing writes or starts a
+    job for `user/<uid>` while another ccrc job file admits the desktop (`_svc_desktop_refusal`, asked by the three job
+    writers before they write and by `_svc_bootstrap`), so a box installed at the desktop and reached over ssh after a
+    logout stays the desktop's, its job files unchanged. The refusal has a status of its own and its reason reaches the
+    operator. A plain uninstall takes the record away once no ccrc job file is left (A3), and `--purge` keeps it while
+    one stands (review 5922 F4).
   - Unmeasured: launchd's own handling at a later desktop login. A job file that says only `Background` is not one a
     desktop login loads into `gui/<uid>`. That is launchd's documented session matching, and no hosted runner can log
-    in at the desktop to show it. The record keeps every caller on `user/<uid>` either way. The fix round's refusal is
-    not measured on a real Mac either (the wave's four dispatches were spent): a fresh box has no ccrc job file before
-    its first bootstrap, so the proof's path does not reach it.
+    in at the desktop to show it. The record keeps every caller on `user/<uid>` either way. The refusal arm is not
+    measured on a real Mac (a fresh box has no ccrc job file before its first bootstrap, so the proof's path does not
+    reach it); the loop that reads the job files runs on every bootstrap into `user/<uid>`, and fix round 2's one
+    dispatch measures that (task 9).
+  - Unmeasured, carried as a documented edge (review 5922 A-b, ruled): a plain uninstall takes the record away after a
+    bootout that failed ("continuing — the job file is removed below") or in the arm with no launchctl, when the job may
+    still run in `user/<uid>`. Then no job file and no record remain, and a desktop `_svc_domain` answers `gui/<uid>`.
+    The uninstall cases stub launchctl to succeed, so neither arm is tested.
 - **D-9640** (`macos-secret-dir-excluded-at-install`). On a fresh Mac the secret directory is made after the install,
   by the console's server writing the box token, so the install's exclusion step (D-5756) found nothing to exclude and
   the final doctor failed `secrets-backup-excluded` (install-e2e run 49138952327, the first run past the service step).

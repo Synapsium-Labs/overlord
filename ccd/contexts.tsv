@@ -46,6 +46,7 @@ _have_systemctl	C2
 _svc_real_home	C2
 _svc_launchctl	C2
 _svc_record_domain	C2
+_svc_desktop_refusal	C2
 _svc_bootstrap	C2
 _svc_job_path	C2
 _svc_write_session_plist	C2

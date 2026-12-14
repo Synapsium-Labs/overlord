@@ -59,7 +59,9 @@ the items.
 - F1: the reviewer's sequence (a Mac installed at the desktop, its desktop user logged out, reached over ssh, then a
   bootstrap into `user/<uid>`) recorded `user` beside job files that the next desktop login loads into `gui/<uid>`.
   The mechanism chosen: `_svc_bootstrap` refuses a bootstrap into `user/<uid>`, with no launchctl call, while any ccrc
-  job file lacks the session line, so the box stays the desktop's, as before D-9638. Not chosen: recording only when
+  job file lacks the session line. That did not yet keep the box the desktop's: the writer had already rewritten its
+  job file for `user/<uid>` (review 5922 F1). Fix round 2 moves the refusal before the writers, and only then does the
+  box stay the desktop's, as before D-9638, its job files unchanged. Not chosen: recording only when
   the bootstrapped file carries the line (it always does, since the writer just wrote it for `user/<uid>`, so the
   record would still be written), and booting out a `gui/<uid>` copy first (no `gui/<uid>` domain exists while the
   desktop user is logged out, so there is nothing to boot out then). Not chosen either: having `_svc_domain` answer
@@ -73,6 +75,24 @@ the items.
 - Not re-proved on a real Mac: the wave's four install-e2e dispatches were spent. A fresh box has no ccrc job file before
   its first bootstrap, and every job file the install writes for `user/<uid>` carries the line, so the proof's path does
   not reach the refusal.
+
+## Fix round 2 (review 5922)
+
+The coordinator's rulings took F1 to F4, A-a and A-c, carried A-b as a documented edge, accepted the growth waivers,
+and granted one more `install-e2e.yml` dispatch on this round's final tip. Plan task 9 has the items.
+
+- F1: one helper, `_svc_desktop_refusal`, identical in both scripts, decides the refusal before anything is written.
+  The three job writers ask it before they write, each passing the file it is about to replace (the session job's
+  `_svc_write_session_plist`, the console job's `_inst_units_darwin`, the DuckDNS job's `_exp_ddns_units`), and
+  `_svc_bootstrap` asks it before launchd. A refused act leaves every job file byte for byte as it was. The session's
+  own desktop-era file alone does not refuse, because the writer replaces it, as round 1 already allowed.
+- F2: the refusal answers `_SVC_REFUSED` (210, a status no launchctl call gives) with its reason in `_SVC_REFUSED_WHY`.
+  The helper prints nothing; `_inst_enable_darwin` stops at once with the reason, and `ccd start` and `ccd enable` print
+  it where they printed "unit installed? lingering?".
+- F3: the DuckDNS job's DEGRADED line names the refusal and the file, with no launchctl line to run around it.
+- F4: `uninstall --purge` keeps `~/.ccrc/launchd-domain` while a ccrc job file stands, and says so.
+- A-a, A-b (plan text) and A-c (the `ccd/ccd` waiver's reason).
+- The round's install-e2e dispatch: see the dispatches table above.
 
 ## Local runs
 
