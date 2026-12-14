@@ -47,8 +47,8 @@ import { inboundRetirable } from '../linear/inboundRetire.js';
 import { NO_PLAN_CHANGES } from './planStore.js';
 import type { RunVerdicts } from './runVerdicts.js';
 import { verdictsReadOf, workMapOf } from './workMap.js';
-import { readPlanView, workMapFactsOf } from './workMapFacts.js';
-import type { WorkAnswer } from '../../../shared/plan.js';
+import { readPlanView, workMapFactsOf, workMapThrewLine } from './workMapFacts.js';
+import { WORK_READ_FAILED, type WorkAnswer } from '../../../shared/plan.js';
 import { raiseEndProposal } from './programmeLifecycleRoutes.js';
 import type { ProgrammeDoorRefusal } from '../../../shared/programmeLifecycle.js';
 import type { EndRequestRefusal } from '../../../shared/refusal.js';
@@ -874,10 +874,17 @@ export function registerPlanRoutes(app: FastifyInstance, opts: PlanRouteOpts): v
     const { coord, plan } = opts;
     if (coord === undefined || plan === undefined) return refuseRoute(reply, 'unavailable');
     const view = readPlanView(plan, coord, slug);
-    // The facts are gathered by `workMapFactsOf` (a read that fails answers its word, and the plan is still served, F15), and
-    // `workMapOf` decides the map.
-    const facts = workMapFactsOf(plan, coord, slug, view, opts.now(), verdictsReadOf(opts.runVerdicts?.all()), (line) => console.warn(line));
-    const work: WorkAnswer = facts.ok ? workMapOf(facts.input) : { unreadable: facts.unreadable };
+    // `workMapFactsOf` gathers the facts and answers a failed read's word; `workMapOf` decides the map. The clock, the verdicts
+    // read and the decider sit inside this try as they sat inside the old closure's, so a throw anywhere answers `read-failed`
+    // with the same warning line, and the plan is served either way (U0's review F1).
+    let work: WorkAnswer;
+    try {
+      const facts = workMapFactsOf(plan, coord, slug, view, opts.now(), verdictsReadOf(opts.runVerdicts?.all()), (line) => console.warn(line));
+      work = facts.ok ? workMapOf(facts.input) : { unreadable: facts.unreadable };
+    } catch (e) {
+      console.warn(workMapThrewLine(slug, e));
+      work = { unreadable: WORK_READ_FAILED };
+    }
     return reply.code(200).send({ ok: true, plan: view, work });
   });
 
