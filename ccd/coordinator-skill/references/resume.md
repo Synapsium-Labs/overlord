@@ -153,3 +153,12 @@ No notice of its comments is mailed when a programme is handed over, so the oper
 documents do not find you by themselves. When you take a programme over, read `references/doc-comments.md` and run
 `comments list <programme>` with the client: it names the comments still waiting, which you read and
 answer as that page says.
+
+## 8. The check a resumed coordinator owes
+
+A resumed coordinator owes the turn-close check before its first turn ends, whatever started it: a revive through one
+of the doors above, a renewal's first prompt or a compaction. The server's post-probe wake will start one too, once it
+lands in a later wave. Read the measured state first, as clause 23 says, then run the check in
+`references/turn-close.md` for every programme you now coordinate. When the handover note your predecessor left names
+its next act (in its `resume` field, once the note carries one), take that act, then check the rest. Nothing is owed
+to a later generation: the steps this one finds ready are this one's to move.
