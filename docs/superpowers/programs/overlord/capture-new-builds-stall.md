@@ -121,7 +121,7 @@ red-first: the first run of the new and changed server tests failed in five file
 |---|---|
 | `shared/claudeBuildTrust.ts` | Three not-sent words for a refused login (`BuildLoginRefusal`), among the copy's own (`BuildCopyFailure`): `admin-login-refused` (the box refused the access key), `admin-host-key-changed` (the box presented another host key than the pinned one) and `admin-host-key-unknown` (no host key is pinned). Like `copy-failed`, the copy rule stops on each and counts no attempt; unlike it, no retry can cure one. `captureLoginRefusal` reads the queue's newest try among the builds a session runs and answers its login word, or none. `captureLoginProved` reads one pass's steps: a copy that placed a build, then the send. `captureBlockedBy` and the refusal share one selection of the newest try, which now takes the fleet's builds. |
 | `server/src/testboxBuildCopy.ts` | The copy adapter maps the admin lane's `auth-refused`, `host-key-changed` and `host-key-unknown` each to its own word, not `copy-failed`, so the reason stays on the row. Its log line still prints the lane's own code beside the recorded word. |
-| `server/src/coord/schema.ts` | Migration 172 rebuilds `claude_builds`, as entry 124 did, so the `notSent` CHECK admits the three words (twelve in all). Every row is copied as it stands. |
+| `server/src/coord/schema.ts` | Migration 173 rebuilds `claude_builds`, as entry 124 did, so the `notSent` CHECK admits the three words (twelve in all). Every row is copied as it stands. |
 | `shared/ledgers.ts`, `server/src/coord/askClass.ts` | A new item action, `testbox-login-refused`, carrying the refusal's word, read by `parseItemAction` (an unknown word reads as no action), in class O4. |
 | `server/src/coord/captureLoginItem.ts` (new) | The item's decider (L1, pure), beside the untrusted-build item. It settles every open item, with a note, on a pass whose steps show a copy that placed a build and then the send; nothing else settles one. Otherwise it reads the refusal: it raises one item while none names that refusal, and settles an open item that names another, with a note saying a new item names what to do. No refusal, or an unread list, moves nothing. The item is a `do`, needed `soon` (no push), on the Overlord's programme. Its words name the remedy of its refusal on the Test box card (the access line and Check, or the fingerprint and Confirm) and the reconnect, and no host, address or key. They say it stays open until a later copy reaches the box. |
 | `server/src/buildCaptureLane.ts` | The lane moves the item at the head of each pass, where it can only raise, and again right after it records a try, from a fresh read and with the pass's steps, so the item is raised in the pass the refusal happens and settled in the pass a copy gets through. It reads the newest try among the builds its tick's sessions run, the builds it sends. It raises and settles through `CoordStore`'s `raiseItem` and `moveItem`, the untrusted-build item's own calls. |
@@ -161,9 +161,13 @@ What each test pins, each measured red against a mutant of its guard and green a
   act, a failed act shown over the refusal, and the confirmed fingerprint clearing the unpinned block.
 
 Guards that read the whole tree were updated for the new entry and the new verb: the class census and the raise census
-(`server-item-class`), the schema version pins (`coord-db`), the cleanup stop's own entry pin (it read the last entry,
-which is now 172), the limit-samples store's migration offset, and runtime lists beside `BuildLoginRefusal` for wire
-totality.
+(`server-item-class`), the schema version pins (`coord-db`), the limit-samples store's migration offset, and runtime
+lists beside `BuildLoginRefusal` for wire totality. The cleanup stop's own entry pin needs no change here: main pins
+its slot by index since #4845.
+
+The entry is migration 173. It was 172 until #4845 took that slot for the plan act record; the absorb of main moved it
+mechanically, as review 5921's answer 2 says: the entry and its rebuild table's name, the two version pins in `coord-db`,
+the limit-samples offset (48) and their comments.
 
 ## 3. What the operator does, and what follows
 
