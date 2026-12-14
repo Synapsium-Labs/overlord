@@ -6196,7 +6196,8 @@ fi
 # `ccrc quiz-record` and its script `ccrc-quiz-record` (bare, quoted, `$VAR`, after `env` and its `-u` prefixes, and by
 # path where it is run, so a `cat` or `git add` of the script's path passes; review 3254 F1). Those are the weekly
 # timer's acts, never a session's. `quiz live`, the Overlord coordinator's door, stays OPEN (the server's ownership check
-# guards it). Text that only names one is refused too, as the account arm's is. An accident guard, not a wall: `bash -c`
+# guards it). Text that only names one is refused too, as the account arm's is, unless the mask shows nothing on the line
+# runs it (`_hook_mask_clears`). An accident guard, not a wall: `bash -c`
 # with an assembled string, another interpreter or a script file runs past it. The prefilter of both branches reads
 # `quiz` followed by a blank, a stripped tab or newline (`t`, `n`) or a backslash, or `quiz-record`, never `quiz` alone,
 # so a session whose working directory or transcript path names `quiz` forks no jq on every call. Inside the program the

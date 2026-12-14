@@ -204,7 +204,34 @@ const OPTIONS: ReadonlyArray<[string, (o: string) => string]> = [
 const SECRET = "'/srv/h/.cc-secrets/token'";
 const LATER: ReadonlyArray<[string, string]> = [['-e', "''"], ['-f', '/dev/null'], ['--regexp=x', ''], ['--file=/dev/null', ''],
   ['-ie', 'x'], ['-if', '/dev/null']];
+// Review 5948 F1: a git global option whose arity the lexer does not know refuses, before a body (the strict policy's
+// reading) and before a commit message (the argument mask's), both through `_tgit_sub`; `--future-option` stands for
+// the next one git adds. F2: jq's options and filter words that load a file.
+const GIT_GLOBAL = ['--attr-source', '--shallow-file', '--super-prefix', '--list-cmds=x', '-p', '--paginate', '--future-option'];
+const GIT_SHAPES: ReadonlyArray<[string, (o: string) => string]> = [
+  ['before a body', (o) => `git ${o} commit bisect run sh ${BODY}`],
+  ['before a message', (o) => `git ${o} commit fetch -m 'ccrc account add lane-a'`],
+];
+const JQ_DIR = "'/srv/h/.cc-secrets'";
+// A library path refuses whatever the filter says (`'.'` here), as `import` refuses whatever the options say.
+const JQ_IMPORT = `'.'`;
+const JQ_READS: ReadonlyArray<[string, string]> = [
+  ['-L glued', `jq -L${JQ_DIR} -n ${JQ_IMPORT}`],
+  ['-nL bundled', `jq -nL ${JQ_DIR} ${JQ_IMPORT}`],
+  ['--library-path=', `jq --library-path=${JQ_DIR} -n ${JQ_IMPORT}`],
+  ['--library-path, filter after', `jq -n ${JQ_IMPORT} --library-path ${JQ_DIR}`],
+  ['import search', `jq -n 'import "token" as $k {search: "/srv/h/.cc-secrets"}; $k'`],
+  ['include search', `jq -n 'include "token" {search: "/srv/h/.cc-secrets"}; .'`],
+  ['modulemeta', `jq -n '"/srv/h/.cc-secrets/token" | modulemeta'`],
+  ['import after --arg', `jq -n --arg x y 'import "token" as $k {search: "/srv/h/.cc-secrets"}; $k'`],
+  ['import with -r', `jq -rn 'import "token" as $k {search: "~/.cc-secrets"}; $k'`],
+];
 const DIFFERENTIAL: ReadonlyArray<[string, string]> = [
+  ...GIT_GLOBAL.flatMap((o) => GIT_SHAPES.flatMap(([w, line]) => SPELLINGS.slice(0, 5).map(([s, spell]) =>
+    [`git ${o} ${w}, ${s}`, line(spell(o))] as [string, string]))),
+  ...['-L', '--library-path'].flatMap((o) => SPELLINGS.slice(0, 5).map(([s, spell]) =>
+    [`jq ${o}, ${s}`, `jq ${spell(o)} ${JQ_DIR} -n ${JQ_IMPORT}`] as [string, string])),
+  ...JQ_READS.map(([name, line]) => [`jq ${name}`, line] as [string, string]),
   ...OPTIONS.flatMap(([o, line]) => SPELLINGS.map(([s, spell]) => [`${o}, ${s}`, line(spell(o))] as [string, string])),
   ...(['grep', 'rg'] as const).flatMap((p) => LATER.flatMap(([o, v]) => SPELLINGS.slice(0, 5).map(([s, spell]) =>
     [`${p} operand then ${o}, ${s}`, `${p} ${SECRET} ${spell(o)} ${v}`.trimEnd()] as [string, string]))),

@@ -594,6 +594,26 @@ _tplain() {   # <word>... -> 0 when each reads as written: no `$`, substitution 
   local w
   for w in "$@"; do [[ "$w" != *[\$\*\?\[\{\~]* && "$w" != *"$TSUB"* ]] || return 1; done
 }
+# GIT'S GLOBAL OPTIONS, BY THE ARITY GIT GIVES EACH (review 5948 F1). git takes `--attr-source <tree-ish>` and
+# `--shallow-file <path>` as a separate word, so a reader that skips an option it does not know as valueless takes the
+# value for the subcommand (`git --attr-source commit bisect run sh`). So only the options listed here, whose arity is
+# known, are stepped over; any other `-` word before the subcommand refuses, and so does a newer git's next option.
+# `-p`/`--paginate` are not listed: they start the pager git's config names. Both readers ask this one function.
+_tgit_sub() {   # <word>... (git's words after `git`, quotes off) -> TGIT_I: the index of the subcommand; 1 when unsure
+  local -a g=("$@")
+  local i=0
+  TGIT_I=0
+  while ((i < ${#g[@]})); do
+    case "${g[i]}" in
+      -C|--git-dir|--work-tree|--namespace) ((i + 1 < ${#g[@]})) || return 1; i=$((i + 2)) ;;
+      --git-dir=*|--work-tree=*|--namespace=*|--no-pager|-P|--bare|--no-replace-objects|--literal-pathspecs \
+        |--glob-pathspecs|--noglob-pathspecs|--icase-pathspecs|--no-optional-locks|--no-lazy-fetch|--no-advice) i=$((i + 1)) ;;
+      -*) return 1 ;;
+      *) break ;;
+    esac
+  done
+  TGIT_I=$i
+}
 _tquiet() {   # <command> [<arg>...] -> 0 when the strict policy clears it: it runs nothing it is handed
   local p a i=1 sub="" next=0
   local -a g=("$@")
@@ -629,17 +649,11 @@ _tquiet() {   # <command> [<arg>...] -> 0 when the strict policy clears it: it r
       _tplain "${@:2}" || return 1
       for a in "$@"; do case "$a" in --pre|--pre=*|--pre-glob*|--hostname*) return 1 ;; esac; done; return 0 ;;
     git)
-      # Past git's global options to the subcommand, by its plain name only (an alias can run a shell). A `-c`, an
-      # `--exec-path` or a `--config-env` can name a pager or an editor that runs what git prints, so none may stand.
-      while ((i < ${#g[@]})); do
-        _tplain "${g[i]}" || return 1
-        case "${g[i]}" in
-          -c|-c*|--config-env*|--exec-path*) return 1 ;;
-          -C|--git-dir|--work-tree|--namespace) _tplain "${g[i+1]:-}" || return 1; i=$((i + 2)) ;;
-          -*) i=$((i + 1)) ;;
-          *) break ;;
-        esac
-      done
+      # Past git's global options to the subcommand (`_tgit_sub`, which refuses `-c`, `--exec-path`, `--config-env` and
+      # every option it does not know), each word plain, the subcommand by its plain name only (an alias runs a shell).
+      _tgit_sub "${g[@]:1}" || return 1
+      i=$((TGIT_I + 1))
+      _tplain "${g[@]:1:i}" || return 1
       # No subcommand that talks to a remote (its transport runs programs: an upload or receive pack, an ssh command, a
       # credential helper), and none of the options left that name a program or a file git writes (git takes any
       # unambiguous prefix of a long option, so each is matched by its shortest one, and a short one also clustered
@@ -768,10 +782,11 @@ _tprogram() {   # <command word> <word>... -> 0 when what runs is a test program
 #     and `gh release`.
 #     Never a redirection's target, a file operand, an option's other value or a comment; and none at all on a line
 #     holding `$(`, `$'` or a backquote outside its bodies, whose words this lexer would have to follow.
-# The mask keeps the line's length and every newline, and leaves a byte above ASCII as it is, so the hook can check that
-# it only hides (each character the same or `_`, `--mask-shell`'s one promise). Answers on stdout; exit 1, and no
-# output, when nothing can be masked. TMASK_BYTE is the one byte class a masked region turns to `_`: ASCII, under
-# `_tmask`'s LC_ALL=C (a newline never sits inside one line or word, and a byte above ASCII is in neither class).
+# The mask keeps the line's length and every newline but one inside a masked quoted argument, and leaves a byte above
+# ASCII as it is, so the hook can check that it only hides (each character the same or `_`, `--mask-shell`'s one
+# promise). Answers on stdout; exit 1, and no output, when nothing can be masked. TMASK_BYTE is the one byte class a
+# masked region turns to `_`: ASCII, under `_tmask`'s LC_ALL=C, control bytes included, so a newline inside a quoted
+# message turns to `_` with the rest (the separators between commands stand outside every quote, and stay).
 TB_ANY=0 TB_MASK="" TMASK_BYTE='[[:print:][:cntrl:]]'
 # `_thome` reads the client's path spellings as bash does (review 5938 F5). A `~` is expanded only unquoted and followed
 # by an unquoted `/`, and `$HOME` only outside single quotes and unescaped: `~""/…`, `~\/…`, `'$HOME/…'`, `\$HOME/…`
@@ -804,13 +819,17 @@ _targs_cmd() {   # TA_W, TA_S, TA_K (one command's words, starts, kinds) -> TA_M
   # GNU grep and rg take an option after an operand, and jq's `-f` makes its first operand a file (review 5938 F3): so
   # the whole command is read first, its quotes off, and with a later `-e`, `-f`, `--regexp`, `--file` or `--from-file`
   # (or `e`/`f` in a cluster) standing, an operand is never masked: the mask is refused. An `-e` value stays a pattern.
+  # A jq filter reads files too (review 5948 F2): `import` and `include` load a module from a directory the filter or
+  # `-L`/`--library-path` names, and `modulemeta` reads one, so a command holding any of them refuses the mask outright.
   case "$p" in
     grep|egrep|fgrep|rg|jq)
       for ((k = i; k < n; k++)); do
         [ "${TA_K[k]}" != r ] || continue
         w="${TA_W[k]//[\'\"\\]/}"
         case "$w" in --reg*|--file|--file=*|--from-file*) later=1 ;; esac
-        if [ "$p" = jq ]; then case "$w" in -f*|-[!-]*f*) later=1 ;; esac
+        if [ "$p" = jq ]; then
+          case "$w" in -f*|-[!-]*f*) later=1 ;; esac
+          case "$w" in -L*|-[!-]*L*|--l*|*import*|*include*|*modulemeta*) return 1 ;; esac
         else case "$w" in -[ef]*|-[!-]*[ef]*) later=1 ;; esac; fi
       done ;;
   esac
@@ -852,20 +871,17 @@ _targs_cmd() {   # TA_W, TA_S, TA_K (one command's words, starts, kinds) -> TA_M
         case "$w" in
           --arg|--argjson) i=$((i + 2)); ((i < n)) && [ "${TA_K[i]}" = q ] && TA_M+=("$i") ;;
           --slurpfile|--rawfile) i=$((i + 2)) ;;
-          --indent|-L) i=$((i + 1)) ;;
+          --indent) i=$((i + 1)) ;;
           -f|--from-file|--args|--jsonargs) break ;;
           -*) ;;
           *) [ "${TA_K[i]}" != q ] || { [ "$later" = 0 ] || return 1; TA_M+=("$i"); }; break ;;
         esac
       done ;;
     git)
-      for ((; i < n; i++)); do
-        case "${TA_W[i]}" in
-          -C|--git-dir|--work-tree|--namespace) i=$((i + 1)) ;;
-          -*) ;;
-          *) break ;;
-        esac
-      done
+      local -a gw=()
+      for ((k = i; k < n; k++)); do gw+=("${TA_W[k]//[\'\"\\]/}"); done
+      _tgit_sub "${gw[@]}" || return 1
+      i=$((i + TGIT_I))
       case "${TA_W[i]:-}" in commit|tag) ;; *) return 0 ;; esac
       for ((i = i + 1; i < n; i++)); do
         w="${TA_W[i]}"
