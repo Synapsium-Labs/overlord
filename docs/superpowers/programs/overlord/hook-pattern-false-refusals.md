@@ -121,6 +121,11 @@ hunt below added the rest.
 main's verdict under a forged, short or missing mask, and pins exact masks, the length and only-hides promise, and the
 usage refusal.
 
+The pull request's first fast run was red on two pins this work had not run locally:
+- `session-hook-merge-deny.test.ts`'s scan for a double-quoted jq program read the mask check's `--arg m "$m"`, which
+  came before the program, as one. The `--arg` now follows the program; jq reads it there the same way.
+- `testbox-pins.test.ts` pins the test wrapper's usage line, which now names `--mask-shell`. The pin was updated.
+
 ## The evasion hunt
 
 The brief asked for one Opus subagent to hunt evasions against the mask. A safety filter stopped that subagent after

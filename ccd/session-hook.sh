@@ -6789,9 +6789,9 @@ _hook_mask_clears() {   # -> 0 when the command, its inert regions masked, names
   m=$({ ${hooktmo:+"$hooktmo" 5} ccrc test --mask-shell -- "$cmd" 2>/dev/null && printf .; }) || return 1
   m=${m%.}
   [[ -n "$m" ]] || return 1
-  p2=$(jq -c --arg m "$m" '(.tool_input.command | explode) as $a | ($m | explode) as $b
+  p2=$(jq -c '(.tool_input.command | explode) as $a | ($m | explode) as $b
     | if ($a | length) == ($b | length) and all(range(0; $a | length); $a[.] == $b[.] or $b[.] == 95)
-      then .tool_input.command = $m else empty end' <<<"$payload" 2>/dev/null) || return 1
+      then .tool_input.command = $m else empty end' --arg m "$m" <<<"$payload" 2>/dev/null) || return 1
   [[ -n "$p2" ]] || return 1
   v=$(jq -r --arg q "'" --arg mode "$amode" "${adeny[@]}" "$APPROVAL_FORBIDDEN_JQ" <<<"$p2" 2>/dev/null) || return 1
   [[ -z "$v" ]]

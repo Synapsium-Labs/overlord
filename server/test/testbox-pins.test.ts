@@ -129,7 +129,7 @@ const RUN_SYSTEMCTL = [
 const USAGE_PIN: Pin = {
   stdout: '',
   stderr: 'ccrc test: unknown argument: --bogus\n'
-    + "usage: ccrc test [--heavy|--light] [--] <command> [<arg>...] | --classify [--] <command>... | --classify-shell [--] '<line>' | --status\n",
+    + "usage: ccrc test [--heavy|--light] [--] <command> [<arg>...] | --classify [--] <command>... | --classify-shell [--] '<line>' | --mask-shell [--] '<line>' | --status\n",
   status: 2, systemctl: [], systemdRun: [], commands: [],
 };
 
