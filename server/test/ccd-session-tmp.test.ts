@@ -17,6 +17,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { CCD, WIDE_PANE_IF_UP, ghContainedEnv, makeCcdHarness, type CcdHarness } from './ccdWsHelpers.js';
 import { fakeDf } from './tmpSweepHelpers.js';
+import { spawnSyncGroup } from './spawnGroup.js';
 
 const REPO = path.resolve(__dirname, '../..');
 const SWEEP = path.join(REPO, 'ccd', 'ccd-tmp-sweep');
@@ -353,7 +354,7 @@ describe('ccd-tmp-sweep takes its root from `ccd ws-audit --session-tmp` (A2)', 
     return env;
   };
   const sweep = (extra: NodeJS.ProcessEnv, dry = true): { code: number; out: string; err: string } => {
-    const r = spawnSync('bash', [SWEEP, ...(dry ? ['--dry-run'] : [])], { encoding: 'utf8', timeout: 120_000, env: ghContainedEnv(h.home, sweepEnv(extra), { systemd: true, tmux: true }), cwd: h.home });
+    const r = spawnSyncGroup('bash', [SWEEP, ...(dry ? ['--dry-run'] : [])], { encoding: 'utf8', timeout: 120_000, env: ghContainedEnv(h.home, sweepEnv(extra), { systemd: true, tmux: true }), cwd: h.home });
     return { code: r.status ?? -1, out: r.stdout ?? '', err: r.stderr ?? '' };
   };
   const answerRoot = (): string => {
