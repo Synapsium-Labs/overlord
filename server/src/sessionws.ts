@@ -10,17 +10,14 @@ import { measuredIdentity, readSessionRecord } from './registry.js';
 import { liveSessionStatus, readLiveStateMeasured } from './livestate.js';
 import { readSession } from './sessionReading.js';
 import {
-  continuesInto, resolveHead, resumedPastMarker, rungRank, TranscriptResolver, type ResolveOpts, type TranscriptResolution,
+  continuesInto, resumedPastMarker, rungRank, TranscriptResolver, type ResolveOpts, type TranscriptResolution,
 } from './transcript/resolve.js';
 import { readBacklog, TranscriptTailer } from './transcript/tail.js';
-import { PROCESS_CONTINUATION_KEY, continuationShaped, type ContinuationKey, type OpenedEntry, type OpenedPage } from './transcript/continuation.js';
+import { PROCESS_CONTINUATION_KEY, continuationShaped, type ContinuationKey, type OpenedPage } from './transcript/continuation.js';
 import { readOlderPage } from './transcript/olderPage.js';
-import {
-  chainStep, earlierFileOf, earlierMember, earlierNewestAnswer, gateOlderPage, olderAnswer, olderOf, pageAnswer, pageBinding, servingOf,
-  type ChainFacts, type Serving,
-} from './transcript/olderPageGate.js';
-import { readConversationChain } from './transcript/conversationChain.js';
-import type { OlderPageAnswer, OlderPageEnd } from '../../shared/olderPage.js';
+import { gateOlderPage, olderOf, pageAnswer, pageBinding, servingOf, type Serving } from './transcript/olderPageGate.js';
+import { earlierPage, entryPage, type EarlierDeps } from './transcript/earlierConversation.js';
+import type { OlderPageAnswer } from '../../shared/olderPage.js';
 import { feedFor, type FeedFacts, type FeedMail, type FeedReading, type FeedSubscriber, type FeedTasks, type SessionFeed } from './sessionFeed.js';
 import { HELPER_FACTS_PENDING_MAX, SessionWorkflows, sessionDirOf } from './workflows/read.js';
 import { helpersFrame, rosterInputOf, type Proc } from './workflows/model.js';
@@ -912,7 +909,7 @@ export class SessionStream implements FeedSubscriber {
     this.pageInFlight = true;
     const gen = this.servingGen;
     const serve = gate.go === true ? this.currentPage(gate.file, gate.c)
-      : gate.go === 'earlier' ? this.earlierPage(gate.c) : this.entryPage(gate.c);
+      : gate.go === 'earlier' ? earlierPage(this.earlierDeps(), gate.c) : entryPage(this.earlierDeps(), gate.c);
     void serve.then((answer) => {
       this.pageInFlight = false;
       // A late page, after the stream moved on, is dropped.
@@ -926,12 +923,11 @@ export class SessionStream implements FeedSubscriber {
     return this.tailed !== null && this.tailed.kind === 'found' ? this.tailed.uuid : this.uuid;
   }
 
-  /** Overlord wave 375: the session's conversation chain. A stream with no coordination store has none to read: a page
-   *  that reaches the start of the current transcript then answers `start` and never offers an entry (`currentPage`), so this
-   *  answer is only for a continuation this stream did not issue. Never rejects. */
-  private readChain(): Promise<ChainFacts> {
-    const coord = this.deps.coord;
-    return coord === undefined ? Promise.resolve({ kind: 'unmeasured', detail: 'no coordination store' }) : readConversationChain(coord, this.deps.io, this.deps.cfg, this.id);
+  /** Overlord wave 375: what an earlier conversation's page borrows from this stream (`earlierConversation.ts`). */
+  private earlierDeps(): EarlierDeps {
+    const masker = this.deps.masker ?? SHAPE_ONLY_MASKER;
+    return { io: this.deps.io, cfg: this.deps.cfg, coord: this.deps.coord, key: this.continuations, mask: (v) => masker.maskDeep(v),
+      session: this.id, current: this.currentConversation(), resolveBase: this.resolveBase, backlogN: BACKLOG_N };
   }
 
   /** One page of the file this stream serves; the page that reaches its start answers an entry, when chains can be read. */
@@ -940,37 +936,6 @@ export class SessionStream implements FeedSubscriber {
     const page = await readOlderPage(this.deps.io, file, c.cursor, pageBinding(this.continuations, c, (v) => masker.maskDeep(v)));
     const current = this.currentConversation();
     return pageAnswer(this.continuations, c, page, this.deps.coord !== undefined && current !== null ? current : undefined);
-  }
-
-  /** One page of an earlier conversation: its membership in the chain, its file, then the page, each re-proved here. */
-  private async earlierPage(c: OpenedPage): Promise<OlderPageAnswer> {
-    const chain = await this.readChain();
-    const member = earlierMember(chain, this.id, (u) => this.continuations.matches('conv', u, c.generation ?? ''), this.currentConversation());
-    if (member.kind !== 'member') return olderAnswer('earlier-unmeasured');
-    const head = await this.earlierHead(member.uuid);
-    if ('end' in head) return olderAnswer(head.end);
-    if (!this.continuations.matches('path', head.file, c.pathTag)) return olderAnswer('changed');
-    const masker = this.deps.masker ?? SHAPE_ONLY_MASKER;
-    const page = await readOlderPage(this.deps.io, head.file, c.cursor, pageBinding(this.continuations, c, (v) => masker.maskDeep(v)));
-    return pageAnswer(this.continuations, c, page, member.uuid);
-  }
-
-  /** An entry: the conversation before the one it names, and that conversation's newest page. */
-  private async entryPage(c: OpenedEntry): Promise<OlderPageAnswer> {
-    const chain = await this.readChain();
-    const step = chainStep(chain, this.id, (u) => this.continuations.matches('conv', u, c.before), this.currentConversation());
-    if (step.kind === 'none') return olderAnswer('start');
-    if (step.kind === 'unmeasured') return olderAnswer('earlier-unmeasured');
-    const head = await this.earlierHead(step.uuid);
-    if ('end' in head) return olderAnswer(head.end);
-    return earlierNewestAnswer(this.continuations, this.id, step.uuid, head.file, await readBacklog(this.deps.io, head.file, BACKLOG_N));
-  }
-
-  /** The file of an earlier conversation's own transcript, resolved as this stream resolves its own, with no
-   *  `continued-in` follow; or the end word for why it cannot be. */
-  private async earlierHead(uuid: string): Promise<{ file: string } | { end: OlderPageEnd }> {
-    if (this.resolveBase === null) return { end: 'earlier-unmeasured' };
-    return earlierFileOf(await resolveHead(this.deps.io, { ...this.resolveBase, uuid }), uuid);
   }
 
   /** The tailed file shrank under us: treat as rotation — re-resolve, resend backlog.
