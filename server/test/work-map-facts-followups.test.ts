@@ -67,3 +67,39 @@ describe('U0 review F1: the decider\'s throw answers read-failed with the plan s
       .toEqual(['ccrc-server: the work map of prog-a could not be read (detail-decider-threw)']);
   });
 });
+
+describe('U0 review F2: the route\'s clock reaches itemsFor', () => {
+  it('an item held until a future time is not on the ticket yet, and one whose hold has passed is', async () => {
+    w = await charWorld();
+    ok(await planVerb(w, 'prog-a', '', SMALL), 'put');
+    const opened = await openRun(w, { ...BASE, ticket: 'e1-t1' });
+    ok(opened, 'open');
+    const runId = (opened.json() as { id: number }).id;
+    for (const s of ['dispatched', 'working'] as const) if (!w.coord.advance(runId, s, 'test').ok) throw new Error(`advance ${s}`);
+    const now = Date.now();
+    const input = { program: 'prog-a', runId, raisedBy: CHAR_COORD, kind: 'do' as const, title: 'An item', why: 'w', how: [],
+      options: null, neededBy: 'soon' as const, soonLabel: null, secretSlot: null };
+    const future = w.coord.raiseItem({ ...input, title: 'Held on', heldUntil: now + 3_600_000 }, now - 2_000);
+    const passed = w.coord.raiseItem({ ...input, title: 'Hold passed', heldUntil: now - 1_000 }, now - 2_000);
+    const res = await readPlan(w);
+    expect(res.statusCode, res.body).toBe(200);
+    const work = (res.json() as { work: WorkAnswer }).work;
+    if ('unreadable' in work) throw new Error(`work unreadable: ${work.unreadable}`);
+    const t1 = JSON.stringify(work);
+    // The ticket's run is waiting on the item whose hold passed, and not on the one still held.
+    expect(t1).toContain(`"itemIds":[${passed}]`);
+    expect(t1).not.toContain(`${future}]`);
+    expect(future).not.toBe(passed);
+  });
+});
+
+describe('U0 review F3: a done-when line proved by a met checkpoint, through readPlanView', () => {
+  it('the goals\' done-when reaches the view, and its line reads proved once its checkpoint is met', async () => {
+    w = await charWorld();
+    await pinned(w);
+    ok(await planVerb(w, 'prog-a', '', smallPlan([0])), 'put');
+    expect(readPlanView(w.plan, w.coord, 'prog-a').doneWhen).toEqual([{ text: 'the lane records', proved: false }]);
+    ok(await planVerb(w, 'prog-a', '/met', { checkpoint: 'e1-done', evidence: { pr: 12 } }), 'met');
+    expect(readPlanView(w.plan, w.coord, 'prog-a').doneWhen).toEqual([{ text: 'the lane records', proved: true }]);
+  });
+});
