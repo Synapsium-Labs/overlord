@@ -142,6 +142,40 @@ export function planSettings(input: PlanInput): SettingsPlan {
   return { revision: input.live.revision, stale, lines, stepUp: lines.some((l) => l.stepUp && WRITTEN_VERDICTS.has(l.verdict)) };
 }
 
+/** What Apply refuses a whole body for, before any write (plan section 3, the two guards). Only the shared check's
+ *  `revision-missing` alone is its own word; any other problem refuses `bad-document`. A paste is refused `stale` on a
+ *  revision mismatch and `has-refused` while any line is refused; a changes body is never refused whole for a line. */
+export type ApplyRefusal =
+  | { readonly word: 'revision-missing' } | { readonly word: 'bad-document' }
+  | { readonly word: 'stale'; readonly moved: readonly string[] | null } | { readonly word: 'has-refused' };
+
+export function problemsRefusal(problems: readonly { readonly word: string }[]): ApplyRefusal {
+  return problems.length > 0 && problems.every((p) => p.word === 'revision-missing') ? { word: 'revision-missing' } : { word: 'bad-document' };
+}
+
+export function applyRefusal(plan: SettingsPlan, paste: boolean): ApplyRefusal | null {
+  if (!paste) return null;
+  if (plan.stale !== null) return { word: 'stale', moved: plan.stale.moved };
+  return plan.lines.some((l) => l.verdict === 'refused') ? { word: 'has-refused' } : null;
+}
+
+/** One Apply step: a line the writer writes, or one reported as it stands, `do-it-there` as `skipped` with its place. */
+export type ApplyStep =
+  | { readonly kind: 'write'; readonly line: PlanLine }
+  | { readonly kind: 'report'; readonly path: string; readonly outcome: 'skipped' | 'refused' | 'moved'; readonly detail: string | null };
+
+/** The steps in `applyOrder`. */
+export function applySteps(plan: SettingsPlan): readonly ApplyStep[] {
+  return applyOrder(plan).map((line): ApplyStep => {
+    switch (line.verdict) {
+      case 'do-it-there': return { kind: 'report', path: line.path, outcome: 'skipped', detail: line.place === null ? line.why : `set it on ${line.place}` };
+      case 'refused': return { kind: 'report', path: line.path, outcome: 'refused', detail: line.why };
+      case 'moved': return { kind: 'report', path: line.path, outcome: 'moved', detail: line.why };
+      default: return { kind: 'write', line };
+    }
+  });
+}
+
 const catalogueIndex = (path: string): number => {
   const entry = entryFor(path);
   return entry === null ? SETTINGS_CATALOGUE.length : SETTINGS_CATALOGUE.indexOf(entry);

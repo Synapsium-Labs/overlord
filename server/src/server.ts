@@ -92,6 +92,9 @@ import {
 } from './coord/docCommentsStore.js';
 import { registerOverlordActRoutes } from './coord/overlordActRoutes.js';
 import { SettingsSnapshots, registerSettingsRoutes } from './settings/routes.js';
+import { registerSettingsApplyRoutes } from './settings/applyRoutes.js';
+import type { SettingWriter } from './settings/ports.js';
+import { authorityFold } from './coord/overlordAuthority.js';
 import { boxSourceOf, gatherReadings } from './settings/readings.js';
 import { capNow } from './coord/dispatch.js';
 import { actDoorsStoreOf } from './coord/overlordActsStore.js';
@@ -3303,14 +3306,25 @@ export async function buildServer(deps: Deps, bus = new Bus(), watcher?: FleetWa
   // Settings S1 (Task 4): `GET /api/settings`, the settings document, exempt but authenticated; the box keys come through the
   // readings' port, filled from the inventory's held box-settings reads. The snapshots are this server's own (S2's plan reads them).
   const settingsSnapshots = new SettingsSnapshots();
+  const settingsRead = () => gatherReadings({ cfg: deps.cfg, io: deps.io, coord: deps.coord, decisions: deps.decisions?.store,
+    box: boxSourceOf(deps.coord, () => watcher?.boxSettingsHeld()),
+    // The cap now, asked of its one reader with the watcher's host reading and adaptive pass, as the caps view asks it.
+    capNow: deps.coord === undefined ? undefined : ((coord) => () => capNow(coord,
+      watcher === undefined ? undefined : () => watcher.hostMachine(),
+      watcher === undefined ? undefined : () => watcher.adaptiveLanePass()))(deps.coord) });
   registerSettingsRoutes(app, { authEnabled: deps.cfg.authEnabled, sessionAuth, mailToken: () => deps.mailToken ?? null,
-    snapshots: settingsSnapshots,
-    read: () => gatherReadings({ cfg: deps.cfg, io: deps.io, coord: deps.coord, decisions: deps.decisions?.store,
-      box: boxSourceOf(deps.coord, () => watcher?.boxSettingsHeld()),
-      // The cap now, asked of its one reader with the watcher's host reading and adaptive pass, as the caps view asks it.
-      capNow: deps.coord === undefined ? undefined : ((coord) => () => capNow(coord,
-        watcher === undefined ? undefined : () => watcher.hostMachine(),
-        watcher === undefined ? undefined : () => watcher.adaptiveLanePass()))(deps.coord) }) });
+    snapshots: settingsSnapshots, read: settingsRead });
+  // Settings S2 (Task 4): Check and Apply. Each writer wave adds its `registerSettingWriters` line here.
+  const settingWriters = new Map<string, SettingWriter>();
+  registerSettingsApplyRoutes(app, { read: settingsRead, snapshots: settingsSnapshots, writers: settingWriters, gate: accountGate,
+    operator: (a) => identity.operator(a), serial: coordRoutes.serial,
+    // The journal's fold; a journal that cannot be read folds as no record, and each owner's door re-checks it when it writes.
+    authority: () => { const r = deps.overlordAuthority?.readVerified(); return authorityFold(r?.kind === 'records' ? r.records : []); },
+    decisionRows: (row) => {
+      const r = deps.decisions?.store.rowRead(row);
+      return r?.kind === 'row' ? { mode: r.state.mode, ceiling: r.state.ceiling, armedLine: r.state.armedLine, held: r.state.held } : null;
+    },
+    masker: deps.masker ?? SHAPE_ONLY_MASKER });
   registerLabelCardRoutes(app, { gate: accountGate, store: () => (deps.coord ? labelCardStoreOf(deps.coord.db) : undefined),
     messages: () => deps.operatorModel, mail: () => deps.coord, now: () => deps.time.clock.wall() });
   // The kit's six operator doors (Kit W1 A8): the store is coord.db's, the fleet and the launch-profile lane's roles are the watcher's.

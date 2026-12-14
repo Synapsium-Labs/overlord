@@ -842,6 +842,12 @@ while sign-in is dark) consults no box token and is session-gated when armed. Al
   settings CLI will read it cookieless through `ccrc-api` with the box token (its `ccrc-api` row is wave S6's), and with
   sign-in armed a caller holding neither is refused before any read. It writes nothing. It registers from `server/src/settings/routes.ts`, which the census checks against a
   hand-kept `SETTINGS_DOORS` in both directions, outside the coordination-write counts and the lane totals.
+  Check and Apply (wave S2), `POST /api/settings/plan` and `POST /api/settings/apply`, consult no box token and are
+  session-gated when armed, with no EXEMPT row. Check changes nothing and answers while sign-in is dark (D-9656). Apply asks
+  the account gate first, so it refuses `auth-off` dark, re-plans under the coordination serialiser, asks the step-up once
+  when a line asks it, and writes each line through its owner's writer outside the hold. Neither logs or records the pasted
+  text. They register from `server/src/settings/applyRoutes.ts`, which the census reads as a lane source of its own beside
+  the read, in `SETTINGS_DOORS`, outside the coordination-write counts and the lane totals.
   The credential gateway's two doors (Kit W4), `POST /api/gateway/tools` and `POST /api/gateway/call`, are box-token
   machine lanes: a launch's MCP gateway calls them through `ccrc-api` with the box token and its launch credential, each
   checks the token in its own `onRequest` before any body is read, and both sit in `auth/gate.ts`'s EXEMPT table. A

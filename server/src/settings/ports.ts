@@ -6,6 +6,7 @@
 // unchanged; a live value that is no longer the change's `from` is `moved`, checked inside the door's own hold; an owner that
 // could not tell is `unmeasured`, never folded into `refused`. A writer whose act takes the coordination serialiser takes it
 // itself, as its door does, so Apply never nests a hold (the serialiser contract, plan section 3).
+import { SETTINGS_CATALOGUE } from '../../../shared/settingsCatalogue.js';
 import type { ResolvedChange } from '../../../shared/settingsDoc.js';
 import type { RecordedActor } from '../auth/callerIdentity.js';
 import type { OwnerCheck } from './planner.js';
@@ -33,9 +34,16 @@ export interface SettingWriter {
  *  plans as `do-it-there`. */
 export type SettingWriters = ReadonlyMap<string, SettingWriter>;
 
-/** Adds a writer wave's writers to the table. A path registered twice is a programming error, thrown at composition, so two
- *  writers can never race for one key. */
+/** Adds a writer wave's writers to the table. Each path must be a `writable` catalogue entry's own path (its pattern, as
+ *  `accounts.<id>.pool`), so no writer registers a `never` or `read-only` key, a key the catalogue does not name, or one
+ *  instance of a pattern; and a path registered twice is refused, so two writers can never race for one key. Each is a
+ *  programming error, thrown at composition, and nothing is added. */
 export function registerSettingWriters(into: Map<string, SettingWriter>, add: ReadonlyMap<string, SettingWriter>): void {
-  for (const path of add.keys()) if (into.has(path)) throw new Error(`settings writer registered twice: ${path}`);
+  for (const path of add.keys()) {
+    const entry = SETTINGS_CATALOGUE.find((e) => e.path === path);
+    if (entry === undefined) throw new Error(`settings writer for a path the catalogue does not name: ${path}`);
+    if (entry.write !== 'writable') throw new Error(`settings writer for a ${entry.write} entry: ${path}`);
+    if (into.has(path)) throw new Error(`settings writer registered twice: ${path}`);
+  }
   for (const [path, w] of add) into.set(path, w);
 }
