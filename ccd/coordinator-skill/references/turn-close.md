@@ -29,14 +29,16 @@ checked.
 For each programme this session coordinates:
 
 1. **Read the measured state, not memory.** `ccrc-api runs list`, `ccrc-api plan show <slug>` (its work map and its
-   phases), the open items (`ccrc-api items list <slug>`), this session's notes (`ccrc-api card`) and the held mail
+   phases), the open items (`ccrc-api items list <slug> --byId <your id> --byUuid <your uuid>`, which names you as
+   flags), this session's notes (`ccrc-api card`) and the held mail
    (`ccrc-api mail inbox`, run bare: no pipe, no redirect, no head or tail). No client verb reads back the blocks you
    recorded with `ccrc-api calls record`, so keep each one, with its wake, in the thread note of the run or programme
    it holds. Clause 23 already asks for this read after a compaction or a renewal; the check asks for it at every turn
    end.
 2. **Name each open thread** as one of:
    - **moving**: a run of the programme that was dispatched, or whose worker's own work moved, within the last 30
-     minutes, whose worker is inside a turn, or that stands at `merging` or `closing`;
+     minutes, whose worker is inside a turn that began under 2 hours ago, or that stands at `merging` or `closing`; a
+     turn older than that counts for nothing, and the run reads still;
    - **parked**: an owner that waits on something named;
    - **ready**: a ticket of kind `work`, `task` or `bug` that the current phase lists, in a live epic, that the work
      map reads `not-started`, held by no open run, whose last run did not fail, not carried out of the phase and, once

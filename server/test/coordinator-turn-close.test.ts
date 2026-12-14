@@ -36,6 +36,10 @@ describe('references/turn-close.md: the check (spec §5.2)', () => {
     expect(t).toContain('1. **Read the measured state, not memory.**');
     expect(t).toContain('`ccrc-api runs list`');
     expect(t).toContain('`ccrc-api plan show <slug>`');
+    // The items list row names its caller in the query, as flags (ccd/ccrc-api's `items.list` row); without them the
+    // route answers 400 (review 5929, F1).
+    expect(t).toContain('`ccrc-api items list <slug> --byId <your id> --byUuid <your uuid>`');
+    expect(t).not.toContain('`ccrc-api items list <slug>`');
     expect(t).toContain('2. **Name each open thread** as one of:');
     for (const word of ['**moving**', '**parked**', '**ready**']) expect(t).toContain(word);
     expect(t).toContain('3. **For each ready step, do exactly one:**');
@@ -46,7 +50,9 @@ describe('references/turn-close.md: the check (spec §5.2)', () => {
 
   it('reads moving by all of Table 2\'s facts and hedges the block in ready (review 5919, F3 and F4)', () => {
     const t = turnClose();
-    expect(t).toContain('**moving**: a run of the programme that was dispatched, or whose worker\'s own work moved, within the last 30 minutes, whose worker is inside a turn, or that stands at `merging` or `closing`;');
+    // A turn counts only under the spec's ceiling (UNATTENDED_TURN_CEILING_MS, 2 hours; §3.5, case C29b): past it the
+    // run reads still (review 5929, F2).
+    expect(t).toContain('**moving**: a run of the programme that was dispatched, or whose worker\'s own work moved, within the last 30 minutes, whose worker is inside a turn that began under 2 hours ago, or that stands at `merging` or `closing`;');
     expect(t).toContain('not carried out of the phase and, once the call record takes a ticket, named by no live block,');
   });
 
@@ -191,10 +197,4 @@ describe('clauses 7 and 19 in the same bytes (Q3, option C; spec Table 6b)', () 
     expect(statSync(path.join(skillDir, 'SKILL.md')).size).toBe(25825);
   });
 
-  it('the two rewordings are byte for byte neutral against the wording they replace', () => {
-    const bytes = (s: string): number => Buffer.byteLength(s, 'utf8');
-    expect(bytes('This session never polls. It ends a turn once no ready step waits on it; mail wakes it.'))
-      .toBe(bytes('This session does not poll in a loop. After a dispatch it ends its turn; mail wakes it.'));
-    expect(bytes('it dispatches each ready step and wakes on mail')).toBe(bytes('it dispatches, ends its turn, and wakes on mail'));
-  });
 });

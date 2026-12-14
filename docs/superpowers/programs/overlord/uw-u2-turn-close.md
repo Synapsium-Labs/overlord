@@ -30,7 +30,11 @@ below.
   - The routing matrix's coordinator row and its second home in `2026-09-14-effort-model-routing-design.md` changed
     in the same commit, and they stay byte for byte identical.
 - **Pins.**
-  - The new `server/test/coordinator-turn-close.test.ts` was written red first: 19 failures before any text existed.
+  - The new `server/test/coordinator-turn-close.test.ts` was written red first. The first note claimed 19 failures,
+    which was wrong: review 5929 measured 17 of 18 cases failing at 8c6e3f71f0 and 18 of 19 at 7edecac591, because the
+    byte-neutral case compared typed literals and never went red (F5). Fix round 2 removed that case (F4). Measured
+    after fix round 2: the file's 20 cases, run against the base tree's text (605f42e237, extracted into scratch), fail
+    20 of 20.
   - In `coordinator-skill.test.ts`, exactly three pinned texts moved: the clause 7 and clause 19 literals in
     `CONTRACT`, and the third clause-19 `toContain`.
 
@@ -68,6 +72,30 @@ below.
   and the `resume` field in `turn-close.md` only. §8 now lists a revive, a renewal's first prompt or a compaction as
   what starts a resumed coordinator, says the post-probe wake will start one once it lands, and reads the `resume`
   field "once the note carries one". M1 and M2 should drop these hedges when they land.
+- **The items read takes the caller's identity as flags (review 5929, F1).** The `items.list` row of `ccd/ccrc-api`
+  names its caller in the query, as `--byId` and `--byUuid` flags, and the route answers 400 without them. Step 1 now
+  writes `ccrc-api items list <slug> --byId <your id> --byUuid <your uuid>`, and a pin fails if the flags are missing.
+- **A turn counts as moving only under the 2-hour ceiling (review 5929, F2).** Spec Table 2 (§3.5, case C29b) counts a
+  turn in progress only while it is under `UNATTENDED_TURN_CEILING_MS`. Step 2's **moving** now says "inside a turn that
+  began under 2 hours ago", and that an older turn counts for nothing. The Table 2 pin holds the ceiling.
+- **The exact size is the byte-neutral guard (review 5929, F4).** The case that compared the old and new wordings'
+  byte lengths read no file, so fix round 2 removed it. What holds byte neutrality is the new suite's exact
+  `SKILL.md` size check (25,825 bytes) and `skill-size-ratchet.test.ts`, which reds on a one-byte mutant.
+- **The third clause-19 pin reads `skillFile` (review 5929, F3).** Fix round 1 pointed it at `skill`, which is
+  `SKILL.md` joined with the procedure sections. Fix round 2 reads `SKILL.md` alone, and the clause-19 mutant still
+  reds it.
+
+## Known limits
+
+- **The ready summary is not the whole of spec §3.1 (review 5929, F6).** Step 2's **ready** leaves out §3.1's
+  "planned by the coordinator" condition (source `plan`, or the phase names the ticket by its own key). It also leaves
+  out the automatic-ticket, started-elsewhere, upkeep-epic and fleet-ticket exclusions. It ends by pointing at the spec,
+  which the installed skill does not carry. A coordinator that reads only the reference could therefore count a
+  worker-filed ticket under a whole-epic phase reference as ready. Once the server's ready list lands, it is the reader
+  of record.
+- **Two type checks stay unmeasured in the review's session (review 5929, F7).** In the test slice,
+  `typecheck-tests.test.ts` cannot load the PWA package's compiler. The tests' own type check was killed there by the
+  slice's memory cap. In this worker's session that type check ran clean, and the PR's checks are the arbiter.
 
 ## Mutants
 
@@ -86,6 +114,10 @@ copy, checked with `cmp` and its sha256. All were killed:
   294 skipped).
 - **Fix round 1's pins.** Both new cases were red first against the first push's text: the `resume.md` §8 later-wave
   case and the moving-and-ready case (2 failed, 19 passed).
+- **Fix round 2's pins.** The extended pins were red first against fix round 1's text (2 failed, 18 passed). The
+  five-steps case failed on the missing `--byId`/`--byUuid` flags, and the Table 2 case on the missing 2-hour ceiling.
+  With clause 19's old part put back, the third pin, now reading `skillFile`, still reds (1 failed, 294 skipped). After
+  restoring, `SKILL.md` matched its saved copy with `cmp` and had the same sha256.
 - **The routing matrix.** Putting its old sentence back reds the new reference pin and the two-homes pin.
 - **The routing spec.** Its row left unedited reds `routing-references.test.ts`'s "one table, two homes".
 - **The installer.** The `REQUIRED_REFS` entry removed reds `wrapper-roster-fixture.test.ts`'s I8.

@@ -622,8 +622,9 @@ describe('the coordinator skill: clause 19, workflows are not a default (operato
   });
 
   it('never holds the turn open on its own children, and cites the hold mechanism in one sentence', () => {
-    // Read from SKILL.md itself, not the CONTRACT literal, so putting clause 19's old part back reds it (review 5919, F2).
-    expect(skill).toContain('never holds its turn open on anything that waits for its own children: it dispatches each ready step and wakes on mail');
+    // Read from SKILL.md alone (skillFile), not the CONTRACT literal, so putting clause 19's old part back reds it
+    // (review 5919, F2; review 5929, F3).
+    expect(skillFile).toContain('never holds its turn open on anything that waits for its own children: it dispatches each ready step and wakes on mail');
     expect(CLAUSE_19).toContain('Mail to a coordinator is held while it reads busy or waiting');
     // The public repo carries the mechanism, never a session, host or account name.
     expect(CLAUSE_19).not.toMatch(/ccrc-pwa-|quiet-|calm-|clear-mesa|bright-delta/);
