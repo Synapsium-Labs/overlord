@@ -82,7 +82,7 @@ of evidence the server reads the PR phase it already measured and accepts the re
 `raisedBy: 'ccrc'`, `kind: 'decide'`, `options` the gate's outcomes in the flow's order, `title`
 `<gate title> (<programme>)`, `why` naming the flow, version and the step, `how` one line per outcome naming the block it
 leads to plus `ccrc records your choice on the Flows page and tells the coordinator.`, `neededBy: 'soon'`, no action (an
-action blocks the tick), `operatorClass: 'O8'` (a choice the operator reserved, by writing the gate into the flow) with
+action blocks the tick), `operatorClass: 'O8'` (the operator kept this call for themselves by writing the gate into the flow) with
 `classProof` `flow <id> v<version> step <block>`. A decide item must carry a recommendation (`recommendationOf`):
 `recommended: 0`, `recommendedWhy: 'Listed first in the flow; ccrc does not judge this step, you do.'` (ruling 1 of mail
 62719). The `classProof` follows the server-raise precedent (`linear/rolloutPolicy.ts#rolloutSummaryInput`: O8 with a
@@ -327,7 +327,7 @@ touched by this plan. Every other path above is claimed before its first edit.
 - **D-9710:** an approval gate reached only from a protocol step is never raised by the engine; a PR-state gate is passed by
   the coordinator reporting it, checked against the measured phase. Spec §5 does not say how a gate is reached.
 - **D-9711:** a PR-state gate naming `open` passes on a measured `open` or `draft`; `merged` passes on `merged` only.
-- **D-9712:** the approval item is a decide item of class O8 (a choice the operator reserved), its options the gate's
+- **D-9712:** the approval item is a decide item of class O8 (the operator kept the call), its options the gate's
   outcomes in the flow's order, its recommendation the first outcome with the reason that ccrc does not judge the step; a
   gate with one outcome raises a `do` item of class O8 instead, whose tick passes that outcome.
 - **D-9713:** one open approval item per programme and gate; a second report into the gate while one is open or checking is
