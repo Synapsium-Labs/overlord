@@ -12,8 +12,11 @@ import path from 'node:path';
 import { makePaneScopeBox, CAP, SLICE } from './paneScopeFixture.js';
 
 // The built-in values (effortless install wave 2): what the cap sets when the settings library is absent or a setting is unusable.
+// The task cap is CCRC_PANE_SCOPE_TASKS_MAX, built-in 1024 (it was a fixed 4096).
 const DEFAULTS = { high: '8G', max: '12G', swap: '2G' };
-const setOf = (v: { high: string; max: string; swap: string }): string => `MemoryHigh=${v.high} MemoryMax=${v.max} MemorySwapMax=${v.swap} TasksMax=4096`;
+const TASKS_DEFAULT = '1024';
+const setOf = (v: { high: string; max: string; swap: string; tasks?: string }): string =>
+  `MemoryHigh=${v.high} MemoryMax=${v.max} MemorySwapMax=${v.swap} TasksMax=${v.tasks ?? TASKS_DEFAULT}`;
 const SET = setOf(DEFAULTS);
 const LIST = '--user list-units --no-legend tmux-spawn-*.scope';
 const show = (u: string): string => `--user show ${u} -p MemoryMax --value`;
@@ -253,6 +256,50 @@ describe('the cap reads its three limits through the installed settings library 
     plant('sized.env', SIZED);
     const { set: s, r } = tick();
     expect(s).toBe(setWith(unitName(1), SET));
+    expect(r).toEqual(SILENT_ONE);
+  });
+
+  // The task cap (CCRC_PANE_SCOPE_TASKS_MAX): read like the memory limits, checked by its own `_pane_tasks_ok`, never sized.
+  it('K20 a ccrc.env task cap is set, beside the sized memory limits', () => {
+    installLibrary();
+    plant('sized.env', SIZED);
+    plant('ccrc.env', 'CCRC_PANE_SCOPE_TASKS_MAX=512\n');
+    const { set: s, r } = tick();
+    expect(s).toBe(setWith(unitName(1), setOf({ high: '1G', max: '2G', swap: '512M', tasks: '512' })));
+    expect(r).toEqual(SILENT_ONE);
+  });
+
+  it.each(['63', '65537', '1k', 'infinity', '0', '01024'])('K21 a task cap its check refuses (%s) keeps the built-in 1024 and no other value changes', (v) => {
+    installLibrary();
+    plant('sized.env', SIZED);
+    plant('ccrc.env', `CCRC_PANE_SCOPE_TASKS_MAX=${v}\n`);
+    const { set: s, r } = tick();
+    expect(s).toBe(setWith(unitName(1), SIZED_SET));
+    expect(r).toEqual(SILENT_ONE);
+  });
+
+  it('K21 the bounds are taken: 64 and 65536', () => {
+    installLibrary();
+    plant('ccrc.env', 'CCRC_PANE_SCOPE_TASKS_MAX=64\n');
+    expect(tick().set).toBe(setWith(unitName(1), setOf({ ...DEFAULTS, tasks: '64' })));
+    box.clearCalls();
+    plant('ccrc.env', 'CCRC_PANE_SCOPE_TASKS_MAX=65536\n');
+    const u = unitName(2); listLine(`  ${u} loaded active running tmux child pane`);
+    box.runScript(CAP, {});
+    expect(calls().find((c) => c.startsWith(`--user set-property --runtime ${u} `))).toBe(setWith(u, setOf({ ...DEFAULTS, tasks: '65536' })));
+  });
+
+  it('K22 a library from before the task cap (no _pane_tasks_ok) keeps the built-in 1024, even with a value set, and still reads the memory limits', () => {
+    fs.mkdirSync(path.dirname(LIB_DEST()), { recursive: true });
+    const text = fs.readFileSync(path.join(REPO, 'ccd', 'lib', 'ccrc-settings.sh'), 'utf8');
+    const old = text.replace(/^_pane_tasks_ok\(\) \{[^\n]*\n[\s\S]*?\n\}\n/m, '');
+    expect(old).not.toContain('_pane_tasks_ok() {');
+    expect(old).toContain('_slice_limit_ok() {');
+    fs.writeFileSync(LIB_DEST(), old);
+    plant('sized.env', SIZED);
+    plant('ccrc.env', 'CCRC_PANE_SCOPE_TASKS_MAX=512\n');
+    const { set: s, r } = tick();
+    expect(s).toBe(setWith(unitName(1), SIZED_SET));
     expect(r).toEqual(SILENT_ONE);
   });
 
