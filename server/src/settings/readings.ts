@@ -116,8 +116,11 @@ export async function gatherReadings(d: SettingsReadDeps): Promise<SettingsReadi
 
   // Boxes: each node's role and box keys; the measured layer beside the session slice.
   const listed = d.box.nodes();
-  if (!listed.ok) unlisted.push({ keys: ['boxes'], why: listed.why });
-  else {
+  if (!listed.ok) {
+    // The per-node collections under `retiring` and `measured` are as unmeasured as the boxes, never dropped, under the
+    // placeholder key as the Linear slots' stand-in is (review 5961's F9, S1's F11).
+    for (const keys of [['boxes'], ['retiring', '<node>'], ['measured', '<node>']]) unlisted.push({ keys, why: listed.why });
+  } else {
     const boxEntries = SETTINGS_CATALOGUE.filter((e): e is SettingEntry & { box: string } => e.box !== undefined);
     for (const n of listed.nodes) {
       put(['boxes', n.nodeId, 'role'], n.role === null ? bad('this node\'s role is not recorded') : val(n.role));

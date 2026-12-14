@@ -3,7 +3,7 @@
 // imports nothing outside `shared/` and no `node:*` module. The check never echoes a value: a problem names a path and a
 // word, and its line and column in the text, never what the text held there.
 import { BOX_SETTING_VALUE_SHAPE, credentialMaskSource, isReleaseTag } from './api.js';
-import { redactCount } from './redact.js';
+import { EGRESS_MASK, redactCount } from './redact.js';
 import { POOL_NAME_RE } from './roster.js';
 import {
   SETTING_SECTIONS, UNREADABLE, entryFor, isEntryPrefix, wordsOf, type SettingClass, type SettingEntry,
@@ -21,11 +21,22 @@ export type SettingsDocument = { version: 1; revision: string } & Record<Setting
 export type SettingsPaste = { version: 1; revision: string } & Partial<Record<SettingSection, unknown>>;
 /** A changes file (S8's item, S9's console-side lines): no revision; each change guarded by its own `from`. */
 export type SettingsChanges = { version: 1; changes: readonly Change[] };
-export type DocProblemWord = 'not-json' | 'version' | 'revision-missing' | 'unknown-key' | 'bad-value' | 'secret-value' | 'secret-shape';
+/** `too-large` (D-9689): a text longer than `SETTINGS_DOC_MAX_CHARS`, or a value nested deeper than `SETTINGS_DOC_MAX_DEPTH`,
+ *  refused before the check walks it (review 5961's F10). */
+export type DocProblemWord = 'not-json' | 'version' | 'revision-missing' | 'unknown-key' | 'bad-value' | 'secret-value' | 'secret-shape'
+  | 'too-large';
 const DOC_PROBLEM_WORD_MAP: Record<DocProblemWord, true> = {
   'not-json': true, version: true, 'revision-missing': true, 'unknown-key': true, 'bad-value': true, 'secret-value': true,
-  'secret-shape': true,
+  'secret-shape': true, 'too-large': true,
 };
+/** The longest text the check reads. A whole export of a large fleet is a few tens of kilobytes; the cap bounds the scan's
+ *  work on the browser's main thread and the server's event loop (review 5961's F10). */
+export const SETTINGS_DOC_MAX_CHARS = 256 * 1024;
+/** The deepest a paste may nest, counted in keys from the top. No catalogue path is more than four keys, and no value kind
+ *  nests more than one level below its entry (review 5961's F10). */
+export const SETTINGS_DOC_MAX_DEPTH = 12;
+/** An export's revision: 8 lowercase hex (`server/src/settings/revision.ts`). */
+const REVISION_SHAPE = /^[0-9a-f]{8}$/;
 export const DOC_PROBLEM_WORDS: readonly DocProblemWord[] = Object.keys(DOC_PROBLEM_WORD_MAP) as DocProblemWord[];
 export interface DocProblem { readonly path: string; readonly word: DocProblemWord; readonly at?: { line: number; column: number } }
 export interface Change { readonly path: string; readonly from: unknown; readonly to: unknown }   // `to` may be `null`: back to the default
@@ -170,14 +181,76 @@ const SHAPES = { genericSk: credentialMaskSource('genericSk'), jwt: credentialMa
  *  `docs` (URL userinfo, query tokens, GitHub and Linear keys, Authorization headers) and `linear-egress` (PEM private-key
  *  blocks, JWTs, the known and generic `sk-` tokens, header and bearer values, secret assignments). */
 const holdsSecret = (s: string): boolean => redactCount('docs', s).masked > 0 || redactCount('linear-egress', s, SHAPES).masked > 0;
-/** A path with whatever either profile counts as a secret masked out, before a problem names it: a key the check refuses
- *  is the person's own text, and a problem never echoes a secret. */
-const maskedPath = (p: string): string => redactCount('docs', redactCount('linear-egress', p, SHAPES).text).text;
-/** Whether a key the paste descends into holds a secret: the key itself, or the path it ends, which holds a JWT spread
- *  over nested keys with its dots (review 5959's F1). A project name, an account id or a node is only ever a key. */
-const keyHoldsSecret = (key: string, path: string): boolean => holdsSecret(key) || holdsSecret(path);
-/** Whether a change's path holds a secret, whole or in one segment (review 5959's F1). */
+/** `s` with whatever either profile counts as a secret masked out. */
+const maskText = (s: string): string => redactCount('docs', redactCount('linear-egress', s, SHAPES).text).text;
+/**
+ * A path with whatever either profile counts as a secret masked out, before a problem names it: a key the check refuses
+ * is the person's own text, and a problem never echoes a secret. It fails closed: the path is cut at the first segment
+ * the masker counts, which becomes one mask, and when only a run of segments counts (a JWT spread over keys), at the
+ * start of the shortest such run that ends the path; then what is left is masked whole. Masking a segment in place left
+ * part of a secret that spans a dot (`https://@a.b@host`), and `url-userinfo` refuses a dot before a URL, so a userinfo
+ * that starts with `@` is counted in its segment alone and not in the dotted path (review 5961's F1). A secret that ends
+ * before the cut stays whole, so the last pass finds it. The path is at most `SETTINGS_DOC_MAX_DEPTH` keys.
+ */
+const maskedPath = (p: string): string => {
+  const segs = p.split('.');
+  let cut = segs.findIndex(holdsSecret);
+  if (cut < 0 && holdsSecret(p)) {
+    cut = 0;
+    for (let s = segs.length - 2; s > 0; s--) if (holdsSecret(segs.slice(s).join('.'))) { cut = s; break; }
+  }
+  return maskText(cut < 0 ? p : [...segs.slice(0, cut), EGRESS_MASK].join('.'));
+};
+/** Whether a path holds a secret, whole or in one segment (review 5959's F1, review 5961's F1). */
 const pathHoldsSecret = (p: string): boolean => holdsSecret(p) || p.split('.').some(holdsSecret);
+/** Whether a key the paste descends into holds a secret: the key itself, which may hold a dot a secret spans; or the path it
+ *  ends, whole (a JWT spread over nested keys with its dots, review 5959's F1) and by segment (a userinfo that starts with
+ *  `@` in a key that holds a dot, review 5961's F1). A project name, an account id or a node is only ever a key. */
+const keyHoldsSecret = (key: string, path: string): boolean => holdsSecret(key) || pathHoldsSecret(path);
+
+/** What a key the live document holds is scanned as (review 5961's F2). The live document is the server's own text: an id
+ *  the roster accepts, such as an `npm_` or `pypi-` name, may look like a token prefix to the masker, and its export must
+ *  round-trip. A key no live document holds is scanned as written. */
+const HELD = 'held';
+const childOf = (node: unknown, key: string): unknown => (isObj(node) && Object.hasOwn(node, key) ? node[key] : undefined);
+
+/**
+ * The value at a dotted path of a document, matching keys that hold dots (an account, a project or a decision row may):
+ * the live value a paste's dotted key or a change's path names (round 2's F10). `undefined` when the document holds none.
+ */
+export function liveValueAt(root: unknown, path: string): unknown {
+  if (!isObj(root)) return undefined;
+  if (Object.hasOwn(root, path)) return root[path];
+  for (const k of Object.keys(root)) {
+    if (!path.startsWith(`${k}.`)) continue;
+    const v = liveValueAt(root[k], path.slice(k.length + 1));
+    if (v !== undefined) return v;
+  }
+  return undefined;
+}
+
+/** A change's path as the scan reads it: the key that fills its entry's placeholder is `HELD` when the live document holds
+ *  it (review 5961's F2), else the path as written. */
+function changeScanPath(path: string, entry: SettingEntry | null, live: SettingsDocument | undefined): string {
+  if (live === undefined || entry === null) return path;
+  const m = /<(?:node|id|name|row)>/.exec(entry.path);
+  if (m === null) return path;
+  const prefix = entry.path.slice(0, m.index);
+  const suffix = entry.path.slice(m.index + m[0].length);
+  if (path.length <= prefix.length + suffix.length || !path.startsWith(prefix) || !path.endsWith(suffix)) return path;
+  const filled = path.slice(prefix.length, path.length - suffix.length);
+  return liveValueAt(live, `${prefix}${filled}`) === undefined ? path : `${prefix}${HELD}${suffix}`;
+}
+
+/** The first path, as keys, at which a value nests past `SETTINGS_DOC_MAX_DEPTH`; or null. Its recursion stops at the cap. */
+function tooDeep(v: unknown, keys: readonly string[]): readonly string[] | null {
+  const container = isObj(v) || Array.isArray(v);
+  if (!container) return null;
+  if (keys.length >= SETTINGS_DOC_MAX_DEPTH) return keys;
+  const entries: [string, unknown][] = Array.isArray(v) ? v.map((x, n) => [String(n), x]) : Object.entries(v as Obj);
+  for (const [k, x] of entries) { const hit = tooDeep(x, [...keys, k]); if (hit !== null) return hit; }
+  return null;
+}
 
 /** The first string under `v` (itself included) that the shared masker counts as a secret, as a path suffix; or null. */
 function secretUnder(v: unknown, at: string): string | null {
@@ -188,7 +261,9 @@ function secretUnder(v: unknown, at: string): string | null {
   }
   if (isObj(v)) {
     for (const key of Object.keys(v)) {
-      if (holdsSecret(key)) return at;
+      // The key alone, and the path it ends: a JWT spread over nested keys below a catalogue leaf (review 5961's F3). The
+      // problem names that whole path, which `maskedPath` masks (a JWT needs its last dot, so the path above it holds none).
+      if (holdsSecret(key) || holdsSecret(`${at}.${key}`)) return `${at}.${key}`;
       const hit = secretUnder(v[key], `${at}.${key}`);
       if (hit !== null) return hit;
     }
@@ -196,9 +271,10 @@ function secretUnder(v: unknown, at: string): string | null {
   return null;
 }
 
-/** The problem one value of one entry has, or null. */
-function valueProblem(entry: SettingEntry, path: string, v: unknown): { path: string; word: DocProblemWord } | null {
-  const secret = secretUnder(v, path);
+/** The problem one value of one entry has, or null. `liveV` is the live document's value at that path, when the check was
+ *  given one: a value equal to it is the server's own text, and is not scanned (review 5961's F2). */
+function valueProblem(entry: SettingEntry, path: string, v: unknown, liveV: unknown): { path: string; word: DocProblemWord } | null {
+  const secret = liveV !== undefined && sameJson(v, liveV) ? null : secretUnder(v, path);
   if (secret !== null) return { path: secret, word: 'secret-shape' };
   // An export's pointer, a stop and a measured value are ignored by Apply, so whatever they hold is accepted.
   if (entry.write === 'read-only' || entry.value.kind === 'elsewhere') return null;
@@ -210,39 +286,56 @@ function valueProblem(entry: SettingEntry, path: string, v: unknown): { path: st
   return fits(entry, v) ? null : { path, word: 'bad-value' };
 }
 
-/** Walks one subtree of a paste, collecting each leaf's problem. A leaf is the first path the catalogue names. */
-function walk(path: string, v: unknown, problems: { path: string; word: DocProblemWord }[]): void {
+/** Walks one subtree of a paste, collecting each leaf's problem. A leaf is the first path the catalogue names. `scan` is the
+ *  path as the secret scan reads it, a key the live document holds standing as `HELD`; `liveNode` is the live document's
+ *  subtree at the same place, or undefined. */
+function walk(keys: readonly string[], scan: readonly string[], v: unknown, liveNode: unknown,
+  problems: { path: string; word: DocProblemWord }[]): void {
+  const path = keys.join('.');
   const entry = entryFor(path);
   if (entry !== null) {
-    const p = valueProblem(entry, path, v);
+    const p = valueProblem(entry, path, v, liveNode);
     if (p !== null) problems.push(p);
     return;
   }
   if (isUnreadableMark(v)) { problems.push({ path, word: 'bad-value' }); return; }
   // An object at a path with no entries beneath it is an unknown key even when it is empty (review 5952's F12).
   if (!isObj(v) || (Object.keys(v).length === 0 && !isEntryPrefix(path))) {
-    const secret = secretUnder(v, path);
+    const secret = liveNode !== undefined && sameJson(v, liveNode) ? null : secretUnder(v, path);
     problems.push({ path: secret ?? path, word: secret !== null ? 'secret-shape' : 'unknown-key' });
     return;
   }
   for (const key of Object.keys(v)) {
     // Each key is scanned before the check descends into it: one holding a secret is refused whole, and the problem names
-    // its path with the secret masked out, never the key (review 5959's F1).
-    if (keyHoldsSecret(key, `${path}.${key}`)) { problems.push({ path: `${path}.${key}`, word: 'secret-shape' }); continue; }
-    walk(`${path}.${key}`, v[key], problems);
+    // its path with the secret masked out, never the key (review 5959's F1). A key the live document holds is not
+    // (review 5961's F2).
+    const liveChild = childOf(liveNode, key);
+    const scanned = [...scan, liveChild === undefined ? key : HELD];
+    if (liveChild === undefined && keyHoldsSecret(key, scanned.join('.'))) {
+      problems.push({ path: `${path}.${key}`, word: 'secret-shape' });
+      continue;
+    }
+    walk([...keys, key], scanned, v[key], liveChild, problems);
   }
 }
 
 /**
  * The browser's check and the server's first check: JSON, `version`, a paste's `revision` (`revision-missing`), every key
  * known to the catalogue, each value's shape, `{"unreadable":true}` refused in a paste, `secrets.*` status only, and no
- * key or string the shared masker (`redactCount`, its `docs` and `linear-egress` profiles) counts as a secret: every key
- * before the check descends into it, a change's path (whole and by segment) and its `from`, and the paste's `revision`
- * (review 5959's F1, F2). Each problem carries its line and column, and its path with any secret masked out. It never
+ * key or string the shared masker (`redactCount`, its `docs` and `linear-egress` profiles) counts as a secret: every key,
+ * the top-level ones included, before the check descends into it, a change's path (whole and by segment) and its `from`,
+ * and the paste's `revision`, which must then be 8 hex (review 5959's F1, F2; review 5961's F1, F4, F11). A text longer
+ * than `SETTINGS_DOC_MAX_CHARS`, or nested deeper than `SETTINGS_DOC_MAX_DEPTH`, is refused `too-large` before it is
+ * walked (review 5961's F10). Each problem carries its line and column, and its path with any secret masked out. It never
  * echoes a value.
+ *
+ * `live`, when given, is the document the paste is checked against (the export the editor loaded, or the server's live
+ * one): a key it holds at the same place, and a value equal to its own, are the server's text and are not scanned for a
+ * secret, so an export round-trips whatever its ids look like (review 5961's F2). Without it every key is scanned.
  */
-export function checkDocumentText(text: string):
+export function checkDocumentText(text: string, live?: SettingsDocument):
   { ok: true; paste: SettingsPaste } | { ok: true; changes: SettingsChanges } | { ok: false; problems: DocProblem[] } {
+  if (text.length > SETTINGS_DOC_MAX_CHARS) return { ok: false, problems: [{ path: '', word: 'too-large', at: { line: 1, column: 1 } }] };
   let doc: unknown;
   try {
     doc = JSON.parse(text);
@@ -251,6 +344,12 @@ export function checkDocumentText(text: string):
   }
   const found: { path: string; word: DocProblemWord }[] = [];
   if (!isObj(doc)) return { ok: false, problems: [{ path: '', word: 'not-json', at: { line: 1, column: 1 } }] };
+  // Depth before anything walks the document: the walks below, and the locator, recurse once per level (review 5961's F10).
+  // The problem has no line and column, because finding one would walk the text as deep as it nests.
+  const deep = tooDeep(doc, []);
+  if (deep !== null) return { ok: false, problems: [{ path: maskedPath(deep.join('.')), word: 'too-large' }] };
+  /** A top-level key that is not one this form names: `secret-shape` when it holds a secret, else `unknown-key` (F4). */
+  const unknownTop = (key: string): void => { found.push({ path: key, word: holdsSecret(key) ? 'secret-shape' : 'unknown-key' }); };
   if (doc['version'] !== SETTINGS_DOC_VERSION) found.push({ path: 'version', word: 'version' });
   if (Object.hasOwn(doc, 'changes')) {
     const changes = doc['changes'];
@@ -262,26 +361,31 @@ export function checkDocumentText(text: string):
           found.push({ path: `changes.${n}`, word: 'bad-value' });
           return;
         }
-        // A change's path is the person's text as much as its values, scanned before the catalogue is asked (review 5959's F1).
-        if (pathHoldsSecret(c['path'])) { found.push({ path: c['path'], word: 'secret-shape' }); return; }
+        // A change's path is the person's text as much as its values, scanned before anything else is decided about it
+        // (review 5959's F1); a key the live document holds at its placeholder is not (review 5961's F2).
         const entry = entryFor(c['path']);
+        if (pathHoldsSecret(changeScanPath(c['path'], entry, live))) { found.push({ path: c['path'], word: 'secret-shape' }); return; }
         if (entry === null) { found.push({ path: c['path'], word: 'unknown-key' }); return; }
+        const liveV = live === undefined ? undefined : liveValueAt(live, c['path']);
         // A change's `from` is the person's text as much as its `to` (review 5952's F4).
-        const fromSecret = secretUnder(c['from'], c['path']);
+        const fromSecret = liveV !== undefined && sameJson(c['from'], liveV) ? null : secretUnder(c['from'], c['path']);
         if (fromSecret !== null) { found.push({ path: fromSecret, word: 'secret-shape' }); return; }
-        const p = valueProblem(entry, c['path'], c['to']);
+        const p = valueProblem(entry, c['path'], c['to'], liveV);
         if (p !== null) found.push(p);
       });
     }
-    for (const key of Object.keys(doc)) if (key !== 'version' && key !== 'changes') found.push({ path: key, word: 'unknown-key' });
+    for (const key of Object.keys(doc)) if (key !== 'version' && key !== 'changes') unknownTop(key);
   } else {
-    if (typeof doc['revision'] !== 'string' || doc['revision'] === '') found.push({ path: 'revision', word: 'revision-missing' });
-    // The revision is scanned as any other string; its shape is S2's to check (review 5959's F2).
-    else if (secretUnder(doc['revision'], 'revision') !== null) found.push({ path: 'revision', word: 'secret-shape' });
+    const revision = doc['revision'];
+    if (typeof revision !== 'string' || revision === '') found.push({ path: 'revision', word: 'revision-missing' });
+    // The revision is scanned as any other string (review 5959's F2), then held to its shape before anything echoes it
+    // (review 5961's F11).
+    else if (secretUnder(revision, 'revision') !== null) found.push({ path: 'revision', word: 'secret-shape' });
+    else if (!REVISION_SHAPE.test(revision)) found.push({ path: 'revision', word: 'bad-value' });
     for (const key of Object.keys(doc)) {
       if (key === 'version' || key === 'revision') continue;
-      if (!(SETTING_SECTIONS as readonly string[]).includes(key)) { found.push({ path: key, word: 'unknown-key' }); continue; }
-      walk(key, doc[key], found);
+      if (!(SETTING_SECTIONS as readonly string[]).includes(key)) { unknownTop(key); continue; }
+      walk([key], [key], doc[key], childOf(live, key), found);
     }
   }
   if (found.length > 0) {
@@ -314,26 +418,34 @@ const valueAt = (root: unknown, keys: readonly string[]): unknown => {
  * The changes a paste asks for: each leaf present in the paste and different from the live document, in the paste's own
  * order. Stops, measured values and read-only rows are skipped, and so is an `elsewhere` pointer pasted back unchanged; a
  * test box key pasted anywhere is a change at its own path, which the catalogue answers with the Test box pointer (F3 (v)).
- * `from` is the live document's value at that path, `null` where it holds none.
+ * `from` is the live document's value at that path, `null` where it holds none; a dotted key on the paste side is matched
+ * against the live document's own keys, so it plans the true `from` (round 2's F10).
  */
 export function changesOf(live: SettingsDocument, paste: SettingsPaste): Change[] {
   const out: Change[] = [];
-  const visit = (keys: string[], v: unknown): void => {
+  const visit = (keys: string[], scan: string[], v: unknown, liveNode: unknown): void => {
     const path = keys.join('.');
     const entry = keys.length > 1 ? entryFor(path) : null;
     if (entry !== null) {
       if (entry.write === 'read-only') return;
-      const from = valueAt(live, keys);
+      const exact = valueAt(live, keys);
+      const from = exact !== undefined ? exact : liveValueAt(live, path);
       if (!sameJson(v, from)) out.push({ path, from: from === undefined ? null : from, to: v });
       return;
     }
     // A key holding a secret, which the check refuses (`secret-shape`), is never descended into: no path this returns
-    // carries a secret whole (review 5959's F1).
-    if (isObj(v)) for (const k of Object.keys(v)) if (!keyHoldsSecret(k, `${path}.${k}`)) visit([...keys, k], v[k]);
+    // carries a secret whole (review 5959's F1). A key the live document holds is its own text (review 5961's F2).
+    if (!isObj(v)) return;
+    for (const k of Object.keys(v)) {
+      const liveChild = childOf(liveNode, k);
+      const scanned = [...scan, liveChild === undefined ? k : HELD];
+      if (liveChild === undefined && keyHoldsSecret(k, scanned.join('.'))) continue;
+      visit([...keys, k], scanned, v[k], liveChild);
+    }
   };
   for (const section of SETTING_SECTIONS) {
     if (!Object.hasOwn(paste, section)) continue;
-    visit([section], paste[section]);
+    visit([section], [section], paste[section], childOf(live, section));
   }
   return out;
 }

@@ -3,7 +3,7 @@
 // this repository is public.
 import { describe, it, expect } from 'vitest';
 import {
-  changesOf, checkDocumentText, resolveChange, type SettingsDocument,
+  SETTINGS_DOC_MAX_CHARS, SETTINGS_DOC_MAX_DEPTH, changesOf, checkDocumentText, liveValueAt, resolveChange, type SettingsDocument,
 } from '../../shared/settingsDoc.js';
 import { entryFor } from '../../shared/settingsCatalogue.js';
 import { SWITCHES } from '../../shared/switches.js';
@@ -87,22 +87,22 @@ describe('checkDocumentText (S1 Task 2)', () => {
   });
 
   it('null is accepted (back to the default); {"unreadable":true} answers bad-value', () => {
-    expect(checkDocumentText(text({ version: 1, revision: 'r', overlord: { rung: null } })).ok).toBe(true);
-    const r = checkDocumentText(text({ version: 1, revision: 'r', overlord: { rung: { unreadable: true } } }));
+    expect(checkDocumentText(text({ version: 1, revision: 'c41f9a07', overlord: { rung: null } })).ok).toBe(true);
+    const r = checkDocumentText(text({ version: 1, revision: 'c41f9a07', overlord: { rung: { unreadable: true } } }));
     expect(r.ok).toBe(false);
     if (r.ok) return;
     expect(r.problems.map((p) => [p.path, p.word])).toEqual([['overlord.rung', 'bad-value']]);
   });
 
   it('a whole section an export marked unreadable answers bad-value when pasted', () => {
-    const r = checkDocumentText(text({ version: 1, revision: 'r', accounts: { unreadable: true } }));
+    const r = checkDocumentText(text({ version: 1, revision: 'c41f9a07', accounts: { unreadable: true } }));
     expect(r.ok).toBe(false);
     if (r.ok) return;
     expect(r.problems.map((p) => [p.path, p.word])).toEqual([['accounts', 'bad-value']]);
   });
 
   it('a value outside its words or bounds answers bad-value', () => {
-    const r = checkDocumentText(text({ version: 1, revision: 'r', overlord: { rung: 'autonomous' }, fleet: { workersCap: 0 } }));
+    const r = checkDocumentText(text({ version: 1, revision: 'c41f9a07', overlord: { rung: 'autonomous' }, fleet: { workersCap: 0 } }));
     expect(r.ok).toBe(false);
     if (r.ok) return;
     // In the text's order: `overlord` is written first.
@@ -110,10 +110,10 @@ describe('checkDocumentText (S1 Task 2)', () => {
   });
 
   it('F2: "auto" is accepted on an auto entry and refused on any other', () => {
-    expect(checkDocumentText(text({ version: 1, revision: 'r', fleet: { workersCap: 'auto' } })).ok).toBe(true);
-    expect(checkDocumentText(text({ version: 1, revision: 'r', boxes: { 'node-1': { sessionSliceMemoryMax: 'auto' } } })).ok)
+    expect(checkDocumentText(text({ version: 1, revision: 'c41f9a07', fleet: { workersCap: 'auto' } })).ok).toBe(true);
+    expect(checkDocumentText(text({ version: 1, revision: 'c41f9a07', boxes: { 'node-1': { sessionSliceMemoryMax: 'auto' } } })).ok)
       .toBe(true);
-    const r = checkDocumentText(text({ version: 1, revision: 'r', overlord: { rung: 'auto' } }));
+    const r = checkDocumentText(text({ version: 1, revision: 'c41f9a07', overlord: { rung: 'auto' } }));
     expect(r.ok).toBe(false);
   });
 
@@ -126,7 +126,7 @@ describe('checkDocumentText (S1 Task 2)', () => {
   });
 
   it('F3 (v): a test box key in a paste is accepted and becomes one change on the Test box pointer', () => {
-    const r = checkDocumentText(text({ version: 1, revision: 'r', integrations: { testBox: { sshPort: 2222 } },
+    const r = checkDocumentText(text({ version: 1, revision: 'c41f9a07', integrations: { testBox: { sshPort: 2222 } },
       retiring: { 'node-1': { CCRC_TESTBOX_POLL: '30' } } }));
     expect(r.ok).toBe(true);
     if (!r.ok || !('paste' in r)) return;
@@ -309,5 +309,116 @@ describe('resolveChange (S1 Task 2, F2, F4)', () => {
     expect(resolveChange({ path: 'fleet.workersCap', from: 'auto', to: 5 }, e)).toEqual({
       path: 'fleet.workersCap', from: 'auto', to: { value: 5 },
     });
+  });
+});
+
+// Settings plan 2026-12-13, wave S2: the must-closes the coordinator ruled on S1's last review (review 5961), each before
+// the first door that runs the check on a paste registers.
+describe('S2 must-closes on the paste check (review 5961)', () => {
+  const USERINFO = 'https://@hunter2@host';
+  const refusedWords = (r: ReturnType<typeof checkDocumentText>, fragment: string): string[] => {
+    expect(r.ok).toBe(false);
+    expect(JSON.stringify(r)).not.toContain(fragment);
+    return r.ok ? [] : r.problems.map((p) => p.word);
+  };
+
+  // F1: `url-userinfo` refuses a dot before a URL, so a userinfo that starts with `@` is counted in a key or a segment
+  // alone and not in the dotted path. Each of the review's three inputs is refused, and no answer carries the secret.
+  it('F1: a userinfo key starting with "@" is refused, its secret masked out of the path', () => {
+    expect(refusedWords(checkDocumentText(text({ version: 1, revision: 'c41f9a07',
+      accounts: { lane_1: { [USERINFO]: { pool: 'pool-a' } } } })), 'hunter2')).toEqual(['secret-shape']);
+  });
+  it('F1: the same in a change\'s path is refused, its secret masked out of the path', () => {
+    expect(refusedWords(checkDocumentText(text({ version: 1,
+      changes: [{ path: `accounts.lane_1.${USERINFO}.pool`, from: null, to: 'pool-a' }] })), 'hunter2')).toEqual(['secret-shape']);
+  });
+  it('F1: the same in a dotted key is refused, and changesOf returns no path carrying it', () => {
+    const paste = { version: 1 as const, revision: 'c41f9a07', accounts: { [`lane_1.${USERINFO}`]: { pool: 'pool-a' } } };
+    expect(refusedWords(checkDocumentText(text(paste)), 'hunter2')).toEqual(['secret-shape']);
+    expect(JSON.stringify(changesOf(live(), paste))).not.toContain('hunter2');
+  });
+  it('F7: a userinfo that spans a dot inside one key is refused, and changesOf returns no path carrying it', () => {
+    // The key holds a dot inside its userinfo, so no one segment is the whole secret.
+    const paste = { version: 1 as const, revision: 'c41f9a07', accounts: { lane_1: { 'https://@hun.ter2@host': { pool: 'pool-a' } } } };
+    expect(refusedWords(checkDocumentText(text(paste)), 'ter2')).toEqual(['secret-shape']);
+    expect(JSON.stringify(changesOf(live(), paste))).not.toContain('ter2');
+  });
+
+  // F2: an id the roster accepts may look like a token prefix to the masker. A key the live document itself holds is the
+  // server's own text, so it is accepted, and an export of it round-trips.
+  const IDS = ['npm_tools', 'pypi-mirror', 'xapp-demo', `sk-${'research01'}`];
+  const withIds = (): SettingsDocument => {
+    const doc = live();
+    doc.accounts = Object.fromEntries(IDS.map((id) => [id, { enabled: null, pool: 'pool-a', costliestClassIncluded: null }]));
+    doc.projects = Object.fromEntries(IDS.map((id) => [id, { pool: null, treatAsPublic: null }]));
+    return doc;
+  };
+  it('F2: an export holding such ids passes the check against the live document it came from', () => {
+    expect(checkDocumentText(text(withIds()), withIds())).toEqual({ ok: true, paste: withIds() });
+  });
+  it('F2: a change to such an account plans its path, in a paste and in a changes body', () => {
+    const paste = { version: 1 as const, revision: 'c41f9a07', accounts: { npm_tools: { pool: 'pool-b' } } };
+    expect(checkDocumentText(text(paste), withIds()).ok).toBe(true);
+    expect(changesOf(withIds(), paste)).toEqual([{ path: 'accounts.npm_tools.pool', from: 'pool-a', to: 'pool-b' }]);
+    const changes = { version: 1, changes: [{ path: 'accounts.pypi-mirror.pool', from: 'pool-a', to: 'pool-b' }] };
+    expect(checkDocumentText(text(changes), withIds()).ok).toBe(true);
+  });
+  it('F2: the same ids with no live document holding them are still refused (fail closed)', () => {
+    for (const id of IDS) {
+      const r = checkDocumentText(text({ version: 1, revision: 'c41f9a07', accounts: { [id]: { pool: 'pool-a' } } }));
+      expect(r.ok, id).toBe(false);
+    }
+  });
+
+  // F3: below a catalogue leaf every key was tested alone, so a JWT spread over nested keys passed there.
+  it('F3: a JWT spread over nested keys below a catalogue leaf is refused', () => {
+    const nested = { eyJfixtureA0: { eyJfixtureB1: { fixtureC2: 1 } } };
+    for (const doc of [{ integrations: { testBox: nested } }, { stops: { coordinationPaused: nested } }]) {
+      expect(refusedWords(checkDocumentText(text({ version: 1, revision: 'c41f9a07', ...doc })), 'fixtureB1')).toEqual(['secret-shape']);
+    }
+  });
+
+  // F4: the top-level key is scanned too.
+  it('F4: a secret-shaped top-level key is refused secret-shape, in a paste and in a changes body', () => {
+    const key = `eyJ${'fixtureA0'}.eyJ${'fixtureB1'}.${'fixtureC2'}`;
+    expect(refusedWords(checkDocumentText(text({ version: 1, revision: 'c41f9a07', [key]: {} })), 'fixtureB1')).toEqual(['secret-shape']);
+    expect(refusedWords(checkDocumentText(text({ version: 1, changes: [], [key]: 1 })), 'fixtureB1')).toEqual(['secret-shape']);
+  });
+
+  // F10: the paste's size and depth are capped before the check walks it.
+  it('F10: a text over the size cap is refused too-large before it is read', () => {
+    const big = text({ version: 1, revision: 'c41f9a07', integrations: { testBox: { note: 'x'.repeat(SETTINGS_DOC_MAX_CHARS) } } });
+    expect(checkDocumentText(big)).toEqual({ ok: false, problems: [{ path: '', word: 'too-large', at: { line: 1, column: 1 } }] });
+  });
+  it('F10: a value nested past the depth cap is refused too-large, and a deep paste is answered quickly', () => {
+    let deep: unknown = 1;
+    for (let n = 0; n < 1500; n++) deep = { [`k${n}`]: deep };
+    const started = Date.now();
+    const r = checkDocumentText(JSON.stringify({ version: 1, revision: 'c41f9a07', integrations: { testBox: deep } }));
+    expect(Date.now() - started).toBeLessThan(1000);
+    expect(r.ok).toBe(false);
+    if (r.ok) return;
+    expect(r.problems.map((p) => p.word)).toEqual(['too-large']);
+    expect(r.problems[0]!.path.split('.').length).toBeLessThanOrEqual(SETTINGS_DOC_MAX_DEPTH);
+  });
+
+  // F11's second half: the revision is 8 hex, checked before anything echoes it.
+  it('F11: a revision that is not 8 hex answers bad-value at revision', () => {
+    for (const revision of ['latest', 'C41F9A07', 'c41f9a0', 'c41f9a07a']) {
+      const r = checkDocumentText(text({ version: 1, revision }));
+      expect(r.ok, revision).toBe(false);
+      if (r.ok) return;
+      expect(r.problems.map((p) => [p.path, p.word]), revision).toEqual([['revision', 'bad-value']]);
+    }
+  });
+
+  // Round 2's F10: a dotted key on the paste side plans the live value at that path as its `from`.
+  it('a dotted paste key plans the true from of the key the live document holds', () => {
+    const doc = live();
+    doc.accounts = { 'a.b': { enabled: null, pool: 'pool-a', costliestClassIncluded: null } };
+    const paste = { version: 1 as const, revision: 'c41f9a07', accounts: { a: { 'b.pool': 'pool-b' } } };
+    expect(changesOf(doc, paste)).toEqual([{ path: 'accounts.a.b.pool', from: 'pool-a', to: 'pool-b' }]);
+    expect(liveValueAt(doc, 'accounts.a.b.pool')).toBe('pool-a');
+    expect(liveValueAt(doc, 'accounts.a.c.pool')).toBeUndefined();
   });
 });

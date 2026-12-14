@@ -1262,6 +1262,14 @@ writes its file, and the pinned list moves with it.
     which fails closed.
   - S7, the Overlord's journalled acts, owns adding a reversed form, if the Overlord is to mark a project public without a
     confirmation (review 5952's F6).
+- **D-9689** (section 3's `DocProblem` word list; S2). The check adds one problem word, `too-large`, for a text longer than
+  `SETTINGS_DOC_MAX_CHARS` (256 KiB) or a value nested deeper than `SETTINGS_DOC_MAX_DEPTH` (12 keys), each refused before
+  the check walks the document (review 5961's F10, which measured the per-key path scan going quadratic in depth: 300 KB at
+  1,500 deep took 11.9 s).
+  - None of the seven words says it: `not-json` would tell a person their valid JSON is broken, and `bad-value` names a
+    key's value, while a size cap is the whole text's. The word is additive, so S1's readers are unchanged.
+  - A depth problem names its path, masked, and no line and column: finding one would walk the text as deep as it nests,
+    which is the work the cap refuses.
 
 ## Where things stand
 

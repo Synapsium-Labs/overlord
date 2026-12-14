@@ -207,6 +207,27 @@ describe('a collection whose source is unmeasured is unreadable, never dropped (
     expect(doc['boxes']).toEqual({ unreadable: true });
     expect(doc['measured']!['unreadable']).toContain('boxes');
   });
+  it('F9: when the boxes cannot be listed, the per-node rows under retiring and measured are unreadable with the same why', async () => {
+    const doc = await gatherWith({ box: boxSourceOf(undefined, () => undefined) });
+    expect((doc['retiring'] as Record<string, unknown>)['<node>']).toEqual({ unreadable: true });
+    expect((doc['measured'] as Record<string, unknown>)['<node>']).toEqual({ unreadable: true });
+    expect(doc['measured']!['unreadable']).toEqual(expect.arrayContaining(['boxes', 'retiring.<node>', 'measured.<node>']));
+  });
+  it('F8: GET /api/settings with no coordination store answers the boxes unreadable, through the route', async () => {
+    const a = Fastify({ logger: false });
+    app = a;
+    registerSettingsRoutes(a, { authEnabled: false, sessionAuth, mailToken: () => TOKEN, snapshots: new SettingsSnapshots(),
+      read: () => gatherReadings({
+        cfg: { roster: { accounts: [] } as never, authEnabled: false, registryDir: '/nonexistent/registry', ccrcDir: '/nonexistent/ccrc' },
+        io: { readdirMeasured: async () => ({ ok: false }) as never, statMeasured: async () => ({ ok: false, reason: 'absent' }) as never },
+        coord: undefined, decisions: undefined, box: boxSourceOf(undefined, () => undefined), capNow: undefined,
+      }) });
+    const res = await a.inject({ method: 'GET', url: '/api/settings' });
+    expect(res.statusCode).toBe(200);
+    const { document } = res.json() as { document: Record<string, Record<string, unknown>> };
+    expect(document['boxes']).toEqual({ unreadable: true });
+    expect(document['measured']!['unreadable']).toContain('boxes');
+  });
   it('a collection the store measures as empty stays empty', async () => {
     const doc = await gatherWith({ box: { nodes: () => ({ ok: true, nodes: [] }), key: () => ({ unmeasured: 'none' }) } });
     expect(doc['boxes']).toEqual({});
