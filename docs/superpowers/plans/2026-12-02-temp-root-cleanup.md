@@ -123,7 +123,7 @@ resolves physically inside the leaf. It refuses when the target is outside, as t
 
 **Growth:** about +20.
 
-**Clearing the latch:** by hand until PR 8.
+**Clearing the latch:** by hand until PR 8's Live door clears it (below).
 
 ## PR 3 — unreadable folders and the cap (spec §4.1, unmeasured; class H)
 
@@ -232,7 +232,12 @@ once the pressure is gone, and nothing moves. That is pinned instead. L0's `ws-c
   push, and it skips act jobs whose audit names a new class.
 - **Clearing:** the collector switch's Live tap clears the column. The box latch is cleared through the existing
   collect-lane door's projection, which composes the switch's own ccd write. If that needs a verb arm, this PR
-  says so and the coordinator rules.
+  says so and the coordinator rules. It does: the operator's ruling of 2026-12-10 is that the operator never needs a
+  terminal, so the same confirmed Live also clears the box latch. No switch write reaches the box, so the arm is a form
+  of the collector's own verb, `ws-collect --expect <digest> --newclass-stop`, on its granted prefix, behind its own
+  capability (`collect-newclass-stop-v1`) and the direct entry. The digest is the SHA-256 of the latch's bytes as the
+  door read them, re-proved by ccd before it removes that one file. The item settles when the next pass measures both
+  latches clear.
 - **`quarantine-kept`:** its pacing becomes a daily retry, or a retry at once when the slot's listing changes. The
   failure detail names the owner uid and the count.
 - **The census warning:** none before the first link since start, then once an hour per reason, with a count.
@@ -286,12 +291,15 @@ updates. The fleet box deploys first, then the server box.
 - **D-9545** — `_ws_tmproot_id_ok` is also the id gate of `ws-reclaim`, `ws-expire` and `ws-audit --expire`, which bind a registry row. Widened to accept `<id>+<inc>`, it would have let those verbs take a name no row can have, so each refuses a `+` before it asks.
 - **D-9546** — The spec does not say which reap lock an incarnation root's collection takes. It takes its id's, `$REG/.reap-<id>.lock`, never one named for `<id>+<inc>`: the row's reclaim and expiry tails act on the row's own root under that lock, so the two stay serialised and no new lock name is made.
 - **D-9547** — `collectAttentionViews` hid every remembered id whose row stands unless a record named it. A superseded root's row always stands, so its items would have been hidden while it was a candidate. The hide now reads the population's candidates.
+- **D-9548** — The spec says a missing `.tmpinc` on a new row refuses (`tmproot-unminted`), and that a row with none was made before the change. ccd cannot tell the two apart by absence, so a mint that fails writes `unminted`, which no reader takes for an inc: `_child_tmpdir` refuses it and the collector reads it as unmeasured. Absence keeps meaning "made before incarnations", and such a row keeps today's flat root for life (§5.5).
+- **D-9549** — The 108-byte socket-path check (§5.6) falls back for every fixture HOME, which is longer than a box's. `_child_tmpdir` takes `CCD_CHILD_TMPDIR_SUN_MAX` when it is a whole number of 1 to 5 digits, and `makeCcdHarness` sets it to 4096; `ccd-tmproot-mint.test.ts` pins the shipped 108 with the seam unset. A flat root is never moved for the limit.
 - **D-9256** — The generated-names change and the spec both read "an id's temp leftovers". One ccd reader owns the answer, and both consumers call it.
 - **D-9550** — Two server readers composed `~/.cc-tmp/<id>` from the row id: `server/src/coord/approvalguard.ts#rootsForChild` and `server/src/childReclaimSweep.ts#childReclaimLeafKept`. By the operator's ruling of 2026-12-10 the server learns incarnation roots first, in a change of its own off main: the registry reads `$REG/<id>.tmpinc` (`registry.ts#tmpIncOf`), one composer names the root (`childTmpRootName`), and the kept-leaf item takes the incarnation from the reclaim line's `meas.tmpInc`. It must reach the server box before PR 6 reaches the fleet box.
 - **D-9551** — `meas.tmpInc` is declared on the server before ccd emits it (`ccd-lifecycle-contain`'s key count 42 to 43); PR 6 adds the emit. The meas key map's last seven single-key lines are joined into one to keep `shared/api.ts` under its line cap.
 - **D-9257** — The worker, coordinator and reviewer skills' container sentence (spec §4.5) is a pinned-clause change. The coordinator's contract ended 12 bytes under the restore budget (`skill-size-ratchet.test.ts`'s `CONTRACT_BUDGET_BYTES`, 16,750), too little for the 206-byte clause, so the operator raised the budget to 16,950 bytes on 2026-12-10 rather than shorten an existing clause.
 - **D-9258** — `_ws_leaf_checkout_one` refuses every absent relative spelling, citing a moved-in tree. Only a spelling that climbs out with `..` can be one (spec §4.1, class D).
 - **D-9543** — Plan PR 8 ends a kept slot's daily wait "at once when the slot's listing changes". As built the wait ends when ccd journals anything newer for the id, or when its record leaves the population. A change inside the slot (root removing files) is not observable without a ccd change, because the resume token binds the record, not the slot's contents. Deferred: ccd would print the slot leaf's entry count on a `moved` resume, and the lane would compare it.
+- **D-9544** — PR 8b left the box latch (`$REG/leaf-newclass-stop`) to be removed by hand. By the operator's ruling of 2026-12-10 a confirmed Live also clears it, through a form of the collector's own verb, `ccd ws-collect --expect <digest> --newclass-stop` (capability word `collect-newclass-stop-v1`): it removes the latch and nothing else, only while it is this uid's regular file whose bytes hash to the digest the server read. Stated window: a latch written between the hash and the removal is removed; the next relaxed-rule leaf is checked again before any removal and writes it again.
 - **D-9259** — The operator's ruling of 2026-12-02: the widening ships live, with an automatic stop, and no shadow-only phase (spec §7).
 - **D-9541** — PR 7 says the dead pass reads the tombstones (`$REG/.reaped/*.json`, `uuid`) itself. `server/test/single-definition/writers-map.test.ts` holds that no shell outside ccd names that path, so the tombstone's grammar has one reader. The sweep asks ccd instead: `ccd ws-audit --retired-uuids` (`ccd/lib/disk-retention.sh#_ws_retired_uuids`), once a pass, under the live arm's marker. It is a read-only mode of an existing verb, so no new verb or capability word.
 - **D-9542** — `server/src/orphanTreeLane.ts#parseOrphanCensus` reads a census row of a class it does not know as an unreadable census. So a fleet box whose ccd prints `tmproot` before its server knows the class pauses the orphan lane, which keeps every tree, until the server updates. That is the safe direction, but the gap is a full stop of the lane. `ccrc rollout --server-first` avoids it for the release that carries PR 7.
