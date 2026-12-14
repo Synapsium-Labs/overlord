@@ -225,17 +225,45 @@ const DIFFERENTIAL: ReadonlyArray<[string, string]> = [
   ...(['grep', 'rg'] as const).flatMap((p) => LATER.flatMap(([o, v]) => SPELLINGS.map(([s, spell]) =>
     [`${p} operand then ${o}, ${s}`, `${p} ${SECRET} ${spell(o)} ${v}`.trimEnd()] as [string, string]))),
 ];
-// THE ARITY FAMILY (review 5960 F3, F4): every entry of every option list the argument mask clears, read from
-// `ccrc-test` itself, has lines that go red when its arity moves either way among 0, 1 and p, or it leaves its list, for
-// both callers. The arities were measured against the tools a session runs (the task note says which and how); these
-// lines pin what was measured, so a wrong edit to a list is a red suite and not a reviewer's find.
+// THE ARITY SNAPSHOT AND FAMILY (review 5960 F3, F4; review 5969 F3 to F5, F9). `fixtures/hook-inert/arities.txt` is the
+// measured arity of every option the argument mask clears, one line per option with what it was measured against, and
+// the options that must never be listed. The suite checks it equal to `ccrc-test`'s lists, checks every never-listed
+// option absent from them, and builds the family's expected lines from the snapshot, never from the file under test:
+// so a list entry whose arity moves either way among 0, 1 and p, an entry added or dropped, or a never-listed option
+// added, is a red suite until the snapshot is measured and changed with it.
 const GUARD = "'ccrc account add lane-a'";
+const CCRC_TEST_SRC = fs.readFileSync(CCRC_TEST, 'utf8');
+const LIST_LINE = /^TA_([A-Z]+)\+?='([^']*)'$/;
 const LISTS = new Map<string, Array<[string, string]>>();
-for (const m of fs.readFileSync(CCRC_TEST, 'utf8').matchAll(/^TA_([A-Z]+)\+?='([^']*)'$/gm)) {
+for (const line of CCRC_TEST_SRC.split('\n')) {
+  const m = LIST_LINE.exec(line);
+  if (!m) continue;
   const got = LISTS.get(m[1]!) ?? [];
   for (const e of m[2]!.split(' ').filter((x) => x !== '')) got.push([e.slice(0, e.lastIndexOf(':')), e.slice(e.lastIndexOf(':') + 1)]);
   LISTS.set(m[1]!, got);
 }
+const SNAP = fs.readFileSync(path.join(FIX, 'arities.txt'), 'utf8').split('\n').filter((l) => l !== '' && !l.startsWith('#'))
+  .map((l) => { const [list, o, a, ...by] = l.split(' '); return { list: list!, o: o!, a: a!, by: by.join(' ') }; });
+const MEASURED = new Map<string, Array<[string, string]>>();
+for (const { list, o, a } of SNAP.filter((s) => s.a !== 'never')) MEASURED.set(list, [...(MEASURED.get(list) ?? []), [o, a]]);
+const NEVER = SNAP.filter((s) => s.a === 'never');
+const entries = (m: Map<string, Array<[string, string]>>): string[] => [...m].flatMap(([l, es]) => es.map(([o, a]) => `${l} ${o} ${a}`)).sort();
+describe('the option lists are the measured snapshot (arities.txt)', () => {
+  it('every list-shaped line of ccrc-test is one the reader takes, so no entry drops out unseen', () => {
+    const shaped = CCRC_TEST_SRC.split('\n').filter((l) => /^\s*TA_[A-Z]+\+?=['"]/.test(l));
+    expect(shaped.length).toBeGreaterThan(0);
+    expect(shaped.filter((l) => !LIST_LINE.test(l))).toEqual([]);
+  });
+  it('each snapshot line names a list, an option, an arity and what it was measured against', () => {
+    expect(SNAP.filter((s) => !/^[A-Z]+$/.test(s.list) || !/^-/.test(s.o) || !['0', '1', 'p', 'never'].includes(s.a) || s.by === '')).toEqual([]);
+  });
+  it('the lists hold exactly the measured entries, at their measured arities', () => {
+    expect(entries(LISTS)).toEqual(entries(MEASURED));
+  });
+  it('no option the snapshot marks never-listed is in its list', () => {
+    expect(NEVER.filter(({ list, o }) => (LISTS.get(list) ?? []).some(([e]) => e === o)).map(({ list, o }) => `${list} ${o}`)).toEqual([]);
+  });
+});
 /** Each list's command words, and the option that carries a message (`''` for a search tool, whose pattern it hides).
  * gh's opens a draft: a child's hook refuses any other `gh pr create` by its own rule (D-8997), before this one. */
 const LIST_CMDS: ReadonlyArray<[string, string, string]> = [
@@ -254,12 +282,12 @@ const arityLines = (cmd: string, msg: string, o: string, a: string): { deny: str
     : { deny: [`${cmd} ${o} ${msg} ${GUARD}`, `${cmd} ${o} ${GUARD}`], allow: [`${cmd} ${o} v ${msg} ${GUARD}`] };
 };
 const ARITY = LIST_CMDS.map(([list, cmd, msg]) => {
-  const rows = (LISTS.get(list) ?? []).map(([o, a]) => ({ o, a, ...arityLines(cmd, msg, o, a) }));
+  const rows = (MEASURED.get(list) ?? []).map(([o, a]) => ({ o, a, ...arityLines(cmd, msg, o, a) }));
   return { list, deny: rows.flatMap((r) => r.deny.map((l) => [`${r.o}:${r.a}`, l] as const)),
     allow: rows.flatMap((r) => r.allow.map((l) => [`${r.o}:${r.a}`, l] as const)) };
 });
 describe('every entry of every option list keeps its measured arity (the arity family)', () => {
-  it('the lists are read from ccrc-test, and each has entries', () => {
+  it('the family is built from the snapshot, and each list has entries', () => {
     expect(ARITY.map(({ list, allow }) => [list, allow.length > 0])).toEqual(LIST_CMDS.map(([l]) => [l, true]));
   });
   it.each(ARITY.flatMap((f) => CALLERS.map(([who, id]) => [`${f.list}, ${who}`, f, id] as const)))('%s', async (_n, f, id) => {

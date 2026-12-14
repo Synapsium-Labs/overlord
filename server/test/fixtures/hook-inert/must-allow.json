@@ -80,5 +80,9 @@
   {"id": "account/continued-commit-message", "main": {"top": "account", "child": "account"},
    "command": "git commit -m 'ccrc account add lane-a' \\\n  --no-verify"},
   {"id": "account/continued-grep-pattern", "main": {"top": "account", "child": "account"},
-   "command": "grep -n -e \\\n'ccrc account add' docs/manual/README.md"}
+   "command": "grep -n -e \\\n'ccrc account add' docs/manual/README.md"},
+  {"id": "test/both-redirect-word-is-an-argument", "main": {"top": "test", "child": "test"},
+   "command": "x&>/dev/null npx vitest run"},
+  {"id": "test/quoted-number-is-a-word", "main": {"top": "test", "child": "test"},
+   "command": "'2'>/dev/null npx vitest run"}
 ]

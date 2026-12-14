@@ -6767,8 +6767,9 @@ _hook_deny_text() {   # <file> -> APF_DENY (its text up to the first NUL; empty 
 }
 # A WORD NAMED IS NOT A WORD RUN (hook-pattern-false-refusals). The program above refuses on words anywhere in a Bash
 # command, so a commit message, a grep pattern or a mail body in a heredoc that only names a verb was refused as if it
-# ran it. When it would refuse, `_hook_mask_clears` asks `ccrc test --mask-shell` (ccd/ccrc-test's THE MASK, the one
-# reader of what no command on the line can run, which the test arm's classifier reads with too) for the command with
+# ran it. When it would refuse, `_hook_mask_clears` asks `ccrc test --mask-shell` (ccd/ccrc-test's THE MASK: its
+# heredoc reader, which the test arm's classifier reads with too, and two word lexers, one for commands and one for
+# quoted arguments; the prune row below keeps its own model of a heredoc) for the command with
 # those regions turned to `_`, and asks the SAME program again of that: no second matcher, only less text. The mask is
 # all or nothing: one shell, `eval`, `xargs`, prefix runner, interpreter, `sed`, `awk`, backquote or substitution it
 # cannot follow anywhere on the line, and nothing is masked. It fails closed every way: no `ccrc` on PATH, no answer

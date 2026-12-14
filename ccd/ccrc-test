@@ -363,12 +363,23 @@ _tstrip() {   # <word>... -> TW: the words from the command word on; TSR=1 when 
 # blanks outside quotes; a command at `;`, `&`, `|`, a newline, `(`, `)`, a backquote and `$(`, outside single quotes, so
 # a command substitution is read as a command of its own. A redirection and its target are dropped, and so is a comment.
 # Not a shell: an accident guard's reader, which errs towards reading a command (heavy) rather than missing one.
+_tfdword() {   # <word, unquoted> -> 0 when bash reads it, right before `<` or `>`, as a descriptor and not as a word
+  # Measured on bash 5.3 (review 5969 root hunt): a digit run whose value fits an int, leading zeros not counted
+  # (`00000000000000000002>` is descriptor 2, `2147483648>` is a word), and `{name}` or `{name[…]}` (`{9x}` is a word).
+  local v="$1"
+  if [[ "$v" =~ ^[0-9]+$ ]]; then
+    while ((${#v} > 1)) && [ "${v:0:1}" = 0 ]; do v="${v:1}"; done
+    ((${#v} < 10)) || { ((${#v} == 10)) && [[ "$v" < 2147483648 ]]; }
+    return
+  fi
+  [[ "$v" =~ ^\{[A-Za-z_][A-Za-z0-9_]*(\[[^]]*\])?\}$ ]]
+}
 _tsegments() {   # <string>
-  local s="$1" i n=${#1} c q="" back="" w="" have=0 skip=0 seg="" US=$'\037'
+  local s="$1" i n=${#1} c q="" back="" w="" have=0 wq=0 skip=0 seg="" US=$'\037'
   for ((i = 0; i < n; i++)); do
     c="${s:i:1}"
     if [ "$q" = "'" ]; then if [ "$c" = "'" ]; then q=""; else w+="$c"; fi; continue; fi
-    if [ "$c" = '\' ]; then i=$((i + 1)); w+="${s:i:1}"; have=1; continue; fi
+    if [ "$c" = '\' ]; then i=$((i + 1)); w+="${s:i:1}"; have=1; wq=1; continue; fi
     if [ "$q" = '"' ]; then
       case "$c" in
         '"') q="" ;;
@@ -379,22 +390,32 @@ _tsegments() {   # <string>
       [ "$c" = ';' ] || continue
     fi
     if [ "$c" = '$' ] && [ "${s:i+1:1}" = '(' ]; then c=';'; i=$((i + 1)); fi
+    # `&>` and `&>>` redirect, where a lone `&` ends a command: `x&>f` is the word `x` and a redirection (review 5969 hunt).
+    if [ "$c" = '&' ] && [ "${s:i+1:1}" = '>' ]; then
+      if [ "$have" = 1 ]; then { [ "$skip" = 1 ] && skip=0; } || seg+="$w$US"; w=""; have=0; wq=0; fi
+      while ((i + 1 < n)) && [ "${s:i+1:1}" = '>' ]; do i=$((i + 1)); done
+      skip=1; continue
+    fi
     case "$c" in
-      "'"|'"') q="$c"; have=1; continue ;;
+      "'"|'"') q="$c"; have=1; wq=1; continue ;;
       '#') if [ "$have" = 0 ]; then while ((i + 1 < n)) && [ "${s:i+1:1}" != $'\n' ]; do i=$((i + 1)); done; continue; fi
            w+="$c"; continue ;;
       '>'|'<')
-        if [ "$have" = 1 ] && [[ "$w" =~ ^[0-9]+$ ]]; then w=""; have=0; fi
+        if [ "$have" = 1 ] && [ "$wq" = 0 ] && _tfdword "$w"; then w=""; have=0; fi
         if [ "$have" = 1 ]; then { [ "$skip" = 1 ] && skip=0; } || seg+="$w$US"; w=""; have=0; fi
+        wq=0
         while ((i + 1 < n)) && [[ "${s:i+1:1}" == [\<\>\&\|] ]]; do i=$((i + 1)); c="${s:i:1}"; done
         if [ "$c" = '&' ] && [[ "${s:i+1:1}" == [0-9-] ]]; then
           while ((i + 1 < n)) && [[ "${s:i+1:1}" == [0-9-] ]]; do i=$((i + 1)); done
+          # `>&2x` is the file `2x`: a target that goes on after its digits is one word, dropped whole.
+          ((i + 1 >= n)) || [[ "${s:i+1:1}" == [[:blank:]\;\&\|\(\)\<\>$'\n'] ]] || skip=1
         else skip=1; fi
         continue ;;
       ' '|$'\t'|';'|'&'|'|'|$'\n'|'('|')'|'`') ;;
       *) w+="$c"; have=1; continue ;;
     esac
     if [ "$have" = 1 ]; then { [ "$skip" = 1 ] && skip=0; } || seg+="$w$US"; w=""; have=0; fi
+    wq=0
     case "$c" in ' '|$'\t') ;; *) [ -z "$seg" ] || printf '%s\n' "$seg"; seg=""; skip=0 ;; esac
     # The end of a substitution opened inside double quotes returns to them: `"$(…)"` closes where it opened.
     case "$c" in ')'|'`') if [ -n "$back" ]; then q="$back"; back=""; have=1; fi ;; esac
@@ -560,11 +581,11 @@ _tbodies() {   # <shell string> -> prints it without its bodies, or returns 1 an
 # `${x@P}` or arithmetic expands into a command), `sort`'s compress program and output file (any long option off its
 # list), `rg`'s `--pre`, `--pre-glob` and `--hostname-bin`, and git's run-a-program and write-a-file options; git's
 # `apply`, `grep`, `fetch`, `push`, `remote` and every subcommand off its list are refused whole (a patch can write a
-# hook; `-O` runs a pager on files; a transport runs programs), and so is gh's `repo`. A word of `printf`, `sort`, `rg`
-# or git that bash makes or widens at run time (`$`, a substitution, a glob, a brace, a `~`) is refused too (`_tplain`),
-# so no spelling reaches an option those names miss. And a line that both writes a file and runs git, gh or the box
-# client is refused whole (`_twrite_run`): each reads or is a file it can run (git's config, attributes and hooks, gh's
-# config, the client itself).
+# hook; `-O` runs a pager on files; a transport runs programs), and so is gh's `repo`. A word of `printf`, `sort`,
+# `grep`, `egrep`, `fgrep`, `rg`, `wc` or git that bash makes or widens at run time (`$`, a substitution, a glob, a brace,
+# a `~`) is refused too (`_tplain`), quoted or not, so no spelling reaches an option those names miss. And a line that
+# both writes a file and runs git, gh, jq or the box client is refused whole (`_twrite_run`): each reads or is a file it
+# can run (git's config, attributes and hooks, gh's config, jq's `~/.jq` and modules, the client itself).
 # THE INSTALLED CLIENT BY ITS PATH (`_tclient`): `~/.local/bin/ccrc-api` is how a session is told to call the box client,
 # so in both policies that spelling, and `$HOME/.local/bin/` or `${HOME}/.local/bin/` before it, reads as the client's
 # plain name, on a line where `_thome` finds each spelling as bash expands it and no other `HOME` (`HOME=/tmp/x
@@ -797,7 +818,13 @@ _tprogram() {   # <command word> <word>... -> 0 when what runs is a test program
 #     `gh release` (its operands are files it uploads).
 #     Never a redirection's target, a file operand, an option's other value or a comment; and none at all on a line
 #     holding `$(`, `$'` or a backquote outside its bodies, whose words this lexer would have to follow. A
-#     backslash-newline is deleted between words, as bash deletes it, and refuses the mask inside a word (review 5960).
+#     backslash-newline is deleted between words, as bash deletes it (review 5960); inside an unquoted word or inside
+#     double quotes it refuses the mask, and inside single quotes it is two characters of the word, as bash keeps them.
+#   A redirection is read as bash reads it or the mask refuses (review 5969): its operator is one of bash's, read whole
+#     (`<`, `>`, `>>`, `<>`, `<&`, `>&`, `&>`, `&>>`, `<<`, `<<<`; `<<-` is `<<` and a word), and the word after it is its
+#     target. Any other run of `<`, `>` and `&` refuses, and so does `>|` (its `|` would start a command here), a digit
+#     run of ten or more before `<` or `>` (bash reads it as a descriptor only while its value fits an int), and a
+#     `{name}` before one (a descriptor variable). So does a word before `(`, which defines a function of that name.
 # The mask keeps the line's length and every newline but one inside a masked quoted argument, and leaves a byte above
 # ASCII as it is, so the hook can check that it only hides (each character the same or `_`, `--mask-shell`'s one
 # promise). Answers on stdout; exit 1, and no output, when nothing can be masked. TMASK_BYTE is the one byte class a
@@ -833,7 +860,9 @@ _thome() {   # <line> -> TLINE_HOME=0 when every client path spelling on it is o
 # `--context` (BSD's `-C[num]`), nor `--color`. Measured for each entry against GNU grep 3.12, ugrep 7.8.4 as the
 # function runs it, and ripgrep 14.1.1 (the bundled `rg`), by which of three files the tool opens; BSD grep from its
 # manual; git commit and tag against git 2.53's `-h`, and gh's flags against gh 2.106's help (the task note has the
-# method). The suite's arity family pins each entry, and a line that only a dropped entry would clear is a row.
+# method). The suite checks these lists equal to a committed snapshot of those measurements
+# (`server/test/fixtures/hook-inert/arities.txt`, one line per option, with the options that must never be listed) and
+# builds its arity family's expected lines from the snapshot, not from this file (review 5969 F3 to F5).
 # A short cluster is read left to right, as the tools read it: valueless letters, then at most one value letter, last,
 # whose value is the next word. Every word the reader cannot place refuses the mask: an option its command's list does
 # not name; a cluster whose value letter is not its last (its value is glued, `-A3`, `-vf<file>`); a `--name=value` of
@@ -843,8 +872,8 @@ _thome() {   # <line> -> TLINE_HOME=0 when every client path spelling on it is o
 # none hides nothing, so it needs no reading. No option that reads or lists files is listed (grep's `-f`, `--file`,
 # `--exclude-from`; rg's `-f`, `--file`, `--files`, `--ignore-file`, `--pre`; git's `-F`, `--file`, `-t`,
 # `--template`, `--pathspec-from-file`; gh's `-F`, `--body-file`, `-T`, `--template`), nor one that runs a program
-# (gh's `-e`, `--editor`; rg's `-z`, `--search-zip`, which runs the decompressors found on PATH: review 5960 F6). GNU tools and git take any unambiguous prefix of a long option; only whole names are listed,
-# so a prefix refuses. jq is not read at all: its program, its modules and its files come from too many places
+# (gh's `-e`, `--editor`; rg's `-z`, `--search-zip`, which runs the decompressors found on PATH: review 5960 F6). GNU
+# tools and git take any unambiguous prefix of a long option; only whole names are listed, so a prefix refuses. jq is not read at all: its program, its modules and its files come from too many places
 # (review 5953 F1, F2), so a jq line keeps main's verdict. Nor are `gh release` (its operands are files it uploads)
 # and gh's other subcommands, whose words stay as written.
 TA_ECHO=' -n:0 -e:0 -E:0 '
@@ -969,6 +998,9 @@ _targs() {   # TB_MASK -> TB_MASK, its literal quoted words at a data position (
   while ((i <= n)); do
     c="${m:i:1}"
     if ((i == n)) || [[ "$c" == [\;\|\(\)$'\n'] ]] || { [ "$c" = '&' ] && [ "${m:i+1:1}" != '>' ]; }; then
+      # A word before `(` names a function (`echo() { … }`, `grep () ( … )`): bash then runs it for that name on the
+      # rest of the line, and a mask of its operands would mask what the body does with them (review 5969 hunt).
+      [ "$c" != '(' ] || ((${#TA_W[@]} == 0)) || return 1
       _targs_cmd || return 1
       for k in "${TA_M[@]}"; do cut+=("${TA_S[k]}:${#TA_W[k]}"); done
       TA_W=() TA_S=() TA_K=() redir=0
@@ -979,8 +1011,13 @@ _targs() {   # TB_MASK -> TB_MASK, its literal quoted words at a data position (
     # nothing, so the word after it is read whole (`\<NL>-e` is the option `-e`). Inside a word it joins two halves this
     # lexer would have to read as one, and it refuses (`_tbodies` has already given up on that line).
     if [ "$c" = '\' ] && [ "${m:i+1:1}" = $'\n' ]; then i=$((i + 2)); continue; fi
+    # A redirection operator is one of bash's, read whole, and the word after it is its target (review 5969 F1 and the
+    # root hunt). Any other run of these characters refuses, and so does `>|`: its `|` would start a command here, where
+    # bash reads the next word as the target (`grep foo >| echo '<path>'` reads the path).
     if [[ "$c" == [\<\>\&] ]]; then
-      while [[ "${m:i:1}" == [\<\>\&] ]]; do i=$((i + 1)); done
+      j=$i; while [[ "${m:i:1}" == [\<\>\&] ]]; do i=$((i + 1)); done
+      case "${m:j:i-j}" in '<'|'>'|'>>'|'<>'|'<&'|'>&'|'&>'|'&>>'|'<<'|'<<<') ;; *) return 1 ;; esac
+      [ "${m:i:1}" != '|' ] || return 1
       redir=1; continue
     fi
     if [ "$c" = '#' ]; then
@@ -1011,7 +1048,12 @@ _targs() {   # TB_MASK -> TB_MASK, its literal quoted words at a data position (
     done
     TA_W+=("${m:st:i-st}"); TA_S+=("$st")
     if [ "$redir" = 1 ]; then TA_K+=(r); redir=0
-    elif [[ "${m:i:1}" == [\<\>] && "${m:st:i-st}" =~ ^[0-9]+$ ]]; then TA_K+=(r)   # `2>`: the descriptor, no word
+    elif [[ "${m:i:1}" == [\<\>] && "${m:st:i-st}" =~ ^[0-9]+$ ]]; then
+      # `2>`: the descriptor, no word. Bash reads a digit run so only while its value fits an int (`2147483648>` is a
+      # word, the pattern of `grep -v 2147483648</dev/null '<path>'`), so a run of ten or more refuses (review 5969 F2).
+      ((i - st < 10)) || return 1
+      TA_K+=(r)
+    elif [[ "${m:i:1}" == [\<\>] && "${m:st:i-st}" == '{'*'}' ]]; then return 1   # `{fd}>`: a descriptor variable
     elif [ "$other" = 0 ] && [ $((sq + dq)) = 1 ] && { [ "$sq" = 1 ] || [ "$lit" = 1 ]; }; then TA_K+=(q)
     else TA_K+=(w); fi
   done

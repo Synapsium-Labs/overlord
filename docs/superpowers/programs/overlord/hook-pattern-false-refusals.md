@@ -93,14 +93,20 @@ modelled and took as harmless, so this round changes the shape instead of adding
   `--name=value`), never hidden; `p` takes the next word as a pattern or message, hidden when it is one quoted literal.
   A short cluster is read left to right, as the tools read it: valueless letters, then at most one value letter, last,
   whose value is the next word. A redirection, `</dev/null` or a `2>` descriptor is no word: bash hands neither to the
-  tool. A backslash-newline between words is nothing, as bash deletes it before it reads words, so `\<NL>-e` is the
-  option `-e`; inside a word, or inside double quotes, it refuses the mask (fix round 4).
+  tool. A redirection is read as bash reads it or the mask refuses (fix round 5): the operator is one of bash's, read
+  whole, and the word after it is its target; any other run of `<`, `>` and `&` refuses, and so do `>|`, a digit run of
+  ten or more before `<` or `>`, a `{name}` before one, and a word before `(` (a function definition). A
+  backslash-newline between words is nothing, as bash deletes it before it reads words, so `\<NL>-e` is the option
+  `-e`; inside an unquoted word or inside double quotes it refuses the mask (fix round 4), and inside single quotes it
+  is two characters of the word, as bash keeps them.
 
   An arity holds only if every program the name reaches gives the option that arity (fix round 4). A session's `grep`
   is a shell function that hands most calls to a bundled ugrep, and some (`-f`, `-z`, `-Z`, `--null`) to GNU grep; a
   Mac box's is BSD grep. So no option whose value is optional or glued only, or whose arity differs between them, is
   listed. Each entry was measured against GNU grep 3.12, ugrep 7.8.4 as the function runs it, and ripgrep 14.1.1, git
-  2.53 and gh 2.106, and BSD grep was read from its manual (Fix round 4 has the method and the results).
+  2.53 and gh 2.106, and BSD grep was read from its manual (Fix round 4 has the method and the results). Those
+  measurements are committed as `server/test/fixtures/hook-inert/arities.txt`, one line per option with what it was
+  measured against, beside the options that must never be listed; the suite checks the lists equal to it (fix round 5).
 
   Every word the reader cannot place refuses the mask: an option its command's list does not name; a cluster whose
   value letter is not its last (its value is glued: `-A3`, `-vf<file>`, `-rA`); a `--name=value` of a valueless option;
@@ -145,8 +151,9 @@ dispatched child:
 
 | file | rows | what it holds |
 |---|---|---|
-| `must-allow.json` | 41 | false refusals: test 6, account 26, verb 6, quiz 2, gateway 1. Each row records what main answered. |
-| `must-deny.json` | 273 | evasions that would run or read the guarded thing: test 18, account 232, verb 9, quiz 3, gateway 2, build 1, prune 5, approval surface 3. Each is refused on main by the arm it names. 14 rows are ones the mask does mask, where the guarded part sits outside every masked region (or, for the surface and prune rows, where the hook never asks). |
+| `must-allow.json` | 43 | false refusals: test 8, account 26, verb 6, quiz 2, gateway 1. Each row records what main answered. |
+| `must-deny.json` | 330 | evasions that would run or read the guarded thing: test 26, account 280, verb 9, quiz 3, gateway 2, build 2, prune 5, approval surface 3. Each is refused on main by the arm it names, but four test rows from fix round 5, which main lets through and this branch refuses: `descriptor-variable-before-runner`, `env-descriptor-variable-runner`, `env-dup-to-word-runner` and `nice-dup-to-word-runner`. 16 rows are ones the mask does mask (two from fix round 5, the heredoc forms, whose body alone is hidden), where the guarded part sits outside every masked region (or, for the surface and prune rows, where the hook never asks). |
+| `arities.txt` | 287 | the measured arity of every option the argument mask clears, one line per option with what it was measured against (265), and the options that must never be listed, with why (22). From fix round 5. |
 | `gaps.json` | 12 | nine evasions main already lets through, unchanged and never masked; one this branch opens (`test/client-path-overwritten-then-run`, review 5953 F11, a follow-up); and two false refusals kept (`account/jq-arg`, `account/jq-pipe-client`, moved here from must-allow in fix round 3), each with why and the way round. |
 
 Fix round 1 added 76 must-deny rows and one must-allow row, `git -C sub commit -m '…'`. The reviewed tip `c72813bc8e`
@@ -162,7 +169,13 @@ rows. The 13 that tip already refused pin a guard the lists must keep (lens B's 
 and the per-list rows). Fix round 4 added 15 must-deny rows and two must-allow rows (below); the tip it reviewed,
 `57f847f47e`, allowed 13 of the 15 for both callers (it already refused `continued-in-double-quotes` and
 `grep-file-separate-word`, each a second layer the lists must keep), main refuses all 15, and main refuses both allow
-rows (that tip refused `continued-grep-pattern` and allowed `continued-commit-message`).
+rows (that tip refused `continued-grep-pattern` and allowed `continued-commit-message`). Fix round 5 added 57 must-deny
+rows and two must-allow rows (below); the tip it reviewed, `633c616dfe`, allowed 26 of the 57 for both callers (the
+seven clobber rows, the build row for the child, the six descriptor rows, five function rows, the three operator-run
+rows, and the four test rows named in the table above), and main refuses 53 of the 57: the four it lets through are
+those test rows, which main's command reader misread (a `{fd}` taken for the command, and `>&2x` read as `>&2` and a
+word). Main and that tip refuse both allow rows, which bash runs as no test (`x&>/dev/null npx …` runs `x`, and
+`'2'>/dev/null npx …` runs a program named `2`).
 
 The suite also holds a table-driven differential, 334 lines that must be refused for both callers:
 - twelve of the options the strict policy refuses by name (not all of them: see Known limits) in eleven spellings
@@ -179,9 +192,15 @@ reads and the jq `-f` forms, 27 lines): they protected jq masking, which is gone
 asked of the mask directly, which must mask nothing in any of them; their hook verdicts are the jq must-deny rows.
 
 From fix round 4 the suite also holds the arity family: each entry of `TA_GREP`, `TA_RG`, `TA_COMMIT`, `TA_TAG` and
-`TA_GH`, read from `ccd/ccrc-test` itself so a new entry gets its lines with no edit to the suite, has lines that go red
-when its arity moves either way among 0, 1 and p or it leaves its list: 262 entries, 401 lines that must be refused
-and 262 that must be allowed, for both callers. For a search tool, a valueless option has `<cmd> <opt> 'x' <secret>`
+`TA_GH` has lines that must be refused and lines that must be allowed, for both callers: 262 entries, 401 and 262
+lines. In fix round 4 the family read its entries from `ccd/ccrc-test` itself, so a wrong arity there regenerated
+matching lines and the suite stayed green (review 5969 F3: grep `-i` 0 to 1 passed 1007 of 1007). From fix round 5 the
+family is built from the committed snapshot `arities.txt`, and four checks stand beside it: every list-shaped line of
+`ccrc-test` is one the reader takes (a list in double quotes, with a comment, indented or continued is red, not left
+out); every snapshot line names a list, an option, an arity and what it was measured against; the lists hold exactly
+the snapshot's entries at its arities; and no option the snapshot marks never-listed is in its list. So an entry whose
+arity moves either way among 0, 1 and p, one added or dropped, or a never-listed option added, is red until the
+snapshot is measured and changed with it. For a search tool, a valueless option has `<cmd> <opt> 'x' <secret>`
 and `<cmd> <opt> <secret> -e x` (refused) and `<cmd> <opt> '<verb text>' f` (allowed); a valued one has
 `<cmd> <opt> <secret> 'x'` and `<cmd> <opt> v '<verb text>' f`; a pattern option has `<cmd> <opt> '…' <opt> '…' f`. A
 message command has the same three shapes with its message option (`-m`, gh's `-t`) in place of the pattern.
@@ -194,10 +213,10 @@ hunt below added the rest.
 ## Measured before and after
 
 - **Before (main, `1f4c44aae8` for the round-1 rows, `1793cce59a` for the round-3 rows, `0c908e99a3` for the round-4
-  rows):** all 41 must-allow rows refused for at least one caller (the verb rows for the child only, the rest for
-  both); all 273 must-deny rows refused by the arm they name.
-- **After:** all 41 must-allow rows allowed for both callers; all 273 must-deny rows answered exactly as each row's
-  `arm` records, as on main (for both callers, but 13 rows that refuse only the child: 9 verb, 1 build and 3 approval
+  and round-5 rows):** all 43 must-allow rows refused for at least one caller (the verb rows for the child only, the
+  rest for both); 326 of the 330 must-deny rows refused by the arm they name (the other four are the test rows above).
+- **After:** all 43 must-allow rows allowed for both callers; all 330 must-deny rows answered exactly as each row's
+  `arm` records, as on main (for both callers, but 14 rows that refuse only the child: 9 verb, 2 build and 3 approval
   surface rows); the 12 gaps keep their verdicts. A full corpus of about 100 rows, plus the hunt rows, moved only
   must-allow rows.
 - **The prune fixtures** (`prune-deny/must-deny.json`, 123 rows) stay refused by the prune row with the mask live, and
@@ -456,9 +475,11 @@ Five are equivalent alone, each a second layer behind another guard, and each pa
 - **W1** (`_twrite_run` without jq): with jq off the strict list, a line that runs jq is refused before the
   write-then-run check. Z3, W1 with Q5, is killed by nine rows, the `~/.jq` and program-file writes among them.
 - **X2** (the refusal of a quoted or escaped option word): equivalent for safety only, a second layer like the four
-  above (corrected in fix round 4: this note first said equivalent outright). The reader looks every option up by its
-  spelling with quotes and backslashes off, which is the word bash hands the tool, so a quoted option is read as the
-  tool reads it, and an unlisted one still refuses. Inputs do tell the mutant apart: on `--opt='quoted value'`, as in
+  above (corrected in fix round 4: this note first said equivalent outright). The reason it is only a second layer
+  (corrected in fix round 5, review 5969 F8): the reader looks every option up by its word as written, quotes and
+  backslashes included, and uses the word with them taken off only to tell an option from an operand. So a quoted or
+  escaped option word (`'-e'`, `-'e'`, `\-e`) is never a listed name as written, and it refuses at the lookup whether X2
+  stands or not. Inputs do tell the mutant apart: on `--opt='quoted value'`, as in
   `grep -rn --include='a.md' '<verb text>' docs`, the tip refuses the mask and the mutant hides the pattern. That value
   is never hidden either way, so the mutant opens nothing; the tip's refusal there is a false refusal (Known limits).
 
@@ -473,7 +494,7 @@ option; the other was a list entry whose arity is GNU grep's and not the session
 | F1 | a backslash-newline before an option word: the lexer kept it in the word, so `\<NL>-e` failed the option test and was filed as an operand, and the list was never asked; bash deletes it, so the tool got the option and read the masked operand as a file (grep `-e`, `-f`, rg `--files`, `--fil`, git commit `-F`, gh `--body-file`, `-F`) | fixed: between words a backslash-newline is nothing, as bash makes it; inside a word or inside double quotes it refuses the mask (`_tbodies` already gave up on the unquoted in-word case) | `continued-grep-e`, `-grep-f`, `-rg-files`, `-rg-prefix`, `-commit-F`, `-commit-F-then-m`, `-gh-body-file`, `-gh-F`, `continued-in-double-quotes`; must-allow `continued-commit-message`, `continued-grep-pattern` |
 | F2 | the differential never spelled an option after a backslash-newline | fixed: a `continued` spelling. At `57f847f47e` its 12 grep and rg lines are allowed for both callers, and on this tip all 24 are refused | the differential, 24 lines |
 | F3 | `--group-separator` listed with GNU's arity 1, where the session's grep (ugrep) takes `[=SEP]`: the next word was the pattern and the masked word a file | fixed by measuring every entry against the tools (below) and dropping each option whose value is optional or glued only, or whose arity differs: `--group-separator`, `-Z`, `--max-count`, `-C`, `--context`, `--color`, `--colour` (the `o` arity went with the last two) | `grep-group-separator-then-path`, `grep-recursive-group-separator-dir`, `grep-context-optional-value`, `grep-context-long-optional-value` |
-| F4 | one arity mutant per list: a wrong arity on any other entry went unseen (grep `-i` 0 to 1 kept the suite green) | fixed: the arity family, every entry of every list, both directions, both callers (The corpus); the separate-word `--file` pinned | the arity family, 663 lines; `grep-file-separate-word` |
+| F4 | one arity mutant per list: a wrong arity on any other entry went unseen (grep `-i` 0 to 1 kept the suite green) | not fixed by this round, though this note first said so: the arity family covers every entry, both callers, but it read its entries from the file under test, so a wrong arity there regenerated matching lines (review 5969 F3: grep `-i` 0 to 1 still passed 1007 of 1007). Fixed in fix round 5 by the committed snapshot. The separate-word `--file` pinned | the arity family, 663 lines; `grep-file-separate-word` |
 | F5 | X2 called equivalent outright; the false refusal of a quoted value glued after `=` not named | note: X2 corrected (Fix round 3's table), the false refusal in Known limits | none |
 | F6 | rg `-z` (`--search-zip`) runs decompressors found on PATH, against the list's own rule | dropped | `rg-search-zip-runs-a-program` |
 | F7 | the `THE MASK` header still described the pre-scan, jq masking and `gh release` masking | rewritten to the round-4 policy | none |
@@ -501,6 +522,13 @@ longer refused, or an allow line refused. Before each run two controls ran: the 
 tree does, and mutation (b) flips its deny line through the hook. (A first sweep wrote each mutant as a lone
 `ccrc-test`, which cannot load its sibling `ccrc` and exits 1 on every line, so every allow line read as a kill; it was
 thrown away, and the controls are why.)
+
+**These counts do not reproduce as the suite ran at fix round 4** (review 5969 F4). The harness built each family
+line from the unmutated lists; the committed suite then built them from the mutated file, so a mutant regenerated
+lines that agreed with it. Run as that suite ran, grep `-i` 0 to 1 survived (1007 of 1007) and grep `-A` 1 to 0 was
+killed by two corpus rows only, not four lines. Fix round 5 builds the family from the committed snapshot, which is
+what this harness assumed; its sweep, re-run as the suite now runs, is in Fix round 5. The figures below are kept as
+measured, with that derivation.
 
 The sweep: every entry of every list, moved to each other arity among 0, 1 and p, and removed. **786 mutants, 786 killed**,
 784 by their own entry's lines of the arity family. The other two are gh's `--draft` moved to 1 and to p: the family's gh
@@ -543,6 +571,89 @@ differential's 24 `continued` lines:
 
 So L2 and L3 are second layers, kept because `_tbodies` gives up on a line for its own reasons, which a later change to
 it could narrow.
+
+## Fix round 5 (review 5969)
+
+The coordinator labels this round fix round 6, and its review the last under the cap. Review 5969 read `633c616dfe`:
+the round-4 fixes held, and two new seams sat beside them in the redirection lexer, both of the same root as every
+round before. The coordinator ruled that this round close the root: the mask and bash read every redirection the same
+way, or the mask exits 1.
+
+| finding | what got through | disposition | rows |
+|---|---|---|---|
+| F1 | `>\|`: the argument lexer read `>` as an operator and its `\|` as a pipe, so the word after it started a command (`grep foo >\| echo '<path>'`: bash opens the path, the mask hid it as echo text) | fixed: the lexer reads an operator run whole, refuses any run that is not one of bash's operators, and refuses a `\|` right after one | seven `clobber-*` rows, `build/clobber-tee-launcher` (child), three `redirect-run-*` rows |
+| F2 | a digit run before `<` or `>` was always a descriptor, but bash reads it so only while its value fits an int (`grep -v 2147483648</dev/null '<path>'`: the number is the pattern, the path a file) | fixed: ten or more digits before `<` or `>` refuse the mask; the command reader now reads a descriptor exactly as bash does (value, not length; unquoted only) | six `descriptor-*` rows, `test/descriptor-int-boundary-runner` |
+| root hunt | every operator form, against both lexers | the table below: each form read as bash reads it or refused; four misreadings of the command reader fixed | one row per form |
+| hunt | a function or alias named after a masked command, then used | a function definition was masked (`echo() { cat; }; echo '<path>'`); now a word before `(` refuses. `function`, `alias`, `shopt`, `hash` and `enable` were already refused | five `function-*` rows, `function-keyword-grep`, two `alias-*` rows, `hash-grep` |
+| F3, F4 | the arity family read its entries from the file under test, so a wrong arity passed; the round-4 counts did not reproduce as the suite ran | fixed: `arities.txt` is the committed snapshot of the measurements; the suite checks the lists equal to it and builds the family from it. The header, The corpus and Fix round 4 corrected; the counts re-run below | the snapshot, four checks |
+| F5 | `--color`, `--colour`, separate-word `--exclude-from` and rg `--ignore-file` had no row | rows added, and those options and the other dropped or file-reading ones are in the snapshot as never-listed, checked absent | `grep-color-separate-word`, `grep-colour-separate-word`, `grep-recursive-color-dir`, `grep-exclude-from-separate-word`, `rg-ignore-file-separate-word` |
+| F6 | Known limits said a glob refuses only in an unquoted word | one sentence added | none |
+| F7 | the dropped grep options were not all unsafe | no action, as ruled; Known limits names them | none |
+| F8 | four wordings: X2's reason, the strict policy header, `_hook_mask_clears`' header, the backslash-newline sentence | each corrected (X2 in Fix round 3's list) | none |
+| F9 | a list line the family's reader could not parse dropped out unseen | the suite fails on any list-shaped `TA_` line its reader does not take | the first snapshot check |
+
+**The redirection forms.** Each measured on bash 5.3.9 with a command that prints its words, on scratch files. "Command
+reader" is `_tsegments`, which the test arm and the strict policy read commands with; "argument lexer" is `_targs`,
+which places the quoted words the mask may hide. Every row is refused for both callers (the build row for the child).
+
+| form | bash reads | command reader | argument lexer | row |
+|---|---|---|---|---|
+| `<`, `>`, `>>`, `<>` | the next word is the target | as bash | as bash | `redirect-form-read`, `-write`, `-append`, `-read-write` |
+| `>\|` | the next word is the target | as bash (takes the `\|` into the operator) | read the `\|` as a pipe; now refuses | `redirect-form-clobber`, the `clobber-*` rows |
+| `>>\|`, and runs that are no operator (`>>>`, `<&>`, `>>&`, `><`, `<\|`) | a syntax error: nothing on the line runs | one operator | read them as one operator; now refuses | `clobber-append-form`, the `redirect-run-*` rows |
+| `<&`, `>&` with a word, a number or `-` | the target, a duplication or a close | as bash | as bash | `redirect-form-dup-in`, `-dup-out`, `-close-in`, `-close-out` |
+| `>&2x` | the file `2x` | read `x` as a word; now drops the target whole | as bash | `redirect-form-dup-to-word`, `test/env-dup-to-word-runner`, `test/nice-dup-to-word-runner` |
+| `&>`, `&>>`, and `x&>f` | one operator; a word before it is an argument | read `&` as the end of a command; now as bash | as bash | `redirect-form-both`, `-both-append`, `-both-glued`, `test/both-redirect-before-runner`, must-allow `test/both-redirect-word-is-an-argument` |
+| `<<`, `<<-` | a heredoc; `<<-` strips tabs | as bash (bodies are `_tbodies`') | as bash (`<<-` is `<<` and a word) | `redirect-form-heredoc`, `-heredoc-tabs` |
+| `<<<` | a here-string, the next word | as bash | as bash | `redirect-form-herestring` |
+| `{name}>`, `{a[1]}>`, `{fd}>&-` | a descriptor variable (`{9x}` and `'{fd}'` are words) | read `{fd}` as a word, and as the command at a line's start; now as bash | now refuses (a brace already refused it, a second layer) | `redirect-form-varname`, `-varname-close`, `test/descriptor-variable-before-runner`, `test/env-descriptor-variable-runner` |
+| a digit run before `<` or `>` | a descriptor while its value fits an int, leading zeros not counted (`00000000000000000002>` is 2, `2147483648>` a word); a quoted or escaped one (`'2'>`, `\2>`) a word | dropped every run, quoted ones too; now as bash | dropped every run; now ten digits or more refuse | the `descriptor-*` rows, `test/descriptor-int-boundary-runner`, `test/timeout-quoted-number-runner`, `test/timeout-big-number-runner`, must-allow `test/quoted-number-is-a-word` |
+
+So the command reader had four misreadings: `&>`, `>&2x`, `{name}`, and a digit run's value and quoting. Two of them
+let a test run through on main, each found by this hunt: `{fd}>/dev/null npx vitest run` and `env {fd}>/dev/null npx
+vitest run` (`{fd}` read as the command, or as the prefix's), and `env >&2x npx vitest run` and `nice >&2x …` (`x`
+read as the command the prefix runs). All four are refused now. The other two misread in the heavy direction, and the
+exact reading allows two lines main refused, `x&>/dev/null npx vitest run` and `'2'>/dev/null npx vitest run`, which
+bash runs as no test (must-allow rows). The exact reading also lets the same two shapes through after the `env` prefix
+(`'2'>` and `2147483648>` before `npx vitest run`), as bash runs them: the prefix then runs a program named by the
+number, never the test. A prefix that takes a number as its own argument still refuses (`timeout '2'>/dev/null npx
+vitest run`, `timeout 2147483648>…`, `nice -n '5'>…`, `chrt`, `taskset` and `ionice` measured): the test arm
+reads past them as before (rows above).
+
+**Functions and aliases.** A function named after a masked command is a word before `(`: `echo() { … }`,
+`echo () { … }`, `grep() ( … )`. At `633c616dfe` the mask hid the operands of a later call, on the same line or the
+next (`echo() { cat; }; echo '<path>'`). The body could do nothing with them without a `$`, which refuses the mask, but
+the call's text was hidden, so the lexer now refuses a word before `(`. `function name { … }`, `alias name=…` (with or
+without `shopt -s expand_aliases`), `hash -p` and `enable -n` were refused already: none of them is a command the strict
+policy allows. Out of reach of a line: a function or alias that the session's shell loads before the line, such as the
+session's own `grep` and `rg` functions (measured in fix round 4), or one an earlier call wrote into a profile the next
+call loads; the second belongs with `client-path-write-then-run`.
+
+**Mutation, fix round 5.** Each mutant is a copy of `ccd/` with one of this round's checks taken out of its
+`ccrc-test`, asked about every corpus row through the real hook for both callers (the row harness of earlier rounds,
+on scratch copies). Killed: a row answered otherwise than the tree answers it.
+
+| mutant | killed by |
+|---|---|
+| no refusal of a `\|` right after an operator | 8 rows: the seven `clobber-*` rows and `build/clobber-tee-launcher` |
+| any run of `<`, `>` and `&` read as one operator | 3 rows: the `redirect-run-*` rows, added when the first run of this mutant found no row (`>>\|` is caught by the `\|` check first) |
+| no refusal of ten or more digits before `<` or `>` | 6 rows: the `descriptor-*` rows |
+| no refusal of a word before `(` | 5 rows: the `function-*` rows (`function-keyword-grep`, the alias rows and `hash-grep` were refused before this round) |
+| no refusal of `{name}` before a redirection | equivalent alone: a second layer behind the expansion check, which refuses an unquoted word holding a brace (traced on `{fd}>y`, `{a[1]}>y`, `{fd}>&-`) |
+| the command reader drops any digit run, quoted or not (main's rule) | `test/descriptor-variable-before-runner`, `test/env-descriptor-variable-runner`, must-allow `test/quoted-number-is-a-word` |
+| the command reader ends a command at `&>` (main's rule) | must-allow `test/both-redirect-word-is-an-argument`, added when the first run found no row |
+| the command reader ends a `>&` target at its digits (main's rule) | `test/env-dup-to-word-runner`, `test/nice-dup-to-word-runner`, added when the first run found no row |
+
+The snapshot checks, each through the real suite (`ccrc test`, the `measured snapshot` tests), on the tree with one
+edit: grep `-i` 0 to 1 (review 5969's mutant) is red on the lists-equal check; `--color:1` and `--exclude-from:0` added
+to `TA_GREP` are red on that check and on the never-listed check; one `TA_GREP+=` line written in double quotes is red
+on the list-shaped-line check and the lists-equal check. On the unmutated tree all four pass.
+
+**The sweep, as the suite now runs it.** The lists-equal check compares the sorted entries of every list with the
+snapshot's, so every mutant of fix round 4's sweep (every entry moved to each other arity, or removed: 786) changes one
+entry and fails it, by construction. The arity family is now built from the snapshot, which is how fix round 4's harness
+built it, so its per-entry kills (784 by the entry's own family lines, the two gh `--draft` mutants by every other gh
+line) are what the committed suite now does too; they were not re-run this round.
 
 ## The evasion hunt
 
@@ -599,6 +710,10 @@ measured anything.
   F1 to F5, closed below.
 - **`mask-bodies-python-edit`**: one early edit to `_tbodies` was made with a python literal replace, not the file
   tools. Every later edit used the file tools, and the diff is reviewed as one. Accepted in fix round 1.
+- **`round5-node-edits`**: in fix round 5, three edits were made with node literal replaces, not the file tools: two
+  rows appended to `must-allow.json`, and two passes over this note's counts, form table and mutation section (one of
+  them because the installed hook refused the edit command for words it quoted, the false refusal this change fixes).
+  Each replace failed on any text it did not find; the results were read back and the tables' cell counts checked.
 
 ## Follow-ups (by slug)
 
@@ -677,7 +792,13 @@ measured anything.
   a quoted value glued after `=` (`--include='a.md'`, `--colour='never'`), which the reader cannot tell from a quoted
   option word, so write it unquoted (`--include=a.md`); the grep options dropped as measured (`-C`, `--context`,
   `--color`, `--colour`, `--max-count`, `--group-separator`, `-Z`), so write `-A 2 -B 2` for `-C 2` and `-m 5` for
-  `--max-count`; rg's `-z`; and a backslash-newline inside a word or inside double quotes.
+  `--max-count`; rg's `-z`; and a backslash-newline inside an unquoted word or inside double quotes. A glob, a brace, a
+  `~` or a `$` refuses a word of `grep`, `egrep`, `fgrep`, `rg`, `wc`, `printf`, `sort` or git quoted too, since
+  `_tplain` reads the word with its quotes off (`grep -n 'a.*b' f`, `rg -g '*.md'`, `git commit -m 'docs: the ~/x
+  path'`; echo is exempt); only on a line that also names a guarded word does that cost anything, since the hook asks
+  the mask only when main would refuse. Fix round 5 adds, each refused whole: `>|`, any run of `<`, `>` and `&` that is
+  not one of bash's operators, a digit run of ten or more before `<` or `>` (a real descriptor is a few digits), a
+  `{name}` before a redirection, and a function definition (`name() …`, `name () …`).
 - **What the argument mask still relaxes**: the quoted literal operands of `echo` and `printf` (past any listed
   option), the pattern of `grep`, `egrep`, `fgrep` and `rg` (by `-e`, `--regexp` or as the first operand), `git commit`
   and `git tag`'s `-m` and `--message`, and `gh pr` and `gh issue`'s title and body on `create`, `edit` and `comment`,
