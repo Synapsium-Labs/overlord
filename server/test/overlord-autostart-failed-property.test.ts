@@ -1,0 +1,202 @@
+// The start lane's stop item names the latest failed start (#4932, slug autostart-item-names-the-failure): the sandbox check's failed
+// properties with their details, ccd's own line when the create failed, or the outcome's meaning, so the operator can tell a start the
+// sandbox check refused from one ccd refused before its session existed. `overlordAutoStart.ts#autoStartLastFailureOf` decides it,
+// `#autoStartLastFailureLine` words it, and `overlordAutoStartStore.ts#autoStartFailedItemInput` puts it after the stop's own words;
+// the last case runs it through `CoordStore.recordActIntent` over a migrated fixture coord db, with the real item writers.
+// Fixture homes and temp `coord.db` files only.
+import { describe, it, expect, afterEach, afterAll, beforeAll } from 'vitest';
+import type { DatabaseSync } from 'node:sqlite';
+import path from 'node:path';
+import { copyFileSync, mkdirSync } from 'node:fs';
+import { openCoordDb } from '../src/coord/db.js';
+import { CoordStore } from '../src/coord/store.js';
+import { consentRead } from '../src/coord/overlordConsentStore.js';
+import { autoStartFailedItemInput, recordLaneBoot } from '../src/coord/overlordAutoStartStore.js';
+import {
+  AUTOSTART_FAILED_ITEM_WORDS, autoStartLastFailureLine, autoStartLastFailureOf, type AutoStartLastFailure, type AutoStartVerdict,
+} from '../src/coord/overlordAutoStart.js';
+import { consentKeyOf } from '../src/coord/overlordConsent.js';
+import * as sandbox from '../src/continuity/sandboxCheck.js';
+import { ATTEMPT_OUTCOME_MAP, type AttemptOutcome } from '../../shared/overlord-designation.js';
+import { FIXTURE_OWN_LISTS, heldReport } from './sim/sandboxSets.js';
+import { mkTmp, removeTmpFixtures } from './tmpHelpers.js';
+import { startPassOf } from '../src/coord/overlordStartPass.js';
+import type { StartLoadsReport } from '../src/continuity/startLoads.js';
+import { GEN } from './overlordConsentRig.js';
+import { NEW_ID, T0, closeRigs, passRig, type PassRig } from './overlordStartPassRig.js';
+
+const NOW = 1_800_000_000_000;
+const ID = 'overlord-a1b2c3d4';
+const attempt = (outcome: AttemptOutcome, sessionId = ID) => ({ sessionId, outcome, at: NOW - 1000 });
+
+/** The sandbox verdict of the report #4932 measured: an ancestor file, the constitution and an import. The workspace is not read
+ *  (as the lane reads it), so that property is unmeasured and only `instructions` failed. */
+const issueVerdict = () => {
+  const e = sandbox.expectedSurfaceOf('overlord', FIXTURE_OWN_LISTS)!;
+  const con = { type: 'Project', name: 'CLAUDE.md', inWorkspace: true, sha256: e.constitutionSha256 };
+  const ancestor = { type: 'Project', name: 'CLAUDE.md', inWorkspace: false, sha256: 'a'.repeat(64) };
+  const imported = { type: 'Project', name: 'policy.md', inWorkspace: false, sha256: 'b'.repeat(64) };
+  return sandbox.sandboxVerdict(e, heldReport(e, {}, { instructions: [ancestor, con, imported] as never }),
+    { kind: 'unmeasured', reason: 'not read by the start lane' }).properties;
+};
+const CCD_REFUSAL = 'ws-add exited 1: ccd: error: overlord-a1b2c3d4: launch profile refused: a CLAUDE.md stands above the workspace';
+
+describe('autoStartLastFailureOf: what the latest failed start was', () => {
+  it('a sandbox failure names each failed property with its detail, and leaves out what was not measured', () => {
+    const f = autoStartLastFailureOf(attempt('overlord-sandbox-unmet'), { sandbox: issueVerdict(), create: null });
+    expect(f).toStrictEqual({ kind: 'sandbox', sessionId: ID, properties: [{ property: 'instructions', detail: '3 instruction files' }] });
+    expect(autoStartLastFailureLine(f!)).toBe(`The latest start (${ID}) failed the sandbox check: instructions: 3 instruction files.`);
+  });
+
+  it('a sandbox failure whose report was not read again says so, and names no property', () => {
+    const f = autoStartLastFailureOf(attempt('overlord-sandbox-unmet'), { sandbox: null, create: null })!;
+    expect(autoStartLastFailureLine(f)).toBe(`The latest start (${ID}) failed the sandbox check; its report could not be read again.`);
+  });
+
+  it('a create that failed names ccd\'s own words when the pass kept them for that session, and only then', () => {
+    const kept = autoStartLastFailureOf(attempt('create-failed'), { sandbox: null, create: { sessionId: ID, detail: CCD_REFUSAL } })!;
+    expect(autoStartLastFailureLine(kept)).toBe(`ccd could not create the latest start's session (${ID}): ${CCD_REFUSAL}.`);
+    const other = autoStartLastFailureOf(attempt('create-failed'), { sandbox: null, create: { sessionId: 'overlord-other', detail: CCD_REFUSAL } })!;
+    expect(autoStartLastFailureLine(other)).toBe(`ccd could not create the latest start's session (${ID}); its words were not kept.`);
+  });
+
+  it('ccd\'s refusal and the sandbox check\'s failure read apart: each names its own words, never the other\'s', () => {
+    const s = autoStartLastFailureLine(autoStartLastFailureOf(attempt('overlord-sandbox-unmet'), { sandbox: issueVerdict(), create: null })!);
+    const c = autoStartLastFailureLine(autoStartLastFailureOf(attempt('create-failed'), { sandbox: null, create: { sessionId: ID, detail: CCD_REFUSAL } })!);
+    expect(s).toContain('sandbox check');
+    expect(s).not.toContain('stands above the workspace');
+    expect(c).toContain('stands above the workspace');
+    expect(c).not.toContain('sandbox check');
+  });
+
+  it('the other failing outcomes name their meaning; a last attempt that is not a failure names none', () => {
+    for (const o of ['deadline-passed', 'authority-unrecorded'] as const) {
+      expect(autoStartLastFailureLine(autoStartLastFailureOf(attempt(o), { sandbox: null, create: null })!))
+        .toBe(`The latest start (${ID}) failed: ${ATTEMPT_OUTCOME_MAP[o]}.`);
+    }
+    for (const o of ['retired', 'consent-off'] as const) expect(autoStartLastFailureOf(attempt(o), { sandbox: issueVerdict(), create: null })).toBeNull();
+    expect(autoStartLastFailureOf(null, { sandbox: issueVerdict(), create: null })).toBeNull();
+  });
+});
+
+describe('autoStartFailedItemInput: the stop\'s words, then the latest failure', () => {
+  const failure: AutoStartLastFailure = { kind: 'sandbox', sessionId: ID, properties: [{ property: 'instructions', detail: '3 instruction files' }] };
+  it('with a failure, the why is the stop\'s own words and then the failure\'s line; the title is the stop\'s', () => {
+    const input = autoStartFailedItemInput('ceiling', failure);
+    expect(input.title).toBe(AUTOSTART_FAILED_ITEM_WORDS.ceiling.title);
+    expect(input.why).toBe(`${AUTOSTART_FAILED_ITEM_WORDS.ceiling.why} ${autoStartLastFailureLine(failure)}`);
+  });
+  it('with none, the why is the stop\'s own words, as before', () => {
+    expect(autoStartFailedItemInput('third').why).toBe(AUTOSTART_FAILED_ITEM_WORDS.third.why);
+    expect(autoStartFailedItemInput('third', null).why).toBe(AUTOSTART_FAILED_ITEM_WORDS.third.why);
+  });
+});
+
+// ── Through the lane's one write (`CoordStore.recordActIntent`) ────────────────────────────────────────────────────────────────
+
+let template = '';
+const opened: DatabaseSync[] = [];
+beforeAll(() => {
+  template = path.join(mkTmp('ccrc-autostart-failure-template-'), 'coord.db');
+  openCoordDb(template).close();
+});
+afterEach(() => { for (const d of opened.splice(0)) { try { d.close(); } catch { /* already closed */ } } });
+afterAll(() => removeTmpFixtures());
+
+const openStore = (): CoordStore => {
+  const dir = path.join(mkTmp('ccrc-autostart-failure-'), '.ccrc');
+  mkdirSync(dir, { recursive: true });
+  copyFileSync(template, path.join(dir, 'coord.db'));
+  const db = openCoordDb(path.join(dir, 'coord.db'));
+  opened.push(db);
+  expect(recordLaneBoot(db, 4, NOW)).toEqual([]);
+  return new CoordStore(db);
+};
+/** A consent row that reads `on` (written raw: the consent's own writer is not under test here). */
+function seedConsentOn(db: DatabaseSync): void {
+  db.prepare(
+    "INSERT INTO overlord_consent (id, state, opKey, model, accountPools, lanes, tryAgainAt, actor, actorKind, actorIssuer, actorStrength, updatedAt) "
+    + "VALUES (1, 'on', 'op-1', 'opus', '{\"pools\":[],\"untagged\":true}', '[]', NULL, 'op', 'operator', 'gate', 'x', 1)",
+  ).run();
+}
+const FAILED_CEILING: AutoStartVerdict = { word: 'failed', stop: 'ceiling', tryAgain: false, digest: 'd1' } as AutoStartVerdict;
+const FACTS = { now: NOW, lastAttempt: null, binding: null, body: null, probeAskedAt: null } as const;
+
+describe('the lane\'s one write raises the stop item with the latest failure named (#4932)', () => {
+  it('a stop stored with a failure handed in raises one item whose why names it', () => {
+    const coord = openStore();
+    seedConsentOn(coord.db);
+    const lastFailure = autoStartLastFailureOf(attempt('overlord-sandbox-unmet'), { sandbox: issueVerdict(), create: null });
+    const r = coord.recordActIntent({
+      consentSeen: consentKeyOf(consentRead(coord.db)), verdict: FAILED_CEILING, facts: FACTS as never, at: NOW, newId: 'overlord-new', lastFailure,
+    });
+    expect(r).toMatchObject({ ok: true, changed: true });
+    const rows = coord.db.prepare('SELECT title, why FROM operator_items ORDER BY id').all() as Array<{ title: string; why: string }>;
+    expect(rows).toHaveLength(1);
+    expect(rows[0]!.title).toBe(AUTOSTART_FAILED_ITEM_WORDS.ceiling.title);
+    expect(rows[0]!.why).toContain('instructions: 3 instruction files');
+  });
+});
+
+// ── Through the real pass (`startPassOf`, `overlordStartPassRig.ts`: a real store on a fixture coord db) ──────────────────────────
+
+describe('the pass names the latest failed start in the item its stop raises (#4932)', () => {
+  afterEach(async () => { await closeRigs(); });
+
+  /** The lane with two failed starts already in its 24-hour window and no wait standing, so the next failure stores `ceiling`. */
+  const twoFailedBefore = (g: PassRig): void => {
+    g.r.db.prepare(
+      'INSERT INTO overlord_autostart (id, failedStarts, backoffCount, nextTryAt, updatedAt) VALUES (1, ?, 2, ?, ?) '
+      + 'ON CONFLICT(id) DO UPDATE SET failedStarts = excluded.failedStarts, backoffCount = 2, nextTryAt = excluded.nextTryAt',
+    ).run(JSON.stringify([T0 - 3000, T0 - 2000]), T0 - 1000, T0 - 1000);
+  };
+  const whys = (g: PassRig): string[] =>
+    (g.r.db.prepare("SELECT why FROM operator_items WHERE program = 'overlord' ORDER BY id").all() as Array<{ why: string }>).map((r) => r.why);
+
+  it('a start ccd refused before its session existed: the item names ccd\'s words, and no sandbox property', async () => {
+    const g = await passRig({ act: true });
+    twoFailedBefore(g);
+    (g.body as { create: unknown }).create = async () => { g.calls.push('create'); return { ok: false, detail: CCD_REFUSAL, created: 'no' }; };
+    const pass = startPassOf(g.deps);
+    g.clock.t = T0;
+    expect(await pass()).toMatchObject({ verdict: { word: 'start' }, acted: { act: 'start', ok: false, detail: CCD_REFUSAL } });
+    g.clock.t = T0 + 1000;
+    await pass();
+    expect(whys(g)).toHaveLength(1);
+    expect(whys(g)[0]).toContain(`ccd could not create the latest start's session (${NEW_ID}): ${CCD_REFUSAL}.`);
+    expect(whys(g)[0]).not.toContain('sandbox check');
+  });
+
+  it('a start the sandbox check failed: the item names the failed property from the start\'s stored report', async () => {
+    const g = await passRig({ act: true });
+    twoFailedBefore(g);
+    const pass = startPassOf(g.deps);
+    g.clock.t = T0;
+    expect(await pass()).toMatchObject({ verdict: { word: 'start' }, acted: { act: 'start', ok: true } });
+    // The body's first start reports three instruction files, and the settle records the attempt `overlord-sandbox-unmet`.
+    const e = sandbox.expectedSurfaceOf('overlord')!;
+    const uuid = '99999999-2222-3333-4444-555555555555';
+    const start = g.r.coord.insertStart({ sessionId: NEW_ID, reportId: 'r-0001', uuid, source: 'startup', model: 'claude-opus-5-5',
+      rowIncarnation: GEN, reportedAt: T0 + 100, receivedAt: T0 + 100 });
+    expect(start.ok).toBe(true);
+    const report: StartLoadsReport = {
+      fromId: NEW_ID, fromUuid: uuid, reportId: 'r-0001', profileRole: 'overlord', profileDigest: e.digest, launchRc: 'off', claudeVersion: '9.9.9-unlisted',
+      permissionMode: 'bypassPermissions', cwdInWorkspace: true, carriedFrom: null, bodySha256: 'b'.repeat(64), reportedAt: T0 + 200,
+      loaded: {
+        instructions: [
+          { type: 'Project', name: 'CLAUDE.md', inWorkspace: false, sha256: 'a'.repeat(64) },
+          { type: 'Project', name: 'CLAUDE.md', inWorkspace: true, sha256: e.constitutionSha256 },
+          { type: 'Project', name: 'policy.md', inWorkspace: false, sha256: 'b'.repeat(64) },
+        ],
+        hooks: [e.hookSha256], skills: [...e.skills], agents: [...e.readerTypes], tools: [...e.tools, `mcp__${e.toolServer}__act`],
+        toolServers: [e.toolServer], startContext: [],
+      },
+    } as StartLoadsReport;
+    expect(g.r.coord.insertStartLoads(NEW_ID, report, T0 + 200)).toMatchObject({ ok: true });
+    expect(g.r.coord.failPending(NEW_ID, 'overlord-sandbox-unmet', T0 + 300, true)).toMatchObject({ ok: true, changed: true });
+    g.clock.t = T0 + 1000;
+    await pass();
+    expect(whys(g)).toHaveLength(1);
+    expect(whys(g)[0]).toContain(`The latest start (${NEW_ID}) failed the sandbox check: instructions: 3 instruction files.`);
+  });
+});

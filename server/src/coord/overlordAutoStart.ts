@@ -13,7 +13,7 @@
 // spent without a write, so a lane the operator later sets back to shadow is never armed again under the same record.
 import { ANCHOR_SLOT_LANE, laneArmGate, type LaneArmLane, type LaneArmRowView } from '../../../shared/lane-arm.js';
 import type { ConsentLane } from '../../../shared/overlord-consent.js';
-import type { AttemptOutcome, DesignationRead, DesignationView, OverlordModelClass } from '../../../shared/overlord-designation.js';
+import { ATTEMPT_OUTCOME_MAP, type AttemptOutcome, type DesignationRead, type DesignationView, type OverlordModelClass } from '../../../shared/overlord-designation.js';
 import type { ActorWire } from '../../../shared/overlord-identity.js';
 import type { PoolSet } from '../../../shared/poolset.js';
 import {
@@ -617,6 +617,48 @@ export const AUTOSTART_FAILED_ITEM_WORDS: Readonly<Record<AutoStartStop, { reado
     why: 'The start lane tried to restart or replace the Overlord six times inside 24 hours. It will not try a seventh until you ask it to.',
   },
 };
+/** The latest failed start, as the stop item names it (#4932, slug autostart-item-names-the-failure): the sandbox check's failed
+ *  properties with their details, ccd's own line when the create failed, or the outcome's meaning. So the operator can tell a start
+ *  the sandbox check refused (`instructions: 3 instruction files`) from one ccd refused before its session existed (`launch profile
+ *  refused: a CLAUDE.md stands above the workspace`). `properties` is empty when the start's report could not be read again;
+ *  `detail` is null when ccd's words were not kept (another door's create, or a server restart since). */
+export type AutoStartLastFailure =
+  | { readonly kind: 'sandbox'; readonly sessionId: string; readonly properties: readonly { readonly property: string; readonly detail: string }[] }
+  | { readonly kind: 'create'; readonly sessionId: string; readonly detail: string | null }
+  | { readonly kind: 'other'; readonly sessionId: string; readonly outcome: AttemptOutcome };
+
+/** The latest failed start from the designation's last attempt (any door's: the item names the latest failure, whoever started
+ *  it), the sandbox verdict of that attempt's newest start (null: not read), and the create failure the pass kept, used only when it
+ *  names the same session. A last attempt that is not a failure (none, `retired`, `consent-off`) names none. Pure. */
+export function autoStartLastFailureOf(last: DesignationView['lastAttempt'], i: {
+  readonly sandbox: readonly { readonly property: string; readonly state: string; readonly detail: string }[] | null;
+  readonly create: { readonly sessionId: string; readonly detail: string } | null;
+}): AutoStartLastFailure | null {
+  if (last === null || !FAILING_OUTCOMES.has(last.outcome)) return null;
+  const sessionId = last.sessionId;
+  if (last.outcome === 'overlord-sandbox-unmet') {
+    return { kind: 'sandbox', sessionId, properties: (i.sandbox ?? []).filter((p) => p.state === 'failed').map((p) => ({ property: p.property, detail: p.detail })) };
+  }
+  if (last.outcome === 'create-failed') return { kind: 'create', sessionId, detail: i.create?.sessionId === sessionId ? i.create.detail : null };
+  return { kind: 'other', sessionId, outcome: last.outcome };
+}
+
+/** The item's sentence for the latest failed start. */
+export function autoStartLastFailureLine(f: AutoStartLastFailure): string {
+  switch (f.kind) {
+    case 'sandbox':
+      return f.properties.length === 0
+        ? `The latest start (${f.sessionId}) failed the sandbox check; its report could not be read again.`
+        : `The latest start (${f.sessionId}) failed the sandbox check: ${f.properties.map((p) => `${p.property}: ${p.detail}`).join('; ')}.`;
+    case 'create':
+      return f.detail === null
+        ? `ccd could not create the latest start's session (${f.sessionId}); its words were not kept.`
+        : `ccd could not create the latest start's session (${f.sessionId}): ${f.detail}.`;
+    case 'other':
+      return `The latest start (${f.sessionId}) failed: ${ATTEMPT_OUTCOME_MAP[f.outcome]}.`;
+  }
+}
+
 /** What the operator can do about any stop. */
 export const AUTOSTART_FAILED_ITEM_HOW: readonly string[] = [
   'Open Settings, The Overlord, and read the start lane\'s cause and the last start\'s outcome.',
