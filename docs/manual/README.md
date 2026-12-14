@@ -1681,7 +1681,8 @@ Claude Code session, `ccd-pool-sync.timer` and, from update-management W4, `ccd-
 exempt-but-authenticated GETs among them (`/api/runs`, `/api/runs/:id/items`,
 `/api/runs/:id`, `/api/runs/:id/record`, `/api/runs/:id/signals`, `/api/feed`, `/api/lifecycle`, `/api/peers`, `/api/claims`,
 `/api/asks`, `/api/pools/epoch`, `/api/updates/intent/:nodeId`, `/api/testbox`, `/api/testbox/frames`, `/api/programmes/:slug/goals`, `/api/programmes/:slug/plan`, `/api/landing`,
-`/api/programmes/:slug/history`, `/api/sessions/:id/programme`, `/api/acts`, `/api/sessions/:id/work-state`, and the
+`/api/programmes/:slug/history`, `/api/sessions/:id/programme`, `/api/acts`, `/api/sessions/:id/work-state`, `/api/settings`
+(the settings document, read by the settings CLI and by the console's Edit as JSON page), and the
 one POST of the kind, `/api/testbox/tools-sync`) take a live session
 cookie **or** the token, which is how a coordinator reads its own wave ledger from
 the fleet host), `POST /api/token/claim` (the box token's claim door, which

@@ -22,16 +22,25 @@ export type SettingsPaste = { version: 1; revision: string } & Partial<Record<Se
 /** A changes file (S8's item, S9's console-side lines): no revision; each change guarded by its own `from`. */
 export type SettingsChanges = { version: 1; changes: readonly Change[] };
 export type DocProblemWord = 'not-json' | 'version' | 'revision-missing' | 'unknown-key' | 'bad-value' | 'secret-value' | 'secret-shape';
+const DOC_PROBLEM_WORD_MAP: Record<DocProblemWord, true> = {
+  'not-json': true, version: true, 'revision-missing': true, 'unknown-key': true, 'bad-value': true, 'secret-value': true,
+  'secret-shape': true,
+};
+export const DOC_PROBLEM_WORDS: readonly DocProblemWord[] = Object.keys(DOC_PROBLEM_WORD_MAP) as DocProblemWord[];
 export interface DocProblem { readonly path: string; readonly word: DocProblemWord; readonly at?: { line: number; column: number } }
 export interface Change { readonly path: string; readonly from: unknown; readonly to: unknown }   // `to` may be `null`: back to the default
 /** The resolver's answer: a value to write, or `clear`, an `auto` entry's override removed. */
 export type Resolved = { readonly value: unknown } | { readonly clear: true };
 export interface ResolvedChange { readonly path: string; readonly from: unknown; readonly to: Resolved }
 export type PlanVerdict = 'applies' | 'confirm' | 'restart' | 'do-it-there' | 'refused' | 'moved';
+const PLAN_VERDICT_MAP: Record<PlanVerdict, true> = { applies: true, confirm: true, restart: true, 'do-it-there': true, refused: true, moved: true };
+export const PLAN_VERDICTS: readonly PlanVerdict[] = Object.keys(PLAN_VERDICT_MAP) as PlanVerdict[];
 export interface PlanLine { readonly path: string; readonly from: unknown; readonly to: Resolved; readonly verdict: PlanVerdict; readonly cls: SettingClass; readonly yoursAlone: boolean; readonly stepUp: boolean; readonly why: string | null; readonly warning: string | null; readonly place: string | null }
 /** `stale.moved` is `null` when the list is unknown: the revision's snapshot has left the held map, or the server restarted (D-9659). */
 export interface SettingsPlan { readonly revision: string; readonly stale: { readonly moved: readonly string[] | null } | null; readonly lines: readonly PlanLine[]; readonly stepUp: boolean }
 export type ApplyOutcome = 'applied' | 'unchanged' | 'refused' | 'moved' | 'unmeasured' | 'skipped';
+const APPLY_OUTCOME_MAP: Record<ApplyOutcome, true> = { applied: true, unchanged: true, refused: true, moved: true, unmeasured: true, skipped: true };
+export const APPLY_OUTCOMES: readonly ApplyOutcome[] = Object.keys(APPLY_OUTCOME_MAP) as ApplyOutcome[];
 export interface ApplyLine { readonly path: string; readonly outcome: ApplyOutcome; readonly detail: string | null }
 export interface SettingsApplyAnswer { readonly lines: readonly ApplyLine[]; readonly live: SettingsDocument }
 

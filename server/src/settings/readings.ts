@@ -1,0 +1,189 @@
+// What Export reads (settings plan 2026-12-13, wave S1, Task 3; spec 2026-12-08 §2.1). L3, context K: it reads each owner's
+// existing reader and keeps every distinction it receives: a reading is a value, a value marked derived, or the reason it
+// could not be read. It decides nothing about spelling: `compose.ts` (L1) decides `null`, `"auto"` and the unreadable mark.
+//
+// Each value has ONE reader, its owner's: the coordination store's getters, the roster with the central pool edges through
+// `resolvedAccountPool`, the update intent's fleet row, the decision model's rows, the Overlord's designation and consent,
+// and the registry listing through `readSwitches` and `readCcrcFileSwitches` (the readers `GET /api/fleet/overrides`
+// shares). A box key's value comes through the `BoxSettingsSource` port, which `server.ts` fills from the inventory's held
+// box-settings reads (`boxSourceOf`); this file never imports the L4 lane. It has no test box reader (G17), so Export makes
+// no test-box round trip.
+//
+// A key whose owner has no reader this file can call yet answers `unreadable` with that reason, never a default: Export
+// shows it as `{"unreadable":true}` and lists it under `measured.unreadable` (G24). S1's task note lists them.
+import { readCcrcFileSwitches } from '../overridesRead.js';
+import { resolvedAccountPool } from '../poolrule.js';
+import type { CcrcConfig } from '../config.js';
+import type { FleetIO } from '../io.js';
+import type { CoordStore } from '../coord/store.js';
+import type { DecisionArmingReads } from '../coord/decisionModelPort.js';
+import type { BoxSettingsHeld } from '../update/boxSettings.js';
+import type { BoxSettingSource } from '../../../shared/api.js';
+import { DECISION_ROW_IDS } from '../../../shared/decisionModel.js';
+import { SETTINGS_CATALOGUE, type SettingEntry } from '../../../shared/settingsCatalogue.js';
+import { SWITCHES, readSwitches, type SwitchName } from '../../../shared/switches.js';
+import type { Reading, ReadingRow, SettingsReadings } from './compose.js';
+
+/** One box key on one node: its value (null for a key the box reports as not set) and where it came from, or why not. */
+export type BoxKeyRead = { readonly value: string | null; readonly from: BoxSettingSource } | { readonly unmeasured: string };
+/** The port the box keys are read through, declared by this consumer (F4: the value and its `from` word). */
+export interface BoxSettingsSource {
+  /** The nodes Export shows, with each node's role, or why they could not be listed. */
+  nodes(): { readonly ok: true; readonly nodes: readonly { readonly nodeId: string; readonly role: string | null }[] } | { readonly ok: false; readonly why: string };
+  key(nodeId: string, key: string): BoxKeyRead;
+}
+
+/** The port's one filling, from the inventory's node rows and its held box-settings reads. */
+export function boxSourceOf(
+  nodes: () => readonly { readonly nodeId: string; readonly role: string | null }[],
+  held: () => ReadonlyMap<string, BoxSettingsHeld> | undefined,
+): BoxSettingsSource {
+  return {
+    nodes: () => {
+      try { return { ok: true, nodes: nodes() }; } catch (e) { return { ok: false, why: e instanceof Error ? e.message : String(e) }; }
+    },
+    key: (nodeId, key) => {
+      const h = held()?.get(nodeId);
+      if (h === undefined) return { unmeasured: 'this box\'s settings have not been read yet' };
+      if (h.read.state !== 'ok') return { unmeasured: `this box's settings read ${h.read.state}` };
+      const row = (h.read.doc.settings as readonly { key: string; state: string; from?: BoxSettingSource; value?: string; why?: string }[])
+        .find((r) => r.key === key);
+      if (row === undefined) return { unmeasured: 'this box\'s build does not report it' };
+      if (row.state !== 'ok' || row.from === undefined) return { unmeasured: row.state === 'refused' ? 'refused by its check' : 'unmeasured on the box' };
+      return { value: row.value ?? null, from: row.from };
+    },
+  };
+}
+
+export interface SettingsReadDeps {
+  readonly cfg: Pick<CcrcConfig, 'roster' | 'authEnabled' | 'registryDir' | 'ccrcDir'>;
+  /** The fleet io: the registry listing and the `~/.ccrc` switch files. */
+  readonly io: Pick<FleetIO, 'readdirMeasured' | 'statMeasured'>;
+  readonly coord: CoordStore | undefined;
+  readonly decisions: Pick<DecisionArmingReads, 'rowRead'> | undefined;
+  readonly box: BoxSettingsSource;
+}
+
+const NO_READER = 'no reader for it in this build (settings S1)';
+const NO_STORE = 'this server has no coordination store';
+const why = (e: unknown): string => (e instanceof Error ? e.message : String(e));
+const val = (value: unknown, derived?: boolean): Reading => (derived === undefined ? { value } : { value, derived });
+const bad = (unreadable: string): Reading => ({ unreadable });
+/** One owner's read, its throw kept as the reason. */
+const guard = (read: () => Reading): Reading => { try { return read(); } catch (e) { return bad(why(e)); } };
+/** A settings row's read: `absent` is the default (`null`), a failed read its reason. */
+const rowRead = <R extends { kind: string }>(r: R, pick: (row: Extract<R, { kind: 'row' }>) => unknown): Reading =>
+  r.kind === 'row' ? val(pick(r as Extract<R, { kind: 'row' }>)) : r.kind === 'absent' ? val(null)
+    : bad('detail' in r && typeof r.detail === 'string' ? r.detail : 'unreadable');
+
+/** Every reading Export composes. Never rejects: a failed owner is a reading's reason. */
+export async function gatherReadings(d: SettingsReadDeps): Promise<SettingsReadings> {
+  const rows: ReadingRow[] = [];
+  const unlisted: { keys: string[]; why: string }[] = [];
+  const put = (keys: string[], reading: Reading): void => { rows.push({ keys, reading }); };
+  const at = (path: string, reading: Reading): void => put(path.split('.'), reading);
+  const c = d.coord;
+  const store = (read: (s: CoordStore) => Reading): Reading => (c === undefined ? bad(NO_STORE) : guard(() => read(c)));
+
+  // Security and the fleet.
+  at('security.signIn', val(d.cfg.authEnabled));
+  at('fleet.approvalsOnSingleBox', bad(NO_READER));
+  const caps = store((s) => val(s.caps().maxConcurrentWorkers));
+  at('fleet.workersCap', caps);
+  at('measured.workersCap', caps);
+  const intent = (pick: (i: ReturnType<CoordStore['intents']>[number]) => unknown): Reading => store((s) => {
+    const row = s.intents().find((i) => i.scope === '*');
+    return val(row === undefined ? null : pick(row));
+  });
+  at('fleet.update.channel', intent((i) => i.channel));
+  at('fleet.update.auto', intent((i) => i.auto));
+  at('fleet.update.notify', intent((i) => i.notify));
+  at('fleet.update.pinnedTag', intent((i) => i.pinnedTag));
+
+  // Boxes: each node's role and box keys; the measured layer beside the session slice.
+  const listed = d.box.nodes();
+  if (!listed.ok) unlisted.push({ keys: ['boxes'], why: listed.why });
+  else {
+    const boxEntries = SETTINGS_CATALOGUE.filter((e): e is SettingEntry & { box: string } => e.box !== undefined);
+    for (const n of listed.nodes) {
+      put(['boxes', n.nodeId, 'role'], n.role === null ? bad('this node\'s role is not recorded') : val(n.role));
+      for (const k of ['address', 'publicName', 'serverPort', 'agentPort', 'proxyBind']) put(['boxes', n.nodeId, k], bad(NO_READER));
+      for (const e of boxEntries) {
+        const r = d.box.key(n.nodeId, e.box);
+        const keys = e.path.split('.').map((p) => (p === '<node>' ? n.nodeId : p));
+        if ('unmeasured' in r) { put(keys, bad(r.unmeasured)); continue; }
+        const derived = r.from !== 'file' && r.from !== 'environment';
+        if (e.value.kind === 'status') put(keys, val({ set: r.value !== null && r.value !== '' && !derived }));
+        else put(keys, e.default.kind === 'auto' ? val(r.value, derived) : val(r.value));
+        if (e.box === 'CCRC_SESSION_SLICE_MEMORY_MAX') put(['measured', n.nodeId, 'sessionSliceMemoryMax'], val(r.value));
+      }
+    }
+  }
+
+  // Accounts: the roster, each pool resolved central-then-declared by the pool rule's one function.
+  try {
+    const edges = c === undefined ? new Map<string, readonly string[]>() : c.accountPoolEdges();
+    for (const a of d.cfg.roster.accounts) {
+      const p = resolvedAccountPool(a.id, a, edges);
+      put(['accounts', a.id, 'pool'], p.state === 'tagged' ? val(p.pools.length === 1 ? p.pools[0] : [...p.pools]) : val(null));
+      put(['accounts', a.id, 'enabled'], bad(NO_READER));
+      put(['accounts', a.id, 'costliestClassIncluded'], bad(NO_READER));
+    }
+  } catch (e) { unlisted.push({ keys: ['accounts'], why: why(e) }); }
+  unlisted.push({ keys: ['projects'], why: NO_READER });
+
+  // The Overlord: its designation and its start consent; the rung and model class have no reader here yet.
+  const designation = c === undefined ? null : (() => { try { return c.designationRead(); } catch (e) { return { kind: 'unmeasured' as const, why: why(e) }; } })();
+  if (designation === null) for (const k of ['modelClass', 'accountPools', 'running']) at(`overlord.${k}`, bad(NO_STORE));
+  else if (designation.kind === 'unmeasured') for (const k of ['modelClass', 'accountPools', 'running']) at(`overlord.${k}`, bad(designation.why));
+  else {
+    at('overlord.running', val(designation.kind === 'designated'));
+    const row = designation.row;
+    at('overlord.modelClass', val(row === null ? null : row.model));
+    at('overlord.accountPools', row === null || row.accountPools.untagged ? val(null, true) : val([...row.accountPools.pools]));
+  }
+  at('overlord.rung', bad(NO_READER));
+  at('overlord.autoStart', store((s) => { const r = s.consentRead(); return r.word === 'unmeasured' ? bad(r.detail) : val(r.word); }));
+
+  // The decision model: each row's gate and ceiling.
+  if (d.decisions === undefined) unlisted.push({ keys: ['decisionModel'], why: 'this server has no decision model store' });
+  else {
+    for (const row of DECISION_ROW_IDS) {
+      const r = guard(() => { const read = d.decisions!.rowRead(row); return read.kind === 'row' ? val(read.state) : bad('the row cannot be read'); });
+      if ('unreadable' in r) { put(['decisionModel', 'gates', row], r); put(['decisionModel', 'ceilings', row], r); continue; }
+      const state = r.value as { mode: unknown; ceiling: unknown };
+      put(['decisionModel', 'gates', row], val(state.mode));
+      put(['decisionModel', 'ceilings', row], val(state.ceiling));
+    }
+  }
+
+  // Secrets: none is read in S1; each shows unreadable rather than a guess at `set`.
+  for (const p of ['secrets.dnsSecret', 'secrets.consolePassphrase', 'secrets.decisionModelKey', 'secrets.cloudApiToken']) at(p, bad(NO_READER));
+
+  // Retiring automation: the coordination store's settings rows.
+  at('retiring.automation.stallWatch', store((s) => rowRead(s.stallSettings(), (r) => r.row.level)));
+  at('retiring.automation.dispatchAbandon', store((s) => rowRead(s.dispatchAbandonSetting(), (r) => r.choice)));
+  const runClose = (pick: (r: Extract<ReturnType<CoordStore['runCloseSetting']>, { kind: 'row' }>) => unknown): Reading =>
+    store((s) => { const r = s.runCloseSetting(); return r.kind === 'row' ? val(pick(r)) : bad(r.detail); });
+  at('retiring.automation.runClose.neverStarted', runClose((r) => r.neverStarted));
+  at('retiring.automation.runClose.claimantCrashed', runClose((r) => r.claimantCrashed));
+  at('retiring.automation.runClose.claimantGone', runClose((r) => r.claimantGone));
+  for (const p of ['rollIdle', 'plainAutoMemory', 'coordinatorAdvisor', 'coordinatorAdvisorCap', 'collectLane', 'scopeSweep',
+    'paneScopeStop', 'delegationAdopt']) at(`retiring.automation.${p}`, bad(NO_READER));
+  for (const p of ['retiring.continuity.renewalMode', 'retiring.continuity.renewalBackstop', 'retiring.testBox.remote']) at(p, bad(NO_READER));
+
+  // Registry markers and `~/.ccrc` switch files: the retiring switches and the stops, read only.
+  const listing = await d.io.readdirMeasured(d.cfg.registryDir).catch((e: unknown) => ({ ok: false as const, why: why(e) }));
+  const markers = readSwitches(listing.ok ? listing.entries : null) as Record<string, string>;
+  const files = await readCcrcFileSwitches(d.io, d.cfg.ccrcDir).catch(() => null) as Record<string, string> | null;
+  for (const e of SETTINGS_CATALOGUE) {
+    if (e.switch === undefined || e.write !== 'read-only' || e.path.includes('<')) continue;
+    const name = e.switch as SwitchName;
+    const storage = SWITCHES[name].storage as { kind?: string };
+    const state = name in markers ? markers[name] : files !== null && name in files ? files[name] : undefined;
+    if (state === undefined) at(e.path, bad(storage.kind === undefined ? NO_READER : `its ${storage.kind} storage has no reader in this build`));
+    else at(e.path, state === 'unmeasurable' ? bad('the fleet box\'s registry could not be listed') : val(state === 'set'));
+  }
+  for (const p of ['launchdClass', 'projectOrigins', 'historySize', 'digestHour', 'hibernateAfter']) at(`retiring.handFiles.${p}`, bad(NO_READER));
+  return { rows, unlisted };
+}

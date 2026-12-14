@@ -34,13 +34,17 @@ import { SWITCHES, type SettingSwitchName, type SwitchName, type SwitchOwner } f
 import { TESTBOX_BOX_KEYS, TESTBOX_HOST_KEYS } from './testbox-admin.js';
 
 export type SettingClass = 'narrowing' | 'ordinary' | 'spend' | 'widening' | 'secret';
+const SETTING_CLASS_MAP: Record<SettingClass, true> = { narrowing: true, ordinary: true, spend: true, widening: true, secret: true };
+export const SETTING_CLASSES: readonly SettingClass[] = Object.keys(SETTING_CLASS_MAP) as SettingClass[];
 export type SettingSection = 'fleet' | 'boxes' | 'security' | 'privacy' | 'overlord' | 'decisionModel' | 'accounts'
   | 'projects' | 'integrations' | 'secrets' | 'retiring' | 'stops' | 'measured';
+/** Written in the order an export writes the sections: the derived list keeps it. */
+const SETTING_SECTION_MAP: Record<SettingSection, true> = {
+  fleet: true, boxes: true, security: true, privacy: true, overlord: true, decisionModel: true, accounts: true, projects: true,
+  integrations: true, secrets: true, retiring: true, stops: true, measured: true,
+};
 /** The document's sections, in the order an export writes them. */
-export const SETTING_SECTIONS: readonly SettingSection[] = [
-  'fleet', 'boxes', 'security', 'privacy', 'overlord', 'decisionModel', 'accounts', 'projects', 'integrations', 'secrets',
-  'retiring', 'stops', 'measured',
-];
+export const SETTING_SECTIONS: readonly SettingSection[] = Object.keys(SETTING_SECTION_MAP) as SettingSection[];
 export type SettingValue =
   | { kind: 'choice'; words: readonly string[] }        // ordered narrowest first when the direction is 'order'
   | { kind: 'box-choice' }                               // a box key's words, read from BOX_SETTING_VALUE_WORDS

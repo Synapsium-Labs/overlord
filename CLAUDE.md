@@ -683,8 +683,7 @@ generated value is never hand-edited, and the contrast gate rules on the result 
   fenced; their handlers are in `server/src/coord/overlordNamePoolRoutes.ts`, a lane source of its own for the census). The dual-credential reads, including `GET /api/feed`,
   the programme goals read `GET /api/programmes/:slug/goals` (D-8126: a coordinator reads the pin, its definition of done and
   the open items cookieless through `ccrc-api`, the console with a session), the landing line's read `GET /api/landing`
-  (landing order wave 5j, D-9048: a coordinator reads it cookieless through `ccrc-api landing show`, the console with a session),
-  the programme lifecycle's two reads
+  (landing order wave 5j, D-9048: a coordinator reads it cookieless through `ccrc-api landing show`, the console with a session),  the programme lifecycle's two reads
   `GET /api/programmes/:slug/history` and `GET /api/sessions/:id/programme` (W2: a programme's story and a session's one
   programme; the token arm is attributed, and reads the bound coordinator's own programme or the session's own)
   and the update projection read `GET /api/updates/intent/:nodeId` (a fleet node's timer pulls it cookieless from
@@ -834,6 +833,11 @@ while sign-in is dark) consults no box token and is session-gated when armed. Al
   refuses `auth-off` while sign-in is dark; the callback's flow must be the same console session's, and it answers a 303 to
   the Kit page with a word, never its query, a refusal of its account gate included (`signin=auth-off`). None is EXEMPT. They register from `server/src/kit/oauthRoutes.ts`, which the
   census checks against a hand-kept `KIT_OAUTH_DOORS` in both directions, outside the coordination-write counts.
+  The settings document's read, `GET /api/settings` (settings plan 2026-12-13, wave S1), is a dual-credential read in
+  `auth/gate.ts`'s EXEMPT table, the `GET /api/landing` shape: the settings CLI reads it cookieless through `ccrc-api` with
+  the box token, the console's Edit as JSON page with a session, and with sign-in armed a caller holding neither is refused
+  before any read. It writes nothing. It registers from `server/src/settings/routes.ts`, which the census checks against a
+  hand-kept `SETTINGS_DOORS` in both directions, outside the coordination-write counts and the lane totals.
   The credential gateway's two doors (Kit W4), `POST /api/gateway/tools` and `POST /api/gateway/call`, are box-token
   machine lanes: a launch's MCP gateway calls them through `ccrc-api` with the box token and its launch credential, each
   checks the token in its own `onRequest` before any body is read, and both sit in `auth/gate.ts`'s EXEMPT table. A

@@ -91,6 +91,8 @@ import {
   programmeFactsOf as commentProgrammeFacts, replayOf as commentReplayOf,
 } from './coord/docCommentsStore.js';
 import { registerOverlordActRoutes } from './coord/overlordActRoutes.js';
+import { SettingsSnapshots, registerSettingsRoutes } from './settings/routes.js';
+import { boxSourceOf, gatherReadings } from './settings/readings.js';
 import { actDoorsStoreOf } from './coord/overlordActsStore.js';
 import { labelCardStoreOf } from './coord/labelQueueStore.js';
 import { registerKitRoutes } from './kit/routes.js';
@@ -3293,6 +3295,14 @@ export async function buildServer(deps: Deps, bus = new Bus(), watcher?: FleetWa
   registerOverlordActRoutes(app, { gate: accountGate, authEnabled: deps.cfg.authEnabled, sessionAuth, mailToken: () => deps.mailToken ?? null,
     serverWords: () => SERVER_CAPS, store: () => (deps.coord ? actDoorsStoreOf(deps.coord.db) : undefined), now: () => deps.time.clock.wall(),
     changed: () => { bus.emit('waiting'); } });
+  // Settings S1 (Task 4): `GET /api/settings`, the settings document, exempt but authenticated; the box keys come through the
+  // readings' port, filled from the inventory's held box-settings reads. The snapshots are this server's own (S2's plan reads them).
+  const settingsSnapshots = new SettingsSnapshots();
+  registerSettingsRoutes(app, { authEnabled: deps.cfg.authEnabled, sessionAuth, mailToken: () => deps.mailToken ?? null,
+    snapshots: settingsSnapshots,
+    read: () => gatherReadings({ cfg: deps.cfg, io: deps.io, coord: deps.coord, decisions: deps.decisions?.store,
+      box: boxSourceOf(() => (deps.coord?.nodes() ?? []).map((n) => ({ nodeId: n.nodeId, role: n.role })),
+        () => watcher?.boxSettingsHeld()) }) });
   registerLabelCardRoutes(app, { gate: accountGate, store: () => (deps.coord ? labelCardStoreOf(deps.coord.db) : undefined),
     messages: () => deps.operatorModel, mail: () => deps.coord, now: () => deps.time.clock.wall() });
   // The kit's six operator doors (Kit W1 A8): the store is coord.db's, the fleet and the launch-profile lane's roles are the watcher's.
