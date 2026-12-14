@@ -540,6 +540,13 @@ export class World {
     return rows.map((r) => ({ startedOff: (r.startedAt - T0) / MIN, atOff: (r.at - T0) / MIN, word: r.word }));
   }
 
+  /** Every row of the lane's three tables and the floor's count, whole (U1-8's disabled case compares two of these). */
+  unattendedSnapshot(): { episodes: unknown[]; programmes: unknown[]; stepWords: unknown[]; floor: { digests: number; programmes: number; days: number } } {
+    const all = (table: string): unknown[] => this.coord.db.prepare(`SELECT * FROM ${table} ORDER BY 1, 2, 3`).all();
+    return { episodes: all('coord_unattended_episodes'), programmes: all('coord_unattended_programmes'), stepWords: all('coord_unattended_step_words'),
+      floor: this.coord.unattendedFloorRecord() };
+  }
+
   /** A feed row whose words name the lane, whatever its key: the broad net for "nothing was said". The old arms' own shadow
    *  lines never use the word. */
   unattendedFeedText(): string[] {
