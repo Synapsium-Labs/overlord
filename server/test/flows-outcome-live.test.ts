@@ -34,7 +34,8 @@ const DOC: FlowDoc = {
     block('next-review', { kind: 'skill', role: 'reviewer', skill: 'lens-check', prompt: 'Read run {{run.id}}.' }),
     block('next-plan', { role: 'worker', prompt: 'Follow {{plan.path}}.' }),
     block('verify', { kind: 'protocol', step: 'verify', outcomes: ['verified'] }),
-    block('gate-a', { kind: 'gate', role: 'operator', gate: { kind: 'approval' }, outcomes: ['approved'] }),
+    // A PR-state gate: an approval gate as `next` is raised while Live since Kit wave 16 (its cases are Task 3's).
+    block('gate-a', { kind: 'gate', role: 'coordinator', gate: { kind: 'pr-state', prState: 'merged' }, outcomes: ['approved'] }),
     block('end', { kind: 'protocol', step: 'end', outcomes: [] }),
   ],
   edges: [
@@ -340,8 +341,8 @@ describe('POST flow-outcome with the flows engine (Kit wave 15, B3)', () => {
     const step = await post(r.app, { outcome: 'step', key: 'k-step' });
     expect(step.json()).toMatchObject({ ok: true, next: 'verify', wouldSend: 'observe verify', entered: 'observe verify' });
     const gate = await post(r.app, { outcome: 'gate', key: 'k-gate' });
-    expect(gate.json()).toMatchObject({ ok: true, next: 'gate-a', wouldSend: 'measure approval', entered: 'measure approval' });
-    expect(outcomes(r.coord).map((o) => (o as { entry: string }).entry)).toEqual(['observe verify', 'measure approval']);
+    expect(gate.json()).toMatchObject({ ok: true, next: 'gate-a', wouldSend: 'measure pr-state', entered: 'measure pr-state' });
+    expect(outcomes(r.coord).map((o) => (o as { entry: string }).entry)).toEqual(['observe verify', 'measure pr-state']);
     expect(n(r.coord, 'mail')).toBe(0);
     expect(r.coord.db.prepare('SELECT * FROM runs ORDER BY id').all()).toEqual(runs);
   });

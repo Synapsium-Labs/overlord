@@ -103,6 +103,8 @@ export function registerFlowOutcomeRoute(app: FastifyInstance, deps: FlowOutcome
       slug, hasKey: v.key !== null, prefixes: { worker: deps.prefixFor('work'), reviewer: deps.prefixFor('review') } });
     if ('refuse' in decided) return refuseRoute(reply, 'bad-request', { detail: decided.detail });
     let input: FlowEntryWriteInput;
+    // Task 3 writes the raise (`recordFlowEntry`'s `raise` arm lands in Task 2): until then a raise is refused, never dropped.
+    if (decided.entry === 'raise') return refuseRoute(reply, 'unavailable', { detail: 'raising an approval gate is not wired yet' });
     if (decided.entry === 'send') {
       const { entry: _send, ...mail } = decided;
       input = { kind: 'send', ...mail };

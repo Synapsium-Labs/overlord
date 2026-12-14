@@ -35,7 +35,7 @@ const doc: FlowDoc = {
 const work = (id: number, state: string, sessionId: string | null, wave = 1, waveOf: number | null = 2): FlowEntryWorkRun =>
   ({ id, state, wave, waveOf, open: state !== 'done' && state !== 'failed', sessionId });
 const facts = (over: Partial<FlowEntryFacts> = {}): FlowEntryFacts =>
-  ({ works: [work(12, 'working', 'worker-session')], reviews: [], ...over });
+  ({ works: [work(12, 'working', 'worker-session')], reviews: [], openGateItems: [], ...over });
 const input = (next: string, over: Partial<FlowEntryInput> = {}): FlowEntryInput => ({
   doc, next, flowId: 7, version: 3, engine: { live: true, facts: facts() },
   reporter: 'coord-session', slug: 'prog-a', hasKey: true, prefixes: PREFIXES, ...over,
@@ -167,15 +167,45 @@ describe('decideEntry: protocol steps and gates stay observations, whatever the 
   it('a protocol block is `observe <step>` while live, and sends nothing', () => {
     expect(decideEntry(input('dispatch'))).toEqual({ entry: 'observe', entered: 'observe dispatch' });
   });
-  it('a gate block is `measure <kind>` while live, for an approval and a PR gate alike, and sends nothing', () => {
-    expect(decideEntry(input('approve'))).toEqual({ entry: 'measure', entered: 'measure approval' });
+  it('a PR gate is `measure pr-state` while live and sends nothing', () => {
     expect(decideEntry(input('pr'))).toEqual({ entry: 'measure', entered: 'measure pr-state' });
   });
   it('the same answers in shadow, and without a key', () => {
     expect(decideEntry(input('dispatch', { engine: { live: false } }))).toEqual({ entry: 'observe', entered: 'observe dispatch' });
-    expect(decideEntry(input('approve', { engine: { live: false } }))).toEqual({ entry: 'measure', entered: 'measure approval' });
+    expect(decideEntry(input('pr', { engine: { live: false } }))).toEqual({ entry: 'measure', entered: 'measure pr-state' });
     expect(decideEntry(input('dispatch', { hasKey: false }))).toMatchObject({ entry: 'observe' });
-    expect(decideEntry(input('approve', { hasKey: false }))).toMatchObject({ entry: 'measure' });
+    expect(decideEntry(input('pr', { hasKey: false }))).toMatchObject({ entry: 'measure' });
+  });
+});
+
+describe('decideEntry: an approval gate is raised while Live (Kit wave 16, Decision 2)', () => {
+  it('Shadow: `shadow`, with no key needed', () => {
+    expect(decideEntry(input('approve', { engine: { live: false } }))).toEqual({ entry: 'shadow', entered: 'shadow' });
+    expect(decideEntry(input('approve', { engine: { live: false }, hasKey: false }))).toEqual({ entry: 'shadow', entered: 'shadow' });
+  });
+  it('Live with an open item for the block: `held open-item 7`, checked before the key', () => {
+    const engine = live({ openGateItems: [{ blockId: 'approve', itemId: 7 }] });
+    expect(decideEntry(input('approve', { engine }))).toEqual({ entry: 'held', entered: 'held open-item 7' });
+    expect(decideEntry(input('approve', { engine, hasKey: false }))).toEqual({ entry: 'held', entered: 'held open-item 7' });
+  });
+  it('an open item of ANOTHER block does not hold this gate', () => {
+    expect(decideEntry(input('approve', { engine: live({ openGateItems: [{ blockId: 'elsewhere', itemId: 7 }] }) })))
+      .toMatchObject({ entry: 'raise' });
+  });
+  it('Live with no key: `key-required`', () => {
+    expect(decideEntry(input('approve', { hasKey: false }))).toMatchObject({ refuse: 'key-required' });
+  });
+  it('Live with a key: a raise whose item is the gate\'s decide item', () => {
+    // The fixture's gate has one outcome; a two-outcome gate is the decide item.
+    const two: FlowDoc = { ...doc, blocks: doc.blocks.map((b) => b.id === 'approve' ? { ...b, outcomes: ['approved', 'changes'] } : b) };
+    const d = decideEntry(input('approve', { doc: two }));
+    expect(d).toMatchObject({
+      entry: 'raise',
+      item: { program: 'prog-a', runId: 12, kind: 'decide', options: ['approved', 'changes'], operatorClass: 'O8', recommended: 0 },
+    });
+  });
+  it('Live with a key and no work run: runId null', () => {
+    expect(decideEntry(input('approve', { engine: live({ works: [] }) }))).toMatchObject({ entry: 'raise', item: { runId: null } });
   });
 });
 

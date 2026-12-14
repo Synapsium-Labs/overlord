@@ -275,7 +275,7 @@ export function flowEntryFacts(db: DatabaseSync, slug: string, terminalSql: stri
     const reviews = (db.prepare(
       `SELECT id, sessionId FROM runs WHERE program = ? AND kind = 'review' AND state NOT IN ${terminalSql} ORDER BY id`)
       .all(slug) as unknown as { id: number; sessionId: string | null }[]).map((r) => ({ id: r.id, sessionId: r.sessionId }));
-    return { works, reviews };
+    return { works, reviews, openGateItems: [] }; // Task 2 fills this
   });
 }
 

@@ -4,7 +4,7 @@ import { describe, it, expect, afterEach } from 'vitest';
 import path from 'node:path';
 import type { FastifyInstance } from 'fastify';
 import { PROGRAM_SLUG_MAX_CHARS, SECRET_MASK } from '../../shared/api.js';
-import type { FlowDoc } from '../../shared/flows.js';
+import { gatePrPasses, type FlowDoc } from '../../shared/flows.js';
 import { buildServer } from '../src/server.js';
 import { Bus } from '../src/bus.js';
 import { openCoordDb } from '../src/coord/db.js';
@@ -55,7 +55,7 @@ const count = (c: CoordStore): number => (c.db.prepare('SELECT COUNT(*) AS n FRO
 describe('decideOutcome (L1)', () => {
   const doc = { ok: true as const, doc: ccrc() };
   it('a skill block\'s outcome leads to its edge, and says what entering it would do', () => {
-    expect(decideOutcome(doc, true, { block: 'brainstorm', outcome: 'done' }, {})).toMatchObject({ ok: true, next: 'spec-approved', wouldSend: 'measure approval' });
+    expect(decideOutcome(doc, true, { block: 'brainstorm', outcome: 'done' }, {})).toMatchObject({ ok: true, next: 'spec-approved', wouldSend: 'raise approval spec-approved options=approved,changes' });
     expect(wouldSendOf(doc.doc, 'verify', {})).toBe('observe verify');
     expect(wouldSendOf(doc.doc, 'build', {})).toMatch(/^send worker build bytes=\d+ missing=plan\.path$/);
   });
@@ -91,14 +91,67 @@ describe('decideOutcome (L1)', () => {
     expect(decideOutcome(doc, true, { block: 'build', outcome: 'done', evidence: 'x' }, {})).toMatchObject({ ok: true, evidence: null });
     expect(decideOutcome(doc, true, { block: 'build', outcome: 'done' }, {})).toMatchObject({ ok: true, evidence: null });
   });
-  it('approval and PR-state gates still refuse, evidence or not: they are wave 4b\'s (D-8897)', () => {
+  it('an approval gate reported by the coordinator is refused: the operator answers it (Kit wave 16)', () => {
     const d = ccrc();
-    const gates = d.blocks.filter((b) => b.kind === 'gate' && b.gate?.kind !== 'attested');
-    expect(new Set(gates.map((b) => b.gate?.kind))).toEqual(new Set(['approval', 'pr-state']));
-    for (const g of gates) {
-      expect(decideOutcome({ ok: true, doc: d }, true, { block: g.id, outcome: g.outcomes[0], evidence: 'suite: green' }, {}))
-        .toEqual({ ok: false, refusal: 'conflict', detail: `${g.id} is a gate: the server measures it` });
+    const g = d.blocks.find((b) => b.gate?.kind === 'approval')!;
+    const pr = { kind: 'measured' as const, phase: 'merged' as const, number: 40 };
+    for (const evidence of [undefined, 'suite: green']) {
+      const v = decideOutcome({ ok: true, doc: d }, true, { block: g.id, outcome: g.outcomes[0], ...(evidence === undefined ? {} : { evidence }) }, {}, pr);
+      expect(v).toMatchObject({ ok: false, refusal: 'conflict' });
+      expect((v as { detail: string }).detail).toContain('the operator answers it');
     }
+  });
+  it('a PR-state gate with no PR read is refused as before: the server measures it', () => {
+    const d = ccrc();
+    const g = d.blocks.find((b) => b.gate?.kind === 'pr-state')!;
+    expect(decideOutcome({ ok: true, doc: d }, true, { block: g.id, outcome: g.outcomes[0], evidence: 'suite: green' }, {}))
+      .toEqual({ ok: false, refusal: 'conflict', detail: `${g.id} is a gate: the server measures it` });
+  });
+  describe('a PR-state gate with the server\'s PR read (Decision 1)', () => {
+    const d = ccrc();
+    const g = d.blocks.find((b) => b.gate?.kind === 'pr-state')!;
+    const report = (pr: Parameters<typeof decideOutcome>[4], vars = {}) =>
+      decideOutcome({ ok: true, doc: d }, true, { block: g.id, outcome: g.outcomes[0] }, vars, pr);
+    it('merged passes on a measured merged, with the measurement as evidence', () => {
+      expect(g.gate?.prState).toBe('merged');
+      expect(report({ kind: 'measured', phase: 'merged', number: 40 })).toMatchObject({ ok: true, blockId: g.id, evidence: 'pr #40 merged' });
+    });
+    it('merged is refused for open, draft, unchecked, unknown with the phase in the detail', () => {
+      for (const phase of ['open', 'draft', 'unchecked', 'unknown', 'closed', 'none'] as const) {
+        const v = report({ kind: 'measured', phase, number: 40 });
+        expect(v, phase).toMatchObject({ ok: false, refusal: 'conflict' });
+        expect((v as { detail: string }).detail, phase).toContain(phase);
+        expect((v as { detail: string }).detail, phase).toContain('merged');
+      }
+    });
+    it('no current work run with a session is a conflict naming the programme', () => {
+      const v = report({ kind: 'no-run' }, { 'programme.slug': 'prog-a' });
+      expect(v).toMatchObject({ ok: false, refusal: 'conflict' });
+      expect((v as { detail: string }).detail).toContain('no current work run');
+      expect((v as { detail: string }).detail).toContain('prog-a');
+    });
+    it('an unreadable registry is `unavailable`, never folded into a conflict', () => {
+      expect(report({ kind: 'unreadable', detail: 'registry row unreadable' })).toEqual({ ok: false, refusal: 'unavailable', detail: 'registry row unreadable' });
+    });
+    it('an open gate passes on open and on draft, and refuses merged-or-other phases', () => {
+      const o = ccrc();
+      const og = o.blocks.find((b) => b.gate?.kind === 'pr-state')!;
+      og.gate = { kind: 'pr-state', prState: 'open' };
+      const at = (phase: 'open' | 'draft' | 'merged' | 'unchecked') =>
+        decideOutcome({ ok: true, doc: o }, true, { block: og.id, outcome: og.outcomes[0] }, {}, { kind: 'measured', phase, number: 41 });
+      expect(at('open')).toMatchObject({ ok: true, evidence: 'pr #41 open' });
+      expect(at('draft')).toMatchObject({ ok: true, evidence: 'pr #41 draft' });
+      expect(at('merged')).toMatchObject({ ok: false, refusal: 'conflict' });
+      expect(at('unchecked')).toMatchObject({ ok: false, refusal: 'conflict' });
+    });
+    it('gatePrPasses is the match, and an unknown outcome is still refused before the read', () => {
+      expect(gatePrPasses('merged', 'merged')).toBe(true);
+      expect(gatePrPasses('merged', 'open')).toBe(false);
+      expect(gatePrPasses('open', 'draft')).toBe(true);
+      expect(gatePrPasses('open', 'closed')).toBe(false);
+      expect(decideOutcome({ ok: true, doc: d }, true, { block: g.id, outcome: 'maybe' }, {}, { kind: 'measured', phase: 'merged', number: 1 }))
+        .toMatchObject({ ok: false, refusal: 'conflict' });
+    });
   });
   it('refuses a protocol step, a gate, an unknown block or outcome, and a programme with no flow', () => {
     expect(decideOutcome(doc, true, { block: 'verify', outcome: 'verified' }, {})).toMatchObject({ ok: false, refusal: 'conflict' });

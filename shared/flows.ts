@@ -8,6 +8,7 @@
 // cannot read is `unreadable`, never absent. `validateFlow` checks POLICY and runs at publish only, so a
 // later tightening of the rules never turns a version published under the old ones unreadable (§7).
 
+import type { PrPhase } from './api.js';
 import type { FleetRole } from './fleetRoles.js';
 
 /** What a block is. A `protocol` block is ccrc's fleet protocol: placed, never edited (§4 rule 4). */
@@ -30,6 +31,23 @@ export const GATE_KINDS = Object.keys(GATE_KIND_MAP) as readonly GateKind[];
 export type GatePrState = 'open' | 'merged';
 const GATE_PR_STATE_MAP: Record<GatePrState, true> = { open: true, merged: true };
 export const GATE_PR_STATES = Object.keys(GATE_PR_STATE_MAP) as readonly GatePrState[];
+
+/** Whether a measured PR phase satisfies a PR-state gate (Kit wave 16, Decision 1, D-9711): `merged` wants `merged`;
+ *  `open` wants `open` or `draft` (GitHub's draft is an open PR). Every other phase, `unchecked` and `unknown` included, fails. */
+export function gatePrPasses(want: GatePrState, phase: PrPhase): boolean {
+  return want === 'merged' ? phase === 'merged' : phase === 'open' || phase === 'draft';
+}
+
+/** What the door read of the programme's PR for a PR-state gate (Decision 1): three answers, never folded. `measured`: the
+ *  current work run's session has a phase (and a PR number when the registry holds one); `no-run`: no current work run, or
+ *  it has no session; `unreadable`: the registry row cannot be read. */
+export type PrGateRead =
+  | { kind: 'measured'; phase: PrPhase; number: number | null }
+  | { kind: 'no-run' }
+  | { kind: 'unreadable'; detail: string };
+
+/** An entered approval gate's stored words once its item exists (Decision 2), made inside the store's transaction. */
+export const enteredRaised = (itemId: number): string => `raised approval item ${itemId}`;
 
 /** The wave skeleton (§4's table). `rank` is the step's phase; `outcomes` are exactly the answers the
  *  run machine's fact can give, so wave 3 maps names and never invents them. */
