@@ -6,6 +6,7 @@ import {
   COLLECT_LANE_APPLIES_TEXT, COLLECT_LANE_LIVE_MARKER, collectLaneView,
   type CollectCurrentNode, type CollectLaneRowRaw, type CollectLaneViewInput,
 } from '../src/collectLane.js';
+import { collectCleanupStopView } from '../src/collectNewClassStop.js';
 import type { CollectLaneView } from '../../shared/api.js';
 
 type RowRead = CollectLaneViewInput['row'];
@@ -24,7 +25,7 @@ const LIVE_HERE: Partial<CollectLaneViewInput> = { row: liveFor(NODE), journal: 
 const LATCHED: Partial<CollectLaneViewInput> = { row: row({ markerRetiredAt: 9n, generation: 1n, updatedAt: 9n }), journal: OK1 };
 const base = (o: Partial<CollectLaneViewInput> = {}): CollectLaneViewInput => ({
   row: row(), journal: { kind: 'missing' }, switches: { paused: false, marker: false }, epoch: { before: 3, after: 3 },
-  node: known(), caps: { collect: true, reclaimPause: true }, counts: null, notice: null, ...o,
+  node: known(), caps: { collect: true, reclaimPause: true }, counts: null, notice: null, collectStop: { state: 'clear' }, ...o,
 });
 const view = (o: Partial<CollectLaneViewInput> = {}): CollectLaneView => collectLaneView(base(o));
 
@@ -160,5 +161,23 @@ describe('the view never folds two read states into one (§5.6)', () => {
     expect(view({ caps: { collect: false, reclaimPause: true } }).caps).toEqual({ collect: false, reclaimPause: true });
     expect(view().attention).toBeNull();
     expect(view({ counts: { wouldCollect: 2, held: 1, boxLines: 3 } }).attention).toEqual({ wouldCollect: 2, held: 1, boxLines: 3 });
+  });
+});
+
+describe('temp-root cleanup §7: the view carries the cleanup stop, each read kept', () => {
+  it('maps the store\'s three reads to three states, never folded', () => {
+    expect(collectCleanupStopView({ kind: 'clear', since: 5 })).toEqual({ state: 'clear' });
+    expect(collectCleanupStopView({ kind: 'clear', since: null })).toEqual({ state: 'clear' });
+    expect(collectCleanupStopView({ kind: 'stopped', cause: 'two move-backs', at: 7 }))
+      .toEqual({ state: 'stopped', cause: 'two move-backs', at: 7 });
+    expect(collectCleanupStopView({ kind: 'unreadable', detail: 'the stop row is absent' }))
+      .toEqual({ state: 'unreadable', detail: 'the stop row is absent' });
+  });
+
+  it('passes the stop through the composer unchanged, beside a Live stored for this node', () => {
+    const stopped = { state: 'stopped', cause: 'two move-backs', at: 7 } as const;
+    expect(view({ ...LIVE_HERE, collectStop: stopped }).collectStop).toEqual(stopped);
+    expect(view({ collectStop: { state: 'unreadable', detail: 'x' } }).collectStop).toEqual({ state: 'unreadable', detail: 'x' });
+    expect(view().collectStop).toEqual({ state: 'clear' });
   });
 });

@@ -103,6 +103,7 @@ import {
   collectLaneWriteProved, decideCollectLaneBody, decideCollectLanePost, type CollectLaneControl,
 } from '../collectLane.js';
 import { clearCollectNewClassBoxLatch } from '../collectNewClassStopLane.js';
+import { collectCleanupStopView } from '../collectNewClassStop.js';
 import { NO_FLEET_IDENTITY } from '../fleetidentity.js';
 import {
   CLAIM_INTENT_MAX_BYTES, CLAIM_PATHS_MAX, CLAIM_PATH_MAX_BYTES, isAskState,
@@ -3130,6 +3131,7 @@ export function registerCoordRoutes(
     return reply.code(200).send({ ok: true, ...collectLaneView({
       row, journal, switches, epoch: { before, after: link.epochNow() }, node: link.current(),
       caps: collectLaneCaps(deps.fleetState), counts: watcher?.currentCollectCounts() ?? null, notice: null,
+      collectStop: collectCleanupStopView(coord.collectNewClassStopRead()),
     }) });
   });
 
@@ -3206,6 +3208,7 @@ export function registerCoordRoutes(
     }
     return reply.code(200).send({ ok: true, ...collectLaneView({
       row: proofRow, journal: proofJournal, switches, epoch, node, caps, counts, notice: COLLECT_LANE_APPLIES_TEXT,
+      collectStop: collectCleanupStopView(coord.collectNewClassStopRead()),
     }) });
   });
 

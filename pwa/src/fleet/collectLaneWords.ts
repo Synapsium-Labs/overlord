@@ -44,6 +44,15 @@ export const COLLECT_SECTION_TEXT = {
   unanswered: "The server's answer did not arrive, or was not one this section knows, so the choice may or may not have been saved; the section re-read it.",
 } as const;
 
+/** The temp-root cleanup's stop (temp-root cleanup spec 2026-12-02 §7): its line, and the control that clears it with Live
+ *  already stored, where the Live radio, already checked, sends nothing. */
+export const COLLECT_STOP_TEXT = {
+  stopped: 'The cleanup stop stands, so roots only the relaxed rule releases are held. Its cause:',
+  unreadable: 'The cleanup stop could not be read, so roots only the relaxed rule releases are held',
+  clear: 'Clear the stop',
+  clearWhen: 'Confirms Live again, which clears the stop on the server and on the fleet box. Read its cause first.',
+} as const;
+
 /** The six Now lines, the spec's exact labels and lines (§5.7). */
 export const COLLECT_STATE_TEXT: Readonly<Record<CollectEffectiveState, { readonly label: string; readonly line: string }>> = {
   live: { label: 'Live', line: 'removes an orphaned temp root only after two licensed observations.' },
@@ -230,4 +239,18 @@ export function collectConfirmLines(facts: CollectLaneConfirmRequired['facts'], 
     facts.marker === 'stands' ? t.markerStands : t.markerAbsent,
     ...(facts.repair !== null ? [t.repair] : []),
   ];
+}
+
+/** The cleanup stop's line, or null: nothing while it is clear, or from a server older than the field. */
+export function collectStopLine(v: CollectLaneView): string | null {
+  const s = v.collectStop;
+  if (s === undefined || s.state === 'clear') return null;
+  return s.state === 'stopped' ? `${COLLECT_STOP_TEXT.stopped} ${s.cause}.` : `${COLLECT_STOP_TEXT.unreadable} (${s.detail}).`;
+}
+
+/** Whether the section offers "Clear the stop": the stop stands while Live is stored under coherent control, and no
+ *  "Confirm Live again" is offered already (it clears the stop too). With Off stored, choosing Live clears it. */
+export function collectOffersStopClear(v: CollectLaneView): boolean {
+  return v.collectStop?.state === 'stopped' && v.stored.read === 'row' && v.stored.choice === 'live'
+    && v.control.state === 'coherent' && !collectOffersReconfirm(v);
 }
