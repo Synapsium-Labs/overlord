@@ -56,7 +56,7 @@ work, separate from the live-engine integration and its gate reviews. The build 
 | 13 | W4: the gateway and the launch credential, Linear first | #4021, #4046 | done (merged 2026-12-02) | gateway |
 | 14 | W5: OAuth passthrough and the console sign-in | #4090, #4156 | done (merged 2026-12-03) | gateway |
 | 15 | Flows: the engine live, after its shadow reading (PR A: the Flows writes ask the account gate) | #4198, #4232 | done (merged 2026-12-04, 2026-12-07) | flows-live |
-| 16 | Flows W4b: the approval and PR-state gates | — | next (run opens once the programme's binding is handed over) | flows-live |
+| 16 | Flows W4b: the approval and PR-state gates | — | running (run 5990, dispatched 2026-12-14) | flows-live |
 | 17 | Flows: Move a programme to a newer flow version (Q1) | — | planned | flows-live |
 | 18 | Flows W5b: the canvas finished, and Hide a template (Q2) | — | planned | flows-live |
 | 19 | W6 with Flows W6: a flow's requires joins the kit; plugin templates (K16) | — | planned | flow-layer |
@@ -65,7 +65,7 @@ work, separate from the live-engine integration and its gate reviews. The build 
 | 22 | W5a.0: measure Atlassian's `twg` CLI for the gateway's CLI arm (the operator's steer of 2026-12-04) | #4252 | done (merged 2026-12-06) | gateway |
 | 23 | W5a: the gateway's `twg` arm (K17, §5.1) | — | planned | gateway |
 | 24 | The package store: install creates the store under the ccrc home and stages every package a live layer names; a layer naming a package the store cannot hold is refused at the seed or at arming | — | planned (runs beside the Flows waves) | launch-kit |
-| B | The binding fix (spec `2026-12-08-kit-open-install-design.md` §2): a renewed coordinator keeps its programme, a same-id hand-over takes the current conversation, and a Hand over button | — | building (a plain PR, built by the coordinator's subagent while `kit` refuses its coordinator; the operator's go-ahead of 2026-12-08) | unblock |
+| B | The binding fix (spec `2026-12-08-kit-open-install-design.md` §2): a renewed coordinator keeps its programme, a same-id hand-over takes the current conversation, and a Hand over button | #4554, #4636 | done (merged 2026-12-09; a plain PR built by the coordinator's subagent, the operator's go-ahead of 2026-12-08) | unblock |
 | 25 | Install a package: the door, the test box fetch and check, the confirm screen (that spec §3) | — | planned (waits on 24) | open-install |
 | 26 | The kit as JSON: the document door, Edit as JSON, `overlord kit show` and `apply` (§4) | — | planned (waits on 25) | open-install |
 | 27 | The Overlord's kit acts: the entrusted layer acts, and the command's kit rows built here to the Overlord design's H8, passkey-confirmed (§5) | — | planned (waits on 26) | open-install |
@@ -239,6 +239,15 @@ different files.
   the run's state records how the run was closed, not what landed. The coordinator binding was still wedged after the
   close. At about 19:30Z the server still answered that this session is not kit's coordinator, so no run is open and
   wave 16 waits for the hand-over.
+- 2026-12-14, the binding holds again and wave 16 runs. Wave B landed as #4554 (merged 2026-12-09) with its review
+  follow-up #4636, and the fleet runs a build that carries both. The ownership-checked doors answer this session again:
+  item 842 was returned (re-measured: the fleet box still has no package store, so it waits on wave 24), and item 963
+  was confirmed. Goals modifications 227 (the open-install steer), 228 (the Overlord's kit acts on the passkey-confirmed
+  command) and 229 (table 3, K21, wave 27 built here, fix B) record the 2026-12-08 rulings. Items 1216 (table 4 and K18
+  to K20) and 1217 (the three new done-conditions) carry the spec's open points to the operator. Run 5990 opened wave 16
+  and was dispatched to a fresh child; waves left after it: 10 to 12. Carry 5184 A4 touches
+  `server/src/coord/overlordStartPass.ts`, which another programme's live worker holds a claim on, so the brief defers
+  it while that claim stands.
 
 ## Carried constraints
 
@@ -288,7 +297,8 @@ different files.
 
 ## Next-wave brief
 
-Wave 16 (Flows W4b): the approval and PR-state gates. Ticket `flows-w4b`.
+Wave 16 (Flows W4b): the approval and PR-state gates. Ticket `flows-w4b`. Dispatched 2026-12-14 as run 5990; the
+brief below is what it carried, with A4 deferred while another programme's claim holds `overlordStartPass.ts`.
 - **Plan first.** The worker reads the Flows design (§10 item 4, and Decision 1 of
   `docs/superpowers/plans/2026-11-20-flows-w4a.md`, D-8897) and wave 15's plan
   (`docs/superpowers/plans/2026-12-03-kit-flows-engine-live.md`). It writes W4b's plan as a new plan file and mails it
