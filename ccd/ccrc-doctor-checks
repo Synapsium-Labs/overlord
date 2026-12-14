@@ -961,7 +961,11 @@ _dr_restart_hint() { _svc_restart_hint "$1"; }
 # logs`' Darwin arm reads the same file, for the same reason.)
 _dr_enable_now_hint() {   # <unit> -> the command that installs-and-starts it
   if [ "${CCD_OS:-linux}" = darwin ]; then
-    printf 'launchctl bootstrap %s %s' "$(_svc_domain)" "$(_svc_plist "$1")"
+    # NOT A HAND `launchctl bootstrap` (review 5936 F2): it skips the refusal beside a desktop install's job files and
+    # never writes the domain record, so a later desktop login would hide the job it started. A reinstall of the
+    # recorded build converges the job through `_svc_bootstrap`, the one door, keeps the box's recorded role, and
+    # refuses with the reason (and the way out) where a bootstrap is not safe.
+    printf '%s update --force' "$DR_CCRC"
   else
     printf 'systemctl --user enable --now %s' "$1"
   fi

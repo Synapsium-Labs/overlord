@@ -886,11 +886,12 @@ _svc_plist() { local __p; _svc_plist_to __p "$1"; printf '%s' "$__p"; }   # <uni
 # for the whole box, not per job, and every caller (the hints, doctor's remedy
 # lines) asks this function rather than naming a domain. One record holds
 # because a box stays in one domain: nothing writes or starts a job for
-# `user/<uid>` while a ccrc job file admits the desktop (a box installed at the
-# desktop, reached over ssh after a logout), since the next desktop login loads
-# those files into `gui/<uid>` (`_svc_desktop_refusal`, D-9639). A plain
-# uninstall takes the record away once no ccrc job file is left, and so does
-# `--purge`. Only the word `user` on the
+# `user/<uid>` while another ccrc job file admits the desktop (a box installed at
+# the desktop, reached over ssh after a logout), since the next desktop login
+# loads those files into `gui/<uid>` (`_svc_desktop_refusal`, D-9639; the one
+# file a caller is about to replace is not counted, D-9669). A plain uninstall,
+# `--purge` and `ccd stop` take the record away once no ccrc job file that
+# runs in `user/<uid>` is left (`_svc_record_domain none`). Only the word `user` on the
 # first line counts; a `gui/<uid>` box writes nothing and answers as before.
 # Recording was chosen over booting out in both domains: a bootout in both
 # still leaves print, kickstart and the hints to guess the domain, and costs a
@@ -1007,15 +1008,25 @@ _svc_launchctl() {   # <launchctl args...>
 # answers first). It writes only `user`: a `gui/<uid>` job leaves no record, so
 # a desktop box answers as it always did. Written by rename, so a reader never
 # sees half a word. Given `none` (a plain uninstall, once it has removed its
-# jobs), it takes the record away, but only when no ccrc job file is left: an
-# uninstall leaves a session's job file to ccd, and while one stands the record
-# still says where that job runs (review 5903 A3).
+# jobs), it takes the record away, but only when no ccrc job file that runs in
+# `user/<uid>` is left: an uninstall leaves a session's job file to ccd, and
+# while one that carries the session line stands the record still says where
+# that job runs (review 5903 A3). A job file that lacks the line admits the
+# desktop and does not run in `user/<uid>`, so it does not keep the record
+# (review 5936 F1: update's restore puts one back). Every remover asks this
+# function: a plain uninstall, `--purge`, update's restore and `ccd stop`'s
+# removal of the last session job file (review 5936 F10, F11).
 _svc_record_domain() {   # <domain>|none -> 0, or 1 when the record could not be written or taken away
-  local __f
+  local __f __all __line
   case "$1" in
     user/*) ;;
     none)
-      for __f in "$HOME"/Library/LaunchAgents/app.ccrc.*.plist; do [ -e "$__f" ] && return 0; done
+      _svc_session_type_to __line "user/$UID"
+      for __f in "$HOME"/Library/LaunchAgents/app.ccrc.*.plist; do
+        [ -f "$__f" ] || continue
+        __all=""; IFS= read -r -d '' __all 2>/dev/null < "$__f" && :
+        case "$__all" in *"$__line"*) return 0 ;; esac
+      done
       rm -f "$HOME/.ccrc/launchd-domain" 2>/dev/null || return 1
       return 0 ;;
     *) return 0 ;;
@@ -1037,15 +1048,20 @@ _svc_record_domain() {   # <domain>|none -> 0, or 1 when the record could not be
 # (a session's, the console's, the DuckDNS job's) before they write, passing the
 # file they are about to replace, and `_svc_bootstrap` before launchd. While any
 # other ccrc job file admits the desktop the act is refused: no job file is
-# written or changed, nothing is recorded, and the box stays the desktop's, as
-# it was before D-9638, when launchd itself refused that bootstrap. The answer
+# written or changed and nothing is recorded, as before D-9638, when launchd
+# itself refused that bootstrap. THE EXCLUSION MOVES ONE KIND OF BOX (D-9669):
+# the file a caller is about to replace is not counted, so a box installed at the
+# desktop whose only ccrc job file is the console's is not refused, and an install
+# or update over ssh rewrites that file with the session line and moves the box
+# to `user/<uid>`. It does not stay the desktop's. The answer
 # is `_SVC_REFUSED`, a status no launchctl call gives, so a caller tells the
-# refusal from launchd's own failure, and the reason, naming that file, is in
+# refusal from launchd's own failure, and the reason, naming that file and the
+# way out (a desktop login, or the command that takes that job file away), is in
 # `_SVC_REFUSED_WHY`. This prints nothing; each caller says it. Read with
 # builtins.
 _SVC_REFUSED=210
 _svc_desktop_refusal() {   # <domain> <plist> [<the job file the caller will replace>] -> 0, or $_SVC_REFUSED and _SVC_REFUSED_WHY
-  local __f __all __line
+  local __f __all __line __how
   _SVC_REFUSED_WHY=
   case "$1" in user/*) ;; *) return 0 ;; esac
   _svc_session_type_to __line "$1"
@@ -1054,7 +1070,12 @@ _svc_desktop_refusal() {   # <domain> <plist> [<the job file the caller will rep
     __all=""; IFS= read -r -d '' __all 2>/dev/null < "$__f" && :
     case "$__all" in
       *"$__line"*) ;;
-      *) _SVC_REFUSED_WHY="$2 was not started in $1: $__f admits the desktop, and a desktop login would load it into gui/$UID while this box ran its jobs in $1; start it from a desktop login, or take that job file away first"
+      *) case "${__f##*/}" in   # the real verb per job kind (review 5936 F7)
+           app.ccrc.session.*.plist) __how="${__f##*/app.ccrc.session.}"; __how="ccd stop ${__how%.plist}" ;;
+           app.ccrc.ccrc.plist|app.ccrc.ccrc-agent.plist) __how="ccrc uninstall" ;;
+           *) __how="no command does, so delete $__f" ;;
+         esac
+         _SVC_REFUSED_WHY="$2 was not started in $1: $__f admits the desktop, and a desktop login would load it into gui/$UID while this box ran its jobs in $1. Log in at this Mac's desktop (launchd then loads that job in gui/$UID), or take that job file away: $__how"
          return "$_SVC_REFUSED" ;;
     esac
   done
@@ -1193,6 +1214,8 @@ _svc_disable_now() {   # <unit>
   { [ "$rc" -eq 0 ] || [ "$rc" -eq 3 ]; } || return 1
   _svc_launchctl disable "$d/$(_svc_label "$1")" 2>/dev/null
   rm -f -- "$(_svc_plist "$1")" 2>/dev/null
+  # THE RECORD DOES NOT OUTLIVE THE LAST JOB FILE THAT RUNS IN user/<uid> (review 5936 F11): the writer keeps it while one stands.
+  _svc_record_domain none || :
   return 0
 }
 _svc_start() {   # <unit> -> 0, or the kickstart's status, or $_SVC_REFUSED (with _SVC_REFUSED_WHY) beside the desktop's jobs
@@ -4592,6 +4615,14 @@ _ws_seed_home() {   # id wrapper — set home once; never clobber a deliberate c
   [[ -f "$REG/$1.home" ]] || _reg_set "$1" home "$2"
 }
 
+# SAYS THE REFUSAL, FOR A CALLER THAT HAS ONLY A STATUS (review 5936 F5). The platform's start verbs answer
+# `_SVC_REFUSED` with the reason in `_SVC_REFUSED_WHY` when starting a job in `user/<uid>` would split the box between
+# the desktop's jobs and this one's; a caller that prints its own warning for any failure calls this beside it, with
+# the status it got. Any other status prints nothing, and the answer is always 0 (a caller under `set -e` is safe).
+_start_refused_say() {   # <the status a start verb answered>
+  [ "$1" -ne "$_SVC_REFUSED" ] || echo "ccd: warn: $_SVC_REFUSED_WHY" >&2
+}
+
 # The systemd calls live in their own functions (rather than inline in cmd_ws_add)
 # so the test harness can stub them — sourcing ccd and calling cmd_ws_add under
 # vitest would otherwise enable a REAL claude-session@<id> unit on the host.
@@ -4600,7 +4631,7 @@ _ws_supervise()   { rm -f "$REG/$1.stopped"                                   # 
                     # a one-liner with no `local`, so the emit must say `$1`.
                     _lc_done supervise "$1" "" meas.wrapper "$(_reg_get "$1" wrapper)"
                     _svc_enable_now "claude-session@$1" 2>/dev/null \
-                      || echo "warn: could not enable unit claude-session@$1" >&2; }
+                      || { _start_refused_say "$?"; echo "warn: could not enable unit claude-session@$1" >&2; }; }
 
 _ws_unarchive() {   # id — leave the archived state, and leave ALL of it.
   # THE SINGLE CHOKE POINT for leaving an archive, for the same reason
@@ -29805,7 +29836,7 @@ cmd_supervise() {   # systemd ExecStart: ensure then block until the session die
   # boot-persistence-less rows the next time each supervisor restarts — which the deploy's
   # `try-restart "claude-session@*"` sweep makes fleet-wide and automatic.
   _svc_enable "claude-session@$id" 2>/dev/null \
-    || echo "ccd: warn: could not enable boot-persistence for $id" >&2
+    || { _start_refused_say "$?"; echo "ccd: warn: could not enable boot-persistence for $id" >&2; }
   # The recursion guard, in-process. `local` is dynamically scoped in bash, so cmd_ensure sees it
   # and the caller does not; it is never exported and never an argv token, so — unlike an added
   # argv word, which the agent's prefix-matching exec whitelist would permit — it is not
@@ -31278,7 +31309,7 @@ _swap_refuse() {   # id cur target reason restart(0|1) — a swap that cannot ca
     # StartLimitBurst, which is precisely why `_supervised_start` carries a
     # reset-failed. A refusal's restart is a revival too, and needs the same key.
     _svc_reset_failed "claude-session@$id" 2>/dev/null
-    _svc_start "claude-session@$id" 2>/dev/null || cmd_ensure "$id"
+    _svc_start "claude-session@$id" 2>/dev/null || { [ "$?" -ne "$_SVC_REFUSED" ] || echo "ccd: warn: $_SVC_REFUSED_WHY" >&2; cmd_ensure "$id"; }
   fi
   if [[ -n "$hint" ]]; then
     echo "ccd: refusing to swap $id: $reason — it stays on $cur. $hint" >&2
@@ -33300,7 +33331,7 @@ cmd_swap() {   # [--force] [--cross-pool] [--interrupt] id target-wrapper — mo
   local _oc_from=0 _oc_to=0; _is_anthropic_backend "$cur" && _oc_from=1; _is_anthropic_backend "$target" && _oc_to=1
   (( _oc_from == _oc_to )) || _typed_note "$id" moved   # a move between an Anthropic and a non-Anthropic lane: no command typed on the other lane is read by a later stop (§5.7)
   _reg_set "$id" supervised "$(date +%s)"   # the carry may have taken minutes
-  _svc_start "claude-session@$id" 2>/dev/null || cmd_ensure "$id"
+  _svc_start "claude-session@$id" 2>/dev/null || { [ "$?" -ne "$_SVC_REFUSED" ] || echo "ccd: warn: $_SVC_REFUSED_WHY" >&2; cmd_ensure "$id"; }
   # Optional user notification (swap kills any attached remote session — give them a ping).
   # Drop an executable ~/.cc-sessions/notify.sh taking the message as its LAST argument (the models
   # step passes a leading --push; curl to a Discord webhook / ntfy topic / anything); absent hook = silent.

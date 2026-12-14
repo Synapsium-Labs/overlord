@@ -130,6 +130,7 @@ _reg_purge	C1
 _substrate_mark	C1
 _substrate_clear	C1
 _ws_seed_home	C1
+_start_refused_say	C2
 _ws_supervise	C2
 _ws_unarchive	C4
 _ws_unsupervise	C2

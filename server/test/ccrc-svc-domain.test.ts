@@ -355,6 +355,12 @@ describe('D-9618: one writer of the record, and every bootstrap goes through it'
     const src = readFileSync(join(REPO, file), 'utf8');
     const code = src.split('\n').filter((l) => !/^\s*#/.test(l));
     const boots = code.filter((l) => /_svc_launchctl bootstrap\b/.test(l));
+    // Review 5936 F2: a PRINTED `launchctl bootstrap <domain> <file>` is the same bypass in the operator's hand (it skips
+    // the refusal and never writes the record), so none is printed anywhere: a remedy names a command that goes through
+    // the writer. `launchctl bootstrap failed` is a statement of what failed, not a command, and a trailing comment is
+    // not code.
+    const printed = code.map((l) => l.replace(/\s#\s.*$/, '')).filter((l) => /(?<!_svc_)launchctl bootstrap(?! failed)/.test(l));
+    expect(printed, 'a printed hand `launchctl bootstrap`').toEqual([]);
     // A write is a redirection into the record (or its temp file), a rename onto it, or its removal (a plain uninstall
     // takes it away through the writer, review 5903 A3), however the path is spelled.
     const writes = code.filter((l) => /(>\s*|\b(?:mv|_plat_mv_notdir|cp|install|ln|rm)\b[^;&|]*\s)"?[^"\s]*launchd-domain/.test(l));
@@ -441,6 +447,31 @@ describe.each(FILES)('D-9639 in %s: the record matches the jobs (review 5903 F1)
     expect(kept.record, 'a session\'s job file still runs in user/<uid>').toBe('user\n');
     const gui = seq(file, ['_svc_record_domain "gui/$UID"; say "rc=$?"'], { console: myConsole(), guiRc: 0, record: 'user\n' });
     expect(gui.record, 'a gui/<uid> domain changes no record').toBe('user\n');
+  });
+
+  it('R11b a ccrc job file that admits the desktop does not run in user/<uid>, so it does not keep the record (review 5936 F1)', () => {
+    // A restored desktop-era job file stands beside a record that says `user`: the file would load into gui/<uid> at the
+    // next desktop login. The writer takes the record away, since no job file that stands runs in user/<uid>.
+    const r = seq(file, ['_svc_record_domain none; say "rc=$?"'], { console: myConsole(), guiRc: 0, record: 'user\n', jobs: { 'app.ccrc.ccrc.plist': desktopJob('app.ccrc.ccrc') } });
+    expect(r.outs).toEqual(['rc=0']);
+    expect(r.record).toBeNull();
+    const mixed = seq(file, ['_svc_record_domain none; say "rc=$?"'], { console: myConsole(), guiRc: 0, record: 'user\n', jobs: { 'app.ccrc.ccrc.plist': desktopJob('app.ccrc.ccrc'), 'app.ccrc.session.demo-a.plist': userJob('app.ccrc.session.demo-a') } });
+    expect(mixed.record, 'one that carries the line still runs there').toBe('user\n');
+  });
+
+  it('R12 the refusal names the way out: a desktop login, or the command that takes that job file away (review 5936 F7)', () => {
+    const why = (name: string): string => {
+      const r = seq(file, [`_svc_desktop_refusal "user/$UID" /x.plist; say "\${_SVC_REFUSED_WHY-}"`], { console: '/', guiRc: 1, jobs: { [name]: desktopJob(name.replace(/\.plist$/, '')) } });
+      return r.outs.join('\n');
+    };
+    for (const name of ['app.ccrc.ccrc.plist', 'app.ccrc.session.demo-a.plist', 'app.ccrc.ccrc-ddns.plist']) {
+      expect(why(name), name).toContain('Log in at this Mac\'s desktop (launchd then loads that job in gui/');
+    }
+    expect(why('app.ccrc.ccrc.plist')).toContain('or take that job file away: ccrc uninstall');
+    expect(why('app.ccrc.ccrc-agent.plist')).toContain('or take that job file away: ccrc uninstall');
+    expect(why('app.ccrc.session.demo-a.plist')).toContain('or take that job file away: ccd stop demo-a');
+    // The DuckDNS job outlives an uninstall and expose has no off arm on macOS: no command takes it away, and the text says so.
+    expect(why('app.ccrc.ccrc-ddns.plist')).toMatch(/or take that job file away: no command does, so delete .*app\.ccrc\.ccrc-ddns\.plist/);
   });
 });
 
@@ -582,6 +613,18 @@ describe.each(FILES)('D-9639 in %s: a refused start changes no job file and says
     expect(existsSync(join(r.home, '.ccrc', 'launchd-domain'))).toBe(false);
   });
 
+  // Review 5936 F9: the relay at the bootstrap level (`_svc_bootstrap ... || [ "$?" -ne "$_SVC_REFUSED" ] || return
+  // "$_SVC_REFUSED"`) is reached only by a unit the writer does not write: the console's. Its own job file, planted
+  // without the session line, is refused by `_svc_bootstrap`; without the relay the kickstart after it runs and answers 0.
+  it.each(['_svc_start', '_svc_enable_now'])('W4 %s of the console whose own job file admits the desktop: the bootstrap\'s refusal is relayed, and no kickstart follows', (verb) => {
+    const jobs = { 'app.ccrc.ccrc.plist': desktopJob('app.ccrc.ccrc') };
+    const r = overSsh(file, jobs, `rc=0; ${verb} ccrc.service 2>/dev/null || rc=$?; printf 'rc=%s\\nwhy=%s\\n' "$rc" "\${_SVC_REFUSED_WHY-}"`);
+    expect(r.out).toContain(`rc=${refusedRc(file)}\n`);
+    expect(r.out).toContain(`why=${join(agentsOf(r.home), 'app.ccrc.ccrc.plist')} was not started in user/${UID}`);
+    expect(r.calls.filter((c) => c.startsWith('bootstrap ') || c.startsWith('kickstart ')), 'no bootstrap, no kickstart').toEqual([]);
+    expectUnchanged(r.home, jobs);
+  });
+
   it('W2 the session\'s own desktop-era file alone does not refuse: the writer replaces it for user/<uid> and the bootstrap goes on', () => {
     const own = { 'app.ccrc.session.demo-a.plist': desktopJob('app.ccrc.session.demo-a') };
     const r = overSsh(file, own, 'rc=0; _svc_start claude-session@demo-a.service || rc=$?; printf "rc=%s\\n" "$rc"');
@@ -612,17 +655,22 @@ describe('D-9639 in ccd/ccrc: the console\'s and the DuckDNS job\'s writers, the
     expectUnchanged(r.home, DESKTOP_BOX);
     expect(r.out).toContain('rc=1');
     expect(r.out).toContain(`${join(agentsOf(r.home), 'app.ccrc.session.demo-a.plist')} admits the desktop`);
-    expect(r.out).toContain('Nothing was written.');
+    // Review 5936 F3: asked here, after the tree and the bins moved, "Nothing was written" would be false; the install
+    // asks before its first step (P1 below), and this guard says only what is true of its own file.
+    expect(r.out).toContain('The job file was not written.');
+    expect(r.out).not.toContain('Nothing was written');
     expect(r.calls).toEqual([]);
   });
 
-  it('E1 the installer\'s bootstrap refused: it stops at once with the file named, with no wait, no second bootstrap and no "launchctl bootstrap failed"', () => {
+  it('E1 the installer\'s bootstrap refused: it stops at once with the file named, before any launchctl call, with no wait, no second bootstrap and no "launchctl bootstrap failed"', () => {
     const jobs = { 'app.ccrc.ccrc.plist': userJob('app.ccrc.ccrc'), 'app.ccrc.session.demo-a.plist': desktopJob('app.ccrc.session.demo-a') };
     const r = overSsh('ccd/ccrc', jobs, 'INST_ROLE=server; CCRC_BOOTOUT_WAIT_S=2; ( _inst_enable_darwin ); printf "rc=%s\\n" "$?"');
     expect(r.out).toContain('rc=1');
     expect(r.out).toContain(`${join(agentsOf(r.home), 'app.ccrc.session.demo-a.plist')} admits the desktop`);
     expect(r.out).not.toContain('launchctl bootstrap failed');
-    expect(r.calls, 'a bootout and an enable, then nothing: no bootstrap, no wait on the label').toEqual([`bootout user/${UID}/app.ccrc.ccrc`, `enable user/${UID}/app.ccrc.ccrc`]);
+    // Review 5936 F4: the refusal is asked BEFORE the bootout and the enable, so a refusal makes no launchctl call at
+    // all and cannot leave the console booted out with nothing to start it again.
+    expect(r.calls, 'no launchctl call at all: no bootout, no enable, no bootstrap, no wait on the label').toEqual([]);
     expectUnchanged(r.home, jobs);
   });
 
@@ -643,5 +691,143 @@ describe('D-9639 in ccd/ccrc: the console\'s and the DuckDNS job\'s writers, the
     expect(existsSync(join(r.home, '.ccrc', 'launchd-domain'))).toBe(standing);
     if (standing) expect(r.out).toContain('kept: ~/.ccrc/launchd-domain, since a ccrc job file still stands');
     else expect(r.out).not.toContain('launchd-domain');
+  });
+});
+
+// Review 5936 (effortless install wave 14, task C). F1: update's restore arm 3 copies a desktop-era console job file back
+// beside a record that says `user`, so it clears the record (through the one writer) before its restart and says why a
+// refused restart was refused. F2: no printed hand `launchctl bootstrap` (R7 above scans for it). F3: the install asks
+// the refusal before its first step. F5: every caller of the platform's start verbs says the refusal. F9: the guards
+// that no earlier test could turn red. F10, F11: the record has one remover and goes with the last job file.
+describe('review 5936 in ccd/ccrc: the install and update paths', () => {
+  it('P1 a Mac installed at the desktop, reached over ssh: the install refuses before its first step, names the file and the way out, and says only what is true', () => {
+    const jobs = { 'app.ccrc.session.demo-a.plist': desktopJob('app.ccrc.session.demo-a') };
+    const stubs = [
+      'node() { :; }; launchctl() { :; }; tmux() { :; }; flock() { :; }; python3() { :; }',
+      '_pn_preflight() { :; }; _inst_entry_python() { return 0; }; _inst_migrate_resume() { :; }; _ccrc_ask_names() { :; }',
+      '_inst_cleanup_arms() { :; }; _inst_step() { echo "STEP $1"; exit 17; }',
+    ].join('\n');
+    const r = overSsh('ccd/ccrc', jobs, `${stubs}\n( cmd_install --role server ); printf 'rc=%s\\n' "$?"`);
+    expect(r.out, 'the first step never ran').not.toContain('STEP ');
+    expect(r.out).toContain('rc=1');
+    expect(r.out).toContain(`${join(agentsOf(r.home), 'app.ccrc.session.demo-a.plist')} admits the desktop`);
+    expect(r.out).toContain('Nothing on this box was written or changed.');
+    expect(existsSync(join(r.home, '.ccrc', 'install-step'))).toBe(false);
+    expectUnchanged(r.home, jobs);
+    expect(r.calls).toEqual([]);
+  });
+
+  it('P2 the same box with the console\'s own job file only (the exclusion): the install goes on to its first step', () => {
+    const jobs = { 'app.ccrc.ccrc.plist': desktopJob('app.ccrc.ccrc') };
+    const stubs = [
+      'node() { :; }; launchctl() { :; }; tmux() { :; }; flock() { :; }; python3() { :; }',
+      '_pn_preflight() { :; }; _inst_entry_python() { return 0; }; _inst_migrate_resume() { :; }; _ccrc_ask_names() { :; }',
+      '_inst_cleanup_arms() { :; }; _inst_step() { echo "STEP $1"; exit 17; }',
+    ].join('\n');
+    const r = overSsh('ccd/ccrc', jobs, `${stubs}\n( cmd_install --role server ); printf 'rc=%s\\n' "$?"`);
+    expect(r.out).toContain('STEP _inst_banner');
+    expect(r.out).not.toContain('admits the desktop');
+  });
+
+  it('A1 update\'s arm 3 puts a desktop-era console job file back: the record goes, the restart is refused with its reason and no launchd start', () => {
+    const live = { 'app.ccrc.ccrc.plist': userJob('app.ccrc.ccrc') };   // what the failed update's spine wrote
+    const body = [
+      '_upd_cap_floor_check() { :; }; _ver_layout() { VER_LAYOUT=flat; VER_CURRENT=""; }; _upd_phase() { echo "PHASE $*"; }; _upd_redact() { printf %s "$1"; }',
+      'BOX_INSTALLED_FILE="$HOME/.ccrc/installed"; UPD_BACKUP_DIR="$HOME/backup"; UPD_VERSION=v1.0.0; UPD_STAGED_SHA=',
+      'mkdir -p "$HOME/backup" "$HOME/.ccrc"; printf "user\\n" > "$HOME/.ccrc/launchd-domain"',
+      `printf %s '${desktopJob('app.ccrc.ccrc')}' > "$HOME/backup/console.plist"`,
+      '_upd_backup_pairs() { printf "tree\\t%s\\t%s\\n" "$HOME/Library/LaunchAgents/app.ccrc.ccrc.plist" console.plist; }',
+      '_upd_restore_arm3 server "the health gate failed" "" "" 0',
+    ].join('\n');
+    const r = overSsh('ccd/ccrc', live, body);
+    expect(readFileSync(join(agentsOf(r.home), 'app.ccrc.ccrc.plist'), 'utf8'), 'the backup\'s file is back').toBe(desktopJob('app.ccrc.ccrc'));
+    expect(existsSync(join(r.home, '.ccrc', 'launchd-domain')), 'the record does not outlive the file that said user').toBe(false);
+    expect(r.out).toContain(`${join(agentsOf(r.home), 'app.ccrc.ccrc.plist')} admits the desktop`);
+    expect(r.out).toContain('Log in at this Mac\'s desktop');
+    expect(r.calls.filter((c) => c.startsWith('bootstrap ') || c.startsWith('kickstart ')), 'launchd is asked to start nothing').toEqual([]);
+    expect(r.calls, 'the loaded job is booted out of the domain the record named, before the record goes').toEqual([`bootout user/${UID}/app.ccrc.ccrc`]);
+  });
+
+  it('A2 arm 3 puts back a console job file that carries the session line: the record stays, and the restart goes on', () => {
+    const live = { 'app.ccrc.ccrc.plist': userJob('app.ccrc.ccrc') };
+    const body = [
+      '_upd_cap_floor_check() { :; }; _ver_layout() { VER_LAYOUT=flat; VER_CURRENT=""; }; _upd_phase() { echo "PHASE $*"; }; _upd_redact() { printf %s "$1"; }',
+      'BOX_INSTALLED_FILE="$HOME/.ccrc/installed"; UPD_BACKUP_DIR="$HOME/backup"; UPD_VERSION=v1.0.0; UPD_STAGED_SHA=',
+      'mkdir -p "$HOME/backup" "$HOME/.ccrc"; printf "user\\n" > "$HOME/.ccrc/launchd-domain"',
+      `printf %s '${userJob('app.ccrc.ccrc')}' > "$HOME/backup/console.plist"`,
+      '_upd_backup_pairs() { printf "tree\\t%s\\t%s\\n" "$HOME/Library/LaunchAgents/app.ccrc.ccrc.plist" console.plist; }',
+      '_upd_restore_arm3 server "the health gate failed" "" "" 0',
+    ].join('\n');
+    const r = overSsh('ccd/ccrc', live, body);
+    expect(readFileSync(join(r.home, '.ccrc', 'launchd-domain'), 'utf8')).toBe('user\n');
+    expect(r.calls.some((c) => c.startsWith('bootstrap '))).toBe(true);
+    expect(r.out).not.toContain('admits the desktop');
+  });
+
+  it('X1 expose\'s DuckDNS bootstrap failing for launchd\'s own reason prints a command that goes through the writer, not a hand `launchctl bootstrap`', () => {
+    const jobs = { 'app.ccrc.ccrc.plist': userJob('app.ccrc.ccrc') };
+    const r = overSsh('ccd/ccrc', jobs, '_svc_launchctl() { printf "%s\\n" "$*" >> "$HOME/launchctl-calls"; case "$1" in bootstrap) return 1 ;; esac; return 0; }\n_exp_ddns_units; printf "rc=%s\\n" "$?"');
+    expect(r.out).toContain('expose: DEGRADED — could not bootstrap app.ccrc.ccrc-ddns');
+    expect(r.out).not.toMatch(/launchctl bootstrap/);
+    expect(r.out).toContain('run: ccrc expose duckdns');
+  });
+
+  it('H1 the doctor\'s services remedy on a Mac names the install\'s own door, not a hand `launchctl bootstrap`', () => {
+    const r = overSsh('ccd/ccrc', {}, '. "$CCRC_HERE/ccrc-doctor-checks" 2>/dev/null; _dr_enable_now_hint ccrc.service; echo; _dr_enable_now_hint ccrc-agent.service');
+    expect(r.out).not.toMatch(/launchctl bootstrap/);
+    const lines = r.out.split('\n').filter((l) => l !== '');
+    expect(lines).toHaveLength(2);
+    for (const l of lines) expect(l).toMatch(/\bupdate --force\b/);
+  });
+
+  it('U1 --purge asks the record\'s one writer, with `none`, and never sweeps it itself (review 5936 F10)', () => {
+    const r = overSsh('ccd/ccrc', {}, '_svc_record_domain() { printf "writer:%s\\n" "$*"; }\nmkdir -p "$HOME/.ccrc"; printf "user\\n" > "$HOME/.ccrc/launchd-domain"; _uninst_purge 0 0');
+    expect(r.out).toContain('writer:none');
+    expect(existsSync(join(r.home, '.ccrc', 'launchd-domain')), 'the writer did not remove it, and the purge does not either').toBe(true);
+  });
+});
+
+describe('review 5936 in ccd/ccd: the supervisor\'s paths say the refusal, and the record goes with the last job file', () => {
+  it('S1 _ws_supervise on a desktop install over ssh prints the refusal\'s reason, not only "could not enable unit"', () => {
+    const r = overSsh('ccd/ccd', DESKTOP_BOX, '_lc_done() { :; }; _ws_supervise demo-a');
+    expect(r.out).toContain('could not enable unit claude-session@demo-a');
+    expect(r.out).toContain(`${join(agentsOf(r.home), 'app.ccrc.ccrc.plist')} admits the desktop`);
+    expectUnchanged(r.home, DESKTOP_BOX);
+  });
+
+  it('S2 _start_refused_say prints the reason for the refusal\'s status and nothing for any other, and always answers 0', () => {
+    const r = overSsh('ccd/ccd', {}, '_SVC_REFUSED_WHY="the reason"; _start_refused_say 210; echo "rc=$?"; _start_refused_say 1; echo "rc=$?"; _start_refused_say 0; echo "rc=$?"');
+    expect(r.out.split('\n').filter((l) => l !== '')).toEqual(['ccd: warn: the reason', 'rc=0', 'rc=0', 'rc=0']);
+  });
+
+  it('S3 every caller of _svc_start, _svc_enable and _svc_enable_now on a session unit says the refusal (the supervisor\'s self-heal, the swap and revival fallbacks through cmd_ensure, the start paths)', () => {
+    const lines = readFileSync(join(REPO, 'ccd/ccd'), 'utf8').split('\n');
+    const sites: number[] = [];
+    lines.forEach((l, i) => { if (!/^\s*#/.test(l) && /\b_svc_(start|enable|enable_now) "(claude-session@\$(id|1)|\$unit)"/.test(l)) sites.push(i); });
+    expect(sites.length, 'the call sites are found').toBeGreaterThanOrEqual(7);
+    for (const i of sites) {
+      const stmt = lines.slice(i, i + 6).join('\n');   // the statement, and the `if` that reports its status
+      expect(stmt, `line ${i + 1}: ${lines[i]!.trim()}`).toMatch(/_start_refused_say|_SVC_REFUSED_WHY/);
+    }
+  });
+
+  it('K1 ccd start on a live pane whose boot persistence is refused says why (cmd_start\'s boot-persistence message)', () => {
+    const body = [
+      'mkdir -p "$HOME/projects/demo"; : > "$HOME/pane-up"; sleep() { :; }',
+      'launchctl() { return 0; }; _have_systemctl() { return 0; }; _alive() { return 0; }; _resupervise_live() { return 1; }',
+      'cmd_start claude-a demo',
+    ].join('\n');
+    const r = overSsh('ccd/ccd', DESKTOP_BOX, body);
+    expect(r.out).toMatch(/ccd: warn: could not enable boot-persistence for claude-a-demo: .*app\.ccrc\.ccrc\.plist admits the desktop/);
+  });
+
+  it.each([
+    ['the session\'s is the last job file', { 'app.ccrc.session.demo-a.plist': userJob('app.ccrc.session.demo-a') }, false],
+    ['the console\'s job file stands too', { 'app.ccrc.session.demo-a.plist': userJob('app.ccrc.session.demo-a'), 'app.ccrc.ccrc.plist': userJob('app.ccrc.ccrc') }, true],
+  ] as const)('D1 ccd stop removing a session\'s job file takes the record away only when no job file that runs in user/<uid> is left: %s (review 5936 F11)', (_name, jobs, kept) => {
+    const r = overSsh('ccd/ccd', jobs, 'mkdir -p "$HOME/.ccrc"; printf "user\\n" > "$HOME/.ccrc/launchd-domain"; _svc_disable_now claude-session@demo-a; echo "rc=$?"');
+    expect(r.out).toContain('rc=0');
+    expect(existsSync(join(agentsOf(r.home), 'app.ccrc.session.demo-a.plist'))).toBe(false);
+    expect(existsSync(join(r.home, '.ccrc', 'launchd-domain'))).toBe(kept);
   });
 });
