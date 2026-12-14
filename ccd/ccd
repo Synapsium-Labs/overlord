@@ -41191,7 +41191,7 @@ _ws_leaf_remove() {   # root id [expect-devino [alias accepted]] -> 0 removed, o
   #   dev:ino is unmeasured (2) before anything is looked at: the alias speaks
   #   only for the one recorded leaf, so the identity check is never skipped.
   local root="$1" id="$2" want="${3-}" alias="${4-}" accepted="${5-}" rroot leaf me owner lreal have ldev rdev err rc
-  _WS_LEAF_WHY=''
+  _WS_LEAF_WHY=''; _WS_LEAF_WORD=''   # the word: `rescue-kept` when a rescue kept the leaf (`_ws_leaf_rescue`), else empty
   if ! [[ "$id" =~ ^[A-Za-z0-9._-]+$ ]] || [[ "$id" == . || "$id" == .. ]]; then
     _WS_LEAF_WHY="'$id' is not a session id ccd mints, so nothing under $root was touched"; return 1
   fi
@@ -45445,12 +45445,17 @@ _ws_collect_after_move() {   # id rec orig lctx resumed surface actor reason —
     0) : ;;
     1) # A REFUSAL, nothing under the leaf removed: it goes back by a PROVEN
        # restore and the answer is containment-unproven, or it is kept (ruling T6 OPEN11).
-       why="${_WS_LEAF_WHY-}"
+       # A repository its rescue could neither fetch nor archive is no containment
+       # failure: that answer is `rescue-kept` (operator ruling 2026-12-14), which the
+       # stop's move-back count never counts (`server/src/collectNewClassStop.ts`).
+       why="${_WS_LEAF_WHY-}"; word="${_WS_LEAF_WORD-}"
        _ws_collect_putback "$id" "$slot" "$rec" "$orig" "$lctx" "$why" "$surface" "$actor" "$reason"; prc=$?
        (( prc != 2 )) || return 0
        (( prc == 0 )) || return 1
-       _ws_collect_refused "$id" "$lctx" containment-unproven "$id was moved back to $orig and nothing was removed: $why" \
-         "$surface" "$actor" "$reason"
+       if [[ "$word" == rescue-kept ]]; then
+         _ws_collect_refused "$id" "$lctx" rescue-kept "$id was moved back to $orig and nothing was removed: $why" "$surface" "$actor" "$reason"
+       else _ws_collect_refused "$id" "$lctx" containment-unproven "$id was moved back to $orig and nothing was removed: $why" \
+         "$surface" "$actor" "$reason"; fi
        return 0 ;;
     *) # UNMEASURED, and possibly part-removed (an rm that failed part-way):
        # never moved back as if whole. The record and the slot are KEPT, and

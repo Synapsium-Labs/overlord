@@ -9635,6 +9635,7 @@ export type LcRefusalToken =
   | 'containment-refuted'     // ws-reclaim or ws-expire (spec §5.6): the tail's removal-time re-ask PROVED the tree at the workdir is not only the child's own, so it stopped before deleting anything further — journaled `failed`, never `refused`
   | 'witness-mismatch'        // ws-audit --collect and ws-collect (spec §5.10): the temp root at the id is not the real directory its witness names by dev, ino and birth time, or the witness cannot be read or has no birth time — TERMINAL, journaled `refused`: offered to the operator, never taken
   | 'quarantine-kept'         // ws-audit --collect and ws-collect (spec §5.10): a quarantine record, its slot or its slot's leaf the collector cannot read, prove or clear, or the directory's original path taken again — TERMINAL, journaled `refused`, kept as it stands for the operator; or ws-collect kept a record a later pass can finish from — journaled `failed`
+  | 'rescue-kept'             // ws-collect (temp-root cleanup, operator 2026-12-14): a repository in the root its rescue could not fetch and its raw archive could not keep (over 50 MiB, unmeasured, or the archive failed), so the root was moved back — TERMINAL, journaled `refused`, never counted by the stop as a containment failure
   | 'not-witnessed'           // ws-audit --collect and ws-collect (spec §5.2): no witness and no quarantine record names the id — RETRYABLE: there is nothing to collect
   | 'registered'              // ws-audit --collect and ws-collect (spec §5.10): a registry row of the id, or what one left behind, still stands (`.child`, `.uuid`, or what the slug still holds) — RETRYABLE: the temp root is treated as that workspace's
   | 'changed-recently';       // ws-audit --collect and ws-collect (spec §5.10): the newest change under the temp root is younger than the idle floor — RETRYABLE
@@ -9770,6 +9771,8 @@ export const LC_REFUSAL_WORD: Record<LcRefusalToken, string> = {
     'The temporary directory under this id is not the one ccrc recorded handing out — it was replaced or moved, or its record cannot be read or vouches for too little — so ccrc’s collector will not remove it. Nothing was removed; it is listed for you to look at.',
   'quarantine-kept':
     'ccrc’s collector found something it cannot finish safely — a quarantine record or slot it cannot read, prove or clear, or the directory’s original path taken again — and keeps what still stands of it and any record of it. Nothing further was removed. It is listed for you to look at, and ccrc finishes it on a later look only if it can prove it again.',
+  'rescue-kept':
+    'This temporary directory holds a git repository ccrc could not save before removing it: it could not be copied into the project’s attic, and it was too large to archive whole, or the archive failed. The directory was put back and nothing was removed. It is listed for you to look at.',
   // The temp-root collector's RETRYABLE words (spec §5.2, §5.10): printed by `ws-audit --collect`, journaled `refused`
   // by `ws-collect` at its one refusal point. Each is true wherever it is printed: neither the audit nor the verb has
   // removed anything when it answers one. The verb answers `registered` after a PROVEN restore of a leaf it had

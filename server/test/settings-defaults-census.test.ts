@@ -261,6 +261,7 @@ const REG: Record<string, Row> = {
   'testbox-runs': st('ccrc-test', 'ccrc-test'),
   'tmpquarantine': st('ccd', 'ccd itself'),
   'tmpquarantine-loose': st('ccd/lib/disk-retention.sh', 'ccd'),
+  'tmproot-attic': st('ccd/lib/disk-retention.sh', 'ccd'),
   'tmproots': st('ccd, ccd/lib/disk-retention.sh', 'ccd'),
   'usage': st('ccd, ccd-usage-sweep, ccd/lib/model-aliases.sh', 'ccd-usage-sweep'),
   // Added by hand: the server joins it to the registry by a constant.

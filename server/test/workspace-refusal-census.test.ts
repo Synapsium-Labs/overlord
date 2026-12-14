@@ -154,6 +154,7 @@ export const WORKSPACE_REFUSAL_CENSUS: readonly CensusEdge[] = [
   e('collect', 'rowless', 'witness-mismatch', 'ccd', 'the directory is not the one its witness names'),
   e('collect', 'rowless', 'quarantine-kept', 'ccd', 'a quarantine record or slot cannot be read, proved or cleared'),
   e('collect', 'rowless', 'containment-unproven', 'ccd', 'the temp root is not proven the witnessed directory’s own'),
+  e('collect', 'rowless', 'rescue-kept', 'ccd', 'a repository in the temp root could be neither rescued nor archived'),
   e('collect', 'rowless', 'state-changed', 'ccd', 'the temp root changed since the audit the token fingerprints'),
   e('collect', 'rowless', 'in-use', 'ccd', 'a process has its working directory inside the temp root'),
   e('collect', 'rowless', 'in-progress', 'ccd', 'another collection holds the lock'),
@@ -173,8 +174,8 @@ describe('workspace refusal census (ARCH-41, #776): today’s client-read refusa
   it('pins the per-verb edge counts exactly (a verb gaining or losing a refusal is a decision, not drift)', () => {
     const counts: Record<string, number> = {};
     for (const x of WORKSPACE_REFUSAL_CENSUS) counts[x.verb] = (counts[x.verb] ?? 0) + 1;
-    expect(counts).toEqual({ archive: 8, restore: 4, forget: 7, reap: 43, expire: 20, reclaim: 16, collect: 10 });
-    expect(WORKSPACE_REFUSAL_CENSUS.length).toBe(108);
+    expect(counts).toEqual({ archive: 8, restore: 4, forget: 7, reap: 43, expire: 20, reclaim: 16, collect: 11 });
+    expect(WORKSPACE_REFUSAL_CENSUS.length).toBe(109);
   });
 
   it('every edge’s code is read by a client: an archive wire word, a SENTENCES key or an LC_REFUSAL_WORD key', () => {
@@ -400,7 +401,7 @@ describe('the expire, reclaim and collect lanes read refusals as they do today (
     'nested-rescue-failed': 'retry', 'not-idle': 'retry',
   };
   const COLLECT_CLASSES = {
-    'witness-mismatch': 'terminal', 'quarantine-kept': 'terminal', 'containment-unproven': 'terminal',
+    'witness-mismatch': 'terminal', 'quarantine-kept': 'terminal', 'containment-unproven': 'terminal', 'rescue-kept': 'terminal',
     'not-witnessed': 'retry', registered: 'retry', 'changed-recently': 'retry',
     'state-changed': 'retry', 'in-use': 'retry', 'in-progress': 'retry', paused: 'retry',
   };
