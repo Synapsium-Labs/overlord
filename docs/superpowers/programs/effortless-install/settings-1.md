@@ -90,7 +90,16 @@ Run in a scratch linked worktree, one mutant at a time, each against the test fi
   `shared/settingsCatalogue.ts` as a holder. It is a read-only view, and each pin's no-write arm still holds it.
   A later wave that names a new marker in the catalogue must extend that marker's holder pin the same way.
 
+- The first full server run was red on `secret-mask.test.ts`'s egress inventory: every GET route must be masked by the
+  one answer hook, masked inline, or exempt with a reason, and `GET /api/settings` was none of them. The plan does not
+  mention masking. The route is now in `MASKED_GET_ROUTES` (`server/src/server.ts`): the document carries values an
+  operator wrote, and a secret key exports only whether it is set, so the hook should change nothing.
+
 ## What S2 relies on
+
+- **Masking:** `GET /api/settings` passes the one answer hook. If the hook ever changes a value, the pasted-back value
+  differs from the live one and plans as a change. S2's planner should treat a value the masker would change as
+  `bad-value`, as the browser check already does for secrets.
 
 - `checkDocumentText`, `changesOf`, `resolveChange(change, entry)` (no defaults argument), `canon`, `valueFits` and the
   `PlanVerdict`, `PlanLine`, `SettingsPlan`, `ApplyOutcome`, `ApplyLine` and `SettingsApplyAnswer` shapes in

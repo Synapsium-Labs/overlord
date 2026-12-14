@@ -429,6 +429,10 @@ export const MASKED_GET_ROUTES: ReadonlySet<string> = new Set([
   '/api/programmes/:slug/doc-comments',
   // The programmes on a flow (Flows wave 3a): each programme's title and (wave 3b) newest outcome, which its coordinator wrote.
   '/api/flows/:id/programmes',
+  // The settings document (settings S1): account names, origins, pool names and other values an operator wrote. A secret
+  // key exports only whether it is set, so the hook should change nothing; a value it does change no longer passes the
+  // document's check when pasted back, so the mask fails safe.
+  '/api/settings',
 ]);
 /** Whether the one answer hook masks a route's answer (D-5995). */
 export const answerMasked = (method: string, url: string | undefined): boolean =>
