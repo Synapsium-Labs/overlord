@@ -27679,6 +27679,7 @@ _spawn_session_tmpdir() {   # id -> rc 0 + root on stdout | 1 not moved | 2 move
   local id="$1" root
   root=$(_plat_session_tmpdir)
   [[ "$root" != "${TMPDIR:-/tmp}" ]] || return 1
+  # shellcheck disable=SC2174  # -m on the deepest directory only is the intent: ~/.cache and ~/.cache/ccrc keep the umask's mode, the root is private
   if [[ "$root" == *"'"* || -L "$root" ]] || ! mkdir -p -m 0700 -- "$root" 2>/dev/null \
      || [[ ! -d "$root" ]] || ! chmod -- 0700 "$root" 2>/dev/null; then
     echo "ccd: warn: $id's session temp root $root could not be made a private directory — spawning with the box's own TMPDIR, so this session's temp stays where /tmp is" >&2
