@@ -463,19 +463,19 @@ describe('renewal keeps chat history: regions, boundaries and the live start (wa
 
   it('every row names the conversation above it, so a conversation drawn with no rows still has its own place (round 2, F1)', () => {
     // Two rotations with no backlog between draw a row each; a backlog of a conversation the view saw no rotation to
-    // marks the change the same way.
+    // marks the change the same way, as a real missed renewal does: a new conversation in a new file.
     let s = applySessionMsg(snap({ uuid: 'A' }), backlog(rows('a', 1), C0, undefined, 'A'));
     s = applySessionMsg(s, { type: 'rotated', uuid: 'M' });
     s = applySessionMsg(s, { type: 'rotated', uuid: 'C' });
-    s = applySessionMsg(s, backlog(rows('c', 1), C1, undefined, 'C'));
-    s = applySessionMsg(s, backlog(rows('d', 1), C2, undefined, 'D'));
+    s = applySessionMsg(s, backlog(rows('c', 1), C1, '/t/c.jsonl', 'C'));
+    s = applySessionMsg(s, backlog(rows('d', 1), C2, '/t/d.jsonl', 'D'));
     expect(tags(s.events)).toEqual(['a0', 'ROT', 'ROT', 'ROT', 'd0']);
     expect(s.events.map(conversationAboveOf)).toEqual([null, 'A', 'M', 'C', null]);
     s = answerOn(s, renewedOf('C', C0, rows('c', 1)));
     s = answerOn(s, renewedOf('M', C1, rows('m', 1)));
     expect(tags(s.events)).toEqual(['a0', 'ROT', 'm0', 'ROT', 'c0', 'ROT', 'd0']);
     // The same conversation's backlog again (a reconnect) marks nothing.
-    expect(tags(applySessionMsg(s, backlog(rows('d', 1), C2, undefined, 'D')).events)).toEqual(['a0', 'ROT', 'm0', 'ROT', 'c0', 'ROT', 'd0']);
+    expect(tags(applySessionMsg(s, backlog(rows('d', 1), C2, '/t/d.jsonl', 'D')).events)).toEqual(['a0', 'ROT', 'm0', 'ROT', 'c0', 'ROT', 'd0']);
   });
 
   it('the boundary and every paging count are reset by a backlog and by a rotation', () => {

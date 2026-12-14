@@ -193,6 +193,29 @@ describe('applySessionMsg', () => {
     expect(conversationAboveOf(twice[2]!)).toBe('u2');
   });
 
+  it('a backlog of another conversation over the same file draws no row and drops nothing (review round 3 of wave 375, F1)', () => {
+    // The registry catching up to a continued-in fork the stream already follows sends the successor's uuid over the same
+    // file, and no rotated (the server's tick): that is no renewal, so no row is drawn and the rows stay.
+    let s = applySessionMsg(emptySnap(), {
+      type: 'backlog', uuid: 'x', events: [user('x0', 'hi')], offset: 90, file: '/t/x.jsonl', missing: false,
+    });
+    s = applySessionMsg(s, { type: 'rotated', uuid: 'b' });
+    s = applySessionMsg(s, {
+      type: 'backlog', uuid: 'b', events: [user('b0', 'one'), user('b1', 'two')], offset: 90, file: '/t/b.jsonl', missing: false,
+    });
+    expect(s.events.map((e) => ('uuid' in e ? e.uuid.slice(0, 6) : ''))).toEqual(['x0', 'local-', 'b0', 'b1']);
+    const caught = applySessionMsg(s, {
+      type: 'backlog', uuid: 'a', events: [user('b0', 'one'), user('b1', 'two')], offset: 120, file: '/t/b.jsonl', missing: false,
+    });
+    expect(caught.events).toEqual(s.events);
+    expect(caught.uuid).toBe('a');
+    // A renewal missed while the socket was down changes file too, and that draws the row naming the one it leaves.
+    const missed = applySessionMsg(s, {
+      type: 'backlog', uuid: 'c', events: [user('c0', 'three')], offset: 30, file: '/t/c.jsonl', missing: false,
+    });
+    expect(conversationAboveOf(missed.events[2]!)).toBe('b');
+  });
+
   it('a rotated on an empty list draws no row: there is nothing above it (review round 2 of wave 375, F3)', () => {
     expect(applySessionMsg(emptySnap(), { type: 'rotated', uuid: 'u2' }).events).toEqual([]);
     // Nor right after a same-conversation rotated took that conversation's rows: the list is empty again.

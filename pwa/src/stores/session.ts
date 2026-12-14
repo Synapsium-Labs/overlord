@@ -353,10 +353,13 @@ export function applySessionMsg(s: SessionSnapshot, msg: SessionStreamMsg): Sess
       // up to and including the LAST rotation row (the store is one session's, so whatever the uuid), and draws its own
       // events after it, minus any the kept rows already hold. With no rotation row the backlog replaces the list. A backlog
       // of another conversation than the one on screen (a rotation this view missed) marks the change with a row naming
-      // the one it leaves, as a `rotated` does, so every row names the conversation above it (review round 2, F1).
+      // the one it leaves, as a `rotated` does, so every row names the conversation above it (review round 2, F1). Only
+      // when the file changed too: another uuid over the same file is the registry catching up to a fork the stream
+      // already follows, which the server sends with no `rotated`, and is no renewal (review round 3, F1).
       const last = lastRotationOf(s.events);
       const keep = last < 0 ? [] : s.events.slice(0, last + 1);
       const missed = last >= 0 && typeof s.uuid === 'string' && s.uuid !== '' && msg.uuid !== s.uuid
+        && !sameTranscript(s.file, msg.file)
         ? [boundaryRow(ROTATION_PREFIX, new Date().toISOString(), s.uuid)] : [];
       return {
         ...s,

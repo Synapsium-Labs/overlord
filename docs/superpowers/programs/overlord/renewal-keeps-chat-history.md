@@ -13,7 +13,10 @@ read.
 - **No reset on a rotation** (`pwa/src/stores/session.ts`, `pwa/src/session/olderPages.ts`). A `rotated` frame keeps every
   event already drawn and adds a rotation row, whose words (`RENEWED_WORDS`) say a fresh conversation continues below and the
   earlier one is above. The backlog that follows keeps the list up to the last rotation row and appends its own events after
-  it, so nothing is drawn twice and nothing is dropped. The five facts the `rotated` case reset (`file`, `missingFile`,
+  it, so nothing is drawn twice and nothing is dropped. That does not hold across a renewal missed while the socket is
+  down: the reconnect gets a backlog of the new conversation and no `rotated`, which replaces the list (or, with a
+  rotation row held, drops the rows after it), so R25 is not met on that path (fix round 3, F2; see the plan's
+  `missed-renewal-resets-view` entry). The five facts the `rotated` case reset (`file`, `missingFile`,
   `strandedAccount`, `searchComplete`, `fileMeasured`) still reset. This holds for every session, plain sessions included.
 - **Older pages reach earlier conversations** (`server/src/transcript/olderPageGate.ts`, `conversationChain.ts`,
   `earlierConversation.ts`, `continuation.ts`, `resolve.ts#resolveHead`, wired in `server/src/sessionws.ts`). The reads of
@@ -80,7 +83,21 @@ It found no browser-reachable forgery or cross-session read. Its other notes, le
   that name them. A case in `older-pages.test.ts` pins this;
 - (review F2, J) the earlier page's own read masks with the stream's masker before it counts a page's size, as the
   current file's page does; no test pins that the earlier page passes the masker there rather than an identity, because
-  the only difference is the count (every frame is masked again on `send`, and that is pinned).
+  the only difference is the count (every frame is masked again on `send`, and that is pinned);
+- (fix round 3, F3) an earlier file that is not empty but whose newest 1 MiB window frames only records the parser drops
+  is answered `renewed` with no events and a real continuation, which the store cannot tell from an empty file. It spends
+  no row, so that conversation's next page (not `renewed`) lands in the newer conversation's region with no boundary. The
+  fix is the server marking the truly empty file, or the store keeping the crossing pending;
+- (fix round 3, F4) rows are named from the frame's uuid (the registry's) and pages from the chain (the transcript's own
+  uuid). In a `continued-in` follow window the two differ, so a view connected across a fork and then a renewal can name
+  the fork's rows after the registry's conversation: a boundary lands inside the fork's own rows, and the earlier page
+  goes between them. A reconnect in between repairs the names. The follow-up is the tailed file's uuid on the frames (an
+  additive field), with rows named from it;
+- (fix round 3, F5) rows of an earlier conversation the tailer never sent before the rotation (a read in flight when the
+  tailer stopped) appear at the top of that conversation's region, above its older held rows. No row is lost or drawn
+  twice;
+- (fix round 3, F7) the `earlier-unmeasured` words in `ui/src/components/older-edge.tsx` ("could not be read now", Try
+  again) still promise a retry can help, though some of its causes clear only on a respawn (review F5 above).
 
 ## Lower pages after a rotation (D-9649)
 
@@ -169,6 +186,19 @@ Each new guard was measured red with its code removed:
 - the empty-list rule;
 - the path-tag check;
 - the rung names.
+
+## Fix round 3 (review round 3 of the wave, one round past the cap for F1)
+
+- **F1 (fixed).** Round 2's row for a missed conversation was drawn for any backlog of another uuid. The registry catching
+  up to a `continued-in` fork the stream already follows sends the successor's uuid over the same file and no `rotated`
+  (`server/src/sessionws.ts#tick`), so a view holding a rotation row drew a false second row there and redrew its
+  current region. The store now draws that row only when the file changed too (`sameTranscript`, beside it). A store
+  case (a backlog of another uuid over the same file draws no row and drops nothing; one over another file draws the
+  row) measured red against round 2's store, and the older-pages case of a missed conversation now gives the new
+  conversation its own file, as a real missed renewal has.
+- **F2 to F7 (recorded).** F2 scopes "nothing is dropped" above and is in the plan's Deviations found
+  (`missed-renewal-resets-view`); F3, F4, F5 and F7 are in the known limits; F6 is the plan's §2.1, §2.6 and its
+  `older-page-conversation-field` entry.
 
 ## Edits outside the file tools
 

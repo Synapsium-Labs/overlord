@@ -43,6 +43,9 @@ of the new transcript. After this wave:
 - `OlderPageEnd` gains `earlier-unmeasured` and `earlier-absent`.
 - `OlderPageAnswer` gains `renewed?: true`: this page is the newest page of an earlier conversation, so the boundary sits
   at the page's newer edge.
+- (As built, review round 2 of the wave, F1; see the `older-page-conversation-field` entry.) `OlderPageAnswer` also gains
+  `conversation?: string`, sent with `renewed` only: the uuid of the earlier conversation the page belongs to, which the
+  store matches against the rows it holds. Additive, and an answer without it is read as before (one reader, `pageOf`).
 - `ui/src/components/older-edge.tsx`: a row in `OLDER_WORDS` for each new end, and `RENEWED_WORDS`, the boundary's words.
 
 ### 2.2 The continuation (`continuation.ts`, L3)
@@ -119,6 +122,15 @@ Two shapes, both under the same key and MAC; `open` answers a discriminated unio
   goes at the top with a `local-boundary-` row at its newer edge. `OlderPaging` counts the crossings (`crossed`) and the rows
   put into the last region (`rows`); `liveFromOf` reads the live region as the rows after the last rotation row and after
   `rows` paged rows, so a kept conversation's rows are display-only.
+- (As built, review round 2 of the wave, F1; see the `older-page-conversation-field` entry.) Crossing is by conversation,
+  not by count. Every rotation or boundary row names the conversation above it in its local id
+  (`localDivider.ts#boundaryRowId`, read by `conversationAboveOf`). A `rotated` draws one row per rotation (two in a row
+  draw two rows) and none on an empty list. A backlog of another conversation in another file than the one on screen (a
+  rotation the view missed) draws a row naming the one it leaves; another uuid over the same file is the registry
+  catching up to a fork the stream follows, and draws none (review round 3, F1). A `renewed` page goes at the top of the
+  region above the nearest row naming its `conversation`; with no row naming it, at the top of the list with a
+  `local-boundary-` row naming it; an earlier file measured empty draws nothing and spends no row. `crossed` counts the
+  rows the paging has crossed.
 - `answerPaging`: `earlier-unmeasured` keeps `next` (Try again), `earlier-absent` clears it.
 
 ## 3. Tasks
@@ -195,3 +207,16 @@ Two shapes, both under the same key and MAC; `open` answers a discriminated unio
   `mayBeEmpty`, beside `chainStep` and `earlierMember`. Why: the stream grew past its growth-check limit with the reads
   in it (the wave's first fast run measured it), and the rings ask for it anyway (decide in L1, read in L3, act in L4).
   No behaviour moved with the split (review round 2 of the wave, F4).
+- **D-TBD** (slug `older-page-conversation-field`; the coordinator issues the number at landing): §2.1 and §2.6 cross
+  boundaries by count. Counting put an earlier page under the wrong row when the chain skips a conversation it cannot
+  prove, or when an earlier file is empty, because the chain never names what it skips (review round 2 of the wave, F1).
+  As built, the `renewed` answer carries `conversation`, every boundary row names the conversation above it, and the store
+  places a page under the row naming its conversation (§2.1 and §2.6 now say so). The wire change is additive, with
+  absence read as before. Recorded at review round 3, F6.
+- **D-TBD** (slug `missed-renewal-resets-view`; the coordinator issues the number at landing): R25 ("a renewal never
+  resets what a session view shows") is not met on a renewal missed while the socket is down. The reconnect gets a
+  backlog of the new conversation and no `rotated` (`server/src/sessionws.ts#start`): with no rotation row held the
+  backlog replaces the list and draws no row, and with one held the row is drawn but the rows of the conversation left
+  (after the last rotation row) are dropped. §2.6 scopes the backlog "as today", and D-9647 covers only the reload. The
+  follow-up: the server sends `rotated` before the backlog when the reconnect's `since` names another uuid, or the store
+  keeps the rows when the uuid and the file both changed (review round 3 of the wave, F2).
