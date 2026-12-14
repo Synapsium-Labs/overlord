@@ -16,7 +16,9 @@ read.
   it, so nothing is drawn twice and nothing is dropped. The five facts the `rotated` case reset (`file`, `missingFile`,
   `strandedAccount`, `searchComplete`, `fileMeasured`) still reset. This holds for every session, plain sessions included.
 - **Older pages reach earlier conversations** (`server/src/transcript/olderPageGate.ts`, `conversationChain.ts`,
-  `continuation.ts`, `resolve.ts#resolveHead`, `server/src/sessionws.ts`). When paging reaches the first line of the current
+  `earlierConversation.ts`, `continuation.ts`, `resolve.ts#resolveHead`, wired in `server/src/sessionws.ts`). The reads of
+  an earlier page live in `earlierConversation.ts` (L3), not in the stream, so the stream grows by its wiring only (the
+  first fast run's growth check found `sessionws.ts` 4 lines over its limit with the reads inside it). When paging reaches the first line of the current
   transcript, the server answers a continuation into the conversation before it, chosen server-side from the generation
   chain. The client never names a path or a conversation. A continuation into an earlier conversation is an `entry` (the
   conversation it came from, as a keyed tag); a page inside one carries the conversation as a keyed tag beside the usual
