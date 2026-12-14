@@ -116,7 +116,7 @@ export const SEE_ALL_LABEL = 'See all';
 export const FEWER_LABEL = 'Show fewer';
 
 /** Whether each section of the card that folds from its heading starts folded (spec §2.7, D10; §2.8; §2.9): Worktrees, Work
- *  state, Mail and Helpers, which are long or rarely needed; the rest open. Work state folds because its body is long (its
+ *  state, Docs, Mail and Helpers, which are long or rarely needed; the rest open. Work state folds because its body is long (its
  *  phase stays in the heading's pill); Timers opens because a pending timer is short and has a Cancel. The Overview section
  *  has no fold, so it is not a key. The keys are the one list of foldable sections (`FoldableSection`, `FOLDABLE_SECTIONS`),
  *  in the card's order. Routing and Lane left the card in wave 231 and Pull requests in wave 232 (spec §2.8): a fold this
@@ -124,7 +124,8 @@ export const FEWER_LABEL = 'Show fewer';
 export const SECTION_FOLDED_BY_DEFAULT = {
   // The Landing section's id is its section's own, `landing-line`: an identifier or string `landing` in pwa/src reads as a
   // second reader of the row's landing fact (`rings/pwa-one-owner.test.ts`).
-  session: false, worktrees: true, programme: false, 'work-state': true, 'landing-line': false, tasks: false,
+  // Docs (desktop polish wave 242, spec §2.8): the programme's documents, folded, its pill the full list's count.
+  session: false, worktrees: true, programme: false, 'work-state': true, docs: true, 'landing-line': false, tasks: false,
   timers: false, mail: true, helpers: true,
 } as const satisfies Readonly<Record<string, boolean>>;
 
@@ -190,9 +191,11 @@ export const OVERVIEW_DOOR_ICONS: Readonly<Record<
 };
 
 /** The Overview section's doors: the acts whose ids `OVERVIEW_DOOR_IDS` names, in that order. An id `sessionMenu` does not
- *  offer (Docs for a project the docs links refuse) is not drawn. */
-export function overviewDoors(menu: readonly SessionMenuEntry[]): readonly SessionMenuEntry[] {
-  return OVERVIEW_DOOR_IDS.flatMap((id) => menu.filter((e) => e.id === id));
+ *  offer (Docs for a project the docs links refuse) is not drawn. While the card draws its Docs section (`programmeDocs`, a
+ *  session in a programme: desktop polish wave 242, spec §2.8), the Docs door gives way to it; the command palette's Docs act
+ *  is the menu's and stays. */
+export function overviewDoors(menu: readonly SessionMenuEntry[], programmeDocs = false): readonly SessionMenuEntry[] {
+  return OVERVIEW_DOOR_IDS.flatMap((id) => (programmeDocs && id === 'session-docs' ? [] : menu.filter((e) => e.id === id)));
 }
 
 /** The Overview section's closing rows: the acts whose ids `OVERVIEW_ACT_IDS` names that `sessionMenu` offers, in that order,

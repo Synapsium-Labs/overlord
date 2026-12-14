@@ -43,6 +43,7 @@ import { SessionChromeInputs, SessionHeader, type SessionHeaderProps } from '../
 import { useFrameSet } from '../skins/frame';
 import { HelpersStripFor } from '../inspector/HelpersSection';
 import { OverviewCard } from '../inspector/OverviewCard';
+import { sessionDocsProject } from '../inspector/overviewDocsWords';
 import { OverviewHandle } from '../inspector/OverviewHandle';
 import { overviewDoor, overviewHoldsStrips, overviewPlacement } from '../inspector/overviewPlacement';
 import { useMeasured } from '../lib/useMeasured';
@@ -670,6 +671,9 @@ export function SessionScreen({
     return () => ro.disconnect();
   }, [frameSet]);
   const programmeSlug = live === null ? null : sessionProgramme(live, fleetRuns);
+  // The card's Docs section asks its programme's documents in the programme's home project, else this session's own row's
+  // project (wave 242, `sessionDocsProject`): both measured, from the row and the runs this screen holds.
+  const docsProject = programmeSlug === null || live === null ? null : sessionDocsProject(programmeSlug, fleetRuns, live);
   const chromeInputs: SessionHeaderProps = {
     session: live,
     status,
@@ -955,7 +959,7 @@ export function SessionScreen({
         onReaped={() => { setReapOpen(false); navigate(FLEET_PATH); }}
       />
     </div>
-    <OverviewCard key={id} inputs={chromeInputs} placement={placement} chatRef={chatRef} />
+    <OverviewCard key={id} inputs={chromeInputs} placement={placement} chatRef={chatRef} docsProject={docsProject} />
     </div>
     </SessionTimersProvider>
     </SessionFlows>
