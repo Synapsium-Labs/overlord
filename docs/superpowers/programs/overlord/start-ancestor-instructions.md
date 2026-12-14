@@ -7,6 +7,12 @@ sandbox check wants the constitution alone, so `instructions` failed ("3 instruc
 instruction file lies outside the workspace"). This wave keeps every instruction file outside the workspace out of the start,
 and makes the start lane's stop item say why the latest start failed. No deviation number was used.
 
+**The Overlord still does not go live after this wave** (review 5992 F3, a known limit). `shared/overlord-sandbox.ts`'s
+`CLAUDE_CODE_OWN_LISTS` is empty by an earlier ruling (`w1-sandbox-b.md`, `own-lists-list-no-build`), and the composition
+root passes no own lists, so `skills` and `agents` read `unmeasured` for every Claude Code build, and the settle fails any
+start with a property not held. The next real start therefore still ends `overlord-sandbox-unmet`. Follow-up
+`overlord-own-lists-capture` (filed by the coordinator) carries it, and #4932 stays open until then.
+
 ## 1. The fix: `claudeMdExcludes` in the Overlord's launch row
 
 `shared/fleetRoles.ts#ANCESTOR_INSTRUCTION_EXCLUDES` is the list, carried by a new `LaunchSurface` field,
@@ -23,8 +29,9 @@ plain `CLAUDE.md` in any directory, so the constitution always loads.
 
 Read with grep from the build's own text (no copy of the build, and no build run):
 
-- The setting is read from the merged settings and matched with picomatch, `{dot: true}`, against each file's absolute path,
-  for the User, Project and Local types only. An absolute pattern also gets its link-resolved twin.
+- The setting's patterns are matched with picomatch, `{dot: true}`, against each file's absolute path, for the User,
+  Project and Local types only. An absolute pattern also gets its link-resolved twin. Which settings sources the patterns are
+  gathered from is not in the text read (review 5992 F11; the flag source's question is below).
 - A file is skipped when it, or any file in the chain that `@`-imported it, matches. So an excluded file's imports go with
   it, which is what removes the third file of the report.
 - The ancestor walk reads, in each directory above the working directory, `CLAUDE.md`, `.claude/CLAUDE.md`,
@@ -48,8 +55,10 @@ Known limit `excludes-flag-layer-unmeasured`: the public memory documentation sa
 against absolute paths with glob syntax, that the arrays merge across the settings layers, and that a managed `CLAUDE.md`
 cannot be excluded. It names the user, project, local and managed policy layers, but not the `--settings` flag layer, which
 is the one ccd merges the row into. It also does not say in so many words that an excluded file's imports are dropped with
-it. The coordinator ruled that the wave ships on the documented behaviour: the first live start after Try again is the
-measurement, and if it fails, the stop item now says which property failed.
+it. The coordinator ruled that the wave ships on the documented behaviour. No start goes live yet (the paragraph at the
+top), so no live start measures it. What does: the stop item names every property that is not held, so a start after this
+ships measures the exclusion by whether `instructions` is absent from that line, even though the start still fails on
+`skills` and `agents`.
 
 ### Which carrier, and why
 
@@ -100,14 +109,24 @@ measurement, and if it fails, the stop item now says which property failed.
 | narrow `.claude*` to `.claude` | the walk case (the lane's own config directory loads) |
 | the lane write drops the failure on its way to the item | a stop stored with a failure handed in raises one item whose why names it |
 | the item input ignores the failure | that case, and "with a failure, the why is the stop's own words and then the failure's line" |
-| the pass never keeps ccd's words (both arms) | a start ccd refused before its session existed |
+| the pass never keeps the failed create (both arms; re-measured in review 5992's round) | the five pass cases on a create: the body answers made no; the set write failed; #4932's own case; the lost answer; the rebind |
 | the pass never reads the failed start's report again | a start the sandbox check failed |
 | the rebind arm alone never keeps its failed create (review 5982 F8) | a rebind whose create ccd refused |
-| the instruction-file sentence is not recognised (falls to the launch-profile phrase) | ccd's real refusal line becomes the server's phrase; each refusal word has its fixed sentence; the two read apart; the start and rebind pass cases (5 cases) |
+| the instruction-file sentence is not recognised (falls to the launch-profile phrase; re-measured in review 5992's round) | ccd's real refusal line becomes the server's phrase; each refusal word has its fixed sentence; a create that failed after ccd made the session; the two read apart; the made-no, #4932's own and rebind pass cases (7 cases) |
 | an unread report reads as read with nothing to name | a report not read again says so, and a report read again with every property held says that |
 | only failed properties are named, unmeasured ones dropped | #4932's report; the workspace-only failure; the unmeasured-only failure; the lane's one write; the pass's sandbox case (5 cases) |
 | a step after the create says ccd did not create the session | a create that failed after ccd made the session says ccd made it |
-| `createBody` always answers that ccd made nothing | a create ccd refused at the spawn, after its row existed |
+| `createBody` always answers that ccd made nothing (re-measured in review 5992's round) | #4932's own case (ccd refuses at the spawn, after its row exists); the lost answer |
+| at the create step, made yes is worded as definite ("ccd made … but did not start it", review 5992 F4) | at the create step, made yes is "ccd may have made its session" (cases a, b and c); a create that failed after ccd made the session; #4932's own case (3 cases) |
+| the decider does not hand `ran` to `classifyAddFailure` (review 5992 F7) | words that did not come from ccd are never read as its refusal; the pass's lost answer (2 cases) |
+| the pass keeps `ran` as true whatever the body answered | the pass's lost answer |
+| `createBody` drops the body's `lost` | the pass's lost answer |
+| the body's lost-answer arm drops `lost` | the body test: a ws-add that did not run or whose answer was lost is marked lost |
+
+The launch-profile family's second arm, `launch profile refused, ` after `ccd: error: <id>: `, matched no real ccd line: the
+spawn's `die` prints `ccd: <id>: launch profile refused, no pane started …`, with no `error:`, and the body keeps ccd's first
+line, which is `_profile_refused`'s. So the arm was removed, not killed (review 5992 F5), and the die line alone is pinned to
+read `other`.
 
 ## 4. The profile digest moves: what each reader makes of the old one
 
@@ -125,8 +144,16 @@ loads report and in its registry route (`$REG/<id>.profiledigest`).
 | ccd's spawn check (`ccd/ccd#_profile_digest_ok`, through `_profile_launch_ok`) | a respawn, start, swap or restart of a session whose route holds the old digest is refused: "row overlord does not hash to profiledigest" |
 
 The launch-profile lane is the existing writer that replaces an old route digest. So a restart under an old digest can
-still happen only while that lane cannot write it: while its row is in shadow, or while the builds are skewed (or their
-inventory is unmeasured).
+still happen while that lane leaves the route unwritten (review 5992 F10). That is, read in `continuity/profileLane.ts`:
+- while its row is in shadow;
+- while the builds are skewed, or their inventory is unmeasured;
+- for a route it cannot read, or an id it refuses;
+- for a role it cannot measure;
+- for a row marked steered, or not yet proven unmarked;
+- for a write past its per-pass cap (`PROFILE_WRITES_PER_PASS`);
+- on a ccd without the route verb, or with no fleet;
+- after a failed write, until the next pass retries it;
+- in the window between a rollout and the lane's first pass.
 
 The last row is a residual: `restart-under-old-digest-refused`. A bound body made under an old digest that is stopped (not
 absent), while the lane has not rewritten its route, is answered `restart` by the start lane, and ccd refuses that restart,
@@ -150,25 +177,40 @@ failures in the 24-hour window, which the ticket's fleet reached) waits for Try 
 "Three starts of the Overlord failed" now adds one line after its own words. `overlordAutoStart.ts#autoStartLastFailureOf`
 decides it and `overlordAutoStart.ts#autoStartLastFailureLine` words it:
 
-- the sandbox check failed, its stored report read again: every property that is not held, with its state and detail, for
-  example "The latest start (`<id>`) failed the sandbox check: instructions failed: 3 instruction files; workspace
-  unmeasured: not read by the start lane." A report that could not be read again says so ("its report could not be read
-  again"), and a report read again with every property held says that instead; the two never share a line (review 5982 F2).
+- the sandbox check failed, its stored report read again: every property that is not held, with its state and detail. For
+  #4932's report the real line is "The latest start (`<id>`) failed the sandbox check: instructions failed: 3 instruction
+  files; skills unmeasured: Claude Code `<build>` has no measured own lists; agents unmeasured: Claude Code `<build>` has no
+  measured own lists; workspace unmeasured: not read by the start lane." (`skills` and `agents` read unmeasured for every
+  build: the paragraph at the top, review 5992 F3.) A report that could not be read again says so ("its report could not be
+  read again"), and a report read again with every property held says that instead; the two never share a line (review 5982
+  F2).
 - ccd's create failed: the item never carries ccd's own line (review 5982 F1). ccd's real refusal ends in an absolute path,
   `ws-add exited 1: ccd: error: <id>: launch profile refused: a CLAUDE.md stands above the workspace: /<home>/<dir>/CLAUDE.md`,
   and its account refusal names a lane. `overlordAutoStart.ts#autoStartCreateRefusalOf` reads the line for one closed word,
   by ccd's fixed sentences (the launch-profile family by its `ccd: error: <id>: launch profile refused` prefix; the account
   and the workspace name through `workspaceCreate.ts#classifyAddFailure`, the workspace create's one reader of ccd's `ws-add`
-  refusals), and the line keeps only the server's phrase: "ccd did not create the latest start's session (`<id>`): its launch
-  profile was refused because an instruction file stands above the workspace." The words are `AUTOSTART_CREATE_REFUSAL_MAP`'s.
+  refusals), and the line keeps only the server's phrase. ccd raises #4932's refusal at the spawn, after the registry row is
+  written, so the body re-reads the row and answers that ccd may have made the session, and the real line is "The latest
+  start's create step failed: its launch profile was refused because an instruction file stands above the workspace; ccd may
+  have made its session (`<id>`)." (review 5992 F5). The words are `AUTOSTART_CREATE_REFUSAL_MAP`'s. Words that did not come
+  from ccd, a `ws-add` that did not run or whose answer was lost, are never read for a refusal: the body marks them `lost`,
+  `createBody` hands that on as `ran`, the decider passes `ran` to `classifyAddFailure`, and the phrase is "ccd gave no answer"
+  (review 5992 F7). Every other failure, ccd's own answer or the server's step around it, is "its reason is not one this item
+  names", which claims no answer of ccd's.
 - the line also says whether ccd made the session (review 5982 F6): `createBody` now answers which step failed and its own
-  `owes` as `made`. "ccd made the latest start's session (`<id>`), but writing its account set failed.", "ccd made … but did
-  not start it: …", "ccd's answer to … was lost, so whether it made the session is not known: …", or, when the pass did not
-  keep them, "why, and whether ccd made its session, were not kept".
+  `owes` as `made`. After the bind, set or awake step the session exists: "ccd made the latest start's session (`<id>`), but
+  writing its account set failed." At the create step `yes` is the body's "may have made" (review 5992 F4): a `ws-add` that
+  exited 0 whose generation read failed, an account refusal that left a worktree but no row, and a lost answer re-read to a
+  row all answer it, so the line is "The latest start's create step failed: …; ccd may have made its session (`<id>`)." Then
+  "ccd did not create the latest start's session (`<id>`): …", "… whether ccd made its session (`<id>`) is not known", or,
+  when the pass did not keep them, "why, and whether ccd made its session, were not kept".
 - any other failing outcome: its meaning from `ATTEMPT_OUTCOME_MAP`.
 
-So the operator can tell a start the sandbox check refused from one ccd refused before its session existed, and neither
-line carries a path, an account or a lane name.
+So the operator can tell a start the sandbox check refused from one ccd refused. Neither line carries a path, home text or
+a lane name. Known limit `sandbox-detail-names-account-inventory` (review 5992 F2): a sandbox property's detail can name
+skills, agents, tools and tool servers the start loaded (`not in the profile: <names>`, `servers: <names>`), which an
+account's own configuration can supply. The item is the operator's only: the console, and the Overlord's item door as
+untrusted text; a push carries the title alone.
 `overlordAutoStartStore.ts#autoStartFailedItemInput` puts the line after the stop's words, and the lane's one write hands the
 failure to it. Pinned in a new file, `server/test/overlord-autostart-failed-property.test.ts` (the item test file stays
 untouched). The decider's match of ccd's kept words to the last start's session is a comparison the run/session census
@@ -192,8 +234,8 @@ Departures:
 - `stop-item-names-instructions-not-workspace`: the pass re-runs the sandbox check over the stored report without reading
   the workspace (the settle reads it, the start lane does not), so the workspace property always reads unmeasured, and the
   item names it so ("workspace unmeasured: not read by the start lane") beside the properties the report alone decides. For
-  the ticket's failure that is `instructions failed: 3 instruction files`. A failure on the workspace alone reads as that
-  unmeasured property only.
+  the ticket's failure that is `instructions failed: 3 instruction files`, with `skills` and `agents` unmeasured beside it
+  (the real line in the first bullet above). A failure on the workspace alone reads as that unmeasured property only.
 
 ## 6. Does a failed sandbox check leave no live generation, so that the first card read is refused `stale-designation`?
 
@@ -232,3 +274,5 @@ A lead for the same follow-up, not measured: a pending rebind's body mints under
 - `researcher-start-ancestor-instructions` (filed by the coordinator): the researcher's row, the same exclusion.
 - `overlord-start-card-before-generation`: §6.
 - `restart-under-old-digest-refused` (filed by the coordinator): §4's residual.
+- `overlord-own-lists-capture` (filed by the coordinator): the measured own lists, without which `skills` and `agents` read
+  unmeasured and no start goes live (the paragraph at the top).
