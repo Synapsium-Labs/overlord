@@ -75,7 +75,8 @@ describe('child reclamation wave 9: the collector lane’s live switch has no wr
     const WRITE = /\b(?:writeFile|appendFile|rename|symlink|copyFile|mkdir|truncate|unlink|rm)(?:Sync)?\s*\(|\.write\w*\s*\(/;
     expect(WRITE.test('await deps.io.writeFile(`${dir}/${m}`, "");'), 'CONTROL: the pattern sees a write').toBe(true);
     const holders = ALL.filter((f) => stallCode(f).includes('COLLECT_LANE_LIVE_MARKER')).map(rel).sort();
-    expect(holders).toEqual(['server/src/collectLane.ts', 'server/src/coord/collectTempRoot.ts', DEFINER]);
+    // Settings S1: the settings catalogue names it as a read-only retiring row, and writes nothing.
+    expect(holders).toEqual(['server/src/collectLane.ts', 'server/src/coord/collectTempRoot.ts', DEFINER, 'shared/settingsCatalogue.ts'].sort());
     for (const f of holders) expect(stallCode(path.join(ccrcRoot, f)), `${f} reaches a write`).not.toMatch(WRITE);
   });
 });
@@ -351,7 +352,7 @@ describe('child reclamation wave 10: the collector switch has one writer, one jo
     expect(ALL.filter((f) => stallCode(f).includes('collect-lane-live')).map(rel).sort(), 'the marker spelled outside its definer')
       .toEqual(['shared/switches.ts']);
     expect(ALL.filter((f) => stallCode(f).includes('COLLECT_LANE_LIVE_MARKER')).map(rel).sort(), 'a fourth holder of its constant')
-      .toEqual([LANE, EXECUTOR, 'shared/switches.ts']);
+      .toEqual([LANE, EXECUTOR, 'shared/settingsCatalogue.ts', 'shared/switches.ts'].sort());
     expect(code(EXECUTOR), 'the executor reaches a file write').not.toMatch(WRITE);
     expect(count(code(EXECUTOR), /\.setCollectLane\s*\(/g), 'the executor’s one write is the latch, through the store').toBe(1);
     expect(code(EXECUTOR), 'the executor appends to the journal itself').not.toMatch(/\.appendGeneration\s*\(/);
