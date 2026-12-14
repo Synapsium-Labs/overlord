@@ -31,7 +31,7 @@ import { queueScope } from './reach.mjs';
 /** @typedef {import('./select-tests.mjs').Selection} Selection */
 
 /**
- * @typedef {{ tests: 'selected'|'full'|'none', trace: 'none'|'refresh'|'rebuild', skip: boolean }} ModeDecision
+ * @typedef {{ tests: 'selected'|'full'|'none', trace: 'none'|'refresh'|'rebuild', skip: boolean, verify?: true }} ModeDecision
  */
 
 /**
@@ -51,8 +51,13 @@ import { queueScope } from './reach.mjs';
  *                                                 which ci.yml passes when the change touches `.github/` (a
  *                                                 plain-bash check, so a PR cannot talk its own selector out of a
  *                                                 full run) or the PR carries the `full-ci` label.
+ *   1c. `push` with no `inputMode`               -> full / none / verify: a merge to `main`, the post-merge verify run
+ *                                                 (fast-merge plan 3.2). A push WITH a mode is release-stable's call
+ *                                                 (the caller's event is its push to `stable`, mode `full`), which
+ *                                                 falls through to rule 4 and is no verify run. ci.yml adds no mode
+ *                                                 on a push: its pipeline check runs for a pull request or the queue.
  *   2. `inputMode === 'refresh'`                 -> none / refresh (ci.yml passes it on the refresh schedule, and a
- *                                                 manual dispatch can; D-6769)
+ *                                                 manual dispatch can; D-6769). A push never reaches it.
  *   3. `schedule`                                -> fullGreen ? none/none/skip : full/rebuild
  *   4. `inputMode === 'full'`                    -> full / none
  *   5. `inputMode === 'rebuild'`                  -> none / rebuild
@@ -68,7 +73,8 @@ export function decideMode({ event, inputMode, fullGreen, queueDocsOnly = false 
       ? { tests: 'full', trace: 'none', skip: false }
       : { tests: 'selected', trace: 'none', skip: false };
   }
-  if (inputMode === 'refresh' || (event === 'push' && !inputMode)) {
+  if (event === 'push' && !inputMode) return { tests: 'full', trace: 'none', skip: false, verify: true };
+  if (inputMode === 'refresh') {
     return { tests: 'none', trace: 'refresh', skip: false };
   }
   if (event === 'schedule') {
@@ -586,6 +592,9 @@ function main() {
   writeOutputs({
     floor: String(floor),
     tests: testsOut,
+    // The post-merge verify run (fast-merge plan 3.2): ci.yml's `post-merge verify` job runs on it, and the macOS
+    // call, storybook-a11y, the trace shards, the install proof (D-9696) and full-suite skip it.
+    verify: String(decide.verify === true),
     trace: decide.trace,
     shadow: String(shadowFlag),
     count: String(testFileList.length),

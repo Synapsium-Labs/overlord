@@ -9128,7 +9128,7 @@ already running when its group is superseded runs to its end (D-9015). The growt
 the group's parent commit (`merge_group.base_sha`, when it is an ancestor of HEAD), not the merge base with
 `origin/main`, so a stack is judged entry by entry at the same per-PR limit (D-9016). The **macOS legs** (`test-macos`, `probe-macos`) live in `.github/workflows/macos.yml`: they run on every
 push to `main` (coalesced) and nightly, block no pull request and no queue entry, and a red one is a failing run on
-`main`. A refresh **every three hours** runs no test legs: it re-traces what every merge since the last one affected and
+`main`. A merge to `main` that changes more than docs starts the **post-merge verify** run: the full Linux suite on the merged head, judged by its `post-merge verify` job, with no macOS legs; it runs in shadow, so nothing reads its verdict yet. A refresh **every three hours** runs no test legs: it re-traces what every merge since the last one affected and
 refreshes the map, and traces nothing when `main` has not moved since the newest map. The **daily** run runs every leg in full, macOS included, ending in `full-suite` — skipped when
 `main`'s head already carries a green one from a trusted run; `gh workflow run ci.yml --ref <branch> -f mode=full` asks
 for a full run by hand. A promotion to `stable` needs a green `full-suite` on its commit, and `release-stable.yml` runs

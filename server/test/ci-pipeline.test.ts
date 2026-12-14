@@ -216,9 +216,9 @@ describe('ci.yml: the required checks cannot go missing (design 2026-09-23 §4.2
   it('storybook-a11y skips on the required legs\' own refresh/rebuild predicate, and never on a merge-queue run', () => {
     const m = /\n {6}CCRC_LEG: \$\{\{ \((.+)\) && 'skip' \|\| 'run' \}\}\n/.exec(job('test'));
     expect(m, 'the test leg no longer spells its CCRC_LEG switch').not.toBeNull();
-    // …and not on a docs-only follow-up push (D-8396), select's answer.
+    // …and not on a docs-only follow-up push (D-8396), nor on a post-merge verify run (fast-merge plan 3.2): select's answers.
     expect(jobKey(job('storybook-a11y'), 'if'))
-      .toBe(`github.event_name != 'merge_group' && !(${m![1]}) && needs.select.outputs.docs_followup != 'true'`);
+      .toBe(`github.event_name != 'merge_group' && !(${m![1]}) && needs.select.outputs.docs_followup != 'true' && needs.select.outputs.verify != 'true'`);
     expect(needs(job('storybook-a11y'))).toEqual(['select']);
   });
 
@@ -513,9 +513,14 @@ describe('ci.yml: the required checks cannot go missing (design 2026-09-23 §4.2
       + "        run: exit 1\n");
   });
 
-  it('no workflow-level paths: or paths-ignore: filter', () => {
+  it('no paths: or paths-ignore: filter on a trigger that reports the required checks', () => {
     const on = section(read(CI), 'on');
-    expect(on, 'a paths filter leaves the required checks Pending forever').not.toMatch(/^\s+paths(-ignore)?:/m);
+    // A paths filter on a pull request or the queue leaves the required checks Pending forever. A push to main reports
+    // no required check, so the post-merge verify run's paths-ignore (fast-merge plan 3.1) is the one filter allowed.
+    const filters = on.match(/^\s+paths(-ignore)?:.*$/gm) ?? [];
+    expect(filters).toEqual(["    paths-ignore: ['docs/**', '*.md']"]);
+    const pushBlock = /^ {2}push:\n((?: {4}.*\n)*)/m.exec(on)?.[1] ?? '';
+    expect(pushBlock, 'the one filter must be on the push trigger').toContain(filters[0]);
   });
 
   it('no matrix built from select can be empty when its job runs', () => {
@@ -530,9 +535,15 @@ describe('ci.yml: the required checks cannot go missing (design 2026-09-23 §4.2
 });
 
 describe('ci.yml: modes, concurrency and the selection switch (design 2026-09-23 §3, §4.3)', () => {
-  it('triggers: pull_request, a daily and a three-hourly schedule, dispatch and call — both with a mode, and no push (D-6769, D-7747)', () => {
+  it('triggers: a push to main (post-merge verify), pull_request, a daily and a three-hourly schedule, dispatch and call — both with a mode (D-6769, D-7747, fast-merge plan 3.1)', () => {
     const on = section(read(CI), 'on');
-    expect(on, 'a push to main starts no run: the refresh is scheduled').not.toMatch(/^ {2}push:/m);
+    // fast-merge plan 3.1: a merge to main starts the post-merge verify run, on the same paths as the release it will
+    // gate (PR 6 moves that authority here); the refresh stays scheduled.
+    const pushBlock = /^ {2}push:\n((?: {4}.*\n)*)/m.exec(on)?.[1] ?? '';
+    expect(pushBlock).toMatch(/^ {4}branches: \[main\]$/m);
+    const ignoreOf = (yml: string) => /^ {4}paths-ignore: (\[.*\])$/m.exec(/^ {2}push:\n((?: {4}.*\n)*)/m.exec(section(yml, 'on'))?.[1] ?? '')?.[1];
+    expect(ignoreOf(read(CI))).toBe("['docs/**', '*.md']");
+    expect(ignoreOf(read(CI)), "ci.yml's push paths-ignore drifted from release-main.yml's").toBe(ignoreOf(read('.github/workflows/release-main.yml')));
     expect(on).toMatch(/^ {2}pull_request:$/m);
     expect(on).toMatch(/^ {2}schedule:\n {4}- cron: '17 3 \* \* \*'\n {4}- cron: '23 \*\/3 \* \* \*'$/m);
     expect(on).toMatch(/^ {2}workflow_dispatch:\n {4}inputs:\n {6}mode:\n(?: {8}.*\n)*? {8}type: choice\n {8}options: \[full, rebuild, refresh\]\n {8}default: full$/m);
@@ -1238,7 +1249,10 @@ describe('ci.yml: map-build publishes the map it wrote, then goes red on news (s
     expect(g).toContain("(github.event.schedule == '23 */3 * * *' || inputs.mode == 'refresh') && 'refresh'");
     expect(section(src, 'concurrency')).toMatch(/cancel-in-progress: \$\{\{ github\.event_name == 'pull_request' \}\}/);
     expect(step(job('select'), 'Select')).toContain("INPUT_MODE: ${{ inputs.mode || (github.event.schedule == '23 */3 * * *' && 'refresh') || '' }}");
-    expect(src).not.toMatch(/github\.event_name == 'push'/);
+    // The one push term in the file is the post-merge verify run's concurrency group (fast-merge plan 3.3): no refresh
+    // predicate names a push.
+    expect(src.match(/github\.event_name == 'push'/g) ?? []).toHaveLength(1);
+    expect(g).toContain("github.event_name == 'push' && !inputs.mode && 'verify-main'");
   });
 });
 
@@ -1386,7 +1400,7 @@ describe('ci.yml: the full-suite verdict and the legs it runs (design 2026-09-23
     // Never on a merge-queue run (landing-order stage 2): a queue run skips
     // test-macos, and a queue run that fell back to `full` would read that skip
     // as a red leg here (ci-merge-queue.test.ts derives the rule).
-    expect(jobKey(b, 'if')).toBe("always() && github.event_name != 'merge_group' && github.event_name != 'pull_request' && needs.select.outputs.tests == 'full'");
+    expect(jobKey(b, 'if')).toBe("always() && github.event_name != 'merge_group' && github.event_name != 'pull_request' && needs.select.outputs.verify != 'true' && needs.select.outputs.tests == 'full'");
     // RESULTS carries exactly one `name=result` pair per need — never toJSON(needs), which carries every select
     // matrix and outgrows an environment string's 128 KB as the suite grows.
     expect(b).not.toContain('toJSON(needs)');
@@ -2831,7 +2845,7 @@ describe('install-e2e: ci.yml calls the install proof off the pull-request and q
   it("the call's condition, needs, input and grant are exactly as stated", () => {
     const b = job('install-e2e');
     expect(jobKey(b, 'uses')).toBe('./.github/workflows/install-e2e.yml');
-    expect(jobKey(b, 'if')).toBe("github.event_name != 'merge_group' && github.event_name != 'pull_request' && needs.select.outputs.tests == 'full'");
+    expect(jobKey(b, 'if')).toBe("github.event_name != 'merge_group' && github.event_name != 'pull_request' && needs.select.outputs.verify != 'true' && needs.select.outputs.tests == 'full'");
     expect(needs(b)).toEqual(['select']);
     expect(b).toMatch(/^ {4}with:\n {6}macos: \$\{\{ needs\.select\.outputs\.macos_off != 'true' \}\}$/m);
     // No grant of its own: the census of six jobs that ask for more stays six.
@@ -3050,5 +3064,59 @@ describe('install-e2e.yml: a called or dispatched workflow, read-only, with only
       expect(worstCase(mac, arms(10, 40)).minutes).toBeGreaterThan(worstCase(mac, arms(10, 10)).minutes);
       expect(worstCase(mac, arms(40, 10)).minutes).toBeCloseTo(worstCase(mac, arms(10, 40)).minutes, 5);
     });
+  });
+});
+
+describe('fast-merge PR 3: the post-merge verify run (shadow)', () => {
+  const VERIFY_LEGS = ['select', 'server', 'server-shard', 'server-typecheck', 'test', 'pwa', 'build-pwa', 'node-floor', 'browser-pwa'];
+
+  it('a push to main has its own concurrency group, checked before the refresh and the fallthrough, never cancelled (3.3)', () => {
+    const c = section(read(CI), 'concurrency');
+    const g = /^ {2}group: (.*)$/m.exec(c)?.[1] ?? '';
+    const verify = g.indexOf("github.event_name == 'push' && !inputs.mode && 'verify-main'");
+    expect(verify).toBeGreaterThan(0);
+    expect(verify, 'the verify term must come before the refresh term').toBeLessThan(g.indexOf("&& 'refresh'"));
+    expect(verify, 'the verify term must come before the queue term ends the pull-request and queue arms').toBeGreaterThan(g.indexOf("format('queue-{0}'"));
+    expect(c).toMatch(/^ {2}cancel-in-progress: \$\{\{ github\.event_name == 'pull_request' \}\}$/m);
+  });
+
+  it("select hands its verify answer on, and the job's name is main-artifact.mjs's VERIFY_JOB (3.2, 3.5)", async () => {
+    expect(job('select')).toContain('      verify: ${{ steps.select.outputs.verify }}');
+    const { VERIFY_JOB } = await import('../../.github/ci/main-artifact.mjs');
+    expect(jobKey(job('post-merge-verify'), 'name')).toBe(VERIFY_JOB);
+  });
+
+  it('needs exactly its legs, runs only on a verify run, and judges every one of them (3.4)', async () => {
+    const b = job('post-merge-verify');
+    expect(needs(b)).toEqual([...VERIFY_LEGS].sort());
+    const { VERIFY_LEGS: fromModule } = await import('../../.github/ci/verdict.mjs');
+    expect([...fromModule]).toEqual(VERIFY_LEGS);
+    const cond = jobKey(b, 'if')!;
+    expect(cond).toBe("always() && needs.select.outputs.verify == 'true'");
+    expect(jobKey(b, 'timeout-minutes')).toMatch(/^\d+$/);
+    const st = steps(b);
+    expect(st[0], 'the first step must be the script-free guard').toMatch(/name: Refuse any leg that did not succeed \(no script involved\)/);
+    expect(st[0]).toContain("if: contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') || contains(needs.*.result, 'skipped')");
+    expect(st[0]).toMatch(/run: exit 1$/m);
+    const verdict = step(b, 'Verdict');
+    for (const leg of VERIFY_LEGS) expect(verdict).toContain(`${leg}=\${{ needs.${leg}.result }}`);
+    expect(verdict).toContain('node .github/ci/verdict.mjs verify');
+    expect(b).toContain('name: verify-report');
+  });
+
+  it('a verify run skips the macOS call, storybook-a11y, the trace shards, the install proof (D-9696) and full-suite', () => {
+    const verifyCtx = {
+      'github.event_name': 'push', 'needs.select.result': 'success', 'needs.select.outputs.tests': 'full', 'needs.select.outputs.trace': 'none',
+      'needs.select.outputs.trace_count': '0', 'needs.select.outputs.macos_count': '4', 'needs.select.outputs.macos_off': 'false',
+      'needs.select.outputs.verify': 'true', 'needs.select.outputs.docs_followup': 'false',
+    };
+    for (const id of ['macos', 'storybook-a11y', 'trace-shard', 'install-e2e']) {
+      expect(evalExpr(jobKey(job(id), 'if')!, verifyCtx), id).toBe(false);
+    }
+    expect(evalExpr(expandNeedsContains(jobKey(job('full-suite'), 'if')!, job('full-suite')), verifyCtx), 'full-suite').toBe(false);
+    // release-stable's call is a push too, with mode full: select answers verify false, and every one of them runs.
+    const call = { ...verifyCtx, 'needs.select.outputs.verify': 'false', 'inputs.mode': 'full' };
+    for (const id of ['macos', 'install-e2e']) expect(evalExpr(jobKey(job(id), 'if')!, call), id).toBe(true);
+    expect(evalExpr(jobKey(job('full-suite'), 'if')!, call), 'full-suite on the stable gate').toBe(true);
   });
 });
