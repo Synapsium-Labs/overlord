@@ -22589,6 +22589,16 @@ _auto_swap_check() {   # id — called each supervise tick. HOME-account affinit
   # is not a cosmetic relocation: staying means the banner inside the minute, and the move is the one the wake
   # meant. The gates that follow (`_swap_idle_gate`, `_affinity_cur_serves`, the box read, the slot) still apply.
   [[ "$woke" =~ ^[0-9]+$ && $(( now - woke )) -lt "$SWAP_COOLDOWN" ]] && _avail "$wrapper" && { _standdown_note "$id" woke; return 0; }
+  # TWO CODEX LANES KEEP A SERVING ROW WHERE IT IS (D-9718). Each Codex-backed lane keeps the model's reasoning in its
+  # own store (the bridge's per-lane `reasoning.sqlite`), so a move from one Codex lane to another drops the reasoning
+  # behind every earlier turn (measured 2026-12-14: 8-15% of lookups missed outright on each lane, and a session moved
+  # 46 times between two Codex lanes in a day). While `cur` still serves (`_affinity_cur_serves`: no hard block, no pool
+  # leave, `_avail`, the class gate), such a move is preference alone and stands down. A limit, a pool or a ceiling
+  # still moves the row, and a move between a Codex lane and any other lane is unchanged.
+  if _is_codex_backend "$wrapper" && _is_codex_backend "$target" \
+      && _affinity_cur_serves "$id" "$wrapper" "$aff_verb" "$hard_blocked"; then
+    _standdown_note "$id" codex-store; return 0
+  fi
   # Otherwise (returning home, or leaving at the rate ceiling): relocate only at a clean turn
   # boundary — never mid-turn or mid-subagent. The idle gate reads the live process status file;
   # pane heuristics alone miss running subagents (learned 2026-07-03).
