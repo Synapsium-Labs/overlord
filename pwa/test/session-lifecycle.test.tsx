@@ -16,6 +16,7 @@ import { SessionLine } from '../src/fleet/SessionLine';
 import { markers, sessionFacts } from '../src/fleet/sessionFacts';
 import { SessionActionsSheet } from '../src/fleet/SessionActionsSheet';
 import { SessionScreen } from '../src/screens/SessionScreen';
+import { RENEWED_WORDS } from '@overlord/ui';
 import { createSessionStore, type SessionStore } from '../src/stores/session';
 import { createFleetStore, type FleetStore } from '../src/stores/fleet';
 import { TEST_ROSTER } from './rosterFixture';
@@ -614,7 +615,7 @@ describe('a chat that had to look elsewhere says so', () => {
 
     act(() => { store.getState().apply({ type: 'rotated', uuid: 'fresh-uuid' }); });
     expect(screen.queryByText(/Stranded history/)).not.toBeInTheDocument();
-    expect(screen.getByText('Session context reset')).toBeInTheDocument();
+    expect(screen.getByText(RENEWED_WORDS)).toBeInTheDocument();
   });
 
   // The same rotation, the other stale statement: the can't-find banner and

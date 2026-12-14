@@ -1005,7 +1005,7 @@ describe('the quiet-gap divider measures from the newest time seen, not the last
   const backlogOf = (uuid: string, events: ChatEvent[]): SessionStreamMsg =>
     ({ type: 'backlog', uuid, events, offset: 100, file: `/t/${uuid}.jsonl`, missing: false });
 
-  it('after a rotation, the next backlog keeps its quiet-gap dividers — the "Session context reset" divider does not set the clock', () => {
+  it('after a rotation, the next backlog keeps its quiet-gap dividers — the boundary row does not set the clock', () => {
     const events = storeEvents([
       backlogOf('u1', [at('assistant', 'p0', '08:00:00')]),
       { type: 'rotated', uuid: 'u2' },
@@ -1014,7 +1014,8 @@ describe('the quiet-gap divider measures from the newest time seen, not the last
         at('assistant', 'a2', '10:30:00'), at('assistant', 'a3', '12:00:00'),
       ]),
     ]);
-    expect(events[0], 'the reset divider stays on top of the new backlog').toMatchObject({ kind: 'system', uuid: expect.stringMatching(/^local-/) });
+    expect(events[0], 'the earlier conversation is kept').toMatchObject({ kind: 'assistant', uuid: 'p0' });
+    expect(events[1], 'the boundary row sits between the two conversations').toMatchObject({ kind: 'system', uuid: expect.stringMatching(/^local-rotated-/) });
     const keys = dividers(events);
     expect(keys).toContain('div-a2');
     expect(keys).toContain('div-a3');

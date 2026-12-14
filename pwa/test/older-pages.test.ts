@@ -13,7 +13,10 @@ import {
   prependPage, requestOf, retryDue, type OlderPaging,
 } from '../src/session/olderPages';
 import { buildChatItems } from '../src/session/chatItems';
+import { belowTopShift } from '../src/session/ChatList';
+import { isLocalDivider } from '../src/session/localDivider';
 import { foldMailRows } from '../src/session/mailRows';
+import { RENEWED_WORDS } from '@overlord/ui';
 import { INJECTED_PROMPTS } from '../../shared/injected-prompts.mjs';
 import { applySessionMsg, createSessionStore, type SessionSnapshot } from '../src/stores/session';
 
@@ -70,10 +73,13 @@ describe('the decider', () => {
     // A continuation the server no longer accepts: said, with no control, until the next backlog's (fix round 1, A5).
     expect(on(answer('invalid'))).toMatchObject({ edge: 'expired', next: null });
     expect(on(answer('expired'))).toMatchObject({ edge: 'expired', next: null });
-    for (const edge of ['busy', 'unreadable', 'unmeasured'] as const) {
+    // Wave 375: the session's earlier conversations, one word each.
+    expect(on(answer('earlier-unmeasured'))).toMatchObject({ edge: 'earlier-unmeasured', next: C0 });
+    expect(on(answer('earlier-absent'))).toMatchObject({ edge: 'earlier-absent', next: null });
+    for (const edge of ['busy', 'unreadable', 'unmeasured', 'earlier-unmeasured'] as const) {
       expect(requestOf(on(answer(edge)))).toBe(C0);
     }
-    for (const edge of ['start', 'changed', 'absent', 'invalid', 'expired'] as const) {
+    for (const edge of ['start', 'changed', 'absent', 'invalid', 'expired', 'earlier-absent'] as const) {
       expect(requestOf(on(answer(edge)))).toBeNull();
     }
   });
@@ -245,27 +251,42 @@ describe('the gap marker draws one time divider (fix round 1, A4)', () => {
 });
 
 describe('the reducer: pages before the rows held, in order, each row once', () => {
-  it('repeated pages prepend oldest first, after a rotation\'s leading divider', () => {
+  it('repeated pages prepend oldest first, below a rotation row (the current conversation\'s region)', () => {
     let s = applySessionMsg(snap({ uuid: 'u' }), { type: 'rotated', uuid: 'u' });
     s = applySessionMsg(s, backlog(rows('b', 3), C0));
     s = applySessionMsg(asked(s, C0), answer('more', { for: C0, continuation: C1, events: rows('p1-', 2) }));
     s = applySessionMsg(asked(s, C1), answer('start', { for: C1, events: rows('p0-', 2) }));
-    expect(s.events[0]!.kind === 'system' && s.events[0]!.text).toBe('Session context reset');
+    expect(s.events[0]!.kind === 'system' && s.events[0]!.text).toBe(RENEWED_WORDS);
     expect(uuids(s.events.slice(1))).toEqual(['p0-0', 'p0-1', 'p1-0', 'p1-1', 'b0', 'b1', 'b2']);
     expect(s.older).toMatchObject({ edge: 'start', pages: 2, rows: 4 });
   });
 
-  it('the drawn list\'s lead is the reset row and its divider; a page goes after it, so the row after it tells (fix round 2, F1)', () => {
-    let s = applySessionMsg(snap({ uuid: 'u' }), { type: 'rotated', uuid: 'u' });
-    s = applySessionMsg(s, backlog(rows('b', 3), C0));
+  it('the drawn list\'s lead is the leading notices; a page goes after them, so the row after them tells (fix round 2, F1)', () => {
+    // A notice minted before the rows: a backlog with no rotation row would replace it, so the list is built directly.
+    let s = applySessionMsg(snap({ uuid: 'u' }), { type: 'notice', message: 'a notice' });
+    s = { ...s, events: [...s.events, ...rows('b', 3)], older: pagingOfBacklog(NO_PAGING, C0) };
     const before = buildChatItems(s.events, [], false);
-    expect(leadOf(before)).toBe(2); // the reset row's time divider, then the reset row
+    expect(leadOf(before)).toBe(2); // the notice's time divider, then the notice
     expect(before[leadOf(before)]!.key).toBe('div-b0');
     s = applySessionMsg(asked(s, C0), answer('more', { for: C0, continuation: C1, events: rows('p1-', 2) }));
     const after = buildChatItems(s.events, [], false);
     expect(after.slice(0, 2).map((i) => i.key)).toEqual(before.slice(0, 2).map((i) => i.key)); // the first row never changes
     expect(leadOf(after)).toBe(2);
     expect(after[leadOf(after)]!.key).toBe('div-p1-0'); // the row after the lead does
+    // A rotation row is never part of the lead (wave 375): the kept conversation above it opens the list, and a page of
+    // the live conversation, put below the rotation row, is told by the reader's own row moving (`ChatList.tsx#belowTopShift`).
+    let r = applySessionMsg(snap({ uuid: 'u' }), backlog(rows('a', 2), C0));
+    r = applySessionMsg(r, { type: 'rotated', uuid: 'u2' });
+    r = applySessionMsg(r, backlog(rows('b', 2), C1));
+    const kept = buildChatItems(r.events, [], false);
+    expect(leadOf(kept)).toBe(0);
+    expect(leadOf(buildChatItems(applySessionMsg(snap({ uuid: 'u' }), { type: 'rotated', uuid: 'u' }).events, [], false))).toBe(0);
+    // The reader's row, over the whole lists: a live-conversation page put above it moves it by the page's rows; one put
+    // below it (the reader on the kept conversation) moves it not at all; a row not in both lists holds nothing.
+    expect(belowTopShift(['a0', 'rot', 'b0', 'b1'], ['a0', 'rot', 'p0', 'p1', 'b0', 'b1'], 'b1')).toBe(2);
+    expect(belowTopShift(['a0', 'rot', 'b0', 'b1'], ['a0', 'rot', 'p0', 'p1', 'b0', 'b1'], 'a0')).toBe(0);
+    expect(belowTopShift(['a0', 'b0'], ['a0', 'p0', 'b0'], null)).toBe(0);
+    expect(belowTopShift(['a0', 'b0'], ['p0', 'b0'], 'a0')).toBe(0);
     // No reset row: no lead, whatever the first row is. A gap marker belongs to the pages, never to the lead.
     expect(leadOf(buildChatItems(rows('b', 2), [], false))).toBe(0);
     const gapped = prependPage(rows('b', 2), { events: [], gap: true }, (ts) => ({ kind: 'system', uuid: 'local-gap-1', ts, text: 'gap' }));
@@ -304,6 +325,94 @@ describe('the reducer: pages before the rows held, in order, each row once', () 
     const late = applySessionMsg(s, answer('more', { for: C0, continuation: C2, events: rows('stale', 1) }));
     expect(late.events).toBe(s.events);
     expect(late.older).toEqual(s.older);
+  });
+});
+
+describe('renewal keeps chat history: regions, boundaries and the live start (wave 375)', () => {
+  const tag = (e: ChatEvent): string => {
+    const id = 'uuid' in e ? e.uuid : '';
+    return id.startsWith('local-rotated-') ? 'ROT' : id.startsWith('local-boundary-') ? 'BND' : isGapMarker(e) ? 'GAP' : id;
+  };
+  const tags = (events: readonly ChatEvent[]): string[] => events.map(tag);
+  const answerOn = (s: SessionSnapshot, a: OlderPageAnswer): SessionSnapshot =>
+    applySessionMsg(asked(s, s.older!.next!), { ...a, for: s.older!.next! });
+  /** Conversation A drawn, then a rotation, then B's backlog. */
+  const afterRotation = (): SessionSnapshot => {
+    let s = applySessionMsg(snap({ uuid: 'u' }), backlog(rows('a', 2), C0));
+    s = applySessionMsg(s, { type: 'rotated', uuid: 'u2' });
+    return applySessionMsg(s, backlog(rows('b', 2), C1));
+  };
+
+  it('a page of the current conversation goes below the rotation row, never above the kept events', () => {
+    let s = afterRotation();
+    expect(tags(s.events)).toEqual(['a0', 'a1', 'ROT', 'b0', 'b1']);
+    s = answerOn(s, answer('more', { continuation: C2, events: rows('p', 2) }));
+    expect(tags(s.events)).toEqual(['a0', 'a1', 'ROT', 'p0', 'p1', 'b0', 'b1']);
+    expect(s.older).toMatchObject({ rows: 2, crossed: 0 });
+  });
+
+  it('a renewed page across the rotation row draws no second boundary and puts only new rows above the kept ones', () => {
+    let s = afterRotation();
+    s = answerOn(s, answer('more', { continuation: C2, renewed: true, events: [user('z0'), user('a0'), user('a1')] }));
+    // 'a0' and 'a1' are held below the rotation row's region: only 'z0' is new, put at the top of the region above.
+    expect(tags(s.events)).toEqual(['z0', 'a0', 'a1', 'ROT', 'b0', 'b1']);
+    expect(s.older).toMatchObject({ crossed: 1, rows: 0, next: C2, edge: 'more' });
+    // The page after it (the earlier conversation's own older page) goes at the top of that region too.
+    s = answerOn(s, answer('start', { events: rows('y', 1) }));
+    expect(tags(s.events)).toEqual(['y0', 'z0', 'a0', 'a1', 'ROT', 'b0', 'b1']);
+    expect(s.older).toMatchObject({ crossed: 1, rows: 0, edge: 'start' });
+  });
+
+  it('a renewed page with no rotation row (a fresh open) draws one boundary between the page and the rows below', () => {
+    let s = applySessionMsg(snap({ uuid: 'u' }), backlog(rows('b', 2), C0));
+    s = answerOn(s, answer('more', { continuation: C1, renewed: true, events: rows('a', 2) }));
+    expect(tags(s.events)).toEqual(['a0', 'a1', 'BND', 'b0', 'b1']);
+    expect(s.events[2]!.kind === 'system' && s.events[2]!.text).toBe(RENEWED_WORDS);
+    expect(isLocalDivider(s.events[2]!)).toBe(true);
+    expect(s.older).toMatchObject({ crossed: 1, rows: 3 });
+    // The next page of that conversation goes above its rows, not below the boundary.
+    s = answerOn(s, answer('more', { continuation: C2, events: rows('z', 1) }));
+    expect(tags(s.events)).toEqual(['z0', 'a0', 'a1', 'BND', 'b0', 'b1']);
+    // A gap the renewed page skipped sits at its newer edge, before the boundary.
+    const gapped = answerOn(applySessionMsg(snap({ uuid: 'u' }), backlog(rows('b', 1), C0)),
+      answer('more', { continuation: C1, renewed: true, gap: true, events: rows('a', 1) }));
+    expect(tags(gapped.events)).toEqual(['a0', 'GAP', 'BND', 'b0']);
+  });
+
+  it('crossing every rotation row, the next renewed page draws its own boundary', () => {
+    let s = afterRotation();
+    s = answerOn(s, answer('more', { continuation: C2, renewed: true, events: [user('a0'), user('a1')] }));
+    s = answerOn(s, answer('more', { continuation: 'c1.0000000000000000.33.' + '3'.repeat(64), renewed: true, events: rows('q', 1) }));
+    expect(tags(s.events)).toEqual(['q0', 'BND', 'a0', 'a1', 'ROT', 'b0', 'b1']);
+  });
+
+  it('the boundary and every paging count are reset by a backlog and by a rotation', () => {
+    let s = applySessionMsg(snap({ uuid: 'u' }), backlog(rows('b', 1), C0));
+    s = answerOn(s, answer('more', { continuation: C1, renewed: true, events: rows('a', 1) }));
+    expect(s.older!.crossed).toBe(1);
+    expect(applySessionMsg(s, backlog(rows('n', 1), C2)).older).toMatchObject({ crossed: 0, rows: 0, pages: 0 });
+    expect(applySessionMsg(s, { type: 'rotated', uuid: 'u2' }).older).toMatchObject({ crossed: 0, rows: 0, pages: 0 });
+  });
+
+  it('the live start counts a kept earlier conversation as display only', () => {
+    let s = afterRotation();
+    s = applySessionMsg(s, {
+      type: 'events', uuid: 'u2', offset: 5,
+      events: [{ kind: 'tool_use', uuid: 'b2', ts: TS, toolId: 't2', name: 'Read', input: '{}' }],
+    });
+    s = { ...s, events: [{ kind: 'tool_use', uuid: 'a9', ts: TS, toolId: 't9', name: 'Read', input: '{}' }, ...s.events] };
+    const items = buildChatItems(s.events, [], false);
+    const from = liveFromOf(items, s.events, s.older!);
+    expect(items.slice(0, from).map((i) => i.key)).toEqual(expect.arrayContaining(['a0', 'a1', 't9']));
+    expect(items.slice(from).map((i) => i.key)).toEqual(expect.arrayContaining(['b0', 'b1', 't2']));
+    // Paged rows of the live region count too: they sit between the rotation row and the live rows.
+    const paged = answerOn(s, answer('start', { events: rows('p', 1) }));
+    const items2 = buildChatItems(paged.events, [], false);
+    const from2 = liveFromOf(items2, paged.events, paged.older!);
+    expect(items2.slice(0, from2).map((i) => i.key)).toContain('p0');
+    expect(items2.slice(from2).map((i) => i.key)).not.toContain('p0');
+    // With nothing kept and nothing paged, as before: 0.
+    expect(liveFromOf(buildChatItems(rows('b', 1), [], false), rows('b', 1), NO_PAGING)).toBe(0);
   });
 });
 

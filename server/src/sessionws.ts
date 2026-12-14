@@ -10,12 +10,17 @@ import { measuredIdentity, readSessionRecord } from './registry.js';
 import { liveSessionStatus, readLiveStateMeasured } from './livestate.js';
 import { readSession } from './sessionReading.js';
 import {
-  continuesInto, resumedPastMarker, rungRank, TranscriptResolver, type TranscriptResolution,
+  continuesInto, resolveHead, resumedPastMarker, rungRank, TranscriptResolver, type ResolveOpts, type TranscriptResolution,
 } from './transcript/resolve.js';
 import { readBacklog, TranscriptTailer } from './transcript/tail.js';
-import { PROCESS_CONTINUATION_KEY, continuationShaped, type ContinuationKey } from './transcript/continuation.js';
+import { PROCESS_CONTINUATION_KEY, continuationShaped, type ContinuationKey, type OpenedEntry, type OpenedPage } from './transcript/continuation.js';
 import { readOlderPage } from './transcript/olderPage.js';
-import { gateOlderPage, olderOf, pageAnswer, pageBinding, servingOf, type Serving } from './transcript/olderPageGate.js';
+import {
+  chainStep, earlierFileOf, earlierMember, earlierNewestAnswer, gateOlderPage, olderAnswer, olderOf, pageAnswer, pageBinding, servingOf,
+  type ChainFacts, type Serving,
+} from './transcript/olderPageGate.js';
+import { readConversationChain } from './transcript/conversationChain.js';
+import type { OlderPageAnswer, OlderPageEnd } from '../../shared/olderPage.js';
 import { feedFor, type FeedFacts, type FeedMail, type FeedReading, type FeedSubscriber, type FeedTasks, type SessionFeed } from './sessionFeed.js';
 import { HELPER_FACTS_PENDING_MAX, SessionWorkflows, sessionDirOf } from './workflows/read.js';
 import { helpersFrame, rosterInputOf, type Proc } from './workflows/model.js';
@@ -154,6 +159,10 @@ export class SessionStream implements FeedSubscriber {
   private servingGen = 0;
   /** One older page in flight per stream; another request while it runs is answered `busy` and does no I/O. */
   private pageInFlight = false;
+  /** Overlord wave 375: what `resolve()` last gave the ladder besides the uuid (account config dir, working directory,
+   *  registry workdir, the other accounts), so an older page resolves an EARLIER conversation's file the way this stream
+   *  resolves its own. `null` before the first measured resolve. */
+  private resolveBase: Omit<ResolveOpts, 'uuid'> | null = null;
   /** The hook's last fresh Stop listed a `workflow` among its background kinds
    *  (D-5231's pair, read by `applyHook`). The one witness that a workflow
    *  exists when its directory does not — see `checkWorkflows`. */
@@ -823,15 +832,16 @@ export class SessionStream implements FeedSubscriber {
     const reading = readSession({ row: 'present', pane: verdict, lifecycle: null, hibernatedAt: null, turn });
     const word = reading.turn.word;
     const status: SessionStatus = word === 'busy' || word === 'idle' ? word : 'dead';
-    const resolution = await this.transcripts.resolve({
+    const base: Omit<ResolveOpts, 'uuid'> = {
       configDir: cfgDir,
       dir: cwd,
       registryWorkdir: identity.workdir,
-      uuid: identity.uuid,
       // Only this caller asks for rung 6: it is the one surface that can show
       // the operator a banner naming whose history it is rendering (§5.2).
       foreign: foreignConfigDirs(this.deps.cfg, identity.wrapper),
-    });
+    };
+    this.resolveBase = base;
+    const resolution = await this.transcripts.resolve({ ...base, uuid: identity.uuid });
     return {
       ok: true,
       data: { uuid: identity.uuid, file: resolution.path, resolution, cfgDir, status, statusUpdatedAt, proc },
@@ -901,13 +911,66 @@ export class SessionStream implements FeedSubscriber {
     if (!gate.go) { this.send({ ...gate.answer, ...echo }); return; }
     this.pageInFlight = true;
     const gen = this.servingGen;
-    const masker = this.deps.masker ?? SHAPE_ONLY_MASKER;
-    const bind = pageBinding(this.continuations, gate.c, (v) => masker.maskDeep(v));
-    void readOlderPage(this.deps.io, gate.file, gate.c.cursor, bind).then((page) => {
+    const serve = gate.go === true ? this.currentPage(gate.file, gate.c)
+      : gate.go === 'earlier' ? this.earlierPage(gate.c) : this.entryPage(gate.c);
+    void serve.then((answer) => {
       this.pageInFlight = false;
       // A late page, after the stream moved on, is dropped.
-      if (!this.stopped && gen === this.servingGen) this.send({ ...pageAnswer(this.continuations, gate.c, page), ...echo });
+      if (!this.stopped && gen === this.servingGen) this.send({ ...answer, ...echo });
     }, () => { this.pageInFlight = false; });
+  }
+
+  /** The conversation this stream serves now: the file's own uuid when the ladder found one (a `continued-in` follow
+   *  included), else the registry's. The entry a page of it ends in names this one. */
+  private currentConversation(): string | null {
+    return this.tailed !== null && this.tailed.kind === 'found' ? this.tailed.uuid : this.uuid;
+  }
+
+  /** Overlord wave 375: the session's conversation chain. A stream with no coordination store has none to read: a page
+   *  that reaches the start of the current transcript then answers `start` and never offers an entry (`currentPage`), so this
+   *  answer is only for a continuation this stream did not issue. Never rejects. */
+  private readChain(): Promise<ChainFacts> {
+    const coord = this.deps.coord;
+    return coord === undefined ? Promise.resolve({ kind: 'unmeasured', detail: 'no coordination store' }) : readConversationChain(coord, this.deps.io, this.deps.cfg, this.id);
+  }
+
+  /** One page of the file this stream serves; the page that reaches its start answers an entry, when chains can be read. */
+  private async currentPage(file: string, c: OpenedPage): Promise<OlderPageAnswer> {
+    const masker = this.deps.masker ?? SHAPE_ONLY_MASKER;
+    const page = await readOlderPage(this.deps.io, file, c.cursor, pageBinding(this.continuations, c, (v) => masker.maskDeep(v)));
+    const current = this.currentConversation();
+    return pageAnswer(this.continuations, c, page, this.deps.coord !== undefined && current !== null ? current : undefined);
+  }
+
+  /** One page of an earlier conversation: its membership in the chain, its file, then the page, each re-proved here. */
+  private async earlierPage(c: OpenedPage): Promise<OlderPageAnswer> {
+    const chain = await this.readChain();
+    const member = earlierMember(chain, this.id, (u) => this.continuations.matches('conv', u, c.generation ?? ''), this.currentConversation());
+    if (member.kind !== 'member') return olderAnswer('earlier-unmeasured');
+    const head = await this.earlierHead(member.uuid);
+    if ('end' in head) return olderAnswer(head.end);
+    if (!this.continuations.matches('path', head.file, c.pathTag)) return olderAnswer('changed');
+    const masker = this.deps.masker ?? SHAPE_ONLY_MASKER;
+    const page = await readOlderPage(this.deps.io, head.file, c.cursor, pageBinding(this.continuations, c, (v) => masker.maskDeep(v)));
+    return pageAnswer(this.continuations, c, page, member.uuid);
+  }
+
+  /** An entry: the conversation before the one it names, and that conversation's newest page. */
+  private async entryPage(c: OpenedEntry): Promise<OlderPageAnswer> {
+    const chain = await this.readChain();
+    const step = chainStep(chain, this.id, (u) => this.continuations.matches('conv', u, c.before), this.currentConversation());
+    if (step.kind === 'none') return olderAnswer('start');
+    if (step.kind === 'unmeasured') return olderAnswer('earlier-unmeasured');
+    const head = await this.earlierHead(step.uuid);
+    if ('end' in head) return olderAnswer(head.end);
+    return earlierNewestAnswer(this.continuations, this.id, step.uuid, head.file, await readBacklog(this.deps.io, head.file, BACKLOG_N));
+  }
+
+  /** The file of an earlier conversation's own transcript, resolved as this stream resolves its own, with no
+   *  `continued-in` follow; or the end word for why it cannot be. */
+  private async earlierHead(uuid: string): Promise<{ file: string } | { end: OlderPageEnd }> {
+    if (this.resolveBase === null) return { end: 'earlier-unmeasured' };
+    return earlierFileOf(await resolveHead(this.deps.io, { ...this.resolveBase, uuid }), uuid);
   }
 
   /** The tailed file shrank under us: treat as rotation — re-resolve, resend backlog.

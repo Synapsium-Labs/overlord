@@ -4,7 +4,7 @@
 import type { ChatEvent } from '../../../shared/api.js';
 import type { OlderPageAnswer, OlderPageEnd } from '../../../shared/olderPage.js';
 import type { ReadFailure } from '../../../shared/agent-protocol.js';
-import type { ContinuationKey, OpenedContinuation } from './continuation.js';
+import type { ContinuationKey, OpenedEntry, OpenedPage } from './continuation.js';
 import type { OlderPageBinding, OlderPageRead } from './olderPage.js';
 import type { BacklogRead } from './tail.js';
 
@@ -28,24 +28,31 @@ export function servingOf(file: string, read: BacklogRead): Serving {
 
 /** The backlog's continuation: issued only when the read measured every fact a page binds to (`BacklogRead.older`). Its
  *  first page ends at the anchor, the oldest record the backlog covers. */
-export function olderOf(key: ContinuationKey, session: string, file: string, read: BacklogRead): string | undefined {
+export function olderOf(key: ContinuationKey, session: string, file: string, read: BacklogRead, generation?: string): string | undefined {
   const b = read.older;
   if (b === undefined) return undefined;
   return key.issue({
     session, path: file, ident: b.ident,
     cursor: { kind: 'line-start', before: b.anchor },
     witness: { at: b.anchor, len: b.witness.len, sha256: b.witness.sha256 },
+    ...(generation !== undefined ? { generation } : {}),
   });
 }
 
+/** What the gate answers. `go: true`: a page of the file THIS stream serves now. `go: 'earlier'`: a page of an earlier
+ *  conversation (Overlord wave 375): the stream resolves that conversation's file from the chain, so no serving check
+ *  applies. `go: 'entry'`: the conversation before the one reached, decided from the chain. */
 export type OlderPageGate =
   | { go: false; answer: OlderPageAnswer }
-  | { go: true; file: string; c: OpenedContinuation };
+  | { go: true; file: string; c: OpenedPage }
+  | { go: 'earlier'; c: OpenedPage }
+  | { go: 'entry'; c: OpenedEntry };
 
 /** Every check that needs no I/O, in order: one page in flight (`busy`), the continuation's grammar, key and MAC
- *  (`invalid`, `expired`), its session (`invalid`), what this stream serves now (its own word, `unmeasured` before any),
- *  the file's tag and, when the backlog measured one, the identity's tag (`changed`). `go` names the file THIS stream
- *  serves, never anything the continuation names. */
+ *  (`invalid`, `expired`), its session (`invalid`), then by shape: an entry and a page of an earlier conversation go on to
+ *  the stream's chain reads; a page of the current file checks what this stream serves now (its own word, `unmeasured`
+ *  before any), the file's tag and, when the backlog measured one, the identity's tag (`changed`). `go: true` names the
+ *  file THIS stream serves, never anything the continuation names. */
 export function gateOlderPage(
   key: ContinuationKey, token: string, session: string, serving: Serving | null, inFlight: boolean,
 ): OlderPageGate {
@@ -55,6 +62,8 @@ export function gateOlderPage(
   if (!opened.ok) return no(opened.reason);
   const c = opened.value;
   if (c.session !== session) return no('invalid');
+  if (c.kind === 'entry') return { go: 'entry', c };
+  if (c.generation !== null) return { go: 'earlier', c };
   if (serving === null) return no('unmeasured');
   if (serving.state !== 'ok') return no(serving.state);
   if (!key.matches('path', serving.file, c.pathTag)) return no('changed');
@@ -64,17 +73,127 @@ export function gateOlderPage(
 
 /** What every read of the page is checked against: the continuation's identity and witness tags, each compared in constant
  *  time under the key, and the stream's masker. */
-export function pageBinding(key: ContinuationKey, c: OpenedContinuation, mask: <T>(v: T) => T): OlderPageBinding {
+export function pageBinding(key: ContinuationKey, c: OpenedPage, mask: <T>(v: T) => T): OlderPageBinding {
   return {
     identOk: (ident) => key.matches('ident', ident, c.identTag), witness: { at: c.witness.at, len: c.witness.len },
     witnessOk: (sha256) => key.matches('witness', sha256, c.witness.tag), mask,
   };
 }
 
-/** The frame a finished page answers: a refusal's word, `start`, or `more` with the next continuation (every bound field
- *  kept, only the cursor moved). */
-export function pageAnswer(key: ContinuationKey, c: OpenedContinuation, page: OlderPageRead): OlderPageAnswer {
-  if (!page.ok) return olderAnswer(page.reason);
-  if (page.next.kind === 'start') return olderAnswer('start', page.events, page.gap);
+/** An earlier conversation's read failure on the wire (Overlord wave 375): a transcript proven gone is `earlier-absent`,
+ *  one that could not be read or measured `earlier-unmeasured` (asking again may help), and `changed` stays `changed`. */
+export function earlierEnd(reason: 'changed' | ReadFailure | 'unmeasured'): OlderPageEnd {
+  if (reason === 'changed') return 'changed';
+  return reason === 'absent' ? 'earlier-absent' : 'earlier-unmeasured';
+}
+
+/** The frame a finished page answers: a refusal's word (an earlier conversation's through `earlierEnd`), `start`, or `more`
+ *  with the next continuation (every bound field kept, the generation included, only the cursor moved). A page that reached
+ *  the start of its file answers `start` unless `entryBefore` (the uuid of the conversation the page belongs to) is given:
+ *  then it answers `more` with an entry that asks for the conversation before it. */
+export function pageAnswer(key: ContinuationKey, c: OpenedPage, page: OlderPageRead, entryBefore?: string): OlderPageAnswer {
+  if (!page.ok) return olderAnswer(c.generation === null ? page.reason : earlierEnd(page.reason));
+  if (page.next.kind === 'start') {
+    if (entryBefore === undefined) return olderAnswer('start', page.events, page.gap);
+    return { ...olderAnswer('more', page.events, page.gap), continuation: key.issueEntry({ session: c.session, before: entryBefore }) };
+  }
   return { ...olderAnswer('more', page.events, page.gap), continuation: key.reissue(c, page.next.cursor) };
+}
+
+/** An earlier conversation's newest page, from a backlog read of its file: a failed read's word, or none. */
+export function earlierBacklogEnd(read: BacklogRead): OlderPageEnd | null {
+  // `missing` with `measured` is a proven absence; unmeasured and unreadable are both "asking again may help".
+  if (!read.measured) return 'earlier-unmeasured';
+  return read.missing ? 'earlier-absent' : null;
+}
+
+/** The answer to an entry once the earlier conversation `uuid`'s newest window is read from `file`: that window's events,
+ *  `renewed` (the boundary sits at their newer edge), and the continuation for what is older in it, bound to that file and
+ *  conversation. An empty file has nothing in it: the continuation is an entry for the conversation before it. Any other
+ *  window with nothing bound (no identity token, or no whole record) is unmeasured, never a silent jump: the backlog read
+ *  answers only the newest records even of a window that began at the file's first byte, so the records before them would
+ *  be skipped. A file the whole of which the window covered is bound at offset 0, and its first page answers its start.
+ *  A failed read is its own word. */
+export function earlierNewestAnswer(key: ContinuationKey, session: string, uuid: string, file: string, read: BacklogRead): OlderPageAnswer {
+  const failed = earlierBacklogEnd(read);
+  if (failed !== null) return olderAnswer(failed);
+  const page = olderOf(key, session, file, read, uuid);
+  if (page !== undefined) return { ...olderAnswer('more', read.events), continuation: page, renewed: true };
+  if (read.offset !== 0 || read.events.length > 0) return olderAnswer('earlier-unmeasured');
+  return { ...olderAnswer('more', []), continuation: key.issueEntry({ session, before: uuid }), renewed: true };
+}
+
+/** What the ladder answered for an earlier conversation's uuid: its file, or why it cannot be read. A fallback that searched
+ *  everywhere and found nothing is a proven absence; an incomplete one, and an answer for another uuid, are unmeasured. */
+export function earlierFileOf(
+  r: { readonly kind: 'found'; readonly path: string; readonly uuid: string } | { readonly kind: 'fallback'; readonly complete: boolean },
+  uuid: string,
+): { file: string } | { end: OlderPageEnd } {
+  if (r.kind === 'found') return r.uuid === uuid ? { file: r.path } : { end: 'earlier-unmeasured' };
+  return { end: r.complete ? 'earlier-absent' : 'earlier-unmeasured' };
+}
+
+/** The registry row's incarnation as the chain read it: three words, never one null (the shape of
+ *  `incarnationRebindPolicy.ts#IncarnationRead`, declared here by its consumer). */
+export type RegistryIncarnation =
+  | { readonly kind: 'measured'; readonly incarnation: string } | { readonly kind: 'absent' } | { readonly kind: 'unmeasured'; readonly detail: string };
+
+/** A session's conversation chain as `conversationChain.ts` read it: no live generation (`none`), a read that failed
+ *  (`unmeasured`), or the live generation's lineage (`generationLineageOf`): its session, its recorded row incarnation
+ *  (`null`: it recorded none), the registry row's incarnation now, its conversation, whether that conversation read its own
+ *  card (`ownRead`: proven), and the proven conversations before it (`earlier`; another row's are never in it). */
+export type ChainFacts =
+  | { readonly kind: 'none' }
+  | { readonly kind: 'unmeasured'; readonly detail: string }
+  | { readonly kind: 'read'; readonly session: string; readonly incarnation: string | null; readonly registryIncarnation: RegistryIncarnation;
+      readonly conversation: string; readonly ownRead: boolean; readonly earlier: readonly string[] };
+
+/** The chain's usable part: the proven conversations oldest first, with the live one last and whether it is proven. `null`
+ *  when the lineage is not this stream's session's, or not this registry row's incarnation now (a recreated workspace under
+ *  a reused id), or either incarnation is unmeasured. */
+function usableChain(chain: Extract<ChainFacts, { kind: 'read' }>, streamSession: string): { earlier: readonly string[]; live: string; ownRead: boolean } | null {
+  if (chain.session !== streamSession || chain.incarnation === null) return null;
+  const now = chain.registryIncarnation;
+  if (now.kind !== 'measured' || now.incarnation !== chain.incarnation) return null;
+  return { earlier: chain.earlier, live: chain.conversation, ownRead: chain.ownRead };
+}
+
+export type ChainStep = { kind: 'none' } | { kind: 'previous'; uuid: string } | { kind: 'unmeasured' };
+
+/** The conversation before the one an entry names. `reachedMatches` asks whether a conversation uuid is the one the entry's
+ *  tag names (the key's compare; this stays pure). The chain is `[...earlier, conversation]`. A reached conversation found
+ *  at i > 0 has full[i-1] before it, at 0 none. One not in the chain, but the stream's own `current` (the lane has not minted
+ *  it yet), has the live conversation before it, when that one read its own card and is not `current`. Anything else, and
+ *  any chain that is not this session's row's, is unmeasured. */
+export function chainStep(
+  chain: ChainFacts, streamSession: string, reachedMatches: (uuid: string) => boolean, current: string | null,
+): ChainStep {
+  if (chain.kind === 'none') return { kind: 'none' };
+  if (chain.kind === 'unmeasured') return { kind: 'unmeasured' };
+  const usable = usableChain(chain, streamSession);
+  if (usable === null) return { kind: 'unmeasured' };
+  const full = [...usable.earlier, usable.live];
+  const at = full.findIndex(reachedMatches);
+  if (at > 0) return { kind: 'previous', uuid: full[at - 1]! };
+  if (at === 0) return { kind: 'none' };
+  if (current !== null && reachedMatches(current)) {
+    return usable.ownRead && usable.live !== current ? { kind: 'previous', uuid: usable.live } : { kind: 'unmeasured' };
+  }
+  return { kind: 'unmeasured' };
+}
+
+export type EarlierMember = { kind: 'member'; uuid: string } | { kind: 'unmeasured' };
+
+/** The conversation a page of an earlier conversation names, only when it is one of the chain's proven earlier ones, or the
+ *  proven live one while it is not the stream's `current`. A tag naming anything else (another row's conversation, an
+ *  unknown one) is unmeasured. Pure. */
+export function earlierMember(
+  chain: ChainFacts, streamSession: string, tagMatches: (uuid: string) => boolean, current: string | null,
+): EarlierMember {
+  if (chain.kind !== 'read') return { kind: 'unmeasured' };
+  const usable = usableChain(chain, streamSession);
+  if (usable === null) return { kind: 'unmeasured' };
+  const members = usable.ownRead && usable.live !== current ? [...usable.earlier, usable.live] : usable.earlier;
+  const hit = members.find(tagMatches);
+  return hit === undefined ? { kind: 'unmeasured' } : { kind: 'member', uuid: hit };
 }

@@ -142,18 +142,26 @@ Two shapes, both under the same key and MAC; `open` answers a discriminated unio
 
 ## 4. Where things stand
 
-- **Agreed:** the brief's design (call 5420); the chain is the generation lineage's proven conversations.
-- **Waiting on the coordinator:** whether a chain for plain sessions (no generations) is wanted later (mail 61997).
-- **Later:** a plain session's `/clear` keeps its events in an open page, but after a reload its paging ends at its
-  current transcript as today.
+- **Agreed:** the brief's design (call 5420); the chain is the generation lineage's proven conversations. The
+  coordinator ruled option A on 2026-12-13 (mail 62002): the chain covers every renewal; a plain session keeps its drawn
+  events on every rotation, and after a reload ends at its current transcript with today's words, as the stated scope.
+- **Waiting on you:** nothing.
+- **Later:** nothing filed; a chain for plain sessions would need a new proof rule and is outside what the operator raised.
 
 ## Deviations found
 
 - **D-9647** (slug `plain-sessions-have-no-chain`): generations are minted only for long-lived roles, so a plain session's
   rotation has no chain to page into. The store keeps its drawn events in an open page; after a reload its paging ends at
-  the current transcript, with today's `start` words. Reported to the coordinator (mail 61997).
+  the current transcript, with today's `start` words. Reported to the coordinator (mail 61997), who ruled it the stated
+  scope (mail 62002); no follow-up is filed.
 - **D-9648** (slug `earlier-page-plan-not-shared`): the Overlord chat's `earlierPagePlan` is not shared. It plans a
   history-store `expand` request (the lossless history verbs), refuses on `not-pageable`, and keys a generation by
   `(term, n)` across sessions of one identity; this wave pages transcript files under the stream's continuation key, and
   filters by session id and row incarnation as well. The shared piece is the generation read itself
   (`generationLineageOf`, `liveGenerationOfIdentity`), which both read through the continuity store.
+- **D-9649** (slug `lower-pages-chain-to-the-boundary`): when a backlog after a rotation already has older rows (the live
+  conversation is longer than one backlog), its pages belong below the rotation row, under the kept conversation. They
+  are put there, and the chat list holds the reader's row across them (`ChatList.tsx#belowTopShift`, and a settle for
+  every such page), but a reader near the top stays near the top, so the near-top load asks again until paging crosses
+  into the conversation above. It is bounded by the live conversation's older pages. A renewal's fresh conversation
+  normally fits in its first backlog, so the common path pages straight into the earlier conversation at the top.
