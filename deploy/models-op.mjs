@@ -160,8 +160,7 @@ const registryPath = (id) => path.join(modelsDir(), registryFileName(id));
 // `rm` and `materialise` both name these two by id (`materialFiles`): an ORPHAN
 // id has no `account` to build a path off, so neither builds one off it.
 const classesTsvPath = (id) => path.join(modelsDir(), `${id}.classes.tsv`);
-/** D-9708: each class's own session window and its settings fragment, which ccd merges at a spawn that it raises. */
-const classWindowsPath = (id) => path.join(modelsDir(), `${id}.classwindows.tsv`);
+const classWindowsPath = (id) => path.join(modelsDir(), `${id}.classwindows.tsv`);   // D-9708: each class's session window
 const effortPath = (id) => path.join(modelsDir(), `${id}.effort.json`);
 /** The lane's measured context windows (codex-bridge spec §2.7): a SIBLING of
  *  the registry, never a key in it — `shared/models.mjs`'s `parseWindows` says
@@ -1386,14 +1385,11 @@ const OPS = {
   litellm: { keys: ['file', 'id', 'template', 'out', 'commit'], required: ['file', 'id', 'template', 'out'], writes: false },
 };
 
-/** The files `materialise` renders WHOLE, as `[key, path, text]` in write
- *  order: the TSV, the effort file and — on a codex-kind lane only — spec
- *  §5.4's `lane.json`. ONE list for the writer (`materialise`) and the checker
- *  (`materialiseCheck`, Plan 3a Task 4), so "what materialise would write"
- *  cannot mean two things. `settings.json` is not here: it is MERGED into a
- *  file the operator owns, never rendered whole, and `show`'s `settingsDrift`
- *  is its measurement. Throws what `classesTsv` and `effortFile` throw; both
- *  callers catch it. */
+/** The files `materialise` renders WHOLE, as `[key, path, text]` in write order: the two TSVs (classes, and each
+ *  class's session window, D-9708), the effort file and, on a codex-kind lane only, spec §5.4's `lane.json`. ONE list
+ *  for the writer (`materialise`) and the checker (`materialiseCheck`, Plan 3a Task 4), so "what materialise would
+ *  write" cannot mean two things. `settings.json` is not here: it is MERGED into a file the operator owns, never
+ *  rendered whole, and `show`'s `settingsDrift` is its measurement. Throws what the renderers throw; both callers catch. */
 function materialFiles(account, registry, catalogue, windows) {
   const manifest = laneManifest(account, registry);
   const files = [
