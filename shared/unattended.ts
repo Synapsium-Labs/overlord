@@ -87,8 +87,14 @@ export function isCoordSuspension(v: unknown): v is CoordSuspension {
 }
 
 /** Why a programme's reading is unmeasured (spec §3.9, Table 9b's `lastUnmeasuredWhy`): a failed read's own name rides
- *  beside these. */
-export const UNMEASURED_REASONS = ['in-place-run', 'no-judged-input', 'no-plan-store'] as const;
+ *  beside these. The last six are the ticket half's and the run facts' own failures, each a kebab word spelled here and
+ *  nowhere else (the decider takes them from this list): the fleet pause marker unread, the programme's stored state in
+ *  doubt, a ticket's status in doubt, a done ticket's evidence unread, a run's fact unread, and a ready ticket whose
+ *  numeric plan id was not read. */
+export const UNMEASURED_REASONS = [
+  'in-place-run', 'no-judged-input', 'no-plan-store',
+  'pause-unread', 'programme-state-unknown', 'ticket-state-unknown', 'evidence-unread', 'run-fact-unread', 'ticket-id-unread',
+] as const;
 export type UnmeasuredReason = (typeof UNMEASURED_REASONS)[number];
 /** Why a coordinator's start is unmeasured for the resumption measure (spec §13). `stall-watch-disabled` is the switch's own
  *  marker name, imported and never respelled: `single-definition/update-stall.test.ts` holds its one TS holder to
