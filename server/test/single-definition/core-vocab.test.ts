@@ -937,6 +937,10 @@ describe('Build 7 nouns', () => {
       // `applyRequestMoveInTx`, `stampRequestNewsInTx`), as `routes.ts` does for the run doors, so it imports `./db.js` for `tx`
       // and names the handle on its `CoordStore`. A recorded departure from "a routes file never holds the handle".
       'requestRoutes.ts',
+      // The Overlord's request doors (W2 request record PR B, plan Figure 3): `overlordRequestRoutes.ts` runs each door's plan, its
+      // act and its apply in a single `tx(coord.db, …)` through the record's and the act journal's in-transaction writers, as
+      // `requestRoutes.ts` does, for the same reason; a recorded departure of the same kind.
+      'overlordRequestRoutes.ts',
       // Comments on a document section (spec 2026-11-30, SC1): `docCommentsStore.ts` is the comments' SQL, `coordCallsStore.ts`'s
       // idiom: every function takes the store's handle by argument and names it by `import type`. The doors reach it only through
       // the composition root's binding, never by a handle of their own.

@@ -5,8 +5,9 @@
 // Overlord door row at every rung. Every expected value is written out here, never read from the table the move changes, so a
 // move that changed an answer is a red case. A projection keeps the pass's added fields (the cell, the catalogue's Task A2) out
 // of the pin: the answers are pinned, not the shape of a pass. It pins step 10's rung half; the ceiling half, which the move
-// added, is pinned by the two cases derived from the door rows in `overlord-act-ceiling.test.ts` (no door of today reaches
-// the count reader, and every door row answers as before through the read gate).
+// added, is pinned by the two cases derived from the door rows in `overlord-act-ceiling.test.ts` (no door of today but the
+// four request doors reaches the count reader, they refused at step 2 until `overlord-route-v1`, and every door row answers as before
+// through the read gate).
 import { describe, expect, it } from 'vitest';
 import { rungStep } from '../src/coord/overlordLadder.js';
 import { overlordGate } from '../src/coord/overlordGate.js';
@@ -57,6 +58,8 @@ const DOOR_ACTS: Readonly<Record<string, string | null>> = {
   'name-pool-read': 'read', 'name-pool': null,
   research: null, // W2r PR 3 records the ask in shadow; it performs no act.
   'timer-set': null, 'timer-list': null, 'timer-cancel': null,
+  // The request doors (W2 request record PR B): each names its own act kind. None existed on `main` when this pin was written.
+  'open-request': 'open-request', 'drop-request': 'drop-request', 'close-request': 'close-request', 'escalate-request': 'escalate-request',
 };
 
 /** What the gate order answers at each Overlord door row at each effective rung, every other fact passing: `pass`, or the
@@ -82,6 +85,12 @@ const GATE_AT: Readonly<Record<string, string | Readonly<Record<Rung, string>>>>
   'name-pool': 'pass',
   research: 'pass', // No act kind in shadow, so step 10 does not check the rung.
   'timer-set': 'pass', 'timer-list': 'pass', 'timer-cancel': 'pass',
+  // The request doors (W2 request record PR B), every other fact passing (the server holding `overlord-route-v1` included):
+  // the open door's act is allowed at every rung but off; the three moves are allowed from advise up.
+  'open-request': { off: 'rung-below@10', chat: 'pass', advise: 'pass', full: 'pass' },
+  'drop-request': { off: 'rung-below@10', chat: 'rung-below@10', advise: 'pass', full: 'pass' },
+  'close-request': { off: 'rung-below@10', chat: 'rung-below@10', advise: 'pass', full: 'pass' },
+  'escalate-request': { off: 'rung-below@10', chat: 'rung-below@10', advise: 'pass', full: 'pass' },
 };
 
 describe('the rung cells before and after the move (W2 act catalogue A1)', () => {

@@ -5,8 +5,8 @@
 //   `CommandFact`, or re-exports the module whole; no file, the wrapper included, re-exports anything of it, whether from the
 //   decider's file (`export … from`) or as a local export of a binding it imported from there (review 4224 F1), or names the
 //   binding in an exported declaration other than as a callee inside a function body (review 4231 F-B); the decider's
-//   file is imported by exactly the files `MAY_ACT_IMPORTERS` names, each for the names its row allows; and `overlordMayActW2.ts` is imported by exactly `W2_IMPORTERS` (none yet: its callers
-//   come with later pieces, each adding its row in its own pull request). W3 lifts the census when it replaces the wrapper.
+//   file is imported by exactly the files `MAY_ACT_IMPORTERS` names, each for the names its row allows; and `overlordMayActW2.ts` is imported by exactly `W2_IMPORTERS` (the request doors are its
+//   first callers; later pieces each add their row in their own pull request). W3 lifts the census when it replaces the wrapper.
 // - The allow's census: a `MayActAllow` is made only by `mintMayActAllow` in the decider's file. Outside that function no
 //   `server/src` file casts to it, asserts it, `satisfies` it, writes a literal annotated with it, spreads an allow, copies one
 //   with `Object.assign` or `structuredClone`, names the brand or adds to the registry. A forgery that slips past this text census
@@ -29,9 +29,12 @@ export const MAY_ACT_IMPORTERS: Readonly<Record<string, 'any' | readonly string[
   'server/src/coord/overlordPolicy.ts': ['MayActAllow'],
   // The act writer (act rows A part three): it takes the allow's type, reads its state and spends it.
   'server/src/coord/overlordActsStore.ts': ['MayActAllow', 'mayActAllowState', 'spendMayActAllow'],
+  // The request doors' deciders (W2 request record PR B): the answer's type only, to map a refusal to its door word.
+  'server/src/coord/overlordRequestDoors.ts': ['MayActAnswer'],
 };
-/** `overlordMayActW2.ts`'s importers: none until a door calls it. */
-export const W2_IMPORTERS: readonly string[] = [];
+/** `overlordMayActW2.ts`'s importers: the request doors (W2 request record PR B), its first callers. The doors file calls it; the
+ *  deciders file takes its gathered type. */
+export const W2_IMPORTERS: readonly string[] = ['server/src/coord/overlordRequestDoors.ts', 'server/src/coord/overlordRequestRoutes.ts'];
 const ONLY_W2 = new Set(['overlordMayAct', 'grantCovers', 'GrantFact', 'CommandFact', '*']);
 
 /** The repository path an import's relative specifier names, `.js` read as `.ts`; `null` for a package. */
@@ -232,7 +235,7 @@ describe('overlordMayAct has one door (the coordinator\'s items 3 and 4)', () =>
   it('the decider\'s importers are exactly MAY_ACT_IMPORTERS', () => {
     expect(scans.filter((s) => s.decider).map((s) => s.file).sort()).toEqual(Object.keys(MAY_ACT_IMPORTERS).sort());
   });
-  it('the wrapper\'s importers are exactly W2_IMPORTERS: nothing calls it yet', () => {
+  it('the wrapper\'s importers are exactly W2_IMPORTERS: the request doors and nothing else', () => {
     expect(scans.filter((s) => s.w2).map((s) => s.file).sort()).toEqual([...W2_IMPORTERS].sort());
   });
 

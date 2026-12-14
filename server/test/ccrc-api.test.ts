@@ -240,6 +240,11 @@ describe('the closed route table', () => {
     [['request', 'decline', '7', '--json', '-'], 'POST', '/api/requests/7/decline'],
     [['request', 'blocked', '7', '--json', '-'], 'POST', '/api/requests/7/blocked'],
     [['request', 'failed', '7', '--json', '-'], 'POST', '/api/requests/7/failed'],
+    // The Overlord's four request doors (request record PR B), behind the same word and the same splice.
+    [['request', 'open', '--json', '-'], 'POST', '/api/overlord/requests'],
+    [['request', 'drop', '7', '--json', '-'], 'POST', '/api/overlord/requests/7/drop'],
+    [['request', 'close', '7', '--json', '-'], 'POST', '/api/overlord/requests/7/close'],
+    [['request', 'escalate', '7', '--json', '-'], 'POST', '/api/overlord/requests/7/escalate'],
     [['linear', 'workspaces'], 'GET', '/api/linear/proxy/workspaces'],
     [['linear', 'teams'], 'GET', '/api/linear/proxy/teams'],
     [['linear', 'issue', 'AAA-12'], 'GET', '/api/linear/proxy/issues/AAA-12'],
@@ -423,7 +428,9 @@ describe('the closed route table', () => {
     // One hundred and twenty-four with `overlord.name-pool-read` and `overlord.name-pool` (delegated rulings PR 13, the name pool).
     // One hundred and twenty-six with `work-state.set` and `work-state.show` (collaboration section 3, Task 7).
     // One hundred and twenty-seven with `linking.capture` (linear-hierarchy wave 8, the one attached-issues capture).
-    expect(keys).toHaveLength(127);
+    // One hundred and thirty-one with `request.open`, `request.drop`, `request.close` and `request.escalate` (Overlord W2, request
+    // record PR B, the Overlord's four request doors).
+    expect(keys).toHaveLength(131);
   });
 
   it('states the row count in prose as the number the table actually holds', () => {
@@ -442,7 +449,8 @@ describe('the closed route table', () => {
       114: 'one-hundred-and-fourteen', 115: 'one-hundred-and-fifteen', 116: 'one-hundred-and-sixteen', 117: 'one-hundred-and-seventeen',
       118: 'one-hundred-and-eighteen', 119: 'one-hundred-and-nineteen', 120: 'one-hundred-and-twenty', 121: 'one-hundred-and-twenty-one',
       122: 'one-hundred-and-twenty-two', 123: 'one-hundred-and-twenty-three', 124: 'one-hundred-and-twenty-four', 125: 'one-hundred-and-twenty-five', 126: 'one-hundred-and-twenty-six',
-      127: 'one-hundred-and-twenty-seven',
+      127: 'one-hundred-and-twenty-seven', 128: 'one-hundred-and-twenty-eight', 129: 'one-hundred-and-twenty-nine',
+      130: 'one-hundred-and-thirty', 131: 'one-hundred-and-thirty-one',
     };
     const want = WORDS[n];
     expect(want, `the ROUTES table outgrew this test's word list at ${n}`).toBeDefined();
@@ -617,8 +625,10 @@ describe('the four claimant rows send the question door family, and refuse local
 
   it('with that same current file, every non-claimant row sends a request byte-identical to its no-file request', async () => {
     // The coordinator's request doors (Overlord W2) are left out too: their word, `overlord-route-v1`, is not one of the defaults
-    // yet, so a current file of the defaults refuses them; `ccrc-api-request-doors.test.ts` holds that gate.
-    const keys = new Set([...CLAIMANT.map(([g, v]) => `${g}.${v}`), 'request.ack', 'request.decline', 'request.blocked', 'request.failed']);
+    // yet, so a current file of the defaults refuses them; `ccrc-api-request-doors.test.ts` holds that gate. The Overlord's four
+    // request doors (request record PR B) carry the same word and are left out for the same reason.
+    const keys = new Set([...CLAIMANT.map(([g, v]) => `${g}.${v}`), 'request.ack', 'request.decline', 'request.blocked', 'request.failed',
+      'request.open', 'request.drop', 'request.close', 'request.escalate']);
     const rows: string[][] = [
       ['runs', 'list', '--closed', '1'], ['runs', 'open', '--json', '-'], ['runs', 'dispatch', '12'], ['runs', 'advance', '12'],
       ['runs', 'close', '12'], ['runs', 'items', '12'], ['runs', 'items-list', '12'], ['runs', 'end-request', '12'], ['runs', 'signals', '12'],

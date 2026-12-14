@@ -240,6 +240,36 @@ describe('every DOOR_TOOLS row, through the real ccrc-api, reaches its route', (
     expect(s.url.search).toBe('');
   });
 
+  it('the four request doors: each POSTs its body to its door with the pane\'s pair appended last (request record PR B)', async () => {
+    const cases: [string, Record<string, unknown>, string, string | undefined, Record<string, unknown>][] = [
+      ['open_request', { summary: 'move the docs', cites: [3], expectedPaths: [{ project: 'project-a', path: 'docs' }] }, 'request.open', undefined,
+        { summary: 'move the docs', cites: [3], expectedPaths: [{ project: 'project-a', path: 'docs' }] }],
+      ['drop_request', { id: 7, revision: 2, reason: 'no longer wanted' }, 'request.drop', '7', { revision: 2, reason: 'no longer wanted' }],
+      ['close_request', { id: 7, revision: 2 }, 'request.close', '7', { revision: 2 }],
+      ['escalate_request', { id: 7, revision: 0, reason: 'needs-start' }, 'request.escalate', '7', { revision: 0, reason: 'needs-start' }],
+    ];
+    for (const [name, input, verb, id, body] of cases) {
+      seen = [];
+      const r = await door(name, input);
+      expect(r.status, `${name}: ${r.stderr}`).toBe(0);
+      const s = arrived(verb, id);
+      expect(JSON.parse(s.body), name).toEqual({ ...body, ...PAIR });
+      expect(Object.keys(JSON.parse(s.body) as object).slice(-2), name).toEqual(['byId', 'byUuid']);
+    }
+  });
+
+  it('the four request doors refuse an input outside their shape before anything runs', () => {
+    expect(() => row('open_request').argv({ summary: '' }, ID)).toThrow('summary is text');
+    expect(() => row('open_request').argv({ summary: 's', cites: [0] }, ID)).toThrow('cites is a list of message ids');
+    expect(() => row('open_request').argv({ summary: 's', parentRequestId: -1 }, ID)).toThrow('parentRequestId is a request id');
+    for (const n of ['drop_request', 'close_request', 'escalate_request']) {
+      expect(() => row(n).argv({ id: 0, revision: 0, reason: 'needs-start' }, ID), n).toThrow('id is a request id');
+      expect(() => row(n).argv({ id: 7, revision: -1, reason: 'needs-start' }, ID), n).toThrow('revision is the revision you read');
+    }
+    expect(() => row('drop_request').argv({ id: 7, revision: 0, reason: '' }, ID)).toThrow('reason is text');
+    expect(() => row('escalate_request').argv({ id: 7, revision: 0, reason: 'Not A Word' }, ID)).toThrow('reason is a reason word');
+  });
+
   it('name_pool_read and name_pool refuse an input outside their shape before anything runs', () => {
     for (const bad of [undefined, 0, -1, 1.5, '4', null]) {
       expect(() => row('name_pool_read').argv({ askId: bad }, ID), String(bad)).toThrow('askId is an ask id');
@@ -347,7 +377,7 @@ describe('every DOOR_TOOLS row, through the real ccrc-api, reaches its route', (
   });
 
   it('covers every row of the table', () => {
-    const covered = ['card', 'probe', 'probe_answer', 'note_add', 'note_close', 'note_list', 'note_handover', 'timer_set', 'timer_list', 'timer_cancel', 'inbox', 'messages', 'acknowledge', 'sequence', 'board', 'history', 'docs', 'item', 'programme_story', 'landing', 'feed', 'name_pool_read', 'name_pool', 'link_team', 'read'];
+    const covered = ['card', 'probe', 'probe_answer', 'note_add', 'note_close', 'note_list', 'note_handover', 'timer_set', 'timer_list', 'timer_cancel', 'inbox', 'messages', 'acknowledge', 'sequence', 'board', 'history', 'docs', 'item', 'programme_story', 'landing', 'feed', 'name_pool_read', 'name_pool', 'open_request', 'drop_request', 'close_request', 'escalate_request', 'link_team', 'read'];
     expect(ROWS.map((r) => r.name)).toEqual(covered);
   });
 });

@@ -529,7 +529,8 @@ export interface GoalsConflictAsk {
   readonly refs: { readonly a: string; readonly b: string };
 }
 
-const goalsText = (g: ProgrammeGoalsFact): string =>
+/** The goals text an ask quotes: also the open request door's `programme.pick` candidates' (request record B, F15). */
+export const goalsText = (g: ProgrammeGoalsFact): string =>
   [...(g.inShort === null ? [] : [g.inShort]), ...(g.doneWhen ?? []).map((d) => `Done when: ${d}`)].join('\n');
 
 /**

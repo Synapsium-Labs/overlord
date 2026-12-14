@@ -1,7 +1,8 @@
 // The act ceilings (Overlord W2, the act catalogue A; plan `docs/superpowers/plans/2026-11-16-overlord-w2/w2-act-catalogue.md`
 // §5 and Task A4): Table 5 against the catalogue, `actCeilingStep` and `ceilingLatchDue` (their cases live once in
 // `sim/actCatalogueSets.ts`, which the mutation floors run against each mutant), the cause row, the gate runner's count read
-// and its latch raise, and the coordinator's item 5 held as a fact: no door of today reaches the count reader.
+// and its latch raise, and the coordinator's item 5 held as a fact: no door of today but the four request doors reaches the count
+// reader, and they refuse at step 2 until the server holds `overlord-route-v1`.
 import { describe, expect, it } from 'vitest';
 import Fastify from 'fastify';
 import * as ceiling from '../src/coord/overlordActCeiling.js';
@@ -209,25 +210,37 @@ describe('the gate runner reads the act count (W2 act catalogue A)', () => {
   });
 });
 
-describe('the coordinator\'s item 5: no door of today reaches the count reader', () => {
+// W2 request record PR B: the four request doors are the first rows of a counted kind, and the count is wired (Task A6 below),
+// so the pin names them. Each carries `overlord-route-v1`, which no server holds yet, so today each refuses at step 2, though
+// the runner reads its count among the plain facts first; a server that holds the word reaches step 10, where the count
+// decides. Any other door of a counted kind still reds here.
+const REQUEST_DOORS = ['open-request', 'drop-request', 'close-request', 'escalate-request'] as const;
+const ROUTE_WORDS = ['overlord-v1', 'continuity-v1', 'timers-v1', 'overlord-readers-v1', 'overlord-route-v1'];
+const isRequestDoor = (k: string): boolean => (REQUEST_DOORS as readonly string[]).includes(k);
+
+describe('the coordinator\'s item 5: no door of today but the request doors reaches the count reader, and they refuse at step 2 until overlord-route-v1', () => {
   const overlordRows = Object.entries(OVERLORD_DOORS).filter(([, r]) => r.group === 'overlord') as [string, OverlordDoorRow][];
-  it('derived from each row\'s kind and that kind\'s ceiling: no door of today asks a count', () => {
+  it('derived from each row\'s kind and that kind\'s ceiling: only the four request doors ask a count, each behind overlord-route-v1', () => {
     expect(overlordRows.length).toBeGreaterThan(10);
-    // A kind changed to counted with a door of today naming it, and nothing wired, reds here (call 1816, condition 3).
+    // A kind changed to counted with any other door of today naming it reds here (call 1816, condition 3).
     const reaching = overlordRows.filter(([, r]) => r.ladderClass !== 'card-probe-note' && r.act !== null
       && OVERLORD_ACT_KINDS[r.act].ceiling.kind === 'counted').map(([k]) => k);
-    expect(reaching).toEqual([]);
-    for (const [k, r] of overlordRows) expect(gateReads(r).ceiling, k).toBeNull();
+    expect(reaching.sort()).toEqual([...REQUEST_DOORS].sort());
+    for (const [k, r] of overlordRows) if (reaching.includes(k)) expect(r.word, k).toBe('overlord-route-v1');
+    for (const [k, r] of overlordRows) expect(gateReads(r).ceiling === null, k).toBe(!isRequestDoor(k));
   });
-  it('every Overlord door row, through the read gate with a reader that records every call, answers as before and asks no count', async () => {
+  it('every Overlord door row, through the read gate with a reader that records every call, answers as before; only a request door asks a count, and it still refuses at step 2', async () => {
     const s = spyReader({ kind: 'unmeasured', why: 'must not be read' });
     const read = overlordReadGate(depsOf({ actCount: s.reader }));
     for (const [k] of overlordRows) {
       const v = await read(BODY, k);
-      // At `full` every row passes, the team link included; a start door passes too.
-      expect(v, k).toEqual({ kind: 'pass' });
+      // At `full` every row passes, the team link included; a start door passes too. A request door refuses at step 2: the
+      // runner gathers its plain facts, the count among them, before the order decides, so the count is read (a read of the
+      // act rows, never an append) and the answer is still `capability-missing`, ahead of step 10.
+      if (isRequestDoor(k)) expect(v, k).toMatchObject({ kind: 'refuse', word: 'capability-missing', step: '2' });
+      else expect(v, k).toEqual({ kind: 'pass' });
     }
-    expect(s.calls).toEqual([]);
+    expect(s.calls.map((c) => c.group)).toEqual(['own-record', 'request', 'request', 'request']);
   });
 });
 
@@ -271,7 +284,7 @@ describe('act rows A: the wired count at gate step 10', () => {
     } finally { db.close(); }
   });
 
-  it('with the real reader bound, every Overlord door row answers as before through the read gate, and none reaches it', async () => {
+  it('with the real reader bound, every Overlord door row answers as before through the read gate, and only the request doors read it', async () => {
     const db = openCoordDb(path.join(mkTmp('ccrc-act-count-'), 'coord.db'));
     try {
       const real = actCountPort({ db });
@@ -280,8 +293,24 @@ describe('act rows A: the wired count at gate step 10', () => {
       const rows = Object.entries(OVERLORD_DOORS).filter(([, r]) => r.group === 'overlord');
       // The walk's own rows are never empty, so a change to its filter alone cannot leave an empty loop and a green case (F5).
       expect(rows.length).toBeGreaterThan(5);
-      for (const [k] of rows) expect(await read(BODY, k), k).toEqual({ kind: 'pass' });
-      expect(calls).toEqual([]);
+      for (const [k] of rows) {
+        if (isRequestDoor(k)) expect(await read(BODY, k), k).toMatchObject({ kind: 'refuse', word: 'capability-missing', step: '2' });
+        else expect(await read(BODY, k), k).toEqual({ kind: 'pass' });
+      }
+      // The request doors' plain facts are gathered before the order refuses them at step 2 (the case above).
+      expect(calls).toEqual(['own-record', 'request', 'request', 'request']);
+    } finally { db.close(); }
+  });
+
+  it('a server that holds overlord-route-v1: each request door reads the real count of its own group at step 10, and an empty table passes', async () => {
+    const db = openCoordDb(path.join(mkTmp('ccrc-act-count-'), 'coord.db'));
+    try {
+      const real = actCountPort({ db });
+      const calls: string[] = [];
+      const read = overlordReadGate(depsOf({ serverWords: () => ROUTE_WORDS,
+        actCount: { count: (g, p, s) => { calls.push(g); return real.count(g, p, s); } } }));
+      for (const k of REQUEST_DOORS) expect(await read(BODY, k), k).toEqual({ kind: 'pass' });
+      expect(calls).toEqual(['own-record', 'request', 'request', 'request']);
     } finally { db.close(); }
   });
 

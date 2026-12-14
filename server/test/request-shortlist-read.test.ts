@@ -327,13 +327,13 @@ describe('readShortlist: the three reads, then the decider', () => {
   });
 });
 
-describe('no caller in production (the open door of the next part is the first)', () => {
-  it('no source imports the reader', () => {
+describe('one caller in production: the open door (W2 request record PR B)', () => {
+  it('only the request doors file imports the reader', () => {
     const files = walkSrc({ roots: ['server/src', 'shared', 'agent/src', 'pwa/src'], min: 300 });
     expect(files.length, 'CONTROL: the walk read the source roots').toBeGreaterThan(300);
     const IMPORTS = /requestShortlistRead(\.js)?['"]/;
     const importing = files.filter((f) => IMPORTS.test(readFileSync(path.join(ROOT, f), 'utf8')));
-    expect(importing).toEqual([]);
+    expect(importing).toEqual(['server/src/coord/overlordRequestRoutes.ts']);
     expect(IMPORTS.test("import { readShortlist } from './requestShortlistRead.js';"), 'CONTROL: an import is seen').toBe(true);
   });
 });

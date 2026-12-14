@@ -26,6 +26,9 @@ export const REQUEST_MOVE_CALLERS: Readonly<Record<string, readonly RequestActor
   // the operator's request doors (Overlord W2 operator doors), registered from the same file. The row is per handler in intent, so
   // the file's row stays the coordinator lanes' 'owner' and the operator taps' one call is counted, never allowed file-wide.
   'server/src/coord/requestRoutes.ts': ['owner'],
+  // The Overlord's request doors (W2 request record PR B): the open door's insert and the drop and escalate moves are the
+  // Overlord's, with one recorded carve-out below for the close door's `close-unowned`, the server's move.
+  'server/src/coord/overlordRequestRoutes.ts': ['overlord'],
 };
 
 /** A recorded carve-out: a file whose row does not allow an actor, but which may make EXACTLY `count` calls that pass it, for the
@@ -42,6 +45,13 @@ export const REQUEST_MOVE_CARVE_OUTS: Readonly<Record<string, readonly RequestMo
       actor: 'operator', count: 1,
       reason: "the operator's five taps (Overlord W2 operator doors) share one move call, the file's one call passing 'operator': a "
         + "coordinator lane passing 'operator' is a second call, and a tap passing 'owner' leaves this carve-out unused, both red",
+    },
+  ],
+  'server/src/coord/overlordRequestRoutes.ts': [
+    {
+      actor: 'server', count: 1,
+      reason: "the close door's `close-unowned` is the server's move (slug close-unowned-is-its-own-move), so the decider skips the " +
+        "owner guards and the door checks taken and unanswered needs-you itself: one call in the file passes 'server'",
     },
   ],
 };

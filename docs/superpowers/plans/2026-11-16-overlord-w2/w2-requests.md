@@ -1255,6 +1255,8 @@ Each entry is a departure from the spec's or the index's text, by slug. The coor
   under a budget sized to the agent's one history slot (RQ5, ruled).
 - **`citing-reader-in-the-private-store`:** §9.4's citing doors read the message rows. They read facts with no text
   through `citedMessageFacts`, which rehashes and leaves a ledger line (RQ19, ruled).
+- **The request doors' departures** (wave 369, #4841) are numbered and defined in
+  `docs/superpowers/plans/2026-12-13-overlord-request-doors-departures.md`, each beside its slug.
 
 ## What the index should change
 
