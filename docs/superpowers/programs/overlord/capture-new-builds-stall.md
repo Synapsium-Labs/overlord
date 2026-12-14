@@ -189,6 +189,14 @@ and 1 console); the copy adapter without its `host-key-unknown` mapping (1); the
 clause (1); the access remedy clearing every access block (2); the host-key remedy clearing every host-key block (1); and
 the remedy not recording the list's try (1).
 
+### 2.3 The merge queue's browser leg
+
+The merge queue's full run went red in the build list's browser file, which a pull request's fast run does not run. Its
+fixture's fleet frame had no session, so after fix round 1's F2, which reads the newest try only among the builds the
+fleet's sessions run, the card said nothing above the list, and the not-sent row repeated the card's reason at every
+width. The fixture now has one session running the build the queue tried last; the file's assertions are unchanged. With
+the session taken out, all three widths fail with the queue's assertion again.
+
 ## 3. What the operator does, and what follows
 
 **The one act no product step can do:** place the admin lane's access line on the box again for this fleet host, by the
