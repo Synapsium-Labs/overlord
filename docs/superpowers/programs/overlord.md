@@ -3277,7 +3277,8 @@ big.
     5927, 5929 and 5932 (the cap raised to 6, call 5430). The turn-close check, and clauses 7 and 19 reworded at +0 bytes.
   - 2026-12-14: #4898, the ledger pull request for wave 373's departures (1f4c44aae8, 03:03:33Z).
   - 2026-12-14: #4902, the Overlord spec's R25 (681577599b, 04:23:02Z): the operator's requirement of 2026-12-13 that a
-    renewal never resets what a session view shows, as goals modification 218, marked merged.
+    renewal never resets what a session view shows (goals modification 218), folded as ruling R25 and recorded as
+    modification 220, marked merged.
   - 2026-12-14: the build capture stall #4872 (a5ee41e0cf, 06:44:25Z, at 8338064819), wave 197, run 5907, after reviews
     5921, 5934, 5941 and 5947. A refused admin login is its own not-sent word, the test box card names its remedy, and the
     capture lane raises one Waiting on you item. The queue ejected it once, on a browser fixture with no session (call
