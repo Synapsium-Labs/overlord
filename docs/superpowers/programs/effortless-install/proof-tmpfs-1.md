@@ -147,3 +147,45 @@ No new deviation numbers: every change amends D-9667, D-9668 or D-9669, or fixes
 
 Left as ruled: the citations baseline and the `cmd_account_pane -> _tmux_new_session` edge, which this change does not
 cause.
+
+### Red first, this round
+
+The new and changed tests were run against the four scripts as `59ba8ef2e3` held them (`ccd/ccd`, `ccd/ccrc`,
+`ccd/ccrc-doctor-checks`, `ccd/ccd-tmp-sweep`), then the scripts were restored: 24 failed and 120 passed of 144 in
+`ccd-session-tmp`, `ccrc-svc-domain` and `doctor-setup-next`. The failures cover F1 (U2), F2 (the absent-root window,
+both roots, the test-run arm under both bases, the doctor with a `claude-<uid>` on the RAM `/tmp`), F3 (the moved
+pane), F4 (U4), F6 (H2), F7 (four residue and slug cases), F8 (the cured line with its remedy, each kept FAIL, the
+decider), F9 (S3), F11 (P3) and F13 (R12). The cases that stay green there pin unchanged behaviour: a non-tmpfs box
+with `TMPDIR` set, and an explicit sweep root deciding alone.
+
+F10, one change at a time to the shipped code, each case run alone, then restored:
+
+| change | the case that went red | the other two |
+|---|---|---|
+| the sweep ignores the ask's exit status (`… \|\| true`) | the failed ask | green |
+| the sweep takes any non-empty answer (`/?*` to `?*`) | the relative root | green |
+| the spawn's link warning names another text | the link case | green |
+
+### Growth, this round
+
+Measured armed against the merge base: `ccd/ccd` +50 (+11 this round: F7's two roots, F3's moved pane) and with it the
+ccd program row, and `ccd/ccrc` +53 (+7: F1, F11, F8's remedy, F4). The F13 line keeps its comment on a line of its
+own, so it stays one code line. `ccd/ccrc`'s waiver now allows 53 with the round's reason. `ccd/ccd` has a new waiver
+under D-9667, `server/test/growth-waivers/D-9667-ccd-ccd.json`, which allows 50 and is the coordinator's to rule on.
+
+### Local runs, this round
+
+Through `ccrc test`, `--maxWorkers=2`, at the round's code:
+
+- `ccd-session-tmp`, `ccrc-svc-domain`, `doctor-setup-next`, `ccrc-uninstall`, `ccd-contexts`: green (34, 91, 19,
+  114 with 4 skipped, 15).
+- The tmp-sweep family (`tmp-sweep`, `-census-warn`, `-live`, `-mail`, `-output-cap`, `-retired`, `-test-runs`),
+  `ccd-collect-recycle-pins`, `disk-twins`: green.
+- `ccrc-doctor-core`, `-core-state`, `-core-auth`, `-graphify`, `-credentials-login`, `-private-node`,
+  `ccrc-settings-census`, `settings-defaults-census`, `macos-platform`, `install-e2e`, `ccd-launch-surface`,
+  `ccd-harness-integrity`, `ccd-child-reclaim-verb-tail`, `ccd-ws-slug-unique`, `ccd-ws-slug-git`, anchors, citations:
+  green.
+- `deviation-refs` (after `git fetch origin main`), `ccd-contexts`, `ccd-collect-recycle-pins`, every
+  `single-definition` suite: 66 files green.
+- `growth-check`, armed: 104 green.
+- The test type pass (`tsc -p test/tsconfig.tests.json`): no errors.
