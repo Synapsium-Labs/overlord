@@ -93,12 +93,17 @@ export const FLOWS_ENGINE_LANE = 'flows-engine';
  *  the worker's last production would have rung the first stall check sooner, and each time the worker went on producing;
  *  live, that clock sets the first check's time and nothing else. */
 export const STALL_PRODUCED_LANE = 'stall-produced';
+/** The unattended-step lane's row (coordinator unattended work design 2026-12-12 §6.6): in shadow the stall sweep records,
+ *  per ready step of a programme with a bound coordinator, the episode and the rung it would have done; live, the lane mails
+ *  the coordinator and, last, tells the operator. Gated until the live wave lifts it; its shadow record is its three tables
+ *  and the feed, so it has no log file. */
+export const STALL_UNATTENDED_LANE = 'stall-unattended';
 /** The lanes the Shadow lanes card has a row for, in the card's order. */
 export const LANE_ARM_LANES = [
   ROSTER_CARD_LANE, CONTINUITY_LANE, LAUNCH_PROFILE_LANE, ANCHOR_SLOT_LANE, APPROVAL_PARK_LANE, WORKING_IDLE_SLEEP_LANE, CAP_COUNTS_WORKING_LANE,
   INVARIANTS_LANE, KIT_LAUNCH_LANE, KIT_LAUNCH_WORKER_LANE, KIT_LAUNCH_PLAIN_LANE, KIT_LAUNCH_OVERLORD_LANE, KIT_GATEWAY_LANE,
   KIT_GATEWAY_OAUTH_LANE, ASK_CLASS_LANE, CAP_ADAPTIVE_LANE, TURN_REPORT_LANE, OVERLORD_RESEARCH_LANE, WORK_STATE_LANE,
-  FLOWS_ENGINE_LANE, STALL_PRODUCED_LANE,
+  FLOWS_ENGINE_LANE, STALL_PRODUCED_LANE, STALL_UNATTENDED_LANE,
 ] as const;
 /** The roles minted with a kit, each with its own row: the ONE table the mint (`kitRouteFor`) reads. */
 export const KIT_ROLE_LANES = {
@@ -144,6 +149,7 @@ export const LANE_ARM_SHADOW_LOGS: Readonly<Record<LaneArmLane, string | null>> 
   [WORK_STATE_LANE]: null,
   [FLOWS_ENGINE_LANE]: null,
   [STALL_PRODUCED_LANE]: null,
+  [STALL_UNATTENDED_LANE]: null,
 };
 /** The least a row's shadow record must hold before Live is taken, where a row has such a floor (Kit wave 15, Decision 4):
  *  the server counts it at the door (`flowsStore.ts#countShadowSends` for `flows-engine`, the shadow rows whose recorded
@@ -151,6 +157,9 @@ export const LANE_ARM_SHADOW_LOGS: Readonly<Record<LaneArmLane, string | null>> 
  *  threshold (review 4868 N3). A row absent here has no floor. */
 export const LANE_ARM_RECORD_MIN: Readonly<Partial<Record<LaneArmLane, number>>> = {
   [FLOWS_ENGINE_LANE]: 3,
+  // Counted in would-be mail digests, not sends (spec §6.6): the lane's floor lands with its row, so Live is refused from the
+  // first merge. The count and its refusal are U1-6's.
+  [STALL_UNATTENDED_LANE]: 20,
 };
 /** The kit rows' shared confirm line: a package whose bytes are not on the fleet box stops the launch (K14). */
 const kitPackageLine = (who: string, layer: string): string => `${who} whose kit names a package that is not on the fleet box `
@@ -514,6 +523,15 @@ export const LANE_ARM_TEXT = {
         + 'on sooner. Only the time of the first check moves; the later checks, the cap and the reclaim stay as they were. '
         + 'Setting this back to Shadow returns the first check to its old time.',
       gate: null,
+    },
+    [STALL_UNATTENDED_LANE]: {
+      legend: 'Unattended steps',
+      shadowNote: 'When a programme has a step that is ready and nothing is moving it, the stall watch starts an episode for it '
+        + 'and records, in its own tables and the feed, the mail it would have sent its coordinator and, last, what it would '
+        + 'have told you. Nothing is sent and nothing is pushed.',
+      liveNote: 'A coordinator that leaves a ready step alone is mailed about it, twice, and then you are told. A step '
+        + 'that a run is moving, a full fleet cap or a programme block holds is left alone.',
+      gate: 'This lane goes live once its delivery wave lands; until then it records in shadow.',
     },
     [TURN_REPORT_LANE]: {
       legend: 'Turn reports to coordinators',
