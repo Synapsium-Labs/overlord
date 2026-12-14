@@ -162,8 +162,8 @@ const epicHref = (k: string): string => `/programmes/prog-a/epics/${k}`;
 const readSignals = (): Promise<never> => new Promise<never>(() => {});
 let latest: ProgrammeRunsView | null = null;
 
-function Harness({ liveRuns, find }: { liveRuns: readonly RunSummary[]; find: FindReader }): ReactNode {
-  const v = useProgrammeRuns('prog-a', liveRuns, { programmes, find });
+function Harness({ liveRuns, find, slug = 'prog-a' }: { liveRuns: readonly RunSummary[]; find: FindReader; slug?: string }): ReactNode {
+  const v = useProgrammeRuns(slug, liveRuns, { programmes, find });
   latest = v;
   return (
     <>
@@ -236,6 +236,19 @@ function watchPresent(ids: readonly number[]): { missing: () => number[] } {
   watch.observe(document.body, { childList: true, subtree: true });
   observers.push(watch);
   return { missing: () => [...gone] };
+}
+/** Runs `update` outside `act`, as a fleet frame or a read's answer arrives, so React renders it through its scheduler and runs the
+ *  passive effects in a later task than the commit; then waits for `settled` to hold. */
+async function outsideAct(update: () => void, settled: () => void): Promise<void> {
+  const actEnv = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean };
+  const was = actEnv.IS_REACT_ACT_ENVIRONMENT;
+  actEnv.IS_REACT_ACT_ENVIRONMENT = false;
+  try {
+    update();
+    await waitFor(settled);
+  } finally {
+    actEnv.IS_REACT_ACT_ENVIRONMENT = was;
+  }
 }
 /** How many runs at the end of the hook's exposed runs are carried, not measured (0 when the hook says nothing of it). */
 const carriedOf = (v: ProgrammeRunsView): number => (v.closed.kind === 'ok' ? (v.closed as { carried?: number }).carried ?? 0 : 0);
@@ -1007,10 +1020,10 @@ async function startSixtyInFlight(): Promise<{ s: Started; stale: FindCall }> {
 
 describe('the focus hand-offs', () => {
   /** 50 held with a next page, 20 drawn; Show more pressed twice, so a page read waits for the second press (60 > 50). */
-  async function pressedTwice(focus: 'more' | 'outside'): Promise<{ s: Started; stale: FindCall }> {
+  async function pressedTwice(focus: 'more' | 'outside' | 'nothing'): Promise<{ s: Started; stale: FindCall }> {
     const s = await start(REFRESH, OLD.slice(0, 50), cursorAt(OLD[49]!));
     expect(drawnIds()).toEqual(OLD.slice(0, 20));
-    more().focus();
+    if (focus !== 'nothing') more().focus();
     fireEvent.click(more());
     expect(drawnIds()).toEqual(OLD.slice(0, 40));
     fireEvent.click(more());
@@ -1018,6 +1031,7 @@ describe('the focus hand-offs', () => {
     const stale = s.find.take();
     expect(stale.nextPage).toBe(true);
     if (focus === 'outside') document.querySelector<HTMLElement>('.outside')!.focus();
+    else if (focus === 'nothing') expect(document.activeElement, 'nothing is focused').toBe(document.body);
     else expect(document.activeElement).toBe(more());
     return { s, stale };
   }
@@ -1047,6 +1061,58 @@ describe('the focus hand-offs', () => {
     expect(drawnIds()).toEqual(OLD.slice(0, 30));
     expect(moreButton()).toBeNull();
     expect(document.activeElement).toBe(document.querySelector('.outside'));
+    expect(moreSaid()).toBe('');
+  });
+
+  it('F4 nothing focused (review 5900 F2): with nothing focused the same shrink leaves the focus on the page', async () => {
+    const { s } = await pressedTwice('nothing');
+    await s.reread();
+    await answerOk(s.find.take(), OLD.slice(0, 30), null);
+    await act(async () => {});
+    expect(drawnIds()).toEqual(OLD.slice(0, 30));
+    expect(moreButton()).toBeNull();
+    expect(document.activeElement, 'no focus was taken from nothing').toBe(document.body);
+    expect(moreSaid()).toBe('');
+  });
+
+  it('fallback no steal (review 5900 F2): a focus moved to another control between the commit that drops Show more and the press\'s settle stays there', async () => {
+    // Synthetic, as the early branch's case below: the first page lands outside `act`, so its passive effects run in a later task
+    // than its commit, and a mutation observer moves the focus on the microtask after the commit that removed Show more.
+    const { s } = await pressedTwice('more');
+    await s.reread();
+    const first = s.find.take();
+    expect(first.nextPage).toBe(false);
+    const outside = document.querySelector<HTMLElement>('.outside')!;
+    const at = { said: null as string | null, active: null as Element | null };
+    const mover = new MutationObserver(() => {
+      if (at.said === null && moreButton() === null) { at.said = moreSaid(); at.active = document.activeElement; outside.focus(); }
+    });
+    mover.observe(document.body, { childList: true, subtree: true });
+    observers.push(mover);
+    expect(moreSaid(), 'the press waits on its page').toBe(READING_MORE);
+    await outsideAct(
+      () => first.resolve({ ok: true, exact: null, runs: OLD.slice(0, 30).map(hit), reviewsOf: [], next: null }),
+      () => expect(moreSaid(), 'the press is settled').toBe(''),
+    );
+    expect(at, 'the move fell after Show more left the focus and before the press settled').toEqual({ said: READING_MORE, active: document.body });
+    expect(drawnIds()).toEqual(OLD.slice(0, 30));
+    expect(document.activeElement, 'the other control keeps the focus').toBe(outside);
+  });
+
+  it('early branch, nothing focused (review 5900 F2): a live run folds the list while a press waits: the focus stays on the page', async () => {
+    const find = fakeFind();
+    const view = render(<Harness liveRuns={NO_LIVE} find={find.read} />);
+    await answerOk(find.take(), OLD.slice(0, 50), cursorAt(OLD[49]!));
+    fireEvent.click(more());
+    fireEvent.click(more());
+    expect(find.pending()).toBe(1);
+    find.take();
+    expect(document.activeElement, 'nothing is focused').toBe(document.body);
+    expect(moreSaid()).toBe(READING_MORE);
+    await act(async () => { view.rerender(<Harness liveRuns={[live(300)]} find={find.read} />); });
+    await act(async () => {});
+    expect(document.querySelector('.prc-fold-body'), 'the fold is folded').toBeNull();
+    expect(document.activeElement, 'no focus was taken from nothing').toBe(document.body);
     expect(moreSaid()).toBe('');
   });
 
@@ -1092,28 +1158,183 @@ describe('the focus hand-offs', () => {
     find.take();
     expect(document.activeElement).toBe(more());
     const outside = document.querySelector<HTMLElement>('.outside')!;
-    let moved = false;
+    const at = { said: null as string | null, active: null as Element | null };
     const mover = new MutationObserver(() => {
-      if (!moved && document.querySelector('.prc-fold-body') === null) { moved = true; outside.focus(); }
+      if (at.said === null && document.querySelector('.prc-fold-body') === null) {
+        at.said = moreSaid();
+        at.active = document.activeElement;
+        outside.focus();
+      }
     });
     mover.observe(document.body, { childList: true, subtree: true });
     observers.push(mover);
     expect(moreSaid(), 'the press waits on its page').toBe(READING_MORE);
     const said = sayings();
-    const actEnv = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean };
-    const wasAct = actEnv.IS_REACT_ACT_ENVIRONMENT;
-    actEnv.IS_REACT_ACT_ENVIRONMENT = false;
-    try {
-      setLive([live(300)]);
-      // The reading status is emptied only by the press's settle (its early branch says nothing), so this waits for the settle.
-      await waitFor(() => expect(moreSaid(), 'the press is settled').toBe(''));
-    } finally {
-      actEnv.IS_REACT_ACT_ENVIRONMENT = wasAct;
-    }
-    expect(moved, 'the focus was moved in the gap').toBe(true);
+    // The reading status is emptied only by the press's settle (its early branch says nothing), so this waits for the settle.
+    await outsideAct(() => setLive([live(300)]), () => expect(moreSaid(), 'the press is settled').toBe(''));
+    // Recorded at the move, so a scheduler that ran the settle first would make this red rather than the case vacuous (review 5900).
+    expect(at, 'the move fell after Show more left the focus and before the press settled').toEqual({ said: READING_MORE, active: document.body });
     expect(document.querySelector('.prc-fold-body'), 'the fold is folded').toBeNull();
     expect(document.activeElement, 'the other control keeps the focus').toBe(outside);
     expect(moreSaid()).toBe('');
     expect(said).toEqual([]);
+  });
+});
+
+// REVIEW 5900 F1 AND F3: A PRESS THAT DREW CARRIED ROWS, SETTLED EARLY. 300 old closed runs, 120 drawn of 150 held; 25 runs leave
+// the live frame, and the reread's three pages leave 25 old runs carried below the 150 measured. Press 1 draws to 140; press 2
+// draws to 160, 10 of them carried, and waits on the page from run 276. That press then settles early, by a failed page or by
+// the fold closing. The base cuts a settled press back to the rows it measured (150). The rows a press drew stay on screen here,
+// but every paging decision reads the base's own count, so each action starts the read the base starts, at the same press. Each
+// case records, per action, the page reads it started and Show more's busy flag (PAGING, which must be the base's, measured by
+// running these cases on the base's product files) and the rows on screen and the status (SCREEN, which differ from the base's
+// by the 10 carried rows kept: the base's are in the comment beside each). Fix round 3's tip read run 226's page one press
+// earlier than the base in both cases.
+describe('review 5900: a press that drew carried rows and settled early pages as the base does', () => {
+  const OLD300 = range(400, 101);
+  const LEAVING = range(525, 501);
+  const LEAVE25: Trigger = { name: '25 runs leave the live frame', live: LEAVING.map(live), top: LEAVING };
+  const ALL = [...LEAVING, ...OLD300];
+
+  interface Step { readonly action: string; readonly reads: string; readonly busy: string; readonly drawn: number; readonly said: string }
+  async function carried(): Promise<{ s: Started; step: (action: string) => void; trace: Step[] }> {
+    const s = await start(LEAVE25, OLD300.slice(0, 50), cursorAt(OLD300[49]!));
+    for (let n = 0; n < 10 && drawnIds().length < 120; n++) {
+      fireEvent.click(more());
+      while (s.find.pending() > 0) await answerAsFind(s.find.take(), OLD300);
+    }
+    expect(drawnIds()).toEqual(OLD300.slice(0, 120));
+    await s.reread();
+    while (s.find.pending() > 0) await answerAsFind(s.find.take(), ALL);
+    expect(s.find.nextReads().slice(-2), 'the reread\'s auto-load read the pages from runs 376 and 326').toEqual([376, 326]);
+    expect(carriedOf(latest!), '25 old runs are carried below the 150 measured').toBe(25);
+    expect(drawnIds()).toEqual(ALL.slice(0, 120));
+    const trace: Step[] = [];
+    let seen = s.find.nextReads().length;
+    const step = (action: string): void => {
+      const reads = s.find.nextReads().slice(seen);
+      seen += reads.length;
+      trace.push({ action, reads: reads.length === 0 ? '-' : reads.join(','), busy: moreButton()?.getAttribute('aria-busy') ?? 'gone',
+        drawn: drawnIds().length, said: moreSaid() });
+    };
+    return { s, step, trace };
+  }
+  const paging = (trace: readonly Step[]): string[] => trace.map((t) => `${t.action}: reads ${t.reads}, busy ${t.busy}`);
+  const screenOf = (trace: readonly Step[]): string[] => trace.map((t) => `${t.action}: ${t.drawn} drawn, "${t.said}"`);
+  async function pressAndAnswer(s: Started, step: (action: string) => void, action: string): Promise<void> {
+    fireEvent.click(more());
+    await act(async () => {});
+    step(action);
+    while (s.find.pending() > 0) {
+      await answerAsFind(s.find.take(), ALL);
+      step(`${action}, its page lands`);
+    }
+  }
+
+  it('a failed page, then Try again: the next page is read at the press the base reads it', async () => {
+    const { s, step, trace } = await carried();
+    fireEvent.click(more());
+    await act(async () => {});
+    step('press 1');
+    fireEvent.click(more());
+    await act(async () => {});
+    step('press 2');
+    await answerFail(s.find.take());
+    step('its page fails');
+    fireEvent.click(document.querySelector<HTMLElement>('.prc-fold-body .prc-retry')!);
+    await act(async () => {});
+    step('Try again');
+    await answerAsFind(s.find.take(), ALL);
+    step('its page lands');
+    for (const n of [3, 4, 5]) await pressAndAnswer(s, step, `press ${n}`);
+    expect(paging(trace)).toEqual([
+      'press 1: reads -, busy false',
+      'press 2: reads 276, busy true',
+      'its page fails: reads -, busy false',
+      'Try again: reads 276, busy false',
+      'its page lands: reads -, busy false',
+      'press 3: reads -, busy false',
+      'press 4: reads -, busy false',
+      'press 5: reads 226, busy true',
+      'press 5, its page lands: reads -, busy false',
+    ]);
+    expect(screenOf(trace)).toEqual([
+      'press 1: 140 drawn, "20 more finished runs shown"', //                                  base: the same
+      'press 2: 160 drawn, "Reading more finished runs…"', //                                  base: 150
+      'its page fails: 160 drawn, "20 more finished runs shown"', //                           base: 150, "10 more"
+      'Try again: 160 drawn, "20 more finished runs shown"', //                                base: 150, "10 more"
+      'its page lands: 160 drawn, "20 more finished runs shown"', //                           base: 150, "10 more"
+      'press 3: 170 drawn, "10 more finished runs shown"', //                                  base: 170, "20 more"
+      'press 4: 190 drawn, "20 more finished runs shown"', //                                  base: the same
+      'press 5: 200 drawn, "Reading more finished runs…"', //                                  base: the same
+      'press 5, its page lands: 210 drawn, "10 more finished runs shown"', //                  base: the same
+    ]);
+  });
+
+  it('the fold closed while the press waits, its page landing, the fold opened: the next page is read at the press the base reads it', async () => {
+    const { s, step, trace } = await carried();
+    fireEvent.click(more());
+    await act(async () => {});
+    step('press 1');
+    fireEvent.click(more());
+    await act(async () => {});
+    step('press 2');
+    fireEvent.click(foldToggle());
+    await act(async () => {});
+    step('the fold is closed');
+    await answerAsFind(s.find.take(), ALL);
+    step('its page lands');
+    fireEvent.click(foldToggle());
+    await act(async () => {});
+    step('the fold is opened');
+    for (const n of [3, 4, 5]) await pressAndAnswer(s, step, `press ${n}`);
+    expect(paging(trace)).toEqual([
+      'press 1: reads -, busy false',
+      'press 2: reads 276, busy true',
+      'the fold is closed: reads -, busy gone',
+      'its page lands: reads -, busy gone',
+      'the fold is opened: reads -, busy false',
+      'press 3: reads -, busy false',
+      'press 4: reads -, busy false',
+      'press 5: reads 226, busy true',
+      'press 5, its page lands: reads -, busy false',
+    ]);
+    expect(screenOf(trace)).toEqual([
+      'press 1: 140 drawn, "20 more finished runs shown"', //                                  base: the same
+      'press 2: 160 drawn, "Reading more finished runs…"', //                                  base: 150
+      'the fold is closed: 0 drawn, ""', //                                                    base: the same
+      'its page lands: 0 drawn, ""', //                                                        base: the same
+      'the fold is opened: 160 drawn, ""', //                                                  base: 150
+      'press 3: 170 drawn, "10 more finished runs shown"', //                                  base: 170, "20 more"
+      'press 4: 190 drawn, "20 more finished runs shown"', //                                  base: the same
+      'press 5: 200 drawn, "Reading more finished runs…"', //                                  base: the same
+      'press 5, its page lands: 210 drawn, "10 more finished runs shown"', //                  base: the same
+    ]);
+  });
+});
+
+// REVIEW 5900 F2 (M5): the programme changes while a page read of the old one is out. The old page's answer, before or after the
+// new programme's first page, changes nothing of the new one: a page lands only on the read chain it was asked from.
+describe.each(['before', 'after'] as const)('a page of another programme, answered %s the new first page', (when) => {
+  it('lands on nothing', async () => {
+    const find = fakeFind();
+    const view = render(<Harness liveRuns={NO_LIVE} find={find.read} />);
+    await answerOk(find.take(), OLD.slice(0, 50), cursorAt(OLD[49]!));
+    fireEvent.click(more());
+    fireEvent.click(more());
+    const stale = find.take();
+    expect(stale.nextPage).toBe(true);
+    expect(stale.q.program).toBe('prog-a');
+    await act(async () => { view.rerender(<Harness liveRuns={NO_LIVE} find={find.read} slug="prog-b" />); });
+    const first = find.take();
+    expect(first.q.program).toBe('prog-b');
+    const B = range(900, 851);
+    if (when === 'before') await answerOk(stale, OLD.slice(50), null);
+    await answerOk(first, B, cursorAt(B[49]!));
+    if (when === 'after') await answerOk(stale, OLD.slice(50), null);
+    await act(async () => {});
+    expect(exposedIds(latest!), 'only the new programme\'s first page').toEqual(B);
+    expect(carriedOf(latest!)).toBe(0);
+    expect(latest!.closed.kind === 'ok' && latest!.closed.next, 'the new chain\'s cursor').toEqual(cursorAt(B[49]!));
   });
 });
