@@ -1050,8 +1050,7 @@ _svc_record_domain() {   # <domain>|none -> 0, or 1 when the record could not be
     none)
       _svc_session_type_to __line "user/$UID"
       for __f in "$HOME"/Library/LaunchAgents/app.ccrc.*.plist; do
-        [ -f "$__f" ] || continue
-        __all=""; IFS= read -r -d '' __all 2>/dev/null < "$__f" && :
+        [ -f "$__f" ] || continue; __all=""; IFS= read -r -d '' __all 2>/dev/null < "$__f" && :
         case "$__all" in *"$__line"*) return 0 ;; esac
       done
       rm -f "$HOME/.ccrc/launchd-domain" 2>/dev/null || return 1
@@ -1097,11 +1096,8 @@ _svc_desktop_refusal() {   # <domain> <plist> [<the job file the caller will rep
     __all=""; IFS= read -r -d '' __all 2>/dev/null < "$__f" && :
     case "$__all" in
       *"$__line"*) ;;
-      *) case "${__f##*/}" in   # the real verb per job kind (review 5936 F7)
-           app.ccrc.session.*.plist) __how="${__f##*/app.ccrc.session.}"; __how="ccd stop ${__how%.plist}" ;;
-           app.ccrc.ccrc.plist|app.ccrc.ccrc-agent.plist) __how="ccrc uninstall" ;;
-           *) __how="no command does, so delete $__f" ;;
-         esac
+      *) # the real verb per job kind (review 5936 F7): a session's job file goes with `ccd stop`, the console's and the agent's with an uninstall, the DuckDNS job's with nothing
+         __how="${__f##*/}"; case "$__how" in app.ccrc.session.*) __how="ccd stop ${__how#app.ccrc.session.}"; __how="${__how%.plist}" ;; app.ccrc.ccrc.plist|app.ccrc.ccrc-agent.plist) __how="ccrc uninstall" ;; *) __how="no command does, so delete $__f" ;; esac
          _SVC_REFUSED_WHY="$2 was not started in $1: $__f admits the desktop, and a desktop login would load it into gui/$UID while this box ran its jobs in $1. Log in at this Mac's desktop (launchd then loads that job in gui/$UID), or take that job file away: $__how"
          return "$_SVC_REFUSED" ;;
     esac
@@ -27843,11 +27839,8 @@ _upd_restore_arm3() {
       || echo "update: arm 3: systemctl --user daemon-reload failed — systemd may still hold the new unit definitions"
     _svc_restart "$main" || rrc=$?
   fi
-  if [ "$rrc" -eq "$_SVC_REFUSED" ]; then
-    # The refusal's reason is the whole story: no job is loaded, so a kickstart hint would name nothing to restart.
-    echo "update: arm 3: $main was not restarted (rc $rrc): $_SVC_REFUSED_WHY"
-    note=" (restart of $main refused)"
-  elif [ "$rrc" -ne 0 ]; then
+  [ "$rrc" -ne "$_SVC_REFUSED" ] || echo "update: arm 3: $main was not started again (nothing is loaded to restart): $_SVC_REFUSED_WHY"
+  if [ "$rrc" -ne 0 ]; then
     echo "update: arm 3: restarting $main failed (rc $rrc) — the copied-back files are in place, but $main may still run the new build: $(_svc_restart_hint "$main")"
     note=" (restart of $main failed)"
   fi
