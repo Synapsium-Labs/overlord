@@ -19,7 +19,7 @@ import {
 import { TESTBOX_PARITY_REQUIRED_SENTENCE, type BoxSettingRow, type NodeWire } from '../../../shared/api';
 import type { TestboxEventRow } from '../../../shared/api';
 import { isTestboxName, isVitestProgram, parseRepoRow } from '../../../shared/testbox';
-import type { BuildLoginRefusal } from '../../../shared/claudeBuildTrust';
+import type { BuildLoginRefusal, BuildLoginRefusalTry } from '../../../shared/claudeBuildTrust';
 import { boxSettingsOf } from './boxSettingsWords';
 
 /** The preflight's one code that carries a corrected access line (`fixLine`), spelled once. */
@@ -541,12 +541,14 @@ export const TESTBOX_MANAGE_TEXT = {
 
 /** What blocks the connected card, in the order they win: a changed host key (C9), a lost access key or a failed act, then a
  *  refused login the capture lane's copy met, by its word: a lost access key, a changed host key, or no pinned host key
- *  (`host-key-unknown`, overlord wave 197). */
+ *  (`host-key-unknown`, overlord wave 197). `source` names the one instance a block stands for (overlord wave 197, fix round
+ *  2 F1): `status` for the host key the status reads changed, `act:<id>` for the act the status names, and `try:<build>@<stamp>`
+ *  for the build list's try. A remedy the operator carries out clears the instances it was carried out against, and no other. */
 export type TestboxBlocked =
-  | { readonly kind: 'host-key' }
-  | { readonly kind: 'host-key-unknown' }
-  | { readonly kind: 'access' }
-  | { readonly kind: 'failed'; readonly sub: TestboxAdminSub; readonly phase: string | null; readonly code: string | null };
+  | { readonly kind: 'host-key'; readonly source: string }
+  | { readonly kind: 'host-key-unknown'; readonly source: string }
+  | { readonly kind: 'access'; readonly source: string }
+  | { readonly kind: 'failed'; readonly source: string; readonly sub: TestboxAdminSub; readonly phase: string | null; readonly code: string | null };
 
 /** The act subs whose failure the connected card shows as a blocked line (connect and parity belong to the flow). */
 const FAILURE_SUBS: ReadonlySet<string> = new Set(['repair', 'apply-release', 'settings-box', 'settings-fleet', 'disconnect']);
@@ -554,24 +556,46 @@ const ACCESS_CODES: ReadonlySet<string> = new Set(['no-access-key', 'auth-refuse
 
 /** The block each refused login shows, the remedy its word names (overlord wave 197, fix round 1 F4): the access line again,
  *  the new fingerprint to confirm, or the fingerprint to pin. */
-const LOGIN_REFUSAL_BLOCK: Readonly<Record<BuildLoginRefusal, TestboxBlocked>> = {
-  'admin-login-refused': { kind: 'access' }, 'admin-host-key-changed': { kind: 'host-key' }, 'admin-host-key-unknown': { kind: 'host-key-unknown' },
+const LOGIN_REFUSAL_BLOCK: Readonly<Record<BuildLoginRefusal, 'access' | 'host-key' | 'host-key-unknown'>> = {
+  'admin-login-refused': 'access', 'admin-host-key-changed': 'host-key', 'admin-host-key-unknown': 'host-key-unknown',
 };
+
+/** The instance a refused login's block stands for: the try that met it, by its build and stamp. */
+const loginTrySource = (r: BuildLoginRefusalTry): string => `try:${r.build}@${r.at}`;
 
 /** One blocked line for a status, or null: read from the status the verb wrote, never inferred. `loginRefusal` is the one fact
  *  read from elsewhere (overlord wave 197): the build list's newest try, whose copy the box refused at the admin lane's login,
- *  and which way. That copy records no act, so it blocks with the remedy its word names. It sits below a changed host key and
- *  a failed act of the card's own (repair, apply-release, settings, disconnect, or any act the box refused at its login), so a
- *  failure the status names still shows (review 5921 F6), and above nothing else; it never shows over a running act. */
-export function blockedOf(status: TestboxAdminStatus, loginRefusal: BuildLoginRefusal | null = null): TestboxBlocked | null {
-  if (status.hostKey === 'changed') return { kind: 'host-key' };
+ *  which way, and when. That copy records no act, so it blocks with the remedy its word names. It sits below a changed host key
+ *  and a failed act of the card's own (repair, apply-release, settings, disconnect, or any act the box refused at its login), so
+ *  a failure the status names still shows (review 5921 F6), and above nothing else; it never shows over a running act. */
+export function blockedOf(status: TestboxAdminStatus, loginRefusal: BuildLoginRefusalTry | null = null): TestboxBlocked | null {
+  if (status.hostKey === 'changed') return { kind: 'host-key', source: 'status' };
   const act = status.act;
   if (act !== null && act.outcome === 'failed') {
-    if (act.code !== null && ACCESS_CODES.has(act.code)) return { kind: 'access' };
-    if (FAILURE_SUBS.has(act.sub)) return { kind: 'failed', sub: act.sub, phase: act.phase, code: act.code };
+    if (act.code !== null && ACCESS_CODES.has(act.code)) return { kind: 'access', source: `act:${act.id}` };
+    if (FAILURE_SUBS.has(act.sub)) return { kind: 'failed', source: `act:${act.id}`, sub: act.sub, phase: act.phase, code: act.code };
   }
   if (loginRefusal === null || act?.outcome === 'running') return null;
-  return LOGIN_REFUSAL_BLOCK[loginRefusal];
+  return { kind: LOGIN_REFUSAL_BLOCK[loginRefusal.word], source: loginTrySource(loginRefusal) };
+}
+
+/** The instances a remedy clears (overlord wave 197, fix round 2 F1): the block the card showed when the operator carried it out,
+ *  and the build list's try standing then, which a failed act may have hidden. Recorded when the remedy passes. */
+export function remedyClears(shown: TestboxBlocked | null, loginRefusal: BuildLoginRefusalTry | null): readonly string[] {
+  return [...(shown === null ? [] : [shown.source]), ...(loginRefusal === null ? [] : [loginTrySource(loginRefusal)])];
+}
+
+/** The block the card shows once the operator's remedies are counted (overlord wave 197, fix round 2 F1): a passed Check clears
+ *  the access block it was carried out against (`checked`), and a confirmed fingerprint, once the status reads the key pinned,
+ *  the host key block it was confirmed against (`confirmed`). Each clears those instances alone, so a later failed act or a
+ *  newer try (another word, build or stamp) blocks again, while the card stays mounted. */
+export function blockAfterRemedies(
+  raw: TestboxBlocked | null, checked: readonly string[], confirmed: readonly string[], pinned: boolean,
+): TestboxBlocked | null {
+  if (raw === null) return null;
+  if (raw.kind === 'access' && checked.includes(raw.source)) return null;
+  if ((raw.kind === 'host-key' || raw.kind === 'host-key-unknown') && pinned && confirmed.includes(raw.source)) return null;
+  return raw;
 }
 
 /** A setting row as the settings panel shows it: the text, and the value the input starts from. A value the card was never

@@ -28,8 +28,10 @@
 // again. WHEN is `shared/claudeBuildTrust.ts#captureNextAct`'s decision, read after each act; this file only carries it out,
 // and no adapter sequences two ops. A copy the box refused at the lane's own login (a `BuildLoginRefusal` word, overlord wave
 // 197) is the operator's to clear on the Test box card: each pass, and again once its try is recorded, the lane raises ONE
-// Waiting on you item for it while none is open, and settles it only on a pass whose copy placed the build and whose capture
-// then went out, which only that pass's own acts show (`coord/captureLoginItem.ts` decides).
+// Waiting on you item for its word while none naming that word is open. It settles an item two ways: as proved, on a pass
+// whose copy placed the build and whose capture then went out, which only that pass's own acts show; and as changed, at
+// either call, the pass's head included, when the newest try names another refusal, whose own item it then raises
+// (`coord/captureLoginItem.ts` decides).
 //
 // NO VERDICT IS NOT A FAILURE. A box that is not there, a runner that is not built, a throw or an answer off its shape keeps
 // the build `queued`, its retry clock stamped, so it is tried again after the spacing. ONLY A JOB THAT WENT OUT IS AN
@@ -320,7 +322,9 @@ export class BuildCaptureLane {
   /** The refused test box login's item (overlord wave 197): L1's `captureLoginItemMoves` decides from the newest try at a build a
    *  session runs and, once a try is recorded, from the pass's own acts (`steps`; null at the pass's head), and this settles and
    *  raises what it names, with no await between the read and the raise. A move that is refused (the item moved meanwhile) is
-   *  left; a raise or a read that throws is logged, and a later pass retries it. */
+   *  left. A throw is logged: a raise or a changed-refusal settle is decided again from the record by a later pass, but a proof
+   *  lives only in this pass's acts, so an item it would have settled stays open until another pass proves the login (the
+   *  note's known limit). */
   private loginItem(
     coord: NonNullable<BuildCaptureLaneDeps['coord']>, records: readonly ClaudeBuildRecord[], versions: readonly (string | null)[],
     steps: readonly CapturePassStep[] | null, at: number,
@@ -331,7 +335,7 @@ export class BuildCaptureLane {
       for (const s of moves.settle) coord.moveItem(s.id, 'settle', 'ccrc', { note: s.note }, at, { programmeHasOpenRun: false });
       if (moves.raise !== null) coord.raiseItem(moves.raise, at, 'ccrc');
     } catch (err) {
-      console.warn(`ccrc-server: build capture: the refused-login item was not moved (${err instanceof Error ? err.message : String(err)}) — the next pass retries`);
+      console.warn(`ccrc-server: build capture: the refused-login item was not moved (${err instanceof Error ? err.message : String(err)}) — a later pass decides again from the record`);
     }
   }
 

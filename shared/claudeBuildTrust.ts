@@ -300,8 +300,18 @@ function newestTry(records: readonly ClaudeBuildRecord[], versions: readonly (st
  *  (`server/src/coord/captureLoginItem.ts`). It never says the login works again: only a pass that copied a build says that
  *  ({@link captureLoginProved}). */
 export function captureLoginRefusal(records: readonly ClaudeBuildRecord[], versions: readonly (string | null)[]): BuildLoginRefusal | null {
-  const w = captureBlockedBy(records, versions);
-  return isBuildLoginRefusal(w) ? w : null;
+  return captureLoginRefusalTry(records, versions)?.word ?? null;
+}
+
+/** A refused login and the try that met it: the word, the build and the try's stamp. */
+export interface BuildLoginRefusalTry { readonly word: BuildLoginRefusal; readonly build: string; readonly at: number }
+
+/** {@link captureLoginRefusal}'s reading with the try that met it (overlord wave 197, fix round 2 F1). The Test box card
+ *  clears a refusal once the operator carries out its remedy, and the word alone cannot tell a later refusal from the one
+ *  just cleared: the build and the stamp can. */
+export function captureLoginRefusalTry(records: readonly ClaudeBuildRecord[], versions: readonly (string | null)[]): BuildLoginRefusalTry | null {
+  const r = newestTry(records, versions);
+  return r === null || r.lastAttemptAt === null || !isBuildLoginRefusal(r.notSent) ? null : { word: r.notSent, build: r.build, at: r.lastAttemptAt };
 }
 
 /** Whether one pass's acts prove the box lets the admin lane in (overlord wave 197, fix round 1 F1): the copy placed the build

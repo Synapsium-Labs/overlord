@@ -3,7 +3,7 @@
 // replay output and Capture again, and the write is held at the fetch: `{build}` and nothing else, the answer installed.
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
-import type { ClaudeBuildRecord } from '../../../shared/claudeBuildTrust';
+import type { BuildLoginRefusalTry, ClaudeBuildRecord } from '../../../shared/claudeBuildTrust';
 import { TESTBOX_BUILDS_TEXT, TestBoxBuilds, buildVerdict } from './TestBoxBuilds';
 import { TESTBOX_UNANSWERED } from './testboxFailure';
 
@@ -286,7 +286,7 @@ describe('the build list (D-8289)', () => {
     const records = [rec('2.1.345', { lastAttemptAt: 5, notSent: 'admin-login-refused' }), rec('2.1.346', { attempts: 1, fails: 1 })];
     stub(() => json({ ok: true, claudeBuilds: records }));
     const seen: (string | null)[] = [];
-    render(<TestBoxBuilds band="laptop" versions={['2.1.346']} onBlocked={(w) => seen.push(w)} />);
+    render(<TestBoxBuilds band="laptop" versions={['2.1.346']} onLoginRefusal={(r) => seen.push(r?.word ?? null)} />);
     await settle();
     expect(document.querySelector('[data-testbox="builds-blocked"]')).toBeNull();
     expect(seen.at(-1), 'the section hears no refusal, so the card shows no block').toBeNull();
@@ -302,13 +302,29 @@ describe('the build list (D-8289)', () => {
     stub((url) => (url.endsWith('/capture')
       ? json({ ok: true, claudeBuilds: [rec('2.1.346', { lastAttemptAt: 99, attempts: 1 }), rec('2.1.321', { attempts: 1 })] })
       : json({ ok: true, claudeBuilds: [rec('2.1.346', { lastAttemptAt: 9, notSent: 'admin-login-refused' }), failed] })));
-    const seen: (string | null)[] = [];
-    render(<TestBoxBuilds band="laptop" versions={RUN} onBlocked={(w) => seen.push(w)} />);
+    const seen: (BuildLoginRefusalTry | null)[] = [];
+    render(<TestBoxBuilds band="laptop" versions={RUN} onLoginRefusal={(r) => seen.push(r)} />);
     await settle();
-    expect(seen.at(-1)).toBe('admin-login-refused');
+    expect(seen.at(-1), 'the try rides with the word (fix round 2 F1)').toEqual({ word: 'admin-login-refused', build: '2.1.346', at: 9 });
     fireEvent.click(within(rowOf('2.1.321')).getByRole('button', { name: T.again }));
     await settle();
     expect(seen.at(-1)).toBeNull();
-    expect(seen.filter((w) => w === 'admin-login-refused'), 'said once per change, not once per render').toHaveLength(1);
+    expect(seen.filter((r) => r !== null), 'said once per change, not once per render').toHaveLength(1);
+  });
+
+  it('a newer try refused the same way is said again, with its own stamp (fix round 2 F1)', async () => {
+    const failed = rec('2.1.321', { capture: 'fail', attempts: 1, verdictAt: 1, fails: 3, output: 'replay: 1 failed' });
+    const refusedAt = (at: number): ClaudeBuildRecord => rec('2.1.346', { lastAttemptAt: at, notSent: 'admin-login-refused' });
+    stub((url) => json({ ok: true, claudeBuilds: url.endsWith('/capture') ? [refusedAt(20), failed] : [refusedAt(9), failed] }));
+    const seen: (BuildLoginRefusalTry | null)[] = [];
+    const hear = (r: BuildLoginRefusalTry | null): void => { seen.push(r); };
+    const view = render(<TestBoxBuilds band="laptop" versions={RUN} onLoginRefusal={hear} />);
+    await settle();
+    view.rerender(<TestBoxBuilds band="laptop" versions={RUN} onLoginRefusal={hear} />);
+    await settle();
+    expect(seen.filter((r) => r !== null).map((r) => r!.at), 'a render of the same try says nothing new').toEqual([9]);
+    fireEvent.click(within(rowOf('2.1.321')).getByRole('button', { name: T.again }));
+    await settle();
+    expect(seen.at(-1)).toEqual({ word: 'admin-login-refused', build: '2.1.346', at: 20 });
   });
 });

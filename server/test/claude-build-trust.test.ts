@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest';
 import {
   BUILD_CAPTURE_FAIL_CEILING, BUILD_CAPTURE_NOT_SENT_MAP, BUILD_CAPTURE_OUTPUT_MAX, BUILD_CAPTURE_RETRY_MS, BUILD_LOGIN_REFUSALS,
   BUILD_UNTRUSTED_REASONS, CAPTURE_RUNNER_RETRY_MS, CAPTURE_RUNNER_REVISION, buildTrustOf, buildUntrustedSentence, captureBlockedBy,
-  captureGivenUp, captureLoginProved, captureLoginRefusal, captureNextAct, captureRetryAfterMs, captureRunnerLine, captureRunnerRevisionOf,
+  captureGivenUp, captureLoginProved, captureLoginRefusal, captureLoginRefusalTry, captureNextAct, captureRetryAfterMs, captureRunnerLine, captureRunnerRevisionOf,
   captureStandingOf, capturesToRetry, isBuildLoginRefusal,
   capturesToRetryForRunner, captureTryOf, givenUpToTell, nextCaptureJob,
   readBuildCaptureResult, readClaudeBuildRecords, unrecordedBuilds, type CapturePassStep, type ClaudeBuildRecord,
@@ -344,6 +344,14 @@ describe('captureLoginRefusal and captureLoginProved: does the box let the admin
     for (const w of BUILD_LOGIN_REFUSALS) expect(captureLoginRefusal([tried(w)], RUN), w).toBe(w);
     expect(captureLoginRefusal([tried('admin-host-key-unknown', 9), rec('2.1.339', { lastAttemptAt: 5, attempts: 1 })], RUN), 'the newest try wins')
       .toBe('admin-host-key-unknown');
+  });
+  it('the try that met it rides with the word: its build and stamp tell a later refusal from one the card just cleared (fix round 2 F1)', () => {
+    expect(captureLoginRefusalTry([tried('admin-login-refused', 5)], RUN)).toEqual({ word: 'admin-login-refused', build: '2.1.341', at: 5 });
+    expect(captureLoginRefusalTry([tried('admin-login-refused', 5), rec('2.1.339', { lastAttemptAt: 9, notSent: 'admin-login-refused' })], RUN),
+      'the same word at a newer try is another refusal').toEqual({ word: 'admin-login-refused', build: '2.1.339', at: 9 });
+    expect(captureLoginRefusalTry([tried(null)], RUN), 'a sent try').toBeNull();
+    expect(captureLoginRefusalTry([tried('copy-failed')], RUN), 'another word').toBeNull();
+    expect(captureLoginRefusalTry([tried('admin-login-refused')], ['2.1.346']), 'a build no session runs').toBeNull();
   });
   it('a sent try is no refusal, and proves nothing either: the box may have held the build (fix round 1 F1)', () => {
     expect(captureLoginRefusal([tried(null)], RUN)).toBeNull();

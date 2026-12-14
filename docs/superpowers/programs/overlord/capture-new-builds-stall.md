@@ -123,10 +123,10 @@ red-first: the first run of the new and changed server tests failed in five file
 | `server/src/testboxBuildCopy.ts` | The copy adapter maps the admin lane's `auth-refused`, `host-key-changed` and `host-key-unknown` each to its own word, not `copy-failed`, so the reason stays on the row. Its log line still prints the lane's own code beside the recorded word. |
 | `server/src/coord/schema.ts` | Migration 173 rebuilds `claude_builds`, as entry 124 did, so the `notSent` CHECK admits the three words (twelve in all). Every row is copied as it stands. |
 | `shared/ledgers.ts`, `server/src/coord/askClass.ts` | A new item action, `testbox-login-refused`, carrying the refusal's word, read by `parseItemAction` (an unknown word reads as no action), in class O4. |
-| `server/src/coord/captureLoginItem.ts` (new) | The item's decider (L1, pure), beside the untrusted-build item. It settles every open item, with a note, on a pass whose steps show a copy that placed a build and then the send; nothing else settles one. Otherwise it reads the refusal: it raises one item while none names that refusal, and settles an open item that names another, with a note saying a new item names what to do. No refusal, or an unread list, moves nothing. The item is a `do`, needed `soon` (no push), on the Overlord's programme. Its words name the remedy of its refusal on the Test box card (the access line and Check, or the fingerprint and Confirm) and the reconnect, and no host, address or key. They say it stays open until a later copy reaches the box. |
-| `server/src/buildCaptureLane.ts` | The lane moves the item at the head of each pass, where it can only raise, and again right after it records a try, from a fresh read and with the pass's steps, so the item is raised in the pass the refusal happens and settled in the pass a copy gets through. It reads the newest try among the builds its tick's sessions run, the builds it sends. It raises and settles through `CoordStore`'s `raiseItem` and `moveItem`, the untrusted-build item's own calls. |
+| `server/src/coord/captureLoginItem.ts` (new) | The item's decider (L1, pure), beside the untrusted-build item. It settles every open item as proved, with a note, on a pass whose steps show a copy that placed a build and then the send; nothing else settles one as proved. Otherwise it reads the refusal: it raises one item while none names that refusal, and settles an open item that names another, with a note saying a new item names what to do. No refusal, or an unread list, moves nothing. The item is a `do`, needed `soon` (no push), on the Overlord's programme. Its words name the remedy of its refusal on the Test box card (the access line and Check, or the fingerprint and Confirm) and the reconnect, and no host, address or key. They say it stays open until a later copy reaches the box. |
+| `server/src/buildCaptureLane.ts` | The lane moves the item at the head of each pass, where it has no steps, so it never settles an item as proved but does raise one and settle one whose refusal the newest try no longer names, and again right after it records a try, from a fresh read and with the pass's steps, so the item is raised in the pass the refusal happens and settled in the pass a copy gets through. It reads the newest try among the builds its tick's sessions run, the builds it sends. It raises and settles through `CoordStore`'s `raiseItem` and `moveItem`, the untrusted-build item's own calls. |
 | `pwa/src/fleet/TestBoxBuilds.tsx` | A row says it was not sent and why, in its own words for each refusal. The queue's line names the refusal and the remedy on the card, and never says ccrc tries again within the hour. The list reads the newest try among the fleet's builds and tells its section the newest not-sent word. |
-| `pwa/src/fleet/TestBoxSection.tsx`, `TestBoxManage.tsx`, `testboxAdminWords.ts` | The section hands the list the fleet store's session builds, and hands a refused login's word to the connected card. `blockedOf` shows the block of that word's remedy: the access block for `admin-login-refused`; the host-key block, with the new fingerprint to confirm, for `admin-host-key-changed`; and a new `host-key-unknown` block, with the fingerprint to confirm, for `admin-host-key-unknown`. It sits below a changed host key in the status and below a failed act of the card's own, and never shows over a running act. The copy records no admin act, so before this the card never showed a block for it. A passed Check clears the access block, and a confirmed fingerprint, once the status reads it pinned, clears either host-key block. |
+| `pwa/src/fleet/TestBoxSection.tsx`, `TestBoxManage.tsx`, `testboxAdminWords.ts` | The section hands the list the fleet store's session builds, and hands a refused login's word to the connected card. `blockedOf` shows the block of that word's remedy: the access block for `admin-login-refused`; the host-key block, with the new fingerprint to confirm, for `admin-host-key-changed`; and a new `host-key-unknown` block, with the fingerprint to confirm, for `admin-host-key-unknown`. It sits below a changed host key in the status and below a failed act of the card's own, and never shows over a running act. The copy records no admin act, so before this the card never showed a block for it. A passed Check clears the access block, and a confirmed fingerprint, once the status reads it pinned, clears either host-key block: each the instances it was carried out against, so a later refusal blocks again (fix round 2, section 2.2). |
 
 ### 2.1 Fix round 1 (review 5921)
 
@@ -134,7 +134,7 @@ The review found seven things; the coordinator ruled F1 and F4 by call 5422 and 
 
 | Finding | What changed |
 |---|---|
-| F1: a plain send settled the item | The item settles only on a pass whose steps show the admin lane worked: a copy that placed a build, then the send (`captureLoginProved`). The head of the pass passes no steps, so it never settles. A send of a build the box already holds settles nothing. |
+| F1: a plain send settled the item | The item settles only on a pass whose steps show the admin lane worked: a copy that placed a build, then the send (`captureLoginProved`). The head of the pass passes no steps, so it never settles an item as proved; it does settle an item whose refusal the newest try no longer names, as a changed refusal, and raises one for the new word (corrected in fix round 2). A send of a build the box already holds settles nothing. |
 | F2: the standing read a row nobody tries | The newest try is read among the builds a session runs, which the server's queue sends (`versions`, from its tick) and the console reads from the fleet store's sessions, the same field. Keeping the try's stamp on a requeue was set aside: the console promises Capture again sends the build on the next pass, and a kept stamp would hold it for the retry interval. |
 | F3: no card case for a running act | A card case with a refusal and a running act expects no block. |
 | F4: the adapter narrowed three refusals to one | Three stored words, each with its own remedy in the item, the queue's line and the card (table above). `host-key-unknown` is told to confirm the fingerprint, never to re-place the access line. |
@@ -168,6 +168,26 @@ its slot by index since #4845.
 The entry is migration 173. It was 172 until #4845 took that slot for the plan act record; the absorb of main moved it
 mechanically, as review 5921's answer 2 says: the entry and its rebuild table's name, the two version pins in `coord-db`,
 the limit-samples offset (48) and their comments.
+
+### 2.2 Fix round 2 (review 5934)
+
+The review confirmed one finding and three minor ones; the coordinator ruled them by call 5441.
+
+| Finding | What changed |
+|---|---|
+| F1: the card's remedies were latches that never reset | A passed Check and a confirmed fingerprint each record the instances they were carried out against (`remedyClears`): the block the card showed and the build list's try standing then. Every block names its instance (`blockedOf`'s `source`): `act:<id>` for the act the status names, `try:<build>@<stamp>` for the list's try, `status` for a host key the status reads changed. `blockAfterRemedies` hides a block only when its instance is one its remedy cleared, so a later failed act, or a newer try of the same word, blocks again while the card stays mounted. The try reaches the card whole: `captureLoginRefusalTry` reads the word with the try's build and stamp, and the list hands that to the section once per try. The older `accessChecked` latch, from before this branch, now works the same way, and its act-failure case still passes. |
+| F2: "the head of the pass never settles" | The note (section 2 and F1 above) and the lane's header now say what the code does. The pass's head never settles an item as proved, but it does settle one whose refusal the newest try no longer names, as changed, and raises one for the new word. The lane's comment on a throw now says that a raise or a changed-refusal settle is decided again by a later pass, but a proof lost with its pass leaves the item open (review R2). |
+| F3: a stale refusal at a build a session still runs | Named in section 5. No code change. |
+| F4: the fleet-side runner verdicts | Accepted: they rest on this worker's own run (section 1.2). |
+
+New cases, each red without its guard: a second access refusal after a passed Check; a later failed act refused at the
+login after a passed Check; a second host-key refusal after a confirmed fingerprint; a passed Check clearing the list's
+refusal that a failed act stood over, but not a newer one; the list saying a newer try of the same word again; and the
+shared reader's try (word, build and stamp). Mutants, each measured red and then restored: the settle rule loosened to any
+send (3 failed, one in each of the item's three server files); the newest-try read without the fleet's builds (5 server
+and 1 console); the copy adapter without its `host-key-unknown` mapping (1); the block decider without its running-act
+clause (1); the access remedy clearing every access block (2); the host-key remedy clearing every host-key block (1); and
+the remedy not recording the list's try (1).
 
 ## 3. What the operator does, and what follows
 
@@ -211,8 +231,16 @@ By slug; none needed a number.
 - **Dismissing the item while the login is still refused** raises a new one on the next pass (review 5921 F7), as the
   temp-cleanup stop's item does.
 - **The card reads the refusal from the queue's newest try.** After the operator's Check passes, or a fingerprint is
-  confirmed, the build list still names the refusal until the queue's next try of that build. A card mounted again before
-  then shows the block again, until that try gets through.
+  confirmed, the card clears the refusal it was carried out against, by its try (build and stamp), while it stays mounted;
+  a later refusal, the same word at a newer try included, blocks again (fix round 2 F1). The build list still names the
+  cleared refusal until the queue's next try of that build, so a card mounted again before then shows the block again,
+  until that try gets through.
+- **A stale refusal at a build a session still runs can be the newest try again** (review 5934 F3). Build Y's copy is
+  refused at the login; the login is fixed; build X is copied and sent, and the item settles on that proof; then the operator
+  taps Capture again on X before Y's retry interval has passed. The requeue clears X's try, so Y's old refusal is the newest
+  try again: the console names it, a newly mounted card blocks on it, and the next pass's head raises a stray item. That
+  pass sends X, which the box now holds, with no copy, so nothing settles the item until Y's next try copies it, at most one
+  retry interval later. Keeping the try's stamp on a requeue would close this, and section 2.1 F2 sets that aside.
 - **An older server after a rollback** opens the rebuilt table under rule 3 of `db.ts`. It reads each new word as no
   reason, and every word it writes is still allowed. Its item parser does not know the new action and reads it as none, so
   the item stands as a plain item with nothing to settle it by itself.

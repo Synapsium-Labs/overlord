@@ -7,6 +7,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { DESK_QUERY } from '@overlord/ui';
 import { TESTBOX_ADMIN_CODE_SENTENCE, TESTBOX_ADMIN_PHASES, type TestboxAdminStatus } from '../../../shared/testbox-admin';
 import type { BoxSettingRow, FleetSession } from '../../../shared/api';
+import type { BuildLoginRefusal, BuildLoginRefusalTry } from '../../../shared/claudeBuildTrust';
 import { TESTBOX_PROTO, type StatusAnswer } from '../../../shared/testbox';
 import type { StepUpDeps } from '../accounts/useStepUp';
 import { SETTINGS_CARDS } from './settingsText';
@@ -892,11 +893,13 @@ describe('blocked: one line and the one control that resolves it', () => {
   // card said nothing while every new build waited. The build list tells the section which refusal it met, and the card shows
   // the remedy that word names (fix round 1 F4).
   const okAct = actState({ sub: 'repair', outcome: 'ok', code: null, phase: null });
+  // The build list's try: its word, and the build and stamp that tell it from another refusal of the same word (fix round 2 F1).
+  const loginTry = (word: BuildLoginRefusal, at = 9): BuildLoginRefusalTry => ({ word, build: '2.1.346', at });
   it('a login the capture lane\'s copy was refused at shows the access line with no failed act, and a passed check clears it', async () => {
     const f = fakeFleet(connected({ act: okAct }));
     f.box.on.key = () => ({ result: { line: LINE } });
     f.box.on.preflight = () => ({ result: { pass: true, checks: [{ check: 'os', ok: true, code: null }] } });
-    await mount({ loginRefusal: 'admin-login-refused' });
+    await mount({ loginRefusal: loginTry('admin-login-refused') });
     expect(q('[data-blocked="access"]')!.textContent).toContain(T.blockedAccess);
     typeIn(manage().querySelector<HTMLInputElement>('[data-blocked="access"] input')!, ADDRESS);
     await press(q('[data-testbox="show-access"]'));
@@ -912,26 +915,26 @@ describe('blocked: one line and the one control that resolves it', () => {
     expect(q('[data-blocked]')).toBeNull();
     cleanup();
     fakeFleet(connected({ hostKey: 'changed', act: null }));
-    await mount({ loginRefusal: 'admin-login-refused' });
+    await mount({ loginRefusal: loginTry('admin-login-refused') });
     expect(q('[data-blocked="host-key"]')).not.toBeNull();
   });
 
   it('never over a running act (review 5921 F3): the refusal waits until the act ends', async () => {
     fakeFleet(connected({ act: actState({ sub: 'repair', outcome: 'running' }) }));
-    await mount({ loginRefusal: 'admin-login-refused', runningPollMs: 60_000 });
+    await mount({ loginRefusal: loginTry('admin-login-refused'), runningPollMs: 60_000 });
     expect(q('[data-blocked]')).toBeNull();
   });
 
   it('a failed act of the card\'s own still shows its failure, not the refusal (review 5921 F6)', async () => {
     fakeFleet(connected({ act: actState({ sub: 'repair', outcome: 'failed', code: 'copy-failed', phase: 'copy' }) }));
-    await mount({ loginRefusal: 'admin-login-refused' });
+    await mount({ loginRefusal: loginTry('admin-login-refused') });
     expect(q('[data-blocked="failed"]')).not.toBeNull();
     expect(q('[data-blocked="access"]')).toBeNull();
   });
 
   it('a host key the box changed shows the new fingerprint to confirm, though the status still reads it pinned (F4)', async () => {
     fakeFleet(connected({ act: okAct }));
-    await mount({ loginRefusal: 'admin-host-key-changed' });
+    await mount({ loginRefusal: loginTry('admin-host-key-changed') });
     expect(q('[data-blocked="host-key"]')!.textContent).toContain(T.blockedHostKey);
     expect(q('[data-testbox="show-fingerprint"]')!.textContent).toBe(T.showNewFingerprint);
     expect(q('[data-blocked="access"]')).toBeNull();
@@ -941,7 +944,7 @@ describe('blocked: one line and the one control that resolves it', () => {
     const f = fakeFleet(connected({ hostKey: 'none', fingerprint: null, act: okAct }));
     f.box.on.probe = () => ({ result: { fingerprint: NEW_FP } });
     f.box.on.pin = () => { f.box.status = connected({ act: okAct }); return { result: { fingerprint: NEW_FP } }; };
-    await mount({ loginRefusal: 'admin-host-key-unknown' });
+    await mount({ loginRefusal: loginTry('admin-host-key-unknown') });
     expect(q('[data-blocked="host-key-unknown"]')!.textContent).toContain(T.blockedHostKeyUnknown);
     expect(T.blockedHostKeyUnknown).not.toMatch(/access/);
     expect(q('[data-blocked="access"]')).toBeNull();
@@ -952,6 +955,79 @@ describe('blocked: one line and the one control that resolves it', () => {
     await press(q('[data-testbox="confirm-fingerprint"]'));
     expect(f.posts('pin')[0]!.body).toEqual({ fields: { fingerprint: NEW_FP } });
     expect(q('[data-blocked]'), 'the list\'s refusal is older than the pin').toBeNull();
+  });
+
+  // Review 5934 F1: a passed Check or a confirmed fingerprint clears the refusal it was carried out against, by its try, so a
+  // later refusal of the same word shows its block again while the card stays mounted.
+  it('a second access refusal after a passed Check shows its block again (fix round 2 F1)', async () => {
+    const f = fakeFleet(connected({ act: okAct }));
+    f.box.on.key = () => ({ result: { line: LINE } });
+    f.box.on.preflight = () => ({ result: { pass: true, checks: [{ check: 'os', ok: true, code: null }] } });
+    const deps = stepUpDeps();
+    const view = await mount({ stepUpDeps: deps, loginRefusal: loginTry('admin-login-refused', 9) });
+    typeIn(manage().querySelector<HTMLInputElement>('[data-blocked="access"] input')!, ADDRESS);
+    await press(q('[data-testbox="show-access"]'));
+    await press(q('[data-testbox="check-access"]'));
+    expect(q('[data-blocked]')).toBeNull();
+    view.rerender(<TestBoxManage band="laptop" stepUpDeps={deps} loginRefusal={loginTry('admin-login-refused', 9)} />);
+    await settle();
+    expect(q('[data-blocked]'), 'a re-read of the try the Check cleared').toBeNull();
+    view.rerender(<TestBoxManage band="laptop" stepUpDeps={deps} loginRefusal={loginTry('admin-login-refused', 20)} />);
+    await settle();
+    expect(q('[data-blocked="access"]')!.textContent, 'a newer try, the same word').toContain(T.blockedAccess);
+  });
+
+  it('a later failed act refused at the login after a passed Check shows its block again (fix round 2 F1)', async () => {
+    const f = fakeFleet(connected({ act: actState({ sub: 'repair', outcome: 'failed', code: 'auth-refused', phase: 'copy' }) }));
+    f.box.on.key = () => ({ result: { line: LINE } });
+    f.box.on.preflight = () => ({ result: { pass: true, checks: [{ check: 'os', ok: true, code: null }] } });
+    f.box.on.repair = () => {
+      f.box.status = connected({ act: actState({ id: 'b'.repeat(32), sub: 'repair', outcome: 'failed', code: 'no-access-key', phase: 'copy' }) });
+    };
+    await mount();
+    typeIn(manage().querySelector<HTMLInputElement>('[data-blocked="access"] input')!, ADDRESS);
+    await press(q('[data-testbox="show-access"]'));
+    await press(q('[data-testbox="check-access"]'));
+    expect(q('[data-blocked]')).toBeNull();
+    await press(q('[data-testbox="repair"]'));
+    await waitFor(() => expect(q('[data-blocked="access"]')).not.toBeNull());
+  });
+
+  it('a passed Check also clears the list\'s refusal a failed act stood over, and no newer one (fix round 2 F1)', async () => {
+    const f = fakeFleet(connected({ act: actState({ sub: 'repair', outcome: 'failed', code: 'auth-refused', phase: 'copy' }) }));
+    f.box.on.key = () => ({ result: { line: LINE } });
+    f.box.on.preflight = () => ({ result: { pass: true, checks: [{ check: 'os', ok: true, code: null }] } });
+    f.box.on.repair = () => { f.box.status = connected({ act: { ...okAct, id: 'c'.repeat(32) } }); };
+    const deps = stepUpDeps();
+    const view = await mount({ stepUpDeps: deps, loginRefusal: loginTry('admin-login-refused', 9) });
+    expect(q('[data-blocked="access"]')).not.toBeNull();
+    typeIn(manage().querySelector<HTMLInputElement>('[data-blocked="access"] input')!, ADDRESS);
+    await press(q('[data-testbox="show-access"]'));
+    await press(q('[data-testbox="check-access"]'));
+    await press(q('[data-testbox="repair"]'));
+    await waitFor(() => expect(f.posts('repair')).toHaveLength(1));
+    expect(q('[data-blocked]'), 'the act ended ok, and the try beneath it was checked').toBeNull();
+    view.rerender(<TestBoxManage band="laptop" stepUpDeps={deps} loginRefusal={loginTry('admin-login-refused', 20)} />);
+    await settle();
+    expect(q('[data-blocked="access"]'), 'a newer try').not.toBeNull();
+  });
+
+  it('a second host-key refusal after a confirmed fingerprint shows its block again (fix round 2 F1)', async () => {
+    const f = fakeFleet(connected({ act: okAct }));
+    f.box.on.probe = () => ({ result: { fingerprint: NEW_FP } });
+    f.box.on.pin = () => ({ result: { fingerprint: NEW_FP } });
+    const deps = stepUpDeps();
+    const view = await mount({ stepUpDeps: deps, loginRefusal: loginTry('admin-host-key-changed', 9) });
+    await press(q('[data-testbox="show-fingerprint"]'));
+    await press(q('[data-testbox="confirm-fingerprint"]'));
+    expect(f.posts('pin')).toHaveLength(1);
+    expect(q('[data-blocked]')).toBeNull();
+    view.rerender(<TestBoxManage band="laptop" stepUpDeps={deps} loginRefusal={loginTry('admin-host-key-changed', 9)} />);
+    await settle();
+    expect(q('[data-blocked]'), 'a re-read of the try the pin cleared').toBeNull();
+    view.rerender(<TestBoxManage band="laptop" stepUpDeps={deps} loginRefusal={loginTry('admin-host-key-changed', 20)} />);
+    await settle();
+    expect(q('[data-blocked="host-key"]')!.textContent, 'a newer try, the same word').toContain(T.blockedHostKey);
   });
 
   it('a failed access check names the failing check and keeps the line', async () => {

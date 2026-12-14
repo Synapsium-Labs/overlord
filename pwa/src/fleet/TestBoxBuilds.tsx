@@ -27,11 +27,12 @@
 // ONE LAYOUT AT EVERY WIDTH. Each build is one short row that wraps: the build and its verdict on one line, where it came
 // from under it, and for a failure the output (pre-wrapped, so a long line never pushes the card sideways) and the button
 // (full width on a phone, its own width otherwise, the card's `data-band`).
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import type { ReactNode } from 'react';
 import { Button, elapsedWords, useNow } from '@overlord/ui';
 import {
-  BUILD_CAPTURE_FAIL_CEILING, captureBlockedBy, captureStandingOf, readClaudeBuildRecords, type BuildCaptureNotSent, type ClaudeBuildRecord,
+  BUILD_CAPTURE_FAIL_CEILING, captureBlockedBy, captureLoginRefusalTry, captureStandingOf, readClaudeBuildRecords, type BuildCaptureNotSent,
+  type BuildLoginRefusalTry, type ClaudeBuildRecord,
 } from '../../../shared/claudeBuildTrust';
 import { compareClaudeVersions } from '../../../shared/claudeVersion';
 import { api } from '../lib/api';
@@ -135,11 +136,12 @@ export function foldBuilds(builds: readonly ClaudeBuildRecord[]): { readonly sho
 }
 
 /** `versions` is each fleet session's build, the builds the queue sends: the newest try is read among them alone, so a refusal
- *  at a build no session runs is never named (overlord wave 197, fix round 1 F2). `onBlocked` hears the queue's newest not-sent
- *  word (`captureBlockedBy`) each time it changes, null when there is none: the section hands a refused admin login to the
- *  connected card, which shows the remedy its word names (overlord wave 197). */
-export function TestBoxBuilds({ band, versions, onBlocked }: {
-  band: TestboxBand; versions: readonly (string | null)[]; onBlocked?: (w: BuildCaptureNotSent | null) => void;
+ *  at a build no session runs is never named (overlord wave 197, fix round 1 F2). `onLoginRefusal` hears the queue's newest try
+ *  when the box refused the admin lane's login there (`captureLoginRefusalTry`: its word, build and stamp), each time it
+ *  changes, and null when there is none: the section hands it to the connected card, which shows the remedy its word names and
+ *  tells it from a refusal the operator already cleared by its try (overlord wave 197, fix round 2 F1). */
+export function TestBoxBuilds({ band, versions, onLoginRefusal }: {
+  band: TestboxBand; versions: readonly (string | null)[]; onLoginRefusal?: (r: BuildLoginRefusalTry | null) => void;
 }): ReactNode {
   const now = useNow(30_000);
   const [builds, setBuilds] = useState<readonly ClaudeBuildRecord[] | null>(null);
@@ -159,7 +161,14 @@ export function TestBoxBuilds({ band, versions, onBlocked }: {
 
   const blocked = builds === null ? null : captureBlockedBy(builds, versions);
   const fold = builds === null ? null : foldBuilds(builds);
-  useEffect(() => { onBlocked?.(blocked); }, [blocked, onBlocked]);
+  // Said once per try, not once per read: a re-read of the same try hands over the same refusal.
+  const tried = builds === null ? null : captureLoginRefusalTry(builds, versions);
+  const [tryWord, tryBuild, tryAt] = [tried?.word ?? null, tried?.build ?? null, tried?.at ?? null];
+  const refusal = useMemo(
+    () => (tryWord === null || tryBuild === null || tryAt === null ? null : { word: tryWord, build: tryBuild, at: tryAt }),
+    [tryWord, tryBuild, tryAt],
+  );
+  useEffect(() => { onLoginRefusal?.(refusal); }, [refusal, onLoginRefusal]);
 
   const again = (build: string): void => {
     if (sending !== null) return;
