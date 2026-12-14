@@ -71,8 +71,12 @@ describe('the credential shapes and the egress mask each have one home (D-5513)'
     expect(holders(decl('shapeMatchers')), 'shapeMatchers').toEqual(['server/src/accounts/shapes.ts']);   // D-7513
   });
   it("maskSecretAssigns's file and mask.ts read the shapes from CREDENTIAL_MASKS, and no other file spells one", () => {
-    expect(holders(/\bcredentialMaskSource\('genericSk'\)/)).toEqual(['server/src/coord/redact.ts']);
-    expect(holders(/\bcredentialMaskSource\('jwt'\)/)).toEqual(['server/src/coord/redact.ts']);
+    // Settings S1 (review 5952's F4): the settings document's check reads the same two shapes for its `linear-egress`
+    // scan. Legitimately different (another ring): `shared/settingsDoc.ts` is L0, which the console bundles to check a
+    // paste in the browser, so it cannot import `coord/redact.ts`; it reads the shapes from `CREDENTIAL_MASKS` through
+    // `credentialMaskSource` and spells none (the last line below still holds it to that).
+    expect(holders(/\bcredentialMaskSource\('genericSk'\)/)).toEqual(['server/src/coord/redact.ts', 'shared/settingsDoc.ts']);
+    expect(holders(/\bcredentialMaskSource\('jwt'\)/)).toEqual(['server/src/coord/redact.ts', 'shared/settingsDoc.ts']);
     // D-7513. The second reader is legitimately different (another host): the box frames reducer (Desktop polish wave
     // 187) runs on the test box, which cannot import `shapes.ts`, and asks only whether a frame holds a shape, to refuse it
     // whole; it masks nothing and spells no shape (the line below still holds it to that).

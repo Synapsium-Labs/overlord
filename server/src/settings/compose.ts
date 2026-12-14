@@ -4,7 +4,8 @@
 //     `measured.unreadable`, never a default and never `null` (G24);
 //   - an `auto` entry whose reading is derived is `"auto"` (review 5935's F2); its override value otherwise;
 //   - any other entry holding its default is `null` (spec Table 3); its value otherwise;
-//   - an `elsewhere` entry is its `{"doItThere": place}` pointer (G17); a stop or a measured value is its reading as read.
+//   - an `elsewhere` entry is its `{"doItThere": place}` pointer (G17); a stop or a measured value is its reading as read,
+//     once it fits its entry's check like any other.
 import { SETTINGS_CATALOGUE, SETTING_SECTIONS, UNREADABLE, entryFor, type SettingEntry } from '../../../shared/settingsCatalogue.js';
 import { canon, doItThere, valueFits, type SettingsDocument } from '../../../shared/settingsDoc.js';
 import { SWITCHES, type SettingSwitchName } from '../../../shared/switches.js';
@@ -46,9 +47,11 @@ const defaultOf = (entry: SettingEntry): unknown => {
 /** How one reading is spelled at one entry, or the reason it is unreadable. */
 function spell(entry: SettingEntry, reading: Reading): { value: unknown } | { unreadable: string } {
   if ('unreadable' in reading) return { unreadable: reading.unreadable };
-  if (entry.write === 'read-only') return { value: reading.value };
+  const outside = reading.value !== null && !valueFits(entry, reading.value);
+  // A read-only reading is checked too, its text maxima included, and then spelled as read (review 5952's F16).
+  if (entry.write === 'read-only') return outside ? { unreadable: 'the value read is outside its check' } : { value: reading.value };
   if (entry.default.kind === 'auto' && reading.derived === true) return { value: 'auto' };
-  if (reading.value !== null && !valueFits(entry, reading.value)) return { unreadable: 'the value read is outside its check' };
+  if (outside) return { unreadable: 'the value read is outside its check' };
   const d = defaultOf(entry);
   if (d !== undefined && canon(d) === canon(reading.value)) return { value: null };
   return { value: reading.value };

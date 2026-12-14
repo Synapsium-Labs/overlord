@@ -140,6 +140,71 @@ describe('checkDocumentText (S1 Task 2)', () => {
     if (r.ok) return;
     expect(r.problems.map((p) => [p.path, p.word])).toEqual([['overlord.rungs', 'unknown-key']]);
   });
+
+  // Review 5952's F12: an unknown key is refused whatever it holds, an empty object included.
+  it('an unknown key holding an empty object answers unknown-key', () => {
+    const r = checkDocumentText(text({ version: 1, revision: 'c41f9a07', fleet: { bogus: {} } }));
+    expect(r.ok).toBe(false);
+    if (r.ok) return;
+    expect(r.problems.map((p) => [p.path, p.word])).toEqual([['fleet.bogus', 'unknown-key']]);
+  });
+  it('an empty section, and an empty object at a key with entries beneath it, are accepted and plan nothing', () => {
+    const r = checkDocumentText(text({ version: 1, revision: 'c41f9a07', privacy: {}, accounts: { 'lane-a': {} }, decisionModel: { gates: {} } }));
+    expect(r.ok).toBe(true);
+    if (!r.ok || !('paste' in r)) return;
+    expect(changesOf(live(), r.paste)).toEqual([]);
+  });
+
+  // Review 5952's F10: the release-tag kind (D-9666) both ways.
+  it('a release tag at fleet.update.pinnedTag is accepted, and a word that is not one answers bad-value', () => {
+    expect(checkDocumentText(text({ version: 1, revision: 'c41f9a07', fleet: { update: { pinnedTag: 'v1.2.3' } } })).ok).toBe(true);
+    const r = checkDocumentText(text({ version: 1, revision: 'c41f9a07', fleet: { update: { pinnedTag: 'latest' } } }));
+    expect(r.ok).toBe(false);
+    if (r.ok) return;
+    expect(r.problems.map((p) => [p.path, p.word])).toEqual([['fleet.update.pinnedTag', 'bad-value']]);
+  });
+});
+
+describe('the paste check\'s secret scan (review 5952\'s F4)', () => {
+  // Fixture shapes the credential masks count (never real ones); each case names a fragment the answer must not hold.
+  const SECRETS: readonly [string, string, string][] = [
+    ['an Anthropic key', `sk-ant-api03-${'FIXTURE-NOT-A-KEY'}`, 'FIXTURE-NOT'],
+    ['a JWT', `eyJ${'fixtureA0'}.eyJ${'fixtureB1'}.${'fixtureC2'}`, 'fixtureB1'],
+    ['a PEM private-key block', ['-----BEGIN PRIVATE KEY-----', 'MIIBfixturefixture', '-----END PRIVATE KEY-----'].join('\n'), 'MIIBfixture'],
+  ];
+  const refused = (r: ReturnType<typeof checkDocumentText>, fragment: string): [string, string][] => {
+    expect(r.ok).toBe(false);
+    expect(JSON.stringify(r)).not.toContain(fragment);
+    return r.ok ? [] : r.problems.map((p) => [p.path, p.word]);
+  };
+
+  it.each(SECRETS)('%s at a text entry answers secret-shape', (_name, secret, fragment) => {
+    const r = checkDocumentText(text({ version: 1, revision: 'c41f9a07', boxes: { 'node-1': { publicName: secret } } }));
+    expect(refused(r, fragment)).toEqual([['boxes.node-1.publicName', 'secret-shape']]);
+  });
+
+  it.each(SECRETS)('%s under the test box pointer answers secret-shape', (_name, secret, fragment) => {
+    const r = checkDocumentText(text({ version: 1, revision: 'c41f9a07', integrations: { testBox: { sshHost: secret } } }));
+    expect(refused(r, fragment)).toEqual([['integrations.testBox.sshHost', 'secret-shape']]);
+  });
+
+  it.each(SECRETS)('%s in a change\'s from answers secret-shape', (_name, secret, fragment) => {
+    const r = checkDocumentText(text({ version: 1, changes: [{ path: 'boxes.node-1.publicName', from: secret, to: null }] }));
+    expect(refused(r, fragment)).toEqual([['boxes.node-1.publicName', 'secret-shape']]);
+  });
+
+  it('an unknown key or change path holding a secret is refused unknown-key, its secret masked out of the path', () => {
+    const [, secret, fragment] = SECRETS[0]!;
+    const keyed = refused(checkDocumentText(text({ version: 1, revision: 'c41f9a07', fleet: { [secret]: 3 } })), fragment);
+    expect(keyed.map(([, word]) => word)).toEqual(['unknown-key']);
+    expect(keyed[0]![0]).toMatch(/^fleet\./);
+    const changed = refused(checkDocumentText(text({ version: 1, changes: [{ path: `overlord.${secret}`, from: 1, to: 2 }] })), fragment);
+    expect(changed.map(([, word]) => word)).toEqual(['unknown-key']);
+  });
+
+  it('every text in an export the check accepted before is still accepted', () => {
+    expect(checkDocumentText(text(live())).ok).toBe(true);
+  });
 });
 
 describe('changesOf (S1 Task 2)', () => {

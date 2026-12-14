@@ -83,4 +83,23 @@ describe('revisionOf (S1 Task 3)', () => {
     const reordered = { ...doc, overlord: Object.fromEntries(Object.entries(doc.overlord as object).reverse()) };
     expect(revisionOf(reordered)).toBe(revisionOf(doc));
   });
+  // Review 5952's F14: an account name or a project name may hold a dot, so a leaf is keyed by its keys, never by a joined
+  // path: these two documents hold different keys.
+  it('a key holding a dot never shares a revision with the same text split at the dot', () => {
+    const one = { ...doc, accounts: { 'a.b': { pool: 'pool-a' } } } as typeof doc;
+    const two = { ...doc, accounts: { a: { 'b.pool': 'pool-a' } } } as typeof doc;
+    expect(revisionOf(one)).not.toBe(revisionOf(two));
+  });
+});
+
+describe('a read-only reading is checked before it is spelled (review 5952\'s F16)', () => {
+  it('an over-long read-only text is unreadable, never exported as read', () => {
+    const doc = composeDocument({ rows: [v(['retiring', 'handFiles', 'launchdClass'], 'x'.repeat(65))], unlisted: [] });
+    expect(((doc.retiring as Record<string, Record<string, unknown>>)['handFiles'])!['launchdClass']).toEqual(UNREADABLE);
+    expect((doc.measured as Record<string, unknown>)['unreadable']).toContain('retiring.handFiles.launchdClass');
+  });
+  it('a read-only text within its bound is exported as read', () => {
+    const doc = composeDocument({ rows: [v(['retiring', 'handFiles', 'launchdClass'], 'x'.repeat(64))], unlisted: [] });
+    expect(((doc.retiring as Record<string, Record<string, unknown>>)['handFiles'])!['launchdClass']).toBe('x'.repeat(64));
+  });
 });

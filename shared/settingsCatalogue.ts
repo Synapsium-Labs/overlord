@@ -249,8 +249,9 @@ export const SETTINGS_CATALOGUE: readonly SettingEntry[] = [
   { path: 'accounts.<id>.costliestClassIncluded', section: 'accounts', owner: 'C1', door: 'POST /api/accounts/:id/set',
     place: AT_ACCOUNTS, value: { kind: 'bool' }, default: lit(false), direction: order('spend'), yoursAlone: true,
     write: 'writable' },
-  // Projects: pool tag, treat as public. Both moves of treat as public confirm (S1 as built): the order direction has no
-  // reversed form, and a move to private widens.
+  // Projects: pool tag, treat as public. Both moves of treat as public confirm (D-9676): spec Table 8 lists marking a project
+  // public as a narrowing, but the direction type cannot say that true narrows while false widens, so the entry errs to
+  // widening both ways. S7 owns a reversed form, if the Overlord is to mark a project public without a confirmation.
   { path: 'projects.<name>.pool', section: 'projects', owner: 'C1', door: 'POST /api/projects/:project/pool',
     place: AT_PROJECTS, value: { kind: 'pool' }, default: lit(null), direction: fixed('ordinary'), yoursAlone: false,
     write: 'writable' },
@@ -466,13 +467,19 @@ const PLACEHOLDER = /<(node|id|name|row)>/g;
 /** A path pattern as a whole-path matcher: a placeholder matches one or more characters (a project name or a decision row
  *  may hold a dot), and its literal length ranks a match (the more literal, the better). */
 interface Matcher { readonly entry: SettingEntry; readonly re: RegExp; readonly literal: number }
-const MATCHERS: readonly Matcher[] = SETTINGS_CATALOGUE.map((entry) => {
-  const parts = entry.path.split(PLACEHOLDER);
+/** A path pattern's whole-path expression, and the length of its literal text. */
+const patternOf = (pattern: string): { re: RegExp; literal: number } => {
+  const parts = pattern.split(PLACEHOLDER);
   // `split` with a capturing group interleaves the literal text and the placeholder names.
   const src = parts.map((p, i) => (i % 2 === 0 ? escapeRe(p) : '(.+)')).join('');
-  const literal = parts.filter((_, i) => i % 2 === 0).join('').length;
-  return { entry, re: new RegExp(`^${src}$`), literal };
-});
+  return { re: new RegExp(`^${src}$`), literal: parts.filter((_, i) => i % 2 === 0).join('').length };
+};
+const MATCHERS: readonly Matcher[] = SETTINGS_CATALOGUE.map((entry) => ({ entry, ...patternOf(entry.path) }));
+/** Every proper prefix of a catalogue path: a key with entries beneath it. */
+const PREFIXES: readonly RegExp[] = [...new Set(SETTINGS_CATALOGUE.flatMap((e) => {
+  const segments = e.path.split('.');
+  return segments.slice(1, -1).map((_, n) => segments.slice(0, n + 2).join('.'));
+}))].map((p) => patternOf(p).re);
 const TESTBOX_ENTRY: SettingEntry = SETTINGS_CATALOGUE.find((e) => e.value.kind === 'elsewhere')!;
 const ELSEWHERE_PREFIXES: readonly string[] = SETTINGS_CATALOGUE.filter((e) => e.value.kind === 'elsewhere').map((e) => `${e.path}.`);
 
@@ -493,6 +500,12 @@ export function entryFor(path: string): SettingEntry | null {
   const tail = path.slice(path.lastIndexOf('.') + 1);
   if (path.startsWith('retiring.') && TESTBOX_KEYS.has(tail)) return TESTBOX_ENTRY;
   return null;
+}
+
+/** Whether a path is a section or a key with entries beneath it, so an object a paste holds there is known even when it is
+ *  empty; an empty object anywhere else is an unknown key (review 5952's F12). A placeholder matches as `entryFor`'s does. */
+export function isEntryPrefix(path: string): boolean {
+  return (SETTING_SECTIONS as readonly string[]).includes(path) || PREFIXES.some((re) => re.test(path));
 }
 
 /** `cls` for a fixed entry, its `widening` otherwise. */

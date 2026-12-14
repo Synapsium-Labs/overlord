@@ -7,24 +7,27 @@ import { canon, type SettingsDocument } from '../../../shared/settingsDoc.js';
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 
-/** Every leaf of the document that a revision covers, as [path, value], in path order. A leaf is the first path the catalogue
- *  names; a subtree the catalogue does not name (an export's unreadable mark over a whole collection) is a leaf of its own. */
+/** Every leaf of the document that a revision covers, as [its keys as a JSON array, value], in that order. A leaf is the first
+ *  path the catalogue names; a subtree the catalogue does not name (an export's unreadable mark over a whole collection) is a
+ *  leaf of its own. A read-only entry's leaf (a stop, a retiring switch) is skipped by its entry, the one owner of that fact
+ *  (review 5952's F7). A leaf is keyed by its keys, never by their dotted join, because an account, a project or a decision
+ *  row may hold a dot (review 5952's F14). */
 export function revisedLeaves(doc: SettingsDocument): [string, unknown][] {
   const out: [string, unknown][] = [];
-  const visit = (path: string, v: unknown): void => {
-    const entry = entryFor(path);
-    if (entry !== null) { if (entry.write !== 'read-only') out.push([path, v]); return; }
+  const visit = (keys: readonly string[], v: unknown): void => {
+    const entry = entryFor(keys.join('.'));
+    if (entry !== null) { if (entry.write !== 'read-only') out.push([JSON.stringify(keys), v]); return; }
     if (isObj(v) && Object.keys(v).length > 0 && !('unreadable' in v)) {
-      for (const k of Object.keys(v)) visit(`${path}.${k}`, v[k]);
+      for (const k of Object.keys(v)) visit([...keys, k], v[k]);
       return;
     }
-    out.push([path, v]);
+    out.push([JSON.stringify(keys), v]);
   };
   for (const section of Object.keys(doc)) {
-    if (section === 'version' || section === 'revision' || section === 'stops' || section === 'measured') continue;
+    if (section === 'version' || section === 'revision' || section === 'measured') continue;
     const v = (doc as Record<string, unknown>)[section];
     if (isObj(v) && Object.keys(v).length === 0) continue;
-    visit(section, v);
+    visit([section], v);
   }
   return out.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
 }

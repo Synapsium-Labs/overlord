@@ -3,7 +3,7 @@
 // It decides nothing.
 //
 // EXEMPT-BUT-AUTHENTICATED, the dual-credential shape of `GET /api/landing`: the console reads it with a session and the
-// settings CLI (S6) reads it cookieless through `ccrc-api` with the box token. With sign-in armed, a caller holding neither
+// settings CLI will read it cookieless through `ccrc-api` with the box token once S6 adds its row. With sign-in armed, a caller holding neither
 // is refused 401 before any read; while sign-in is dark it answers, as every dual-credential read does.
 //
 // THE HELD SNAPSHOTS: each answered document is held by its revision in a bounded map on the instance (16 entries, the
@@ -51,7 +51,7 @@ export function registerSettingsRoutes(app: FastifyInstance, deps: SettingsRoute
       if (session.reason !== 'session'
         && checkMailToken(deps.mailToken(), req.headers[MAIL_TOKEN_HEADER], 'GET /api/settings') !== 'ok') {
         return refuseRoute(reply, 'unauthenticated', { verdict: session.verdict, detail: 'GET /api/settings takes a session cookie OR ' +
-          `the box token (${MAIL_TOKEN_HEADER}); ccrc-api reads it cookieless from the fleet host` });
+          `the box token (${MAIL_TOKEN_HEADER})` });
       }
     }
     const document = composeDocument(await deps.read());

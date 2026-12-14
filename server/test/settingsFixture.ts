@@ -7,10 +7,13 @@ export const reading = (keys: string[], value: unknown, derived?: boolean): Read
   ({ keys, reading: derived === undefined ? { value } : { value, derived } });
 const v = reading;
 
-/** A reading for every literal entry the example does not name: its default, so the fixture leaves nothing unread. */
+/** A reading for every literal entry the example does not name: its default, so the fixture leaves nothing unread. An `auto`
+ *  entry's derived stand-in fits its kind, a text entry's included, because a read-only reading is checked before it is
+ *  spelled (review 5952's F16). */
 const restAtDefault = (): ReadingRow[] => SETTINGS_CATALOGUE
   .filter((e) => !/<(node|id|name|row)>/.test(e.path) && e.value.kind !== 'elsewhere' && e.path !== 'measured.unreadable')
-  .map((e) => v(e.path.split('.'), e.default.kind === 'value' ? e.default.value : e.default.kind === 'auto' ? 1 : null,
+  .map((e) => v(e.path.split('.'),
+    e.default.kind === 'value' ? e.default.value : e.default.kind === 'auto' ? (e.value.kind === 'text' ? 'derived' : 1) : null,
     e.default.kind === 'auto' ? true : undefined));
 
 /** Example 1 of the spec, as readers would answer it (G4 to G8, G17 and G21 applied). */

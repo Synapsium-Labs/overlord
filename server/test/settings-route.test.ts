@@ -1,16 +1,27 @@
 // Settings plan 2026-12-13, wave S1, Task 4: `GET /api/settings`, a dual-credential read. Armed with no credential it is
 // refused 401 before any read; with a session, or with the box token and no session, it answers the document, which the
 // shared check accepts, and holds the revision's snapshot. Neutral names only: this repository is public.
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, describe, expect, it } from 'vitest';
+import path from 'node:path';
 import Fastify, { type FastifyInstance, type FastifyRequest } from 'fastify';
 import { checkDocumentText } from '../../shared/settingsDoc.js';
 import type { GateDecision } from '../src/auth/gate.js';
 import { MAIL_TOKEN_HEADER } from '../src/coord/token.js';
 import { SETTINGS_HELD_MAX, SettingsSnapshots, registerSettingsRoutes } from '../src/settings/routes.js';
 import { composeDocument } from '../src/settings/compose.js';
-import { gatherReadings } from '../src/settings/readings.js';
+import { boxSourceOf, gatherReadings, type BoxSettingsSource } from '../src/settings/readings.js';
 import type { CoordCapNow } from '../../shared/runCap.js';
+import { SETTINGS_CATALOGUE } from '../../shared/settingsCatalogue.js';
+import { capNowOf } from '../src/coord/caps.js';
+import { CoordStore } from '../src/coord/store.js';
+import { MIGRATIONS } from '../src/coord/schema.js';
+import type { AuthorityAppender, RungMoveInput } from '../src/coord/overlordLadderStore.js';
+import { attributionIdentity } from '../src/auth/attributionIdentity.js';
+import type { BoxSettingsHeld } from '../src/update/boxSettings.js';
+import { openCoordDb } from '../src/coord/db.js';
+import { DatabaseSync } from 'node:sqlite';
 import { example1 } from './settingsFixture.js';
+import { mkTmp, removeTmpFixtures } from './tmpHelpers.js';
 
 const TOKEN = 'fixture-box-token-0123456789abcdef';
 const SESSION_COOKIE = 'fixture-session';
@@ -98,6 +109,137 @@ describe('the workers cap is read from the cap now, never from the stored number
     const doc = await readWith(undefined) as unknown as Record<string, unknown>;
     expect(fleet(doc)).toEqual({ unreadable: true });
     expect(measured(doc)).toEqual({ unreadable: true });
+  });
+
+  // Review 5952's F1: under an override, a live adaptive block lowers the cap in force below the operator's number. The
+  // setting is the override (the ceiling, `caps.ts#ceilingOf`), and only the measured row moves with the block.
+  const adaptiveNow = (mode: 'override' | 'automatic'): CoordCapNow => capNowOf({ maxConcurrentWorkers: 12 }, mode,
+    { kind: 'unmeasured', why: 'no-reading' }, {
+      read: { kind: 'row', row: { effective: 6, ceiling: 12, movedAt: 1_000, move: 'lower', signals: [], lastLowerAt: 1_000, lastRaiseAt: null } },
+      armed: true, now: 2_000, lanePassAt: 1_990,
+    });
+
+  it('override with a live adaptive block in force: the setting is the override, the measured row the lowered cap', async () => {
+    const now = adaptiveNow('override');
+    expect([now.cap, now.adaptive?.ceiling], 'the fixture is a lowered block under a ceiling of 12').toEqual([6, 12]);
+    const doc = await readWith(() => now) as unknown as Record<string, unknown>;
+    expect(fleet(doc)).toBe(12);
+    expect(measured(doc)).toBe(6);
+  });
+
+  it('automatic with a live adaptive block in force: the setting is "auto", the measured row the lowered cap', async () => {
+    const doc = await readWith(() => adaptiveNow('automatic')) as unknown as Record<string, unknown>;
+    expect(fleet(doc)).toBe('auto');
+    expect(measured(doc)).toBe(6);
+  });
+});
+
+/** Every reading over stub owners, with the box source and the coordination store handed over. */
+const gatherWith = async (over: { box?: BoxSettingsSource; coord?: CoordStore }) => composeDocument(await gatherReadings({
+  cfg: { roster: { accounts: [] } as never, authEnabled: false, registryDir: '/nonexistent/registry', ccrcDir: '/nonexistent/ccrc' },
+  io: { readdirMeasured: async () => ({ ok: false }) as never, statMeasured: async () => ({ ok: false, reason: 'absent' }) as never },
+  coord: over.coord, decisions: undefined, box: over.box ?? { nodes: () => ({ ok: true, nodes: [] }), key: () => ({ unmeasured: 'none' }) },
+  capNow: undefined,
+})) as unknown as Record<string, Record<string, unknown>>;
+
+describe('boxSourceOf, fed a version-2 box document (review 5952\'s F2)', () => {
+  // A version-2 is-set row carries key, state and `from`, never a value (`BoxSettingRowV2`'s second arm): whether the key is
+  // set is its `from`, never the absent value.
+  const isSet = SETTINGS_CATALOGUE.filter((e) => e.box !== undefined && e.value.kind === 'status').map((e) => e.box!);
+  const held = (rows: readonly { key: string; from: string }[]): BoxSettingsHeld => ({ read: { state: 'ok', doc: {
+    v: 2, at: 1, reader: 'timer', settings: rows.map((r) => ({ key: r.key, state: 'ok', from: r.from })),
+    deadline: { plainMs: 1, minMs: 1, maxMs: 1 }, backups: { state: 'unmeasured', why: 'none' }, disk: { state: 'unmeasured', why: 'none' },
+  } as never } });
+  const exportOf = async (from: string) => {
+    const box = boxSourceOf(() => [{ nodeId: 'node-a', role: 'fleet' }], () => new Map([['node-a', held(isSet.map((key) => ({ key, from })))]]));
+    const doc = await gatherWith({ box });
+    return isSet.map((key) => (doc['retiring']!['node-a'] as Record<string, unknown>)[key]);
+  };
+
+  it('the port hands the row over as it came: no value, and its from', () => {
+    const box = boxSourceOf(() => [{ nodeId: 'node-a', role: 'fleet' }], () => new Map([['node-a', held([{ key: isSet[0]!, from: 'file' }])]]));
+    expect(box.key('node-a', isSet[0]!)).toEqual({ value: null, from: 'file' });
+  });
+
+  it.each(['file', 'environment'])('an is-set key whose from is %s exports {"set":true}', async (from) => {
+    expect(isSet.length, 'the catalogue holds is-set box keys').toBeGreaterThan(0);
+    expect(await exportOf(from)).toEqual(isSet.map(() => ({ set: true })));
+  });
+
+  it.each(['default', 'empty', 'sized'])('an is-set key whose from is %s exports {"set":false}', async (from) => {
+    expect(await exportOf(from)).toEqual(isSet.map(() => ({ set: false })));
+  });
+});
+
+describe('the Overlord\'s account set (review 5952\'s F8)', () => {
+  // Carry 5924-r3 F8(c): a pasted list sets `pools` and leaves `untagged` as stored, so the export's list is the named pools.
+  const designated = (accountPools: { pools: string[]; untagged: boolean }) => ({ designationRead: () => ({
+    kind: 'designated', sessionId: 'lane-a', term: 1, row: { model: 'opus', accountPools },
+  }) }) as unknown as CoordStore;
+  const pools = async (accountPools: { pools: string[]; untagged: boolean }) => (await gatherWith({ coord: designated(accountPools) }))['overlord']!['accountPools'];
+
+  it('a set with named pools exports them, untagged or not', async () => {
+    expect(await pools({ pools: ['pool-a'], untagged: true })).toEqual(['pool-a']);
+    expect(await pools({ pools: ['pool-a'], untagged: false })).toEqual(['pool-a']);
+  });
+  it('an untagged set with no named pools exports "auto"', async () => {
+    expect(await pools({ pools: [], untagged: true })).toBe('auto');
+  });
+});
+
+describe('a collection whose source is unmeasured is unreadable, never dropped (review 5952\'s F11)', () => {
+  it('the shadow lanes and the Linear secret slots, which this build has no reader for, are marked unreadable', async () => {
+    const doc = await gatherWith({});
+    expect((doc['retiring'] as Record<string, unknown>)['lanes']).toEqual({ unreadable: true });
+    expect((doc['secrets'] as Record<string, unknown>)['linear:<name>']).toEqual({ unreadable: true });
+    expect(doc['measured']!['unreadable']).toEqual(expect.arrayContaining(['retiring.lanes', 'secrets.linear:<name>']));
+  });
+  it('a listed box whose settings are unmeasured has its measured slice ceiling unreadable', async () => {
+    const box: BoxSettingsSource = { nodes: () => ({ ok: true, nodes: [{ nodeId: 'node-a', role: 'fleet' }] }), key: () => ({ unmeasured: 'not read yet' }) };
+    const doc = await gatherWith({ box });
+    expect((doc['measured']!['node-a'] as Record<string, unknown>)['sessionSliceMemoryMax']).toEqual({ unreadable: true });
+  });
+  it('a collection the store measures as empty stays empty', async () => {
+    const doc = await gatherWith({ box: { nodes: () => ({ ok: true, nodes: [] }), key: () => ({ unmeasured: 'none' }) } });
+    expect(doc['boxes']).toEqual({});
+    expect(doc['measured']!['unreadable']).not.toContain('boxes');
+  });
+});
+
+describe('the run-close row (review 5952\'s F15)', () => {
+  afterAll(() => removeTmpFixtures());
+  const runClose = async (lose: boolean) => {
+    const db = openCoordDb(path.join(mkTmp('ccrc-settings-runclose-'), '.ccrc', 'coord.db'));
+    if (lose) db.exec('DELETE FROM run_close_settings');
+    const doc = await gatherWith({ coord: new CoordStore(db) });
+    db.close();
+    return ((doc['retiring'] as Record<string, Record<string, unknown>>)['automation'])!['runClose'];
+  };
+  it('a lost row is unreadable, never the default', async () => {
+    expect(await runClose(true)).toEqual({ neverStarted: { unreadable: true }, claimantCrashed: { unreadable: true }, claimantGone: { unreadable: true } });
+  });
+  it('the seeded row is the default', async () => {
+    expect(await runClose(false)).toEqual({ neverStarted: null, claimantCrashed: null, claimantGone: null });
+  });
+});
+
+describe('the Overlord\'s rung is read from the ladder store (review 5952\'s F3)', () => {
+  it('a rung moved through the store changes the export and the revision', async () => {
+    const db = new DatabaseSync(':memory:');
+    db.exec(MIGRATIONS.find((m) => m.includes('CREATE TABLE overlord_ladder'))!);
+    db.exec(MIGRATIONS.find((m) => m.includes('CREATE TABLE overlord_sequence ('))!);
+    db.prepare("INSERT INTO overlord_ladder VALUES (1, 'chat', 'old', 1, 1, NULL, NULL)").run();
+    const coord = new CoordStore(db);
+    const journal = { appendInTx: () => ({ ok: true, kind: 'appended', record: { sequence: 7 } }) } as unknown as AuthorityAppender;
+    const identity = attributionIdentity({ attribute: async () => ({ ok: true }), incarnation: async () => ({ kind: 'unmeasured', reason: 'absent' }) });
+    const before = await gatherWith({ coord });
+    expect(before['overlord']!['rung'], 'the default rung is spelled null').toBeNull();
+    const moved = coord.setRung(journal, { from: 'chat', to: 'off', actor: identity.console(false, null), at: 2, opKey: 'op' } as unknown as RungMoveInput);
+    expect(moved).toMatchObject({ ok: true, changed: true });
+    const after = await gatherWith({ coord });
+    expect(after['overlord']!['rung']).toBe('off');
+    expect(after['revision']).not.toBe(before['revision']);
+    db.close();
   });
 });
 

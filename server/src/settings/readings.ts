@@ -20,6 +20,7 @@ import type { DecisionArmingReads } from '../coord/decisionModelPort.js';
 import type { BoxSettingsHeld } from '../update/boxSettings.js';
 import type { BoxSettingSource } from '../../../shared/api.js';
 import type { CoordCapNow } from '../../../shared/runCap.js';
+import { ceilingOf } from '../coord/caps.js';
 import { DECISION_ROW_IDS } from '../../../shared/decisionModel.js';
 import { SETTINGS_CATALOGUE, type SettingEntry } from '../../../shared/settingsCatalogue.js';
 import { SWITCHES, readSwitches, type SwitchName } from '../../../shared/switches.js';
@@ -93,11 +94,12 @@ export async function gatherReadings(d: SettingsReadDeps): Promise<SettingsReadi
   // Security and the fleet.
   at('security.signIn', val(d.cfg.authEnabled));
   at('fleet.approvalsOnSingleBox', bad(NO_READER));
-  // The workers cap: an override is the operator's number; automatic is derived, and Export spells it `"auto"`. The measured
-  // row is the cap in force now, whichever mode decided it.
+  // The workers cap: an override is the operator's number, the cap's CEILING (`caps.ts#ceilingOf`: an adaptive block in force
+  // lowers the cap beneath it, never the override itself, review 5952's F1); automatic is derived, and Export spells it
+  // `"auto"`. The measured row is the cap in force now, whichever mode decided it and whatever block lowered it.
   const capNow = d.capNow;
   const cap = (pick: (now: CoordCapNow) => Reading): Reading => (capNow === undefined ? bad(NO_STORE) : guard(() => pick(capNow())));
-  at('fleet.workersCap', cap((now) => val(now.cap, now.mode !== 'override')));
+  at('fleet.workersCap', cap((now) => val(ceilingOf(now), now.mode !== 'override')));
   at('measured.workersCap', cap((now) => val(now.cap)));
   const intent = (pick: (i: ReturnType<CoordStore['intents']>[number]) => unknown): Reading => store((s) => {
     const row = s.intents().find((i) => i.scope === '*');
@@ -119,9 +121,16 @@ export async function gatherReadings(d: SettingsReadDeps): Promise<SettingsReadi
       for (const e of boxEntries) {
         const r = d.box.key(n.nodeId, e.box);
         const keys = e.path.split('.').map((p) => (p === '<node>' ? n.nodeId : p));
-        if ('unmeasured' in r) { put(keys, bad(r.unmeasured)); continue; }
+        if ('unmeasured' in r) {
+          put(keys, bad(r.unmeasured));
+          // The measured layer beside it is as unmeasured, never dropped (review 5952's F11).
+          if (e.box === 'CCRC_SESSION_SLICE_MEMORY_MAX') put(['measured', n.nodeId, 'sessionSliceMemoryMax'], bad(r.unmeasured));
+          continue;
+        }
         const derived = r.from !== 'file' && r.from !== 'environment';
-        if (e.value.kind === 'status') put(keys, val({ set: r.value !== null && r.value !== '' && !derived }));
+        // An is-set key's row carries no value on a version-2 box (`BoxSettingRowV2`), so whether it is set is its `from`
+        // alone: the file or the environment set it, any other word did not (review 5952's F2).
+        if (e.value.kind === 'status') put(keys, val({ set: !derived }));
         else put(keys, e.default.kind === 'auto' ? val(r.value, derived) : val(r.value));
         if (e.box === 'CCRC_SESSION_SLICE_MEMORY_MAX') put(['measured', n.nodeId, 'sessionSliceMemoryMax'], val(r.value));
       }
@@ -140,7 +149,8 @@ export async function gatherReadings(d: SettingsReadDeps): Promise<SettingsReadi
   } catch (e) { unlisted.push({ keys: ['accounts'], why: why(e) }); }
   unlisted.push({ keys: ['projects'], why: NO_READER });
 
-  // The Overlord: its designation and its start consent; the rung and model class have no reader here yet.
+  // The Overlord: its designation, its operator rung (the ladder store's own read, which the board and the rung door share)
+  // and its start consent.
   const designation = c === undefined ? null : (() => { try { return c.designationRead(); } catch (e) { return { kind: 'unmeasured' as const, why: why(e) }; } })();
   if (designation === null) for (const k of ['modelClass', 'accountPools', 'running']) at(`overlord.${k}`, bad(NO_STORE));
   else if (designation.kind === 'unmeasured') for (const k of ['modelClass', 'accountPools', 'running']) at(`overlord.${k}`, bad(designation.why));
@@ -148,9 +158,18 @@ export async function gatherReadings(d: SettingsReadDeps): Promise<SettingsReadi
     at('overlord.running', val(designation.kind === 'designated'));
     const row = designation.row;
     at('overlord.modelClass', val(row === null ? null : row.model));
-    at('overlord.accountPools', row === null || row.accountPools.untagged ? val(null, true) : val([...row.accountPools.pools]));
+    // The named pools whenever there are any; `"auto"` only for an untagged set with none (review 5952's F8): a pasted list
+    // sets `pools` and leaves `untagged` as stored (carry 5924-r3 F8(c)), so the list is what a paste round-trips.
+    const set = row === null ? null : row.accountPools;
+    at('overlord.accountPools', set === null || (set.pools.length === 0 && set.untagged) ? val(null, true) : val([...set.pools]));
   }
-  at('overlord.rung', bad(NO_READER));
+  // No row is the default (`null`); a word this build does not know, and a database that cannot be read, are unreadable.
+  at('overlord.rung', store((s) => {
+    const r = s.ladderRungRead();
+    if (r.kind === 'unmeasured') return bad(r.why);
+    const cur = r.current;
+    return cur.kind === 'default' ? val(null) : cur.kind === 'rung' ? val(cur.rung) : bad('the stored rung is a word this build does not know');
+  }));
   at('overlord.autoStart', store((s) => { const r = s.consentRead(); return r.word === 'unmeasured' ? bad(r.detail) : val(r.word); }));
 
   // The decision model: each row's gate and ceiling.
@@ -165,20 +184,31 @@ export async function gatherReadings(d: SettingsReadDeps): Promise<SettingsReadi
     }
   }
 
-  // Secrets: none is read in S1; each shows unreadable rather than a guess at `set`.
+  // Secrets: none is read in S1; each shows unreadable rather than a guess at `set`, and so do the Linear slots, which this
+  // build cannot list, under the entry's own pattern (review 5952's F11: a collection with no reader is never dropped).
   for (const p of ['secrets.dnsSecret', 'secrets.consolePassphrase', 'secrets.decisionModelKey', 'secrets.cloudApiToken']) at(p, bad(NO_READER));
+  unlisted.push({ keys: ['secrets', 'linear:<name>'], why: NO_READER });
 
   // Retiring automation: the coordination store's settings rows.
   at('retiring.automation.stallWatch', store((s) => rowRead(s.stallSettings(), (r) => r.row.level)));
   at('retiring.automation.dispatchAbandon', store((s) => rowRead(s.dispatchAbandonSetting(), (r) => r.choice)));
+  // The store folds a lost row into `shadow`, but tells it by its write time, which only the seeded row carries: a lost row
+  // is unreadable, never the default (review 5952's F15). A token this build does not know is folded with no such sign, so
+  // it still reads `shadow` (the task note's residual, S3's).
   const runClose = (pick: (r: Extract<ReturnType<CoordStore['runCloseSetting']>, { kind: 'row' }>) => unknown): Reading =>
-    store((s) => { const r = s.runCloseSetting(); return r.kind === 'row' ? val(pick(r)) : bad(r.detail); });
+    store((s) => {
+      const r = s.runCloseSetting();
+      if (r.kind !== 'row') return bad(r.detail);
+      return r.updatedAt === null ? bad('the run-close row is missing') : val(pick(r));
+    });
   at('retiring.automation.runClose.neverStarted', runClose((r) => r.neverStarted));
   at('retiring.automation.runClose.claimantCrashed', runClose((r) => r.claimantCrashed));
   at('retiring.automation.runClose.claimantGone', runClose((r) => r.claimantGone));
   for (const p of ['rollIdle', 'plainAutoMemory', 'coordinatorAdvisor', 'coordinatorAdvisorCap', 'collectLane', 'scopeSweep',
     'paneScopeStop', 'delegationAdopt']) at(`retiring.automation.${p}`, bad(NO_READER));
   for (const p of ['retiring.continuity.renewalMode', 'retiring.continuity.renewalBackstop', 'retiring.testBox.remote']) at(p, bad(NO_READER));
+  // The shadow lanes' rows: this build has no reader for them, so the collection is unreadable, never dropped (F11).
+  unlisted.push({ keys: ['retiring', 'lanes'], why: NO_READER });
 
   // Registry markers and `~/.ccrc` switch files: the retiring switches and the stops, read only.
   const listing = await d.io.readdirMeasured(d.cfg.registryDir).catch((e: unknown) => ({ ok: false as const, why: why(e) }));

@@ -2,11 +2,11 @@
 // the server both run, the changes a paste asks for, and the resolver that turns `null` into a default. L0, context K: it
 // imports nothing outside `shared/` and no `node:*` module. The check never echoes a value: a problem names a path and a
 // word, and its line and column in the text, never what the text held there.
-import { BOX_SETTING_VALUE_SHAPE, isReleaseTag } from './api.js';
+import { BOX_SETTING_VALUE_SHAPE, credentialMaskSource, isReleaseTag } from './api.js';
 import { redactCount } from './redact.js';
 import { POOL_NAME_RE } from './roster.js';
 import {
-  SETTING_SECTIONS, UNREADABLE, entryFor, wordsOf, type SettingClass, type SettingEntry,
+  SETTING_SECTIONS, UNREADABLE, entryFor, isEntryPrefix, wordsOf, type SettingClass, type SettingEntry,
   type SettingSection,
 } from './settingsCatalogue.js';
 import { SWITCHES, type SettingSwitchName } from './switches.js';
@@ -164,16 +164,26 @@ function fits(entry: SettingEntry, v: unknown): boolean {
 /** Whether a value fits an entry's value kind: the export's own check (`compose.ts`) of what a reader answered. */
 export const valueFits = (entry: SettingEntry, v: unknown): boolean => fits(entry, v);
 
+/** The two credential shapes `linear-egress` reads, from their one home (`CREDENTIAL_MASKS`). */
+const SHAPES = { genericSk: credentialMaskSource('genericSk'), jwt: credentialMaskSource('jwt') };
+/** Whether the shared masker counts `s` as holding a secret, under the two profiles the check runs (review 5952's F4):
+ *  `docs` (URL userinfo, query tokens, GitHub and Linear keys, Authorization headers) and `linear-egress` (PEM private-key
+ *  blocks, JWTs, the known and generic `sk-` tokens, header and bearer values, secret assignments). */
+const holdsSecret = (s: string): boolean => redactCount('docs', s).masked > 0 || redactCount('linear-egress', s, SHAPES).masked > 0;
+/** A path with whatever either profile counts as a secret masked out, before a problem names it: a key the check refuses
+ *  is the person's own text, and a problem never echoes a secret. */
+const maskedPath = (p: string): string => redactCount('docs', redactCount('linear-egress', p, SHAPES).text).text;
+
 /** The first string under `v` (itself included) that the shared masker counts as a secret, as a path suffix; or null. */
 function secretUnder(v: unknown, at: string): string | null {
-  if (typeof v === 'string') return redactCount('docs', v).masked > 0 ? at : null;
+  if (typeof v === 'string') return holdsSecret(v) ? at : null;
   if (Array.isArray(v)) {
     for (let n = 0; n < v.length; n++) { const hit = secretUnder(v[n], `${at}.${n}`); if (hit !== null) return hit; }
     return null;
   }
   if (isObj(v)) {
     for (const key of Object.keys(v)) {
-      if (redactCount('docs', key).masked > 0) return at;
+      if (holdsSecret(key)) return at;
       const hit = secretUnder(v[key], `${at}.${key}`);
       if (hit !== null) return hit;
     }
@@ -203,7 +213,8 @@ function walk(path: string, v: unknown, problems: { path: string; word: DocProbl
     return;
   }
   if (isUnreadableMark(v)) { problems.push({ path, word: 'bad-value' }); return; }
-  if (!isObj(v)) {
+  // An object at a path with no entries beneath it is an unknown key even when it is empty (review 5952's F12).
+  if (!isObj(v) || (Object.keys(v).length === 0 && !isEntryPrefix(path))) {
     const secret = secretUnder(v, path);
     problems.push({ path: secret ?? path, word: secret !== null ? 'secret-shape' : 'unknown-key' });
     return;
@@ -214,8 +225,8 @@ function walk(path: string, v: unknown, problems: { path: string; word: DocProbl
 /**
  * The browser's check and the server's first check: JSON, `version`, a paste's `revision` (`revision-missing`), every key
  * known to the catalogue, each value's shape, `{"unreadable":true}` refused in a paste, `secrets.*` status only, and no
- * string the shared masker (`redactCount`) counts as a secret. Each problem carries its line and column. It never echoes a
- * value.
+ * string the shared masker (`redactCount`, its `docs` and `linear-egress` profiles) counts as a secret, a change's `from`
+ * included. Each problem carries its line and column, and its path with any secret masked out. It never echoes a value.
  */
 export function checkDocumentText(text: string):
   { ok: true; paste: SettingsPaste } | { ok: true; changes: SettingsChanges } | { ok: false; problems: DocProblem[] } {
@@ -240,6 +251,9 @@ export function checkDocumentText(text: string):
         }
         const entry = entryFor(c['path']);
         if (entry === null) { found.push({ path: c['path'], word: 'unknown-key' }); return; }
+        // A change's `from` is the person's text as much as its `to` (review 5952's F4).
+        const fromSecret = secretUnder(c['from'], c['path']);
+        if (fromSecret !== null) { found.push({ path: fromSecret, word: 'secret-shape' }); return; }
         const p = valueProblem(entry, c['path'], c['to']);
         if (p !== null) found.push(p);
       });
@@ -261,7 +275,8 @@ export function checkDocumentText(text: string):
       : new Map<string, string>();
     const problems: DocProblem[] = found.map((p) => {
       const at = where.get(changePaths.get(p.path) ?? p.path) ?? where.get(p.path.split('.')[0]!);
-      return at === undefined ? { path: p.path, word: p.word } : { path: p.path, word: p.word, at };
+      const path = maskedPath(p.path);
+      return at === undefined ? { path, word: p.word } : { path, word: p.word, at };
     });
     problems.sort((a, b) => (a.at?.line ?? 0) - (b.at?.line ?? 0) || (a.at?.column ?? 0) - (b.at?.column ?? 0));
     return { ok: false, problems };
