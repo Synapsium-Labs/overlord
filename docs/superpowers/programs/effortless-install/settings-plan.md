@@ -56,7 +56,8 @@ advisory, every one ruled), and in fix round 2, after review 5931 (9 important, 
     sweep. The last one (sizing, `setup`) needed two follow-up PRs. S5 is bash and guards only, and runs beside S1 from
     the start.
   - **The spec's fourth wave becomes S7 and S8.** Only S8, the act kinds and the Overlord's settings doors, needs the
-    `overlord` coordinator's agreement, and it also waits for act journal B's adoption on `main` (below). S7, the
+    `overlord` coordinator's agreement, and it also waits for act journal B's adoption and the act-writer caller table
+    on `main` (below). S7, the
     authority writers, waits for neither. S8 comes after S6, because both add `ccrc-api` rows to one counted table.
 - **The catalogue says whether a key is writable at all, and the writer table says whether it is written today.** Later
   waves never edit the catalogue, so S3, S4, S6 and S7 run side by side. A writable key with no writer plans "Do it
@@ -171,10 +172,11 @@ round 2). All ten are defined once, in the plan's "Deviations found" section. No
    builds the exclusion; a later wave would widen it only on the operator's answer.
 5. The Overlord's critical list (G19). Until `OVERLORD_CRITICAL` ships, the kinds C81 counts critical are yours alone in
    the catalogue, and a later wave re-points S1's census arm at the list.
-6. S8 waits for act journal B's adoption on `main`. On `main`, `overlord-act-writers.test.ts` admits one production
-   caller of the act writer, under a server word no server ships yet. S8's doors write acts, so S8 is dispatched only
-   once that adoption is on `main` and the `overlord` programme says how the rule admits a second door file under its
-   own word (mail 62084).
+6. S8 waits for act journal B's adoption and the act-writer caller table, both on `main`. On `main`,
+   `overlord-act-writers.test.ts` admits one production caller of the act writer, under a server word no server ships
+   yet. S8's doors write acts. The `overlord` programme answered (call 5436): after the adoption it replaces that rule
+   with a table of (door file, server word), ticket `act-writer-caller-table`, and S8 adds one row under
+   `overlord-settings-v1`, which that programme reviews. Dispatch S8 only once both are on `main`.
 7. The auto start's `null`. The ruling said `null` returns it to "on, unconfirmed". No door writes the unconfirmed
    state (the consent door stores on or off), so the plan reads `null` and `"unconfirmed"` over a stored `on` or `off`
    as "Do it there" on the Overlord card, never a guessed `on`. That is a narrower reading than the ruling; say if the

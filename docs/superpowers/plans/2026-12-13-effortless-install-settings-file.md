@@ -177,7 +177,7 @@ is a deviation (section "Deviations found"). The rest only fill a silence.
 | S5 | `settings-3` | `ccrc settings set` (and `--from console`) and its guards: classifier, child deny, hook, SAFETY, for `settings set` and `settings apply` | none | S1 to S4, D2 |
 | S6 | `settings-3b` (new) | The `settings-write` agent op (`show`, `set`) and its local arm, the box writer and the fresh box read (Export's too), `settings export` and `settings apply --box-only` | S2, S5 | S3, S4, S7 |
 | S7 | `settings-4a` (new) | Writers for the Overlord's authority rows: rung, model class, account pools, designate and retire, auto start, decision gates (arm, off, ceiling) | S2 | S3, S4, S6 |
-| S8 | `settings-4` | The `change-setting` and `propose-setting` act kinds; the Overlord's settings doors and their door tools; the `settings` item action | S6 (`ccd/ccrc-api`'s row count), S7; the `overlord` coordinator's agreement; act journal B's adoption on `main` | S3, S4 |
+| S8 | `settings-4` | The `change-setting` and `propose-setting` act kinds; the Overlord's settings doors and their door tools; the `settings` item action | S6 (`ccd/ccrc-api`'s row count), S7; the `overlord` coordinator's agreement; act journal B's adoption and the act-writer caller table, both on `main` | S3, S4 |
 | S9 | `settings-5` | The bootstrap's `--settings <file>` | S6; #4861 merged | none |
 | D2 | `defaults-2` | The defaults rest (section 5) | programme wave 14 (`ccd/ccd`); #4861 merged | S1 to S8 |
 
@@ -195,7 +195,7 @@ flowchart LR
   S7 --> S8["S8 act kinds and<br/>settings doors"]
   S6 --> S8
   AG["overlord coordinator<br/>agrees"] -.-> S8
-  AJ["act journal B<br/>adopted on main"] -.-> S8
+  AJ["act journal B adopted<br/>and the act-writer caller table,<br/>both on main"] -.-> S8
   S6 --> S9["S9 install<br/>--settings"]
   PR["#4861 merged"] -.-> S9
   PR -.-> D2["D2 defaults rest"]
@@ -844,7 +844,7 @@ agreement on the act catalogue.
   `server/src/coord/ledgersRoutes.ts`, `pwa/src/ledgers/**` (the item's tap), `server/test/overlord-act-catalogue.test.ts`,
   `server/test/overlord-act-compensators.test.ts`, `server/test/overlord-act-ceiling.test.ts` (its word lists),
   `server/test/overlord-act-classes.test.ts`, `server/test/sim/actCatalogueSets.ts` (`TABLE_5`), and
-  `server/test/overlord-act-writers.test.ts` (its caller rule; see the dispatch condition below).
+  `server/test/overlord-act-writers.test.ts` (S8's one row in its caller table; see the dispatch condition below).
 - The new server word: `shared/api.ts` (`ServerCap` and `SERVER_CAP_MAP`), and `ccd/ccrc-api` (the word's gate arm).
 - The three doors: `server/src/coord/overlordDoors.ts`, `server/src/coord/overlordSettingsRoutes.ts` (new),
   `server/src/server.ts` (registration), `server/src/auth/gate.ts` (`EXEMPT` rows, and its lane count comments),
@@ -872,8 +872,13 @@ coordinator agrees them with the final S8 block (section 6). Not the `overlord-v
 **Dispatch condition: the act writer's caller rule.** On `main`, `overlord-act-writers.test.ts` admits one production
 caller of the act writer, the request doors file, whose every row carries `overlord-route-v1`, a word no server ships:
 no act writer may write on a running server before act journal B's adoption is on `main`. S8's propose and change doors
-write acts. So S8 is dispatched only once act journal B's adoption is on `main` and the `overlord` programme has said
-how the caller rule admits a second door file under its own word (Table 3, Figure 1, section 6).
+write acts. So S8 is dispatched only once act journal B's adoption and the act-writer caller table are both on `main`
+(Table 3, Figure 1, section 6). The caller table is the `overlord` programme's (call 5436, ticket
+`act-writer-caller-table`): it replaces the single-word rule with rows of (door file, server word), each row's door
+registrations carrying that row's word, gate first. S8 does not write the table. It adds one row, its door file under
+`overlord-settings-v1`, keeps the gate before the writer, and passes the writer an allow from `mayActW2` in the same
+function, as the census asks of every caller; the `overlord` programme reviews that edit. If S8 is ready first, that
+programme sequences its table wave ahead of it.
 
 | New file | Ring | Context |
 |---|---|---|
@@ -1026,8 +1031,8 @@ writes its file, and the pinned list moves with it.
     the final S8 block (section 4, S8) for agreement on the rest: the two act rows, the compensator, the ceiling group
     (values `null` and 6), the three door rows, their `ccrc-api` rows and door tools, the read door's ceiling rows, the
     skill's door list and the Overlord design's table rows, and the `settings` item action.
-  - S8 also waits for act journal B's adoption on `main`, and for that programme to say how the act writer's caller rule
-    (`overlord-act-writers.test.ts`) admits S8's door file under its own word (S8's dispatch condition).
+  - S8 also waits for act journal B's adoption and that programme's act-writer caller table, both on `main` (call
+    5436; S8's dispatch condition). S8 adds its one row to the table in `overlord-act-writers.test.ts`.
   - S8 comes after S6, because both add `ccrc-api` rows and move the same row count.
   - The critical list (G19): when `OVERLORD_CRITICAL` ships, a later wave re-points S1's arm (i) at it.
 - **S9 and wave 13 (#4861).** S9 is dispatched only after #4861 merges, against that `main`. It depends on #4861's
@@ -1134,8 +1139,7 @@ writes its file, and the pinned list moves with it.
   - adds the four new tickets;
   - closes `defaults-1` on #4522's evidence;
   - sends the `overlord` coordinator the final S8 block for agreement before dispatch;
-  - dispatches S8 only once act journal B's adoption is on `main` and the act writer's caller rule admits S8's door
-    file.
+  - dispatches S8 only once act journal B's adoption and the act-writer caller table are both on `main`.
 
 ### Later
 
