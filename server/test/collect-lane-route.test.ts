@@ -453,6 +453,21 @@ describe('GET and POST /api/coord/collect-lane (path-identity spec §5.6)', () =
     expect(t.coord.collectNewClassStopRead().kind, 'the no-op Live clears it too').toBe('clear');
   });
 
+  it('temp-root cleanup §7: the view carries the stop, the GET and the 200 re-read alike, so Settings can offer its clear', async () => {
+    const t = await rig({ authEnabled: true });
+    retire(t);
+    expect(viewOf(await getView(t.app)).cleanupStop).toEqual({ state: 'clear' });
+    t.coord.writeCollectNewClassStop({ kind: 'stop', cause: 'two move-backs' }, WALL);
+    expect(viewOf(await getView(t.app)).cleanupStop).toEqual({ state: 'stopped', cause: 'two move-backs', at: WALL });
+    const off = await post(t.app, { choice: 'off' });
+    expect(off.statusCode, off.body).toBe(200);
+    expect(viewOf(off).cleanupStop, 'Off leaves it, and its re-read says so').toMatchObject({ state: 'stopped' });
+    const k = await keyFor(t.app);
+    const live = await post(t.app, { choice: 'live', confirm: k.confirmKey });
+    expect(live.statusCode, live.body).toBe(200);
+    expect(viewOf(live).cleanupStop, 'the confirmed Live\'s re-read reads it cleared').toEqual({ state: 'clear' });
+  });
+
   it('temp-root cleanup §7: a confirmed Live clears the fleet box’s stop too, on the digest of the bytes it read; Off and an absent latch send nothing', async () => {
     const sent: string[][] = [];
     const runCcd: Deps['runCcd'] = async (a) => {

@@ -19,6 +19,10 @@ import { TEMP_CLEANUP_STOP_VERB } from '../../shared/ledgers.js';
 import { OVERLORD_PROJECT } from '../../shared/overlord-designation.js';
 import { WAITING_URL } from './pushOutbox.js';
 import type { RaiseItemInput } from './coord/ledgersStore.js';
+import type { CollectLaneView } from '../../shared/api.js';
+
+/** The stop as the collector view carries it (`CollectLaneView.cleanupStop`). */
+export type CollectCleanupStopView = NonNullable<CollectLaneView['cleanupStop']>;
 
 /** ccd's latch file in the session registry (`ccd/ccd#_ws_leaf_newclass_check`, its one writer). */
 export const COLLECT_NEW_CLASS_BOX_LATCH = 'leaf-newclass-stop';
@@ -50,6 +54,17 @@ export interface CollectNewClassRow {
   readonly at: number;
   readonly refusal: string | null;
   readonly tx: string | null;
+}
+
+/** The server's latch as the collector view carries it (`CollectLaneView.cleanupStop`): each of the three reads kept, the
+ *  clear's instant dropped because the Settings section names none. */
+export function collectCleanupStopView(stored: CollectNewClassStopRead): CollectCleanupStopView {
+  switch (stored.kind) {
+    case 'clear': return { state: 'clear' };
+    case 'stopped': return { state: 'stopped', cause: stored.cause, at: stored.at };
+    case 'unreadable': return { state: 'unreadable', detail: stored.detail };
+    default: { const unnamed: never = stored; return unnamed; }
+  }
 }
 
 /** Does the hold stand for a root only the relaxed rule released? While the server's latch stands, and while it cannot be
@@ -109,9 +124,9 @@ export function collectNewClassBoxClear(read: CollectNewClassBoxRead, canClear: 
 /** The one Waiting on you item and its one push. The push's key names the item, so a later stop pushes again. */
 export function collectNewClassItemOf(causes: readonly string[]): RaiseItemInput {
   const how = ['Look at what the cause names before you resume.',
-    'Tap Live for the temp-root collector in Settings: it clears both stops, the server’s and the fleet box’s, and the '
-      + 'cleanup then takes the roots only the relaxed rule releases again. The item settles once neither stands; if it '
-      + 'stays, tap Live again.'];
+    'In Settings, Automation, Temp root collector, press Clear the stop (or choose Live, if the collector is Off): a '
+      + 'confirmed Live clears both stops, the server’s and the fleet box’s, and the cleanup then takes the roots only the '
+      + 'relaxed rule releases again. The item settles once neither stands; if it stays, press Clear the stop again.'];
   return {
     program: OVERLORD_PROJECT, runId: null, raisedBy: 'ccrc', kind: 'do', title: TITLE,
     why: causes.map((c) => `${TITLE}: ${c}.`).join(' '), how, options: null,
@@ -123,7 +138,7 @@ export function collectNewClassItemOf(causes: readonly string[]): RaiseItemInput
 export const collectNewClassPushOf = (causes: readonly string[], itemId: number):
   { title: string; body: string; dedupeKey: string; url: string } => ({
   title: TITLE,
-  body: `${causes.map((c) => `${TITLE}: ${c}.`).join(' ')} Tap Live in Settings to resume once you have looked.`,
+  body: `${causes.map((c) => `${TITLE}: ${c}.`).join(' ')} Press Clear the stop on the Temp root collector in Settings to resume once you have looked.`,
   dedupeKey: `temp-cleanup-stop:${itemId}`, url: WAITING_URL,
 });
 
