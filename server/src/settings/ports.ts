@@ -5,7 +5,9 @@
 // THE FAILURE CONTRACT: a writer's `check` and `write` never reject. An owner's refusal is `refused` with the owner's own word,
 // unchanged; a live value that is no longer the change's `from` is `moved`, checked inside the door's own hold; an owner that
 // could not tell is `unmeasured`, never folded into `refused`. A writer whose act takes the coordination serialiser takes it
-// itself, as its door does, so Apply never nests a hold (the serialiser contract, plan section 3).
+// itself, as its door does, so Apply never nests a hold (the serialiser contract, plan section 3). `check` and `stepUp` never
+// take it: Apply calls them inside its re-plan, under the serialiser, which is not re-entrant, so a `check` that took it would
+// wait on itself. Only `write` runs outside the hold.
 import { SETTINGS_CATALOGUE } from '../../../shared/settingsCatalogue.js';
 import type { ResolvedChange } from '../../../shared/settingsDoc.js';
 import type { RecordedActor } from '../auth/callerIdentity.js';

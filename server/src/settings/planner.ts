@@ -8,7 +8,7 @@
 // value is `moved`; a value holding the console's mask word is `refused` unless it is the masked live value, which is no change
 // (S1's F17); a change that resolves to the live value plans nothing. Then the class, from the catalogue and the direction,
 // and only then the writer: a key with no writer plans "Do it there" with its class and step-up still shown.
-import { SECRET_MASK, SECRET_MASK_TOO_LARGE } from '../../../shared/api.js';
+import { hasSecretMaskNotice } from '../../../shared/docsTracker.js';
 import { SWITCHES, type SettingSwitchName } from '../../../shared/switches.js';
 import { SETTINGS_CATALOGUE, entryFor, restartOf, widestClassOf, type SettingClass, type SettingEntry } from '../../../shared/settingsCatalogue.js';
 import {
@@ -46,7 +46,7 @@ const isPaste = (body: SettingsPaste | SettingsChanges): body is SettingsPaste =
 
 /** Whether a value holds the mask word the answer hook writes over a secret, anywhere inside it. */
 function holdsMask(v: unknown): boolean {
-  if (typeof v === 'string') return v.includes(SECRET_MASK) || v.includes(SECRET_MASK_TOO_LARGE);
+  if (typeof v === 'string') return hasSecretMaskNotice(v);
   if (Array.isArray(v)) return v.some(holdsMask);
   if (typeof v === 'object' && v !== null) return Object.values(v).some(holdsMask);
   return false;
@@ -83,8 +83,8 @@ function line(change: ResolvedChange, entry: SettingEntry, verdict: PlanVerdict,
   return { path: change.path, from: change.from, to, verdict, cls, yoursAlone: entry.yoursAlone, stepUp, why, warning, place: entry.place };
 }
 
-/** One change's line, or null when it plans nothing. */
-function planLine(input: PlanInput, change: ResolvedChange): PlanLine | null {
+/** One change's line, or null when it plans nothing. `repeated` says the body sets this change's path more than once. */
+function planLine(input: PlanInput, change: ResolvedChange, repeated: boolean): PlanLine | null {
   const entry = entryFor(change.path);
   if (entry === null) {
     return { path: change.path, from: change.from, to: change.to, verdict: 'refused', cls: 'ordinary', yoursAlone: false, stepUp: false,
@@ -96,8 +96,13 @@ function planLine(input: PlanInput, change: ResolvedChange): PlanLine | null {
     return line(change, entry, 'do-it-there', fixedCls, false, `not set from the file; set it on ${entry.place}`, null,
       { value: doItThere(entry.place) });
   }
+  // A key set twice (two changes lines, or a nested key and a dotted one in a paste) is refused at every line for it, so no
+  // line is planned against one value and written with another (D-9691).
+  if (repeated) {
+    return line(change, entry, 'refused', fixedCls, false, 'repeated-key: this key is set more than once; keep one');
+  }
   const liveV = liveValueAt(input.live, change.path);
-  if (!isPaste(input.body) && canon(liveV ?? null) !== canon(change.from)) {
+  if (!isPaste(input.body) && canon(asResolved(entry, liveV ?? null)) !== canon(asResolved(entry, change.from))) {
     return line(change, entry, 'moved', fixedCls, false, 'moved: the live value is no longer this change\'s from');
   }
   if ('value' in change.to && holdsMask(change.to.value)) {
@@ -134,7 +139,9 @@ export const WRITTEN_VERDICTS: ReadonlySet<PlanVerdict> = new Set<PlanVerdict>([
 
 /** The plan for one body against the live document. */
 export function planSettings(input: PlanInput): SettingsPlan {
-  const lines = input.changes.map((c) => planLine(input, c)).filter((l): l is PlanLine => l !== null);
+  const seen = new Map<string, number>();
+  for (const c of input.changes) seen.set(c.path, (seen.get(c.path) ?? 0) + 1);
+  const lines = input.changes.map((c) => planLine(input, c, seen.get(c.path)! > 1)).filter((l): l is PlanLine => l !== null);
   const body = input.body;
   const stale = isPaste(body) && body.revision !== input.live.revision
     ? { moved: ((held) => (held === undefined ? null : movedPaths(held, input.live)))(input.held(body.revision)) }

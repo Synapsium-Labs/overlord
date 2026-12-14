@@ -2,14 +2,9 @@
 // entry's own path, so no writer can register a `never` or `read-only` key; `registerSettingWriters` is the one way a writer
 // joins the table the composition root hands Apply. Neutral names only: this repository is public.
 import { describe, expect, it } from 'vitest';
-import { readFileSync } from 'node:fs';
-import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { SETTINGS_CATALOGUE } from '../../shared/settingsCatalogue.js';
 import { registerSettingWriters, type SettingWriter } from '../src/settings/ports.js';
-
-const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
-const SERVER_SRC = readFileSync(path.join(REPO, 'server', 'src', 'server.ts'), 'utf8');
+import { callsIn, symbolOf } from './scan/symbols.js';
 
 const W: SettingWriter = {
   check: async () => ({ refusal: null, warning: null }), stepUp: () => false, write: async () => ({ kind: 'applied' }),
@@ -39,8 +34,11 @@ describe('registerSettingWriters admits only writable catalogue entries', () => 
 });
 
 describe('the composition root adds writers only through registerSettingWriters', () => {
-  it('server.ts never sets a writer on the table by hand', () => {
-    expect(SERVER_SRC).toContain('const settingWriters = new Map<string, SettingWriter>();');
-    expect(SERVER_SRC).not.toMatch(/settingWriters\.set\(/);
+  // Keyed on the composition root's own symbol (scan/symbols.ts), not a literal read of the file (advance-switches' ratchet).
+  it('server.ts never sets a writer on the table by hand, and registers roll idle\'s through the one door', () => {
+    const calls = callsIn(symbolOf('server/src/server.ts', 'buildServer')).map((c) => c.callee);
+    expect(calls.filter((c) => c.startsWith('settingWriters.'))).toEqual([]);
+    expect(calls).toContain('registerSettingWriters');
+    expect(calls).toContain('rollIdleWriters');
   });
 });

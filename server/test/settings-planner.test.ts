@@ -82,8 +82,9 @@ describe('planSettings: a changes body', () => {
     expect(planSettings(input(changes(
       { path: 'overlord.rung', from: 'advise', to: 'advise' },
       { path: 'fleet.update.channel', from: null, to: 'stable' },
-      { path: 'fleet.update.channel', from: null, to: null },
     ))).lines).toEqual([]);
+    // One body sets a key once (D-9691), so the null spelling is its own body.
+    expect(planSettings(input(changes({ path: 'fleet.update.channel', from: null, to: null }))).lines).toEqual([]);
   });
   it('a line naming a read-only key is skipped (S1 F13)', () => {
     const p = planSettings(input(changes({ path: 'stops.coordinationPaused', from: false, to: true })));
@@ -191,6 +192,34 @@ describe('planSettings: what the plan echoes (S1 F16, F17)', () => {
     expect([refused.verdict, refused.why?.split(':')[0]]).toEqual(['refused', 'bad-value']);
     const other = onlyLine(input(changes({ path, from: 'console.example.org', to: `x${SECRET_MASK}` }), { live, maskedLive, written: [path] }));
     expect(other.verdict).toBe('refused');
+  });
+});
+
+describe('planSettings: one key, one line (D-9691; the S2 review\'s finding 1, and its nit 2)', () => {
+  const ROLL = 'retiring.automation.rollIdle';
+  it('a changes body that sets one key twice plans every line for it refused, and the other lines as usual', () => {
+    const p = planSettings(input(changes(
+      { path: ROLL, from: null, to: 'off' },
+      { path: 'overlord.rung', from: 'advise', to: 'off' },
+      { path: ROLL, from: null, to: 'coordinators' },
+    ), { written: [ROLL, 'overlord.rung'] }));
+    expect(p.lines.map((l) => [l.path, l.verdict])).toEqual([[ROLL, 'refused'], ['overlord.rung', 'applies'], [ROLL, 'refused']]);
+    expect(p.lines[0]!.why).toMatch(/^repeated-key: /);
+  });
+  it('a paste that spells one key twice, nested and dotted, is refused at that key', () => {
+    const live = liveDoc();
+    // A spelling equal to the live value is no change (`changesOf`), so the one that differs is the line, unambiguously.
+    const paste = { version: 1, revision: live.revision, fleet: { update: { channel: 'dev' }, 'update.channel': 'beta' } } as unknown as SettingsPaste;
+    const p = planSettings(input(paste, { live, written: ['fleet.update.channel'] }));
+    expect(p.lines.filter((l) => l.path === 'fleet.update.channel').map((l) => l.verdict)).toEqual(['refused', 'refused']);
+  });
+  it('a changes line\'s from reads null as the default in force, on both sides', () => {
+    const live = liveDoc();
+    const atDefault = withLeaf(live, ['retiring', 'automation', 'rollIdle'], null);
+    const spelt = withLeaf(live, ['retiring', 'automation', 'rollIdle'], 'all');
+    expect(onlyLine(input(changes({ path: ROLL, from: 'all', to: 'off' }), { live: atDefault, written: [ROLL] })).verdict).toBe('applies');
+    expect(onlyLine(input(changes({ path: ROLL, from: null, to: 'off' }), { live: spelt, written: [ROLL] })).verdict).toBe('applies');
+    expect(onlyLine(input(changes({ path: ROLL, from: 'coordinators', to: 'off' }), { live: spelt, written: [ROLL] })).verdict).toBe('moved');
   });
 });
 
