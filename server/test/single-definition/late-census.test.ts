@@ -72,9 +72,10 @@ describe('the credential shapes and the egress mask each have one home (D-5513)'
   });
   it("maskSecretAssigns's file and mask.ts read the shapes from CREDENTIAL_MASKS, and no other file spells one", () => {
     // Settings S1 (review 5952's F4): the settings document's check reads the same two shapes for its `linear-egress`
-    // scan. Legitimately different (another ring): `shared/settingsDoc.ts` is L0, which the console bundles to check a
-    // paste in the browser, so it cannot import `coord/redact.ts`; it reads the shapes from `CREDENTIAL_MASKS` through
-    // `credentialMaskSource` and spells none (the last line below still holds it to that).
+    // scan. Legitimately different (another ring): `shared/settingsDoc.ts` is L0, so it cannot import `coord/redact.ts`;
+    // it reads the shapes from `CREDENTIAL_MASKS` through `credentialMaskSource` and spells none (the last line below
+    // still holds it to that). The console imports it as a type only today; it bundles the check itself from settings
+    // wave S2, whose paste check runs in the browser (review 5959's F15).
     expect(holders(/\bcredentialMaskSource\('genericSk'\)/)).toEqual(['server/src/coord/redact.ts', 'shared/settingsDoc.ts']);
     expect(holders(/\bcredentialMaskSource\('jwt'\)/)).toEqual(['server/src/coord/redact.ts', 'shared/settingsDoc.ts']);
     // D-7513. The second reader is legitimately different (another host): the box frames reducer (Desktop polish wave
