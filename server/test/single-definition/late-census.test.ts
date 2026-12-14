@@ -1055,3 +1055,41 @@ describe('a PEM private-key block has one finder (overlord wave 168)', () => {
       .toEqual(expect.arrayContaining(['pemBlockSpans', 'pemRowSpans']));
   });
 });
+
+// Settings S2, review 5961's F15 (the mechanical arm). The settings check judges a secret by the one shared masker alone:
+// `holdsSecret` and `maskText` call only `redactCount`, `maskedPath` reaches the masker only through those two, and
+// `shared/settingsDoc.ts` spells no secret shape of its own. Its regular expressions are a closed list, each named for what
+// it reads, so a secret-shaped one added beside the masker reds here.
+describe('the settings check asks the one shared masker, and spells no secret shape (review 5961 F15)', () => {
+  const FILE = 'shared/settingsDoc.ts';
+  const calls = (name: string): string[] => [...new Set(callsIn(symbolOf(FILE, name)).map((c) => c.name ?? c.callee))].sort();
+  /** A regular-expression literal after `=`, `(`, `,` or `:`, or a `new RegExp(`. */
+  const REGEX_LITERAL = /(?<=[=(,:]\s*)\/(?![/*])((?:\\.|\[(?:\\.|[^\]\n])*\]|[^/\n\\[])+)\/[dgimsuy]*/g;
+  const regexesIn = (src: string): string[] => [
+    ...[...src.matchAll(REGEX_LITERAL)].map((m) => m[0]),
+    ...[...src.matchAll(/new RegExp\(([^)]*)\)/g)].map((m) => `new RegExp(${m[1]})`),
+  ].sort();
+  const ALLOWED = [
+    '/^[0-9a-f]{8}$/',                       // REVISION_SHAPE: an export's revision
+    '/line (\\d+) column (\\d+)/',           // parseErrorAt: JSON.parse's position words
+    '/position (\\d+)/',                     // parseErrorAt
+    'new RegExp(BOX_SETTING_VALUE_SHAPE)',   // VALUE_ENVELOPE: the box key's own value shape, from its one owner
+    '/^[A-Za-z0-9_+\\-/]{1,64}$/',           // ZONE_SHAPE: a time zone's name
+    '/<(?:node|id|name|row)>/',              // changeScanPath: the catalogue's placeholders
+  ].sort();
+
+  it('CONTROL: the scan sees a literal, a class holding a slash, and a constructor, and passes over a division', () => {
+    expect(regexesIn('const a = /^sk-[A-Za-z0-9]{20,}$/;')).toEqual(['/^sk-[A-Za-z0-9]{20,}$/']);
+    expect(regexesIn('const z = /^[a/b]{1,2}$/u;')).toEqual(['/^[a/b]{1,2}$/u']);
+    expect(regexesIn('const r = new RegExp(SHAPE);')).toEqual(['new RegExp(SHAPE)']);
+    expect(regexesIn('const half = total / 2 / 3;')).toEqual([]);
+  });
+  it('holdsSecret and maskText call redactCount alone; maskedPath reaches the masker only through them', () => {
+    expect(calls('holdsSecret')).toEqual(['redactCount']);
+    expect(calls('maskText')).toEqual(['redactCount']);
+    expect(calls('maskedPath').filter((c) => !['split', 'findIndex', 'slice', 'join'].includes(c))).toEqual(['holdsSecret', 'maskText']);
+  });
+  it('the file spells only its closed list of regular expressions, none of them a secret shape', () => {
+    expect(regexesIn(stallCode(path.join(ccrcRoot, FILE)))).toEqual(ALLOWED);
+  });
+});
