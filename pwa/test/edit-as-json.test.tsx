@@ -10,7 +10,10 @@
 // or draws no step, fails the step-up case; a failed read that draws the box with no text fails the read cases.
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { checkDocumentText, PLAN_VERDICTS, type ApplyLine, type PlanLine, type SettingsDocument, type SettingsPlan } from '../../shared/settingsDoc';
+import {
+  SETTINGS_DOC_MAX_STRING_CHARS, SETTINGS_DOC_MAX_WHITESPACE_RUN, checkDocumentText, PLAN_VERDICTS, type ApplyLine, type PlanLine,
+  type SettingsDocument, type SettingsPlan,
+} from '../../shared/settingsDoc';
 import { ApiError } from '../src/lib/apiError';
 import { EditAsJsonSection } from '../src/screens/settings/EditAsJsonSection';
 import {
@@ -149,6 +152,27 @@ describe('Settings › Edit as JSON, the editor (settings plan S2 Task 5)', () =
     const page = document.body.cloneNode(true) as HTMLElement;
     page.querySelectorAll('textarea').forEach((t) => t.remove());
     expect(page.textContent ?? '').not.toContain('a1B2c3D4');
+  });
+
+  it('a value holding a longer run of whitespace than the check reads sends nothing, and its line names that cause and the cap (review 6018 F1)', async () => {
+    const api = fakeApi();
+    render(<EditAsJsonSection settingsApi={api} />);
+    // An indented line inside a value: a line break and one more space than the cap, in a row.
+    const indented = JSON.stringify({ ...FIXTURE, fleet: { update: { channel: 'stable', auto: 'off', note: `a\n${' '.repeat(SETTINGS_DOC_MAX_WHITESPACE_RUN)}b` } } }, null, 2);
+    const checked = checkDocumentText(indented, FIXTURE);
+    expect(checked.ok ? [] : checked.problems).toEqual([{ path: 'fleet.update', word: 'too-large' }]);
+    const line = problemLine({ path: 'fleet.update', word: 'too-large' });
+    expect(line).toContain(`more than ${SETTINGS_DOC_MAX_WHITESPACE_RUN} spaces, tabs or line breaks in a row`);
+    expect(line).toContain(`longer than ${SETTINGS_DOC_MAX_STRING_CHARS} characters`);
+    await type(indented);
+    press(EDIT_AS_JSON_CHECK);
+    await screen.findByText(problemsHeading(1, 'browser'));
+    expect(screen.getByText(line)).toBeTruthy();
+    expect(api.settingsPlan).not.toHaveBeenCalled();
+    // One space fewer is read: the same value then answers as the setting it is not.
+    const shorter = JSON.stringify({ ...FIXTURE, fleet: { update: { channel: 'stable', auto: 'off', note: `a\n${' '.repeat(SETTINGS_DOC_MAX_WHITESPACE_RUN - 1)}b` } } }, null, 2);
+    const read = checkDocumentText(shorter, FIXTURE);
+    expect(read.ok ? [] : read.problems.map((p) => [p.path, p.word])).toEqual([['fleet.update.note', 'unknown-key']]);
   });
 
   it('a server answer naming 100 problems and counting more shows the whole count and the line for the rest (review 5989 F3)', async () => {

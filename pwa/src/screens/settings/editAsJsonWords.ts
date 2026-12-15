@@ -6,8 +6,8 @@
 // NOTHING HERE ECHOES THE TEXT. A problem names a path (masked by the shared check) and a position; a plan line names a path and
 // the owner's own words. No word, no helper and no status line carries a pasted value.
 import {
-  checkDocumentText, type ApplyLine, type ApplyOutcome, type DocProblem, type DocProblemWord, type PlanLine, type PlanVerdict,
-  type SettingsDocument, type SettingsPlan,
+  SETTINGS_DOC_MAX_STRING_CHARS, SETTINGS_DOC_MAX_WHITESPACE_RUN, checkDocumentText, type ApplyLine, type ApplyOutcome,
+  type DocProblem, type DocProblemWord, type PlanLine, type PlanVerdict, type SettingsDocument, type SettingsPlan,
 } from '../../../../shared/settingsDoc';
 import { isRecord } from '../../lib/wire';
 
@@ -68,7 +68,11 @@ const PROBLEM_WORDS: Readonly<Record<DocProblemWord, string>> = {
   'bad-value': 'This value is not allowed for this setting.',
   'secret-value': 'Only a status is allowed under secrets; a secret is never pasted here.',
   'secret-shape': 'This looks like a secret. A secret is never pasted or sent; set it where the console keeps it.',
-  'too-large': 'The text is too large, or nested too deeply.',
+  // Review 6018's F1: the check refuses a whole text for a run of whitespace a person may well have pasted (an indented line
+  // inside a value), so the words name that cause and its number, not only a size.
+  'too-large': 'The text passes one of the check\'s limits: it is too large or nested too deeply, it has too many keys, a key '
+    + `or a path in it is too long, a string in it is longer than ${SETTINGS_DOC_MAX_STRING_CHARS} characters, or a key or a `
+    + `string holds more than ${SETTINGS_DOC_MAX_WHITESPACE_RUN} spaces, tabs or line breaks in a row.`,
 };
 export const PROBLEM_UNKNOWN_WORD = 'This part of the text is not accepted.';
 

@@ -23,9 +23,10 @@ export type SettingsPaste = { version: 1; revision: string } & Partial<Record<Se
 export type SettingsChanges = { version: 1; changes: readonly Change[] };
 /** `too-large` (D-9689, its size, depth and width caps): a text longer than `SETTINGS_DOC_MAX_CHARS`, a value nested deeper
  *  than `SETTINGS_DOC_MAX_DEPTH` (review 5961's F10), a key longer than `SETTINGS_DOC_MAX_KEY_CHARS`, more than
- *  `SETTINGS_DOC_MAX_KEYS` keys, or a changes line's `path` or a key's own path that passes `SETTINGS_DOC_MAX_PATH_SEGMENTS`
- *  segments or `SETTINGS_DOC_MAX_PATH_CHARS` characters (review 5989's F3, review 6005's F1), each refused before the check
- *  walks it. */
+ *  `SETTINGS_DOC_MAX_KEYS` keys, a changes line's `path` or a key's own path that passes `SETTINGS_DOC_MAX_PATH_SEGMENTS`
+ *  segments or `SETTINGS_DOC_MAX_PATH_CHARS` characters (review 5989's F3, review 6005's F1), or a string longer than
+ *  `SETTINGS_DOC_MAX_STRING_CHARS`, or a key or a string holding a whitespace run longer than
+ *  `SETTINGS_DOC_MAX_WHITESPACE_RUN` (review 6018's F1), each refused before the check walks it. */
 export type DocProblemWord = 'not-json' | 'version' | 'revision-missing' | 'unknown-key' | 'bad-value' | 'secret-value' | 'secret-shape'
   | 'too-large';
 const DOC_PROBLEM_WORD_MAP: Record<DocProblemWord, true> = {
@@ -48,6 +49,22 @@ export const SETTINGS_DOC_MAX_KEY_CHARS = 256;
 export const SETTINGS_DOC_MAX_KEYS = 4096;
 export const SETTINGS_DOC_MAX_PATH_SEGMENTS = 32;
 export const SETTINGS_DOC_MAX_PATH_CHARS = 1024;
+/** The longest string the check reads, counted once its escapes are read: every string scalar, wherever it stands
+ *  (review 6018's F1). The masker's header rule costs time quadratic in a run of whitespace after a header's name, so a
+ *  text packed with strings of this length, each one such run, costs about the text's length times this cap: at the size
+ *  cap it checked in 0.82 s to 0.91 s under the test slice (512: 0.39 s to 0.42 s; 2048: 1.5 s to 1.7 s; before any cap,
+ *  the review measured one 64 KiB string at 13.5 s). With the run cap below, the same packed text checks in about 20 ms. It
+ *  is the path-character cap, so a changes line's `path`, which is a string too, is held to the one number. Every string a
+ *  catalogue row admits or defaults to is shorter; a census pins that. */
+export const SETTINGS_DOC_MAX_STRING_CHARS = 1024;
+/** The longest run of whitespace (`\s`, counted once escapes are read) a key or a string may hold (review 6018's F1). The
+ *  header rule's cost is quadratic in such a run, and the check reads a key's whole path once for every key below it, so a
+ *  run in an ancestor key or in a changes line's `path` is read again for each key below it: four keys of 250 characters
+ *  over 4000 leaves cost 3.9 s, and one changes path over 4000 keys under its `from` 13.9 s, on a 40 KB text. With every
+ *  run at most this long, the same shapes at the size cap, every key the key cap allows, check in 0.2 s to 0.4 s. No
+ *  catalogue word, default or written value holds whitespace; a text row, shown only, is held to it too, so the export
+ *  never holds a longer run. Paths join on dots, so no run spans two keys. */
+export const SETTINGS_DOC_MAX_WHITESPACE_RUN = 16;
 /** The most problems the check names: it keeps the first this many it found and answers how many more as `more` (review
  *  5989's F3). */
 export const SETTINGS_DOC_MAX_PROBLEMS = 100;
@@ -113,6 +130,27 @@ const wsEnd = (text: string, i: number): number => {
   while (k < text.length && ' \t\r\n'.includes(text[k]!)) k++;
   return k;
 };
+/** The JSON string that starts at `at` and ends before `end`, as `JSON.parse` reads it: its escapes are read only when it
+ *  holds one. */
+const stringAt = (text: string, at: number, end: number): string => {
+  const raw = text.slice(at + 1, end - 1);
+  return raw.includes('\\') ? (JSON.parse(text.slice(at, end)) as string) : raw;
+};
+/** Whitespace as the masker's header rule reads it: the same `\s` class, a single character at a time. */
+const WHITESPACE = /\s/;
+/** Whether `s` holds a run of whitespace longer than `SETTINGS_DOC_MAX_WHITESPACE_RUN` (review 6018's F1). It reads the
+ *  text the masker would read, its escapes already read, with the masker's own `\s` class, which is what the header rule's
+ *  runs are made of, one UTF-16 unit at a time as that rule reads them. It is one linear scan: each character is tested
+ *  once against a one-character class, so no regular expression here can backtrack, and it stops at the first run past
+ *  the cap. */
+const longWhitespace = (s: string): boolean => {
+  let run = 0;
+  for (let k = 0; k < s.length; k++) {
+    if (!WHITESPACE.test(s[k]!)) run = 0;
+    else if (++run > SETTINGS_DOC_MAX_WHITESPACE_RUN) return true;
+  }
+  return false;
+};
 
 /** The line and column of every member key (and array element) of a valid JSON text, keyed by its dotted path. Only ever
  *  run on a text `JSON.parse` accepted and `tooLarge` passed. A key repeated in one object is placed at its last copy, the
@@ -169,10 +207,14 @@ function locate(text: string): Map<string, At> {
  * copy it kept (F4). Only run on a text `JSON.parse` accepted. Two passes, each once over the text: the first counts each
  * container's own members, and the second visits the containers in the order they open, as the walk would. It adds a
  * container's members to the key count as it opens it (an array's elements are counted, and named, as keys), and refuses a
- * container nested past the depth cap where it opens. Before it reads past any key, it checks the key's length and then the
- * path the key ends, joined with dots, in characters and in segments split on `.`, as `pathHoldsSecret` splits a path. So a
- * refusal names a container whose own path every cap has already passed: the one that holds a key too long, holds a key
- * whose path is too long, opens past the count, or nests too deep. No refusal names a path longer than the caps admit.
+ * container nested past the depth cap where it opens. Before it reads past any key, it checks the key's length and its
+ * whitespace runs, and then the path the key ends, joined with dots, in characters and in segments split on `.`, as
+ * `pathHoldsSecret` splits a path. Before it reads past any string scalar, wherever it stands (a `revision`, a changes
+ * line's `path`, `from` and `to`, an array's element, a leaf under any key), it checks the string's length and its
+ * whitespace runs, counted once its escapes are read, as the masker would read it (review 6018's F1). So a refusal names a
+ * container whose own path every cap has already passed: the one that holds a key or a string too long or holding too long
+ * a run, holds a key whose path is too long, opens past the count, or nests too deep. No refusal names a path longer than
+ * the caps admit.
  */
 function tooLarge(text: string): string | null {
   // The first pass: each container's own members, in the order the containers open.
@@ -199,13 +241,17 @@ function tooLarge(text: string): string | null {
   const keys: string[] = [];
   const open: { array: boolean; n: number; chars: number; segs: number }[] = [];
   /** At a value whose path is `keys`, and whose length is `chars` characters and `segs` segments: opens a container, or
-   *  refuses it; reads past a scalar, and drops its key. */
+   *  refuses it; reads past a scalar, or refuses the string that holds too much, and drops its key. */
   const value = (chars: number, segs: number): string | null => {
     i = wsEnd(text, i);
     const c = text[i];
     if (c !== '{' && c !== '[') {
-      if (c === '"') i = stringEnd(text, i);
-      else while (i < text.length && !SCALAR_END.includes(text[i]!)) i++;
+      if (c === '"') {
+        const at = i;
+        i = stringEnd(text, i);
+        const s = stringAt(text, at, i);
+        if (s.length > SETTINGS_DOC_MAX_STRING_CHARS || longWhitespace(s)) return keys.slice(0, -1).join('.');
+      } else while (i < text.length && !SCALAR_END.includes(text[i]!)) i++;
       keys.pop();
       return null;
     }
@@ -228,7 +274,7 @@ function tooLarge(text: string): string | null {
       const keyAt = i;
       i = stringEnd(text, i);
       key = JSON.parse(text.slice(keyAt, i)) as string;
-      if (key.length > SETTINGS_DOC_MAX_KEY_CHARS) return keys.join('.');
+      if (key.length > SETTINGS_DOC_MAX_KEY_CHARS || longWhitespace(key)) return keys.join('.');
       i = wsEnd(text, i) + 1; // ':'
     }
     top.n++;
@@ -274,7 +320,9 @@ function fits(entry: SettingEntry, v: unknown): boolean {
     case 'pools': return Array.isArray(v) && v.every((p) => typeof p === 'string' && POOL_NAME_RE.test(p))
       && new Set(v).size === v.length;
     case 'release-tag': return isReleaseTag(v);
-    case 'text': return typeof v === 'string' && v.length <= k.max;
+    // A text row is shown only, but the export spells what it read through this check, so a value holding a whitespace run
+    // the paste check refuses is spelled unreadable, never exported for the check to refuse whole (review 6018's F1).
+    case 'text': return typeof v === 'string' && v.length <= k.max && !longWhitespace(v);
     case 'status': return isObj(v) && Object.keys(v).length === 1 && typeof v['set'] === 'boolean';
     case 'backstop': return isObj(v) && Object.keys(v).length === 2 && isInt(v['hour'], 0, 23)
       && typeof v['zone'] === 'string' && ZONE_SHAPE.test(v['zone']);
@@ -301,7 +349,9 @@ const maskText = (s: string): string => redactCount('docs', redactCount('linear-
  * dot (`https://@a.b@host`), and `url-userinfo` refuses a dot before a URL, so a userinfo that starts with `@` is counted in
  * its segment alone and not in the dotted path (review 5961's F1). A secret that ends before the cut stays whole, so the
  * last pass finds it. It reads each segment once and the whole path twice, never a join of each run of segments (review
- * 6005's F1), and every path a problem names is within D-9689's path caps.
+ * 6005's F1). Every path a problem names is within D-9689's path caps, and within twice the caps for a changes line: a
+ * secret in its `from` or `to` is named below the change's own `path`, which the caps bound apart from the keys under it
+ * (review 6018's F2). Every whitespace run in it is within the run cap.
  */
 const maskedPath = (p: string): string => {
   const segs = p.split('.');
@@ -325,7 +375,9 @@ const pathHoldsSecret = (p: string): boolean => holdsSecret(p) || p.split('.').s
  *  key that holds a dot, review 5961's F1), or the path it ends, whole (a JWT spread over nested keys with its dots, review
  *  5959's F1). Every segment above the key was read when its own key was (a key the live document holds stands as `HELD`,
  *  and a section's name is the form's own), so no ancestor is read again, and the one read of the whole path is bounded by
- *  D-9689's path caps (review 6005's F1). A project name, an account id or a node is only ever a key. */
+ *  D-9689's path caps (review 6005's F1; a held key, read as `HELD`, adds at most three characters a segment) and its
+ *  whitespace runs by the run cap, so that read costs the masker at most a fixed amount (review 6018's F1). A project
+ *  name, an account id or a node is only ever a key. */
 const keyHoldsSecret = (key: string, path: string): boolean =>
   holdsSecret(key) || (key.includes('.') && key.split('.').some(holdsSecret)) || holdsSecret(path);
 
@@ -364,7 +416,9 @@ function changeScanPath(path: string, entry: SettingEntry | null, live: Settings
 }
 
 /** The first changes line whose `path` passes the path caps, as its element of `changes` (D-9689, review 5989's F3); or null.
- *  It reads each path's length before it splits it. */
+ *  It reads each path's length before it splits it. A path is a string, so `tooLarge`'s string cap, which is the same number
+ *  as the character cap, has read its length first and refused a longer one with the same answer (review 6018's F1); this
+ *  holds it to the segment cap, and keeps the character cap its own reading. */
 function changePathTooLong(doc: Obj): string | null {
   const changes = doc['changes'];
   if (!Array.isArray(changes)) return null;
@@ -454,10 +508,12 @@ function walk(keys: readonly string[], scan: readonly string[], v: unknown, live
  * the top-level ones included, before the check descends into it, a change's path (whole and by segment) and its `from`,
  * and the paste's `revision`, which must then be 8 hex (review 5959's F1, F2; review 5961's F1, F4, F11). A secret's
  * change holds its `from` to the status shape as well as its `to` (review 5989's F2). A text past one of D-9689's caps (its
- * size, depth and width: `SETTINGS_DOC_MAX_*`, a key's own path included) is refused `too-large` before it is walked and
- * before any secret scan, so the check's work grows with the text's length and no faster (review 5961's F10, review
- * 5989's F3, review 6005's F1). Each problem carries its line and column, and its path with any secret masked out. It never
- * echoes a value. It keeps the first `SETTINGS_DOC_MAX_PROBLEMS` problems it found, and `more` counts the rest.
+ * size, depth and width: `SETTINGS_DOC_MAX_*`, a key's own path, a string's length and a whitespace run in a key or a
+ * string included) is refused `too-large` before it is walked and before any secret scan. So every text the masker reads,
+ * a key, a path or a string, is bounded first, and the check's work grows with the text's length and no faster (review
+ * 5961's F10, review 5989's F3, review 6005's F1, review 6018's F1). Each problem carries its line and column, and its
+ * path with any secret masked out. It never echoes a value. It keeps the first `SETTINGS_DOC_MAX_PROBLEMS` problems it
+ * found, and `more` counts the rest.
  *
  * `live` (D-9690), when given, is the document the paste is checked against (the export the editor loaded, or the server's
  * live one). Two exemptions follow from it, and nothing else: a key it holds at the same place is not scanned for a secret
@@ -478,8 +534,10 @@ export function checkDocumentText(text: string, live?: SettingsDocument):
   const found: { path: string; word: DocProblemWord }[] = [];
   if (!isObj(doc)) return { ok: false, problems: [{ path: '', word: 'not-json', at: { line: 1, column: 1 } }] };
   // Every structural cap before the walk and before any masker call: the walk's work per key grows with the key's path, and
-  // each key may be a problem (review 5961's F10, review 5989's F3, review 6005's F1). The problem has no line and column,
-  // because finding one would read the text as far as the cap refuses.
+  // each key may be a problem (review 5961's F10, review 5989's F3, review 6005's F1); the masker's work on a text grows
+  // with its length and its whitespace runs (review 6018's F1). Two passes over the text in `tooLarge`, then one over the
+  // changes lines' paths. The problem has no line and column, because finding one would read the text as far as the cap
+  // refuses.
   const large = tooLarge(text) ?? changePathTooLong(doc);
   if (large !== null) return { ok: false, problems: [{ path: maskedPath(large), word: 'too-large' }] };
   /** A top-level key that is not one this form names: `secret-shape` when it holds a secret, else `unknown-key` (F4). */

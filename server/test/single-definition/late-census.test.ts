@@ -1089,6 +1089,7 @@ describe('the settings check asks the one shared masker, and spells no secret sh
     'new RegExp(BOX_SETTING_VALUE_SHAPE)',   // VALUE_ENVELOPE: the box key's own value shape, from its one owner
     '/^[A-Za-z0-9_+\\-/]{1,64}$/',           // ZONE_SHAPE: a time zone's name
     '/<(?:node|id|name|row)>/',              // changeScanPath: the catalogue's placeholders
+    '/\\s/',                                 // WHITESPACE: the masker's own whitespace class, one character at a time (review 6018 F1)
   ].sort();
 
   it('CONTROL: the scan sees a literal, a class holding a slash, and a constructor, and passes over a division', () => {
@@ -1115,10 +1116,11 @@ describe('the settings check asks the one shared masker, and spells no secret sh
       expect(regexesIn(`${file}\n${src}`), src).not.toEqual(ALLOWED);
     }
     // The reviewer's mutant, appended to the file: two literals the text scan passed over. Review 6005's F5 (iv), the real
-    // numbers: the closed list holds 6, the mutant adds 2, and the file with it appended holds 8.
+    // numbers: the closed list holds 7 (review 6018's F1 added the whitespace class), the mutant adds 2, and the file with it
+    // appended holds 9.
     const mutant = 'export function looksLikeKey(v){ return /^sk-[A-Za-z0-9]{20,}$/.test(v) || !/^ghp_[A-Za-z0-9]{36}$/.test(v); }';
     expect(regexesIn(mutant)).toEqual(['/^ghp_[A-Za-z0-9]{36}$/', SK]);
-    expect([ALLOWED.length, regexesIn(`${file}\n${mutant}`).length]).toEqual([6, 8]);
+    expect([ALLOWED.length, regexesIn(`${file}\n${mutant}`).length]).toEqual([7, 9]);
   });
   it('CONTROL (review 5989 F6): a long run of backslashes in a class is read at once', () => {
     const started = performance.now();

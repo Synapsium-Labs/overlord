@@ -4,11 +4,14 @@
 import { describe, it, expect } from 'vitest';
 import {
   SETTINGS_DOC_MAX_CHARS, SETTINGS_DOC_MAX_DEPTH, SETTINGS_DOC_MAX_KEY_CHARS, SETTINGS_DOC_MAX_KEYS, SETTINGS_DOC_MAX_PATH_CHARS,
-  SETTINGS_DOC_MAX_PATH_SEGMENTS, SETTINGS_DOC_MAX_PROBLEMS, changesOf, checkDocumentText, liveValueAt, resolveChange,
-  type SettingsDocument,
+  SETTINGS_DOC_MAX_PATH_SEGMENTS, SETTINGS_DOC_MAX_PROBLEMS, SETTINGS_DOC_MAX_STRING_CHARS, SETTINGS_DOC_MAX_WHITESPACE_RUN,
+  changesOf, checkDocumentText, liveValueAt, resolveChange, valueFits, type SettingsDocument,
 } from '../../shared/settingsDoc.js';
-import { entryFor } from '../../shared/settingsCatalogue.js';
+import { SETTINGS_CATALOGUE, UNREADABLE, entryFor, wordsOf, type SettingEntry } from '../../shared/settingsCatalogue.js';
 import { SWITCHES } from '../../shared/switches.js';
+import { composeDocument } from '../src/settings/compose.js';
+import { example1, reading } from './settingsFixture.js';
+import { oneString, packedKeys, packedStrings, shapeC, shapeD2, shapeE, shapeP } from './settingsDocShapes.js';
 
 /** A token shape the shared masker counts (never a real one). */
 const FIXTURE_TOKEN = `ghp_${'a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8'}`;
@@ -527,9 +530,9 @@ describe('S2: the fix round of review 5989 on the paste check', () => {
 });
 
 // Review 6005: the check's cost is linear in the text's length (F1), and the locator never recurses past the depth cap
-// (F4). Every structural cap runs in one pass over the text before any secret scan, a key's own path is held to the caps
-// a changes line's `path` has, and a refusal names a path the caps bound. The scaling test is
-// `settings-doc-scaling.test.ts`, which counts the masker's calls.
+// (F4). Every structural cap runs before any secret scan, in two passes over the text and one over the changes lines'
+// paths (review 6018's F4), a key's own path is held to the caps a changes line's `path` has, and a refusal names a path
+// the caps bound. The scaling test is `settings-doc-scaling.test.ts`, which counts the masker's calls.
 describe('S2: the fix round of review 6005 on the paste check', () => {
   const JWT_PARTS = [`eyJ${'fixtureA0'}`, `eyJ${'fixtureB1'}`, `${'fixtureC2'}`] as const;
   const head = { version: 1, revision: 'abcdef12' };
@@ -669,5 +672,220 @@ describe('S2: the fix round of review 6005 on the paste check', () => {
   it('F4: a dropped copy within the caps is read past, and the problem is placed at the copy JSON.parse kept', () => {
     const t = '{\n  "version": 1,\n  "revision": "c41f9a07",\n  "zz": [[[[1]]]],\n  "zz": 1\n}';
     expect(checkDocumentText(t)).toEqual({ ok: false, problems: [{ path: 'zz', word: 'unknown-key', at: { line: 5, column: 3 } }] });
+  });
+});
+
+// Review 6018: every text the masker reads is bounded first (F1). A string holds at most `SETTINGS_DOC_MAX_STRING_CHARS`
+// characters, and a key or a string at most `SETTINGS_DOC_MAX_WHITESPACE_RUN` whitespace characters in a row, both counted
+// once its escapes are read; past either the check refuses `too-large`, naming the object that holds it, before any masker
+// call. The shapes are `settingsDocShapes.ts`'s; the per-call pin and the scaling arms are `settings-doc-scaling.test.ts`'s.
+describe('S2: the fix round of review 6018 on the paste check', () => {
+  const L = SETTINGS_DOC_MAX_STRING_CHARS;
+  const R = SETTINGS_DOC_MAX_WHITESPACE_RUN;
+  const head = { version: 1, revision: 'abcdef12' };
+  type Checked = ReturnType<typeof checkDocumentText>;
+  const words = (r: Checked): unknown => (r.ok ? 'ok' : r.problems.map((p) => [p.path, p.word]));
+  const refused = (r: Checked): boolean => !r.ok && r.problems.some((p) => p.word === 'too-large');
+  /** The check's answer and its fastest time of three runs. */
+  const timed = (t: string): { r: Checked; ms: number } => {
+    let ms = Infinity;
+    let r = checkDocumentText(t);
+    for (let k = 0; k < 3; k++) {
+      const started = performance.now();
+      r = checkDocumentText(t);
+      ms = Math.min(ms, performance.now() - started);
+    }
+    return { r, ms };
+  };
+  /** The longest run of whitespace in `s`, by the masker's class. */
+  const longestRun = (s: string): number => {
+    let run = 0;
+    let most = 0;
+    for (const c of s) { run = /\s/.test(c) ? run + 1 : 0; most = Math.max(most, run); }
+    return most;
+  };
+  /** A walk that named a hundred problems, each `word`, and counted more. */
+  const allOf = (word: string) => (r: Checked): void => {
+    expect(r.ok).toBe(false);
+    if (r.ok) return;
+    expect(r.problems).toHaveLength(SETTINGS_DOC_MAX_PROBLEMS);
+    expect(new Set(r.problems.map((p) => p.word))).toEqual(new Set([word]));
+    expect(r.more ?? 0).toBeGreaterThan(0);
+  };
+
+  // F1 point 3: the string cap passes at the cap and refuses one over, wherever a string stands.
+  const PLACES: readonly (readonly [string, (s: string) => unknown, string])[] = [
+    ['the revision', (s) => ({ version: 1, revision: s }), ''],
+    ['a change\'s path', (s) => ({ version: 1, changes: [{ path: s, from: null, to: null }] }), 'changes.0'],
+    ['a change\'s from', (s) => ({ version: 1, changes: [{ path: 'fleet.update.channel', from: s, to: 'stable' }] }), 'changes.0'],
+    ['a change\'s to', (s) => ({ version: 1, changes: [{ path: 'fleet.update.channel', from: null, to: s }] }), 'changes.0'],
+    ['an array\'s element', (s) => ({ ...head, fleet: { zz: ['a', s] } }), 'fleet.zz'],
+    ['a leaf under an unknown key', (s) => ({ ...head, fleet: { zz: s } }), 'fleet'],
+    ['a leaf under the test box pointer', (s) => ({ ...head, integrations: { testBox: { doItThere: s } } }), 'integrations.testBox'],
+    ['a retiring hand file', (s) => ({ ...head, retiring: { handFiles: { projectOrigins: s } } }), 'retiring.handFiles'],
+  ];
+  it.each(PLACES)('a string at the string cap is read in %s, and one a character longer is refused too-large, naming its holder', (_where, doc, holder) => {
+    expect(refused(checkDocumentText(JSON.stringify(doc('a'.repeat(L)))))).toBe(false);
+    expect(words(checkDocumentText(JSON.stringify(doc('a'.repeat(L + 1)))))).toEqual([[holder, 'too-large']]);
+  });
+  it('a string is measured once its escapes are read: the string cap of escaped letters is read, and one more is refused', () => {
+    const t = (n: number): string => `{"version":1,"revision":"abcdef12","fleet":{"zz":"${'\\u0061'.repeat(n)}"}}`;
+    expect(t(L).length).toBeGreaterThan(6 * L);
+    expect(words(checkDocumentText(t(L)))).toEqual([['fleet.zz', 'unknown-key']]);
+    expect(words(checkDocumentText(t(L + 1)))).toEqual([['fleet', 'too-large']]);
+  });
+
+  it('a key or a string holding the run cap of whitespace is read, and one holding one more is refused too-large, naming its holder', () => {
+    const run = (n: number): string => `a${' '.repeat(n)}b`;
+    expect(words(checkDocumentText(JSON.stringify({ ...head, fleet: { [run(R)]: 0 } })))).toEqual([[`fleet.${run(R)}`, 'unknown-key']]);
+    expect(words(checkDocumentText(JSON.stringify({ ...head, fleet: { [run(R + 1)]: 0 } })))).toEqual([['fleet', 'too-large']]);
+    expect(words(checkDocumentText(JSON.stringify({ ...head, fleet: { zz: run(R) } })))).toEqual([['fleet.zz', 'unknown-key']]);
+    expect(words(checkDocumentText(JSON.stringify({ ...head, fleet: { zz: run(R + 1) } })))).toEqual([['fleet', 'too-large']]);
+    // A top-level key names the document; a change's path names its line.
+    expect(words(checkDocumentText(JSON.stringify({ ...head, [run(R + 1)]: 0 })))).toEqual([['', 'too-large']]);
+    expect(words(checkDocumentText(JSON.stringify({ version: 1, changes: [{ path: `fleet.${run(R + 1)}`, from: null, to: null }] }))))
+      .toEqual([['changes.0', 'too-large']]);
+  });
+  it('the run is counted in the masker\'s own whitespace class, every character of it, escapes read; a character outside it ends the run', () => {
+    const CLASS = ' \t\n\v\f\r       　﻿';
+    for (const c of CLASS) expect(/\s/.test(c), JSON.stringify(c)).toBe(true);
+    const mixed = (n: number): string => Array.from({ length: n }, (_, k) => CLASS[k % CLASS.length]).join('');
+    expect(words(checkDocumentText(JSON.stringify({ ...head, fleet: { zz: `a${mixed(R)}b` } })))).toEqual([['fleet.zz', 'unknown-key']]);
+    expect(words(checkDocumentText(JSON.stringify({ ...head, fleet: { zz: `a${mixed(R + 1)}b` } })))).toEqual([['fleet', 'too-large']]);
+    // A zero-width space is outside the class: two runs at the cap either side of one are read.
+    expect(/\s/.test('​')).toBe(false);
+    const split = `a${' '.repeat(R)}​${' '.repeat(R)}b`;
+    expect(words(checkDocumentText(JSON.stringify({ ...head, fleet: { zz: split } })))).toEqual([['fleet.zz', 'unknown-key']]);
+    // Escaped spaces are spaces.
+    expect(words(checkDocumentText(`{"version":1,"revision":"abcdef12","fleet":{"zz":"a${'\\u0020'.repeat(R + 1)}b"}}`)))
+      .toEqual([['fleet', 'too-large']]);
+  });
+
+  it('one hostile string of 250 000 characters, its runs at the cap or one run, is refused too-large in a few milliseconds', () => {
+    for (const t of [oneString(250_000), oneString(250_000, 250_000)]) {
+      const { r, ms } = timed(t);
+      expect(words(r)).toEqual([['fleet', 'too-large']]);
+      expect(ms).toBeLessThan(100);
+    }
+  });
+
+  // F1 point 3, and the ruling's second condition: each shape at the size cap, every key and string the longest it may be
+  // and every run at the cap, checks in well under 2 s, and the same shape with longer runs is refused at once. Measured at
+  // this round's writing on the test box, the fastest of three: B 21 ms, K 52 ms, C 286 ms, D2 48 ms, E 374 ms, P 84 ms.
+  const AT_CAP: readonly (readonly [string, () => string, (r: Checked) => void, () => string, string])[] = [
+    ['B: strings at the string cap, packed', () => packedStrings(L), (r) => expect(words(r)).toEqual([['fleet.zz', 'unknown-key']]),
+      () => packedStrings(L, R + 1), 'fleet.zz'],
+    ['K: keys at the key cap, packed', () => packedKeys(SETTINGS_DOC_MAX_KEY_CHARS), allOf('unknown-key'),
+      () => packedKeys(SETTINGS_DOC_MAX_KEY_CHARS, R + 1), 'fleet'],
+    ['C: four ancestors of 250 characters over leaves to the key cap', () => shapeC(), allOf('unknown-key'), () => shapeC(240), 'fleet'],
+    ['D2: unknown change paths at the path cap, packed', () => shapeD2(), allOf('unknown-key'), () => shapeD2(1000), 'changes.0'],
+    ['E: one change, its path at the path cap, keys below its from to the key cap', () => shapeE(),
+      (r) => expect(r.ok).toBe(true), () => shapeE(240), 'changes.0'],
+    ['P: a hundred problems, each a joined path near twice the path cap', () => shapeP(), allOf('secret-shape'), () => shapeP(240), 'changes.0'],
+  ];
+  it.each(AT_CAP)('%s: at the size cap it checks in under 2 s, and with longer runs it is refused too-large at once', (name, atCap, answer, longer, holder) => {
+    const t = atCap();
+    expect(t.length).toBeGreaterThan(0.9 * SETTINGS_DOC_MAX_CHARS);
+    expect(t.length).toBeLessThanOrEqual(SETTINGS_DOC_MAX_CHARS);
+    const { r, ms } = timed(t);
+    console.info(`settings check at the size cap, ${name}: ${ms.toFixed(0)} ms`);
+    answer(r);
+    expect(ms).toBeLessThan(2000);
+    const over = timed(longer());
+    expect(words(over.r)).toEqual([[holder, 'too-large']]);
+    expect(over.ms).toBeLessThan(100);
+  });
+
+  // The ruling's third condition, and F1 point 2: both caps are derived from the legitimate side too.
+  it('the string cap is longer than any string a catalogue row admits or defaults to, and no admitted value or default holds a run past the run cap', () => {
+    const space = `a${' '.repeat(R + 1)}a`;
+    /** The longest string a row's value kind admits, read off its own check: it fits at that length and not one over. */
+    const admits = (e: SettingEntry): number | 'unbounded' => {
+      const v = e.value;
+      switch (v.kind) {
+        case 'text':
+          expect(valueFits(e, 'a'.repeat(v.max)) && !valueFits(e, 'a'.repeat(v.max + 1)), e.path).toBe(true);
+          expect(valueFits(e, `a${' '.repeat(R)}a`) && !valueFits(e, space), e.path).toBe(true);
+          return v.max;
+        case 'choice': case 'box-choice': case 'switch-choice': {
+          const all = wordsOf(e) ?? [];
+          for (const w of all) {
+            expect(valueFits(e, w), e.path).toBe(true);
+            expect(/\s/.test(w), e.path).toBe(false);
+          }
+          return Math.max(0, ...all.map((w) => w.length));
+        }
+        case 'pool':
+          expect(valueFits(e, 'a'.repeat(32)) && !valueFits(e, 'a'.repeat(33)) && !valueFits(e, 'a b'), e.path).toBe(true);
+          return 32;
+        case 'pools':
+          expect(valueFits(e, ['a'.repeat(32)]) && !valueFits(e, ['a'.repeat(33)]) && !valueFits(e, ['a b']), e.path).toBe(true);
+          return 32;
+        case 'size':
+          expect(valueFits(e, `${'1'.repeat(32)}G`) && !valueFits(e, `${'1'.repeat(33)}G`) && !valueFits(e, '1 G'), e.path).toBe(true);
+          return 33;
+        case 'backstop':
+          expect(valueFits(e, { hour: 1, zone: 'a'.repeat(64) }) && !valueFits(e, { hour: 1, zone: 'a'.repeat(65) })
+            && !valueFits(e, { hour: 1, zone: 'a b' }), e.path).toBe(true);
+          return 64;
+        case 'release-tag':
+          // No length bound of its own: a tag longer than the string cap fits the kind, and the string cap refuses it in a paste.
+          expect(valueFits(e, `v1.0.${'9'.repeat(L)}`) && !valueFits(e, 'v1. 0.0'), e.path).toBe(true);
+          return 'unbounded';
+        case 'elsewhere':
+          expect(valueFits(e, space), e.path).toBe(true);   // anything: Apply ignores it, and Export writes the pointer's place
+          return 'unbounded';
+        default:
+          expect(valueFits(e, 'a'), e.path).toBe(false);    // a number, a boolean or a status: no string at all
+          return 0;
+      }
+    };
+    const bounds = SETTINGS_CATALOGUE.map((e) => [e, admits(e)] as const);
+    const bounded = bounds.flatMap(([, b]) => (b === 'unbounded' ? [] : [b]));
+    expect(Math.max(...bounded)).toBe(480);
+    expect(Math.max(...bounded)).toBeLessThan(L);
+    // The rows whose value has no length bound, which the plan names: a release tag, and the test box pointer.
+    expect([...new Set(bounds.filter(([, b]) => b === 'unbounded').map(([e]) => e.value.kind))].sort()).toEqual(['elsewhere', 'release-tag']);
+    // Every literal default.
+    const defaults = SETTINGS_CATALOGUE.flatMap((e) => {
+      if (e.default.kind !== 'value') return [];
+      const d = e.default.value;
+      if (typeof d === 'string') return [d];
+      return d !== null && typeof d === 'object' ? Object.values(d).filter((x): x is string => typeof x === 'string') : [];
+    });
+    expect(defaults.length).toBeGreaterThan(0);
+    for (const d of defaults) {
+      expect(d.length).toBeLessThan(L);
+      expect(longestRun(d)).toBeLessThanOrEqual(R);
+    }
+  });
+  it('what Export emits is never refused by either cap: a text read at its longest, runs at the cap, round-trips, and one read with a longer run is spelled unreadable', () => {
+    const textOf = (n: number, run: number): string => {
+      let s = '';
+      while (s.length < n) s += `a${' '.repeat(run)}`;
+      return `${s.slice(0, n - 1)}b`;
+    };
+    const base = example1();
+    const rows = base.rows.map((row) => {
+      const e = entryFor(row.keys.join('.'));
+      return e !== null && e.value.kind === 'text' ? reading([...row.keys], textOf(e.value.max, R)) : row;
+    });
+    // The release mirror is an origin key, a text of up to 480 characters: one read at its longest, one with a longer run.
+    rows.push(reading(['boxes', 'node-2', 'releaseMirror'], textOf(480, R)), reading(['boxes', 'node-1', 'releaseMirror'], textOf(480, R + 1)));
+    const doc = composeDocument({ rows, unlisted: base.unlisted });
+    const texts: string[] = [];
+    const collect = (v: unknown): void => {
+      if (typeof v === 'string') texts.push(v);
+      else if (Array.isArray(v)) v.forEach(collect);
+      else if (v !== null && typeof v === 'object') for (const [k, x] of Object.entries(v)) { texts.push(k); collect(x); }
+    };
+    collect(doc);
+    expect(Math.max(...texts.map((t) => t.length))).toBe(480);
+    expect(texts.filter((t) => longestRun(t) > R)).toEqual([]);
+    const boxes = doc.boxes as Record<string, Record<string, unknown>>;
+    expect(longestRun(boxes['node-2']!['releaseMirror'] as string)).toBe(R);
+    expect(boxes['node-1']!['releaseMirror']).toEqual(UNREADABLE);
+    expect((doc.measured as Record<string, unknown>)['unreadable']).toContain('boxes.node-1.releaseMirror');
+    expect(checkDocumentText(JSON.stringify(doc, null, 2), doc).ok).toBe(true);
   });
 });
