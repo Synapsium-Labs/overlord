@@ -31,6 +31,12 @@ export const failWord = (e: unknown, gateText: Readonly<Record<string, string>> 
   return word === 'flow-pinned' ? `it is ${detail}, and a pinned flow is kept` : `${word}: ${detail}`;
 };
 
+/** The programmes read answered with no list: a failed read, said after "The programmes could not be read:". */
+export const FLOW_PROGRAMMES_NO_LIST = 'the answer carried no list of programmes';
+
+/** A read that failed after a good one: the rows stay on screen, and this line says they may be old. */
+export const flowProgrammesStale = (why: string): string => `Not read again: ${why}. What is shown may be out of date.`;
+
 /** The same refusals for the Move to vN door (Kit wave 17): the act moves a programme's flow pin, never changes a flow. */
 export const FLOW_MOVE_GATE_TEXT: Readonly<Record<keyof typeof FLOW_GATE_TEXT, string>> = {
   'auth-off': "sign-in is off on this console, and only a signed-in operator can move a programme's flow pin",

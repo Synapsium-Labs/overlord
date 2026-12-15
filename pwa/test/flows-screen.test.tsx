@@ -1,6 +1,6 @@
 // The Flows screen (flows design 2026-11-19 §9): the list, a copy from a template, and the editor's save and publish.
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { flowExportJson, flowMoveSeenOf, skeletonFlowDoc, type FlowAnswer, type FlowDoc, type FlowMoveAnswer, type FlowMovePreview, type FlowsListAnswer } from '../../shared/flows';
 import { FlowsScreen } from '../src/flows/FlowsScreen';
@@ -692,6 +692,72 @@ describe('the programmes on a flow (flows wave 3a)', () => {
     fireEvent.click(await screen.findByRole('button', { name: /^Confirm the move/ }));
     await waitFor(() => expect(reads(calls)).toBe(2));
     expect(await screen.findByText('v3 · not on a step')).toBeInTheDocument();
+  });
+
+  // Fix round 1 (review of task 5, item 1): a read that fails after a good one keeps the rows, and says they may be old.
+  it('a failed re-read after a move keeps the rows and says they may be out of date; a later good read clears it', async () => {
+    let moved = false;
+    let down = false;
+    const base = answerFor(skeletonFlowDoc('Mine'), [1, 3]);
+    const twoVersions: FlowAnswer = { ...base, flow: { ...base.flow, pinnedBy: 1 } };
+    const preview: FlowMovePreview = {
+      from: 1, to: 3, current: { blockId: 'build', title: 'Build it', source: 'report' },
+      mapping: { kind: 'maps', blockId: 'build', title: 'Build it' }, changedPrompts: [], removedBlocks: [],
+    };
+    const MOVE = '/api/flows/4/programmes/programme-a/move';
+    stubServer((c) => {
+      if (c.url === MOVE) return (c.body as { apply?: boolean }).apply === true
+        ? (moved = true, down = true, { body: { ok: true, id: 4, version: 3, mapping: preview.mapping, toBlock: 'build', picked: false, notice: null } satisfies FlowMoveAnswer })
+        : { body: { ok: true, preview } };
+      if (c.url.endsWith('/programmes')) {
+        return down ? { status: 503, body: { ok: false, error: 'unavailable' } }
+          : { body: { programmes: [{ slug: 'programme-a', title: 'Programme A', version: moved ? 3 : 1, position: { blockId: null, blockTitle: null, why: 'w' } }] } };
+      }
+      return { body: twoVersions };
+    });
+    render(<FlowsScreen openId={4} stepUpDeps={{ client: { stepUpStart: vi.fn(), stepUpFinish: vi.fn(), stepUpPassphrase: vi.fn() } }} />);
+    fireEvent.click(await screen.findByRole('button', { name: /^Move to v3/ }));
+    expect(screen.queryByRole('alert')).toBeNull();
+    fireEvent.click(await screen.findByRole('button', { name: /^Confirm the move/ }));
+    const alert = await screen.findByRole('alert');
+    expect(alert.textContent).toMatch(/^Not read again: .+\. What is shown may be out of date\.$/);
+    expect(screen.getByText('v1 · not on a step')).toBeInTheDocument();
+    down = false;
+    await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
+    expect(await screen.findByText('v3 · not on a step')).toBeInTheDocument();
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('a first read that fails shows the could-not-be-read alert and no rows, and no stale line', async () => {
+    stubServer((c) => (c.url.endsWith('/programmes') ? { status: 503, body: { ok: false, error: 'unavailable' } } : { body: pinnedAnswer() }));
+    render(<FlowsScreen openId={4} />);
+    const alert = await screen.findByRole('alert');
+    expect(alert.textContent).toMatch(/^The programmes could not be read: /);
+    expect(screen.queryByText(/Not read again/)).toBeNull();
+    expect(screen.queryByText(/^v1 · (not on a step|dispatch)/)).toBeNull();
+  });
+
+  // Fix round 1, item 4: an answer with no list is a failed read, with a word, not an empty list and not a throw.
+  it('an answer with no programmes list is a failed read with a word', async () => {
+    stubServer((c) => (c.url.endsWith('/programmes') ? { body: {} } : { body: pinnedAnswer() }));
+    render(<FlowsScreen openId={4} />);
+    expect(await screen.findByRole('alert')).toHaveTextContent('The programmes could not be read: the answer carried no list of programmes');
+  });
+
+  // Fix round 1, item 3: the dots follow the pin. A flow that stops being pinned while open draws none.
+  it('draws no dot once the flow is no longer pinned', async () => {
+    let pinnedBy = 1;
+    stubServer((c) => {
+      if (c.method === 'PUT' && c.url === '/api/flows/default') { pinnedBy = 0; return { body: { ok: true, defaultFlowId: 4 } }; }
+      if (c.url.endsWith('/programmes')) return { body: { programmes: [{ slug: 'programme-a', title: 'Programme A', version: 1, position: { blockId: 'dispatch', blockTitle: null, why: 'w' } }] } };
+      const a = answerFor(skeletonFlowDoc('Mine'), [1]);
+      return { body: { ...a, flow: { ...a.flow, pinnedBy } } };
+    });
+    const { container } = render(<FlowsScreen openId={4} />);
+    await waitFor(() => expect(container.querySelectorAll('circle.flow-live')).toHaveLength(1));
+    fireEvent.click(screen.getByRole('button', { name: 'Use for new programmes' }));
+    await waitFor(() => expect(screen.queryByText('Programmes on this flow')).toBeNull());
+    expect(container.querySelectorAll('circle.flow-live')).toHaveLength(0);
   });
 });
 

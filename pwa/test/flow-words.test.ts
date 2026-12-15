@@ -6,7 +6,7 @@ import {
   FLOW_MOVE_AFTER, FLOW_MOVE_BEFORE, FLOW_MOVE_CANCEL, FLOW_MOVE_CLOSE, FLOW_MOVE_LOADING, flowMoveCancelName, flowMoveCloseName,
   flowMoveConfirmName, flowMoveNotMoved, flowMoveNotPreviewed, flowMoveOfferName, FLOW_MOVE_NO_CHANGED, FLOW_MOVE_NO_REMOVED, flowMoveCurrentWords, flowMoveHistoryWords, flowMoveMappingWords, flowMoveOfferWord,
   FLOW_GATE_TEXT, FLOW_MOVE_GATE_TEXT, FLOW_STEP_SUBJECT_FLOW, FLOW_STEP_SUBJECT_MOVE, flowMovedSince, FLOW_SUPERSEDED_KEPT_NOTE, FLOW_SUPERSEDED_NOTE, flowEntryWords, flowPriorWords, flowStepNote, flowWouldWords, flowSupersededUnreadNote,
-  stepButtonName, flowLastOutcomeWords,
+  stepButtonName, flowLastOutcomeWords, flowProgrammesStale,
   FLOW_TEMPLATE_HIDE, FLOW_TEMPLATE_UNHIDE, FLOW_TEMPLATES_ALL_HIDDEN, flowShowHiddenWord, flowTemplateHideName, flowTemplateNotHidden,
   flowTemplateNotUnhidden, flowTemplateUnhideName, flowTemplateHiddenWords, flowTemplateUnhiddenWords,
 } from '../src/flows/flowWords';
@@ -134,6 +134,9 @@ describe("a movable step's accessible name", () => {
     expect(stepButtonName({ kind: 'instruction', title: 'Build it', role: 'worker' }))
       .toBe('Build it, instruction, worker: arrow keys move it');
     expect(stepButtonName({ kind: 'gate', title: 'Approve', role: 'operator' })).not.toContain('locked');
+  });
+  it('says the programmes read is stale, with why', () => {
+    expect(flowProgrammesStale('unavailable')).toBe('Not read again: unavailable. What is shown may be out of date.');
   });
   it('names the programmes standing on the step, before the key hint (Kit wave 18)', () => {
     const b = { kind: 'instruction', title: 'Build it', role: 'worker' } as const;

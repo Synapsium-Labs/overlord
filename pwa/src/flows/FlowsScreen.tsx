@@ -24,7 +24,7 @@ import { FlowDiagram } from './FlowDiagram';
 import { livePositionsOf } from './flowCanvas';
 import { useFlowProgrammes, type FlowProgrammesRows } from './useFlowProgrammes';
 import {
-  failWord, FLOW_MOVE_GATE_TEXT, FLOW_MOVE_STEP_ECHO, FLOW_STEP_SUBJECT_FLOW, FLOW_STEP_SUBJECT_MOVE, flowMovedSince, FLOW_MOVE_AFTER, FLOW_MOVE_BEFORE, FLOW_MOVE_CANCEL, FLOW_MOVE_CLOSE, FLOW_MOVE_LOADING, flowMoveCancelName,
+  failWord, flowProgrammesStale, FLOW_MOVE_GATE_TEXT, FLOW_MOVE_STEP_ECHO, FLOW_STEP_SUBJECT_FLOW, FLOW_STEP_SUBJECT_MOVE, flowMovedSince, FLOW_MOVE_AFTER, FLOW_MOVE_BEFORE, FLOW_MOVE_CANCEL, FLOW_MOVE_CLOSE, FLOW_MOVE_LOADING, flowMoveCancelName,
   flowMoveCloseName, flowMoveConfirmName, flowMoveNotMoved, flowMoveNotPreviewed, flowMoveOfferName, FLOW_MOVE_CONFIRM, FLOW_MOVE_NO_CHANGED, FLOW_MOVE_NO_REMOVED, FLOW_MOVE_PICK_LABEL, FLOW_MOVE_PICK_NONE,
   FLOW_PUBLISH_REREAD_TEXT, FLOW_SUPERSEDED_KEPT_NOTE, flowMoveCurrentWords, flowMoveHistoryWords, flowMoveMappingWords, flowMoveOfferWord, flowEntryWords, flowPriorWords, flowStepNote, flowLastOutcomeWords, flowSupersededUnreadNote,
   FLOW_TEMPLATE_HIDE, FLOW_TEMPLATE_UNHIDE, FLOW_TEMPLATES_ALL_HIDDEN, flowShowHiddenWord, flowTemplateHideName, flowTemplateNotHidden,
@@ -271,8 +271,9 @@ function FlowEditor(p: { readonly id: number; readonly stepUpDeps: StepUpDeps })
   const pinned = typeof state === 'object' && 'answer' in state && (state.answer.flow.pinnedBy ?? 0) > 0;
   const programmes = useFlowProgrammes(p.id, pinned);
   const here = useMemo(
-    () => (doc === null || !Array.isArray(programmes.rows) ? undefined : livePositionsOf(programmes.rows, doc)),
-    [doc, programmes.rows],
+    // Only while the flow is pinned: the read stops when it is not, and its last rows must not keep drawing dots.
+    () => (!pinned || doc === null || !Array.isArray(programmes.rows) ? undefined : livePositionsOf(programmes.rows, doc)),
+    [pinned, doc, programmes.rows],
   );
   if (state === 'loading') return <PageScaffold title="Flow"><p role="status">Loading…</p></PageScaffold>;
   const back = { label: 'Flows', onClick: () => navigate('/flows') };
@@ -429,7 +430,7 @@ function FlowEditor(p: { readonly id: number; readonly stepUpDeps: StepUpDeps })
               ? <Section title="Step"><p className={SECTION_PURPOSE}>Select a step in the outline or on the diagram.</p></Section>
               : <Inspector doc={doc} block={block} onEdit={edit} onSelect={setSelected} />}
           </div>
-          {(answer.flow.pinnedBy ?? 0) > 0 && <ProgrammesOnFlow id={p.id} rows={programmes.rows} reload={programmes.reload} newest={answer.versions.at(-1)?.version ?? null} stepUp={stepUp} claimNote={claimNote} releaseNote={releaseNote} onStepSubject={setStepSubject} />}
+          {(answer.flow.pinnedBy ?? 0) > 0 && <ProgrammesOnFlow id={p.id} rows={programmes.rows} stale={programmes.stale} reload={programmes.reload} newest={answer.versions.at(-1)?.version ?? null} stepUp={stepUp} claimNote={claimNote} releaseNote={releaseNote} onStepSubject={setStepSubject} />}
           <Section title="Versions" scope={`${answer.versions.length}`} purpose="A published version never changes. A programme pins one when it starts, and a flow a programme pins cannot be deleted; deleting any other flow deletes its versions with it, and if new programmes use it, they stop. Save one as a file to share it.">
             {answer.versions.length === 0
               ? <p className={SECTION_PURPOSE}>Nothing published yet.</p>
@@ -548,14 +549,16 @@ function SelectField(p: {
 /** Wave 3a: the programmes that pin this flow, each on the step the run machine places it, with the fact it read. A step
  *  is named as the pinned version names it (the server's `blockTitle`, review 4528 F6), never from the draft being edited;
  *  an older server's answer, with no title, shows the step's id. A row whose position did not arrive says so (F2). */
-function ProgrammesOnFlow({ id, rows, reload, newest, stepUp, claimNote, releaseNote, onStepSubject }: {
-  readonly id: number; readonly rows: FlowProgrammesRows; readonly reload: () => void; readonly newest: number | null; readonly stepUp: StepUp;
+function ProgrammesOnFlow({ id, rows, stale, reload, newest, stepUp, claimNote, releaseNote, onStepSubject }: {
+  readonly id: number; readonly rows: FlowProgrammesRows; readonly stale: string | null; readonly reload: () => void; readonly newest: number | null; readonly stepUp: StepUp;
   readonly claimNote: (owner: string, text: string) => void; readonly releaseNote: (owner: string) => void;
   readonly onStepSubject: (subject: string) => void;
 }): ReactNode {
   return (
     <Section title="Programmes on this flow" scope={Array.isArray(rows) ? `${rows.length}` : undefined}
              purpose="Where each programme is, read from its runs. Steps before a wave opens are not tracked yet.">
+      {/* A failed re-read keeps the last good rows (no flicker) and says so above them. */}
+      {stale !== null && <p role="alert">{flowProgrammesStale(stale)}</p>}
       {rows === 'loading' ? <p role="status">Loading…</p>
         : 'failed' in rows ? <p role="alert">The programmes could not be read: {rows.failed}</p>
         : rows.map((r) => {
