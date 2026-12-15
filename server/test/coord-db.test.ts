@@ -3625,10 +3625,10 @@ describe('coord.db: flow_outcomes.gateItemId, the approval gate item’s link (K
 });
 
 describe('coord.db: flow_pin_moves, the flow pin’s history (Kit wave 17)', () => {
-  /** Found by its DDL, never hard-coded; the one `toBe` pins today's slot, and a sibling landing first moves it. */
+  /** Found by its DDL, never hard-coded: slots are positional, and a sibling migration landing first moves this one. */
   const SLOT = MIGRATIONS.findIndex((m) => m.includes('CREATE TABLE flow_pin_moves')) + 1;
-  it('sits at slot 177 and is exactly one table and one index', () => {
-    expect(SLOT).toBe(177);
+  it('is appended after Kit wave 16\'s gate item link, and is exactly one table and one index', () => {
+    expect(SLOT).toBeGreaterThan(MIGRATIONS.findIndex((m) => m.includes('ADD COLUMN gateItemId')) + 1);
     expect(MIGRATIONS[SLOT - 1]!.replace(/--[^\n]*/g, '').replace(/\s+/g, ' ').trim()).toBe(
       'CREATE TABLE flow_pin_moves ( id INTEGER PRIMARY KEY, program TEXT NOT NULL, flowId INTEGER NOT NULL, fromVersion INTEGER NOT NULL, ' +
       'toVersion INTEGER NOT NULL, fromBlock TEXT, toBlock TEXT, picked INTEGER NOT NULL DEFAULT 0 CHECK (picked IN (0, 1)), ' +
