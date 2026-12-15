@@ -137,8 +137,13 @@ const R = EGRESS_MASK;
 
 // ---- the egress patterns ----------------------------------------------------------------------------------------
 
-/** Round 9: the name starts at a word's left edge (`\b` restarted the scan at every inner `-`, quadratic). */
-const HEADER = /(?<![A-Za-z0-9-])((?:Proxy-)?Authorization|(?:Set-)?Cookie|[A-Za-z][A-Za-z0-9-]*-(?:Key|Token|Secret|Signature))(\s*:\s*)([^\r\n'"]*[^\s'"])/gi;
+/** Round 9: the name starts at a word's left edge (`\b` restarted the scan at every inner `-`, quadratic).
+ *  masker-header-1: the value starts on its first character that is not whitespace or a quote, then runs to the last
+ *  such character before a line break or a quote. Its first character is disjoint from the separator's `\s*`, so the
+ *  value never starts inside the whitespace after the colon: a long whitespace run with no value after it is read once,
+ *  not once per split between the separator and the value. Linear, and the same matches as the earlier
+ *  `[^\r\n'"]*[^\s'"]`, which ran quadratic over that run. */
+const HEADER = /(?<![A-Za-z0-9-])((?:Proxy-)?Authorization|(?:Set-)?Cookie|[A-Za-z][A-Za-z0-9-]*-(?:Key|Token|Secret|Signature))(\s*:\s*)([^\s'"](?:[^\r\n'"]*[^\s'"])?)/gi;
 const BEARER = /\b(Bearer)\s+[A-Za-z0-9._~+/=-]+/gi;
 /** A secret name (D-5360, review rounds 3 to 5): one that holds `SECRET`, `TOKEN`, `PASSWORD`, `PASSWD`,
  *  `PASSPHRASE`, `CREDENTIAL`, `AUTH` (not `AUTHOR`, so `GIT_AUTHOR_NAME=` is kept), `PWD` or `KEY` ANYWHERE
