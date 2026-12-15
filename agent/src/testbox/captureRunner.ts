@@ -25,6 +25,7 @@ import path from 'node:path';
 import { readCaptureRecords, replayCapture, type CaptureRecord } from '../../../shared/claudeBuildCapture.js';
 import type { CaptureRecipe } from '../../../shared/claudeBuildCapture.js';
 import type { BuildCaptureResult } from '../../../shared/claudeBuildTrust.js';
+import { ownListsArgvRefusal } from '../../../shared/ownListsLaunch.js';
 import type { DeliveryCaptureResult } from '../../../shared/deliveryResult.js';
 import type { FramesScan } from '../../../shared/framesReduce.js';
 import { FRAMES_PARTS, type FramesCaptureResult } from '../../../shared/framesResult.js';
@@ -43,6 +44,10 @@ import { boundedExec, type Exec } from './exec.js';
 /** What a launcher is handed: the build, where it starts, its WHOLE environment, and its own tmux server's names. */
 export interface CaptureLaunchSpec {
   readonly binary: string;
+  /** The words after the build (own lists W1c): build trust, delivery and frames pass none; the own-lists recipe passes its
+   *  launch row's flags. The pane's command carries them as words of their own, each checked by the one grammar
+   *  (`shared/ownListsLaunch.ts#ownListsArgvRefusal`) in {@link capturePaneCommand}, before any tmux call. */
+  readonly argv: readonly string[];
   readonly cwd: string;
   readonly env: readonly (readonly [string, string])[];
   readonly socket: string;
@@ -61,6 +66,9 @@ export type BuildLife = 'alive' | 'gone' | 'unknown';
 export interface LaunchedBuild {
   /** Types `text`, then Enter. */
   type(text: string): Promise<void>;
+  /** The build's process, as the creating call printed it (`new-session -P -F '#{pane_pid}'`); `null` for a launcher with no
+   *  such process (the tests' fakes). A later reader asks `/proc/<pid>/cmdline` and `/proc/<pid>/environ` through it. */
+  readonly pid: number | null;
   /** The build's life, read from the build's own processes, never from its terminal server (review 3623). */
   life(): Promise<BuildLife>;
   stop(): Promise<void>;
@@ -209,13 +217,13 @@ export class CaptureRunner {
         if (own === null) {
           standIn = await this.d.standIn();
           launched = await this.d.launcher.start({
-            binary: p.buildFile, cwd: work, env: captureEnv(p, standIn.port, this.d.toolsPath()), socket: CAPTURE_SOCKET, session: CAPTURE_TMUX_SESSION,
+            binary: p.buildFile, argv: [], cwd: work, env: captureEnv(p, standIn.port, this.d.toolsPath()), socket: CAPTURE_SOCKET, session: CAPTURE_TMUX_SESSION,
           });
         } else {
           standIn = await this.d.standIn(own.reply);
           deliveryEnv = captureEnv(p, standIn.port, this.d.toolsPath());
           launched = await this.d.launcher.start({
-            binary: p.buildFile, cwd: work, env: deliveryEnv, socket: CAPTURE_SOCKET, session: CAPTURE_TMUX_SESSION,
+            binary: p.buildFile, argv: [], cwd: work, env: deliveryEnv, socket: CAPTURE_SOCKET, session: CAPTURE_TMUX_SESSION,
             pane: own.pane, ...(own.tmuxConf === null ? {} : { tmuxConf: own.tmuxConf }),
           });
         }
@@ -337,9 +345,10 @@ export function groupLife(signal: (pid: number, sig: 0) => void, pgid: number): 
 
 /** What starts the build in its pane: tmux runs a command given as two or more words directly, with no shell between it
  *  and the command (tmux's manual, "executed directly (without sh -c)"); a command of one word would go through the pane's
- *  default shell (review 3687 F1; that is now {@link CAPTURE_SHELL}, so the two words are what keeps a shell out). This
- *  fixed system program, then the build's absolute path, is two words: it replaces itself with the build, so no
- *  interpreter reads the build's name and the pane's process is the build. */
+ *  default shell (review 3687 F1; that is now {@link CAPTURE_SHELL}, so the words are what keeps a shell out). This
+ *  fixed system program, then the build's absolute path, then the recipe's argv words (none for build trust, delivery and
+ *  frames, so theirs stay two), are words of their own: it replaces itself with the build, so no interpreter reads the
+ *  build's name and the pane's process is the build, whose `/proc` cmdline is its path then the argv words. */
 export const CAPTURE_START = '/usr/bin/env';
 
 /** The shell the build sees as `SHELL` (programme call 1047): one fixed, absolute system shell its tool step can use, set
@@ -366,16 +375,21 @@ export function executableFile(file: string): boolean {
  *  either, which the start program would read as a variable to set. */
 const CAPTURE_PATH_CHARS = /^[A-Za-z0-9._/-]+$/;
 
-/** The pane's command, built in this one place: {@link CAPTURE_START}, then `binary` as a word of its own. A pane can never
- *  start the fixed program alone (alone, it would print the pane's whole environment into what the capture records), and
- *  never a path tmux could read as anything but that one path, so this throws, before any tmux call, unless `binary` is a
- *  string naming an absolute path in {@link CAPTURE_PATH_CHARS}: an empty, missing, blank or relative path is refused, and
- *  so is one holding any other character. The throw is a fault of the box, never a verdict. */
-export function capturePaneCommand(binary: unknown): readonly [string, string] {
+/** The pane's command, built in this one place: {@link CAPTURE_START}, then `binary` as a word of its own, then each `argv`
+ *  word as a word of its own. A pane can never start the fixed program alone (alone, it would print the pane's whole
+ *  environment into what the capture records), and never a path tmux could read as anything but that one path, so this
+ *  throws, before any tmux call, unless `binary` is a string naming an absolute path in {@link CAPTURE_PATH_CHARS}: an
+ *  empty, missing, blank or relative path is refused, and so is one holding any other character. The argv words are held
+ *  to the one grammar, `shared/ownListsLaunch.ts#ownListsArgvRefusal` (called, never copied: it is what keeps a word tmux
+ *  would read as its own command separator, a trailing `;`, out of the command), and a word it refuses throws its sentence.
+ *  The throw is a fault of the box, never a verdict. */
+export function capturePaneCommand(binary: unknown, argv: readonly unknown[]): readonly string[] {
   if (typeof binary !== 'string' || !path.isAbsolute(binary) || !CAPTURE_PATH_CHARS.test(binary)) {
     throw new Error('the build\'s path is missing, not absolute, or holds a character other than a letter, a digit, ., _, / or -: it cannot be started without a shell as one path');
   }
-  return [CAPTURE_START, binary];
+  const refusal = ownListsArgvRefusal(argv);
+  if (refusal !== null) throw new Error(refusal);
+  return [CAPTURE_START, binary, ...(argv as readonly string[])];
 }
 
 /** The production launcher: the build in its own tmux server (`-L <socket>`, `TMUX_TMPDIR` from the spec's environment, never
@@ -388,7 +402,7 @@ export function tmuxLauncher(tmux: string, boundMs = 15_000, seams: TmuxLauncher
   const signal = seams.signal ?? ((pid: number, sig: NodeJS.Signals | 0) => { process.kill(pid, sig); });
   return {
     async start(spec) {
-      const command = capturePaneCommand(spec.binary);
+      const command = capturePaneCommand(spec.binary, spec.argv);
       if (!(seams.shellUsable ?? executableFile)(CAPTURE_SHELL)) throw new Error(`the capture's shell ${CAPTURE_SHELL} is not an executable file on this box`);
       const exec = (seams.spawner ?? boundedExec)(Object.fromEntries(spec.env), boundMs);
       const base = ['-L', spec.socket];
@@ -412,6 +426,7 @@ export function tmuxLauncher(tmux: string, boundMs = 15_000, seams: TmuxLauncher
       }
       let stopped = false;
       return {
+        pid,
         async type(text) {
           const t = await call(['send-keys', '-t', tmuxTarget(spec.session), '-l', '--', text]);
           if (t.status !== 0) throw new Error(`tmux send-keys exited ${t.status}`);
