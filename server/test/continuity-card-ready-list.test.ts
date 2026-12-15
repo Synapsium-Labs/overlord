@@ -383,7 +383,8 @@ describe('gatherCardFacts: the plan with no current phase, and the gap with one'
       epics: { insert: [{ key: 'e1', project: PROJECT, waves: [1], ordinal: 0, title: 'e1', summary: 's' }], update: [], drop: [] },
       tickets: { insert: ['ta', 'tb'].map((key) => ({ program: PROG, epicKey: 'e1', checkpointKey: null, key, kind: 'work' as const, title: key, body: 'b', project: PROJECT, source: 'plan' as const })), update: [], drop: [] } },
     COORD, T0 - 4 * H, null);
-    if (state === 'planned') world.coord.db.prepare("UPDATE plan_epics SET state = 'planned' WHERE key = 'e1'").run();
+    // RAW SQL: a fresh epic is `planned`; the active case needs the state a first run's open gives it.
+    world.coord.db.prepare('UPDATE plan_epics SET state = ? WHERE key = ?').run(state, 'e1');
     for (const key of ['ta', 'tb']) world.ticketIds.set(key, (world.coord.db.prepare("SELECT id FROM plan_tickets WHERE key = ?").get(key) as { id: number }).id);
     at(T0);
     return world;
