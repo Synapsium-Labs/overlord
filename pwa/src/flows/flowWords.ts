@@ -48,6 +48,15 @@ export function flowEntryWords(entered: string | undefined): string {
   return 'recorded, not sent';
 }
 
+/** The newest outcome's line (Kit wave 17, M2): the operator's own tick on an approval gate reads "You answered <gate> → <outcome>",
+ *  the gate by its title, else its id; a coordinator's report, and an older server's row that names no `by`, read as they always
+ *  did, "Last reported", with what the flow would do. */
+export function flowLastOutcomeWords(last: { blockId: string; blockTitle?: string | null; outcome: string; wouldSend: string; by?: 'operator' | 'coordinator' }): string {
+  const block = last.blockTitle ?? last.blockId;
+  if (last.by === 'operator') return `You answered ${block} → ${last.outcome}`;
+  return `Last reported: ${block} → ${last.outcome}; the flow would ${flowWouldWords(last.wouldSend)}`;
+}
+
 /** What the flow would do after the last report, said from the shadow verdict (`wouldSend`, Kit wave 16): `raise approval
  *  <block> options=<o1>,<o2>` is an ask to the operator (nothing is raised in Shadow, so the coordinator reports the step after
  *  the gate), and `hold approval <block> outcomes=<n>` a gate with more outcomes than an item offers. Any other verdict reads

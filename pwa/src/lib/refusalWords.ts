@@ -676,7 +676,7 @@ export function refusalText<K extends string>(err: unknown, table: Readonly<Reco
 export const LEDGER_REFUSAL_TEXT: Readonly<Record<
   'programme-ended' | 'programme-unclaimed' | 'not-open' | 'duplicate' | 'programme-live' | 'use-secret-route'
   | 'not-a-secret-item' | 'bad-slot' | 'stored-not-ticked' | 'secret-not-one-line' | 'slot-busy' | 'secret-not-stored'
-  | 'secrets-unreadable' | 'remove-failed' | 'secret-name-collides' | 'outside-doc-link' | 'bad-request' | 'too-large' | 'unknown-item' | 'not-big' | 'rank-changed' | 'goals-changed' | 'not-markable' | 'unknown-ask'
+  | 'secrets-unreadable' | 'remove-failed' | 'secret-name-collides' | 'outside-doc-link' | 'bad-request' | 'conflict' | 'too-large' | 'unknown-item' | 'not-big' | 'rank-changed' | 'goals-changed' | 'not-markable' | 'unknown-ask'
   | 'ask-unreadable' | 'not-configured' | 'pair-changed' | 'pair-not-rulable' | 'pair-unreadable'
   | 'lane-already' | 'switch-item-open' | 'actor-not-entrusted' | 'rebind-refused' | 'rebind-placeholder', string
 >> = {
@@ -701,7 +701,11 @@ export const LEDGER_REFUSAL_TEXT: Readonly<Record<
   'secret-name-collides': "A secret for this programme is already stored under a name spelled differently, only in capital letters, so nothing was saved. Remove that stored secret from its programme's Stored secrets (or from the box by hand), then save this one again.",
   // The raise route's word (desktop-polish PL10, D-7952): the coordinator's own refusal, said here in case one reaches the console.
   'outside-doc-link': 'That item linked a document outside the console, so it was not raised. A document link is its repository path, which opens in Docs.',
-  'bad-request': `The server did not accept that answer. An answer is between 1 and ${ANSWER_MAX} characters; shorten it and try again.`,
+  // The tick's one `bad-request` also answers an approval gate's item given text that is none of the gate's outcomes (`answer one
+  // of: ...`, Kit wave 16), so the sentence says both; the code is the only key `refusalText` reads.
+  'bad-request': `The server did not accept that answer. An answer is between 1 and ${ANSWER_MAX} characters; shorten it and try again. On an approval gate, take one of its options: nothing was changed.`,
+  // The tick of an approval gate's item when the engine cannot find the item's programme (Kit wave 16, `readEngine`).
+  'conflict': 'The box cannot find the programme this approval gate belongs to, so nothing was changed. The list will update; try again once it has.',
   'too-large': 'That answer, with its note, is too long to send to the coordinator. Shorten it and try again.',
   'unknown-item': 'The server has no such item any more. The list will update.',
   // The Seen door (D-8126): only a big call can be marked Seen.

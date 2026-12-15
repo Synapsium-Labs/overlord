@@ -6,7 +6,7 @@ import {
   FLOW_MOVE_AFTER, FLOW_MOVE_BEFORE, FLOW_MOVE_CANCEL, FLOW_MOVE_CLOSE, FLOW_MOVE_LOADING, flowMoveCancelName, flowMoveCloseName,
   flowMoveConfirmName, flowMoveNotMoved, flowMoveNotPreviewed, flowMoveOfferName, FLOW_MOVE_NO_CHANGED, FLOW_MOVE_NO_REMOVED, flowMoveCurrentWords, flowMoveHistoryWords, flowMoveLandingWords, flowMoveOfferWord,
   FLOW_GATE_TEXT, FLOW_SUPERSEDED_KEPT_NOTE, FLOW_SUPERSEDED_NOTE, flowEntryWords, flowPriorWords, flowStepNote, flowWouldWords, flowSupersededUnreadNote,
-  stepButtonName,
+  stepButtonName, flowLastOutcomeWords,
 } from '../src/flows/flowWords';
 
 // Kit wave 15 PR A: the account gate's refusals of a Flows write, in words, read through `refusalText` (review 4863 F3).
@@ -53,6 +53,25 @@ describe('the engine entry in words', () => {
     expect(flowEntryWords('raised approval item 812')).toBe('asked you (item 812)');
     for (const e of ['raised approval item', 'raised approval', 'raised approval item 1 2', 'raised other item 4'])
       expect(flowEntryWords(e), e).toBe('recorded, not sent');
+  });
+});
+
+// Kit wave 17 (M2's console half): who wrote the last outcome. Each case is red when its branch is dropped.
+describe('the last outcome in words (flowLastOutcomeWords)', () => {
+  const last = { blockId: 'gate', outcome: 'approved', wouldSend: 'observe verify' };
+  it("says the operator's tick as 'You answered', with the gate's title and never 'Last reported'", () => {
+    const w = flowLastOutcomeWords({ ...last, blockTitle: 'Approve the plan', by: 'operator' });
+    expect(w).toBe('You answered Approve the plan → approved');
+    expect(w).not.toMatch(/Last reported/);
+  });
+  it("names the gate by its id when its title is not known, for the operator's tick", () => {
+    expect(flowLastOutcomeWords({ ...last, by: 'operator' })).toBe('You answered gate → approved');
+    expect(flowLastOutcomeWords({ ...last, blockTitle: null, by: 'operator' })).toBe('You answered gate → approved');
+  });
+  it('reads a coordinator report, and an absent `by` (an older server), exactly as before', () => {
+    expect(flowLastOutcomeWords({ ...last, blockTitle: 'Approve the plan', by: 'coordinator' }))
+      .toBe('Last reported: Approve the plan → approved; the flow would observe verify');
+    expect(flowLastOutcomeWords(last)).toBe('Last reported: gate → approved; the flow would observe verify');
   });
 });
 

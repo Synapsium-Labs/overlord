@@ -24,7 +24,7 @@ import { FlowDiagram } from './FlowDiagram';
 import {
   FLOW_GATE_TEXT, FLOW_MOVE_AFTER, FLOW_MOVE_BEFORE, FLOW_MOVE_CANCEL, FLOW_MOVE_CLOSE, FLOW_MOVE_LOADING, flowMoveCancelName,
   flowMoveCloseName, flowMoveConfirmName, flowMoveNotMoved, flowMoveNotPreviewed, flowMoveOfferName, FLOW_MOVE_CONFIRM, FLOW_MOVE_NO_CHANGED, FLOW_MOVE_NO_REMOVED, FLOW_MOVE_PICK_LABEL, FLOW_MOVE_PICK_NONE,
-  FLOW_PUBLISH_REREAD_TEXT, FLOW_SUPERSEDED_KEPT_NOTE, flowMoveCurrentWords, flowMoveHistoryWords, flowMoveLandingWords, flowMoveOfferWord, flowEntryWords, flowPriorWords, flowStepNote, flowWouldWords, flowSupersededUnreadNote,
+  FLOW_PUBLISH_REREAD_TEXT, FLOW_SUPERSEDED_KEPT_NOTE, flowMoveCurrentWords, flowMoveHistoryWords, flowMoveLandingWords, flowMoveOfferWord, flowEntryWords, flowPriorWords, flowStepNote, flowLastOutcomeWords, flowSupersededUnreadNote,
 } from './flowWords';
 import './flows.css';
 import {
@@ -493,7 +493,7 @@ function ProgrammesOnFlow({ id, newest, stepUp, onNote }: {
                 <span className="text-ink-primary">{r.title}</span>
                 <span className={SECTION_PURPOSE}>{pos?.why ?? 'Where it is could not be read.'}</span>
                 {last != null && (
-                  <span className={SECTION_PURPOSE}>{`Last reported: ${last.blockTitle ?? last.blockId} → ${last.outcome}; the flow would ${flowWouldWords(last.wouldSend)}`}</span>
+                  <span className={SECTION_PURPOSE}>{flowLastOutcomeWords(last)}</span>
                 )}
                 {/* Kit wave 15 B6: what the engine did with it, and whether the coordinator went where the flow led before. The
                     line above no longer says "(not acted on yet)": this one says what was done (D-9308). */}

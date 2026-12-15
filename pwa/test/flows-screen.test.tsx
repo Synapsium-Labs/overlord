@@ -336,6 +336,22 @@ describe('the programmes on a flow (flows wave 3a)', () => {
     expect(screen.queryByText(/not acted on yet/)).toBeNull();
   });
 
+  // Kit wave 17 (M2): the operator's own tick on a gate reads "You answered", never "Last reported".
+  it("says the operator's answer to a gate as 'You answered', and a coordinator's report as before", async () => {
+    const row = (slug: string, by?: 'operator' | 'coordinator') => ({
+      slug, title: `Programme ${slug}`, version: 1, position: { blockId: null, blockTitle: null, why: 'before the first wave' },
+      lastOutcome: { blockId: 'gate', blockTitle: 'Approve the plan', outcome: 'approved', nextBlock: 'ship', wouldSend: 'observe ship', at: 3,
+        ...(by === undefined ? {} : { by }) },
+    });
+    const programmes = [row('answered', 'operator'), row('reported', 'coordinator')];
+    stubServer((c) => (c.url.endsWith('/programmes') ? { body: { programmes } } : { body: pinnedAnswer() }));
+    render(<FlowsScreen openId={4} />);
+    expect(await screen.findByText('Programme answered')).toBeInTheDocument();
+    expect(screen.getAllByText('You answered Approve the plan → approved')).toHaveLength(1);
+    expect(screen.getAllByText(/^Last reported/)).toHaveLength(1);
+    expect(screen.getByText('Last reported: Approve the plan → approved; the flow would observe ship')).toBeInTheDocument();
+  });
+
   // Kit wave 15 B6: the entry line says what the engine did, never the session or the mail of a send; an older server's row
   // (no `entered`) reads as recorded, not sent. Red when a branch of `flowEntryWords` or its line is dropped.
   it('says under each last outcome what the engine did with it', async () => {
