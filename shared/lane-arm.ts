@@ -532,8 +532,9 @@ export const LANE_ARM_TEXT = {
         + 'and records, in its own tables and the feed, the mail it would have sent its coordinator and, last, what it would '
         + 'have told you. Nothing is sent and nothing is pushed.',
       liveNote: 'A coordinator that leaves a ready step alone is mailed about it, twice, and then you are told. A step '
-        + 'that a run is moving, a full fleet cap or a programme block holds is left alone.',
-      gate: 'This lane goes live once its delivery wave lands; until then it records in shadow.',
+        + 'that a run is moving, a full fleet cap or a programme block holds is left alone. You are told by a push only '
+        + 'while stall pushes are on and you owe that programme nothing.',
+      gate: null,
     },
     [TURN_REPORT_LANE]: {
       legend: 'Turn reports to coordinators',

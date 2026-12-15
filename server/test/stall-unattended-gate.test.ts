@@ -428,7 +428,7 @@ describe('C7 to C13: the moving-run rule, suspensions, progress, rebind, phases 
   });
 });
 
-describe('C14 and C31: delivery behind the row\'s gate', () => {
+describe('C14: Live delivery (C31 retired with the row\'s gate)', () => {
   // C14: the row is seeded Live through the store (the floor guards the door only, so the fixture writes the stored choice
   // directly). U1 held this case as an expected failure until the live wave lifted the row's gate and added delivery (spec §15);
   // U5-1 removed the marker.
@@ -447,19 +447,9 @@ describe('C14 and C31: delivery behind the row\'s gate', () => {
     expect(world.unattendedMail()).toHaveLength(1);
   });
 
-  it('C31: the row stored Live while its gate stands: B\'s r1 is marked, every rung is shadow, and no mail is queued', async () => {
-    const { world, hk } = await fWorld();
-    world.coord.setLaneArm('stall-unattended' as never, 'live', T0 - 30 * MIN);
-    await world.run(60, { before: hk });
-    expect(world.lineAt(1)).toEqual([{ startedOff: 0, atOff: 30 }]);
-    expect(world.unattendedMail()).toEqual([]);
-    expect(world.sent).toEqual([]);
-    // Every rung row marked reads `delivery = 'shadow'`, B's r1 among them.
-    const marked = world.episodes().filter((e) => e.r1Off !== null || e.r2Off !== null || e.r3Off !== null);
-    expect(marked.map((e) => e.ticket)).toEqual(['tb']);
-    expect(marked.every((e) => e.delivery === 'shadow')).toBe(true);
-    expect(marked[0]).toMatchObject({ r1Off: 30 });
-  });
+  // C31 (the row stored Live while its gate stands records shadow) is retired with the gate it pinned (U5-2): the row has no
+  // gate, so a stored Live is Live. The door's floor now stands between the operator and Live
+  // (`stall-unattended-lane-arm.test.ts`).
 });
 
 describe('C15 to C21: what moves a run, and what does not', () => {
