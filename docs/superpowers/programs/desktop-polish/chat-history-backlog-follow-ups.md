@@ -61,7 +61,7 @@ typecheck over `server/src` and over the tests' tsconfig are both clean.
 
 ## 5. Departures
 
-- **D-TBD-decoded-unterminated-line.** The plan's step asks only that the decoded fallback hold its offset at the end of
+- **D-9782** (`decoded-unterminated-line`). The plan's step asks only that the decoded fallback hold its offset at the end of
   the last whole line. Holding it while still parsing the unterminated last line would deliver that line twice, once in
   the backlog and once from the tailer once its newline lands, so the decoded fallback also stops parsing it (for events
   and for helper facts), the record rule the byte path already keeps by the coordinator's ruling on run 3609. A partial
