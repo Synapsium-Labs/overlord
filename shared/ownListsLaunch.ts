@@ -32,8 +32,9 @@ const ENV_VALUE = /^[A-Za-z0-9._-]+$/;
 const FLAG_WORD = /^[A-Za-z0-9,._-]+$/;
 const QUOTE_OR_CONTROL = /['\u0000-\u001f\u007f]/;
 
-/** jq's `*`: objects merge recursively, anything else on the right wins; a key keeps the left's place, a new key follows. */
-function jqMerge(left: Obj, right: Obj): Obj {
+/** jq's `*`: objects merge recursively, anything else on the right wins; a key keeps the left's place, a new key follows.
+ *  Exported so the agent's composition (`agent/src/testbox/captureOwnLists.ts`) reuses this one rule for the `--settings` value. */
+export function jqMerge(left: Obj, right: Obj): Obj {
   const out = new Map<string, unknown>(Object.entries(left));
   for (const [k, rv] of Object.entries(right)) {
     const lv = out.get(k);

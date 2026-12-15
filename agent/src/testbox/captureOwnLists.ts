@@ -15,7 +15,7 @@
 import { createHash } from 'node:crypto';
 import { launchRowTextOf } from '../../../shared/launchRow.js';
 import type { FleetRole } from '../../../shared/fleetRoles.js';
-import { OWN_LISTS_SWITCHES, OWN_LISTS_TMUX_MARKERS, ownListsArgvRefusal, renderLaunchRow } from '../../../shared/ownListsLaunch.js';
+import { OWN_LISTS_SWITCHES, OWN_LISTS_TMUX_MARKERS, jqMerge, ownListsArgvRefusal, renderLaunchRow } from '../../../shared/ownListsLaunch.js';
 import {
   OWN_LISTS_CHECKS, ownListsListSendable, ownListsRecipeVersion, type OwnListsCaptureResult, type OwnListsEvidence, type OwnListsWord,
 } from '../../../shared/ownListsResult.js';
@@ -33,17 +33,6 @@ export function boxLaunchDigestOf(role: FleetRole): string {
 
 type Obj = Record<string, unknown>;
 const isObj = (v: unknown): v is Obj => typeof v === 'object' && v !== null && !Array.isArray(v);
-
-/** jq's `*` over two settings objects (objects merge recursively, anything else on the right wins). The renderer's own copy is
- *  private to `shared/ownListsLaunch.ts`, whose file this task does not edit. */
-function merge(left: Obj, right: Obj): Obj {
-  const out: Obj = { ...left };
-  for (const [k, rv] of Object.entries(right)) {
-    const lv = out[k];
-    out[k] = isObj(lv) && isObj(rv) ? merge(lv, rv) : rv;
-  }
-  return out;
-}
 
 /** The characters a recorder word may hold to ride a double-quoted hook command: no quote, backslash, dollar, backtick, space
  *  or control character, so the double quotes are the whole of its quoting. */
@@ -77,7 +66,7 @@ export function composeOwnListsLaunch(row: unknown, recorder: readonly string[],
   const recorded = recorderSettingsOf(captureSettings(recorder), recorder);
   if (recorded === null) return refused('the recorder\'s command holds a character that cannot ride a settings value: nothing is launched');
   const { hooks: _hooks, statusLine: _statusLine, ...rest } = rendered.settings;
-  const argv = ['--settings', JSON.stringify(merge(rest, recorded)), ...rendered.flags];
+  const argv = ['--settings', JSON.stringify(jqMerge(rest, recorded)), ...rendered.flags];
   const bad = ownListsArgvRefusal(argv);
   if (bad !== null) return refused(`${bad}: nothing is launched`);
   const env = new Map<string, string>();
