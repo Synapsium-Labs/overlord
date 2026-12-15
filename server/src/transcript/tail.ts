@@ -160,7 +160,8 @@ async function decodedBacklog(io: FleetIO, file: string, start: number, size: nu
   };
 }
 
-const U_FFFD = '�';
+/** The replacement character a UTF-8 decode puts where bytes did not form a character, spelled by its code point. */
+const U_FFFD = String.fromCharCode(0xfffd);
 
 /** The byte offset just past the last newline of a DECODED read `text` of the bytes `[start, size)`, so the decoded
  *  fallback holds its offset where the byte path does (`frameBacklog`). Pure: no new read, the answer is worked out of the
@@ -170,11 +171,11 @@ const U_FFFD = '�';
  *   - `fromHead`, `start` plus the bytes of the text through its last newline: exact unless the text begins with U+FFFD
  *     (a `start` of 0 always begins on a character boundary);
  *   - `fromEnd`, `size` less the bytes of the text after its last newline: exact unless the text ends with U+FFFD.
- *  With both edges broken it is the smaller of the two: an under-report lands at most two bytes before the newline, on a
- *  fragment that parses to nothing, while an over-report would skip a record. A read with no newline lies wholly inside one
- *  record when it begins past 0 (its offset stays `size`, as `frameBacklog` answers it) and frames nothing when it begins
- *  at 0 (offset 0). */
-export function recordsEndOf(text: string, start: number, size: number): number {
+ *  With both edges broken it is the smaller of the two: an under-report lands at most two bytes before the newline, on the
+ *  end of a JSON record (its closing `}`), a fragment that parses to nothing, while an over-report would skip a record. A
+ *  read with no newline lies wholly inside one record when it begins past 0 (its offset stays `size`, as `frameBacklog`
+ *  answers it) and frames nothing when it begins at 0 (offset 0). */
+function recordsEndOf(text: string, start: number, size: number): number {
   const lastNl = text.lastIndexOf('\n');
   if (lastNl < 0) return start > 0 ? size : 0;
   const fromHead = start + Buffer.byteLength(text.slice(0, lastNl + 1));

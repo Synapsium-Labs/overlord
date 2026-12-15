@@ -187,7 +187,7 @@ describe('the backlog seam: the decoded fallback holds the offset at the end of 
     const { file, wholeEnd } = straddlingFile(whole, fragment);
     const b = await readBacklog(decodedIO, file, 50);
     expect(b.events.map(textOf)).toEqual(['one', 'two']);
-    expect(b.cut?.startsWith('��')).toBe(true);
+    expect(b.cut?.startsWith(String.fromCharCode(0xfffd, 0xfffd))).toBe(true);
     expect(b.offset).toBe(wholeEnd);
   });
 
