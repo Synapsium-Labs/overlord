@@ -92,13 +92,16 @@ describe('the saved file', () => {
     await app.close();
   });
 
-  it('opens as text/plain with no charset, as every attached text document does today', async () => {
+  // attach-hardening (desktop polish wave 246) changed this pin on purpose: a text row now declares UTF-8 (measured in
+  // Chromium 153, a text type with no charset showed non-Latin text as windows-1252) and the reply is sandboxed.
+  it('opens as text/plain declaring UTF-8, sandboxed, as every attached text document does', async () => {
     const { app } = await makeApp();
     const clip = await saveText(app, 'é😀');
     const res = await app.inject({ method: 'GET', url: `/api/sessions/${ID}/clip/${clip.name}` });
     expect(res.statusCode).toBe(200);
-    expect(res.headers['content-type']).toBe('text/plain');
+    expect(res.headers['content-type']).toBe('text/plain; charset=utf-8');
     expect(res.headers['x-content-type-options']).toBe('nosniff');
+    expect(res.headers['content-security-policy']).toBe('sandbox');
     expect(res.rawPayload.toString('utf8')).toBe('é😀');
     await app.close();
   });

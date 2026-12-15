@@ -69,7 +69,7 @@ import { firstRunServedIn } from './setup/firstRun.js';
 import { anyStartOf, fleetCountOf, projectCountOf } from './setup/firstRunRead.js';
 import { projectReadiness } from './readiness.js';
 import { sessionCommands } from './commands.js';
-import { CLIP_MIME, CLIP_NAME_RE, clipPath, clipStem, isSafeSessionId, stageUpload } from './clip.js';
+import { CLIP_NAME_RE, clipPath, clipServeHeaders, clipStem, isSafeSessionId, stageUpload } from './clip.js';
 import type { SpawnPty } from './pty.js';
 import { SHAPE_ONLY_MASKER, type SecretMasker } from './accounts/mask.js';
 import { itemChangedByMask, maskBody, maskEachItem, maskedError, maskFleetFrame } from './accounts/egress.js';
@@ -229,7 +229,7 @@ import {
   ChallengeStore, relyingPartyProblem, userHandleFor, verifyAssertion, verifyRegistration,
 } from './auth/webauthn.js';
 import {
-  CLIP_EXT_ALT, FLEET_PROTO, FLEET_PROTO_MIN, HOLD_ROUTE_REASON_MAX_BYTES,
+  CLIP_EXT_ALT, CLIP_MAX_BYTES, CLIP_MAX_PER_MESSAGE, FLEET_PROTO, FLEET_PROTO_MIN, HOLD_ROUTE_REASON_MAX_BYTES,
   PANE_HISTORY_LINES,
   PINNED_WINDOW_COLS, PINNED_WINDOW_ROWS,
   type AccountsResponse, type AccountUsage, type RosterWire, type AuthStatus, type CoordStatus, type Divergence,
@@ -338,13 +338,9 @@ const poolLease = resolvePoolLeaseMs(process.env);
 if (poolLease.warning !== null) console.warn(poolLease.warning);
 export const POOL_LEASE_MS = poolLease.value;
 
-/** Post-downscale ceiling for one attachment. */
-const MAX_UPLOAD_BYTES = 12 * 1024 * 1024;
 /** The upload gate's extension test, built ONCE from `CLIP_EXTS`. Module scope
  *  because the route runs per request; no `g` flag, so it carries no lastIndex. */
 const UPLOAD_EXT_RE = new RegExp(`\\.(${CLIP_EXT_ALT})$`, 'i');
-/** Ceiling on attachments per prompt — a sanity bound, not a UX limit. */
-const MAX_ATTACHMENTS = 4;
 /** D-5995: the write routes whose answers are never masked: the auth ceremonies and the box-token claim and rotation,
  *  whose answers a reader needs byte for byte and which carry no session text, and the upload, whose answer is the
  *  clip path the server staged from the name of the file the operator picked (a name like `sk-learn-notes.md` must
@@ -3176,7 +3172,7 @@ export async function buildServer(deps: Deps, bus = new Bus(), watcher?: FleetWa
     const first = await aimed(promptTargetVerdict(designation(), id, body));
     if (first !== null) return first;
     const raw = Array.isArray(body.attachments) ? body.attachments : [];
-    if (raw.length > MAX_ATTACHMENTS) {
+    if (raw.length > CLIP_MAX_PER_MESSAGE) {
       return reply.code(400).send({ ok: false, error: 'bad-attachment' });
     }
     const attachments: string[] = [];
@@ -4478,7 +4474,7 @@ export async function buildServer(deps: Deps, bus = new Bus(), watcher?: FleetWa
       return reply.code(415).send({ ok: false, error: 'unsupported-type' });
     }
     const data = await part.toBuffer();
-    if (data.byteLength > MAX_UPLOAD_BYTES) {
+    if (data.byteLength > CLIP_MAX_BYTES) {
       return reply.code(413).send({ ok: false, error: 'too-large' });
     }
     // `now` and `rand` keep their defaults — the stem is the only thing this
@@ -4511,7 +4507,7 @@ export async function buildServer(deps: Deps, bus = new Bus(), watcher?: FleetWa
       // THREE facts, three answers. 404 asserts the clip does not exist and is
       // now said only when the read PROVED it. An over-cap clip is a real file
       // this transport cannot carry — 413, the same status the upload route
-      // gives the same ceiling (`MAX_UPLOAD_BYTES`, server.ts:2152-2153), with
+      // gives the same ceiling (`CLIP_MAX_BYTES`, `shared/api.ts`), with
       // the measured size when the agent sent one. Everything else — a dropped
       // agent round trip, a whitelist refusal, an EACCES — is 502, matching
       // `GET /api/peers?of=`'s `registry-unmeasurable` rather than
@@ -4523,18 +4519,9 @@ export async function buildServer(deps: Deps, bus = new Bus(), watcher?: FleetWa
       }
       return reply.code(502).send({ ok: false, error: 'clip-unmeasurable' });
     }
-    const ext = name.slice(name.lastIndexOf('.') + 1).toLowerCase();
-    return reply
-      .type(CLIP_MIME[ext] ?? 'application/octet-stream')
-      // These are bytes a client uploaded, served back from the app's OWN
-      // origin. `CLIP_MIME` names no script type and never should, but that is
-      // only half of it: without `nosniff` a browser may decide for itself that
-      // a `text/plain` clip is really HTML and run it here. Cheap before
-      // documents were admitted, load-bearing now that the store holds text the
-      // user wrote.
-      .header('x-content-type-options', 'nosniff')
-      .header('cache-control', 'private, max-age=31536000, immutable')
-      .send(Buffer.from(r.dataB64, 'base64'));
+    // These are bytes a client uploaded, served back from the app's OWN origin: the type, `nosniff`, the sandbox
+    // policy and the disposition are decided once, in `clipServeHeaders` (`clip.ts`), and only sent here.
+    return reply.headers(clipServeHeaders(name)).send(Buffer.from(r.dataB64, 'base64'));
   });
 
   app.post('/api/sessions/:id/swap', async (req, reply) => {
