@@ -295,21 +295,21 @@ describe('the process checks wait for the build\'s exec, bounded, on a virtual c
   it('reads past the env program and an unreadable process to the build\'s own command line, then decides both checks', async () => {
     const { now, sleep } = clock();
     const fs = seqFs([null, ['/usr/bin/env', BIN, '--tools', 'Read'], ARGV]);
-    const ev = await processEvidence(1234, ARGV, ENV, fs, { now, sleep });
+    const ev = await processEvidence(1234, ARGV, ENV, fs, { now, sleep, boundMs: 10_000 });
     expect(ev.map((e) => e.check)).toEqual(['process-env', 'process-argv']);
     for (const e of ev) expect(e).toEqual({ check: e.check, clean: true, detail: null });
     expect(fs.reads).toBe(3);
   });
   it('a build whose words differ is judged at once, not waited out', async () => {
     const { c, now, sleep } = clock();
-    const ev = await processEvidence(1234, ARGV, ENV, seqFs([[BIN, '--tools', 'Write']]), { now, sleep });
+    const ev = await processEvidence(1234, ARGV, ENV, seqFs([[BIN, '--tools', 'Write']]), { now, sleep, boundMs: 10_000 });
     clean(ev[0]!, 'process-env');
     unclean(ev[1]!, 'process-argv');
     expect(c.sleeps).toBe(0);
   });
   it('a build whose environment differs is not clean in the env check only', async () => {
     const { now, sleep } = clock();
-    const ev = await processEvidence(1234, ARGV, ENV, seqFs([ARGV], [...GOODENV, 'EXTRA=1']), { now, sleep });
+    const ev = await processEvidence(1234, ARGV, ENV, seqFs([ARGV], [...GOODENV, 'EXTRA=1']), { now, sleep, boundMs: 10_000 });
     unclean(ev[0]!, 'process-env');
     clean(ev[1]!, 'process-argv');
   });
@@ -327,13 +327,13 @@ describe('the process checks wait for the build\'s exec, bounded, on a virtual c
   it('a pid of null answers both not clean, without a read or a wait', async () => {
     const { c, now, sleep } = clock();
     const fs = seqFs([ARGV]);
-    const ev = await processEvidence(null, ARGV, ENV, fs, { now, sleep });
+    const ev = await processEvidence(null, ARGV, ENV, fs, { now, sleep, boundMs: 10_000 });
     for (const e of ev) expect(unclean(e, e.check)).toContain('no process');
     expect([fs.reads, c.sleeps]).toEqual([0, 0]);
   });
   it('an environment that cannot be read, once the build has exec\'d, is not clean', async () => {
     const { now, sleep } = clock();
-    const ev = await processEvidence(1234, ARGV, ENV, seqFs([ARGV], null), { now, sleep });
+    const ev = await processEvidence(1234, ARGV, ENV, seqFs([ARGV], null), { now, sleep, boundMs: 10_000 });
     unclean(ev[0]!, 'process-env');
     clean(ev[1]!, 'process-argv');
   });

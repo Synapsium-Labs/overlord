@@ -70,6 +70,15 @@ interface Behaviour {
   readonly startThrows?: boolean;
   /** The life read throws (the launcher cannot tell). */
   readonly lifeThrows?: boolean;
+  /** The build records `SessionStart` this long after it is started, not at once: a prompt typed before it is lost (no request). */
+  readonly startDelayMs?: number;
+  /** The build never records `SessionStart` (it lives, and `/exit` still ends it). */
+  readonly neverStarts?: boolean;
+  /** The build has ended by the time the drive asks (its start program's exec failed, or it crashed). */
+  readonly goneAtStart?: boolean;
+  /** The prompt reaches the stand-in first on the `count_tokens` route, at once; the turn (the transcript and the `messages`
+   *  request) follows this long after. */
+  readonly countTokensFirst?: number;
 }
 
 interface Harness {
@@ -93,25 +102,37 @@ function fakeBuild(b: Behaviour = {}): Harness {
       const config = env['CLAUDE_CONFIG_DIR']!;
       configAtStart.push(readdirSync(config));
       const record = (event: string): void => appendFileSync(env['CCRC_CAPTURE_RECORDING']!, `${JSON.stringify({ kind: 'hook', event, payload: {}, status: null })}\n`);
-      record('SessionStart');
-      let exited = false;
+      let started = false;
+      const begin = (): void => { started = true; record('SessionStart'); };
+      if (b.neverStarts === true) { /* no SessionStart, ever */ } else if (b.startDelayMs === undefined) begin();
+      else setTimeout(begin, b.startDelayMs);
+      let exited = b.goneAtStart === true;
       return {
         pid: PID,
         async type(text) {
           typed.push(text);
           if (b.typeThrows === true) throw new Error('tmux send-keys exited 1');
           if (text === OWN_LISTS_MARK) {
-            if (b.noRequest === true) return;
-            for (const t of b.transcripts ?? [{ dir: '-work', name: 'a.jsonl', text: transcriptOf() }]) {
-              mkdirSync(path.join(config, 'projects', t.dir), { recursive: true });
-              writeFileSync(path.join(config, 'projects', t.dir, t.name), t.text);
-            }
-            if (b.plugins === true) mkdirSync(path.join(config, 'plugins', 'x'), { recursive: true });
-            const r = await fetch(`${env['ANTHROPIC_BASE_URL']}/v1/messages`, {
-              method: 'POST', headers: { 'content-type': 'application/json' },
-              body: JSON.stringify({ model: 'm', messages: [{ role: 'user', content: text }, { role: 'system', content: 'environment' }] }),
+            // Before Claude Code reads input the typed text is lost: no request, no transcript.
+            if (b.noRequest === true || !started) return;
+            const turn = async (): Promise<void> => {
+              for (const t of b.transcripts ?? [{ dir: '-work', name: 'a.jsonl', text: transcriptOf() }]) {
+                mkdirSync(path.join(config, 'projects', t.dir), { recursive: true });
+                writeFileSync(path.join(config, 'projects', t.dir, t.name), t.text);
+              }
+              if (b.plugins === true) mkdirSync(path.join(config, 'plugins', 'x'), { recursive: true });
+              const r = await fetch(`${env['ANTHROPIC_BASE_URL']}/v1/messages`, {
+                method: 'POST', headers: { 'content-type': 'application/json' },
+                body: JSON.stringify({ model: 'm', messages: [{ role: 'user', content: text }, { role: 'system', content: 'environment' }] }),
+              });
+              await r.text();
+            };
+            if (b.countTokensFirst === undefined) { await turn(); return; }
+            const c = await fetch(`${env['ANTHROPIC_BASE_URL']}/v1/messages/count_tokens`, {
+              method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ model: 'm', messages: [{ role: 'user', content: text }] }),
             });
-            await r.text();
+            await c.text();
+            setTimeout(() => { void turn().catch(() => undefined); }, b.countTokensFirst);
           } else if (text === '/exit' && b.stays !== true) {
             record('SessionEnd');
             exited = true;
@@ -392,6 +413,29 @@ describe('what the word is, in order', () => {
     expect(h.typed).toEqual([OWN_LISTS_MARK, '/exit']);
   }, 60_000);
 
+  it('the prompt is typed only after the build records SessionStart: a build that starts late still lists, and a prompt typed early would have been lost', async () => {
+    const { runner, h } = rig({ startDelayMs: 400 });
+    const res = read(await runner.run('ls1', BUILD, 'own-lists', undefined, ROLE));
+    expect(res.word).toBe('listed');
+    expect(h.typed).toEqual([OWN_LISTS_MARK, '/exit']);
+  }, 60_000);
+
+  it('a build that never records SessionStart is a result, unmeasured with its own detail, the prompt never typed, and it is still asked to exit', async () => {
+    const { runner, h } = rig({ neverStarts: true }, { stepTimeoutMs: 300 });
+    const res = read(await runner.run('ls2', BUILD, 'own-lists', undefined, ROLE));
+    expect(res.word).toBe('unmeasured');
+    expect(res.detail).toContain('SessionStart');
+    expect(h.typed).toEqual(['/exit']);
+    expect(checksOf(res.evidence)).toEqual([...OWN_LISTS_CHECKS]);
+  }, 60_000);
+
+  it('the wait for the prompt\'s request counts a messages request only: a count_tokens request that holds the prompt is not the turn', async () => {
+    const { runner, h } = rig({ countTokensFirst: 300 });
+    const res = read(await runner.run('ct1', BUILD, 'own-lists', undefined, ROLE));
+    expect(res.word).toBe('listed');
+    expect(h.typed).toEqual([OWN_LISTS_MARK, '/exit']);
+  }, 60_000);
+
   it('a build that does not end is unmeasured, with the checks before its end', async () => {
     const { runner } = rig({ stays: true }, { exitTimeoutMs: 300 });
     const res = read(await runner.run('st1', BUILD, 'own-lists', undefined, ROLE));
@@ -475,6 +519,22 @@ describe('what answers no result at all', () => {
     expect(h.specs).toEqual([]);
     expect(gone(root, 'cr')).toBe(true);
   });
+
+  it('a build that has ended before it became the composed process (its exec failed, or it crashed) is a fault of the box, never an unclean result; one that lives and cannot be read is unclean; one the launcher cannot read is a fault', async () => {
+    const unreadable = (): Partial<OwnListsFs> => ({ procArgv: () => null });
+    const gone = await rig({ goneAtStart: true }, {}, unreadable).runner.run('g1', BUILD, 'own-lists', undefined, ROLE);
+    none(gone);
+    expect(gone.detail).toContain('ended before it became the composed process');
+    const alive = await rig({}, {}, unreadable).runner.run('g2', BUILD, 'own-lists', undefined, ROLE);
+    expect(read(alive).word).toBe('unclean');
+    none(await rig({ lifeThrows: true }, {}, unreadable).runner.run('g3', BUILD, 'own-lists', undefined, ROLE));
+  }, 60_000);
+
+  it('a build that has gone with nothing recorded, after it became the composed process, is a fault of the box', async () => {
+    const r = await rig({ goneAtStart: true, neverStarts: true }, { stepTimeoutMs: 300 }).runner.run('g4', BUILD, 'own-lists', undefined, ROLE);
+    none(r);
+    expect(r.detail).toContain('recorded anything');
+  }, 60_000);
 
   it('a launcher that throws at the start, a type that fails while the build lives and a launcher that cannot tell its life are faults of the box', async () => {
     none(await rig({ startThrows: true }).runner.run('f1', BUILD, 'own-lists', undefined, ROLE));

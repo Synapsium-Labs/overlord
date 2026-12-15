@@ -101,8 +101,8 @@ export interface CaptureOwnListsDeps {
   readonly fs: OwnListsFs;
   /** A transcript file's text, or null when it cannot be read (default `captureOwnListsRun.ts#nodeTranscriptText`). */
   readonly readText?: (file: string) => string | null;
-  /** How long the process check waits for the start program's exec; absent, the check's own default. */
-  readonly processWaitMs?: number;
+  /** How long the process check waits for the start program's exec: the timing contract's, always given (`main.ts#ownListsOf`). */
+  readonly processWaitMs: number;
 }
 
 /** What the delivery recipe needs beyond a build-trust capture (Desktop polish wave 178). Absent: the runner answers a
@@ -359,7 +359,8 @@ export class CaptureRunner {
   }
 
   /** The own-lists recipe (own lists W1c, spec 2026-12-14 §4.2). `role` is the submission's one word, checked against the roles
-   *  with a launch surface; nothing else of the submission reaches a spawn, a path, the argv or the environment. In order: the
+   *  with a launch surface; beside the capture id and the build every recipe takes, nothing else of the submission reaches a
+   *  spawn, a path, the argv or the environment. In order: the
    *  directories, the one seeded file (`.claude.json`, no `settings.json`), the clean checks before the launch (any not clean:
    *  an `unclean` result, nothing launched), the stand-in, the composition (refused: no result, nothing launched), the build,
    *  the drive and the result. A fault of the box answers no result with a detail, so the lane tries again. */
@@ -393,9 +394,9 @@ export class CaptureRunner {
       }
       const l = launched;
       const out = await runOwnListsDrive({
-        launched: l, life: () => lifeOf(l), requests: standIn.requests, records: () => this.recorded(p.recording).records, places: p, fs: deps.fs,
+        launched: l, life: () => lifeOf(l), requests: standIn.requests, routes: standIn.routes, records: () => this.recorded(p.recording).records, places: p, fs: deps.fs,
         readText: deps.readText ?? nodeTranscriptText, expectedArgv: [p.buildFile, ...plan.argv], expectedEnv: plan.env,
-        ...(deps.processWaitMs === undefined ? {} : { processWaitMs: deps.processWaitMs }),
+        processWaitMs: deps.processWaitMs,
         stepTimeoutMs: this.d.stepTimeoutMs, exitTimeoutMs: this.d.exitTimeoutMs, pollMs: this.d.pollMs, sleep, now,
       });
       if (out.kind === 'fault') return no(out.detail);

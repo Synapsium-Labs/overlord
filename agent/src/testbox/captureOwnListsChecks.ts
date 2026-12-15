@@ -228,7 +228,9 @@ export function afterExitEvidence(p: OwnListsPlaces, fs: OwnListsFs): OwnListsEv
 }
 
 export interface ProcessWait {
-  readonly boundMs?: number;
+  /** How long the wait may last: REQUIRED, the timing contract's (`capture.ts#CaptureTimings.ownListsProcessMs`), so the bound
+   *  has one copy. */
+  readonly boundMs: number;
   readonly stepMs?: number;
   /** The clock and the sleep are the caller's, so a unit case runs the wait without waiting. */
   readonly now?: () => number;
@@ -239,13 +241,13 @@ export interface ProcessWait {
  *  happened; before it the first word is that program's), then decides the environment and the command line, in the result's
  *  order. A pid of null, or a bound that passes first, answers both not clean and says so. */
 export async function processEvidence(
-  pid: number | null, expectedArgv: readonly string[], expectedEnv: readonly (readonly [string, string])[], fs: OwnListsFs, o: ProcessWait = {},
+  pid: number | null, expectedArgv: readonly string[], expectedEnv: readonly (readonly [string, string])[], fs: OwnListsFs, o: ProcessWait,
 ): Promise<[OwnListsEvidence, OwnListsEvidence]> {
   const both = (detail: string): [OwnListsEvidence, OwnListsEvidence] => [no('process-env', detail), no('process-argv', detail)];
   if (pid === null) return both('no process id was read for the build, so its environment and command line were not checked');
   const now = o.now ?? Date.now;
   const sleep = o.sleep ?? ((ms: number) => new Promise<void>((r) => { setTimeout(r, ms); }));
-  const bound = o.boundMs ?? 10_000;
+  const bound = o.boundMs;
   const until = now() + bound;
   let last = 'nothing readable';
   for (;;) {

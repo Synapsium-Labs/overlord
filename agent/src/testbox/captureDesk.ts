@@ -12,7 +12,8 @@
 // build copied; the runner; the write guard; and last, at queueing, a capture id already used. The standing refusals are
 // judged again when a waiting capture starts (a link may have moved while it waited). A capture that waited too long to
 // answer before the fleet agent stops waiting, by the timing contract the runner itself was built from
-// (`capture.ts#captureStartsLate`), is ended with no verdict and a word, never run (F8). While the box admits no work (a
+// (`capture.ts#captureStartsLate`, or `deliveryStartsLate`, `framesStartsLate` or `ownListsStartsLate` for the recipe's own worst
+// case: the decision is per recipe), is ended with no verdict and a word, never run (F8). While the box admits no work (a
 // tool sync's takeover, or a drain: gate G2) no capture starts: every waiting one is ended with no verdict and a word,
 // so none is started only to be cut off, and none holds a drain open.
 //
@@ -172,7 +173,8 @@ export class CaptureDesk {
     const runner = this.d.runner;
     if (standing === null && runner !== null && this.late(h.f, this.now() - h.at)) {
       // Its verdict would come after the fleet agent stopped waiting: ended with no verdict and the word, never run
-      // (review 3226 F8). The decision is `capture.ts#captureStartsLate`'s.
+      // (review 3226 F8). The decision is per recipe, `late()`'s: build trust's `capture.ts#captureStartsLate`, and each other
+      // recipe's own (`deliveryStartsLate`, `framesStartsLate`, `ownListsStartsLate`).
       this.answer(h.f, h.sink, 'ended', { detail: CAPTURE_LATE_DETAIL });
     } else if (standing === null && runner !== null) {
       this.answer(h.f, h.sink, 'running');

@@ -10,12 +10,11 @@ import path from 'node:path';
 import { WebSocketServer, type WebSocket as WsSocket } from 'ws';
 import type { RunningAgent } from '../src/server.js';
 import { captureTestbox } from '../src/testboxOp.js';
-import { readTestboxCaptureReply, type TestboxCaptureReply } from '../../shared/agent-protocol.js';
+import { readTestboxCaptureReply, TESTBOX_CAPTURE_DEADLINE_MS, type TestboxCaptureReply } from '../../shared/agent-protocol.js';
 import type { CaptureAnswer, CaptureSubmit } from '../../shared/claudeBuildCapture.js';
 import type { FleetRole } from '../../shared/fleetRoles.js';
 import { OWN_LISTS_CHECKS, OWN_LISTS_ROLES } from '../../shared/ownListsResult.js';
 import { readTestboxFrame, TESTBOX_PROTO, type StatusAnswer } from '../../shared/testbox.js';
-import { TESTBOX_CAPTURE_DEADLINE_MS } from '../../shared/agent-protocol.js';
 import {
   CAPTURE_DEADLINE_MARGIN_MS, CAPTURE_LATE_DETAIL, CAPTURE_TIMINGS, captureEnv, capturePaths, captureSettings, captureWorstCaseMs, ownListsStartsLate, ownListsWorstCaseMs,
   type BuildFileFacts,
@@ -315,7 +314,7 @@ describe('the service\'s gate and the desk: a runner that runs the recipe lifts 
     refuse(reason: string): void { this.refusals.push(reason); }
   }
 
-  it('a desk\'s runner has no ownLists flag today: the desk says it does not run the recipe', () => {
+  it('the desk says it runs the recipe exactly when its runner carries the ownLists flag (a runner without it, or with it false, and no runner, do not)', () => {
     expect(desk(new Runner()).ownLists()).toBe(false);
     expect(desk(new Runner(false)).ownLists()).toBe(false);
     expect(desk(null).ownLists()).toBe(false);
@@ -438,7 +437,7 @@ describe('the service\'s gate and the desk: a runner that runs the recipe lifts 
     const dep = { root: '/srv/testbox', tmuxBase: '/tmp', recorder: ['/usr/bin/node', '/srv/rec.js'], toolsPath: () => null, launcher: { start: async () => { throw new Error('x'); } },
       standIn: async () => { throw new Error('x'); }, stepTimeoutMs: 1, exitTimeoutMs: 1, pollMs: 1, stopWaitMs: 1, standInCloseMs: 1 };
     expect(new CaptureRunner(dep).ownLists).toBe(false);
-    expect(new CaptureRunner({ ...dep, ownLists: { fs: nodeOwnListsFs() } }).ownLists).toBe(true);
+    expect(new CaptureRunner({ ...dep, ownLists: { fs: nodeOwnListsFs(), processWaitMs: 1 } }).ownLists).toBe(true);
     expect(captureRunnerFor('/srv/testbox', '/tmp', () => null).ownLists).toBe(true);
     const cfg = { root: '/srv/testbox', lines: new Map([['A_BOX_LINE', { key: 'A_BOX_LINE', def: '', value: '/srv/testbox', from: 'file' }]]) } as unknown as TestboxConfig;
     expect(captureDeskComposed(cfg, '/tmp', true).ownLists()).toBe(true);

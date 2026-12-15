@@ -5,7 +5,8 @@
 //
 // WHAT THE BOX LAUNCHES IS ITS OWN RELEASE'S. The only thing the server sends is a role word (`shared/ownListsResult.ts#isOwnListsRole`);
 // the row comes from the box's own table (`shared/launchRow.ts#launchRowOf`), rendered by `shared/ownListsLaunch.ts#renderLaunchRow`,
-// and no value of the submission reaches the argv, the environment or a path. The one thing the box echoes of the row is its
+// and no value of the submission, beside the capture id and the build every recipe takes, reaches the argv, the environment or a
+// path. The one thing the box echoes of the row is its
 // digest (`boxLaunchDigestOf`), which the server compares with its own `launchDigestOf`: TWO digest functions, legitimately
 // different because they run on another host (the box hashes the same text, `launchRowTextOf`, with its own sha256).
 //

@@ -324,19 +324,20 @@ export function captureWorstCaseMs(t: CaptureTimings, steps: readonly CaptureSte
 
 /** The worst case of ONE own-lists capture by the runner the entry point wires (own lists W1c, spec 2026-12-14 section 4.2), under
  *  `t`, each tmux call counted at its bound plus the drain: the setup allowance and the start (one call, which also reads the
- *  build's process); the process wait (`t.ownListsProcessMs`) and one poll; the prompt's two calls and its wait (`t.stepMs`) and a
- *  poll; `/exit`'s two calls and the exit wait (`t.exitMs`) and a poll; and the teardown exactly as {@link captureWorstCaseMs}
- *  counts it (the stop, the stop wait and a poll, the stand-in's close bound, the removal allowance). The process wait's real
+ *  build's process); the process wait (`t.ownListsProcessMs`) and one poll; the wait for the build's `SessionStart` (`t.stepMs`)
+ *  and a poll; the prompt's two calls and its wait (`t.stepMs`) and a poll; `/exit`'s two calls and the exit wait (`t.exitMs`)
+ *  and a poll; and the teardown exactly as {@link captureWorstCaseMs} counts it (the stop, the stop wait and a poll, the stand-in's close bound, the removal allowance). The process wait's real
  *  overrun is one of its own 20 ms steps, which one poll covers. The clean checks and the transcript read are reads of folders
  *  and files with no wait of their own, inside the setup allowance's kind, as the build-trust replay is. */
 export function ownListsWorstCaseMs(t: CaptureTimings): number {
   const call = t.tmuxCallMs + UPDATE_SPAWN_DRAIN_MS;
   const start = t.setupMs + call;
   const built = t.ownListsProcessMs + t.pollMs;
+  const began = t.stepMs + t.pollMs;
   const prompt = 2 * call + t.stepMs + t.pollMs;
   const exit = 2 * call + t.exitMs + t.pollMs;
   const teardown = call + t.stopWaitMs + t.pollMs + t.standInCloseMs + t.removeMs;
-  return start + built + prompt + exit + teardown;
+  return start + built + began + prompt + exit + teardown;
 }
 
 /** What a capture that started too late to answer in time is told: no verdict, and why. */

@@ -1,7 +1,7 @@
 // The own-lists recipe's DRIVE (Overlord own lists W1c; spec `docs/superpowers/specs/2026-12-14-overlord-own-lists-capture-design.md`
 // §4.2, "The drive" and "The read"). L4: it acts on what `captureOwnLists.ts` decides, inside one capture the runner
 // (`captureRunner.ts`) has set up and will tear down. The build is started, the before checks have read clean; this drive checks
-// the build's process, types ONE prompt, waits for the stand-in's first request that carries it, types `/exit`, waits for the build to
+// the build's process, waits for its `SessionStart` (as build trust does), types ONE prompt, waits for the stand-in's first request that carries it, types `/exit`, waits for the build to
 // end, audits the config folder and reads the transcript. Shorter than build trust's: no tool call, no subagent, no compaction.
 //
 // A FAULT OF THE BOX IS NEVER A RESULT (the build-trust cut, carried over): a launcher that cannot tell the build's life, and a
@@ -14,6 +14,7 @@
 import { lstatSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import type { CaptureRecord } from '../../../shared/claudeBuildCapture.js';
+import type { DeliveryRoute } from '../../../shared/deliveryResult.js';
 import { hookEventIs } from '../../../shared/hook-events.js';
 import { ownListsOfTranscript } from '../../../shared/ownListsTranscript.js';
 import type { OwnListsEvidence } from '../../../shared/ownListsResult.js';
@@ -58,6 +59,9 @@ export interface OwnListsDriveContext {
   readonly life: () => Promise<BuildLife>;
   /** Every request the stand-in has received, in arrival order (the stand-in's own list, read live). */
   readonly requests: readonly unknown[];
+  /** The route each request came by, at the same index as {@link requests} (`captureStub.ts#StandIn.routes`): only a `messages`
+   *  request is a turn, a `count_tokens` body that holds the prompt is not. */
+  readonly routes: readonly DeliveryRoute[];
   /** The recording so far, read fresh. */
   readonly records: () => readonly CaptureRecord[];
   readonly places: OwnListsPlaces;
@@ -66,8 +70,8 @@ export interface OwnListsDriveContext {
   /** The build's command line and environment as composed: the build's path then the argv words, and the whole environment. */
   readonly expectedArgv: readonly string[];
   readonly expectedEnv: readonly (readonly [string, string])[];
-  /** How long the process check waits for the start program's exec; absent, `processEvidence`'s own default. */
-  readonly processWaitMs?: number;
+  /** How long the process check waits for the start program's exec: the timing contract's (`ownListsProcessMs`), always given. */
+  readonly processWaitMs: number;
   readonly stepTimeoutMs: number;
   readonly exitTimeoutMs: number;
   readonly pollMs: number;
@@ -92,28 +96,55 @@ async function lifeOf(c: OwnListsDriveContext): Promise<BuildLife> {
 /** The whole drive. Never throws for the build's sake; a throw is the runner's to answer. */
 export async function runOwnListsDrive(c: OwnListsDriveContext): Promise<OwnListsDriveRun> {
   // Check 4: the build's process is the composed one. Not clean: nothing is typed into a build that is not what was composed.
-  const proc = await processEvidence(c.launched.pid, c.expectedArgv, c.expectedEnv, c.fs, {
-    now: c.now, sleep: c.sleep, ...(c.processWaitMs === undefined ? {} : { boundMs: c.processWaitMs }),
-  });
-  if (proc.some((e) => !e.clean)) return { kind: 'done', evidence: proc, outcome: { kind: 'unread', why: 'nothing was typed: the build\'s process was not the composed one' } };
-
-  // One prompt, and the wait for the stand-in's first request that carries it. A build that never sends it is not a box fault:
-  // the transcript then has no main-thread request and reads `unmeasured`.
-  let note: string | null = null;
-  let typed = true;
-  try {
-    await c.launched.type(OWN_LISTS_MARK);
-  } catch (e) {
+  const proc = await processEvidence(c.launched.pid, c.expectedArgv, c.expectedEnv, c.fs, { now: c.now, sleep: c.sleep, boundMs: c.processWaitMs });
+  if (proc.some((e) => !e.clean)) {
+    // A build that is no longer there ended before it became itself (the start program's exec failed, or it crashed): the box's
+    // fault, never an `unclean` result, whatever the process checks could read of nothing. One that lives and is not the composed
+    // one is the result.
     const life = await lifeOf(c);
-    if (life === 'alive') return fault(`the launcher could not type into the build: ${why(e)}`);
-    if (life === 'unknown') return fault(`${UNKNOWN_LIFE} (the launcher could not type: ${why(e)})`);
-    typed = false;
-    note = 'the build was gone before its prompt was typed';
+    if (life === 'gone') return fault('the build ended before it became the composed process: a fault of the box, not a result');
+    if (life === 'unknown') return fault(UNKNOWN_LIFE);
+    return { kind: 'done', evidence: proc, outcome: { kind: 'unread', why: 'nothing was typed: the build\'s process was not the composed one' } };
+  }
+
+  // The build's own start. Build trust types nothing until the `SessionStart` hook is recorded (`capture.ts#CAPTURE_STEPS`), and
+  // so does this: a prompt typed before Claude Code reads input is lost, and every capture would read `unmeasured`. A build that
+  // records none within the step bound is a RESULT (`unmeasured`, the prompt never typed), as a build that never sends its
+  // request is; one that is gone with nothing recorded at all is a fault of the box, as build trust reads it; one the launcher
+  // cannot read is no result either.
+  let note: string | null = null;
+  const startedUntil = c.now() + c.stepTimeoutMs;
+  for (;;) {
+    if (c.records().some((r) => r.kind === 'hook' && hookEventIs(r.event, 'SessionStart'))) break;
+    const life = await lifeOf(c);
+    if (life === 'unknown') return fault(UNKNOWN_LIFE);
+    if (life === 'gone') {
+      if (c.records().length === 0) return fault('the build exited before it recorded anything: a fault of the box, not a result');
+      note = 'the build ended before it started its session';
+      break;
+    }
+    if (c.now() >= startedUntil) { note = 'the build recorded no SessionStart in time, so no prompt was typed'; break; }
+    await c.sleep(c.pollMs);
+  }
+
+  // One prompt, and the wait for the stand-in's first turn (a `messages` request) that carries it. A build that never sends it is
+  // not a box fault: the transcript then has no main-thread request and reads `unmeasured`.
+  let typed = note === null;
+  if (typed) {
+    try {
+      await c.launched.type(OWN_LISTS_MARK);
+    } catch (e) {
+      const life = await lifeOf(c);
+      if (life === 'alive') return fault(`the launcher could not type into the build: ${why(e)}`);
+      if (life === 'unknown') return fault(`${UNKNOWN_LIFE} (the launcher could not type: ${why(e)})`);
+      typed = false;
+      note = 'the build was gone before its prompt was typed';
+    }
   }
   if (typed) {
     const until = c.now() + c.stepTimeoutMs;
     for (;;) {
-      if (c.requests.some((b) => requestHoldsMark(b))) break;
+      if (c.requests.some((b, i) => c.routes[i] === 'messages' && requestHoldsMark(b))) break;
       const life = await lifeOf(c);
       if (life === 'unknown') return fault(UNKNOWN_LIFE);
       if (life === 'gone') { note = 'the build ended before its first request reached the stand-in'; break; }
