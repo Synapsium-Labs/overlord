@@ -298,9 +298,9 @@ function callBoxCapture(t: BoxTarget, build: string, captureId: string, deadline
       // A delivery request's reply always carries `delivery` (Desktop polish wave 178); a build-trust reply never does.
       // A frames request's reply always carries `frames` the same way (wave 187), and never `delivery`.
       // An own-lists request's reply always carries `ownLists` the same way (own lists W1b), and never the others.
-      const delivery = recipe === 'delivery' ? { delivery: rest.delivery ?? null } : recipe === 'frames' ? { frames: rest.frames ?? null }
+      const recipeField = recipe === 'delivery' ? { delivery: rest.delivery ?? null } : recipe === 'frames' ? { frames: rest.frames ?? null }
         : recipe === 'own-lists' ? { ownLists: rest.ownLists ?? null } : {};
-      const reply: TestboxCaptureReply = { outcome, refusal: rest.refusal ?? null, result: rest.result ?? null, detail: rest.detail ?? null, ...delivery };
+      const reply: TestboxCaptureReply = { outcome, refusal: rest.refusal ?? null, result: rest.result ?? null, detail: rest.detail ?? null, ...recipeField };
       // The server's reader is the judge of a reply: one it would refuse is an unanswered capture, never sent on.
       if (readTestboxCaptureReply(reply, build, recipe, part, role) === null) {
         resolve({ outcome: submitted ? 'unanswered' : 'bad-answer', refusal: null, result: null, detail: 'the reply was off its shape', ...recipeNull(recipe) });

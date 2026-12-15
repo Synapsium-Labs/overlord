@@ -1370,8 +1370,10 @@ export type ModelsAsked = ModelsOpOutcome | { kind: 'unsupported' } | { kind: 'l
 // The build capture lane's job to the test box: the fleet agent reads its host's test box settings as the `testbox` op does
 // (the same fixed spawn, the same token file), opens one WebSocket to the box, sends `capture.submit` for the one build
 // the request names (`isClaudeVersion`, checked by `validateReq` before any case body runs) under a fresh capture id, and
-// waits for that capture's `refused` or `ended` state within `TESTBOX_CAPTURE_DEADLINE_MS`. The build is the op's only
-// field; no field reaches a spawn or a path. Declared at the file's foot so no line cited above moves. ADDITIVE: no
+// waits for that capture's `refused` or `ended` state within `TESTBOX_CAPTURE_DEADLINE_MS`. Its fields are the build and,
+// additively, a recipe with its `part` (delivery, frames) or its `role` (own lists); each is used only inside that one
+// `capture.submit` frame, and none reaches a spawn, a path, argv or environment. Declared at the file's foot so no line
+// cited above moves. ADDITIVE: no
 // `FLEET_PROTO` bump; an agent that predates it answers `bad-request` and is never sent it (the server reads `ready.ops`
 // first).
 

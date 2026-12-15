@@ -118,7 +118,10 @@ get wrong when editing `src/whitelist.ts`.
   before any case body (`bad-build`; any other field is `bad-request`). It spawns only the same fixed settings printer (no
   user manager environment, no probe), reads only the token file, and sends one `capture.submit` carrying the build
   under a fresh random id, then waits up to `TESTBOX_CAPTURE_DEADLINE_MS` for that capture's `refused` or `ended` state;
-  one gate per agent process answers a second capture `busy`. `server/test/whitelist-subset.test.ts`'s
+  one gate per agent process answers a second capture `busy`. The own-lists recipe (own lists W1b, spec 2026-12-14 §4.3)
+  adds one field, `role`, a closed vocabulary `validateReq` checks with `ownListsResult.ts#isOwnListsRole` (the fleet
+  roles with a launch surface); like the build, it is used only inside that one `capture.submit` frame and reaches no
+  spawn, no path, no argv and no environment. `server/test/whitelist-subset.test.ts`'s
   layer 4c reds the day any of the three cases reaches an exec path.
 - The **`testbox-admin` op** (test box connect spec §2.1, §2.11, plan TC11, D-8166) is the fifth. It spawns the absolute
   launcher (`updateLauncherPath`) with `testbox-admin <sub> [--name=value…] --from agent`, the words built ONLY by

@@ -247,7 +247,7 @@ describe('the request on the wire: the agent takes recipe own-lists with a role,
     expect(b.frames).toEqual([]);
   });
 
-  it('build trust, delivery and frames requests are taken as before', async () => {
+  it('a build-trust request is taken as before (the delivery and frames op suites pin theirs)', async () => {
     const b = await box((ws) => send(ws, state({ state: 'ended', position: null, result: PASS })));
     const c = await connect(world(b.url));
     await c.hello();
