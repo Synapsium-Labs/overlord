@@ -3,8 +3,9 @@
 // Ring L3, context C5, in `runTipStore.ts`'s idiom: every function takes the store's `DatabaseSync` and is synchronous. Its
 // `node:sqlite` import is a type, so its facts alone read L1, and this line is what holds it in L3 (D-9148, pinned by
 // `outward-edges.test.ts`).
-// ONE writer, `notePlanActInTx`, which the plan writers (`planStore.ts`) call inside their own transaction and which opens
-// none: an act and the plan change it records commit together or not at all. ONE reader, `firstMoveSince`: the earliest move
+// ONE writer, `notePlanActInTx`, which the plan writers (`planStore.ts`) and the call record's writer (a `block-ticket` act,
+// unattended work U4-1) call inside their own transaction and which opens none: an act and the change it records commit
+// together or not at all. ONE reader, `firstMoveSince`: the earliest move
 // of one session in one programme inside a window, held to a span's steps (`moveScope.ts`). It reads runs and acts, and
 // `plan_tickets` only to name a scoped ticket's epic for an `epic-dropped` act; never mail, a call record or an item (review
 // 5916 F9). A whole-epic reference's act (`ref-added`, `ref-removed` with `ticketId` null) is not matched by a ticket scope
@@ -21,6 +22,7 @@ const PLAN_ACT_KIND_MAP = {
   'ticket-done': 'plan ticket-done: an open ticket set done',
   'ticket-dropped': 'plan put: a ticket dropped',
   'epic-dropped': 'plan put: an epic dropped',
+  'block-ticket': 'calls record: a block that names a ticket (the call record writer, coordCallsStore.ts#insertCall)',
 } as const;
 export type PlanActKind = keyof typeof PLAN_ACT_KIND_MAP;
 export const PLAN_ACT_KINDS = Object.keys(PLAN_ACT_KIND_MAP) as PlanActKind[];

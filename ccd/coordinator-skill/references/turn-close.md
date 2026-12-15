@@ -41,13 +41,14 @@ For each programme this session coordinates:
      turn older than that counts for nothing, and the run reads still;
    - **parked**: an owner that waits on something named;
    - **ready**: a ticket of kind `work`, `task` or `bug` that the current phase lists, in a live epic, that the work
-     map reads `not-started`, held by no open run, whose last run did not fail, not carried out of the phase and, once
-     the call record takes a ticket, named by no live block, while no programme-wide hold stands. The spec's §3 gives every condition.
+     map reads `not-started`, held by no open run, whose last run did not fail, not carried out of the phase and named
+     by no live block, while no programme-wide hold stands. The spec's §3 gives every condition.
 3. **For each ready step, do exactly one:**
    - **Advance it:** open its run with its ticket and dispatch it, under the cap and every gate. Clause 21 decides by
      default, so a step inside the goals needs no one's consent.
-   - **Sequence it:** if it really depends on something, carry it to a later phase (`plan phase-ref`, op `carry`), or,
-     once the call record takes a ticket, record a block that names the ticket and its wake.
+   - **Sequence it:** if it really depends on something, carry it to a later phase (`plan phase-ref`, op `carry`), or
+     record a block that names the ticket and its wake: `ccrc-api calls record <slug> --json -` with `"class":"block"`,
+     `"ticket":"<key>"`, its `wakeOn`, and no `runId`. It lapses like any block.
    - **Hand it over:** if only the operator can unblock it, raise the item (clause 20), naming the step.
 
    Phase every unsequenced ticket, and declare the current phase if none stands. Every plan is fully phased: a live
@@ -80,9 +81,9 @@ kind `work`, `task` or `bug`: a `follow-up` ticket is never ready by itself, so 
 dispatch never reaches the ready list.
 
 A step waits only in two ways: it is carried to a later phase, or a live block names it. No other record says a step
-waits: a note, a mail, an item about something else and a sentence of the ledger all leave it ready. Until the call
-record takes a ticket on a block, a step that waits on something inside its phase is carried, and the block is
-recorded on the run or programme it waits on.
+waits: a note, a mail, an item about something else and a sentence of the ledger all leave it ready. A step that waits on
+something inside its phase is carried, or sequenced by a block that names its ticket (with its wake, and no run); a block
+that names no ticket is recorded on the run or programme it waits on, and holds the whole programme.
 
 ## Answering an `unattended:` mail
 

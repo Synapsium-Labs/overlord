@@ -12584,6 +12584,7 @@ export class CoordStore {
   // ── the coordinator call record (D-8126, wave A3) ───────────────────────────────────────────────────────────────────
   // The SQL lives in `coordCallsStore.ts`; one writer per column (see its header).
   insertCall(program: string, madeBy: string, call: NewCall, build: string | null, now: number): number { return calls.insertCall(this.db, program, madeBy, call, build, now); }
+  recordCall(program: string, madeBy: string, call: NewCall, build: string | null, now: number): calls.RecordedCall { return calls.recordCallTx(this.db, program, madeBy, call, build, now); }
   callsForRun(runId: number): CallRow[] { return calls.callsForRun(this.db, runId); }
   bigCallsFor(program: string | null, limit: number): CallRow[] { return calls.bigCallsFor(this.db, program, limit); }
   bigCallsIn(fromMs: number, toMs: number): CallRow[] { return calls.bigCallsIn(this.db, fromMs, toMs); }

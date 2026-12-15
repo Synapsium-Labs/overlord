@@ -74,8 +74,10 @@ describe('autoStartRowRead over migration 156 (Task 7)', () => {
     const file = path.join(dir, 'coord.db');
     copyFileSync(template, file);
     const first = openCoordDb(file);
-    // Undo newest first, so the reopen replays 156 through 178. Undo 178's admission wake evidence (Task 6n) first, then
-    // 177's kickoff read index (D-9772), then 176's start scope record (M2-3), then 175's gate item link (Kit wave 16).
+    // Undo newest first, so the reopen replays 156 through 179. Undo 179's block ticket column (U4-1), then 178's admission
+    // wake evidence (Task 6n), then 177's kickoff read index (D-9772), then 176's start scope record (M2-3), then 175's gate
+    // item link (Kit wave 16).
+    first.exec('ALTER TABLE coordinator_calls DROP COLUMN ticketKey');
     first.exec('DROP TABLE admission_wake_mail;');
     first.exec('DROP INDEX mail_runless_by_subject'); // 177, the coordinator-kickoff read's index (D-9772)
     first.exec('DROP TABLE coord_start_scopes');

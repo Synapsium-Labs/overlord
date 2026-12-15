@@ -2,8 +2,14 @@
 // (migration 55). It sits beside `store.ts` in the same ring and context (Coordination), as `ledgersStore.ts` does: every
 // function takes the store's `DatabaseSync` and is synchronous, and `CoordStore` keeps one-line delegates of the same names.
 //
+//
+// Ring L3, context C5 (Coordination). Declared here, as `planStore.ts` does (D-9148): its only `node:sqlite` import is a type,
+// so `rings/ring.ts` would read its facts alone as L1, and it now loads a value from `planActStore.ts` (L3), which an L1 file may not.
+//
 // One writer per column, and nothing else writes the table:
-//   * `insertCall`        the only INSERT (every column but the four below);
+//   * `insertCall`        the only INSERT (every column but the four below, `ticketKey` included), and, for a block that
+//                         names a ticket, the only writer of its `block-ticket` plan act (`planActStore.ts#notePlanActInTx`,
+//                         inside the caller's transaction; `recordCallTx` is the door's transaction around it);
 //   * `markCallSeen`      the only writer of `seenAt`;
 //   * `overturnCallTx`    the only writer of `overturnedAt` and `overturnNote`, inside `correctWithMail`'s transaction;
 //   * `markBlockWoken`    the only writer of `wokenAt`, alone or inside `wakeBlockTx`'s transaction.
@@ -14,17 +20,18 @@ import type { CallWake, CoordCallClass } from '../../../shared/api.js';
 import { tx } from './tx.js';
 import { operatorCallRows } from './callsFor.js';
 import { blockExpiresAt, isLiveBlock, parseWake, type CallRow, type NewCall } from './coordCalls.js';
+import { notePlanActInTx } from './planActStore.js';
 
 const CALL_COLS =
   'id, program, runId, madeBy, class, question, options, chosen, why, reversible, wakeOn, expiresAt, at, seenAt, ' +
-  'overturnedAt, overturnNote, wokenAt, build';
+  'overturnedAt, overturnNote, wokenAt, build, ticketKey';
 
 /** The table's row before `options`, `reversible` and `wakeOn` are read back into their types. */
 interface CallRowRaw {
   id: number; program: string; runId: number | null; madeBy: string; class: string; question: string | null;
   options: string | null; chosen: string; why: string; reversible: number; wakeOn: string | null; expiresAt: number | null;
   at: number; seenAt: number | null; overturnedAt: number | null; overturnNote: string | null; wokenAt: number | null;
-  build: string | null;
+  build: string | null; ticketKey: string | null;
 }
 
 /** `options` is written by `insertCall` alone, from a typed array, so a value that does not parse as one is a corrupt
@@ -42,22 +49,50 @@ function callRowOf(r: CallRowRaw): CallRow {
     options, chosen: r.chosen, why: r.why, reversible: r.reversible !== 0,
     wakeOn: r.wakeOn === null ? null : (parseWake(r.wakeOn) as CallWake | null),
     expiresAt: r.expiresAt, at: r.at, seenAt: r.seenAt, overturnedAt: r.overturnedAt, overturnNote: r.overturnNote,
-    wokenAt: r.wokenAt, build: r.build,
+    wokenAt: r.wokenAt, build: r.build, ticketKey: r.ticketKey,
   };
 }
 
+/** The plan ticket of `program` a block names, by key, among those not put back; null when there is none. */
+function planTicketOf(db: DatabaseSync, program: string, key: string): { id: number; epicId: number } | null {
+  const r = db.prepare('SELECT id, epicId FROM plan_tickets WHERE program = ? AND key = ? AND putBackAt IS NULL').get(program, key) as
+    { id: number; epicId: number } | undefined;
+  return r ?? null;
+}
+
 /** Records one call. A block's `expiresAt` is `blockExpiresAt` of its wake; every other class has none. THE ONLY INSERT.
- *  `build` is the server's build stamp (the one `/health` answers). Returns the new id. */
+ *  `build` is the server's build stamp (the one `/health` answers). Returns the new id. A block that names a ticket also
+ *  records one `block-ticket` plan act under `madeBy` right after the INSERT (no other call writes an act), and throws when
+ *  the ticket does not resolve in the programme's plan: the door refuses before that (`recordCallTx`). It opens no
+ *  transaction, because `linkingStore.ts#linkTeamOverlord` calls it inside its own; `recordCallTx` is the door's. */
 export function insertCall(db: DatabaseSync, program: string, madeBy: string, call: NewCall, build: string | null, now: number): number {
   const expiresAt = call.class === 'block' && call.wakeOn !== null ? blockExpiresAt(call.wakeOn, now) : null;
+  const ticketKey = call.class === 'block' ? (call.ticketKey ?? null) : null;
   const r = db.prepare(
-    'INSERT INTO coordinator_calls (program, runId, madeBy, class, question, options, chosen, why, reversible, wakeOn, expiresAt, at, build) ' +
-    'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+    'INSERT INTO coordinator_calls (program, runId, madeBy, class, question, options, chosen, why, reversible, wakeOn, expiresAt, at, build, ticketKey) ' +
+    'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
   ).run(
     program, call.runId, madeBy, call.class, call.question, call.options === null ? null : JSON.stringify(call.options),
-    call.chosen, call.why, call.reversible ? 1 : 0, call.wakeOn, expiresAt, now, build,
+    call.chosen, call.why, call.reversible ? 1 : 0, call.wakeOn, expiresAt, now, build, ticketKey,
   );
+  if (ticketKey !== null) {
+    const ticket = planTicketOf(db, program, ticketKey);
+    if (ticket === null) throw new Error(`coordinator call: ticket ${ticketKey} is not in the plan of programme ${program}`);
+    notePlanActInTx(db, { at: now, session: madeBy, program, kind: 'block-ticket', ticketId: ticket.id, epicId: ticket.epicId });
+  }
   return Number(r.lastInsertRowid);
+}
+
+/** What the door's one transaction answers: the new call's id, or the refusal of a ticket the programme's plan does not hold. */
+export type RecordedCall = { ok: true; id: number } | { ok: false; refused: 'unplanned' };
+
+/** The door's write (unattended work U4-1): the programme check and `insertCall` in ONE transaction, so a refused ticket
+ *  writes nothing and a failed act leaves no call row. */
+export function recordCallTx(db: DatabaseSync, program: string, madeBy: string, call: NewCall, build: string | null, now: number): RecordedCall {
+  return tx(db, (): RecordedCall => {
+    if (call.ticketKey != null && planTicketOf(db, program, call.ticketKey) === null) return { ok: false, refused: 'unplanned' };
+    return { ok: true, id: insertCall(db, program, madeBy, call, build, now) };
+  });
 }
 
 export function callById(db: DatabaseSync, id: number): CallRow | null {

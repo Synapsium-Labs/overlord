@@ -146,7 +146,7 @@ export type Measured<T> = { readonly kind: 'read'; readonly value: T } | { reado
 /** The plan, work-map and hold half of the facts (spec §3.1 to §3.4, §3.7): what `readyStepsOf` reads, and what the card (R1)
  *  and the wake's facts (M2) gather through U0's `workMapFactsOf`. `plan` is the plan view and the work map the lane's reader
  *  built from it (`unmeasured` with a reason when either could not be read, or there is no plan store). `blockedTickets` are
- *  the tickets a live block names (Q2, U4; empty until then). `state` is the stored `programs.state`; `unknown` is doubt. */
+ *  the tickets a live block names (U4-1: `coordinator_calls.ticketKey`, read by the lane through `unattended.ts#blockScopeOf`). `state` is the stored `programs.state`; `unknown` is doubt. */
 export type TicketFacts = {
   program: string;
   pause: 'set' | 'clear' | 'unmeasured';  // the fleet's `$REG/coordinator-paused`
@@ -217,6 +217,19 @@ function heldOf(f: TicketFacts): ProgrammeHold | null {
   if (f.state === 'abandoned') return PROGRAMME_ABANDONED;
   if (f.plan.kind === 'read' && f.plan.work.end !== null) return PLAN_ENDED;
   return null;
+}
+
+/** What a set of live blocks holds (unattended work U4-1, spec §3.3), the decider's reading of which tickets they name:
+ *  `programme` when some block names no ticket (it suspends every episode), `tickets` the keys the others name (each defers
+ *  its own ticket and nothing else). The rows are typed by shape alone, so this file imports nothing of the call record. */
+export function blockScopeOf(rows: readonly { readonly ticketKey?: string | null }[]): { programme: boolean; tickets: ReadonlySet<string> } {
+  const tickets = new Set<string>();
+  let programme = false;
+  for (const r of rows) {
+    if (r.ticketKey === null || r.ticketKey === undefined) programme = true;
+    else tickets.add(r.ticketKey);
+  }
+  return { programme, tickets };
 }
 
 export function readyStepsOf(f: TicketFacts): ReadyList {

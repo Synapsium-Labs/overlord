@@ -93,15 +93,16 @@ describe('the migration (the plan\'s F15)', () => {
     // W15), the produced clock's tip table and its stall-produced row (167, collaboration 6.1 A), and the automatic
     // rollout's two tables and startedBy column (168), the done-ticket word (169), and the stored checkpointed entry (170,
     // overlord wave 358), the temp-root cleanup stop's latch (171) and the plan act record (172), undone newest first, after
-    // the admission wake's evidence table (178, Task 6n), the coordinator-kickoff read's index (177, D-9772), the start
-    // scope record (176, coordinator unattended work M2-3), the gate item's link on flow_outcomes (175, Kit wave 16) and
-    // the unattended lane's three tables and its
+    // the block ticket column (179, coordinator unattended work U4-1), the admission wake's evidence table (178, Task 6n),
+    // the coordinator-kickoff read's index (177, D-9772), the start scope record (176, coordinator unattended work M2-3),
+    // the gate item's link on flow_outcomes (175, Kit wave 16) and the unattended lane's three tables and its
     // stall-unattended row (174, coordinator unattended work U1-5). The
     // builds table's login-refused words (173, overlord wave 197) need no undo line: that entry rebuilds claude_builds from
     // its own rows, so it replays over the wider table as over the narrower one. The rows are deleted, as cap-adaptive's
     // is, and read back after the
-    // reopen, so the replay's INSERT OR IGNORE cannot hide a missing seed. The reopen replays all fifty-three from the
+    // reopen, so the replay's INSERT OR IGNORE cannot hide a missing seed. The reopen replays all fifty-four from the
     // version before limit samples.
+    first.exec('ALTER TABLE coordinator_calls DROP COLUMN ticketKey;'); // 179, coordinator unattended work U4-1
     first.exec('DROP TABLE admission_wake_mail;'); // 178, Task 6n
     first.exec('DROP INDEX mail_runless_by_subject;'); // 177, the coordinator-kickoff read's index (D-9772)
     first.exec('DROP TABLE coord_start_scopes;'); // 176, coordinator unattended work M2-3
@@ -159,7 +160,7 @@ describe('the migration (the plan\'s F15)', () => {
       ALTER TABLE programs DROP COLUMN filedInto; ALTER TABLE programs DROP COLUMN placeholder; ALTER TABLE programs DROP COLUMN coordinatorSince;
       ALTER TABLE programs DROP COLUMN coordinatorUuid; ALTER TABLE programs DROP COLUMN coordinator;`);
     const slot = MIGRATIONS.findIndex((m) => m.includes('CREATE TABLE limit_samples'));
-    expect(slot).toBe(COORD_SCHEMA_VERSION - 53);
+    expect(slot).toBe(COORD_SCHEMA_VERSION - 54);
     first.exec(`PRAGMA user_version = ${slot}`);
     first.close();
     const db = openCoordDb(file);

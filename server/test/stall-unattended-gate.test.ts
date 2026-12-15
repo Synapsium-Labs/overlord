@@ -339,6 +339,53 @@ describe('C7 to C13: the moving-run rule, suspensions, progress, rebind, phases 
     });
   });
 
+  describe('C9b: a block that names a ticket (U4-1)', () => {
+    /** A block naming `tb` recorded between +4 and +5 with the given wake, and optionally woken between +19 and +20. */
+    const ticketBlockWorld = async (wake: string, wokenAt: number | null): Promise<World> => {
+      const { world, hk } = await fWorld();
+      let blockId = 0;
+      const block: Before = (n) => {
+        if (n === 5) {
+          blockId = world.coord.insertCall(PROG, COORD, { class: 'block', runId: null, question: null, options: null, chosen: 'wait for the shared build',
+            why: 'tb waits on it', reversible: true, wakeOn: wake as never, ticketKey: 'tb' }, null, min(5) - 30_000);
+        }
+        if (wokenAt !== null && n === wokenAt) world.coord.markBlockWoken(blockId, min(wokenAt) - 30_000);
+      };
+      await world.run(40, { before: compose(hk, block) });
+      return world;
+    };
+    it('C9b: B\'s open episode ends exactly `not-ready:deferred` at the +5 pass with no rung, no line and no mail; woken at +20, B reads ready again and a NEW episode opens', async () => {
+      const world = await ticketBlockWorld(`time:${min(120)}`, 20);
+      saysNothing(world);
+      const rows = world.episodes({ ticket: 'tb' });
+      expect(rows).toHaveLength(2);
+      expect(rows[0]).toMatchObject({ startedOff: 0, endedBy: 'not-ready:deferred', endedOff: 5, r1Off: null });
+      expect(rows[1]).toMatchObject({ startedOff: 20, endedBy: null, r1Off: null });
+    });
+    it('C9b: the block lapsing at its own time (+15) frees B the same way, with a new episode and a later startedAt', async () => {
+      const world = await ticketBlockWorld(`time:${min(15)}`, null);
+      saysNothing(world);
+      const rows = world.episodes({ ticket: 'tb' });
+      expect(rows).toHaveLength(2);
+      expect(rows[0]).toMatchObject({ startedOff: 0, endedBy: 'not-ready:deferred', endedOff: 5 });
+      expect(rows[1]).toMatchObject({ endedBy: null });
+      expect(rows[1]!.startedOff).toBeGreaterThanOrEqual(15);
+    });
+    it('C9b: a live block naming `ta` does not suspend the programme: B (`tb`) keeps its open episode and its r1 comes at +30 as with no block', async () => {
+      const { world, hk } = await fWorld();
+      const block: Before = (n) => {
+        if (n === 5) {
+          world.coord.insertCall(PROG, COORD, { class: 'block', runId: null, question: null, options: null, chosen: 'wait for the shared build',
+            why: 'ta waits on it', reversible: true, wakeOn: `time:${min(120)}` as never, ticketKey: 'ta' }, null, min(5) - 30_000);
+        }
+      };
+      await world.run(40, { before: compose(hk, block) });
+      expect(world.lineAt(1)).toEqual([{ startedOff: 0, atOff: 30 }]);
+      expect(world.episodes({ ticket: 'tb' })).toHaveLength(1);
+      expect(world.episodes({ ticket: 'tb' })[0]).toMatchObject({ startedOff: 0, r1Off: 30, endedBy: null });
+    });
+  });
+
   it('C10: the coordinator opens B\'s run at +35: the episode ends `progress:run-opened`, with a "moved anyway" line', async () => {
     const { world, hk } = await fWorld();
     const opens: Before = (n) => {
