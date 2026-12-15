@@ -5080,7 +5080,8 @@ export const MIGRATIONS: readonly string[] = [
   // ── 147: user_version 146 -> 147 ──────────────────────────────────────────
   // Flows wave 2 (plan `2026-11-19-flows-w2.md`): the operator's default flow, and the flow a programme pins.
   // `flow_settings` is one row (`id = 1`); `defaultFlowId` NULL is "no default". `programs.flowId`/`flowVersion` are the
-  // programme's flow pin, written once in the row's first INSERT from the default's newest version and never updated; both
+  // programme's flow pin (its FIRST pin since Kit wave 17, whose `flow_pin_moves` below appends the operator's moves), written
+  // once in the row's first INSERT from the default's newest version and never updated; both
   // NULL is "no flow pinned" (today's method, as built in). Not the spec pin (`specPath`) and not the landing pin. Writers:
   // `flow_settings` by `server/src/flows/flowsStore.ts` alone; the two columns by the programme row's one creator
   // (`programmeLifecycleStore.ts#mintInTx`), which takes the value from `flows/flowPinSql.ts` when its caller asks for the
@@ -5702,6 +5703,26 @@ export const MIGRATIONS: readonly string[] = [
   `
   ALTER TABLE flow_outcomes ADD COLUMN gateItemId INTEGER;
   CREATE UNIQUE INDEX flow_outcomes_gate_item ON flow_outcomes (gateItemId) WHERE gateItemId IS NOT NULL;
+  `,
+
+  // ── 176: user_version 175 -> 176 ──────────────────────────────────────────
+  // Kit wave 17, Move to vN (plan `docs/superpowers/plans/2026-12-15-kit-flows-move-vn.md`, Decision 1, D-9752): the flow
+  // pin's history. `programs.flowId`/`flowVersion` stay the programme's FIRST pin, written once by its creator (entry 147);
+  // each operator move appends one row here, and the current pin is the newest row's `toVersion`, else the first pin
+  // (`server/src/flows/flowPinSql.ts#CURRENT_FLOW_VERSION_SQL`, its one spelling). Writer:
+  // `server/src/flows/flowsStore.ts#recordFlowMoveInTx` alone, an INSERT, never an UPDATE or a DELETE. A move stays within
+  // its flow and only goes forward, which the CHECK holds. ONE TABLE AND ONE INDEX: an older build opening a file at this
+  // `user_version` takes `db.ts` rule 3 and never names the table, so it reads a moved programme at its first pin until the
+  // box rolls forward; nothing is lost. The slot is POSITIONAL (main may be ahead): slot 176 is desktop-polish's, so this
+  // entry moves up when that lands first; whoever lands later renumbers; RE-MEASURE before merge (it must print 175 before
+  // this entry is counted):
+  //     git show origin/main:server/src/coord/schema.ts | grep -c '^  // ── [0-9]*: user_version'
+  `
+  CREATE TABLE flow_pin_moves (
+    id INTEGER PRIMARY KEY, program TEXT NOT NULL, flowId INTEGER NOT NULL, fromVersion INTEGER NOT NULL,
+    toVersion INTEGER NOT NULL, fromBlock TEXT, toBlock TEXT, picked INTEGER NOT NULL DEFAULT 0 CHECK (picked IN (0, 1)),
+    byId TEXT NOT NULL, at INTEGER NOT NULL, noticeMailId INTEGER, CHECK (toVersion > fromVersion));
+  CREATE INDEX flow_pin_moves_by_program ON flow_pin_moves (program, id);
   `,
 ];
 

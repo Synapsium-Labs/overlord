@@ -414,7 +414,14 @@ export interface FlowProgrammeRow {
      *  shows whether the coordinator's next report (this one) named it. Absent for none (or an older server). */
     prior?: { nextBlock: string };
   };
+  /** Kit wave 17: the pin's history, oldest first. The first pin is `moves[0].from`, or `version` when it never moved; absent
+   *  from an older server, read as never moved. */
+  moves?: FlowMoveView[];
 }
+
+/** Kit wave 17: one operator move of a programme's pin, as the page shows it: the versions, the step it was at and landed on
+ *  (`picked`: the operator named the landing step), and when. */
+export interface FlowMoveView { from: number; to: number; fromBlock: string | null; toBlock: string | null; picked: boolean; at: number }
 
 /** Kit wave 17: where a programme lands when the operator moves it to a newer version. `maps`: the step the coordinator last
  *  reported exists in the newer version under the same id. `run`: no report is current, so the position is read from the
@@ -439,3 +446,7 @@ export interface FlowMovePreview {
 /** The subject of the mail the flows engine sends when it enters an instruction or skill step (Kit wave 15, Decision 1),
  *  spelled once beside the model. */
 export const FLOW_STEP_SUBJECT = 'flow-step';
+
+/** The subject of the notice the operator's move of a programme's pin queues to its bound coordinator (Kit wave 17): words
+ *  only, no step prompt. */
+export const FLOW_MOVE_SUBJECT = 'flow-move';

@@ -4711,6 +4711,9 @@ export class CoordStore {
   recordFlowOutcome(r: Omit<flows.FlowOutcomeRow, 'id'>): number { return flows.recordFlowOutcome(this.db, r); }
   lastFlowOutcome(program: string, flowId: number): flows.FlowsRead<flows.FlowLastOutcome | null> { return flows.lastFlowOutcome(this.db, program, flowId); }
   flowProgrammes(flowId: number): flows.FlowsRead<flows.FlowProgrammeFacts[]> { return flows.flowProgrammes(this.db, flowId, TERMINAL_RUN_STATES_SQL); }
+  // Kit wave 17 (D-9752): the pin's history, oldest first, and the operator's move, its one writer (`flowsStore.ts#recordFlowMove`).
+  readFlowMoves(slug: string): flows.FlowsRead<flows.FlowMoveRow[]> { return flows.readFlowMoves(this.db, slug); }
+  recordFlowMove(row: flows.FlowMoveWriteRow, notice: flows.FlowMoveNotice | null): flows.FlowMoveWrite { return flows.recordFlowMove(this.db, this, row, notice); }
   // Kit wave 15 (plan `2026-12-03-kit-flows-engine-live.md` B2): the outcome and its entry in one transaction, the mail
   // through `insertSystemMailTx` with this store as its port (review 4868 N2); the one programme's run facts the entry reads;
   // the shadow sends the `flows-engine` row's floor counts.

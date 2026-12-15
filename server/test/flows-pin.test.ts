@@ -35,7 +35,7 @@ describe('the flow a programme pins', () => {
     expect(coord.readProgrammeFlowPin('programme-a')).toBeNull();
   });
 
-  it('pins the default\'s newest version at the first write, and nothing moves it', () => {
+  it('pins the default\'s newest version at the first write, and only the operator\'s move moves it', () => {
     const coord = store();
     const id = published(coord, 2);
     expect(coord.setDefaultFlow(id)).toEqual({ ok: true });

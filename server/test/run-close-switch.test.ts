@@ -161,9 +161,10 @@ describe('the store: three states per group, default shadow', () => {
     // tables and startedBy column (168).
     // 164's four activity indexes (#4434) are simply not dropped here: its `IF NOT EXISTS` replays over them. No slot is kept
     // on a rewind: the slots are positional, a later lander renumbers them, and a rewind undoes every one it replays.
-    // Newest first: 175 (Kit wave 16: flow_outcomes.gateItemId; its column goes with the `DROP TABLE flow_outcomes` below), 174 (the unattended lane's three tables; its stall-unattended row goes with lane_arm_settings), 172 (the plan act record), 171 (the stop's latch), 170 (the checkpointed entry), 169 (the done-ticket word), 168 (the two rollout tables), 167 (run_tip_seen; its stall-produced row goes with lane_arm_settings),
+    // Newest first: 176 (Kit wave 17: flow_pin_moves, dropped first; its index goes with it), 175 (Kit wave 16: flow_outcomes.gateItemId; its column goes with the `DROP TABLE flow_outcomes` below), 174 (the unattended lane's three tables; its stall-unattended row goes with lane_arm_settings), 172 (the plan act record), 171 (the stop's latch), 170 (the checkpointed entry), 169 (the done-ticket word), 168 (the two rollout tables), 167 (run_tip_seen; its stall-produced row goes with lane_arm_settings),
     // 166 (Flows columns, index and row), 165 (work_state_entries; its row goes with lane_arm_settings), then 163
     // (its row goes with lane_arm_settings too), then 162.
+    fresh.exec('DROP TABLE flow_pin_moves;');
     fresh.exec('DROP TABLE coord_unattended_episodes; DROP TABLE coord_unattended_programmes; DROP TABLE coord_unattended_step_words;');
     fresh.exec('DROP TABLE coord_plan_acts;');
     fresh.exec('DROP TABLE collect_new_class_stop;');
