@@ -112,8 +112,8 @@ type Window =
  *  is the one token every read carried, or `null` when NO read carried one (an older agent, or a filesystem with no birth
  *  time). A read the byte reader could not answer (`unreadable`: an agent that predates the byte field among the causes,
  *  review 3643 F1) asks main's read (`decoded`), and so does a read that answered fewer bytes than its range: the file
- *  shrank between the server's stat and the agent's open, which the local adapter answers `unreadable` for, so both
- *  adapters fall back alike. Reads that do not all agree on the file are a `split`: two different tokens, or one read
+ *  shrank after the server's stat (the local adapter answers that short too, or `unreadable` when the shrink falls after
+ *  its own path stat), so both adapters fall back alike. Reads that do not all agree on the file are a `split`: two different tokens, or one read
  *  that carried a token beside one that carried none (a tokenless read cannot be shown to be the same file, so a window
  *  read across a replacement of the file is never joined). */
 async function readWindow(io: FleetIO, file: string, start: number, size: number): Promise<Window> {
