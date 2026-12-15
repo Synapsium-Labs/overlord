@@ -4,7 +4,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import userEvent from '@testing-library/user-event';
 import { flowExportJson, flowMoveSeenOf, skeletonFlowDoc, type FlowAnswer, type FlowDoc, type FlowMoveAnswer, type FlowMovePreview, type FlowsListAnswer } from '../../shared/flows';
 import { FlowsScreen } from '../src/flows/FlowsScreen';
-import { stepButtonName } from '../src/flows/flowWords';
+import { flowHandleName, stepButtonName } from '../src/flows/flowWords';
 
 type Call = { url: string; method: string; body: unknown };
 
@@ -779,6 +779,62 @@ describe('moving a step on the canvas (flows wave 5a)', () => {
     expect(saved.blocks.find((b) => b.id === first.id)?.at).toEqual({ x: first.at.x + 40, y: first.at.y });
     // A move is a draft edit only: nothing publishes, and no flow runs.
     expect(calls.filter((c) => c.method === 'POST'), 'no publish, no other write').toEqual([]);
+  });
+});
+
+// Kit wave 18, task 6: connecting on the canvas, and selection's one owner (the editor's `selected`).
+describe('connecting steps on the canvas (Kit wave 18)', () => {
+  const byId = (doc: FlowDoc, id: string) => doc.blocks.find((b) => b.id === id)!;
+  const outlineRow = (word: string): HTMLElement => screen.getByText(word, { exact: false }).closest('button')!;
+
+  it('a keyboard connection changes the outline, marks the draft unsaved, selects the source step and opens its inspector', async () => {
+    const doc = skeletonFlowDoc('Mine');
+    const [dispatch, verify, review] = [byId(doc, 'dispatch'), byId(doc, 'verify'), byId(doc, 'review')];
+    const calls = stubServer(() => ({ body: answerFor(doc) }));
+    render(<FlowsScreen openId={4} />);
+    const handle = await screen.findByRole('button', { name: flowHandleName('dispatched', dispatch.title, verify.title) });
+    expect(outlineRow(`dispatched → ${verify.title}`).getAttribute('aria-pressed')).toBe('false');
+    expect(screen.queryByText('unsaved changes')).toBeNull();
+    fireEvent.keyDown(handle, { key: 'Enter' });
+    fireEvent.keyDown(screen.getByRole('button', { name: stepButtonName(review) }), { key: 'Enter' });
+    // The outline's line for the step now reads the new target, and that row is the pressed one.
+    const row = outlineRow(`dispatched → ${review.title}`);
+    expect(row.getAttribute('aria-pressed')).toBe('true');
+    expect(screen.getByText('unsaved changes')).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: dispatch.title })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: stepButtonName(dispatch) }).getAttribute('aria-pressed')).toBe('true');
+    // The inspector shows the new target.
+    expect(screen.getByLabelText('Where dispatched leads')).toHaveValue('review');
+    expect(calls.filter((c) => c.method !== 'GET'), 'a connection is a draft edit only').toEqual([]);
+  });
+
+  it('a pointer drag from a handle to a step does the same', async () => {
+    const doc = skeletonFlowDoc('Mine');
+    const [verify, review] = [byId(doc, 'verify'), byId(doc, 'review')];
+    stubServer(() => ({ body: answerFor(doc) }));
+    render(<FlowsScreen openId={4} />);
+    const handle = await screen.findByRole('button', { name: flowHandleName('verified', verify.title, review.title) });
+    // verify stands at (464, 96): its handle is centred at (624, 160); close-wave at (904, 96) has its centre at (992, 128).
+    fireEvent.pointerDown(handle, { clientX: 0, clientY: 0, pointerId: 1, button: 0 });
+    fireEvent.pointerMove(handle, { clientX: 368, clientY: -32, pointerId: 1 });
+    fireEvent.pointerUp(handle, { clientX: 368, clientY: -32, pointerId: 1 });
+    expect(outlineRow(`verified → ${byId(doc, 'close-wave').title}`).getAttribute('aria-pressed')).toBe('true');
+    expect(screen.getByText('unsaved changes')).toBeInTheDocument();
+  });
+
+  it('selecting on the canvas presses the outline row, and selecting in the outline presses the canvas step', async () => {
+    const doc = skeletonFlowDoc('Mine');
+    const [dispatch, verify] = [byId(doc, 'dispatch'), byId(doc, 'verify')];
+    stubServer(() => ({ body: answerFor(doc) }));
+    render(<FlowsScreen openId={4} />);
+    const canvasStep = (b: typeof dispatch) => screen.getByRole('button', { name: stepButtonName(b) });
+    fireEvent.click(await screen.findByRole('button', { name: stepButtonName(dispatch) }), { detail: 1 });
+    expect(outlineRow(`dispatched → ${verify.title}`).getAttribute('aria-pressed')).toBe('true');
+    expect(canvasStep(dispatch).getAttribute('aria-pressed')).toBe('true');
+    fireEvent.click(outlineRow(`verified → `));
+    expect(canvasStep(verify).getAttribute('aria-pressed')).toBe('true');
+    expect(canvasStep(dispatch).getAttribute('aria-pressed')).toBe('false');
+    expect(outlineRow(`dispatched → `).getAttribute('aria-pressed')).toBe('false');
   });
 });
 

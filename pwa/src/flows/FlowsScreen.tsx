@@ -407,8 +407,9 @@ function FlowEditor(p: { readonly id: number; readonly stepUpDeps: StepUpDeps })
           </Section>
           <div className="grid gap-4 @min-[900px]:grid-cols-[minmax(0,1fr)_360px] @min-[900px]:items-start">
             <div className="grid min-w-0 gap-4">
-              <Section title="Diagram" purpose="Dashed steps are ccrc's own and locked; an amber arrow is a fix round. Drag a step, or focus it and use the arrow keys, to move it.">
-                <FlowDiagram doc={doc} selected={selected} onSelect={setSelected} onMove={(id, at) => edit(moveBlock(doc, id, at))} here={here} />
+              <Section title="Diagram" purpose="Dashed steps are ccrc's own and locked; an amber arrow is a fix round. Drag a step, or focus it and use the arrow keys, to move it. Drag from the dot under a step to another step to connect an outcome, or focus the dot, press Enter, then press the step.">
+                <FlowDiagram doc={doc} selected={selected} onSelect={setSelected} onMove={(id, at) => edit(moveBlock(doc, id, at))}
+                             onConnect={(f, o, t) => { edit(setTarget(doc, f, o, t)); setSelected(f); }} here={here} />
               </Section>
               <Section title="Steps" scope="outline">
                 <ol className="m-0 grid gap-0 p-0">

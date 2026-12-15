@@ -7,6 +7,7 @@ import {
   flowMoveConfirmName, flowMoveNotMoved, flowMoveNotPreviewed, flowMoveOfferName, FLOW_MOVE_NO_CHANGED, FLOW_MOVE_NO_REMOVED, flowMoveCurrentWords, flowMoveHistoryWords, flowMoveMappingWords, flowMoveOfferWord,
   FLOW_GATE_TEXT, FLOW_MOVE_GATE_TEXT, FLOW_STEP_SUBJECT_FLOW, FLOW_STEP_SUBJECT_MOVE, flowMovedSince, FLOW_SUPERSEDED_KEPT_NOTE, FLOW_SUPERSEDED_NOTE, flowEntryWords, flowPriorWords, flowStepNote, flowWouldWords, flowSupersededUnreadNote,
   stepButtonName, flowLastOutcomeWords, flowProgrammesStale,
+  FLOW_CONNECT_CANCELLED, FLOW_CONNECT_MISSED, flowConnectedWords, flowConnectingWords, flowHandleName,
   FLOW_TEMPLATE_HIDE, FLOW_TEMPLATE_UNHIDE, FLOW_TEMPLATES_ALL_HIDDEN, flowShowHiddenWord, flowTemplateHideName, flowTemplateNotHidden,
   flowTemplateNotUnhidden, flowTemplateUnhideName, flowTemplateHiddenWords, flowTemplateUnhiddenWords,
 } from '../src/flows/flowWords';
@@ -145,6 +146,31 @@ describe("a movable step's accessible name", () => {
     expect(stepButtonName(b, { titles: ['A'], ended: true }))
       .toBe('Build it, instruction, worker, 1 programme here: A: arrow keys move it');
     expect(stepButtonName(b, undefined)).toBe('Build it, instruction, worker: arrow keys move it');
+  });
+  it('drops the key hint on a step the diagram cannot move (Kit wave 18, task 6)', () => {
+    const b = { kind: 'instruction', title: 'Build it', role: 'worker' } as const;
+    expect(stepButtonName(b, undefined, false)).toBe('Build it, instruction, worker');
+    expect(stepButtonName({ kind: 'protocol', title: 'Open', role: 'coordinator' }, { titles: ['A'], ended: false }, false))
+      .toBe('Open, protocol, locked, coordinator, 1 programme here: A');
+  });
+});
+
+// Kit wave 18, task 6: connecting one step's outcome to another.
+describe("an outcome handle's words", () => {
+  it('names the handle for the outcome, its step and where it leads now', () => {
+    expect(flowHandleName('done', 'Build it', 'Review')).toBe('Connect done from Build it; it leads to Review');
+    expect(flowHandleName('done', 'Build it', null)).toBe('Connect done from Build it; it leads to nowhere yet');
+  });
+  it('says what connecting waits for, and what it did', () => {
+    expect(flowConnectingWords('done', 'Build it')).toBe('Connecting done from Build it. Press a step to lead it there, or Escape to cancel.');
+    expect(flowConnectedWords('done', 'Build it', 'Review')).toBe('done from Build it now leads to Review.');
+    expect(FLOW_CONNECT_CANCELLED).toBe('Not connected.');
+    expect(FLOW_CONNECT_MISSED).toBe('Not connected: release over a step.');
+  });
+  it('uses no em dash', () => {
+    for (const w of [flowHandleName('a', 'b', null), flowConnectingWords('a', 'b'), flowConnectedWords('a', 'b', 'c'), FLOW_CONNECT_CANCELLED, FLOW_CONNECT_MISSED]) {
+      expect(w).not.toContain('—');
+    }
   });
 });
 

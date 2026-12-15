@@ -1,9 +1,30 @@
 // The flow canvas's pure geometry and reads (Kit wave 18, plan decision 6). Ring L1: no React, no api, no DOM.
-import type { FlowDoc, FlowProgrammeRow } from '../../../shared/flows';
+import type { FlowBlock, FlowDoc, FlowProgrammeRow } from '../../../shared/flows';
 
 /** A step's drawn size, in the diagram's pixels. */
 export const STEP_W = 176;
 export const STEP_H = 64;
+
+/** The step a point falls on, by the blocks' own stored places: the last block in the document whose `STEP_W` by `STEP_H` box
+ *  holds the point, edges included, so the one drawn on top wins; null over no step. The connect gesture's hit test (Kit wave
+ *  18), which needs no DOM measurement. */
+export function blockAt(doc: FlowDoc, p: { x: number; y: number }): string | null {
+  for (let i = doc.blocks.length - 1; i >= 0; i--) {
+    const b = doc.blocks[i]!;
+    if (p.x >= b.at.x && p.x <= b.at.x + STEP_W && p.y >= b.at.y && p.y <= b.at.y + STEP_H) return b.id;
+  }
+  return null;
+}
+
+/** Where each of a step's outcome handles sits, relative to the step: on its bottom edge, the first 16 px in from the right,
+ *  the rest leftwards 28 px apart. Above six outcomes the gap shrinks evenly so every handle stays between 16 and
+ *  `STEP_W - 16`. */
+export function outcomeHandles(b: FlowBlock): { outcome: string; x: number; y: number }[] {
+  const right = STEP_W - 16;
+  const n = b.outcomes.length;
+  const gap = n > 6 ? (right - 16) / (n - 1) : 28;
+  return b.outcomes.map((outcome, i) => ({ outcome, x: right - i * gap, y: STEP_H }));
+}
 
 /** The programmes standing on one step: their titles in the read's order, and whether the step is the programme's end. */
 export interface LiveHere { titles: string[]; ended: boolean }

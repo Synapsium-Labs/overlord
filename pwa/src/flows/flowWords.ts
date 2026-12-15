@@ -185,11 +185,24 @@ export function flowMoveHistoryWords(m: FlowMoveView): string {
 }
 
 /** A movable step's accessible name: the step's own text (its kind, whether it is ccrc's locked one, its title and its role),
- *  then how to move it. The button's name replaces its children's text, so everything the step shows is said here. */
-export function stepButtonName(b: Pick<FlowBlock, 'kind' | 'title' | 'role'>, here?: LiveHere): string {
+ *  then how to move it. The button's name replaces its children's text, so everything the step shows is said here. A diagram
+ *  that cannot move a step (`movable` false: it selects and connects only) does not offer the arrow keys. */
+export function stepButtonName(b: Pick<FlowBlock, 'kind' | 'title' | 'role'>, here?: LiveHere, movable = true): string {
   const locked = b.kind === 'protocol' ? ', locked' : '';
   // Kit wave 18: the programmes standing on the step, said before the key hint.
   const n = here?.titles.length ?? 0;
   const who = here === undefined || n === 0 ? '' : `, ${n} programme${n === 1 ? '' : 's'} here: ${here.titles.join(', ')}`;
-  return `${b.title}, ${KIND_WORD[b.kind].toLowerCase()}${locked}, ${b.role}${who}: arrow keys move it`;
+  return `${b.title}, ${KIND_WORD[b.kind].toLowerCase()}${locked}, ${b.role}${who}${movable ? ': arrow keys move it' : ''}`;
 }
+
+/** Kit wave 18, task 6: connecting one step's outcome to another on the canvas. A handle's name says which outcome of which
+ *  step it connects, and where that outcome leads now (`to` null: nowhere yet). */
+export const flowHandleName = (outcome: string, from: string, to: string | null): string =>
+  `Connect ${outcome} from ${from}; it leads to ${to ?? 'nowhere yet'}`;
+/** The status line while a connection waits for its step. */
+export const flowConnectingWords = (outcome: string, from: string): string =>
+  `Connecting ${outcome} from ${from}. Press a step to lead it there, or Escape to cancel.`;
+/** The status line after a connection: the editor's edit has been made. */
+export const flowConnectedWords = (outcome: string, from: string, to: string): string => `${outcome} from ${from} now leads to ${to}.`;
+export const FLOW_CONNECT_CANCELLED = 'Not connected.';
+export const FLOW_CONNECT_MISSED = 'Not connected: release over a step.';
