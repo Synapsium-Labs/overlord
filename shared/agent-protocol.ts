@@ -1377,10 +1377,12 @@ export type ModelsAsked = ModelsOpOutcome | { kind: 'unsupported' } | { kind: 'l
 
 /** ONE member of the `req` envelope. A frame with any other extra field is a malformed frame (`bad-request`). `recipe`
  *  (Desktop polish wave 178) is additive: absent is build trust; present, only `delivery` or `frames` (Desktop polish wave
- *  187), which an agent that predates it refuses `bad-request` as it refuses any extra field. `part` is present exactly with
- *  `recipe`: which part of that recipe (`deliveryResult.ts#deliveryParts`, the capture owner's call 1148;
- *  `framesResult.ts#FRAMES_PARTS`). */
-export interface TestboxCaptureReq { t: 'req'; id: number; op: 'testbox-capture'; build: string; recipe?: 'delivery' | 'frames'; part?: number }
+ *  187) or `own-lists` (Overlord own lists W1b, spec 2026-12-14 section 4.3), which an agent that predates it refuses
+ *  `bad-request` as it refuses any extra field. `part` is present exactly with `delivery` or `frames`: which part of that
+ *  recipe (`deliveryResult.ts#deliveryParts`, the capture owner's call 1148; `framesResult.ts#FRAMES_PARTS`). `role` is
+ *  present exactly with `own-lists`, never `part`: the surfaced role whose launch row the box runs
+ *  (`ownListsResult.ts#isOwnListsRole`). */
+export interface TestboxCaptureReq { t: 'req'; id: number; op: 'testbox-capture'; build: string; recipe?: 'delivery' | 'frames' | 'own-lists'; part?: number; role?: FleetRole }
 
 /** The op's name, and the word an agent that answers it lists in `ready.ops`. */
 export const TESTBOX_CAPTURE_OP = 'testbox-capture';
@@ -1416,6 +1418,10 @@ export interface TestboxCaptureReply {
    *  box had no result and on every other outcome. A frames reply's `result` is always null, and a reply never names
    *  both `delivery` and `frames`. */
   readonly frames?: FramesCaptureResult | null;
+  /** An own-lists request's reply only, and always on it (Overlord own lists W1b): its result on `answered`, null when the
+   *  box had no result and on every other outcome. An own-lists reply's `result` is always null, and a reply never names
+   *  more than one of `delivery`, `frames` and `ownLists`. */
+  readonly ownLists?: OwnListsCaptureResult | null;
 }
 
 /** THE ONE READER of a `testbox-capture` op's reply (the `res` frame itself: its envelope fields `t`, `id` and `ok` are not
@@ -1426,8 +1432,23 @@ export interface TestboxCaptureReply {
  *  capture with no verdict, it would count against the trust lane's retry for that build (the capture owner's call 1135). A
  *  delivery request names its `part`, and its result must echo it (call 1148); with no part there is no answer. A frames
  *  request (`recipe: 'frames'`, Desktop polish wave 187) is read the same way, its result in `frames` by
- *  `readFramesCaptureResult`; a build-trust reply naming `frames` is no answer to trust either. */
-export function readTestboxCaptureReply(raw: unknown, build: string, recipe: CaptureRecipe = 'build-trust', part?: number): TestboxCaptureReply | null {
+ *  `readFramesCaptureResult`; a build-trust reply naming `frames` is no answer to trust either. An own-lists request
+ *  (`recipe: 'own-lists'`, Overlord own lists W1b) names its `role` and is read the same way, its result in `ownLists` by
+ *  `readOwnListsCaptureResult` for that role; with no role there is no answer, and a build-trust reply naming `ownLists`
+ *  is no answer to trust. */
+export function readTestboxCaptureReply(raw: unknown, build: string, recipe: CaptureRecipe = 'build-trust', part?: number, role?: FleetRole): TestboxCaptureReply | null {
+  if (recipe === 'own-lists') {
+    // As the frames arm: a reply with no `ownLists` field does not echo the recipe, which the checks below refuse.
+    if (!isObj(raw)) return null;
+    const { ownLists: ol, ...rest } = raw;
+    const base = readTestboxCaptureReply(rest, build);
+    if (base === null || base.result !== null) return null;
+    if (base.outcome !== 'answered' && ol !== null) return null;
+    if (role === undefined) return null;
+    const ownLists = ol === null ? null : readOwnListsCaptureResult(ol, build, role);
+    if (ol !== null && ownLists === null) return null;
+    return { ...base, ownLists };
+  }
   if (recipe === 'frames') {
     // As the delivery arm: a reply with no `frames` field does not echo the recipe, which the two checks below refuse.
     if (!isObj(raw)) return null;
@@ -1454,7 +1475,7 @@ export function readTestboxCaptureReply(raw: unknown, build: string, recipe: Cap
     if (d !== null && delivery === null) return null;
     return { ...base, delivery };
   }
-  if (isObj(raw) && (Object.prototype.hasOwnProperty.call(raw, 'delivery') || Object.prototype.hasOwnProperty.call(raw, 'frames'))) return null;
+  if (isObj(raw) && (['delivery', 'frames', 'ownLists'] as const).some((k) => Object.prototype.hasOwnProperty.call(raw, k))) return null;
   if (!isObj(raw) || !['outcome', 'refusal', 'result', 'detail'].every((k) => Object.prototype.hasOwnProperty.call(raw, k))) return null;
   const { outcome, refusal, result, detail } = raw;
   if (typeof outcome !== 'string' || !Object.prototype.hasOwnProperty.call(TESTBOX_CAPTURE_OUTCOME_MAP, outcome)) return null;
@@ -1469,7 +1490,9 @@ export function readTestboxCaptureReply(raw: unknown, build: string, recipe: Cap
 import { CAPTURE_REFUSAL_MAP, type CaptureRecipe, type CaptureRefusal } from './claudeBuildCapture.js';
 import { readBuildCaptureResult, type BuildCaptureResult } from './claudeBuildTrust.js';
 import { readDeliveryCaptureResult, type DeliveryCaptureResult } from './deliveryResult.js';
+import type { FleetRole } from './fleetRoles.js';
 import { readFramesCaptureResult, type FramesCaptureResult } from './framesResult.js';
+import { readOwnListsCaptureResult, type OwnListsCaptureResult } from './ownListsResult.js';
 
 // ── the `witness` op (Overlord W1, w1-authority-journal.md Task 6; spec §7.6) ──
 // The server offers the agent its current authority tuple; the agent keeps the higher epoch in its own file

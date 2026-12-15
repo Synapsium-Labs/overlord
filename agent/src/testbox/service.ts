@@ -229,6 +229,7 @@ export class TestboxService {
     // queued, run or counted here (the capture owner's call 1148).
     if (f.recipe === 'delivery' && !this.d.captures.delivers()) { conn.refuse('delivery is not a recipe this box runs'); return; }
     if (f.recipe === 'frames' && !this.d.captures.frames()) { conn.refuse('frames is not a recipe this box runs'); return; }
+    if (f.recipe === 'own-lists' && !this.d.captures.ownLists()) { conn.refuse('own-lists is not a recipe this box runs'); return; }
     this.d.captures.submit(f, conn);
   }
 
