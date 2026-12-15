@@ -43,19 +43,27 @@ the one taken. A linear scan in place of the regular expression was not needed.
    change in that commit.
 3. **One rule alone.** `ruleStep(id, shapes)` in `shared/redact.mjs` answers one text rule's step, the one every
    profile that lists it runs, so a test can measure and compare one rule. Run one at a time in a profile's order, the
-   steps answer what the profile answers (pinned over the corpus). The module's export pin names it.
+   steps answer what the profile answers (pinned over the corpus). The module's export pin names it. It refuses an
+   unknown id, a history rule, and a rule built from a shape that is not given, as its profile does (pinned). A
+   single-definition guard (`server/test/single-definition/docs-l0.test.ts`) admits no reader of it outside
+   `server/test/`.
 4. **Linear-time pins over every rule** (`server/test/redact-linear-cost.test.ts`): every text rule and every history
-   rule's patterns, driven at N = 8192 and 2N by adversarial families (a long run of the rule's own class with no
+   rule's patterns, driven at N = 32768 and 2N by adversarial families (a long run of the rule's own class with no
    terminator; long whitespace runs after its head, ASCII, tabs, CR and LF and Unicode spaces; its head repeated with
-   each repeat failing). A family passes when doubling its input at most triples its time, or when the doubled input
-   still finishes under 100 ms. The header rule also has four timing pins at 32 KiB, through both profiles, under
-   250 ms. Red on the old rule for the header families only.
+   each repeat failing). A family passes when doubling its input at most triples its CPU time, or when the doubled
+   input stays under the test's floor. Runs are timed in CPU time, interleaved between the two sizes, because the test
+   runner's slice caps the CPU its runs share and a throttled run moves the wall clock alone. A control case holds a
+   pattern that is quadratic over half its input red at this N, and a linear pass over the same text green. The
+   header rule also has four pins at 32 KiB, through both profiles, each under a CPU-time bound. Red on the old rule
+   for the header families only.
 5. **The fix** (above).
 6. **The differential** (in `redact-header-rule.test.ts`): a frozen copy of the old rule, in the test only, against
-   `ruleStep('header')` on identical text, text and count both: 20,000 seeded generated inputs, every tail of up to
-   four characters after three heads, and the characterized rows.
+   `ruleStep('header')` on identical text, text and count both: 20,000 seeded generated inputs (whitespace of every kind
+   `\s` takes, characters beside it that it does not, quotes, surrogates), every tail of up to four characters after
+   three heads, and the characterized rows.
 7. **Mutants.** Reverting the fix leaves the differential and the characterization green and turns the scaling and
-   timing pins red; three output-changing mutants turn the differential red. Recorded in the task note.
+   timing pins red; three output-changing mutants turn the differential red; the control, the guard and the shape
+   refusal each go red under their own mutant. Recorded in the task note.
 
 ## Deviations found
 
