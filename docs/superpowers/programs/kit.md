@@ -56,8 +56,8 @@ work, separate from the live-engine integration and its gate reviews. The build 
 | 13 | W4: the gateway and the launch credential, Linear first | #4021, #4046 | done (merged 2026-12-02) | gateway |
 | 14 | W5: OAuth passthrough and the console sign-in | #4090, #4156 | done (merged 2026-12-03) | gateway |
 | 15 | Flows: the engine live, after its shadow reading (PR A: the Flows writes ask the account gate) | #4198, #4232 | done (merged 2026-12-04, 2026-12-07) | flows-live |
-| 16 | Flows W4b: the approval and PR-state gates | — | running (run 5990, dispatched 2026-12-14) | flows-live |
-| 17 | Flows: Move a programme to a newer flow version (Q1) | — | planned | flows-live |
+| 16 | Flows W4b: the approval and PR-state gates | #5001 | done (merged 2026-12-15) | flows-live |
+| 17 | Flows: Move a programme to a newer flow version (Q1) | — | running (run 6029, opened 2026-12-15) | flows-live |
 | 18 | Flows W5b: the canvas finished, and Hide a template (Q2) | — | planned | flows-live |
 | 19 | W6 with Flows W6: a flow's requires joins the kit; plugin templates (K16) | — | planned | flow-layer |
 | 20 | Flows W7: harness support levels and the policy hook | — | planned | flows-reach |
@@ -249,6 +249,22 @@ different files.
   `server/src/coord/overlordStartPass.ts`, which another programme's live worker holds a claim on, so the brief defers
   it while that claim stands.
 
+- 2026-12-15, wave 16 landed. PR #5001 merged as 043630c7ff through the merge queue, bound to the reviewed head
+  4e895357ab. It needed two review rounds. Review 6019 found three findings and eleven minors; the coordinator ruled F1 (a
+  gate whose outcome arrow leads back to itself was left with no open item: fix the decide order in code and keep loops
+  legal, no publish rule; routine call 5636), F2 (a no-exec test through the real server) and F3 (deviation D-9740 for
+  the PR-state read's fourth answer `standing` and its 503-to-409 moves), and accepted A4 and A8 unchanged. Review 6027
+  found no critical or important finding and ten minors, all text or coverage. The coordinator landed without a third
+  round (routine call 5654) and carries M1 to M8 into wave 17 (routine call 5655, which corrects 5654: that call assumed
+  the `flows-engine` row is Shadow, and this session has no read of the row). M9 is ruled: the tick door keeps 503 for
+  an unreadable pinned version, as the plan pins it. Migration slot 175 is on main; the desktop-polish pilot takes 176
+  (call 5598). Wave 16's deviations are D-9709 to D-9714, D-9735 and D-9740. Owed by the wave and carried into wave 17:
+  the `CLAUDE.md` clause on the outcome door's gates, the tick-raised item's push (R9) and a held-report repeat test
+  (the note's sections 7 and 8), and 5184 A4, whose file claim has since gone. Process slips: the worker edited three
+  files before it claimed them (claim 10929 came after), and edited by script and heredoc where the edit tools fit.
+- 2026-12-15, routing. Wave 16's worker ran Opus at high effort and was raised to xhigh mid-wave after shallow work; its
+  review needed two rounds. Wave 17's worker starts at Opus xhigh, with Sonnet subagents at high effort.
+
 ## Carried constraints
 
 - R7: no wave edits a home. A finding that something cannot be switched off without editing a home stops at the
@@ -297,28 +313,22 @@ different files.
 
 ## Next-wave brief
 
-Wave 16 (Flows W4b): the approval and PR-state gates. Ticket `flows-w4b`. Dispatched 2026-12-14 as run 5990; the
-brief below is what it carried, with A4 deferred while another programme's claim holds `overlordStartPass.ts`.
-- **Plan first.** The worker reads the Flows design (§10 item 4, and Decision 1 of
-  `docs/superpowers/plans/2026-11-20-flows-w4a.md`, D-8897) and wave 15's plan
-  (`docs/superpowers/plans/2026-12-03-kit-flows-engine-live.md`). It writes W4b's plan as a new plan file and mails it
-  for the coordinator's yes before any code.
-- **The two gates.** `approval` raises a Waiting-on-you item and passes on the operator's tick. `pr-state` reads the PR
-  phase ccrc already measures and never measures a second time. Both still refuse in `decideOutcome` today. Each gate is
-  decided in L1 and acted on in L4, with one writer per fact.
-- **Shadow first.** Wave 15 put the engine's live arm behind the `flows-engine` Shadow lanes row. The new gates record
-  in shadow under the same row, and going live stays the operator's.
-- **Carried from wave 15's reviews (5184 and 5215), to fix in this wave:**
-  - Flows' migration (now slot 166) has no seed-found slot pin, no exact-statement pin and no upgrade case from 165
-    with existing `flow_outcomes` rows. Add them beside main's 163 and 164 pins in `server/test/coord-db.test.ts`
-    (5184 A2).
-  - `pwa/test/shadow-lanes-section.test.tsx` titles still say "listed last", and no PWA test renders the
-    flows-engine row, its extra confirm line or its 409 `shadow-record-short` refusal. Retitle the tests and add one
-    case like ask-class's (5184 A3).
-  - `server/src/coord/overlordStartPass.ts` reports a non-write consent verdict by its kind only, so a record-caused
-    `unreadable` would lose its detail. Carry the detail when the gate touches that pass (5184 A4).
-  - A comment in `server/test/run-close-switch.test.ts` reads as though slot 163 were kept on rewind. Fix the
-    wording (5215 A2).
-- **Migration slots are positional.** Take the next free slot on main at the time of writing, and re-measure it at
-  every land-sync.
-- **Guards:** R7 (no home is edited) and the anti-goals of the Kit spec's section 9.
+Wave 17 (Flows, Move to vN, the Flows design's section 13 Q1). Ticket `flows-move-vn`. Opened 2026-12-15 as run 6029,
+deviations D-9751 to D-9756. Waves left after it: 9 to 11.
+- **Plan first.** The worker reads the Flows design (section 3's anti-goals, section 4's Pin, section 13 Q1) and the
+  plans of Flows waves 2, 3a and 4b, writes the plan as a new plan file, and mails it for the coordinator's yes before
+  any code.
+- **The act.** "Move to vN" re-pins a programme to a newer published version and keeps every earlier pin readable, so
+  the pin becomes a history. The write-once invariant changes on purpose, in a commit of its own, with
+  characterization tests first. The current block is mapped by id, and the operator picks the target block when vN has
+  none. The run is untouched; new prompts apply from the next block entered. The plan states what happens to an open
+  approval gate item on the old version.
+- **Before confirming,** a preview of the changed prompts and removed blocks. The harness support level arrives with
+  Flows W7 (wave 20).
+- **The door** is the operator's, session-gated, behind the account gate; the plan decides its step-up beside Publish
+  and the default. It joins `FLOW_DOORS` and the Flows doors sentence in `CLAUDE.md`.
+- **Carried:** review 6027's M1 to M7 (M8 optional), 5184 A4, and wave 16's owed `CLAUDE.md` clause, R9 push and
+  held-report repeat test.
+- **Migration slots are positional.** 176 is the desktop-polish pilot's; re-measure at every land-sync.
+- **Guards:** R7 (no home is edited), the Flows design's section 3 anti-goals and the Kit spec's section 9 anti-goals.
+- **Routing:** Opus xhigh; Sonnet subagents at high effort; Haiku scouts; workflow mode off; compact 40.
