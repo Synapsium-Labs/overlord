@@ -84,5 +84,7 @@
   {"id": "test/both-redirect-word-is-an-argument", "main": {"top": "test", "child": "test"},
    "command": "x&>/dev/null npx vitest run"},
   {"id": "test/quoted-number-is-a-word", "main": {"top": "test", "child": "test"},
-   "command": "'2'>/dev/null npx vitest run"}
+   "command": "'2'>/dev/null npx vitest run"},
+  {"id": "account/command-echo-operand", "main": {"top": "account", "child": "account"},
+   "command": "command echo 'ccrc account add lane-a'"}
 ]

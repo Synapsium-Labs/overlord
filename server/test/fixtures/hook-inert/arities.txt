@@ -295,3 +295,389 @@ TAG -F never reads the file it names
 TAG --file never reads the file it names
 GH -F never reads the file it names
 GH --body-file never reads the file it names
+#
+# The prefix tables of the test arm's reader (review 5995 F3): ccd/ccrc-test's TP_ tables, one line per option, so an
+# entry whose arity moves is a red suite until it is measured and changed here. The suite also reads each line through
+# `--classify-shell`, on a line the arity decides (the prefix family), so the reader's answer is pinned as well as the text.
+# <table> <option> <arity> <what it was measured against>
+#   arity 0: takes no value; 1: takes the next word or the rest of its cluster; o: a value glued only; x: runs nothing;
+#   u: hands its value to something that runs it, or decides by it (the reader is unsure); c: script's command string.
+TP_ENV -a 1 coreutils-9.7 --help
+TP_ENV --argv0 1 coreutils-9.7 --help
+TP_ENV -i 0 coreutils-9.7 --help
+TP_ENV --ignore-environment 0 coreutils-9.7 --help
+TP_ENV -0 0 coreutils-9.7 --help
+TP_ENV --null 0 coreutils-9.7 --help
+TP_ENV -u 1 coreutils-9.7 --help
+TP_ENV --unset 1 coreutils-9.7 --help
+TP_ENV -C 1 coreutils-9.7 --help
+TP_ENV --chdir 1 coreutils-9.7 --help
+TP_ENV -S u coreutils-9.7 --help
+TP_ENV --split-string u coreutils-9.7 --help
+TP_ENV --block-signal 0 coreutils-9.7 --help
+TP_ENV --default-signal 0 coreutils-9.7 --help
+TP_ENV --ignore-signal 0 coreutils-9.7 --help
+TP_ENV --list-signal-handling 0 coreutils-9.7 --help
+TP_ENV -v 0 coreutils-9.7 --help
+TP_ENV --debug 0 coreutils-9.7 --help
+TP_ENV --help 0 coreutils-9.7 --help
+TP_ENV --version 0 coreutils-9.7 --help
+TP_ENV - 0 coreutils-9.7 --help (-, the same as -i)
+TP_NICE -n 1 coreutils-9.7 --help
+TP_NICE --adjustment 1 coreutils-9.7 --help
+TP_NICE -# 0 coreutils-9.7 manual (the old -N form)
+TP_NICE --help 0 coreutils-9.7 --help
+TP_NICE --version 0 coreutils-9.7 --help
+TP_IONICE -c 1 util-linux-2.41.3 --help
+TP_IONICE --class 1 util-linux-2.41.3 --help
+TP_IONICE -n 1 util-linux-2.41.3 --help
+TP_IONICE --classdata 1 util-linux-2.41.3 --help
+TP_IONICE -p 1 util-linux-2.41.3 --help
+TP_IONICE --pid 1 util-linux-2.41.3 --help
+TP_IONICE -P 1 util-linux-2.41.3 --help
+TP_IONICE --pgid 1 util-linux-2.41.3 --help
+TP_IONICE -t 0 util-linux-2.41.3 --help
+TP_IONICE --ignore 0 util-linux-2.41.3 --help
+TP_IONICE -u 1 util-linux-2.41.3 --help
+TP_IONICE --uid 1 util-linux-2.41.3 --help
+TP_IONICE -h 0 util-linux-2.41.3 --help
+TP_IONICE --help 0 util-linux-2.41.3 --help
+TP_IONICE -V 0 util-linux-2.41.3 --help
+TP_IONICE --version 0 util-linux-2.41.3 --help
+TP_STDBUF -i 1 coreutils-9.7 --help
+TP_STDBUF --input 1 coreutils-9.7 --help
+TP_STDBUF -o 1 coreutils-9.7 --help
+TP_STDBUF --output 1 coreutils-9.7 --help
+TP_STDBUF -e 1 coreutils-9.7 --help
+TP_STDBUF --error 1 coreutils-9.7 --help
+TP_STDBUF --help 0 coreutils-9.7 --help
+TP_STDBUF --version 0 coreutils-9.7 --help
+TP_TIMEOUT -f 0 coreutils-9.7 --help
+TP_TIMEOUT --foreground 0 coreutils-9.7 --help
+TP_TIMEOUT -k 1 coreutils-9.7 --help
+TP_TIMEOUT --kill-after 1 coreutils-9.7 --help
+TP_TIMEOUT -p 0 coreutils-9.7 --help
+TP_TIMEOUT --preserve-status 0 coreutils-9.7 --help
+TP_TIMEOUT -s 1 coreutils-9.7 --help
+TP_TIMEOUT --signal 1 coreutils-9.7 --help
+TP_TIMEOUT -v 0 coreutils-9.7 --help
+TP_TIMEOUT --verbose 0 coreutils-9.7 --help
+TP_TIMEOUT --help 0 coreutils-9.7 --help
+TP_TIMEOUT --version 0 coreutils-9.7 --help
+TP_SYSTEMD_RUN -h 0 systemd-259 --help
+TP_SYSTEMD_RUN --help 0 systemd-259 --help
+TP_SYSTEMD_RUN --version 0 systemd-259 --help
+TP_SYSTEMD_RUN --no-ask-password 0 systemd-259 --help
+TP_SYSTEMD_RUN --user 0 systemd-259 --help
+TP_SYSTEMD_RUN --system 0 systemd-259 --help
+TP_SYSTEMD_RUN -H 1 systemd-259 --help
+TP_SYSTEMD_RUN --host 1 systemd-259 --help
+TP_SYSTEMD_RUN -M 1 systemd-259 --help
+TP_SYSTEMD_RUN --machine 1 systemd-259 --help
+TP_SYSTEMD_RUN --scope 0 systemd-259 --help
+TP_SYSTEMD_RUN -u 1 systemd-259 --help
+TP_SYSTEMD_RUN --unit 1 systemd-259 --help
+TP_SYSTEMD_RUN -p 1 systemd-259 --help
+TP_SYSTEMD_RUN --property 1 systemd-259 --help
+TP_SYSTEMD_RUN --description 1 systemd-259 --help
+TP_SYSTEMD_RUN --slice 1 systemd-259 --help
+TP_SYSTEMD_RUN --slice-inherit 0 systemd-259 --help
+TP_SYSTEMD_RUN --expand-environment 1 systemd-259 --help
+TP_SYSTEMD_RUN --no-block 0 systemd-259 --help
+TP_SYSTEMD_RUN -r 0 systemd-259 --help
+TP_SYSTEMD_RUN --remain-after-exit 0 systemd-259 --help
+TP_SYSTEMD_RUN --wait 0 systemd-259 --help
+TP_SYSTEMD_RUN --send-sighup 0 systemd-259 --help
+TP_SYSTEMD_RUN --service-type 1 systemd-259 --help
+TP_SYSTEMD_RUN --uid 1 systemd-259 --help
+TP_SYSTEMD_RUN --gid 1 systemd-259 --help
+TP_SYSTEMD_RUN --nice 1 systemd-259 --help
+TP_SYSTEMD_RUN --working-directory 1 systemd-259 --help
+TP_SYSTEMD_RUN -d 0 systemd-259 --help
+TP_SYSTEMD_RUN --same-dir 0 systemd-259 --help
+TP_SYSTEMD_RUN --root-directory 1 systemd-259 --help
+TP_SYSTEMD_RUN -R 0 systemd-259 --help
+TP_SYSTEMD_RUN --same-root-dir 0 systemd-259 --help
+TP_SYSTEMD_RUN -E 1 systemd-259 --help
+TP_SYSTEMD_RUN --setenv 1 systemd-259 --help
+TP_SYSTEMD_RUN -t 0 systemd-259 --help
+TP_SYSTEMD_RUN --pty 0 systemd-259 --help
+TP_SYSTEMD_RUN -T 0 systemd-259 --help
+TP_SYSTEMD_RUN --pty-late 0 systemd-259 --help
+TP_SYSTEMD_RUN -P 0 systemd-259 --help
+TP_SYSTEMD_RUN --pipe 0 systemd-259 --help
+TP_SYSTEMD_RUN -q 0 systemd-259 --help
+TP_SYSTEMD_RUN --quiet 0 systemd-259 --help
+TP_SYSTEMD_RUN -v 0 systemd-259 --help
+TP_SYSTEMD_RUN --verbose 0 systemd-259 --help
+TP_SYSTEMD_RUN --json 1 systemd-259 --help
+TP_SYSTEMD_RUN -G 0 systemd-259 --help
+TP_SYSTEMD_RUN --collect 0 systemd-259 --help
+TP_SYSTEMD_RUN -S 0 systemd-259 --help
+TP_SYSTEMD_RUN --shell 0 systemd-259 --help
+TP_SYSTEMD_RUN --job-mode 1 systemd-259 --help
+TP_SYSTEMD_RUN --ignore-failure 0 systemd-259 --help
+TP_SYSTEMD_RUN --background 1 systemd-259 --help
+TP_SYSTEMD_RUN --no-pager 0 systemd-259 --help
+TP_SYSTEMD_RUN --path-property 1 systemd-259 --help
+TP_SYSTEMD_RUN --socket-property 1 systemd-259 --help
+TP_SYSTEMD_RUN --on-active 1 systemd-259 --help
+TP_SYSTEMD_RUN --on-boot 1 systemd-259 --help
+TP_SYSTEMD_RUN --on-startup 1 systemd-259 --help
+TP_SYSTEMD_RUN --on-unit-active 1 systemd-259 --help
+TP_SYSTEMD_RUN --on-unit-inactive 1 systemd-259 --help
+TP_SYSTEMD_RUN --on-calendar 1 systemd-259 --help
+TP_SYSTEMD_RUN --on-timezone-change 0 systemd-259 --help
+TP_SYSTEMD_RUN --on-clock-change 0 systemd-259 --help
+TP_SYSTEMD_RUN --timer-property 1 systemd-259 --help
+TP_SYSTEMD_RUN -C 1 systemd-259 --help
+TP_SYSTEMD_RUN --capsule 1 systemd-259 --help
+TP_SETSID -c 0 util-linux-2.41.3 --help
+TP_SETSID --ctty 0 util-linux-2.41.3 --help
+TP_SETSID -f 0 util-linux-2.41.3 --help
+TP_SETSID --fork 0 util-linux-2.41.3 --help
+TP_SETSID -w 0 util-linux-2.41.3 --help
+TP_SETSID --wait 0 util-linux-2.41.3 --help
+TP_SETSID -h 0 util-linux-2.41.3 --help
+TP_SETSID --help 0 util-linux-2.41.3 --help
+TP_SETSID -V 0 util-linux-2.41.3 --help
+TP_SETSID --version 0 util-linux-2.41.3 --help
+TP_SUDO -A 0 sudo-rs-0.2.13 --help, sudo-1.9 --help
+TP_SUDO --askpass 0 sudo-rs-0.2.13 --help, sudo-1.9 --help
+TP_SUDO -a 1 sudo-rs-0.2.13 --help, sudo-1.9 --help
+TP_SUDO --auth-type 1 sudo-rs-0.2.13 --help, sudo-1.9 --help
+TP_SUDO -b 0 sudo-rs-0.2.13 --help, sudo-1.9 --help
+TP_SUDO --background 0 sudo-rs-0.2.13 --help, sudo-1.9 --help
+TP_SUDO -B 0 sudo-rs-0.2.13 --help, sudo-1.9 --help
+TP_SUDO --bell 0 sudo-rs-0.2.13 --help, sudo-1.9 --help
+TP_SUDO -C 1 sudo-rs-0.2.13 --help, sudo-1.9 --help
+TP_SUDO --close-from 1 sudo-rs-0.2.13 --help, sudo-1.9 --help
+TP_SUDO -c 1 sudo-rs-0.2.13 --help, sudo-1.9 --help
+TP_SUDO --login-class 1 sudo-rs-0.2.13 --help, sudo-1.9 --help
+TP_SUDO -D 1 sudo-rs-0.2.13 --help, sudo-1.9 --help
+TP_SUDO --chdir 1 sudo-rs-0.2.13 --help, sudo-1.9 --help
+TP_SUDO -E 0 sudo-rs-0.2.13 --help, sudo-1.9 --help
+TP_SUDO --preserve-env 0 sudo-rs-0.2.13 --help, sudo-1.9 --help
+TP_SUDO -e 0 sudo-rs-0.2.13 --help, sudo-1.9 --help
+TP_SUDO --edit 0 sudo-rs-0.2.13 --help, sudo-1.9 --help
+TP_SUDO -g 1 sudo-rs-0.2.13 --help, sudo-1.9 --help
+TP_SUDO --group 1 sudo-rs-0.2.13 --help, sudo-1.9 --help
+TP_SUDO -H 0 sudo-rs-0.2.13 --help, sudo-1.9 --help
+TP_SUDO --set-home 0 sudo-rs-0.2.13 --help, sudo-1.9 --help
+TP_SUDO -h u sudo-rs-0.2.13 --help, sudo-1.9 --help
+TP_SUDO --help 0 sudo-rs-0.2.13 --help, sudo-1.9 --help
+TP_SUDO --host 1 sudo-rs-0.2.13 --help, sudo-1.9 --help
+TP_SUDO -i 0 sudo-rs-0.2.13 --help, sudo-1.9 --help
+TP_SUDO --login 0 sudo-rs-0.2.13 --help, sudo-1.9 --help
+TP_SUDO -K 0 sudo-rs-0.2.13 --help, sudo-1.9 --help
+TP_SUDO --remove-timestamp 0 sudo-rs-0.2.13 --help, sudo-1.9 --help
+TP_SUDO -k 0 sudo-rs-0.2.13 --help, sudo-1.9 --help
+TP_SUDO --reset-timestamp 0 sudo-rs-0.2.13 --help, sudo-1.9 --help
+TP_SUDO -l 0 sudo-rs-0.2.13 --help, sudo-1.9 --help
+TP_SUDO --list 0 sudo-rs-0.2.13 --help, sudo-1.9 --help
+TP_SUDO -N 0 sudo-rs-0.2.13 --help, sudo-1.9 --help
+TP_SUDO --no-update 0 sudo-rs-0.2.13 --help, sudo-1.9 --help
+TP_SUDO -n 0 sudo-rs-0.2.13 --help, sudo-1.9 --help
+TP_SUDO --non-interactive 0 sudo-rs-0.2.13 --help, sudo-1.9 --help
+TP_SUDO -P 0 sudo-rs-0.2.13 --help, sudo-1.9 --help
+TP_SUDO --preserve-groups 0 sudo-rs-0.2.13 --help, sudo-1.9 --help
+TP_SUDO -p 1 sudo-rs-0.2.13 --help, sudo-1.9 --help
+TP_SUDO --prompt 1 sudo-rs-0.2.13 --help, sudo-1.9 --help
+TP_SUDO -R 1 sudo-rs-0.2.13 --help, sudo-1.9 --help
+TP_SUDO --chroot 1 sudo-rs-0.2.13 --help, sudo-1.9 --help
+TP_SUDO -r 1 sudo-rs-0.2.13 --help, sudo-1.9 --help
+TP_SUDO --role 1 sudo-rs-0.2.13 --help, sudo-1.9 --help
+TP_SUDO -S 0 sudo-rs-0.2.13 --help, sudo-1.9 --help
+TP_SUDO --stdin 0 sudo-rs-0.2.13 --help, sudo-1.9 --help
+TP_SUDO -s 0 sudo-rs-0.2.13 --help, sudo-1.9 --help
+TP_SUDO --shell 0 sudo-rs-0.2.13 --help, sudo-1.9 --help
+TP_SUDO -t 1 sudo-rs-0.2.13 --help, sudo-1.9 --help
+TP_SUDO --type 1 sudo-rs-0.2.13 --help, sudo-1.9 --help
+TP_SUDO -T 1 sudo-rs-0.2.13 --help, sudo-1.9 --help
+TP_SUDO --command-timeout 1 sudo-rs-0.2.13 --help, sudo-1.9 --help
+TP_SUDO -U 1 sudo-rs-0.2.13 --help, sudo-1.9 --help
+TP_SUDO --other-user 1 sudo-rs-0.2.13 --help, sudo-1.9 --help
+TP_SUDO -u 1 sudo-rs-0.2.13 --help, sudo-1.9 --help
+TP_SUDO --user 1 sudo-rs-0.2.13 --help, sudo-1.9 --help
+TP_SUDO -V 0 sudo-rs-0.2.13 --help, sudo-1.9 --help
+TP_SUDO --version 0 sudo-rs-0.2.13 --help, sudo-1.9 --help
+TP_SUDO -v 0 sudo-rs-0.2.13 --help, sudo-1.9 --help
+TP_SUDO --validate 0 sudo-rs-0.2.13 --help, sudo-1.9 --help
+TP_DOAS -a 1 doas manual
+TP_DOAS -C 1 doas manual
+TP_DOAS -L 0 doas manual
+TP_DOAS -n 0 doas manual
+TP_DOAS -s 0 doas manual
+TP_DOAS -u 1 doas manual
+TP_TASKSET -a 0 util-linux-2.41.3 --help
+TP_TASKSET --all-tasks 0 util-linux-2.41.3 --help
+TP_TASKSET -p 0 util-linux-2.41.3 --help
+TP_TASKSET --pid 0 util-linux-2.41.3 --help
+TP_TASKSET -c 0 util-linux-2.41.3 --help
+TP_TASKSET --cpu-list 0 util-linux-2.41.3 --help
+TP_TASKSET -h 0 util-linux-2.41.3 --help
+TP_TASKSET --help 0 util-linux-2.41.3 --help
+TP_TASKSET -V 0 util-linux-2.41.3 --help
+TP_TASKSET --version 0 util-linux-2.41.3 --help
+TP_CHRT -b 0 util-linux-2.41.3 --help
+TP_CHRT --batch 0 util-linux-2.41.3 --help
+TP_CHRT -d 0 util-linux-2.41.3 --help
+TP_CHRT --deadline 0 util-linux-2.41.3 --help
+TP_CHRT -f 0 util-linux-2.41.3 --help
+TP_CHRT --fifo 0 util-linux-2.41.3 --help
+TP_CHRT -i 0 util-linux-2.41.3 --help
+TP_CHRT --idle 0 util-linux-2.41.3 --help
+TP_CHRT -o 0 util-linux-2.41.3 --help
+TP_CHRT --other 0 util-linux-2.41.3 --help
+TP_CHRT -r 0 util-linux-2.41.3 --help
+TP_CHRT --rr 0 util-linux-2.41.3 --help
+TP_CHRT -R 0 util-linux-2.41.3 --help
+TP_CHRT --reset-on-fork 0 util-linux-2.41.3 --help
+TP_CHRT -T 1 util-linux-2.41.3 --help
+TP_CHRT --sched-runtime 1 util-linux-2.41.3 --help
+TP_CHRT -P 1 util-linux-2.41.3 --help
+TP_CHRT --sched-period 1 util-linux-2.41.3 --help
+TP_CHRT -D 1 util-linux-2.41.3 --help
+TP_CHRT --sched-deadline 1 util-linux-2.41.3 --help
+TP_CHRT -a 0 util-linux-2.41.3 --help
+TP_CHRT --all-tasks 0 util-linux-2.41.3 --help
+TP_CHRT -m 0 util-linux-2.41.3 --help
+TP_CHRT --max 0 util-linux-2.41.3 --help
+TP_CHRT -p 0 util-linux-2.41.3 --help
+TP_CHRT --pid 0 util-linux-2.41.3 --help
+TP_CHRT -v 0 util-linux-2.41.3 --help
+TP_CHRT --verbose 0 util-linux-2.41.3 --help
+TP_CHRT -h 0 util-linux-2.41.3 --help
+TP_CHRT --help 0 util-linux-2.41.3 --help
+TP_CHRT -V 0 util-linux-2.41.3 --help
+TP_CHRT --version 0 util-linux-2.41.3 --help
+TP_XARGS -0 0 findutils-4.10.0 --help
+TP_XARGS --null 0 findutils-4.10.0 --help
+TP_XARGS -a 1 findutils-4.10.0 --help
+TP_XARGS --arg-file 1 findutils-4.10.0 --help
+TP_XARGS -d 1 findutils-4.10.0 --help
+TP_XARGS --delimiter 1 findutils-4.10.0 --help
+TP_XARGS -E 1 findutils-4.10.0 --help
+TP_XARGS -e o findutils-4.10.0 --help
+TP_XARGS --eof 0 findutils-4.10.0 --help
+TP_XARGS -I 1 findutils-4.10.0 --help
+TP_XARGS -i o findutils-4.10.0 --help
+TP_XARGS --replace 0 findutils-4.10.0 --help
+TP_XARGS -L 1 findutils-4.10.0 --help
+TP_XARGS --max-lines 0 findutils-4.10.0 run (the long form of -l; its --help lists it beside -L)
+TP_XARGS -l o findutils-4.10.0 --help
+TP_XARGS -n 1 findutils-4.10.0 --help
+TP_XARGS --max-args 1 findutils-4.10.0 --help
+TP_XARGS -o 0 findutils-4.10.0 --help
+TP_XARGS --open-tty 0 findutils-4.10.0 --help
+TP_XARGS -P 1 findutils-4.10.0 --help
+TP_XARGS --max-procs 1 findutils-4.10.0 --help
+TP_XARGS -p 0 findutils-4.10.0 --help
+TP_XARGS --interactive 0 findutils-4.10.0 --help
+TP_XARGS --process-slot-var 1 findutils-4.10.0 --help
+TP_XARGS -r 0 findutils-4.10.0 --help
+TP_XARGS --no-run-if-empty 0 findutils-4.10.0 --help
+TP_XARGS -s 1 findutils-4.10.0 --help
+TP_XARGS --max-chars 1 findutils-4.10.0 --help
+TP_XARGS --show-limits 0 findutils-4.10.0 --help
+TP_XARGS -t 0 findutils-4.10.0 --help
+TP_XARGS --verbose 0 findutils-4.10.0 --help
+TP_XARGS -x 0 findutils-4.10.0 --help
+TP_XARGS --exit 0 findutils-4.10.0 --help
+TP_XARGS --help 0 findutils-4.10.0 --help
+TP_XARGS --version 0 findutils-4.10.0 --help
+TP_FLOCK -s 0 util-linux-2.41.3 --help
+TP_FLOCK --shared 0 util-linux-2.41.3 --help
+TP_FLOCK -x 0 util-linux-2.41.3 --help
+TP_FLOCK --exclusive 0 util-linux-2.41.3 --help
+TP_FLOCK -u 0 util-linux-2.41.3 --help
+TP_FLOCK --unlock 0 util-linux-2.41.3 --help
+TP_FLOCK -n 0 util-linux-2.41.3 --help
+TP_FLOCK --nonblock 0 util-linux-2.41.3 --help
+TP_FLOCK -w 1 util-linux-2.41.3 --help
+TP_FLOCK --timeout 1 util-linux-2.41.3 --help
+TP_FLOCK --wait 1 util-linux-2.41.3 --help
+TP_FLOCK -E 1 util-linux-2.41.3 --help
+TP_FLOCK --conflict-exit-code 1 util-linux-2.41.3 --help
+TP_FLOCK -o 0 util-linux-2.41.3 --help
+TP_FLOCK --close 0 util-linux-2.41.3 --help
+TP_FLOCK -c u util-linux-2.41.3 --help
+TP_FLOCK --command u util-linux-2.41.3 --help
+TP_FLOCK -F 0 util-linux-2.41.3 --help
+TP_FLOCK --no-fork 0 util-linux-2.41.3 --help
+TP_FLOCK --fcntl 0 util-linux-2.41.3 --help
+TP_FLOCK --verbose 0 util-linux-2.41.3 --help
+TP_FLOCK -h 0 util-linux-2.41.3 --help
+TP_FLOCK --help 0 util-linux-2.41.3 --help
+TP_FLOCK -V 0 util-linux-2.41.3 --help
+TP_FLOCK --version 0 util-linux-2.41.3 --help
+TP_WATCH -b 0 procps-ng-4.0.4 --help
+TP_WATCH --beep 0 procps-ng-4.0.4 --help
+TP_WATCH -c 0 procps-ng-4.0.4 --help
+TP_WATCH --color 0 procps-ng-4.0.4 --help
+TP_WATCH -C 0 procps-ng-4.0.4 --help
+TP_WATCH --no-color 0 procps-ng-4.0.4 --help
+TP_WATCH -d o procps-ng-4.0.4 --help
+TP_WATCH --differences 0 procps-ng-4.0.4 --help
+TP_WATCH -e 0 procps-ng-4.0.4 --help
+TP_WATCH --errexit 0 procps-ng-4.0.4 --help
+TP_WATCH -g 0 procps-ng-4.0.4 --help
+TP_WATCH --chgexit 0 procps-ng-4.0.4 --help
+TP_WATCH -q 1 procps-ng-4.0.4 --help
+TP_WATCH --equexit 1 procps-ng-4.0.4 --help
+TP_WATCH -n 1 procps-ng-4.0.4 --help
+TP_WATCH --interval 1 procps-ng-4.0.4 --help
+TP_WATCH -p 0 procps-ng-4.0.4 --help
+TP_WATCH --precise 0 procps-ng-4.0.4 --help
+TP_WATCH -r 0 procps-ng-4.0.4 --help
+TP_WATCH --no-rerun 0 procps-ng-4.0.4 --help
+TP_WATCH -t 0 procps-ng-4.0.4 --help
+TP_WATCH --no-title 0 procps-ng-4.0.4 --help
+TP_WATCH -w 0 procps-ng-4.0.4 --help
+TP_WATCH --no-wrap 0 procps-ng-4.0.4 --help
+TP_WATCH -x 0 procps-ng-4.0.4 --help
+TP_WATCH --exec 0 procps-ng-4.0.4 --help
+TP_WATCH -h 0 procps-ng-4.0.4 --help
+TP_WATCH --help 0 procps-ng-4.0.4 --help
+TP_WATCH -v 0 procps-ng-4.0.4 --help
+TP_WATCH --version 0 procps-ng-4.0.4 --help
+TP_SCRIPT -I 1 util-linux-2.41.3 --help
+TP_SCRIPT --log-in 1 util-linux-2.41.3 --help
+TP_SCRIPT -O 1 util-linux-2.41.3 --help
+TP_SCRIPT --log-out 1 util-linux-2.41.3 --help
+TP_SCRIPT -B 1 util-linux-2.41.3 --help
+TP_SCRIPT --log-io 1 util-linux-2.41.3 --help
+TP_SCRIPT -T 1 util-linux-2.41.3 --help
+TP_SCRIPT --log-timing 1 util-linux-2.41.3 --help
+TP_SCRIPT -t o util-linux-2.41.3 --help
+TP_SCRIPT --timing 0 util-linux-2.41.3 --help
+TP_SCRIPT -m 1 util-linux-2.41.3 --help
+TP_SCRIPT --logging-format 1 util-linux-2.41.3 --help
+TP_SCRIPT -a 0 util-linux-2.41.3 --help
+TP_SCRIPT --append 0 util-linux-2.41.3 --help
+TP_SCRIPT -c c util-linux-2.41.3 --help
+TP_SCRIPT --command c util-linux-2.41.3 --help
+TP_SCRIPT -e 0 util-linux-2.41.3 --help
+TP_SCRIPT --return 0 util-linux-2.41.3 --help
+TP_SCRIPT -f 0 util-linux-2.41.3 --help
+TP_SCRIPT --flush 0 util-linux-2.41.3 --help
+TP_SCRIPT --force 0 util-linux-2.41.3 --help
+TP_SCRIPT -E 1 util-linux-2.41.3 --help
+TP_SCRIPT --echo 1 util-linux-2.41.3 --help
+TP_SCRIPT -o 1 util-linux-2.41.3 --help
+TP_SCRIPT --output-limit 1 util-linux-2.41.3 --help
+TP_SCRIPT -q 0 util-linux-2.41.3 --help
+TP_SCRIPT --quiet 0 util-linux-2.41.3 --help
+TP_SCRIPT -h 0 util-linux-2.41.3 --help
+TP_SCRIPT --help 0 util-linux-2.41.3 --help
+TP_SCRIPT -V 0 util-linux-2.41.3 --help
+TP_SCRIPT --version 0 util-linux-2.41.3 --help
+TP_COMMAND -p 0 bash-5.3.9 help command
+TP_COMMAND -v x bash-5.3.9 help command
+TP_COMMAND -V x bash-5.3.9 help command
+TP_EXEC -a 1 bash-5.3.9 help exec
+TP_EXEC -c 0 bash-5.3.9 help exec
+TP_EXEC -l 0 bash-5.3.9 help exec
+TP_TIME -p 0 bash-5.3.9 help time
+TP_NOHUP --help 0 coreutils-9.7 --help
+TP_NOHUP --version 0 coreutils-9.7 --help

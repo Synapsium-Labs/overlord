@@ -243,8 +243,10 @@ for (const line of CCRC_TEST_SRC.split('\n')) {
   for (const e of m[2]!.split(' ').filter((x) => x !== '')) got.push([e.slice(0, e.lastIndexOf(':')), e.slice(e.lastIndexOf(':') + 1)]);
   LISTS.set(m[1]!, got);
 }
-const SNAP = fs.readFileSync(path.join(FIX, 'arities.txt'), 'utf8').split('\n').filter((l) => l !== '' && !l.startsWith('#'))
+const SNAP_ALL = fs.readFileSync(path.join(FIX, 'arities.txt'), 'utf8').split('\n').filter((l) => l !== '' && !l.startsWith('#'))
   .map((l) => { const [list, o, a, ...by] = l.split(' '); return { list: list!, o: o!, a: a!, by: by.join(' ') }; });
+const SNAP = SNAP_ALL.filter((s) => !s.list.startsWith('TP_'));
+const SNAP_TP = SNAP_ALL.filter((s) => s.list.startsWith('TP_'));
 const MEASURED = new Map<string, Array<[string, string]>>();
 for (const { list, o, a } of SNAP.filter((s) => s.a !== 'never')) MEASURED.set(list, [...(MEASURED.get(list) ?? []), [o, a]]);
 const NEVER = SNAP.filter((s) => s.a === 'never');
@@ -264,6 +266,54 @@ describe('the option lists are the measured snapshot (arities.txt)', () => {
   it('no option the snapshot marks never-listed is in its list', () => {
     expect(NEVER.filter(({ list, o }) => (LISTS.get(list) ?? []).some(([e]) => e === o)).map(({ list, o }) => `${list} ${o}`)).toEqual([]);
   });
+});
+// THE PREFIX TABLES (review 5995 F1, F3). The test arm's reader steps over a prefix's options by `ccrc-test`'s TP_ tables,
+// and a wrong arity there turns a value into the command word or a command word into a value (`xargs --max-lines`, which
+// takes no separate value, read as taking one, cleared `xargs --max-lines <runner> run`). So the tables are in the
+// snapshot too, one line per entry with what it was measured against, checked equal to the source; and each line is
+// read through `--classify-shell` on a line its arity decides (the prefix family): a value-taking entry is given a value
+// before a one-word runner, a no-value entry none, so either change reads the runner differently.
+const TP_TABLE = /^TP_([A-Z_]+)='([^']*)'/gm;
+const TP_TABLES = new Map<string, Array<[string, string]>>();
+for (const m of CCRC_TEST_SRC.matchAll(TP_TABLE)) {
+  TP_TABLES.set(`TP_${m[1]!}`, m[2]!.split(/\s+/).filter((x) => x !== '').map((e) => [e.slice(0, e.lastIndexOf(':')), e.slice(e.lastIndexOf(':') + 1)]));
+}
+const TP_MEASURED = new Map<string, Array<[string, string]>>();
+for (const { list, o, a } of SNAP_TP) TP_MEASURED.set(list, [...(TP_MEASURED.get(list) ?? []), [o, a]]);
+const TP_WORD: Record<string, string> = { TP_SYSTEMD_RUN: 'systemd-run' };
+const TP_POSITIONAL: Record<string, string> = { TP_TIMEOUT: ' 5', TP_TASKSET: ' 1', TP_CHRT: ' 1', TP_FLOCK: ' f' };
+/** The line an entry's arity decides, and what `--classify-shell` answers for it. */
+const prefixLine = (table: string, o: string, a: string): [string, string] => {
+  const p = TP_WORD[table] ?? table.slice(3).toLowerCase();
+  const opt = o === '-#' ? '-5' : o;
+  if (table === 'TP_SCRIPT') {   // its options stand either side of its file, and `-c` runs a string
+    if (a === 'c') return [`script ${opt} 'vitest run'`, 'heavy'];
+    return [`script ${opt} -c 'vitest run'`, a === '1' ? 'light' : 'heavy'];
+  }
+  const pos = TP_POSITIONAL[table] ?? '';
+  const heavy = table === 'TP_SYSTEMD_RUN' ? 'wrapped' : 'heavy';
+  if (a === 'x') return [`${p} ${opt} vitest run`, 'light'];
+  if (a === '1' || a === 'u') return [`${p} ${opt} v${pos} vitest run`, heavy];
+  return [`${p} ${opt}${pos} vitest run`, heavy];
+};
+describe('the prefix tables are the measured snapshot, and each entry reads as its arity says (the prefix family)', () => {
+  it('every table-shaped line of ccrc-test is one the reader takes, and each snapshot line is well formed', () => {
+    const shaped = CCRC_TEST_SRC.split('\n').filter((l) => /^TP_[A-Z_]+=/.test(l) && !/^TP_[A-Z_]+="\$/.test(l));
+    expect(shaped.length).toBe(TP_TABLES.size);
+    expect(TP_TABLES.size).toBeGreaterThan(15);
+    expect(SNAP_TP.filter((s) => !/^TP_[A-Z_]+$/.test(s.list) || !/^-/.test(s.o) || !['0', '1', 'o', 'x', 'u', 'c'].includes(s.a) || s.by === ''))
+      .toEqual([]);
+  });
+  it('the tables hold exactly the measured entries, at their measured arities', () => {
+    expect(entries(TP_TABLES)).toEqual(entries(TP_MEASURED));
+  });
+  it('each entry reads as its measured arity says', () => {
+    const rows = SNAP_TP.map(({ list, o, a }) => [`${list} ${o}:${a}`, ...prefixLine(list, o, a)] as const);
+    expect(rows.length).toBeGreaterThan(300);
+    const got = rows.map(([, line]) => spawnSync('bash', [CCRC_TEST, '--classify-shell', '--', line], { encoding: 'utf8', env: { ...process.env, HOME: home } }).stdout.trim());
+    expect(rows.map(([e, line, want], i) => [e, line, want, got[i]] as const).filter(([, , want, g]) => g !== want)
+      .map(([e, line, want, g]) => `${e}: want ${want}, got ${g}: ${line}`)).toEqual([]);
+  }, 600_000);
 });
 /** Each list's command words, and the option that carries a message (`''` for a search tool, whose pattern it hides).
  * gh's opens a draft: a child's hook refuses any other `gh pr create` by its own rule (D-8997), before this one. */

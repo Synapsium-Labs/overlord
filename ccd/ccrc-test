@@ -298,7 +298,8 @@ TP_TASKSET=' -a:0 --all-tasks:0 -p:0 --pid:0 -c:0 --cpu-list:0 -h:0 --help:0 -V:
 TP_CHRT=' -b:0 --batch:0 -d:0 --deadline:0 -f:0 --fifo:0 -i:0 --idle:0 -o:0 --other:0 -r:0 --rr:0 -R:0 --reset-on-fork:0
   -T:1 --sched-runtime:1 -P:1 --sched-period:1 -D:1 --sched-deadline:1 -a:0 --all-tasks:0 -m:0 --max:0 -p:0 --pid:0 -v:0
   --verbose:0 -h:0 --help:0 -V:0 --version:0 '
-TP_XARGS=' -0:0 --null:0 -a:1 --arg-file:1 -d:1 --delimiter:1 -E:1 -e:o --eof:0 -I:1 -i:o --replace:0 -L:1 --max-lines:1
+# xargs's `--max-lines` is the long form of `-l`, whose value is glued only, though its `--help` lists it beside `-L`.
+TP_XARGS=' -0:0 --null:0 -a:1 --arg-file:1 -d:1 --delimiter:1 -E:1 -e:o --eof:0 -I:1 -i:o --replace:0 -L:1 --max-lines:0
   -l:o -n:1 --max-args:1 -o:0 --open-tty:0 -P:1 --max-procs:1 -p:0 --interactive:0 --process-slot-var:1 -r:0
   --no-run-if-empty:0 -s:1 --max-chars:1 --show-limits:0 -t:0 --verbose:0 -x:0 --exit:0 --help:0 --version:0 '
 # Before its lock file, flock's `-c` is no option of its own; after it, `-c` and `--command` run a string (below).
@@ -793,18 +794,21 @@ _tquiet() {   # <command> [<arg>...] -> 0 when the strict policy clears it: it r
 # at the head. So `'LANG=./x' <<EOF` runs `./x` in the directory `LANG=.` on the body, and so do `command LANG=./x cat` and
 # `nohup LANG=./x cat`, where the word after `command` or `nohup` is the command word whatever its shape. Given the words
 # `_tstrip` stepped over, each opened by its quoted bit (`_tsegments … q`), `_thead` answers 1 when one of those is in
-# fact the command word, and `_tinert` refuses. `env` reads the assignments after it itself, quoted or not.
+# fact the command word, and `_tinert` refuses. `env` reads the assignments after it itself, quoted or not. After an
+# assignment bash reads no reserved word (`LANG=C if cat <<EOF` runs a program named `if`), so one there refuses too
+# (review 5995 F2): this reader does not model when bash reads each word, it refuses where it might not be the one bash reads.
 _thead() {   # <bit><word>... -> 0 when bash reads each assignment and reserved word among them as one; 1 otherwise
-  local e w a=1 env=0
+  local e w a=1 r=1 env=0
   for e in "$@"; do
     w="${e:1}"
     if [[ "$w" =~ ^[A-Za-z_][A-Za-z0-9_]*\+?= ]]; then
       ((env)) && continue
       [ "${e:0:1}" = 0 ] && ((a)) || return 1
+      r=0   # no reserved word after an assignment
       continue
     fi
     case "$w" in
-      '!'|'{'|'}'|then|do|else|elif|if|while|until|time) [ "${e:0:1}" = 0 ] && ((a)) || return 1; continue ;;
+      '!'|'{'|'}'|then|do|else|elif|if|while|until|time) [ "${e:0:1}" = 0 ] && ((a && r)) || return 1; continue ;;
     esac
     a=0   # a prefix that runs the rest (`command`, `nohup`, `env`, …), or one of its options or values
     case "${w##*/}" in env) env=1 ;; -*) ;; *) env=0 ;; esac
@@ -829,9 +833,13 @@ _tinert() {   # <string with its marks> <1 when a pipe is on it> -> 0 when no co
     if [ ${#ws[@]} -eq 0 ]; then strict=1; continue; fi   # only a mark: `( … ) <<EOF`
     _tstrip "${ws[@]}"
     [ "$TSU" = 0 ] || return 1   # a prefix option no table names: where its command starts is not known
-    # The words before the command word (all of them, when a string runner was rewritten to `sh -c`).
+    # The words before the command word. When a string runner was rewritten to `sh -c <string>`, TW can hold more words
+    # than the line, and only then, when the count difference is negative, are all of the line's words read instead.
     k=$((${#hb[@]} - ${#TW[@]})); ((k >= 0)) || k=${#hb[@]}
     _thead "${hb[@]:0:k}" || return 1
+    # `fi` and `done` close a body only unquoted at the head; quoted, escaped (`'fi'`, `\done`) or after any other word
+    # (`LANG=C fi`, `command fi`, `nohup done`), bash runs a program by that name on it (review 5995 F2), so refuse.
+    case "${TW[0]:-}" in fi|done) ((k == 0)) && [ "${hb[0]:0:1}" = 0 ] || return 1 ;; esac
     if [ ${#TW[@]} -eq 0 ]; then
       for w in "${ws[@]}"; do
         if [[ "$w" =~ ^[A-Za-z_][A-Za-z0-9_]*= ]]; then
@@ -1017,20 +1025,21 @@ _targs_none() {   # <index> -> 0 when no word of the command from that index is 
   for ((k = $1; k < ${#TA_W[@]}; k++)); do [ "${TA_K[k]}" != q ] || return 1; done
 }
 _targs_cmd() {   # TA_W, TA_S, TA_K (one command's words, starts, kinds) -> TA_M: the words to mask; 1 refuses the mask
-  local i=0 n=${#TA_W[@]} p w d k s t c perm=1 dd=0 gotp=0 g1="" g2="" a=1
+  local i=0 n=${#TA_W[@]} p w d k s t c perm=1 dd=0 gotp=0 g1="" g2="" a=1 r=1
   local -a ops=() gw=() gi=()
   TA_M=()
   # The words here keep their quotes, so `'LANG=x'` and `\{` are command words, as bash reads them; and an assignment or
   # a reserved word is one only at the head, or after a reserved word: after `command`, `builtin` or `nohup` the next
-  # word is the command word whatever its shape (review 5986 F1, as `_thead` reads it for a body).
+  # word is the command word whatever its shape (review 5986 F1, as `_thead` reads it for a body), and after an
+  # assignment no reserved word is one (`LANG=C ! echo 'x'` runs a program named `!`; review 5995 F2).
   while ((i < n)); do
     [ "${TA_K[i]}" = w ] || break
     w="${TA_W[i]}"
     case "$w" in
-      '!'|'{'|'}'|then|do|else|elif|if|while|until|time) ((a)) || break; i=$((i + 1)); continue ;;
+      '!'|'{'|'}'|then|do|else|elif|if|while|until|time) ((a && r)) || break; i=$((i + 1)); continue ;;
       command|builtin|nohup) a=0; i=$((i + 1)); continue ;;
     esac
-    ((a)) && [[ "$w" =~ $TQUIET_ASSIGN ]] && { i=$((i + 1)); continue; }
+    ((a)) && [[ "$w" =~ $TQUIET_ASSIGN ]] && { r=0; i=$((i + 1)); continue; }
     break
   done
   ((i < n)) && [ "${TA_K[i]}" = w ] || return 0
