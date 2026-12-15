@@ -74,7 +74,8 @@ describe('autoStartRowRead over migration 156 (Task 7)', () => {
     const file = path.join(dir, 'coord.db');
     copyFileSync(template, file);
     const first = openCoordDb(file);
-    // Undo newest first, so the reopen replays 156 through 175. Undo 175's gate item link (Kit wave 16) first.
+    // Undo newest first, so the reopen replays 156 through 176. Undo 176's admission wake evidence (Task 6n) first, then 175's gate item link (Kit wave 16).
+    first.exec('DROP TABLE admission_wake_mail;');
     first.exec('DROP INDEX flow_outcomes_gate_item; ALTER TABLE flow_outcomes DROP COLUMN gateItemId;');
     // Then 174's three tables (coordinator unattended work U1-5; its
     // `stall-unattended` row is an INSERT OR IGNORE and may stay), then 172's plan act record (M1-3), then 171's stop latch

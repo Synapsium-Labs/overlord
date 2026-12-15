@@ -9,9 +9,11 @@ does not reopen the Programme Mail reader.
 ## 1. What landed
 
 - **The admission arm of the observation writer checks identity.** `ObservationPredicate`'s `admission` member now carries
-  `claimedBy` and `program` beside `refusedAt`, and `CoordStore.insertObservation`'s one statement that reads the run also
-  requires `claimedBy = ?` (the exact candidate claimant; `claimedBy <> ''` stays) and `program = ?`. A candidate that went stale in
-  either is `run-gone` before the duplicate check, so the duplicate arm can no longer stamp on a stale identity. No second read.
+  `claimedBy` and `program` beside `refusedAt`. `CoordStore.insertObservation` reads the run by id under the D-6095 predicate as
+  before (`claimedBy <> ''` stays), now also selecting its `claimedBy` and `program`, and keeps it only when both are exactly the
+  candidate's (`admissionCandidateMatches`, a compare-and-set of that one row; section 4a says why it is not a SQL clause). A
+  candidate that went stale in either is `run-gone` before the duplicate check, so the duplicate arm can no longer stamp on a
+  stale identity. No second read.
 - **A new table, migration slot 176** in `server/src/coord/schema.ts`: `admission_wake_mail (mailId INTEGER PRIMARY KEY
   REFERENCES mail(id), runId INTEGER NOT NULL REFERENCES runs(id), program TEXT NOT NULL, eventId INTEGER NOT NULL)`. One table, no
   seed row, no CHECK. An older build opening a file at this version takes `db.ts` rule 3 and never names it. Its banner carries the
@@ -60,6 +62,7 @@ red; restored: green.
 | Mutant | Cases that went red | Before / after |
 |---|---|---|
 | (a) delete `AND claimedBy = ? AND program = ?` from the admission arm in `store.ts` | the four stale-candidate cases for a changed claimant and a wrong programme (unobserved: a notice was queued; observed: answered `duplicate`) | 0 red / 4 red of 23 |
+| (a') after section 4a's change: make `admissionCandidateMatches`' comparison `if (false)` | the same four cases | 0 red / 4 red of 25 |
 | (b) delete the `insertAdmissionWakeMail` call and its guard in `admissionWakeTx.ts` | the new-wake, request-linked and send-back cases, five fault cases, the non-matching-block case, and the older-writer case that expects an existing evidence row | 0 red / 10 red of 29 |
 
 ## 4. Verification (measured)
@@ -78,6 +81,24 @@ Every run went through `ccrc test --`, from `server/`, in the foreground.
 - `coord-db.test.ts`: the two `toBe(175)` pins of `COORD_SCHEMA_VERSION` and `MIGRATIONS.length` moved to 176, each with one added
   `MIGRATIONS[175]` line in the existing list style. The Kit slot pin (`expect(SLOT).toBe(175)`) is unchanged.
 
+## 4a. The first fast run was red (measured), and the fix
+
+The pull request's first fast run, on the first pushed head, failed in four server shards. These tests were not in the local runs:
+
+- **The run/session census** (`run-session-census.test.ts`) read `claimedBy = ?` in the admission SQL as a site that decides a
+  binding by hand, and counted `insertObservation` as a fifth store binding reader (ceiling four). The identity check is now a
+  compare-and-set of the one row read by id (`admissionCandidateMatches`, section 1), and `runSessionCensus.ts`'s
+  `NOT_BINDING_SITES` names that comparison with its reason, beside `closeRun`'s. The readers are back to the pinned four.
+  Behaviour is unchanged (mutant a').
+- **Four migration-rewind tests** (`run-close-switch`, `limit-samples-store`, `overlord-autostart-store`,
+  `overlord-consent-store`) build a database at the newest version, undo migrations by hand, newest first, and reopen. Each met
+  `table admission_wake_mail already exists`, and `limit-samples-store` pins its slot's distance from the newest
+  (`COORD_SCHEMA_VERSION - 50`). Each chain now drops `admission_wake_mail` first, and the pin is `- 51`. Those files were held by
+  Kit wave 17's worker, who agreed to the exact diff. Its own migration adds a line in the same four chains: whoever lands
+  second adds its line above the other's and moves the pin once more.
+
+After the fix, the four files, the census, `coord-db` and the admission-wake files pass together (10 files, 364 tests).
+
 ## 5. Departures from the brief (none from the plan)
 
 - **Census scan (a departure from the brief, not the plan).** The plan asks only for a writer census under
@@ -93,7 +114,7 @@ Every run went through `ccrc test --`, from `server/`, in the foreground.
   with a control case where the same pass over a refused run does write its evidence row.
 - **No `mutation-run.py`** (section 3), for the reason given there.
 - **Nothing else.** The mail helper, the delivery schema, `ports.ts` (the controller's word), `watch.ts` and
-  `migration-slots.test.ts` are untouched.
+  `migration-slots.test.ts` are untouched. Section 4a's test edits answer the first fast run; they change no behaviour.
 
 ## 6. For the reviewer
 
