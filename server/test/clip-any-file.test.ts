@@ -166,6 +166,20 @@ describe('the limits that remain', () => {
     await app.close();
   });
 
+  // This case and the next read as a pair, "four accepted, five refused": a guard drawn at the wrong side of the limit
+  // (`>=` for `>`) refuses the fourth file, which only this case sees.
+  it(`accepts a message naming four files (exactly the limit), whatever their type: four accepted, five refused`, async () => {
+    expect(CLIP_MAX_PER_MESSAGE).toBe(4);
+    const { app } = await makeApp();
+    const paths: string[] = [];
+    for (let i = 0; i < CLIP_MAX_PER_MESSAGE; i++) paths.push(((await upload(app, `f${String(i)}.zip`)).json().clip as Clip).path);
+    expect(paths).toHaveLength(CLIP_MAX_PER_MESSAGE);
+    const res = await app.inject({ method: 'POST', url: `/api/sessions/${ID}/prompt`, payload: { text: 'hi', attachments: paths } });
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toEqual({ ok: true });
+    await app.close();
+  });
+
   it(`refuses a message naming a fifth file, whatever its type`, async () => {
     expect(CLIP_MAX_PER_MESSAGE).toBe(4);
     const { app } = await makeApp();

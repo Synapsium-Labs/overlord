@@ -122,6 +122,10 @@ describe('the limits have one definition', () => {
   // Review 6013 F2: a second spelling need not be a binding. The two route guards are read from the parse census: each
   // handler reads its shared limit, and no comparison in either has a numeric constant (`4`, `12 << 20`, `12582912`,
   // `12 * 1024 * 1024`) on one side; only 0 and 1, an emptiness or a single-item check, are not limits.
+  // Review 6021 (Task 6m) found two one-edit spellings that guard missed, and this case now flags both: a number INSIDE
+  // an operand or a binding's initialiser (`Math.min(CLIP_MAX_BYTES, 8 * 1024 * 1024)`, `const cap = Math.min(…, 3)`),
+  // not only an operand that is wholly a number; and a handler-local binding named as a shared limit
+  // (`const CLIP_MAX_BYTES = 8 * 1024 * 1024`), which the comparison then reads in place of the import.
   it('the upload and prompt routes compare against the shared limits, never a number of their own', () => {
     const parsed = parsedFile('server/src/server.ts');
     const sf = ts.createSourceFile(parsed.path, parsed.text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
@@ -158,17 +162,44 @@ describe('the limits have one definition', () => {
       const span = call!.argSpans[call!.argSpans.length - 1]!;
       return { route, span, from: lineAt(span.start), to: lineAt(span.end) };
     });
+    const handlerAt = (start: number, end: number) => handlers.find((x) => start >= x.span.start && end <= x.span.end);
+    /** Every MAXIMAL constant sub-expression of `n` whose value is not 0 or 1, as source text and value: the whole
+     *  operand when it is one (`4`, `12 * 1024 * 1024`), and the part of a larger one (`8 * 1024 * 1024` inside
+     *  `Math.min(CLIP_MAX_BYTES, 8 * 1024 * 1024)`). `constant` answers `null` for any node with a name in it. */
+    const limitConstants = (n: ts.Node): string[] => {
+      const v = constant(n as ts.Expression);
+      if (v !== null) return v === 0 || v === 1 ? [] : [`${n.getText(sf)} (${String(v)})`];
+      const found: string[] = [];
+      ts.forEachChild(n, (c) => { found.push(...limitConstants(c)); });   // a callback answering a value would stop the walk
+      return found;
+    };
     const literalLimits: string[] = [];
+    const shadows: string[] = [];
     const walk = (n: ts.Node): void => {
-      if (ts.isBinaryExpression(n) && COMPARE.has(n.operatorToken.kind)) {
-        const h = handlers.find((x) => n.getStart(sf) >= x.span.start && n.getEnd() <= x.span.end);
-        const v = [constant(n.left), constant(n.right)].find((x) => x !== null && x !== 0 && x !== 1);
-        if (h && v !== undefined) literalLimits.push(`${h.route}: ${n.getText(sf)}`);
+      const h = handlerAt(n.getStart(sf), n.getEnd());
+      if (h && ts.isBinaryExpression(n) && COMPARE.has(n.operatorToken.kind)) {
+        // A number anywhere in either operand, not only an operand that is wholly a number.
+        for (const c of [...limitConstants(n.left), ...limitConstants(n.right)]) literalLimits.push(`${h.route}: ${n.getText(sf)} has ${c}`);
+      }
+      if (h && ts.isVariableDeclaration(n) && n.initializer) {
+        // A binding that carries a number (`const cap = Math.min(CLIP_MAX_BYTES, 3)`) is a limit of its own.
+        for (const c of limitConstants(n.initializer)) literalLimits.push(`${h.route}: ${n.getText(sf)} binds ${c}`);
+      }
+      // A destructured name or a parameter is a binding the census does not list.
+      if (h && (ts.isBindingElement(n) || ts.isParameter(n)) && ts.isIdentifier(n.name) && /^CLIP_MAX_/.test(n.name.text)) {
+        shadows.push(`${h.route}: ${n.getText(sf)}`);
       }
       ts.forEachChild(n, walk);
     };
     walk(sf);
+    // Shape one: a function-local binding of a shared limit's name (`const CLIP_MAX_BYTES = 8 * 1024 * 1024`) is a
+    // shadow, whatever it is set to. The census lists every `const|let|var` with its start offset.
+    for (const b of parsed.bindings) {
+      const h = handlerAt(b.start, b.end);
+      if (h && /^CLIP_MAX_/.test(b.name)) shadows.push(`${h.route}: ${b.name} = ${b.init}`);
+    }
     expect(literalLimits).toEqual([]);
+    expect(shadows).toEqual([]);
     const uses = identifierReferences(parsed.text, parsed.path, new Set(['CLIP_MAX_BYTES', 'CLIP_MAX_PER_MESSAGE']))
       .filter((r) => r.role !== 'import');
     const inRoute = (route: string, name: string): boolean => {
