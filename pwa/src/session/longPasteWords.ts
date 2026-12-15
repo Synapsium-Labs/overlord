@@ -13,6 +13,10 @@ export const pasteName = (n: number): string => `Pasted text #${String(n)}`;
 /** The chip row's line while the pasted texts are being saved and Send is held. */
 export const PASTE_SAVING_TEXT = 'Saving pasted text…';
 
+/** What the composer says when a save finished but the draft was no longer the one the Send tap saw (a cut of a selected
+ *  chip, the slash menu's pick, an extension or an autofill changed it meanwhile): nothing was sent, and why. */
+export const PASTE_DRAFT_MOVED_TEXT = 'The draft changed while the pasted text was saving, so nothing was sent.';
+
 /** The two acts of a chip whose save failed (the row's lower-case act words, as `expand` and `dismiss` are). */
 export const PASTE_RETRY_WORD = 'retry';
 export const PASTE_TYPED_WORD = 'send as typed text';

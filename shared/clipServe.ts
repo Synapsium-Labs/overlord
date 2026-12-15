@@ -16,9 +16,14 @@
  * inline type that is more than a picture or text is `application/pdf`: a PDF
  * is served inline, as on main, and opens in the browser's own viewer. The
  * route also sends `nosniff`, so a browser cannot promote one of these to
- * HTML on its own. A sandbox policy and a download disposition on the reply
- * are a recorded follow-up (review 3647), in this wave's task note,
- * `docs/superpowers/programs/desktop-polish/attach-any-file.md`.
+ * HTML on its own, and a sandbox policy and a disposition (`inline` for a row
+ * here, `attachment` for anything else), decided in `clipServeHeaders`
+ * (`server/src/clip.ts`; attach-hardening, wave 246).
+ *
+ * The text rows declare UTF-8. Measured 2026-12-15 in Chromium 153: a text
+ * type with no charset is decoded as windows-1252, so non-Latin text in an
+ * attached file showed wrongly in the opened tab. `application/json` is UTF-8
+ * by definition and measured correct without one; the binary rows take none.
  *
  * A NULL-PROTOTYPE table, frozen. The route reads it as `CLIP_MIME[ext]`, and
  * now that any extension of the admitted shape is stored, `constructor` is
@@ -29,8 +34,8 @@ export const CLIP_MIME: Readonly<Record<string, string>> = Object.freeze(Object.
   Object.create(null) as Record<string, string>,
   {
     png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', webp: 'image/webp',
-    md: 'text/markdown', txt: 'text/plain', log: 'text/plain',
-    csv: 'text/csv', tsv: 'text/tab-separated-values', json: 'application/json',
-    yaml: 'text/yaml', yml: 'text/yaml', rtf: 'application/rtf', pdf: 'application/pdf',
+    md: 'text/markdown; charset=utf-8', txt: 'text/plain; charset=utf-8', log: 'text/plain; charset=utf-8',
+    csv: 'text/csv; charset=utf-8', tsv: 'text/tab-separated-values; charset=utf-8', json: 'application/json',
+    yaml: 'text/yaml; charset=utf-8', yml: 'text/yaml; charset=utf-8', rtf: 'application/rtf', pdf: 'application/pdf',
   },
 ));

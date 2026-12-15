@@ -4,7 +4,7 @@
 import type {
   AskRefuseCode, InterruptRefusal, MoveSkipWhy, QuestionDoorRefusal, RunRouteRefuseCode, SetAccountPoolsRefuseCode, UpdateRouteError,
 } from '../../../shared/api';
-import { ARCHIVE_REFUSALS, type ArchiveRefusal } from '../../../shared/api';
+import { ARCHIVE_REFUSALS, CLIP_MAX_BYTES, type ArchiveRefusal } from '../../../shared/api';
 import { SWAP_REFUSALS, TESTBOX_ADMIN_ROUTE_REFUSALS, TESTBOX_PARITY_REQUIRED_SENTENCE, type SwapRefusal, type TestboxAdminRouteRefusal } from '../../../shared/api';
 import { TESTBOX_ADMIN_CODE_SENTENCE, readTestboxBusyHolder } from '../../../shared/testbox-admin';
 import type { LinkingRefusal } from '../../../shared/linking';
@@ -133,12 +133,17 @@ const SUBMIT_ERROR_TEXT: Record<string, string> = {
 
 export const submitErrorText = (code: string): string => SUBMIT_ERROR_TEXT[code] ?? code;
 
+/** The per-file attachment limit as the words say it ("12 MB"): the ONE place
+ *  `CLIP_MAX_BYTES` becomes megabytes, read by the table below and by the
+ *  composer's own size refusals (`session/useAttachImage.ts`). */
+export const CLIP_LIMIT_MB_WORDS = `${String(CLIP_MAX_BYTES / (1024 * 1024))} MB`;
+
 /** Upload failures the server names by code. Same reason as SEND_ERROR_TEXT,
  *  sharper consequence: a failed chip's only affordance is retry, and for a 413
  *  retry can never succeed — so the chip has to say what went wrong, in words
  *  that imply what to do instead. */
 const UPLOAD_ERROR_TEXT: Record<string, string> = {
-  'too-large': 'That file is too large — 12 MB is the limit.',
+  'too-large': `That file is too large — ${CLIP_LIMIT_MB_WORDS} is the limit.`,
   // Any file is admitted (2026-11-24): the server refuses only a name with no
   // extension of the admitted shape. The composer gives every name such an
   // extension before upload (a declared picture's, or `.noext`), reading its

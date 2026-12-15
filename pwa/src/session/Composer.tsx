@@ -31,7 +31,7 @@ import {
 import { PasteChipBar } from './PasteChipBar';
 import { pointerSend, sendsAsShellLine } from './pasteSend';
 import { usePasteSave } from './usePasteSave';
-import { pasteUnpointableText } from './longPasteWords';
+import { PASTE_DRAFT_MOVED_TEXT, pasteUnpointableText } from './longPasteWords';
 import './chat.css';
 
 export interface ComposerProps {
@@ -166,11 +166,15 @@ export function Composer({
   // table, the attachments): the send decides on it and delivers exactly it, so nothing read after the tap changes it.
   const pasteSave = usePasteSave(id ?? '');
   const saving = pasteSave.saving;
+  // A save finished after the draft had changed under it (review 4157 A1): nothing was sent, and this says why until the
+  // draft changes again or the next Send is tapped.
+  const [draftMoved, setDraftMoved] = useState(false);
   const [dropping, setDropping] = useState(false);
 
   const put = (next: string, caret: number | null = null): void => {
     valueNow.current = next;
     caretTo.current = caret;
+    setDraftMoved(false);
     setValue(next);
   };
 
@@ -460,6 +464,7 @@ export function Composer({
       return;
     }
     // The snapshot (wave 194): the text, the chip table and the attachments as the tap saw them.
+    setDraftMoved(false);
     const v = valueNow.current;
     const table = chips.current;
     const files = attachments;
@@ -468,7 +473,12 @@ export function Composer({
     if (id !== undefined && pasted.length > 0 && !sendsAsShellLine(v, table, files.length)) {
       const sid = id;
       void pasteSave.save(v, table).then((saved) => {
-        if (saved === null || valueNow.current !== v) return;
+        // Whatever the save's outcome: a failure is shown on its chip, and a chip cut meanwhile has none to show it on.
+        if (valueNow.current !== v) {
+          setDraftMoved(true);
+          return;
+        }
+        if (saved === null) return;
         const plan = pointerSend(v, table, saved, sid);
         if (plan.kind === 'ready') deliver.current(plan.text, files);
         else if (plan.kind === 'unpointable') pasteSave.fail(new Map(plan.numbers.map((n) => [n, pasteUnpointableText(n)])));
@@ -640,6 +650,7 @@ export function Composer({
       {askUp && (
         <p className="composer-refusal" role="status">{sendErrorText('dialog-open')}</p>
       )}
+      {draftMoved && <p className="composer-refusal" role="status">{PASTE_DRAFT_MOVED_TEXT}</p>}
       <div className="inputbar">
         <span className="prompt-glyph" aria-hidden="true">
           ❯
