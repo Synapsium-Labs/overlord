@@ -370,17 +370,20 @@ that for the coordinator's ruling.
 The fixes:
 - **M1:** a pure `gateItemNotOpenDetail(state: ItemState, id: number, verbed: string): string | null` in
   `flows/gatePass.ts`:
-  - `open` and `done` answer the gate sentence;
-  - `withdrawn` and `dismissed` answer null, so the door says the generic sentence.
+  - `open` answers "the operator answers it, and it settles on their answer";
+  - `done` answers "the operator answered it, and it settled on their answer" (review 6027 M1: "cannot be withdrawn" read
+    wrong on an answered item);
+  - `withdrawn` and `dismissed` answer null, so the door says the generic sentence, because nobody answered them.
 
-  Test cases for withdrawn and dismissed gate items.
+  Test cases for each of the four states, through `confirm`, `return` and `withdraw`.
 - **M2:** `lastOutcome.by?: 'operator' | 'coordinator'` on the wire. It is set where the read maps the row
   (`byId === 'operator'`), its one reader. Correct the field's comment, which says "its coordinator reported", to "the
   newest outcome recorded against this flow: a coordinator's report, or the operator's tick on a gate". Tested after a gate
   tick.
 - **M3:** a `flows-outcome-live` case through `buildServer` with a watcher whose `currentPrStates()` holds the session's
-  phase, which passes over the registry's persisted phase. Reword the no-exec test: it proves the recorder saw no argv, and
-  `gh` is never an exec command here.
+  phase, which passes over the registry's persisted phase (red when `routes.ts` drops `watcher?.currentPrStates()`).
+  Reword the no-exec test: the recorder holds no `ccd` or `tmux` argv, and a `gh` call never reaches it, because the test
+  runner's guard (`server/test/helpers.ts#guardRunner`) throws first, so a stray `gh` shows only in the answer's status.
 - **M6:** the self-arrow fixture's gate is reachable from `start`, and `validateFlow` answers `[]` for it.
 - **M7:** a keyed PR-state report repeated with an unchanged reading answers `repeat: true` and writes nothing.
 - **Owed test:** a keyed report held `open-item <id>`, repeated, answers `repeat: true` with the held words and no second
@@ -393,8 +396,8 @@ The fixes:
 - **A4:** when the start pass's record refuses, its `acted` answer carries the writer's detail
   (`{ act: 'none', why: 'not-recorded', detail }`), so a reader of the pass sees why. The `unreadable` case is pinned.
 - **M5 (code):** the `outcomeRoute.ts` comment no longer says the facts are read once (the entry re-reads them after the
-  await). `prGateRead.ts`'s `found` with no PR no longer calls a session that has not opened a PR a standing state that a
-  retry cannot change.
+  await). `prGateRead.ts`'s `found` with no PR names only a main checkout as standing, and drops "or has not opened one": a
+  workspace with no PR reads as phase `unchecked` (`fleet.ts#sessionPrOf`), which is a `measured` answer, never `standing`.
 
 - [ ] Steps: red where a test is added, implement, green, typecheck. Commit
   `fix(flows): wave 16's review minors, the tick-raised item's push, and the start pass's detail (Kit wave 17)`.
