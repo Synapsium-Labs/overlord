@@ -1,0 +1,76 @@
+# Task 6o: the task note (`chat-history-backlog-follow-ups`)
+
+The note for the completion plan's Task 6o, the follow-ups of Task 6l's review plus one older fault on `main`, written by
+its worker for the coordinator to fold into the ledger row `chat-history-backlog-follow-ups`. Each claim says whether it
+was **measured** (in a test run by this task, or on the tree) or **inferred**. It describes the tip this task hands off.
+Nothing on the wire, in the paging continuation or on screen changes.
+
+## 1. What was built
+
+| Piece | Where | Basis |
+|---|---|---|
+| The decoded fallback holds its offset at the end of the last whole line, not at the read's size. A writer mid-append no longer leaves the tailer starting inside a record with an empty carry, which lost the rest of that record | `server/src/transcript/tail.ts#decodedBacklog` | Measured: the red cases below |
+| The unterminated last line of a decoded read is neither parsed for events nor for helper facts: a record is a line ending in a newline the read returned, as `frameBacklog` frames it | `server/src/transcript/tail.ts#decodedBacklog` | Measured: the complete-JSON-without-newline case |
+| `recordsEndOf`, one small pure helper: the byte offset just past the last newline of a decoded read, counted from whichever end of the read is faithful (the head unless the text begins with U+FFFD; else the end unless it ends with U+FFFD; both broken: the smaller). No new read | `server/src/transcript/tail.ts#recordsEndOf` | Measured: the edge cases below |
+| A real-wire case for the short read, built from multi-event records, so it separates main's read (exactly `lastN` events) from a joined zero-padded window (the whole oldest record) | `server/test/transcript-backlog-leftovers.test.ts` | Measured |
+| The link-bytes case also asserts a lower bound: the window's bytes did cross the link | `server/test/transcript-backlog-leftovers.test.ts` | Measured (an assertion, not a guard) |
+| The stale "one optional field" words (a comment and a test title) say two: `maxBytes` and `bytesOnly` | `server/test/delegation-wave3.integration.test.ts` | Measured: the regex beside them pins both |
+| The session stream's one `events` listener names its offset `wholeLinesEnd`, as the tailer does. The wire field stays `offset`; no line added | `server/src/sessionws.ts` | Measured: the diff |
+
+## 2. Red first
+
+Each case was written and run on the old code before its fix, and failed for the reason named. **Measured.**
+
+| Case (`transcript-backlog-seam.test.ts`, the decoded fallback) | Red on the old code |
+|---|---|
+| A writer mid-append: whole lines then an unterminated fragment; offset at the last whole line; a tailer there delivers the record whole | `expected 324 to be 294` (the read's size, not the end of the last whole line) |
+| A last line that is complete JSON lacking only its newline: not parsed, delivered once when the newline lands | `expected [ 'one', 'two' ] to deeply equal [ 'one' ]` |
+| The fragment ends partway through a 3-byte CJK character: offset still the end of the last whole line | red; the run printed one failure text for this case and the next together: `expected 288 to be 147` |
+| The fragment ends partway through a 4-byte emoji: the same | red, `expected 288 to be 147` (shared with the line above) |
+| A read that begins mid-character (a transcript over the window) with an ASCII tail: offset exact (the count from the end) | `expected 1048818 to be 1048788` |
+| Both edges broken: the smaller of the two counts, 2 bytes before the true end | `expected 1048818 to be 1048675` |
+| A file that is one unterminated line, read decoded, answers no event at offset 0 | `expected [ { kind: 'user', uuid: 'u1', …(2) } ] to deeply equal []` |
+| No newline at all after a non-zero start: offset stays the size | Green on the old code: a characterization (main's rule, kept) |
+| A file that ends in a newline answers its size | Green on the old code: a characterization (main's behaviour where nothing is unterminated) |
+
+The new real-wire case (`transcript-backlog-leftovers.test.ts`, "the short last read answers exactly lastN events of
+multi-event records") was written green on the tip and proved by its mutant (§3): with the length check in `readWindow`
+dropped it fails with `expected 52 to be 50`. It is not red on old code because the length check is already there; its
+power is that mutant.
+
+## 3. Mutation table
+
+Each change was reverted alone with the file tools, the named case went red, and the change was restored and the file
+re-run green. **Measured.**
+
+| Change removed | Case(s) that go red |
+|---|---|
+| The offset hold: `decodedBacklog` reports `res.size` again | seven seam cases: the mid-append case, the complete-JSON case, both multi-byte cut cases, the mid-character-head case, the both-edges case, the one-unterminated-line case |
+| The unterminated-line exclusion: the last unterminated line is parsed again (offset hold kept) | the complete-JSON-without-newline case (`expected [ 'one', 'two' ] to deeply equal [ 'one' ]`), and the one-unterminated-line case. The partial-JSON case stays green, as a malformed fragment parses to nothing |
+| The edge rule always counts from the head | the mid-character-head case (`expected 1048792 to be 1048788`) and the both-edges case (`expected 1048681 to be 1048675`) |
+| The edge rule always counts from the end | both multi-byte-cut cases (`expected 145 to be 147`). The both-edges case stays green, because the smaller of the two counts is the end's there |
+| The short-read length check in `readWindow` dropped (`!r.ok` only) | the new real-wire case (`expected 52 to be 50`) and the seam suite's short-read case (`expected [ 'two' ] to deeply equal [ 'one', 'two' ]`) |
+| The `moved >= window` assertion | Not mutated: it is an assertion, not a guard |
+
+## 4. Verification
+
+**Measured.** Green, run through the fleet test slice: `transcript-backlog-seam`, `transcript-backlog-leftovers`,
+`transcript-backlog-tail`, `transcript-tail`, `transcript-older-page`, `remote-tail`, `delegation-wave3.integration`,
+`sessionws`, `sessionws-helpers`, `sessionws-watcher-facts`, `anchors`, `citations`: 12 files, 316 tests. The server
+typecheck over `server/src` and over the tests' tsconfig are both clean.
+
+## 5. Departures
+
+None from the brief.
+
+## 6. Left as it is
+
+- A genuine U+FFFD in a file's own text at a window's edge is read by `recordsEndOf` as a broken edge, so it counts from
+  the other end instead (equally exact unless that end is broken too). A file with an invalid byte sequence inside a
+  line decodes to a different length than it holds, which `recordsEndOf` cannot see. The decoded fallback is the rare
+  path (an older agent, or a file that shrank under the read); the byte path is exact. **Inferred**, not measured.
+- Under both edges broken, the offset may land up to two bytes before the true end of the last whole line, on `}` and
+  the newline: a tailer started there reads a fragment that parses to nothing, and the next record whole.
+  **Measured** for a 3-byte character cut one byte in (two bytes under, pinned); **inferred** for the other cuts.
+- The decoded fallback still reads `[start, size)` as one decoded read and offers no older page; that was the brief's
+  settled line.
