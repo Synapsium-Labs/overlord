@@ -117,6 +117,7 @@ const RAISE_SITES: Record<string, { readonly n: number; readonly classFrom: stri
   'src/coord/reviewRelease.ts': { n: 1, classFrom: 'release-review' },
   'src/coord/runCloseRefusals.ts': { n: 1, classFrom: 'close-refused' },
   'src/coord/store.ts': { n: 6, classFrom: 'CoordStore\'s delegates, which pass the input through (the sixth is the start lane\'s raise port; overlordAutoStartStore.ts#autoStartFailedItemInput names O4)' },
+  'src/flows/flowsStore.ts': { n: 1, classFrom: 'the approval gate item (Kit wave 16): its input comes from flows/gatePass.ts#approvalItemOf, which names O8 with the operator reservation in classProof' },
   'src/diskLaneStallLane.ts': { n: 1, classFrom: 'disk-lane-stall (diskLaneStallItemOf)' },
   'src/linear/driftPass.ts': { n: 4, classFrom: 'linear-drift (its private raiseItem and its two calls)' },
   'src/linear/inboundLane.ts': { n: 2, classFrom: 'linear-team-workspace (sharedKeyItemInput) and linear-owner (ownerItemInput)' },

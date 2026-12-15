@@ -96,8 +96,9 @@ describe('the migration (the plan\'s F15)', () => {
     // builds table's login-refused words (173, overlord wave 197) need no undo line: that entry rebuilds claude_builds from
     // its own rows, so it replays over the wider table as over the narrower one. The rows are deleted, as cap-adaptive's
     // is, and read back after the
-    // reopen, so the replay's INSERT OR IGNORE cannot hide a missing seed. The reopen replays all forty-eight from the
+    // reopen, so the replay's INSERT OR IGNORE cannot hide a missing seed. The reopen replays all forty-nine from the
     // version before limit samples.
+    first.exec('DROP INDEX flow_outcomes_gate_item; ALTER TABLE flow_outcomes DROP COLUMN gateItemId;'); // 174, Kit wave 16
     first.exec('DROP TABLE coord_plan_acts;');
     first.exec('DROP TABLE collect_new_class_stop;');
     first.exec('ALTER TABLE continuity_generations DROP COLUMN checkpointedAt;');
@@ -149,7 +150,7 @@ describe('the migration (the plan\'s F15)', () => {
       ALTER TABLE programs DROP COLUMN filedInto; ALTER TABLE programs DROP COLUMN placeholder; ALTER TABLE programs DROP COLUMN coordinatorSince;
       ALTER TABLE programs DROP COLUMN coordinatorUuid; ALTER TABLE programs DROP COLUMN coordinator;`);
     const slot = MIGRATIONS.findIndex((m) => m.includes('CREATE TABLE limit_samples'));
-    expect(slot).toBe(COORD_SCHEMA_VERSION - 48);
+    expect(slot).toBe(COORD_SCHEMA_VERSION - 49);
     first.exec(`PRAGMA user_version = ${slot}`);
     first.close();
     const db = openCoordDb(file);

@@ -6,6 +6,8 @@ import path from 'node:path';
 import { openCoordDb } from '../src/coord/db.js';
 import { CoordStore, type ItemRow } from '../src/coord/store.js';
 import { CLEARED_WINDOW_MS, ITEM_MOVE_REFUSALS, ITEM_STATES, type ItemState } from '../../shared/ledgers.js';
+import { raiseItemCheckedInTx } from '../src/coord/ledgersStore.js';
+import { tx } from '../src/coord/tx.js';
 import { mkTmp, removeTmpFixtures } from './tmpHelpers.js';
 
 afterEach(removeTmpFixtures);
@@ -65,6 +67,26 @@ describe('raising and reading an item (plan PL2)', () => {
     }
     expect(s.itemsFor(null, NOW).open).toEqual([]);
     expect(s.db.prepare('SELECT COUNT(*) AS n FROM operator_item_events').get()).toEqual({ n: 0 });
+  });
+
+  it('a decide item carries 2 to ITEM_OPTIONS_MAX options, as the item door says: raiseItem and raiseItemCheckedInTx refuse 1 and 7 (Kit wave 16)', () => {
+    const s = mk();
+    const many = (n: number): string[] => Array.from({ length: n }, (_, i) => `option ${i + 1}`);
+    const base = (n: number): Parameters<CoordStore['raiseItem']>[0] => ({
+      program: 'prog-a', runId: null, raisedBy: 'lane-a', kind: 'decide', title: 'Pick one', why: 'The wave needs it.', how: ['Pick'],
+      options: many(n), neededBy: 'soon', soonLabel: null, secretSlot: null, recommended: 0, recommendedWhy: 'It is first.',
+    });
+    for (const n of [1, 7]) {
+      expect(() => s.raiseItem(base(n), NOW), `raiseItem ${n}`).toThrow(RangeError);
+      expect(() => tx(s.db, () => raiseItemCheckedInTx(s.db, base(n), NOW, 'coordinator')), `checked ${n}`).toThrow(RangeError);
+    }
+    expect(s.db.prepare('SELECT COUNT(*) AS n FROM operator_items').get()).toEqual({ n: 0 });
+    for (const n of [2, 6]) {
+      const id = s.raiseItem(base(n), NOW);
+      expect(s.itemById(id)?.options).toHaveLength(n);
+      const id2 = tx(s.db, () => raiseItemCheckedInTx(s.db, base(n), NOW, 'coordinator'));
+      expect(s.itemById(id2)?.options).toHaveLength(n);
+    }
   });
 
   it('a secret item keeps its slot and no options', () => {

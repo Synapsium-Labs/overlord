@@ -5126,7 +5126,7 @@ export const MIGRATIONS: readonly string[] = [
   // skill block of its pinned flow, each with the block the flow leads to and what the engine WOULD do there
   // (`flows/outcome.ts#wouldSendOf`). The engine's shadow: a row is evidence, and nothing reads it to act. Inserted once,
   // never updated. Writer: `server/src/flows/flowsStore.ts#recordFlowOutcome` alone (166 adds its `entry` and `clientKey`,
-  // the same writer). ONE NEW TABLE AND ITS INDEX: an older
+  // the same writer; 174 adds `gateItemId`, still that writer). ONE NEW TABLE AND ITS INDEX: an older
   // build at this `user_version` never names it. The slot is POSITIONAL: whoever lands later merges main and renumbers this
   // entry, its comment and the counts by position; RE-MEASURE (it must print 148 before this entry is counted):
   //     git show origin/main:server/src/coord/schema.ts | grep -c '^  // ── [0-9]*: user_version'
@@ -5511,7 +5511,7 @@ export const MIGRATIONS: readonly string[] = [
   // `held <why>` or `sent <role> <session> mail <id>`), defaulting `shadow` because every row written before was recorded in
   // shadow; `flow_outcomes.clientKey`, the report's key, unique per programme where it is set, so a repeated report answers
   // the first row and sends nothing again (D-9304); and the Shadow lanes card's `flows-engine` row, seeded `shadow`,
-  // `INSERT OR IGNORE` on 152's precedent. Writer of the two columns: `server/src/flows/flowsStore.ts#recordFlowOutcome`
+  // `INSERT OR IGNORE` on 152's precedent (174 later adds `gateItemId` beside them). Writer of the two columns: `server/src/flows/flowsStore.ts#recordFlowOutcome`
   // alone, which names its columns. TWO COLUMNS, ONE PARTIAL INDEX and ONE ROW: an older build opening a file at this
   // `user_version` takes `db.ts` rule 3 and boots; its INSERT names its own columns, so its rows read `shadow` and a NULL
   // key, which the index admits any number of, and it reads the row as a lane it does not know. The slot is POSITIONAL
@@ -5660,6 +5660,20 @@ export const MIGRATIONS: readonly string[] = [
     SELECT build, source, capture, cwd, seenAt, attempts, lastAttemptAt, notSent, verdictAt, output, fails FROM claude_builds;
   DROP TABLE claude_builds;
   ALTER TABLE claude_builds_173 RENAME TO claude_builds;
+  `,
+
+  // ── 174: user_version 173 -> 174 ──────────────────────────────────────────
+  // Kit wave 16, the Flows approval and PR-state gates (plan `docs/superpowers/plans/2026-12-14-kit-flows-w4b-gates.md`,
+  // Decision 5): `flow_outcomes.gateItemId`, the operator item an approval gate raised for the report (NULL for every other
+  // row, and for every row written before), with a partial unique index so one item belongs to one row. Writer:
+  // `server/src/flows/flowsStore.ts#recordFlowOutcome` alone, which names its columns. ONE COLUMN AND ONE PARTIAL INDEX: an
+  // older build opening a file at this `user_version` takes `db.ts` rule 3 (it warns, reads as-is and migrates nothing); its
+  // INSERT names its own columns, so its rows read NULL, which the index admits any number of. The slot is POSITIONAL (main
+  // may be ahead): whoever lands later renumbers; RE-MEASURE before merge (it must print 173 before this entry is counted):
+  //     git show origin/main:server/src/coord/schema.ts | grep -c '^  // ── [0-9]*: user_version'
+  `
+  ALTER TABLE flow_outcomes ADD COLUMN gateItemId INTEGER;
+  CREATE UNIQUE INDEX flow_outcomes_gate_item ON flow_outcomes (gateItemId) WHERE gateItemId IS NOT NULL;
   `,
 ];
 

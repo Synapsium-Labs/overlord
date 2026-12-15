@@ -835,9 +835,10 @@ describe('coord.db: migration 4 — runs.dispatchStartedAt', () => {
     // and MIGRATIONS[169] (continuity_generations.checkpointedAt, the renewal seal's window, overlord wave 358),
     // and MIGRATIONS[170] (collect_new_class_stop, the temp-root cleanup stop's server latch),
     // and MIGRATIONS[171] (coord_plan_acts, the plan act record, coordinator unattended work M1-3),
-    // and MIGRATIONS[172] (claude_builds rebuilt once more: the refused admin login's not-sent words, overlord wave 197).
-    expect(COORD_SCHEMA_VERSION).toBe(173);
-    expect(MIGRATIONS.length).toBe(173);
+    // and MIGRATIONS[172] (claude_builds rebuilt once more: the refused admin login's not-sent words, overlord wave 197),
+    // and MIGRATIONS[173] (flow_outcomes.gateItemId and its partial unique index, Kit wave 16).
+    expect(COORD_SCHEMA_VERSION).toBe(174);
+    expect(MIGRATIONS.length).toBe(174);
   });
 
   it('is ADDITIVE: every column migration 1 wrote is still on the table, unchanged', () => {
@@ -1071,8 +1072,9 @@ describe('coord.db: migration 11— runs.kind and runs.reviews (design 2026-09-1
     // and MIGRATIONS[168] (the done-ticket word),
     // and MIGRATIONS[169] (the stored checkpointed entry, overlord wave 358),
     // and MIGRATIONS[170] (the temp-root cleanup stop's latch), and MIGRATIONS[171] (the plan act record),
-    // and MIGRATIONS[172] (the refused admin login's not-sent words, overlord wave 197); the migration above is still entry 11.
-    expect(COORD_SCHEMA_VERSION).toBe(173);
+    // and MIGRATIONS[172] (the refused admin login's not-sent words, overlord wave 197),
+    // and MIGRATIONS[173] (the gate item's link on flow_outcomes, Kit wave 16); the migration above is still entry 11.
+    expect(COORD_SCHEMA_VERSION).toBe(174);
     const row = db.prepare('SELECT kind, reviews FROM runs').get() as { kind: string; reviews: number | null };
     expect(row).toEqual({ kind: 'work', reviews: null });
     db.close();
@@ -3543,6 +3545,37 @@ describe('coord.db: the stale arm\'s activity indexes (#4434)', () => {
     expect(indexes(db)).toEqual(NAMES);
     expect(db.prepare('SELECT at, fromId, toId FROM mail').all()).toEqual([{ at: 5, fromId: 'demo-a', toId: 'coordinator' }]);
     expect(db.prepare('SELECT toId, deliveredAt, ackedAt FROM mail_deliveries').all()).toEqual([{ toId: 'demo-b', deliveredAt: 6, ackedAt: 7 }]);
+    db.close();
+  });
+});
+
+describe('coord.db: flow_outcomes.gateItemId, the approval gate item’s link (Kit wave 16)', () => {
+  /** Found by its DDL, never hard-coded; the one `toBe` pins today's slot, and a sibling landing first moves it. */
+  const SLOT = MIGRATIONS.findIndex((m) => m.includes('ADD COLUMN gateItemId')) + 1;
+  it('sits at slot 174 and is exactly one column and one partial unique index', () => {
+    expect(SLOT).toBe(174);
+    expect(MIGRATIONS[SLOT - 1]!.replace(/--[^\n]*/g, '').replace(/\s+/g, ' ').trim()).toBe(
+      'ALTER TABLE flow_outcomes ADD COLUMN gateItemId INTEGER; ' +
+      'CREATE UNIQUE INDEX flow_outcomes_gate_item ON flow_outcomes (gateItemId) WHERE gateItemId IS NOT NULL;');
+  });
+
+  it('upgrades a database at the slot before: existing outcome rows read gateItemId NULL, and two rows may not share an item', () => {
+    const p = dbPathIn(mkTmp('ccrc-coord-'));
+    mkdirSync(path.dirname(p), { recursive: true });
+    const raw = new DatabaseSync(p);
+    tx(raw, () => {
+      for (let v = 0; v < SLOT - 1; v++) raw.exec(MIGRATIONS[v]!);
+      raw.exec(`PRAGMA user_version = ${SLOT - 1}`);
+      raw.exec("INSERT INTO flow_outcomes (program, flowId, version, blockId, outcome, nextBlock, wouldSend, byId, at) VALUES ('p', 1, 1, 'a', 'done', 'b', 'shadow', 'c', 1)");
+    });
+    raw.close();
+    const db = openCoordDb(p);
+    expect((db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version).toBe(COORD_SCHEMA_VERSION);
+    expect(db.prepare('SELECT program, gateItemId FROM flow_outcomes').all()).toEqual([{ program: 'p', gateItemId: null }]);
+    const ins = db.prepare("INSERT INTO flow_outcomes (program, flowId, version, blockId, outcome, nextBlock, wouldSend, byId, at, gateItemId) VALUES ('p', 1, 1, 'a', 'done', 'b', 's', 'c', 2, ?)");
+    ins.run(5);
+    expect(() => ins.run(5)).toThrow(/UNIQUE/);
+    ins.run(null); ins.run(null);
     db.close();
   });
 });

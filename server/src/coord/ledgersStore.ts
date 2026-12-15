@@ -12,7 +12,7 @@ import type { DatabaseSync } from 'node:sqlite';
 import { TERMINAL_RUN_STATES, type MailDeliveryState, type StuckReason } from '../../../shared/api.js';
 import type { DocsProgrammeFactsAnswer } from '../../../shared/docs.js';
 import {
-  CLEARED_WINDOW_MS, ITEM_KINDS, actionAdmits, NEEDED_BY_LEVELS, OPEN_ITEM_STATES, doneWhenOf, isCloseRefusedAction, isEndRunAction, isLaneArmItemAction, isReleaseReviewAction,
+  CLEARED_WINDOW_MS, ITEM_KINDS, ITEM_OPTIONS_MAX, actionAdmits, NEEDED_BY_LEVELS, OPEN_ITEM_STATES, doneWhenOf, isCloseRefusedAction, isEndRunAction, isLaneArmItemAction, isReleaseReviewAction,
   RELEASE_REVIEW_VERB, goalRatification, modificationSource, nextItemState, operatorShownAt, parseItemAction, parseRatifiedBy, pinSource, ratifiedByText, recommendationOf,
   type GoalsView, type ItemAct, type ItemAction, type ItemActor, type ItemEventAct, type ItemKind, type ItemMoveRefusal, type ItemState,
   type GoalsVersion, type NeededBy, type Ratification, type RatifiedBy, type WrittenSource,
@@ -156,6 +156,11 @@ function checkRaise(input: RaiseItemInput, actor: 'coordinator' | 'ccrc'): void 
   if (!NEEDED_BY_LEVELS.includes(input.neededBy)) throw new RangeError(`raiseItem: neededBy ${String(input.neededBy)} is not a level`);
   if (input.kind === 'decide' && recommendationOf(input) === null) {
     throw new RangeError('raiseItem: a decide item needs a recommended option and the reason it beats the others');
+  }
+  // The item door's rule (`ledgersRoutes.ts`: a decide item carries 2 to ITEM_OPTIONS_MAX options), so no server raise stores a
+  // decide row the door would refuse (Kit wave 16, D-9714).
+  if (input.kind === 'decide' && (input.options === null || input.options.length < 2 || input.options.length > ITEM_OPTIONS_MAX)) {
+    throw new RangeError(`raiseItem: a decide item carries 2 to ${ITEM_OPTIONS_MAX} options`);
   }
   const given = input.operatorClass;
   if (given !== undefined && given !== null && readStoredClass(given) === 'unknown') {
