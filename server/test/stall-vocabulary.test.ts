@@ -61,11 +61,11 @@ describe('REVIEW_DONE_SUBJECT', () => {
 });
 
 describe('the arms, holds and markers are derived from their Records', () => {
-  it('waves 1 and 2 have fourteen arms, in the Record\'s order (coord-blocked, a wave-1 arm, last)', () => {
+  it('waves 1 and 2 have fifteen arms, in the Record\'s order (coord-blocked, a wave-1 arm, then asleep, D-9723, last)', () => {
     expect(STALL_ARMS).toEqual([
       'quiet', 'limit-cap', 'dialog-cap', 'coord-ball',
       'orphan-d', 'restarted', 'orphan-e', 'failed', 'frozen', 'dead', 'coord-deaf', 'mail-stuck', 'marker-unreadable',
-      'coord-blocked',
+      'coord-blocked', 'asleep',
     ]);
   });
   it('waves 1 and 2 have fifteen holds, wave 1 first, and the timer hold (Overlord §3.3.12, C65) is the sixteenth, once; a provider retry owed is the seventeenth', () => {
@@ -390,11 +390,12 @@ describe('the turn marker port: its state words, staleness and restart grace (wo
 // ── Wave 2's vocabulary (plan Task 10; design 2026-09-29 §5.1, §5.2, §10) ─────────────────────────────────────
 const W2_H = 3_600_000;
 const W2_MIN = 60_000;
-const WAVE2_ARMS: readonly StallArm[] = ['orphan-d', 'restarted', 'orphan-e', 'failed', 'frozen', 'dead', 'coord-deaf', 'mail-stuck', 'marker-unreadable'];
+// D-9723: `asleep` is a wave-2 arm, so it ships dark with the other nine.
+const WAVE2_ARMS: readonly StallArm[] = ['orphan-d', 'restarted', 'orphan-e', 'failed', 'frozen', 'dead', 'coord-deaf', 'mail-stuck', 'marker-unreadable', 'asleep'];
 
 describe('wave 2: stallNotifyDelivery (planning departure w2-arms-ship-dark (D-3605))', () => {
   const FULL: StallArming = { disabled: false, live: true, escalate: true };
-  it('STALL_ARM_WAVE is total: fully armed without w2Live, exactly the nine wave-2 arms stay shadow', () => {
+  it('STALL_ARM_WAVE is total: fully armed without w2Live, exactly the ten wave-2 arms stay shadow', () => {
     expect(STALL_ARMS.filter((arm) => stallNotifyDelivery(arm, 'operator', FULL) === 'shadow')).toEqual(WAVE2_ARMS);
     expect(STALL_ARMS.filter((arm) => stallNotifyDelivery(arm, 'operator', { ...FULL, w2Live: true }) === 'shadow')).toEqual([]);
   });
@@ -434,6 +435,7 @@ describe('wave 2: rungRecipient is one total per-arm table (planning departure r
     frozen: ['coordinator'], dead: ['coordinator'],
     'coord-deaf': ['operator'], 'mail-stuck': ['operator'], 'marker-unreadable': ['operator'],
     'coord-blocked': ['operator', 'operator'],
+    asleep: ['coordinator', 'operator'],   // D-9723: the report, then the operator push
   };
   it.each(STALL_ARMS)('%s: each rung it has goes to its recipient, and a rung it lacks throws', (arm) => {
     for (const rung of [1, 2, 3] as const) {
