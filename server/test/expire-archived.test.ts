@@ -8,6 +8,7 @@ import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { openCoordDb } from '../src/coord/db.js';
 import { CoordStore } from '../src/coord/store.js';
+import { OPERATOR_UNMEASURED } from '../src/coord/programmeLifecycleStore.js';
 import { expireArchived, expireFeedBody, recordExpireFeed, type ExpireArchivedDeps } from '../src/coord/expireArchived.js';
 import { EXPIRE_LANE_LIVE_MARKER } from '../src/archivedExpiry.js';
 import { NotifyLog } from '../src/notifylog.js';
@@ -275,6 +276,33 @@ describe('the one executor', () => {
     if (!('id' in c)) throw new Error('openRun refused');
     expect(await expireArchived(claimant.deps, claimant.req)).toMatchObject({ kind: 'deferred', why: 'coordinating' });
     expect(claimant.calls).toEqual([]);
+  });
+
+  // D-9773: a programme that has not ended and still names the row as its coordinator (no open run: between waves) keeps it,
+  // read at step 3 and again at 6a, nearest the argv — so a binding made while the audit ran still stops the verb.
+  it('the bound coordinator of a programme that has not ended is deferred `programme-bound`, at step 3 and again at 6a', async () => {
+    const bindIdle = (coord: CoordStore): void => {
+      const c = coord.openRun({ program: 'q', title: 'q', project: 'demo', wave: 1, waveOf: null, claimedBy: ID });
+      if (!('id' in c)) throw new Error('openRun refused');
+      expect(coord.advance(c.id, 'dispatched', 'coordinator').ok).toBe(true);
+      expect(coord.closeRun({ runId: c.id, finalState: 'done', causedBy: 'coordinator', handoffCommit: null, program: 'q', viaClosing: true }))
+        .toMatchObject({ ok: true });
+      expect(coord.programmeLifecycleRow('q')).toMatchObject({ state: 'active', coordinator: ID });
+    };
+    const bound = await rig();
+    bindIdle(bound.coord);
+    expect(await expireArchived(bound.deps, bound.req)).toMatchObject({ kind: 'deferred', why: 'programme-bound' });
+    expect(bound.calls).toEqual([]);
+    let late: CoordStore | null = null;
+    const during = await rig({ duringAudit: () => { bindIdle(late!); } });
+    late = during.coord;
+    expect(await expireArchived(during.deps, during.req)).toMatchObject({ kind: 'deferred', why: 'programme-bound' });
+    expect(during.verbs()).toEqual(['ws-audit']);
+    // Ended, it holds nothing: the archive expires as any other.
+    const ended = await rig();
+    bindIdle(ended.coord);
+    ended.coord.decideProgramme({ slug: 'q', to: 'abandoned', edge: 'ended', actor: OPERATOR_UNMEASURED, why: 'test' }, Date.now());
+    expect(await expireArchived(ended.deps, ended.req)).toMatchObject({ kind: 'expired' });
   });
 
   it('a REVIEW run naming the row, whose reviewed run is still open, keeps it — and a store that cannot say does too', async () => {
