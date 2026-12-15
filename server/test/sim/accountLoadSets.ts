@@ -139,7 +139,7 @@ const lim = (pct: number | null, ago = 60, over: Partial<AccountLimits> = {}): A
 });
 const cand = (id: string, limits: AccountLimits, serves: 'yes' | 'at-ceiling' | 'unmeasured' = 'yes') => ({ id, limits, serves });
 const lane = (seven: number, continuity: 'recorded' | 'none' = 'recorded') =>
-  ({ anthropic: true, seven, share: null, fableBilling: 'included' as const, continuity });
+  ({ anthropic: true, seven, share: null, fableBilling: 'included' as const, continuity, fableModel: 'unread' as const });
 const designated = { kind: 'designated', sessionId: 's', term: 1, row: { model: 'opus' } } as never;
 
 function loadCases(m: LoadModule): Record<string, SuiteCase> {

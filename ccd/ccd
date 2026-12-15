@@ -20426,28 +20426,37 @@ print(int(est * 100 + 0.5))
 PY
 }
 
-_serviceable() {   # wrapper class [id] -> rc 0 servable | 1 unservable | 2 unmeasured | 3 skipped (class default/empty); stdout: the figure (0, or 1 at the ceiling), `backend` (1, fable on a non-Anthropic lane), `no-figure`/`stale` (2); with an id whose side is a set, also (1) `credits`/`billing-unset`/`billing-unread` (fable) and `no-continuity`/`continuity-unread` (any class, default included)
+_serviceable() {   # wrapper class [id] -> rc 0 servable | 1 unservable | 2 unmeasured | 3 skipped (class default/empty); stdout: the figure (0, or 1 at the ceiling), `backend` (1, fable on a non-Anthropic lane whose class registry pins no listed fable model, D-9705), `no-figure`/`stale`/`class-unread` (2); with an id whose side is a set, also (1) `credits`/`billing-unset`/`billing-unread` (fable) and `no-continuity`/`continuity-unread` (any class, default included)
   # Routing spec §5.4, the bash twin of shared/serviceability.ts's serviceability(); one fixture table drives both
   # (server/test/fixtures/serviceability.ts). THREE ANSWERS, NEVER TWO: an absent file, an absent row, a null estimate
   # and a stale pass are all `unmeasured` — never servable (a fabricated fact) and never unservable (a fabricated
-  # refusal). `fable` on a lane whose backend is not Anthropic is unservable by the ROSTER's own word, before any
-  # figure is read — a codex lane's share estimate is 0 and reading that as "servable" would place Fable where there
-  # is none. Other classes read the lane's seven-day figure through _limit_field, which already retracts a rolled-over
+  # refusal). `fable` on a lane whose backend is not Anthropic is decided by that lane's class registry before any
+  # figure is read (D-9705): no listed fable pin is `backend` — a codex lane's share estimate is 0 and reading that as
+  # "servable" would place Fable where there is none — and a pin is judged by the lane's seven-day figure. Other classes read the lane's seven-day figure through _limit_field, which already retracts a rolled-over
   # window, against SWAP_CEILING — the same test _avail makes, so a candidate _avail admits is servable for them.
   # The Overlord's arms (serviceability plan Task 2): only for an id whose poolset entry exists (no fork otherwise, F7) and
   # whose side is a set; the continuity arm runs before the default fold (F8), the billing arm after the backend test.
   # F1: the continuity word `cw` applies ON TOP of the base answer, never instead of it: a set-side session never gets less
   # protection than a plain one, so the backend, billing and ceiling words outrank it and cw replaces only a servable,
   # unmeasured or skipped answer.
-  local w="$1" c="${2:-}" fig rc side="" cw=""
+  local w="$1" c="${2:-}" fig rc side="" cw="" pin=""
   if [[ -n "${3:-}" ]] && [[ -e "$REG/$3.poolset" || -L "$REG/$3.poolset" ]]; then side=$(_session_pool_side "$3" ""); fi
   if _pool_side_is_set "$side"; then
     if ! declare -F _ccrc_continuity >/dev/null 2>&1; then cw=continuity-unread
     elif [[ -z "$(_ccrc_continuity "$w")" ]]; then cw=no-continuity; fi
   fi
   [[ -z "$c" || "$c" == default ]] && { [[ -n "$cw" ]] && { printf '%s' "$cw"; return 1; }; return 3; }
-  if [[ "$c" == fable ]]; then
-    _is_anthropic_backend "$w" || { printf 'backend'; return 1; }
+  if [[ "$c" == fable ]] && ! _is_anthropic_backend "$w"; then
+    # D-9705: a non-Anthropic lane serves Fable through its class registry's pin (`_fable_pin_to`, the alias library), judged
+    # then by its own seven-day figure below; no pin is `backend`, an unread registry is unmeasured. The share ceiling and
+    # billing below are Anthropic's alone. `shared/serviceability.ts` is the twin.
+    _fable_pin_to pin "$w"
+    case "$pin" in
+      pinned) ;;
+      unknown) printf '%s' "${cw:-class-unread}"; [[ -n "$cw" ]] && return 1; return 2 ;;
+      *) printf 'backend'; return 1 ;;
+    esac
+  elif [[ "$c" == fable ]]; then
     if _pool_side_is_set "$side"; then
       declare -F _ccrc_fable_billing >/dev/null 2>&1 || { printf 'billing-unread'; return 1; }
       case "$(_ccrc_fable_billing "$w")" in included) ;; credits) printf 'credits'; return 1 ;; *) printf 'billing-unset'; return 1 ;; esac

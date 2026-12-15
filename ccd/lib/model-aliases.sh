@@ -28,7 +28,8 @@ MODEL_ALIASES_DIR="$HOME/.ccrc/models"
 # THE ONE JQ PROGRAM of both readers: it answers every class of a wrapper at once, one `<class> <answer>` line each, so a tick
 # that asks four classes forks once. `$mode` picks the Anthropic arm (`aliases`: the aliases and advance files; `held`: the same, and with the aliases file ABSENT
 # it answers each class's hold from the advance file alone, `facts - - <held-id|-> - -`, for a launch) or the Codex arm
-# (`codex`: the registry and the catalogue). The id shape is `MODEL_ID_RE`'s, `shared/models.mjs`'s one owner, copied with `\z`
+# (`codex`: the registry and the catalogue; `codexpin`: the same two files, asked only whether the class's pinned model is one the
+# catalogue lists, D-9705). The id shape is `MODEL_ID_RE`'s, `shared/models.mjs`'s one owner, copied with `\z`
 # in place of `$` (the engine's `$` also matches before a final newline, which would splice a second line into an answer). An
 # effort level or orphaned level is spliced into a line, so it must be one token of `[A-Za-z0-9._-]`; anything else is invalid.
 MODEL_ALIASES_JQ='
@@ -94,9 +95,20 @@ def codex($R; $C; $c):
           end
       end
   end;
+def codexpin($R; $C; $c):
+  if $R.st != "ok" or $C.st != "ok" then "unknown"
+  elif ($R.v | type) != "object" or ($R.v.classes | type) != "object" or ($C.v | type) != "object" or ($C.v.models | type) != "array" then "unknown"
+  else
+    ($R.v.classes[$c] // null) as $pin
+    | if $pin == null then "none"
+      elif ($pin | isid | not) then "unknown"
+      elif any($C.v.models[]; type == "object" and .id == $pin) then "pinned"
+      else "none"
+      end
+  end;
 load($as; $at) as $A | load($bs; $bt) as $B
 | ($classes | split(" "))[] as $c
-| "\($c) \(if $mode == "codex" then codex($A; $B; $c) else anthropic($A; $B; $c) end)"
+| "\($c) \(if $mode == "codex" then codex($A; $B; $c) elif $mode == "codexpin" then codexpin($A; $B; $c) else anthropic($A; $B; $c) end)"
 '
 
 _ma_file_to() {   # var file -> var = `absent` (no such path), `unreadable` (a path that is no readable regular file: a FIFO, a directory) or `ok:<bytes>`; builtins only, never opens a non-regular file; rc 0
@@ -122,7 +134,9 @@ _ma_answer_to() {   # var mode wrapper class file-a file-b -> var = the answer l
   _ma_file_to __ma_a "$5"; _ma_file_to __ma_b "$6"
   # A file that is no regular, readable file decides the answer without jq (the same words the jq program gives): the supervise tick asks
   # from `_route_effort_for_to` on every box, most of which have no model files yet, and an unread file must cost no fork (every TICK_BUDGET).
-  if [[ "$2" == codex ]]; then
+  if [[ "$2" == codexpin && "${__ma_a%%:*}" == absent ]]; then
+    printf -v "$1" '%s' none; return 0   # no registry: nobody classified a model on this lane (D-9705), a fact, not an unread
+  elif [[ "$2" == codex || "$2" == codexpin ]]; then
     [[ "${__ma_a%%:*}" == ok && "${__ma_b%%:*}" == ok ]] || { printf -v "$1" '%s' unknown; return 0; }
   elif [[ "${__ma_a%%:*}" != ok && ! ( "$__ma_m" == held && "${__ma_a%%:*}" == absent && "${__ma_b%%:*}" != absent ) ]]; then   # (a launch, mode `held`, reads the advance file when only the aliases file is absent)
     if [[ "${__ma_a%%:*}" == absent ]]; then printf -v "$1" '%s' absent; else printf -v "$1" '%s' 'unreadable aliases'; fi
@@ -133,7 +147,7 @@ _ma_answer_to() {   # var mode wrapper class file-a file-b -> var = the answer l
     __ma_out="$(jq -n -r --arg mode "$__ma_m" --arg as "${__ma_a%%:*}" --arg at "${__ma_a#*:}" --arg bs "${__ma_b%%:*}" --arg bt "${__ma_b#*:}" \
       --arg classes "${__ma_cl% }" "$MODEL_ALIASES_JQ" 2>/dev/null)" || __ma_out=''
     if [[ -z "$__ma_out" ]]; then   # jq failed: not cached, so the next ask tries again
-      printf -v "$1" '%s' "$([[ "$2" == codex ]] && echo unknown || echo 'unreadable aliases')"
+      printf -v "$1" '%s' "$([[ "$2" == codex || "$2" == codexpin ]] && echo unknown || echo 'unreadable aliases')"
       return 0
     fi
     while IFS= read -r __ma_line; do _MA_ANS["$__ma_ck:${__ma_line%% *}"]="${__ma_line#* }"; done <<< "$__ma_out"
@@ -147,6 +161,16 @@ _alias_facts_to() {   # var wrapper class -> var = ONE line: `absent`, `unreadab
   _ma_answer_to "$1" aliases "$2" "$3" "$MODEL_ALIASES_DIR/$2.aliases.json" "$MODEL_ALIASES_DIR/$2.advance.json"
 }
 
+# A NON-ANTHROPIC LANE'S FABLE MODEL (D-9705): the class registry is the operator's classification of a lane's models (design
+# 2026-09-08 §4: Astra is Fable-class on a Codex lane), and `--model fable` reaches that model through the lane's settings env, so
+# whether such a lane can serve Fable is whether its registry pins a fable model its catalogue lists. Asked by `_serviceable` only.
+_fable_pin_to() {   # var wrapper -> var = `pinned` (a Codex lane whose registry pins a fable model its catalogue lists), `none` (no Codex lane, no registry, no pin, or a pin the catalogue does not list), `unknown` (a file that cannot be read or parsed); rc 0
+  if ! _is_codex_backend "$2"; then printf -v "$1" '%s' none; return 0; fi
+  _ma_codex_to "$1" codexpin "$2" fable
+}
+_ma_codex_to() {   # var mode wrapper class -> var = `_ma_answer_to`'s answer over a Codex lane's two files, the registry and the catalogue (the one line that names them, D-9705); rc 0
+  _ma_answer_to "$1" "$2" "$3" "$4" "$MODEL_ALIASES_DIR/$3.classes.json" "$MODEL_ALIASES_DIR/$3.json"
+}
 _lane_class_efforts_to() {   # var wrapper class -> var = the class's effort levels: an Anthropic lane's `<efforts>` (comma list, `none`, `-`), a Codex lane's catalogue levels (comma list, `-` for an empty or missing list), `unknown` when the files cannot say; rc 0
   local __lc_ans __lc_a __lc_b __lc_e
   if _is_anthropic_backend "$2"; then
@@ -154,7 +178,7 @@ _lane_class_efforts_to() {   # var wrapper class -> var = the class's effort lev
     read -r __lc_a __lc_b __lc_e _ <<< "$__lc_ans"
     if [[ "$__lc_a" == facts ]]; then printf -v "$1" '%s' "$__lc_e"; else printf -v "$1" '%s' unknown; fi
   elif _is_codex_backend "$2"; then
-    _ma_answer_to "$1" codex "$2" "$3" "$MODEL_ALIASES_DIR/$2.classes.json" "$MODEL_ALIASES_DIR/$2.json"
+    _ma_codex_to "$1" codex "$2" "$3"
   else
     printf -v "$1" '%s' unknown
   fi
