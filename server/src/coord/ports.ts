@@ -97,7 +97,9 @@ export type WatcherCoordMember =
   | 'staleApproval' | 'staleAsk' | 'stallCandidates' | 'stallMailFor' | 'stallObservationsSince' | 'stallSettings' | 'stalledDispatchRunIds' | 'standingPairs'
   | 'startById' | 'startLoadsOfNewestStart' | 'startRunsOnTakenBrief' | 'startsOf' | 'startsSince' | 'stepGeneration' | 'strandedClear' | 'sweepClosesBetween' | 'takeApprovalForRule' | 'takeAskForAnswer' | 'tellRefusal' | 'timerHoldFacts' | 'unattendedProgrammeOf' | 'unlandedBriefs' | 'unmailedPairs'
   | 'unsealDeadCoordinatorBreakerState' | 'untakeAsk' | 'untoldRows' | 'updateEpoch' | 'upsertNodeMeasurement' | 'urgentHolds' | 'wakeBlockTx' | 'wakeParked'
-  | 'writeCollectNewClassStop' | 'writeNamePool';
+  | 'writeCollectNewClassStop' | 'writeNamePool'
+  // Coordinator unattended work M2-3: the renewal lane's start scope record and wakes (`generationsLane.ts#GenerationsCoord`).
+  | 'firstMoveSince' | 'handoverBefore' | 'newestCompactionScopeAt' | 'noteStartScope' | 'outcomeBefore' | 'startScopeOf' | 'stepWordsAt';
 
 /** D-7579: the watcher's narrow view of the coordination store, the one `Pick` of `CoordStore` the series uses. A
  *  `CoordStore` is assignable to it; it is not assignable back (the store's private members). */

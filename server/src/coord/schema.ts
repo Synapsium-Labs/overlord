@@ -5688,6 +5688,21 @@ export const MIGRATIONS: readonly string[] = [
     PRIMARY KEY (program, ticketId, startedAt, at));
   INSERT OR IGNORE INTO lane_arm_settings (lane, choice, updatedAt) VALUES ('stall-unattended', 'shadow', 0);
   `,
+
+  // ── 175: user_version 174 -> 175 ──────────────────────────────────────────
+  // Coordinator unattended work, M2-3 (spec 2026-12-12 §13): the start scope record. One row a start of a coordinator in one
+  // bound programme, keyed by `moveScope.ts#startKeyOf`'s pair: the tickets the span starts with (JSON, ascending ids), whether
+  // the programme had no current phase, the ready list's unread word when it could not be read, and when the ready half was
+  // read. ONE writer, `unattendedStore.ts#noteStartScope`. No CHECK. ONE NEW TABLE AND ITS INDEX: an older build opening a
+  // file at this `user_version` takes `db.ts` rule 3 and never names it. The slot is POSITIONAL (main may be ahead): whoever
+  // lands later renumbers; RE-MEASURE before merge (it must print 174 before this entry is counted):
+  //     git show origin/main:server/src/coord/schema.ts | grep -c '^  // ── [0-9]*: user_version'
+  `
+  CREATE TABLE coord_start_scopes (
+    session TEXT NOT NULL, program TEXT NOT NULL, startKind TEXT NOT NULL, at INTEGER NOT NULL, tickets TEXT NOT NULL,
+    noCurrentPhase INTEGER NOT NULL, readyRead TEXT, scopeReadAt INTEGER NOT NULL, PRIMARY KEY (session, program, startKind, at));
+  CREATE INDEX coord_start_scopes_at ON coord_start_scopes (session, program, at);
+  `,
 ];
 
 /** The version this build writes. `MIGRATIONS.length` and nothing else: a

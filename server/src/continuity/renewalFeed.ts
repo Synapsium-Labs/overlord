@@ -24,6 +24,8 @@ import type { GenAction, GenEvent } from './generationMachine.js';
 import { overlordFirst, type OverlordGenerationReading } from './renewalOrder.js';
 import type { SoftAnswer, SoftWait } from './softRenewal.js';
 import type { RenewalPrompt, RenewResult } from './sessionHost.js';
+import type { DrainRead } from './renewalDrain.js';
+import type { CompactionUserEntry } from '../idlenudge.js';
 import type { Reading } from './renewalDue.js';
 import type { FleetRole } from '../../../shared/fleetRoles.js';
 import { OPEN_ITEM_STATES, type ItemState } from '../../../shared/ledgers.js';
@@ -32,12 +34,17 @@ import { STRANDED_ITEM_OF, type StrandedOrigin } from '../coord/incarnationRebin
 import { newestClaimedWorkRuns, type BindingReadPort } from '../coord/bindingReads.js';
 
 /** THE FIRST LINE OF A RENEWED GENERATION, BY ROLE (Overlord W1 door process A2, Task 5): the `INJECTED_PROMPTS` row the
- *  renewal act delivers at `first-prompt` and at `renudge-card`. The Overlord has no shell, so its line names its doors
- *  (`overlord-first-prompt`, which designation A sends to a new body too); every other role reads its card with `ccrc-api`. */
+ *  renewal act delivers at `first-prompt`. The Overlord has no shell, so its line names its doors (`overlord-first-prompt`,
+ *  which designation A sends to a new body too); every other role reads its card with `ccrc-api`. A coordinator's also takes
+ *  the card's next steps in the same turn (coordinator unattended work M2-2, spec §10.3). `carded`'s re-nudge is not this
+ *  table's: it keeps the shared row for every role but the Overlord (`RENUDGE_PROMPT_OF_ROLE`). */
 export const FIRST_PROMPT_OF_ROLE: Readonly<Record<FleetRole, RenewalPrompt>> = {
   overlord: 'overlord-first-prompt', auditor: 'renewal-first-prompt', replay: 'renewal-first-prompt',
-  researcher: 'renewal-first-prompt', worker: 'renewal-first-prompt', reviewer: 'renewal-first-prompt', coordinator: 'renewal-first-prompt', plain: 'renewal-first-prompt',
+  researcher: 'renewal-first-prompt', worker: 'renewal-first-prompt', reviewer: 'renewal-first-prompt',
+  coordinator: 'coordinator-renewal-first-prompt', plain: 'renewal-first-prompt',
 };
+/** `carded`'s re-nudge, by role (spec §10.3): only the card and the probes, which the Overlord reads through its doors. */
+export const RENUDGE_PROMPT_OF_ROLE = (role: FleetRole): RenewalPrompt => (role === 'overlord' ? 'overlord-first-prompt' : 'renewal-first-prompt');
 
 /** At most this many generations are newly fed by `resumed-long` in one lane pass (wave 357, fix A's bound). Fix A lets the row
  *  fire on a first generation started by a resume, and how many live generations stood past its threshold at the release could
@@ -260,7 +267,9 @@ export type RenewalAct =
   // by the spot round's notice, once a round. The renewing gate lets it through in `probing` (`renewalHoldsMail`).
   | { readonly kind: 'start-probe'; readonly roundId: string }
   // The PreCompact arm's route field (the renewal hand-offs, Task 6): planned only on a change, live only.
-  | { readonly kind: 'precompact-field'; readonly value: 'refuse' | 'allow' };
+  | { readonly kind: 'precompact-field'; readonly value: 'refuse' | 'allow' }
+  // Plan M2-3: the continue nudge `wakeOwed` found owed, with its durable notice's key (`wakeKeyOf`), live only.
+  | { readonly kind: 'wake'; readonly key: string };
 
 /** What an item says the session is doing now: the `renew` answer the renewal ended on, when it was one that left the
  *  session other than on its current conversation (review 2149 F5), or a stop that did not end it (exit 6, F4). */
@@ -386,6 +395,84 @@ export function actsOfStep(actions: readonly GenAction[], from: GenerationState,
   }
   if (actions.includes('raise-item') && !actions.includes('set-hold-off')) out.push({ kind: 'set-hold-off' });
   return out;
+}
+
+/** The continue nudge's holds (spec §10.4 and §11.4), in the order `wakeOwed` asks them; the first that applies answers.
+ *  `nudge-hold` carries the idle nudge's own word (`idlenudge.ts#IdleNudgeHold`), read through its own reader. */
+export const WAKE_HOLDS = ['not-live', 'not-idle', 'nudge-hold', 'queued', 'held', 'moved', 'no-work', 'woken'] as const;
+export type WakeHold = typeof WAKE_HOLDS[number];
+
+/** One bound programme, as the wake reads it: its ready list (`readyStepsOf`: `held`, unmeasured, or read with the count of
+ *  ready steps and of unsequenced candidates), how many of its open episodes stand ready (`openUnsuspendedCountOf`), and
+ *  whether the session made a ready-step move in it since the start (`firstMoveSince` with the stored scope). */
+export interface WakeProgramme {
+  readonly ready: { readonly kind: 'held' } | { readonly kind: 'unmeasured' } | { readonly kind: 'read'; readonly steps: number; readonly unsequenced: number };
+  readonly standing: number;
+  readonly moved: boolean | 'unmeasured';
+}
+
+/** What the lane gathers for one wake (`generationsLane.ts#wakeFactsOf`). It holds no coordinator-side word, stored or live: the
+ *  wake defers only through its own live holds (spec §10.4, review round 4's A7). */
+export interface WakeFacts {
+  /** The generation is still the identity's live one, `active` on its live column, and `continuity` is live. */
+  readonly live: boolean;
+  /** The session's drain (`renewalDrain.ts#drainVerdict`), absent when not read: an unread drain is never idle. */
+  readonly idle: DrainRead | undefined;
+  /** The idle nudge's first standing hold (an open ask, its kill switch; for the compaction wake `operator-typed`), or null. */
+  readonly nudgeHold: string | null;
+  /** A delivery to the session is queued (the mail nudge is then the wake); `unmeasured` holds as one. */
+  readonly queued: boolean | 'unmeasured';
+  /** The session's bound active programmes (`activeBoundProgrammesOf`), each as above. */
+  readonly programmes: readonly WakeProgramme[];
+  /** The handover note's `resume`, and a live thread note: the block's carried acts. */
+  readonly block: { readonly resume: boolean; readonly thread: boolean };
+  /** The durable notice for this trigger's key, and for the generation's phase key. */
+  readonly woken: boolean;
+  readonly phaseWoken: boolean;
+}
+export type WakeVerdict = { readonly kind: 'wake'; readonly phase: boolean } | { readonly kind: 'hold'; readonly why: WakeHold; readonly detail?: string };
+
+/** Is the continue nudge owed (spec §10.4)? Every condition must hold. A programme that reads `held` (a pause marker, a paused,
+ *  done or abandoned programme, an ended plan) gives the wake nothing, and when every bound programme reads `held` the wake
+ *  holds `held`. The phase wake (keyed once a generation): a bound programme whose ready list holds no step and whose
+ *  `unsequenced` count is above 0, when the block has nothing else to take; when ready steps stand, the ordinary wake points
+ *  at the card, whose item 4 names the gap, so no second wake is owed. */
+export function wakeOwed(f: WakeFacts): WakeVerdict {
+  const hold = (why: WakeHold, detail?: string): WakeVerdict => (detail === undefined ? { kind: 'hold', why } : { kind: 'hold', why, detail });
+  if (!f.live) return hold('not-live');
+  if (f.idle === undefined || f.idle.held) return hold('not-idle', f.idle === undefined ? 'unread' : f.idle.reason);
+  if (f.nudgeHold !== null) return hold('nudge-hold', f.nudgeHold);
+  if (f.queued !== false) return hold('queued', f.queued === 'unmeasured' ? 'unmeasured' : undefined);
+  if (f.programmes.length > 0 && f.programmes.every((p) => p.ready.kind === 'held')) return hold('held');
+  const moved = f.programmes.find((p) => p.moved !== false);
+  if (moved !== undefined) return hold('moved', moved.moved === 'unmeasured' ? 'unmeasured' : undefined);
+  const open = f.programmes.filter((p) => p.ready.kind !== 'held');
+  const work = f.block.resume || f.block.thread || open.some((p) => p.standing > 0);
+  if (work) return f.woken ? hold('woken') : { kind: 'wake', phase: false };
+  const gap = open.some((p) => p.ready.kind === 'read' && p.ready.steps === 0 && p.ready.unsequenced > 0);
+  if (!gap) return hold('no-work');
+  return f.phaseWoken ? hold('woken', 'phase') : { kind: 'wake', phase: true };
+}
+
+/** The wake's durable notice keys (spec §10.4 and §11.4): a generation's stay in `active` (D-9724: the stay's entry time names
+ *  the edge, since every edge into `active` carries `wake-if-work`), a compaction's journal line, and the phase wake, once a
+ *  generation. */
+export const wakeKeyOf = (k: { readonly by: 'stay'; readonly genId: number; readonly enteredAt: number } | { readonly by: 'compaction'; readonly lineAt: number }
+  | { readonly by: 'phase'; readonly genId: number }): string =>
+  k.by === 'stay' ? `wake:${k.genId}:${k.enteredAt}` : k.by === 'compaction' ? `wake:compact:${k.lineAt}` : `wake:${k.genId}:phase`;
+
+/** Did someone type after a manual compaction's end (spec §11.4, the compaction wake's `operator-typed` hold)? Step 0 measured
+ *  ccd's own `/compact` as two user entries after the boundary, its echo and then its output, so exactly those are set aside:
+ *  the first echo, and the first output after it. An output with no echo before it, a second echo or output, and every other
+ *  entry read as typed. A `/compact` the operator types by hand writes the same pair and is set aside too: the same act. */
+export function operatorTypedAfter(entries: readonly CompactionUserEntry[]): boolean {
+  let echo = false; let output = false;
+  for (const e of entries) {
+    if (e === 'compact-echo' && !echo) echo = true;
+    else if (e === 'command-output' && echo && !output) output = true;
+    else return true;
+  }
+  return false;
 }
 
 /** What a renewal item reports, which keys its standing (review 5813 R3-1 and R3-2, match per kind): a degrade of the
@@ -656,6 +743,10 @@ export function standingActs(state: GenerationState, item: ItemStanding): readon
 /** The handover ask's subject (the gate lets it through while the note is asked for) and its body (notes review 2039 F11). */
 export const RENEWAL_HANDOVER_SUBJECT = 'handover';
 export const RENEWAL_HANDOVER_BODY = 'Your renewal is starting. Write your handover note now with `ccrc-api note handover`.';
+/** A coordinator's handover ask (coordinator unattended work M2-1, spec §10.2): the checkpoint names the turn-close check, and
+ *  `resume` carries the act to take next, which the fresh conversation takes up in the same turn (M2-2's first prompt). */
+export const COORDINATOR_HANDOVER_BODY = 'Checkpoint now: run your turn-close check, then write your handover note with `ccrc-api note handover`, '
+  + 'putting in resume the act to take next. This session takes it up again in the same turn after a fresh start.';
 /** The spot round's notice (ask 415): one system mail telling the session to answer its round. */
 export const SPOT_PROBE_SUBJECT = 'probe';
 export const SPOT_PROBE_BODY = 'A probe round is open for you. Answer it with `ccrc-api probe`.';
@@ -671,7 +762,7 @@ export const RENEWAL_MAIL_OF_ROLE: Readonly<Record<FleetRole, { readonly handove
   researcher: { handover: RENEWAL_HANDOVER_BODY, spotProbe: SPOT_PROBE_BODY },
   worker: { handover: RENEWAL_HANDOVER_BODY, spotProbe: SPOT_PROBE_BODY },
   reviewer: { handover: RENEWAL_HANDOVER_BODY, spotProbe: SPOT_PROBE_BODY },
-  coordinator: { handover: RENEWAL_HANDOVER_BODY, spotProbe: SPOT_PROBE_BODY },
+  coordinator: { handover: COORDINATOR_HANDOVER_BODY, spotProbe: SPOT_PROBE_BODY },
   plain: { handover: RENEWAL_HANDOVER_BODY, spotProbe: SPOT_PROBE_BODY },
 };
 

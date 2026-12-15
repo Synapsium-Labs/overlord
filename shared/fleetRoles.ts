@@ -235,7 +235,9 @@ export const FLEET_ROLES: Readonly<Record<FleetRole, FleetRoleRow>> = {
     sessionRole: 'coordinator',
     launchProfile: { env: {}, settings: {}, autoMemory: 'off', compaction: LONG_LIVED_COMPACTION, surface: null },
     cardRenderer: 'coordinator',
-    compactInstructions: compactText('coordinator', `${COORDINATOR_KEEPS}, and every mail you have not answered`),
+    // Coordinator unattended work M2-2 (spec §11.4): the act it was about to take and its ready steps survive a compaction, and
+    // it takes that act next. In this argument, never in `COORDINATOR_KEEPS`, which the Overlord's text builds from too.
+    compactInstructions: compactText('coordinator', `${COORDINATOR_KEEPS}, every mail you have not answered, the act you were about to take and every ready step, and take that act next`),
     probeSet: ['fact', 'temporal', 'abstention', 'continuation'],
     timerCap: 20,
   },

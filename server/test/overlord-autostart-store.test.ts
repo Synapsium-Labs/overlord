@@ -74,9 +74,10 @@ describe('autoStartRowRead over migration 156 (Task 7)', () => {
     const file = path.join(dir, 'coord.db');
     copyFileSync(template, file);
     const first = openCoordDb(file);
-    // Undo newest first, so the reopen replays 156 through 174. Undo 174's three tables (coordinator unattended work U1-5; its
+    // Undo newest first, so the reopen replays 156 through 175. Undo 175's start scope record (M2-3), then 174's three tables (coordinator unattended work U1-5; its
     // `stall-unattended` row is an INSERT OR IGNORE and may stay), then 172's plan act record (M1-3), then 171's stop latch
     // (temp-root cleanup), then 170's stored checkpointed entry (overlord wave 358).
+    first.exec('DROP TABLE coord_start_scopes');
     first.exec('DROP TABLE coord_unattended_episodes; DROP TABLE coord_unattended_programmes; DROP TABLE coord_unattended_step_words;');
     first.exec('DROP TABLE coord_plan_acts');
     first.exec('DROP TABLE collect_new_class_stop');

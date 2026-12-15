@@ -43,7 +43,7 @@ import { genExpectOf, genViewOf, type GenRow } from './continuityStore.js';
 import { generationStep, type GenEvent } from './generationMachine.js';
 import type { ActTarget, PlannedAct } from './generationsLane.js';
 import {
-  FIRST_PROMPT_OF_ROLE, RENEWAL_HANDOVER_SUBJECT, RENEWAL_ITEM_HOME, RENEWAL_MAIL_OF_ROLE, SPOT_PROBE_SUBJECT, actsOfStep, answerActs, handoverInRenewal,
+  FIRST_PROMPT_OF_ROLE, RENUDGE_PROMPT_OF_ROLE, RENEWAL_HANDOVER_SUBJECT, RENEWAL_ITEM_HOME, RENEWAL_MAIL_OF_ROLE, SPOT_PROBE_SUBJECT, actsOfStep, answerActs, handoverInRenewal,
   itemAboutOf, itemWordsOf, itemsToSettle, renewAnswerEvent, itemProgrammeOf, renewalItemHead, renewalItemPrefix, renewalItemStanding,
   type AnswerFed, type ItemAbout, type KillAfter, type RenewalAct, type SealWindow,
 } from './renewalFeed.js';
@@ -97,6 +97,9 @@ export interface RenewalActsDeps {
   readonly designationPrompted?: (sessionId: string, genId: number) => boolean;
   /** The renew act's turns (the header). Absent: each step runs as it is, in the same order (a test with no serialiser). */
   readonly turns?: RenewTurns;
+  /** Plan M2-3: the wake's durable once-only record, a record-only feed notice keyed by `wakeKeyOf` (the idle nudge's record),
+   *  read through `CoordStore.hasNotice`. `record` answers whether the notice was archived. Absent: no wake is typed. */
+  readonly notice?: { has(sessionId: string, key: string): boolean; record(sessionId: string, key: string): boolean };
 }
 
 /** The deadline sweep's port (designation B, plan Task 7), declared by its consumer: the composition root builds it from the
@@ -208,7 +211,8 @@ async function act(deps: RenewalActsDeps, t: ActTarget, a: RenewalAct, r: Counts
         if (now.kind === 'gone' || now.g.state !== 'carded') { r.skipped += 1; say('the first prompt was not typed: the generation is no longer the live carded one'); return; }
         if (deps.designationPrompted?.(t.sessionId, t.genId) === true) { r.skipped += 1; say('the first prompt was not typed: the designation\'s own start sent it'); return; }
       }
-      const d = await deps.host.deliver(t.sessionId, FIRST_PROMPT_OF_ROLE[t.role]);
+      // Spec §10.3 (M2-2): only the first prompt carries a coordinator's next steps; the re-nudge asks for the card again.
+      const d = await deps.host.deliver(t.sessionId, a.kind === 'first-prompt' ? FIRST_PROMPT_OF_ROLE[t.role] : RENUDGE_PROMPT_OF_ROLE(t.role));
       if (d.kind === 'sent') r.delivered += 1;
       else { r.failed += 1; say(`the ${a.kind} was not delivered (${d.kind === 'refused' ? d.reason : d.detail})`); }
       return;
@@ -238,6 +242,20 @@ async function act(deps: RenewalActsDeps, t: ActTarget, a: RenewalAct, r: Counts
       if (now.kind === 'unread') { r.failed += 1; say(`the hold-off could not be set: the generation could not be read (${now.detail})`); return; }
       if (now.kind === 'gone') { r.failed += 1; say('the hold-off could not be set: the generation is no longer live'); return; }
       if (!deps.coord.setHoldOff(now.g.id, genExpectOf(now.g)).changed) { r.failed += 1; say('the hold-off could not be set'); }
+      return;
+    }
+    // Plan M2-3 (spec §10.4): the continue nudge. It only types: `wakeOwed` decided it. The generation must still be the live one
+    // in `active`, the notice is checked again, and it is recorded BEFORE the send (the idle nudge's order), so a restart never
+    // types it twice; a send the host refuses (a running turn, an armed auto-continue) is logged, and the notice stands.
+    case 'wake': {
+      if (deps.notice === undefined) { r.skipped += 1; say('the continue nudge was not typed: no notice writer'); return; }
+      const now = reread(deps, t.genId);
+      if (now.kind !== 'live' || now.g.state !== 'active') { r.skipped += 1; say('the continue nudge was not typed: the generation is no longer the live active one'); return; }
+      if (deps.notice.has(t.sessionId, a.key)) { r.skipped += 1; return; }
+      if (!deps.notice.record(t.sessionId, a.key)) { r.failed += 1; say(`the continue nudge was not typed: its notice ${a.key} could not be recorded`); return; }
+      const d = await deps.host.deliver(t.sessionId, 'renewal-continue-nudge');
+      if (d.kind === 'sent') r.delivered += 1;
+      else { r.failed += 1; say(`the continue nudge was not delivered (${d.kind === 'refused' ? d.reason : d.detail})`); }
       return;
     }
     case 'precompact-field': {

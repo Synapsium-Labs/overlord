@@ -75,8 +75,10 @@ const callersOf = (name: string): string[] => {
 };
 
 describe('the server\'s typers, by parsedFile', () => {
-  it('sendPrompt has eight callers (renewalHostOf types renewal-first-prompt and overlord-first-prompt, one call each; the paste delivery recipe\'s driver one, and the box frames recipe\'s step one, each on a capture\'s own session)', () => {
+  it('sendPrompt has ten callers (renewalHostOf types renewal-first-prompt, overlord-first-prompt, coordinator-renewal-first-prompt and renewal-continue-nudge, one call each; the paste delivery recipe\'s driver one, and the box frames recipe\'s step one, each on a capture\'s own session)', () => {
     expect(callersOf('sendPrompt')).toEqual([
+      'server/src/continuity/renewalWiring.ts#renewalHostOf',
+      'server/src/continuity/renewalWiring.ts#renewalHostOf',
       'server/src/continuity/renewalWiring.ts#renewalHostOf',
       'server/src/continuity/renewalWiring.ts#renewalHostOf',
       'server/src/inject/deliveryDrive.ts#driveCase',

@@ -644,7 +644,8 @@ const DEGRADE = (g: GView): Want => ({ state: 'degraded', over: { ...FRESH, prov
  *  was proven, whichever state the renewal began from, and to `degraded` with one operator item if it was not." Written
  *  from those words, not from the code (review 1912, F1 and M5). */
 const BACK = (g: GView): Want => (g.proven
-  ? { state: 'active', over: FRESH, actions: ['release-deliveries', 'set-hold-off'] }
+  // Plan M2-3 (spec §10.4): a proven `back()` returns a conversation that was asked for its note and then left: it owes the wake.
+  ? { state: 'active', over: FRESH, actions: ['release-deliveries', 'set-hold-off', 'wake-if-work'] }
   : { state: 'degraded', over: { ...FRESH, proven: false }, actions: ['release-deliveries', 'raise-item'] });
 const LIVE: readonly GState[] = ['active', 'draining', 'checkpointed', 'clearing', 'carded', 'probing', 'degraded'];
 export const GEN_RULES: readonly Rule[] = [
@@ -673,7 +674,7 @@ export const GEN_RULES: readonly Rule[] = [
   { why: 'wave 356: the re-measure at the clearing deadline finds the conversation still in the process from before clearing, so no try ended it',
     st: ['clearing'], ev: (e) => e.kind === 'host-kept', then: () => ({ state: 'clearing', over: { hostEnded: false }, actions: [] }) },
   { why: 'wave 356: a degraded generation that proved itself late (its current card read and a start round passed, both in the stay) is active, and its open item is settled',
-    st: ['degraded'], ev: (e) => e.kind === 'late-proof', then: () => ({ state: 'active', over: FRESH, actions: ['settle-item'] }) },
+    st: ['degraded'], ev: (e) => e.kind === 'late-proof', then: () => ({ state: 'active', over: FRESH, actions: ['settle-item', 'wake-if-work'] }) },
   { why: 'wave 361: a try refused before its call for a cause no retry heals (the designation or its write) degrades the generation once, whatever half, and unproven (never a proven degraded view, review 1920 R4)',
     st: ['clearing'], ev: (e) => e.kind === 'refused-before-call' && e.lasting, then: (g) => DEGRADE({ ...g, proven: false }) },
   { why: 'wave 361: a try refused before its call for a passing cause fails as a ccd refusal does, before the first half: back',
@@ -694,7 +695,7 @@ export const GEN_RULES: readonly Rule[] = [
     when: (g) => !g.renudged, then: () => ({ state: 'carded', over: { renudged: true }, actions: ['renudge-card'] }) },
   { why: 'carded "45": its deadline, set once, degrades (deadline-set-once-rounds-fit-inside)', st: ['carded'], ev: (e) => e.kind === 'deadline', then: DEGRADE },
   { why: '"When probing passes, generation n+1 is active"', st: ['probing'], ev: (e) => e.kind === 'probes' && e.passed,
-    then: () => ({ state: 'active', over: FRESH, actions: ['release-deliveries'] }) },
+    then: () => ({ state: 'active', over: FRESH, actions: ['release-deliveries', 'wake-if-work'] }) },
   { why: 'probing "two rounds at most": a first failure re-reads and probes again', st: ['probing'],
     ev: (e) => e.kind === 'probes' && !e.passed, when: (g) => g.probeRounds === 0,
     then: () => ({ state: 'probing', over: { probeRounds: 1 }, actions: ['renudge-card', 'start-probes'] }) },
@@ -824,7 +825,16 @@ export function generationStepCases(m: GenModule): Record<string, SuiteCase> {
       for (const failure of [[ev('drained'), ev('host-failed', { afterEnd: false })], [ev('drained'), ev('deadline')], [ev('deadline')]]) {
         const r = runChain(m, deg, [ev('due', { cls: 'hard' }), ...failure]);
         expect(r.views.at(-1), JSON.stringify(failure)).toEqual(m.GEN_ACTIVE);
-        expect(r.actions.at(-1)).toEqual(['release-deliveries', 'set-hold-off']);
+        expect(r.actions.at(-1)).toEqual(['release-deliveries', 'set-hold-off', 'wake-if-work']);
+      }
+    },
+    // Plan M2-3 and D-9724 (the coordinator's condition 1): the wake is owed by the stay in `active`, keyed by its entry time,
+    // which is sound only while every edge into `active` is a wake edge. So a future edge into `active` without the action reds.
+    'D-9724: every edge whose target is active carries wake-if-work, and no other edge does': () => {
+      for (const g of genViews()) for (const e of GEN_EVENTS) {
+        const s = m.generationStep(g, e);
+        const into = s.next.state === 'active' && g.state !== 'active';
+        expect(s.actions.includes('wake-if-work'), JSON.stringify([g, e])).toBe(into);
       }
     },
     // The shape the generation day's seed 17 found under the bare 'active' reading (review 1920, R8: named by what it
@@ -864,7 +874,7 @@ export function generationStepCases(m: GenModule): Record<string, SuiteCase> {
       const lost = [ev('due', { cls: 'soft' }), ev('drained'), ev('deadline'), ev('host-failed', { afterEnd: true })];
       const kept = runChain(m, m.GEN_ACTIVE, [...lost, ev('host-kept'), ev('deadline')]);
       expect(kept.views.at(-1)).toEqual(m.GEN_ACTIVE);
-      expect(kept.actions.at(-1)).toEqual(['release-deliveries', 'set-hold-off']);
+      expect(kept.actions.at(-1)).toEqual(['release-deliveries', 'set-hold-off', 'wake-if-work']);
       const unkept = runChain(m, m.GEN_ACTIVE, [...lost, ev('deadline')]);
       expect(unkept.views.at(-1)).toMatchObject({ state: 'degraded', proven: false });
       expect(unkept.actions.at(-1)).toEqual(['release-deliveries', 'raise-item']);
@@ -881,7 +891,7 @@ export function generationStepCases(m: GenModule): Record<string, SuiteCase> {
     'wave 356: a late proof takes degraded to active, proven, with settle-item; no other state takes it, and nothing else leaves degraded but a hard due or a start': () => {
       const deg = runChain(m, m.GEN_MINTED, [ev('nudge-due'), ev('deadline')]).views.at(-1)!;
       expect(deg).toMatchObject({ state: 'degraded', proven: false });
-      expect(m.generationStep(deg, ev('late-proof'))).toEqual({ next: m.GEN_ACTIVE, actions: ['settle-item'], changed: true });
+      expect(m.generationStep(deg, ev('late-proof'))).toEqual({ next: m.GEN_ACTIVE, actions: ['settle-item', 'wake-if-work'], changed: true });
       for (const e of [ev('card-read', { hashMatches: true }), ev('probes', { passed: true }), ev('nudge-due'), ev('deadline'), ev('due', { cls: 'soft' })]) {
         expect(m.generationStep(deg, e), JSON.stringify(e)).toEqual({ next: deg, actions: [], changed: false });
       }
@@ -903,10 +913,10 @@ const GEN_SET: MutantSet<GenModule> = {
   modulePath: path.join(ROOT, 'server/src/continuity/generationMachine.ts'),
   mutants: [
     { id: 'G1', old: "if (e.kind === 'card-read' && e.hashMatches) return", new: "if (e.kind === 'card-read') return" },
-    { id: 'G2', old: "if (e.passed) return to(GEN_ACTIVE, 'active', ['release-deliveries']);", new: "if (e.passed || g.probeRounds >= 1) return to(GEN_ACTIVE, 'active', ['release-deliveries']);" },
+    { id: 'G2', old: "if (e.passed) return to(GEN_ACTIVE, 'active', ['release-deliveries', 'wake-if-work']);", new: "if (e.passed || g.probeRounds >= 1) return to(GEN_ACTIVE, 'active', ['release-deliveries', 'wake-if-work']);" },
     { id: 'G3', old: "return g.cls === 'hard' ? clear(g)", new: "return false && g.cls === 'hard' ? clear(g)" },
     { id: 'G4', old: "if (!g.hostEnded && !e.afterEnd) return back(g);", new: 'if (!e.afterEnd) return back(g);' },
-    { id: 'G5', old: "to(GEN_ACTIVE, 'active', ['release-deliveries', 'set-hold-off'])", new: "to(GEN_ACTIVE, 'active', ['release-deliveries'])" },
+    { id: 'G5', old: "to(GEN_ACTIVE, 'active', ['release-deliveries', 'set-hold-off', 'wake-if-work'])", new: "to(GEN_ACTIVE, 'active', ['release-deliveries', 'wake-if-work'])" },
     { id: 'G6', old: "if (e.kind === 'due' && e.cls === 'hard') return drain(g, 'hard');", new: "if (e.kind === 'due') return drain(g, 'hard');" },
     { id: 'G7', old: "if (e.kind === 'nudge-due' && !g.renudged)", new: "if (e.kind === 'nudge-due')" },
     { id: 'G16', old: "    if (e.kind === 'nudge-due' && !g.renudged) return to(g, 'carded', ['renudge-card'], { renudged: true });\n    if (e.kind === 'deadline') return degrade(g);", new: "    if (e.kind === 'nudge-due' && !g.renudged) return to(g, 'carded', ['renudge-card'], { renudged: true });\n    if (e.kind === 'deadline') return g.renudged ? degrade(g) : to(g, 'carded', ['renudge-card'], { renudged: true });" },
@@ -923,8 +933,15 @@ const GEN_SET: MutantSet<GenModule> = {
     { id: 'G13', old: "    if (e.kind === 'handover' || e.kind === 'deadline') return clear(g);", new: "    if (e.kind === 'handover') return clear(g);\n    if (e.kind === 'deadline') return back(g);" },
     // Wave 356: each of its two edges reverted, and the late proof's settle dropped.
     { id: 'G20', old: "    if (e.kind === 'host-kept') return to(g, 'clearing', [], { hostEnded: false });\n", new: '' },
-    { id: 'G21', old: "    if (e.kind === 'late-proof') return to(GEN_ACTIVE, 'active', ['settle-item']);\n", new: '' },
-    { id: 'G22', old: "return to(GEN_ACTIVE, 'active', ['settle-item']);", new: "return to(GEN_ACTIVE, 'active', []);" },
+    { id: 'G21', old: "    if (e.kind === 'late-proof') return to(GEN_ACTIVE, 'active', ['settle-item', 'wake-if-work']);\n", new: '' },
+    { id: 'G22', old: "return to(GEN_ACTIVE, 'active', ['settle-item', 'wake-if-work']);", new: "return to(GEN_ACTIVE, 'active', ['wake-if-work']);" },
+    // Plan M2-3: `wake-if-work` dropped from each of its three edges, added to `degrade()`, and (D-9724, the coordinator's
+    // condition 1) a new edge into `active` with no wake.
+    { id: 'G27', old: "['release-deliveries', 'set-hold-off', 'wake-if-work']", new: "['release-deliveries', 'set-hold-off']" },
+    { id: 'G28', old: "to(GEN_ACTIVE, 'active', ['settle-item', 'wake-if-work'])", new: "to(GEN_ACTIVE, 'active', ['settle-item'])" },
+    { id: 'G29', old: "if (e.passed) return to(GEN_ACTIVE, 'active', ['release-deliveries', 'wake-if-work']);", new: "if (e.passed) return to(GEN_ACTIVE, 'active', ['release-deliveries']);" },
+    { id: 'G30', old: "'degraded', ['release-deliveries', 'raise-item'])", new: "'degraded', ['release-deliveries', 'raise-item', 'wake-if-work'])" },
+    { id: 'G31', old: "    if (e.kind === 'due' && e.cls === 'hard') return drain(g, 'hard');\n", new: "    if (e.kind === 'due' && e.cls === 'hard') return drain(g, 'hard');\n    if (e.kind === 'host-kept') return to(GEN_ACTIVE, 'active', ['release-deliveries']);\n" },
     // Wave 361: the refusal before the call: its edge deleted, a lasting one read as passing, a passing one degrading, and a
     // lasting one left proven.
     { id: 'G23', old: "    if (e.kind === 'refused-before-call') return e.lasting ? degrade({ ...g, proven: false }) : hostFailed(g, { afterEnd: false });\n", new: '' },

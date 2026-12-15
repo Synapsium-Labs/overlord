@@ -13,15 +13,18 @@ const FEED_TS = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../.
 export const FIRST_PROMPT_KEY = 'server/src/continuity/renewalFeed.ts#FIRST_PROMPT_OF_ROLE';
 
 /** The rule the table writes down: the Overlord, which has no shell, reads its card through its doors; every other role
- *  through `ccrc-api`. */
-const expected = (role: string): string => (role === 'overlord' ? 'overlord-first-prompt' : 'renewal-first-prompt');
+ *  through `ccrc-api`, and a coordinator's line also takes its card's next steps in the same turn (coordinator unattended
+ *  work M2-2, spec §10.3). */
+const expected = (role: string): string =>
+  (role === 'overlord' ? 'overlord-first-prompt' : role === 'coordinator' ? 'coordinator-renewal-first-prompt' : 'renewal-first-prompt');
 const swap = (role: string, from: string, to: string): { id: string; old: string; new: string } =>
   ({ id: `P-${role}`, old: `${role}: '${from}'`, new: `${role}: '${to}'` });
 
 export const FIRST_PROMPT_SET: MutantSet<Feed> = {
   modulePath: FEED_TS,
   mutants: FLEET_ROLE_NAMES.map((r) => (r === 'overlord' ? swap(r, 'overlord-first-prompt', 'renewal-first-prompt')
-    : swap(r, 'renewal-first-prompt', 'overlord-first-prompt'))),
+    : r === 'coordinator' ? swap(r, 'coordinator-renewal-first-prompt', 'renewal-first-prompt')
+      : swap(r, 'renewal-first-prompt', 'coordinator-renewal-first-prompt'))),
   suite(m): Record<string, SuiteCase> {
     return Object.fromEntries(FLEET_ROLE_NAMES.map((r) => [`${r} gets ${expected(r)}`, () => {
       expect(m.FIRST_PROMPT_OF_ROLE[r]).toBe(expected(r));

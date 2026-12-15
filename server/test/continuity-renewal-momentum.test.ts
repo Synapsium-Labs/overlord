@@ -23,6 +23,7 @@ import {
   generationsPass, type EmptyTries, type GenerationsDeps, type GenerationsInput, type GenerationsResult, type GenReadings, type RegistryFacts,
 } from '../src/continuity/generationsLane.js';
 import { runRenewalActs } from '../src/continuity/renewalActs.js';
+import { wakeNoticeOf } from '../src/continuity/renewalWiring.js';
 import { genExpectOf, type GenRow } from '../src/continuity/continuityStore.js';
 import { GEN_ACTIVE } from '../src/continuity/generationMachine.js';
 import { RENEWAL_HANDOVER_SUBJECT } from '../src/continuity/renewalFeed.js';
@@ -203,8 +204,9 @@ async function rig(o: RigOpts = {}): Promise<Rig> {
     for (const g of liveRows()) { const x = readings(g); if (x !== undefined) m.set(g.id, x); }
     return generationsPass(deps, { registry, readings: m, listedAt: wall() + 1, canRenew, names: [...names] } as GenerationsInput);
   };
+  // The wake's once-only record, bound as production binds it (`renewalWiring.ts#wakeNoticeOf`), over the world's notify log.
   const act = (planned: GenerationsResult['planned']) => runRenewalActs({
-    coord: s, host, now: wall, log: (l) => logs.push(l), memo,
+    coord: s, host, now: wall, log: (l) => logs.push(l), memo, notice: wakeNoticeOf({ notifyLog: world.notifyLog }, s),
     mail: (toId, subject, body) => { mails.push(`${toId} ${subject}: ${body}`); return true; },
   }, planned);
   const r: Rig = {

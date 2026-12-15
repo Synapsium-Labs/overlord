@@ -248,9 +248,12 @@ const CALL_SITES: readonly Site[] = [
   { file: 'inject/promptSession.ts', fn: 'promptSession', policy: 'refuse-or-replace' },   // the PWA's human send (the prompt route's tail)
   { file: 'watch.ts', fn: 'idleNudgeOne', policy: 'stash' },                     // the idle compact nudge
   { file: 'watch.ts', fn: 'mailPass', policy: 'stash' },                        // every mail
-  // The renewal host's two first prompts, one call per `RenewalPrompt` row (Overlord W1a; the Overlord's own row, designation).
+  // The renewal host's prompts, one call per `RenewalPrompt` row (Overlord W1a; the Overlord's own row, designation; the
+  // coordinator's first prompt and the continue nudge, coordinator unattended work M2-2 and M2-3).
   { file: 'continuity/renewalWiring.ts', fn: 'renewalHostOf', policy: 'stash' }, // `renewal-first-prompt`
   { file: 'continuity/renewalWiring.ts', fn: 'renewalHostOf', policy: 'stash' }, // `overlord-first-prompt`
+  { file: 'continuity/renewalWiring.ts', fn: 'renewalHostOf', policy: 'stash' }, // `coordinator-renewal-first-prompt`
+  { file: 'continuity/renewalWiring.ts', fn: 'renewalHostOf', policy: 'stash' }, // `renewal-continue-nudge`
   // The paste delivery recipe's driver (Desktop polish wave 178): the route's own options on a test box capture's own session.
   { file: 'inject/deliveryDrive.ts', fn: 'driveCase', policy: 'refuse-or-replace' },
   // The box frames recipe's step (Desktop polish wave 187): the same driver's send step, the route's own options too.

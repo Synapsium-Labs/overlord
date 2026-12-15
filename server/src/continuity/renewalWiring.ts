@@ -16,7 +16,8 @@ import { liveWordFor, turnMarkFor, type TurnReadDeps } from '../turnverdict.js';
 import { readUsageMeasured } from '../usage.js';
 import { ccdSessionHost } from './ccdSessionHost.js';
 import type { SessionHost } from './sessionHost.js';
-import type { PlannedAct } from './generationsLane.js';
+import { WAKE_NOTICE_KIND, type PlannedAct } from './generationsLane.js';
+import { notify } from '../notice.js';
 import { runRenewalActs, type ActsResult, type PrecompactWrite, type RenewalActsDeps, type RenewTurns } from './renewalActs.js';
 import { drainVerdict, type DrainRead } from './renewalDrain.js';
 
@@ -43,10 +44,20 @@ export function renewalHostOf(
   const now = (): number => deps.time.clock.wall();
   return ccdSessionHost({
     runCcd: deps.runCcd, fleetState: deps.fleetState,
-    // One `sendPrompt` per row the port can name (`RenewalPrompt` has two), each typed by reference to the list.
-    send: (id, key) => (key === 'overlord-first-prompt'
-      ? sendPrompt({ tmux: deps.tmux, queue: deps.queue }, id, INJECTED_PROMPTS['overlord-first-prompt'].text, { onDraft: 'stash', ...SEND_OPTS })
-      : sendPrompt({ tmux: deps.tmux, queue: deps.queue }, id, INJECTED_PROMPTS['renewal-first-prompt'].text, { onDraft: 'stash', ...SEND_OPTS })),
+    // One `sendPrompt` per row the port can name (`RenewalPrompt` has four), each typed by reference to the list.
+    send: (id, key) => {
+      switch (key) {
+        case 'overlord-first-prompt':
+          return sendPrompt({ tmux: deps.tmux, queue: deps.queue }, id, INJECTED_PROMPTS['overlord-first-prompt'].text, { onDraft: 'stash', ...SEND_OPTS });
+        case 'coordinator-renewal-first-prompt':
+          return sendPrompt({ tmux: deps.tmux, queue: deps.queue }, id, INJECTED_PROMPTS['coordinator-renewal-first-prompt'].text, { onDraft: 'stash', ...SEND_OPTS });
+        case 'renewal-continue-nudge':
+          return sendPrompt({ tmux: deps.tmux, queue: deps.queue }, id, INJECTED_PROMPTS['renewal-continue-nudge'].text, { onDraft: 'stash', ...SEND_OPTS });
+        case 'renewal-first-prompt':
+          return sendPrompt({ tmux: deps.tmux, queue: deps.queue }, id, INJECTED_PROMPTS['renewal-first-prompt'].text, { onDraft: 'stash', ...SEND_OPTS });
+        default: { const never: never = key; return never; }
+      }
+    },
     usage: (id) => readUsageMeasured(deps.io, deps.cfg.registryDir, id, Math.floor(now() / 1000)),
     startsOf: (id, limit) => coord.startsOf(id, limit),
     log: (line) => console.warn(line),
@@ -59,8 +70,19 @@ export function renewalHostOf(
  *  per-session queue (wave 360): its claim and seal on both, its call on the queue alone, or on both for the role the act's
  *  rule names; before the serialiser is handed over, the queue alone. `memo` is the acts' memo (`RenewalActsDeps.memo`), kept
  *  by the watcher across passes. */
+/** Plan M2-3: the wake's once-only record, the idle nudge's: a record-only `nudge` feed row keyed by the wake's key, read back
+ *  by `hasNotice`. A row that did not land answers false, and nothing is typed. */
+export function wakeNoticeOf(deps: Pick<WatcherDeps, 'notifyLog'>, coord: Pick<WatcherCoordPort, 'hasNotice' | 'recordFeedEvent'>): NonNullable<RenewalActsDeps['notice']> {
+  return {
+    has: (id, key) => coord.hasNotice(WAKE_NOTICE_KIND, id, key),
+    record: (id, key) => notify({ notifyLog: deps.notifyLog, coord }, { kind: WAKE_NOTICE_KIND, sessionId: id, runId: null,
+      title: '↻ Continuing after a renewal or compaction', body: `continue nudge ${key}` }, 'record-only',
+    { dedupeKey: key, degraded: 'the continue nudge was not recorded, feed archive degraded' }).archived === 'landed',
+  };
+}
+
 export function renewalActsOf(
-  deps: Pick<WatcherDeps, 'io' | 'cfg' | 'runCcd' | 'fleetState' | 'tmux' | 'queue' | 'time'>,
+  deps: Pick<WatcherDeps, 'io' | 'cfg' | 'runCcd' | 'fleetState' | 'tmux' | 'queue' | 'time' | 'notifyLog'>,
   coord: WatcherCoordPort, records: readonly SessionRecord[], reads: TurnReadDeps,
   rowAtAct: (rec: SessionRecord) => Promise<{ ok: true; row: FleetSession } | { ok: false }>,
   serial: (<T>(fn: () => Promise<T>) => Promise<T>) | null, memo?: Set<string>,
@@ -94,7 +116,7 @@ export function renewalActsOf(
     },
     run: (planned) => runRenewalActs({
       coord, host, now, log: (line) => console.warn(line), memo,
-      routePrecompact, beforeRenew, designationPrompted, turns,
+      routePrecompact, beforeRenew, designationPrompted, turns, notice: wakeNoticeOf(deps, coord),
       mail: (toId, subject, body) => queueSystemMail(coord, null, { fromId: 'operator', toId, runId: null, kind: 'status', subject, body }).queued,
     }, planned),
     retract: async (ids) => {
