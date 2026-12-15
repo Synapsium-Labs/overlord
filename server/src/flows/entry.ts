@@ -51,6 +51,23 @@ export type FlowEntryDecision =
   | { entry: 'raise'; item: RaiseItemInput }
   | { refuse: 'key-required'; detail: string };
 
+/** What the entry's write does besides the row: record the decided words, send the step's mail, or raise the approval gate's
+ *  item (Kit wave 16), which the row then links by `gateItemId`. Declared here, beside the decision it is made from, and
+ *  re-exported by `flowsStore.ts`, so imports point inward (final review I1). */
+export type FlowEntryWriteInput = { kind: 'record'; entered: string } | ({ kind: 'send' } & FlowEntrySendMail)
+  | { kind: 'raise'; item: RaiseItemInput };
+
+/** A decision the store can write: every one but the refusal of a keyless live send. */
+export type FlowEntryWritable = Exclude<FlowEntryDecision, { refuse: 'key-required' }>;
+
+/** The ONE mapping from a decided entry to the store's write input (final review I1): the outcome door and the tick door both
+ *  call it, so neither repeats the three arms. */
+export function entryWriteOf(d: FlowEntryWritable): FlowEntryWriteInput {
+  if (d.entry === 'raise') return { kind: 'raise', item: d.item };
+  if (d.entry === 'send') { const { entry: _send, ...mail } = d; return { kind: 'send', ...mail }; }
+  return { kind: 'record', entered: d.entered };
+}
+
 export interface FlowEntryInput {
   /** The pinned version's document and the block the reported outcome leads to (`decideOutcome`'s `next`). */
   doc: FlowDoc; next: string;
@@ -131,6 +148,8 @@ const keyRequired = (): FlowEntryDecision =>
 /** The entry: `observe`/`measure` for a protocol step or a gate, `shadow` while the row is not Live, `held <why>`, a send,
  *  or a refusal of a live send that carries no key (400 before any write). A `next` naming no block and an `operator` role
  *  are held rather than thrown (D-9307): a published version's validator rules both out, and holding keeps the door total. */
+export function decideEntry(i: FlowEntryInput & { hasKey: true }): FlowEntryWritable;
+export function decideEntry(i: FlowEntryInput): FlowEntryDecision;
 export function decideEntry(i: FlowEntryInput): FlowEntryDecision {
   const b = i.doc.blocks.find((x) => x.id === i.next);
   if (b === undefined) return held(`no-block ${i.next}`);

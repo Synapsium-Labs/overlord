@@ -11,12 +11,12 @@
 // reason, never folded into absent or into an empty flow. A throw is `{ ok: false, detail }`.
 import type { DatabaseSync } from 'node:sqlite';
 import { OPEN_ITEM_STATES } from '../../../shared/ledgers.js';
-import { raiseItemCheckedInTx, type ItemReach, type RaiseItemInput } from '../coord/ledgersStore.js';
+import { raiseItemCheckedInTx, type ItemReach } from '../coord/ledgersStore.js';
 import { canonicalFlowJson, enteredRaised, parseFlowDoc, type FlowDoc, type FlowParse, type FlowSource, type FlowSummary, type FlowVersionRow } from '../../../shared/flows.js';
 import type { WatcherCoordPort } from '../coord/ports.js';
 import { insertSystemMailTx } from '../coord/rundefsTx.js';
 import { tx } from '../coord/tx.js';
-import { enteredSent, shadowVerdictHolds, type FlowEntryFacts, type FlowEntrySendMail } from './entry.js';
+import { enteredSent, shadowVerdictHolds, type FlowEntryFacts, type FlowEntryWriteInput } from './entry.js';
 import type { FlowRunFacts } from './position.js';
 
 export type { FlowEntryFacts };
@@ -227,8 +227,7 @@ export type FlowEntryMailPort = Pick<WatcherCoordPort, 'insertMail' | 'queueDeli
 export type FlowEntryRow = Omit<FlowOutcomeRow, 'id' | 'entry' | 'gateItemId'>;
 /** What the entry does besides the row: record the decided words, send the step's mail (`entry.ts#decideEntry`), or raise the
  *  approval gate's item (Kit wave 16), which the row then links by `gateItemId`. */
-export type FlowEntryWriteInput = { kind: 'record'; entered: string } | ({ kind: 'send' } & FlowEntrySendMail)
-  | { kind: 'raise'; item: RaiseItemInput };
+export type { FlowEntryWriteInput };
 /** `written`: the row (and, for a send, its mail) was written now. `repeat`: the key names a report already recorded with the
  *  same block, outcome and evidence; the STORED row's words answer and nothing is written or sent. `conflict`: the key names a
  *  different report; nothing is written. */

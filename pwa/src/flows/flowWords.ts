@@ -55,7 +55,7 @@ export function flowEntryWords(entered: string | undefined): string {
 export function flowWouldWords(wouldSend: string): string {
   const raise = /^raise approval (\S+) options=(.+)$/.exec(wouldSend);
   if (raise !== null) {
-    return `ask you at ${raise[1]} (${raise[2]!.split(',').join(', ')}); in Shadow nothing is raised, so the coordinator reports the step after the gate`;
+    return `ask you at ${raise[1]} (${raise[2]!.split(',').join(', ')}); your answer settles its item and the coordinator confirms nothing; in Shadow nothing is raised, so the coordinator reports the step after the gate`;
   }
   const hold = /^hold approval (\S+) outcomes=(\d+)$/.exec(wouldSend);
   if (hold !== null) return `ask you at ${hold[1]}, but its ${hold[2]} outcomes are more than an item offers, so it would hold`;

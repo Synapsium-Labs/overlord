@@ -8,7 +8,7 @@ import { buildServer } from '../src/server.js';
 import { Bus } from '../src/bus.js';
 import { openCoordDb } from '../src/coord/db.js';
 import { CoordStore } from '../src/coord/store.js';
-import { approvalItemOf } from '../src/flows/gatePass.js';
+import { approvalItemOf, gateTickKey } from '../src/flows/gatePass.js';
 import { FLOW_SCHEMA, FLOW_STEP_SUBJECT, type FlowDoc } from '../../shared/flows.js';
 import { FLOWS_ENGINE_LANE } from '../../shared/lane-arm.js';
 import { ID_GATE_TOKEN, recorder, seedRow } from './idGateFixture.js';
@@ -80,22 +80,23 @@ const tick = (r: Rig, id: number, body?: unknown) =>
 const n = (c: CoordStore, table: string): number => (c.db.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get() as { n: number }).n;
 /** Every outcome row but the raising report's own. */
 const passRows = (c: CoordStore) =>
-  c.db.prepare("SELECT blockId, outcome, nextBlock, entry, byId, clientKey FROM flow_outcomes WHERE clientKey LIKE 'gate-item-%' ORDER BY id").all();
+  c.db.prepare("SELECT blockId, outcome, nextBlock, entry, byId, clientKey FROM flow_outcomes WHERE clientKey LIKE '#gate-item-%' ORDER BY id").all();
 const operatorMail = (c: CoordStore) =>
   c.db.prepare("SELECT d.toId, m.kind FROM mail m JOIN mail_deliveries d ON d.mailId = m.id WHERE m.fromId = 'operator'").all();
 const stepMail = (c: CoordStore) => c.db.prepare('SELECT d.toId, m.kind FROM mail m JOIN mail_deliveries d ON d.mailId = m.id WHERE m.subject = ?').all(FLOW_STEP_SUBJECT);
 
 describe('the operator\'s tick on an approval gate item (Kit wave 16, Decision 2 Pass)', () => {
-  it('Live: approved ticks the item to checking, mails the coordinator, records the pass and sends the next step', async () => {
+  it('Live: approved settles the item (D-9735), mails the coordinator, records the pass and sends the next step', async () => {
     const r = await rig(true);
     const id = raiseGate(r, 'gate-two');
     const res = await tick(r, id, { answer: 'approved' });
     expect(res.statusCode, res.body).toBe(200);
-    expect(res.json()).toMatchObject({ ok: true, item: { id, state: 'checking' } });
+    expect(res.json()).toMatchObject({ ok: true, item: { id, state: 'done' } });
+    expect(r.coord.itemById(id)?.state).toBe('done');
     expect(operatorMail(r.coord)).toEqual([{ toId: 'lane-a', kind: 'answer' }]);
     const rows = passRows(r.coord);
     expect(rows).toHaveLength(1);
-    expect(rows[0]).toMatchObject({ blockId: 'gate-two', outcome: 'approved', nextBlock: 'after', byId: 'operator', clientKey: `gate-item-${id}` });
+    expect(rows[0]).toMatchObject({ blockId: 'gate-two', outcome: 'approved', nextBlock: 'after', byId: 'operator', clientKey: gateTickKey(id) });
     expect(String((rows[0] as { entry: string }).entry)).toMatch(/^sent coordinator lane-a mail \d+$/);
     expect(stepMail(r.coord)).toEqual([{ toId: 'lane-a', kind: 'status' }]);
   });
@@ -105,7 +106,7 @@ describe('the operator\'s tick on an approval gate item (Kit wave 16, Decision 2
     const id = raiseGate(r, 'gate-two');
     const res = await tick(r, id, { answer: 'approved' });
     expect(res.statusCode, res.body).toBe(200);
-    expect(passRows(r.coord)).toEqual([expect.objectContaining({ blockId: 'gate-two', outcome: 'approved', entry: 'shadow', clientKey: `gate-item-${id}` })]);
+    expect(passRows(r.coord)).toEqual([expect.objectContaining({ blockId: 'gate-two', outcome: 'approved', entry: 'shadow', clientKey: gateTickKey(id) })]);
     expect(stepMail(r.coord)).toEqual([]);
     expect(operatorMail(r.coord)).toHaveLength(1);
   });
@@ -169,6 +170,89 @@ describe('the operator\'s tick on an approval gate item (Kit wave 16, Decision 2
     expect((await tick(r, id, { answer: 'changes' })).statusCode).toBe(200);
     expect(passRows(r.coord)).toEqual([expect.objectContaining({ outcome: 'changes', nextBlock: 'verify', entry: 'observe verify' })]);
     expect(stepMail(r.coord)).toEqual([]);
+  });
+
+  // Final review I2, ruling R11 (D-9735): the operator's answer to an approval gate is final, so the tick settles its item.
+  const AS_A = { byId: 'lane-a', byUuid: 'u-lane-a' };
+  const coordMove = (r: Rig, id: number, verb: 'return' | 'confirm') =>
+    r.app.inject({ method: 'POST', url: `/api/items/${id}/${verb}`, headers: { 'x-ccrc-mail-token': ID_GATE_TOKEN },
+      payload: { ...AS_A, ...(verb === 'return' ? { note: 'Not yet.' } : {}) } as never });
+
+  it('a coordinator return and a coordinator confirm on a ticked gate item are refused not-open, and the item stays done (D-9735)', async () => {
+    const r = await rig(true);
+    const id = raiseGate(r, 'gate-two');
+    expect((await tick(r, id, { answer: 'approved' })).statusCode).toBe(200);
+    for (const verb of ['return', 'confirm'] as const) {
+      const res = await coordMove(r, id, verb);
+      expect(res.statusCode, `${verb} ${res.body}`).toBe(409);
+      expect(res.json()).toMatchObject({ error: 'not-open' });
+    }
+    expect(r.coord.itemById(id)?.state).toBe('done');
+  });
+
+  it('a second tick with another answer is refused by the item door (not-open), never 503, and writes nothing more', async () => {
+    const r = await rig(true);
+    const id = raiseGate(r, 'gate-two');
+    expect((await tick(r, id, { answer: 'approved' })).statusCode).toBe(200);
+    const again = await tick(r, id, { answer: 'changes' });
+    expect(again.statusCode, again.body).toBe(409);
+    expect(again.json()).toMatchObject({ error: 'not-open' });
+    expect(passRows(r.coord)).toHaveLength(1);
+  });
+
+  it('a flow that loops back to the gate raises a FRESH item once the first was answered (not held open-item)', async () => {
+    const r = await rig(true);
+    const first = raiseGate(r, 'gate-two');
+    expect((await tick(r, first, { answer: 'approved' })).statusCode).toBe(200);
+    // The answered item no longer counts as an open gate item (D-9713 reads open or checking), so the engine raises afresh.
+    expect(r.coord.flowEntryFacts('prog-a')).toMatchObject({ ok: true, value: { openGateItems: [] } });
+    const w = r.coord.recordFlowEntry({ program: 'prog-a', flowId: r.flowId, version: 1, blockId: 'report', outcome: 'two',
+      nextBlock: 'gate-two', wouldSend: 'raise', byId: 'lane-a', at: 20, evidence: null, clientKey: 'k-again' },
+    { kind: 'raise', item: approvalItemOf({ doc: DOC, block: DOC.blocks.find((x) => x.id === 'gate-two')!, flowId: r.flowId, version: 1, slug: 'prog-a', runId: null }) });
+    expect(w.kind).toBe('written');
+    expect(r.coord.flowEntryFacts('prog-a')).toMatchObject({ ok: true, value: { openGateItems: [expect.objectContaining({ blockId: 'gate-two' })] } });
+    const open = (r.coord.flowEntryFacts('prog-a') as { value: { openGateItems: { itemId: number }[] } }).value.openGateItems;
+    expect(open.map((o) => o.itemId)).not.toContain(first);
+  });
+
+  it('a gate-row conflict rolls the whole tick back: 503, the item still open, no gate row, no mail', async () => {
+    const r = await rig(true);
+    const id = raiseGate(r, 'gate-two');
+    // A different report already holds the tick's key.
+    r.coord.recordFlowOutcome({ program: 'prog-a', flowId: r.flowId, version: 1, blockId: 'report', outcome: 'one', nextBlock: 'gate-one',
+      wouldSend: 'x', byId: 'lane-a', at: 11, entry: 'shadow', evidence: null, clientKey: gateTickKey(id), gateItemId: null });
+    const before = { rows: n(r.coord, 'flow_outcomes'), mail: n(r.coord, 'mail') };
+    const res = await tick(r, id, { answer: 'approved' });
+    expect(res.statusCode, res.body).toBe(503);
+    expect(r.coord.itemById(id)?.state).toBe('open');
+    expect({ rows: n(r.coord, 'flow_outcomes'), mail: n(r.coord, 'mail') }).toEqual(before);
+    expect(operatorMail(r.coord)).toEqual([]);
+  });
+
+  it('a tickPlan refusal (the programme ended) writes no gate row and leaves the item open', async () => {
+    const r = await rig(true);
+    const id = raiseGate(r, 'gate-two');
+    r.coord.db.prepare("UPDATE programs SET state = 'done' WHERE slug = 'prog-a'").run();
+    const rows = n(r.coord, 'flow_outcomes');
+    const res = await tick(r, id, { answer: 'approved' });
+    expect(res.statusCode, res.body).toBeGreaterThanOrEqual(400);
+    expect(res.statusCode).toBeLessThan(500);
+    expect(r.coord.itemById(id)?.state).toBe('open');
+    expect(n(r.coord, 'flow_outcomes')).toBe(rows);
+  });
+
+  it('every other item keeps open -> checking -> confirm or return (D-9735 scopes the settle to gate items)', async () => {
+    const r = await rig(true);
+    const mk = () => r.coord.raiseItem({ program: 'prog-a', runId: null, raisedBy: 'lane-a', kind: 'do', title: 'Turn on the setting', why: 'Needed.',
+      how: ['Open Settings'], options: null, neededBy: 'soon', soonLabel: null, secretSlot: null }, 10);
+    const a = mk();
+    expect((await tick(r, a)).json()).toMatchObject({ item: { state: 'checking' } });
+    expect((await coordMove(r, a, 'return')).statusCode).toBe(200);
+    expect(r.coord.itemById(a)?.state).toBe('open');
+    const b = mk();
+    expect((await tick(r, b)).statusCode).toBe(200);
+    expect((await coordMove(r, b, 'confirm')).statusCode).toBe(200);
+    expect(r.coord.itemById(b)?.state).toBe('done');
   });
 
   it('an ordinary item\'s tick is unchanged: no outcome row', async () => {

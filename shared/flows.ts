@@ -2,7 +2,7 @@
 // runs, and the rules a publish runs.
 //
 // Ring: L0/L1, context Coordination (C5). The server (store, routes) and the PWA (the Flows screen) both read
-// this file, so it is pure: its one import is a sibling's type, never `node:*`.
+// this file, so it is pure: its two imports are siblings' types, never `node:*`.
 //
 // TWO CHECKS, TWO MOMENTS. `parseFlowDoc` checks SHAPE and runs on every read: a stored document it
 // cannot read is `unreadable`, never absent. `validateFlow` checks POLICY and runs at publish only, so a
@@ -38,12 +38,15 @@ export function gatePrPasses(want: GatePrState, phase: PrPhase): boolean {
   return want === 'merged' ? phase === 'merged' : phase === 'open' || phase === 'draft';
 }
 
-/** What the door read of the programme's PR for a PR-state gate (Decision 1): three answers, never folded. `measured`: the
+/** What the door read of the programme's PR for a PR-state gate (Decision 1): four answers, never folded. `measured`: the
  *  current work run's session has a phase (and a PR number when the registry holds one); `no-run`: no current work run, or
- *  it has no session; `unreadable`: the registry row cannot be read. */
+ *  it has no session; `standing`: the session is read and has no PR to measure (a main checkout, a row the registry does not
+ *  hold), a state a retry does not change, so the report is refused 409 with its reason; `unreadable`: the read itself
+ *  failed, which a retry may mend (503). */
 export type PrGateRead =
   | { kind: 'measured'; phase: PrPhase; number: number | null }
   | { kind: 'no-run' }
+  | { kind: 'standing'; detail: string }
   | { kind: 'unreadable'; detail: string };
 
 /** An entered approval gate's stored words once its item exists (Decision 2), made inside the store's transaction. */

@@ -4721,6 +4721,9 @@ export class CoordStore {
   }
   /** `recordFlowEntry` inside a transaction the caller holds (the tick door's pass, Kit wave 16); throws when none is open. */
   recordFlowEntryInTx(row: flows.FlowEntryRow, entry: flows.FlowEntryWriteInput): flows.FlowEntryWrite { return flows.recordFlowEntryInTx(this.db, this, row, entry); }
+  /** An item's `settle` (ccrc, open or checking to done) inside a transaction the caller holds, through the item move's one writer
+   *  (`ledgersStore.ts#settleItemCheckedInTx`): the tick door settles an approval gate's item in the tick's own transaction (D-9735). */
+  settleItemCheckedInTx(id: number, note: string, now: number): ReturnType<typeof ledgers.settleItemCheckedInTx> { return ledgers.settleItemCheckedInTx(this.db, id, note, now); }
   /** The gate an item was raised for (`flowsStore.ts#flowGateOfItem`), null for an item no flow raised. */
   flowGateOfItem(itemId: number): ReturnType<typeof flows.flowGateOfItem> { return flows.flowGateOfItem(this.db, itemId); }
   flowEntryFacts(slug: string): flows.FlowsRead<flows.FlowEntryFacts | null> { return flows.flowEntryFacts(this.db, slug, TERMINAL_RUN_STATES_SQL); }

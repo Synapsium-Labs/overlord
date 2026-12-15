@@ -85,6 +85,7 @@ export function decideOutcome(
     if (want === undefined) return { ok: false, refusal: 'conflict', detail: `${block} names no PR state` };
     const read = pr as PrGateRead;
     if (read.kind === 'unreadable') return { ok: false, refusal: 'unavailable', detail: read.detail };
+    if (read.kind === 'standing') return { ok: false, refusal: 'conflict', detail: read.detail };
     if (read.kind === 'no-run') {
       return { ok: false, refusal: 'conflict', detail: `${vars['programme.slug'] === undefined ? 'the programme' : `programme ${vars['programme.slug']}`} has no current work run with a session` };
     }

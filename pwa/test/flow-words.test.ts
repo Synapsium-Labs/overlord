@@ -57,8 +57,8 @@ describe('the engine entry in words', () => {
 describe('what the flow would do (flowWouldWords, Kit wave 16)', () => {
   it('says a raise verdict as an ask that Shadow does not make', () => {
     expect(flowWouldWords('raise approval gate options=approved,changes')).toBe(
-      'ask you at gate (approved, changes); in Shadow nothing is raised, so the coordinator reports the step after the gate');
-    expect(flowWouldWords('raise approval g options=only')).toBe('ask you at g (only); in Shadow nothing is raised, so the coordinator reports the step after the gate');
+      'ask you at gate (approved, changes); your answer settles its item and the coordinator confirms nothing; in Shadow nothing is raised, so the coordinator reports the step after the gate');
+    expect(flowWouldWords('raise approval g options=only')).toBe('ask you at g (only); your answer settles its item and the coordinator confirms nothing; in Shadow nothing is raised, so the coordinator reports the step after the gate');
   });
   it('says a hold verdict as a gate with too many outcomes', () => {
     expect(flowWouldWords('hold approval gate outcomes=7')).toBe('ask you at gate, but its 7 outcomes are more than an item offers, so it would hold');

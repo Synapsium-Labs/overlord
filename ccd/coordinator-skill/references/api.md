@@ -199,14 +199,16 @@ answers it back. An instruction or skill block records no evidence.
 A PR-state gate takes the same command with no evidence: the server reads the PR phase ccrc already measured
 for the programme's current work run and accepts the report only when it matches the gate (`open` passes on
 open or draft, `merged` on merged). A mismatch, or a programme with no current work run with a session,
-answers 409 with the measured phase or the reason; an unreadable reading answers 503. The row records
+answers 409 with the measured phase or the reason (a session with no PR, such as a main checkout, or one the registry does not hold, is a 409 too); only an unreadable reading answers 503. The row records
 `pr #<n> <phase>`. This holds in Shadow and Live alike.
 An approval gate is the operator's: never report it (the door refuses it; the operator answers it). While the
 `flows-engine` row is Live, a report that leads into an approval gate raises one Waiting on you item for the
 operator, and the answer's `entered` reads `raised approval item <id>`. A second report into the same gate
 while its item waits reads `held open-item <id>`; a gate with more outcomes than an item offers reads
 `held too-many-outcomes <n>`. The operator's tick passes the gate and records it, and in Live enters the next
-step (a `flow-step` mail, as for any report). In Shadow nothing is raised, so the gate never passes in the
+step (a `flow-step` mail, as for any report). A flow gate's item settles on the tick: it is neither confirmed nor
+returned (both answer `not-open`), so there is nothing for you to confirm, and a flow that loops back to the gate
+raises a fresh item. In Shadow nothing is raised, so the gate never passes in the
 record: report the block after the gate yourself once the operator has answered by hand.
 The client appends this pane's `byId` and `byUuid`. The server checks the bound coordinator's
 current incarnation and pinned version, then records the next block, what the engine would do,

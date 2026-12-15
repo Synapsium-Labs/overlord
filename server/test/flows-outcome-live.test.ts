@@ -369,7 +369,7 @@ describe('POST flow-outcome with the flows engine (Kit wave 15, B3)', () => {
 describe('POST flow-outcome into an approval gate (Kit wave 16, Decision 2)', () => {
   const tpl = findTemplate('ccrc')!.doc;
   const SRC = 'brainstorm';
-  async function bare(live: boolean, withBound = true, slowPr = false): Promise<{ app: FastifyInstance; coord: CoordStore; bound: number[] }> {
+  async function bare(live: boolean, withBound = true, slowPr = false, duringPr?: (c: CoordStore) => void): Promise<{ app: FastifyInstance; coord: CoordStore; bound: number[] }> {
     const home = mkTmp('ccrc-flow-raise-');
     const coord = new CoordStore(openCoordDb(path.join(home, '.ccrc', 'coord.db')));
     const doc = structuredClone(tpl);
@@ -387,6 +387,7 @@ describe('POST flow-outcome into an approval gate (Kit wave 16, Decision 2)', ()
     registerFlowOutcomeRoute(a, { coord, requireMailToken: () => true, requireAttribution: async () => true, now: () => 5, prefixFor: () => 'P',
       prOf: async () => {
         if (slowPr) await new Promise((res) => setTimeout(res, 50));
+        duringPr?.(coord);
         return { kind: 'measured' as const, phase: 'merged' as const, number: 7 };
       },
       // A silent bound row (the same shape the ask tests use): the write is real, only the push service is absent.
@@ -453,6 +454,27 @@ describe('POST flow-outcome into an approval gate (Kit wave 16, Decision 2)', ()
     expect(res.json()).toMatchObject({ ok: true, entered: 'shadow' });
     expect(items(r.coord)).toHaveLength(0);
     expect(r.bound).toEqual([]);
+    // Decision 4: the shadow floor counts sends only, and a raise verdict is no send.
+    expect(r.coord.flowShadowSends()).toEqual({ ok: true, value: 0 });
+  });
+
+  // Final review I3: the PR read is the door's one await; ownership and the pin are re-checked after it, with the facts.
+  it('ownership lost during the PR read: the door refuses not-your-programme and writes nothing', async () => {
+    const r = await bare(true, true, true, (c) => { c.db.prepare("UPDATE programs SET coordinator = 'lane-z' WHERE slug = 'prog-a'").run(); });
+    const res = await say(r.app, { block: 'merged', outcome: 'merged', key: 'k1' });
+    expect(res.statusCode, res.body).toBe(403);
+    expect(res.json()).toMatchObject({ error: 'not-your-programme' });
+    expect(items(r.coord)).toHaveLength(0);
+    expect(n(r.coord, 'flow_outcomes')).toBe(0);
+  });
+
+  it('the pin moved during the PR read: the door refuses 409 conflict and writes nothing', async () => {
+    const r = await bare(true, true, true, (c) => { c.db.prepare('UPDATE programs SET flowVersion = flowVersion + 1 WHERE slug = ?').run('prog-a'); });
+    const res = await say(r.app, { block: 'merged', outcome: 'merged', key: 'k1' });
+    expect(res.statusCode, res.body).toBe(409);
+    expect(res.json()).toMatchObject({ error: 'conflict', detail: expect.stringContaining('pin') });
+    expect(items(r.coord)).toHaveLength(0);
+    expect(n(r.coord, 'flow_outcomes')).toBe(0);
   });
 
   it('two reports with different keys interleaved across a slow PR read raise ONE item; the second is held open-item', async () => {

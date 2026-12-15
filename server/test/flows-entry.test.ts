@@ -4,7 +4,7 @@
 import { describe, expect, it } from 'vitest';
 import { FLOW_STEP_SUBJECT, type FlowBlock, type FlowDoc } from '../../shared/flows.js';
 import {
-  decideEntry, enteredSent, type FlowEntryFacts, type FlowEntryInput, type FlowEntryWorkRun,
+  decideEntry, enteredSent, entryWriteOf, type FlowEntryFacts, type FlowEntryInput, type FlowEntryWorkRun,
 } from '../src/flows/entry.js';
 
 const PREFIXES = { worker: 'WORKER-PREFIX: ', reviewer: 'REVIEWER-PREFIX: ' };
@@ -233,6 +233,28 @@ describe('decideEntry: a live send needs a key (Decision 3)', () => {
   it('the refusal is for every role that would send', () => {
     expect(decideEntry(input('build', { hasKey: false }))).toMatchObject({ refuse: 'key-required' });
     expect(decideEntry(input('check', { hasKey: false, engine: live({ reviews: [{ id: 31, sessionId: 'r' }] }) }))).toMatchObject({ refuse: 'key-required' });
+  });
+});
+
+// Kit wave 16, final review I1: the one mapping from a decided entry to the store's write input, shared by the outcome door
+// and the tick door. Each arm is a case; deleting an arm turns its case red.
+describe('entryWriteOf: the decision as the store\'s write input (one mapping for both doors)', () => {
+  it('a shadow, observe, measure or held decision is a record of its words', () => {
+    for (const entry of ['shadow', 'observe', 'measure', 'held'] as const) {
+      expect(entryWriteOf({ entry, entered: `${entry} x` })).toEqual({ kind: 'record', entered: `${entry} x` });
+    }
+  });
+  it('a send is the send mail, with no `entry` word riding along', () => {
+    const d = decideEntry(input('build', { hasKey: true }));
+    if (!('entry' in d) || d.entry !== 'send') throw new Error('not a send');
+    const w = entryWriteOf(d);
+    expect(w).toMatchObject({ kind: 'send', role: 'worker', toId: 'worker-session', runId: 12 });
+    expect('entry' in w).toBe(false);
+  });
+  it('a raise is the item to raise', () => {
+    const d = decideEntry(input('approve', { hasKey: true }));
+    if (!('entry' in d) || d.entry !== 'raise') throw new Error('not a raise');
+    expect(entryWriteOf(d)).toEqual({ kind: 'raise', item: d.item });
   });
 });
 

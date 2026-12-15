@@ -1,11 +1,11 @@
 // Kit wave 16, task 1 (plan 2026-12-14-kit-flows-w4b-gates, Decision 2): the approval gate's L1 deciders. `approvalItemOf`
 // builds the operator's item, `decideGatePass` reads the operator's answer. Pure: no store, no clock.
 import { describe, expect, it } from 'vitest';
-import { ANSWER_NOTE_JOIN, ITEM_OPTIONS_MAX, answerChoiceOf, recommendationOf } from '../../shared/ledgers.js';
+import { ANSWER_NOTE_JOIN, ITEM_OPTIONS_MAX, ITEM_TITLE_MAX, answerChoiceOf, recommendationOf } from '../../shared/ledgers.js';
 import type { FlowBlock, FlowDoc } from '../../shared/flows.js';
-import { approvalItemOf, decideGatePass } from '../src/flows/gatePass.js';
+import { approvalItemOf, decideGatePass, gateTickKey } from '../src/flows/gatePass.js';
 import { decideEntry, type FlowEntryInput } from '../src/flows/entry.js';
-import { wouldSendOf } from '../src/flows/outcome.js';
+import { decideOutcome, wouldSendOf } from '../src/flows/outcome.js';
 
 const at = { x: 0, y: 0 };
 const instruction = (id: string): FlowBlock => ({ id, kind: 'instruction', title: id, role: 'coordinator', prompt: 'Go.', outcomes: ['done'], at });
@@ -62,6 +62,25 @@ describe('approvalItemOf (Decision 2)', () => {
   it('a block that is not an approval gate throws', () => {
     const d = docOf(['approved']);
     expect(() => approvalItemOf({ ...args(d), block: d.blocks[1]! })).toThrow(RangeError);
+  });
+});
+
+describe('the item title\'s cut and the tick\'s key (Kit wave 16, final review M2 and M3)', () => {
+  it('a title past ITEM_TITLE_MAX is cut by code points: an emoji at the cut is whole or gone, never half', () => {
+    const d = docOf(['approved', 'changes']);
+    const block = { ...gate('g', ['approved', 'changes']), title: `${'x'.repeat(129)}${'😀'.repeat(20)}` };
+    const item = approvalItemOf({ ...args(d), block });
+    expect([...item.title]).toHaveLength(ITEM_TITLE_MAX);
+    expect(item.title.isWellFormed()).toBe(true);
+    expect(item.title).toBe(`${'x'.repeat(129)}${'😀'.repeat(11)}`);
+  });
+  it('the tick\'s key is outside the coordinator key grammar, so no report can take it first', () => {
+    const d = docOf(['approved']);
+    const report = (key: string) => decideOutcome({ ok: true, doc: { ...d, blocks: [...d.blocks, instruction('src')],
+      edges: [...d.edges, { from: 'src', outcome: 'done', to: 'plain' }] } }, true, { block: 'src', outcome: 'done', key }, {});
+    expect(gateTickKey(12)).toBe('#gate-item-12');
+    expect(report(gateTickKey(12))).toMatchObject({ ok: false, refusal: 'bad-request' });
+    expect(report('gate-item-12')).toMatchObject({ ok: true });
   });
 });
 

@@ -14,7 +14,9 @@ Two gates that the outcome door used to refuse now do something.
   phase and acts on nothing.
 - **An approval gate** is the operator's. The door still refuses a coordinator's report of it. While the `flows-engine` row is
   Live, a report that leads into an approval gate raises one Waiting on you item (a decide item for 2 to 6 outcomes, a do item
-  for one), and the operator's tick passes the gate, records it, and enters the next step in the tick's own transaction. A gate
+  for one), and the operator's tick passes the gate, records it, enters the next step and settles the gate's item, all in the
+  tick's own transaction (D-9735, R11): the answer is final, so the item is neither confirmed nor returned by the coordinator
+  (both answer `not-open`), and a flow that loops back to the gate raises a fresh item. A gate
   with more than 6 outcomes raises nothing and is held `too-many-outcomes <n>`.
 
 Nothing here writes a run. In Shadow nothing is raised and nothing is sent. Because nothing is raised in Shadow, **an approval
@@ -25,13 +27,14 @@ operator has answered by hand. A shadow gate that stays where it is is not a fau
 
 | Where | What |
 |---|---|
-| `shared/flows.ts` | `gatePrPasses` (the match: `merged` wants merged, `open` wants open or draft), `PrGateRead` (`measured`, `no-run`, `unreadable`, never folded), `enteredRaised` (`raised approval item <id>`) |
+| `shared/flows.ts` | `gatePrPasses` (the match: `merged` wants merged, `open` wants open or draft), `PrGateRead` (`measured`, `no-run`, `standing`, `unreadable`, never folded), `enteredRaised` (`raised approval item <id>`) |
 | `shared/ledgers.ts` | `ANSWER_NOTE_JOIN` and `answerChoiceOf`: the one grammar for a decide answer that carries a note. The PWA writes it, the gate reads the choice before the note join |
 | `server/src/flows/outcome.ts` | `decideOutcome` takes the server's PR read: an approval gate is refused (409, the operator answers it); a PR-state gate with a read is matched, with `unavailable` for an unreadable one; `wouldSendOf` says `raise approval <block> options=...` or `hold approval <block> outcomes=<n>` |
 | `server/src/flows/entry.ts` (L1) | `decideEntry` for an approval gate as `next`: Shadow `shadow`; Live `held too-many-outcomes <n>`, `held open-item <id>`, `key-required`, or a `raise`. `entersStep` now counts an approval gate. The facts carry `openGateItems` |
 | `server/src/flows/gatePass.ts` (new, L1) | `approvalItemOf` builds the operator's item (class O8, first outcome recommended, no action); `decideGatePass` reads the operator's answer against the gate's outcomes |
 | `server/src/flows/flowsStore.ts` | `recordFlowOutcome` writes `gateItemId`; `recordFlowEntry` takes a `raise` (the item and the row in one transaction, the push reach in it when given); `recordFlowEntryInTx` is its body for a caller holding the transaction; `flowGateOfItem`; `flowEntryFacts` reads the open gate items; a gate with an item still waiting is held inside the write |
 | `server/src/flows/outcomeRoute.ts` | for a PR-state gate, reads the facts, then calls `prOf` once for the current work run's session, then re-reads the facts after the await for the entry; a throw from `prOf` is a 503; a raise carries the push `itemBound` |
+| `server/src/flows/engineRead.ts` (new, L4), `entry.ts#entryWriteOf`, `prGateRead.ts` (new, L1) | the one engine-state reader and the one decision-to-write mapping both doors call (the outcome door and the tick door, which had drifted on a programme not found); the PR read's four answers. The outcome door asks ownership and the pin again after the PR read's await. The tick settles the gate item (D-9735) and keys its row `#gate-item-<id>` |
 | `server/src/coord/schema.ts` | the migration below |
 | `server/src/coord/store.ts` | `recordFlowEntry` takes the outbox's bound write; `recordFlowEntryInTx`; `flowGateOfItem`; `tickWithMail` takes an optional flow write that runs after its mail inside its transaction |
 | `server/src/coord/ledgersStore.ts` | `raiseItemCheckedInTx` refuses a decide item outside 2 to `ITEM_OPTIONS_MAX` options, as the item door does |
@@ -49,13 +52,18 @@ before the push moved it to 175. The slot is **the next free slot at land time (
 renumbers its own entry, its pins and the undo chains. The comment in `schema.ts` carries the count command. An older build ignores the column (`db.ts` rule 3). The link is a
 column, not words in `entry`, so no reader parses a words column.
 
-## 3. Tests, each with the guard it goes red for
+## 3. Tests and what they pin
 
 | Test file | What it pins |
 |---|---|
 | `server/test/flows-gate-pass.test.ts` (new) | `approvalItemOf` for 1, 2, 6 outcomes (do item, decide item, the most an item holds), and a throw for 7 or none; `decideGatePass` passes an outcome, refuses any other answer and names the outcomes, passes a choice with a note, passes a one-outcome gate on any note; the outcome count at entry (R1) |
 | `server/test/flows-gate-store.test.ts` (new) | the raise: one decide item and one row linked by `gateItemId`; a forced throw leaves neither; a keyed repeat raises nothing; `recordFlowEntryInTx` joins the caller's transaction and refuses without one; `flowGateOfItem`; `openGateItems` while open; `tickWithMail`'s flow write rolls the tick back on a throw; a raise into a gate with an item waiting is held inside the write |
 | `server/test/flows-gate-tick.test.ts` (new) | the tick on a gate item: Live passes, mails the coordinator and sends the next step; Shadow records `shadow` and sends nothing; an answer that is no outcome is 400; a double tap is `not-open` with no second row; an unreadable or missing pinned version is 503 with nothing written; a one-outcome gate passes on a note; a protocol step is observed; an ordinary item's tick is unchanged |
+| `server/test/flows-gate-tick.test.ts` (final review) | the settle (D-9735): after a gate tick the item is `done`, a coordinator `return` and `confirm` answer `not-open`, a second tick answers `not-open` (never 503), a flow looping back to the gate sees no open gate item, a forced gate-row conflict answers 503 and writes nothing (item open, no row, no mail), a refused tick (the programme ended) writes no gate row, and an ordinary item still goes open, checking, confirm or return |
+| `server/test/flows-pr-gate-read.test.ts` (new, final review) | `prGateReadOf`: a found row with a PR is measured, a main checkout, an absent row and a bad id are `standing` (409 with the reason), an unlistable or unmeasurable registry is `unreadable` (503); `decideOutcome` answers each |
+| `server/test/flows-entry.test.ts` (final review) | `entryWriteOf`, each arm: the one mapping from a decided entry to the store's write input, shared by both doors |
+| `server/test/flows-gate-pass.test.ts` (final review) | the item title is cut by code points (an emoji at the cut); the tick's key `#gate-item-<id>` is outside the coordinator key grammar |
+| `server/test/flows-outcome-live.test.ts` (final review) | ownership lost and the pin moved during the PR read each refuse and write nothing; Shadow's raise verdict adds nothing to the shadow floor |
 | `server/test/flows-outcome-route.test.ts` | a PR-state report: merged passes and records `pr #40 merged`; open for a merged gate is 409 with the phase; draft passes an open gate; no run, or a planned run with no session, is 409 and never asks `prOf`; an unreadable read and a throw are 503; a report into another block never asks `prOf` |
 | `server/test/flows-outcome-live.test.ts` | a report into an approval gate while Live raises one item and the row links it; the keyed repeat raises nothing and reaches the outbox once; no outbox means no reach; a second key is held `open-item`; no key is 400; Shadow raises nothing; two reports across a slow PR read raise one item; a throw in the insert is 503 with no row and no item |
 | `server/test/flows-entry.test.ts` | an approval gate as `next`: Shadow, held `open-item`, another block's item does not hold it, `key-required`, the raise, and a null run id; a PR-state gate stays `measure` |
@@ -91,6 +99,7 @@ column, not words in `entry`, so no reader parses a words column.
 - **R8:** the one-open-item rule (D-9713) is enforced inside the store's write transaction, and the door re-reads the facts after the PR read.
 - **R9:** a raise reached from a tick carries no push. The operator routes hold no outbox, and wiring one needs the `server.ts` call site, which another session's claim holds. It is a follow-up.
 - **R10:** the PWA appends a note to a decide answer, so the one answer grammar moved to `shared/ledgers.ts` and the gate reads the choice before the note join.
+- **R11 (D-9735):** the operator's answer to an approval gate is final. The tick settles the gate's item in its own transaction through the item move's one writer, so a coordinator `return` or `confirm` answers `not-open`, a re-tick answers `not-open` instead of wedging on the gate row's key, and a flow that loops back to the gate raises a fresh item. Only gate items: every other item keeps open, checking, confirm or return. The settle sends no mail of its own.
 
 ## 6. Carried fixes
 
@@ -108,7 +117,6 @@ holder adds the clause.
 ## 8. Follow-ups
 
 - The tick-raised item's push (R9).
-- Consolidate the engine-entry mapping that the outcome door and the tick door both build (deferred from review).
 - A test for a keyed repeat of a held report.
 
 ## 9. Where things stand

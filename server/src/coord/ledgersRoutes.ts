@@ -38,12 +38,13 @@ import {
   type CoordinatorPresence, type GoalsRead, type ItemAction, type ItemKind, type ItemView, type LaneArmItemAction, type NeededBy, type SecretRemoveAnswer,
   type StoredSecret, type StoredSecretsAnswer, type WaitingView,
 } from '../../../shared/ledgers.js';
-import { decideGatePass } from '../flows/gatePass.js';
-import { decideEntry, entersStep, type FlowEntryInput } from '../flows/entry.js';
+import { GATE_ITEM_SETTLED_NOTE, decideGatePass, gateTickKey } from '../flows/gatePass.js';
+import { decideEntry, entryWriteOf } from '../flows/entry.js';
+import { readEngine } from '../flows/engineRead.js';
 import { wouldSendOf } from '../flows/outcome.js';
-import type { FlowEntryRow, FlowEntryWriteInput } from '../flows/flowsStore.js';
+import type { FlowEntryRow } from '../flows/flowsStore.js';
 import { kickoffPrefixFor } from './dispatch.js';
-import { ASK_CLASS_LANE, FLOWS_ENGINE_LANE, LANE_ARM_LANES, isLaneArmChoice, isLaneArmLane, type LaneArmChoice, type LaneArmLane } from '../../../shared/lane-arm.js';
+import { ASK_CLASS_LANE, LANE_ARM_LANES, isLaneArmChoice, isLaneArmLane, type LaneArmChoice, type LaneArmLane } from '../../../shared/lane-arm.js';
 import { classMixOf, classToStore, readStatedClass, readStatedEffect } from './askClass.js';
 import type { CoordStore, ItemEventRow, ItemRow, SessionRebind } from './store.js';
 import type { IncarnationRead, RegistryUuidRead, TickRebindVerdict } from './incarnationRebindPolicy.js';
@@ -929,28 +930,26 @@ export function registerLedgerOperatorRoutes(app: FastifyInstance, deps: LedgerO
     const doc = parsed.doc;
     const pass = decideGatePass({ doc, blockId: g.blockId, answer });
     if (!pass.ok) return { kind: 'refuse', why: 'bad-request', detail: pass.detail };
-    const live = laneArmRowViewOf(FLOWS_ENGINE_LANE, coord.laneArmSetting(FLOWS_ENGINE_LANE)).live;
-    let engine: FlowEntryInput['engine'] = { live: false };
-    if (live && entersStep(doc, pass.next)) {
-      const facts = coord.flowEntryFacts(g.program);
-      if (!facts.ok) return { kind: 'refuse', why: 'unavailable', detail: facts.detail };
-      if (facts.value === null) return { kind: 'refuse', why: 'unavailable', detail: `programme ${g.program} cannot be found` };
-      engine = { live: true, facts: facts.value };
-    }
-    const decided = decideEntry({ doc, next: pass.next, flowId: g.flowId, version: g.version, engine, reporter: coordinator, slug: g.program,
+    // The engine's state by the one reader both doors share (`flows/engineRead.ts`), its words too: a programme not found is `conflict`.
+    const eng = readEngine(coord, doc, pass.next, g.program);
+    if (!eng.ok) return { kind: 'refuse', why: eng.refusal, detail: eng.detail };
+    // `hasKey: true`, so the decision is always one the store can write (`decideEntry`'s overload); `entryWriteOf` maps it.
+    const decided = decideEntry({ doc, next: pass.next, flowId: g.flowId, version: g.version, engine: eng.engine, reporter: coordinator, slug: g.program,
       hasKey: true, prefixes: { worker: kickoffPrefixFor('work'), reviewer: kickoffPrefixFor('review') } });
-    if ('refuse' in decided) return { kind: 'refuse', why: 'bad-request', detail: decided.detail };
-    let entry: FlowEntryWriteInput;
-    if (decided.entry === 'raise') entry = { kind: 'raise', item: decided.item };
-    else if (decided.entry === 'send') { const { entry: _send, ...mail } = decided; entry = { kind: 'send', ...mail }; }
-    else entry = { kind: 'record', entered: decided.entered };
+    const entry = entryWriteOf(decided);
     const row: FlowEntryRow = { program: g.program, flowId: g.flowId, version: g.version, blockId: g.blockId, outcome: pass.outcome, nextBlock: pass.next,
-      wouldSend: wouldSendOf(doc, pass.next, { 'programme.slug': g.program }), byId: 'operator', at: now, evidence: null, clientKey: `gate-item-${id}` };
+      wouldSend: wouldSendOf(doc, pass.next, { 'programme.slug': g.program }), byId: 'operator', at: now, evidence: null, clientKey: gateTickKey(id) };
     // A raise reached from a tick carries no push reach: the operator's deps hold no outbox, and the raised item reaches the console's list.
     return { kind: 'write', flow: () => {
       const w = coord.recordFlowEntryInTx(row, entry);
       // A key naming another report rolls the whole tick back (the throw), never a tick with no gate row.
       if (w.kind === 'conflict') throw new Error(w.detail);
+      // D-9735 (ruling R11): the operator's answer to an approval gate is final, so its item settles in the tick's own transaction,
+      // through the item move's one writer, after the gate row is recorded. It is never `checking` for a coordinator to confirm or
+      // return, and a flow that loops back to the gate raises a fresh item. The tick's mail already tells the coordinator, so the
+      // settle sends none (`moveItemInTx` queues no mail).
+      const settled = coord.settleItemCheckedInTx(id, GATE_ITEM_SETTLED_NOTE, now);
+      if (!settled.ok) throw new Error(`item ${id} could not be settled after its gate passed (${settled.why})`);
     } };
   };
 
@@ -1262,7 +1261,9 @@ export function registerLedgerOperatorRoutes(app: FastifyInstance, deps: LedgerO
     deps.bus.emit('waiting');
     const stood = 'rebound' in res && res.rebound !== undefined ? res.rebound.decision : undefined;
     const rebind = stood === undefined || stood.kind === 'refuse' ? undefined : rebindAnswer(stood);
-    return reply.code(200).send({ ok: true, item: operatorView(coord, res.item, now), ...(rebind === undefined ? {} : { rebind }) });
+    // A gate item settles inside the tick (D-9735), so the answer shows the item as the transaction left it.
+    const shown = pass.kind === 'write' ? coord.itemById(id) ?? res.item : res.item;
+    return reply.code(200).send({ ok: true, item: operatorView(coord, shown, now), ...(rebind === undefined ? {} : { rebind }) });
   };
 
   /**

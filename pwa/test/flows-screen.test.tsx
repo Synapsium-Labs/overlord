@@ -370,7 +370,7 @@ describe('the programmes on a flow (flows wave 3a)', () => {
     stubServer((c) => (c.url.endsWith('/programmes') ? { body: { programmes } } : { body: pinnedAnswer() }));
     render(<FlowsScreen openId={4} />);
     expect(await screen.findByText('Programme shadowed')).toBeInTheDocument();
-    expect(screen.getAllByText(/the flow would ask you at gate \(approved, changes\); in Shadow nothing is raised, so the coordinator reports the step after the gate/)).toHaveLength(2);
+    expect(screen.getAllByText(/the flow would ask you at gate \(approved, changes\); your answer settles its item and the coordinator confirms nothing; in Shadow nothing is raised, so the coordinator reports the step after the gate/)).toHaveLength(2);
     expect(screen.getAllByText('asked you (item 812)')).toHaveLength(1);
   });
 

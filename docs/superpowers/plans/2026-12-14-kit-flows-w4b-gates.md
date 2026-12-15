@@ -335,3 +335,12 @@ touched by this plan. Every other path above is claimed before its first edit.
 - **D-9714:** an approval gate with more outcomes than an item offers (`ITEM_OPTIONS_MAX`, 6) raises nothing: Live holds it
   `held too-many-outcomes <n>`, and the server's raise check refuses a decide item outside 2 to 6 options, as the item door
   does.
+- **D-9735:** the operator's answer to an approval gate is final (the controller's ruling R11, from the final whole-branch
+  review). The tick settles the gate's item in its own transaction, after the gate row is recorded, through the item move's
+  one writer (`settle`, actor ccrc, `checking` to `done`), so a coordinator `return` or `confirm` on it answers `not-open`
+  and nothing is left for the coordinator to confirm. Why: left in `checking`, a `return` reopened the item and a re-tick
+  with another answer hit the gate row's key and answered 503 for good, and `checking` counted as an open item for D-9713,
+  so a flow that loops back to the gate (the default flow does) held `open-item` until a confirm no skill step asked for.
+  Scoped to gate items: every other item keeps open, checking, confirm or return. The settle sends no mail of its own; the
+  tick's mail already tells the coordinator. The tick's gate row is keyed `#gate-item-<id>`, outside the coordinator's key
+  grammar, so no report can take it first.

@@ -3,13 +3,18 @@
 // when a reported outcome leads into an approval gate; `decideGatePass` reads the operator's answer to it. The doors (L4) raise
 // the item and tick it; neither writes here.
 import type { FlowBlock, FlowDoc } from '../../../shared/flows.js';
-import { ITEM_OPTIONS_MAX, answerChoiceOf } from '../../../shared/ledgers.js';
+import { ITEM_OPTIONS_MAX, ITEM_TITLE_MAX, answerChoiceOf } from '../../../shared/ledgers.js';
 import type { RaiseItemInput } from '../coord/ledgersStore.js';
 
 const RECORDS_LINE = 'ccrc records your choice on the Flows page and tells the coordinator.';
 const RECOMMENDED_WHY = 'Listed first in the flow; ccrc does not judge this step, you do.';
-/** The most characters an item's title holds (`shared/ledgers.ts#ITEM_TITLE_MAX`, 140), kept here as a cut, not a refusal. */
-const TITLE_CUT = 140;
+
+/** The note of the settle that closes a gate's item on the operator's tick (D-9735, ruling R11): the answer is final. */
+export const GATE_ITEM_SETTLED_NOTE = 'the operator answered this approval gate; it is final and needs no confirmation';
+
+/** The key of the outcome row a gate's tick writes (one per item). It starts with `#`, which the coordinator's report key
+ *  grammar (`outcome.ts#KEY_RE`, A-Z a-z 0-9 . _ : -) cannot produce, so no coordinator report can take it first. */
+export const gateTickKey = (itemId: number): string => `#gate-item-${itemId}`;
 
 /** The item for an approval gate of 1 to `ITEM_OPTIONS_MAX` outcomes: two or more are a `decide` item whose options are the
  *  outcomes in the flow's order; one is a `do` item (its tick passes the one outcome). Class O8 (see the item's `classProof`), and no action (an action blocks the tick). Throws `RangeError` for a block that is not an
@@ -27,7 +32,8 @@ export function approvalItemOf(i: {
     : [...block.outcomes.map((o) => `${o}: leads to ${leads(o)}.`), RECORDS_LINE];
   return {
     program: slug, runId, raisedBy: 'ccrc', kind: n === 1 ? 'do' : 'decide',
-    title: `${block.title} (${slug})`.slice(0, TITLE_CUT),
+    // Cut by code points, as `endRequest.ts#endRequestTitle` does: never half of a surrogate pair.
+    title: [...`${block.title} (${slug})`].slice(0, ITEM_TITLE_MAX).join(''),
     why: `Programme ${slug} reached the approval gate "${block.title}" in flow "${doc.title}" (flow ${flowId} version ${version}, step ${block.id}). The flow waits for your answer.`,
     how,
     options: n === 1 ? null : [...block.outcomes],
