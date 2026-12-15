@@ -43,7 +43,8 @@ const SEED_MS = 15_000;
 const SEEDS = simSeeds(DEFAULTS);
 const RANGES = seedRanges(SEEDS, 20);
 /** A mutation case's time bound: it runs the defaults until the first red, measured at seed 1, 7, 8, 9 or 15 (the budget
- *  mutant), so twenty seeds' worth meets the worst of them several times over. */
+ *  mutant at seed 8 since the coordinator's soft renewals come from wave ends, C1-1), so twenty seeds' worth meets the worst
+ *  of them several times over. */
 const MUTATION_MS = 20 * SEED_MS;
 
 describe('the generation day\'s invariants go red on a hand-made sequence', () => {

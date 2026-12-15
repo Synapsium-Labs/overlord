@@ -42,6 +42,7 @@ import { IDLE_NUDGE_DISABLED_MARKER } from '../../shared/switches.js';
 import { CONTINUITY_LANE } from '../../shared/lane-arm.js';
 import type { CardFacts } from '../../shared/continuity-card.js';
 import { RENEWAL_LANE_PERIOD_MS, STATE_DEADLINE_S } from '../../shared/continuity.js';
+import { STALL_SWEEP_MS } from '../src/laneSchedule.js';
 import { fakeTime } from './fakeTime.js';
 import {
   COORD, COORD_PID, COORD_UUID, F_PLAN, H, MIN, PROG, PROJECT, T0, WORKER, WORKER_PID, WORKER_UUID, World, at, type PlanSpec,
@@ -383,8 +384,9 @@ describe('a coordinator with a ready step and a live thread note renews softly (
   it('M3: once the probes pass and the session reads idle with no queued delivery, ONE continue nudge is typed, and a later pass types none (§10.4)', async () => {
     const r = await rig();
     await softRenewalToCarded(r);
-    // The unattended stall pass, with the coordinator busy in its probe turn: the ready tickets' step-side word is null, so a wake
-    // that took a coordinator-side word (`renewing`, `busy`) for one of its own holds would type nothing and this case reds.
+    // The ready tickets' step-side word is null. The stall passes inside the walk and the probe turn come less than a sweep
+    // (`STALL_SWEEP_MS`) after the one before them, so the stalls lane skips them: the coordinator-side words are driven, each
+    // judged a whole sweep apart, by K1 to K3 below (follow-up uw-m2-coordinator-side-words).
     await probeTurn(r);
     const opened = r.world.episodes();
     expect(opened.length).toBeGreaterThan(0);
@@ -402,6 +404,56 @@ describe('a coordinator with a ready step and a live thread note renews softly (
     await probeTurn(r, undefined, { idle: false });
     for (let i = 0; i < 3; i += 1) { r.advance(PERIOD); await r.cycle(() => calm(HELD)); }
     expect(typed(r)).toEqual([]);
+  });
+});
+
+// Follow-up uw-m2-coordinator-side-words (plan M2-3 Step 1, the two words M3 does not drive): the coordinator reads a
+// coordinator-side word on the unattended stall pass, live, while the renewal lane reads it idle to the wake. With no thread
+// note and no handover resume, the ready steps are the block's only work, so a word that reached the count, or the wake's holds,
+// would type nothing. The stall pass's reading of each word from these fields is pinned by `stall-unattended-decide.test.ts`
+// (an unstamped live word, and the account limit, whose stranded arm `stall.ts#stallLimited` reads).
+describe('a ready step whose coordinator reads a coordinator-side word still counts as ready, and the wake types one', () => {
+  /** Generation 2 proven and active, held through its probe turn; then the word, one stall pass, and quiet passes idle. */
+  async function wordThenWake(r: Rig, word: () => void): Promise<void> {
+    await softRenewalToCarded(r);
+    await probeTurn(r, undefined, { idle: false });
+    expect(typed(r)).toEqual([]);
+    r.world.setIdle(COORD, r.wall() - 2_000);
+    word();
+    // A whole sweep after the last stall pass, so the stalls lane's cadence (`STALL_SWEEP_MS`, on the faked clock) runs this one.
+    r.advance(STALL_SWEEP_MS);
+    const judgedAt = r.wall();
+    await r.stall();   // the stall pass reads the word live
+    expect(r.world.programmeRow()?.lastJudgedAt).toBe(judgedAt);   // the lane judged the programme at this pass
+    const opened = r.world.episodes();
+    expect(opened.length).toBeGreaterThan(0);
+    expect(opened.map((e) => e.stepWord)).toEqual(opened.map(() => null));
+    await settle(r);
+  }
+
+  it('K1: coordinator-unmeasured (the live word carries no stamp): one nudge', async () => {
+    const r = await rig({ thread: false });
+    await wordThenWake(r, () => { r.world.setLiveWordOnly(COORD, 'idle', null); });
+    expect(typed(r)).toEqual([WAKE_SAYS]);
+  });
+
+  it('K2: limit (the account-limit hold: the session is stranded, its marker in the registry names): one nudge', async () => {
+    const r = await rig({ thread: false });
+    await wordThenWake(r, () => { r.world.strand(COORD, r.wall()); });
+    expect(r.names).toContain(`${COORD}.stranded`);
+    expect(typed(r)).toEqual([WAKE_SAYS]);
+  });
+
+  it('K3: busy (a working marker and a busy live word, judged a whole sweep after the last pass): one nudge', async () => {
+    const r = await rig({ thread: false });
+    await wordThenWake(r, () => { r.world.setBusy(COORD, r.wall()); });
+    expect(typed(r)).toEqual([WAKE_SAYS]);
+  });
+
+  it('CONTROL: no word, the same flow: one nudge', async () => {
+    const r = await rig({ thread: false });
+    await wordThenWake(r, () => undefined);
+    expect(typed(r)).toEqual([WAKE_SAYS]);
   });
 });
 

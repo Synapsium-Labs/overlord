@@ -10,7 +10,7 @@ import { readFileSync, readdirSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
-  generationsPass, type EmptyTries, type GenerationsDeps, type GenerationsInput, type GenerationsResult, type GenReadings, type RegistryFacts,
+  generationsPass, wakeFactsOf, type EmptyTries, type GenerationsDeps, type GenerationsInput, type GenerationsResult, type GenReadings, type RegistryFacts,
 } from '../src/continuity/generationsLane.js';
 import { runRenewalActs } from '../src/continuity/renewalActs.js';
 import { wakeNoticeOf } from '../src/continuity/renewalWiring.js';
@@ -241,6 +241,8 @@ interface Rig {
   readonly noted: { startKind: string; at: number; program: string; scopeReadAt: number }[];
   readonly moveQueries: { session: string; program: string; from: number; until: number | null; scope: unknown }[];
   readonly logs: string[];
+  /** The lane's deps as the next pass gets them (the spied store, the bound ready list). */
+  deps(): GenerationsDeps;
   /** While true the store answers every mint `superseded`. */
   supersede: boolean;
   wall(): number;
@@ -262,6 +264,8 @@ interface RigOpts {
   noReadyList?: boolean;
   /** Stop after the first start has landed: no generation is minted yet. */
   bare?: boolean;
+  /** Store reads that throw while named here (review 6023 F5: a failed read), set after the rig is built. */
+  fail?: Set<string>;
 }
 
 const readyListBound = (world: World, names: readonly string[]) => (_session: string, program: string, now: number) =>
@@ -307,6 +311,7 @@ async function rig(o: RigOpts = {}): Promise<Rig> {
     get(t, k) {
       const v = Reflect.get(t, k, t) as unknown;
       if (typeof v !== 'function') return v;
+      if (typeof k === 'string' && o.fail?.has(k) === true) return () => { throw new Error(`fixture: ${k} failed`); };
       if (k === 'noteStartScope') return (row: Rig['noted'][number]) => { noted.push({ startKind: row.startKind, at: row.at, program: row.program, scopeReadAt: row.scopeReadAt }); return (v as (r: unknown) => unknown).call(t, row); };
       if (k === 'firstMoveSince') return (q: Rig['moveQueries'][number]) => { moveQueries.push(q); return (v as (q: unknown) => unknown).call(t, q); };
       if (k === 'mintGeneration') return (...a: unknown[]) => (state.supersede ? { ok: false, kind: 'superseded' } : (v as (...x: unknown[]) => unknown).apply(t, a));
@@ -332,7 +337,7 @@ async function rig(o: RigOpts = {}): Promise<Rig> {
   }, planned);
   const r: Rig = {
     world, s, host, names, registry, noted, moveQueries, logs, get supersede() { return state.supersede; }, set supersede(v: boolean) { state.supersede = v; },
-    wall, pass, acts, gen: () => liveRows()[0]!,
+    wall, pass, acts, gen: () => liveRows()[0]!, deps: () => deps,
     advance: (ms) => { at(wall() + ms); },
     cycle: async (readings) => { const res = pass(readings); if (res.live) await acts(res.planned); return res; },
     stall: async () => {
@@ -601,6 +606,82 @@ describe('the writer and the reader meet for a FIRST mint (review 6023 F1, plan 
 
   it('CONTROL: the same first mint with no dispatch types one nudge', async () => {
     const r = await rig();
+    await settle(r);
+    expect(typed(r)).toEqual([WAKE_SAYS]);
+  });
+});
+
+// ═══════════════════════════════════════════════════════════════════════════════════════════════════════════════════════
+// The wake's facts reads (review 6023 F4 and F5, follow-up uw-wake-facts-reads)
+// ═══════════════════════════════════════════════════════════════════════════════════════════════════════════════════════
+
+/** A delivery to the coordinator from a worker, queued, through the store's own writers; `acked` lands and acks it. */
+function mailToCoord(r: Rig, subject: string, acked: boolean): void {
+  const m = r.s.insertMail({ fromId: WORKER, fromUuid: WORKER_UUID, toId: COORD, runId: null, kind: 'status', subject, body: 'b', artifacts: [] });
+  const d = r.s.queueDelivery(m.id, COORD, 'envelope');
+  if (acked) { r.s.markDelivered(d.id, r.wall()); r.s.markAcked(d.id, r.wall()); }
+}
+/** The stay wake's trigger of the live generation, as `wakeActsOf` builds it for a first mint. */
+function stayTrigger(r: Rig): Parameters<typeof wakeFactsOf>[3] {
+  const g = r.gen();
+  const start = r.s.startById(g.startId);
+  if (!start.ok || start.row === null) throw new Error('fixture: start');
+  return { start: { by: 'mint', outcome: null, startReportedAt: g.startReportedAt }, from: start.row.receivedAt,
+    key: wakeKeyOf({ by: 'stay', genId: g.id, enteredAt: g.enteredAt }), tail: null };
+}
+const factsNow = (r: Rig) => wakeFactsOf(r.deps(), r.gen(), calm(FREE), stayTrigger(r), [], r.wall());
+
+describe('the queued hold reads the outstanding deliveries, its state test in the query (F4)', () => {
+  it('a delivery queued to the coordinator BEHIND 101 newer acked deliveries still holds the wake: nothing is typed', async () => {
+    const r = await rig();
+    mailToCoord(r, 'old and still queued', false);
+    for (let i = 0; i < 101; i += 1) mailToCoord(r, `newer ${i}`, true);
+    expect(r.s.mailForRecipient(COORD, 100).some((m) => m.state === 'queued')).toBe(false);   // outside the history window
+    expect(factsNow(r)?.queued).toBe(true);
+    await settle(r);
+    expect(typed(r)).toEqual([]);
+  });
+
+  it('CONTROL: the same 102 deliveries all acked: one nudge', async () => {
+    const r = await rig();
+    mailToCoord(r, 'old and acked', true);
+    for (let i = 0; i < 101; i += 1) mailToCoord(r, `newer ${i}`, true);
+    expect(factsNow(r)?.queued).toBe(false);
+    await settle(r);
+    expect(typed(r)).toEqual([WAKE_SAYS]);
+  });
+});
+
+describe('a failed read answers unmeasured, never a throw and never a reading (F5)', () => {
+  it('the move reader fails: moved reads unmeasured, the wake holds moved with detail unmeasured, and a pass types none', async () => {
+    const fail = new Set<string>();
+    const r = await rig({ fail });
+    fail.add('firstMoveSince');
+    const f = factsNow(r);
+    expect(f?.programmes.map((p) => p.moved)).toEqual(['unmeasured']);
+    expect(feed.wakeOwed(f!)).toEqual({ kind: 'hold', why: 'moved', detail: 'unmeasured' });
+    await settle(r);
+    expect(typed(r)).toEqual([]);
+    expect(r.logs.filter((l) => l.includes('was not judged'))).toEqual([]);
+  });
+
+  it('the mail reader fails: queued reads unmeasured, the wake holds queued with detail unmeasured, and a pass types none', async () => {
+    const fail = new Set<string>();
+    const r = await rig({ fail });
+    fail.add('outstandingMailFor');
+    const f = factsNow(r);
+    expect(f?.queued).toBe('unmeasured');
+    expect(feed.wakeOwed(f!)).toEqual({ kind: 'hold', why: 'queued', detail: 'unmeasured' });
+    await settle(r);
+    expect(typed(r)).toEqual([]);
+    expect(r.logs.filter((l) => l.includes('was not judged'))).toEqual([]);
+  });
+
+  it('CONTROL: with no read failing, the same rig reads both measured and types one nudge', async () => {
+    const r = await rig({ fail: new Set() });
+    const f = factsNow(r);
+    expect(f?.programmes.map((p) => p.moved)).toEqual([false]);
+    expect(f?.queued).toBe(false);
     await settle(r);
     expect(typed(r)).toEqual([WAKE_SAYS]);
   });

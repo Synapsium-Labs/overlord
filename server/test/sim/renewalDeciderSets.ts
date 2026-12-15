@@ -229,8 +229,9 @@ export const ROWS_WRITTEN: Record<FleetRoleName, readonly Trig[]> = {
     'turns', 'two-compactions', 'idle', 'daily-backstop', 'new-install', 'probe-failed', 'compaction-refused',
     'class-changed', 'evaluation-due'],
   auditor: [], replay: [], researcher: [], worker: [], reviewer: [],
-  coordinator: ['operator', 'hard-cap', 'not-local', 'resumed-long', 'two-compactions', 'new-install', 'probe-failed',
-    'compaction-refused', 'wave-boundary'],
+  // Coordinator unattended work C1-1 (spec §9.1, D-9614): a coordinator compacts first, so `two-compactions` and
+  // `compaction-refused` leave its rows (Table 3.3.11b as amended); both stay on the Overlord's.
+  coordinator: ['operator', 'hard-cap', 'not-local', 'resumed-long', 'new-install', 'probe-failed', 'wave-boundary'],
   plain: [],
 };
 const HARD_WRITTEN = new Set<Trig>(['operator', 'hard-cap', 'model-drift', 'resumed-other-class', 'resumed-other-org',
@@ -387,7 +388,7 @@ const RENEWAL_DUE_SET: MutantSet<RenewalDueModule> = {
     { id: 'D13', old: "return past(HARD_CAP_TOKENS) ? true : 'blind';", new: "return 'blind';" },
     { id: 'D3', old: "r.kind === 'measured' ? r.value === true : 'blind'", new: "r.kind === 'measured' ? r.value === true : false" },
     { id: 'D4', old: "  overlord: ['operator', 'hard-cap',", new: "  overlord: ['hard-cap'," },
-    { id: 'D5', old: "'not-local', 'resumed-long',\n    'two-compactions',", new: "'not-local', 'two-compactions',\n    'resumed-long'," },
+    { id: 'D5', old: "'not-local', 'resumed-long',\n    'new-install',", new: "'not-local', 'new-install',\n    'resumed-long'," },
     { id: 'D6', old: 'return Math.min(HARD_CAP_TOKENS, windowTokens / 2);', new: 'return HARD_CAP_TOKENS;' },
     { id: 'D7', old: 'if (parts.includes(false)) return false;', new: "if (parts.includes('blind')) return 'blind';" },
     { id: 'D8', old: "typeof r.value === 'number' && Number.isFinite(r.value) && r.value >= 0 ? r.value : null", new: "typeof r.value === 'number' ? r.value : null" },

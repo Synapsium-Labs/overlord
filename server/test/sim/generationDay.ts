@@ -576,7 +576,10 @@ export function generationDay(mods: GenDayModules): Scenario<GenDayEdge> {
           const goesIdle = chance(entropy, 0.02);
           const wakes = chance(entropy, 0.1);
           const compacts = chance(entropy, 0.05);
-          const waveEnds = chance(entropy, 0.003);
+          // About one wave end in fifty minutes of beats. Since coordinator unattended work C1-1 (D-9614) a coordinator compacts
+          // first and has no `two-compactions` row, so its soft renewals come from the wave boundary: at 0.003 (one in about
+          // three hours) the budget mutant found no G2 red in the 200 CI seeds; at 0.01 it is red by seed 8, measured 2026-12-15.
+          const waveEnds = chance(entropy, 0.01);
           const readers = chance(entropy, 0.3) ? 1 : 0;
           const crashes = chance(entropy, 0.0005);
           const mailArrives = chance(entropy, 0.04);
