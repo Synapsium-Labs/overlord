@@ -7,7 +7,7 @@ import {
 } from '../src/coord/stall.js';
 import { stallSessionMail } from '../src/coord/stopFailure.js';
 import {
-  COORD_BALL_MAIL_AGAIN_MS, COORD_BALL_MAIL_MS, coordBallSince, coordWaitSentAt, stallCoordBallMailStep, type StallCoordBallInput,
+  COORD_BALL_MAIL_AGAIN_MS, COORD_BALL_MAIL_MS, coordBallRunIds, coordBallSince, coordWaitSentAt, stallCoordBallMailStep, type StallCoordBallInput,
 } from '../src/coord/coordBall.js';
 import type {
   StallArming, StallDeliveryRow, StallInput, StallMailRow, StallNotify, StallRunRow, StallSessionInput, StallVerdict, StallWorker, TurnMark,
@@ -48,7 +48,7 @@ function sent(rung: 2 | 3, key: number, at: number): StallMailRow {
 interface Over {
   word?: string; since?: number; mail?: readonly StallMailRow[]; deliveries?: readonly StallDeliveryRow[]; arming?: StallArming;
   paused?: boolean; runs?: readonly StallRunRow[]; blockingItem?: boolean; liveBlock?: boolean; waitSentAt?: number | null;
-  ballSince?: number | null; worker?: StallWorker; mark?: StallSessionInput['mark'];
+  ballSince?: number | null; worker?: StallWorker; mark?: StallSessionInput['mark']; ballRuns?: readonly number[];
 }
 function input(over: Over = {}): StallCoordBallInput {
   const session: StallSessionInput = {
@@ -58,7 +58,7 @@ function input(over: Over = {}): StallCoordBallInput {
   };
   return {
     session, runs: over.runs ?? [run()], blockingItem: over.blockingItem ?? false, liveBlock: over.liveBlock ?? false,
-    waitSentAt: over.waitSentAt ?? null, ballSince: over.ballSince !== undefined ? over.ballSince : BALL,
+    waitSentAt: over.waitSentAt ?? null, ballSince: over.ballSince !== undefined ? over.ballSince : BALL, ballRuns: over.ballRuns ?? [],
   };
 }
 const NONE: StallVerdict = { act: 'none' };
@@ -77,6 +77,10 @@ describe('stallCoordBallMailStep: rung 2', () => {
     ['a working run', { runs: [run({ state: 'working' })] }],
     ['an open review run', { runs: [run({ state: 'awaiting-review' }), run({ id: 68, kind: 'review', state: 'awaiting-review' })] }],
     ['a run at merging', { runs: [run({ state: 'merging' })] }],
+    ['a run at merging whose ball is the coordinator\'s', { runs: [run({ state: 'merging' })], ballRuns: [67] }],
+    ['a working run whose ball is the worker\'s, beside one whose ball is the coordinator\'s',
+      { runs: [run({ state: 'working' }), run({ id: 68, state: 'awaiting-review' })], ballRuns: [68] }],
+    ['a working review run whose ball is the coordinator\'s', { runs: [run({ kind: 'review', state: 'working' })], ballRuns: [67] }],
     ['an open blocking item', { blockingItem: true }],
     ['a live block row', { liveBlock: true }],
     ['a wait: mail after the ball', { waitSentAt: BALL + MIN }],
@@ -89,6 +93,14 @@ describe('stallCoordBallMailStep: rung 2', () => {
     ['a waiting word', { word: 'waiting' }],
   ] as [string, Over][])('%s alone makes it none', (_n, over) => {
     expect(stallCoordBallMailStep(input(over), NOW)).toEqual(NONE);
+  });
+  // D-9757 (#5031): a run the coordinator sent back to `working` (or re-dispatched) with no mail to its worker keeps the
+  // ball with the coordinator; the run ladder defers to the 30 h cap there, so this rung is the one that mails it.
+  it.each([
+    ['a working run whose ball is the coordinator\'s', { runs: [run({ state: 'working' })], ballRuns: [67] }],
+    ['a dispatched run whose ball is the coordinator\'s', { runs: [run({ state: 'dispatched' })], ballRuns: [67] }],
+  ] as [string, Over][])('%s mails rung 2', (_n, over) => {
+    expect(stallCoordBallMailStep(input(over), NOW)).toEqual(rung(2));
   });
   it.each([
     ['a pending dialog', { worker: { ...live('idle', BALL), dialogPending: true } }, 'dialog'],
@@ -212,5 +224,18 @@ describe('the rung\'s two derived facts (coordBall.ts)', () => {
     expect(coordBallSince([])).toBeNull();
     // a re-activation after the done restarts the ball's clock
     expect(coordBallSince([perRun([done(BALL, 1)], a, { kind: 'reactivated', at: BALL + 3 * MIN })])).toBe(BALL + 3 * MIN);
+  });
+  it('coordBallRunIds names the runs whose own ball is the coordinator\'s: a send-back with no mail keeps it there (D-9757)', () => {
+    const done = (at: number, id: number): StallMailRow => mail({ id, at, runId: id, subject: 'wave-done' });
+    const a = run({ id: 1, state: 'working' });
+    const b = run({ id: 2, state: 'working' });
+    const sentBack: StallInput['activation'] = { kind: 'reactivated', at: BALL + 3 * MIN };
+    // the done handed run 1 to the coordinator, and its send-back to working moved no ball: it stays the coordinator's
+    expect(coordBallRunIds([perRun([done(BALL, 1)], a, sentBack)])).toEqual([1]);
+    // a brief to the worker after the done hands run 2's ball back, so only run 1 is named
+    const brief = mail({ id: 3, at: BALL + 4 * MIN, runId: 2, fromId: COORD, toId: 'demo-worker', kind: 'brief', subject: 'fix the checks' });
+    expect(coordBallRunIds([perRun([done(BALL, 1)], a, sentBack), perRun([done(BALL, 2), brief], b, sentBack)])).toEqual([1]);
+    expect(coordBallRunIds([perRun([], a)])).toEqual([]);
+    expect(coordBallRunIds([])).toEqual([]);
   });
 });

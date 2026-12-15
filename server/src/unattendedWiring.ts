@@ -18,6 +18,7 @@ import {
 import { capRefusalOf, freedSlotPending } from './coord/dispatchDecide.js';
 import type { WatcherCoordPort } from './coord/ports.js';
 import type { RunVerdicts } from './coord/runVerdicts.js';
+import { landingReadOnce } from './coord/workMapFacts.js';
 import {
   BACKLOG_HORIZON_MS, type LiveWordRead, type StallArming, type StallSessionInput, type StallWorker, type TurnMarkRead,
 } from './coord/stall.js';
@@ -116,14 +117,15 @@ export async function unattendedStep(
   deps: UnattendedLaneDeps, store: UnattendedStepCoord, judged: UnattendedJudged, args: UnattendedStepArgs,
 ): Promise<void> {
   const cap = await unattendedCapOf(store, args.hostMachine, args.adaptiveLanePass, args.workerFacts);
-  unattendedPass(deps, store, judged, {
+  // D-9758: the pass is synchronous, so every programme on one project shares one landing read for the whole pass.
+  unattendedPass(deps, landingReadOnce(store), judged, {
     paused: args.paused, arming: args.arming, now: args.now, gapMs: args.gapMs, verdicts: verdictsReadOf(args.runVerdicts.all()), cap,
   });
 }
 
 /** The count-only pass, for a stall pass that judged nothing (`why`: its own sentence). */
 export function unattendedCountOnlyStep(
-  store: Pick<UnattendedLaneCoord, 'activeBoundProgrammesOf' | 'countUnmeasured' | 'openUnattendedPrograms' | 'programmeWorkRuns'>, why: string, _now: number,
+  store: Pick<UnattendedLaneCoord, 'activeBoundProgrammesOf' | 'countUnmeasured' | 'openUnattendedPrograms' | 'programmeReviewRuns' | 'programmeWorkRuns'>, why: string, _now: number,
 ): void {
   unattendedCountOnly(store, why);
 }

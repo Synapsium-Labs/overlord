@@ -54,7 +54,8 @@ export const FRAMES_NUDGE_TEXT = 'ccrc-mail: you have new mail. Use the client, 
   + `with body {"fromId":"${FRAMES_NUDGE_ID}","fromUuid":"<your uuid>"}. `
   + 'Invoke by that exact path — ~/.local/bin is not on this unit\'s PATH. '
   + 'The client resolves the server address and reads the box token itself, so you '
-  + 'handle neither, and it works in a repo whose settings deny curl.';
+  + 'handle neither, and it works in a repo whose settings deny curl. '
+  + 'Then act on each message (reply, dispatch, rule or land), or mail its sender who you wait on: an ack alone answers nothing.';
 
 /** The marker the stand-in holds a turn open on, and the held turn's text (`queued`). */
 export const FRAMES_HOLD_MARK = 'ZQX-HOLD';

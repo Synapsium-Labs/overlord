@@ -134,6 +134,7 @@
   "server/src/continuity/card.ts#checkpointSections": 1,
   "server/src/continuity/renewalFeed.ts#renewalPermit": 1,
   "server/src/continuity/renewalFeed.ts#renewalFeed": 1,
+  "server/src/continuity/renewalFeed.ts#wakeOwed": 1,
   "server/src/continuity/renewalFeed.ts#renewAnswerEvent": 1,
   "server/src/continuity/renewalFeed.ts#FIRST_PROMPT_OF_ROLE": 1,
   "server/src/continuity/renewalFeed.ts#RENEWAL_MAIL_OF_ROLE": 1,

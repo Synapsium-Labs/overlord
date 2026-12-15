@@ -116,8 +116,12 @@ import type { LadderLatchCause } from '../../../shared/overlord-ladder.js';
 import {
   actsOfStep, beforeDeadline, cardReadEventOf, handoverSince, holdOffStands, itemAboutOf, renewalFeed, itemProgrammeOf, renewalItemPrefix, renewalItemStanding, renewalPermit,
   renewOwed, standingActs, strandedItemOf, strandedItemStands, strandedRaisesAt, type ItemAbout, type ItemStanding, type PermitWait,
-  type RenewalAct,
+  type RenewalAct, operatorTypedAfter, wakeKeyOf, wakeOwed, type WakeFacts, type WakeProgramme,
 } from './renewalFeed.js';
+import { openUnsuspendedCountOf, type ReadyList } from '../coord/unattended.js';
+import { moveScopeOf, startKeyOf, type StartSource } from '../coord/moveScope.js';
+import { currentFor } from '../coord/questions.js';
+import { idleNudgeDisabled, idleNudgeRowHold, type CompactionTail } from '../idlenudge.js';
 
 /** The lane's key in `continuity_cursor`, and its `LANE_SCHEDULE` row's name. */
 export const GENERATIONS_LANE = 'generations';
@@ -141,7 +145,10 @@ export type GenerationsCoord = Pick<CoordStore, 'startsSince' | 'startsOf' | 'li
   // D-9495, review A5: the go-live rebind asked again for an active generation whose programme is still stale
   | 'retryGoLiveRebind'
   // D-9495, review G1 (b): the item for a binding the rebind leaves behind (every start class)
-  | 'raiseItem'>;
+  | 'raiseItem'
+  // Plan M2-3: the start scope record's writes and the wake's gather (spec §10.4, §11.4 and §13)
+  | 'activeBoundProgrammesOf' | 'stepWordsAt' | 'firstMoveSince' | 'noteStartScope' | 'startScopeOf' | 'newestCompactionScopeAt'
+  | 'outcomeBefore' | 'startById' | 'hasNotice' | 'currentAsksFor' | 'handoverBefore'>;
 
 /** What the registry says of one row at the pass: its current conversation (null: unreadable), its account and its child
  *  mark. */
@@ -179,6 +186,9 @@ export interface GenReadings {
   /** The Overlord's renewal readings (W1, `renewalReadingsWiring.ts`): each field its producer's mapped answer, spread over
    *  `renewalInputsOf`'s `W1` defaults; a field absent keeps `W1`. */
   readonly w1?: Partial<W1Inputs>;
+  /** Plan M2-3: the transcript tail's newest compaction (`idlenudge.ts#readCompactionTail`), read for a coordinator's live
+   *  generation in `active`; absent when not read, and then no compaction wake is owed (doubt types nothing). */
+  readonly compactionTail?: CompactionTail;
 }
 
 /** The deciders the pass asks, named so that a simulator can hand a mutant of one to the same pass (as `observe` is). */
@@ -228,6 +238,10 @@ export interface GenerationsDeps {
    *  forgotten when a listed pass no longer answers it; a restart logs a standing one once again. Absent: every pass logs
    *  every line. */
   readonly renewalRefusals?: Set<string>;
+  /** Plan M2-3: one bound programme's ready list (`readyStepsOf`'s answer), the one reading the lane cannot get through its
+   *  store; the watcher binds `unattendedWiring.ts#readyListFor`. Every store reader is called through `coord`, never
+   *  through this. Absent: no wake is owed, and a scope row stores the episode half with `readyRead: 'no-ready-list'`. */
+  readonly readyListOf?: (session: string, program: string, now: number) => ReadyList;
 }
 
 /** The empty-try memo: by generation id, then by round kind, the `emptyTryKey` of the newest try that had no question. */
@@ -252,6 +266,9 @@ export interface GenerationsInput {
   /** The deadline sweep's facts (designation B): the designation and what a settle of its pending body would read, gathered by
    *  the caller through the attempt port before this synchronous pass. Absent: no attempt is decided. */
   readonly attempt?: { readonly read: DesignationRead; readonly settle: SettleFact };
+  /** Plan M2-3: the registry listing's whole file names this pass, where the idle nudge's kill switch is read. Absent: the
+   *  switch reads standing, so no wake is typed. */
+  readonly names?: readonly string[];
 }
 
 /** An account's organization label, or null when it has none or is not rostered: unknown, never "same". */
@@ -541,6 +558,7 @@ export function generationsPass(deps: GenerationsDeps, input: GenerationsInput):
             last ? advance : null);
           if (w.ok) {
             minted += 1; cursorDone = last && advance !== null;
+            if (verdict.role === 'coordinator') mintScopesOf(deps, identityFor(s.sessionId), s.sessionId, w.id, s.reportedAt, now);
             // A start minted the next generation at `carded`: its first turn is the one line that sends it to its card (slug
             // first-prompt-by-deliver), whoever started it. Wave 356: a start nobody renewed (a swap's resume) had only the
             // re-nudge at `carded`'s nudge point, a lane period before the deadline, and degraded with its read half done.
@@ -579,6 +597,7 @@ export function generationsPass(deps: GenerationsDeps, input: GenerationsInput):
           const w = coord.mintGeneration(mintInput(first.start, first.verdict), null, live, null);
           if (w.ok) {
             minted += 1; firstMinted += 1;
+            mintScopesOf(deps, identityFor(id), id, w.id, first.start.reportedAt, now);
             // Its first prompt, as every live mint's (wave 356).
             if (live) {
               planned.push({ target: { genId: w.id, identity: id, sessionId: id, role: first.verdict.role, n: w.n,
@@ -806,6 +825,17 @@ export function generationsPass(deps: GenerationsDeps, input: GenerationsInput):
       g = next;
       if (step.next.state !== from) break;
     }
+    // Plan M2-3: a coordinator's compaction ends get their scope rows, live or shadow (spec §13); then, live only, the one wake
+    // its stay in `active` or its newest manual compaction may owe (spec §10.4 and §11.4).
+    if (g.role === 'coordinator') {
+      compactionScopesOf(deps, g, r, now);
+      if (live && effectiveGeneration(g, live).state === 'active') {
+        try {
+          const wake = wakeActsOf(deps, g, r, input.names, now);
+          if (wake !== null) planned.push({ target: targetOf(g), act: wake });
+        } catch (e) { deps.log(`ccrc-server: generations: ${g.sessionId}'s wake was not judged: ${errText(e)}`); }
+      }
+    }
     if (!live) continue;
     // A degraded generation's item is re-planned on every pass while it stays degraded and no item stands for this stay on its
     // programme, in any state (review 2149 F3; wave 352: an item the operator answered stands), so a raise that failed or threw
@@ -831,6 +861,133 @@ export function generationsPass(deps: GenerationsDeps, input: GenerationsInput):
     }
   }
   return result();
+}
+
+// ---- PLAN M2-3: the start scope record and the wakes (spec §10.4, §11.4 and §13) ----------------------------------------
+
+type ScopeDeps = Pick<GenerationsDeps, 'coord' | 'readyListOf' | 'log'>;
+const errText = (e: unknown): string => (e instanceof Error ? e.message : String(e));
+
+/** The start scope record's writes (spec §13; review round 4's F1): one row per bound programme of the coordinator (its
+ *  programmes are `activeBoundProgrammesOf`'s, never the open-run claims), keyed by `startKeyOf`, holding the union of the
+ *  ready list read at `scopeReadAt` and the episodes open at `episodesAt` (every step-side word), with `noCurrentPhase` from
+ *  the same ready-list reading (no current phase and `unsequenced` above 0). A ready list it could not read stores the
+ *  episode half, `readyRead` naming why. Idempotent on the key. A write that throws is logged, never thrown. */
+export function startScopesOf(deps: ScopeDeps, session: string, start: StartSource, episodesAt: number, scopeReadAt: number): void {
+  const { coord } = deps;
+  const key = startKeyOf(start);
+  try {
+    for (const b of coord.activeBoundProgrammesOf()) {
+      if (b.coordinator !== session) continue;
+      const ready = deps.readyListOf === undefined ? null : deps.readyListOf(session, b.program, scopeReadAt);
+      const read = ready !== null && ready.kind === 'read' ? ready : null;
+      const scope = moveScopeOf(read === null ? [] : read.ready.map((s) => s.ticketId), coord.stepWordsAt([b.program], episodesAt).map((w) => w.ticketId),
+        read === null || read.hasCurrentPhase || read.counts.unsequenced === 0);
+      const readyRead = ready === null ? 'no-ready-list' : ready.kind === 'read' ? null : ready.kind === 'held' ? 'held' : ready.why;
+      coord.noteStartScope({ session, program: b.program, startKind: key.startKind, at: key.at, scope, readyRead, scopeReadAt });
+    }
+  } catch (e) {
+    deps.log(`ccrc-server: generations: ${session}'s start scope (${key.startKind} at ${key.at}) was not stored: ${errText(e)}`);
+  }
+}
+
+/** A mint's scope rows, keyed after the mint's transaction from the outcome stored on the generation it replaced (call 5273's
+ *  rule: never `MintInput.outcome`, and a first mint, which replaced none, reads `unmeasured`). */
+function mintScopesOf(deps: ScopeDeps, identity: string, session: string, genId: number, startReportedAt: number, now: number): void {
+  const before = deps.coord.outcomeBefore(identity, genId);
+  if (!before.ok) { deps.log(`ccrc-server: generations: ${session}'s start scope was not stored: ${before.detail}`); return; }
+  startScopesOf(deps, session, { by: 'mint', outcome: before.outcome, startReportedAt }, now, now);
+}
+
+/** The ends in a generation's journal: `post` lines of the main thread, oldest first. */
+const compactionEndsOf = (r: GenReadings | undefined): readonly { at: number; trigger: string }[] =>
+  r === undefined || r.compactions.kind !== 'lines' ? [] : r.compactions.lines.filter((l) => l.phase === 'post' && l.scope === 'main');
+
+/** The compaction rows (spec §13): every end this pass first reads, manual or automatic, gets its row, whatever the stall watch
+ *  reads, so the cursor never skips a line. New means later than the session's newest compaction row in the record, or with
+ *  none the generation's start; the episodes are the history's at the line's time and the ready list is this pass's
+ *  (`scopeReadAt` the pass's time, the gap spec §13 names). */
+function compactionScopesOf(deps: ScopeDeps, g: GenRow, r: GenReadings | undefined, now: number): void {
+  const cursor = deps.coord.newestCompactionScopeAt(g.sessionId) ?? g.startReportedAt;
+  for (const l of compactionEndsOf(r)) if (l.at > cursor) startScopesOf(deps, g.sessionId, { by: 'compaction', lineAt: l.at }, l.at, now);
+}
+
+/** `wakeFactsOf`: the facts `wakeOwed` decides one trigger on, read through `coord` and the one ready-list field. It reads no
+ *  coordinator-side word (spec §10.4, review round 4's A7). The idle nudge's holds come through its own reader
+ *  (`idleNudgeRowHold`: its kill switch and an open ask; a dialog, a turn open and background work are the drain's), and the
+ *  compaction wake adds `operator-typed`, read from the tail's `userEntries` (its one reader, call 5610) through
+ *  `operatorTypedAfter`. `from` is the span's start on the server's clock, the bound every move is compared on
+ *  (`cardFacts.ts#leadMoveOf`); `start` keys the stored scope, and a start with no stored scope counts no move. Null: no wake
+ *  can be judged (no ready-list field, or no listing of names). */
+export function wakeFactsOf(deps: ScopeDeps, g: GenRow, r: GenReadings | undefined,
+  t: { readonly start: StartSource; readonly from: number; readonly key: string; readonly tail: CompactionTail | null },
+  names: readonly string[] | undefined, now: number): WakeFacts | null {
+  const operatorTyped = t.tail !== null && t.tail.kind === 'compaction' && operatorTypedAfter(t.tail.userEntries);
+  const { coord, readyListOf } = deps;
+  if (readyListOf === undefined || names === undefined) return null;
+  const id = g.sessionId;
+  const key = startKeyOf(t.start);
+  const asks = currentFor(coord, [id], 'ask');
+  const rowHold = idleNudgeRowHold({ disabled: idleNudgeDisabled(names), durable: true, unmeasured: !asks.ok, lifecycle: 'running',
+    archived: false, status: 'idle', dialogPending: false, askSummary: null, ask: asks.ok ? asks.asks.get(id)?.state ?? null : null });
+  const programmes: WakeProgramme[] = [];
+  for (const b of coord.activeBoundProgrammesOf()) {
+    if (b.coordinator !== id) continue;
+    const ready = readyListOf(id, b.program, now);
+    const scope = coord.startScopeOf(id, b.program, key.startKind, key.at);
+    programmes.push({
+      ready: ready.kind === 'read' ? { kind: 'read', steps: ready.ready.length, unsequenced: ready.counts.unsequenced } : { kind: ready.kind },
+      standing: openUnsuspendedCountOf(coord.stepWordsAt([b.program], now)),
+      moved: scope !== null && coord.firstMoveSince({ session: id, program: b.program, from: t.from, until: null, scope: scope.scope }) !== null,
+    });
+  }
+  const resumeIn = (h: ReturnType<GenerationsCoord['handoverOf']>): boolean => h.ok && h.handover !== null && (h.handover.note.resume ?? '') !== '';
+  const notes = coord.liveNotes(g.identity);
+  return {
+    live: true, idle: r?.drain,
+    nudgeHold: rowHold ?? (operatorTyped ? 'operator-typed' : null),
+    queued: coord.mailForRecipient(id, CARD_MAIL_MAX).some((m) => m.state === 'queued'),
+    programmes,
+    block: { resume: resumeIn(coord.handoverOf(g.id)) || resumeIn(coord.handoverBefore(g.identity, g.id)),
+      thread: notes.ok && notes.notes.some((n) => n.kind === 'thread') },
+    woken: coord.hasNotice(WAKE_NOTICE_KIND, id, t.key),
+    phaseWoken: coord.hasNotice(WAKE_NOTICE_KIND, id, wakeKeyOf({ by: 'phase', genId: g.id })),
+  };
+}
+
+/** The feed kind the wake's durable notice is filed under: the idle nudge's, whose once-only record it shares. */
+export const WAKE_NOTICE_KIND = 'nudge';
+
+/** Is the compaction tail's newest boundary the journal line `lineAt` names? The hook stamps the line and Claude Code the
+ *  boundary, a few seconds apart; a boundary within a lane period of the line is that compaction. */
+const tailIsLine = (tail: CompactionTail | undefined, lineAt: number): tail is Extract<CompactionTail, { kind: 'compaction' }> =>
+  tail !== undefined && tail.kind === 'compaction' && tail.at !== null && Math.abs(tail.at - lineAt) <= RENEWAL_LANE_PERIOD_MS;
+
+/** The wakes one coordinator's live generation in `active` may owe this pass, at most one: its stay's (D-9724: keyed by the
+ *  stay's entry time), else its newest manual compaction end's in this generation (spec §11.4: a turn or an operator's entry
+ *  after it, read from the transcript tail, holds; Step 0's echo pair is set aside by the tail's own reader). */
+function wakeActsOf(deps: ScopeDeps, g: GenRow, r: GenReadings | undefined, names: readonly string[] | undefined, now: number): RenewalAct | null {
+  const { coord } = deps;
+  const decide = (t: Parameters<typeof wakeFactsOf>[3]): RenewalAct | null => {
+    const f = wakeFactsOf(deps, g, r, t, names, now);
+    if (f === null) return null;
+    const v = wakeOwed(f);
+    return v.kind !== 'wake' ? null : { kind: 'wake', key: v.phase ? wakeKeyOf({ by: 'phase', genId: g.id }) : t.key };
+  };
+  const start = coord.startById(g.startId);
+  const before = coord.outcomeBefore(g.identity, g.id);
+  if (start.ok && start.row !== null && before.ok) {
+    const act = decide({ start: { by: 'mint', outcome: before.outcome, startReportedAt: g.startReportedAt }, from: start.row.receivedAt,
+      key: wakeKeyOf({ by: 'stay', genId: g.id, enteredAt: g.enteredAt }), tail: null });
+    if (act !== null) return act;
+  }
+  const line = [...compactionEndsOf(r)].reverse().find((l) => l.at > g.startReportedAt);
+  if (line === undefined || line.trigger !== 'manual') return null;
+  const tail = r?.compactionTail;
+  if (!tailIsLine(tail, line.at) || tail.turnAfter) return null;
+  const ended: StartSource = { by: 'compaction', lineAt: line.at };
+  return decide({ start: ended, from: line.at, key: wakeKeyOf({ by: 'compaction', lineAt: startKeyOf(ended).at }),
+    tail });
 }
 
 /** The soft renewals of the identity's line within the budget's window of observed time (the accumulator carries across
@@ -1196,6 +1353,8 @@ export interface GatherPorts {
   /** The renewal readings for one generation (`renewalReadingsOf`), over the base readings of the same sample. Absent: every
    *  W1 field keeps its default. */
   w1?(g: GenRow, base: GenReadings): Promise<Pick<GenReadings, 'w1' | 'soft'>>;
+  /** Plan M2-3: the session's transcript tail, read by the idle nudge's own reader. Absent: no compaction wake is owed. */
+  compactionTail?(id: string): Promise<CompactionTail>;
 }
 
 /** The compactions last read per session and the stamp they were read at: a read cache, never a decision's memory. */
@@ -1208,7 +1367,9 @@ const gathered = (g: GenRow): boolean => judgedForDue(g) || g.state === 'drainin
 /** A generation whose drain is read: one draining or checkpointed, or one at rest whose soft trigger waits on the hold table. */
 // `checkpointed` too (wave 357, fix H): the feed takes the handover note only once the session is drained again.
 const drainRead = (g: GenRow): boolean => g.state === 'draining' || g.shadowState === 'draining' || g.state === 'checkpointed'
-  || g.shadowState === 'checkpointed' || (judgedForDue(g) && g.dueClass === 'soft');
+  || g.shadowState === 'checkpointed' || (judgedForDue(g) && g.dueClass === 'soft') || wakeRead(g);
+/** Plan M2-3: a coordinator's generation at rest in `active`, which may owe a wake: its drain (idle) and its transcript tail. */
+const wakeRead = (g: GenRow): boolean => g.role === 'coordinator' && g.state === 'active';
 
 /** Is this generation's `clearing` deadline (either column's) at most one lane period away, or past (wave 357, fix C)? The
  *  pass that judges the deadline runs after the gather, so the margin keeps a deadline that passes during the gather inside. */
@@ -1259,7 +1420,9 @@ export async function gatherGenerationReadings(coord: Pick<GenerationsCoord, 'li
     const base: GenReadings = drain === undefined ? { usage, compactions, turn, behind, processStartedAt: started, hibernatedAt: asleep }
       : { usage, compactions, turn, behind, processStartedAt: started, hibernatedAt: asleep, drain };
     const more = ports.w1 === undefined ? undefined : await ports.w1(g, base);
-    out.set(g.id, more === undefined ? base : { ...base, w1: more.w1, soft: more.soft });
+    const tail = ports.compactionTail !== undefined && wakeRead(g) ? await ports.compactionTail(id) : undefined;
+    const withW1 = more === undefined ? base : { ...base, w1: more.w1, soft: more.soft };
+    out.set(g.id, tail === undefined ? withW1 : { ...withW1, compactionTail: tail });
   }
   for (const id of [...memo.keys()]) if (!targets.some((g) => g.sessionId === id)) memo.delete(id);
   return out;

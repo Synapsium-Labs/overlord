@@ -238,7 +238,7 @@ describe('C1 to C6: the named controls', () => {
     expect(world.episodes({ ticket: 'tb' })[0]).toMatchObject({ startedOff: 0, r1Off: 30, r3Off: null });
   }, LONG);
 
-  it('C6\'s control: with nothing owed, r3 is marked about +330, stored `delivery = shadow`, one "would tell the operator" line, no push (review F5, O7)', async () => {
+  it('C6\'s control: with nothing owed, r3 is marked at +330, stored `delivery = shadow`, one "would tell the operator" line, no push (review F5, O7)', async () => {
     const { world, hk } = await fWorld();
     await world.run(340, { before: hk });
     expect(world.unattendedFeedText().filter((t) => /would tell the operator/i.test(t))).toHaveLength(1);
@@ -246,7 +246,7 @@ describe('C1 to C6: the named controls', () => {
     expect(world.unattendedMail()).toEqual([]);
     const b = world.episodes({ ticket: 'tb' });
     expect(b).toHaveLength(1);
-    expect(b[0]!.r3Off).not.toBeNull();
+    expect(b[0]!.r3Off).toBe(330);
     // The r3 mark writes the row's `delivery`; shadow only, so it reads `shadow`, never `live`.
     expect(b[0]!.delivery).toBe('shadow');
   }, LONG);

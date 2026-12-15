@@ -2375,3 +2375,22 @@ ignored; the end word changed (for example to `progress:deferred`), which the `e
     The word `run-fact-unread`, which folded those reasons into one, is gone (U1 review F3).
   - **Meanwhile:** the five words reach the programme row's `lastUnmeasuredWhy` like a read's name, and A1's start
     measure copies them as it copies the three.
+- **D-9724 (2026-12-15):** the wake's notice is keyed by its stay in `active`. The coordinator ruled this (mail of
+  2026-12-15, recorded as a big call on the programme). Spec §10.4 and Task M2-3 key the post-probe wake's durable
+  notice `wake:<genId>:<edge>`. The build keys it `wake:<genId>:<enteredAt>`, the time the generation's current stay
+  in `active` began.
+  - **Why:** the pass that steps `probing` to `active` usually runs while the coordinator is still in its probe turn,
+    so the session reads busy and the wake must wait. `GenRow` does not store which edge entered `active`, so a wake
+    planned only at the step's pass is lost. Every edge into `active` is one of the three wake edges (passed probes, a
+    late proof, a proven `back()`), so the stay's entry time names the edge exactly. A per-pass check of a live
+    coordinator generation in `active` then finds the wake still owed. The other option, a stored edge column, needs a
+    second migration in capped files another programme holds.
+  - **Pinned:** a case over the machine's exhaustive table asserts that every edge whose target is `active` carries
+    `wake-if-work` and that no other edge does. A mutant that adds an edge into `active` with no wake reds it.
+  - **Effects that differ from spec §10.4's literal reading:**
+    - A stay in `active` that began with a mint made before continuity went Live gets at most one wake, under every
+      other hold.
+    - A `back()` from `draining`, before any ask, types nothing while the session is busy, as §10.4 says. It may type
+      once later, when the session reads idle with no move since the generation's start and work in the block.
+  - **Against:** spec §10.4's key `wake:<genId>:<edge>` and Task M2-3's "and the durable notices keyed
+    `wake:<genId>:<edge>`".

@@ -56,7 +56,7 @@ import type {
   DocsFoldersPathsResponse, DocsRangeFrameResponse, DocsRangePrepareResponse,
 } from '../../../shared/docs';
 import type { DocsSettings, DocsSettingsResponse } from '../../../shared/docsTracker';
-import type { SettingsDocument } from '../../../shared/settingsDoc';
+import type { ApplyLine, SettingsDocument, SettingsPlan } from '../../../shared/settingsDoc';
 import type { DocsFolderLoaders } from '../docs/folderPage';
 import type { RangeLoader } from '../docs/range/readRange';
 import { artifactRefusalOf, type ArtifactAnswer, type ArtifactDoors } from '../docs/artifact/tier';
@@ -1257,6 +1257,16 @@ export function createApi(fetchImpl: typeof fetch = (...args) => fetch(...args))
      *  `{ ok: true, document }`. Session-gated when armed, open dark; every non-2xx rejects with `ApiError`. Settings › Edit as
      *  JSON reads it and shows `JSON.stringify(document, null, 2)`. */
     settingsDocument: (opts?: ReadOpts) => getJson<{ readonly ok: true; readonly document: SettingsDocument }>('/api/settings', opts),
+    /** `POST /api/settings/plan` (settings plan S2 Task 4): the dry run of a document's text, `{ ok: true, plan }`. Changes nothing;
+     *  answers while sign-in is dark. A text the shared check refuses rejects with `ApiError` (400 `bad-document`, its body's
+     *  `problems`); every other non-2xx rejects the same way. The text is the body and is never logged. */
+    settingsPlan: (text: string) => postJson<{ readonly ok: true; readonly plan: SettingsPlan }>('/api/settings/plan', { text }),
+    /** `POST /api/settings/apply`: applies the text's plan, `{ ok: true, lines, live }`. Behind the account gate, with the step-up
+     *  when the plan asks it. A refusal rejects with `ApiError`: 501 `auth-off`, 403 `step-up-required`, 400 `bad-document` or
+     *  `revision-missing`, 409 `stale` (`moved`) or `has-refused` (`plan`); the section reads the body through `doorRefusal`.
+     *  `postJson`, not `postJsonOr`: an answer that cannot be read rejects, and the section re-reads the live document then. */
+    settingsApply: (text: string) =>
+      postJson<{ readonly ok: true; readonly lines: readonly ApplyLine[]; readonly live: SettingsDocument }>('/api/settings/apply', { text }),
     /** `POST /api/coord/collect-lane`: `{choice}`, plus `confirm` only as the key a 409 `confirm-required` or
      *  `confirm-stale` answered with. The server decides the confirm, so a 409 rejects with `ApiError` like every
      *  non-2xx, and the section reads its body through `collectLanePostRefusal`. Session-gated when armed, open dark,

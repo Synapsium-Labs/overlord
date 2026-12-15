@@ -91,7 +91,8 @@ facts were re-measured on `main` at `531b51092d`.
    `revision-missing`. It never applies over the change. (S2: `settings-apply-stale.test.ts`.)
 2. **A secret pasted into a non-secret key** (a token typed into `releaseMirror` or a project name). The browser
    refuses any string the shared masker (`shared/redact.ts`, `redactCount`) counts as a secret, naming the key and never
-   the value. The server refuses it again, and its refusal echoes no value. (S1 browser check, S2 server check.)
+   the value. The server refuses it again, and its refusal echoes no value. (The check is built in S1, run in the
+   browser from S2; server check in S2.)
 3. **A partial paste**: a document holding only `{"version":1,"revision":"…","overlord":{"rung":"chat"}}`. It plans one
    line and leaves every other key alone. A key set to `null` returns to its default (spec Table 3). A key set to
    `{"unreadable":true}`, an export's mark for a value it could not read, is refused `bad-value`. A missing account or
@@ -164,7 +165,7 @@ is a deviation (section "Deviations found"). The rest only fill a silence.
 | G22 | A stale answer whose snapshot is gone | The answer's `moved` is `null`, unknown, once the revision's snapshot has left the held map or the server has restarted. Apply still refuses `stale`: only the list is unknown, never the guard (D-9659) |
 | G23 | A paste with no `revision` | Refused `revision-missing`: the spec's rule that Apply refuses a document whose revision is not the live one, read plainly. `SettingsPaste.revision` is required. Only a `SettingsChanges` body is guarded per key instead. Fills a silence |
 | G24 | A value Export cannot read | Written `{"unreadable":true}`, with its path listed under `measured.unreadable`; that shape is refused in a paste. `null` keeps its one meaning, the default (spec Table 3). Fills a silence |
-| G25 | The Overlord's account set in the document (S7's writer) | The designation stores `{pools, untagged}`. `overlord.accountPools` exports the named pools whenever the set holds any, untagged or not, and `"auto"` only for an untagged set with no named pools. A pasted list sets `pools` and leaves `untagged` as stored (carry 5924-r3 F8(c)), so the list Export shows is the list a paste round-trips (S1 as built, review 5952's F8). A pasted `null` or `"auto"` over a stored set other than `{pools: [], untagged: true}` plans "Do it there" on the Overlord card, as `overlord.autoStart` does (Table 6): it never writes a set that turns `untagged` on, a widening the line's direction, built from the document's spellings, cannot show. The revision cannot see an `untagged` flip: `{pools: [a], untagged: true}` and `{pools: [a], untagged: false}` export the same value (review 5959's F3). Fills a silence |
+| G25 | The Overlord's account set in the document (S7's writer) | The designation stores `{pools, untagged}`. `overlord.accountPools` exports the named pools whenever the set holds any, untagged or not, and `"auto"` only for an untagged set with no named pools. A pasted list sets `pools` and leaves `untagged` as stored (carry 5924-r3 F8(c)), so the list Export shows is the list a paste round-trips (S1 as built, review 5952's F8). A pasted `null` or `"auto"` returns the set to its derived value, `{pools: [], untagged: true}` (spec Table 3); when that widens the pools, the line plans `confirm`, "Needs your confirmation" (spec Table 8). The coordinator struck this row's earlier "Do it there" half as a departure from those two tables (call 5496, review 5961's F5), so the departure count stays eleven. The revision cannot see an `untagged` flip: `{pools: [a], untagged: true}` and `{pools: [a], untagged: false}` export the same value (review 5959's F3). Fills a silence |
 
 *Table 2. Gaps and the readings chosen.*
 
@@ -212,9 +213,10 @@ Files more than one wave touches, and how they meet:
 |---|---|---|
 | `server/src/server.ts` | S1, S2, S3, S4, S6, S7, S8 | S1 and S2 register routes. Each writer wave adds one `register…Writers` call line of its own, and S4 also lifts the two pool doors' acts out of it. Parallel waves (S3, S4, S6, S7) conflict at most on adjacent call lines: the second to land merges `main` |
 | `server/src/coord/routes.ts` | S2 (roll idle), S3 | In order |
-| `server/src/settings/readings.ts` | S1, S2, S3, S4, S6 | Each writer wave adds its owners' readers in their own section of `gatherReadings` (D-9665). S3, S4 and S6 run side by side, so the second to land merges `main` |
+| `server/src/settings/readings.ts` | S1, S2, S3, S4, S6, S7 | Each writer wave adds its owners' readers in their own section of `gatherReadings` (D-9665); S7 makes the account set's `untagged` part of the revised document (review 5961's F6). S3, S4, S6 and S7 run side by side, so the second to land merges `main` |
+| `server/src/settings/direction.ts` | S2, S7 | In order: S2 builds it, S7 adds the reversed direction D-9676 allows (review 5961's F6) |
 | `server/src/settings/routes.ts` | S1, S6 | In order: S1 registers `GET /api/settings` and the held snapshots; S6 reads them for its CLI |
-| `shared/switches.ts`, `server/test/switches.test.ts` | S2 | One wave |
+| `shared/switches.ts`, `server/test/switches.test.ts` | S3 | One wave: moved from S2, call 5572 |
 | `pwa/src/lib/api.ts`, `pwa/src/screens/settings/EditAsJsonSection.tsx`, `pwa/src/screens/settings/editAsJsonWords.ts` | S1, S2 | In order: S1 makes the page read only, S2 adds Paste, Check and Apply |
 | `CLAUDE.md` | S1, S2, S5, S8 | S1 and S2 add door sentences, S5 a SAFETY bullet, S8 door sentences and the lane count words. S5 runs beside S1 and S2, so the second to land merges `main` |
 | `docs/manual/README.md` | S1, S5, S6, S8, S9 | S1 and S8 the auth paragraph's exempt-but-authenticated names, S8 its lane count words; S5 and S6 the verb list; S9 the bootstrap's flags. Different paragraphs |
@@ -315,12 +317,12 @@ export const SETTINGS_DOC_VERSION = 1;
  *  is `{"unreadable":true}` (`UNREADABLE`), and its path is also listed under `measured.unreadable`. */
 export type SettingsDocument = { version: 1; revision: string } & Record<SettingSection, unknown>;
 /** A paste: any subset of sections, and the revision of the export it came from, which is required (G23). `null` returns
- *  a key to its default; `{"unreadable":true}` is refused `bad-value`. */
+ *  a key to its default; `{"unreadable":true}` is refused `bad-value`, unless the live value is that mark (D-9690). */
 export type SettingsPaste = { version: 1; revision: string } & Partial<Record<SettingSection, unknown>>;
 /** A changes file (S8's item, S9's console-side lines): no revision; each change guarded by its own `from`. */
 export type SettingsChanges = { version: 1; changes: readonly Change[] };
-export interface DocProblem { readonly path: string; readonly word: 'not-json' | 'version' | 'revision-missing' | 'unknown-key' | 'bad-value' | 'secret-value' | 'secret-shape'; readonly at?: { line: number; column: number } }
-export function checkDocumentText(text: string): { ok: true; paste: SettingsPaste } | { ok: true; changes: SettingsChanges } | { ok: false; problems: DocProblem[] };
+export interface DocProblem { readonly path: string; readonly word: 'not-json' | 'version' | 'revision-missing' | 'unknown-key' | 'bad-value' | 'secret-value' | 'secret-shape' | 'too-large'; readonly at?: { line: number; column: number } }   // `too-large`: D-9689
+export function checkDocumentText(text: string, live?: SettingsDocument): { ok: true; paste: SettingsPaste } | { ok: true; changes: SettingsChanges } | { ok: false; problems: DocProblem[]; more?: number };   // `live`, `more`: D-9690, D-9689
 export interface Change { readonly path: string; readonly from: unknown; readonly to: unknown }   // `to` may be `null`: back to the default
 export function changesOf(live: SettingsDocument, paste: SettingsPaste): Change[];   // present and different only; stops, measured and an `elsewhere` pointer skipped
 /** The resolver, pure: `null` (and `"auto"` on an `auto` entry, F2) becomes the entry's default before any writer's
@@ -330,7 +332,10 @@ export type Resolved = { readonly value: unknown } | { readonly clear: true };  
 export interface ResolvedChange { readonly path: string; readonly from: unknown; readonly to: Resolved }
 export function resolveChange(change: Change, entry: SettingEntry): ResolvedChange;
 export type PlanVerdict = 'applies' | 'confirm' | 'restart' | 'do-it-there' | 'refused' | 'moved';
-export interface PlanLine { readonly path: string; readonly from: unknown; readonly to: Resolved; readonly verdict: PlanVerdict; readonly cls: SettingClass; readonly yoursAlone: boolean; readonly stepUp: boolean; readonly why: string | null; readonly warning: string | null; readonly place: string | null }
+/** `from` and `to` as built (review 5989's F2): only a line that will write carries them, `applies`, `confirm` and
+ *  `restart` (`WRITTEN_VERDICTS`, `server/src/settings/planner.ts`); a `refused`, `moved` or `do-it-there` line carries
+ *  neither, so no refusal echoes a pasted value. */
+export interface PlanLine { readonly path: string; readonly from?: unknown; readonly to?: Resolved; readonly verdict: PlanVerdict; readonly cls: SettingClass; readonly yoursAlone: boolean; readonly stepUp: boolean; readonly why: string | null; readonly warning: string | null; readonly place: string | null }
 /** `stale.moved` is `null` when the list is unknown: the revision's snapshot has left the held map, or the server restarted (D-9659). */
 export interface SettingsPlan { readonly revision: string; readonly stale: { readonly moved: readonly string[] | null } | null; readonly lines: readonly PlanLine[]; readonly stepUp: boolean }
 export type ApplyOutcome = 'applied' | 'unchanged' | 'refused' | 'moved' | 'unmeasured' | 'skipped';
@@ -339,8 +344,19 @@ export interface SettingsApplyAnswer { readonly lines: readonly ApplyLine[]; rea
 ```
 
 `checkDocumentText` is the browser's check and the server's first check: JSON, `version`, a paste's `revision` present
-(`revision-missing`), every key known to the catalogue, each value's shape, `{"unreadable":true}` refused in a paste,
-`secrets.*` status only, and no string value that `redactCount` counts as a secret. It never echoes a value.
+(`revision-missing`), every key known to the catalogue, each value's shape, `{"unreadable":true}` refused in a paste
+where the live value reads,
+`secrets.*` status only, and no string value that `redactCount` counts as a secret. It never echoes a value. With `live`
+(D-9690), a key the live document holds skips the key scan, a value equal to the live value skips the value scan, and
+`{"unreadable":true}` is accepted where the live value is that same mark; a text past a size, depth or width cap (a key's
+own path, a string's length and a whitespace run in a key or a string included) is refused `too-large` before the walk and
+before any masker call, in two passes over the text and one over the changes lines' paths, and the check keeps the first
+100 problems it found and counts the rest in `more` (D-9689).
+
+`documentValue(entry, v)`, beside `resolveChange` in `shared/settingsDoc.ts`, is the one reader of "`null` means the entry's
+default": a `value` entry's literal, a `switch` entry's row default from `SWITCHES`, and `"auto"` for an `auto` entry.
+`resolveChange`, the planner, the direction, the export's `defaultOf` and the roll idle writer call it, and none of them
+spells the rule (review 5989's F5, call 5594; a single-definition case reds on a second spelling).
 
 `resolveChange(change, entry)` turns a `null` into the entry's default: a `value` entry's literal, a `switch` entry's row
 default from `SWITCHES`, and an `auto` entry's `{clear:true}` (for `null` and for `"auto"` alike), which its writer turns
@@ -400,9 +416,10 @@ them and starts the Overlord applies them first, and designate reads them live (
 L4 takes the changes (`changesOf` for a paste, the body's own for a changes file), resolves each with
 `resolveChange(change, entry)`, which reads no default from a box, and gathers `checks` and `stepUps` by calling each
 writer on the resolved change; the writers' deciders are the owners' L1 rules. The planner decides on
-those verdicts and makes no call of its own. It decides a line in this order: the class from the catalogue and the
-direction, then the writer. A `confirm` line with no writer plans `do-it-there` with `stepUp` still shown, and Apply
-reports it `skipped` with its place, never drops it.
+those verdicts and makes no call of its own. It decides a line in this order: an unreadable live value plans `refused`,
+why `unmeasured` (review 5989's F4), then the class from the catalogue and the direction, then the writer. A `confirm`
+line with no writer plans `do-it-there` with `stepUp` still shown, and Apply reports it `skipped` with its place, never
+drops it.
 
 **`server/src/settings/direction.ts` (S2; L1, K).** `settingDirection(entry: SettingEntry, from: unknown, to: unknown, authority: AuthorityView, decisionRows: DecisionRowsView): 'narrows' | 'widens' | 'unmeasured'`.
 - `designation` is fixed: designate widens, retire narrows.
@@ -596,8 +613,7 @@ arm (g).*
 
 **Claims:** `server/src/settings/{ports,planner,direction,applyRoutes}.ts`, `server/src/coord/rollIdleDecide.ts` (new),
 `server/src/coord/rollIdleAct.ts` (new), `server/src/coord/routes.ts` (the roll idle door only), `server/src/server.ts`,
-`server/src/settings/readings.ts` (roll idle's reader, D-9665), `shared/switches.ts` (the `roll-idle-targets` row),
-`server/test/switches.test.ts`,
+`server/src/settings/readings.ts` (roll idle's reader, D-9665),
 `pwa/src/screens/settings/EditAsJsonSection.tsx`, `editAsJsonWords.ts`, `pwa/src/lib/api.ts`,
 `server/test/box-token-census.test.ts`, `server/test/auth-gate.test.ts` (`ROUTES`, its `ROUTES.length` pin, and Apply in
 `FLAG_AWARE`), `server/test/rings/fastify-l4.data.ts`, `CLAUDE.md`,
@@ -611,16 +627,17 @@ arm (g).*
 | `server/src/coord/rollIdleDecide.ts` (the roll idle validator; a file row under C4, the owner `shared/switches.ts` names, beside `coord/rollTarget.ts`) | L1 | C4 |
 | `server/src/coord/rollIdleAct.ts` (its act; a file row under C4) | L4 | C4 |
 
-- [ ] **Task 1: the roll idle row's default.** `SWITCHES['roll-idle-targets'].default` reads `coordinators`, but the
-  default in force is `'all'` (`CLAUDE_ROLL_TARGETS_DEFAULT`, D-8276). Add a `switches.test.ts` arm, red first, that the
-  row's default equals `CLAUDE_ROLL_TARGETS_DEFAULT`, then correct the row. The migration's seed still spells
-  `coordinators`; it needs no change, because `rollTargetsOf` reads a seeded row (never written by an operator) as the
-  default.
-- [ ] **Task 2: roll idle, the proving writer.** Characterize `POST /api/coord/roll-idle`: a good body, a bad body and
+- **Task 1: moved to S3, its first task (call 5572).** `consolidation-path-guard.test.ts` (D-5855) refuses a diff that
+  touches `shared/switches.ts` beside a `pwa/` path, and that guard is another programme's rule, so S2's PR, which carries
+  Task 5's editor, does not edit the switch row. Until S3 lands, the row's default still reads `coordinators`: the
+  document shows a seeded row as `all` (not `null`), and a `null` `from` means `coordinators` to both the planner and the
+  roll idle writer (`decideRollWrite` reads the switch row's default, as the planner does). The S2 tests derive that word
+  from the row, so they hold before and after S3's change.
+- [x] **Task 2: roll idle, the proving writer.** Characterize `POST /api/coord/roll-idle`: a good body, a bad body and
   the feed row's text, green on `main`. Lift it into `decideRollTargets` (`rollIdleDecide.ts`) and `applyRollTargets`
   (`rollIdleAct.ts`). Register its writer for `retiring.automation.rollIdle`.
   - Add the reader for this wave's key in `readings.ts`, with a test that reds before it (D-9665, review 5959's F7).
-- [ ] **Task 3: the planner.** `server/test/settings-planner.test.ts`, red first, with these cases:
+- [x] **Task 3: the planner.** `server/test/settings-planner.test.ts`, red first, with these cases:
   - a revision mismatch gives `stale` with `moved` from `held`, or `moved: null` (unknown, D-9659) when nothing is held;
   - a changes body whose one line's `from` is not the live value plans that line `moved`, naming the key, and plans the
     other lines as usual;
@@ -644,7 +661,7 @@ arm (g).*
   raised widens; `off` to `shadow` widens; `armed` to `shadow` widens; a held gate let through widens; an armed line
   moved to one not strictly stricter widens. Also: a rung `advise` to `chat` narrows; retire narrows; a decision row
   neither the fold nor the decision model's read can measure answers `unmeasured`.
-- [ ] **Task 4: `POST /api/settings/plan` and `POST /api/settings/apply`.**
+- [x] **Task 4: `POST /api/settings/plan` and `POST /api/settings/apply`.**
   - Plan is session-gated, answers while sign-in is dark (D-9656), and runs `checkDocumentText` and then the planner.
   - Apply holds the coordination serialiser for the re-plan only, then releases it. It refuses `auth-off` while sign-in
     is dark. It asks the account gate's step-up once when `stepUp`. It writes in `applyOrder`, outside the hold, and
@@ -666,10 +683,24 @@ arm (g).*
   time, so Apply never nests a hold.
   `settings-writers-census.test.ts` pins that every registered path is a `writable` entry, so no writer can register a
   `never` or `read-only` key.
-- [ ] **Task 5: the editor.** Paste, Format, Check, Apply and Reset. The browser runs `checkDocumentText` before any
+- [x] **Task 5: the editor.** Paste, Format, Check, Apply and Reset. The browser runs `checkDocumentText` before any
   request and refuses a secret by key name. The plan list shows the six verdicts in the spec's words, and a line's
   warning beside its why. Apply shows the step-up once. PWA tests: a pasted secret sends no request; a problem shows at
   its line and column; Check renders each verdict; Apply's answer replaces the text with the live document.
+- **Known limits (review 6018's F5, F6 and F7, written down and not fixed).**
+  - F5: the late census's literal-default arm (`server/test/single-definition/late-census.test.ts`) sees
+    `entry.default.value` and a name bound to `entry.default`, but not `const { value } = entry.default`,
+    `entry.default['value']`, or a default bound to a name and then indexed (`const d = entry.default; d['value']`). A
+    second reader of "`null` means the entry's default" spelled one of those ways would pass it. S3 carries it as a
+    must-close.
+  - F6: `locate` places an array element at its first copy and an object key at its last, while `JSON.parse` keeps a
+    repeated key's last copy. So a problem inside a repeated key's array can be placed at the line and column of the
+    copy `JSON.parse` dropped. It is placement only: the problem's path and word are right, and nothing is echoed.
+  - F7: a JWT split so that its header and payload make one dotted key, with the signature as that key's string value,
+    is never read whole, since the key's path has no third dot and the value alone is the signature. The paste is
+    refused `unknown-key`, not `secret-shape`, and the problem's path carries the header and payload unmasked (the
+    answer hook's backstop reads the same `jwt` shape and does not mask them either). The signature, the secret half,
+    never comes back. A JWT split across two keys, the split the spec names, is found and masked.
 
 **Produces:** `SettingWriter`, `OwnerCheck`, `SettingWriters`, `registerSettingWriters`, `planSettings`, `applyOrder`,
 `settingDirection`, the two doors, the serialiser contract and the writer contract for every later writer wave.
@@ -680,7 +711,8 @@ arm (g).*
 `server/src/update/routes.ts` (the intent's fleet fields), the new files below, `server/src/server.ts` (one registration
 line), `server/src/settings/readings.ts` (the readers of the Automation and continuity rows it writes, the Shadow lanes
 rows included, D-9665), `docs/superpowers/specs/2026-08-10-architecture-ddd-clean-solid.md` (file rows under C2, C3 and
-C4), tests.
+C4), `shared/switches.ts` (the `roll-idle-targets` row, moved from S2 by call 5572), `server/test/switches.test.ts`, tests.
+S3's PR touches no `pwa/` path, because `consolidation-path-guard.test.ts` refuses `shared/switches.ts` beside one.
 
 One rule for S2 and S3: a new decider is its own L1 file, `<door>Decide.ts`, and its act is in an L4 file. Each file's
 context is its door's owner on `main` (the owner `shared/switches.ts` names, or the directory's own context). A file in
@@ -710,6 +742,12 @@ row the migration seeds. The backstop's entry is the door's whole body, `{hour, 
 call. A missing backstop row reads `unavailable`, which composes as `{"unreadable":true}`, never as the default. The
 characterization test pins all three.
 
+- [ ] **Task 0 (moved from S2, call 5572): the roll idle row's default.** `SWITCHES['roll-idle-targets'].default` reads
+  `coordinators`, but the default in force is `'all'` (`CLAUDE_ROLL_TARGETS_DEFAULT`, D-8276). Add a `switches.test.ts`
+  arm, red first, that the row's default equals `CLAUDE_ROLL_TARGETS_DEFAULT`, then correct the row. The migration's seed
+  still spells `coordinators`; it needs no change, because `rollTargetsOf` reads a seeded row (never written by an
+  operator) as the default. S2's roll idle tests derive the default from the row, so they stay green across the change
+  (a seeded row then composes as `null`). Do this first: S2's commit `32efc2be08`, reverted on its branch, is the change.
 - [ ] **Task 1: characterize** every door above in `server/test/settings-automation-characterization.test.ts`, green on
   `main`.
 - [ ] **Task 2: extract.** Reuse the existing decider (`decideStallSettings`, `decideCollectLaneBody` and
@@ -729,6 +767,12 @@ characterization test pins all three.
   - `null` on the backstop resolves to `BACKSTOP_DEFAULT`.
 - [ ] **Task 4: the readers.** Add the reader for this wave's keys in `readings.ts`, with a test that reds before it
   (D-9665, review 5959's F7).
+- **The default census (review 6005's F5 (i)).** This wave adds its own writer files (its deciders and acts above) to the
+  file list of the census that keeps one reader of "`null` means the entry's default"
+  (`server/test/single-definition/late-census.test.ts`), and claims that file for the line.
+- **Must close (review 6018's F5, carried from S2's known limits).** The census's literal-default arm also sees
+  `const { value } = entry.default`, `entry.default['value']` and a default bound to a name and then indexed
+  (`const d = entry.default; d['value']`), each with a CONTROL case that reds under the arm it adds.
 
 ### S4. Accounts and projects (`settings-2c`)
 
@@ -761,6 +805,16 @@ writer of `testbox.env` or `ccrc.env` exists.
   sends the door's `pools` list of one or none.
 - [ ] **Task 3: the readers.** Add the reader for this wave's keys in `readings.ts`, with a test that reds before it
   (D-9665, review 5959's F7).
+- **A caller of the check (review 5989's F8, D-9690).** A project or account name can look like a secret to the key scan
+  (an `npm_…` or `sk-…` id). Every caller that checks a text holding this wave's sections passes the live document as
+  `checkDocumentText(text, live)`, so a key the live document holds skips the key scan; a caller that passes none refuses
+  such a name `secret-shape`.
+- **Must close (review 6005's F2, carried).** A mark on any ancestor of a change's path (`projects`, `boxes`,
+  `accounts`) plans `refused`, with why `unmeasured`, for both body shapes. It never plans `moved` or `applies`. S4 adds a
+  test for each body shape with its writers registered.
+- **The default census (review 6005's F5 (i)).** This wave adds its own writer files (the new files above) to the file
+  list of the census that keeps one reader of "`null` means the entry's default"
+  (`server/test/single-definition/late-census.test.ts`), and claims that file for the line.
 
 ### S5. `ccrc settings set` and its guards (`settings-3`)
 
@@ -863,12 +917,18 @@ count words move from 131 to 132), `docs/manual/README.md` (the verb list), test
   Tests: export prints a document the checker accepts; `--box-only` writes only the selected entry's keys; two entries
   of the same role refuse, naming both; a file with no `revision` is refused and writes nothing.
 
+  **Open for this wave (review 5989's F8, D-9690).** The box-only path runs `checkDocumentText` with no `live`: it reads
+  only this box's settings, not the console's document. So a project or account key that looks like a secret (`npm_…`,
+  `sk-…`) still fails `secret-shape` there. This wave decides: pass the box's own keys as a partial `live`, or refuse
+  those sections in a box-only file with a sentence that points to the console.
+
 ### S7. The Overlord's authority writers (`settings-4a`)
 
 **Claims:** `server/src/coord/overlordRoutes.ts`, `server/src/coord/decisionModelRoutes.ts`,
 `server/src/coord/overlordSettingWriters.ts` (new), `server/src/server.ts` (one registration line),
 `shared/settingsCatalogue.ts` and `server/src/settings/direction.ts` (the reversed direction D-9676 allows, review 5959's
-F4), tests. These files
+F4), `server/src/settings/readings.ts` (the account set's `untagged`, so the revision sees it; review 5961's F6), tests.
+These files
 are the `overlord` programme's hot paths. The dispatch waits for that programme's claims on them to clear. It needs no
 agreement on the act catalogue.
 
@@ -891,10 +951,11 @@ agreement on the act catalogue.
     Overlord act.
   - `overlord.accountPools` (G25): Export shows the set's named pools whenever it holds any, untagged or not, and
     `"auto"` only for an untagged set with no named pools. The writer sends a pasted list as `pools` and leaves
-    `untagged` as stored, so the list Export shows is the list a paste round-trips. A pasted `null` or `"auto"` over a
-    stored set other than `{pools: [], untagged: true}` plans "Do it there" on the Overlord card, as `overlord.autoStart`
-    does: the writer never writes a set that turns `untagged` on. Tests: `{pools: [a], untagged: false}` to `"auto"`
-    plans "Do it there"; and the revision is made to see `untagged`, which S1's cannot (G25, review 5959's F3).
+    `untagged` as stored, so the list Export shows is the list a paste round-trips. A pasted `null` or `"auto"` returns
+    the set to its derived value, `{pools: [], untagged: true}` (spec Table 3), and when that widens the pools the line
+    plans `confirm`, "Needs your confirmation" (spec Table 8; call 5496, review 5961's F5). Tests: `{pools: [a],
+    untagged: false}` to `"auto"` plans `confirm`; and the revision is made to see `untagged`, which S1's cannot (G25,
+    review 5959's F3), through `server/src/settings/readings.ts` (claimed above, review 5961's F6).
   - `overlord.autoStart`: `on` asks the step-up; `off` narrows; `unconfirmed` over `on` or `off` plans "Do it there"
     (Table 6).
   - `projects.<name>.treatAsPublic` is S4's writer, but its direction is S7's to widen: both moves confirm until S7 adds a
@@ -908,6 +969,13 @@ agreement on the act catalogue.
   from `shadow` narrows and still asks the step-up; arming a gate from `off` widens and asks the step-up; a ceiling
   raised widens; retire asks the step-up; a paste that sets `overlord.modelClass` and `overlord.accountPools` and
   `overlord.running: true` writes the two first, and designate is called with the values just written.
+- **Must close (review 5989's A5, carried).** The composition root hands `settingDirection` the authority journal's
+  records and folds an unreadable journal into "no records", so a move the records would mark is read as unmarked. This
+  wave makes an unreadable journal answer `unmeasured` from `settingDirection`, a line the planner then refuses, with a
+  test that reds while the fold stands.
+- **The default census (review 6005's F5 (i)).** This wave adds its own writer file (`overlordSettingWriters.ts`) to the
+  file list of the census that keeps one reader of "`null` means the entry's default"
+  (`server/test/single-definition/late-census.test.ts`), and claims that file for the line.
 
 ### S8. The Overlord's acts and its settings doors (`settings-4`): needs the `overlord` coordinator's agreement before dispatch
 
@@ -1258,6 +1326,139 @@ writes its file, and the pinned list moves with it.
     which fails closed.
   - S7, the Overlord's journalled acts, owns adding a reversed form, if the Overlord is to mark a project public without a
     confirmation (review 5952's F6).
+- **D-9689** (section 3's `DocProblem` word list; S2). The check adds one problem word, `too-large`, for a text longer than
+  `SETTINGS_DOC_MAX_CHARS` (256 KiB) or a value nested deeper than `SETTINGS_DOC_MAX_DEPTH` (12 keys), each refused before
+  the check walks the document (review 5961's F10, which measured the per-key path scan going quadratic in depth: 300 KB at
+  1,500 deep took 11.9 s).
+  - None of the seven words says it: `not-json` would tell a person their valid JSON is broken, and `bad-value` names a
+    key's value, while a size cap is the whole text's. The word is additive, so S1's readers are unchanged.
+  - A depth problem names its path, masked, and no line and column: finding one would walk the text as deep as it nests,
+    which is the work the cap refuses.
+  - **Amended (review 5989's F3): size, depth and width caps.** The reviewer measured two shapes under the size cap that
+    still ran for seconds: one very long key holding many children, and a changes body of many-segment paths. So the
+    check also refuses `too-large`, before the walk, a key longer than `SETTINGS_DOC_MAX_KEY_CHARS` (256 characters), more
+    than `SETTINGS_DOC_MAX_KEYS` (4096) keys and array elements in all, and a changes `path` of more than
+    `SETTINGS_DOC_MAX_PATH_SEGMENTS` (32) segments or `SETTINGS_DOC_MAX_PATH_CHARS` (1024) characters. Each problem names
+    the object or the changes element that holds it. It keeps the first `SETTINGS_DOC_MAX_PROBLEMS` (100) problems it found
+    and counts the rest as `more`, an additive field of the refusal that the 400 `bad-document` body carries and the page
+    shows as "And N more". Both shapes at the 256 KiB cap answer in under 2 s under `ccrc test`, each pinned by a timing
+    test, and each cap by a refusal test.
+  - **Amended again (review 6005's F1 and F4): size, depth and width caps, a key's own path among them, before any masker
+    call.**
+    The reviewer measured three shapes the caps still let run for seconds: a chain of dotted keys over 4000 leaves (13 s
+    at 41 KB), keys of 255 dots (17 s), and a key of N dots before a depth refusal (16.5 s at N = 32 000, quadratic). Each
+    rescanned what a cap should have stopped. So a key's own path, the dotted path of the keys above it and its own,
+    split on `.`, has the caps a changes line's `path` has, at most 32 segments and 1024 characters, and over either it
+    is refused `too-large`, naming the object that holds the key. Every structural cap (size, depth, key length, key count
+    and a key's path) runs before the walk and before any secret scan or refusal names a path: two passes over the text in
+    `tooLarge`, then a pass over the changes lines' paths, all before any masker call (review 6018's F4 corrects this
+    round's "one pass");
+    the key-length cap is met before the depth cap's refusal names a path, so no refusal hands the masker an unbounded
+    string. The secret scan does linear work in the text: a key's scan reads its own segments and its bounded path once,
+    never its ancestors' segments again, and a refusal's path is masked in one pass. What it finds is unchanged: a JWT
+    split across two keys is still found, pinned at the tip and after the change. A copy of a repeated key that
+    `JSON.parse` dropped is read by the same pass, so a deep one is refused `too-large`, and the locator walks the text
+    without recursion (F4). One scaling test pins it: a hostile shape at 2N costs under 3 times the N run, in time and in
+    the masker's calls (measured 2.0 and 1.9; with the old rescan, 2.9 and 3.4).
+  - **Amended a third time (review 6018's F1, F2 and F4; ruling 63091): every text the masker reads is bounded first.**
+    - What was open. A string scalar had no length cap, wherever it stood: a `revision`, a changes line's `path`, `from`
+      and `to`, an array's element, a leaf under an unknown, `elsewhere` or `retiring` key. The masker's header rule costs
+      time quadratic in a run of whitespace after a header's name (`X-Key:`, a run of spaces, then a quote). The review
+      measured one such string of 8, 16, 32 and 64 KiB at 0.2, 0.9, 3.3 and 13.5 s, four times for each doubling. Keys
+      and paths were not closed either, though each was within its caps: a run in an ancestor key, or in a changes line's
+      `path`, is read again in every path below it. Four keys of 250 characters over 4000 leaves cost 3.9 s, and one
+      changes path over 4000 keys under its `from` 13.9 s, on 40 KB texts.
+    - So the check refuses `too-large`, in `tooLarge`'s second pass and before any masker call, a string longer than
+      `SETTINGS_DOC_MAX_STRING_CHARS` (L, 1024 characters), and a key or a string holding a run of more than
+      `SETTINGS_DOC_MAX_WHITESPACE_RUN` (R, 16) whitespace characters. Both are counted once the text's escapes are read,
+      as the masker reads it, and with the masker's own `\s` class, one character at a time in one linear scan, so the
+      check's own reading cannot backtrack. The problem names the object that holds the key or the string. Paths join
+      keys on dots, so no run spans two keys, and a changes line's `path` is a string, held by both caps.
+    - The invariant, per input to the masker. A key is at most 256 characters, a string at most L, and a path at most
+      1024: every path the walk reads, and every path a problem names, is within the path caps, and within twice the caps
+      for a changes line, since a secret in its `from` or `to` is read and named below the change's own `path`, which the
+      caps bound apart from the keys below it (F2). The caps count an array's index as a segment, so the longest path read
+      below a change is 1024 + 1 + 1009 = 2034 characters. With a live document (D-9690) a key it holds is read as `held` in
+      the paths below it, at most three characters more a segment, so a walk's path stays under 1120 characters. No input
+      holds a run over R. So one masker call costs at most a fixed amount, and the check's total work is at most linear in
+      the text, times that fixed cap. The per-call pin
+      (`settings-doc-scaling.test.ts`) wraps the masker and holds every input of every hostile shape, at the caps and past
+      them, to its class's cap and to R: it reds with L removed and with R removed (the task note's mutant table).
+    - L's derivation. L is the path-character cap, so a changes line's `path` needs no exemption. A text at the size cap
+      packed with strings of L characters, each one run, checked in 0.21 s at L = 256, 0.39 to 0.42 s at 512, 0.82 to
+      0.91 s at 1024 and 1.5 to 1.7 s at 2048, before R. With R it checks in 14 to 22 ms. L must not refuse a value the
+      catalogue admits: the longest string any row admits or defaults to is 480 characters (an origin box key,
+      `retiring.handFiles.projectOrigins`, `measured.unreadable`), and a census in `settings-doc-check.test.ts` reads each
+      kind's longest admitted string off its own check and holds it under L.
+    - R's derivation. Measured at a8d44c36d5 before this round's code, in the test slice at load 8 to 11, the fastest of
+      three, with every run in shape C's keys and shape E's changes path held to R (back-to-back header tokens, 40 KB texts
+      over 4000 leaves): C took 0.79 s at R = 16, 1.0 s at 32 and 1.5 s at 64, and E 0.51 s at 16; with no run at all,
+      C took 395 ms and E 283 ms. A string cap alone cannot close E: with the changes path held to 512 characters, one
+      run, it still took 3.2 s. R = 16 costs about twice the floor, and 32 leaves room if 16 proves tight. On the
+      legitimate side, no catalogue word and no value a written row admits holds whitespace at all: words, pool names,
+      sizes, time zones and release tags admit none, and the census probes each kind's check with one space. No literal
+      default holds any today either, and the census holds every default's runs to R. Only a text row admits whitespace,
+      and a text row is shown only; its check holds it to R too (below).
+    - The joint bound. 4000 leaves was only the shape first tried: the structural cap is `SETTINGS_DOC_MAX_KEYS`, 4096
+      keys and array elements in all. Under all caps together the check hands the masker, over its two profiles, at
+      most 2 × (4096 × 2048 for every key's joined path, at most twice the path cap below a change; + 2 × 262 144 for
+      every key whole and by segment, every string, and a change's path whole and by segment, each at most twice the
+      text; + 101 × 4 × 2112 for the hundred problems and the too-large refusal, each read four times to mask it) =
+      19 532 288 characters, with no live document. A live document skips the keys and values it holds, and adds at most
+      three characters to a changes line's path whose name it holds, which the check reads twice in each profile: at most
+      1024 lines (four keys and elements each) × 3 × 2 × 2 = 12 288 characters more. The pin measures every shape against
+      it: shape E at the size cap hands the masker 17 102 516 characters in 24 540 calls, the most any shape does; C
+      9 586 950, P 3 148 050, D2 1 830 912, K 1 249 560 and packed strings 522 338. At the 256 KiB size cap, every leaf a string that fills the text and every run at R,
+      the check took C 207 to 313 ms, E 251 to 404 ms, D2 33 to 48 ms, P 83 to 84 ms, K 34 to 56 ms and packed strings 14
+      to 22 ms (the test slice at load 5, and the test box). Each is pinned under 2 s by a timing case, and each with longer
+      runs is refused in under 100 ms.
+    - Export. The text kind's check holds a text to R as well as to its length, so Export spells a text read with a
+      longer run `{"unreadable":true}` and lists its path, and never exports a value the paste check would refuse whole.
+      An Export-to-Check round trip, every text row read at its longest with its runs at R, is pinned. Export's keys are
+      node ids (`NODE_ID_RE`) and account ids (the roster's `ID_RE`), which hold no whitespace.
+    - What R refuses that a person may paste. `too-large` refuses the whole document: the check answers that one problem
+      and reads nothing past it. So a text row being shown only does not protect a file whose value carries an indented
+      multi-line run: a line break followed by 16 spaces of indentation (`"a\n                b"`, the escaped line break
+      counts), a value padded with spaces to line up columns, or a run of tabs. None is a value Apply writes. The
+      problem's words name the cause: the editor's sentence for `too-large` lists every cap, the run among them with its
+      number ("more than 16 spaces, tabs or line breaks in a row"), and the problem's path names the object that holds
+      it. The word is unchanged, and no word was added.
+    - Two value kinds have no length bound of their own, which the census names: a release tag (`isReleaseTag`'s
+      `v<n>.<n>.<n>`, `fleet.update.pinnedTag`) and the test box pointer (`integrations.testBox` and anything under it,
+      which accepts anything and Apply ignores). L bounds both in a paste; a released tag is short, and Export writes the
+      pointer's place, a fixed sentence.
+    - Not this cap's: the masker's header rule itself (item 1228, with the operator). `shared/redact.mjs` is unchanged.
+  - The route's body limit is derived from the character cap: `SETTINGS_DOC_MAX_CHARS` times 6 bytes, plus a 4 KiB
+    envelope (review 5989's A3). The ruling's sum used 3 bytes, the most a UTF-16 unit takes in UTF-8. But the body is the
+    text inside a JSON string, and `JSON.stringify` writes a control character or a lone surrogate as a six-byte `\u`
+    escape, so 3 would answer a 413 for a text under the cap. With 6, a text up to the cap reaches the check whatever its
+    characters, and one just over it is refused `too-large`; a text far enough past the derived limit still gets
+    Fastify's 413 before the check reads it (review 6005's F6).
+- **D-9690** (section 3's `settingDirection` and `planSettings` signatures; S2). Two additive parameters.
+  - `settingDirection(entry, path, from, to, authority, decisionRows)` takes the change's concrete path after the entry.
+    The entry of a decision-model key is the pattern `decisionModel.gates.<row>`, so the row whose side the move starts
+    from is named only by the path. S7 calls it the same way.
+  - `planSettings`'s input takes an optional `maskedLive`, the live document as the answer hook masks it, for S1's carried
+    F17: a pasted value holding the mask word is no change when it equals the masked live value, and is refused
+    `bad-value` otherwise. Absent, every such value is refused. `OwnerCheck` is declared in `planner.ts`, its consumer,
+    and `ports.ts` re-exports it, so no import points from the policy file to the port.
+  - **Amended (review 5989's F8): `checkDocumentText(text, live?)`.** The check takes the live document as an optional
+    third input, which S2 added without naming it here. With it, two exemptions hold: a key the live document holds
+    skips the key scan, so a project or account named like a token is not refused `secret-shape`; and a value equal to
+    the live value at its path skips the value scan, so an exported value pastes back. A `{"unreadable":true}` mark is
+    accepted where the live value is that same mark (review 5989's F1), so an export with marks checks against itself;
+    pasted where the live value reads, it is refused `bad-value`. Without `live`, neither exemption holds and every mark
+    is refused. The browser and both doors pass it. S4's readers must pass it (its caller note), and S6's box-only path
+    calls the check without it, so S6 decides what that path does with such a key (its note).
+- **D-9691** (section 3's planner rules; S2). A body that sets one key more than once plans every line for that key
+  `refused`, `repeated-key: this key is set more than once; keep one`; the other lines plan as usual.
+  - The case: two changes lines for one path, or a paste that spells one key both nested and dotted with two values
+    that differ from the live one. The owner check, the step-up and the write were keyed by path, so the last change
+    won: a line was planned against one value and written with another (the S2 review's finding 1, reproduced).
+  - A paste with such a key is then refused whole (`has-refused`); a changes body writes its other lines. A spelling
+    equal to the live value is no change (`changesOf`), so it never makes a key repeated.
+  - With it, a changes line's `from` reads `null` as the default in force on both sides of the `moved` test, as
+    `unchanged` already did (the review's nit 2).
 
 ## Where things stand
 

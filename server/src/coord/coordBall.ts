@@ -33,10 +33,12 @@ export const COORD_BALL_MAIL_AGAIN_MS = 30 * 60_000;
 
 /** The arm's input: the coordinator's session facts, every non-terminal run it claims (review runs included), the
  *  lane's facts (an open blocking item, a live block row, the newest `wait:` mail it sent) and the newest per-run
- *  ball-to-coordinator time across its claimed runs. */
+ *  ball-to-coordinator time across its claimed runs. `ballRuns` names the claimed runs whose own ball is the coordinator's
+ *  (`coordBallRunIds`), so a `dispatched` or `working` one does not stand the rung down (D-9757). */
 export interface StallCoordBallInput {
   readonly session: StallSessionInput; readonly runs: readonly StallRunRow[]; readonly blockingItem: boolean;
   readonly liveBlock: boolean; readonly waitSentAt: number | null; readonly ballSince: number | null;
+  readonly ballRuns: readonly number[];
 }
 
 function stallCoordBallMailInner(input: StallCoordBallInput, now: number): StallVerdict {
@@ -56,7 +58,12 @@ function stallCoordBallMailInner(input: StallCoordBallInput, now: number): Stall
   if (input.runs.some((r) => !isRunState(r.state) || r.state === 'unknown' || (r.kind !== 'work' && r.kind !== 'review'))) {
     return holdVerdict('run-unnamed');
   }
-  if (input.runs.some((r) => r.state === 'dispatched' || r.state === 'working' || r.state === 'merging' || r.kind === 'review')) return VERDICT_NONE;
+  // An active run stands the rung down only while its ball is the worker's: the run's own ladder then covers it. A run the
+  // coordinator sent back to `working` (or re-dispatched) with no mail to its worker keeps the ball with the coordinator,
+  // and the run ladder defers to the coordinator's 30 h cap there, so without this the idle coordinator was mailed by
+  // neither (D-9757, #5031). `merging` and review runs still stand it down: the landing and the reviewer are acting.
+  const workerHolds = (r: StallRunRow): boolean => (r.state === 'dispatched' || r.state === 'working') && !input.ballRuns.includes(r.id);
+  if (input.runs.some((r) => workerHolds(r) || r.state === 'merging' || r.kind === 'review')) return VERDICT_NONE;
   if (input.blockingItem || input.liveBlock || si.coordinationPaused) return VERDICT_NONE;
   // The coordinator's own `wait:` mail is itself the newest exchange on its run (`ballToCoordinator` gives the ball to the
   // coordinator on it), so `ballSince` is never earlier than it: a wait at or after the ball holds, only a later exchange
@@ -90,6 +97,12 @@ export function coordBallSince(perRun: readonly StallInput[]): number | null {
     if (from !== null && (since === null || from > since)) since = from;
   }
   return since;
+}
+
+/** The ids of the claimed runs whose own ball is the coordinator's, by the same per-run `stallFacts` `coordBallSince`
+ *  reads (D-9757). */
+export function coordBallRunIds(perRun: readonly StallInput[]): number[] {
+  return perRun.filter((input) => stallFacts(input).ball === 'coordinator').map((input) => input.subject.primary.id);
 }
 
 /** The newest `wait:` mail the coordinator itself sent, or null. */

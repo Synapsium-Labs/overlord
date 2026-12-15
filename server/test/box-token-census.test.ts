@@ -2379,19 +2379,35 @@ describe('the Flows doors: ten session-only doors, no box token (flows design 20
 // directions; it writes nothing, so it joins neither `SESSION_ONLY_ALL` nor `ALL_LANES` and no number word moves (S8's
 // Overlord settings lanes move the lane total). CLAUDE.md's box-token bullet names it beside the Kit doors' sentence, after
 // "What does need saying here", not among the dual-credential reads, which the bullet's census reads as counted lanes (D-9664).
-describe('the settings document: one dual-credential read, outside the coordination counts (settings S1)', () => {
+//
+// Settings S2 adds Check and Apply, `POST /api/settings/plan` and `POST /api/settings/apply`, from
+// `server/src/settings/applyRoutes.ts`, a lane source of its own: session-gated, NOT EXEMPT, and neither consults the box
+// token (Apply asks the account gate). They join `SETTINGS_DOORS`, and neither `SESSION_ONLY_ALL` nor the lane totals.
+describe('the settings doors: one dual-credential read and two session-gated doors, outside the coordination counts (settings S1, S2)', () => {
   const SETTINGS_SRC = read('server/src/settings/routes.ts');
-  /** Hand-kept for the NAMES only: the cases below derive the same set from the file and compare in both directions. */
-  const SETTINGS_DOORS = ['GET /api/settings'];
+  const APPLY_SRC = read('server/src/settings/applyRoutes.ts');
+  /** Hand-kept for the NAMES only: the cases below derive the same set from the files and compare in both directions. */
+  const SETTINGS_READS = ['GET /api/settings'];
+  const SETTINGS_APPLY_DOORS = ['POST /api/settings/plan', 'POST /api/settings/apply'];
+  const SETTINGS_DOORS = [...SETTINGS_READS, ...SETTINGS_APPLY_DOORS];
   const pathOf = (k: string): string => k.slice(k.indexOf(' ') + 1);
 
-  it('settings/routes.ts registers exactly SETTINGS_DOORS, and each consults the box token, in both directions', () => {
+  it('settings/routes.ts registers exactly the read, which consults the box token, in both directions', () => {
     expect(registrationsIn(SETTINGS_SRC).map((r) => r.key).sort(),
-      'settings/routes.ts and SETTINGS_DOORS disagree — a door was registered, or a name listed, on one side only')
-      .toEqual([...SETTINGS_DOORS].sort());
+      'settings/routes.ts and SETTINGS_READS disagree — a door was registered, or a name listed, on one side only')
+      .toEqual([...SETTINGS_READS].sort());
     expect(lanesIn(SETTINGS_SRC).sort(), 'a settings read stopped taking the box token, or a door was added without it')
-      .toEqual([...SETTINGS_DOORS].sort());
-    for (const k of SETTINGS_DOORS) expect(GATE_SRC, `${k} is not EXEMPT — the CLI could not read it cookieless`).toContain(`  ['${k}',`);
+      .toEqual([...SETTINGS_READS].sort());
+    for (const k of SETTINGS_READS) expect(GATE_SRC, `${k} is not EXEMPT — the CLI could not read it cookieless`).toContain(`  ['${k}',`);
+  });
+
+  it('settings/applyRoutes.ts registers exactly Check and Apply, neither consulting the box token nor EXEMPT', () => {
+    expect(registrationsIn(APPLY_SRC).map((r) => r.key).sort(),
+      'settings/applyRoutes.ts and SETTINGS_APPLY_DOORS disagree — a door was registered, or a name listed, on one side only')
+      .toEqual([...SETTINGS_APPLY_DOORS].sort());
+    expect(lanesIn(APPLY_SRC), 'Check or Apply took the box token: a session never writes settings by it').toEqual([]);
+    expect(APPLY_SRC, 'Check or Apply read the box token').not.toMatch(/checkMailToken|requireMailToken|MAIL_TOKEN_HEADER/);
+    for (const k of SETTINGS_APPLY_DOORS) expect(GATE_SRC, `${k} is EXEMPT`).not.toContain(`  ['${k}',`);
   });
 
   it('the doors join neither the session-only coordination writes nor the box-token lanes', () => {

@@ -5706,6 +5706,22 @@ export const MIGRATIONS: readonly string[] = [
   `,
 
   // ── 176: user_version 175 -> 176 ──────────────────────────────────────────
+  // Coordinator unattended work, M2-3 (spec 2026-12-12 §13): the start scope record. One row a start of a coordinator in one
+  // bound programme, keyed by `moveScope.ts#startKeyOf`'s pair: the tickets the span starts with (JSON, ascending ids), whether
+  // the programme had no current phase, the ready list's unread word when it could not be read, and when the ready half was
+  // read. ONE writer, `unattendedStore.ts#noteStartScope`. No CHECK. ONE NEW TABLE AND ITS INDEX: an older build opening a
+  // file at this `user_version` takes `db.ts` rule 3 and never names it. The slot is POSITIONAL (main may be ahead): slot 175
+  // was Kit wave 16's, so this entry moved up; whoever lands later renumbers; RE-MEASURE before merge (it must print 175
+  // before this entry is counted):
+  //     git show origin/main:server/src/coord/schema.ts | grep -c '^  // ── [0-9]*: user_version'
+  `
+  CREATE TABLE coord_start_scopes (
+    session TEXT NOT NULL, program TEXT NOT NULL, startKind TEXT NOT NULL, at INTEGER NOT NULL, tickets TEXT NOT NULL,
+    noCurrentPhase INTEGER NOT NULL, readyRead TEXT, scopeReadAt INTEGER NOT NULL, PRIMARY KEY (session, program, startKind, at));
+  CREATE INDEX coord_start_scopes_at ON coord_start_scopes (session, program, at);
+  `,
+
+  // ── 177: user_version 176 -> 177 ──────────────────────────────────────────
   // Kit wave 17, Move to vN (plan `docs/superpowers/plans/2026-12-15-kit-flows-move-vn.md`, Decision 1, D-9752): the flow
   // pin's history. `programs.flowId`/`flowVersion` stay the programme's FIRST pin, written once by its creator (entry 147);
   // each operator move appends one row here, and the current pin is the newest row's `toVersion`, else the first pin
@@ -5713,9 +5729,8 @@ export const MIGRATIONS: readonly string[] = [
   // `server/src/flows/flowsStore.ts#recordFlowMoveInTx` alone, an INSERT, never an UPDATE or a DELETE. A move stays within
   // its flow and only goes forward, which the CHECK holds. ONE TABLE AND ONE INDEX: an older build opening a file at this
   // `user_version` takes `db.ts` rule 3 and never names the table, so it reads a moved programme at its first pin until the
-  // box rolls forward; nothing is lost. The slot is POSITIONAL (main may be ahead): slot 176 is desktop-polish's, so this
-  // entry moves up when that lands first; whoever lands later renumbers; RE-MEASURE before merge (it must print 175 before
-  // this entry is counted):
+  // box rolls forward; nothing is lost. The slot is POSITIONAL (main may be ahead): it is the next slot after main's newest
+  // when it lands; whoever lands later renumbers; RE-MEASURE before merge (it must print 176 before this entry is counted):
   //     git show origin/main:server/src/coord/schema.ts | grep -c '^  // ── [0-9]*: user_version'
   `
   CREATE TABLE flow_pin_moves (

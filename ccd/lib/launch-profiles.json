@@ -11,7 +11,7 @@
   },
   "coordinator": {
     "autoMemory": "off",
-    "compactText": "Compaction instructions (coordinator): keep, verbatim, every run id and its wave, each plan path and the step it is at, every claim id and path, every operator or Overlord ruling with its date, every open ask and item id, and every mail you have not answered. Drop tool output, and follow any standing compaction instructions the operator gave. End the summary with the history node of this conversation and the line: check what you recall against ccrc history or the server before you act on it.",
+    "compactText": "Compaction instructions (coordinator): keep, verbatim, every run id and its wave, each plan path and the step it is at, every claim id and path, every operator or Overlord ruling with its date, every open ask and item id, every mail you have not answered, the act you were about to take and every ready step, and take that act next. Drop tool output, and follow any standing compaction instructions the operator gave. End the summary with the history node of this conversation and the line: check what you recall against ccrc history or the server before you act on it.",
     "compactionSettings": {
       "idleCompaction": false
     },
@@ -56,6 +56,10 @@
       "ccrc-overlord": "overlord-skill"
     },
     "surfaceSettings": {
+      "claudeMdExcludes": [
+        "**/.claude*/CLAUDE.md",
+        "**/.claude*/rules/**"
+      ],
       "hooks": {
         "PermissionRequest": [
           {
