@@ -956,6 +956,8 @@ describe('Move to vN on the Flows page (Kit wave 17)', () => {
     fireEvent.click(screen.getByRole('button', { name: /^Confirm the move/ }));
     await waitFor(() => expect(applies).toBe(2));
     expect(calls.filter((c) => c.url === MOVE)).toHaveLength(3);
+    // Review of task 4: red when the success path stops releasing the note this move claimed: it would still say "press Confirm again".
+    await waitFor(() => expect(screen.queryByText(STEP_NOTE)).toBeNull());
   });
 
   // Red when `open()` does not reset the echo: after Cancel and a reopen the stale step-up line shows again.
