@@ -314,7 +314,7 @@ different files.
 ## Next-wave brief
 
 Wave 17 (Flows, Move to vN, the Flows design's section 13 Q1). Ticket `flows-move-vn`. Opened 2026-12-15 as run 6029,
-deviations D-9751 to D-9756. Waves left after it: 9 to 11.
+with a six-number deviation block issued at the open (named once the wave's plan lands). Waves left after it: 9 to 11.
 - **Plan first.** The worker reads the Flows design (section 3's anti-goals, section 4's Pin, section 13 Q1) and the
   plans of Flows waves 2, 3a and 4b, writes the plan as a new plan file, and mails it for the coordinator's yes before
   any code.
