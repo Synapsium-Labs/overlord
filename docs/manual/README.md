@@ -1409,7 +1409,7 @@ WARN while the install or deploy goes on, so one typo never shrinks a box tuned 
 (D-7296). The pane scope's three limits, `CCRC_PANE_SCOPE_MEMORY_HIGH`, `CCRC_PANE_SCOPE_MEMORY_MAX` and `CCRC_PANE_SCOPE_SWAP_MAX`
 (each session's own cap, which a new pane's scope takes at the cap timer's next pass, since that timer caps only scopes still
 uncapped, and read below `ccrc.env` from the file sizing derives from the machine, which `overlord sizing` shows and
-`overlord sizing apply` adopts), keep their built-in values when a line cannot be used. When `ccrc.env` cannot be
+`overlord sizing apply` adopts), keep their built-in values when a line cannot be used. Beside them, `CCRC_PANE_SCOPE_TASKS_MAX` (a whole number from 64 to 65536, default 1024, not sized) is the most processes and threads one pane scope may hold, set at the same pass, so a runaway that keeps forking fails in its own pane instead of filling the pane's memory and dragging the box's memory pressure up with it. When `ccrc.env` cannot be
 read at all (unreadable, or holding a NUL byte), every act that reads a setting from it refuses, or falls back as its
 own text says (the health gate waits its 90 seconds; the watchdog uses the largest reading it could decide), and each
 says so. Two causes are model-wide too: a non-ASCII (UTF-8) `NAME=value` line, and a line with an inner CR. Each refuses
@@ -9128,7 +9128,7 @@ already running when its group is superseded runs to its end (D-9015). The growt
 the group's parent commit (`merge_group.base_sha`, when it is an ancestor of HEAD), not the merge base with
 `origin/main`, so a stack is judged entry by entry at the same per-PR limit (D-9016). The **macOS legs** (`test-macos`, `probe-macos`) live in `.github/workflows/macos.yml`: they run on every
 push to `main` (coalesced) and nightly, block no pull request and no queue entry, and a red one is a failing run on
-`main`. A merge to `main` that changes more than docs starts the **post-merge verify** run: the full Linux suite on the merged head, judged by its `post-merge verify` job, with no macOS legs; it runs in shadow, so nothing reads its verdict yet. A refresh **every three hours** runs no test legs: it re-traces what every merge since the last one affected and
+`main`. A merge to `main` that changes more than docs starts the **post-merge verify** run: the full Linux suite on the merged head, judged by its `post-merge verify` job, with no macOS legs; it runs in shadow, so nothing reads its verdict yet, and it waits while the merge queue is busy: a deferred run is re-run once the queue is idle. A refresh **every three hours** runs no test legs: it re-traces what every merge since the last one affected and
 refreshes the map, and traces nothing when `main` has not moved since the newest map. The **daily** run runs every leg in full, macOS included, ending in `full-suite` — skipped when
 `main`'s head already carries a green one from a trusted run; `gh workflow run ci.yml --ref <branch> -f mode=full` asks
 for a full run by hand. A promotion to `stable` needs a green `full-suite` on its commit, and `release-stable.yml` runs

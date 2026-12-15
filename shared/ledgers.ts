@@ -391,8 +391,17 @@ export interface ItemView {
    *  `pick-option` with the stated class `none`, or `unknown` for a word this build cannot read. ABSENT when none was stated,
    *  for an item raised before the column, and from a server before it. Nothing in the console draws it yet. */
   effect?: ItemEffect | 'unknown';
+  /** Kit wave 16 (review 6019 A3): `true` on an approval gate's item, the one the flows engine raised for an outcome that led into
+   *  the gate. The operator's tick on it takes one of its `options` (a one-outcome gate takes any note) and refuses any other
+   *  text 400 `answer one of: ...`, so the console offers no "Your own answer" there. ABSENT on every other item, from a server
+   *  from before it and when the server could not read the gate link (a failed read is never a gate): the console then draws
+   *  the item as before, and the tick's refusal is the backstop. A reader goes through `isApprovalGateItem`, never the field. */
+  approvalGate?: true;
   history: { at: number; act: ItemAct | 'raise' | 'block' | 'unblock'; note: string | null; actor?: ItemActor }[];
 }
+
+/** The one reader of `ItemView.approvalGate` (Kit wave 16, review 6019 A3): whether the console offers an own answer. */
+export const isApprovalGateItem = (item: Pick<ItemView, 'approvalGate'>): boolean => item.approvalGate === true;
 
 /** What a goals version rests on (Overlord W1, portfolio B; spec §3.8), stored as `ratifiedBy` on the pin and on each
  *  modification. It records the SOURCE only; whether that source ratifies is `goalRatification`'s, decided at every read.
@@ -783,6 +792,14 @@ export const ITEM_TEXT_MAX = 2000;
 export const ITEM_STEPS_MAX = 12;
 export const ITEM_OPTIONS_MAX = 6;
 export const ANSWER_MAX = 2000;
+/** What joins a note to the choice inside the one `answer` string of a decide tick: the tick carries `{answer}` and no more,
+ *  so a note travels inside it (departure pl5a-note-in-answer). The one grammar: the PWA writes it, `answerChoiceOf` reads it. */
+export const ANSWER_NOTE_JOIN = '\n\nNote: ';
+/** The choice inside a decide answer: the text before the first `ANSWER_NOTE_JOIN`, else the whole answer. */
+export function answerChoiceOf(answer: string): string {
+  const at = answer.indexOf(ANSWER_NOTE_JOIN);
+  return at < 0 ? answer : answer.slice(0, at);
+}
 /** The longest `recommendedWhy` a raise takes (plan PL9): a few plain sentences on why the recommended option beats each
  *  alternative, with what each alternative would cost or risk. */
 export const RECOMMEND_WHY_MAX = 2000;

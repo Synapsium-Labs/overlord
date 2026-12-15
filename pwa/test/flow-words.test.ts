@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { ApiError } from '../src/lib/apiError';
 import { refusalText } from '../src/lib/refusalWords';
 import {
-  FLOW_GATE_TEXT, FLOW_SUPERSEDED_KEPT_NOTE, FLOW_SUPERSEDED_NOTE, flowEntryWords, flowPriorWords, flowStepNote, flowSupersededUnreadNote,
+  FLOW_GATE_TEXT, FLOW_SUPERSEDED_KEPT_NOTE, FLOW_SUPERSEDED_NOTE, flowEntryWords, flowPriorWords, flowStepNote, flowWouldWords, flowSupersededUnreadNote,
   stepButtonName,
 } from '../src/flows/flowWords';
 
@@ -45,6 +45,27 @@ describe('the engine entry in words', () => {
   it('reads shadow, observe, measure, an absent entry and a word it does not know as recorded, not sent', () => {
     for (const e of ['shadow', 'observe verify', 'measure approve', undefined, '', 'sent', 'sentinel worker', 'queued worker'])
       expect(flowEntryWords(e), String(e)).toBe('recorded, not sent');
+  });
+  // Kit wave 16: Live raised an item for the operator.
+  it('says an approval item was raised as asked you, with its id', () => {
+    expect(flowEntryWords('raised approval item 812')).toBe('asked you (item 812)');
+    for (const e of ['raised approval item', 'raised approval', 'raised approval item 1 2', 'raised other item 4'])
+      expect(flowEntryWords(e), e).toBe('recorded, not sent');
+  });
+});
+
+describe('what the flow would do (flowWouldWords, Kit wave 16)', () => {
+  it('says a raise verdict as an ask that Shadow does not make', () => {
+    expect(flowWouldWords('raise approval gate options=approved,changes')).toBe(
+      'ask you at gate (approved, changes); your answer settles its item and the coordinator confirms nothing; in Shadow nothing is raised, so the coordinator reports the step after the gate');
+    expect(flowWouldWords('raise approval g options=only')).toBe('ask you at g (only); your answer settles its item and the coordinator confirms nothing; in Shadow nothing is raised, so the coordinator reports the step after the gate');
+  });
+  it('says a hold verdict as a gate with too many outcomes', () => {
+    expect(flowWouldWords('hold approval gate outcomes=7')).toBe('ask you at gate, but its 7 outcomes are more than an item offers, so it would hold');
+  });
+  it('leaves every other verdict as it is', () => {
+    for (const v of ['observe verify', 'send worker verify', 'measure approve', '', 'raise approval gate', 'hold approval gate outcomes=x'])
+      expect(flowWouldWords(v), v).toBe(v);
   });
 });
 

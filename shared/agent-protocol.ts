@@ -415,8 +415,14 @@ export interface ReadReq   { t: 'req'; id: number; op: 'read'; path: string }
 /** `maxBytes` is ADDITIVE (delegation wave 3): an older caller omits it and gets the answer it always got, key for key.
  *  Present, the agent reads no more than `maxBytes` bytes from `offset` and additionally answers `dataB64`, the canonical
  *  base64 of exactly the bytes it read (see `isReadFromRange` for what a valid request is). It is the same op with one
- *  optional field — no new op, no ready-frame word, no `FLEET_PROTO` bump. */
-export interface ReadFromReq { t: 'req'; id: number; op: 'readFrom'; path: string; offset: number; maxBytes?: number }
+ *  optional field — no new op, no ready-frame word, no `FLEET_PROTO` bump.
+ *
+ *  `bytesOnly` is ADDITIVE beside it, for a caller that reads the BYTES and ignores `data`: only the literal `true`, and
+ *  only with a valid `maxBytes` (anything else is a malformed frame, `bad-request`). The agent then answers `dataB64`
+ *  and `size` (and `ident`) with no `data`, so the bytes cross the link once, not twice. An agent that predates it
+ *  ignores the flag and answers `data` and `dataB64` as before, which a byte reader reads the same (it reads `dataB64`
+ *  alone). Again no new op, no ready-frame word, no `FLEET_PROTO` bump. */
+export interface ReadFromReq { t: 'req'; id: number; op: 'readFrom'; path: string; offset: number; maxBytes?: number; bytesOnly?: true }
 export interface ReadB64Req { t: 'req'; id: number; op: 'readB64'; path: string }
 /** `times` is ADDITIVE (console speed S1): an agent that lists `READDIR_MTIMES_OP` in `ready.ops` answers
  *  `times: Record<name, mtimeMs>` beside `names`; an older caller omits it and gets the answer it always got. */
@@ -480,6 +486,8 @@ export interface ResErr { t: 'res'; id: number; ok: false; err: string; detail?:
 //   readFrom WITH `maxBytes` → {data: string, dataB64: string, size: number}|{data: null, absent?: true}: `data` is the old lossy UTF-8
 //   decode of the bounded bytes, `dataB64` their canonical base64, and a reader that needs the BYTES reads `dataB64` alone — an older agent
 //   ignores `maxBytes` and sends no `dataB64`, which a byte reader must take as unmeasured, never as text to re-encode;
+//   readFrom WITH `maxBytes` AND `bytesOnly` → {dataB64: string, size: number, ident?: string}|{data: null, absent?: true}: no `data` key on
+//   success; an agent that predates `bytesOnly` answers the line above instead, and the byte reader reads both the same;
 // readB64 → {dataB64: string|null, absent?: true, tooLarge?: true, size?: number}; readdir → {names: string[], times?: Record<string, number>}|{names: null, absent?: true}
 //   (`absent` only on a proven ENOENT; an older agent sends a bare {names: null} for every failure, which is unmeasured, never absent);
 //   stat → {mtimeMs, size}|{missing: true, absent?: true};

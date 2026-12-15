@@ -332,11 +332,14 @@ function readB64Payload(r: ReadB64Result): { dataB64: string | null; absent?: tr
  *
  *  `dataB64` is spread in ONLY when the result carries it, and a result carries
  *  it only for a request that sent `maxBytes` — so an old caller's answer is
- *  byte-identical to what it was, and a failure never wears bytes. */
+ *  byte-identical to what it was, and a failure never wears bytes.
+ *
+ *  `data` is spread in ONLY when the result carries it: a result built for a `bytesOnly` request has none, so the
+ *  success answer is `{dataB64, size, ident?}` and the bytes cross the link once. */
 function readFromPayload(
   r: ReadFromResult,
-): { data: string; dataB64?: string; ident?: string; size: number } | { data: null; absent?: true } {
-  if (r.ok) return { data: r.data, ...(r.dataB64 !== undefined ? { dataB64: r.dataB64 } : {}), ...(r.ident !== undefined ? { ident: r.ident } : {}), size: r.size };
+): { data?: string; dataB64?: string; ident?: string; size: number } | { data: null; absent?: true } {
+  if (r.ok) return { ...(r.data !== undefined ? { data: r.data } : {}), ...(r.dataB64 !== undefined ? { dataB64: r.dataB64 } : {}), ...(r.ident !== undefined ? { ident: r.ident } : {}), size: r.size };
   return { data: null, ...(r.reason === 'absent' ? { absent: true as const } : {}) };
 }
 
@@ -548,7 +551,7 @@ async function handleReq(ws: WebSocket, req: AgentReq, ctx: ConnCtx, verbCache: 
       const t = await checkReadTarget(req.path, ctx.cfg);
       if (t.kind === 'forbidden') { send(ws, fail(req.id, 'forbidden')); return; }
       send(ws, ok(req.id, readFromPayload(t.kind === 'open'
-        ? await readFromMeasured(t.path, req.offset, req.maxBytes, t.noFollow) : { ok: false, reason: 'unreadable' })));
+        ? await readFromMeasured(t.path, req.offset, req.maxBytes, t.noFollow, req.bytesOnly === true) : { ok: false, reason: 'unreadable' })));
       return;
     }
     case 'readB64': {
@@ -1034,6 +1037,12 @@ function validateReq(msg: Record<string, unknown>): AgentReq | ReqRefusal | Acco
       if (msg.maxBytes !== undefined) {
         if (!isReadFromRange(msg.offset, msg.maxBytes)) return null;
         req.maxBytes = msg.maxBytes as number;
+      }
+      // `bytesOnly` rides `maxBytes` and nothing else: the literal `true` beside a valid bound, or the frame is malformed
+      // (the same stance as `maxBytes` above). Absent, the frame is what it always was.
+      if (msg.bytesOnly !== undefined) {
+        if (msg.bytesOnly !== true || req.maxBytes === undefined) return null;
+        req.bytesOnly = true;
       }
       return req;
     }

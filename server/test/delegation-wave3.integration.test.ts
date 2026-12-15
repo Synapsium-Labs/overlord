@@ -463,7 +463,7 @@ describe('2. new server, old fleet or old peer: delegation evidence is unmeasure
       // the existing op with one optional field: no new request member, and the bound is the shared one
       expect(r['op']).toBe('readFrom');
       expect(r['maxBytes']).toBeLessThanOrEqual(READ_FROM_MAX_BYTES);
-      expect(Object.keys(r).sort()).toEqual(['maxBytes', 'offset', 'op', 'path', 't']);
+      expect(Object.keys(r).sort()).toEqual(['bytesOnly', 'maxBytes', 'offset', 'op', 'path', 't']);
     }
     expect(disk(w.home).journal, 'bytes are never rebuilt from decoded text').toBe('');
     const hour = Math.floor(NOW / HOUR) * HOUR;
@@ -1725,7 +1725,7 @@ describe('8. the closed scope census', () => {
     expect(/export type AgentReq = ([^;]+);/.exec(proto)![1]!.split('|').map((m) => m.trim()), 'the union of requests').toEqual(['ExecReq', 'ReadReq', 'ReadFromReq',
       'ReadB64Req', 'ReaddirReq', 'StatReq', 'LstatReq', 'WriteB64Req', 'TailOpenReq', 'TailCloseReq', 'PtyOpenReq', 'CapsReq', 'UpdateReq', 'TokenSyncReq', 'AccountOpReq', 'DiskReq', 'PressureReq',
       'TestboxReq', 'TestboxToolsSyncReq', 'TestboxAdminReq', 'BackupReq', 'OverlordHistoryReq', 'ModelsReq', 'TestboxCaptureReq', 'WitnessReq']);
-    expect(proto).toMatch(/export interface ReadFromReq \{ t: 'req'; id: number; op: 'readFrom'; path: string; offset: number; maxBytes\?: number \}/);
+    expect(proto).toMatch(/export interface ReadFromReq \{ t: 'req'; id: number; op: 'readFrom'; path: string; offset: number; maxBytes\?: number; bytesOnly\?: true \}/);
     expect(proto.match(/\bmaxBytes\b/g)!.length).toBeGreaterThan(0);
     // the ready frame, the advertised words and the agent's op switch carry nothing of the broker's
     const ready = proto.slice(proto.indexOf("t: 'ready'"), proto.indexOf("t: 'ready'") + 400);

@@ -334,6 +334,7 @@ import { liveWordOfListing } from './coord/followUpFacts.js';
 // changes: `ccdargv.js` and `childReclaimSweep.js` are imported a second time here, by name.
 import type { ChildReclaimCollectInput } from './childReclaimSweep.js';
 import { NO_FLEET_IDENTITY } from './fleetidentity.js';
+import { stallAsleepPushText, stallAsleepReportMail, stallAsleepStep, type StallAsleepNotify } from './coord/stallAsleep.js';
 import { SLEEP_LANES, designationOfCoord, hibernatePass, stopDonePass, type HibernateSweepMemory, type StopDoneMemory } from './sleepLane.js';
 import { DEPS_SHED_STAMP_SUFFIX, depsShedMemory, depsShedPass, type DepsShedMemory } from './depsShedPass.js';
 import type { SleepPolicyName } from './sleep.js';
@@ -7647,7 +7648,9 @@ export class FleetWatcher {
       input = { ...input, coordinator: measured.state };
       v = stallVerdict(input, now);
     }
-    if (v.act === 'notify') this.applyStall(store, input, v, now);
+    // The asleep arm (D-9723, `coord/stallAsleep.ts`): its step over the run verdict, on the registry's hibernated time.
+    const step = stallAsleepStep(input, v, s?.hibernatedAt ?? null, now);
+    if (step.act === 'notify') this.applyStall(store, input, step, now);
     const si: StallSessionInput = {
       sessionId: id, role: 'worker', run: primary, worker, mark, liveStartedAt: lr?.startedAt ?? null,
       markUnreadableSince, mail: read.mail, deliveries: read.deliveries, notices, arming, coordinationPaused: paused,
@@ -7955,7 +7958,7 @@ export class FleetWatcher {
    *    transaction (the row, then the mail).
    *  - Send to the operator: record the row first, then push, and only when the row is new.
    *  A refused write (`duplicate`, or `run-gone`: absent or no longer active, D-3584) sends and warns nothing. */
-  private applyStall(store: WatcherCoordPort, input: StallInput, n: StallNotify, now: number): void {
+  private applyStall(store: WatcherCoordPort, input: StallInput, n: StallNotify | StallAsleepNotify, now: number): void {
     const primary = input.subject.primary;
     const worker = primary.sessionId;
     if (stallNotifyDelivery(n.arm, n.to, input.arming, n.rung) === 'shadow') {
@@ -7972,7 +7975,7 @@ export class FleetWatcher {
     }
     if (n.to === 'coordinator') {
       if (n.arm !== 'quiet') {
-        const report = stallW2ReportMail(input, facts, n, now);
+        const report = n.arm === 'asleep' ? stallAsleepReportMail(input, facts, n, now) : stallW2ReportMail(input, facts, n, now);
         queueStallNotice(store, primary, { detail, at: now, toId: n.coordinatorId, kind: 'status', subject: report.subject, body: report.body });
         return;
       }
@@ -7998,7 +8001,7 @@ export class FleetWatcher {
     }
     const obs = store.recordStallObservation(primary.id, detail, now);
     if (!obs.recorded) return;
-    const text = stallPushText(input, facts, n, now);
+    const text = n.arm === 'asleep' ? stallAsleepPushText(input, n, now) : stallPushText(input, facts, n, now);
     const route = stallPushRoute(n, worker, primary.id);
     this.pushOne({
       kind: route.kind, sessionId: worker, project: primary.project, title: text.title, body: text.body,

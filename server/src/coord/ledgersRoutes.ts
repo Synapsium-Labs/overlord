@@ -38,6 +38,12 @@ import {
   type CoordinatorPresence, type GoalsRead, type ItemAction, type ItemKind, type ItemView, type LaneArmItemAction, type NeededBy, type SecretRemoveAnswer,
   type StoredSecret, type StoredSecretsAnswer, type WaitingView,
 } from '../../../shared/ledgers.js';
+import { GATE_ITEM_SETTLED_NOTE, decideGatePass, gateTickKey } from '../flows/gatePass.js';
+import { decideEntry, engineAfterSettling, entryWriteOf } from '../flows/entry.js';
+import { readEngine } from '../flows/engineRead.js';
+import { wouldSendOf } from '../flows/outcome.js';
+import type { FlowEntryRow } from '../flows/flowsStore.js';
+import { kickoffPrefixFor } from './dispatch.js';
 import { ASK_CLASS_LANE, LANE_ARM_LANES, isLaneArmChoice, isLaneArmLane, type LaneArmChoice, type LaneArmLane } from '../../../shared/lane-arm.js';
 import { classMixOf, classToStore, readStatedClass, readStatedEffect } from './askClass.js';
 import type { CoordStore, ItemEventRow, ItemRow, SessionRebind } from './store.js';
@@ -174,7 +180,12 @@ export function viewOfItem(
     });
   }
   const secret = row.kind === 'secret' && row.secretSlot !== null ? secretOf(row.program, row.secretSlot) : null;
-  const view = itemViewOf(row, coord.itemHistory(row.id), stale, secret);
+  const plain = itemViewOf(row, coord.itemHistory(row.id), stale, secret);
+  // An approval gate's item says so (Kit wave 16, review 6019 A3), so the console offers no own answer on it. It is set from the
+  // one gate read (`flowGateOfItem`), here, in the one builder. A failed read leaves the field absent: "not stated", which the
+  // console draws as before (the tick's refusal is the backstop).
+  const gate = coord.flowGateOfItem(row.id);
+  const view: ItemView = gate.ok && gate.value !== null ? { ...plain, approvalGate: true } : plain;
   if (marks === 'none') return view;
   const answerMarks = itemMarksView(row, now, marksOfRow(marks, row.id));
   return answerMarks === undefined ? view : { ...view, answerMarks };
@@ -513,7 +524,16 @@ export function registerLedgerCoordinatorRoutes(app: FastifyInstance, deps: Ledg
         return insertSystemMailTx(coord, null, { fromId: 'coordinator', toId: asker, runId: null, kind: 'status', subject: endedMail.subject, body: endedMail.body });
       })
       : coord.moveItem(item.id, act, 'coordinator', act === 'return' ? { note } : {}, deps.now(), { programmeHasOpenRun: true });
-    if (!res.ok) return refuseRoute(reply, res.why, { detail: `item ${item.id} cannot be ${act === 'return' ? 'returned' : act === 'confirm' ? 'confirmed' : 'withdrawn'} from here` });
+    if (!res.ok) {
+      const verbed = act === 'return' ? 'returned' : act === 'confirm' ? 'confirmed' : 'withdrawn';
+      // A flow gate's item is the operator's to answer and settles on their answer (D-9735), so a confirm or return finds it
+      // not open whether it was already answered (done) or not yet (open). The detail says that, true of both (review 6019 A2).
+      const gate = res.why === 'not-open' ? coord.flowGateOfItem(item.id) : null;
+      if (gate !== null && gate.ok && gate.value !== null) {
+        return refuseRoute(reply, res.why, { detail: `item ${item.id} is an approval gate's: the operator answers it and it settles on their answer, so it cannot be ${verbed} from here (D-9735)` });
+      }
+      return refuseRoute(reply, res.why, { detail: `item ${item.id} cannot be ${verbed} from here` });
+    }
     changed();
     return reply.code(200).send({ ok: true });
   };
@@ -880,7 +900,9 @@ export function registerLedgerOperatorRoutes(app: FastifyInstance, deps: LedgerO
     if (row === null || isEnded(row.state)) return { ok: false, why: LEDGER_ROUTE_REFUSALS.programmeEnded, detail: PROGRAMME_ENDED_SENTENCE };
     const coordinator = row.coordinator;
     if (coordinator === null) return { ok: false, why: 'no-coordinator', detail: NO_COORDINATOR_SENTENCE };
-    const mail = tickMail(item, answer);
+    // An approval gate's item gets the gate form of the body (D-9735); an unreadable gate read is the pass's refusal to make (`gatePassOf`).
+    const gateRead = coord.flowGateOfItem(item.id);
+    const mail = tickMail(item, answer, gateRead.ok && gateRead.value !== null);
     if (!mail.ok) {
       return { ok: false, why: LEDGER_ROUTE_REFUSALS.tooLarge, detail: `the mail to the coordinator would be ${mail.bytes} bytes, past the ${mail.limit} byte cap` };
     }
@@ -900,10 +922,56 @@ export function registerLedgerOperatorRoutes(app: FastifyInstance, deps: LedgerO
    *  unacknowledged mail of the run it closes. System mail to a literal session id with no run is deliverable whatever the
    *  runs do (the digest's correction is the same shape). */
   const tickNow = (coord: CoordStore, id: number, answer: string | null, plan: { coordinator: string; mail: { subject: string; body: string } }, now: number,
-    renewal?: TickRenewal) =>
+    renewal?: TickRenewal, flow?: (item: ItemRow) => void) =>
     coord.tickWithMail(id, answer, now, () => insertSystemMailTx(coord, null, {
       fromId: 'operator', toId: plan.coordinator, runId: null, kind: 'answer', subject: plan.mail.subject, body: plan.mail.body,
-    }), renewal);
+    }), renewal, flow);
+
+  /** The pass of an approval gate's item (Kit wave 16, Decision 2): what the tick writes beside its mail, decided before any write.
+   *  Synchronous, like the tick. Null: the item is no flow's gate item (the tick is as it ever was). `refuse` is the tick's refusal
+   *  (nothing written); `write` is the closure `tickWithMail` runs inside the tick's own transaction. */
+  type GatePass = { kind: 'none' } | { kind: 'refuse'; why: RouteRefusal; detail: string } | { kind: 'write'; flow: (item: ItemRow) => void };
+  const gatePassOf = (coord: CoordStore, id: number, answer: string | null, coordinator: string, now: number): GatePass => {
+    const gateRead = coord.flowGateOfItem(id);
+    if (!gateRead.ok) return { kind: 'refuse', why: 'unavailable', detail: gateRead.detail };
+    const g = gateRead.value;
+    if (g === null) return { kind: 'none' };
+    // The pinned version that raised the item: unreadable or gone refuses the tick, which would otherwise lose the pass.
+    const vr = coord.readFlowVersion(g.flowId, g.version);
+    if (!vr.ok) return { kind: 'refuse', why: 'unavailable', detail: vr.detail };
+    const parsed = vr.value?.doc;
+    if (parsed === undefined || !parsed.ok) {
+      return { kind: 'refuse', why: 'unavailable', detail: `flow ${g.flowId} version ${g.version}, which raised item ${id}, cannot be read` };
+    }
+    const doc = parsed.doc;
+    const pass = decideGatePass({ doc, blockId: g.blockId, answer });
+    if (!pass.ok) return { kind: 'refuse', why: 'bad-request', detail: pass.detail };
+    // The engine's state by the one reader both doors share (`flows/engineRead.ts`), its words too: a programme not found is `conflict`.
+    const eng = readEngine(coord, doc, pass.next, g.program);
+    if (!eng.ok) return { kind: 'refuse', why: eng.refusal, detail: eng.detail };
+    // The facts were read while the ticked item is still open, but the tick settles it in its own transaction (below), so the entry
+    // is decided against the engine as it stands after the settle: a gate whose outcome leads back to itself raises a fresh item
+    // instead of being held by the very item being answered (review 6019 F1).
+    // `hasKey: true`, so the decision is always one the store can write (`decideEntry`'s overload); `entryWriteOf` maps it.
+    const decided = decideEntry({ doc, next: pass.next, flowId: g.flowId, version: g.version, engine: engineAfterSettling(eng.engine, id), reporter: coordinator,
+      slug: g.program, hasKey: true, prefixes: { worker: kickoffPrefixFor('work'), reviewer: kickoffPrefixFor('review') } });
+    const entry = entryWriteOf(decided);
+    const row: FlowEntryRow = { program: g.program, flowId: g.flowId, version: g.version, blockId: g.blockId, outcome: pass.outcome, nextBlock: pass.next,
+      wouldSend: wouldSendOf(doc, pass.next, { 'programme.slug': g.program }), byId: 'operator', at: now, evidence: null, clientKey: gateTickKey(id) };
+    // A raise reached from a tick carries no push reach: the operator's deps hold no outbox, and the raised item reaches the console's list.
+    return { kind: 'write', flow: () => {
+      // D-9735 (ruling R11): the operator's answer to an approval gate is final, so its item settles in the tick's own transaction,
+      // through the item move's one writer. It is never `checking` for a coordinator to confirm or return. The settle comes BEFORE
+      // the gate row: the entry is recorded (and, for a raise, checked for an item still waiting, D-9713) against the item as
+      // settled, so a flow that loops back to the gate, a self-arrow included, raises a fresh item (review 6019 F1). The tick's
+      // mail already tells the coordinator, so the settle sends none (`moveItemInTx` queues no mail).
+      const settled = coord.settleItemCheckedInTx(id, GATE_ITEM_SETTLED_NOTE, now);
+      if (!settled.ok) throw new Error(`item ${id} could not be settled after its gate passed (${settled.why})`);
+      const w = coord.recordFlowEntryInTx(row, entry);
+      // A key naming another report rolls the whole tick back (the throw), never a tick with no gate row.
+      if (w.kind === 'conflict') throw new Error(w.detail);
+    } };
+  };
 
   // NO AWAIT in the two moves below, deliberately: the handlers are synchronous, so the state they read (the item, the
   // programme's runs, the outstanding mail) is the state they write against; `tickWithMail` and `moveItem` re-decide inside
@@ -1194,7 +1262,14 @@ export function registerLedgerOperatorRoutes(app: FastifyInstance, deps: LedgerO
     const plan = tickPlan(coord, item, answer);
     if (!plan.ok) return refuseRoute(reply, plan.why, { detail: plan.detail });
     const now = deps.now();
-    const res = tickNow(coord, id, answer, plan, now, renewal);
+    // Kit wave 16 (Decision 2): an approval gate's item passes its gate in the tick's own transaction. Decided before any write.
+    const pass = gatePassOf(coord, id, answer, plan.coordinator, now);
+    if (pass.kind === 'refuse') return refuseRoute(reply, pass.why, { detail: pass.detail });
+    let res: ReturnType<typeof tickNow>;
+    try { res = tickNow(coord, id, answer, plan, now, renewal, pass.kind === 'write' ? pass.flow : undefined); } catch (err) {
+      if (pass.kind === 'none') throw err;
+      return refuseRoute(reply, 'unavailable', { detail: err instanceof Error ? err.message : String(err) });
+    }
     // A refused rebind refuses the tick (`tickRebindVerdict`, decided once in L1, review A4): nothing was written and the item
     // stays open; the answer names the reason, which the console words.
     if (!res.ok && 'verdict' in res) {
@@ -1206,7 +1281,9 @@ export function registerLedgerOperatorRoutes(app: FastifyInstance, deps: LedgerO
     deps.bus.emit('waiting');
     const stood = 'rebound' in res && res.rebound !== undefined ? res.rebound.decision : undefined;
     const rebind = stood === undefined || stood.kind === 'refuse' ? undefined : rebindAnswer(stood);
-    return reply.code(200).send({ ok: true, item: operatorView(coord, res.item, now), ...(rebind === undefined ? {} : { rebind }) });
+    // A gate item settles inside the tick (D-9735), so the answer shows the item as the transaction left it.
+    const shown = pass.kind === 'write' ? coord.itemById(id) ?? res.item : res.item;
+    return reply.code(200).send({ ok: true, item: operatorView(coord, shown, now), ...(rebind === undefined ? {} : { rebind }) });
   };
 
   /**

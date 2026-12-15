@@ -54,6 +54,7 @@ describe('Build 4 — one MarkerState, one coordinator-paused literal', () => {
       'server/src/coord/overlordInbox.ts', // the inbox wake's hold named for the marker it honours (the Overlord W1 inbox piece)
       'server/src/coord/overlordReadiness.ts', // the readiness word's `off` fact, named for the marker it honours (Overlord W1, H20)
       'server/src/coord/stall.ts',      // the hold named for the marker it honours
+      'server/src/coord/stallAsleep.ts', // the asleep arm's same hold, named for the marker it honours (D-9723)
       'server/src/stopDone.ts',         // run-done's hold word for the waiting case under that marker (D-8791); `sleep.ts` holds it by the constant
       'shared/api.ts',                  // the refusal-code vocabulary
       'shared/switches.ts',             // the marker literal (its one definition, D-5855)

@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { constants as fsConstants, type BigIntStats } from 'node:fs';
-import { lstat, mkdir, open, readdir, stat, writeFile, type FileHandle } from 'node:fs/promises';
+import { chmod, lstat, mkdir, open, readdir, stat, writeFile, type FileHandle } from 'node:fs/promises';
 import path from 'node:path';
 import type { ReadFailure } from '../../shared/agent-protocol.js';
 import { laneStateOpenHolds } from '../../shared/agent-protocol.js';
@@ -118,9 +118,13 @@ export async function readWhole(p: string, noFollow = false): Promise<ReadResult
   }
 }
 
-/** Same cap as the server's post-downscale upload ceiling (`MAX_UPLOAD_BYTES`
- *  in server/src/server.ts) — a clip round-trips through both, so neither
- *  side should accept what the other would reject. Exported so tests assert
+/** At least the shared clip limit (`CLIP_MAX_BYTES` in shared/api.ts), which
+ *  the server's upload route enforces: a clip round-trips through both, so the
+ *  agent must be able to read back anything the server stored, and
+ *  server/test/clip-hardening.test.ts goes red when this falls below it. It
+ *  stays a constant of its own, legitimately different from the clip limit:
+ *  every base64 read the agent serves is bounded by it, not only a clip's
+ *  (desktop polish wave 246, review 6013 F1). Exported so tests assert
  *  against THIS number rather than a second copy of it; it is a property of
  *  the WS round trip (one JSON frame carrying a base64 payload), not of the
  *  file, which is why `server/src/io.ts`'s `localIO` deliberately has no
@@ -166,12 +170,15 @@ export async function readB64Measured(p: string, noFollow = false): Promise<Read
  *  bound decodes to U+FFFD there and survives byte-exact here). An older
  *  caller never sees the key.
  *
+ *  `data` is absent ONLY on a bounded answer to a caller that asked for `bytesOnly`: that caller reads `dataB64` alone,
+ *  so the lossy decode is neither built nor sent. Every other success carries it, as it always has.
+ *
  *  `ident` is ADDITIVE beside `dataB64`, on a bounded answer that carries bytes
  *  only (never EOF): `readIdentOf` of a bigint fstat of the handle the bytes are
  *  read from, which `openRegular` has already proved a regular file. Absent is
  *  UNMEASURED, never "same file"; the bytes answer either way. */
 export type ReadFromResult =
-  | { ok: true; data: string; size: number; dataB64?: string; ident?: string }
+  | { ok: true; data?: string; size: number; dataB64?: string; ident?: string }
   | { ok: false; reason: ReadFailure };
 
 /** An open regular file's identity, for EQUALITY between bounded reads through one adapter: the sha256 (64 lowercase hex)
@@ -187,7 +194,7 @@ export function readIdentOf(st: BigIntStats): string | undefined {
 }
 
 export async function readFromMeasured(
-  p: string, offset: number, maxBytes?: number, noFollow = false,
+  p: string, offset: number, maxBytes?: number, noFollow = false, bytesOnly = false,
 ): Promise<ReadFromResult> {
   // Read only [offset, size) — never load the whole file. A transcript backlog
   // read of a tens-of-MB file used to slurp the whole thing here, ballooning the
@@ -201,18 +208,26 @@ export async function readFromMeasured(
     // NO default bound, because a caller that omitted the field is an old one
     // and its answer must not change. `maxBytes`: at most that many bytes.
     const bounded = maxBytes !== undefined;
+    // `bytesOnly` means something only beside `maxBytes` (`validateReq` refuses it alone); here it is read as that pair.
+    const dropData = bounded && bytesOnly;
     const end = bounded ? Math.min(size, from + maxBytes) : size;
-    if (from >= end) return bounded ? { ok: true, data: '', dataB64: '', size } : { ok: true, data: '', size };
+    if (from >= end) {
+      if (!bounded) return { ok: true, data: '', size };
+      return dropData ? { ok: true, dataB64: '', size } : { ok: true, data: '', dataB64: '', size };
+    }
     // The bounded arm's identity, from the handle the bytes come from, before they are read; a failed fstat leaves it
     // unmeasured and the bytes still answer, as they did before this field existed.
     const ident = bounded ? await fh.stat({ bigint: true }).then(readIdentOf, () => undefined) : undefined;
     const bytes = await readRange(fh, from, end);
-    const data = bytes.toString('utf8');
-    if (!bounded) return { ok: true, data, size };
+    if (!bounded) return { ok: true, data: bytes.toString('utf8'), size };
     // The token names the handle's file only for the range it promised: a file that shrank after the open answers its short
     // (or empty) bytes as it always has, but never with a token beside them.
     const whole = bytes.length === end - from;
-    return { ok: true, data, dataB64: bytes.toString('base64'), size, ...(ident !== undefined && whole ? { ident } : {}) };
+    // A bytes-only caller never reads `data`, so the decode is skipped, not just left off the wire.
+    return {
+      ok: true, ...(dropData ? {} : { data: bytes.toString('utf8') }), dataB64: bytes.toString('base64'), size,
+      ...(ident !== undefined && whole ? { ident } : {}),
+    };
   } catch (e) {
     return { ok: false, reason: failureFor(e) };
   } finally {
@@ -318,6 +333,23 @@ export async function lstatMeasured(p: string): Promise<PathKindResult> {
 
 export type WriteResult = { ok: true } | { ok: false; err: string };
 
+/** A stored attachment is private to the user the agent and the sessions run as: the file `0600`, its session folder
+ *  `0700`, and never an execute bit for anyone (attach-hardening). One rule for both stores, the fleet box's (`writeB64`
+ *  here) and a local server's (`server/src/io.ts`'s `writeFileB64` calls `writePrivateFile`). */
+export const CLIP_FILE_MODE = 0o600;
+export const CLIP_DIR_MODE = 0o700;
+
+/** Writes `data` to `p` with the modes above, creating the folder. The `chmod`s are not redundant: `mkdir`'s and
+ *  `writeFile`'s modes apply only to what they create, so a session folder an older build made `0755` is narrowed here,
+ *  and both are applied after the umask has had its say. REJECTS with the fs error on any failure. */
+export async function writePrivateFile(p: string, data: Buffer): Promise<void> {
+  const dir = path.dirname(p);
+  await mkdir(dir, { recursive: true, mode: CLIP_DIR_MODE });
+  await chmod(dir, CLIP_DIR_MODE);
+  await writeFile(p, data, { mode: CLIP_FILE_MODE });
+  await chmod(p, CLIP_FILE_MODE);
+}
+
 /**
  * Never throws: any fs error (ENOTDIR from a path collision, ENOSPC,
  * EACCES, …) is caught and reported in the return value instead of becoming
@@ -326,8 +358,7 @@ export type WriteResult = { ok: true } | { ok: false; err: string };
  */
 export async function writeB64(p: string, dataB64: string): Promise<WriteResult> {
   try {
-    await mkdir(path.dirname(p), { recursive: true });
-    await writeFile(p, Buffer.from(dataB64, 'base64'));
+    await writePrivateFile(p, Buffer.from(dataB64, 'base64'));
     return { ok: true };
   } catch (e) {
     return { ok: false, err: e instanceof Error ? e.message : 'write-failed' };

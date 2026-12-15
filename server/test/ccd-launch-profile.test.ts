@@ -148,6 +148,8 @@ describe('no profile, no change: the spawn is byte for byte the branch point (Re
 
 // ── Applying a profile (Review Focus 2 and 5; plan Task 3 Step 2). ─────────────────────────────────────────────
 const MEM = 'CLAUDE_CODE_DISABLE_AUTO_MEMORY=1';
+/** D-9720: the fleet roles nobody types into launch with file checkpointing off; `plain` keeps it. */
+const CKPT = 'CLAUDE_CODE_DISABLE_FILE_CHECKPOINTING=1';
 const PINS = { autoContinueAtUsageLimit: false, crossSessionInbound: 'refuse', idleCompaction: true };
 /** `cmd_route`, observed through its exit status (it refuses through `die`): the `ccd-route-verb.test.ts` shape. */
 const route = (args: string, pre = ''): { status: number; out: string } => {
@@ -175,6 +177,7 @@ describe('the spawn applies the launch profile the route names (H1, H14, C39)', 
     for (const l of lines) {
       expect(settingsOf(l)).toStrictEqual({ ...PINS, idleCompaction: false });
       expect(l).toContain(` ${MEM} `);
+      expect(l).toContain(` ${CKPT} `);
       expect(l).toContain(' CLAUDE_CODE_AUTO_COMPACT_WINDOW=350000 ');
     }
   });
@@ -184,6 +187,7 @@ describe('the spawn applies the launch profile the route names (H1, H14, C39)', 
     expect(lines).toHaveLength(1);
     expect(settingsOf(lines[0]!)).toStrictEqual(PINS);
     expect(lines[0]).toContain(` ${MEM} `);
+    expect(lines[0]).toContain(` ${CKPT} `);
     expect(lines[0]).not.toContain('CLAUDE_CODE_AUTO_COMPACT_WINDOW');
     expect(err).not.toContain('launch profile');
   });
@@ -191,27 +195,31 @@ describe('the spawn applies the launch profile the route names (H1, H14, C39)', 
     seed([['profile', 'overlord']]);
     const l = spawn('new').lines[0]!;
     for (const w of ['CLAUDE_CODE_DISABLE_AGENT_VIEW=1', 'CLAUDE_CODE_FORK_SUBAGENT=0', MEM]) expect(l).toContain(` ${w} `);
+    expect(l).not.toContain(CKPT);   // D-9720: the overlord edits nothing (its surface denies the edit tools), so its row is unchanged
     // W1 sandbox Task 2: the row's settings (the surface's switches) merge over the pins; with no `profiledigest` on the
     // route, nothing of the surface is rendered (no flag, no hook) and the spawn stays W1a's fail-open one.
     expect(settingsOf(l)).toStrictEqual({ ...PINS, ...FLEET_ROLES.overlord.launchProfile.settings });
     expect(l).not.toContain('--tools');
     expect(l).not.toContain('CCRC_LAUNCH_PROFILE');
   });
-  it('a worker gets memory off and nothing else: the line is the no-profile line plus one word', () => {
+  it('a worker gets checkpoints off and memory off and nothing else: the line is the no-profile line plus two words (D-9720)', () => {
     seed([['profile', 'worker']]);
     const l = spawn('new').lines[0]!;
-    expect(l.replace(` ${MEM}`, '')).toBe(RECORDED['first start']![0]);
+    expect(l.replace(` ${CKPT}`, '').replace(` ${MEM}`, '')).toBe(RECORDED['first start']![0]);
+    expect(l).toContain(` ${CKPT} `);
     expect(l).toContain(` ${MEM} `);
   });
   it('a fresh start applies it too', () => {
     seed([['profile', 'reviewer']]);
     const l = spawn('new', `_reg_set ${ID} fresh ${UUID};`).lines[0]!;
-    expect(l.replace(` ${MEM}`, '')).toBe(RECORDED['fresh start']![0]);
+    expect(l.replace(` ${CKPT}`, '').replace(` ${MEM}`, '')).toBe(RECORDED['fresh start']![0]);
+    expect(l).toContain(` ${CKPT} `);
     expect(l).toContain(` ${MEM} `);
   });
   it('plain follows the route: automem off sets the variable; on, or absent, does not', () => {
     seed([['profile', 'plain'], ['automem', 'off']]);
     expect(spawn('new').lines[0]).toContain(` ${MEM} `);
+    expect(spawn('new').lines[0]).not.toContain(CKPT);   // D-9720: an operator's own session keeps `/rewind`
     seed([['automem', 'on']]);
     expect(spawn('new').lines).toStrictEqual(RECORDED['first start']);
     h.sh(`rm -f "$HOME/.cc-sessions/${ID}.automem"`);

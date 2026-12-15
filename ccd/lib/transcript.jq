@@ -559,6 +559,31 @@ def tr_turn($w; $k):
       end
     end;
 def turn_reply($w; $k): tr_turn($w; $k) | {entryUuid, text};
+
+# THE TURN'S CLOSING QUESTION (D-9721). The session hook's main-thread `Stop` of a fleet coordinator, worker or reviewer hands
+# `turn_close_ask` the last REPLY_READ_MAX_BYTES of the transcript. The turn is the newest main-thread real prompt's (`tr_find`);
+# its LAST non-error assistant row's text is the turn's closing text, and that text's last non-blank paragraph, with trailing
+# blanks and markup (`*`, `_`, `)`, quotes, backticks) cut, is what is read. Four words, never folded:
+#   `ask`        the paragraph ends with `?`, and no Bash call of the turn ran `ccrc-api` to raise an item or send mail;
+#   `answered`   it ends with `?`, and the turn did raise an item or send mail (the question went where it is read);
+#   `no`         it does not end with `?`, or the last assistant row holds no text;
+#   `unmeasured` no prompt is in the window, so no turn could be bounded.
+def tca_trim: explode as $c
+  | def keep($i): if $i < 0 then 0 elif ($c[$i] | jsws) or $c[$i] == 42 or $c[$i] == 95 or $c[$i] == 41 or $c[$i] == 34
+      or $c[$i] == 39 or $c[$i] == 96 then keep($i - 1) else $i + 1 end;
+    $c[:keep(($c | length) - 1)] | implode;
+def turn_close_ask($w):
+  tr_rows($w) as $rows
+  | tr_find($rows; ($rows | length) - 1) as $p
+  | if $p == null then "unmeasured"
+    else [$rows[$p + 1:][] | select(.type == "assistant" and .isApiErrorMessage != true)] as $a
+    | ([$a[-1:][] | tr_texts[] | select(tr_nonblank)] | join("\n\n") | split("\n\n") | map(select(tr_nonblank))
+        | if length == 0 then "" else .[-1] | tca_trim end) as $last
+    | [$a[] | .message | select(type == "object") | .content | select(type == "array") | .[]
+        | select(type == "object" and .type == "tool_use" and .name == "Bash") | .input.command | strings
+        | select(contains("ccrc-api") and (contains("items raise") or contains("mail send")))] as $done
+    | if ($last | endswith("?")) | not then "no" elif $done != [] then "answered" else "ask" end
+    end;
 def reply_cut($max): if utf8bytelength <= $max then {text: ., truncated: false}
   else (.[:$max] | explode) as $c
   | [foreach $c[] as $x (0; . + (if $x < 128 then 1 elif $x < 2048 then 2 elif $x < 65536 then 3 else 4 end); .)] as $s

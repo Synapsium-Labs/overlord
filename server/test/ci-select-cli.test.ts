@@ -142,7 +142,7 @@ function parseGithubOutput(text: string): Record<string, string> {
   return out;
 }
 
-type RunOpts = { event: string; inputMode?: string; selection?: 'shadow' | 'enforce'; fullGreen?: 'true' | 'false'; mapFile?: string; base?: string; timesFile?: string; macosTimesFile?: string; traceList?: string; floorList?: string; floorStatic?: string; workers?: string };
+type RunOpts = { event: string; inputMode?: string; selection?: 'shadow' | 'enforce'; fullGreen?: 'true' | 'false'; mapFile?: string; base?: string; timesFile?: string; macosTimesFile?: string; traceList?: string; floorList?: string; floorStatic?: string; workers?: string; queue?: string };
 
 function runSelect(repo: string, opts: RunOpts) {
   const io = mkTmp('ccrc-ci-select-io-');
@@ -167,6 +167,7 @@ function runSelect(repo: string, opts: RunOpts) {
   if (opts.floorList) args.push('--floor-list', opts.floorList);
   if (opts.floorStatic) args.push('--floor-static', opts.floorStatic);
   if (opts.workers) args.push('--workers', opts.workers);
+  if (opts.queue) args.push('--queue', opts.queue);
 
   let status = 0;
   let stderr = '';
@@ -231,6 +232,17 @@ describe('decideMode', () => {
   it('push with no inputMode (a merge to main) -> full/none/verify: the post-merge verify run (fast-merge plan 3.2)', () => {
     expect(decideMode({ event: 'push', fullGreen: false })).toEqual({ tests: 'full', trace: 'none', skip: false, verify: true });
     expect(decideMode({ event: 'push', fullGreen: true })).toEqual({ tests: 'full', trace: 'none', skip: false, verify: true });
+  });
+
+  it('push with no inputMode and a busy merge queue defers the verify run: none/none/verify/deferred (D-9736)', () => {
+    expect(decideMode({ event: 'push', fullGreen: false, queueBusy: true })).toEqual({ tests: 'none', trace: 'none', skip: false, verify: true, deferred: true });
+    expect(decideMode({ event: 'push', fullGreen: false, queueBusy: false })).toEqual({ tests: 'full', trace: 'none', skip: false, verify: true });
+    // Only the verify run yields: a queue run, a pull request, a schedule and a push with a mode ignore the answer.
+    for (const [event, inputMode] of [['merge_group', undefined], ['pull_request', undefined], ['schedule', undefined], ['push', 'full'], ['workflow_dispatch', 'refresh']] as const) {
+      const d = decideMode({ event, inputMode, fullGreen: false, queueBusy: true });
+      expect(d.deferred, `${event} ${inputMode ?? ''}`).toBeUndefined();
+      expect(d).toEqual(decideMode({ event, inputMode, fullGreen: false }));
+    }
   });
 
   it('push WITH an inputMode (release-stable\'s call) is no verify run: it falls through to the inputMode rules', () => {
@@ -868,6 +880,29 @@ describe('select.mjs CLI — push (post-merge verify) and refresh', () => {
     expect(outputs.verify).toBe('true');
     expect(outputs.count).toBe('4');
     expect(outputs.trace_count).toBe('0');
+  });
+
+  it('a push while the merge queue is busy defers: verify true, deferred true, tests none, nothing in the matrix (D-9736)', () => {
+    const { repo, mapFile } = buildMainFixture();
+    const { status, outputs } = runSelect(repo, { event: 'push', mapFile, queue: 'busy' });
+    expect(status).toBe(0);
+    expect(outputs.verify).toBe('true');
+    expect(outputs.deferred).toBe('true');
+    expect(outputs.tests).toBe('none');
+    expect(outputs.count).toBe('0');
+    expect(outputs.trace_count).toBe('0');
+  });
+
+  it('an idle, unmeasured or unasked queue runs the verify as before; no other run ever defers (D-9736)', () => {
+    const { repo, mapFile } = buildMainFixture();
+    for (const queue of ['idle', 'unmeasured', undefined]) {
+      const { outputs } = runSelect(repo, { event: 'push', mapFile, queue });
+      expect(outputs.deferred, `queue ${queue}`).toBe('false');
+      expect(outputs.tests, `queue ${queue}`).toBe('full');
+    }
+    for (const [event, inputMode] of [['push', 'full'], ['schedule', 'refresh'], ['workflow_dispatch', 'full'], ['pull_request', undefined]] as const) {
+      expect(runSelect(repo, { event, inputMode, mapFile, queue: 'busy' }).outputs.deferred, `${event} ${inputMode ?? ''}`).toBe('false');
+    }
   });
 
   it('every other run answers verify false', () => {

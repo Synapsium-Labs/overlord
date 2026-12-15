@@ -212,3 +212,8 @@ local runs had not included:
 - `mail-routes.test.ts`'s kebab census read `'woken-elsewhere'`, quoted as a key of `moveScope.ts#MINT_START_KIND_MAP`,
   as an undeclared code. It is a generation outcome, now admitted through L0's `isGenerationOutcome`. Another run holds
   that file's claim; its holder approved the two hunks before the edit.
+
+## Absorbing main
+
+The merge of main at 043630c7ff keeps both sides' rows: Kit wave 16's `flow_outcomes.gateItemId` keeps slot 175, the
+start scope record moves to slot 176, and the five migration tests' undo lines and `user_version` pins follow.

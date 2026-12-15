@@ -18,7 +18,7 @@ const lim = (five: number | null, seven: number | null, ago = 60, over: Partial<
   disabled: false, authDead: false, ...over,
 });
 const lane = (seven: number | null, over: Partial<LaneFacts> = {}): LaneFacts => ({
-  anthropic: true, seven, share: { estimatePct: 10, finishedAtS: NOW - 60 }, fableBilling: 'included', continuity: 'recorded', ...over,
+  anthropic: true, seven, share: { estimatePct: 10, finishedAtS: NOW - 60 }, fableBilling: 'included', continuity: 'recorded', fableModel: 'unread', ...over,
 });
 const cand = (id: string, limits: AccountLimits | undefined, serves: Candidate['serves'] = 'yes'): Candidate => ({ id, limits, serves });
 const designated = (model: OverlordModelClass): DesignationRead =>

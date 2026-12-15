@@ -358,6 +358,22 @@ describe('the programmes on a flow (flows wave 3a)', () => {
     expect(document.body.textContent).not.toMatch(/lane-a-session|4821/);
   });
 
+  // Kit wave 16: a raise verdict is said as an ask, and Shadow's nothing-raised is stated; a Live entry says it asked.
+  it('says what an approval gate would ask, and that the engine asked when it did', async () => {
+    const at = { blockId: 'build', outcome: 'done', nextBlock: 'gate', at: 1 };
+    const programmes = [
+      { slug: 'shadowed', title: 'Programme shadowed', version: 1, position: { blockId: null, blockTitle: null, why: 'before the first wave' },
+        lastOutcome: { ...at, wouldSend: 'raise approval gate options=approved,changes', entered: 'shadow' } },
+      { slug: 'asked', title: 'Programme asked', version: 1, position: { blockId: null, blockTitle: null, why: 'before the first wave' },
+        lastOutcome: { ...at, wouldSend: 'raise approval gate options=approved,changes', entered: 'raised approval item 812' } },
+    ];
+    stubServer((c) => (c.url.endsWith('/programmes') ? { body: { programmes } } : { body: pinnedAnswer() }));
+    render(<FlowsScreen openId={4} />);
+    expect(await screen.findByText('Programme shadowed')).toBeInTheDocument();
+    expect(screen.getAllByText(/the flow would ask you at gate \(approved, changes\); your answer settles its item and the coordinator confirms nothing; in Shadow nothing is raised, so the coordinator reports the step after the gate/)).toHaveLength(2);
+    expect(screen.getAllByText('asked you (item 812)')).toHaveLength(1);
+  });
+
   // Kit wave 15 B6: whether the coordinator went where the earlier report said the flow led. Red when the comparison or
   // either line is dropped; a row with no `prior` shows neither.
   it('says whether the coordinator went where the flow led, and nothing without an earlier report', async () => {

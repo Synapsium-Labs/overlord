@@ -12,13 +12,18 @@ import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { mayRun, decideHook, prNumberOfQueueRef } from '../../deploy/ci-runners/ami/job-policy.mjs';
+import { mayRun, decideHook, prNumberOfQueueRef, groupMembers, GROUP_MEMBERS_MAX } from '../../deploy/ci-runners/ami/job-policy.mjs';
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const POLICY = path.join(REPO, 'deploy', 'ci-runners', 'ami', 'job-policy.mjs');
 
 const R = 'owner-a/repo-a';
 const QUEUE_REF = 'refs/heads/gh-readonly-queue/main/pr-41-0123456789abcdef0123456789abcdef01234567';
+// A queue of two: #40's group commit A sits on main, #41's group commit B on A, so #41's group holds both.
+const SHA_A = 'a'.repeat(40);
+const SHA_B = 'b'.repeat(40);
+const REF_40 = 'refs/heads/gh-readonly-queue/main/pr-40-' + 'c'.repeat(40);
+const REFS = [{ ref: REF_40, sha: SHA_A }, { ref: QUEUE_REF, sha: SHA_B }];
 const wf = (file: string, ref: string, repo = R): string => `${repo}/.github/workflows/${file}@${ref}`;
 
 const base = { repository: R, expectedRepository: R };
@@ -83,7 +88,7 @@ describe('mayRun refuses everything else', () => {
     expect(refused({ ...base, event: 'merge_group', ref: QUEUE_REF, workflowRef: wf('ci.yml', QUEUE_REF), groupFromFork: true }))
       .toMatch(/fork/);
   });
-  it('a merge group whose pull request could not be measured', () => {
+  it('a merge group whose pull requests could not be measured', () => {
     expect(refused({ ...base, event: 'merge_group', ref: QUEUE_REF, workflowRef: wf('ci.yml', QUEUE_REF), groupFromFork: null }))
       .toMatch(/unmeasured/);
   });
@@ -108,26 +113,76 @@ describe('the queue ref names its pull request', () => {
   });
 });
 
-describe('decideHook measures the fork question and fails closed', () => {
-  const env = (event: string, ref: string, file = 'ci.yml'): Record<string, string> => ({
-    GITHUB_EVENT_NAME: event, GITHUB_REF: ref, GITHUB_WORKFLOW_REF: wf(file, ref), GITHUB_REPOSITORY: R,
+describe('groupMembers measures every pull request a merge group holds (D-9741)', () => {
+  it('a group of one', () => expect(groupMembers([SHA_B], [{ ref: QUEUE_REF, sha: SHA_B }], SHA_B, 41)).toEqual({ prs: [41] }));
+  it('a group that carries the entry ahead of it', () => expect(groupMembers([SHA_A, SHA_B], REFS, SHA_B, 41)).toEqual({ prs: [40, 41] }));
+  it('a commit no queue ref points at is unmeasured', () => {
+    expect(groupMembers([SHA_A, SHA_B], [{ ref: QUEUE_REF, sha: SHA_B }], SHA_B, 41)).toEqual({ unmeasured: expect.stringMatching(/0 queue refs/) });
   });
+  it('a commit two queue refs point at is unmeasured', () => {
+    const two = [...REFS, { ref: 'refs/heads/gh-readonly-queue/main/pr-39-' + 'd'.repeat(40), sha: SHA_A }];
+    expect(groupMembers([SHA_A, SHA_B], two, SHA_B, 41)).toEqual({ unmeasured: expect.stringMatching(/2 queue refs/) });
+  });
+  it('a group head that maps to another pull request is unmeasured', () => {
+    expect(groupMembers([SHA_B], [{ ref: REF_40, sha: SHA_B }], SHA_B, 41)).toEqual({ unmeasured: expect.stringMatching(/#40, not #41/) });
+  });
+  it('a head that is not among the commits, and no commits at all, are unmeasured', () => {
+    expect(groupMembers([SHA_A], REFS, SHA_B, 41)).toEqual({ unmeasured: expect.stringMatching(/head/) });
+    expect(groupMembers([], REFS, SHA_B, 41)).toEqual({ unmeasured: expect.stringMatching(/no commit/) });
+  });
+  it('a queue ref of another base branch maps nothing', () => {
+    const other = [{ ref: 'refs/heads/gh-readonly-queue/release/pr-40-' + 'c'.repeat(40), sha: SHA_A }, { ref: QUEUE_REF, sha: SHA_B }];
+    expect(groupMembers([SHA_A, SHA_B], other, SHA_B, 41)).toEqual({ unmeasured: expect.stringMatching(/0 queue refs/) });
+  });
+  it('more members than GROUP_MEMBERS_MAX is unmeasured', () => {
+    const n = GROUP_MEMBERS_MAX + 1;
+    const shas = Array.from({ length: n }, (_, i) => i.toString(16).padStart(40, '0'));
+    const refs = shas.map((sha, i) => ({ ref: `refs/heads/gh-readonly-queue/main/pr-${i === n - 1 ? 41 : 100 + i}-${'e'.repeat(40)}`, sha }));
+    expect(groupMembers(shas, refs, shas[n - 1]!, 41)).toEqual({ unmeasured: expect.stringMatching(/pull requests in one group/) });
+  });
+});
 
-  it('admits a group whose pull request comes from this repository', async () => {
-    const v = await decideHook(env('merge_group', QUEUE_REF), R, async (n) => { expect(n).toBe(41); return { headRepository: R }; });
-    expect(v.ok).toBe(true);
+describe('decideHook measures the fork question for every member and fails closed', () => {
+  const env = (event: string, ref: string, file = 'ci.yml', sha = SHA_B): Record<string, string> => ({
+    GITHUB_EVENT_NAME: event, GITHUB_REF: ref, GITHUB_WORKFLOW_REF: wf(file, ref), GITHUB_REPOSITORY: R, GITHUB_SHA: sha,
   });
-  it('refuses a group whose pull request comes from a fork', async () => {
-    const v = await decideHook(env('merge_group', QUEUE_REF), R, async () => ({ headRepository: 'someone/fork' }));
-    expect(v).toEqual({ ok: false, why: expect.stringMatching(/fork/) });
+  const reader = (heads: Record<number, string>, commits = [SHA_A, SHA_B], refs = REFS) => {
+    const pr = async (n: number) => { if (!(n in heads)) throw new Error(`#${n} not found`); return { headRepository: heads[n]! }; };
+    // Callable as well: the reader the hook took before D-9741 was `readPr(n)` alone, asked for the ref's pull request only.
+    return Object.assign(pr, { pr, groupCommits: async () => commits, queueRefs: async () => refs });
+  };
+
+  it('admits a group whose every pull request comes from this repository', async () => {
+    expect((await decideHook(env('merge_group', QUEUE_REF), R, reader({ 40: R, 41: R }))).ok).toBe(true);
   });
-  it('refuses when the read fails', async () => {
-    const v = await decideHook(env('merge_group', QUEUE_REF), R, async () => { throw new Error('network'); });
-    expect(v).toEqual({ ok: false, why: expect.stringMatching(/unmeasured/) });
+  it('refuses a group whose own pull request comes from a fork', async () => {
+    expect(await decideHook(env('merge_group', QUEUE_REF), R, reader({ 40: R, 41: 'someone/fork' })))
+      .toEqual({ ok: false, why: expect.stringMatching(/fork/) });
+  });
+  it('refuses a group that carries a fork pull request queued ahead of its own', async () => {
+    expect(await decideHook(env('merge_group', QUEUE_REF), R, reader({ 40: 'someone/fork', 41: R })))
+      .toEqual({ ok: false, why: expect.stringMatching(/fork/) });
+  });
+  it('refuses when the group cannot be read', async () => {
+    const r = Object.assign(reader({ 40: R, 41: R }), { groupCommits: async () => { throw new Error('network'); } });
+    expect(await decideHook(env('merge_group', QUEUE_REF), R, r)).toEqual({ ok: false, why: expect.stringMatching(/unmeasured.*could not be read/) });
+  });
+  it('refuses when a member cannot be read', async () => {
+    expect(await decideHook(env('merge_group', QUEUE_REF), R, reader({ 41: R })))
+      .toEqual({ ok: false, why: expect.stringMatching(/unmeasured.*#40/) });
+  });
+  it('refuses a member that names no head repository', async () => {
+    expect(await decideHook(env('merge_group', QUEUE_REF), R, reader({ 40: '', 41: R })))
+      .toEqual({ ok: false, why: expect.stringMatching(/unmeasured.*#40 names no head repository/) });
+  });
+  it('refuses when the runner names no group head commit', async () => {
+    expect(await decideHook(env('merge_group', QUEUE_REF, 'ci.yml', ''), R, reader({ 40: R, 41: R })))
+      .toEqual({ ok: false, why: expect.stringMatching(/unmeasured.*head commit/) });
   });
   it('asks nothing for a push to main', async () => {
-    const v = await decideHook(env('push', 'refs/heads/main'), R, async () => { throw new Error('must not be asked'); });
-    expect(v.ok).toBe(true);
+    const never = { pr: async () => { throw new Error('must not be asked'); }, groupCommits: async () => { throw new Error('must not be asked'); },
+      queueRefs: async () => { throw new Error('must not be asked'); } };
+    expect((await decideHook(env('push', 'refs/heads/main'), R, never)).ok).toBe(true);
   });
 });
 

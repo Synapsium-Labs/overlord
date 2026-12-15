@@ -44,7 +44,22 @@ export function flowEntryWords(entered: string | undefined): string {
   const [word = '', ...rest] = (entered ?? '').trim().split(/\s+/);
   if (word === 'sent' && rest.length > 0) return `sent to ${rest[0]}`;
   if (word === 'held') return rest.length === 0 ? 'held' : `held: ${rest.join(' ')}`;
+  if (word === 'raised' && rest[0] === 'approval' && rest[1] === 'item' && rest.length === 3) return `asked you (item ${rest[2]})`;
   return 'recorded, not sent';
+}
+
+/** What the flow would do after the last report, said from the shadow verdict (`wouldSend`, Kit wave 16): `raise approval
+ *  <block> options=<o1>,<o2>` is an ask to the operator (nothing is raised in Shadow, so the coordinator reports the step after
+ *  the gate), and `hold approval <block> outcomes=<n>` a gate with more outcomes than an item offers. Any other verdict reads
+ *  as it is. */
+export function flowWouldWords(wouldSend: string): string {
+  const raise = /^raise approval (\S+) options=(.+)$/.exec(wouldSend);
+  if (raise !== null) {
+    return `ask you at ${raise[1]} (${raise[2]!.split(',').join(', ')}); your answer settles its item and the coordinator confirms nothing; in Shadow nothing is raised, so the coordinator reports the step after the gate`;
+  }
+  const hold = /^hold approval (\S+) outcomes=(\d+)$/.exec(wouldSend);
+  if (hold !== null) return `ask you at ${hold[1]}, but its ${hold[2]} outcomes are more than an item offers, so it would hold`;
+  return wouldSend;
 }
 
 /** Whether the coordinator went where the flow led (Kit wave 15, B6): `block` is the newest report's block (its title, or its

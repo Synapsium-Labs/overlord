@@ -1,5 +1,5 @@
 import { constants as fsConstants, createReadStream, watch, type FSWatcher } from 'node:fs';
-import { lstat, mkdir, open, readdir, readFile, realpath, stat, writeFile, type FileHandle } from 'node:fs/promises';
+import { lstat, open, readdir, readFile, realpath, stat, type FileHandle } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import type { ModelsAction, ModelsAsked, ReadFailure, TestboxAdminAsked, TestboxCaptureReply, TestboxOpReply, TestboxToolsSyncReply } from '../../shared/agent-protocol.js';
@@ -9,7 +9,7 @@ import { measureDisk } from '../../agent/src/disk.js';
 import { measurePressure, measureSessions } from '../../agent/src/pressure.js';
 import { measureTestQueue } from '../../agent/src/testQueue.js';
 import { measureBackup } from '../../agent/src/backup.js';
-import { readIdentOf } from '../../agent/src/fileops.js';
+import { readIdentOf, writePrivateFile } from '../../agent/src/fileops.js';
 import type { BackupRead } from '../../shared/backup.js';
 import { captureTestbox, measureTestbox, realTestboxSeams, syncTestboxTools } from '../../agent/src/testboxOp.js';
 import { makeModelsSpawn, modelsEnv, runModelsOp } from '../../agent/src/modelsop.js';
@@ -254,7 +254,8 @@ export interface FleetIO {
    *  root the two disagree.
    *  Failure contract: never rejects; `null` on ANY failure, and always `null` remotely — never evidence of absence. */
   realpath(path: string): Promise<string | null>;
-  /** Writes `dataB64`'s bytes to `path`, creating the parent (`mkdir -p`).
+  /** Writes `dataB64`'s bytes to `path`, creating the parent (`mkdir -p`): the file `0600` and its folder `0700`, on
+   *  both adapters (`agent/src/fileops.ts#writePrivateFile`).
    *  Failure contract: REJECTS on any failure (the local errno, or the agent's refusal or a dropped connection); it
    *  resolves only once the write is done. */
   writeFileB64(path: string, dataB64: string): Promise<void>;
@@ -536,8 +537,8 @@ export const localIO: FleetIO = {
   },
 
   async writeFileB64(p, dataB64) {
-    await mkdir(path.dirname(p), { recursive: true });
-    await writeFile(p, Buffer.from(dataB64, 'base64'));
+    // The fleet box's rule, not a copy: a stored attachment `0600` in a session folder `0700` (attach-hardening).
+    await writePrivateFile(p, Buffer.from(dataB64, 'base64'));
   },
 
   /**

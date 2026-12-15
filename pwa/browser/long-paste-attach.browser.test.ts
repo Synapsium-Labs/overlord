@@ -15,6 +15,9 @@ import { chromium, type Browser, type Page } from 'playwright-core';
 import { INSTRUMENT, PHOSPHOR, REFINED } from '@overlord/ui';
 import { pastePointer } from '../../shared/pastePointer';
 import { PASTED_CHIP_LINES } from '../src/session/pastedTurn';
+import {
+  FALLBACK_ITEM_HEIGHT, ROWS_KEY, estimateRow, fitRowModel, rowId, type MeasuredRow,
+} from '../src/session/itemHeight';
 import { resolveChrome } from './harness';
 import { openApp, serveDist, sharedDist, type AppFixture, type AppView, type DistServer } from './app';
 
@@ -245,14 +248,60 @@ describe('while a send saves, the tray is held and a dropped file is cancelled; 
   }
 });
 
-describe('the list prices a chip as it is drawn, and the turn holds still when its row renders (review 4119 F6)', () => {
+const turn = (uuid: string, text: string): object => ({ kind: 'user', uuid, ts: '2026-11-27T10:00:00.000Z', text });
+const BACKLOG_SOCKET = /\/ws\/session\//;
+
+/** What this page's list learns from user turns of one to four short lines: their `.chat-item` heights, read in the page
+ *  the case then opens (the same skin, palette and width), as the list's own record keeps them (`[lines, px, row]`,
+ *  `itemHeight.ts`). A fresh context takes them as its remembered rows, so the list opens with a learned user line. */
+const measureUserRows = async (view: AppView): Promise<MeasuredRow[]> => {
+  const opened = await openApp(browser!, view, FIXTURE);
+  const { ctx, page } = opened;
+  try {
+    await ctx.routeWebSocket(BACKLOG_SOCKET, (ws) => {
+      ws.send(JSON.stringify({
+        type: 'backlog', uuid: 'u-1', offset: 1, file: '/w/t.jsonl', missing: false, searchComplete: true, fileMeasured: true,
+        events: [1, 2, 3, 4].map((n) => turn(`m${String(n)}`, Array.from({ length: n }, () => 'look at this').join('\n'))),
+      }));
+    });
+    await page.goto(`${server!.origin}/s/${SID}`);
+    await page.locator('.msg-user').nth(3).waitFor({ timeout: 20_000 });
+    await page.waitForTimeout(600);
+    const px = await page.locator('.chat-item:has(.msg-user)').evaluateAll((els) => els.map((e) => e.getBoundingClientRect().height));
+    expect(px).toHaveLength(4);
+    return px.map((h, i) => ({ lines: i + 1, px: Math.round(h), id: rowId(SID, `m${String(i + 1)}`) }));
+  } finally {
+    await ctx.close();
+  }
+};
+
+describe('the list prices a chip as it is drawn, and the turn holds still when its row renders (review 4119 F6, review 4157 F1)', () => {
   for (const view of VIEWS) {
     it(named(view), async () => {
+      // The page opens WITH a learned user line, so the list prices every row from a model and not at its 96 px
+      // fallback; the price asked of the chip is the list's own, `estimateRow(model, 2 + PASTED_CHIP_LINES)`.
+      const learned = await measureUserRows(view);
+      const model = fitRowModel(learned);
+      expect(model, 'a model fitted from rows measured in this page').not.toBeNull();
       const opened = await openApp(browser!, view, FIXTURE);
       const { ctx, page, errors } = opened;
       try {
-        const turn = (uuid: string, text: string): object => ({ kind: 'user', uuid, ts: '2026-11-27T10:00:00.000Z', text });
-        await ctx.routeWebSocket(/\/ws\/session\//, (ws) => {
+        await ctx.addInitScript(([key, record]) => {
+          try { localStorage.setItem(key, record); } catch { /* the case then reads the fallback and says so */ }
+        }, [ROWS_KEY, JSON.stringify({ user: learned.map((r) => [r.lines, r.px, r.id]) })] as const);
+        // The size the list holds for the chip's row at its first draw: virtuoso writes it on the row (`data-known-size`)
+        // and rewrites it once the row is measured, so the first value is the list's own price.
+        await ctx.addInitScript(() => {
+          const seen: number[] = [];
+          (window as unknown as { __chipSizes: number[] }).__chipSizes = seen;
+          const look = (): void => {
+            const row = document.querySelector('.msg-paste')?.closest('[data-known-size]');
+            const size = row === null || row === undefined ? NaN : Number(row.getAttribute('data-known-size'));
+            if (Number.isFinite(size) && seen[seen.length - 1] !== size) seen.push(size);
+          };
+          new MutationObserver(look).observe(document, { subtree: true, childList: true, attributes: true });
+        });
+        await ctx.routeWebSocket(BACKLOG_SOCKET, (ws) => {
           ws.send(JSON.stringify({
             type: 'backlog', uuid: 'u-1', offset: 1, file: '/w/t.jsonl', missing: false, searchComplete: true, fileMeasured: true,
             events: [
@@ -269,15 +318,16 @@ describe('the list prices a chip as it is drawn, and the turn holds still when i
         await page.waitForTimeout(600);
         // Held still once drawn: the row did not move under the reader as the list measured it.
         expect(Math.abs((await chip.boundingBox())!.y - top0)).toBeLessThanOrEqual(1);
-        const heights = await page.locator('.msg-user').evaluateAll((els) => els.map((e) => e.getBoundingClientRect().height));
-        expect(heights).toHaveLength(3);
-        const [two, three, withChip] = heights as [number, number, number];
-        const line = three - two;
-        const drawn = withChip - two;
-        const priced = PASTED_CHIP_LINES * line;
-        // Within half a line of the bubble: the price is the drawing, give or take a rounding of the chip's box.
-        expect(Math.abs(drawn - priced), `drawn ${drawn.toFixed(1)}px, priced ${priced.toFixed(1)}px, line ${line.toFixed(1)}px`)
-          .toBeLessThanOrEqual(line / 2);
+        // The row as drawn against the list's own price for it: two lines of text and the chip, from the learned line.
+        const drawn = await chip.evaluate((a) => a.closest('.chat-item')!.getBoundingClientRect().height);
+        const priced = estimateRow(model, 2 + PASTED_CHIP_LINES, FALLBACK_ITEM_HEIGHT);
+        const first = await page.evaluate(() => (window as unknown as { __chipSizes: number[] }).__chipSizes[0]);
+        const said = `drawn ${drawn.toFixed(1)}px, priced ${priced}px, the list first held ${String(first)}px, model a=${model!.a.toFixed(1)} b=${model!.b.toFixed(2)}`;
+        expect(Math.abs(drawn - priced), said).toBeLessThanOrEqual(2);
+        // ... and the list did price it so: the size it held when the row was first drawn is that price, not the plain
+        // lines' (`2` lines) nor the fallback's.
+        expect(first, said).toBeDefined();
+        expect(Math.abs(first! - priced), said).toBeLessThanOrEqual(2);
         expect(errors).toEqual([]);
       } finally {
         await ctx.close();

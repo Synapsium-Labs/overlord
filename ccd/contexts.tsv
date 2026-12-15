@@ -1078,6 +1078,8 @@ _model_id_bare_to	C3
 _ma_file_to	C3
 _ma_answer_to	C3
 _alias_facts_to	C3
+_fable_pin_to	C1
+_ma_codex_to	C3
 _lane_class_efforts_to	C3
 _class_takes_no_effort	C3
 _class_effort_barred_to	C3

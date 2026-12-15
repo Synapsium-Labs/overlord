@@ -3,7 +3,7 @@
 // panel puts in the operator's words, and the button stays enabled so the operator can try again.
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { ITEM_MOVE_REFUSALS, ANSWER_MAX, WAITS_ON_WORDS, endRunAction, releaseReviewAction } from '../../shared/ledgers';
+import { ITEM_MOVE_REFUSALS, ANSWER_MAX, ANSWER_NOTE_JOIN, WAITS_ON_WORDS, endRunAction, releaseReviewAction } from '../../shared/ledgers';
 import { api } from '../src/lib/api';
 import { run as runFixture } from './rollupFixture';
 import { LEDGER_ROUTE_REFUSALS } from '../../shared/refusal';
@@ -53,6 +53,39 @@ describe('the item view', () => {
     expect(screen.getByText('Old workspaces pile up.')).toBeTruthy();
     const steps = within(screen.getByRole('list', { name: 'How' })).getAllByRole('listitem');
     expect(steps.map((s) => s.textContent)).toEqual(['Open Settings.', 'Set it to Live.']);
+  });
+
+  // Kit wave 16 (Review Focus 5): an approval gate's item is a decide item, and the server passes the gate by this answer.
+  it('a decide tap sends the option text exactly, and with a note the option, ANSWER_NOTE_JOIN and the note', async () => {
+    const { onTick } = show(itemView({ kind: 'decide', options: ['approved', 'changes'] }));
+    fireEvent.click(screen.getByRole('radio', { name: 'approved' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Mark done' }));
+    await waitFor(() => expect(onTick).toHaveBeenCalledWith('approved'));
+    cleanup();
+    const second = show(itemView({ kind: 'decide', options: ['approved', 'changes'] }));
+    fireEvent.click(screen.getByRole('radio', { name: 'changes' }));
+    fireEvent.change(screen.getByRole('textbox', { name: /note to the coordinator/i }), { target: { value: 'Mind the docs.' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Mark done' }));
+    await waitFor(() => expect(second.onTick).toHaveBeenCalledWith(`changes${ANSWER_NOTE_JOIN}Mind the docs.`));
+  });
+
+  // Review 6019 A3: the tick on an approval gate's item takes one of its outcomes (a refused answer is 400 `answer one of: ...`),
+  // so the console offers no "Your own answer" there. The server says which items are a gate's by `approvalGate`.
+  it('an approval gate\'s decide item offers its outcomes and no "Your own answer"; the tap still sends the outcome', async () => {
+    const { onTick } = show(itemView({ kind: 'decide', options: ['approved', 'changes'], approvalGate: true }));
+    expect(screen.getAllByRole('radio').map((r) => (r as HTMLInputElement).labels?.[0]?.textContent)).toEqual(['approved', 'changes']);
+    expect(screen.queryByRole('radio', { name: 'Your own answer' })).toBeNull();
+    expect(screen.queryByRole('textbox', { name: /your own answer/i })).toBeNull();
+    // The optional note to the coordinator stays: it rides after the outcome, which the gate reads before the join.
+    expect(screen.getByRole('textbox', { name: /note to the coordinator/i })).toBeTruthy();
+    fireEvent.click(screen.getByRole('radio', { name: 'changes' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Mark done' }));
+    await waitFor(() => expect(onTick).toHaveBeenCalledWith('changes'));
+  });
+
+  it('an ordinary decide item, and one from a server that sends no `approvalGate`, keep "Your own answer"', () => {
+    show(itemView({ kind: 'decide', options: ['Library first', 'Keep the order'] }));
+    expect(screen.getByRole('radio', { name: 'Your own answer' })).toBeTruthy();
   });
 
   it('the Decide panel posts the chosen option', async () => {

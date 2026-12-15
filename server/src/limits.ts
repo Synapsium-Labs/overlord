@@ -250,6 +250,10 @@ export function laneFactsOf(a: AccountDef, limits: Record<string, AccountLimits>
   return {
     anthropic: a.telemetry === 'anthropic', seven: sevenOf(limits[a.id]), share: shareFor(shares, a.id),
     fableBilling: a.fableBilling ?? 'unset', continuity: a.continuity !== null ? 'recorded' : 'none',
+    // D-9706: only a Codex lane has a model class registry, and it lives on the fleet box, which these paths do not read: a
+    // Fable question about a Codex lane is unmeasured here rather than guessed (ccd, the authority, measures it at every
+    // placement), and every other lane has no registry to pin a Fable model, which is a fact (`none`), as in ccd.
+    fableModel: a.telemetry === 'codex' ? 'unread' : 'none',
   };
 }
 
@@ -400,7 +404,8 @@ export function projectHome(
   // is the twin; `projected-home.test.ts` drives both over one fixture table.
   const able = cls === 'default' ? eligible : eligible.filter((a) =>
     // `anthropic` is `telemetry === 'anthropic'`: an `openrouter` lane and a `none` compatible lane (D-5521)
-    // are not Anthropic backends, so `fable` is `unservable` (`backend`) there.
+    // are not Anthropic backends. `fable` there is unmeasured on this side (D-9706: no registry read), so the
+    // lane stays a candidate, as every unmeasured lane does; ccd's placement decides it from the lane's registry (D-9705).
     // A project side asks as `other`, byte for byte as before; a set side asks as `set-side` (the Overlord's arms).
     serviceability(cls, laneFactsOf(a, limits, shares), askingOf(pool), nowS)
       .kind !== 'unservable');

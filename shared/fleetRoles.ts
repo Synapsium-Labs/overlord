@@ -97,8 +97,14 @@ const WORKER_KEEPS = 'the plan path, the task and step, the failing test or comm
 const compactText = (label: string, keeps: string): string => `Compaction instructions (${label}): keep, verbatim, ${keeps}. ${COMPACT_DROP} ${COMPACT_TEXT_END}`;
 /** `plain`'s text, which `auditor` and `replay` reuse. */
 const PLAIN_COMPACT = compactText('plain', 'every id, path and sha you were given, and every instruction the operator gave, in its words');
-/** Every short-lived role's profile: auto memory off and nothing else (H14). */
-const MEMORY_OFF: LaunchProfile = { env: {}, settings: {}, autoMemory: 'off', compaction: null, surface: null };
+/** File checkpointing off (D-9720), for every role nobody types into. Claude Code writes a `file-history-snapshot` record at
+ *  each prompt carrying the session's whole tracked-file map, so a long-lived session's transcript grew without bound
+ *  (measured: 2.19 GB in one transcript, 3,983 snapshots of about 278 KB), and every resume reads it back and every swap
+ *  carries it. Its only use is `/rewind`, which no fleet session is given; ccrc reads no file history. `plain` keeps it,
+ *  for an operator's own session; the Overlord and the research body edit nothing, so their rows stay as they are. */
+const CHECKPOINTS_OFF = { CLAUDE_CODE_DISABLE_FILE_CHECKPOINTING: '1' } as const;
+/** Every short-lived role's profile: auto memory off and file checkpointing off (H14, D-9720). */
+const MEMORY_OFF: LaunchProfile = { env: CHECKPOINTS_OFF, settings: {}, autoMemory: 'off', compaction: null, surface: null };
 /** The Overlord's surface (spec §3.6 H1, W0-15 to W0-19, the W0 results' proposals 1, 3 and 5): its doors' tools only,
  *  every other tool denied (the cron tools included, proposal 3), one reader type on `sonnet` with one read tool (C55),
  *  the project source alone, and the staged `ccrc-overlord` skill and the constitution, linked by ccd. */
@@ -233,7 +239,7 @@ export const FLEET_ROLES: Readonly<Record<FleetRole, FleetRoleRow>> = {
   coordinator: {
     longLived: true,
     sessionRole: 'coordinator',
-    launchProfile: { env: {}, settings: {}, autoMemory: 'off', compaction: LONG_LIVED_COMPACTION, surface: null },
+    launchProfile: { env: CHECKPOINTS_OFF, settings: {}, autoMemory: 'off', compaction: LONG_LIVED_COMPACTION, surface: null },
     cardRenderer: 'coordinator',
     // Coordinator unattended work M2-2 (spec §11.4): the act it was about to take and its ready steps survive a compaction, and
     // it takes that act next. In this argument, never in `COORDINATOR_KEEPS`, which the Overlord's text builds from too.

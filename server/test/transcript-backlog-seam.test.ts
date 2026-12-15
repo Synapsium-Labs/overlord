@@ -57,7 +57,9 @@ describe('the backlog seam: a record start', () => {
     expect(b.offset).toBe(Buffer.byteLength(whole));
   });
 
-  it('a window read that succeeds with fewer bytes than it asked for is unreadable, never a short window', async () => {
+  // The pinned behaviour of this case changed (the plan rules it): a short read used to answer an unreadable backlog; it now
+  // falls back to main's decoded read exactly as an unreadable byte read does, so the file's content still shows.
+  it('a window read that succeeds with fewer bytes than it asked for falls back to main\'s read, never a short window', async () => {
     const file = tmpFile();
     writeFileSync(file, userLine('u1', 'one') + userLine('u2', 'two'));
     const size = statSync(file).size;
@@ -65,7 +67,9 @@ describe('the backlog seam: a record start', () => {
       const r = await localIO.readFileFromBytesMeasured(p, o, n);
       return r.ok ? { ...r, bytes: r.bytes.slice(1) } : r;
     } };
-    expect(await readBacklog(io, file, 50)).toEqual({ events: [], offset: size, missing: false, measured: false, scanEnd: size });
+    const b = await readBacklog(io, file, 50);
+    expect(b.events.map(textOf)).toEqual(['one', 'two']);
+    expect(b).toEqual({ events: b.events, offset: size, missing: false, measured: true, scanEnd: 0 });
   });
 
   it('a file that is one unterminated line answers no event at offset 0', async () => {

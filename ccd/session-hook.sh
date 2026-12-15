@@ -159,7 +159,7 @@ _hook_net_bound() {   # <max ms> -> NET_LEFT_MS, and NET_B (seconds, for `_hook_
 # Claude Code reads a hook's stdout as a PER-EVENT CONTRACT — on SessionStart it
 # is context to inject, on PreToolUse it is a permission decision OR context
 # (`additionalContext`) for the call that proceeds — and those two events are
-# the only ones this file prints on, save the roster card's wake arm (R-5a, D-8201: one UserPromptSubmit envelope, `additionalContext`, from its own site in the tail) and PreCompact's one print: history's steer print, or the refusal arm's block decision (Overlord C39), never both, and a typed /model's block answer on UserPromptSubmit in a session with a door (Overlord W1 door process B2), printed from its own arm, which then exits. Until D-1613 there was one printf and the
+# the only ones this file prints on, save the closing-question nudge's one Stop block (D-9721, `_hook_ask_nudge`, a fleet coordinator's or child's main-thread Stop), the roster card's wake arm (R-5a, D-8201: one UserPromptSubmit envelope, `additionalContext`, from its own site in the tail) and PreCompact's one print: history's steer print, or the refusal arm's block decision (Overlord C39), never both, and a typed /model's block answer on UserPromptSubmit in a session with a door (Overlord W1 door process B2), printed from its own arm, which then exits. Until D-1613 there was one printf and the
 # rule was "the card, and nothing else, ever"; now there are three builders,
 # each naming its own `hookEventName`, which is what stops a card being
 # delivered as a decision or the other way round. A card that leaked onto
@@ -3541,6 +3541,33 @@ _hook_turn_end_read() {   # -> TET_BODY, TET_KEY, tet_tools, tet_plumb, tet_cut,
   k=${out#*\"word\":\"} tet_word=${k%%\"*}
   return 0
 }
+# THE CLOSING-QUESTION NUDGE (D-9721). At a MAIN-thread `Stop` of a fleet coordinator, worker or reviewer (the registry's
+# `profile` word), with no door (the Overlord has its own reply arm) and a row that stands, and not already continuing from a
+# Stop block (`stop_hook_active`): a turn whose closing paragraph ends with a question, and that neither raised an item nor
+# sent mail (`turn_close_ask`, ccd/lib/transcript.jq), left that question in a pane nobody reads (measured on one fleet: 53
+# such turns, 85 idle hours). The arm then prints ONE Stop block, and Claude Code continues the turn with its reason: raise it
+# as a Waiting-on-you item, or mail it to a peer (a coordinator), or mail it to the coordinator (a child). The read is the
+# turn-end arm's: `tail -c REPLY_READ_MAX_BYTES`, each step bounded by REPORT_TIMEOUT_S. `$REG/ask-nudge-off` turns the arm off
+# (no writer in the tree). Fail-open: a read that fails or passes its deadline, or any word but `ask`, prints nothing.
+_hook_ask_nudge() {   # 0 on every path; prints at most one Stop block
+  local p="" a="" tp="" w="" r=""
+  [[ "$event" == Stop && -z "$paid" && -z "${CCRC_DOOR_NONCE_SHA256-}" && "$id" =~ ^[A-Za-z0-9_-]+$ && -f "$REG/$id.generation" ]] || return 0
+  [[ -e "$REG/ask-nudge-off" || -L "$REG/ask-nudge-off" ]] && return 0
+  [[ -f "$REG/$id.profile" && ! -L "$REG/$id.profile" ]] && { IFS= read -r p < "$REG/$id.profile"; } 2>/dev/null
+  case "$p" in coordinator|worker|reviewer) ;; *) return 0 ;; esac
+  { IFS= read -r a; IFS= read -r tp; } < <(jq -r '(.stop_hook_active == true | tostring), (.transcript_path | strings)' <<<"$payload" 2>/dev/null)
+  [[ "$a" == false && "$tp" == /* && -f "$tp" ]] || return 0
+  w=$(_hook_timeout "$REPORT_TIMEOUT_S" tail -c "$REPLY_READ_MAX_BYTES" -- "$tp" 2>/dev/null \
+    | _hook_timeout "$REPORT_TIMEOUT_S" jq -Rsr -L "$ROSTER_CARD_LIB" 'include "transcript"; turn_close_ask(.)' 2>/dev/null) || return 0
+  [[ "$w" == ask ]] || return 0
+  if [[ "$p" == coordinator ]]; then
+    r="ccrc: this turn ends with a question, and nobody reads this pane. If it is for the operator, raise it now as a Waiting-on-you item (ccrc-api items raise <programme>, with its options and your recommendation); if it is for a peer, mail it. Then end the turn."
+  else
+    r="ccrc: this turn ends with a question, and nobody reads this pane. Mail it to your coordinator now (ccrc-api mail send), then end the turn."
+  fi
+  jq -cn --arg r "$r" '{decision: "block", reason: $r}' 2>/dev/null
+  return 0
+}
 _hook_turn_end_report() {   # 0 on every path
   local kf="$REG/$id.turnendkey"
   [[ -n "$TET_BODY$TET_KEY" ]] || return 0   # a read that failed or passed its deadline keeps its skip key and sends nothing (no skip key read: the old key stands, and the next turn-end covers the span)
@@ -6196,7 +6223,8 @@ fi
 # `ccrc quiz-record` and its script `ccrc-quiz-record` (bare, quoted, `$VAR`, after `env` and its `-u` prefixes, and by
 # path where it is run, so a `cat` or `git add` of the script's path passes; review 3254 F1). Those are the weekly
 # timer's acts, never a session's. `quiz live`, the Overlord coordinator's door, stays OPEN (the server's ownership check
-# guards it). Text that only names one is refused too, as the account arm's is. An accident guard, not a wall: `bash -c`
+# guards it). Text that only names one is refused too, as the account arm's is, unless the mask shows nothing on the line
+# runs it (`_hook_mask_clears`). An accident guard, not a wall: `bash -c`
 # with an assembled string, another interpreter or a script file runs past it. The prefilter of both branches reads
 # `quiz` followed by a blank, a stripped tab or newline (`t`, `n`) or a backslash, or `quiz-record`, never `quiz` alone,
 # so a session whose working directory or transcript path names `quiz` forks no jq on every call. Inside the program the
@@ -6764,6 +6792,45 @@ _hook_deny_text() {   # <file> -> APF_DENY (its text up to the first NUL; empty 
   (( ${#t} <= APF_DENY_BYTES )) && APF_DENY=$t
   return 0
 }
+# A WORD NAMED IS NOT A WORD RUN (hook-pattern-false-refusals). The program above refuses on words anywhere in a Bash
+# command, so a commit message, a grep pattern or a mail body in a heredoc that only names a verb was refused as if it
+# ran it. When it would refuse, `_hook_mask_clears` asks `ccrc test --mask-shell` (ccd/ccrc-test's THE MASK: its
+# reader of commands and heredoc bodies, which the test arm's classifier reads with too, and two word lexers of its
+# own, `_targs` for quoted arguments and `_texpands` for expansions; the prune row below keeps its own model of a
+# heredoc) for the command with those regions turned to `_`, and asks the SAME program again of that: no second matcher, only less text. The mask is
+# all or nothing: one shell, `eval`, `xargs`, prefix runner, interpreter, `sed`, `awk`, backquote or substitution it
+# cannot follow anywhere on the line, and nothing is masked. It fails closed every way: no `ccrc` on PATH, no answer
+# within the bound (five seconds; with no pane, a forked job, the `timeout` is found here, and with none nothing is
+# asked), an answer that is not the command with only characters turned to `_` (checked here, character by
+# character, so the reader can hide and never add), or any verdict from the second reading keeps the first. Two rows
+# keep their own reading and are never relaxed here, each read on the command with quotes, backslashes, `$` and
+# newlines removed, as their rows read a split spelling (review 5938 F6): a command that names the approval surface
+# (`approval` anywhere, case ignored), whose row refuses a name in prose by design, and one that names `prune` and
+# `worktree`, whose row has its own text model with pinned refusals of its own (review 1493). Only the Bash tool's
+# command is masked; every other tool's input is read as before.
+_hook_mask_clears() {   # -> 0 when the command, its inert regions masked, names nothing the program refuses
+  local cmd m p2 v bare tmo="${hooktmo:-}" b
+  command -v ccrc >/dev/null 2>&1 || return 1
+  if [[ -z "$tmo" ]]; then   # no pane (a forked job): the bound is found here, and with no `timeout` nothing is asked
+    for b in timeout gtimeout; do command -v "$b" >/dev/null 2>&1 && { tmo=$b; break; }; done
+    [[ -n "$tmo" ]] || return 1
+  fi
+  cmd=$(jq -r '(.tool_input.command // "" | strings) + "."' <<<"$payload" 2>/dev/null) || return 1
+  cmd=${cmd%.}
+  [[ -n "$cmd" ]] || return 1
+  bare=${cmd//[\'\"\\\$$'\n']/}
+  [[ "${bare,,}" != *approval* ]] || return 1
+  [[ "$bare" != *prune* || "$bare" != *worktree* ]] || return 1
+  m=$({ "$tmo" 5 ccrc test --mask-shell -- "$cmd" 2>/dev/null && printf .; }) || return 1
+  m=${m%.}
+  [[ -n "$m" ]] || return 1
+  p2=$(jq -c '(.tool_input.command | explode) as $a | ($m | explode) as $b
+    | if ($a | length) == ($b | length) and all(range(0; $a | length); $a[.] == $b[.] or $b[.] == 95)
+      then .tool_input.command = $m else empty end' --arg m "$m" <<<"$payload" 2>/dev/null) || return 1
+  [[ -n "$p2" ]] || return 1
+  v=$(jq -r --arg q "'" --arg mode "$amode" "${adeny[@]}" "$APPROVAL_FORBIDDEN_JQ" <<<"$p2" 2>/dev/null) || return 1
+  [[ -z "$v" ]]
+}
 if [[ -n "$apf" ]]; then
   case "${tool:-}" in
     Bash|Write|Edit|MultiEdit|NotebookEdit|Read|Grep|Glob)
@@ -6773,6 +6840,7 @@ if [[ -n "$apf" ]]; then
         [[ -n "$APF_DENY" ]] && adeny=(--arg deny "$APF_DENY")
       fi
       afw=$(jq -r --arg q "'" --arg mode "$amode" "${adeny[@]}" "$APPROVAL_FORBIDDEN_JQ" <<<"$payload" 2>/dev/null) || afw=""
+      [[ -n "$afw" && "${tool:-}" == Bash ]] && _hook_mask_clears && afw=""
       areason=""
       case "$afw" in
         verb$'\t'*)
@@ -6785,13 +6853,13 @@ if [[ -n "$apf" ]]; then
           areason+=" Carry on with your task; a prompt you raise reaches them by itself." ;;
         account$'\t'*)
           _hook_names
-          areason="ccrc: this call is $(_hook_named "${afw#*$'\t'}"): an account-management act no fleet session runs, in any form (CLAUDE.md's SAFETY section; spec 2026-10-18 §3.1; D-6202). Adding, signing in, checking, enabling, disabling or removing a fleet account, and reading its secrets, are the operator's, from the PWA's Accounts screen or their own shell. Switching accounts is never refused: \`$HN_CCD swap-self <lane>\`, \`$HN_CCD prefer\` and \`$HN_CCD swap\` stay open. Text that only names it is refused too; reword it or write it through a file (\`git commit -F <file>\`, \`gh pr create --body-file <file>\`)." ;;
+          areason="ccrc: this call is $(_hook_named "${afw#*$'\t'}"): an account-management act no fleet session runs, in any form (CLAUDE.md's SAFETY section; spec 2026-10-18 §3.1; D-6202). Adding, signing in, checking, enabling, disabling or removing a fleet account, and reading its secrets, are the operator's, from the PWA's Accounts screen or their own shell. Switching accounts is never refused: \`$HN_CCD swap-self <lane>\`, \`$HN_CCD prefer\` and \`$HN_CCD swap\` stay open. Text that only names it is refused too, unless the hook can show nothing on the line runs it (a quoted literal, a quoted heredoc); reword it or write it through a file (\`git commit -F <file>\`, \`gh pr create --body-file <file>\`)." ;;
         quiz$'\t'*)
           _hook_names
-          areason="ccrc: this call runs \`$(_hook_named "${afw#*$'\t'}")\`: the replay quiz's record, confirmation and status are the weekly timer's acts (\`ccd-quiz-weekly.timer\`), never a session's, in any form (the operator's ruling of 2026-11-22; review 3232 F1). A session reads the quiz on the Shadow lanes card; the Overlord coordinator's Live (\`$HN_API quiz live\`) stays open. Text that only names it is refused too; reword it or write it through a file (\`git commit -F <file>\`)." ;;
+          areason="ccrc: this call runs \`$(_hook_named "${afw#*$'\t'}")\`: the replay quiz's record, confirmation and status are the weekly timer's acts (\`ccd-quiz-weekly.timer\`), never a session's, in any form (the operator's ruling of 2026-11-22; review 3232 F1). A session reads the quiz on the Shadow lanes card; the Overlord coordinator's Live (\`$HN_API quiz live\`) stays open. Text that only names it is refused too, unless the hook can show nothing on the line runs it (a quoted literal, a quoted heredoc); reword it or write it through a file (\`git commit -F <file>\`)." ;;
         gateway$'\t'*)
           _hook_names
-          areason="ccrc: this call runs \`$HN_API gateway\`: the credential gateway's rows are called only by ccrc's own tool server, which sends this launch's credential (Kit W4). A session uses a gateway service through that server's tools (\`mcp__plugin_ccrc_ccrc__…\`), never through its shell. An accident guard, as the launch credential itself is. Text that only names it is refused too; reword it or write it through a file (\`git commit -F <file>\`)." ;;
+          areason="ccrc: this call runs \`$HN_API gateway\`: the credential gateway's rows are called only by ccrc's own tool server, which sends this launch's credential (Kit W4). A session uses a gateway service through that server's tools (\`mcp__plugin_ccrc_ccrc__…\`), never through its shell. An accident guard, as the launch credential itself is. Text that only names it is refused too, unless the hook can show nothing on the line runs it (a quoted literal, a quoted heredoc); reword it or write it through a file (\`git commit -F <file>\`)." ;;
         prune$'\t'*)
           areason="ccrc: this call runs \`git worktree prune\`, which deletes git's records of every gone worktree of the repository at once, and ccd's cleanup reads those records: one prune holds the cleanup of every lane on this box (the cleanup un-wedge spec, section 5)."
           areason+=" To remove one stale record, use \`git -C <main> worktree remove <path>\`; a dry run (\`-n\`) is allowed."
@@ -7679,6 +7747,7 @@ if [[ "$event" == PermissionRequest && -n "$apr" ]]; then _hook_approval_wait ||
 _hook_start_loads || true
 _hook_reply_report || true   # the reply report (Overlord W1 chat, PR B), defined beside the door's sender above
 _hook_turn_end_report || true   # the turn-end report (collaboration G), read before the done marker above; a child's only, as the reply is a non-child's
+_hook_ask_nudge || true   # the closing-question nudge (D-9721): a fleet coordinator's or child's main-thread Stop, its one Stop block
 # The two compaction arms run LAST, after the `working`/`done` stamp is on
 # disk: each calls the helper under one locally resolved deadline, and the
 # state write must never wait on either. Nothing below prints except one PreCompact payload: the refusal arm's block decision (`_hook_compact_refuse`, dark until the route says refuse; Overlord C39),
