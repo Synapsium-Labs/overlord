@@ -15,7 +15,10 @@
 //   before (sessionHost.ts's failure contract).
 // - `renewOwed`: the try a `clearing` generation still owes a `renew` call for, from the calls the lane claimed: at most one
 //   call per (generation, try), so a retry or a restart never starts a second fresh conversation for one try.
-// - `actsOfStep`: which of a written step's machine actions the lane acts on, and the degraded item's reason. Holding and
+// - `actsOfStep`: which of a written step's machine actions the lane acts on, and the degraded item's reason.
+// - D-9771, a degrade's report: the session is told once a generation (`degradeNotice`), and the operator's item waits for a
+//   run of degrades with no conversation proven between (`degradeStreakOf`, `degradeItemOwed`), one item a run
+//   (`degradeItemStands`), settled when a later renewal of the session proves its conversation (`degradedItemsToSettle`). Holding and
 //   releasing deliveries need no act (the mail gate reads `state`); the probe schedule opens rounds itself; a mint ends and
 //   mints; and `renew` is owed by `renewOwed`, never run straight off a step, so a retry waits for the next pass and its
 //   receipt read.
@@ -272,8 +275,9 @@ export type RenewalAct =
   | { readonly kind: 'raise-item'; readonly why: string; readonly about?: ItemAbout; readonly refused?: true; readonly standing?: true;
       readonly after?: KillAfter }
   | { readonly kind: 'set-hold-off' }
-  // Wave 356: a late proof settles the stay's renewal item while it is open (`itemsToSettle`), with the proof in words.
-  | { readonly kind: 'settle-item'; readonly why: string }
+  // Wave 356: a late proof settles the stay's renewal item while it is open (`itemsToSettle`), with the proof in words. D-9771:
+  // a passed probe round settles too (`quiet`: most renewals settle nothing, so an empty settle is not logged).
+  | { readonly kind: 'settle-item'; readonly why: string; readonly quiet?: true }
   | { readonly kind: 'spot-probe' }
   // The start probe race (wave 350): a start round still unanswered a lane period after it opened (`startNoticeOf`), announced
   // by the spot round's notice, once a round. The renewing gate lets it through in `probing` (`renewalHoldsMail`).
@@ -404,6 +408,7 @@ export function actsOfStep(actions: readonly GenAction[], from: GenerationState,
     if (a === 'assemble-checkpoint' || a === 'ask-handover' || a === 'renudge-card' || a === 'set-hold-off' || a === 'resume-work') out.push({ kind: a });
     else if (a === 'raise-item') out.push(raiseOf(degradeWhy(from, event, about), about, event.kind === 'refused-before-call' && event.lasting));
     else if (a === 'settle-item' && event.kind === 'late-proof') out.push({ kind: 'settle-item', why: lateProofWords(event.readAt, event.passedAt) });
+    else if (a === 'settle-item' && event.kind === 'probes') out.push({ kind: 'settle-item', why: RENEWED_PROOF_WORDS, quiet: true });
   }
   if (actions.includes('raise-item') && !actions.includes('set-hold-off')) out.push({ kind: 'set-hold-off' });
   return out;
@@ -548,16 +553,27 @@ interface RenewalItemWords {
   readonly degraded?: string;
   readonly killed?: { readonly after: Readonly<Record<KillAfter, string>>; readonly how: readonly string[] };
 }
-export type RenewalItemHome = RenewalItemWords & (
+/** `raiseAfter` (D-9771): how many stays in `degraded` in a row, with no conversation of the session proven between
+ *  (`degradeStreakOf`), a plain degrade waits for before its item is raised (`degradeItemOwed`). */
+export type RenewalItemHome = RenewalItemWords & { readonly raiseAfter: number } & (
   | { readonly kind: 'claimed-programme'; readonly soonLabel: string }
   | { readonly kind: 'programme'; readonly programme: string; readonly soonLabel: string | null });
+/** D-9771: how many stays in `degraded` in a row, with no conversation of the session proven between, before a coordinator's
+ *  degraded renewal becomes the operator's item. One degrade is told to the session only (`degradeNotice`): on one fleet, 35
+ *  of 207 operator items in a week were single degrades whose item said nothing else was needed. A degrade sets the 10-minute
+ *  hold-off (`HOLD_OFF_MS`), so three in a row is a renewal that failed again on at least two later tries. */
+export const DEGRADE_ITEM_AFTER = 3;
+
 /** The hold-off a degrade sets, in the item's words: the permit refuses every due inside it, the operator's Renew now included. */
 const HOLD_OFF_WORDS = `${HOLD_OFF_MS / 60_000} minutes`;
 export const RENEWAL_ITEM_HOME: Readonly<Record<FleetRole, RenewalItemHome | null>> = {
-  coordinator: { kind: 'claimed-programme', soonLabel: RENEWAL_ITEM_SOON_LABEL,
-    how: ['Open the session and check that it is working.', 'Nothing else is needed while it works: its next hard trigger renews it again.'] },
-  // The Overlord's `degraded` is the chat rung (§3.3.11, the ladder reads it as standing): no holds and no acts.
-  overlord: { kind: 'programme', programme: OVERLORD_ITEM_PROGRAMME, soonLabel: null,
+  // D-9771: a coordinator's degrade is told to the session itself, and its item waits for `DEGRADE_ITEM_AFTER` in a row.
+  coordinator: { kind: 'claimed-programme', soonLabel: RENEWAL_ITEM_SOON_LABEL, raiseAfter: DEGRADE_ITEM_AFTER,
+    how: ['Open the session and check that it is working: its renewals keep degrading, and it was told of each degraded generation.',
+      'The server closes this item itself once a renewal of the session proves its fresh conversation.'] },
+  // The Overlord's `degraded` is the chat rung (§3.3.11, the ladder reads it as standing): no holds and no acts. Its item is
+  // raised at the first degrade (`raiseAfter: 1`, D-9771): a refusal's remedy is the operator's (its account set, its class).
+  overlord: { kind: 'programme', programme: OVERLORD_ITEM_PROGRAMME, soonLabel: null, raiseAfter: 1,
     degraded: 'The Overlord is degraded to the chat rung: it holds nothing and takes no acts until it renews.',
     how: ['Read the reason above: it names what stopped the renewal.',
       `Use Renew now from its session menu to try again. A Renew now within ${HOLD_OFF_WORDS} of this item waits until that hold-off ends. Its next hard trigger renews it too.`],
@@ -703,9 +719,10 @@ export function isDegradedRenewalItem(i: {
   return i.origin === 'ccrc' && i.kind === 'do' && i.action === null && i.soonLabel === RENEWAL_ITEM_SOON_LABEL && i.raisedBy !== '';
 }
 
-/** Where a degraded generation's item stands, as the lane read it: one stands (`renewalItemStanding`), none does on a
- *  programme it claims, or no programme to raise one on (another role, or none claimed or readable). */
-export type ItemStanding = 'stands' | 'none' | 'no-programme';
+/** Where a degraded generation's item stands, as the lane read it: one stands (`degradeItemStands`), none does on a
+ *  programme it claims, no programme to raise one on (another role, or none claimed or readable), or none is owed yet
+ *  (`not-owed`, D-9771: the streak is short of the role's `raiseAfter`, and the stay is noted). */
+export type ItemStanding = 'stands' | 'none' | 'no-programme' | 'not-owed';
 
 /** One renewal item as the store holds it, in any state: what `renewalItemStanding` reads of it. `closedAt` is when it was
  *  closed (done, dismissed or withdrawn), or null while it waits. */
@@ -729,6 +746,81 @@ export function renewalItemStanding(items: readonly RenewalItemRead[], prefix: s
     && (i.raisedAt >= stay || OPEN_ITEM_STATES.includes(i.state) || (i.closedAt !== null && i.closedAt >= stay)));
 }
 
+/** The start of every renewal item's title of one session, whatever its generation and kind (D-9771): the session's items are
+ *  read with it, so one item stands for a run of degrades across generations. */
+export const renewalSessionPrefix = (sessionId: string): string => `Renewal of ${sessionId} (generation `;
+
+/** Is this one of the session's degrade items (D-9771): a degrade's prefix for the generation its title names, a degrade after
+ *  exit 6 (`UNIT_STOPPED_TAIL`) included, since it reports the degrade too; never exit 6's own item (`stopped its unit`), which
+ *  reports no degrade (`renewalItemKindOf`). */
+function isDegradeTitle(sessionId: string, title: string): boolean {
+  const n = renewalItemGenerationOf(sessionId, title);
+  return n !== null && title.startsWith(renewalItemPrefix(sessionId, n));
+}
+
+/** One stay of a generation in `degraded`, as the streak reads it (D-9771, `continuity_degrade_stays`): the generation, the
+ *  time it entered the state, and when the act noted it. */
+export interface DegradeStay { readonly genId: number; readonly stayAt: number; readonly at: number }
+/** A session's run of degrades since its last proven conversation: how many stays, and when the first was noted. */
+export interface DegradeStreak { readonly stays: number; readonly since: number }
+
+/** The session's streak (D-9771): its stays no proof has cleared (`continuityStore.ts#degradeStaysOf`), with the current stay
+ *  counted once whether or not its note was written (a note that failed never hides the degrade the act is reporting). */
+export function degradeStreakOf(rows: readonly DegradeStay[], current: DegradeStay): DegradeStreak {
+  const all = degradeStayNoted(rows, current.genId, current.stayAt) ? rows : [...rows, current];
+  return { stays: all.length, since: Math.min(...all.map((r) => r.at)) };
+}
+
+/** Is this stay noted (D-9771)? A noted stay has had its generation's notice claimed when it was the first. */
+export const degradeStayNoted = (rows: readonly DegradeStay[], genId: number, stayAt: number): boolean =>
+  rows.some((r) => r.genId === genId && r.stayAt === stayAt);
+
+/** Is the operator's item owed for this streak (D-9771)? Only once it holds the role's `raiseAfter` stays. */
+export function degradeItemOwed(raiseAfter: number, streak: DegradeStreak): boolean {
+  return streak.stays >= raiseAfter;
+}
+
+/** Does a plain degrade take the streak's rule (D-9771)? A degrade whose renewal followed exit 6 is not plain: its unit stopped,
+ *  which the operator is told at once, by its own head (`renewalItemHead`) and the per-stay rule (`renewalItemStanding`). */
+export function degradeTakesStreak(a: { readonly about?: ItemAbout; readonly after?: KillAfter }): boolean {
+  return renewalItemKindOf(a) === 'degrade' && a.about !== 'kill-failed';
+}
+
+/** Does an item stand for the session's streak (D-9771): one of its degrade items, of any generation, that is open or checking,
+ *  or that was raised or closed since the streak began (`since`), in any state? So a session has at most one open degrade item
+ *  the streak raised, and an item the operator dismissed during a run is not raised again until a proof ends the run. */
+export function degradeItemStands(items: readonly RenewalItemRead[], sessionId: string, since: number): boolean {
+  return items.some((i) => isDegradeTitle(sessionId, i.title)
+    && (OPEN_ITEM_STATES.includes(i.state) || i.raisedAt >= since || (i.closedAt !== null && i.closedAt >= since)));
+}
+
+/** Where a degraded generation's item stands for the lane's standing re-plan (D-9771), from what it read: a stay not yet noted
+ *  is owed its act (the notice a crash or a failed write lost), and then the item only when the streak owes it, there is a
+ *  programme, and none stands. */
+export function degradedItemStanding(f: { readonly noted: boolean; readonly owed: boolean; readonly program: boolean; readonly stands: boolean }): ItemStanding {
+  if (!f.noted) return 'none';
+  if (!f.owed) return 'not-owed';
+  if (!f.program) return 'no-programme';
+  return f.stands ? 'stands' : 'none';
+}
+
+/** The session's degrade items a proof settles (D-9771): `itemsToSettle` for each generation the session's items name, so a later
+ *  renewal that proves its conversation settles every open plain degrade item of the session, not only its own generation's. */
+export function degradedItemsToSettle<I extends RenewalItemRead>(items: readonly I[], sessionId: string): readonly I[] {
+  const gens = new Set(items.map((i) => renewalItemGenerationOf(sessionId, i.title)).filter((n): n is number => n !== null));
+  return [...gens].flatMap((n) => itemsToSettle(items, renewalItemPrefix(sessionId, n)));
+}
+
+/** The session's notice of a degrade (D-9771), once a generation: the subject names the generation, so one outstanding notice
+ *  never keeps the next generation's from being queued (`queueSystemMail`'s dedupe is by subject). */
+export const degradeNoticeSubject = (n: number): string => `renewal degraded (generation ${n})`;
+export function degradeNoticeBody(role: FleetRole, n: number, why: string): string {
+  return `Your renewal degraded in generation ${n}: ${why}. ${RENEWAL_MAIL_OF_ROLE[role].degraded}`;
+}
+
+/** The words a settle carries when a later renewal of the session proved its conversation (D-9771). */
+export const RENEWED_PROOF_WORDS = 'A later renewal of the session read its card and passed its probe round, so its fresh conversation is proven and it works again.';
+
 /** The words a settled renewal item carries (wave 356): what proved the generation after it degraded. */
 export function lateProofWords(readAt: number, passedAt: number): string {
   return `The server proved the session itself after the renewal degraded: its conversation read its current card by `
@@ -749,6 +841,7 @@ export function itemsToSettle<I extends RenewalItemRead>(items: readonly I[], pr
  *  lost is raised on a later pass. With no programme there is nothing to raise: the step's own item act logged that once.
  *  Marked `standing` (review 5795 N2): it does not know the cause, and no hold-off need stand, so it reads its own how lines. */
 export function standingActs(state: GenerationState, item: ItemStanding): readonly RenewalAct[] {
+  // D-9771: `none` is also a stay whose note (and so its notice) is still owed; `not-owed` plans nothing.
   return state === 'degraded' && item === 'none' ? [{ kind: 'raise-item', why: 'its renewal did not complete', standing: true }] : [];
 }
 
@@ -766,16 +859,20 @@ export const SPOT_PROBE_BODY = 'A probe round is open for you. Answer it with `c
  *  no shell, so they name its doors, as its first line does; every other role keeps the `ccrc-api` form. */
 export const OVERLORD_HANDOVER_BODY = 'Your renewal is starting. Write your handover note now with your note handover door.';
 export const OVERLORD_SPOT_PROBE_BODY = 'A probe round is open for you. Answer it with your probe door.';
-/** Each role's handover ask body and spot round body, chosen as `FIRST_PROMPT_OF_ROLE` chooses the first line. */
-export const RENEWAL_MAIL_OF_ROLE: Readonly<Record<FleetRole, { readonly handover: string; readonly spotProbe: string }>> = {
-  overlord: { handover: OVERLORD_HANDOVER_BODY, spotProbe: OVERLORD_SPOT_PROBE_BODY },
-  auditor: { handover: RENEWAL_HANDOVER_BODY, spotProbe: SPOT_PROBE_BODY },
-  replay: { handover: RENEWAL_HANDOVER_BODY, spotProbe: SPOT_PROBE_BODY },
-  researcher: { handover: RENEWAL_HANDOVER_BODY, spotProbe: SPOT_PROBE_BODY },
-  worker: { handover: RENEWAL_HANDOVER_BODY, spotProbe: SPOT_PROBE_BODY },
-  reviewer: { handover: RENEWAL_HANDOVER_BODY, spotProbe: SPOT_PROBE_BODY },
-  coordinator: { handover: COORDINATOR_HANDOVER_BODY, spotProbe: SPOT_PROBE_BODY },
-  plain: { handover: RENEWAL_HANDOVER_BODY, spotProbe: SPOT_PROBE_BODY },
+/** What a degrade notice asks of the session (D-9771): read the card and answer the probes, which proves the conversation late
+ *  and ends the degrade (wave 356). The Overlord's names its doors, as its first line does. */
+export const DEGRADED_NOTICE_ASK = 'Read your card with `ccrc-api card`, then answer your probes with `ccrc-api probe`: that proves this conversation and ends the degrade.';
+export const OVERLORD_DEGRADED_NOTICE_ASK = 'Read your card with your card door, then answer your probes with your probe door: that proves this conversation and ends the degrade.';
+/** Each role's handover ask body, spot round body and degrade notice ask, chosen as `FIRST_PROMPT_OF_ROLE` chooses the first line. */
+export const RENEWAL_MAIL_OF_ROLE: Readonly<Record<FleetRole, { readonly handover: string; readonly spotProbe: string; readonly degraded: string }>> = {
+  overlord: { handover: OVERLORD_HANDOVER_BODY, spotProbe: OVERLORD_SPOT_PROBE_BODY, degraded: OVERLORD_DEGRADED_NOTICE_ASK },
+  auditor: { handover: RENEWAL_HANDOVER_BODY, spotProbe: SPOT_PROBE_BODY, degraded: DEGRADED_NOTICE_ASK },
+  replay: { handover: RENEWAL_HANDOVER_BODY, spotProbe: SPOT_PROBE_BODY, degraded: DEGRADED_NOTICE_ASK },
+  researcher: { handover: RENEWAL_HANDOVER_BODY, spotProbe: SPOT_PROBE_BODY, degraded: DEGRADED_NOTICE_ASK },
+  worker: { handover: RENEWAL_HANDOVER_BODY, spotProbe: SPOT_PROBE_BODY, degraded: DEGRADED_NOTICE_ASK },
+  reviewer: { handover: RENEWAL_HANDOVER_BODY, spotProbe: SPOT_PROBE_BODY, degraded: DEGRADED_NOTICE_ASK },
+  coordinator: { handover: COORDINATOR_HANDOVER_BODY, spotProbe: SPOT_PROBE_BODY, degraded: DEGRADED_NOTICE_ASK },
+  plain: { handover: RENEWAL_HANDOVER_BODY, spotProbe: SPOT_PROBE_BODY, degraded: DEGRADED_NOTICE_ASK },
 };
 
 /** The states whose deliveries the mail gate holds (`renewing`): from `draining` to `probing` (A3). */
