@@ -118,9 +118,13 @@ export async function readWhole(p: string, noFollow = false): Promise<ReadResult
   }
 }
 
-/** Same cap as the server's post-downscale upload ceiling (`MAX_UPLOAD_BYTES`
- *  in server/src/server.ts) — a clip round-trips through both, so neither
- *  side should accept what the other would reject. Exported so tests assert
+/** At least the shared clip limit (`CLIP_MAX_BYTES` in shared/api.ts), which
+ *  the server's upload route enforces: a clip round-trips through both, so the
+ *  agent must be able to read back anything the server stored, and
+ *  server/test/clip-hardening.test.ts goes red when this falls below it. It
+ *  stays a constant of its own, legitimately different from the clip limit:
+ *  every base64 read the agent serves is bounded by it, not only a clip's
+ *  (desktop polish wave 246, review 6013 F1). Exported so tests assert
  *  against THIS number rather than a second copy of it; it is a property of
  *  the WS round trip (one JSON frame carrying a base64 payload), not of the
  *  file, which is why `server/src/io.ts`'s `localIO` deliberately has no
