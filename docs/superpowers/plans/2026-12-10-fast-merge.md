@@ -590,3 +590,11 @@ pull request red until each placeholder is replaced.
   re-runs main's newest deferred run once the queue is idle, up to six attempts. A re-run keeps the run's `push` event
   and head, so main-artifact.mjs's trust rule is unchanged. PR 6, which gates releases on the verdict, revisits this.
 
+- **D-9741** (`job-policy-group-members`): spec §15.1's pre-job hook judged a merge group by the one pull request its
+  queue ref names. A group's commit is built on the groups ahead of it in the queue, so it holds their pull requests
+  too. The hook now measures every member from GitHub's own records: the commits between `main` and the group's head
+  (the compare API), each mapped to its pull request by the read-only queue ref pointing at it, and then each member's
+  head repository. A commit with no queue ref or more than one, a group head that maps to another pull request, a
+  truncated or diverged compare, more than `GROUP_MEMBERS_MAX` members, or any read that fails refuses the job: the
+  hook still fails closed. Each instance has its own public address (network.tf), so the few anonymous calls a group
+  costs stay far inside the per-address limit.
