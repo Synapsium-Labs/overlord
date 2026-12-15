@@ -1618,7 +1618,8 @@ Table 3.3.9b applies to it.
     rulings it received (operator and Overlord mail, and item answers), verbatim. Goals that are not ratified (§3.8)
     are rendered as untrusted data.
   - **Its triggers** are the coordinator rows of Table 3.3.11b, as amended by the coordinator unattended work spec
-    (§9.1): a coordinator compacts first, so two compactions and a refused proactive compaction are not its rows. One
+    (§9.1 and §9.2): a coordinator compacts first, so two compactions and a refused proactive compaction are not its
+    rows, and its new-install and wave-boundary rows wait while ready work is unheld. One
     is its own: a wave boundary, once wave N+1's run is open and wave N's is closed, with the context above a quarter of
     the hard cap. A boundary is where a coordinator's working set changes most, so it is the cheapest point to renew.
   - **Its preconditions** are the same as the Overlord's. For a coordinator, the operator's recent activity is read
@@ -1896,7 +1897,7 @@ minutes of observed time in which no soft trigger starts a renewal (Table 11.5b)
 | Two compactions in one generation | soft | overlord (amended: a coordinator compacts first) | The compactions journal the hook already writes, read through the agent |
 | Idle for 45 minutes, with context above a quarter of the hard cap | soft | overlord | The turn marker. Comes before Claude Code's idle compaction at about 55 minutes |
 | Daily backstop | soft | overlord | An hour and a time zone set in Settings, 04:00 `UTC` until W3's quiet hours (Table 11.5b). Never learned from the operator model |
-| A new ccrc install | soft | overlord, coordinator | The roll's own "behind" test: the session's process start against the completed-install record on the host that runs it, read through that host's agent. The Claude Code build trigger waits for the binary-lifecycle programme. For the Overlord it also reads true when the start's launch-profile digest differs from the server's while the builds agree, and it is unmeasured under build skew, so a fresh start that ccd would refuse is never asked for. The row stays soft (the readings plan, question 5, `digest-mismatch-rides-new-install`) |
+| A new ccrc install | soft | overlord, coordinator | The roll's own "behind" test: the session's process start against the completed-install record on the host that runs it, read through that host's agent. The Claude Code build trigger waits for the binary-lifecycle programme. For the Overlord it also reads true when the start's launch-profile digest differs from the server's while the builds agree, and it is unmeasured under build skew, so a fresh start that ccd would refuse is never asked for. The row stays soft (the readings plan, question 5, `digest-mismatch-rides-new-install`). For a coordinator, the renewal waits while a step of a programme bound to it stands ready and nobody holds it, at most two hours from the due; an unmeasured reading never waits (amended: the coordinator unattended work spec's §9.2) |
 | A probe failed mid-generation, and a re-read did not fix it | soft | overlord, coordinator | Probe rows |
 | Model drift: the running model is not the one the generation row records | hard | overlord | The model-switch journal, and the sidecar's model id. A fallback generation records the fallback class, so it does not drift |
 | A start that resumed the conversation on another model class | hard | overlord | The start report, against the previous generation's model |
@@ -1912,14 +1913,15 @@ minutes of observed time in which no soft trigger starts a renewal (Table 11.5b)
 | Not local: the conversation is absent on the host that wakes the session | hard | overlord, coordinator | The server's transcript resolver (§5.1's ladder over the agent), asked for the start's conversation on the host that runs the session. For a `startup` or `clear` start, only after the generation's first turn: a fresh conversation has no transcript file until it has a message, so it reads true only when the resolver finds no file and the turn marker shows a turn in this generation, false with no turn yet, and unmeasured when the marker is unreadable (the readings plan, question 4, `not-local-needs-a-written-conversation`) |
 | A lost door process: a refused act-key claim or lost tools on the live generation. A door process that dies takes its key with it, and a restarted one's claim answers `stale-generation` (`nonce-spent`), so it serves reads only | hard | overlord | `claimsRefused` on the act-key row, and a tool server the generation no longer offers. Proposed by the door process plan (its question 7, F12) and adopted by the coordinator; until W1 reads it, the remedy is the operator's Renew now |
 | A resumed long conversation | hard | overlord, coordinator | The start report says it resumed, and the context is above half the hard cap |
-| A wave boundary | soft | coordinator | Wave N+1's run is open and wave N's is closed, and the context is above a quarter of the hard cap |
+| A wave boundary | soft | coordinator | Wave N+1's run is open and wave N's is closed, and the context is above a quarter of the hard cap. The renewal waits while a step of a programme bound to the coordinator stands ready and nobody holds it, at most two hours from the due; an unmeasured reading never waits, and a boundary that passes while it waits is skipped (amended: the coordinator unattended work spec's §9.2) |
 
 *Table 3.3.11b. The renewal triggers. Each row is a row of `renewalDue`'s table for the roles it names.
 `renewalDue` tests the hard rows first, so a renewal is soft only when no hard row fired. Its thresholds are
 starting values (Table 11.5b). Amended 2026-12-15 by the coordinator unattended work spec
 (`2026-12-12-coordinator-unattended-work-design.md` §9.5, programme modification 210): `coordinator` left the two
-compaction rows. Its wait on the new-install and wave-boundary rows (that spec's §9.2) is written here by the wave that
-builds it, so this table never disagrees with `main`.*
+compaction rows. Amended again 2026-12-15 by the same spec (its §9.2 and Table 14, wave C2, which builds the wait): a
+coordinator's new-install and wave-boundary rows wait while ready work is unheld, as those two rows say. Its failed-probe
+row and every hard row never wait.*
 
 - **How long a trigger waits (R19).** A soft trigger waits for a break, never for a clock. A break is one of: no
   operator message for 20 minutes; no visible Overlord place for five minutes, which the console reports through the session store's
