@@ -72,8 +72,9 @@ const decoder = new TextDecoder();
  * before.
  */
 export async function readBacklog(io: FleetIO, file: string, lastN: number): Promise<BacklogRead> {
-  // Reads of one window that carry two different identity tokens are not one file (review 3643 F2): the window is read
-  // once more from a fresh stat, and a second split is unmeasured, never a spliced window answered as measured.
+  // Reads of one window that carry two different identity tokens, or a token beside none, are not shown to be one file
+  // (review 3643 F2): the window is read once more from a fresh stat, and a second split is unmeasured, never a spliced
+  // window answered as measured. A window whose reads all carry none stays joined (`readWindow`).
   for (let attempt = 1; ; attempt += 1) {
     const st = await io.statMeasured(file);
     if (!st.ok) return { events: [], offset: 0, missing: true, measured: st.reason === 'absent' };
@@ -81,7 +82,7 @@ export async function readBacklog(io: FleetIO, file: string, lastN: number): Pro
     const start = Math.max(0, st.size - BACKLOG_TAIL_BYTES);
     const w = await readWindow(io, file, start, st.size);
     if (w.kind === 'decoded') return decodedBacklog(io, file, start, st.size, lastN);
-    if (w.kind === 'failed') return unreadBacklog(w.absent, st.size);
+    if (w.kind === 'absent') return unreadBacklog(true, st.size);
     if (w.kind === 'split' && attempt < 2) continue;
     if (w.kind === 'split') {
       // The offset the tailer starts at comes from a stat of the file as it stands after the split, never the first one's.
@@ -104,33 +105,38 @@ type Window =
   | { kind: 'ok'; bytes: Uint8Array; ident: string | null }
   | { kind: 'split' }
   | { kind: 'decoded' }
-  | { kind: 'failed'; absent: boolean };
+  | { kind: 'absent' };
 
 /** The window `[start, size)` as bounded byte reads of the agent link's read cap, issued together: the ranges are known
  *  once the size is, so the window costs one round trip after the stat, as main's one read did (review 3643 A5). `ident`
- *  is the one token every read carried, or `null` when any carried none. A read the byte reader could not answer
- *  (`unreadable`: an agent that predates the byte field among the causes, review 3643 F1) asks main's read (`decoded`); a
- *  read that answered fewer bytes than it was owed is unreadable. */
+ *  is the one token every read carried, or `null` when NO read carried one (an older agent, or a filesystem with no birth
+ *  time). A read the byte reader could not answer (`unreadable`: an agent that predates the byte field among the causes,
+ *  review 3643 F1) asks main's read (`decoded`), and so does a read that answered fewer bytes than its range: the file
+ *  shrank after the server's stat (the local adapter answers that short too, or `unreadable` when the shrink falls after
+ *  its own path stat), so both adapters fall back alike. Reads that do not all agree on the file are a `split`: two different tokens, or one read
+ *  that carried a token beside one that carried none (a tokenless read cannot be shown to be the same file, so a window
+ *  read across a replacement of the file is never joined). */
 async function readWindow(io: FleetIO, file: string, start: number, size: number): Promise<Window> {
   const ranges: Array<[number, number]> = [];
   for (let at = start; at < size; at += READ_FROM_MAX_BYTES) ranges.push([at, Math.min(READ_FROM_MAX_BYTES, size - at)]);
   const answers = await Promise.all(ranges.map(([at, want]) => io.readFileFromBytesMeasured(file, at, want)));
-  if (answers.some((r) => !r.ok && r.reason === 'absent')) return { kind: 'failed', absent: true };
-  if (answers.some((r) => !r.ok)) return { kind: 'decoded' };
+  if (answers.some((r) => !r.ok && r.reason === 'absent')) return { kind: 'absent' };
   const bytes = new Uint8Array(size - start);
   const tokens = new Set<string>();
   let unmarked = false;
   for (const [n, r] of answers.entries()) {
-    if (!r.ok || r.bytes.length !== ranges[n]![1]) return { kind: 'failed', absent: false };
+    // Any other unreadable read, and a short one, ask main's read (the absent answers were taken above).
+    if (!r.ok || r.bytes.length !== ranges[n]![1]) return { kind: 'decoded' };
     bytes.set(r.bytes, ranges[n]![0] - start);
     if (r.ident === undefined) unmarked = true;
     else tokens.add(r.ident);
   }
-  if (tokens.size > 1) return { kind: 'split' };
-  return { kind: 'ok', bytes, ident: unmarked || tokens.size === 0 ? null : [...tokens][0]! };
+  if (tokens.size > 1 || (tokens.size > 0 && unmarked)) return { kind: 'split' };
+  return { kind: 'ok', bytes, ident: tokens.size === 0 ? null : [...tokens][0]! };
 }
 
-/** Main's backlog, for a window the byte reader could not answer (review 3643 F1): one decoded read from `start`, framed as
+/** Main's backlog, for a window the byte reader could not answer (review 3643 F1) or answered short (the file shrank
+ *  between the server's stat and the agent's open): one decoded read from `start`, framed as
  *  main frames it (the last `lastN` events of the whole lines after the partial head, the offset the read's size), and
  *  no paging. Its own failure is the window's: a file that really is unreadable stays unreadable. */
 async function decodedBacklog(io: FleetIO, file: string, start: number, size: number, lastN: number): Promise<BacklogRead> {
@@ -202,16 +208,22 @@ const NL = 0x0a;
 
 /**
  * Tails a transcript JSONL file from a byte offset.
- * Events: ('events', ChatEvent[], newOffset) on appended complete lines;
+ * Events: ('events', ChatEvent[], wholeLinesEnd) on appended complete lines;
  * ('helpers', HelperFact[]) on appended complete lines that carry an Agent launch result or a task notification, the
  * tailer's second output for the Helpers section (session helpers H1b, D-8862), emitted before that chunk's events;
  * ('rotated') then self-stop when the file shrinks (truncation/rotation).
  * Mechanics: delegates the raw byte-level watch to `io.tailFile`; this class
  * owns line-framing (partial trailing lines held in a carry buffer until the
  * closing newline arrives) and offset bookkeeping for its own public API.
+ *
+ * Two byte positions in the file, both counted in BYTES, never in characters:
+ *   - `receivedEnd` — just past the last byte the tailer has RECEIVED, the bytes held in `carry` included. It starts at
+ *     the `fromOffset` the caller gave and grows by every chunk's byte length.
+ *   - `wholeLinesEnd` — the end of the last whole line (just past its newline): `receivedEnd` less the bytes still held in
+ *     `carry`. This is the offset an `events` frame reports, so a client that resumes there receives the held line whole.
  */
 export class TranscriptTailer extends EventEmitter {
-  private offset: number;
+  private receivedEnd: number;
   private carry: Buffer = Buffer.alloc(0);
   private stopped = false;
   private closeFn: (() => void) | null = null;
@@ -222,31 +234,31 @@ export class TranscriptTailer extends EventEmitter {
     fromOffset: number,
   ) {
     super();
-    this.offset = fromOffset;
+    this.receivedEnd = fromOffset;
   }
 
-  override emit(event: 'events', events: ChatEvent[], newOffset: number): boolean;
+  override emit(event: 'events', events: ChatEvent[], wholeLinesEnd: number): boolean;
   override emit(event: 'helpers', facts: HelperFact[]): boolean;
   override emit(event: 'rotated'): boolean;
   override emit(event: string, ...args: unknown[]): boolean {
     return super.emit(event, ...args);
   }
 
-  override on(event: 'events', listener: (events: ChatEvent[], newOffset: number) => void): this;
+  override on(event: 'events', listener: (events: ChatEvent[], wholeLinesEnd: number) => void): this;
   override on(event: 'helpers', listener: (facts: HelperFact[]) => void): this;
   override on(event: 'rotated', listener: () => void): this;
   override on(event: string, listener: (...args: any[]) => void): this {
     return super.on(event, listener);
   }
 
-  override once(event: 'events', listener: (events: ChatEvent[], newOffset: number) => void): this;
+  override once(event: 'events', listener: (events: ChatEvent[], wholeLinesEnd: number) => void): this;
   override once(event: 'helpers', listener: (facts: HelperFact[]) => void): this;
   override once(event: 'rotated', listener: () => void): this;
   override once(event: string, listener: (...args: any[]) => void): this {
     return super.once(event, listener);
   }
 
-  override off(event: 'events', listener: (events: ChatEvent[], newOffset: number) => void): this;
+  override off(event: 'events', listener: (events: ChatEvent[], wholeLinesEnd: number) => void): this;
   override off(event: 'helpers', listener: (facts: HelperFact[]) => void): this;
   override off(event: 'rotated', listener: () => void): this;
   override off(event: string, listener: (...args: any[]) => void): this {
@@ -256,7 +268,7 @@ export class TranscriptTailer extends EventEmitter {
   start(): void {
     if (this.stopped) return;
     void this.io
-      .tailFile(this.file, this.offset, (chunk) => this.onChunk(chunk), (size) => this.onReset(size))
+      .tailFile(this.file, this.receivedEnd, (chunk) => this.onChunk(chunk), (size) => this.onReset(size))
       .then((close) => {
         if (this.stopped) close();
         else this.closeFn = close;
@@ -271,7 +283,7 @@ export class TranscriptTailer extends EventEmitter {
 
   private onChunk(chunk: Buffer): void {
     if (this.stopped) return;
-    this.offset += chunk.byteLength;
+    this.receivedEnd += chunk.byteLength;
     const buf = this.carry.byteLength > 0 ? Buffer.concat([this.carry, chunk]) : chunk;
     const nl = buf.lastIndexOf(NL);
     if (nl === -1) {
@@ -289,7 +301,8 @@ export class TranscriptTailer extends EventEmitter {
     const events = lines.flatMap(parseTranscriptLine);
     // The offset a client resumes at is the end of the last whole line, never inside the line held in the carry, so a
     // resume delivers that line whole (review 3643 A2; the backlog's offset keeps the same rule, wave 171).
-    if (events.length > 0) this.emit('events', events, this.offset - this.carry.byteLength);
+    const wholeLinesEnd = this.receivedEnd - this.carry.byteLength;
+    if (events.length > 0) this.emit('events', events, wholeLinesEnd);
   }
 
   private onReset(_size: number): void {

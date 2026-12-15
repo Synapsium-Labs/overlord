@@ -113,6 +113,27 @@ describe('the offset an events frame reports is the end of its last whole line (
     expect(t.out).toEqual([{ uuids: ['u1'], offset: Buffer.byteLength(u0 + u1) }]);
   });
 
+  // Characterization: green on the old code, whose emitted offset was already counted in bytes. Its proof is the mutation
+  // that counts the whole lines' decoded characters instead, which this fixture tells apart (the lines hold emoji and CJK).
+  it('multibyte whole lines and a held line cut inside a character: the offset is the BYTE length of the whole lines', { timeout: 10_000 }, async () => {
+    const file = tmpFile();
+    const u0 = userLine('u0', 'zero');
+    writeFileSync(file, u0);
+    const t = frames(file, Buffer.byteLength(u0));
+    tailers.push(t);
+    await settle();
+    const whole = userLine('u1', 'café \u{1F600} 日本語 ✓');
+    const held = Buffer.from(userLine('held', '日本語'));
+    // Hold the first CJK character whole and one byte of the second one's three: the appended part ends inside a character,
+    // and the held bytes themselves hold a multibyte character, so counting them in characters is also told apart.
+    const cutAt = held.indexOf(Buffer.from('日')) + 3 + 1;
+    appendFileSync(file, Buffer.concat([Buffer.from(whole), held.subarray(0, cutAt)]));
+    await settle(1500);
+    expect(Buffer.byteLength(whole)).not.toBe(whole.length);
+    expect(t.out).toEqual([{ uuids: ['u1'], offset: Buffer.byteLength(u0 + whole) }]);
+    expect(t.out[0]!.offset).not.toBe((u0 + whole).length);
+  });
+
   /** A client that saw the first tailer's frame reconnects with that frame's offset; the line held across it lands after. */
   const resumeAcross = async (heldPart: string, rest: string): Promise<string[]> => {
     const file = tmpFile();

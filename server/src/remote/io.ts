@@ -145,8 +145,12 @@ export function createIo(client: FleetClient): FleetIO {
 
     /** The `readFrom` op's BYTE reader — the sibling of `readFileFromMeasured`
      *  above, and the only one that wants bytes. It asks with `maxBytes` and
-     *  trusts `dataB64` ALONE: an agent that predates the field ignores
-     *  `maxBytes` and answers decoded `data`, and text is not bytes — a split
+     *  `bytesOnly: true`, so an agent that knows the flag answers `dataB64`
+     *  with no decoded `data` and the bytes cross the link once. This reader
+     *  trusts `dataB64` ALONE, so an agent that knows `maxBytes` but predates
+     *  the flag ignores the flag, answers both fields, and is read the same.
+     *  An agent that predates `maxBytes` itself ignores both and answers decoded
+     *  `data` only, and text is not bytes — a split
      *  multibyte character has already been replaced by U+FFFD in it — so that
      *  answer is `unreadable`, never re-encoded. `dataB64` must be canonical
      *  base64, `size` a non-negative safe integer, and the decoded length
@@ -161,7 +165,7 @@ export function createIo(client: FleetClient): FleetIO {
     async readFileFromBytesMeasured(path, offset, maxBytes, timeoutMs, signal) {
       if (!isReadFromRange(offset, maxBytes)) return { ok: false, reason: 'unreadable' };
       try {
-        const res = await client.request({ t: 'req', op: 'readFrom', path, offset, maxBytes }, timeoutMs, signal);
+        const res = await client.request({ t: 'req', op: 'readFrom', path, offset, maxBytes, bytesOnly: true }, timeoutMs, signal);
         const r = res as { data?: unknown; dataB64?: unknown; size?: unknown; absent?: unknown; ident?: unknown } | null;
         if (r === null || typeof r !== 'object') return { ok: false, reason: 'unreadable' };
         if (typeof r.dataB64 === 'string') {
