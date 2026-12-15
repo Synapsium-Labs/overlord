@@ -1,6 +1,7 @@
 # The measured arity of every option the argument mask clears: ccd/ccrc-test's TA_ lists, one line per option
-# (review 5969 F3 to F5). The suite checks this file equal to the lists and builds the arity family from it, so an edit to a
-# list that is not also an edit here is a red suite, and an edit here needs a measurement.
+# (review 5969 F3 to F5), and, under the second header below, the TP_ prefix tables of the test arm's reader (review 5995
+# F3). The suite checks this file equal to the lists and the tables and builds the arity families from it, so an edit to
+# a list or a table that is not also an edit here is a red suite, and an edit here needs a measurement.
 #
 # <list> <option> <arity> <what it was measured against>
 #   arity 0: takes no value; 1: takes the next word or `=value`; p: its value is the pattern or message;

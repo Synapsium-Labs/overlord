@@ -439,9 +439,11 @@ _tfdword() {   # <word, unquoted> -> 0 when bash reads it, right before `<` or `
 # With `q`, each word opens with one more character, its QUOTED BIT (review 5986 F1): 1 when a quote or a backslash
 # came before the word's first unquoted `=`, else 0. Bash reads a word as an assignment, or as a reserved word, only
 # when that part of it is unquoted, so `'LANG=./x'`, `"LANG"=./x`, `LAN\G=./x` and `'{'` are command words, though they
-# read as an assignment or a keyword once their quotes are off. `_tinert` reads the bit (`_thead`).
+# read as an assignment or a keyword once their quotes are off. 2 is added to it when a redirection came before the word
+# in its command (review 6010 B1): bash reads no reserved word after one, so `2>/dev/null if cat` runs a program named `if`.
+# `_tinert` reads the bit (`_thead`).
 _tsegments() {   # <string> [q]
-  local s="$1" i n=${#1} c q="" back="" w="" have=0 wq=0 wn=0 we=0 skip=0 seg="" US=$'\037' qm=""
+  local s="$1" i n=${#1} c q="" back="" w="" have=0 wq=0 wn=0 we=0 rd=0 skip=0 seg="" US=$'\037' qm=""
   [ "${2:-}" != q ] || qm=1
   for ((i = 0; i < n; i++)); do
     c="${s:i:1}"
@@ -459,8 +461,8 @@ _tsegments() {   # <string> [q]
     if [ "$c" = '$' ] && [ "${s:i+1:1}" = '(' ]; then c=';'; i=$((i + 1)); fi
     # `&>` and `&>>` redirect, where a lone `&` ends a command: `x&>f` is the word `x` and a redirection (review 5969 hunt).
     if [ "$c" = '&' ] && [ "${s:i+1:1}" = '>' ]; then
-      if [ "$have" = 1 ]; then { [ "$skip" = 1 ] && skip=0; } || seg+="${qm:+$wn}$w$US"; w=""; have=0; fi
-      wq=0 wn=0 we=0
+      if [ "$have" = 1 ]; then { [ "$skip" = 1 ] && skip=0; } || seg+="${qm:+$((wn + rd))}$w$US"; w=""; have=0; fi
+      wq=0 wn=0 we=0 rd=2
       while ((i + 1 < n)) && [ "${s:i+1:1}" = '>' ]; do i=$((i + 1)); done
       skip=1; continue
     fi
@@ -470,8 +472,8 @@ _tsegments() {   # <string> [q]
            w+="$c"; continue ;;
       '>'|'<')
         if [ "$have" = 1 ] && [ "$wq" = 0 ] && _tfdword "$w"; then w=""; have=0; fi
-        if [ "$have" = 1 ]; then { [ "$skip" = 1 ] && skip=0; } || seg+="${qm:+$wn}$w$US"; w=""; have=0; fi
-        wq=0 wn=0 we=0
+        if [ "$have" = 1 ]; then { [ "$skip" = 1 ] && skip=0; } || seg+="${qm:+$((wn + rd))}$w$US"; w=""; have=0; fi
+        wq=0 wn=0 we=0 rd=2
         while ((i + 1 < n)) && [[ "${s:i+1:1}" == [\<\>\&\|] ]]; do i=$((i + 1)); c="${s:i:1}"; done
         if [ "$c" = '&' ] && [[ "${s:i+1:1}" == [0-9-] ]]; then
           while ((i + 1 < n)) && [[ "${s:i+1:1}" == [0-9-] ]]; do i=$((i + 1)); done
@@ -482,13 +484,13 @@ _tsegments() {   # <string> [q]
       ' '|$'\t'|';'|'&'|'|'|$'\n'|'('|')'|'`') ;;
       *) w+="$c"; have=1; [ "$c" != = ] || we=1; continue ;;
     esac
-    if [ "$have" = 1 ]; then { [ "$skip" = 1 ] && skip=0; } || seg+="${qm:+$wn}$w$US"; w=""; have=0; fi
+    if [ "$have" = 1 ]; then { [ "$skip" = 1 ] && skip=0; } || seg+="${qm:+$((wn + rd))}$w$US"; w=""; have=0; fi
     wq=0 wn=0 we=0
-    case "$c" in ' '|$'\t') ;; *) [ -z "$seg" ] || printf '%s\n' "$seg"; seg=""; skip=0 ;; esac
+    case "$c" in ' '|$'\t') ;; *) [ -z "$seg" ] || printf '%s\n' "$seg"; seg=""; skip=0 rd=0 ;; esac
     # The end of a substitution opened inside double quotes returns to them: `"$(…)"` closes where it opened.
     case "$c" in ')'|'`') if [ -n "$back" ]; then q="$back"; back=""; have=1; wn=1; fi ;; esac
   done
-  if [ "$have" = 1 ]; then { [ "$skip" = 1 ] && skip=0; } || seg+="${qm:+$wn}$w$US"; fi
+  if [ "$have" = 1 ]; then { [ "$skip" = 1 ] && skip=0; } || seg+="${qm:+$((wn + rd))}$w$US"; fi
   [ -z "$seg" ] || printf '%s\n' "$seg"
 }
 # A HEREDOC BODY IS TEXT UNLESS SOMETHING CAN RUN IT (D-8052). `_tsegments` reads every line as a command, so a line of a
@@ -796,14 +798,15 @@ _tquiet() {   # <command> [<arg>...] -> 0 when the strict policy clears it: it r
 # `_tstrip` stepped over, each opened by its quoted bit (`_tsegments … q`), `_thead` answers 1 when one of those is in
 # fact the command word, and `_tinert` refuses. `env` reads the assignments after it itself, quoted or not. After an
 # assignment bash reads no reserved word (`LANG=C if cat <<EOF` runs a program named `if`), so one there refuses too
-# (review 5995 F2): this reader does not model when bash reads each word, it refuses where it might not be the one bash reads.
+# (review 5995 F2), and nor after a redirection, whose bit is 2 (review 6010 B1): `2>/dev/null if cat <<EOF` runs a program
+# named `if` too. This reader does not model when bash reads each word, it refuses where it might not be the one bash reads.
 _thead() {   # <bit><word>... -> 0 when bash reads each assignment and reserved word among them as one; 1 otherwise
   local e w a=1 r=1 env=0
   for e in "$@"; do
     w="${e:1}"
     if [[ "$w" =~ ^[A-Za-z_][A-Za-z0-9_]*\+?= ]]; then
       ((env)) && continue
-      [ "${e:0:1}" = 0 ] && ((a)) || return 1
+      [[ "${e:0:1}" == [02] ]] && ((a)) || return 1   # unquoted; a redirection before it leaves it an assignment
       r=0   # no reserved word after an assignment
       continue
     fi
@@ -815,7 +818,7 @@ _thead() {   # <bit><word>... -> 0 when bash reads each assignment and reserved 
   done
 }
 _tinert() {   # <string with its marks> <1 when a pipe is on it> -> 0 when no command on it can run a body
-  local strict="$2" tier=0 line marked w c k t OP=$'\036' SUB=$'\035' US=$'\037'
+  local strict="$2" tier=0 line marked w c k r t OP=$'\036' SUB=$'\035' US=$'\037'
   local -a ws wb hb
   [[ "${1,,}" != *npm_config_script* ]] || strict=1
   while IFS= read -r line; do
@@ -826,8 +829,11 @@ _tinert() {   # <string with its marks> <1 when a pipe is on it> -> 0 when no co
     marked=0
     [[ "$line" != *[$OP$SUB]* ]] || marked=1
     [[ ! "$line" =~ =[^$US]*$SUB ]] || strict=1
-    hb=()
-    for ((k = 0; k < ${#ws[@]}; k++)); do [ "${ws[k]}" = "$OP" ] || hb+=("${wb[k]}${ws[k]}"); done
+    # The words with their bits, OP dropped. A here-document operator is a redirection too: a word after it takes the 2.
+    hb=() r=0
+    for ((k = 0; k < ${#ws[@]}; k++)); do
+      if [ "${ws[k]}" = "$OP" ]; then r=2; else hb+=("$((wb[k] | r))${ws[k]}"); fi
+    done
     line="${line//$OP$US/}"
     IFS="$US" read -r -a ws <<<"$line"
     if [ ${#ws[@]} -eq 0 ]; then strict=1; continue; fi   # only a mark: `( … ) <<EOF`
@@ -837,8 +843,11 @@ _tinert() {   # <string with its marks> <1 when a pipe is on it> -> 0 when no co
     # than the line, and only then, when the count difference is negative, are all of the line's words read instead.
     k=$((${#hb[@]} - ${#TW[@]})); ((k >= 0)) || k=${#hb[@]}
     _thead "${hb[@]:0:k}" || return 1
-    # `fi` and `done` close a body only unquoted at the head; quoted, escaped (`'fi'`, `\done`) or after any other word
-    # (`LANG=C fi`, `command fi`, `nohup done`), bash runs a program by that name on it (review 5995 F2), so refuse.
+    # `fi` and `done` close a body only unquoted and the first word of their own command; quoted, escaped (`'fi'`, `\done`),
+    # after any other word (`LANG=C fi`, `command fi`, `nohup done`) or after a redirection (`2>/dev/null fi`, `<<EOF done`),
+    # bash runs a program by that name on it (reviews 5995 F2 and 6010 B1), so refuse. A redirection before the word no
+    # longer hides it: its bit is then 2 or 3, never 0. The other reserved words that can stand as the command word
+    # (`case`, `for`, `[[` and the rest) are refused after a redirection already, by the policies below.
     case "${TW[0]:-}" in fi|done) ((k == 0)) && [ "${hb[0]:0:1}" = 0 ] || return 1 ;; esac
     if [ ${#TW[@]} -eq 0 ]; then
       for w in "${ws[@]}"; do
