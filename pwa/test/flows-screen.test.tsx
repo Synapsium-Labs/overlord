@@ -1,6 +1,7 @@
 // The Flows screen (flows design 2026-11-19 §9): the list, a copy from a template, and the editor's save and publish.
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { flowExportJson, flowMoveSeenOf, skeletonFlowDoc, type FlowAnswer, type FlowDoc, type FlowMoveAnswer, type FlowMovePreview, type FlowsListAnswer } from '../../shared/flows';
 import { FlowsScreen } from '../src/flows/FlowsScreen';
 import { stepButtonName } from '../src/flows/flowWords';
@@ -47,9 +48,13 @@ describe('the Flows list: hiding a template', () => {
   const gate = { status: 403, body: { ok: false, error: 'auth-off' } };
 
   it('Hide takes a template off the list, and Show hidden brings it back', async () => {
-    let hidden: string[] = [];
+    const hidden = new Set<string>();
     const calls = stubServer((c) => {
-      if (c.url === HIDE) { hidden = (c.body as { hidden: boolean }).hidden ? ['ccrc'] : []; return { body: { ok: true, hiddenTemplates: hidden } }; }
+      if (c.url === HIDE) {
+        const b = c.body as { template: string; hidden: boolean };
+        if (b.hidden) hidden.add(b.template); else hidden.delete(b.template);
+        return { body: { ok: true, hiddenTemplates: [...hidden] } };
+      }
       return { body: { ...two, hiddenTemplates: [] } };
     });
     render(<FlowsScreen />);
@@ -58,18 +63,32 @@ describe('the Flows list: hiding a template', () => {
     expect(calls.find((c) => c.url === HIDE)).toMatchObject({ method: 'PUT', body: { template: 'ccrc', hidden: true } });
     expect(screen.getByText('Lean method note.')).toBeInTheDocument();
     const show = screen.getByRole('button', { name: 'Show hidden (1)' });
+    // The result is said in a polite status line, and focus lands on the Show hidden button (the pressed row is gone).
+    expect(screen.getByRole('status')).toHaveTextContent('Ccrc method is hidden.');
+    expect(show).toHaveFocus();
     expect(show).toHaveAttribute('aria-expanded', 'false');
+    expect(show).toHaveAttribute('aria-controls');
+    // Red when the panel is drawn only open: `aria-controls` would name nothing while the disclosure is closed.
+    const collapsed = document.getElementById(show.getAttribute('aria-controls')!);
+    expect(collapsed).not.toBeNull();
+    expect(collapsed).not.toBeVisible();
     fireEvent.click(show);
     expect(show).toHaveAttribute('aria-expanded', 'true');
-    expect(show).toHaveAttribute('aria-controls');
     const panel = document.getElementById(show.getAttribute('aria-controls')!)!;
+    expect(panel).toBeVisible();
     expect(within(panel).getByText('Ccrc method note.')).toBeInTheDocument();
     expect(within(panel).getByText('hidden')).toBeInTheDocument();
     expect(within(panel).getByRole('button', { name: 'Use template' })).toBeInTheDocument();
     fireEvent.click(within(panel).getByRole('button', { name: 'Unhide the template Ccrc method' }));
     await waitFor(() => expect(screen.queryByRole('button', { name: /^Show hidden/ })).toBeNull());
     expect(calls.filter((c) => c.url === HIDE).at(-1)?.body).toEqual({ template: 'ccrc', hidden: false });
-    expect(screen.getByRole('button', { name: 'Hide the template Ccrc method' })).toBeInTheDocument();
+    const back = screen.getByRole('button', { name: 'Hide the template Ccrc method' });
+    expect(screen.getByRole('status')).toHaveTextContent('Ccrc method is back in the list.');
+    expect(back).toHaveFocus();
+    // The last hidden template is back: the disclosure closes, so a later hide does not open it by itself.
+    fireEvent.click(screen.getByRole('button', { name: 'Hide the template Lean method' }));
+    const again = await screen.findByRole('button', { name: 'Show hidden (1)' });
+    expect(again).toHaveAttribute('aria-expanded', 'false');
     // The list is not re-read after an act: the answer carries the hidden ids.
     expect(calls.filter((c) => c.method === 'GET' && c.url === '/api/flows')).toHaveLength(1);
   });
@@ -139,6 +158,53 @@ describe('the Flows list: hiding a template', () => {
     await new Promise((r) => setTimeout(r, 20));
     expect(screen.getByText('Every template is hidden.')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Show hidden (2)' })).toBeInTheDocument();
+  });
+
+  // Red when an answer is dropped because a later act was merely sent: the server hid ccrc, and the list would show it.
+  it('an older hide answer still lands when the newer act is refused', async () => {
+    const releases: Record<string, () => void> = {};
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
+      if (String(input) !== HIDE) return json(200, { ...two, hiddenTemplates: [] });
+      const sent = JSON.parse(String(init?.body)) as { template: string };
+      await new Promise<void>((r) => { releases[sent.template] = r; });
+      return sent.template === 'ccrc' ? json(200, { ok: true, hiddenTemplates: ['ccrc'] }) : json(403, { ok: false, error: 'auth-off' });
+    }));
+    render(<FlowsScreen />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Hide the template Ccrc method' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Hide the template Lean method' }));
+    await waitFor(() => expect(Object.keys(releases)).toHaveLength(2));
+    releases.lean!();
+    expect(await screen.findByRole('alert')).toHaveTextContent('Not hidden: sign-in is off on this console');
+    releases.ccrc!();
+    await waitFor(() => expect(screen.queryByText('Ccrc method note.')).toBeNull());
+    expect(screen.getByText('Lean method note.')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Show hidden (1)' })).toBeInTheDocument();
+    // The refusal still reads for the newest act, and the late answer set no status or focus of its own.
+    expect(screen.getByRole('alert')).toHaveTextContent('Not hidden: ');
+    expect(screen.getByRole('status')).toBeEmptyDOMElement();
+  });
+
+  it('a repeated identical refusal is announced again', async () => {
+    stubServer((c) => (c.url === HIDE ? gate : { body: { ...two, hiddenTemplates: [] } }));
+    render(<FlowsScreen />);
+    const hide = await screen.findByRole('button', { name: 'Hide the template Ccrc method' });
+    fireEvent.click(hide);
+    await screen.findByRole('alert');
+    fireEvent.click(hide);
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(await screen.findByRole('alert')).toHaveTextContent('Not hidden: ');
+  });
+
+  it('Hide works from the keyboard', async () => {
+    const calls = stubServer((c) => (c.url === HIDE ? { body: { ok: true, hiddenTemplates: ['ccrc'] } } : { body: { ...two, hiddenTemplates: [] } }));
+    render(<FlowsScreen />);
+    const hide = await screen.findByRole('button', { name: 'Hide the template Ccrc method' });
+    for (let i = 0; i < 12 && document.activeElement !== hide; i++) await userEvent.tab();
+    expect(hide).toHaveFocus();
+    await userEvent.keyboard('{Enter}');
+    await waitFor(() => expect(calls.find((c) => c.url === HIDE)?.body).toEqual({ template: 'ccrc', hidden: true }));
+    expect(await screen.findByRole('button', { name: 'Show hidden (1)' })).toHaveFocus();
   });
 });
 

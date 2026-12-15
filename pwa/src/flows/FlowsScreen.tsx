@@ -26,7 +26,7 @@ import {
   flowMoveCloseName, flowMoveConfirmName, flowMoveNotMoved, flowMoveNotPreviewed, flowMoveOfferName, FLOW_MOVE_CONFIRM, FLOW_MOVE_NO_CHANGED, FLOW_MOVE_NO_REMOVED, FLOW_MOVE_PICK_LABEL, FLOW_MOVE_PICK_NONE,
   FLOW_PUBLISH_REREAD_TEXT, FLOW_SUPERSEDED_KEPT_NOTE, flowMoveCurrentWords, flowMoveHistoryWords, flowMoveMappingWords, flowMoveOfferWord, flowEntryWords, flowPriorWords, flowStepNote, flowLastOutcomeWords, flowSupersededUnreadNote,
   FLOW_TEMPLATE_HIDE, FLOW_TEMPLATE_UNHIDE, FLOW_TEMPLATES_ALL_HIDDEN, flowShowHiddenWord, flowTemplateHideName, flowTemplateNotHidden,
-  flowTemplateNotUnhidden, flowTemplateUnhideName,
+  flowTemplateNotUnhidden, flowTemplateUnhideName, flowTemplateHiddenWords, flowTemplateUnhiddenWords,
 } from './flowWords';
 import './flows.css';
 import {
@@ -59,7 +59,8 @@ const failWord = (e: unknown, gateText: Readonly<Record<string, string>> = FLOW_
   return word === 'flow-pinned' ? `it is ${detail}, and a pinned flow is kept` : `${word}: ${detail}`;
 };
 /** Wave 2: how many programmes pin a flow. */
-const pinnedWord = (n: number): string => `pinned by ${n} programme${n === 1 ? '' : 's'}`;
+const SHOW_HIDDEN_FOCUS = '\u0000show-hidden';
+const pinnedWord =(n: number): string => `pinned by ${n} programme${n === 1 ? '' : 's'}`;
 
 const NO_STEP_UP_DEPS: StepUpDeps = {};
 /** The screen acts first and shows the step on `step-up-required` (`useStepUp`'s rule): the server's gate is the authority. */
@@ -79,8 +80,16 @@ function FlowsList(): ReactNode {
   /** The template ids hidden from the list: the list answer's, then each newest act's. An older server omits them: none. */
   const [hidden, setHidden] = useState<readonly string[]>([]);
   const [showHidden, setShowHidden] = useState(false);
+  /** The refusal of the newest act (an alert), and the result of the newest act that was applied (a polite status). */
   const [hideNote, setHideNote] = useState('');
+  const [hideStatus, setHideStatus] = useState('');
+  /** Hide and Unhide acts sent, and the highest act number whose answer has been applied. */
   const acts = useRef(0);
+  const applied = useRef(0);
+  /** Where focus goes once the list has re-rendered after a successful act: `SHOW_HIDDEN_FOCUS` or a template's id. */
+  const focusNext = useRef<string | null>(null);
+  const showHiddenBtn = useRef<HTMLButtonElement | null>(null);
+  const hideBtns = useRef(new Map<string, HTMLButtonElement | null>());
   const hiddenPanelId = useId();
   useEffect(() => {
     let live = true;
@@ -108,18 +117,37 @@ function FlowsList(): ReactNode {
     }, (e: unknown) => setImportNote(`${f.name} could not be read: ${failWord(e)}`));
   };
   // Kit wave 18, §13 Q2: hiding changes the list only. A hidden template is still usable from Show hidden.
+  const templates = typeof list === 'object' && 'templates' in list ? list.templates : [];
   const act = (t: FlowTemplateView, hide: boolean): void => {
     const mine = ++acts.current;
-    // Only the newest act's answer or refusal is shown: an older one that lands late says nothing.
+    // The line of the last act is cleared at the start, so a repeated identical refusal is announced again.
+    setHideNote('');
+    setHideStatus('');
     api.setFlowTemplateHidden(t.id, hide).then((r) => {
-      if (mine !== acts.current) return;
+      // An answer is the server's whole hidden list, so the newest one applied wins: an answer is dropped only when a later
+      // act's answer has already been applied, never because a later act was merely sent (that act may yet be refused).
+      if (mine <= applied.current) return;
+      applied.current = mine;
       setHidden(r.hiddenTemplates);
-      setHideNote('');
+      // Only the newest act speaks and takes focus; an older answer that lands late just corrects the list.
+      if (mine !== acts.current) return;
+      setHideStatus((hide ? flowTemplateHiddenWords : flowTemplateUnhiddenWords)(t.title));
+      // The row that was pressed unmounts: focus goes to the Show hidden button after a hide, and to the template's own Hide
+      // button after an unhide, once the list has re-rendered (the effect on `hidden`).
+      focusNext.current = hide ? SHOW_HIDDEN_FOCUS : t.id;
+      if (!templates.some((x) => r.hiddenTemplates.includes(x.id))) setShowHidden(false);
     }, (e: unknown) => {
+      // A refusal is shown only when it belongs to the newest act sent.
       if (mine !== acts.current) return;
       setHideNote((hide ? flowTemplateNotHidden : flowTemplateNotUnhidden)(failWord(e)));
     });
   };
+  useEffect(() => {
+    const want = focusNext.current;
+    focusNext.current = null;
+    if (want === null) return;
+    (want === SHOW_HIDDEN_FOCUS ? showHiddenBtn.current : hideBtns.current.get(want))?.focus();
+  }, [hidden]);
   const templateRow = (t: FlowTemplateView, isHidden: boolean): ReactNode => (
     <div key={`${t.id}@${t.version}`} className={LINE}>
       <span className={TITLED}>
@@ -129,11 +157,11 @@ function FlowsList(): ReactNode {
       <span className={ACTIONS}>
         <Button variant="ghost" size="fit" disabled={busy} onClick={() => create({ template: t.id })}>Use template</Button>
         <Button variant="ghost" size="fit" disabled={busy} aria-label={(isHidden ? flowTemplateUnhideName : flowTemplateHideName)(t.title)}
+                ref={isHidden ? undefined : (el) => { hideBtns.current.set(t.id, el); }}
                 onClick={() => act(t, !isHidden)}>{isHidden ? FLOW_TEMPLATE_UNHIDE : FLOW_TEMPLATE_HIDE}</Button>
       </span>
     </div>
   );
-  const templates = typeof list === 'object' && 'templates' in list ? list.templates : [];
   const shown = templates.filter((t) => !hidden.includes(t.id));
   const hiddenRows = templates.filter((t) => hidden.includes(t.id));
   return (
@@ -192,15 +220,20 @@ function FlowsList(): ReactNode {
             </Section>
             <Section title="Templates" purpose="Shipped with ccrc. Use one to make your own copy; a template itself never changes here.">
               {hideNote !== '' && <p role="alert">{hideNote}</p>}
+              {/* Always in the tree, so a screen reader announces its text when it changes. */}
+              <p role="status" className={hideStatus === '' ? 'sr-only' : undefined}>{hideStatus}</p>
               {shown.map((t) => templateRow(t, false))}
               {shown.length === 0 && hiddenRows.length > 0 && <EmptyState>{FLOW_TEMPLATES_ALL_HIDDEN}</EmptyState>}
               {hiddenRows.length > 0 && (
                 <>
                   <div className={ACTIONS}>
-                    <Button variant="ghost" size="fit" aria-expanded={showHidden} aria-controls={hiddenPanelId}
+                    <Button variant="ghost" size="fit" ref={showHiddenBtn} aria-expanded={showHidden} aria-controls={hiddenPanelId}
                             onClick={() => setShowHidden(!showHidden)}>{flowShowHiddenWord(hiddenRows.length)}</Button>
                   </div>
-                  {showHidden && <div id={hiddenPanelId} className={STACK}>{hiddenRows.map((t) => templateRow(t, true))}</div>}
+                  {/* The panel is always in the tree while the button is, so `aria-controls` never dangles; its rows are drawn only open. */}
+                  <div id={hiddenPanelId} hidden={!showHidden}>
+                    {showHidden && <div className={STACK}>{hiddenRows.map((t) => templateRow(t, true))}</div>}
+                  </div>
                 </>
               )}
             </Section>

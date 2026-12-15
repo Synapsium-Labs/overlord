@@ -140,6 +140,9 @@ export const FLOW_TEMPLATES_ALL_HIDDEN = 'Every template is hidden.';
 export const flowTemplateHideName = (title: string): string => `Hide the template ${title}`;
 export const flowTemplateUnhideName = (title: string): string => `Unhide the template ${title}`;
 export const flowShowHiddenWord = (n: number): string => `Show hidden (${n})`;
+/** What a successful hide or unhide says, in the list's polite status line. */
+export const flowTemplateHiddenWords = (title: string): string => `${title} is hidden.`;
+export const flowTemplateUnhiddenWords = (title: string): string => `${title} is back in the list.`;
 /** A refused hide or unhide, said after its prefix with the server's detail. */
 export const flowTemplateNotHidden = (why: string): string => `Not hidden: ${why}`;
 export const flowTemplateNotUnhidden = (why: string): string => `Still hidden: ${why}`;
