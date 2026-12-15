@@ -83,6 +83,8 @@ describe('the bytes a session open moves over the agent link', () => {
     expect(backlog.events.length).toBeGreaterThan(0);
     const ratio = moved / window;
     expect(moved, `moved ${moved} bytes of res frames for a window of ${window} bytes: ratio ${ratio.toFixed(3)}`).toBeLessThanOrEqual(1.4 * window);
+    // The window's bytes did cross the link: a read that moved less than the window read nothing like it.
+    expect(moved, `moved ${moved} bytes of res frames for a window of ${window} bytes: ratio ${ratio.toFixed(3)}`).toBeGreaterThanOrEqual(window);
   }, 30_000);
 });
 
@@ -132,6 +134,48 @@ describe('a file that shrank after the server\'s stat (B1)', () => {
     // The decoded read's own size, never the inflated stat's; no window was framed, so no scan seam and no older binding.
     expect(b.offset).toBe(size);
     expect(b.scanEnd).toBe(0);
+    expect(b.older).toBeUndefined();
+  }, 30_000);
+
+  // The case above holds with or without the length check in `readWindow`: on a filesystem that gives no identity token, the
+  // zero-padded window joins and frames the same events and offset as main's read. Records of several events tell them apart:
+  // main's read cuts to exactly `lastN` events, a framed window answers the whole oldest record it covers (more than `lastN`),
+  // and, where the filesystem gives tokens, the short read's missing token makes a split and an unmeasured answer.
+  it('over the real remote adapter, the short last read answers exactly lastN events of multi-event records, measured', async () => {
+    fixture = makeFixture();
+    agent = await bootAgent(fixture);
+    fleet = connectToAgent(agent.port);
+    await vi.waitFor(() => expect(fleet!.state.connected).toBe(true), { timeout: 3000 });
+    const dir = path.join(fixture.home, '.claude', 'projects', 'p');
+    mkdirSync(dir, { recursive: true });
+    const file = path.join(dir, 's.jsonl');
+    // Records of four tool calls each (four events apiece), about 600 KiB: only the last of three reads is short.
+    const perRecord = 4;
+    const lastN = 50;
+    const records: string[] = [];
+    for (let i = 0, bytes = 0; bytes < 600 * 1024; i += 1) {
+      const line = `${JSON.stringify({
+        uuid: `r${i}`, parentUuid: null, isSidechain: false, timestamp: '2026-11-24T10:00:00.000Z', type: 'assistant',
+        message: { role: 'assistant', content: Array.from({ length: perRecord }, (_, c) => ({ type: 'tool_use', id: `t${c}`, name: `r${i} call ${c}`, input: { pad: 'x'.repeat(200) } })) },
+      })}\n`;
+      records.push(line);
+      bytes += Buffer.byteLength(line);
+    }
+    writeFileSync(file, records.join(''));
+    const size = statSync(file).size;
+    expect(size).toBeGreaterThan(READ_FROM_MAX_BYTES);
+    expect(lastN % perRecord).not.toBe(0);   // lastN falls inside the oldest covered record
+
+    const remote = fleet.io;
+    const io: FleetIO = { ...remote, statMeasured: async (p) => {
+      const st = await remote.statMeasured(p);
+      return st.ok ? { ...st, size: st.size + 100 } : st;
+    } };
+    const b = await readBacklog(io, file, lastN);
+    expect(b.measured).toBe(true);
+    expect(b.events.length).toBe(lastN);
+    expect(b.events.at(-1)).toMatchObject({ kind: 'tool_use', name: `r${records.length - 1} call ${perRecord - 1}` });
+    expect(b.offset).toBe(size);
     expect(b.older).toBeUndefined();
   }, 30_000);
 });
