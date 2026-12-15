@@ -16,8 +16,9 @@ export type EngineRead =
   | { ok: false; refusal: 'unavailable' | 'conflict'; detail: string };
 
 /** The row's state (an unreadable or unknown row is Shadow: doubt never arms a lane), and the run facts only for a step the
- *  engine enters while Live (`entersStep`): a protocol step or a gate is an observation whatever the row says. A store that
- *  cannot be read is `unavailable`; a programme the store does not hold is `conflict`. */
+ *  engine enters while Live (`entersStep`: an instruction, a skill or, since Kit wave 16, an approval gate): a protocol step, a
+ *  PR-state gate and an attested gate are observations whatever the row says. A store that cannot be read is `unavailable`; a
+ *  programme the store does not hold is `conflict`. */
 export function readEngine(coord: EngineReadStore, doc: FlowDoc, next: string, slug: string): EngineRead {
   const live = laneArmRowViewOf(FLOWS_ENGINE_LANE, coord.laneArmSetting(FLOWS_ENGINE_LANE)).live;
   if (!live || !entersStep(doc, next)) return { ok: true, engine: { live: false } };

@@ -56,11 +56,15 @@ of evidence the server reads the PR phase it already measured and accepts the re
   no `gh`).
 - **The match** (`gatePrPasses`, `shared/flows.ts`): `merged` passes on measured `merged`; `open` passes on `open` or
   `draft` (GitHub's draft is an open PR). Deviation **D-9711**.
-- **Three answers, never folded** (`PrGateRead`): `{ kind: 'measured', phase, number }`, `{ kind: 'no-run' }` (no current
-  work run, or it has no session), `{ kind: 'unreadable', detail }` (the registry row cannot be read). `unchecked` and
-  `unknown` phases are measured words and fail the match with their own detail.
+- **Four answers, never folded** (`PrGateRead`; the plan said three, and D-9740 records the fourth): `{ kind: 'measured', phase,
+  number }`, `{ kind: 'no-run' }` (no current work run, or it has no session), `{ kind: 'standing', detail }` (the session is
+  read and has no PR to measure: a main checkout, a registry row that is absent, or an id the registry cannot hold; a state a
+  retry does not change), `{ kind: 'unreadable', detail }` (the registry row cannot be read). `unchecked` and `unknown` phases
+  are measured words and fail the match with their own detail.
 - **Refusal:** `409 conflict` with the measured detail (`the PR of run 12 is open (#40); the gate wants merged`,
-  `programme x has no current work run with a session`); an unreadable read is `503 unavailable`. Nothing is written.
+  `programme x has no current work run with a session`, a `standing` reason); an unreadable read is `503 unavailable`. Nothing is
+  written. A report the verdict would refuse anyway (a bad key, an unknown outcome, an outcome with no edge) is refused before
+  the PR is read.
 - **Shadow and Live alike** (D-9709): the check is a read, not an act, and today every PR-state report is refused, so
   accepting a matching one in shadow adds only a record. Shadow still governs every act: the entry into the gate's next block
   is `decideEntry`'s as for any report.
@@ -169,7 +173,7 @@ words column would make `entry` an overloaded seam.
 
 **Interfaces:**
 - Produces: `gatePrPasses(want: GatePrState, phase: PrPhase): boolean`;
-  `type PrGateRead = { kind: 'measured'; phase: PrPhase; number: number | null } | { kind: 'no-run' } | { kind: 'unreadable'; detail: string }`;
+  `type PrGateRead = { kind: 'measured'; phase: PrPhase; number: number | null } | { kind: 'no-run' } | { kind: 'standing'; detail: string } | { kind: 'unreadable'; detail: string }` (D-9740);
   `decideOutcome(doc, pinned, body, vars, pr?: PrGateRead)` (the door passes `pr` only for a `pr-state` block; absent →
   refused as before, `the server measures it`); verdict `evidence` = `pr #<n> <phase>` on a pass;
   `FlowEntryDecision` gains `{ entry: 'raise'; item: RaiseItemInput }`; `FlowEntryFacts` gains
@@ -257,8 +261,9 @@ words column would make `entry` an overloaded seam.
 **Interfaces:**
 - Consumes: Task 1's `decideGatePass`, `decideEntry`; Task 2's `flowGateOfItem`, `recordFlowEntryInTx`, `tickWithMail(…, flow)`.
 
-- [ ] **Step 1: failing tests.** Ticking a gate item with `approved` moves it `checking`, mails the coordinator as today,
-  and writes one `flow_outcomes` row (block the gate, outcome `approved`, byId `operator`, clientKey `gate-item-<id>`);
+- [ ] **Step 1: failing tests.** Ticking a gate item with `approved` settles it (`done`, in the tick's own transaction, D-9735)
+  and mails the coordinator the gate form of the tick mail (the item is settled, there is nothing to confirm or return), and
+  writes one `flow_outcomes` row (block the gate, outcome `approved`, byId `operator`, clientKey `gate-item-<id>`);
   Live with `next` an instruction block also queues one `flow-step` mail; an answer not among the outcomes is 400 and the item
   stays open; a double tap is `not-open` and writes no second row (Review Focus 2); an unreadable pinned version refuses 503
   and ticks nothing (Review Focus 1); an ordinary item's tick is unchanged (the existing ledgers tick tests stay green); the
@@ -336,11 +341,20 @@ touched by this plan. Every other path above is claimed before its first edit.
   `held too-many-outcomes <n>`, and the server's raise check refuses a decide item outside 2 to 6 options, as the item door
   does.
 - **D-9735:** the operator's answer to an approval gate is final (the controller's ruling R11, from the final whole-branch
-  review). The tick settles the gate's item in its own transaction, after the gate row is recorded, through the item move's
-  one writer (`settle`, actor ccrc, `checking` to `done`), so a coordinator `return` or `confirm` on it answers `not-open`
-  and nothing is left for the coordinator to confirm. Why: left in `checking`, a `return` reopened the item and a re-tick
+  review). The tick settles the gate's item in its own transaction, through the item move's one writer (`settle`, actor
+  ccrc, `checking` to `done`), so a coordinator `return` or `confirm` on it answers `not-open` and nothing is left for the
+  coordinator to confirm. The settle comes BEFORE the next entry's row is recorded, and the next entry is decided against the
+  engine as it stands once the item is settled (`entry.ts#engineAfterSettling`), so a gate whose chosen outcome leads back to
+  itself raises a fresh item (review 6019 F1; it first held `open-item` on the very item being answered and left the flow with
+  no item to answer). Why: left in `checking`, a `return` reopened the item and a re-tick
   with another answer hit the gate row's key and answered 503 for good, and `checking` counted as an open item for D-9713,
   so a flow that loops back to the gate (the default flow does) held `open-item` until a confirm no skill step asked for.
   Scoped to gate items: every other item keeps open, checking, confirm or return. The settle sends no mail of its own; the
   tick's mail already tells the coordinator. The tick's gate row is keyed `#gate-item-<id>`, outside the coordinator's key
   grammar, so no report can take it first.
+- **D-9740:** the PR-state gate's read has a fourth answer, `standing` (the worker's final review, "M1"; review 6019 F3). A
+  session that is read and has no PR to measure (a main checkout, a registry row that is absent, or an id the registry cannot
+  hold) answers `409 conflict` with the reason, because a retry does not change it; an unreadable registry stays `503
+  unavailable`. An absent row, a bad id and a session with no PR therefore moved from 503 to 409, while `found`, `absent` and
+  `bad-id` stay distinct in `flows/prGateRead.ts#prGateReadOf` and nothing folds them. Decision 1's earlier "Three answers" is
+  superseded.

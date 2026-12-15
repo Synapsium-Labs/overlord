@@ -330,7 +330,9 @@ describe('Settings › Automation › Shadow lanes (D-8274)', () => {
     expect(own.queryByText(/Shadow record:/)).toBeNull();
   });
 
-  it('Kit wave 15: the flows-engine row is the last of its list, draws its notes, ungated, with no shadow log; its Live confirm carries its line, and shadow-record-short is said in the card\'s words', async () => {
+  // Review 6019 A7: it is listed after the ask-class row (the card keeps `LANE_ARM_LANES`' order, in which the two stall lanes come
+  // after it, and this case mocks only two rows), so that is what the title says and the assertion proves.
+  it('Kit wave 15: the flows-engine row is listed after the ask-class row, draws its notes, ungated, with no shadow log; its Live confirm carries its line, and shadow-record-short is said in the card\'s words', async () => {
     const R = T.rows[FLOWS_ENGINE_LANE];
     const extra = LANE_ARM_CONFIRM_EXTRA[FLOWS_ENGINE_LANE]!;
     const min = LANE_ARM_RECORD_MIN[FLOWS_ENGINE_LANE]!;
@@ -346,7 +348,7 @@ describe('Settings › Automation › Shadow lanes (D-8274)', () => {
     mount();
     await waitFor(() => expect(screen.getByRole('group', { name: R.legend })).toBeInTheDocument());
     const groups = screen.getAllByRole('group').map((g) => g.getAttribute('aria-label') ?? g.querySelector('legend')?.textContent);
-    expect(groups.indexOf(R.legend)).toBe(groups.length - 1);
+    expect(groups.indexOf(R.legend)).toBeGreaterThan(groups.indexOf(T.rows[ASK_CLASS_LANE].legend));
     const own = within(screen.getByRole('group', { name: R.legend }).parentElement!);
     expect(own.getByText(R.shadowNote)).toBeInTheDocument();
     expect(own.getByText(R.liveNote)).toBeInTheDocument();
