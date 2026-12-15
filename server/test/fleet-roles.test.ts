@@ -75,6 +75,8 @@ describe('FLEET_ROLES (Overlord spec §3.3.9, C49)', () => {
     // The cron tools are denied (proposal 3), with every command, edit, web, peer-message and workflow tool.
     expect(s.deny).toEqual(expect.arrayContaining(['Bash', 'Edit', 'Write', 'NotebookEdit', 'WebFetch', 'WebSearch', 'SendMessage',
       'ListAgents', 'Workflow', 'CronCreate', 'CronList', 'CronDelete']));
+    // D-9807: the built-in Claude Code offers beside `--tools` is denied too, so the closed tool list holds on a current build.
+    expect(s.deny).toContain('EndConversation');
     expect(FLEET_ROLES.overlord.launchProfile.settings.crossSessionInbound).toBe('refuse');
   });
   it('the researcher row (W2r PR 2, C89): a child, not long-lived, the null card, no probes, the least timer cap, memory off', () => {

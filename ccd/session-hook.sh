@@ -4444,7 +4444,8 @@ _hook_loads_pend() {   # <reportId> -> 0 always
 # so every resend is the same bytes with the same `reportId`. Instruction files are hashed where they stand (a regular
 # file of at most LOADS_FILE_MAX bytes, else the kind reads unmeasured) and hook commands by their text, never sent. At a
 # resume, instructions and hooks are carried from the newest reported `startup` of the same transcript only when its
-# digest and build equal this session's (`loadlast`, written on its 202), named `carriedFrom`, and only from that
+# digest and build equal this session's (`loadlast`, written on its 202; the build is the one the transcript's own rows name,
+# `start_loads`'s `build`, which decides the carry against `loadlast`'s, D-9807), named `carriedFrom`, and only from that
 # start's own window, its begin offset to its first request (`loadlast` keeps both), so a compaction or `/clear` between
 # adds nothing (review 2135 F4). A Stop with no `CCRC_LAUNCH_PROFILE` (a respawn the route no longer surfaces) removes a
 # stale file and sends nothing (F1). Sent through `_hook_start_send`: a 202 removes the file, a 404 (an older server, or
@@ -4454,23 +4455,24 @@ _hook_loads_pend() {   # <reportId> -> 0 always
 LOADS_TRIES=5 LOADS_MAX_BYTES=16777216 LOADS_FILE_MAX=1048576 LOADS_BUDGET_MS=3000
 _hook_left() { local l=$(( $1 - $(_hook_epoch_ms) )); (( l > 100 )) || l=100; printf '%d.%d' "$(( l / 1000 ))" "$(( l % 1000 / 100 ))"; }   # deadline ms -> seconds left for `_hook_timeout`, at least 0.1
 _hook_start_loads() {   # 0 on every path
-  local f="$REG/$id.loadpending" lp="${CCRC_LAUNCH_PROFILE:-}" dl t rid off sc tp we="" body="" out="" c="" lr="" ld="" lb="" lo="" le="" lt="" ver wd="" e h hs=() r=6
+  local f="$REG/$id.loadpending" lp="${CCRC_LAUNCH_PROFILE:-}" dl t rid off sc tp we="" body="" out="" c="" lr="" ld="" lb="" lo="" le="" lt="" ver="" wd="" e h hs=() r=6
   [[ "$event" == Stop && -z "$paid" && -f "$f" && ! -L "$f" ]] || return 0
   [[ -n "$lp" ]] || { rm -f -- "$f"; return 0; }; dl=$(( $(_hook_epoch_ms) + LOADS_BUDGET_MS ))
   { IFS=$'\t' read -r t rid off sc tp; IFS=$'\t' read -r we body; } 2>/dev/null < "$f"
   [[ "$t" =~ ^[0-9]+$ && "$off" =~ ^[0-9]+$ && "$tp" == /* ]] || { rm -f -- "$f"; return 0; }
-  ver="${CLAUDE_CODE_EXECPATH:-}"; ver="${ver##*/}"; [[ "$ver" =~ ^[0-9][0-9A-Za-z.+-]{0,31}$ ]] || ver=""
   if [[ -z "$body" ]]; then
-    [[ "$sc" == resume && -f "$REG/$id.loadlast" ]] && IFS=$'\t' read -r lr ld lb lo le lt 2>/dev/null < "$REG/$id.loadlast" && [[ "$lt" == "$tp" && "$ld" == "${lp#*:}" && -n "$ver" && "$lb" == "$ver" && "$lo" =~ ^[0-9]+$ && "$le" =~ ^[0-9]+$ ]] && (( lo <= le && le <= off )) && c=1
-    [[ -f "$tp" ]] && (( $(wc -c 2>/dev/null < "$tp" || echo "$LOADS_MAX_BYTES"1) <= LOADS_MAX_BYTES )) && out=$(_hook_timeout "$(_hook_left "$dl")" jq -L "$ROSTER_CARD_LIB" -nc --rawfile h <(head -c "$off" "$tp") --rawfile w <(tail -c "+$(( off + 1 ))" "$tp") --rawfile c <([[ -z "$c" ]] || { tail -c "+$(( lo + 1 ))" "$tp" | head -c "$(( le - lo ))"; }) --arg s "$sc" --argjson last "$(( t + 1 >= LOADS_TRIES ))" 'include "transcript"; start_loads($h; $w; $c; $s; $last == 1)' 2>/dev/null)
+    [[ "$sc" == resume && -f "$REG/$id.loadlast" ]] && IFS=$'\t' read -r lr ld lb lo le lt 2>/dev/null < "$REG/$id.loadlast" && [[ "$lt" == "$tp" && "$ld" == "${lp#*:}" && "$lb" =~ ^[0-9][0-9A-Za-z.+-]{0,31}$ && "$lo" =~ ^[0-9]+$ && "$le" =~ ^[0-9]+$ ]] && (( lo <= le && le <= off )) && c=1
+    [[ -f "$tp" ]] && (( $(wc -c 2>/dev/null < "$tp" || echo "$LOADS_MAX_BYTES"1) <= LOADS_MAX_BYTES )) && out=$(_hook_timeout "$(_hook_left "$dl")" jq -L "$ROSTER_CARD_LIB" -nc --rawfile h <(head -c "$off" "$tp") --rawfile w <(tail -c "+$(( off + 1 ))" "$tp") --rawfile c <([[ -z "$c" ]] || { tail -c "+$(( lo + 1 ))" "$tp" | head -c "$(( le - lo ))"; }) --arg s "$sc" --arg cb "$lb" --argjson last "$(( t + 1 >= LOADS_TRIES ))" 'include "transcript"; start_loads($h; $w; $c; $s; $last == 1; $cb)' 2>/dev/null)
     if [[ "$out" =~ ^\{\"state\":\"ready\",\"end\":([0-9]+), ]]; then
       we=$(( off + BASH_REMATCH[1] ))
+      ver=$(jq -r '.build | strings' <<<"$out" 2>/dev/null); [[ "$ver" =~ ^[0-9][0-9A-Za-z.+-]{0,31}$ ]] || ver=""
       while IFS= read -r -d '' e; do if [[ "$e" == F* ]]; then [[ -f "${e#F}" ]] && (( $(wc -c 2>/dev/null < "${e#F}" || echo 0) <= LOADS_FILE_MAX )) && h=$(_hook_timeout "$(_hook_left "$dl")" cat -- "${e#F}" | _apr_sha256) || h=x; hs+=("$h"); else hs+=("$(printf '%s' "${e:1}" | _apr_sha256 || echo x)"); fi; done < <(jq -L "$ROSTER_CARD_LIB" -j 'include "transcript"; loads_hash_items' <<<"$out" 2>/dev/null)
       [[ -f "$REG/$id.workdir" ]] && IFS= read -r wd < "$REG/$id.workdir"
       body=$(jq -L "$ROSTER_CARD_LIB" -c --argjson o "$out" --arg id "$id" --arg rid "$rid" --arg lp "$lp" --arg rc "${CCRC_LAUNCH_RC:-}" --arg ver "$ver" --arg wd "$wd" --arg cf "${c:+$lr}" --argjson at "$(_hook_epoch_ms)" 'include "transcript"; loads_body($o; $ARGS.positional; $id; $rid; $lp; $rc; $ver; $wd; $cf; $at)' --args ${hs[@]+"${hs[@]}"} <<<"$payload" 2>/dev/null) || body=""
     fi
   fi
   [[ -n "$body" && "$we" =~ ^[0-9]+$ ]] && { _hook_start_send "$body" "$dl" loads; r=$?; }
+  [[ -z "$ver" && -n "$body" ]] && { ver=$(jq -r '.claudeVersion | strings' <<<"$body" 2>/dev/null); [[ "$ver" =~ ^[0-9][0-9A-Za-z.+-]{0,31}$ ]] || ver=""; }   # a spooled body's build, for loadlast
   if (( r == 0 )); then rm -f -- "$f"; [[ "$sc" == startup ]] && printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$rid" "${lp#*:}" "$ver" "$off" "$we" "$tp" > "$REG/$id.loadlast"
   elif (( r == 3 || t + 1 >= LOADS_TRIES )); then rm -f -- "$f"
   else printf '%s\t%s\t%s\t%s\t%s\n%s\n' "$(( t + 1 ))" "$rid" "$off" "$sc" "$tp" "${body:+$we$'\t'$body}" > "$f"; fi
