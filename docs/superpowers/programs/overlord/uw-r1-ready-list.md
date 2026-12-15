@@ -44,7 +44,7 @@ R1-1. Spec: §10.1 items 3 and 4, §11.1 to §11.3 and Table 17.
   `coord/routes.ts#inboxReadyStepsOf`, and `MOVE_CONSUMERS` and `START_KEY_USERS` gain `cardFacts.ts#leadMoveOf`.
 
 Watched files: `server.ts` +6 net code lines and `coord/routes.ts` +11 (both in `GROWTH_FILES`, cap 40). No entry was
-added to `sim/mutation-floors.json`. No deviation number was used, so the block D-9759..D-9762 is unused.
+added to `sim/mutation-floors.json`. No deviation number was used, so the block the brief issued stays unused.
 
 ## Mutants
 
@@ -91,6 +91,19 @@ No blocking finding. Five should-fix items were fixed (`b574c728fa`, `d80ba78b6a
    the read.
 
 The sixth, item 3, is kept as the departure `card-pause-unread-word`.
+
+## The PR's first run: red, four checks this wave had missed
+
+These were shallow misses: each guard reads the whole tree, and none was in the local runs.
+- `sim/mutation-floors` (`anchor.ts#renderAnchor`): the plan's mutant A2 named the start form's line as it stood before the
+  ready line. Its text now includes `...readyLine(f)`. The set gains R1 to R3, covering the ready line dropped, the held
+  count dropped and an unread programme read as a count, with a case that kills them. The floor stays 1, and no entry
+  was added to `mutation-floors.json`.
+- `coord-attribution`: its sender is its programme's bound coordinator, so the inbox's ok body now carries
+  `readySteps: 0`. The characterization pin moved, as an intended change.
+- `fleetio-contract`'s plain `io.readdir` ratchet: the card's pause read in `server.ts` now uses `readdirMeasured`.
+- `deviation-refs`' floor scan: this note named the unused deviation block, which would have raised the ledger's
+  floor. The mention is gone.
 
 ## Departures, by slug
 

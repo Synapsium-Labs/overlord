@@ -51,7 +51,9 @@ const DEGRADED = err('registry-unmeasurable',
 /** The `ok` answer is the lane's own next step: an empty inbox, a claim the store does not hold, an opened run.
  *  The opened run's body names its ledger under the fixture HOME, so a body is a function of that HOME. */
 const OK_BODY: Readonly<Record<Lane, readonly [number, string | ((home: string) => string)]>> = {
-  inbox: [200, JSON.stringify({ ok: true, deliveries: [], remaining: 0, abandoned: 0 })],
+  // The sender is its programme's bound coordinator (`seedLegacyProgramme` below), so since coordinator unattended work R1
+  // its inbox also answers the additive `readySteps`: 0, as that programme has no plan. An intended change, not the move's.
+  inbox: [200, JSON.stringify({ ok: true, deliveries: [], remaining: 0, abandoned: 0, readySteps: 0 })],
   claim: [404, JSON.stringify({ ok: false, error: 'unknown-claim' })],
   runs: [200, (home) => JSON.stringify({
     ok: true, id: 1, program: 'program-a', state: 'planned',
