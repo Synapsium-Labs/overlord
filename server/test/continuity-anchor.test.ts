@@ -173,11 +173,22 @@ describe('renderAnchor: `ready N` (R1-1)', () => {
     ]);
   });
 
-  it('N is the total length of the read ready lists; a held programme counts 0; no programme is ready 0', () => {
+  it('N is the total length of the read ready lists; a held programme counts 0 steps but is named by count, never plain `ready 0`; no programme is ready 0', () => {
     const held: CardReadyProgramme = { programme: 'prog-c', list: { kind: 'held', hold: 'paused' } };
-    expect(lines(renderAnchor(withReady(readyProg('prog-a', 4), held), input(), 'prompt'))[1]).toBe('ready 4');
-    expect(lines(renderAnchor(withReady(held), input(), 'prompt'))[1]).toBe('ready 0');
+    const held2: CardReadyProgramme = { programme: 'prog-d', list: { kind: 'held', hold: 'paused' } };
+    // Mixed: read steps, and one held programme beside them.
+    expect(lines(renderAnchor(withReady(readyProg('prog-a', 4), held), input(), 'prompt'))[1]).toBe('ready 4 · 1 held');
+    expect(lines(renderAnchor(withReady(readyProg('prog-a', 1), readyProg('prog-b', 1), held), input(), 'start'))[3]).toBe('ready 2 · 1 held');
+    // All held: `ready 0 · 1 held` is not `ready 0`.
+    expect(lines(renderAnchor(withReady(held), input(), 'prompt'))[1]).toBe('ready 0 · 1 held');
+    expect(lines(renderAnchor(withReady(held, held2), input(), 'start'))[3]).toBe('ready 0 · 2 held');
+    // Nothing held: the plain form, and nothing bound is `ready 0`.
+    expect(lines(renderAnchor(withReady(readyProg('prog-a', 4)), input(), 'prompt'))[1]).toBe('ready 4');
+    expect(lines(renderAnchor(withReady(readyProg('prog-a', 0)), input(), 'prompt'))[1]).toBe('ready 0');
     expect(lines(renderAnchor(withReady(), input(), 'prompt'))[1]).toBe('ready 0');
+    // An unmeasured programme beside a held one stays `ready unmeasured`.
+    const un: CardReadyProgramme = { programme: 'prog-e', list: { kind: 'unmeasured', why: 'pause-unread' } };
+    expect(lines(renderAnchor(withReady(held, un), input(), 'prompt'))[1]).toBe('ready unmeasured');
   });
 
   it('any unmeasured programme, or an unmeasured fact, reads `ready unmeasured`, never 0 and never the partial count', () => {
@@ -220,6 +231,12 @@ describe('renderAnchor: `ready N` (R1-1)', () => {
     expect(lines(prompt)).toEqual([`${ANCHOR_PREFIX} term ${big} · generation ${big + 1} starting · card ${HASH.slice(0, ANCHOR_HASH_CHARS)}`, 'ready unmeasured', ANCHOR_INSTRUCTION]);
     const widest = { kind: 'read' as const, value: [{ programme: 'p', list: { kind: 'read' as const, steps: new Array<CardReadyStep>(3).fill(stepOf('t')), hasCurrentPhase: true, unsequenced: 0 } }] };
     expect(lines(renderAnchor(facts({ readyList: widest }), input(gen), 'prompt'))[1]).toBe('ready 3');
+    // The held count widens the line only by the programmes bound to one session: a thousand held ones stay far inside the ceilings.
+    const held = Array.from({ length: 1000 }, (_, i): CardReadyProgramme => ({ programme: `h${i}`, list: { kind: 'held', hold: 'paused' } }));
+    const manyHeld = renderAnchor(facts({ readyList: read(held) }), input(gen), 'prompt');
+    expect(lines(manyHeld)[1]).toBe('ready 0 · 1000 held');
+    expect(utf8Bytes(manyHeld)).toBeLessThanOrEqual(ANCHOR_PROMPT_MAX_CHARS);
+    expect(utf8Bytes(renderAnchor(facts({ role: 'undecided', roleWhy: 'r'.repeat(400), runs: read([run(1, wideSlug())]), readyList: read(held) }), input(gen), 'start'))).toBeLessThanOrEqual(ANCHOR_CARD_MAX_CHARS);
     // The pinned worst case of the prompt form moved with the new line: its text at its widest is exactly these three lines.
     expect(utf8Bytes(prompt)).toBe(utf8Bytes(`${ANCHOR_PREFIX} term ${big} · generation ${big + 1} starting · card ${HASH.slice(0, ANCHOR_HASH_CHARS)}\nready unmeasured\n${ANCHOR_INSTRUCTION}`));
   });

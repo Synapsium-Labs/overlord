@@ -31,6 +31,7 @@ import type { RatifiedByKind } from '../../../shared/ledgers.js';
 import { TIMER_PREVIEW_CHARS } from '../../../shared/continuity-timers.js';
 import { NOTES_CAP, type KeyFact } from '../../../shared/continuity.js';
 import { FLEET_ROLES, FLEET_ROLE_NAMES, isFleetRole, type FleetRole } from '../../../shared/fleetRoles.js';
+import { isStepSuspension } from '../../../shared/unattended.js';
 import { utf8Bytes } from '../../../shared/utf8.js';
 import { CARD_TEXT_PREFACE, untrustedBlock } from '../coord/untrusted.js';
 import { roleOf, type RoleFacts } from '../roleOf.js';
@@ -348,8 +349,9 @@ const LEAD_END_WORDS: Readonly<Record<CardLeadEnd, string>> = { move: 'your firs
 /** The ready list's items of the Next steps block (R1-1, spec 2026-12-12 §10.1 items 3 and 4): one line per ready step with
  *  the one act clause 21 allows (open its run and dispatch it), the word the lane holds it under when it has one; a held or
  *  unmeasured programme as that word, never as an empty list; a programme with a list read and no step as "no step stands
- *  ready". Item 4 follows: a plan with no current phase and a candidate left names the count, the door and that its readiness is
- *  unmeasured; a current phase with tickets in no live phase names the count and the phase-ref door, and nothing of resumption.
+ *  ready". Item 4 follows: a plan with no current phase and a candidate left names the count, the door and that the programme's
+ *  RESUMPTION reads `unmeasured: no current phase` until a phase is declared (the ready list itself is read, with no step, and is
+ *  never called unmeasured here: spec §10.1 item 4, §12.1); a current phase with tickets in no live phase names the count and the phase-ref door, and nothing of resumption.
  *  Never trimmed by rank. Every programme, key, title and phase is coordinator-written, so each rides `fieldLine`. Past the
  *  block's budget the ready steps are listed by key with a count; every other line stays. */
 function readyListLines(programmes: readonly CardReadyProgramme[], byKey: boolean): string[] {
@@ -364,7 +366,9 @@ function readyListLines(programmes: readonly CardReadyProgramme[], byKey: boolea
       item3.push(`${slug}: held (${fieldLine(l.hold)}): the server offers no step while the programme is held`);
     } else {
       if (l.steps.length === 0) item3.push(`${slug}: no step stands ready`);
-      else if (byKey) item3.push(`${slug}: ${l.steps.length} ready step(s), by key: ${l.steps.map((s) => fieldLine(s.ticketKey)).join(', ')}`);
+      else if (byKey) item3.push(`${slug}: ${l.steps.length} ready step(s), by key: `
+        // A suspended step keeps its word in this form too, so it never looks plainly ready.
+        + l.steps.map((s) => `${fieldLine(s.ticketKey)}${s.stepWord === null ? '' : ` (${fieldLine(s.stepWord)})`}`).join(', '));
       else {
         for (const s of l.steps) {
           item3.push(`${slug}: ticket ${fieldLine(s.ticketKey)}${s.title === null ? '' : ` (${fieldLine(s.title)})`}, phase ${s.phaseNumber} (${fieldLine(s.phaseKey)}), `
@@ -375,7 +379,7 @@ function readyListLines(programmes: readonly CardReadyProgramme[], byKey: boolea
         item4.push(l.hasCurrentPhase
           ? `${slug}: ${l.unsequenced} ticket(s) in no live phase: phase them with \`ccrc-api plan phase-ref\` (op add) to make them ready candidates`
           : `${slug}: the plan has no current phase and ${l.unsequenced} candidate ticket(s) wait: declare one with \`ccrc-api plan put\`; `
-            + 'until then the ready list is unmeasured: no current phase');
+            + "until then this programme's resumption reads `unmeasured: no current phase`");
       }
     }
   }
@@ -761,7 +765,7 @@ export function snapshotFactsOf(json: string, at: number): CardFacts | null {
   // The optional `readyList` (R1-1): read when stored; absent from a snapshot stored before the field or for another role, which
   // stays absent. A stored shape this build does not read is unmeasured, never a guess.
   const readyStep = (x: unknown): boolean => isObj(x) && str(x.ticketKey) && (x.title === null || str(x.title)) && str(x.epicKey) && str(x.phaseKey)
-    && num(x.phaseNumber) && (x.stepWord === null || str(x.stepWord));
+    && num(x.phaseNumber) && (x.stepWord === null || isStepSuspension(x.stepWord));
   const readyProgramme = (x: unknown): boolean => isObj(x) && str(x.programme) && isObj(x.list)
     && ((x.list.kind === 'unmeasured' && str(x.list.why)) || (x.list.kind === 'held' && str(x.list.hold))
       || (x.list.kind === 'read' && listOf(readyStep)(x.list.steps) && typeof x.list.hasCurrentPhase === 'boolean' && num(x.list.unsequenced)));

@@ -1,6 +1,7 @@
 import type { KeyFact, NoteKind } from './continuity.js';
 import type { FleetRole } from './fleetRoles.js';
 import type { ItemKind, ItemState, NeededBy, RatifiedByKind } from './ledgers.js';
+import type { StepSuspension } from './unattended.js';
 import type { WorkStatePhase } from './work-state.js';
 
 /** The card's vocabulary (Overlord design spec §3.3.3, C38; §3.3.9, C50 to C52; the spec is
@@ -242,7 +243,7 @@ export interface CardReadyStep {
   readonly epicKey: string;
   readonly phaseKey: string;
   readonly phaseNumber: number;
-  readonly stepWord: string | null;
+  readonly stepWord: StepSuspension | null;
 }
 
 /** One bound programme's ready list. Three words, never folded: `unmeasured` (why), `held` (the hold's word) and `read` (its steps,

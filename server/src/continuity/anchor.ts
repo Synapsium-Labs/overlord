@@ -159,14 +159,18 @@ function counts(f: CardFacts): readonly string[] {
 const countsLine = (f: CardFacts): string => `counts: ${counts(f).join(' · ')}`;
 
 /** The coordinator's `ready N` line (R1-1, spec 2026-12-12 §11.2): N is the total length of the programmes' read ready lists (a
- *  held programme counts 0), and `unmeasured` when the fact could not be read or any programme's list could not (the null rule:
- *  never 0, never a partial count). Absent (no line) when the card carries no ready list: another role's anchor, or a server
- *  that does not read one. Never one of `counts()`: the Overlord's delta spreads those, and it carries no ready line. */
+ *  held programme counts 0 steps), and `unmeasured` when the fact could not be read or any programme's list could not (the null
+ *  rule: never 0, never a partial count). A held programme is no empty list: while one or more are held the line adds how many
+ *  (`ready 2 · 1 held`, `ready 0 · 1 held`), so held never reads as plain `ready 0`, "nothing ready". Absent (no line) when the
+ *  card carries no ready list: another role's anchor, or a server that does not read one. Never one of `counts()`: the
+ *  Overlord's delta spreads those, and it carries no ready line. */
 function readyLine(f: CardFacts): readonly string[] {
   const r = cardReadyListOf(f);
   if (r === null) return [];
   if (r.kind === 'unmeasured' || r.value.some((p) => p.list.kind === 'unmeasured')) return [`ready ${ANCHOR_UNMEASURED}`];
-  return [`ready ${r.value.reduce((n, p) => n + (p.list.kind === 'read' ? p.list.steps.length : 0), 0)}`];
+  const steps = r.value.reduce((n, p) => n + (p.list.kind === 'read' ? p.list.steps.length : 0), 0);
+  const held = r.value.filter((p) => p.list.kind === 'held').length;
+  return [held === 0 ? `ready ${steps}` : `ready ${steps} · ${held} held`];
 }
 
 /** `text` cut to at most `maxBytes` UTF-8 bytes on a code point, ending in the cut mark when anything was cut. */

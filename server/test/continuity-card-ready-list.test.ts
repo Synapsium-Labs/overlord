@@ -39,7 +39,6 @@ const read = <T>(value: T): Fact<T> => ({ kind: 'read', value });
 const unmeasured = (what: string): Fact<never> => ({ kind: 'unmeasured', what });
 const NEXT_HEADING_OLD = 'Next steps, assembled by the server from your handover note and your notes';
 const NEXT_HEADING_NEW = "Next steps, assembled by the server from your handover note, your notes and the server's ready list";
-const PAUSE_UNREAD = UNMEASURED_REASONS[3];
 const INC = '0b1c2d3e-4f50-4617-8899-aabbccddeeff';
 
 const baseFacts = (over: Partial<CardFacts> = {}): CardFacts => ({
@@ -141,6 +140,22 @@ describe('the Next steps block lists the server\'s ready list (spec §10.1 item 
     expect(NEXT_STEPS_CAP_BYTES).toBe(4096);
   });
 
+  it('past the budget a suspended step keeps its word in the by-key form, so it never looks plainly ready', () => {
+    const many = Array.from({ length: 80 }, (_, i) => step(`t${String(i).padStart(3, '0')}`, {
+      title: 'y'.repeat(120), stepWord: i === 5 ? 'moving' : i === 6 ? 'cap-full' : i === 7 ? 'block' : null,
+    }));
+    const t = nextText(baseFacts({ readyList: read([readProg('prog-a', many)]) }));
+    expect(t).toContain('prog-a: 80 ready step(s), by key:');
+    expect(t).not.toContain('yyyy');
+    expect(t).toContain('t005 (moving)');
+    expect(t).toContain('t006 (cap-full)');
+    expect(t).toContain('t007 (block)');
+    // A step with no word stays a bare key.
+    expect(t).toContain('t004, t005');
+    expect(t).not.toMatch(/t004 \(/);
+    expect(t).not.toMatch(/t008 \(/);
+  });
+
   it('the block stays the card\'s last section, kept (never trimmed by rank)', () => {
     const s = renderCard('coordinator', baseFacts({ readyList: read([readProg('prog-a', [step('ta')])]) }));
     expect(s[s.length - 1]!.key).toBe('next-steps');
@@ -165,6 +180,10 @@ describe('item 4: the plan with no current phase, and the gap with one (spec §1
     expect(line).toContain('2 candidate ticket(s) wait');
     expect(line).toContain('ccrc-api plan put');
     expect(line).toContain('unmeasured: no current phase');
+    // The word is about the programme's RESUMPTION (spec §10.1 item 4, §12.1), never about the ready list, which is read (zero steps).
+    expect(line).toContain('resumption');
+    expect(line).not.toContain('ready list is unmeasured');
+    expect(t).not.toContain('ready list is unmeasured');
     expect(t).not.toContain('plan phase-ref');
   });
 
@@ -216,6 +235,15 @@ describe('a stored snapshot reads the ready list back', () => {
     expect(bad.readyList).toEqual({ kind: 'unmeasured', what: "the snapshot's readyList" });
     const badStep = snapshotFactsOf(JSON.stringify({ ...JSON.parse(snapshotFactsJson(f)), readyList: { kind: 'read', value: [{ programme: 'p', list: { kind: 'read', steps: [{ ticketKey: 1 }], hasCurrentPhase: true, unsequenced: 0 } }] } }), T0)!;
     expect(badStep.readyList).toEqual({ kind: 'unmeasured', what: "the snapshot's readyList" });
+    // A stored step word is one of the step-side words: an unknown word, and a coordinator-side one, are unmeasured, never a guess.
+    for (const word of ['nonsense', 'busy', 7]) {
+      const stored = { kind: 'read', value: [{ programme: 'p', list: { kind: 'read', hasCurrentPhase: true, unsequenced: 0,
+        steps: [{ ticketKey: 'ta', title: null, epicKey: 'e1', phaseKey: 'p1', phaseNumber: 1, stepWord: word }] } }] };
+      const r = snapshotFactsOf(JSON.stringify({ ...JSON.parse(snapshotFactsJson(f)), readyList: stored }), T0)!;
+      expect(r.readyList, String(word)).toEqual({ kind: 'unmeasured', what: "the snapshot's readyList" });
+    }
+    const suspended = baseFacts({ readyList: read([readProg('prog-a', [step('ta', { stepWord: 'cap-full' })])]) });
+    expect(snapshotFactsOf(snapshotFactsJson(suspended), T0)!.readyList).toEqual(suspended.readyList);
   });
 });
 
@@ -305,8 +333,9 @@ describe('gatherCardFacts: the ready list is exactly readyStepsOf\'s answer', ()
   it('a registry listing that could not be read (a null closure) is unmeasured: pause-unread, per programme', async () => {
     const world = await worldWith();
     const g = await gather(world, { readyLists: async () => null });
-    expect(readyOf(g.facts)).toEqual([{ programme: PROG, list: { kind: 'unmeasured', why: PAUSE_UNREAD } }]);
-    expect(PAUSE_UNREAD).toBe('pause-unread');
+    // The literal word, so a reordering of the L0 list reds here.
+    expect(readyOf(g.facts)).toEqual([{ programme: PROG, list: { kind: 'unmeasured', why: 'pause-unread' } }]);
+    expect(UNMEASURED_REASONS).toContain('pause-unread');
   });
 
   it('a throw anywhere makes the whole fact unmeasured, naming what, never an empty list', async () => {
@@ -400,6 +429,8 @@ describe('gatherCardFacts: the plan with no current phase, and the gap with one'
       expect(t, state).not.toContain('ticket tb');
       expect(t, state).toContain('2 candidate ticket(s) wait');
       expect(t, state).toContain('unmeasured: no current phase');
+      expect(t, state).toContain('resumption');
+      expect(t, state).not.toContain('ready list is unmeasured');
     }
   });
 
@@ -421,6 +452,8 @@ describe('gatherCardFacts: the plan with no current phase, and the gap with one'
     const left = nextText((await gather(world, { readyLists: finished(1) })).facts);
     expect(left).toContain('1 candidate ticket(s) wait');
     expect(left).toContain('unmeasured: no current phase');
+    expect(left).toContain('resumption');
+    expect(left).not.toContain('ready list is unmeasured');
     expect(left).not.toContain('ticket ta ');
     const none = nextText((await gather(world, { readyLists: finished(0) })).facts);
     expect(none).not.toContain('no current phase');
@@ -453,6 +486,19 @@ async function leadWorld(): Promise<{ world: World; start: { at: number; kind: s
   // A coordinator needs an open run, and the lead rule reads the programmes of the card's ledger: a planned run of the programme,
   // holding no ticket (RAW SQL, as the wake test's rig seeds its planned run), puts it in the ledger from the start.
   world.coord.db.prepare("INSERT INTO runs (program, wave, waveOf, project, state, claimedBy, openedAt, kind) VALUES (?, 9, 12, ?, 'planned', ?, 1, 'work')").run(PROG, PROJECT, COORD);
+  const startAt = T0 - 30 * MIN;
+  const s = world.coord.insertStart({ sessionId: COORD, reportId: 'n-1', uuid: COORD_UUID, source: 'clear', model: null, rowIncarnation: null, reportedAt: startAt, receivedAt: startAt });
+  if (!s.ok) throw new Error('start');
+  const m = world.coord.mintGeneration({ identity: COORD, sessionId: COORD, role: 'coordinator', term: 1, rowIncarnation: null, startId: s.id, startReportedAt: startAt,
+    resumed: false, model: null, lane: 'lane-a', host: null, outcome: 'renewed', mono: 1, proc: 'p', now: startAt }, null, true);
+  if (!m.ok) throw new Error(m.kind);
+  at(T0);
+  return { world, start: { at: startAt, kind: startKeyOf({ by: 'mint', outcome: null, startReportedAt: startAt }).startKind } };
+}
+/** `leadWorld` with NO run at all: the programme is bound to the coordinator (its scope rows are written per bound programme) but
+ *  the card's ledger, which comes from the session's runs and raised items, does not hold it. */
+async function leadWorldNoRun(): Promise<{ world: World; start: { at: number; kind: string } }> {
+  const world = await worldWith();
   const startAt = T0 - 30 * MIN;
   const s = world.coord.insertStart({ sessionId: COORD, reportId: 'n-1', uuid: COORD_UUID, source: 'clear', model: null, rowIncarnation: null, reportedAt: startAt, receivedAt: startAt });
   if (!s.ok) throw new Error('start');
@@ -503,6 +549,36 @@ describe('the lead rule is scoped by the start scope the mint stored (spec §10.
     expect(leadOf((await gather(world)).facts).moved).toBeNull();
     notePlanActInTx(world.coord.db, { at: start.at + 90_000, session: COORD, program: PROG, kind: 'phase-declared', ticketId: null, epicId: null });
     expect(leadOf((await gather(world)).facts).moved).toEqual({ at: start.at + 90_000, by: 'move' });
+  });
+
+  it('(a) a bound programme with NO run at all (so not in the card\'s ledger): a phase declared after a no-current-phase start takes resume out', async () => {
+    const { world, start } = await leadWorldNoRun();
+    const g0 = await gather(world);
+    expect(g0.facts.ledger).toEqual(read([]));
+    expect(g0.facts.runs).toEqual(read([]));
+    seedScope(world, start, [], true);
+    expect(leadOf(g0.facts).moved).toBeNull();
+    expect(leadOf((await gather(world)).facts).moved).toBeNull();
+    notePlanActInTx(world.coord.db, { at: start.at + 90_000, session: COORD, program: PROG, kind: 'phase-declared', ticketId: null, epicId: null });
+    expect(leadOf((await gather(world)).facts).moved).toEqual({ at: start.at + 90_000, by: 'move' });
+  });
+
+  it('a bound programme with no run and no stored scope counts no move; another coordinator\'s bound programme is not read', async () => {
+    const { world, start } = await leadWorldNoRun();
+    notePlanActInTx(world.coord.db, { at: start.at + 90_000, session: COORD, program: PROG, kind: 'phase-declared', ticketId: null, epicId: null });
+    expect(leadOf((await gather(world)).facts).moved).toBeNull();
+    world.startProgramme('prog-b', 'coord-b', 'd'.repeat(36), T0 - 4 * H);
+    world.coord.noteStartScope({ session: COORD, program: 'prog-b', startKind: start.kind as never, at: start.at, scope: { tickets: [], noCurrentPhase: true }, readyRead: null, scopeReadAt: start.at });
+    notePlanActInTx(world.coord.db, { at: start.at + 91_000, session: COORD, program: 'prog-b', kind: 'phase-declared', ticketId: null, epicId: null });
+    at(T0);
+    expect(leadOf((await gather(world)).facts).moved).toBeNull();
+  });
+
+  it('a failed read of the session\'s bound programmes makes the lead unmeasured, and resume stays', async () => {
+    const { world, start } = await leadWorldNoRun();
+    seedScope(world, start, [], true);
+    world.coord.activeBoundProgrammesOf = () => { throw new Error('boom'); };
+    expect((await gather(world)).facts.nextSteps).toEqual({ kind: 'unmeasured', what: 'whether this generation has moved since its start' });
   });
 
   it('(a) the control: the same phase declared after a start with a current phase is no move', async () => {
@@ -598,6 +674,34 @@ describe('the lead rule is scoped by the start scope the mint stored (spec §10.
     world.coord.noteStartScope({ session: COORD, program: PROG, startKind: key.startKind, at: key.at, scope: { tickets: [world.tid('ta')], noCurrentPhase: false }, readyRead: null, scopeReadAt: key.at });
     dispatch(world, 'ta', 1);
     expect(leadOf((await gather(world)).facts).moved).toMatchObject({ by: 'move' });
+  });
+
+  it('a crashed predecessor keys the start kind `restart` at startReportedAt: that row is found, one stored under `renewal` for the same time is not', async () => {
+    const mk = async (kind: 'restart' | 'renewal') => {
+      const world = await worldWith();
+      world.coord.db.prepare("INSERT INTO runs (program, wave, waveOf, project, state, claimedBy, openedAt, kind) VALUES (?, 9, 12, ?, 'planned', ?, 1, 'work')").run(PROG, PROJECT, COORD);
+      const mintAt = (n: number, startAt: number, outcome: 'renewed' | 'crashed'): void => {
+        const s = world.coord.insertStart({ sessionId: COORD, reportId: `n-${n}`, uuid: COORD_UUID, source: 'clear', model: null, rowIncarnation: null, reportedAt: startAt, receivedAt: startAt });
+        if (!s.ok) throw new Error('start');
+        const gens = world.coord.liveGenerations();
+        if (!gens.ok) throw new Error(gens.detail);
+        const prev = gens.rows.find((g) => g.identity === COORD) ?? null;
+        const m = world.coord.mintGeneration({ identity: COORD, sessionId: COORD, role: 'coordinator', term: 1, rowIncarnation: null, startId: s.id, startReportedAt: startAt,
+          resumed: false, model: null, lane: 'lane-a', host: null, outcome, mono: n, proc: 'p', now: startAt },
+        prev === null ? null : { term: prev.term, n: prev.n, state: prev.state, shadowState: prev.shadowState, walk: prev.walk }, true);
+        if (!m.ok) throw new Error(m.kind);
+      };
+      mintAt(1, T0 - 2 * H, 'renewed');
+      mintAt(2, T0 - 30 * MIN, 'crashed');
+      at(T0);
+      const key = startKeyOf({ by: 'mint', outcome: 'crashed', startReportedAt: T0 - 30 * MIN });
+      expect(key).toEqual({ startKind: 'restart', at: T0 - 30 * MIN });
+      world.coord.noteStartScope({ session: COORD, program: PROG, startKind: kind, at: key.at, scope: { tickets: [world.tid('ta')], noCurrentPhase: false }, readyRead: null, scopeReadAt: key.at });
+      dispatch(world, 'ta', 1);
+      return leadOf((await gather(world)).facts);
+    };
+    expect((await mk('restart')).moved).toMatchObject({ by: 'move' });
+    expect((await mk('renewal')).moved).toBeNull();
   });
 });
 

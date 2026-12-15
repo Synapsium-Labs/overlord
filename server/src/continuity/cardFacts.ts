@@ -34,7 +34,7 @@ import {
 import { noteKeyText } from '../../../shared/continuity.js';
 import { ratificationOf, type Ratification } from '../../../shared/ledgers.js';
 import { itemPlainText } from '../../../shared/itemText.js';
-import { UNMEASURED_REASONS } from '../../../shared/unattended.js';
+import { UNMEASURED_REASONS, type StepSuspension } from '../../../shared/unattended.js';
 import type { CoordStore } from '../coord/store.js';
 import type { Incarnation } from '../coord/runBinding.js';
 import { startKeyOf, type StartSource } from '../coord/moveScope.js';
@@ -150,14 +150,14 @@ function workStateFactOf(
 const LEAD_UNREAD_WHAT = 'whether this generation has moved since its start';
 
 /** What ended the handover's lead since the generation's start, or that it could not be read (never folded into "nothing yet"):
- *  the earliest of the session's first move in `programmes`, the card ledger's programmes (`firstMoveSince`, the one reader of
- *  moves), and its first compaction start received after `since` (`firstStartSince`, with no window: review 5906 F4). `since`
+ *  the earliest of the session's first move in `programmes`, the card ledger's programmes and the session's bound ones, which the
+ *  caller passes (`firstMoveSince`, the one reader of moves), and its first compaction start received after `since` (`firstStartSince`, with no window: review 5906 F4). `since`
  *  and the compaction's time are both `receivedAt`, the server's clock, the clock every move and compaction is compared on
  *  (review 5906 F2; never the hook's `reportedAt`, as `hookReportStore.ts` says of every floor). A move is read with the scope
  *  the generation's mint STORED for the programme (R1-1; spec 2026-12-12 §10.1, §11.3): the record is found by the pair
  *  `startKeyOf(start)` builds, the one builder, and a programme with no stored record counts no move, so the resume stays (the
- *  fail-safe direction); the scope is never rebuilt from the programme's ready list now. An act in a programme outside the
- *  ledger never ends the lead (review 5916 F4, call 5413; D-9633). Decides nothing: the rule that a move ends the lead is
+ *  fail-safe direction); the scope is never rebuilt from the programme's ready list now. An act in a programme outside
+ *  the ledger and the session's bound ones never ends the lead (review 5916 F4, call 5413; D-9633). Decides nothing: the rule that a move ends the lead is
  *  the renderer's. */
 export function leadMoveOf(
   coord: Pick<CoordStore, 'firstMoveSince' | 'firstStartSince' | 'startScopeOf'>, id: string, programmes: readonly string[], since: number,
@@ -194,7 +194,7 @@ async function readyListFactOf(deps: CardFactsDeps & { readonly readyLists: NonN
     const { coord } = deps;
     const programmes = coord.activeBoundProgrammesOf().filter((p) => p.coordinator === id).map((p) => p.program).sort();
     const listOf = await deps.readyLists(now);
-    const words = new Map<string, string | null>();
+    const words = new Map<string, StepSuspension | null>();
     if (listOf !== null) for (const w of coord.stepWordsAt(programmes, now)) words.set(`${w.program}\u0000${w.ticketId}`, w.stepWord);
     return read(programmes.map((programme): CardReadyProgramme => {
       if (listOf === null) return { programme, list: { kind: 'unmeasured', why: UNMEASURED_REASONS[3] } };
@@ -442,7 +442,7 @@ export async function gatherCardFacts(deps: CardFactsDeps, who: NoteKeysCaller, 
 
   // The next steps (coordinator unattended work M1-2): the coordinator renderer's only, so no other card's facts, snapshot JSON
   // or id move. `since` is the live generation's start as the server received it (its start row's `receivedAt`, read by id);
-  // the programmes are the ledger's. Any read that fails, or a start row that is gone, is unmeasured.
+  // the programmes are the ledger's and the session's bound ones. Any read that fails, or a start row that is gone, is unmeasured.
   const nextSteps = role.renderer !== 'coordinator' ? undefined : ((): Fact<CardNextSteps> => {
     try {
       if (designation === 'unmeasured') return unmeasured(LEAD_UNREAD_WHAT);
@@ -459,7 +459,11 @@ export async function gatherCardFacts(deps: CardFactsDeps, who: NoteKeysCaller, 
       // `startKeyOf` reads as `unmeasured`), never the live row's own, which is null while it is live (slug lead-key-from-mint).
       const before = coord.outcomeBefore(identity, live.id);
       if (!before.ok) return unmeasured(LEAD_UNREAD_WHAT);
-      const lead = leadMoveOf(coord, id, ledger.value.map((p) => p.slug), since, { by: 'mint', outcome: before.outcome, startReportedAt: live.startReportedAt });
+      // The programmes a move is read in: the ledger's (the session's runs and raised items) and the session's bound ones, since the
+      // mint wrote its scope rows per bound programme and a bound programme with no run is in no ledger. A throw is unmeasured.
+      const bound = coord.activeBoundProgrammesOf().filter((p) => p.coordinator === id).map((p) => p.program);
+      const programmes = [...new Set([...ledger.value.map((p) => p.slug), ...bound])].sort();
+      const lead = leadMoveOf(coord, id, programmes, since, { by: 'mint', outcome: before.outcome, startReportedAt: live.startReportedAt });
       return lead.ok ? read({ since, moved: lead.moved }) : unmeasured(LEAD_UNREAD_WHAT);
     } catch {
       return unmeasured(LEAD_UNREAD_WHAT);
