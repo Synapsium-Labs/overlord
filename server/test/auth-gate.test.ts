@@ -215,6 +215,9 @@ const ROUTES: ScannedRoute[] = [
   ...scanRoutes('coord/overlordRequestRoutes.ts'),
   // Settings S1: `GET /api/settings`, an exempt-but-authenticated read IN EXEMPT, registered from `server.ts`.
   ...scanRoutes('settings/routes.ts'),
+  // Settings S2: Check and Apply, `POST /api/settings/plan` and `POST /api/settings/apply`, session-gated and NOT EXEMPT, no
+  // box token; Apply asks the account gate, so it is FLAG_AWARE, and Plan answers dark (D-9656).
+  ...scanRoutes('settings/applyRoutes.ts'),
 ];
 
 /** The three websocket upgrades — the same registrations, told apart by their
@@ -1044,7 +1047,11 @@ describe('the scanner is looking at something', () => {
     // exempt-but-authenticated read IN EXEMPT. The HTTP half 419 -> 420, the gated count stays 272 (420 - 148), the
     // exempt-HTTP count 147 -> 148.
     expect(scanRoutes('settings/routes.ts').length).toBe(1);
-    expect(ROUTES.length).toBe(423);
+    // 425 with Check and Apply (settings S2), `POST /api/settings/plan` and `POST /api/settings/apply` in
+    // `settings/applyRoutes.ts`, a routes file of its own, session-gated and NOT EXEMPT, no box token: the HTTP half
+    // 420 -> 422, the gated count 272 -> 274 (422 - 148), the exempt-HTTP count stays 148.
+    expect(scanRoutes('settings/applyRoutes.ts').length).toBe(2);
+    expect(ROUTES.length).toBe(425);
     expect(scanRoutes('laneModelsRoutes.ts').length).toBe(1);
     expect(scanRoutes('coord/delegationBackfillRoutes.ts').length).toBe(2);
     expect(scanRoutes('coord/approvalCensusRoutes.ts').length).toBe(1);
@@ -1247,7 +1254,7 @@ describe('the scanner is COMPLETE — measured against Fastify\'s own route tabl
     const w = await openApp(); app = w.app;
     const real = realRouteTable(app);
     expect([...real].filter((r) => r.startsWith('UNPARSED'))).toEqual([]);
-    // 423 scanned + the static wildcard when the bundle is built.
+    // 425 scanned + the static wildcard when the bundle is built.
     // (59 stood here across several waves; the account-pools merge is where
     // it was finally re-measured, not where it went stale.)
     expect(real.size).toBe(ROUTES.length + (HAS_PWA ? 1 : 0));
@@ -2082,9 +2089,12 @@ describe('with CCRC_AUTH off — the shipped default', () => {
     // (501). Armed with a session, publish asks the step-up (403), and the other four reach their handler, which with no
     // coordination store answers `unavailable` (503): BY DESIGN. The four Flows reads ask no account gate and stay in the sweep.
     'POST /api/flows', 'PUT /api/flows/:id/draft', 'POST /api/flows/:id/publish', 'DELETE /api/flows/:id', 'PUT /api/flows/default',
+    // Settings S2: Apply asks the account gate with `cap: null` first, so dark it answers `auth-off` (501). Plan answers dark
+    // (D-9656), so it stays in the sweep.
+    'POST /api/settings/apply',
   ]);
 
-  it('FLAG_AWARE is exactly those sixty — joining it is how a route leaves the sweep', () => {
+  it('FLAG_AWARE is exactly those sixty-two — joining it is how a route leaves the sweep', () => {
     // Review F2. The set is self-checking in ONE direction (a member is held to an
     // exact 501 dark) and nothing pinned its size, so a future route — Task 8's
     // passkey endpoints plausibly 501 when the gate is dark — could join it and
@@ -2152,6 +2162,7 @@ describe('with CCRC_AUTH off — the shipped default', () => {
       'POST /api/overlord/witness',
       'POST /api/programmes/:slug/coordinator',
       'POST /api/requests/:id/hand-back',
+      'POST /api/settings/apply',
       'PUT /api/decision-model/key',
       'PUT /api/flows/:id/draft',
       'PUT /api/flows/default',
@@ -2168,7 +2179,7 @@ describe('with CCRC_AUTH off — the shipped default', () => {
   });
 
   it('the gate changes the status of EXACTLY the gated routes, and of nothing else', async () => {
-    // THE PROPERTY, in one loop over all 420 HTTP routes, with THREE probes each:
+    // THE PROPERTY, in one loop over all 422 HTTP routes, with THREE probes each:
     // dark, armed-anonymous, and armed-with-a-live-session. Comparing dark
     // against AUTHENTICATED is what makes this a real status assertion for the
     // gated routes too (review R1) — the earlier version asserted only
@@ -2232,7 +2243,7 @@ describe('with CCRC_AUTH off — the shipped default', () => {
           }
 
           // 3. Armed WITH a live session: identical to dark, for every route that
-          //    is not itself flag-aware — the assertion that covers all 420 HTTP routes, not the 148 exempt.
+          //    is not itself flag-aware — the assertion that covers all 422 HTTP routes, not the 148 exempt.
           //    (Both counts are derived and checked against this very sentence at the
           //    bottom of this file. They read fifty-five and fifteen for several builds
           //    after the tree had grown past both — D-1223.)

@@ -96,6 +96,29 @@ export function readPlanView(plan: PlanStorePort, coord: WorkMapFactsCoordPort, 
     plan.phasesOf(slug));
 }
 
+/** `coord` with `readLanding` answered once per project for as long as the wrapper lives (D-9758). Each `readLanding` reads
+ *  and scores a project's whole landing line in one read transaction; the work map read it once per done ticket, and twice for
+ *  a `{ pr }` one (`landedFactOf` and `evidenceLinksOf`), so a programme with many done tickets read the same line dozens of
+ *  times, and the unattended lane did that for every programme each stall pass (measured: 46 s of a 132 s CPU profile).
+ *  Callers wrap for one synchronous read (a plan read, one stall pass), in which the line cannot move, so one answer per project
+ *  is the answer every call would have given. A failed read is kept too: the pass answers it the same way each time. Every
+ *  other member is the target's own, bound to it, so a store's private state is untouched. */
+export function landingReadOnce<T extends Pick<CoordStore, 'readLanding'>>(coord: T): T {
+  const seen = new Map<string, ReturnType<CoordStore['readLanding']>>();
+  const readLanding = (project: string): ReturnType<CoordStore['readLanding']> => {
+    let r = seen.get(project);
+    if (r === undefined) { r = coord.readLanding(project); seen.set(project, r); }
+    return r;
+  };
+  return new Proxy(coord, {
+    get(target, key) {
+      if (key === 'readLanding') return readLanding;
+      const v: unknown = Reflect.get(target, key, target);
+      return typeof v === 'function' ? (v as (...a: unknown[]) => unknown).bind(target) : v;
+    },
+  });
+}
+
 // ── The work map's facts ───────────────────────────────────────────────────────────────────────────────────────────────
 
 export type WorkMapFacts = { ok: true; input: WorkMapInput } | { ok: false; unreadable: WorkUnreadable };
@@ -112,6 +135,7 @@ export function workMapFactsOf(
   plan: PlanStorePort, coord: WorkMapFactsCoordPort, slug: string, view: PlanView, now: number, verdicts: WorkMapInput['verdicts'],
   warn: (line: string) => void,
 ): WorkMapFacts {
+  coord = landingReadOnce(coord);   // D-9758: one landing read per project for this whole read
   try {
     const stored = plan.planOf(slug);
     const read = coord.programmeWorkRuns(slug);

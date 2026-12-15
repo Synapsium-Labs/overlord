@@ -39,6 +39,7 @@ export const FASTIFY_L4_ALLOWLIST: EntrySet = {
   'server/src/coord/labelCardRoutes.ts': { reason: "the operator's label card doors: the read and the answer, behind the account gate (Overlord W2, the label queue)", since: '2026-11-28' },
   'server/src/coord/overlordActRoutes.ts': { reason: "the Overlord's act read and the operator's Seen door on an act (Overlord W2, the act reads)", since: '2026-11-28' },
   'server/src/settings/routes.ts': { reason: 'the settings document read, `GET /api/settings` (settings plan 2026-12-13, wave S1)', since: '2026-12-14' },
+  'server/src/settings/applyRoutes.ts': { reason: 'Check and Apply, `POST /api/settings/plan` and `POST /api/settings/apply` (settings plan 2026-12-13, wave S2)', since: '2026-12-14' },
   'server/src/coord/nextStepTap.ts': { reason: "the next-step tap, the console's prompt route's body branch: it answers the tap on the route's reply (Overlord W2 home requests A)", since: '2026-11-28' },
   'server/src/continuity/quizRoutes.ts': { reason: "the replay quiz's record door and its rule door (Overlord W1a quiz record), and the weekly unattended run's confirm, status and Live doors (run 3212)", since: '2026-11-17' },
   'server/src/kit/routes.ts': { reason: "the kit's seven doors: six operator doors (the store view, the drift read, the seed's preview and apply, a layer's and a source's write, behind the account gate, Kit W1 A8) and the hand run's route read, a box-token door (Kit W3 PR B)", since: '2026-11-29' },

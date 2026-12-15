@@ -499,6 +499,13 @@ export type NamePoolRefusal = keyof typeof NAME_POOL_REFUSALS;
 export const WORK_STATE_REFUSALS = { 'phase-needs-reason': 400, 'bad-phase': 400 } as const;
 export type WorkStateRefusal = keyof typeof WORK_STATE_REFUSALS;
 
+/** The settings doors' own words (settings plan 2026-12-13, wave S2, section 3's two guards), each with its one status,
+ *  spread into `REFUSAL_STATUS` (`WORK_STATE_REFUSALS`' idiom). CHOSEN, not measured: 400 for a text the shared check refuses
+ *  (`bad-document`, with its problems) and for a paste with no revision; 409 for a paste whose revision is not the live one
+ *  (`stale`, with what moved when it is known) and for a paste the planner refused a line of (`has-refused`, with the plan). */
+export const SETTINGS_DOOR_REFUSALS = { 'bad-document': 400, 'revision-missing': 400, 'stale': 409, 'has-refused': 409 } as const;
+export type SettingsDoorRefusal = keyof typeof SETTINGS_DOOR_REFUSALS;
+
 /** The approval routes' own words (plan Task 16, D-5298): typed from the start, as D-5381 set out to make them. */
 export type RouteRefusal = ClaimRefusal | MailRouteRefusal | UpdateRouteError | CollectLaneRouteRefusal | SwapRefusal | GenericRefusal
   | ApprovalRefusal | DigestRefusal | StepUpRefusal | AccountGateRefusal | WsCreateRefusal | WsTitleRefusal | ProjectAddRefusal
@@ -556,6 +563,8 @@ export type RouteRefusal = ClaimRefusal | MailRouteRefusal | UpdateRouteError | 
   | NamePoolRefusal
   // The work state door (collaboration section 3): its two words, each with its status in `WORK_STATE_REFUSALS`.
   | WorkStateRefusal
+  // The settings doors (settings plan S2): their four words, each with its status in `SETTINGS_DOOR_REFUSALS`.
+  | SettingsDoorRefusal
   // The Linear proxy's routes (#1444, spec §6.8): their fourteen words of their own.
   | LinearProxyRefusal
   // The write routes (accounts plan Task A17, D-7739): their words of their own.
@@ -947,6 +956,8 @@ export const REFUSAL_STATUS: Readonly<Record<RouteRefusal, number>> = {
   ...NAME_POOL_REFUSALS,
   // The work state door (collaboration section 3): CHOSEN, not measured, each status declared once in `WORK_STATE_REFUSALS`.
   ...WORK_STATE_REFUSALS,
+  // The settings doors (settings plan S2): CHOSEN, not measured, each status declared once in `SETTINGS_DOOR_REFUSALS`.
+  ...SETTINGS_DOOR_REFUSALS,
 };
 
 /** The runtime list, derived from the table (`PR_REASONS`'s idiom). */

@@ -5721,12 +5721,25 @@ export const MIGRATIONS: readonly string[] = [
   `,
 
   // ── 177: user_version 176 -> 177 ──────────────────────────────────────────
+  // D-9772: the coordinator-kickoff read in `CoordStore.runHealth` (`KICKOFF_PENDING_SQL`), which every `run(id)` of a
+  // claimed run makes, filters run-less operator mail by subject. Its only usable index was `mail_by_run`, so it walked every
+  // run-less mail row each call: measured 46 ms a call on one fleet's database (11,738 run-less rows), and hundreds of calls
+  // a tick held the server's event loop for seconds. This partial index serves the read's subject and sender: 0.1 ms on a
+  // copy of the same rows. ONE PARTIAL INDEX, no column: an older build opening a file at this `user_version` takes `db.ts`
+  // rule 3 and plans as before. The slot is POSITIONAL (main may be ahead); whoever lands later renumbers; RE-MEASURE before
+  // merge (it must print 176 before this entry is counted):
+  //     git show origin/main:server/src/coord/schema.ts | grep -c '^  // ── [0-9]*: user_version'
+  `
+  CREATE INDEX mail_runless_by_subject ON mail (subject, fromId) WHERE runId IS NULL;
+  `,
+
+  // ── 178: user_version 177 -> 178 ──────────────────────────────────────────
   // Coordinator unattended work, U4-1 (spec 2026-12-12 §3.3, §12.2): `coordinator_calls.ticketKey`, the one ticket of its
   // programme's plan a block names, so that ticket alone waits while the block lives (NULL for every other call, and for every
   // row written before). Writer: `coordCallsStore.ts#insertCall` alone, which names its columns. ONE COLUMN: an older build
   // opening a file at this `user_version` takes `db.ts` rule 3 (it warns, reads as-is and migrates nothing); its INSERT names
   // its own columns, so its rows read NULL, and it reads a block that names a ticket as a programme block. The slot is
-  // POSITIONAL (main may be ahead): whoever lands later renumbers; RE-MEASURE before merge (it must print 176 before this entry
+  // POSITIONAL (main may be ahead): whoever lands later renumbers; RE-MEASURE before merge (it must print 177 before this entry
   // is counted):
   //     git show origin/main:server/src/coord/schema.ts | grep -c '^  // ── [0-9]*: user_version'
   `

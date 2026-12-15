@@ -170,3 +170,23 @@ describe('the plan read\'s plan and work, pinned before the move (coordinator un
     expect(await answerOf(name)).toEqual(recorded[name]);
   });
 });
+
+// D-9758: the plan read reads each project's landing line once, however many done tickets carry `{ pr }` evidence. Before it,
+// each such ticket read the line twice (its landed fact and its evidence links), so this world read it four times.
+describe('the work map reads a landing line once per project (D-9758)', () => {
+  it('two `{ pr }` done tickets on one project read its landing line once, and the answer is the pinned one', async () => {
+    const x = (w = await charWorld([], { landing: true }));
+    ok(await planVerb(x, 'prog-a', '', SMALL), 'put');
+    await landedRun(x, 12);
+    x.plan.markTicketDone(ticketId(x, 'e1-t2'), { pr: 12 }, CHAR_COORD, 900);
+    x.plan.markTicketDone(ticketId(x, 'e1-t1'), { pr: 13 }, CHAR_COORD, 901);
+    const reads = vi.spyOn(x.coord, 'readLanding');
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const res = await x.app.inject({ method: 'GET', url: '/api/programmes/prog-a/plan', headers: { 'x-ccrc-mail-token': CHAR_TOKEN } });
+    warn.mockRestore();
+    expect(res.statusCode).toBe(200);
+    expect(reads.mock.calls.map((c) => c[0])).toEqual(['project-a']);
+    const recorded = JSON.parse(readFileSync(FIXTURE, 'utf8')) as Record<string, { body: unknown }>;
+    expect(normal(res.json())).toEqual(recorded['pr evidence read through a landing line']!.body);
+  });
+});
