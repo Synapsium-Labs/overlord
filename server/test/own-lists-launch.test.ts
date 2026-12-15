@@ -183,6 +183,10 @@ describe('ownListsArgvRefusal, the argv word grammar', () => {
     const reasons = new Set([[1], ['a;'], ['--agents'], ['--settings', "{'a':1}"], ['--settings', '[1]'], ['a b']].map((w) => ownListsArgvVerdict(w)?.rule));
     expect(reasons.size).toBe(6);
   });
+  it('names the semicolon as the reason for a word that ends with one, whatever flag it follows', () => {
+    expect(ownListsArgvRefusal(['a;'])).toMatch(/semicolon/);
+    expect(ownListsArgvRefusal(['--settings', '{"a":1};'])).toMatch(/semicolon/);
+  });
   it('a value word is judged as a JSON value only after --agents or --settings', () => {
     expect(ownListsArgvRefusal(['--other', '{"a":1}'])).toContain('word 1 ');
   });
