@@ -429,7 +429,7 @@ export interface FlowMoveView { from: number; to: number; fromBlock: string | nu
 /** Kit wave 17: where a programme lands when the operator moves it to a newer version. `maps`: the step the coordinator last
  *  reported exists in the newer version under the same id. `run`: no report is current, so the position is read from the
  *  runs on the newer version. `pick`: the reported step is gone, so the operator names one of the newer version's steps. */
-export type FlowMoveLanding =
+export type FlowMoveMapping =
   | { kind: 'maps'; blockId: string; title: string }
   | { kind: 'run'; position: FlowPosition }
   | { kind: 'pick'; options: { blockId: string; title: string }[] };
@@ -439,7 +439,7 @@ export type FlowMoveLanding =
 export interface FlowMovePreview {
   from: number; to: number;
   current: { blockId: string; title: string | null; source: 'report' | 'run' } | null;
-  landing: FlowMoveLanding;
+  mapping: FlowMoveMapping;
   /** Steps in both versions whose rendered prompt differs. */
   changedPrompts: { blockId: string; title: string; before: string; after: string }[];
   /** Steps of the older version the newer one lacks. */
@@ -447,10 +447,10 @@ export interface FlowMovePreview {
 }
 
 /** Kit wave 17: the move door's answer to an apply, declared once for the door and the console. `toBlock` is null for a
- *  landing the runs decide, which records no block, and for a pick; `notice` is null when the programme has no bound
+ *  mapping the runs decide, which records no block, and for a pick; `notice` is null when the programme has no bound
  *  coordinator to tell. */
 export interface FlowMoveAnswer {
-  ok: true; id: number; version: number; landing: FlowMoveLanding; toBlock: string | null; picked: boolean; notice: { mailId: number } | null;
+  ok: true; id: number; version: number; mapping: FlowMoveMapping; toBlock: string | null; picked: boolean; notice: { mailId: number } | null;
 }
 
 /** The subject of the mail the flows engine sends when it enters an instruction or skill step (Kit wave 15, Decision 1),

@@ -140,7 +140,7 @@ const programmes = async (r: Rig) =>
 const outcomeDoor = (r: Rig, payload: object) =>
   r.outcome.inject({ method: 'POST', url: '/api/coord/programmes/prog-a/flow-outcome', payload: { ...AS, ...payload } as never });
 
-describe('the preview answers each landing kind and writes nothing', () => {
+describe('the preview answers each mapping kind and writes nothing', () => {
   // Red when the preview writes, or when the gate asks the step-up of a preview.
   it('maps: the reported step exists in the newer version', async () => {
     const r = rig();
@@ -148,7 +148,7 @@ describe('the preview answers each landing kind and writes nothing', () => {
     const res = await preview(r, 2);
     expect(res.statusCode, res.body).toBe(200);
     const p = (res.json() as { ok: true; preview: FlowMovePreview }).preview;
-    expect(p).toMatchObject({ from: 1, to: 2, current: { blockId: 'next-work', source: 'report' }, landing: { kind: 'maps', blockId: 'next-work' } });
+    expect(p).toMatchObject({ from: 1, to: 2, current: { blockId: 'next-work', source: 'report' }, mapping: { kind: 'maps', blockId: 'next-work' } });
     expect(p.changedPrompts.map((c) => c.blockId)).toEqual(['report']);
     expect(p.removedBlocks).toEqual([]);
     expect(n(r.coord, 'flow_pin_moves')).toBe(0);
@@ -161,8 +161,8 @@ describe('the preview answers each landing kind and writes nothing', () => {
     const res = await preview(r, 3);
     expect(res.statusCode, res.body).toBe(200);
     const p = (res.json() as { preview: FlowMovePreview }).preview;
-    expect(p.landing.kind).toBe('pick');
-    expect(p.landing.kind === 'pick' && p.landing.options.map((o) => o.blockId)).toContain('next-work');
+    expect(p.mapping.kind).toBe('pick');
+    expect(p.mapping.kind === 'pick' && p.mapping.options.map((o) => o.blockId)).toContain('next-work');
     expect(p.removedBlocks.map((b) => b.blockId)).toEqual(['next-plan']);
     expect(n(r.coord, 'flow_pin_moves')).toBe(0);
   });
@@ -171,7 +171,7 @@ describe('the preview answers each landing kind and writes nothing', () => {
     const r = rig();
     const res = await preview(r, 2);
     expect(res.statusCode, res.body).toBe(200);
-    expect((res.json() as { preview: FlowMovePreview }).preview.landing).toMatchObject({ kind: 'run', position: { why: expect.stringContaining('working') } });
+    expect((res.json() as { preview: FlowMovePreview }).preview.mapping).toMatchObject({ kind: 'run', position: { why: expect.stringContaining('working') } });
     expect(n(r.coord, 'flow_pin_moves')).toBe(0);
   });
 });
@@ -184,8 +184,8 @@ describe('applying the move', () => {
     stepUp(r);
     const res = await apply(r, 2);
     expect(res.statusCode, res.body).toBe(200);
-    const body = res.json() as { ok: true; id: number; version: number; landing: { kind: string }; toBlock: string; picked: boolean; notice: { mailId: number } };
-    expect(body).toMatchObject({ ok: true, version: 2, landing: { kind: 'maps' }, toBlock: 'next-work', picked: false });
+    const body = res.json() as { ok: true; id: number; version: number; mapping: { kind: string }; toBlock: string; picked: boolean; notice: { mailId: number } };
+    expect(body).toMatchObject({ ok: true, version: 2, mapping: { kind: 'maps' }, toBlock: 'next-work', picked: false });
     expect(r.coord.readProgrammeFlowPin('prog-a')).toEqual({ flowId: r.flowId, version: 2 });
     const [row] = await programmes(r);
     expect(row).toMatchObject({ slug: 'prog-a', version: 2, moves: [{ from: 1, to: 2, fromBlock: 'next-work', toBlock: 'next-work', picked: false, at: 5_000 }] });
@@ -215,14 +215,14 @@ describe('applying the move', () => {
     expect((await outcomeDoor(r, { block: 'report', outcome: 'work', key: 'k-v3' })).statusCode).toBe(200);
   });
 
-  // Red when a landing the runs decided records the block the runs placed it at: the next move would read that non-protocol
+  // Red when a mapping the runs decided records the block the runs placed it at: the next move would read that non-protocol
   // block back as the coordinator's report ("report" source) while the run has gone on to its review.
-  it('a run landing records no block, so the next preview reads the runs again', async () => {
+  it('a run mapping records no block, so the next preview reads the runs again', async () => {
     const r = rig();
     stepUp(r);
     const first = await apply(r, 2);
     expect(first.statusCode, first.body).toBe(200);
-    expect(first.json()).toMatchObject({ ok: true, landing: { kind: 'run' }, toBlock: null, picked: false });
+    expect(first.json()).toMatchObject({ ok: true, mapping: { kind: 'run' }, toBlock: null, picked: false });
     expect((await programmes(r))[0].moves).toMatchObject([{ from: 1, to: 2, toBlock: null }]);
     r.coord.db.prepare("UPDATE runs SET state = 'awaiting-review' WHERE sessionId = 'lane-w'").run();
     const second = await preview(r, 3, 2);
@@ -231,7 +231,7 @@ describe('applying the move', () => {
   });
 
   // Red when a picked protocol step is led as the coordinator's report: a protocol block is the run machine's word.
-  it.each(['review', 'end'])('a pick landing on the protocol step %s is recorded, and the next preview reads the runs', async (picked) => {
+  it.each(['review', 'end'])('a pick of the protocol step %s is recorded, and the next preview reads the runs', async (picked) => {
     const r = rig();
     report(r, 'next-plan', 10);
     stepUp(r);

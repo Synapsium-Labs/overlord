@@ -44,7 +44,7 @@ export function flowMovePreviewOf(i: {
 }): FlowMovePreview {
   const titleIn = (d: FlowDoc, id: string): string | null => d.blocks.find((b) => b.id === id)?.title ?? null;
   const kept = i.current !== null && i.current.source === 'report' ? i.to.blocks.find((b) => b.id === i.current!.blockId) : undefined;
-  const landing: FlowMovePreview['landing'] = i.current !== null && i.current.source === 'report'
+  const mapping: FlowMovePreview['mapping'] = i.current !== null && i.current.source === 'report'
     ? kept !== undefined
       ? { kind: 'maps', blockId: kept.id, title: kept.title }
       : { kind: 'pick', options: i.to.blocks.map((b) => ({ blockId: b.id, title: b.title })) }
@@ -60,7 +60,7 @@ export function flowMovePreviewOf(i: {
   return {
     from: i.fromVersion, to: i.toVersion,
     current: i.current === null ? null : { blockId: i.current.blockId, title: titleIn(i.from, i.current.blockId), source: i.current.source },
-    landing, changedPrompts,
+    mapping, changedPrompts,
     removedBlocks: i.from.blocks.filter((b) => !i.to.blocks.some((t) => t.id === b.id)).map((b) => ({ blockId: b.id, title: b.title })),
   };
 }
@@ -75,7 +75,7 @@ export function moveHeldDetail(g: { itemId: number; blockId: string; version: nu
 
 /** Whether the move may go ahead, and where it lands, in the refusal order of the plan (first match answers). A preview
  *  (`apply: false`) answers the same pass shape after the checks that need no `current`; `toBlock` is null for a pick, since
- *  nothing is picked yet, and for a run landing, which records no block (see the `run` case). */
+ *  nothing is picked yet, and for a run mapping, which records no block (see the `run` case). */
 export function decideMove(i: {
   pinVersion: number | null; programmeState: string; published: readonly number[]; body: MoveBody;
   /** Null: the caller could not compute one (no pin, or `to` not published), which the earlier checks refuse first. */
@@ -96,21 +96,21 @@ export function decideMove(i: {
   // No preview reaches here only when the caller could not compute one; the checks above refuse its two known causes first.
   if (preview === null) return refuse('conflict', `the move to version ${body.to} has no preview`);
   const now = preview.current?.blockId ?? null;
-  const landing = preview.landing;
+  const mapping = preview.mapping;
   if (body.apply) {
     if (body.current !== now) {
       return { ok: false, refusal: 'superseded', detail: `the programme moved on since the preview: it is now at ${now ?? 'no step'}` };
     }
-    if (landing.kind === 'pick') {
+    if (mapping.kind === 'pick') {
       if (body.block === null) return refuse('bad-request', `block: version ${body.to} has no step ${now}; pick one of its steps`);
-      if (!landing.options.some((o) => o.blockId === body.block)) return refuse('bad-request', `block: version ${body.to} has no step ${body.block}`);
+      if (!mapping.options.some((o) => o.blockId === body.block)) return refuse('bad-request', `block: version ${body.to} has no step ${body.block}`);
     } else if (body.block !== null) {
       return refuse('bad-request', `block: only when version ${body.to} lacks the current step`);
     }
   }
-  switch (landing.kind) {
-    case 'maps': return { ok: true, toBlock: landing.blockId, picked: false };
-    // A run landing records no block: the runs decide, and `ledBlockOf` lets this newer null lead, so the next move reads
+  switch (mapping.kind) {
+    case 'maps': return { ok: true, toBlock: mapping.blockId, picked: false };
+    // A run mapping records no block: the runs decide, and `ledBlockOf` lets this newer null lead, so the next move reads
     // the runs again. A block the runs placed it at is usually a non-protocol one, which `currentFlowBlockOf` would read
     // back on the next move as the coordinator's own report.
     case 'run': return { ok: true, toBlock: null, picked: false };
@@ -124,18 +124,18 @@ export function flowMoveNoticeOf(i: {
   slug: string; flowId: number; from: number; to: number; preview: FlowMovePreview; toBlock: string | null; picked: boolean;
 }): string {
   const at = (id: string, title: string | null | undefined): string => (title ? `${id} (${title})` : id);
-  const landing = i.preview.landing;
+  const mapping = i.preview.mapping;
   let where: string;
-  switch (landing.kind) {
-    case 'maps': where = `You are at step ${at(landing.blockId, landing.title)}.`; break;
+  switch (mapping.kind) {
+    case 'maps': where = `You are at step ${at(mapping.blockId, mapping.title)}.`; break;
     case 'pick': {
       const id = i.toBlock ?? '';
-      const title = landing.options.find((o) => o.blockId === id)?.title;
+      const title = mapping.options.find((o) => o.blockId === id)?.title;
       where = `Version ${i.to} has no step ${i.preview.current?.blockId ?? ''}; the operator placed you at step ${at(id, title)}.`;
       break;
     }
     case 'run': {
-      const p = landing.position;
+      const p = mapping.position;
       where = p.blockId === null
         ? `Where you are is read from your runs: ${p.why}.`
         : `You are at step ${at(p.blockId, p.blockTitle)}, read from your runs: ${p.why}.`;

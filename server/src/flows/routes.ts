@@ -191,7 +191,7 @@ export function registerFlowsRoutes(app: FastifyInstance, opts: FlowsRouteOpts):
         fromBlock: preview.current === null ? null : preview.current.blockId, toBlock: decided.toBlock, picked: decided.picked, byId: 'operator', at: now() }, notice);
       if (done.kind === 'superseded') return refuseRoute(reply, 'superseded', { detail: done.detail });
       if (done.kind === 'held') return refuseRoute(reply, 'conflict', { detail: moveHeldDetail(done) });
-      const answer: FlowMoveAnswer = { ok: true, id: done.id, version: body.to, landing: preview.landing, toBlock: decided.toBlock,
+      const answer: FlowMoveAnswer = { ok: true, id: done.id, version: body.to, mapping: preview.mapping, toBlock: decided.toBlock,
         picked: decided.picked, notice: done.noticeMailId === null ? null : { mailId: done.noticeMailId } };
       return answer;
     } catch (err) {

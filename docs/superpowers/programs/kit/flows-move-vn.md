@@ -120,6 +120,9 @@ count command, `git show origin/main:server/src/coord/schema.ts | grep -c '^  //
 - **D-9754:** the current block is the reported block when it is not a protocol step, and otherwise the run machine's
   position. A protocol block maps by its step, not its id, since versions may name the same step differently.
 - **D-9755:** the move mails the programme's bound coordinator a notice of where it now stands. The spec names no notice.
+- **D-9756:** the plan named the move's mapping `landing`, with a type named for it. In the PWA `landing` is the landing
+  line's word, held to one reader by the PWA's one-owner guard, so the field is `mapping` and the type `FlowMoveMapping`,
+  the spec's own verb (§13 Q1: the current block maps by id).
 
 ## 5. Rollback reading
 

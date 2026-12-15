@@ -638,12 +638,12 @@ describe('Move to vN on the Flows page (Kit wave 17)', () => {
   const MOVE = '/api/flows/4/programmes/programme-a/move';
   const mapsPreview = {
     from: 1, to: 3, current: { blockId: 'build', title: 'Build it', source: 'report' as const },
-    landing: { kind: 'maps' as const, blockId: 'build', title: 'Build it' },
+    mapping: { kind: 'maps' as const, blockId: 'build', title: 'Build it' },
     changedPrompts: [{ blockId: 'build', title: 'Build it', before: 'Old words', after: 'New words' }],
     removedBlocks: [{ blockId: 'old-step', title: 'Old step' }],
   };
   const pickPreview = {
-    ...mapsPreview, landing: { kind: 'pick' as const, options: [{ blockId: 'verify', title: 'Verify it' }, { blockId: 'merge', title: 'Merge it' }] },
+    ...mapsPreview, mapping: { kind: 'pick' as const, options: [{ blockId: 'verify', title: 'Verify it' }, { blockId: 'merge', title: 'Merge it' }] },
   };
   const serve = (over: (c: Call) => { status?: number; body: unknown } | undefined, programmes: object[] = [row('programme-a', 1), row('programme-b', 3)]): Call[] =>
     stubServer((c) => over(c) ?? (c.url.endsWith('/programmes') ? { body: { programmes } } : { body: twoVersions() }));
@@ -678,7 +678,7 @@ describe('Move to vN on the Flows page (Kit wave 17)', () => {
 
   it('a pick shows a Select of the newer version\'s steps, and Confirm waits for one', async () => {
     const calls = serve((c) => (c.url === MOVE
-      ? (c.body as { apply?: boolean }).apply === true ? { body: { ok: true, id: 4, version: 3, landing: 'pick', toBlock: 'merge', picked: true, notice: 'x' } }
+      ? (c.body as { apply?: boolean }).apply === true ? { body: { ok: true, id: 4, version: 3, mapping: 'pick', toBlock: 'merge', picked: true, notice: 'x' } }
         : { body: { ok: true, preview: pickPreview } } : undefined));
     render(<FlowsScreen openId={4} stepUpDeps={{ client: stepClient() }} />);
     await offer();
@@ -692,11 +692,11 @@ describe('Move to vN on the Flows page (Kit wave 17)', () => {
       .toEqual({ from: 1, to: 3, current: 'build', block: 'merge', apply: true });
   });
 
-  it('Confirm on a maps landing sends block null, then closes the preview and reads the programmes again', async () => {
+  it('Confirm on a maps mapping sends block null, then closes the preview and reads the programmes again', async () => {
     let moved = false;
     const calls = serve((c) => {
       if (c.url === MOVE) return (c.body as { apply?: boolean }).apply === true
-        ? (moved = true, { body: { ok: true, id: 4, version: 3, landing: 'maps', toBlock: 'build', picked: false, notice: 'x' } })
+        ? (moved = true, { body: { ok: true, id: 4, version: 3, mapping: 'maps', toBlock: 'build', picked: false, notice: 'x' } })
         : { body: { ok: true, preview: mapsPreview } };
       if (c.url.endsWith('/programmes')) return { body: { programmes: [row('programme-a', moved ? 3 : 1, moved ? { moves: [{ from: 1, to: 3, fromBlock: 'build', toBlock: 'build', picked: false, at: 1 }] } : {})] } };
       return undefined;
@@ -718,7 +718,7 @@ describe('Move to vN on the Flows page (Kit wave 17)', () => {
       if ((c.body as { apply?: boolean }).apply !== true) return { body: { ok: true, preview: mapsPreview } };
       applies += 1;
       return applies === 1 ? { status: 403, body: { ok: false, error: 'step-up-required' } }
-        : { body: { ok: true, id: 4, version: 3, landing: 'maps', toBlock: 'build', picked: false, notice: 'x' } };
+        : { body: { ok: true, id: 4, version: 3, mapping: 'maps', toBlock: 'build', picked: false, notice: 'x' } };
     });
     render(<FlowsScreen openId={4} stepUpDeps={{ client: stepClient() }} />);
     await offer();

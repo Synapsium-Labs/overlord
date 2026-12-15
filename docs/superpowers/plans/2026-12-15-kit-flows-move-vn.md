@@ -454,3 +454,6 @@ Every other path is claimed before its first edit.
   (Decision 3).
 - **D-9755:** the move mails the programme's bound coordinator a notice of where it now stands (Decision 6). The spec
   names no notice.
+- **D-9756:** the plan named the move's mapping `landing` (type `FlowMoveLanding`). In the PWA `landing` is the
+  landing line's word, held to one reader by the PWA's one-owner guard (D-7481), so the field is `mapping` and the type
+  `FlowMoveMapping`, the spec's own verb (§13 Q1: the current block maps by id).

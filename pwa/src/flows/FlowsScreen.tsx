@@ -24,7 +24,7 @@ import { FlowDiagram } from './FlowDiagram';
 import {
   FLOW_GATE_TEXT, FLOW_MOVE_GATE_TEXT, FLOW_MOVE_STEP_ECHO, FLOW_STEP_SUBJECT_FLOW, FLOW_STEP_SUBJECT_MOVE, flowMovedSince, FLOW_MOVE_AFTER, FLOW_MOVE_BEFORE, FLOW_MOVE_CANCEL, FLOW_MOVE_CLOSE, FLOW_MOVE_LOADING, flowMoveCancelName,
   flowMoveCloseName, flowMoveConfirmName, flowMoveNotMoved, flowMoveNotPreviewed, flowMoveOfferName, FLOW_MOVE_CONFIRM, FLOW_MOVE_NO_CHANGED, FLOW_MOVE_NO_REMOVED, FLOW_MOVE_PICK_LABEL, FLOW_MOVE_PICK_NONE,
-  FLOW_PUBLISH_REREAD_TEXT, FLOW_SUPERSEDED_KEPT_NOTE, flowMoveCurrentWords, flowMoveHistoryWords, flowMoveLandingWords, flowMoveOfferWord, flowEntryWords, flowPriorWords, flowStepNote, flowLastOutcomeWords, flowSupersededUnreadNote,
+  FLOW_PUBLISH_REREAD_TEXT, FLOW_SUPERSEDED_KEPT_NOTE, flowMoveCurrentWords, flowMoveHistoryWords, flowMoveMappingWords, flowMoveOfferWord, flowEntryWords, flowPriorWords, flowStepNote, flowLastOutcomeWords, flowSupersededUnreadNote,
 } from './flowWords';
 import './flows.css';
 import {
@@ -540,7 +540,7 @@ function ProgrammeMove(p: {
   const confirm = async (preview: FlowMovePreview): Promise<void> => {
     setBusy(true); setFailed(''); setNeedStep(false);
     try {
-      const body = { from: preview.from, to: preview.to, current: preview.current?.blockId ?? null, block: preview.landing.kind === 'pick' ? picked : null };
+      const body = { from: preview.from, to: preview.to, current: preview.current?.blockId ?? null, block: preview.mapping.kind === 'pick' ? picked : null };
       const outcome = await p.stepUp.runAct(() => api.moveFlow(p.flowId, p.row.slug, body));
       if (outcome === 'step-up') { p.onStepSubject(FLOW_STEP_SUBJECT_MOVE); p.onNote(flowStepNote(FLOW_MOVE_CONFIRM)); setNeedStep(true); }
       else { p.onNote(''); setView('idle'); p.onMoved(); }
@@ -561,12 +561,12 @@ function ProgrammeMove(p: {
   return (
     <div className={`${STACK} basis-full`}>
       <p className={SECTION_PURPOSE}>{flowMoveCurrentWords(preview.current)}</p>
-      <p className={SECTION_PURPOSE}>{flowMoveLandingWords(preview.landing, preview.to)}</p>
-      {preview.landing.kind === 'pick' && (
+      <p className={SECTION_PURPOSE}>{flowMoveMappingWords(preview.mapping, preview.to)}</p>
+      {preview.mapping.kind === 'pick' && (
         <label className={FIELD}>{FLOW_MOVE_PICK_LABEL}
           <Select value={picked} onChange={(ev) => setPicked(ev.target.value)}>
             <option value="" disabled>{FLOW_MOVE_PICK_NONE}</option>
-            {preview.landing.options.map((o) => <option key={o.blockId} value={o.blockId}>{o.title}</option>)}
+            {preview.mapping.options.map((o) => <option key={o.blockId} value={o.blockId}>{o.title}</option>)}
           </Select>
         </label>
       )}
@@ -585,7 +585,7 @@ function ProgrammeMove(p: {
       {failed !== '' && <p role="alert">{failed}</p>}
       {needStep && <p className={SECTION_PURPOSE} role="status">{FLOW_MOVE_STEP_ECHO}</p>}
       <div className={ACTIONS}>
-        <Button size="fit" disabled={busy || (preview.landing.kind === 'pick' && picked === '')} aria-label={flowMoveConfirmName(p.row.title)} onClick={() => { void confirm(preview); }}>{FLOW_MOVE_CONFIRM}</Button>
+        <Button size="fit" disabled={busy || (preview.mapping.kind === 'pick' && picked === '')} aria-label={flowMoveConfirmName(p.row.title)} onClick={() => { void confirm(preview); }}>{FLOW_MOVE_CONFIRM}</Button>
         <Button variant="ghost" size="fit" disabled={busy} aria-label={flowMoveCancelName(p.row.title)} onClick={() => setView('idle')}>{FLOW_MOVE_CANCEL}</Button>
       </div>
     </div>

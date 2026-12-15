@@ -4,7 +4,7 @@ import { ApiError } from '../src/lib/apiError';
 import { refusalText } from '../src/lib/refusalWords';
 import {
   FLOW_MOVE_AFTER, FLOW_MOVE_BEFORE, FLOW_MOVE_CANCEL, FLOW_MOVE_CLOSE, FLOW_MOVE_LOADING, flowMoveCancelName, flowMoveCloseName,
-  flowMoveConfirmName, flowMoveNotMoved, flowMoveNotPreviewed, flowMoveOfferName, FLOW_MOVE_NO_CHANGED, FLOW_MOVE_NO_REMOVED, flowMoveCurrentWords, flowMoveHistoryWords, flowMoveLandingWords, flowMoveOfferWord,
+  flowMoveConfirmName, flowMoveNotMoved, flowMoveNotPreviewed, flowMoveOfferName, FLOW_MOVE_NO_CHANGED, FLOW_MOVE_NO_REMOVED, flowMoveCurrentWords, flowMoveHistoryWords, flowMoveMappingWords, flowMoveOfferWord,
   FLOW_GATE_TEXT, FLOW_MOVE_GATE_TEXT, FLOW_STEP_SUBJECT_FLOW, FLOW_STEP_SUBJECT_MOVE, flowMovedSince, FLOW_SUPERSEDED_KEPT_NOTE, FLOW_SUPERSEDED_NOTE, flowEntryWords, flowPriorWords, flowStepNote, flowWouldWords, flowSupersededUnreadNote,
   stepButtonName, flowLastOutcomeWords,
 } from '../src/flows/flowWords';
@@ -142,11 +142,11 @@ describe('the move to a newer version in words', () => {
     expect(flowMoveCurrentWords({ blockId: 'build', title: null, source: 'run' })).toBe('Now at build, where its runs place it.');
     expect(flowMoveCurrentWords(null)).toBe('It is not on a step yet.');
   });
-  it('says where it lands, by the three landings', () => {
-    expect(flowMoveLandingWords({ kind: 'maps', blockId: 'build', title: 'Build it' }, 3)).toBe('It lands on Build it, the step it is at now.');
-    expect(flowMoveLandingWords({ kind: 'run', position: { blockId: null, why: 'before the first wave' } }, 3))
+  it('says where it lands, by the three mappings', () => {
+    expect(flowMoveMappingWords({ kind: 'maps', blockId: 'build', title: 'Build it' }, 3)).toBe('It lands on Build it, the step it is at now.');
+    expect(flowMoveMappingWords({ kind: 'run', position: { blockId: null, why: 'before the first wave' } }, 3))
       .toBe('It lands where its runs place it on v3: before the first wave.');
-    expect(flowMoveLandingWords({ kind: 'pick', options: [] }, 3)).toBe('The step it is at is not in v3. Pick the step it lands on.');
+    expect(flowMoveMappingWords({ kind: 'pick', options: [] }, 3)).toBe('The step it is at is not in v3. Pick the step it lands on.');
   });
   it('says the empty lists', () => {
     expect(FLOW_MOVE_NO_CHANGED).toBe('No step has a changed prompt.');

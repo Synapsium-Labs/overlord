@@ -1,6 +1,6 @@
 // The Flows screen's words for assistive tech (flows design 2026-11-19 §9, wave 5a), and for the account gate's answers
 // to a Flows write (Kit wave 15 PR A). Ring L1: pure, no store, no DOM.
-import type { FlowBlock, FlowMoveLanding, FlowMovePreview, FlowMoveView } from '../../../shared/flows';
+import type { FlowBlock, FlowMoveMapping,FlowMovePreview, FlowMoveView } from '../../../shared/flows';
 import { KIND_WORD } from './flowEdits';
 
 /** The account gate's refusals of a Flows write, said in words after "Not saved:", "Not published:" and the like. Since Kit
@@ -113,9 +113,9 @@ export function flowMoveCurrentWords(current: FlowMovePreview['current']): strin
 }
 
 /** Where it lands on version `to`: the same step, where its runs place it, or a step the operator picks. */
-export function flowMoveLandingWords(landing: FlowMoveLanding, to: number): string {
-  if (landing.kind === 'maps') return `It lands on ${landing.title}, the step it is at now.`;
-  if (landing.kind === 'run') return `It lands where its runs place it on v${to}: ${landing.position.why}.`;
+export function flowMoveMappingWords(mapping: FlowMoveMapping, to: number): string {
+  if (mapping.kind === 'maps') return `It lands on ${mapping.title}, the step it is at now.`;
+  if (mapping.kind === 'run') return `It lands where its runs place it on v${to}: ${mapping.position.why}.`;
   return `The step it is at is not in v${to}. Pick the step it lands on.`;
 }
 

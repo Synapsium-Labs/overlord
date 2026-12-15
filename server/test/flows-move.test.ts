@@ -53,16 +53,16 @@ describe('flowMovePreviewOf', () => {
   it('a report block kept by id maps', () => {
     const p = flowMovePreviewOf({ ...base, current: { blockId: 'lint', source: 'report' } });
     expect(p.current).toEqual({ blockId: 'lint', title: 'Lint', source: 'report' });
-    expect(p.landing).toEqual({ kind: 'maps', blockId: 'lint', title: 'Lint v2' });
+    expect(p.mapping).toEqual({ kind: 'maps', blockId: 'lint', title: 'Lint v2' });
     expect([p.from, p.to]).toEqual([1, 2]);
   });
   it('a removed report block is a pick with every block of N as an option', () => {
     const p = flowMovePreviewOf({ ...base, current: { blockId: 'old', source: 'report' } });
-    expect(p.landing).toEqual({ kind: 'pick', options: to.blocks.map((b) => ({ blockId: b.id, title: b.title })) });
+    expect(p.mapping).toEqual({ kind: 'pick', options: to.blocks.map((b) => ({ blockId: b.id, title: b.title })) });
   });
   it('run answers the position on N', () => {
     const p = flowMovePreviewOf({ ...base, current: { blockId: 'dispatch', source: 'run' } });
-    expect(p.landing).toEqual({ kind: 'run', position: pos('dispatch') });
+    expect(p.mapping).toEqual({ kind: 'run', position: pos('dispatch') });
   });
   it('run finds a renamed protocol block by step (the caller reads the position on N)', () => {
     const renamed: FlowDoc = {
@@ -70,11 +70,11 @@ describe('flowMovePreviewOf', () => {
       edges: to.edges.map((e) => ({ ...e, from: e.from === 'dispatch' ? 'send' : e.from, to: e.to === 'dispatch' ? 'send' : e.to })),
     };
     const p = flowMovePreviewOf({ ...base, to: renamed, current: { blockId: 'dispatch', source: 'run' }, positionOnTo: pos('send') });
-    expect(p.landing).toEqual({ kind: 'run', position: pos('send') });
+    expect(p.mapping).toEqual({ kind: 'run', position: pos('send') });
     expect(p.removedBlocks).toContainEqual({ blockId: 'dispatch', title: 'Dispatch the wave' });
   });
-  it('no current is a run landing', () => {
-    expect(flowMovePreviewOf({ ...base, current: null }).landing.kind).toBe('run');
+  it('no current is a run mapping', () => {
+    expect(flowMovePreviewOf({ ...base, current: null }).mapping.kind).toBe('run');
     expect(flowMovePreviewOf({ ...base, current: null }).current).toBeNull();
   });
   it('a block whose prompt changed is listed, with before and after; an unchanged one is not', () => {
@@ -95,8 +95,8 @@ describe('flowMovePreviewOf', () => {
 
 describe('decideMove', () => {
   const opts = [{ blockId: 'a', title: 'A' }, { blockId: 'b', title: 'B' }];
-  const mk = (landing: FlowMovePreview['landing'], current: FlowMovePreview['current'] = { blockId: 'lint', title: 'Lint', source: 'report' }): FlowMovePreview =>
-    ({ from: 1, to: 3, current, landing, changedPrompts: [], removedBlocks: [] });
+  const mk = (mapping: FlowMovePreview['mapping'], current: FlowMovePreview['current'] = { blockId: 'lint', title: 'Lint', source: 'report' }): FlowMovePreview =>
+    ({ from: 1, to: 3, current, mapping, changedPrompts: [], removedBlocks: [] });
   const maps = mk({ kind: 'maps', blockId: 'lint', title: 'Lint' });
   const pick = mk({ kind: 'pick', options: opts });
   const run = mk({ kind: 'run', position: pos('build') }, { blockId: 'build', title: 'Build', source: 'run' });
@@ -139,15 +139,15 @@ describe('decideMove', () => {
     expect(refused(ask({ preview: pick, body: apply({ block: 'zzz' }) }))).toEqual({
       refusal: 'bad-request', detail: 'block: version 3 has no step zzz' });
   });
-  it('a block on a mapped or run landing', () => {
+  it('a block on a mapped or run mapping', () => {
     const detail = 'block: only when version 3 lacks the current step';
     expect(refused(ask({ body: apply({ block: 'a' }) }))).toEqual({ refusal: 'bad-request', detail });
     expect(refused(ask({ preview: run, body: apply({ current: 'build', block: 'a' }) }))).toEqual({ refusal: 'bad-request', detail });
   });
-  it('passes for each landing kind', () => {
+  it('passes for each mapping kind', () => {
     expect(ask()).toEqual({ ok: true, toBlock: 'lint', picked: false });
     expect(ask({ preview: pick, body: apply({ block: 'b' }) })).toEqual({ ok: true, toBlock: 'b', picked: true });
-    // A run landing records no block: the runs decide, so the next move reads them again.
+    // A run mapping records no block: the runs decide, so the next move reads them again.
     expect(ask({ preview: run, body: apply({ current: 'build' }) })).toEqual({ ok: true, toBlock: null, picked: false });
     expect(ask({ preview: mk({ kind: 'run', position: pos(null) }, null), body: apply({ current: null }) }))
       .toEqual({ ok: true, toBlock: null, picked: false });
@@ -189,8 +189,8 @@ describe('decideMove', () => {
 describe('flowMoveNoticeOf', () => {
   const head = 'The operator moved programme programme-a from flow 4 version 1 to version 3.';
   const tail = "A step already sent keeps its words; report outcomes against version 3's steps from now on.";
-  const prev = (landing: FlowMovePreview['landing']): FlowMovePreview => ({
-    from: 1, to: 3, current: { blockId: 'lint', title: 'Lint', source: 'report' }, landing,
+  const prev = (mapping: FlowMovePreview['mapping']): FlowMovePreview => ({
+    from: 1, to: 3, current: { blockId: 'lint', title: 'Lint', source: 'report' }, mapping,
     changedPrompts: [{ blockId: 'lint', title: 'Lint', before: 'OLD WORDS', after: 'SECRET NEW WORDS' }], removedBlocks: [],
   });
   const note = (preview: FlowMovePreview, toBlock: string | null, picked = false) =>
