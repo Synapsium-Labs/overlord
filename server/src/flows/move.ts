@@ -3,7 +3,9 @@
 // version; the operator moves it to a newer published one after a preview. This file decides what the preview shows, where
 // the programme lands, what refuses the move and what the coordinator is told. The store and the route (L3, L4) read the
 // facts, ask these and act on the answer; they compare nothing themselves.
-import { flowMoveSeenOf, renderFlowPrompt, type FlowDoc, type FlowMovePreview, type FlowPosition } from '../../../shared/flows.js';
+import {
+  flowMoveSeenOf, renderFlowPrompt, type FlowDoc, type FlowMovePreview, type FlowPosition, type FlowMoveSource, type FlowMoveMappingKind,
+} from '../../../shared/flows.js';
 import { isEnded } from '../../../shared/programmeLifecycle.js';
 import { LEDGER_ROUTE_REFUSALS } from '../../../shared/refusal.js';
 import type { DoorRefusal } from './doors.js';
@@ -11,13 +13,13 @@ import type { DoorRefusal } from './doors.js';
 /** The two shapes of a move's body, `decideMoveBody`'s answers less `ok`. */
 export type MoveBody =
   | { apply: false; from: number; to: number }
-  | { apply: true; from: number; to: number; current: string | null; source: 'report' | 'run' | null;
-      mapping: 'maps' | 'run' | 'pick'; target: string | null; block: string | null };
+  | { apply: true; from: number; to: number; current: string | null; source: FlowMoveSource | null;
+      mapping: FlowMoveMappingKind; target: string | null; block: string | null };
 
 export type MoveRefusal = DoorRefusal | { ok: false; refusal: 'programme-ended' | 'superseded'; detail: string };
 
 /** The step a programme is at, and whose word says so: a coordinator's report (`report`) or the runs (`run`). */
-export type CurrentBlock = { blockId: string; source: 'report' | 'run' };
+export type CurrentBlock = { blockId: string; source: FlowMoveSource };
 
 /** The block the newer of the last reported outcome and the last move led to; a tie goes to the move; null for neither.
  *  The newer record leads even when its block is null (a move that placed nothing), so an older outcome's block never

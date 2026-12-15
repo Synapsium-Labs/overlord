@@ -345,7 +345,8 @@ describe('each refusal of the move arrives through the door with its word', () =
       expect(r.coord.publishFlow(r.flowId, V4, 5)).toEqual({ ok: true, version: 4 });
       const first = (await preview(r, to)).json() as { preview: FlowMovePreview };
       const seen = flowMoveSeenOf(first.preview);
-      expect(seen).toMatchObject({ current: 'next-work', source: 'run', mapping: 'run' });
+      // `target` is written out, never computed: the step the newer version's dispatch edge leads to (review 6069 F1).
+      expect(seen).toMatchObject({ current: 'next-work', source: 'run', mapping: 'run', target: to === 2 ? 'next-work' : 'next-plan' });
       // The coordinator's report naming that same step lands: same id, now the coordinator's word.
       report(r, 'next-work', 20);
       stepUp(r);
@@ -357,6 +358,38 @@ describe('each refusal of the move arrives through the door with its word', () =
       const fresh = (await preview(r, to)).json() as { preview: FlowMovePreview };
       expect(fresh.preview.mapping.kind).toBe(to === 2 ? 'maps' : 'pick');
     });
+  });
+
+  // Review 6069 F1: only the newer version's runs position moves between the preview and the apply; the pinned version
+  // places the programme nowhere either time, so `current` and `source` cannot tell the two previews apart, `target` can.
+  it('superseded when only where the runs place the programme on the newer version moves', async () => {
+    const r = rig();
+    const V5: FlowDoc = {
+      ...structuredClone(V2),
+      blocks: [...V2.blocks,
+        block('open', { kind: 'protocol', step: 'open-wave', outcomes: ['opened'] }),
+        block('close', { kind: 'protocol', step: 'close-wave', outcomes: ['next-wave', 'last'] })],
+      edges: [...V2.edges,
+        { from: 'open', outcome: 'opened', to: 'dispatch' },
+        { from: 'close', outcome: 'next-wave', to: 'open' },
+        { from: 'close', outcome: 'last', to: 'end' }],
+    };
+    r.coord.saveFlowDraft(r.flowId, V5, 5);
+    expect(r.coord.publishFlow(r.flowId, V5, 5)).toEqual({ ok: true, version: 4 });
+    // A planned wave 2 opened ahead is never reached, so the move is made on the one run: `planned` (the opening step) then
+    // `merging` (the closing step). Version 1 has neither protocol step, so it places the programme nowhere both times.
+    r.coord.db.prepare("UPDATE runs SET state = 'planned' WHERE program = 'prog-a'").run();
+    const first = (await preview(r, 4)).json() as { preview: FlowMovePreview };
+    const seen = flowMoveSeenOf(first.preview);
+    expect(seen).toMatchObject({ current: null, source: null, mapping: 'run', target: 'open' });
+    r.coord.db.prepare("UPDATE runs SET state = 'merging' WHERE program = 'prog-a'").run();
+    stepUp(r);
+    await refused(await move(r, { from: 1, to: 4, apply: true, ...seen }), 409, 'superseded', /moved on since the preview/);
+    expect(n(r.coord, 'flow_pin_moves')).toBe(0);
+    expect(moveMail(r.coord)).toEqual([]);
+    const fresh = (await preview(r, 4)).json() as { preview: FlowMovePreview };
+    expect(fresh.preview.current).toBeNull();
+    expect(fresh.preview.mapping).toEqual({ kind: 'run', position: expect.objectContaining({ blockId: 'close' }) });
   });
 
   // Review Focus 2: an open approval gate item refuses the move with its id.

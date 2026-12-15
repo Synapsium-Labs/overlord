@@ -440,7 +440,7 @@ export type FlowMoveMapping =
  *  step the programme is at now and whether a coordinator's report or its runs say so. */
 export interface FlowMovePreview {
   from: number; to: number;
-  current: { blockId: string; title: string | null; source: 'report' | 'run' } | null;
+  current: { blockId: string; title: string | null; source: FlowMoveSource } | null;
   mapping: FlowMoveMapping;
   /** Steps in both versions whose rendered prompt differs. */
   changedPrompts: { blockId: string; title: string; before: string; after: string }[];
@@ -450,7 +450,17 @@ export interface FlowMovePreview {
 
 /** Kit wave 17 (review 6058 F1): what an apply carries back so the door can tell the preview the operator saw from a fresh
  *  one: the step, whose word placed it, the kind of landing and the step it lands on. */
-export interface FlowMoveSeen { current: string | null; source: 'report' | 'run' | null; mapping: FlowMoveMapping['kind']; target: string | null }
+export interface FlowMoveSeen { current: string | null; source: FlowMoveSource | null; mapping: FlowMoveMappingKind; target: string | null }
+
+/** Whose word places a programme at a step: a coordinator's report or the runs. */
+export const FLOW_MOVE_SOURCES = ['report', 'run'] as const;
+export type FlowMoveSource = (typeof FLOW_MOVE_SOURCES)[number];
+
+/** The kinds of landing a move can have, tied at compile time to `FlowMoveMapping['kind']`. */
+export const FLOW_MOVE_MAPPING_KINDS = ['maps', 'run', 'pick'] as const;
+export type FlowMoveMappingKind = (typeof FLOW_MOVE_MAPPING_KINDS)[number];
+export type FlowMoveMappingKindsAgree<T extends true = [FlowMoveMappingKind] extends [FlowMoveMapping['kind']]
+  ? [FlowMoveMapping['kind']] extends [FlowMoveMappingKind] ? true : false : false> = T;
 
 /** The four facts of a preview an apply is bound to. ONE definition: the console builds its apply body from it and the
  *  door's `decideMove` compares a fresh preview with it. `target` is the step a `maps` lands on, the step the runs place a
