@@ -11,6 +11,7 @@ import { isItemMoveRefusal } from '../../shared/ledgers.js';
 import { NAME_POOL_REFUSALS, isOverlordRefusal, isReviewRoundsRefusal } from '../../shared/refusal.js';
 import { isNamePoolWord } from '../../shared/namePool.js';
 import { isMessageActor } from '../../shared/operatorMessages.js';
+import { isGenerationOutcome } from '../../shared/continuity.js';
 import { isIncarnationRebindWord } from '../src/coord/incarnationRebindPolicy.js';
 import { isBeforeRenewStep } from '../src/continuity/renewalPreCall.js';
 import { isOtherLaneKebab } from '../src/coord/otherLanes.js';
@@ -1599,8 +1600,13 @@ describe('the rejection table is total, in both directions', () => {
         // THE MESSAGE ACTORS (W2 request record PR B): `coord/overlordRequestRoutes.ts` names the actor of a cited message's
         // move (`'citing-door'`) as a literal. An actor rides the private store's move and its sequence line, never a mail or
         // run code. Admitted through L0's guard, derived from `shared/operatorMessages.ts`'s map, never NOT_CODES.
-        || isMessageActor(tok),
-        `${tok} is not a declared MailRejectCode, RunRefuseCode, LifecycleGapReason, ClaimRefuseCode, SessionLifecycle, ReclaimRefuseCode, AskRefuseCode, RunRouteRefuseCode, SetAccountPoolsRefuseCode, UpdateStoreRefuseCode, child-reclaim word, stall-watch word, expiry word, stall-watch settings word, dead-coordinator word, temp-root collector word, delegation word, collector switch word, collector-switch route refusal, hibernation word, drift kind, notice mode, archive gate, stale-archive outcome, drift lane tag, stale-sibling claimant state, coord-blocked gate reason, question-sweep word, dead-dispatch word, automatic-roll word, item-move refusal, run stuck word, review-rounds refusal, run-close word, shadow-lane word, wake-gate word, claims-move word, answer-mark word, overlaps word, receipt drop word, decision-model word, remaining-work refusal, edge predicate, edge state, health word, edge kind, spend state, service class, Overlord door word, actor issuer, Overlord refusal, designation word, unforecastable reason, approval census word, untrusted-build reason, Overlord gate word, Overlord inbox word, Overlord history word, linking refusal, block-wake word, sequence stamp word, invariant monitor word, readiness word, sequence door word, board word, chat word, read-ledger word, request record word, follow-up word, act row word, code shortlist word, mail fetch word, request measures word, next-step word, spend word, doc comment word, name pool word, ask class word, turn report word, research move word, renewal rebind word or before-renew step`).toBe(true);
+        || isMessageActor(tok)
+        // THE START KIND OF A MINT (coordinator unattended work M2-3): `coord/moveScope.ts#MINT_START_KIND_MAP` is keyed by
+        // every generation outcome, so the multi-word one (`'woken-elsewhere'`) is quoted there. An outcome is a stored
+        // generation's column, never a mail or run code. Admitted through L0's guard, derived from `GENERATION_OUTCOME_MAP`,
+        // never NOT_CODES.
+        || isGenerationOutcome(tok),
+        `${tok} is not a declared MailRejectCode, RunRefuseCode, LifecycleGapReason, ClaimRefuseCode, SessionLifecycle, ReclaimRefuseCode, AskRefuseCode, RunRouteRefuseCode, SetAccountPoolsRefuseCode, UpdateStoreRefuseCode, child-reclaim word, stall-watch word, expiry word, stall-watch settings word, dead-coordinator word, temp-root collector word, delegation word, collector switch word, collector-switch route refusal, hibernation word, drift kind, notice mode, archive gate, stale-archive outcome, drift lane tag, stale-sibling claimant state, coord-blocked gate reason, question-sweep word, dead-dispatch word, automatic-roll word, item-move refusal, run stuck word, review-rounds refusal, run-close word, shadow-lane word, wake-gate word, claims-move word, answer-mark word, overlaps word, receipt drop word, decision-model word, remaining-work refusal, edge predicate, edge state, health word, edge kind, spend state, service class, Overlord door word, actor issuer, Overlord refusal, designation word, unforecastable reason, approval census word, untrusted-build reason, Overlord gate word, Overlord inbox word, Overlord history word, linking refusal, block-wake word, sequence stamp word, invariant monitor word, readiness word, sequence door word, board word, chat word, read-ledger word, request record word, follow-up word, act row word, code shortlist word, mail fetch word, request measures word, next-step word, spend word, doc comment word, name pool word, ask class word, turn report word, research move word, renewal rebind word, before-renew step or generation outcome`).toBe(true);
     }
   });
 });
