@@ -2,9 +2,29 @@
 // `fnv1a` moves from `shared/framesCapture.ts` to the leaf `shared/recipeHash.ts` so the own-lists result, which the console
 // bundles, does not pull the frames recipe's draft texts and reducer into the console. This file is green on the old code and
 // on the move: the outputs and the two versions never change with where the hash lives.
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import { FRAMES_RECIPE_VERSION, fnv1a } from '../../shared/framesCapture.js';
+import { FRAMES_RECIPE_VERSION } from '../../shared/framesCapture.js';
 import { ownListsRecipeVersion } from '../../shared/ownListsResult.js';
+import { fnv1a } from '../../shared/recipeHash.js';
+
+const SHARED = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'shared');
+
+/** The `./x.js` siblings a shared file imports (value or type, `import` or `export ... from`), read as text. */
+function siblingsOf(file: string): string[] {
+  const text = readFileSync(path.join(SHARED, `${file}.ts`), 'utf8');
+  return [...text.matchAll(/(?:from|import)\s+'\.\/([^']+)\.js'/g)].map((m) => m[1]!);
+}
+
+/** Every file `file` reaches through siblings, itself included. */
+function reach(file: string): Set<string> {
+  const seen = new Set<string>();
+  const walk = (f: string): void => { if (seen.has(f)) return; seen.add(f); siblingsOf(f).forEach(walk); };
+  walk(file);
+  return seen;
+}
 
 describe('the recipes\' FNV-1a', () => {
   it('is FNV-1a over the UTF-16 code units from the seed, 32 bits', () => {
@@ -20,5 +40,18 @@ describe('the recipes\' FNV-1a', () => {
   it('the two recipe versions are what they were (a moved hash changes neither)', () => {
     expect(FRAMES_RECIPE_VERSION).toBe('f8fec5d143bee0ed');
     expect(ownListsRecipeVersion).toBe('a7078779d1f6e965');
+  });
+});
+
+describe('the console\'s module graph', () => {
+  it('recipeHash.ts is a leaf: it imports nothing', () => {
+    expect(siblingsOf('recipeHash')).toEqual([]);
+    expect(readFileSync(path.join(SHARED, 'recipeHash.ts'), 'utf8')).not.toMatch(/^\s*import\b/m);
+  });
+  it('ownListsResult.ts, which the console bundles, never reaches framesCapture.ts (the frames recipe\'s drafts and reducer) through its siblings', () => {
+    const reached = reach('ownListsResult');
+    expect(reached.has('recipeHash')).toBe(true);
+    expect(reached.has('framesCapture')).toBe(false);
+    expect(reached.has('framesReduce')).toBe(false);
   });
 });

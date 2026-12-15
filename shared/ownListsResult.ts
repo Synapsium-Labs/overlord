@@ -1,6 +1,6 @@
 // The own-lists recipe's RESULT (Overlord own lists W1b; spec `docs/superpowers/specs/2026-12-14-overlord-own-lists-capture-design.md`
 // §4.2 and §4.3). Ring L0, context C3 (Session Conversation): pure vocabulary and ONE reader, imports only `./` siblings
-// (`fleetRoles.ts`, `overlord-sandbox.ts`, `framesCapture.ts` for `fnv1a`, `ownListsLaunch.ts` for the recipe's named
+// (`fleetRoles.ts`, `overlord-sandbox.ts`, `recipeHash.ts` for `fnv1a`, `ownListsLaunch.ts` for the recipe's named
 // parts) and nothing from `node:*`, because the test box's agent and the front end both pull it in. The graph is acyclic:
 // `ownListsLaunch.ts` imports nothing, and `ownListsTranscript.ts` imports this file, never the reverse.
 //
@@ -11,12 +11,12 @@
 //
 // IT NEVER TOUCHES BUILD TRUST: an own-lists result is never a `BuildCaptureResult` and decides nothing by itself.
 import { FLEET_ROLES, FLEET_ROLE_NAMES, type FleetRole } from './fleetRoles.js';
-import { fnv1a } from './framesCapture.js';
 import {
   OWN_LISTS_ADDED_NAMES, OWN_LISTS_AFTER_EXIT_ENTRIES, OWN_LISTS_CONFIG_FILE, OWN_LISTS_MANAGED_PATHS, OWN_LISTS_PARENT_SOURCES,
   OWN_LISTS_SWITCHES, OWN_LISTS_TMUX_MARKERS, ownListsArgvFingerprint,
 } from './ownListsLaunch.js';
 import { START_LOADS_MAX_LIST } from './overlord-sandbox.js';
+import { fnv1a } from './recipeHash.js';
 
 /** The roles an own-lists capture is for: the fleet roles with a launch surface (`FLEET_ROLES`'s `launchProfile.surface`),
  *  DERIVED from the table, never a hand list. */

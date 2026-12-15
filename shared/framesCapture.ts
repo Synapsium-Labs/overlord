@@ -10,6 +10,7 @@
 // No case text travels on any wire: a case is named by its id, and the driver builds the text from this file.
 import { asciiRun } from './deliveryCapture.js';
 import { reducerFingerprint } from './framesReduce.js';
+import { fnv1a } from './recipeHash.js';
 import { FRAMES_CASE_IDS, FRAMES_PARTS, framesFrameId, framesPartOfId, type FramesCaseId, type FramesPane } from './framesResult.js';
 
 // ── the texts ────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -213,15 +214,6 @@ export function framesDriveSteps(part: number): readonly FramesDriveStep[] {
 export const framesViewKeys = (c: FramesCaseId): readonly FramesViewKey[] => framesSteps(c).flatMap((s) => (s.kind === 'keys' ? s.keys : []));
 
 // ── the version ──────────────────────────────────────────────────────────────────────────────────────────────────
-
-/** FNV-1a over a string's UTF-16 code units, from `seed`: 32 bits. Pure and the same on every engine (the delivery
- *  recipe's rule, kept beside its own version as that one is). Exported for the frames files' other hash, the shape rule's
- *  (`framesShape.ts`, wave 198), so they keep one copy. */
-export function fnv1a(text: string, seed: number): number {
-  let h = seed >>> 0;
-  for (let i = 0; i < text.length; i++) { h ^= text.charCodeAt(i); h = Math.imul(h, 0x01000193) >>> 0; }
-  return h >>> 0;
-}
 
 /** The recipe's version: 16 hex characters computed from the part list, every case's steps, every draft at every pane, the
  *  turn, hold and reply texts, the person's shape, the view pause and `extra` (the reducer's answers on its probe table,
