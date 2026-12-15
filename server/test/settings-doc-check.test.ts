@@ -425,7 +425,7 @@ describe('S2 must-closes on the paste check (review 5961)', () => {
   });
 });
 
-describe('S2 fix round 1 on the paste check (review 5989)', () => {
+describe('S2: the fix round of review 5989 on the paste check', () => {
   const MARK = { unreadable: true };
   const JWT = `eyJ${'fixtureA0'}.eyJ${'fixtureB1'}.${'fixtureC2'}`;
   /** The problem words and the `more` count of a refused text, or 'ok'. */
@@ -492,7 +492,7 @@ describe('S2 fix round 1 on the paste check (review 5989)', () => {
     expect(answer(r)).toEqual({ words: [['accounts', 'too-large']], more: undefined });
     expect(ms).toBeLessThan(2000);
   });
-  it('F3: the widest shape the caps admit (a key at the key cap with children up to the key cap) is answered in under 2 s, naming 100 problems and counting the rest', () => {
+  it('F3: a key at the key cap holding children up to the key count is answered in under 2 s, naming 100 problems and counting the rest', () => {
     const n = SETTINGS_DOC_MAX_KEYS - 4;   // version, revision, accounts and the long key take the other four
     const children = Object.fromEntries(Array.from({ length: n }, (_, k) => [`k${k}`, 0]));
     const { r, ms } = timed(text({ version: 1, revision: 'abcdef12', accounts: { ['a'.repeat(SETTINGS_DOC_MAX_KEY_CHARS)]: children } }));
@@ -523,5 +523,151 @@ describe('S2 fix round 1 on the paste check (review 5989)', () => {
     expect(r.ok).toBe(false);
     if (r.ok) return;
     expect(r.problems).toEqual([{ path: 'overlord.rung', word: 'bad-value', at: { line: 6, column: 5 } }]);
+  });
+});
+
+// Review 6005: the check's cost is linear in the text's length (F1), and the locator never recurses past the depth cap
+// (F4). Every structural cap runs in one pass over the text before any secret scan, a key's own path is held to the caps
+// a changes line's `path` has, and a refusal names a path the caps bound. The scaling test is
+// `settings-doc-scaling.test.ts`, which counts the masker's calls.
+describe('S2: the fix round of review 6005 on the paste check', () => {
+  const JWT_PARTS = [`eyJ${'fixtureA0'}`, `eyJ${'fixtureB1'}`, `${'fixtureC2'}`] as const;
+  const head = { version: 1, revision: 'abcdef12' };
+  /** `{k0: {k1: {… bottom}}}`. */
+  const chainOf = (keys: readonly string[], bottom: unknown): unknown => keys.reduceRight<unknown>((v, k) => ({ [k]: v }), bottom);
+  const leavesOf = (n: number): Record<string, number> => Object.fromEntries(Array.from({ length: n }, (_, k) => [`l${k}`, 0]));
+  const timed = (t: string): { r: ReturnType<typeof checkDocumentText>; ms: number } => {
+    const started = performance.now();
+    const r = checkDocumentText(t);
+    return { r, ms: performance.now() - started };
+  };
+  const words = (r: ReturnType<typeof checkDocumentText>): unknown => (r.ok ? 'ok' : r.problems.map((p) => [p.path, p.word]));
+  /** A walk that ran over every leaf: 100 problems named, all `unknown-key`, and the rest counted. */
+  const walkedAll = (r: ReturnType<typeof checkDocumentText>, leaves: number): void => {
+    expect(r.ok).toBe(false);
+    if (r.ok) return;
+    expect(r.problems).toHaveLength(SETTINGS_DOC_MAX_PROBLEMS);
+    expect(new Set(r.problems.map((p) => p.word))).toEqual(new Set(['unknown-key']));
+    expect(r.more).toBe(leaves - SETTINGS_DOC_MAX_PROBLEMS);
+  };
+
+  // F1 point 2, and F5 (ii): each cap passes at the cap and refuses one over, so a `>` turned `>=` goes red.
+  it('a key\'s own path of 32 segments is read, and one of 33 is refused too-large, naming the object that holds it', () => {
+    // accounts, a key of n segments, and a leaf: n + 2 segments.
+    const at = (segments: number): string => Array.from({ length: segments - 2 }, (_, k) => `s${k}`).join('.');
+    expect(words(checkDocumentText(JSON.stringify({ ...head, accounts: { [at(32)]: { l: 0 } } })))).toEqual([[`accounts.${at(32)}.l`, 'unknown-key']]);
+    expect(words(checkDocumentText(JSON.stringify({ ...head, accounts: { [at(33)]: { l: 0 } } })))).toEqual([[`accounts.${at(33)}`, 'too-large']]);
+  });
+  it('a key\'s own path of 1024 characters is read, and one of 1025 is refused too-large, naming the object that holds it', () => {
+    // accounts, four keys of 200 characters, a fifth that makes up the length, and the leaf `l`.
+    const keys = (length: number): string[] => {
+      const four = ['a', 'b', 'c', 'd'].map((c) => c.repeat(200));
+      const fifth = length - ['accounts', ...four].join('.').length - '..l'.length;
+      return [...four, 'e'.repeat(fifth)];
+    };
+    for (const length of [SETTINGS_DOC_MAX_PATH_CHARS, SETTINGS_DOC_MAX_PATH_CHARS + 1]) {
+      const path = ['accounts', ...keys(length), 'l'].join('.');
+      expect(path.length).toBe(length);
+      const r = checkDocumentText(JSON.stringify({ ...head, accounts: chainOf(keys(length), { l: 0 }) }));
+      if (length === SETTINGS_DOC_MAX_PATH_CHARS) expect(words(r)).toEqual([[path, 'unknown-key']]);
+      else expect(words(r)).toEqual([[path.slice(0, -'.l'.length), 'too-large']]);
+    }
+  });
+  it('a changes path of 32 segments and of 1024 characters is read, and one of 33 or 1025 is refused too-large at its element', () => {
+    const segments = (n: number): string => Array.from({ length: n }, () => 'a').join('.');
+    const chars = (n: number): string => `accounts.${'a'.repeat(n - 'accounts..pool'.length)}.pool`;
+    expect(chars(SETTINGS_DOC_MAX_PATH_CHARS)).toHaveLength(SETTINGS_DOC_MAX_PATH_CHARS);
+    const body = (path: string): string => JSON.stringify({ version: 1, changes: [{ path, from: null, to: 'pool-a' }] });
+    expect(words(checkDocumentText(body(segments(SETTINGS_DOC_MAX_PATH_SEGMENTS))))).toEqual([[segments(SETTINGS_DOC_MAX_PATH_SEGMENTS), 'unknown-key']]);
+    expect(words(checkDocumentText(body(chars(SETTINGS_DOC_MAX_PATH_CHARS))))).toBe('ok');
+    for (const over of [segments(SETTINGS_DOC_MAX_PATH_SEGMENTS + 1), chars(SETTINGS_DOC_MAX_PATH_CHARS + 1)]) {
+      expect(words(checkDocumentText(body(over)))).toEqual([['changes.0', 'too-large']]);
+    }
+  });
+  it('a key of 256 characters is read, and one of 257 is refused too-large, naming the object that holds it', () => {
+    for (const length of [SETTINGS_DOC_MAX_KEY_CHARS, SETTINGS_DOC_MAX_KEY_CHARS + 1]) {
+      const key = 'k'.repeat(length);
+      const r = checkDocumentText(JSON.stringify({ ...head, fleet: { [key]: 0 } }));
+      expect(words(r)).toEqual(length === SETTINGS_DOC_MAX_KEY_CHARS ? [[`fleet.${key}`, 'unknown-key']] : [['fleet', 'too-large']]);
+    }
+  });
+
+  // F1's five shapes, each built at the widest the caps admit, each under 2 s under `ccrc test` (loose on purpose).
+  it('(a) dotted keys: the reviewer\'s chain is refused at once, and the widest chain the caps admit over 4000 leaves is walked in under 2 s', () => {
+    for (const keys of [
+      Array.from({ length: 10 }, (_, j) => `${'b.'.repeat(124)}b${j}`),   // 250 characters, 125 segments each (13 s before)
+      Array.from({ length: 10 }, () => '.'.repeat(255)),                  // 256 segments each (17 s before)
+    ]) {
+      const { r, ms } = timed(JSON.stringify({ ...head, accounts: chainOf(keys, leavesOf(4000)) }));
+      expect(words(r)).toEqual([['accounts', 'too-large']]);
+      expect(ms).toBeLessThan(2000);
+    }
+    // Six keys of 149 characters and 5 segments each: the leaf's path is 32 segments, the cap, and 914 characters.
+    const keys = Array.from({ length: 6 }, (_, j) => ['a', 'b', 'c', 'd'].map((c) => c.repeat(29)).concat(String(j).padStart(29, 'e')).join('.'));
+    const { r, ms } = timed(JSON.stringify({ ...head, accounts: chainOf(keys, leavesOf(4000)) }));
+    expect(['accounts', ...keys, 'l0'].join('.').split('.')).toHaveLength(SETTINGS_DOC_MAX_PATH_SEGMENTS);
+    walkedAll(r, 4000);
+    expect(ms).toBeLessThan(2000);
+  });
+  it('(b) a huge key before the depth refusal is refused by the key cap, naming the object that holds it, never the key', () => {
+    // The reviewer's `["password=", "."×N, then 11 short keys]`, 13 deep: 16.5 s at N = 32 000 before, quadratic.
+    for (const n of [32_000, SETTINGS_DOC_MAX_CHARS - 200]) {
+      const keys = ['password=', '.'.repeat(n), ...Array.from({ length: 11 }, (_, k) => `k${k}`)];
+      const { r, ms } = timed(JSON.stringify({ ...head, ...(chainOf(keys, {}) as Record<string, unknown>) }));
+      expect(words(r)).toEqual([['password=', 'too-large']]);
+      expect(ms).toBeLessThan(2000);
+    }
+  });
+  it('(c) one object at the key-count cap, its keys as long as the size cap lets them be, is walked in under 2 s', () => {
+    const n = SETTINGS_DOC_MAX_KEYS - 3;   // version, revision and projects take the other three
+    const projects = Object.fromEntries(Array.from({ length: n }, (_, k) => [String(k).padStart(56, 'p'), 0]));
+    const t = JSON.stringify({ ...head, projects });
+    expect(t.length).toBeGreaterThan(SETTINGS_DOC_MAX_CHARS * 0.9);
+    expect(t.length).toBeLessThanOrEqual(SETTINGS_DOC_MAX_CHARS);
+    const { r, ms } = timed(t);
+    walkedAll(r, n);
+    expect(ms).toBeLessThan(2000);
+  });
+  it('(d) one chain at the depth cap, its path near the character cap, over 4000 leaves is walked in under 2 s', () => {
+    // accounts and ten keys of 84 characters: the deepest object is 11 keys down, the leaves 12, the cap.
+    const keys = Array.from({ length: 10 }, (_, j) => String(j).padStart(84, 'k'));
+    const { r, ms } = timed(JSON.stringify({ ...head, accounts: chainOf(keys, leavesOf(4000)) }));
+    expect(['accounts', ...keys, 'l0']).toHaveLength(SETTINGS_DOC_MAX_DEPTH);
+    walkedAll(r, 4000);
+    expect(ms).toBeLessThan(2000);
+  });
+  it('(e) dotted keys at the key-length cap under a deep chain, over 4000 leaves, is walked in under 2 s', () => {
+    const dotted = Array.from({ length: 3 }, (_, j) => ['x', 'y', 'z'].map((c) => c.repeat(60)).concat(String(j).padStart(73, 'w')).join('.'));
+    expect(dotted.map((k) => k.length)).toEqual([256, 256, 256]);
+    const keys = [...Array.from({ length: 7 }, (_, j) => `s${j}`), ...dotted];
+    const { r, ms } = timed(JSON.stringify({ ...head, accounts: chainOf(keys, leavesOf(4000)) }));
+    walkedAll(r, 4000);
+    expect(ms).toBeLessThan(2000);
+  });
+
+  // F1 point 4: the scan still finds a secret that spans dotted segments, at the tip and after the change.
+  it('a JWT split across two keys is refused secret-shape, either way it is split, and changesOf returns no path carrying it', () => {
+    const [a, b, c] = JWT_PARTS;
+    for (const keys of [[`${a}.${b}`, c], [a, `${b}.${c}`]]) {
+      const paste = { version: 1 as const, revision: 'c41f9a07', accounts: chainOf(keys, { pool: 'pool-b' }) as Record<string, unknown> };
+      const r = checkDocumentText(text(paste));
+      expect(r.ok, keys.join(' | ')).toBe(false);
+      if (r.ok) return;
+      expect(r.problems.map((p) => p.word), keys.join(' | ')).toEqual(['secret-shape']);
+      expect(JSON.stringify(r), keys.join(' | ')).not.toContain('fixtureB1');
+      expect(JSON.stringify(changesOf(live(), paste)), keys.join(' | ')).not.toContain('fixtureB1');
+    }
+  });
+
+  // F4: a copy of a repeated key that JSON.parse dropped is held to the caps too, and nothing recurses through it.
+  it('F4: a deep copy of a repeated key answers too-large, never a thrown RangeError', () => {
+    const t = `{"version":1,"revision":"abcdef01","zz":${'['.repeat(20_000)}${']'.repeat(20_000)},"zz":1}`;
+    const check = (): ReturnType<typeof checkDocumentText> => checkDocumentText(t);
+    expect(check).not.toThrow();
+    expect(words(check())).toEqual([[Array.from({ length: SETTINGS_DOC_MAX_DEPTH }, (_, k) => (k === 0 ? 'zz' : '0')).join('.'), 'too-large']]);
+  });
+  it('F4: a dropped copy within the caps is read past, and the problem is placed at the copy JSON.parse kept', () => {
+    const t = '{\n  "version": 1,\n  "revision": "c41f9a07",\n  "zz": [[[[1]]]],\n  "zz": 1\n}';
+    expect(checkDocumentText(t)).toEqual({ ok: false, problems: [{ path: 'zz', word: 'unknown-key', at: { line: 5, column: 3 } }] });
   });
 });

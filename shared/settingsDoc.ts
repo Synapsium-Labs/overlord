@@ -23,8 +23,9 @@ export type SettingsPaste = { version: 1; revision: string } & Partial<Record<Se
 export type SettingsChanges = { version: 1; changes: readonly Change[] };
 /** `too-large` (D-9689, its size, depth and width caps): a text longer than `SETTINGS_DOC_MAX_CHARS`, a value nested deeper
  *  than `SETTINGS_DOC_MAX_DEPTH` (review 5961's F10), a key longer than `SETTINGS_DOC_MAX_KEY_CHARS`, more than
- *  `SETTINGS_DOC_MAX_KEYS` keys, or a changes line whose `path` passes `SETTINGS_DOC_MAX_PATH_SEGMENTS` segments or
- *  `SETTINGS_DOC_MAX_PATH_CHARS` characters (review 5989's F3), each refused before the check walks it. */
+ *  `SETTINGS_DOC_MAX_KEYS` keys, or a changes line's `path` or a key's own path that passes `SETTINGS_DOC_MAX_PATH_SEGMENTS`
+ *  segments or `SETTINGS_DOC_MAX_PATH_CHARS` characters (review 5989's F3, review 6005's F1), each refused before the check
+ *  walks it. */
 export type DocProblemWord = 'not-json' | 'version' | 'revision-missing' | 'unknown-key' | 'bad-value' | 'secret-value' | 'secret-shape'
   | 'too-large';
 const DOC_PROBLEM_WORD_MAP: Record<DocProblemWord, true> = {
@@ -37,15 +38,18 @@ export const SETTINGS_DOC_MAX_CHARS = 256 * 1024;
 /** The deepest a paste may nest, counted in keys from the top. No catalogue path is more than four keys, and no value kind
  *  nests more than one level below its entry (review 5961's F10). */
 export const SETTINGS_DOC_MAX_DEPTH = 12;
-/** The widths the walk is bounded by (D-9689, review 5989's F3): the longest key, the most keys in the whole document (an
- *  array's elements counted as keys), and the longest changes line `path`, in segments and characters. The longest catalogue
- *  key is a few tens of characters, and a whole export of a large fleet holds a few hundred keys. Before these, one long
- *  key with many children cost 77 s, and a JWT path with many segments about 8 minutes, at the size cap. */
+/** The widths the walk is bounded by (D-9689, review 5989's F3): the longest key, the most keys in the whole text (an
+ *  array's elements counted as keys), and the longest path, in segments split on `.` and in characters: a changes line's
+ *  `path`, and the path each key of the text ends, joined with dots (review 6005's F1). The longest catalogue key is a few
+ *  tens of characters, and a whole export of a large fleet holds a few hundred keys. Before these, one long key with many
+ *  children cost 77 s, and a JWT path with many segments about 8 minutes, at the size cap; before the key's own path was
+ *  capped, a chain of dotted keys over 4000 leaves cost 13 s at 41 KB. */
 export const SETTINGS_DOC_MAX_KEY_CHARS = 256;
 export const SETTINGS_DOC_MAX_KEYS = 4096;
 export const SETTINGS_DOC_MAX_PATH_SEGMENTS = 32;
 export const SETTINGS_DOC_MAX_PATH_CHARS = 1024;
-/** The most problems the check names; past it, it answers how many more it found as `more` (review 5989's F3). */
+/** The most problems the check names: it keeps the first this many it found and answers how many more as `more` (review
+ *  5989's F3). */
 export const SETTINGS_DOC_MAX_PROBLEMS = 100;
 /** An export's revision: 8 lowercase hex (`server/src/settings/revision.ts`). */
 const REVISION_SHAPE = /^[0-9a-f]{8}$/;
@@ -83,20 +87,40 @@ export function canon(v: unknown): string {
   if (isObj(v)) return `{${Object.keys(v).sort().map((k) => `${JSON.stringify(k)}:${canon(v[k])}`).join(',')}}`;
   return JSON.stringify(v === undefined ? null : v);
 }
-/** Whether a value is the export's mark for a value it could not read (`UNREADABLE`). */
-export const isUnreadableMark = (v: unknown): boolean => sameJson(v, UNREADABLE);
+const [MARK_KEY, MARK_VALUE] = Object.entries(UNREADABLE)[0]!;
+/** Whether a value is the export's mark for a value it could not read (`UNREADABLE`). It reads the object's own keys, not its
+ *  canonical text, so the walk, which asks at every level, reads each object once, not once per level above it (review
+ *  6005's F1). */
+export const isUnreadableMark = (v: unknown): boolean =>
+  isObj(v) && Object.hasOwn(v, MARK_KEY) && v[MARK_KEY] === MARK_VALUE && Object.keys(v).length === 1;
 /** The document's spelling of an `auto` entry's derived value, with no override standing (review 5935's F2). */
 export const AUTO_WORD = 'auto';
 
 // ── Where each key sits in the text ─────────────────────────────────────────────────────────────────────────────────
 
 interface At { line: number; column: number }
+/** The characters a scalar of a JSON text runs up to. */
+const SCALAR_END = ',}] \t\r\n';
+/** The end of the JSON string that starts at `i`. */
+const stringEnd = (text: string, i: number): number => {
+  let k = i + 1;
+  while (text[k] !== '"') k += text[k] === '\\' ? 2 : 1;
+  return k + 1;
+};
+/** The end of the whitespace that starts at `i`. */
+const wsEnd = (text: string, i: number): number => {
+  let k = i;
+  while (k < text.length && ' \t\r\n'.includes(text[k]!)) k++;
+  return k;
+};
+
 /** The line and column of every member key (and array element) of a valid JSON text, keyed by its dotted path. Only ever
- *  run on a text `JSON.parse` accepted. A key repeated in one object is placed at its last copy, the one `JSON.parse`
- *  keeps, so a problem in the value the check read is placed where that value is written (review 5989's A8). */
+ *  run on a text `JSON.parse` accepted and `tooLarge` passed. A key repeated in one object is placed at its last copy, the
+ *  one `JSON.parse` keeps, so a problem in the value the check read is placed where that value is written (review 5989's
+ *  A8). It keeps the containers open at its place on a list of its own, never on the call stack, so a copy `JSON.parse`
+ *  dropped, however deep it nests, is read as far as the text goes and no further (review 6005's F4). */
 function locate(text: string): Map<string, At> {
   const out = new Map<string, At>();
-  let i = 0;
   const lineStarts: number[] = [0];
   for (let k = 0; k < text.length; k++) if (text[k] === '\n') lineStarts.push(k + 1);
   const atOf = (pos: number): At => {
@@ -104,51 +128,118 @@ function locate(text: string): Map<string, At> {
     while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (lineStarts[mid]! <= pos) lo = mid; else hi = mid - 1; }
     return { line: lo + 1, column: pos - lineStarts[lo]! + 1 };
   };
-  const ws = (): void => { while (i < text.length && ' \t\r\n'.includes(text[i]!)) i++; };
-  const str = (): string => {
-    const start = i;
-    i++;
-    while (text[i] !== '"') i += text[i] === '\\' ? 2 : 1;
-    i++;
-    return JSON.parse(text.slice(start, i)) as string;
-  };
+  let i = 0;
+  const open: { path: string; array: boolean; n: number }[] = [];
+  /** At a value whose path is `path`: opens a container, or reads past a scalar. */
   const value = (path: string): void => {
-    ws();
+    i = wsEnd(text, i);
     const c = text[i];
-    if (c === '{') {
-      i++; ws();
-      if (text[i] === '}') { i++; return; }
-      for (;;) {
-        ws();
-        const keyAt = i;
-        const key = str();
-        const p = path === '' ? key : `${path}.${key}`;
-        out.set(p, atOf(keyAt));
-        ws(); i++; // ':'
-        value(p);
-        ws();
-        if (text[i] === ',') { i++; continue; }
-        i++; return; // '}'
-      }
-    }
-    if (c === '[') {
-      i++; ws();
-      if (text[i] === ']') { i++; return; }
-      for (let n = 0; ; n++) {
-        ws();
-        const p = `${path}.${n}`;
-        if (!out.has(p)) out.set(p, atOf(i));
-        value(p);
-        ws();
-        if (text[i] === ',') { i++; continue; }
-        i++; return; // ']'
-      }
-    }
-    if (c === '"') { str(); return; }
-    while (i < text.length && !',}] \t\r\n'.includes(text[i]!)) i++;
+    if (c === '{' || c === '[') { i++; open.push({ path, array: c === '[', n: 0 }); return; }
+    if (c === '"') { i = stringEnd(text, i); return; }
+    while (i < text.length && !SCALAR_END.includes(text[i]!)) i++;
   };
   value('');
+  while (open.length > 0) {
+    const top = open[open.length - 1]!;
+    i = wsEnd(text, i);
+    if (text[i] === '}' || text[i] === ']') { i++; open.pop(); continue; }
+    if (top.n > 0) i = wsEnd(text, i + 1); // the ',' between members
+    if (top.array) {
+      const p = `${top.path}.${top.n}`;
+      if (!out.has(p)) out.set(p, atOf(i));
+      top.n++;
+      value(p);
+      continue;
+    }
+    const keyAt = i;
+    i = stringEnd(text, i);
+    const key = JSON.parse(text.slice(keyAt, i)) as string;
+    const p = top.path === '' ? key : `${top.path}.${key}`;
+    out.set(p, atOf(keyAt));
+    i = wsEnd(text, i) + 1; // ':'
+    top.n++;
+    value(p);
+  }
   return out;
+}
+
+/**
+ * The first structural cap a text passes, as the path the problem names; or null (D-9689, review 6005's F1). It reads the
+ * text, not the parsed document, so a copy of a repeated key that `JSON.parse` dropped is held to the caps as much as the
+ * copy it kept (F4). Only run on a text `JSON.parse` accepted. Two passes, each once over the text: the first counts each
+ * container's own members, and the second visits the containers in the order they open, as the walk would. It adds a
+ * container's members to the key count as it opens it (an array's elements are counted, and named, as keys), and refuses a
+ * container nested past the depth cap where it opens. Before it reads past any key, it checks the key's length and then the
+ * path the key ends, joined with dots, in characters and in segments split on `.`, as `pathHoldsSecret` splits a path. So a
+ * refusal names a container whose own path every cap has already passed: the one that holds a key too long, holds a key
+ * whose path is too long, opens past the count, or nests too deep. No refusal names a path longer than the caps admit.
+ */
+function tooLarge(text: string): string | null {
+  // The first pass: each container's own members, in the order the containers open.
+  const own: number[] = [];
+  const counting: number[] = [];
+  let i = 0;
+  while (i < text.length) {
+    const c = text[i];
+    if (c === '"') { i = stringEnd(text, i); continue; }
+    if (c === '{' || c === '[') {
+      own.push(0);
+      counting.push(own.length - 1);
+      i = wsEnd(text, i + 1);
+      if (text[i] !== '}' && text[i] !== ']') own[own.length - 1] = 1;
+      continue;
+    }
+    if (c === ',') own[counting[counting.length - 1]!]!++;
+    else if (c === '}' || c === ']') counting.pop();
+    i++;
+  }
+  // The second pass: the caps, in the walk's order.
+  let next = 0;
+  let count = 0;
+  const keys: string[] = [];
+  const open: { array: boolean; n: number; chars: number; segs: number }[] = [];
+  /** At a value whose path is `keys`, and whose length is `chars` characters and `segs` segments: opens a container, or
+   *  refuses it; reads past a scalar, and drops its key. */
+  const value = (chars: number, segs: number): string | null => {
+    i = wsEnd(text, i);
+    const c = text[i];
+    if (c !== '{' && c !== '[') {
+      if (c === '"') i = stringEnd(text, i);
+      else while (i < text.length && !SCALAR_END.includes(text[i]!)) i++;
+      keys.pop();
+      return null;
+    }
+    if (keys.length >= SETTINGS_DOC_MAX_DEPTH) return keys.join('.');
+    count += own[next++]!;
+    if (count > SETTINGS_DOC_MAX_KEYS) return keys.join('.');
+    i++;
+    open.push({ array: c === '[', n: 0, chars, segs });
+    return null;
+  };
+  i = 0;
+  let hit = value(0, 0);
+  while (hit === null && open.length > 0) {
+    const top = open[open.length - 1]!;
+    i = wsEnd(text, i);
+    if (text[i] === '}' || text[i] === ']') { i++; open.pop(); keys.pop(); continue; }
+    if (top.n > 0) i = wsEnd(text, i + 1); // the ',' between members
+    let key = String(top.n);
+    if (!top.array) {
+      const keyAt = i;
+      i = stringEnd(text, i);
+      key = JSON.parse(text.slice(keyAt, i)) as string;
+      if (key.length > SETTINGS_DOC_MAX_KEY_CHARS) return keys.join('.');
+      i = wsEnd(text, i) + 1; // ':'
+    }
+    top.n++;
+    const chars = top.chars + (keys.length > 0 ? 1 : 0) + key.length;
+    let segs = top.segs + 1;
+    for (let d = key.indexOf('.'); d >= 0; d = key.indexOf('.', d + 1)) segs++;
+    if (chars > SETTINGS_DOC_MAX_PATH_CHARS || segs > SETTINGS_DOC_MAX_PATH_SEGMENTS) return keys.join('.');
+    keys.push(key);
+    hit = value(chars, segs);
+  }
+  return hit;
 }
 
 /** The line and column `JSON.parse` names in its message, or the end of the text. */
@@ -205,27 +296,38 @@ const maskText = (s: string): string => redactCount('docs', redactCount('linear-
 /**
  * A path with whatever either profile counts as a secret masked out, before a problem names it: a key the check refuses
  * is the person's own text, and a problem never echoes a secret. It fails closed: the path is cut at the first segment
- * the masker counts, which becomes one mask, and when only a run of segments counts (a JWT spread over keys), at the
- * start of the shortest such run that ends the path; then what is left is masked whole. Masking a segment in place left
- * part of a secret that spans a dot (`https://@a.b@host`), and `url-userinfo` refuses a dot before a URL, so a userinfo
- * that starts with `@` is counted in its segment alone and not in the dotted path (review 5961's F1). A secret that ends
- * before the cut stays whole, so the last pass finds it. The path is at most `SETTINGS_DOC_MAX_DEPTH` keys.
+ * the masker counts, which becomes one mask, or earlier, at the segment where the masker first changes the whole path (a
+ * JWT spread over keys); then what is left is masked whole. Masking a segment in place left part of a secret that spans a
+ * dot (`https://@a.b@host`), and `url-userinfo` refuses a dot before a URL, so a userinfo that starts with `@` is counted in
+ * its segment alone and not in the dotted path (review 5961's F1). A secret that ends before the cut stays whole, so the
+ * last pass finds it. It reads each segment once and the whole path twice, never a join of each run of segments (review
+ * 6005's F1), and every path a problem names is within D-9689's path caps.
  */
 const maskedPath = (p: string): string => {
   const segs = p.split('.');
   let cut = segs.findIndex(holdsSecret);
-  if (cut < 0 && holdsSecret(p)) {
-    cut = 0;
-    for (let s = segs.length - 2; s > 0; s--) if (holdsSecret(segs.slice(s).join('.'))) { cut = s; break; }
-  }
+  const whole = maskText(p);
+  if (whole !== p) {
+    // The segment holding the first character the masker changed: a mask holds no dot, so that segment holds the start of
+    // what it masked.
+    let first = 0;
+    while (p[first] === whole[first]) first++;
+    let seg = 0;
+    for (let d = p.indexOf('.'); d >= 0 && d < first; d = p.indexOf('.', d + 1)) seg++;
+    if (cut < 0 || seg < cut) cut = seg;
+  } else if (cut < 0 && holdsSecret(p)) cut = 0;
   return maskText(cut < 0 ? p : [...segs.slice(0, cut), EGRESS_MASK].join('.'));
 };
-/** Whether a path holds a secret, whole or in one segment (review 5959's F1, review 5961's F1). */
+/** Whether a path holds a secret, whole or in one segment (review 5959's F1, review 5961's F1): a changes line's `path`,
+ *  which D-9689's path caps bound, read once. */
 const pathHoldsSecret = (p: string): boolean => holdsSecret(p) || p.split('.').some(holdsSecret);
-/** Whether a key the paste descends into holds a secret: the key itself, which may hold a dot a secret spans; or the path it
- *  ends, whole (a JWT spread over nested keys with its dots, review 5959's F1) and by segment (a userinfo that starts with
- *  `@` in a key that holds a dot, review 5961's F1). A project name, an account id or a node is only ever a key. */
-const keyHoldsSecret = (key: string, path: string): boolean => holdsSecret(key) || pathHoldsSecret(path);
+/** Whether a key the paste descends into holds a secret: the key, whole and by segment (a userinfo that starts with `@` in a
+ *  key that holds a dot, review 5961's F1), or the path it ends, whole (a JWT spread over nested keys with its dots, review
+ *  5959's F1). Every segment above the key was read when its own key was (a key the live document holds stands as `HELD`,
+ *  and a section's name is the form's own), so no ancestor is read again, and the one read of the whole path is bounded by
+ *  D-9689's path caps (review 6005's F1). A project name, an account id or a node is only ever a key. */
+const keyHoldsSecret = (key: string, path: string): boolean =>
+  holdsSecret(key) || (key.includes('.') && key.split('.').some(holdsSecret)) || holdsSecret(path);
 
 /** What a key the live document holds is scanned as (review 5961's F2). The live document is the server's own text: an id
  *  the roster accepts, such as an `npm_` or `pypi-` name, may look like a token prefix to the masker, and its export must
@@ -261,51 +363,18 @@ function changeScanPath(path: string, entry: SettingEntry | null, live: Settings
   return liveValueAt(live, `${prefix}${filled}`) === undefined ? path : `${prefix}${HELD}${suffix}`;
 }
 
-/** The first path, as keys, at which a value nests past `SETTINGS_DOC_MAX_DEPTH`; or null. Its recursion stops at the cap. */
-function tooDeep(v: unknown, keys: readonly string[]): readonly string[] | null {
-  const container = isObj(v) || Array.isArray(v);
-  if (!container) return null;
-  if (keys.length >= SETTINGS_DOC_MAX_DEPTH) return keys;
-  const entries: [string, unknown][] = Array.isArray(v) ? v.map((x, n) => [String(n), x]) : Object.entries(v as Obj);
-  for (const [k, x] of entries) { const hit = tooDeep(x, [...keys, k]); if (hit !== null) return hit; }
-  return null;
-}
-
-/** The first width cap a parsed document passes (D-9689, review 5989's F3), as the path the problem names; or null. A key
- *  too long, or the key count passing the cap, names the object that holds it; a changes line's `path` too long names its
- *  element of `changes`. It visits each key once, stops at the first cap passed, and runs after `tooDeep`, so it recurses
- *  at most that deep. */
-function tooWide(doc: Obj): string | null {
+/** The first changes line whose `path` passes the path caps, as its element of `changes` (D-9689, review 5989's F3); or null.
+ *  It reads each path's length before it splits it. */
+function changePathTooLong(doc: Obj): string | null {
   const changes = doc['changes'];
-  if (Array.isArray(changes)) {
-    for (let n = 0; n < changes.length; n++) {
-      const c: unknown = changes[n];
-      const p = isObj(c) ? c['path'] : undefined;
-      if (typeof p !== 'string') continue;
-      if (p.length > SETTINGS_DOC_MAX_PATH_CHARS || p.split('.').length > SETTINGS_DOC_MAX_PATH_SEGMENTS) return `changes.${n}`;
-    }
+  if (!Array.isArray(changes)) return null;
+  for (let n = 0; n < changes.length; n++) {
+    const c: unknown = changes[n];
+    const p = isObj(c) ? c['path'] : undefined;
+    if (typeof p !== 'string') continue;
+    if (p.length > SETTINGS_DOC_MAX_PATH_CHARS || p.split('.').length > SETTINGS_DOC_MAX_PATH_SEGMENTS) return `changes.${n}`;
   }
-  let keys = 0;
-  const visit = (v: unknown, at: readonly string[]): readonly string[] | null => {
-    if (Array.isArray(v)) {
-      keys += v.length;
-      if (keys > SETTINGS_DOC_MAX_KEYS) return at;
-      for (let n = 0; n < v.length; n++) { const hit = visit(v[n], [...at, String(n)]); if (hit !== null) return hit; }
-      return null;
-    }
-    if (!isObj(v)) return null;
-    const own = Object.keys(v);
-    keys += own.length;
-    if (keys > SETTINGS_DOC_MAX_KEYS) return at;
-    for (const k of own) {
-      if (k.length > SETTINGS_DOC_MAX_KEY_CHARS) return at;
-      const hit = visit(v[k], [...at, k]);
-      if (hit !== null) return hit;
-    }
-    return null;
-  };
-  const hit = visit(doc, []);
-  return hit === null ? null : hit.join('.');
+  return null;
 }
 
 /** The first string under `v` (itself included) that the shared masker counts as a secret, as a path suffix; or null. */
@@ -385,9 +454,10 @@ function walk(keys: readonly string[], scan: readonly string[], v: unknown, live
  * the top-level ones included, before the check descends into it, a change's path (whole and by segment) and its `from`,
  * and the paste's `revision`, which must then be 8 hex (review 5959's F1, F2; review 5961's F1, F4, F11). A secret's
  * change holds its `from` to the status shape as well as its `to` (review 5989's F2). A text past one of D-9689's caps (its
- * size, depth and width: `SETTINGS_DOC_MAX_*`) is refused `too-large` before it is walked (review 5961's F10, review
- * 5989's F3). Each problem carries its line and column, and its path with any secret masked out. It never echoes a value.
- * It names at most `SETTINGS_DOC_MAX_PROBLEMS`, and `more` counts the rest.
+ * size, depth and width: `SETTINGS_DOC_MAX_*`, a key's own path included) is refused `too-large` before it is walked and
+ * before any secret scan, so the check's work grows with the text's length and no faster (review 5961's F10, review
+ * 5989's F3, review 6005's F1). Each problem carries its line and column, and its path with any secret masked out. It never
+ * echoes a value. It keeps the first `SETTINGS_DOC_MAX_PROBLEMS` problems it found, and `more` counts the rest.
  *
  * `live` (D-9690), when given, is the document the paste is checked against (the export the editor loaded, or the server's
  * live one). Two exemptions follow from it, and nothing else: a key it holds at the same place is not scanned for a secret
@@ -407,13 +477,11 @@ export function checkDocumentText(text: string, live?: SettingsDocument):
   }
   const found: { path: string; word: DocProblemWord }[] = [];
   if (!isObj(doc)) return { ok: false, problems: [{ path: '', word: 'not-json', at: { line: 1, column: 1 } }] };
-  // Depth before anything walks the document: the walks below, and the locator, recurse once per level (review 5961's F10).
-  // The problem has no line and column, because finding one would walk the text as deep as it nests.
-  const deep = tooDeep(doc, []);
-  if (deep !== null) return { ok: false, problems: [{ path: maskedPath(deep.join('.')), word: 'too-large' }] };
-  // Width before the walk too: the walk's work per key grows with the path's length, and each key may be a problem (F3).
-  const wide = tooWide(doc);
-  if (wide !== null) return { ok: false, problems: [{ path: maskedPath(wide), word: 'too-large' }] };
+  // Every structural cap before the walk and before any masker call: the walk's work per key grows with the key's path, and
+  // each key may be a problem (review 5961's F10, review 5989's F3, review 6005's F1). The problem has no line and column,
+  // because finding one would read the text as far as the cap refuses.
+  const large = tooLarge(text) ?? changePathTooLong(doc);
+  if (large !== null) return { ok: false, problems: [{ path: maskedPath(large), word: 'too-large' }] };
   /** A top-level key that is not one this form names: `secret-shape` when it holds a secret, else `unknown-key` (F4). */
   const unknownTop = (key: string): void => { found.push({ path: key, word: holdsSecret(key) ? 'secret-shape' : 'unknown-key' }); };
   if (doc['version'] !== SETTINGS_DOC_VERSION) found.push({ path: 'version', word: 'version' });

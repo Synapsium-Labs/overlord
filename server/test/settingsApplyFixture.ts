@@ -67,7 +67,10 @@ function readingsOf(state: Map<string, unknown>): SettingsReadings {
   return { ...base, rows };
 }
 
-export function openApply(o: { armed: boolean; writers?: Record<string, FakeWriterSpec>; steppedUp?: boolean }): ApplyWorld {
+/** `masker` is the answer hook's, which masks the live document a pasted mask word is held against; the identity when absent. */
+export function openApply(o: {
+  armed: boolean; writers?: Record<string, FakeWriterSpec>; steppedUp?: boolean; masker?: { maskDeep<T>(value: T): T };
+}): ApplyWorld {
   const app = Fastify({ logger: false });
   const world: ApplyWorld = {
     app, state: new Map(), snapshots: new SettingsSnapshots(), asks: [], writes: [], mutex: new FixtureMutex(),
@@ -101,7 +104,7 @@ export function openApply(o: { armed: boolean; writers?: Record<string, FakeWrit
   registerSettingsApplyRoutes(app, {
     read, snapshots: world.snapshots, writers, gate, operator: () => ({ kind: 'operator' }) as unknown as RecordedActor,
     serial: (fn) => world.mutex.run(fn), authority: () => authorityFold([]), decisionRows: () => null,
-    masker: { maskDeep: (v) => v },
+    masker: o.masker ?? { maskDeep: (v) => v },
   });
   return world;
 }

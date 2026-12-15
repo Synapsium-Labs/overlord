@@ -1100,6 +1100,7 @@ describe('the settings check asks the one shared masker, and spells no secret sh
   });
   it('CONTROL (review 5989 F7): a secret-shape literal after return, !, &&, ||, ? and [, and as an arrow body, is seen, so the closed list reds on it', () => {
     const SK = '/^sk-[A-Za-z0-9]{20,}$/';
+    const file = readFileSync(path.join(ccrcRoot, FILE), 'utf8');
     for (const src of [
       `function f(v) { return ${SK}.test(v); }`,
       `const f = (v) => !${SK}.test(v);`,
@@ -1110,11 +1111,14 @@ describe('the settings check asks the one shared masker, and spells no secret sh
       `const f = () => ${SK};`,
     ]) {
       expect(regexesIn(src), src).toEqual([SK]);
-      expect([...ALLOWED, SK].sort(), src).not.toEqual(ALLOWED);
+      // Review 6005's F5 (iii): the file with the line appended is no longer its closed list, so the check below reds.
+      expect(regexesIn(`${file}\n${src}`), src).not.toEqual(ALLOWED);
     }
-    // The reviewer's mutant, appended to the file: two literals the text scan passed over.
+    // The reviewer's mutant, appended to the file: two literals the text scan passed over. Review 6005's F5 (iv), the real
+    // numbers: the closed list holds 6, the mutant adds 2, and the file with it appended holds 8.
     const mutant = 'export function looksLikeKey(v){ return /^sk-[A-Za-z0-9]{20,}$/.test(v) || !/^ghp_[A-Za-z0-9]{36}$/.test(v); }';
     expect(regexesIn(mutant)).toEqual(['/^ghp_[A-Za-z0-9]{36}$/', SK]);
+    expect([ALLOWED.length, regexesIn(`${file}\n${mutant}`).length]).toEqual([6, 8]);
   });
   it('CONTROL (review 5989 F6): a long run of backslashes in a class is read at once', () => {
     const started = performance.now();
@@ -1124,7 +1128,7 @@ describe('the settings check asks the one shared masker, and spells no secret sh
   it('holdsSecret and maskText call redactCount alone; maskedPath reaches the masker only through them', () => {
     expect(calls('holdsSecret')).toEqual(['redactCount']);
     expect(calls('maskText')).toEqual(['redactCount']);
-    expect(calls('maskedPath').filter((c) => !['split', 'findIndex', 'slice', 'join'].includes(c))).toEqual(['holdsSecret', 'maskText']);
+    expect(calls('maskedPath').filter((c) => !['split', 'findIndex', 'indexOf', 'slice', 'join'].includes(c))).toEqual(['holdsSecret', 'maskText']);
   });
   it('the file spells only its closed list of regular expressions, none of them a secret shape', () => {
     expect(regexesIn(readFileSync(path.join(ccrcRoot, FILE), 'utf8'))).toEqual(ALLOWED);
@@ -1143,20 +1147,39 @@ describe('one reader of "null means the entry\'s default" (review 5989 F5, call 
     OWNER, 'server/src/coord/rollIdleDecide.ts', 'server/src/coord/rollIdleAct.ts',
     ...readdirSync(path.join(ccrcRoot, SETTINGS_SRC)).filter((f) => f.endsWith('.ts')).map((f) => `${SETTINGS_SRC}/${f}`),
   ];
-  /** Each place a source reads an entry's default value, by its offset. */
+  /**
+   * Each place a source reads an entry's default value, by its offset. Review 6005's F5 (i): a switch row's default is seen
+   * read through a name bound to the row (`const row = SWITCHES[…]; row.default`), in brackets (`SWITCHES[…]['default']`),
+   * and destructured (`const { default: d } = …`, whatever it is destructured from).
+   */
   const defaultReads = (src: string): number[] => {
     const sf = ts.createSourceFile('scan.ts', src, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
     const boundToDefault = new Set<string>();
+    const boundToRow = new Set<string>();
     const out: number[] = [];
-    const isDefaultAccess = (e: ts.Expression): boolean => ts.isPropertyAccessExpression(e) && e.name.text === 'default';
+    /** What `x.default` or `x['default']` reads `default` of, or null for any other expression. */
+    const defaultOf = (e: ts.Expression): ts.Expression | null => {
+      if (ts.isPropertyAccessExpression(e) && e.name.text === 'default') return e.expression;
+      if (ts.isElementAccessExpression(e) && ts.isStringLiteralLike(e.argumentExpression) && e.argumentExpression.text === 'default') return e.expression;
+      return null;
+    };
+    const isSwitchRow = (e: ts.Expression): boolean => (ts.isElementAccessExpression(e) && ts.isIdentifier(e.expression) && e.expression.text === 'SWITCHES')
+      || (ts.isIdentifier(e) && boundToRow.has(e.text));
     const visit = (n: ts.Node): void => {
-      if (ts.isVariableDeclaration(n) && ts.isIdentifier(n.name) && n.initializer !== undefined && isDefaultAccess(n.initializer)) {
-        boundToDefault.add(n.name.text);
+      if (ts.isVariableDeclaration(n) && ts.isIdentifier(n.name) && n.initializer !== undefined) {
+        if (defaultOf(n.initializer) !== null) boundToDefault.add(n.name.text);
+        if (isSwitchRow(n.initializer)) boundToRow.add(n.name.text);
       }
-      if (ts.isPropertyAccessExpression(n)) {
+      if (ts.isBindingElement(n)) {
+        const p = n.propertyName ?? n.name;
+        if ((ts.isIdentifier(p) || ts.isStringLiteralLike(p)) && p.text === 'default') out.push(n.getStart(sf));
+      }
+      if (ts.isPropertyAccessExpression(n) || ts.isElementAccessExpression(n)) {
+        const of = defaultOf(n);
         const o = n.expression;
-        const switchRow = n.name.text === 'default' && ts.isElementAccessExpression(o) && ts.isIdentifier(o.expression) && o.expression.text === 'SWITCHES';
-        const literal = n.name.text === 'value' && (isDefaultAccess(o) || (ts.isIdentifier(o) && boundToDefault.has(o.text)));
+        const switchRow = of !== null && isSwitchRow(of);
+        const literal = ts.isPropertyAccessExpression(n) && n.name.text === 'value'
+          && (defaultOf(o) !== null || (ts.isIdentifier(o) && boundToDefault.has(o.text)));
         if (switchRow || literal) out.push(n.getStart(sf));
       }
       ts.forEachChild(n, visit);
@@ -1169,6 +1192,12 @@ describe('one reader of "null means the entry\'s default" (review 5989 F5, call 
     expect(defaultReads('const v = entry.default.value;')).toHaveLength(1);
     expect(defaultReads('const d = entry.default; if (d.kind === "value") return d.value;')).toHaveLength(1);
     expect(defaultReads('const v = change.to.value; const k = entry.default.kind;')).toEqual([]);
+  });
+  it('CONTROL (review 6005 F5 i): the scan sees a switch row\'s default read through a bound row, in brackets, and destructured', () => {
+    expect(defaultReads('const row = SWITCHES[ROLL_IDLE_SWITCH]; const was = from ?? row.default;')).toHaveLength(1);
+    expect(defaultReads("const was = from ?? SWITCHES[ROLL_IDLE_SWITCH]['default'];")).toHaveLength(1);
+    expect(defaultReads('const { default: was } = SWITCHES[ROLL_IDLE_SWITCH];')).toHaveLength(1);
+    expect(defaultReads('const row = SWITCHES[ROLL_IDLE_SWITCH]; const k = row.kind; const { kind } = row;')).toEqual([]);
   });
   it('only documentValue reads an entry\'s default value, in every file of the settings lane', () => {
     const owner = symbolOf(OWNER, 'documentValue');

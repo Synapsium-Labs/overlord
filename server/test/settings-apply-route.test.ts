@@ -5,6 +5,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { SETTINGS_CATALOGUE, entryFor } from '../../shared/settingsCatalogue.js';
 import { SETTINGS_DOC_MAX_CHARS, checkDocumentText, type SettingsDocument } from '../../shared/settingsDoc.js';
+import { SHAPE_ONLY_MASKER } from '../src/accounts/mask.js';
 import { openApply, exportDoc, post, type ApplyWorld } from './settingsApplyFixture.js';
 
 const ROLL = 'retiring.automation.rollIdle';
@@ -182,7 +183,7 @@ describe('nothing pasted comes back in a refusal (review 5989 F2, A3)', () => {
     expect(w.writes).toEqual([]);
   });
 
-  it('a text under the check\'s character cap reaches the check whatever its bytes, and one over it gets too-large, never a 413', async () => {
+  it('a text up to the check\'s character cap reaches the check whatever its bytes, one just over it gets too-large, and one far past the derived body limit gets Fastify\'s 413 (review 6005 F6)', async () => {
     const w = open({ armed: true });
     const word = async (text: string): Promise<[number, string, string[]]> => {
       const res = await post(w, 'plan', text);
@@ -194,6 +195,47 @@ describe('nothing pasted comes back in a refusal (review 5989 F2, A3)', () => {
     expect(await word('\u0001'.repeat(SETTINGS_DOC_MAX_CHARS))).toEqual([400, 'bad-document', ['not-json']]);
     expect(await word('€'.repeat(SETTINGS_DOC_MAX_CHARS + 1))).toEqual([400, 'bad-document', ['too-large']]);
     expect(await word('\u0001'.repeat(SETTINGS_DOC_MAX_CHARS + 1))).toEqual([400, 'bad-document', ['too-large']]);
+    // The body limit is the cap times six bytes plus 4 KiB: past it Fastify answers before the door reads anything.
+    expect((await post(w, 'plan', '\u0001'.repeat(SETTINGS_DOC_MAX_CHARS * 2))).statusCode).toBe(413);
+  });
+});
+
+describe('review 6005: the answer hook\'s masker, and a deep dropped copy at the door', () => {
+  // F5 (vi): the doors with the server's own masker. The export the console shows has passed the answer hook, so a live
+  // value holding a token shape reaches the person as the mask notice; that export pasted back with one change plans that
+  // change alone, and Apply writes it alone.
+  it('an export holding a masked value round-trips through Check and Apply with the real masker', async () => {
+    const w = open({ armed: true, writers: { [ROLL]: {} }, masker: SHAPE_ONLY_MASKER });
+    const raw = await exportDoc(w);
+    const node = Object.keys(raw.boxes as Record<string, unknown>)[0]!;
+    const token = `${'sk-'}${'A'.repeat(12)}`;   // a shape the masker counts, never a real one
+    w.state.set(`boxes.${node}.publicName`, `box-${token}`);
+    const shown = SHAPE_ONLY_MASKER.maskDeep(await exportDoc(w));
+    const shownName = (shown.boxes as Record<string, Record<string, unknown>>)[node]!['publicName'];
+    expect(shownName).not.toBe(`box-${token}`);
+    expect(JSON.stringify(shown)).not.toContain(token);
+    const text = JSON.stringify({ ...shown, retiring: { automation: { rollIdle: 'off' } } });
+    const plan = await post(w, 'plan', text);
+    expect(plan.statusCode).toBe(200);
+    expect((plan.json() as { plan: { lines: { path: string; verdict: string }[] } }).plan.lines.map((l) => [l.path, l.verdict]))
+      .toEqual([[ROLL, 'applies']]);
+    const res = await post(w, 'apply', text);
+    expect(res.statusCode).toBe(200);
+    expect((res.json() as { lines: unknown[] }).lines).toEqual([{ path: ROLL, outcome: 'applied', detail: null }]);
+    expect(w.writes).toEqual([ROLL]);
+    expect(w.state.get(`boxes.${node}.publicName`)).toBe(`box-${token}`);
+  });
+
+  // F4: a copy of a repeated key that JSON.parse dropped, nested 20 000 deep, is a normal refusal at the door, never a 500.
+  it('a deep dropped copy of a repeated key is refused bad-document too-large by Check and Apply, never a 500', async () => {
+    const w = open({ armed: true, writers: { [ROLL]: {} } });
+    const text = `{"version":1,"revision":"abcdef01","zz":${'['.repeat(20_000)}${']'.repeat(20_000)},"zz":1}`;
+    for (const door of ['plan', 'apply'] as const) {
+      const res = await post(w, door, text);
+      const body = res.json() as { error: string; problems: { word: string }[] };
+      expect([res.statusCode, body.error, body.problems.map((p) => p.word)], door).toEqual([400, 'bad-document', ['too-large']]);
+    }
+    expect(w.writes).toEqual([]);
   });
 });
 
