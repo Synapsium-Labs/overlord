@@ -3,7 +3,7 @@
 // when a reported outcome leads into an approval gate; `decideGatePass` reads the operator's answer to it. The doors (L4) raise
 // the item and tick it; neither writes here.
 import type { FlowBlock, FlowDoc } from '../../../shared/flows.js';
-import { ITEM_OPTIONS_MAX } from '../../../shared/ledgers.js';
+import { ITEM_OPTIONS_MAX, answerChoiceOf } from '../../../shared/ledgers.js';
 import type { RaiseItemInput } from '../coord/ledgersStore.js';
 
 const RECORDS_LINE = 'ccrc records your choice on the Flows page and tells the coordinator.';
@@ -39,15 +39,15 @@ export function approvalItemOf(i: {
 }
 
 /** The operator's answer to a gate's item: the outcome it passes and the block that outcome leads to. A one-outcome gate
- *  passes its outcome whatever the answer is (null or the operator's note); two or more need the answer to be one of the
- *  outcomes. A block that is not an approval gate, and an outcome with no edge, refuse. */
+ *  passes its outcome whatever the answer is (null or the operator's note); two or more need the answer's choice (`answerChoiceOf`: the
+ *  text before a decide tap's note) to be one of the outcomes. A block that is not an approval gate, and an outcome with no edge, refuse. */
 export function decideGatePass(i: { doc: FlowDoc; blockId: string; answer: string | null }):
   { ok: true; outcome: string; next: string } | { ok: false; detail: string } {
   const block = i.doc.blocks.find((b) => b.id === i.blockId);
   if (block === undefined || block.kind !== 'gate' || block.gate?.kind !== 'approval') {
     return { ok: false, detail: `${i.blockId} is not an approval gate of the pinned flow` };
   }
-  const outcome = block.outcomes.length === 1 ? block.outcomes[0]! : block.outcomes.find((o) => o === i.answer);
+  const outcome = block.outcomes.length === 1 ? block.outcomes[0]! : block.outcomes.find((o) => o === (i.answer === null ? null : answerChoiceOf(i.answer)));
   if (outcome === undefined) return { ok: false, detail: `answer one of: ${block.outcomes.join(', ')}` };
   const edge = i.doc.edges.find((e) => e.from === block.id && e.outcome === outcome);
   if (edge === undefined) return { ok: false, detail: `${block.id}'s ${outcome} leads nowhere in the pinned flow` };

@@ -783,6 +783,14 @@ export const ITEM_TEXT_MAX = 2000;
 export const ITEM_STEPS_MAX = 12;
 export const ITEM_OPTIONS_MAX = 6;
 export const ANSWER_MAX = 2000;
+/** What joins a note to the choice inside the one `answer` string of a decide tick: the tick carries `{answer}` and no more,
+ *  so a note travels inside it (departure pl5a-note-in-answer). The one grammar: the PWA writes it, `answerChoiceOf` reads it. */
+export const ANSWER_NOTE_JOIN = '\n\nNote: ';
+/** The choice inside a decide answer: the text before the first `ANSWER_NOTE_JOIN`, else the whole answer. */
+export function answerChoiceOf(answer: string): string {
+  const at = answer.indexOf(ANSWER_NOTE_JOIN);
+  return at < 0 ? answer : answer.slice(0, at);
+}
 /** The longest `recommendedWhy` a raise takes (plan PL9): a few plain sentences on why the recommended option beats each
  *  alternative, with what each alternative would cost or risk. */
 export const RECOMMEND_WHY_MAX = 2000;

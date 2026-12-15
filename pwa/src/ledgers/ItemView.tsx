@@ -44,7 +44,7 @@ import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { Button, PROSE, QuickConfirm, RadioFieldset, TextInput, TextLink, cn } from '@overlord/ui';
 import {
-  ANSWER_MAX, SECRET_VALUE_MAX, WAITS_ON_WORDS, isSecretValue, recommendationOf, type ItemView as ItemWire, type SecretRemoveAnswer,
+  ANSWER_MAX, ANSWER_NOTE_JOIN, SECRET_VALUE_MAX, WAITS_ON_WORDS, isSecretValue, recommendationOf, type ItemView as ItemWire, type SecretRemoveAnswer,
   type SecretSaveAnswer, type SecretUnmasked, SECRET_TAIL_MIN,
 } from '../../../shared/ledgers';
 import type { AuthStatus, FleetSession, RunSummary } from '../../../shared/api';
@@ -417,9 +417,6 @@ function History({ item, now, links }: { item: ItemWire; now: number; links: Tex
   );
 }
 
-/** What joins a note to the choice inside the one `answer` string: the tick carries `{answer}` and no more, and the route
- *  takes any decide answer of 1 to `ANSWER_MAX` characters, so a note travels inside it (departure pl5a-note-in-answer). */
-const NOTE_JOIN = '\n\nNote: ';
 /** The label of the optional note, on a decide item (where it rides inside the answer, above) and on a do item (where it is
  *  the whole answer, D-8931). */
 const NOTE_LABEL = 'Note to the coordinator (optional)';
@@ -485,11 +482,11 @@ function Panel({ item, programmeLive, onTick, onDismiss, saveSecret = saveItemSe
     ? (pick === OWN ? own.trim() : pick === null ? null : options[Number(pick.slice(1))] ?? null)
     : item.kind === 'value' ? typed.trim() : null;
   const noteText = note.trim();
-  const noteCost = noteText === '' ? 0 : NOTE_JOIN.length + noteText.length;
+  const noteCost = noteText === '' ? 0 : ANSWER_NOTE_JOIN.length + noteText.length;
   // A do item's note is its whole answer, and an empty one is no answer at all (D-8931); a decide's note is joined
   // to its choice.
   const answer: string | null = item.kind === 'do' ? (noteText === '' ? null : noteText)
-    : choice === null ? null : decide && noteText !== '' ? `${choice}${NOTE_JOIN}${noteText}` : choice;
+    : choice === null ? null : decide && noteText !== '' ? `${choice}${ANSWER_NOTE_JOIN}${noteText}` : choice;
   const tooLong = answer !== null && answer.length > ANSWER_MAX;
   const needsAnswer = decide || item.kind === 'value';
   // A decision is an option, or own text that is not empty: a note alone is not one (it would send the coordinator "Note: …" with no choice).
@@ -543,7 +540,7 @@ function Panel({ item, programmeLive, onTick, onDismiss, saveSecret = saveItemSe
                          value={pick} onPick={setPick} />
           {pick === OWN && <Field label={OWN_WORD} value={own} onChange={setOwn} maxLength={ANSWER_MAX - noteCost} />}
           <Field label={NOTE_LABEL} value={note} onChange={setNote}
-                 maxLength={Math.max(0, ANSWER_MAX - (choice?.length ?? 0) - NOTE_JOIN.length)} />
+                 maxLength={Math.max(0, ANSWER_MAX - (choice?.length ?? 0) - ANSWER_NOTE_JOIN.length)} />
         </>
       )}
       {mayTick && item.kind === 'value' && (

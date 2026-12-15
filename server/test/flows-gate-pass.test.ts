@@ -1,7 +1,7 @@
 // Kit wave 16, task 1 (plan 2026-12-14-kit-flows-w4b-gates, Decision 2): the approval gate's L1 deciders. `approvalItemOf`
 // builds the operator's item, `decideGatePass` reads the operator's answer. Pure: no store, no clock.
 import { describe, expect, it } from 'vitest';
-import { ITEM_OPTIONS_MAX, recommendationOf } from '../../shared/ledgers.js';
+import { ANSWER_NOTE_JOIN, ITEM_OPTIONS_MAX, answerChoiceOf, recommendationOf } from '../../shared/ledgers.js';
 import type { FlowBlock, FlowDoc } from '../../shared/flows.js';
 import { approvalItemOf, decideGatePass } from '../src/flows/gatePass.js';
 import { decideEntry, type FlowEntryInput } from '../src/flows/entry.js';
@@ -75,6 +75,21 @@ describe('decideGatePass (Decision 2)', () => {
     for (const answer of ['nope', '', null, 'Approved']) {
       expect(decideGatePass({ doc: d, blockId: 'g', answer }), String(answer)).toEqual({ ok: false, detail: 'answer one of: approved, changes' });
     }
+  });
+  it('a decide tap with a note passes by its choice (R10); the operator\'s own text still refuses', () => {
+    expect(decideGatePass({ doc: d, blockId: 'g', answer: `approved${ANSWER_NOTE_JOIN}looks fine` })).toEqual({ ok: true, outcome: 'approved', next: 'to-approved' });
+    expect(decideGatePass({ doc: d, blockId: 'g', answer: 'approved\n\nNote: looks fine' })).toMatchObject({ ok: true, outcome: 'approved' });
+    expect(decideGatePass({ doc: d, blockId: 'g', answer: 'looks fine, go ahead' })).toEqual({ ok: false, detail: 'answer one of: approved, changes' });
+    expect(decideGatePass({ doc: d, blockId: 'g', answer: `${ANSWER_NOTE_JOIN}approved` })).toMatchObject({ ok: false });
+    expect(decideGatePass({ doc: d, blockId: 'g', answer: `nope${ANSWER_NOTE_JOIN}approved` })).toMatchObject({ ok: false });
+  });
+  it('answerChoiceOf reads the text before the first note join, else the whole answer', () => {
+    expect(ANSWER_NOTE_JOIN).toBe('\n\nNote: ');
+    expect(answerChoiceOf('approved')).toBe('approved');
+    expect(answerChoiceOf(`approved${ANSWER_NOTE_JOIN}why`)).toBe('approved');
+    expect(answerChoiceOf(`a${ANSWER_NOTE_JOIN}b${ANSWER_NOTE_JOIN}c`)).toBe('a');
+    expect(answerChoiceOf('')).toBe('');
+    expect(answerChoiceOf('Note: x')).toBe('Note: x');
   });
   it('a one-outcome gate passes its outcome on a null answer and on any note', () => {
     const one = docOf(['approved']);
