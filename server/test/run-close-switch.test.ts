@@ -97,7 +97,7 @@ describe('the store: three states per group, default shadow', () => {
     // 169 (project_linking.ticketDone, D-9537), 168 (linear_rollout and linear_rollout_shares, the automatic rollout; its
     // startedBy column goes with linear_migrations below), 167 (run_tip_seen, collaboration 6.1 A; its stall-produced row
     // goes with lane_arm_settings below), 166 (the Flows entry columns, their index and the flows-engine row, Kit W15),
-    // 165 (the work state's table and row, collaboration section 3), then keep 164's activity indexes (IF NOT EXISTS),
+    // 165 (the work state's table and row, collaboration section 3), then leave 164's activity indexes standing (not undone: its statements are IF NOT EXISTS, so the replay passes over them),
     // 163 (the research seed, W2r PR 3, gone with lane_arm_settings below),
     // 162 (page memory's two tables, Docs interactive pages M1),
     // 161 (the start lane's failed item, auto-start PR 3, gone with overlord_autostart below),
@@ -159,7 +159,8 @@ describe('the store: three states per group, default shadow', () => {
     // interactive pages M1; the index goes with them), the research seed (163), the work state's table and row (165),
     // the flow entry columns and flows-engine row (166), the produced clock's tip table (167) and the rollout's two
     // tables and startedBy column (168).
-    // 164's four activity indexes (#4434) stay: its `IF NOT EXISTS` replays over them.
+    // 164's four activity indexes (#4434) are simply not dropped here: its `IF NOT EXISTS` replays over them. No slot is kept
+    // on a rewind: the slots are positional, a later lander renumbers them, and a rewind undoes every one it replays.
     // Newest first: 172 (the plan act record), 171 (the stop's latch), 170 (the checkpointed entry), 169 (the done-ticket word), 168 (the two rollout tables), 167 (run_tip_seen; its stall-produced row goes with lane_arm_settings),
     // 166 (Flows columns, index and row), 165 (work_state_entries; its row goes with lane_arm_settings), then 163
     // (its row goes with lane_arm_settings too), then 162.

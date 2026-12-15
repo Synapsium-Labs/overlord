@@ -3549,6 +3549,45 @@ describe('coord.db: the stale arm\'s activity indexes (#4434)', () => {
   });
 });
 
+describe('coord.db: the flows-engine migration (Kit wave 15; entry, clientKey and the lane-arm row)', () => {
+  /** Found by its seed row, so every case follows the entry wherever it sits; the one `toBe` is today's positional slot. */
+  const SLOT = MIGRATIONS.findIndex((m) => m.includes("VALUES ('flows-engine', 'shadow', 0)")) + 1;
+  it('sits at slot 166 and is exactly two columns, one partial unique index and one seed row', () => {
+    expect(SLOT).toBe(166);
+    const statements = MIGRATIONS[SLOT - 1]!.replace(/--[^\n]*/g, '').split(';').map((x) => x.replace(/\s+/g, ' ').trim()).filter(Boolean);
+    expect(statements).toEqual([
+      "ALTER TABLE flow_outcomes ADD COLUMN entry TEXT NOT NULL DEFAULT 'shadow'",
+      'ALTER TABLE flow_outcomes ADD COLUMN clientKey TEXT',
+      'CREATE UNIQUE INDEX flow_outcomes_key_once ON flow_outcomes (program, clientKey) WHERE clientKey IS NOT NULL',
+      "INSERT OR IGNORE INTO lane_arm_settings (lane, choice, updatedAt) VALUES ('flows-engine', 'shadow', 0)",
+    ]);
+  });
+
+  it('upgrades a database at the slot before: old outcome rows read entry shadow and clientKey NULL, a key is unique per programme', () => {
+    const p = dbPathIn(mkTmp('ccrc-coord-'));
+    mkdirSync(path.dirname(p), { recursive: true });
+    const raw = new DatabaseSync(p);
+    tx(raw, () => {
+      for (let v = 0; v < SLOT - 1; v++) raw.exec(MIGRATIONS[v]!);
+      raw.exec(`PRAGMA user_version = ${SLOT - 1}`);
+      raw.exec("INSERT INTO flow_outcomes (program, flowId, version, blockId, outcome, nextBlock, wouldSend, byId, at) VALUES ('p', 1, 1, 'a', 'done', 'b', 'shadow', 'c', 1)");
+      raw.exec("INSERT INTO flow_outcomes (program, flowId, version, blockId, outcome, nextBlock, wouldSend, byId, at) VALUES ('p', 1, 1, 'b', 'done', 'c', 'shadow', 'c', 2)");
+    });
+    raw.close();
+    const db = openCoordDb(p);
+    expect((db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version).toBe(COORD_SCHEMA_VERSION);
+    expect(db.prepare('SELECT blockId, entry, clientKey FROM flow_outcomes ORDER BY id').all()).toEqual([
+      { blockId: 'a', entry: 'shadow', clientKey: null }, { blockId: 'b', entry: 'shadow', clientKey: null },
+    ]);
+    expect(db.prepare("SELECT choice, updatedAt FROM lane_arm_settings WHERE lane = 'flows-engine'").get()).toEqual({ choice: 'shadow', updatedAt: 0 });
+    const ins = db.prepare("INSERT INTO flow_outcomes (program, flowId, version, blockId, outcome, nextBlock, wouldSend, byId, at, clientKey) VALUES (?, 1, 1, 'a', 'done', 'b', 's', 'c', 3, ?)");
+    ins.run('p', 'k');
+    expect(() => ins.run('p', 'k')).toThrow(/UNIQUE/);
+    ins.run('q', 'k');
+    db.close();
+  });
+});
+
 describe('coord.db: flow_outcomes.gateItemId, the approval gate item’s link (Kit wave 16)', () => {
   /** Found by its DDL, never hard-coded; the one `toBe` pins today's slot, and a sibling landing first moves it. */
   const SLOT = MIGRATIONS.findIndex((m) => m.includes('ADD COLUMN gateItemId')) + 1;
