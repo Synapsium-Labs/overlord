@@ -129,7 +129,7 @@ count command, `git show origin/main:server/src/coord/schema.ts | grep -c '^  //
 | Test file | What it pins |
 |---|---|
 | `server/test/flows-move.test.ts` (new) | the deciders: `ledBlockOf`, `currentFlowBlockOf`, `flowMovePreviewOf` (changed and removed blocks), `decideMove`'s refusal order and each landing (maps, run, pick), `flowMoveNoticeOf`, and `decideMoveBody`; an apply whose `current`, `source`, `mapping` or `target` alone differs from the fresh preview answers `superseded` (F1) |
-| `server/test/flows-move-route.test.ts` (new) | the door: each landing kind previews and writes nothing; the apply; each refusal with its word; the account gate (no step-up on the preview, the step-up on the apply, dark and unauthenticated); the outcome door and the move meeting (Review Focus 3); a report naming the same step between the preview and Confirm answers `superseded` with no row and no mail, whether the newer version keeps that step or lacks it (F1, both arms red when the comparison is cut back to the id) |
+| `server/test/flows-move-route.test.ts` (new) | the door: each landing kind previews and writes nothing; the apply; each refusal with its word; the account gate (no step-up on the preview, the step-up on the apply, dark and unauthenticated); the outcome door and the move meeting (Review Focus 3); a report naming the same step between the preview and Confirm answers `superseded` with no row and no mail, whether the newer version keeps that step or lacks it (F1, both arms red when the comparison is cut back to the id). For a run mapping the target, the step the runs place it at on the newer version, is written out literally, and an apply whose only change is that step (the pinned version places the programme nowhere both times) answers `superseded` with nothing written; all three cases were measured red when `flowMoveSeenOf` drops a run mapping's target (review 6069 F1) |
 | `server/test/flows-pin-history.test.ts` (new) | the history: a move leaves the programme row at its first pin, a second move keeps both rows, a programme that never moved reads its first pin; the write's refusals write nothing; the notice rides the move's transaction in both directions; the CHECK; the scan that holds `flowVersion` to its homes, with a control |
 | `server/test/flows-pin.test.ts` | what stays: the first pin is written once, before the first run; publishing versions moves no programme; the pin survives a default that changed |
 | `server/test/coord-db.test.ts` | the migration's exact statements and the upgrade from the slot before |
@@ -139,7 +139,7 @@ count command, `git show origin/main:server/src/coord/schema.ts | grep -c '^  //
 | `server/test/overlord-autostart-from-below.test.ts` | A4: the start pass's `not-recorded` answer keeps the writer's detail word for word, for a moved consent and for an unreadable lane row; red when the detail is dropped |
 | `server/test/flows-outcome-live.test.ts` | M3, M7 and the held repeat |
 | `server/test/auth-gate.test.ts`, `box-token-census.test.ts` | the door's rows: session-gated, no box token |
-| `pwa/test/flows-screen.test.tsx` | the Move section: the offer, the preview, the pick, the confirm, the refusals; and one row answered by the operator reads "You answered". The apply sends back `flowMoveSeenOf`'s four fields for a maps, a pick and a run preview (F1). The "not where the flow led" line is judged for a move before the prior report, and not for a move between the prior and the newest report or after the newest (F2). The step-up echo is gone once the preview is cancelled and reopened |
+| `pwa/test/flows-screen.test.tsx` | the Move section: the offer, the preview, the pick, the confirm, the refusals; and one row answered by the operator reads "You answered". The apply sends back `flowMoveSeenOf`'s four fields for a maps, a pick and a run preview (F1). The "not where the flow led" line is judged for a move before the prior report, and not for a move between the prior and the newest report or after the newest (F2). The step-up echo is gone once the preview is cancelled and reopened, and Cancel also takes back the page note the move set (review 6069 A-2). An older server's row, a prior with no time and no moves, is still judged (A-1); the operator's own tick is not judged, while a coordinator's report is (A-6) |
 | `pwa/test/flow-words.test.ts` | the Move words, and `flowLastOutcomeWords` in its three cases: operator (title, else id), coordinator, and absent `by`; `flowMovedSince` before, after, at the same moment (a tie goes to the move), out of order, and with no moves |
 | `pwa/test/refusal-words.test.ts` | the tick's `bad-request` sentence for a gate and the `conflict` sentence, each read by its code |
 | `pwa/test/item-view.test.tsx` | every code the tick, dismiss and list routes name has a sentence, with `conflict` now among the generic ones |
@@ -149,12 +149,17 @@ count command, `git show origin/main:server/src/coord/schema.ts | grep -c '^  //
 - **D-9751:** the move is the operator's act and takes effect at once. It has no Shadow lanes row of its own; what it sends
   rides the existing `flows-engine` row. Spec §13 Q1 says "shadow-then-live".
 - **D-9752:** the pin history is the first pin, still in `programs` and written once, followed by an append-only
-  `flow_pin_moves`. The current pin is derived by one reader, and `programs.flowVersion` is never updated.
+  `flow_pin_moves`. The current pin is read through one SQL spelling, `CURRENT_FLOW_VERSION_SQL`, and
+  `programs.flowVersion` is never updated.
 - **D-9753:** a move is refused while an approval gate item of the programme is open, rather than letting the item settle on
   the version that raised it.
 - **D-9754:** the current block is the reported block when it is not a protocol step, and otherwise the run machine's
-  position. A protocol block maps by its step, not its id, since versions may name the same step differently.
+  position. A protocol block maps by its step, not its id, since versions may name the same step differently. Because the
+  step has two sources (a report or the runs), an apply binds four things the preview showed: the step, its source, the
+  mapping kind and its target. The plan's Decision 5 bound the step id alone (review 6058 F1).
 - **D-9755:** the move mails the programme's bound coordinator a notice of where it now stands. The spec names no notice.
+  The notice is worded in one of four ways. Decision 6 named three, and the fourth, for a step the runs place it at, was
+  added in this wave (review 6058 A7).
 - **D-9756:** the plan named the move's mapping `landing`, with a type named for it. In the PWA `landing` is the landing
   line's word, held to one reader by the PWA's one-owner guard, so the field is `mapping` and the type `FlowMoveMapping`,
   the spec's own verb (§13 Q1: the current block maps by id).
@@ -184,7 +189,8 @@ that copy was taken.
 - **Minors from the final review, left for a later wave:**
   - `flowEntryFacts` drops the gate item's version, so the door reads the gate a second time, which adds a 503 path to a
     refusal the store already holds (review 6058 A10).
-  - "Move to vN" is offered on an ended programme, and the door refuses it.
+  - "Move to vN" is offered on an ended programme, since the programme's state is not on the page's read, and the door
+    answers `programme-ended` (review 6069 A-9).
   - A programme pinned to an unreadable version cannot be moved off it (review 6058 A6).
   - `readFlowMoves` has no production caller.
   - The scan that holds `flowVersion` to its homes matches the literal column name only, and allows all of `flowsStore.ts`,
@@ -194,9 +200,21 @@ that copy was taken.
   - The owed held-repeat test pins existing behaviour.
   - M7's test pins existing behaviour, and one spy is not restored.
   - The shared `bad-request` sentence is keyed by code only; reading the detail prefix is the cure.
+  - Any led block that is not a protocol step is marked source `report`, including an earlier move's `toBlock` and an
+    operator tick's `nextBlock`, so the next preview says the coordinator's report places it there (review 6069 A-7).
+  - No test ticks a gate item whose raising version differs from the pin. The move's refusal inside its write transaction,
+    while an approval gate item is open, is what holds that (review 6069 A-8).
+  - The "not where the flow led" line is also hidden after a move that follows the newest report, though both reports came
+    before the move and were judged against one version; bounding the check by the newest report's time would keep it
+    (review 6069 A-10).
 
   Fixed in fix round 1 (review 6058), and so no longer follow-ups: the step-up echo now clears when the preview reopens; the
   "moved since" check is now `prior.at` with a tie to the move; the mocked apply answer is typed; the two comments are one.
+
+  Fixed in fix round 2 (review 6069): a run mapping's target has tests that go red; the door's `source` and `mapping` checks
+  derive from two lists beside `FlowMoveSeen` in `shared/flows.ts` (`FLOW_MOVE_SOURCES`, `FLOW_MOVE_MAPPING_KINDS`), the
+  mapping kinds tied to `FlowMoveMapping` at compile time; Cancel takes back the page note; the operator's own tick is not
+  judged as a coordinator's report; the older server's row has a test; D-9752, D-9754 and D-9755 say what was built.
 
 ## 7. Where the move is not built
 

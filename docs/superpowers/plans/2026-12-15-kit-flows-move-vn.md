@@ -9,7 +9,7 @@ review findings and the follow-ups that wave 16 left open.
 
 **Architecture:** the first pin stays where wave 2 writes it, in `programs.flowId`/`flowVersion`, written once by the
 programme row's creator. Each later pin is one row of a new append-only table, `flow_pin_moves`, written by one store
-function. The current pin is derived by one reader: the newest move, else the first pin. A pure L1 module,
+function. The current pin is read through one SQL spelling: the newest move, else the first pin. A pure L1 module,
 `server/src/flows/move.ts`, decides the preview, where the programme lands and whether the move is allowed. One
 session-gated door does both acts: without `apply` it previews, and with `apply: true` it moves, behind the account gate's
 step-up. The move writes no run.
@@ -28,7 +28,8 @@ Q1 (the operator's ruling of 2026-11-25). The plan builds on `plans/2026-11-19-f
 - **Kit spec §9 anti-goals** hold unchanged; nothing here touches a kit, a launch or a credential.
 - **One writer per fact.** `flow_pin_moves` has one INSERT (`flowsStore.ts#recordFlowMoveInTx`) and no UPDATE or DELETE.
   `programs.flowId`/`flowVersion` keep their one writer (`programmeLifecycleStore.ts#mintInTx`) and are never updated. The
-  current pin has one reader (`flowsStore.ts#readProgrammeFlowPin`) and one SQL spelling (`flowPinSql.ts#CURRENT_FLOW_VERSION_SQL`).
+  current pin is read through one SQL spelling (`flowPinSql.ts#CURRENT_FLOW_VERSION_SQL`), which both
+  `flowsStore.ts#readProgrammeFlowPin` and `flowProgrammes`' own SELECT use; the spelling is single, not the reader.
   The position read (`position.ts#flowPositionOf`) stays the one reader of where the run machine places a programme.
 - **Decide in L1, act in L4.** `flows/move.ts` and `flows/doors.ts` are pure; `flows/routes.ts` reads, asks, writes and answers.
 - **The door** is the operator's: session-gated when sign-in is armed, behind the account gate (`cap: null`), and no box
@@ -446,14 +447,17 @@ Every other path is claimed before its first edit.
 - **D-9751:** the move is the operator's act and takes effect at once. It has no Shadow lanes row of its own; what it
   sends rides the existing `flows-engine` row (Decision 7). Spec §13 Q1 says "shadow-then-live".
 - **D-9752:** the pin history is the first pin, still in `programs` and written once, followed by an append-only
-  `flow_pin_moves`. The current pin is derived by one reader, and `programs.flowVersion` is never updated (Decision 1).
+  `flow_pin_moves`. The current pin is read through one SQL spelling, `CURRENT_FLOW_VERSION_SQL`, and
+  `programs.flowVersion` is never updated (Decision 1).
 - **D-9753:** a move is refused while an approval gate item of the programme is open, rather than letting the item
   settle on the version that raised it (Decision 4).
 - **D-9754:** the current block is the reported block when it is not a protocol step, and otherwise the run machine's
   position. A protocol block maps by its step, not its id, since versions may name the same step differently
-  (Decision 3).
+  (Decision 3). Because the step has two sources (a report or the runs), an apply binds four things the preview showed:
+  the step, its source, the mapping kind and its target. The plan's Decision 5 bound the step id alone (review 6058 F1).
 - **D-9755:** the move mails the programme's bound coordinator a notice of where it now stands (Decision 6). The spec
-  names no notice.
+  names no notice. The notice is worded in one of four ways. Decision 6 named three, and the fourth, for a step the runs
+  place it at, was added in this wave (review 6058 A7).
 - **D-9756:** the plan named the move's mapping `landing` (type `FlowMoveLanding`). In the PWA `landing` is the
   landing line's word, held to one reader by the PWA's one-owner guard (D-7481), so the field is `mapping` and the type
   `FlowMoveMapping`, the spec's own verb (§13 Q1: the current block maps by id).
