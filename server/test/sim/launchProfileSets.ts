@@ -230,7 +230,7 @@ export function launchRowCases(m: LaunchRowModule): Record<string, SuiteCase> {
         model: 'sonnet', prompt: FLEET_ROLES.overlord.launchProfile.surface!.readerTypes['overlord-reader']!.prompt,
         tools: ['mcp__door__read'] } });
       expect(row.surfaceSettings.permissions.deny).toStrictEqual(['Bash', 'Edit', 'Write', 'NotebookEdit', 'WebFetch', 'WebSearch',
-        'SendMessage', 'ListAgents', 'Workflow', 'CronCreate', 'CronList', 'CronDelete']);
+        'SendMessage', 'ListAgents', 'Workflow', 'CronCreate', 'CronList', 'CronDelete', 'EndConversation']);
       expect(Object.keys(row.surfaceSettings.hooks).sort()).toStrictEqual(['PermissionRequest', 'PostCompact', 'PostModelSwitch',
         'PostToolUse', 'PreCompact', 'PreModelSwitch', 'PreToolUse', 'SessionEnd', 'SessionStart', 'Stop', 'StopFailure',
         'SubagentStart', 'SubagentStop', 'UserPromptSubmit']);

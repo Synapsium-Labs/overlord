@@ -229,7 +229,8 @@
           "Workflow",
           "CronCreate",
           "CronList",
-          "CronDelete"
+          "CronDelete",
+          "EndConversation"
         ]
       },
       "statusLine": {
@@ -459,7 +460,8 @@
           "CronList",
           "CronDelete",
           "SendMessage",
-          "ListAgents"
+          "ListAgents",
+          "EndConversation"
         ]
       },
       "statusLine": {
