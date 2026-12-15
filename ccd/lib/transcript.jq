@@ -344,7 +344,14 @@ def agent_end:
 #   ctx        every string the window's SessionStart `hook_additional_context` rows hold before the marker (W2r PR 2,
 #              plan question 4; the hook hashes each, and only the digests leave the box). The start writes them before
 #              its first request, so once the marker stands an empty list is a measurement, never carried from another start.
+#   build      the Claude Code build that wrote the start (D-9807): the one `version` the window's rows up to and including
+#              the marker carry (a resume may write no versioned row before its request; the marker row carries one), of a
+#              version's shape, or null when they carry none or two. It is the transcript's own word, written by
+#              the build that listed what the report lists; the hook no longer reads `CLAUDE_CODE_EXECPATH`, which a current
+#              build gives its Bash tool's shells and not its hooks (measured on 2.1.348: every hook reads it unset).
 # A shape this build does not know reads that kind "unmeasured".
+# `start_loads/6`'s `$cb` is the carried start's recorded build: the carry `$c` is read only when it equals `build`, so a
+# resume on another build carries nothing. `start_loads/5` takes the carry as given (its caller vouched for the build).
 def sl_rows: split("\n") | map(select(length > 0) | [turn_row] | .[] | select(type == "object" and .isSidechain != true));
 def sl_marker: .type == "api-request" and .querySource == "repl_main_thread";
 def sl_att($k): select(.type == "attachment" and (.attachment | type) == "object" and .attachment.type == $k) | .attachment;
@@ -362,13 +369,17 @@ def sl_instr: [.[] | sl_att("instructions")] | if length == 0 then "unmeasured" 
 def sl_end($w): ($w | split("\n")) as $L
   | ([range(0; $L | length) | select([$L[.] | select(length > 0) | turn_row | select(type == "object" and .isSidechain != true and sl_marker)] | length > 0)] | .[0]) as $i
   | [$L[:$i][] | utf8bytelength + 1] | add // 0;
-def start_loads($h; $w; $c; $src; $last):
+def sl_build: [.[] | .version | strings | select(test("\\A[0-9][0-9A-Za-z.+-]{0,31}\\z"))] | unique
+  | if length == 1 then .[0] else null end;
+def start_loads($h; $w; $c0; $src; $last; $cb):
   ($w | sl_rows) as $W | ($h | sl_rows) as $H
   | ([$W | to_entries[] | select(.value | sl_marker) | .key]) as $ms
   | if ($ms | length) == 0 then {state: "wait"} else $ms[0] as $m
   | ([$W[($m + 1):][] | sl_att("prompt_snapshot") | select(.tools != null)] | .[0]) as $snap
   | if $snap == null and ($ms | length) < 2 and ($last | not) then {state: "wait"} else
-    ($W[:$m]) as $pre | ($c | sl_rows) as $C | ($H + $pre) as $hist
+    ($W[:$m]) as $pre | ($W[:($m + 1)] | sl_build) as $build
+    | (if $cb == null or ($build != null and $cb == $build) then $c0 else "" end) as $c
+    | ($c | sl_rows) as $C | ($H + $pre) as $hist
     | ([$hist[] | sl_att("skill_listing")] | .[-1]) as $sk
     | ([$hist[] | sl_att("agent_listing_delta")]) as $ad
     | ([$ad | to_entries[] | select(.value.isInitial == true) | .key] | .[-1]) as $ai
@@ -381,9 +392,10 @@ def start_loads($h; $w; $c; $src; $last):
                   else (. + $d.addedTypes) - (if ($d.removedTypes | type) == "array" then $d.removedTypes else [] end) end) | sl_names end),
        tools: (if $snap == null or ($snap.tools | type) != "array" then "unmeasured" else [$snap.tools[] | .name] | sl_names end),
        toolServers: (if $snap == null or ($snap.tools | type) != "array" then "unmeasured" else [$snap.tools[] | .server | select(. != null)] | sl_names end),
-       ctx: ($pre | sl_ctx),
+       ctx: ($pre | sl_ctx), build: $build,
        carried: ($c != "" and ((($pre | sl_instr) == "unmeasured") or (($pre | sl_hooks) == "unmeasured")))}
     end end;
+def start_loads($h; $w; $c; $src; $last): start_loads($h; $w; $c; $src; $last; null);
 
 # The loads report's two helpers for ccd/session-hook.sh (W1 sandbox, Task 4). `loads_hash_items`: over `start_loads`'s
 # ready answer, each instruction file as `F<path>`, each SessionStart hook command as `C<command>` and each printed context
