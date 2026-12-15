@@ -7,8 +7,10 @@ import WebSocket from 'ws';
 import type { RunningAgent } from '../../agent/src/server.js';
 import type { ConnectedFleet } from '../src/remote/client.js';
 import { readBacklog } from '../src/transcript/tail.js';
+import { localIO, type FleetIO } from '../src/io.js';
 import { READ_FROM_MAX_BYTES } from '../../shared/agent-protocol.js';
 import { bootAgent, connectToAgent, makeFixture, type RemoteFixture } from './remoteHelpers.js';
+import { mkTmp } from './tmpHelpers.js';
 
 /** One synthetic transcript of about `target` bytes: assistant records whose text carries quotes, code, backslashes and
  *  non-ASCII (the JSON-in-JSON escaping of a quote is what makes a decoded `data` field expensive), and user records. */
@@ -82,4 +84,106 @@ describe('the bytes a session open moves over the agent link', () => {
     const ratio = moved / window;
     expect(moved, `moved ${moved} bytes of res frames for a window of ${window} bytes: ratio ${ratio.toFixed(3)}`).toBeLessThanOrEqual(1.4 * window);
   }, 30_000);
+});
+
+describe('a file that shrank after the server\'s stat (B1)', () => {
+  let agent: RunningAgent | undefined;
+  let fixture: RemoteFixture | undefined;
+  let fleet: ConnectedFleet | undefined;
+
+  afterEach(async () => {
+    await fleet?.close();
+    fleet = undefined;
+    if (agent) await agent.close();
+    agent = undefined;
+    if (fixture) {
+      rmSync(fixture.home, { recursive: true, force: true });
+      rmSync(fixture.projectsRoot, { recursive: true, force: true });
+    }
+    fixture = undefined;
+  });
+
+  it('over the real remote adapter, the short last read falls back to main\'s read: the last events, measured', async () => {
+    fixture = makeFixture();
+    agent = await bootAgent(fixture);
+    fleet = connectToAgent(agent.port);
+    await vi.waitFor(() => expect(fleet!.state.connected).toBe(true), { timeout: 3000 });
+    const dir = path.join(fixture.home, '.claude', 'projects', 'p');
+    mkdirSync(dir, { recursive: true });
+    const file = path.join(dir, 's.jsonl');
+    const text = syntheticTranscript(600 * 1024);
+    writeFileSync(file, text);
+    const size = statSync(file).size;
+    expect(size).toBeGreaterThan(READ_FROM_MAX_BYTES);
+    const lastUuid = JSON.parse(text.trimEnd().split('\n').at(-1)!).uuid as string;
+
+    // The server's stat names a file 100 bytes longer than the one the agent opens: the agent answers the bytes that are
+    // there and its own smaller size, which the adapter accepts.
+    const remote = fleet.io;
+    const io: FleetIO = { ...remote, statMeasured: async (p) => {
+      const st = await remote.statMeasured(p);
+      return st.ok ? { ...st, size: st.size + 100 } : st;
+    } };
+    const b = await readBacklog(io, file, 50);
+    expect(b.measured).toBe(true);
+    expect(b.missing).toBe(false);
+    expect(b.events.length).toBeGreaterThan(0);
+    expect(b.events.at(-1)).toMatchObject({ uuid: lastUuid });
+  }, 30_000);
+});
+
+/** A `localIO` whose byte reads carry the identity token `identOf(call, at)` decides (`undefined` strips it), and the
+ *  number of byte reads issued so far. A window of a file over one read's cap is more than one read per attempt. */
+function tokenedIO(identOf: (call: number, at: number) => string | undefined): { io: FleetIO; calls: () => number } {
+  let calls = 0;
+  const io: FleetIO = { ...localIO, readFileFromBytesMeasured: async (p, at, n) => {
+    const call = calls;
+    calls += 1;
+    const r = await localIO.readFileFromBytesMeasured(p, at, n);
+    if (!r.ok) return r;
+    const { ident: _ident, ...rest } = r;
+    const ident = identOf(call, at);
+    return ident === undefined ? rest : { ...rest, ident };
+  } };
+  return { io, calls: () => calls };
+}
+
+describe('a tokenless read beside a tokened one is a split (B2)', () => {
+  const TOKEN = 'a'.repeat(64);
+  /** A 400 KiB transcript: the whole file is one window of two reads. */
+  const fixtureFile = (): { file: string; size: number } => {
+    const file = path.join(mkTmp('ccrc-b2-'), 'transcript.jsonl');
+    writeFileSync(file, syntheticTranscript(400 * 1024));
+    return { file, size: statSync(file).size };
+  };
+  const READS = 2;
+
+  it('one read tokened and one tokenless on every attempt: unmeasured after the window was read twice', async () => {
+    const { file, size } = fixtureFile();
+    expect(size).toBeGreaterThan(READ_FROM_MAX_BYTES);
+    expect(size).toBeLessThanOrEqual(READS * READ_FROM_MAX_BYTES);
+    const t = tokenedIO((_call, at) => (at === 0 ? TOKEN : undefined));
+    expect(await readBacklog(t.io, file, 50)).toEqual({ events: [], offset: size, missing: false, measured: false, scanEnd: size });
+    expect(t.calls()).toBe(2 * READS);
+  });
+
+  it('a tokenless read on the first attempt only: the second attempt is all tokened, so the answer is measured and bound', async () => {
+    const { file } = fixtureFile();
+    const t = tokenedIO((call, at) => (call === 0 && at === 0 ? undefined : TOKEN));
+    const b = await readBacklog(t.io, file, 50);
+    expect(t.calls()).toBe(2 * READS);
+    expect(b.measured).toBe(true);
+    expect(b.events.length).toBeGreaterThan(0);
+    expect(b.older?.ident).toBe(TOKEN);
+  });
+
+  it('every read tokenless: joined as before, measured with no older binding', async () => {
+    const { file } = fixtureFile();
+    const t = tokenedIO(() => undefined);
+    const b = await readBacklog(t.io, file, 50);
+    expect(t.calls()).toBe(READS);
+    expect(b.measured).toBe(true);
+    expect(b.events.length).toBeGreaterThan(0);
+    expect(b.older).toBeUndefined();
+  });
 });
