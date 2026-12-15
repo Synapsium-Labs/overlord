@@ -123,7 +123,7 @@ export async function unattendedStep(
 
 /** The count-only pass, for a stall pass that judged nothing (`why`: its own sentence). */
 export function unattendedCountOnlyStep(
-  store: Pick<UnattendedLaneCoord, 'activeBoundProgrammesOf' | 'countUnmeasured' | 'openUnattendedPrograms' | 'programmeWorkRuns'>, why: string, _now: number,
+  store: Pick<UnattendedLaneCoord, 'activeBoundProgrammesOf' | 'countUnmeasured' | 'openUnattendedPrograms' | 'programmeReviewRuns' | 'programmeWorkRuns'>, why: string, _now: number,
 ): void {
   unattendedCountOnly(store, why);
 }
