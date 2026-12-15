@@ -53,9 +53,9 @@ describe('references/turn-close.md: the check (spec §5.2)', () => {
     // A turn counts only under the spec's ceiling (UNATTENDED_TURN_CEILING_MS, 2 hours; §3.5, case C29b): past it the
     // run reads still (review 5929, F2).
     expect(t).toContain('**moving**: a run of the programme that was dispatched, or whose worker\'s own work moved, within the last 30 minutes, whose worker is inside a turn that began under 2 hours ago, or that stands at `merging` or `closing`;');
-    expect(t).toContain('not carried out of the phase and named\n     by no live block,');
+    expect(t).toContain('not carried out of the phase and named by no live block,');
     expect(t).not.toContain('once the call record takes a ticket');
-    expect(t).not.toContain('Until the call\nrecord takes a ticket');
+    expect(t).not.toContain('Until the call record takes a ticket');
   });
 
   it('says the Q1 step: every plan fully phased, a candidate in no live phase is a gap the check names', () => {

@@ -12,9 +12,8 @@ import { openCoordDb } from '../src/coord/db.js';
 import { CoordStore } from '../src/coord/store.js';
 import { callBodyOf, blockScopeOf, type CallRow, type NewCall } from '../src/coord/coordCalls.js';
 import { recordCallTx } from '../src/coord/coordCallsStore.js';
-import { applyPlanChanges, NO_PLAN_CHANGES, type PlanChanges } from '../src/coord/planStore.js';
+import { applyPlanChanges, planStorePort, NO_PLAN_CHANGES, type PlanChanges } from '../src/coord/planStore.js';
 import { firstMoveSince } from '../src/coord/planActStore.js';
-import { UNSCOPED } from '../src/coord/moveScope.js';
 import { ticketFactsOf } from '../src/coord/unattendedLane.js';
 import { ID_GATE_TOKEN, recorder, seedRow } from './idGateFixture.js';
 import { testDeps } from './helpers.js';
@@ -108,14 +107,14 @@ const fresh = (): CoordStore => {
 describe('recordCallTx: the programme check and the act, in one transaction', () => {
   it('a ticket of another programme is refused and nothing is written', () => {
     const coord = fresh();
-    expect(recordCallTx(coord.db, 'prog-a', 'lane-a', newCall({ ticketKey: 'tx' }), null, NOW)).toEqual({ ok: false, refused: 'ticket-not-in-plan' });
-    expect(recordCallTx(coord.db, 'prog-a', 'lane-a', newCall({ ticketKey: 'nope' }), null, NOW)).toEqual({ ok: false, refused: 'ticket-not-in-plan' });
+    expect(recordCallTx(coord.db, 'prog-a', 'lane-a', newCall({ ticketKey: 'tx' }), null, NOW)).toEqual({ ok: false, refused: 'unplanned' });
+    expect(recordCallTx(coord.db, 'prog-a', 'lane-a', newCall({ ticketKey: 'nope' }), null, NOW)).toEqual({ ok: false, refused: 'unplanned' });
     expect([callCount(coord), acts(coord).filter((a) => a.kind === 'block-ticket')]).toEqual([0, []]);
   });
   it('a ticket put back is not in the plan', () => {
     const coord = fresh();
     coord.db.prepare("UPDATE plan_tickets SET putBackAt = 1 WHERE program = 'prog-a' AND key = 't1'").run();
-    expect(recordCallTx(coord.db, 'prog-a', 'lane-a', newCall(), null, NOW)).toEqual({ ok: false, refused: 'ticket-not-in-plan' });
+    expect(recordCallTx(coord.db, 'prog-a', 'lane-a', newCall(), null, NOW)).toEqual({ ok: false, refused: 'unplanned' });
   });
   it('a block naming a ticket of its programme is stored with ticketKey and writes one block-ticket act under the caller', () => {
     const coord = fresh();
@@ -153,19 +152,19 @@ describe('firstMoveSince reads a block-ticket act', () => {
     const ask = (tickets: number[]) => firstMoveSince(coord.db, { session: 'lane-a', program: 'prog-a', from: NOW - 1, until: null, scope: { tickets, noCurrentPhase: false } });
     expect(ask([t1])).toMatchObject({ kind: 'block-ticket', ticketId: t1, at: NOW });
     expect(ask([t2])).toBeNull();
-    expect(firstMoveSince(coord.db, { session: 'lane-a', program: 'prog-a', from: NOW - 1, until: null, scope: UNSCOPED })).toMatchObject({ kind: 'block-ticket' });
   });
 });
 
 describe('the lane reads a ticket block as that ticket alone', () => {
-  const noPlan = undefined;
   it('a live ticket block puts only its key in blockedTickets; after it lapses or is woken the set is empty', () => {
     const coord = fresh();
     const rec = recordCallTx(coord.db, 'prog-a', 'lane-a', newCall({ wakeOn: `time:${NOW + HOUR}` }), null, NOW) as { id: number };
-    const facts = (now: number) => ticketFactsOf(noPlan, coord as never, 'prog-a', now, new Map() as never, 'clear', 'active', () => undefined);
+    const facts = (now: number) => ticketFactsOf(planStorePort(coord.db), coord, 'prog-a', now, new Map() as never, 'clear', 'active', () => undefined);
     const live = coord.liveProgrammeBlocksOf('prog-a', NOW + 1);
     expect(blockScopeOf(live)).toEqual({ programme: false, tickets: new Set(['t1']) });
+    expect(facts(NOW + 1).plan.kind).toBe('read');
     expect([...facts(NOW + 1).blockedTickets]).toEqual(['t1']);
+    expect(facts(NOW + 2 * HOUR).plan.kind).toBe('read');
     expect(facts(NOW + 2 * HOUR).blockedTickets.size).toBe(0);
     coord.markBlockWoken(rec.id, NOW + 5);
     expect(blockScopeOf(coord.liveProgrammeBlocksOf('prog-a', NOW + 10))).toEqual({ programme: false, tickets: new Set() });

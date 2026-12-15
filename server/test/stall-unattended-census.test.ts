@@ -30,7 +30,7 @@ const LANE_FILES = ['server/src/coord/unattendedLane.ts', 'server/src/coord/unat
  *  drives tmux, types a prompt or schedules. */
 const FORBIDDEN_MODULES = new Set([
   'coord/dispatch', 'coord/dispatchDecide',
-  'coord/coordCallsStore', 'coord/coordCalls', 'coord/coordCallsRoute',
+  'coord/coordCallsStore', 'coord/coordCallsRoute',
   'coord/planActStore', 'coord/planRoutes', 'coord/mirrorplan',
   'exec', 'retireExecutor', 'laneSchedule', 'pty', 'sessionws', 'inject/send',
 ]);
@@ -46,6 +46,10 @@ const FORBIDDEN_NAMES = new Set(['sendPrompt', 'exec', 'execFile', 'spawn', 'for
  *  (U1 review F4): narrowing `deps.plan` to a read-only `Pick` needs U0's `readPlanView` and `workMapFactsOf` to take that `Pick`
  *  too; follow-up `unattended-plan-read-pick`. */
 const ALLOWED_PLAN_STORE_NAMES = new Set(['PlanStorePort']);
+/** The ONE call-record edge a lane file may hold (U4-1): `coordCalls.ts`'s pure `blockScopeOf`, which reads which tickets the live
+ *  blocks name. The module is the call record's pure core (no store, no clock), but it also holds the body parser and the wake
+ *  rules, so nothing else of it may be named. */
+const ALLOWED_CALL_CORE_NAMES = new Set(['blockScopeOf']);
 const TIMER_CALLS = new Set(['setTimeout', 'setInterval']);
 
 /** Where a specifier points, relative to `server/src` with no extension (`'./dispatch.js'` from `coord/x.ts` is `coord/dispatch`);
@@ -64,6 +68,10 @@ export const importViolationsOf = (file: string, edges: readonly ImportEdge[]): 
     const where = `${file}:${e.line} imports ${e.specifier}${e.typeOnly ? ' (type only)' : ''}`;
     if (FORBIDDEN_MODULES.has(target) || FORBIDDEN_SHAPE.test(target) || FORBIDDEN_NODE.test(target)) out.push(`${where}: a forbidden module`);
     for (const n of e.names) if (FORBIDDEN_NAMES.has(n)) out.push(`${where}: binds the forbidden name ${n}`);
+    if (target === 'coord/coordCalls') {
+      const extra = e.names.filter((n) => !ALLOWED_CALL_CORE_NAMES.has(n));
+      if (extra.length > 0) out.push(`${where}: names ${extra.join(', ')} of the call record's core, of which only blockScopeOf is read`);
+    }
     if (target === 'coord/planStore') {
       const extra = e.names.filter((n) => !ALLOWED_PLAN_STORE_NAMES.has(n));
       if (extra.length > 0) out.push(`${where}: names ${extra.join(', ')} of the plan store, which holds the plan's writers`);
@@ -106,6 +114,11 @@ describe('U1-8 Step 1: the lane files\' import census', () => {
         expect(violations(`import { x } from '${spec}';`), spec).toHaveLength(1);
       }
       expect(violations("import { sendPrompt } from '../somewhere.js';")).toHaveLength(1);
+    });
+    it('the call record\'s core: blockScopeOf passes, any other name of it (and the store and the door) does not', () => {
+      expect(violations("import { blockScopeOf } from './coordCalls.js';")).toEqual([]);
+      expect(violations("import { callBodyOf } from './coordCalls.js';")).toHaveLength(1);
+      expect(violations("import { blockScopeOf, parseWake } from './coordCalls.js';")).toHaveLength(1);
     });
     it('the plan store: its port\'s type passes, any other name of it does not', () => {
       expect(violations("import type { PlanStorePort } from './planStore.js';")).toEqual([]);

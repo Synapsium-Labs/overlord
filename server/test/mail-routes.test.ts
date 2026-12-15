@@ -691,9 +691,9 @@ describe('the rejection table is total, in both directions', () => {
     expect(self.includes('|| isResearchWord' + '(tok)')).toBe(false);
   });
 
-  // The plan act record's words (coordinator unattended work M1-3, review 5906 F11): admitted only in the act store and the
-  // plan writers' file. The same word quoted in any other coordination file (a refusal code, say) needs a guard of its own.
-  const PLAN_ACT_FILES = ['planActStore.ts', 'planStore.ts'];
+  // The plan act record's words (coordinator unattended work M1-3, review 5906 F11): admitted only in the act store and its writers' files (the plan store,
+  // and the call record's store for a `block-ticket` act). The same word quoted in any other coordination file (a refusal code, say) needs a guard of its own.
+  const PLAN_ACT_FILES = ['planActStore.ts', 'planStore.ts', 'coordCallsStore.ts'];
   const isPlanMoveWordHere = (tok: string, elsewhere: string): boolean =>
     (PLAN_MOVE_KINDS as readonly string[]).includes(tok) && !elsewhere.includes(`'${tok}'`);
 

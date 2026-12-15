@@ -5,6 +5,9 @@
 // `linkingMode` and nothing here. D-8405: the team key's source, the automatic link and its candidates are this table's
 // too (`linkTeamAuto`, `recordTeamCandidates`); who may write the key is `linking/teamLink.ts`'s, and the SQL here holds
 // the operator's key against the pass in the same statement that would write it.
+//
+// Ring L3, context C5 (Coordination). Declared here, as `planStore.ts` does (D-9148): its only `node:sqlite` import is a type,
+// so `rings/ring.ts` would read its facts alone as L1, and it loads `insertCall` from `coordCallsStore.ts` (L3 since U4-1).
 import type { DatabaseSync } from 'node:sqlite';
 import type {
   LinkingOverride, LinkingWriteBody, ProjectLinkingWire, RepoVisibility, TeamCandidateWire, TeamEvidence, TeamLinkSource,

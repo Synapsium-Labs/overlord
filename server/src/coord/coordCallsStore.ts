@@ -2,6 +2,10 @@
 // (migration 55). It sits beside `store.ts` in the same ring and context (Coordination), as `ledgersStore.ts` does: every
 // function takes the store's `DatabaseSync` and is synchronous, and `CoordStore` keeps one-line delegates of the same names.
 //
+//
+// Ring L3, context C5 (Coordination). Declared here, as `planStore.ts` does (D-9148): its only `node:sqlite` import is a type,
+// so `rings/ring.ts` would read its facts alone as L1, and it now loads a value from `planActStore.ts` (L3), which an L1 file may not.
+//
 // One writer per column, and nothing else writes the table:
 //   * `insertCall`        the only INSERT (every column but the four below, `ticketKey` included), and, for a block that
 //                         names a ticket, the only writer of its `block-ticket` plan act (`planActStore.ts#notePlanActInTx`,
@@ -80,13 +84,13 @@ export function insertCall(db: DatabaseSync, program: string, madeBy: string, ca
 }
 
 /** What the door's one transaction answers: the new call's id, or the refusal of a ticket the programme's plan does not hold. */
-export type RecordedCall = { ok: true; id: number } | { ok: false; refused: 'ticket-not-in-plan' };
+export type RecordedCall = { ok: true; id: number } | { ok: false; refused: 'unplanned' };
 
 /** The door's write (unattended work U4-1): the programme check and `insertCall` in ONE transaction, so a refused ticket
  *  writes nothing and a failed act leaves no call row. */
 export function recordCallTx(db: DatabaseSync, program: string, madeBy: string, call: NewCall, build: string | null, now: number): RecordedCall {
   return tx(db, (): RecordedCall => {
-    if (call.ticketKey != null && planTicketOf(db, program, call.ticketKey) === null) return { ok: false, refused: 'ticket-not-in-plan' };
+    if (call.ticketKey != null && planTicketOf(db, program, call.ticketKey) === null) return { ok: false, refused: 'unplanned' };
     return { ok: true, id: insertCall(db, program, madeBy, call, build, now) };
   });
 }
