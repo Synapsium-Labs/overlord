@@ -31,14 +31,21 @@ written by one function, `flowsStore.ts#recordFlowMoveInTx`, which has the only 
 versions may name the same step differently. A reported block that the new version lacks is a **pick**: the operator
 chooses any block of the new version before the move.
 
+What a move row records as the block it landed on:
+- a **maps** landing records the reported block, and a **pick** landing records the block the operator chose;
+- a landing the **runs decide** records **no block** (null). A block the runs place it at is usually a non-protocol block,
+  and the next move would read it back as the coordinator's own report. With null, the newer move leads with nothing, so
+  the next preview reads the runs again. The history line says "where its runs place it".
+
 **The door.** `POST /api/flows/:id/programmes/:slug/move`, in `server/src/flows/routes.ts`. Without `apply` it is a preview:
 the account gate with no step-up, nothing written. With `apply: true` it asks the step-up. It is session-gated when sign-in
 is armed, and takes no box token, so a session never moves a programme. The move is refused `superseded` when the pin or
 the current block is no longer what the preview showed. It is refused `conflict` when the new version is not newer, when the
 programme follows no flow, or while an approval gate item of the programme is open. It is refused `not-found`,
 `programme-ended`, `unavailable` and `bad-request` in the cases the plan names. Every refusal uses an existing word, so
-`shared/refusal.ts` is unchanged. The door's row is in `server/src/auth/gate.ts` and `CLAUDE.md`, and the box-token census
-names it.
+`shared/refusal.ts` is unchanged. The door has no row in `server/src/auth/gate.ts`: it is not EXEMPT, and only that file's
+header count of routes changed. It is counted in `auth-gate.test.ts` (the `FLAG_AWARE` list and the route totals), described
+in `CLAUDE.md`, and named by the box-token census.
 
 **The notice mail.** In the move's own transaction, the system-mail writer queues one mail to the programme's bound
 coordinator: subject `flow-move` (`shared/flows.ts#FLOW_MOVE_SUBJECT`), from `operator`, riding no run. It says where the
@@ -96,8 +103,8 @@ count command, `git show origin/main:server/src/coord/schema.ts | grep -c '^  //
 | `server/test/flows-pin.test.ts` | what stays: the first pin is written once, before the first run; publishing versions moves no programme; the pin survives a default that changed |
 | `server/test/coord-db.test.ts` | the migration's exact statements and the upgrade from the slot before |
 | `server/test/dispatch-skillstate.test.ts` | a real dispatch names the first pin after newer versions publish, and the moved-to version after a move |
-| `server/test/flows-routes.test.ts` | the programmes read carries `by` and `moves`, and keeps a programme at its pin after versions publish |
-| `server/test/flows-gate-tick.test.ts`, `flows-gate-pass.test.ts` | wave 16's minors: M1's four item states, M8's single read, R9's push row, and the tick's refusals |
+| `server/test/flows-routes.test.ts` | the programmes read carries `by`, and keeps a programme at its pin after versions publish; the read's `moves` is asserted in `flows-move-route.test.ts` |
+| `server/test/flows-gate-tick.test.ts`, `flows-gate-pass.test.ts` | wave 16's minors: M1's four item states, R9's push row, and the tick's refusals. No test pins M8's single gate read: it is one read by construction, checked in review |
 | `server/test/flows-outcome-live.test.ts` | M3, M7 and the held repeat |
 | `server/test/auth-gate.test.ts`, `box-token-census.test.ts` | the door's rows: session-gated, no box token |
 | `pwa/test/flows-screen.test.tsx` | the Move section: the offer, the preview, the pick, the confirm, the refusals; and one row answered by the operator reads "You answered" |
@@ -130,8 +137,7 @@ A server older than this wave never reads `flow_pin_moves`, so it reads `program
 The migration is additive, and an older server opens the database. This was checked against the code, not assumed.
 `server/src/sqliteFile.ts#openMigratedSqlite` compares the file's `user_version` with the number of migrations the build
 knows. When the file is higher, it logs one warning line, reads the database as it is, migrates nothing and never writes
-`user_version` downward. This is rule 3 in `server/src/coord/db.ts`, and `server/src/coord/schema.ts#@deployRollbackOlderServer`
-says why a rollback has to be able to read. So the server starts, and the only effect is the first-pin reading above.
+`user_version` downward. This is rule 3 in the header comment above `server/src/coord/db.ts#openCoordDb`. So the server starts, and the only effect is the first-pin reading above.
 One limit applies. The moves live only in `coord.db`, so restoring an older copy of the database drops the moves made since
 that copy was taken.
 
@@ -140,7 +146,17 @@ that copy was taken.
 - **The programme card's flow line** (ruled B, mail 63222). The programme screen, `pwa/src/screens/ProgrammeCard.tsx`, shows
   no flow today, and its read carries no pin. This wave added nothing there. A later wave adds a field to that read and a line
   to the card.
-- **Deferred minors from the final review.** (The controller fills this in.)
+- **Minors from the final review, left for a later wave:**
+  - `flowEntryFacts` drops the gate item's version, so the door reads the gate a second time.
+  - "Move to vN" is offered on an ended programme, and the door refuses it.
+  - A programme pinned to an unreadable version cannot be moved off it.
+  - Confirm binds the current step's id, not its source, so a same-id report between the preview and Confirm can change the landing unseen.
+  - `readFlowMoves` has no production caller.
+  - Missing tests: a resolved gate item, `FlowProgrammeFacts.moves` and the superseded detail; the write's `held` arm and a throwing read; the PR-race test's `r0` order.
+  - The step-up note still sits in the editor's top note (the row echoes it); the success path's `onNote('')` wipes an unrelated note; a stale preview is untested; Before and After may be announced twice; one import line is long.
+  - The owed held-repeat test pins existing behaviour.
+  - M7's test pins existing behaviour, and one spy is not restored.
+  - The shared `bad-request` sentence is keyed by code only; reading the detail prefix is the cure.
 
 ## 7. Where the move is not built
 

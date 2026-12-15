@@ -869,7 +869,7 @@ while sign-in is dark) consults no box token and is session-gated when armed. Al
   armed and consult no box token: a session never writes a flow or moves a programme. The four reads ask no account gate, but each of the six
   writes asks it first (Kit wave 15), so every write refuses `auth-off` while sign-in is dark and `unauthenticated` without
   a session. Publish, setting the default to a flow and applying a move take the step-up, Publish by the Kit ledger's carried constraint, the
-  default by D-9305 and the move because it changes which version's prompts a running programme is sent; a move's preview, a new flow, a draft, a delete and clearing the default take none. All ten register from
+  default by D-9305 and the move because it changes which version's prompts a running programme is sent; a move's preview, a new flow, a draft, a delete and clearing the default take none. Applying a move mails the programme's bound coordinator one notice of where it now stands (no step prompt). All ten register from
   `server/src/flows/routes.ts`, which the census checks against `FLOW_DOORS` in both directions, outside the
   coordination-write counts.
   Comments on a document section (native Docs reader SC1 to SC3, spec 2026-11-30 §6 to §10) have two sets of doors.
