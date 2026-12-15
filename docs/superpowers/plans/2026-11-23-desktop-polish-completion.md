@@ -318,14 +318,16 @@ Wave 232 (run 4950) built and proved its work locally and never committed: its w
 
 **Ticket from review 3672 of the paging server slice.** When #3284 landed, the coordinator accepted three known limits, and the review added one pin. The ledger row `chat-history-server-leftovers` names them. Today the agent answers each bounded transcript read as both text and base64, so opening a large transcript moves about 2.3 times main's bytes over the agent link. A short read through the remote adapter is answered as an unreadable backlog where main shows the content. A window with a read that carries no identity token can still be joined across a replacement. Ask the holder of the agent file first, through the claims read.
 
-- [ ] Measure first: the bytes moved over the agent link when a large session opens, on `main` and on the branch, with the method in the PR.
-- [ ] Red first: a case for each of the three limits, plus a multi-byte pin for the tailer's reported offset.
-- [ ] The agent answers one field when the caller asks for bytes. The field is additive on the wire, with no protocol bump, and an older peer that omits it still reads.
-- [ ] A short read through the remote adapter falls back as an unreadable read does.
-- [ ] A tokenless read beside a tokened one counts as a split, so the window is not joined across a replacement.
-- [ ] The tailer's reported offset gets a name that says what it counts.
-- [ ] Mutation proof: removing each change turns a named case red.
-- [ ] One draft PR from the workspace branch, reviewed, then landed.
+- [x] Measure first: the bytes moved over the agent link when a large session opens, on `main` and on the branch, with the method in the PR.
+- [x] Red first: a case for each of the three limits, plus a multi-byte pin for the tailer's reported offset.
+- [x] The agent answers one field when the caller asks for bytes. The field is additive on the wire, with no protocol bump, and an older peer that omits it still reads.
+- [x] A short read through the remote adapter falls back as an unreadable read does.
+- [x] A tokenless read beside a tokened one counts as a split, so the window is not joined across a replacement.
+- [x] The tailer's reported offset gets a name that says what it counts.
+- [x] Mutation proof: removing each change turns a named case red.
+- [x] One draft PR from the workspace branch, reviewed, then landed.
+
+Landed 2026-12-15 as [#4999](https://github.com/Synapsium-Labs/ccrc-pwa/pull/4999) (`3321aaa6`, from the reviewed head `430fbb6d`); review 6009, call 5625. Follow-ups: `chat-history-backlog-follow-ups`.
 
 ### Task 6m: Harden stored attachments (`attach-hardening`)
 
