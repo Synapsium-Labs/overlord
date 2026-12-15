@@ -976,6 +976,75 @@ describe('Move to vN on the Flows page (Kit wave 17)', () => {
     expect(screen.queryByText("Confirm it's you in the note above, then press Confirm the move again.")).toBeNull();
   });
 
+  const STEP_NOTE = "Nothing changed yet. Confirm it's you, then press Confirm the move again.";
+  const confirmPassphrase = async (): Promise<void> => {
+    fireEvent.change(await screen.findByLabelText('Passphrase'), { target: { value: 'pass' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm with passphrase' }));
+    await waitFor(() => expect(screen.queryByLabelText('Passphrase')).toBeNull());
+  };
+
+  // Review 6069 F1: red when a second Confirm loses the note's owner, so a later refusal or Cancel leaves "press Confirm again".
+  it('a second refusal after the step-up, then Cancel: the move\'s note is gone', async () => {
+    let applies = 0;
+    serve((c) => {
+      if (c.url !== MOVE) return undefined;
+      if ((c.body as { apply?: boolean }).apply !== true) return { body: { ok: true, preview: mapsPreview } };
+      applies += 1;
+      return applies === 1 ? { status: 403, body: { ok: false, error: 'step-up-required' } }
+        : { status: 409, body: { ok: false, error: 'superseded', detail: 'the programme moved since the preview' } };
+    });
+    render(<FlowsScreen openId={4} stepUpDeps={{ client: stepClient() }} />);
+    await offer();
+    fireEvent.click(await screen.findByRole('button', { name: /^Confirm the move/ }));
+    expect(await screen.findByText(STEP_NOTE)).toBeInTheDocument();
+    await confirmPassphrase();
+    fireEvent.click(screen.getByRole('button', { name: /^Confirm the move/ }));
+    expect(await screen.findByText('Not moved: superseded: the programme moved since the preview')).toBeInTheDocument();
+    expect(screen.queryByText(STEP_NOTE)).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: /^Cancel the move/ }));
+    expect(screen.queryByText(STEP_NOTE)).toBeNull();
+  });
+
+  // Review 6069 A-1: red when Cancel clears whichever note is showing, not only the one this move set.
+  it('Cancel leaves a note another act set while the preview was open', async () => {
+    serve((c) => {
+      if (c.method === 'PUT') return { body: { ok: true, problems: [] } };
+      if (c.url !== MOVE) return undefined;
+      return (c.body as { apply?: boolean }).apply === true ? { status: 403, body: { ok: false, error: 'step-up-required' } }
+        : { body: { ok: true, preview: mapsPreview } };
+    });
+    render(<FlowsScreen openId={4} stepUpDeps={{ client: stepClient() }} />);
+    await offer();
+    fireEvent.click(await screen.findByRole('button', { name: /^Confirm the move/ }));
+    expect(await screen.findByText(STEP_NOTE)).toBeInTheDocument();
+    await confirmPassphrase();
+    fireEvent.change(screen.getByRole('textbox', { name: 'Title' }), { target: { value: 'Renamed' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save draft' }));
+    expect(await screen.findByText('Draft saved.')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /^Cancel the move/ }));
+    expect(screen.getByText('Draft saved.')).toBeInTheDocument();
+  });
+
+  // Wave 17 note section 6 minor (plan decision 9, D-9804): red when a successful move wipes a note another act set.
+  it('a move that succeeds leaves another act\'s note alone', async () => {
+    serve((c) => {
+      if (c.method === 'PUT') return { body: { ok: true, problems: [] } };
+      if (c.url !== MOVE) return undefined;
+      return (c.body as { apply?: boolean }).apply === true
+        ? { body: { ok: true, id: 4, version: 3, mapping: mapsPreview.mapping, toBlock: 'build', picked: false, notice: null } satisfies FlowMoveAnswer }
+        : { body: { ok: true, preview: mapsPreview } };
+    });
+    render(<FlowsScreen openId={4} stepUpDeps={{ client: stepClient() }} />);
+    await offer();
+    await screen.findByText('Old words');
+    fireEvent.change(screen.getByRole('textbox', { name: 'Title' }), { target: { value: 'Renamed' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save draft' }));
+    expect(await screen.findByText('Draft saved.')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /^Confirm the move/ }));
+    await waitFor(() => expect(screen.queryByText('Old words')).toBeNull());
+    expect(screen.getByText('Draft saved.')).toBeInTheDocument();
+  });
+
   // Red when the move's refusal says it cannot "change a flow": a move changes a programme's pin, not a flow.
   it('a move refused auth-off says it moves a programme\'s flow pin', async () => {
     serve((c) => (c.url !== MOVE ? undefined

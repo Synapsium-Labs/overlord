@@ -249,7 +249,14 @@ function FlowEditor(p: { readonly id: number; readonly stepUpDeps: StepUpDeps })
   const stepUp = useStepUp(ASSUME_FRESH, p.stepUpDeps);
   const [state, setState] = useState<Loaded | 'loading' | { failed: string }>('loading');
   const [selected, setSelected] = useState<string | null>(null);
-  const [note, setNote] = useState<string>('');
+  /** The page note and who holds it (Kit wave 18, review 6069 F1 with A-1). The editor's own acts set it with no owner; a
+   *  programme row's move claims it under `move:<slug>` and can release it only while it still holds it, so another act's
+   *  note, set in between, is never wiped by a Cancel or a finished move. */
+  const [noteState, setNoteState] = useState<{ readonly text: string; readonly owner: string | null }>({ text: '', owner: null });
+  const note = noteState.text;
+  const setNote = (text: string): void => setNoteState({ text, owner: null });
+  const claimNote = (owner: string, text: string): void => setNoteState({ text, owner });
+  const releaseNote = (owner: string): void => setNoteState((s) => (s.owner === owner ? { text: '', owner: null } : s));
   /** What the one step says it is for: the act last refused `step-up-required` (a move names its own, not "this flow"). */
   const [stepSubject, setStepSubject] = useState<string>(FLOW_STEP_SUBJECT_FLOW);
   const [serverProblems, setServerProblems] = useState<FlowProblem[] | null>(null);
@@ -424,7 +431,7 @@ function FlowEditor(p: { readonly id: number; readonly stepUpDeps: StepUpDeps })
               ? <Section title="Step"><p className={SECTION_PURPOSE}>Select a step in the outline or on the diagram.</p></Section>
               : <Inspector doc={doc} block={block} onEdit={edit} onSelect={setSelected} />}
           </div>
-          {(answer.flow.pinnedBy ?? 0) > 0 && <ProgrammesOnFlow id={p.id} newest={answer.versions.at(-1)?.version ?? null} stepUp={stepUp} onNote={setNote} onStepSubject={setStepSubject} />}
+          {(answer.flow.pinnedBy ?? 0) > 0 && <ProgrammesOnFlow id={p.id} newest={answer.versions.at(-1)?.version ?? null} stepUp={stepUp} claimNote={claimNote} releaseNote={releaseNote} onStepSubject={setStepSubject} />}
           <Section title="Versions" scope={`${answer.versions.length}`} purpose="A published version never changes. A programme pins one when it starts, and a flow a programme pins cannot be deleted; deleting any other flow deletes its versions with it, and if new programmes use it, they stop. Save one as a file to share it.">
             {answer.versions.length === 0
               ? <p className={SECTION_PURPOSE}>Nothing published yet.</p>
@@ -543,8 +550,9 @@ function SelectField(p: {
 /** Wave 3a: the programmes that pin this flow, each on the step the run machine places it, with the fact it read. A step
  *  is named as the pinned version names it (the server's `blockTitle`, review 4528 F6), never from the draft being edited;
  *  an older server's answer, with no title, shows the step's id. A row whose position did not arrive says so (F2). */
-function ProgrammesOnFlow({ id, newest, stepUp, onNote, onStepSubject }: {
-  readonly id: number; readonly newest: number | null; readonly stepUp: StepUp; readonly onNote: (note: string) => void;
+function ProgrammesOnFlow({ id, newest, stepUp, claimNote, releaseNote, onStepSubject }: {
+  readonly id: number; readonly newest: number | null; readonly stepUp: StepUp;
+  readonly claimNote: (owner: string, text: string) => void; readonly releaseNote: (owner: string) => void;
   readonly onStepSubject: (subject: string) => void;
 }): ReactNode {
   const [rows, setRows] = useState<FlowProgrammeRow[] | 'loading' | { failed: string }>('loading');
@@ -583,7 +591,7 @@ function ProgrammesOnFlow({ id, newest, stepUp, onNote, onStepSubject }: {
                 : pos.blockTitle ?? pos.blockId}`}</span>
               {(r.moves ?? []).map((m, i) => <span key={i} className={`${SECTION_PURPOSE} basis-full`}>{flowMoveHistoryWords(m)}</span>)}
               {newest !== null && r.version < newest && (
-                <ProgrammeMove flowId={id} row={r} newest={newest} stepUp={stepUp} onNote={onNote} onStepSubject={onStepSubject} onMoved={() => setReads((n) => n + 1)} />
+                <ProgrammeMove flowId={id} row={r} newest={newest} stepUp={stepUp} claimNote={claimNote} releaseNote={releaseNote} onStepSubject={onStepSubject} onMoved={() => setReads((n) => n + 1)} />
               )}
             </div>
           );
@@ -600,8 +608,11 @@ type MoveView = 'idle' | 'loading' | { preview: FlowMovePreview } | { refused: s
  *  the picked step. */
 function ProgrammeMove(p: {
   readonly flowId: number; readonly row: FlowProgrammeRow; readonly newest: number; readonly stepUp: StepUp;
-  readonly onNote: (note: string) => void; readonly onStepSubject: (subject: string) => void; readonly onMoved: () => void;
+  readonly claimNote: (owner: string, text: string) => void; readonly releaseNote: (owner: string) => void;
+  readonly onStepSubject: (subject: string) => void; readonly onMoved: () => void;
 }): ReactNode {
+  /** This row's hold on the editor's page note. `needStep` below is only the row's own echo line, not who owns the note. */
+  const owner = `move:${p.row.slug}`;
   const [view, setView] = useState<MoveView>('idle');
   const [needStep, setNeedStep] = useState(false);
   const [picked, setPicked] = useState('');
@@ -617,9 +628,9 @@ function ProgrammeMove(p: {
     try {
       const body = { from: preview.from, to: preview.to, ...flowMoveSeenOf(preview), block: preview.mapping.kind === 'pick' ? picked : null };
       const outcome = await p.stepUp.runAct(() => api.moveFlow(p.flowId, p.row.slug, body));
-      if (outcome === 'step-up') { p.onStepSubject(FLOW_STEP_SUBJECT_MOVE); p.onNote(flowStepNote(FLOW_MOVE_CONFIRM)); setNeedStep(true); }
-      else { p.onNote(''); setView('idle'); p.onMoved(); }
-    } catch (e) { setFailed(flowMoveNotMoved(failWord(e, FLOW_MOVE_GATE_TEXT))); }
+      if (outcome === 'step-up') { p.onStepSubject(FLOW_STEP_SUBJECT_MOVE); p.claimNote(owner, flowStepNote(FLOW_MOVE_CONFIRM)); setNeedStep(true); }
+      else { p.releaseNote(owner); setView('idle'); p.onMoved(); }
+    } catch (e) { p.releaseNote(owner); setFailed(flowMoveNotMoved(failWord(e, FLOW_MOVE_GATE_TEXT))); }
     setBusy(false);
   };
   if (view === 'idle') return <Button variant="ghost" size="fit" aria-label={flowMoveOfferName(p.newest, p.row.title)} onClick={open}>{flowMoveOfferWord(p.newest)}</Button>;
@@ -659,10 +670,11 @@ function ProgrammeMove(p: {
         : <ul className={`${TITLED} m-0 p-0`}>{preview.removedBlocks.map((b) => <li key={b.blockId} className="list-none text-ink-primary">{b.title}</li>)}</ul>}
       {failed !== '' && <p role="alert">{failed}</p>}
       {needStep && <p className={SECTION_PURPOSE} role="status">{FLOW_MOVE_STEP_ECHO}</p>}
-      {/* Review 6069 A-2: Cancel takes back the step-up note this move set (needStep), and leaves any other note alone. */}
+      {/* Review 6069 A-2, F1, A-1: Cancel, a finished move and a refused one release the page note only while this row still
+          holds it (`releaseNote`); a note another act set in between is left alone. */}
       <div className={ACTIONS}>
         <Button size="fit" disabled={busy || (preview.mapping.kind === 'pick' && picked === '')} aria-label={flowMoveConfirmName(p.row.title)} onClick={() => { void confirm(preview); }}>{FLOW_MOVE_CONFIRM}</Button>
-        <Button variant="ghost" size="fit" disabled={busy} aria-label={flowMoveCancelName(p.row.title)} onClick={() => { if (needStep) p.onNote(''); setView('idle'); }}>{FLOW_MOVE_CANCEL}</Button>
+        <Button variant="ghost" size="fit" disabled={busy} aria-label={flowMoveCancelName(p.row.title)} onClick={() => { p.releaseNote(owner); setView('idle'); }}>{FLOW_MOVE_CANCEL}</Button>
       </div>
     </div>
   );
