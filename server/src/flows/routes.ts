@@ -104,6 +104,7 @@ export function registerFlowsRoutes(app: FastifyInstance, opts: FlowsRouteOpts):
           toBlock: m.toBlock, picked: m.picked, at: m.at })) }),
         ...(o === null ? {} : { lastOutcome: { blockId: o.blockId, blockTitle: flowBlockTitleOf(docOf(o.version), o.blockId),
           outcome: o.outcome, nextBlock: o.nextBlock, wouldSend: o.wouldSend, at: o.at, entered: o.entry,
+          by: o.byId === 'operator' ? 'operator' as const : 'coordinator' as const,
           ...(o.priorNextBlock === null ? {} : { prior: { nextBlock: o.priorNextBlock } }) } }) });
     }
     return { programmes };

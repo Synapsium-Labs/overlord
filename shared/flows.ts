@@ -403,10 +403,13 @@ export interface FlowPosition { blockId: string | null; blockTitle?: string | nu
 /** Wave 3a: one programme that pins a flow, and where it is. */
 export interface FlowProgrammeRow {
   slug: string; title: string; version: number; position: FlowPosition;
-  /** Wave 3b: the newest outcome its coordinator reported against this flow, recorded in shadow; absent for none (or an
-   *  older server). `blockTitle` is the block's title in the version it was reported against, null when unreadable. */
+  /** Wave 3b: the newest outcome recorded against this flow: a coordinator's report, or the operator's tick on a gate; absent
+   *  for none (or an older server). `blockTitle` is the block's title in the version it was reported against, null when unreadable. */
   lastOutcome?: {
     blockId: string; blockTitle?: string | null; outcome: string; nextBlock: string; wouldSend: string; at: number;
+    /** Kit wave 17: who wrote it: `operator` for the operator's tick on an approval gate, `coordinator` for a coordinator's
+     *  report; absent from an older server, which a reader reads as a coordinator's report. */
+    by?: 'operator' | 'coordinator';
     /** Kit wave 15: the entry the engine decided at report time (`shadow`, `observe <step>`, `measure <gate>`, `held <why>` or
      *  `sent <role> <session> mail <id>`); absent from an older server, which a reader answers as recorded, not sent. */
     entered?: string;

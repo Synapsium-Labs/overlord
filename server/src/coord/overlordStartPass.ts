@@ -54,7 +54,9 @@ export interface StartPassDeps extends Pick<OverlordRouteDeps, 'serial' | 'clock
 /** What the pass did with its second decision: nothing (`none`, with the second decision's word, or `no-actor` when the consent
  *  actor could not be minted), or the act and how its writer answered. */
 export type StartPassActed =
-  | { readonly act: 'none'; readonly why: Extract<AutoStartActVerdict, { act: 'none' }>['why'] | 'not-recorded' | 'no-actor' }
+  | { readonly act: 'none'; readonly why: Extract<AutoStartActVerdict, { act: 'none' }>['why'] | 'no-actor' }
+  /** The intent write refused: the writer's own detail rides along, so a reader of the pass sees why (review 6027 A4). */
+  | { readonly act: 'none'; readonly why: 'not-recorded'; readonly detail: string }
   | { readonly act: AutoStartAct['word']; readonly ok: boolean; readonly detail?: string };
 
 /** What one pass did: the verdict it recorded, whether it asked the probe, what the writer answered, whether it consumed a Try
@@ -150,7 +152,7 @@ export function startPassOf(d: StartPassDeps): (itemReach?: ItemReachOf) => Prom
       unreadableWarned = false;
       if (r.line !== null) console.warn(`ccrc-server: overlord start lane: recorded ${r.line}`);
     }
-    const acted: StartPassActed = !r.ok ? { act: 'none', why: 'not-recorded' }
+    const acted: StartPassActed = !r.ok ? { act: 'none', why: 'not-recorded', detail: r.detail }
       : r.act.act === 'none' ? { act: 'none', why: r.act.why } : await act(r.act.verdict, { newId, slug, now, consentSeen, binding, itemReach });
     if (acted.act !== 'none') console.warn(`ccrc-server: overlord start lane: ${acted.act} ${acted.ok ? 'done' : `refused: ${acted.detail ?? ''}`}`);
     return { verdict, probed: probedAt !== null, recorded: !r.ok ? 'refused' : r.changed ? 'changed' : 'unchanged', consumed, acted };

@@ -298,7 +298,7 @@ describe('the Flows doors', () => {
     const firstRes = await app.inject({ method: 'GET', url: `/api/flows/${id}/programmes` });
     expect((firstRes.json() as { programmes: FlowProgrammeRow[] }).programmes.find((p) => p.slug === 'programme-a')?.lastOutcome)
       .toEqual({ blockId: 'build', blockTitle: 'Build, test first', outcome: 'done', nextBlock: 'verify', wouldSend: 'observe verify',
-        at: 9, entered: 'observe verify' });
+        at: 9, entered: 'observe verify', by: 'coordinator' });
     coord.recordFlowOutcome({ program: 'programme-a', flowId: id, version: 1, blockId: 'brainstorm', outcome: 'done', nextBlock: 'spec-approved',
       wouldSend: 'measure approval', byId: 'lane-a-project-a', at: 5, evidence: null, entry: 'shadow', clientKey: null, gateItemId: null });
     // An outcome against another flow (the programme was on it before) never shows on this flow's page.
@@ -310,10 +310,30 @@ describe('the Flows doors', () => {
     const again = (againRes.json() as { programmes: FlowProgrammeRow[] }).programmes;
     // Kit wave 15 (B6): the newest row's entry, and the step the outcome before it (same programme, same flow) led to.
     expect(again.find((p) => p.slug === 'programme-a')?.lastOutcome).toEqual({ blockId: 'build', blockTitle: 'Build, test first',
-      outcome: 'done', nextBlock: 'verify', wouldSend: 'observe verify', at: 9, entered: 'observe verify',
+      outcome: 'done', nextBlock: 'verify', wouldSend: 'observe verify', at: 9, entered: 'observe verify', by: 'coordinator',
       prior: { nextBlock: 'spec-approved' } });
     expect(again.find((p) => p.slug === 'programme-b')?.lastOutcome).toBeUndefined();
     expect((await app.inject({ method: 'GET', url: '/api/flows/99/programmes' })).statusCode).toBe(404);
+    await app.close();
+  });
+
+  // Kit wave 17 (review 6027 M2): the read says who wrote the newest outcome, mapped in one place from the row's byId.
+  it('the programmes read says whether the newest outcome is the operator\'s tick or a coordinator\'s report', async () => {
+    const { app, coord } = await open();
+    const id = await create(app, { template: 'ccrc' });
+    await publish(app, id);
+    await app.inject({ method: 'PUT', url: '/api/flows/default', payload: { flowId: id } });
+    coord.openRun({ program: 'programme-a', title: 'wave 1', project: 'project-a', wave: 1, waveOf: 2, claimedBy: 'lane-a-project-a' });
+    const outcome = (byId: string, at: number) => coord.recordFlowOutcome({ program: 'programme-a', flowId: id, version: 1, blockId: 'build',
+      outcome: 'done', nextBlock: 'verify', wouldSend: 'observe verify', byId, at, evidence: null, entry: 'shadow', clientKey: null, gateItemId: null });
+    const by = async () => ((await app.inject({ method: 'GET', url: `/api/flows/${id}/programmes` })).json() as { programmes: FlowProgrammeRow[] })
+      .programmes.find((p) => p.slug === 'programme-a')?.lastOutcome?.by;
+    outcome('lane-a-project-a', 5);
+    expect(await by()).toBe('coordinator');
+    outcome('operator', 6);
+    expect(await by()).toBe('operator');
+    outcome('lane-a-project-a', 7);
+    expect(await by()).toBe('coordinator');
     await app.close();
   });
 
