@@ -12,6 +12,8 @@ import { CoordStore } from '../src/coord/store.js';
 import { Bus } from '../src/bus.js';
 import { EXEMPT, type GateDecision } from '../src/auth/gate.js';
 import { nextCaptureJob, readClaudeBuildRecords } from '../../shared/claudeBuildTrust.js';
+import { OWN_LISTS_LANE_ROLE, type OwnListsToStore } from '../../shared/ownListsLane.js';
+import { launchDigestOf } from '../src/continuity/launchProfile.js';
 import { testDeps } from './helpers.js';
 import { mkTmp } from './tmpHelpers.js';
 
@@ -42,6 +44,33 @@ describe('GET /api/testbox/builds (D-8289)', () => {
     expect(readClaudeBuildRecords(body.claudeBuilds)?.map((b) => `${b.build}:${b.capture}`)).toEqual([
       '2.1.320:queued', '2.1.302:pass', '2.1.301:pass', '2.1.300:pass', '2.1.296:pass',
     ]);
+  });
+
+  // Overlord own lists W2 (spec 2026-12-14 §4.3): the stored word rides the read additively, for the current digest only.
+  const ownRow = (build: string, digest: string, over: Partial<OwnListsToStore> = {}): OwnListsToStore => ({
+    build, digest, role: OWN_LISTS_LANE_ROLE, version: '0123456789abcdef', word: 'listed',
+    skills: ['skill-x'], agents: ['agent-y'], builtInTypes: ['general-purpose'], evidence: [], ...over,
+  });
+
+  it('carries ownLists: the stored word of the current digest, no other digest, and no names', async () => {
+    const { app, coord } = await setup();
+    const current = launchDigestOf(OWN_LISTS_LANE_ROLE);
+    coord.recordOwnLists(ownRow('2.1.302', current), 5000);
+    coord.recordOwnLists(ownRow('2.1.301', 'f'.repeat(64)), 5001);
+    const r = await app.inject({ method: 'GET', url: '/api/testbox/builds' });
+    expect(r.statusCode).toBe(200);
+    const body = r.json() as { ownLists: Array<Record<string, unknown>> };
+    expect(body.ownLists).toEqual([
+      { build: '2.1.302', word: 'listed', version: '0123456789abcdef', at: 5000, attempts: 0, lastAttemptAt: null, notSent: null },
+    ]);
+    const text = JSON.stringify(body.ownLists);
+    for (const name of ['skill-x', 'agent-y', 'general-purpose']) expect(text).not.toContain(name);
+    expect(Object.keys(body.ownLists[0]!).sort()).toEqual(['at', 'attempts', 'build', 'lastAttemptAt', 'notSent', 'version', 'word']);
+  });
+
+  it('carries an empty ownLists when nothing is stored', async () => {
+    const { app } = await setup();
+    expect((await app.inject({ method: 'GET', url: '/api/testbox/builds' })).json()).toMatchObject({ ownLists: [] });
   });
 
   it('no coord.db is not-configured; a record that cannot be read is unavailable, never an empty list', async () => {
