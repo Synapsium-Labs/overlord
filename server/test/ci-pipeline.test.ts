@@ -186,10 +186,14 @@ describe('ci.yml: the required checks cannot go missing (design 2026-09-23 §4.2
     }
   });
 
-  it('the required legs and the browser leg skip by STEP, only on a refresh or a rebuild', () => {
+  it('the required legs and the browser leg skip by STEP, only on a refresh or a rebuild — or a deferred verify run (D-9736)', () => {
     const leg = "${{ (github.event.schedule == '23 */3 * * *' || inputs.mode == 'refresh' || inputs.mode == 'rebuild') && 'skip' || 'run' }}";
+    // D-9736: a post-merge verify run that yielded to a busy merge queue (select's `deferred`) skips them too. build-pwa
+    // keeps the plain switch: it carries no `needs:` (it reports on every pull request on its own), so it cannot read
+    // select, and on a deferred push it simply builds, as it does on every other push.
+    const deferredLeg = "${{ (github.event.schedule == '23 */3 * * *' || inputs.mode == 'refresh' || inputs.mode == 'rebuild' || needs.select.outputs.deferred == 'true') && 'skip' || 'run' }}";
     for (const id of ['test', 'pwa-shard', 'pwa-static', 'build-pwa', 'browser-pwa']) {
-      expect(job(id), `${id}: the job-level leg switch`).toContain(`\n    env:\n      CCRC_LEG: ${leg}\n`);
+      expect(job(id), `${id}: the job-level leg switch`).toContain(`\n    env:\n      CCRC_LEG: ${id === 'build-pwa' ? leg : deferredLeg}\n`);
       const s = steps(job(id));
       expect(s.length, `${id} parsed no steps`).toBeGreaterThan(0);
       for (const st of s) {
@@ -1249,9 +1253,10 @@ describe('ci.yml: map-build publishes the map it wrote, then goes red on news (s
     expect(g).toContain("(github.event.schedule == '23 */3 * * *' || inputs.mode == 'refresh') && 'refresh'");
     expect(section(src, 'concurrency')).toMatch(/cancel-in-progress: \$\{\{ github\.event_name == 'pull_request' \}\}/);
     expect(step(job('select'), 'Select')).toContain("INPUT_MODE: ${{ inputs.mode || (github.event.schedule == '23 */3 * * *' && 'refresh') || '' }}");
-    // The one push term in the file is the post-merge verify run's concurrency group (fast-merge plan 3.3): no refresh
-    // predicate names a push.
-    expect(src.match(/github\.event_name == 'push'/g) ?? []).toHaveLength(1);
+    // The two push terms in the file are the post-merge verify run's concurrency group (fast-merge plan 3.3) and its
+    // queue check (D-9736): no refresh predicate names a push.
+    expect(src.match(/github\.event_name == 'push'/g) ?? []).toHaveLength(2);
+    expect(step(job('select'), 'Is the merge queue busy?')).toContain("        if: github.event_name == 'push' && !inputs.mode\n");
     expect(g).toContain("github.event_name == 'push' && !inputs.mode && 'verify-main'");
   });
 });
@@ -1800,7 +1805,8 @@ describe('ci.yml: the node-floor leg runs on exactly the declared floor (spec 20
 
   it('skips by STEP, on a refresh, a rebuild, a fast pull request or a pull request that left its inputs alone (D-6771)', () => {
     // D-7868: and a docs-only merge-queue group, which select answers `fast` for (reach.mjs `queueScope`).
-    const leg = "${{ (github.event.schedule == '23 */3 * * *' || inputs.mode == 'refresh' || inputs.mode == 'rebuild' || (github.event_name == 'pull_request' && (needs.select.outputs.fast == 'true' || needs.select.outputs.floor != 'true' || needs.select.outputs.docs_followup == 'true')) || (github.event_name == 'merge_group' && needs.select.outputs.fast == 'true')) && 'skip' || 'run' }}";
+    // D-9736: and a post-merge verify run that yielded to a busy merge queue (select's `deferred`).
+    const leg = "${{ (github.event.schedule == '23 */3 * * *' || inputs.mode == 'refresh' || inputs.mode == 'rebuild' || needs.select.outputs.deferred == 'true' || (github.event_name == 'pull_request' && (needs.select.outputs.fast == 'true' || needs.select.outputs.floor != 'true' || needs.select.outputs.docs_followup == 'true')) || (github.event_name == 'merge_group' && needs.select.outputs.fast == 'true')) && 'skip' || 'run' }}";
     const b = job('node-floor');
     expect(b, 'the job-level leg switch').toContain(`\n    env:\n      CCRC_LEG: ${leg}\n`);
     const s = steps(b);
@@ -3072,6 +3078,63 @@ describe('install-e2e.yml: a called or dispatched workflow, read-only, with only
 describe('fast-merge PR 3: the post-merge verify run (shadow)', () => {
   const VERIFY_LEGS = ['select', 'server', 'server-shard', 'server-typecheck', 'test', 'pwa', 'build-pwa', 'node-floor', 'browser-pwa'];
 
+  // D-9736 (fast-merge plan 3.7): while it is shadow-only, a verify run yields to a busy merge queue.
+  describe('the verify run yields to a busy merge queue (D-9736)', () => {
+    /** The context a push to main sees, select answering from `queue`. */
+    const pushCtx = (deferred: boolean): Record<string, string> => ({
+      'github.event_name': 'push', 'github.event.schedule': '', 'inputs.mode': '', 'github.ref': 'refs/heads/main',
+      'needs.select.result': 'success', 'needs.select.outputs.verify': 'true', 'needs.select.outputs.deferred': String(deferred),
+      'needs.select.outputs.tests': deferred ? 'none' : 'full', 'needs.select.outputs.count': deferred ? '0' : '40',
+      'needs.select.outputs.fast': 'false', 'needs.select.outputs.docs_followup': 'false', 'needs.select.outputs.floor': 'true',
+      'needs.select.outputs.trace': 'none', 'needs.select.outputs.trace_count': '0', 'inputs.workers': '',
+      'needs.server-shard.result': deferred ? 'skipped' : 'success', 'needs.fast-plan.result': 'skipped', 'needs.fast-plan.outputs.count': '',
+    });
+
+    it('select asks the queue on a push only, with the read-only token, and hands the answer on', () => {
+      const q = step(job('select'), 'Is the merge queue busy?');
+      expect(q).toContain("        if: github.event_name == 'push' && !inputs.mode\n");
+      expect(q).toContain('node .github/ci/verify-yield.mjs queue --repo "$REPO" >> "$GITHUB_OUTPUT"');
+      expect(q).toContain('GITHUB_TOKEN: ${{ github.token }}');
+      const sel = step(job('select'), 'Select');
+      expect(sel).toContain('QUEUE: ${{ steps.queue.outputs.queue }}');
+      expect(sel).toContain('if [ -n "$QUEUE" ]; then args+=(--queue "$QUEUE"); fi');
+      expect(job('select')).toContain('      deferred: ${{ steps.select.outputs.deferred }}\n');
+      // The queue check needs no permission select lacks: it lists workflow runs, which `actions: read` allows.
+      expect(job('select')).toMatch(/\n {4}permissions:\n {6}contents: read\n {6}actions: read\n/);
+    });
+
+    it('a deferred push runs no server leg, no test leg and no verify job; the deferred job records it', () => {
+      const d = pushCtx(true);
+      for (const id of ['server-shard', 'server-typecheck', 'server-perf', 'mask-perf', 'times-build', 'post-merge-verify', 'trace-shard']) {
+        expect(evalExpr(jobKey(job(id), 'if')!, d), `${id} runs on a deferred push`).toBe(false);
+      }
+      for (const id of ['test', 'pwa-shard', 'pwa-static', 'browser-pwa', 'node-floor']) expect(legSkips(job(id), d), `${id} does not skip`).toBe(true);
+      expect(evalExpr(jobKey(job('verify-deferred'), 'if')!, d), 'the deferred job did not run').toBe(true);
+      // The server summary stays green: tests none on a push is "nothing was selected".
+      expect(serverVerdict({ select: 'success', typecheck: 'skipped', shards: 'skipped', tests: 'none', count: '0', event: 'push', followup: 'false' }).ok).toBe(true);
+    });
+
+    it('an undeferred push runs exactly as before', () => {
+      const r = pushCtx(false);
+      for (const id of ['server-shard', 'server-typecheck', 'post-merge-verify']) expect(evalExpr(jobKey(job(id), 'if')!, r), `${id} skipped`).toBe(true);
+      for (const id of ['test', 'pwa-shard', 'pwa-static', 'browser-pwa', 'node-floor']) expect(legSkips(job(id), r), `${id} skipped`).toBe(false);
+      expect(evalExpr(jobKey(job('verify-deferred'), 'if')!, r), 'the deferred job ran on a verified push').toBe(false);
+    });
+
+    it("the deferred job is named verify-yield.mjs's DEFERRED_JOB, never VERIFY_JOB, needs only select, and only writes a summary", async () => {
+      const { DEFERRED_JOB } = await import('../../.github/ci/verify-yield.mjs');
+      const { VERIFY_JOB } = await import('../../.github/ci/main-artifact.mjs');
+      const b = job('verify-deferred');
+      expect(jobKey(b, 'name')).toBe(DEFERRED_JOB);
+      expect(DEFERRED_JOB).not.toBe(VERIFY_JOB);
+      expect(needs(b)).toEqual(['select']);
+      expect(jobKey(b, 'if')).toBe("always() && needs.select.result == 'success' && needs.select.outputs.deferred == 'true'");
+      expect(steps(b)).toHaveLength(1);
+      expect(steps(b)[0]).toContain('>> "$GITHUB_STEP_SUMMARY"');
+      expect(steps(b)[0]).not.toMatch(/\bexit [1-9]|::error::/);
+    });
+  });
+
   it('a push to main has its own concurrency group, checked before the refresh and the fallthrough, never cancelled (3.3)', () => {
     const c = section(read(CI), 'concurrency');
     const g = /^ {2}group: (.*)$/m.exec(c)?.[1] ?? '';
@@ -3094,7 +3157,8 @@ describe('fast-merge PR 3: the post-merge verify run (shadow)', () => {
     const { VERIFY_LEGS: fromModule } = await import('../../.github/ci/verdict.mjs');
     expect([...fromModule]).toEqual(VERIFY_LEGS);
     const cond = jobKey(b, 'if')!;
-    expect(cond).toBe("always() && needs.select.outputs.verify == 'true'");
+    // D-9736: never on a deferred run, whose legs skipped on purpose (`post-merge verify deferred` records it instead).
+    expect(cond).toBe("always() && needs.select.outputs.verify == 'true' && needs.select.outputs.deferred != 'true'");
     expect(jobKey(b, 'timeout-minutes')).toMatch(/^\d+$/);
     const st = steps(b);
     expect(st[0], 'the first step must be the script-free guard').toMatch(/name: Refuse any leg that did not succeed \(no script involved\)/);

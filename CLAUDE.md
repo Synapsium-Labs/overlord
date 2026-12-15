@@ -399,7 +399,8 @@ generated value is never hand-edited, and the contrast gate rules on the result 
   to `main`** (other than one of docs or root `*.md` only) starts the **post-merge verify** run (fast-merge plan PR 3,
   shadow: nothing reads it yet): the full Linux suite on the merged head, judged by its `post-merge verify` job, in a
   concurrency group of its own that coalesces pending pushes, with no macOS legs, no storybook-a11y, no install proof
-  and no `full-suite`. Separately, a `refresh` run **every three hours** (cron plus `workflow_dispatch -f mode=refresh`, one concurrency
+  and no `full-suite`. While it is shadow-only it yields to the merge queue (D-9736): with a queue run queued or running it
+  is deferred, every leg skipped and no verdict either way, and `verify-catchup.yml` re-runs it once the queue is idle. Separately, a `refresh` run **every three hours** (cron plus `workflow_dispatch -f mode=refresh`, one concurrency
   group so runs coalesce; the scheduled one traces nothing when `main` has not moved since the newest map, D-7747) re-traces the tests every merge since the last refresh affected and updates the map, running
   no test legs and reporting newly failing or timed-out tests as a warning and a job summary, never a red job (D-6769).
   **Daily**, on `main`, every leg runs in full, macOS included, and the map is rebuilt — skipped when `main`'s

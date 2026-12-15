@@ -157,6 +157,10 @@ Files: `.github/workflows/ci.yml`, `.github/ci/select.mjs`, `.github/ci/verdict.
   to `VERIFY_JOB`.
 - [ ] **3.6 Shadow.** Nothing reads the verdict yet, and releases still follow `push`. Watch ten verify runs: duration
   (aim for 25 to 45 minutes), coalescing (count the cancelled pending runs), and green on a green `main`.
+- [x] **3.7 Yield to the queue while shadow-only** (D-9736). On a push, `select` asks whether a `merge_group` run of
+  ci.yml is queued or running (`.github/ci/verify-yield.mjs queue`); `busy` answers `deferred`, every verify leg skips,
+  `post-merge verify` does not run, and `post-merge verify deferred` records it. `verify-catchup.yml` re-runs main's
+  newest deferred push run when the queue is idle. Tests: `ci-verify-yield`, `ci-select-cli`, `ci-pipeline`.
 
 ## PR 4: culprit finder, report only
 
@@ -578,4 +582,11 @@ pull request red until each placeholder is replaced.
 - **D-9700** (`culprit-revert-by-subject`): spec §7.2 holds a culprit that is a revert, read from its `Revert "…"`
   subject or the `auto-revert` label. PR 4 reads the subject from git only: the label is created by PR 5's revert job,
   which adds the label check with the API read it needs.
+- **D-9736** (`verify-yields-to-queue`): plan 3.1 starts a verify run on every merge to `main`, on the hosted runners the
+  merge queue's group runs need. Measured 2026-12-15: with the queue's 24-shard runs and the daily run, queue entries sat
+  AWAITING_CHECKS with their runs QUEUED, not started, for over ninety minutes. While the verdict is shadow-only (3.6), a
+  verify run yields: with a `merge_group` run queued or running it is deferred (no verdict either way: no VERIFY_JOB
+  runs, so `verified` and `last-verified` pass over it and the culprit finder never starts), and a twenty-minute cron
+  re-runs main's newest deferred run once the queue is idle, up to six attempts. A re-run keeps the run's `push` event
+  and head, so main-artifact.mjs's trust rule is unchanged. PR 6, which gates releases on the verdict, revisits this.
 
