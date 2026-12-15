@@ -251,43 +251,88 @@ function providerWindow(catalogue, modelId) {
  * catalogue context) or `'client'` (unknown, so the client's own default).
  * `model` and `source` are null exactly when `tokens` is.
  */
+/** `(catalogue, windows, id) => { tokens, source } | null` — ONE class model's window, the per-model half of
+ *  `contextWindowFor`'s rule, spelled once so the lane's window and a session's (`sessionWindowFor`, D-9708) cannot
+ *  disagree about a model: its measured window (rounded down, never above `windowCeiling`), else the provider's
+ *  promise, else null (unknown). */
+function modelWindow(catalogue, windows, id) {
+  let measured = null;
+  if (windows !== null && windows !== undefined && Object.prototype.hasOwnProperty.call(windows, id)) {
+    const v = windows[id];
+    if (typeof v === 'number' && Number.isInteger(v) && v >= WINDOW_MIN) measured = v;
+  }
+  if (measured !== null) {
+    return { tokens: Math.min(Math.floor(measured / WINDOW_STEP) * WINDOW_STEP, windowCeiling(catalogue, id)), source: 'measured' };
+  }
+  const p = providerWindow(catalogue, id);
+  return p === null ? null : { tokens: p, source: 'provider' };
+}
+
+/** The smallest window over `models` by `modelWindow`, with the lane rule's treatment of an unknown model (never
+ *  above the client's own default while one is unknown; null when none is known). */
+function leastWindow(catalogue, windows, models) {
+  let least = null;
+  let unknown = null;
+  for (const id of models) {
+    const w = modelWindow(catalogue, windows, id);
+    if (w === null) { if (unknown === null) unknown = id; continue; }
+    if (least === null || w.tokens < least.tokens) least = { ...w, model: id };
+  }
+  if (least === null) return null;
+  if (unknown !== null && CLIENT_DEFAULT_CONTEXT_TOKENS < least.tokens) {
+    return { tokens: CLIENT_DEFAULT_CONTEXT_TOKENS, source: 'client', model: unknown };
+  }
+  return least;
+}
+
 export function contextWindowFor(registry, catalogue, windows) {
   const models = [];
   for (const cls of CLASSES) {
     const id = slot(registry, cls);
     if (id !== null && !models.includes(id)) models.push(id);
   }
-  const measuredOf = (id) => {
-    if (windows === null || windows === undefined || !Object.prototype.hasOwnProperty.call(windows, id)) {
-      return null;
-    }
-    const v = windows[id];
-    return typeof v === 'number' && Number.isInteger(v) && v >= WINDOW_MIN ? v : null;
-  };
-  const unmeasured = models.filter((id) => measuredOf(id) === null);
-  let least = null;
-  let unknown = null;
-  const windowOf = (id) => {
-    const m = measuredOf(id);
-    if (m !== null) {
-      return { tokens: Math.min(Math.floor(m / WINDOW_STEP) * WINDOW_STEP, windowCeiling(catalogue, id)), source: 'measured' };
-    }
-    const p = providerWindow(catalogue, id);
-    return p === null ? null : { tokens: p, source: 'provider' };
-  };
-  for (const id of models) {
-    const w = windowOf(id);
-    if (w === null) { if (unknown === null) unknown = id; continue; }
-    if (least === null || w.tokens < least.tokens) least = { ...w, model: id };
-  }
+  const unmeasured = models.filter((id) => modelWindow(catalogue, windows, id)?.source !== 'measured');
+  const least = leastWindow(catalogue, windows, models);
   if (least === null) return { tokens: null, rule: 'none', unmeasured, model: null, source: null };
-  if (unknown !== null && CLIENT_DEFAULT_CONTEXT_TOKENS < least.tokens) {
-    least = { tokens: CLIENT_DEFAULT_CONTEXT_TOKENS, source: 'client', model: unknown };
-  }
   return {
     tokens: least.tokens, rule: unmeasured.length === 0 ? 'measured' : 'default', unmeasured,
     model: least.model, source: least.source,
   };
+}
+
+/**
+ * `(registry, catalogue, windows, cls) => number | null` — the window ONE SESSION of class `cls` may hold on this
+ * lane (D-9708): the smallest window among the models that carry its conversation, its own class model (`default`:
+ * `ANTHROPIC_MODEL`'s, `primaryModel`) and the subagent class's model, by the same per-model rule as the lane's.
+ * The lane's window (`contextWindowFor`) is the smallest over EVERY class model, so a lane whose Fable or Haiku
+ * model has a smaller window than its Opus model held every Opus session to that smaller window, and the renewal
+ * thresholds, which follow the window, fired early (measured on the fleet, 2026-12-14: 272k where the session's
+ * model promises 500k). A quick task's model (`ANTHROPIC_SMALL_FAST_MODEL`) is left out: it receives short prompts,
+ * never the conversation. Null when the class has no model, or no model of the session's has a known window.
+ */
+export function sessionWindowFor(registry, catalogue, windows, cls) {
+  const own = cls === 'default' ? primaryModel(registry) : slot(registry, cls);
+  if (own === null) return null;
+  const models = [own];
+  const sub = CLASSES.includes(registry.subagent) ? slot(registry, registry.subagent) : null;
+  if (sub !== null && sub !== own) models.push(sub);
+  const least = leastWindow(catalogue, windows, models);
+  return least === null ? null : least.tokens;
+}
+
+/**
+ * `(registry, catalogue, windows) => string` — `<lane>.classwindows.tsv` (D-9708): one line per `default` and each
+ * class in `CLASSES` order, `<class>\t<tokens>\t<settings fragment>`, the last two empty when the class has no
+ * window. The fragment is the JSON a spawn merges into its one `--settings` to give that session its own window;
+ * it is rendered HERE, by the model env block's one writer, so ccd copies it and never spells the key. ccd merges it
+ * only when it RAISES the window the lane's settings state, so a session never runs below the lane's rule.
+ */
+export function classWindowsTsv(registry, catalogue, windows) {
+  return `${['default', ...CLASSES].map((c) => {
+    const t = sessionWindowFor(registry, catalogue, windows, c);
+    if (t === null) return `${c}\t\t`;
+    return `${c}\t${t}\t${JSON.stringify({ env: { CLAUDE_CODE_MAX_CONTEXT_TOKENS: String(t) } })}`;
+  }).join('\n')}\n`;
 }
 
 /**

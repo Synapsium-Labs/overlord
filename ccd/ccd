@@ -20813,7 +20813,7 @@ _swap_target() {   # id cur home [force] [hrc] -> destination on stdout (asked, 
   # must not leave a trail (slice 1, fix round 2). `default` and no record are
   # the same thing here: today's walk, byte for byte — every rc-2/3/4 pin in the
   # pool suites holds by construction because nothing below runs without `cls`.
-  local cls src pass pcls unserv unmeas corg="" corgr="" bsame osame; local -A corgs=()
+  local cls src pass pcls unserv unmeas corg="" corgr="" bsame osame; local -A corgs=(); local curstay=""
   _route_peek_to cls "$id" class; [[ "$cls" == default ]] && cls=""   # D-4963: the out-var form, no subshell
   # D-8123: `CCD_CLASS_GATE_OFF=1` reads as "no class". Only the rescue arm of `_auto_swap_check` sets it, once, for a
   # hard-blocked session whose class window came back undecidable (rc 5): a stranded session is worse than one placed
@@ -21008,6 +21008,18 @@ _swap_target() {   # id cur home [force] [hrc] -> destination on stdout (asked, 
   for pass in 1 2; do
     pcls="$cls"; [[ "$pass" -eq 2 ]] && pcls=$(_class_below "$cls")
     unserv=0; unmeas=0; bsame=999; osame=999
+    # THE RUNG BELOW NEVER PING-PONGS (D-9703). The candidate loop skips `cur`, so a pass-2 answer always
+    # names ANOTHER lane, and that lane's next tick past SWAP_COOLDOWN names this one back: measured on a fleet, a session
+    # whose class no lane in its pool could serve was moved between two lanes 46 times in a day, every move a restart
+    # that killed the turn in flight. So an UNFORCED move at the rung below is taken only when `cur` cannot serve that
+    # rung itself. When it can, the session stays (below, after the loop), save one affinity return home when home
+    # is the rung's winner, so the row converges on home. A `cur` UNMEASURED at the rung decides nothing (rc 5): an
+    # unmeasured figure never relocates a healthy session. A forced call (a hard block, a wrong pool) is untouched.
+    if [[ "$pass" -eq 2 && -z "$force" ]] && _avail "$cur"; then
+      _class_gate "$cur" "$pcls" "$1"; src=$?
+      [[ "$src" -eq 2 ]] && return 5
+      [[ "$src" -eq 0 ]] && curstay=1
+    fi
     for cand in $(_pool_for "$id"); do
       [[ "$cand" == "$cur" || " ${SWAP_TARGET_SKIP:-} " == *" $cand "* ]] && continue
       # THE FILTER LIVES HERE, AFTER `_pool_for`, AND NEVER INSIDE `_default_pool`:
@@ -21232,6 +21244,10 @@ _swap_target() {   # id cur home [force] [hrc] -> destination on stdout (asked, 
   # name itself stays exactly what an rc-0 move would have carried. Nothing is
   # stamped here: this function writes nothing, and `_auto_swap_check` is what
   # turns rc 6 into the `degraded` stamp and the journal row.
+  if [[ -n "$curstay" && "$pass" -eq 2 ]]; then   # D-9703: cur serves the rung below — stay, or return home once
+    if [[ "$cur" != "$home" && -n "$best" && "$best" == "$home" ]]; then echo "$home"; _org_near_say "$home" "$bsame"; return 6; fi
+    return 0
+  fi
   if [[ -n "$best" ]]; then echo "$best"; _org_near_say "$best" "$bsame"
   elif [[ -n "$obest" ]]; then echo "$obest"; _org_near_say "$obest" "$osame"; else return 1; fi
   [[ "$pass" -eq 2 ]] && return 6
@@ -22582,6 +22598,16 @@ _auto_swap_check() {   # id — called each supervise tick. HOME-account affinit
   # is not a cosmetic relocation: staying means the banner inside the minute, and the move is the one the wake
   # meant. The gates that follow (`_swap_idle_gate`, `_affinity_cur_serves`, the box read, the slot) still apply.
   [[ "$woke" =~ ^[0-9]+$ && $(( now - woke )) -lt "$SWAP_COOLDOWN" ]] && _avail "$wrapper" && { _standdown_note "$id" woke; return 0; }
+  # TWO CODEX LANES KEEP A SERVING ROW WHERE IT IS (D-9718). Each Codex-backed lane keeps the model's reasoning in its
+  # own store (the bridge's per-lane `reasoning.sqlite`), so a move from one Codex lane to another drops the reasoning
+  # behind every earlier turn (measured 2026-12-14: 8-15% of lookups missed outright on each lane, and a session moved
+  # 46 times between two Codex lanes in a day). While `cur` still serves (`_affinity_cur_serves`: no hard block, no pool
+  # leave, `_avail`, the class gate), such a move is preference alone and stands down. A limit, a pool or a ceiling
+  # still moves the row, and a move between a Codex lane and any other lane is unchanged.
+  if _is_codex_backend "$wrapper" && _is_codex_backend "$target" \
+      && _affinity_cur_serves "$id" "$wrapper" "$aff_verb" "$hard_blocked"; then
+    _standdown_note "$id" codex-store; return 0
+  fi
   # Otherwise (returning home, or leaving at the rate ceiling): relocate only at a clean turn
   # boundary — never mid-turn or mid-subagent. The idle gate reads the live process status file;
   # pane heuristics alone miss running subagents (learned 2026-07-03).
@@ -28170,6 +28196,7 @@ _spawn_start() {   # id mode(new|resume) -> creates the tmux session, sets SPAWN
   _account_spawn_compose "$id" "$launchflags"; launchflags="$ACCOUNT_SPAWN_FLAGS"
   # THE FLEET PINS (D-8173), for EVERY row, LAST: the auto-continue, inbox and idle-compaction rulings merge into the one `--settings`.
   _fleet_spawn_compose "$id" "$launchflags"; launchflags="$FLEET_SPAWN_FLAGS"
+  _class_window_compose "$id" "$wrapper" "${rclass:-default}" "$launchflags"; launchflags="$CLASSWIN_SPAWN_FLAGS"   # D-9708: the session's own class window, raised only
   _profile_spawn_compose "$id" "$launchflags" || die "$id: launch profile refused, no pane started (swap.log names the step)"; launchflags="$PROFILE_SPAWN_FLAGS"; resenv="$resenv${PROFILE_SPAWN_ENV:+ $PROFILE_SPAWN_ENV}"
   _kit_spawn_compose "$id" "$wrapper" "$launchflags" || die "$id: kit refused, no pane started (swap.log names the step)"; launchflags="$KIT_SPAWN_FLAGS"   # the kit's pin and live arm (Kit W2, D-9193): a shadow pin composes nothing
   _advisor_spawn_compose "$id" "$launchflags"; launchflags="$ADVISOR_SPAWN_FLAGS"   # the coordinator advisor (D-8967), never fails
@@ -34394,11 +34421,10 @@ _provider_move_fits() {   # id cur cand -> rc 0 the session's context fits cand'
   # another provider has 200000, the smallest window a Claude model has (its `CLIENT_DEFAULT_CONTEXT_TOKENS`); any other lane has
   # no window anybody measured, and settings that cannot be read state nothing. The landing's first turn sends the whole
   # conversation and still needs room to answer, so it fits at nine tenths.
-  local p q uuid d t="" tok="" win="" now re='"CLAUDE_CODE_MAX_CONTEXT_TOKENS"[[:space:]]*:[[:space:]]*"?([0-9]{1,8})"?[[:space:]]*[,}]'
-  _lane_provider_to p "$2"; _lane_provider_to q "$3"; _cfg_dir_to d "$3"; _now_s_to now
+  local p q uuid d t="" tok="" win="" now re
+  _lane_provider_to p "$2"; _lane_provider_to q "$3"; _now_s_to now
   [[ "$q" == anthropic && "$p" != "$q" ]] && win=200000
-  if [[ -f "$d/settings.json" ]] && _file_read_to t "$d/settings.json"; then [[ "$t" =~ $re ]] && win="${BASH_REMATCH[1]}"
-  elif [[ -e "$d/settings.json" || -L "$d/settings.json" ]]; then win=""; fi
+  _lane_stated_window_to t "$3"; case $? in 0) win="$t" ;; 2) win="" ;; esac   # the one reader (ccd/lib/model-aliases.sh, D-9708)
   d="$REG/usage/$1.json"; re='"ctxTokens":([1-9][0-9]{0,8})[,}]'
   if _reg_read_to uuid "$1" uuid && [[ -n "$uuid" && -f "$d" && ! -L "$d" ]] && _file_read_to t "$d" && [[ "$t" == *"\"uuid\":\"$uuid\""* && "$t" =~ \"ts\":([0-9]{1,12})[,}] ]]; then
     (( now - 10#${BASH_REMATCH[1]} <= PROVFAIL_SPAN )) && [[ "$t" =~ $re ]] && tok="${BASH_REMATCH[1]}"
@@ -44153,7 +44179,8 @@ _ws_collect_token() {   # id -> the collector's token on stdout; rc 2, nothing p
       || return 2
     _ws_reclaim_fingerprint "mode=collect-moved" "id=$id" "dev=$_WS_WIT_DEV" "ino=$_WS_WIT_INO" "btime=$_WS_WIT_BTIME" \
       "run=$_WS_WIT_RUN" "at=$_WS_WIT_AT" "leafdev=$_WS_COLLECT_LDEV" "leafino=$_WS_COLLECT_LINO" \
-      "leafbtime=$_WS_COLLECT_LBTIME" "newestCtimeNs=$_WS_IDLE_NEWEST_NS" "entries=$_WS_IDLE_COUNT"
+      "leafbtime=$_WS_COLLECT_LBTIME" "newestCtimeNs=$_WS_IDLE_NEWEST_NS" "entries=$_WS_IDLE_COUNT" \
+      ${_WS_COLLECT_FSBORN:+"fsborn=$_WS_COLLECT_FSBORN"}
     return
   fi
   _ws_reclaim_fingerprint "mode=collect" "id=$id" "dev=$_WS_WIT_DEV" "ino=$_WS_WIT_INO" "btime=$_WS_WIT_BTIME" \
@@ -44342,7 +44369,7 @@ _ws_collect_reset() {   # -> every answer the collector's evaluation sets, clear
   _WS_COLLECT_PROBE=''; _WS_COLLECT_REG_WHY=''; _WS_COLLECT_PHASE=''; _WS_COLLECT_LEAF=''
   _WS_COLLECT_RECORD=''; _WS_COLLECT_SLOT=''; _WS_COLLECT_NEWEST_NS=''; _WS_COLLECT_ENTRIES=''
   _WS_COLLECT_IDLE_AT=''; _WS_COLLECT_FLOOR=''; _WS_COLLECT_ASIDE=''; _WS_COLLECT_DEVGONE=''
-  _WS_COLLECT_WITNESS=''; _WS_COLLECT_LDEV=''; _WS_COLLECT_LINO=''; _WS_COLLECT_LBTIME=''; _WS_COLLECT_NEWCLASS=''
+  _WS_COLLECT_WITNESS=''; _WS_COLLECT_LDEV=''; _WS_COLLECT_LINO=''; _WS_COLLECT_LBTIME=''; _WS_COLLECT_NEWCLASS=''; _WS_COLLECT_FSBORN=''
   _WS_COLLECT_RECORDS=()
   _WS_WIT_DEV=''; _WS_WIT_INO=''; _WS_WIT_BTIME=''; _WS_WIT_RUN=''; _WS_WIT_UID=''; _WS_WIT_AT=''
 }
@@ -44507,6 +44534,69 @@ _ws_collect_root_dev() {   # dev what -> 0 when the physical ~/.cc-tmp is on dev
 
 # @ccd-lib:devgone — a recorded device that is GONE from this box (D-8948): the block listing's seam (`_ws_collect_sysblock`), the decode (`_ws_collect_devmm`), the one owner of "gone" (`_ws_collect_dev_gone`) and the one composer the absence arms ask (`_ws_collect_absence_dev`) live in ccd/lib/disk-retention.sh
 
+WS_COLLECT_FSROOT_MARGIN_S=600   # M2b's clock-skew margin (D-9698): the file system's root must be born this much after the witnessed directory
+_WS_FSROOT_WHY=''; _WS_FSROOT_BTIME=''; _WS_FSROOT_AT=''
+_ws_collect_fsroot_born() {   # dev -> 0 with _WS_FSROOT_BTIME (the birth time, in seconds, of the root of the file
+  #                                 system this host mounts on device dev) and _WS_FSROOT_AT (where it is mounted); 1 when
+  #                                 no such root is proven (_WS_FSROOT_WHY); 2 when it could not be asked (_WS_FSROOT_WHY)
+  # M2b's one measurement (D-9698). The mount table (the one seam, `_ws_collect_mountinfo`) is read for a line of the
+  # device whose field 4, the root of the mount within its file system, is `/`, and that no later line mounts over
+  # (the same mount point listed after it). Its mount point, decoded from the kernel's octal escapes, must stat to the
+  # same device (`_plat_devino`), so the path read is the file system's root and not what covers it; its birth time is
+  # `_plat_btime`'s. The first such line answers. Reads only; the read of the table is bounded by WS_RECLAIM_WALK_S.
+  local dev="${1-}" mi tmp rc mp have bt py
+  local -a pts=()
+  _WS_FSROOT_WHY=''; _WS_FSROOT_BTIME=''; _WS_FSROOT_AT=''
+  [[ "$dev" =~ ^[1-9][0-9]{0,18}$ ]] || { _WS_FSROOT_WHY="the device $dev is no device number"; return 1; }
+  mi=$(_ws_collect_mountinfo) && [[ -n "$mi" ]] || { _WS_FSROOT_WHY="the mount table's seam names no mount table"; return 2; }
+  py='import os, re, sys
+mi, d = sys.argv[1], int(sys.argv[2])
+mm = b"%d:%d" % (os.major(d), os.minor(d))
+try:
+    with open(mi, "rb") as fh:
+        lines = fh.read().split(b"\n")
+except OSError:
+    sys.exit(3)
+if lines and lines[-1] == b"":
+    lines.pop()
+if not lines:
+    sys.exit(4)
+pts = []
+for ln in lines:
+    f = ln.split(b" ")
+    if b" - " not in ln or len(f) < 5 or not f[4].startswith(b"/"):
+        sys.exit(5)
+    pts.append((f[2], f[3], f[4]))
+dec = lambda b: re.sub(rb"\\([0-7]{3})", lambda m: bytes([int(m.group(1), 8)]), b)
+for i, (m, root, mp) in enumerate(pts):
+    if m == mm and root == b"/" and not any(p[2] == mp for p in pts[i + 1:]):
+        sys.stdout.buffer.write(dec(mp) + b"\0")'
+  tmp=$(_plat_mktemp) || { _WS_FSROOT_WHY="could not make a scratch file to read $mi"; return 2; }
+  _plat_timeout "$WS_RECLAIM_WALK_S" python3 -I -c "$py" "$mi" "$dev" </dev/null >"$tmp" 2>/dev/null; rc=$?
+  if (( rc != 0 )); then
+    rm -f "$tmp"
+    case "$rc" in
+      3) _WS_FSROOT_WHY="the mount table $mi could not be read" ;;
+      4) _WS_FSROOT_WHY="the mount table $mi has no line" ;;
+      5) _WS_FSROOT_WHY="the mount table $mi has a line that is no mount" ;;
+      124|137) _WS_FSROOT_WHY="the mount table $mi was not read within ${WS_RECLAIM_WALK_S}s" ;;
+      *) _WS_FSROOT_WHY="the mount table $mi could not be read (exit $rc)" ;;
+    esac
+    return 2
+  fi
+  mapfile -d '' -t pts < "$tmp"; rm -f "$tmp"
+  (( ${#pts[@]} > 0 )) || { _WS_FSROOT_WHY="no line of the mount table mounts the root of device $dev's file system where nothing covers it"; return 1; }
+  mp="${pts[0]}"
+  have=$(_plat_devino "$mp" 2>/dev/null) && [[ "$have" =~ ^[0-9]+:[0-9]+$ ]] \
+    || { _WS_FSROOT_WHY="the device of $mp, where device $dev's file system root is mounted, could not be read"; return 2; }
+  [[ "${have%%:*}" == "$dev" ]] \
+    || { _WS_FSROOT_WHY="$mp is on device ${have%%:*}, not device $dev, so what stands there is not that file system's root"; return 1; }
+  bt=$(_plat_btime "$mp" 2>/dev/null) && [[ "$bt" =~ ^[0-9]+$ ]] && (( 10#$bt > 0 )) \
+    || { _WS_FSROOT_WHY="the birth time of $mp, device $dev's file system root, could not be read"; return 2; }
+  _WS_FSROOT_BTIME="$bt"; _WS_FSROOT_AT="$mp"
+  return 0
+}
+
 _ws_collect_leaf_owned() { [[ -O "${1-}" ]]; }   # path -> 0 when this user owns it (M3's owner half): a seam a test can answer
 _WS_MOVED_HOST_WHY=''
 _ws_collect_moved_host() {   # id leaf -> 0 the leaf at the id is released BY PATH after a box move (_WS_COLLECT_LDEV,
@@ -44528,6 +44618,14 @@ _ws_collect_moved_host() {   # id leaf -> 0 the leaf at the id is released BY PA
   #       request to `_ws_reclaim_idwalk`); a table that cannot be read, is
   #       empty or holds a line that is no mount is unmeasured, never "not
   #       mounted";
+  #   M2b OR, the device mounted here (D-9698): a device NUMBER is no file
+  #       system's name, and two boxes on the same kind of device spell the
+  #       same one. The release then stands only when the root of the file
+  #       system this host mounts on it was born more than
+  #       WS_COLLECT_FSROOT_MARGIN_S after the witnessed directory
+  #       (`_ws_collect_fsroot_born`), so the directory cannot be on it.
+  #       Anything that does not prove it keeps M2's refusal, and the token
+  #       binds that birth time (`fsborn=`);
   #   M3  the leaf is a real directory at the id (an lstat, never followed),
   #       owned by this user;
   #   M4  it is on the device of the physical `~/.cc-tmp`, so it is no mount
@@ -44542,7 +44640,7 @@ _ws_collect_moved_host() {   # id leaf -> 0 the leaf at the id is released BY PA
   # this release again or refuses. NOTHING IS WRITTEN: the witness keeps its
   # one writer. Darwin keeps no mount table, so it asks nothing and answers 1.
   local id="${1-}" leaf="${2-}" mi have hbt rc ans
-  _WS_MOVED_HOST_WHY=''; _WS_COLLECT_LDEV=''; _WS_COLLECT_LINO=''; _WS_COLLECT_LBTIME=''
+  _WS_MOVED_HOST_WHY=''; _WS_COLLECT_LDEV=''; _WS_COLLECT_LINO=''; _WS_COLLECT_LBTIME=''; _WS_COLLECT_FSBORN=''
   [[ "$CCD_OS" != darwin ]] \
     || { _WS_MOVED_HOST_WHY="this box keeps no mount table, so a moved host is never told from a moved leaf"; return 1; }
   [[ "${_WS_WIT_DEV-}" =~ ^[1-9][0-9]{0,18}$ && "${_WS_WIT_BTIME-}" =~ ^[1-9][0-9]*$ ]] \
@@ -44559,7 +44657,23 @@ _ws_collect_moved_host() {   # id leaf -> 0 the leaf at the id is released BY PA
   case "$ans" in
     absent) : ;;
     anon) _WS_MOVED_HOST_WHY="the witness's device $_WS_WIT_DEV is of major 0, which no mount table has to list"; return 1 ;;
-    mounted) _WS_MOVED_HOST_WHY="this host mounts the witness's device $_WS_WIT_DEV, so the directory it names may stand here"; return 1 ;;
+    mounted)
+      # M2b (D-9698): a device NUMBER is no file system's name. Two boxes whose home sits on the same kind of device
+      # (an `md3`, a `nvme0n1p2`) spell the same `st_dev`, so after a box move this host can mount the witness's
+      # device number on ANOTHER file system. The directory the witness names may stand here only if that file system
+      # is at least as old as it: nothing on a file system is born before the file system. So the release stands when
+      # the root of the file system this host mounts on that device was born more than WS_COLLECT_FSROOT_MARGIN_S
+      # after the witnessed birth time. Anything that cannot prove it keeps today's answer, this refusal.
+      _ws_collect_fsroot_born "$_WS_WIT_DEV"; rc=$?
+      if (( rc != 0 )); then
+        _WS_MOVED_HOST_WHY="this host mounts the witness's device $_WS_WIT_DEV, so the directory it names may stand here ($_WS_FSROOT_WHY)"
+        return 1
+      fi
+      (( 10#$_WS_WIT_BTIME + WS_COLLECT_FSROOT_MARGIN_S < 10#$_WS_FSROOT_BTIME )) || {
+        _WS_MOVED_HOST_WHY="this host mounts the witness's device $_WS_WIT_DEV, so the directory it names may stand here (its file system's root $_WS_FSROOT_AT was born at $_WS_FSROOT_BTIME, not more than ${WS_COLLECT_FSROOT_MARGIN_S}s after the witnessed $_WS_WIT_BTIME)"
+        return 1
+      }
+      _WS_COLLECT_FSBORN="$_WS_FSROOT_BTIME" ;;
     *) _WS_MOVED_HOST_WHY="whether this host has device $_WS_WIT_DEV could not be read from $mi (${ans#un })"; return 2 ;;
   esac
   have=$(_plat_devino "$leaf" 2>/dev/null) && [[ "$have" =~ ^[0-9]+:[0-9]+$ ]] \

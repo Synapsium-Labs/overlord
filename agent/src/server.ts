@@ -772,7 +772,9 @@ async function handleReq(ws: WebSocket, req: AgentReq, ctx: ConnCtx, verbCache: 
       // D-9334: the test slots' queue beside them, on BOTH forms (additive: an older agent omits it, which the server
       // reads as `agent-older`). `null` when the slot directory cannot be read, and a throw is `null` too: the PSI and the
       // size never wait on it, and it never fails the op.
-      const sessions = measureSessions(ctx.pressureSeams);
+      // D-9702: the session scopes' own stall rides the same one walk (`scopes`, `null` when the slice cannot be read); it is
+      // sent with the PSI only, because it says where a stall the PSI measured sits.
+      const { scopes, ...sessions } = measureSessions(ctx.pressureSeams, ctx.cfg.home);
       let testQueue: ReturnType<typeof measureTestQueue>;
       try { testQueue = measureTestQueue(ctx.cfg.home); } catch { testQueue = null; }
       let psi: PressureOpReply;
@@ -780,7 +782,7 @@ async function handleReq(ws: WebSocket, req: AgentReq, ctx: ConnCtx, verbCache: 
         send(ws, ok(req.id, { machine: sessions.machine, testQueue } satisfies PressureOpSizeOnly));
         return;
       }
-      send(ws, ok(req.id, { ...psi, ...sessions, testQueue }));
+      send(ws, ok(req.id, { ...psi, ...sessions, testQueue, scopes }));
       return;
     }
     case 'backup': {

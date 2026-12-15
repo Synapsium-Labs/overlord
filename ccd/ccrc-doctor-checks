@@ -7926,7 +7926,7 @@ _check_codex() {
             _svc_is_active _svc_status_hint \
             _codex_usage_enabled _codex_usage_enabled_ids _codex_usage_timer _codex_usage_foreign _codex_usage_wants _codex_usage_flat_foreign \
             _plat_mtime; do
-    if ! declare -F "$fn" >/dev/null 2>&1 || [ -z "${BOX_TREE_DIR:-}" ] || [ -z "${CODEX_TIERS:-}" ]; then
+    if ! declare -F "$fn" >/dev/null 2>&1 || [ -z "${BOX_TREE_DIR:-}" ] || [ -z "${CODEX_TIERS:-}" ] || [ -z "${CODEX_REQUEST_MARKERS:-}" ]; then
       _dr_fail codex "ccrc's own Codex lane library is not loaded ($fn, BOX_TREE_DIR or CODEX_TIERS is missing), so no lane on this box was measured" \
         "this is a bug in ccrc, not a fact about your box — _check_codex calls the _codex_* library declared in ccrc itself, and this check table was sourced by something that is not ccrc"
       return 1
@@ -8034,6 +8034,7 @@ _check_codex() {
       _dr_codex_usage "$id"
       DRX_OK+=("$id ($DRX_LANE_WORDS; $DRX_TIER_WORDS${DR_CODEX_USAGE_NOTE:+; $DR_CODEX_USAGE_NOTE})")
     done
+    _dr_cx_marker_drift ${lanes[@]+"${lanes[@]}"}
   fi
   local left_reads
   for n in ${left[@]+"${left[@]}"}; do
@@ -8301,6 +8302,35 @@ _fix_codex() {
 _dr_cx_find()   { DRX_CLASS+=("$1"); DRX_WHAT+=("$2"); DRX_FIX+=("$3"); }
 _dr_cx_fail()   { _dr_cx_find FAIL "$1" "$2"; }
 _dr_cx_warn()   { _dr_cx_find WARN "$1" "$2"; }
+
+# D-9717: the bridge's request markers (`CODEX_REQUEST_MARKERS`) compared across the Codex lanes. Each is an
+# existence-only file an operator touches by hand, so one lane can silently run without what another has: measured
+# 2026-12-14, one lane had lacked the all-turns reasoning and Fast-mode markers for a month, losing the model's earlier
+# reasoning at every new turn and answering about half as fast. One WARN per marker that some lanes carry and others
+# lack, naming both sides. A lane directory that cannot be read is said as such, never read as lacking a marker.
+_dr_cx_marker_drift() {   # <lane id>... (at least two to compare)
+  [ "$#" -ge 2 ] || return 0
+  local m id dir have lack unread=''
+  for id in "$@"; do
+    dir="$(_codex_lane_dir "$id")"
+    { [ -d "$dir" ] && [ -r "$dir" ] && [ -x "$dir" ]; } || unread="${unread:+$unread, }$id"
+  done
+  if [ -n "$unread" ]; then
+    _dr_cx_warn "the bridge's request markers could not be compared across the Codex lanes: the lane directory of $unread cannot be listed — unmeasured, never read as a lane lacking them" \
+      "make each lane directory one this user can read and search (ccrc creates them 0700), then re-run doctor"
+    return 0
+  fi
+  for m in $CODEX_REQUEST_MARKERS; do
+    have=''; lack=''
+    for id in "$@"; do
+      dir="$(_codex_lane_dir "$id")"
+      if [ -e "$dir/$m" ] || [ -L "$dir/$m" ]; then have="${have:+$have, }$id"; else lack="${lack:+$lack, }$id"; fi
+    done
+    [ -n "$have" ] && [ -n "$lack" ] || continue
+    _dr_cx_warn "the Codex lanes' request markers differ: $m is set on $have and not on $lack, so the same model is asked differently on each — a lane-wide setting drifted, not a fact about one session" \
+      "if every Codex lane should send it: touch $(_codex_lane_dir '')<lane>/$m for each of $lack; if none should: remove it from $have. No ccrc code writes these markers; the bridge reads them at each request"
+  done
+}
 _dr_cx_member() { local x="$1" y; shift; for y in "$@"; do [ "$y" = "$x" ] && return 0; done; return 1; }
 _dr_cx_join()   { local sep="$1" out="" x; shift; for x in "$@"; do out+="${out:+$sep}$x"; done; printf '%s' "$out"; }
 

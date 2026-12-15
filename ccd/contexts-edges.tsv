@@ -50,6 +50,7 @@ _ci_held_wait -> _reg_get
 _ci_held_wait -> _reg_set
 _ci_resume_follow -> _reg_get
 _ci_resume_follow -> _reg_set
+_class_window_compose -> _lane_stated_window_to
 _compact_no_turns -> _reg_get
 _compact_note -> _reg_get
 _compact_note -> _reg_set
@@ -448,7 +449,6 @@ _ws_unsupervise -> _lc_done
 _ws_unsupervise -> _lc_surface_norm
 _ws_unsupervise -> _reg_set
 cmd_account_pane -> _tmux_at
-cmd_account_pane -> _tmux_new_session
 cmd_attach -> _alive
 cmd_attach -> _id
 cmd_attach -> cmd_ensure

@@ -15462,6 +15462,12 @@ _models_box_sub() {   # <subcommand> [args…]
 # three.
 CODEX_TIERS="litellm shim bridge"
 
+# The bridge's request markers (D-8622, D-8632), the names of `ccd/codexbridge/backend.py`'s `MARKERS` in its order
+# (held equal by ccrc-doctor-codex-markers.test.ts): existence-only files in a lane directory that no ccrc code writes,
+# each adding one field native Codex sends. Doctor compares them across Codex lanes (D-9717).
+# shellcheck disable=SC2034  # read by ccd/ccrc-doctor-checks (`_dr_cx_marker_drift`), which ccrc sources
+CODEX_REQUEST_MARKERS="bridge-reasoning-all-turns bridge-verbosity bridge-turn-state bridge-service-tier-fast"
+
 # The lane's own mode's tiers, in start order, on stdout, rc 0; rc 2 with
 # nothing printed for any other word (the empty one included): never a default.
 _codex_mode_tiers() {   # <mode>

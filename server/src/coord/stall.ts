@@ -1739,6 +1739,12 @@ export function stallSelfMail(input: StallSessionInput, subject: string): StallM
   return newestMail(input.mail, (m) => m.fromId === STALL_SENDER && m.toId === input.sessionId && m.subject === subject);
 }
 
+/** The time of the newest watch notice (`stall:`, `stall-check:` and the self-wake classes) addressed to this session, or
+ *  null: the unattended lane's reading of "the watch last spoke to the coordinator" (unattended work U1-3). */
+export function stallSelfNoticeAt(input: StallSessionInput): number | null {
+  return newestMail(input.mail, (m) => m.toId === input.sessionId && isWatchNotice(m))?.at ?? null;
+}
+
 /** Is a rung-1 self-mail done? For a run worker: `rungDoneAt` over its run's notices, with shadow accounting. For a
  *  run-less session: its mail row, found by the exact subject that the store's run-less dedupe
  *  (`hasMailWithSubject`) keys on. A run-less shadow rung records nothing, so it is never done here, and the lane

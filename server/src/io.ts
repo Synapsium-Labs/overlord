@@ -16,7 +16,7 @@ import { makeModelsSpawn, modelsEnv, runModelsOp } from '../../agent/src/modelso
 import type { ModelClass } from '../../shared/models.js';
 import type { OverlordHistoryRequest } from '../../shared/overlordHistory.js';
 import type { OverlordHistoryAsked } from './coord/overlordHistory.js';
-import { readHostMachine, type HostMachineReading, type HostPsi } from '../../shared/pressure.js';
+import { readHostMachine, readScopeStalls, type HostMachineReading, type HostPsi, type ScopeStallReading } from '../../shared/pressure.js';
 import { isReadFromRange, LANE_STATE_DIR_NAME, laneStateOpenHolds } from '../../shared/agent-protocol.js';
 
 /** Why a read couldn't produce content — and, since `MeasuredStat` below,
@@ -357,9 +357,12 @@ export type MeasuredBackup =
  *  D-9334: `testQueue` is the test slots' queue exactly as the answerer sent it: CARRIED, never read here (an adapter
  *  keeps every distinction it receives, and the one reader is L0's `readTestQueue`, called by `pressure.ts#testQueueAfter`).
  *  The KEY is present when the answer carried the field (its value may be `null`, a failed read) and absent when it did
- *  not: an older agent, or a failed ask. It rides both members, because the agent's size-only reply carries it too. */
+ *  not: an older agent, or a failed ask. It rides both members, because the agent's size-only reply carries it too.
+ *
+ *  D-9702: `scopes` is the session scopes' own stall as its one reader (`readScopeStalls`) answered it, kept with its reason;
+ *  it rides the PSI member only, because it says where a stall the PSI measured sits. Absent is a double from before it. */
 export type MeasuredPressure =
-  | { ok: true; psi: HostPsi; headroomBytes?: number | null; machine?: HostMachineReading; testQueue?: unknown }
+  | { ok: true; psi: HostPsi; headroomBytes?: number | null; machine?: HostMachineReading; testQueue?: unknown; scopes?: ScopeStallReading }
   | { ok: false; reason: 'unsupported' | 'unanswered'; machine?: HostMachineReading; testQueue?: unknown };
 
 /** Read byte range [start, end) of `file` (createReadStream `end` is inclusive). */
@@ -386,10 +389,11 @@ const failureFor = (err: unknown): ReadFailure =>
  *  agent's own readers, and the test slots' queue under `home`. A box with no PSI is `unsupported`, carrying the size and
  *  the queue too. Never throws (`measureSessions` and `measureTestQueue` answer `null` for what they cannot read). */
 function localPressure(home: string): MeasuredPressure {
-  const sessions = measureSessions();
+  const sessions = measureSessions({}, home);
   const machine = readHostMachine({ machine: sessions.machine });
   const testQueue = measureTestQueue(home);
-  try { return { ok: true, psi: measurePressure(), headroomBytes: sessions.headroomBytes, machine, testQueue }; } catch { return { ok: false, reason: 'unsupported', machine, testQueue }; }
+  const scopes = readScopeStalls({ scopes: sessions.scopes });
+  try { return { ok: true, psi: measurePressure(), headroomBytes: sessions.headroomBytes, machine, testQueue, scopes }; } catch { return { ok: false, reason: 'unsupported', machine, testQueue }; }
 }
 
 /** node:fs implementation preserving today's exact behavior. */

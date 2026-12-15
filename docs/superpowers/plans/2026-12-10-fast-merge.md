@@ -133,22 +133,22 @@ Files: `.github/workflows/ci.yml`, `.github/ci/select.mjs`, `.github/ci/verdict.
 `server/test/ci-select-cli.test.ts`, `ci-pipeline.test.ts`, `ci-verdict.test.ts`, `ci-main-artifact.test.ts`,
 `ci-merge-queue.test.ts`, `oss-metadata.test.ts`.
 
-- [ ] **3.1 The trigger.** Add `push: branches: [main]` with `paths-ignore: ['docs/**', '*.md']` to `ci.yml`.
+- [x] **3.1 The trigger.** Add `push: branches: [main]` with `paths-ignore: ['docs/**', '*.md']` to `ci.yml`.
   `ci-pipeline.test.ts` pins that this pair equals `release-main.yml`'s today. PR 6 moves the authority here.
-- [ ] **3.2 The mode.** `decideMode({ event: 'push' })` returns `{ tests: 'full', trace: 'none', skip: false, verify: true }`.
+- [x] **3.2 The mode.** `decideMode({ event: 'push' })` returns `{ tests: 'full', trace: 'none', skip: false, verify: true }`.
   `refresh` is reached only by its cron and by `inputMode`. The `select` job gains a `verify` output. The macOS call,
   `storybook-a11y` and `trace-shard` skip on `verify`. Red-first: the old `push → refresh` row in `ci-select-cli` turns red
   and is rewritten. The new row reads `push → verify`.
-- [ ] **3.3 Concurrency.** The group expression gains `github.event_name == 'push' && 'verify-main'` before the
+- [x] **3.3 Concurrency.** The group expression gains `github.event_name == 'push' && 'verify-main'` before the
   fallthrough, with `cancel-in-progress` unchanged (pull requests only). Pin: a `push` never shares a group with the
   queue, the refresh or a dispatch.
-- [ ] **3.4 `post-merge verify`.** A summary job that needs `select`, `server`, `server-shard`, `server-typecheck`,
+- [x] **3.4 `post-merge verify`.** A summary job that needs `select`, `server`, `server-shard`, `server-typecheck`,
   `test`, `pwa`, `build-pwa`, `node-floor` and `browser-pwa` (not the perf legs, not `macos`). `if: always() &&
   needs.select.outputs.verify == 'true'`. It has a script-free first step that can only add red, then `node
   .github/ci/verdict.mjs verify`. `verdict.mjs` gains the `verify` arm, which refuses any skipped, failed or cancelled leg.
   Red-first: a `RESULTS` fixture with a skipped `browser-pwa` reds `verify`. The job uploads `verify-report`
   (`{ head, base, failedFiles }`), merged from the shards' retry outputs.
-- [ ] **3.5 The verified head.** `main-artifact.mjs` adds `VERIFY_JOB = 'post-merge verify'` (the one spelling), and these
+- [x] **3.5 The verified head.** `main-artifact.mjs` adds `VERIFY_JOB = 'post-merge verify'` (the one spelling), and these
   pure exports: `isTrustedVerifyRun(run, repoId)` (`ci.yml`, a `push` on `main`, this repository, head repository the
   same), `isVerifyJobGreen(job)`, and `lastVerified({ runs, jobsByRun, isAncestor, head })`. It adds the subcommands
   `verified --sha` (`found=true|false`; any failure prints nothing and exits 1) and `last-verified --head`
@@ -164,7 +164,7 @@ Files: `.github/workflows/culprit.yml` (new), `.github/ci/culprit.mjs` (new), `s
 `server/test/ci-culprit-workflow.test.ts` (new), `oss-metadata.test.ts` (adds `culprit.yml` to the timeout census and the
 no-secrets census).
 
-- [ ] **4.1 `culprit.mjs`**, pure exports:
+- [x] **4.1 `culprit.mjs`**, pure exports:
   - `batchCommits({ lastVerified, head, firstParents })`: the ordered list, capped at 8 a round.
   - `culpritVerdict({ parentGreen, answers })`: one of `culprit`, `flake`, `pre-existing`, `ambiguous` or `held`, with the
     file groups (every row of spec §7.2).
@@ -173,7 +173,7 @@ no-secrets census).
 
   Red-first: one test per table row. The decisive one: a file that fails at the parent is `pre-existing` and never
   `culprit`, which is red when that check is removed.
-- [ ] **4.2 `culprit.yml`.** It triggers on `workflow_run: { workflows: [ci], types: [completed] }`. Its top-level
+- [x] **4.2 `culprit.yml`.** It triggers on `workflow_run: { workflows: [ci], types: [completed] }`. Its top-level
   `permissions: contents: read`, and every job has `timeout-minutes`. The jobs:
   - `triage` (hosted, plus `actions: read`). Its job `if:` requires the triggering run's event to be `push`, its
     `head_branch` to be `main` and its repository id to be this one. Its step checks `verified --sha` gives `found=false`
@@ -563,3 +563,19 @@ pull request red until each placeholder is replaced.
 - **D-9688** (`spot-warm-runner`): the operator's ruling of 2026-12-14 keeps ONE warm runner on weekdays
   from 08:00 to 19:00 Europe/London, about 23 USD a month, where ruling 6 kept none; every other hour still scales to
   zero. The same ruling makes every manual step code but the ones that hold a credential (spec §14, ruling 7).
+- **D-9696** (`verify-skips-install-proof`): PR 3's verify run skips `install-e2e`, which the plan does not name
+  because the install proof landed after it (effortless install wave 11). The proof has macOS legs of its own, and the
+  daily run and the stable gate already carry it, so running it on every merge would cost macOS minutes for no new
+  evidence. `full-suite` skips the verify run too, since it would read those two skips as red legs.
+- **D-9697** (`verify-report-server-only`): plan 3.4's `verify-report` is "merged from the shards' retry outputs". It
+  names the server files only: the culprit's bisect (plan 4.2) runs the server suite with `vitest.select.config.ts`,
+  and only the server shards keep per-file results (`times-*`) beside their retry records (`flakes-server-shard-*`). A
+  red pwa or browser leg still turns the verdict red; it names no file for the bisect.
+- **D-9699** (`culprit-range-held`): a batch longer than 8 commits is sampled at 8 evenly spaced commits, so a round can
+  only narrow the break to the commits between two samples. Spec §7.2's table has no row for that. PR 4, which only
+  reports, marks such a group `held` ("a range of n commits ending here; another round narrows it") and leaves the next
+  round to a person or a later pull request, never naming a culprit it did not isolate.
+- **D-9700** (`culprit-revert-by-subject`): spec §7.2 holds a culprit that is a revert, read from its `Revert "…"`
+  subject or the `auto-revert` label. PR 4 reads the subject from git only: the label is created by PR 5's revert job,
+  which adds the label check with the API read it needs.
+

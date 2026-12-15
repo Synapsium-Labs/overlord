@@ -59,10 +59,14 @@
 #                       bypass actor's direct merge (`gh pr merge --admin`):
 #                       the required checks it needs are the fast run's, so it
 #                       lands only what that run tested (README, "CI").
-#   push to main        nothing: no ci.yml run, and since 2026-11-02 no macOS
-#                       run either (macos.yml); the daily run below is where
-#                       the macOS legs run, off the merge path (operator
-#                       rulings 2026-10-28 and 2026-11-02).
+#   push to main        verify   — the post-merge verify run (fast-merge plan
+#                       PR 3, shadow): the full Linux suite on the merged
+#                       head, no trace, judged by `post-merge verify`. Its own
+#                       concurrency group coalesces pending pushes. No macOS
+#                       legs (macos.yml stays off the push since 2026-11-02),
+#                       no storybook-a11y, no install proof (D-9696) and no
+#                       full-suite; nothing reads its verdict yet. A push of
+#                       docs only, or a root `*.md`, starts no run.
 #   schedule (3-hourly) refresh  — re-trace the tests every merge since the
 #                       last refresh affected and update the map. No test legs.
 #                       Not a push trigger: a refresh per merge held 8-15 runner
@@ -136,10 +140,15 @@ on:
   # does not listen for `merge_group` never reports them — the entry waits out
   # the queue's timeout and is removed. This trigger is on `main` BEFORE the
   # operator turns the queue on (the spec's rollout step 1). A queue run runs
-  # the full suite (the mode table above). There is no `push`
-  # trigger, so the queue's own `gh-readonly-queue/main/*` branches start no
+  # the full suite (the mode table above). The `push` trigger names `main`
+  # alone, so the queue's own `gh-readonly-queue/main/*` branches start no
   # second run.
   merge_group:
+  # A merge to main: the post-merge verify run (fast-merge plan 3.1). Its paths-ignore is release-main.yml's,
+  # held equal by ci-pipeline.test.ts, so every merge that releases is verified (PR 6 gates the release on it).
+  push:
+    branches: [main]
+    paths-ignore: ['docs/**', '*.md']
   # Two schedules. The daily one is the full run; the three-hourly one is the
   # map refresh (D-6769; every three hours since D-7747). A refresh run is told
   # apart by `github.event.schedule` being exactly the refresh cron, in every
@@ -226,7 +235,7 @@ env:
 # the other's pending run. No other trigger has the input, so their groups keep
 # their names.
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.event_name == 'merge_group' && format('queue-{0}', github.run_id) || (github.event.schedule == '23 */3 * * *' || inputs.mode == 'refresh') && 'refresh' || format('{0}-{1}-{2}{3}', inputs.mode || 'full', github.event_name, github.ref_name, inputs.workers && format('-w{0}', inputs.workers) || '') }}
+  group: ci-${{ github.workflow }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.event_name == 'merge_group' && format('queue-{0}', github.run_id) || github.event_name == 'push' && !inputs.mode && 'verify-main' || (github.event.schedule == '23 */3 * * *' || inputs.mode == 'refresh') && 'refresh' || format('{0}-{1}-{2}{3}', inputs.mode || 'full', github.event_name, github.ref_name, inputs.workers && format('-w{0}', inputs.workers) || '') }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -280,6 +289,7 @@ jobs:
       actions: read
     outputs:
       tests: ${{ steps.select.outputs.tests }}
+      verify: ${{ steps.select.outputs.verify }}
       trace: ${{ steps.select.outputs.trace }}
       shadow: ${{ steps.select.outputs.shadow }}
       count: ${{ steps.select.outputs.count }}
@@ -1448,7 +1458,7 @@ jobs:
     # And not on a docs-only follow-up push (D-8396): select's answer, so the job
     # waits on select; a failed select skips this advisory job, which gates nothing.
     needs: select
-    if: github.event_name != 'merge_group' && !(github.event.schedule == '23 */3 * * *' || inputs.mode == 'refresh' || inputs.mode == 'rebuild') && needs.select.outputs.docs_followup != 'true'
+    if: github.event_name != 'merge_group' && !(github.event.schedule == '23 */3 * * *' || inputs.mode == 'refresh' || inputs.mode == 'rebuild') && needs.select.outputs.docs_followup != 'true' && needs.select.outputs.verify != 'true'
     steps:
       # No token left behind: at this checkout major the token sits in a file
       # under the runner's temp directory only for the checkout's own fetch,
@@ -1538,7 +1548,7 @@ jobs:
   # as deliberate; the daily run and a call run it as before.
   macos:
     needs: select
-    if: github.event_name != 'merge_group' && github.event_name != 'pull_request' && needs.select.outputs.macos_off != 'true' && needs.select.outputs.macos_count != '0' && (needs.select.outputs.tests == 'selected' || needs.select.outputs.tests == 'full')
+    if: github.event_name != 'merge_group' && github.event_name != 'pull_request' && needs.select.outputs.verify != 'true' && needs.select.outputs.macos_off != 'true' && needs.select.outputs.macos_count != '0' && (needs.select.outputs.tests == 'selected' || needs.select.outputs.tests == 'full')
     permissions:
       contents: read
       actions: read
@@ -1567,7 +1577,8 @@ jobs:
   # it. No `permissions:` block: the called jobs ask for `contents: read` alone, which the workflow's own grant states.
   install-e2e:
     needs: select
-    if: github.event_name != 'merge_group' && github.event_name != 'pull_request' && needs.select.outputs.tests == 'full'
+    # Not on a post-merge verify run (D-9696): the daily run and the stable gate carry the install proof.
+    if: github.event_name != 'merge_group' && github.event_name != 'pull_request' && needs.select.outputs.verify != 'true' && needs.select.outputs.tests == 'full'
     uses: ./.github/workflows/install-e2e.yml
     with:
       macos: ${{ needs.select.outputs.macos_off != 'true' }}
@@ -2027,7 +2038,7 @@ jobs:
   trace-shard:
     name: trace ${{ matrix.shard }}/${{ matrix.total }}
     needs: [select, deps]
-    if: ${{ !cancelled() && needs.select.outputs.trace != 'none' && needs.select.outputs.trace_count != '0' }}
+    if: ${{ !cancelled() && needs.select.outputs.verify != 'true' && needs.select.outputs.trace != 'none' && needs.select.outputs.trace_count != '0' }}
     runs-on: ubuntu-24.04
     # Tracing costs 1.7-4.3x wall-clock (measured on the fleet box). A refresh
     # is BOUNDED (planTraceBatch, .github/ci/shards.mjs): select plans at most
@@ -2319,7 +2330,9 @@ jobs:
     # run that fell back to `full` would read that skip as a red leg (landing-
     # order stage 2; amendment 2026-10-15). Neither is ever the stable gate's
     # evidence: main-artifact.mjs trusts no merge_group or pull_request run.
-    if: always() && github.event_name != 'merge_group' && github.event_name != 'pull_request' && needs.select.outputs.tests == 'full'
+    # Nor on a post-merge verify run, whose own job is `post-merge verify` below: it skips the macOS call and the install
+    # proof, which full-suite would read as red legs.
+    if: always() && github.event_name != 'merge_group' && github.event_name != 'pull_request' && needs.select.outputs.verify != 'true' && needs.select.outputs.tests == 'full'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
@@ -2353,3 +2366,59 @@ jobs:
         run: |
           node .github/ci/verdict.mjs full
           echo "verdict=green" >> "$GITHUB_OUTPUT"
+
+  post-merge-verify:
+    # Fast-merge plan 3.4 (shadow until PR 4 and PR 6 read it): the verdict of a post-merge verify run, a push to main
+    # with no mode (select's `verify`). Its name is main-artifact.mjs's VERIFY_JOB, the evidence `verified` and
+    # `last-verified` look for. It needs every Linux leg and judges each: not the perf legs, not the macOS call and not
+    # the install proof, which a verify run skips (D-9696). Its report names the server files the run left red, for the
+    # culprit finder (D-9697: the server suite only).
+    name: post-merge verify
+    needs: [select, server, server-shard, server-typecheck, test, pwa, build-pwa, node-floor, browser-pwa]
+    if: always() && needs.select.outputs.verify == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      # Script-free, and can only ADD red: any leg that did not succeed fails this job before verdict.mjs is checked
+      # out. Nothing is skipped on purpose in a verify run.
+      - name: Refuse any leg that did not succeed (no script involved)
+        if: contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') || contains(needs.*.result, 'skipped')
+        run: exit 1
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+      - name: Verdict
+        env:
+          RESULTS: select=${{ needs.select.result }} server=${{ needs.server.result }} server-shard=${{ needs.server-shard.result }} server-typecheck=${{ needs.server-typecheck.result }} test=${{ needs.test.result }} pwa=${{ needs.pwa.result }} build-pwa=${{ needs.build-pwa.result }} node-floor=${{ needs.node-floor.result }} browser-pwa=${{ needs.browser-pwa.result }}
+        run: node .github/ci/verdict.mjs verify
+      # The report runs whatever the verdict said: a red run is the one the culprit finder reads.
+      - name: Fetch the server shards' times
+        if: ${{ !cancelled() }}
+        uses: actions/download-artifact@v8
+        with:
+          pattern: times-*
+          path: ${{ runner.temp }}/verify/times
+      - name: Fetch the server shards' flakes
+        if: ${{ !cancelled() }}
+        uses: actions/download-artifact@v8
+        with:
+          pattern: flakes-server-shard-*
+          path: ${{ runner.temp }}/verify/flakes
+      - name: Write the report
+        if: ${{ !cancelled() }}
+        env:
+          TIMES_DIR: ${{ runner.temp }}/verify/times
+          FLAKES_DIR: ${{ runner.temp }}/verify/flakes
+          OUT: ${{ runner.temp }}/verify/report/verify-report.json
+          HEAD_SHA: ${{ github.sha }}
+          BASE_SHA: ${{ github.event.before }}
+        run: node .github/ci/verdict.mjs verify-report
+      - name: Keep the report
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: verify-report
+          path: ${{ runner.temp }}/verify/report/verify-report.json
+          if-no-files-found: error
+          retention-days: 14
