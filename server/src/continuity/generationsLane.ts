@@ -148,7 +148,9 @@ export type GenerationsCoord = Pick<CoordStore, 'startsSince' | 'startsOf' | 'li
   | 'raiseItem'
   // Plan M2-3: the start scope record's writes and the wake's gather (spec §10.4, §11.4 and §13)
   | 'activeBoundProgrammesOf' | 'stepWordsAt' | 'firstMoveSince' | 'noteStartScope' | 'startScopeOf' | 'newestCompactionScopeAt'
-  | 'outcomeBefore' | 'startById' | 'hasNotice' | 'currentAsksFor' | 'handoverBefore'>;
+  | 'outcomeBefore' | 'startById' | 'hasNotice' | 'currentAsksFor' | 'handoverBefore'
+  // Review 6023 F4: the wake's queued hold reads the outstanding deliveries, whose state test is in the query
+  | 'outstandingMailFor'>;
 
 /** What the registry says of one row at the pass: its current conversation (null: unreadable), its account and its child
  *  mark. */
@@ -930,23 +932,37 @@ export function wakeFactsOf(deps: ScopeDeps, g: GenRow, r: GenReadings | undefin
   const asks = currentFor(coord, [id], 'ask');
   const rowHold = idleNudgeRowHold({ disabled: idleNudgeDisabled(names), durable: true, unmeasured: !asks.ok, lifecycle: 'running',
     archived: false, status: 'idle', dialogPending: false, askSummary: null, ask: asks.ok ? asks.asks.get(id)?.state ?? null : null });
+  // Review 6023 F5: a move or mail read that fails answers `unmeasured`, which `wakeOwed` holds on with that detail, rather than
+  // throwing the whole wake away; the failure is logged with its reason.
+  const unmeasured = (what: string, e: unknown): 'unmeasured' => {
+    deps.log(`ccrc-server: generations: ${id}'s wake read ${what} as unmeasured: ${errText(e)}`);
+    return 'unmeasured';
+  };
   const programmes: WakeProgramme[] = [];
   for (const b of coord.activeBoundProgrammesOf()) {
     if (b.coordinator !== id) continue;
     const ready = readyListOf(id, b.program, now);
     const scope = coord.startScopeOf(id, b.program, key.startKind, key.at);
+    let moved: WakeProgramme['moved'];
+    try {
+      moved = scope !== null && coord.firstMoveSince({ session: id, program: b.program, from: t.from, until: null, scope: scope.scope }) !== null;
+    } catch (e) { moved = unmeasured(`${b.program}'s moves`, e); }
     programmes.push({
       ready: ready.kind === 'read' ? { kind: 'read', steps: ready.ready.length, unsequenced: ready.counts.unsequenced } : { kind: ready.kind },
       standing: openUnsuspendedCountOf(coord.stepWordsAt([b.program], now)),
-      moved: scope !== null && coord.firstMoveSince({ session: id, program: b.program, from: t.from, until: null, scope: scope.scope }) !== null,
+      moved,
     });
   }
+  // Review 6023 F4: the outstanding deliveries only (the state test in the query), so a queued one older than the newest
+  // `CARD_MAIL_MAX` of the history still holds; the queued filter runs over outstanding rows alone.
+  let queued: WakeFacts['queued'];
+  try { queued = coord.outstandingMailFor(id, CARD_MAIL_MAX).some((m) => m.state === 'queued'); } catch (e) { queued = unmeasured('its deliveries', e); }
   const resumeIn = (h: ReturnType<GenerationsCoord['handoverOf']>): boolean => h.ok && h.handover !== null && (h.handover.note.resume ?? '') !== '';
   const notes = coord.liveNotes(g.identity);
   return {
     live: true, idle: r?.drain,
     nudgeHold: rowHold ?? (operatorTyped ? 'operator-typed' : null),
-    queued: coord.mailForRecipient(id, CARD_MAIL_MAX).some((m) => m.state === 'queued'),
+    queued,
     programmes,
     block: { resume: resumeIn(coord.handoverOf(g.id)) || resumeIn(coord.handoverBefore(g.identity, g.id)),
       thread: notes.ok && notes.notes.some((n) => n.kind === 'thread') },
