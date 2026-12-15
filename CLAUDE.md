@@ -871,11 +871,12 @@ while sign-in is dark) consults no box token and is session-gated when armed. Al
   and `DELETE /api/flows/:id`, wave 2's `PUT /api/flows/default` (the flow new programmes pin), and wave 3a's
   `GET /api/flows/:id/programmes` (the programmes on a flow and where each one is, derived from their runs on the read and
   masked by the one answer hook), and Kit wave 17's `POST /api/flows/:id/programmes/:slug/move` (the operator's Move to vN: a
-  preview, then the move itself), are session-gated when
-  armed and consult no box token: a session never writes a flow or moves a programme. The four reads ask no account gate, but each of the six
+  preview, then the move itself), and Kit wave 18's `PUT /api/flows/templates/hidden` (hide or show a template in the Flows
+  list: one hidden list per installation, changing no flow or programme), are session-gated when
+  armed and consult no box token: a session never writes a flow or moves a programme. The four reads ask no account gate, but each of the seven
   writes asks it first (Kit wave 15), so every write refuses `auth-off` while sign-in is dark and `unauthenticated` without
   a session. Publish, setting the default to a flow and applying a move take the step-up, Publish by the Kit ledger's carried constraint, the
-  default by D-9305 and the move because it changes which version's prompts a running programme is sent; a move's preview, a new flow, a draft, a delete and clearing the default take none. Applying a move mails the programme's bound coordinator one notice of where it now stands (no step prompt). All ten register from
+  default by D-9305 and the move because it changes which version's prompts a running programme is sent; a move's preview, a new flow, a draft, a delete, clearing the default and hiding or showing a template take none. Applying a move mails the programme's bound coordinator one notice of where it now stands (no step prompt). All eleven register from
   `server/src/flows/routes.ts`, which the census checks against `FLOW_DOORS` in both directions, outside the
   coordination-write counts.
   Comments on a document section (native Docs reader SC1 to SC3, spec 2026-11-30 §6 to §10) have two sets of doors.
