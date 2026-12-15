@@ -5751,6 +5751,19 @@ export const MIGRATIONS: readonly string[] = [
   `,
 
   // ── 179: user_version 178 -> 179 ──────────────────────────────────────────
+  // Coordinator unattended work, U4-1 (spec 2026-12-12 §3.3, §12.2): `coordinator_calls.ticketKey`, the one ticket of its
+  // programme's plan a block names, so that ticket alone waits while the block lives (NULL for every other call, and for every
+  // row written before). Writer: `coordCallsStore.ts#insertCall` alone, which names its columns. ONE COLUMN: an older build
+  // opening a file at this `user_version` takes `db.ts` rule 3 (it warns, reads as-is and migrates nothing); its INSERT names
+  // its own columns, so its rows read NULL, and it reads a block that names a ticket as a programme block. The slot is
+  // POSITIONAL (main may be ahead): whoever lands later renumbers; RE-MEASURE before merge (it must print 178 before this entry
+  // is counted):
+  //     git show origin/main:server/src/coord/schema.ts | grep -c '^  // ── [0-9]*: user_version'
+  `
+  ALTER TABLE coordinator_calls ADD COLUMN ticketKey TEXT;
+  `,
+
+  // ── 180: user_version 179 -> 180 ──────────────────────────────────────────
   // Kit wave 17, Move to vN (plan `docs/superpowers/plans/2026-12-15-kit-flows-move-vn.md`, Decision 1, D-9752): the flow
   // pin's history. `programs.flowId`/`flowVersion` stay the programme's FIRST pin, written once by its creator (entry 147);
   // each operator move appends one row here, and the current pin is the newest row's `toVersion`, else the first pin

@@ -172,6 +172,7 @@ describe('the corpora no longer invoke curl', () => {
       'asks.answer',
       'asks.list',
       'asks.release',
+      'calls.record',
       'claims.release',
       'claims.take',
       'items.withdraw',

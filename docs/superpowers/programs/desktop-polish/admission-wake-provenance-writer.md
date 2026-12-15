@@ -14,7 +14,7 @@ does not reopen the Programme Mail reader.
   candidate's (`admissionCandidateMatches`, a compare-and-set of that one row; section 4a says why it is not a SQL clause). A
   candidate that went stale in either is `run-gone` before the duplicate check, so the duplicate arm can no longer stamp on a
   stale identity. No second read.
-- **A new table, migration slot 177** in `server/src/coord/schema.ts`: `admission_wake_mail (mailId INTEGER PRIMARY KEY
+- **A new table, migration slot 178** (177 when this note was written; section 4b says why it moved twice) in `server/src/coord/schema.ts`: `admission_wake_mail (mailId INTEGER PRIMARY KEY
   REFERENCES mail(id), runId INTEGER NOT NULL REFERENCES runs(id), program TEXT NOT NULL, eventId INTEGER NOT NULL)`. One table, no
   seed row, no CHECK. An older build opening a file at this version takes `db.ts` rule 3 and never names it. Its banner carries the
   positional-slot note (slot 175 was Kit wave 16's, 176 the start scope record's) and the re-measure command, which must print 176
@@ -107,6 +107,11 @@ coordinator unattended work M2-3) while this round ran. The conflict probe answe
 merge, and the entry moved up to 177. The `coord-db` pins read 177 with a `MIGRATIONS[176]` line after the start scope record's;
 each of the four rewind chains drops `admission_wake_mail` first and then `coord_start_scopes`, and the `limit-samples-store` pin
 is `- 52` ("fifty-two"). Kit wave 17's worker and the coordinator unattended work U4 worker take the next slots after this one.
+
+Then `main` took 177 as well (#5047), and the pull request left the merge queue on the conflict. The worker merged `main` again
+(`419d0b28`) and the entry moved to **178**: the `coord-db` pins read 178, each rewind chain drops `admission_wake_mail` first,
+and the `limit-samples-store` pin is `- 53`. That head is the one that landed (`1ebc849a`, 2026-12-15). The figures in
+sections 2 to 4a were measured at earlier heads; the ledger's entry for wave 247 records the corrections from review 6044.
 
 ## 5. Departures from the brief (none from the plan)
 

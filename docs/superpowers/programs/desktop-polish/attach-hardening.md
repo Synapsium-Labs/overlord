@@ -113,7 +113,7 @@ Each mutant applied alone, the named case run, the file restored byte for byte (
 | private store | main's `writeB64` body | both agent mode cases |
 | one limit definition | a `MAX_UPLOAD_BYTES = 12 * 1024 * 1024` binding back in the upload route | "the server imports both limits from shared/api.ts and binds no value of its own" |
 | one limit definition (review 6013 F2) | the four-file limit inline in the prompt route, `raw.length > 4` | "the upload and prompt routes compare against the shared limits, never a number of their own" |
-| one limit definition | the upload route's check as `12 << 20`, `12582912` or `12 * 1024 * 1024`, each alone | the same case |
+| one limit definition | the upload route's check as `12 << 20`, `12582912` or `12 * 1024 * 1024`, each alone, written inline in the comparison (as a bound initialiser only `12 * 1024 * 1024` is caught: review 6021, corrected in the ledger) | the same case |
 | one limit definition | the upload route compares against another imported constant, so `CLIP_MAX_BYTES` is imported but unused | the same case ("the upload route reads CLIP_MAX_BYTES") |
 | agent read cap (review 6013 F1) | `MAX_READ_B64_BYTES = 11 * 1024 * 1024` | "the agent can read back a clip of the largest size the server stores" |
 | F1 registration | the third branch's registration never taken | the six F1 cases (`Makefile`, `shot`, `photo.`, `x.t~t`, a 13-letter extension, a nameless paste) and "an undecodable declared picture with no usable extension, over the limit, is refused and its Retry sends nothing" |

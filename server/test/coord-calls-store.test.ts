@@ -57,7 +57,7 @@ describe('the migration', () => {
     ]);
     const cols = (db.prepare('PRAGMA table_info(coordinator_calls)').all() as unknown as { name: string }[]).map((c) => c.name);
     expect(cols).toEqual(['id', 'program', 'runId', 'madeBy', 'class', 'question', 'options', 'chosen', 'why', 'reversible',
-      'wakeOn', 'expiresAt', 'at', 'seenAt', 'overturnedAt', 'overturnNote', 'wokenAt', 'build']);
+      'wakeOn', 'expiresAt', 'at', 'seenAt', 'overturnedAt', 'overturnNote', 'wokenAt', 'build', 'ticketKey']);   // `ticketKey`: entry 179, U4-1
     db.close();
   });
 });
@@ -73,7 +73,7 @@ describe('insertCall and the readers', () => {
     expect(s.callById(id)).toEqual({
       id, program: 'prog-a', runId, madeBy: 'coord-1', class: 'big', question: 'Which store?', options: ['sqlite', 'postgres'],
       chosen: 'sqlite', why: 'one box', reversible: true, wakeOn: null, expiresAt: null, at: NOW, seenAt: null,
-      overturnedAt: null, overturnNote: null, wokenAt: null, build: 'b-1',
+      overturnedAt: null, overturnNote: null, wokenAt: null, build: 'b-1', ticketKey: null,
     });
     s.insertCall('prog-a', 'coord-1', routine(), null, NOW + 1);
     expect(s.callsForRun(runId).map((r) => r.id)).toEqual([id]);

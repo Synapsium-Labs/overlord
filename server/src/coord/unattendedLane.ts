@@ -29,7 +29,7 @@ import { currentFor } from './questions.js';
 import { actsOnClaimant } from './rundefs.js';
 import { stallMarkView, stallSelfNoticeAt, type StallArming, type StallInput, type StallRunRow, type StallSessionInput, type TurnMarkRead } from './stall.js';
 import {
-  episodeSteps, readinessOf, suspensionsOf, turnFactOf, unattendedDigest, unattendedRung,
+  blockScopeOf, episodeSteps, readinessOf, suspensionsOf, turnFactOf, unattendedDigest, unattendedRung,
   type DigestMail, type DueRung, type EpisodeStep, type Fact, type Measured, type Readiness, type RunFacts,
   type RungFacts, type TicketFacts, type UnattendedCap, type UnattendedContext, type UnattendedFacts, type UnattendedRun,
 } from './unattended.js';
@@ -153,12 +153,15 @@ export function ticketFactsOf(
   const base = { program, pause, state, blockedTickets: new Set<string>() };
   const none = (why: string): TicketFacts => ({ ...base, plan: { kind: 'unmeasured', why }, ticketIds: new Map() });
   if (plan === undefined) return none(NO_PLAN_STORE);
+  // A live block that names a ticket defers that ticket alone (U4-1); a read that throws leaves the plan unmeasured.
+  let blockedTickets: ReadonlySet<string>;
+  try { blockedTickets = blockScopeOf(coord.liveProgrammeBlocksOf(program, now)).tickets; } catch { return none('liveProgrammeBlocksOf'); }
   try {
     const view: PlanView = readPlanView(plan, coord, program);
     const facts = workMapFactsOf(plan, coord, program, view, now, verdicts, warn);
     if (!facts.ok) return none(facts.unreadable);
     const ticketIds = new Map(plan.planOf(program).epics.flatMap((e) => e.tickets.map((t) => [t.key, t.id] as const)));
-    return { ...base, plan: { kind: 'read', view, work: workMapOf(facts.input) }, ticketIds };
+    return { ...base, blockedTickets, plan: { kind: 'read', view, work: workMapOf(facts.input) }, ticketIds };
   } catch (err) {
     warn(`ccrc-server: the unattended lane could not read the plan of ${program} (${err instanceof Error ? err.message : String(err)})`);
     return none('plan');
@@ -232,7 +235,7 @@ function factsOf(
     fail('runs');
   }
   let blocks: Measured<boolean>;
-  try { blocks = { kind: 'read', value: store.liveProgrammeBlocksOf(program, now).length > 0 }; } catch { blocks = { kind: 'unmeasured', why: 'liveProgrammeBlocksOf' }; }
+  try { blocks = { kind: 'read', value: blockScopeOf(store.liveProgrammeBlocksOf(program, now)).programme }; } catch { blocks = { kind: 'unmeasured', why: 'liveProgrammeBlocksOf' }; }
   let renewing = false;
   if (!reads.generations.ok) fail(reads.generations.what);
   else if (coordinator !== null) {

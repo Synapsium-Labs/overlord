@@ -666,6 +666,21 @@ describe('episodeSteps: the ends', () => {
     expect(ends(s)).toEqual([`not-ready:${cls}`]);
     expect(keeps(s)).toEqual([]);
   });
+  it('a live block that names t1 ends the open episode on t1 exactly not-ready:deferred and touches no other ticket (U4-1, Table 5)', () => {
+    const epics = [ep('e1', [tk('t1'), tk('t2')])];
+    const phases = [ph('p1', [tref('t1'), tref('t2')])];
+    const r = readinessOf(ufacts({ epics, phases, blocked: ['t1'] }), NOW);
+    if (r.kind !== 'read') throw new Error('expected a read reading');
+    expect([r.ready.map((s) => s.ticketKey), r.notReady.get('t1')]).toEqual([['t2'], 'deferred']);
+    const s = steps([row(), row({ ticketId: 2, ticketKey: 't2' })], r);
+    const endRows = s.flatMap((x) => (x.kind === 'end' ? [{ ticketId: x.key.ticketId, endedBy: x.endedBy }] : []));
+    expect(endRows).toEqual([{ ticketId: 1, endedBy: 'not-ready:deferred' }]);
+    expect(keeps(s).map((k) => k.key.ticketId)).toEqual([2]);
+    expect(opens(s)).toEqual([]);
+    const lapsed = readinessOf(ufacts({ epics, phases }), NOW);
+    if (lapsed.kind !== 'read') throw new Error('expected a read reading');
+    expect(opens(steps([], lapsed)).map((o) => o.ticketKey)).toEqual(['t1', 't2']);
+  });
   it('a ticket the plan no longer lists ends not-ready:not-candidate', () => {
     expect(ends(steps([row()], readOf({ ready: [] })))).toEqual(['not-ready:not-candidate']);
   });
