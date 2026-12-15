@@ -392,6 +392,14 @@ describe('POST flow-outcome: a PR-state gate is measured by the server (Kit wave
     expect(rows(b)).toEqual([]);
   });
 
+  it('a prOf that throws is a 503 unavailable carrying its message, never a 500, and writes nothing', async () => {
+    const b = await bare({ session: 'lane-w', pr: 'throw' });
+    const res = await report(b);
+    expect(res.statusCode, res.body).toBe(503);
+    expect(res.json()).toMatchObject({ ok: false, error: 'unavailable', detail: 'boom' });
+    expect(rows(b)).toEqual([]);
+  });
+
   it('a report that is not into a PR-state gate never calls prOf', async () => {
     const b = await bare({ session: 'lane-w', pr: { kind: 'measured', phase: 'merged', number: 40 } });
     const res = await report(b, { block: 'build', outcome: 'done' });

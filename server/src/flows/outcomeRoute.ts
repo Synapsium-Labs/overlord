@@ -110,7 +110,16 @@ export function registerFlowOutcomeRoute(app: FastifyInstance, deps: FlowOutcome
       facts = read.value;
       const run = currentWorkRun(facts.works);
       const sessionId = run === null ? null : facts.works.find((w) => w.id === run.id)?.sessionId ?? null;
-      pr = sessionId === null ? { kind: 'no-run' } : await deps.prOf(sessionId);
+      if (sessionId === null) pr = { kind: 'no-run' };
+      else {
+        // A throw is the read failing, never a 500: it answers `unavailable` like an unreadable registry.
+        try { pr = await deps.prOf(sessionId); } catch (err) {
+          pr = { kind: 'unreadable', detail: err instanceof Error ? err.message : String(err) };
+        }
+      }
+      // The facts were read before the await and may be stale after it: the entry below reads them again, with no await
+      // between that read and the write.
+      facts = null;
     }
     const v = decideOutcome(doc, pin !== null, body, { 'programme.slug': slug }, pr);
     if (!v.ok) return refuseRoute(reply, v.refusal, { detail: v.detail });

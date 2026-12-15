@@ -369,10 +369,12 @@ describe('POST flow-outcome with the flows engine (Kit wave 15, B3)', () => {
 describe('POST flow-outcome into an approval gate (Kit wave 16, Decision 2)', () => {
   const tpl = findTemplate('ccrc')!.doc;
   const SRC = 'brainstorm';
-  async function bare(live: boolean, withBound = true): Promise<{ app: FastifyInstance; coord: CoordStore; bound: number[] }> {
+  async function bare(live: boolean, withBound = true, slowPr = false): Promise<{ app: FastifyInstance; coord: CoordStore; bound: number[] }> {
     const home = mkTmp('ccrc-flow-raise-');
     const coord = new CoordStore(openCoordDb(path.join(home, '.ccrc', 'coord.db')));
     const doc = structuredClone(tpl);
+    // slowPr: the PR-state gate leads into the approval gate, and its PR read yields to the event loop before it answers.
+    if (slowPr) doc.edges.find((e) => e.from === 'merged' && e.outcome === 'merged')!.to = 'spec-approved';
     const flowId = coord.createFlow(doc, { template: 'ccrc', version: 1 }, 1);
     coord.publishFlow(flowId, doc, 2);
     coord.setDefaultFlow(flowId);
@@ -383,7 +385,10 @@ describe('POST flow-outcome into an approval gate (Kit wave 16, Decision 2)', ()
     const bound: number[] = [];
     const a = Fastify();
     registerFlowOutcomeRoute(a, { coord, requireMailToken: () => true, requireAttribution: async () => true, now: () => 5, prefixFor: () => 'P',
-      prOf: async () => ({ kind: 'no-run' }),
+      prOf: async () => {
+        if (slowPr) await new Promise((res) => setTimeout(res, 50));
+        return { kind: 'measured' as const, phase: 'merged' as const, number: 7 };
+      },
       // A silent bound row (the same shape the ask tests use): the write is real, only the push service is absent.
       ...(withBound ? { itemBound: () => (id: number) => {
         bound.push(id);
@@ -448,6 +453,17 @@ describe('POST flow-outcome into an approval gate (Kit wave 16, Decision 2)', ()
     expect(res.json()).toMatchObject({ ok: true, entered: 'shadow' });
     expect(items(r.coord)).toHaveLength(0);
     expect(r.bound).toEqual([]);
+  });
+
+  it('two reports with different keys interleaved across a slow PR read raise ONE item; the second is held open-item', async () => {
+    const r = await bare(true, true, true);
+    const [a, b] = await Promise.all([say(r.app, { block: 'merged', outcome: 'merged', key: 'ka' }), say(r.app, { block: 'merged', outcome: 'merged', key: 'kb' })]);
+    expect([a.statusCode, b.statusCode], `${a.body} ${b.body}`).toEqual([200, 200]);
+    expect(items(r.coord)).toHaveLength(1);
+    const id = items(r.coord)[0]!.id;
+    const entered = [a.json().entered, b.json().entered].sort();
+    expect(entered).toEqual([`held open-item ${id}`, `raised approval item ${id}`].sort());
+    expect(r.bound).toEqual([id]);
   });
 
   it('a throw in the item insert answers 503 and leaves no row and no item', async () => {

@@ -116,3 +116,16 @@ describe('tickWithMail’s flow write', () => {
     expect(s.itemById(id2)?.state).toBe('open');
   });
 });
+
+describe('a raise write for a gate with an item still waiting (D-9713 in the one writer)', () => {
+  it('records the row held `open-item <id>`, raises nothing, and links no item', () => {
+    const s = mk();
+    const first = s.recordFlowEntry(row(), { kind: 'raise', item: item() });
+    if (first.kind !== 'written') throw new Error('first raise not written');
+    const itemId = (s.db.prepare('SELECT id FROM operator_items').get() as { id: number }).id;
+    const second = s.recordFlowEntry(row({ clientKey: 'k2' }), { kind: 'raise', item: item() });
+    expect(second).toMatchObject({ kind: 'written', entered: `held open-item ${itemId}` });
+    expect(count(s, 'operator_items')).toBe(1);
+    expect(s.db.prepare('SELECT entry, gateItemId FROM flow_outcomes WHERE clientKey = ?').get('k2')).toEqual({ entry: `held open-item ${itemId}`, gateItemId: null });
+  });
+});

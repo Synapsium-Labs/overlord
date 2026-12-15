@@ -273,8 +273,19 @@ export function recordFlowEntryInTx(db: DatabaseSync, mail: FlowEntryMailPort, r
       subject: entry.subject, body: entry.body }).mailId;
     entered = enteredSent(entry.role, entry.toId, mailId);
   } else if (entry.kind === 'raise') {
-    gateItemId = raiseItemCheckedInTx(db, entry.item, row.at, 'ccrc', reach);
-    entered = enteredRaised(gateItemId);
+    // D-9713 in the one writer: a gate with an item still waiting raises no second one, whatever facts the caller decided on
+    // (two reports can interleave across an await); the row is recorded held, in this same transaction.
+    const states = OPEN_ITEM_STATES.map((st) => `'${st}'`).join(', ');
+    const open = db.prepare(
+      `SELECT o.gateItemId AS itemId FROM flow_outcomes o JOIN operator_items i ON i.id = o.gateItemId
+       WHERE o.program = ? AND o.nextBlock = ? AND o.gateItemId IS NOT NULL AND i.state IN (${states}) ORDER BY o.gateItemId LIMIT 1`)
+      .get(row.program, row.nextBlock) as { itemId: number } | undefined;
+    if (open !== undefined) {
+      entered = `held open-item ${open.itemId}`;
+    } else {
+      gateItemId = raiseItemCheckedInTx(db, entry.item, row.at, 'ccrc', reach);
+      entered = enteredRaised(gateItemId);
+    }
   } else {
     entered = entry.entered;
   }
