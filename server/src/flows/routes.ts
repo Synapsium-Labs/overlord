@@ -104,7 +104,7 @@ export function registerFlowsRoutes(app: FastifyInstance, opts: FlowsRouteOpts):
         ...(o === null ? {} : { lastOutcome: { blockId: o.blockId, blockTitle: flowBlockTitleOf(docOf(o.version), o.blockId),
           outcome: o.outcome, nextBlock: o.nextBlock, wouldSend: o.wouldSend, at: o.at, entered: o.entry,
           by: o.byId === 'operator' ? 'operator' as const : 'coordinator' as const,
-          ...(o.priorNextBlock === null ? {} : { prior: { nextBlock: o.priorNextBlock } }) } }) });
+          ...(o.prior === null ? {} : { prior: { nextBlock: o.prior.nextBlock, at: o.prior.at } }) } }) });
     }
     return { programmes };
   });
@@ -113,7 +113,8 @@ export function registerFlowsRoutes(app: FastifyInstance, opts: FlowsRouteOpts):
   // `{from, to, apply: true, current, block?}` moves the programme. Every read comes first, in the order the plan names, then
   // `move.ts#decideMove` decides once and the write is the store's one (`recordFlowMove`, whose own re-checks answer
   // `superseded` and `held`). Nothing awaits between the reads and the write, so the facts the decision read are the facts
-  // the write re-checks in one turn of the loop.
+  // the write re-checks in one turn of the loop. For an apply that makes `decideMove`'s comparison of the fresh preview with
+  // the one the operator saw (`flowMoveSeenOf`) the comparison the write is made under, with no await between.
   app.post('/api/flows/:id/programmes/:slug/move', async (req, reply) => {
     if (!opts.gate(req, reply, { cap: null, stepUp: false }).pass) return reply;
     if (opts.coord === undefined) return refuseRoute(reply, 'unavailable');
@@ -140,9 +141,9 @@ export function registerFlowsRoutes(app: FastifyInstance, opts: FlowsRouteOpts):
       if (!programmes.ok) return unavailable(programmes.detail);
       const row = programmes.value.find((q) => q.slug === slug);
       const published = flow.value.versions.map((v) => v.version);
-      // Both documents are read before `decideMove`, so a corrupt or unreadable document answers before an ended programme.
-      // Both documents first (they are cheap), then one decision. A document is read only where one exists to read: with no
-      // pin, or a `to` that is not published, `decideMove` refuses before it reads the preview.
+      // Both documents are read before `decideMove`, so a corrupt or unreadable document answers before an ended programme
+      // (they are cheap). A document is read only where one exists to read: with no pin, or a `to` that is not published,
+      // `decideMove` refuses before it reads the preview.
       const docOf = (version: number): { doc: FlowDoc } | { refusal: 'unavailable' | 'conflict'; detail: string } | { missing: true } => {
         const read = coord.readFlowVersion(id, version);
         if (!read.ok) return { refusal: 'unavailable', detail: read.detail };

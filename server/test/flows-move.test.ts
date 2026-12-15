@@ -1,6 +1,6 @@
 // Kit wave 17 Task 3: the move's pure deciders, one case per rule (plan 2026-12-15-kit-flows-move-vn, Decisions 3 to 6).
 import { describe, expect, it } from 'vitest';
-import { skeletonFlowDoc, type FlowBlock, type FlowDoc, type FlowMovePreview, type FlowPosition } from '../../shared/flows.js';
+import { flowMoveSeenOf, skeletonFlowDoc, type FlowBlock, type FlowDoc, type FlowMovePreview, type FlowPosition } from '../../shared/flows.js';
 import { decideMoveBody } from '../src/flows/doors.js';
 import {
   currentFlowBlockOf, decideMove, flowMoveNoticeOf, flowMovePreviewOf, ledBlockOf, type MoveBody,
@@ -100,8 +100,10 @@ describe('decideMove', () => {
   const maps = mk({ kind: 'maps', blockId: 'lint', title: 'Lint' });
   const pick = mk({ kind: 'pick', options: opts });
   const run = mk({ kind: 'run', position: pos('build') }, { blockId: 'build', title: 'Build', source: 'run' });
-  const apply = (over: Partial<Extract<MoveBody, { apply: true }>> = {}): MoveBody =>
-    ({ apply: true, from: 1, to: 3, current: 'lint', block: null, ...over });
+  // An apply body carries the four facts of the preview it confirms, derived and never hand-written.
+  const applyOf = (p: FlowMovePreview, over: Partial<Extract<MoveBody, { apply: true }>> = {}): MoveBody =>
+    ({ apply: true, from: 1, to: 3, ...flowMoveSeenOf(p), block: null, ...over });
+  const apply = (over: Partial<Extract<MoveBody, { apply: true }>> = {}): MoveBody => applyOf(maps, over);
   const ask = (over: Partial<Parameters<typeof decideMove>[0]> = {}) => decideMove({
     pinVersion: 1, programmeState: 'active', published: [1, 2, 3], body: apply(), preview: maps, openGateItem: null, ...over,
   });
@@ -129,28 +131,51 @@ describe('decideMove', () => {
   });
   it('current not the preview current', () => {
     expect(refused(ask({ body: apply({ current: 'other' }) }))).toEqual({
-      refusal: 'superseded', detail: 'the programme moved on since the preview: it is now at lint' });
-    expect(refused(ask({ body: apply({ current: 'x' }), preview: mk({ kind: 'run', position: pos(null) }, null) }))?.detail)
-      .toBe('the programme moved on since the preview: it is now at no step');
+      refusal: 'superseded', detail: 'the programme moved on since the preview: it is now at lint, as a coordinator report says' });
+    const none = mk({ kind: 'run', position: pos(null) }, null);
+    expect(refused(ask({ body: applyOf(maps, { current: 'x' }), preview: none }))?.detail)
+      .toBe('the programme moved on since the preview: it is now at no step, as its runs say');
+  });
+  // Review 6058 F1: the apply is bound to all four facts the preview showed, not the step id alone.
+  describe('an apply is bound to the preview (F1)', () => {
+    // A programme on non-protocol block `lint` read from its runs; then a report names `lint`: same id, a different preview.
+    const runsAtLint = mk({ kind: 'run', position: pos('lint') }, { blockId: 'lint', title: 'Lint', source: 'run' });
+    it('(a) the newer version keeps the step: a report now places it, the mapping is maps, the answer is superseded', () => {
+      expect(refused(ask({ preview: maps, body: applyOf(runsAtLint) }))).toMatchObject({ refusal: 'superseded' });
+    });
+    it('(b) the newer version lacks the step: the fresh mapping is pick, and the answer is superseded, not a bad-request', () => {
+      expect(refused(ask({ preview: pick, body: applyOf(runsAtLint) }))).toMatchObject({ refusal: 'superseded' });
+    });
+    it.each([
+      ['current', { current: 'other' }],
+      ['source', { source: 'run' as const }],
+      ['mapping', { mapping: 'run' as const }],
+      ['target', { target: 'elsewhere' }],
+    ])('only %s differs: superseded', (_f, over) => {
+      expect(refused(ask({ body: apply(over) }))).toMatchObject({ refusal: 'superseded' });
+    });
+    it('the same four facts pass', () => {
+      expect(ask({ body: applyOf(maps) })).toEqual({ ok: true, toBlock: 'lint', picked: false });
+    });
   });
   it('a pick without block, and a block N lacks', () => {
-    expect(refused(ask({ preview: pick }))).toEqual({
+    expect(refused(ask({ preview: pick, body: applyOf(pick) }))).toEqual({
       refusal: 'bad-request', detail: 'block: version 3 has no step lint; pick one of its steps' });
-    expect(refused(ask({ preview: pick, body: apply({ block: 'zzz' }) }))).toEqual({
+    expect(refused(ask({ preview: pick, body: applyOf(pick, { block: 'zzz' }) }))).toEqual({
       refusal: 'bad-request', detail: 'block: version 3 has no step zzz' });
   });
   it('a block on a mapped or run mapping', () => {
     const detail = 'block: only when version 3 lacks the current step';
     expect(refused(ask({ body: apply({ block: 'a' }) }))).toEqual({ refusal: 'bad-request', detail });
-    expect(refused(ask({ preview: run, body: apply({ current: 'build', block: 'a' }) }))).toEqual({ refusal: 'bad-request', detail });
+    expect(refused(ask({ preview: run, body: applyOf(run, { block: 'a' }) }))).toEqual({ refusal: 'bad-request', detail });
   });
   it('passes for each mapping kind', () => {
     expect(ask()).toEqual({ ok: true, toBlock: 'lint', picked: false });
-    expect(ask({ preview: pick, body: apply({ block: 'b' }) })).toEqual({ ok: true, toBlock: 'b', picked: true });
+    expect(ask({ preview: pick, body: applyOf(pick, { block: 'b' }) })).toEqual({ ok: true, toBlock: 'b', picked: true });
     // A run mapping records no block: the runs decide, so the next move reads them again.
-    expect(ask({ preview: run, body: apply({ current: 'build' }) })).toEqual({ ok: true, toBlock: null, picked: false });
-    expect(ask({ preview: mk({ kind: 'run', position: pos(null) }, null), body: apply({ current: null }) }))
-      .toEqual({ ok: true, toBlock: null, picked: false });
+    expect(ask({ preview: run, body: applyOf(run) })).toEqual({ ok: true, toBlock: null, picked: false });
+    const none = mk({ kind: 'run', position: pos(null) }, null);
+    expect(ask({ preview: none, body: applyOf(none) })).toEqual({ ok: true, toBlock: null, picked: false });
   });
   it('a preview that passes steps 1 to 6 answers the pass shape, with no pick yet', () => {
     const body: MoveBody = { apply: false, from: 1, to: 3 };
@@ -181,8 +206,8 @@ describe('decideMove', () => {
       refusal: 'conflict', detail: 'item 7 waits on the approval gate gate of version 1: answer or dismiss it, then move' });
   });
   it('order 7 before 8: a current mismatch wins over a pick without block (apply)', () => {
-    expect(refused(ask({ preview: pick, body: apply({ current: 'other' }) }))).toEqual({
-      refusal: 'superseded', detail: 'the programme moved on since the preview: it is now at lint' });
+    expect(refused(ask({ preview: pick, body: applyOf(pick, { current: 'other' }) }))).toEqual({
+      refusal: 'superseded', detail: 'the programme moved on since the preview: it is now at lint, as a coordinator report says' });
   });
 });
 
@@ -238,19 +263,33 @@ describe('decideMoveBody', () => {
       expect(decideMoveBody({ from: 1, to: 2, apply: a, current: null })).toEqual({ ok: false, refusal: 'bad-request', detail: 'apply: only true' });
     }
   });
+  const seen = { source: 'report', mapping: 'maps', target: 'a' };
   it('an apply body needs current: a step id or null', () => {
-    expect(decideMoveBody({ from: 1, to: 2, apply: true })).toMatchObject({ ok: false, refusal: 'bad-request' });
-    expect(decideMoveBody({ from: 1, to: 2, apply: true, current: '' })).toMatchObject({ ok: false });
-    expect(decideMoveBody({ from: 1, to: 2, apply: true, current: 'x'.repeat(201) })).toMatchObject({ ok: false });
-    expect(decideMoveBody({ from: 1, to: 2, apply: true, current: null }))
-      .toEqual({ ok: true, apply: true, from: 1, to: 2, current: null, block: null });
-    expect(decideMoveBody({ from: 1, to: 2, apply: true, current: 'a', block: 'b' }))
-      .toEqual({ ok: true, apply: true, from: 1, to: 2, current: 'a', block: 'b' });
-    expect(decideMoveBody({ from: 1, to: 2, apply: true, current: 'a', block: null })).toMatchObject({ block: null });
+    expect(decideMoveBody({ from: 1, to: 2, apply: true, ...seen })).toMatchObject({ ok: false, refusal: 'bad-request' });
+    expect(decideMoveBody({ from: 1, to: 2, apply: true, ...seen, current: '' })).toMatchObject({ ok: false });
+    expect(decideMoveBody({ from: 1, to: 2, apply: true, ...seen, current: 'x'.repeat(201) })).toMatchObject({ ok: false });
+    expect(decideMoveBody({ from: 1, to: 2, apply: true, current: null, source: null, mapping: 'run', target: null }))
+      .toEqual({ ok: true, apply: true, from: 1, to: 2, current: null, source: null, mapping: 'run', target: null, block: null });
+    expect(decideMoveBody({ from: 1, to: 2, apply: true, ...seen, current: 'a', block: 'b' }))
+      .toEqual({ ok: true, apply: true, from: 1, to: 2, current: 'a', source: 'report', mapping: 'maps', target: 'a', block: 'b' });
+    expect(decideMoveBody({ from: 1, to: 2, apply: true, ...seen, current: 'a', block: null })).toMatchObject({ block: null });
+  });
+  it('an apply body carries source, mapping and target: each missing or wrong is a bad request that names it (F1)', () => {
+    const ok = { from: 1, to: 2, apply: true, current: 'a', ...seen };
+    expect(decideMoveBody(ok)).toMatchObject({ ok: true });
+    for (const [field, values] of [['source', [undefined, 'x', 1]], ['mapping', [undefined, 'x', null]], ['target', [undefined, '', 3, 'x'.repeat(201)]]] as const) {
+      for (const v of values) {
+        expect(decideMoveBody({ ...ok, [field]: v })).toMatchObject({ ok: false, refusal: 'bad-request', detail: expect.stringContaining(`${field}:`) });
+      }
+    }
+    // source is null exactly when current is null.
+    expect(decideMoveBody({ ...ok, source: null })).toMatchObject({ ok: false, detail: expect.stringContaining('source:') });
+    expect(decideMoveBody({ ...ok, current: null })).toMatchObject({ ok: false, detail: expect.stringContaining('source:') });
+    expect(decideMoveBody({ ...ok, target: null })).toMatchObject({ ok: true, target: null });
   });
   it('block is a step id when given', () => {
     for (const b of ['', 3, 'x'.repeat(201)]) {
-      expect(decideMoveBody({ from: 1, to: 2, apply: true, current: 'a', block: b })).toMatchObject({ ok: false, refusal: 'bad-request' });
+      expect(decideMoveBody({ from: 1, to: 2, apply: true, ...seen, current: 'a', block: b })).toMatchObject({ ok: false, refusal: 'bad-request' });
     }
   });
 });

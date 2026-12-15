@@ -414,8 +414,10 @@ export interface FlowProgrammeRow {
      *  `sent <role> <session> mail <id>`); absent from an older server, which a reader answers as recorded, not sent. */
     entered?: string;
     /** Kit wave 15: the outcome reported before this one, when there is one: the step the flow led to then, so the page
-     *  shows whether the coordinator's next report (this one) named it. Absent for none (or an older server). */
-    prior?: { nextBlock: string };
+     *  shows whether the coordinator's next report (this one) named it. Absent for none (or an older server). Kit wave 17:
+     *  `at` is when that prior report was recorded, so the page can tell whether a move lies after it; additive, an older
+     *  server omits it. */
+    prior?: { nextBlock: string; at?: number };
   };
   /** Kit wave 17: the pin's history, oldest first. The first pin is `moves[0].from`, or `version` when it never moved; absent
    *  from an older server, read as never moved. */
@@ -446,8 +448,26 @@ export interface FlowMovePreview {
   removedBlocks: { blockId: string; title: string }[];
 }
 
-/** Kit wave 17: the move door's answer to an apply, declared once for the door and the console. `toBlock` is null for a
- *  mapping the runs decide, which records no block, and for a pick; `notice` is null when the programme has no bound
+/** Kit wave 17 (review 6058 F1): what an apply carries back so the door can tell the preview the operator saw from a fresh
+ *  one: the step, whose word placed it, the kind of landing and the step it lands on. */
+export interface FlowMoveSeen { current: string | null; source: 'report' | 'run' | null; mapping: FlowMoveMapping['kind']; target: string | null }
+
+/** The four facts of a preview an apply is bound to. ONE definition: the console builds its apply body from it and the
+ *  door's `decideMove` compares a fresh preview with it. `target` is the step a `maps` lands on, the step the runs place a
+ *  `run` mapping at (null for none), and null for a `pick`. */
+export function flowMoveSeenOf(preview: FlowMovePreview): FlowMoveSeen {
+  const m = preview.mapping;
+  return {
+    current: preview.current?.blockId ?? null,
+    source: preview.current?.source ?? null,
+    mapping: m.kind,
+    target: m.kind === 'maps' ? m.blockId : m.kind === 'run' ? m.position.blockId : null,
+  };
+}
+
+/** Kit wave 17: the move door's answer to an apply, declared once for the door and the console. `toBlock` is the mapped
+ *  block for `maps`, null for a `run` mapping (which records no block, so the runs decide on the next move), and the
+ *  operator's picked block for an applied pick (`picked: true`); `notice` is null when the programme has no bound
  *  coordinator to tell. */
 export interface FlowMoveAnswer {
   ok: true; id: number; version: number; mapping: FlowMoveMapping; toBlock: string | null; picked: boolean; notice: { mailId: number } | null;

@@ -231,7 +231,7 @@ export function recordFlowOutcome(db: DatabaseSync, r: Omit<FlowOutcomeRow, 'id'
 
 /** The newest outcome, with the `nextBlock` of the outcome reported before it (Kit wave 15, B6: the step the flow led to
  *  then); null when it is the first. */
-export interface FlowLastOutcome extends FlowOutcomeRow { priorNextBlock: string | null }
+export interface FlowLastOutcome extends FlowOutcomeRow { prior: { nextBlock: string; at: number } | null }
 
 /** A programme's newest outcome reported against this flow, with its prior's `nextBlock`, or null for none. Scoped to the
  *  flow, so a programme that moved to another flow never shows the old flow's outcome on the new one's page. A throw is
@@ -241,7 +241,7 @@ export function lastFlowOutcome(db: DatabaseSync, program: string, flowId: numbe
     const rows = db.prepare('SELECT * FROM flow_outcomes WHERE program = ? AND flowId = ? ORDER BY at DESC, id DESC LIMIT 2')
       .all(program, flowId) as unknown as FlowOutcomeRow[];
     const [last, prior] = rows;
-    return last === undefined ? null : { ...last, priorNextBlock: prior?.nextBlock ?? null };
+    return last === undefined ? null : { ...last, prior: prior === undefined ? null : { nextBlock: prior.nextBlock, at: prior.at } };
   });
 }
 

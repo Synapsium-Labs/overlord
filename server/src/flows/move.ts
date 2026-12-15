@@ -3,7 +3,7 @@
 // version; the operator moves it to a newer published one after a preview. This file decides what the preview shows, where
 // the programme lands, what refuses the move and what the coordinator is told. The store and the route (L3, L4) read the
 // facts, ask these and act on the answer; they compare nothing themselves.
-import { renderFlowPrompt, type FlowDoc, type FlowMovePreview, type FlowPosition } from '../../../shared/flows.js';
+import { flowMoveSeenOf, renderFlowPrompt, type FlowDoc, type FlowMovePreview, type FlowPosition } from '../../../shared/flows.js';
 import { isEnded } from '../../../shared/programmeLifecycle.js';
 import { LEDGER_ROUTE_REFUSALS } from '../../../shared/refusal.js';
 import type { DoorRefusal } from './doors.js';
@@ -11,7 +11,8 @@ import type { DoorRefusal } from './doors.js';
 /** The two shapes of a move's body, `decideMoveBody`'s answers less `ok`. */
 export type MoveBody =
   | { apply: false; from: number; to: number }
-  | { apply: true; from: number; to: number; current: string | null; block: string | null };
+  | { apply: true; from: number; to: number; current: string | null; source: 'report' | 'run' | null;
+      mapping: 'maps' | 'run' | 'pick'; target: string | null; block: string | null };
 
 export type MoveRefusal = DoorRefusal | { ok: false; refusal: 'programme-ended' | 'superseded'; detail: string };
 
@@ -73,7 +74,9 @@ export function moveHeldDetail(g: { itemId: number; blockId: string; version: nu
   return `item ${g.itemId} waits on the approval gate ${g.blockId} of version ${g.version}: answer or dismiss it, then move`;
 }
 
-/** Whether the move may go ahead, and where it lands, in the refusal order of the plan (first match answers). A preview
+/** Whether the move may go ahead, and where it lands, in the refusal order of the plan (first match answers). An apply is
+ *  bound to the preview the operator saw: it carries the four facts of `flowMoveSeenOf`, and any that differs from the
+ *  fresh preview's is `superseded`, before the pick checks. A preview
  *  (`apply: false`) answers the same pass shape after the checks that need no `current`; `toBlock` is null for a pick, since
  *  nothing is picked yet, and for a run mapping, which records no block (see the `run` case). */
 export function decideMove(i: {
@@ -98,8 +101,13 @@ export function decideMove(i: {
   const now = preview.current?.blockId ?? null;
   const mapping = preview.mapping;
   if (body.apply) {
-    if (body.current !== now) {
-      return { ok: false, refusal: 'superseded', detail: `the programme moved on since the preview: it is now at ${now ?? 'no step'}` };
+    // The apply is bound to what the preview showed: all four facts, not the step id alone. A report that now names the step
+    // the runs placed it at changes `source` (and so the landing) under an unchanged id; that is a different preview, so
+    // it answers `superseded` here, before any pick check can answer a pick the operator was never offered.
+    const seen = flowMoveSeenOf(preview);
+    if (body.current !== seen.current || body.source !== seen.source || body.mapping !== seen.mapping || body.target !== seen.target) {
+      return { ok: false, refusal: 'superseded',
+        detail: `the programme moved on since the preview: it is now at ${now ?? 'no step'}, as ${seen.source === 'report' ? 'a coordinator report says' : 'its runs say'}` };
     }
     if (mapping.kind === 'pick') {
       if (body.block === null) return refuse('bad-request', `block: version ${body.to} has no step ${now}; pick one of its steps`);

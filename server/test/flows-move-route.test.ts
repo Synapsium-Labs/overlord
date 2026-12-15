@@ -18,7 +18,7 @@ import { ID_GATE_TOKEN, recorder, seedRow } from './idGateFixture.js';
 import { testDeps } from './helpers.js';
 import { moveHeldDetail } from '../src/flows/move.js';
 import { refuseRoute } from '../src/refuse.js';
-import { FLOW_MOVE_SUBJECT, FLOW_SCHEMA, type FlowDoc, type FlowMovePreview, type FlowProgrammeRow } from '../../shared/flows.js';
+import { FLOW_MOVE_SUBJECT, FLOW_SCHEMA, flowMoveSeenOf, type FlowDoc, type FlowMovePreview, type FlowProgrammeRow } from '../../shared/flows.js';
 import { mkTmp, removeTmpFixtures } from './tmpHelpers.js';
 
 const CONSOLE = 'https://console.example.test';
@@ -123,7 +123,16 @@ const move = (r: Rig, body: object, o: { cookie?: string | null; slug?: string; 
     headers: { ...(o.cookie === null ? {} : { cookie: o.cookie ?? COOKIE }), ...(o.headers ?? {}) },
   });
 const preview = (r: Rig, to: number, from = 1) => move(r, { from, to });
-const apply = (r: Rig, to: number, over: object = {}, from = 1) => move(r, { from, to, apply: true, current: 'next-work', ...over });
+/** The seen facts an apply carries, derived from a preview (`flowMoveSeenOf`), never hand-written. */
+const seenOf = async (r: Rig, to: number, from = 1) => flowMoveSeenOf(((await preview(r, to, from)).json() as { preview: FlowMovePreview }).preview);
+/** An apply that confirms a fresh preview taken just before it; where no preview can be taken (a refusal the preview shares),
+ *  the facts of the usual `maps` landing stand in, since the refusal comes before the comparison. */
+const apply = async (r: Rig, to: number, over: object = {}, from = 1) => {
+  const p = await preview(r, to, from);
+  const seen = p.statusCode === 200 ? flowMoveSeenOf((p.json() as { preview: FlowMovePreview }).preview)
+    : { current: 'next-work', source: 'report', mapping: 'maps', target: 'next-work' };
+  return move(r, { from, to, apply: true, ...seen, ...over });
+};
 const stepUp = (r: Rig) => r.steppedUp.add('session-a');
 
 /** A coordinator's report, written as the outcome door writes it, so the programme "is at" `nextBlock`. */
@@ -308,12 +317,46 @@ describe('each refusal of the move arrives through the door with its word', () =
   it('superseded when a report lands between the preview and the confirm', async () => {
     const r = rig();
     report(r, 'next-work', 10);
-    expect((await preview(r, 2)).statusCode).toBe(200);
+    const seen = await seenOf(r, 2);
     report(r, 'next-plan', 20);
     stepUp(r);
-    await refused(await apply(r, 2, { current: 'next-work' }), 409, 'superseded', /moved on since the preview: it is now at next-plan/);
+    await refused(await move(r, { from: 1, to: 2, apply: true, ...seen }), 409, 'superseded', /moved on since the preview: it is now at next-plan/);
     expect(n(r.coord, 'flow_pin_moves')).toBe(0);
     expect(moveMail(r.coord)).toEqual([]);
+  });
+
+  // Review 6058 F1: the programme is on a non-protocol step read from its runs; a coordinator report naming that same step
+  // lands between the preview and the confirm. The step id is unchanged, the word that placed it is not.
+  describe('a report that names the step the runs placed it at lands between the preview and the confirm', () => {
+    // The rig's work run is working, so version 1's position is the step the dispatch block leads to, `next-work`: a
+    // non-protocol block read from the runs. Version 4 lacks `next-work` (the dispatch edge leads to `next-plan`).
+    const V4: FlowDoc = {
+      ...structuredClone(V2),
+      blocks: V2.blocks.filter((b) => b.id !== 'next-work').map((b) => (b.id === 'report' ? { ...b, outcomes: ['plan', 'pr', 'appr'] } : b)),
+      edges: V2.edges.filter((e) => e.from !== 'next-work' && !(e.to === 'next-work' && e.from === 'report'))
+        .map((e) => (e.to === 'next-work' ? { ...e, to: 'next-plan' } : e)),
+    };
+    it.each([
+      ['(a) the newer version keeps the step: no move under a notice the operator never saw', 2],
+      ['(b) the newer version lacks the step: superseded, not a pick the preview never offered', 4],
+    ] as const)('%s', async (_name, to) => {
+      const r = rig();
+      r.coord.saveFlowDraft(r.flowId, V4, 5);
+      expect(r.coord.publishFlow(r.flowId, V4, 5)).toEqual({ ok: true, version: 4 });
+      const first = (await preview(r, to)).json() as { preview: FlowMovePreview };
+      const seen = flowMoveSeenOf(first.preview);
+      expect(seen).toMatchObject({ current: 'next-work', source: 'run', mapping: 'run' });
+      // The coordinator's report naming that same step lands: same id, now the coordinator's word.
+      report(r, 'next-work', 20);
+      stepUp(r);
+      const res = await move(r, { from: 1, to, apply: true, ...seen });
+      await refused(res, 409, 'superseded', /moved on since the preview/);
+      expect(n(r.coord, 'flow_pin_moves')).toBe(0);
+      expect(moveMail(r.coord)).toEqual([]);
+      // The fresh preview is what the refusal says it now is: (a) maps the step, (b) asks for a pick.
+      const fresh = (await preview(r, to)).json() as { preview: FlowMovePreview };
+      expect(fresh.preview.mapping.kind).toBe(to === 2 ? 'maps' : 'pick');
+    });
   });
 
   // Review Focus 2: an open approval gate item refuses the move with its id.

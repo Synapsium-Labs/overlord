@@ -311,7 +311,8 @@ describe('the Flows doors', () => {
     // Kit wave 15 (B6): the newest row's entry, and the step the outcome before it (same programme, same flow) led to.
     expect(again.find((p) => p.slug === 'programme-a')?.lastOutcome).toEqual({ blockId: 'build', blockTitle: 'Build, test first',
       outcome: 'done', nextBlock: 'verify', wouldSend: 'observe verify', at: 9, entered: 'observe verify', by: 'coordinator',
-      prior: { nextBlock: 'spec-approved' } });
+      // Kit wave 17 (review 6058 F2): and when that prior report was recorded, so the page can tell a later move.
+      prior: { nextBlock: 'spec-approved', at: 5 } });
     expect(again.find((p) => p.slug === 'programme-b')?.lastOutcome).toBeUndefined();
     expect((await app.inject({ method: 'GET', url: '/api/flows/99/programmes' })).statusCode).toBe(404);
     await app.close();
