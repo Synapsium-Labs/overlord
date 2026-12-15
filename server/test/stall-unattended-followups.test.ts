@@ -5,6 +5,7 @@ import { writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { ACTIVE_RUN_STATES } from '../../shared/api.js';
+import { unattendedCountOnly } from '../src/coord/unattendedLane.js';
 import { H, T0, PROG, WORKER, World } from './helpers/unattendedGateFixture.js';
 
 beforeEach(() => {
@@ -53,5 +54,26 @@ describe('F2: a programme\'s active review runs, in each of the three active sta
     const read = world.coord.programmeReviewRuns(PROG);
     expect(read.ok).toBe(true);
     if (read.ok) expect(read.runs.map((r) => ({ id: r.id, state: r.state }))).toEqual([{ id, state }]);
+  });
+});
+
+describe('F3: the count-only pass counts a programme whose only active run is a review', () => {
+  // `unattendedCountOnly` read the work runs only, so a review-only programme was never counted on a pass that judged nothing.
+  it('the programme\'s only work run is in review and its review run is dispatched: it is counted once a call', async () => {
+    const world = await World.standard();
+    const runA = runIdOfA(world);
+    setState(world, runA, 'awaiting-review');
+    world.addSession({ id: 'reviewer-r', uuid: 'e'.repeat(36), pid: 5555 });
+    world.openRun({ ticket: 'ta', wave: 1, worker: 'reviewer-r', dispatchedAt: T0 - 2 * H, state: 'dispatched', kind: 'review', reviews: runA });
+    unattendedCountOnly(world.coord, 'fixture: the candidate read failed');
+    unattendedCountOnly(world.coord, 'fixture: the candidate read failed');
+    expect(world.programmeRow()).toMatchObject({ unmeasured: 2, lastUnmeasuredWhy: 'no-judged-input' });
+  });
+
+  it('control: with no active review run and the work run in review, nothing is counted', async () => {
+    const world = await World.standard();
+    setState(world, runIdOfA(world), 'awaiting-review');
+    unattendedCountOnly(world.coord, 'fixture: the candidate read failed');
+    expect(world.programmeRow()).toBeNull();
   });
 });

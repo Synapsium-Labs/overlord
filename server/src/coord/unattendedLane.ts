@@ -376,8 +376,9 @@ export function unattendedPass(deps: UnattendedLaneDeps, store: UnattendedLaneCo
  *  (`no-judged-input`) and its count rises, with no episode opened or ended, no rung done and no `lastJudgedAt` stamped. A judged
  *  pass after two or more missed sweeps then reads a gap (`STALL_CLOCK_GAP_MS` is 2.5 sweeps); after one, the next judged pass
  *  is about two sweeps on and reads none. `why` is the stall pass's own sentence for the warning. A programme whose runs cannot be
- *  read is counted too, the safe direction. */
-export function unattendedCountOnly(store: Pick<UnattendedLaneCoord, 'activeBoundProgrammesOf' | 'countUnmeasured' | 'openUnattendedPrograms' | 'programmeWorkRuns'>, why: string): void {
+ *  read is counted too, the safe direction. Its active review runs count as its work runs do, so a programme whose only active
+ *  run is a review is counted (U1 review round 2, F3). */
+export function unattendedCountOnly(store: Pick<UnattendedLaneCoord, 'activeBoundProgrammesOf' | 'countUnmeasured' | 'openUnattendedPrograms' | 'programmeReviewRuns' | 'programmeWorkRuns'>, why: string): void {
   let subjects: string[];
   try {
     subjects = [...new Set([...store.activeBoundProgrammesOf().map((p) => p.program), ...store.openUnattendedPrograms()])].sort();
@@ -388,7 +389,10 @@ export function unattendedCountOnly(store: Pick<UnattendedLaneCoord, 'activeBoun
   for (const program of subjects) {
     try {
       const read = store.programmeWorkRuns(program);
-      if (read.ok && !read.runs.some((r) => (ACTIVE_RUN_STATES as readonly string[]).includes(r.state))) continue;
+      const active = read.ok && read.runs.some((r) => (ACTIVE_RUN_STATES as readonly string[]).includes(r.state));
+      // `programmeReviewRuns` answers active review runs only, so any row it answers counts.
+      const reviews = read.ok && !active ? store.programmeReviewRuns(program) : null;
+      if (read.ok && !active && reviews !== null && reviews.ok && reviews.runs.length === 0) continue;
       store.countUnmeasured(program, NO_JUDGED_INPUT);
     } catch (err) {
       console.warn(`ccrc-server: the unattended lane could not count ${program} (${err instanceof Error ? err.message : String(err)}) (${why})`);
