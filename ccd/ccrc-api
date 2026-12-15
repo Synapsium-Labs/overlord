@@ -1173,15 +1173,21 @@ cmd_inbox() {   # url of the read
   fi
 
   # The answer's shape, checked whole before anything is printed or acked: ids are positive integers and every text
-  # is a string with no NUL, so the NUL-separated read below splits exactly where the entries do.
+  # is a string with no NUL, so the NUL-separated read below splits exactly where the entries do. Its fourth word is a
+  # coordinator's additive `readySteps` (coordinator unattended work R1, spec 2026-12-12 Table 17): a safe whole number
+  # (jq prints a larger one as `1E+17`), `unmeasured`, or `-` when the field is absent or not one of those, which prints
+  # no footer.
   shape=$(jq -r 'if (.ok == true and (.deliveries | type) == "array"
         and (.remaining | type) == "number" and (.abandoned | type) == "number"
         and all(.deliveries[]; type == "object" and (.deliveryId | type) == "number" and .deliveryId >= 1
           and .deliveryId == (.deliveryId | floor) and (.text | type) == "string" and (.text | contains("\u0000") | not)))
-      then "\(.remaining) \(.abandoned) \(.deliveries | length)" else "bad" end' "$REQ_OUT" 2>/dev/null) || shape='bad'
+      then "\(.remaining) \(.abandoned) \(.deliveries | length) \(if (.readySteps | type) == "number" and .readySteps >= 0
+        and .readySteps <= 9007199254740991 and .readySteps == (.readySteps | floor) then .readySteps elif .readySteps == "unmeasured" then "unmeasured" else "-" end)"
+      else "bad" end' "$REQ_OUT" 2>/dev/null) || shape='bad'
   local -a ids=() texts=()
-  if [[ "$shape" =~ ^([0123456789]+)\ ([0123456789]+)\ ([0123456789]+)$ ]]; then
-    remaining="${BASH_REMATCH[1]}"; abandoned="${BASH_REMATCH[2]}"; n="${BASH_REMATCH[3]}"
+  local ready='-'
+  if [[ "$shape" =~ ^([0123456789]+)\ ([0123456789]+)\ ([0123456789]+)\ ([0123456789]+|unmeasured|-)$ ]]; then
+    remaining="${BASH_REMATCH[1]}"; abandoned="${BASH_REMATCH[2]}"; n="${BASH_REMATCH[3]}"; ready="${BASH_REMATCH[4]}"
     # Read whole before the first ack: each ack's answer is written over this same temp file.
     mapfile -t ids < <(jq -r '.deliveries[].deliveryId' "$REQ_OUT" 2>/dev/null)
     # A mail from the Overlord's role carries its quote beside the text (request ids B, RI13): printed after the entry, one line
@@ -1227,6 +1233,11 @@ cmd_inbox() {   # url of the read
   fi
   (( remaining == 0 )) || printf 'inbox: %s more unacked; run mail inbox again\n' "$remaining"
   (( abandoned == 0 )) || printf 'inbox: %s abandoned deliveries are not shown; mail list --to %s lists them\n' "$abandoned" "$DERIVED_ID"
+  if [[ "$ready" == 'unmeasured' ]]; then
+    printf "inbox: the steps standing ready could not be counted; your card's ready list names them\n"
+  elif [[ "$ready" =~ ^[0123456789]+$ ]] && (( ready > 0 )); then
+    printf "inbox: %s steps stand ready; your card's ready list can name more while a run moves or the cap or a block holds\n" "$ready"
+  fi
   (( show_only == 0 )) || inbox_bare
   exit 0
 }

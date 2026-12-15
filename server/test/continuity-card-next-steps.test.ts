@@ -1,7 +1,8 @@
 // Coordinator unattended work, Task M1-2 (plan `docs/superpowers/plans/2026-12-12-coordinator-unattended-work.md`, spec §10.1):
 // the card ends with a Next steps block: the handover's resume and threads while they lead, then the live notes. A first
-// plan or run act in the card ledger's programmes (until R1 stores a scope) or a first compaction since the generation's start
-// moves the resume and threads under the checkpoint line.
+// ready-step move (read with the scope the generation's mint stored, R1-1; a start with no stored scope counts none) in the card
+// ledger's programmes and the session's bound ones, or a first compaction since the generation's start, moves the resume and
+// threads under the checkpoint line.
 // Render cases build facts literals; gather cases use a real CoordStore over a fixture coord.db only.
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { copyFileSync, mkdirSync } from 'node:fs';
@@ -11,6 +12,7 @@ import { CoordStore } from '../src/coord/store.js';
 import { applyPlanChanges, markTicketDone, NO_PLAN_CHANGES, type PlanChanges } from '../src/coord/planStore.js';
 import { CARD_AUTHORITY_LINE, cardTokens, iso, renderCard, snapshotFactsJson, snapshotFactsOf, trimCard } from '../src/continuity/card.js';
 import { CARD_REGISTRY_UNREAD } from '../src/continuity/card.js';
+import { startKeyOf } from '../src/coord/moveScope.js';
 import { gatherCardFacts, type CardFactsDeps } from '../src/continuity/cardFacts.js';
 import {
   CARD_LEAD_ENDS, NEXT_STEPS_CAP_BYTES, cardNextStepsOf, type CardCheckpoint, type CardFacts, type CardNextSteps, type CardNote, type CardSection, type Fact,
@@ -208,7 +210,7 @@ describe('the Next steps block, rendered', () => {
       expect(t, by).not.toContain('resume:');
       expect(t, by).not.toContain('thread on run 4');
       expect(t, by).toContain('note 9 (thread, on run 11): next: newer note');
-      expect(t, by).toContain(`Your handover note's resume and threads now sit under the checkpoint line: ${by === 'move' ? 'your first plan or run act' : 'your first compaction'} came at ${iso(AT - 2_000)}.`);
+      expect(t, by).toContain(`Your handover note's resume and threads now sit under the checkpoint line: ${by === 'move' ? 'your first ready-step move' : 'your first compaction'} came at ${iso(AT - 2_000)}.`);
       const cp = checkpointOf(s);
       expect(cp, by).toContain('resume: open the review first');
       expect(cp, by).toContain('thread on run 4');
@@ -340,6 +342,18 @@ function renewedWithHandover(c: CoordStore): void {
   c.putCheckpoint({ generationId: g1, notes: [], rulings: [], at: SINCE - 500,
     handover: { n: 1, dropped: 0, note: { threads: [{ ref: { kind: 'run', id: 4 }, waitsOn: 'ci', next: 'merge it' }], cautions: [], tone: 't', resume: 'open the review first' } } });
 }
+/** The scope the live generation's mint stored, seeded through the store's own writer under the key `startKeyOf` derives from the
+ *  generation (R1-1: the lead rule reads it; a start with no stored scope counts no move). */
+function seedScope(c: CoordStore, tickets: number[], program = 'prog-a', noCurrentPhase = false): void {
+  const gens = c.liveGenerations();
+  if (!gens.ok) throw new Error(gens.detail);
+  const live = gens.rows.find((g) => g.identity === ME);
+  if (live === undefined) throw new Error('no live generation');
+  const before = c.outcomeBefore(ME, live.id);
+  if (!before.ok) throw new Error(before.detail);
+  const key = startKeyOf({ by: 'mint', outcome: before.outcome, startReportedAt: live.startReportedAt });
+  if (!c.noteStartScope({ session: ME, program, startKind: key.startKind, at: key.at, scope: { tickets, noCurrentPhase }, readyRead: null, scopeReadAt: key.at })) throw new Error('scope not written');
+}
 const gather = (c: CoordStore) => gatherCardFacts(deps(c), ME, AT);
 const leadOf = (f: CardFacts): CardNextSteps => { const n = f.nextSteps; if (n === undefined || n.kind !== 'read') throw new Error(`nextSteps: ${JSON.stringify(n)}`); return n.value; };
 
@@ -386,16 +400,15 @@ describe('gatherCardFacts: the next steps fact', () => {
     expect(leadOf((await gather(c)).facts).moved).toBeNull();
   });
 
-  it('resume and threads leave Next steps after the first plan or run act and stay under the checkpoint line', async () => {
-    const c = store();
-    renewedWithHandover(c);
-    const runId = coordinator(c);
+  it('resume and threads leave Next steps after the first ready-step move and stay under the checkpoint line', async () => {
+    const { c, ticketId, runId } = withTicket();
+    seedScope(c, [ticketId]);
     const before = await gather(c);
     expect(leadOf(before.facts).moved).toBeNull();
     const b = renderCard(before.renderer, before.facts);
     expect(nextOf(b).text).toContain('resume: open the review first');
     expect(nextOf(b).text).toContain('thread on run 4: next: merge it; waits on: ci');
-    // A run of the session opened after the start is a move.
+    // A run of the session holding a ticket of the stored scope, opened after the start, is a move.
     c.db.prepare('UPDATE runs SET openedAt = ? WHERE id = ?').run(SINCE + 10, runId);
     const after = await gather(c);
     expect(leadOf(after.facts).moved).toEqual({ at: SINCE + 10, by: 'move' });
@@ -408,25 +421,28 @@ describe('gatherCardFacts: the next steps fact', () => {
   });
 
   it('the earlier of a move and a compaction names the end', async () => {
-    const c = store();
-    mint(c, 'renewed');
-    const runId = coordinator(c);
+    const { c, ticketId, runId } = withTicket();
+    seedScope(c, [ticketId]);
     c.db.prepare('UPDATE runs SET openedAt = ? WHERE id = ?').run(SINCE + 90, runId);
+    expect(leadOf((await gather(c)).facts).moved).toEqual({ at: SINCE + 90, by: 'move' });
     c.insertStart({ sessionId: ME, reportId: 'cmp-2', uuid: 'u', source: 'compact', model: null, rowIncarnation: null, reportedAt: SINCE + 20, receivedAt: SINCE + 20 });
     expect(leadOf((await gather(c)).facts).moved).toEqual({ at: SINCE + 20, by: 'compaction' });
   });
 
   /** A coordinator with a renewed handover and one plan ticket of prog-a, put by another session before the start (a put of
    *  new rows records no act). */
-  function withTicket(): { c: CoordStore; ticketId: number } {
+  function withTicket(): { c: CoordStore; ticketId: number; runId: number } {
     const c = store();
     renewedWithHandover(c);
-    coordinator(c);
+    const runId = coordinator(c);
     const changes: PlanChanges = { ...NO_PLAN_CHANGES(),
       epics: { insert: [{ key: 'e1', project: 'project-a', waves: [1], ordinal: 1, title: 'e1', summary: 's' }], update: [], drop: [] },
       tickets: { insert: [{ program: null, epicKey: 'e1', checkpointKey: null, key: 'ta', kind: 'work', title: 'ta', body: 'b', project: 'project-a', source: 'plan' }], update: [], drop: [] } };
     applyPlanChanges(c.db, 'prog-a', changes, 'someone-else', 50, { home: 'project-a', title: 'prog-a', state: 'paused' } as never);
-    return { c, ticketId: (c.db.prepare("SELECT id FROM plan_tickets WHERE key = 'ta'").get() as { id: number }).id };
+    const ticketId = (c.db.prepare("SELECT id FROM plan_tickets WHERE key = 'ta'").get() as { id: number }).id;
+    // RAW SQL: the coordinator's run holds the ticket (opened before the start, so no move of its own).
+    c.db.prepare('UPDATE runs SET ticketId = ? WHERE id = ?').run(ticketId, runId);
+    return { c, ticketId, runId };
   }
   const dropTicket = (c: CoordStore, ticketId: number, by: string, at: number): void =>
     applyPlanChanges(c.db, 'prog-a', { ...NO_PLAN_CHANGES(), tickets: { insert: [], update: [], drop: [{ id: ticketId, why: 'w' }] } }, by, at, null);
@@ -434,6 +450,7 @@ describe('gatherCardFacts: the next steps fact', () => {
 
   it('another session\'s plan act after the start is no move', async () => {
     const { c, ticketId } = withTicket();
+    seedScope(c, [ticketId]);
     dropTicket(c, ticketId, 'someone-else', SINCE + 20);
     expect(actCount(c)).toBe(1);
     expect(leadOf((await gather(c)).facts).moved).toBeNull();
@@ -441,6 +458,7 @@ describe('gatherCardFacts: the next steps fact', () => {
 
   it('the session\'s own plan act before the start is no move', async () => {
     const { c, ticketId } = withTicket();
+    seedScope(c, [ticketId]);
     dropTicket(c, ticketId, ME, SINCE - 10);
     expect(actCount(c)).toBe(1);
     expect(leadOf((await gather(c)).facts).moved).toBeNull();
@@ -448,18 +466,22 @@ describe('gatherCardFacts: the next steps fact', () => {
 
   it('the session\'s ticket closed through `markTicketDone` (the ticket-done door\'s writer) after the start is a move', async () => {
     const { c, ticketId } = withTicket();
+    seedScope(c, [ticketId]);
     markTicketDone(c.db, ticketId, { pr: 12 } as never, ME, SINCE + 30);
     expect(leadOf((await gather(c)).facts).moved).toEqual({ at: SINCE + 30, by: 'move' });
   });
 
   it('a first act in a programme outside the card ledger does not end the lead; the same act in a ledger programme does', async () => {
-    // Review 5916 F4, call 5413: the lead reads the card ledger's programmes (D-9633); R1 revisits it when it stores a scope.
+    // Review 5916 F4, call 5413: the lead reads the card ledger's programmes (D-9633), each with the scope stored for it (R1-1);
+    // since R1's review round 1 the session's bound programmes too, and the programme outside here is neither.
     const { c, ticketId } = withTicket();
+    seedScope(c, [ticketId]);
     const other: PlanChanges = { ...NO_PLAN_CHANGES(),
       epics: { insert: [{ key: 'e2', project: 'project-a', waves: [1], ordinal: 1, title: 'e2', summary: 's' }], update: [], drop: [] },
       tickets: { insert: [{ program: null, epicKey: 'e2', checkpointKey: null, key: 'tb', kind: 'work', title: 'tb', body: 'b', project: 'project-a', source: 'plan' }], update: [], drop: [] } };
     applyPlanChanges(c.db, 'prog-b', other, 'someone-else', 50, { home: 'project-a', title: 'prog-b', state: 'paused' } as never);
     const tb = (c.db.prepare("SELECT id FROM plan_tickets WHERE key = 'tb'").get() as { id: number }).id;
+    seedScope(c, [tb], 'prog-b');   // a stored scope for the outside programme too: it is still not read, being outside the ledger
     applyPlanChanges(c.db, 'prog-b', { ...NO_PLAN_CHANGES(), tickets: { insert: [], update: [], drop: [{ id: tb, why: 'w' }] } }, ME, SINCE + 20, null);
     expect(c.db.prepare('SELECT session, program FROM coord_plan_acts').all().map((r) => ({ ...r }))).toEqual([{ session: ME, program: 'prog-b' }]);
     const g = await gather(c);
@@ -486,6 +508,7 @@ describe('gatherCardFacts: the next steps fact', () => {
     const c = store();
     renewedWithHandover(c);
     coordinator(c);
+    seedScope(c, [1]);   // a stored scope, so the reader of moves is reached
     c.firstMoveSince = () => { throw new Error('boom'); };
     const g = await gather(c);
     expect(g.facts.nextSteps).toEqual({ kind: 'unmeasured', what: 'whether this generation has moved since its start' });
@@ -511,7 +534,8 @@ describe('gatherCardFacts: the next steps fact', () => {
     const c = store();
     mint(c, 'renewed', SINCE - 1_000, SINCE);
     const runId = coordinator(c);
-    c.db.prepare('UPDATE runs SET openedAt = ? WHERE id = ?').run(SINCE - 500, runId);
+    c.db.prepare('UPDATE runs SET openedAt = ?, ticketId = 1 WHERE id = ?').run(SINCE - 500, runId);
+    seedScope(c, [1]);   // the run holds ticket 1, which the stored scope names (its stored key is the live row's startReportedAt, SINCE - 1,000)
     expect(leadOf((await gather(c)).facts)).toEqual({ since: SINCE, moved: null });
     // A compaction the hook stamps inside the skew but the server received before the start is no end either.
     c.insertStart({ sessionId: ME, reportId: 'cmp-skew', uuid: 'u', source: 'compact', model: null, rowIncarnation: null, reportedAt: SINCE - 200, receivedAt: SINCE - 100 });

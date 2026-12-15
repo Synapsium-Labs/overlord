@@ -200,6 +200,7 @@ import { planStorePort } from './planStore.js';
 import { planFactsOf } from './planRunFacts.js';
 import { settleAckedOperatorNudge } from '../operatorModel/nudgeLane.js';
 import { OVERLORD_IDENTITY } from '../roleOf.js';
+import { openUnsuspendedCountOf } from './unattended.js';
 
 /** The approval request's id shapes (plan Task 16): a registry id as `ccrc-api`'s `SAFE_RE` admits it, a lowercase
  *  sha256, and the hook's 128-bit nonce. */
@@ -642,6 +643,21 @@ export const RUN_FIND_RATE_LIMIT = { max: 120, timeWindow: '1 minute' } as const
 
 /** The refusal the test box's read and sync answer a caller with neither a session nor the box token (D-7554). */
 const TESTBOX_UNAUTHENTICATED = { ok: false, error: 'unauthenticated', detail: `takes a session cookie OR the box token (${MAIL_TOKEN_HEADER})` } as const;
+
+/** The inbox's additive `readySteps` (coordinator unattended work R1, spec 2026-12-12 §11.2, Table 17): the steps standing
+ *  ready in the caller's bound programmes (`activeBoundProgrammesOf` filtered to it, never the open-run claims), the lane's
+ *  record as of its last pass (`stepWordsAt`), counted by `openUnsuspendedCountOf`. Absent for a caller bound to none, and
+ *  when the bound programmes cannot be read (whether the caller coordinates is then unknown: logged, never handed to every
+ *  role); `unmeasured` when the record read throws, never folded into zero. */
+export function inboxReadyStepsOf(store: Pick<CoordStore, 'activeBoundProgrammesOf' | 'stepWordsAt'>, session: string, now: number): number | 'unmeasured' | undefined {
+  let programs: string[];
+  try { programs = store.activeBoundProgrammesOf().filter((p) => p.coordinator === session).map((p) => p.program); } catch (e) {
+    console.warn(`ccrc-server: the inbox could not read the bound programmes (${e instanceof Error ? e.message : String(e)}); no readySteps`);
+    return undefined;
+  }
+  if (programs.length === 0) return undefined;
+  try { return openUnsuspendedCountOf(store.stepWordsAt(programs, now)); } catch { return 'unmeasured'; }
+}
 
 export function registerCoordRoutes(
   app: FastifyInstance, deps: Deps,
@@ -1543,7 +1559,8 @@ export function registerCoordRoutes(
       : deps.operatorModel.quotedMessage(mid, { at: deps.time.clock.wall(), caller: 'recipient' })));
     const entries = coord.inboxFor(fromId).map((r) => ({ deliveryId: r.deliveryId, row: r, text: masker.maskDeep(renderInboxEntry(r.deliveryId, r.envelope)) }));
     const { page, remaining } = quotedInboxPage(entries, reads, MAIL_INBOX_PAGE_MAX_BYTES, masker);
-    return reply.code(200).send({ ok: true, deliveries: page, remaining, abandoned: coord.abandonedCount(fromId) });
+    const readySteps = inboxReadyStepsOf(coord, fromId, deps.time.clock.wall());
+    return reply.code(200).send({ ok: true, deliveries: page, remaining, abandoned: coord.abandonedCount(fromId), ...(readySteps === undefined ? {} : { readySteps }) });
   });
 
   /**

@@ -165,6 +165,9 @@ import { childReclaimGenerationRead } from './coord/childReclaim.js';
 import { incarnationOf } from './coord/delegationLeaseDoor.js';
 import { attributionIdentity, consoleSubject } from './auth/attributionIdentity.js';
 import { registerPlanRoutes } from './coord/planRoutes.js';
+import { readyListFor } from './unattendedWiring.js';
+import { verdictsReadOf } from './coord/workMap.js';
+import { COORDINATOR_PAUSE_MARKER } from '../../shared/switches.js';
 import { otherLaneReadsOf } from './coord/otherLaneReads.js';
 import { coordinatorReadingOf } from './coord/programmeCoordinatorReading.js';
 import { registerHierarchyRoutes } from './coord/hierarchyRoutes.js';
@@ -2619,6 +2622,11 @@ export async function buildServer(deps: Deps, bus = new Bus(), watcher?: FleetWa
     // The card's work state (Task 6): the stored entries folded, and whether the Shadow lanes row is Live (unreadable or absent: no).
     workState: (id: string, incarnation: string, runId: number | null) => { if (deps.coord === undefined) return { ok: false as const }; const r = workStateEntriesOf(deps.coord.db, id, incarnation, runId); return r.ok ? { ok: true as const, state: workStateOf(r.entries, r.unreadable) } : { ok: false as const }; },
     workStateLive: () => { try { return deps.coord !== undefined && laneArmRowViewOf(WORK_STATE_LANE, deps.coord.laneArmSetting(WORK_STATE_LANE)).live; } catch { return false; } },
+    // The card's ready list (coordinator unattended work R1): the stall lane's one composition (`readyListFor`) at the card's
+    // time, with the fleet pause read from the registry listing; null while the listing cannot be read (the pause unread).
+    readyLists: async (now: number) => { const coord = deps.coord; const listed = coord === undefined ? null : await deps.io.readdirMeasured(deps.cfg.registryDir);
+      return coord === undefined || listed === null ? null : { pause: !listed.ok ? 'unread' : listed.entries.includes(COORDINATOR_PAUSE_MARKER) ? 'set' : 'clear',
+        listOf: (program: string, paused: boolean) => readyListFor(coord, { plan: deps.plan, verdicts: verdictsReadOf(watcher?.runVerdicts.all()), paused }, program, now) } as const; },
   };
   const continuitySetterStamp = (id: string) => incarnationOf({ io: deps.io, registryDir: deps.cfg.registryDir }, id);
   // The work state's doors (collaboration section 3, Task 4): a session's own typed state, beside the continuity routes.

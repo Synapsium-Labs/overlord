@@ -8,8 +8,9 @@
  *
  * ITS CONTENT, IN ORDER (C38): the role line; the canaries on one line (term, generation, card hash; the rules version
  * joins with W1's grants, slug rules-version-in-w1); the counts on one line (runs, open items and asks, outstanding mail,
- * notes); and the one instruction, to read the card. Every line is a statement of fact but the instruction. The `prompt`
- * form carries the canaries and the instruction only.
+ * notes); a coordinator's `ready N` line when its card carries the server's ready list (R1-1); and the one instruction, to
+ * read the card. Every line is a statement of fact but the instruction. The `prompt` form carries the canaries, the
+ * `ready N` line when there is one, and the instruction only.
  *
  * THE CANARIES SURVIVE A CUT. The text fits its ceiling here, in UTF-8 bytes (`ANCHOR_CARD_MAX_CHARS`,
  * `ANCHOR_PROMPT_MAX_CHARS`): only the role line is ever shortened, and it is shortened first, so the canaries, the counts
@@ -41,7 +42,7 @@
  * pure text function.
  */
 import {
-  ANCHOR_CARD_MAX_CHARS, ANCHOR_PROMPT_MAX_CHARS, type AnchorForm, type AnchorGeneration, type CardFacts, type CardItem, type Fact,
+  ANCHOR_CARD_MAX_CHARS, ANCHOR_PROMPT_MAX_CHARS, type AnchorForm, type AnchorGeneration, type CardFacts, type CardItem, type Fact, cardReadyListOf,
 } from '../../../shared/continuity-card.js';
 import { DELTA_MAX_BYTES } from '../../../shared/continuity-door.js';
 import { utf8Bytes } from '../../../shared/utf8.js';
@@ -157,6 +158,21 @@ function counts(f: CardFacts): readonly string[] {
 }
 const countsLine = (f: CardFacts): string => `counts: ${counts(f).join(' · ')}`;
 
+/** The coordinator's `ready N` line (R1-1, spec 2026-12-12 §11.2): N is the total length of the programmes' read ready lists (a
+ *  held programme counts 0 steps), and `unmeasured` when the fact could not be read or any programme's list could not (the null
+ *  rule: never 0, never a partial count). A held programme is no empty list: while one or more are held the line adds how many
+ *  (`ready 2 · 1 held`, `ready 0 · 1 held`), so held never reads as plain `ready 0`, "nothing ready". Absent (no line) when the
+ *  card carries no ready list: another role's anchor, or a server that does not read one. Never one of `counts()`: the
+ *  Overlord's delta spreads those, and it carries no ready line. */
+function readyLine(f: CardFacts): readonly string[] {
+  const r = cardReadyListOf(f);
+  if (r === null) return [];
+  if (r.kind === 'unmeasured' || r.value.some((p) => p.list.kind === 'unmeasured')) return [`ready ${ANCHOR_UNMEASURED}`];
+  const steps = r.value.reduce((n, p) => n + (p.list.kind === 'read' ? p.list.steps.length : 0), 0);
+  const held = r.value.filter((p) => p.list.kind === 'held').length;
+  return [held === 0 ? `ready ${steps}` : `ready ${steps} · ${held} held`];
+}
+
 /** `text` cut to at most `maxBytes` UTF-8 bytes on a code point, ending in the cut mark when anything was cut. */
 function fitBytes(text: string, maxBytes: number): string {
   if (utf8Bytes(text) <= maxBytes) return text;
@@ -173,15 +189,18 @@ function fitBytes(text: string, maxBytes: number): string {
 }
 
 /** The anchor's text for one form, at most its ceiling in UTF-8 bytes (`ANCHOR_CEILING`). The fixed lines are never cut
- *  (about 260 bytes at their longest, so the role line always has room); the role line, masked first, takes what is left. */
+ *  (a few hundred bytes: only the ready line grows, with the count of programmes bound to the session, and a test measures it
+ *  inside the ceilings at a thousand held ones, so the role line keeps its room); the role line, masked first, takes what is
+ *  left. */
 export function renderAnchor(f: CardFacts, a: AnchorInput, form: AnchorTextForm, mask: (text: string) => string = (t) => t): string {
   // The delta: one line, the canaries first, cut from the end at its ceiling, so a cut keeps them (nothing reaches `mask`).
   if (form === 'delta') return fitBytes([`${DELTA_PREFIX} ${canaryLine(a, 'prompt')}`, ...counts(f)].join(' · '), ANCHOR_CEILING.delta);
   const instruction = f.role === 'overlord' ? ANCHOR_INSTRUCTION_DOOR : ANCHOR_INSTRUCTION;
-  const tail = form === 'start' ? [canaryLine(a, form), countsLine(f), instruction] : [canaryLine(a, form), instruction];
+  const tail = form === 'start' ? [canaryLine(a, form), countsLine(f), ...readyLine(f), instruction] : [canaryLine(a, form), ...readyLine(f), instruction];
   const fixed = tail.join('\n');
-  // The prompt form is bounded by construction (two safe integers, twelve hex characters, fixed words), never cut: its
-  // worst case is pinned under `ANCHOR_PROMPT_MAX_CHARS` by a test, and it carries no row's text, so nothing reaches `mask`.
+  // The prompt form is never cut: its canaries (safe integers, twelve hex characters), the ready line (counts only, which grow
+  // with the programmes bound to the session) and fixed words. A test measures it under `ANCHOR_PROMPT_MAX_CHARS` at the largest
+  // canaries and at a thousand held programmes, and it carries no row's text, so nothing reaches `mask`.
   if (form === 'prompt') return `${ANCHOR_PREFIX} ${fixed}`;
   const head = `${ANCHOR_PREFIX} `;
   const room = ANCHOR_CEILING.start - utf8Bytes(head) - utf8Bytes(fixed) - 1;

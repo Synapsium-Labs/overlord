@@ -421,3 +421,57 @@ describe('ccrc-api mail inbox (D-6780)', () => {
     expect(r.stdout + r.stderr).not.toContain(TOKEN);
   });
 });
+
+// Coordinator unattended work R1 (spec 2026-12-12 §11.2, Table 17): the route answers an additive `readySteps` for a coordinator
+// bound to a programme, and the client prints one footer line only when the field is present: the count in Table 17's words, or
+// that it could not be counted. An answer without the field (every other role, an older server) prints exactly what it did.
+describe('the ready-steps footer (R1)', () => {
+  const READY_FOOTER = (n: number): string =>
+    `inbox: ${n} steps stand ready; your card's ready list can name more while a run moves or the cap or a block holds\n`;
+  const UNCOUNTED_FOOTER = "inbox: the steps standing ready could not be counted; your card's ready list names them\n";
+  const withReady = (entries: { deliveryId: number; text: string }[], readySteps: unknown, counts: { remaining?: number; abandoned?: number } = {}): void =>
+    serveInbox(entries, counts, () => ACKED, () => ({ code: 200, body: JSON.stringify({
+      ok: true, deliveries: entries, remaining: counts.remaining ?? 0, abandoned: counts.abandoned ?? 0, readySteps }) }));
+
+  it('`readySteps: 2` prints the footer last, in Table 17\'s words, after the acks and the counts lines', async () => {
+    withReady([entry(412)], 2, { remaining: 1 });
+    const r = await inbox();
+    expect(r.status, r.stderr).toBe(0);
+    expect(r.stdout.endsWith(`inbox: 1 more unacked; run mail inbox again\n${READY_FOOTER(2)}`)).toBe(true);
+    expect(ackedIds()).toEqual([412]);
+  });
+
+  it('an empty inbox still prints the footer when steps stand ready', async () => {
+    withReady([], 3);
+    const r = await inbox();
+    expect(r.status, r.stderr).toBe(0);
+    expect(r.stdout).toBe(`inbox: no unacked mail\n${READY_FOOTER(3)}`);
+  });
+
+  it('`readySteps: 0` (a coordinator with no step) prints no footer', async () => {
+    withReady([], 0);
+    const r = await inbox();
+    expect(r.status, r.stderr).toBe(0);
+    expect(r.stdout).toBe('inbox: no unacked mail\n');
+  });
+
+  it('`readySteps: "unmeasured"` says the count could not be read, never zero', async () => {
+    withReady([], 'unmeasured');
+    const r = await inbox();
+    expect(r.status, r.stderr).toBe(0);
+    expect(r.stdout).toBe(`inbox: no unacked mail\n${UNCOUNTED_FOOTER}`);
+  });
+
+  it('an answer without the field, or with one it does not read, prints exactly the inbox (an older server, another role)', async () => {
+    // 1e17 and 2^53 are whole numbers past the safe integers, which jq would print as `1E+17` (review 6057 F7): dropped too.
+    for (const v of [undefined, -1, 1.5, '2', null, true, 1e17, 2 ** 53]) {
+      seen = [];
+      withReady([entry(412)], v);
+      const r = await inbox();
+      expect(r.status, r.stderr).toBe(0);
+      expect(r.stdout).not.toContain('stand ready');
+      expect(r.stdout).not.toContain('could not be counted');
+      expect(ackedIds()).toEqual([412]);
+    }
+  });
+});
