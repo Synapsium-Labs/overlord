@@ -1,6 +1,6 @@
 // The Flows screen's words for assistive tech (flows design 2026-11-19 §9, wave 5a), and for the account gate's answers
 // to a Flows write (Kit wave 15 PR A). Ring L1: pure, no store, no DOM.
-import type { FlowBlock } from '../../../shared/flows';
+import type { FlowBlock, FlowMoveMapping,FlowMovePreview, FlowMoveView } from '../../../shared/flows';
 import { KIND_WORD } from './flowEdits';
 
 /** The account gate's refusals of a Flows write, said in words after "Not saved:", "Not published:" and the like. Since Kit
@@ -13,6 +13,21 @@ export const FLOW_GATE_TEXT: Readonly<Record<'auth-off' | 'unauthenticated' | 'i
   'insecure-origin': 'this console is not served over HTTPS, so it refuses every change to a flow',
   'step-up-locked': "Confirm it's you is locked on this device after too many tries; sign out and sign in again",
 };
+
+/** The same refusals for the Move to vN door (Kit wave 17): the act moves a programme's flow pin, never changes a flow. */
+export const FLOW_MOVE_GATE_TEXT: Readonly<Record<keyof typeof FLOW_GATE_TEXT, string>> = {
+  'auth-off': "sign-in is off on this console, and only a signed-in operator can move a programme's flow pin",
+  'unauthenticated': "you are not signed in, and only a signed-in operator can move a programme's flow pin",
+  'insecure-origin': "this console is not served over HTTPS, so it refuses every move of a programme's flow pin",
+  'step-up-locked': FLOW_GATE_TEXT['step-up-locked'],
+};
+
+/** What the step names when a move was refused `step-up-required`: "Changing <this> needs a fresh check that it's you." */
+export const FLOW_STEP_SUBJECT_FLOW = 'this flow';
+export const FLOW_STEP_SUBJECT_MOVE = "which version of a flow a programme follows";
+
+/** The row's own line when the apply was refused `step-up-required`: the step itself is drawn in the editor's note above. */
+export const FLOW_MOVE_STEP_ECHO = "Confirm it's you in the note above, then press Confirm the move again.";
 
 /** The note beside the step when an act was refused `step-up-required`: nothing was changed, and the act is pressed again
  *  after the check (the step never sends it by itself, `useStepUp`'s rule). */
@@ -48,6 +63,15 @@ export function flowEntryWords(entered: string | undefined): string {
   return 'recorded, not sent';
 }
 
+/** The newest outcome's line (Kit wave 17, M2): the operator's own tick on an approval gate reads "You answered <gate> → <outcome>",
+ *  the gate by its title, else its id; a coordinator's report, and an older server's row that names no `by`, read as they always
+ *  did, "Last reported", with what the flow would do. */
+export function flowLastOutcomeWords(last: { blockId: string; blockTitle?: string | null; outcome: string; wouldSend: string; by?: 'operator' | 'coordinator' }): string {
+  const block = last.blockTitle ?? last.blockId;
+  if (last.by === 'operator') return `You answered ${block} → ${last.outcome}`;
+  return `Last reported: ${block} → ${last.outcome}; the flow would ${flowWouldWords(last.wouldSend)}`;
+}
+
 /** What the flow would do after the last report, said from the shadow verdict (`wouldSend`, Kit wave 16): `raise approval
  *  <block> options=<o1>,<o2>` is an ask to the operator (nothing is raised in Shadow, so the coordinator reports the step after
  *  the gate), and `hold approval <block> outcomes=<n>` a gate with more outcomes than an item offers. Any other verdict reads
@@ -64,10 +88,64 @@ export function flowWouldWords(wouldSend: string): string {
 
 /** Whether the coordinator went where the flow led (Kit wave 15, B6): `block` is the newest report's block (its title, or its
  *  id on an older server), `reportedId` its id, and `priorNext` the step the flow led to at the report before it. Null when
- *  no earlier report is on record, so there is nothing to compare. */
-export function flowPriorWords(priorNext: string | undefined, reportedId: string, block: string): string | null {
-  if (priorNext === undefined) return null;
+ *  no earlier report is on record, so there is nothing to compare, and null when the operator moved the programme at or
+ *  after that earlier report (`flowMovedSince`): `priorNext` is where the flow led at the earlier report, and a move since
+ *  placed the programme elsewhere, so the newest report followed the operator, not the flow. */
+export function flowPriorWords(priorNext: string | undefined, reportedId: string, block: string, movedSince = false): string | null {
+  if (priorNext === undefined || movedSince) return null;
   return `the coordinator then reported ${block}, ${priorNext === reportedId ? 'as the flow led' : 'not where the flow led'}`;
+}
+
+/** Whether the operator moved the programme at or after the PRIOR report (`priorAt`): any move with `at >= priorAt`. The tie
+ *  goes to the move, as the server's `ledBlockOf` gives it, so the line is not judged. */
+export function flowMovedSince(priorAt: number, moves: readonly FlowMoveView[] | undefined): boolean {
+  return moves !== undefined && moves.some((m) => m.at >= priorAt);
+}
+
+/** Kit wave 17: the offer to move a programme to the flow's newest version. */
+export const flowMoveOfferWord = (newest: number): string => `Move to v${newest}`;
+
+/** Where the programme is now, and which fact places it: a coordinator's last report, or its runs. `title` is null when the
+ *  step's title could not be read, so the id is said instead. */
+export function flowMoveCurrentWords(current: FlowMovePreview['current']): string {
+  if (current === null) return 'It is not on a step yet.';
+  const at = current.title ?? current.blockId;
+  return `Now at ${at}, where ${current.source === 'report' ? "its coordinator's last report places it" : 'its runs place it'}.`;
+}
+
+/** Where it lands on version `to`: the same step, where its runs place it, or a step the operator picks. */
+export function flowMoveMappingWords(mapping: FlowMoveMapping, to: number): string {
+  if (mapping.kind === 'maps') return `It lands on ${mapping.title}, the step it is at now.`;
+  if (mapping.kind === 'run') return `It lands where its runs place it on v${to}: ${mapping.position.why}.`;
+  return `The step it is at is not in v${to}. Pick the step it lands on.`;
+}
+
+/** The preview's own labels: the pick's field and its empty choice, and the act that applies the move. */
+export const FLOW_MOVE_PICK_LABEL = 'Step it lands on';
+export const FLOW_MOVE_PICK_NONE = 'Pick a step';
+export const FLOW_MOVE_CONFIRM = 'Confirm the move';
+
+export const FLOW_MOVE_LOADING = 'Loading…';
+export const FLOW_MOVE_CLOSE = 'Close';
+export const FLOW_MOVE_CANCEL = 'Cancel';
+export const FLOW_MOVE_BEFORE = 'Before';
+export const FLOW_MOVE_AFTER = 'After';
+/** A refused preview or apply, said after its prefix with the server's detail. */
+export const flowMoveNotPreviewed = (why: string): string => `Not previewed: ${why}`;
+export const flowMoveNotMoved = (why: string): string => `Not moved: ${why}`;
+/** The accessible names that tell each older row's move apart: the programme's title is in every one. */
+export const flowMoveOfferName = (newest: number, title: string): string => `${flowMoveOfferWord(newest)}, ${title}`;
+export const flowMoveConfirmName = (title: string): string => `${FLOW_MOVE_CONFIRM}, ${title}`;
+export const flowMoveCancelName = (title: string): string => `${FLOW_MOVE_CANCEL} the move, ${title}`;
+export const flowMoveCloseName = (title: string): string => `${FLOW_MOVE_CLOSE} the preview, ${title}`;
+
+export const FLOW_MOVE_NO_CHANGED = 'No step has a changed prompt.';
+export const FLOW_MOVE_NO_REMOVED = 'No step is removed.';
+
+/** One move of a programme's pin, as its row's history says it. A null step is the runs' placement, never a step's id. */
+export function flowMoveHistoryWords(m: FlowMoveView): string {
+  const head = `Moved from v${m.from} to v${m.to}`;
+  return m.toBlock === null ? `${head}, where its runs place it` : `${head}, at ${m.toBlock}${m.picked ? ' (picked)' : ''}`;
 }
 
 /** A movable step's accessible name: the step's own text (its kind, whether it is ccrc's locked one, its title and its role),

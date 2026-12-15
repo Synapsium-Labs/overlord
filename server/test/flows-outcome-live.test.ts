@@ -1,7 +1,7 @@
 // Kit wave 15 PR B, task B3 (plan 2026-12-03-kit-flows-engine-live.md, Decisions 1 to 3): the outcome door enters the next
 // step when the `flows-engine` row is Live. A real server over a fixture HOME and the outcome route's rig (neutral names:
 // prog-a, lane-a the coordinator, lane-w the worker, lane-r and lane-q reviewers). Each case names the guard it holds.
-import { describe, it, expect, afterEach } from 'vitest';
+import { describe, it, expect, afterEach, vi } from 'vitest';
 import path from 'node:path';
 import Fastify, { type FastifyInstance } from 'fastify';
 import { registerFlowOutcomeRoute } from '../src/flows/outcomeRoute.js';
@@ -10,6 +10,9 @@ import { FLOW_SCHEMA, FLOW_STEP_SUBJECT, type FlowDoc } from '../../shared/flows
 import { FLOWS_ENGINE_LANE } from '../../shared/lane-arm.js';
 import { buildServer } from '../src/server.js';
 import type { Runner } from '../src/exec.js';
+import { FleetWatcher } from '../src/watch.js';
+import { quietWatcher } from './laneQuiet.js';
+import type { PrState } from '../../shared/api.js';
 import { Bus } from '../src/bus.js';
 import { openCoordDb } from '../src/coord/db.js';
 import { CoordStore } from '../src/coord/store.js';
@@ -56,8 +59,11 @@ const DOC: FlowDoc = {
 
 let app: FastifyInstance | null = null;
 let store: CoordStore | null = null;
+let watcher: FleetWatcher | null = null;
 afterEach(async () => {
   await app?.close(); app = null;
+  if (watcher !== null) await quietWatcher(watcher, { lanes: false });
+  watcher = null;
   try { if (store?.db.isOpen) store.db.close(); } catch { /* closed already */ }
   store = null;
   removeTmpFixtures();
@@ -65,19 +71,26 @@ afterEach(async () => {
 
 interface Rig { app: FastifyInstance; coord: CoordStore; dbPath: string; home: string; work: number; flowId: number }
 
-async function serve(home: string, dbPath: string, run: Runner = recorder().run): Promise<{ app: FastifyInstance; coord: CoordStore }> {
+/** `prStates` builds a real, never-ticked watcher whose `currentPrStates()` answers that map (the one member the wiring asks). */
+async function serve(home: string, dbPath: string, run: Runner = recorder().run, prStates?: ReadonlyMap<string, PrState>): Promise<{ app: FastifyInstance; coord: CoordStore }> {
   const coord = new CoordStore(openCoordDb(dbPath));
   store = coord;
-  app = await buildServer({ ...testDeps(home, run), mailToken: ID_GATE_TOKEN, coord }, new Bus());
+  const deps = { ...testDeps(home, run), mailToken: ID_GATE_TOKEN, coord };
+  const bus = new Bus();
+  if (prStates !== undefined) {
+    watcher = new FleetWatcher(deps, bus, 10_000);
+    vi.spyOn(watcher, 'currentPrStates').mockReturnValue(prStates as Map<string, PrState>);
+  }
+  app = await buildServer(deps, bus, watcher ?? undefined);
   return { app, coord };
 }
 
 /** prog-a pins DOC and is claimed by lane-a; its wave-1 work run is `working` in lane-w unless `work` says otherwise. */
-async function rig(opts: { live?: boolean; work?: { state: string; sessionId: string | null }; run?: Runner } = {}): Promise<Rig> {
+async function rig(opts: { live?: boolean; work?: { state: string; sessionId: string | null }; run?: Runner; prStates?: ReadonlyMap<string, PrState> } = {}): Promise<Rig> {
   const home = mkTmp('ccrc-flow-live-');
   for (const id of ['lane-a', 'lane-w', 'lane-r', 'lane-q']) seedRow(home, id);
   const dbPath = path.join(home, '.ccrc', 'coord.db');
-  const { app: a, coord } = await serve(home, dbPath, opts.run);
+  const { app: a, coord } = await serve(home, dbPath, opts.run, opts.prStates);
   const flowId = coord.createFlow(DOC, null, 1);
   coord.publishFlow(flowId, DOC, 2);
   coord.setDefaultFlow(flowId);
@@ -444,6 +457,19 @@ describe('POST flow-outcome into an approval gate (Kit wave 16, Decision 2)', ()
     expect(items(r.coord)).toHaveLength(1);
   });
 
+  it('a keyed report held `open-item <id>`, sent again with the same key, answers repeat with the same held words and one row', async () => {
+    const r = await bare(true);
+    await say(r.app, { key: 'k1' });
+    const [item] = items(r.coord);
+    const held = await say(r.app, { key: 'k2' });
+    expect(held.json()).toMatchObject({ ok: true, entered: `held open-item ${item!.id}` });
+    const again = await say(r.app, { key: 'k2' });
+    expect(again.statusCode, again.body).toBe(200);
+    expect(again.json()).toMatchObject({ ok: true, repeat: true, id: held.json().id, entered: `held open-item ${item!.id}` });
+    expect(r.coord.db.prepare("SELECT COUNT(*) AS n FROM flow_outcomes WHERE clientKey = 'k2'").get()).toEqual({ n: 1 });
+    expect(items(r.coord)).toHaveLength(1);
+  });
+
   it('a Live report with no key is a 400 and writes nothing', async () => {
     const r = await bare(true);
     const res = await say(r.app, {});
@@ -504,12 +530,13 @@ describe('POST flow-outcome into an approval gate (Kit wave 16, Decision 2)', ()
 // Kit wave 16, review 6019 F2 (plan Task 3 Step 1): the PR-state gate's read goes through the REAL wiring (`routes.ts`: the
 // registry row through `readSessionRecord`, then `sessionPrOf`, then `prGateReadOf`), in a real `buildServer`, and the
 // `recorder()` rig sees every argv the server would have run on the fleet box. The PR read is one existing reader, never
-// measured a second time: no ccd (`pr-state` or anything else), no tmux, no gh.
+// measured a second time: the recorder holds no ccd or tmux argv, and a `gh` call never reaches it, because the test runner's
+// guard (`helpers.ts#guardRunner`) throws first, so a stray `gh` would show only in the answer's status.
 describe('POST flow-outcome into a PR-state gate through the real server (review 6019 F2, A11)', () => {
   /** The wiring's reading of lane-w: `prphase` and `prnumber` are the registry's persisted PR phase (`fleet.ts#persistedPr`). */
   const prRow = (r: Rig, phase: string, num: string) => seedRow(r.home, 'lane-w', { prphase: phase, prnumber: num });
 
-  it('passes on the registry\'s merged phase and records `pr #40 merged`, with no ccd, tmux or gh argv recorded', async () => {
+  it('passes on the registry\'s merged phase and records `pr #40 merged`, with no ccd or tmux argv recorded', async () => {
     const rec = recorder();
     const r = await rig({ run: rec.run });
     prRow(r, 'merged', '40');
@@ -517,8 +544,35 @@ describe('POST flow-outcome into a PR-state gate through the real server (review
     const res = await post(r.app, { block: 'gate-a', outcome: 'approved' });
     expect(res.statusCode, res.body).toBe(200);
     expect(r.coord.db.prepare('SELECT blockId, evidence FROM flow_outcomes').all()).toEqual([{ blockId: 'gate-a', evidence: 'pr #40 merged' }]);
-    // Nothing was run on this report's behalf: the wiring read a registry file and the watcher's map only.
+    // Nothing was run on this report's behalf: the wiring read a registry file and the watcher's map only. The recorder holds
+    // no ccd or tmux argv; a `gh` call would have been thrown by the runner's guard before it, and shown in the status above.
     expect(rec.calls.slice(before)).toEqual([]);
+  });
+
+  // Review 6027 M3: the wiring hands `watcher?.currentPrStates()` to `sessionPrOf`, so the watcher's sweep wins over the
+  // registry's persisted phase. Here the registry says `open` and the watcher's map says `merged`: only the watcher's phase
+  // passes the gate. Red when `coord/routes.ts` stops passing the watcher's map.
+  it('the watcher\'s PR sweep wins over the registry\'s persisted phase: the gate passes on the watcher\'s merged phase', async () => {
+    const prStates = new Map<string, PrState>([['lane-w', { phase: 'merged', number: 41, url: null, title: null, checks: 'pass',
+      checkNames: null, ahead: 0, reason: null, checkedAt: 1, mergedAt: 1, retryAt: null }]]);
+    const r = await rig({ prStates });
+    prRow(r, 'open', '40');
+    const res = await post(r.app, { block: 'gate-a', outcome: 'approved' });
+    expect(res.statusCode, res.body).toBe(200);
+    expect(r.coord.db.prepare('SELECT blockId, evidence FROM flow_outcomes').all()).toEqual([{ blockId: 'gate-a', evidence: 'pr #41 merged' }]);
+  });
+
+  // Review 6027 M7: a keyed report whose PR reading has not moved is a repeat: the first row answers, nothing is written twice.
+  it('a keyed PR-state report sent twice with the same reading answers repeat: true and writes nothing', async () => {
+    const r = await rig({ live: true });
+    prRow(r, 'merged', '40');
+    const first = await post(r.app, { block: 'gate-a', outcome: 'approved', key: 'k-same' });
+    expect(first.statusCode, first.body).toBe(200);
+    const again = await post(r.app, { block: 'gate-a', outcome: 'approved', key: 'k-same' });
+    expect(again.statusCode, again.body).toBe(200);
+    expect(again.json()).toMatchObject({ ok: true, repeat: true, id: first.json().id, entered: first.json().entered });
+    expect(n(r.coord, 'flow_outcomes')).toBe(1);
+    expect(flowMail(r.coord)).toHaveLength(1);
   });
 
   it('a PR that is not merged is refused 409 naming the run, and the recorder still holds no argv from the report', async () => {

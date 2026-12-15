@@ -2,20 +2,22 @@
 // SQL only: every function is synchronous over the store's own database handle, and `CoordStore` keeps a one-line
 // delegate for each. No repository and no async wrapper.
 //
-// ONE WRITER: these functions are the only writers of `flows`, `flow_versions` and (wave 3b) `flow_outcomes`. A published
-// version is INSERTED once and never updated; `publishFlow` takes the next number inside its own transaction. An outcome
-// row is inserted once and never updated either: `recordFlowOutcome` is its one INSERT, and Kit wave 15's
-// `recordFlowEntry` writes it through that function, in the same transaction as the step's mail.
+// ONE WRITER: these functions are the only writers of `flows`, `flow_versions`, (wave 3b) `flow_outcomes` and (Kit wave 17)
+// `flow_pin_moves`. A published version is INSERTED once and never updated; `publishFlow` takes the next number inside its
+// own transaction. An outcome row is inserted once and never updated either: `recordFlowOutcome` is its one INSERT, and Kit
+// wave 15's `recordFlowEntry` writes it through that function, in the same transaction as the step's mail. A pin move is
+// inserted once too, by `recordFlowMoveInTx` alone, in the same transaction as its notice's mail.
 //
 // THE READ checks shape only (`parseFlowDoc`): a stored document it cannot read is `unreadable` with its
 // reason, never folded into absent or into an empty flow. A throw is `{ ok: false, detail }`.
 import type { DatabaseSync } from 'node:sqlite';
 import { OPEN_ITEM_STATES } from '../../../shared/ledgers.js';
 import { raiseItemCheckedInTx, type ItemReach } from '../coord/ledgersStore.js';
-import { canonicalFlowJson, enteredRaised, parseFlowDoc, type FlowDoc, type FlowParse, type FlowSource, type FlowSummary, type FlowVersionRow } from '../../../shared/flows.js';
+import { FLOW_MOVE_SUBJECT, canonicalFlowJson, enteredRaised, parseFlowDoc, type FlowDoc, type FlowParse, type FlowSource, type FlowSummary, type FlowVersionRow } from '../../../shared/flows.js';
 import type { WatcherCoordPort } from '../coord/ports.js';
 import { insertSystemMailTx } from '../coord/rundefsTx.js';
 import { tx } from '../coord/tx.js';
+import { CURRENT_FLOW_VERSION_SQL } from './flowPinSql.js';
 import { enteredSent, shadowVerdictHolds, type FlowEntryFacts, type FlowEntryWriteInput } from './entry.js';
 import type { FlowRunFacts } from './position.js';
 
@@ -136,9 +138,10 @@ export function flowPinnedBy(db: DatabaseSync, id: number): number {
   return (db.prepare('SELECT COUNT(*) AS n FROM programs WHERE flowId = ?').get(id) as { n: number }).n;
 }
 
-/** The flow a programme pinned, or null for none (or no such programme). */
+/** The flow a programme pins NOW, or null for none (or no such programme): its first pin, or the version the operator's
+ *  newest move named (Kit wave 17). */
 export function readProgrammeFlowPin(db: DatabaseSync, slug: string): FlowPin | null {
-  const row = db.prepare('SELECT flowId, flowVersion FROM programs WHERE slug = ?').get(slug) as
+  const row = db.prepare(`SELECT p.flowId, ${CURRENT_FLOW_VERSION_SQL('p')} AS flowVersion FROM programs p WHERE p.slug = ?`).get(slug) as
     { flowId: number | null; flowVersion: number | null } | undefined;
   return row && row.flowId !== null && row.flowVersion !== null ? { flowId: row.flowId, version: row.flowVersion } : null;
 }
@@ -146,14 +149,47 @@ export function readProgrammeFlowPin(db: DatabaseSync, slug: string): FlowPin | 
 // ── Wave 3a: the programmes on a flow, with the run facts a position is derived from ─────────────────────────────
 
 /** One programme that pins the flow, and the facts `position.ts#flowPositionOf` reads. */
-export interface FlowProgrammeFacts { slug: string; title: string; version: number; facts: FlowRunFacts }
+export interface FlowProgrammeFacts { slug: string; title: string; version: number; facts: FlowRunFacts; moves: FlowMoveRow[] }
+
+/** One operator move of a programme's pin (Kit wave 17): from `fromVersion` to the newer `toVersion` of the same flow, with
+ *  the step the programme was at and the step it landed on (`picked`: the operator named it), the notice's mail id if one
+ *  was queued. `picked` is the column's 0/1 read as a boolean. */
+export interface FlowMoveRow {
+  id: number; program: string; flowId: number; fromVersion: number; toVersion: number;
+  fromBlock: string | null; toBlock: string | null; picked: boolean; byId: string; at: number; noticeMailId: number | null;
+}
+export type FlowMoveWriteRow = Omit<FlowMoveRow, 'id' | 'noticeMailId'>;
+export type FlowMoveNotice = { toId: string; body: string };
+/** `written`: the move row (and its notice, if any) is there now. `superseded`: the current pin is not the move's `from`.
+ *  `held`: an approval gate's item is still waiting, so the pin stays. Nothing is written for the last two. */
+export type FlowMoveWrite =
+  | { kind: 'written'; id: number; noticeMailId: number | null }
+  | { kind: 'superseded'; detail: string }
+  | { kind: 'held'; itemId: number; blockId: string; version: number };
+
+/** The approval gate items still waiting (Kit wave 16): a row's `gateItemId` whose item is open or checking; the gate's block
+ *  id is the row's `nextBlock`, and `version` is the version the report named. One spelling, for `flowEntryFacts` and the
+ *  pin move's re-check. */
+const OPEN_GATE_ITEMS_SQL =
+  `SELECT o.nextBlock AS blockId, o.gateItemId AS itemId, o.version AS version FROM flow_outcomes o JOIN operator_items i ON i.id = o.gateItemId
+   WHERE o.program = ? AND o.gateItemId IS NOT NULL AND i.state IN (${OPEN_ITEM_STATES.map((st) => `'${st}'`).join(', ')}) ORDER BY o.gateItemId`;
+
+interface FlowMoveSql extends Omit<FlowMoveRow, 'picked'> { picked: number }
+const MOVES_SQL = 'SELECT id, program, flowId, fromVersion, toVersion, fromBlock, toBlock, picked, byId, at, noticeMailId FROM flow_pin_moves WHERE program = ? ORDER BY id';
+const movesOf = (db: DatabaseSync, slug: string): FlowMoveRow[] =>
+  (db.prepare(MOVES_SQL).all(slug) as unknown as FlowMoveSql[]).map((m) => ({ ...m, picked: m.picked === 1 }));
+
+/** A programme's pin moves, oldest first. A throw is `{ ok: false, detail }`. */
+export function readFlowMoves(db: DatabaseSync, slug: string): FlowsRead<FlowMoveRow[]> {
+  return guard(() => movesOf(db, slug));
+}
 
 /** Every programme pinning the flow, newest first, with every work run of each as the column holds it (which one stands
  *  for the current wave, and whether its state is readable, is `position.ts`'s to decide). `terminalSql` is the store's one
  *  spelling of the terminal run states (`store.ts#TERMINAL_RUN_STATES_SQL`), passed in as `portfolio.ts` takes it. Reads only. */
 export function flowProgrammes(db: DatabaseSync, flowId: number, terminalSql: string): FlowsRead<FlowProgrammeFacts[]> {
   return guard(() => {
-    const rows = db.prepare('SELECT slug, title, state, flowVersion FROM programs WHERE flowId = ? ORDER BY createdAt DESC, slug')
+    const rows = db.prepare(`SELECT p.slug, p.title, p.state, ${CURRENT_FLOW_VERSION_SQL('p')} AS flowVersion FROM programs p WHERE p.flowId = ? ORDER BY p.createdAt DESC, p.slug`)
       .all(flowId) as unknown as { slug: string; title: string; state: string; flowVersion: number }[];
     const works = db.prepare(
       `SELECT id, state, wave, waveOf, (state NOT IN ${terminalSql}) AS open FROM runs WHERE program = ? AND kind = 'work'`);
@@ -162,7 +198,7 @@ export function flowProgrammes(db: DatabaseSync, flowId: number, terminalSql: st
       const ws = (works.all(r.slug) as unknown as { id: number; state: string; wave: number; waveOf: number | null; open: number }[])
         .map((w) => ({ id: w.id, state: w.state, wave: w.wave, waveOf: w.waveOf, open: w.open === 1 }));
       return { slug: r.slug, title: r.title, version: r.flowVersion,
-        facts: { programmeState: r.state, works: ws, reviewOpen: review.get(r.slug) !== undefined } };
+        facts: { programmeState: r.state, works: ws, reviewOpen: review.get(r.slug) !== undefined }, moves: movesOf(db, r.slug) };
     });
   });
 }
@@ -195,7 +231,7 @@ export function recordFlowOutcome(db: DatabaseSync, r: Omit<FlowOutcomeRow, 'id'
 
 /** The newest outcome, with the `nextBlock` of the outcome reported before it (Kit wave 15, B6: the step the flow led to
  *  then); null when it is the first. */
-export interface FlowLastOutcome extends FlowOutcomeRow { priorNextBlock: string | null }
+export interface FlowLastOutcome extends FlowOutcomeRow { prior: { nextBlock: string; at: number } | null }
 
 /** A programme's newest outcome reported against this flow, with its prior's `nextBlock`, or null for none. Scoped to the
  *  flow, so a programme that moved to another flow never shows the old flow's outcome on the new one's page. A throw is
@@ -205,7 +241,7 @@ export function lastFlowOutcome(db: DatabaseSync, program: string, flowId: numbe
     const rows = db.prepare('SELECT * FROM flow_outcomes WHERE program = ? AND flowId = ? ORDER BY at DESC, id DESC LIMIT 2')
       .all(program, flowId) as unknown as FlowOutcomeRow[];
     const [last, prior] = rows;
-    return last === undefined ? null : { ...last, priorNextBlock: prior?.nextBlock ?? null };
+    return last === undefined ? null : { ...last, prior: prior === undefined ? null : { nextBlock: prior.nextBlock, at: prior.at } };
   });
 }
 
@@ -292,6 +328,33 @@ export function recordFlowEntryInTx(db: DatabaseSync, mail: FlowEntryMailPort, r
   return { kind: 'written', id, entered, mailId };
 }
 
+/** The operator's move of a programme's pin, in ONE `BEGIN IMMEDIATE` transaction (Kit wave 17, D-9752). */
+export function recordFlowMove(db: DatabaseSync, mail: FlowEntryMailPort, row: FlowMoveWriteRow, notice: FlowMoveNotice | null): FlowMoveWrite {
+  return tx(db, () => recordFlowMoveInTx(db, mail, row, notice));
+}
+
+/** `recordFlowMove`'s body for a caller that holds the transaction: it opens none and throws when none is open. In order: the
+ *  current pin (`CURRENT_FLOW_VERSION_SQL`) must be this flow at `fromVersion`, else `superseded`; an approval gate's item
+ *  still waiting makes it `held`; then the notice's mail (it rides no run), then the ONE INSERT of the move, naming that
+ *  mail. A throw anywhere rolls the whole of it back. The table's only writer. */
+export function recordFlowMoveInTx(db: DatabaseSync, mail: FlowEntryMailPort, row: FlowMoveWriteRow, notice: FlowMoveNotice | null): FlowMoveWrite {
+  if (!db.isTransaction) throw new Error('recordFlowMoveInTx: no transaction is open');
+  const now = readProgrammeFlowPin(db, row.program);
+  if (now === null || now.flowId !== row.flowId || now.version !== row.fromVersion) {
+    const pins = now !== null ? `flow ${now.flowId} version ${now.version}` : 'no flow';
+    return { kind: 'superseded', detail: `the programme now pins ${pins}` };
+  }
+  const open = db.prepare(OPEN_GATE_ITEMS_SQL).get(row.program) as { blockId: string; itemId: number; version: number } | undefined;
+  if (open !== undefined) return { kind: 'held', itemId: open.itemId, blockId: open.blockId, version: open.version };
+  const noticeMailId = notice === null ? null
+    : insertSystemMailTx(mail, null, { fromId: 'operator', toId: notice.toId, runId: null, kind: 'status', subject: FLOW_MOVE_SUBJECT,
+      body: notice.body }).mailId;
+  const res = db.prepare(`INSERT INTO flow_pin_moves (program, flowId, fromVersion, toVersion, fromBlock, toBlock, picked, byId, at, noticeMailId)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(row.program, row.flowId, row.fromVersion, row.toVersion, row.fromBlock, row.toBlock,
+    row.picked ? 1 : 0, row.byId, row.at, noticeMailId);
+  return { kind: 'written', id: Number(res.lastInsertRowid), noticeMailId };
+}
+
 /** The gate an item was raised for: the row whose `gateItemId` is the item, with the block the report led to (the approval
  *  gate's id). Null for an item no flow raised. A throw is `{ ok: false, detail }`. */
 export function flowGateOfItem(db: DatabaseSync, itemId: number):
@@ -317,11 +380,8 @@ export function flowEntryFacts(db: DatabaseSync, slug: string, terminalSql: stri
       .all(slug) as unknown as { id: number; sessionId: string | null }[]).map((r) => ({ id: r.id, sessionId: r.sessionId }));
     // The approval gate items still waiting (Kit wave 16): a row's `gateItemId` whose item is open or checking; the gate's
     // block id is the row's `nextBlock`.
-    const states = OPEN_ITEM_STATES.map((st) => `'${st}'`).join(', ');
-    const openGateItems = (db.prepare(
-      `SELECT o.nextBlock AS blockId, o.gateItemId AS itemId FROM flow_outcomes o JOIN operator_items i ON i.id = o.gateItemId
-       WHERE o.program = ? AND o.gateItemId IS NOT NULL AND i.state IN (${states}) ORDER BY o.gateItemId`)
-      .all(slug) as unknown as { blockId: string; itemId: number }[]).map((g) => ({ blockId: g.blockId, itemId: g.itemId }));
+    const openGateItems = (db.prepare(OPEN_GATE_ITEMS_SQL).all(slug) as unknown as { blockId: string; itemId: number; version: number }[])
+      .map((g) => ({ blockId: g.blockId, itemId: g.itemId }));
     return { works, reviews, openGateItems };
   });
 }

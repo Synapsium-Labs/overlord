@@ -3,8 +3,10 @@ import { describe, expect, it } from 'vitest';
 import { ApiError } from '../src/lib/apiError';
 import { refusalText } from '../src/lib/refusalWords';
 import {
-  FLOW_GATE_TEXT, FLOW_SUPERSEDED_KEPT_NOTE, FLOW_SUPERSEDED_NOTE, flowEntryWords, flowPriorWords, flowStepNote, flowWouldWords, flowSupersededUnreadNote,
-  stepButtonName,
+  FLOW_MOVE_AFTER, FLOW_MOVE_BEFORE, FLOW_MOVE_CANCEL, FLOW_MOVE_CLOSE, FLOW_MOVE_LOADING, flowMoveCancelName, flowMoveCloseName,
+  flowMoveConfirmName, flowMoveNotMoved, flowMoveNotPreviewed, flowMoveOfferName, FLOW_MOVE_NO_CHANGED, FLOW_MOVE_NO_REMOVED, flowMoveCurrentWords, flowMoveHistoryWords, flowMoveMappingWords, flowMoveOfferWord,
+  FLOW_GATE_TEXT, FLOW_MOVE_GATE_TEXT, FLOW_STEP_SUBJECT_FLOW, FLOW_STEP_SUBJECT_MOVE, flowMovedSince, FLOW_SUPERSEDED_KEPT_NOTE, FLOW_SUPERSEDED_NOTE, flowEntryWords, flowPriorWords, flowStepNote, flowWouldWords, flowSupersededUnreadNote,
+  stepButtonName, flowLastOutcomeWords,
 } from '../src/flows/flowWords';
 
 // Kit wave 15 PR A: the account gate's refusals of a Flows write, in words, read through `refusalText` (review 4863 F3).
@@ -54,6 +56,25 @@ describe('the engine entry in words', () => {
   });
 });
 
+// Kit wave 17 (M2's console half): who wrote the last outcome. Each case is red when its branch is dropped.
+describe('the last outcome in words (flowLastOutcomeWords)', () => {
+  const last = { blockId: 'gate', outcome: 'approved', wouldSend: 'observe verify' };
+  it("says the operator's tick as 'You answered', with the gate's title and never 'Last reported'", () => {
+    const w = flowLastOutcomeWords({ ...last, blockTitle: 'Approve the plan', by: 'operator' });
+    expect(w).toBe('You answered Approve the plan → approved');
+    expect(w).not.toMatch(/Last reported/);
+  });
+  it("names the gate by its id when its title is not known, for the operator's tick", () => {
+    expect(flowLastOutcomeWords({ ...last, by: 'operator' })).toBe('You answered gate → approved');
+    expect(flowLastOutcomeWords({ ...last, blockTitle: null, by: 'operator' })).toBe('You answered gate → approved');
+  });
+  it('reads a coordinator report, and an absent `by` (an older server), exactly as before', () => {
+    expect(flowLastOutcomeWords({ ...last, blockTitle: 'Approve the plan', by: 'coordinator' }))
+      .toBe('Last reported: Approve the plan → approved; the flow would observe verify');
+    expect(flowLastOutcomeWords(last)).toBe('Last reported: gate → approved; the flow would observe verify');
+  });
+});
+
 describe('what the flow would do (flowWouldWords, Kit wave 16)', () => {
   it('says a raise verdict as an ask that Shadow does not make', () => {
     expect(flowWouldWords('raise approval gate options=approved,changes')).toBe(
@@ -79,6 +100,27 @@ describe('whether the coordinator went where the flow led', () => {
   it('says nothing when no earlier report is on record', () => {
     expect(flowPriorWords(undefined, 'build', 'Build')).toBeNull();
   });
+  it('says nothing after a move at or after the prior report, which placed the programme since (M3)', () => {
+    expect(flowPriorWords('verify', 'build', 'Build', true)).toBeNull();
+  });
+  it('a move counts when it is at or after the prior report: before is false, after and a tie are true, order does not matter', () => {
+    const move = (at: number) => ({ from: 1, to: 2, fromBlock: null, toBlock: null, picked: false, at });
+    expect(flowMovedSince(5, [move(2)])).toBe(false);
+    expect(flowMovedSince(5, [move(9)])).toBe(true);
+    expect(flowMovedSince(5, [move(5)])).toBe(true);
+    expect(flowMovedSince(5, [move(9), move(2)])).toBe(true);
+    expect(flowMovedSince(5, [move(2), move(9)])).toBe(true);
+    expect(flowMovedSince(5, [])).toBe(false);
+    expect(flowMovedSince(5, undefined)).toBe(false);
+  });
+  it("says a move's refusals as a move of a programme's flow pin, never a change to a flow (M5)", () => {
+    for (const w of Object.keys(FLOW_GATE_TEXT) as (keyof typeof FLOW_GATE_TEXT)[]) {
+      expect(FLOW_MOVE_GATE_TEXT[w], w).not.toMatch(/change a flow/);
+    }
+    expect(FLOW_MOVE_GATE_TEXT['auth-off']).toContain("move a programme's flow pin");
+    expect(FLOW_MOVE_GATE_TEXT['unauthenticated']).toContain("move a programme's flow pin");
+    expect(FLOW_STEP_SUBJECT_MOVE).not.toBe(FLOW_STEP_SUBJECT_FLOW);
+  });
 });
 
 describe("a movable step's accessible name", () => {
@@ -90,5 +132,44 @@ describe("a movable step's accessible name", () => {
     expect(stepButtonName({ kind: 'instruction', title: 'Build it', role: 'worker' }))
       .toBe('Build it, instruction, worker: arrow keys move it');
     expect(stepButtonName({ kind: 'gate', title: 'Approve', role: 'operator' })).not.toContain('locked');
+  });
+});
+
+// Kit wave 17: Move to vN. Every sentence the preview and the history show.
+describe('the move to a newer version in words', () => {
+  it('names the offer by the newest version', () => {
+    expect(flowMoveOfferWord(3)).toBe('Move to v3');
+  });
+  it('says where the programme is now, and which fact says so', () => {
+    expect(flowMoveCurrentWords({ blockId: 'build', title: 'Build it', source: 'report' }))
+      .toBe("Now at Build it, where its coordinator's last report places it.");
+    expect(flowMoveCurrentWords({ blockId: 'build', title: 'Build it', source: 'run' })).toBe('Now at Build it, where its runs place it.');
+    expect(flowMoveCurrentWords({ blockId: 'build', title: null, source: 'run' })).toBe('Now at build, where its runs place it.');
+    expect(flowMoveCurrentWords(null)).toBe('It is not on a step yet.');
+  });
+  it('says where it lands, by the three mappings', () => {
+    expect(flowMoveMappingWords({ kind: 'maps', blockId: 'build', title: 'Build it' }, 3)).toBe('It lands on Build it, the step it is at now.');
+    expect(flowMoveMappingWords({ kind: 'run', position: { blockId: null, why: 'before the first wave' } }, 3))
+      .toBe('It lands where its runs place it on v3: before the first wave.');
+    expect(flowMoveMappingWords({ kind: 'pick', options: [] }, 3)).toBe('The step it is at is not in v3. Pick the step it lands on.');
+  });
+  it('says the empty lists', () => {
+    expect(FLOW_MOVE_NO_CHANGED).toBe('No step has a changed prompt.');
+    expect(FLOW_MOVE_NO_REMOVED).toBe('No step is removed.');
+  });
+  it('says the refusal prefixes, the labels and the programme-named button names', () => {
+    expect(flowMoveNotPreviewed('conflict: x')).toBe('Not previewed: conflict: x');
+    expect(flowMoveNotMoved('conflict: x')).toBe('Not moved: conflict: x');
+    expect([FLOW_MOVE_LOADING, FLOW_MOVE_CLOSE, FLOW_MOVE_CANCEL, FLOW_MOVE_BEFORE, FLOW_MOVE_AFTER]).toEqual(['Loading…', 'Close', 'Cancel', 'Before', 'After']);
+    expect(flowMoveOfferName(3, 'Programme A')).toBe('Move to v3, Programme A');
+    expect(flowMoveConfirmName('Programme A')).toBe('Confirm the move, Programme A');
+    expect(flowMoveCancelName('Programme A')).toBe('Cancel the move, Programme A');
+    expect(flowMoveCloseName('Programme A')).toBe('Close the preview, Programme A');
+  });
+  it('says one move of the history, and when the operator picked the step', () => {
+    const m = { from: 1, to: 3, fromBlock: 'build', toBlock: 'verify', picked: false, at: 1 };
+    expect(flowMoveHistoryWords(m)).toBe('Moved from v1 to v3, at verify');
+    expect(flowMoveHistoryWords({ ...m, picked: true })).toBe('Moved from v1 to v3, at verify (picked)');
+    expect(flowMoveHistoryWords({ ...m, toBlock: null })).toBe('Moved from v1 to v3, where its runs place it');
   });
 });

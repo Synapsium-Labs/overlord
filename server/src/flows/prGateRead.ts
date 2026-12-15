@@ -14,7 +14,7 @@ export function prGateReadOf(sessionId: string, src: SessionPrSource): PrGateRea
   switch (src.kind) {
     case 'found':
       return src.pr === null
-        ? { kind: 'standing', detail: `session ${sessionId} has no PR: it is a main checkout, or has not opened one` }
+        ? { kind: 'standing', detail: `session ${sessionId} has no PR: it is a main checkout` }
         : { kind: 'measured', phase: src.pr.phase, number: src.pr.number };
     case 'absent':
       return { kind: 'standing', detail: `session ${sessionId} is not in the registry` };

@@ -403,19 +403,90 @@ export interface FlowPosition { blockId: string | null; blockTitle?: string | nu
 /** Wave 3a: one programme that pins a flow, and where it is. */
 export interface FlowProgrammeRow {
   slug: string; title: string; version: number; position: FlowPosition;
-  /** Wave 3b: the newest outcome its coordinator reported against this flow, recorded in shadow; absent for none (or an
-   *  older server). `blockTitle` is the block's title in the version it was reported against, null when unreadable. */
+  /** Wave 3b: the newest outcome recorded against this flow: a coordinator's report, or the operator's tick on a gate; absent
+   *  for none (or an older server). `blockTitle` is the block's title in the version it was reported against, null when unreadable. */
   lastOutcome?: {
     blockId: string; blockTitle?: string | null; outcome: string; nextBlock: string; wouldSend: string; at: number;
+    /** Kit wave 17: who wrote it: `operator` for the operator's tick on an approval gate, `coordinator` for a coordinator's
+     *  report; absent from an older server, which a reader reads as a coordinator's report. */
+    by?: 'operator' | 'coordinator';
     /** Kit wave 15: the entry the engine decided at report time (`shadow`, `observe <step>`, `measure <gate>`, `held <why>` or
      *  `sent <role> <session> mail <id>`); absent from an older server, which a reader answers as recorded, not sent. */
     entered?: string;
     /** Kit wave 15: the outcome reported before this one, when there is one: the step the flow led to then, so the page
-     *  shows whether the coordinator's next report (this one) named it. Absent for none (or an older server). */
-    prior?: { nextBlock: string };
+     *  shows whether the coordinator's next report (this one) named it. Absent for none (or an older server). Kit wave 17:
+     *  `at` is when that prior report was recorded, so the page can tell whether a move lies after it; additive, an older
+     *  server omits it. */
+    prior?: { nextBlock: string; at?: number };
   };
+  /** Kit wave 17: the pin's history, oldest first. The first pin is `moves[0].from`, or `version` when it never moved; absent
+   *  from an older server, read as never moved. */
+  moves?: FlowMoveView[];
+}
+
+/** Kit wave 17: one operator move of a programme's pin, as the page shows it: the versions, the step it was at and landed on
+ *  (`picked`: the operator named the landing step), and when. */
+export interface FlowMoveView { from: number; to: number; fromBlock: string | null; toBlock: string | null; picked: boolean; at: number }
+
+/** Kit wave 17: where a programme lands when the operator moves it to a newer version. `maps`: the step the coordinator last
+ *  reported exists in the newer version under the same id. `run`: no report is current, so the position is read from the
+ *  runs on the newer version. `pick`: the reported step is gone, so the operator names one of the newer version's steps. */
+export type FlowMoveMapping =
+  | { kind: 'maps'; blockId: string; title: string }
+  | { kind: 'run'; position: FlowPosition }
+  | { kind: 'pick'; options: { blockId: string; title: string }[] };
+
+/** Kit wave 17: what a move from version `from` to version `to` would do, shown before it is applied. `current` is the
+ *  step the programme is at now and whether a coordinator's report or its runs say so. */
+export interface FlowMovePreview {
+  from: number; to: number;
+  current: { blockId: string; title: string | null; source: FlowMoveSource } | null;
+  mapping: FlowMoveMapping;
+  /** Steps in both versions whose rendered prompt differs. */
+  changedPrompts: { blockId: string; title: string; before: string; after: string }[];
+  /** Steps of the older version the newer one lacks. */
+  removedBlocks: { blockId: string; title: string }[];
+}
+
+/** Kit wave 17 (review 6058 F1): what an apply carries back so the door can tell the preview the operator saw from a fresh
+ *  one: the step, whose word placed it, the kind of landing and the step it lands on. */
+export interface FlowMoveSeen { current: string | null; source: FlowMoveSource | null; mapping: FlowMoveMappingKind; target: string | null }
+
+/** Whose word places a programme at a step: a coordinator's report or the runs. */
+export const FLOW_MOVE_SOURCES = ['report', 'run'] as const;
+export type FlowMoveSource = (typeof FLOW_MOVE_SOURCES)[number];
+
+/** The kinds of landing a move can have, tied at compile time to `FlowMoveMapping['kind']`. */
+export const FLOW_MOVE_MAPPING_KINDS = ['maps', 'run', 'pick'] as const;
+export type FlowMoveMappingKind = (typeof FLOW_MOVE_MAPPING_KINDS)[number];
+export type FlowMoveMappingKindsAgree<T extends true = [FlowMoveMappingKind] extends [FlowMoveMapping['kind']]
+  ? [FlowMoveMapping['kind']] extends [FlowMoveMappingKind] ? true : false : false> = T;
+
+/** The four facts of a preview an apply is bound to. ONE definition: the console builds its apply body from it and the
+ *  door's `decideMove` compares a fresh preview with it. `target` is the step a `maps` lands on, the step the runs place a
+ *  `run` mapping at (null for none), and null for a `pick`. */
+export function flowMoveSeenOf(preview: FlowMovePreview): FlowMoveSeen {
+  const m = preview.mapping;
+  return {
+    current: preview.current?.blockId ?? null,
+    source: preview.current?.source ?? null,
+    mapping: m.kind,
+    target: m.kind === 'maps' ? m.blockId : m.kind === 'run' ? m.position.blockId : null,
+  };
+}
+
+/** Kit wave 17: the move door's answer to an apply, declared once for the door and the console. `toBlock` is the mapped
+ *  block for `maps`, null for a `run` mapping (which records no block, so the runs decide on the next move), and the
+ *  operator's picked block for an applied pick (`picked: true`); `notice` is null when the programme has no bound
+ *  coordinator to tell. */
+export interface FlowMoveAnswer {
+  ok: true; id: number; version: number; mapping: FlowMoveMapping; toBlock: string | null; picked: boolean; notice: { mailId: number } | null;
 }
 
 /** The subject of the mail the flows engine sends when it enters an instruction or skill step (Kit wave 15, Decision 1),
  *  spelled once beside the model. */
 export const FLOW_STEP_SUBJECT = 'flow-step';
+
+/** The subject of the notice the operator's move of a programme's pin queues to its bound coordinator (Kit wave 17): words
+ *  only, no step prompt. */
+export const FLOW_MOVE_SUBJECT = 'flow-move';

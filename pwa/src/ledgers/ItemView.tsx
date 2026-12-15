@@ -527,7 +527,8 @@ function Panel({ item, programmeLive, onTick, onDismiss, saveSecret = saveItemSe
       {mayTick && decide && (
         <>
           {/* The reasons come BEFORE the choices and describe them, so they are read before the pick; nothing is picked for
-              the operator, who may take any option or write their own. */}
+              the operator, who may take any option; on an ordinary item they may write their own, but an approval gate's item takes one
+              of the gate's options only, and the door refuses any other answer (`answer one of: ...`). */}
           {rec !== null && (
             <section className="wi-why-rec" aria-label={RECOMMENDED_WHY_HEADING}>
               <h3 className="wi-h">{RECOMMENDED_WHY_HEADING}</h3>
