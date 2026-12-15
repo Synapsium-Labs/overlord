@@ -2100,7 +2100,7 @@ describe('with CCRC_AUTH off — the shipped default', () => {
     'POST /api/flows/:id/programmes/:slug/move',
   ]);
 
-  it('FLAG_AWARE is exactly those sixty-two — joining it is how a route leaves the sweep', () => {
+  it('FLAG_AWARE is exactly the listed routes — joining it is how a route leaves the sweep', () => {
     // Review F2. The set is self-checking in ONE direction (a member is held to an
     // exact 501 dark) and nothing pinned its size, so a future route — Task 8's
     // passkey endpoints plausibly 501 when the gate is dark — could join it and
