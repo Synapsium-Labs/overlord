@@ -1218,7 +1218,9 @@ describe('the first line by role (Overlord W1 door process A2, Task 5: FIRST_PRO
 });
 
 describe('a renewed generation is told to carry on once its probes pass (D-9704: RESUME_PROMPT_OF_ROLE)', () => {
-  it('resume-work delivers renewal-continue to every fleet role but the Overlord, whose door protocol has its own first line', async () => {
+  // The coordinator is skipped too (coordinator unattended work M2): its first line takes the card's next steps, and the same
+  // edge's `wake-if-work` types it the continue nudge while they hold work, so a carry-on line would be its second.
+  it('resume-work delivers renewal-continue to every fleet role but the Overlord, whose door protocol has its own first line, and the coordinator, whom the wake carries on', async () => {
     const delivered: string[] = [];
     const host = { deliver: async (id: string, p: RenewalPrompt): Promise<DeliverResult> => { delivered.push(`${id}: ${p}`); return { kind: 'sent' }; } } as unknown as SessionHost;
     const target = (sessionId: string, role: 'overlord' | 'coordinator' | 'worker') =>
@@ -1230,9 +1232,9 @@ describe('a renewed generation is told to carry on once its probes pass (D-9704:
       { target: target('lane-a-worker', 'worker'), act: { kind: 'resume-work' } },
       { target: target('lane-a-overlord', 'overlord'), act: { kind: 'resume-work' } },
     ]);
-    expect(delivered).toEqual([`${COORD}: renewal-continue`, 'lane-a-worker: renewal-continue']);
-    expect(r.delivered).toBe(2);
-    expect(r.skipped).toBe(1);
+    expect(delivered).toEqual(['lane-a-worker: renewal-continue']);
+    expect(r.delivered).toBe(1);
+    expect(r.skipped).toBe(2);
   });
 
   it('the line tells the session to carry on from its card, and to say in one line who it waits on and stop', () => {

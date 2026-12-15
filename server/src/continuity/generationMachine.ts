@@ -166,7 +166,8 @@ const HANDLERS: Readonly<Record<GenerationState, (g: GenView, e: GenEvent) => Mo
     if (e.kind === 'disarmed') return disarm(g);
     if (e.kind === 'probes') {
       // D-9704: a passed round also tells the session to carry on (`resume-work`); the first prompt asked only for the card
-      // and the probes, so a session with no mail waiting sat idle after its renewal.
+      // and the probes, so a session with no mail waiting sat idle after its renewal. A coordinator's carry-on is the wake's
+      // instead (`RESUME_PROMPT_OF_ROLE` has none for it), so no role is typed two lines for one edge.
       if (e.passed) return to(GEN_ACTIVE, 'active', ['release-deliveries', 'resume-work', 'wake-if-work']);
       return g.probeRounds >= 1 ? degrade(g) : to(g, 'probing', ['renudge-card', 'start-probes'], { probeRounds: 1 });
     }

@@ -48,10 +48,12 @@ export const RENUDGE_PROMPT_OF_ROLE = (role: FleetRole): RenewalPrompt => (role 
 
 /** THE LINE A RENEWED GENERATION GETS ONCE ITS PROBES PASS, BY ROLE (D-9704), or null for none. The first prompt asks only for
  *  the card and the probes, and a session that did only that then sat idle until its next mail, for hours when its mail was
- *  quiet. The Overlord has none: its door protocol names its own next step, and its body has no shell. */
+ *  quiet. The Overlord has none: its door protocol names its own next step, and its body has no shell. The coordinator has
+ *  none either (coordinator unattended work M2): its first line already takes the card's next steps, and the same edge's
+ *  `wake-if-work` types it the continue nudge once while those steps hold work, so this row would be a second line. */
 export const RESUME_PROMPT_OF_ROLE: Readonly<Record<FleetRole, RenewalPrompt | null>> = {
   overlord: null, auditor: 'renewal-continue', replay: 'renewal-continue',
-  researcher: 'renewal-continue', worker: 'renewal-continue', reviewer: 'renewal-continue', coordinator: 'renewal-continue', plain: 'renewal-continue',
+  researcher: 'renewal-continue', worker: 'renewal-continue', reviewer: 'renewal-continue', coordinator: null, plain: 'renewal-continue',
 };
 
 /** At most this many generations are newly fed by `resumed-long` in one lane pass (wave 357, fix A's bound). Fix A lets the row

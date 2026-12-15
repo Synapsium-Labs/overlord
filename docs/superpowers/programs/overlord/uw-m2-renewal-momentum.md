@@ -160,3 +160,13 @@ committed. All were killed.
   reviewed before its commit; it is reported in the wave-done.
 - **`asks-through-current-for`:** the wake reads the session's ask through `questions.ts#currentFor`, the question
   owner's one reader, as `unattendedLane.ts` does. The lane's import allow-list names that module, with its reason.
+- **`carry-on-beside-the-wake`:** after this branch was pushed, main gained D-9704 (#4973): a passed probe round also
+  plans `resume-work`, which types a new row, `renewal-continue`, to every role but the Overlord. The branch then
+  conflicted with main, so main was merged in (clause 16, first trigger). The probing edge now names both
+  `resume-work` and `wake-if-work`. With both, a renewed coordinator would be typed two lines for one edge: D-9704's
+  carry-on line and the wake's continue nudge. So `renewalFeed.ts#RESUME_PROMPT_OF_ROLE` names no line for the
+  coordinator, as it names none for the Overlord. Every other role keeps D-9704's line, and no role gets two.
+  The coordinator's first line already takes the card's next steps, and the wake nudges once only while those steps
+  hold work. The other way was to keep D-9704's line for the coordinator and leave the probing edge without the wake;
+  that would type a coordinator with no work a line, and drop one of plan M2-3's three edges. The two rows' names,
+  `renewal-continue` and `renewal-continue-nudge`, are close; folding them is left to the coordinator.
