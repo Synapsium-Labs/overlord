@@ -113,6 +113,13 @@ committed. All were killed.
   - the act's notice check dropped: the types-once case reds;
   - `stepWord` read inline in `wakeFactsOf`: the census reds;
   - the mint scope keyed on `now` instead of `startReportedAt` (run by the test's author): five cases red.
+- **Review round 1 (F1), the wake reader's first-mint key:** `generationsLane.ts#wakeActsOf`'s stay-wake source read
+  `outcome: 'renewed'` for every mint, so a first mint asked the `renewal` key. Before this round that mutant survived (the
+  review measured 332 of 332 passing). The new pass-driven case drives a first mint, then a scoped dispatch after its start,
+  and reads the row back through the live row (`continuity-renewal-wake.test.ts`, "the writer and the reader meet for a FIRST
+  mint"). Against the mutant, the wake, momentum, generations-lane and renewal-acts files read 1 failed and 333 passed: that
+  case typed the nudge. At the fix they read 334 of 334. Both runs went through `ccrc test` on the test box, and the source
+  was restored with the edit tool and checked clean with `git status`.
 - **Not run:**
   - the programmes taken from `coordinatorProgrammes`;
   - a live coordinator-side word added to the wake's holds;
@@ -132,6 +139,13 @@ committed. All were killed.
 
 ## Departures
 
+- **`coordinator-side-words-two-driven`:** plan M2-3 Step 1 asks for four coordinator-side words, each driven through the
+  lane's pass and read live while the ready step still counts: `renewing`, `busy`, `coordinator-unmeasured` and `limit`.
+  Only `renewing` and `busy` are driven (the gate's renewal walk and probe turn). Driving the other two needs a pass that
+  reads an unmeasured live word or an account-limit hold while the coordinator still reads idle to the wake, and this round
+  did not build that rig. The plan's mutant "a live coordinator-side word added to the wake's holds" is likewise argued, not
+  run (see Mutants). The property holds by construction: `wakeFactsOf` reads no coordinator-side word. Follow-up:
+  `uw-m2-coordinator-side-words` (the two pass-driven cases and that mutant).
 - **`followups-in-own-note`:** F4 and F5 are written in this note (see Step 0 above).
 - **`m2-commits-joined`:** M2-1, M2-2 and M2-3 land as one commit after the gate's commit. Their edits share four
   files (`renewalFeed.ts`, `renewalActs.ts`, `renewalWiring.ts` and the injected-prompt list), and they were built in
@@ -170,6 +184,24 @@ committed. All were killed.
   hold work. The other way was to keep D-9704's line for the coordinator and leave the probing edge without the wake;
   that would type a coordinator with no work a line, and drop one of plan M2-3's three edges. The two rows' names,
   `renewal-continue` and `renewal-continue-nudge`, are close; folding them is left to the coordinator.
+
+## Review round 1: known limits and follow-ups
+
+- **Known limit, the wakes' once-only record rotates out** (review 6023 F2, accepted by the coordinator's call 5652). The
+  stay wake and the phase wake record their notice as a record-only feed row (`renewalWiring.ts#wakeNoticeOf`). The feed
+  keeps only its newest 2,000 rows fleet-wide, and a pruned row reads as never recorded. "A restart never types it twice"
+  holds. "At most once a generation" does not hold across feed rotation: a coordinator that stays in `active` past 2,000
+  newer feed rows, idle with work owed and no scoped move, can be typed the nudge again. Follow-up:
+  `uw-wake-durable-once` (a durable once-only row of the wakes' own). Nothing is built here.
+- **Follow-up `uw-wake-facts-reads`** (review 6023 F4 and F5):
+  - F4: the `queued` hold reads the coordinator's newest 100 deliveries and filters `queued` in code, so an older
+    delivery still queued past that window is missed, and the wake can be typed over a pending mail nudge. The fix is an
+    outstanding-only reader with the state in the query.
+  - F5: `WakeProgramme.moved` and `WakeFacts.queued` declare an `unmeasured` arm that `wakeFactsOf` never sets. A
+    failed move or mail read throws, and the lane catches it once per coordinator. The fix is to have the producer answer
+    `unmeasured` on a failed read, or to drop the arms.
+- F6 (the notice is recorded before the send, so a refused send is not retried in that stay) needs no change. It is
+  deliberate and commented, as the idle nudge does.
 
 ## The first PR run
 

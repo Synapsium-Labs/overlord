@@ -584,6 +584,28 @@ describe('the writer and the reader meet: a renewal mint\'s row is read by the p
   });
 });
 
+describe('the writer and the reader meet for a FIRST mint (review 6023 F1, plan line 129): its row is read back through the live row', () => {
+  // A first mint has no generation before it, so the writer keys its row `unmeasured` (`moveScope.ts#startKeyOf`), and the
+  // wake's reader must ask that same key. A reader that asked any other key would find no row, count no move and type.
+  it('a scoped dispatch after a first mint\'s start is the move: the stay wake holds, and nothing is typed', async () => {
+    const r = await rig();
+    const g = r.gen();
+    expect(g.n).toBe(1);
+    expect(r.s.outcomeBefore(g.identity, g.id)).toEqual({ ok: true, outcome: null });
+    expect(scopeOf(r, 'unmeasured', g.startReportedAt)!.scope.tickets).toEqual(ids(r, ['ta', 'tb']));
+    dispatchRun(r, 'ta', WORKER, 1);
+    expect(readyKeys(r)).toEqual(['tb']);   // work is still owed: only the move can hold the wake
+    await settle(r);
+    expect(typed(r)).toEqual([]);
+  });
+
+  it('CONTROL: the same first mint with no dispatch types one nudge', async () => {
+    const r = await rig();
+    await settle(r);
+    expect(typed(r)).toEqual([WAKE_SAYS]);
+  });
+});
+
 // ═══════════════════════════════════════════════════════════════════════════════════════════════════════════════════════
 // The compaction wake (spec §11.4)
 // ═══════════════════════════════════════════════════════════════════════════════════════════════════════════════════════
