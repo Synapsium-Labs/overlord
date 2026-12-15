@@ -669,6 +669,100 @@ export function settleActCases(m: ActsModule): Record<string, SuiteCase> {
   };
 }
 
+// ------------------------------------------------------------------------------------------------------------ wakeOwed
+
+/** `wakeOwed` (plan M2-3, spec §10.4): one case per condition, in the order the decider asks them. */
+export function wakeOwedCases(m: FeedModule): Record<string, SuiteCase> {
+  type Facts = Parameters<FeedModule['wakeOwed']>[0];
+  type Prog = Facts['programmes'][number];
+  const READY: Prog = { ready: { kind: 'read', steps: 1, unsequenced: 0 }, standing: 1, moved: false };
+  const base: Facts = { live: true, idle: { held: false }, nudgeHold: null, queued: false, programmes: [READY],
+    block: { resume: false, thread: false }, woken: false, phaseWoken: false };
+  const w = (over: Partial<Facts>): ReturnType<FeedModule['wakeOwed']> => m.wakeOwed({ ...base, ...over });
+  const WAKE = { kind: 'wake', phase: false };
+  const hold = (why: string, detail?: string) => (detail === undefined ? { kind: 'hold', why } : { kind: 'hold', why, detail });
+  const prog = (over: Partial<Prog>): Prog => ({ ...READY, ...over });
+  return {
+    'every condition met: a ready step standing, idle, no hold, nothing queued, no move: wake': () => { expect(w({})).toEqual(WAKE); },
+    'a generation that is not live holds not-live, before every other word': () => {
+      expect(w({ live: false, idle: undefined, queued: true })).toEqual(hold('not-live'));
+    },
+    'an unread drain is never idle': () => { expect(w({ idle: undefined })).toEqual(hold('not-idle', 'unread')); },
+    'a held drain holds not-idle with its reason': () => { expect(w({ idle: { held: true, reason: 'live-word' } })).toEqual(hold('not-idle', 'live-word')); },
+    'a standing idle-nudge hold (an open ask, its kill switch, operator-typed) holds nudge-hold with its word': () => {
+      expect(w({ nudgeHold: 'ask' })).toEqual(hold('nudge-hold', 'ask'));
+      expect(w({ nudgeHold: 'operator-typed' })).toEqual(hold('nudge-hold', 'operator-typed'));
+    },
+    'a queued delivery holds queued, and one that could not be measured holds as one, saying so': () => {
+      expect(w({ queued: true })).toEqual(hold('queued'));
+      expect(w({ queued: 'unmeasured' })).toEqual(hold('queued', 'unmeasured'));
+    },
+    'every bound programme held holds held; one that is not held keeps the wake': () => {
+      const held = prog({ ready: { kind: 'held' }, standing: 0 });
+      expect(w({ programmes: [held] })).toEqual(hold('held'));
+      expect(w({ programmes: [held, held], block: { resume: true, thread: true } })).toEqual(hold('held'));
+      expect(w({ programmes: [held, READY] })).toEqual(WAKE);
+    },
+    'a ready-step move since the start holds moved, and one that could not be measured holds as one, saying so': () => {
+      expect(w({ programmes: [prog({ moved: true })] })).toEqual(hold('moved'));
+      expect(w({ programmes: [prog({ moved: 'unmeasured' })] })).toEqual(hold('moved', 'unmeasured'));
+      expect(w({ programmes: [READY, prog({ moved: true })] })).toEqual(hold('moved'));
+    },
+    'the conditions are asked in order: queued before held before moved before the work': () => {
+      const held = prog({ ready: { kind: 'held' }, moved: true });
+      expect(w({ queued: true, programmes: [held] })).toEqual(hold('queued'));
+      expect(w({ programmes: [held] })).toEqual(hold('held'));
+      expect(w({ programmes: [prog({ moved: true }), prog({ ready: { kind: 'held' } })] })).toEqual(hold('moved'));
+      expect(w({ nudgeHold: 'ask', queued: true })).toEqual(hold('nudge-hold', 'ask'));
+      expect(w({ idle: undefined, nudgeHold: 'ask' })).toEqual(hold('not-idle', 'unread'));
+    },
+    'a ready step standing wakes; none standing and an empty block holds no-work': () => {
+      expect(w({ programmes: [prog({ standing: 0 })] })).toEqual(hold('no-work'));
+    },
+    'the handover note\'s resume is work, though no ready step stands': () => {
+      expect(w({ programmes: [prog({ standing: 0 })], block: { resume: true, thread: false } })).toEqual(WAKE);
+    },
+    'a live thread note is work, though no ready step stands': () => {
+      expect(w({ programmes: [prog({ standing: 0 })], block: { resume: false, thread: true } })).toEqual(WAKE);
+    },
+    'a programme with no open run still wakes: the programmes are the bound ones, and a block alone is work': () => {
+      expect(w({ programmes: [], block: { resume: true, thread: false } })).toEqual(WAKE);
+      expect(w({ programmes: [] })).toEqual(hold('no-work'));
+    },
+    'a held programme\'s standing steps are no work': () => {
+      expect(w({ programmes: [prog({ ready: { kind: 'held' }, standing: 3 }), prog({ standing: 0 })] })).toEqual(hold('no-work'));
+    },
+    'the notice of this trigger: work already woken holds woken': () => { expect(w({ woken: true })).toEqual(hold('woken')); },
+    'the phase wake: no ready step and an unsequenced candidate wakes with the phase key': () => {
+      const gap = prog({ ready: { kind: 'read', steps: 0, unsequenced: 2 }, standing: 0 });
+      expect(w({ programmes: [gap] })).toEqual({ kind: 'wake', phase: true });
+    },
+    'the phase wake once a generation: its own notice holds woken with the phase detail, and the trigger\'s notice does not hold it': () => {
+      const gap = prog({ ready: { kind: 'read', steps: 0, unsequenced: 1 }, standing: 0 });
+      expect(w({ programmes: [gap], phaseWoken: true })).toEqual(hold('woken', 'phase'));
+      expect(w({ programmes: [gap], woken: true })).toEqual({ kind: 'wake', phase: true });
+    },
+    'the phase wake fires on `unsequenced` above 0, never on no candidate': () => {
+      expect(w({ programmes: [prog({ ready: { kind: 'read', steps: 0, unsequenced: 0 }, standing: 0 })] })).toEqual(hold('no-work'));
+    },
+    'the phase wake is for no ready step: ready steps standing take the ordinary wake, and ready steps with none standing hold no-work': () => {
+      expect(w({ programmes: [prog({ ready: { kind: 'read', steps: 2, unsequenced: 3 }, standing: 0 })] })).toEqual(hold('no-work'));
+      expect(w({ programmes: [prog({ ready: { kind: 'read', steps: 1, unsequenced: 3 }, standing: 0 })] })).toEqual(hold('no-work'));
+      expect(w({ programmes: [prog({ ready: { kind: 'read', steps: 2, unsequenced: 3 }, standing: 1 })] })).toEqual(WAKE);
+    },
+    'a ready list that could not be read is no gap': () => {
+      expect(w({ programmes: [prog({ ready: { kind: 'unmeasured' }, standing: 0 })] })).toEqual(hold('no-work'));
+    },
+    'a held programme is no gap either': () => {
+      expect(w({ programmes: [prog({ ready: { kind: 'held' }, standing: 0 }), prog({ standing: 0 })] })).toEqual(hold('no-work'));
+    },
+    'ordinary work wins over the gap: a woken trigger holds woken, never falls through to the phase wake': () => {
+      const gap = prog({ ready: { kind: 'read', steps: 0, unsequenced: 2 }, standing: 0 });
+      expect(w({ programmes: [gap, READY], woken: true })).toEqual(hold('woken'));
+    },
+  };
+}
+
 // --------------------------------------------------------------------------------------------------------------- the sets
 
 const FEED_TS = path.join(SRC, 'renewalFeed.ts');
@@ -885,8 +979,38 @@ const HIBERNATED_READING_SET: MutantSet<FeedModule> = {
   suite: hibernatedReadingCases,
 };
 
+const WAKE_OWED_SET: MutantSet<FeedModule> = {
+  modulePath: FEED_TS,
+  mutants: [
+    { id: 'W1 liveness dropped', old: "  if (!f.live) return hold('not-live');\n", new: '' },
+    { id: 'W2 idle dropped', old: "  if (f.idle === undefined || f.idle.held) return hold('not-idle', f.idle === undefined ? 'unread' : f.idle.reason);\n", new: '' },
+    { id: 'W3 an unread drain read as idle', old: 'if (f.idle === undefined || f.idle.held) return hold(', new: 'if (f.idle !== undefined && f.idle.held) return hold(' },
+    { id: 'W4 the idle nudge\'s hold dropped', old: "  if (f.nudgeHold !== null) return hold('nudge-hold', f.nudgeHold);\n", new: '' },
+    { id: 'W5 queued dropped', old: "  if (f.queued !== false) return hold('queued', f.queued === 'unmeasured' ? 'unmeasured' : undefined);\n", new: '' },
+    { id: 'W6 an unmeasured queue read as empty', old: 'if (f.queued !== false) return hold(', new: 'if (f.queued === true) return hold(' },
+    { id: 'W7 held dropped', old: "  if (f.programmes.length > 0 && f.programmes.every((p) => p.ready.kind === 'held')) return hold('held');\n", new: '' },
+    { id: 'W8 held on any one programme', old: 'f.programmes.every((p) => p.ready.kind === \'held\')', new: 'f.programmes.some((p) => p.ready.kind === \'held\')' },
+    { id: 'W9 moved dropped', old: "  if (moved !== undefined) return hold('moved', moved.moved === 'unmeasured' ? 'unmeasured' : undefined);\n", new: '' },
+    { id: 'W10 an unmeasured move read as none', old: 'f.programmes.find((p) => p.moved !== false)', new: 'f.programmes.find((p) => p.moved === true)' },
+    { id: 'W11 the block\'s resume dropped', old: 'f.block.resume || f.block.thread || ', new: 'f.block.thread || ' },
+    { id: 'W12 the block\'s thread dropped', old: 'f.block.resume || f.block.thread || ', new: 'f.block.resume || ' },
+    { id: 'W13 standing steps dropped', old: ' || open.some((p) => p.standing > 0);', new: ';' },
+    { id: 'W14 a held programme\'s steps count', old: "const open = f.programmes.filter((p) => p.ready.kind !== 'held');", new: 'const open = f.programmes;' },
+    { id: 'W15 the notice dropped', old: "  if (work) return f.woken ? hold('woken') : { kind: 'wake', phase: false };", new: "  if (work) return { kind: 'wake', phase: false };" },
+    { id: 'W16 no work falls through to the gap', old: "  if (work) return f.woken ? hold('woken') : { kind: 'wake', phase: false };\n", new: "  if (work && !f.woken) return { kind: 'wake', phase: false };\n" },
+    { id: 'W17 the phase gap dropped', old: "  if (!gap) return hold('no-work');\n", new: '' },
+    { id: 'W18 the phase key dropped', old: "  return f.phaseWoken ? hold('woken', 'phase') : { kind: 'wake', phase: true };", new: "  return { kind: 'wake', phase: true };" },
+    { id: 'W19 the phase wake keyed on the trigger\'s notice', old: "  return f.phaseWoken ? hold('woken', 'phase')", new: "  return f.woken ? hold('woken', 'phase')" },
+    { id: 'W20 the phase wake keyed on no candidate', old: 'p.ready.steps === 0 && p.ready.unsequenced > 0', new: 'p.ready.steps === 0 && p.ready.unsequenced === 0' },
+    { id: 'W21 the phase wake with ready steps standing', old: 'p.ready.kind === \'read\' && p.ready.steps === 0 && p.ready.unsequenced > 0', new: 'p.ready.kind === \'read\' && p.ready.unsequenced > 0' },
+    { id: 'W22 the phase wake keyed on a different count', old: 'p.ready.steps === 0 && p.ready.unsequenced > 0', new: 'p.ready.steps <= 1 && p.ready.unsequenced > 0' },
+  ],
+  suite: wakeOwedCases,
+};
+
 export const RENEWAL_ACT_MUTANT_SETS: Record<string, MutantSet<never>> = {
   'server/src/continuity/renewalFeed.ts#renewalPermit': PERMIT_SET as MutantSet<never>,
+  'server/src/continuity/renewalFeed.ts#wakeOwed': WAKE_OWED_SET as MutantSet<never>,
   'server/src/continuity/renewalFeed.ts#renewalFeed': FEED_SET as MutantSet<never>,
   'server/src/continuity/renewalActs.ts#settleDegraded': SETTLE_ACT_SET as MutantSet<never>,
   'server/src/continuity/renewalFeed.ts#renewAnswerEvent': ANSWER_SET as MutantSet<never>,

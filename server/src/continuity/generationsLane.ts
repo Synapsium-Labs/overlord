@@ -914,12 +914,14 @@ function compactionScopesOf(deps: ScopeDeps, g: GenRow, r: GenReadings | undefin
 /** `wakeFactsOf`: the facts `wakeOwed` decides one trigger on, read through `coord` and the one ready-list field. It reads no
  *  coordinator-side word (spec §10.4, review round 4's A7). The idle nudge's holds come through its own reader
  *  (`idleNudgeRowHold`: its kill switch and an open ask; a dialog, a turn open and background work are the drain's), and the
- *  compaction wake adds `operator-typed`. `from` is the span's start on the server's clock, the bound every move is compared
- *  on (`cardFacts.ts#leadMoveOf`); `start` keys the stored scope, and a start with no stored scope counts no move. Null: no wake
+ *  compaction wake adds `operator-typed`, read from the tail's `userEntries` (its one reader, call 5610) through
+ *  `operatorTypedAfter`. `from` is the span's start on the server's clock, the bound every move is compared on
+ *  (`cardFacts.ts#leadMoveOf`); `start` keys the stored scope, and a start with no stored scope counts no move. Null: no wake
  *  can be judged (no ready-list field, or no listing of names). */
 export function wakeFactsOf(deps: ScopeDeps, g: GenRow, r: GenReadings | undefined,
-  t: { readonly start: StartSource; readonly from: number; readonly key: string; readonly operatorTyped: boolean },
+  t: { readonly start: StartSource; readonly from: number; readonly key: string; readonly tail: CompactionTail | null },
   names: readonly string[] | undefined, now: number): WakeFacts | null {
+  const operatorTyped = t.tail !== null && t.tail.kind === 'compaction' && operatorTypedAfter(t.tail.userEntries);
   const { coord, readyListOf } = deps;
   if (readyListOf === undefined || names === undefined) return null;
   const id = g.sessionId;
@@ -942,7 +944,7 @@ export function wakeFactsOf(deps: ScopeDeps, g: GenRow, r: GenReadings | undefin
   const notes = coord.liveNotes(g.identity);
   return {
     live: true, idle: r?.drain,
-    nudgeHold: rowHold ?? (t.operatorTyped ? 'operator-typed' : null),
+    nudgeHold: rowHold ?? (operatorTyped ? 'operator-typed' : null),
     queued: coord.mailForRecipient(id, CARD_MAIL_MAX).some((m) => m.state === 'queued'),
     programmes,
     block: { resume: resumeIn(coord.handoverOf(g.id)) || resumeIn(coord.handoverBefore(g.identity, g.id)),
@@ -975,7 +977,7 @@ function wakeActsOf(deps: ScopeDeps, g: GenRow, r: GenReadings | undefined, name
   const before = coord.outcomeBefore(g.identity, g.id);
   if (start.ok && start.row !== null && before.ok) {
     const act = decide({ start: { by: 'mint', outcome: before.outcome, startReportedAt: g.startReportedAt }, from: start.row.receivedAt,
-      key: wakeKeyOf({ by: 'stay', genId: g.id, enteredAt: g.enteredAt }), operatorTyped: false });
+      key: wakeKeyOf({ by: 'stay', genId: g.id, enteredAt: g.enteredAt }), tail: null });
     if (act !== null) return act;
   }
   const line = [...compactionEndsOf(r)].reverse().find((l) => l.at > g.startReportedAt);
@@ -984,7 +986,7 @@ function wakeActsOf(deps: ScopeDeps, g: GenRow, r: GenReadings | undefined, name
   if (!tailIsLine(tail, line.at) || tail.turnAfter) return null;
   const ended: StartSource = { by: 'compaction', lineAt: line.at };
   return decide({ start: ended, from: line.at, key: wakeKeyOf({ by: 'compaction', lineAt: startKeyOf(ended).at }),
-    operatorTyped: operatorTypedAfter(tail.userEntries) });
+    tail });
 }
 
 /** The soft renewals of the identity's line within the budget's window of observed time (the accumulator carries across

@@ -86,8 +86,10 @@ export type CompactionTail =
     readonly userEntries: readonly CompactionUserEntry[];
   };
 
-/** A user entry after a compaction boundary, by what its text opens with (`CompactionTail.userEntries`). */
-export type CompactionUserEntry = 'compact-echo' | 'command-output' | 'other';
+/** A user entry after a compaction boundary, by what its text opens with (`CompactionTail.userEntries`): the one vocabulary,
+ *  kinds only, never the entry's text. */
+export const COMPACTION_USER_ENTRIES = ['compact-echo', 'command-output', 'other'] as const;
+export type CompactionUserEntry = (typeof COMPACTION_USER_ENTRIES)[number];
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 const TURN_END_SUBTYPES: readonly string[] = ['stop_hook_summary', 'turn_duration'];
