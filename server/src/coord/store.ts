@@ -1093,10 +1093,23 @@ export type StallObservation =
  *  cap in an idle state, whose newest refusal is still `refusedAt`; Task 6n: and whose claimant is exactly `claimedBy`, a
  *  nonempty one, and whose `program` column is exactly `program`, so a candidate that went stale in either is `run-gone`
  *  BEFORE the duplicate check and cannot stamp anything on a stale identity). The re-measurement is the observation
- *  writer's own, in the one statement that reads the run. */
+ *  writer's own, on its one read of the run (`admissionCandidateMatches`). */
 export type ObservationPredicate =
   | { readonly kind: 'active' } | { readonly kind: 'episode'; readonly episode: number }
   | { readonly kind: 'admission'; readonly refusedAt: number; readonly claimedBy: string; readonly program: string };
+
+/** The admission arm's compare-and-set (Task 6n): the ONE run the observation writer re-read inside its caller's
+ *  transaction, kept only when its claimant and programme are exactly the candidate's. It decides no binding: it never asks
+ *  which run a session is bound to, only whether this run still carries the identity the lane measured (`closeRun`'s
+ *  `expectClaimedBy` shape). `undefined` in, or a mismatch, is `undefined` out, which the writer answers `run-gone`. */
+function admissionCandidateMatches(
+  row: { state: string; claimedBy: string; program: string } | undefined,
+  when: { readonly claimedBy: string; readonly program: string },
+): { state: string } | undefined {
+  if (row === undefined) return undefined;
+  if (row.claimedBy !== when.claimedBy || row.program !== when.program) return undefined;
+  return { state: row.state };
+}
 
 /** `delegationRunStamps`' answer: every stamp, or the one reason none is given (all-or-failure). */
 export type DelegationRunStampsResult =
@@ -3384,12 +3397,13 @@ export class CoordStore {
       : when.kind === 'admission'
         // D-6095: the admission waiters' own predicate (`admissionWaiters`), narrowed to the refusal being woken, so a run
         // that moved, was refused again or lost its claimant since the lane read it is `run-gone` and gets no mail.
-        // Task 6n: narrowed to the exact claimant and programme the candidate was read with too, so a changed claimant or a
-        // wrong programme is `run-gone` before the duplicate check below and the duplicate arm cannot stamp on a stale identity.
-        ? this.db.prepare(
-          `SELECT state FROM runs WHERE id = ? AND state IN ${IDLE_RUN_STATES_SQL} AND admissionWaitSince IS NOT NULL ` +
-          "AND lastRefusedAt = ? AND claimedBy <> '' AND claimedBy = ? AND program = ?",
-        ).get(runId, when.refusedAt, when.claimedBy, when.program) as { state: string } | undefined
+        // Task 6n: then a compare-and-set of that ONE re-read run against the exact claimant and programme the candidate was
+        // read with (`admissionCandidateMatches`), so a changed claimant or a wrong programme is `run-gone` before the
+        // duplicate check below and the duplicate arm cannot stamp on a stale identity.
+        ? admissionCandidateMatches(this.db.prepare(
+          `SELECT state, claimedBy, program FROM runs WHERE id = ? AND state IN ${IDLE_RUN_STATES_SQL} ` +
+          "AND admissionWaitSince IS NOT NULL AND lastRefusedAt = ? AND claimedBy <> ''",
+        ).get(runId, when.refusedAt) as { state: string; claimedBy: string; program: string } | undefined, when)
         : this.db.prepare(
           "SELECT state FROM runs WHERE id = ? AND state = 'merging' AND " +
           "(SELECT MAX(id) FROM run_events WHERE runId = ? AND toState = 'merging' AND fromState <> 'merging') = ?",
