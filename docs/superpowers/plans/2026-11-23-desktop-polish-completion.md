@@ -371,12 +371,14 @@ Landed 2026-12-15 as [#4994](https://github.com/Synapsium-Labs/ccrc-pwa/pull/499
 
 **Ticket from review 6021 of #4994** (Task 6m, round 2). The review accepted the head; its five minor findings, and the four-file boundary that predates the wave, are carried here. No limit value, serve-table row or header decision changes. This task touches the server and the console, so read current and recently lapsed claims on both before the first edit.
 
-- [ ] Red first, server: the one-limit guard does not go red for two one-edit second spellings in a route handler: a `Math.min` over the shared limit and a literal, and a local constant that shadows the shared limit's name. Make it go red for each, for example by flagging any binding named `CLIP_MAX_*` in the handlers and any numeric-constant initialiser there.
-- [ ] Red first, server: no case sends exactly four files, so a `>=` in place of `>` on the per-message limit survives. Pin the boundary: four accepted, five refused.
-- [ ] Red first, console: the 2048 px edge cap is pinned only for a 4000 by 3000 original. A `>=` in place of `>` on the cap and a `Math.min` in place of `Math.max` in the edge measure both survive. Add a case at exactly 2048 px and one with a tall bitmap.
-- [ ] Words: the clip serve route's comment says its 413 gives the shared upload limit's ceiling, but that 413 comes from the agent's own read cap, which Task 6m kept separate; the describe title for a re-encode that is no smaller is false for its two over-2048 px cases; and the long-paste test comment overstates what the id-change mutant would do (it attaches no file).
-- [ ] Mutation proof: each mutant above turns a named case red.
-- [ ] One draft PR from the workspace branch, reviewed, then landed.
+- [x] Red first, server: the one-limit guard does not go red for two one-edit second spellings in a route handler: a `Math.min` over the shared limit and a literal, and a local constant that shadows the shared limit's name. Make it go red for each, for example by flagging any binding named `CLIP_MAX_*` in the handlers and any numeric-constant initialiser there.
+- [x] Red first, server: no case sends exactly four files, so a `>=` in place of `>` on the per-message limit survives. Pin the boundary: four accepted, five refused.
+- [x] Red first, console: the 2048 px edge cap is pinned only for a 4000 by 3000 original. A `>=` in place of `>` on the cap and a `Math.min` in place of `Math.max` in the edge measure both survive. Add a case at exactly 2048 px and one with a tall bitmap.
+- [x] Words: the clip serve route's comment says its 413 gives the shared upload limit's ceiling, but that 413 comes from the agent's own read cap, which Task 6m kept separate; the describe title for a re-encode that is no smaller is false for its two over-2048 px cases; and the long-paste test comment overstates what the id-change mutant would do (it attaches no file).
+- [x] Mutation proof: each mutant above turns a named case red.
+- [x] One draft PR from the workspace branch, reviewed, then landed.
+
+Landed 2026-12-15 as [#5066](https://github.com/Synapsium-Labs/ccrc-pwa/pull/5066) (`fd017bda`, from the reviewed head `52b0d13c`); review 6077, call 5751. No departures. Two of the review's minor findings are follow-up candidates (the programme ledger's entry of 2026-12-15, wave 249).
 
 ### Task 7: Reconcile and close the programme (`programme-closeout`)
 
