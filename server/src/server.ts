@@ -2621,8 +2621,8 @@ export async function buildServer(deps: Deps, bus = new Bus(), watcher?: FleetWa
     // The card's ready list (coordinator unattended work R1): the stall lane's one composition (`readyListFor`) at the card's
     // time, with the fleet pause read from the registry listing; null while the listing cannot be read (the pause unread).
     readyLists: async (now: number) => { const coord = deps.coord; const listed = coord === undefined ? null : await deps.io.readdirMeasured(deps.cfg.registryDir);
-      return coord === undefined || listed === null || !listed.ok ? null : (program: string) => readyListFor(coord,
-        { plan: deps.plan, verdicts: verdictsReadOf(watcher?.runVerdicts.all()), paused: listed.entries.includes(COORDINATOR_PAUSE_MARKER) }, program, now); },
+      return coord === undefined || listed === null ? null : { pause: !listed.ok ? 'unread' : listed.entries.includes(COORDINATOR_PAUSE_MARKER) ? 'set' : 'clear',
+        listOf: (program: string, paused: boolean) => readyListFor(coord, { plan: deps.plan, verdicts: verdictsReadOf(watcher?.runVerdicts.all()), paused }, program, now) } as const; },
   };
   const continuitySetterStamp = (id: string) => incarnationOf({ io: deps.io, registryDir: deps.cfg.registryDir }, id);
   // The work state's doors (collaboration section 3, Task 4): a session's own typed state, beside the continuity routes.
