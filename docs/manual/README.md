@@ -1409,7 +1409,7 @@ WARN while the install or deploy goes on, so one typo never shrinks a box tuned 
 (D-7296). The pane scope's three limits, `CCRC_PANE_SCOPE_MEMORY_HIGH`, `CCRC_PANE_SCOPE_MEMORY_MAX` and `CCRC_PANE_SCOPE_SWAP_MAX`
 (each session's own cap, which a new pane's scope takes at the cap timer's next pass, since that timer caps only scopes still
 uncapped, and read below `ccrc.env` from the file sizing derives from the machine, which `overlord sizing` shows and
-`overlord sizing apply` adopts), keep their built-in values when a line cannot be used. When `ccrc.env` cannot be
+`overlord sizing apply` adopts), keep their built-in values when a line cannot be used. Beside them, `CCRC_PANE_SCOPE_TASKS_MAX` (a whole number from 64 to 65536, default 1024, not sized) is the most processes and threads one pane scope may hold, set at the same pass, so a runaway that keeps forking fails in its own pane instead of filling the pane's memory and dragging the box's memory pressure up with it. When `ccrc.env` cannot be
 read at all (unreadable, or holding a NUL byte), every act that reads a setting from it refuses, or falls back as its
 own text says (the health gate waits its 90 seconds; the watchdog uses the largest reading it could decide), and each
 says so. Two causes are model-wide too: a non-ASCII (UTF-8) `NAME=value` line, and a line with an inner CR. Each refuses
