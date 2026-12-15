@@ -219,6 +219,19 @@ function heldOf(f: TicketFacts): ProgrammeHold | null {
   return null;
 }
 
+/** What a set of live blocks holds (unattended work U4-1, spec §3.3), the decider's reading of which tickets they name:
+ *  `programme` when some block names no ticket (it suspends every episode), `tickets` the keys the others name (each defers
+ *  its own ticket and nothing else). The rows are typed by shape alone, so this file imports nothing of the call record. */
+export function blockScopeOf(rows: readonly { readonly ticketKey?: string | null }[]): { programme: boolean; tickets: ReadonlySet<string> } {
+  const tickets = new Set<string>();
+  let programme = false;
+  for (const r of rows) {
+    if (r.ticketKey === null || r.ticketKey === undefined) programme = true;
+    else tickets.add(r.ticketKey);
+  }
+  return { programme, tickets };
+}
+
 export function readyStepsOf(f: TicketFacts): ReadyList {
   const hold = heldOf(f);
   if (hold !== null) return { kind: 'held', hold };

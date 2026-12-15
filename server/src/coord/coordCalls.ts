@@ -73,18 +73,6 @@ export function blockExpiresAt(wake: CallWake, at: number): number {
 export const isLiveBlock = (row: CallRow, now: number): boolean =>
   row.class === 'block' && row.wokenAt === null && row.expiresAt !== null && row.expiresAt > now;
 
-/** What a set of live blocks holds (unattended work U4-1, spec §3.3): `programme` when some block names no ticket (it
- *  suspends every episode), `tickets` the keys the others name (each defers its own ticket and nothing else). */
-export function blockScopeOf(rows: readonly Pick<CallRow, 'ticketKey'>[]): { programme: boolean; tickets: ReadonlySet<string> } {
-  const tickets = new Set<string>();
-  let programme = false;
-  for (const r of rows) {
-    if (r.ticketKey === null || r.ticketKey === undefined) programme = true;
-    else tickets.add(r.ticketKey);
-  }
-  return { programme, tickets };
-}
-
 /** What `blockWakeDue` answers: tell the coordinator, end the block quietly, or wait. */
 export const BLOCK_WAKE_VERDICTS = ['wake-mail', 'wake-quiet', 'none'] as const;
 export type BlockWakeVerdict = (typeof BLOCK_WAKE_VERDICTS)[number];

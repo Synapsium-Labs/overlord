@@ -25,12 +25,11 @@ import type { NotifyLog } from '../notifylog.js';
 import { laneArmRowViewOf } from './laneArm.js';
 import type { PlanStorePort } from './planStore.js';
 import type { WatcherCoordPort } from './ports.js';
-import { blockScopeOf } from './coordCalls.js';
 import { currentFor } from './questions.js';
 import { actsOnClaimant } from './rundefs.js';
 import { stallMarkView, stallSelfNoticeAt, type StallArming, type StallInput, type StallRunRow, type StallSessionInput, type TurnMarkRead } from './stall.js';
 import {
-  episodeSteps, readinessOf, suspensionsOf, turnFactOf, unattendedDigest, unattendedRung,
+  blockScopeOf, episodeSteps, readinessOf, suspensionsOf, turnFactOf, unattendedDigest, unattendedRung,
   type DigestMail, type DueRung, type EpisodeStep, type Fact, type Measured, type Readiness, type RunFacts,
   type RungFacts, type TicketFacts, type UnattendedCap, type UnattendedContext, type UnattendedFacts, type UnattendedRun,
 } from './unattended.js';
