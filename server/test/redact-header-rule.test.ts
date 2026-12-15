@@ -121,6 +121,10 @@ const SEPARATORS = [':', ' :', '\n:', ': ', ' : ', ':\t', '\t:\t', '::', ''];
 const SPACES = [' ', '  ', '\t', '\r', '\n', '\r\n', '\v', '\f', '\u00a0', '\u1680', '\u2028', '\u2029', '\u3000', '\ufeff'];
 const QUOTES = ["'", '"'];
 const VALUES = ['a', 'x1', 'Basic dXNlcjpwYXNz', '[REDACTED]', '=', ';', 'k-123', 'b c'];
+/** Wider still: the other Unicode spaces `\s` takes; characters beside them that it does not take (NEL, the Mongolian
+ *  vowel separator, the zero-width space), so they are value characters; an astral pair and lone surrogates. */
+const MORE_SPACES = ['\u2000', '\u2001', '\u2002', '\u2003', '\u2004', '\u2005', '\u2006', '\u2007', '\u2008', '\u2009', '\u200a', '\u202f', '\u205f'];
+const ODD_VALUES = ['\u0085', '\u180e', '\u200b', '\ud83d\ude00', '\ud800', '\udfff', 'a\ud800', '\udfffa'];
 
 function generated(count: number, seed: number): string[] {
   const rnd = seeded(seed);
@@ -128,9 +132,9 @@ function generated(count: number, seed: number): string[] {
   const piece = (): string => {
     const r = rnd();
     if (r < 0.25) return pick(NAMES) + pick(SEPARATORS);
-    if (r < 0.55) return pick(SPACES).repeat(1 + Math.floor(rnd() * 12));
+    if (r < 0.55) return pick(rnd() < 0.8 ? SPACES : MORE_SPACES).repeat(1 + Math.floor(rnd() * 12));
     if (r < 0.7) return pick(QUOTES);
-    return pick(VALUES);
+    return pick(rnd() < 0.85 ? VALUES : ODD_VALUES);
   };
   const out: string[] = [];
   for (let i = 0; i < count; i++) {
@@ -164,7 +168,7 @@ describe('the bounded header rule answers what the rule before it answered', () 
     return a.text !== b.text || a.masked !== b.masked;
   }).map((s) => JSON.stringify(s));
 
-  it(`over ${GENERATED} seeded inputs (whitespace runs, tabs, CR and LF, quotes, Unicode spaces, several headers on a line, near-miss names)`, () => {
+  it(`over ${GENERATED} seeded inputs (whitespace runs, tabs, CR and LF, quotes, Unicode spaces and their neighbours, surrogates, several headers on a line, near-miss names)`, () => {
     const inputs = generated(GENERATED, SEED);
     expect(inputs.filter((s) => frozenStep(s).masked > 0).length, 'some inputs are masked').toBeGreaterThan(GENERATED / 10);
     expect(differ(inputs)).toEqual([]);
