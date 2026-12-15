@@ -1,0 +1,127 @@
+// The own-lists capture lane, DECIDED (Overlord own lists W2; spec `docs/superpowers/specs/2026-12-14-overlord-own-lists-capture-design.md`
+// section 4.3). Ring L1 policy, context C3 (Session Conversation): pure deciders, imports only `shared/` siblings and nothing
+// from `node:*`, because the front end bundles these files. The server computes `launchDigestOf` (which needs `node:crypto`)
+// and passes the digests in; `server/src/buildCaptureLane.ts` acts on these answers and decides nothing of its own:
+// - `nextOwnListsJob`: which (build) to send next, for the one role the lane captures;
+// - `ownListsToStore`: what a result its one reader accepted becomes in `claude_build_own_lists`, or why nothing is stored;
+// - `ownListsViewsOf`: each build's standing for the builds read, with no names.
+//
+// IT NEVER TOUCHES BUILD TRUST. An own-lists row lives in its own table, and the trust predicate has ONE owner,
+// `deliveryLane.ts#trustedBuildsNewestFirst`.
+import { compareClaudeVersions, isClaudeVersion } from './claudeVersion.js';
+import { BUILD_CAPTURE_RETRY_MS, type ClaudeBuildRecord } from './claudeBuildTrust.js';
+import { trustedBuildsNewestFirst } from './deliveryLane.js';
+import type { DeliveryNotSent } from './deliveryResult.js';
+import { FLEET_ROLES, type FleetRole } from './fleetRoles.js';
+import type { OwnListsCaptureResult, OwnListsEvidence, OwnListsWord } from './ownListsResult.js';
+
+/** The one role the lane captures (spec 4.3, "Only the Overlord's row"). */
+export const OWN_LISTS_LANE_ROLE: FleetRole = 'overlord';
+
+/** One row of `claude_build_own_lists`, as the store reads it. A row that holds only attempts has every result field null. */
+export interface OwnListsRow {
+  readonly build: string;
+  /** The profile digest the row is keyed by. */
+  readonly digest: string;
+  readonly role: FleetRole;
+  /** The recipe version of the stored result. */
+  readonly version: string | null;
+  readonly word: OwnListsWord | null;
+  /** Listed only, the profile's names already subtracted. */
+  readonly skills: readonly string[] | null;
+  /** Listed only, the profile's names already subtracted. */
+  readonly agents: readonly string[] | null;
+  /** Listed only. */
+  readonly builtInTypes: readonly string[] | null;
+  readonly evidence: readonly OwnListsEvidence[] | null;
+  readonly at: number | null;
+  /** Own-lists jobs that went out; a try that sent nothing is not counted. */
+  readonly attempts: number;
+  readonly lastAttemptAt: number | null;
+  readonly notSent: DeliveryNotSent | null;
+}
+
+/** What the lane passes in: the server's current profile digest per role and the current recipe version. */
+export interface OwnListsCurrent {
+  readonly digests: Readonly<Partial<Record<FleetRole, string>>>;
+  readonly version: string;
+}
+
+/** A row holds a CURRENT capture: the current recipe version, word `listed`, both name lists and a time. */
+export function isCurrentOwnLists(r: Pick<OwnListsRow, 'version' | 'word' | 'skills' | 'agents' | 'at'>, version: string): boolean {
+  return r.version === version && r.word === 'listed' && r.skills !== null && r.agents !== null && r.at !== null;
+}
+
+/** The own-lists job to send next, or null. Walks the trusted builds newest first: a build with a current row for the
+ *  role's current digest is done; a build whose last try is within {@link BUILD_CAPTURE_RETRY_MS} makes the lane WAIT (null,
+ *  never a skip ahead to an older build); any other build is the job. A row of another digest is not this digest's row. */
+export function nextOwnListsJob(
+  records: readonly ClaudeBuildRecord[], rows: readonly OwnListsRow[], at: number, current: OwnListsCurrent,
+): { readonly build: string; readonly role: FleetRole; readonly digest: string } | null {
+  const digest = current.digests[OWN_LISTS_LANE_ROLE];
+  if (digest === undefined) return null;
+  for (const build of trustedBuildsNewestFirst(records)) {
+    const row = rows.find((r) => r.build === build && r.digest === digest && r.role === OWN_LISTS_LANE_ROLE);
+    if (row !== undefined && isCurrentOwnLists(row, current.version)) continue;
+    if (row !== undefined && row.lastAttemptAt !== null && at - row.lastAttemptAt < BUILD_CAPTURE_RETRY_MS) return null;
+    return { build, role: OWN_LISTS_LANE_ROLE, digest };
+  }
+  return null;
+}
+
+/** What the lane stores for a result its one reader accepted. `store`: the row to write. `skip`: nothing is stored, and why. */
+export type OwnListsStoreDecision =
+  | { readonly kind: 'store'; readonly row: OwnListsToStore }
+  | { readonly kind: 'skip'; readonly why: 'another-version' | 'another-digest' };
+export interface OwnListsToStore {
+  readonly build: string;
+  readonly digest: string;
+  readonly role: FleetRole;
+  readonly version: string;
+  readonly word: OwnListsWord;
+  readonly skills: readonly string[] | null;
+  readonly agents: readonly string[] | null;
+  readonly builtInTypes: readonly string[] | null;
+  readonly evidence: readonly OwnListsEvidence[];
+}
+
+/** Decide a result's storing, in order: another recipe version, another digest (or a role with no surface to compare) are
+ *  skipped. A `listed` result is stored with the profile's own skills and reader types subtracted; any other word is stored
+ *  with no names. */
+export function ownListsToStore(result: OwnListsCaptureResult, current: OwnListsCurrent): OwnListsStoreDecision {
+  if (result.version !== current.version) return { kind: 'skip', why: 'another-version' };
+  const digest = current.digests[result.role];
+  if (digest === undefined || digest !== result.digest) return { kind: 'skip', why: 'another-digest' };
+  const surface = FLEET_ROLES[result.role].launchProfile.surface;
+  if (surface === null) return { kind: 'skip', why: 'another-digest' };
+  const base = { build: result.build, digest: result.digest, role: result.role, version: result.version, word: result.word, evidence: result.evidence };
+  if (result.word !== 'listed') return { kind: 'store', row: { ...base, skills: null, agents: null, builtInTypes: null } };
+  const readerTypes = Object.keys(surface.readerTypes);
+  return {
+    kind: 'store',
+    row: {
+      ...base,
+      skills: result.skills === null ? null : result.skills.filter((s) => !surface.skills.includes(s)),
+      agents: result.agents === null ? null : result.agents.filter((a) => !readerTypes.includes(a)),
+      builtInTypes: result.builtInTypes,
+    },
+  };
+}
+
+/** One build's own-lists standing for the builds read: the stored word of the Overlord's row for the current digest, no names. */
+export interface OwnListsView {
+  readonly build: string;
+  readonly word: OwnListsWord | null;
+  readonly version: string | null;
+  readonly at: number | null;
+  readonly attempts: number;
+  readonly lastAttemptAt: number | null;
+  readonly notSent: DeliveryNotSent | null;
+}
+
+/** The views of the rows with role {@link OWN_LISTS_LANE_ROLE} and this digest, newest build first, builds off the version grammar left out. */
+export function ownListsViewsOf(rows: readonly OwnListsRow[], digest: string): OwnListsView[] {
+  return rows.filter((r) => r.role === OWN_LISTS_LANE_ROLE && r.digest === digest && isClaudeVersion(r.build))
+    .sort((a, b) => compareClaudeVersions(b.build, a.build))
+    .map((r) => ({ build: r.build, word: r.word, version: r.version, at: r.at, attempts: r.attempts, lastAttemptAt: r.lastAttemptAt, notSent: r.notSent }));
+}
