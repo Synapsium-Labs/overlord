@@ -85,7 +85,9 @@ function workerRunFacts(store: UnattendedLaneCoord, state: RunState, entry: { in
   const mark: TurnMarkRead | undefined = input.w2?.mark;
   const w = input.worker;
   const live = w.present === true ? w.live : ({ ok: false, reason: 'unmeasured' } as const);
-  const producedAt: Fact = mark === undefined || !mark.ok || mark.producedAt === undefined ? unmeasured('producedUnread')
+  // A marker that cannot be read is named by the marker, before a marker that reads with no produced time (an older hook's line):
+  // `producedAt` comes first in `movingOf`'s order, so folding the two would hide the marker's failure (U1 review round 2, F1).
+  const producedAt: Fact = mark === undefined || !mark.ok ? unmeasured('markerUnread') : mark.producedAt === undefined ? unmeasured('producedUnread')
     : mark.producedAt === 'none' ? { kind: 'none' } : { kind: 'at', at: mark.producedAt };
   const turn = turnFactOf(mark !== undefined && mark.ok ? stallMarkView(mark, live).state : null, mark !== undefined && mark.ok ? mark.turnAt : null, live, now);
   let tipSeenAt: Fact;
