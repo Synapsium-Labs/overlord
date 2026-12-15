@@ -110,12 +110,16 @@ function expectSame(role: string, row: unknown): void {
   expect(m.remoteControl).toBe(theirs.remoteControl);
 }
 
-describe.skipIf(!haveJq)('the two launch row renderers agree', () => {
+// Not behind the jq gate: finding the literal needs no jq, so a box without it still pins the one copy.
+describe('the program literal', () => {
   it('finds the program literal exactly once in ccd/ccd', () => {
     expect(profileRowJq(readFileSync(CCD, 'utf8')).startsWith('.[$r] as $x')).toBe(true);
     expect(() => profileRowJq('nothing here')).toThrow(/found 0 times/);
     expect(() => profileRowJq("PROFILE_ROW_JQ='a'\nPROFILE_ROW_JQ='b'")).toThrow(/found 2 times/);
   });
+});
+
+describe.skipIf(!haveJq)('the two launch row renderers agree', () => {
   it('covers at least one own-lists role', () => { expect(OWN_LISTS_ROLES.length).toBeGreaterThan(0); });
   for (const role of OWN_LISTS_ROLES) {
     it(`renders the ${role} row alike`, () => { expectSame(role, rowOf(role)); });
