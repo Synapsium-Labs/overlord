@@ -430,9 +430,9 @@ describe('C7 to C13: the moving-run rule, suspensions, progress, rebind, phases 
 
 describe('C14 and C31: delivery behind the row\'s gate', () => {
   // C14: the row is seeded Live through the store (the floor guards the door only, so the fixture writes the stored choice
-  // directly). Until the live wave lifts the row's gate and adds delivery, the row reads not Live and no mail is sent, so the
-  // case is held as an expected failure (spec §15). U5-1 REMOVES the marker: `it.fails` becomes `it`.
-  it.fails('C14: Live delivery: r1 is one system mail with the exact `unattended:` subject, never pushed, and a second pass sends nothing', async () => {
+  // directly). U1 held this case as an expected failure until the live wave lifted the row's gate and added delivery (spec §15);
+  // U5-1 removed the marker.
+  it('C14: Live delivery: r1 is one system mail with the exact `unattended:` subject, never pushed, and a second pass sends nothing', async () => {
     const { world, hk } = await fWorld();
     world.coord.setLaneArm('stall-unattended' as never, 'live', T0 - 30 * MIN);
     await world.run(30, { before: hk });
@@ -587,6 +587,29 @@ describe('C15 to C21: what moves a run, and what does not', () => {
     expect(own.map((e) => e.contextAtR1)).toEqual([expect.objectContaining({ runsInReviewOrMerging: 0 }), expect.objectContaining({ runsInReviewOrMerging: 0 })]);
     expect(other[0]!.contextAtR1).toMatchObject({ runsInReviewOrMerging: 1 });
     expect(new Set([...own, ...other].map((e) => e.r1Mail)).size).toBe(1);
+  });
+
+  // U5-1: C19's digest with the row Live (spec §6.2's Live column). One system mail covers all three due episodes; it is the mail
+  // the shadow line stood for, under the same key, and every covered episode is marked `live` under that key.
+  it('C19 Live: two programmes of one coordinator, three due episodes: ONE system mail from `operator`, subject the oldest episode\'s key, every episode marked live under it', async () => {
+    const world = await twoProgrammes();
+    world.coord.setLaneArm('stall-unattended' as never, 'live', T0 - 30 * MIN);
+    await world.run(40);
+    const key = World.keyOf(PROG, world.tid('tb'), min(0), 1);
+    const mail = world.coord.db.prepare("SELECT fromId, toId, subject, body, runId FROM mail WHERE subject LIKE 'unattended:%' ORDER BY id").all() as
+      { fromId: string; toId: string; subject: string; body: string; runId: number | null }[];
+    expect(mail.map((m) => [m.fromId, m.toId, m.subject, m.runId])).toEqual([['operator', COORD, key, null]]);
+    // The oldest programme first, each named by its oldest due ticket, with the count of its others.
+    const body = mail[0]!.body;
+    expect(body.indexOf(PROG)).toBeGreaterThan(-1);
+    expect(body.indexOf(PROG)).toBeLessThan(body.indexOf('prog-b'));
+    const rows = [...world.episodes({ program: PROG }), ...world.episodes({ program: 'prog-b' })];
+    expect(rows.map((e) => [e.ticket, e.r1Off, e.delivery, e.r1Mail])).toEqual([
+      ['tb', 30, 'live', key], ['tc', 30, 'live', key], ['qb', 30, 'live', key],
+    ]);
+    expect(world.sent).toEqual([]);
+    // A Live digest is not a shadow would-be mail: the floor reader counts none of it.
+    expect(world.coord.unattendedFloorRecord().digests).toBe(0);
   });
 
   // C20 and C21: A is moving for 30 minutes from a first sign of work, so B's episode is SUSPENDED `moving`, keeps its startedAt,
