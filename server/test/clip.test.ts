@@ -120,9 +120,9 @@ describe('the admitted extension shape', () => {
   it('is exactly the fourteen inline types, pictures and documents', () => {
     expect({ ...CLIP_MIME }).toEqual({
       png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', webp: 'image/webp',
-      md: 'text/markdown', txt: 'text/plain', log: 'text/plain',
-      csv: 'text/csv', tsv: 'text/tab-separated-values', json: 'application/json',
-      yaml: 'text/yaml', yml: 'text/yaml', rtf: 'application/rtf', pdf: 'application/pdf',
+      md: 'text/markdown; charset=utf-8', txt: 'text/plain; charset=utf-8', log: 'text/plain; charset=utf-8',
+      csv: 'text/csv; charset=utf-8', tsv: 'text/tab-separated-values; charset=utf-8', json: 'application/json',
+      yaml: 'text/yaml; charset=utf-8', yml: 'text/yaml; charset=utf-8', rtf: 'application/rtf', pdf: 'application/pdf',
     });
   });
 

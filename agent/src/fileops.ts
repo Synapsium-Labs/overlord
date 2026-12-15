@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { constants as fsConstants, type BigIntStats } from 'node:fs';
-import { lstat, mkdir, open, readdir, stat, writeFile, type FileHandle } from 'node:fs/promises';
+import { chmod, lstat, mkdir, open, readdir, stat, writeFile, type FileHandle } from 'node:fs/promises';
 import path from 'node:path';
 import type { ReadFailure } from '../../shared/agent-protocol.js';
 import { laneStateOpenHolds } from '../../shared/agent-protocol.js';
@@ -318,6 +318,23 @@ export async function lstatMeasured(p: string): Promise<PathKindResult> {
 
 export type WriteResult = { ok: true } | { ok: false; err: string };
 
+/** A stored attachment is private to the user the agent and the sessions run as: the file `0600`, its session folder
+ *  `0700`, and never an execute bit for anyone (attach-hardening). One rule for both stores, the fleet box's (`writeB64`
+ *  here) and a local server's (`server/src/io.ts`'s `writeFileB64` calls `writePrivateFile`). */
+export const CLIP_FILE_MODE = 0o600;
+export const CLIP_DIR_MODE = 0o700;
+
+/** Writes `data` to `p` with the modes above, creating the folder. The `chmod`s are not redundant: `mkdir`'s and
+ *  `writeFile`'s modes apply only to what they create, so a session folder an older build made `0755` is narrowed here,
+ *  and both are applied after the umask has had its say. REJECTS with the fs error on any failure. */
+export async function writePrivateFile(p: string, data: Buffer): Promise<void> {
+  const dir = path.dirname(p);
+  await mkdir(dir, { recursive: true, mode: CLIP_DIR_MODE });
+  await chmod(dir, CLIP_DIR_MODE);
+  await writeFile(p, data, { mode: CLIP_FILE_MODE });
+  await chmod(p, CLIP_FILE_MODE);
+}
+
 /**
  * Never throws: any fs error (ENOTDIR from a path collision, ENOSPC,
  * EACCES, …) is caught and reported in the return value instead of becoming
@@ -326,8 +343,7 @@ export type WriteResult = { ok: true } | { ok: false; err: string };
  */
 export async function writeB64(p: string, dataB64: string): Promise<WriteResult> {
   try {
-    await mkdir(path.dirname(p), { recursive: true });
-    await writeFile(p, Buffer.from(dataB64, 'base64'));
+    await writePrivateFile(p, Buffer.from(dataB64, 'base64'));
     return { ok: true };
   } catch (e) {
     return { ok: false, err: e instanceof Error ? e.message : 'write-failed' };

@@ -262,6 +262,9 @@ describe('serving back stays an allow-list', () => {
       expect(res.statusCode).toBe(200);
       expect(res.headers['content-type']).toBe('application/octet-stream');
       expect(res.headers['x-content-type-options']).toBe('nosniff');
+      // attach-hardening (wave 246): sandboxed, and a download by its disposition as well as its type.
+      expect(res.headers['content-security-policy']).toBe('sandbox');
+      expect(String(res.headers['content-disposition'])).toMatch(/^attachment; filename="clip-[A-Za-z0-9._-]+"$/);
       expect(res.rawPayload.toString('utf8')).toBe(body);
     });
   }
@@ -279,8 +282,21 @@ describe('serving back stays an allow-list', () => {
       expect(res.statusCode).toBe(200);
       expect(String(res.headers['content-type']).split(';')[0]).toBe(type);
       expect(res.headers['x-content-type-options']).toBe('nosniff');
+      // attach-hardening (wave 246): sandboxed, inline with its stored name, and a text row declares UTF-8.
+      expect(res.headers['content-security-policy']).toBe('sandbox');
+      expect(String(res.headers['content-disposition'])).toMatch(/^inline; filename="clip-[A-Za-z0-9._-]+"$/);
+      if (type.startsWith('text/')) expect(res.headers['content-type']).toBe(`${type}; charset=utf-8`);
     });
   }
+
+  // attach-hardening (wave 246): what the upload route stores is private to the server's user, file and folder.
+  it('stores an upload 0600 in a session folder 0700', async () => {
+    const { app } = await makeApp();
+    const clip = (await upload(app, 'run.sh', '#!/bin/sh\n')).json().clip as Clip;
+    expect(statSync(clip.path).mode & 0o777).toBe(0o600);
+    expect(statSync(path.dirname(clip.path)).mode & 0o777).toBe(0o700);
+    await app.close();
+  });
 
   it('serves any other extension as an opaque download, its bytes intact', async () => {
     const res = await served('bundle.zip', BINARY);
