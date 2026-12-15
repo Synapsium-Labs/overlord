@@ -8,7 +8,8 @@
 // transaction: the second describe below scans `server/src`, `agent/src` and `shared` for a call of the method from any other
 // file (the provenance cases pin that the call is made). The scan is `sqlStatements.ts#sqlWrites`, the one scan the writers census
 // (`writers-map.test.ts`) reads, so the two cannot disagree about what a write is. MAY ONLY SHRINK. KNOWN WIDTH: a statement whose
-// table name is built at run time, or split from its verb across string pieces, is not seen.
+// table name is built at run time, or split from its verb across string pieces, is not seen. The caller scan sees a member call
+// (`.insertAdmissionWakeMail(`) only: a destructured bare call, a bracket or optional call, a method reference and a `.bind` are not seen.
 import { describe, it, expect } from 'vitest';
 import { readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
