@@ -42,7 +42,7 @@ operator has answered by hand. A shadow gate that stays where it is is not a fau
 | `server/src/coord/routes.ts` | builds `prOf` over the one reader `fleet.ts#sessionPrOf`, and `itemBound` for the raise |
 | `pwa/src/flows/flowWords.ts`, `FlowsScreen.tsx` | `asked you (item <id>)`; `flowWouldWords` says a raise verdict as an ask that Shadow does not make, and a hold verdict as a gate with too many outcomes |
 | `pwa/src/ledgers/ItemView.tsx` | the decide answer is the option text, and with a note the option, `ANSWER_NOTE_JOIN` and the note (the shared constant) |
-| `ccd/coordinator-skill/references/api.md` | how to report a PR-state gate, that an approval gate is the operator's, and what Shadow does to it. `SKILL.md` is untouched |
+| `ccd/coordinator-skill/references/api.md` | NOT in this PR. The reference is a rules file, and the review judge's `rules-mixed` rule lets a PR that changes one change nothing else. Its sentences (how to report a PR-state gate, that an approval gate is the operator's and its item settles on the tick, what Shadow does to it) follow in a separate rules-only PR the coordinator lands after this one (no number yet), so their absence here is not a gap. `SKILL.md` is untouched |
 
 ## 2. The migration
 
