@@ -56,6 +56,14 @@
 // the frame texts of builds past the newest four are set aside in the same write. A refused frame is one log line naming
 // the build, the part and the word, never the text. A FRAMES RESULT NEVER TOUCHES A TRUST OR DELIVERY ROW.
 //
+// THE OWN-LISTS CAPTURE (Overlord own lists W2; spec 2026-12-14 section 4.3; `shared/ownListsLane.ts` decides, this file
+// acts). After the trust part and BEFORE delivery and frames (the Overlord waits on it), and only when this pass sent no trust
+// job, `nextOwnListsJob` names at most ONE build for the Overlord's row alone, sent through the same transport. The result is
+// read by its one reader (`readOwnListsCaptureResult`) and decided by `ownListsToStore`: stored only with this server's launch
+// digest and this recipe version, a `listed` one with the profile's own names subtracted and any other word with no names, a
+// refusal storing its word; another digest or version stores nothing and says so in one log line. Retried every
+// `BUILD_CAPTURE_RETRY_MS` with no ceiling, no item and no push. AN OWN-LISTS RESULT NEVER TOUCHES A TRUST, DELIVERY OR FRAMES ROW.
+//
 // `watch.ts` owns one of these and calls `sweep()` from its tick beside the roll, never awaited.
 import {
   BUILD_CAPTURE_OUTPUT_MAX, captureNextAct, capturesToRetry, capturesToRetryForRunner, captureTryOf, givenUpToTell, nextCaptureJob,
@@ -71,6 +79,10 @@ import { checkReducedFrame } from '../../shared/framesReduce.js';
 import { FRAMES_PARTS, readFramesCaptureResult } from '../../shared/framesResult.js';
 import { framesShapeToStore } from '../../shared/framesStanding.js';
 import { framesScan } from '../../shared/framesScan.mjs';
+import type { FleetRole } from '../../shared/fleetRoles.js';
+import { nextOwnListsJob, OWN_LISTS_LANE_ROLE, ownListsToStore, type OwnListsCurrent } from '../../shared/ownListsLane.js';
+import { readOwnListsCaptureResult } from '../../shared/ownListsResult.js';
+import { launchDigestOf } from './continuity/launchProfile.js';
 import type { SecretMasker } from './accounts/mask.js';
 import { CAPTURE_LOGIN_ITEM_PROGRAMME, captureLoginItemMoves, openCaptureLoginItems } from './coord/captureLoginItem.js';
 import type { WatcherCoordPort } from './coord/ports.js';
@@ -111,7 +123,13 @@ export interface BuildCopyTransport {
 export interface BuildCaptureLaneDeps extends NoticeDeps {
   readonly coord?: Pick<WatcherCoordPort, 'claudeBuilds' | 'noteClaudeBuildsSeen' | 'markClaudeBuildAttempt'
     | 'recordClaudeBuildVerdict' | 'requeueClaudeBuild' | 'claudeBuildDeliveries' | 'markDeliveryAttempt' | 'recordDelivery'
-    | 'claudeBuildFrames' | 'markFramesAttempt' | 'recordFrames' | 'hasNotice' | 'recordFeedEvent' | 'itemsFor' | 'moveItem' | 'raiseItem'> | undefined;
+    | 'claudeBuildFrames' | 'markFramesAttempt' | 'recordFrames' | 'claudeBuildOwnListRows' | 'markOwnListsAttempt' | 'recordOwnLists'
+    | 'hasNotice' | 'recordFeedEvent' | 'itemsFor' | 'moveItem' | 'raiseItem'> | undefined;
+  /** The own-lists recipe's current version (W1c computes it; nothing sets it in production until then). Absent: the own-lists
+   *  pass sends nothing. */
+  readonly ownListsRecipeVersion?: string | undefined;
+  /** The server's launch digest for a role. Absent: `launchDigestOf`. A test passes its own to model a profile change. */
+  readonly ownListsDigest?: ((role: FleetRole) => string) | undefined;
   /** The product's live masker (`SecretMasker`, `index.ts`'s one): the frames receiver's check refuses a text it would
    *  change, beside the reducer's own shapes. Absent: the shapes alone. The notices' `maskDeep` (`NoticeDeps`) rides the same
    *  object, so the member is the two together. */
@@ -170,6 +188,7 @@ export class BuildCaptureLane {
     const build = transport === undefined ? null : nextCaptureJob(records, at, versions);
     if (transport === undefined) return;
     if (build === null) {
+      if (await this.ownListsPass(d, coord, transport, records, at)) return;
       if (await this.deliveryPass(coord, transport, records, at)) return;
       await this.framesPass(d, coord, transport, records, at);
       return;
@@ -200,6 +219,46 @@ export class BuildCaptureLane {
     if (row === undefined || !givenUpToTell(row, versions)) return;
     this.raiseItems(coord, after, versions, at);
     this.pushGivenUp(d, coord, row);
+  }
+
+  /** The own-lists recipe's one job of a pass, when no trust job went out: the decider's build, sent through the same transport,
+   *  the attempt stamped after the send, then what came back, decided and stored. True when a job was named (sent or not), so
+   *  the pass stops. Nothing here reads or writes a trust, delivery or frames row. */
+  private async ownListsPass(
+    d: BuildCaptureLaneDeps, coord: NonNullable<BuildCaptureLaneDeps['coord']>, transport: BuildCaptureTransport,
+    records: readonly ClaudeBuildRecord[], at: number,
+  ): Promise<boolean> {
+    const version = d.ownListsRecipeVersion;
+    if (version === undefined) return false;
+    const current: OwnListsCurrent = { digests: { [OWN_LISTS_LANE_ROLE]: (d.ownListsDigest ?? launchDigestOf)(OWN_LISTS_LANE_ROLE) }, version };
+    const job = nextOwnListsJob(records, coord.claudeBuildOwnListRows(), at, current);
+    if (job === null) return false;
+    const { build, role, digest } = job;
+    let answer: BuildCaptureAnswer;
+    try { answer = await transport.capture({ build, recipe: 'own-lists', role }); } catch { answer = { kind: 'unavailable', why: 'unanswered' }; }
+    if (!coord.markOwnListsAttempt(build, digest, role, at, answer.kind === 'unavailable' && answer.why !== 'unanswered' ? answer.why : 'sent')) return true;
+    if (answer.kind === 'unavailable') {
+      if (answer.why === 'recipe-not-run') {
+        console.warn(`ccrc-server: own-lists capture: ${build}: not sent: ${answer.detail ?? 'the test box closed the connection on the own-lists frame'}; no attempt counted, asked again after the spacing`);
+      }
+      return true;
+    }
+    const result = readOwnListsCaptureResult(answer.result, build, role);
+    if (result === null) {
+      console.warn(`ccrc-server: own-lists capture: the answer for ${build} is not an own-lists result — no row is stored`);
+      return true;
+    }
+    const decision = ownListsToStore(result, current);
+    if (decision.kind === 'skip') {
+      console.warn(decision.why === 'another-version'
+        ? `ccrc-server: own-lists capture: ${build}: the test box ran own-lists recipe version ${result.version}, this server's is ${version}; no row is stored, asked again after the spacing`
+        : `ccrc-server: own-lists capture: ${build}: the test box ran another launch row than this server's, so the two are on different releases; no row is stored, asked again after the spacing`);
+      return true;
+    }
+    if (!coord.recordOwnLists(decision.row, this.now())) {
+      console.warn(`ccrc-server: own-lists capture: ${build}: the result could not be stored — asked again after the spacing`);
+    }
+    return true;
   }
 
   /** The delivery recipe's one job of a pass, when no trust job went out (the caller's `build === null`): the decider's
