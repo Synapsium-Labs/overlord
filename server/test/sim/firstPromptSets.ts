@@ -37,10 +37,14 @@ export const FIRST_PROMPT_SET: MutantSet<Feed> = {
 export const RENEWAL_MAIL_KEY = 'server/src/continuity/renewalFeed.ts#RENEWAL_MAIL_OF_ROLE';
 const OVERLORD_ROW = '{ handover: OVERLORD_HANDOVER_BODY, spotProbe: OVERLORD_SPOT_PROBE_BODY }';
 const OTHER_ROW = '{ handover: RENEWAL_HANDOVER_BODY, spotProbe: SPOT_PROBE_BODY }';
+/** Coordinator unattended work M2-1: the coordinator's handover ask is its own (the turn-close check, and the act to take next). */
+const COORDINATOR_ROW = '{ handover: COORDINATOR_HANDOVER_BODY, spotProbe: SPOT_PROBE_BODY }';
+const rowOf = (r: string): string => r === 'overlord' ? OVERLORD_ROW : r === 'coordinator' ? COORDINATOR_ROW : OTHER_ROW;
 export const RENEWAL_MAIL_SET: MutantSet<Feed> = {
   modulePath: FEED_TS,
   mutants: [
-    ...FLEET_ROLE_NAMES.map((r) => ({ id: `M-${r}`, old: `${r}: ${r === 'overlord' ? OVERLORD_ROW : OTHER_ROW}`, new: `${r}: ${r === 'overlord' ? OTHER_ROW : OVERLORD_ROW}` })),
+    ...FLEET_ROLE_NAMES.map((r) => ({ id: `M-${r}`, old: `${r}: ${rowOf(r)}`, new: `${r}: ${r === 'overlord' ? OTHER_ROW : OVERLORD_ROW}` })),
+    { id: 'M-coordinator-shared', old: `coordinator: ${COORDINATOR_ROW}`, new: `coordinator: ${OTHER_ROW}` },
     { id: 'M-handover-door', old: 'Write your handover note now with your note handover door.', new: 'Write your handover note now with `ccrc-api note handover`.' },
     { id: 'M-probe-door', old: 'Answer it with your probe door.', new: 'Answer it with `ccrc-api probe`.' },
   ],
@@ -51,6 +55,9 @@ export const RENEWAL_MAIL_SET: MutantSet<Feed> = {
         expect(`${row.handover}\n${row.spotProbe}`).not.toContain('ccrc-api');
         expect(row.handover).toContain('note handover door');
         expect(row.spotProbe).toContain('probe door');
+      } else if (r === 'coordinator') {
+        expect(row).toEqual({ handover: m.COORDINATOR_HANDOVER_BODY, spotProbe: m.SPOT_PROBE_BODY });
+        expect(row.handover).toContain('turn-close check');
       } else {
         expect(row).toEqual({ handover: m.RENEWAL_HANDOVER_BODY, spotProbe: m.SPOT_PROBE_BODY });
       }

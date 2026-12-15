@@ -120,6 +120,7 @@ import {
 } from './renewalFeed.js';
 import { openUnsuspendedCountOf, type ReadyList } from '../coord/unattended.js';
 import { moveScopeOf, startKeyOf, type StartSource } from '../coord/moveScope.js';
+import { currentFor } from '../coord/questions.js';
 import { idleNudgeDisabled, idleNudgeRowHold, type CompactionTail } from '../idlenudge.js';
 
 /** The lane's key in `continuity_cursor`, and its `LANE_SCHEDULE` row's name. */
@@ -926,7 +927,7 @@ export function wakeFactsOf(deps: ScopeDeps, g: GenRow, r: GenReadings | undefin
   if (readyListOf === undefined || names === undefined) return null;
   const id = g.sessionId;
   const key = startKeyOf(t.start);
-  const asks = coord.currentAsksFor([id]);
+  const asks = currentFor(coord, [id], 'ask');
   const rowHold = idleNudgeRowHold({ disabled: idleNudgeDisabled(names), durable: true, unmeasured: !asks.ok, lifecycle: 'running',
     archived: false, status: 'idle', dialogPending: false, askSummary: null, ask: asks.ok ? asks.asks.get(id)?.state ?? null : null });
   const programmes: WakeProgramme[] = [];

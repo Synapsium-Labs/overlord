@@ -124,27 +124,11 @@ committed. All were killed.
 
 ## Deviations
 
-- **D-9724 (2026-12-15), the wake's notice is keyed by its stay in `active`.** The coordinator ruled this (mail of
-  2026-12-15, recorded as a big call on the programme). Spec §10.4 and Task M2-3 key the post-probe wake's durable
-  notice `wake:<genId>:<edge>`. The build keys it `wake:<genId>:<enteredAt>`, the time the generation's current stay
-  in `active` began.
-  - **Why:** the pass that steps `probing` to `active` usually runs while the coordinator is still in its probe turn,
-    so the session reads busy and the wake must wait. `GenRow` does not store which edge entered `active`, so a wake
-    planned only at the step's pass is lost. Every edge into `active` is one of the three wake edges (passed probes, a
-    late proof, a proven `back()`), so the stay's entry time names the edge exactly. A per-pass check of a live
-    coordinator generation in `active` then finds the wake still owed. The other option, a stored edge column, needs a
-    second migration in capped files another programme holds.
-  - **Pinned:** a case over the machine's exhaustive table asserts that every edge whose target is `active` carries
-    `wake-if-work` and that no other edge does. A mutant that adds an edge into `active` with no wake reds it.
-  - **Effects that differ from spec §10.4's literal reading:**
-    - A stay in `active` that began with a mint made before continuity went Live gets at most one wake, under every
-      other hold.
-    - A `back()` from `draining`, before any ask, types nothing while the session is busy, as §10.4 says. It may type
-      once later, when the session reads idle with no move since the generation's start and work in the block.
-  - **Against:** spec §10.4's key `wake:<genId>:<edge>` and Task M2-3's "and the durable notices keyed
-    `wake:<genId>:<edge>`".
-  - Written here, not in the plan's `## Deviations found`, because the ledger guard refuses the plan edit from this
-    branch. The coordinator moves it into the plan on the ledger pull request.
+- **D-9724, the wake's notice is keyed by its stay in `active`** (`wake:<genId>:<enteredAt>`, not spec §10.4's
+  `wake:<genId>:<edge>`). It is defined in the plan's `## Deviations found`, as U1 defined D-9677 to D-9679 there: the
+  head commit carries a `Ledger-Edit` trailer, because the deviation-refs floor scan reads definitions in plans only,
+  and a number cited in source and tests with no plan definition reds it. The plan's other entries are untouched.
+  The block's other three numbers are unused.
 
 ## Departures
 
@@ -166,4 +150,13 @@ committed. All were killed.
   - Known limit: a `/compact` the operator types by hand writes the same pair, and it is set aside too. It is the same
     act.
 - **`wake-tests-after-build`:** `continuity-renewal-wake.test.ts` was written after the build. M2-0's gate was red
-  first, by behaviour, and each M2-3 case is proven by its mutants below.
+  first, by behaviour, and each M2-3 case is proven by its mutants above.
+- **`until-bound-as-null`:** Task M2-3's "the `until` bound" case cannot be written as worded. The wake judges only a
+  live generation, and a later start supersedes the earlier one, so no move after a later start is ever asked about.
+  The lane asks `firstMoveSince` from the start with `until: null`, over the scope stored for that start, and the
+  wake test pins those arguments.
+- **`subagent-script-edit` (a slip):** the subagent that wrote the wake tests wrote one tracked test file,
+  `server/test/sim/renewalActSets.ts`, with a script rather than the file tools. The result was read in full and
+  reviewed before its commit; it is reported in the wave-done.
+- **`asks-through-current-for`:** the wake reads the session's ask through `questions.ts#currentFor`, the question
+  owner's one reader, as `unattendedLane.ts` does. The lane's import allow-list names that module, with its reason.

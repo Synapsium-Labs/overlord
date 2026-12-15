@@ -1621,7 +1621,9 @@ describe('shadow is structural: the lane imports nothing that sends', () => {
       '../../../shared/overlord-designation.js', './sandboxCheck.js',
       // Coordinator unattended work M2-3: the scope key and the scope's builder, the standing-step count and the idle nudge's
       // row holds and kill switch (all L1, pure); the wake is planned here and typed by `renewalActs.ts`, never imported.
-      '../coord/moveScope.js', '../coord/unattended.js', '../idlenudge.js'];
+      '../coord/moveScope.js', '../coord/unattended.js', '../idlenudge.js',
+      // The wake's ask read goes through the question owner's one reader (`questions.ts#currentFor`), as `unattendedLane.ts`'s does.
+      '../coord/questions.js'];
     const edges = parsedFile('server/src/continuity/generationsLane.ts').imports.filter((e) =>
       e.kind !== 'type-query' && !e.typeOnly && !(e.names.length > 0 && e.names.every((n) => (e.typeNames ?? []).includes(n))));
     expect(edges.map((e) => e.specifier).sort()).toEqual([...allowed].sort());
