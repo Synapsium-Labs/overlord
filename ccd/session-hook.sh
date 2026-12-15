@@ -159,7 +159,7 @@ _hook_net_bound() {   # <max ms> -> NET_LEFT_MS, and NET_B (seconds, for `_hook_
 # Claude Code reads a hook's stdout as a PER-EVENT CONTRACT — on SessionStart it
 # is context to inject, on PreToolUse it is a permission decision OR context
 # (`additionalContext`) for the call that proceeds — and those two events are
-# the only ones this file prints on, save the roster card's wake arm (R-5a, D-8201: one UserPromptSubmit envelope, `additionalContext`, from its own site in the tail) and PreCompact's one print: history's steer print, or the refusal arm's block decision (Overlord C39), never both, and a typed /model's block answer on UserPromptSubmit in a session with a door (Overlord W1 door process B2), printed from its own arm, which then exits. Until D-1613 there was one printf and the
+# the only ones this file prints on, save the closing-question nudge's one Stop block (D-9721, `_hook_ask_nudge`, a fleet coordinator's or child's main-thread Stop), the roster card's wake arm (R-5a, D-8201: one UserPromptSubmit envelope, `additionalContext`, from its own site in the tail) and PreCompact's one print: history's steer print, or the refusal arm's block decision (Overlord C39), never both, and a typed /model's block answer on UserPromptSubmit in a session with a door (Overlord W1 door process B2), printed from its own arm, which then exits. Until D-1613 there was one printf and the
 # rule was "the card, and nothing else, ever"; now there are three builders,
 # each naming its own `hookEventName`, which is what stops a card being
 # delivered as a decision or the other way round. A card that leaked onto
@@ -3539,6 +3539,33 @@ _hook_turn_end_read() {   # -> TET_BODY, TET_KEY, tet_tools, tet_plumb, tet_cut,
   TET_BODY=$out TET_KEY=${BASH_REMATCH[1]#-} tet_tools=${BASH_REMATCH[2]#-} tet_plumb=${BASH_REMATCH[3]#-}; [[ "$out" == *'"toolsCut":true,'* ]] && tet_cut=1
   # tet_word is read by `_hook_turn_mark`, which hands it to the marker program as `$tword` (the produced clock's `producedAt`)
   k=${out#*\"word\":\"} tet_word=${k%%\"*}
+  return 0
+}
+# THE CLOSING-QUESTION NUDGE (D-9721). At a MAIN-thread `Stop` of a fleet coordinator, worker or reviewer (the registry's
+# `profile` word), with no door (the Overlord has its own reply arm) and a row that stands, and not already continuing from a
+# Stop block (`stop_hook_active`): a turn whose closing paragraph ends with a question, and that neither raised an item nor
+# sent mail (`turn_close_ask`, ccd/lib/transcript.jq), left that question in a pane nobody reads (measured on one fleet: 53
+# such turns, 85 idle hours). The arm then prints ONE Stop block, and Claude Code continues the turn with its reason: raise it
+# as a Waiting-on-you item, or mail it to a peer (a coordinator), or mail it to the coordinator (a child). The read is the
+# turn-end arm's: `tail -c REPLY_READ_MAX_BYTES`, each step bounded by REPORT_TIMEOUT_S. `$REG/ask-nudge-off` turns the arm off
+# (no writer in the tree). Fail-open: a read that fails or passes its deadline, or any word but `ask`, prints nothing.
+_hook_ask_nudge() {   # 0 on every path; prints at most one Stop block
+  local p="" a="" tp="" w="" r=""
+  [[ "$event" == Stop && -z "$paid" && -z "${CCRC_DOOR_NONCE_SHA256-}" && "$id" =~ ^[A-Za-z0-9_-]+$ && -f "$REG/$id.generation" ]] || return 0
+  [[ -e "$REG/ask-nudge-off" || -L "$REG/ask-nudge-off" ]] && return 0
+  [[ -f "$REG/$id.profile" && ! -L "$REG/$id.profile" ]] && { IFS= read -r p < "$REG/$id.profile"; } 2>/dev/null
+  case "$p" in coordinator|worker|reviewer) ;; *) return 0 ;; esac
+  { IFS= read -r a; IFS= read -r tp; } < <(jq -r '(.stop_hook_active == true | tostring), (.transcript_path | strings)' <<<"$payload" 2>/dev/null)
+  [[ "$a" == false && "$tp" == /* && -f "$tp" ]] || return 0
+  w=$(_hook_timeout "$REPORT_TIMEOUT_S" tail -c "$REPLY_READ_MAX_BYTES" -- "$tp" 2>/dev/null \
+    | _hook_timeout "$REPORT_TIMEOUT_S" jq -Rsr -L "$ROSTER_CARD_LIB" 'include "transcript"; turn_close_ask(.)' 2>/dev/null) || return 0
+  [[ "$w" == ask ]] || return 0
+  if [[ "$p" == coordinator ]]; then
+    r="ccrc: this turn ends with a question, and nobody reads this pane. If it is for the operator, raise it now as a Waiting-on-you item (ccrc-api items raise <programme>, with its options and your recommendation); if it is for a peer, mail it. Then end the turn."
+  else
+    r="ccrc: this turn ends with a question, and nobody reads this pane. Mail it to your coordinator now (ccrc-api mail send), then end the turn."
+  fi
+  jq -cn --arg r "$r" '{decision: "block", reason: $r}' 2>/dev/null
   return 0
 }
 _hook_turn_end_report() {   # 0 on every path
@@ -7679,6 +7706,7 @@ if [[ "$event" == PermissionRequest && -n "$apr" ]]; then _hook_approval_wait ||
 _hook_start_loads || true
 _hook_reply_report || true   # the reply report (Overlord W1 chat, PR B), defined beside the door's sender above
 _hook_turn_end_report || true   # the turn-end report (collaboration G), read before the done marker above; a child's only, as the reply is a non-child's
+_hook_ask_nudge || true   # the closing-question nudge (D-9721): a fleet coordinator's or child's main-thread Stop, its one Stop block
 # The two compaction arms run LAST, after the `working`/`done` stamp is on
 # disk: each calls the helper under one locally resolved deadline, and the
 # state write must never wait on either. Nothing below prints except one PreCompact payload: the refusal arm's block decision (`_hook_compact_refuse`, dark until the route says refuse; Overlord C39),
