@@ -2,8 +2,8 @@
 
 Spec: `docs/superpowers/specs/2026-12-12-coordinator-unattended-work-design.md` (§3.3 second bullet, §4.1, Tables 5 and 9,
 §12.2). Plan: `docs/superpowers/plans/2026-12-12-coordinator-unattended-work.md`, Task U4-1. The coordinator issued
-D-9763 to D-9766 for this wave. None was needed: the two departures below are named by slug, and the four numbers go back
-unused.
+a block of four deviation numbers for this wave. None was needed: the departures below are named by slug, and the four
+numbers go back unused (the wave-done mail names them, so no tracked file raises the ledger's floor with them).
 
 ## What was built
 
