@@ -125,7 +125,8 @@ describe('the limits have one definition', () => {
   // Review 6021 (Task 6m) found two one-edit spellings that guard missed, and this case now flags both: a number INSIDE
   // an operand or a binding's initialiser (`Math.min(CLIP_MAX_BYTES, 8 * 1024 * 1024)`, `const cap = Math.min(…, 3)`),
   // not only an operand that is wholly a number; and a handler-local binding named as a shared limit
-  // (`const CLIP_MAX_BYTES = 8 * 1024 * 1024`), which the comparison then reads in place of the import.
+  // (`const CLIP_MAX_BYTES = 8 * 1024 * 1024`), which the comparison then reads in place of the import. The name rule
+  // covers a declaration with no initialiser (`let CLIP_MAX_BYTES: number;`), a function and a class of that name too.
   it('the upload and prompt routes compare against the shared limits, never a number of their own', () => {
     const parsed = parsedFile('server/src/server.ts');
     const sf = ts.createSourceFile(parsed.path, parsed.text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
@@ -185,19 +186,18 @@ describe('the limits have one definition', () => {
         // A binding that carries a number (`const cap = Math.min(CLIP_MAX_BYTES, 3)`) is a limit of its own.
         for (const c of limitConstants(n.initializer)) literalLimits.push(`${h.route}: ${n.getText(sf)} binds ${c}`);
       }
-      // A destructured name or a parameter is a binding the census does not list.
-      if (h && (ts.isBindingElement(n) || ts.isParameter(n)) && ts.isIdentifier(n.name) && /^CLIP_MAX_/.test(n.name.text)) {
-        shadows.push(`${h.route}: ${n.getText(sf)}`);
+      // A handler-local name of a shared limit is a shadow, whatever it is set to, or whether it is set at all: a
+      // `const|let|var` in any form (`let CLIP_MAX_BYTES: number;` too), a destructured name, a parameter, a function
+      // or a class. One path reads them all off the tree; the census's own binding list holds only a plain name WITH
+      // an initialiser (`parse.ts`), so it would miss a bare `let` and a declaration.
+      const declared = (ts.isVariableDeclaration(n) || ts.isBindingElement(n) || ts.isParameter(n) || ts.isFunctionDeclaration(n)
+        || ts.isClassDeclaration(n)) ? n.name : undefined;
+      if (h && declared && ts.isIdentifier(declared) && /^CLIP_MAX_/.test(declared.text)) {
+        shadows.push(`${h.route}: ${n.getText(sf).split('\n')[0]!}`);
       }
       ts.forEachChild(n, walk);
     };
     walk(sf);
-    // Shape one: a function-local binding of a shared limit's name (`const CLIP_MAX_BYTES = 8 * 1024 * 1024`) is a
-    // shadow, whatever it is set to. The census lists every `const|let|var` with its start offset.
-    for (const b of parsed.bindings) {
-      const h = handlerAt(b.start, b.end);
-      if (h && /^CLIP_MAX_/.test(b.name)) shadows.push(`${h.route}: ${b.name} = ${b.init}`);
-    }
     expect(literalLimits).toEqual([]);
     expect(shadows).toEqual([]);
     const uses = identifierReferences(parsed.text, parsed.path, new Set(['CLIP_MAX_BYTES', 'CLIP_MAX_PER_MESSAGE']))
