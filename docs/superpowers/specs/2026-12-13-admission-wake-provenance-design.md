@@ -1,6 +1,6 @@
 # Admission wake notice provenance
 
-**Spec** · 2026-12-13 · Status: Draft, independent design review done 2026-12-14, awaiting approval · Owner: Desktop Polish · Related: [completion plan, Task 6g](../plans/2026-11-23-desktop-polish-completion.md#task-6g-add-the-separate-programme-mail-panel-programme-screen-mail-panel)
+**Spec** · 2026-12-13 · Status: Approved for build 2026-12-14 (call 5593), after an independent design review the same day · Owner: Desktop Polish · Related: [completion plan, Task 6g](../plans/2026-11-23-desktop-polish-completion.md#task-6g-add-the-separate-programme-mail-panel-programme-screen-mail-panel)
 
 ## In short
 
@@ -72,11 +72,14 @@ Require deletion-sensitive tests for the identity check and the binding. Obtain 
 ### Agreed
 
 - Task 6g calls for a separately planned and reviewed, forward-only writer. It does not permit a narrower Mail panel or a new access grant.
+- This design was approved for build on 2026-12-14 (call 5593). The independent design review of that day found nothing blocking, and its fixes (the outcome's name, the programme column, the table and its one writer, the predicate's owner, and how each proof is reached) are folded in above. The approval grants no reader or access change.
+- The pilot has its own Work ticket, `admission-wake-provenance-writer`, and its own plan task, [Task 6n](../plans/2026-11-23-desktop-polish-completion.md#task-6n-record-which-run-an-admission-wake-notice-verified-admission-wake-provenance-writer). It runs in its own run, not in the Mail panel's.
 
 ### Waiting on you
 
-- Approve this design for build. The source-only builder check found the writer slice plannable, and the independent design review of 2026-12-14 found nothing blocking; its fixes (the outcome's name, the programme column, the table and its one writer, the predicate's owner, and how each proof is reached) are folded in above. Approval opens the pilot's Work ticket and plan task; it grants no reader or access change.
+- Nothing.
 
 ### Later
 
-- Settle the writer design at its separate review gate, then add the pilot implementation task and its Work ticket together. Keep the Programme Mail read plan parked until the writer prerequisite has useful coverage and the reader's separate access review passes.
+- Build and review the pilot, then land it from its reviewed head.
+- Keep the Programme Mail read plan parked until the writer has useful coverage and the reader's separate access review passes.
