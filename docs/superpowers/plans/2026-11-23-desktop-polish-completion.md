@@ -356,6 +356,28 @@ Landed 2026-12-15 as [#4994](https://github.com/Synapsium-Labs/ccrc-pwa/pull/499
 - [x] **Prove the guards have teeth.** Delete the identity check, then the binding, and show a case goes red each time; record the before and after in the task note. Add the table's one writer to the single-definition census.
 - [x] **Verify and hand off.** Run the touched server suites and the server typecheck through `ccrc test --`. Publish one worker handoff at its exact head for an independent review; the review reads the exact head before landing. Landing proves the writer exists. It does not prove the reader, the installed build or any access change. Done: [#5033](https://github.com/Synapsium-Labs/ccrc-pwa/pull/5033) landed through the merge queue from its reviewed head `419d0b28` and merged as `1ebc849a` on 2026-12-15, at migration slot 178. Reviews 6044 and 6055; calls 5696 and 5710. Rollout and the installed build are not verified.
 
+### Task 6o: Backlog read follow-ups (`chat-history-backlog-follow-ups`)
+
+**Ticket from review 6009 of #4999** (Task 6l). The review accepted the head with four minor findings and three observations; the ledger's wave 245 entry names them. Nothing here changes the wire, the page size or the reader's place-keeping. The agent's read path, the transcript reader and the tailer belong to other holders too, so read current and recently lapsed claims on them first and ask before taking a held file.
+
+- [ ] Red first: the decoded fallback (`decodedBacklog` in the transcript reader) reports the file's size as the next offset, which can include an unterminated last line; the tailer then starts mid-record with an empty carry and loses the rest of that record. This is main's behaviour, and Task 6l's short-read fallback is one more route into it. Hold the reported offset at the end of the last whole line, so the next read starts on a record boundary. Write the case with a writer mid-append at the read, and a multi-byte character at the edge.
+- [ ] Red first, a real-wire case for the short read: the end-to-end short-read case does not go red when the short-read length check in `readWindow` is dropped entirely; only the seam case does. Add a case that does.
+- [ ] Tests and words: the comment above the read frame's key assertion still says one optional field where the assertion pins two (`bytesOnly` and `maxBytes`); and the link-bytes case asserts only an upper bound on the bytes moved, so add `moved >= window` beside it. One commit of Task 6l is red when bisected; that is history and needs no change.
+- [ ] Rename the tailer's one listener's `newOffset` parameter for what it counts, as Task 6l did for the tailer's own numbers. No number on the wire moves.
+- [ ] Mutation proof: removing the offset hold turns a named case red, and so does dropping the short-read length check.
+- [ ] One draft PR from the workspace branch, reviewed, then landed.
+
+### Task 6p: Attachment hardening follow-ups (`attach-hardening-follow-ups`)
+
+**Ticket from review 6021 of #4994** (Task 6m, round 2). The review accepted the head; its five minor findings, and the four-file boundary that predates the wave, are carried here. No limit value, serve-table row or header decision changes. This task touches the server and the console, so read current and recently lapsed claims on both before the first edit.
+
+- [ ] Red first, server: the one-limit guard does not go red for two one-edit second spellings in a route handler: a `Math.min` over the shared limit and a literal, and a local constant that shadows the shared limit's name. Make it go red for each, for example by flagging any binding named `CLIP_MAX_*` in the handlers and any numeric-constant initialiser there.
+- [ ] Red first, server: no case sends exactly four files, so a `>=` in place of `>` on the per-message limit survives. Pin the boundary: four accepted, five refused.
+- [ ] Red first, console: the 2048 px edge cap is pinned only for a 4000 by 3000 original. A `>=` in place of `>` on the cap and a `Math.min` in place of `Math.max` in the edge measure both survive. Add a case at exactly 2048 px and one with a tall bitmap.
+- [ ] Words: the clip serve route's comment says its 413 gives the shared upload limit's ceiling, but that 413 comes from the agent's own read cap, which Task 6m kept separate; the describe title for a re-encode that is no smaller is false for its two over-2048 px cases; and the long-paste test comment overstates what the id-change mutant would do (it attaches no file).
+- [ ] Mutation proof: each mutant above turns a named case red.
+- [ ] One draft PR from the workspace branch, reviewed, then landed.
+
 ### Task 7: Reconcile and close the programme (`programme-closeout`)
 
 - [ ] Keep Goals, Work tickets and the programme ledger in sync. Backfill completed work from verified historical runs, not run counts or stale Goals wording. Do not mark a combined Goal met when only one part lands.
