@@ -673,6 +673,31 @@ describe('the flow diagram: connecting steps', () => {
     expect(onSelect).toHaveBeenCalledWith('verify');
   });
 
+  it('a lost pointer capture ends the drag: no line, no connection, no mode, and the next press on a step selects', () => {
+    const { container, handle, step, onConnect, onSelect, status } = mount();
+    const h = handle();
+    dragTo(h, 1, { x: 552, y: 128 }, false);
+    expect(container.querySelector('.flow-link-line')).not.toBeNull();
+    fireEvent.lostPointerCapture(h, { pointerId: 1 });
+    expect(container.querySelector('.flow-link-line'), 'the line is gone').toBeNull();
+    expect(onConnect).not.toHaveBeenCalled();
+    expect(status().textContent, 'no waiting words either').toBe('');
+    expect(h.getAttribute('aria-pressed')).toBe('false');
+    // Clean end state: no wire stands (a drag never made one), so a press on a step selects, and a new drag may start.
+    fireEvent.click(step(verify), { detail: 1 });
+    expect(onSelect).toHaveBeenCalledWith('verify');
+    expect(onConnect).not.toHaveBeenCalled();
+    dragTo(h, 2, { x: 552, y: 128 });
+    expect(onConnect).toHaveBeenCalledWith('open-wave', 'opened', 'verify');
+  });
+
+  it("another pointer's lost capture leaves a drag standing", () => {
+    const { container, handle } = mount();
+    dragTo(handle(), 1, { x: 552, y: 128 }, false);
+    fireEvent.lostPointerCapture(handle(), { pointerId: 9 });
+    expect(container.querySelector('.flow-link-line')).not.toBeNull();
+  });
+
   it('releases the pointer capture on every end of a handle drag', () => {
     const { handle } = mount();
     const h = handle();

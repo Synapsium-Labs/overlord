@@ -99,6 +99,17 @@ describe('outcomeHandles', () => {
     expect(gaps[0]).toBeLessThan(28);
   });
 
+  it('pins six at 28 apart, the last at STEP_W - 16 - 140, and seven at the shrunk gap of (STEP_W - 32) / 6 = 24, the last at 16', () => {
+    const six = outcomeHandles(blockOf('a', 0, 0, outcomes(6))).map((h) => h.x);
+    expect(six).toEqual([160, 132, 104, 76, 48, 20]);
+    expect(six[5]).toBe(STEP_W - 16 - 140);
+    const seven = outcomeHandles(blockOf('a', 0, 0, outcomes(7))).map((h) => h.x);
+    expect((STEP_W - 32) / 6).toBe(24);
+    expect(seven).toEqual([160, 136, 112, 88, 64, 40, 16]);
+    expect(seven[0]).toBe(STEP_W - 16);
+    expect(seven[6]).toBe(16);
+  });
+
   it('draws none for a step with no outcome', () => {
     expect(outcomeHandles(blockOf('end', 0, 0, []))).toEqual([]);
   });
