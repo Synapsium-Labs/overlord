@@ -22,6 +22,13 @@ const multiLine = (uuid: string, n: number): string =>
     message: { role: 'assistant', content: Array.from({ length: n }, (_, i) => ({ type: 'tool_use', id: `t${i}`, name: `${uuid} call ${i}`, input: {} })) },
   })}\n`;
 
+/** One user record that carries an Agent launch result, the shape `helperFactsOf` reads as a helper fact (id `agentId`). */
+const launchLine = (agentId: string): string => `${JSON.stringify({
+  uuid: `l-${agentId}`, parentUuid: null, isSidechain: false, timestamp: '2026-11-24T10:00:00.000Z', type: 'user',
+  message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'toolu_01', content: 'launched' }] },
+  toolUseResult: { isAsync: true, status: 'async_launched', agentId, description: 'd', resolvedModel: 'model-a', prompt: 'p' },
+})}\n`;
+
 const textOf = (e: ChatEvent): string =>
   e.kind === 'tool_use' ? e.name : 'text' in e && typeof e.text === 'string' ? e.text : `${e.kind}`;
 
@@ -202,6 +209,43 @@ describe('the backlog seam: the decoded fallback holds the offset at the end of 
     // the end, the one lead byte of the cut character decodes to one U+FFFD (3 bytes for 1): 2 too few. The rule takes the
     // smaller, so the offset lands 2 bytes before the true end, on `}\n`, a fragment that parses to nothing.
     expect(b.offset).toBe(wholeEnd - 2);
+    // A tailer started there reads `}` and the newline (a fragment that parses to nothing), then the record whole.
+    appendFileSync(file, record.subarray(fragment.length));
+    appendFileSync(file, userLine('u3', 'three'));
+    const frame = await firstFrameFrom(file, b.offset);
+    expect(frame.events.map(textOf)).toEqual(['日本語', 'three']);
+    expect(frame.offset).toBe(statSync(file).size);
+  });
+
+  it('a read that begins on a character boundary but ends inside a multi-byte character: the offset is the exact end of the last whole line', async () => {
+    const whole = userLine('u1', 'one') + userLine('u2', 'two');
+    const record = Buffer.from(userLine('u3', '日本語'));
+    const fragment = record.subarray(0, record.indexOf(Buffer.from('日')) + 1);
+    // A filler record of ASCII, longer than the window, so the window starts inside it on a character boundary.
+    const head = Buffer.from(userLine('big', 'x'.repeat(4 * READ_FROM_MAX_BYTES + 100)));
+    const file = tmpFile();
+    writeFileSync(file, Buffer.concat([head, Buffer.from(whole), fragment]));
+    const size = statSync(file).size;
+    const b = await readBacklog(decodedIO, file, 50);
+    expect(b.cut?.startsWith(String.fromCharCode(0xfffd))).toBe(false);
+    expect(b.events.map(textOf)).toEqual(['one', 'two']);
+    // The cut character decodes to one U+FFFD (3 bytes for 1), so the count from the end alone is 2 short: only the head
+    // count is exact here, and it is the one taken because the head is clean.
+    expect(b.offset).toBe(size - fragment.length);
+    appendFileSync(file, record.subarray(fragment.length));
+    const frame = await firstFrameFrom(file, b.offset);
+    expect(frame.events.map(textOf)).toEqual(['日本語']);
+  });
+
+  it('an unterminated last line that carries a helper fact gives no helper fact, as it gives no event: only the whole lines do', async () => {
+    const file = tmpFile();
+    const whole = userLine('u1', 'one') + launchLine('a1');
+    writeFileSync(file, whole + launchLine('a2').trimEnd());
+    const b = await readBacklog(decodedIO, file, 50);
+    // The launch result's tool result is one event of its own: the unterminated second launch gives neither it nor its fact.
+    expect(b.events.map(textOf)).toEqual(['one', 'launched']);
+    expect(b.helpers?.map((f) => f.id)).toEqual(['a1']);
+    expect(b.offset).toBe(Buffer.byteLength(whole));
   });
 
   it('no newline at all after a non-zero start: the read lies inside one record and the offset stays the size', async () => {

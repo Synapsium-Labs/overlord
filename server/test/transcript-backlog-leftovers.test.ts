@@ -140,7 +140,9 @@ describe('a file that shrank after the server\'s stat (B1)', () => {
   // The case above holds with or without the length check in `readWindow`: on a filesystem that gives no identity token, the
   // zero-padded window joins and frames the same events and offset as main's read. Records of several events tell them apart:
   // main's read cuts to exactly `lastN` events, a framed window answers the whole oldest record it covers (more than `lastN`),
-  // and, where the filesystem gives tokens, the short read's missing token makes a split and an unmeasured answer.
+  // and the length check is what catches the short read where the filesystem gives tokens too: the agent clamps its read end
+  // at its own size (`end = min(size, from + maxBytes)`), so the short read still carries a token, and the check in
+  // `readWindow` is what sends it to main's read.
   it('over the real remote adapter, the short last read answers exactly lastN events of multi-event records, measured', async () => {
     fixture = makeFixture();
     agent = await bootAgent(fixture);
