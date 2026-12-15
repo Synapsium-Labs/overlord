@@ -3774,6 +3774,15 @@ The operator answered the plan's last open questions: "Q7 don't lower, and rest 
 - **Decisions recorded since the last ledger PR:** call 5656 (dispatch wave 247), call 5696 (land at `0d996164` after review 6044), call 5710 (land at `419d0b28` after review 6055), call 5715 (keep the Mail read parked; item 1260) and call 5716 (run 5081's block).
 - **Waves remaining:** 2 to 9. The range covers every answer to item 1260.
 
+## 2026-12-15: two review follow-ups planned (Tasks 6o and 6p)
+
+- **Ledger PR #5058 landed** through the merge queue from its head `fcffb2ac` and merged as `a8fc014a` at 16:01Z. The coordinator enqueued it before reading the landing line. The line, read straight after, was empty and unpaused and held no entry for it, so it passed nobody; but a pull request with no run pins a landing entry before it is enqueued. From this ledger PR on, the entry is pinned first (call 5728).
+- **Tasks 6o and 6p are planned** in the completion plan, for the tickets `chat-history-backlog-follow-ups` (review 6009) and `attach-hardening-follow-ups` (review 6021). Both report files were reclaimed with the reviewers' workspaces, so the tasks are written from the reports as the coordinator read them, recovered from its session history. Each goes to a worker once this PR lands (calls 5726 and 5727). #5058 named `attach-hardening-follow-ups`, but the ticket was added to the Work plan only now, under the chat-readability epic, because the epic it came from reads done.
+- **A correction to wave 246's task note** (review 6021 A1): its mutation row for the limit spellings holds only for a check written inline in the comparison. As a bound initialiser, only `12 * 1024 * 1024` is caught. The row in `desktop-polish/attach-hardening.md` now says so, and Task 6p closes the gap.
+- **Carried from wave 244:** a coordinator note promised to record "the L1 extraction follow-up" of #4823 on a ledger PR. It traces to review 5978 F8, a failed first-page reread dropping the drawn rows. That is already the ticket `runs-claims-reread-follow-ups`, under item 1156's ruling (entry of 2026-12-14). The wording of the extraction was not recovered. The ticket sits in the live-acceptance epic and has no plan task yet.
+- **Decisions recorded since the last ledger PR:** call 5726 (plan Tasks 6o and 6p on this PR, then dispatch), call 5727 (the two tickets wait on this PR) and call 5728 (#5058 enqueued before the line was read; pin an entry first from now on).
+- **Waves remaining:** 4 to 11: the two follow-ups, and the earlier range, which covers every answer to item 1260.
+
 ## Current blockers
 
 | Task | Measured work state | What prevents progress | Next authorized action |
