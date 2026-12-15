@@ -198,6 +198,8 @@ real values: `deploy/reference-fleet.md` (gitignored).
   preflight, no actor added. So does — UNATTENDED — a `server`/`both` Linux box's `ccrc-update-watchdog.timer`,
   whose `ccrc rollback --from watchdog` sweeps that box's supervisors with no human in the loop, by either route
   (design 2026-09-20 §11: R1 inherited, never re-argued). The gate-failure restore (`--from restore`) never sweeps.
+- **`deploy/ci-runners/` is the operator's** (fast-merge spec §15.9): applied, rebuilt and destroyed by the operator
+  only, from their own shell, never by a session; no session reads the runners' SSM parameters or the App's key.
 - **In tests, use FIXTURE HOMEs only — never run `ccd` or `ovd` against the live `$HOME`.** `HOME` is the single isolation
   boundary the whole ccd suite relies on. Harness: `makeCcdHarness(prefix)` (`server/test/ccdWsHelpers.ts`);
   cleanup in `tmpHelpers.ts`, inside one per-run `$TMPDIR/ccrc-testrun-*` parent that teardown or a signal removes at once and a later run under
@@ -394,7 +396,10 @@ generated value is never hand-edited, and the contrast gate rules on the result 
   (release-stable's gate) runs the tests, a dispatched full run only with `-f macos=true` (D-8396), and `gh workflow
   run macos.yml` runs both on demand; a red
   one is a failing run on `main`, never a PR's or a queue entry's. **CodeQL** is an advanced setup (`.github/workflows/codeql.yml`, D-7744), not GitHub's default setup: it scans every pull request to `main` and `main` once a day, never a push to `main` and never the merge queue, and it feeds no required check. **A merge
-  to `main`** starts no `ci.yml` run: a `refresh` run **every three hours** (cron plus `workflow_dispatch -f mode=refresh`, one concurrency
+  to `main`** (other than one of docs or root `*.md` only) starts the **post-merge verify** run (fast-merge plan PR 3,
+  shadow: nothing reads it yet): the full Linux suite on the merged head, judged by its `post-merge verify` job, in a
+  concurrency group of its own that coalesces pending pushes, with no macOS legs, no storybook-a11y, no install proof
+  and no `full-suite`. Separately, a `refresh` run **every three hours** (cron plus `workflow_dispatch -f mode=refresh`, one concurrency
   group so runs coalesce; the scheduled one traces nothing when `main` has not moved since the newest map, D-7747) re-traces the tests every merge since the last refresh affected and updates the map, running
   no test legs and reporting newly failing or timed-out tests as a warning and a job summary, never a red job (D-6769).
   **Daily**, on `main`, every leg runs in full, macOS included, and the map is rebuilt — skipped when `main`'s
@@ -402,6 +407,10 @@ generated value is never hand-edited, and the contrast gate rules on the result 
   gate; never a pull request's). **A promotion to `stable`** needs such a green `full-suite` on the commit:
   `release-stable.yml`'s `gate` finds one or runs `ci.yml` in full mode first. So a green PR proves its fast checks,
   not the whole suite; the merge queue runs the whole Linux suite before a merge, and the daily run and the stable gate catch the rest.
+  **Spot runners** (fast-merge spec §15.8): the queue's jobs run on ephemeral arm64 spot runners on AWS only when the
+  repository variable `CI_POOL_EVENTS` names their event (unset or `[]`, the default, keeps every job hosted, and `[]` is
+  the way back); a queue group that runs the whole suite stays hosted, and a pull request's job is refused there before
+  its first step (spec §15.1). `ci-pool-routing.test.ts` evaluates the one routing expression.
 - **Node floor `>=22.16.0`, identical across the three engines**, pinned by `server/test/node-floor.test.ts`
   (server-only; CI's `node-floor` job runs it on exactly 22.16.0). Two reasons: `server/src/coord/db.ts` imports
   `node:sqlite` unconditionally (below 22.13 the server fails to boot), and below 22.16 that `node:sqlite` has no
@@ -837,6 +846,11 @@ while sign-in is dark) consults no box token and is session-gated when armed. Al
   refuses `auth-off` while sign-in is dark; the callback's flow must be the same console session's, and it answers a 303 to
   the Kit page with a word, never its query, a refusal of its account gate included (`signin=auth-off`). None is EXEMPT. They register from `server/src/kit/oauthRoutes.ts`, which the
   census checks against a hand-kept `KIT_OAUTH_DOORS` in both directions, outside the coordination-write counts.
+  The settings document's read, `GET /api/settings` (settings plan 2026-12-13, wave S1), is a dual-credential read in
+  `auth/gate.ts`'s EXEMPT table, the `GET /api/landing` shape: the console's Edit as JSON page reads it with a session, the
+  settings CLI will read it cookieless through `ccrc-api` with the box token (its `ccrc-api` row is wave S6's), and with
+  sign-in armed a caller holding neither is refused before any read. It writes nothing. It registers from `server/src/settings/routes.ts`, which the census checks against a
+  hand-kept `SETTINGS_DOORS` in both directions, outside the coordination-write counts and the lane totals.
   The credential gateway's two doors (Kit W4), `POST /api/gateway/tools` and `POST /api/gateway/call`, are box-token
   machine lanes: a launch's MCP gateway calls them through `ccrc-api` with the box token and its launch credential, each
   checks the token in its own `onRequest` before any body is read, and both sit in `auth/gate.ts`'s EXEMPT table. A

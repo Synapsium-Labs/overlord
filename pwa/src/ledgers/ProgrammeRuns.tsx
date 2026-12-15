@@ -35,21 +35,60 @@ const readClosed: FindReader = (q) => api.findRuns(q);
 export const CLOSED_PAGE = 50;
 type Cursor = { beforeAt: number; beforeId: number };
 /** The closed runs read so far: not answered, failed, or the runs held with the cursor of the next page (null at the end) and
- *  whether that next page is being read or failed. */
+ *  whether that next page is being read or failed. A re-read of the first page that leaves out runs that were exposed before,
+ *  with a next page still to read, keeps those runs at the END of `runs` (`carried` counts them) so a passive re-read never
+ *  pulls drawn rows away (desktop polish task 6e). The carry never reads a page. Every reader of the exposed runs sees the carried
+ *  ones as it saw them before the re-read: the Finished rows and the fold heading's count, the Claims panel's projects and run
+ *  scope, and the head's Resume target; only the panel's page reads and its press decisions count measured runs alone. A first
+ *  page that answers the end drops them at once, since the read measured that they are gone. While the fold is closed no page is
+ *  read, so a carry lasts until the fold opens and its pages are read, or a re-read's first page returns its runs or answers the
+ *  end. */
 export type ClosedRead =
   | { kind: 'loading' }
-  | { kind: 'ok'; runs: readonly RunHit[]; next: Cursor | null; more: 'idle' | 'reading' | 'failed' }
+  | { kind: 'ok'; runs: readonly RunHit[]; next: Cursor | null; more: 'idle' | 'reading' | 'failed';
+      /** How many runs at the end of `runs` are carried, not measured; absent when none are. */
+      carried?: number }
   | { kind: 'failed' };
+type Ok = Extract<ClosedRead, { kind: 'ok' }>;
 
 const cursorOf = (next: unknown): Cursor | null =>
   typeof next === 'object' && next !== null && Number.isFinite((next as Cursor).beforeAt) && Number.isFinite((next as Cursor).beforeId)
     ? { beforeAt: (next as Cursor).beforeAt, beforeId: (next as Cursor).beforeId } : null;
 
+/** The runs a re-read's first page did not return and no page read since has returned: each is kept until a page returns it (its
+ *  own id proves it) or a page read lands with no next page (the end of the pages proves the rest gone). A count proves nothing:
+ *  new runs on top can bring the measured runs to the number exposed before while older drawn runs are still unread (review 5896
+ *  F1). A failed page keeps it. */
+interface Carry { readonly rows: readonly RunHit[] }
+/** `epoch` is the read whose first page this chain of pages starts from: a page is read only from a cursor of the current read's
+ *  own chain (review 5899 F1). */
+interface Held { readonly slug: string; readonly read: ClosedRead; readonly carry: Carry | null; readonly epoch: number }
+
+const LOADING: ClosedRead = { kind: 'loading' };
+const FAILED: ClosedRead = { kind: 'failed' };
+
+/** What the hook exposes of a held read: the measured runs, then the carried runs the measured ones do not hold, and how many
+ *  carried runs were appended. Nothing is cut. */
+function withCarry(measured: readonly RunHit[], carry: Carry): { readonly runs: readonly RunHit[]; readonly carried: number } {
+  const have = new Set(measured.map((r) => r.id));
+  const extra = carry.rows.filter((r) => !have.has(r.id));
+  return { runs: [...measured, ...extra], carried: extra.length };
+}
+
 /** The programme's closed runs from `find`, a page of 50 at a time: the first page on arrival and when `key` moves (a run left
- *  the live frame), the next one on `more()`. A re-read keeps the last answer on screen until the new one lands; a failed first
- *  read keeps nothing it cannot draw and says so; a failed next page keeps the pages held and says so beside Show more. */
+ *  the live frame), the next one on `more()`. A re-read keeps the last answer on screen until the new one lands, and, when its
+ *  first page has a next page and leaves out runs that were exposed before, those runs are carried at the end of the exposed
+ *  runs so a passive re-read never pulls drawn rows away (desktop polish task 6e). THE CARRY NEVER READS: the hook makes no
+ *  page read of its own, and the only page reads are the panel's auto-load and Try again, through `more()`. The panel compares
+ *  its drawn count with the MEASURED rows (`carried` says how many of the exposed runs are not), so it reads the next pages at
+ *  exactly the moments it did before the carry. A page is read only from a cursor of the current read's own chain: while a re-read's
+ *  first page is out, `more()` reads nothing, and the auto-load reads from the new cursor once it lands (review 5899 F1). A page
+ *  read that returns a carried run proves it, and one that answers the end of the pages resolves the whole carry; a page of a
+ *  superseded chain changes nothing. A first page that answers the end drops the rows at once. A failed
+ *  first read keeps nothing it cannot draw and says so; a failed next page keeps the pages held and the carry, and says so
+ *  beside Show more. */
 function useClosedWaves(slug: string, key: string, read: FindReader): { read: ClosedRead; retry: () => void; more: () => void } {
-  const [state, setState] = useState<{ slug: string; read: ClosedRead }>({ slug, read: { kind: 'loading' } });
+  const [state, setState] = useState<Held>({ slug, read: LOADING, carry: null, epoch: 0 });
   const [attempt, setAttempt] = useState(0);
   const current = useRef(state);
   current.current = state;
@@ -60,9 +99,19 @@ function useClosedWaves(slug: string, key: string, read: FindReader): { read: Cl
     read({ program: slug, scope: 'closed', limit: CLOSED_PAGE }).then(
       (a) => {
         if (!live || mine !== epoch.current) return;
-        setState({ slug, read: Array.isArray(a.runs) ? { kind: 'ok', runs: a.runs, next: cursorOf(a.next), more: 'idle' } : { kind: 'failed' } });
+        setState((s) => {
+          if (!Array.isArray(a.runs)) return { slug, read: FAILED, carry: null, epoch: mine };
+          const answered = a.runs;
+          const next = cursorOf(a.next);
+          const prev = s.slug === slug && s.read.kind === 'ok' ? (s.carry === null ? s.read.runs : withCarry(s.read.runs, s.carry).runs) : null;
+          const ids = new Set(answered.map((r) => r.id));
+          // Runs exposed before that this page leaves out, with a next page still to read: carried, not yet proven gone.
+          const rows = prev === null ? [] : prev.filter((r) => !ids.has(r.id));
+          const carry = prev !== null && next !== null && rows.length > 0 ? { rows } : null;
+          return { slug, read: { kind: 'ok', runs: answered, next, more: 'idle' }, carry, epoch: mine };
+        });
       },
-      () => { if (live && mine === epoch.current) setState({ slug, read: { kind: 'failed' } }); },
+      () => { if (live && mine === epoch.current) setState({ slug, read: FAILED, carry: null, epoch: mine }); },
     );
     return () => { live = false; };
   }, [slug, key, attempt, read]);
@@ -70,23 +119,40 @@ function useClosedWaves(slug: string, key: string, read: FindReader): { read: Cl
   const more = useCallback(() => {
     const held = current.current;
     if (held.slug !== slug || held.read.kind !== 'ok' || held.read.next === null || held.read.more === 'reading') return;
+    // While a re-read's first page is out, the cursor held is the superseded chain's: no page is read from it. The first page
+    // brings this read's own cursor, and the panel's auto-load reads from it then (review 5899 F1).
+    if (held.epoch !== epoch.current) return;
     const { next } = held.read;
-    const mine = epoch.current;
-    const land = (r: (prev: Extract<ClosedRead, { kind: 'ok' }>) => ClosedRead): void => {
+    const mine = held.epoch;
+    // A page lands only on the chain it was read from. The state's slug changes only by a first read, which is a newer chain, so
+    // the epoch check also keeps a page of another programme off it (review 5900 F2: a slug test here could never be the one deciding).
+    const land = (r: (prev: Ok, carry: Carry | null) => { read: ClosedRead; carry: Carry | null }): void => {
       if (mine !== epoch.current) return;
-      setState((s) => (s.slug === slug && s.read.kind === 'ok' ? { slug, read: r(s.read) } : s));
+      setState((s) => (s.read.kind === 'ok' ? { ...s, ...r(s.read, s.carry) } : s));
     };
-    land((p) => ({ ...p, more: 'reading' }));
+    land((p, carry) => ({ read: { ...p, more: 'reading' }, carry }));
     read({ program: slug, scope: 'closed', limit: CLOSED_PAGE, beforeAt: next.beforeAt, beforeId: next.beforeId }).then(
-      (a) => land((p) => {
-        if (!Array.isArray(a.runs)) return { ...p, more: 'failed' };
+      (a) => land((p, carry) => {
+        if (!Array.isArray(a.runs)) return { read: { ...p, more: 'failed' }, carry };
         const have = new Set(p.runs.map((r) => r.id));
-        return { kind: 'ok', runs: [...p.runs, ...a.runs.filter((r) => !have.has(r.id))], next: cursorOf(a.next), more: 'idle' };
+        const runs = [...p.runs, ...a.runs.filter((r) => !have.has(r.id))];
+        const after = cursorOf(a.next);
+        // The carry keeps the runs no page has returned yet, until the end of the pages is measured.
+        const measured = new Set(runs.map((r) => r.id));
+        const unproven = carry === null ? [] : carry.rows.filter((r) => !measured.has(r.id));
+        return { read: { kind: 'ok', runs, next: after, more: 'idle' }, carry: after !== null && unproven.length > 0 ? { rows: unproven } : null };
       }),
-      () => land((p) => ({ ...p, more: 'failed' })),
+      () => land((p, carry) => ({ read: { ...p, more: 'failed' }, carry })),
     );
   }, [slug, read]);
-  return { read: state.slug === slug ? state.read : { kind: 'loading' }, retry, more };
+  // The exposed read is the state's own object when nothing is carried (identity-stable), else the measured runs and the carried.
+  const exposed = useMemo<ClosedRead>(() => {
+    if (state.slug !== slug) return LOADING;
+    if (state.read.kind !== 'ok' || state.carry === null) return state.read;
+    const { runs, carried } = withCarry(state.read.runs, state.carry);
+    return carried === 0 ? state.read : { ...state.read, runs, carried };
+  }, [state, slug]);
+  return { read: exposed, retry, more };
 }
 
 /** The injectable readers of the page's two run reads (a test's). */

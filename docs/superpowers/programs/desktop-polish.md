@@ -3698,6 +3698,40 @@ The operator asked for the checks to be made robust first ("ensure what we're se
 
 The operator answered the plan's last open questions: "Q7 don't lower, and rest accepted". Q7 is ruled B: the fleet's worker cap stays at 14. Q2, Q3, Q4, Q5, Q6 and Q8 are ruled A and Q9 B, as recommended, which ratifies the defaults the tasks already shipped (T2a, T1b, T3b and T3c, T2f, B1 to B5, T4a, and no heading colour). No code change follows.
 
+## 2026-12-14: waves 242 and 244 landed; the next two tickets planned
+
+- **Wave 244 (completion plan Task 6e, `runs-claims-review-round-3-carries`).** [#4823](https://github.com/Synapsium-Labs/ccrc-pwa/pull/4823) landed through the merge queue from its reviewed head `463d08d7` and merged as `f12c6781` at 18:56Z. Review 5978 closed with six of six lenses. The coordinator ruled to land with known limits (call 5552), which are stated in the PR body. Item 1193 (the one press-ordering difference) was accepted on 2026-12-14. Run 5877 is closed.
+- **Wave 242 (Task 6c, `overview-card-programme-docs`, plan `2026-12-12-overview-programme-docs.md`).** [#4809](https://github.com/Synapsium-Labs/ccrc-pwa/pull/4809) waited behind #4823 on the landing line (calls 5549, 5555). It stayed a draft until the binding named its own entry (call 5559). One CI rerun brought the newest `test (server)` to green, and the landing verdict read the queue route. It landed through the merge queue from its reviewed head `d00147ac` and merged as `291d652f` at 22:29Z. Run 5854 is closed. What is still owed is the check of the installed drawer's breadcrumb and title: item 1214 asks for it on the signed-in console once a release that contains #4809 is on both boxes.
+- **A landing lesson.** A landing verdict copied before the newest-run fix in v0.0.1800 counted an older failed run on the same head and read RED. The coordinator now extracts the verdict from the installed skill before every landing.
+- **Plan tickets.** `chat-disclosure` (#3243) and `paste-chips` (#3244) merged on 2026-11-24 but still read open in the plan. Both are now recorded done with their pull requests as evidence. The phase `remaining-product` keeps two open tickets, `chat-history-server-leftovers` and `attach-hardening`. This PR adds them as completion plan Tasks 6l and 6m so each can be briefed; each is dispatched after this PR lands, behind the claims read.
+- **Waves remaining:** 1 to 11 (statement 151). Run 5081 (wave 236) stays parked until the mail write-time provenance design is approved. The note 2503 Task 7 corrections and the review 5978 follow-ups are for the next ledger PR.
+
+## 2026-12-15: the provenance writer approved; waves 245 and 246 dispatched
+
+- **Ledger PR #4972 landed** through the merge queue from its head `801e1ccc` and merged as `44aca154` at 00:12Z. It added completion plan Tasks 6l and 6m and the draft design for admission wake notice provenance.
+- **The writer design is approved for build** (2026-12-14, item 1215). The design is `docs/superpowers/specs/2026-12-13-admission-wake-provenance-design.md`, and this PR marks it approved. Call 5593 gave the pilot its own Work ticket, `admission-wake-provenance-writer`, and its own plan task, Task 6n. It does not run in wave 236, for three reasons. Run 5081 holds the Mail panel ticket, so landing the pilot there would close the wrong ticket. The design keeps the Mail panel parked after the pilot lands. And wave 236's worker session has stopped. Run 5081 stays parked until the pilot lands and the Mail panel's read plan is due for its rewrite (Task 6g); then it gets a fresh worker in its held workspace.
+- **When Task 6n can start.** It is dispatched only after this PR lands. It also waits on another programme's run, which holds the coordination schema and store files Task 6n changes. Each branch takes the next schema migration number, so the two cannot both take it. Task 6n starts when that holder releases the files or agrees an order with this programme's coordinator (call 5596).
+- **Wave 245** (run 5998, Task 6l, `chat-history-server-leftovers`) and **wave 246** (run 5999, Task 6m, `attach-hardening`) were dispatched on 2026-12-15 at 00:43Z to fresh workers, and both read working. The claims read found no live claim on their files. Two nearby console files are held by another programme's run, and the wave 246 brief routes around them or asks their holder first. Each wave ends in one draft PR and an independent review.
+- **Task 7 evidence, corrected (note 2503).**
+  - #3243 (`9cf062c2`, first in v0.0.1440) and #3244 (`8148ddc7`, first in v0.0.1436) are merged and released. Their installed checks are still open.
+  - #3415 (`812b6c4e`, first in v0.0.1486) is released, and the Work ticket `paste-delivery` reads done. The trusted delivery receipt is still unmeasured.
+  - #4816 (`2a5cda56`, first in v0.0.1781) closed run 5869 as done. Task 6f's last step is now ticked, with the corrections of call 5324: the third intermediate red had a test timing flaw, corrected at the tip and reproduced by the reviewer against the base's code; only the partial-failure case pins the guard mutation.
+  - None of these merges or releases is counted as installed or signed-in acceptance.
+- **Task 6e** is ticked from #4823. Two of its review's known limits stay open, under the new ticket `runs-claims-reread-follow-ups`:
+  - review 5978 F8: a failed first-page reread drops the drawn rows, as on the base;
+  - review 5978 F1: the carry into a second reread has no failing case.
+  The operator's ruling on item 1156 (2026-12-13), "Keep press-by-press parity and revisit the design without dropping shown rows", applies to that follow-up. Review 5978 had nine findings: two important (F1, and F2, the wording of an accepted limit, which the PR body now corrects) and seven minor. F8 and F9 are stated in the PR body. The report file was reclaimed with the reviewer's workspace, so the other minor findings, F3 to F7, are recorded here only as minor findings ruled under call 5552. Where the wave's task note or test comments are less exact than the PR body's list of limits, the PR body is the measured statement.
+- **Decisions recorded since the last ledger PR:**
+  - calls 5533 and 5534: the rulings on review 5971;
+  - call 5552: land #4823 with known limits;
+  - calls 5549, 5555 and 5559: #4809's place behind #4823 on the landing line;
+  - call 5580: record `chat-disclosure` and `paste-chips` done;
+  - call 5593: the writer pilot's own ticket and run;
+  - call 5596: Task 6n waits on this PR and on the other programme's schema and store claim;
+  - call 5597: run 5081 stays parked until Task 6n lands, re-checked daily.
+  Items 1193 and 1215 are settled.
+- **Waves remaining:** 1 to 11 (statement 151).
+
 ## Current blockers
 
 | Task | Measured work state | What prevents progress | Next authorized action |

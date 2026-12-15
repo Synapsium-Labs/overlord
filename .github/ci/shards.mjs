@@ -57,6 +57,10 @@ export const PROFILES = {
   // never failed at 2 (20-second test and hook timeouts in the tree-reading suites, and a timing assertion), 3 of the 5
   // re-run failed again, and the slowest leg took 23.6 of its 30 minutes. At 2: 1 of 60 jobs failed, green on a re-run.
   linux: { targetMs: 240_000, min: 1, max: 12, workers: 2, defaultMs: 5000 },
+  // Every full server plan (fast-merge plan task 2.1, spec §5): about 531 file-minutes at 2 workers reaches the cap of
+  // 24, where `linux`'s 12 left each shard about 22 minutes of file time. A shard's floor is its longest file
+  // (`shardLowerBound`, named in the summary), so a file that holds a shard past 15 minutes is split in its own PR.
+  linuxFull: { targetMs: 600_000, min: 1, max: 24, workers: 2, defaultMs: 5000 },
   // A fast pull request (fast-plan.mjs, operator ruling 2026-10-28): half the full run's target, so the related
   // tests and the guard suites finish inside the fast run's ~5 minutes; one file longer than that still takes its own.
   linuxFast: { targetMs: 120_000, min: 1, max: 12, workers: 2, defaultMs: 5000 },
@@ -95,27 +99,48 @@ export const PROFILES = {
 export const DISPATCH_WORKERS = [2, 4];
 
 /**
- * The profile the full server plan is packed with. A `workflow_dispatch` that passes `workers` (2 or 4) plans the
- * shards at that many vitest workers each, for measuring how the suite runs at 4 on a 4-vCPU runner against today's
- * 2. The cap scales down with it, so the run keeps the profile's worker slots (`max · workers`, 24) on fewer runners:
- * the full suite outgrows the cap at either count (about 39 shards' worth at 2, 20 at 4, from the 2026-11-03
- * durations), so at the same cap 4 workers would only half-fill 12 shards, never the plan they would replace.
- * Every other field is `PROFILES.linux`'s, so the same tests run and only the shard count and the workers move.
- * Any other event keeps the profile, whatever is passed: a pull request, a queue run, a push, a schedule and a call
- * (a called run's event is its caller's, but ci.yml passes no workers for one: `workflow_call` declares no such
- * input). A dispatch asking for a count the input does not offer is refused.
+ * The profile a server plan is packed with: `linuxFull` for a full plan (`tests === 'full'`, every event: the queue, the
+ * daily run, a dispatched or called full run, a pull request that fell back to full; fast-merge plan task 2.1), and
+ * `linux` for a selected one. A `workflow_dispatch` that passes `workers` (2 or 4) plans the shards at that many vitest
+ * workers each, for measuring how the suite runs at 4 on a 4-vCPU runner against today's 2. The cap scales down with
+ * it, so the run keeps the profile's worker slots (`max · workers`) on fewer runners: the full suite outgrows the cap at
+ * either count, so at the same cap 4 workers would only half-fill the shards, never the plan they would replace. Every
+ * other field is the profile's, so the same tests run and only the shard count and the workers move. Any other event
+ * keeps the profile's workers, whatever is passed: a pull request, a queue run, a push, a schedule and a call (a called
+ * run's event is its caller's, but ci.yml passes no workers for one: `workflow_call` declares no such input). A
+ * dispatch asking for a count the input does not offer is refused.
  *
- * @param {string} event @param {string | undefined} workers
+ * @param {string} event @param {string | undefined} workers @param {string} [tests] select's `tests` output
  * @returns {ShardProfile}
  */
-export function serverProfile(event, workers) {
-  if (event !== 'workflow_dispatch' || workers === undefined || workers === '') return PROFILES.linux;
+export function serverProfile(event, workers, tests) {
+  const base = tests === 'full' ? PROFILES.linuxFull : PROFILES.linux;
+  if (event !== 'workflow_dispatch' || workers === undefined || workers === '') return base;
   const n = Number(workers);
   if (!DISPATCH_WORKERS.includes(n)) {
     throw new Error(`shards.mjs: a dispatch may ask for ${DISPATCH_WORKERS.join(' or ')} workers per server shard, not ${JSON.stringify(workers)}`);
   }
-  if (n === PROFILES.linux.workers) return PROFILES.linux;
-  return { ...PROFILES.linux, workers: n, max: Math.max(1, Math.floor((PROFILES.linux.max * PROFILES.linux.workers) / n)) };
+  if (n === base.workers) return base;
+  return { ...base, workers: n, max: Math.max(1, Math.floor((base.max * base.workers) / n)) };
+}
+
+/**
+ * A plan's lower bound (fast-merge plan task 2.2): its longest file, which no shard count can beat, as `planShards`
+ * costs it (a file with no recorded time takes the median of the known ones); ties go to the path that sorts first.
+ * `null` with no files, or with no times at all (the hash-shard fallback, whose shards have no measured length).
+ *
+ * @param {string[]} files @param {Record<string, number>|null} durations @param {ShardProfile} profile
+ * @returns {{ file: string, ms: number } | null}
+ */
+export function shardLowerBound(files, durations, { defaultMs }) {
+  if (files.length === 0 || durations == null) return null;
+  const fallback = medianMs(durations, defaultMs);
+  let best = null;
+  for (const f of [...files].sort()) {
+    const ms = durations[f] ?? fallback;
+    if (best === null || ms > best.ms) best = { file: f, ms };
+  }
+  return best;
 }
 
 /** The median of the known durations; `defaultMs` when none are known. */

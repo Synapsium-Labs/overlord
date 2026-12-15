@@ -5,7 +5,7 @@ import { SESSION_COOKIE, expireCookie, parseCookies } from './cookie.js';
 import type { SessionStore } from './sessions.js';
 
 /**
- * THE GATE. One `onRequest` hook stands in front of all 419 routes, the static
+ * THE GATE. One `onRequest` hook stands in front of all 420 routes, the static
  * wildcard, the SPA fallback and all three websocket upgrades.
  *
  * ONE HOOK, NOT A PER-ROUTE CHECK, and that is the whole design: a route added
@@ -397,6 +397,11 @@ export const EXEMPT: ReadonlyMap<string, string> = new Map([
     '`ccrc-api landing show` before the coordinator enqueues, and the console reads it with a session. The handler ' +
     'requires one of those credentials before revealing even `501 not-configured`, so this entry gives the console its ' +
     'read without making the line anonymous; there is no attribution to check'],
+  ['GET /api/settings',
+    'EXEMPT-BUT-AUTHENTICATED (settings plan 2026-12-13, wave S1), the `GET /api/landing` arrangement: the console reads the ' +
+    'settings document with a session, and the settings CLI will read it COOKIELESS from the fleet host through `ccrc-api` ' +
+    '(its `ccrc-api` row is wave S6\'s). The handler requires one of those credentials before any read, so this entry gives ' +
+    'the box token its read without making the document anonymous; it writes nothing and has no attribution to check'],
   ['POST /api/landing/entries',
     'a session records a landing entry it is about to enqueue (landing order wave 5f) — box-token gated (the mandatory ' +
     'requireMailToken, no cookie fallback), attribution checked against the registry as the claim lanes check it; the ' +

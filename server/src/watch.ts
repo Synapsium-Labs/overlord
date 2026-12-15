@@ -188,6 +188,8 @@ import { LEDGER_FLOOR_DIRS, SWEEP_POLICY, readLedgerDocs } from './coord/ledgers
 import type { ProvenancePair } from './coord/store.js';
 import { incarnationsOfSessions, withChildIds, withLastMoves, withVerdicts, withWorkerSeen } from './coord/runWire.js';
 import { createRunVerdicts, type RunVerdicts } from './coord/runVerdicts.js';
+import type { UnattendedJudged } from './coord/unattendedLane.js';
+import { unattendedBoundOf, unattendedCountOnlyStep, unattendedFillRow, unattendedStep } from './unattendedWiring.js';
 import { producedPass } from './coord/producedLane.js';
 import { createWorkerSeen, workerSeenOf, type WorkerSeen, type WorkerSeenBoard } from './coord/workerSeen.js';
 import { runStuckPass } from './coord/runStuckPass.js';
@@ -474,6 +476,12 @@ interface StallLive { readonly live: LiveWordRead; readonly startedAt: number | 
 /** A session whose hookstate this lane does not read (a coordinator, a registry row): no session verdict takes an
  *  ask, and `unmeasured` says it was not read, never "no ask". */
 const STALL_HOOK_ASK_UNREAD: HookAskFact = { kind: 'unmeasured' };
+/** A registry row's session input, built from values read (never reading): the orphan arm's `si`, which the unattended lane's fill
+ *  builds too (§6.1). A module function, not a method, so the class's method count does not move. */
+function registrySessionInput(id: string, worker: StallWorker, mark: TurnMarkRead, liveStartedAt: number | null,
+  read: { readonly mail: StallSessionInput['mail']; readonly deliveries: StallSessionInput['deliveries'] }, arming: StallArming, paused: boolean): StallSessionInput {
+  return { sessionId: id, role: 'other', run: null, worker, mark, liveStartedAt, markUnreadableSince: null, mail: read.mail, deliveries: read.deliveries, notices: [], arming, coordinationPaused: paused };
+}
 /** An identity the tick could not measure: the hookstate cannot be compared with it, so it is not read. */
 const STALL_RAW_UNMEASURED: HookStateRawRead = { ok: false, reason: 'unmeasured' };
 /** A turn marker this lane did not read (a refused id, `tick-lanes-hold-a-refused-id`): `unmeasured` says it was not
@@ -7408,10 +7416,12 @@ export class FleetWatcher {
         candidates = store.stallCandidates();
       } catch (err) {
         console.warn(`ccrc-server: stall-watch candidate read failed (${err instanceof Error ? err.message : String(err)}) — one bad sweep must not kill the poll`);
+        unattendedCountOnlyStep(store, 'the candidate read threw', now);
         return;
       }
       if (!candidates.ok) {
         console.warn(`ccrc-server: stall-watch candidates unreadable (${candidates.kind}: ${candidates.detail}) — nothing judged this sweep`);
+        unattendedCountOnlyStep(store, 'the candidates were unreadable', now);
         return;
       }
       // `stall-clocks-drop-on-an-unobserved-gap` (D-3750): the one gap rule. A first-seen clock claims its condition held at
@@ -7433,9 +7443,10 @@ export class FleetWatcher {
       const ballOnly = ballOnlySubjects(store, judged, (line) => console.warn(line));
       this.pruneStallMemory(workerIds, judged, new Set([...judged, ...tick.records.map((r) => r.id)]));
       const seen = new Map<number, WorkerSeen>();
+      const uj: UnattendedJudged = { runs: new Map(), sessions: new Map() };   // the unattended lane's inputs, which the judges fill (§6.1)
       for (const subject of workers) {
         try {
-          await this.judgeStall(store, subject, sessions, tick, arming, paused, now, r.quietMs, seen);
+          await this.judgeStall(store, subject, sessions, tick, arming, paused, now, r.quietMs, seen, uj);
         } catch (err) {
           console.warn(`ccrc-server: stall-watch run ${subject.primary.id} (${subject.primary.sessionId}) failed (${err instanceof Error ? err.message : String(err)}) — the next subject still runs`);
         }
@@ -7443,20 +7454,34 @@ export class FleetWatcher {
       this.workerSeen.replace(seen);
       for (const c of [...coordinators, ...ballOnly]) {
         try {
-          await this.judgeStallCoordinator(store, c, sessions, tick, arming, paused, now);
+          await this.judgeStallCoordinator(store, c, sessions, tick, arming, paused, now, uj);
         } catch (err) {
           console.warn(`ccrc-server: stall-watch coordinator ${c.sessionId} failed (${err instanceof Error ? err.message : String(err)}) — the next subject still runs`);
         }
       }
+      // The fill (§6.1): every bound coordinator outside `judged` gets its judged input here, built as the orphan arm builds it, before
+      // that arm runs. A ball-only coordinator is among them: the coord-ball judge filled its entry above, and the fill reads it again
+      // (one more live and marker read a pass) and overwrites it with the orphan-shaped input.
+      const bound = unattendedBoundOf(store);
+      const fill = { io: this.deps.io, registryDir: this.deps.cfg.registryDir, store, sessions, panePids: tick.panePids, now, arming, paused,
+        live: (id: string, wrapper: string) => this.stallLiveRead(id, wrapper, tick), worker: (s: FleetSession | undefined, lr: StallLive | null) => this.stallWorkerFor(store, s, lr, STALL_HOOK_ASK_UNREAD, false) };
       for (const r of tick.records) {
         if (judged.has(r.id)) continue;
         try {
+          const filled = bound.has(r.id) ? await unattendedFillRow(r, fill, registrySessionInput) : null;
+          if (filled !== null) uj.sessions.set(r.id, filled);
           await this.judgeStallOrphan(store, r, sessions, tick, arming, paused, now);
         } catch (err) {
           console.warn(`ccrc-server: stall-watch session ${r.id} failed (${err instanceof Error ? err.message : String(err)}) — the next subject still runs`);
         }
       }
       this.providerRetry.end((id) => tick.panePids.has(id), now);
+      try {
+        await unattendedStep(this.deps, store, uj, { paused, arming, now, gapMs: STALL_CLOCK_GAP_MS, runVerdicts: this.runVerdicts,
+          hostMachine: () => this.hostMachine(), adaptiveLanePass: () => this.adaptiveLanePass(), workerFacts: (sid) => workerFactsFor(turnReadDeps(this.deps, this), sid) });
+      } catch (err) {
+        console.warn(`ccrc-server: the unattended lane failed (${err instanceof Error ? err.message : String(err)}) — the other stall arms ran`);
+      }
     } catch (err) {
       // A throw outside the per-subject catches (a listing's `includes`, `stallSubjects`, `stallCoordinatorSubjects`, `pruneStallMemory`)
       // would reach the tick's silent `.catch`, and the lane would die every minute with no trace. One line per bad sweep instead.
@@ -7547,7 +7572,7 @@ export class FleetWatcher {
    *  quiet time (stall watch settings §7), set on the run verdict's input; the session verdicts use fixed constants. */
   private async judgeStall(
     store: WatcherCoordPort, subject: StallSubject, sessions: readonly FleetSession[], tick: StallTick,
-    arming: StallArming, paused: boolean, now: number, quietMs: number, seen: Map<number, WorkerSeen>,
+    arming: StallArming, paused: boolean, now: number, quietMs: number, seen: Map<number, WorkerSeen>, uj: UnattendedJudged,
   ): Promise<void> {
     const primary = subject.primary;
     const id = primary.sessionId;
@@ -7617,6 +7642,8 @@ export class FleetWatcher {
       markUnreadableSince, mail: read.mail, deliveries: read.deliveries, notices, arming, coordinationPaused: paused,
       heldDeliveryIds: heldDeliveryIdsOf(read.mail, read.deliveries),
     };
+    for (const run of subject.runs) uj.runs.set(run.id, { input, row: run });   // one entry a run, each its own row (§6.1)
+    uj.sessions.set(id, si);
     for (const sv of [...stallRestartedVerdicts(si, now), stallOrphanEVerdict(si, now), stallFailedVerdict(si, now), ...stallMailStuckVerdicts(si, now), stallOrphanDVerdict(si, now)]) {
       this.applyStallSession(store, si, primary.project, sv, now);
     }
@@ -7632,7 +7659,7 @@ export class FleetWatcher {
    *  `unmeasured` says so. Its mail read carries no run ids: its claimed runs' mail is its worker's subject. */
   private async judgeStallCoordinator(
     store: WatcherCoordPort, c: StallCoordinatorSubject,
-    sessions: readonly FleetSession[], tick: StallTick, arming: StallArming, paused: boolean, now: number,
+    sessions: readonly FleetSession[], tick: StallTick, arming: StallArming, paused: boolean, now: number, uj: UnattendedJudged,
   ): Promise<void> {
     const id = c.sessionId;
     const s = sessions.find((x) => x.id === id);
@@ -7672,6 +7699,7 @@ export class FleetWatcher {
       heldDeliveryIds: heldDeliveryIdsOf(read.mail, read.deliveries),
       longLived: role !== null && longLivedOf(role, false) === true,
     };
+    uj.sessions.set(id, si);
     const project = s?.project ?? c.runs[0]?.project ?? '';
     if (c.ballOnly === true) {
       this.judgeCoordBall(store, si, project, now);
@@ -7757,11 +7785,7 @@ export class FleetWatcher {
       console.warn(`ccrc-server: stall-watch session ${r.id} mail unreadable (${read.kind}: ${read.detail}) — held this sweep`);
       return;
     }
-    const si: StallSessionInput = {
-      sessionId: r.id, role: 'other', run: null, worker, mark, liveStartedAt: lr?.startedAt ?? null,
-      markUnreadableSince: null, mail: read.mail, deliveries: read.deliveries, notices: [], arming,
-      coordinationPaused: paused,
-    };
+    const si = registrySessionInput(r.id, worker, mark, lr?.startedAt ?? null, read, arming, paused);
     this.applyStallSession(store, si, s?.project ?? r.project, stallOrphanDVerdict(si, now), now);
     this.providerRetry.judge(store, si, s, r, now);
   }

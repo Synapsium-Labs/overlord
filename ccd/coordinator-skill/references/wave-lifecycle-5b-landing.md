@@ -204,18 +204,21 @@ gates=$(jq -nr --argjson r "$rules" --argjson p "$prot" '
   | unique | join(",")') || stop "unreadable: the other gates"
 
 # Read 5, judged name by name: the head's check runs and its statuses ARRAY, never the combined state.
+# Only the newest run of each name counts: the greatest started_at, a queued run (none yet) ranking newest, and the
+# higher id breaking a tie. The unfiltered list is the latest run per check SUITE, so an older suite's red stays in it.
 checks() {
   local cr st
   cr=$(gh api --paginate "repos/{owner}/{repo}/commits/$HC/check-runs" \
     | jq -sc 'if length > 0 and all(.[]; type == "object" and (.check_runs | type) == "array") and all(.[].check_runs[]; type == "object")
-      then [.[].check_runs[] | {name, status, conclusion, app: (.app | {id, slug})}] else error("malformed") end') \
+      then [.[].check_runs[] | {id, name, status, conclusion, started_at, app: (.app | {id, slug})}] else error("malformed") end') \
     || { echo unreadable; return; }
   st=$(gh api --paginate "repos/{owner}/{repo}/commits/$HC/status" \
     | jq -sc 'if length > 0 and all(.[]; type == "object" and (.statuses | type) == "array") and all(.[].statuses[]; type == "object")
       then [.[].statuses[] | {context, state}] else error("malformed") end') \
     || { echo unreadable; return; }
   jq -nr --argjson q "$req" --argjson cr "$cr" --argjson st "$st" '
-    def runs($x): [$cr[] | select(.name == $x.context and ($x.app == null or .app.id == $x.app))];
+    def runs($x): [$cr[] | select(.name == $x.context and ($x.app == null or .app.id == $x.app))]
+      | if length == 0 then [] else [max_by([.started_at == null, .started_at // "", .id // 0])] end;
     def sts($x): if $x.app == null then [$st[] | select(.context == $x.context)] else [] end;
     def judge($x): runs($x) as $r | sts($x) as $s
       | if $x.app != null and ($r | length) == 0 and any($st[]; .context == $x.context) then "unverifiable"
@@ -659,17 +662,19 @@ as the change under review; the reviewer still reads the whole diff (reviewer
 clause 5). Show both facts with reads you can type, after one `git fetch
 origin`: read that one required name on a `main` sha with `gh api --paginate
 'repos/{owner}/{repo}/commits/<sha>/check-runs'` and `gh api --paginate
-'repos/{owner}/{repo}/commits/<sha>/status'`, judged as read 5 judges it: red
-when a completed run of it concluded other than success, neutral or skipped, or
-a status of it reads failure or error; passing only when neither is red, none is
-pending, and a run of it or a success status reports it. The red is `main`'s own
-when that name reads red on a commit that `git rev-list --first-parent
---max-count=20 <handoffCommit>..origin/main` lists, read newest first and
-stopping at the first red (first parents only, so the branch commits of a PR
-merged into `main` are never read as `main`'s own), and it is already fixed on
-`main` when that name reads passing on `main`'s current tip (`git rev-parse
-origin/main`) from a merge-queue run. A passing read on `main`'s tip counts only
-when at least one check run of that name concluded success in a merge-queue run:
+'repos/{owner}/{repo}/commits/<sha>/status'`, judged as read 5 judges it, on
+the newest run of that name only (**The latest attempt decides**, below): red
+when that run completed with a conclusion other than success, neutral or
+skipped, or a status of it reads failure or error; passing only when neither is
+red, none is pending, and that run or a success status reports it. The red is
+`main`'s own when that name reads red on a commit that `git rev-list
+--first-parent --max-count=20 <handoffCommit>..origin/main` lists, read newest
+first and stopping at the first red (first parents only, so the branch commits
+of a PR merged into `main` are never read as `main`'s own), and it is already
+fixed on `main` when that name reads passing on `main`'s current tip (`git
+rev-parse origin/main`) from a merge-queue run. A passing read on `main`'s tip
+counts only when at least one check run of that name concluded success in a
+merge-queue run:
 the check run's `check_suite.id`, from the check-runs read, equals the
 `check_suite_id` of a workflow run on that sha whose `event` reads
 `merge_group`, from `gh api --paginate
@@ -691,11 +696,17 @@ of the PR can race GitHub's recompute of the merge ref. Where you take the
 route, say so in your turn's text with the reads that showed it.
 
 **The latest attempt decides** (D-7546, which amends the strict reading of
-D-7495). The verdict judges the latest attempt of each required name, which is
-GitHub's own merge rule and all read 5 lists: `commits/<sha>/check-runs` with no
-`filter` answers only the newest run of each name, so a name that failed and
-then passed on a rerun of the same head reads passing. So a red that the one
-rerun the RED bullet allows turns green is cleared. A red that no rerun reaches,
+D-7495). The verdict judges only the latest attempt of each required name, its
+newest run: of the runs of that name (and App, where the rule names one), read
+5 keeps the one with the greatest `started_at`, a run still queued (no
+`started_at` yet) ranking newest and the higher `id` breaking a tie,
+so a name that failed and then passed on a rerun of the same head reads passing,
+and a queued rerun reads pending, never passing. The list alone is not enough:
+`commits/<sha>/check-runs` with no `filter` answers the newest run of each name
+in each check suite, not on the head, so a head with several suites of one
+workflow (a push, a close and reopen, a rerun into a new suite) lists every
+older suite's red beside the newest run. So a red that the one rerun the RED
+bullet allows turns green is cleared. A red that no rerun reaches,
 or one still red after that rerun, stays the stop `red-unreachable`. Before each
 enqueue, direct merge and re-enqueue, read every attempt as well, with `gh api
 --paginate

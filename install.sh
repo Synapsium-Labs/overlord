@@ -1211,7 +1211,15 @@ if [ "$MODE" = release ]; then
   echo "install.sh: handing off to the staged 'ccrc install'"
   RECORD_BEFORE="$(_bs_record_id)" || RECORD_BEFORE=unreadable
   RC=0
-  "$BS_BASH" "$STAGING/tree/ccd/ccrc" install ${PRIVATE_NODE_ARGS[@]+"${PRIVATE_NODE_ARGS[@]}"} ${PASS[@]+"${PASS[@]}"} < "$CHILD_IN" || RC=$?
+  # D-9668: when the tree has a setup step (step 9 tests the same file), the staged install's closing doctor runs before it,
+  # so it is told the step follows (`CCRC_SETUP_NEXT=1`) and defers the checks that step settles to the final doctor. An
+  # environment variable, not a flag: an older release's `ccrc install` refuses a flag it does not know, and an older tree
+  # just ignores the variable. It prefixes this one command and is never exported to the rest of the script.
+  if [ -f "$STAGING/tree/ccd/ccrc-setup" ]; then
+    CCRC_SETUP_NEXT=1 "$BS_BASH" "$STAGING/tree/ccd/ccrc" install ${PRIVATE_NODE_ARGS[@]+"${PRIVATE_NODE_ARGS[@]}"} ${PASS[@]+"${PASS[@]}"} < "$CHILD_IN" || RC=$?
+  else
+    "$BS_BASH" "$STAGING/tree/ccd/ccrc" install ${PRIVATE_NODE_ARGS[@]+"${PRIVATE_NODE_ARGS[@]}"} ${PASS[@]+"${PASS[@]}"} < "$CHILD_IN" || RC=$?
+  fi
   # 0 is done and 3 is done under a failing doctor (the install's own word). Any other exit stops here, as this script's 1,
   # so a usage error (2) of the verb never reads as the bootstrap's own, UNLESS the staged install wrote its completed-install
   # record in this run (a new file identity) and its step marker does not name `_inst_installed`: then its spine completed

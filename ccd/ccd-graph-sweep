@@ -916,7 +916,13 @@ _gs_link() {   # <key> <1: link where due | 0: count only>
   while IFS= read -r tree; do
     [ -n "$tree" ] || continue
     if [ -L "$tree/graphify-out" ]; then
-      [ "$(readlink "$tree/graphify-out")" != "$tgt" ] || GS_LINKED=$((GS_LINKED+1))
+      local cur; cur="$(readlink "$tree/graphify-out")"
+      if [ "$cur" = "$tgt" ]; then GS_LINKED=$((GS_LINKED+1)); continue; fi
+      # A dangling link of this sweep's own form, `<store>/<key>/current` under another key (the repository's key changed,
+      # e.g. its project was renamed), is re-pointed at this key's current; any other link is the operator's and is left.
+      case "$cur" in "$GS_STORE"/*/current) ;; *) continue ;; esac
+      [ ! -e "$tree/graphify-out" ] && [ "$may" = 1 ] && [ -d "$tgt" ] || continue
+      _plat_ln_swap "$tgt" "$tree/graphify-out" && GS_LINKED=$((GS_LINKED+1))
       continue
     fi
     [ ! -e "$tree/graphify-out" ] || continue   # a real directory: counted by _gs_migrate

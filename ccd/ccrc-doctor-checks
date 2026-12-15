@@ -319,6 +319,30 @@ _dr_first_line() {
   printf '%s' ""
 }
 
+# D-9668: does the closing doctor of `ccrc install` defer this check's FAIL to the final doctor? `<name> <rc> <the first
+# FAIL's detail>` -> rc 0 when `CCRC_SETUP_NEXT` is exactly `1` (install.sh says it only when the setup step follows the
+# install it hands off to), the check FAILed (rc 1: a WARN or a PASS is printed as measured) and that FAIL is one of the
+# causes below, else rc 1. Before the setup step these answer for a box that step is about to change (the git identity
+# unset, Claude not signed in) or one whose PATH only a new terminal has (`graphify-path`'s engine off a fresh Mac's PATH,
+# D-9641), so measuring them there reports a FAIL the next step cures. BY CAUSE, NOT BY NAME (review 5951 F8): any other
+# FAIL of these checks, git or node not on PATH, an invalid declared credential path, no engine at all, is printed as
+# measured. A doctor with no `CCRC_SETUP_NEXT`, the final doctor included, is unchanged. Pure: no I/O. ONE list: each row
+# is a check's name and a glob over its FAIL's detail, the text that check prints.
+_DR_SETUP_CURES=(
+  "git_email|not set for this box, *"
+  "credentials|* has no readable token at *"
+  "graphify-path|nothing on \$PATH answers 'graphify' — the pinned engine at * is reachable only by absolute path*"
+)
+_dr_setup_defers() {
+  [ "${CCRC_SETUP_NEXT:-}" = 1 ] && [ "${2:-}" = 1 ] || return 1
+  local row
+  for row in "${_DR_SETUP_CURES[@]}"; do
+    # shellcheck disable=SC2053   # the right side is the row's glob, matched as a pattern on purpose
+    [ "${1:-}" = "${row%%|*}" ] && [[ "${3:-}" == ${row#*|} ]] && return 0
+  done
+  return 1
+}
+
 # The one shape shared by the six "is this binary installed" checks.
 _dr_need_bin() {
   local name="$1" why="$2" remedy="$3" p
@@ -370,9 +394,13 @@ _dr_pkg_candidates() {
 # so `_dr_pn_fail` says so under the `--to` form, in a note line, never inside the command a reader may run as printed
 # (review 5309 F1, wave 6 carry 13); the refusal itself names the word to pass.
 _dr_pn_remedy() {
-  local to=""
-  _box_build_fields 2>/dev/null && [[ "${BOX_BUILD[4]:-}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] && to=" --to ${BOX_BUILD[4]} --downgrade"
-  printf "place the tree's Node again: %s update%s --private-node --force" "$DR_CCRC" "$to"
+  printf "place the tree's Node again: %s update%s --private-node --force" "$DR_CCRC" "$(_dr_recorded_to)"
+}
+# ` --to <the stamp's release tag> --downgrade`, or nothing when the stamp names no release version: the words that keep a
+# remedy's update on the version this box runs. One writer for `_dr_pn_remedy` and `_dr_enable_now_hint` (review 5951 F6).
+_dr_recorded_to() {
+  _box_build_fields 2>/dev/null && [[ "${BOX_BUILD[4]:-}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] && printf ' --to %s --downgrade' "${BOX_BUILD[4]}"
+  return 0
 }
 # `_dr_pn_fail <why>`: the private-Node FAIL with its remedy and, under the `--to` form, the capability floor's note. rc 1.
 _dr_pn_fail() {
@@ -947,7 +975,14 @@ _dr_restart_hint() { _svc_restart_hint "$1"; }
 # logs`' Darwin arm reads the same file, for the same reason.)
 _dr_enable_now_hint() {   # <unit> -> the command that installs-and-starts it
   if [ "${CCD_OS:-linux}" = darwin ]; then
-    printf 'launchctl bootstrap %s %s' "$(_svc_domain)" "$(_svc_plist "$1")"
+    # NOT A HAND `launchctl bootstrap` (review 5936 F2): it skips the refusal beside a desktop install's job files and
+    # never writes the domain record, so a later desktop login would hide the job it started. An update converges the
+    # job through `_svc_bootstrap`, the one door, keeps the box's recorded role, and refuses with the reason (and the
+    # way out) where a bootstrap is not safe. Review 5951 F6: a Mac has no control plane, so a bare update follows the
+    # newest stable (a box behind it moves; a dev build above it is refused by the floor, which `--force` does not
+    # lift). So the remedy names the version this box runs, `--to <its tag> --downgrade`, as `_dr_pn_remedy` does; a
+    # stamp with no release tag gets the bare form, with those limits. Either needs the release reachable.
+    printf '%s update%s --force' "$DR_CCRC" "$(_dr_recorded_to)"
   else
     printf 'systemctl --user enable --now %s' "$1"
   fi
@@ -2790,6 +2825,9 @@ _DR_DISK_WORK_ROOTS=(
   'ccrc|${HOME}/.ccrc'
   'registry|${HOME}/.cc-sessions'
 )
+# On a box whose /tmp is a tmpfs, the literal `/tmp` template is measured as Claude Code's root there (review 5951 F2):
+# not a table row (the table is L0's twin), a substitution `_check_disk` makes, and the path a test moves.
+_DR_DISK_RAM_TMP="/tmp/claude-$UID"
 
 # TWO FLOORS BECAUSE THERE ARE TWO SITUATIONS: under 2 GiB the next spawn or
 # deploy fails, which is a defect to fix now; under 10 GiB it is a morning's
@@ -2855,7 +2893,17 @@ _check_disk() {
   fi
 
   # Resolve every template to (label, path) pairs, in table order.
-  local row label tmpl path tmpdir="${TMPDIR:-/tmp}"
+  # D-9667: the temp template resolves through the platform layer's ONE decider (`_plat_session_tmpdir`, in ccrc, which
+  # sources this file), so on a box whose /tmp is a tmpfs the check measures the disk root session temp lives on, and
+  # the literal `/tmp` template is measured as `/tmp/claude-<uid>` (`_DR_DISK_RAM_TMP`) instead: its 10 GiB floor read a
+  # small tmpfs as a WARN while no session temp lived in RAM, so it is measured only while a `claude-<uid>` there holds
+  # files (sessions from before the move, or anything run with the box's own TMPDIR, still writing to RAM; review 5951
+  # F2), under the same label and thresholds. An empty or absent one, or a link standing there, measures nothing
+  # (review 5958 F2). A set TMPDIR still wins.
+  # The table's strings stay equal to L0's (`disk-twins.test.ts`).
+  local row label tmpl path tmpdir ram=1
+  tmpdir="$(_plat_session_tmpdir)"
+  _plat_tmp_is_ram && ram=0
   local -a pairs=()
   local -a fields
   for row in "${_DR_DISK_WORK_ROOTS[@]}"; do
@@ -2867,6 +2915,10 @@ _check_disk() {
           [ -z "$path" ] || pairs+=("$label|$path")
         done <<< "$cfgdirs"
         continue
+      fi
+      if [ "$tmpl" = /tmp ] && [ "$ram" -eq 0 ]; then
+        [ -n "$(find "$_DR_DISK_RAM_TMP" -mindepth 1 -maxdepth 1 -print -quit 2>/dev/null)" ] || continue
+        tmpl="$_DR_DISK_RAM_TMP"
       fi
       path="${tmpl//'${TMPDIR:-/tmp}'/$tmpdir}"
       path="${path//'${HOME}'/$HOME}"
@@ -5870,9 +5922,16 @@ _check_graphify-path() {
     fi
     return 1
   fi
+  # No engine at all is said as such, so D-9668's cure (which names only the engine that is there) never defers it
+  # (review 5958 F7).
   if [ -z "$found" ]; then
-    _dr_fail graphify-path "nothing on \$PATH answers 'graphify' — the pinned engine at $engine is reachable only by absolute path, so every bare invocation a session makes fails" \
-      "run: $DR_CCRC install — it links \$HOME/.local/bin/graphify at the pinned venv"
+    if [ -e "$engine" ]; then
+      _dr_fail graphify-path "nothing on \$PATH answers 'graphify' — the pinned engine at $engine is reachable only by absolute path, so every bare invocation a session makes fails" \
+        "run: $DR_CCRC install — it links \$HOME/.local/bin/graphify at the pinned venv"
+    else
+      _dr_fail graphify-path "nothing on \$PATH answers 'graphify', and there is no pinned engine at $engine either" \
+        "run: $DR_CCRC install — it builds the pinned venv and links \$HOME/.local/bin/graphify at it"
+    fi
     return 1
   fi
   # `realpath` is explicitly ALLOWED by `macos-platform.test.ts` (so is
@@ -7867,7 +7926,7 @@ _check_codex() {
             _svc_is_active _svc_status_hint \
             _codex_usage_enabled _codex_usage_enabled_ids _codex_usage_timer _codex_usage_foreign _codex_usage_wants _codex_usage_flat_foreign \
             _plat_mtime; do
-    if ! declare -F "$fn" >/dev/null 2>&1 || [ -z "${BOX_TREE_DIR:-}" ] || [ -z "${CODEX_TIERS:-}" ]; then
+    if ! declare -F "$fn" >/dev/null 2>&1 || [ -z "${BOX_TREE_DIR:-}" ] || [ -z "${CODEX_TIERS:-}" ] || [ -z "${CODEX_REQUEST_MARKERS:-}" ]; then
       _dr_fail codex "ccrc's own Codex lane library is not loaded ($fn, BOX_TREE_DIR or CODEX_TIERS is missing), so no lane on this box was measured" \
         "this is a bug in ccrc, not a fact about your box — _check_codex calls the _codex_* library declared in ccrc itself, and this check table was sourced by something that is not ccrc"
       return 1
@@ -7975,6 +8034,7 @@ _check_codex() {
       _dr_codex_usage "$id"
       DRX_OK+=("$id ($DRX_LANE_WORDS; $DRX_TIER_WORDS${DR_CODEX_USAGE_NOTE:+; $DR_CODEX_USAGE_NOTE})")
     done
+    _dr_cx_marker_drift ${lanes[@]+"${lanes[@]}"}
   fi
   local left_reads
   for n in ${left[@]+"${left[@]}"}; do
@@ -8242,6 +8302,35 @@ _fix_codex() {
 _dr_cx_find()   { DRX_CLASS+=("$1"); DRX_WHAT+=("$2"); DRX_FIX+=("$3"); }
 _dr_cx_fail()   { _dr_cx_find FAIL "$1" "$2"; }
 _dr_cx_warn()   { _dr_cx_find WARN "$1" "$2"; }
+
+# D-9717: the bridge's request markers (`CODEX_REQUEST_MARKERS`) compared across the Codex lanes. Each is an
+# existence-only file an operator touches by hand, so one lane can silently run without what another has: measured
+# 2026-12-14, one lane had lacked the all-turns reasoning and Fast-mode markers for a month, losing the model's earlier
+# reasoning at every new turn and answering about half as fast. One WARN per marker that some lanes carry and others
+# lack, naming both sides. A lane directory that cannot be read is said as such, never read as lacking a marker.
+_dr_cx_marker_drift() {   # <lane id>... (at least two to compare)
+  [ "$#" -ge 2 ] || return 0
+  local m id dir have lack unread=''
+  for id in "$@"; do
+    dir="$(_codex_lane_dir "$id")"
+    { [ -d "$dir" ] && [ -r "$dir" ] && [ -x "$dir" ]; } || unread="${unread:+$unread, }$id"
+  done
+  if [ -n "$unread" ]; then
+    _dr_cx_warn "the bridge's request markers could not be compared across the Codex lanes: the lane directory of $unread cannot be listed — unmeasured, never read as a lane lacking them" \
+      "make each lane directory one this user can read and search (ccrc creates them 0700), then re-run doctor"
+    return 0
+  fi
+  for m in $CODEX_REQUEST_MARKERS; do
+    have=''; lack=''
+    for id in "$@"; do
+      dir="$(_codex_lane_dir "$id")"
+      if [ -e "$dir/$m" ] || [ -L "$dir/$m" ]; then have="${have:+$have, }$id"; else lack="${lack:+$lack, }$id"; fi
+    done
+    [ -n "$have" ] && [ -n "$lack" ] || continue
+    _dr_cx_warn "the Codex lanes' request markers differ: $m is set on $have and not on $lack, so the same model is asked differently on each — a lane-wide setting drifted, not a fact about one session" \
+      "if every Codex lane should send it: touch $(_codex_lane_dir '')<lane>/$m for each of $lack; if none should: remove it from $have. No ccrc code writes these markers; the bridge reads them at each request"
+  done
+}
 _dr_cx_member() { local x="$1" y; shift; for y in "$@"; do [ "$y" = "$x" ] && return 0; done; return 1; }
 _dr_cx_join()   { local sep="$1" out="" x; shift; for x in "$@"; do out+="${out:+$sep}$x"; done; printf '%s' "$out"; }
 

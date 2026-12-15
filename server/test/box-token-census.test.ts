@@ -2366,3 +2366,41 @@ describe('the Flows doors: nine session-only doors, no box token (flows design 2
     }
   });
 });
+
+// ── the settings document: `GET /api/settings` (settings plan 2026-12-13, wave S1, Task 4) ─────────────────────────────
+//
+// `server/src/settings/routes.ts` registers the settings document's read, a dual-credential read IN EXEMPT (the
+// `GET /api/landing` shape): the console reads it with a session, and the settings CLI will read it cookieless with the box
+// token once S6 adds its `ccrc-api` row. It is a lane source of its own and its doors are kept in `SETTINGS_DOORS`, in both
+// directions; it writes nothing, so it joins neither `SESSION_ONLY_ALL` nor `ALL_LANES` and no number word moves (S8's
+// Overlord settings lanes move the lane total). CLAUDE.md's box-token bullet names it beside the Kit doors' sentence, after
+// "What does need saying here", not among the dual-credential reads, which the bullet's census reads as counted lanes (D-9664).
+describe('the settings document: one dual-credential read, outside the coordination counts (settings S1)', () => {
+  const SETTINGS_SRC = read('server/src/settings/routes.ts');
+  /** Hand-kept for the NAMES only: the cases below derive the same set from the file and compare in both directions. */
+  const SETTINGS_DOORS = ['GET /api/settings'];
+  const pathOf = (k: string): string => k.slice(k.indexOf(' ') + 1);
+
+  it('settings/routes.ts registers exactly SETTINGS_DOORS, and each consults the box token, in both directions', () => {
+    expect(registrationsIn(SETTINGS_SRC).map((r) => r.key).sort(),
+      'settings/routes.ts and SETTINGS_DOORS disagree — a door was registered, or a name listed, on one side only')
+      .toEqual([...SETTINGS_DOORS].sort());
+    expect(lanesIn(SETTINGS_SRC).sort(), 'a settings read stopped taking the box token, or a door was added without it')
+      .toEqual([...SETTINGS_DOORS].sort());
+    for (const k of SETTINGS_DOORS) expect(GATE_SRC, `${k} is not EXEMPT — the CLI could not read it cookieless`).toContain(`  ['${k}',`);
+  });
+
+  it('the doors join neither the session-only coordination writes nor the box-token lanes', () => {
+    for (const door of SETTINGS_DOORS.map(pathOf)) {
+      expect(SESSION_ONLY_ALL, `${door} was counted as a coordination write`).not.toContain(door);
+      expect(ALL_LANES.map(pathOf), `${door} was counted as a box-token lane`).not.toContain(door);
+    }
+  });
+
+  it("CLAUDE.md's box-token bullet names every settings door by method and path, in both directions", () => {
+    const bullet = passage('CLAUDE.md, the box-token bullet', CLAUDE_MD,
+      '- **Box token gates every coordination WRITE**', '\n- **');
+    expect(bullet.match(/`(?:GET|POST|PUT|PATCH|DELETE) \/api\/settings(?:[/][^`]*)?`/g)?.sort())
+      .toEqual(SETTINGS_DOORS.map((k) => `\`${k}\``).sort());
+  });
+});

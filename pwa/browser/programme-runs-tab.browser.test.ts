@@ -83,17 +83,20 @@ const FIXTURE: AppFixture = {
 
 /** The closed runs' pages by cursor, the claims of one project, and every run's suite. Routed after `openApp`'s own `/api`
  *  route, so these win (Playwright tries the newest route first). */
-async function routeTab(ctx: BrowserContext, opts: { held?: (() => void)[] } = {}): Promise<void> {
+async function routeTab(ctx: BrowserContext, opts: { held?: (() => void)[]; closed?: () => Record<string, unknown>[] } = {}): Promise<void> {
   await ctx.route('**/api/runs/find**', async (route) => {
     const q = new URL(route.request().url()).searchParams;
     const beforeId = q.get('beforeId');
+    // `closed` decides, at each read, the list the closed runs are served from (the whole of `CLOSED` when it is not given). It is
+    // read when the request arrives, before any hold: a held page serves the list as it stood then, not when it is let go.
+    const closedRuns = opts.closed === undefined ? CLOSED : opts.closed();
     // A later page may be held until the case lets it go, so a press that waits on it is seen waiting whatever the runner's load
     // (review 5053 A8).
     if (beforeId !== null && opts.held !== undefined) await new Promise<void>((r) => { opts.held!.push(r); });
-    const start = beforeId === null ? 0 : CLOSED.findIndex((r) => (r['id'] as number) < Number(beforeId));
-    const runs = start < 0 ? [] : CLOSED.slice(start, start + PAGE);
+    const start = beforeId === null ? 0 : closedRuns.findIndex((r) => (r['id'] as number) < Number(beforeId));
+    const runs = start < 0 ? [] : closedRuns.slice(start, start + PAGE);
     const last = runs.at(-1);
-    const next = start >= 0 && start + PAGE < CLOSED.length && last !== undefined ? { beforeAt: last['closedAt'], beforeId: last['id'] } : null;
+    const next = start >= 0 && start + PAGE < closedRuns.length && last !== undefined ? { beforeAt: last['closedAt'], beforeId: last['id'] } : null;
     await route.fulfill({ json: { ok: true, exact: null, runs, reviewsOf: [], next } });
   });
   await ctx.route('**/api/claims**', async (route) => {
@@ -392,6 +395,159 @@ describe('a scripted press between a page answer\'s draw and its effects', () =>
         .toEqual(['20 more finished runs shown', '20 more finished runs shown']);
       expect(await page.locator('.prc-fold-body li.prc-row').count()).toBe(80);
       expect(await more.getAttribute('aria-busy')).toBe('false');
+      expect(errors.filter((e) => !e.includes('Transition was skipped'))).toEqual([]);
+    } finally {
+      await ctx.close();
+    }
+  });
+});
+
+// A PASSIVE REREAD OF THE FINISHED FOLD (desktop polish task 6e). No press is made: a runs frame on the fleet socket in which one
+// live run has left moves the programme's open-run key, so the fold re-reads the first closed page on its own. Two edges, both
+// pinned in jsdom by `test/finished-reread.test.tsx`. (1) With three pages' worth of presses drawn (60 rows), the reread's first
+// page must not take the rows past row 50 away until the next page lands (the panel's own auto-load reads it, 60 drawn being
+// past the 50 measured), and the status says nothing. (2) A reread that proves the list shrank, so that the focused Show more
+// goes, must leave the focus on the run link of the last drawn row, never the page. Every page behind a cursor is held until
+// the case lets it go, so the state between the first page and the next is seen at any runner load.
+describe('a passive reread of the Finished fold', () => {
+  const open = async (opts: { held?: (() => void)[]; closed?: () => Record<string, unknown>[] }) => {
+    const app = await openApp(browser!, { skin: REFINED, theme: 'light', width: 1280 }, FIXTURE);
+    await routeTab(app.ctx, opts);
+    await app.page.goto(`${server!.origin}/programmes/prog-a`);
+    await app.page.getByRole('tab', { name: /^Runs & claims/ }).click();
+    await app.page.locator('[data-testid="programme-runs"] .prc-fold').click();
+    await app.page.locator('.prc-fold-body li.prc-row').first().waitFor({ timeout: 30_000 });
+    return app;
+  };
+
+  it('keeps the rows already drawn until the next page lands, and says nothing', async () => {
+    const held: (() => void)[] = [];
+    const { ctx, page, errors, send } = await open({ held });
+    try {
+      const more = page.locator('.prc-fold-body .prc-more');
+      const rows = (): Promise<number> => page.locator('.prc-fold-body li.prc-row').count();
+      const askedAndLetGo = async (): Promise<void> => {
+        for (let i = 0; i < 400 && held.length === 0; i++) await new Promise((r) => setTimeout(r, 25));
+        expect(held.length, 'a page was asked for').toBeGreaterThan(0);
+        for (const go of held.splice(0)) go();
+      };
+      await more.focus();
+      // 20 to 40, 40 to 60 (the press that reads the second page: it waits, then is let go), until 60 rows are drawn.
+      await page.keyboard.press('Enter');
+      await page.waitForFunction(() => document.querySelectorAll('.prc-fold-body li.prc-row').length === 40);
+      // What the status said before the second press is marked, so the press's own words are told from the first press's.
+      await page.evaluate(() => {
+        const w = window as unknown as { saidBefore: WeakSet<Node> };
+        w.saidBefore = new WeakSet();
+        const node = document.querySelector('.prc-more-said')?.firstChild;
+        if (node) w.saidBefore.add(node);
+      });
+      await page.keyboard.press('Enter');
+      await page.waitForFunction(() => document.querySelectorAll('.prc-fold-body li.prc-row').length === 60
+        || document.querySelector('.prc-fold-body .prc-more')?.getAttribute('aria-busy') === 'true');
+      if ((await rows()) !== 60) await askedAndLetGo();
+      await page.waitForFunction(() => document.querySelectorAll('.prc-fold-body li.prc-row').length === 60
+        && document.querySelector('.prc-fold-body .prc-more')?.getAttribute('aria-busy') !== 'true');
+      expect(await rows(), 'sixty rows drawn before the reread').toBe(60);
+      // The press's own words are in the status before the observer is installed, so a late settle of this press is never
+      // mistaken for something the reread said.
+      await page.waitForFunction(() => {
+        const node = document.querySelector('.prc-more-said')?.firstChild;
+        return node !== null && node !== undefined && node.textContent === '20 more finished runs shown'
+          && !(window as unknown as { saidBefore: WeakSet<Node> }).saidBefore.has(node);
+      }, undefined, { timeout: 20_000 });
+      // Whatever the read-ahead asked for is let go, so only the reread's own pages are held from here.
+      for (const go of held.splice(0)) go();
+      const drawn = await page.evaluate(() => [...document.querySelectorAll('.prc-fold-body ul.prc-rows > li.prc-row')]
+        .map((li) => li.getAttribute('data-run')));
+      expect(drawn.length).toBe(60);
+      // From here no new node may appear in the status, and the list's lowest row count and every id that went are recorded.
+      await page.evaluate(() => {
+        const rec = { min: Infinity, gone: [] as string[], said: [] as string[] };
+        (window as unknown as { reread: typeof rec }).reread = rec;
+        const body = document.querySelector('.prc-fold-body')!;
+        const ids = (): string[] => [...body.querySelectorAll('ul.prc-rows > li.prc-row')].map((li) => li.getAttribute('data-run') ?? '');
+        const seen = new Set(ids());
+        rec.min = seen.size;
+        const status = document.querySelector('.prc-more-said')!;
+        new MutationObserver((records) => { for (const r of records) for (const n of r.addedNodes) rec.said.push(n.textContent ?? ''); })
+          .observe(status, { childList: true });
+        new MutationObserver(() => {
+          const now = ids();
+          rec.min = Math.min(rec.min, now.length);
+          const here = new Set(now);
+          for (const id of seen) if (!here.has(id) && !rec.gone.includes(id)) rec.gone.push(id);
+        }).observe(body, { childList: true, subtree: true });
+      });
+      type Rec = { min: number; gone: string[]; said: string[] };
+      const record = (): Promise<Rec> => page.evaluate(() => (window as unknown as { reread: Rec }).reread);
+      // Every next-page request from here is counted: the panel's auto-load makes exactly one (60 drawn >= the 50 measured), and
+      // the reread itself makes none of its own (review 5886 F1).
+      const nextPageAsked: string[] = [];
+      page.on('request', (r) => {
+        if (r.url().includes('/api/runs/find') && r.url().includes('beforeId=')) nextPageAsked.push(new URL(r.url()).searchParams.get('beforeId') ?? '');
+      });
+      // The next page is the one read behind a cursor from here; its answer is awaited, so the end state is taken after it landed.
+      const nextPageAnswered = page.waitForResponse((r) => r.url().includes('/api/runs/find') && r.url().includes('beforeId='), { timeout: 30_000 });
+      nextPageAnswered.catch(() => undefined); // a case that fails earlier never awaits it: no unhandled rejection from its timeout
+      // One live run leaves: the programme's open-run key moves, and the fold re-reads the first closed page, then the next one.
+      send('/ws/fleet', { type: 'runs', runs: LIVE.slice(1), stallQuietMs: 2 * H });
+      for (let i = 0; i < 400 && held.length === 0; i++) await new Promise((r) => setTimeout(r, 25));
+      expect(held.length, 'the next page was asked for, and is held').toBeGreaterThan(0);
+      // The first page has landed; the next page has not. Give the draw a few frames, then look.
+      await page.evaluate(async () => { for (let i = 0; i < 6; i++) await new Promise((r) => requestAnimationFrame(() => r(null))); });
+      const between = await record();
+      expect(await rows(), 'the rows drawn stay drawn until the next page lands').toBeGreaterThanOrEqual(60);
+      expect(between.gone, 'none of the drawn rows went while the next page is held').toEqual([]);
+      for (const go of held.splice(0)) go();
+      await nextPageAnswered;
+      // The answer is in; give its draw and its effects a few frames, then look.
+      await page.evaluate(async () => { for (let i = 0; i < 6; i++) await new Promise((r) => requestAnimationFrame(() => r(null))); });
+      await page.waitForFunction(() => document.querySelector('.prc-fold-body .prc-more')?.getAttribute('aria-busy') !== 'true'
+        && document.querySelectorAll('.prc-fold-body li.prc-row').length >= 60, undefined, { timeout: 20_000 });
+      // Give any further read a moment to be asked for, then count: one next-page request, from the 50th run, and none after it.
+      await new Promise((r) => setTimeout(r, 300));
+      expect(nextPageAsked, 'one next-page request after the reread, from the 50th run, and no further one').toEqual([String(CLOSED[49]!['id'])]);
+      const after = await record();
+      const finalIds = await page.evaluate(() => [...document.querySelectorAll('.prc-fold-body ul.prc-rows > li.prc-row')]
+        .map((li) => li.getAttribute('data-run')));
+      // What the new read serves: the same closed list, so the first 60 of it, in order.
+      expect(finalIds, 'the rows are what the new read measured').toEqual(CLOSED.slice(0, 60).map((r) => String(r['id'])));
+      expect(after.min, 'the list never fell below the 60 drawn').toBeGreaterThanOrEqual(60);
+      expect(after.gone, 'no drawn row ever disappeared').toEqual([]);
+      expect(after.said, 'no new node in the status').toEqual([]);
+      expect(await more.getAttribute('aria-busy'), 'Show more is not busy').not.toBe('true');
+      expect(await page.evaluate(() => document.activeElement?.classList.contains('prc-more') === true), 'the focus is still on Show more').toBe(true);
+      expect(errors.filter((e) => !e.includes('Transition was skipped'))).toEqual([]);
+    } finally {
+      await ctx.close();
+    }
+  });
+
+  it('leaves the focus on the last drawn row when a shrink takes the focused Show more away', async () => {
+    let served = CLOSED.slice(0, 25);
+    const { ctx, page, errors, send } = await open({ closed: () => served });
+    try {
+      expect(await page.locator('.prc-fold-body li.prc-row').count(), 'twenty rows drawn of the 25 read').toBe(20);
+      const more = page.locator('.prc-fold-body .prc-more');
+      await more.focus();
+      expect(await page.evaluate(() => document.activeElement?.classList.contains('prc-more') === true), 'the focus starts on Show more').toBe(true);
+      // The next read proves the list is the 20 already drawn: a shrink, so Show more goes.
+      served = CLOSED.slice(0, 20);
+      send('/ws/fleet', { type: 'runs', runs: LIVE.slice(1), stallQuietMs: 2 * H });
+      await page.waitForFunction(() => document.querySelector('.prc-fold-body .prc-more') === null, undefined, { timeout: 20_000 });
+      // The focus may be put back by an effect a frame after the button went, so it is waited for, and a short bound keeps the
+      // case quick where it never comes (the base leaves it on the page).
+      await page.waitForFunction(() => document.activeElement?.classList.contains('prc-run-link') === true, undefined, { timeout: 5_000 })
+        .catch(() => undefined);
+      const at = await page.evaluate(() => {
+        const a = document.activeElement;
+        return { body: a === document.body, link: a?.classList.contains('prc-run-link') === true, run: a?.closest('li.prc-row')?.getAttribute('data-run') ?? null };
+      });
+      expect(at.body, 'the focus fell to the page: Show more went and nothing took it').toBe(false);
+      expect(at.link, 'the focus is on a run link').toBe(true);
+      expect(at.run, 'the focus is on the last drawn row\'s run link').toBe(String(CLOSED[19]!['id']));
+      expect(await page.locator('.prc-fold-body li.prc-row').count()).toBe(20);
       expect(errors.filter((e) => !e.includes('Transition was skipped'))).toEqual([]);
     } finally {
       await ctx.close();

@@ -228,13 +228,21 @@ describe('decideMode', () => {
     expect(modeInvariantViolation('schedule', 'refresh', 'none')).toBeNull();
   });
 
-  it('push with no inputMode -> none/refresh', () => {
-    expect(decideMode({ event: 'push', fullGreen: false })).toEqual({ tests: 'none', trace: 'refresh', skip: false });
+  it('push with no inputMode (a merge to main) -> full/none/verify: the post-merge verify run (fast-merge plan 3.2)', () => {
+    expect(decideMode({ event: 'push', fullGreen: false })).toEqual({ tests: 'full', trace: 'none', skip: false, verify: true });
+    expect(decideMode({ event: 'push', fullGreen: true })).toEqual({ tests: 'full', trace: 'none', skip: false, verify: true });
   });
 
-  it('push WITH an inputMode does not take the refresh branch (falls through to the inputMode rules)', () => {
+  it('push WITH an inputMode (release-stable\'s call) is no verify run: it falls through to the inputMode rules', () => {
     expect(decideMode({ event: 'push', inputMode: 'full', fullGreen: false }))
       .toEqual({ tests: 'full', trace: 'none', skip: false });
+  });
+
+  it('only a push with no inputMode answers verify; the refresh is reached by its cron and its inputMode alone', () => {
+    for (const [event, inputMode] of [['pull_request', undefined], ['merge_group', undefined], ['schedule', undefined], ['schedule', 'refresh'],
+      ['workflow_dispatch', 'full'], ['workflow_dispatch', 'refresh'], ['workflow_dispatch', 'rebuild'], ['workflow_call', 'full'], ['push', 'full']] as const) {
+      expect(decideMode({ event, inputMode, fullGreen: false }).verify, `${event} ${inputMode ?? ''}`).toBeUndefined();
+    }
   });
 
   it('schedule, full-green true -> none/none/skip', () => {
@@ -415,6 +423,19 @@ describe('select.mjs CLI — pull_request', () => {
       expectValidMatrix(other.outputs.server_matrix, 2);
       expect(other.summary, event).not.toContain('4 vitest workers');
     }
+  });
+
+  it('a full run plans its server shards with linuxFull and names the lower bound, the longest file, in the summary (fast-merge plan 2.1, 2.2)', () => {
+    const { repo, mapFile } = buildMainFixture();
+    const times = path.join(mkTmp('ccrc-ci-select-times-'), 'times.json');
+    // 1,200 s of file time at 2 workers: linux (240 s a shard) would plan 3 shards, linuxFull (600 s) plans 1.
+    writeFileSync(times, JSON.stringify({ 'server/test/a.test.ts': 300_000, 'server/test/b.test.ts': 600_000, 'server/test/c.test.ts': 200_000, 'server/test/d.test.ts': 100_000 }));
+    const daily = runSelect(repo, { event: 'schedule', selection: 'enforce', mapFile, timesFile: times });
+    expect(daily.status).toBe(0);
+    expect(daily.outputs.tests).toBe('full');
+    expect(JSON.parse(daily.outputs.server_matrix).include).toHaveLength(1);
+    expect(daily.summary).toContain('`server/test/b.test.ts`');
+    expect(daily.summary).toMatch(/lower bound[^\n]*600 s/);
   });
 
   it('--workers on a dispatch with a count the input does not offer fails the job, writing no matrix', () => {
@@ -837,11 +858,29 @@ function allFilesInMatrix(matrixJson: string): string[] {
   return parsed.include.flatMap((row) => row.files.split(' ').filter(Boolean)).sort();
 }
 
-describe('select.mjs CLI — push (refresh)', () => {
+describe('select.mjs CLI — push (post-merge verify) and refresh', () => {
+  it('a push to main with no --input-mode is the post-merge verify run: every server test, nothing traced, verify true (fast-merge plan 3.2)', () => {
+    const { repo, mapFile } = buildMainFixture();
+    const { status, outputs } = runSelect(repo, { event: 'push', mapFile });
+    expect(status).toBe(0);
+    expect(outputs.tests).toBe('full');
+    expect(outputs.trace).toBe('none');
+    expect(outputs.verify).toBe('true');
+    expect(outputs.count).toBe('4');
+    expect(outputs.trace_count).toBe('0');
+  });
+
+  it('every other run answers verify false', () => {
+    const { repo, mapFile } = buildMainFixture();
+    for (const [event, inputMode] of [['push', 'full'], ['schedule', 'refresh'], ['workflow_dispatch', 'full'], ['pull_request', undefined]] as const) {
+      expect(runSelect(repo, { event, inputMode, mapFile }).outputs.verify, `${event} ${inputMode ?? ''}`).toBe('false');
+    }
+  });
+
   it('tests: none; trace: refresh with the affected list, not the whole tree', () => {
     const { repo, mapFile, baseSha } = buildMainFixture();
-    // --input-mode omitted, as a call from release-stable omits it.
-    const { status, outputs } = runSelect(repo, { event: 'push', mapFile });
+    // The refresh is reached by its cron (ci.yml passes --input-mode refresh for it) or a dispatch, never a push.
+    const { status, outputs } = runSelect(repo, { event: 'schedule', inputMode: 'refresh', mapFile });
 
     expect(status).toBe(0);
     expect(outputs.tests).toBe('none');
@@ -870,7 +909,7 @@ describe('select.mjs CLI — push (refresh)', () => {
   it('--trace-list writes the trace list select MEANT to trace, repo-relative — what map-build refreshes against', () => {
     const { repo, mapFile } = buildMainFixture();
     const traceList = path.join(mkTmp('ccrc-ci-select-tl-'), 'sub', 'traced.txt');
-    const { status } = runSelect(repo, { event: 'push', mapFile, traceList });
+    const { status } = runSelect(repo, { event: 'schedule', inputMode: 'refresh', mapFile, traceList });
     expect(status).toBe(0);
     expect(readFileSync(traceList, 'utf8')).toBe('server/test/a.test.ts\nserver/test/b.test.ts\nserver/test/c.test.ts\n');
   });

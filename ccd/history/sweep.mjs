@@ -8348,13 +8348,25 @@ function transcriptFiles(db, homes, homeDays) {
  *  - `transcripts`: EVERY transcript, a file-less one included (no clock: due at once), `{ key, files }`, ready for lib's
  *    dueTranscriptKeys, the default per-copy rule's prefilter (B2's D-4735 history-export-due-per-copy).
  *  `homeDays` is home to retention days; with no home at all, a file's home is undefined, which fileDueMs reads as the
- *  harness default, as it reads null. */
-function exportFileClock(db, homeDays) {
+ *  harness default, as it reads null.
+ *  `filesOf` builds each transcript's list ONCE and answers that same frozen list on every later call: the export pass puts
+ *  it on every candidate row, so a transcript that lives in many lane homes (a session moved across accounts keeps a copy in
+ *  each) cost one list per ROW and ran the pass out of heap (about 400 MB live for 122,000 rows of four transcripts,
+ *  measured on a fleet). Frozen, because every row now shares it: lib only reads it. */
+export function exportFileClock(db, homeDays) {
   const homes = Object.keys(homeDays);
   const minDays = shortestRetention(homeDays);
   const minHome = homes.find((h) => homeDays[h] === minDays);
   const files = transcriptFiles(db, homes, homeDays);
-  const filesOf = (pk) => (files.get(pk) ?? []).map((f) => ({ home: f.home ?? minHome, mtimeMs: f.mtimeMs, present: f.present }));
+  const lists = new Map();
+  const filesOf = (pk) => {
+    let list = lists.get(pk);
+    if (list === undefined) {
+      list = Object.freeze((files.get(pk) ?? []).map((f) => Object.freeze({ home: f.home ?? minHome, mtimeMs: f.mtimeMs, present: f.present })));
+      lists.set(pk, list);
+    }
+    return list;
+  };
   const transcripts = db.prepare('SELECT transcript_pk FROM transcripts ORDER BY transcript_pk').all()
     .map((r) => ({ key: r.transcript_pk, files: filesOf(r.transcript_pk) }));
   return { minDays, files, filesOf, transcripts };
@@ -9880,17 +9892,8 @@ function writeSegmentRows(db, ctx, seg, sel) {
   const s = exportStmts(db);
   const ins = segmentInserts(seg);
   const out = { entries: [], blobs: [], rows: 0, bytes: 0, stopped: null };
-  // Every membership of the taken entries in ONE scan: schema v1 has no index led by memberships.entry_id, and one scan
-  // a segment costs less than one a row.
-  const want = new Set(sel.taken.filter((t) => t.kind === 'entry').map((t) => t.id));
-  const held = new Map();
-  for (const m of s.memberships.iterate()) {
-    const id = Number(m.entry_id);
-    if (!want.has(id)) continue;
-    const list = held.get(id) ?? [];
-    list.push({ fileId: Number(m.file_id), line: Number(m.line) });
-    held.set(id, list);
-  }
+  // The uuid of every entry written, for its memberships, which go in after the last entry (below).
+  const written = new Map();
   const keys = new Map();
   const files = new Map();
   const done = { families: new Set(), epochs: new Set(), blobs: new Set() };
@@ -9971,7 +9974,6 @@ function writeSegmentRows(db, ctx, seg, sel) {
     const struct = ensureFile(segInt(e.struct_file_id));
     const variants = s.variants.all(id);
     const firsts = variants.map((v) => ensureFile(Number(v.first_file_id)));
-    const copies = (held.get(id) ?? []).map((m) => ({ ...ensureFile(m.fileId), line: m.line }));
     const bd = s.boundary.get(id);
     const sidecars = sel.linked.get(pk)?.get(id) ?? [];
     const keptId = bd !== undefined && bd.kept_blob_id !== null ? Number(bd.kept_blob_id) : null;
@@ -10000,7 +10002,7 @@ function writeSegmentRows(db, ctx, seg, sel) {
       });
     }
     for (const sc of sidecars) ins.sidecar({ ...k, name: sc.name, blob_sha256: shaOf(sc.blobId), uuid: e.uuid, first_seen_ms: sc.firstSeenMs });
-    for (const c of copies) ins.membership({ path: c.path, dev: c.dev, ino: c.ino, uuid: e.uuid, line: c.line });
+    written.set(id, e.uuid);
   };
   for (const t of sel.taken) {
     if (!budgetLeft(ctx.budget)) { out.stopped = 'budget'; break; }
@@ -10012,6 +10014,20 @@ function writeSegmentRows(db, ctx, seg, sel) {
       ensureBlob(t.id);
     }
     out.rows += 1;
+  }
+  // Every membership of the written entries, in ONE scan after the last of them: schema v1 has no index led by
+  // memberships.entry_id, and one scan a segment costs less than one a row. Each copy goes straight into the segment, after its
+  // entry and its file (ensureFile), so replay, which applies a segment's rows in order, places it as before. Nothing is
+  // held: collecting every copy of every taken entry first held one object a copy, and a row of a transcript kept in many
+  // lane homes has one copy per home, so a segment of such rows held tens of millions of them (about 150 MB live for 3.7
+  // million copies, measured on a fleet). A row the budget or history-off left unwritten has no copy here either.
+  if (written.size > 0) {
+    for (const m of s.memberships.iterate()) {
+      const uuid = written.get(Number(m.entry_id));
+      if (uuid === undefined) continue;
+      const f = ensureFile(Number(m.file_id));
+      ins.membership({ path: f.path, dev: f.dev, ino: f.ino, uuid, line: Number(m.line) });
+    }
   }
   return out;
 }

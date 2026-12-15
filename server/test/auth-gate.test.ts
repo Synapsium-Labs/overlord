@@ -82,7 +82,9 @@ const EXEMPT_BUT_AUTHENTICATED = new Set(
    // Overlord W2 act reads A: the act read, `ccrc-api acts list` cookieless from the fleet host, the console with a session.
    'GET /api/acts',
    // Collaboration section 3: a session's work state, the console with a session, the hook's `form=hook` read with the box token.
-   'GET /api/sessions/:id/work-state']);
+   'GET /api/sessions/:id/work-state',
+   // Settings S1: the settings document, the console with a session; the settings CLI through `ccrc-api` cookieless from S6.
+   'GET /api/settings']);
 
 /** DERIVED from `EXEMPT`'s own reason strings, and asserted equal to the
  *  hand-written set above (review round 1, I3+I4): a NINTH entry — `GET
@@ -211,6 +213,8 @@ const ROUTES: ScannedRoute[] = [
   ...scanRoutes('continuity/workStateRoutes.ts'),
   // The Overlord's four request doors (W2 request record PR B): box-token lanes IN EXEMPT, registered from `server.ts`.
   ...scanRoutes('coord/overlordRequestRoutes.ts'),
+  // Settings S1: `GET /api/settings`, an exempt-but-authenticated read IN EXEMPT, registered from `server.ts`.
+  ...scanRoutes('settings/routes.ts'),
 ];
 
 /** The three websocket upgrades — the same registrations, told apart by their
@@ -1036,7 +1040,11 @@ describe('the scanner is looking at something', () => {
     // escalate in `coord/overlordRequestRoutes.ts`, a routes file of its own: four box-token lanes IN EXEMPT. The HTTP half
     // 415 -> 419, the gated count stays 272 (419 - 147), the exempt-HTTP count 143 -> 147.
     expect(scanRoutes('coord/overlordRequestRoutes.ts').length).toBe(4);
-    expect(ROUTES.length).toBe(422);
+    // 423 with the settings document (settings S1), `GET /api/settings` in `settings/routes.ts`, a routes file of its own: an
+    // exempt-but-authenticated read IN EXEMPT. The HTTP half 419 -> 420, the gated count stays 272 (420 - 148), the
+    // exempt-HTTP count 147 -> 148.
+    expect(scanRoutes('settings/routes.ts').length).toBe(1);
+    expect(ROUTES.length).toBe(423);
     expect(scanRoutes('laneModelsRoutes.ts').length).toBe(1);
     expect(scanRoutes('coord/delegationBackfillRoutes.ts').length).toBe(2);
     expect(scanRoutes('coord/approvalCensusRoutes.ts').length).toBe(1);
@@ -1239,7 +1247,7 @@ describe('the scanner is COMPLETE — measured against Fastify\'s own route tabl
     const w = await openApp(); app = w.app;
     const real = realRouteTable(app);
     expect([...real].filter((r) => r.startsWith('UNPARSED'))).toEqual([]);
-    // 422 scanned + the static wildcard when the bundle is built.
+    // 423 scanned + the static wildcard when the bundle is built.
     // (59 stood here across several waves; the account-pools merge is where
     // it was finally re-measured, not where it went stale.)
     expect(real.size).toBe(ROUTES.length + (HAS_PWA ? 1 : 0));
@@ -1392,6 +1400,8 @@ describe('EXEMPT is complete in both directions', () => {
       'GET /api/sessions/:id/probe',
       'GET /api/sessions/:id/programme',
       'GET /api/sessions/:id/work-state',
+      // Settings S1: the settings document, a dual-credential read IN EXEMPT.
+      'GET /api/settings',
       'GET /api/testbox',
       'GET /api/testbox/frames',
       'GET /api/timers',
@@ -2158,7 +2168,7 @@ describe('with CCRC_AUTH off — the shipped default', () => {
   });
 
   it('the gate changes the status of EXACTLY the gated routes, and of nothing else', async () => {
-    // THE PROPERTY, in one loop over all 419 HTTP routes, with THREE probes each:
+    // THE PROPERTY, in one loop over all 420 HTTP routes, with THREE probes each:
     // dark, armed-anonymous, and armed-with-a-live-session. Comparing dark
     // against AUTHENTICATED is what makes this a real status assertion for the
     // gated routes too (review R1) — the earlier version asserted only
@@ -2222,7 +2232,7 @@ describe('with CCRC_AUTH off — the shipped default', () => {
           }
 
           // 3. Armed WITH a live session: identical to dark, for every route that
-          //    is not itself flag-aware — the assertion that covers all 419 HTTP routes, not the 147 exempt.
+          //    is not itself flag-aware — the assertion that covers all 420 HTTP routes, not the 148 exempt.
           //    (Both counts are derived and checked against this very sentence at the
           //    bottom of this file. They read fifty-five and fifteen for several builds
           //    after the tree had grown past both — D-1223.)

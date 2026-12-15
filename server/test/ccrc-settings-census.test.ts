@@ -173,6 +173,7 @@ const ENV_ONLY: Record<string, { cls: EnvOnlyClass; why: string }> = {
   CCRC_DEPLOY_ENV: { cls: 'rollout', why: '`cmd_rollout` reads it as the path of the deploying machine\'s deploy.env.' },
   // handshake: passed between ccrc's own processes.
   CCRC_UPDATE_LOCK_HELD: { cls: 'handshake', why: '`_upd_lock` and `cmd_update`\'s restore arm read it as the marker a parent holding the update lock passes its child.' },
+  CCRC_SETUP_NEXT: { cls: 'handshake', why: '`cmd_doctor` reads it as the mark install.sh passes the staged install when the setup step runs next, so that one closing doctor defers the three checks setup settles (D-9668).' },
   CCRC_UPDATE_VERIFIED: { cls: 'handshake', why: '`_inst_installed` reads it as the mark a `ccrc … update` parent passes its install spine.' },
   CCRC_UPDATE_SPINE: { cls: 'handshake', why: '`_inst_installed` reads it as the pid of the `ccrc … update` parent that set CCRC_UPDATE_VERIFIED.' },
   CCRC_NODE: { cls: 'handshake', why: 'The interpreter an installer or a parent script hands to the scripts it runs, read by ccd/ccrc-setup for its record writer and its `gh api user` reader, and by `_inst_sizing` and doctor\'s `_check_sizing` for the sizing op; unset, node from PATH.' },

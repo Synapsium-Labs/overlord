@@ -2344,3 +2344,34 @@ ignored; the end word changed (for example to `progress:deferred`), which the `e
   - **A second delegate:** `store.ts` also gains `firstStartSince` (and its `StartSource` type import), the one-line
     delegate of `continuityStore.ts#firstStartSince`, the unbounded read of a session's first start of one source after
     a time, which finds the lead's first compaction with no window (review 5906 F4).
+- **D-9677 (2026-12-14):** `activeBoundProgrammesOf` lists a programme whose stored `state` reads `unknown` as well as
+  `active`.
+  - **Against:** Task U1-3's bullet, "the programmes whose stored `state` is `active`".
+  - **Why:** Table 12's C4 has a programme whose state reads unknown counted `unmeasured` (spec §6.4). With `active`
+    only, that programme is never a subject, so nothing counts it and the undecidable state folds into "not active".
+  - **Meanwhile:** the fill and the lane both read this one list. A programme in `unknown` is judged, and
+    `readyStepsOf` answers it unmeasured (`programme-state-unknown`), so it opens no episode.
+- **D-9678 (2026-12-14):** `WatcherCoordMember` gains only the members wave U1 reaches. It does not gain `stepWordsAt`
+  or `firstMoveSince`.
+  - **Against:** Task U1-7's `ports.ts` bullet, which also adds "the readers the later waves' bindings call through the
+    watcher's `coord` (`stepWordsAt` of U1-5, and `firstMoveSince`, M1's verdict)".
+  - **Why:** `rings/watcher-store-port.test.ts` fails a port member that no file in its scope reaches ("in the port but
+    reached by nothing in scope"). Both readers stay on `CoordStore`.
+  - **Meanwhile:** the wave whose binding first calls either reader adds it to the port in the same change.
+- **D-9679 (2026-12-14):** `shared/unattended.ts#UNMEASURED_REASONS` holds five words beyond U1-2's three
+  (`in-place-run`, `no-judged-input`, `no-plan-store`). Each is a value the ticket half read but cannot decide, not a
+  read that failed:
+  - `pause-unread`: the fleet's `coordinator-paused` marker could not be read, so whether the fleet is paused is unknown.
+  - `programme-state-unknown`: the programme's stored lifecycle state reads `unknown` (D-9677 makes it a subject).
+  - `ticket-state-unknown`: the work map answers a ticket `state-unknown`, so whether it is done is unknown.
+  - `evidence-unread`: a ticket of the current phase reads done but unverified because its evidence could not be read,
+    so whether it is done is unknown.
+  - `ticket-id-unread`: a ready ticket's numeric `plan_tickets.id`, the episode's key, was not in the stored plan.
+  - **Against:** Task U1-2's list of three words, and §3.9's "a failed read … no new cause word".
+  - **Why:** in each case the value reached the decider and cannot be decided; no call threw at that point. A failed read's
+    name would say a call threw when none did, and the spec's three words name other causes. A run's unmeasured fact
+    is not one of these: `readinessOf` answers that fact's own reason (its marker, turn, tip, dispatch time or live
+    word unread, as the lane or `turnFactOf` names it), so Table 9b's `lastUnmeasuredWhy` holds the failed read's name.
+    The word `run-fact-unread`, which folded those reasons into one, is gone (U1 review F3).
+  - **Meanwhile:** the five words reach the programme row's `lastUnmeasuredWhy` like a read's name, and A1's start
+    measure copies them as it copies the three.

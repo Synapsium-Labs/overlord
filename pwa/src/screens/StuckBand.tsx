@@ -51,7 +51,8 @@ export function stuckGroups(runs: readonly RunSummary[]): { reason: StuckReason;
   return out;
 }
 
-/** A stuck run's row, in the Stuck band and on its programme's page: the open door and its Abandon. */
+/** A stuck run's row in the Stuck band: the open door and its Abandon. Its programme's page no longer draws it: the Runs & claims
+ *  tab's Runs panel draws a stuck row's Abandon itself (desktop polish wave 235; the comment corrected in desktop polish task 6e). */
 export function StuckRow({ run, nowMs, current, onAbandon }: {
   run: RunSummary; nowMs: number; current: boolean; onAbandon: (run: RunSummary) => void;
 }): ReactNode {

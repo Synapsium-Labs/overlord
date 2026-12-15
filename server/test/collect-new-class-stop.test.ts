@@ -175,7 +175,7 @@ describe('the pass: one item and one push, settled when neither stop stands', ()
     l.pass(['leaf-newclass-stop', 'demo-a.child']);
     expect(s.open().map((i) => i.why)).toEqual([`Temp-root cleanup fell back to the strict rule: ${COLLECT_NEW_CLASS_BOX_CAUSE}.`]);
     expect(s.notices.map((n) => n.title)).toEqual(['Temp-root cleanup fell back to the strict rule']);
-    expect(s.notices[0]?.body).toContain('Tap Live in Settings to resume once you have looked.');
+    expect(s.notices[0]?.body).toContain('Press Clear the stop on the Temp root collector in Settings to resume once you have looked.');
     l.pass(['leaf-newclass-stop']);
     s.make().pass(['leaf-newclass-stop']);
     expect(s.open()).toHaveLength(1);

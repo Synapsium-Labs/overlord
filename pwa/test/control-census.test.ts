@@ -325,6 +325,12 @@ const CONTROLS: Record<string, string> = {
   'inspector/OverviewDoorsSection.tsx <a> insp-link':
     "TOKEN. The overview card's Docs row (desktop polish wave 232): a link, as the ⋯ menu's Docs item was, so the browser's "
     + 'middle click and copy link work on it; `.insp-link` declares the floor.',
+  'inspector/OverviewDocsSection.tsx <a> insp-link':
+    "TOKEN. The overview card's Docs section rows (desktop polish wave 242): the first key spec and plan of the session's "
+    + 'programme, each a link into the Docs reader; `.insp-link` declares the floor.',
+  'inspector/OverviewDocsSection.tsx <a> insp-link insp-docs-all':
+    "TOKEN. The Docs section's See all opens the programme's full list in the Docs reader; the shared `.insp-link` rule "
+    + 'declares the floor.',
   'inspector/OverviewCard.tsx <button> overview-unfold':
     "TOKEN. A folded column's unfold door, the one control on the overview card's rail (session overview card B3): "
     + '`.overview-unfold` declares the floor.',
@@ -607,6 +613,9 @@ const CONTROLS: Record<string, string> = {
     + 'floors tall, because a comment is a paragraph and grows by its own resize handle. It wears that one class alone, whose rule '
     + 'in `docs/docs.css` draws the box (edge, radius, ground, ink, the input text size) from the design tokens.',
   'docs/DocsTreeView.tsx <button> docs-row': 'TOKEN. A section or entry row of a Docs directory, the same rule.',
+  'screens/settings/EditAsJsonSection.tsx <textarea> edit-as-json-text':
+    'TOKEN. Settings › Edit as JSON\'s document box (settings S1): `.edit-as-json-text` is `min-height: calc(var(--tap-min) * 3)`, '
+    + 'three floors tall, and opens at 24 rows with its own resize handle. It is read only in S1: a thumb scrolls and selects in it.',
   'docs/DocsTreeView.tsx <a> (computed)':
     'SELECTOR .docs-action, .docs-hint-link, .docs-owner-link. `DocsPageLink`, the in-app <a> every Docs view navigates through, takes its class from '
     + 'the call site: each standalone use passes one whose rule carries the floor (`.docs-crumb`, `.docs-action`, '

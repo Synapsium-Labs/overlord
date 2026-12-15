@@ -43,10 +43,13 @@ export function renewalHostOf(
   const now = (): number => deps.time.clock.wall();
   return ccdSessionHost({
     runCcd: deps.runCcd, fleetState: deps.fleetState,
-    // One `sendPrompt` per row the port can name (`RenewalPrompt` has two), each typed by reference to the list.
+    // One `sendPrompt` per row the port can name (`RenewalPrompt` has three: the two first lines and, D-9704, the carry-on
+    // line), each typed by reference to the list.
     send: (id, key) => (key === 'overlord-first-prompt'
       ? sendPrompt({ tmux: deps.tmux, queue: deps.queue }, id, INJECTED_PROMPTS['overlord-first-prompt'].text, { onDraft: 'stash', ...SEND_OPTS })
-      : sendPrompt({ tmux: deps.tmux, queue: deps.queue }, id, INJECTED_PROMPTS['renewal-first-prompt'].text, { onDraft: 'stash', ...SEND_OPTS })),
+      : key === 'renewal-continue'
+        ? sendPrompt({ tmux: deps.tmux, queue: deps.queue }, id, INJECTED_PROMPTS['renewal-continue'].text, { onDraft: 'stash', ...SEND_OPTS })
+        : sendPrompt({ tmux: deps.tmux, queue: deps.queue }, id, INJECTED_PROMPTS['renewal-first-prompt'].text, { onDraft: 'stash', ...SEND_OPTS })),
     usage: (id) => readUsageMeasured(deps.io, deps.cfg.registryDir, id, Math.floor(now() / 1000)),
     startsOf: (id, limit) => coord.startsOf(id, limit),
     log: (line) => console.warn(line),
