@@ -91,6 +91,7 @@ Each mutant applied alone, the named case run, the file restored byte for byte (
 |---|---|---|
 | sandbox policy | drop the `content-security-policy` line from `clipServeHeaders` | 9 cases in `clip-hardening` (picture, text row, the six opaque types, every row) |
 | download disposition | disposition always `inline` | the six opaque-download cases in `clip-hardening` |
+| inline for table rows (D-9737) | the `pdf` row sent as `attachment` | "sends every table row with the sandbox policy and a disposition (no row is exempt)"; `clip-any-file` "serves an uploaded .pdf inline as application/pdf, with nosniff" |
 | UTF-8 rows | `txt: 'text/plain'` | "declares UTF-8 on every text row, and on no other"; `clip.test.ts` "is exactly the fourteen inline types" |
 | picture rows (review 3686 F4) | add `gif: 'image/gif'` to the table | "types exactly the four picture extensions as images" |
 | private folder | drop `chmod(dir, …)` in `writePrivateFile` | agent and server "narrows a session folder an older build left open" |
@@ -111,13 +112,14 @@ Each mutant applied alone, the named case run, the file restored byte for byte (
 Equivalent under test, kept on purpose: the `mode` given to `mkdir` and to the write. The `chmod`s after them cover
 both; the create modes close the moment between creating the file and narrowing it, which no test can observe.
 
-## Departures from the plan (numbers to be allocated)
+## Departures from the plan (defined in `docs/superpowers/plans/2026-12-15-attach-hardening-departures.md`)
 
-- **D-TBD-inline-for-table-rows.** The ticket says "a download disposition on the reply". The reply sends `attachment`
+- **D-9737 (`inline-for-table-rows`).** The ticket says "a download disposition on the reply". The reply sends `attachment`
   only for a type the serve table does not know (every such file is already an opaque download by its type), and
   `inline` with the stored name for a row of the table, because the console opens a picture, a PDF or a text file in a
-  tab and an `attachment` there would turn each into a download. Cost if wrong: one word per row in `clipServeHeaders`.
-- **D-TBD-a5-corrections-in-new-note.** Review 4157 A5 asks that the long-paste note's mutant rows be corrected. A
+  tab and an `attachment` there would turn each into a download. Cost if wrong: one word per row in `clipServeHeaders`, the rule's one home. A table row
+  flipped to `attachment`, or an unknown type to `inline`, turns a named case red (mutation table).
+- **D-9738 (`a5-corrections-in-new-note`).** Review 4157 A5 asks that the long-paste note's mutant rows be corrected. A
   worker does not edit an existing note under `docs/superpowers/programs/`, so the corrections are here, for the
   ledger to fold in:
   - `F7a-drop-cancel` (that note's mutant list) is cut off with an ellipsis. Its mutant is `|| saving` added to the
