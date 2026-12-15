@@ -72,8 +72,9 @@ const decoder = new TextDecoder();
  * before.
  */
 export async function readBacklog(io: FleetIO, file: string, lastN: number): Promise<BacklogRead> {
-  // Reads of one window that carry two different identity tokens are not one file (review 3643 F2): the window is read
-  // once more from a fresh stat, and a second split is unmeasured, never a spliced window answered as measured.
+  // Reads of one window that carry two different identity tokens, or a token beside none, are not shown to be one file
+  // (review 3643 F2): the window is read once more from a fresh stat, and a second split is unmeasured, never a spliced
+  // window answered as measured. A window whose reads all carry none stays joined (`readWindow`).
   for (let attempt = 1; ; attempt += 1) {
     const st = await io.statMeasured(file);
     if (!st.ok) return { events: [], offset: 0, missing: true, measured: st.reason === 'absent' };
@@ -108,9 +109,13 @@ type Window =
 
 /** The window `[start, size)` as bounded byte reads of the agent link's read cap, issued together: the ranges are known
  *  once the size is, so the window costs one round trip after the stat, as main's one read did (review 3643 A5). `ident`
- *  is the one token every read carried, or `null` when any carried none. A read the byte reader could not answer
- *  (`unreadable`: an agent that predates the byte field among the causes, review 3643 F1) asks main's read (`decoded`); a
- *  read that answered fewer bytes than it was owed is unreadable. */
+ *  is the one token every read carried, or `null` when NO read carried one (an older agent, or a filesystem with no birth
+ *  time). A read the byte reader could not answer (`unreadable`: an agent that predates the byte field among the causes,
+ *  review 3643 F1) asks main's read (`decoded`), and so does a read that answered fewer bytes than its range: the file
+ *  shrank between the server's stat and the agent's open, which the local adapter answers `unreadable` for, so both
+ *  adapters fall back alike. Reads that do not all agree on the file are a `split`: two different tokens, or one read
+ *  that carried a token beside one that carried none (a tokenless read cannot be shown to be the same file, so a window
+ *  read across a replacement of the file is never joined). */
 async function readWindow(io: FleetIO, file: string, start: number, size: number): Promise<Window> {
   const ranges: Array<[number, number]> = [];
   for (let at = start; at < size; at += READ_FROM_MAX_BYTES) ranges.push([at, Math.min(READ_FROM_MAX_BYTES, size - at)]);
@@ -121,13 +126,13 @@ async function readWindow(io: FleetIO, file: string, start: number, size: number
   const tokens = new Set<string>();
   let unmarked = false;
   for (const [n, r] of answers.entries()) {
-    if (!r.ok || r.bytes.length !== ranges[n]![1]) return { kind: 'failed', absent: false };
+    if (!r.ok || r.bytes.length !== ranges[n]![1]) return { kind: 'decoded' };
     bytes.set(r.bytes, ranges[n]![0] - start);
     if (r.ident === undefined) unmarked = true;
     else tokens.add(r.ident);
   }
-  if (tokens.size > 1) return { kind: 'split' };
-  return { kind: 'ok', bytes, ident: unmarked || tokens.size === 0 ? null : [...tokens][0]! };
+  if (tokens.size > 1 || (tokens.size > 0 && unmarked)) return { kind: 'split' };
+  return { kind: 'ok', bytes, ident: tokens.size === 0 ? null : [...tokens][0]! };
 }
 
 /** Main's backlog, for a window the byte reader could not answer (review 3643 F1): one decoded read from `start`, framed as
