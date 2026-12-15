@@ -105,7 +105,7 @@ import {
 import { renewalDue, renewalRowVerdict, type Reading, type RenewalInputs } from './renewalDue.js';
 import type { FleetRole } from '../../../shared/fleetRoles.js';
 import type { GenAction, GenStep } from './generationMachine.js';
-import { softRenewalMay, type SoftInputs, type SoftReading } from './softRenewal.js';
+import { readyWaitApplies, softRenewalMay, type SoftInputs, type SoftReading } from './softRenewal.js';
 import { overlordFirst, type OverlordGenerationReading } from './renewalOrder.js';
 import type { DrainRead } from './renewalDrain.js';
 import { designatedClassAtMint, holdOfStart, holdTargetOf, placeHiddenOf, probesFailedTwiceOf, type PlaceMarkReading, type W1Inputs } from './renewalReadings.js';
@@ -1064,11 +1064,24 @@ function coordinatorProgrammes(coord: Pick<GenerationsCoord, 'bindingsOf'>, iden
  *  accumulator carries across mints), the hold table's drain, and the operator's quiet (`operatorQuietOf`; the hand-offs piece):
  *  a coordinator's programmes' marks, the Overlord's `@overlord` mark (renewal readings PR F). The Overlord's place hidden is
  *  the `@overlord-place` mark's quiet from the same read (`placeHiddenOf`, PR G), with the pass's `now` only to refuse a mark
- *  dated after it. A count that could not be read is not a count, so the decider waits `unmeasured`. */
-function softInputsOf(coord: Pick<GenerationsCoord, 'softRenewalsOf' | 'bindingsOf'>, g: GenRow, r: GenReadings | undefined,
-  overlord: OverlordGenerationReading, mode: SoftInputs['mode'], marks: readonly PlaceMarkReading[] | 'unmeasured', now: number): SoftInputs {
+ *  dated after it. A count that could not be read is not a count, so the decider waits `unmeasured`.
+ *  `readyUnheld` (coordinator unattended work C2-1, spec 2026-12-12 §9.2) is read only where `readyWaitApplies` (Table 14)
+ *  says the due row waits for it: the coordinator's bound programmes are `activeBoundProgrammesOf`'s filtered to this session,
+ *  never `coordinatorProgrammes` (open-run claims, which read empty for an active programme with ready steps and no open run),
+ *  and their open episodes' step-side words come from the lane's own record (`stepWordsAt`), counted by
+ *  `openUnsuspendedCountOf`, the predicate every other count calls. A read that throws is unmeasured, which never waits. */
+function softInputsOf(coord: Pick<GenerationsCoord, 'softRenewalsOf' | 'bindingsOf' | 'activeBoundProgrammesOf' | 'stepWordsAt'>, g: GenRow,
+  r: GenReadings | undefined, overlord: OverlordGenerationReading, mode: SoftInputs['mode'], marks: readonly PlaceMarkReading[] | 'unmeasured',
+  now: number): SoftInputs {
   const inWindow = softRenewalsInWindowOf(coord, g);
   const na: SoftReading<number> = { kind: 'not-applicable' };
+  let readyUnheld: SoftReading<boolean> = { kind: 'not-applicable' };
+  if (readyWaitApplies(g.role, g.dueWhy)) {
+    try {
+      const programs = coord.activeBoundProgrammesOf().filter((b) => b.coordinator === g.sessionId).map((b) => b.program);
+      readyUnheld = { kind: 'measured', value: openUnsuspendedCountOf(coord.stepWordsAt(programs, now)) > 0 };
+    } catch (e) { readyUnheld = { kind: 'unmeasured', why: errText(e) }; }
+  }
   return {
     role: g.role,
     hibernateHold: r?.drain ?? { held: true, reason: 'unmeasured' },
@@ -1077,7 +1090,7 @@ function softInputsOf(coord: Pick<GenerationsCoord, 'softRenewalsOf' | 'bindings
       : g.role === 'overlord' ? operatorQuietOf([OVERLORD_OPERATOR_MARK], marks) : na,
     placeHiddenObservedMs: g.role === 'overlord' ? placeHiddenOf(marks, now) : na,
     ...r?.soft,
-    mode, ...softTimesOf(g), softRenewalsInWindow: inWindow, overlordOutsideActive: !overlordFirst(overlord),
+    mode, ...softTimesOf(g), softRenewalsInWindow: inWindow, overlordOutsideActive: !overlordFirst(overlord), readyUnheld,
   };
 }
 

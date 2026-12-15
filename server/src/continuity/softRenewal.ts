@@ -6,10 +6,15 @@
 // The hold table is the hibernate lane's (`hibernateVerdict`, `server/src/coord/hibernate.ts`): its answer arrives as
 // an input, and this module adds no second idle test. Monotonic by construction: an unmeasured reading, or a number
 // that is not one, never turns a wait into a start.
+//
+// ONE STATED DEPARTURE (coordinator unattended work C2-1, spec 2026-12-12 §9.2): `readyUnheld`, the coordinator's ready work
+// that nobody holds, runs the other way. Only a MEASURED reading of ready work makes a renewal wait, and an unmeasured one
+// never does. The other preconditions guard the session's safety; this one only defers hygiene for the sake of work, so a
+// broken unattended lane must not stop every coordinator's soft renewals. Its wait is bounded by `READY_WAIT_MAX_MS`.
 import type { FleetRole } from '../../../shared/fleetRoles.js';
 import {
   BREAK_NO_MESSAGE_MS, BREAK_PLACE_HIDDEN_MS, EARLY_WHILE_AWAY_FRACTION, LEAST_AGE_MS, ON_SCHEDULE_WAIT_MS, SOFT_BUDGET,
-  SOFT_CEILING_FRACTION, TURNS_SOFT, type RenewalMode,
+  SOFT_CEILING_FRACTION, TURNS_SOFT, type RenewalMode, type RenewalTrigger,
 } from '../../../shared/continuity.js';
 import { RENEWAL_ROWS, measuredCount, type Reading, type RenewalInputs } from './renewalDue.js';
 
@@ -42,9 +47,27 @@ export interface SoftInputs {
   readonly softRenewalsInWindow: number;
   /** The Overlord's generation is outside `active`: a coordinator waits while the Overlord renews (C50). */
   readonly overlordOutsideActive: boolean;
+  /** A step of the coordinator's bound programmes stands ready and nobody holds it (spec 2026-12-12 §9.2): an open episode of
+   *  the unattended lane whose step-side word is null. Not applicable unless `readyWaitApplies` says the due row waits for it.
+   *  Only a measured `true` waits (the departure in the header). */
+  readonly readyUnheld: SoftReading<boolean>;
 }
 
-export type SoftWait = 'least-age' | 'hold-off' | 'budget' | 'overlord-first' | 'hold' | 'readers' | 'unmeasured' | 'no-break';
+export type SoftWait = 'least-age' | 'hold-off' | 'budget' | 'overlord-first' | 'ready-unheld' | 'hold' | 'readers' | 'unmeasured' | 'no-break';
+
+/** How long one due waits for ready work at most, counted from its `dueSince` (spec 2026-12-12 §9.2, a starting value): past
+ *  it the renewal goes on, so a step only the operator can move never holds a coordinator's renewal for good. */
+export const READY_WAIT_MAX_MS = 2 * 60 * 60_000;
+
+/** Table 14 (spec 2026-12-12 §9.2): the soft rows that wait while ready work is unheld, per role. `probe-failed` never waits (the
+ *  coordinator's recall is wrong, and acting on it is the risk the probes stop), no hard row waits, and no other role has one.
+ *  `SoftInputs` carries no trigger, so the caller asks this before it takes the reading. */
+const READY_WAIT_ROWS: Readonly<Partial<Record<FleetRole, readonly RenewalTrigger[]>>> = {
+  coordinator: ['wave-boundary', 'new-install'],
+};
+export function readyWaitApplies(role: FleetRole, why: RenewalTrigger | null): boolean {
+  return why !== null && (READY_WAIT_ROWS[role] ?? []).includes(why);
+}
 export type SoftAnswer = { readonly start: true } | { readonly start: false; readonly waitFor: SoftWait };
 
 const wait = (waitFor: SoftWait): SoftAnswer => ({ start: false, waitFor });
@@ -61,9 +84,10 @@ function breakOf(i: SoftInputs): boolean | 'unmeasured' {
   return parts.some(([r]) => r.kind !== 'not-applicable' && measuredCount(r) === null) ? 'unmeasured' : false;
 }
 
-/** May a soft renewal start now? The waits, first match: least age, hold-off, budget, the Overlord first, then the
- *  preconditions: the hold table, readers, the break. In `on-schedule` mode a trigger that has waited 30 minutes is no
- *  longer delayed by the preconditions (Appendix B: "the preconditions, at most 30 minutes"). */
+/** May a soft renewal start now? The waits, first match: least age, hold-off, budget, the Overlord first, ready work unheld
+ *  (bounded by `READY_WAIT_MAX_MS`), then the preconditions: the hold table, readers, the break. In `on-schedule` mode a
+ *  trigger that has waited 30 minutes is no longer delayed by the preconditions (Appendix B: "the preconditions, at most 30
+ *  minutes"); ready work is read before that start, so that mode waits for it too (spec 2026-12-12 §9.2). */
 export function softRenewalMay(i: SoftInputs): SoftAnswer {
   if (!(i.generationAgeObservedMs >= LEAST_AGE_MS)) return wait('least-age');
   if (i.holdOffUntilObservedMs !== null && !(i.generationAgeObservedMs >= i.holdOffUntilObservedMs)) return wait('hold-off');
@@ -71,6 +95,8 @@ export function softRenewalMay(i: SoftInputs): SoftAnswer {
   if (!(Number.isInteger(used) && used >= 0)) return wait('unmeasured');
   if (!(used < SOFT_BUDGET.count)) return wait('budget');
   if (i.role !== 'overlord' && i.overlordOutsideActive) return wait('overlord-first');
+  // The departure: a measured `true` alone waits, and a due time that is not a number never does.
+  if (i.readyUnheld.kind === 'measured' && i.readyUnheld.value && i.dueSinceObservedMs < READY_WAIT_MAX_MS) return wait('ready-unheld');
   if (i.mode === 'on-schedule' && i.dueSinceObservedMs >= ON_SCHEDULE_WAIT_MS) return START;
   if (i.hibernateHold.held) return wait('hold');
   if (i.readersRunning.kind !== 'not-applicable') {
