@@ -3,7 +3,7 @@
 // is read by its one reader, decided by `shared/ownListsLane.ts#ownListsToStore` and stored through the store alone. It NEVER
 // touches a trust, delivery or frames row. The transport is a FAKE (and the real adapter over a fake io in one case).
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { copyFileSync, mkdirSync, readFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync } from 'node:fs';
 import path from 'node:path';
 import { openCoordDb } from '../src/coord/db.js';
 import { CoordStore } from '../src/coord/store.js';
@@ -18,6 +18,7 @@ import { OWN_LISTS_CHECKS, type OwnListsEvidence, type OwnListsWord } from '../.
 import { DELIVERY_PART_COUNT } from '../../shared/deliveryResult.js';
 import { deliveryResultFor } from './deliveryLaneHelpers.js';
 import { mkTmp, removeTmpFixturesEachTest } from './tmpHelpers.js';
+import { parsedFile, sqlStatementsInFile } from './scan/symbols.js';
 
 let template = '';
 const opened: CoordStore[] = [];
@@ -266,10 +267,11 @@ describe('what an own-lists result never touches', () => {
     expect(JSON.stringify(s.coord.claudeBuildFrames())).toBe(frames);
   });
 
-  it('the lane writes only through the store: its source holds no table name, prepare or exec', () => {
-    const src = readFileSync(path.join(__dirname, '..', 'src', 'buildCaptureLane.ts'), 'utf8');
-    expect(src).not.toContain('claude_build_own_lists');
-    expect(src).not.toContain('.prepare(');
-    expect(src).not.toContain('.exec(');
+  // Read by the parsed source (`scan/symbols.ts`), never as text: `advance-switches` refuses a new literal pin over a
+  // server/src file. The whole tree's census of the table's writes is `single-definition/core-vocab.test.ts`'s.
+  it('the lane writes only through the store: it holds no SQL statement and calls no prepare or exec', () => {
+    const LANE = 'server/src/buildCaptureLane.ts';
+    expect(sqlStatementsInFile(LANE).map((q) => `${q.verb} ${q.table ?? '-'}`)).toEqual([]);
+    expect(parsedFile(LANE).calls.filter((c) => c.name === 'prepare' || c.name === 'exec').map((c) => c.callee)).toEqual([]);
   });
 });
