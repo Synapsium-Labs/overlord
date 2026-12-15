@@ -620,6 +620,8 @@ usage() {
       printf '  %-18s %-5s %s%s\n' "${k/./ }" "$m" "$p" "$q"
     done
     printf '  %-18s %s\n' '' 'coordinators intent takes set|clear --session <this session'"'"'s id> and nothing else'
+    printf '  %-18s %s\n' '' 'calls record <slug> --json -: a block takes wakeOn and may name "ticket": <a ticket key of the'
+    printf '  %-18s %s\n' '' 'programme'"'"'s plan> and no runId, so that ticket alone waits until the block wakes or lapses'
     printf '  %-18s %s\n' 'whoami' 'this session'"'"'s {id,uuid}, from tmux + the registry'
     printf '  %-18s %s\n' 'card' 'this session'"'"'s card, one page per call (--page N --hash H; --door phrases the next step as a door call), as plain text'
     printf '  %-18s %s\n' 'card --anchor' 'its short part for the session hook (--form start|prompt|fork|delta): an anchor answer as it came, else exit 3'

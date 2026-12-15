@@ -51,7 +51,7 @@ const BOOM = "CREATE TRIGGER act_boom BEFORE INSERT ON coord_plan_acts BEGIN SEL
 
 describe('the act kinds', () => {
   it('are one derived list of seven', () => {
-    expect([...PLAN_ACT_KINDS].sort()).toEqual(['carry', 'epic-dropped', 'phase-declared', 'ref-added', 'ref-removed', 'ticket-done', 'ticket-dropped']);
+    expect([...PLAN_ACT_KINDS].sort()).toEqual(['block-ticket', 'carry', 'epic-dropped', 'phase-declared', 'ref-added', 'ref-removed', 'ticket-done', 'ticket-dropped']);
   });
 });
 
