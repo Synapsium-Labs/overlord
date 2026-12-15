@@ -157,6 +157,9 @@ count command, `git show origin/main:server/src/coord/schema.ts | grep -c '^  //
   position. A protocol block maps by its step, not its id, since versions may name the same step differently. Because the
   step has two sources (a report or the runs), an apply binds four things the preview showed: the step, its source, the
   mapping kind and its target. The plan's Decision 5 bound the step id alone (review 6058 F1).
+  A second departure from §13 Q1: a non-protocol step the runs place the programme at (the step after `dispatch`) is
+  derived again from the newer version's own edge, and is never mapped by id or picked, even when that version lacks
+  the id (Decision 3; review 6085 A-3).
 - **D-9755:** the move mails the programme's bound coordinator a notice of where it now stands. The spec names no notice.
   The notice is worded in one of four ways. Decision 6 named three, and the fourth, for a step the runs place it at, was
   added in this wave (review 6058 A7).
@@ -207,6 +210,12 @@ that copy was taken.
   - The "not where the flow led" line is also hidden after a move that follows the newest report, though both reports came
     before the move and were judged against one version; bounding the check by the newest report's time would keep it
     (review 6069 A-10).
+  - The move's page note can stay stale. After a step-up and a second Confirm, `needStep` is false, so a second refusal
+    and then Cancel leave "press Confirm the move again" on the page. Cancel also clears whichever note is showing,
+    though another act may have set it. Both come from one shared note owned by a boolean that a second Confirm
+    resets. Landed as a residual at the review cap (review 6085 F1 and A-1); wave 18 fixes it, with that case's test.
+  - The older-server fallback's test pins `prior.at ?? last.at` from below only, and its second row is a pair no
+    server sends (review 6085 A-2).
 
   Fixed in fix round 1 (review 6058), and so no longer follow-ups: the step-up echo now clears when the preview reopens; the
   "moved since" check is now `prior.at` with a tie to the move; the mocked apply answer is typed; the two comments are one.

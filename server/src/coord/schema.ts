@@ -5784,6 +5784,20 @@ export const MIGRATIONS: readonly string[] = [
   `,
 
   // ── 181: user_version 180 -> 181 ──────────────────────────────────────────
+  // D-9770, a server item's subject (plan `docs/superpowers/plans/2026-12-15-server-item-subject.md`): `operator_items.subject`,
+  // the machinery notice a server raise names (an account hold, the start lane's stop), NULL for every other row and for every
+  // row written before, with a partial index for the subject's one read. Writer: `ledgersStore.ts#raiseItemInTx` alone, behind
+  // `#raiseSubjectItemInTx` and its decider (`shared/ledgers.ts#subjectRaiseOf`). ONE COLUMN AND ONE PARTIAL INDEX: an older build
+  // opening a file at this `user_version` takes `db.ts` rule 3; its INSERT names its own columns, so its rows read NULL. The slot
+  // is POSITIONAL (main may be ahead); whoever lands later renumbers; RE-MEASURE before merge (it must print 180 before this
+  // entry is counted):
+  //     git show origin/main:server/src/coord/schema.ts | grep -c '^  // ── [0-9]*: user_version'
+  `
+  ALTER TABLE operator_items ADD COLUMN subject TEXT;
+  CREATE INDEX operator_items_subject ON operator_items (subject) WHERE subject IS NOT NULL;
+  `,
+
+  // ── 182: user_version 181 -> 182 ──────────────────────────────────────────
   // Kit wave 18, Flows W5b and Hide a template (plan `docs/superpowers/plans/2026-12-15-kit-flows-w5b.md`, Decision 7,
   // D-9801): the operator's hidden templates list. One row per hidden template id, so hiding a template hides every
   // version of it; a template shown again has its row deleted. Writer: `server/src/flows/flowsStore.ts#setTemplateHidden`

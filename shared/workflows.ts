@@ -136,6 +136,9 @@ export interface AgentHelperView {
   model: string | null;
   /** A missing effort is null, never guessed. */
   effort: string | null;
+  /** D-9781, ADDITIVE: present (true) only when the helper's meta has no `effort` key, so it runs at the session's effort;
+   *  `effort` is then null and the PWA says "inherits" rather than leaving the effort out. An older server never sends it. */
+  effortInherited?: true;
   state: AgentHelperState;
   /** The launch result's time, else the roster's `startedAt`; epoch ms. */
   startedAt: number | null;

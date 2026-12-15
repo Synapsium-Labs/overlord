@@ -29,7 +29,8 @@ below is labelled **measured** (a command was run and its result seen) or **sour
 - **Sourced.** The words:
   - The clip serve route's comment in `server/src/server.ts` now says that its 413 comes from the agent's own base64
     read cap (`MAX_READ_B64_BYTES`), which bounds every base64 read the agent serves. That cap is kept apart from the
-    shared upload limit and never falls below it.
+    shared upload limit and never falls below it. (Review 6077 F4: the cap bounds the agent's whole-file base64 read
+    only; its windowed read returns base64 under its own smaller cap. The comment's wording is a follow-up candidate.)
     `localIO` has no cap and never answers 413.
   - The F3 describe title, and the F3 line in that file's header, now read "a re-encode no smaller than the original
     replaces it only over 2048 px".
@@ -41,8 +42,15 @@ below is labelled **measured** (a command was run and its result seen) or **sour
 ## Red first and mutation table
 
 **Measured.** Each mutant was applied alone to the product file and its case was run. The file was then restored with
-`git checkout`, and `git diff --stat` of the product folder was empty after each one. "Before" is the test as it stood
-on main, and "after" is this branch.
+`git checkout`, and `git diff --stat` of the product folder was empty after each one. "Before" is the guard case or
+the boundary's own file as it stood on main, and "after" is this branch.
+
+**Correction at the ledger fold (review 6077 F1).** "Survived" in the guard rows means the mutant survived
+`clip-hardening` alone. Main's own `clip-any-file` case "stores a file of exactly the limit and refuses one byte more"
+already turns red for the upload-route mutants: the reviewer measured it on the `Math.min` row (`expected 413 to be
+200`), and the review's refuter read the same case as killing the upload-route shadow rows too. Only the two
+prompt-route rows survive both of main's suites. The guard still adds a named spelling check beside that behavioural
+case, and the "after" column stands as measured.
 
 | guard | mutant | before | after: the case that went red |
 |---|---|---|---|
@@ -74,7 +82,9 @@ clean. `citations`, `anchors`, `file-split-pin`, `refusal-status` and `routes` p
   parameter and class arms take the same path, but no mutant was run against them.
 - A destructuring default (`const { a = 3 } = …`) and a module-level helper constant compared inside a handler are not
   flagged. Both are outside the plan's two shapes.
-- The tall case's re-encode size (1152 by 2048) is set for plausibility only. No caption assertion reads it.
+- The tall case's re-encode size (1152 by 2048) is arbitrary. It is not what the downscale would make: that scales by
+  2048 over the longest edge, so 1536 by 4000 becomes about 786 by 2048 (corrected at the ledger fold, review 6077 F3).
+  Nothing reads the short edge, so the case and its kill of the `Math.min` mutant are unaffected.
 
 ## Departures from the plan
 

@@ -418,9 +418,11 @@ _route_compact_settling	C3
 _route_tries_clear	C3
 _route_try_bump	C3
 _route_retry_ok	C3
+_route_gaveup_seen	C3
 _pane_prompt_box_showing	C3
 _pane_effort_switch_dialog	C3
 _pane_effort_ack	C3
+_pane_effort_word	C3
 _route_effort_ack_wait	C3
 _route_escape	C3
 _route_type_effort	C3

@@ -231,6 +231,7 @@ import { skillInstallPass } from './coord/skillInstallLane.js';
 import { rolloutListingOf, skillRolloutPass } from './coord/skillRolloutLane.js';
 import { isSkillRolloutMail } from './coord/skillRollout.js';
 import { isDocCommentMail } from '../../shared/docComments.js';
+import { isUnattendedMail } from '../../shared/unattended.js';
 import { runDocCommentsEraseLane } from './coord/docCommentsEraseLane.js';
 import type { PushPayload } from './push.js';
 import { noticeTitle } from './pushOutbox.js';
@@ -3656,7 +3657,7 @@ export class FleetWatcher {
         // provider retry is another: the outage has one notice of its own (`providerRetryLane.ts`). A row of the fixed-line table
         // that says `record-only` (a report to the Overlord, request ids A, C16) is read from that row, the one rule its hold reads.
         // A section comment's notice (`isDocCommentMail`, D-9226) is one too: the operator is not pushed about their own comment.
-        ...(isAskNudgeMail(m) || isApprovalNudgeMail(m) || isOperatorMessageMail(m) || isInboxWakeMail(m) || isProviderRetryMail(m) || stall === 'check' || stall === 'reply' || stall === 'self-wake' || isUntoldNotice(m.subject) || isRunCloseWarning(m.subject) || isSkillRolloutMail(m) || isDocCommentMail(m) || isRecordOnlySystemSender(m.fromId) || fixedLinePushOf(m) === 'record-only' ? { recordOnly: true } : {}),
+        ...(isAskNudgeMail(m) || isApprovalNudgeMail(m) || isOperatorMessageMail(m) || isInboxWakeMail(m) || isProviderRetryMail(m) || stall === 'check' || stall === 'reply' || stall === 'self-wake' || isUntoldNotice(m.subject) || isRunCloseWarning(m.subject) || isSkillRolloutMail(m) || isDocCommentMail(m) || isUnattendedMail(m) || isRecordOnlySystemSender(m.fromId) || fixedLinePushOf(m) === 'record-only' ? { recordOnly: true } : {}),
       }, projects);
       this.lastMailNotifyId = m.deliveryId;
     }

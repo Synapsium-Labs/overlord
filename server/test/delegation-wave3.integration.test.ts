@@ -460,7 +460,7 @@ describe('2. new server, old fleet or old peer: delegation evidence is unmeasure
     await censusPass(w, NOW, { demo: [] });
     expect(old.requests.length).toBeGreaterThan(0);
     for (const r of old.requests) {
-      // the existing op with one optional field: no new request member, and the bound is the shared one
+      // the existing op with two optional fields (`maxBytes` and `bytesOnly`): no new request member, and the bound is the shared one
       expect(r['op']).toBe('readFrom');
       expect(r['maxBytes']).toBeLessThanOrEqual(READ_FROM_MAX_BYTES);
       expect(Object.keys(r).sort()).toEqual(['bytesOnly', 'maxBytes', 'offset', 'op', 'path', 't']);
@@ -1708,7 +1708,7 @@ describe('8. the closed scope census', () => {
     expect(skills.filter((f) => /\bws-[\w-]*?(?<!re)lease|\blease-(?:mark|audit|clean)\b|ws-add\s+--base/i.test(read(f)))).toEqual([]);
   });
 
-  it('no new agent request operation, capability word or protocol bump: `readFrom` is the same op with one optional field', () => {
+  it('no new agent request operation, capability word or protocol bump: `readFrom` is the same op with two optional fields', () => {
     expect([FLEET_PROTO, FLEET_PROTO_MIN]).toEqual([1, 1]);
     const proto = read('shared/agent-protocol.ts');
     // the request ops are a small closed set: twenty-five (the twenty-fifth, `witness`, is the Overlord W1 authority witness exchange,

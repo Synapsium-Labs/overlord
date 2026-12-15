@@ -82,15 +82,16 @@ dispatch never reaches the ready list.
 
 A step waits only in two ways: it is carried to a later phase, or a live block names it. No other record says a step
 waits: a note, a mail, an item about something else and a sentence of the ledger all leave it ready. A step that waits on
-something inside its phase is carried, or sequenced by a block that names its ticket (with its wake, and no run); a block
-that names no ticket is recorded on the run or programme it waits on, and holds the whole programme.
+something inside its phase is carried, or sequenced by a block that names its ticket (with its wake, and no run). A block
+that names no ticket is recorded on the run or the programme it waits on: one that names a run holds that run alone,
+and one that names neither a run nor a ticket holds the whole programme.
 
 ## Answering an `unattended:` mail
 
 The server's unattended-step lane mails this session when a ready step has stood unmoved: a first nudge after
 30 minutes, a second 60 minutes later, and 4 hours after that a push to the operator instead, when escalation is on
-and nothing is owed by the operator. The lane comes in later waves and runs in shadow first: until its row reads Live
-it records feed lines only and sends no mail. Its sender is `operator`,
+and nothing is owed by the operator. The lane runs in shadow until the operator sets its row Live: until then it
+records feed lines only and sends no mail. Its sender is `operator`,
 as for the stall watch, and its subject is the oldest step it names, `unattended:<program>:<ticketId>:<startedAt>:r<n>`,
 never `stall:`. One mail covers every programme with a nudge due on that pass: per programme, its oldest step, the
 phase that lists it, when it started standing ready, the programme's parked runs and the count of its other due steps.

@@ -23,6 +23,15 @@ export interface HelpersWordsInput {
   readonly agents: readonly AgentHelperView[];
   readonly agentsUnmeasured: HelpersUnmeasured | null;
   readonly readEvery: { readonly refreshed: number; readonly of: number } | null;
+  /** The session's own effort as the fleet row reads it, for a helper that inherits it (D-9781); absent or null: not known. */
+  readonly sessionEffort?: string | null;
+}
+
+/** D-9781: what a row says of a helper whose meta names no effort. Such a helper runs at the session's effort, so it is
+ *  never left out as if unknown (a reader took a missing effort for "low"); with the session's level known, it is named. */
+export function helperEffortWord(agent: AgentHelperView, sessionEffort: string | null | undefined): string | null {
+  if (agent.effort !== null || agent.effortInherited !== true) return agent.effort;
+  return sessionEffort ? `inherits ${sessionEffort}` : 'inherits the session\'s effort';
 }
 
 /** What the section draws: the head's counts and notes, and the main list and the finished fold. */
@@ -71,7 +80,9 @@ const endOf = (it: HelperItem): number => (it.kind === 'agent' ? it.agent.endedA
 export function helpersView(i: HelpersWordsInput, drawn?: number): HelpersWords | null {
   const items: HelperItem[] = [
     ...i.workflows.map((workflow): HelperItem => ({ kind: 'workflow', id: workflow.id, workflow })),
-    ...i.agents.map((agent): HelperItem => ({ kind: 'agent', id: agent.id, agent, stateWord: AGENT_HELPER_STATE_WORDS[agent.state] })),
+    ...i.agents.map((agent): HelperItem => ({
+      kind: 'agent', id: agent.id, agent: { ...agent, effort: helperEffortWord(agent, i.sessionEffort) }, stateWord: AGENT_HELPER_STATE_WORDS[agent.state],
+    })),
   ];
   if (items.length === 0 && !i.workflowsUnreadable) return null;
   const running = items.filter(isRunning).sort((a, b) => startOf(a) - startOf(b) || (a.id < b.id ? -1 : 1));

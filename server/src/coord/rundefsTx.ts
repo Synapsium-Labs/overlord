@@ -217,9 +217,10 @@ export function queueRunlessNotice(
 
 /** `queueRunlessNotice`'s BODY (landing order wave 5i), extracted so the next-to-land cue can run it inside the landing
  *  transaction that also holds its health update. Same dedupe, same mail; it OPENS NO TRANSACTION (`tx` is not re-entrant),
- *  so each caller holds one around it. */
+ *  so each caller holds one around it. It takes the four members it uses and no more (unattended work U5-2: the unattended
+ *  lane's digest, `unattendedStore.ts#mailUnattendedDigest`, hands it a port that reaches no run writer). */
 export function queueRunlessNoticeTx(
-  coord: WatcherCoordPort,
+  coord: Pick<WatcherCoordPort, 'hasMailWithSubject' | 'insertMail' | 'queueDelivery' | 'setDeliveryEnvelope'>,
   n: { toId: string; kind: MailKind; subject: string; body: string; readonly wake?: 'never' },
 ): StallNoticeQueued {
   if (coord.hasMailWithSubject('operator', null, n.toId, n.subject)) return { queued: false, why: 'duplicate' };

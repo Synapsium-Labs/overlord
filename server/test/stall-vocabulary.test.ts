@@ -13,6 +13,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { REVIEW_DONE_SUBJECT, WAVE_DONE_SUBJECT } from '../../shared/api.js';
 import { STALL_ARMS as L0_ARMS, isStallArm } from '../../shared/stall-watch.js';
+import { UNATTENDED_MAIL_PREFIX } from '../../shared/unattended.js';
 import {
   STALL_ARMS, STALL_CHECK_PREFIX, STALL_HOLDS, STALL_MARKERS, STALL_READ_FAILURES, STALL_REPLY_PREFIX,
   STALL_REPLY_WAITING_PREFIX, STALL_REPORT_PREFIX, STALL_WAIT_PREFIX, STALL_WRITE_MISSES,
@@ -48,6 +49,15 @@ describe('the prefixes are the spec’s spelling', () => {
     expect(STALL_CHECK_PREFIX.startsWith(STALL_REPORT_PREFIX)).toBe(false);
     expect(STALL_REPLY_PREFIX.startsWith(STALL_CHECK_PREFIX)).toBe(false);
     expect(STALL_REPLY_PREFIX.startsWith(STALL_REPORT_PREFIX)).toBe(false);
+  });
+
+  it('the unattended-step lane\'s nudge prefix starts no stall class and none starts it, so its mail is never a stall report (unattended work U5-2, spec §6.3)', () => {
+    expect(UNATTENDED_MAIL_PREFIX).toBe('unattended:');
+    for (const p of [STALL_CHECK_PREFIX, STALL_REPLY_PREFIX, STALL_REPORT_PREFIX, STALL_WAIT_PREFIX]) {
+      expect(UNATTENDED_MAIL_PREFIX.startsWith(p), p).toBe(false);
+      expect(p.startsWith(UNATTENDED_MAIL_PREFIX), p).toBe(false);
+    }
+    expect(stallMailClass({ fromId: 'operator', subject: `${UNATTENDED_MAIL_PREFIX}prog-a:7:1800000000000:r1`, runId: null } as never)).toBeNull();
   });
 });
 

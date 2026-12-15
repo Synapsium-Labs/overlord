@@ -6040,12 +6040,15 @@ export class CoordStore {
   consumeTryAgainUnderKey(i: { readonly consentSeen: string; readonly at: number }): ReturnType<typeof autostart.consumeTryAgainUnderKeyInTx> {
     return tx(this.db, () => autostart.consumeTryAgainUnderKeyInTx(this.db, i));
   }
-  /** The lane's item writes, inside the lane's own transaction (`ledgersStore.ts#raiseItemCheckedInTx`, `#settleItemCheckedInTx`);
-   *  a raise writes its reach in the same transaction when one is given. */
+  /** The lane's item writes, inside the lane's own transaction (`ledgersStore.ts#raiseSubjectItemInTx`, `#settleItemCheckedInTx`);
+   *  a raise writes its reach in the same transaction when one is given, and answers null while its subject cools (D-9770). */
   private laneItemPorts(reach?: outbox.ItemReachOf): autostart.LaneItemPorts {
     return {
-      raise: (input, at) => ledgers.raiseItemCheckedInTx(this.db, input, at, 'ccrc',
-        reach && ((id) => { outbox.reachInTx(this.db, 'item', id, reach({ title: input.title, neededBy: input.neededBy })(id), at); })),
+      raise: (input, at) => {
+        const r = ledgers.raiseSubjectItemInTx(this.db, input, at,
+          reach && ((id) => { outbox.reachInTx(this.db, 'item', id, reach({ title: input.title, neededBy: input.neededBy })(id), at); }));
+        return r.kind === 'cooling' ? null : r.id;
+      },
       settle: (id, note, at) => { ledgers.settleItemCheckedInTx(this.db, id, note, at); },
     };
   }

@@ -892,8 +892,8 @@ export class SessionStream implements FeedSubscriber {
     this.tailer?.stop();
     const t = new TranscriptTailer(this.deps.io, file, fromOffset);
     this.tailer = t;
-    t.on('events', (events, newOffset) => {
-      this.send({ type: 'events', uuid, events, offset: newOffset });
+    t.on('events', (events, wholeLinesEnd) => {
+      this.send({ type: 'events', uuid, events, offset: wholeLinesEnd });
     });
     t.on('helpers', (facts) => { this.helperFacts = [...this.helperFacts, ...facts].slice(-HELPER_FACTS_PENDING_MAX); });
     t.on('rotated', () => { void this.onFileShrunk(); }); // truncation/rewrite — refetch

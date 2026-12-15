@@ -620,6 +620,7 @@ export class SessionHelpers {
       if (c.meta === null) continue;
       metas.set(id, {
         path: 'agent', agentType: c.meta.agentType, description: c.meta.description, model: c.meta.model, effort: c.meta.effort,
+        ...(c.meta.effortInherited === true ? { effortInherited: true as const } : {}),
         finished: c.meta.finished && c.lastWriteKnown, // HELD while its last write is unread (F10c)
         lastWriteAt: c.lastWriteAt, tokens: c.tokens,
       });

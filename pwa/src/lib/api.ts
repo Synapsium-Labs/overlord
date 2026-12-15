@@ -10,7 +10,7 @@ import type { FacePool } from '../../../shared/namePool';
 import type { LandingPauseAnswer, LandingWithdrawAnswer } from '../../../shared/landingLine';
 import type { ArchiveAnswer, CallView, StopAnswer, StopBody, DialogAnswered, DialogTabRequest, DigestAnswer, DigestCorrectAnswer, DigestCorrectBody, InterruptRouteSource, QuestionAnswerBody } from '../../../shared/api';
 import type { GoalsVersion, GoalsView, ItemActBody, ItemView, WaitingView } from '../../../shared/ledgers';
-import type { ProgrammeStateEdge } from '../../../shared/programmeLifecycle';
+import type { ProgrammeStateBody } from '../screens/programmeLifecycleWords';
 import type { AnswerMarkKind, AnswerMarkName, AnswerMarkView } from '../../../shared/answerMarks';
 import type { LinearConnectionView } from '../../../shared/linear';
 import type { DispatchAbandonRequest, DispatchAbandonView } from '../../../shared/dispatch-abandon';
@@ -1490,11 +1490,13 @@ export function createApi(fetchImpl: typeof fetch = (...args) => fetch(...args))
       (await request(`/api/programmes/${encodeURIComponent(slug)}/secrets/${encodeURIComponent(slot)}`, {
         method: 'DELETE', headers: { accept: 'application/json' },
       })).json() as Promise<SecretRemoveAnswer>,
-    /** `POST /api/programmes/:slug/state` (programme lifecycle W2): the operator's Pause or Resume of one programme, with the
-     *  why the door requires. Pause works while sign-in is dark (recorded `flag-off`); Resume takes the account gate's step-up.
-     *  A refusal (`why-required`, `not-paused`, `programme-ended`, `step-up-required`, ...) rejects with an `ApiError` like every
-     *  non-2xx. The programme screen's header calls it; programme lifecycle W6 adds the other edges here, never a second client. */
-    programmeState: (slug: string, body: { readonly edge: Extract<ProgrammeStateEdge, 'pause' | 'resume'>; readonly why: string }) =>
+    /** `POST /api/programmes/:slug/state` (programme lifecycle W2): the operator's Pause, Resume, Reopen or End of one
+     *  programme, with the why the door requires; an End names its outcome and, Abandoned only, `abandonRuns`
+     *  (`ProgrammeStateBody`, matching the route's parser). Pause works while sign-in is dark (recorded `flag-off`); the rest
+     *  take the account gate's step-up. A refusal (`why-required`, `not-paused`, `programme-runs-open`, `programme-ended`,
+     *  `step-up-required`, ...) rejects with an `ApiError` like every non-2xx. The programme screen's header calls it; W6 adds
+     *  Repair here, never a second client. */
+    programmeState: (slug: string, body: ProgrammeStateBody) =>
       postJson<{ readonly ok: true; readonly slug: string; readonly state: string; readonly changed: boolean }>(
         `/api/programmes/${encodeURIComponent(slug)}/state`, body),
     /** `POST /api/programmes/:slug/coordinator` (programme lifecycle W2, the hand-over): the operator hands one programme to a

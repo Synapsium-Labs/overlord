@@ -165,6 +165,7 @@ describe('the store: three states per group, default shadow', () => {
     // 166 (Flows columns, index and row), 165 (work_state_entries; its row goes with lane_arm_settings), then 163
     // (its row goes with lane_arm_settings too), then 162.
     fresh.exec('DROP TABLE flow_hidden_templates;');
+    fresh.exec('DROP INDEX operator_items_subject; ALTER TABLE operator_items DROP COLUMN subject;'); // 181, a server item's subject (D-9770)
     fresh.exec('DROP TABLE flow_pin_moves;');
     fresh.exec('DROP TABLE admission_wake_mail;');
     fresh.exec('DROP INDEX mail_runless_by_subject'); // 177, the coordinator-kickoff read's index (D-9772)
