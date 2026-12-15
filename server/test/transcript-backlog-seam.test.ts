@@ -3,9 +3,9 @@
 import { appendFileSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { readBacklog } from '../src/transcript/tail.js';
+import { readBacklog, TranscriptTailer } from '../src/transcript/tail.js';
 import { parseTranscriptLine } from '../src/transcript/parse.js';
-import { localIO } from '../src/io.js';
+import { localIO, type FleetIO } from '../src/io.js';
 import { READ_FROM_MAX_BYTES } from '../../shared/agent-protocol.js';
 import type { ChatEvent } from '../../shared/api.js';
 import { mkTmp } from './tmpHelpers.js';
@@ -94,5 +94,138 @@ describe('the backlog seam: a record start', () => {
     expect(Buffer.from(head + userLine('mb', text)).indexOf(Buffer.from(word))).toBe(READ_FROM_MAX_BYTES - 1);
     const b = await readBacklog(localIO, file, 50);
     expect(b.events.map(textOf)).toEqual(['p', text, 'three']);
+  });
+});
+
+// The decoded fallback (a byte read the adapter could not answer: an older agent, or a short read) frames records the way the
+// byte path does: a record is a line that ends in a newline the read returned, and the offset is held at the end of the last
+// whole one. These cases reach it with a byte reader that answers `unreadable`, as an older agent's does.
+const decodedIO: FleetIO = { ...localIO, readFileFromBytesMeasured: async () => ({ ok: false, reason: 'unreadable' }) };
+
+/** The next `events` frame of a tailer, or a rejection after `timeoutMs`. */
+const onceEvents = (t: TranscriptTailer, timeoutMs = 3000): Promise<{ events: ChatEvent[]; offset: number }> =>
+  new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error('timeout waiting for events')), timeoutMs);
+    t.once('events', (events, offset) => { clearTimeout(timer); resolve({ events, offset }); });
+  });
+
+/** Start a tailer at `offset` over the real adapter, read the first frame it delivers, and stop it. */
+async function firstFrameFrom(file: string, offset: number): Promise<{ events: ChatEvent[]; offset: number }> {
+  const t = new TranscriptTailer(localIO, file, offset);
+  const frame = onceEvents(t);
+  t.start();
+  try { return await frame; } finally { t.stop(); }
+}
+
+describe('the backlog seam: the decoded fallback holds the offset at the end of the last whole line', () => {
+  it('a writer mid-append: the offset is the end of the last whole line, the fragment gives no event, and a tailer there delivers the record whole', async () => {
+    const file = tmpFile();
+    const whole = userLine('u1', 'one') + userLine('u2', 'two');
+    const record = userLine('u3', 'three');
+    writeFileSync(file, whole + record.slice(0, 30));
+    const b = await readBacklog(decodedIO, file, 50);
+    expect(b.events.map(textOf)).toEqual(['one', 'two']);
+    expect(b.offset).toBe(Buffer.byteLength(whole));
+    expect(b.measured).toBe(true);
+    appendFileSync(file, record.slice(30));
+    const frame = await firstFrameFrom(file, b.offset);
+    expect(frame.events.map(textOf)).toEqual(['three']);
+    expect(frame.offset).toBe(statSync(file).size);
+  });
+
+  it('a last line that is complete JSON lacking only its newline is not parsed, and is delivered once, when the newline lands', async () => {
+    const file = tmpFile();
+    const whole = userLine('u1', 'one');
+    writeFileSync(file, whole + userLine('u2', 'two').trimEnd());
+    const b = await readBacklog(decodedIO, file, 50);
+    expect(b.events.map(textOf)).toEqual(['one']);
+    expect(b.offset).toBe(Buffer.byteLength(whole));
+    appendFileSync(file, '\n');
+    const frame = await firstFrameFrom(file, b.offset);
+    expect(frame.events.map(textOf)).toEqual(['two']);
+  });
+
+  it.each([
+    ['a 3-byte CJK character cut one byte in', '日本語'],
+    ['a 4-byte emoji cut one byte in', '\u{1F600}\u{1F600}'],
+  ] as const)('the fragment ends partway through a multi-byte character (%s): the offset is still the exact end of the last whole line', async (_name, word) => {
+    const file = tmpFile();
+    const whole = userLine('u1', 'one');
+    const record = Buffer.from(userLine('u2', word));
+    const cutAt = record.indexOf(Buffer.from(word)) + 1;
+    writeFileSync(file, Buffer.concat([Buffer.from(whole), record.subarray(0, cutAt)]));
+    const b = await readBacklog(decodedIO, file, 50);
+    expect(b.events.map(textOf)).toEqual(['one']);
+    expect(b.offset).toBe(Buffer.byteLength(whole));
+    appendFileSync(file, record.subarray(cutAt));
+    const frame = await firstFrameFrom(file, b.offset);
+    expect(frame.events.map(textOf)).toEqual([word]);
+  });
+
+  /** A file of `window` bytes plus, whose last window starts one byte into a 3-byte character (its two continuation bytes
+   *  are the window's first two bytes): a filler record whose character straddles the window start, then `whole` (complete
+   *  lines) and `fragment` (an unterminated last line, as bytes). */
+  function straddlingFile(whole: string, fragment: Buffer): { file: string; size: number; wholeEnd: number } {
+    const window = 4 * READ_FROM_MAX_BYTES;
+    const tail = Buffer.concat([Buffer.from(whole), fragment]);
+    const suffix = '"}}\n';
+    // The lead byte of the character sits at (size - window - 1): len(filler after the character) + len(tail) = window - 2.
+    const fill = window - 2 - tail.length - suffix.length;
+    const head = userLine('big', `${'x'.repeat(100)}日${'y'.repeat(fill)}`);
+    const buf = Buffer.concat([Buffer.from(head), tail]);
+    const start = buf.length - window;
+    expect(buf[start - 1]).toBe(0xe6);
+    expect(buf[start]! & 0xc0).toBe(0x80);
+    const file = tmpFile();
+    writeFileSync(file, buf);
+    return { file, size: buf.length, wholeEnd: buf.length - fragment.length };
+  }
+
+  it('a read that begins mid-character with a whole-ASCII tail: the offset is exact (counted from the end)', async () => {
+    const whole = userLine('u1', 'one') + userLine('u2', 'two');
+    const fragment = Buffer.from(userLine('u3', 'three').slice(0, 30));
+    const { file, wholeEnd } = straddlingFile(whole, fragment);
+    const b = await readBacklog(decodedIO, file, 50);
+    expect(b.events.map(textOf)).toEqual(['one', 'two']);
+    expect(b.cut?.startsWith('��')).toBe(true);
+    expect(b.offset).toBe(wholeEnd);
+  });
+
+  it('both edges broken: the offset is the smaller of the two counts, at most 2 bytes before the true end and never after it', async () => {
+    const whole = userLine('u1', 'one');
+    const record = Buffer.from(userLine('u2', '日本語'));
+    const fragment = record.subarray(0, record.indexOf(Buffer.from('日')) + 1);
+    const { file, wholeEnd } = straddlingFile(whole, fragment);
+    const b = await readBacklog(decodedIO, file, 50);
+    expect(b.events.map(textOf)).toEqual(['one']);
+    // Counted from the head, the two lone continuation bytes decode to two U+FFFD (6 bytes for 2): 4 too many. Counted from
+    // the end, the one lead byte of the cut character decodes to one U+FFFD (3 bytes for 1): 2 too few. The rule takes the
+    // smaller, so the offset lands 2 bytes before the true end, on `}\n`, a fragment that parses to nothing.
+    expect(b.offset).toBe(wholeEnd - 2);
+  });
+
+  it('no newline at all after a non-zero start: the read lies inside one record and the offset stays the size', async () => {
+    const file = tmpFile();
+    writeFileSync(file, userLine('big', 'z'.repeat(4 * READ_FROM_MAX_BYTES + 100)).trimEnd());
+    const size = statSync(file).size;
+    const b = await readBacklog(decodedIO, file, 50);
+    expect(b.events).toEqual([]);
+    expect(b.offset).toBe(size);
+  });
+
+  it('a file that is one unterminated line, read decoded, answers no event at offset 0', async () => {
+    const file = tmpFile();
+    writeFileSync(file, userLine('u1', 'one').trimEnd());
+    const b = await readBacklog(decodedIO, file, 50);
+    expect(b.events).toEqual([]);
+    expect(b.offset).toBe(0);
+  });
+
+  it('characterization: a file that ends in a newline answers its size, as main\'s read did', async () => {
+    const file = tmpFile();
+    writeFileSync(file, userLine('u1', 'one') + userLine('u2', 'two'));
+    const b = await readBacklog(decodedIO, file, 50);
+    expect(b.events.map(textOf)).toEqual(['one', 'two']);
+    expect(b.offset).toBe(statSync(file).size);
   });
 });
