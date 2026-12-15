@@ -185,6 +185,12 @@ export const EXPORT_MARGIN_DAYS = 30;
 // names EXPORT_DIR: a const read before its declaration is a TDZ error at load.
 export const EXPORT_DIR = 'export';
 export const EXPORT_SEGMENT_MAX_BYTES = 256 * 1024 * 1024;
+/** A segment's bound in memberships, one per copy of each row it carries (D-9739). A row of a
+ *  transcript kept in many lane homes has one membership per home, and the pass writes every one, so a segment of such rows can
+ *  hold far more than its bytes suggest: one transcript kept in 141 homes put 12.4 million memberships into a 256 MiB segment,
+ *  and the pass ran past the sweep unit's 10-minute deadline every tick (measured on a fleet, 2026-12-15). About two minutes of
+ *  membership writes there; the pass's first row is taken whatever its copies (planSegment), so every pass still moves. */
+export const EXPORT_SEGMENT_MAX_MEMBERSHIPS = 2_000_000;
 export const EXPORT_PASS_INTERVAL_MS = 60 * 60 * 1000;
 export const EXPORT_SEGMENT_FORMAT = 1;
 /** SQLite's database header, the first 100 bytes of every database file: store.mjs segmentFileFacts reads this much of a
@@ -11218,13 +11224,14 @@ function dueSinceMs(candidate, homeRetentionDays, reducer) {
  *  call's first row must fit too. The due rows left behind are counted, with the earliest time any of them fell
  *  due. planExport's per-BLOB rule stays the census's; both ask the same reducer with the same default, so the pass
  *  and the census read one clock (RD1), and a rule is still one reducer and no signature (rev 3.2 review, FE13). */
-export function planSegment({ nowMs, homeRetentionDays, rows, boundBytes, reducer = EXPORT_REDUCERS.perCopy, takenBefore = false }) {
+export function planSegment({ nowMs, homeRetentionDays, rows, boundBytes, boundMemberships = Infinity, reducer = EXPORT_REDUCERS.perCopy, takenBefore = false }) {
   const take = [];
   const carry = [];
   const stubs = [];
   const carried = new Set();
   const stubbed = new Set();
   let bytes = 0;
+  let members = 0;   // the taken rows' memberships (D-9739): a row that names none counts none
   let leftDue = 0;
   let oldestLeftDueSinceMs = null;
   let full = false;
@@ -11235,7 +11242,8 @@ export function planSegment({ nowMs, homeRetentionDays, rows, boundBytes, reduce
     for (const b of row.blobs) if (!b.exported && !b.pruned && !carried.has(b.key)) fresh.set(b.key, b);
     let add = EXPORT_ROW_META_BYTES;
     for (const b of fresh.values()) add += b.zBytes;
-    if (full || ((take.length > 0 || takenBefore) && bytes + add > boundBytes)) {
+    const m = Number.isSafeInteger(row.memberships) && row.memberships > 0 ? row.memberships : 0;
+    if (full || ((take.length > 0 || takenBefore) && (bytes + add > boundBytes || members + m > boundMemberships))) {
       full = true;
       leftDue += 1;
       const since = dueSinceMs(row, homeRetentionDays, reducer);
@@ -11248,6 +11256,7 @@ export function planSegment({ nowMs, homeRetentionDays, rows, boundBytes, reduce
       carry.push(b.key);
     }
     bytes += add;
+    members += m;
     for (const b of row.blobs) {
       if (b.pruned && !b.exported && !stubbed.has(b.key)) {
         stubbed.add(b.key);

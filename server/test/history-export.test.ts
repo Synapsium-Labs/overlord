@@ -328,6 +328,19 @@ describe('the export pass, in-process (W1-B4 Task 5; spec §9.15 "What is due", 
     }
   }, 120_000);
 
+  it('the membership bound: a segment takes rows only while their copies fit, the first row always; the rest stay due and the next pass takes them (a transcript kept in 141 lane homes once wrote 12 million memberships into one segment and ran the unit past its deadline; D-9739)', async () => {
+    const rows = [row(1, 'one', 2 * DAY), row(2, 'two', DAY)];
+    const { box, ids } = ingestedBox('ccrc-history-export-mbound-', rows, { plant: (b) => { plantTranscript(b, 'claude-b', SLUG, U, rows); } });
+    for (const t of q(box, 'SELECT DISTINCT p.path FROM file_paths p')) fs.rmSync(String(t['path']));   // every copy gone: both rows are due
+    const bounded = { deps: { exportMaxMemberships: 2 } };   // one row's two copies
+    const first = await onStore(box, (db) => SW.exportPass(db, exportCtx(box, ids, () => Date.now(), bounded)));
+    expect(first, 'one row: its two copies fill the bound, and the second row is left due').toMatchObject({ state: 'written', rows: 1, complete: false });
+    expect(segmentRows(path.join(exportDirOf(box), first.segment!), 'memberships')).toHaveLength(2);
+    const second = await onStore(box, (db) => SW.exportPass(db, exportCtx(box, ids, () => Date.now(), bounded)));
+    expect(second, 'the next pass takes the row the bound left').toMatchObject({ state: 'written', rows: 1, complete: true });
+    expect(Object.values(marks(box)).every((m) => m !== null), 'both rows are exported, over two segments').toBe(true);
+  }, 120_000);
+
   it('per copy: a transcript whose every holding file is gone has its rows taken whatever their own time, though the ts prefilter (the shortest home\'s horizon) would pass over them: that text may already be the store\'s only copy', async () => {
     const { box, transcript, ids } = ingestedBox('ccrc-history-export-gone-', [row(1, 'one', 2 * DAY), row(2, 'two', DAY)]);
     const r0 = await onStore(box, (db) => {
@@ -727,7 +740,12 @@ describe('crash and collision safety (W1-B4 Task 7; spec §9.15 "Write", "Mark",
     expect(r.signal, `${r.stdout}\n${r.stderr}`).toBe('SIGKILL');
     expect(segmentsOf(box), 'a kill mid-write left more than its temp').toEqual([`.${name}.tmp`]);
     expect(marked(box)).toBe(0);
+    // D-9739: five minutes on, the killed pass counts as an attempt (its running mark was left behind),
+    // so that step waits its interval with the temp still there; the pass an hour after the kill removes it and goes on.
     passAt(box, 70);
+    expect(segmentsOf(box), 'the step after a kill waits its interval').toEqual([`.${name}.tmp`]);
+    expect(counters(box)['export_pass_killed'], 'and counts the killed pass once').toBe(1);
+    passAt(box, 126);
     expect(segmentsOf(box), 'the stale temp outlived the next pass').toEqual([name]);
     expect(marks(box)).toEqual({ [rid(1)]: name, [rid(2)]: name });
   }, 300_000);
@@ -739,7 +757,11 @@ describe('crash and collision safety (W1-B4 Task 7; spec §9.15 "Write", "Mark",
     expect(r.signal, `${r.stdout}\n${r.stderr}`).toBe('SIGKILL');
     expect(segmentsOf(box)).toEqual([`.${name}.tmp`]);
     expect(marked(box), 'rows were marked with no segment to hold them').toBe(0);
+    // D-9739: five minutes on, the killed pass counts as an attempt (its running mark was left behind),
+    // so that step waits its interval with the temp still there; the pass an hour after the kill removes it and goes on.
     passAt(box, 70);
+    expect(segmentsOf(box), 'the step after a kill waits its interval').toEqual([`.${name}.tmp`]);
+    passAt(box, 126);
     expect(segmentsOf(box)).toEqual([name]);
     expect(marks(box)).toEqual({ [rid(1)]: name, [rid(2)]: name });
   }, 300_000);
@@ -752,7 +774,11 @@ describe('crash and collision safety (W1-B4 Task 7; spec §9.15 "Write", "Mark",
     expect(r.signal, `${r.stdout}\n${r.stderr}`).toBe('SIGKILL');
     expect(segmentsOf(box), 'the link happened and the temp is still there').toEqual([`.${s1}.tmp`, s1]);
     expect(marked(box)).toBe(0);
+    // D-9739: five minutes on, the killed pass counts as an attempt (its running mark was left behind),
+    // so that step waits its interval with the temp still there; the pass an hour after the kill removes it and goes on.
     passAt(box, 70);
+    expect(segmentsOf(box), 'the step after a kill waits its interval').toEqual([`.${s1}.tmp`, s1]);
+    passAt(box, 126);
     expect(segmentsOf(box)).toEqual([s1, s2]);
     expect(marks(box)).toEqual({ [rid(1)]: s2, [rid(2)]: s2 });
     expect(metaOf(box, 'export_seq')).toBe('2');
@@ -869,7 +895,11 @@ describe('crash and collision safety (W1-B4 Task 7; spec §9.15 "Write", "Mark",
     const r = driverAt(box, 65, { preloads: FAULTS, env: { HISTORY_TEST_KILL_SQL: 'INTO families' } });
     expect(r.signal, `${r.stdout}\n${r.stderr}`).toBe('SIGKILL');
     expect(segmentsOf(box)).toEqual([`.${name}.tmp`]);
+    // D-9739: five minutes on, the killed pass counts as an attempt (its running mark was left behind),
+    // so that step waits its interval with the temp still there; the pass an hour after the kill removes it and goes on.
     passAt(box, 70, { env: { HISTORY_TEST_STATFS_EXPORT: `1000:${10 * GIB}` } });
+    expect(segmentsOf(box), 'the step after a kill waits its interval, before any preflight').toEqual([`.${name}.tmp`]);
+    passAt(box, 126, { env: { HISTORY_TEST_STATFS_EXPORT: `1000:${10 * GIB}` } });
     expect(counters(box)['export_paused_low_disk'], 'the follow-up pass must be paused for room').toBe(1);
     expect(segmentsOf(box), 'the paused pass kept a dead segment\'s temp on the filesystem it measured').toEqual([]);
   }, 300_000);
@@ -2272,6 +2302,29 @@ describe('the selection reaches the due rows within its budget (W1-B4 whole-bran
   // it selected anything, and it recorded its attempt and said so like the two holds above, so the next step waited its interval
   // instead of re-running the bind-check read, the mkdir, the temp sweep and the statfs every tick, silently (D-5394). The pass now
   // runs on its own slice (D-6974), so through the step only a zero floor (the exportSliceFloor seam) over a spent run reaches this hold.
+  it('a pass killed mid-way (its running mark left behind, as the unit deadline leaves it) counts as an attempt: the next step records it, says so once and waits its interval, never re-running the pass at once (D-9739)', async () => {
+    const { box, ids } = ingestedBox('ccrc-history-export-killed-', [row(1, 'one', 2 * DAY), row(2, 'two', DAY)]);
+    const T = Date.now() + 2 * HOUR;   // past the store's first hour: the cadence would run a pass here
+    await onStore(box, (db) => { setMeta(db, 'export_pass_running_ms', String(T - 5 * MIN)); });
+    const err = vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+    let r: PassResult | null;
+    let lines: string[];
+    try {
+      r = await onStore(box, (db) => SW.exportStep(db, exportCtx(box, ids, () => T, { deps: { statfs: roomy } })));
+      lines = err.mock.calls.map((c) => String(c[0])).filter((l) => l.startsWith('history-sweep:'));
+    } finally {
+      err.mockRestore();
+    }
+    expect(r, 'the step waits: the killed pass was an attempt five minutes ago').toBeNull();
+    expect(metaOf(box, 'export_attempt_ms'), 'its start is the attempt clock').toBe(String(T - 5 * MIN));
+    expect(metaOf(box, 'export_pass_running_ms'), 'the mark is spent').toBeNull();
+    expect(lines.filter((l) => l.includes('did not finish')), 'one line naming the pass that did not finish').toHaveLength(1);
+    // CONTROL: an hour after the attempt the pass runs, and a pass that returns leaves no running mark behind.
+    const next = await onStore(box, (db) => SW.exportStep(db, exportCtx(box, ids, () => T + HOUR, { deps: { statfs: roomy } })));
+    expect(next, 'an hour on, the pass runs').not.toBeNull();
+    expect(metaOf(box, 'export_pass_running_ms'), 'a pass that returned clears its mark').toBeNull();
+  }, 120_000);
+
   for (const spent of ['bytes', 'clock'] as const) {
     it(`(c) an export step whose slice starts spent (a zero floor over a spent run: ${spent}) records its attempt and says so once, so the next step waits its interval; a step with a budget that lasts then writes the rows and clears the record`, async () => {
       const { box, ids } = ingestedBox(`ccrc-history-export-held-early-${spent}-`, [row(1, 'one', 2 * DAY), row(2, 'two', DAY)]);

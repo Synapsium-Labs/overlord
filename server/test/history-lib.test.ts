@@ -9448,6 +9448,22 @@ describe('W1-B4: planSegment, the row-level due rule and what a segment carries 
     expect(libCarry.planSegment({ nowMs: NOW, homeRetentionDays: homes, rows: big, boundBytes: 1 }).take, 'the pass\'s first row still travels')
       .toEqual(['e-x']);
   });
+  it('the membership bound: a row counts its copies (memberships) against boundMemberships beside its bytes; rows are taken in order while both fit, the first row of the pass whatever its copies, and the rest are left due (D-9739)', () => {
+    const many = (key: string, ageDays: number): libCarry.SegmentCandidate => ({ ...row(key, ageDays, [blob(`b-${key}`, 1)]), memberships: 141 });
+    const rows = [many('e-1', 170), many('e-2', 165), many('e-3', 160)];
+    const r = libCarry.planSegment({ nowMs: NOW, homeRetentionDays: homes, rows, boundBytes: 1_000_000, boundMemberships: 300 });
+    expect(r.take, 'two rows of 141 copies fit 300; the third would pass it').toEqual(['e-1', 'e-2']);
+    expect(r.leftDue).toBe(1);
+    expect(libCarry.planSegment({ nowMs: NOW, homeRetentionDays: homes, rows, boundBytes: 1_000_000, boundMemberships: 10 }).take,
+      'the pass\'s first row travels whatever its copies, so every pass moves the export forward').toEqual(['e-1']);
+    expect(libCarry.planSegment({ nowMs: NOW, homeRetentionDays: homes, rows, boundBytes: 1_000_000, boundMemberships: 10, takenBefore: true }).take,
+      'a later page is held to what is left').toEqual([]);
+    expect(libCarry.planSegment({ nowMs: NOW, homeRetentionDays: homes, rows, boundBytes: 1_000_000 }).take, 'CONTROL: no membership bound, the bytes alone decide')
+      .toEqual(['e-1', 'e-2', 'e-3']);
+    expect(libCarry.planSegment({ nowMs: NOW, homeRetentionDays: homes, rows: [row('e-a', 170, [blob('b-a', 1)]), row('e-b', 165, [blob('b-b', 1)])], boundBytes: 1_000_000, boundMemberships: 0, takenBefore: false }).take,
+      'a row that names no memberships counts none').toEqual(['e-a', 'e-b']);
+    expect(libCarry.EXPORT_SEGMENT_MAX_MEMBERSHIPS, 'the segment bound: about two minutes of membership writes, measured on a fleet').toBe(2_000_000);
+  });
   it('each taken row counts EXPORT_ROW_META_BYTES beside its new blob bytes: rows that bring no new bytes (a stub, an exported blob) still fill a segment, so its row count is bounded', () => {
     expect(M).toBe(1536);
     const done = blob('b-done', 500, { exported: true });
