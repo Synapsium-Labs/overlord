@@ -631,13 +631,13 @@ describe('Move to vN on the Flows page (Kit wave 17)', () => {
   };
   const serve = (over: (c: Call) => { status?: number; body: unknown } | undefined, programmes: object[] = [row('programme-a', 1), row('programme-b', 3)]): Call[] =>
     stubServer((c) => over(c) ?? (c.url.endsWith('/programmes') ? { body: { programmes } } : { body: twoVersions() }));
-  const offer = async (): Promise<void> => { fireEvent.click(await screen.findByRole('button', { name: 'Move to v3' })); };
+  const offer = async (): Promise<void> => { fireEvent.click(await screen.findByRole('button', { name: /^Move to v3/ })); };
 
   it('offers the move on a row older than the newest version only', async () => {
     serve(() => undefined);
     render(<FlowsScreen openId={4} />);
     await screen.findByText('Title programme-a');
-    expect(screen.getAllByRole('button', { name: 'Move to v3' })).toHaveLength(1);
+    expect(screen.getAllByRole('button', { name: /^Move to v3/ })).toHaveLength(1);
   });
 
   it('previews with { from, to } alone, and lists the changed prompts, the removed steps and where it lands', async () => {
@@ -648,6 +648,11 @@ describe('Move to vN on the Flows page (Kit wave 17)', () => {
     expect(screen.getByText('It lands on Build it, the step it is at now.')).toBeInTheDocument();
     expect(screen.getByText('Old words')).toBeInTheDocument();
     expect(screen.getByText('New words')).toBeInTheDocument();
+    // Which is which: each prompt carries its label, and its name says which step it is.
+    expect(screen.getByText('Before')).toBeInTheDocument();
+    expect(screen.getByText('After')).toBeInTheDocument();
+    expect(screen.getByLabelText('Before: Build it')).toHaveTextContent('Old words');
+    expect(screen.getByLabelText('After: Build it')).toHaveTextContent('New words');
     expect(screen.getByText('Old step')).toBeInTheDocument();
     const sent = calls.find((c) => c.url === MOVE)!;
     expect(sent.method).toBe('POST');
@@ -663,9 +668,9 @@ describe('Move to vN on the Flows page (Kit wave 17)', () => {
     await offer();
     const pick = await screen.findByRole('combobox', { name: 'Step it lands on' });
     expect(within(pick).getAllByRole('option').map((o) => o.textContent)).toEqual(['Pick a step', 'Verify it', 'Merge it']);
-    expect(screen.getByRole('button', { name: 'Confirm the move' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: /^Confirm the move/ })).toBeDisabled();
     fireEvent.change(pick, { target: { value: 'merge' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Confirm the move' }));
+    fireEvent.click(screen.getByRole('button', { name: /^Confirm the move/ }));
     await waitFor(() => expect(calls.some((c) => (c.body as { apply?: boolean } | undefined)?.apply === true)).toBe(true));
     expect(calls.find((c) => (c.body as { apply?: boolean } | undefined)?.apply === true)!.body)
       .toEqual({ from: 1, to: 3, current: 'build', block: 'merge', apply: true });
@@ -682,12 +687,12 @@ describe('Move to vN on the Flows page (Kit wave 17)', () => {
     });
     render(<FlowsScreen openId={4} stepUpDeps={{ client: stepClient() }} />);
     await offer();
-    fireEvent.click(await screen.findByRole('button', { name: 'Confirm the move' }));
+    fireEvent.click(await screen.findByRole('button', { name: /^Confirm the move/ }));
     expect(await screen.findByText('Moved from v1 to v3, at build')).toBeInTheDocument();
     expect(calls.find((c) => (c.body as { apply?: boolean } | undefined)?.apply === true)!.body)
       .toEqual({ from: 1, to: 3, current: 'build', block: null, apply: true });
     expect(screen.queryByText('Old words')).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Move to v3' })).toBeNull();
+    expect(screen.queryByRole('button', { name: /^Move to v3/ })).toBeNull();
   });
 
   it('an apply refused step-up-required shows the editor\'s step, and pressed again after it, moves', async () => {
@@ -701,14 +706,14 @@ describe('Move to vN on the Flows page (Kit wave 17)', () => {
     });
     render(<FlowsScreen openId={4} stepUpDeps={{ client: stepClient() }} />);
     await offer();
-    fireEvent.click(await screen.findByRole('button', { name: 'Confirm the move' }));
+    fireEvent.click(await screen.findByRole('button', { name: /^Confirm the move/ }));
     expect(await screen.findByText("Changing this flow needs a fresh check that it's you.")).toBeInTheDocument();
     expect(screen.getByText("Nothing changed yet. Confirm it's you, then press Confirm the move again.")).toBeInTheDocument();
     fireEvent.change(await screen.findByLabelText('Passphrase'), { target: { value: 'pass' } });
     fireEvent.click(screen.getByRole('button', { name: 'Confirm with passphrase' }));
     await waitFor(() => expect(screen.queryByLabelText('Passphrase')).toBeNull());
     expect(applies).toBe(1);
-    fireEvent.click(screen.getByRole('button', { name: 'Confirm the move' }));
+    fireEvent.click(screen.getByRole('button', { name: /^Confirm the move/ }));
     await waitFor(() => expect(applies).toBe(2));
     expect(calls.filter((c) => c.url === MOVE)).toHaveLength(3);
   });
@@ -719,7 +724,7 @@ describe('Move to vN on the Flows page (Kit wave 17)', () => {
         : { body: { ok: true, preview: mapsPreview } }));
     render(<FlowsScreen openId={4} stepUpDeps={{ client: stepClient() }} />);
     await offer();
-    fireEvent.click(await screen.findByRole('button', { name: 'Confirm the move' }));
+    fireEvent.click(await screen.findByRole('button', { name: /^Confirm the move/ }));
     expect(await screen.findByText('Not moved: conflict: the programme moved since the preview')).toBeInTheDocument();
     expect(screen.getByText('Old words')).toBeInTheDocument();
   });
@@ -729,7 +734,19 @@ describe('Move to vN on the Flows page (Kit wave 17)', () => {
     render(<FlowsScreen openId={4} />);
     await offer();
     expect(await screen.findByText('Not previewed: conflict: a gate item is open')).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Confirm the move' })).toBeNull();
+    expect(screen.queryByRole('button', { name: /^Confirm the move/ })).toBeNull();
+  });
+
+  it('with two older rows, each offer, confirm and cancel is named by its own programme', async () => {
+    serve((c) => (c.url.endsWith('/move') ? { body: { ok: true, preview: mapsPreview } } : undefined),
+      [row('programme-a', 1), row('programme-c', 1)]);
+    render(<FlowsScreen openId={4} />);
+    const second = await screen.findByRole('button', { name: 'Move to v3, Title programme-c' });
+    expect(screen.getByRole('button', { name: 'Move to v3, Title programme-a' })).toBeInTheDocument();
+    fireEvent.click(second);
+    expect(await screen.findByRole('button', { name: 'Confirm the move, Title programme-c' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Cancel the move, Title programme-c' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Confirm the move, Title programme-a/ })).toBeNull();
   });
 
   it('a moved row shows its history, oldest first, and a null step says where its runs place it', async () => {

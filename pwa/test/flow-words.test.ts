@@ -3,7 +3,8 @@ import { describe, expect, it } from 'vitest';
 import { ApiError } from '../src/lib/apiError';
 import { refusalText } from '../src/lib/refusalWords';
 import {
-  FLOW_MOVE_NO_CHANGED, FLOW_MOVE_NO_REMOVED, flowMoveCurrentWords, flowMoveHistoryWords, flowMoveLandingWords, flowMoveOfferWord,
+  FLOW_MOVE_AFTER, FLOW_MOVE_BEFORE, FLOW_MOVE_CANCEL, FLOW_MOVE_CLOSE, FLOW_MOVE_LOADING, flowMoveCancelName, flowMoveCloseName,
+  flowMoveConfirmName, flowMoveNotMoved, flowMoveNotPreviewed, flowMoveOfferName, FLOW_MOVE_NO_CHANGED, FLOW_MOVE_NO_REMOVED, flowMoveCurrentWords, flowMoveHistoryWords, flowMoveLandingWords, flowMoveOfferWord,
   FLOW_GATE_TEXT, FLOW_SUPERSEDED_KEPT_NOTE, FLOW_SUPERSEDED_NOTE, flowEntryWords, flowPriorWords, flowStepNote, flowWouldWords, flowSupersededUnreadNote,
   stepButtonName,
 } from '../src/flows/flowWords';
@@ -115,6 +116,15 @@ describe('the move to a newer version in words', () => {
   it('says the empty lists', () => {
     expect(FLOW_MOVE_NO_CHANGED).toBe('No step has a changed prompt.');
     expect(FLOW_MOVE_NO_REMOVED).toBe('No step is removed.');
+  });
+  it('says the refusal prefixes, the labels and the programme-named button names', () => {
+    expect(flowMoveNotPreviewed('conflict: x')).toBe('Not previewed: conflict: x');
+    expect(flowMoveNotMoved('conflict: x')).toBe('Not moved: conflict: x');
+    expect([FLOW_MOVE_LOADING, FLOW_MOVE_CLOSE, FLOW_MOVE_CANCEL, FLOW_MOVE_BEFORE, FLOW_MOVE_AFTER]).toEqual(['Loading…', 'Close', 'Cancel', 'Before', 'After']);
+    expect(flowMoveOfferName(3, 'Programme A')).toBe('Move to v3, Programme A');
+    expect(flowMoveConfirmName('Programme A')).toBe('Confirm the move, Programme A');
+    expect(flowMoveCancelName('Programme A')).toBe('Cancel the move, Programme A');
+    expect(flowMoveCloseName('Programme A')).toBe('Close the preview, Programme A');
   });
   it('says one move of the history, and when the operator picked the step', () => {
     const m = { from: 1, to: 3, fromBlock: 'build', toBlock: 'verify', picked: false, at: 1 };

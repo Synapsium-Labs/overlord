@@ -93,6 +93,20 @@ export const FLOW_MOVE_PICK_LABEL = 'Step it lands on';
 export const FLOW_MOVE_PICK_NONE = 'Pick a step';
 export const FLOW_MOVE_CONFIRM = 'Confirm the move';
 
+export const FLOW_MOVE_LOADING = 'Loading…';
+export const FLOW_MOVE_CLOSE = 'Close';
+export const FLOW_MOVE_CANCEL = 'Cancel';
+export const FLOW_MOVE_BEFORE = 'Before';
+export const FLOW_MOVE_AFTER = 'After';
+/** A refused preview or apply, said after its prefix with the server's detail. */
+export const flowMoveNotPreviewed = (why: string): string => `Not previewed: ${why}`;
+export const flowMoveNotMoved = (why: string): string => `Not moved: ${why}`;
+/** The accessible names that tell each older row's move apart: the programme's title is in every one. */
+export const flowMoveOfferName = (newest: number, title: string): string => `${flowMoveOfferWord(newest)}, ${title}`;
+export const flowMoveConfirmName = (title: string): string => `${FLOW_MOVE_CONFIRM}, ${title}`;
+export const flowMoveCancelName = (title: string): string => `${FLOW_MOVE_CANCEL} the move, ${title}`;
+export const flowMoveCloseName = (title: string): string => `${FLOW_MOVE_CLOSE} the preview, ${title}`;
+
 export const FLOW_MOVE_NO_CHANGED = 'No step has a changed prompt.';
 export const FLOW_MOVE_NO_REMOVED = 'No step is removed.';
 

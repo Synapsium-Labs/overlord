@@ -22,7 +22,8 @@ import { ApiError } from '../lib/apiError';
 import { navigate } from '../lib/router';
 import { FlowDiagram } from './FlowDiagram';
 import {
-  FLOW_GATE_TEXT, FLOW_MOVE_CONFIRM, FLOW_MOVE_NO_CHANGED, FLOW_MOVE_NO_REMOVED, FLOW_MOVE_PICK_LABEL, FLOW_MOVE_PICK_NONE,
+  FLOW_GATE_TEXT, FLOW_MOVE_AFTER, FLOW_MOVE_BEFORE, FLOW_MOVE_CANCEL, FLOW_MOVE_CLOSE, FLOW_MOVE_LOADING, flowMoveCancelName,
+  flowMoveCloseName, flowMoveConfirmName, flowMoveNotMoved, flowMoveNotPreviewed, flowMoveOfferName, FLOW_MOVE_CONFIRM, FLOW_MOVE_NO_CHANGED, FLOW_MOVE_NO_REMOVED, FLOW_MOVE_PICK_LABEL, FLOW_MOVE_PICK_NONE,
   FLOW_PUBLISH_REREAD_TEXT, FLOW_SUPERSEDED_KEPT_NOTE, flowMoveCurrentWords, flowMoveHistoryWords, flowMoveLandingWords, flowMoveOfferWord, flowEntryWords, flowPriorWords, flowStepNote, flowWouldWords, flowSupersededUnreadNote,
 } from './flowWords';
 import './flows.css';
@@ -530,7 +531,7 @@ function ProgrammeMove(p: {
   const open = (): void => {
     setView('loading'); setPicked(''); setFailed('');
     api.previewFlowMove(p.flowId, p.row.slug, { from: p.row.version, to: p.newest }).then(
-      (r) => setView({ preview: r.preview }), (e: unknown) => setView({ refused: `Not previewed: ${failWord(e)}` }));
+      (r) => setView({ preview: r.preview }), (e: unknown) => setView({ refused: flowMoveNotPreviewed(failWord(e)) }));
   };
   const confirm = async (preview: FlowMovePreview): Promise<void> => {
     setBusy(true); setFailed('');
@@ -539,16 +540,16 @@ function ProgrammeMove(p: {
       const outcome = await p.stepUp.runAct(() => api.moveFlow(p.flowId, p.row.slug, body));
       if (outcome === 'step-up') p.onNote(flowStepNote(FLOW_MOVE_CONFIRM));
       else { p.onNote(''); setView('idle'); p.onMoved(); }
-    } catch (e) { setFailed(`Not moved: ${failWord(e)}`); }
+    } catch (e) { setFailed(flowMoveNotMoved(failWord(e))); }
     setBusy(false);
   };
-  if (view === 'idle') return <Button variant="ghost" size="fit" onClick={open}>{flowMoveOfferWord(p.newest)}</Button>;
-  if (view === 'loading') return <p className={`${SECTION_PURPOSE} basis-full`} role="status">Loading…</p>;
+  if (view === 'idle') return <Button variant="ghost" size="fit" aria-label={flowMoveOfferName(p.newest, p.row.title)} onClick={open}>{flowMoveOfferWord(p.newest)}</Button>;
+  if (view === 'loading') return <p className={`${SECTION_PURPOSE} basis-full`} role="status">{FLOW_MOVE_LOADING}</p>;
   if ('refused' in view) {
     return (
       <div className={`${STACK} basis-full`}>
         <p role="alert">{view.refused}</p>
-        <Button variant="ghost" size="fit" onClick={() => setView('idle')}>Close</Button>
+        <Button variant="ghost" size="fit" aria-label={flowMoveCloseName(p.row.title)} onClick={() => setView('idle')}>{FLOW_MOVE_CLOSE}</Button>
       </div>
     );
   }
@@ -569,16 +570,18 @@ function ProgrammeMove(p: {
         : preview.changedPrompts.map((c) => (
           <div key={c.blockId} className={TITLED}>
             <span className="text-ink-primary">{c.title}</span>
-            <pre className="flow-prompt">{c.before}</pre>
-            <pre className="flow-prompt">{c.after}</pre>
+            <span className={MONO_META}>{FLOW_MOVE_BEFORE}</span>
+            <pre className="flow-prompt" aria-label={`${FLOW_MOVE_BEFORE}: ${c.title}`}>{c.before}</pre>
+            <span className={MONO_META}>{FLOW_MOVE_AFTER}</span>
+            <pre className="flow-prompt" aria-label={`${FLOW_MOVE_AFTER}: ${c.title}`}>{c.after}</pre>
           </div>
         ))}
       {preview.removedBlocks.length === 0 ? <p className={SECTION_PURPOSE}>{FLOW_MOVE_NO_REMOVED}</p>
         : <ul className={`${TITLED} m-0 p-0`}>{preview.removedBlocks.map((b) => <li key={b.blockId} className="list-none text-ink-primary">{b.title}</li>)}</ul>}
       {failed !== '' && <p role="alert">{failed}</p>}
       <div className={ACTIONS}>
-        <Button size="fit" disabled={busy || (preview.landing.kind === 'pick' && picked === '')} onClick={() => { void confirm(preview); }}>{FLOW_MOVE_CONFIRM}</Button>
-        <Button variant="ghost" size="fit" disabled={busy} onClick={() => setView('idle')}>Cancel</Button>
+        <Button size="fit" disabled={busy || (preview.landing.kind === 'pick' && picked === '')} aria-label={flowMoveConfirmName(p.row.title)} onClick={() => { void confirm(preview); }}>{FLOW_MOVE_CONFIRM}</Button>
+        <Button variant="ghost" size="fit" disabled={busy} aria-label={flowMoveCancelName(p.row.title)} onClick={() => setView('idle')}>{FLOW_MOVE_CANCEL}</Button>
       </div>
     </div>
   );
