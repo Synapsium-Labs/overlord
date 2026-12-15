@@ -109,6 +109,7 @@ unused, and every departure below is named by slug.
 | `own-lists-reader-cases-in-a-new-file` | The server-side reader cases for the frames and the reply are in `server/test/own-lists-capture-frames.test.ts`. The frames reader suite changed only its recipe-map assertion. |
 | `deadline-suite-red-in-a-plus-tmpdir` | `agent/test/testbox-capture-deadline.test.ts` fails 7 cases when the session's `TMPDIR` holds a `+`. It fails identically on the base commit, so this is environmental. It is green with another temp root. |
 | `no-mutant-set-for-c1` | No mutant set or floor entry was wanted from C1's files this wave. |
+| `testbox-pins-holder` | The new agent suite plants the fleet host's test box settings, as the frames op's suite does, so `server/test/testbox-pins.test.ts` lists it among its capture holders. The first fast run caught this; it was not in the guard batch run before the push. |
 
 ## Waves left for own lists after this one: 3 to 4
 
