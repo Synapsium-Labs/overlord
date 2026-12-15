@@ -29,8 +29,9 @@ numbers go back unused (the wave-done mail names them, so no tracked file raises
   3 names the call. `ccd/ccrc-api`'s usage gains two lines for `calls record` with a ticket. The contract clauses are
   unchanged.
 - **Rings and scans.** `coordCallsStore.ts` and `linkingStore.ts` declare Ring L3, context C5 in their headers, as
-  `planStore.ts` does: the call store now loads a value from `planActStore.ts`. `mail-routes.test.ts` admits plan move
-  words in `coordCallsStore.ts`, the act's second writer file.
+  `planStore.ts` does: the call store now loads a value from `planActStore.ts`. `mail-routes.test.ts` admits the one plan
+  move word `block-ticket` in `coordCallsStore.ts`, the act's second writer file; any other move word quoted there still
+  goes red (review 6056 F4).
 
 ## The migration slot
 
@@ -52,9 +53,15 @@ Each mutant was one edit to a copy-checked source file, run against `coord-calls
 | The door's programme check removed (`recordCallTx`) | red, 3 tests |
 | The defer applied to every ticket (`blockedTickets.size > 0`) | red, 1 test (the decider's U4-1 case) |
 | The lapse ignored (`liveProgrammeBlocksOf` keeps every unwoken block) | red, 2 tests (the lane case, gate C9b's lapse) |
-| The end word changed (`progress:` for `not-ready:`) | red, 10 tests (U4-1's decider case and both C9b cases among them) |
+| The end word changed (`unattended.ts#episodeSteps` ends a not-ready episode with the `progress` prefix for `not-ready`) | red, 10 tests, re-measured in review fix round 1 over the same three files: seven decider cases (every not-ready end, U4-1's `not-ready:deferred` case among them) and three gate cases (both C9b cases and C25) |
 | The act written outside the transaction | red, 1 test |
 | The act written for a block that names no ticket | red, 1 test |
+| The programme read takes every live block (`unattendedLane.ts#factsOf`: `.length > 0` for `blockScopeOf(...).programme`; review 6056 F1) | red, 1 test (gate C9b: a block naming `ta` does not suspend the programme) |
+| A failed block read reads as no blocks (`unattendedLane.ts#ticketFactsOf`: an empty set for `return none('liveProgrammeBlocksOf')`; review 6056 F2) | red, 1 test (the lane case whose block read throws) |
+
+Review 6056 measured 4 red tests for a different end-word mutant, the class word `deferred` renamed in
+`shared/unattended.ts#UNATTENDED_CLASSES`: that one reaches only the deferred ends (the decider's two and both C9b
+cases), where the row above changes every not-ready end. Each mutant in the last two rows was run on its own.
 
 ## Departures, by slug
 
@@ -68,6 +75,15 @@ Each mutant was one edit to a copy-checked source file, run against `coord-calls
 - The help text the plan names did not exist, so two `usage()` lines were added.
 - The plan does not say where the lane reads which tickets the live blocks name. `blockScopeOf` lives in `unattended.ts`,
   so the lane's import census, which forbids the call record's modules, holds unchanged.
+
+## Known limit: an older server stores a ticket block programme-wide
+
+A server from before U4-1 reads a call body's named keys only. It ignores `"ticket"` and answers 200, storing a block with
+no ticket, which suspends the whole programme instead of the one ticket asked for. The client gates `calls record` on
+`calls-v1` alone, which an older server already advertises, and no capability names the ticket field. The rollout moves
+the fleet box first (the client and the new `turn-close.md` text), so the window is real. The coordinator accepted it
+for the rollout (review 6056, F3): it fails closed (more waits, never less), it is bounded by the block's own lapse, and
+nothing delivers live until U5. No capability is added here. Follow-up: `uw-calls-ticket-cap`.
 
 ## Waves left
 

@@ -50,7 +50,7 @@ const addPhases = (keys: string[], refs: { phaseKey: string; kind: 'epic' | 'tic
 const BOOM = "CREATE TRIGGER act_boom BEFORE INSERT ON coord_plan_acts BEGIN SELECT RAISE(ABORT, 'act refused'); END";
 
 describe('the act kinds', () => {
-  it('are one derived list of seven', () => {
+  it('are one derived list of eight', () => {
     expect([...PLAN_ACT_KINDS].sort()).toEqual(['block-ticket', 'carry', 'epic-dropped', 'phase-declared', 'ref-added', 'ref-removed', 'ticket-done', 'ticket-dropped']);
   });
 });
