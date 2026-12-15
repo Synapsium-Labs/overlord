@@ -2,9 +2,11 @@
 // `docs/superpowers/plans/2026-12-15-redact-header-rule-bound.md`). Sampled shapes let a superlinear rule through twice,
 // so each rule is driven by the same adversarial families at N and 2N characters: a long run of its own class with no
 // terminator, long whitespace runs (spaces, tabs, line breaks, Unicode spaces) after its head, and its head repeated many
-// times on one line, each repeat failing. A family passes when doubling its input at most `RATIO` times its time, or
-// when the doubled input still finishes under `FLOOR_MS` (so a fast run's noise never reds it). Linear doubles the
-// time; quadratic quadruples it. `REDACT_COST_REPORT=1` prints the measured table.
+// times on one line, each repeat failing. A family passes when doubling its input at most `RATIO` times its CPU time,
+// or when the doubled input still takes under `FLOOR_MS` (so a fast run's noise never reds it). Linear doubles the
+// time; quadratic quadruples it. `N` is large enough that a quadratic over only half its input is past the floor on a
+// fast runner too, while the slowest linear family stays well under it; the pin's own control case below holds that.
+// `REDACT_COST_REPORT=1` prints the measured table.
 import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
@@ -24,7 +26,7 @@ const TEXT_RULES: readonly string[] = [...new Set(TEXT_PROFILES.flatMap((p) => P
 const HISTORY_PROFILES: readonly HistoryProfile[] = ['history-base', 'history-v2'];
 const HISTORY_RULE_IDS: readonly string[] = [...new Set(HISTORY_PROFILES.flatMap((p) => PROFILES[p]))];
 
-const N = 8192;
+const N = 32768;
 const RATIO = 3;
 const FLOOR_MS = 100;
 const REPORT = process.env.REDACT_COST_REPORT === '1';
@@ -45,6 +47,17 @@ describe('ruleStep: one rule alone is the step its profiles run', () => {
   it('refuses an unknown rule and a history rule, which is no text step', () => {
     expect(() => ruleStep('no-such-rule')).toThrow(/unknown rule/);
     expect(() => ruleStep('history-json')).toThrow(/history rule/);
+  });
+
+  it('refuses a rule that needs a shape when none is given, as its profile does: jwt and known-token alone', () => {
+    const refused = TEXT_RULES.filter((id) => {
+      try { ruleStep(id); return false; } catch { return true; }
+    });
+    expect(refused).toEqual(['jwt', 'known-token']);
+    expect(() => ruleStep('jwt')).toThrow(/needs shapes\.jwt/);
+    expect(() => ruleStep('known-token')).toThrow(/needs shapes\.genericSk/);
+    expect(() => ruleStep('jwt', { genericSk: SHAPES.genericSk } as typeof SHAPES)).toThrow(/needs shapes\.jwt/);
+    expect(() => ruleStep('known-token', SHAPES)).not.toThrow();
   });
 
   it('every rule of the table is a text rule or a history rule', () => {
@@ -132,33 +145,72 @@ function families(head: string, cls: string, n: number): Record<string, string> 
   };
 }
 
-/** The fastest of a few runs, after one to warm up; a run over 200 ms is not repeated. */
-function measure(run: () => void): number {
+/** The CPU time one run takes, in ms. Not the wall clock: the test runner's slice caps the CPU its runs share, and a
+ *  throttled run stalls on the wall clock (a linear family read ratios from 1.2 to 4.8 there) while its CPU time does
+ *  not move. */
+function cpuMs(run: () => void): number {
+  const at = process.cpuUsage();
   run();
-  let best = Infinity;
-  for (let i = 0; i < 3; i++) {
-    const t = performance.now();
-    run();
-    best = Math.min(best, performance.now() - t);
-    if (best > 200) break;
-  }
-  return best;
+  const d = process.cpuUsage(at);
+  return (d.user + d.system) / 1000;
 }
+
+/** The CPU times of one family at N and at 2N, its runs interleaved so that a change of the box's load falls on both
+ *  sizes: the fastest of four runs each, the first warming up. Once the large run is past 200 ms it is run twice, and
+ *  once it is past a second, once: so a clear red needs no more runs. */
+function pairTimes(small: () => void, large: () => void): [t1: number, t2: number] {
+  const time = cpuMs;
+  let t1 = Infinity; let t2 = Infinity;
+  for (let i = 0; i < 4; i++) {
+    t1 = Math.min(t1, time(small));
+    t2 = Math.min(t2, time(large));
+    if (t2 > 1000 || (i >= 1 && t2 > 200)) break;
+  }
+  return [t1, t2];
+}
+
+/** A family grew faster than linear: its doubled input is past the floor and more than `RATIO` times the single one. */
+const over = ([t1, t2]: readonly [number, number]): boolean => t2 > FLOOR_MS && t2 > RATIO * t1;
 
 /** Every family that grew faster than linear from N to 2N, with its times; a line per family when reporting. */
 function superlinear(id: string, head: string, cls: string, run: (text: string) => void): string[] {
-  const small = families(head, cls, N);
-  const large = families(head, cls, 2 * N);
+  return grows(id, (n) => families(head, cls, n), run);
+}
+
+/** `superlinear` over any families: those built at N and at 2N, each run and timed. A red within a few times the floor
+ *  is measured once more and counts only if it holds, since a loaded box can slow a run of a linear family that much;
+ *  a clear red is not measured again. */
+function grows(id: string, build: (n: number) => Record<string, string>, run: (text: string) => void): string[] {
+  const small = build(N);
+  const large = build(2 * N);
   const out: string[] = [];
   for (const k of Object.keys(small)) {
-    const t1 = measure(() => run(small[k]!));
-    const t2 = measure(() => run(large[k]!));
-    const line = `${id} ${k}: ${t1.toFixed(2)} ms at ${N}, ${t2.toFixed(2)} ms at ${2 * N}, ratio ${(t2 / Math.max(t1, 0.001)).toFixed(2)}`;
+    const measure = (): [number, number] => pairTimes(() => run(small[k]!), () => run(large[k]!));
+    let times = measure();
+    let again = false;
+    if (over(times) && times[1] < 4 * FLOOR_MS) { times = measure(); again = true; }
+    const [t1, t2] = times;
+    const line = `${id} ${k}: ${t1.toFixed(2)} ms at ${N}, ${t2.toFixed(2)} ms at ${2 * N}, ratio ${(t2 / Math.max(t1, 0.001)).toFixed(2)}${again ? ' (measured again)' : ''}`;
     if (REPORT) console.log(`cost ${line}`);
-    if (t2 > FLOOR_MS && t2 > RATIO * t1) out.push(line);
+    if (over(times)) out.push(line);
   }
   return out;
 }
+
+describe('the scaling pin itself', () => {
+  // CONTROL: a pattern that is quadratic over only half its input (a long space run with no `x` behind it, then as
+  // many letters) is caught at this `N`, by the same `grows` every rule below runs through; a linear pass over the same
+  // text is not. If a faster runner or a smaller `N` let the quadratic finish under the floor, this case goes red first.
+  const half = (n: number): Record<string, string> => ({ halfSpaces: ' '.repeat(n / 2) + 'a'.repeat(n / 2) });
+
+  it('a quadratic over half its input is red', () => {
+    expect(grows('control-quadratic', half, (text) => { text.replace(/ +x/g, ''); })).toHaveLength(1);
+  }, 120_000);
+
+  it('a linear pass over the same text is green', () => {
+    expect(grows('control-linear', half, (text) => { text.replace(/ +(?! )/g, ''); })).toEqual([]);
+  }, 120_000);
+});
 
 describe('every text rule runs in time linear in its input', () => {
   it('every text rule has a head to drive it', () => {
@@ -215,13 +267,12 @@ describe('the header rule at 32 KiB', () => {
     spacesToEnd: 'Cookie:' + ' '.repeat(SIZE),
     nbsp: 'Private-Token:' + '\u00a0'.repeat(SIZE) + "'",
   };
-  it.each(Object.keys(shapes))('a header name, a colon and a long %s run: each profile answers in under 250 ms', (k) => {
+  it.each(Object.keys(shapes))('a header name, a colon and a long %s run: each profile answers in under 250 ms of CPU', (k) => {
     for (const profile of ['egress', 'linear-egress'] as const) {
-      const t = performance.now();
-      const out = redact(profile, shapes[k]!, SHAPES);
-      const ms = performance.now() - t;
+      let out = '';
+      const ms = cpuMs(() => { out = redact(profile, shapes[k]!, SHAPES); });
       expect(out).toBe(shapes[k]);
-      expect(ms, `${profile} took ${ms.toFixed(1)} ms`).toBeLessThan(250);
+      expect(ms, `${profile} took ${ms.toFixed(1)} ms of CPU`).toBeLessThan(250);
     }
   }, 120_000);
 });

@@ -683,7 +683,8 @@ export function redact(profile, text, shapes) {
 
 /** One text rule of the table alone, `(text) => { text, masked }`: the same step every profile that lists `id` runs, for
  *  the tests that measure or compare one rule (masker-header-1). No profile is built from it. It takes `shapes` as the
- *  egress profiles do, and throws for an unknown id and for a history rule, which is no text step. */
+ *  egress profiles do, and throws for an unknown id, for a history rule, which is no text step, and for a rule built from
+ *  a shape that is not given. Only `server/test/` imports it (single-definition, `docs-l0.test.ts`). */
 export function ruleStep(id, shapes) {
   const rule = BY_ID.get(id);
   if (rule === undefined) throw new Error(`redact: unknown rule ${String(id)}`);
