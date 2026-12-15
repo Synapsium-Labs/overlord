@@ -360,12 +360,14 @@ Landed 2026-12-15 as [#4994](https://github.com/Synapsium-Labs/ccrc-pwa/pull/499
 
 **Ticket from review 6009 of #4999** (Task 6l). The review accepted the head with four minor findings and three observations; the ledger's wave 245 entry names them. Nothing here changes the wire, the page size or the reader's place-keeping. The agent's read path, the transcript reader and the tailer belong to other holders too, so read current and recently lapsed claims on them first and ask before taking a held file.
 
-- [ ] Red first: the decoded fallback (`decodedBacklog` in the transcript reader) reports the file's size as the next offset, which can include an unterminated last line; the tailer then starts mid-record with an empty carry and loses the rest of that record. This is main's behaviour, and Task 6l's short-read fallback is one more route into it. Hold the reported offset at the end of the last whole line, so the next read starts on a record boundary. Write the case with a writer mid-append at the read, and a multi-byte character at the edge.
-- [ ] Red first, a real-wire case for the short read: the end-to-end short-read case does not go red when the short-read length check in `readWindow` is dropped entirely; only the seam case does. Add a case that does.
-- [ ] Tests and words: the comment above the read frame's key assertion still says one optional field where the assertion pins two (`bytesOnly` and `maxBytes`); and the link-bytes case asserts only an upper bound on the bytes moved, so add `moved >= window` beside it. One commit of Task 6l is red when bisected; that is history and needs no change.
-- [ ] Rename the tailer's one listener's `newOffset` parameter for what it counts, as Task 6l did for the tailer's own numbers. No number on the wire moves.
-- [ ] Mutation proof: removing the offset hold turns a named case red, and so does dropping the short-read length check.
-- [ ] One draft PR from the workspace branch, reviewed, then landed.
+- [x] Red first: the decoded fallback (`decodedBacklog` in the transcript reader) reports the file's size as the next offset, which can include an unterminated last line; the tailer then starts mid-record with an empty carry and loses the rest of that record. This is main's behaviour, and Task 6l's short-read fallback is one more route into it. Hold the reported offset at the end of the last whole line, so the next read starts on a record boundary. Write the case with a writer mid-append at the read, and a multi-byte character at the edge.
+- [x] Red first, a real-wire case for the short read: the end-to-end short-read case does not go red when the short-read length check in `readWindow` is dropped entirely; only the seam case does. Add a case that does.
+- [x] Tests and words: the comment above the read frame's key assertion still says one optional field where the assertion pins two (`bytesOnly` and `maxBytes`); and the link-bytes case asserts only an upper bound on the bytes moved, so add `moved >= window` beside it. One commit of Task 6l is red when bisected; that is history and needs no change.
+- [x] Rename the tailer's one listener's `newOffset` parameter for what it counts, as Task 6l did for the tailer's own numbers. No number on the wire moves.
+- [x] Mutation proof: removing the offset hold turns a named case red, and so does dropping the short-read length check.
+- [x] One draft PR from the workspace branch, reviewed, then landed.
+
+Landed 2026-12-15 as [#5067](https://github.com/Synapsium-Labs/ccrc-pwa/pull/5067) (`7464a777`, from the reviewed head `2a5ed499`) after one fix round; reviews 6081 and 6088, calls 5756 and 5764. Departures D-9782 and D-9799, defined in [the wave's dated plan](2026-12-15-backlog-follow-ups-departures.md). Review 6088 found that, on a filesystem that gives identity tokens, the older end-to-end short-read case also goes red when the length check is dropped; the new case is the one that goes red without identity tokens too. Its other carried findings are follow-up candidates (the programme ledger's entry of 2026-12-15, wave 248 landed).
 
 ### Task 6p: Attachment hardening follow-ups (`attach-hardening-follow-ups`)
 

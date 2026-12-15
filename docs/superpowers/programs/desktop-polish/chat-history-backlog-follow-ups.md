@@ -49,15 +49,17 @@ power is that mutant.
 ## 3. Mutation table
 
 Each change was reverted alone with the file tools, the named case went red, and the change was restored and the file
-re-run green. **Measured.**
+re-run green. **Measured.** The review of the landed head (review 6088) rebuilt the mutants and found four rows naming
+fewer red cases than the tip measures; those rows are corrected below from its measurements (the coordinator's ledger
+correction, not the worker's run). No row claimed a mutant stays green where it goes red.
 
 | Change removed | Case(s) that go red |
 |---|---|
-| The offset hold: `decodedBacklog` reports `res.size` again | seven seam cases: the mid-append case, the complete-JSON case, both multi-byte cut cases, the mid-character-head case, the both-edges case, the one-unterminated-line case |
-| The unterminated-line exclusion: the last unterminated line is parsed again (offset hold kept) | the complete-JSON-without-newline case (`expected [ 'one', 'two' ] to deeply equal [ 'one' ]`), and the one-unterminated-line case. The partial-JSON case stays green, as a malformed fragment parses to nothing |
+| The offset hold: `decodedBacklog` reports `res.size` again | nine seam cases: the mid-append case, the complete-JSON case, both multi-byte cut cases, the mid-character-head case, the both-edges case, the one-unterminated-line case, and the two the fix round added, the clean-head case (`expected 1049256 to be 1049115`) and the helper-fact case (`expected 836 to be 492`) |
+| The unterminated-line exclusion: the last unterminated line is parsed again (offset hold kept) | the complete-JSON-without-newline case (`expected [ 'one', 'two' ] to deeply equal [ 'one' ]`), the one-unterminated-line case, and the helper-fact case (`expected [ 'one', 'launched', 'launched' ] to deeply equal [ 'one', 'launched' ]`). The partial-JSON case stays green, as a malformed fragment parses to nothing |
 | The edge rule always counts from the head | the mid-character-head case (`expected 1048792 to be 1048788`) and the both-edges case (`expected 1048681 to be 1048675`) |
-| The edge rule always counts from the end | both multi-byte-cut cases (`expected 145 to be 147`). The both-edges case stays green, because the smaller of the two counts is the end's there |
-| The short-read length check in `readWindow` dropped (`!r.ok` only) | the new real-wire case (`expected 52 to be 50`) and the seam suite's short-read case (`expected [ 'two' ] to deeply equal [ 'one', 'two' ]`) |
+| The edge rule always counts from the end | both multi-byte-cut cases (`expected 145 to be 147`) and the clean-head case (`expected 1049113 to be 1049115`). The both-edges case stays green, because the smaller of the two counts is the end's there |
+| The short-read length check in `readWindow` dropped (`!r.ok` only) | the new real-wire case (`expected 52 to be 50`), the seam suite's short-read case (`expected [ 'two' ] to deeply equal [ 'one', 'two' ]`) and, on a filesystem that gives identity tokens, the older real-wire short-read case (`expected { …(3) } to be undefined`). The new case's event count also goes red on a filesystem with no identity token, where the older case does not |
 | The head count's clamp at the size dropped (`start + Buffer.byteLength(…)` alone) | the invalid-byte case (`expected 296 to be 294`) |
 | The clean-head test dropped from the edge rule (`if (start === 0) return fromHead;`, so every read after 0 takes the end arm) | the clean-head, broken-tail case (`expected 1049113 to be 1049115`: 2 bytes short) |
 | Helper facts built from the unterminated last line too | the helper-fact case (`expected [ 'a1', 'a2' ] to deeply equal [ 'a1' ]`) |
