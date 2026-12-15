@@ -58,9 +58,9 @@ const failWord = (e: unknown, gateText: Readonly<Record<string, string>> = FLOW_
   // The pinned delete's own word (D-9211): said in words, since the detail already counts the programmes.
   return word === 'flow-pinned' ? `it is ${detail}, and a pinned flow is kept` : `${word}: ${detail}`;
 };
-/** Wave 2: how many programmes pin a flow. */
 const SHOW_HIDDEN_FOCUS = '\u0000show-hidden';
-const pinnedWord =(n: number): string => `pinned by ${n} programme${n === 1 ? '' : 's'}`;
+/** Wave 2: how many programmes pin a flow. */
+const pinnedWord = (n: number): string => `pinned by ${n} programme${n === 1 ? '' : 's'}`;
 
 const NO_STEP_UP_DEPS: StepUpDeps = {};
 /** The screen acts first and shows the step on `step-up-required` (`useStepUp`'s rule): the server's gate is the authority. */
