@@ -1090,10 +1090,26 @@ export type StallObservation =
 /** The state predicate of the observation writer: a closed union of three members. `active` is the stall lane's
  *  (a run not idle and not terminal); `episode` is the checks lane's (a run waiting at `merging` whose current episode
  *  is `episode`, PR landing in ccrc stage 1); `admission` is the admission wake's (D-6095: a run still waiting for the
- *  cap in an idle state, with a claimant, whose newest refusal is still `refusedAt`). */
+ *  cap in an idle state, whose newest refusal is still `refusedAt`; Task 6n: and whose claimant is exactly `claimedBy`, a
+ *  nonempty one, and whose `program` column is exactly `program`, so a candidate that went stale in either is `run-gone`
+ *  BEFORE the duplicate check and cannot stamp anything on a stale identity). The re-measurement is the observation
+ *  writer's own, on its one read of the run (`admissionCandidateMatches`). */
 export type ObservationPredicate =
   | { readonly kind: 'active' } | { readonly kind: 'episode'; readonly episode: number }
-  | { readonly kind: 'admission'; readonly refusedAt: number };
+  | { readonly kind: 'admission'; readonly refusedAt: number; readonly claimedBy: string; readonly program: string };
+
+/** The admission arm's compare-and-set (Task 6n): the ONE run the observation writer re-read inside its caller's
+ *  transaction, kept only when its claimant and programme are exactly the candidate's. It decides no binding: it never asks
+ *  which run a session is bound to, only whether this run still carries the identity the lane measured (`closeRun`'s
+ *  `expectClaimedBy` shape). `undefined` in, or a mismatch, is `undefined` out, which the writer answers `run-gone`. */
+function admissionCandidateMatches(
+  row: { state: string; claimedBy: string; program: string } | undefined,
+  when: { readonly claimedBy: string; readonly program: string },
+): { state: string } | undefined {
+  if (row === undefined) return undefined;
+  if (row.claimedBy !== when.claimedBy || row.program !== when.program) return undefined;
+  return { state: row.state };
+}
 
 /** `delegationRunStamps`' answer: every stamp, or the one reason none is given (all-or-failure). */
 export type DelegationRunStampsResult =
@@ -3393,10 +3409,13 @@ export class CoordStore {
       : when.kind === 'admission'
         // D-6095: the admission waiters' own predicate (`admissionWaiters`), narrowed to the refusal being woken, so a run
         // that moved, was refused again or lost its claimant since the lane read it is `run-gone` and gets no mail.
-        ? this.db.prepare(
-          `SELECT state FROM runs WHERE id = ? AND state IN ${IDLE_RUN_STATES_SQL} AND admissionWaitSince IS NOT NULL ` +
-          "AND lastRefusedAt = ? AND claimedBy <> ''",
-        ).get(runId, when.refusedAt) as { state: string } | undefined
+        // Task 6n: then a compare-and-set of that ONE re-read run against the exact claimant and programme the candidate was
+        // read with (`admissionCandidateMatches`), so a changed claimant or a wrong programme is `run-gone` before the
+        // duplicate check below and the duplicate arm cannot stamp on a stale identity.
+        ? admissionCandidateMatches(this.db.prepare(
+          `SELECT state, claimedBy, program FROM runs WHERE id = ? AND state IN ${IDLE_RUN_STATES_SQL} ` +
+          "AND admissionWaitSince IS NOT NULL AND lastRefusedAt = ? AND claimedBy <> ''",
+        ).get(runId, when.refusedAt) as { state: string; claimedBy: string; program: string } | undefined, when)
         : this.db.prepare(
           "SELECT state FROM runs WHERE id = ? AND state = 'merging' AND " +
           "(SELECT MAX(id) FROM run_events WHERE runId = ? AND toState = 'merging' AND fromState <> 'merging') = ?",
@@ -6833,6 +6852,19 @@ export class CoordStore {
    *  `admissionWokenAt`. A run with no stamp is left alone. */
   markAdmissionWoken(runId: number, at: number): boolean {
     const r = this.db.prepare('UPDATE runs SET admissionWokenAt = ? WHERE id = ? AND admissionWaitSince IS NOT NULL').run(at, runId);
+    return Number(r.changes) === 1;
+  }
+
+  /** The admission wake's evidence (Task 6n; spec 2026-12-13 §2): binds the new notice's MAIL row id to the run and
+   *  programme the wake verified and to the observation row of its episode. THE ONLY WRITER of `admission_wake_mail`,
+   *  insert-only (a plain INSERT: no `OR IGNORE`, so a second row for one mail throws on the primary key instead of
+   *  vanishing), called by `admissionWakeTx.ts#queueAdmissionWake` inside its transaction alone; it OPENS NO TRANSACTION
+   *  (`tx` is not re-entrant). True when exactly one row was written. A missing row for a mail means "no verified binding
+   *  from this writer" and never "another producer": mail an older build wrote has none. */
+  insertAdmissionWakeMail(mailId: number, runId: number, program: string, eventId: number): boolean {
+    const r = this.db.prepare(
+      'INSERT INTO admission_wake_mail (mailId, runId, program, eventId) VALUES (?, ?, ?, ?)',
+    ).run(mailId, runId, program, eventId);
     return Number(r.changes) === 1;
   }
 

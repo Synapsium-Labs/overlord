@@ -74,7 +74,7 @@ export type WatcherCoordMember =
   | 'driftPushesOnDay' | 'driftStallToldRows' | 'dueDeliveries' | 'eraseDocComments' | 'firstMailIdWithPrefix' | 'firstMoveSince' | 'foldPrLineage' | 'generationsCursor' | 'goalsFor' | 'goalsStamp' | 'goneSince'
   | 'handoverBefore'
   | 'handoverOf' | 'hasMailWithSubject' | 'hasNotice' | 'hasOutstandingMail' | 'heldApprovalRowsByChild' | 'heldApprovalsFor'
-  | 'heldAskFor' | 'heldQuestionRows' | 'holdAccount' | 'holdParked' | 'importLaneArmMarker' | 'ingestJournal' | 'insertApprovalAt' | 'insertAsk'
+  | 'heldAskFor' | 'heldQuestionRows' | 'holdAccount' | 'holdParked' | 'importLaneArmMarker' | 'ingestJournal' | 'insertAdmissionWakeMail' | 'insertApprovalAt' | 'insertAsk'
   | 'insertCensusRow' | 'insertDelegationEvents' | 'insertDigestResponses' | 'insertMail' | 'insertObservation' | 'insertStallObservation' | 'intentFor' | 'isPinned' | 'itemById'
   | 'itemHistory' | 'itemsFor' | 'itemsTitledFrom' | 'journalGenerations' | 'judgeUnattendedProgramme' | 'landingReadProjects' | 'laneArmSetting' | 'lapseApproval' | 'lapseClaimRow' | 'lastRunBySession' | 'laterReviewClosedFor' | 'laterReviewMovedAt'
   | 'ledgerFloor' | 'ledgerIssued' | 'ledgerProjects' | 'lifecycleBirthEventsFor' | 'lifecycleCreatesFor'
