@@ -5805,8 +5805,9 @@ export const MIGRATIONS: readonly string[] = [
   // `readHiddenTemplates`. A hidden template changes no flow: a copy keeps its `sourceTemplate`.
   // ONE TABLE: an older build opening a file at this `user_version` takes `db.ts` rule 3 and never names it, so it lists
   // every template as shown until the box rolls forward; nothing is lost. The slot is POSITIONAL (main may be ahead):
-  // another branch, of a different programme, also appends a migration after 180, and whichever lands first keeps this
-  // number; whoever lands later renumbers; RE-MEASURE before merge (it must print this entry's slot less one):
+  // D-9770 landed first at 181, so this entry moved to 182; another branch, of a different programme, also appends a
+  // migration here, and whichever lands first keeps this number; whoever lands later renumbers; RE-MEASURE before merge
+  // (it must print this entry's slot less one):
   //     git show origin/main:server/src/coord/schema.ts | grep -c '^  // ── [0-9]*: user_version'
   `
   CREATE TABLE flow_hidden_templates (template TEXT PRIMARY KEY, at INTEGER NOT NULL);

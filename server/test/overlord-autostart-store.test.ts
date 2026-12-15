@@ -74,7 +74,8 @@ describe('autoStartRowRead over migration 156 (Task 7)', () => {
     const file = path.join(dir, 'coord.db');
     copyFileSync(template, file);
     const first = openCoordDb(file);
-    // Undo newest first, so the reopen replays 156 through 181. Undo 181's flow_hidden_templates (Kit wave 18), then 180's
+    // Undo newest first, so the reopen replays 156 through 182. Undo 182's flow_hidden_templates (Kit wave 18), then 181's
+    // server item subject (D-9770), then 180's
     // flow_pin_moves (Kit wave 17; its index goes with the table), then 179's block ticket column (U4-1), then 178's admission wake evidence (Task 6n), then 177's kickoff
     // read index (D-9772), then 176's start scope record (M2-3), then 175's gate item link (Kit wave 16).
     first.exec('DROP TABLE flow_hidden_templates;');
