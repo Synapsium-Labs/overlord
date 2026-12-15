@@ -11,9 +11,12 @@
 // nothing: the words and the numbers it writes are the decider's (`unattended.ts`: `episodeSteps`, `Readiness`, `DueRung`), and
 // each writer here applies one of its answers. A function that opens its own transaction says so; `markUnattendedRungs` opens its
 // own, one per digest (U1-7: the lane marks the rungs of one digest together and holds no database handle, `single-definition/
-// core-vocab.test.ts`), and `DatabaseSync` transactions do not nest, so no caller opens one around it.
+// core-vocab.test.ts`), and `DatabaseSync` transactions do not nest, so no caller opens one around it. A Live digest
+// (U5-2) goes through `mailUnattendedDigest`, which queues the digest's mail inside that same transaction.
 import type { DatabaseSync } from 'node:sqlite';
 import { tx } from './tx.js';
+import { queueRunlessNoticeTx } from './rundefsTx.js';
+import type { WatcherCoordPort } from './ports.js';
 import { UNMEASURED_START_REASONS, type StepSuspension, type UnattendedEnd } from '../../../shared/unattended.js';
 import type { DueRung, EpisodeKey, EpisodeRow, EpisodeStep, Readiness, UnattendedContext } from './unattended.js';
 import type { MoveScope, StartKind } from './moveScope.js';
@@ -169,8 +172,11 @@ const RUNG_SQL = {
 /** Marks the due rungs of one digest, in ONE transaction of its own (no caller opens one): per due episode a compare-and-set on its own `rNAt` (null, and
  *  the episode open), writing `delivery`, `viaCeiling` (sticky) and, when that `DueRung`'s own `longTurn` is set, one more
  *  `rungsInLongTurn`; at r1 also `r1Mail`, the digest's key, and that `DueRung`'s own `contextAtR1`. Every per-programme reading
- *  is read from the episode's own `DueRung`, never one for the whole call (spec §6.4, C19's variant). `at` is the mark's time. */
-export function markUnattendedRungs(db: DatabaseSync, due: readonly DueRung[], at: number, delivery: 'shadow' | 'live', mailKey: string): RungMarks {
+ *  is read from the episode's own `DueRung`, never one for the whole call (spec §6.4, C19's variant). `at` is the mark's time.
+ *  `inTx` (U5-2) runs after the marks, inside the same transaction, so a write it makes commits or rolls back with them. */
+export function markUnattendedRungs(
+  db: DatabaseSync, due: readonly DueRung[], at: number, delivery: 'shadow' | 'live', mailKey: string, inTx?: (marks: RungMarks) => void,
+): RungMarks {
   return tx(db, () => {
     const marks: RungMarks['marks'] = [];
     for (const d of due) {
@@ -184,8 +190,26 @@ export function markUnattendedRungs(db: DatabaseSync, due: readonly DueRung[], a
         d.key.program, d.key.ticketId, d.key.startedAt);
       marks.push({ key: d.key, rung: d.rung, changed: done.changes > 0 });
     }
-    return { changed: marks.some((m) => m.changed), marks };
+    const out: RungMarks = { changed: marks.some((m) => m.changed), marks };
+    inTx?.(out);
+    return out;
   });
+}
+
+/** The members the Live digest reaches: the handle, and `queueRunlessNoticeTx`'s four. */
+export type UnattendedMailCoord = Pick<WatcherCoordPort, 'db' | 'hasMailWithSubject' | 'insertMail' | 'queueDelivery' | 'setDeliveryEnvelope'>;
+
+/** The Live digest (spec §6.3, U5-2): the digest's rungs marked `live` and, when a mark changed, its one system mail queued by
+ *  `queueRunlessNoticeTx` (from `operator`, run-less, subject deduplicated across every delivery state), in ONE transaction, so
+ *  the marks and the mail commit together or neither does. `mail.subject` is the digest's key, which is also `r1Mail`. */
+export function mailUnattendedDigest(
+  coord: UnattendedMailCoord, due: readonly DueRung[], at: number, mail: { toId: string; subject: string; body: string },
+): RungMarks & { queued: boolean } {
+  let queued = false;
+  const marks = markUnattendedRungs(coord.db, due, at, 'live', mail.subject, (m) => {
+    if (m.changed) queued = queueRunlessNoticeTx(coord, { toId: mail.toId, kind: 'status', subject: mail.subject, body: mail.body }).queued;
+  });
+  return { ...marks, queued };
 }
 const contextText = (c: UnattendedContext | null): string | null => (c === null ? null : JSON.stringify({ ...c, carryAfter: null }));
 

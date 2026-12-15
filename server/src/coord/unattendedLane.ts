@@ -1,8 +1,10 @@
 // The unattended-step lane (coordinator unattended work design 2026-12-12 §6.1 to §6.6; plan
 // `2026-12-12-coordinator-unattended-work.md` Task U1-7). Ring L4, context C5 (Coordination): it reads the facts through their
 // owners, hands them to the pure decider (`unattended.ts`) and writes what the decider decides, through the store's one writer
-// (`unattendedStore.ts`) and the notice funnel. SHADOW ONLY: every rung records `delivery: shadow` while the row's gate stands, the
-// lane never queues mail, never pushes and never types into a pane. Its one outward act is a record-only feed line.
+// (`unattendedStore.ts`) and the notice funnel. While the `stall-unattended` row reads Shadow every rung records `delivery: shadow`
+// and its one outward act is a record-only feed line. Live (U5-2, spec §6.2's Live column): r1 and r2 are one system mail per
+// coordinator per pass, queued with their marks in one transaction (`unattendedStore.ts#mailUnattendedDigest`), and r3 is a push
+// to the operator only while escalation is effective. It never types into a pane.
 //
 // What it imports, and what it refuses to (U1-8's census reads this block, type-only edges included): no dispatch module (the cap
 // reaches it as the tagged fact `UnattendedCap`, read by the wiring file), no module that execs, drives tmux or sends a prompt, no
@@ -20,7 +22,7 @@ import { STEP_SUSPENSIONS, UNMEASURED_REASONS } from '../../../shared/unattended
 import { ratificationOf } from '../../../shared/ledgers.js';
 import { fleetGenerationOf, type FleetGenerationReads } from '../continuity/fleetGeneration.js';
 import { designationFactFrom } from '../roleOf.js';
-import { notify } from '../notice.js';
+import { notify, type NoticeDeps } from '../notice.js';
 import type { NotifyLog } from '../notifylog.js';
 import { laneArmRowViewOf } from './laneArm.js';
 import type { PlanStorePort } from './planStore.js';
@@ -29,10 +31,11 @@ import { currentFor } from './questions.js';
 import { actsOnClaimant } from './rundefs.js';
 import { stallMarkView, stallSelfNoticeAt, type StallArming, type StallInput, type StallRunRow, type StallSessionInput, type TurnMarkRead } from './stall.js';
 import {
-  blockScopeOf, episodeSteps, readinessOf, suspensionsOf, turnFactOf, unattendedDigest, unattendedRung,
+  blockScopeOf, episodeSteps, readinessOf, suspensionsOf, turnFactOf, unattendedDigest, unattendedDigestBody, unattendedRung,
   type DigestMail, type DueRung, type EpisodeStep, type Fact, type Measured, type Readiness, type RunFacts,
   type RungFacts, type TicketFacts, type UnattendedCap, type UnattendedContext, type UnattendedFacts, type UnattendedRun,
 } from './unattended.js';
+import { mailUnattendedDigest } from './unattendedStore.js';
 import { workMapOf, type WorkMapInput } from './workMap.js';
 import { readPlanView, workMapFactsOf } from './workMapFacts.js';
 
@@ -43,10 +46,18 @@ export type UnattendedLaneCoord = Pick<WatcherCoordPort,
   | 'judgeUnattendedProgramme' | 'laneArmSetting' | 'liveGenerations' | 'liveProgrammeBlocksOf' | 'markUnattendedRungs' | 'openEdgesOf'
   | 'openUnattendedOf' | 'openUnattendedPrograms' | 'programmeLifecycleRow' | 'programmeReviewRuns' | 'programmeWorkRuns' | 'recordFeedEvent' | 'runTipSeenAt'
   | 'unattendedProgrammeOf'
-  | 'linkingOf' | 'readLanding' | 'run' | 'runLastMoves'>;
+  | 'linkingOf' | 'readLanding' | 'run' | 'runLastMoves'
+  // The Live digest's own (`unattendedStore.ts#UnattendedMailCoord`): the handle `mailUnattendedDigest` opens its one transaction on,
+  // and the mail writer's four. The lane names none of them itself; it hands the store over.
+  | 'db' | 'hasMailWithSubject' | 'insertMail' | 'queueDelivery' | 'setDeliveryEnvelope'>;
 
-/** What the lane takes beyond the store: the plan store (none: every programme reads unmeasured) and the feed's ring. */
-export interface UnattendedLaneDeps { readonly plan?: PlanStorePort | undefined; readonly notifyLog?: NotifyLog | undefined }
+/** What the lane takes beyond the store: the plan store (none: every programme reads unmeasured), the feed's ring, and the notice
+ *  funnel's push sinks for r3 (`watch.ts`'s own deps; absent, a Live r3 is recorded and not pushed). */
+export interface UnattendedLaneDeps {
+  readonly plan?: PlanStorePort | undefined; readonly notifyLog?: NotifyLog | undefined;
+  readonly push?: NoticeDeps['push']; readonly time?: NoticeDeps['time']; readonly masker?: NoticeDeps['masker'];
+  readonly responseStamp?: NoticeDeps['responseStamp'];
+}
 
 /** The stall pass's judged inputs, which its judges fill (§6.1). `runs`: run id to the worker's one `StallInput` and that run's own
  *  `StallRunRow`; `sessions`: session id to the judged `StallSessionInput`, the fill's registry rows included. */
@@ -323,18 +334,29 @@ function judgeProgramme(
       longTurn: readiness.longTurn, contextAtR1: rung === 1 ? (operator?.context ?? null) : null,
       detail: { ticketKey: e.ticketKey, title: step?.title ?? null, phase: step?.phase ?? null, parkedRuns: e.parkedRuns },
     };
-    if (rung === 3) markOperatorRung(deps, store, d, now);
+    if (rung === 3) markOperatorRung(deps, store, d, now, reads.rowLive, verdict.to === 'operator' && verdict.push);
     else due.push(d);
   }
 }
 
-/** r3 goes to the operator, which shadow only records: marked on its own, then its line, "would tell the operator". */
-function markOperatorRung(deps: UnattendedLaneDeps, store: UnattendedLaneCoord, d: DueRung, now: number): void {
+/** r3 goes to the operator, marked on its own. Shadow records its line, "would tell the operator". Live, the decider's `push`
+ *  (escalation effective; it holds r3 itself while the operator owes the programme) is one push; without it, a record-only line. */
+function markOperatorRung(deps: UnattendedLaneDeps, store: UnattendedLaneCoord, d: DueRung, now: number, live: boolean, push: boolean): void {
   const key = keyOf(d.key, 'r3');
-  const marked = named('markUnattendedRungs', () => store.markUnattendedRungs([d], now, 'shadow', key));
+  const marked = named('markUnattendedRungs', () => store.markUnattendedRungs([d], now, live ? 'live' : 'shadow', key));
   if (!marked.changed) return;
-  raise(deps, store, key, 'Unattended step: would tell the operator',
-    `Shadow only: the unattended-step lane would tell the operator that ${d.key.program}: ${d.detail?.ticketKey ?? d.key.ticketId} has waited for ${d.coordinator} since its nudges. No push was sent.`);
+  const step = `${d.key.program}: ${d.detail?.ticketKey ?? d.key.ticketId}`;
+  if (!live) {
+    raise(deps, store, key, 'Unattended step: would tell the operator',
+      `Shadow only: the unattended-step lane would tell the operator that ${step} has waited for ${d.coordinator} since its nudges. No push was sent.`);
+    return;
+  }
+  const body = `${step} has waited for ${d.coordinator} since ${new Date(d.key.startedAt).toISOString().slice(0, 16)}Z, through two notices to it.`;
+  if (!push) { raise(deps, store, key, 'Unattended step: still waiting', `${body} No push was sent: stall pushes are off.`); return; }
+  if (store.hasNotice('coord', '', key)) return;
+  notify({ notifyLog: deps.notifyLog, coord: store, push: deps.push, time: deps.time, masker: deps.masker, responseStamp: deps.responseStamp },
+    { kind: 'coord', sessionId: '', runId: null, title: `Unattended step: ${d.key.program} waits on its coordinator`, body }, 'push',
+    { dedupeKey: key, tag: key, lane: LANE_NAME, degraded: 'the unattended lane told the operator, feed archive degraded' });
 }
 
 /** The subjects of a pass (§3.6): the programmes the lister answers and every programme holding an open episode, in name order. */
@@ -366,6 +388,11 @@ export function unattendedPass(deps: UnattendedLaneDeps, store: UnattendedLaneCo
   }
   for (const digest of unattendedDigest(due)) {
     try {
+      // Live: the marks and the mail in one transaction (spec §6.3). Shadow: the marks, then the record-only line.
+      if (reads.rowLive) {
+        mailUnattendedDigest(store, digest.due, args.now, { toId: digest.coordinator, subject: digest.key, body: unattendedDigestBody(digest) });
+        continue;
+      }
       const marked = store.markUnattendedRungs(digest.due, args.now, 'shadow', digest.key);
       if (marked.changed) digestLine(deps, store, digest);
     } catch (err) {

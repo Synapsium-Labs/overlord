@@ -61,21 +61,51 @@ describe('the stall-unattended Shadow lanes row', () => {
     expect(row.liveNote.length).toBeGreaterThan(0);
   });
 
-  it('is gated: laneArmGate answers its words, a stored live reads not Live, and Live through the door is refused lane-gated', async () => {
+  // U5-2 re-keyed this case: U1-2's row was gated until delivery existed (spec §6.6); the live wave lifts the gate in the same
+  // change that adds delivery, so a stored live now reads Live and only the floor stands between the door and Live.
+  it('is not gated: laneArmGate answers null, its text holds no gate words, and a stored live reads Live', () => {
     const gate = laneArmGate(LANE);
-    expect(gate).not.toBeNull();
-    expect(gate).toBe(LANE_ARM_TEXT.rows[LANE].gate);
-    expect(laneArmLive('live', gate)).toBe(false);
+    expect(gate).toBeNull();
+    expect(LANE_ARM_TEXT.rows[LANE].gate).toBeNull();
+    expect(laneArmLive('live', gate)).toBe(true);
     expect(laneArmRowViewOf(LANE, { kind: 'row', choice: 'live', updatedAt: 9, importedAt: null, imported: null }))
-      .toMatchObject({ stored: 'live', live: false });
-    expect(laneArmRowViewOf(LANE, { kind: 'row', choice: 'live', updatedAt: 9, importedAt: null, imported: null }, null))
       .toMatchObject({ stored: 'live', live: true });
-    const { app } = await setup();
-    const res = await app.inject({ method: 'POST', url: '/api/coord/lane-arm', payload: { lane: LANE, choice: 'live', confirm: `${LANE}:shadow:0` } });
-    expect(res.statusCode).toBe(REFUSAL_STATUS['lane-gated']);
-    expect(res.json()).toMatchObject({ ok: false, error: 'lane-gated', detail: gate });
+  });
+
+  it('the door refuses Live below the floor `shadow-record-short`, with the span in digest words, and accepts it at the floor', async () => {
+    const { app, coord } = await setup();
+    const post = () => app.inject({ method: 'POST', url: '/api/coord/lane-arm', payload: { lane: LANE, choice: 'live', confirm: `${LANE}:shadow:0` } });
+    // An empty record: no digest, and a short span.
+    const empty = await post();
+    expect(empty.statusCode).toBe(REFUSAL_STATUS['shadow-record-short']);
+    expect(empty.json()).toMatchObject({ ok: false, error: 'shadow-record-short', detail: LANE_ARM_TEXT.recordShortDigests(0, 20, '0 programmes over 0 days') });
+    // 20 digests, all on one programme and one day: the count is met and the span is not.
+    seedDigests(coord, 20, 1, 1, 0);
+    const short = await post();
+    expect(short.statusCode).toBe(REFUSAL_STATUS['shadow-record-short']);
+    expect(short.json()).toMatchObject({ error: 'shadow-record-short', detail: LANE_ARM_TEXT.recordShortDigests(20, 20, '1 programmes over 1 days') });
+    // 20 more over three programmes and three days: the floor holds, and Live is stored.
+    seedDigests(coord, 20, 3, 3, 100);
+    const met = await post();
+    expect(met.statusCode).toBe(200);
+    expect(met.json()).toMatchObject({ ok: true });
+    expect(laneArmRowViewOf(LANE, coord.laneArmSetting(LANE))).toMatchObject({ stored: 'live', live: true });
   });
 });
+
+/** `n` shadow digests, one episode each, over `programmes` programmes and `days` UTC days (round-robin), through the store's own
+ *  writers (`lane-record-count.test.ts`'s idiom). `base` keeps two seedings' ticket ids apart. */
+function seedDigests(coord: CoordStore, n: number, programmes: number, days: number, base: number): void {
+  const T = Date.UTC(2026, 11, 14, 10, 0, 0);
+  for (let i = 0; i < n; i += 1) {
+    const program = `prog-${String.fromCharCode(97 + (i % programmes))}`;
+    const id = 1000 + base + i;
+    const startedAt = T + (i % days) * 86_400_000 + i * 1000;
+    coord.openUnattended({ kind: 'open', program, ticketId: id, ticketKey: `tk-${id}`, source: 'plan', coordinator: 'coord-a', startedAt, parkedRuns: 0, stepWord: null });
+    coord.markUnattendedRungs([{ key: { program, ticketId: id, startedAt }, coordinator: 'coord-a', rung: 1, viaCeiling: false, longTurn: false,
+      contextAtR1: { runsInReviewOrMerging: 0, openItems: 0, asks: 0 } }], startedAt + 30 * 60_000, 'shadow', `digest-${base + i}`);
+  }
+}
 
 // ── The vocabulary, each word once ────────────────────────────────────────────────────────────────────────────────────────
 
