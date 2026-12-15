@@ -195,7 +195,19 @@ To report an instruction or skill block's declared result, use
 `ccrc-api programme outcome <slug> --json -` with `{"block":"<block-id>","outcome":"<outcome>"}`.
 An attested gate's outcome takes the same command and adds `"evidence":"<what you checked and what it showed>"`,
 one to 2000 characters (else 400): the server runs nothing, records the evidence and who attested it, and never
-answers it back. Approval and PR-state gates still refuse. An instruction or skill block records no evidence.
+answers it back. An instruction or skill block records no evidence.
+A PR-state gate takes the same command with no evidence: the server reads the PR phase ccrc already measured
+for the programme's current work run and accepts the report only when it matches the gate (`open` passes on
+open or draft, `merged` on merged). A mismatch, or a programme with no current work run with a session,
+answers 409 with the measured phase or the reason; an unreadable reading answers 503. The row records
+`pr #<n> <phase>`. This holds in Shadow and Live alike.
+An approval gate is the operator's: never report it (the door refuses it; the operator answers it). While the
+`flows-engine` row is Live, a report that leads into an approval gate raises one Waiting on you item for the
+operator, and the answer's `entered` reads `raised approval item <id>`. A second report into the same gate
+while its item waits reads `held open-item <id>`; a gate with more outcomes than an item offers reads
+`held too-many-outcomes <n>`. The operator's tick passes the gate and records it, and in Live enters the next
+step (a `flow-step` mail, as for any report). In Shadow nothing is raised, so the gate never passes in the
+record: report the block after the gate yourself once the operator has answered by hand.
 The client appends this pane's `byId` and `byUuid`. The server checks the bound coordinator's
 current incarnation and pinned version, then records the next block, what the engine would do,
 and what it did (`entered`). It never changes a run's state. An older server's 404 is a refusal, not a
