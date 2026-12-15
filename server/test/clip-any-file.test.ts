@@ -168,7 +168,7 @@ describe('the limits that remain', () => {
 
   // This case and the next read as a pair, "four accepted, five refused": a guard drawn at the wrong side of the limit
   // (`>=` for `>`) refuses the fourth file, which only this case sees.
-  it(`accepts a message naming four files (exactly the limit), whatever their type: four accepted, five refused`, async () => {
+  it(`accepts a message naming exactly four files, the limit`, async () => {
     expect(CLIP_MAX_PER_MESSAGE).toBe(4);
     const { app } = await makeApp();
     const paths: string[] = [];

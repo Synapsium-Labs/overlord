@@ -18,8 +18,8 @@ below is labelled **measured** (a command was run and its result seen) or **sour
 
   The census lists only a plain name that has an initialiser, so the name rule reads the syntax tree. The guard is green
   on main's `server.ts`. Nothing had to be narrowed.
-- **Sourced.** The four-file boundary. `server/test/clip-any-file.test.ts` adds "accepts a message naming four files
-  (exactly the limit), whatever their type: four accepted, five refused". It sits beside the existing five-file refusal.
+- **Sourced.** The four-file boundary. `server/test/clip-any-file.test.ts` adds "accepts a message naming exactly
+  four files, the limit". It sits beside the existing five-file refusal, so the pair reads four accepted, five refused.
 - **Sourced.** The 2048 px edge cap. `pwa/test/attach-hardening.test.tsx`'s bitmap stub takes the original's size and
   the re-encode's size. It defaults to 4000 by 3000 and 2048 by 1536, so the existing cases read as before. Two cases
   are added:
@@ -28,7 +28,8 @@ below is labelled **measured** (a command was run and its result seen) or **sour
     the original is 1536 by 4000 and the re-encode is 1152 by 2048.
 - **Sourced.** The words:
   - The clip serve route's comment in `server/src/server.ts` now says that its 413 comes from the agent's own base64
-    read cap (`MAX_READ_B64_BYTES`). That cap is kept apart from the shared upload limit and never falls below it.
+    read cap (`MAX_READ_B64_BYTES`), which bounds every base64 read the agent serves. That cap is kept apart from the
+    shared upload limit and never falls below it.
     `localIO` has no cap and never answers 413.
   - The F3 describe title, and the F3 line in that file's header, now read "a re-encode no smaller than the original
     replaces it only over 2048 px".
@@ -52,7 +53,7 @@ on main, and "after" is this branch.
 | one limit: a shadow by name alone | upload route `const CLIP_MAX_BYTES = Number(process.env['X']);` | survived (it carries no number) | the same case, its shadow assertion |
 | one limit: a shadow with no initialiser | upload route `let CLIP_MAX_BYTES: number;` then `CLIP_MAX_BYTES = Number(process.env['X']);` | survived, and also survived this wave's first guard (found by its task review) | the same case, its shadow assertion |
 | one limit: a function of the name | upload route `function CLIP_MAX_BYTES(): number { return 1; }`, called by the comparison | survived | the same case, its shadow assertion |
-| four-file boundary | prompt route `raw.length >= CLIP_MAX_PER_MESSAGE` | survived (37/37 green) | "accepts a message naming four files (exactly the limit) …" (`expected 400 to be 200`) |
+| four-file boundary | prompt route `raw.length >= CLIP_MAX_PER_MESSAGE` | survived (37/37 green) | "accepts a message naming exactly four files, the limit" (`expected 400 to be 200`) |
 | edge cap boundary | `(await edgeOf(file)) >= MAX_EDGE` in `useAttachImage.ts` | survived (19/19 green) | "a picture exactly 2048 px on its longest edge goes up as it arrived …" (`toBe(original)`) |
 | edge measure | `Math.min(bitmap.width, bitmap.height)` in `edgeOf` | survived (19/19 green) | "a tall picture over 2048 px, its short edge within it, goes up as its re-encode …" (`not.toBe(original)`) |
 | id-change arm (comment check) | `if (idNow.current !== sid && failed.size > 0)` in `usePasteSave.ts` | — | "a session change in place while a save runs, then the upload succeeds …" at `resolves.toBeNull()`, received `Map {}`, which matches the rewritten comment |
@@ -65,8 +66,12 @@ clean. `citations`, `anchors`, `file-split-pin`, `refusal-status` and `routes` p
 
 - The guard reports a comparison inside a binding's initialiser twice, once as each kind. The verdict is correct and
   only the list is noisy.
-- A numeric literal type, a numeric object key or a `reply.code(<n>)` inside a handler binding's initialiser would be
-  flagged. None exists today, so a future legitimate one needs the guard narrowed on purpose.
+- Any number other than 0 or 1 inside a handler binding's initialiser is flagged, whatever it means: a radix
+  (`parseInt(s, 10)`), a timeout (`{ timeoutMs: 15_000 }`), a `.slice(0, 80)`, a `toFixed(2)`, a numeric literal type, a
+  numeric object key or a `reply.code(<n>)`. So is `=== -1` in a comparison, because the evaluator folds the minus.
+  None exists in either handler today, so a future legitimate one needs the guard narrowed on purpose.
+- The shadow rule's mutants cover a `const`, a `let` with no initialiser and a function. The destructured-name,
+  parameter and class arms take the same path, but no mutant was run against them.
 - A destructuring default (`const { a = 3 } = …`) and a module-level helper constant compared inside a handler are not
   flagged. Both are outside the plan's two shapes.
 - The tall case's re-encode size (1152 by 2048) is set for plausibility only. No caption assertion reads it.
