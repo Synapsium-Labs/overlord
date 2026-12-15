@@ -340,10 +340,9 @@ export function recordFlowMove(db: DatabaseSync, mail: FlowEntryMailPort, row: F
  *  mail. A throw anywhere rolls the whole of it back. The table's only writer. */
 export function recordFlowMoveInTx(db: DatabaseSync, mail: FlowEntryMailPort, row: FlowMoveWriteRow, notice: FlowMoveNotice | null): FlowMoveWrite {
   if (!db.isTransaction) throw new Error('recordFlowMoveInTx: no transaction is open');
-  const now = db.prepare(`SELECT p.flowId, ${CURRENT_FLOW_VERSION_SQL('p')} AS flowVersion FROM programs p WHERE p.slug = ?`).get(row.program) as
-    { flowId: number | null; flowVersion: number | null } | undefined;
-  if (now === undefined || now.flowId !== row.flowId || now.flowVersion !== row.fromVersion) {
-    const pins = now !== undefined && now.flowId !== null && now.flowVersion !== null ? `flow ${now.flowId} version ${now.flowVersion}` : 'no flow';
+  const now = readProgrammeFlowPin(db, row.program);
+  if (now === null || now.flowId !== row.flowId || now.version !== row.fromVersion) {
+    const pins = now !== null ? `flow ${now.flowId} version ${now.version}` : 'no flow';
     return { kind: 'superseded', detail: `the programme now pins ${pins}` };
   }
   const open = db.prepare(OPEN_GATE_ITEMS_SQL).get(row.program) as { blockId: string; itemId: number; version: number } | undefined;
