@@ -221,6 +221,7 @@ const REG: Record<string, Row> = {
   'admin-merge-allowed': sw('the session hook'),
   'approval-verify.mjs': st('the session hook', 'install', ['both']),
   'approvals-disabled': sw('the session hook'),
+  'ask-nudge-off': sw('the session hook (the closing-question nudge, D-9721)'),
   'carry-dedupe-live': sw('ccd-carry-dedupe-sweep', 'shadow'),
   'carry-dedupe-record': st('ccd-carry-dedupe-sweep', 'ccd-carry-dedupe-sweep'),
   'carry-dedupe-record.tmp.XXXXXX': st('ccd-carry-dedupe-sweep', 'ccd-carry-dedupe-sweep (a temp)'),
