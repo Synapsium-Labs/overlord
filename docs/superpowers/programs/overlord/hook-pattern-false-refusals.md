@@ -46,7 +46,10 @@ modelled and took as harmless, so this round changes the shape instead of adding
   `api`, `run`, `release`, `search`, `label`, `workflow`, `status`; not `repo`, whose `clone … --` hands git options this
   reader does not follow). Before the command word may stand only an assignment of `LC_*`, `LANG`, `TZ`, `NO_COLOR` or
   `COLUMNS`, and the words `!`, `{`, `}`, `then`, `do`, `else`, `elif`, `if`, `while`, `until`, `time`, `command`,
-  `builtin` and `nohup` (the last four run the rest, which the policy reads as the command). So there is no shell,
+  `builtin` and `nohup` (the last four run the rest, which the policy reads as the command). An assignment counts only
+  where bash reads one: at the head of the command or after a reserved word, with its name unquoted; and a reserved
+  word only unquoted (fix round 7). So `'LANG=./x' <<'EOF'` and `command LANG=./x cat <<'EOF'` run `./x` on the body,
+  and refuse. So there is no shell,
   `eval`, `xargs`, `env`, `sudo`, interpreter, `sed`, `awk`, test program or `jq` (since fix round 3: jq takes its
   program, and the modules that program loads, from a file or stdin, so a body beside it may be its program). Within
   the few, an option that runs or stores what it is handed, or reads the names of files from what it is handed, is
@@ -152,9 +155,9 @@ dispatched child:
 | file | rows | what it holds |
 |---|---|---|
 | `must-allow.json` | 43 | false refusals: test 8, account 26, verb 6, quiz 2, gateway 1. Each row records what main answered. |
-| `must-deny.json` | 337 | evasions that would run or read the guarded thing, and two rows that pin the mask's over-approximation (`descriptor-int-max` and `descriptor-leading-zeros`: lines bash runs safely, as a descriptor that fails or descriptor 2, which the mask refuses by its ten-digit rule): test 32, account 281, verb 9, quiz 3, gateway 2, build 2, prune 5, approval surface 3. Each is refused on main by the arm it names, but four test rows from fix round 5, which main lets through and this branch refuses: `descriptor-variable-before-runner`, `env-descriptor-variable-runner`, `env-dup-to-word-runner` and `nice-dup-to-word-runner`. 16 rows are ones the mask does mask (two from fix round 5, the heredoc forms, whose body alone is hidden), where the guarded part sits outside every masked region (or, for the surface and prune rows, where the hook never asks). |
+| `must-deny.json` | 348 | evasions that would run or read the guarded thing, and two rows that pin the mask's over-approximation (`descriptor-int-max` and `descriptor-leading-zeros`: lines bash runs safely, as a descriptor that fails or descriptor 2, which the mask refuses by its ten-digit rule): test 36, account 288, verb 9, quiz 3, gateway 2, build 2, prune 5, approval surface 3. Each is refused on main by the arm it names, but six test rows, which main lets through and this branch refuses: four from fix round 5, `descriptor-variable-before-runner`, `env-descriptor-variable-runner`, `env-dup-to-word-runner` and `nice-dup-to-word-runner`, and two from fix round 7, `stdbuf-abbreviated-option-runner` and `env-split-string-runner` (the latter moved from the gaps), which say why. 16 rows are ones the mask does mask (two from fix round 5, the heredoc forms, whose body alone is hidden), where the guarded part sits outside every masked region (or, for the surface and prune rows, where the hook never asks). |
 | `arities.txt` | 287 | the measured arity of every option the argument mask clears, one line per option with what it was measured against (265), and the options that must never be listed, with why (22). From fix round 5. |
-| `gaps.json` | 13 | nine evasions main already lets through, unchanged and never masked; two this branch opens (`test/client-path-overwritten-then-run`, review 5953 F11, a follow-up; and `test/function-named-like-a-quoted-number`, review 5980 F3, a known limit); and two false refusals kept (`account/jq-arg`, `account/jq-pipe-client`, moved here from must-allow in fix round 3), each with why and the way round. |
+| `gaps.json` | 12 | eight evasions main already lets through, unchanged and never masked; two this branch opens (`test/client-path-overwritten-then-run`, review 5953 F11, a follow-up; and `test/function-named-like-a-quoted-number`, review 5980 F3, a known limit); and two false refusals kept (`account/jq-arg`, `account/jq-pipe-client`, moved here from must-allow in fix round 3), each with why and the way round. |
 
 Fix round 1 added 76 must-deny rows and one must-allow row, `git -C sub commit -m '…'`. The reviewed tip `c72813bc8e`
 allowed 62 of the 76. Of the other fourteen, six are the second security review's rows (below) that an older layer
@@ -176,7 +179,8 @@ rows, and the four test rows named in the table above), and main refuses 53 of t
 those test rows, which main's command reader misread (a `{fd}` taken for the command, and `>&2x` read as `>&2` and a
 word). Main and that tip refuse both allow rows, which bash runs as no test unless the same line defines a function of
 that name (`x&>/dev/null npx …` runs `x`, and `'2'>/dev/null npx …` runs a program named `2`; see Known limits). Fix
-round 6 added seven must-deny rows and one gaps row (below).
+round 6 added seven must-deny rows and one gaps row (below). Fix round 7 added ten must-deny rows and moved one gaps row,
+`test/env-S`, to must-deny as `test/env-split-string-runner`, since this branch now refuses it (below).
 
 The suite also holds a table-driven differential, 334 lines that must be refused for both callers:
 - twelve of the options the strict policy refuses by name (not all of them: see Known limits) in eleven spellings
@@ -214,12 +218,12 @@ hunt below added the rest.
 ## Measured before and after
 
 - **Before (main, `1f4c44aae8` for the round-1 rows, `1793cce59a` for the round-3 rows, `0c908e99a3` for the round-4
-  and round-5 rows, `f12c678195` for the round-6 rows):** all 43 must-allow rows refused for at least one caller (the
-  verb rows for the child only, the rest for both); 333 of the 337 must-deny rows refused by the arm they name (the
-  other four are the test rows above).
-- **After:** all 43 must-allow rows allowed for both callers; all 337 must-deny rows answered exactly as each row's
+  and round-5 rows, `f12c678195` for the round-6 rows, `ef176663df` for the round-7 rows):** all 43 must-allow rows
+  refused for at least one caller (the verb rows for the child only, the rest for both); 342 of the 348 must-deny rows
+  refused by the arm they name (the other six are the test rows above).
+- **After:** all 43 must-allow rows allowed for both callers; all 348 must-deny rows answered exactly as each row's
   `arm` records, as on main (for both callers, but 14 rows that refuse only the child: 9 verb, 2 build and 3 approval
-  surface rows); the 13 gaps keep their verdicts. A full corpus of about 100 rows, plus the hunt rows, moved only
+  surface rows); the 12 gaps keep their verdicts. A full corpus of about 100 rows, plus the hunt rows, moved only
   must-allow rows.
 - **The prune fixtures** (`prune-deny/must-deny.json`, 123 rows) stay refused by the prune row with the mask live, and
   its must-allow rows stay allowed.
@@ -620,7 +624,8 @@ bash runs as no test unless the same line defines a function of that name (must-
 (`'2'>` and `2147483648>` before `npx vitest run`), as bash runs them: the prefix then runs a program named by the
 number, never the test. A prefix that takes a number as its own argument still refuses (`timeout '2'>/dev/null npx
 vitest run`, `timeout 2147483648>…`, `nice -n '5'>…`, `chrt`, `taskset` and `ionice` measured): the test arm
-reads past them as before (rows above). Review 5980 F2 found the prefix options this left out (fix round 6, below).
+reads past them as before (rows above). Review 5980 F2 found the prefix options this left out (fix round 6, below),
+and review 5986 F2 the rest of the class (fix round 7, below).
 
 Two misreadings of the command reader remain, so "read as bash reads it or refused" holds for the mask but for the
 test arm's command reader only beside them. Both are pre-existing (main allows the same lines), and the mask refuses
@@ -672,7 +677,7 @@ in the test arm's command reader one regression of fix round 5's exact reading (
 | finding | what was wrong | disposition | rows |
 |---|---|---|---|
 | F1 | `ccd/ccrc-test` held three shellcheck findings against a pin of one: a string comparison of two ten-digit strings (SC2071) and a named class inside a `[[ == ]]` bracket expression that also held `$'\n'` (SC2101) | respelled with the same behaviour: `((10#$v < 2147483648))`, and the newline tested apart from the bracket expression; the pin is unchanged | the shellcheck ratchet |
-| F2 | prefix options that take a value were not in `_tstrip`'s tables, so a quoted number or `x&>` after one was read as the command word, light, while bash runs the runner: stdbuf `-i`, `-o`, `-e`, `--input`, `--output`, `--error`; nice `--adjustment`; ionice `--class`, `--classdata`; env `-a`, `--argv0` | listed with arity 1; each of the review's 13 lines is heavy again. A glued value (`--output=0`, `-oL`) and `--` read as on main. One more line is heavy that main and the reviewed tip read light: `stdbuf -o 0 npx vitest run`, which does run the runner | `stdbuf-short-quoted-number-runner`, `stdbuf-long-quoted-number-runner`, `nice-adjustment-quoted-number-runner`, `ionice-class-quoted-number-runner`, `env-argv0-both-redirect-runner` |
+| F2 | prefix options that take a value were not in `_tstrip`'s tables, so a quoted number or `x&>` after one was read as the command word, light, while bash runs the runner: stdbuf `-i`, `-o`, `-e`, `--input`, `--output`, `--error`; nice `--adjustment`; ionice `--class`, `--classdata`; env `-a`, `--argv0` | listed with arity 1; each of the review's 13 lines is heavy again, but not an abbreviation of these options (`--out` of `--output`, `--adj` of `--adjustment`, `--argv` of `--argv0`; GNU tools take any unambiguous prefix), whose value was still read as the command word: review 5986 F3, closed in fix round 7. A glued value (`--output=0`, `-oL`) and `--` read as on main. One more line is heavy that main and the reviewed tip read light: `stdbuf -o 0 npx vitest run`, which does run the runner | `stdbuf-short-quoted-number-runner`, `stdbuf-long-quoted-number-runner`, `nice-adjustment-quoted-number-runner`, `ionice-class-quoted-number-runner`, `env-argv0-both-redirect-runner` |
 | F3 | a line that defines a function named `x` or `2` runs the runner through `x&>…` or `'2'>…` | known limit, as ruled: main allows the same capability through a plain function call. Known limits, the two sentences that said these lines run as no test, and a follow-up | gaps `test/function-named-like-a-quoted-number` |
 | F4 | no row pinned `_tfdword`'s leading-zero strip | a row | `descriptor-leading-zeros-runner` |
 | F5 | `>&2#x` and `{a["1"]}>` are misread by the command reader, against the form table's sentence | named beside the form table, as pre-existing (main allows the same lines) and refused by the mask; `>&2#x` under `hook-lexer-one-comment-rule` | none |
@@ -700,6 +705,56 @@ row as its fixture records.
 `_tfndef` was also asked alone about 24 lines with and without a function (substitutions in and out of double quotes,
 `$((…))`, `$'a(b'`, `case … a)`, a `(` inside quotes or after `#`, subshells, arrays, process substitution, an open
 quote): each answered as the argument lexer would on a line without `$(`.
+
+## Fix round 7 (review 5986)
+
+The coordinator labels this round fix round 8. Review 5986 read `3409007838`: round 6's F1 and the 13 lines of its F2
+closed, and every claimed count reproduced. It found the mask clearing a body that bash runs when the command word is a
+quoted or escaped word that reads as an assignment or a keyword once its quotes are off (F1, there since before round 6),
+and prefix options the test arm's tables still missed (F2). The coordinator asked that each class be closed by
+construction, not by the spellings found.
+
+| finding | what was wrong | disposition | rows |
+|---|---|---|---|
+| F1 | `_tsegments` takes quotes and backslashes off and did not say that a word had them, so `'LANG=./x' <<'EOF'`, `\LANG=./x`, `"LANG"=./x`, `LAN\G=./x` and `'{'` read as an assignment or a keyword and no command, and the mask cleared the body, which bash hands to `./x` in a directory `LANG=.`. Closing the class found the same reading without quotes: after `command`, `builtin` or `nohup` the next word is the command word whatever its shape (`command LANG=./x cat <<'EOF'`, `nohup LANG=./x echo '…'`), in the body reader and in the argument lexer both | one rule in both of the mask's command readers: a word is an assignment only at the head of a command or after a reserved word, with its name unquoted, and a reserved word only unquoted at the head. `_tsegments … q` opens each word with its quoted bit (a quote or a backslash before its first unquoted `=`), and `_thead` refuses when a word `_tstrip` stepped over is the command word to bash. `_targs_cmd`, whose words keep their quotes, stops reading assignments after `command`, `builtin` or `nohup`. An assignment whose value alone is quoted (`LANG='C' cat <<'EOF'`) is still one, and still clears | `account/quoted-assignment-command-word-body`, `-escaped-assignment-`, `-quoted-name-assignment-`, `-inner-escape-assignment-`, `-quoted-brace-command-word-body`, `account/assignment-after-command-body`, `account/assignment-after-nohup-operand` |
+| F2 | prefix options that take a value were still missing from `_tstrip`'s tables (chrt's `--sched-runtime`, `--sched-period`, `--sched-deadline` and `-P`; systemd-run's `--expand-environment`, `--root-directory`, `--json`, `--job-mode` and `--background`), so a quoted number after one was read as the command word | the class: each prefix's table now names every option its tool's own `--help` lists on this box, each with its arity (none, a value, a value glued only, runs nothing, or hands its value on to be run), read by one function, `_topts`, for every prefix (`env`, `nice`, `ionice`, `stdbuf`, `timeout`, `systemd-run`, `setsid`, `sudo`, `doas`, `taskset`, `chrt`, `xargs`, `flock`, `watch`, `script`, and the shell's `command`, `exec`, `time`, `builtin` and `nohup`). An option no table names, written as a word of its own without `=`, makes the reader unsure: `--classify-shell` answers heavy (wrapped when a systemd-run is on the line) and `_tinert` refuses, so the mask exits 1. `--name=value` and `--` read as on main. `env -S` and `--split-string`, whose value env runs as a command, read as unsure in every spelling | `test/chrt-long-quoted-number-runner`, `test/systemd-run-long-quoted-number-runner`, `test/stdbuf-abbreviated-option-runner`, and `test/env-split-string-runner` (from the gaps) |
+| F3 | GNU long options take any unambiguous prefix and the tables named whole names, so `stdbuf --out L`, `nice --adj 5`, `env --argv x` and `timeout --sig KILL 5` read the value as the command word | closed by F2's rule: a prefix is no name in a table, so the line reads as unsure, heavy. Round 6's F2 cell, which said the 13 lines were heavy again, now says that their abbreviations were not | `test/stdbuf-abbreviated-option-runner` |
+| F4 | `--mask-shell` is quadratic in the command's length | known limit, with times (Known limits); no code change | none |
+| F5 | commit `a83f4134fe`'s message count | no action, as ruled | none |
+
+**Reading changed.** Over the corpus as the reviewed tip held it (337 must-deny, 43 must-allow, 13 gaps), the tree
+answers `--mask-shell` and `--classify-shell` exactly as that tip, but for the two `env -S` rows, which the classifier now reads heavy
+where the tip read them light. Of 57 lines probed against main and the reviewed tip, no line reads lighter than at
+either. Heavier than both, as bash runs them: the chrt and systemd-run families above, every abbreviated or unknown
+prefix option, `exec -a x npx vitest run`, `time -p npx vitest run`, `env -S 'npx vitest run'` and `script --comm 'npx
+vitest run' /dev/null`. `command -v vitest` and `command -V` run nothing and stay light; `stdbuf --output=0`, `-oL`,
+`-o0`, `env --` and `nice --` read as on main.
+
+Main (`ef176663df`) refuses nine of the eleven new must-deny rows: the two it allows, `stdbuf-abbreviated-option-runner`
+and `env-split-string-runner`, are gaps of main's this branch closes, and each says why. The reviewed tip allowed all
+eleven for both callers.
+
+**Mutation, fix round 7.** As before: a copy of `ccd/` with one change to its `ccrc-test`, every corpus row (348
+must-deny, 43 must-allow, 12 gaps) asked through the real hook for both callers. The unmutated tree answers every row
+as its fixture records.
+
+| mutant | killed by |
+|---|---|
+| `_thead`'s call in `_tinert` removed | 6 rows: the five ruled spellings and `assignment-after-command-body` |
+| `_thead` ignores the quoted bit of an assignment | 4 rows: `quoted-`, `escaped-`, `quoted-name-` and `inner-escape-assignment-command-word-body` |
+| `_thead` ignores the quoted bit of a reserved word | 1 row: `quoted-brace-command-word-body` |
+| `_thead` keeps the head after a prefix (`command`, `nohup`, …) | 1 row: `assignment-after-command-body` |
+| `_targs_cmd` keeps the head after `command`, `builtin` or `nohup` | 0 rows: it is a second layer, since `_tinert`'s strict pass reads every command of the line first and `_thead` refuses `nohup LANG=./x echo '…'` there |
+| both of the above: no `_thead` call, and `_targs_cmd` keeps the head | 7 rows: the six above and `assignment-after-nohup-operand` |
+| the unsure arm in `_topts`: an option no table names read as taking no value (main's reading) | 1 row: `stdbuf-abbreviated-option-runner` |
+| the unsure arm in the shell reader: `_tshell_heavy` ignores TSU | 2 rows: `stdbuf-abbreviated-option-runner`, `env-split-string-runner` |
+| the `u` arity read as a value (`env -S`) | 1 row: `env-split-string-runner` |
+| chrt's `-T`, `-P`, `-D` and their long forms marked as taking no value | 1 row: `chrt-long-quoted-number-runner` |
+| systemd-run's `--expand-environment` marked as taking no value | 1 row: `systemd-run-long-quoted-number-runner` |
+
+With the unsure arm in place, a table entry taken out reads as unsure, so heavy: the table rows are killed by an arity
+changed to none, as above, not by an entry removed. The harness's own fixture comparison printed every refusing row as
+off, as `DENY:<arm>` against `<arm>`; read with that prefix off, no row of the 403 is off its fixture.
 
 ## The evasion hunt
 
@@ -760,6 +815,12 @@ measured anything.
   rows appended to `must-allow.json`, and two passes over this note's counts, form table and mutation section (one of
   them because the installed hook refused the edit command for words it quoted, the false refusal this change fixes).
   Each replace failed on any text it did not find; the results were read back and the tables' cell counts checked.
+- **`round7-python-edits`**: in fix round 7, most edits were made with python literal replaces, not the file tools:
+  `_tsegments`, `_tinert`, `_targs_cmd`, `_tstrip` (replaced whole) and its three callers in `ccd/ccrc-test`, the
+  rows of `must-deny.json` and `gaps.json` (inserted and removed by line, keeping the files' layout), and this note's
+  counts, Known limits and this round's section. Two of them because the installed hook refused the command for words
+  it quoted, the false refusal this change fixes; the scripts were then written with the file tools and run by path.
+  Each replace failed unless its text occurred once, and the diff is reviewed as one.
 
 ## Follow-ups (by slug)
 
@@ -778,6 +839,8 @@ measured anything.
   pins what was measured, not what the tools do. The session's ugrep ships inside Claude Code and changes with its
   builds, so an option whose arity a later build changes goes unseen until a review. A probe that asks each tool on PATH
   (GNU grep, rg, ugrep where present) which word it opens, as the round's measurement did, would make that a red suite.
+  Fix round 7 adds the test arm's prefix tables (`TP_*` in `ccd/ccrc-test`), taken from each tool's `--help` by hand:
+  the same probe, asking each prefix tool on PATH, belongs beside them.
 - **`client-path-write-then-run`** (review 5953 F11, no code this wave): the test arm takes the installed box client
   by its path, so a heredoc written over `~/.local/bin/ccrc-api` and that path run on the same line is allowed where
   main answered `test` (`gaps.json` `test/client-path-overwritten-then-run`). The plain-name spelling was allowed on
@@ -797,7 +860,13 @@ measured anything.
   a variable is not relaxed. Since fix round 1 neither is any line with a `$` outside single quotes or a masked body,
   but for the one `"$(cat <<'EOF' … EOF)"` message shape: a note built with `$HOME`, `$id` or `$(date)` keeps its
   refusal and is written through a file instead.
-- **Cost:** a long line's mask can pass the 5 s bound (above), and the hook then refuses it about 5 s late.
+- **Cost: `--mask-shell` is quadratic in the command's length** (review 5986 F4): each of its lexers reads the line
+  one character at a time out of a bash string. Measured in fix round 7 on the fleet box at a load of 6 on 16 cores,
+  for a heredoc to the box client whose body names a guarded verb: 1.2 KB 0.10 s, 4.2 KB 0.24 s, 11 KB 0.90 s, 21 KB
+  2.4 s, 26 KB 3.3 s, 31 KB 4.7 s, 36 KB 5.9 s, 41 KB 7.6 s (the reviewed tip the same, 0.86 s at 11 KB and 4.5 s at
+  31 KB); the review measured 29.5 KB at 5.6 s. Past the hook's 5 s bound, at about 25 to 33 KB by the box's load, the
+  hook refuses the line about 5 s late, as main refuses it at once. It fails closed. The way round is a file written
+  with the file tools and sent by its path.
 - **The test arm's own unquoted-body rule** still clears `${x:=…}${z@P}` in a body (`gaps.json`
   `test/body-assign-prompt`). That gap was already on main and this change leaves it as it is. Closing it in the test
   policy is a follow-up.
@@ -816,6 +885,13 @@ measured anything.
   the same through a plain function call (`f() { "$@"; }; f npx vitest run`), so the exact reading adds two spellings of
   a capability main has, not a new one. Closing function wrappers in the test arm is follow-up
   `test-arm-function-wrappers`.
+- **The prefix tables are this box's tools** (fix round 7). Each prefix's options are those its own `--help` lists for
+  the versions named in `ccd/ccrc-test` (doas from its manual, as no doas is installed here). An option a later version
+  adds reads as unsure, so heavy, which fails closed; an option whose arity a later version changes is not seen until a
+  review, which is follow-up `mask-arity-probe-in-suite`. sudo 1.9's `-h` (a host or help, by the word after it) and
+  env's `-S` and `--split-string` (env runs the value) read as unsure in every spelling. In the body reader, an
+  assignment after one of env's option values (`env -C dir A=b cat <<'EOF'`) is read as the command word: the body is
+  then read as commands, which is never lighter.
 - **The snapshot's never-listed lines are not every option a list must leave out.** They hold the grep options
   dropped as measured and the options of each list that read a file or run a program (22 lines). Others the lists also
   leave out are not in them: rg `--files`, `--pre-glob`, `--hostname-bin`; git commit `-t`, `--template`,

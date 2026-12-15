@@ -9,6 +9,7 @@
  * The corpus is three fixtures under `fixtures/hook-inert/`, iterated, never respelled:
  *   must-allow.json  the false refusals, each with what `main` answered (measured), now allowed for every caller;
  *   must-deny.json   the evasions a narrower match could open, each refused on `main`, still refused by the same arm;
+ *                    a row that says why is a gap `main` let through, which this branch closes;
  *   gaps.json        evasions `main` already let through (the test arm's good-faith scope), unchanged, and never masked;
  *                    beside them a gap this branch opens (`main`), and false refusals it keeps (`refused`), each with why.
  * Beside them the prune row's own fixtures run with the mask live, since that row keeps its own text model.
@@ -32,7 +33,7 @@ const CWD = '/srv/work/project-a';
 type Verdict = 'allow' | 'test' | 'account' | 'verb' | 'quiz' | 'gateway' | 'prune' | 'surface' | 'build' | 'other';
 interface Row { id: string; command: string }
 interface AllowRow extends Row { main: { top: Verdict; child: Verdict } }
-interface DenyRow extends Row { arm: { top: Verdict; child: Verdict }; masks?: boolean }
+interface DenyRow extends Row { arm: { top: Verdict; child: Verdict }; masks?: boolean; why?: string }
 interface GapRow extends Row { main?: { top: Verdict; child: Verdict }; refused?: { top: Verdict; child: Verdict }; why?: string }
 const read = <T>(f: string): T => JSON.parse(fs.readFileSync(path.join(FIX, f), 'utf8')) as T;
 const MUST_ALLOW = read<AllowRow[]>('must-allow.json');
