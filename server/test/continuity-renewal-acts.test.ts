@@ -15,7 +15,7 @@ import { runOverlordAttempt, runRenewalActs, type OverlordAttemptPort, type Rene
 import { renewalActsOf } from '../src/continuity/renewalWiring.js';
 import {
   COORDINATOR_HANDOVER_BODY, OVERLORD_HANDOVER_BODY, OVERLORD_SPOT_PROBE_BODY, RENEWAL_HANDOVER_BODY, RENEWAL_HANDOVER_SUBJECT, SPOT_PROBE_BODY, SPOT_PROBE_SUBJECT,
-  isDegradedRenewalItem, renewalItemPrefix, renewalItemStanding, UNIT_STOPPED_TAIL,
+  isDegradedRenewalItem, renewalItemPrefix, renewalItemStanding, UNIT_STOPPED_TAIL, DEGRADE_ITEM_AFTER,
 } from '../src/continuity/renewalFeed.js';
 import { OVERLORD_ITEM_PROGRAMME } from '../../shared/overlord-sequence.js';
 import type { DeliverResult, ReceiptRead, RenewalPrompt, RenewResult, SessionHost } from '../src/continuity/sessionHost.js';
@@ -135,13 +135,25 @@ function fx(live = true, decide?: GenerationsDeps['decide']): Fx {
   };
 }
 
+/** D-9771: a coordinator's plain degrade reaches the operator only on its `DEGRADE_ITEM_AFTER`th stay in a row with no proof
+ *  between. The cases below read the operator's item, so `atRest` seeds `streak` earlier uncleared stays of an older generation
+ *  (default: one short of the threshold, so the case's own first degrade raises it); `streak: 0` is a session with none. */
+function seedStreak(f: Fx, stays: number): void {
+  for (let i = 0; i < stays; i += 1) {
+    const at = f.t.ports.clock.wall() - 10_000 + i;
+    f.s.db.prepare("INSERT INTO continuity_degrade_stays (genId, stayAt, sessionId, n, at, why, clearedAt) VALUES (0, ?, ?, 0, ?, 'seeded', NULL)")
+      .run(at, COORD, at);
+  }
+}
+
 /** A live coordinator at rest and proven: its first start minted, then stepped to `active` as a proven generation. */
-async function atRest(live = true, decide?: GenerationsDeps['decide']): Promise<Fx> {
+async function atRest(live = true, decide?: GenerationsDeps['decide'], streak = DEGRADE_ITEM_AFTER - 1): Promise<Fx> {
   const f = fx(live, decide);
   f.start('startup', U1);
   f.pass();
   const g = f.gen();
   if (!f.s.stepGeneration(g.id, genExpectOf(g), GEN_ACTIVE, live, f.t.ports.clock.wall()).changed) throw new Error('not stepped');
+  seedStreak(f, streak);
   f.t.advance(PERIOD);
   return f;
 }
@@ -930,13 +942,14 @@ const raises = (r: { planned: readonly PlannedAct[] }): PlannedAct[] => r.planne
 async function degradeAgain(f: Fx): Promise<void> {
   f.s.db.prepare("UPDATE continuity_generations SET holdOffUntilObservedMs = CAST(json_extract(observed, '$.ms') AS INTEGER) WHERE id = ?").run(f.gen().id);
   f.host.answers = [{ kind: 'wake-failed' }];
+  const before = f.host.renews.length;
   f.t.advance(PERIOD);
   await f.cycle(() => hardCap());
   expect(f.gen().state).toBe('draining');
   f.t.advance(PERIOD);
   await f.cycle(() => hardCap());
   expect(f.gen()).toMatchObject({ n: 1, state: 'degraded' });
-  expect(f.host.renews).toHaveLength(2);
+  expect(f.host.renews).toHaveLength(before + 1);
 }
 /** Tick and confirm one item, as the operator and the coordinator do. */
 function confirmItem(f: Fx, id: number): void {
@@ -944,6 +957,84 @@ function confirmItem(f: Fx, id: number): void {
   expect(f.s.moveItem(id, 'tick', 'operator', { answer: null }, now, { programmeHasOpenRun: true }).ok).toBe(true);
   expect(f.s.moveItem(id, 'confirm', 'coordinator', {}, now, { programmeHasOpenRun: true }).ok).toBe(true);
 }
+
+describe('D-9771: a degrade is told to the session once a generation; the operator is asked only for a run of degrades', () => {
+  const NOTICE = `${COORD} renewal degraded (generation 1): `;
+  const notices = (f: Fx): string[] => f.mails.filter((m) => m.startsWith(`${COORD} renewal degraded (generation `));
+  /** A coordinator with no earlier degrade, degraded once through a wake-failed renewal. */
+  async function firstDegrade(): Promise<Fx> {
+    const f = await atRest(true, undefined, 0);
+    f.host.answers = [{ kind: 'wake-failed' }];
+    await f.cycle(() => hardCap());
+    f.t.advance(PERIOD);
+    await f.cycle(() => hardCap());
+    expect(f.gen()).toMatchObject({ n: 1, state: 'degraded', proven: false });
+    return f;
+  }
+
+  it('one degrade: the session is mailed once and the server logs it; no operator item, and later passes plan nothing', async () => {
+    const f = await firstDegrade();
+    expect(f.s.db.prepare(DEGRADED_ITEMS).all()).toEqual([]);
+    expect(notices(f)).toHaveLength(1);
+    expect(notices(f)[0]).toContain(NOTICE);
+    expect(notices(f)[0]).toContain('ccd could not wake the fresh conversation');
+    expect(notices(f)[0]).toContain('`ccrc-api card`');
+    expect(f.logs.some((l) => l.includes(`renewal: ${COORD} n=1: degraded (ccd could not wake the fresh conversation); the session is told once for generation 1`))).toBe(true);
+    f.restart();
+    for (let i = 0; i < 3; i += 1) {
+      f.t.advance(PERIOD);
+      const r = f.pass();
+      expect(raises(r), `pass ${i}`).toEqual([]);
+      await f.act(r.planned);
+    }
+    expect(notices(f)).toHaveLength(1);
+    expect(f.s.db.prepare(DEGRADED_ITEMS).all()).toEqual([]);
+  });
+
+  it(`the same generation degrading again is not told twice; the ${DEGRADE_ITEM_AFTER}rd degrade in a row raises one item, kept, never a second`, async () => {
+    const f = await firstDegrade();
+    await degradeAgain(f);
+    expect(notices(f)).toHaveLength(1);
+    expect(f.s.db.prepare(DEGRADED_ITEMS).all()).toEqual([]);
+    await degradeAgain(f);
+    expect(notices(f)).toHaveLength(1);
+    const items = f.s.db.prepare("SELECT state, why, how FROM operator_items WHERE title LIKE 'Renewal of lane-a-project-a (generation 1) degraded%'").all() as { state: string; why: string; how: string }[];
+    expect(items.map((i) => i.state)).toEqual(['open']);
+    expect(items[0]!.why).toContain(`Its renewals have degraded ${DEGRADE_ITEM_AFTER} times in a row since`);
+    expect(items[0]!.how).toContain('The server closes this item itself');
+    await degradeAgain(f);
+    for (let i = 0; i < 2; i += 1) { f.t.advance(PERIOD); const r = f.pass(); expect(raises(r)).toEqual([]); await f.act(r.planned); }
+    expect(f.s.db.prepare(DEGRADED_ITEMS).all()).toEqual([{ state: 'open' }]);
+    expect(notices(f)).toHaveLength(1);
+  });
+
+  it('a later renewal that proves its fresh conversation settles the open item and ends the run', async () => {
+    const f = await firstDegrade();
+    await degradeAgain(f);
+    await degradeAgain(f);
+    expect(f.s.db.prepare(DEGRADED_ITEMS).all()).toEqual([{ state: 'open' }]);
+    // The hold-off ends and the hard trigger renews it again, this time into a fresh conversation that reads its card and passes.
+    f.s.db.prepare("UPDATE continuity_generations SET holdOffUntilObservedMs = CAST(json_extract(observed, '$.ms') AS INTEGER) WHERE id = ?").run(f.gen().id);
+    f.t.advance(PERIOD);
+    await f.cycle(() => hardCap());
+    f.t.advance(PERIOD);
+    await f.cycle(() => hardCap());
+    f.t.advance(PERIOD);
+    await f.cycle();
+    expect(f.gen()).toMatchObject({ n: 2, state: 'carded' });
+    readCard(f);
+    f.t.advance(5_000);
+    await f.cycle();
+    answer(f, 'pass');
+    f.t.advance(5_000);
+    await f.cycle();
+    expect(f.gen()).toMatchObject({ n: 2, state: 'active', proven: true });
+    expect(f.s.db.prepare(DEGRADED_ITEMS).all()).toEqual([{ state: 'done' }]);
+    expect(f.s.db.prepare("SELECT actor FROM operator_item_events WHERE act = 'settle'").all()).toEqual([{ actor: 'ccrc' }]);
+    const stays = f.s.degradeStaysOf(COORD);
+    expect(stays.ok && stays.rows).toEqual([]);
+  });
+});
 
 describe('the degraded item stands for its stay in any state (wave 352, slug degraded-item-stands-for-its-stay)', () => {
   it('(a) the operator ticks the item and the coordinator confirms it: the next pass plans no raise, and none is raised after a restart', async () => {
@@ -1013,16 +1104,27 @@ describe('the degraded item stands for its stay in any state (wave 352, slug deg
     expect(raises(f.pass())).toEqual([]);
   });
 
-  it('(d) control: a second degradation after a hard retry raises its own new item, the first one confirmed', async () => {
+  // D-9771: one item a run of degrades. Before it, each stay raised its own item once the earlier was answered (wave 352's (d)).
+  it('(d) D-9771: a second degradation in the same run, the first item confirmed, raises no second item: one item a run', async () => {
     const f = await degradedOnce();
     confirmItem(f, f.s.itemsFor('prog-a', f.t.ports.clock.wall()).open[0]!.id);
     await degradeAgain(f);
-    expect(f.s.db.prepare(DEGRADED_ITEMS).all()).toEqual([{ state: 'done' }, { state: 'open' }]);
+    for (let i = 0; i < 2; i += 1) {
+      f.t.advance(PERIOD);
+      const r = f.pass();
+      expect(raises(r), `pass ${i}`).toEqual([]);
+      await f.act(r.planned);
+    }
+    expect(f.s.db.prepare(DEGRADED_ITEMS).all()).toEqual([{ state: 'done' }]);
   });
 
-  it('(d2) control: a second stay whose raise was lost raises its item on a later pass (review 2149 F3 for every stay; F3)', async () => {
+  it('(d2) D-9771: once a proof ends the run, a new run raises its own item when it reaches the threshold, and a lost raise is raised on a later pass', async () => {
     const f = await degradedOnce();
     confirmItem(f, f.s.itemsFor('prog-a', f.t.ports.clock.wall()).open[0]!.id);
+    // A proof of the session clears the run (`stepGeneration`'s clear), and a new run stands one short of the threshold.
+    f.s.db.prepare('UPDATE continuity_degrade_stays SET clearedAt = ?').run(f.t.ports.clock.wall());
+    f.t.advance(PERIOD);
+    seedStreak(f, DEGRADE_ITEM_AFTER - 1);
     // Every raise throws while the generation degrades again. Only the step's raise reaches `raiseItem` here, so it throws once.
     const raise = f.s.raiseItem.bind(f.s);
     let lost = true;
@@ -2265,7 +2367,7 @@ describe('wave 356, the late proof: a degraded generation that proves itself lea
       expect(f.s.db.prepare(ITEMS_OF(2)).all(), close).toEqual([{ id, state: close === 'dismiss' ? 'dismissed' : 'done' }]);
       expect(f.s.db.prepare("SELECT COUNT(*) AS c FROM operator_item_events WHERE act = 'settle'").get(), close).toEqual({ c: 0 });
       // Fix round 1 (m2): a settle that finds no open item says where it looked.
-      expect(f.logs.some((l) => l.includes('it proved itself late; programme prog-a holds no open item titled "Renewal of lane-a-project-a (generation 2) degraded…", so nothing was settled')), close).toBe(true);
+      expect(f.logs.some((l) => l.includes('it proved itself late; programme prog-a holds no open item titled "Renewal of lane-a-project-a (generation …", so nothing was settled')), close).toBe(true);
     }
   });
 

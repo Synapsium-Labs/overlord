@@ -114,7 +114,8 @@ import { expectedSurfaceOf, newestStartVerdict } from './sandboxCheck.js';
 import { pendingDeadlineOf } from '../coord/overlordDesignation.js';
 import type { LadderLatchCause } from '../../../shared/overlord-ladder.js';
 import {
-  actsOfStep, beforeDeadline, cardReadEventOf, handoverSince, holdOffStands, itemAboutOf, renewalFeed, itemProgrammeOf, renewalItemPrefix, renewalItemStanding, renewalPermit,
+  actsOfStep, beforeDeadline, cardReadEventOf, handoverSince, holdOffStands, itemAboutOf, renewalFeed, itemProgrammeOf, renewalPermit,
+  RENEWAL_ITEM_HOME, degradeItemOwed, degradeItemStands, degradeStayNoted, degradeStreakOf, degradedItemStanding, renewalSessionPrefix,
   renewOwed, standingActs, strandedItemOf, strandedItemStands, strandedRaisesAt, type ItemAbout, type ItemStanding, type PermitWait,
   type RenewalAct, operatorTypedAfter, wakeKeyOf, wakeOwed, type WakeFacts, type WakeProgramme,
 } from './renewalFeed.js';
@@ -140,6 +141,8 @@ export type GenerationsCoord = Pick<CoordStore, 'startsSince' | 'startsOf' | 'li
   | 'run' | 'bindingRunsOf' | 'cardReadOfStart' | 'stepGeneration' | 'probeRows' | 'openRound' | 'snapshotFacts' | 'liveNotes'
   | 'designationRead' | 'mailForRecipient' | 'handoverOf' | 'softRenewalsOf' | 'recordSoftRenewal' | 'renewCallsOf' | 'itemsTitledFrom'
   | 'renewRequestsAfter' | 'operatorMarks' | 'advanceMarkQuiet' | 'bindingsOf' | 'renewalModeSetting'
+  // D-9771: the session's degrade streak, read for a degraded generation's standing re-plan
+  | 'degradeStaysOf'
   // renewal readings PR H: the account hold's one write here, and the sandbox check's read of the newest start's report
   | 'holdAccount' | 'startLoadsOfNewestStart'
   // D-9495, review A5: the go-live rebind asked again for an active generation whose programme is still stale
@@ -843,7 +846,7 @@ export function generationsPass(deps: GenerationsDeps, input: GenerationsInput):
     // programme, in any state (review 2149 F3; wave 352: an item the operator answered stands), so a raise that failed or threw
     // is tried again; the acts check again before they raise.
     if (effectiveGeneration(g, live).state === 'degraded') {
-      for (const act of standingActs('degraded', itemStandingOf(coord, g))) planned.push({ target: targetOf(g), act });
+      for (const act of standingActs('degraded', itemStandingOf(coord, g, now))) planned.push({ target: targetOf(g), act });
     }
     // A renewal's calls are its episode's: the time this generation entered `clearing` (slug renew-calls-keyed-by-episode).
     const calls = effectiveGeneration(g, live).state === 'clearing' ? coord.renewCallsOf(g.id, g.enteredAt) : null;
@@ -1014,15 +1017,23 @@ function softRenewalsInWindowOf(coord: Pick<GenerationsCoord, 'softRenewalsOf'>,
   return stamps.ok ? stamps.observedMs.filter((at) => g.observed.ms - at < SOFT_BUDGET.windowMs).length : Number.NaN;
 }
 
-/** Where a degraded generation's item stands (`ItemStanding`): the role's item programme (`renewalFeed.ts#itemProgrammeOf`,
- *  wave 361: a coordinator's claimed programme, the Overlord's items programme, none for another role; the one reader the acts'
- *  raise and settle ask too), and whether one stands for this stay, in any state, is `renewalItemStanding`'s (wave 352): this
- *  only reads the rows. */
-function itemStandingOf(coord: Pick<GenerationsCoord, 'itemsTitledFrom' | 'bindingRunsOf' | 'run'>, g: GenRow): ItemStanding {
-  const program = itemProgrammeOf(coord, g);
-  if (program === undefined) return 'no-programme';
-  const prefix = renewalItemPrefix(g.sessionId, g.n);
-  return renewalItemStanding(coord.itemsTitledFrom(program, g.sessionId, prefix), prefix, g.enteredAt) ? 'stands' : 'none';
+/** Where a degraded generation's item stands (`ItemStanding`), decided by `degradedItemStanding` (D-9771) from what this reads:
+ *  whether this stay is noted (its notice claimed), the session's streak (`degradeStaysOf`) and whether it owes the role's item,
+ *  the role's item programme (`renewalFeed.ts#itemProgrammeOf`, wave 361; the one reader the acts' raise and settle ask too),
+ *  and whether an item stands for the streak (`degradeItemStands`). A streak that cannot be read re-plans the act, which reports
+ *  it. This only reads the rows. */
+function itemStandingOf(coord: Pick<GenerationsCoord, 'itemsTitledFrom' | 'bindingRunsOf' | 'run' | 'degradeStaysOf'>, g: GenRow, now: number): ItemStanding {
+  const read = coord.degradeStaysOf(g.sessionId);
+  if (!read.ok) return degradedItemStanding({ noted: false, owed: false, program: false, stands: false });
+  const streak = degradeStreakOf(read.rows, { genId: g.id, stayAt: g.enteredAt, at: now });
+  const home = RENEWAL_ITEM_HOME[g.role];
+  const owed = home !== null && degradeItemOwed(home.raiseAfter, streak);
+  const program = owed ? itemProgrammeOf(coord, g) : undefined;
+  const prefix = renewalSessionPrefix(g.sessionId);
+  return degradedItemStanding({
+    noted: degradeStayNoted(read.rows, g.id, g.enteredAt), owed, program: program !== undefined,
+    stands: program !== undefined && degradeItemStands(coord.itemsTitledFrom(program, g.sessionId, prefix), g.sessionId, streak.since),
+  });
 }
 
 /** A generation's state, as `onStep` names the state a step left. */
