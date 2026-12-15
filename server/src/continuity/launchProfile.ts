@@ -102,7 +102,9 @@ export function launchRowOf(role: FleetRole): Record<string, unknown> {
     flags: ['--setting-sources', s.settingSources.join(','), '--tools', s.tools.join(','), '--strict-mcp-config',
       ...(Object.keys(s.readerTypes).length > 0 ? ['--agents', JSON.stringify(sortedJson(s.readerTypes))] : [])],
     surfaceSettings: { permissions: { deny: s.deny }, hooks: surfaceHooks(),
-      statusLine: { type: 'command', command: LAUNCH_STATUSLINE_COMMAND } },
+      statusLine: { type: 'command', command: LAUNCH_STATUSLINE_COMMAND },
+      // #4932: the instruction files above the workspace the start must not load; no key for an empty list, so that row's digest stays.
+      ...(s.instructionExcludes.length > 0 ? { claudeMdExcludes: s.instructionExcludes } : {}) },
     stagedSkills: s.stagedSkills,
     memory: s.memory,
     remoteControl: 'off',

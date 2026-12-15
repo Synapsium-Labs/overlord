@@ -57,8 +57,12 @@ export interface GenView {
   readonly proven: boolean;
 }
 
+/** `wake-if-work` (spec §10.4, plan M2-3) is on every edge into `active` and on no other: passed probes, a late proof and a
+ *  proven `back()`. The machine only names it: the lane owes the continue nudge for the stay it starts, keyed by the stay's
+ *  entry time (D-9724), and `renewalFeed.ts#wakeOwed` decides it on each pass while the stay lasts. */
 export type GenAction = 'hold-deliveries' | 'release-deliveries' | 'assemble-checkpoint' | 'ask-handover' | 'renew'
-  | 'renudge-card' | 'start-probes' | 'raise-item' | 'set-hold-off' | 'mint-next' | 'end-this' | 'settle-item' | 'resume-work';
+  | 'renudge-card' | 'start-probes' | 'raise-item' | 'set-hold-off' | 'mint-next' | 'end-this' | 'settle-item' | 'resume-work'
+  | 'wake-if-work';
 
 /** `changed`: the next view differs from the view stepped, in any field (a step can keep the state and change a counter:
  *  `carded`'s re-nudge, `clearing`'s receipt and retries, `probing`'s second round). The lane writes every changed step and
@@ -90,7 +94,7 @@ const degrade = (g: GenView): Move =>
  *  proven, whichever state the renewal began from, and to `degraded` with one operator item if it was not" (the
  *  model's FAILED_RENEWAL_RETURNS='proven'; slug failed-renewal-returns-to-active-only-if-proven). */
 const back = (g: GenView): Move => (g.proven
-  ? to(GEN_ACTIVE, 'active', ['release-deliveries', 'set-hold-off'])
+  ? to(GEN_ACTIVE, 'active', ['release-deliveries', 'set-hold-off', 'wake-if-work'])
   : degrade(g));
 
 /** A live walk whose row was switched off ends at once (review 2149 F13): before the receipt's first half it goes back as
@@ -162,8 +166,9 @@ const HANDLERS: Readonly<Record<GenerationState, (g: GenView, e: GenEvent) => Mo
     if (e.kind === 'disarmed') return disarm(g);
     if (e.kind === 'probes') {
       // D-9704: a passed round also tells the session to carry on (`resume-work`); the first prompt asked only for the card
-      // and the probes, so a session with no mail waiting sat idle after its renewal.
-      if (e.passed) return to(GEN_ACTIVE, 'active', ['release-deliveries', 'resume-work']);
+      // and the probes, so a session with no mail waiting sat idle after its renewal. A coordinator's carry-on is the wake's
+      // instead (`RESUME_PROMPT_OF_ROLE` has none for it), so no role is typed two lines for one edge.
+      if (e.passed) return to(GEN_ACTIVE, 'active', ['release-deliveries', 'resume-work', 'wake-if-work']);
       return g.probeRounds >= 1 ? degrade(g) : to(g, 'probing', ['renudge-card', 'start-probes'], { probeRounds: 1 });
     }
     if (e.kind === 'deadline') return degrade(g);
@@ -173,7 +178,7 @@ const HANDLERS: Readonly<Record<GenerationState, (g: GenView, e: GenEvent) => Mo
   // A late proof (wave 356) is the one way out of `degraded` that is not a renewal: active and proven, and the lane settles the
   // renewal item it raised for the stay, if one is still open (`itemsToSettle`).
   degraded: (g, e) => {
-    if (e.kind === 'late-proof') return to(GEN_ACTIVE, 'active', ['settle-item']);
+    if (e.kind === 'late-proof') return to(GEN_ACTIVE, 'active', ['settle-item', 'wake-if-work']);
     if (e.kind === 'due' && e.cls === 'hard') return drain(g, 'hard');
     if (e.kind === 'started') return startedHere(g);
     return same(g);

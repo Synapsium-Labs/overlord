@@ -15,6 +15,8 @@ describe('readCompactionTail: the newest compaction and the facts around it (D-5
     expect(c).toEqual({
       kind: 'compaction', key: 'b1', at: T_BOUNDARY, trigger: 'auto',
       notice: true, finishedBefore: true, turnAfter: false, userAfter: false,
+      // The compaction wake's field (coordinator unattended work M2-3): no user entry follows, so none is listed.
+      userEntries: [],
     });
     expect(isIdleCompaction(c)).toBe(true);
   });

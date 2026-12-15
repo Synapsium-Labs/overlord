@@ -67,6 +67,21 @@ export const INJECTED_PROMPTS = Object.freeze({
     text: 'Read your card with your card door, then answer your probes with your probe door.',
     match: 'exact', typer: 'server',
   }),
+  // A renewed coordinator's first turn (coordinator unattended work M2-2, spec §10.3): the card and the probes, then the next
+  // steps the card ends with in the same turn, and the turn-close check before it ends. `carded`'s re-nudge keeps the shared
+  // `renewal-first-prompt` for every role.
+  'coordinator-renewal-first-prompt': Object.freeze({
+    text: 'Read your card with `ccrc-api card` and answer your probes with `ccrc-api probe`, then, in this same turn, take the next '
+      + 'steps your card ends with and run your turn-close check before the turn ends.',
+    match: 'exact', typer: 'server',
+  }),
+  // The continue nudge (coordinator unattended work M2-3, spec §10.4 and §11.4): typed once after a coordinator's probes pass, a
+  // late proof, a proven failed walk, or ccd's compaction, while its card's next steps hold work it has not taken. The second
+  // sentence is `idle-compact-nudge`'s guard against a session that ended its turn on a question.
+  'renewal-continue-nudge': Object.freeze({
+    text: 'Continue with the next steps your card ends with. If they all wait on the operator, say so in one line and stop.',
+    match: 'exact', typer: 'server',
+  }),
 });
 
 /** The rows' keys, in the list's order. */

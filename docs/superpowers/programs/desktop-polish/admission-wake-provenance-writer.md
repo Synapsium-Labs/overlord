@@ -14,10 +14,11 @@ does not reopen the Programme Mail reader.
   candidate's (`admissionCandidateMatches`, a compare-and-set of that one row; section 4a says why it is not a SQL clause). A
   candidate that went stale in either is `run-gone` before the duplicate check, so the duplicate arm can no longer stamp on a
   stale identity. No second read.
-- **A new table, migration slot 176** in `server/src/coord/schema.ts`: `admission_wake_mail (mailId INTEGER PRIMARY KEY
+- **A new table, migration slot 177** in `server/src/coord/schema.ts`: `admission_wake_mail (mailId INTEGER PRIMARY KEY
   REFERENCES mail(id), runId INTEGER NOT NULL REFERENCES runs(id), program TEXT NOT NULL, eventId INTEGER NOT NULL)`. One table, no
   seed row, no CHECK. An older build opening a file at this version takes `db.ts` rule 3 and never names it. Its banner carries the
-  positional-slot note (slot 175 was Kit wave 16's) and the re-measure command, which must print 175 before this entry is counted:
+  positional-slot note (slot 175 was Kit wave 16's, 176 the start scope record's) and the re-measure command, which must print 176
+  before this entry is counted (the brief's slot was 176; section 4b says why it moved):
   `git show origin/main:server/src/coord/schema.ts | grep -c '^  // ── [0-9]*: user_version'`.
 - **One store method**, `CoordStore.insertAdmissionWakeMail(mailId, runId, program, eventId): boolean`, beside
   `markAdmissionWoken`: a plain INSERT (not `OR IGNORE`), opens no transaction, true when one row was written.
@@ -99,6 +100,14 @@ The pull request's first fast run, on the first pushed head, failed in four serv
 
 After the fix, the four files, the census, `coord-db` and the admission-wake files pass together (10 files, 364 tests).
 
+## 4b. Main took slot 176, so this entry is 177
+
+The fixed head started no checks: the pull request conflicted with `main`, which had landed slot 176 (the start scope record,
+coordinator unattended work M2-3) while this round ran. The conflict probe answered a conflict, so `main` was absorbed by one
+merge, and the entry moved up to 177. The `coord-db` pins read 177 with a `MIGRATIONS[176]` line after the start scope record's;
+each of the four rewind chains drops `admission_wake_mail` first and then `coord_start_scopes`, and the `limit-samples-store` pin
+is `- 52` ("fifty-two"). Kit wave 17's worker and the coordinator unattended work U4 worker take the next slots after this one.
+
 ## 5. Departures from the brief (none from the plan)
 
 - **Census scan (a departure from the brief, not the plan).** The plan asks only for a writer census under
@@ -114,7 +123,8 @@ After the fix, the four files, the census, `coord-db` and the admission-wake fil
   with a control case where the same pass over a refused run does write its evidence row.
 - **No `mutation-run.py`** (section 3), for the reason given there.
 - **Nothing else.** The mail helper, the delivery schema, `ports.ts` (the controller's word), `watch.ts` and
-  `migration-slots.test.ts` are untouched. Section 4a's test edits answer the first fast run; they change no behaviour.
+  `migration-slots.test.ts` are untouched. Section 4a's test edits answer the first fast run, and section 4b's the merge of `main`;
+  neither changes behaviour.
 
 ## 6. For the reviewer
 

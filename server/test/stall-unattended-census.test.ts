@@ -135,14 +135,25 @@ interface Row { readonly file: string; readonly symbol: string }
 /** Consumers of the ready COUNT: each names `openUnsuspendedCountOf` (or `standsReady`) and `stepWordsAt`, and none names the
  *  stored `stepWord` outside those calls, so no consumer reads a stored word itself. U1 lands none; M2 adds `wakeFactsOf`, R1 the
  *  inbox's helper, C2 `softInputsOf`, A1 `resumptionRowsOf` and `turnEndCounts`. */
-export const READY_COUNT_CONSUMERS: readonly Row[] = [];
+export const READY_COUNT_CONSUMERS: readonly Row[] = [
+  { file: 'server/src/continuity/generationsLane.ts', symbol: 'wakeFactsOf' },   // M2-3: the wake's standing work
+];
 /** Consumers of moves: each names `firstMoveSince` and `startScopeOf` (the stored scope) and never `moveScopeOf`, so no consumer
  *  rebuilds a scope. U1 lands none; M2 adds `wakeFactsOf`, R1 `leadMoveOf`, A1 `turnEndCounts` and `fillFirstMoves`. */
-export const MOVE_CONSUMERS: readonly Row[] = [];
+export const MOVE_CONSUMERS: readonly Row[] = [
+  { file: 'server/src/continuity/generationsLane.ts', symbol: 'wakeFactsOf' },   // M2-3: the wake's move since its start
+];
 /** The scope writers (three once A1 lands): each names `moveScopeOf` and `noteStartScope`, and no listed consumer names either. */
-export const SCOPE_WRITERS: readonly Row[] = [];
+export const SCOPE_WRITERS: readonly Row[] = [
+  { file: 'server/src/continuity/generationsLane.ts', symbol: 'startScopesOf' },   // M2-3: at a mint and at a compaction end
+];
 /** Every function that turns a start into the scope key: each names `startKeyOf`, so none builds the pair itself. */
-export const START_KEY_USERS: readonly Row[] = [];
+export const START_KEY_USERS: readonly Row[] = [
+  // M2-3: the writer keys its rows, the reader finds the stored scope, and the wake keys a compaction's notice.
+  { file: 'server/src/continuity/generationsLane.ts', symbol: 'startScopesOf' },
+  { file: 'server/src/continuity/generationsLane.ts', symbol: 'wakeFactsOf' },
+  { file: 'server/src/continuity/generationsLane.ts', symbol: 'wakeActsOf' },
+];
 
 /** Source with its comments blanked, so a sentence that names a reader is not a use of it. */
 const withoutComments = (text: string): string =>

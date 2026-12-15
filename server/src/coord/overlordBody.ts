@@ -124,11 +124,12 @@ export function ccdOverlordBody(deps: OverlordBodyDeps): OverlordBody {
     if (!res.ok) {
       const detail = detailOf('ws-add', res);
       // A call that never started is a call that made nothing; a call cut short, or lost, may have made the session.
-      if (res.ran === false && res.reason === 'spawn') return { ...refuse(detail), created: 'no' };
+      // Either way `detail` is the runner's words, not ccd's answer: `lost` says so (review 5992 F7).
+      if (res.ran === false && res.reason === 'spawn') return { ...refuse(detail), created: 'no', lost: true };
       if (res.ran === false || cutShort(res) !== false) {
         // A lost answer whose re-measure reads absent still owes the stop: ccd may yet make the session (review 2349 F3).
         const seen = await remeasured(id);
-        return { ...refuse(`ws-add's answer was lost: ${detail}`), created: seen === 'no' ? 'unknown' : seen };
+        return { ...refuse(`ws-add's answer was lost: ${detail}`), created: seen === 'no' ? 'unknown' : seen, lost: true };
       }
       // ccd answered. Only its refusals made before the row exists answer `no`; ccd's own `spawn failed` (rc 3 to 6) says the session
       // exists, is claimed and is supervised, so it answers `yes`; every other failure is re-measured from the registry (review 2349 F1).

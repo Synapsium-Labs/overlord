@@ -5705,6 +5705,22 @@ export const MIGRATIONS: readonly string[] = [
   `,
 
   // ── 176: user_version 175 -> 176 ──────────────────────────────────────────
+  // Coordinator unattended work, M2-3 (spec 2026-12-12 §13): the start scope record. One row a start of a coordinator in one
+  // bound programme, keyed by `moveScope.ts#startKeyOf`'s pair: the tickets the span starts with (JSON, ascending ids), whether
+  // the programme had no current phase, the ready list's unread word when it could not be read, and when the ready half was
+  // read. ONE writer, `unattendedStore.ts#noteStartScope`. No CHECK. ONE NEW TABLE AND ITS INDEX: an older build opening a
+  // file at this `user_version` takes `db.ts` rule 3 and never names it. The slot is POSITIONAL (main may be ahead): slot 175
+  // was Kit wave 16's, so this entry moved up; whoever lands later renumbers; RE-MEASURE before merge (it must print 175
+  // before this entry is counted):
+  //     git show origin/main:server/src/coord/schema.ts | grep -c '^  // ── [0-9]*: user_version'
+  `
+  CREATE TABLE coord_start_scopes (
+    session TEXT NOT NULL, program TEXT NOT NULL, startKind TEXT NOT NULL, at INTEGER NOT NULL, tickets TEXT NOT NULL,
+    noCurrentPhase INTEGER NOT NULL, readyRead TEXT, scopeReadAt INTEGER NOT NULL, PRIMARY KEY (session, program, startKind, at));
+  CREATE INDEX coord_start_scopes_at ON coord_start_scopes (session, program, at);
+  `,
+
+  // ── 177: user_version 176 -> 177 ──────────────────────────────────────────
   // Admission wake provenance (Task 6n, spec `docs/superpowers/specs/2026-12-13-admission-wake-provenance-design.md` §2): the
   // evidence of which run a NEW admission-wake notice verified. One row a notice, keyed by the MAIL row's id (the primary key makes
   // one row per mail a mechanism), naming the verified run, its programme and the observation row of that wake's episode.
@@ -5712,8 +5728,8 @@ export const MIGRATIONS: readonly string[] = [
   // transaction alone. A missing row means "no verified binding from this writer", never "another producer": mail an older build
   // writes has none. No seed row, no CHECK: a word a newer build writes must not stop an older one opening the file. ONE NEW TABLE:
   // an older build opening a file at this `user_version` takes `db.ts` rule 3 and never names it. The slot is POSITIONAL (main may be
-  // ahead): slot 175 was Kit wave 16's, so this entry moved up; whoever lands later renumbers; RE-MEASURE before merge (it must
-  // print 175 before this entry is counted):
+  // ahead): slot 175 was Kit wave 16's and 176 the start scope record's (M2-3), so this entry moved up twice; whoever lands later
+  // renumbers; RE-MEASURE before merge (it must print 176 before this entry is counted):
   //     git show origin/main:server/src/coord/schema.ts | grep -c '^  // ── [0-9]*: user_version'
   `
   CREATE TABLE admission_wake_mail (mailId INTEGER PRIMARY KEY REFERENCES mail(id), runId INTEGER NOT NULL REFERENCES runs(id), program TEXT NOT NULL, eventId INTEGER NOT NULL);

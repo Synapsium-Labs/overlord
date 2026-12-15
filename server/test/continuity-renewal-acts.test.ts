@@ -14,7 +14,7 @@ import {
 import { runOverlordAttempt, runRenewalActs, type OverlordAttemptPort, type RenewalActsDeps } from '../src/continuity/renewalActs.js';
 import { renewalActsOf } from '../src/continuity/renewalWiring.js';
 import {
-  OVERLORD_HANDOVER_BODY, OVERLORD_SPOT_PROBE_BODY, RENEWAL_HANDOVER_BODY, RENEWAL_HANDOVER_SUBJECT, SPOT_PROBE_BODY, SPOT_PROBE_SUBJECT,
+  COORDINATOR_HANDOVER_BODY, OVERLORD_HANDOVER_BODY, OVERLORD_SPOT_PROBE_BODY, RENEWAL_HANDOVER_BODY, RENEWAL_HANDOVER_SUBJECT, SPOT_PROBE_BODY, SPOT_PROBE_SUBJECT,
   isDegradedRenewalItem, renewalItemPrefix, renewalItemStanding, UNIT_STOPPED_TAIL,
 } from '../src/continuity/renewalFeed.js';
 import { OVERLORD_ITEM_PROGRAMME } from '../../shared/overlord-sequence.js';
@@ -177,7 +177,7 @@ describe('the renewal act, live (Task 4)', () => {
     await f.cycle();
     expect(f.gen()).toMatchObject({ n: 2, state: 'carded' });
     expect(f.s.db.prepare("SELECT outcome FROM continuity_generations WHERE n = 1").get()).toEqual({ outcome: 'renewed' });
-    expect(f.host.delivered).toEqual([`${COORD}: renewal-first-prompt`]);
+    expect(f.host.delivered).toEqual([`${COORD}: coordinator-renewal-first-prompt`]);
     readCard(f);
     f.t.advance(5_000);
     await f.cycle();
@@ -389,7 +389,7 @@ describe('the renewal act, live (Task 4)', () => {
     await f.cycle();
     expect(f.gen()).toMatchObject({ n: 2, state: 'carded' });
     expect(f.s.db.prepare('SELECT outcome FROM continuity_generations WHERE n = 1').get()).not.toEqual({ outcome: 'renewed' });
-    expect(f.host.delivered).toEqual([`${COORD}: renewal-first-prompt`]);
+    expect(f.host.delivered).toEqual([`${COORD}: coordinator-renewal-first-prompt`]);
   });
 
   it('a try claimed and never answered reads as after the first half at the clearing deadline: degraded, not back (review 2149 F6)', async () => {
@@ -1127,9 +1127,13 @@ describe('the renewal mails by role (Overlord W1 door process B1: RENEWAL_MAIL_O
     expect(r.mailed).toBe(4);
     expect(mails).toEqual([
       `lane-a-overlord ${RENEWAL_HANDOVER_SUBJECT}: ${OVERLORD_HANDOVER_BODY}`, `lane-a-overlord ${SPOT_PROBE_SUBJECT}: ${OVERLORD_SPOT_PROBE_BODY}`,
-      `${COORD} ${RENEWAL_HANDOVER_SUBJECT}: ${RENEWAL_HANDOVER_BODY}`, `${COORD} ${SPOT_PROBE_SUBJECT}: ${SPOT_PROBE_BODY}`,
+      `${COORD} ${RENEWAL_HANDOVER_SUBJECT}: ${COORDINATOR_HANDOVER_BODY}`, `${COORD} ${SPOT_PROBE_SUBJECT}: ${SPOT_PROBE_BODY}`,
     ]);
     expect(mails.slice(0, 2).join('\n')).not.toContain('ccrc-api');
+    // Coordinator unattended work M2-1 (spec §10.2): only the coordinator's ask names the turn-close check and resume.
+    expect(COORDINATOR_HANDOVER_BODY).toContain('turn-close check');
+    expect(COORDINATOR_HANDOVER_BODY).toContain('putting in resume the act to take next');
+    expect(RENEWAL_HANDOVER_BODY).not.toContain('turn-close');
     expect(OVERLORD_HANDOVER_BODY).toContain('note handover door');
     expect(OVERLORD_SPOT_PROBE_BODY).toContain('probe door');
   });
@@ -1192,7 +1196,7 @@ describe('the start round notice (wave 350, the start probe race)', () => {
 });
 
 describe('the first line by role (Overlord W1 door process A2, Task 5: FIRST_PROMPT_OF_ROLE)', () => {
-  it('an overlord generation\'s first prompt and re-nudge deliver overlord-first-prompt; a coordinator\'s, renewal-first-prompt', async () => {
+  it('an overlord generation\'s first prompt and re-nudge deliver overlord-first-prompt; a coordinator\'s first prompt is its own row and its re-nudge renewal-first-prompt (M2-2)', async () => {
     const delivered: string[] = [];
     const host = { deliver: async (id: string, p: RenewalPrompt): Promise<DeliverResult> => { delivered.push(`${id}: ${p}`); return { kind: 'sent' }; } } as unknown as SessionHost;
     const target = (sessionId: string, role: 'overlord' | 'coordinator') =>
@@ -1209,12 +1213,14 @@ describe('the first line by role (Overlord W1 door process A2, Task 5: FIRST_PRO
     expect(logs).toEqual([]);
     expect(r.delivered).toBe(4);
     expect(delivered).toEqual(['lane-a-overlord: overlord-first-prompt', 'lane-a-overlord: overlord-first-prompt',
-      `${COORD}: renewal-first-prompt`, `${COORD}: renewal-first-prompt`]);
+      `${COORD}: coordinator-renewal-first-prompt`, `${COORD}: renewal-first-prompt`]);
   });
 });
 
 describe('a renewed generation is told to carry on once its probes pass (D-9704: RESUME_PROMPT_OF_ROLE)', () => {
-  it('resume-work delivers renewal-continue to every fleet role but the Overlord, whose door protocol has its own first line', async () => {
+  // The coordinator is skipped too (coordinator unattended work M2): its first line takes the card's next steps, and the same
+  // edge's `wake-if-work` types it the continue nudge while they hold work, so a carry-on line would be its second.
+  it('resume-work delivers renewal-continue to every fleet role but the Overlord, whose door protocol has its own first line, and the coordinator, whom the wake carries on', async () => {
     const delivered: string[] = [];
     const host = { deliver: async (id: string, p: RenewalPrompt): Promise<DeliverResult> => { delivered.push(`${id}: ${p}`); return { kind: 'sent' }; } } as unknown as SessionHost;
     const target = (sessionId: string, role: 'overlord' | 'coordinator' | 'worker') =>
@@ -1226,9 +1232,9 @@ describe('a renewed generation is told to carry on once its probes pass (D-9704:
       { target: target('lane-a-worker', 'worker'), act: { kind: 'resume-work' } },
       { target: target('lane-a-overlord', 'overlord'), act: { kind: 'resume-work' } },
     ]);
-    expect(delivered).toEqual([`${COORD}: renewal-continue`, 'lane-a-worker: renewal-continue']);
-    expect(r.delivered).toBe(2);
-    expect(r.skipped).toBe(1);
+    expect(delivered).toEqual(['lane-a-worker: renewal-continue']);
+    expect(r.delivered).toBe(1);
+    expect(r.skipped).toBe(2);
   });
 
   it('the line tells the session to carry on from its card, and to say in one line who it waits on and stop', () => {
@@ -1833,11 +1839,11 @@ describe('wave 356, cause A: every live mint has its first prompt, not only a re
     f.start('resume', U1);
     await f.cycle();
     expect(f.gen()).toMatchObject({ n: 2, state: 'carded' });
-    expect(f.host.delivered).toEqual([`${COORD}: renewal-first-prompt`]);
-    // The re-nudge still comes once, at its nudge point.
+    expect(f.host.delivered).toEqual([`${COORD}: coordinator-renewal-first-prompt`]);
+    // The re-nudge still comes once, at its nudge point, and asks only for the card (M2-2, spec §10.3).
     f.t.advance(f.gen().enteredAt + CARDED_NUDGE_AT_MS - f.t.ports.clock.wall());
     await f.cycle();
-    expect(f.host.delivered).toEqual([`${COORD}: renewal-first-prompt`, `${COORD}: renewal-first-prompt`]);
+    expect(f.host.delivered).toEqual([`${COORD}: coordinator-renewal-first-prompt`, `${COORD}: renewal-first-prompt`]);
   });
 
   it('a fresh start nobody renewed is sent to its card at the mint too', async () => {
@@ -1845,7 +1851,7 @@ describe('wave 356, cause A: every live mint has its first prompt, not only a re
     f.start('startup', U2);
     await f.cycle();
     expect(f.gen()).toMatchObject({ n: 2, state: 'carded' });
-    expect(f.host.delivered).toEqual([`${COORD}: renewal-first-prompt`]);
+    expect(f.host.delivered).toEqual([`${COORD}: coordinator-renewal-first-prompt`]);
   });
 
   it('a coordinator\'s first generation (minted after its run opened) is sent to its card at the mint', async () => {
@@ -1858,7 +1864,7 @@ describe('wave 356, cause A: every live mint has its first prompt, not only a re
     f.t.advance(PERIOD);
     await f.cycle();
     expect(f.gen()).toMatchObject({ n: 1, state: 'carded' });
-    expect(f.host.delivered).toEqual([`${COORD}: renewal-first-prompt`]);
+    expect(f.host.delivered).toEqual([`${COORD}: coordinator-renewal-first-prompt`]);
   });
 
   it('a shadow pass mints and prompts nobody', async () => {
@@ -1881,7 +1887,7 @@ describe('wave 357, fix B: the first prompt is typed once', () => {
     expect(f.gen()).toMatchObject({ n: 3, state: 'carded' });
     expect(firstPrompts(r.planned).map((p) => p.target.n)).toEqual([3]);
     await f.act(r.planned);
-    expect(f.host.delivered).toEqual([`${COORD}: renewal-first-prompt`]);
+    expect(f.host.delivered).toEqual([`${COORD}: coordinator-renewal-first-prompt`]);
   });
 
   it('the act re-reads: a first prompt planned for a generation a later mint ended is not typed', async () => {
@@ -1896,7 +1902,7 @@ describe('wave 357, fix B: the first prompt is typed once', () => {
     expect(f.host.delivered).toEqual([]);
     expect(f.logs.some((l) => l.includes('n=2') && l.includes('no longer the live carded one'))).toBe(true);
     await f.act(second.planned);
-    expect(f.host.delivered).toEqual([`${COORD}: renewal-first-prompt`]);
+    expect(f.host.delivered).toEqual([`${COORD}: coordinator-renewal-first-prompt`]);
   });
 
   it('wave 357 fix round 1, F4: a store that cannot be read is told apart from a generation that is gone: logged as the read, counted failed', async () => {

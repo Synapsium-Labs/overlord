@@ -73,6 +73,11 @@ export interface LaunchSurface {
   readonly stagedSkills: Readonly<Record<string, string>>;
   /** The workspace memory file ccd links: its target under `~/.cc-sessions`. */
   readonly memory: string;
+  /** `claudeMdExcludes`, merged into the one `--settings` (#4932): globs of instruction files the start must not load, matched by
+   *  Claude Code against absolute paths, an excluded file's `@` imports going with it. Workspace-independent, so the row stays one
+   *  digest: each pattern names a file a directory above the workspace can hold and the workspace cannot (ccd refuses any
+   *  `.claude` entry in it but the staged skills). Empty renders no key, so a row without a list keeps its digest. */
+  readonly instructionExcludes: readonly string[];
   /** sha256 of the `memory` file (`ccd/lib/overlord-constitution.md`, `ccd/lib/researcher-constitution.md`), held equal to
    *  the file by `overlord-constitution.test.ts` and `researcher-surface.test.ts`. */
   readonly constitutionSha256: string;
@@ -105,6 +110,14 @@ const PLAIN_COMPACT = compactText('plain', 'every id, path and sha you were give
 const CHECKPOINTS_OFF = { CLAUDE_CODE_DISABLE_FILE_CHECKPOINTING: '1' } as const;
 /** Every short-lived role's profile: auto memory off and file checkpointing off (H14, D-9720). */
 const MEMORY_OFF: LaunchProfile = { env: CHECKPOINTS_OFF, settings: {}, autoMemory: 'off', compaction: null, surface: null };
+/** The instruction files of a directory above the workspace that the project source alone still loads (#4932): Claude Code walks
+ *  the workspace's ancestors, so the account-level file in the home's `.claude` arrives as an ancestor's `.claude/CLAUDE.md`, with
+ *  what it imports, and any ancestor's `.claude/rules/` with it. `.claude*` also takes an account's own config directory
+ *  (`<home>/.claude<suffix>`), whose `CLAUDE.md` and `rules/` the project source drops today: the start never loads them if a
+ *  source ever changes. A workspace's directory never starts with a dot, so neither can match its own `CLAUDE.md`. A plain
+ *  `CLAUDE.md` or `CLAUDE.local.md` above the workspace is ccd's to refuse (its profile workspace check), since no
+ *  workspace-independent pattern could take it without the workspace's own. */
+const ANCESTOR_INSTRUCTION_EXCLUDES = ['**/.claude*/CLAUDE.md', '**/.claude*/rules/**'] as const;
 /** The Overlord's surface (spec §3.6 H1, W0-15 to W0-19, the W0 results' proposals 1, 3 and 5): its doors' tools only,
  *  every other tool denied (the cron tools included, proposal 3), one reader type on `sonnet` with one read tool (C55),
  *  the project source alone, and the staged `ccrc-overlord` skill and the constitution, linked by ccd. */
@@ -120,6 +133,7 @@ const OVERLORD_SURFACE: LaunchSurface = {
   skills: ['ccrc-overlord'],
   stagedSkills: { 'ccrc-overlord': 'overlord-skill' },
   memory: 'lib/overlord-constitution.md',
+  instructionExcludes: ANCESTOR_INSTRUCTION_EXCLUDES,
   constitutionSha256: '34b3082e41c247b9cf20c95142d182a87d8cdb9f6fe9a0b0d6789d3ace04ea18',
   // The constitution before the rebrand's phase 3 said ccrc where it now says Overlord. Drop this (null) once no start report
   // can carry it: once every designated Overlord has started again on the file above since the update that shipped it.
@@ -144,6 +158,8 @@ export const RESEARCHER_SURFACE: LaunchSurface = {
   skills: [],
   stagedSkills: {},
   memory: 'lib/researcher-constitution.md',
+  // None yet: the research body's start is measured on its own (the task note's follow-up), so its row keeps its digest.
+  instructionExcludes: [],
   constitutionSha256: '02f0207f3d201ed1675f75aea304973fd401f7f2f57ec15033f6c245a9744f13',
   constitutionPredecessorSha256: null,
 };
@@ -241,7 +257,9 @@ export const FLEET_ROLES: Readonly<Record<FleetRole, FleetRoleRow>> = {
     sessionRole: 'coordinator',
     launchProfile: { env: CHECKPOINTS_OFF, settings: {}, autoMemory: 'off', compaction: LONG_LIVED_COMPACTION, surface: null },
     cardRenderer: 'coordinator',
-    compactInstructions: compactText('coordinator', `${COORDINATOR_KEEPS}, and every mail you have not answered`),
+    // Coordinator unattended work M2-2 (spec §11.4): the act it was about to take and its ready steps survive a compaction, and
+    // it takes that act next. In this argument, never in `COORDINATOR_KEEPS`, which the Overlord's text builds from too.
+    compactInstructions: compactText('coordinator', `${COORDINATOR_KEEPS}, every mail you have not answered, the act you were about to take and every ready step, and take that act next`),
     probeSet: ['fact', 'temporal', 'abstention', 'continuation'],
     timerCap: 20,
   },
