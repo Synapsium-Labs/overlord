@@ -28,14 +28,17 @@
 import { OUTSTANDING_DELIVERY_STATES, type ChildMark, type ChildReclaimGeneration, type RunKind } from '../../../shared/api.js';
 import {
   CARD_MAIL_MAX, type CardCharacterName, type CardCheckpoint, type CardClaim, type CardFacts, type CardGoal, type CardHistory, type CardItem, type CardMail,
-  type CardMessage, type CardNextSteps, type CardNote, type CardProgramme, type CardRenderer, type CardRun, type CardTimer, type CardWorkState, type Fact,
+  type CardMessage, type CardNextSteps, type CardNote, type CardProgramme, type CardReadyProgramme, type CardRenderer, type CardRun, type CardTimer,
+  type CardWorkState, type Fact,
 } from '../../../shared/continuity-card.js';
 import { noteKeyText } from '../../../shared/continuity.js';
 import { ratificationOf, type Ratification } from '../../../shared/ledgers.js';
 import { itemPlainText } from '../../../shared/itemText.js';
+import { UNMEASURED_REASONS } from '../../../shared/unattended.js';
 import type { CoordStore } from '../coord/store.js';
 import type { Incarnation } from '../coord/runBinding.js';
-import { UNSCOPED } from '../coord/moveScope.js';
+import { startKeyOf, type StartSource } from '../coord/moveScope.js';
+import type { ReadyList } from '../coord/unattended.js';
 import type { WorkState } from '../../../shared/work-state.js';
 import { workStatePrintable, type WorkStateRun } from './workState.js';
 import { operatorWasShown, type ItemRow } from '../coord/ledgersStore.js';
@@ -49,7 +52,10 @@ import { timerPreview } from './timers.js';
 /** The store reads the gatherer makes, declared by this consumer. */
 export type CardFactsCoord = Pick<CoordStore, 'bindingsOf' | 'bindingRunsOf' | 'openCoordinatorIds' | 'run' | 'activeClaims'
   | 'outstandingMailFor' | 'itemsFor' | 'goalsFor' | 'liveNotes' | 'claimsProgramme' | 'itemById' | 'liveGenerations'
-  | 'checkpointBefore' | 'pendingTimersOf' | 'designationRead' | 'faceSettings' | 'faceNames' | 'firstMoveSince' | 'startById' | 'firstStartSince'>;
+  | 'checkpointBefore' | 'pendingTimersOf' | 'designationRead' | 'faceSettings' | 'faceNames' | 'firstMoveSince' | 'startById' | 'firstStartSince'
+  // R1-1: the lead rule's stored scope and its key's outcome, and the ready list's bound programmes and step words. The card reads
+  // the store through its own coord, as every read here does (slug card-reads-store-through-coord).
+  | 'activeBoundProgrammesOf' | 'stepWordsAt' | 'startScopeOf' | 'outcomeBefore'>;
 
 export interface CardFactsDeps {
   readonly coord: CardFactsCoord;
@@ -69,6 +75,10 @@ export interface CardFactsDeps {
   readonly workState?: (sessionId: string, incarnation: string, runId: number | null) => { readonly ok: true; readonly state: WorkState } | { readonly ok: false };
   /** Whether the work-state Shadow lanes row is Live; an unreadable or absent row is `false` (F15). */
   readonly workStateLive?: () => boolean;
+  /** The ready-list reader (R1-1), bound by the server to `unattendedWiring.ts#readyListFor` over its own plan store and the
+   *  fleet's pause marker, at the card's time: `null` when the registry listing (so the pause marker) could not be read. Absent on
+   *  a server without it: the card then carries no `readyList` field, and renders no Next steps items 3 and 4. */
+  readonly readyLists?: (now: number) => Promise<((program: string) => ReadyList) | null>;
 }
 
 /** The private store's reads the card makes, declared by this consumer: a `message` note key's owner (`messageSessionOf`, the
@@ -143,17 +153,23 @@ const LEAD_UNREAD_WHAT = 'whether this generation has moved since its start';
  *  the earliest of the session's first move in `programmes`, the card ledger's programmes (`firstMoveSince`, the one reader of
  *  moves), and its first compaction start received after `since` (`firstStartSince`, with no window: review 5906 F4). `since`
  *  and the compaction's time are both `receivedAt`, the server's clock, the clock every move and compaction is compared on
- *  (review 5906 F2; never the hook's `reportedAt`, as `hookReportStore.ts` says of every floor). Until R1 stores a start scope,
- *  M1's lead rule reads any act of the session in the card ledger's programmes (`UNSCOPED`; spec 2026-12-12 §10.1, revision 2
- *  review round 4; D-9633), so an act in a programme outside the ledger never ends the lead (review 5916 F4, call 5413).
- *  Decides nothing: the rule that a move ends the lead is the renderer's. */
+ *  (review 5906 F2; never the hook's `reportedAt`, as `hookReportStore.ts` says of every floor). A move is read with the scope
+ *  the generation's mint STORED for the programme (R1-1; spec 2026-12-12 §10.1, §11.3): the record is found by the pair
+ *  `startKeyOf(start)` builds, the one builder, and a programme with no stored record counts no move, so the resume stays (the
+ *  fail-safe direction); the scope is never rebuilt from the programme's ready list now. An act in a programme outside the
+ *  ledger never ends the lead (review 5916 F4, call 5413; D-9633). Decides nothing: the rule that a move ends the lead is
+ *  the renderer's. */
 export function leadMoveOf(
-  coord: Pick<CoordStore, 'firstMoveSince' | 'firstStartSince'>, id: string, programmes: readonly string[], since: number,
+  coord: Pick<CoordStore, 'firstMoveSince' | 'firstStartSince' | 'startScopeOf'>, id: string, programmes: readonly string[], since: number,
+  start: StartSource,
 ): { readonly ok: true; readonly moved: CardNextSteps['moved'] } | { readonly ok: false } {
   try {
     let best: NonNullable<CardNextSteps['moved']> | null = null;
+    const key = startKeyOf(start);
     for (const program of programmes) {
-      const m = coord.firstMoveSince({ session: id, program, from: since, until: null, scope: UNSCOPED });
+      const scope = coord.startScopeOf(id, program, key.startKind, key.at);
+      if (scope === null) continue;
+      const m = coord.firstMoveSince({ session: id, program, from: since, until: null, scope: scope.scope });
       if (m !== null && (best === null || m.at < best.at)) best = { at: m.at, by: 'move' };
     }
     const compaction = coord.firstStartSince(id, 'compact', since);
@@ -163,6 +179,41 @@ export function leadMoveOf(
     return { ok: true, moved: best };
   } catch {
     return { ok: false };
+  }
+}
+
+const READY_LIST_WHAT = 'the ready list';
+
+/** The coordinator's ready list (R1-1, spec §10.1 item 3, §11.1): one entry per programme the registry binds to this session
+ *  (`activeBoundProgrammesOf`, by slug; never the open runs' or the ledger's programmes), each the answer of `readyStepsOf`
+ *  through the server's reader mapped field for field (no second filter, no reordering) with the step-side word of the step's
+ *  open episode now. A registry listing that could not be read is unmeasured per programme (`pause-unread`, the word the
+ *  reader gives a pause marker it could not read); any throw makes the whole fact unmeasured, never an empty list. */
+async function readyListFactOf(deps: CardFactsDeps & { readonly readyLists: NonNullable<CardFactsDeps['readyLists']> }, id: string, now: number): Promise<Fact<readonly CardReadyProgramme[]>> {
+  try {
+    const { coord } = deps;
+    const programmes = coord.activeBoundProgrammesOf().filter((p) => p.coordinator === id).map((p) => p.program).sort();
+    const listOf = await deps.readyLists(now);
+    const words = new Map<string, string | null>();
+    if (listOf !== null) for (const w of coord.stepWordsAt(programmes, now)) words.set(`${w.program}\u0000${w.ticketId}`, w.stepWord);
+    return read(programmes.map((programme): CardReadyProgramme => {
+      if (listOf === null) return { programme, list: { kind: 'unmeasured', why: UNMEASURED_REASONS[3] } };
+      const l: ReadyList = listOf(programme);
+      if (l.kind === 'unmeasured') return { programme, list: { kind: 'unmeasured', why: l.why } };
+      if (l.kind === 'held') return { programme, list: { kind: 'held', hold: l.hold } };
+      return {
+        programme,
+        list: {
+          kind: 'read', hasCurrentPhase: l.hasCurrentPhase, unsequenced: l.counts.unsequenced,
+          steps: l.ready.map((s) => ({
+            ticketKey: s.ticketKey, title: s.title, epicKey: s.epic.key, phaseKey: s.phase.key, phaseNumber: s.phase.number,
+            stepWord: words.get(`${programme}\u0000${s.ticketId}`) ?? null,
+          })),
+        },
+      };
+    }));
+  } catch {
+    return unmeasured(READY_LIST_WHAT);
   }
 }
 
@@ -404,12 +455,21 @@ export async function gatherCardFacts(deps: CardFactsDeps, who: NoteKeysCaller, 
       const start = coord.startById(live.startId);
       if (!start.ok || start.row === null) return unmeasured(LEAD_UNREAD_WHAT);
       const since = start.row.receivedAt;
-      const lead = leadMoveOf(coord, id, ledger.value.map((p) => p.slug), since);
+      // The key the mint stored its scope under: the outcome the line had BEFORE this generation (null on a first mint, which
+      // `startKeyOf` reads as `unmeasured`), never the live row's own, which is null while it is live (slug lead-key-from-mint).
+      const before = coord.outcomeBefore(identity, live.id);
+      if (!before.ok) return unmeasured(LEAD_UNREAD_WHAT);
+      const lead = leadMoveOf(coord, id, ledger.value.map((p) => p.slug), since, { by: 'mint', outcome: before.outcome, startReportedAt: live.startReportedAt });
       return lead.ok ? read({ since, moved: lead.moved }) : unmeasured(LEAD_UNREAD_WHAT);
     } catch {
       return unmeasured(LEAD_UNREAD_WHAT);
     }
   })();
+
+  // The ready list (R1-1): the coordinator renderer's only, and only on a server that bound the reader, so no other card's facts,
+  // snapshot JSON or id move (slug card-ready-list-field-is-optional).
+  const readyList = role.renderer === 'coordinator' && deps.readyLists !== undefined
+    ? await readyListFactOf({ ...deps, readyLists: deps.readyLists }, id, now) : undefined;
 
   return {
     renderer: role.renderer,
@@ -419,6 +479,7 @@ export async function gatherCardFacts(deps: CardFactsDeps, who: NoteKeysCaller, 
       ...(characterName === undefined ? {} : { characterName }),
       ...(workState === undefined ? {} : { workState }),
       ...(nextSteps === undefined ? {} : { nextSteps }),
+      ...(readyList === undefined ? {} : { readyList }),
     },
   };
 }

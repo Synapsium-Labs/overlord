@@ -225,19 +225,54 @@ export interface CardFacts {
    *  spec 2026-12-12 §10.1). Present on a card the coordinator renderer draws, read or unmeasured; ABSENT on every other card,
    *  so no other snapshot's JSON or id moves. Its one reader is `cardNextStepsOf`: an absent field is no block, never unmeasured. */
   readonly nextSteps?: Fact<CardNextSteps>;
+  /** The server's ready list of each programme the session is bound to, for the Next steps block's items 3 and 4 and the anchors'
+   *  `ready N` (coordinator unattended work R1-1, spec 2026-12-12 §10.1, §11.1 to §11.3). Present on a card the coordinator
+   *  renderer draws once the server binds the ready-list reader, read or unmeasured; ABSENT on every other card and on a server
+   *  without it, so no other snapshot's JSON or id moves. It carries no time, so the card's hash stays stable. Its one reader is
+   *  `cardReadyListOf`: an absent field is no items 3 and 4, never unmeasured. */
+  readonly readyList?: Fact<readonly CardReadyProgramme[]>;
 }
 
-/** What ended the lead of the handover's resume and threads on the card: the generation's first plan or run act in the card
- *  ledger's programmes (until R1 stores a start scope, review 5916 F8), or its first compaction. */
+/** One ready step of a programme, as the server's reader of "ready" answered it (`unattended.ts#readyStepsOf`, mapped field for
+ *  field): the ticket's key, its title (coordinator-written, so untrusted; null when it has none), its epic, its phase and the
+ *  step-side word of its open episode now (`moving`, `cap-full` or `block`), or null while it has none. */
+export interface CardReadyStep {
+  readonly ticketKey: string;
+  readonly title: string | null;
+  readonly epicKey: string;
+  readonly phaseKey: string;
+  readonly phaseNumber: number;
+  readonly stepWord: string | null;
+}
+
+/** One bound programme's ready list. Three words, never folded: `unmeasured` (why), `held` (the hold's word) and `read` (its steps,
+ *  whether the plan has a current phase, and how many candidate tickets stand in no live phase). */
+export interface CardReadyProgramme {
+  readonly programme: string;
+  readonly list:
+    | { readonly kind: 'unmeasured'; readonly why: string }
+    | { readonly kind: 'held'; readonly hold: string }
+    | { readonly kind: 'read'; readonly steps: readonly CardReadyStep[]; readonly hasCurrentPhase: boolean; readonly unsequenced: number };
+}
+
+/** The one reader of the optional `readyList` fact: an absent field is no ready list (null), kept apart from the gatherer's
+ *  `unmeasured` fact, which renders its own line. */
+export function cardReadyListOf(f: CardFacts): Fact<readonly CardReadyProgramme[]> | null {
+  return f.readyList ?? null;
+}
+
+/** What ended the lead of the handover's resume and threads on the card: the generation's first ready-step move in the card
+ *  ledger's programmes (read with the scope the generation's mint stored, R1-1), or its first compaction. */
 const CARD_LEAD_END_MAP = {
-  move: "the generation's first plan or run act",
+  move: "the generation's first ready-step move",
   compaction: "the generation's first compaction",
 } as const;
 export type CardLeadEnd = keyof typeof CARD_LEAD_END_MAP;
 export const CARD_LEAD_ENDS = Object.keys(CARD_LEAD_END_MAP) as readonly CardLeadEnd[];
 
 /** The next-steps block's facts: `since` is the live generation's start (null when the identity has no live generation), and
- *  `moved` the first thing that ended the handover's lead since then, or null while the resume and threads still lead. */
+ *  `moved` the first thing that ended the handover's lead since then, or null while the resume and threads still lead. A move is
+ *  one on a ticket of the scope the mint stored for this start; a start with no stored scope counts none. */
 export interface CardNextSteps {
   readonly since: number | null;
   readonly moved: { readonly at: number; readonly by: CardLeadEnd } | null;

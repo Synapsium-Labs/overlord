@@ -142,6 +142,7 @@ export const READY_COUNT_CONSUMERS: readonly Row[] = [
  *  rebuilds a scope. U1 lands none; M2 adds `wakeFactsOf`, R1 `leadMoveOf`, A1 `turnEndCounts` and `fillFirstMoves`. */
 export const MOVE_CONSUMERS: readonly Row[] = [
   { file: 'server/src/continuity/generationsLane.ts', symbol: 'wakeFactsOf' },   // M2-3: the wake's move since its start
+  { file: 'server/src/continuity/cardFacts.ts', symbol: 'leadMoveOf' },   // R1-1: the card's lead rule, scoped by the stored start scope
 ];
 /** The scope writers (three once A1 lands): each names `moveScopeOf` and `noteStartScope`, and no listed consumer names either. */
 export const SCOPE_WRITERS: readonly Row[] = [
@@ -153,6 +154,7 @@ export const START_KEY_USERS: readonly Row[] = [
   { file: 'server/src/continuity/generationsLane.ts', symbol: 'startScopesOf' },
   { file: 'server/src/continuity/generationsLane.ts', symbol: 'wakeFactsOf' },
   { file: 'server/src/continuity/generationsLane.ts', symbol: 'wakeActsOf' },
+  { file: 'server/src/continuity/cardFacts.ts', symbol: 'leadMoveOf' },   // R1-1: the card's lead rule finds the stored scope by the pair
 ];
 
 /** Source with its comments blanked, so a sentence that names a reader is not a use of it. */

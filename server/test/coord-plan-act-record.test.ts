@@ -10,7 +10,8 @@ import {
   applyPlanChanges, markTicketDone, writePhaseRef, MIGRATION_PLAN_BY, NO_PLAN_CHANGES, type PlanChanges,
 } from '../src/coord/planStore.js';
 import { PLAN_ACT_KINDS, firstMoveSince, notePlanActInTx, type PlanActKind } from '../src/coord/planActStore.js';
-import { UNSCOPED, moveScopeOf, type MoveScope } from '../src/coord/moveScope.js';
+import * as moveScopeModule from '../src/coord/moveScope.js';
+import { moveScopeOf, type MoveScope } from '../src/coord/moveScope.js';
 import { mkTmp } from './tmpHelpers.js';
 
 let db: DatabaseSync;
@@ -257,7 +258,9 @@ describe('a writer that is no session passes its own word', () => {
     expect(acts().map((a) => a.session)).toEqual([MIGRATION_PLAN_BY, MIGRATION_PLAN_BY]);
     for (const who of ['session-a', 'session-b', 'coord-a']) {
       expect(db.prepare('SELECT COUNT(*) AS n FROM coord_plan_acts WHERE session = ?').get(who)).toEqual({ n: 0 });
-      expect(firstMoveSince(db, { session: who, program: 'prog-a', from: 0, until: null, scope: UNSCOPED })).toBeNull();
+      // A scope that names every ticket and counts a declared phase: nothing of a sync-word writer is any session's move.
+      const everything: MoveScope = { tickets: [idOf('plan_tickets', 'ta'), idOf('plan_tickets', 'tb'), idOf('plan_tickets', 'tc')], noCurrentPhase: true };
+      expect(firstMoveSince(db, { session: who, program: 'prog-a', from: 0, until: null, scope: everything })).toBeNull();
     }
   });
 });
@@ -275,7 +278,7 @@ const run = (o: { ticketId: number | null; openedAt: number; dispatchedAt?: numb
     "INSERT INTO runs (program, wave, project, state, kind, openedAt, dispatchedAt, claimedBy, ticketId) VALUES (?, 1, 'project-a', 'working', 'work', ?, ?, ?, ?)",
   ).run(program, o.openedAt, o.dispatchedAt ?? null, o.claimedBy ?? S, o.ticketId).lastInsertRowid);
 };
-const ask = (sc: MoveScope | typeof UNSCOPED, from = 0, until: number | null = null, over: { session?: string; program?: string } = {}) =>
+const ask = (sc: MoveScope, from = 0, until: number | null = null, over: { session?: string; program?: string } = {}) =>
   firstMoveSince(db, { session: over.session ?? S, program: over.program ?? 'prog-a', from, until, scope: sc });
 
 describe('firstMoveSince', () => {
@@ -288,7 +291,7 @@ describe('firstMoveSince', () => {
 
   it('answers null when nothing stands', () => {
     expect(ask(scope([ta]))).toBeNull();
-    expect(ask(UNSCOPED)).toBeNull();
+    expect(ask(scope([], true))).toBeNull();
   });
 
   it('answers a run opened holding a scoped ticket, then its dispatch, strictly after from', () => {
@@ -367,21 +370,21 @@ describe('firstMoveSince', () => {
     act('ticket-done', 520, ta, e1, S, 'prog-z');
     act('ticket-done', 530, ta, e1, 'session-b', 'prog-a');
     expect(ask(scope([ta]))).toBeNull();
-    expect(ask(UNSCOPED)).toBeNull();
+    expect(ask(scope([], true))).toBeNull();
     expect(ask(scope([ta]), 0, null, { session: 'session-b' })?.at).toBe(510);
     expect(ask(scope([ta]), 0, null, { program: 'prog-z' })?.at).toBe(500);
     expect(ask(scope([ta]), 500, null, { program: 'prog-z' })?.at).toBe(520);
   });
 
-  it('UNSCOPED counts every run and every act of the session in the programme, phase-declared included', () => {
+  it('a scope counts neither a run holding no ticket nor an act on a ticket outside it, whatever the programme and the session', () => {
+    // The scoped replacement of what the removed unscoped read counted: every run and every act of the session in the programme.
     run({ ticketId: null, openedAt: 500 });
-    expect(ask(UNSCOPED)?.kind).toBe('run-opened');
-    db.exec('DELETE FROM runs');
-    act('phase-declared', 700, null, null);
-    expect(ask(UNSCOPED)?.kind).toBe('phase-declared');
-    db.exec('DELETE FROM coord_plan_acts');
+    expect(ask(scope([ta, tb, tc], true))).toBeNull();
     act('ref-added', 710, 99999, null);
-    expect(ask(UNSCOPED)?.kind).toBe('ref-added');
+    expect(ask(scope([ta, tb, tc], false))).toBeNull();
+    act('phase-declared', 700, null, null);
+    expect(ask(scope([ta], false))).toBeNull();
+    expect(ask(scope([ta], true))?.kind).toBe('phase-declared');
   });
 
   it('never answers a mail, a call record or an item', () => {
@@ -391,12 +394,12 @@ describe('firstMoveSince', () => {
       program: 'prog-a', runId: null, raisedBy: S, kind: 'value', title: 't', why: 'w', how: [], options: null,
       neededBy: 'soon', soonLabel: null, secretSlot: null,
     }, 650);
-    expect(ask(UNSCOPED)).toBeNull();
+    expect(ask(scope([], true))).toBeNull();
     expect(ask(scope([ta, tb, tc], true))).toBeNull();
   });
 });
 
-describe('moveScopeOf and UNSCOPED', () => {
+describe('moveScopeOf, and the unscoped read is gone (R1-1)', () => {
   it('the scope is the sorted union of the ready and the open-episode tickets, deduplicated', () => {
     expect(moveScopeOf([5, 2], [9, 2], true)).toEqual({ tickets: [2, 5, 9], noCurrentPhase: false });
     expect(moveScopeOf([], [], false)).toEqual({ tickets: [], noCurrentPhase: true });
@@ -405,9 +408,10 @@ describe('moveScopeOf and UNSCOPED', () => {
     const a = [3, 1]; moveScopeOf(a, [], true);
     expect(a).toEqual([3, 1]);
   });
-  it('UNSCOPED is one frozen marker that is no scope', () => {
-    expect(UNSCOPED).toEqual({ kind: 'unscoped' });
-    expect(Object.isFrozen(UNSCOPED)).toBe(true);
-    expect('tickets' in UNSCOPED).toBe(false);
+  it('the module holds no unscoped marker, and a query that names none reads no move (no scope, no counted move)', () => {
+    expect(Object.keys(moveScopeModule)).not.toContain('UNSCOPED');
+    run({ ticketId: null, openedAt: 500 });
+    // A query with no `tickets` list is a type error and a runtime refusal alike: it never reads as "every act".
+    expect(() => firstMoveSince(db, { session: S, program: 'prog-a', from: 0, until: null, scope: { kind: 'unscoped' } as never })).toThrow();
   });
 });

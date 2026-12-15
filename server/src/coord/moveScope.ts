@@ -13,10 +13,6 @@ export function moveScopeOf(readyTickets: readonly number[], openEpisodeTickets:
   return { tickets: [...new Set([...readyTickets, ...openEpisodeTickets])].sort((a, b) => a - b), noCurrentPhase: !hasCurrentPhase };
 }
 
-/** "No stored scope": every move of the session in the programme counts. ONLY M1-2's lead rule passes it, until a later wave
- *  stores a start scope; R1 reads the stored scope instead and removes this. */
-export const UNSCOPED = Object.freeze({ kind: 'unscoped' as const });
-
 /** The start kind of a mint, by the outcome stored on the generation the mint REPLACED (call 5273's rule): the start kinds are
  *  enumerated here once, and a new outcome is a compile error. `overlord-readiness.ts#RESTART_OUTCOME_MAP` reads the same
  *  outcomes for another question (is it a restart), so it folds a swap and a wake into `restart`; this map keeps them apart,

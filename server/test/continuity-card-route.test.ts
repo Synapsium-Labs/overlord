@@ -430,11 +430,14 @@ describe('GET /api/sessions/:id/card?part=anchor: the card\'s short part, for th
       'ccrc-anchor: role: coordinator of prog-a',
       'term none · generation none (this start not yet reported)',
       'counts: 1 runs · 0 open items and asks · 0 outstanding mail · 0 notes',
+      // R1-1: the coordinator's `ready N` line. This fixture's registry listing is unreadable, so the bound programme's ready
+      // list is unmeasured, and the line says so rather than 0.
+      'ready unmeasured',
       ANCHOR_INSTRUCTION,
     ]);
     const p = (await anchor(app, 'prompt')).json() as { form: string; text: string };
     expect(p.form).toBe('prompt');
-    expect(p.text.split('\n')).toEqual([`ccrc-anchor: term none · generation none · card ${c.hash.slice(0, 12)}`, ANCHOR_INSTRUCTION]);
+    expect(p.text.split('\n')).toEqual([`ccrc-anchor: term none · generation none · card ${c.hash.slice(0, 12)}`, 'ready unmeasured', ANCHOR_INSTRUCTION]);
     expect(Buffer.byteLength(p.text, 'utf8')).toBeLessThanOrEqual(ANCHOR_PROMPT_MAX_CHARS);
     // The delta form (door process A2, Task 6): one line, the prompt form's canaries then the counts, under 300 bytes,
     // naming the same card hash, and, like every anchor, no snapshot, no read and no stamp.
