@@ -632,6 +632,67 @@ describe('the programmes on a flow (flows wave 3a)', () => {
     expect(calls.some((c) => c.url.endsWith('/programmes'))).toBe(false);
     expect(screen.queryByText('Programmes on this flow')).toBeNull();
   });
+
+  // Kit wave 18, task 5: one read of the programmes, shared by the section and the canvas.
+  const reads = (calls: Call[]): number => calls.filter((c) => c.url.endsWith('/programmes')).length;
+
+  it('reads the programmes once for a pinned flow, and never for an unpinned one', async () => {
+    const programmes = [{ slug: 'programme-a', title: 'Programme A', version: 1, position: { blockId: 'dispatch', blockTitle: null, why: 'w' } }];
+    const pinned = stubServer((c) => (c.url.endsWith('/programmes') ? { body: { programmes } } : { body: pinnedAnswer() }));
+    const one = render(<FlowsScreen openId={4} />);
+    expect(await screen.findByText('Programme A')).toBeInTheDocument();
+    expect(reads(pinned)).toBe(1);
+    one.unmount();
+    vi.unstubAllGlobals();
+    const unpinned = stubServer((c) => (c.url.endsWith('/programmes') ? { body: { programmes } } : { body: answerFor(skeletonFlowDoc('Mine'), [1]) }));
+    render(<FlowsScreen openId={4} />);
+    expect(await screen.findByText('Steps')).toBeInTheDocument();
+    await new Promise((r) => setTimeout(r, 30));
+    expect(reads(unpinned)).toBe(0);
+    expect(screen.queryByText('Programmes on this flow')).toBeNull();
+  });
+
+  it("draws a programme's dot on its step in the diagram, and none for a null, an unplaced or a vanished step", async () => {
+    const programmes = [
+      { slug: 'programme-a', title: 'Programme A', version: 1, position: { blockId: 'dispatch', blockTitle: null, why: 'w' } },
+      { slug: 'programme-b', title: 'Programme B', version: 1, position: null },
+      { slug: 'programme-c', title: 'Programme C', version: 1 },
+      { slug: 'programme-d', title: 'Programme D', version: 1, position: { blockId: 'removed-since', blockTitle: 'Gone', why: 'w' } },
+    ];
+    stubServer((c) => (c.url.endsWith('/programmes') ? { body: { programmes } } : { body: pinnedAnswer() }));
+    const { container } = render(<FlowsScreen openId={4} />);
+    await screen.findByText('Programme A');
+    await waitFor(() => expect(container.querySelectorAll('circle.flow-live')).toHaveLength(1));
+    const dispatch = skeletonFlowDoc('Mine').blocks.find((b) => b.id === 'dispatch')!;
+    const step = screen.getByRole('button', { name: stepButtonName(dispatch, { titles: ['Programme A'], ended: false }) });
+    expect(step.querySelector('circle.flow-live')).not.toBeNull();
+    // The vanished step's programme is still listed below, not drawn.
+    expect(screen.getByText('Programme D')).toBeInTheDocument();
+  });
+
+  it('reads the programmes again after a move succeeds (two reads in all)', async () => {
+    let moved = false;
+    const base = answerFor(skeletonFlowDoc('Mine'), [1, 3]);
+    const twoVersions: FlowAnswer = { ...base, flow: { ...base.flow, pinnedBy: 1 } };
+    const preview: FlowMovePreview = {
+      from: 1, to: 3, current: { blockId: 'build', title: 'Build it', source: 'report' },
+      mapping: { kind: 'maps', blockId: 'build', title: 'Build it' }, changedPrompts: [], removedBlocks: [],
+    };
+    const MOVE = '/api/flows/4/programmes/programme-a/move';
+    const calls = stubServer((c) => {
+      if (c.url === MOVE) return (c.body as { apply?: boolean }).apply === true
+        ? (moved = true, { body: { ok: true, id: 4, version: 3, mapping: preview.mapping, toBlock: 'build', picked: false, notice: null } satisfies FlowMoveAnswer })
+        : { body: { ok: true, preview } };
+      if (c.url.endsWith('/programmes')) return { body: { programmes: [{ slug: 'programme-a', title: 'Programme A', version: moved ? 3 : 1, position: { blockId: null, blockTitle: null, why: 'w' } }] } };
+      return { body: twoVersions };
+    });
+    render(<FlowsScreen openId={4} stepUpDeps={{ client: { stepUpStart: vi.fn(), stepUpFinish: vi.fn(), stepUpPassphrase: vi.fn() } }} />);
+    fireEvent.click(await screen.findByRole('button', { name: /^Move to v3/ }));
+    expect(reads(calls)).toBe(1);
+    fireEvent.click(await screen.findByRole('button', { name: /^Confirm the move/ }));
+    await waitFor(() => expect(reads(calls)).toBe(2));
+    expect(await screen.findByText('v3 · not on a step')).toBeInTheDocument();
+  });
 });
 
 describe('moving a step on the canvas (flows wave 5a)', () => {

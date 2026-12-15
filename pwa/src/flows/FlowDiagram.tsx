@@ -1,18 +1,17 @@
 // The flow's diagram (flows design 2026-11-19 §9; mockup `docs/design/2026-11-19-flows-design/`). Ring L4: a
 // component. Wave 1 draws it read-only: blocks at their stored places, every outcome an arrow drawn from the blocks' own
 // geometry, a fix round (an arrow back to an earlier part of the wave) dashed in the attention hue. Wave 5a adds moving: with
-// `onMove`, a step is dragged by the pointer or moved by the arrow keys, and a press selects it. Connecting by dragging and
-// live positions on the canvas are wave 5b.
+// `onMove`, a step is dragged by the pointer or moved by the arrow keys, and a press selects it. Wave 5b (Kit wave 18) adds
+// live positions: with `here`, a step carries a dot for the programmes standing on it. Connecting by dragging is wave 5b too.
 import { useEffect, useRef, useState, type KeyboardEvent, type MouseEvent, type PointerEvent, type ReactNode } from 'react';
 import { flowPhases, type FlowBlock, type FlowDoc } from '../../../shared/flows';
 import { KIND_WORD, gridStep } from './flowEdits';
+import { STEP_H as H, STEP_W as W, type LiveHere } from './flowCanvas';
 import { stepButtonName } from './flowWords';
 
-const W = 176;
 /** How far apart the two arrows of a pair (a → b and b → a) run, and how far each label sits off its own arrow. */
 const LANE = 10;
 const LABEL_OFF = 14;
-const H = 64;
 const PAD = 24;
 
 type Side = 'l' | 'r' | 't' | 'b';
@@ -44,6 +43,8 @@ interface Drag { id: string; pointer: number; touch: boolean; x0: number; y0: nu
 export function FlowDiagram(p: {
   readonly doc: FlowDoc; readonly selected: string | null;
   readonly onMove?: (id: string, at: { x: number; y: number }) => void; readonly onSelect?: (id: string) => void;
+  /** Kit wave 18: the programmes standing on each step, by the step's id (`livePositionsOf`); none draws no dot. */
+  readonly here?: ReadonlyMap<string, LiveHere>;
 }): ReactNode {
   const [drag, setDrag] = useState<Drag | null>(null);
   // The click a drag ends with is not a selection.
@@ -76,7 +77,7 @@ export function FlowDiagram(p: {
   // selected step. The drag is shown live from `drag` and handed to `onMove` once, on release, from the step's stored place;
   // the edit (`moveBlock`) snaps it.
   const moveProps = (b: FlowBlock, onMove: (id: string, at: { x: number; y: number }) => void) => ({
-    role: 'button', tabIndex: 0, 'aria-label': stepButtonName(b), 'aria-pressed': b.id === p.selected, className: 'flow-movable',
+    role: 'button', tabIndex: 0, 'aria-label': stepButtonName(b, p.here?.get(b.id)), 'aria-pressed': b.id === p.selected, className: 'flow-movable',
     // The click a pointer drag ends with selects nothing and spends the flag. A click no pointer made (`detail` 0: assistive
     // tech activating the button) always selects, even right after a drag.
     onClick: (ev: MouseEvent<SVGGElement>) => {
@@ -163,8 +164,11 @@ export function FlowDiagram(p: {
         {doc.blocks.map((b) => {
           const on = b.id === p.selected;
           const locked = b.kind === 'protocol';
+          const at = p.here?.get(b.id);
+          const standing = at !== undefined && at.titles.length > 0 ? at : undefined;
           return (
             <g key={b.id} transform={`translate(${b.at.x},${b.at.y})`} {...(move === undefined ? {} : moveProps(b, move))}>
+              {standing !== undefined && <title>{`${standing.titles.length} programme${standing.titles.length === 1 ? '' : 's'} here: ${standing.titles.join(', ')}`}</title>}
               <rect width={W} height={H} rx={10} strokeWidth={on ? 2 : 1} strokeDasharray={locked ? '4 3' : undefined}
                     style={{ fill: locked ? 'var(--bg-raised)' : 'var(--bg-surface)', stroke: on ? 'var(--accent)' : 'var(--edge-strong)' }} />
               {/* Keyboard focus has its own cue, a ring inside the edge that a selected step never draws, so the step the arrow
@@ -175,6 +179,17 @@ export function FlowDiagram(p: {
               <text x={24} y={20} fontSize={10} style={{ fill: 'var(--ink-tertiary)', letterSpacing: '0.08em' }}>
                 {`${KIND_WORD[b.kind].toUpperCase()}${locked ? ' · LOCKED' : ''}`}
               </text>
+              {/* Kit wave 18: where programmes stand. A breathing dot in the busy hue, or a still one in the done hue on the
+                  programme's end step, with the count to its left when more than one stand here; the step's name says who. */}
+              {standing !== undefined && (
+                <g aria-hidden="true">
+                  {standing.titles.length > 1 && (
+                    <text x={W - 22} y={18} fontSize={10} textAnchor="end" style={{ fill: 'var(--ink-tertiary)' }}>{standing.titles.length}</text>
+                  )}
+                  <circle className={standing.ended ? 'flow-live flow-live--ended' : 'flow-live'} cx={W - 14} cy={14} r={4}
+                          style={{ fill: standing.ended ? 'var(--status-done)' : 'var(--status-busy)' }} />
+                </g>
+              )}
               <text x={12} y={40} fontSize={13} className="font-ui"
                     style={{ fill: locked ? 'var(--ink-secondary)' : 'var(--ink-primary)' }}>{b.title.length > 22 ? `${b.title.slice(0, 21)}…` : b.title}</text>
               <text x={12} y={56} fontSize={10} style={{ fill: 'var(--ink-tertiary)' }}>{b.role}</text>

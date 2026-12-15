@@ -1,7 +1,10 @@
 // The Flows screen's words for assistive tech (flows design 2026-11-19 §9, wave 5a), and for the account gate's answers
 // to a Flows write (Kit wave 15 PR A). Ring L1: pure, no store, no DOM.
 import type { FlowBlock, FlowMoveMapping,FlowMovePreview, FlowMoveView } from '../../../shared/flows';
+import { ApiError } from '../lib/apiError';
+import { refusalText } from '../lib/refusalWords';
 import { KIND_WORD } from './flowEdits';
+import type { LiveHere } from './flowCanvas';
 
 /** The account gate's refusals of a Flows write, said in words after "Not saved:", "Not published:" and the like. Since Kit
  *  wave 15 every Flows write asks the gate, so a dark console refuses each one `auth-off`. `step-up-required` is not here:
@@ -12,6 +15,20 @@ export const FLOW_GATE_TEXT: Readonly<Record<'auth-off' | 'unauthenticated' | 'i
   'unauthenticated': 'you are not signed in, and only a signed-in operator can change a flow',
   'insecure-origin': 'this console is not served over HTTPS, so it refuses every change to a flow',
   'step-up-locked': "Confirm it's you is locked on this device after too many tries; sign out and sign in again",
+};
+
+/** A refusal's word, with the server's detail when it sent one ("conflict: the draft breaks the flow rules"); the pinned
+ *  delete's own word is said in words instead ("it is pinned by 1 programme, and a pinned flow is kept", D-9211). It moved here
+ *  from the screen (Kit wave 18) so the programmes hook and the screen say a failure alike. */
+export const failWord = (e: unknown, gateText: Readonly<Record<string, string>> = FLOW_GATE_TEXT): string => {
+  const detail = e instanceof ApiError ? (e.body as { detail?: unknown } | null)?.detail : undefined;
+  const word = e instanceof Error ? e.message : String(e);
+  // The account gate's refusals (Kit wave 15 PR A), said in words; the move's own door says them for a move (Kit wave 17).
+  const gate = refusalText(e, gateText);
+  if (gate !== null) return gate;
+  if (typeof detail !== 'string' || detail === '') return word;
+  // The pinned delete's own word (D-9211): said in words, since the detail already counts the programmes.
+  return word === 'flow-pinned' ? `it is ${detail}, and a pinned flow is kept` : `${word}: ${detail}`;
 };
 
 /** The same refusals for the Move to vN door (Kit wave 17): the act moves a programme's flow pin, never changes a flow. */
@@ -163,7 +180,10 @@ export function flowMoveHistoryWords(m: FlowMoveView): string {
 
 /** A movable step's accessible name: the step's own text (its kind, whether it is ccrc's locked one, its title and its role),
  *  then how to move it. The button's name replaces its children's text, so everything the step shows is said here. */
-export function stepButtonName(b: Pick<FlowBlock, 'kind' | 'title' | 'role'>): string {
+export function stepButtonName(b: Pick<FlowBlock, 'kind' | 'title' | 'role'>, here?: LiveHere): string {
   const locked = b.kind === 'protocol' ? ', locked' : '';
-  return `${b.title}, ${KIND_WORD[b.kind].toLowerCase()}${locked}, ${b.role}: arrow keys move it`;
+  // Kit wave 18: the programmes standing on the step, said before the key hint.
+  const n = here?.titles.length ?? 0;
+  const who = here === undefined || n === 0 ? '' : `, ${n} programme${n === 1 ? '' : 's'} here: ${here.titles.join(', ')}`;
+  return `${b.title}, ${KIND_WORD[b.kind].toLowerCase()}${locked}, ${b.role}${who}: arrow keys move it`;
 }

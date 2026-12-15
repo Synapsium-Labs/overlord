@@ -135,6 +135,14 @@ describe("a movable step's accessible name", () => {
       .toBe('Build it, instruction, worker: arrow keys move it');
     expect(stepButtonName({ kind: 'gate', title: 'Approve', role: 'operator' })).not.toContain('locked');
   });
+  it('names the programmes standing on the step, before the key hint (Kit wave 18)', () => {
+    const b = { kind: 'instruction', title: 'Build it', role: 'worker' } as const;
+    expect(stepButtonName(b, { titles: ['A', 'B'], ended: false }))
+      .toBe('Build it, instruction, worker, 2 programmes here: A, B: arrow keys move it');
+    expect(stepButtonName(b, { titles: ['A'], ended: true }))
+      .toBe('Build it, instruction, worker, 1 programme here: A: arrow keys move it');
+    expect(stepButtonName(b, undefined)).toBe('Build it, instruction, worker: arrow keys move it');
+  });
 });
 
 // Kit wave 17: Move to vN. Every sentence the preview and the history show.

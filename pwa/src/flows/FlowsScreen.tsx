@@ -21,8 +21,10 @@ import { refusalText } from '../lib/refusalWords';
 import { ApiError } from '../lib/apiError';
 import { navigate } from '../lib/router';
 import { FlowDiagram } from './FlowDiagram';
+import { livePositionsOf } from './flowCanvas';
+import { useFlowProgrammes, type FlowProgrammesRows } from './useFlowProgrammes';
 import {
-  FLOW_GATE_TEXT, FLOW_MOVE_GATE_TEXT, FLOW_MOVE_STEP_ECHO, FLOW_STEP_SUBJECT_FLOW, FLOW_STEP_SUBJECT_MOVE, flowMovedSince, FLOW_MOVE_AFTER, FLOW_MOVE_BEFORE, FLOW_MOVE_CANCEL, FLOW_MOVE_CLOSE, FLOW_MOVE_LOADING, flowMoveCancelName,
+  failWord, FLOW_MOVE_GATE_TEXT, FLOW_MOVE_STEP_ECHO, FLOW_STEP_SUBJECT_FLOW, FLOW_STEP_SUBJECT_MOVE, flowMovedSince, FLOW_MOVE_AFTER, FLOW_MOVE_BEFORE, FLOW_MOVE_CANCEL, FLOW_MOVE_CLOSE, FLOW_MOVE_LOADING, flowMoveCancelName,
   flowMoveCloseName, flowMoveConfirmName, flowMoveNotMoved, flowMoveNotPreviewed, flowMoveOfferName, FLOW_MOVE_CONFIRM, FLOW_MOVE_NO_CHANGED, FLOW_MOVE_NO_REMOVED, FLOW_MOVE_PICK_LABEL, FLOW_MOVE_PICK_NONE,
   FLOW_PUBLISH_REREAD_TEXT, FLOW_SUPERSEDED_KEPT_NOTE, flowMoveCurrentWords, flowMoveHistoryWords, flowMoveMappingWords, flowMoveOfferWord, flowEntryWords, flowPriorWords, flowStepNote, flowLastOutcomeWords, flowSupersededUnreadNote,
   FLOW_TEMPLATE_HIDE, FLOW_TEMPLATE_UNHIDE, FLOW_TEMPLATES_ALL_HIDDEN, flowShowHiddenWord, flowTemplateHideName, flowTemplateNotHidden,
@@ -46,18 +48,6 @@ const ACTIONS = 'flex flex-wrap gap-2';
 const TITLED = 'grid min-w-0 gap-1';
 /** A line of text with its button at the end. */
 const LINE = 'flex flex-wrap items-center justify-between gap-3';
-/** A refusal's word, with the server's detail when it sent one ("conflict: the draft breaks the flow rules"); the pinned
- *  delete's own word is said in words instead ("it is pinned by 1 programme, and a pinned flow is kept", D-9211). */
-const failWord = (e: unknown, gateText: Readonly<Record<string, string>> = FLOW_GATE_TEXT): string => {
-  const detail = e instanceof ApiError ? (e.body as { detail?: unknown } | null)?.detail : undefined;
-  const word = e instanceof Error ? e.message : String(e);
-  // The account gate's refusals (Kit wave 15 PR A), said in words; the move's own door says them for a move (Kit wave 17).
-  const gate = refusalText(e, gateText);
-  if (gate !== null) return gate;
-  if (typeof detail !== 'string' || detail === '') return word;
-  // The pinned delete's own word (D-9211): said in words, since the detail already counts the programmes.
-  return word === 'flow-pinned' ? `it is ${detail}, and a pinned flow is kept` : `${word}: ${detail}`;
-};
 const SHOW_HIDDEN_FOCUS = '\u0000show-hidden';
 /** Wave 2: how many programmes pin a flow. */
 const pinnedWord = (n: number): string => `pinned by ${n} programme${n === 1 ? '' : 's'}`;
@@ -276,6 +266,14 @@ function FlowEditor(p: { readonly id: number; readonly stepUpDeps: StepUpDeps })
   const doc = typeof state === 'object' && 'answer' in state ? state.doc : null;
   docNow.current = doc;
   const problems = useMemo(() => (doc === null ? [] : validateFlow(doc)), [doc]);
+  // The one read of the programmes that pin this flow (Kit wave 18): "Programmes on this flow" lists the rows, and the diagram
+  // draws a dot on the draft's step each one stands on. Called before the early returns, and asked only while the flow is pinned.
+  const pinned = typeof state === 'object' && 'answer' in state && (state.answer.flow.pinnedBy ?? 0) > 0;
+  const programmes = useFlowProgrammes(p.id, pinned);
+  const here = useMemo(
+    () => (doc === null || !Array.isArray(programmes.rows) ? undefined : livePositionsOf(programmes.rows, doc)),
+    [doc, programmes.rows],
+  );
   if (state === 'loading') return <PageScaffold title="Flow"><p role="status">Loading…</p></PageScaffold>;
   const back = { label: 'Flows', onClick: () => navigate('/flows') };
   if ('failed' in state) return <PageScaffold title="Flow" back={back}><p role="alert">{state.failed}</p></PageScaffold>;
@@ -409,7 +407,7 @@ function FlowEditor(p: { readonly id: number; readonly stepUpDeps: StepUpDeps })
           <div className="grid gap-4 @min-[900px]:grid-cols-[minmax(0,1fr)_360px] @min-[900px]:items-start">
             <div className="grid min-w-0 gap-4">
               <Section title="Diagram" purpose="Dashed steps are ccrc's own and locked; an amber arrow is a fix round. Drag a step, or focus it and use the arrow keys, to move it.">
-                <FlowDiagram doc={doc} selected={selected} onSelect={setSelected} onMove={(id, at) => edit(moveBlock(doc, id, at))} />
+                <FlowDiagram doc={doc} selected={selected} onSelect={setSelected} onMove={(id, at) => edit(moveBlock(doc, id, at))} here={here} />
               </Section>
               <Section title="Steps" scope="outline">
                 <ol className="m-0 grid gap-0 p-0">
@@ -431,7 +429,7 @@ function FlowEditor(p: { readonly id: number; readonly stepUpDeps: StepUpDeps })
               ? <Section title="Step"><p className={SECTION_PURPOSE}>Select a step in the outline or on the diagram.</p></Section>
               : <Inspector doc={doc} block={block} onEdit={edit} onSelect={setSelected} />}
           </div>
-          {(answer.flow.pinnedBy ?? 0) > 0 && <ProgrammesOnFlow id={p.id} newest={answer.versions.at(-1)?.version ?? null} stepUp={stepUp} claimNote={claimNote} releaseNote={releaseNote} onStepSubject={setStepSubject} />}
+          {(answer.flow.pinnedBy ?? 0) > 0 && <ProgrammesOnFlow id={p.id} rows={programmes.rows} reload={programmes.reload} newest={answer.versions.at(-1)?.version ?? null} stepUp={stepUp} claimNote={claimNote} releaseNote={releaseNote} onStepSubject={setStepSubject} />}
           <Section title="Versions" scope={`${answer.versions.length}`} purpose="A published version never changes. A programme pins one when it starts, and a flow a programme pins cannot be deleted; deleting any other flow deletes its versions with it, and if new programmes use it, they stop. Save one as a file to share it.">
             {answer.versions.length === 0
               ? <p className={SECTION_PURPOSE}>Nothing published yet.</p>
@@ -550,18 +548,11 @@ function SelectField(p: {
 /** Wave 3a: the programmes that pin this flow, each on the step the run machine places it, with the fact it read. A step
  *  is named as the pinned version names it (the server's `blockTitle`, review 4528 F6), never from the draft being edited;
  *  an older server's answer, with no title, shows the step's id. A row whose position did not arrive says so (F2). */
-function ProgrammesOnFlow({ id, newest, stepUp, claimNote, releaseNote, onStepSubject }: {
-  readonly id: number; readonly newest: number | null; readonly stepUp: StepUp;
+function ProgrammesOnFlow({ id, rows, reload, newest, stepUp, claimNote, releaseNote, onStepSubject }: {
+  readonly id: number; readonly rows: FlowProgrammesRows; readonly reload: () => void; readonly newest: number | null; readonly stepUp: StepUp;
   readonly claimNote: (owner: string, text: string) => void; readonly releaseNote: (owner: string) => void;
   readonly onStepSubject: (subject: string) => void;
 }): ReactNode {
-  const [rows, setRows] = useState<FlowProgrammeRow[] | 'loading' | { failed: string }>('loading');
-  const [reads, setReads] = useState(0);
-  useEffect(() => {
-    let live = true;
-    api.flowProgrammes(id).then((r) => { if (live) setRows(r.programmes); }, (e: unknown) => { if (live) setRows({ failed: failWord(e) }); });
-    return () => { live = false; };
-  }, [id, reads]);
   return (
     <Section title="Programmes on this flow" scope={Array.isArray(rows) ? `${rows.length}` : undefined}
              purpose="Where each programme is, read from its runs. Steps before a wave opens are not tracked yet.">
@@ -591,7 +582,7 @@ function ProgrammesOnFlow({ id, newest, stepUp, claimNote, releaseNote, onStepSu
                 : pos.blockTitle ?? pos.blockId}`}</span>
               {(r.moves ?? []).map((m, i) => <span key={i} className={`${SECTION_PURPOSE} basis-full`}>{flowMoveHistoryWords(m)}</span>)}
               {newest !== null && r.version < newest && (
-                <ProgrammeMove flowId={id} row={r} newest={newest} stepUp={stepUp} claimNote={claimNote} releaseNote={releaseNote} onStepSubject={onStepSubject} onMoved={() => setReads((n) => n + 1)} />
+                <ProgrammeMove flowId={id} row={r} newest={newest} stepUp={stepUp} claimNote={claimNote} releaseNote={releaseNote} onStepSubject={onStepSubject} onMoved={reload} />
               )}
             </div>
           );

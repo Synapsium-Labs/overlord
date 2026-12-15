@@ -303,3 +303,52 @@ describe('moving steps on the diagram (wave 5a)', () => {
     expect(onMove).toHaveBeenCalledWith(first.id, { x: first.at.x + 40, y: first.at.y });
   });
 });
+
+// Kit wave 18, task 5: live positions. A programme's step carries a breathing dot, a count when more than one stand there,
+// and its name says who is there.
+describe('the flow diagram: live positions', () => {
+  const doc = skeletonFlowDoc('x');
+  const dispatch = doc.blocks.find((b) => b.id === 'dispatch')!;
+  const end = doc.blocks.find((b) => b.id === 'end')!;
+
+  it('draws one breathing dot and the count on a step with two programmes, and names them', () => {
+    const here = new Map([[dispatch.id, { titles: ['A', 'B'], ended: false }]]);
+    const { container } = render(<FlowDiagram doc={doc} selected={null} onMove={() => {}} here={here} />);
+    const dots = container.querySelectorAll('circle.flow-live');
+    expect(dots).toHaveLength(1);
+    expect(dots[0]!.classList.contains('flow-live--ended')).toBe(false);
+    expect(dots[0]!.getAttribute('cx')).toBe(String(176 - 14));
+    expect(dots[0]!.getAttribute('cy')).toBe('14');
+    expect(dots[0]!.getAttribute('r')).toBe('4');
+    expect(dots[0]!.getAttribute('style')).toContain('var(--status-busy)');
+    expect(screen.getByRole('button', { name: stepButtonName(dispatch, { titles: ['A', 'B'], ended: false }) })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /2 programmes here: A, B/ })).toBeInTheDocument();
+    const step = screen.getByRole('button', { name: /2 programmes here/ });
+    expect(step.querySelector('title')?.textContent).toContain('A, B');
+    expect([...step.querySelectorAll('text')].some((t) => t.textContent === '2')).toBe(true);
+  });
+
+  it('draws a single programme with no count', () => {
+    const here = new Map([[dispatch.id, { titles: ['A'], ended: false }]]);
+    const { container } = render(<FlowDiagram doc={doc} selected={null} here={here} />);
+    expect(container.querySelectorAll('circle.flow-live')).toHaveLength(1);
+    expect([...container.querySelectorAll('text')].some((t) => t.textContent === '1')).toBe(false);
+  });
+
+  it('draws a programme on the end step as a still dot in the done colour', () => {
+    const here = new Map([[end.id, { titles: ['A'], ended: true }]]);
+    const { container } = render(<FlowDiagram doc={doc} selected={null} here={here} />);
+    const dot = container.querySelector('circle.flow-live--ended')!;
+    expect(dot).not.toBeNull();
+    expect(dot.getAttribute('style')).toContain('var(--status-done)');
+    expect(dot.getAttribute('style')).not.toContain('--status-busy');
+  });
+
+  it('draws no dot without here, and none for a step the diagram does not have', () => {
+    const none = render(<FlowDiagram doc={doc} selected={null} />);
+    expect(none.container.querySelectorAll('circle.flow-live')).toHaveLength(0);
+    none.unmount();
+    const gone = render(<FlowDiagram doc={doc} selected={null} here={new Map([['not-a-step', { titles: ['A'], ended: false }]])} />);
+    expect(gone.container.querySelectorAll('circle.flow-live')).toHaveLength(0);
+  });
+});
