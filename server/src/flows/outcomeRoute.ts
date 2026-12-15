@@ -15,7 +15,9 @@
 // SHADOW OR LIVE, BY THE ROW (Decision 1): in Shadow the answer names the block the flow leads to and what the engine would
 // do there, and nothing is sent. Live, an instruction or skill block is entered: its prompt is mailed, once, to the session
 // its role names, and the answer's `entered` says so (`sent <role> <session> mail <id>`), or why it was held. A protocol step
-// or a gate stays an observation either way, and no run is written. A repeat of a keyed report answers the first row
+// or a gate stays an observation either way, and no run is written, with two gates the door itself acts on (Kit wave 16): a
+// report into a PR-state gate is accepted only when the server's own PR read (`prOf`, one call, Shadow or Live) matches it,
+// and Live, a report into an approval gate raises the operator's item with the row in one transaction. A repeat of a keyed report answers the first row
 // (`repeat: true`) and sends nothing (Decision 3).
 //
 // Only the programme's bound coordinator reports, this incarnation by its uuid (one per programme, D-8985; a worker's outcome
@@ -25,11 +27,14 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { refuseRoute } from '../refuse.js';
 import { LEDGER_ROUTE_REFUSALS } from '../../../shared/refusal.js';
 import { shapeProgramSlug } from '../../../shared/api.js';
-import type { FlowDoc, FlowParse } from '../../../shared/flows.js';
+import type { FlowDoc, FlowParse, PrGateRead } from '../../../shared/flows.js';
+import type { RaiseItemInput } from '../coord/ledgersStore.js';
+import type { BoundOf } from '../coord/pushOutboxStore.js';
+import { currentWorkRun } from './position.js';
 import { FLOWS_ENGINE_LANE } from '../../../shared/lane-arm.js';
 import { laneArmRowViewOf } from '../coord/laneArm.js';
 import type { CoordStore } from '../coord/store.js';
-import { decideEntry, entersStep, type FlowEntryInput } from './entry.js';
+import { decideEntry, entersStep, type FlowEntryFacts, type FlowEntryInput } from './entry.js';
 import type { FlowEntryWriteInput } from './flowsStore.js';
 import { decideOutcome } from './outcome.js';
 
@@ -46,6 +51,12 @@ export interface FlowOutcomeRouteDeps {
   now: () => number;
   /** Each role's kickoff prefix (`coord/dispatch.ts#kickoffPrefixFor`), handed in: nothing under `flows/` imports a run writer. */
   prefixFor: (kind: 'work' | 'review') => string;
+  /** The server's own reading of a session's PR (Decision 1), handed in: async because the registry read is. It makes no exec
+   *  and no `gh` call; `routes.ts` builds it from the registry row and the watcher's PR sweep. Asked at most once a report. */
+  prOf: (sessionId: string) => Promise<PrGateRead>;
+  /** The push outbox's bound write for a raised approval item (R6), as the coordinator's raise reaches the operator; absent in a
+   *  composition with no outbox, where the item is raised and no push is armed. */
+  itemBound?: (item: RaiseItemInput) => BoundOf;
 }
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -85,7 +96,23 @@ export function registerFlowOutcomeRoute(app: FastifyInstance, deps: FlowOutcome
     const read = pin === null ? null : coord.readFlowVersion(pin.flowId, pin.version);
     if (read !== null && !read.ok) return refuseRoute(reply, 'unavailable', { detail: read.detail });
     const doc = read !== null && read.value !== null ? read.value.doc : null;
-    const v = decideOutcome(doc, pin !== null, body, { 'programme.slug': slug });
+    // A report into a PR-state gate (Kit wave 16, Decision 1) needs the server's own PR read: the facts for the programme's
+    // current work run, then its session's PR once through `prOf` (a run with no session is `no-run`, never asked), Shadow or
+    // Live alike. The facts are read once and the live entry below reuses them.
+    let facts: FlowEntryFacts | null = null;
+    let pr: PrGateRead | undefined;
+    const reported = isObject(body) ? body['block'] : undefined;
+    if (doc !== null && doc.ok && typeof reported === 'string'
+      && doc.doc.blocks.some((b) => b.id === reported && b.kind === 'gate' && b.gate?.kind === 'pr-state')) {
+      const read = coord.flowEntryFacts(slug);
+      if (!read.ok) return refuseRoute(reply, 'unavailable', { detail: read.detail });
+      if (read.value === null) return refuseRoute(reply, 'conflict', { detail: `programme ${slug} cannot be found` });
+      facts = read.value;
+      const run = currentWorkRun(facts.works);
+      const sessionId = run === null ? null : facts.works.find((w) => w.id === run.id)?.sessionId ?? null;
+      pr = sessionId === null ? { kind: 'no-run' } : await deps.prOf(sessionId);
+    }
+    const v = decideOutcome(doc, pin !== null, body, { 'programme.slug': slug }, pr);
     if (!v.ok) return refuseRoute(reply, v.refusal, { detail: v.detail });
     // `pin!` and the parsed doc: `decideOutcome` refuses an unpinned programme and an unreadable version before any ok verdict.
     const flow: FlowDoc = (doc as Extract<FlowParse, { ok: true }>).doc;
@@ -94,18 +121,23 @@ export function registerFlowOutcomeRoute(app: FastifyInstance, deps: FlowOutcome
     const live = laneArmRowViewOf(FLOWS_ENGINE_LANE, coord.laneArmSetting(FLOWS_ENGINE_LANE)).live;
     let engine: FlowEntryInput['engine'] = { live: false };
     if (live && entersStep(flow, v.next)) {
-      const facts = coord.flowEntryFacts(slug);
-      if (!facts.ok) return refuseRoute(reply, 'unavailable', { detail: facts.detail });
-      if (facts.value === null) return refuseRoute(reply, 'conflict', { detail: `programme ${slug} cannot be found` });
-      engine = { live: true, facts: facts.value };
+      if (facts === null) {
+        const read = coord.flowEntryFacts(slug);
+        if (!read.ok) return refuseRoute(reply, 'unavailable', { detail: read.detail });
+        if (read.value === null) return refuseRoute(reply, 'conflict', { detail: `programme ${slug} cannot be found` });
+        facts = read.value;
+      }
+      engine = { live: true, facts };
     }
     const decided = decideEntry({ doc: flow, next: v.next, flowId: pin!.flowId, version: pin!.version, engine, reporter: byId,
       slug, hasKey: v.key !== null, prefixes: { worker: deps.prefixFor('work'), reviewer: deps.prefixFor('review') } });
     if ('refuse' in decided) return refuseRoute(reply, 'bad-request', { detail: decided.detail });
     let input: FlowEntryWriteInput;
-    // Task 3 writes the raise (`recordFlowEntry`'s `raise` arm lands in Task 2): until then a raise is refused, never dropped.
-    if (decided.entry === 'raise') return refuseRoute(reply, 'unavailable', { detail: 'raising an approval gate is not wired yet' });
-    if (decided.entry === 'send') {
+    // The raise (Kit wave 16, Decision 2): the item and the row in one transaction; the push outbox's reach rides it when the
+    // composition has one (`itemBound`).
+    if (decided.entry === 'raise') {
+      input = { kind: 'raise', item: decided.item };
+    } else if (decided.entry === 'send') {
       const { entry: _send, ...mail } = decided;
       input = { kind: 'send', ...mail };
     } else {
@@ -115,7 +147,7 @@ export function registerFlowOutcomeRoute(app: FastifyInstance, deps: FlowOutcome
     try {
       w = coord.recordFlowEntry({ program: slug, flowId: pin!.flowId, version: pin!.version, blockId: v.blockId,
         outcome: v.outcome, nextBlock: v.next, wouldSend: v.wouldSend, byId, at: deps.now(), evidence: v.evidence,
-        clientKey: v.key }, input);
+        clientKey: v.key }, input, input.kind === 'raise' ? deps.itemBound?.(input.item) : undefined);
     } catch (err) {
       return refuseRoute(reply, 'unavailable', { detail: err instanceof Error ? err.message : String(err) });
     }

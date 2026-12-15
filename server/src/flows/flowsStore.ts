@@ -11,7 +11,7 @@
 // reason, never folded into absent or into an empty flow. A throw is `{ ok: false, detail }`.
 import type { DatabaseSync } from 'node:sqlite';
 import { OPEN_ITEM_STATES } from '../../../shared/ledgers.js';
-import { raiseItemCheckedInTx, type RaiseItemInput } from '../coord/ledgersStore.js';
+import { raiseItemCheckedInTx, type ItemReach, type RaiseItemInput } from '../coord/ledgersStore.js';
 import { canonicalFlowJson, enteredRaised, parseFlowDoc, type FlowDoc, type FlowParse, type FlowSource, type FlowSummary, type FlowVersionRow } from '../../../shared/flows.js';
 import type { WatcherCoordPort } from '../coord/ports.js';
 import { insertSystemMailTx } from '../coord/rundefsTx.js';
@@ -244,14 +244,16 @@ export type FlowEntryWrite =
  * row through `recordFlowOutcome`, its entry naming that mail id (N1). After a crash both are there or neither is; a racing
  * repeat meets the first row inside the transaction. A throw anywhere rolls the whole of it back and reaches the caller.
  */
-export function recordFlowEntry(db: DatabaseSync, mail: FlowEntryMailPort, row: FlowEntryRow, entry: FlowEntryWriteInput): FlowEntryWrite {
-  return tx(db, () => recordFlowEntryInTx(db, mail, row, entry));
+export function recordFlowEntry(db: DatabaseSync, mail: FlowEntryMailPort, row: FlowEntryRow, entry: FlowEntryWriteInput,
+  reach?: ItemReach): FlowEntryWrite {
+  return tx(db, () => recordFlowEntryInTx(db, mail, row, entry, reach));
 }
 
 /** `recordFlowEntry`'s body for a caller that already holds the transaction (the tick door's pass writes the next step's entry
  *  in the tick's own, Kit wave 16): it opens none and throws when none is open. A `raise` is `raiseItemCheckedInTx` (the item
- *  door's checks, no push reach) and then the outcome row naming the item (`gateItemId`) with `enteredRaised(id)`. */
-export function recordFlowEntryInTx(db: DatabaseSync, mail: FlowEntryMailPort, row: FlowEntryRow, entry: FlowEntryWriteInput): FlowEntryWrite {
+ *  door's checks, with the push reach the caller hands in, if any) and then the outcome row naming the item (`gateItemId`) with `enteredRaised(id)`. */
+export function recordFlowEntryInTx(db: DatabaseSync, mail: FlowEntryMailPort, row: FlowEntryRow, entry: FlowEntryWriteInput,
+  reach?: ItemReach): FlowEntryWrite {
   if (!db.isTransaction) throw new Error('recordFlowEntryInTx: no transaction is open');
   if (row.clientKey !== null) {
     const first = flowOutcomeByKey(db, row.program, row.clientKey);
@@ -271,7 +273,7 @@ export function recordFlowEntryInTx(db: DatabaseSync, mail: FlowEntryMailPort, r
       subject: entry.subject, body: entry.body }).mailId;
     entered = enteredSent(entry.role, entry.toId, mailId);
   } else if (entry.kind === 'raise') {
-    gateItemId = raiseItemCheckedInTx(db, entry.item, row.at, 'ccrc');
+    gateItemId = raiseItemCheckedInTx(db, entry.item, row.at, 'ccrc', reach);
     entered = enteredRaised(gateItemId);
   } else {
     entered = entry.entered;

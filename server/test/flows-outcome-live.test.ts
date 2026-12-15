@@ -3,7 +3,9 @@
 // prog-a, lane-a the coordinator, lane-w the worker, lane-r and lane-q reviewers). Each case names the guard it holds.
 import { describe, it, expect, afterEach } from 'vitest';
 import path from 'node:path';
-import type { FastifyInstance } from 'fastify';
+import Fastify, { type FastifyInstance } from 'fastify';
+import { registerFlowOutcomeRoute } from '../src/flows/outcomeRoute.js';
+import { findTemplate } from '../src/flows/templates.js';
 import { FLOW_SCHEMA, FLOW_STEP_SUBJECT, type FlowDoc } from '../../shared/flows.js';
 import { FLOWS_ENGINE_LANE } from '../../shared/lane-arm.js';
 import { buildServer } from '../src/server.js';
@@ -359,5 +361,101 @@ describe('POST flow-outcome with the flows engine (Kit wave 15, B3)', () => {
     expect(r.coord.flowShadowSends()).toEqual({ ok: true, value: 2 });
     r.coord.db.exec('ALTER TABLE flow_outcomes RENAME TO flow_outcomes_gone');
     expect(r.coord.flowShadowSends()).toMatchObject({ ok: false });
+  });
+});
+
+// Kit wave 16, Task 3 (Decision 2): a report into an approval gate raises the operator's item, once. A bare door over a real
+// store, so the push outbox's bound write is a counting stub (`itemBound`); the gate is the ccrc template's `spec-approved`.
+describe('POST flow-outcome into an approval gate (Kit wave 16, Decision 2)', () => {
+  const tpl = findTemplate('ccrc')!.doc;
+  const SRC = 'brainstorm';
+  async function bare(live: boolean, withBound = true): Promise<{ app: FastifyInstance; coord: CoordStore; bound: number[] }> {
+    const home = mkTmp('ccrc-flow-raise-');
+    const coord = new CoordStore(openCoordDb(path.join(home, '.ccrc', 'coord.db')));
+    const doc = structuredClone(tpl);
+    const flowId = coord.createFlow(doc, { template: 'ccrc', version: 1 }, 1);
+    coord.publishFlow(flowId, doc, 2);
+    coord.setDefaultFlow(flowId);
+    const opened = coord.openRun({ program: 'prog-a', title: 'A', project: 'project-a', wave: 1, waveOf: 2, claimedBy: 'lane-a', claimedByUuid: 'u-lane-a' });
+    coord.setDefaultFlow(null);
+    coord.db.prepare("UPDATE runs SET state = 'working', sessionId = 'lane-w' WHERE id = ?").run((opened as { id: number }).id);
+    if (live) coord.setLaneArm(FLOWS_ENGINE_LANE, 'live', 3);
+    const bound: number[] = [];
+    const a = Fastify();
+    registerFlowOutcomeRoute(a, { coord, requireMailToken: () => true, requireAttribution: async () => true, now: () => 5, prefixFor: () => 'P',
+      prOf: async () => ({ kind: 'no-run' }),
+      // A silent bound row (the same shape the ask tests use): the write is real, only the push service is absent.
+      ...(withBound ? { itemBound: () => (id: number) => {
+        bound.push(id);
+        return { prepared: { payload: { title: 'Item', body: 'b', sessionId: 'lane-a', tag: `item-${id}` }, pushId: String(id).padStart(32, '1'), service: true },
+          due: { due: 'silent' as const, why: 'viewing' as const }, viewing: true } as never;
+      } } : {}) });
+    await a.ready();
+    app = a; store = coord;
+    return { app: a, coord, bound };
+  }
+  const say = (a: FastifyInstance, payload: Record<string, unknown>) =>
+    a.inject({ method: 'POST', url: URL_A, headers: HEADERS, payload: { ...AS, block: SRC, outcome: 'done', ...payload } as never });
+  const items = (c: CoordStore) => c.db.prepare('SELECT id, kind, operatorClass FROM operator_items').all() as { id: number; kind: string; operatorClass: string }[];
+
+  it('Live with a key: raises one item, the row links it, and `entered` names it', async () => {
+    const r = await bare(true);
+    const res = await say(r.app, { key: 'k1' });
+    expect(res.statusCode, res.body).toBe(200);
+    const [item] = items(r.coord);
+    expect(items(r.coord)).toHaveLength(1);
+    expect(item).toMatchObject({ kind: 'decide', operatorClass: 'O8' });
+    expect(res.json()).toMatchObject({ ok: true, next: 'spec-approved', entered: `raised approval item ${item!.id}` });
+    expect(r.coord.db.prepare('SELECT gateItemId, entry FROM flow_outcomes').all()).toEqual([{ gateItemId: item!.id, entry: `raised approval item ${item!.id}` }]);
+  });
+
+  it('the same keyed report again answers repeat and raises nothing more; the push outbox is reached once', async () => {
+    const r = await bare(true);
+    const first = await say(r.app, { key: 'k1' });
+    const again = await say(r.app, { key: 'k1' });
+    expect(again.json()).toMatchObject({ ok: true, repeat: true, id: first.json().id, entered: first.json().entered });
+    expect(items(r.coord)).toHaveLength(1);
+    expect(r.bound).toEqual([items(r.coord)[0]!.id]);
+  });
+
+  it('without an outbox bound the item is raised and nothing is reached', async () => {
+    const r = await bare(true, false);
+    expect((await say(r.app, { key: 'k1' })).statusCode).toBe(200);
+    expect(items(r.coord)).toHaveLength(1);
+    expect(r.bound).toEqual([]);
+  });
+
+  it('a second report with another key into the same gate is held `open-item <id>`, and raises nothing', async () => {
+    const r = await bare(true);
+    await say(r.app, { key: 'k1' });
+    const [item] = items(r.coord);
+    const second = await say(r.app, { key: 'k2' });
+    expect(second.statusCode, second.body).toBe(200);
+    expect(second.json()).toMatchObject({ ok: true, entered: `held open-item ${item!.id}` });
+    expect(items(r.coord)).toHaveLength(1);
+  });
+
+  it('a Live report with no key is a 400 and writes nothing', async () => {
+    const r = await bare(true);
+    const res = await say(r.app, {});
+    expect(res.statusCode, res.body).toBe(400);
+    expect(items(r.coord)).toHaveLength(0);
+  });
+
+  it('Shadow raises nothing and records `shadow`', async () => {
+    const r = await bare(false);
+    const res = await say(r.app, { key: 'k1' });
+    expect(res.json()).toMatchObject({ ok: true, entered: 'shadow' });
+    expect(items(r.coord)).toHaveLength(0);
+    expect(r.bound).toEqual([]);
+  });
+
+  it('a throw in the item insert answers 503 and leaves no row and no item', async () => {
+    const r = await bare(true);
+    r.coord.db.exec("CREATE TRIGGER refuse_item BEFORE INSERT ON operator_items BEGIN SELECT RAISE(ABORT, 'refused'); END");
+    const res = await say(r.app, { key: 'k1' });
+    expect(res.statusCode, res.body).toBe(503);
+    expect(items(r.coord)).toHaveLength(0);
+    expect(n(r.coord, 'flow_outcomes')).toBe(0);
   });
 });

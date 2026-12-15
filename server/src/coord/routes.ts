@@ -11,7 +11,8 @@ import {
 import { fleetCarriesRunsAttribution } from '../fleetstate.js';
 import { answerAsk, readAskAnswer, type AskDeps } from '../inject/ask.js';
 import { clearSender } from '../inject/send.js';
-import { assembleFleet, fleetNow } from '../fleet.js';
+import { assembleFleet, fleetNow, sessionPrOf } from '../fleet.js';
+import type { PrGateRead } from '../../../shared/flows.js';
 import { conversationAfterClearFor, turnReadDeps, turnVerdictFor } from '../turnverdict.js';
 import { workerFactsFor } from '../turnverdict.js';
 import type { TurnVerdict } from './archiveDoor.js';
@@ -5366,7 +5367,17 @@ export function registerCoordRoutes(
   registerProgrammeRemainingRoute(app, { coord: deps.coord, requireMailToken, requireAttribution, now: () => Date.now(), build: deps.build?.version ?? null });
   // A coordinator's flow outcome, recorded in shadow (Flows wave 3b): its handler lives in `flows/outcomeRoute.ts`.
   registerFlowOutcomeRoute(app, { coord: deps.coord, requireMailToken, requireAttribution, now: () => Date.now(),
-    prefixFor: kickoffPrefixFor });
+    prefixFor: kickoffPrefixFor,
+    // Decision 1: the PR-state gate's one reader is the fleet's (`sessionPrOf`: the watcher's sweep, else the registry's persisted
+    // phase). No ccd, no gh, no exec: a registry read and the watcher's in-memory map.
+    prOf: async (id): Promise<PrGateRead> => {
+      const read = await readSessionRecord(deps.io, deps.cfg, id);
+      if (read.kind !== 'found') return { kind: 'unreadable', detail: `the registry row of ${id} could not be read (${read.kind})` };
+      const pr = sessionPrOf(read.record, watcher?.currentPrStates());
+      return pr === null ? { kind: 'unreadable', detail: `no PR reading for session ${id}` } : { kind: 'measured', phase: pr.phase, number: pr.number };
+    },
+    // R6: a raised approval item reaches the operator as the coordinator's raise does (the push outbox, in the raise's transaction).
+    itemBound: (item) => itemBoundOf(deps, item, 'reach') });
 
   // D-8125: the coordinator's review-cap door; its handler lives in `reviewRoundsRoute.ts`.
   registerReviewRoundsRoute(app, {

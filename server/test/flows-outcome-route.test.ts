@@ -2,9 +2,10 @@
 // fixture HOME and the call record route's harness (neutral names: prog-a, prog-b, lane-a, lane-b, lane-w).
 import { describe, it, expect, afterEach } from 'vitest';
 import path from 'node:path';
-import type { FastifyInstance } from 'fastify';
+import Fastify, { type FastifyInstance } from 'fastify';
 import { PROGRAM_SLUG_MAX_CHARS, SECRET_MASK } from '../../shared/api.js';
-import { gatePrPasses, type FlowDoc } from '../../shared/flows.js';
+import { gatePrPasses, type FlowDoc, type PrGateRead } from '../../shared/flows.js';
+import { registerFlowOutcomeRoute } from '../src/flows/outcomeRoute.js';
 import { buildServer } from '../src/server.js';
 import { Bus } from '../src/bus.js';
 import { openCoordDb } from '../src/coord/db.js';
@@ -312,5 +313,89 @@ describe('POST /api/coord/programmes/:slug/flow-outcome', () => {
     expect((await post(r.app, URL_A, { ...as(), block: 'verify', outcome: 'verified' })).statusCode).toBe(409);
     expect((await post(r.app, URL_A, { block: 'build', outcome: 'done' })).statusCode).toBe(400);
     expect(count(r.coord)).toBe(0);
+  });
+});
+
+// Kit wave 16, Task 3 (plan 2026-12-14-kit-flows-w4b-gates.md, Decision 1): the door measures a PR-state gate. A bare Fastify over
+// the door and a real CoordStore, with `prOf` a counting stub: the door holds no exec, ccd or gh, so the stub's call count is the
+// evidence that nothing but the injected port was asked (this harness has no exec spy; `FlowOutcomeRouteDeps` has no exec member).
+describe('POST flow-outcome: a PR-state gate is measured by the server (Kit wave 16, Decision 1)', () => {
+  const gateBlock = ccrc().blocks.find((b) => b.gate?.kind === 'pr-state')!;
+  const OUT = gateBlock.outcomes[0]!;
+  interface Bare { app: FastifyInstance; coord: CoordStore; calls: string[] }
+  async function bare(opts: { session: string | null | 'none'; pr: PrGateRead | 'throw'; gate?: 'merged' | 'open' }): Promise<Bare> {
+    const home = mkTmp('ccrc-flow-pr-');
+    const coord = new CoordStore(openCoordDb(path.join(home, '.ccrc', 'coord.db')));
+    const doc = ccrc();
+    if (opts.gate !== undefined) doc.blocks.find((b) => b.id === gateBlock.id)!.gate = { kind: 'pr-state', prState: opts.gate };
+    const flowId = coord.createFlow(doc, { template: 'ccrc', version: 1 }, 1);
+    coord.publishFlow(flowId, doc, 2);
+    coord.setDefaultFlow(flowId);
+    const opened = coord.openRun({ program: 'prog-a', title: 'A', project: 'project-a', wave: 1, waveOf: 2, claimedBy: 'lane-a', claimedByUuid: 'u-lane-a' });
+    coord.setDefaultFlow(null);
+    if (opts.session !== 'none') {
+      coord.db.prepare("UPDATE runs SET state = 'working', sessionId = ? WHERE id = ?").run(opts.session, (opened as { id: number }).id);
+    } else coord.db.prepare('DELETE FROM runs').run();
+    const calls: string[] = [];
+    const a = Fastify();
+    registerFlowOutcomeRoute(a, { coord, requireMailToken: () => true, requireAttribution: async () => true, now: () => 5, prefixFor: () => 'P',
+      prOf: async (id) => { calls.push(id); if (opts.pr === 'throw') throw new Error('boom'); return opts.pr; } });
+    await a.ready();
+    app = a;
+    return { app: a, coord, calls };
+  }
+  const report = (b: Bare, payload: Record<string, unknown> = {}) =>
+    b.app.inject({ method: 'POST', url: URL_A, payload: { ...as(), block: gateBlock.id, outcome: OUT, ...payload } as never });
+  const rows = (b: Bare) => b.coord.db.prepare('SELECT blockId, evidence, entry FROM flow_outcomes').all();
+
+  it('a merged PR passes: one prOf call for the work run\'s session, and the row records `pr #40 merged`', async () => {
+    const b = await bare({ session: 'lane-w', pr: { kind: 'measured', phase: 'merged', number: 40 } });
+    const res = await report(b);
+    expect(res.statusCode, res.body).toBe(200);
+    expect(b.calls).toEqual(['lane-w']);
+    expect(rows(b)).toEqual([expect.objectContaining({ blockId: gateBlock.id, evidence: 'pr #40 merged' })]);
+  });
+
+  it('an open PR for a merged gate is a 409 naming the measured phase, and writes nothing', async () => {
+    const b = await bare({ session: 'lane-w', pr: { kind: 'measured', phase: 'open', number: 40 } });
+    const res = await report(b);
+    expect(res.statusCode, res.body).toBe(409);
+    expect(res.json()).toMatchObject({ ok: false, error: 'conflict', detail: expect.stringContaining('open') });
+    expect(b.calls).toHaveLength(1);
+    expect(rows(b)).toEqual([]);
+  });
+
+  it('an open gate passes on a measured draft', async () => {
+    const b = await bare({ session: 'lane-w', gate: 'open', pr: { kind: 'measured', phase: 'draft', number: 41 } });
+    const res = await report(b);
+    expect(res.statusCode, res.body).toBe(200);
+    expect(rows(b)).toEqual([expect.objectContaining({ evidence: 'pr #41 draft' })]);
+  });
+
+  it('a planned run with no session, and no run at all, are 409 `no current work run` and prOf is never called', async () => {
+    for (const session of [null, 'none'] as const) {
+      const b = await bare({ session, pr: { kind: 'measured', phase: 'merged', number: 1 } });
+      const res = await report(b);
+      expect([String(session), res.statusCode]).toEqual([String(session), 409]);
+      expect(res.json().detail).toContain('no current work run');
+      expect(b.calls).toEqual([]);
+      expect(rows(b)).toEqual([]);
+      await app?.close(); app = null;
+    }
+  });
+
+  it('an unreadable registry is 503 and writes nothing', async () => {
+    const b = await bare({ session: 'lane-w', pr: { kind: 'unreadable', detail: 'the registry row of lane-w could not be read (absent)' } });
+    const res = await report(b);
+    expect(res.statusCode, res.body).toBe(503);
+    expect(res.json()).toMatchObject({ ok: false, error: 'unavailable' });
+    expect(rows(b)).toEqual([]);
+  });
+
+  it('a report that is not into a PR-state gate never calls prOf', async () => {
+    const b = await bare({ session: 'lane-w', pr: { kind: 'measured', phase: 'merged', number: 40 } });
+    const res = await report(b, { block: 'build', outcome: 'done' });
+    expect(res.statusCode, res.body).toBe(200);
+    expect(b.calls).toEqual([]);
   });
 });

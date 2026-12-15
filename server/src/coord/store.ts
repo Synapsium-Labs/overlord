@@ -4703,7 +4703,11 @@ export class CoordStore {
   // Kit wave 15 (plan `2026-12-03-kit-flows-engine-live.md` B2): the outcome and its entry in one transaction, the mail
   // through `insertSystemMailTx` with this store as its port (review 4868 N2); the one programme's run facts the entry reads;
   // the shadow sends the `flows-engine` row's floor counts.
-  recordFlowEntry(row: flows.FlowEntryRow, entry: flows.FlowEntryWriteInput): flows.FlowEntryWrite { return flows.recordFlowEntry(this.db, this, row, entry); }
+  recordFlowEntry(row: flows.FlowEntryRow, entry: flows.FlowEntryWriteInput, bound?: outbox.BoundOf): flows.FlowEntryWrite {
+    // A raised approval item reaches the operator through the push outbox, in the raise's own transaction (the coordinator's raise).
+    return flows.recordFlowEntry(this.db, this, row, entry,
+      bound && ((itemId) => { outbox.reachInTx(this.db, 'item', itemId, bound(itemId), row.at); }));
+  }
   /** `recordFlowEntry` inside a transaction the caller holds (the tick door's pass, Kit wave 16); throws when none is open. */
   recordFlowEntryInTx(row: flows.FlowEntryRow, entry: flows.FlowEntryWriteInput): flows.FlowEntryWrite { return flows.recordFlowEntryInTx(this.db, this, row, entry); }
   /** The gate an item was raised for (`flowsStore.ts#flowGateOfItem`), null for an item no flow raised. */
