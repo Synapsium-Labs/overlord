@@ -644,13 +644,17 @@ const TESTBOX_UNAUTHENTICATED = { ok: false, error: 'unauthenticated', detail: `
 
 /** The inbox's additive `readySteps` (coordinator unattended work R1, spec 2026-12-12 §11.2, Table 17): the steps standing
  *  ready in the caller's bound programmes (`activeBoundProgrammesOf` filtered to it, never the open-run claims), the lane's
- *  record as of its last pass (`stepWordsAt`), counted by `openUnsuspendedCountOf`. Absent for a caller bound to none;
- *  `unmeasured` when a read throws, never folded into zero. */
+ *  record as of its last pass (`stepWordsAt`), counted by `openUnsuspendedCountOf`. Absent for a caller bound to none, and
+ *  when the bound programmes cannot be read (whether the caller coordinates is then unknown: logged, never handed to every
+ *  role); `unmeasured` when the record read throws, never folded into zero. */
 export function inboxReadyStepsOf(store: Pick<CoordStore, 'activeBoundProgrammesOf' | 'stepWordsAt'>, session: string, now: number): number | 'unmeasured' | undefined {
-  try {
-    const programs = store.activeBoundProgrammesOf().filter((p) => p.coordinator === session).map((p) => p.program);
-    return programs.length === 0 ? undefined : openUnsuspendedCountOf(store.stepWordsAt(programs, now));
-  } catch { return 'unmeasured'; }
+  let programs: string[];
+  try { programs = store.activeBoundProgrammesOf().filter((p) => p.coordinator === session).map((p) => p.program); } catch (e) {
+    console.warn(`ccrc-server: the inbox could not read the bound programmes (${e instanceof Error ? e.message : String(e)}); no readySteps`);
+    return undefined;
+  }
+  if (programs.length === 0) return undefined;
+  try { return openUnsuspendedCountOf(store.stepWordsAt(programs, now)); } catch { return 'unmeasured'; }
 }
 
 export function registerCoordRoutes(

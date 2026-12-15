@@ -175,7 +175,12 @@ describe('the inbox counts a coordinator\'s standing ready steps (R1)', () => {
     const programme = { program: PROG, coordinator: COORD } as never;
     const words = (): never => { throw new Error('fixture: the record read fails'); };
     expect(inboxReadyStepsOf({ activeBoundProgrammesOf: () => [programme], stepWordsAt: words }, COORD, T0)).toBe('unmeasured');
-    expect(inboxReadyStepsOf({ activeBoundProgrammesOf: words, stepWordsAt: () => [] }, COORD, T0)).toBe('unmeasured');
+    // The bound programmes unread: whether the caller coordinates anything is unknown, so no role is handed the field (a worker
+    // would print a footer that is not its own); the server logs the failed read instead (review round 1, item 6).
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    expect(inboxReadyStepsOf({ activeBoundProgrammesOf: words, stepWordsAt: () => [] }, COORD, T0)).toBeUndefined();
+    expect(warn.mock.calls.flat().some((l) => String(l).startsWith('ccrc-server: the inbox could not read the bound programmes'))).toBe(true);
+    warn.mockRestore();
     // Over a stub that reads, the same helper counts and stays absent as the route does.
     expect(inboxReadyStepsOf({ activeBoundProgrammesOf: () => [programme], stepWordsAt: () => [] }, COORD, T0)).toBe(0);
     expect(inboxReadyStepsOf({ activeBoundProgrammesOf: () => [], stepWordsAt: words }, COORD, T0)).toBeUndefined();
