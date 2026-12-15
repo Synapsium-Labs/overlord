@@ -413,6 +413,33 @@ describe('the programmes on a flow (flows wave 3a)', () => {
     expect(screen.getAllByText(/^the coordinator then reported/)).toHaveLength(2);
   });
 
+  // Review 6069 A-1: an older server sends a prior with no `at` and a row with no `moves`; the line is still judged as before.
+  it("an older server's prior with no `at` and a row with no `moves` still shows the judged line", async () => {
+    const programmes = [{
+      slug: 'older', title: 'Programme older', version: 1, position: { blockId: null, blockTitle: null, why: 'before the first wave' },
+      lastOutcome: { blockId: 'review', blockTitle: 'Review the plan', outcome: 'done', nextBlock: 'ship', wouldSend: 'observe ship', at: 3, entered: 'shadow', prior: { nextBlock: 'verify' } },
+    }];
+    stubServer((c) => (c.url.endsWith('/programmes') ? { body: { programmes } } : { body: pinnedAnswer() }));
+    render(<FlowsScreen openId={4} />);
+    expect(await screen.findByText('Programme older')).toBeInTheDocument();
+    expect(screen.getAllByText('the coordinator then reported Review the plan, not where the flow led')).toHaveLength(1);
+  });
+
+  // Review 6069 A-6: the operator's own tick is not a coordinator's report, so a row it ended is not judged; a coordinator's is.
+  it("shows no 'the coordinator then reported' line for the operator's own tick, and shows it for a coordinator's", async () => {
+    const row = (slug: string, by: 'operator' | 'coordinator') => ({
+      slug, title: `Programme ${slug}`, version: 1, position: { blockId: null, blockTitle: null, why: 'before the first wave' },
+      lastOutcome: { blockId: 'gate', blockTitle: 'Approve the plan', outcome: 'approved', nextBlock: 'ship', wouldSend: 'observe ship', at: 3, entered: 'shadow', by, prior: { nextBlock: 'verify' } },
+    });
+    const programmes = [row('ticked', 'operator'), row('reported', 'coordinator')];
+    stubServer((c) => (c.url.endsWith('/programmes') ? { body: { programmes } } : { body: pinnedAnswer() }));
+    render(<FlowsScreen openId={4} />);
+    expect(await screen.findByText('Programme ticked')).toBeInTheDocument();
+    const judged = screen.getAllByText(/^the coordinator then reported/);
+    expect(judged).toHaveLength(1);
+    expect(judged[0]!.closest('div')!.textContent ?? '').toContain('Programme reported');
+  });
+
   // Wave 9's review (round 2): a JSON null position or outcome is "not arrived", never a throw.
   it('a null position and a null outcome draw as not arrived, and nothing throws', async () => {
     stubServer((c) => (c.url.endsWith('/programmes')
@@ -767,7 +794,10 @@ describe('Move to vN on the Flows page (Kit wave 17)', () => {
     await offer();
     fireEvent.click(await screen.findByRole('button', { name: /^Confirm the move/ }));
     expect(await screen.findByText("Confirm it's you in the note above, then press Confirm the move again.")).toBeInTheDocument();
+    expect(screen.getByText("Nothing changed yet. Confirm it's you, then press Confirm the move again.")).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: /^Cancel the move/ }));
+    // Review 6069 A-2: Cancel also takes back the page note this move set.
+    expect(screen.queryByText("Nothing changed yet. Confirm it's you, then press Confirm the move again.")).toBeNull();
     await offer();
     await screen.findByText('Old words');
     expect(screen.queryByText("Confirm it's you in the note above, then press Confirm the move again.")).toBeNull();

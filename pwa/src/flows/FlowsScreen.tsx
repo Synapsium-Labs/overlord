@@ -501,7 +501,8 @@ function ProgrammesOnFlow({ id, newest, stepUp, onNote, onStepSubject }: {
                 {/* Kit wave 15 B6: what the engine did with it, and whether the coordinator went where the flow led before. The
                     line above no longer says "(not acted on yet)": this one says what was done (D-9308). */}
                 {last != null && <span className={SECTION_PURPOSE}>{flowEntryWords(last.entered)}</span>}
-                {last != null && last.prior != null && (
+                {/* Review 6069 A-6: the operator's own tick was not a coordinator's report, so it is not judged against the flow. */}
+                {last != null && last.prior != null && last.by !== 'operator' && (
                   <span className={SECTION_PURPOSE}>{flowPriorWords(last.prior.nextBlock, last.blockId, last.blockTitle ?? last.blockId, flowMovedSince(last.prior.at ?? last.at, r.moves))}</span>
                 )}
               </span>
@@ -585,9 +586,10 @@ function ProgrammeMove(p: {
         : <ul className={`${TITLED} m-0 p-0`}>{preview.removedBlocks.map((b) => <li key={b.blockId} className="list-none text-ink-primary">{b.title}</li>)}</ul>}
       {failed !== '' && <p role="alert">{failed}</p>}
       {needStep && <p className={SECTION_PURPOSE} role="status">{FLOW_MOVE_STEP_ECHO}</p>}
+      {/* Review 6069 A-2: Cancel takes back the step-up note this move set (needStep), and leaves any other note alone. */}
       <div className={ACTIONS}>
         <Button size="fit" disabled={busy || (preview.mapping.kind === 'pick' && picked === '')} aria-label={flowMoveConfirmName(p.row.title)} onClick={() => { void confirm(preview); }}>{FLOW_MOVE_CONFIRM}</Button>
-        <Button variant="ghost" size="fit" disabled={busy} aria-label={flowMoveCancelName(p.row.title)} onClick={() => setView('idle')}>{FLOW_MOVE_CANCEL}</Button>
+        <Button variant="ghost" size="fit" disabled={busy} aria-label={flowMoveCancelName(p.row.title)} onClick={() => { if (needStep) p.onNote(''); setView('idle'); }}>{FLOW_MOVE_CANCEL}</Button>
       </div>
     </div>
   );
