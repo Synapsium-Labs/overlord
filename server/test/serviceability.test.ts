@@ -12,7 +12,7 @@ import { askingOfCases, factsChangeWidensCases, serviceabilityCases } from './si
 
 const NOW = 1_800_000_000;
 const lane = (o: Partial<LaneFacts> = {}): LaneFacts =>
-  ({ anthropic: true, seven: 20, share: { estimatePct: 10, finishedAtS: NOW - 60 }, fableBilling: 'unset', continuity: 'none', ...o });
+  ({ anthropic: true, seven: 20, share: { estimatePct: 10, finishedAtS: NOW - 60 }, fableBilling: 'unset', continuity: 'none', fableModel: 'none', ...o });
 
 describe('classBelow — one rung down the CLASSES ladder', () => {
   it('walks CLASSES in order and stops at the bottom', () => {

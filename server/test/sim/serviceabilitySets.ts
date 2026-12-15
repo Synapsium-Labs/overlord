@@ -20,7 +20,7 @@ export type RosterFactsModule = typeof import('../../../shared/rosterFacts.js');
 const NOW = 1_800_000_000;
 const lane = (o: Partial<LaneFacts> = {}): LaneFacts => ({
   anthropic: true, seven: 20, share: { estimatePct: 10, finishedAtS: NOW - 60 },
-  fableBilling: 'included', continuity: 'recorded', ...o,
+  fableBilling: 'included', continuity: 'recorded', fableModel: 'none', ...o,
 });
 const SHARE_STALE_S = 28_801;
 const unservable = (why: string) => ({ kind: 'unservable', why });

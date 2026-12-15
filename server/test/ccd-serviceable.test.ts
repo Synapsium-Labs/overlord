@@ -44,7 +44,7 @@ type Case = (typeof SERVICEABILITY_CASES)[number];
  *  an old projection stripped of the function(s) it predates, and the asking session's `poolset` entry. */
 const seedFacts = (c: Case): void => {
   const f = c.facts ?? {};
-  const roster = rosterWithFacts({ [c.lane]: { fableBilling: f.fableBilling, continuity: f.continuity } });
+  const roster = rosterWithFacts({ [c.lane]: { fableBilling: f.fableBilling, continuity: f.continuity, ...(c.registry !== undefined ? { telemetry: 'codex' as const } : {}) } });
   seedRoster(h.home, roster); seedAccountsSh(h.home, roster);
   const sh = path.join(h.home, '.ccrc', 'accounts.sh');
   const drop = (txt: string, fn: string): string => txt.replace(new RegExp(`^${fn}\\(\\) \\{\n[\\s\\S]*?^\\}\n`, 'm'), '');
@@ -64,8 +64,24 @@ const sideOf = (c: Case) => c.side === 'set-unreadable' || c.side === 'set-unrea
   : c.side === 'set-malformed' ? { state: 'set-malformed' } as const
     : c.asking === 'set-side' ? { state: 'set', set: { pools: ['pool-a'], untagged: false } } as const
       : { state: 'untagged' } as const;
+/** D-9705: the lane's class registry and catalogue, where the alias library reads them (`~/.ccrc/models/<lane>.classes.json`, `<lane>.json`). */
+const seedRegistry = (c: Case): void => {
+  const dir = path.join(h.home, '.ccrc', 'models');
+  fs.rmSync(dir, { recursive: true, force: true });
+  if (c.registry === undefined || c.registry === 'absent') return;
+  fs.mkdirSync(dir, { recursive: true });
+  const reg = path.join(dir, `${c.lane}.classes.json`);
+  if (c.registry === 'unreadable') { fs.mkdirSync(reg); return; }
+  const fable = c.registry === 'unpinned' ? null : c.registry === 'unlisted' ? 'model-gone' : 'model-top';
+  fs.writeFileSync(reg, JSON.stringify({ classes: { haiku: 'model-low', sonnet: 'model-mid', opus: 'model-high', fable } }));
+  fs.writeFileSync(path.join(dir, `${c.lane}.json`), JSON.stringify({ models: ['model-low', 'model-mid', 'model-high', 'model-top'].map((id) => ({ id, efforts: ['high'] })) }));
+};
+/** The L0 twin's reading of the same seed: the server-side `unread` is D-9706's; here the test reads what ccd reads. */
+const fableModelOf = (c: Case): LaneFacts['fableModel'] =>
+  c.registry === 'pinned' ? 'pinned' : c.registry === 'unreadable' ? 'unread' : 'none';
 const seedCase = (c: Case, t0: number): void => {
   seedFacts(c);
+  seedRegistry(c);
   const lim = path.join(h.home, '.cc-limits'); fs.mkdirSync(lim, { recursive: true });
   for (const f of fs.readdirSync(lim)) fs.rmSync(path.join(lim, f));
   if (c.limits) fs.writeFileSync(path.join(lim, `${c.lane}.json`), c.limits(t0));
@@ -114,13 +130,13 @@ describe('_serviceable over SERVICEABILITY_CASES — four exit codes, and the L0
   it('guards the guard: the table covers every answer and both why-words of each', () => {
     expect(SERVICEABILITY_CASES.length).toBeGreaterThanOrEqual(14);
     for (const e of ['skipped', 'servable', 'unservable', 'unmeasured']) expect(SERVICEABILITY_CASES.some((c) => c.expect === e), e).toBe(true);
-    for (const w of ['ceiling', 'backend', 'no-figure', 'stale', 'credits', 'billing-unset', 'billing-unread', 'no-continuity', 'continuity-unread']) {
+    for (const w of ['ceiling', 'backend', 'no-figure', 'stale', 'class-unread', 'credits', 'billing-unset', 'billing-unread', 'no-continuity', 'continuity-unread']) {
       expect(SERVICEABILITY_CASES.some((c) => c.why === w), w).toBe(true);
     }
     // every why-word of `Serviceability` is spelled once, here, and the rows cover each (a new word is a compile error)
     const WORDS: Record<Extract<ReturnType<typeof serviceability>, { why: string }>['why'], true> = {
       ceiling: true, backend: true, credits: true, 'billing-unset': true, 'billing-unread': true, 'no-continuity': true,
-      'continuity-unread': true, 'no-figure': true, stale: true,
+      'continuity-unread': true, 'no-figure': true, stale: true, 'class-unread': true,
     };
     for (const w of Object.keys(WORDS)) expect(SERVICEABILITY_CASES.some((c) => c.why === w), w).toBe(true);
   });
@@ -163,6 +179,7 @@ describe('_serviceable over SERVICEABILITY_CASES — four exit codes, and the L0
       anthropic: def!.telemetry === 'anthropic', seven: sevenOf(limits[c.lane]), share: shareFor(shares, c.lane),
       fableBilling: f.projection !== undefined ? 'unread' : (def!.fableBilling ?? 'unset'),
       continuity: f.projection === 'old' ? 'unread' : def!.continuity !== null ? 'recorded' : 'none',
+      fableModel: fableModelOf(c),
     };
     const v = serviceability(c.cls || 'default', facts, askingOf(sideOf(c)), t0);
     expect(v.kind).toBe(c.expect);

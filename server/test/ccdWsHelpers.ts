@@ -267,7 +267,7 @@ export const SCAN_LOOKBACK_LINES = 12;
 /** `DEFAULT_TEST_ROSTER` with the two H16 facts set on named lanes: `fableBilling` and a continuity record's `recordedAt`.
  *  Pass the result to `seedAccountsSh` and `seedRoster` so both twins read one roster. */
 export function rosterWithFacts(
-  facts: Record<string, { fableBilling?: 'included' | 'credits'; continuity?: number }>,
+  facts: Record<string, { fableBilling?: 'included' | 'credits'; continuity?: number; telemetry?: 'codex' }>,
 ): typeof DEFAULT_TEST_ROSTER {
   return {
     ...DEFAULT_TEST_ROSTER,
@@ -275,6 +275,7 @@ export function rosterWithFacts(
       const f = facts[a.id];
       return f === undefined ? a : {
         ...a,
+        ...(f.telemetry !== undefined ? { telemetry: f.telemetry } : {}),
         ...(f.fableBilling !== undefined ? { fableBilling: f.fableBilling } : {}),
         ...(f.continuity !== undefined ? { continuity: { recordedAt: f.continuity } } : {}),
       };

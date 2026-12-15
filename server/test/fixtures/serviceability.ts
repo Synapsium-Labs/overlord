@@ -22,7 +22,7 @@ export interface ServiceabilityCase {
   sweep?: { ageS: number; estimate?: number | null };
   expect: 'skipped' | 'servable' | 'unservable' | 'unmeasured';
   /** The why-word both sides print/return on unservable and unmeasured. */
-  why?: 'ceiling' | 'backend' | 'no-figure' | 'stale'
+  why?: 'ceiling' | 'backend' | 'no-figure' | 'stale' | 'class-unread'
     | 'credits' | 'billing-unset' | 'billing-unread' | 'no-continuity' | 'continuity-unread';
   /** Whose question (plan question 5). Absent = `other`, so every row written before the Overlord's arms is unedited.
    *  `set-side` writes the asking session's `poolset` entry; `other` writes none. */
@@ -34,6 +34,10 @@ export interface ServiceabilityCase {
   facts?: { fableBilling?: 'included' | 'credits'; continuity?: number; projection?: 'old' | 'old-billing' };
   /** The figure both sides agree on for servable/ceiling rows. */
   figurePct?: number;
+  /** D-9705: the lane is seeded as a Codex lane (`telemetry: 'codex'`) with this class registry: `pinned` names a fable model
+   *  the catalogue lists, `unpinned` names none, `unlisted` names one the catalogue does not list, `absent` writes no registry,
+   *  `unreadable` writes a directory where the registry file stands. Absent field = the lane as the roster seeds it. */
+  registry?: 'pinned' | 'unpinned' | 'unlisted' | 'absent' | 'unreadable';
 }
 
 /** The statusline's row for a payload with no 5h figure. */
@@ -103,4 +107,16 @@ export const SERVICEABILITY_CASES: readonly ServiceabilityCase[] = [
   { name: 'set-unreadable (a DANGLING poolset link) opus, no record: no-continuity', cls: 'opus', lane: 'claude', asking: 'set-side', side: 'set-unreadable-link', facts: {}, limits: fresh(10, 50), expect: 'unservable', why: 'no-continuity' },
   { name: 'other fable, credits billing, no record, share 39: servable (unchanged for everyone else)', cls: 'fable', lane: 'claude', asking: 'other', facts: { fableBilling: 'credits' }, limits: fresh(10, 10), sweep: { ageS: 1, estimate: 0.39 }, expect: 'servable', figurePct: 39 },
   { name: 'set-side fable on a codex lane, credits billing, recorded: backend (before billing)', cls: 'fable', lane: 'gpt', asking: 'set-side', facts: { fableBilling: 'credits', continuity: REC }, limits: fresh(0, 0), sweep: { ageS: 1, estimate: 0 }, expect: 'unservable', why: 'backend' },
+  // D-9705: a Codex lane serves Fable through its class registry's pin, judged then by its own seven-day figure; no listed
+  // pin is `backend`, an unread registry is unmeasured, and the Anthropic-only share ceiling and billing never apply.
+  { name: 'fable on a codex lane whose registry pins a listed model: servable by its own seven-day figure', cls: 'fable', lane: 'gpt', registry: 'pinned', limits: fresh(0, 12), sweep: { ageS: 1, estimate: 0 }, expect: 'servable', figurePct: 12 },
+  { name: 'fable on a codex lane, pinned, seven-day at the ceiling: unservable by ceiling', cls: 'fable', lane: 'gpt', registry: 'pinned', limits: fresh(0, 98), expect: 'unservable', why: 'ceiling', figurePct: 98 },
+  { name: 'fable on a codex lane, pinned, no limits row: unmeasured no-figure (the share sweep is never read)', cls: 'fable', lane: 'gpt', registry: 'pinned', sweep: { ageS: 1, estimate: 0.99 }, expect: 'unmeasured', why: 'no-figure' },
+  { name: 'fable on a codex lane whose registry names no fable model: backend', cls: 'fable', lane: 'gpt', registry: 'unpinned', limits: fresh(0, 12), expect: 'unservable', why: 'backend' },
+  { name: 'fable on a codex lane whose pin the catalogue does not list: backend', cls: 'fable', lane: 'gpt', registry: 'unlisted', limits: fresh(0, 12), expect: 'unservable', why: 'backend' },
+  { name: 'fable on a codex lane with no registry file: backend (nobody classified a model)', cls: 'fable', lane: 'gpt', registry: 'absent', limits: fresh(0, 12), expect: 'unservable', why: 'backend' },
+  { name: 'fable on a codex lane whose registry cannot be read: unmeasured class-unread', cls: 'fable', lane: 'gpt', registry: 'unreadable', limits: fresh(0, 12), expect: 'unmeasured', why: 'class-unread' },
+  { name: 'set-side fable on a codex lane, pinned, credits billing, recorded: servable (billing is Anthropic\'s alone)', cls: 'fable', lane: 'gpt', registry: 'pinned', asking: 'set-side', facts: { fableBilling: 'credits', continuity: REC }, limits: fresh(0, 12), expect: 'servable', figurePct: 12 },
+  { name: 'set-side fable on a codex lane, pinned, no record: no-continuity', cls: 'fable', lane: 'gpt', registry: 'pinned', asking: 'set-side', facts: {}, limits: fresh(0, 12), expect: 'unservable', why: 'no-continuity' },
+  { name: 'set-side fable on a codex lane, unreadable registry, no record: no-continuity replaces the unmeasured word', cls: 'fable', lane: 'gpt', registry: 'unreadable', asking: 'set-side', facts: {}, limits: fresh(0, 12), expect: 'unservable', why: 'no-continuity' },
 ];
