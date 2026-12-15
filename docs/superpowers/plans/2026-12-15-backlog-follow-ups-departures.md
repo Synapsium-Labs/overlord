@@ -22,6 +22,9 @@ directory's plans only.
   for exactly that end. A decode puts one U+FFFD (3 bytes) where one to three bytes stood, so neither count is exact at
   both edges, and the smaller, the count from the end, is the one that cannot pass the true end. It stays as it is,
   disclosed in the code. It is safe: a tailer started there reads a fragment of the record's closing bytes, which parses
-  to nothing, and then the next record whole, and no record is skipped or delivered twice. The decoded fallback is itself
+  to nothing, and then the next record whole, and no record's events are skipped or delivered twice. A helper fact of
+  that last record can be lost on a resume: a resume's helper scan drops the unterminated piece before its end, and a
+  tailer started 2 bytes short reads only the closing bytes, so neither reads that fact (inferred; the task note's
+  section 6, carried by the coordinator; added at the ledger fold after review 6088). The decoded fallback is itself
   the rare path (an older agent, or a file that shrank under the read). `server/test/transcript-backlog-seam.test.ts`,
   the both-edges case, pins the offset at 2 bytes short and starts a tailer there.

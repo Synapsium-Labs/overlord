@@ -3801,6 +3801,22 @@ The operator answered the plan's last open questions: "Q7 don't lower, and rest 
 - **Decisions recorded since the last ledger PR:** call 5739 (dispatch Task 6p with the held comment last), call 5741 (item 1261 stays on the items lane), call 5746 (wave 248's first departure number), call 5751 (land #5066 after review 6077) and call 5756 (wave 248's fix round and its second departure number).
 - **Waves remaining:** 3 to 10: wave 248, and the earlier range, which covers every answer to item 1260.
 
+## 2026-12-15: wave 248 landed
+
+- **Ledger PR #5075 landed** through the merge queue from its head `8fcc3bc1` and merged as `428f72a6` at 20:34Z. Its landing entry (1479) was pinned before the enqueue; on its next-to-land cue the binding was ready, the verdict was on the queue route and the required checks passed, and it was enqueued at 20:14Z.
+- **Wave 248 (completion plan Task 6o).** [#5067](https://github.com/Synapsium-Labs/ccrc-pwa/pull/5067) landed through the merge queue from its reviewed head `2a5ed499` and merged as `7464a777` at 20:59Z. Run 6072 is closed. Once review 6088 accepted the head the run moved to merging and the PR was marked ready, but the binding was still #5075's entry, so the PR went back to draft until its own next-to-land cue; then the binding, the head, the verdict and the required checks were read again and it was enqueued at 20:35Z. What it changed, from the worker's task note `desktop-polish/chat-history-backlog-follow-ups.md`:
+  - **The decoded backlog fallback holds its offset at the end of the last whole line**, so a tailer started there begins on a record boundary, and the offset never passes the file's size. It no longer parses an unterminated last line, for events or helper facts (D-9782). When the read both starts and ends inside a multi-byte character, the offset can stop up to 2 bytes short of that end, which is disclosed and pinned (D-9799). Both are defined in [the wave's dated plan](../plans/2026-12-15-backlog-follow-ups-departures.md).
+  - **A real-wire case for the short read** goes red when the length check in `readWindow` is dropped; the link-bytes case now asserts a lower bound on the bytes moved; the tailer's listener parameter is named for what it counts. Nothing on the wire changes.
+  - Every mutant the plan names turns a named case red.
+- **Review 6088** (round 2, at `2a5ed499`) found six minor findings and none blocking; its guard-teeth lens rebuilt six mutants and saw each one's own case go red. Every ruling of call 5756 is closed. The coordinator accepted the head (call 5764):
+  - F1: D-9799's safety sentence named only the tailer. A resume's helper scan with a tailer started 2 bytes short can lose the last record's helper fact (review 6081's F4, which the task note already disclosed). D-9799 now says so, on this PR.
+  - F4, F5 and F6: four rows of the task note's mutation table named fewer red cases than the head measures. They are corrected on this PR from the review's measurements. One of them qualifies a plan step: on a filesystem that gives identity tokens, the older end-to-end short-read case also goes red without the length check.
+  - F2 (the end-count comment says only the head count can over-report, but a short read makes the end count over-report too) and F3 (a file with an invalid byte and no trailing newline can still report an offset inside its unterminated last line; disclosed in the code and the note, no worse than main) are one follow-up ticket, `backlog-read-review-6088-carries`.
+  - Review 6081's F4 and the task note's size candidate (the remote adapter's decoded read falls back to the text's byte length without the start offset when an answer has no size, and both adapters measure the size before reading) are a second follow-up ticket, `backlog-read-resume-and-size-carries`.
+- **Not verified:** rollout of #5067 to the fleet.
+- **Decisions recorded since the last ledger PR:** call 5764 (land #5067 after review 6088; fold F1 and the note counts here; ticket F2 and F3).
+- **Waves remaining:** 2 to 11: the earlier range, 2 to 9, which covers every answer to item 1260 and the closeout, and up to two more waves should the three open follow-up tickets from waves 248 and 249 run.
+
 ## Current blockers
 
 | Task | Measured work state | What prevents progress | Next authorized action |
