@@ -267,6 +267,7 @@ describe('the migrations from a database at the face-names version (review 4869 
     // wave 16), then 174's three tables (coordinator unattended work U1-5; its `stall-unattended` row is an INSERT OR IGNORE
     // and may stay), 172's plan act record (M1-3), then 171's stop latch (temp-root cleanup), then 170's stored checkpointed
     // entry (overlord wave 358).
+    db.exec('DROP INDEX mail_runless_by_subject'); // 177, the coordinator-kickoff read's index (D-9772)
     db.exec('DROP TABLE coord_start_scopes');
     db.exec('DROP INDEX flow_outcomes_gate_item; ALTER TABLE flow_outcomes DROP COLUMN gateItemId;');
     db.exec('DROP TABLE coord_unattended_episodes; DROP TABLE coord_unattended_programmes; DROP TABLE coord_unattended_step_words;');
