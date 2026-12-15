@@ -207,16 +207,22 @@ const NL = 0x0a;
 
 /**
  * Tails a transcript JSONL file from a byte offset.
- * Events: ('events', ChatEvent[], newOffset) on appended complete lines;
+ * Events: ('events', ChatEvent[], wholeLinesEnd) on appended complete lines;
  * ('helpers', HelperFact[]) on appended complete lines that carry an Agent launch result or a task notification, the
  * tailer's second output for the Helpers section (session helpers H1b, D-8862), emitted before that chunk's events;
  * ('rotated') then self-stop when the file shrinks (truncation/rotation).
  * Mechanics: delegates the raw byte-level watch to `io.tailFile`; this class
  * owns line-framing (partial trailing lines held in a carry buffer until the
  * closing newline arrives) and offset bookkeeping for its own public API.
+ *
+ * Two byte positions in the file, both counted in BYTES, never in characters:
+ *   - `receivedEnd` — just past the last byte the tailer has RECEIVED, the bytes held in `carry` included. It starts at
+ *     the `fromOffset` the caller gave and grows by every chunk's byte length.
+ *   - `wholeLinesEnd` — the end of the last whole line (just past its newline): `receivedEnd` less the bytes still held in
+ *     `carry`. This is the offset an `events` frame reports, so a client that resumes there receives the held line whole.
  */
 export class TranscriptTailer extends EventEmitter {
-  private offset: number;
+  private receivedEnd: number;
   private carry: Buffer = Buffer.alloc(0);
   private stopped = false;
   private closeFn: (() => void) | null = null;
@@ -227,31 +233,31 @@ export class TranscriptTailer extends EventEmitter {
     fromOffset: number,
   ) {
     super();
-    this.offset = fromOffset;
+    this.receivedEnd = fromOffset;
   }
 
-  override emit(event: 'events', events: ChatEvent[], newOffset: number): boolean;
+  override emit(event: 'events', events: ChatEvent[], wholeLinesEnd: number): boolean;
   override emit(event: 'helpers', facts: HelperFact[]): boolean;
   override emit(event: 'rotated'): boolean;
   override emit(event: string, ...args: unknown[]): boolean {
     return super.emit(event, ...args);
   }
 
-  override on(event: 'events', listener: (events: ChatEvent[], newOffset: number) => void): this;
+  override on(event: 'events', listener: (events: ChatEvent[], wholeLinesEnd: number) => void): this;
   override on(event: 'helpers', listener: (facts: HelperFact[]) => void): this;
   override on(event: 'rotated', listener: () => void): this;
   override on(event: string, listener: (...args: any[]) => void): this {
     return super.on(event, listener);
   }
 
-  override once(event: 'events', listener: (events: ChatEvent[], newOffset: number) => void): this;
+  override once(event: 'events', listener: (events: ChatEvent[], wholeLinesEnd: number) => void): this;
   override once(event: 'helpers', listener: (facts: HelperFact[]) => void): this;
   override once(event: 'rotated', listener: () => void): this;
   override once(event: string, listener: (...args: any[]) => void): this {
     return super.once(event, listener);
   }
 
-  override off(event: 'events', listener: (events: ChatEvent[], newOffset: number) => void): this;
+  override off(event: 'events', listener: (events: ChatEvent[], wholeLinesEnd: number) => void): this;
   override off(event: 'helpers', listener: (facts: HelperFact[]) => void): this;
   override off(event: 'rotated', listener: () => void): this;
   override off(event: string, listener: (...args: any[]) => void): this {
@@ -261,7 +267,7 @@ export class TranscriptTailer extends EventEmitter {
   start(): void {
     if (this.stopped) return;
     void this.io
-      .tailFile(this.file, this.offset, (chunk) => this.onChunk(chunk), (size) => this.onReset(size))
+      .tailFile(this.file, this.receivedEnd,(chunk) => this.onChunk(chunk), (size) => this.onReset(size))
       .then((close) => {
         if (this.stopped) close();
         else this.closeFn = close;
@@ -276,7 +282,7 @@ export class TranscriptTailer extends EventEmitter {
 
   private onChunk(chunk: Buffer): void {
     if (this.stopped) return;
-    this.offset += chunk.byteLength;
+    this.receivedEnd += chunk.byteLength;
     const buf = this.carry.byteLength > 0 ? Buffer.concat([this.carry, chunk]) : chunk;
     const nl = buf.lastIndexOf(NL);
     if (nl === -1) {
@@ -294,7 +300,8 @@ export class TranscriptTailer extends EventEmitter {
     const events = lines.flatMap(parseTranscriptLine);
     // The offset a client resumes at is the end of the last whole line, never inside the line held in the carry, so a
     // resume delivers that line whole (review 3643 A2; the backlog's offset keeps the same rule, wave 171).
-    if (events.length > 0) this.emit('events', events, this.offset - this.carry.byteLength);
+    const wholeLinesEnd = this.receivedEnd - this.carry.byteLength;
+    if (events.length > 0) this.emit('events', events, wholeLinesEnd);
   }
 
   private onReset(_size: number): void {
