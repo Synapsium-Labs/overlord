@@ -239,8 +239,9 @@ describe('the operator\'s tick on an approval gate item (Kit wave 16, Decision 2
     { kind: 'raise', item: approvalItemOf({ doc: DOC, block: DOC.blocks.find((x) => x.id === 'gate-two')!, flowId: r.flowId, version: 1, slug: 'prog-a', runId: null }) });
     expect(w.kind).toBe('written');
     expect(r.coord.flowEntryFacts('prog-a')).toMatchObject({ ok: true, value: { openGateItems: [expect.objectContaining({ blockId: 'gate-two' })] } });
-    const open = (r.coord.flowEntryFacts('prog-a') as { value: { openGateItems: { itemId: number }[] } }).value.openGateItems;
-    expect(open.map((o) => o.itemId)).not.toContain(first);
+    const facts = r.coord.flowEntryFacts('prog-a');
+    if (!facts.ok || facts.value === null) throw new Error('the entry facts must read after a fresh raise');
+    expect(facts.value.openGateItems.map((o) => o.itemId)).not.toContain(first);
   });
 
   it('a gate-row conflict rolls the whole tick back: 503, the item still open, no gate row, no mail', async () => {

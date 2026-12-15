@@ -71,7 +71,6 @@ describe('the item title\'s cut and the tick\'s key (Kit wave 16, final review M
     const block = { ...gate('g', ['approved', 'changes']), title: `${'x'.repeat(129)}${'😀'.repeat(20)}` };
     const item = approvalItemOf({ ...args(d), block });
     expect([...item.title]).toHaveLength(ITEM_TITLE_MAX);
-    expect(item.title.isWellFormed()).toBe(true);
     expect(item.title).toBe(`${'x'.repeat(129)}${'😀'.repeat(11)}`);
   });
   it('the tick\'s key is outside the coordinator key grammar, so no report can take it first', () => {
