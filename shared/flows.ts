@@ -416,6 +416,26 @@ export interface FlowProgrammeRow {
   };
 }
 
+/** Kit wave 17: where a programme lands when the operator moves it to a newer version. `maps`: the step the coordinator last
+ *  reported exists in the newer version under the same id. `run`: no report is current, so the position is read from the
+ *  runs on the newer version. `pick`: the reported step is gone, so the operator names one of the newer version's steps. */
+export type FlowMoveLanding =
+  | { kind: 'maps'; blockId: string; title: string }
+  | { kind: 'run'; position: FlowPosition }
+  | { kind: 'pick'; options: { blockId: string; title: string }[] };
+
+/** Kit wave 17: what a move from version `from` to version `to` would do, shown before it is applied. `current` is the
+ *  step the programme is at now and whether a coordinator's report or its runs say so. */
+export interface FlowMovePreview {
+  from: number; to: number;
+  current: { blockId: string; title: string | null; source: 'report' | 'run' } | null;
+  landing: FlowMoveLanding;
+  /** Steps in both versions whose rendered prompt differs. */
+  changedPrompts: { blockId: string; title: string; before: string; after: string }[];
+  /** Steps of the older version the newer one lacks. */
+  removedBlocks: { blockId: string; title: string }[];
+}
+
 /** The subject of the mail the flows engine sends when it enters an instruction or skill step (Kit wave 15, Decision 1),
  *  spelled once beside the model. */
 export const FLOW_STEP_SUBJECT = 'flow-step';
