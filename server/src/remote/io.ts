@@ -148,8 +148,8 @@ export function createIo(client: FleetClient): FleetIO {
      *  `bytesOnly: true`, so an agent that knows the flag answers `dataB64`
      *  with no decoded `data` and the bytes cross the link once; an older agent
      *  ignores the flag and answers both fields, and is read the same, because
-     *  this reader trusts `dataB64` ALONE: an agent that predates the field ignores
-     *  `maxBytes` and answers decoded `data`, and text is not bytes — a split
+     *  this reader trusts `dataB64` ALONE: an agent that predates `maxBytes` ignores
+     *  it and answers decoded `data`, and text is not bytes — a split
      *  multibyte character has already been replaced by U+FFFD in it — so that
      *  answer is `unreadable`, never re-encoded. `dataB64` must be canonical
      *  base64, `size` a non-negative safe integer, and the decoded length

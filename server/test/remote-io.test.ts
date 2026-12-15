@@ -776,7 +776,7 @@ describe('remote FleetIO — readdirMeasured and readFileFromBytesMeasured again
       });
     });
 
-    it('sends the EXISTING readFrom request with maxBytes — no new op — and forwards the consumer\'s deadline and signal', async () => {
+    it('sends the EXISTING readFrom request with maxBytes and bytesOnly — no new op — and forwards the consumer\'s deadline and signal', async () => {
       const { client, seen } = recordingClient(answer(ten.subarray(4, 7), 10));
       const controller = new AbortController();
       expect(await createIo(client).readFileFromBytesMeasured('/whatever/spool.bucket', 4, 3, 900, controller.signal))
