@@ -1,6 +1,6 @@
 # Admission wake notice provenance
 
-**Spec** · 2026-12-13 · Status: Approved for build 2026-12-14 (call 5593), after an independent design review the same day · Owner: Desktop Polish · Related: [completion plan, Task 6g](../plans/2026-11-23-desktop-polish-completion.md#task-6g-add-the-separate-programme-mail-panel-programme-screen-mail-panel)
+**Spec** · 2026-12-13 · Status: Approved for build 2026-12-14 (item 1215), after an independent design review the same day · Owner: Desktop Polish · Related: [completion plan, Task 6g](../plans/2026-11-23-desktop-polish-completion.md#task-6g-add-the-separate-programme-mail-panel-programme-screen-mail-panel)
 
 ## In short
 
@@ -72,7 +72,7 @@ Require deletion-sensitive tests for the identity check and the binding. Obtain 
 ### Agreed
 
 - Task 6g calls for a separately planned and reviewed, forward-only writer. It does not permit a narrower Mail panel or a new access grant.
-- This design was approved for build on 2026-12-14 (call 5593). The independent design review of that day found nothing blocking, and its fixes (the outcome's name, the programme column, the table and its one writer, the predicate's owner, and how each proof is reached) are folded in above. The approval grants no reader or access change.
+- This design was approved for build on 2026-12-14 (item 1215). The independent design review of that day found nothing blocking, and its fixes (the outcome's name, the programme column, the table and its one writer, the predicate's owner, and how each proof is reached) are folded in above. The approval grants no reader or access change.
 - The pilot has its own Work ticket, `admission-wake-provenance-writer`, and its own plan task, [Task 6n](../plans/2026-11-23-desktop-polish-completion.md#task-6n-record-which-run-an-admission-wake-notice-verified-admission-wake-provenance-writer). It runs in its own run, not in the Mail panel's.
 
 ### Waiting on you
