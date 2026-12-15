@@ -836,9 +836,10 @@ describe('coord.db: migration 4 — runs.dispatchStartedAt', () => {
     // and MIGRATIONS[170] (collect_new_class_stop, the temp-root cleanup stop's server latch),
     // and MIGRATIONS[171] (coord_plan_acts, the plan act record, coordinator unattended work M1-3),
     // and MIGRATIONS[172] (claude_builds rebuilt once more: the refused admin login's not-sent words, overlord wave 197),
-    // and MIGRATIONS[173] (flow_outcomes.gateItemId and its partial unique index, Kit wave 16).
-    expect(COORD_SCHEMA_VERSION).toBe(174);
-    expect(MIGRATIONS.length).toBe(174);
+    // and MIGRATIONS[173] (the unattended lane's three tables and the stall-unattended row, seeded shadow, coordinator unattended work U1-5),
+    // and MIGRATIONS[174] (flow_outcomes.gateItemId and its partial unique index, Kit wave 16).
+    expect(COORD_SCHEMA_VERSION).toBe(175);
+    expect(MIGRATIONS.length).toBe(175);
   });
 
   it('is ADDITIVE: every column migration 1 wrote is still on the table, unchanged', () => {
@@ -1073,8 +1074,9 @@ describe('coord.db: migration 11— runs.kind and runs.reviews (design 2026-09-1
     // and MIGRATIONS[169] (the stored checkpointed entry, overlord wave 358),
     // and MIGRATIONS[170] (the temp-root cleanup stop's latch), and MIGRATIONS[171] (the plan act record),
     // and MIGRATIONS[172] (the refused admin login's not-sent words, overlord wave 197),
-    // and MIGRATIONS[173] (the gate item's link on flow_outcomes, Kit wave 16); the migration above is still entry 11.
-    expect(COORD_SCHEMA_VERSION).toBe(174);
+    // and MIGRATIONS[173] (the unattended lane's record and its row),
+    // and MIGRATIONS[174] (the gate item's link on flow_outcomes, Kit wave 16); the migration above is still entry 11.
+    expect(COORD_SCHEMA_VERSION).toBe(175);
     const row = db.prepare('SELECT kind, reviews FROM runs').get() as { kind: string; reviews: number | null };
     expect(row).toEqual({ kind: 'work', reviews: null });
     db.close();
@@ -2868,7 +2870,7 @@ describe('coord.db: continuity_generations and continuity_cursor, the generation
         { lane: 'kit-launch-plain', choice: 'shadow', updatedAt: 0 }, { lane: 'kit-launch-worker', choice: 'shadow', updatedAt: 0 },
         { lane: 'launch-profile', choice: 'shadow', updatedAt: 0 }, { lane: 'overlord-research', choice: 'shadow', updatedAt: 0 },
         { lane: 'roster-card', choice: 'live', updatedAt: 7 }, { lane: 'stall-produced', choice: 'shadow', updatedAt: 0 },
-        { lane: 'work-state', choice: 'shadow', updatedAt: 0 },
+        { lane: 'stall-unattended', choice: 'shadow', updatedAt: 0 }, { lane: 'work-state', choice: 'shadow', updatedAt: 0 },
         { lane: 'working-idle-sleep', choice: 'shadow', updatedAt: 0 }]);
     db.close();
   });
@@ -3591,8 +3593,8 @@ describe('coord.db: the flows-engine migration (Kit wave 15; entry, clientKey an
 describe('coord.db: flow_outcomes.gateItemId, the approval gate item’s link (Kit wave 16)', () => {
   /** Found by its DDL, never hard-coded; the one `toBe` pins today's slot, and a sibling landing first moves it. */
   const SLOT = MIGRATIONS.findIndex((m) => m.includes('ADD COLUMN gateItemId')) + 1;
-  it('sits at slot 174 and is exactly one column and one partial unique index', () => {
-    expect(SLOT).toBe(174);
+  it('sits at slot 175 and is exactly one column and one partial unique index', () => {
+    expect(SLOT).toBe(175);
     expect(MIGRATIONS[SLOT - 1]!.replace(/--[^\n]*/g, '').replace(/\s+/g, ' ').trim()).toBe(
       'ALTER TABLE flow_outcomes ADD COLUMN gateItemId INTEGER; ' +
       'CREATE UNIQUE INDEX flow_outcomes_gate_item ON flow_outcomes (gateItemId) WHERE gateItemId IS NOT NULL;');

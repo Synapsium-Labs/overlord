@@ -312,6 +312,30 @@ Wave 232 (run 4950) built and proved its work locally and never committed: its w
 - [ ] Mutation proof: removing the strips' removal, a section's mount, the handle's count, or the desk button's count turns a named case red.
 - [ ] One draft PR from the workspace branch, reviewed, then landed; verify on a phone and a desk in both skins after rollout.
 
+### Task 6l: Session open after paging, the server leftovers (`chat-history-server-leftovers`)
+
+**Ticket from review 3672 of the paging server slice.** When #3284 landed, the coordinator accepted three known limits, and the review added one pin. The ledger row `chat-history-server-leftovers` names them. Today the agent answers each bounded transcript read as both text and base64, so opening a large transcript moves about 2.3 times main's bytes over the agent link. A short read through the remote adapter is answered as an unreadable backlog where main shows the content. A window with a read that carries no identity token can still be joined across a replacement. Ask the holder of the agent file first, through the claims read.
+
+- [ ] Measure first: the bytes moved over the agent link when a large session opens, on `main` and on the branch, with the method in the PR.
+- [ ] Red first: a case for each of the three limits, plus a multi-byte pin for the tailer's reported offset.
+- [ ] The agent answers one field when the caller asks for bytes. The field is additive on the wire, with no protocol bump, and an older peer that omits it still reads.
+- [ ] A short read through the remote adapter falls back as an unreadable read does.
+- [ ] A tokenless read beside a tokened one counts as a split, so the window is not joined across a replacement.
+- [ ] The tailer's reported offset gets a name that says what it counts.
+- [ ] Mutation proof: removing each change turns a named case red.
+- [ ] One draft PR from the workspace branch, reviewed, then landed.
+
+### Task 6m: Harden stored attachments (`attach-hardening`)
+
+**Ticket from the reviews of attach any file** (the first review, review 3686, wave 194's step 1, and review 4157 of #3604; the ledger row `attach-hardening` lists them). Nothing renders or runs today. The hardening matters more now that any file can be attached. The files belong to other programmes, so read the claims and get their holders' consent before the first edit.
+
+- [ ] Red first: a stored attachment and its folder are private to the server's user. An attachment reply carries a sandbox policy and a download disposition. The 12 MB and four-file limits have one definition that the server and the console both read.
+- [ ] Measure in the affected browser whether an attached text file with no declared encoding shows non-Latin text wrongly, and declare UTF-8 on the serve table's text rows if it does.
+- [ ] The small items from review 3686: a size check on the retry of a chip that fell back to a document; the document fallback for a declared picture with no usable extension, or truer words in the note; the still-over refusal's words when a re-encode grows a picture; and a pin tying the serve table's picture-typed keys to the four picture extensions.
+- [ ] The items from review 4157 that are tests or words: the pricing leg compares the drawn chip with the list's own price; a cut of a selected chip during a save says why nothing was sent; the session-change case can go red on its "nothing fails" half; a case for Send and Enter after a failure that cannot be pointed at; the note's mutant rows corrected; and a case that fails when the save hook's reset is dropped from the deliver path. A held look for the tray and the leading control is design work: carry it as a known limit unless the spec already draws one.
+- [ ] Mutation proof: removing each guard turns a named case red.
+- [ ] One draft PR from the workspace branch, reviewed, then landed.
+
 ### Task 7: Reconcile and close the programme (`programme-closeout`)
 
 - [ ] Keep Goals, Work tickets and the programme ledger in sync. Backfill completed work from verified historical runs, not run counts or stale Goals wording. Do not mark a combined Goal met when only one part lands.

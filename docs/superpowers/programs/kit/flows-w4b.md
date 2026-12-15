@@ -44,9 +44,9 @@ operator has answered by hand. A shadow gate that stays where it is is not a fau
 ## 2. The migration
 
 One entry: `ALTER TABLE flow_outcomes ADD COLUMN gateItemId INTEGER`, and the partial unique index `flow_outcomes_gate_item`
-on it where set. It is written as slot 174 on this branch. `origin/main` has since taken 174 (the unattended-step lane), so
-the slot is **the next free slot at land time (re-measured)**, and whoever lands later renumbers it at the absorb before the
-push. The comment in `schema.ts` carries the count command. An older build ignores the column (`db.ts` rule 3). The link is a
+on it where set. It was written as slot 174; `origin/main` then took 174 (the unattended-step lane, #4943), so the absorb
+before the push moved it to 175. The slot is **the next free slot at land time (re-measured)**: whoever lands later
+renumbers its own entry, its pins and the undo chains. The comment in `schema.ts` carries the count command. An older build ignores the column (`db.ts` rule 3). The link is a
 column, not words in `entry`, so no reader parses a words column.
 
 ## 3. Tests, each with the guard it goes red for

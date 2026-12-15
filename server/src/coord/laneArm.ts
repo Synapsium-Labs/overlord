@@ -110,7 +110,11 @@ export type LaneArmBaseline = { readonly ok: true; readonly exists: boolean } | 
 /** The count of a floored row's shadow record (`LANE_ARM_RECORD_MIN`; Kit wave 15, plan `2026-12-03-kit-flows-engine-live.md`
  *  Decision 4): for `flows-engine`, the shadow rows whose recorded verdict is a send (`flowsStore.ts#countShadowSends`), or why
  *  it could not be read, which refuses as unreadable and is never folded into zero. Declared here, by its consumer. */
-export type LaneArmRecordCount = { readonly ok: true; readonly value: number } | { readonly ok: false; readonly detail: string };
+export type LaneArmRecordCount =
+  /** `digests` is present only on a floor counted in digests (`stall-unattended`; spec §6.6), with the span's words when it is
+   *  short and null when met; absent, never undefined, on one counted in sends (the Flows engine's). */
+  | { readonly ok: true; readonly value: number; readonly digests?: { readonly spanShort: string | null } }
+  | { readonly ok: false; readonly detail: string };
 
 /** The POST's verdict, in the collector door's order, after one of its own: Live is refused while the row's gate stands
  *  (review 2003 F3: the lane cannot go live yet, whoever asks); Live is refused while sign-in is dark (arming needs a
@@ -123,7 +127,7 @@ export type LaneArmPostVerdict =
   | { readonly kind: 'sign-in-unarmed' }
   | { readonly kind: 'unreadable'; readonly detail: string }
   | { readonly kind: 'baseline-missing' }
-  | { readonly kind: 'shadow-record-short'; readonly count: number; readonly min: number }
+  | { readonly kind: 'shadow-record-short'; readonly count: number; readonly min: number; readonly detail?: string }
   | { readonly kind: 'confirm'; readonly body: LaneArmConfirmRequired }
   | { readonly kind: 'write'; readonly lane: LaneArmLane; readonly choice: LaneArmChoice };
 
@@ -140,7 +144,7 @@ export type LaneArmPostVerdict =
  *  `recorded` is REQUIRED here, and so in every decider over this rule, so no door can reach Live without the count. */
 export function laneArmRowRefusal(lane: LaneArmLane, row: LaneArmRowView, live: boolean, baseline: LaneArmBaseline, recorded: LaneArmRecordCount):
   | { readonly kind: 'unreadable'; readonly detail: string } | { readonly kind: 'baseline-missing' }
-  | { readonly kind: 'shadow-record-short'; readonly count: number; readonly min: number } | null {
+  | { readonly kind: 'shadow-record-short'; readonly count: number; readonly min: number; readonly detail?: string } | null {
   if (row.stored === 'unreadable') return { kind: 'unreadable', detail: row.detail ?? LANE_ARM_UNREADABLE_DETAIL };
   if (live && isW1aArmRow(lane)) {
     if (!baseline.ok) return { kind: 'unreadable', detail: `${LANE_ARM_TEXT.baselineUnreadable}: ${baseline.detail}` };
@@ -149,7 +153,11 @@ export function laneArmRowRefusal(lane: LaneArmLane, row: LaneArmRowView, live: 
   const min = LANE_ARM_RECORD_MIN[lane];
   if (live && min !== undefined) {
     if (!recorded.ok) return { kind: 'unreadable', detail: `${LANE_ARM_TEXT.recordUnreadable}: ${recorded.detail}` };
-    if (recorded.value < min) return { kind: 'shadow-record-short', count: recorded.value, min };
+    const span = recorded.digests?.spanShort ?? null;   // a digest floor refuses a short span whatever the count
+    if (recorded.value < min || span !== null) {
+      return { kind: 'shadow-record-short', count: recorded.value, min,
+        ...(recorded.digests === undefined ? {} : { detail: LANE_ARM_TEXT.recordShortDigests(recorded.value, min, span) }) };
+    }
   }
   return null;
 }
@@ -190,7 +198,7 @@ export type LaneArmCoordLiveVerdict =
   | { readonly kind: 'gated'; readonly reason: string }
   | { readonly kind: 'unreadable'; readonly detail: string }
   | { readonly kind: 'baseline-missing' }
-  | { readonly kind: 'shadow-record-short'; readonly count: number; readonly min: number }
+  | { readonly kind: 'shadow-record-short'; readonly count: number; readonly min: number; readonly detail?: string }
   | { readonly kind: 'write'; readonly lane: LaneArmLane };
 /** `recorded` is required though this door admits only W1a rows, none of them floored today: a row it ever admits cannot
  *  skip the record floor (review 4868 N3). */

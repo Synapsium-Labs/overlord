@@ -41,7 +41,35 @@ export interface HostPressureHealth {
   link: PressureLink;
   memory: PsiResource | null;
   io: PsiResource | null;
+  /** D-9702: where the memory stall sits among the sessions. ADDITIVE: an older server sends none, which the reader
+   *  answers as `null` (nothing to say), so a console never names a session it was not told of. */
+  source?: StallSource | null;
 }
+
+/** D-9702: one session scope's memory stall, as the agent read it under the session slice: the scope's unit, the session
+ *  that owns it (`claude-session@<id>.service` by its name, a pane scope by the registry's `<id>.panescope`, else null),
+ *  its own `memory.pressure` `full avg10`, its `memory.current`, and its `memory.high` (null when `max`). The box-wide
+ *  figure counts every stalled task on the box, so one scope at its `memory.high` with most of the box's runnable tasks
+ *  reads as a fleet-wide stall; this is what tells the two apart. */
+export interface ScopeStall { unit: string; session: string | null; fullAvg10: number; currentBytes: number; highBytes: number | null }
+/** The most stalled scopes the agent sends, worst first. */
+export const SCOPE_STALLS_MAX = 3;
+
+/** The scopes as the server holds them, `unmeasured` with its reason as the host's size is. */
+export type ScopeStallReading =
+  | { readonly kind: 'measured'; readonly scopes: readonly ScopeStall[] }
+  | { readonly kind: 'unmeasured'; readonly why: HostUnmeasuredWhy };
+
+/** D-9702: where the memory stall sits, decided by the server (`server/src/pressure.ts#stallSourceOf`):
+ *  - `one-session`: exactly one session scope stalls at or above `PSI_WARN_FULL_PCT`;
+ *  - `several-sessions`: more than one does (`count`, of at most `SCOPE_STALLS_MAX` read);
+ *  - `outside-sessions`: none does, so the stall is outside the session scopes;
+ *  - `unmeasured`: the scopes were not read (with the reason). */
+export type StallSource =
+  | { readonly kind: 'one-session'; readonly session: string | null; readonly unit: string; readonly fullPct: number; readonly currentBytes: number; readonly highBytes: number | null }
+  | { readonly kind: 'several-sessions'; readonly count: number }
+  | { readonly kind: 'outside-sessions' }
+  | { readonly kind: 'unmeasured'; readonly why: HostUnmeasuredWhy };
 
 const PRESSURE_LEVEL_MAP: Record<PressureLevel, true> = { ok: true, warn: true, critical: true, unmeasured: true };
 const PRESSURE_LINK_MAP: Record<PressureLink, true> = { answering: true, 'host-pressure': true, 'link-down': true };
@@ -196,5 +224,47 @@ export function readHostPressure(x: unknown): HostPressureHealth | null {
   const memory = v['memory'] === null ? null : readResource(v['memory']);
   const io = v['io'] === null ? null : readResource(v['io']);
   if ((v['memory'] !== null && memory === null) || (v['io'] !== null && io === null)) return null;
-  return { at, level: level as PressureLevel, link: link as PressureLink, memory, io };
+  return { at, level: level as PressureLevel, link: link as PressureLink, memory, io, source: readStallSource(v['source']) };
+}
+
+const scopeName = (v: unknown): v is string => typeof v === 'string' && v.length > 0 && v.length <= 256;
+
+/** One scope as the wire carries it, or null when it is not one. */
+function readScope(v: unknown): ScopeStall | null {
+  if (!isObj(v)) return null;
+  const { unit, session, fullAvg10, currentBytes, highBytes } = v;
+  if (!scopeName(unit) || (session !== null && !scopeName(session))) return null;
+  const full = pct(fullAvg10);
+  if (full === null || !nonNegInt(currentBytes) || (highBytes !== null && !positiveInt(highBytes))) return null;
+  return { unit, session, fullAvg10: full, currentBytes, highBytes };
+}
+
+/** THE ONE READER of the `pressure` reply's `scopes` (D-9702), keeping every condition it can tell apart: no key is an agent
+ *  that predates the field (`agent-older`); `null`, a value that is no list, a list longer than `SCOPE_STALLS_MAX` or one
+ *  holding anything that is no scope is `read-failed`. An empty list is measured: the slice holds no scope. */
+export function readScopeStalls(reply: unknown): ScopeStallReading {
+  if (!isObj(reply)) return { kind: 'unmeasured', why: 'read-failed' };
+  if (!('scopes' in reply) || reply['scopes'] === undefined) return { kind: 'unmeasured', why: 'agent-older' };
+  const list = reply['scopes'];
+  if (!Array.isArray(list) || list.length > SCOPE_STALLS_MAX) return { kind: 'unmeasured', why: 'read-failed' };
+  const scopes = list.map(readScope);
+  return scopes.every((s): s is ScopeStall => s !== null) ? { kind: 'measured', scopes } : { kind: 'unmeasured', why: 'read-failed' };
+}
+
+/** `FleetHealth.psi.source`, or `null` when the server sent none or sent something that is no source: nothing to say. */
+function readStallSource(v: unknown): StallSource | null {
+  if (!isObj(v)) return null;
+  switch (v['kind']) {
+    case 'one-session': {
+      const s = readScope({ unit: v['unit'], session: v['session'], fullAvg10: v['fullPct'], currentBytes: v['currentBytes'], highBytes: v['highBytes'] });
+      return s === null ? null : { kind: 'one-session', session: s.session, unit: s.unit, fullPct: s.fullAvg10, currentBytes: s.currentBytes, highBytes: s.highBytes };
+    }
+    case 'several-sessions': return positiveInt(v['count']) ? { kind: 'several-sessions', count: v['count'] } : null;
+    case 'outside-sessions': return { kind: 'outside-sessions' };
+    case 'unmeasured': {
+      const why = v['why'];
+      return typeof why === 'string' && (HOST_UNMEASURED_WHYS as string[]).includes(why) ? { kind: 'unmeasured', why: why as HostUnmeasuredWhy } : null;
+    }
+    default: return null;
+  }
 }

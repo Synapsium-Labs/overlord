@@ -100,6 +100,11 @@ export function readPlanView(plan: PlanStorePort, coord: WorkMapFactsCoordPort, 
 
 export type WorkMapFacts = { ok: true; input: WorkMapInput } | { ok: false; unreadable: WorkUnreadable };
 
+/** The one warning line of a work map that could not be read because something threw: the gathering's own `catch` below and
+ *  the plan read's `catch` around the decider (U0's review F1) both print it, so the two say it in one way. */
+export const workMapThrewLine = (slug: string, e: unknown): string =>
+  `ccrc-server: the work map of ${slug} could not be read (${e instanceof Error ? e.message : String(e)})`;
+
 /** The facts behind the plan read's `work` (programme work map WM2, D-8779; spec §7, D2 and D19): every read behind the map,
  *  gathered here for `workMapOf`, which decides. The plan itself is `view`, read already; `verdicts` is what
  *  `verdictsReadOf(runVerdicts.all())` answers. A read that fails answers its word, and the caller still serves the plan (F15). */
@@ -159,7 +164,7 @@ export function workMapFactsOf(
       },
     };
   } catch (e) {
-    warn(`ccrc-server: the work map of ${slug} could not be read (${e instanceof Error ? e.message : String(e)})`);
+    warn(workMapThrewLine(slug, e));
     return { ok: false, unreadable: WORK_READ_FAILED };
   }
 }

@@ -25,7 +25,7 @@ import {
 import { decideSwitchItemAct } from '../src/coord/switchItem.js';
 import { decideLaneArmStartLane } from '../src/coord/overlordAutoStart.js';
 import {
-  FLOWS_ENGINE_LANE, LANE_ARM_LANES, LANE_ARM_RECORD_MIN, LANE_ARM_REFUSALS, LANE_ARM_TEXT, WORK_STATE_LANE, type LaneArmLane,
+  FLOWS_ENGINE_LANE, LANE_ARM_LANES, LANE_ARM_RECORD_MIN, LANE_ARM_REFUSALS, LANE_ARM_TEXT, STALL_UNATTENDED_LANE, WORK_STATE_LANE, type LaneArmLane,
 } from '../../shared/lane-arm.js';
 import { W1A_ARM_ROWS } from '../src/continuity/quiz.js';
 import { REFUSAL_STATUS } from '../../shared/refusal.js';
@@ -49,9 +49,11 @@ const KEY = `${LANE}:shadow:0`;
 // ── The deciders ──────────────────────────────────────────────────────────────────────────────────────────────────────────
 
 describe('the floor is one named threshold', () => {
-  it('LANE_ARM_RECORD_MIN names flows-engine at 3 and no other row', () => {
+  it('LANE_ARM_RECORD_MIN names flows-engine at 3, stall-unattended at 20 and no other row', () => {
+    // Re-keyed with the unattended-step lane's row (plan 2026-12-12-coordinator-unattended-work U1-2): its floor is in
+    // digests, 20, and lands with the row so Live is refused from the first merge (spec §6.6).
     expect(FLOWS_ENGINE_LANE).toBe(LANE);
-    expect(LANE_ARM_RECORD_MIN).toEqual({ [LANE]: FLOOR });
+    expect(LANE_ARM_RECORD_MIN).toEqual({ [LANE]: FLOOR, [STALL_UNATTENDED_LANE]: 20 });
   });
   it('flows-engine is a card row, next after the work state in the order, ruled by no baseline and no gate', () => {
     // It was last when it landed; the produced clock's row (collaboration 6.1 A) follows it now.

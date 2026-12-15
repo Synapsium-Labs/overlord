@@ -16,8 +16,10 @@ A second block, 9467 to 9476, was issued on 2026-12-06 for waves 3, 5, 6, 8, 10 
 9529 to 9532, was issued on 2026-12-09 once the second had no number left for wave 12: wave 12 defines 9529 (ask 1080,
 call 4713). The follow-up `bundles-3` was issued 9530 and found no deviation, so its plan and note define none and 9530
 is unused; 9531 is the follow-up sizing-4's; 9532 is follow-up `bootstrap-4`'s (call 4990). Wave 8's review round 1
-numbered its departures 9566 to 9573, and wave 8 defines all eight (call 4898). A wave that needs another number asks the
-coordinator.
+numbered its departures 9566 to 9573, and wave 8 defines all eight (call 4898). Later waves were each issued a block of
+their own at run-open: wave 13 9638 to 9641 (all four defined in its plan), the settings plan wave 9650 to 9659, wave 14
+9667 to 9669, settings S1 9664 to 9666 and, in its fix round, 9676, and settings S2 9689 to 9691. A wave that needs
+another number asks the coordinator.
 
 ## Goals and definition of done
 
@@ -56,8 +58,12 @@ Definition of done (spec §5, copied verbatim in meaning):
 | 11 | The end-to-end install jobs and the timed runs recorded with the release (ticket `proof-1`) | #4785 | done: merged 2026-12-13 at e79a86953a (head a7f1506a44) after three review rounds (the third accepted with known limits, call 5317) and full run 49083790185, whose Linux legs were green. Ubuntu, Debian and Fedora install end to end; the macOS legs stay red and advisory (D-9600, D-9601, D-9602), and Fedora's disk WARN on a tmpfs `/tmp` is expected by the driver only (D-9598). D-9472, D-9591 to D-9593, D-9597 to D-9602 and D-9615 to D-9619 are its | proof |
 | 12 | Rightsizing derives the test slice's memory cap and CPU quota, `CCRC_TEST_SLICE_MEMORY_MAX` and `CCRC_TEST_SLICE_CPU_QUOTA` (ticket `sizing-3`, plan `2026-12-08-effortless-install-w12-test-slice-sizing.md`) | #4668, #4680 | done: #4668 merged 2026-12-10 at c59608fa9d (head 364cecd5be) after review run 5651; follow-up sizing-4 (run 5656, #4680) merged 2026-12-10 at d27afb298c (head 8edef9d901) after review runs 5660 and 5666 | sizing |
 | 12 | Follow-up: per-case time budgets for the server tests that run a real install or doctor in each case, from their measured count (ticket `proof-budget-1`, calls 5296 and 5315) | #4826 | done: merged 2026-12-13 at 673ad6b49d (head a5f283ec93) after review run 5888, accepted with one finding ruled configuration (call 5366); D-9623 and D-9624 are its, D-9625 unused | proof |
-| 13 | Follow-up: the macOS launchd service step over an ssh login on Apple silicon, each job's recorded domain, and the Apple silicon leg gating again (ticket `proof-launchd-1`; D-9600, D-9618, D-9602) | | building: run 5902, dispatched 2026-12-13 to a fresh workspace (call 5388), with a deviation block of its own | proof |
-| 14 | Follow-up: on a box whose `/tmp` is a tmpfs, session temp moves to a disk-backed root, so Fedora's doctor reads no disk WARN (ticket `proof-tmpfs-1`; D-9598, call 5146) | | planned: after wave 13, since both touch `ccd/ccd` (call 5388) | proof |
+| 13 | Follow-up: the macOS launchd service step over an ssh login on Apple silicon, each job's recorded domain, and the Apple silicon leg gating again (ticket `proof-launchd-1`; D-9600, D-9618, D-9602) | #4861 | done: merged 2026-12-14 at e36e97e091 (head eba62543) after two fix rounds and review run 5936, landed as it stood with F1 to F11 carried into wave 14 (call 5447). `install-e2e.yml` dispatches 4 and 5 (runs 49153099052 and 49184357671) show the Apple silicon leg green end to end. D-9638 to D-9641 are its | proof |
+| 14 | Follow-up: on a box whose `/tmp` is a tmpfs, session temp moves to a disk-backed root, so Fedora's doctor reads no disk WARN (ticket `proof-tmpfs-1`; D-9598, call 5146); a quiet pre-setup doctor (call 5390); wave 13's review carry | #4905 | done: merged 2026-12-14 at 192a15affd (head 84438c84) after review runs 5952 and 5965 and two fix rounds (run 5945); review 5965 accepted with F1 to F6 and F8 to F10 carried to follow-up `tmpfs-review-5965-1`. D-9667 to D-9669 are its | proof |
+| 15 | The settings-file implementation plan: the spec's waves S1 to S8 inside this programme (ticket `settings-plan`, run 5924; item 1075, modification 219) | #4883 | done: merged 2026-12-14 at 7b1860a726 after review runs 5926 and 5931 and two fix rounds, landed as one document by waiver (call 5439). D-9650 to D-9659 are its plan's | settings |
+| 16 | Settings S1: the catalogue, the document, `GET /api/settings` and Edit as JSON, read only (ticket `settings-1`, run 5942) | #4907 | done: merged 2026-12-14 at 2c89336080 (head 6084e98b) after four review rounds, the last (run 5968) accepted with A1 and A2 to the settings follow-up; D-9664 to D-9666 and D-9676 are its | settings |
+| 17 | Settings S2: roll idle as the proving writer, the planner, Check and Apply, Edit as JSON with Apply (ticket `settings-2`, run 5963) | #4959 | building: draft; fix round 1 takes Task 1 (the `roll-idle-targets` row default in `shared/switches.ts`) out of the PR, because the consolidation path guard forbids that file beside `pwa/` paths in one diff, and S3 carries it as its first task (call 5572) | settings |
+| 18 to 23 | Settings S3 to S8, as the settings plan orders them; S8 stays narrow (item 1167) | | planned | settings |
 
 ## Decisions & deviations
 
@@ -283,6 +289,42 @@ Definition of done (spec §5, copied verbatim in meaning):
   to the settings-file programme (item 1075), so neither is needed for done (call 5388). Whether a FileVault-off WARN
   counts as one the person chose is the operator's reading of done-when 3 (item 1158).
 
+- 2026-12-13, the plan wave for settings: the two settings-defaults follow-ups (`defaults-1`, `defaults-2`) move into
+  the settings epic, and the settings plan decides which settings wave carries them. The docs-only plan wave was
+  dispatched beside wave 13's review, since it shares no claim with waves 13 and 14. This revises call 5388.
+- 2026-12-13, the operator, item 1158: on macOS a doctor WARN for FileVault being off is a WARN the person chose, so it
+  does not hold done-when 3 red (goals modification 216; the definition of done's words are unchanged).
+- 2026-12-13, the operator, item 1075: the settings-file design
+  (`docs/superpowers/specs/2026-12-08-settings-file-design.md`) is built inside this programme, as waves S1 to S8, not
+  as a programme of its own (goals modification 219). This supersedes that spec's D7 and the 2026-12-09 ruling on item
+  1067.
+- 2026-12-14, the settings plan, big calls made against `main`'s code:
+  - main's code governs where it and the spec differ; the departures are D-9653 to D-9657, with the narrower choice
+    wherever safety is at stake (call 5427);
+  - the spec's null-means-default stays (review ruling A5 reversed); key paths follow main's names under D-9658, else
+    the spec's; install writes box keys on a first install through the shared writer, as sizing does (call 5433);
+  - the plan lands as one document, by waiver of the judge's split (call 5439); wave 13 lands as one PR the same way
+    (call 5440).
+- 2026-12-14, wave 13's review run 5936 found nothing blocking: it landed as it stood and F1 to F11 rode wave 14's brief,
+  F1 named as a residual until then (call 5447). Its observation that the doctor `ccrc install` prints before setup shows
+  FAIL lines a reader takes for a broken install was numbered and carried into wave 14 (call 5390).
+- 2026-12-14, wave 14: on an installed box the session temp root follows the measured filesystem at update, not only on
+  a first install, because RAM-backed session temp is charged to the session; D-9667 says so (call 5463).
+- 2026-12-14, settings S1's rulings: a `null` or unconfirmed value over an on/off key is refused with its reason, and S7's
+  "on" takes the model and pools from the document and the lanes from the stored consent (call 5442); a fixed widening
+  fails closed, D-9676 records `treatAsPublic`, and S7 owns its reversed form (call 5469); G25's null-or-auto half is
+  struck, so S7 follows the spec's Tables 3 and 8 (call 5496).
+- 2026-12-14, the operator, item 1097: the merge queue's timeout rises from 60 to 120 minutes. It was done, and the item
+  is withdrawn.
+- 2026-12-14, the operator, item 1167, relayed by the Overlord's coordinator: the Overlord may narrow and widen the
+  Automation rows (the Overlord programme's modification 222). S8 is built and reviewed on the narrow reading, and a
+  later ticket, `settings-automation-overlord`, reads the widening's design text from `main` once that programme lands
+  it.
+- 2026-12-14, settings S2 (run 5963, #4959): the fast run is red on one guard, `consolidation-path-guard`, which forbids
+  `shared/switches.ts` (owned by another programme) beside `pwa/` paths in one diff. The guard is another programme's
+  rule and stands, as a 2026-11-08 precedent ruled for another PR. Task 1, one self-contained commit, is reverted out of
+  the PR, and S3 carries the `roll-idle-targets` default as its first task (call 5572).
+
 ## Carried constraints
 
 - The repository is public: no private names, hosts or paths in code, docs, commits or PRs.
@@ -318,27 +360,24 @@ Definition of done (spec §5, copied verbatim in meaning):
 - Open follow-ups, not needed for done: Intel's Homebrew dependency step has no bound and no progress line of its own
   (D-9601); review 5870's N1 to N4 on wave 11 (call 5317); review 5888's F1, the F4 pin's minimum, END TO END's
   190 s and codex's minimums pinned by a test, and its A4 to A6 (call 5366); the role suite's pty-runner guard
-  (`platformDeadline(19_000)`), which a loaded test box can still trip; `defaults-1` and `defaults-2`.
+  (`platformDeadline(19_000)`), which a loaded test box can still trip (ticket `install-role-guard-1`, whose title cites
+  call 5519; the call is 5524); review 5965's F1 to F6 and F8 to F10 on wave 14 (ticket `tmpfs-review-5965-1`); the
+  session temp layout's follow-up (ticket `tmpfs-s-layout-1`); review 5968's A1 and A2 on S1; and the Overlord's
+  Automation rows (ticket `settings-automation-overlord`). `defaults-1` and `defaults-2` are in the settings epic now.
 - Kept as residuals in `bootstrap-2.md` (wave 8): A3 (the runbook's eleven-asset count is not tied to the release
   workflow), A11 (the "doctor exited 3" report string, kept because `rollout` matches it), A13, the TLS-only trust of
   Claude Code's and Homebrew's installers, and linger inside the grant.
 
 ## Next-wave brief
 
-State on 2026-12-13: wave 11 (#4785) and follow-up `proof-budget-1` (#4826) have merged. Ubuntu, Debian and Fedora
-install end to end. Done still needs two follow-ups (call 5388): wave 13 (run 5902, building) makes launchd work over
-an ssh login on Apple silicon and makes that leg gate again, and wave 14 moves session temp off a tmpfs `/tmp`. Waves
-left: 2 to 3. The merge-queue timeout (item 1097, 60 to 120 minutes) and the FileVault reading (item 1158) wait on the
-operator. The two settings-defaults follow-ups (`defaults-1`, `defaults-2`) are still open in the plan; the
-settings-file programme (item 1075) may take them.
+State on 2026-12-14: waves 13 (#4861) and 14 (#4905), the settings plan (#4883) and settings S1 (#4907) have merged.
+Done-when 1's Apple silicon leg is green end to end, and Fedora's doctor no longer reads the tmpfs disk WARN. Settings
+S2 (run 5963, #4959) is in its first fix round. Waves left: 7 to 10 (S2 to S8, and the follow-ups the settings waves
+take on).
 
-Wave 13's brief: measure the cause on a real Apple silicon runner before building on the `LimitLoadToSessionType`
-lead, which is unmeasured; dispatch `install-e2e.yml` alone on the branch, at most four times, never `ci.yml`; fix the
-service step red-first in `ccd/ccrc` and `ccd/ccd` and keep the two `_svc_domain` copies agreeing; record each job's
-domain or boot out in both (D-9618); flip the `macos` job's advisory to Intel only and update its pin (D-9602); done
-when one dispatched run shows the Apple silicon leg green end to end with its timed run. Wave 14's brief, when it is
-dispatched: the disk-backed temp root is chosen from the filesystem type measured on the box, never from the distro;
-doctor's thresholds do not change; the proof's driver stops expecting the tmpfs disk WARN once the product moves temp.
+S3's brief carries, first, the `roll-idle-targets` row default (`coordinators` to `all`, the default in force since
+D-8276), in a diff that touches no `pwa/` path (call 5572). The settings waves keep the plan's file-owner table; a file
+another programme's guard owns goes in a PR of its own, or in a wave with no `pwa/` path.
 
 Waves 2, 4, 7 and 9 were dispatched together on 2026-12-06, each on a fresh workspace, routed as the matrix's
 "worker executing a spec'd plan" row (Opus · high, Sonnet · high subagents, no workflow, compact at 40). Each brief

@@ -5126,7 +5126,7 @@ export const MIGRATIONS: readonly string[] = [
   // skill block of its pinned flow, each with the block the flow leads to and what the engine WOULD do there
   // (`flows/outcome.ts#wouldSendOf`). The engine's shadow: a row is evidence, and nothing reads it to act. Inserted once,
   // never updated. Writer: `server/src/flows/flowsStore.ts#recordFlowOutcome` alone (166 adds its `entry` and `clientKey`,
-  // the same writer; 174 adds `gateItemId`, still that writer). ONE NEW TABLE AND ITS INDEX: an older
+  // the same writer; 175 adds `gateItemId`, still that writer). ONE NEW TABLE AND ITS INDEX: an older
   // build at this `user_version` never names it. The slot is POSITIONAL: whoever lands later merges main and renumbers this
   // entry, its comment and the counts by position; RE-MEASURE (it must print 148 before this entry is counted):
   //     git show origin/main:server/src/coord/schema.ts | grep -c '^  // ── [0-9]*: user_version'
@@ -5511,7 +5511,7 @@ export const MIGRATIONS: readonly string[] = [
   // `held <why>` or `sent <role> <session> mail <id>`), defaulting `shadow` because every row written before was recorded in
   // shadow; `flow_outcomes.clientKey`, the report's key, unique per programme where it is set, so a repeated report answers
   // the first row and sends nothing again (D-9304); and the Shadow lanes card's `flows-engine` row, seeded `shadow`,
-  // `INSERT OR IGNORE` on 152's precedent (174 later adds `gateItemId` beside them). Writer of the two columns: `server/src/flows/flowsStore.ts#recordFlowOutcome`
+  // `INSERT OR IGNORE` on 152's precedent (175 later adds `gateItemId` beside them). Writer of the two columns: `server/src/flows/flowsStore.ts#recordFlowOutcome`
   // alone, which names its columns. TWO COLUMNS, ONE PARTIAL INDEX and ONE ROW: an older build opening a file at this
   // `user_version` takes `db.ts` rule 3 and boots; its INSERT names its own columns, so its rows read `shadow` and a NULL
   // key, which the index admits any number of, and it reads the row as a lane it does not know. The slot is POSITIONAL
@@ -5663,13 +5663,41 @@ export const MIGRATIONS: readonly string[] = [
   `,
 
   // ── 174: user_version 173 -> 174 ──────────────────────────────────────────
+  // Coordinator unattended work, U1-5 (spec 2026-12-12 §6.4, Tables 9, 9b and 9c): the unattended-step lane's record. One row an
+  // episode, keyed `(program, ticketId, startedAt)` with `ticketId` the numeric `plan_tickets.id`; one row a programme (what §3 counts
+  // when no episode is open); and the history of each episode's step-side word, one row a change. The seed row `stall-unattended` =
+  // `shadow` adds the lane's switch to the Shadow lanes card (`OR IGNORE`, as entries 111 and 167 seed). ONE writer for the three
+  // tables, `unattendedStore.ts`. No CHECK: a word a newer build writes must not stop an older one opening the file. THREE NEW TABLES AND
+  // ONE SEED ROW: an older build opening a file at this `user_version` takes `db.ts` rule 3 and never names them. The slot is POSITIONAL
+  // (main may be ahead): slot 173 was another wave's, so this entry moved up; whoever lands later renumbers; RE-MEASURE before merge (it
+  // must print 173 before this entry is counted):
+  //     git show origin/main:server/src/coord/schema.ts | grep -c '^  // ── [0-9]*: user_version'
+  `
+  CREATE TABLE coord_unattended_episodes (
+    program TEXT NOT NULL, ticketId INTEGER NOT NULL, startedAt INTEGER NOT NULL, ticketKey TEXT NOT NULL, source TEXT NOT NULL,
+    coordinator TEXT NOT NULL, endedAt INTEGER, endedBy TEXT, r1At INTEGER, r2At INTEGER, r3At INTEGER, viaCeiling INTEGER NOT NULL DEFAULT 0,
+    r1Mail TEXT, delivery TEXT, parkedRuns INTEGER NOT NULL DEFAULT 0, contextAtR1 TEXT, suspendedMs INTEGER NOT NULL DEFAULT 0,
+    blockSuspendedMs INTEGER NOT NULL DEFAULT 0, stepWord TEXT, lastBlockedAt INTEGER, rungsInLongTurn INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (program, ticketId, startedAt));
+  CREATE TABLE coord_unattended_programmes (
+    program TEXT PRIMARY KEY, lastJudgedAt INTEGER, unmeasured INTEGER NOT NULL DEFAULT 0, lastUnmeasuredWhy TEXT,
+    skippedEmpty INTEGER NOT NULL DEFAULT 0, unsequenced INTEGER NOT NULL DEFAULT 0, unsequencedActiveEpic INTEGER NOT NULL DEFAULT 0,
+    failedRetry INTEGER NOT NULL DEFAULT 0, lastReading TEXT, capFullFreedSlot INTEGER NOT NULL DEFAULT 0);
+  CREATE TABLE coord_unattended_step_words (
+    program TEXT NOT NULL, ticketId INTEGER NOT NULL, startedAt INTEGER NOT NULL, at INTEGER NOT NULL, word TEXT,
+    PRIMARY KEY (program, ticketId, startedAt, at));
+  INSERT OR IGNORE INTO lane_arm_settings (lane, choice, updatedAt) VALUES ('stall-unattended', 'shadow', 0);
+  `,
+
+  // ── 175: user_version 174 -> 175 ──────────────────────────────────────────
   // Kit wave 16, the Flows approval and PR-state gates (plan `docs/superpowers/plans/2026-12-14-kit-flows-w4b-gates.md`,
   // Decision 5): `flow_outcomes.gateItemId`, the operator item an approval gate raised for the report (NULL for every other
   // row, and for every row written before), with a partial unique index so one item belongs to one row. Writer:
   // `server/src/flows/flowsStore.ts#recordFlowOutcome` alone, which names its columns. ONE COLUMN AND ONE PARTIAL INDEX: an
   // older build opening a file at this `user_version` takes `db.ts` rule 3 (it warns, reads as-is and migrates nothing); its
   // INSERT names its own columns, so its rows read NULL, which the index admits any number of. The slot is POSITIONAL (main
-  // may be ahead): whoever lands later renumbers; RE-MEASURE before merge (it must print 173 before this entry is counted):
+  // may be ahead): slot 174 was the unattended-step lane's, so this entry moved up; whoever lands later renumbers; RE-MEASURE
+  // before merge (it must print 174 before this entry is counted):
   //     git show origin/main:server/src/coord/schema.ts | grep -c '^  // ── [0-9]*: user_version'
   `
   ALTER TABLE flow_outcomes ADD COLUMN gateItemId INTEGER;
