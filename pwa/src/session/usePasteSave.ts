@@ -33,6 +33,10 @@ import { tooLargeText } from './useAttachImage';
  *  phone link, and short enough that Send is never held for good. */
 export const PASTE_SAVE_DEADLINE_MS = 120_000;
 
+/** What the composer says when a save finished but the draft was no longer the one the Send tap saw (a cut of a selected
+ *  chip, the slash menu's pick, an extension or an autofill changed it meanwhile): nothing was sent, and why. */
+export const PASTE_DRAFT_MOVED_TEXT = 'The draft changed while the pasted text was saving, so nothing was sent.';
+
 /** How many saves run at once: the tray's own number (`CLIP_MAX_PER_MESSAGE` files upload at once there). */
 export const PASTE_SAVES_AT_ONCE = CLIP_MAX_PER_MESSAGE;
 
