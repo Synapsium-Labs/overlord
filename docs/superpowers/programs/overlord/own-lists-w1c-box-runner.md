@@ -107,9 +107,9 @@ slug.
 - **The wiring** (8): the desk passing no role; the result on `result` instead of `ownLists`; the getter false; the
   late check on build trust's rule; a recorder path with a space; the worst case without the process wait; the process
   wait not taken from the contract; the own-lists group not wired in `main.ts`.
-- **The final fix wave** (7): the wait for `SessionStart` made unconditional (a build that starts late loses its prompt; a
-  build that never starts reads as a typed prompt; a build gone with nothing recorded is not a fault); the `messages`
-  route filter removed from the wait for the prompt's request; the life read after a process check that is not clean
+- **The final fix wave** (6): the wait for `SessionStart` made unconditional (a build that starts late loses its prompt, and
+  a build that never starts reads as a typed prompt); the fault for a build gone with nothing recorded disabled (it reads
+  as a result); the `messages` route filter removed from the wait for the prompt's request; the life read after a process check that is not clean
   removed (a build that ended before it became itself reads `unclean`); the worst case without the `SessionStart` wait (the
   formula case and the three composed virtual-clock cases go red); and, for the hash's move, `ownListsResult.ts` given a
   side-effect import of `framesCapture.ts` again (the console-graph case goes red). The required process bound is held by
@@ -131,6 +131,21 @@ slug.
 | `fnv1a-moved-to-a-leaf` | The final review found that `shared/ownListsResult.ts` imported `fnv1a` from `shared/framesCapture.ts`, and the console bundles the result module (through `shared/agent-protocol.ts` and `shared/testbox.ts`), so the frames recipe's draft texts and reducer rode the console bundle, against that file's own header. `fnv1a` (body and doc comment unchanged) now lives in the leaf `shared/recipeHash.ts`, which imports nothing; `framesCapture.ts`, `framesShape.ts` and `ownListsResult.ts` import it from there, and `framesCapture.ts` no longer exports it. `shared/deliveryCapture.ts`'s private copy is left alone (older, out of scope). `ownListsRecipeVersion` stays in `ownListsResult.ts`, since wave 2 binds its name and home. `server/test/recipe-hash.test.ts` pins the hash's outputs and both recipe versions (green before the move, unchanged by it) and that `ownListsResult.ts`'s sibling imports never reach `framesCapture.ts`. |
 | `session-start-wait-before-the-prompt` | Build trust waits for the `SessionStart` hook before its first keystroke, and delivery and frames reuse that wait; the drive typed its prompt the moment the process checks passed, which on a real box can land before Claude Code reads input, so every capture would have read `unmeasured`. The drive now waits, bounded by the step bound, for `SessionStart` first. None within the bound is a result (`unmeasured`, the prompt never typed), as a build that never sends its request is; a build gone with nothing recorded is a fault of the box, as build trust reads it. The worst case gains one step bound and a poll. |
 | `real-tmux-cases-skip-here` | The real-tmux cases skip under this session's temp root; the pane command's argv case was measured under another temp root. |
+
+## Follow-ups this wave leaves (small, none blocks W2)
+
+- The fault for a build gone after a process check that is not clean also covers a build that did become itself, was
+  read as not the composed process, and then exited (for example a build that refuses a flag). That case answers a box
+  fault, so the lane tries again, where it should record `unclean`. It fails safe (no false result is recorded); the fix is
+  to tell "never became the build" from "became it, read not composed", and answer the fault for the first only.
+- A build gone without `SessionEnd` waits out the whole exit bound and its precise note gives way to the exit detail; the
+  worst case counts the wait.
+- The word decider relies on the drive's order for "all eight checks present"; a read-back through
+  `readOwnListsCaptureResult` before the runner answers would make it hold by itself.
+- Cases not yet written: a `/exit` that cannot be typed while the build lives; a build that ends before its request.
+- `shared/deliveryCapture.ts` keeps a private copy of `fnv1a`; it could import `shared/recipeHash.ts`.
+- Two older documents (the box frames alarm plan and its task note) still name the hash as living in the frames
+  capture file; they are history and are not edited here.
 
 ## Waves left for own lists after this one: 2 to 3
 
