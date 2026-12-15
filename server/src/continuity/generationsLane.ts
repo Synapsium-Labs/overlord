@@ -88,7 +88,7 @@ import type { UsageRead } from '../usage.js';
 import { compactionInFlight, compactionsBegunSince, compactionsSince, newestCompactionAt, type CompactionsRead } from './compactions.js';
 import { RENEW_REQUESTS_CURSOR, effectiveGeneration, genExpectOf, genViewOf, type GenRow, type MintInput } from './continuityStore.js';
 import { renewNowStands, renewalModeOf } from './renewNow.js';
-import { precompactField, precompactRetractions } from './precompact.js';
+import { precompactField, precompactFieldReadsCount, precompactRetractions } from './precompact.js';
 import { markAges, markProgrammesOf, operatorQuietOf } from './operatorMark.js';
 import { generationStep, type GenEvent } from './generationMachine.js';
 import { snapshotFactsOf } from './card.js';
@@ -852,13 +852,15 @@ export function generationsPass(deps: GenerationsDeps, input: GenerationsInput):
     if (owed !== null) planned.push({ target: targetOf(g), act: { kind: 'renew', try: owed } });
     // The PreCompact arm's field (the hand-offs piece, Task 6; slug precompact-field-from-the-budget): `precompactField` of the
     // generation's role and the soft budget's count, planned only when it differs from what the registry read, and never over a
-    // field it could not read or from a count it could not read. A coordinator's is `allow` at any count (C1-1, compaction
-    // first). Live only (this loop's `live` check above); a field that outlives the row's setting or its generation is
-    // retracted by step THREE's `precompactRetractions`.
+    // field it could not read. The role is asked first (review 6070 F1): a role whose answer reads the count (the Overlord) is
+    // never planned from a count it could not read, and every other role's answer needs no count, so a coordinator's is
+    // `allow` at any count, an unreadable one included (C1-1, compaction first). Live only (this loop's `live` check above); a
+    // field that outlives the row's setting or its generation is retracted by step THREE's `precompactRetractions`.
     const reg = registry.get(g.sessionId);
     const have = reg === undefined || reg.precompact === undefined ? 'unread' : reg.precompact;
-    const used = softRenewalsInWindowOf(coord, g);
-    if (have !== 'unread' && Number.isInteger(used)) {
+    const readsCount = precompactFieldReadsCount(g.role);
+    const used = readsCount ? softRenewalsInWindowOf(coord, g) : Number.NaN;
+    if (have !== 'unread' && (!readsCount || Number.isInteger(used))) {
       const want = precompactField(g.role, used);
       if (have !== want) planned.push({ target: targetOf(g), act: { kind: 'precompact-field', value: want } });
     }
