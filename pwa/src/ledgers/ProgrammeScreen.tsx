@@ -3,7 +3,9 @@
 // head facts under them) and three tabs. **Work map** (the default) holds the goals panel and the tree of phases, epics,
 // checkpoints and tickets (`WorkMapTab`, `ProgrammeGoals`); **Runs & claims** (wave 235, `RunsClaimsTab`) holds the Runs table with
 // its Finished fold, the programme's claims with Break, and Stored secrets whole;
-// **Waiting on you** holds today's Waiting card whole. The title of the programme's box opens it, and so does the Goals icon in the
+// **Waiting on you** holds today's Waiting card whole; **Decisions** (programme console C3, `DecisionsTab`) holds the coordinators'
+// calls, the end proposal and the asks measure, read from `GET /api/programmes/:slug/decisions` while the tab is open, again when
+// the frame's calls of this programme move (a Seen, an Overturn…, a new big call) and on Refresh. The title of the programme's box opens it, and so does the Goals icon in the
 // chrome of a session in the programme.
 //
 // IT DRAWS NO LIST OF ITS OWN (PL11, D-7986; spec §2, D29). The Waiting on you tab links the one Waiting on you list filtered to this
@@ -42,6 +44,7 @@ import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import type { KeyboardEvent, ReactNode } from 'react';
 import { Button, cn, useNow } from '@overlord/ui';
 import type { CoordCapsView, FleetSession, RunSummary } from '../../../shared/api';
+import type { DecisionsRead } from '../../../shared/ledgers';
 import { itemPlainText } from '../../../shared/itemText';
 import {
   WAITS_ON_WORDS, programmeWaitsOn, type ItemView, type StoredSecret, type StoredSecretsAnswer, type WaitingView, type WaitsOn,
@@ -84,6 +87,11 @@ import { WorkMapTab } from './WorkMapTab';
 import { BriefDrawer, type BriefTarget } from './BriefDrawer';
 import { RunDrawer, type DrawerTicket } from './RunDrawer';
 import { liveChipsOf } from './liveChipWords';
+import { DecisionsTab, type DecisionsReadState } from './DecisionsTab';
+import { DECISIONS_WORD } from './decisionsWords';
+import { openCallsOf } from './callWords';
+import type { OverturnSend } from './OverturnSheet';
+import type { CallSeen } from './useCallActs';
 import { runFactsOf } from './workTree';
 import { planKey } from './workRead';
 import { useWorkRead } from './useWorkRead';
@@ -222,9 +230,42 @@ function WaitingCard({ slug, view, sessions, runs, unavailable }: {
   );
 }
 
-const TAB_WORD: Readonly<Record<ProgrammeTab, string>> = { work: 'Work map', runs: 'Runs & claims', waiting: 'Waiting on you' };
+/** The Decisions tab's read and acts (programme console C3); a test passes its own. */
+export interface DecisionsReaders {
+  readonly read: (slug: string) => Promise<{ readonly ok: true; readonly decisions: DecisionsRead }>;
+  readonly seen: CallSeen;
+  readonly overturn: OverturnSend;
+}
+const decisionsReaders: DecisionsReaders = {
+  read: (slug) => api.programmeDecisions(slug), seen: (id) => api.markCallSeen(id), overturn: (body) => api.correctDigest(body),
+};
 
-/** The tab list: three tabs, one selected, the arrow keys (and Home, End) moving between them and selecting as they go. */
+/** The programme's decisions, read while `open` (the Decisions tab is drawn) and again whenever `key` moves. An answer for another
+ *  programme is a failed read; a failed read is never drawn as a programme with no calls. */
+function useDecisionsRead(slug: string, key: string, open: boolean, read: DecisionsReaders['read']): DecisionsReadState {
+  const [state, setState] = useState<{ slug: string; read: DecisionsReadState }>({ slug, read: 'reading' });
+  useEffect(() => {
+    if (!open) return undefined;
+    let live = true;
+    read(slug).then(
+      (a) => { if (live) setState({ slug, read: a.ok === true && a.decisions?.program === slug && Array.isArray(a.decisions.calls) ? a.decisions : 'failed' }); },
+      () => { if (live) setState({ slug, read: 'failed' }); },
+    );
+    return () => { live = false; };
+  }, [slug, key, open, read]);
+  return state.slug === slug ? state.read : 'reading';
+}
+
+/** The key that moves when the frame's calls of this programme do: a Seen, an Overturn… or a new big call re-reads the tab. */
+function callsKey(slug: string, view: WaitingView | null): string {
+  if (view === null) return '';
+  return [...(view.calls ?? []), ...(view.callsCleared ?? [])].filter((c) => c.program === slug)
+    .map((c) => `${c.id}:${c.seenAt ?? ''}:${c.overturnedAt ?? ''}`).sort().join(',');
+}
+
+const TAB_WORD: Readonly<Record<ProgrammeTab, string>> = { work: 'Work map', runs: 'Runs & claims', waiting: 'Waiting on you', decisions: DECISIONS_WORD };
+
+/** The tab list: the tabs, one selected, the arrow keys (and Home, End) moving between them and selecting as they go. */
 function Tabs({ tab, onTab, counts, ids }: {
   tab: ProgrammeTab; onTab: (t: ProgrammeTab) => void;
   counts: Readonly<Record<ProgrammeTab, { text: string; tone: 'neutral' | 'danger' } | null>>;
@@ -265,11 +306,15 @@ function Tabs({ tab, onTab, counts, ids }: {
 /** `/programmes/<slug>`. Keyed by the slug where it is mounted, so one programme's Goals never show under another's name.
  *  `secrets` replaces the stored-secrets read, the Remove call and the step-up's injectables (a test's); `caps` the cap read;
  *  `state` the lifecycle door's call; `keyDocs` the key documents panel's read. */
-export function ProgrammeScreen({ slug, tab: routeTab = 'work', store = useFleetStore, secrets, readers, tabReaders, caps, state, keyDocs }: {
+export function ProgrammeScreen({ slug, tab: routeTab = 'work', store = useFleetStore, secrets, readers, tabReaders, caps, state, keyDocs, call = null, decisions = decisionsReaders }: {
   slug: string;
   /** The tab the URL names (`programmeTabOf`, programme console C1); `work` on the programme's own path. */
   tab?: ProgrammeTab;
   store?: FleetStore;
+  /** The call the Decisions tab's path names (`?call=<id>`, programme console C3), or null. */
+  call?: number | null;
+  /** The Decisions tab's read, Seen and Overturn…, a test's. */
+  decisions?: DecisionsReaders;
   /** The Runs section's two reads (`GET /api/programmes` and `GET /api/runs/find`), a test's. */
   readers?: ProgrammeRunsReaders;
   /** The Runs & claims tab's claims read, suite read and Break, a test's. */
@@ -354,6 +399,7 @@ export function ProgrammeScreen({ slug, tab: routeTab = 'work', store = useFleet
     waitingOf: (s) => programmeWaitingCount(view, sessions, runs, s),
     stalledOf: (s) => (runs ?? []).some((r) => r.program === s && isStuckRun(r)),
   });
+  const decisionsRead = useDecisionsRead(slug, `${callsKey(slug, view)}#${epoch}`, tab === 'decisions', decisions.read);
   const base = useId();
   const ids = (t: ProgrammeTab): { tab: string; panel: string } => ({ tab: `${base}-tab-${t}`, panel: `${base}-panel-${t}` });
   const docs = useSessionDocsDrawer();
@@ -379,6 +425,8 @@ export function ProgrammeScreen({ slug, tab: routeTab = 'work', store = useFleet
             work: null,
             runs: { text: runs === null ? NO_FRAME : String(open.length), tone: 'neutral' },
             waiting: { text: waitingCount === null ? NO_FRAME : String(waitingCount), tone: waitingTone },
+            // The big calls still to see, as the frame holds them: a call never counts as waiting, so its tone is never danger.
+            decisions: { text: view === null ? NO_FRAME : String(openCallsOf(view, slug).length), tone: 'neutral' },
           }} />
         </div>
         <div className="ph-panel" role="tabpanel" id={ids(tab).panel} aria-labelledby={ids(tab).tab} data-panel={tab}>
@@ -401,6 +449,10 @@ export function ProgrammeScreen({ slug, tab: routeTab = 'work', store = useFleet
             </RunsClaimsTab>
           )}
           {tab === 'waiting' && <WaitingCard slug={slug} view={view} sessions={sessions} runs={runs} unavailable={unavailable} />}
+          {tab === 'decisions' && (
+            <DecisionsTab slug={slug} view={view} read={decisionsRead} now={now} call={call} itemHref={itemHref}
+              onSeen={decisions.seen} onOverturn={decisions.overturn} />
+          )}
         </div>
       </div>
       <RunDrawer runId={runDrawer?.runId ?? null} ticket={runDrawer?.ticket ?? null} runs={runs} sessions={sessions} fleetFrameSeen={fleetFrameSeen}

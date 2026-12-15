@@ -4,7 +4,7 @@ import type { ProjectRow } from '../../../shared/api';
 import type { LinearLegacyRow, LinearWorkspaceShown } from '../../../shared/linear';
 import type { ProjectLinkingWire, TeamCandidateWire, TeamEvidence, TeamLinkWire } from '../../../shared/linking';
 import type { HierarchyProjectRow } from '../../../shared/plan';
-import { callPath, waitingPath } from '../lib/routes';
+import { callPath } from '../lib/routes';
 import { refusalText } from '../lib/refusalWords';
 import {
   hierarchyWriteText, inboundShortWords, inboundUnowned, inboundUnownedWords, mapWaitingWords, ownerShortWords, owningUnchosen, owningUnchosenWords, stateWords,
@@ -57,23 +57,20 @@ export const candidateLabel = (c: TeamCandidateWire): string => `Link ${c.key}`;
 /** The line under a candidate's button: the team's name, which may be long and wraps, and why it is offered. */
 export const candidateWhy = (c: TeamCandidateWire): string => `${c.name}: ${evidenceWords(c.evidence, c.key)}`;
 
-/** D-8808, D-8809: an Overlord link is a call made for the operator; the card opens that call in "Calls made for you" (a call
- *  has an address on the Waiting on you screen, `callPath`) and says how to overturn it. `call` is the link for a team link with
- *  no readable call id (an older or odd peer), which can only open the screen. */
+/** D-8808, D-8809: an Overlord link is a call made for the operator; the card opens that call (`callPath`, which forwards to the
+ *  Decisions tab of the call's programme since programme console C3) and says how to overturn it. */
 export const OVERLORD_LINK_WORDS = {
-  openCall: 'Open this call in Calls made for you',
-  call: 'See it in Calls made for you',
+  openCall: 'Open this call in its programme\'s Decisions',
   overturn: 'Change the key to overturn it.',
 } as const;
 
-/** The card's link for an Overlord link (D-8808, D-8809): the call's own address, or the list when the wire carries no readable
- *  call id (absence permits); `null` for any other link. */
+/** The card's link for an Overlord link (D-8808, D-8809): the call's own address, or null for any other link and for one whose
+ *  wire carries no readable call id (an older or odd peer): no list holds the calls but their programme's Decisions tab, and
+ *  without the id the card cannot name the call. */
 export function overlordCallLink(t: TeamLinkWire | null | undefined): { href: string; words: string } | null {
   if (t?.source !== 'overlord') return null;
   const id = t.callId as unknown;
-  return typeof id === 'number' && Number.isSafeInteger(id) && id > 0
-    ? { href: callPath(id), words: OVERLORD_LINK_WORDS.openCall }
-    : { href: waitingPath(), words: OVERLORD_LINK_WORDS.call };
+  return typeof id === 'number' && Number.isSafeInteger(id) && id > 0 ? { href: callPath(id), words: OVERLORD_LINK_WORDS.openCall } : null;
 }
 
 /** D-8808: the workspace picker's words. */

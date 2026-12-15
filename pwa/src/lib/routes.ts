@@ -52,7 +52,7 @@ export type SettingsSectionId = (typeof SETTINGS_SECTIONS)[number]['id'];
 /** A programme screen's tabs, in order (design 2026-12-15 §5.3): each is a path of its own, `/programmes/<slug>/<tab>`
  *  (`programmeTabPath`), so the selected tab is read from the URL and a reload or a link keeps it. `work` is the default, and
  *  its path is the programme's own. */
-export const PROGRAMME_TABS = ['work', 'runs', 'waiting'] as const;
+export const PROGRAMME_TABS = ['work', 'runs', 'waiting', 'decisions'] as const;
 export type ProgrammeTab = (typeof PROGRAMME_TABS)[number];
 export const isProgrammeTab = (t: string): t is ProgrammeTab => (PROGRAMME_TABS as readonly string[]).includes(t);
 
@@ -279,14 +279,21 @@ export function waitingPath(programme: string | null = null): string {
   return programme === null ? path : `${path}?${new URLSearchParams({ [PROGRAMME_FILTER_QUERY]: programme })}`;
 }
 
-/** The Waiting on you list's other query, a call (`?call=<id>`, D-8808, D-8809): a call made for the operator has no page of its
- *  own, it is a place in the list, so its address rides the list's route the way the side rail's filter does. It rides the URL, so
- *  a reload and a cold start keep it. */
+/** A call's query (`?call=<id>`, D-8808, D-8809): a call has no page of its own, it is a place in a list. Since programme console
+ *  C3 (spec 2026-12-15 §6 call 7) that list is the Decisions tab of the call's programme; the address a link carries
+ *  (`callPath`) still rides the Waiting on you route, which knows the call's programme once its list is heard and replaces itself
+ *  with `decisionsCallPath`. It rides the URL, so a reload and a cold start keep it. */
 export const CALL_QUERY = 'call';
 
-/** The one builder of a call's address: the list's path (`waitingPath`, never spelled again here) with `?call=<id>`. */
+/** The one builder of a call's address for a link that knows only the call: the list's path (`waitingPath`, never spelled again
+ *  here) with `?call=<id>`, which the Waiting on you route redirects to the call's Decisions tab. */
 export function callPath(id: number): string {
   return `${waitingPath()}?${new URLSearchParams({ [CALL_QUERY]: String(id) })}`;
+}
+
+/** A call's place on its programme's Decisions tab (programme console C3): `/programmes/<slug>/decisions?call=<id>`. */
+export function decisionsCallPath(slug: string, id: number): string {
+  return `${programmeTabPath(slug, 'decisions')}?${new URLSearchParams({ [CALL_QUERY]: String(id) })}`;
 }
 
 /** The call a `location.search`-shaped string names, or `null`: plain decimal digits, no leading zero, a positive safe integer
