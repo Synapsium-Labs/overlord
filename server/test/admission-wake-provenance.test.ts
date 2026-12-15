@@ -15,6 +15,7 @@ import { CoordStore } from '../src/coord/store.js';
 import { admissionWakeDetail, type AdmissionWaiter } from '../src/coord/admissionWake.js';
 import { queueAdmissionWake } from '../src/coord/admissionWakeTx.js';
 import { insertSystemMailTx, queueRunlessNotice, queueSystemMail } from '../src/coord/rundefsTx.js';
+import { admissionWakePass } from '../src/coord/admissionWakeLane.js';
 import { mkTmp } from './tmpHelpers.js';
 
 const PROJECT = 'demo';
@@ -329,7 +330,7 @@ describe('provenance: a failed required write withdraws the whole wake (spec sec
 });
 
 describe('provenance: neighbouring producers create no such evidence (spec section 4, "Neighbouring producers")', () => {
-  it('ordinary mail, a system mail, a run-less notice and the capacity-block-only path write no evidence', () => {
+  it('ordinary mail, a system mail and a run-less notice write no evidence', () => {
     const f = fixture();
     const w = waiterOf(f);
     f.coord.insertMail({ fromId: 'a', fromUuid: 'a', toId: 'b', runId: w.runId, kind: 'status', subject: 'ordinary', body: 'b', artifacts: [] });
@@ -337,12 +338,36 @@ describe('provenance: neighbouring producers create no such evidence (spec secti
       fromId: 'operator', toId: 'coord-a', runId: w.runId, kind: 'status', subject: 'capacity: room for run 1', body: 'same words, another producer',
     }).queued).toBe(true);
     expect(queueRunlessNotice(f.coord, { toId: 'coord-a', kind: 'status', subject: 'runless', body: 'b' }).queued).toBe(true);
-    const block = parkCapacity(f, w.runId);
-    const b = f.coord.liveBlocksOf('coord-a', 3_000).find((x) => x.id === block)!;
-    expect(f.coord.wakeBlockTx(b.id, 3_000, () => {
-      insertSystemMailTx(f.coord, null, { fromId: 'operator', toId: b.madeBy, runId: null, kind: 'status', subject: `wake: call ${b.id} (capacity)`, body: 'b' });
-    })).toBe(true);
-    expect(mailRows(f).length).toBeGreaterThanOrEqual(4);
+    expect(mailRows(f).length).toBeGreaterThanOrEqual(3);
     expect(evidence(f)).toEqual([]);
+  });
+
+  /** One REAL pass of the lane (`admissionWakePass`), over a fixture's store, as `admission-wake.test.ts` builds its own. */
+  const realPass = (f: Fixture): Promise<void> => admissionWakePass({
+    coord: f.coord, names: [], serial: async (fn) => fn(), workerFacts: async () => ({ kind: 'unmeasured' as const }),
+    hostMachine: () => ({ kind: 'unmeasured', why: 'no-reading' }), freedSlotRecent: () => [],
+    memory: { recent: [], served: new Map() }, push: () => undefined, warn: () => undefined,
+  });
+
+  it('the capacity-block-only path, driven through the real lane pass, mails the block and writes no evidence', async () => {
+    const f = fixture();
+    f.coord.setCaps({ maxConcurrentWorkers: 5 });
+    // A capacity block naming no run, in a programme with no waiter: only the lane's own block arm (`wakeBlock`) wakes it.
+    const block = parkCapacity(f, null, 'coord-a', 'prog-a', Date.now() - 60_000);
+    expect(f.coord.admissionWaiters()).toEqual([]);
+    await realPass(f);
+    expect(f.coord.callById(block)!.wokenAt).not.toBeNull();
+    expect(mailRows(f).map((m) => m.subject)).toEqual([`wake: call ${block} (capacity)`]);
+    expect(evidence(f)).toEqual([]);
+  });
+
+  it('CONTROL: the same real pass over a refused run does write its evidence row', async () => {
+    const f = fixture();
+    f.coord.setCaps({ maxConcurrentWorkers: 5 });
+    const w = waiterOf(f);
+    await realPass(f);
+    const mail = mailRows(f);
+    expect(mail.map((m) => m.subject)).toEqual([`capacity: room for run ${w.runId}`]);
+    expect(evidence(f)).toEqual([expect.objectContaining({ mailId: mail[0]!.id, runId: w.runId, program: 'prog-a' })]);
   });
 });

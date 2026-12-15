@@ -5,13 +5,14 @@
 // transaction verified. Its rows are written by `CoordStore.insertAdmissionWakeMail` and nothing else, and that method is one
 // plain INSERT: no UPDATE, no DELETE, no `OR IGNORE` or `OR REPLACE`, so a row is never moved, removed or quietly replaced and a
 // second writer of the table fails here before review. Its one caller is `admissionWakeTx.ts#queueAdmissionWake`, inside its
-// transaction (that file's own cases pin the call). The scan is `sqlStatements.ts#sqlWrites`, the one scan the writers census
+// transaction: the second describe below scans `server/src`, `agent/src` and `shared` for a call of the method from any other
+// file (the provenance cases pin that the call is made). The scan is `sqlStatements.ts#sqlWrites`, the one scan the writers census
 // (`writers-map.test.ts`) reads, so the two cannot disagree about what a write is. MAY ONLY SHRINK. KNOWN WIDTH: a statement whose
 // table name is built at run time, or split from its verb across string pieces, is not seen.
 import { describe, it, expect } from 'vitest';
-import { writeFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { ALL, rel } from './helpers.js';
+import { ALL, ccrcRoot, rel } from './helpers.js';
 import { sqlWrites } from './sqlStatements.js';
 import { mkTmp } from '../tmpHelpers.js';
 
@@ -44,5 +45,39 @@ describe('admission_wake_mail: one writer, insert-only, may only shrink', () => 
     const statements = sqlWrites(files, [TABLE]).map((w) => w.sql.replace(/\s+/g, ' ').trim());
     expect(statements).toHaveLength(1);
     expect(statements[0]).toMatch(new RegExp(`^INSERT INTO ${TABLE} \\(`));
+  });
+});
+
+const CALLER = 'server/src/coord/admissionWakeTx.ts';
+
+/** The source files that CALL `insertAdmissionWakeMail(` (a property call, so its definition and the port's quoted member name
+ *  are not calls), comment lines blanked, as `sqlStatements.ts` blanks them. Paths are repo-relative where the file is in the
+ *  tree, else as given. */
+const callersOf = (fs: readonly string[]): string[] => fs.filter((f) => {
+  const text = readFileSync(f, 'utf8').replace(/^\s*(?:\*|\/\*|\/\/).*$/gm, '');
+  return /\.insertAdmissionWakeMail\s*\(/.test(text);
+}).map((f) => rel(f)).sort();
+
+describe('admission_wake_mail: the method has one caller, the wake transaction', () => {
+  it('CONTROL: a file that calls it is named, and a definition, a comment and a quoted member name are not', () => {
+    const d = mkTmp('ccrc-admission-wake-mail-callers-');
+    const calls = path.join(d, 'calls.ts');
+    const quiet = path.join(d, 'quiet.ts');
+    writeFileSync(calls, "export const x = (coord: C): boolean => coord.insertAdmissionWakeMail(1, 2, 'p', 3);\n");
+    writeFileSync(quiet, [
+      '// coord.insertAdmissionWakeMail(1, 2, "p", 3) is named here in prose only',
+      "export type M = 'insertAdmissionWakeMail';",
+      'export class S { insertAdmissionWakeMail(a: number): boolean { return a > 0; } }',
+    ].join('\n'));
+    expect(callersOf([calls, quiet]).map((p) => path.basename(p))).toEqual(['calls.ts']);
+    // A second caller added to the tree is what the census below would refuse: the same function over the tree plus that file.
+    const tree = ALL.filter((f) => !rel(f).startsWith('pwa/'));
+    expect(callersOf([...tree, calls]).length).toBe(callersOf(tree).length + 1);
+    expect(callersOf([calls, path.join(ccrcRoot, CALLER)]).length).toBe(2);
+  });
+
+  it('the only source file under server/src, agent/src and shared that calls it is the wake transaction', () => {
+    const files = ALL.filter((f) => !rel(f).startsWith('pwa/'));
+    expect(callersOf(files)).toEqual([CALLER]);
   });
 });

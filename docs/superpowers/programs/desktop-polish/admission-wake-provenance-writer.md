@@ -78,14 +78,19 @@ Every run went through `ccrc test --`, from `server/`, in the foreground.
 - `coord-db.test.ts`: the two `toBe(175)` pins of `COORD_SCHEMA_VERSION` and `MIGRATIONS.length` moved to 176, each with one added
   `MIGRATIONS[175]` line in the existing list style. The Kit slot pin (`expect(SLOT).toBe(175)`) is unchanged.
 
-## 5. Departures from the plan and brief
+## 5. Departures from the brief (none from the plan)
 
-- **D-TBD-wake-census-scan.** The census (`single-definition/admission-wake-mail.test.ts`) reads `sqlStatements.ts#sqlWrites`,
-  the one scan, and not `writers-map.test.ts#tableWriters`. The brief named the latter, but importing a test file into another
+- **Census scan (a departure from the brief, not the plan).** The plan asks only for a writer census under
+  `server/test/single-definition/`. The census (`single-definition/admission-wake-mail.test.ts`) reads
+  `sqlStatements.ts#sqlWrites`, the one scan, and not `writers-map.test.ts#tableWriters`. The brief named the latter, but importing a test file into another
   registers all of its describes again inside the importer; `tableWriters` is a three-line wrapper over `sqlWrites`, and
   `row-revisions.test.ts` already reads the scan the same way. The writer key format is the same
   (`file#Class.method`). `writers-map.test.ts` itself was held and is untouched, so its coord.db table list does not name the new
   table; the new file is its census.
+- **A second census, a real lane case (review fix round).** The same census file also scans `server/src`, `agent/src` and `shared`
+  for a call of `insertAdmissionWakeMail(` and holds `admissionWakeTx.ts` to be the only caller (with a control case); and the
+  capacity-block-only case now drives the real lane pass (`admissionWakePass`) instead of rebuilding the lane's block wake by hand,
+  with a control case where the same pass over a refused run does write its evidence row.
 - **No `mutation-run.py`** (section 3), for the reason given there.
 - **Nothing else.** The mail helper, the delivery schema, `ports.ts` (the controller's word), `watch.ts` and
   `migration-slots.test.ts` are untouched.

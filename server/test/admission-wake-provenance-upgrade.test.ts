@@ -3,10 +3,15 @@
 // build's wake written against the newer database leaves existing evidence alone and writes none of its own, and a retry of that
 // old wake by the newer build binds nothing.
 //
-// The tree holds no older build, so this file keeps a FROZEN COPY of the base's (043630c7ff) admission-wake sequence: its
-// observation insert under the OLD predicate (idle state, still waiting, the same refusal, some claimant: no claimant or
-// programme comparison), then `insertSystemMailTx`, then the stamp. It is a copy on purpose and is never edited to follow
-// `queueAdmissionWake`; it names the new table nowhere, as the old build never knew it.
+// The tree holds no older build, so `oldBuildWake` below stands in for one. WHAT IS FROZEN: only the base's (043630c7ff)
+// observation step, kept as a copy of its SQL: the run read under the OLD predicate (idle state, still waiting, the same refusal,
+// some claimant: no claimant or programme comparison), the duplicate check, and the `run_events` insert. The copy is on purpose and
+// is never edited to follow `queueAdmissionWake`; it names the new table nowhere, as the old build never knew it. WHAT IS TODAY'S
+// LIVE CODE, REUSED: `insertSystemMailTx` (the mail, its delivery and envelope) and `CoordStore.markAdmissionWoken` (the stamp), and
+// the fixture's `openRun`, `stampAdmissionWait` and `admissionWaiters`. That is sound because the spec keeps the mail helper and the
+// delivery schema unchanged (§2), and this task changes neither the stamp nor the mail writers, so an older build's mail and stamp
+// writes are today's byte for byte; the one thing that differs between the builds, and the only thing the cases need an old build
+// for, is the observation step, which is why it alone is copied.
 import { describe, it, expect } from 'vitest';
 import { DatabaseSync } from 'node:sqlite';
 import { mkdirSync } from 'node:fs';
