@@ -7,10 +7,11 @@
 // a fixture HOME), asked for the coordinator's card and its anchor through `GET /api/sessions/:id/card`, with the box token and the
 // attribution pair. Neutral names only (this repository is public).
 //
-// THE VERDICTS. The binding hands `verdictsReadOf(watcher?.runVerdicts.all())` to `readyListFor`, but `readyStepsOf` reads no run
-// verdict: a verdict moves a ticket that holds a run from `working` to `stuck` and a planned run's ticket to `blocked`, and every such
-// ticket is already outside the ready candidates (the work map's row 14, `not-started`, is the only candidate status), so no verdict
-// changes a ready list or a progress word. That read is therefore not observable through the card, and no case here pretends it is.
+// THE VERDICTS. The binding hands `verdictsReadOf(watcher?.runVerdicts.all())` to `readyListFor`, and a verdict does change what the
+// card shows, by the work map's `runStatus`: a ticket whose run is in state `unknown` reads `state-unknown` with no verdict, and
+// `readyStepsOf` then answers the WHOLE list `unmeasured` (`ticket-state-unknown`); with a stuck verdict for that run, row 7 answers
+// `stuck` first, so the list reads. The case below seeds that verdict through the watcher the server is built over. (A verdict leaves
+// a ticket that holds a working run where it was: that ticket is outside the ready candidates either way.)
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import type { FastifyInstance } from 'fastify';
 import { unlinkSync, writeFileSync } from 'node:fs';
@@ -107,22 +108,35 @@ describe('the card\'s ready list through server.ts, over a readable registry lis
     expect(readyLine(await anchorText(app))).toBe('ready 3');
   });
 
-  // The verdicts' half of the binding is not observable (see the header): this case is the tripwire for the day `readyStepsOf`
-  // starts reading a run verdict. It seeds a stuck verdict for the standard run through the watcher the server was built over and
-  // asks that the list the card shows is the one it showed with the reader empty; a red here means a verdict now moves the list,
-  // and the binding's `verdictsReadOf(watcher?.runVerdicts.all())` needs a case that shows the difference.
-  it('a stuck verdict the watcher holds for the held ticket\'s run leaves the card\'s ready list as the empty reader left it', async () => {
+  // The watcher's verdicts reach the card through the binding (see the header). The standard run holds `ta` and is put in state
+  // `unknown`; the stuck verdict for it is seeded through the watcher the server was built over, the reader the binding reads.
+  it('the watcher\'s verdicts reach the card: a ticket whose run is `unknown` leaves the whole list unmeasured until a stuck verdict for that run is held', async () => {
     const world = await World.standard({ plan: FOUR });
     live(world);
+    // RAW SQL: no store verb moves a run to `unknown` (the state is the we-do-not-know member a store read folds an unrecognised
+    // stored state into), so the fixture sets the column the way other store suites do.
+    world.coord.db.prepare("UPDATE runs SET state = 'unknown' WHERE id = 1").run();
     const app = await serve(world, NOW());
-    const before = { card: await cardText(app), anchor: readyLine(await anchorText(app)) };
+    const UNMEASURED = 'prog-a: the ready list is unmeasured (ticket-state-unknown), so it is not an empty one';
+
+    // No verdict for the run (the reader is empty): the ticket reads `state-unknown`, so the list is unmeasured, never empty.
+    expect(world.w.runVerdicts.all().size).toBe(0);
+    const without = await cardText(app);
+    expect(without).toContain(UNMEASURED);
+    for (const l of STEP_LINES) expect(without).not.toContain(l);
+    expect(readyLine(await anchorText(app))).toBe('ready unmeasured');
+
+    // A stuck verdict for that run: row 7 answers `stuck` first, so the list reads and the ready steps are listed.
     const stuck = { reason: 'silent', cause: null, since: T0, closes: null };
     world.w.runVerdicts.replace(new Map([[1, { stuck, blockedBy: null, coordinatorGone: false } as never]]), new Map());
-    expect(world.w.runVerdicts.all().size).toBe(1);
-    const after = { card: await cardText(app), anchor: readyLine(await anchorText(app)) };
-    expect(after.anchor).toBe('ready 3');
-    for (const l of STEP_LINES) expect(after.card).toContain(l);
-    expect(after.card.split('\n').filter((l) => l.startsWith('prog-a:'))).toEqual(before.card.split('\n').filter((l) => l.startsWith('prog-a:')));
-    expect(after.anchor).toBe(before.anchor);
+    expect(world.w.runVerdicts.of(1)?.stuck).not.toBeNull();
+    const withVerdict = await cardText(app);
+    expect(withVerdict).not.toContain('is unmeasured');
+    for (const l of STEP_LINES) expect(withVerdict).toContain(l);
+    expect(readyLine(await anchorText(app))).toBe('ready 3');
+
+    // The reader emptied again (a restart): back to unmeasured.
+    world.w.runVerdicts.replace(new Map(), new Map());
+    expect(readyLine(await anchorText(app))).toBe('ready unmeasured');
   });
 });
