@@ -3,13 +3,17 @@
 // The gate's item is raised through the store's own raise write, as the outcome door raises it; the tick is the real route.
 import { describe, it, expect, afterEach } from 'vitest';
 import path from 'node:path';
-import type { FastifyInstance } from 'fastify';
+import { mkdirSync } from 'node:fs';
+import Fastify, { type FastifyInstance } from 'fastify';
+import { registerLedgerOperatorRoutes } from '../src/coord/ledgersRoutes.js';
+import { noticeSink } from '../src/notice.js';
+import { attributionIdentity } from '../src/auth/attributionIdentity.js';
 import { buildServer } from '../src/server.js';
 import { Bus } from '../src/bus.js';
 import { openCoordDb } from '../src/coord/db.js';
 import { CoordStore } from '../src/coord/store.js';
 import { approvalItemOf, gateTickKey } from '../src/flows/gatePass.js';
-import { FLOW_SCHEMA, FLOW_STEP_SUBJECT, type FlowDoc } from '../../shared/flows.js';
+import { FLOW_SCHEMA, FLOW_STEP_SUBJECT, skeletonFlowDoc, validateFlow, type FlowDoc } from '../../shared/flows.js';
 import { FLOWS_ENGINE_LANE } from '../../shared/lane-arm.js';
 import { ID_GATE_TOKEN, recorder, seedRow } from './idGateFixture.js';
 import { testDeps } from './helpers.js';
@@ -19,27 +23,32 @@ const block = (id: string, over: Partial<FlowDoc['blocks'][number]>): FlowDoc['b
   ({ id, kind: 'instruction', title: id, role: 'coordinator', outcomes: ['done'], at: { x: 0, y: 0 }, ...over });
 const gate = (id: string, outcomes: string[]): FlowDoc['blocks'][number] =>
   block(id, { kind: 'gate', role: 'operator', gate: { kind: 'approval' }, outcomes });
+// The wave skeleton (open, dispatch, verify, review, close, end) with the gates between dispatch and verify, so the whole
+// fixture, self-arrow gate included, is a flow the operator could publish (review 6027 M6; `validateFlow` answers `[]`).
+const SKELETON = skeletonFlowDoc('gate chain');
 const DOC: FlowDoc = {
-  schema: FLOW_SCHEMA, title: 'gate chain', start: 'report',
+  schema: FLOW_SCHEMA, title: 'gate chain', start: 'open-wave',
   blocks: [
-    block('report', { prompt: 'Report on {{programme.slug}}.', outcomes: ['two', 'one'] }),
+    ...SKELETON.blocks,
+    block('report', { prompt: 'Report on {{programme.slug}}.', outcomes: ['two', 'one', 'loop'] }),
     gate('gate-two', ['approved', 'changes']),
     gate('gate-one', ['go']),
     // A gate whose `again` outcome is an arrow back to itself (the validator lets a same-phase arrow through): review 6019 F1.
+    // It is reachable from `start` through the report's `loop` outcome, so the fixture is a publishable flow (review 6027 M6).
     gate('gate-loop', ['again', 'go']),
     block('after', { prompt: 'Carry on with {{programme.slug}}.' }),
-    block('verify', { kind: 'protocol', step: 'verify', outcomes: ['verified'] }),
-    block('end', { kind: 'protocol', step: 'end', outcomes: [] }),
   ],
   edges: [
+    ...SKELETON.edges.map((e) => (e.from === 'dispatch' ? { ...e, to: 'report' } : e)),
     { from: 'report', outcome: 'two', to: 'gate-two' },
     { from: 'report', outcome: 'one', to: 'gate-one' },
+    { from: 'report', outcome: 'loop', to: 'gate-loop' },
     { from: 'gate-two', outcome: 'approved', to: 'after' },
     { from: 'gate-two', outcome: 'changes', to: 'verify' },
     { from: 'gate-one', outcome: 'go', to: 'after' },
     { from: 'gate-loop', outcome: 'again', to: 'gate-loop' },
     { from: 'gate-loop', outcome: 'go', to: 'after' },
-    { from: 'after', outcome: 'done', to: 'end' },
+    { from: 'after', outcome: 'done', to: 'verify' },
   ],
 };
 
@@ -178,7 +187,7 @@ describe('the operator\'s tick on an approval gate item (Kit wave 16, Decision 2
 
   // Final review I2, ruling R11 (D-9735): the operator's answer to an approval gate is final, so the tick settles its item.
   const AS_A = { byId: 'lane-a', byUuid: 'u-lane-a' };
-  const coordMove = (r: Rig, id: number, verb: 'return' | 'confirm') =>
+  const coordMove = (r: Rig, id: number, verb: 'return' | 'confirm' | 'withdraw') =>
     r.app.inject({ method: 'POST', url: `/api/items/${id}/${verb}`, headers: { 'x-ccrc-mail-token': ID_GATE_TOKEN },
       payload: { ...AS_A, ...(verb === 'return' ? { note: 'Not yet.' } : {}) } as never });
 
@@ -219,7 +228,7 @@ describe('the operator\'s tick on an approval gate item (Kit wave 16, Decision 2
       const res = await coordMove(r, stillOpen, verb);
       expect(res.statusCode, `${verb} ${res.body}`).toBe(409);
       const detail = res.json().detail as string;
-      expect(detail).toBe(`item ${stillOpen} is an approval gate's: the operator answers it and it settles on their answer, so it cannot be ${verbed} from here (D-9735)`);
+      expect(detail).toBe(`item ${stillOpen} is an approval gate's: the operator answers it, and it settles on their answer, so it cannot be ${verbed} from here (D-9735)`);
       expect(detail).not.toContain('settled by');
     }
     expect(r.coord.itemById(stillOpen)?.state).toBe('open');
@@ -227,11 +236,45 @@ describe('the operator\'s tick on an approval gate item (Kit wave 16, Decision 2
     for (const [verb, verbed] of [['return', 'returned'], ['confirm', 'confirmed']] as const) {
       const res = await coordMove(r, id, verb);
       expect(res.json()).toMatchObject({ error: 'not-open',
-        detail: `item ${id} is an approval gate's: the operator answers it and it settles on their answer, so it cannot be ${verbed} from here (D-9735)` });
+        detail: `item ${id} is an approval gate's: the operator answered it, and it settled on their answer, so it cannot be ${verbed} from here (D-9735)` });
     }
     const plain = r.coord.raiseItem({ program: 'prog-a', runId: null, raisedBy: 'lane-a', kind: 'do', title: 'Turn on the setting', why: 'Needed.',
       how: ['Open Settings'], options: null, neededBy: 'soon', soonLabel: null, secretSlot: null }, 10);
     expect((await coordMove(r, plain, 'confirm')).json()).toMatchObject({ error: 'not-open', detail: `item ${plain} cannot be confirmed from here` });
+  });
+
+  // Kit wave 17, M1 (review 6027): the sentence follows the item's CURRENT state, re-read after the refused move.
+  describe('the refusal sentence by the gate item\'s state (M1)', () => {
+    const verbed = { return: 'returned', confirm: 'confirmed', withdraw: 'withdrawn' } as const;
+    it('on an open gate item a confirm and a return say the operator answers it, never that it was answered', async () => {
+      const r = await rig(true);
+      const id = raiseGate(r, 'gate-two');
+      for (const verb of ['confirm', 'return'] as const) {
+        const res = await coordMove(r, id, verb);
+        expect(res.statusCode, res.body).toBe(409);
+        expect(res.json().detail).toBe(`item ${id} is an approval gate's: the operator answers it, and it settles on their answer, so it cannot be ${verbed[verb]} from here (D-9735)`);
+      }
+    });
+    it('on a done gate item a confirm, a return and a withdraw say the operator answered it and it settled', async () => {
+      const r = await rig(true);
+      const id = raiseGate(r, 'gate-two');
+      expect((await tick(r, id, { answer: 'approved' })).statusCode).toBe(200);
+      for (const verb of ['confirm', 'return', 'withdraw'] as const) {
+        const res = await coordMove(r, id, verb);
+        expect(res.statusCode, res.body).toBe(409);
+        expect(res.json().detail).toBe(`item ${id} is an approval gate's: the operator answered it, and it settled on their answer, so it cannot be ${verbed[verb]} from here (D-9735)`);
+      }
+    });
+    it.each(['withdrawn', 'dismissed'] as const)('on a %s gate item the generic sentence stands', async (state) => {
+      const r = await rig(true);
+      const id = raiseGate(r, 'gate-two');
+      r.coord.db.prepare('UPDATE operator_items SET state = ? WHERE id = ?').run(state, id);
+      for (const verb of ['confirm', 'return'] as const) {
+        const res = await coordMove(r, id, verb);
+        expect(res.statusCode, res.body).toBe(409);
+        expect(res.json().detail).toBe(`item ${id} cannot be ${verbed[verb]} from here`);
+      }
+    });
   });
 
   it('a second tick with another answer is refused by the item door (not-open), never 503, and writes nothing more', async () => {
@@ -360,5 +403,71 @@ describe('the operator\'s tick on an approval gate item (Kit wave 16, Decision 2
     expect(res.statusCode, res.body).toBe(200);
     expect(n(r.coord, 'flow_outcomes')).toBe(0);
     expect(operatorMail(r.coord)).toHaveLength(1);
+  });
+
+  // Review 6027 M6: the self-arrow fixture is a flow the operator could publish, so the tests above run on a real shape.
+  it('the fixture flow, self-arrow gate included, is publishable: validateFlow answers no problem', () => {
+    expect(validateFlow(DOC)).toEqual([]);
+  });
+});
+
+// Kit wave 17, R9 (review 6027): the item a tick raises reaches the operator through the push outbox, in the tick's own
+// transaction, when the composition hands the operator routes its `itemBound`; without it the item is raised and no row is written.
+describe('the item a tick raises carries its push (R9)', () => {
+  async function bareRig(withBound: boolean): Promise<{ coord: CoordStore; tickLoop: () => Promise<number> }> {
+    const home = mkTmp('ccrc-flow-gate-tick-bare-');
+    mkdirSync(path.join(home, '.ccrc'), { recursive: true });
+    const coord = new CoordStore(openCoordDb(path.join(home, '.ccrc', 'coord.db')));
+    store = coord;
+    const a = Fastify({ logger: false });
+    registerLedgerOperatorRoutes(a, {
+      coord, bus: new Bus(), now: () => 1_790_000_000_000, presenceOf: () => 'alive', gate: () => ({ pass: true }) as never, ccrcDir: path.join(home, '.ccrc'),
+      identity: attributionIdentity({ attribute: async () => ({ ok: true }), incarnation: async () => ({ kind: 'unmeasured', reason: 'absent' }) }),
+      registerSecret: () => 'unregistered', retireSecret: () => {},
+      withAbandon: (async () => { throw new Error('no abandon hold in this rig'); }) as never, sendClose: ((reply: unknown) => reply) as never,
+      authEnabled: false, sessionAuth: () => ({ pass: true }) as never, mailToken: () => null, liveAsk: () => ({ kind: 'read', key: null }),
+      notice: noticeSink({ coord }),
+      // A silent bound row, as the outcome door's tests use: the write is real, only the push service is absent.
+      ...(withBound ? { itemBound: () => (id: number) => ({
+        prepared: { payload: { title: 'Item', body: 'b', sessionId: 'lane-a', tag: `item-${id}` }, pushId: String(id).padStart(32, '1'), service: true },
+        due: { due: 'silent' as const, why: 'viewing' as const }, viewing: true }) as never } : {}),
+    });
+    await a.ready();
+    app = a;
+    const flowId = coord.createFlow(DOC, null, 1);
+    coord.publishFlow(flowId, DOC, 2);
+    coord.setDefaultFlow(flowId);
+    coord.openRun({ program: 'prog-a', title: 'A', project: 'project-a', wave: 1, waveOf: 2, claimedBy: 'lane-a', claimedByUuid: 'u-lane-a' });
+    coord.setDefaultFlow(null);
+    coord.setLaneArm(FLOWS_ENGINE_LANE, 'live', 3);
+    // The first gate item, raised as the outcome door raises it; the tick answers `again`, which leads back to the same gate.
+    const w = coord.recordFlowEntry({ program: 'prog-a', flowId, version: 1, blockId: 'report', outcome: 'loop', nextBlock: 'gate-loop', wouldSend: 'raise',
+      byId: 'lane-a', at: 10, evidence: null, clientKey: 'k-gate-loop' },
+    { kind: 'raise', item: approvalItemOf({ doc: DOC, block: DOC.blocks.find((x) => x.id === 'gate-loop')!, flowId, version: 1, slug: 'prog-a', runId: null }) });
+    if (w.kind !== 'written') throw new Error('not raised');
+    const first = (coord.db.prepare('SELECT gateItemId AS g FROM flow_outcomes WHERE id = ?').get(w.id) as { g: number }).g;
+    return { coord, tickLoop: async () => {
+      const res = await a.inject({ method: 'POST', url: `/api/items/${first}/tick`, payload: { answer: 'again' } as never });
+      expect(res.statusCode, res.body).toBe(200);
+      return first;
+    } };
+  }
+  const outboxRows = (c: CoordStore) => c.db.prepare("SELECT sourceKind, sourceId, state FROM push_outbox WHERE sourceKind = 'item' ORDER BY id").all();
+
+  it('with an itemBound, a tick into another approval gate raises a fresh item and the push outbox holds its row', async () => {
+    const r = await bareRig(true);
+    const first = await r.tickLoop();
+    const fresh = (r.coord.db.prepare('SELECT gateItemId AS g FROM flow_outcomes WHERE clientKey = ?').get(gateTickKey(first)) as { g: number }).g;
+    expect(fresh).not.toBe(first);
+    expect(outboxRows(r.coord)).toEqual([{ sourceKind: 'item', sourceId: fresh, state: 'silent' }]);
+  });
+
+  it('without an itemBound the item is raised and no outbox row is written (today\'s behaviour)', async () => {
+    const r = await bareRig(false);
+    const first = await r.tickLoop();
+    const fresh = (r.coord.db.prepare('SELECT gateItemId AS g FROM flow_outcomes WHERE clientKey = ?').get(gateTickKey(first)) as { g: number }).g;
+    expect(fresh).not.toBe(first);
+    expect(r.coord.flowGateOfItem(fresh)).toEqual({ ok: true, value: expect.objectContaining({ blockId: 'gate-loop' }) });
+    expect(outboxRows(r.coord)).toEqual([]);
   });
 });

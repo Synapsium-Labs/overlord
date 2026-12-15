@@ -4722,8 +4722,12 @@ export class CoordStore {
     return flows.recordFlowEntry(this.db, this, row, entry,
       bound && ((itemId) => { outbox.reachInTx(this.db, 'item', itemId, bound(itemId), row.at); }));
   }
-  /** `recordFlowEntry` inside a transaction the caller holds (the tick door's pass, Kit wave 16); throws when none is open. */
-  recordFlowEntryInTx(row: flows.FlowEntryRow, entry: flows.FlowEntryWriteInput): flows.FlowEntryWrite { return flows.recordFlowEntryInTx(this.db, this, row, entry); }
+  /** `recordFlowEntry` inside a transaction the caller holds (the tick door's pass, Kit wave 16); throws when none is open. A raised
+   *  item reaches the operator through the push outbox in that same transaction, as `recordFlowEntry`'s does (Kit wave 17, R9). */
+  recordFlowEntryInTx(row: flows.FlowEntryRow, entry: flows.FlowEntryWriteInput, bound?: outbox.BoundOf): flows.FlowEntryWrite {
+    return flows.recordFlowEntryInTx(this.db, this, row, entry,
+      bound && ((itemId) => { outbox.reachInTx(this.db, 'item', itemId, bound(itemId), row.at); }));
+  }
   /** An item's `settle` (ccrc, open or checking to done) inside a transaction the caller holds, through the item move's one writer
    *  (`ledgersStore.ts#settleItemCheckedInTx`): the tick door settles an approval gate's item in the tick's own transaction (D-9735). */
   settleItemCheckedInTx(id: number, note: string, now: number): ReturnType<typeof ledgers.settleItemCheckedInTx> { return ledgers.settleItemCheckedInTx(this.db, id, note, now); }

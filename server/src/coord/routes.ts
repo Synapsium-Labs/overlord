@@ -156,6 +156,8 @@ import { approvalOperatorArm } from './approvalParkDoor.js';
 import type { AccountGate } from '../accounts/gate.js';
 import { APPROVAL_RULED_GRACE_MS } from '../askwindow.js';
 import { itemBoundOf, outboxSettledOf } from '../pushSender.js';
+import type { RaiseItemInput } from './ledgersStore.js';
+import type { BoundOf } from './pushOutboxStore.js';
 import { registerLedgerCoordinatorRoutes } from './ledgersRoutes.js';
 import { registerTestboxFramesRoute } from '../testboxFramesRoutes.js';
 import { registerReviewRoundsRoute } from './reviewRoundsRoute.js';
@@ -610,6 +612,9 @@ export interface CoordRoutesHandle {
    *  run onto the worker (which runs inside it too) is either finished first or starts after the stop, never between
    *  the read and the act. No `closeRun` is reachable through it. */
   serial<T>(fn: () => Promise<T>): Promise<T>;
+  /** The bound push write of an approval gate's raised item, built once (`itemBoundOf`, event `reach`): the outcome door's raise
+   *  and the operator's tick, which raises the next gate's item, share it (Kit wave 17, R9). */
+  itemBound(item: RaiseItemInput): BoundOf;
 }
 
 /**
@@ -5366,6 +5371,9 @@ export function registerCoordRoutes(
   registerRequestRoutes(app, { coord: deps.coord, requireMailToken, requireAttribution, masker: deps.masker ?? SHAPE_ONLY_MASKER, ask: deps.decisions?.ask, now: () => Date.now() });
   // What a programme says is left (Overlord W2 remaining work A): its handler lives in `programmeRemainingRoute.ts`.
   registerProgrammeRemainingRoute(app, { coord: deps.coord, requireMailToken, requireAttribution, now: () => Date.now(), build: deps.build?.version ?? null });
+  // R6/R9: a raised approval item reaches the operator as the coordinator's raise does (the push outbox, in the raise's transaction).
+  // Built once: the outcome door and, through the handle, the operator's tick share it.
+  const itemBound = (item: RaiseItemInput): BoundOf => itemBoundOf(deps, item, 'reach');
   // A coordinator's flow outcome, recorded in shadow (Flows wave 3b): its handler lives in `flows/outcomeRoute.ts`.
   registerFlowOutcomeRoute(app, { coord: deps.coord, requireMailToken, requireAttribution, now: () => Date.now(),
     prefixFor: kickoffPrefixFor,
@@ -5378,13 +5386,12 @@ export function registerCoordRoutes(
         ? { kind: 'found', pr: sessionPrOf(read.record, watcher?.currentPrStates()) }
         : { kind: read.kind });
     },
-    // R6: a raised approval item reaches the operator as the coordinator's raise does (the push outbox, in the raise's transaction).
-    itemBound: (item) => itemBoundOf(deps, item, 'reach') });
+    itemBound });
 
   // D-8125: the coordinator's review-cap door; its handler lives in `reviewRoundsRoute.ts`.
   registerReviewRoundsRoute(app, {
     coord: deps.coord, requireMailToken, requireAttribution, coordMutex, notice,
   });
 
-  return { withAbandon, withSweepAbandon, serial: (fn) => coordMutex.run(fn) };
+  return { withAbandon, withSweepAbandon, serial: (fn) => coordMutex.run(fn), itemBound };
 }

@@ -3347,6 +3347,8 @@ export async function buildServer(deps: Deps, bus = new Bus(), watcher?: FleetWa
     coord: deps.coord, bus, now: () => Date.now(), presenceOf, gate: accountGate, identity, ccrcDir: deps.cfg.ccrcDir,
     // The operator's act on an end-request item runs the abandon arm in the same hold the abandon route uses (D-8076).
     withAbandon: coordRoutes.withAbandon, sendClose: sendCloseOutcome,
+    // R9: the item a tick's gate pass raises carries its push, through the one builder the outcome door uses.
+    itemBound: coordRoutes.itemBound,
     authEnabled: deps.cfg.authEnabled, sessionAuth, mailToken: () => deps.mailToken ?? null,
     // Overlord wave 311: a switch item's act records the Shadow lanes change in the feed, as the lane-arm door does.
     notice,

@@ -444,6 +444,19 @@ describe('POST flow-outcome into an approval gate (Kit wave 16, Decision 2)', ()
     expect(items(r.coord)).toHaveLength(1);
   });
 
+  it('a keyed report held `open-item <id>`, sent again with the same key, answers repeat with the same held words and one row', async () => {
+    const r = await bare(true);
+    await say(r.app, { key: 'k1' });
+    const [item] = items(r.coord);
+    const held = await say(r.app, { key: 'k2' });
+    expect(held.json()).toMatchObject({ ok: true, entered: `held open-item ${item!.id}` });
+    const again = await say(r.app, { key: 'k2' });
+    expect(again.statusCode, again.body).toBe(200);
+    expect(again.json()).toMatchObject({ ok: true, repeat: true, id: held.json().id, entered: `held open-item ${item!.id}` });
+    expect(r.coord.db.prepare("SELECT COUNT(*) AS n FROM flow_outcomes WHERE clientKey = 'k2'").get()).toEqual({ n: 1 });
+    expect(items(r.coord)).toHaveLength(1);
+  });
+
   it('a Live report with no key is a 400 and writes nothing', async () => {
     const r = await bare(true);
     const res = await say(r.app, {});

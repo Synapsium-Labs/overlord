@@ -38,7 +38,7 @@ import {
   type CoordinatorPresence, type GoalsRead, type ItemAction, type ItemKind, type ItemView, type LaneArmItemAction, type NeededBy, type SecretRemoveAnswer,
   type StoredSecret, type StoredSecretsAnswer, type WaitingView,
 } from '../../../shared/ledgers.js';
-import { GATE_ITEM_SETTLED_NOTE, decideGatePass, gateTickKey } from '../flows/gatePass.js';
+import { GATE_ITEM_SETTLED_NOTE, decideGatePass, gateItemNotOpenDetail, gateTickKey } from '../flows/gatePass.js';
 import { decideEntry, engineAfterSettling, entryWriteOf } from '../flows/entry.js';
 import { readEngine } from '../flows/engineRead.js';
 import { wouldSendOf } from '../flows/outcome.js';
@@ -49,7 +49,7 @@ import { classMixOf, classToStore, readStatedClass, readStatedEffect } from './a
 import type { CoordStore, ItemEventRow, ItemRow, SessionRebind } from './store.js';
 import type { IncarnationRead, RegistryUuidRead, TickRebindVerdict } from './incarnationRebindPolicy.js';
 import { isDegradedRenewalItem } from '../continuity/renewalFeed.js';
-import { operatorWasShown } from './ledgersStore.js';
+import { operatorWasShown, type RaiseItemInput } from './ledgersStore.js';
 import { laneArmRowViewOf } from './laneArm.js';
 import { sendLaneArmRefusal, writeLaneArm } from './laneArmAnswer.js';
 import {
@@ -85,7 +85,7 @@ import {
   removeOperatorSecret, programmeChainKey, sweepOperatorSecretTemps, writeOperatorSecret, type OperatorSecretMeta, type OperatorSecretState,
   type RegisterSecret,
 } from './ledgersSecrets.js';
-import type { BoundRowRef } from './pushOutboxStore.js';
+import type { BoundOf, BoundRowRef } from './pushOutboxStore.js';
 import { WAITING_URL } from '../pushOutbox.js';
 import { itemBoundOf, type OutboxView } from '../pushSender.js';
 import type { OtherLane } from './otherLanes.js';
@@ -527,10 +527,13 @@ export function registerLedgerCoordinatorRoutes(app: FastifyInstance, deps: Ledg
     if (!res.ok) {
       const verbed = act === 'return' ? 'returned' : act === 'confirm' ? 'confirmed' : 'withdrawn';
       // A flow gate's item is the operator's to answer and settles on their answer (D-9735), so a confirm or return finds it
-      // not open whether it was already answered (done) or not yet (open). The detail says that, true of both (review 6019 A2).
+      // not open whether it was already answered (done) or not yet (open). The sentence follows the item's state as it stands
+      // after the refused move (`gatePass.ts#gateItemNotOpenDetail`, review 6027 M1); a state it has none for gets the generic one.
       const gate = res.why === 'not-open' ? coord.flowGateOfItem(item.id) : null;
       if (gate !== null && gate.ok && gate.value !== null) {
-        return refuseRoute(reply, res.why, { detail: `item ${item.id} is an approval gate's: the operator answers it and it settles on their answer, so it cannot be ${verbed} from here (D-9735)` });
+        const now = coord.itemById(item.id);
+        const detail = now === null ? null : gateItemNotOpenDetail(now.state, item.id, verbed);
+        if (detail !== null) return refuseRoute(reply, res.why, { detail });
       }
       return refuseRoute(reply, res.why, { detail: `item ${item.id} cannot be ${verbed} from here` });
     }
@@ -764,6 +767,10 @@ export interface LedgerOperatorDeps {
   /** The caller identity port (Overlord W1 gates A, Q17): the ratify door's gate actor at `operator` strength, and the rank
    *  door's console arm (signed in, no device, or dark). */
   identity: Pick<CallerIdentity, 'operator' | 'console'>;
+  /** The item bound write a tick's gate pass hands to the store when it raises the NEXT approval gate's item, so that item
+   *  carries its push as the outcome door's raise does (Kit wave 17, R9). It is the composition's one builder
+   *  (`CoordRoutesHandle.itemBound`). Absent (a narrow test), the raised item writes no outbox row. */
+  itemBound?: ((item: RaiseItemInput) => BoundOf) | undefined;
   /** Where the operator-secret slots live (`cfg.ccrcDir`, `coord/ledgersSecrets.ts`). */
   ccrcDir: string;
   /** The egress masker's one registration of a server-held secret (`SecretMasker.ingestSecret`), `beside` the lane's rows when
@@ -895,13 +902,14 @@ export function registerLedgerOperatorRoutes(app: FastifyInstance, deps: LedgerO
    * the mail ready to queue, or the refusal (its word and detail), which each door sends in its own words.
    */
   type TickPlan = { ok: true; coordinator: string; mail: { subject: string; body: string } } | { ok: false; why: RouteRefusal; detail: string };
-  const tickPlan = (coord: CoordStore, item: ItemRow, answer: string | null): TickPlan => {
+  type GateRead = ReturnType<CoordStore['flowGateOfItem']>;
+  /** `gateRead` is the tick's ONE read of the item's gate (`flowGateOfItem`), handed on to `gatePassOf` too (review 6027 M8). */
+  const tickPlan = (coord: CoordStore, item: ItemRow, answer: string | null, gateRead: GateRead): TickPlan => {
     const row = coord.programmeLifecycleRow(item.program);
     if (row === null || isEnded(row.state)) return { ok: false, why: LEDGER_ROUTE_REFUSALS.programmeEnded, detail: PROGRAMME_ENDED_SENTENCE };
     const coordinator = row.coordinator;
     if (coordinator === null) return { ok: false, why: 'no-coordinator', detail: NO_COORDINATOR_SENTENCE };
     // An approval gate's item gets the gate form of the body (D-9735); an unreadable gate read is the pass's refusal to make (`gatePassOf`).
-    const gateRead = coord.flowGateOfItem(item.id);
     const mail = tickMail(item, answer, gateRead.ok && gateRead.value !== null);
     if (!mail.ok) {
       return { ok: false, why: LEDGER_ROUTE_REFUSALS.tooLarge, detail: `the mail to the coordinator would be ${mail.bytes} bytes, past the ${mail.limit} byte cap` };
@@ -931,8 +939,7 @@ export function registerLedgerOperatorRoutes(app: FastifyInstance, deps: LedgerO
    *  Synchronous, like the tick. Null: the item is no flow's gate item (the tick is as it ever was). `refuse` is the tick's refusal
    *  (nothing written); `write` is the closure `tickWithMail` runs inside the tick's own transaction. */
   type GatePass = { kind: 'none' } | { kind: 'refuse'; why: RouteRefusal; detail: string } | { kind: 'write'; flow: (item: ItemRow) => void };
-  const gatePassOf = (coord: CoordStore, id: number, answer: string | null, coordinator: string, now: number): GatePass => {
-    const gateRead = coord.flowGateOfItem(id);
+  const gatePassOf = (coord: CoordStore, id: number, answer: string | null, coordinator: string, now: number, gateRead: GateRead): GatePass => {
     if (!gateRead.ok) return { kind: 'refuse', why: 'unavailable', detail: gateRead.detail };
     const g = gateRead.value;
     if (g === null) return { kind: 'none' };
@@ -958,7 +965,8 @@ export function registerLedgerOperatorRoutes(app: FastifyInstance, deps: LedgerO
     const entry = entryWriteOf(decided);
     const row: FlowEntryRow = { program: g.program, flowId: g.flowId, version: g.version, blockId: g.blockId, outcome: pass.outcome, nextBlock: pass.next,
       wouldSend: wouldSendOf(doc, pass.next, { 'programme.slug': g.program }), byId: 'operator', at: now, evidence: null, clientKey: gateTickKey(id) };
-    // A raise reached from a tick carries no push reach: the operator's deps hold no outbox, and the raised item reaches the console's list.
+    // A raise reached from a tick carries its push, as the outcome door's does: the composition's `itemBound` writes the item's
+    // outbox row in the tick's own transaction (review 6027 R9). Without one (a narrow test) the item reaches the console's list only.
     return { kind: 'write', flow: () => {
       // D-9735 (ruling R11): the operator's answer to an approval gate is final, so its item settles in the tick's own transaction,
       // through the item move's one writer. It is never `checking` for a coordinator to confirm or return. The settle comes BEFORE
@@ -967,7 +975,7 @@ export function registerLedgerOperatorRoutes(app: FastifyInstance, deps: LedgerO
       // mail already tells the coordinator, so the settle sends none (`moveItemInTx` queues no mail).
       const settled = coord.settleItemCheckedInTx(id, GATE_ITEM_SETTLED_NOTE, now);
       if (!settled.ok) throw new Error(`item ${id} could not be settled after its gate passed (${settled.why})`);
-      const w = coord.recordFlowEntryInTx(row, entry);
+      const w = coord.recordFlowEntryInTx(row, entry, entry.kind === 'raise' ? deps.itemBound?.(entry.item) : undefined);
       // A key naming another report rolls the whole tick back (the throw), never a tick with no gate row.
       if (w.kind === 'conflict') throw new Error(w.detail);
     } };
@@ -1259,11 +1267,13 @@ export function registerLedgerOperatorRoutes(app: FastifyInstance, deps: LedgerO
       answer = text(given, ANSWER_MAX);
       if (answer === null) return bad(reply, `a ${item.kind} item needs an answer of 1 to ${ANSWER_MAX} characters`);
     }
-    const plan = tickPlan(coord, item, answer);
+    // The tick's one read of the item's gate: the mail's wording and the gate pass both take it (review 6027 M8).
+    const gateRead = coord.flowGateOfItem(id);
+    const plan = tickPlan(coord, item, answer, gateRead);
     if (!plan.ok) return refuseRoute(reply, plan.why, { detail: plan.detail });
     const now = deps.now();
     // Kit wave 16 (Decision 2): an approval gate's item passes its gate in the tick's own transaction. Decided before any write.
-    const pass = gatePassOf(coord, id, answer, plan.coordinator, now);
+    const pass = gatePassOf(coord, id, answer, plan.coordinator, now, gateRead);
     if (pass.kind === 'refuse') return refuseRoute(reply, pass.why, { detail: pass.detail });
     let res: ReturnType<typeof tickNow>;
     try { res = tickNow(coord, id, answer, plan, now, renewal, pass.kind === 'write' ? pass.flow : undefined); } catch (err) {
@@ -1581,7 +1591,7 @@ export function registerLedgerOperatorRoutes(app: FastifyInstance, deps: LedgerO
       const value = typeof body === 'object' && body !== null && !Array.isArray(body) ? (body as Body)['value'] : undefined;
       if (!isSecretValue(value)) return bad(reply, `the value is 1 to ${SECRET_VALUE_MAX} characters`);
       if (!isOneLine(value)) return refuseRoute(reply, LEDGER_ROUTE_REFUSALS.secretNotOneLine, { detail: 'a secret is one line: it holds no line break' });
-      const before = tickPlan(coord, item, secretAnswer({ setAt: deps.now(), tail: secretTailOf(value) }));
+      const before = tickPlan(coord, item, secretAnswer({ setAt: deps.now(), tail: secretTailOf(value) }), coord.flowGateOfItem(item.id));
       if (!before.ok) return refuseRoute(reply, before.why, { detail: before.detail });
       const setAt = deps.now();
       let meta: OperatorSecretMeta;
@@ -1601,7 +1611,7 @@ export function registerLedgerOperatorRoutes(app: FastifyInstance, deps: LedgerO
         const answer = secretAnswer({ setAt: meta.setAt, tail: meta.tail });
         const fresh = coord.itemById(id);
         if (fresh === null) return storedNotTicked(reply, id);
-        const plan = tickPlan(coord, fresh, answer);
+        const plan = tickPlan(coord, fresh, answer, coord.flowGateOfItem(id));
         if (!plan.ok) return storedNotTicked(reply, id);
         const res = tickNow(coord, id, answer, plan, setAt);
         if (!res.ok) return storedNotTicked(reply, id);

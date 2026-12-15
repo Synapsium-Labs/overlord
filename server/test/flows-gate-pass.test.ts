@@ -3,7 +3,7 @@
 import { describe, expect, it } from 'vitest';
 import { ANSWER_NOTE_JOIN, ITEM_OPTIONS_MAX, ITEM_TITLE_MAX, answerChoiceOf, recommendationOf } from '../../shared/ledgers.js';
 import type { FlowBlock, FlowDoc } from '../../shared/flows.js';
-import { approvalItemOf, decideGatePass, gateTickKey } from '../src/flows/gatePass.js';
+import { approvalItemOf, decideGatePass, gateItemNotOpenDetail, gateTickKey } from '../src/flows/gatePass.js';
 import { decideEntry, type FlowEntryInput } from '../src/flows/entry.js';
 import { decideOutcome, wouldSendOf } from '../src/flows/outcome.js';
 
@@ -20,6 +20,26 @@ const docOf = (outcomes: string[]): FlowDoc => ({
 });
 const args = (d: FlowDoc, runId: number | null = 12) =>
   ({ doc: d, block: d.blocks[0]!, flowId: 7, version: 3, slug: 'prog-a', runId });
+
+// Kit wave 17, M1 (review 6027): the sentence a coordinator's refused confirm, return or withdraw gets is decided by the
+// item's CURRENT state, so "the operator answered it" is never said of an item still open.
+describe('gateItemNotOpenDetail (M1)', () => {
+  it('an open gate item: the operator answers it, and it settles on their answer', () => {
+    expect(gateItemNotOpenDetail('open', 4, 'confirmed')).toBe(
+      "item 4 is an approval gate's: the operator answers it, and it settles on their answer, so it cannot be confirmed from here (D-9735)");
+  });
+  it('a done gate item: the operator answered it, and it settled on their answer', () => {
+    expect(gateItemNotOpenDetail('done', 4, 'withdrawn')).toBe(
+      "item 4 is an approval gate's: the operator answered it, and it settled on their answer, so it cannot be withdrawn from here (D-9735)");
+  });
+  it('a withdrawn and a dismissed item have no gate sentence: the door sends its generic one', () => {
+    expect(gateItemNotOpenDetail('withdrawn', 4, 'returned')).toBeNull();
+    expect(gateItemNotOpenDetail('dismissed', 4, 'returned')).toBeNull();
+  });
+  it('a checking item has none either', () => {
+    expect(gateItemNotOpenDetail('checking', 4, 'returned')).toBeNull();
+  });
+});
 
 describe('approvalItemOf (Decision 2)', () => {
   it('two outcomes: a decide item with the outcomes as options, O8, a recommendation, no action', () => {
