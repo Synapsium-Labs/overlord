@@ -146,7 +146,7 @@ export type Measured<T> = { readonly kind: 'read'; readonly value: T } | { reado
 /** The plan, work-map and hold half of the facts (spec §3.1 to §3.4, §3.7): what `readyStepsOf` reads, and what the card (R1)
  *  and the wake's facts (M2) gather through U0's `workMapFactsOf`. `plan` is the plan view and the work map the lane's reader
  *  built from it (`unmeasured` with a reason when either could not be read, or there is no plan store). `blockedTickets` are
- *  the tickets a live block names (U4-1: `coordinator_calls.ticketKey`, read by the lane through `coordCalls.ts#blockScopeOf`). `state` is the stored `programs.state`; `unknown` is doubt. */
+ *  the tickets a live block names (U4-1: `coordinator_calls.ticketKey`, read by the lane through `unattended.ts#blockScopeOf`). `state` is the stored `programs.state`; `unknown` is doubt. */
 export type TicketFacts = {
   program: string;
   pause: 'set' | 'clear' | 'unmeasured';  // the fleet's `$REG/coordinator-paused`

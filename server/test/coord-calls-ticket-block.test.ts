@@ -1,8 +1,8 @@
 // A block that names a ticket (coordinator unattended work, plan `docs/superpowers/plans/2026-12-12-coordinator-unattended-work.md`
 // Task U4-1; spec 2026-12-12 §3.3 second bullet, §4.1, Table 5, §12.2). The parser's rules and `blockScopeOf` are pure and run
 // without a database. The door (through the route), the store (the `block-ticket` plan act in the call's own transaction), the
-// move reading and the lane's facts need `coordinator_calls.ticketKey` (migration 177), which lives in held files: those cases
-// are written and wait for it. Neutral names only (prog-a, lane-a, t1).
+// move reading and the lane's facts open a coord.db with `coordinator_calls.ticketKey` (schema entry 178). Neutral names
+// only (prog-a, lane-a, t1).
 import { describe, it, expect, afterEach } from 'vitest';
 import path from 'node:path';
 import type { FastifyInstance } from 'fastify';
@@ -78,7 +78,7 @@ describe('blockScopeOf', () => {
   });
 });
 
-// ── from here on a coord.db is opened: these wait for migration 177 (held schema.ts) ─────────────────────────────────────
+// ── from here on a coord.db is opened, with `coordinator_calls.ticketKey` (schema entry 178) ─────────────────────────────────────
 
 const epic = { key: 'e1', project: 'project-a', waves: [1], ordinal: 0, title: 'e1', summary: 's' };
 const tk = (program: string, key: string) => ({
@@ -170,6 +170,13 @@ describe('the lane reads a ticket block as that ticket alone', () => {
     coord.markBlockWoken(rec.id, NOW + 5);
     expect(blockScopeOf(coord.liveProgrammeBlocksOf('prog-a', NOW + 10))).toEqual({ programme: false, tickets: new Set() });
     expect(facts(NOW + 10).blockedTickets.size).toBe(0);
+  });
+  it('a block read that throws leaves the plan unmeasured, named by the read, and no ticket deferred', () => {
+    const coord = fresh();
+    const failing = Object.create(coord, { liveProgrammeBlocksOf: { value: () => { throw new Error('boom'); } } }) as CoordStore;
+    const f = ticketFactsOf(planStorePort(coord.db), failing, 'prog-a', NOW, new Map() as never, 'clear', 'active', () => undefined);
+    expect(f.plan).toEqual({ kind: 'unmeasured', why: 'liveProgrammeBlocksOf' });
+    expect(f.blockedTickets.size).toBe(0);
   });
 });
 

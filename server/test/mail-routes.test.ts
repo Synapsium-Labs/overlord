@@ -692,10 +692,15 @@ describe('the rejection table is total, in both directions', () => {
   });
 
   // The plan act record's words (coordinator unattended work M1-3, review 5906 F11): admitted only in the act store and its writers' files (the plan store,
-  // and the call record's store for a `block-ticket` act). The same word quoted in any other coordination file (a refusal code, say) needs a guard of its own.
-  const PLAN_ACT_FILES = ['planActStore.ts', 'planStore.ts', 'coordCallsStore.ts'];
+  // and, for the one word `block-ticket` alone, the call record's store `coordCallsStore.ts`, which names it). The same word quoted in any other coordination
+  // file (a refusal code, say), and every other move word quoted in `coordCallsStore.ts`, needs a guard of its own.
+  const PLAN_ACT_FILES = ['planActStore.ts', 'planStore.ts'];
+  const BLOCK_TICKET_ACT_FILES = [...PLAN_ACT_FILES, 'coordCallsStore.ts'];
   const isPlanMoveWordHere = (tok: string, elsewhere: string): boolean =>
     (PLAN_MOVE_KINDS as readonly string[]).includes(tok) && !elsewhere.includes(`'${tok}'`);
+  /** The text a plan move word must not be quoted in: for `block-ticket` the files less the call record's store, for every other word less the two plan files only. */
+  const planActElsewhere = (tok: string, outsidePlanActs: string, outsideBlockTicketActs: string): string =>
+    tok === 'block-ticket' ? outsideBlockTicketActs : outsidePlanActs;
 
   it('CONTROL (review 5906 F11): a plan move word is admitted only while no other coordination file quotes it', () => {
     expect(isPlanMoveWordHere('ticket-done', "export const x = 'not-this-word';")).toBe(true);
@@ -703,7 +708,12 @@ describe('the rejection table is total, in both directions', () => {
     expect(isPlanMoveWordHere('run-opened', '// run-opened, unquoted')).toBe(true);
     expect(isPlanMoveWordHere('mail-nudge', '')).toBe(false);
     const self = readFileSync(fileURLToPath(import.meta.url), 'utf8');
-    expect(self).toContain('|| isPlanMoveWordHere(tok, outsidePlanActs)');
+    expect(self).toContain('|| isPlanMoveWordHere(tok, planActElsewhere(tok, outsidePlanActs, outsideBlockTicketActs))');
+    // Only `block-ticket` is admitted in the call record's store: another move word quoted there is still quoted "elsewhere".
+    const outsideBoth = "export const x = 'not-this-word';";
+    const calls = "const k = 'ticket-done';";
+    expect(isPlanMoveWordHere('ticket-done', planActElsewhere('ticket-done', outsideBoth + calls, outsideBoth))).toBe(false);
+    expect(isPlanMoveWordHere('block-ticket', planActElsewhere('block-ticket', outsideBoth + "const k = 'block-ticket';", outsideBoth))).toBe(true);
     expect(self.includes('...PLAN_MOVE' + '_KINDS')).toBe(false);
   });
 
@@ -1061,6 +1071,7 @@ describe('the rejection table is total, in both directions', () => {
     const outsideIssuers = outsideIdentityHome('schema.ts');
     const outsideResearch = outsideIdentityHome(...RESEARCH_FILES);
     const outsidePlanActs = outsideIdentityHome(...PLAN_ACT_FILES);
+    const outsideBlockTicketActs = outsideIdentityHome(...BLOCK_TICKET_ACT_FILES);
     for (const m of sources().matchAll(/'([a-z]+(?:-[a-z]+)+)'/g)) {
       const tok = m[1]!;
       if (NOT_CODES.has(tok)) continue;
@@ -1564,7 +1575,7 @@ describe('the rejection table is total, in both directions', () => {
         // `firstMoveSince` reads beside them, derived from `coord/planActStore.ts`'s maps. A row fact, not a refusal. Admitted
         // only while no coordination file but the act store and its writers' file (`planStore.ts`, which names the kind each
         // writer records) quotes the word (review 5906 F11).
-        || isPlanMoveWordHere(tok, outsidePlanActs)
+        || isPlanMoveWordHere(tok, planActElsewhere(tok, outsidePlanActs, outsideBlockTicketActs))
         // THE START LANE AND THE START CONSENT (auto-start PR 1, §3.2.1): `coord/overlordAutoStart.ts` names its verdict's own
         // kinds (`'not-ticked'`, `'mark-spent'`) and `coord/overlordConsent.ts` its door's act (`'try-again'`) as literals. Each
         // picks a step, never a `refused` or `reject.code`. The start lane's guard also admits the words of why a create failed
