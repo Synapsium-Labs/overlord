@@ -222,10 +222,11 @@ test file:
 | M7: the box source's no-store arm removed | Red: 1 case |
 | M8 (F5): `treatAsPublic`'s direction set to `fixed('ordinary')` | Red: the census arm |
 
-- **The two survivors.** Today every rule the `docs` and `linear-egress` profiles run also matches a key, or a segment,
-  inside the dotted path: none starts at the string's start or refuses a dot beside a secret. So the whole-path scan finds
-  what each arm finds. Both arms stay, as the ruling words them ("each key", "segment by segment"), for a rule that
-  would.
+- **The two survivors.** They survived because no test held the one shape the arms are live for, not because the arms
+  are dead (corrected after review 5961's F7). `url-userinfo`'s lookbehind refuses a dot before a URL, so a userinfo that
+  starts with `@` (`https://@…@host`) is counted in a key or a segment alone and not in the dotted path. Over about six
+  thousand generated key shapes the reviewer found no other divergence. Both arms stay; S2 adds that shape's three inputs
+  (a key, a change's path and a dotted key) as tests, which red with the arms removed.
 - **Round 1's unknown-key case.** A secret-holding unknown key and change path now answer `secret-shape`, not
   `unknown-key`, as F1 rules; the path is masked as before.
 - **F8's signature.** Two existing `boxSourceOf` calls in `settings-route.test.ts` pass a store stub; their assertions are
@@ -238,7 +239,8 @@ test file:
   - F12: D-9665 names the Linear slots' stand-in key, which the wave adding a real slot reader removes;
   - F18: D-9666 states that `sized` exports `{"set": false}` while the box CLI prints "set".
 - **Ruled as plan text:**
-  - F3: G25 and S7's writer: a pasted `null` or `"auto"` over a set other than `{pools: [], untagged: true}` plans "Do it
+  - F3 (its "Do it there" half struck by the coordinator after review 5961's F5, call 5496: a pasted `null` returns the
+    set to its derived value, and a widening confirms): G25 and S7's writer: a pasted `null` or `"auto"` over a set other than `{pools: [], untagged: true}` plans "Do it
     there", and the revision cannot see `untagged`;
   - F4: S7 claims the catalogue and S2's `direction.ts`, and Table 4's caption names S7's one edit.
 - **No action:** F20.
@@ -294,7 +296,8 @@ row is not drawn. Its four views (two skins at 390 and 1280) failed, and the fil
     userinfo, reaches the document guarded only by the answer hook;
   - F14 (the masker's owner): shapes neither `docs` nor `linear-egress` refuses, among them a PGP private key block, a
     lowercase PEM header, a scheme-less `user:pw@host`, `password: …`, an AWS secret key, an upper-cased `SK-ANT-` or
-    `GHP_`, and a token with a zero-width character inside. `docs` is not widened. The reviewer's suggestion for S6: give
+    `GHP_`, and a token with a zero-width character inside. `docs` is not widened. The reviewer's suggestion, for the wave
+    that adds the box address readers (D-9665 names no wave of this plan for them; corrected after review 5961's F11): give
     `boxes.<node>.address`, `publicName` and `proxyBind` a host-name kind in place of free text, which refuses userinfo
     with no redactor;
   - F15's mechanical arm (S2): a single-definition arm that `holdsSecret` and `maskedPath` call only `redactCount`, and

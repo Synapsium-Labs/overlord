@@ -5721,6 +5721,19 @@ export const MIGRATIONS: readonly string[] = [
   `,
 
   // ── 177: user_version 176 -> 177 ──────────────────────────────────────────
+  // D-9772: the coordinator-kickoff read in `CoordStore.runHealth` (`KICKOFF_PENDING_SQL`), which every `run(id)` of a
+  // claimed run makes, filters run-less operator mail by subject. Its only usable index was `mail_by_run`, so it walked every
+  // run-less mail row each call: measured 46 ms a call on one fleet's database (11,738 run-less rows), and hundreds of calls
+  // a tick held the server's event loop for seconds. This partial index serves the read's subject and sender: 0.1 ms on a
+  // copy of the same rows. ONE PARTIAL INDEX, no column: an older build opening a file at this `user_version` takes `db.ts`
+  // rule 3 and plans as before. The slot is POSITIONAL (main may be ahead); whoever lands later renumbers; RE-MEASURE before
+  // merge (it must print 176 before this entry is counted):
+  //     git show origin/main:server/src/coord/schema.ts | grep -c '^  // ── [0-9]*: user_version'
+  `
+  CREATE INDEX mail_runless_by_subject ON mail (subject, fromId) WHERE runId IS NULL;
+  `,
+
+  // ── 178: user_version 177 -> 178 ──────────────────────────────────────────
   // Admission wake provenance (Task 6n, spec `docs/superpowers/specs/2026-12-13-admission-wake-provenance-design.md` §2): the
   // evidence of which run a NEW admission-wake notice verified. One row a notice, keyed by the MAIL row's id (the primary key makes
   // one row per mail a mechanism), naming the verified run, its programme and the observation row of that wake's episode.
@@ -5728,8 +5741,9 @@ export const MIGRATIONS: readonly string[] = [
   // transaction alone. A missing row means "no verified binding from this writer", never "another producer": mail an older build
   // writes has none. No seed row, no CHECK: a word a newer build writes must not stop an older one opening the file. ONE NEW TABLE:
   // an older build opening a file at this `user_version` takes `db.ts` rule 3 and never names it. The slot is POSITIONAL (main may be
-  // ahead): slot 175 was Kit wave 16's and 176 the start scope record's (M2-3), so this entry moved up twice; whoever lands later
-  // renumbers; RE-MEASURE before merge (it must print 176 before this entry is counted):
+  // ahead): slot 175 was Kit wave 16's, 176 the start scope record's (M2-3) and 177 the kickoff read's index (D-9772), so this
+  // entry moved up three times; whoever lands later renumbers; RE-MEASURE before merge (it must print 177 before this entry is
+  // counted):
   //     git show origin/main:server/src/coord/schema.ts | grep -c '^  // ── [0-9]*: user_version'
   `
   CREATE TABLE admission_wake_mail (mailId INTEGER PRIMARY KEY REFERENCES mail(id), runId INTEGER NOT NULL REFERENCES runs(id), program TEXT NOT NULL, eventId INTEGER NOT NULL);

@@ -181,8 +181,10 @@ import {
 import { deliveryStandingAnswerOf, deliveryViewsOf } from '../../../shared/deliveryLane.js';
 import type { DeliveryStandingAnswer } from '../../../shared/deliveryResult.js';
 import { framesStandingReadOf, type FramesStandingAnswer } from '../../../shared/framesStanding.js';
-import { CLAUDE_ROLL_TARGETS, CLAUDE_ROLL_TARGETS_DEFAULT, isClaudeRollTargets, isClaudeVersion, type ClaudeRollTargets } from '../../../shared/claudeVersion.js';
+import { CLAUDE_ROLL_TARGETS, CLAUDE_ROLL_TARGETS_DEFAULT, isClaudeVersion, type ClaudeRollTargets } from '../../../shared/claudeVersion.js';
 import { rollTargetsOf } from './rollTarget.js';
+import { decideRollTargets } from './rollIdleDecide.js';
+import { applyRollTargets } from './rollIdleAct.js';
 import { plainAutoMemoryOf } from '../continuity/profileFor.js';
 import { coordinatorAdvisorOf } from '../continuity/advisorPolicy.js';
 import { markOperatorPrompt } from '../continuity/promptHandoffs.js';
@@ -3440,20 +3442,14 @@ export function registerCoordRoutes(
     return reply.code(200).send({ ok: true, ...rollIdleView(deps.coord) });
   });
 
+  // Settings S2 (Task 2): the decider is `rollIdleDecide.ts` (L1) and the act `rollIdleAct.ts` (L4), shared with the settings
+  // writer, so the door and Apply write the row with one rule.
   app.post('/api/coord/roll-idle', async (req, reply) => {
     if (!deps.coord) return notConfigured(reply);
-    const body = req.body as { targets?: unknown } | null | undefined;
-    const targets = body !== null && typeof body === 'object' ? body.targets : undefined;
-    if (!isClaudeRollTargets(targets)) {
-      return refuseRoute(reply, 'bad-request', { detail: `targets must be one of ${CLAUDE_ROLL_TARGETS.join(', ')}` });
-    }
-    const w = deps.coord.setRollTargets(targets, Date.now());
-    const before = rollTargetsOf(w.before);
-    if (before !== targets && deps.notifyLog) {
-      const actor = deps.cfg.authEnabled ? deviceActor(sessionAuth(req).device) : 'flag-off';
-      notice({ kind: 'coord', sessionId: '', title: 'roll idle sessions changed', body: `roll idle sessions: ${before ?? 'unreadable'} -> ${targets}; by ${actor}`, runId: null },
-        'record-only', { degraded: 'roll idle sessions written, feed archive degraded' });
-    }
+    const d = decideRollTargets(req.body);
+    if (!d.ok) return refuseRoute(reply, d.word, { detail: d.detail });
+    const actor = deps.cfg.authEnabled ? deviceActor(sessionAuth(req).device) : 'flag-off';
+    applyRollTargets({ coord: deps.coord, notice: deps.notifyLog ? notice : undefined, now: () => Date.now() }, d.next, actor);
     return reply.code(200).send({ ok: true, ...rollIdleView(deps.coord) });
   });
 
