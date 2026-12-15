@@ -1,5 +1,6 @@
 import { CALL_CLASSES, CALL_WAKES, type CallView, type CallWake, type CallWakeCondition, type CoordCallClass } from '../../../shared/api.js';
 import type { DiskLevel } from '../../../shared/disk.js';
+import { isPlanKey } from '../../../shared/plan.js';
 import { MAIL_DISABLED_MARKER, STALL_WATCH_DISABLED_MARKER } from '../../../shared/switches.js';
 import { redactCommand } from './redact.js';
 import { CARD_TEXT_PREFACE, UNTRUSTED_CAP_BYTES, untrustedBlock } from './untrusted.js';
@@ -36,9 +37,12 @@ export interface NewCall {
   why: string;
   reversible: boolean;
   wakeOn: CallWake | null;
+  /** The one ticket of the programme's plan a block names (unattended work U4-1): that ticket alone waits while the block
+   *  lives. Optional, so older literals stay valid; `undefined` reads as null everywhere. Only a block carries one. */
+  ticketKey?: string | null;
 }
 
-/** A stored call: `NewCall` plus the columns the store writes. */
+/** A stored call: `NewCall` plus the columns the store writes. The row reader always sets `ticketKey` (a string or null). */
 export interface CallRow extends NewCall {
   id: number;
   program: string;
@@ -68,6 +72,18 @@ export function blockExpiresAt(wake: CallWake, at: number): number {
 /** P4: a block that still holds its thread: not woken, not yet expired. */
 export const isLiveBlock = (row: CallRow, now: number): boolean =>
   row.class === 'block' && row.wokenAt === null && row.expiresAt !== null && row.expiresAt > now;
+
+/** What a set of live blocks holds (unattended work U4-1, spec §3.3): `programme` when some block names no ticket (it
+ *  suspends every episode), `tickets` the keys the others name (each defers its own ticket and nothing else). */
+export function blockScopeOf(rows: readonly Pick<CallRow, 'ticketKey'>[]): { programme: boolean; tickets: ReadonlySet<string> } {
+  const tickets = new Set<string>();
+  let programme = false;
+  for (const r of rows) {
+    if (r.ticketKey === null || r.ticketKey === undefined) programme = true;
+    else tickets.add(r.ticketKey);
+  }
+  return { programme, tickets };
+}
 
 /** What `blockWakeDue` answers: tell the coordinator, end the block quietly, or wait. */
 export const BLOCK_WAKE_VERDICTS = ['wake-mail', 'wake-quiet', 'none'] as const;
@@ -213,6 +229,14 @@ export function callBodyOf(raw: unknown, now: number): { ok: true; call: NewCall
     runId = raw.runId;
   }
 
+  let ticketKey: string | null = null;
+  if (raw.ticket !== undefined) {
+    if (callClass !== 'block') return refuse('ticket belongs to a block call only');
+    if (!isPlanKey(raw.ticket)) return refuse('ticket must be a plan ticket key (letters, digits, _ and -)');
+    if (runId !== null) return refuse('a block names a run or a ticket, not both');
+    ticketKey = raw.ticket;
+  }
+
   if (callClass === 'block') {
     if (raw.question !== undefined) return refuse('a block call takes no question');
     if (raw.options !== undefined) return refuse('a block call takes no options');
@@ -224,7 +248,7 @@ export function callBodyOf(raw: unknown, now: number): { ok: true; call: NewCall
       const when = Number(wake.slice(5));
       if (when <= now || when > now + BLOCK_TIME_WAKE_MAX_MS) return refuse('a time wakeOn must be in the future and at most 7 days out');
     }
-    return { ok: true, call: { class: callClass, runId, question: null, options: null, chosen, why, reversible: raw.reversible, wakeOn: wake } };
+    return { ok: true, call: { class: callClass, runId, question: null, options: null, chosen, why, reversible: raw.reversible, wakeOn: wake, ...(ticketKey === null ? {} : { ticketKey }) } };
   }
 
   if (raw.wakeOn !== undefined) return refuse('wakeOn belongs to a block call only');
