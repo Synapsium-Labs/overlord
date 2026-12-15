@@ -61,7 +61,14 @@ typecheck over `server/src` and over the tests' tsconfig are both clean.
 
 ## 5. Departures
 
-None from the brief.
+- **D-TBD-decoded-unterminated-line.** The plan's step asks only that the decoded fallback hold its offset at the end of
+  the last whole line. Holding it while still parsing the unterminated last line would deliver that line twice, once in
+  the backlog and once from the tailer once its newline lands, so the decoded fallback also stops parsing it (for events
+  and for helper facts), the record rule the byte path already keeps by the coordinator's ruling on run 3609. A partial
+  JSON line parses to no event on `main` either, so what a reader sees changes only for a last line that is complete
+  JSON lacking just its newline: it is shown when its newline lands rather than at the open. No page and no
+  continuation is involved: the decoded fallback answers no older binding.
+- The stale "one optional field" words stood in a test title as well as in the comment the plan names; both say two.
 
 ## 6. Left as it is
 
