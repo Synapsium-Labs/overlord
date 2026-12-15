@@ -5719,6 +5719,19 @@ export const MIGRATIONS: readonly string[] = [
     noCurrentPhase INTEGER NOT NULL, readyRead TEXT, scopeReadAt INTEGER NOT NULL, PRIMARY KEY (session, program, startKind, at));
   CREATE INDEX coord_start_scopes_at ON coord_start_scopes (session, program, at);
   `,
+
+  // ── 177: user_version 176 -> 177 ──────────────────────────────────────────
+  // D-9772: the coordinator-kickoff read in `CoordStore.runHealth` (`KICKOFF_PENDING_SQL`), which every `run(id)` of a
+  // claimed run makes, filters run-less operator mail by subject. Its only usable index was `mail_by_run`, so it walked every
+  // run-less mail row each call: measured 46 ms a call on one fleet's database (11,738 run-less rows), and hundreds of calls
+  // a tick held the server's event loop for seconds. This partial index serves the read's subject and sender: 0.1 ms on a
+  // copy of the same rows. ONE PARTIAL INDEX, no column: an older build opening a file at this `user_version` takes `db.ts`
+  // rule 3 and plans as before. The slot is POSITIONAL (main may be ahead); whoever lands later renumbers; RE-MEASURE before
+  // merge (it must print 176 before this entry is counted):
+  //     git show origin/main:server/src/coord/schema.ts | grep -c '^  // ── [0-9]*: user_version'
+  `
+  CREATE INDEX mail_runless_by_subject ON mail (subject, fromId) WHERE runId IS NULL;
+  `,
 ];
 
 /** The version this build writes. `MIGRATIONS.length` and nothing else: a

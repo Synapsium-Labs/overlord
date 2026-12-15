@@ -76,6 +76,7 @@ describe('autoStartRowRead over migration 156 (Task 7)', () => {
     const first = openCoordDb(file);
     // Undo newest first, so the reopen replays 156 through 176. Undo 176's start scope record (M2-3), then 175's gate item
     // link (Kit wave 16).
+    first.exec('DROP INDEX mail_runless_by_subject'); // 177, the coordinator-kickoff read's index (D-9772)
     first.exec('DROP TABLE coord_start_scopes');
     first.exec('DROP INDEX flow_outcomes_gate_item; ALTER TABLE flow_outcomes DROP COLUMN gateItemId;');
     // Then 174's three tables (coordinator unattended work U1-5; its

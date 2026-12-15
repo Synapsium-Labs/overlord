@@ -2119,6 +2119,18 @@ export const IN_PLACE_EVENT = 'in-place';
  * read, which is exactly what makes "an older build ignores unknown columns"
  * (spec:78-81) true rather than aspirational.
  */
+
+/** `runHealth`'s coordinator-kickoff read: the oldest outstanding (or abandoned) kickoff mail to each of `n` coordinators.
+ *  Named so its plan is pinned (`coord-kickoff-index.test.ts`): it must search `mail_runless_by_subject` (D-9772), never
+ *  walk every run-less mail row, because every `run(id)` of a claimed run makes it. */
+export const KICKOFF_PENDING_SQL = (n: number): string =>
+  'SELECT d.toId AS toId, MIN(m.at) AS since ' +
+  'FROM mail_deliveries d JOIN mail m ON m.id = d.mailId ' +
+  'LEFT JOIN runs rr ON rr.id = m.runId ' +
+  "WHERE m.fromId = 'operator' AND m.runId IS NULL AND m.subject = ? " +
+  `AND d.toId IN (${placeholders(n)}) ` +
+  `AND ${OUTSTANDING_OR_ABANDONED_SQL} GROUP BY d.toId`;
+
 export class CoordStore {
   /** Landing order wave 5f: null open; `replay` closed until `replayLandingJournal` proves the history; `restart` closed for good. */
   private landingFence: 'replay' | 'restart' | null;
@@ -2877,7 +2889,7 @@ export class CoordStore {
    *     `RunSummary.unreadMail` — the badge the MailStrip renders — exactly
    *     where it was. Measured by "the re-queue leaves the wave unread badge
    *     alone" in `coord-store.test.ts`.
-   *   `runHealth`'s coordinator-kickoff-wedge query — unreachable: it is
+   *   `runHealth`'s coordinator-kickoff-wedge query (`KICKOFF_PENDING_SQL`, named for its index, D-9772) — unreachable: it is
    *     `m.runId IS NULL`-scoped, and every row this method inserts belongs to a
    *     mail that survived an INNER join on `m.runId`. (The hand-typed version
    *     put this query in `healthFor`, which only CALLS `runHealth`.)
@@ -6681,14 +6693,7 @@ export class CoordStore {
     //     drawing the corpse's wedge.
     if (coordIds.length > 0) {
       const since = new Map<string, number>();
-      for (const row of this.db.prepare(
-        'SELECT d.toId AS toId, MIN(m.at) AS since ' +
-        'FROM mail_deliveries d JOIN mail m ON m.id = d.mailId ' +
-        'LEFT JOIN runs rr ON rr.id = m.runId ' +
-        "WHERE m.fromId = 'operator' AND m.runId IS NULL AND m.subject = ? " +
-        `AND d.toId IN (${placeholders(coordIds.length)}) ` +
-        `AND ${OUTSTANDING_OR_ABANDONED_SQL} GROUP BY d.toId`,
-      ).all(PROGRAM_KICKOFF_SUBJECT, ...coordIds) as unknown as
+      for (const row of this.db.prepare(KICKOFF_PENDING_SQL(coordIds.length)).all(PROGRAM_KICKOFF_SUBJECT, ...coordIds) as unknown as
         { toId: string; since: number }[]) {
         since.set(row.toId, row.since);
       }
