@@ -118,9 +118,9 @@ function families(head: string, cls: string, n: number): Record<string, string> 
     spacesEnd: head + ' '.repeat(n),
     tabsQuote: head + ' \t'.repeat(n / 2) + '"',
     lineBreaks: head + ' \r\n'.repeat(n / 3),
-    nbsp: head + ' '.repeat(n) + "'",
-    lineSeparators: head + ' '.repeat(n) + "'",
-    ideographic: head + '　'.repeat(n),
+    nbsp: head + '\u00a0'.repeat(n) + "'",
+    lineSeparators: head + '\u2028'.repeat(n) + "'",
+    ideographic: head + '\u3000'.repeat(n),
     valueThenSpaces: head + cls + ' '.repeat(n) + "'",
     valueThenTabs: head + cls + ' \t'.repeat(n / 2) + '\n',
     // The head repeated many times on one line, each repeat failing (or, for the last, matching).
@@ -213,7 +213,7 @@ describe('the header rule at 32 KiB', () => {
     spaces: 'X-Api-Key:' + ' '.repeat(SIZE) + "'",
     tabs: 'Authorization:' + ' \t'.repeat(SIZE / 2) + '"',
     spacesToEnd: 'Cookie:' + ' '.repeat(SIZE),
-    nbsp: 'Private-Token:' + ' '.repeat(SIZE) + "'",
+    nbsp: 'Private-Token:' + '\u00a0'.repeat(SIZE) + "'",
   };
   it.each(Object.keys(shapes))('a header name, a colon and a long %s run: each profile answers in under 250 ms', (k) => {
     for (const profile of ['egress', 'linear-egress'] as const) {

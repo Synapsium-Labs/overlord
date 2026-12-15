@@ -25,12 +25,12 @@ const HEADER_ROWS: readonly (readonly [string, string, number])[] = [
   ['X-Api-Key:   ', 'X-Api-Key:   ', 0],
   ['X-Api-Key:\n\n  value', 'X-Api-Key:\n\n  [REDACTED]', 1],
   ['X-Api-Key:\n\n  "value"', 'X-Api-Key:\n\n  "value"', 0],
-  ['X-Api-Key:  v', 'X-Api-Key:  [REDACTED]', 1],
-  ['X-Api-Key: v  ', 'X-Api-Key: [REDACTED]  ', 1],
+  ['X-Api-Key:\u00a0\u00a0v', 'X-Api-Key:\u00a0\u00a0[REDACTED]', 1],
+  ['X-Api-Key: v\u00a0\u00a0', 'X-Api-Key: [REDACTED]\u00a0\u00a0', 1],
   ['X-Api-Key: a\tb\t\t"rest', 'X-Api-Key: [REDACTED]\t\t"rest', 1],
-  ['X-Api-Key: a b', 'X-Api-Key: [REDACTED]', 1],
-  ['X-Api-Key: a ', 'X-Api-Key: [REDACTED] ', 1],
-  ['X-Api-Key: a﻿', 'X-Api-Key: [REDACTED]﻿', 1],
+  ['X-Api-Key: a\u2028b', 'X-Api-Key: [REDACTED]', 1],
+  ['X-Api-Key: a\u2028', 'X-Api-Key: [REDACTED]\u2028', 1],
+  ['X-Api-Key: a\ufeff', 'X-Api-Key: [REDACTED]\ufeff', 1],
   ['Private-Token: t1 X-Api-Key: t2', 'Private-Token: [REDACTED]', 1],
   ['Private-Token: t1\nX-Api-Key: t2', 'Private-Token: [REDACTED]\nX-Api-Key: [REDACTED]', 2],
   ['Private-Token:\'t1\' X-Api-Key: t2', 'Private-Token:\'t1\' X-Api-Key: [REDACTED]', 1],
