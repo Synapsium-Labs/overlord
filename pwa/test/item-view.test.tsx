@@ -69,6 +69,25 @@ describe('the item view', () => {
     await waitFor(() => expect(second.onTick).toHaveBeenCalledWith(`changes${ANSWER_NOTE_JOIN}Mind the docs.`));
   });
 
+  // Review 6019 A3: the tick on an approval gate's item takes one of its outcomes (a refused answer is 400 `answer one of: ...`),
+  // so the console offers no "Your own answer" there. The server says which items are a gate's by `approvalGate`.
+  it('an approval gate\'s decide item offers its outcomes and no "Your own answer"; the tap still sends the outcome', async () => {
+    const { onTick } = show(itemView({ kind: 'decide', options: ['approved', 'changes'], approvalGate: true }));
+    expect(screen.getAllByRole('radio').map((r) => (r as HTMLInputElement).labels?.[0]?.textContent)).toEqual(['approved', 'changes']);
+    expect(screen.queryByRole('radio', { name: 'Your own answer' })).toBeNull();
+    expect(screen.queryByRole('textbox', { name: /your own answer/i })).toBeNull();
+    // The optional note to the coordinator stays: it rides after the outcome, which the gate reads before the join.
+    expect(screen.getByRole('textbox', { name: /note to the coordinator/i })).toBeTruthy();
+    fireEvent.click(screen.getByRole('radio', { name: 'changes' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Mark done' }));
+    await waitFor(() => expect(onTick).toHaveBeenCalledWith('changes'));
+  });
+
+  it('an ordinary decide item, and one from a server that sends no `approvalGate`, keep "Your own answer"', () => {
+    show(itemView({ kind: 'decide', options: ['Library first', 'Keep the order'] }));
+    expect(screen.getByRole('radio', { name: 'Your own answer' })).toBeTruthy();
+  });
+
   it('the Decide panel posts the chosen option', async () => {
     const { onTick } = show(itemView({ kind: 'decide', options: ['Library first', 'Keep the order'] }));
     const done = screen.getByRole('button', { name: 'Mark done' }) as HTMLButtonElement;

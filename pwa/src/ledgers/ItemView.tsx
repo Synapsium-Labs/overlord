@@ -44,7 +44,7 @@ import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { Button, PROSE, QuickConfirm, RadioFieldset, TextInput, TextLink, cn } from '@overlord/ui';
 import {
-  ANSWER_MAX, ANSWER_NOTE_JOIN, SECRET_VALUE_MAX, WAITS_ON_WORDS, isSecretValue, recommendationOf, type ItemView as ItemWire, type SecretRemoveAnswer,
+  ANSWER_MAX, ANSWER_NOTE_JOIN, SECRET_VALUE_MAX, WAITS_ON_WORDS, isApprovalGateItem, isSecretValue, recommendationOf, type ItemView as ItemWire, type SecretRemoveAnswer,
   type SecretSaveAnswer, type SecretUnmasked, SECRET_TAIL_MIN,
 } from '../../../shared/ledgers';
 import type { AuthStatus, FleetSession, RunSummary } from '../../../shared/api';
@@ -474,6 +474,9 @@ function Panel({ item, programmeLive, onTick, onDismiss, saveSecret = saveItemSe
 
   const options = item.options ?? [];
   const decide = item.kind === 'decide';
+  // An approval gate's item takes its outcomes only (the server's tick refuses any other text), so no own answer is offered.
+  // The one reader of the field; an older server sends none and the item draws as before.
+  const gateItem = isApprovalGateItem(item);
   // The one reader of the two fields: an item raised before the rule, or from a server before it, has none and draws as before.
   const rec = recommendationOf(item);
   const whyId = useId();
@@ -535,7 +538,7 @@ function Panel({ item, programmeLive, onTick, onDismiss, saveSecret = saveItemSe
                          {...(rec === null ? {} : { describedBy: whyId })}
                          options={[
                            ...options.map((o, i) => ({ value: `o${i}`, label: <OptionText text={o} recommended={rec?.index === i} /> })),
-                           { value: OWN, label: OWN_WORD },
+                           ...(gateItem ? [] : [{ value: OWN, label: OWN_WORD }]),
                          ]}
                          value={pick} onPick={setPick} />
           {pick === OWN && <Field label={OWN_WORD} value={own} onChange={setOwn} maxLength={ANSWER_MAX - noteCost} />}

@@ -336,6 +336,22 @@ describe('the operator\'s tick on an approval gate item (Kit wave 16, Decision 2
     expect(r.coord.itemById(b)?.state).toBe('done');
   });
 
+  // Review 6019 A3: the console offers no "Your own answer" on a gate's item, so the item's view says it is one (additive, absent on
+  // every other item), set from the one gate read (`flowGateOfItem`) by the one builder of an item's view.
+  it('an approval gate\'s item view carries approvalGate: true; an ordinary item\'s carries no such key', async () => {
+    const r = await rig(true);
+    const id = raiseGate(r, 'gate-two');
+    const plain = r.coord.raiseItem({ program: 'prog-a', runId: null, raisedBy: 'lane-a', kind: 'decide', title: 'Pick one', why: 'Needed.',
+      how: ['Choose'], options: ['x', 'y'], neededBy: 'soon', soonLabel: null, secretSlot: null, recommended: 0, recommendedWhy: 'Because.' }, 10);
+    const view = async (item: number) => (await r.app.inject({ method: 'GET', url: `/api/items/${item}` })).json().item as Record<string, unknown>;
+    expect(await view(id)).toMatchObject({ id, kind: 'decide', approvalGate: true });
+    expect(await view(plain)).not.toHaveProperty('approvalGate');
+    // The waiting list is built by the same builder.
+    const waiting = (await r.app.inject({ method: 'GET', url: '/api/waiting' })).json().waiting.items as { id: number; approvalGate?: true }[];
+    expect(waiting.find((i) => i.id === id)?.approvalGate).toBe(true);
+    expect(waiting.find((i) => i.id === plain)).not.toHaveProperty('approvalGate');
+  });
+
   it('an ordinary item\'s tick is unchanged: no outcome row', async () => {
     const r = await rig(true);
     const id = r.coord.raiseItem({ program: 'prog-a', runId: null, raisedBy: 'lane-a', kind: 'do', title: 'Turn on the setting', why: 'Needed.',

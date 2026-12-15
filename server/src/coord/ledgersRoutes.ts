@@ -180,7 +180,12 @@ export function viewOfItem(
     });
   }
   const secret = row.kind === 'secret' && row.secretSlot !== null ? secretOf(row.program, row.secretSlot) : null;
-  const view = itemViewOf(row, coord.itemHistory(row.id), stale, secret);
+  const plain = itemViewOf(row, coord.itemHistory(row.id), stale, secret);
+  // An approval gate's item says so (Kit wave 16, review 6019 A3), so the console offers no own answer on it. It is set from the
+  // one gate read (`flowGateOfItem`), here, in the one builder. A failed read leaves the field absent: "not stated", which the
+  // console draws as before (the tick's refusal is the backstop).
+  const gate = coord.flowGateOfItem(row.id);
+  const view: ItemView = gate.ok && gate.value !== null ? { ...plain, approvalGate: true } : plain;
   if (marks === 'none') return view;
   const answerMarks = itemMarksView(row, now, marksOfRow(marks, row.id));
   return answerMarks === undefined ? view : { ...view, answerMarks };

@@ -391,8 +391,17 @@ export interface ItemView {
    *  `pick-option` with the stated class `none`, or `unknown` for a word this build cannot read. ABSENT when none was stated,
    *  for an item raised before the column, and from a server before it. Nothing in the console draws it yet. */
   effect?: ItemEffect | 'unknown';
+  /** Kit wave 16 (review 6019 A3): `true` on an approval gate's item, the one the flows engine raised for an outcome that led into
+   *  the gate. The operator's tick on it takes one of its `options` (a one-outcome gate takes any note) and refuses any other
+   *  text 400 `answer one of: ...`, so the console offers no "Your own answer" there. ABSENT on every other item, from a server
+   *  from before it and when the server could not read the gate link (a failed read is never a gate): the console then draws
+   *  the item as before, and the tick's refusal is the backstop. A reader goes through `isApprovalGateItem`, never the field. */
+  approvalGate?: true;
   history: { at: number; act: ItemAct | 'raise' | 'block' | 'unblock'; note: string | null; actor?: ItemActor }[];
 }
+
+/** The one reader of `ItemView.approvalGate` (Kit wave 16, review 6019 A3): whether the console offers an own answer. */
+export const isApprovalGateItem = (item: Pick<ItemView, 'approvalGate'>): boolean => item.approvalGate === true;
 
 /** What a goals version rests on (Overlord W1, portfolio B; spec §3.8), stored as `ratifiedBy` on the pin and on each
  *  modification. It records the SOURCE only; whether that source ratifies is `goalRatification`'s, decided at every read.
