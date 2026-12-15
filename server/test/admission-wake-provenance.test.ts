@@ -69,7 +69,7 @@ const deliveryRows = (f: Fixture): DeliveryRow[] => f.coord.db.prepare(
 ).all() as unknown as DeliveryRow[];
 const wokenAt = (f: Fixture, runId: number): number | null =>
   (f.coord.db.prepare('SELECT admissionWokenAt AS w FROM runs WHERE id = ?').get(runId) as { w: number | null }).w;
-const events = (f: Fixture, runId: number): string[] => f.coord.runEvents(runId).map((e) => e.detail);
+const events = (f: Fixture, runId: number): string[] => f.coord.runEvents(runId).flatMap((e) => (e.detail === null ? [] : [e.detail]));
 const eventRows = (f: Fixture): number => (f.coord.db.prepare('SELECT count(*) AS c FROM run_events').get() as { c: number }).c;
 
 interface EvidenceRow { mailId: number; runId: number; program: string; eventId: number }
