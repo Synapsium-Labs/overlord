@@ -14,7 +14,7 @@ interface Item { kind: 'agent' | 'workflow'; id: string }
 interface View { count: string | null; notes: string[]; main: Item[]; finished: Item[]; cutNote: string; foldLabel: string }
 interface Input {
   workflows: WorkflowView[]; workflowsUnreadable: boolean; agents: AgentHelperView[];
-  agentsUnmeasured: HelpersUnmeasured | null; readEvery: { refreshed: number; of: number } | null;
+  agentsUnmeasured: HelpersUnmeasured | null; readEvery: { refreshed: number; of: number } | null; sessionEffort?: string | null;
 }
 const helpersView = (i: Partial<Input>): View | null => (words as unknown as { helpersView(i: Input): View | null }).helpersView({
   workflows: [], workflowsUnreadable: false, agents: [], agentsUnmeasured: null, readEvery: null, ...i,
@@ -185,5 +185,20 @@ describe('review 3014 F13: absence draws nothing, never a "none"', () => {
       const text = [v!.count ?? '', ...v!.notes].join(' ');
       expect(text).not.toMatch(/\bnone\b|no helpers|\b0 /);
     }
+  });
+});
+
+describe('D-9781: a helper whose meta names no effort inherits the session\'s, and says so', () => {
+  const effortOf = (v: View | null): unknown => ((v!.main[0] as unknown as { agent: AgentHelperView }).agent.effort);
+  it('with the session\'s level known, the row names it', () => {
+    expect(effortOf(helpersView({ agents: [agent('a1', { effort: null, effortInherited: true })], sessionEffort: 'xhigh' }))).toBe('inherits xhigh');
+  });
+  it('without it, the row still says inherits, never nothing', () => {
+    expect(effortOf(helpersView({ agents: [agent('a1', { effort: null, effortInherited: true })] }))).toBe('inherits the session\'s effort');
+    expect(effortOf(helpersView({ agents: [agent('a1', { effort: null, effortInherited: true })], sessionEffort: null }))).toBe('inherits the session\'s effort');
+  });
+  it('a measured effort stands, and an unmeasured one with no inherit mark stays left out', () => {
+    expect(effortOf(helpersView({ agents: [agent('a1')], sessionEffort: 'xhigh' }))).toBe('high');
+    expect(effortOf(helpersView({ agents: [agent('a1', { effort: null })], sessionEffort: 'xhigh' }))).toBeNull();
   });
 });

@@ -427,6 +427,8 @@ describe('route --apply (routing spec §5.3 live change; slice 1 keystrokes D-28
     // starting position and the Rights count from that known origin. Both numbers are the
     // measurement; neither is a constant this driver may pick.
     h.sh(`_reg_set ${ID} routeapplied "class=opus effort=auto"`);
+    // The row starts at ANOTHER stop: a row already at the level is recorded with no key at all (D-9781).
+    pane(BOTTOM(STOPS.find((s) => s !== level)));
     after('s', ACK_EFFORT(level));
     h.sh(`${TMUX_STUB} cmd_route --session ${ID} --set effort=${level} --apply`);
     expect(keys().filter((k) => k === 'Left')).toHaveLength(7);
@@ -448,6 +450,7 @@ describe('route --apply (routing spec §5.3 live change; slice 1 keystrokes D-28
     expect(keys()).toEqual([]);
 
     h.sh(`_reg_set ${ID} routeapplied "class=opus effort=auto"`);
+    pane(BOTTOM('low'));   // not the wanted xhigh: a row already showing it is recorded with no key (D-9781)
     // `|| :` — the applier answers 1 when something is still pending, which is the point here.
     h.sh(`${TMUX_STUB} ROUTE_EFFORT_STOPS="low medium"; _route_apply_now ${ID} || :`);
     expect(h.reg(ID, 'routeskip')).toMatch(/^\d+ no-slider-stop$/);
@@ -513,6 +516,121 @@ describe('route --apply (routing spec §5.3 live change; slice 1 keystrokes D-28
 // D-8631 — a live effort change on a Codex lane types the RENDERED level (`_route_effort_shown`: `ultracode` -> `xhigh`),
 // so ultracode mode is never switched on there by a keystroke, and the stamp keeps the record's own word, so the next
 // tick finds nothing pending.
+// D-9781: Claude Code 2.1.347 no longer prints `Set effort level to <level> (this session only)`, and on one
+// fleet 13 live effort changes confirmed none while a pane's status line read the wanted level. The status line
+// is now a witness of its own: a row already at the level is recorded with no keystroke, and a row that MOVED to
+// the level under this act confirms it without the old wording. Each case below goes red without its guard.
+describe('an effort route confirmed by the status line (D-9781)', () => {
+  beforeEach(() => {
+    seed(ID); plantIdle();
+    h.sh(`_reg_set ${ID} class opus; _reg_set ${ID} effort high; _reg_set ${ID} routeapplied "class=opus effort=xhigh"`);
+  });
+  const seenLines = (word: string): string[] => swapLog().split('\n').filter((l) => l.includes(`${word} ${ID}:`));
+
+  it('a row that moves to the level confirms with no ack line: recorded, no Escape, one route-effort-confirmed line', () => {
+    pane(BOTTOM('xhigh')); after('s', BOTTOM('high'));   // the new build: the row changes, no `Set effort level to` line
+    h.sh(`${TMUX_STUB} _route_apply_now ${ID}`);
+    expect(keys()).toContain('-l s');
+    expect(keys()).not.toContain('Escape');
+    expect(h.reg(ID, 'routeapplied')).toBe('class=opus effort=high');
+    expect(h.reg(ID, 'routetries')).toBeNull();
+    expect(seenLines('route-effort-confirmed')).toEqual([expect.stringContaining(`effort=high by status-line xhigh -> high`)]);
+  });
+
+  it('the old wording still confirms, and says so', () => {
+    pane(BOTTOM('xhigh')); after('s', ACK_EFFORT('high'));
+    h.sh(`${TMUX_STUB} _route_apply_now ${ID}`);
+    expect(h.reg(ID, 'routeapplied')).toBe('class=opus effort=high');
+    expect(seenLines('route-effort-confirmed')).toHaveLength(1);
+  });
+
+  it('a row already at the level types NOTHING: recorded with effortseen, no Escape, no attempt, one route-effort-seen line', () => {
+    pane(BOTTOM('high'));
+    h.sh(`_reg_set ${ID} routetries "1 1"`);
+    h.sh(`${TMUX_STUB} _route_apply_now ${ID}`);
+    expect(keys()).toEqual([]);
+    expect(h.reg(ID, 'routeapplied')).toBe('class=opus effort=high effortseen=1');
+    expect(h.reg(ID, 'routetries')).toBeNull();
+    expect(h.reg(ID, 'routeskip')).toBeNull();
+    expect(seenLines('route-effort-seen')).toEqual([expect.stringContaining('effort=high already on the status line')]);
+    expect(h.reg(ID, 'typed'), 'no keystroke journalled (session-continuity §5.7)').toBeNull();
+  });
+
+  it('a row read while the prompt box is not up is no reading: never recorded as seen', () => {
+    pane(DIALOG('high'));   // the dialog hides the box and the row
+    h.sh(`${TMUX_STUB} _route_apply_now ${ID} || :`);
+    expect(keys()[0]).toBe('-l /effort');
+    // A row at the level with no prompt box's border directly above it (the auto-continue footer between them):
+    // not the session's settled state, so not a reading, whatever the typing check then says.
+    fs.rmSync(path.join(h.home, 'tmux-calls'), { force: true });
+    h.sh(`rm -f "$REG/${ID}.routetries"`);
+    pane(`${RULE}\n❯ \n${RULE}\n  ⚠ Usage limit reached · continuing automatically at 5pm\n  👤 acct-a │ 🤖 Opus 5 · high │ ▓ ctx ▁▁▁ 20% │ 💲 1.0\n`);
+    h.sh(`${TMUX_STUB} _route_apply_now ${ID} || :`);
+    expect(h.reg(ID, 'routeapplied')).toBe('class=opus effort=xhigh');
+    expect(seenLines('route-effort-seen')).toEqual([]);
+  });
+
+  it('a row at ANOTHER level after the keys still retries and gives up as before', () => {
+    pane(BOTTOM('xhigh')); after('s', BOTTOM('medium'));
+    h.sh(`${TMUX_STUB} _route_apply_now ${ID} || :`);
+    expect(keys().at(-1)).toBe('Escape');
+    expect(h.reg(ID, 'routeskip')).toMatch(/apply-unconfirmed/);
+    expect(h.reg(ID, 'routetries')).toMatch(/^1 \d+$/);
+    expect(h.reg(ID, 'routeapplied')).toBe('class=opus effort=xhigh');
+    expect(seenLines('route-effort-confirmed')).toEqual([]);
+  });
+
+  it('no row before the keys leaves only the wording: a row at the level after them confirms nothing alone', () => {
+    pane(`${RULE}\n❯ \n${RULE}\n`); after('s', BOTTOM('high'));   // no statusline row to read first
+    h.sh(`${TMUX_STUB} _route_apply_now ${ID} || :`);
+    expect(keys().at(-1)).toBe('Escape');
+    expect(h.reg(ID, 'routeapplied')).toBe('class=opus effort=xhigh');
+  });
+
+  it('ultracode is never read off the row (it shows as xhigh): typed, and an unmoved xhigh row with no ack confirms nothing', () => {
+    h.sh(`_reg_set ${ID} effort ultracode`);
+    pane(BOTTOM('xhigh')); after('Enter', BOTTOM('xhigh'));
+    h.sh(`${TMUX_STUB} _route_apply_now ${ID} || :`);
+    expect(keys()[0]).toBe('-l /effort ultracode');
+    expect(keys().at(-1)).toBe('Escape');
+    expect(h.reg(ID, 'routeapplied')).toBe('class=opus effort=xhigh');
+  });
+
+  it('a /model typed this pass turns the row off for the effort: the effort is typed even when the row shows it', () => {
+    h.sh(`_reg_set ${ID} class sonnet; _reg_set ${ID} effort xhigh; _reg_set ${ID} routeapplied "class=opus effort=high"`);
+    pane(BOTTOM('xhigh')); after('model', PICKER_PANE); after('s', ACK_MODEL('Sonnet 5'));
+    h.sh(`${TMUX_STUB} _route_apply_now ${ID} || :`);
+    expect(keys()).toContain('-l /effort');
+    expect(h.reg(ID, 'routeapplied')).toBe('effort=high class=sonnet');   // the typed effort stays unconfirmed: no ack line, no row reading
+  });
+
+  it('a class change drops a SEEN effort (it may be the old model\'s default) and keeps a typed one', () => {
+    h.sh(`_reg_set ${ID} routeapplied "class=opus effort=high effortseen=1"; _route_applied_set ${ID} class sonnet`);
+    expect(h.reg(ID, 'routeapplied')).toBe('class=sonnet');
+    h.sh(`_reg_set ${ID} routeapplied "class=opus effort=high"; _route_applied_set ${ID} class sonnet`);
+    expect(h.reg(ID, 'routeapplied')).toBe('effort=high class=sonnet');
+    h.sh(`_reg_set ${ID} routeapplied "class=opus effort=high effortseen=1"; _route_applied_set ${ID} effort max`);
+    expect(h.reg(ID, 'routeapplied')).toBe('class=opus effort=max');
+  });
+
+  it('apply-gave-up says when the status line\'s file already shows the wanted level, and only for this process', () => {
+    const usage = path.join(h.home, '.cc-sessions', 'usage', `${ID}.json`);
+    fs.mkdirSync(path.dirname(usage), { recursive: true });
+    const write = (effort: string, uuid = UUID): void => fs.writeFileSync(usage,
+      `${JSON.stringify({ ts: Math.floor(Date.now() / 1000) - 5, uuid, account: 'acct-a', model: 'claude-opus-5-5', effort, ctxPct: 12, cost: 0.5, agent: null })}\n`);
+    const gaveUp = (): string => {
+      h.sh(`rm -f "$REG/${ID}.routenote"; _reg_set ${ID} routetries "3 $(date +%s)"; _route_retry_ok ${ID} || :`);
+      return swapLog().split('\n').filter((l) => l.includes('apply-gave-up')).at(-1) ?? '';
+    };
+    write('high');
+    expect(gaveUp()).toMatch(/apply-gave-up \(effort=high after 3 attempts; the status line already shows high \(\d+s ago\)\)$/);
+    write('xhigh');
+    expect(gaveUp()).toMatch(/after 3 attempts\)$/);
+    write('high', 'feedface-0000-4000-8000-000000000000');   // another claude in the same tmux session
+    expect(gaveUp()).toMatch(/after 3 attempts\)$/);
+  });
+});
+
 describe('route --apply on a Codex lane types the rendered level and records the record\'s word (D-8631)', () => {
   const CX = 'demo-lane-a';
   beforeEach(() => {
@@ -526,7 +644,7 @@ describe('route --apply on a Codex lane types the rendered level and records the
   });
 
   it('(g) effort=ultracode over an applied high: the slider to the xhigh stop, never `/effort ultracode`; stamped ultracode', () => {
-    seed(CX, 'lane-a'); plantIdle('lane-a'); pane(IDLE_PANE);
+    seed(CX, 'lane-a'); plantIdle('lane-a'); pane(BOTTOM('high'));   // the applied high, on the row (D-9781)
     h.sh(`_reg_set ${CX} class opus; _reg_set ${CX} effort ultracode; _reg_set ${CX} routeapplied "class=opus effort=high"`);
     after('s', ACK_EFFORT('xhigh'));
     h.sh(`${TMUX_STUB} _route_apply_now ${CX}`);

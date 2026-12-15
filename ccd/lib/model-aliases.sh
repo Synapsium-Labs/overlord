@@ -353,12 +353,19 @@ _route_applied_put() {   # id list [keep] -> writes routeapplied; with `keep` th
   _plat_mv_notdir "$tmp" "$REG/$id.routeapplied" || { rm -f -- "$tmp"; return 1; }
 }
 
-_route_applied_unpick_to() {   # var list -> var = the word list without `model=` and `picked=` (a class change drops both); builtins only; rc 0
-  local __up_w __up_out=''
+_route_applied_unpick_to() {   # var list -> var = the word list without `model=` and `picked=` (a class change drops both), and without `effort=` when `effortseen=` stands beside it (D-9781); builtins only; rc 0
+  # A SEEN EFFORT GOES WITH THE CLASS (D-9781): `effortseen=` marks a level the
+  # status line showed and nothing typed (`_route_apply_now`'s rc 4), which may
+  # be the model's default, and a default follows the model — a typed
+  # session-only level survives it (D-2811). Dropping both leaves the effort
+  # pending, so the next pass measures it again under the new class.
+  local __up_w __up_out='' __up_seen=''
   local -a __up_words=()
   read -r -a __up_words <<< "$2"
+  [[ " $2 " == *" effortseen="* ]] && __up_seen=1
   for __up_w in ${__up_words[@]+"${__up_words[@]}"}; do
     [[ "$__up_w" == model=* || "$__up_w" == picked=* ]] && continue
+    [[ -n "$__up_seen" && ( "$__up_w" == effort=* || "$__up_w" == effortseen=* ) ]] && continue
     __up_out="${__up_out:+$__up_out }$__up_w"
   done
   printf -v "$1" '%s' "$__up_out"

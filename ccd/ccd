@@ -3611,11 +3611,12 @@ _reg_get() { [[ -f "$REG/$1.$2" && ! -L "$REG/$1.$2" ]] || return 1; local __rg_
 # THE FOLD `_reg_get` KEEPS, AND THE READ THAT DOES NOT. `_reg_get` answers `""`
 # for a field that is ABSENT, one that is UNREADABLE and one that is EMPTY — the
 # overloaded null the ring rules forbid at a seam. It stays exactly as it is,
-# and the reason is a count rather than a preference: this file makes 210
-# invocations across 178 non-comment lines.
+# and the reason is a count rather than a preference: this file makes 211
+# invocations across 179 non-comment lines.
 #
-# THE LAST MOVE WAS `_kit_live_compose` (Kit W2 PR B), the +1 call on its own line: the instructions-file rule reads the row's
-# `workdir`; before it `_profile_workspace` (overlord W1 sandbox A2), the +1 call on its own line: the launch workspace reads the row's `workdir`; before it `_default_pool` (overlord W1 pool set A3), the −1 call on its own line: its project read for a pay-per-use lane became `_session_pool_side`'s; before it `_spawn_mode` (overlord W1a, fresh start), the −1 call on two fewer lines: four copies of the spawn-mode line's `started` read became one reader making three calls on two lines; before it `_pane_type_ready`'s refusal-memo read (D-8271), the +1 call on its own line; before it `cmd_forget`'s workspace read, now `_reg_read_to` (D-8140), the −1 call on its own line; before it `_default_pool`'s project read for a pay-per-use lane (D-8098), the +1 call on its own line; before it `cmd_pr_train_prove`'s project read (D-7378), the +1 call on its own line; before it `cmd_pr_landing`'s two reads (a session's `workspace` and `project`), the +2 calls on two lines; before it ws-expire's `--child-of` marker read (`_ws_expire_not_child`, D-6640), the +1 call on its own line; before it the named-workspace title verb's workspace gate (`cmd_ws_title`'s `workspace` read), the +1 call on its own line; before it the children's spawn record (plan Task 15, D-5299), the +1 (`_spawn_start`'s `.child` test); before it the tick diet's `_reg_get_to` conversions (D-4963), the −9 (`_session_hard_blocked` 2, `_auto_stale_check` 1, `_auto_swap_check` 2, `_auto_compact_check` 3, `_route_applied_get_to` 1: each hot read now fills its variable with builtins, no subshell); before it the forked-session transcript's review round 2 — the held-conversation wait (`_ci_held_wait` +3, `_supervised_start` +2, `_ci_bgwait_open`/`_ci_bgwait_close` +1 each — D-4944), the +7; before it its review round 1 (`_ci_bg_follow`, `_ci_chain_end`, `_ci_resume_follow` — D-4944/D-4945), the +3; before it the forked-session transcript's continued-in walk (`_sync_uuid`, `_follow_continued_in`), the +2; before it the read-back's lane gate (`_route_readback_transcript`), the +1; before it the read-back's transcript memo (`_route_readback_transcript`), the +1; before it the return gate's unarchive (workspace lifecycle wave 3b), the +2; before it the route read-back's uuid read (`_route_readback`), the +1; before it the EXPIRE region's reads (workspace lifecycle wave 3), the +10; before that the operator-choice reads (session-continuity wave 3), the +3; before that the rescue wait's reads (session-continuity wave 2), the +3;
+# THE LAST MOVE WAS `_route_retry_ok` (D-9781), the +1 call on its own line: the give-up note reads the row's `uuid` so a
+# status-line reading it names is this process's; before it `_kit_live_compose` (Kit W2 PR B), the +1 call on its own line:
+# the instructions-file rule reads the row's `workdir`; before it `_profile_workspace` (overlord W1 sandbox A2), the +1 call on its own line: the launch workspace reads the row's `workdir`; before it `_default_pool` (overlord W1 pool set A3), the −1 call on its own line: its project read for a pay-per-use lane became `_session_pool_side`'s; before it `_spawn_mode` (overlord W1a, fresh start), the −1 call on two fewer lines: four copies of the spawn-mode line's `started` read became one reader making three calls on two lines; before it `_pane_type_ready`'s refusal-memo read (D-8271), the +1 call on its own line; before it `cmd_forget`'s workspace read, now `_reg_read_to` (D-8140), the −1 call on its own line; before it `_default_pool`'s project read for a pay-per-use lane (D-8098), the +1 call on its own line; before it `cmd_pr_train_prove`'s project read (D-7378), the +1 call on its own line; before it `cmd_pr_landing`'s two reads (a session's `workspace` and `project`), the +2 calls on two lines; before it ws-expire's `--child-of` marker read (`_ws_expire_not_child`, D-6640), the +1 call on its own line; before it the named-workspace title verb's workspace gate (`cmd_ws_title`'s `workspace` read), the +1 call on its own line; before it the children's spawn record (plan Task 15, D-5299), the +1 (`_spawn_start`'s `.child` test); before it the tick diet's `_reg_get_to` conversions (D-4963), the −9 (`_session_hard_blocked` 2, `_auto_stale_check` 1, `_auto_swap_check` 2, `_auto_compact_check` 3, `_route_applied_get_to` 1: each hot read now fills its variable with builtins, no subshell); before it the forked-session transcript's review round 2 — the held-conversation wait (`_ci_held_wait` +3, `_supervised_start` +2, `_ci_bgwait_open`/`_ci_bgwait_close` +1 each — D-4944), the +7; before it its review round 1 (`_ci_bg_follow`, `_ci_chain_end`, `_ci_resume_follow` — D-4944/D-4945), the +3; before it the forked-session transcript's continued-in walk (`_sync_uuid`, `_follow_continued_in`), the +2; before it the read-back's lane gate (`_route_readback_transcript`), the +1; before it the read-back's transcript memo (`_route_readback_transcript`), the +1; before it the return gate's unarchive (workspace lifecycle wave 3b), the +2; before it the route read-back's uuid read (`_route_readback`), the +1; before it the EXPIRE region's reads (workspace lifecycle wave 3), the +10; before that the operator-choice reads (session-continuity wave 3), the +3; before that the rescue wait's reads (session-continuity wave 2), the +3;
 # then D-3526's carried-in verdict, the +6 (`_limit_dated`, `_limit_read`, `_never_came_up`, three in `_carried_in_note`); then the RECLAIM region's reads (#166 wave 3, Task 5), `_child_tmpdir`'s and #127's.
 # BEFORE THAT IT WAS ROUTING SLICE 4's, and naming it is what stops the next
 # reader hunting for a merge that did not happen: the applier and its registry
@@ -23738,17 +23739,19 @@ _route_note_clear() {   # id — the applier is no longer declining, so the MARK
 # live UUID rotation's promotion (`_operator_choice_promote`, for exactly the
 # fields it wrote), and by nothing else.
 # @ccd-lib:modelid — `routeapplied`'s model id (A3.6, spec §2.5.6): `_route_applied_put` (the write, with `keep`), `_route_applied_unpick_to`, `_route_model_record` and the tick's `_alias_model_observe` live in ccd/lib/model-aliases.sh
-_route_applied_set() {   # id field value [keep] — rewrite the list with <field> replaced or appended; a class that differs from the recorded one drops `model=` and `picked=`; `keep` (only model/picked writes) leaves the stamp (mtime) where it was
-  local id="$1" f="$2" v="$3" cur out="" w
+_route_applied_set() {   # id field value [keep] — rewrite the list with <field> replaced or appended; a class that differs from the recorded one drops `model=` and `picked=` (and a seen effort, D-9781); an `effort` write drops `effortseen=`; `keep` (only model/picked writes) leaves the stamp (mtime) where it was
+  local id="$1" f="$2" v="$3" cur out="" w f2
   local -a words=()
   cur=$(_reg_get "$id" routeapplied 2>/dev/null)
   [[ "$f" == class && " $cur " != *" class=$v "* ]] && _route_applied_unpick_to cur "$cur"
+  f2=""; [[ "$f" == effort ]] && f2=effortseen   # D-9781: a written effort is the writer's word, no longer a status-line reading
   # `read -a`, not `for w in $cur`: the file is writable by any session on the
   # box (one UNIX user — attribution, not authentication), and an unquoted
   # expansion would GLOB a value carrying `*` against this directory.
   read -r -a words <<< "$cur"
   for w in ${words[@]+"${words[@]}"}; do
     [[ "$w" == "$f="* ]] && continue
+    [[ -n "$f2" && "$w" == "$f2="* ]] && continue
     out="${out:+$out }$w"
   done
   _route_applied_put "$id" "${out:+$out }$f=$v" "${4-}"
@@ -24014,7 +24017,7 @@ _route_retry_ok() {   # id -> 0 iff the applier may type this tick (controller r
   # silently — the note for this condition was already written by the attempt
   # that set the counter), and at the cap (say `apply-gave-up` once per floor
   # and type nothing until something clears the counter).
-  local id="$1" rec n ts now said=""
+  local id="$1" rec n ts now said="" mine
   rec=$(_reg_get "$id" routetries 2>/dev/null)
   [[ -n "$rec" ]] || return 0
   n="${rec%% *}"; ts="${rec##* }"
@@ -24025,10 +24028,35 @@ _route_retry_ok() {   # id -> 0 iff the applier may type this tick (controller r
   # because neither guarded line can then fire, the third drops the unreadable
   # counter rather than wedging the applier on bytes it cannot read.
   [[ "${ROUTE_READBACK_SAID%% *}" == "$id" ]] && said="; transcript: ${ROUTE_READBACK_SAID#* }"   # the read-back's refusal word, this tick's and this id's only (`_route_readback`)
-  [[ "$n" =~ ^[0-9]+$ && "$n" -ge "$ROUTE_RETRY_MAX" ]] && { _route_note "$id" apply-gave-up "$(_route_pending_word "$id") after $n attempts$said"; return 1; }
+  if [[ "$n" =~ ^[0-9]+$ && "$n" -ge "$ROUTE_RETRY_MAX" ]]; then
+    mine=$(_reg_get "$id" uuid 2>/dev/null)   # D-9781: the process the give-up's status-line reading must be of
+    _route_note "$id" apply-gave-up "$(_route_pending_word "$id") after $n attempts$said$(_route_gaveup_seen "$id" "$mine")"; return 1
+  fi
   [[ "$n" =~ ^[0-9]+$ && "$ts" =~ ^[0-9]+$ && $((now - ts)) -ge "$ROUTE_RETRY_BACKOFF" ]] && return 0
   [[ "$n" =~ ^[0-9]+$ && "$ts" =~ ^[0-9]+$ ]] || { _route_tries_clear "$id"; return 0; }
   return 1
+}
+
+_route_gaveup_seen() {   # id uuid -> `; the status line already shows <level> (<age>s ago)` when it does, else nothing. Always 0.
+  # THE GIVE-UP SAYS WHAT THE STATUS LINE SAYS (D-9781): measured on one fleet,
+  # a pane's row read the wanted level while ccd said `apply-gave-up` about it
+  # every 30 minutes. A session that gave up is never captured (the gate is
+  # BEFORE the pane read), so this asks the status line's FILE, the usage
+  # sidecar, and only for a reading of THIS process (`uuid`, the registry's,
+  # read by the caller).
+  # Its age is said, not judged: an idle pane renders nothing, so the reading
+  # may be old. `ultracode` shows as `xhigh` and is never claimed.
+  local id="$1" mine="$2" pw lv rd ts effort uuid
+  pw=$(_route_pending_word "$id")
+  [[ "$pw" == effort=* ]] || return 0
+  lv="${pw#effort=}"
+  [[ "$(_route_effort_shown "$lv")" == "$lv" ]] || return 0
+  rd=$(_usage_sidecar_read "$id")
+  [[ "$rd" == "reading "* ]] || return 0
+  read -r _ ts _ effort uuid <<< "$rd"
+  [[ -n "$mine" && "$uuid" == "$mine" && "$effort" == "$lv" && "$ts" =~ ^[0-9]+$ ]] || return 0
+  printf '; the status line already shows %s (%ss ago)' "$lv" "$(( $(date +%s) - 10#$ts ))"
+  return 0
 }
 
 _pane_prompt_box_showing() {   # pane text -> 0 iff the prompt box is up, the statusline row directly under its bottom border
@@ -24087,28 +24115,56 @@ _pane_effort_ack() {   # pane text -> the LOWEST `⎿  Set effort level to …`/
     END { if (last != "") print last }'
 }
 
-_route_effort_ack_wait() {   # tmuxname level -> 0 iff the pane acknowledges THIS session-only level, with its dialogs closed
+_pane_effort_word() {   # pane text -> the effort word the statusline row's `🤖 … · <effort>` segment shows, or empty
+  # THE STATUS LINE'S OWN READING OF THE LEVEL (D-9781), and only while the
+  # prompt box is up: every menu, slider and confirmation hides the box and
+  # the row (`_pane_prompt_box_showing`), so a reading taken under one is not
+  # the session's settled state. The word after the segment's LAST ` · `, one
+  # lower-case word or nothing — `_usage_sidecar_read`'s effort charset.
+  _pane_prompt_box_showing "$1" || return 0
+  local seg w
+  seg=$(_pane_statusline_seg "$1" "🤖")
+  [[ "$seg" == *" · "* ]] || return 0
+  w="${seg##* · }"
+  [[ "$w" =~ ^[a-z]{1,16}$ ]] && printf '%s' "$w"
+  return 0
+}
+
+ROUTE_EFFORT_ACK_BY=""   # how `_route_effort_ack_wait`'s last 0 was earned: `status-line <before> -> <shown>` or `ack line` (D-9781)
+_route_effort_ack_wait() {   # tmuxname level [before] -> 0 iff the pane confirms THIS session-only level, with its dialogs closed
   # BOUND TO THE ACT, the half a bottom-rows window could not give the
   # two effort acks, which grepped the whole pane: an OLDER `ultracode … this
   # session only` line still on screen confirmed a fresh apply while the
   # slider or the confirmation it raised was still open (measured on real
   # captures), the field was recorded applied, and the next keystroke landed
-  # in the dialog. Now three things must hold on ONE capture: the prompt box is
-  # back; the LOWEST effort line names this level and `(this session only)`;
-  # and the statusline row's `🤖 … · <effort>` shows it — Claude Code updates
-  # that within a second of the ack (measured), and it is what stops a tool's
-  # output line shaped like an ack, or an older same-level ack, confirming an
-  # apply whose keys never landed (review round 1). Ultracode shows as
-  # `xhigh` there. A home without the ccrc statusline row never confirms, and
-  # the bounded retry (`_route_try_bump`) gives up — fail-safe, not a lie.
-  local t="$1" level="$2" shown i pane
+  # in the dialog. So two things must hold on ONE capture: the prompt box is
+  # back, and the statusline row's `🤖 … · <effort>` shows the level — Claude
+  # Code updates that within a second of the change (measured), and it is
+  # what stops a tool's output line shaped like an ack, or an older same-level
+  # ack, confirming an apply whose keys never landed (review round 1).
+  # Ultracode shows as `xhigh` there. A home without the ccrc statusline row
+  # never confirms, and the bounded retry (`_route_try_bump`) gives up —
+  # fail-safe, not a lie.
+  #
+  # THEN ONE OF TWO WITNESSES THAT THE KEYS DID IT (D-9781). The STATUS LINE
+  # MOVED: `before` (`_pane_effort_word` read before the first key) is a word
+  # and is not the level shown now, so the row changed under this act. Or the
+  # LOWEST effort line is the old `Set effort level to <level> (this session
+  # only)` — Claude Code 2.1.347 no longer prints that wording (measured on one
+  # fleet: 13 live effort changes, 0 confirmed, while a pane's row read the
+  # wanted level), so the wording alone confirmed nothing there. The new
+  # build's wording is not an acceptor: no capture of it is in the fixtures,
+  # and a guessed string would be a claim nothing measured. An empty `before`
+  # (no row on screen before typing) leaves only the wording, since a row
+  # that shows the level now may have shown it all along.
+  local t="$1" level="$2" before="${3-}" shown i pane
+  ROUTE_EFFORT_ACK_BY=""
   shown=$(_route_effort_shown "$level")
   for ((i = 0; i < ROUTE_ACK_WAIT; i++)); do
     pane=$("${_TMX_ARGV[@]}" capture-pane -t "$t" -p 2>/dev/null)
-    if _pane_prompt_box_showing "$pane" \
-      && [[ "$(_pane_effort_ack "$pane")" == "Set effort level to $level (this session only)"* ]] \
-      && [[ "$(_pane_statusline_seg "$pane" "🤖")" == *" · $shown" ]]; then
-      return 0
+    if [[ "$(_pane_effort_word "$pane")" == "$shown" ]]; then
+      if [[ -n "$before" && "$before" != "$shown" ]]; then ROUTE_EFFORT_ACK_BY="status-line $before -> $shown"; return 0; fi
+      if [[ "$(_pane_effort_ack "$pane")" == "Set effort level to $level (this session only)"* ]]; then ROUTE_EFFORT_ACK_BY="ack line"; return 0; fi
     fi
     sleep 1
   done
@@ -24144,7 +24200,7 @@ _route_escape() {   # id — leave the pane as we found it after an unacknowledg
   return 0
 }
 
-_route_type_effort() {   # id level -> 0 acknowledged | 1 unconfirmed | 2 no slider stop | 3 the typing check refused, nothing typed (D-8271)
+_route_type_effort() {   # id level [moved] -> 0 acknowledged | 1 unconfirmed | 2 no slider stop | 3 the typing check refused, nothing typed (D-8271) | 4 the status line already shows it, nothing typed (D-9781)
   # `ultracode` HAS NO SLIDER DELTA and needs none: it is the one level whose
   # PLAIN form is session-only by construction (D-2810, measured — the ack reads
   # `(this session only)` and settings.json is byte-identical), because there is
@@ -24163,8 +24219,21 @@ _route_type_effort() {   # id level -> 0 acknowledged | 1 unconfirmed | 2 no sli
   # The ID, not the tmux name (ruling S4-R14, and `_route_escape`'s own note):
   # every target this function presses a key into is `_tmux_t`'s answer, so the
   # auth-pane scan in `ccd-account-pane.test.ts` can see it derive.
-  local id="$1" level="$2" t n i
+  #
+  # THE STATUS LINE IS READ FIRST (D-9781). A pane whose row already shows the
+  # level is not typed into at all (rc 4: no `/effort`, no Escape, no attempt),
+  # and the word read here is the `before` the acknowledgement wait measures a
+  # change against. Two cases read nothing and so never answer 4: `ultracode`,
+  # which the row shows as `xhigh` and so cannot be told from a plain xhigh;
+  # and `moved`, the caller's word that it typed a `/model` this pass — the
+  # model acknowledgement does not wait for the row, so the row may still be
+  # the old model's, whose default level is no evidence about the new one.
+  local id="$1" level="$2" moved="${3-}" t n i before=""
   t=$(_tmux_t "$id")
+  if [[ -z "$moved" ]]; then
+    before=$(_pane_effort_word "$("${_TMX_ARGV[@]}" capture-pane -t "$t" -p 2>/dev/null)")
+    [[ -n "$before" && "$before" == "$level" && "$(_route_effort_shown "$level")" == "$level" ]] && return 4
+  fi
   _pane_type_ready "$id" route || return 3   # D-8271: the one typing check; rc 3 is "nothing typed", never an attempt
   _typed_note "$id" effort "$level"   # ccd's own keystroke, never the operator's choice (session-continuity §5.7); after the check, so a refusal journals nothing
   local -a stops=()
@@ -24176,7 +24245,7 @@ _route_type_effort() {   # id level -> 0 acknowledged | 1 unconfirmed | 2 no sli
     if _pane_effort_switch_dialog "$("${_TMX_ARGV[@]}" capture-pane -t "$t" -p 2>/dev/null)"; then
       _tmx send-keys -t "$t" Enter; sleep 1
     fi
-    _route_effort_ack_wait "$t" ultracode && return 0
+    _route_effort_ack_wait "$t" ultracode "$before" && return 0
     _route_escape "$id"; return 1
   fi
   read -r -a stops <<< "$ROUTE_EFFORT_STOPS"
@@ -24200,7 +24269,7 @@ _route_type_effort() {   # id level -> 0 acknowledged | 1 unconfirmed | 2 no sli
   if _pane_effort_switch_dialog "$("${_TMX_ARGV[@]}" capture-pane -t "$t" -p 2>/dev/null)"; then
     _tmx send-keys -t "$t" Enter; sleep 1
   fi
-  _route_effort_ack_wait "$t" "$level" && return 0
+  _route_effort_ack_wait "$t" "$level" "$before" && return 0
   _route_escape "$id"; return 1
 }
 
@@ -24974,14 +25043,23 @@ _route_apply_now() {   # id -> 0 everything wanted is applied | 1 something is s
   # (`_route_try_bump`, ruling S4-R7): `apply-unconfirmed`, `no-picker-row` and
   # `no-slider-stop` are the three, and they are exactly the ones that can be
   # PERMANENT. The idle predicate's refusals never reach this function.
-  local id="$1" w want cls eff have rc
+  #
+  # EVERY CONFIRMED EFFORT IS ONE LINE IN swap.log (D-9781), so confirmed
+  # applies can be counted beside `apply-unconfirmed`: `route-effort-confirmed`
+  # names its witness (`_route_effort_ack_wait`'s `ROUTE_EFFORT_ACK_BY`), and
+  # `route-effort-seen` is the level the status line already showed, recorded
+  # with `effortseen=1` beside it and nothing typed — a level nobody set is
+  # the model's default, which follows a class change, so the class write
+  # drops both words (`_route_applied_unpick_to`) and the effort is measured
+  # again under the new model.
+  local id="$1" w want cls eff have rc moved=""
   w=$(_reg_get "$id" wrapper)
   want=$(_route_wanted "$id"); cls="${want%% *}"; eff="${want#* }"
   have=$(_route_applied_get "$id" class)
   if [[ -n "$cls" && "$cls" != "$have" ]]; then
     _route_type_model "$id" "$cls" "$w"; rc=$?   # journals its own keystroke (`_typed_note`) once the typing check passed
     case "$rc" in
-      0) _route_applied_set "$id" class "$cls"; _route_note_clear "$id" ;;
+      0) _route_applied_set "$id" class "$cls"; _route_note_clear "$id"; moved=1 ;;
       3) return 1 ;;   # D-8271: refused before a key and logged by the check; transient, so not an attempt
       2) _route_note "$id" "$KS_WHY" "$KS_DETAIL"; _route_try_bump "$id"; return 1 ;;
       *) _route_note "$id" apply-unconfirmed "class=$cls"; _route_try_bump "$id"; return 1 ;;
@@ -24994,9 +25072,13 @@ _route_apply_now() {   # id -> 0 everything wanted is applied | 1 something is s
       _route_note_clear "$id"
     else
       # D-8631: a Codex lane is typed the RENDERED level (`ultracode` -> `xhigh`); the stamp below keeps the record's word. This does NOT read `codex-lane-workflows` (the spawn alone reads it), so on a lane with that marker a live move to `ultracode` types `xhigh`, is stamped `effort=ultracode`, and takes its workflows only at the next spawn.
-      _route_type_effort "$id" "$(_is_codex_backend "$w" && _route_effort_shown "$eff" || printf '%s' "$eff")"; rc=$?   # journals its own keystroke (`_typed_note`) once the typing check passed
+      _route_type_effort "$id" "$(_is_codex_backend "$w" && _route_effort_shown "$eff" || printf '%s' "$eff")" "$moved"; rc=$?   # journals its own keystroke (`_typed_note`) once the typing check passed
       case "$rc" in
-        0) _route_applied_set "$id" effort "$eff"; _route_note_clear "$id" ;;
+        0) _route_applied_set "$id" effort "$eff"; _route_note_clear "$id"
+           echo "$(date '+%F %T') route-effort-confirmed $id: effort=$eff by ${ROUTE_EFFORT_ACK_BY:-ack line}" >> "$REG/swap.log" ;;
+        4) _route_applied_set "$id" effort "$eff"; _route_applied_set "$id" effortseen 1
+           _route_note_clear "$id"; _route_tries_clear "$id"
+           echo "$(date '+%F %T') route-effort-seen $id: effort=$eff already on the status line — recorded applied without a keystroke" >> "$REG/swap.log" ;;
         3) return 1 ;;   # D-8271: refused before a key and logged by the check; transient, so not an attempt
         # rc 2 is `no-slider-stop` — a level with no stop on the measured slider
         # (S4-R9). Its own refusal word rather than `apply-unconfirmed`, because
