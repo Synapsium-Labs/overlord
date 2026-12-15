@@ -349,8 +349,9 @@ where the live value reads,
 `secrets.*` status only, and no string value that `redactCount` counts as a secret. It never echoes a value. With `live`
 (D-9690), a key the live document holds skips the key scan, a value equal to the live value skips the value scan, and
 `{"unreadable":true}` is accepted where the live value is that same mark; a text past a size, depth or width cap (a key's
-own path included) is refused `too-large` in one pass over the text, before the walk and before any secret scan, and the
-check keeps the first 100 problems it found and counts the rest in `more` (D-9689).
+own path, a string's length and a whitespace run in a key or a string included) is refused `too-large` before the walk and
+before any masker call, in two passes over the text and one over the changes lines' paths, and the check keeps the first
+100 problems it found and counts the rest in `more` (D-9689).
 
 `documentValue(entry, v)`, beside `resolveChange` in `shared/settingsDoc.ts`, is the one reader of "`null` means the entry's
 default": a `value` entry's literal, a `switch` entry's row default from `SWITCHES`, and `"auto"` for an `auto` entry.
@@ -686,6 +687,20 @@ arm (g).*
   request and refuses a secret by key name. The plan list shows the six verdicts in the spec's words, and a line's
   warning beside its why. Apply shows the step-up once. PWA tests: a pasted secret sends no request; a problem shows at
   its line and column; Check renders each verdict; Apply's answer replaces the text with the live document.
+- **Known limits (review 6018's F5, F6 and F7, written down and not fixed).**
+  - F5: the late census's literal-default arm (`server/test/single-definition/late-census.test.ts`) sees
+    `entry.default.value` and a name bound to `entry.default`, but not `const { value } = entry.default`,
+    `entry.default['value']`, or a default bound to a name and then indexed (`const d = entry.default; d['value']`). A
+    second reader of "`null` means the entry's default" spelled one of those ways would pass it. S3 carries it as a
+    must-close.
+  - F6: `locate` places an array element at its first copy and an object key at its last, while `JSON.parse` keeps a
+    repeated key's last copy. So a problem inside a repeated key's array can be placed at the line and column of the
+    copy `JSON.parse` dropped. It is placement only: the problem's path and word are right, and nothing is echoed.
+  - F7: a JWT split so that its header and payload make one dotted key, with the signature as that key's string value,
+    is never read whole, since the key's path has no third dot and the value alone is the signature. The paste is
+    refused `unknown-key`, not `secret-shape`, and the problem's path carries the header and payload unmasked (the
+    answer hook's backstop reads the same `jwt` shape and does not mask them either). The signature, the secret half,
+    never comes back. A JWT split across two keys, the split the spec names, is found and masked.
 
 **Produces:** `SettingWriter`, `OwnerCheck`, `SettingWriters`, `registerSettingWriters`, `planSettings`, `applyOrder`,
 `settingDirection`, the two doors, the serialiser contract and the writer contract for every later writer wave.
@@ -755,6 +770,9 @@ characterization test pins all three.
 - **The default census (review 6005's F5 (i)).** This wave adds its own writer files (its deciders and acts above) to the
   file list of the census that keeps one reader of "`null` means the entry's default"
   (`server/test/single-definition/late-census.test.ts`), and claims that file for the line.
+- **Must close (review 6018's F5, carried from S2's known limits).** The census's literal-default arm also sees
+  `const { value } = entry.default`, `entry.default['value']` and a default bound to a name and then indexed
+  (`const d = entry.default; d['value']`), each with a CONTROL case that reds under the arm it adds.
 
 ### S4. Accounts and projects (`settings-2c`)
 
@@ -1325,13 +1343,16 @@ writes its file, and the pinned list moves with it.
     and counts the rest as `more`, an additive field of the refusal that the 400 `bad-document` body carries and the page
     shows as "And N more". Both shapes at the 256 KiB cap answer in under 2 s under `ccrc test`, each pinned by a timing
     test, and each cap by a refusal test.
-  - **Amended again (review 6005's F1 and F4): size, depth and width caps, a key's own path among them, in one pass.**
+  - **Amended again (review 6005's F1 and F4): size, depth and width caps, a key's own path among them, before any masker
+    call.**
     The reviewer measured three shapes the caps still let run for seconds: a chain of dotted keys over 4000 leaves (13 s
     at 41 KB), keys of 255 dots (17 s), and a key of N dots before a depth refusal (16.5 s at N = 32 000, quadratic). Each
     rescanned what a cap should have stopped. So a key's own path, the dotted path of the keys above it and its own,
     split on `.`, has the caps a changes line's `path` has, at most 32 segments and 1024 characters, and over either it
     is refused `too-large`, naming the object that holds the key. Every structural cap (size, depth, key length, key count
-    and a key's path) runs in one pass over the text, before the walk and before any secret scan or refusal names a path;
+    and a key's path) runs before the walk and before any secret scan or refusal names a path: two passes over the text in
+    `tooLarge`, then a pass over the changes lines' paths, all before any masker call (review 6018's F4 corrects this
+    round's "one pass");
     the key-length cap is met before the depth cap's refusal names a path, so no refusal hands the masker an unbounded
     string. The secret scan does linear work in the text: a key's scan reads its own segments and its bounded path once,
     never its ancestors' segments again, and a refusal's path is masked in one pass. What it finds is unchanged: a JWT
@@ -1339,6 +1360,74 @@ writes its file, and the pinned list moves with it.
     `JSON.parse` dropped is read by the same pass, so a deep one is refused `too-large`, and the locator walks the text
     without recursion (F4). One scaling test pins it: a hostile shape at 2N costs under 3 times the N run, in time and in
     the masker's calls (measured 2.0 and 1.9; with the old rescan, 2.9 and 3.4).
+  - **Amended a third time (review 6018's F1, F2 and F4; ruling 63091): every text the masker reads is bounded first.**
+    - What was open. A string scalar had no length cap, wherever it stood: a `revision`, a changes line's `path`, `from`
+      and `to`, an array's element, a leaf under an unknown, `elsewhere` or `retiring` key. The masker's header rule costs
+      time quadratic in a run of whitespace after a header's name (`X-Key:`, a run of spaces, then a quote). The review
+      measured one such string of 8, 16, 32 and 64 KiB at 0.2, 0.9, 3.3 and 13.5 s, four times for each doubling. Keys
+      and paths were not closed either, though each was within its caps: a run in an ancestor key, or in a changes line's
+      `path`, is read again in every path below it. Four keys of 250 characters over 4000 leaves cost 3.9 s, and one
+      changes path over 4000 keys under its `from` 13.9 s, on 40 KB texts.
+    - So the check refuses `too-large`, in `tooLarge`'s second pass and before any masker call, a string longer than
+      `SETTINGS_DOC_MAX_STRING_CHARS` (L, 1024 characters), and a key or a string holding a run of more than
+      `SETTINGS_DOC_MAX_WHITESPACE_RUN` (R, 16) whitespace characters. Both are counted once the text's escapes are read,
+      as the masker reads it, and with the masker's own `\s` class, one character at a time in one linear scan, so the
+      check's own reading cannot backtrack. The problem names the object that holds the key or the string. Paths join
+      keys on dots, so no run spans two keys, and a changes line's `path` is a string, held by both caps.
+    - The invariant, per input to the masker. A key is at most 256 characters, a string at most L, and a path at most
+      1024: every path the walk reads, and every path a problem names, is within the path caps, and within twice the caps
+      for a changes line, since a secret in its `from` or `to` is read and named below the change's own `path`, which the
+      caps bound apart from the keys below it (F2). The caps count an array's index as a segment, so the longest path read
+      below a change is 1024 + 1 + 1009 = 2034 characters. With a live document (D-9690) a key it holds is read as `held` in
+      the paths below it, at most three characters more a segment, so a walk's path stays under 1120 characters. No input
+      holds a run over R. So one masker call costs at most a fixed amount, and the check's total work is at most linear in
+      the text, times that fixed cap. The per-call pin
+      (`settings-doc-scaling.test.ts`) wraps the masker and holds every input of every hostile shape, at the caps and past
+      them, to its class's cap and to R: it reds with L removed and with R removed (the task note's mutant table).
+    - L's derivation. L is the path-character cap, so a changes line's `path` needs no exemption. A text at the size cap
+      packed with strings of L characters, each one run, checked in 0.21 s at L = 256, 0.39 to 0.42 s at 512, 0.82 to
+      0.91 s at 1024 and 1.5 to 1.7 s at 2048, before R. With R it checks in 14 to 22 ms. L must not refuse a value the
+      catalogue admits: the longest string any row admits or defaults to is 480 characters (an origin box key,
+      `retiring.handFiles.projectOrigins`, `measured.unreadable`), and a census in `settings-doc-check.test.ts` reads each
+      kind's longest admitted string off its own check and holds it under L.
+    - R's derivation. Measured at a8d44c36d5 before this round's code, in the test slice at load 8 to 11, the fastest of
+      three, with every run in shape C's keys and shape E's changes path held to R (back-to-back header tokens, 40 KB texts
+      over 4000 leaves): C took 0.79 s at R = 16, 1.0 s at 32 and 1.5 s at 64, and E 0.51 s at 16; with no run at all,
+      C took 395 ms and E 283 ms. A string cap alone cannot close E: with the changes path held to 512 characters, one
+      run, it still took 3.2 s. R = 16 costs about twice the floor, and 32 leaves room if 16 proves tight. On the
+      legitimate side, no catalogue word and no value a written row admits holds whitespace at all: words, pool names,
+      sizes, time zones and release tags admit none, and the census probes each kind's check with one space. No literal
+      default holds any today either, and the census holds every default's runs to R. Only a text row admits whitespace,
+      and a text row is shown only; its check holds it to R too (below).
+    - The joint bound. 4000 leaves was only the shape first tried: the structural cap is `SETTINGS_DOC_MAX_KEYS`, 4096
+      keys and array elements in all. Under all caps together the check hands the masker, over its two profiles, at
+      most 2 × (4096 × 2048 for every key's joined path, at most twice the path cap below a change; + 2 × 262 144 for
+      every key whole and by segment, every string, and a change's path whole and by segment, each at most twice the
+      text; + 101 × 4 × 2112 for the hundred problems and the too-large refusal, each read four times to mask it) =
+      19 532 288 characters, with no live document. A live document skips the keys and values it holds, and adds at most
+      three characters to a changes line's path whose name it holds, which the check reads twice in each profile: at most
+      1024 lines (four keys and elements each) × 3 × 2 × 2 = 12 288 characters more. The pin measures every shape against
+      it: shape E at the size cap hands the masker 17 102 516 characters in 24 540 calls, the most any shape does; C
+      9 586 950, P 3 148 050, D2 1 830 912, K 1 249 560 and packed strings 522 338. At the 256 KiB size cap, every leaf a string that fills the text and every run at R,
+      the check took C 207 to 313 ms, E 251 to 404 ms, D2 33 to 48 ms, P 83 to 84 ms, K 34 to 56 ms and packed strings 14
+      to 22 ms (the test slice at load 5, and the test box). Each is pinned under 2 s by a timing case, and each with longer
+      runs is refused in under 100 ms.
+    - Export. The text kind's check holds a text to R as well as to its length, so Export spells a text read with a
+      longer run `{"unreadable":true}` and lists its path, and never exports a value the paste check would refuse whole.
+      An Export-to-Check round trip, every text row read at its longest with its runs at R, is pinned. Export's keys are
+      node ids (`NODE_ID_RE`) and account ids (the roster's `ID_RE`), which hold no whitespace.
+    - What R refuses that a person may paste. `too-large` refuses the whole document: the check answers that one problem
+      and reads nothing past it. So a text row being shown only does not protect a file whose value carries an indented
+      multi-line run: a line break followed by 16 spaces of indentation (`"a\n                b"`, the escaped line break
+      counts), a value padded with spaces to line up columns, or a run of tabs. None is a value Apply writes. The
+      problem's words name the cause: the editor's sentence for `too-large` lists every cap, the run among them with its
+      number ("more than 16 spaces, tabs or line breaks in a row"), and the problem's path names the object that holds
+      it. The word is unchanged, and no word was added.
+    - Two value kinds have no length bound of their own, which the census names: a release tag (`isReleaseTag`'s
+      `v<n>.<n>.<n>`, `fleet.update.pinnedTag`) and the test box pointer (`integrations.testBox` and anything under it,
+      which accepts anything and Apply ignores). L bounds both in a paste; a released tag is short, and Export writes the
+      pointer's place, a fixed sentence.
+    - Not this cap's: the masker's header rule itself (item 1228, with the operator). `shared/redact.mjs` is unchanged.
   - The route's body limit is derived from the character cap: `SETTINGS_DOC_MAX_CHARS` times 6 bytes, plus a 4 KiB
     envelope (review 5989's A3). The ruling's sum used 3 bytes, the most a UTF-16 unit takes in UTF-8. But the body is the
     text inside a JSON string, and `JSON.stringify` writes a control character or a lone surrogate as a six-byte `\u`

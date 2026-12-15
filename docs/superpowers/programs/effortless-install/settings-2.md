@@ -74,6 +74,15 @@ D-9689, D-9690 and D-9691 were issued to this wave.
 - **A mark whose reader recovered (review 6005's F7 (2), a known limit).** An export holding a `{"unreadable":true}`
   mark, pasted after that value's reader recovered, answers `bad-document` (`bad-value`) at the next Check, not `stale`:
   the mark is accepted only where the live value is the same mark. The person re-exports.
+- **The census's literal-default arm (review 6018's F5, a known limit; S3 must close it).** It sees
+  `entry.default.value` and a name bound to `entry.default`, but not `const { value } = entry.default`,
+  `entry.default['value']`, or a default bound to a name and then indexed (`const d = entry.default; d['value']`).
+- **A problem's place inside a repeated key (review 6018's F6, a known limit).** `locate` keeps an array element's first
+  copy and an object key's last, so a problem inside the array of a repeated key's kept copy can be placed at the dropped
+  copy's line and column. Placement only: the path and the word are right, and nothing is echoed.
+- **A JWT split as one dotted key with the signature as its value (review 6018's F7, a known limit).** The key's path has
+  no third dot and the value alone is the signature, so it is refused `unknown-key`, and its problem path carries the
+  header and payload unmasked. The signature never leaves; a JWT split across two keys is found and masked.
 - **Apply after the step-up is a second tap.** The editor runs Apply through `useStepUp(...).runAct`, as the Flows and
   Docs settings pages do: a `step-up-required` refusal shows the step once, and the person taps Apply again, because
   that hook retries nothing by rule. Paste runs Check on the pasted text (spec Table 6).
@@ -125,7 +134,7 @@ amended. Each mutant below was made by hand in the tree, run, seen red, and reve
 | F11 | `7913bb2ca6` | the step-up case waits for the sentence to clear | 5 of 5 foreground runs of `pwa/test/edit-as-json.test.tsx` green under `ccrc test`, at load about 10 |
 | A1 | `7913bb2ca6` | `edit-as-json` "a sign-in again reads the document again and keeps the text the person typed" | the sign-in listener bound to the replacing read: red |
 | A2 | `3a3299a183` | `settings-writers-census` "Apply is handed the one map registerSettingWriters fills…", with four CONTROL cases | `writers: new Map<string, SettingWriter>()` in `server.ts`: red (run by the subagent, `server.ts` restored, diff empty) |
-| A3 | `3a3299a183` | `settings-apply-route` "a text under the check's character cap reaches the check whatever its bytes, and one over it gets too-large, never a 413" | `SETTINGS_BODY_MAX = 512 * 1024`: red, `413` for a text at the cap |
+| A3 | `3a3299a183` | `settings-apply-route` "a text up to the check's character cap reaches the check whatever its bytes, one just over it gets too-large, and one far past the derived body limit gets Fastify's 413 (review 6005 F6)" (retitled in fix round 3; review 6018's F4) | `SETTINGS_BODY_MAX = 512 * 1024`: red, `413` for a text at the cap |
 | A4 | `3a3299a183` | `settings-route` "F8 through the composition root: buildServer with no coordination store answers the boxes unreadable" | a composition that answers the boxes `{}` with no store: red, `expected {} to deeply equal { unreadable: true }` (run by the subagent) |
 | A5 | head | S7's must-close in the plan | text only, carried |
 | A6 | head | the corrected Task 3 sentence above | text only |
@@ -170,6 +179,7 @@ red, and reverted; a grep of `shared/settingsDoc.ts` found none left.
 | F6 | `88683b5d95` + head | `settings-apply-route`'s retitled case, with a 413 at twice the cap; the plan's D-9689 wording and "keeps the first 100" | text, and the 413 case |
 | F7 (2) | head | the Residuals line above | text only |
 | F7 (3) | PR body | the Collisions line for `docs/superpowers/specs/2026-08-10-architecture-ddd-clean-solid.md` | text only |
+| `isUnreadableMark` (named by review 6018's F8) | `88683b5d95` | `isUnreadableMark` reads the mark's own key (`isObj(v)`, an own `unreadable` key holding `true`, and no other key) in place of `sameJson(v, UNREADABLE)`: F1-motivated, since the walk asks it at every level and `sameJson` serialised the whole value each time; equivalent, since `UNREADABLE` is a frozen one-key object and `isObj` excludes arrays; the planner consumes it unchanged | no mutant of its own: every mark case above (F1 of review 5989, the planner's unmeasured cases) reads it |
 
 - **The scaling test's two times**, best of five under `ccrc test`: N 42.1 ms and 2N 83.8 ms (ratio 1.99), with 16 034
   and 30 554 masker calls (1.91); a second run read 42.1 ms and 90.4 ms. With mutant (2): 121.6 ms and 354.9 ms, and
@@ -178,3 +188,52 @@ red, and reverted; a grep of `shared/settingsDoc.ts` found none left.
   work at a key grows with its path, not with the text; what the test counts is calls, which grow with the keys.
 - **`maskedPath`'s census case** now also passes over `indexOf`, which the one-pass mask uses to find the first masked
   segment.
+
+## Fix round 4 (review 6018; the rulings of fix round 3 and of the coordinator's answer on R)
+
+Code and tests in `683836de82`; this text and the plan's third amendment of D-9689 in the head commit. No new D-number.
+The review cap was lifted to 6 for this round. Before any code, a measurement showed that a string cap alone leaves keys
+and a changes line's `path` open, so the round proposed a whitespace-run cap R beside L; the coordinator accepted it on
+four conditions, each pinned below. L = 1024 characters, the path-character cap; R = 16 whitespace characters in a row.
+Each mutant below was made by hand in the tree with the file tools, run (`settings-doc-check` and `settings-doc-scaling`
+together, 121 cases; the editor's file for the words), seen red, and reverted; a diff of the two source files after the
+last one showed none left.
+
+| Item | Commit | Pin | Mutant, and what went red |
+|---|---|---|---|
+| F1 (1) the string cap, L | `683836de82` | `settings-doc-check` "a string at the string cap is read in %s, and one a character longer is refused too-large, naming its holder", for eight places: the revision, a change's `path`, `from` and `to`, an array's element, and a leaf under an unknown key, under the test box pointer and in a retiring hand file; "a string is measured once its escapes are read…" | M1, L removed: 10 red, seven of the eight places (a change's `path` is still refused by the changes-path cap, the same number), the escapes case, the case below and the per-call pin's shape A |
+| F1 (1) the run cap, R | `683836de82` | "a key or a string holding the run cap of whitespace is read, and one holding one more is refused too-large, naming its holder" | M2, R removed on keys and strings: 14 red (that case, the class case, the six size-cap shapes and six of the pin's shapes) and the editor's case; M2a, on strings only: 8 red; M2b, on keys only: 5 red |
+| F1 (2) L's derivation, and the census | `683836de82` + head | "the string cap is longer than any string a catalogue row admits or defaults to, and no admitted value or default holds a run past the run cap"; D-9689's third amendment | M3, the text kind's run check removed: the census and the round trip red |
+| F1 (3) the boundary pairs | `683836de82` | the L and R cases above | M5, `>` to `>=` on L: 15 red (the eight places, round 3's changes-path pair, the escapes case, the size-cap shapes B, D2, E and P, and the string arm); M4, `>` to `>=` on R: 11 red (the R case, the class case, the six size-cap shapes, the string arm, the census and the round trip) |
+| F1 (3) one long hostile string | `683836de82` | "one hostile string of 250 000 characters, its runs at the cap or one run, is refused too-large in a few milliseconds" (under 100 ms) | M1: red |
+| F1 (3) packed at the cap, as strings and as keys | `683836de82` | "%s: at the size cap it checks in under 2 s, and with longer runs it is refused too-large at once", for B (strings at L) and K (keys at the key cap) | M2: both red (the longer runs are read, not refused); M2a: B; M2b: K |
+| F1 (3) the string arm | `683836de82` | `settings-doc-scaling` "packed hostile strings at 2N hand the masker less than 3 times the calls and the characters, and take less than 3 times as long" (120 and 240 strings at L) | M4 and M5 red it, since its strings sit at the caps; M1 and M2 do not, and cannot (below) |
+| F1 (4), F2 | `683836de82` + head | D-9689's third amendment: the invariant per input; `maskedPath`'s and `keyHoldsSecret`'s docstrings ("within twice the caps for a changes line") | text only |
+| Condition 1: the invariant, per call | `683836de82` | `settings-doc-scaling` "%s: each input within its cap and the run cap, and their sum within the joint bound", 15 shapes, the masker wrapped | M1: shape A red; M2: B and K with runs one past R, C with runs of 240, D2 of 1000, E of 240 and P of 240 red |
+| Condition 2: the joint bound at the size cap | `683836de82` + head | the size-cap case for C, D2, E and P, and the pin's sum; D-9689's numbers | M2: each red (C 7.4 s, D2 5.0 s, E 12.9 s and P 2.3 s with the longer runs read) |
+| Condition 3: R from the legitimate side | `683836de82` + head | the census; "what Export emits is never refused by either cap: a text read at its longest, runs at the cap, round-trips, and one read with a longer run is spelled unreadable"; `edit-as-json` "a value holding a longer run of whitespace than the check reads sends nothing, and its line names that cause and the cap (review 6018 F1)"; the plan's "What R refuses that a person may paste" | M3: the census and the round trip red; M7, the run's clause dropped from the editor's sentence: the editor's case red |
+| Condition 4: the masker's class, one linear scan | `683836de82` | "the run is counted in the masker's own whitespace class, every character of it, escapes read; a character outside it ends the run"; `longWhitespace`'s docstring | M6, the string measured raw (escapes not read): that case and the escapes case red; M8, the class narrowed to `[ \t\n\r]`: that case red |
+| The late census | `683836de82` | `ALLOWED` names the one new regular expression, `WHITESPACE` (`/\s/`, the masker's class); the closed-list CONTROL now reads 7 and 9 where it read 6 and 8 | not a mutant: the census's own count |
+| F3 | `683836de82` | `settings-doc-scaling`'s header: the call ratio is the pin, the time ratio depends on load | text only |
+| F4 | `683836de82` + head + PR body | "two passes over the text in `tooLarge`, then one over the changes lines' paths, all before any masker call": section 3's sentence, the round-3 amendment, the check's comments and the PR body; the A3 row's title in round 2's table | text only |
+| F5, F6, F7 | head | known limits in the plan's S2 section and in Residuals above; F5 is also S3's must-close | text only |
+| F8 | head | the `isUnreadableMark` row in round 3's table | text only |
+
+- **Why the string arm cannot red without a cap.** Each string is read once, so the masker's calls and characters at N
+  and 2N strings of one length grow two times with or without a cap. What a missing cap costs is inside one call: a run
+  read again and again by the header rule. That is why condition 1 pins every call's input, its length and its longest
+  run, and that pin reds under M1 and M2.
+- **What the pin measured** (calls, characters, longest input, longest run): A, one string at L: 18, 2 146, 1024, 16;
+  B 526, 522 338, 1024, 16; K 5 018, 1 249 560, 262, 16; C 26 352, 9 586 950, 1015, 16; D2 1 788, 1 830 912, 1024, 16;
+  E 24 540, 17 102 516, 2034, 16; P 4 858, 3 148 050, 1829, 16. Each over-cap or over-run variant (A of 250 000
+  characters and as one run, B and K one past R, C and E with runs of 240, D2 of 1000, P of 240) is refused at once: 8 to
+  10 calls of at most 9 characters each, at most 70 in all, with no whitespace. The joint bound is 19 532 288 characters, and E
+  reaches 87.6% of it.
+- **The size-cap timings**, each the fastest of three: on the test box, over two runs, B 21 and 22 ms, K 52 and 56 ms,
+  C 286 and 313 ms, D2 48 ms, E 374 and 404 ms, P 83 and 84 ms; in the test slice at load 5, B 14 ms, K 34 ms, C 207 ms,
+  D2 33 ms and E 251 ms.
+- **The scaling ratios**, over two runs: the key-chain arm 1.91 in calls (16 034 to 30 554) and 1.87 and 2.07 in time
+  (41.2 to 77.2 ms, 47.4 to 98.1 ms); the string arm 1.94 in calls (256 to 496), 2.00 in characters (245 858 to
+  491 618) and 1.95 and 2.00 in time (9.4 to 18.3 ms, 9.1 to 18.2 ms).
+- **A typecheck the run did not catch:** the round trip passed a read-only `keys` array to the fixture's `reading`,
+  which vitest strips and the test typecheck refused; it now passes a copy.
