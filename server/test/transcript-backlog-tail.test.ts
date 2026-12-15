@@ -124,8 +124,9 @@ describe('the offset an events frame reports is the end of its last whole line (
     await settle();
     const whole = userLine('u1', 'café \u{1F600} 日本語 ✓');
     const held = Buffer.from(userLine('held', '日本語'));
-    // Cut one byte into the first CJK character's three bytes: the appended part ends inside a character.
-    const cutAt = held.indexOf(Buffer.from('日')) + 1;
+    // Hold the first CJK character whole and one byte of the second one's three: the appended part ends inside a character,
+    // and the held bytes themselves hold a multibyte character, so counting them in characters is also told apart.
+    const cutAt = held.indexOf(Buffer.from('日')) + 3 + 1;
     appendFileSync(file, Buffer.concat([Buffer.from(whole), held.subarray(0, cutAt)]));
     await settle(1500);
     expect(Buffer.byteLength(whole)).not.toBe(whole.length);
