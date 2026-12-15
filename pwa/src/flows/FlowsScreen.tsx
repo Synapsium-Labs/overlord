@@ -6,11 +6,11 @@
 // screen acts first and shows the step on `step-up-required` (`useStepUp`, as the Kit page does), which Publish and "Use
 // for new programmes" can answer. The editor holds the one `ConfirmItsYou`; the operator presses the act again after it.
 // The gate's other refusals read through `refusalText` with `FLOW_GATE_TEXT`.
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Button, Chip, EmptyState, ListRow, PageScaffold, QuickConfirm, SECTION_PURPOSE, Section, Select, TextInput } from '@ccrc/ui';
 import {
   FLOW_LIMITS, FLOW_VARS, GATE_KINDS, GATE_PR_STATES, canonicalFlowJson, flowExportJson, flowMoveSeenOf, readFlowFile, validateFlow,
-  type BlockKind, type FlowAnswer, type FlowBlock, type FlowDoc, type FlowMovePreview, type FlowPosition, type FlowProblem, type FlowProgrammeRow, type FlowRole, type FlowsListAnswer,
+  type BlockKind, type FlowAnswer, type FlowBlock, type FlowDoc, type FlowMovePreview, type FlowPosition, type FlowProblem, type FlowProgrammeRow, type FlowRole, type FlowTemplateView, type FlowsListAnswer,
   type GateKind, type GatePrState,
 } from '../../../shared/flows';
 import { ConfirmItsYou } from '../accounts/ConfirmItsYou';
@@ -25,6 +25,8 @@ import {
   FLOW_GATE_TEXT, FLOW_MOVE_GATE_TEXT, FLOW_MOVE_STEP_ECHO, FLOW_STEP_SUBJECT_FLOW, FLOW_STEP_SUBJECT_MOVE, flowMovedSince, FLOW_MOVE_AFTER, FLOW_MOVE_BEFORE, FLOW_MOVE_CANCEL, FLOW_MOVE_CLOSE, FLOW_MOVE_LOADING, flowMoveCancelName,
   flowMoveCloseName, flowMoveConfirmName, flowMoveNotMoved, flowMoveNotPreviewed, flowMoveOfferName, FLOW_MOVE_CONFIRM, FLOW_MOVE_NO_CHANGED, FLOW_MOVE_NO_REMOVED, FLOW_MOVE_PICK_LABEL, FLOW_MOVE_PICK_NONE,
   FLOW_PUBLISH_REREAD_TEXT, FLOW_SUPERSEDED_KEPT_NOTE, flowMoveCurrentWords, flowMoveHistoryWords, flowMoveMappingWords, flowMoveOfferWord, flowEntryWords, flowPriorWords, flowStepNote, flowLastOutcomeWords, flowSupersededUnreadNote,
+  FLOW_TEMPLATE_HIDE, FLOW_TEMPLATE_UNHIDE, FLOW_TEMPLATES_ALL_HIDDEN, flowShowHiddenWord, flowTemplateHideName, flowTemplateNotHidden,
+  flowTemplateNotUnhidden, flowTemplateUnhideName,
 } from './flowWords';
 import './flows.css';
 import {
@@ -74,9 +76,15 @@ function FlowsList(): ReactNode {
   const [review, setReview] = useState<{ doc: FlowDoc; name: string } | null>(null);
   const [importNote, setImportNote] = useState('');
   const file = useRef<HTMLInputElement>(null);
+  /** The template ids hidden from the list: the list answer's, then each newest act's. An older server omits them: none. */
+  const [hidden, setHidden] = useState<readonly string[]>([]);
+  const [showHidden, setShowHidden] = useState(false);
+  const [hideNote, setHideNote] = useState('');
+  const acts = useRef(0);
+  const hiddenPanelId = useId();
   useEffect(() => {
     let live = true;
-    api.listFlows().then((l) => { if (live) setList(l); }, (e: unknown) => { if (live) setList({ failed: failWord(e) }); });
+    api.listFlows().then((l) => { if (live) { setHidden(l.hiddenTemplates ?? []); setList(l); } }, (e: unknown) => { if (live) setList({ failed: failWord(e) }); });
     return () => { live = false; };
   }, []);
   const create = (body: { template?: string; import?: FlowDoc }): void => {
@@ -99,6 +107,35 @@ function FlowsList(): ReactNode {
       setReview({ doc: r.doc, name: f.name });
     }, (e: unknown) => setImportNote(`${f.name} could not be read: ${failWord(e)}`));
   };
+  // Kit wave 18, §13 Q2: hiding changes the list only. A hidden template is still usable from Show hidden.
+  const act = (t: FlowTemplateView, hide: boolean): void => {
+    const mine = ++acts.current;
+    // Only the newest act's answer or refusal is shown: an older one that lands late says nothing.
+    api.setFlowTemplateHidden(t.id, hide).then((r) => {
+      if (mine !== acts.current) return;
+      setHidden(r.hiddenTemplates);
+      setHideNote('');
+    }, (e: unknown) => {
+      if (mine !== acts.current) return;
+      setHideNote((hide ? flowTemplateNotHidden : flowTemplateNotUnhidden)(failWord(e)));
+    });
+  };
+  const templateRow = (t: FlowTemplateView, isHidden: boolean): ReactNode => (
+    <div key={`${t.id}@${t.version}`} className={LINE}>
+      <span className={TITLED}>
+        <span className="text-ink-primary">{t.title} <span className={MONO_META}>v{t.version}</span>{isHidden && <> <Chip>hidden</Chip></>}</span>
+        <span className={SECTION_PURPOSE}>{t.note}</span>
+      </span>
+      <span className={ACTIONS}>
+        <Button variant="ghost" size="fit" disabled={busy} onClick={() => create({ template: t.id })}>Use template</Button>
+        <Button variant="ghost" size="fit" disabled={busy} aria-label={(isHidden ? flowTemplateUnhideName : flowTemplateHideName)(t.title)}
+                onClick={() => act(t, !isHidden)}>{isHidden ? FLOW_TEMPLATE_UNHIDE : FLOW_TEMPLATE_HIDE}</Button>
+      </span>
+    </div>
+  );
+  const templates = typeof list === 'object' && 'templates' in list ? list.templates : [];
+  const shown = templates.filter((t) => !hidden.includes(t.id));
+  const hiddenRows = templates.filter((t) => hidden.includes(t.id));
   return (
     <PageScaffold title="Flows" actions={(
       <>
@@ -154,15 +191,18 @@ function FlowsList(): ReactNode {
                 ))}
             </Section>
             <Section title="Templates" purpose="Shipped with ccrc. Use one to make your own copy; a template itself never changes here.">
-              {list.templates.map((t) => (
-                <div key={`${t.id}@${t.version}`} className={LINE}>
-                  <span className={TITLED}>
-                    <span className="text-ink-primary">{t.title} <span className={MONO_META}>v{t.version}</span></span>
-                    <span className={SECTION_PURPOSE}>{t.note}</span>
-                  </span>
-                  <Button variant="ghost" size="fit" disabled={busy} onClick={() => create({ template: t.id })}>Use template</Button>
-                </div>
-              ))}
+              {hideNote !== '' && <p role="alert">{hideNote}</p>}
+              {shown.map((t) => templateRow(t, false))}
+              {shown.length === 0 && hiddenRows.length > 0 && <EmptyState>{FLOW_TEMPLATES_ALL_HIDDEN}</EmptyState>}
+              {hiddenRows.length > 0 && (
+                <>
+                  <div className={ACTIONS}>
+                    <Button variant="ghost" size="fit" aria-expanded={showHidden} aria-controls={hiddenPanelId}
+                            onClick={() => setShowHidden(!showHidden)}>{flowShowHiddenWord(hiddenRows.length)}</Button>
+                  </div>
+                  {showHidden && <div id={hiddenPanelId} className={STACK}>{hiddenRows.map((t) => templateRow(t, true))}</div>}
+                </>
+              )}
             </Section>
           </>
         )}

@@ -133,6 +133,16 @@ export const FLOW_MOVE_AFTER = 'After';
 /** A refused preview or apply, said after its prefix with the server's detail. */
 export const flowMoveNotPreviewed = (why: string): string => `Not previewed: ${why}`;
 export const flowMoveNotMoved = (why: string): string => `Not moved: ${why}`;
+/** Kit wave 18: hiding a template from the Flows list. Hiding changes the list only; a hidden template stays usable. */
+export const FLOW_TEMPLATE_HIDE = 'Hide';
+export const FLOW_TEMPLATE_UNHIDE = 'Unhide';
+export const FLOW_TEMPLATES_ALL_HIDDEN = 'Every template is hidden.';
+export const flowTemplateHideName = (title: string): string => `Hide the template ${title}`;
+export const flowTemplateUnhideName = (title: string): string => `Unhide the template ${title}`;
+export const flowShowHiddenWord = (n: number): string => `Show hidden (${n})`;
+/** A refused hide or unhide, said after its prefix with the server's detail. */
+export const flowTemplateNotHidden = (why: string): string => `Not hidden: ${why}`;
+export const flowTemplateNotUnhidden = (why: string): string => `Still hidden: ${why}`;
 /** The accessible names that tell each older row's move apart: the programme's title is in every one. */
 export const flowMoveOfferName = (newest: number, title: string): string => `${flowMoveOfferWord(newest)}, ${title}`;
 export const flowMoveConfirmName = (title: string): string => `${FLOW_MOVE_CONFIRM}, ${title}`;

@@ -7,6 +7,8 @@ import {
   flowMoveConfirmName, flowMoveNotMoved, flowMoveNotPreviewed, flowMoveOfferName, FLOW_MOVE_NO_CHANGED, FLOW_MOVE_NO_REMOVED, flowMoveCurrentWords, flowMoveHistoryWords, flowMoveMappingWords, flowMoveOfferWord,
   FLOW_GATE_TEXT, FLOW_MOVE_GATE_TEXT, FLOW_STEP_SUBJECT_FLOW, FLOW_STEP_SUBJECT_MOVE, flowMovedSince, FLOW_SUPERSEDED_KEPT_NOTE, FLOW_SUPERSEDED_NOTE, flowEntryWords, flowPriorWords, flowStepNote, flowWouldWords, flowSupersededUnreadNote,
   stepButtonName, flowLastOutcomeWords,
+  FLOW_TEMPLATE_HIDE, FLOW_TEMPLATE_UNHIDE, FLOW_TEMPLATES_ALL_HIDDEN, flowShowHiddenWord, flowTemplateHideName, flowTemplateNotHidden,
+  flowTemplateNotUnhidden, flowTemplateUnhideName,
 } from '../src/flows/flowWords';
 
 // Kit wave 15 PR A: the account gate's refusals of a Flows write, in words, read through `refusalText` (review 4863 F3).
@@ -165,6 +167,15 @@ describe('the move to a newer version in words', () => {
     expect(flowMoveConfirmName('Programme A')).toBe('Confirm the move, Programme A');
     expect(flowMoveCancelName('Programme A')).toBe('Cancel the move, Programme A');
     expect(flowMoveCloseName('Programme A')).toBe('Close the preview, Programme A');
+  });
+  it('says the hide words and a refused hide or unhide', () => {
+    expect([FLOW_TEMPLATE_HIDE, FLOW_TEMPLATE_UNHIDE]).toEqual(['Hide', 'Unhide']);
+    expect(flowTemplateHideName('Lean')).toBe('Hide the template Lean');
+    expect(flowTemplateUnhideName('Lean')).toBe('Unhide the template Lean');
+    expect(flowShowHiddenWord(2)).toBe('Show hidden (2)');
+    expect(FLOW_TEMPLATES_ALL_HIDDEN).toBe('Every template is hidden.');
+    expect(flowTemplateNotHidden('conflict: x')).toBe('Not hidden: conflict: x');
+    expect(flowTemplateNotUnhidden('conflict: x')).toBe('Still hidden: conflict: x');
   });
   it('says one move of the history, and when the operator picked the step', () => {
     const m = { from: 1, to: 3, fromBlock: 'build', toBlock: 'verify', picked: false, at: 1 };
