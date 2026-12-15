@@ -107,7 +107,8 @@ export function decideMove(i: {
     const seen = flowMoveSeenOf(preview);
     if (body.current !== seen.current || body.source !== seen.source || body.mapping !== seen.mapping || body.target !== seen.target) {
       return { ok: false, refusal: 'superseded',
-        detail: `the programme moved on since the preview: it is now at ${now ?? 'no step'}, as ${seen.source === 'report' ? 'a coordinator report says' : 'its runs say'}` };
+        detail: `the programme moved on since the preview: it is now at ${now ?? 'no step'}${seen.source === null ? ''
+          : `, as ${seen.source === 'report' ? 'a coordinator report says' : 'its runs say'}`}` };
     }
     if (mapping.kind === 'pick') {
       if (body.block === null) return refuse('bad-request', `block: version ${body.to} has no step ${now}; pick one of its steps`);

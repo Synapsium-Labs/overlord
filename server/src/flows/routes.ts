@@ -110,11 +110,11 @@ export function registerFlowsRoutes(app: FastifyInstance, opts: FlowsRouteOpts):
   });
 
   // Kit wave 17: the operator's Move to vN. One door, two shapes: a body of `{from, to}` is the preview and writes nothing;
-  // `{from, to, apply: true, current, block?}` moves the programme. Every read comes first, in the order the plan names, then
-  // `move.ts#decideMove` decides once and the write is the store's one (`recordFlowMove`, whose own re-checks answer
-  // `superseded` and `held`). Nothing awaits between the reads and the write, so the facts the decision read are the facts
-  // the write re-checks in one turn of the loop. For an apply that makes `decideMove`'s comparison of the fresh preview with
-  // the one the operator saw (`flowMoveSeenOf`) the comparison the write is made under, with no await between.
+  // `{from, to, apply: true, current, source, mapping, target, block?}` moves the programme. Every read comes first, in the
+  // order the plan names, then `move.ts#decideMove` decides once and the write is the store's one (`recordFlowMove`, whose own
+  // re-checks answer `superseded` and `held`). Nothing awaits between the reads and the write, so the facts the decision read
+  // are the facts the write re-checks in one turn of the loop. So when `decideMove` finds the fresh preview equal to the one
+  // the operator saw (`flowMoveSeenOf`), it is still equal when the row is written.
   app.post('/api/flows/:id/programmes/:slug/move', async (req, reply) => {
     if (!opts.gate(req, reply, { cap: null, stepUp: false }).pass) return reply;
     if (opts.coord === undefined) return refuseRoute(reply, 'unavailable');

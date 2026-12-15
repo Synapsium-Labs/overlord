@@ -134,7 +134,7 @@ describe('decideMove', () => {
       refusal: 'superseded', detail: 'the programme moved on since the preview: it is now at lint, as a coordinator report says' });
     const none = mk({ kind: 'run', position: pos(null) }, null);
     expect(refused(ask({ body: applyOf(maps, { current: 'x' }), preview: none }))?.detail)
-      .toBe('the programme moved on since the preview: it is now at no step, as its runs say');
+      .toBe('the programme moved on since the preview: it is now at no step');
   });
   // Review 6058 F1: the apply is bound to all four facts the preview showed, not the step id alone.
   describe('an apply is bound to the preview (F1)', () => {
