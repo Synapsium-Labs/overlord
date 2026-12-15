@@ -7,7 +7,8 @@
 // THE ORDER (the call record's, `coord/coordCallsRoute.ts`): not configured; the box token, before any await; the slug;
 // `byId`/`byUuid`; attribution; ownership (a throw is 503 `run-unreadable`, else 403 `not-your-programme`); the pin and
 // its version (a store that cannot be read is 503 `unavailable`, apart from a version that is absent or unparseable, a 409
-// from the verdict); the verdict; the `flows-engine` row and, only when it is Live and the next block is one the engine
+// from the verdict); for a PR-state gate, the report screened as the verdict would (`refusedBeforePrRead`: a refused report
+// reads no PR), then the one PR read; the verdict; the `flows-engine` row and, only when it is Live and the next block is one the engine
 // enters, the programme's run facts (unreadable: 503 `unavailable`); the entry (a live send with no `key`: 400, nothing
 // written); the ONE write, the row and any mail in one transaction (a throw is 503 `unavailable`; a key naming another
 // report is 409 `conflict`); the answer. A refusal at any step writes nothing.
@@ -34,7 +35,7 @@ import { currentWorkRun } from './position.js';
 import type { CoordStore } from '../coord/store.js';
 import { decideEntry, entryWriteOf } from './entry.js';
 import { readEngine } from './engineRead.js';
-import { decideOutcome } from './outcome.js';
+import { decideOutcome, refusedBeforePrRead } from './outcome.js';
 
 /** The store as this door sees it (review 4899 F3): the reads it makes and its one write, and nothing else, so no run writer
  *  of `CoordStore` (`advance`, `closeRun`, …) is reachable from here, by the compiler. Declared by its consumer, this door;
@@ -104,9 +105,13 @@ export function registerFlowOutcomeRoute(app: FastifyInstance, deps: FlowOutcome
     // current work run, then its session's PR once through `prOf` (a run with no session is `no-run`, never asked), Shadow or
     // Live alike. The facts are read once and the live entry below reuses them.
     let pr: PrGateRead | undefined;
+    let prRunId: number | undefined;
     const reported = isObject(body) ? body['block'] : undefined;
     if (doc !== null && doc.ok && typeof reported === 'string'
       && doc.doc.blocks.some((b) => b.id === reported && b.kind === 'gate' && b.gate?.kind === 'pr-state')) {
+      // A report the verdict would refuse anyway (a bad key, an unknown outcome, an outcome with no edge) reads no PR (review 6019 A1).
+      const early = refusedBeforePrRead(doc, pin !== null, body);
+      if (early !== null) return refuseRoute(reply, early.refusal, { detail: early.detail });
       const read = coord.flowEntryFacts(slug);
       if (!read.ok) return refuseRoute(reply, 'unavailable', { detail: read.detail });
       if (read.value === null) return refuseRoute(reply, 'conflict', { detail: `programme ${slug} cannot be found` });
@@ -115,6 +120,7 @@ export function registerFlowOutcomeRoute(app: FastifyInstance, deps: FlowOutcome
       const sessionId = run === null ? null : facts.works.find((w) => w.id === run.id)?.sessionId ?? null;
       if (sessionId === null) pr = { kind: 'no-run' };
       else {
+        prRunId = run?.id;
         // A throw is the read failing, never a 500: it answers `unavailable` like an unreadable registry.
         try { pr = await deps.prOf(sessionId); } catch (err) {
           pr = { kind: 'unreadable', detail: err instanceof Error ? err.message : String(err) };
@@ -133,7 +139,7 @@ export function registerFlowOutcomeRoute(app: FastifyInstance, deps: FlowOutcome
         return refuseRoute(reply, 'conflict', { detail: `the flow pin of programme ${slug} changed while its PR was read: report again` });
       }
     }
-    const v = decideOutcome(doc, pin !== null, body, { 'programme.slug': slug }, pr);
+    const v = decideOutcome(doc, pin !== null, body, { 'programme.slug': slug }, pr, prRunId);
     if (!v.ok) return refuseRoute(reply, v.refusal, { detail: v.detail });
     // `pin!` and the parsed doc: `decideOutcome` refuses an unpinned programme and an unreadable version before any ok verdict.
     const flow: FlowDoc = (doc as Extract<FlowParse, { ok: true }>).doc;

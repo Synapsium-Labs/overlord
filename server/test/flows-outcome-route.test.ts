@@ -12,7 +12,7 @@ import { openCoordDb } from '../src/coord/db.js';
 import { CoordStore } from '../src/coord/store.js';
 import { EXEMPT } from '../src/auth/gate.js';
 import { findTemplate } from '../src/flows/templates.js';
-import { decideOutcome, wouldSendOf } from '../src/flows/outcome.js';
+import { decideOutcome, refusedBeforePrRead, wouldSendOf } from '../src/flows/outcome.js';
 import { ID_GATE_TOKEN, recorder, seedRow } from './idGateFixture.js';
 import { testDeps } from './helpers.js';
 import { mkTmp, removeTmpFixtures } from './tmpHelpers.js';
@@ -111,19 +111,19 @@ describe('decideOutcome (L1)', () => {
   describe('a PR-state gate with the server\'s PR read (Decision 1)', () => {
     const d = ccrc();
     const g = d.blocks.find((b) => b.gate?.kind === 'pr-state')!;
-    const report = (pr: Parameters<typeof decideOutcome>[4], vars = {}) =>
-      decideOutcome({ ok: true, doc: d }, true, { block: g.id, outcome: g.outcomes[0] }, vars, pr);
+    const report = (pr: Parameters<typeof decideOutcome>[4], vars = {}, runId?: number) =>
+      decideOutcome({ ok: true, doc: d }, true, { block: g.id, outcome: g.outcomes[0] }, vars, pr, runId);
     it('merged passes on a measured merged, with the measurement as evidence', () => {
       expect(g.gate?.prState).toBe('merged');
       expect(report({ kind: 'measured', phase: 'merged', number: 40 })).toMatchObject({ ok: true, blockId: g.id, evidence: 'pr #40 merged' });
     });
-    it('merged is refused for open, draft, unchecked, unknown with the phase in the detail', () => {
+    it('merged is refused for open, draft, unchecked, unknown with the run, the phase and the PR in the detail', () => {
       for (const phase of ['open', 'draft', 'unchecked', 'unknown', 'closed', 'none'] as const) {
-        const v = report({ kind: 'measured', phase, number: 40 });
-        expect(v, phase).toMatchObject({ ok: false, refusal: 'conflict' });
-        expect((v as { detail: string }).detail, phase).toContain(phase);
-        expect((v as { detail: string }).detail, phase).toContain('merged');
+        expect(report({ kind: 'measured', phase, number: 40 }, {}, 12), phase)
+          .toEqual({ ok: false, refusal: 'conflict', detail: `the PR of run 12 is ${phase} (#40); the gate wants merged` });
       }
+      expect(report({ kind: 'measured', phase: 'open', number: null }, {}, 12))
+        .toEqual({ ok: false, refusal: 'conflict', detail: 'the PR of run 12 is open; the gate wants merged' });
     });
     it('no current work run with a session is a conflict naming the programme', () => {
       const v = report({ kind: 'no-run' }, { 'programme.slug': 'prog-a' });
@@ -145,13 +145,37 @@ describe('decideOutcome (L1)', () => {
       expect(at('merged')).toMatchObject({ ok: false, refusal: 'conflict' });
       expect(at('unchecked')).toMatchObject({ ok: false, refusal: 'conflict' });
     });
-    it('gatePrPasses is the match, and an unknown outcome is still refused before the read', () => {
+    it('gatePrPasses is the match', () => {
       expect(gatePrPasses('merged', 'merged')).toBe(true);
       expect(gatePrPasses('merged', 'open')).toBe(false);
       expect(gatePrPasses('open', 'draft')).toBe(true);
       expect(gatePrPasses('open', 'closed')).toBe(false);
-      expect(decideOutcome({ ok: true, doc: d }, true, { block: g.id, outcome: 'maybe' }, {}, { kind: 'measured', phase: 'merged', number: 1 }))
-        .toMatchObject({ ok: false, refusal: 'conflict' });
+    });
+    // Review 6019 A1: the read here would FAIL the gate (open, for a merged gate), so a verdict that matched the PR before it
+    // checked the outcome would answer the PR's mismatch. The outcome's own refusal is what proves the order.
+    it('an unknown outcome is refused as an unknown outcome, never as a PR mismatch', () => {
+      const v = decideOutcome({ ok: true, doc: d }, true, { block: g.id, outcome: 'maybe' }, {}, { kind: 'measured', phase: 'open', number: 1 }, 12);
+      expect(v).toEqual({ ok: false, refusal: 'conflict', detail: `${g.id} answers ${g.outcomes.join(' or ')}, not maybe` });
+    });
+    describe('refusedBeforePrRead: what the door asks before it reads the PR', () => {
+      const early = (body: unknown, pinned = true) => refusedBeforePrRead({ ok: true, doc: d }, pinned, body);
+      it('is null for a report that passes every check short of the match', () => {
+        expect(early({ block: g.id, outcome: g.outcomes[0] })).toBeNull();
+        expect(early({ block: g.id, outcome: g.outcomes[0], key: 'k-1' })).toBeNull();
+      });
+      it('is the verdict\'s own refusal for a bad outcome, a bad key, a body without them and an unpinned programme', () => {
+        for (const body of [{ block: g.id, outcome: 'maybe' }, { block: g.id, outcome: g.outcomes[0], key: 'has space' }, { block: g.id }, { outcome: 'x' }] as const) {
+          const refused = early(body);
+          expect(refused, JSON.stringify(body)).not.toBeNull();
+          expect(refused).toEqual(decideOutcome({ ok: true, doc: d }, true, body, {}, { kind: 'measured', phase: 'merged', number: 1 }));
+        }
+        expect(early({ block: g.id, outcome: g.outcomes[0] }, false)).toEqual({ ok: false, refusal: 'conflict', detail: 'the programme follows no flow' });
+      });
+      it('an outcome that leads nowhere is refused before the read', () => {
+        const noEdge: FlowDoc = { ...d, edges: d.edges.filter((e) => e.from !== g.id) };
+        expect(refusedBeforePrRead({ ok: true, doc: noEdge }, true, { block: g.id, outcome: g.outcomes[0] }))
+          .toEqual({ ok: false, refusal: 'conflict', detail: `${g.id}'s ${g.outcomes[0]} leads nowhere in the pinned flow` });
+      });
     });
   });
   it('refuses a protocol step, a gate, an unknown block or outcome, and a programme with no flow', () => {
@@ -317,13 +341,17 @@ describe('POST /api/coord/programmes/:slug/flow-outcome', () => {
 });
 
 // Kit wave 16, Task 3 (plan 2026-12-14-kit-flows-w4b-gates.md, Decision 1): the door measures a PR-state gate. A bare Fastify over
-// the door and a real CoordStore, with `prOf` a counting stub: the door holds no exec, ccd or gh, so the stub's call count is the
-// evidence that nothing but the injected port was asked (this harness has no exec spy; `FlowOutcomeRouteDeps` has no exec member).
+// the door and a real CoordStore, with `prOf` a counting stub: the stub's call count says what the door asked of the PR port, and
+// when. That the real wiring runs no ccd, tmux or gh is pinned apart, through the real `buildServer` and its `recorder()` rig, in
+// flows-outcome-live.test.ts (review 6019 F2).
 describe('POST flow-outcome: a PR-state gate is measured by the server (Kit wave 16, Decision 1)', () => {
   const gateBlock = ccrc().blocks.find((b) => b.gate?.kind === 'pr-state')!;
   const OUT = gateBlock.outcomes[0]!;
-  interface Bare { app: FastifyInstance; coord: CoordStore; calls: string[] }
-  async function bare(opts: { session: string | null | 'none'; pr: PrGateRead | 'throw'; gate?: 'merged' | 'open' }): Promise<Bare> {
+  interface Bare { app: FastifyInstance; coord: CoordStore; calls: string[]; runId: number }
+  /** `session`/`state`: the current work run's session and state (`'none'`: no work run at all). `older`: an earlier work run of
+   *  the same wave, terminal, whose session is `older`: the stub answers every session it is asked about, so a door that read
+   *  the wrong run's session would pass the gate (review 6019 A9, Review Focus 3). */
+  async function bare(opts: { session: string | null | 'none'; state?: string; older?: string; pr: PrGateRead | 'throw'; gate?: 'merged' | 'open' }): Promise<Bare> {
     const home = mkTmp('ccrc-flow-pr-');
     const coord = new CoordStore(openCoordDb(path.join(home, '.ccrc', 'coord.db')));
     const doc = ccrc();
@@ -331,10 +359,16 @@ describe('POST flow-outcome: a PR-state gate is measured by the server (Kit wave
     const flowId = coord.createFlow(doc, { template: 'ccrc', version: 1 }, 1);
     coord.publishFlow(flowId, doc, 2);
     coord.setDefaultFlow(flowId);
-    const opened = coord.openRun({ program: 'prog-a', title: 'A', project: 'project-a', wave: 1, waveOf: 2, claimedBy: 'lane-a', claimedByUuid: 'u-lane-a' });
+    const open = () => coord.openRun({ program: 'prog-a', title: 'A', project: 'project-a', wave: 1, waveOf: 2, claimedBy: 'lane-a', claimedByUuid: 'u-lane-a' });
+    let opened = open();
+    if (opts.older !== undefined) {
+      coord.db.prepare("UPDATE runs SET state = 'done', sessionId = ? WHERE id = ?").run(opts.older, (opened as { id: number }).id);
+      opened = open();
+    }
     coord.setDefaultFlow(null);
+    const runId = (opened as { id: number }).id;
     if (opts.session !== 'none') {
-      coord.db.prepare("UPDATE runs SET state = 'working', sessionId = ? WHERE id = ?").run(opts.session, (opened as { id: number }).id);
+      coord.db.prepare('UPDATE runs SET state = ?, sessionId = ? WHERE id = ?').run(opts.state ?? 'working', opts.session, runId);
     } else coord.db.prepare('DELETE FROM runs').run();
     const calls: string[] = [];
     const a = Fastify();
@@ -342,7 +376,7 @@ describe('POST flow-outcome: a PR-state gate is measured by the server (Kit wave
       prOf: async (id) => { calls.push(id); if (opts.pr === 'throw') throw new Error('boom'); return opts.pr; } });
     await a.ready();
     app = a;
-    return { app: a, coord, calls };
+    return { app: a, coord, calls, runId };
   }
   const report = (b: Bare, payload: Record<string, unknown> = {}) =>
     b.app.inject({ method: 'POST', url: URL_A, payload: { ...as(), block: gateBlock.id, outcome: OUT, ...payload } as never });
@@ -356,12 +390,32 @@ describe('POST flow-outcome: a PR-state gate is measured by the server (Kit wave
     expect(rows(b)).toEqual([expect.objectContaining({ blockId: gateBlock.id, evidence: 'pr #40 merged' })]);
   });
 
-  it('an open PR for a merged gate is a 409 naming the measured phase, and writes nothing', async () => {
+  it('an open PR for a merged gate is a 409 naming the run, the measured phase and the PR (the plan\'s words), and writes nothing', async () => {
     const b = await bare({ session: 'lane-w', pr: { kind: 'measured', phase: 'open', number: 40 } });
     const res = await report(b);
     expect(res.statusCode, res.body).toBe(409);
-    expect(res.json()).toMatchObject({ ok: false, error: 'conflict', detail: expect.stringContaining('open') });
+    expect(res.json()).toMatchObject({ ok: false, error: 'conflict', detail: `the PR of run ${b.runId} is open (#40); the gate wants merged` });
     expect(b.calls).toHaveLength(1);
+    expect(rows(b)).toEqual([]);
+  });
+
+  it('a PR with no number is named without one: `the PR of run <id> is open; the gate wants merged`', async () => {
+    const b = await bare({ session: 'lane-w', pr: { kind: 'measured', phase: 'open', number: null } });
+    const res = await report(b);
+    expect(res.statusCode, res.body).toBe(409);
+    expect(res.json().detail).toBe(`the PR of run ${b.runId} is open; the gate wants merged`);
+  });
+
+  // Review 6019 A1: a report the verdict refuses anyway reads no PR.
+  it('an unknown outcome and a bad key into a PR-state gate are refused before the PR is read (prOf is never called)', async () => {
+    const b = await bare({ session: 'lane-w', pr: { kind: 'measured', phase: 'merged', number: 40 } });
+    const outcome = await report(b, { outcome: 'maybe' });
+    expect(outcome.statusCode, outcome.body).toBe(409);
+    expect(outcome.json().detail).toBe(`${gateBlock.id} answers ${gateBlock.outcomes.join(' or ')}, not maybe`);
+    const key = await report(b, { key: 'has space' });
+    expect(key.statusCode, key.body).toBe(400);
+    expect(key.json().detail).toBe('key is 1 to 80 characters of A-Z a-z 0-9 . _ : -');
+    expect(b.calls).toEqual([]);
     expect(rows(b)).toEqual([]);
   });
 
@@ -372,16 +426,27 @@ describe('POST flow-outcome: a PR-state gate is measured by the server (Kit wave
     expect(rows(b)).toEqual([expect.objectContaining({ evidence: 'pr #41 draft' })]);
   });
 
-  it('a planned run with no session, and no run at all, are 409 `no current work run` and prOf is never called', async () => {
-    for (const session of [null, 'none'] as const) {
-      const b = await bare({ session, pr: { kind: 'measured', phase: 'merged', number: 1 } });
+  it('a planned run with no session, a working run with no session yet, and no run at all are 409 `no current work run` and prOf is never called', async () => {
+    for (const [session, state] of [[null, 'planned'], [null, 'working'], ['none', 'planned']] as const) {
+      const b = await bare({ session, state, pr: { kind: 'measured', phase: 'merged', number: 1 } });
       const res = await report(b);
-      expect([String(session), res.statusCode]).toEqual([String(session), 409]);
+      expect([session, state, res.statusCode]).toEqual([session, state, 409]);
       expect(res.json().detail).toContain('no current work run');
       expect(b.calls).toEqual([]);
       expect(rows(b)).toEqual([]);
       await app?.close(); app = null;
     }
+  });
+
+  // Review Focus 3, review 6019 A9: "never `merged` read off another run". An earlier run of the same wave is done, its PR merged,
+  // and the current run is planned with no session: the gate must not pass off the earlier run's session.
+  it('an older run whose PR merged beside a current planned run with no session does not pass the gate (409, prOf never called)', async () => {
+    const b = await bare({ session: null, state: 'planned', older: 'lane-old', pr: { kind: 'measured', phase: 'merged', number: 40 } });
+    const res = await report(b);
+    expect(res.statusCode, res.body).toBe(409);
+    expect(res.json().detail).toContain('no current work run');
+    expect(b.calls).toEqual([]);
+    expect(rows(b)).toEqual([]);
   });
 
   it('an unreadable registry is 503 and writes nothing', async () => {
