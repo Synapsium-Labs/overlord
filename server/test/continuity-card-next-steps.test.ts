@@ -1,7 +1,8 @@
 // Coordinator unattended work, Task M1-2 (plan `docs/superpowers/plans/2026-12-12-coordinator-unattended-work.md`, spec §10.1):
 // the card ends with a Next steps block: the handover's resume and threads while they lead, then the live notes. A first
 // ready-step move (read with the scope the generation's mint stored, R1-1; a start with no stored scope counts none) in the card
-// ledger's programmes or a first compaction since the generation's start moves the resume and threads under the checkpoint line.
+// ledger's programmes and the session's bound ones, or a first compaction since the generation's start, moves the resume and
+// threads under the checkpoint line.
 // Render cases build facts literals; gather cases use a real CoordStore over a fixture coord.db only.
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { copyFileSync, mkdirSync } from 'node:fs';
@@ -471,7 +472,8 @@ describe('gatherCardFacts: the next steps fact', () => {
   });
 
   it('a first act in a programme outside the card ledger does not end the lead; the same act in a ledger programme does', async () => {
-    // Review 5916 F4, call 5413: the lead reads the card ledger's programmes (D-9633), each with the scope stored for it (R1-1).
+    // Review 5916 F4, call 5413: the lead reads the card ledger's programmes (D-9633), each with the scope stored for it (R1-1);
+    // since R1's review round 1 the session's bound programmes too, and the programme outside here is neither.
     const { c, ticketId } = withTicket();
     seedScope(c, [ticketId]);
     const other: PlanChanges = { ...NO_PLAN_CHANGES(),

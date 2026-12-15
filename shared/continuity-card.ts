@@ -263,7 +263,8 @@ export function cardReadyListOf(f: CardFacts): Fact<readonly CardReadyProgramme[
 }
 
 /** What ended the lead of the handover's resume and threads on the card: the generation's first ready-step move in the card
- *  ledger's programmes (read with the scope the generation's mint stored, R1-1), or its first compaction. */
+ *  ledger's programmes and the session's bound ones (read with the scope the generation's mint stored, R1-1), or its first
+ *  compaction. */
 const CARD_LEAD_END_MAP = {
   move: "the generation's first ready-step move",
   compaction: "the generation's first compaction",

@@ -216,8 +216,8 @@ describe('renderAnchor: `ready N` (R1-1)', () => {
 
   it('both forms stay inside their ceilings with the canaries whole, at the worst case', () => {
     const big = Number.MAX_SAFE_INTEGER;
-    // The largest N a read list can name is a safe integer: one programme claiming that many steps is not buildable, so the line is
-    // pinned at its widest by construction: the word `unmeasured` (longer than any N under 10^10) and a 16-digit number.
+    // The ready line is not bounded by construction: `ready N · K held` grows with the programmes bound to one session. This case
+    // pins `ready unmeasured` beside the largest canaries exactly; a thousand held programmes, a wider line, are measured below.
     const f = facts({ role: 'undecided', roleWhy: 'r'.repeat(400), runs: read([run(1, wideSlug())]), readyList: unmeasured('x') });
     const gen: AnchorGeneration = { kind: 'live', term: big, n: big, starting: true };
     const start = renderAnchor(f, input(gen), 'start');
@@ -237,7 +237,7 @@ describe('renderAnchor: `ready N` (R1-1)', () => {
     expect(lines(manyHeld)[1]).toBe('ready 0 · 1000 held');
     expect(utf8Bytes(manyHeld)).toBeLessThanOrEqual(ANCHOR_PROMPT_MAX_CHARS);
     expect(utf8Bytes(renderAnchor(facts({ role: 'undecided', roleWhy: 'r'.repeat(400), runs: read([run(1, wideSlug())]), readyList: read(held) }), input(gen), 'start'))).toBeLessThanOrEqual(ANCHOR_CARD_MAX_CHARS);
-    // The pinned worst case of the prompt form moved with the new line: its text at its widest is exactly these three lines.
+    // The prompt form at the largest canaries with an unread list: exactly these three lines (the held case above is wider).
     expect(utf8Bytes(prompt)).toBe(utf8Bytes(`${ANCHOR_PREFIX} term ${big} · generation ${big + 1} starting · card ${HASH.slice(0, ANCHOR_HASH_CHARS)}\nready unmeasured\n${ANCHOR_INSTRUCTION}`));
   });
 });

@@ -189,15 +189,18 @@ function fitBytes(text: string, maxBytes: number): string {
 }
 
 /** The anchor's text for one form, at most its ceiling in UTF-8 bytes (`ANCHOR_CEILING`). The fixed lines are never cut
- *  (about 260 bytes at their longest, so the role line always has room); the role line, masked first, takes what is left. */
+ *  (a few hundred bytes: only the ready line grows, with the count of programmes bound to the session, and a test measures it
+ *  inside the ceilings at a thousand held ones, so the role line keeps its room); the role line, masked first, takes what is
+ *  left. */
 export function renderAnchor(f: CardFacts, a: AnchorInput, form: AnchorTextForm, mask: (text: string) => string = (t) => t): string {
   // The delta: one line, the canaries first, cut from the end at its ceiling, so a cut keeps them (nothing reaches `mask`).
   if (form === 'delta') return fitBytes([`${DELTA_PREFIX} ${canaryLine(a, 'prompt')}`, ...counts(f)].join(' · '), ANCHOR_CEILING.delta);
   const instruction = f.role === 'overlord' ? ANCHOR_INSTRUCTION_DOOR : ANCHOR_INSTRUCTION;
   const tail = form === 'start' ? [canaryLine(a, form), countsLine(f), ...readyLine(f), instruction] : [canaryLine(a, form), ...readyLine(f), instruction];
   const fixed = tail.join('\n');
-  // The prompt form is bounded by construction (two safe integers, twelve hex characters, fixed words), never cut: its
-  // worst case is pinned under `ANCHOR_PROMPT_MAX_CHARS` by a test, and it carries no row's text, so nothing reaches `mask`.
+  // The prompt form is never cut: its canaries (safe integers, twelve hex characters), the ready line (counts only, which grow
+  // with the programmes bound to the session) and fixed words. A test measures it under `ANCHOR_PROMPT_MAX_CHARS` at the largest
+  // canaries and at a thousand held programmes, and it carries no row's text, so nothing reaches `mask`.
   if (form === 'prompt') return `${ANCHOR_PREFIX} ${fixed}`;
   const head = `${ANCHOR_PREFIX} `;
   const room = ANCHOR_CEILING.start - utf8Bytes(head) - utf8Bytes(fixed) - 1;

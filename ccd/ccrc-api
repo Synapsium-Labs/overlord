@@ -1172,14 +1172,15 @@ cmd_inbox() {   # url of the read
 
   # The answer's shape, checked whole before anything is printed or acked: ids are positive integers and every text
   # is a string with no NUL, so the NUL-separated read below splits exactly where the entries do. Its fourth word is a
-  # coordinator's additive `readySteps` (coordinator unattended work R1, spec 2026-12-12 Table 17): a whole number,
-  # `unmeasured`, or `-` when the field is absent or not one of those, which prints no footer.
+  # coordinator's additive `readySteps` (coordinator unattended work R1, spec 2026-12-12 Table 17): a safe whole number
+  # (jq prints a larger one as `1E+17`), `unmeasured`, or `-` when the field is absent or not one of those, which prints
+  # no footer.
   shape=$(jq -r 'if (.ok == true and (.deliveries | type) == "array"
         and (.remaining | type) == "number" and (.abandoned | type) == "number"
         and all(.deliveries[]; type == "object" and (.deliveryId | type) == "number" and .deliveryId >= 1
           and .deliveryId == (.deliveryId | floor) and (.text | type) == "string" and (.text | contains("\u0000") | not)))
       then "\(.remaining) \(.abandoned) \(.deliveries | length) \(if (.readySteps | type) == "number" and .readySteps >= 0
-        and .readySteps == (.readySteps | floor) then .readySteps elif .readySteps == "unmeasured" then "unmeasured" else "-" end)"
+        and .readySteps <= 9007199254740991 and .readySteps == (.readySteps | floor) then .readySteps elif .readySteps == "unmeasured" then "unmeasured" else "-" end)"
       else "bad" end' "$REQ_OUT" 2>/dev/null) || shape='bad'
   local -a ids=() texts=()
   local ready='-'

@@ -463,7 +463,8 @@ describe('the ready-steps footer (R1)', () => {
   });
 
   it('an answer without the field, or with one it does not read, prints exactly the inbox (an older server, another role)', async () => {
-    for (const v of [undefined, -1, 1.5, '2', null, true]) {
+    // 1e17 and 2^53 are whole numbers past the safe integers, which jq would print as `1E+17` (review 6057 F7): dropped too.
+    for (const v of [undefined, -1, 1.5, '2', null, true, 1e17, 2 ** 53]) {
       seen = [];
       withReady([entry(412)], v);
       const r = await inbox();
