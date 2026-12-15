@@ -103,6 +103,7 @@ describe('the migration (the plan\'s F15)', () => {
     // is, and read back after the
     // reopen, so the replay's INSERT OR IGNORE cannot hide a missing seed. The reopen replays all fifty-five from the
     // version before limit samples.
+    first.exec('DROP INDEX operator_items_subject; ALTER TABLE operator_items DROP COLUMN subject;'); // 181, a server item's subject (D-9770)
     first.exec('DROP TABLE flow_pin_moves;'); // 180, Kit wave 17 (its index goes with the table)
     first.exec('ALTER TABLE coordinator_calls DROP COLUMN ticketKey;'); // 179, coordinator unattended work U4-1
     first.exec('DROP TABLE admission_wake_mail;'); // 178, Task 6n
@@ -162,7 +163,7 @@ describe('the migration (the plan\'s F15)', () => {
       ALTER TABLE programs DROP COLUMN filedInto; ALTER TABLE programs DROP COLUMN placeholder; ALTER TABLE programs DROP COLUMN coordinatorSince;
       ALTER TABLE programs DROP COLUMN coordinatorUuid; ALTER TABLE programs DROP COLUMN coordinator;`);
     const slot = MIGRATIONS.findIndex((m) => m.includes('CREATE TABLE limit_samples'));
-    expect(slot).toBe(COORD_SCHEMA_VERSION - 55);
+    expect(slot).toBe(COORD_SCHEMA_VERSION - 56);
     first.exec(`PRAGMA user_version = ${slot}`);
     first.close();
     const db = openCoordDb(file);

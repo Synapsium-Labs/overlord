@@ -5782,6 +5782,20 @@ export const MIGRATIONS: readonly string[] = [
     byId TEXT NOT NULL, at INTEGER NOT NULL, noticeMailId INTEGER, CHECK (toVersion > fromVersion));
   CREATE INDEX flow_pin_moves_by_program ON flow_pin_moves (program, id);
   `,
+
+  // ── 181: user_version 180 -> 181 ──────────────────────────────────────────
+  // D-9770, a server item's subject (plan `docs/superpowers/plans/2026-12-15-server-item-subject.md`): `operator_items.subject`,
+  // the machinery notice a server raise names (an account hold, the start lane's stop), NULL for every other row and for every
+  // row written before, with a partial index for the subject's one read. Writer: `ledgersStore.ts#raiseItemInTx` alone, behind
+  // `#raiseSubjectItemInTx` and its decider (`shared/ledgers.ts#subjectRaiseOf`). ONE COLUMN AND ONE PARTIAL INDEX: an older build
+  // opening a file at this `user_version` takes `db.ts` rule 3; its INSERT names its own columns, so its rows read NULL. The slot
+  // is POSITIONAL (main may be ahead); whoever lands later renumbers; RE-MEASURE before merge (it must print 180 before this
+  // entry is counted):
+  //     git show origin/main:server/src/coord/schema.ts | grep -c '^  // ── [0-9]*: user_version'
+  `
+  ALTER TABLE operator_items ADD COLUMN subject TEXT;
+  CREATE INDEX operator_items_subject ON operator_items (subject) WHERE subject IS NOT NULL;
+  `,
 ];
 
 /** The version this build writes. `MIGRATIONS.length` and nothing else: a

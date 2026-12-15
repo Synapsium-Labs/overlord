@@ -14,6 +14,7 @@ import type { DocsProgrammeFactsAnswer } from '../../../shared/docs.js';
 import {
   CLEARED_WINDOW_MS, ITEM_KINDS, ITEM_OPTIONS_MAX, actionAdmits, NEEDED_BY_LEVELS, OPEN_ITEM_STATES, doneWhenOf, isCloseRefusedAction, isEndRunAction, isLaneArmItemAction, isReleaseReviewAction,
   RELEASE_REVIEW_VERB, goalRatification, modificationSource, nextItemState, operatorShownAt, parseItemAction, parseRatifiedBy, pinSource, ratifiedByText, recommendationOf,
+  subjectRaiseOf,
   type GoalsView, type ItemAct, type ItemAction, type ItemActor, type ItemEventAct, type ItemKind, type ItemMoveRefusal, type ItemState,
   type GoalsVersion, type NeededBy, type Ratification, type RatifiedBy, type WrittenSource,
 } from '../../../shared/ledgers.js';
@@ -70,7 +71,17 @@ export interface RaiseItemInput {
   /** The effect to store: an item effect word, or NULL when omitted. `checkRaise` uses the item door's decider to check the
    *  effect and its pairing with the class and item kind, regardless of the caller. */
   effect?: ItemEffect | null;
+  /** The machinery notice a server raise names (D-9770), carried only through `raiseSubjectItemInTx`, which asks the subject's
+   *  rule first; every other entry refuses one (`checkRaise`), so no raise writes a subject past the rule. */
+  subject?: string | null;
 }
+/** A server raise on a subject (D-9770). */
+export type SubjectRaiseInput = RaiseItemInput & { readonly subject: string };
+/** `raiseSubjectItemInTx`'s answer: the new item, the subject's open item kept, or nothing raised while it cools until `until`. */
+export type SubjectRaiseAnswer =
+  | { readonly kind: 'raised'; readonly id: number }
+  | { readonly kind: 'kept'; readonly id: number }
+  | { readonly kind: 'cooling'; readonly until: number };
 /** The table's row before the JSON columns are parsed. */
 type ItemRowRaw = Omit<ItemRow, 'how' | 'options' | 'action' | 'operatorClass' | 'effect'> & {
   how: string; options: string | null; action: string | null; operatorClass: string | null; effect: string | null;
@@ -148,10 +159,35 @@ export function classOfRaise(input: RaiseItemInput): StoredClass | null {
   return input.action === undefined || input.action === null ? null : serverItemClass(input.action);
 }
 
+/** A server raise on a subject (D-9770), inside a transaction the CALLER holds: the subject's rule (`subjectRaiseOf`) over the
+ *  subject's open item and its last close decides; only a `raise` reaches the insert, which writes the subject with the row.
+ *  Raised by `ccrc`. The input's checks are `raiseItem`'s and throw as they do. */
+export function raiseSubjectItemInTx(db: DatabaseSync, input: SubjectRaiseInput, now: number, reach?: ItemReach): SubjectRaiseAnswer {
+  if (!db.isTransaction) throw new Error('raiseSubjectItemInTx: no transaction is open');
+  if (input.subject.trim() === '') throw new RangeError('raiseItem: a subject is not empty');
+  checkRaise(input, 'ccrc', 'subject');
+  const decided = subjectRaiseOf(subjectHistoryOf(db, input.subject), now);
+  if (decided.act === 'keep') return { kind: 'kept', id: decided.id };
+  if (decided.act === 'cooling') return { kind: 'cooling', until: decided.until };
+  return { kind: 'raised', id: raiseItemInTx(db, input, now, 'ccrc', reach) };
+}
+
+/** The subject's one read (D-9770): its open item (the newest, when a row from before the rule left two) and the newest close. */
+function subjectHistoryOf(db: DatabaseSync, subject: string): { openId: number | null; lastClosedAt: number | null } {
+  const states = OPEN_ITEM_STATES.map(() => '?').join(', ');
+  const open = db.prepare(`SELECT max(id) AS id FROM operator_items WHERE subject = ? AND state IN (${states})`)
+    .get(subject, ...OPEN_ITEM_STATES) as { id: number | null };
+  const closed = db.prepare('SELECT max(closedAt) AS at FROM operator_items WHERE subject = ?').get(subject) as { at: number | null };
+  return { openId: open.id, lastClosedAt: closed.at };
+}
+
 /** `raiseItem`'s vocabulary checks, thrown before any transaction opens. A server raise (`ccrc`) must carry a class, its own
  *  or its action verb's, so the gate applies to the server too (§4.3); a class that is not a stored word throws, whoever
- *  raises. */
-function checkRaise(input: RaiseItemInput, actor: 'coordinator' | 'ccrc'): void {
+ *  raises. A subject is carried by the subject entry alone (D-9770). */
+function checkRaise(input: RaiseItemInput, actor: 'coordinator' | 'ccrc', entry: 'plain' | 'subject' = 'plain'): void {
+  if (entry === 'plain' && input.subject !== undefined && input.subject !== null) {
+    throw new RangeError(`raiseItem: a subject raise goes through raiseSubjectItemInTx (${input.title})`);
+  }
   if (!ITEM_KINDS.includes(input.kind)) throw new RangeError(`raiseItem: kind ${String(input.kind)} is not an item kind`);
   if (!NEEDED_BY_LEVELS.includes(input.neededBy)) throw new RangeError(`raiseItem: neededBy ${String(input.neededBy)} is not a level`);
   if (input.kind === 'decide' && recommendationOf(input) === null) {
@@ -179,12 +215,12 @@ function checkRaise(input: RaiseItemInput, actor: 'coordinator' | 'ccrc'): void 
 function raiseItemInTx(db: DatabaseSync, input: RaiseItemInput, now: number, actor: 'coordinator' | 'ccrc', reach?: ItemReach): number {
   const res = db.prepare(
     'INSERT INTO operator_items (program, runId, raisedBy, kind, title, why, how, options, neededBy, soonLabel, ' +
-    "secretSlot, state, raisedAt, recommended, recommendedWhy, action, heldUntil, operatorClass, classProof, effect) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', ?, ?, ?, ?, ?, ?, ?, ?)",
+    "secretSlot, state, raisedAt, recommended, recommendedWhy, action, heldUntil, operatorClass, classProof, effect, subject) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', ?, ?, ?, ?, ?, ?, ?, ?, ?)",
   ).run(input.program, input.runId, input.raisedBy, input.kind, input.title, input.why, JSON.stringify(input.how),
     input.options === null ? null : JSON.stringify(input.options), input.neededBy, input.soonLabel, input.secretSlot, now,
     input.recommended ?? null, input.recommendedWhy ?? null,
     input.action === undefined || input.action === null ? null : JSON.stringify(input.action), input.heldUntil ?? null,
-    classOfRaise(input), input.classProof ?? null, input.effect ?? null);
+    classOfRaise(input), input.classProof ?? null, input.effect ?? null, input.subject ?? null);
   const id = Number(res.lastInsertRowid);
   writeItemEvent(db, id, now, 'raise', actor, null);
   if (reach !== undefined && operatorWasShown({ heldUntil: input.heldUntil ?? null, closedAt: null, raisedAt: now }, now)) reach(id);
