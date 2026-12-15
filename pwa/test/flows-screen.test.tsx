@@ -414,15 +414,19 @@ describe('the programmes on a flow (flows wave 3a)', () => {
   });
 
   // Review 6069 A-1: an older server sends a prior with no `at` and a row with no `moves`; the line is still judged as before.
+  // A prior with no `at` is judged from the newest report's time (`last.at`): the second row's move came before that
+  // report, so its line stays; a fallback to any earlier time would hide it.
   it("an older server's prior with no `at` and a row with no `moves` still shows the judged line", async () => {
-    const programmes = [{
-      slug: 'older', title: 'Programme older', version: 1, position: { blockId: null, blockTitle: null, why: 'before the first wave' },
+    const row = (slug: string, moves?: object[]) => ({
+      slug, title: `Programme ${slug}`, version: 1, position: { blockId: null, blockTitle: null, why: 'before the first wave' },
       lastOutcome: { blockId: 'review', blockTitle: 'Review the plan', outcome: 'done', nextBlock: 'ship', wouldSend: 'observe ship', at: 3, entered: 'shadow', prior: { nextBlock: 'verify' } },
-    }];
+      ...(moves === undefined ? {} : { moves }),
+    });
+    const programmes = [row('older'), row('moved-before', [{ from: 1, to: 2, fromBlock: null, toBlock: null, picked: false, at: 2 }])];
     stubServer((c) => (c.url.endsWith('/programmes') ? { body: { programmes } } : { body: pinnedAnswer() }));
     render(<FlowsScreen openId={4} />);
     expect(await screen.findByText('Programme older')).toBeInTheDocument();
-    expect(screen.getAllByText('the coordinator then reported Review the plan, not where the flow led')).toHaveLength(1);
+    expect(screen.getAllByText('the coordinator then reported Review the plan, not where the flow led')).toHaveLength(2);
   });
 
   // Review 6069 A-6: the operator's own tick is not a coordinator's report, so a row it ended is not judged; a coordinator's is.
