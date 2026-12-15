@@ -219,6 +219,12 @@ function heldOf(f: TicketFacts): ProgrammeHold | null {
   return null;
 }
 
+/** Whether a block names a ticket (U4-1's `coordinator_calls.ticketKey`): such a block holds that ticket and nothing else
+ *  (spec §3.7, D-9588). THE one reading of it: `blockScopeOf`, the coord-ball notice's input (`coordBallLane.ts`) and the
+ *  admission wake (`admissionWake.ts#blockWokenWith`) each ask it (unattended work U5, step 0: review 6066's F-A). */
+export const blockNamesTicket = (b: { readonly ticketKey?: string | null }): b is { readonly ticketKey: string } =>
+  b.ticketKey !== null && b.ticketKey !== undefined;
+
 /** What a set of live blocks holds (unattended work U4-1, spec §3.3), the decider's reading of which tickets they name:
  *  `programme` when some block names no ticket (it suspends every episode), `tickets` the keys the others name (each defers
  *  its own ticket and nothing else). The rows are typed by shape alone, so this file imports nothing of the call record. */
@@ -226,8 +232,8 @@ export function blockScopeOf(rows: readonly { readonly ticketKey?: string | null
   const tickets = new Set<string>();
   let programme = false;
   for (const r of rows) {
-    if (r.ticketKey === null || r.ticketKey === undefined) programme = true;
-    else tickets.add(r.ticketKey);
+    if (blockNamesTicket(r)) tickets.add(r.ticketKey);
+    else programme = true;
   }
   return { programme, tickets };
 }

@@ -82,8 +82,9 @@ dispatch never reaches the ready list.
 
 A step waits only in two ways: it is carried to a later phase, or a live block names it. No other record says a step
 waits: a note, a mail, an item about something else and a sentence of the ledger all leave it ready. A step that waits on
-something inside its phase is carried, or sequenced by a block that names its ticket (with its wake, and no run); a block
-that names no ticket is recorded on the run or programme it waits on, and holds the whole programme.
+something inside its phase is carried, or sequenced by a block that names its ticket (with its wake, and no run). A block
+that names no ticket is recorded on the run or the programme it waits on: one that names a run holds that run alone,
+and one that names neither a run nor a ticket holds the whole programme.
 
 ## Answering an `unattended:` mail
 
