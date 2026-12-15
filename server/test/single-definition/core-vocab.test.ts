@@ -876,7 +876,8 @@ describe('Build 7 nouns', () => {
     // The one sequence (Overlord W1, §10.4): `overlordSequenceStore.ts` is `overlord_sequence`'s SQL, in the same idiom.
     // The box frames recipe (Desktop polish wave 187): `claudeBuildFramesStore.ts` is `claude_build_frames`' SQL, in the
     // delivery store's idiom, behind `CoordStore`'s delegates.
-    const HANDLE_HOLDERS = new Set(['claudeBuildFramesStore.ts','store.ts', 'rundefsTx.ts', 'routes.ts', 'db.ts', 'schema.ts', 'tx.ts', 'ledgersStore.ts', 'reviewCapStore.ts', 'linkingStore.ts', 'coordCallsStore.ts', 'practiceCasesStore.ts', 'planStore.ts', 'claudeBuildsStore.ts', 'claudeBuildDeliveriesStore.ts', 'pushOutboxStore.ts', 'portfolioStore.ts', 'answerMarkStore.ts', 'overlordAuthorityJournal.ts', 'overlordLadderStore.ts',
+    // The own-lists capture (Overlord own lists W2): `claudeBuildOwnListsStore.ts` is `claude_build_own_lists`' SQL, in the frames store's idiom.
+    const HANDLE_HOLDERS = new Set(['claudeBuildFramesStore.ts', 'claudeBuildOwnListsStore.ts', 'store.ts', 'rundefsTx.ts', 'routes.ts', 'db.ts', 'schema.ts', 'tx.ts', 'ledgersStore.ts', 'reviewCapStore.ts', 'linkingStore.ts', 'coordCallsStore.ts', 'practiceCasesStore.ts', 'planStore.ts', 'claudeBuildsStore.ts', 'claudeBuildDeliveriesStore.ts', 'pushOutboxStore.ts', 'portfolioStore.ts', 'answerMarkStore.ts', 'overlordAuthorityJournal.ts', 'overlordLadderStore.ts',
       'responsesStore.ts', 'claimCollisions.ts', 'programmePairsStore.ts', 'decisionModelStore.ts',
       'programmeFactsStore.ts', 'overlordDesignationStore.ts', 'approvalCensusStore.ts', 'overlordGateStore.ts', 'approvalParkStore.ts', 'admissionWakeTx.ts', 'skillRolloutTx.ts', 'overlordSequenceStore.ts',
       'overlordRestoreState.ts', 'lifecycleLaneRows.ts',
@@ -1240,5 +1241,27 @@ describe('the Overlord gate words have one home (W1 gates B, Task 6)', () => {
     const t = "// refuseRoute(reply, 'card-unread')\n/** 'card-unread' */\nexport const x = 1;\n";
     expect(literalsIn(t).has('card-unread')).toBe(false);
     expect(literalsIn("export const y = 'card-unread';").has('card-unread')).toBe(true);
+  });
+});
+
+describe('claude_build_own_lists has one writer (Overlord own lists W2, spec 2026-12-14 section 4.3)', () => {
+  const SRC = sources(path.join(ccrcRoot, 'server', 'src'));
+  const STORE = 'server/src/coord/claudeBuildOwnListsStore.ts';
+  const SCHEMA = 'server/src/coord/schema.ts';
+  const holdersOfPattern = (re: RegExp): string[] => SRC.filter((f) => re.test(readFileSync(f, 'utf8'))).map(rel).sort();
+
+  it('its INSERT, UPDATE, DELETE and REPLACE statements are in the store file alone, and its CREATE TABLE in schema.ts', () => {
+    expect(SRC.map(rel)).toContain(STORE);
+    expect(holdersOfPattern(/\b(INSERT\s+(OR\s+\w+\s+)?INTO|UPDATE|DELETE\s+FROM|REPLACE\s+INTO)\s+claude_build_own_lists\b/)).toEqual([STORE]);
+    expect(holdersOfPattern(/CREATE\s+TABLE\s+claude_build_own_lists(?![A-Za-z0-9_])/)).toEqual([SCHEMA]);
+  });
+
+  it('its two writing methods are called from the capture lane and CoordStore alone (the store file defines them)', () => {
+    const lane = 'server/src/buildCaptureLane.ts';
+    const store = 'server/src/coord/store.ts';
+    for (const name of ['markOwnListsAttempt', 'recordOwnLists']) {
+      const holders = holdersOfPattern(new RegExp(`\\b${name}\\(`));
+      expect(holders.filter((h) => h !== STORE && h !== store && h !== lane), name).toEqual([]);
+    }
   });
 });

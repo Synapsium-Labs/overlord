@@ -54,6 +54,7 @@ import { linkTeamAuto, linkTeamOverlord, linkingAll, linkingOf, recordReading, r
 import * as builds from './claudeBuildsStore.js';
 import * as deliveries from './claudeBuildDeliveriesStore.js';
 import * as framesStore from './claudeBuildFramesStore.js';
+import * as ownListsStore from './claudeBuildOwnListsStore.js';
 import * as limitSamples from './limitSamplesStore.js';
 import * as namePool from './namePoolStore.js';
 import * as runTip from './runTipStore.js';
@@ -66,6 +67,7 @@ import type { DeliveryCaptureResult, DeliveryNotSent } from '../../../shared/del
 import type { FramesRow } from '../../../shared/framesLane.js';
 import type { FramesCaptureResult, FramesRefusal } from '../../../shared/framesResult.js';
 import type { FramesShapeRow, FramesStoredShape } from '../../../shared/framesStanding.js';
+import type { OwnListsRow, OwnListsToStore } from '../../../shared/ownListsLane.js';
 import type { LinkingWriteBody, ProjectLinkingWire } from '../../../shared/linking.js';
 import { openPracticeCase, practiceCaseNewest, type PracticeCaseNewestRead, type PracticeCaseOpen } from './practiceCasesStore.js';
 import type { CaseDue } from './practiceCases.js';
@@ -7174,6 +7176,17 @@ export class CoordStore {
   }
   /** The status read's text-free rows of `builds` only, with their shapes (wave 198). Throws when the table cannot be read. */
   claudeBuildFrameShapes(builds: readonly string[]): FramesShapeRow[] { return framesStore.claudeBuildFrameShapes(this.db, builds); }
+
+  // ── the own-lists capture's results (Overlord own lists W2; `coord/claudeBuildOwnListsStore.ts`) ──
+
+  /** Every `claude_build_own_lists` row, newest build first, by digest. Throws when the table cannot be read. */
+  claudeBuildOwnListRows(): OwnListsRow[] { return ownListsStore.claudeBuildOwnListRows(this.db); }
+  /** The capture lane tried one (build, digest): a job went out, or why none could. */
+  markOwnListsAttempt(build: string, digest: string, role: string, now: number, tried: 'sent' | DeliveryNotSent): boolean {
+    return ownListsStore.markOwnListsAttempt(this.db, build, digest, role, now, tried);
+  }
+  /** One current result, replacing an older version's; attempts and the retry clock stay. */
+  recordOwnLists(row: OwnListsToStore, now: number): boolean { return ownListsStore.recordOwnLists(this.db, row, now); }
 
   // ── stall watch settings (design 2026-10-05 §8, §11) ───────────────────────
 
