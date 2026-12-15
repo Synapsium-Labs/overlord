@@ -30,8 +30,8 @@ import {
 } from './pasteChips';
 import { PasteChipBar } from './PasteChipBar';
 import { pointerSend, sendsAsShellLine } from './pasteSend';
-import { PASTE_DRAFT_MOVED_TEXT, usePasteSave } from './usePasteSave';
-import { pasteUnpointableText } from './longPasteWords';
+import { usePasteSave } from './usePasteSave';
+import { PASTE_DRAFT_MOVED_TEXT, pasteUnpointableText } from './longPasteWords';
 import './chat.css';
 
 export interface ComposerProps {
@@ -473,11 +473,12 @@ export function Composer({
     if (id !== undefined && pasted.length > 0 && !sendsAsShellLine(v, table, files.length)) {
       const sid = id;
       void pasteSave.save(v, table).then((saved) => {
-        if (saved === null) return;
+        // Whatever the save's outcome: a failure is shown on its chip, and a chip cut meanwhile has none to show it on.
         if (valueNow.current !== v) {
           setDraftMoved(true);
           return;
         }
+        if (saved === null) return;
         const plan = pointerSend(v, table, saved, sid);
         if (plan.kind === 'ready') deliver.current(plan.text, files);
         else if (plan.kind === 'unpointable') pasteSave.fail(new Map(plan.numbers.map((n) => [n, pasteUnpointableText(n)])));

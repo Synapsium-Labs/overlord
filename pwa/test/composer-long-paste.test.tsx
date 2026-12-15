@@ -14,9 +14,9 @@ import { ApiError } from '../src/lib/apiError';
 import { CLIP_MAX_BYTES, composePrompt, type StagedClip } from '../../shared/api';
 import { PASTE_UPLOAD_NAME, pastePointer, readPastePointer } from '../../shared/pastePointer';
 import {
-  PASTE_SAVING_TEXT, PASTE_TYPED_LABEL, pasteRetryLabel, pasteUnpointableText,
+  PASTE_DRAFT_MOVED_TEXT, PASTE_SAVING_TEXT, PASTE_TYPED_LABEL, pasteRetryLabel, pasteUnpointableText,
 } from '../src/session/longPasteWords';
-import { PASTE_DRAFT_MOVED_TEXT, PASTE_SAVE_DEADLINE_MS, usePasteSave } from '../src/session/usePasteSave';
+import { PASTE_SAVE_DEADLINE_MS, usePasteSave } from '../src/session/usePasteSave';
 
 // The hook, wrapped transparently so a case can see the composer's `reset` calls (review 4157 A6: nothing a composer
 // renders or sends differs when the deliver path drops the call, so only the call itself can be pinned).
@@ -487,6 +487,29 @@ describe('Send is held while saving', () => {
     expect(screen.queryByText(PASTE_DRAFT_MOVED_TEXT)).toBeNull();
     await tapSend();
     expect(sentText(onSend)).toBe('keep this');
+  });
+
+  it('a save that fails while its failing chip is cut still says the draft changed, and sends nothing (review 4157 round 1)', async () => {
+    let refuse!: (e: Error) => void;
+    vi.spyOn(api, 'upload').mockImplementation(() => new Promise((_, r) => { refuse = r; }));
+    const { onSend } = mount();
+    edit('keep ', 5);
+    pasteText(lines(20));
+    await act(async () => { fireEvent.click(sendButton()); });
+    const setData = vi.fn();
+    field().setSelectionRange(5, field().value.length);
+    fireEvent.cut(field(), { clipboardData: { setData, getData: () => '', items: [], files: [] } });
+    expect(field().value).toBe('keep ');
+    await act(async () => {
+      refuse(new ApiError(502, { ok: false, error: 'agent-down' }));
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    // The failure is for a chip no longer in the draft, so the chip bar draws nothing: the draft-moved words say why.
+    expect(onSend).not.toHaveBeenCalled();
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(screen.getByText(PASTE_DRAFT_MOVED_TEXT)).toBeInTheDocument();
+    expect(field().value).toBe('keep ');
   });
 
   it('a question card that comes up while saving keeps the draft: nothing is sent, and the saved file is reused later', async () => {
