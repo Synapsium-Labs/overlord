@@ -116,6 +116,15 @@ export async function downscaleImage(file: File | Blob): Promise<Blob> {
   }
 }
 
+/** The longest side of a picture in pixels, decoded once, so a re-encode that is
+ *  not smaller can still be told apart from a picture within `MAX_EDGE`. */
+async function edgeOf(file: File | Blob): Promise<number> {
+  const bitmap = await createImageBitmap(file);
+  const edge = Math.max(bitmap.width, bitmap.height);
+  bitmap.close();
+  return edge;
+}
+
 /** A file renamed into the picture lane by its declared type alone, mapped to
  *  the file it arrived as: if its bytes do not decode, that file goes up
  *  untouched as the document it is (review 3670 F1). Weak, so a chip removed
@@ -216,18 +225,24 @@ export function useStagedImages(
   };
 
   /** The picture as it will go up, its size in pixels, and whether it is a
-   *  re-encode (`shrunk`) rather than the file as it arrived. */
+   *  re-encode that really is smaller in bytes (`shrunk`), the only case the
+   *  "still … after shrinking" words may describe. */
   const asPicture = async (file: File): Promise<{ payload: File; width: number; height: number; shrunk: boolean }> => {
     const keepOriginal = file.type === 'image/png' && file.size < SMALL_PNG_MAX;
     let payload = file;
+    let shrunk = false;
     if (!keepOriginal) {
       const blob = await downscale(file);
       // The downscale never upscales and never compares: for a picture of
-      // 2048 px or less it only re-encodes, and a PNG can come out LARGER. A
-      // re-encode that is not smaller never replaces the original (review
+      // 2048 px or less it only re-encodes, and a PNG can come out LARGER. The
+      // original is kept only when it is already within the edge (or is a
+      // small PNG, `keepOriginal`) AND its re-encode is not smaller (review
       // 3686 F3), so a picture that fit as it arrived is never refused for a
-      // size it only reached by being shrunk.
-      if (blob.size < file.size) {
+      // size it only reached by being shrunk. A picture over 2048 px always
+      // goes up as the re-encode, smaller in bytes or not, so the edge cap
+      // holds for it (review 6013 F3).
+      shrunk = blob.size < file.size;
+      if (shrunk || (await edgeOf(file)) > MAX_EDGE) {
         const ext = blob.type === 'image/png' ? 'png' : 'jpg';
         payload = new File([blob], `${file.name.replace(/\.[^.]*$/, '')}.${ext}`, { type: blob.type });
       }
@@ -237,7 +252,7 @@ export function useStagedImages(
     const bitmap = await createImageBitmap(payload);
     const { width, height } = bitmap;
     bitmap.close();
-    return { payload, width, height, shrunk: payload !== file };
+    return { payload, width, height, shrunk };
   };
 
   const upload = async (key: string, file: File): Promise<void> => {

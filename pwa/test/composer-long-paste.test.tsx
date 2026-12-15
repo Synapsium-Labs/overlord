@@ -512,6 +512,39 @@ describe('Send is held while saving', () => {
     expect(field().value).toBe('keep ');
   });
 
+  // Review 6013 F5: the other cases clear the words with an edit before the next Send, so none sees the Send itself
+  // clear them. Here no edit comes between: the chip is still in the draft, and the second save is held.
+  it('the draft-moved words go when the next Send is tapped, with no edit between, and stay gone while it saves', async () => {
+    const holds: Array<{ release: (c: StagedClip) => void; refuse: (e: Error) => void }> = [];
+    const upload = vi.spyOn(api, 'upload').mockImplementation(() => new Promise((release, refuse) => {
+      holds.push({ release, refuse });
+    }));
+    const { onSend } = mount();
+    pasteText(lines(20));
+    await act(async () => { fireEvent.click(sendButton()); });
+    edit(`${field().value} more`);
+    await act(async () => {
+      holds[0]!.refuse(new ApiError(502, { ok: false, error: 'agent-down' }));
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(onSend).not.toHaveBeenCalled();
+    expect(field().value).toBe(`${label(1, 20)} more`);
+    expect(screen.getByText(PASTE_DRAFT_MOVED_TEXT)).toBeInTheDocument();
+    // The second Send, no edit between; its upload stays pending.
+    await act(async () => { fireEvent.click(sendButton()); });
+    expect(upload).toHaveBeenCalledTimes(2);
+    expect(field().readOnly).toBe(true);
+    expect(screen.queryByText(PASTE_DRAFT_MOVED_TEXT)).toBeNull();
+    await act(async () => {
+      holds[1]!.release({ path: `${STORE}/clip-20261127-153012-00000001-paste.txt`, name: 'n', bytes: 1 });
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(onSend).toHaveBeenCalledTimes(1);
+    expect(screen.queryByText(PASTE_DRAFT_MOVED_TEXT)).toBeNull();
+  });
+
   it('a question card that comes up while saving keeps the draft: nothing is sent, and the saved file is reused later', async () => {
     let release!: (c: StagedClip) => void;
     const spy = vi.spyOn(api, 'upload').mockImplementation(() => new Promise((r) => { release = r; }));
@@ -721,6 +754,27 @@ describe('the save hook on its own', () => {
     rerender({ sid: 'lane-b-project-a' });
     await act(async () => {
       refuse(new ApiError(502, { ok: false, error: 'agent-down' }));
+      await saved;
+    });
+    await expect(saved).resolves.toBeNull();
+    expect(result.current.saving).toBe(false);
+    expect(result.current.failures.size).toBe(0);
+  });
+
+  // The scenario review 4157 A2 narrowed, put back beside the failing one (review 6013 F4): an upload that SUCCEEDS
+  // after the id changed. Nothing is in hand to keep, so only the id-change arm itself drops the answer: without it
+  // the save would answer the saved table, and a send would attach a file saved for another session.
+  it('a session change in place while a save runs, then the upload succeeds: nothing is sent, the hold ends, no failure shows', async () => {
+    let release!: (c: StagedClip) => void;
+    const upload = vi.fn(() => new Promise<StagedClip>((r) => { release = r; }));
+    const { result, rerender } = renderHook(({ sid }) => usePasteSave(sid, upload), { initialProps: { sid: SID } });
+    const a = addChip(emptyChips(), lines(20), 1);
+    let saved!: Promise<unknown>;
+    act(() => { saved = result.current.save(a.field, a.chips); });
+    expect(result.current.saving).toBe(true);
+    rerender({ sid: 'lane-b-project-a' });
+    await act(async () => {
+      release({ path: `${STORE}/clip-20261127-153012-00000000-paste.txt`, name: 'n', bytes: 1 });
       await saved;
     });
     await expect(saved).resolves.toBeNull();

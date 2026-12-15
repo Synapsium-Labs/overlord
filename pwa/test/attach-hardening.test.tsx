@@ -201,6 +201,46 @@ describe('F3: a re-encode no smaller than the original never replaces it', () =>
     expect(upload).not.toHaveBeenCalled();
   });
 
+  // Review 6013 F3: the original is kept only when it is within 2048 px (or a
+  // small PNG) AND its re-encode is not smaller. The bitmap mock gives the
+  // ORIGINAL 4000 x 3000 and anything else (the re-encode) 2048 x 1536.
+  const decodableAs = (original: File): void => {
+    vi.stubGlobal('createImageBitmap', vi.fn(async (src: Blob) => (
+      src === original
+        ? { width: 4000, height: 3000, close: () => {} }
+        : { width: 2048, height: 1536, close: () => {} }
+    )));
+  };
+
+  it('a picture over 2048 px goes up as its re-encode even when the re-encode is not smaller', async () => {
+    const upload = vi.spyOn(api, 'upload').mockResolvedValue(CLIP);
+    const original = new File([new Uint8Array(2 * MB)], 'shot.png', { type: 'image/png' });
+    decodableAs(original);
+    const same = new Blob([new Uint8Array(2 * MB)], { type: 'image/png' });
+    render(<Harness files={[original]} downscale={async () => same} />);
+    fireEvent.click(screen.getByText('add'));
+    await waitFor(() => expect(screen.getByTestId('state-shot.png')).toHaveTextContent('staged'));
+    expect(upload).toHaveBeenCalledTimes(1);
+    const sent = upload.mock.calls[0]![1] as File;
+    expect(sent).not.toBe(original);
+    expect(sent.name).toBe('shot.png');
+    expect(sent.size).toBe(2 * MB);
+  });
+
+  it('a picture over 2048 px whose re-encode is larger and over the limit is refused in the plain words', async () => {
+    const upload = vi.spyOn(api, 'upload').mockResolvedValue(CLIP);
+    const original = sized('shot.png', 13 * MB, 'image/png');
+    decodableAs(original);
+    const bigger = new Blob([new Uint8Array(14 * MB)], { type: 'image/png' });
+    render(<Harness files={[original]} downscale={async () => bigger} />);
+    fireEvent.click(screen.getByText('add'));
+    await waitFor(() => expect(screen.getByTestId('state-shot.png')).toHaveTextContent('failed'));
+    const said = screen.getByTestId('error-shot.png').textContent ?? '';
+    expect(said).toBe(tooLargeText('shot.png', 14 * MB));
+    expect(said).not.toMatch(/still|after shrinking/);
+    expect(upload).not.toHaveBeenCalled();
+  });
+
   it('says "still … after shrinking" only of a re-encode that really is smaller and still over', async () => {
     decodable();
     const upload = vi.spyOn(api, 'upload').mockResolvedValue(CLIP);
