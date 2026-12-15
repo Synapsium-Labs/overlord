@@ -79,6 +79,8 @@ const toLch = (rgb) => {
   return [L, Math.hypot(a, b), Math.atan2(b, a)];
 };
 const fromLch = ([L, C, h]) => oklabToRgb([L, C * Math.cos(h), C * Math.sin(h)]);
+/** Euclidean distance in OKLab between two sRGB triples: about 0.02 is the least a reader notices, 0.1 is plainly another colour. */
+const oklabDistance = (a, b) => Math.hypot(...rgbToOklab(a).map((v, i) => v - rgbToOklab(b)[i]));
 const inGamut = (rgb) => rgb.every((v) => v >= -0.5 && v <= 255.5);
 
 /** Composite a translucent wash over a ground — so a "12% dead over surface"
@@ -108,7 +110,7 @@ const UNREACHABLE = [];
  *
  *  `hint` is the direction tried first, so a result stays on the side of the
  *  seed a reader expects when both sides work. */
-function fit(label, seedHex, groundHexes, floor, hint, margin = 0.15, fades = [], fadeGroundHexes = null) {
+function fit(label, seedHex, groundHexes, floor, hint, margin = 0.15, fades = [], fadeGroundHexes = null, apart = []) {
   const seed = hexToRgb(seedHex);
   const grounds = groundHexes.map(hexToRgb);
   // THE FADED CHECK HAS ITS OWN GROUNDS, because a faded mark is not rendered
@@ -132,8 +134,11 @@ function fit(label, seedHex, groundHexes, floor, hint, margin = 0.15, fades = []
   // Phosphor's own hand-tuned light theme sits at 3.18 here — inside the floor,
   // outside this margin — so a generator stricter than the gate would reject
   // the very palette the system shipped. Fades are held to the FLOOR.
+  // `apart` is a list of [hex, minimum OKLab distance] a result must also keep from colours already chosen (the step kinds,
+  // Kit wave 18: two kinds fitted from near seeds must not land on one colour).
   const ok = (rgb) =>
     grounds.every((g) => ratio(rgb, g) >= target)
+    && apart.every(([hex, d]) => oklabDistance(rgb, hexToRgb(hex)) >= d)
     && fadeGrounds.every((g) =>
       fades.every((a) => ratio(g.map((c, i) => rgb[i] * a + c * (1 - a)), g) >= floor));
   if (ok(seed)) return rgbToHex(seed);
@@ -434,6 +439,10 @@ const SEEDS = [
  *  same families, and pwa/design/contrast-check.mjs measures every palette's two pairs per kind. */
 const KIND_HUE = { instruction: 'blue', skill: 'violet', gate: 'attention', protocol: 'idle' };
 
+/** The least OKLab distance between any two kinds' colours in a generated palette. The test's floor
+ *  (pwa/test/kind-tokens.test.ts, 0.06) is below it, so a palette the generator wrote clears the test with room. */
+const KIND_APART = 0.07;
+
 function build(seed) {
   const { name, dark, page, surface, raised, sheet, well, ink, accent, hues } = seed;
   const up = dark ? 'up' : 'down';          // where legibility lies for INK
@@ -627,8 +636,14 @@ function build(seed) {
   // Step kinds (Kit wave 18, D-9800): the flow diagram's swatch before a step's kind word. A non-text mark, so 3:1 on the
   // two card grounds a step is drawn on. The hue is a seed hue of this palette, but the token is its own, so a kind never
   // reads as an account lane or a session state.
+  // Each kind is also fitted at least KIND_APART from the kinds before it: two seeds close together (a palette whose blue and
+  // idle are one colour, or two near greys) once fitted to the very same hex, and a swatch that cannot tell two kinds apart
+  // is no swatch.
+  const chosen = [];
   for (const k of Object.keys(KIND_HUE)) {
-    t[`--kind-${k}`] = fit(`${name} kind-${k}`, hues[KIND_HUE[k]], [surface, raised], 3, up, 0.1);
+    t[`--kind-${k}`] = fit(`${name} kind-${k}`, hues[KIND_HUE[k]], [surface, raised], 3, up, 0.1, [], null,
+      chosen.map((hex) => [hex, KIND_APART]));
+    chosen.push(t[`--kind-${k}`]);
   }
 
   t['--limit-track'] = edge(0.03);
