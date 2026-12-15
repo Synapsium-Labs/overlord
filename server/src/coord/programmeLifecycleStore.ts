@@ -20,6 +20,7 @@ import { END_PROGRAMME_VERB, OPEN_ITEM_STATES, isEndProgrammeAction } from '../.
 import { itemById, moveItemInTx, type ItemRow } from './ledgersStore.js';
 import type { RebindWriteRefusal } from './incarnationRebindPolicy.js';
 import { PROGRAM_FLOW_PIN_COLUMNS, PROGRAM_FLOW_PIN_VALUES } from '../flows/flowPinSql.js';
+import { inferProductInTx } from './productsStore.js';
 
 const TERMINAL_SQL = `('${TERMINAL_RUN_STATES.join("','")}')`;
 /** The end set as SQL, built from `PROGRAMME_ENDED_STATES` (the one spelling), as `TERMINAL_SQL` is from its list. */
@@ -249,6 +250,8 @@ export function mintInTx(db: DatabaseSync, input: MintInput, now: number): MintR
       `VALUES (?, ?, ?, ?, ?, ?, ?, ${pin}) ON CONFLICT(slug) DO NOTHING`)
       .run(input.slug, input.title, now, input.state, input.homeProject ?? null, input.placeholder ?? null, input.planRequired);
   if (Number(res.changes) === 0) return { ok: true, minted: false };
+  // Projects P1 (call P-e): the new row's project, when its home repository is in exactly one; else it stays unassigned.
+  if (input.homeProject != null) inferProductInTx(db, input.slug, input.homeProject);
   appendEventInTx(db, {
     program: input.slug, edge: 'started', fromState: null, toState: input.state, actor: input.actor, why: input.why,
     detail: input.placeholder === undefined ? null : { placeholder: input.placeholder },
