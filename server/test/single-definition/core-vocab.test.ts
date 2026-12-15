@@ -1248,20 +1248,47 @@ describe('claude_build_own_lists has one writer (Overlord own lists W2, spec 202
   const SRC = sources(path.join(ccrcRoot, 'server', 'src'));
   const STORE = 'server/src/coord/claudeBuildOwnListsStore.ts';
   const SCHEMA = 'server/src/coord/schema.ts';
-  const holdersOfPattern = (re: RegExp): string[] => SRC.filter((f) => re.test(readFileSync(f, 'utf8'))).map(rel).sort();
+  const WRITE = /\b(INSERT\s+(OR\s+\w+\s+)?INTO|UPDATE|DELETE\s+FROM|REPLACE\s+INTO)\s+claude_build_own_lists\b/;
+  const CREATE = /CREATE\s+TABLE\s+claude_build_own_lists(?![A-Za-z0-9_])/;
+  const callOf = (name: string): RegExp => new RegExp(`\\b${name}\\(`);
+  const LANE = 'server/src/buildCaptureLane.ts';
+  const COORD_STORE = 'server/src/coord/store.ts';
+  /** The files of the real sources (plus `planted`, path to text, the control's) whose text matches `re`. */
+  const holdersOfPattern = (re: RegExp, planted: Readonly<Record<string, string>> = {}): string[] => [
+    ...SRC.filter((f) => re.test(readFileSync(f, 'utf8'))).map(rel),
+    ...Object.entries(planted).filter(([, text]) => re.test(text)).map(([p]) => p),
+  ].sort();
+  const strayCallers = (name: string, planted: Readonly<Record<string, string>> = {}): string[] =>
+    holdersOfPattern(callOf(name), planted).filter((h) => h !== STORE && h !== COORD_STORE && h !== LANE);
 
   it('its INSERT, UPDATE, DELETE and REPLACE statements are in the store file alone, and its CREATE TABLE in schema.ts', () => {
     expect(SRC.map(rel)).toContain(STORE);
-    expect(holdersOfPattern(/\b(INSERT\s+(OR\s+\w+\s+)?INTO|UPDATE|DELETE\s+FROM|REPLACE\s+INTO)\s+claude_build_own_lists\b/)).toEqual([STORE]);
-    expect(holdersOfPattern(/CREATE\s+TABLE\s+claude_build_own_lists(?![A-Za-z0-9_])/)).toEqual([SCHEMA]);
+    expect(holdersOfPattern(WRITE)).toEqual([STORE]);
+    expect(holdersOfPattern(CREATE)).toEqual([SCHEMA]);
   });
 
   it('its two writing methods are called from the capture lane and CoordStore alone (the store file defines them)', () => {
-    const lane = 'server/src/buildCaptureLane.ts';
-    const store = 'server/src/coord/store.ts';
+    for (const name of ['markOwnListsAttempt', 'recordOwnLists']) expect(strayCallers(name), name).toEqual([]);
+  });
+
+  // CONTROLS: the same patterns over the real sources plus a planted text in another path must name the planted path, so a
+  // pattern that stops matching (a spelling it misses) turns these red, not the guards above silently green.
+  it('CONTROL: a planted write in any spelling is reported, in the store file or not', () => {
+    const spellings = [
+      'INSERT INTO claude_build_own_lists (build) VALUES (?)', 'INSERT OR REPLACE INTO claude_build_own_lists (build) VALUES (?)',
+      'UPDATE claude_build_own_lists SET attempts = 0', 'DELETE FROM claude_build_own_lists', 'REPLACE INTO claude_build_own_lists (build) VALUES (?)',
+      'INSERT\n    INTO   claude_build_own_lists (build) VALUES (?)',
+    ];
+    for (const sql of spellings) {
+      expect(holdersOfPattern(WRITE, { 'server/src/planted.ts': `db.exec(\`${sql}\`);` }), sql).toEqual(['server/src/planted.ts', STORE].sort());
+    }
+    expect(holdersOfPattern(CREATE, { 'server/src/planted.ts': 'CREATE TABLE claude_build_own_lists (a TEXT);' })).toEqual(['server/src/planted.ts', SCHEMA].sort());
+  });
+
+  it('CONTROL: a planted call of either writing method elsewhere is reported', () => {
     for (const name of ['markOwnListsAttempt', 'recordOwnLists']) {
-      const holders = holdersOfPattern(new RegExp(`\\b${name}\\(`));
-      expect(holders.filter((h) => h !== STORE && h !== store && h !== lane), name).toEqual([]);
+      expect(strayCallers(name, { 'server/src/planted.ts': `coord.${name}(a, b);` }), name).toEqual(['server/src/planted.ts']);
+      expect(strayCallers(name, { [LANE]: `coord.${name}(a, b);` }), name).toEqual([]);
     }
   });
 });

@@ -170,7 +170,7 @@ describe('claude_build_own_lists: which rows are read', () => {
   it('leaves out a role that is not surfaced and a build off the grammar', () => {
     const c = store();
     c.recordOwnLists(rowFor('2.1.100'), 10);
-    c.recordOwnLists(rowFor('2.1.101', D1, { role: 'overlord' }), 10);
+    c.recordOwnLists(rowFor('2.1.101'), 10);
     setRaw(c, 'role', 'plain', '2.1.101'); // a real role with no launch surface
     c.markOwnListsAttempt('not-a-build', D1, 'overlord', 5, 'sent');
     c.markOwnListsAttempt('2.1.102', D1, 'overlord', 5, 'sent');
