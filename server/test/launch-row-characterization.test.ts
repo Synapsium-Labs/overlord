@@ -11,6 +11,7 @@
 import { createHash } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import { FLEET_ROLES, FLEET_ROLE_NAMES, type FleetRole } from '../../shared/fleetRoles.js';
+import { launchRowOf as sharedRow, launchRowTextOf as sharedRowText } from '../../shared/launchRow.js';
 import {
   LAUNCH_HOOK_COMMAND, LAUNCH_HOOK_TIMEOUT_S, LAUNCH_STATUSLINE_COMMAND, launchDigestOf, launchRowOf,
 } from '../src/continuity/launchProfile.js';
@@ -40,6 +41,14 @@ describe('the launch row, characterized on main before the move (own lists W1a)'
 
   it('the hashed text is the row\'s JSON and one newline, and it hashes to the digest measured on main', () => {
     for (const role of FLEET_ROLE_NAMES) expect(sha256(`${JSON.stringify(launchRowOf(role))}\n`), role).toBe(DIGESTS_AT_MAIN[role]);
+  });
+
+  it('after the move: shared/launchRow.ts\'s launchRowTextOf hashes to the same digests, and launchDigestOf is its sha256 (m11)', () => {
+    for (const role of FLEET_ROLE_NAMES) {
+      expect(sha256(sharedRowText(role)), role).toBe(DIGESTS_AT_MAIN[role]);
+      expect(launchDigestOf(role), role).toBe(sha256(sharedRowText(role)));
+      expect(sharedRow(role), role).toStrictEqual(launchRowOf(role));
+    }
   });
 
   it('the committed file\'s rows still hash to the digests measured on main (ccd reads them; the move edits no row)', () => {

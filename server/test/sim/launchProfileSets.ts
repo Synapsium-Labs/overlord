@@ -15,6 +15,8 @@ import type { MutantSet, SuiteCase } from './mutate.js';
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
 
 export type LaunchProfileModule = typeof import('../../src/continuity/launchProfile.js');
+/** The launch row's composer, in `shared/` since own lists W1a; `launchProfile.ts` re-exports both members. */
+export type LaunchRowModule = Pick<typeof import('../../../shared/launchRow.js'), 'launchRowOf' | 'launchRowTextOf'>;
 export type ProfileForModule = typeof import('../../src/continuity/profileFor.js');
 
 const COORDINATOR = FLEET_ROLES.coordinator.launchProfile;
@@ -143,16 +145,19 @@ export function jqRowBytes(role: string): string {
 /** The sha256 ccd computes over a role's committed row (Review Focus 4): an oracle that never calls the code it judges. */
 export const committedDigest = (role: string): string => createHash('sha256').update(jqRowBytes(role), 'utf8').digest('hex');
 
-/** `launchRowOf`'s cases (W1 sandbox Task 2): the projection is the committed file's row, for every role, and its digest is
- *  real `jq -cS`'s; a surfaced row carries each part of the surface. */
-export function launchRowCases(m: LaunchProfileModule): Record<string, SuiteCase> {
+/** `launchRowOf`'s cases (W1 sandbox Task 2): the projection is the committed file's row, for every role, and its hashed text
+ *  is real `jq -cS`'s; a surfaced row carries each part of the surface. Since own lists W1a they run on `shared/launchRow.ts`
+ *  (and, in `continuity-launch-profile.test.ts`, through the server file's re-export); `launchDigestOf`, which stays on the
+ *  server, is held to `committedDigest` there. */
+export function launchRowCases(m: LaunchRowModule): Record<string, SuiteCase> {
   return {
-    'launchRowOf is the committed file row, for every role, and launchDigestOf is jq -cS over it (Review Focus 4)': () => {
+    'launchRowOf is the committed file row, for every role, and launchRowTextOf is what jq -cS prints for it (Review Focus 4)': () => {
       const file = JSON.parse(fs.readFileSync(LAUNCH_PROFILES_FILE, 'utf8')) as Record<string, unknown>;
       for (const role of FLEET_ROLE_NAMES) {
         expect(m.launchRowOf(role), role).toStrictEqual(file[role]);
         expect(`${JSON.stringify(m.launchRowOf(role))}\n`, role).toBe(jqRowBytes(role));
-        expect(m.launchDigestOf(role), role).toBe(committedDigest(role));
+        expect(m.launchRowTextOf(role), role).toBe(jqRowBytes(role));
+        expect(createHash('sha256').update(m.launchRowTextOf(role), 'utf8').digest('hex'), role).toBe(committedDigest(role));
       }
     },
     'the overlord row carries every flag, every deny word, ccrc hook on every event and remote control off': () => {
@@ -194,9 +199,12 @@ export function launchRowCases(m: LaunchProfileModule): Record<string, SuiteCase
   };
 }
 
-/** `launchRowOf`'s mutants (W1 sandbox Task 2): drop a flag, a deny word, the hook's matcher, and `remoteControl`. */
-const LAUNCH_ROW_SET: MutantSet<LaunchProfileModule> = {
-  modulePath: path.join(ROOT, 'server/src/continuity/launchProfile.ts'),
+/** `launchRowOf`'s mutants (W1 sandbox Task 2): drop a flag, a deny word, the hook's matcher, and `remoteControl`. Since own
+ *  lists W1a they run on `shared/launchRow.ts`, where the composer moved; the floor keeps its key,
+ *  `server/src/continuity/launchProfile.ts#launchRowOf`, because the ratchet reads a renamed key as a fallen floor. R5 and R6
+ *  are the move's own: the hashed text loses its newline, and the compaction text read inline is another column. */
+const LAUNCH_ROW_SET: MutantSet<LaunchRowModule> = {
+  modulePath: path.join(ROOT, 'shared/launchRow.ts'),
   mutants: [
     { id: 'R1', old: "'--strict-mcp-config',\n      ...(Object", new: "\n      ...(Object" },
     // W2r PR 2: a surface with no reader types renders no `--agents` flag, never `--agents {}`.
@@ -206,6 +214,8 @@ const LAUNCH_ROW_SET: MutantSet<LaunchProfileModule> = {
     { id: 'R2', old: 'surfaceSettings: { permissions: { deny: s.deny }', new: 'surfaceSettings: { permissions: { deny: s.deny.slice(1) }' },
     { id: 'R3', old: "ev === 'PreToolUse' ? { matcher: '*', hooks: [hook] } : { hooks: [hook] }", new: '{ hooks: [hook] }' },
     { id: 'R4', old: "    remoteControl: 'off',\n", new: '' },
+    { id: 'R5', old: 'return `${JSON.stringify(launchRowOf(role))}\\n`;', new: 'return JSON.stringify(launchRowOf(role));' },
+    { id: 'R6', old: 'compactText: FLEET_ROLES[role].compactInstructions,', new: "compactText: FLEET_ROLES.plain.compactInstructions," },
   ],
   suite: launchRowCases,
 };
