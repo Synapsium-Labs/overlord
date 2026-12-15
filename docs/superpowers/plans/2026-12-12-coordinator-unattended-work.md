@@ -2394,3 +2394,14 @@ ignored; the end word changed (for example to `progress:deferred`), which the `e
       once later, when the session reads idle with no move since the generation's start and work in the block.
   - **Against:** spec §10.4's key `wake:<genId>:<edge>` and Task M2-3's "and the durable notices keyed
     `wake:<genId>:<edge>`".
+- **D-9774 (2026-12-15):** C1-1 changes two rows of the Overlord spec's Table 3.3.11b, and amends only what lands with it.
+  - **The rows:** "Two compactions in one generation" and "A proactive compaction the PreCompact arm refused" lose
+    `coordinator` from their roles (`renewalDue.ts#RENEWAL_ROWS`), and keep `overlord`. C39 becomes the Overlord's, C50's
+    row list and its triggers bullet drop the two, and M13 gains resumption (spec §9.5; modification 210).
+  - **Against:** the Overlord spec's Table 3.3.11b, C39 and C50 as approved, and Task C1-1's "C39, C50, Table 3.3.11b and
+    M13 amended as spec §9.5 says".
+  - **Why only those:** spec §9.5 also has the `new-install` and `wave-boundary` rows gain the coordinator's wait (§9.2),
+    which wave C2 builds. Written here, the approved document would disagree with `main` until C2 lands, which §9.5's
+    own "never disagrees with `main`" forbids. So C1-1's Amended note says the wait is written by the wave that builds
+    it, and M13 names the resumption measure as reported in shadow from wave A1.
+  - **Meanwhile:** C2 amends the two wait rows in its own pull request, with an Amended note naming this spec.

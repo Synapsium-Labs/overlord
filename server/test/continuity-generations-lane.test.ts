@@ -576,11 +576,25 @@ describe('the pass records renewalDue on every generation at rest (Task 3)', () 
     expect(g.blind).toContain('hard-cap');
   });
 
-  it('two compactions since the generation\'s start make it due two-compactions', () => {
+  // Since coordinator unattended work C1-1 (spec 2026-12-12 §9.1) the two-compactions row is the Overlord's alone: a
+  // coordinator compacts first. The lane still carries the compactions reading to the decider, held on a generation whose
+  // role reads overlord.
+  it('two compactions since the generation\'s start make an Overlord generation due two-compactions', () => {
     const { f, id } = atRest();
+    f.s.db.prepare("UPDATE continuity_generations SET role = 'overlord' WHERE id = ?").run(id);
     const start = live(f.s)[0]!.startReportedAt;
     f.pass(new Map([[id, readings(usage(50_000, 1_000_000), lines(2, start + 1))]]));
     expect(live(f.s)[0]).toMatchObject({ dueWhy: 'two-compactions', dueClass: 'soft' });
+  });
+
+  it('the same two compactions leave a coordinator not due, and name no compaction row in blind (C1-1)', () => {
+    const { f, id } = atRest();
+    const start = live(f.s)[0]!.startReportedAt;
+    f.pass(new Map([[id, readings(usage(50_000, 1_000_000), lines(2, start + 1))]]));
+    const g = live(f.s)[0]!;
+    expect(g).toMatchObject({ dueWhy: null, dueClass: null });
+    expect(g.blind).not.toContain('two-compactions');
+    expect(g.blind).not.toContain('compaction-refused');
   });
 
   it('a compaction before the generation\'s start does not count', () => {
@@ -603,7 +617,8 @@ describe('the pass records renewalDue on every generation at rest (Task 3)', () 
     const { f, id } = atRest();
     f.pass(new Map([[id, readings(usage(40_000, 1_000_000))]]));
     // `probe-failed` is read since the probes piece: no compaction round failed, so it is measured false, never blind.
-    expect(live(f.s)[0]!.blind).toEqual(['not-local', 'compaction-refused']);
+    // `compaction-refused` left a coordinator's rows in C1-1, so it is no longer blind here.
+    expect(live(f.s)[0]!.blind).toEqual(['not-local']);
   });
 
   it('the wave boundary: the coordinator\'s newest work run open and the one before closed, past a quarter of the cap', () => {
@@ -653,7 +668,7 @@ describe('the pass records renewalDue on every generation at rest (Task 3)', () 
     const id = live(f.s)[0]!.id;
     f.t.advance(30_000);
     f.pass(new Map([[id, readings(usage(40_000, 1_000_000))]]));
-    expect(live(f.s)[0]).toMatchObject({ dueWhy: null, blind: ['not-local', 'compaction-refused'] });
+    expect(live(f.s)[0]).toMatchObject({ dueWhy: null, blind: ['not-local'] });
     f.t.advance(30_000);
     const at = f.t.ports.clock.wall();
     f.pass(new Map([[id, readings(usage(260_000, 1_000_000))]]));

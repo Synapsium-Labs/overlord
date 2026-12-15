@@ -11,7 +11,7 @@ describe('prGateReadOf: the registry read and the PR reading as the gate\'s read
     expect(prGateReadOf('lane-w', { kind: 'found', pr: { phase: 'open', number: 7 } })).toEqual({ kind: 'measured', phase: 'open', number: 7 });
   });
   it('a found row with no PR (a main checkout) is a standing state, not a failed read', () => {
-    expect(prGateReadOf('lane-w', { kind: 'found', pr: null })).toEqual({ kind: 'standing', detail: 'session lane-w has no PR: it is a main checkout, or has not opened one' });
+    expect(prGateReadOf('lane-w', { kind: 'found', pr: null })).toEqual({ kind: 'standing', detail: 'session lane-w has no PR: it is a main checkout' });
   });
   it('a row the registry does not hold, and an id that is no registry id, are standing', () => {
     expect(prGateReadOf('lane-w', { kind: 'absent' })).toMatchObject({ kind: 'standing', detail: expect.stringContaining('lane-w') });

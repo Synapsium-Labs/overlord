@@ -4744,6 +4744,9 @@ export class CoordStore {
   recordFlowOutcome(r: Omit<flows.FlowOutcomeRow, 'id'>): number { return flows.recordFlowOutcome(this.db, r); }
   lastFlowOutcome(program: string, flowId: number): flows.FlowsRead<flows.FlowLastOutcome | null> { return flows.lastFlowOutcome(this.db, program, flowId); }
   flowProgrammes(flowId: number): flows.FlowsRead<flows.FlowProgrammeFacts[]> { return flows.flowProgrammes(this.db, flowId, TERMINAL_RUN_STATES_SQL); }
+  // Kit wave 17 (D-9752): the pin's history, oldest first, and the operator's move, its one writer (`flowsStore.ts#recordFlowMove`).
+  readFlowMoves(slug: string): flows.FlowsRead<flows.FlowMoveRow[]> { return flows.readFlowMoves(this.db, slug); }
+  recordFlowMove(row: flows.FlowMoveWriteRow, notice: flows.FlowMoveNotice | null): flows.FlowMoveWrite { return flows.recordFlowMove(this.db, this, row, notice); }
   // Kit wave 15 (plan `2026-12-03-kit-flows-engine-live.md` B2): the outcome and its entry in one transaction, the mail
   // through `insertSystemMailTx` with this store as its port (review 4868 N2); the one programme's run facts the entry reads;
   // the shadow sends the `flows-engine` row's floor counts.
@@ -4752,8 +4755,12 @@ export class CoordStore {
     return flows.recordFlowEntry(this.db, this, row, entry,
       bound && ((itemId) => { outbox.reachInTx(this.db, 'item', itemId, bound(itemId), row.at); }));
   }
-  /** `recordFlowEntry` inside a transaction the caller holds (the tick door's pass, Kit wave 16); throws when none is open. */
-  recordFlowEntryInTx(row: flows.FlowEntryRow, entry: flows.FlowEntryWriteInput): flows.FlowEntryWrite { return flows.recordFlowEntryInTx(this.db, this, row, entry); }
+  /** `recordFlowEntry` inside a transaction the caller holds (the tick door's pass, Kit wave 16); throws when none is open. A raised
+   *  item reaches the operator through the push outbox in that same transaction, as `recordFlowEntry`'s does (Kit wave 17, R9). */
+  recordFlowEntryInTx(row: flows.FlowEntryRow, entry: flows.FlowEntryWriteInput, bound?: outbox.BoundOf): flows.FlowEntryWrite {
+    return flows.recordFlowEntryInTx(this.db, this, row, entry,
+      bound && ((itemId) => { outbox.reachInTx(this.db, 'item', itemId, bound(itemId), row.at); }));
+  }
   /** An item's `settle` (ccrc, open or checking to done) inside a transaction the caller holds, through the item move's one writer
    *  (`ledgersStore.ts#settleItemCheckedInTx`): the tick door settles an approval gate's item in the tick's own transaction (D-9735). */
   settleItemCheckedInTx(id: number, note: string, now: number): ReturnType<typeof ledgers.settleItemCheckedInTx> { return ledgers.settleItemCheckedInTx(this.db, id, note, now); }

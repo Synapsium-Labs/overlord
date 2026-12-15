@@ -664,7 +664,7 @@ generated value is never hand-edited, and the contrast gate rules on the result 
   for the census, attribution- then ownership-checked the same way, and in the EXEMPT table) and the remaining-work door
   `POST /api/coord/programmes/:slug/remaining` (Overlord W2; its handler is in `server/src/coord/programmeRemainingRoute.ts`,
   a lane source of its own, checked the same way and in the EXEMPT table) and the flow outcome door
-  `POST /api/coord/programmes/:slug/flow-outcome` (Flows wave 3b; an attested gate's evidence since 4a; since Kit wave 15 it mails an instruction or skill step's prompt once, through the system-mail writer, while the `flows-engine` Shadow lanes row is Live, and writes no run; its handler is in `server/src/flows/outcomeRoute.ts`,
+  `POST /api/coord/programmes/:slug/flow-outcome` (Flows wave 3b; an attested gate's evidence since 4a; since Kit wave 15 it mails an instruction or skill step's prompt once, through the system-mail writer, while the `flows-engine` Shadow lanes row is Live, and writes no run; since Kit wave 16 a PR-state gate's report is accepted only when the server's own PR read matches it, and while the row is Live a report into an approval gate raises the operator's item; its handler is in `server/src/flows/outcomeRoute.ts`,
   a lane source of its own, checked the same way and in the EXEMPT table) and the coordinator's request doors
   `POST /api/requests/:id/ack`, `POST /api/requests/:id/decline`, `POST /api/requests/:id/blocked` and
   `POST /api/requests/:id/failed` (Overlord W2; their handlers are in `server/src/coord/requestRoutes.ts`, a lane source of
@@ -870,11 +870,12 @@ while sign-in is dark) consults no box token and is session-gated when armed. Al
   `GET /api/flows/:id/versions/:version`, `POST /api/flows`, `PUT /api/flows/:id/draft`, `POST /api/flows/:id/publish`
   and `DELETE /api/flows/:id`, wave 2's `PUT /api/flows/default` (the flow new programmes pin), and wave 3a's
   `GET /api/flows/:id/programmes` (the programmes on a flow and where each one is, derived from their runs on the read and
-  masked by the one answer hook), are session-gated when
-  armed and consult no box token: a session never writes a flow. The four reads ask no account gate, but each of the five
+  masked by the one answer hook), and Kit wave 17's `POST /api/flows/:id/programmes/:slug/move` (the operator's Move to vN: a
+  preview, then the move itself), are session-gated when
+  armed and consult no box token: a session never writes a flow or moves a programme. The four reads ask no account gate, but each of the six
   writes asks it first (Kit wave 15), so every write refuses `auth-off` while sign-in is dark and `unauthenticated` without
-  a session. Publish and setting the default to a flow take the step-up, Publish by the Kit ledger's carried constraint and the
-  default by D-9305; a new flow, a draft, a delete and clearing the default take none. All nine register from
+  a session. Publish, setting the default to a flow and applying a move take the step-up, Publish by the Kit ledger's carried constraint, the
+  default by D-9305 and the move because it changes which version's prompts a running programme is sent; a move's preview, a new flow, a draft, a delete and clearing the default take none. Applying a move mails the programme's bound coordinator one notice of where it now stands (no step prompt). All ten register from
   `server/src/flows/routes.ts`, which the census checks against `FLOW_DOORS` in both directions, outside the
   coordination-write counts.
   Comments on a document section (native Docs reader SC1 to SC3, spec 2026-11-30 §6 to §10) have two sets of doors.

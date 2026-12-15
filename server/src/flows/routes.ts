@@ -11,12 +11,16 @@
 // (D-9305), since it decides the version every new programme pins; it asks the gate once with no step-up, then again with
 // the step-up only when `decideDefault` answers that the body widens (it names a flow), as Kit's layer write does. Clearing the default, a new flow, a draft and a
 // delete take none: a draft governs nothing, a cleared default only narrows, and a pinned flow cannot be deleted.
+// Kit wave 17's Move to vN follows the same rule on one door: its preview asks the gate with no step-up and writes nothing;
+// applying it takes the step-up, beside Publish and the default, because it changes which version's prompts a running
+// programme is sent once the engine is Live.
 import type { FastifyInstance } from 'fastify';
-import type { FlowAnswer, FlowProgrammeRow, FlowsListAnswer } from '../../../shared/flows.js';
+import type { FlowAnswer, FlowDoc, FlowMoveAnswer, FlowMovePreview, FlowProgrammeRow, FlowsListAnswer } from '../../../shared/flows.js';
 import type { AccountGate } from '../accounts/gate.js';
 import { refuseRoute } from '../refuse.js';
 import type { CoordStore } from '../coord/store.js';
-import { decideCreate, decideDefault, decideDraft, decidePublish, flowIdOf, problemsOf, type DoorRefusal } from './doors.js';
+import { decideCreate, decideDefault, decideDraft, decideMoveBody, decidePublish, flowIdOf, problemsOf, type DoorRefusal } from './doors.js';
+import { currentFlowBlockOf, decideMove, flowMoveNoticeOf, flowMovePreviewOf, ledBlockOf, moveHeldDetail, type MoveRefusal } from './move.js';
 import { FLOW_TEMPLATES } from './templates.js';
 import { flowBlockTitleOf, flowPositionOf } from './position.js';
 
@@ -30,7 +34,7 @@ export interface FlowsRouteOpts {
 
 export function registerFlowsRoutes(app: FastifyInstance, opts: FlowsRouteOpts): void {
   const now = opts.now ?? Date.now;
-  const refuse = (reply: Parameters<typeof refuseRoute>[0], r: DoorRefusal) =>
+  const refuse = (reply: Parameters<typeof refuseRoute>[0], r: DoorRefusal | MoveRefusal) =>
     refuseRoute(reply, r.refusal, { detail: r.detail, ...(r.refusal === 'conflict' && r.problems ? { problems: r.problems } : {}) });
 
   app.get('/api/flows', async (_req, reply) => {
@@ -93,12 +97,107 @@ export function registerFlowsRoutes(app: FastifyInstance, opts: FlowsRouteOpts):
       const last = opts.coord.lastFlowOutcome(p.slug, id);
       if (!last.ok) return refuseRoute(reply, 'unavailable', { detail: last.detail });
       const o = last.value;
+      // Kit wave 17: the operator's moves of the pin, oldest first, only for a programme that moved (absence permits).
       programmes.push({ slug: p.slug, title: p.title, version: p.version, position: flowPositionOf(docOf(p.version), p.facts),
+        ...(p.moves.length === 0 ? {} : { moves: p.moves.map((m) => ({ from: m.fromVersion, to: m.toVersion, fromBlock: m.fromBlock,
+          toBlock: m.toBlock, picked: m.picked, at: m.at })) }),
         ...(o === null ? {} : { lastOutcome: { blockId: o.blockId, blockTitle: flowBlockTitleOf(docOf(o.version), o.blockId),
           outcome: o.outcome, nextBlock: o.nextBlock, wouldSend: o.wouldSend, at: o.at, entered: o.entry,
-          ...(o.priorNextBlock === null ? {} : { prior: { nextBlock: o.priorNextBlock } }) } }) });
+          by: o.byId === 'operator' ? 'operator' as const : 'coordinator' as const,
+          ...(o.prior === null ? {} : { prior: { nextBlock: o.prior.nextBlock, at: o.prior.at } }) } }) });
     }
     return { programmes };
+  });
+
+  // Kit wave 17: the operator's Move to vN. One door, two shapes: a body of `{from, to}` is the preview and writes nothing;
+  // `{from, to, apply: true, current, source, mapping, target, block?}` moves the programme. Every read comes first, in the
+  // order the plan names, then `move.ts#decideMove` decides once and the write is the store's one (`recordFlowMove`, whose own
+  // re-checks answer `superseded` and `held`). Nothing awaits between the reads and the write, so the facts the decision read
+  // are the facts the write re-checks in one turn of the loop. So when `decideMove` finds the fresh preview equal to the one
+  // the operator saw (`flowMoveSeenOf`), it is still equal when the row is written.
+  app.post('/api/flows/:id/programmes/:slug/move', async (req, reply) => {
+    if (!opts.gate(req, reply, { cap: null, stepUp: false }).pass) return reply;
+    if (opts.coord === undefined) return refuseRoute(reply, 'unavailable');
+    const coord = opts.coord;
+    const p = req.params as { id?: unknown; slug?: unknown };
+    const id = flowIdOf(p.id);
+    if (id === null) return refuseRoute(reply, 'bad-request', { detail: 'id' });
+    const slug = p.slug;
+    if (typeof slug !== 'string' || slug === '' || slug.length > 200) return refuseRoute(reply, 'bad-request', { detail: 'slug' });
+    const body = decideMoveBody(req.body);
+    if (!body.ok) return refuse(reply, body);
+    const unavailable = (detail: string) => refuseRoute(reply, 'unavailable', { detail });
+    try {
+      const flow = coord.readFlow(id);
+      if (!flow.ok) return unavailable(flow.detail);
+      if (flow.value === null) return refuseRoute(reply, 'not-found', { detail: `no flow ${id}` });
+      const lifecycle = coord.programmeLifecycleRow(slug);
+      if (lifecycle === null) return refuseRoute(reply, 'not-found', { detail: `no programme ${slug}` });
+      const pin = coord.readProgrammeFlowPin(slug);
+      if (pin !== null && pin.flowId !== id) {
+        return refuseRoute(reply, 'not-found', { detail: `programme ${slug} pins flow ${pin.flowId}, not flow ${id}` });
+      }
+      const programmes = coord.flowProgrammes(id);
+      if (!programmes.ok) return unavailable(programmes.detail);
+      const row = programmes.value.find((q) => q.slug === slug);
+      const published = flow.value.versions.map((v) => v.version);
+      // Both documents are read before `decideMove`, so a corrupt or unreadable document answers before an ended programme
+      // (they are cheap). A document is read only where one exists to read: with no pin, or a `to` that is not published,
+      // `decideMove` refuses before it reads the preview.
+      const docOf = (version: number): { doc: FlowDoc } | { refusal: 'unavailable' | 'conflict'; detail: string } | { missing: true } => {
+        const read = coord.readFlowVersion(id, version);
+        if (!read.ok) return { refusal: 'unavailable', detail: read.detail };
+        if (read.value === null) return { missing: true };
+        if (!read.value.doc.ok) {
+          return { refusal: 'conflict', detail: `flow ${id} version ${version} cannot be read: ${read.value.doc.reason}` };
+        }
+        return { doc: read.value.doc.doc };
+      };
+      const from = pin === null ? { missing: true as const } : docOf(pin.version);
+      const to = published.includes(body.to) ? docOf(body.to) : { missing: true as const };
+      for (const d of [from, to]) if ('refusal' in d) return refuseRoute(reply, d.refusal, { detail: d.detail });
+      let preview: FlowMovePreview | null = null;
+      // A programme that follows a flow is a row of its flow; a programme with no pin has no row and no document here.
+      if (row !== undefined && 'doc' in from && 'doc' in to) {
+        const moves = row.moves;
+        const last = coord.lastFlowOutcome(slug, id);
+        if (!last.ok) return unavailable(last.detail);
+        const led = ledBlockOf(last.value === null ? null : { nextBlock: last.value.nextBlock, at: last.value.at },
+          moves.length === 0 ? null : { toBlock: moves[moves.length - 1].toBlock, at: moves[moves.length - 1].at });
+        const current = currentFlowBlockOf(from.doc, flowPositionOf({ ok: true, doc: from.doc }, row.facts), led);
+        preview = flowMovePreviewOf({ from: from.doc, to: to.doc, fromVersion: body.from, toVersion: body.to, current,
+          positionOnTo: flowPositionOf({ ok: true, doc: to.doc }, row.facts) });
+      }
+      const entry = coord.flowEntryFacts(slug);
+      if (!entry.ok) return unavailable(entry.detail);
+      const gateItem = entry.value?.openGateItems[0];
+      let openGateItem: { itemId: number; blockId: string; version: number } | null = null;
+      if (gateItem !== undefined) {
+        const gate = coord.flowGateOfItem(gateItem.itemId);
+        if (!gate.ok) return unavailable(gate.detail);
+        if (gate.value === null) return unavailable(`the approval gate of item ${gateItem.itemId} cannot be read`);
+        openGateItem = { itemId: gateItem.itemId, blockId: gateItem.blockId, version: gate.value.version };
+      }
+      const decided = decideMove({ pinVersion: pin === null ? null : pin.version, programmeState: lifecycle.state, published, body, preview, openGateItem });
+      if (!decided.ok) return refuse(reply, decided);
+      // `decideMove` never answers ok without a preview; this narrows the type for the answer and the write below.
+      if (preview === null) return unavailable(`the move to version ${body.to} has no preview`);
+      if (!body.apply) return { ok: true, preview };
+      if (!opts.gate(req, reply, { cap: null, stepUp: true }).pass) return reply;
+      const notice = lifecycle.coordinator === null ? null : {
+        toId: lifecycle.coordinator,
+        body: flowMoveNoticeOf({ slug, flowId: id, from: body.from, to: body.to, preview, toBlock: decided.toBlock, picked: decided.picked }),
+      };
+      const done = coord.recordFlowMove({ program: slug, flowId: id, fromVersion: body.from, toVersion: body.to,
+        fromBlock: preview.current === null ? null : preview.current.blockId, toBlock: decided.toBlock, picked: decided.picked, byId: 'operator', at: now() }, notice);
+      if (done.kind === 'superseded') return refuseRoute(reply, 'superseded', { detail: done.detail });
+      if (done.kind === 'held') return refuseRoute(reply, 'conflict', { detail: moveHeldDetail(done) });
+      const answer: FlowMoveAnswer = { ok: true, id: done.id, version: body.to, mapping: preview.mapping, toBlock: decided.toBlock,
+        picked: decided.picked, notice: done.noticeMailId === null ? null : { mailId: done.noticeMailId } };
+      return answer;
+    } catch (err) {
+      return unavailable(err instanceof Error ? err.message : String(err));
+    }
   });
 
   app.get('/api/flows/:id/versions/:version', async (req, reply) => {

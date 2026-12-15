@@ -1314,7 +1314,12 @@ on hook context.
 
 This subsection says how compaction becomes a counted fallback inside one generation.
 
-- **C39. Renewal comes before compaction (C39, H14).** Compaction stays only as a fallback inside one generation.
+**Amended 2026-12-15** by the coordinator unattended work spec (`2026-12-12-coordinator-unattended-work-design.md`,
+§9.1, §9.5; programme modification 210): C39 is the Overlord's. A coordinator compacts first, and renews on its hard
+rows, a failed probe, a new install and a wave boundary (C50, Table 3.3.11b as amended).
+
+- **C39. Renewal comes before compaction, for the Overlord (C39, H14).** Compaction stays only as a fallback inside
+  one generation.
   - **Set per session.** The auto-compact window, and idle compaction off, ride the session's one settings file and
     its environment, composed from the launch profile (§3.6). They are never set with `/autocompact` or a typed
     `/model`. Those write the account's user settings, which leak to every session in that home.
@@ -1324,19 +1329,25 @@ This subsection says how compaction becomes a counted fallback inside one genera
     equals the hard cap on a 200k window. Claude Code's own auto-compact window is set to that point plus 34,000
     tokens (`AUTO_COMPACT_BUFFER_TOKENS`), clamped to 100,000 to 1,000,000, because Claude Code compacts about 33,000
     tokens below the window it is given. So its compaction lands at that point or just after it, above the hard cap,
-    and renewal fires first. `compactThresholdFor` answers no figure where the role has no compaction setting, where
-    the window is unmeasured, or where it is too small or too large for that point to fit. While the `continuity` lane
+    and renewal fires first. A coordinator's point sits ten points of the window BELOW its hard cap (amended: 40
+    percent on a 200k window, 15 percent on 1M), so its compaction comes first and the hard cap is its backstop; from
+    67,001 to 132,999 tokens the variable's 100,000-token floor still lifts its compaction above the cap, and there the
+    hard cap renews it first. `compactThresholdFor` answers no figure where the role has no compaction setting, where
+    the window is unmeasured, where it is too small or too large for that point to fit, or where the point would fall
+    under 10 percent, ccd's floor for `compact` (a coordinator's, from 1,315,790 tokens). While the `continuity` lane
     is not live, which is all of W1a, the profile asks it nothing (`profileFor`). In either case neither `compact` nor
     `compactwindow` is set on the route by the profile.
   - **Idle compaction is off,** so the idle trigger at 45 minutes renews before Claude Code's compaction at about 55.
-  - **A proactive compaction becomes a renewal.** The PreCompact arm refuses a proactive automatic compaction and marks
-    a renewal due (soft, Table 3.3.11b). It is a verdict of its own, ahead of history W3's one print; one event still
+  - **A proactive compaction becomes a renewal, for the Overlord.** The PreCompact arm refuses a proactive automatic
+    compaction and marks a renewal due (soft, Table 3.3.11b). It refuses for the Overlord only (amended: the route
+    field reads `allow` for a coordinator at any budget count). It is a verdict of its own, ahead of history W3's one print; one event still
     has one stdout payload (C53; plan-driven consistency, ruling R7b). It ships dark until W0 proves that a refusal leaves the turn intact.
   - **When the soft budget is spent** (§3.3.11), a proactive compaction is allowed through, and counted.
 - **When a compaction does happen,** three things protect what it keeps. The role's compaction instructions (C51) keep
   ids, open commitments and recent corrections, and end the summary with the history node. The anchor on the `compact`
   start sends the session back to its card (§3.3.3). The probes follow (C41).
-- **Two compactions in one generation** make a renewal due (soft).
+- **Two compactions in one generation** make the Overlord's renewal due (soft). A coordinator's compactions make no
+  renewal due (amended).
 
 **As measured (W0a, 2026-11-11).** W0-13 and W0-14, on both builds: a PreCompact refusal of `trigger: auto` is honoured and the turn runs on uncompacted to its reply, asked again once at each turn's start, so the arm refuses once and lets the next through; at the window's end (emulated) the session was not stuck, and a manual `/compact` passed. The auto-compact window is set per session by `CLAUDE_CODE_AUTO_COMPACT_WINDOW`. Idle compaction never fired in 65 idle minutes under the rig, with the switch on or off, on a 1,000,000-token window 15% full (a fuller window was not tried), so the idle switch is unproven and the 45-minute idle trigger stays load-bearing. Details: `docs/superpowers/plans/2026-11-11-overlord-w0-spike-results.md`.
 
@@ -1606,9 +1617,10 @@ Table 3.3.9b applies to it.
     items, decisions, modifications), its claims, its outstanding mail and its notes. Its checkpoint adds the last ten
     rulings it received (operator and Overlord mail, and item answers), verbatim. Goals that are not ratified (§3.8)
     are rendered as untrusted data.
-  - **Its triggers** are the coordinator rows of Table 3.3.11b. One is its own: a wave boundary, once wave N+1's run is
-    open and wave N's is closed, with the context above a quarter of the hard cap. A boundary is where a coordinator's
-    working set changes most, so it is the cheapest point to renew.
+  - **Its triggers** are the coordinator rows of Table 3.3.11b, as amended by the coordinator unattended work spec
+    (§9.1): a coordinator compacts first, so two compactions and a refused proactive compaction are not its rows. One
+    is its own: a wave boundary, once wave N+1's run is open and wave N's is closed, with the context above a quarter of
+    the hard cap. A boundary is where a coordinator's working set changes most, so it is the cheapest point to renew.
   - **Its preconditions** are the same as the Overlord's. For a coordinator, the operator's recent activity is read
     from the `operator-at-programme` mark that the console's prompt route writes (§7.5). The route writes the mark
     from W1a for this precondition; the pause of holds that also reads it arrives with W3's second step, the hold
@@ -1881,7 +1893,7 @@ minutes of observed time in which no soft trigger starts a renewal (Table 11.5b)
 | Hard cap: context at 250k tokens or half the window, whichever is lower | hard | overlord, coordinator | The statusline sidecar (one writer) gains the token count and window size that Claude Code's statusline already carries. A stale sample is unmeasured, never "below" |
 | Soft ceiling: past 60% of the fitted ceiling | soft | overlord | The same reading. The fitted ceiling comes from probes at depth (§3.3.5) |
 | Turns: more than 40 operator messages and answered holds | soft | overlord | Counted from rows. Multi-turn loss grows with turns, not only with tokens |
-| Two compactions in one generation | soft | overlord, coordinator | The compactions journal the hook already writes, read through the agent |
+| Two compactions in one generation | soft | overlord (amended: a coordinator compacts first) | The compactions journal the hook already writes, read through the agent |
 | Idle for 45 minutes, with context above a quarter of the hard cap | soft | overlord | The turn marker. Comes before Claude Code's idle compaction at about 55 minutes |
 | Daily backstop | soft | overlord | An hour and a time zone set in Settings, 04:00 `UTC` until W3's quiet hours (Table 11.5b). Never learned from the operator model |
 | A new ccrc install | soft | overlord, coordinator | The roll's own "behind" test: the session's process start against the completed-install record on the host that runs it, read through that host's agent. The Claude Code build trigger waits for the binary-lifecycle programme. For the Overlord it also reads true when the start's launch-profile digest differs from the server's while the builds agree, and it is unmeasured under build skew, so a fresh start that ccd would refuse is never asked for. The row stays soft (the readings plan, question 5, `digest-mismatch-rides-new-install`) |
@@ -1894,7 +1906,7 @@ minutes of observed time in which no soft trigger starts a renewal (Table 11.5b)
 | The generation's account is outside its set: the operator changed the set, or the account's pool changed (C46) | hard | overlord | An account held out of the ordered list (§3.6) reads as outside the set (the readings plan, F7, `held-account-is-outside-the-set`). The renewal lane's sweep asks ccd for the generation's pool answer, `ccd pool-answer --session <id>`, behind the `pool-set` capability (C46): `_pool_ok`'s verdict for the account it runs on, and `_crosspool_valid`'s answer for that account. Due only on a mismatch with no valid crossing, and only when an account in the set can serve it. Not due where no account in the set can serve it: no renewal starts, and the word reads `stranded`, its item naming the cause that holds (C57). Not due for an account a valid crossing marker names: the operator's deliberate move stands until the next renewal, which clears the marker (C46). Not due on an undecidable verdict (a stale pool projection, or a bad set on the route record), on an unreadable crossing record, or when the read itself fails; the lane records the reason on the sweep. Otherwise a renewal lands inside the set, so it is not due again at once |
 | The generation's class is no longer servable on its account | hard | overlord | The serviceability answer, asked by the renewal lane on each sweep from the server's twin over the tick's readings, which the shared fixtures hold equal to ccd's answer. Where no account can serve it at all, no renewal starts: a renewal needs an account to land on, and the word reads `stranded` (Table 3.4b) |
 | Account load: the account's load is past the harder line, 85%, the session is idle, and another listed account that can serve it is under the soft line (C57) | hard | overlord | The limit samples and the turn marker (§3.4). It moves before a limit can hit in the middle of a turn |
-| A proactive compaction the PreCompact arm refused | soft | overlord, coordinator | The events file's `refused` line (`$REG/<id>.compactevents`, written by the refusal arm before it prints its block), read by `server/src/continuity/compactions.ts#refusedSince` |
+| A proactive compaction the PreCompact arm refused | soft | overlord (amended: the arm refuses for the Overlord only) | The events file's `refused` line (`$REG/<id>.compactevents`, written by the refusal arm before it prints its block), read by `server/src/continuity/compactions.ts#refusedSince` |
 | The operator changed the designated class in Settings | soft | overlord | The designation row's class against the class the generation was stamped with at its mint (`designatedClass`, a column of the generation row, written by the mint alone; the readings plan, `designated-class-stamped-at-mint`) |
 | Evaluation due: the skill, the card template or the model id is not the one this generation was minted with | soft | overlord | A digest of the three, stored on the generation row at its mint. One renewal clears the trigger. Answers stay in shadow until the replay passes that digest (§9.5). The replay lane waits while a renewal is due, so it runs once this one has landed |
 | Not local: the conversation is absent on the host that wakes the session | hard | overlord, coordinator | The server's transcript resolver (§5.1's ladder over the agent), asked for the start's conversation on the host that runs the session. For a `startup` or `clear` start, only after the generation's first turn: a fresh conversation has no transcript file until it has a message, so it reads true only when the resolver finds no file and the turn marker shows a turn in this generation, false with no turn yet, and unmeasured when the marker is unreadable (the readings plan, question 4, `not-local-needs-a-written-conversation`) |
@@ -1904,7 +1916,10 @@ minutes of observed time in which no soft trigger starts a renewal (Table 11.5b)
 
 *Table 3.3.11b. The renewal triggers. Each row is a row of `renewalDue`'s table for the roles it names.
 `renewalDue` tests the hard rows first, so a renewal is soft only when no hard row fired. Its thresholds are
-starting values (Table 11.5b).*
+starting values (Table 11.5b). Amended 2026-12-15 by the coordinator unattended work spec
+(`2026-12-12-coordinator-unattended-work-design.md` §9.5, programme modification 210): `coordinator` left the two
+compaction rows. Its wait on the new-install and wave-boundary rows (that spec's §9.2) is written here by the wave that
+builds it, so this table never disagrees with `main`.*
 
 - **How long a trigger waits (R19).** A soft trigger waits for a break, never for a clock. A break is one of: no
   operator message for 20 minutes; no visible Overlord place for five minutes, which the console reports through the session store's
@@ -9278,7 +9293,7 @@ from rows the server writes, never from the Overlord's own account.
 | M10 | Context at renewal, and compactions per generation | Under the ceiling; at most one compaction | `continuity_generations`, readiness rows |
 | M11 | Generations on the designated model, and minutes stranded with no servable account. Since R18 it also splits the generations off the designated model by cause: Fable spent on every account in its set, credits billing, or no lane with a continuity record. Where Fable was spent, it says who spent each account's share, the Overlord or other sessions, from the sweep's share reading by session, which is what W0-23's open question asks (C46) | Fable for at least 90% of generations; stranded minutes watched | `continuity_generations`, readiness rows |
 | M12 | Execution attempts the guard denied, and relays that carried a method | Zero; each one is a skill defect, fixed in the skill | The hook's denial counter, door refusals (`relay-carries-method`) |
-| M13 | Coordinators: probe pass rate after renewal and compaction, the weekly replay quiz score, empty cards, and the share of generations that used recall | Probes 100% after one re-read; quiz above its W0 baseline; zero empty cards; recall in most generations | Probe rows, the quiz lane, the card door, `ccrc history` |
+| M13 | Coordinators: probe pass rate after renewal and compaction, the weekly replay quiz score, empty cards, the share of generations that used recall, and resumption by start kind (amended 2026-12-15 by the coordinator unattended work spec, §9.5 and §13: its Table 19, R1 to R4, reported in shadow from that spec's wave A1) | Probes 100% after one re-read; quiz above its W0 baseline; zero empty cards; recall in most generations; resumption read against its baseline at the mint | Probe rows, the quiz lane, the card door, `ccrc history`, the resumption rows |
 | M14 | Swaps: planned against mid-turn, operator messages left unsettled after a swap, holds released by a restart | Most swaps planned; zero unsettled messages; no hold released whose deadline outlived the measured restart time. Releases in the boot-time witness window (§7.6) are counted apart | `continuity_generations`, readiness rows, hold rows |
 | M15 | Decisions: the share taken on the Overlord's recommendation, commands over its objection and how they turned out, briefs with a downside on every option, the operator's time to decide | Balanced briefs 100%. Time to decide is watched, never a goal | Items, `operator_commands`, act rows, the audit sample |
 | M16 | Readiness: minutes in each word, breaker openings, holds released as `not-ready:<word>` | `ready` for at least 95% of the operator's active hours; no hold lapsed while not `ready` | Readiness rows, hold rows |
@@ -9361,7 +9376,7 @@ the hardening calls that changed a call from its rev 8 form. §13.1 lists every 
 | C36 | How it lives for months | one compacted conversation, a new session per rollover, generations of the same session | Generations of the same session. The renewal lane ends the conversation and starts a fresh one through `renew` on the `SessionHost` port. Each generation is a row of `continuity_generations`, with states, deadlines, a receipt and a fence. Every start mints one | Approved | H2, H12, H13 |
 | C37 | What a renewal may lose | the context, at most one turn | At most the turn in progress. Notes are append-only and key to a live request, programme or item. The server assembles the checkpoint from the notes, the current thread from the record (every operator message since the last break, with replies, word for word, R19), and a structured handover note it checks. The card renders the replies and the handover note inside the same fence as the notes | Approved | H7, H15 |
 | C38 | How it is re-anchored | the skill alone, a server card at every start | An anchor of at most 1,500 characters in the hook's first slot, canaries first. The session reads its card (15k tokens, in pages) as its first tool call, and other doors refuse `card-unread` until it has. The constitution rides the workspace memory file. No standing operator brief: only the `style` entries | Approved | H11, H21 |
-| C39 | Compaction's role | the main mechanism, a fallback | A fallback. Settings ride the session's one settings file and environment: idle compaction off, the window set. The PreCompact arm refuses a proactive compaction and marks renewal due, dark until W0 proves it safe. Role instructions ride history W3's one print | Approved | H1, H14 |
+| C39 | Compaction's role | the main mechanism, a fallback | A fallback, for the Overlord (amended 2026-12-15 by the coordinator unattended work spec, §9.1: a coordinator compacts first, its point below its hard cap). Settings ride the session's one settings file and environment: idle compaction off, the window set. The PreCompact arm refuses a proactive compaction and marks renewal due, dark until W0 proves it safe. Role instructions ride history W3's one print | Approved | H1, H14 |
 | C40 | Stale-memory guard | none, canaries | Canaries on the anchor: term, generation, card hash and rules version. A stale card refuses `card-unread`. The fence refuses an older term (`stale-designation`) and a wrong generation or key (`stale-generation`). Canaries prove a fetch; probes, drills and the audit test behaviour | Approved | H11, H12 |
 | C41 | Proving it remembers | trust, probes | Server-graded probes: closed-form, closed-book, in eight classes and at depth, graded against the snapshot the card came from. They fit the renewal ceiling. A second fail after a renewal makes the generation `degraded` and caps the ladder at `chat` | Approved | H15 |
 | C42 | Drift | self-assessment, an outside audit | A daily outside judge, the `auditor` role, which never runs the judged model. The server chooses the sample, and the judge sees the outcome before the `why`. Replay as of a date and sealed predictions replace the golden set. The operator labels twenty rows a quarter | Approved | H16, H30 |
@@ -9372,7 +9387,7 @@ the hardening calls that changed a call from its rev 8 form. §13.1 lists every 
 | C47 | What it may read | operator prompts only, everything | Everything the console reads, plus every project's history through an agent op that takes the scope as an argument. Credential stores stay closed. Every read leaves a ledger line, under rate ceilings (Table 11.5b). Mail to or from `overlord` is served only to its recipient or the console | Approved | H3, H9, H10 |
 | C48 | What it does itself | some small execution, none | None (R12). Its launch profile holds no command, editing, web or workflow tool, and the sandbox check measures that at every start. The server refuses it on run-open, reclaim and hand-over and on every other write lane that carries an identity | Approved | H1, H4, H9, H10 |
 | C49 | How coordinators get the long-life fixes | a copy for coordinators, one mechanism | One role vocabulary, `FLEET_ROLES`, read by one `roleOf(session)`. Long-lived, the `SessionRole` view, launch profile, card renderer, compaction instructions and probe set are its columns. Mail pace and the renewal triggers are L1 records keyed by role, each total over `FLEET_ROLES`. One generations table, one renewal lane, one notes table, one card door and one probe verb | Approved | H1, H12 |
-| C50 | Coordinator renewal | none, the Overlord's triggers, their own | Their own rows of the trigger table: the hard cap, two compactions, a failed probe, a new install, not local, a resumed long conversation, a refused proactive compaction, and a wave boundary above a quarter of the hard cap. No coordinator renewal starts while the Overlord's generation is outside `active`. Their doors carry no fence | Approved | H12, H13 |
+| C50 | Coordinator renewal | none, the Overlord's triggers, their own | Their own rows of the trigger table: the hard cap, a failed probe, a new install, not local, a resumed long conversation, and a wave boundary above a quarter of the hard cap (amended 2026-12-15 by the coordinator unattended work spec, §9.5: two compactions and a refused proactive compaction left them, since a coordinator compacts first). No coordinator renewal starts while the Overlord's generation is outside `active`. Their doors carry no fence | Approved | H12, H13 |
 | C51 | Compaction instructions and empty cards | Overlord only, every session | Every session, by role: the compaction instructions are a column of `FLEET_ROLES`, read through `compactInstructionsFor(role)` and carried by the typed `/compact` and inside history W3's one print. A card that is never silent. A long-lived role is not served the hook's coordinator role line | Approved | H1, H11 |
 | C52 | Recall and measuring loss for coordinators | none, probes, probes plus quiz plus a judge | Steering on the card and in summaries, clause 23, closed-book probes from its own rows, the replay quiz weekly, and the Overlord as drift judge | Approved | H15, H37 |
 | C53 | Lossless history | mentioned in passing, the episodic layer | The episodic layer of every long-lived role. Its generations stay one family in history. One PreCompact print, owned by history W3, carries the role's instructions. Leaves are read before transcripts. The chat reads earlier generations through the history reader | Approved | H14 |

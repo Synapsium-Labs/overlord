@@ -3,7 +3,7 @@
 // when a reported outcome leads into an approval gate; `decideGatePass` reads the operator's answer to it. The doors (L4) raise
 // the item and tick it; neither writes here.
 import type { FlowBlock, FlowDoc } from '../../../shared/flows.js';
-import { ITEM_OPTIONS_MAX, ITEM_TITLE_MAX, answerChoiceOf } from '../../../shared/ledgers.js';
+import { ITEM_OPTIONS_MAX, ITEM_TITLE_MAX, answerChoiceOf, type ItemState } from '../../../shared/ledgers.js';
 import type { RaiseItemInput } from '../coord/ledgersStore.js';
 
 const RECORDS_LINE = 'ccrc records your choice on the Flows page and tells the coordinator.';
@@ -42,6 +42,15 @@ export function approvalItemOf(i: {
     operatorClass: 'O8',
     classProof: `The operator reserved this choice by writing the approval gate "${block.title}" into flow ${flowId} version ${version} (step ${block.id}).`,
   };
+}
+
+/** The sentence a coordinator's refused confirm, return or withdraw of an approval gate's item gets, decided by the item's
+ *  CURRENT state (review 6027 M1): an open item is not yet answered, a done one was. Null for every other state (withdrawn,
+ *  dismissed, checking): the door then sends its generic `item <id> cannot be <verbed> from here`. `verbed` is the past participle. */
+export function gateItemNotOpenDetail(state: ItemState, id: number, verbed: string): string | null {
+  if (state === 'open') return `item ${id} is an approval gate's: the operator answers it, and it settles on their answer, so it cannot be ${verbed} from here (D-9735)`;
+  if (state === 'done') return `item ${id} is an approval gate's: the operator answered it, and it settled on their answer, so it cannot be ${verbed} from here (D-9735)`;
+  return null;
 }
 
 /** The operator's answer to a gate's item: the outcome it passes and the block that outcome leads to. A one-outcome gate

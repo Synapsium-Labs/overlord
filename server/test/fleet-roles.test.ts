@@ -21,9 +21,10 @@ describe('FLEET_ROLES (Overlord spec §3.3.9, C49)', () => {
     }
     expect(FLEET_ROLE_NAMES.filter((r) => FLEET_ROLES[r].launchProfile.compaction !== null)).toEqual(['overlord', 'coordinator']);
     expect(FLEET_ROLE_NAMES.filter((r) => FLEET_ROLES[r].launchProfile.autoMemory === 'switch')).toEqual(['plain']);
-    for (const r of ['overlord', 'coordinator'] as const) {
-      expect(FLEET_ROLES[r].launchProfile.compaction).toStrictEqual({ settings: { idleCompaction: false }, aboveHardCapPts: 10 });
-    }
+    // C39 for the Overlord, 10 points above its hard cap; the coordinator compacts first, 10 below it (coordinator unattended
+    // work C1-1, spec §9.1, D-9614).
+    expect(FLEET_ROLES.overlord.launchProfile.compaction).toStrictEqual({ settings: { idleCompaction: false }, aboveHardCapPts: 10 });
+    expect(FLEET_ROLES.coordinator.launchProfile.compaction).toStrictEqual({ settings: { idleCompaction: false }, aboveHardCapPts: -10 });
     // W1 sandbox Task 2: the subagent-model pin (C55, W0-11) joins the overlord's env, and its settings carry the surface's
     // switches (proposal 5's acceptance, measured by Task 1's M3; inbound peer messages refused, §3.6 H1).
     expect(FLEET_ROLES.overlord.launchProfile.env).toStrictEqual({ CLAUDE_CODE_FORK_SUBAGENT: '0', CLAUDE_CODE_DISABLE_AGENT_VIEW: '1',

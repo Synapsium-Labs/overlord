@@ -5,18 +5,24 @@
 // `docs/superpowers/plans/2026-11-14-overlord-w1/w1-sandbox.md`, Task 2), the digest of the row ccd reads, and re-exports
 // that row's composer `launchRowOf` from `shared/launchRow.ts` (own lists W1a), below.
 //
-// C39: compaction is lowered so that renewal fires first. The hard cap is `hardCapTokens(windowTokens)` (Table 3.3.11b,
-// the renewal deciders' one definition); the compact point sits `aboveHardCapPts` points of the window above it,
-// in percent `ceil(100 * hardCap / windowTokens) + aboveHardCapPts`, never above `COMPACT_PCT_MAX`. Claude Code's own
+// C39: for the Overlord, compaction is lowered so that renewal fires first. A coordinator compacts first instead (coordinator
+// unattended work C1-1, spec 2026-12-12 §9.1, which amends C39 for that role; D-9614): its point sits BELOW its hard cap, and
+// the hard cap stays its backstop. The hard cap is `hardCapTokens(windowTokens)` (Table 3.3.11b, the renewal deciders' one
+// definition); the compact point sits `aboveHardCapPts` points of the window above it (below it when negative), in percent
+// `ceil(100 * hardCap / windowTokens) + aboveHardCapPts`, never above `COMPACT_PCT_MAX`, and no point under `COMPACT_PCT_MIN`
+// (ccd's `_route_valid` refuses a `compact` under 10). Claude Code's own
 // window (`CLAUDE_CODE_AUTO_COMPACT_WINDOW`, measured in W0-14) is that point in tokens PLUS the buffer Claude Code keeps
 // below the variable (`AUTO_COMPACT_BUFFER_TOKENS`, review 1945 F2), clamped to the range the variable takes: Claude Code
 // fires about 33,000 tokens below the variable, whatever it is set to, so the variable set to the compact point itself
-// would fire under the hard cap on a 200k window (120,000 fires near 87,000) and invert C39. On a 1M window that is
-// 25 + 10 = 35%, 350,000 + 34,000 = 384,000 tokens; on 200k, 50 + 10 = 60%, 120,000 + 34,000 = 154,000 tokens.
-// A role with no compaction column, an unmeasured window, or a window where the clamp to the variable's range would fire
-// Claude Code before the compact point (for the shipped 10-point profile, `LONG_LIVED_COMPACTION`, outside 85,000 to
-// 6,900,000 tokens; a profile with another step has its own band) answers `null`. For a role that has a compaction column,
-// the lane then writes no compaction field and leaves the route's earlier ones (review 2031 F4).
+// would fire under the hard cap on a 200k window (120,000 fires near 87,000) and invert C39. For the Overlord (+10), on a 1M
+// window that is 25 + 10 = 35%, 350,000 + 34,000 = 384,000 tokens; on 200k, 50 + 10 = 60%, 120,000 + 34,000 = 154,000
+// tokens. For a coordinator (-10), on 1M 25 - 10 = 15%, 150,000 + 34,000 = 184,000; on 200k 40%, 80,000 + 34,000 = 114,000.
+// A role with no compaction column, an unmeasured window, a percent under the floor, or a window where the clamp to the
+// variable's range would fire Claude Code before the compact point answers `null`. The band where a point is written, per
+// role (`LONG_LIVED_COMPACTION`): the Overlord's +10, 85,000 to 6,900,000 tokens; a coordinator's -10, 56,667 to 1,315,789
+// (the floor ends it), where Claude Code fires at or below the hard cap but for 68,001 to 131,999, which the variable's
+// 100,000-token floor lifts above it (there the hard cap renews first). For a role that has a compaction column, the lane
+// then writes no compaction field and leaves the route's earlier ones (review 2031 F4).
 import { createHash } from 'node:crypto';
 import type { FleetRole, LaunchProfile } from '../../../shared/fleetRoles.js';
 import { launchRowTextOf } from '../../../shared/launchRow.js';
@@ -24,6 +30,9 @@ import { hardCapTokens } from './renewalDue.js';
 
 /** The compact point is never later than this percent of the window. */
 export const COMPACT_PCT_MAX = 95;
+/** Under this percent no point is written: ccd's `_route_valid` refuses a `compact` under 10 (C1-1, spec §9.1). Only a negative
+ *  step (a coordinator's) reaches it, on windows of 1,315,790 tokens or more. */
+export const COMPACT_PCT_MIN = 10;
 /** The range `CLAUDE_CODE_AUTO_COMPACT_WINDOW` takes, in tokens (W0-14); ccd's `_route_valid` checks the same bounds. */
 export const COMPACT_WINDOW_MIN_TOKENS = 100_000;
 export const COMPACT_WINDOW_MAX_TOKENS = 1_000_000;
@@ -44,6 +53,7 @@ export function compactThresholdFor(profile: LaunchProfile, windowTokens: number
   if (profile.compaction === null || windowTokens === null || !Number.isFinite(windowTokens) || windowTokens <= 0) return null;
   const pct = Math.min(COMPACT_PCT_MAX,
     Math.ceil((100 * hardCapTokens(windowTokens)) / windowTokens) + profile.compaction.aboveHardCapPts);
+  if (pct < COMPACT_PCT_MIN) return null;
   const point = Math.ceil((pct * windowTokens) / 100);
   const tokens = Math.min(COMPACT_WINDOW_MAX_TOKENS, Math.max(COMPACT_WINDOW_MIN_TOKENS, point + AUTO_COMPACT_BUFFER_TOKENS));
   // Claude Code fires the buffer below the variable, or below the window when the variable passes it. Where the clamp makes

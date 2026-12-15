@@ -62,6 +62,8 @@ export interface Sess {
   id: string; uuid: string; pid: number | null; lifecycle: SessionLifecycle;
   /** The live word and its stamp, as the live-state file carries them (and the fleet row). `since: null` writes no stamp. */
   status: string; statusSince: number | null;
+  /** The supervisor's "nowhere to move this" record (`$REG/<id>.stranded`), an account-limit hold; absent reads none. */
+  stranded?: { at: number; reason: string } | null;
 }
 
 /** A COMPLETE fleet row (`stall-sweep.test.ts`'s `fleetRow`), alive and running. */
@@ -72,7 +74,7 @@ const fleetRowOf = (s: Sess): FleetSession => ({
   dialogPending: false, version: null, model: null, effort: null, ultracode: false,
   branch: null, ctxPct: null, paneCols: null, tasks: null, pr: null, archivedAt: null, archivedBytes: null,
   hookState: null, askSummary: null, subagents: null, background: null, lastEnd: null, graphQueries: null, graphGateDenials: null, held: null, bucket: 'idle', bucketSince: null,
-  unmeasured: [], statusUnmeasured: false, lifecycle: s.lifecycle, stoppedBy: null, swapBlocked: null, stranded: null, limitWait: null, substrate: null,
+  unmeasured: [], statusUnmeasured: false, lifecycle: s.lifecycle, stoppedBy: null, swapBlocked: null, stranded: s.stranded ?? null, limitWait: null, substrate: null,
   started: true, spawnState: null, ask: null, usage: null, boardProject: null, route: null, child: { kind: 'none' }, role: 'coordinator', releasedFrom: null, withCoordinator: null,
 } as FleetSession);
 
@@ -84,7 +86,7 @@ const regRowOf = (s: Sess): SessionRecord => ({
   started: true, home: null, pool: null, lastswap: null,
   workspace: `${s.id}-ws`, branch: `ws/${s.id}`, branchEvidence: 'named', base: null,
   prPhase: null, prNumber: null, prCheckedAt: null, archivedAt: null, archivedBytes: null, held: null,
-  substrate: null, stopped: null, supervisedAt: null, swapBlocked: null, stranded: null, spawn: null, lastEnd: null, lifecycleUnmeasured: [],
+  substrate: null, stopped: null, supervisedAt: null, swapBlocked: null, stranded: s.stranded ?? null, spawn: null, lastEnd: null, lifecycleUnmeasured: [],
   unmeasured: [], route: null, child: { kind: 'none' },
 } as SessionRecord);
 
@@ -244,6 +246,12 @@ export class World {
     const s = this.must(id);
     s.status = status; s.statusSince = since;
     this.writeLive(s);
+  }
+  /** The supervisor strands the session (`$REG/<id>.stranded`): its row carries the record and the registry's names list the
+   *  marker, as the listing would. The stall pass reads it as the account-limit hold (`stall.ts#stallLimited`). */
+  strand(id: string, atMs: number): void {
+    this.must(id).stranded = { at: atMs, reason: 'no account in the pool can take it' };
+    if (!this.names.includes(`${id}.stranded`)) this.names.push(`${id}.stranded`);
   }
   /** The session's pane is gone: no pid, the registry row stays, lifecycle `orphan` (C29a, C29b). */
   killPane(id: string): void {

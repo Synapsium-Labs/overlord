@@ -44,7 +44,7 @@ export interface LaunchProfile {
    *  the lane writes only while `continuity` is live. `settings` here merges after `settings` above. */
   readonly compaction: {
     readonly settings: Readonly<Record<string, boolean>>;
-    /** The auto-compact point sits this many points of the window above the hard cap. */
+    /** The auto-compact point sits this many points of the window above the hard cap; negative: below it (a coordinator). */
     readonly aboveHardCapPts: number;
   } | null;
   /** The role's tool surface (spec §3.6 H1; index question 12, slug `launch-profile-gains-typed-surface`): `null` on
@@ -89,8 +89,13 @@ export interface LaunchSurface {
   readonly constitutionPredecessorSha256: string | null;
 }
 
-/** The long-lived roles' compaction columns (C39): idle compaction off, the auto-compact point 10 points above the cap. */
-const LONG_LIVED_COMPACTION = { settings: { idleCompaction: false }, aboveHardCapPts: 10 } as const;
+/** The long-lived roles' compaction columns, idle compaction off in both. The Overlord's auto-compact point sits 10 points of
+ *  the window above its hard cap (C39: renewal first). A coordinator's sits 10 points below it (coordinator unattended work
+ *  C1-1, spec 2026-12-12 §9.1, D-9614: compaction first, the hard cap as the backstop), which amends C39 for that role. */
+const LONG_LIVED_COMPACTION = {
+  overlord: { settings: { idleCompaction: false }, aboveHardCapPts: 10 },
+  coordinator: { settings: { idleCompaction: false }, aboveHardCapPts: -10 },
+} as const;
 /** Every compaction text ends with this sentence (C51: the summary ends with the history node). */
 const COMPACT_TEXT_END = 'End the summary with the history node of this conversation and the line: check what you recall against ccrc history or the server before you act on it.';
 /** What every role drops and follows (C51: tool output dropped, the operator's standing instructions followed). */
@@ -192,7 +197,7 @@ export const FLEET_ROLES: Readonly<Record<FleetRole, FleetRoleRow>> = {
       // `skipDangerousModePermissionPrompt`: Task 1's M3 measured no bypass dialog with it in `--settings` (proposal 5).
       // `crossSessionInbound`: the fleet pin carries it too, and the row says it itself (§3.6 H1).
       settings: SURFACED_SETTINGS,
-      autoMemory: 'off', compaction: LONG_LIVED_COMPACTION, surface: OVERLORD_SURFACE,
+      autoMemory: 'off', compaction: LONG_LIVED_COMPACTION.overlord, surface: OVERLORD_SURFACE,
     },
     cardRenderer: 'overlord',
     compactInstructions: compactText('overlord', `${COORDINATOR_KEEPS}, every mail you have not answered, every request id, and every operator message id you answered or owe an answer`),
@@ -255,7 +260,7 @@ export const FLEET_ROLES: Readonly<Record<FleetRole, FleetRoleRow>> = {
   coordinator: {
     longLived: true,
     sessionRole: 'coordinator',
-    launchProfile: { env: CHECKPOINTS_OFF, settings: {}, autoMemory: 'off', compaction: LONG_LIVED_COMPACTION, surface: null },
+    launchProfile: { env: CHECKPOINTS_OFF, settings: {}, autoMemory: 'off', compaction: LONG_LIVED_COMPACTION.coordinator, surface: null },
     cardRenderer: 'coordinator',
     // Coordinator unattended work M2-2 (spec §11.4): the act it was about to take and its ready steps survive a compaction, and
     // it takes that act next. In this argument, never in `COORDINATOR_KEEPS`, which the Overlord's text builds from too.

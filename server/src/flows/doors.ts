@@ -1,8 +1,8 @@
 // The Flows doors' decisions (spec 2026-11-19 §8). Ring: L1, context Coordination (C5): pure, no I/O. The routes
 // (`routes.ts`, L4) ask these and act on the answer; they compare nothing themselves.
 import {
-  parseFlowDoc, readFlowFile, skeletonFlowDoc, validateFlow, FLOW_LIMITS,
-  type FlowDoc, type FlowParse, type FlowProblem, type FlowSource,
+  parseFlowDoc, readFlowFile, skeletonFlowDoc, validateFlow, FLOW_LIMITS, FLOW_MOVE_SOURCES, FLOW_MOVE_MAPPING_KINDS,
+  type FlowDoc, type FlowParse, type FlowProblem, type FlowSource, type FlowMoveSource, type FlowMoveMappingKind,
 } from '../../../shared/flows.js';
 import { findTemplate } from './templates.js';
 
@@ -68,6 +68,38 @@ export function decidePublish(draft: FlowParse | null, body: unknown): { ok: tru
 
 /** A read's problems: none to report for a draft the read could not parse (its reason says why). */
 export const problemsOf = (draft: FlowParse): FlowProblem[] => (draft.ok ? validateFlow(draft.doc) : []);
+
+const MOVE_ID_MAX = 200;
+const posInt = (v: unknown): v is number => typeof v === 'number' && Number.isSafeInteger(v) && v > 0;
+const isMoveSource = (v: unknown): v is FlowMoveSource => (FLOW_MOVE_SOURCES as readonly unknown[]).includes(v);
+const isMoveMapping = (v: unknown): v is FlowMoveMappingKind => (FLOW_MOVE_MAPPING_KINDS as readonly unknown[]).includes(v);
+const stepName = (v: unknown): v is string => typeof v === 'string' && v.length >= 1 && v.length <= MOVE_ID_MAX;
+
+/** The move door's body (Kit wave 17): a preview names `from` and `to`; an apply (`apply: true`) also names the step the
+ *  operator saw the programme at (`current`, required, null for none) and, when the newer version lacks it, a `block` pick.
+ *  An apply also carries the rest of what the preview showed (`flowMoveSeenOf`): `source` (whose word placed `current`,
+ *  null exactly when `current` is null), `mapping` (the kind of landing) and `target` (the step it lands on, or null), so
+ *  `decideMove` can tell the preview from a fresh one. */
+export function decideMoveBody(body: unknown):
+  | { ok: true; apply: false; from: number; to: number }
+  | { ok: true; apply: true; from: number; to: number; current: string | null; source: FlowMoveSource | null;
+      mapping: FlowMoveMappingKind; target: string | null; block: string | null }
+  | DoorRefusal {
+  const b = isObj(body) ? body : {};
+  const bad = (detail: string): DoorRefusal => ({ ok: false, refusal: 'bad-request', detail });
+  if (!posInt(b.from)) return bad('from: a version number');
+  if (!posInt(b.to)) return bad('to: a version number');
+  if (b.apply === undefined) return { ok: true, apply: false, from: b.from, to: b.to };
+  if (b.apply !== true) return bad('apply: only true');
+  if (b.current !== null && !stepName(b.current)) return bad(`current: a step id of 1 to ${MOVE_ID_MAX} characters, or null`);
+  if (b.source !== null && !isMoveSource(b.source)) return bad("source: 'report', 'run' or null");
+  if ((b.source === null) !== (b.current === null)) return bad('source: null exactly when current is null');
+  if (!isMoveMapping(b.mapping)) return bad("mapping: 'maps', 'run' or 'pick'");
+  if (b.target !== null && !stepName(b.target)) return bad(`target: a step id of 1 to ${MOVE_ID_MAX} characters, or null`);
+  if (b.block !== undefined && b.block !== null && !stepName(b.block)) return bad(`block: a step id of 1 to ${MOVE_ID_MAX} characters`);
+  return { ok: true, apply: true, from: b.from, to: b.to, current: b.current, source: b.source, mapping: b.mapping, target: b.target,
+    block: b.block ?? null };
+}
 
 /** `PUT /api/flows/default`: `{ flowId }`, a flow id or null to clear. Whether the flow can be one is the store's.
  *  `widens` is the step-up's rule (D-9305), decided here as Kit's `layerWidens` is: naming a flow widens what new

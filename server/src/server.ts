@@ -3373,6 +3373,8 @@ export async function buildServer(deps: Deps, bus = new Bus(), watcher?: FleetWa
     coord: deps.coord, bus, now: () => Date.now(), presenceOf, gate: accountGate, identity, ccrcDir: deps.cfg.ccrcDir,
     // The operator's act on an end-request item runs the abandon arm in the same hold the abandon route uses (D-8076).
     withAbandon: coordRoutes.withAbandon, sendClose: sendCloseOutcome,
+    // R9: the item a tick's gate pass raises carries its push, through the one builder the outcome door uses.
+    itemBound: coordRoutes.itemBound,
     authEnabled: deps.cfg.authEnabled, sessionAuth, mailToken: () => deps.mailToken ?? null,
     // Overlord wave 311: a switch item's act records the Shadow lanes change in the feed, as the lane-arm door does.
     notice,
@@ -4532,9 +4534,12 @@ export async function buildServer(deps: Deps, bus = new Bus(), watcher?: FleetWa
     if (!r.ok) {
       // THREE facts, three answers. 404 asserts the clip does not exist and is
       // now said only when the read PROVED it. An over-cap clip is a real file
-      // this transport cannot carry — 413, the same status the upload route
-      // gives the same ceiling (`CLIP_MAX_BYTES`, `shared/api.ts`), with
-      // the measured size when the agent sent one. Everything else — a dropped
+      // this transport cannot carry — 413, with the measured size when the
+      // agent sent one. That ceiling is the agent's own base64 read cap
+      // (`MAX_READ_B64_BYTES`, `agent/src/fileops.ts`), which bounds every
+      // base64 read it serves and is kept apart from the shared upload limit
+      // (`CLIP_MAX_BYTES`, `shared/api.ts`), never below it; `localIO` has no
+      // cap and never answers it. Everything else — a dropped
       // agent round trip, a whitelist refusal, an EACCES — is 502, matching
       // `GET /api/peers?of=`'s `registry-unmeasurable` rather than
       // manufacturing an absence out of a failure to look (D-114); this route

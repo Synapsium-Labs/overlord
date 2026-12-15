@@ -323,7 +323,7 @@ const TABLES = ['run_events', 'mail_deliveries', 'feed_events', 'lifecycle_event
   'programme_events', 'programme_picks', 'continuity_timer_refusals',
   'overlord_invariant_findings', 'overlord_readiness', 'overlord_readiness_items', 'overlord_account_holds',
   'overlord_requests', 'overlord_request_messages', 'overlord_request_moves', 'overlord_acts', 'label_cards', 'decision_labels',
-  'overlord_act_journal_head', 'overlord_act_heads', 'flows', 'flow_versions', 'flow_settings', 'flow_outcomes', 'work_state_entries',
+  'overlord_act_journal_head', 'overlord_act_heads', 'flows', 'flow_versions', 'flow_settings', 'flow_outcomes', 'flow_pin_moves', 'work_state_entries',
   'run_tip_seen', 'coord_plan_acts', 'coord_unattended_episodes', 'coord_unattended_programmes', 'coord_unattended_step_words',
   'coord_start_scopes'] as const;
 
@@ -537,6 +537,8 @@ describe(TABLES_PIN, () => {
         ...['deleteFlow', 'setDefaultFlow'].map((f) => `server/src/flows/flowsStore.ts#${f}`)],
       // Flows wave 3b: a coordinator's reported outcome, recorded in shadow, inserted once.
       flow_outcomes: ['server/src/flows/flowsStore.ts#recordFlowOutcome'],
+      // Kit wave 17: the operator's moves of a programme's flow pin, one INSERT, never updated or deleted.
+      flow_pin_moves: ['server/src/flows/flowsStore.ts#recordFlowMoveInTx'],
       // Collaboration section 3 (plan 2026-12-05 Task 2): a session's work state entries, appended once by one writer.
       work_state_entries: ['server/src/continuity/workStateStore.ts#appendWorkStateEntry'],
       // The produced clock's tip row (collaboration 6.1 A, D-9387): one writer, the stall lane's, through `CoordStore.noteRunTip`.

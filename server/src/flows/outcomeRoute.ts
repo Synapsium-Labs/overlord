@@ -103,7 +103,8 @@ export function registerFlowOutcomeRoute(app: FastifyInstance, deps: FlowOutcome
     const doc = read !== null && read.value !== null ? read.value.doc : null;
     // A report into a PR-state gate (Kit wave 16, Decision 1) needs the server's own PR read: the facts for the programme's
     // current work run, then its session's PR once through `prOf` (a run with no session is `no-run`, never asked), Shadow or
-    // Live alike. The facts are read once and the live entry below reuses them.
+    // Live alike. The facts are read before the PR read's await; the live entry below reads them again after it (`readEngine`),
+    // so a move during the await is seen.
     let pr: PrGateRead | undefined;
     let prRunId: number | undefined;
     const reported = isObject(body) ? body['block'] : undefined;

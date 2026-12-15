@@ -56,6 +56,26 @@ describe('refusalText', () => {
   });
 });
 
+// Kit wave 17 (M4): the two refusals the tick of an approval gate's item adds, each read by its code through `refusalText`.
+describe("the tick's refusals on an approval gate's item", () => {
+  it("says a 400 `answer one of: ...` as: pick one of the gate's options, and says nothing was changed", () => {
+    const t = refusalText(new ApiError(400, { ok: false, error: 'bad-request', detail: 'answer one of: approved, changes' }), words.LEDGER_REFUSAL_TEXT);
+    expect(t).toBe(words.LEDGER_REFUSAL_TEXT['bad-request']);
+    expect(t).toMatch(/approval gate/);
+    expect(t).toMatch(/one of its options/);
+    expect(t).toMatch(/nothing was changed/);
+  });
+  it('says a `conflict` as: the box cannot find the programme the gate belongs to, nothing was changed', () => {
+    const t = refusalText(new ApiError(409, { ok: false, error: 'conflict', detail: 'programme programme-a cannot be found' }), words.LEDGER_REFUSAL_TEXT);
+    expect(t).toBe(words.LEDGER_REFUSAL_TEXT['conflict']);
+    expect(t).toMatch(/programme/);
+    expect(t).toMatch(/nothing was changed/);
+    // A programme that cannot be found will not reappear: the sentence never promises it will.
+    expect(t).toMatch(/Reload the list; if the programme is gone, there is nothing to answer/);
+    expect(t).not.toMatch(/try again/);
+  });
+});
+
 describe('where the copy lives', () => {
   it('lib/api.ts re-exports every refusalWords export, so no importer moved', () => {
     for (const name of Object.keys(words)) {

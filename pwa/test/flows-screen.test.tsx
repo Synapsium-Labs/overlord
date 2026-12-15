@@ -1,7 +1,7 @@
 // The Flows screen (flows design 2026-11-19 §9): the list, a copy from a template, and the editor's save and publish.
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { flowExportJson, skeletonFlowDoc, type FlowAnswer, type FlowDoc, type FlowsListAnswer } from '../../shared/flows';
+import { flowExportJson, flowMoveSeenOf, skeletonFlowDoc, type FlowAnswer, type FlowDoc, type FlowMoveAnswer, type FlowMovePreview, type FlowsListAnswer } from '../../shared/flows';
 import { FlowsScreen } from '../src/flows/FlowsScreen';
 import { stepButtonName } from '../src/flows/flowWords';
 
@@ -336,6 +336,22 @@ describe('the programmes on a flow (flows wave 3a)', () => {
     expect(screen.queryByText(/not acted on yet/)).toBeNull();
   });
 
+  // Kit wave 17 (M2): the operator's own tick on a gate reads "You answered", never "Last reported".
+  it("says the operator's answer to a gate as 'You answered', and a coordinator's report as before", async () => {
+    const row = (slug: string, by?: 'operator' | 'coordinator') => ({
+      slug, title: `Programme ${slug}`, version: 1, position: { blockId: null, blockTitle: null, why: 'before the first wave' },
+      lastOutcome: { blockId: 'gate', blockTitle: 'Approve the plan', outcome: 'approved', nextBlock: 'ship', wouldSend: 'observe ship', at: 3,
+        ...(by === undefined ? {} : { by }) },
+    });
+    const programmes = [row('answered', 'operator'), row('reported', 'coordinator')];
+    stubServer((c) => (c.url.endsWith('/programmes') ? { body: { programmes } } : { body: pinnedAnswer() }));
+    render(<FlowsScreen openId={4} />);
+    expect(await screen.findByText('Programme answered')).toBeInTheDocument();
+    expect(screen.getAllByText('You answered Approve the plan → approved')).toHaveLength(1);
+    expect(screen.getAllByText(/^Last reported/)).toHaveLength(1);
+    expect(screen.getByText('Last reported: Approve the plan → approved; the flow would observe ship')).toBeInTheDocument();
+  });
+
   // Kit wave 15 B6: the entry line says what the engine did, never the session or the mail of a send; an older server's row
   // (no `entered`) reads as recorded, not sent. Red when a branch of `flowEntryWords` or its line is dropped.
   it('says under each last outcome what the engine did with it', async () => {
@@ -395,6 +411,37 @@ describe('the programmes on a flow (flows wave 3a)', () => {
     expect(screen.getAllByText('the coordinator then reported Verify the build, as the flow led')).toHaveLength(1);
     expect(screen.getAllByText('the coordinator then reported Review the plan, not where the flow led')).toHaveLength(1);
     expect(screen.getAllByText(/^the coordinator then reported/)).toHaveLength(2);
+  });
+
+  // Review 6069 A-1: an older server sends a prior with no `at` and a row with no `moves`; the line is still judged as before.
+  // A prior with no `at` is judged from the newest report's time (`last.at`): the second row's move came before that
+  // report, so its line stays; a fallback to any earlier time would hide it.
+  it("an older server's prior with no `at` and a row with no `moves` still shows the judged line", async () => {
+    const row = (slug: string, moves?: object[]) => ({
+      slug, title: `Programme ${slug}`, version: 1, position: { blockId: null, blockTitle: null, why: 'before the first wave' },
+      lastOutcome: { blockId: 'review', blockTitle: 'Review the plan', outcome: 'done', nextBlock: 'ship', wouldSend: 'observe ship', at: 3, entered: 'shadow', prior: { nextBlock: 'verify' } },
+      ...(moves === undefined ? {} : { moves }),
+    });
+    const programmes = [row('older'), row('moved-before', [{ from: 1, to: 2, fromBlock: null, toBlock: null, picked: false, at: 2 }])];
+    stubServer((c) => (c.url.endsWith('/programmes') ? { body: { programmes } } : { body: pinnedAnswer() }));
+    render(<FlowsScreen openId={4} />);
+    expect(await screen.findByText('Programme older')).toBeInTheDocument();
+    expect(screen.getAllByText('the coordinator then reported Review the plan, not where the flow led')).toHaveLength(2);
+  });
+
+  // Review 6069 A-6: the operator's own tick is not a coordinator's report, so a row it ended is not judged; a coordinator's is.
+  it("shows no 'the coordinator then reported' line for the operator's own tick, and shows it for a coordinator's", async () => {
+    const row = (slug: string, by: 'operator' | 'coordinator') => ({
+      slug, title: `Programme ${slug}`, version: 1, position: { blockId: null, blockTitle: null, why: 'before the first wave' },
+      lastOutcome: { blockId: 'gate', blockTitle: 'Approve the plan', outcome: 'approved', nextBlock: 'ship', wouldSend: 'observe ship', at: 3, entered: 'shadow', by, prior: { nextBlock: 'verify' } },
+    });
+    const programmes = [row('ticked', 'operator'), row('reported', 'coordinator')];
+    stubServer((c) => (c.url.endsWith('/programmes') ? { body: { programmes } } : { body: pinnedAnswer() }));
+    render(<FlowsScreen openId={4} />);
+    expect(await screen.findByText('Programme ticked')).toBeInTheDocument();
+    const judged = screen.getAllByText(/^the coordinator then reported/);
+    expect(judged).toHaveLength(1);
+    expect(judged[0]!.closest('div')!.textContent ?? '').toContain('Programme reported');
   });
 
   // Wave 9's review (round 2): a JSON null position or outcome is "not arrived", never a throw.
@@ -602,5 +649,233 @@ describe('the account gate on the Flows writes (Kit wave 15 PR A)', () => {
     expect(await screen.findByText('Not created: sign-in is off on this console, and only a signed-in operator can change a flow')).toBeInTheDocument();
     expect(screen.getByText('ccrc\'s own method.')).toBeInTheDocument();
     expect(screen.queryByText(/could not be read/)).toBeNull();
+  });
+});
+
+// Kit wave 17: Move to vN on the programmes of a flow. The offer fetches the preview; Confirm applies behind the step-up.
+describe('Move to vN on the Flows page (Kit wave 17)', () => {
+  const stepClient = () => ({
+    stepUpStart: vi.fn().mockResolvedValue({ allowCredentialIdsB64url: [] }),
+    stepUpFinish: vi.fn(),
+    stepUpPassphrase: vi.fn().mockResolvedValue({ stepUpFreshUntil: Date.now() + 300_000 }),
+  });
+  const twoVersions = (): FlowAnswer => {
+    const base = answerFor(skeletonFlowDoc('Mine'), [1, 3]);
+    return { ...base, flow: { ...base.flow, pinnedBy: 2 } };
+  };
+  const row = (slug: string, version: number, extra: object = {}): object => ({
+    slug, title: `Title ${slug}`, version, position: { blockId: null, blockTitle: null, why: 'before the first wave' }, ...extra,
+  });
+  const MOVE = '/api/flows/4/programmes/programme-a/move';
+  const mapsPreview = {
+    from: 1, to: 3, current: { blockId: 'build', title: 'Build it', source: 'report' as const },
+    mapping: { kind: 'maps' as const, blockId: 'build', title: 'Build it' },
+    changedPrompts: [{ blockId: 'build', title: 'Build it', before: 'Old words', after: 'New words' }],
+    removedBlocks: [{ blockId: 'old-step', title: 'Old step' }],
+  };
+  const pickPreview = {
+    ...mapsPreview, mapping: { kind: 'pick' as const, options: [{ blockId: 'verify', title: 'Verify it' }, { blockId: 'merge', title: 'Merge it' }] },
+  };
+  const serve = (over: (c: Call) => { status?: number; body: unknown } | undefined, programmes: object[] = [row('programme-a', 1), row('programme-b', 3)]): Call[] =>
+    stubServer((c) => over(c) ?? (c.url.endsWith('/programmes') ? { body: { programmes } } : { body: twoVersions() }));
+  const offer = async (): Promise<void> => { fireEvent.click(await screen.findByRole('button', { name: /^Move to v3/ })); };
+
+  it('offers the move on a row older than the newest version only', async () => {
+    serve(() => undefined);
+    render(<FlowsScreen openId={4} />);
+    await screen.findByText('Title programme-a');
+    expect(screen.getAllByRole('button', { name: /^Move to v3/ })).toHaveLength(1);
+  });
+
+  it('previews with { from, to } alone, and lists the changed prompts, the removed steps and where it lands', async () => {
+    const calls = serve((c) => (c.url === MOVE ? { body: { ok: true, preview: mapsPreview } } : undefined));
+    render(<FlowsScreen openId={4} />);
+    await offer();
+    expect(await screen.findByText("Now at Build it, where its coordinator's last report places it.")).toBeInTheDocument();
+    expect(screen.getByText('It lands on Build it, the step it is at now.')).toBeInTheDocument();
+    expect(screen.getByText('Old words')).toBeInTheDocument();
+    expect(screen.getByText('New words')).toBeInTheDocument();
+    // Which is which: each prompt carries its label, and its name says which step it is.
+    expect(screen.getByText('Before')).toBeInTheDocument();
+    expect(screen.getByText('After')).toBeInTheDocument();
+    expect(screen.getByLabelText('Before: Build it')).toHaveTextContent('Old words');
+    expect(screen.getByLabelText('After: Build it')).toHaveTextContent('New words');
+    expect(screen.getByText('Old step')).toBeInTheDocument();
+    const sent = calls.find((c) => c.url === MOVE)!;
+    expect(sent.method).toBe('POST');
+    expect(sent.body).toEqual({ from: 1, to: 3 });
+    expect(sent.body).not.toHaveProperty('apply');
+  });
+
+  it('a pick shows a Select of the newer version\'s steps, and Confirm waits for one', async () => {
+    const calls = serve((c) => (c.url === MOVE
+      ? (c.body as { apply?: boolean }).apply === true ? { body: { ok: true, id: 4, version: 3, mapping: pickPreview.mapping, toBlock: 'merge', picked: true, notice: { mailId: 7 } } satisfies FlowMoveAnswer }
+        : { body: { ok: true, preview: pickPreview } } : undefined));
+    render(<FlowsScreen openId={4} stepUpDeps={{ client: stepClient() }} />);
+    await offer();
+    const pick = await screen.findByRole('combobox', { name: 'Step it lands on' });
+    expect(within(pick).getAllByRole('option').map((o) => o.textContent)).toEqual(['Pick a step', 'Verify it', 'Merge it']);
+    expect(screen.getByRole('button', { name: /^Confirm the move/ })).toBeDisabled();
+    fireEvent.change(pick, { target: { value: 'merge' } });
+    fireEvent.click(screen.getByRole('button', { name: /^Confirm the move/ }));
+    await waitFor(() => expect(calls.some((c) => (c.body as { apply?: boolean } | undefined)?.apply === true)).toBe(true));
+    expect(calls.find((c) => (c.body as { apply?: boolean } | undefined)?.apply === true)!.body)
+      .toEqual({ from: 1, to: 3, ...flowMoveSeenOf(pickPreview), block: 'merge', apply: true });
+  });
+
+  // Red when the screen sends only `current`: the door answers superseded for a missing source, mapping or target.
+  it('the apply carries what the preview showed (current, source, mapping, target) for a maps, a pick and a run preview', async () => {
+    const runPreview: FlowMovePreview = {
+      ...mapsPreview, current: { blockId: 'verify', title: 'Verify it', source: 'run' },
+      mapping: { kind: 'run', position: { blockId: 'verify', blockTitle: 'Verify it', why: 'its runs say so' } },
+    };
+    for (const preview of [mapsPreview, pickPreview, runPreview]) {
+      cleanup();
+      const calls = serve((c) => (c.url === MOVE
+        ? (c.body as { apply?: boolean }).apply === true ? { body: { ok: true, id: 4, version: 3, mapping: preview.mapping, toBlock: null, picked: false, notice: null } satisfies FlowMoveAnswer }
+          : { body: { ok: true, preview } } : undefined));
+      render(<FlowsScreen openId={4} stepUpDeps={{ client: stepClient() }} />);
+      await offer();
+      if (preview.mapping.kind === 'pick') fireEvent.change(await screen.findByRole('combobox', { name: 'Step it lands on' }), { target: { value: 'merge' } });
+      fireEvent.click(await screen.findByRole('button', { name: /^Confirm the move/ }));
+      await waitFor(() => expect(calls.some((c) => (c.body as { apply?: boolean } | undefined)?.apply === true)).toBe(true));
+      const body = calls.find((c) => (c.body as { apply?: boolean } | undefined)?.apply === true)!.body;
+      expect(body).toEqual({ from: 1, to: 3, ...flowMoveSeenOf(preview), block: preview.mapping.kind === 'pick' ? 'merge' : null, apply: true });
+      expect(body).toMatchObject({ mapping: preview.mapping.kind });
+    }
+  });
+
+  it('Confirm on a maps mapping sends block null, then closes the preview and reads the programmes again', async () => {
+    let moved = false;
+    const calls = serve((c) => {
+      if (c.url === MOVE) return (c.body as { apply?: boolean }).apply === true
+        ? (moved = true, { body: { ok: true, id: 4, version: 3, mapping: mapsPreview.mapping, toBlock: 'build', picked: false, notice: null } satisfies FlowMoveAnswer })
+        : { body: { ok: true, preview: mapsPreview } };
+      if (c.url.endsWith('/programmes')) return { body: { programmes: [row('programme-a', moved ? 3 : 1, moved ? { moves: [{ from: 1, to: 3, fromBlock: 'build', toBlock: 'build', picked: false, at: 1 }] } : {})] } };
+      return undefined;
+    });
+    render(<FlowsScreen openId={4} stepUpDeps={{ client: stepClient() }} />);
+    await offer();
+    fireEvent.click(await screen.findByRole('button', { name: /^Confirm the move/ }));
+    expect(await screen.findByText('Moved from v1 to v3, at build')).toBeInTheDocument();
+    expect(calls.find((c) => (c.body as { apply?: boolean } | undefined)?.apply === true)!.body)
+      .toEqual({ from: 1, to: 3, ...flowMoveSeenOf(mapsPreview), block: null, apply: true });
+    expect(screen.queryByText('Old words')).toBeNull();
+    expect(screen.queryByRole('button', { name: /^Move to v3/ })).toBeNull();
+  });
+
+  it('an apply refused step-up-required shows the editor\'s step, and pressed again after it, moves', async () => {
+    let applies = 0;
+    const calls = serve((c) => {
+      if (c.url !== MOVE) return undefined;
+      if ((c.body as { apply?: boolean }).apply !== true) return { body: { ok: true, preview: mapsPreview } };
+      applies += 1;
+      return applies === 1 ? { status: 403, body: { ok: false, error: 'step-up-required' } }
+        : { body: { ok: true, id: 4, version: 3, mapping: mapsPreview.mapping, toBlock: 'build', picked: false, notice: { mailId: 8 } } satisfies FlowMoveAnswer };
+    });
+    render(<FlowsScreen openId={4} stepUpDeps={{ client: stepClient() }} />);
+    await offer();
+    fireEvent.click(await screen.findByRole('button', { name: /^Confirm the move/ }));
+    // The step names the move (a programme's flow version), never "this flow", and the row echoes it (T5).
+    expect(await screen.findByText("Changing which version of a flow a programme follows needs a fresh check that it's you.")).toBeInTheDocument();
+    expect(screen.getByText("Nothing changed yet. Confirm it's you, then press Confirm the move again.")).toBeInTheDocument();
+    expect(screen.getByText("Confirm it's you in the note above, then press Confirm the move again.")).toBeInTheDocument();
+    fireEvent.change(await screen.findByLabelText('Passphrase'), { target: { value: 'pass' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm with passphrase' }));
+    await waitFor(() => expect(screen.queryByLabelText('Passphrase')).toBeNull());
+    expect(applies).toBe(1);
+    fireEvent.click(screen.getByRole('button', { name: /^Confirm the move/ }));
+    await waitFor(() => expect(applies).toBe(2));
+    expect(calls.filter((c) => c.url === MOVE)).toHaveLength(3);
+  });
+
+  // Red when `open()` does not reset the echo: after Cancel and a reopen the stale step-up line shows again.
+  it('the step-up echo is gone when the preview is cancelled and opened again', async () => {
+    serve((c) => (c.url !== MOVE ? undefined
+      : (c.body as { apply?: boolean }).apply === true ? { status: 403, body: { ok: false, error: 'step-up-required' } }
+        : { body: { ok: true, preview: mapsPreview } }));
+    render(<FlowsScreen openId={4} stepUpDeps={{ client: stepClient() }} />);
+    await offer();
+    fireEvent.click(await screen.findByRole('button', { name: /^Confirm the move/ }));
+    expect(await screen.findByText("Confirm it's you in the note above, then press Confirm the move again.")).toBeInTheDocument();
+    expect(screen.getByText("Nothing changed yet. Confirm it's you, then press Confirm the move again.")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /^Cancel the move/ }));
+    // Review 6069 A-2: Cancel also takes back the page note this move set.
+    expect(screen.queryByText("Nothing changed yet. Confirm it's you, then press Confirm the move again.")).toBeNull();
+    await offer();
+    await screen.findByText('Old words');
+    expect(screen.queryByText("Confirm it's you in the note above, then press Confirm the move again.")).toBeNull();
+  });
+
+  // Red when the move's refusal says it cannot "change a flow": a move changes a programme's pin, not a flow.
+  it('a move refused auth-off says it moves a programme\'s flow pin', async () => {
+    serve((c) => (c.url !== MOVE ? undefined
+      : (c.body as { apply?: boolean }).apply === true ? { status: 501, body: { ok: false, error: 'auth-off' } }
+        : { body: { ok: true, preview: mapsPreview } }));
+    render(<FlowsScreen openId={4} stepUpDeps={{ client: stepClient() }} />);
+    await offer();
+    fireEvent.click(await screen.findByRole('button', { name: /^Confirm the move/ }));
+    expect(await screen.findByText("Not moved: sign-in is off on this console, and only a signed-in operator can move a programme's flow pin")).toBeInTheDocument();
+  });
+
+  // Red when the page judges the coordinator against the flow after the operator moved the programme since its report (M3).
+  it('judges the coordinator only when no move came at or after the prior report (before judged; between and newer not)', async () => {
+    // The prior report is at 3 and the newest at 6; the move is at 2 (before), 4 (between) or 9 (after the newest).
+    const rows = [['before', 2], ['between', 4], ['newer', 9]].map(([slug, at]) => ({
+      slug, title: `Title ${slug}`, version: 3, position: { blockId: null, blockTitle: null, why: 'before the first wave' },
+      lastOutcome: { blockId: 'review', blockTitle: 'Review the plan', outcome: 'done', nextBlock: 'ship', wouldSend: 'observe ship', at: 6, entered: 'shadow', prior: { nextBlock: 'verify', at: 3 } },
+      moves: [{ from: 1, to: 3, fromBlock: null, toBlock: null, picked: false, at }],
+    }));
+    stubServer((c) => (c.url.endsWith('/programmes') ? { body: { programmes: rows } } : { body: twoVersions() }));
+    render(<FlowsScreen openId={4} />);
+    await screen.findByText('Title before');
+    const judged = screen.getAllByText(/^the coordinator then reported/);
+    expect(judged).toHaveLength(1);
+    const rowText = judged[0]!.closest('div')!.textContent ?? '';
+    expect(rowText).toContain('Title before');
+    expect(rowText).not.toContain('Title between');
+    expect(rowText).not.toContain('Title newer');
+  });
+
+  it('an apply the server refuses shows its detail, and the preview stays', async () => {
+    serve((c) => (c.url !== MOVE ? undefined
+      : (c.body as { apply?: boolean }).apply === true ? { status: 409, body: { ok: false, error: 'conflict', detail: 'the programme moved since the preview' } }
+        : { body: { ok: true, preview: mapsPreview } }));
+    render(<FlowsScreen openId={4} stepUpDeps={{ client: stepClient() }} />);
+    await offer();
+    fireEvent.click(await screen.findByRole('button', { name: /^Confirm the move/ }));
+    expect(await screen.findByText('Not moved: conflict: the programme moved since the preview')).toBeInTheDocument();
+    expect(screen.getByText('Old words')).toBeInTheDocument();
+  });
+
+  it('a refused preview shows the detail in place of the preview, with no Confirm', async () => {
+    serve((c) => (c.url === MOVE ? { status: 409, body: { ok: false, error: 'conflict', detail: 'a gate item is open' } } : undefined));
+    render(<FlowsScreen openId={4} />);
+    await offer();
+    expect(await screen.findByText('Not previewed: conflict: a gate item is open')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^Confirm the move/ })).toBeNull();
+  });
+
+  it('with two older rows, each offer, confirm and cancel is named by its own programme', async () => {
+    serve((c) => (c.url.endsWith('/move') ? { body: { ok: true, preview: mapsPreview } } : undefined),
+      [row('programme-a', 1), row('programme-c', 1)]);
+    render(<FlowsScreen openId={4} />);
+    const second = await screen.findByRole('button', { name: 'Move to v3, Title programme-c' });
+    expect(screen.getByRole('button', { name: 'Move to v3, Title programme-a' })).toBeInTheDocument();
+    fireEvent.click(second);
+    expect(await screen.findByRole('button', { name: 'Confirm the move, Title programme-c' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Cancel the move, Title programme-c' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Confirm the move, Title programme-a/ })).toBeNull();
+  });
+
+  it('a moved row shows its history, oldest first, and a null step says where its runs place it', async () => {
+    serve(() => undefined, [row('programme-a', 3, { moves: [
+      { from: 1, to: 2, fromBlock: 'build', toBlock: null, picked: false, at: 1 },
+      { from: 2, to: 3, fromBlock: 'build', toBlock: 'merge', picked: true, at: 2 },
+    ] })]);
+    render(<FlowsScreen openId={4} />);
+    const first = await screen.findByText('Moved from v1 to v2, where its runs place it');
+    const second = screen.getByText('Moved from v2 to v3, at merge (picked)');
+    expect(first.compareDocumentPosition(second) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 });

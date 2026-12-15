@@ -238,7 +238,8 @@ export function mintInTx(db: DatabaseSync, input: MintInput, now: number): MintR
     if (owned !== null && programmeRowOf(db, input.slug) === null) return { ok: false, kind: 'owns-another-programme', by: owned };
   }
   // The flow pin is evaluated inside the INSERT, so it is the default standing at this statement, and the conflict clause
-  // makes it write-once: nothing after the row's first write moves it (Flows wave 2).
+  // makes it write-once: these columns are the FIRST pin and never move. The operator's move appends to `flow_pin_moves`
+  // instead (`flows/flowsStore.ts`; Kit wave 17, D-9752).
   const pin = input.flowPin === 'none' ? 'NULL, NULL' : PROGRAM_FLOW_PIN_VALUES;
   const res = input.planRequired === undefined
     ? db.prepare(`INSERT INTO programs (slug, title, createdAt, state, homeProject, placeholder, ${PROGRAM_FLOW_PIN_COLUMNS}) ` +
