@@ -56,7 +56,7 @@ checked with `cmp` and its sha256. None was committed.
 | the list computed by a second filter instead of `readyStepsOf` | killed: 2 card cases |
 | an active-epic ticket listed as ready | killed: the unphased case (after a fixture fix, `213bed7b59`, which made the epic really active) |
 | the item 4 line shown with no candidate left; keyed on "has steps" in place of `hasCurrentPhase` | killed: 3 cases; the phase-ref case |
-| `busy` or `limit` classed step-side in L0's table | not run; argued below |
+| `busy` or `limit` classed step-side in L0's table | measured by the reviewer (run 6057): `busy` killed, narrowly, by one card case; `limit` green on R1's suites and killed by U1's (7 cases), where the plan lists it; see below |
 | the inbox's programmes taken from the open-run claims | killed: cases 5 and 5b of `mail-inbox-ready-steps` |
 | `stepWord === null` inlined in `inboxReadyStepsOf` | green on the inbox file (behaviour-equivalent); killed by the census's ready-count rule |
 | the lead rule left unscoped (`UNSCOPED` no longer exists, so the mutant makes `firstMoveSince` match every act of the session in the programme) | killed: the follow-up case, (a)'s control and writer meets reader (3 cases) |
@@ -64,6 +64,9 @@ checked with `cmp` and its sha256. None was committed.
 | `unmeasured` rendered as zero (card and anchor) | killed: 2 card and 2 anchor cases |
 | the footer for every role (the route's caller filter dropped) | killed: cases 5b and 6 |
 | `ready N` put inside `counts()` | killed: the delta's byte-for-byte case, and 2 more |
+| (review 6057 F1, a) the binding ignores the pause marker (`'clear'` in place of the listing's word) | killed: the marker case and the read-afresh case of `continuity-card-ready-binding` |
+| (review 6057 F1, b) the binding drops the watcher's verdicts (`verdictsReadOf(undefined)`) | killed: the verdicts case of `continuity-card-ready-binding` |
+| (review 6057 F4) an unread marker always `pause-unread` (the held answer dropped) | killed: the plan-ended case of `continuity-card-ready-list` |
 
 More mutants, beyond the plan's list:
 - the card keyed on its own time, or on the start kind `restart`: 7 cases each, including writer meets reader;
@@ -72,11 +75,15 @@ More mutants, beyond the plan's list:
 - review round 1: the bound programmes dropped from the lead's union, the held count dropped from the anchor, and the
   word dropped from the by-key form, each killed by its new case.
 
-**Not run: `busy` or `limit` classed step-side.** The inbox's `busy` and `limit` cases are pass-driven: the lane's real
-pass runs with the coordinator reading that word, and the count still holds every step. A build that stored either
-word as the step's word would make `standsReady` false and lower the count, so both cases would red. U1-5's sides case
-kills the writer-side form too. This was argued, not run, because the edit is in L0's ordered table, which U1's own
-mutants already cover.
+**`busy` or `limit` classed step-side (review 6057 F9).** I argued this one and did not run it, saying the inbox's
+pass-driven `busy` and `limit` cases would red. The reviewer measured it, and the argument was wrong:
+- `busy` classed step-side reds one case of R1's: the card's snapshot case, because `isStepSuspension('busy')` turns
+  true. The inbox's `busy` case stays green.
+- `limit` classed step-side reds nothing of R1's: `mail-inbox-ready-steps`, `continuity-card-ready-list` and the census
+  are all green. U1's suites kill it: `stall-unattended-decide` (5 cases), `stall-unattended-lane-arm` and
+  `stall-unattended-store`, 7 red in all. That is where the plan lists this mutant.
+
+So the limit-step mutant is U1's to kill, and R1's suites do not.
 
 ## Review round 1 (the per-task reviewer)
 
@@ -105,22 +112,62 @@ These were shallow misses: each guard reads the whole tree, and none was in the 
 - `deviation-refs`' floor scan: this note named the unused deviation block, which would have raised the ledger's
   floor. The mention is gone.
 
+## Review 6057, fix round 1
+
+- **F1 (blocking): the `server.ts` binding read with a readable registry.** `continuity-card-ready-binding.test.ts` goes
+  through `buildServer` over the gate fixture's world, with its plan store and watcher, and reads the coordinator's card
+  and its anchor through the card route. It has five cases:
+  - No pause marker: the ready steps are listed, and the anchor reads `ready 3`.
+  - The coordinator-pause marker in the registry directory: the programme reads `held (paused)`, no step is listed, and
+    the anchor reads `ready 0 · 1 held`.
+  - The marker is read afresh on every request: it is created, then removed, on one server.
+  - Another registry marker holds nothing.
+  - The watcher's verdicts reach the card. A ticket whose run is in state `unknown` leaves the whole list
+    `unmeasured (ticket-state-unknown)`, until a stuck verdict for that run is held. Then the list reads, and the anchor
+    reads `ready 3`.
+
+  I first took this route for unobservable, and was wrong: a verdict reaches the list only through the run status (rows 7
+  and 8), and this is the route where that changes what `readyStepsOf` answers.
+- **F4: an unread marker keeps a held answer.** A plan-ended bound programme under an unread listing reads
+  `held: plan-ended`. The mutant that puts back "unread is always `pause-unread`" reds the new case. Under a clear marker
+  the programme reads the same hold, and under a set marker `paused`.
+- **F7: the footer reads a safe integer only.** `1e17` and `2^53` were added to the fixture cases that print no footer,
+  and they were red before the fix.
+- **F5 and F8:** stale comments fixed; no ceiling changed.
+- **F2, F3, F6 and F9:** recorded here: departures `no-phases-mutant-swapped` and `inbox-ready-zero-and-unmeasured`, the
+  by-key limit, and the busy/limit paragraph above.
+
 ## Departures, by slug
 
 - **`readylists-closure-shape`**: the plan names `readyWork?: (session, now) => ReadyWork`. The build has
-  `readyLists?: (now) => Promise<((program) => ReadyList) | null>`.
+  `readyLists?: (now) => Promise<CardReadyReader | null>`, where a `CardReadyReader` is the pause marker's word (`set`,
+  `clear` or `unread`) and `listOf(program, paused)`.
   - The pause marker needs an async registry listing, so the listing is read once per card.
   - The store's reads (`activeBoundProgrammesOf`, `stepWordsAt`, `startScopeOf`, `outcomeBefore`) go through the card's own
     `coord` (`card-reads-store-through-coord`), as every other card read does.
-  - So `server.ts` binds only `readyListFor`.
-- **`card-pause-unread-word`**: when the registry cannot be listed, the card names that programme's list `unmeasured` with
-  the L0 word `pause-unread`.
-  - The word is destructured from `UNMEASURED_REASONS` in `unattended.ts`'s own idiom. The test compares it with the
-    literal word, so a reordering reds.
-  - `readyListFor` takes a boolean pause, and the plan says R1 does not edit `unattendedWiring.ts`, so the decider
-    cannot answer it there. The lane's own binding (`watch.ts`) has the same limit: it passes no ready-list reader
-    while the listing is unread.
-  - Follow-up: widen `readyListFor`'s pause to the three words, so `readyStepsOf` answers it.
+  - So `server.ts` binds only `readyListFor` and measures the marker. The card decides what an unread marker means.
+  - `null` now means a server with no store to read, and makes the whole fact unmeasured.
+- **`card-pause-unread-word`**: when the registry cannot be listed, the card asks the reader as if the marker were clear.
+  It keeps a `held` answer, such as `plan-ended`, which `readyStepsOf` checks before the pause. Any other answer
+  becomes `unmeasured` with the L0 word `pause-unread` (`cardFacts.ts#readyListUnder`, review 6057 F4).
+  - So the hold order matches `readyStepsOf`'s.
+  - The word is a typed literal (`'pause-unread' satisfies UnmeasuredReason`), so a renamed L0 word is a compile error.
+    It is not picked by position. The test compares it with the literal word.
+  - `readyListFor` takes a boolean pause, and the plan says R1 does not edit `unattendedWiring.ts`, so `readyStepsOf`
+    cannot answer the unread marker itself.
+  - Follow-up: widen `readyListFor`'s pause to the three words, so `readyStepsOf` answers it, and drop `readyListUnder`.
+- **`no-phases-mutant-swapped`** (review 6057 F2): the plan's R1-1 mutant "the line keyed on 'no phases'" is replaced in
+  the table by "keyed on 'has steps' in place of `hasCurrentPhase`".
+  - The card receives `hasCurrentPhase` as a boolean that `unattended.ts` decides once (`current !== null`), so the card
+    cannot express the plan's mutant.
+  - U1's `stall-unattended-decide.test.ts` kills it, in its all-finished case. The plan assigns it to U1.
+- **`inbox-ready-zero-and-unmeasured`** (review 6057 F3): a bound coordinator with no step standing ready gets
+  `readySteps: 0`, so the field is present.
+  - The client prints no footer for 0.
+  - For `unmeasured`, the client prints a separate line in words of its own: "the steps standing ready could not be
+    counted". Table 17 has no words for that case.
+  - Plan Step 1's "only for a coordinator with a step" is read as the footer's rule, not the field's. Table 17's "absent
+    for every other role" holds.
 - **`lead-programmes-union`**: the lead reads the union of the card ledger's programmes and the session's bound ones
   (review round 1, item 2). M1's rule was the ledger alone (call 5413). An act outside both still never ends the lead.
 - **`next-steps-heading-conditional`**: the block's heading names the ready list only when the field is present, so a card
@@ -145,8 +192,17 @@ These were shallow misses: each guard reads the whole tree, and none was in the 
 
 ## Known limits and notes
 
-- `ccrc-api-inbox.test.ts`'s case "stdout closed (>&-)" fails on the test box on a clean `main` checkout too (measured
-  at the base commit). It is not this wave's, and is left alone.
+- `ccrc-api-inbox.test.ts`'s case "stdout closed (>&-)" depends on where it runs:
+  - It fails on the remote test box, at this branch's tip and on a clean `main` checkout too (measured at the base
+    commit).
+  - It passes locally (`ccrc test --local`), at the fix round's tip: 33 of 33. The reviewer measured the same at the
+    reviewed tip and on `main`.
+  - It is not this wave's, and is left alone.
+- **The by-key form is not re-measured** (review 6057 F6). Past `NEXT_STEPS_CAP_BYTES` the ready list is listed by key,
+  but that form is not measured again.
+  - If it is still too long, the block's byte cut ends it, and item 4's lines, which come after item 3, go first.
+  - The cut is announced, not silent. It needs hundreds of keys or many programmes.
+  - Spec §10.1 says "listed whole or by ids with a count", so this falls short of it at that size. Left for a later wave.
 - `docs/superpowers/programs/overlord/uw-m1-next-steps.md` still says `UNSCOPED` is live and its wording pending. R1 does
   not edit another wave's note; the ledger fold can say it is gone.
 - Load flakes seen: eight `rings/` and `single-definition/` files timed out once under a shared run, and all eight
