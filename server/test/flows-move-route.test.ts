@@ -11,7 +11,11 @@ import { openCoordDb } from '../src/coord/db.js';
 import { CoordStore } from '../src/coord/store.js';
 import { registerFlowsRoutes } from '../src/flows/routes.js';
 import { registerFlowOutcomeRoute } from '../src/flows/outcomeRoute.js';
-import { approvalItemOf } from '../src/flows/gatePass.js';
+import { approvalItemOf, gateTickKey } from '../src/flows/gatePass.js';
+import { buildServer } from '../src/server.js';
+import { Bus } from '../src/bus.js';
+import { ID_GATE_TOKEN, recorder, seedRow } from './idGateFixture.js';
+import { testDeps } from './helpers.js';
 import { moveHeldDetail } from '../src/flows/move.js';
 import { refuseRoute } from '../src/refuse.js';
 import { FLOW_MOVE_SUBJECT, FLOW_SCHEMA, type FlowDoc, type FlowMovePreview, type FlowProgrammeRow } from '../../shared/flows.js';
@@ -293,6 +297,26 @@ describe('each refusal of the move arrives through the door with its word', () =
     expect(n(r.coord, 'flow_pin_moves')).toBe(0);
     // The item is untouched by the refusal: it is still open, and answering it is the operator's own act.
     expect(r.coord.itemById(itemId)?.state).toBe('open');
+
+    // The tick through the real operator door still passes the gate on the item's OWN version (1), moves no pin, and
+    // frees the move: the same preview and apply that were refused now answer ok.
+    const home = mkTmp('ccrc-flows-move-tick-');
+    seedRow(home, 'lane-a');
+    const server = await buildServer({ ...testDeps(home, recorder().run), mailToken: ID_GATE_TOKEN, coord: r.coord }, new Bus());
+    apps.push(server);
+    const ticked = await server.inject({ method: 'POST', url: `/api/items/${itemId}/tick`, payload: { answer: 'approved' } as never });
+    expect(ticked.statusCode, ticked.body).toBe(200);
+    expect(ticked.json()).toMatchObject({ ok: true, item: { id: itemId, state: 'done' } });
+    expect(r.coord.db.prepare('SELECT version, blockId, outcome, byId FROM flow_outcomes WHERE clientKey = ?').get(gateTickKey(itemId)))
+      .toEqual({ version: 1, blockId: 'gate-b', outcome: 'approved', byId: 'operator' });
+    expect(r.coord.readProgrammeFlowPin('prog-a')).toEqual({ flowId: r.flowId, version: 1 });
+    expect(n(r.coord, 'flow_pin_moves')).toBe(0);
+    const freed = await preview(r, 2);
+    expect(freed.statusCode, freed.body).toBe(200);
+    const seen = (freed.json() as { preview: FlowMovePreview }).preview;
+    const moved = await apply(r, 2, { current: seen.current === null ? null : seen.current.blockId });
+    expect(moved.statusCode, moved.body).toBe(200);
+    expect(r.coord.readProgrammeFlowPin('prog-a')).toEqual({ flowId: r.flowId, version: 2 });
   });
 });
 

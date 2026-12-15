@@ -77,7 +77,9 @@ export function moveHeldDetail(g: { itemId: number; blockId: string; version: nu
  *  (`apply: false`) answers the same pass shape after the checks that need no `current`; `toBlock` is null for a pick, since
  *  nothing is picked yet. */
 export function decideMove(i: {
-  pinVersion: number | null; programmeState: string; published: readonly number[]; body: MoveBody; preview: FlowMovePreview;
+  pinVersion: number | null; programmeState: string; published: readonly number[]; body: MoveBody;
+  /** Null: the caller could not compute one (no pin, or `to` not published), which the earlier checks refuse first. */
+  preview: FlowMovePreview | null;
   openGateItem: { itemId: number; blockId: string; version: number } | null;
 }): { ok: true; toBlock: string | null; picked: boolean } | MoveRefusal {
   const { body, preview } = i;
@@ -91,6 +93,8 @@ export function decideMove(i: {
   if (i.openGateItem !== null) {
     return refuse('conflict', moveHeldDetail(i.openGateItem));
   }
+  // No preview reaches here only when the caller could not compute one; the checks above refuse its two known causes first.
+  if (preview === null) return refuse('conflict', `the move to version ${body.to} has no preview`);
   const now = preview.current?.blockId ?? null;
   const landing = preview.landing;
   if (body.apply) {

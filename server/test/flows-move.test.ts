@@ -123,6 +123,10 @@ describe('decideMove', () => {
     expect(refused(ask({ openGateItem: { itemId: 7, blockId: 'gate', version: 1 } }))).toEqual({
       refusal: 'conflict', detail: 'item 7 waits on the approval gate gate of version 1: answer or dismiss it, then move' });
   });
+  it('no preview, with every earlier check passing, is a conflict by name and never ok', () => {
+    expect(refused(ask({ preview: null }))).toEqual({ refusal: 'conflict', detail: 'the move to version 3 has no preview' });
+    expect(refused(ask({ preview: null, body: { apply: false, from: 1, to: 3 } }))).toEqual({ refusal: 'conflict', detail: 'the move to version 3 has no preview' });
+  });
   it('current not the preview current', () => {
     expect(refused(ask({ body: apply({ current: 'other' }) }))).toEqual({
       refusal: 'superseded', detail: 'the programme moved on since the preview: it is now at lint' });

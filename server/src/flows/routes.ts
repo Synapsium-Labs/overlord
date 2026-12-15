@@ -24,9 +24,6 @@ import { currentFlowBlockOf, decideMove, flowMoveNoticeOf, flowMovePreviewOf, le
 import { FLOW_TEMPLATES } from './templates.js';
 import { flowBlockTitleOf, flowPositionOf } from './position.js';
 
-/** The preview `decideMove` is handed when a document it would read is not there to read (no pin, or a `to` that is not
- *  published): it refuses on those facts before it looks at the preview, so these words are never answered. */
-const NO_PREVIEW: FlowMovePreview = { from: 0, to: 0, current: null, landing: { kind: 'pick', options: [] }, changedPrompts: [], removedBlocks: [] };
 
 export interface FlowsRouteOpts {
   /** The coordination store; undefined (a test, a script): `unavailable`. */
@@ -157,7 +154,7 @@ export function registerFlowsRoutes(app: FastifyInstance, opts: FlowsRouteOpts):
       const from = pin === null ? { missing: true as const } : docOf(pin.version);
       const to = published.includes(body.to) ? docOf(body.to) : { missing: true as const };
       for (const d of [from, to]) if ('refusal' in d) return refuseRoute(reply, d.refusal, { detail: d.detail });
-      let preview: FlowMovePreview = NO_PREVIEW;
+      let preview: FlowMovePreview | null = null;
       // A programme that follows a flow is a row of its flow; a programme with no pin has no row and no document here.
       if (row !== undefined && 'doc' in from && 'doc' in to) {
         const moves = row.moves;
@@ -184,6 +181,8 @@ export function registerFlowsRoutes(app: FastifyInstance, opts: FlowsRouteOpts):
         return decided.refusal === 'programme-ended' || decided.refusal === 'superseded'
           ? refuseRoute(reply, decided.refusal, { detail: decided.detail }) : refuse(reply, decided as DoorRefusal);
       }
+      // `decideMove` never answers ok without a preview; this narrows the type for the answer and the write below.
+      if (preview === null) return unavailable(`the move to version ${body.to} has no preview`);
       if (!body.apply) return { ok: true, preview };
       if (!opts.gate(req, reply, { cap: null, stepUp: true }).pass) return reply;
       const notice = lifecycle.coordinator === null ? null : {
