@@ -455,6 +455,9 @@ Every other path is claimed before its first edit.
   position. A protocol block maps by its step, not its id, since versions may name the same step differently
   (Decision 3). Because the step has two sources (a report or the runs), an apply binds four things the preview showed:
   the step, its source, the mapping kind and its target. The plan's Decision 5 bound the step id alone (review 6058 F1).
+  A second departure from §13 Q1: a non-protocol step the runs place the programme at (the step after `dispatch`) is
+  derived again from the newer version's own edge, and is never mapped by id or picked, even when that version lacks
+  the id (Decision 3; review 6085 A-3).
 - **D-9755:** the move mails the programme's bound coordinator a notice of where it now stands (Decision 6). The spec
   names no notice. The notice is worded in one of four ways. Decision 6 named three, and the fourth, for a step the runs
   place it at, was added in this wave (review 6058 A7).

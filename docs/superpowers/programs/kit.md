@@ -57,8 +57,8 @@ work, separate from the live-engine integration and its gate reviews. The build 
 | 14 | W5: OAuth passthrough and the console sign-in | #4090, #4156 | done (merged 2026-12-03) | gateway |
 | 15 | Flows: the engine live, after its shadow reading (PR A: the Flows writes ask the account gate) | #4198, #4232 | done (merged 2026-12-04, 2026-12-07) | flows-live |
 | 16 | Flows W4b: the approval and PR-state gates | #5001 | done (merged 2026-12-15) | flows-live |
-| 17 | Flows: Move a programme to a newer flow version (Q1) | — | running (run 6029, opened 2026-12-15) | flows-live |
-| 18 | Flows W5b: the canvas finished, and Hide a template (Q2) | — | planned | flows-live |
+| 17 | Flows: Move a programme to a newer flow version (Q1) | #5055 | done (merged 2026-12-15) | flows-live |
+| 18 | Flows W5b: the canvas finished, and Hide a template (Q2) | — | running (run 6086, opened 2026-12-15) | flows-live |
 | 19 | W6 with Flows W6: a flow's requires joins the kit; plugin templates (K16) | — | planned | flow-layer |
 | 20 | Flows W7: harness support levels and the policy hook | — | planned | flows-reach |
 | 21 | Flows W8: managed flows | — | planned | flows-reach |
@@ -265,6 +265,32 @@ different files.
 - 2026-12-15, routing. Wave 16's worker ran Opus at high effort and was raised to xhigh mid-wave after shallow work; its
   review needed two rounds. Wave 17's worker starts at Opus xhigh, with Sonnet subagents at high effort.
 
+- 2026-12-15, wave 17 landed. PR #5055 merged as 17c12f4a22 through the merge queue, bound to the reviewed head
+  3a7e0f6365. Its deviations are D-9751 to D-9756, defined in `docs/superpowers/plans/2026-12-15-kit-flows-move-vn.md`.
+  The plan's rulings A to D are routine call 5662. It took three review rounds, the cap:
+  - Review 6058 (round 1) found that an apply bound the step id alone, while the step has two sources. The coordinator
+    ruled that an apply binds what the preview showed (routine call 5713).
+  - Review 6069 (round 2) found that a run mapping's target had no test that goes red, and that two deviations
+    understated the built behaviour. The coordinator ruled a literal pin of the target and amended D-9754 and D-9755 in
+    place (routine call 5737).
+  - Review 6085 (round 3) confirmed every earlier ruling and found one important defect. The move's page note can stay
+    stale: after a step-up and a second Confirm, the second refusal and a Cancel leave "press Confirm the move again"
+    on the page. Its A-1 is the same cause: Cancel can clear a note another act set. The coordinator landed without a
+    fourth round and carries the fix into wave 18 (big call 5758). A fix would have moved the head past the review cap,
+    and the defect touches no data and no authority. Its A-3, a second departure from the design's §13 Q1, is amended
+    into D-9754 on this ledger PR.
+  - Migration slot 179 went to the Overlord's #5052, which landed first, as the two coordinators agreed. Wave 17's
+    `flow_pin_moves` is slot 180.
+  - Process slips:
+    - The coordinator copies each review report into its own clips folder before it closes the review run, because the
+      reviewer's child is reclaimed later. It acks the review mail before the close: an ack after the close is
+      answered `run closed`.
+    - A fix-round commit message claimed a mutant measured red that could not go red at that commit; the next commit
+      admitted it.
+- 2026-12-15, routing. Wave 17's worker ran Opus at xhigh effort, and its review needed all three rounds. Each round
+  found PWA state and test gaps, not design faults. Wave 18 is canvas and PWA work, so the routing stays: Opus xhigh,
+  with Sonnet subagents at high effort.
+
 ## Carried constraints
 
 - R7: no wave edits a home. A finding that something cannot be switched off without editing a home stops at the
@@ -313,22 +339,25 @@ different files.
 
 ## Next-wave brief
 
-Wave 17 (Flows, Move to vN, the Flows design's section 13 Q1). Ticket `flows-move-vn`. Opened 2026-12-15 as run 6029,
-with a six-number deviation block issued at the open (named once the wave's plan lands). Waves left after it: 9 to 11.
-- **Plan first.** The worker reads the Flows design (section 3's anti-goals, section 4's Pin, section 13 Q1) and the
-  plans of Flows waves 2, 3a and 4b, writes the plan as a new plan file, and mails it for the coordinator's yes before
-  any code.
-- **The act.** "Move to vN" re-pins a programme to a newer published version and keeps every earlier pin readable, so
-  the pin becomes a history. The write-once invariant changes on purpose, in a commit of its own, with
-  characterization tests first. The current block is mapped by id, and the operator picks the target block when vN has
-  none. The run is untouched; new prompts apply from the next block entered. The plan states what happens to an open
-  approval gate item on the old version.
-- **Before confirming,** a preview of the changed prompts and removed blocks. The harness support level arrives with
-  Flows W7 (wave 20).
-- **The door** is the operator's, session-gated, behind the account gate; the plan decides its step-up beside Publish
-  and the default. It joins `FLOW_DOORS` and the Flows doors sentence in `CLAUDE.md`.
-- **Carried:** review 6027's M1 to M7 (M8 optional), 5184 A4, and wave 16's owed `CLAUDE.md` clause, R9 push and
-  held-report repeat test.
-- **Migration slots are positional.** 176 is the desktop-polish pilot's; re-measure at every land-sync.
-- **Guards:** R7 (no home is edited), the Flows design's section 3 anti-goals and the Kit spec's section 9 anti-goals.
+Wave 18 (Flows W5b: the canvas finished, and Hide a template). Ticket `flows-w5b`. Opened 2026-12-15 as run 6086,
+with a six-number deviation block issued at the open (named once the wave's plan lands). Waves left after it: 8 to 10.
+- **Plan first.** The worker reads the Flows design (§4's Template, §9's canvas paragraph, §10 item 5, §13 Q2) and
+  wave 12's plan (`docs/superpowers/plans/2026-11-20-flows-w5a.md`, D-8898). It writes the plan as a new plan file and
+  mails it for the coordinator's yes before any code.
+- **The canvas finished.** Connect two steps by dragging, select on the canvas, kind colour tokens generated with the
+  theme seeds through the contrast gate (account hues stay accounts'), and live positions, a breathing dot on a block,
+  fed by the programmes read wave 9 built. Every drag has a keyboard twin, as 5a's move has. No drag-and-drop library
+  unless the plan argues one against the design's §11.
+- **Hide a template** (§13 Q2, the operator's yes of 2026-11-25). A Hide action on each template in the Flows list,
+  "Show hidden" to bring one back, one hidden list per installation. Hiding changes the list only: a flow copied from a
+  hidden template keeps working and keeps its "template moved" notice. The plan decides the list's one writer and its
+  door, which joins `FLOW_DOORS` and the Flows doors sentence in `CLAUDE.md`.
+- **Carried from wave 17's review 6085, to fix in this wave:**
+  - F1 and A-1 together: the Move section decides whether the page note is its own with `needStep`, which a second
+    Confirm resets. Keep that ownership in state that survives a second Confirm, so Cancel clears only a note the move
+    set and still shows. Add the case: refusal, step-up, Confirm again, a second refusal, Cancel (red without the fix).
+  - Review 6058 A6, 6069 A-9 and A-10 and the other minors in the task note's §6 stay open. The worker takes a minor
+    only where its files are already being touched.
+- **Migration slots are positional.** Re-measure the next free slot at every land-sync.
+- **Guards:** R7 (no home is edited), the Flows design's §3 anti-goals and the Kit spec's §9 anti-goals.
 - **Routing:** Opus xhigh; Sonnet subagents at high effort; Haiku scouts; workflow mode off; compact 40.
