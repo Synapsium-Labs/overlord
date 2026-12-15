@@ -38,7 +38,12 @@ import {
   type CoordinatorPresence, type GoalsRead, type ItemAction, type ItemKind, type ItemView, type LaneArmItemAction, type NeededBy, type SecretRemoveAnswer,
   type StoredSecret, type StoredSecretsAnswer, type WaitingView,
 } from '../../../shared/ledgers.js';
-import { ASK_CLASS_LANE, LANE_ARM_LANES, isLaneArmChoice, isLaneArmLane, type LaneArmChoice, type LaneArmLane } from '../../../shared/lane-arm.js';
+import { decideGatePass } from '../flows/gatePass.js';
+import { decideEntry, entersStep, type FlowEntryInput } from '../flows/entry.js';
+import { wouldSendOf } from '../flows/outcome.js';
+import type { FlowEntryRow, FlowEntryWriteInput } from '../flows/flowsStore.js';
+import { kickoffPrefixFor } from './dispatch.js';
+import { ASK_CLASS_LANE, FLOWS_ENGINE_LANE, LANE_ARM_LANES, isLaneArmChoice, isLaneArmLane, type LaneArmChoice, type LaneArmLane } from '../../../shared/lane-arm.js';
 import { classMixOf, classToStore, readStatedClass, readStatedEffect } from './askClass.js';
 import type { CoordStore, ItemEventRow, ItemRow, SessionRebind } from './store.js';
 import type { IncarnationRead, RegistryUuidRead, TickRebindVerdict } from './incarnationRebindPolicy.js';
@@ -900,10 +905,54 @@ export function registerLedgerOperatorRoutes(app: FastifyInstance, deps: LedgerO
    *  unacknowledged mail of the run it closes. System mail to a literal session id with no run is deliverable whatever the
    *  runs do (the digest's correction is the same shape). */
   const tickNow = (coord: CoordStore, id: number, answer: string | null, plan: { coordinator: string; mail: { subject: string; body: string } }, now: number,
-    renewal?: TickRenewal) =>
+    renewal?: TickRenewal, flow?: (item: ItemRow) => void) =>
     coord.tickWithMail(id, answer, now, () => insertSystemMailTx(coord, null, {
       fromId: 'operator', toId: plan.coordinator, runId: null, kind: 'answer', subject: plan.mail.subject, body: plan.mail.body,
-    }), renewal);
+    }), renewal, flow);
+
+  /** The pass of an approval gate's item (Kit wave 16, Decision 2): what the tick writes beside its mail, decided before any write.
+   *  Synchronous, like the tick. Null: the item is no flow's gate item (the tick is as it ever was). `refuse` is the tick's refusal
+   *  (nothing written); `write` is the closure `tickWithMail` runs inside the tick's own transaction. */
+  type GatePass = { kind: 'none' } | { kind: 'refuse'; why: RouteRefusal; detail: string } | { kind: 'write'; flow: (item: ItemRow) => void };
+  const gatePassOf = (coord: CoordStore, id: number, answer: string | null, coordinator: string, now: number): GatePass => {
+    const gateRead = coord.flowGateOfItem(id);
+    if (!gateRead.ok) return { kind: 'refuse', why: 'unavailable', detail: gateRead.detail };
+    const g = gateRead.value;
+    if (g === null) return { kind: 'none' };
+    // The pinned version that raised the item: unreadable or gone refuses the tick, which would otherwise lose the pass.
+    const vr = coord.readFlowVersion(g.flowId, g.version);
+    if (!vr.ok) return { kind: 'refuse', why: 'unavailable', detail: vr.detail };
+    const parsed = vr.value?.doc;
+    if (parsed === undefined || !parsed.ok) {
+      return { kind: 'refuse', why: 'unavailable', detail: `flow ${g.flowId} version ${g.version}, which raised item ${id}, cannot be read` };
+    }
+    const doc = parsed.doc;
+    const pass = decideGatePass({ doc, blockId: g.blockId, answer });
+    if (!pass.ok) return { kind: 'refuse', why: 'bad-request', detail: pass.detail };
+    const live = laneArmRowViewOf(FLOWS_ENGINE_LANE, coord.laneArmSetting(FLOWS_ENGINE_LANE)).live;
+    let engine: FlowEntryInput['engine'] = { live: false };
+    if (live && entersStep(doc, pass.next)) {
+      const facts = coord.flowEntryFacts(g.program);
+      if (!facts.ok) return { kind: 'refuse', why: 'unavailable', detail: facts.detail };
+      if (facts.value === null) return { kind: 'refuse', why: 'unavailable', detail: `programme ${g.program} cannot be found` };
+      engine = { live: true, facts: facts.value };
+    }
+    const decided = decideEntry({ doc, next: pass.next, flowId: g.flowId, version: g.version, engine, reporter: coordinator, slug: g.program,
+      hasKey: true, prefixes: { worker: kickoffPrefixFor('work'), reviewer: kickoffPrefixFor('review') } });
+    if ('refuse' in decided) return { kind: 'refuse', why: 'bad-request', detail: decided.detail };
+    let entry: FlowEntryWriteInput;
+    if (decided.entry === 'raise') entry = { kind: 'raise', item: decided.item };
+    else if (decided.entry === 'send') { const { entry: _send, ...mail } = decided; entry = { kind: 'send', ...mail }; }
+    else entry = { kind: 'record', entered: decided.entered };
+    const row: FlowEntryRow = { program: g.program, flowId: g.flowId, version: g.version, blockId: g.blockId, outcome: pass.outcome, nextBlock: pass.next,
+      wouldSend: wouldSendOf(doc, pass.next, { 'programme.slug': g.program }), byId: 'operator', at: now, evidence: null, clientKey: `gate-item-${id}` };
+    // A raise reached from a tick carries no push reach: the operator's deps hold no outbox, and the raised item reaches the console's list.
+    return { kind: 'write', flow: () => {
+      const w = coord.recordFlowEntryInTx(row, entry);
+      // A key naming another report rolls the whole tick back (the throw), never a tick with no gate row.
+      if (w.kind === 'conflict') throw new Error(w.detail);
+    } };
+  };
 
   // NO AWAIT in the two moves below, deliberately: the handlers are synchronous, so the state they read (the item, the
   // programme's runs, the outstanding mail) is the state they write against; `tickWithMail` and `moveItem` re-decide inside
@@ -1194,7 +1243,14 @@ export function registerLedgerOperatorRoutes(app: FastifyInstance, deps: LedgerO
     const plan = tickPlan(coord, item, answer);
     if (!plan.ok) return refuseRoute(reply, plan.why, { detail: plan.detail });
     const now = deps.now();
-    const res = tickNow(coord, id, answer, plan, now, renewal);
+    // Kit wave 16 (Decision 2): an approval gate's item passes its gate in the tick's own transaction. Decided before any write.
+    const pass = gatePassOf(coord, id, answer, plan.coordinator, now);
+    if (pass.kind === 'refuse') return refuseRoute(reply, pass.why, { detail: pass.detail });
+    let res: ReturnType<typeof tickNow>;
+    try { res = tickNow(coord, id, answer, plan, now, renewal, pass.kind === 'write' ? pass.flow : undefined); } catch (err) {
+      if (pass.kind === 'none') throw err;
+      return refuseRoute(reply, 'unavailable', { detail: err instanceof Error ? err.message : String(err) });
+    }
     // A refused rebind refuses the tick (`tickRebindVerdict`, decided once in L1, review A4): nothing was written and the item
     // stays open; the answer names the reason, which the console words.
     if (!res.ok && 'verdict' in res) {

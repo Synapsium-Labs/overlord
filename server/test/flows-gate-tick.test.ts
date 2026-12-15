@@ -1,0 +1,183 @@
+// Kit wave 16, task 4 (plan 2026-12-14-kit-flows-w4b-gates, Decision 2 "Pass"): the operator's tick passes an approval gate.
+// A real server over a fixture HOME (`buildServer`, a real `CoordStore`); neutral names (prog-a, lane-a the coordinator).
+// The gate's item is raised through the store's own raise write, as the outcome door raises it; the tick is the real route.
+import { describe, it, expect, afterEach } from 'vitest';
+import path from 'node:path';
+import type { FastifyInstance } from 'fastify';
+import { buildServer } from '../src/server.js';
+import { Bus } from '../src/bus.js';
+import { openCoordDb } from '../src/coord/db.js';
+import { CoordStore } from '../src/coord/store.js';
+import { approvalItemOf } from '../src/flows/gatePass.js';
+import { FLOW_SCHEMA, FLOW_STEP_SUBJECT, type FlowDoc } from '../../shared/flows.js';
+import { FLOWS_ENGINE_LANE } from '../../shared/lane-arm.js';
+import { ID_GATE_TOKEN, recorder, seedRow } from './idGateFixture.js';
+import { testDeps } from './helpers.js';
+import { mkTmp, removeTmpFixtures } from './tmpHelpers.js';
+
+const block = (id: string, over: Partial<FlowDoc['blocks'][number]>): FlowDoc['blocks'][number] =>
+  ({ id, kind: 'instruction', title: id, role: 'coordinator', outcomes: ['done'], at: { x: 0, y: 0 }, ...over });
+const gate = (id: string, outcomes: string[]): FlowDoc['blocks'][number] =>
+  block(id, { kind: 'gate', role: 'operator', gate: { kind: 'approval' }, outcomes });
+const DOC: FlowDoc = {
+  schema: FLOW_SCHEMA, title: 'gate chain', start: 'report',
+  blocks: [
+    block('report', { prompt: 'Report on {{programme.slug}}.', outcomes: ['two', 'one'] }),
+    gate('gate-two', ['approved', 'changes']),
+    gate('gate-one', ['go']),
+    block('after', { prompt: 'Carry on with {{programme.slug}}.' }),
+    block('verify', { kind: 'protocol', step: 'verify', outcomes: ['verified'] }),
+    block('end', { kind: 'protocol', step: 'end', outcomes: [] }),
+  ],
+  edges: [
+    { from: 'report', outcome: 'two', to: 'gate-two' },
+    { from: 'report', outcome: 'one', to: 'gate-one' },
+    { from: 'gate-two', outcome: 'approved', to: 'after' },
+    { from: 'gate-two', outcome: 'changes', to: 'verify' },
+    { from: 'gate-one', outcome: 'go', to: 'after' },
+    { from: 'after', outcome: 'done', to: 'end' },
+  ],
+};
+
+let app: FastifyInstance | null = null;
+let store: CoordStore | null = null;
+afterEach(async () => {
+  await app?.close(); app = null;
+  try { if (store?.db.isOpen) store.db.close(); } catch { /* closed already */ }
+  store = null;
+  removeTmpFixtures();
+});
+
+interface Rig { app: FastifyInstance; coord: CoordStore; flowId: number }
+
+async function rig(live: boolean): Promise<Rig> {
+  const home = mkTmp('ccrc-flow-gate-tick-');
+  seedRow(home, 'lane-a');
+  const coord = new CoordStore(openCoordDb(path.join(home, '.ccrc', 'coord.db')));
+  store = coord;
+  app = await buildServer({ ...testDeps(home, recorder().run), mailToken: ID_GATE_TOKEN, coord }, new Bus());
+  const flowId = coord.createFlow(DOC, null, 1);
+  coord.publishFlow(flowId, DOC, 2);
+  coord.setDefaultFlow(flowId);
+  coord.openRun({ program: 'prog-a', title: 'A', project: 'project-a', wave: 1, waveOf: 2, claimedBy: 'lane-a', claimedByUuid: 'u-lane-a' });
+  coord.setDefaultFlow(null);
+  if (live) coord.setLaneArm(FLOWS_ENGINE_LANE, 'live', 3);
+  return { app, coord, flowId };
+}
+
+/** The gate's item, raised as the outcome door raises it (the store's raise write), keyed `k-<gate>`. Returns the item's id. */
+function raiseGate(r: Rig, blockId: string): number {
+  const b = DOC.blocks.find((x) => x.id === blockId)!;
+  const w = r.coord.recordFlowEntry({ program: 'prog-a', flowId: r.flowId, version: 1, blockId: 'report', outcome: blockId === 'gate-one' ? 'one' : 'two',
+    nextBlock: blockId, wouldSend: 'raise', byId: 'lane-a', at: 10, evidence: null, clientKey: `k-${blockId}` },
+  { kind: 'raise', item: approvalItemOf({ doc: DOC, block: b, flowId: r.flowId, version: 1, slug: 'prog-a', runId: null }) });
+  if (w.kind !== 'written') throw new Error('not raised');
+  return (r.coord.db.prepare('SELECT gateItemId AS g FROM flow_outcomes WHERE id = ?').get(w.id) as { g: number }).g;
+}
+
+const tick = (r: Rig, id: number, body?: unknown) =>
+  r.app.inject({ method: 'POST', url: `/api/items/${id}/tick`, payload: (body ?? {}) as never });
+const n = (c: CoordStore, table: string): number => (c.db.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get() as { n: number }).n;
+/** Every outcome row but the raising report's own. */
+const passRows = (c: CoordStore) =>
+  c.db.prepare("SELECT blockId, outcome, nextBlock, entry, byId, clientKey FROM flow_outcomes WHERE clientKey LIKE 'gate-item-%' ORDER BY id").all();
+const operatorMail = (c: CoordStore) =>
+  c.db.prepare("SELECT d.toId, m.kind FROM mail m JOIN mail_deliveries d ON d.mailId = m.id WHERE m.fromId = 'operator'").all();
+const stepMail = (c: CoordStore) => c.db.prepare('SELECT d.toId, m.kind FROM mail m JOIN mail_deliveries d ON d.mailId = m.id WHERE m.subject = ?').all(FLOW_STEP_SUBJECT);
+
+describe('the operator\'s tick on an approval gate item (Kit wave 16, Decision 2 Pass)', () => {
+  it('Live: approved ticks the item to checking, mails the coordinator, records the pass and sends the next step', async () => {
+    const r = await rig(true);
+    const id = raiseGate(r, 'gate-two');
+    const res = await tick(r, id, { answer: 'approved' });
+    expect(res.statusCode, res.body).toBe(200);
+    expect(res.json()).toMatchObject({ ok: true, item: { id, state: 'checking' } });
+    expect(operatorMail(r.coord)).toEqual([{ toId: 'lane-a', kind: 'answer' }]);
+    const rows = passRows(r.coord);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ blockId: 'gate-two', outcome: 'approved', nextBlock: 'after', byId: 'operator', clientKey: `gate-item-${id}` });
+    expect(String((rows[0] as { entry: string }).entry)).toMatch(/^sent coordinator lane-a mail \d+$/);
+    expect(stepMail(r.coord)).toEqual([{ toId: 'lane-a', kind: 'status' }]);
+  });
+
+  it('Shadow: the pass is recorded with entry shadow and no flow-step mail is sent', async () => {
+    const r = await rig(false);
+    const id = raiseGate(r, 'gate-two');
+    const res = await tick(r, id, { answer: 'approved' });
+    expect(res.statusCode, res.body).toBe(200);
+    expect(passRows(r.coord)).toEqual([expect.objectContaining({ blockId: 'gate-two', outcome: 'approved', entry: 'shadow', clientKey: `gate-item-${id}` })]);
+    expect(stepMail(r.coord)).toEqual([]);
+    expect(operatorMail(r.coord)).toHaveLength(1);
+  });
+
+  it('an answer that is not one of the outcomes is 400 bad-request, the item stays open and nothing is written', async () => {
+    const r = await rig(true);
+    const id = raiseGate(r, 'gate-two');
+    const res = await tick(r, id, { answer: 'maybe' });
+    expect(res.statusCode, res.body).toBe(400);
+    expect(res.json()).toMatchObject({ ok: false, error: 'bad-request', detail: 'answer one of: approved, changes' });
+    expect(r.coord.itemById(id)?.state).toBe('open');
+    expect(passRows(r.coord)).toEqual([]);
+    expect(n(r.coord, 'mail')).toBe(0);
+  });
+
+  it('a double tap is not-open and writes no second row (Review Focus 2)', async () => {
+    const r = await rig(true);
+    const id = raiseGate(r, 'gate-two');
+    expect((await tick(r, id, { answer: 'changes' })).statusCode).toBe(200);
+    const again = await tick(r, id, { answer: 'changes' });
+    expect(again.statusCode, again.body).toBe(409);
+    expect(again.json()).toMatchObject({ error: 'not-open' });
+    expect(passRows(r.coord)).toHaveLength(1);
+    expect(operatorMail(r.coord)).toHaveLength(1);
+  });
+
+  it('an unreadable pinned version is 503, the item stays open and nothing is written (Review Focus 1)', async () => {
+    const r = await rig(true);
+    const id = raiseGate(r, 'gate-two');
+    r.coord.db.prepare('UPDATE flow_versions SET doc = ? WHERE flowId = ?').run('not json', r.flowId);
+    const res = await tick(r, id, { answer: 'approved' });
+    expect(res.statusCode, res.body).toBe(503);
+    expect(r.coord.itemById(id)?.state).toBe('open');
+    expect(passRows(r.coord)).toEqual([]);
+    expect(n(r.coord, 'mail')).toBe(0);
+  });
+
+  it('a missing pinned version is 503 too', async () => {
+    const r = await rig(true);
+    const id = raiseGate(r, 'gate-two');
+    r.coord.db.prepare('DELETE FROM flow_versions WHERE flowId = ?').run(r.flowId);
+    const res = await tick(r, id, { answer: 'approved' });
+    expect(res.statusCode, res.body).toBe(503);
+    expect(r.coord.itemById(id)?.state).toBe('open');
+    expect(passRows(r.coord)).toEqual([]);
+  });
+
+  it('a one-outcome do gate ticked with a note passes its one outcome', async () => {
+    const r = await rig(true);
+    const id = raiseGate(r, 'gate-one');
+    expect(r.coord.itemById(id)?.kind).toBe('do');
+    const res = await tick(r, id, { answer: 'looks fine to me' });
+    expect(res.statusCode, res.body).toBe(200);
+    expect(passRows(r.coord)).toEqual([expect.objectContaining({ blockId: 'gate-one', outcome: 'go', nextBlock: 'after', byId: 'operator' })]);
+    expect(stepMail(r.coord)).toHaveLength(1);
+  });
+
+  it('a gate whose outcome leads to a protocol step is recorded as observed and sends nothing', async () => {
+    const r = await rig(true);
+    const id = raiseGate(r, 'gate-two');
+    expect((await tick(r, id, { answer: 'changes' })).statusCode).toBe(200);
+    expect(passRows(r.coord)).toEqual([expect.objectContaining({ outcome: 'changes', nextBlock: 'verify', entry: 'observe verify' })]);
+    expect(stepMail(r.coord)).toEqual([]);
+  });
+
+  it('an ordinary item\'s tick is unchanged: no outcome row', async () => {
+    const r = await rig(true);
+    const id = r.coord.raiseItem({ program: 'prog-a', runId: null, raisedBy: 'lane-a', kind: 'do', title: 'Turn on the setting', why: 'Needed.',
+      how: ['Open Settings'], options: null, neededBy: 'soon', soonLabel: null, secretSlot: null }, 10);
+    const res = await tick(r, id);
+    expect(res.statusCode, res.body).toBe(200);
+    expect(n(r.coord, 'flow_outcomes')).toBe(0);
+    expect(operatorMail(r.coord)).toHaveLength(1);
+  });
+});
