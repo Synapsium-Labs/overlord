@@ -1092,6 +1092,8 @@ _route_model_record	C3
 _alias_model_observe	C3
 _alias_observe	C3
 _held_model_env_to	C3
+_lane_stated_window_to	C1
+_class_window_compose	C2
 _pn_platform	K
 _pn_node_plat	K
 _pn_pin	K

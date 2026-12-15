@@ -168,7 +168,7 @@ Files: `.github/workflows/culprit.yml` (new), `.github/ci/culprit.mjs` (new), `s
 `server/test/ci-culprit-workflow.test.ts` (new), `oss-metadata.test.ts` (adds `culprit.yml` to the timeout census and the
 no-secrets census).
 
-- [ ] **4.1 `culprit.mjs`**, pure exports:
+- [x] **4.1 `culprit.mjs`**, pure exports:
   - `batchCommits({ lastVerified, head, firstParents })`: the ordered list, capped at 8 a round.
   - `culpritVerdict({ parentGreen, answers })`: one of `culprit`, `flake`, `pre-existing`, `ambiguous` or `held`, with the
     file groups (every row of spec §7.2).
@@ -177,7 +177,7 @@ no-secrets census).
 
   Red-first: one test per table row. The decisive one: a file that fails at the parent is `pre-existing` and never
   `culprit`, which is red when that check is removed.
-- [ ] **4.2 `culprit.yml`.** It triggers on `workflow_run: { workflows: [ci], types: [completed] }`. Its top-level
+- [x] **4.2 `culprit.yml`.** It triggers on `workflow_run: { workflows: [ci], types: [completed] }`. Its top-level
   `permissions: contents: read`, and every job has `timeout-minutes`. The jobs:
   - `triage` (hosted, plus `actions: read`). Its job `if:` requires the triggering run's event to be `push`, its
     `head_branch` to be `main` and its repository id to be this one. Its step checks `verified --sha` gives `found=false`
@@ -575,6 +575,13 @@ pull request red until each placeholder is replaced.
   names the server files only: the culprit's bisect (plan 4.2) runs the server suite with `vitest.select.config.ts`,
   and only the server shards keep per-file results (`times-*`) beside their retry records (`flakes-server-shard-*`). A
   red pwa or browser leg still turns the verdict red; it names no file for the bisect.
+- **D-9699** (`culprit-range-held`): a batch longer than 8 commits is sampled at 8 evenly spaced commits, so a round can
+  only narrow the break to the commits between two samples. Spec §7.2's table has no row for that. PR 4, which only
+  reports, marks such a group `held` ("a range of n commits ending here; another round narrows it") and leaves the next
+  round to a person or a later pull request, never naming a culprit it did not isolate.
+- **D-9700** (`culprit-revert-by-subject`): spec §7.2 holds a culprit that is a revert, read from its `Revert "…"`
+  subject or the `auto-revert` label. PR 4 reads the subject from git only: the label is created by PR 5's revert job,
+  which adds the label check with the API read it needs.
 - **D-9736** (`verify-yields-to-queue`): plan 3.1 starts a verify run on every merge to `main`, on the hosted runners the
   merge queue's group runs need. Measured 2026-12-15: with the queue's 24-shard runs and the daily run, queue entries sat
   AWAITING_CHECKS with their runs QUEUED, not started, for over ninety minutes. While the verdict is shadow-only (3.6), a
