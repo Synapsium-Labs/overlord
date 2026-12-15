@@ -23,16 +23,25 @@ and its result seen), **sourced** (read from the code) or **inferred**.
   `server/src/server.ts`) are gone; the upload and prompt routes read `CLIP_MAX_BYTES` and `CLIP_MAX_PER_MESSAGE` from
   `shared/api.ts`, as the composer already did. The console's refusal words derive the megabyte figure from the same
   constant through one owner, `CLIP_LIMIT_MB_WORDS` in `pwa/src/lib/refusalWords.ts`, which `useAttachImage.ts` reads
-  too. Rendered strings are byte-identical. `shared/api.ts` is not touched (it sits at its growth cap).
+  too. Rendered strings are byte-identical. `shared/api.ts` is not touched (it sits at its growth cap). The guard reads
+  both route handlers from the parse census: no comparison there has a numeric constant other than 0 or 1, and each
+  handler reads its shared limit (review 6013 F2).
+- **Sourced. Legitimately different: the agent's read cap.** `MAX_READ_B64_BYTES` in `agent/src/fileops.ts` stays a
+  12 MB constant of its own. It bounds every base64 read the agent serves (one reply frame), not only a clip's, so it
+  is a different fact from the clip limit. The invariant that matters, that the agent can read back anything the
+  server stored, is pinned: `server/test/clip-hardening.test.ts` goes red when the cap falls below `CLIP_MAX_BYTES`.
+  Its comment now names the shared limit instead of the deleted server constant (review 6013 F1).
 - **Sourced.** Review 3686's four items, in `pwa/src/session/useAttachImage.ts`:
   - F1: a declared picture whose name has no usable extension (`Makefile`, `shot`, `photo.`, `x.t~t`, an extension over
     12 characters, a nameless paste) is now registered for the document fallback, under the name the composer gives any
     document with no usable extension (`<stem>.noext`, `pasted-<ms>.noext`), so undecodable bytes go up untouched.
   - F2: the size check sits in the as-is upload, so Retry on a fallback chip that is over the limit refuses with the
     too-large words and sends no request. Such a file still takes a tray slot (below).
-  - F3: when the re-encode is not smaller than the original, the original is kept (uploaded as it arrived when it fits).
-    "still … after shrinking" is said only when the re-encode really is smaller and still over; otherwise the words are
-    the plain too-large words.
+  - F3: a picture already within the 2048 px edge (or under the small-PNG rule) whose re-encode is not smaller keeps
+    the original (uploaded as it arrived when it fits). A picture over 2048 px always goes up as its re-encode, so the
+    edge cap holds whatever the bytes do (review 6013 F3, the coordinator's ruling: no departure). "still … after
+    shrinking" is said only when the re-encode really is smaller in bytes and still over; otherwise the words are the
+    plain too-large words.
   - F4: a pin that the table's `image/` rows are exactly the four picture extensions (`server/test/clip-hardening.test.ts`).
 - **Sourced.** Review 4157's items, in `pwa/src/session/Composer.tsx`, `usePasteSave.ts` and their tests:
   - A1: when the draft changed while a paste was saving (a cut of a selected chip, the slash menu's pick, an extension
@@ -40,10 +49,14 @@ and its result seen), **sourced** (read from the code) or **inferred**.
     the pasted text was saving, so nothing was sent." The sentence lives in `longPasteWords.ts`. It shows after a failed
     save too (the failing chip cut while it saved), beside any still-live chip's own failure words, and never when a
     send went out.
-  - A2: the session-change case's upload now rejects after the re-render, so it goes red if the id-change arm keeps the
-    failures.
+  - A2: a second session-change case has an upload that rejects after the re-render, so it goes red if the id-change
+    arm keeps the failures. The original case, an upload that succeeds after the id changes, stays beside it (review
+    6013 F4).
+  - The draft-moved words go when the next Send is tapped, with no edit between, and stay gone while that save runs
+    (review 6013 F5).
   - A4: a case presses Send, then Enter, after an unpointable failure: nothing is sent as typed text without the
-    operator's tap, the notice stays, one upload attempt per press. Today's behaviour, pinned, not changed.
+    operator's tap, and the notice stays. There is one upload in total: the saved file is reused, so no later press
+    (Send, Ctrl+Enter, Enter, the typed-text tap) uploads again. Today's behaviour, pinned, not changed.
   - A6: no observable consequence of dropping `pasteSave.reset()` from the deliver path was found (chip numbers are never
     reused, and the bar draws a failure only for a live chip), so it is pinned with a transparent module wrapper of
     `usePasteSave` that counts the calls.
@@ -78,8 +91,9 @@ and its result seen), **sourced** (read from the code) or **inferred**.
 - **Measured.** `agent/test/clip-write-mode.test.ts`'s two new cases with main's `writeB64` body: red, file mode 436
   (`0664`) against 384 (`0600`), folder 493 (`0755`) against 448 (`0700`).
 - **Measured.** `pwa/test/attach-hardening.test.tsx` on main's engine: 11 of 15 red (F1's six, F2, F3's three, the
-  limit words). Its later cases (Retry really re-runs the refusal; the over-limit `Makefile`) were green on that code,
-  their red evidence being the mutants below.
+  limit words). Its later cases were added after that run and were not run on main's engine; their red evidence is
+  the mutants below. The over-limit `Makefile` case could not pass there: main uploads that file as `Makefile.png`,
+  never `Makefile.noext`, which the case waits for.
 - **Measured.** Review 4157 A1's case red before the fix; A2, A4, A6 and the browser leg each red under the mutant
   that names its defect (below).
 
@@ -98,16 +112,23 @@ Each mutant applied alone, the named case run, the file restored byte for byte (
 | private file | drop `chmod(p, …)` in `writePrivateFile` | agent "narrows … and a file it overwrites" |
 | private store | main's `writeB64` body | both agent mode cases |
 | one limit definition | a `MAX_UPLOAD_BYTES = 12 * 1024 * 1024` binding back in the upload route | "the server imports both limits from shared/api.ts and binds no value of its own" |
-| F1 registration | the third branch's registration never taken | the six F1 cases (`Makefile`, `shot`, `photo.`, `x.t~t`, a 13-letter extension, a nameless paste) |
-| F2 size check | delete the size throw in the as-is upload | "says the too-large words again and makes no request" |
+| one limit definition (review 6013 F2) | the four-file limit inline in the prompt route, `raw.length > 4` | "the upload and prompt routes compare against the shared limits, never a number of their own" |
+| one limit definition | the upload route's check as `12 << 20`, `12582912` or `12 * 1024 * 1024`, each alone | the same case |
+| one limit definition | the upload route compares against another imported constant, so `CLIP_MAX_BYTES` is imported but unused | the same case ("the upload route reads CLIP_MAX_BYTES") |
+| agent read cap (review 6013 F1) | `MAX_READ_B64_BYTES = 11 * 1024 * 1024` | "the agent can read back a clip of the largest size the server stores" |
+| F1 registration | the third branch's registration never taken | the six F1 cases (`Makefile`, `shot`, `photo.`, `x.t~t`, a 13-letter extension, a nameless paste) and "an undecodable declared picture with no usable extension, over the limit, is refused and its Retry sends nothing" |
+| F2 size check | delete the size throw in the as-is upload | "says the too-large words again and makes no request" and "an undecodable declared picture with no usable extension, over the limit, is refused and its Retry sends nothing" |
 | F3 keep original | always take the re-encode | "uploads the original … larger and the original fits", "keeps the original when the re-encode is exactly as large", the over-limit words case |
 | F3 word choice | always the "still … after shrinking" words | "refuses, without "still" or "after shrinking" …" |
+| F3 edge cap (review 6013 F3) | keep the original whenever the re-encode is not smaller, whatever its edge | "a picture over 2048 px goes up as its re-encode even when the re-encode is not smaller" and "a picture over 2048 px whose re-encode is larger and over the limit is refused in the plain words" |
 | limit words | the literal `'That file is too large — 12 MB is the limit.'` | "follows the constant: a different limit is a different sentence" |
 | A1 words | the draft-moved flag never set | "a cut of a selected chip during a save is not sent, and the composer says why (review 4157 A1)" and "a draft changed while saving by any way the hold does not cover is not sent, and stays" |
 | A2 failures reset | id-change arm `setFailures(failed)` | "a session change in place while a save runs ends the hold: the answer is dropped, nothing fails" |
+| id-change arm (review 6013 F4) | `if (idNow.current !== sid && failed.size > 0)` | "a session change in place while a save runs, then the upload succeeds: nothing is sent, the hold ends, no failure shows" |
+| send-time clear (review 6013 F5) | delete `setDraftMoved(false)` at the start of a send | "the draft-moved words go when the next Send is tapped, with no edit between, and stay gone while it saves" |
 | A4 no typed send | the unpointable arm also delivers the typed text | "after that failure Send and Enter meet it again …" |
 | A6 reset call | delete `pasteSave.reset()` from deliver | both "composer forgets the saved files …" cases |
-| browser price | the list prices a chip at 0 lines | the pricing case, in two of the views (drawn 148 px against the list's 96 px fallback) |
+| browser price | the list prices a chip at 0 lines | the pricing case, in all 8 views (8 failed, 32 passed of 40; drawn 148 px against the list's first-held 96 px), measured again by review 6013 |
 
 Equivalent under test, kept on purpose: the `mode` given to `mkdir` and to the write. The `chmod`s after them cover
 both; the create modes close the moment between creating the file and narrowing it, which no test can observe.
@@ -149,6 +170,9 @@ both; the create modes close the moment between creating the file and narrowing 
 - **Sourced.** The browser leg's "list's own price" is the first row size a mutation observer sees, which relies on
   the observer running before the list measures the row. It was 8 of 8 green and red under its mutant; if it ever
   flakes, read the first value after the wait instead (task review of this wave, minor 3).
+- **Sourced (review 6013).** The operator's screenshot verb (`ccd clip`) writes into the same session folder with a
+  plain `mkdir -p` and a move, so a session folder that only that verb has written keeps the umask's mode until a
+  console write narrows it. The console's attach path never reaches that verb, and `ccd` is outside this wave.
 - **Unchanged from main.** No per-session upload quota; the multipart bound (25 MB) is looser than the 12 MB check that
   follows it.
 
