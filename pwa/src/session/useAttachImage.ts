@@ -146,8 +146,15 @@ export function namedUpload(file: File, now: number): File {
     RENAMED_BY_TYPE.set(renamed, file);
     return renamed;
   }
-  const stem = file.name === '' ? `pasted-${String(now)}` : file.name;
-  return new File([file], `${stem}.${picture ?? NEUTRAL_EXT}`, { type: file.type });
+  const withExt = (extension: string): File =>
+    new File([file], `${file.name === '' ? `pasted-${String(now)}` : file.name}.${extension}`, { type: file.type });
+  const named = withExt(picture ?? NEUTRAL_EXT);
+  // A declared picture with no usable extension (`Makefile`, `shot`, `photo.`,
+  // an over-long extension) is registered too: if its bytes do not decode it
+  // goes up as the document it would be with no picture declared, under the
+  // very name the neutral branch above gives it (review 3686 F1).
+  if (picture !== undefined) RENAMED_BY_TYPE.set(named, withExt(NEUTRAL_EXT));
+  return named;
 }
 
 /** Every attachable file on the clipboard. Text pastes give []. */
@@ -197,27 +204,39 @@ export function useStagedImages(
   // either throw on a PDF or, worse, succeed and upload a picture of nothing,
   // and `createImageBitmap` throws on text — which would land the chip in
   // `failed` with a decoder error as the reason. There are no dimensions to
-  // report either. Oversize was refused in `add()`, before this chip existed.
+  // report either. A non-picture's oversize was refused in `add()`, before
+  // this chip existed; the one that reaches here by another road, a declared
+  // picture that did not decode (its chip, and its Retry, hold the file it
+  // arrived as), is refused here, so no request carries it (review 3686 F2).
   const uploadAsIs = async (key: string, file: File): Promise<void> => {
+    if (file.size > CLIP_MAX_BYTES) throw new Error(tooLargeText(file.name, file.size));
     const staged = await api.upload(id, file);
     patch(key, { state: 'staged', path: staged.path, error: undefined });
   };
 
-  /** The picture as it will go up, and its size in pixels. */
-  const asPicture = async (file: File): Promise<{ payload: File; width: number; height: number }> => {
+  /** The picture as it will go up, its size in pixels, and whether it is a
+   *  re-encode (`shrunk`) rather than the file as it arrived. */
+  const asPicture = async (file: File): Promise<{ payload: File; width: number; height: number; shrunk: boolean }> => {
     const keepOriginal = file.type === 'image/png' && file.size < SMALL_PNG_MAX;
     let payload = file;
     if (!keepOriginal) {
       const blob = await downscale(file);
-      const ext = blob.type === 'image/png' ? 'png' : 'jpg';
-      payload = new File([blob], `${file.name.replace(/\.[^.]*$/, '')}.${ext}`, { type: blob.type });
+      // The downscale never upscales and never compares: for a picture of
+      // 2048 px or less it only re-encodes, and a PNG can come out LARGER. A
+      // re-encode that is not smaller never replaces the original (review
+      // 3686 F3), so a picture that fit as it arrived is never refused for a
+      // size it only reached by being shrunk.
+      if (blob.size < file.size) {
+        const ext = blob.type === 'image/png' ? 'png' : 'jpg';
+        payload = new File([blob], `${file.name.replace(/\.[^.]*$/, '')}.${ext}`, { type: blob.type });
+      }
     }
     // Measure the PAYLOAD on both branches — the caption answers "did the
     // downscale ruin my screenshot", and keepOriginal never decodes otherwise.
     const bitmap = await createImageBitmap(payload);
     const { width, height } = bitmap;
     bitmap.close();
-    return { payload, width, height };
+    return { payload, width, height, shrunk: payload !== file };
   };
 
   const upload = async (key: string, file: File): Promise<void> => {
@@ -237,14 +256,19 @@ export function useStagedImages(
         const was = listRef.current.find((i) => i.key === key)?.previewUrl;
         if (was) URL.revokeObjectURL(was);
         patch(key, { file: arrivedAs, previewUrl: undefined });
-        if (arrivedAs.size > CLIP_MAX_BYTES) throw new Error(tooLargeText(arrivedAs.name, arrivedAs.size));
         await uploadAsIs(key, arrivedAs);
         return;
       }
       // A picture is measured AFTER the downscale, which is what may bring it
       // under the limit; the server refuses the same bytes, but this says the
-      // size, and it costs no request.
-      if (picture.payload.size > CLIP_MAX_BYTES) throw new Error(stillTooLargeText(file.name, picture.payload.size));
+      // size, and it costs no request. "Still … after shrinking" is said only
+      // of a re-encode that really is smaller; an original kept because its
+      // re-encode was not smaller is refused in the plain words.
+      if (picture.payload.size > CLIP_MAX_BYTES) {
+        throw new Error(picture.shrunk
+          ? stillTooLargeText(file.name, picture.payload.size)
+          : tooLargeText(file.name, picture.payload.size));
+      }
       const clip = await api.upload(id, picture.payload);
       patch(key, { state: 'staged', path: clip.path, width: picture.width, height: picture.height, error: undefined });
     } catch (err) {

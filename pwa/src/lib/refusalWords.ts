@@ -4,7 +4,7 @@
 import type {
   AskRefuseCode, InterruptRefusal, MoveSkipWhy, QuestionDoorRefusal, RunRouteRefuseCode, SetAccountPoolsRefuseCode, UpdateRouteError,
 } from '../../../shared/api';
-import { ARCHIVE_REFUSALS, type ArchiveRefusal } from '../../../shared/api';
+import { ARCHIVE_REFUSALS, CLIP_MAX_BYTES, type ArchiveRefusal } from '../../../shared/api';
 import { SWAP_REFUSALS, TESTBOX_ADMIN_ROUTE_REFUSALS, TESTBOX_PARITY_REQUIRED_SENTENCE, type SwapRefusal, type TestboxAdminRouteRefusal } from '../../../shared/api';
 import { TESTBOX_ADMIN_CODE_SENTENCE, readTestboxBusyHolder } from '../../../shared/testbox-admin';
 import type { LinkingRefusal } from '../../../shared/linking';
@@ -138,7 +138,7 @@ export const submitErrorText = (code: string): string => SUBMIT_ERROR_TEXT[code]
  *  retry can never succeed — so the chip has to say what went wrong, in words
  *  that imply what to do instead. */
 const UPLOAD_ERROR_TEXT: Record<string, string> = {
-  'too-large': 'That file is too large — 12 MB is the limit.',
+  'too-large': `That file is too large — ${String(CLIP_MAX_BYTES / (1024 * 1024))} MB is the limit.`,
   // Any file is admitted (2026-11-24): the server refuses only a name with no
   // extension of the admitted shape. The composer gives every name such an
   // extension before upload (a declared picture's, or `.noext`), reading its
