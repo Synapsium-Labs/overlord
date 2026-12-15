@@ -8,9 +8,9 @@
 //
 // An `order` entry reads its words narrowest first, a number larger or `true` over `false` as wider. A value the order cannot
 // place, the derived `"auto"` among them, reads as widening: the conservative side, so an unknown move confirms.
-import { SWITCHES, type SettingSwitchName } from '../../../shared/switches.js';
 import { isDecisionRowId, type DecisionRowId, type DecisionRowSide } from '../../../shared/decisionModel.js';
 import { wordsOf, type SettingEntry } from '../../../shared/settingsCatalogue.js';
+import { AUTO_WORD, documentValue } from '../../../shared/settingsDoc.js';
 import { isDecisionGate } from '../coord/decisionLines.js';
 import {
   OVERLORD_AUTHORITY_MODEL_CLASSES, OVERLORD_AUTHORITY_RUNGS, authorityAgainstFold, authorityDirection,
@@ -22,19 +22,8 @@ export type SettingMove = 'narrows' | 'widens' | 'unmeasured';
  *  `DecisionArmingReads.rowRead`). */
 export type DecisionRowsView = (row: DecisionRowId) => DecisionRowSide | null;
 
-/** The derived value's spelling in the document, and what `{clear: true}` is passed as. */
-export const AUTO_WORD = 'auto';
 /** The operation key a move built for a direction carries: no record is ever written from it. */
 const PLAN_OP_KEY = 'settings-plan';
-
-/** A document value with `null` read as the entry's default (spec Table 3); an `auto` entry's default is `"auto"`. */
-function docValue(entry: SettingEntry, v: unknown): unknown {
-  if (v !== null && v !== undefined) return v;
-  const d = entry.default;
-  if (d.kind === 'value') return d.value;
-  if (d.kind === 'switch') return SWITCHES[entry.switch as SettingSwitchName].default;
-  return AUTO_WORD;
-}
 
 function orderMove(entry: SettingEntry, from: unknown, to: unknown): SettingMove {
   if (typeof from === 'boolean' && typeof to === 'boolean') return to && !from ? 'widens' : 'narrows';
@@ -89,14 +78,15 @@ function sideAfter(gate: boolean, base: DecisionRowSide, field: 'mode' | 'ceilin
 }
 
 /**
- * Which way one change moves. `from` is the live document's value (`null` the default) and `to` the resolved value, with
- * `{clear: true}` passed as `"auto"`. `path` is the change's concrete path, which names a decision row.
+ * Which way one change moves. `from` is the live document's value (`null` the default, read by `documentValue`, the one
+ * reader of that rule) and `to` the resolved value, with `{clear: true}` passed as `"auto"` (`AUTO_WORD`). `path` is the
+ * change's concrete path, which names a decision row.
  */
 export function settingDirection(entry: SettingEntry, path: string, from: unknown, to: unknown, authority: AuthorityView,
   decisionRows: DecisionRowsView): SettingMove {
   const d = entry.direction;
-  const a = docValue(entry, from);
-  const b = docValue(entry, to);
+  const a = documentValue(entry, from);
+  const b = documentValue(entry, to);
   switch (d.kind) {
     case 'fixed': return d.cls === 'narrowing' ? 'narrows' : 'widens';
     case 'order': return orderMove(entry, a, b);

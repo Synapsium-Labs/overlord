@@ -7,8 +7,7 @@
 //   - an `elsewhere` entry is its `{"doItThere": place}` pointer (G17); a stop or a measured value is its reading as read,
 //     once it fits its entry's check like any other.
 import { SETTINGS_CATALOGUE, SETTING_SECTIONS, UNREADABLE, entryFor, type SettingEntry } from '../../../shared/settingsCatalogue.js';
-import { canon, doItThere, valueFits, type SettingsDocument } from '../../../shared/settingsDoc.js';
-import { SWITCHES, type SettingSwitchName } from '../../../shared/switches.js';
+import { canon, doItThere, documentValue, valueFits, type SettingsDocument } from '../../../shared/settingsDoc.js';
 import { revisionOf } from './revision.js';
 
 /** One value as an owner's reader answered it. `derived` says an `auto` entry holds the measured or derived value, with no
@@ -36,13 +35,9 @@ const setAt = (root: Obj, keys: readonly string[], v: unknown): void => {
   o[keys[keys.length - 1]!] = v;
 };
 
-/** The entry's default as a value, or undefined for an `auto` entry. */
-const defaultOf = (entry: SettingEntry): unknown => {
-  const d = entry.default;
-  if (d.kind === 'value') return d.value;
-  if (d.kind === 'switch') return SWITCHES[entry.switch as SettingSwitchName].default;
-  return undefined;
-};
+/** The entry's default as a value, or undefined for an `auto` entry: what `null` stands for, read by `documentValue`, the one
+ *  reader of that rule (call 5594), so the export spells `null` for exactly the value the planner reads a `null` as. */
+const defaultOf = (entry: SettingEntry): unknown => (entry.default.kind === 'auto' ? undefined : documentValue(entry, null));
 
 /** How one reading is spelled at one entry, or the reason it is unreadable. */
 function spell(entry: SettingEntry, reading: Reading): { value: unknown } | { unreadable: string } {

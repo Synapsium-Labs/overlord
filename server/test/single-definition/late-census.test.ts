@@ -1,10 +1,12 @@
 // Single-definition scanners, one area of the guard that used to be one file (see ./helpers.ts for the doctrine and the shared walkers).
 import { describe, it, expect } from 'vitest';
 import { spawnSync } from 'node:child_process';
-import { readFileSync, existsSync } from 'node:fs';
+import { readFileSync, readdirSync, existsSync } from 'node:fs';
 import path from 'node:path';
 import { callsIn, parsedFile, sourceOfSymbol, symbolOf } from '../scan/symbols.js';
-import { identifierReferences, parseSource, stringExpressions } from '../scan/parse.js';
+import { identifierReferences, parseSource, stringExpressions, ts } from '../scan/parse.js';
+import { SETTINGS_CATALOGUE } from '../../../shared/settingsCatalogue.js';
+import { documentValue } from '../../../shared/settingsDoc.js';
 import { hibernateActSites, sleepVerdictLadders } from '../census-w4/sleep.js';
 import { retirePortReaders, retireRowSteps } from '../census-w4/retire.js';
 import { RETIRE_STEPS } from '../../src/retire.js';
@@ -1059,16 +1061,27 @@ describe('a PEM private-key block has one finder (overlord wave 168)', () => {
 // Settings S2, review 5961's F15 (the mechanical arm). The settings check judges a secret by the one shared masker alone:
 // `holdsSecret` and `maskText` call only `redactCount`, `maskedPath` reaches the masker only through those two, and
 // `shared/settingsDoc.ts` spells no secret shape of its own. Its regular expressions are a closed list, each named for what
-// it reads, so a secret-shaped one added beside the masker reds here.
+// it reads, so a secret-shaped one added beside the masker reds here. Review 5989's F7: the regular expressions are found
+// by the one TypeScript parser (`scan/parse.ts`'s `ts`), wherever an expression may stand, so a literal after `return`, `!`,
+// `&&`, `||`, `?` or `[`, or an arrow's body, is seen as one after `=` is. The text scan it replaces missed those, and its
+// own pattern backtracked without bound on a run of backslashes (F6, code-scanning's js/redos): it is gone.
 describe('the settings check asks the one shared masker, and spells no secret shape (review 5961 F15)', () => {
   const FILE = 'shared/settingsDoc.ts';
   const calls = (name: string): string[] => [...new Set(callsIn(symbolOf(FILE, name)).map((c) => c.name ?? c.callee))].sort();
-  /** A regular-expression literal after `=`, `(`, `,` or `:`, or a `new RegExp(`. */
-  const REGEX_LITERAL = /(?<=[=(,:]\s*)\/(?![/*])((?:\\.|\[(?:\\.|[^\]\n])*\]|[^/\n\\[])+)\/[dgimsuy]*/g;
-  const regexesIn = (src: string): string[] => [
-    ...[...src.matchAll(REGEX_LITERAL)].map((m) => m[0]),
-    ...[...src.matchAll(/new RegExp\(([^)]*)\)/g)].map((m) => `new RegExp(${m[1]})`),
-  ].sort();
+  /** Every regular-expression literal of a source, by its text, and every `new RegExp(…)` or `RegExp(…)`, by its arguments. */
+  const regexesIn = (src: string): string[] => {
+    const sf = ts.createSourceFile('scan.ts', src, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
+    const out: string[] = [];
+    const visit = (n: ts.Node): void => {
+      if (ts.isRegularExpressionLiteral(n)) out.push(n.text);
+      else if ((ts.isNewExpression(n) || ts.isCallExpression(n)) && ts.isIdentifier(n.expression) && n.expression.text === 'RegExp') {
+        out.push(`new RegExp(${(n.arguments ?? []).map((a) => a.getText(sf)).join(', ')})`);
+      }
+      ts.forEachChild(n, visit);
+    };
+    visit(sf);
+    return out.sort();
+  };
   const ALLOWED = [
     '/^[0-9a-f]{8}$/',                       // REVISION_SHAPE: an export's revision
     '/line (\\d+) column (\\d+)/',           // parseErrorAt: JSON.parse's position words
@@ -1082,7 +1095,31 @@ describe('the settings check asks the one shared masker, and spells no secret sh
     expect(regexesIn('const a = /^sk-[A-Za-z0-9]{20,}$/;')).toEqual(['/^sk-[A-Za-z0-9]{20,}$/']);
     expect(regexesIn('const z = /^[a/b]{1,2}$/u;')).toEqual(['/^[a/b]{1,2}$/u']);
     expect(regexesIn('const r = new RegExp(SHAPE);')).toEqual(['new RegExp(SHAPE)']);
+    expect(regexesIn('const r = RegExp(SHAPE, "u");')).toEqual(['new RegExp(SHAPE, "u")']);
     expect(regexesIn('const half = total / 2 / 3;')).toEqual([]);
+  });
+  it('CONTROL (review 5989 F7): a secret-shape literal after return, !, &&, ||, ? and [, and as an arrow body, is seen, so the closed list reds on it', () => {
+    const SK = '/^sk-[A-Za-z0-9]{20,}$/';
+    for (const src of [
+      `function f(v) { return ${SK}.test(v); }`,
+      `const f = (v) => !${SK}.test(v);`,
+      `const f = (v) => ok && ${SK}.test(v);`,
+      `const f = (v) => ok || ${SK}.test(v);`,
+      `const f = (v) => ok ? ${SK} : null;`,
+      `const shapes = [${SK}];`,
+      `const f = () => ${SK};`,
+    ]) {
+      expect(regexesIn(src), src).toEqual([SK]);
+      expect([...ALLOWED, SK].sort(), src).not.toEqual(ALLOWED);
+    }
+    // The reviewer's mutant, appended to the file: two literals the text scan passed over.
+    const mutant = 'export function looksLikeKey(v){ return /^sk-[A-Za-z0-9]{20,}$/.test(v) || !/^ghp_[A-Za-z0-9]{36}$/.test(v); }';
+    expect(regexesIn(mutant)).toEqual(['/^ghp_[A-Za-z0-9]{36}$/', SK]);
+  });
+  it('CONTROL (review 5989 F6): a long run of backslashes in a class is read at once', () => {
+    const started = performance.now();
+    expect(regexesIn(`const r = /[${'\\\\'.repeat(5000)}]/;`)).toHaveLength(1);
+    expect(performance.now() - started).toBeLessThan(2000);
   });
   it('holdsSecret and maskText call redactCount alone; maskedPath reaches the masker only through them', () => {
     expect(calls('holdsSecret')).toEqual(['redactCount']);
@@ -1090,6 +1127,67 @@ describe('the settings check asks the one shared masker, and spells no secret sh
     expect(calls('maskedPath').filter((c) => !['split', 'findIndex', 'slice', 'join'].includes(c))).toEqual(['holdsSecret', 'maskText']);
   });
   it('the file spells only its closed list of regular expressions, none of them a secret shape', () => {
-    expect(regexesIn(stallCode(path.join(ccrcRoot, FILE)))).toEqual(ALLOWED);
+    expect(regexesIn(readFileSync(path.join(ccrcRoot, FILE), 'utf8'))).toEqual(ALLOWED);
+  });
+});
+
+// Settings S2, review 5989's F5 (call 5594): "null means the entry's catalogue default" has one reader, `documentValue` in
+// `shared/settingsDoc.ts`. The resolver, the planner, the direction, the export and the roll idle writer call it, and no
+// file of the settings lane spells the rule itself: a switch row's default (`SWITCHES[…].default`) or a value entry's
+// literal (`….default.value`, or `.value` of a name bound to `….default`) is read inside `documentValue` alone. A writer that
+// re-derives the default, as fix round 1's writer did, reds here.
+describe('one reader of "null means the entry\'s default" (review 5989 F5, call 5594)', () => {
+  const OWNER = 'shared/settingsDoc.ts';
+  const SETTINGS_SRC = 'server/src/settings';
+  const FILES = [
+    OWNER, 'server/src/coord/rollIdleDecide.ts', 'server/src/coord/rollIdleAct.ts',
+    ...readdirSync(path.join(ccrcRoot, SETTINGS_SRC)).filter((f) => f.endsWith('.ts')).map((f) => `${SETTINGS_SRC}/${f}`),
+  ];
+  /** Each place a source reads an entry's default value, by its offset. */
+  const defaultReads = (src: string): number[] => {
+    const sf = ts.createSourceFile('scan.ts', src, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
+    const boundToDefault = new Set<string>();
+    const out: number[] = [];
+    const isDefaultAccess = (e: ts.Expression): boolean => ts.isPropertyAccessExpression(e) && e.name.text === 'default';
+    const visit = (n: ts.Node): void => {
+      if (ts.isVariableDeclaration(n) && ts.isIdentifier(n.name) && n.initializer !== undefined && isDefaultAccess(n.initializer)) {
+        boundToDefault.add(n.name.text);
+      }
+      if (ts.isPropertyAccessExpression(n)) {
+        const o = n.expression;
+        const switchRow = n.name.text === 'default' && ts.isElementAccessExpression(o) && ts.isIdentifier(o.expression) && o.expression.text === 'SWITCHES';
+        const literal = n.name.text === 'value' && (isDefaultAccess(o) || (ts.isIdentifier(o) && boundToDefault.has(o.text)));
+        if (switchRow || literal) out.push(n.getStart(sf));
+      }
+      ts.forEachChild(n, visit);
+    };
+    visit(sf);
+    return out;
+  };
+  it('CONTROL: the scan sees a switch row\'s default and a value entry\'s literal, each way it is spelled', () => {
+    expect(defaultReads('const was = from === null ? SWITCHES[ROLL_IDLE_SWITCH].default : from;')).toHaveLength(1);
+    expect(defaultReads('const v = entry.default.value;')).toHaveLength(1);
+    expect(defaultReads('const d = entry.default; if (d.kind === "value") return d.value;')).toHaveLength(1);
+    expect(defaultReads('const v = change.to.value; const k = entry.default.kind;')).toEqual([]);
+  });
+  it('only documentValue reads an entry\'s default value, in every file of the settings lane', () => {
+    const owner = symbolOf(OWNER, 'documentValue');
+    const outside = FILES.flatMap((f) => defaultReads(readFileSync(path.join(ccrcRoot, f), 'utf8'))
+      .filter((at) => f !== OWNER || at < owner.start || at > owner.end).map((at) => `${f}@${at}`));
+    expect(outside).toEqual([]);
+    expect(defaultReads(owner.text)).toHaveLength(2);
+  });
+  it('the resolver, the planner, the direction, the export and the roll idle writer each call it', () => {
+    const callers: [string, string][] = [
+      [OWNER, 'resolveChange'], ['server/src/settings/planner.ts', 'planLine'], ['server/src/settings/planner.ts', 'unchanged'],
+      ['server/src/settings/direction.ts', 'settingDirection'], ['server/src/settings/compose.ts', 'defaultOf'],
+      ['server/src/coord/rollIdleDecide.ts', 'decideRollWrite'],
+    ];
+    for (const [f, sym] of callers) expect(callsIn(symbolOf(f, sym)).map((c) => c.name), `${f}#${sym}`).toContain('documentValue');
+  });
+  it('the roll idle row\'s catalogue entry takes its default from its switch row, and reads it as that row\'s default', () => {
+    const entry = SETTINGS_CATALOGUE.find((e) => e.path === 'retiring.automation.rollIdle')!;
+    expect([entry.default.kind, entry.switch]).toEqual(['switch', 'roll-idle-targets']);
+    expect(documentValue(entry, null)).toBe(SWITCHES['roll-idle-targets'].default);
   });
 });
