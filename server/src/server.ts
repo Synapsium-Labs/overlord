@@ -4877,7 +4877,7 @@ export async function buildServer(deps: Deps, bus = new Bus(), watcher?: FleetWa
         ...claimsPort(coord, id),
         abandonRefusal,
         abandon,
-        boundProgramme: (sid) => { const own = coord.programmeOf(sid, null); return own !== null && own.placeholder === null ? own.slug : null; },
+        boundProgramme: (sid) => coord.boundProgramme(sid),
         endProgramme: (slug) => { coord.decideProgramme({ slug, to: 'abandoned', edge: 'ended', actor: OPERATOR_UNMEASURED,
           why: 'archived with programme end' }, Date.now()); },
       }, id, flags, measure));

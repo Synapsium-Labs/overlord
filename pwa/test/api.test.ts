@@ -233,6 +233,8 @@ describe('PR lifecycle (Task 13)', () => {
   it.each([
     [{ interrupt: true }, { interrupt: true }],
     [{ programme: 'end' as const }, { programme: 'end' }],
+    // D-9773: `keep` answers `coordinator-of-programme` beside `end`.
+    [{ programme: 'keep' as const }, { programme: 'keep' }],
     [{ force: true, interrupt: true, programme: 'end' as const }, { force: true, interrupt: true, programme: 'end' }],
   ])('archive(id, %j) posts exactly %j', async (opts, body) => {
     const calls: [string, RequestInit | undefined][] = [];
