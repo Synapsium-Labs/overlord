@@ -107,14 +107,26 @@ describe('the backlog binds older pages only to what it measured', () => {
     expect(b.older?.witness.len).toBe(Buffer.byteLength(whole));
   });
 
-  it('no binding when one read of the window carried no token (an older agent), though the backlog still answers', async () => {
+  // B2 changed the pinned behaviour of this case (a tokenless read beside a tokened one used to join the window with no
+  // binding): only a window in which NO read carries a token is joined now.
+  it('no binding when no read of the window carried a token (an older agent), though the backlog still answers', async () => {
     const text = Array.from({ length: 400 }, (_, i) => userLine(`u${i}`, 'y'.repeat(1500))).join('');
     expect(Buffer.byteLength(text)).toBeGreaterThan(512 * 1024);
-    const { io, reads } = memIO(enc.encode(text), (n) => (n === 2 ? undefined : A));
+    const { io, reads } = memIO(enc.encode(text), () => undefined);
     const b = await readBacklog(io, 'f', 50);
     expect(reads.length).toBeGreaterThan(1);
     expect(b.events).toHaveLength(50);
     expect(b.older).toBeUndefined();
+  });
+
+  it('one read of the window carrying no token beside tokened ones is a split: the window is read once more, and an agreeing re-read binds', async () => {
+    const text = Array.from({ length: 400 }, (_, i) => userLine(`u${i}`, 'y'.repeat(1500))).join('');
+    const { io, reads } = memIO(enc.encode(text), (n) => (n === 2 ? undefined : A));
+    const b = await readBacklog(io, 'f', 50);
+    expect(reads.length).toBe(6);
+    expect(b.measured).toBe(true);
+    expect(b.events).toHaveLength(50);
+    expect(b.older?.ident).toBe(A);
   });
 
   it('reads of one window with different tokens are not one file: the window is read once more, and an agreeing re-read answers', async () => {
