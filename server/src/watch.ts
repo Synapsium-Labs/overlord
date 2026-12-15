@@ -6549,13 +6549,13 @@ export class FleetWatcher {
       const incarnations = new Map<string, IncarnationRead>(await Promise.all(bound.map(async (id) => [id,
         await registryIncarnationOf(io, cfg, id).catch((e: unknown): IncarnationRead => ({ kind: 'unmeasured', detail: String(e) }))] as const)));
       this.generationsProc ??= this.deps.time.entropy.uuid();
+      // M2-3: the stall lane's ready-list read (`readyListFor`), at the lane's time, for the start scope record and the wakes.
+      const readyListOf = names === undefined ? undefined : (_s: string, program: string, now: number) => readyListFor(coord,
+        { plan: this.deps.plan, verdicts: verdictsReadOf(this.runVerdicts.all()), paused: names.includes(COORDINATOR_PAUSE_MARKER) }, program, now);
       const pass = generationsPass({ coord, clock: this.deps.time.clock, entropy: this.deps.time.entropy, proc: this.generationsProc,
         log: (line) => console.warn(line), retried: this.generationsRetried, emptyTries: this.generationsEmptyTries,
-        renewalRefusals: this.generationsRenewalRefusals, latch: w1.latch,
-        holdsSettled: this.generationsHoldsSettled,
-        // M2-3: the stall lane's ready-list read (`readyListFor`), at the lane's time, for the start scope record and the wakes.
-        readyListOf: names === undefined ? undefined : (_s, program, now) => readyListFor(coord, { plan: this.deps.plan,
-          verdicts: verdictsReadOf(this.runVerdicts.all()), paused: names.includes(COORDINATOR_PAUSE_MARKER) }, program, now) }, {
+        renewalRefusals: this.generationsRenewalRefusals, readyListOf, latch: w1.latch,
+        holdsSettled: this.generationsHoldsSettled }, {
         registry: records.map((r) => ({ id: r.id, uuid: r.unmeasured.includes('uuid') ? null : r.uuid,
           lane: r.unmeasured.includes('wrapper') ? null : r.wrapper, child: r.child,
           precompact: r.route === null ? null : r.route.unreadable.includes('precompact') ? 'unread' : r.route.fields.precompact ?? null,
