@@ -18,6 +18,7 @@ import { toast, type StagedImage } from '@overlord/ui';
 import { CLIP_MAX_BYTES, CLIP_MAX_PER_MESSAGE, clipExtOf, isImageClip } from '../../../shared/api';
 import { CLIP_MIME } from '../../../shared/clipServe';
 import { api, apiErrorText, uploadErrorText } from '../lib/api';
+import { CLIP_LIMIT_MB_WORDS } from '../lib/refusalWords';
 
 /** PNGs under this size upload untouched — lossless screenshots stay lossless. */
 const SMALL_PNG_MAX = 1024 * 1024;
@@ -60,7 +61,7 @@ export const NEUTRAL_EXT = 'noext';
  *  so a file one byte over the limit never reads as the limit itself. */
 const mb = (bytes: number): string => `${(Math.ceil((bytes * 10) / (1024 * 1024)) / 10).toFixed(1)} MB`;
 
-const limitWords = `${String(CLIP_MAX_BYTES / (1024 * 1024))} MB per file is the limit`;
+const limitWords = `${CLIP_LIMIT_MB_WORDS} per file is the limit`;
 
 /** The one refusal that remains before an upload: the per-file limit, said
  *  with the file's name and its size. */

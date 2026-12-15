@@ -118,9 +118,37 @@ describe('F2: the retry of an over-limit fallback chip sends nothing', () => {
     expect(screen.getByTestId('error-photo.jfif')).toHaveTextContent(words);
 
     fireEvent.click(screen.getByText('retry photo.jfif'));
-    // Retry empties the chip's error while it uploads; it returns with the words.
-    await waitFor(() => expect(screen.getByTestId('error-photo.jfif')).toHaveTextContent(words));
-    expect(screen.getByTestId('state-photo.jfif')).toHaveTextContent('failed');
+    // Retry really ran the attempt again: it put the chip back to uploading
+    // with its error cleared (read before any microtask can settle it), and
+    // the refusal then came back as a second toast, not a leftover.
+    expect(screen.getByTestId('state-photo.jfif')).toHaveTextContent('uploading');
+    expect(screen.getByTestId('error-photo.jfif').textContent).toBe('');
+    await waitFor(() => expect(screen.getByTestId('state-photo.jfif')).toHaveTextContent('failed'));
+    expect(screen.getByTestId('error-photo.jfif')).toHaveTextContent(words);
+    expect(screen.getAllByRole('alert').filter((a) => a.textContent?.includes(words))).toHaveLength(2);
+    expect(upload).not.toHaveBeenCalled();
+    expect(downscale).toHaveBeenCalledTimes(1);
+  });
+
+  // F1 with F2: no usable extension, undecodable, and over the limit. Its
+  // chip carries the document name it would be given, is refused in the
+  // too-large words, and its Retry refuses again without a request.
+  it('an undecodable declared picture with no usable extension, over the limit, is refused and its Retry sends nothing', async () => {
+    undecodable();
+    const upload = vi.spyOn(api, 'upload').mockResolvedValue(CLIP);
+    const downscale = vi.fn().mockRejectedValue(new Error('not an image'));
+    const big = new File([new Uint8Array(20 * MB)], 'Makefile', { type: 'image/png' });
+    render(<><Harness files={[big]} downscale={downscale} /><ToastHost /></>);
+    fireEvent.click(screen.getByText('add'));
+    await waitFor(() => expect(screen.getByTestId('state-Makefile.noext')).toHaveTextContent('failed'));
+    const words = tooLargeText('Makefile.noext', 20 * MB);
+    expect(screen.getByTestId('error-Makefile.noext')).toHaveTextContent(words);
+    expect(upload).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByText('retry Makefile.noext'));
+    expect(screen.getByTestId('state-Makefile.noext')).toHaveTextContent('uploading');
+    await waitFor(() => expect(screen.getByTestId('state-Makefile.noext')).toHaveTextContent('failed'));
+    expect(screen.getByTestId('error-Makefile.noext')).toHaveTextContent(words);
     expect(upload).not.toHaveBeenCalled();
     expect(downscale).toHaveBeenCalledTimes(1);
   });
@@ -198,5 +226,15 @@ describe('the limit words derive from the one limit', () => {
     vi.doMock('../../shared/api', async (orig) => ({ ...(await orig<typeof import('../../shared/api')>()), CLIP_MAX_BYTES: 20 * MB }));
     const { uploadErrorText } = await import('../src/lib/refusalWords');
     expect(uploadErrorText('too-large')).toBe('That file is too large — 20 MB is the limit.');
+  });
+
+  // One owner of the megabyte words: the composer's own refusals say the very
+  // number the table does, from the same formatter.
+  it('the composer refusals follow the same constant', async () => {
+    vi.resetModules();
+    vi.doMock('../../shared/api', async (orig) => ({ ...(await orig<typeof import('../../shared/api')>()), CLIP_MAX_BYTES: 20 * MB }));
+    const hook = await import('../src/session/useAttachImage');
+    expect(hook.tooLargeText('x.zip', 30 * MB)).toBe('x.zip is 30.0 MB — 20 MB per file is the limit');
+    expect(hook.stillTooLargeText('x.png', 30 * MB)).toBe('x.png is still 30.0 MB after shrinking — 20 MB per file is the limit');
   });
 });
