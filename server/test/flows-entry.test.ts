@@ -4,7 +4,7 @@
 import { describe, expect, it } from 'vitest';
 import { FLOW_STEP_SUBJECT, type FlowBlock, type FlowDoc } from '../../shared/flows.js';
 import {
-  decideEntry, enteredSent, entryWriteOf, type FlowEntryFacts, type FlowEntryInput, type FlowEntryWorkRun,
+  decideEntry, enteredSent, engineAfterSettling, entryWriteOf, type FlowEntryFacts, type FlowEntryInput, type FlowEntryWorkRun,
 } from '../src/flows/entry.js';
 
 const PREFIXES = { worker: 'WORKER-PREFIX: ', reviewer: 'REVIEWER-PREFIX: ' };
@@ -206,6 +206,23 @@ describe('decideEntry: an approval gate is raised while Live (Kit wave 16, Decis
   });
   it('Live with a key and no work run: runId null', () => {
     expect(decideEntry(input('approve', { engine: live({ works: [] }) }))).toMatchObject({ entry: 'raise', item: { runId: null } });
+  });
+});
+
+// Review 6019 F1: the tick decides the next entry against the engine as it stands once the ticked item is settled.
+describe('engineAfterSettling: the facts without the item being ticked', () => {
+  it('drops the ticked item from the open gate items, so a self-arrow gate raises afresh instead of being held by it', () => {
+    const engine = live({ openGateItems: [{ blockId: 'approve', itemId: 7 }] });
+    expect(decideEntry(input('approve', { engine }))).toEqual({ entry: 'held', entered: 'held open-item 7' });
+    expect(decideEntry(input('approve', { engine: engineAfterSettling(engine, 7) }))).toMatchObject({ entry: 'raise' });
+  });
+  it('keeps every other open item, so a second item for the gate still holds it', () => {
+    const engine = live({ openGateItems: [{ blockId: 'approve', itemId: 7 }, { blockId: 'approve', itemId: 9 }] });
+    expect(engineAfterSettling(engine, 7)).toEqual(live({ openGateItems: [{ blockId: 'approve', itemId: 9 }] }));
+    expect(decideEntry(input('approve', { engine: engineAfterSettling(engine, 7) }))).toEqual({ entry: 'held', entered: 'held open-item 9' });
+  });
+  it('leaves Shadow as it is', () => {
+    expect(engineAfterSettling({ live: false }, 7)).toEqual({ live: false });
   });
 });
 

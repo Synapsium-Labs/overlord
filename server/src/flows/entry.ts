@@ -3,9 +3,10 @@
 // (`outcomeRoute.ts`, L4) reads the row's state and the programme's run facts, asks here, and hands the answer to the store's
 // one write (`flowsStore.ts#recordFlowEntry`), which records the row and, for a send, queues the mail in one transaction.
 //
-// PROTOCOL BLOCKS AND GATES ARE OBSERVATIONS (spec §5, §11): a `next` that is one is `observe <step>` or `measure <gate>`
-// whatever the row says, and nothing is sent. Only an instruction or skill block is entered, and only while the
-// `flows-engine` row is Live; in Shadow its entry is `shadow` and the run facts are not even read. The engine writes no run.
+// PROTOCOL BLOCKS AND MEASURED GATES ARE OBSERVATIONS (spec §5, §11): a `next` that is a protocol step or a PR-state or attested
+// gate is `observe <step>` or `measure <gate>` whatever the row says, and nothing is sent. Only an instruction or skill block (a
+// send) or, since Kit wave 16, an approval gate (a raise of the operator's item) is entered, and only while the `flows-engine`
+// row is Live; in Shadow its entry is `shadow` and the run facts are not even read. The engine writes no run.
 //
 // THE TARGET is the session the block's role names (Decision 1's table): the coordinator is the session that reported; a
 // worker is the session of the programme's current work run, while that run is active; a reviewer is the session of its one
@@ -107,6 +108,14 @@ export function shadowVerdictHolds(wouldSend: string): boolean {
 export function entersStep(doc: FlowDoc, next: string): boolean {
   const b = doc.blocks.find((x) => x.id === next);
   return b?.kind === 'instruction' || b?.kind === 'skill' || (b?.kind === 'gate' && b.gate?.kind === 'approval');
+}
+
+/** The engine's state as it stands once the operator's tick has settled the gate item `itemId` (D-9735, review 6019 F1): that
+ *  item no longer holds its gate (D-9713), so a gate whose outcome leads back to itself raises a fresh item. The tick door reads
+ *  the facts before its transaction, while the item is still open, and decides the next entry against these. Pure. */
+export function engineAfterSettling(engine: FlowEntryInput['engine'], itemId: number): FlowEntryInput['engine'] {
+  if (!engine.live) return engine;
+  return { live: true, facts: { ...engine.facts, openGateItems: engine.facts.openGateItems.filter((o) => o.itemId !== itemId) } };
 }
 
 const held = (why: string): FlowEntryDecision => ({ entry: 'held', entered: `held ${why}` });

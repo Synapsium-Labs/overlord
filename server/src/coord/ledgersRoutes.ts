@@ -39,7 +39,7 @@ import {
   type StoredSecret, type StoredSecretsAnswer, type WaitingView,
 } from '../../../shared/ledgers.js';
 import { GATE_ITEM_SETTLED_NOTE, decideGatePass, gateTickKey } from '../flows/gatePass.js';
-import { decideEntry, entryWriteOf } from '../flows/entry.js';
+import { decideEntry, engineAfterSettling, entryWriteOf } from '../flows/entry.js';
 import { readEngine } from '../flows/engineRead.js';
 import { wouldSendOf } from '../flows/outcome.js';
 import type { FlowEntryRow } from '../flows/flowsStore.js';
@@ -520,12 +520,14 @@ export function registerLedgerCoordinatorRoutes(app: FastifyInstance, deps: Ledg
       })
       : coord.moveItem(item.id, act, 'coordinator', act === 'return' ? { note } : {}, deps.now(), { programmeHasOpenRun: true });
     if (!res.ok) {
-      // A flow gate's item settles on the operator's tick (D-9735): its refusal says why, with the same word.
+      const verbed = act === 'return' ? 'returned' : act === 'confirm' ? 'confirmed' : 'withdrawn';
+      // A flow gate's item is the operator's to answer and settles on their answer (D-9735), so a confirm or return finds it
+      // not open whether it was already answered (done) or not yet (open). The detail says that, true of both (review 6019 A2).
       const gate = res.why === 'not-open' ? coord.flowGateOfItem(item.id) : null;
       if (gate !== null && gate.ok && gate.value !== null) {
-        return refuseRoute(reply, res.why, { detail: "an approval gate's item, settled by the operator's answer (D-9735)" });
+        return refuseRoute(reply, res.why, { detail: `item ${item.id} is an approval gate's: the operator answers it and it settles on their answer, so it cannot be ${verbed} from here (D-9735)` });
       }
-      return refuseRoute(reply, res.why, { detail: `item ${item.id} cannot be ${act === 'return' ? 'returned' : act === 'confirm' ? 'confirmed' : 'withdrawn'} from here` });
+      return refuseRoute(reply, res.why, { detail: `item ${item.id} cannot be ${verbed} from here` });
     }
     changed();
     return reply.code(200).send({ ok: true });
@@ -942,23 +944,27 @@ export function registerLedgerOperatorRoutes(app: FastifyInstance, deps: LedgerO
     // The engine's state by the one reader both doors share (`flows/engineRead.ts`), its words too: a programme not found is `conflict`.
     const eng = readEngine(coord, doc, pass.next, g.program);
     if (!eng.ok) return { kind: 'refuse', why: eng.refusal, detail: eng.detail };
+    // The facts were read while the ticked item is still open, but the tick settles it in its own transaction (below), so the entry
+    // is decided against the engine as it stands after the settle: a gate whose outcome leads back to itself raises a fresh item
+    // instead of being held by the very item being answered (review 6019 F1).
     // `hasKey: true`, so the decision is always one the store can write (`decideEntry`'s overload); `entryWriteOf` maps it.
-    const decided = decideEntry({ doc, next: pass.next, flowId: g.flowId, version: g.version, engine: eng.engine, reporter: coordinator, slug: g.program,
-      hasKey: true, prefixes: { worker: kickoffPrefixFor('work'), reviewer: kickoffPrefixFor('review') } });
+    const decided = decideEntry({ doc, next: pass.next, flowId: g.flowId, version: g.version, engine: engineAfterSettling(eng.engine, id), reporter: coordinator,
+      slug: g.program, hasKey: true, prefixes: { worker: kickoffPrefixFor('work'), reviewer: kickoffPrefixFor('review') } });
     const entry = entryWriteOf(decided);
     const row: FlowEntryRow = { program: g.program, flowId: g.flowId, version: g.version, blockId: g.blockId, outcome: pass.outcome, nextBlock: pass.next,
       wouldSend: wouldSendOf(doc, pass.next, { 'programme.slug': g.program }), byId: 'operator', at: now, evidence: null, clientKey: gateTickKey(id) };
     // A raise reached from a tick carries no push reach: the operator's deps hold no outbox, and the raised item reaches the console's list.
     return { kind: 'write', flow: () => {
+      // D-9735 (ruling R11): the operator's answer to an approval gate is final, so its item settles in the tick's own transaction,
+      // through the item move's one writer. It is never `checking` for a coordinator to confirm or return. The settle comes BEFORE
+      // the gate row: the entry is recorded (and, for a raise, checked for an item still waiting, D-9713) against the item as
+      // settled, so a flow that loops back to the gate, a self-arrow included, raises a fresh item (review 6019 F1). The tick's
+      // mail already tells the coordinator, so the settle sends none (`moveItemInTx` queues no mail).
+      const settled = coord.settleItemCheckedInTx(id, GATE_ITEM_SETTLED_NOTE, now);
+      if (!settled.ok) throw new Error(`item ${id} could not be settled after its gate passed (${settled.why})`);
       const w = coord.recordFlowEntryInTx(row, entry);
       // A key naming another report rolls the whole tick back (the throw), never a tick with no gate row.
       if (w.kind === 'conflict') throw new Error(w.detail);
-      // D-9735 (ruling R11): the operator's answer to an approval gate is final, so its item settles in the tick's own transaction,
-      // through the item move's one writer, after the gate row is recorded. It is never `checking` for a coordinator to confirm or
-      // return, and a flow that loops back to the gate raises a fresh item. The tick's mail already tells the coordinator, so the
-      // settle sends none (`moveItemInTx` queues no mail).
-      const settled = coord.settleItemCheckedInTx(id, GATE_ITEM_SETTLED_NOTE, now);
-      if (!settled.ok) throw new Error(`item ${id} could not be settled after its gate passed (${settled.why})`);
     } };
   };
 

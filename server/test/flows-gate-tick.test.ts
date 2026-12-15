@@ -25,6 +25,8 @@ const DOC: FlowDoc = {
     block('report', { prompt: 'Report on {{programme.slug}}.', outcomes: ['two', 'one'] }),
     gate('gate-two', ['approved', 'changes']),
     gate('gate-one', ['go']),
+    // A gate whose `again` outcome is an arrow back to itself (the validator lets a same-phase arrow through): review 6019 F1.
+    gate('gate-loop', ['again', 'go']),
     block('after', { prompt: 'Carry on with {{programme.slug}}.' }),
     block('verify', { kind: 'protocol', step: 'verify', outcomes: ['verified'] }),
     block('end', { kind: 'protocol', step: 'end', outcomes: [] }),
@@ -35,6 +37,8 @@ const DOC: FlowDoc = {
     { from: 'gate-two', outcome: 'approved', to: 'after' },
     { from: 'gate-two', outcome: 'changes', to: 'verify' },
     { from: 'gate-one', outcome: 'go', to: 'after' },
+    { from: 'gate-loop', outcome: 'again', to: 'gate-loop' },
+    { from: 'gate-loop', outcome: 'go', to: 'after' },
     { from: 'after', outcome: 'done', to: 'end' },
   ],
 };
@@ -205,13 +209,25 @@ describe('the operator\'s tick on an approval gate item (Kit wave 16, Decision 2
     expect(mail).toContain(`Re-measure before you confirm; return it with what you found if it does not hold. ccrc-api items confirm|return ${plain}`);
   });
 
-  it('a coordinator move on a gate item is refused not-open with the gate\'s own detail; an ordinary refusal keeps the generic one', async () => {
+  it('a coordinator move on a gate item is refused not-open with the gate\'s own detail, true whether the item was answered or not; an ordinary refusal keeps the generic one', async () => {
     const r = await rig(true);
     const id = raiseGate(r, 'gate-two');
+    // Review 6019 A2: a coordinator's confirm or return on a gate item that is still OPEN is refused too, and the detail must not
+    // say it was settled by an answer that has not come.
+    const stillOpen = raiseGate(r, 'gate-one');
+    for (const [verb, verbed] of [['return', 'returned'], ['confirm', 'confirmed']] as const) {
+      const res = await coordMove(r, stillOpen, verb);
+      expect(res.statusCode, `${verb} ${res.body}`).toBe(409);
+      const detail = res.json().detail as string;
+      expect(detail).toBe(`item ${stillOpen} is an approval gate's: the operator answers it and it settles on their answer, so it cannot be ${verbed} from here (D-9735)`);
+      expect(detail).not.toContain('settled by');
+    }
+    expect(r.coord.itemById(stillOpen)?.state).toBe('open');
     expect((await tick(r, id, { answer: 'approved' })).statusCode).toBe(200);
-    for (const verb of ['return', 'confirm'] as const) {
+    for (const [verb, verbed] of [['return', 'returned'], ['confirm', 'confirmed']] as const) {
       const res = await coordMove(r, id, verb);
-      expect(res.json()).toMatchObject({ error: 'not-open', detail: "an approval gate's item, settled by the operator's answer (D-9735)" });
+      expect(res.json()).toMatchObject({ error: 'not-open',
+        detail: `item ${id} is an approval gate's: the operator answers it and it settles on their answer, so it cannot be ${verbed} from here (D-9735)` });
     }
     const plain = r.coord.raiseItem({ program: 'prog-a', runId: null, raisedBy: 'lane-a', kind: 'do', title: 'Turn on the setting', why: 'Needed.',
       how: ['Open Settings'], options: null, neededBy: 'soon', soonLabel: null, secretSlot: null }, 10);
@@ -242,6 +258,42 @@ describe('the operator\'s tick on an approval gate item (Kit wave 16, Decision 2
     const facts = r.coord.flowEntryFacts('prog-a');
     if (!facts.ok || facts.value === null) throw new Error('the entry facts must read after a fresh raise');
     expect(facts.value.openGateItems.map((o) => o.itemId)).not.toContain(first);
+  });
+
+  // Review 6019 F1: the gate's own outcome is an arrow back to the SAME gate. The entry into the gate is decided as the tick
+  // settles the ticked item, so the flow is not left at the gate with no item to answer.
+  it('a gate whose chosen outcome leads back to itself raises exactly one fresh item and the tick row records it (F1)', async () => {
+    const r = await rig(true);
+    const first = raiseGate(r, 'gate-loop');
+    const res = await tick(r, first, { answer: 'again' });
+    expect(res.statusCode, res.body).toBe(200);
+    expect(r.coord.itemById(first)?.state).toBe('done');
+    const rows = r.coord.db.prepare(
+      "SELECT blockId, outcome, nextBlock, entry, byId, clientKey, gateItemId FROM flow_outcomes WHERE clientKey = ?").all(gateTickKey(first)) as
+      { blockId: string; outcome: string; nextBlock: string; entry: string; byId: string; clientKey: string; gateItemId: number | null }[];
+    expect(rows).toHaveLength(1);
+    const fresh = rows[0]!.gateItemId;
+    expect(fresh).not.toBeNull();
+    expect(fresh).not.toBe(first);
+    expect(rows[0]).toMatchObject({ blockId: 'gate-loop', outcome: 'again', nextBlock: 'gate-loop', byId: 'operator', entry: `raised approval item ${fresh}` });
+    // Exactly one item is open for the programme, and it is the fresh one, an approval item for this same gate.
+    const open = r.coord.db.prepare("SELECT id, state, kind FROM operator_items WHERE program = 'prog-a' AND state IN ('open', 'checking') ORDER BY id").all();
+    expect(open).toEqual([expect.objectContaining({ id: fresh, state: 'open', kind: 'decide' })]);
+    expect(r.coord.flowGateOfItem(fresh!)).toEqual({ ok: true, value: expect.objectContaining({ blockId: 'gate-loop', program: 'prog-a' }) });
+    expect(r.coord.flowEntryFacts('prog-a')).toMatchObject({ ok: true, value: { openGateItems: [{ blockId: 'gate-loop', itemId: fresh }] } });
+    // The fresh item is answerable: ticking it with the other outcome passes the gate on to the next step.
+    const next = await tick(r, fresh!, { answer: 'go' });
+    expect(next.statusCode, next.body).toBe(200);
+    expect(r.coord.itemById(fresh!)?.state).toBe('done');
+    expect(stepMail(r.coord)).toEqual([{ toId: 'lane-a', kind: 'status' }]);
+  });
+
+  it('a self-arrow gate in Shadow records the entry as shadow and raises nothing (F1)', async () => {
+    const r = await rig(false);
+    const first = raiseGate(r, 'gate-loop');
+    expect((await tick(r, first, { answer: 'again' })).statusCode).toBe(200);
+    expect(passRows(r.coord)).toEqual([expect.objectContaining({ blockId: 'gate-loop', outcome: 'again', nextBlock: 'gate-loop', entry: 'shadow' })]);
+    expect(r.coord.db.prepare("SELECT id FROM operator_items WHERE state IN ('open', 'checking')").all()).toEqual([]);
   });
 
   it('a gate-row conflict rolls the whole tick back: 503, the item still open, no gate row, no mail', async () => {
