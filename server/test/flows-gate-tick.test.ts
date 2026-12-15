@@ -190,6 +190,34 @@ describe('the operator\'s tick on an approval gate item (Kit wave 16, Decision 2
     expect(r.coord.itemById(id)?.state).toBe('done');
   });
 
+  it('the coordinator\'s tick mail for a gate item says it is settled, never "confirm or return"; an ordinary item\'s mail is unchanged', async () => {
+    const r = await rig(true);
+    const id = raiseGate(r, 'gate-two');
+    expect((await tick(r, id, { answer: 'approved' })).statusCode).toBe(200);
+    const body = (r.coord.db.prepare("SELECT body FROM mail WHERE fromId = 'operator'").get() as { body: string }).body;
+    expect(body).toContain(`The operator answered approval gate item ${id}: approved.`);
+    expect(body).toContain('final and the item is settled (D-9735); there is nothing to confirm or return');
+    expect(body).not.toMatch(/ccrc-api items confirm/);
+    const plain = r.coord.raiseItem({ program: 'prog-a', runId: null, raisedBy: 'lane-a', kind: 'do', title: 'Turn on the setting', why: 'Needed.',
+      how: ['Open Settings'], options: null, neededBy: 'soon', soonLabel: null, secretSlot: null }, 10);
+    expect((await tick(r, plain)).statusCode).toBe(200);
+    const mail = (r.coord.db.prepare("SELECT body FROM mail WHERE fromId = 'operator' ORDER BY id DESC").get() as { body: string }).body;
+    expect(mail).toContain(`Re-measure before you confirm; return it with what you found if it does not hold. ccrc-api items confirm|return ${plain}`);
+  });
+
+  it('a coordinator move on a gate item is refused not-open with the gate\'s own detail; an ordinary refusal keeps the generic one', async () => {
+    const r = await rig(true);
+    const id = raiseGate(r, 'gate-two');
+    expect((await tick(r, id, { answer: 'approved' })).statusCode).toBe(200);
+    for (const verb of ['return', 'confirm'] as const) {
+      const res = await coordMove(r, id, verb);
+      expect(res.json()).toMatchObject({ error: 'not-open', detail: "an approval gate's item, settled by the operator's answer (D-9735)" });
+    }
+    const plain = r.coord.raiseItem({ program: 'prog-a', runId: null, raisedBy: 'lane-a', kind: 'do', title: 'Turn on the setting', why: 'Needed.',
+      how: ['Open Settings'], options: null, neededBy: 'soon', soonLabel: null, secretSlot: null }, 10);
+    expect((await coordMove(r, plain, 'confirm')).json()).toMatchObject({ error: 'not-open', detail: `item ${plain} cannot be confirmed from here` });
+  });
+
   it('a second tick with another answer is refused by the item door (not-open), never 503, and writes nothing more', async () => {
     const r = await rig(true);
     const id = raiseGate(r, 'gate-two');

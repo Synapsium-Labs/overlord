@@ -519,7 +519,14 @@ export function registerLedgerCoordinatorRoutes(app: FastifyInstance, deps: Ledg
         return insertSystemMailTx(coord, null, { fromId: 'coordinator', toId: asker, runId: null, kind: 'status', subject: endedMail.subject, body: endedMail.body });
       })
       : coord.moveItem(item.id, act, 'coordinator', act === 'return' ? { note } : {}, deps.now(), { programmeHasOpenRun: true });
-    if (!res.ok) return refuseRoute(reply, res.why, { detail: `item ${item.id} cannot be ${act === 'return' ? 'returned' : act === 'confirm' ? 'confirmed' : 'withdrawn'} from here` });
+    if (!res.ok) {
+      // A flow gate's item settles on the operator's tick (D-9735): its refusal says why, with the same word.
+      const gate = res.why === 'not-open' ? coord.flowGateOfItem(item.id) : null;
+      if (gate !== null && gate.ok && gate.value !== null) {
+        return refuseRoute(reply, res.why, { detail: "an approval gate's item, settled by the operator's answer (D-9735)" });
+      }
+      return refuseRoute(reply, res.why, { detail: `item ${item.id} cannot be ${act === 'return' ? 'returned' : act === 'confirm' ? 'confirmed' : 'withdrawn'} from here` });
+    }
     changed();
     return reply.code(200).send({ ok: true });
   };
@@ -886,7 +893,9 @@ export function registerLedgerOperatorRoutes(app: FastifyInstance, deps: LedgerO
     if (row === null || isEnded(row.state)) return { ok: false, why: LEDGER_ROUTE_REFUSALS.programmeEnded, detail: PROGRAMME_ENDED_SENTENCE };
     const coordinator = row.coordinator;
     if (coordinator === null) return { ok: false, why: 'no-coordinator', detail: NO_COORDINATOR_SENTENCE };
-    const mail = tickMail(item, answer);
+    // An approval gate's item gets the gate form of the body (D-9735); an unreadable gate read is the pass's refusal to make (`gatePassOf`).
+    const gateRead = coord.flowGateOfItem(item.id);
+    const mail = tickMail(item, answer, gateRead.ok && gateRead.value !== null);
     if (!mail.ok) {
       return { ok: false, why: LEDGER_ROUTE_REFUSALS.tooLarge, detail: `the mail to the coordinator would be ${mail.bytes} bytes, past the ${mail.limit} byte cap` };
     }
