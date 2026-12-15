@@ -49,7 +49,8 @@ describe('the refusal before the call, as the machine reads it (wave 361)', () =
   it('a passing refusal fails as a ccd refusal does: a proven generation goes back to active with the hold-off', () => {
     const s = generationStep(toClearing(), refusedBeforeCallEvent(refusal({ step: 'facts', lasting: false })));
     expect(s.next).toMatchObject({ state: 'active', proven: true });
-    expect(s.actions).toEqual(['release-deliveries', 'set-hold-off']);
+    // Plan M2-3: a proven back() also owes the continue nudge (spec §10.4).
+    expect(s.actions).toEqual(['release-deliveries', 'set-hold-off', 'wake-if-work']);
     expect(s).toEqual(generationStep(toClearing(), { kind: 'host-failed', afterEnd: false }));
   });
 

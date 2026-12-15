@@ -11,7 +11,7 @@ import * as compact from '../src/continuity/compactOwner.js';
 import * as acts from '../src/continuity/renewalActs.js';
 import {
   answerCases, cardReadEventCases, compactCases, drainCases, feedCases, hibernatedReadingCases, holdsMailCases, overlordFirstCases,
-  permitCases, raiseActCases, settleActCases,
+  permitCases, raiseActCases, settleActCases, wakeOwedCases,
 } from './sim/renewalActSets.js';
 
 const run = (cases: Record<string, () => void | Promise<void>>): void => { for (const [name, fn] of Object.entries(cases)) it(name, fn); };
@@ -21,6 +21,7 @@ afterEach(() => removeTmpFixtures());
 describe('overlordFirst: the Overlord renews first, hard renewals included (C50, ruling F11)', () => run(overlordFirstCases(order)));
 describe('renewalPermit: the host, then the Overlord, then the soft answer', () => run(permitCases(feed)));
 describe('renewalFeed: the events a pass feeds, those stamped before the deadline first (m6)', () => run(feedCases(feed)));
+describe('wakeOwed: the continue nudge owed after a proof, a late proof, a failed walk or a manual compaction (plan M2-3)', () => run(wakeOwedCases(feed)));
 describe('renewAnswerEvent, renewOwed and actsOfStep: renew\'s answer, the owed try and a step\'s acts', () => run(answerCases(feed)));
 describe('renewalHoldsMail: deliveries held from draining to probing, the handover ask let through', () => run(holdsMailCases(feed)));
 describe('drainVerdict: the hold table, asked for a drain', () => run(drainCases(drain)));

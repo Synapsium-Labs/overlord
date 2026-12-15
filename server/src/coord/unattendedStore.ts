@@ -1,8 +1,9 @@
 // The unattended-step lane's record (coordinator unattended work design 2026-12-12 §6.4 to §6.6; plan
 // `2026-12-12-coordinator-unattended-work.md` Task U1-5): `coord_unattended_episodes` (Table 9, one row an episode),
 // `coord_unattended_programmes` (Table 9b, one row a subject programme) and `coord_unattended_step_words` (Table 9c, the history of
-// an episode's step-side word). This file is the ONE writer of all three and the reader of the facts the lane, the floor and the
-// count-readers ask of them; nothing else names the tables (`single-definition/writers-map.test.ts`).
+// an episode's step-side word), and since M2-3 `coord_start_scopes` (spec §13, the start scope record). This file is the ONE
+// writer of all four and the reader of the facts the lane, the floor, the count-readers and the wake ask of them; nothing else
+// names the tables (`single-definition/writers-map.test.ts`).
 //
 // Ring L3, context C5 (Coordination). Declared here, as `planStore.ts` does (D-9148): its only `node:sqlite` import is a type,
 // so `rings/ring.ts` would read its facts alone as L1 and an L1 file that loaded a value from it would pass the outward-edge
@@ -15,6 +16,7 @@ import type { DatabaseSync } from 'node:sqlite';
 import { tx } from './tx.js';
 import { UNMEASURED_START_REASONS, type StepSuspension, type UnattendedEnd } from '../../../shared/unattended.js';
 import type { DueRung, EpisodeKey, EpisodeRow, EpisodeStep, Readiness, UnattendedContext } from './unattended.js';
+import type { MoveScope, StartKind } from './moveScope.js';
 
 /** The word a pass over a plan with no current phase and a candidate left writes as the programme's `lastReading`, which is the
  *  start's unmeasured reason of the same name (one spelling, `shared/unattended.ts`). */
@@ -238,4 +240,35 @@ export function stepWordsAt(db: DatabaseSync, programs: readonly string[], at: n
      ORDER BY e.program, e.startedAt, e.ticketId`,
   ).all(at, ...programs, at, at) as unknown as { program: string; ticketId: number; stepWord: string | null }[];
   return rows.map((r) => ({ program: r.program, ticketId: r.ticketId, stepWord: r.stepWord as StepSuspension | null }));
+}
+
+// ── the start scope record (plan M2-3, spec §13) ─────────────────────────────────────────────────────────────────────────
+
+/** One row of `coord_start_scopes`: the steps one start of a coordinator in one bound programme begins with, keyed by
+ *  `moveScope.ts#startKeyOf`'s pair. `readyRead` names the ready list's unread word when only the episode half was stored;
+ *  `scopeReadAt` is when the ready half was read (a compaction row's is the pass's time, later than its line). */
+export interface StartScopeRow {
+  readonly session: string; readonly program: string; readonly startKind: StartKind; readonly at: number;
+  readonly scope: MoveScope; readonly readyRead: string | null; readonly scopeReadAt: number;
+}
+/** The one writer: idempotent on the key, so a second write of the same start keeps the first row. Answers whether it wrote. */
+export function noteStartScope(db: DatabaseSync, r: StartScopeRow): boolean {
+  return db.prepare('INSERT OR IGNORE INTO coord_start_scopes (session, program, startKind, at, tickets, noCurrentPhase, readyRead, scopeReadAt) '
+    + 'VALUES (?, ?, ?, ?, ?, ?, ?, ?)').run(r.session, r.program, r.startKind, r.at, JSON.stringify(r.scope.tickets),
+    r.scope.noCurrentPhase ? 1 : 0, r.readyRead, r.scopeReadAt).changes === 1;
+}
+/** The stored scope of one start, or null when none was stored (a start with no stored row counts no move). A row that does
+ *  not read throws, as every reader here does on a malformed row: the caller's catch counts it. */
+export function startScopeOf(db: DatabaseSync, session: string, program: string, startKind: StartKind, at: number): StartScopeRow | null {
+  const r = db.prepare('SELECT * FROM coord_start_scopes WHERE session = ? AND program = ? AND startKind = ? AND at = ?')
+    .get(session, program, startKind, at) as { tickets: string; noCurrentPhase: number; readyRead: string | null; scopeReadAt: number } | undefined;
+  if (r === undefined) return null;
+  const tickets: unknown = JSON.parse(r.tickets);
+  if (!Array.isArray(tickets) || !tickets.every((t) => Number.isSafeInteger(t))) throw new Error(`coord_start_scopes ${session}/${program}/${startKind}/${at}: tickets unreadable`);
+  return { session, program, startKind, at, scope: { tickets: tickets as number[], noCurrentPhase: r.noCurrentPhase === 1 }, readyRead: r.readyRead, scopeReadAt: r.scopeReadAt };
+}
+/** The compaction cursor: the time of the session's newest compaction row in the record, or null when it has none. */
+export function newestCompactionScopeAt(db: DatabaseSync, session: string): number | null {
+  const r = db.prepare("SELECT MAX(at) AS at FROM coord_start_scopes WHERE session = ? AND startKind = 'compaction'").get(session) as { at: number | null };
+  return r.at;
 }

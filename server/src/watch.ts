@@ -189,7 +189,8 @@ import type { ProvenancePair } from './coord/store.js';
 import { incarnationsOfSessions, withChildIds, withLastMoves, withVerdicts, withWorkerSeen } from './coord/runWire.js';
 import { createRunVerdicts, type RunVerdicts } from './coord/runVerdicts.js';
 import type { UnattendedJudged } from './coord/unattendedLane.js';
-import { unattendedBoundOf, unattendedCountOnlyStep, unattendedFillRow, unattendedStep } from './unattendedWiring.js';
+import { readyListFor, unattendedBoundOf, unattendedCountOnlyStep, unattendedFillRow, unattendedStep } from './unattendedWiring.js';
+import { verdictsReadOf } from './coord/workMap.js';
 import { producedPass } from './coord/producedLane.js';
 import { createWorkerSeen, workerSeenOf, type WorkerSeen, type WorkerSeenBoard } from './coord/workerSeen.js';
 import { runStuckPass } from './coord/runStuckPass.js';
@@ -3097,7 +3098,7 @@ export class FleetWatcher {
       // NEVER awaited, the same reasons: the OVERLAPS arm (Overlord §5.5, §5.6, W2), after the radar's dispatch: it records pairs, mails a bound Overlord once each.
       void this.sweepOverlaps(records, registryRead.switches[MAIL_DISABLED_MARKER]).catch(() => { /* one bad sweep must not kill the poll */ });
       // NEVER awaited, the same reasons: the GENERATIONS lane (Overlord §3.3.11, W1a), in shadow: it mints and records, and acts on no session.
-      void this.sweepGenerations(records, listedAt).catch(() => { /* one bad sweep must not kill the poll */ });
+      void this.sweepGenerations(records, listedAt, registryRead.names).catch(() => { /* one bad sweep must not kill the poll */ });
       // NEVER awaited, the same reasons: the LAUNCH-PROFILE lane (Overlord §3.6 H1, W1a), in shadow until its row is live.
       void this.sweepLaunchProfile(records).catch(() => { /* one bad sweep must not kill the poll */ });
       void this.sweepAdvisorCount(records).catch(() => { /* one bad sweep must not kill the poll */ });
@@ -6504,7 +6505,7 @@ export class FleetWatcher {
   /** The generations lane (Overlord §3.3.11, W1a): the fleet reads first, then one synchronous pass that mints, ends, walks
    *  and records through the store, then, only while `continuity` is live, the acts it planned (`renewalActsOf`); in shadow
    *  it acts on no session. The pass logs what it skipped, held and could not read (review 2003 F5). */
-  async sweepGenerations(records: readonly SessionRecord[], listedAt: number): Promise<void> {
+  async sweepGenerations(records: readonly SessionRecord[], listedAt: number, names?: readonly string[]): Promise<void> {
     const coord = this.deps.coord;
     if (!coord) return;
     await this.runLane('generations', () => this.headroomClearedOnThrow(async () => {
@@ -6535,6 +6536,12 @@ export class FleetWatcher {
         },
         release: () => this.nodeRelease(),
         drainOf: acts.drainOf, w1: w1.w1,
+        // M2-3: the compaction wake's transcript tail, the idle nudge's own memoized read; an unmeasured row reads `none`.
+        compactionTail: async (id) => {
+          const r = rec(id); const ident = r === undefined ? null : measuredIdentity(r);
+          const cfgDir = ident === null ? null : configDirFor(cfg, ident.wrapper);
+          return ident === null || !cfgDir ? { kind: 'none' } : this.idleNudgeTail(id, cfgDir, ident);
+        },
       }, this.generationsCompactions, this.deps.time.clock.wall());
       // D-9495: the registry row's current incarnation, for each session with a live generation that holds a programme binding:
       // the go-live rebind reads another row's conversations by it before it strands a binding. A read that throws is unmeasured.
@@ -6543,9 +6550,12 @@ export class FleetWatcher {
       const incarnations = new Map<string, IncarnationRead>(await Promise.all(bound.map(async (id) => [id,
         await registryIncarnationOf(io, cfg, id).catch((e: unknown): IncarnationRead => ({ kind: 'unmeasured', detail: String(e) }))] as const)));
       this.generationsProc ??= this.deps.time.entropy.uuid();
+      // M2-3: the stall lane's ready-list read (`readyListFor`), at the lane's time, for the start scope record and the wakes.
+      const readyListOf = names === undefined ? undefined : (_s: string, program: string, now: number) => readyListFor(coord,
+        { plan: this.deps.plan, verdicts: verdictsReadOf(this.runVerdicts.all()), paused: names.includes(COORDINATOR_PAUSE_MARKER) }, program, now);
       const pass = generationsPass({ coord, clock: this.deps.time.clock, entropy: this.deps.time.entropy, proc: this.generationsProc,
         log: (line) => console.warn(line), retried: this.generationsRetried, emptyTries: this.generationsEmptyTries,
-        renewalRefusals: this.generationsRenewalRefusals, latch: w1.latch,
+        renewalRefusals: this.generationsRenewalRefusals, readyListOf, latch: w1.latch,
         holdsSettled: this.generationsHoldsSettled }, {
         registry: records.map((r) => ({ id: r.id, uuid: r.unmeasured.includes('uuid') ? null : r.uuid,
           lane: r.unmeasured.includes('wrapper') ? null : r.wrapper, child: r.child,
@@ -6557,6 +6567,7 @@ export class FleetWatcher {
         canRenew: acts.canRenew,
         // The roster this server holds now (`reloadRoster` swaps it): an account's organization label, or null.
         orgOf: (account) => cfg.roster.byId.get(account)?.org ?? null, attempt,
+        ...(names === undefined ? {} : { names }),
       });
       // Wave 355: the console's renewal headroom, from the inputs this pass judged (`renewalInputsOf`), over the rows as the pass
       // left them, built as soon as the pass returns, before any act (review 5490 F2); the wave and probe readings take no part in

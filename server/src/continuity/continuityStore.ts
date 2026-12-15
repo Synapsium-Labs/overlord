@@ -1479,6 +1479,23 @@ export function checkpointBefore(db: DatabaseSync, identity: string, liveGenerat
   }
 }
 
+/** The outcome stored on the generation just before `liveGenerationId` in its identity's line (the one the live generation
+ *  replaced), found by place in the line as `handoverBefore` does, or null when there is none (a first mint). The start scope
+ *  record's key reads it (`moveScope.ts#startKeyOf`, call 5273's rule), never the live row's own outcome. A predecessor whose
+ *  outcome is NULL or a word this build does not know is a failed read, never null. */
+export function outcomeBefore(db: DatabaseSync, identity: string, liveGenerationId: number):
+  { ok: true; outcome: GenerationOutcome | null } | { ok: false; detail: string } {
+  try {
+    const row = stmt(db, 'SELECT id, outcome FROM continuity_generations WHERE identity = ? AND id < ? ORDER BY id DESC LIMIT 1')
+      .get(identity, liveGenerationId) as { id: unknown; outcome: unknown } | undefined;
+    if (row === undefined) return { ok: true, outcome: null };
+    if (!isGenerationOutcome(row.outcome)) return { ok: false, detail: `continuity_generations row ${String(row.id)}: outcome unreadable` };
+    return { ok: true, outcome: row.outcome };
+  } catch (e) {
+    return { ok: false, detail: `continuity_generations read failed: ${e instanceof Error ? e.message : String(e)}` };
+  }
+}
+
 /** One `SessionHost.renew` call the lane made for one try of one renewal of a generation. A renewal is an EPISODE, named by
  *  the wall time its generation entered `clearing` (set once on entry and kept while it retries there), because a
  *  generation that went back to `active` may renew again and its tries start at 1 again (slug renew-calls-keyed-by-episode).

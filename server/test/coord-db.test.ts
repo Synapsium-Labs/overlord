@@ -837,9 +837,10 @@ describe('coord.db: migration 4 — runs.dispatchStartedAt', () => {
     // and MIGRATIONS[171] (coord_plan_acts, the plan act record, coordinator unattended work M1-3),
     // and MIGRATIONS[172] (claude_builds rebuilt once more: the refused admin login's not-sent words, overlord wave 197),
     // and MIGRATIONS[173] (the unattended lane's three tables and the stall-unattended row, seeded shadow, coordinator unattended work U1-5),
-    // and MIGRATIONS[174] (flow_outcomes.gateItemId and its partial unique index, Kit wave 16).
-    expect(COORD_SCHEMA_VERSION).toBe(175);
-    expect(MIGRATIONS.length).toBe(175);
+    // and MIGRATIONS[174] (flow_outcomes.gateItemId and its partial unique index, Kit wave 16),
+    // and MIGRATIONS[175] (coord_start_scopes, the start scope record, coordinator unattended work M2-3).
+    expect(COORD_SCHEMA_VERSION).toBe(176);
+    expect(MIGRATIONS.length).toBe(176);
   });
 
   it('is ADDITIVE: every column migration 1 wrote is still on the table, unchanged', () => {
@@ -1075,8 +1076,9 @@ describe('coord.db: migration 11— runs.kind and runs.reviews (design 2026-09-1
     // and MIGRATIONS[170] (the temp-root cleanup stop's latch), and MIGRATIONS[171] (the plan act record),
     // and MIGRATIONS[172] (the refused admin login's not-sent words, overlord wave 197),
     // and MIGRATIONS[173] (the unattended lane's record and its row),
-    // and MIGRATIONS[174] (the gate item's link on flow_outcomes, Kit wave 16); the migration above is still entry 11.
-    expect(COORD_SCHEMA_VERSION).toBe(175);
+    // and MIGRATIONS[174] (the gate item's link on flow_outcomes, Kit wave 16), and MIGRATIONS[175] (the start scope
+    // record); the migration above is still entry 11.
+    expect(COORD_SCHEMA_VERSION).toBe(176);
     const row = db.prepare('SELECT kind, reviews FROM runs').get() as { kind: string; reviews: number | null };
     expect(row).toEqual({ kind: 'work', reviews: null });
     db.close();

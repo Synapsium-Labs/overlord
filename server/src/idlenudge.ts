@@ -79,7 +79,17 @@ export type CompactionTail =
     readonly turnAfter: boolean;
     /** A user entry (not the summary, not a harness `isMeta` row) follows the boundary — the operator, or a nudge. */
     readonly userAfter: boolean;
+    /** What each user entry `userAfter` counts is, in order: a `/compact` echo (its text opens with the command-name tag naming
+     *  `/compact`), a local command's output (its stdout tag), or any other. A measured fact only, which the idle nudge does
+     *  not read: the compaction wake decides from it which entries ccd's own `/compact` wrote (coordinator unattended work
+     *  M2-3, Step 0: both follow the boundary as user entries; `renewalFeed.ts#operatorTypedAfter`). */
+    readonly userEntries: readonly CompactionUserEntry[];
   };
+
+/** A user entry after a compaction boundary, by what its text opens with (`CompactionTail.userEntries`): the one vocabulary,
+ *  kinds only, never the entry's text. */
+export const COMPACTION_USER_ENTRIES = ['compact-echo', 'command-output', 'other'] as const;
+export type CompactionUserEntry = (typeof COMPACTION_USER_ENTRIES)[number];
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 const TURN_END_SUBTYPES: readonly string[] = ['stop_hook_summary', 'turn_duration'];
@@ -97,6 +107,16 @@ function absorbedPrompt(a: unknown): boolean {
   return isRecord(a) && a['type'] === 'queued_command';
 }
 
+/** What a user row's text opens with (`CompactionUserEntry`). */
+function userEntryOf(content: unknown): CompactionUserEntry {
+  const text = typeof content === 'string' ? content
+    : Array.isArray(content) && content.length > 0 && isRecord(content[0]) && typeof content[0]['text'] === 'string' ? content[0]['text'] : '';
+  const t = text.trimStart();
+  if (t.startsWith('<command-name>/compact</command-name>')) return 'compact-echo';
+  if (t.startsWith('<local-command-stdout>')) return 'command-output';
+  return 'other';
+}
+
 /**
  * Scan a transcript tail (JSONL, oldest first; a cut first line and any unparseable line are skipped) for its NEWEST
  * compaction boundary and the facts around it. Sidechain rows are skipped: a subagent's rows are not the main turn.
@@ -106,7 +126,7 @@ export function readCompactionTail(tail: string): CompactionTail {
   let stopSeen = false;
   let cur: {
     key: string; at: number | null; trigger: string | null; notice: boolean; finishedBefore: boolean;
-    turnAfter: boolean; userAfter: boolean;
+    turnAfter: boolean; userAfter: boolean; userEntries: CompactionUserEntry[];
   } | null = null;
   for (const line of tail.split('\n')) {
     if (line.trim() === '') continue;
@@ -123,7 +143,7 @@ export function readCompactionTail(tail: string): CompactionTail {
       cur = {
         key, at: Number.isFinite(ts) ? ts : null,
         trigger: typeof meta['trigger'] === 'string' ? meta['trigger'] : null,
-        notice: false, finishedBefore: endTurn && stopSeen, turnAfter: false, userAfter: false,
+        notice: false, finishedBefore: endTurn && stopSeen, turnAfter: false, userAfter: false, userEntries: [],
       };
       endTurn = false; stopSeen = false;
       continue;
@@ -148,12 +168,12 @@ export function readCompactionTail(tail: string): CompactionTail {
       if (r['isCompactSummary'] === true || r['isMeta'] === true) continue;
       const msg = isRecord(r['message']) ? r['message'] : {};
       if (toolResultsOnly(msg['content'])) { if (cur !== null) cur.turnAfter = true; }
-      else if (cur !== null) cur.userAfter = true;
+      else if (cur !== null) { cur.userAfter = true; cur.userEntries.push(userEntryOf(msg['content'])); }
       endTurn = false; stopSeen = false;
       continue;
     }
     if (type === 'attachment' && absorbedPrompt(r['attachment'])) {
-      if (cur !== null) cur.userAfter = true;
+      if (cur !== null) { cur.userAfter = true; cur.userEntries.push('other'); }
       endTurn = false; stopSeen = false;
     }
   }

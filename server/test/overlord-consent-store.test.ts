@@ -263,9 +263,11 @@ describe('applyConsentRestoreInTx (Task 16, D-9295)', () => {
 describe('the migrations from a database at the face-names version (review 4869 A9)', () => {
   it('a database at version 154 migrates through the consent tables to the newest, with every start-lane column', () => {
     const { dir, db } = openDb();
-    // Rewind to the face-names version, newest first. Undo 175's gate item link (Kit wave 16), then 174's three tables
-    // (coordinator unattended work U1-5; its `stall-unattended` row is an INSERT OR IGNORE and may stay), 172's plan act
-    // record (M1-3), then 171's stop latch (temp-root cleanup), then 170's stored checkpointed entry (overlord wave 358).
+    // Rewind to the face-names version, newest first. Undo 176's start scope record (M2-3), then 175's gate item link (Kit
+    // wave 16), then 174's three tables (coordinator unattended work U1-5; its `stall-unattended` row is an INSERT OR IGNORE
+    // and may stay), 172's plan act record (M1-3), then 171's stop latch (temp-root cleanup), then 170's stored checkpointed
+    // entry (overlord wave 358).
+    db.exec('DROP TABLE coord_start_scopes');
     db.exec('DROP INDEX flow_outcomes_gate_item; ALTER TABLE flow_outcomes DROP COLUMN gateItemId;');
     db.exec('DROP TABLE coord_unattended_episodes; DROP TABLE coord_unattended_programmes; DROP TABLE coord_unattended_step_words;');
     db.exec('DROP TABLE coord_plan_acts');
