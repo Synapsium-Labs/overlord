@@ -84,13 +84,10 @@ One entry, `flow_pin_moves`:
 - the index `flow_pin_moves_by_program` on `(program, id)`;
 - no UPDATE and no DELETE anywhere in the tree.
 
-Its slot is positional: **the slot after main's newest when it lands**. Main ended at 176 when this note was written. The order
-agreed with the other runs that write migrations is:
-1. desktop-polish run 6033 at 177;
-2. this wave at 178;
-3. the overlord U4-1 run at 179.
-
-Whoever lands later renumbers at its land-sync: its entry, its pins and the undo chains. The comment in `schema.ts` carries the
+Its slot is positional: **the slot after main's newest when it lands**. Several runs had a migration queued for the same
+slot while this wave was built, so its number is not fixed here. Whoever lands later renumbers at its land-sync: its
+entry, its count pins and the migration-rewind tests' undo chains. This wave's own test in `coord-db.test.ts` finds the
+entry by its DDL and pins no slot number. The comment in `schema.ts` carries the
 count command, `git show origin/main:server/src/coord/schema.ts | grep -c '^  // ── [0-9]*: user_version'`.
 
 ## 3. The tests
@@ -157,6 +154,10 @@ that copy was taken.
   - The owed held-repeat test pins existing behaviour.
   - M7's test pins existing behaviour, and one spy is not restored.
   - The shared `bad-request` sentence is keyed by code only; reading the detail prefix is the cure.
+  - The row's step-up echo is cleared only by Confirm, so it can show again after Cancel and reopening the preview.
+  - The page's "moved since" check uses a strict later-than, where the server's `ledBlockOf` gives a tie to the move.
+  - One mocked apply answer in `flows-screen.test.tsx` no longer has `FlowMoveAnswer`'s shape (it is untyped).
+  - Two adjacent comments in the move handler say the same thing about reading both documents first.
 
 ## 7. Where the move is not built
 

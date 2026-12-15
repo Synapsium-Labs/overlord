@@ -5730,7 +5730,7 @@ export const MIGRATIONS: readonly string[] = [
   // its flow and only goes forward, which the CHECK holds. ONE TABLE AND ONE INDEX: an older build opening a file at this
   // `user_version` takes `db.ts` rule 3 and never names the table, so it reads a moved programme at its first pin until the
   // box rolls forward; nothing is lost. The slot is POSITIONAL (main may be ahead): it is the next slot after main's newest
-  // when it lands; whoever lands later renumbers; RE-MEASURE before merge (it must print 176 before this entry is counted):
+  // when it lands; whoever lands later renumbers; RE-MEASURE before merge (it must print this entry's slot less one):
   //     git show origin/main:server/src/coord/schema.ts | grep -c '^  // ── [0-9]*: user_version'
   `
   CREATE TABLE flow_pin_moves (
