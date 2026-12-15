@@ -87,8 +87,10 @@ export const RENEWAL_ROWS: Readonly<Record<FleetRole, readonly RenewalTrigger[]>
   researcher: [],
   worker: [],
   reviewer: [],
+  // Coordinator unattended work C1-1 (spec 2026-12-12 §9.1, amending Table 3.3.11b; D-9614): a coordinator compacts first, so
+  // `two-compactions` (it would turn that path back into a renewal) and `compaction-refused` (it can no longer fire) are not its.
   coordinator: ['operator', 'hard-cap', 'not-local', 'resumed-long',
-    'two-compactions', 'new-install', 'probe-failed', 'compaction-refused', 'wave-boundary'],
+    'new-install', 'probe-failed', 'wave-boundary'],
   plain: [],
 };
 
