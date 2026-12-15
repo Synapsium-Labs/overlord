@@ -716,3 +716,83 @@ describe('the runs moved ride every later refusal', () => {
     expect(screen.getByText('Its runs were released first: run 7 — lifecycle wave 1/3.')).toBeInTheDocument();
   });
 });
+
+// D-9773: the coordinator of a programme that has not ended, with no open run, is refused `coordinator-of-programme`
+// naming the programme; the sheet asks what happens to it — Hand over, End programme or Keep it bound — one tap, then the
+// confirm sends the answer. Red with the refusal's branch removed: the sheet says "Couldn't archive" and offers nothing.
+describe('the programme question (D-9773): Hand over, End programme or Keep it bound', () => {
+  const HEIR = fleetSession({ id: 'demo-heir', name: 'heir', project: 'demo', workdir: '/w/demo/heir', workspace: 'heir',
+    role: 'coordinator' });
+  const bound = () => vi.fn().mockRejectedValueOnce(refusal({ error: 'coordinator-of-programme', programme: 'lifecycle' }))
+    .mockResolvedValueOnce(null) as unknown as Archive;
+  const ask = async (): Promise<void> => {
+    fireEvent.click(screen.getByRole('button', { name: 'Archive' }));
+    expect(await screen.findByText('It coordinates programme lifecycle. What happens to it?')).toBeInTheDocument();
+  };
+
+  it('asks the three answers, and nothing more is sent on the first tap', async () => {
+    const archive = bound();
+    const self = s({ role: 'coordinator' });
+    mount(self, { archive, sessions: [self, HEIR] });
+    await ask();
+    expect(buttons()).toEqual(['Hand over', 'End programme', 'Keep it bound', 'Cancel']);
+    fireEvent.click(screen.getByRole('button', { name: 'Keep it bound' }));
+    expect(archive).toHaveBeenCalledTimes(1);
+    expect(screen.getByText('Archive it and keep lifecycle bound to it?')).toBeInTheDocument();
+  });
+
+  it('Keep it bound sends `programme: "keep"`', async () => {
+    const archive = bound();
+    const { onClose } = mount(s(), { archive });
+    await ask();
+    fireEvent.click(screen.getByRole('button', { name: 'Keep it bound' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Keep it bound and archive' }));
+    await waitFor(() => expect(archive).toHaveBeenLastCalledWith('demo-amber', { programme: 'keep' }));
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
+  });
+
+  it('End programme sends `programme: "end"`', async () => {
+    const archive = bound();
+    mount(s(), { archive });
+    await ask();
+    fireEvent.click(screen.getByRole('button', { name: 'End programme' }));
+    expect(screen.getByText('End lifecycle and archive?')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'End programme and archive' }));
+    await waitFor(() => expect(archive).toHaveBeenLastCalledWith('demo-amber', { programme: 'end' }));
+  });
+
+  it('Hand over picks a live coordinator of the project and sends the heir', async () => {
+    const archive = bound();
+    const self = s({ role: 'coordinator' });
+    mount(self, { archive, sessions: [self, HEIR] });
+    await ask();
+    expect(screen.getByRole('button', { name: 'Hand over' })).toBeDisabled();
+    fireEvent.change(screen.getByRole('combobox', { name: 'Hand over to' }), { target: { value: 'demo-heir' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Hand over to heir' }));
+    expect(screen.getByText('Hand lifecycle to heir and archive?')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Hand over and archive' }));
+    await waitFor(() => expect(archive).toHaveBeenLastCalledWith('demo-amber', { runs: 'handover', heir: 'demo-heir' }));
+  });
+
+  it('a refused hand-over returns to the programme question with the reason', async () => {
+    const archive = vi.fn().mockRejectedValueOnce(refusal({ error: 'coordinator-of-programme', programme: 'lifecycle' }))
+      .mockRejectedValueOnce(refusal({ error: 'claims-not-moved', moved: [], notMoved: [], refusal: { kind: 'heir-not-live' } })) as unknown as Archive;
+    const self = s({ role: 'coordinator' });
+    mount(self, { archive, sessions: [self, HEIR] });
+    await ask();
+    fireEvent.change(screen.getByRole('combobox', { name: 'Hand over to' }), { target: { value: 'demo-heir' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Hand over to heir' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Hand over and archive' }));
+    expect(await screen.findByText(/that coordinator is not live/)).toBeInTheDocument();
+    expect(screen.getByText('It coordinates programme lifecycle. What happens to it?')).toBeInTheDocument();
+  });
+
+  it('a binding the server could not read: refused, nothing to answer, and Stop only is offered', async () => {
+    const archive = vi.fn().mockRejectedValueOnce(refusal({ error: 'coordinator-of-programme', programme: null, detail: 'x' })) as unknown as Archive;
+    mount(s(), { archive, onStopOnly: vi.fn() });
+    fireEvent.click(screen.getByRole('button', { name: 'Archive' }));
+    expect(await screen.findByText('It coordinates a programme that has not ended. This box could not read it, so it will not archive it.'))
+      .toBeInTheDocument();
+    expect(buttons()).toContain('Stop only');
+  });
+});

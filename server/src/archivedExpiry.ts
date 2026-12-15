@@ -381,7 +381,10 @@ export type ExpiryStoreRead =
   | { readonly ok: true; readonly openWorker: boolean; readonly openClaimant: boolean; readonly reviewing: boolean;
       /** A readable-marked CHILD only (spec §4 "What stays excluded"): has it EVER coordinated, over terminal runs too
        *  (`childReclaimHasCoordinated`)? `null` is a read that threw — doubt keeps. Absent: not asked (not a child). */
-      readonly coordinated?: boolean | null };
+      readonly coordinated?: boolean | null;
+      /** D-9773: the real programme that has not ended which this session is still the bound coordinator of
+       *  (`CoordStore#boundProgramme`). Absent: bound to none, or not asked (a row not yet past its instant). */
+      readonly boundProgramme?: string };
 
 export interface ArchivedExpiryInput {
   readonly sessionId: string;
@@ -403,6 +406,8 @@ export interface ArchivedExpiryInput {
 export type ArchivedExpirySkip =
   | 'not-a-workspace' | 'not-archived' | 'child' | 'identity-unmeasured' | 'store-unreadable' | 'open-run'
   | 'coordinating' | 'review-open' | 'expiry-unknown' | 'not-yet' | 'held'
+  /** D-9773: past its instant, but still the bound coordinator of a programme that has not ended: held, never expired. */
+  | 'programme-bound'
   /** A marked child, otherwise eligible, while `expire-child-live` is absent: the lane only records it (spec 2.7.4). */
   | 'child-shadow';
 
@@ -432,9 +437,12 @@ export function archivedExpiryVerdict(i: ArchivedExpiryInput): ArchivedExpiryVer
   if (i.child.kind === 'unreadable' || (i.child.kind === 'child' && i.childArm?.cap !== true)) return skip('child');
   if (!i.identityMeasured) return skip('identity-unmeasured');
   const kept = archivedExpiryStoreSkip(i.store);
-  if (kept !== null) return skip(kept);
+  if (kept !== null && kept !== 'programme-bound') return skip(kept);
   if (i.expiresAt === null) return skip('expiry-unknown');
   if (i.nowMs < i.expiresAt * 1000) return skip('not-yet');
+  // D-9773: after the instant, so the lane learns it as before and the hold (its log line and item) speaks only once the
+  // workspace would otherwise be expired.
+  if (kept === 'programme-bound') return skip(kept);
   if (i.held !== null) return skip('held');
   if (i.child.kind === 'child' && i.childArm?.live !== true) return skip('child-shadow');
   return { eligible: true };
@@ -442,7 +450,7 @@ export function archivedExpiryVerdict(i: ArchivedExpiryInput): ArchivedExpiryVer
 
 /** The store's conjuncts alone, in the verdict's order — the ONE reading of an `ExpiryStoreRead`, shared by the
  *  verdict (the lane's pass) and the executor (its re-read at the act), so the two can never weigh a run apart. */
-export type ArchivedExpiryStoreSkip = Extract<ArchivedExpirySkip, 'store-unreadable' | 'open-run' | 'coordinating' | 'review-open'>;
+export type ArchivedExpiryStoreSkip = Extract<ArchivedExpirySkip, 'store-unreadable' | 'open-run' | 'coordinating' | 'review-open' | 'programme-bound'>;
 
 export function archivedExpiryStoreSkip(store: ExpiryStoreRead): ArchivedExpiryStoreSkip | null {
   if (!store.ok) return 'store-unreadable';
@@ -450,7 +458,33 @@ export function archivedExpiryStoreSkip(store: ExpiryStoreRead): ArchivedExpiryS
   if (store.openClaimant) return 'coordinating';
   if (store.coordinated === true || store.coordinated === null) return 'coordinating';
   if (store.reviewing) return 'review-open';
+  if (store.boundProgramme !== undefined) return 'programme-bound';
   return null;
+}
+
+/** D-9773: the operator item the expiry lane raises for a programme whose coordinator's archive it holds — one per
+ *  programme and archive. Raised on the programme in the archived session's name by the server (`ccrc`), so its title is
+ *  its key (`boundHoldItemStands`). */
+export function boundHoldItemOf(slug: string, sessionId: string):
+  { readonly title: string; readonly why: string; readonly how: string[]; readonly soonLabel: string } {
+  return {
+    title: `Programme ${slug}'s coordinator ${sessionId} is archived: restore it, hand the programme over, or end it`,
+    why: `${sessionId} was archived while it was still the coordinator of ${slug}, which has not ended. Its archived workspace `
+      + 'is past its cleanup date, and it is kept until the programme has another coordinator or ends.',
+    how: [`Restore ${sessionId} if it should go on coordinating ${slug}.`,
+      `Or hand ${slug} over to a live coordinator on the programme's page, or end ${slug}; the archived workspace is then cleaned up.`],
+    soonLabel: 'archived coordinator',
+  };
+}
+
+/** D-9773: does an item for this hold already stand? The server's own item (`ccrc`) with this title that is still open, or
+ *  that was raised during this archive (`archivedAtS`, seconds): a closed one from an earlier archive of the same session
+ *  does not stop a new archive's item, and a dismissed one is never raised again for the same archive. */
+export function boundHoldItemStands(
+  items: readonly { readonly title: string; readonly state: string; readonly raisedAt: number; readonly origin: string | null }[],
+  title: string, archivedAtS: number,
+): boolean {
+  return items.some((i) => i.origin === 'ccrc' && i.title === title && (i.state === 'open' || i.raisedAt >= archivedAtS * 1000));
 }
 
 /** A REVIEW run naming this row as `sessionId`, whose reviewed run is not terminal, keeps it (spec §5.3, #166 R16).
@@ -560,6 +594,15 @@ export interface ArchivedExpiryEntry {
   /** Cleanup un-wedge R2: the rows its latest audit said hold it — set only by an audit that answered unmeasured with
    *  them (`archivedExpiryLearned`, and the act's own `audit-failed`), cleared by every other step. Absent: no read yet. */
   readonly heldBy?: HeldByRead;
+  /** D-9773: the programme whose hold of this archive was last told (logged, its item asked for); absent before. */
+  readonly boundTold?: string;
+}
+
+/** D-9773: the programme to tell about now — this pass held the row `programme-bound` and the entry has not told that
+ *  programme yet for this archive — or null. The lane logs once and asks for the item (`boundHoldItemStands`) then. */
+export function boundHoldToTell(entry: ArchivedExpiryEntry, v: ArchivedExpiryVerdict, store: ExpiryStoreRead): string | null {
+  if (v.eligible || v.why !== 'programme-bound' || !store.ok || store.boundProgramme === undefined) return null;
+  return entry.boundTold === store.boundProgramme ? null : store.boundProgramme;
 }
 
 /** One attention entry's facts before it is worded. */
@@ -746,7 +789,7 @@ const EXPIRY_OUTCOME_KINDS: Readonly<Record<ArchivedExpiryOutcome['kind'], true>
 };
 const EXPIRY_DEFER_WHYS: Readonly<Record<ArchivedExpiryDeferWhy, true>> = {
   unsupported: true, 'paused-at-server': true, 'store-unreadable': true, 'open-run': true, coordinating: true,
-  'review-open': true, presence: true, 'state-changed': true,
+  'review-open': true, presence: true, 'state-changed': true, 'programme-bound': true,
 };
 const EXPIRE_BOX_WORDS: Readonly<Record<ExpireBoxWord, true>> = { 'flock-unavailable': true, [CCD_LOCK_UNOPENABLE]: true };
 

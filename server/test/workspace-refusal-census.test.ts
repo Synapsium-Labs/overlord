@@ -49,6 +49,7 @@ export const WORKSPACE_REFUSAL_CENSUS: readonly CensusEdge[] = [
   e('archive', 'live|stopped', 'worktree-gone', 'server', 'a workspace whose worktree the box proved gone'),
   e('archive', 'live', 'run-open', 'server', 'the session is the worker of a non-terminal run and `force` was not given'),
   e('archive', 'live', 'coordinator-has-open-runs', 'server', 'the session claims a non-terminal run and neither `programme:end` nor a claims choice (`runs`, D-8199) was given, or the store is unreadable'),
+  e('archive', 'live|stopped', 'coordinator-of-programme', 'server', 'D-9773: the session is the bound coordinator of a programme that has not ended, and neither `programme:end`, `programme:keep` nor a claims choice (`runs`) was given, or the binding could not be read'),
   e('archive', 'live', 'claims-not-moved', 'server', 'D-8199: the release or hand-over of the runs the session claims was refused or threw part-way, so nothing is stopped or archived'),
   e('archive', 'live', 'programme-partly-ended', 'server', 'ending the programme was refused or threw part-way, so nothing is stopped or archived'),
   e('archive', 'live|stopped', 'manifest-unbuildable', 'server', 'ccd could not build the archive manifest (ccd refuses; the door reads its answer, ccdArchiveRefusal)'),
@@ -174,8 +175,8 @@ describe('workspace refusal census (ARCH-41, #776): today’s client-read refusa
   it('pins the per-verb edge counts exactly (a verb gaining or losing a refusal is a decision, not drift)', () => {
     const counts: Record<string, number> = {};
     for (const x of WORKSPACE_REFUSAL_CENSUS) counts[x.verb] = (counts[x.verb] ?? 0) + 1;
-    expect(counts).toEqual({ archive: 8, restore: 4, forget: 7, reap: 43, expire: 20, reclaim: 16, collect: 11 });
-    expect(WORKSPACE_REFUSAL_CENSUS.length).toBe(109);
+    expect(counts).toEqual({ archive: 9, restore: 4, forget: 7, reap: 43, expire: 20, reclaim: 16, collect: 11 });
+    expect(WORKSPACE_REFUSAL_CENSUS.length).toBe(110);
   });
 
   it('every edge’s code is read by a client: an archive wire word, a SENTENCES key or an LC_REFUSAL_WORD key', () => {
@@ -341,11 +342,11 @@ describe('WORKSPACE_TRANSITIONS answers the census (ARCH-41, #776)', () => {
     const flags = { force: false, interrupt: false, programmeEnd: false };
     const idle = { ok: true as const, siblings: [] };
     const open = { ok: true as const, siblings: [{ id: 1 } as never] };
-    const port = (o: { worker?: typeof idle; claimant?: typeof idle; abandonRefusal?: () => never }) => ({
+    const port = (o: { worker?: typeof idle; claimant?: typeof idle; abandonRefusal?: () => never; bound?: string }) => ({
       bindingsOf: () => ({ worker: () => o.worker ?? idle, claimant: () => o.claimant ?? idle }),
       abandonRefusal: o.abandonRefusal ?? (() => null), abandon: async () => ({ ok: true }) as never,
       moveClaims: async () => { throw new Error('moveClaims is not part of this census'); },
-      boundProgramme: () => null, endProgramme: () => undefined });
+      boundProgramme: () => o.bound ?? null, endProgramme: () => undefined });
     const decided = [
       await decideArchive(null, 's', flags, m({ turn: 'unmeasured' })),
       await decideArchive(null, 's', flags, m({ turn: 'busy' })),
@@ -353,9 +354,10 @@ describe('WORKSPACE_TRANSITIONS answers the census (ARCH-41, #776)', () => {
       await decideArchive(port({ worker: open }), 's', flags, m({})),
       await decideArchive(port({ claimant: open }), 's', flags, m({})),
       await decideArchive(port({ claimant: open, abandonRefusal: () => ({ ok: false, kind: 'x' }) as never }), 's', { ...flags, programmeEnd: true }, m({})),
+      await decideArchive(port({ bound: 'p' }), 's', flags, m({})),
     ];
     expect(decided.map((d) => !d.ok && d.reply.body.error)).toEqual(
-      ['status-unknown', 'session-busy', 'worktree-gone', 'run-open', 'coordinator-has-open-runs', 'programme-partly-ended']);
+      ['status-unknown', 'session-busy', 'worktree-gone', 'run-open', 'coordinator-has-open-runs', 'programme-partly-ended', 'coordinator-of-programme']);
     for (const d of decided) if (!d.ok) expect(d.reply.status, String(d.reply.body.error)).toBe(REFUSAL_STATUS[d.reply.body.error as keyof typeof REFUSAL_STATUS]);
     for (const v of ['busy', 'unmeasured'] as const) {
       const r = refusedAtStop(v, []);

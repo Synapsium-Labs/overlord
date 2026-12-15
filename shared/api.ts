@@ -11568,7 +11568,8 @@ export const ARCHIVE_REFUSALS = {
   worktreeGone: 'worktree-gone',
   statusUnknown: 'status-unknown',
   manifestUnbuildable: 'manifest-unbuildable',
-  claimsNotMoved: 'claims-not-moved',
+  // D-9773: the session is the bound coordinator of a programme that has not ended, and the body made no choice for it.
+  claimsNotMoved: 'claims-not-moved', coordinatorOfProgramme: 'coordinator-of-programme',
 } as const;
 export type ArchiveRefusal = (typeof ARCHIVE_REFUSALS)[keyof typeof ARCHIVE_REFUSALS];
 
@@ -11587,12 +11588,15 @@ export const ARCHIVE_STOP_ONLY: readonly ArchiveRefusal[] = [
 
 /** `POST /api/sessions/:id/archive`'s body (spec §5.2). Each consent is a SECOND tap, sent only after the operator read
  *  the refusal it answers: `force` answers `run-open`, `interrupt` answers `session-busy` and `programme: 'end'`
- *  answers `coordinator-has-open-runs`. Absent means not given. The PWA builds it (`api.archive`) and the server reads
- *  it by these keys (`archiveFlags`), so a renamed consent is a compile error on both sides. */
+ *  answers `coordinator-has-open-runs`. D-9773: `coordinator-of-programme` is answered by `programme: 'end'`, a claims
+ *  hand-over or release (which moves the binding), or `programme: 'keep'` — archive it and leave the programme bound to
+ *  it, knowingly; the expiry lane then holds its workspace while the programme lasts. Absent means not given. The PWA
+ *  builds it (`api.archive`) and the server reads it by these keys (`archiveFlags`), so a renamed consent is a compile
+ *  error on both sides. */
 export interface ArchiveBody extends ClaimsChoiceBody {
   readonly force?: true;
   readonly interrupt?: true;
-  readonly programme?: 'end';
+  readonly programme?: 'end' | 'keep';
 }
 
 /**

@@ -293,12 +293,12 @@ import { ChildStaleArm, childReclaimReviewedRun, readStaleHoldAt, readStaleHoldB
 import { routeReviewReleases, type ReviewReleaseSighting } from './coord/reviewRelease.js';
 import { CHILD_BIRTH_SKEW_MS } from './coord/childSpent.js';
 import {
-  CHILD_SHADOW_OUTCOME, EXPIRE_AUDITS_PER_PASS, EXPIRE_CHILD_LIVE_MARKER, archivedExpiryDue, archivedExpiryEntryFor, archivedExpiryLearned, archivedExpiryNextEntry,
+  CHILD_SHADOW_OUTCOME, EXPIRE_AUDITS_PER_PASS, EXPIRE_CHILD_LIVE_MARKER, archivedExpiryDue, boundHoldToTell, archivedExpiryEntryFor, archivedExpiryLearned, archivedExpiryNextEntry,
   archivedExpiryOutcomeKey, archivedExpirySighted, archivedExpiryVerdict, expiryAttention, expiryReportStands,
   rankArchivedHeld, type ArchivedExpiryEntry, type ArchivedExpiryVerdict,
   type ExpiryStoreRead,
 } from './archivedExpiry.js';
-import { childEverCoordinated, expireArchived, expireLaneLive, expiryReviewing, learnExpiry, recordExpireFeed } from './coord/expireArchived.js';
+import { boundProgrammeOf, childEverCoordinated, expireArchived, expireLaneLive, expiryReviewing, learnExpiry, recordExpireFeed, tellBoundHold } from './coord/expireArchived.js';
 import { retireExecutor } from './retireExecutor.js';
 import {
   DEAD_COORDINATOR_AFTER_MS, deadAnchorNext, deadCoordinatorNewEpisode, deadCoordinatorAttention, deadCoordinatorBreaker,
@@ -6219,6 +6219,9 @@ export class FleetWatcher {
       });
       entry = archivedExpirySighted(entry, v, r.held, now);
       entry = this.recordChildShadow(coord, r, v, entry, expireLaneLive(names));
+      // D-9773: a coordinator archived while its programme lasts is held, told once per archive (a log line, one item).
+      const tell = boundHoldToTell(entry, v, read);
+      if (tell !== null && tellBoundHold(coord, r.id, r.archivedAt!, tell, now)) entry = { ...entry, boundTold: tell };
       this.archivedExpiryState.set(r.id, entry);
       if (!v.eligible && v.why === 'expiry-unknown' && now >= entry.nextAskAt) learn.push(r.id);
       if (archivedExpiryDue(entry, now)) due.push(r.id);
@@ -6291,7 +6294,9 @@ export class FleetWatcher {
     if (!past || openWorker || openClaimant) return { ok: true, openWorker, openClaimant, reviewing: false };
     const review = expiryReviewing(coord, id);
     if (!review.ok) return review;
-    return { ok: true, openWorker, openClaimant, reviewing: review.reviewing,
+    let bound: ReturnType<typeof boundProgrammeOf>;
+    try { bound = boundProgrammeOf(coord, id); } catch (err) { return { ok: false, detail: err instanceof Error ? err.message : String(err) }; }
+    return { ok: true, openWorker, openClaimant, reviewing: review.reviewing, ...bound,
       ...(child === null ? {} : { coordinated: childEverCoordinated(coord, id, childReclaimRowUuid(child)) }) };
   }
 

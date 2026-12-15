@@ -5865,6 +5865,10 @@ export class CoordStore {
   programmeLifecycleRow(slug: string): lifecycle.ProgrammeLifecycleRow | null { return lifecycle.programmeRowOf(this.db, slug); }
   activeBoundProgrammesOf(): lifecycle.ActiveBoundProgramme[] { return lifecycle.activeBoundProgrammesOf(this.db); }
   programmeOf(session: string, uuid: string | null): { slug: string; placeholder: string | null } | null { return lifecycle.programmeOf(this.db, session, uuid); }
+  /** D-9773: the real programme that has not ended which `session` is the bound coordinator of, in any incarnation, or null:
+   *  `programmeOf`'s row, its unfiled placeholder read as none. The one reading the archive door (`decideArchive`'s
+   *  `coordinator-of-programme`) and the expiry lane's hold (`programme-bound`) ask. */
+  boundProgramme(session: string): string | null { const own = this.programmeOf(session, null); return own !== null && own.placeholder === null ? own.slug : null; }
   /** One stored-decision edge through `decideInTx`, in its own transaction (a door that holds none). */
   /** One stored-decision edge through `decideInTx`, in its own transaction (a door that holds none). `onReleased` (W2) runs
    *  inside it with the coordinator an end released, so its mail is queued with the end or not at all. */

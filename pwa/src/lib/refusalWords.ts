@@ -274,6 +274,8 @@ export const ARCHIVE_REFUSAL_TEXT: Readonly<Record<ArchiveRefusal, string>> = {
   [ARCHIVE_REFUSALS.manifestUnbuildable]: 'It cannot be described truthfully for the archive record. Nothing was touched.',
   // D-8199: a release or hand-over of its runs was refused; the sheet names which runs and why.
   [ARCHIVE_REFUSALS.claimsNotMoved]: 'Its runs could not be moved. Nothing was stopped or archived.',
+  // D-9773: the bound coordinator of a programme that has not ended; the sheet asks what happens to the programme.
+  [ARCHIVE_REFUSALS.coordinatorOfProgramme]: 'It coordinates a programme that has not ended.',
 };
 
 /**
