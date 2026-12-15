@@ -162,6 +162,11 @@ The body names:
 The row records the mail id in `noticeMailId`; a programme with no bound coordinator records none, and the answer says
 `notice: null`.
 
+**Ruled 2026-12-15 (coordinator, mail 63222, A):** the notice says where the programme now stands and nothing else. It
+carries no step prompt, in Shadow or Live; the next block's prompt arrives by the normal entry rules when that block is
+entered. A test reds if the mail is written outside the move's transaction: a failed move row leaves no mail, and a
+failed mail leaves no move row.
+
 Why a notice: the coordinator reports outcomes by block id. Without one, its next report on a block that N removed is
 refused, and nobody tells it where it continues; the operator's pick would reach no one.
 
@@ -182,8 +187,8 @@ gains `moves?: FlowMoveView[]`, oldest first, so its first pin is `moves[0].from
 page offers "Move to v<newest>" on a row whose `version` is older than the flow's newest published version.
 
 The programme screen (`pwa/src/screens/ProgrammeCard.tsx`) shows no flow today, and its read (`usePrograms`) carries no
-pin, so this plan adds nothing there. A flow line on the card would need a field on the programmes read; this plan leaves
-that for the coordinator's ruling.
+pin, so this plan adds nothing there. **Ruled 2026-12-15 (mail 63222, B):** the Flows page only this wave, with no new
+field on the programmes read and no card line. The task note names the card's flow line as a follow-up.
 
 ## Review Focus
 
@@ -247,7 +252,8 @@ that for the coordinator's ruling.
   - the write refuses `superseded` when the current pin is not `fromVersion`;
   - it answers `held` when the programme has an open gate item, and writes nothing in either case;
   - a notice queues one mail and records its id;
-  - a throw in the mail insert leaves no row;
+  - a throw in the mail insert leaves no move row, and a move row the CHECK refuses leaves no mail (ruling A: red if the
+    notice is written outside the move's transaction);
   - the CHECK refuses `toVersion <= fromVersion`;
   - a guard case scans `server/src` for SQL naming `flowVersion` and allows only `flowsStore.ts`, `flowPinSql.ts`,
     `schema.ts` and the row creator (`programmeLifecycleStore.ts`).
@@ -395,6 +401,7 @@ The fixes:
   Test: a tick that raises a fresh item records a bound push row.
 - **A4:** when the start pass's record refuses, its `acted` answer carries the writer's detail
   (`{ act: 'none', why: 'not-recorded', detail }`), so a reader of the pass sees why. The `unreadable` case is pinned.
+  Ruled right (mail 63222, D); the test asserts the detail's text, so it reds under a mutant that drops it.
 - **M5 (code):** the `outcomeRoute.ts` comment no longer says the facts are read once (the entry re-reads them after the
   await). `prGateRead.ts`'s `found` with no PR names only a main checkout as standing, and drops "or has not opened one": a
   workspace with no PR reads as phase `unchecked` (`fleet.ts#sessionPrOf`), which is a `measured` answer, never `standing`.
@@ -409,20 +416,17 @@ The fixes:
   `conflict`), `pwa/src/ledgers/ItemView.tsx` (M5: the "or write their own" comment), `pwa/src/flows/FlowsScreen.tsx` and
   `flowWords.ts` (M2's console half: a `lastOutcome` with `by: 'operator'` reads "You answered <gate> → <outcome>", never
   "Last reported"; absent `by` reads as before), and their tests
-- `docs/superpowers/plans/2026-12-14-kit-flows-w4b-gates.md` (M5), which must name:
-  - `decideOutcome`'s signature with `prRunId`;
-  - the key as `#gate-item-<id>`;
-  - `tickWithMail`'s `flow?: (item: ItemRow) => void`;
-  - the D-number range: D-9709 to D-9714, D-9735 and D-9740.
-- `docs/superpowers/programs/kit/flows-w4b.md` (M5): "In short" states the `standing` answer's 409 beside the 503.
 - Create: `docs/superpowers/programs/kit/flows-move-vn.md`, the task note: what changed, the migration, the tests,
-  D-9751 to D-9755, the rollback reading, and the programme screen question.
+  D-9751 to D-9755, the rollback reading, and the programme card's flow line as a follow-up (ruling B). It also lists
+  each M5 correction to wave 16's documents (file, line, what it should say), which the coordinator folds into its ledger
+  pull request (**ruled 2026-12-15, mail 63222, C:** this branch edits neither
+  `docs/superpowers/plans/2026-12-14-kit-flows-w4b-gates.md` nor `docs/superpowers/programs/kit/flows-w4b.md`):
+  - the plan: `decideOutcome`'s signature with `prRunId`; the key as `#gate-item-<id>`; `tickWithMail`'s
+    `flow?: (item: ItemRow) => void`; the D-number range D-9709 to D-9714, D-9735 and D-9740;
+  - the note: "In short" states the `standing` answer's 409 beside the 503.
 
-- [ ] Steps: red, implement, green, `cd pwa && ccrc test -- npx tsc --noEmit`. The commit that edits wave 16's plan and
-  note is the branch's **head** commit and carries `Ledger-Edit: wave 16 review 6027 M5 corrections`, with no blank line
-  before the `Co-Authored-By` line, so the ledger guard reads it as a trailer. Any later commit that becomes the head (a
-  review fix, a merge) carries the same trailer again. Commit
-  `docs(flows): wave 17 task note; wave 16's plan and note corrected (Kit wave 17)`.
+- [ ] Steps: red, implement, green, `cd pwa && ccrc test -- npx tsc --noEmit`. No commit carries a `Ledger-Edit` trailer.
+  Commit `docs(flows): wave 17 task note (Kit wave 17)`.
 
 ## Claims and peers
 
