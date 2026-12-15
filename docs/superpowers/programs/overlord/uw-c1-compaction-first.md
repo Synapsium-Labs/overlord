@@ -126,6 +126,13 @@ file restored from the copy and checked with `cmp`. None was committed.
 - **`headroom-and-lane-cases-move-to-the-overlord`:** `renewal-headroom.test.ts` and `continuity-generations-lane.test.ts`
   pinned `two-compactions` and `compaction-refused` on a coordinator. Those cases now run on the Overlord (in the lane,
   a generation whose role reads `overlord`), and a coordinator twin pins that two compactions fire nothing.
+- **`generation-day-waves-end-more-often`:** the first fast run was red on one case. The generation day's budget mutant
+  (`generation-day.test.ts`, the G2 case) found no red in the 200 CI seeds and timed out after 300 s. The day's coordinator
+  drew its live soft renewals from `two-compactions`, which it no longer has. Putting the two rows back made the case pass
+  in 235 s; without them it timed out in 351 s. So the day's world now ends a wave about once in fifty minutes (chance 0.01
+  a beat, from 0.003), and the coordinator's soft renewals come from the wave boundary. Measured on this branch: the
+  mutant is red by seed 8 (33 s), every other mutation and control case passes, and all 200 seeds hold G1 to G12 (in
+  three runs, so CI measures the pooled edge check).
 
 ## Waves left for unattended work after this one
 
