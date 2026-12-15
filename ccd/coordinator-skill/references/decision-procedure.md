@@ -31,6 +31,14 @@ operator's note. The note is optional: when the operator wrote one, it is in the
 `answer`; when they wrote none, the mail says so. If you need a note (who did a step, and when), ask for it in the
 item's steps; a tick that came without it goes back with what is missing.
 
+The item door refuses an ask the operator does not need (D-9769), with a word and a one-line remedy:
+`decide-needs-recommendation` (a `decide` item without `recommended` and `recommendedWhy`); `o3-needs-done-when` (an O3
+item whose `doneWhenLine` does not name a line of the pinned goals, by its number in `doneWhen` or by a quote of at least
+16 characters; a technical amendment that changes no goal or done-when line is a `big` call instead); `nothing-needed-yet`
+(an item that says no action is needed, "FYI" and the like; never O1, O2 or O4); and `duplicate-item` (the same title as
+an open item, or one withdrawn in the last 24 hours, named by `id`; withdraw the old one if the new one replaces it).
+Before raising, search your recorded calls and the operator's rulings, and raise one item per design, not one per part.
+
 When the operator's step is to set a Shadow lanes row live or back to shadow, raise a switch item rather than a `do`
 item whose steps send them to Settings: a `do` item with `"laneArm": {"lane": "<row>", "target": "live"}` (or
 `"shadow"`). The operator's one tap on it, Set live or Set to shadow, performs the switch through the Shadow lanes
