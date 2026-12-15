@@ -71,6 +71,9 @@ D-9689, D-9690 and D-9691 were issued to this wave.
   placeholder key with the key spelt out, not as `HELD`, so a token-shaped id the live document holds, with an object
   value changed under it, is refused `secret-shape`. No writable object entry sits under a placeholder in S2; the first
   wave that registers one should scan it as `HELD`.
+- **A mark whose reader recovered (review 6005's F7 (2), a known limit).** An export holding a `{"unreadable":true}`
+  mark, pasted after that value's reader recovered, answers `bad-document` (`bad-value`) at the next Check, not `stale`:
+  the mark is accepted only where the live value is the same mark. The person re-exports.
 - **Apply after the step-up is a second tap.** The editor runs Apply through `useStepUp(...).runAct`, as the Flows and
   Docs settings pages do: a `step-up-required` refusal shows the step once, and the person taps Apply again, because
   that hook retries nothing by rule. Paste runs Check on the pasted text (spec Table 6).
@@ -115,7 +118,7 @@ amended. Each mutant below was made by hand in the tree, run, seen red, and reve
 | F4 | `3a3299a183` | `settings-planner` "an unreadable live value is unmeasured" (a changes body and a paste, `retiring.automation.rollIdle`) | the unmeasured branch removed: both red |
 | F5 | `91d032966e` | `late-census` "one reader of 'null means the entry's default'" (a CONTROL, no second spelling in the lane, the six callers, and the roll idle entry's default equal to `SWITCHES['roll-idle-targets'].default`) | `decideRollWrite` re-deriving `from === null ? SWITCHES[ROLL_IDLE_SWITCH].default : from`: two cases red (`rollIdleDecide.ts@3251` named; the caller check misses `documentValue`) |
 | F6 | `91d032966e` | `late-census` "CONTROL (review 5989 F6): a long run of backslashes in a class is read at once" | closed by removal: the text pattern code scanning flagged is gone with F7 |
-| F7 | `91d032966e` | `late-census` CONTROL cases after `return`, `!`, `&&`, `||`, `?`, `[` and as an arrow body | the reviewer's `looksLikeKey` appended to `shared/settingsDoc.ts`: the closed-list case red (7 expressions, not 5) |
+| F7 | `91d032966e` | `late-census` CONTROL cases after `return`, `!`, `&&`, `||`, `?`, `[` and as an arrow body | the reviewer's `looksLikeKey` appended to `shared/settingsDoc.ts`: the closed-list case red (8 expressions where the list holds 6; corrected by review 6005's F5 (iv), re-run below) |
 | F8 | head | the plan's D-9690 amendment, section 3's signature and rule, S4's caller note, S6's note | text only |
 | F9 | PR body | the Collisions section's `server/src/server.ts` line | text only |
 | F10 | head | Table 4's row names S3, moved from S2, call 5572 | text only |
@@ -139,3 +142,39 @@ amended. Each mutant below was made by hand in the tree, run, seen red, and reve
 - **Load, not breaks:** before the push, eight single-definition cases and one ring census hook timed out under load
   (20 s and 60 s), and each file passed alone with a longer bound. No work, as the ruling said of the five scanner
   timeouts.
+
+## Fix round 3 (review 6005, the last round)
+
+Code and tests in `88683b5d95`; this text, the plan's amendments and the PR body's Collisions line in the head commit.
+No new D-number: D-9689 is amended again. Each mutant below was made by hand in the tree with the file tools, run, seen
+red, and reverted; a grep of `shared/settingsDoc.ts` found none left.
+
+| Item | Commit | Pin | Mutant, and what went red |
+|---|---|---|---|
+| F1 (1) caps before the masker | `88683b5d95` | `settings-doc-check` "(b) a huge key before the depth refusal is refused by the key cap, naming the object that holds it, never the key" (N = 32 000 and N at the size cap) | (1) the tip's recursive depth refusal put back before the one text pass: red, the refusal names `[REDACTED]` (the whole deep path, masked) where it should name `password=` |
+| F1 (2) a key's own path | `88683b5d95` | `settings-doc-check` "a key's own path of 32 segments is read, and one of 33 is refused…" and "…of 1024 characters is read, and one of 1025…" | `>` to `>=` on the key path's segments, and on its characters: each red at its own case |
+| F1 (3) a bounded refusal path | `88683b5d95` | the (b) case above, and (a)'s two reviewer shapes refused at `accounts` | as (1) |
+| F1 (4) the scan is linear | `88683b5d95` | `settings-doc-scaling` (new file): the hostile shape at N = 15 and 2N = 30 segments a chain, 128 chains, time ratio and the masker's call ratio each under 3 | (2) `keyHoldsSecret` rescanning its ancestors (`holdsSecret(key) \|\| pathHoldsSecret(path)`): red on the call ratio, 3.39 (81 570 to 276 570 calls); its time ratio stays under 3 (2.92, 2.95), because the 32-segment cap bounds the rescan, which is why the test counts the calls too |
+| F1 shapes (a) to (e) | `88683b5d95` | one timing case each, under 2 s, at the widest the caps admit | the reviewer's (a) 13 s and 17 s, and (b) 16.5 s, at the tip; now (a) and (b) are refused in about 1 ms, and the widest admitted shapes walk in under 0.4 s each (vitest: (a) 365 ms, (d) 325 ms, the rest under 300 ms) |
+| F1 JWT across two keys | `88683b5d95` | `settings-doc-check` "a JWT split across two keys is refused secret-shape, either way it is split, and changesOf returns no path carrying it" | not a mutant: the same two shapes run against the tip's `shared/` tree (a scratch `git archive` of `605dd3292c`) answer `secret-shape` with no leak, as they do now |
+| F1 title | `88683b5d95` | the F3 timing case retitled "a key at the key cap holding children up to the key count…" | title only |
+| F2 | head | S4's must-close in the plan, beside A5's in S7 | text only, carried |
+| F3 | head | section 3: `PlanLine`'s optional `from`/`to` and the verdicts that carry them, the planner's order sentence, `too-large` in `DocProblem` | text only |
+| F4 | `88683b5d95` | `settings-doc-check` "F4: a deep copy of a repeated key answers too-large, never a thrown RangeError" and "F4: a dropped copy within the caps is read past…"; `settings-apply-route` "a deep dropped copy of a repeated key is refused bad-document too-large by Check and Apply, never a 500" | the shape run against the tip's tree: `RangeError: Maximum call stack size exceeded`; the one pass's depth check removed: the F4 case and S2's F10 depth case red (the path cap then refuses 20 levels deeper) |
+| F5 (i) | `88683b5d95` + head | `late-census` "CONTROL (review 6005 F5 i): …a bound row, in brackets, and destructured"; S3's, S4's and S7's census line in the plan | the tip's scan reads none of the three spellings (none is a property access on `SWITCHES[…]`), so each new CONTROL is red under it |
+| F5 (ii) | `88683b5d95` | the four boundary cases: key 256/257, a key's path 32/33 and 1024/1025, a changes path 32/33 and 1024/1025 | five `>` to `>=` mutants (key length, key path characters and segments, changes path characters and segments): each red at its case |
+| F5 (iii) | `88683b5d95` | `late-census`: the file's text with each line appended is not its closed list | the old assertion compared two lists that always differ; the new one reds if the scan misses an appended literal |
+| F5 (iv) | `88683b5d95` | `late-census`: the list holds 6 and the file with the mutant holds 8 | the reviewer's `looksLikeKey` appended to `shared/settingsDoc.ts`, re-run: the closed-list case red, 8 expressions where the list holds 6 |
+| F5 (v) | `88683b5d95` | the describe retitled "S2: the fix round of review 5989 on the paste check" | title only |
+| F5 (vi) | `88683b5d95` | `settings-apply-route` "an export holding a masked value round-trips through Check and Apply with the real masker" (the fixture takes the answer hook's `SHAPE_ONLY_MASKER`) | the identity masker in its place: red, the masked value plans a line of its own |
+| F6 | `88683b5d95` + head | `settings-apply-route`'s retitled case, with a 413 at twice the cap; the plan's D-9689 wording and "keeps the first 100" | text, and the 413 case |
+| F7 (2) | head | the Residuals line above | text only |
+| F7 (3) | PR body | the Collisions line for `docs/superpowers/specs/2026-08-10-architecture-ddd-clean-solid.md` | text only |
+
+- **The scaling test's two times**, best of five under `ccrc test`: N 42.1 ms and 2N 83.8 ms (ratio 1.99), with 16 034
+  and 30 554 masker calls (1.91); a second run read 42.1 ms and 90.4 ms. With mutant (2): 121.6 ms and 354.9 ms, and
+  81 570 and 276 570 calls.
+- **The bounded window.** A key's own path is scanned once at that key, and it is at most 1024 characters, so the scan's
+  work at a key grows with its path, not with the text; what the test counts is calls, which grow with the keys.
+- **`maskedPath`'s census case** now also passes over `indexOf`, which the one-pass mask uses to find the first masked
+  segment.

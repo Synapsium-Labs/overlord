@@ -321,7 +321,7 @@ export type SettingsDocument = { version: 1; revision: string } & Record<Setting
 export type SettingsPaste = { version: 1; revision: string } & Partial<Record<SettingSection, unknown>>;
 /** A changes file (S8's item, S9's console-side lines): no revision; each change guarded by its own `from`. */
 export type SettingsChanges = { version: 1; changes: readonly Change[] };
-export interface DocProblem { readonly path: string; readonly word: 'not-json' | 'version' | 'revision-missing' | 'unknown-key' | 'bad-value' | 'secret-value' | 'secret-shape'; readonly at?: { line: number; column: number } }
+export interface DocProblem { readonly path: string; readonly word: 'not-json' | 'version' | 'revision-missing' | 'unknown-key' | 'bad-value' | 'secret-value' | 'secret-shape' | 'too-large'; readonly at?: { line: number; column: number } }   // `too-large`: D-9689
 export function checkDocumentText(text: string, live?: SettingsDocument): { ok: true; paste: SettingsPaste } | { ok: true; changes: SettingsChanges } | { ok: false; problems: DocProblem[]; more?: number };   // `live`, `more`: D-9690, D-9689
 export interface Change { readonly path: string; readonly from: unknown; readonly to: unknown }   // `to` may be `null`: back to the default
 export function changesOf(live: SettingsDocument, paste: SettingsPaste): Change[];   // present and different only; stops, measured and an `elsewhere` pointer skipped
@@ -332,7 +332,10 @@ export type Resolved = { readonly value: unknown } | { readonly clear: true };  
 export interface ResolvedChange { readonly path: string; readonly from: unknown; readonly to: Resolved }
 export function resolveChange(change: Change, entry: SettingEntry): ResolvedChange;
 export type PlanVerdict = 'applies' | 'confirm' | 'restart' | 'do-it-there' | 'refused' | 'moved';
-export interface PlanLine { readonly path: string; readonly from: unknown; readonly to: Resolved; readonly verdict: PlanVerdict; readonly cls: SettingClass; readonly yoursAlone: boolean; readonly stepUp: boolean; readonly why: string | null; readonly warning: string | null; readonly place: string | null }
+/** `from` and `to` as built (review 5989's F2): only a line that will write carries them, `applies`, `confirm` and
+ *  `restart` (`WRITTEN_VERDICTS`, `server/src/settings/planner.ts`); a `refused`, `moved` or `do-it-there` line carries
+ *  neither, so no refusal echoes a pasted value. */
+export interface PlanLine { readonly path: string; readonly from?: unknown; readonly to?: Resolved; readonly verdict: PlanVerdict; readonly cls: SettingClass; readonly yoursAlone: boolean; readonly stepUp: boolean; readonly why: string | null; readonly warning: string | null; readonly place: string | null }
 /** `stale.moved` is `null` when the list is unknown: the revision's snapshot has left the held map, or the server restarted (D-9659). */
 export interface SettingsPlan { readonly revision: string; readonly stale: { readonly moved: readonly string[] | null } | null; readonly lines: readonly PlanLine[]; readonly stepUp: boolean }
 export type ApplyOutcome = 'applied' | 'unchanged' | 'refused' | 'moved' | 'unmeasured' | 'skipped';
@@ -345,8 +348,9 @@ export interface SettingsApplyAnswer { readonly lines: readonly ApplyLine[]; rea
 where the live value reads,
 `secrets.*` status only, and no string value that `redactCount` counts as a secret. It never echoes a value. With `live`
 (D-9690), a key the live document holds skips the key scan, a value equal to the live value skips the value scan, and
-`{"unreadable":true}` is accepted where the live value is that same mark; a text past a size, depth or width cap is refused
-`too-large` before the walk, and at most 100 problems are named, with the rest counted in `more` (D-9689).
+`{"unreadable":true}` is accepted where the live value is that same mark; a text past a size, depth or width cap (a key's
+own path included) is refused `too-large` in one pass over the text, before the walk and before any secret scan, and the
+check keeps the first 100 problems it found and counts the rest in `more` (D-9689).
 
 `documentValue(entry, v)`, beside `resolveChange` in `shared/settingsDoc.ts`, is the one reader of "`null` means the entry's
 default": a `value` entry's literal, a `switch` entry's row default from `SWITCHES`, and `"auto"` for an `auto` entry.
@@ -411,9 +415,10 @@ them and starts the Overlord applies them first, and designate reads them live (
 L4 takes the changes (`changesOf` for a paste, the body's own for a changes file), resolves each with
 `resolveChange(change, entry)`, which reads no default from a box, and gathers `checks` and `stepUps` by calling each
 writer on the resolved change; the writers' deciders are the owners' L1 rules. The planner decides on
-those verdicts and makes no call of its own. It decides a line in this order: the class from the catalogue and the
-direction, then the writer. A `confirm` line with no writer plans `do-it-there` with `stepUp` still shown, and Apply
-reports it `skipped` with its place, never drops it.
+those verdicts and makes no call of its own. It decides a line in this order: an unreadable live value plans `refused`,
+why `unmeasured` (review 5989's F4), then the class from the catalogue and the direction, then the writer. A `confirm`
+line with no writer plans `do-it-there` with `stepUp` still shown, and Apply reports it `skipped` with its place, never
+drops it.
 
 **`server/src/settings/direction.ts` (S2; L1, K).** `settingDirection(entry: SettingEntry, from: unknown, to: unknown, authority: AuthorityView, decisionRows: DecisionRowsView): 'narrows' | 'widens' | 'unmeasured'`.
 - `designation` is fixed: designate widens, retire narrows.
@@ -747,6 +752,9 @@ characterization test pins all three.
   - `null` on the backstop resolves to `BACKSTOP_DEFAULT`.
 - [ ] **Task 4: the readers.** Add the reader for this wave's keys in `readings.ts`, with a test that reds before it
   (D-9665, review 5959's F7).
+- **The default census (review 6005's F5 (i)).** This wave adds its own writer files (its deciders and acts above) to the
+  file list of the census that keeps one reader of "`null` means the entry's default"
+  (`server/test/single-definition/late-census.test.ts`), and claims that file for the line.
 
 ### S4. Accounts and projects (`settings-2c`)
 
@@ -783,6 +791,12 @@ writer of `testbox.env` or `ccrc.env` exists.
   (an `npm_…` or `sk-…` id). Every caller that checks a text holding this wave's sections passes the live document as
   `checkDocumentText(text, live)`, so a key the live document holds skips the key scan; a caller that passes none refuses
   such a name `secret-shape`.
+- **Must close (review 6005's F2, carried).** A mark on any ancestor of a change's path (`projects`, `boxes`,
+  `accounts`) plans `refused`, with why `unmeasured`, for both body shapes. It never plans `moved` or `applies`. S4 adds a
+  test for each body shape with its writers registered.
+- **The default census (review 6005's F5 (i)).** This wave adds its own writer files (the new files above) to the file
+  list of the census that keeps one reader of "`null` means the entry's default"
+  (`server/test/single-definition/late-census.test.ts`), and claims that file for the line.
 
 ### S5. `ccrc settings set` and its guards (`settings-3`)
 
@@ -941,6 +955,9 @@ agreement on the act catalogue.
   records and folds an unreadable journal into "no records", so a move the records would mark is read as unmarked. This
   wave makes an unreadable journal answer `unmeasured` from `settingDirection`, a line the planner then refuses, with a
   test that reds while the fold stands.
+- **The default census (review 6005's F5 (i)).** This wave adds its own writer file (`overlordSettingWriters.ts`) to the
+  file list of the census that keeps one reader of "`null` means the entry's default"
+  (`server/test/single-definition/late-census.test.ts`), and claims that file for the line.
 
 ### S8. The Overlord's acts and its settings doors (`settings-4`): needs the `overlord` coordinator's agreement before dispatch
 
@@ -1304,15 +1321,30 @@ writes its file, and the pinned list moves with it.
     check also refuses `too-large`, before the walk, a key longer than `SETTINGS_DOC_MAX_KEY_CHARS` (256 characters), more
     than `SETTINGS_DOC_MAX_KEYS` (4096) keys and array elements in all, and a changes `path` of more than
     `SETTINGS_DOC_MAX_PATH_SEGMENTS` (32) segments or `SETTINGS_DOC_MAX_PATH_CHARS` (1024) characters. Each problem names
-    the object or the changes element that holds it. It names at most `SETTINGS_DOC_MAX_PROBLEMS` (100) problems and gives
-    the rest as a count, `more`, an additive field of the refusal that the 400 `bad-document` body carries and the page
+    the object or the changes element that holds it. It keeps the first `SETTINGS_DOC_MAX_PROBLEMS` (100) problems it found
+    and counts the rest as `more`, an additive field of the refusal that the 400 `bad-document` body carries and the page
     shows as "And N more". Both shapes at the 256 KiB cap answer in under 2 s under `ccrc test`, each pinned by a timing
     test, and each cap by a refusal test.
+  - **Amended again (review 6005's F1 and F4): size, depth and width caps, a key's own path among them, in one pass.**
+    The reviewer measured three shapes the caps still let run for seconds: a chain of dotted keys over 4000 leaves (13 s
+    at 41 KB), keys of 255 dots (17 s), and a key of N dots before a depth refusal (16.5 s at N = 32 000, quadratic). Each
+    rescanned what a cap should have stopped. So a key's own path, the dotted path of the keys above it and its own,
+    split on `.`, has the caps a changes line's `path` has, at most 32 segments and 1024 characters, and over either it
+    is refused `too-large`, naming the object that holds the key. Every structural cap (size, depth, key length, key count
+    and a key's path) runs in one pass over the text, before the walk and before any secret scan or refusal names a path;
+    the key-length cap is met before the depth cap's refusal names a path, so no refusal hands the masker an unbounded
+    string. The secret scan does linear work in the text: a key's scan reads its own segments and its bounded path once,
+    never its ancestors' segments again, and a refusal's path is masked in one pass. What it finds is unchanged: a JWT
+    split across two keys is still found, pinned at the tip and after the change. A copy of a repeated key that
+    `JSON.parse` dropped is read by the same pass, so a deep one is refused `too-large`, and the locator walks the text
+    without recursion (F4). One scaling test pins it: a hostile shape at 2N costs under 3 times the N run, in time and in
+    the masker's calls (measured 2.0 and 1.9; with the old rescan, 2.9 and 3.4).
   - The route's body limit is derived from the character cap: `SETTINGS_DOC_MAX_CHARS` times 6 bytes, plus a 4 KiB
     envelope (review 5989's A3). The ruling's sum used 3 bytes, the most a UTF-16 unit takes in UTF-8. But the body is the
     text inside a JSON string, and `JSON.stringify` writes a control character or a lone surrogate as a six-byte `\u`
-    escape, so 3 would answer a 413 for a text under the cap. With 6, a text at the cap reaches the check whatever its
-    characters, and one over it is refused `too-large`, never a 413.
+    escape, so 3 would answer a 413 for a text under the cap. With 6, a text up to the cap reaches the check whatever its
+    characters, and one just over it is refused `too-large`; a text far enough past the derived limit still gets
+    Fastify's 413 before the check reads it (review 6005's F6).
 - **D-9690** (section 3's `settingDirection` and `planSettings` signatures; S2). Two additive parameters.
   - `settingDirection(entry, path, from, to, authority, decisionRows)` takes the change's concrete path after the entry.
     The entry of a decision-model key is the pattern `decisionModel.gates.<row>`, so the row whose side the move starts
