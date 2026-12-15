@@ -67,6 +67,12 @@ export function flowMovePreviewOf(i: {
 
 const refuse = (refusal: 'bad-request' | 'not-found' | 'conflict', detail: string): DoorRefusal => ({ ok: false, refusal, detail });
 
+/** The words for an approval gate's item that is still open: the decider's refusal and the store's `held` answer (the
+ *  door) both say them, spelled here once. */
+export function moveHeldDetail(g: { itemId: number; blockId: string; version: number }): string {
+  return `item ${g.itemId} waits on the approval gate ${g.blockId} of version ${g.version}: answer or dismiss it, then move`;
+}
+
 /** Whether the move may go ahead, and where it lands, in the refusal order of the plan (first match answers). A preview
  *  (`apply: false`) answers the same pass shape after the checks that need no `current`; `toBlock` is null for a pick, since
  *  nothing is picked yet. */
@@ -83,8 +89,7 @@ export function decideMove(i: {
   if (!i.published.includes(body.to)) return refuse('not-found', `version ${body.to} is not published`);
   if (i.pinVersion !== body.from) return { ok: false, refusal: 'superseded', detail: `the programme now pins version ${i.pinVersion}` };
   if (i.openGateItem !== null) {
-    const g = i.openGateItem;
-    return refuse('conflict', `item ${g.itemId} waits on the approval gate ${g.blockId} of version ${g.version}: answer or dismiss it, then move`);
+    return refuse('conflict', moveHeldDetail(i.openGateItem));
   }
   const now = preview.current?.blockId ?? null;
   const landing = preview.landing;

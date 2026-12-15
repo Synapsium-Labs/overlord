@@ -964,7 +964,8 @@ describe('the scanner is looking at something', () => {
     // 372 with Flows wave 3a's `GET /api/flows/:id/programmes` (the programmes on a flow and where each one is), in
     // `flows/routes.ts`, session-gated, NOT EXEMPT, no box token: the HTTP half 368 -> 369, the gated count 243 -> 244
     // (369 - 125), the exempt-HTTP count stays 125.
-    expect(scanRoutes('flows/routes.ts').length).toBe(9);
+    // Kit wave 17: the tenth, `POST /api/flows/:id/programmes/:slug/move` (counted at the whole total below).
+    expect(scanRoutes('flows/routes.ts').length).toBe(10);
     // 374 with the comment send and the console's list (spec 2026-11-30, SC2), `POST /api/doc-comments` and
     // `GET /api/doc-comments` in `coord/docCommentsRoutes.ts`, session-gated and NOT EXEMPT, behind the account gate, no box
     // token (both in FLAG_AWARE): the HTTP half 369 -> 371, the gated count 244 -> 246 (371 - 125), the exempt-HTTP count stays 125.
@@ -1044,7 +1045,10 @@ describe('the scanner is looking at something', () => {
     // exempt-but-authenticated read IN EXEMPT. The HTTP half 419 -> 420, the gated count stays 272 (420 - 148), the
     // exempt-HTTP count 147 -> 148.
     expect(scanRoutes('settings/routes.ts').length).toBe(1);
-    expect(ROUTES.length).toBe(423);
+    // 424 with Kit wave 17's `POST /api/flows/:id/programmes/:slug/move` (the operator's Move to vN), in `flows/routes.ts`,
+    // session-gated and NOT EXEMPT, behind the account gate, no box token (in FLAG_AWARE): the HTTP half 420 -> 421, the gated
+    // count 272 -> 273 (421 - 148), the exempt-HTTP count stays 148.
+    expect(ROUTES.length).toBe(424);
     expect(scanRoutes('laneModelsRoutes.ts').length).toBe(1);
     expect(scanRoutes('coord/delegationBackfillRoutes.ts').length).toBe(2);
     expect(scanRoutes('coord/approvalCensusRoutes.ts').length).toBe(1);
@@ -1247,7 +1251,7 @@ describe('the scanner is COMPLETE — measured against Fastify\'s own route tabl
     const w = await openApp(); app = w.app;
     const real = realRouteTable(app);
     expect([...real].filter((r) => r.startsWith('UNPARSED'))).toEqual([]);
-    // 423 scanned + the static wildcard when the bundle is built.
+    // 424 scanned + the static wildcard when the bundle is built.
     // (59 stood here across several waves; the account-pools merge is where
     // it was finally re-measured, not where it went stale.)
     expect(real.size).toBe(ROUTES.length + (HAS_PWA ? 1 : 0));
@@ -2082,6 +2086,8 @@ describe('with CCRC_AUTH off — the shipped default', () => {
     // (501). Armed with a session, publish asks the step-up (403), and the other four reach their handler, which with no
     // coordination store answers `unavailable` (503): BY DESIGN. The four Flows reads ask no account gate and stay in the sweep.
     'POST /api/flows', 'PUT /api/flows/:id/draft', 'POST /api/flows/:id/publish', 'DELETE /api/flows/:id', 'PUT /api/flows/default',
+    // Kit wave 17's Move to vN asks the account gate first too (`cap: null`, no step-up for the preview), so dark it answers `auth-off`.
+    'POST /api/flows/:id/programmes/:slug/move',
   ]);
 
   it('FLAG_AWARE is exactly those sixty — joining it is how a route leaves the sweep', () => {
@@ -2133,6 +2139,7 @@ describe('with CCRC_AUTH off — the shipped default', () => {
       'POST /api/doc-comments',
       'POST /api/doc-comments/:id/renotify',
       'POST /api/flows',
+      'POST /api/flows/:id/programmes/:slug/move',
       'POST /api/flows/:id/publish',
       'POST /api/kit/services/:service/check',
       'POST /api/kit/services/:service/sign-in',
@@ -2168,7 +2175,7 @@ describe('with CCRC_AUTH off — the shipped default', () => {
   });
 
   it('the gate changes the status of EXACTLY the gated routes, and of nothing else', async () => {
-    // THE PROPERTY, in one loop over all 420 HTTP routes, with THREE probes each:
+    // THE PROPERTY, in one loop over all 421 HTTP routes, with THREE probes each:
     // dark, armed-anonymous, and armed-with-a-live-session. Comparing dark
     // against AUTHENTICATED is what makes this a real status assertion for the
     // gated routes too (review R1) — the earlier version asserted only
@@ -2232,7 +2239,7 @@ describe('with CCRC_AUTH off — the shipped default', () => {
           }
 
           // 3. Armed WITH a live session: identical to dark, for every route that
-          //    is not itself flag-aware — the assertion that covers all 420 HTTP routes, not the 148 exempt.
+          //    is not itself flag-aware — the assertion that covers all 421 HTTP routes, not the 148 exempt.
           //    (Both counts are derived and checked against this very sentence at the
           //    bottom of this file. They read fifty-five and fifteen for several builds
           //    after the tree had grown past both — D-1223.)
