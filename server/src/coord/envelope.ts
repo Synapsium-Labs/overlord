@@ -315,7 +315,10 @@ export function renderMailNudge(toId: string): string {
     `with body {"fromId":"${toId}","fromUuid":"<your uuid>"}. ` +
     `Invoke by that exact path — ~/.local/bin is not on this unit's PATH. ` +
     `The client resolves the server address and reads the box token itself, so you ` +
-    `handle neither, and it works in a repo whose settings deny curl.`;
+    `handle neither, and it works in a repo whose settings deny curl. ` +
+    // D-9707: the steps above read and ack the mail; this sentence asks for the work. A session that took the nudge
+    // literally acked and ended its turn ("no status reply was sent") for days while its peer and workers waited.
+    `Then act on each message (reply, dispatch, rule or land), or mail its sender who you wait on: an ack alone answers nothing.`;
 }
 
 /** The operator-message nudge (open question 3, slug `message-nudge-rides-the-mail-lane`): the mail nudge's generic head, so
