@@ -1567,8 +1567,11 @@ describe('the rejection table is total, in both directions', () => {
         || isPlanMoveWordHere(tok, outsidePlanActs)
         // THE START LANE AND THE START CONSENT (auto-start PR 1, §3.2.1): `coord/overlordAutoStart.ts` names its verdict's own
         // kinds (`'not-ticked'`, `'mark-spent'`) and `coord/overlordConsent.ts` its door's act (`'try-again'`) as literals. Each
-        // picks a step, never a `refused` or `reject.code`. Admitted through each module's guard, derived from its map, never
-        // NOT_CODES.
+        // picks a step, never a `refused` or `reject.code`. The start lane's guard also admits the words of why a create failed
+        // (`AUTOSTART_CREATE_REFUSAL_MAP`, #4932), each of which picks the stop item's phrase: `'instruction-file-above'`,
+        // `'profile-refused'` and `'no-answer'` are new admissions there, and `'account-refused'` and `'slug-taken'` were
+        // admitted already, through the designation's and the programme door's words. Admitted through each module's guard,
+        // derived from its map, never NOT_CODES.
         || isStartLaneKebab(tok) || isConsentDoorKebab(tok)
         // THE NAME POOL (delegated rulings PR 13): `coord/namePoolStore.ts` names its writer's ops, its refusals and the reasons
         // a batch records, and `coord/overlordNamePoolRoutes.ts` its doors' refusal words, as literals. An op picks a write, a

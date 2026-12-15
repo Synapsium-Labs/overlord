@@ -155,6 +155,15 @@ describe('create', () => {
     }
   });
 
+  it('a ws-add that did not run or whose answer was lost is marked lost; ccd\'s own answer and the steps after it are not (review 5992 F7)', async () => {
+    const answer = async (r: CcdResult | Error, deps: Partial<OverlordBodyDeps> = {}): Promise<unknown> =>
+      (await bodyOf(fake(() => r), { rowOf: async () => ({ kind: 'found' }), ...deps }).create(SLUG, ID, 'lane-a', ROUTE, null) as { lost?: true }).lost;
+    for (const r of [lost('spawn'), lost('timeout'), lost('transport'), cutShort(), new Error('link dropped')]) expect(await answer(r)).toBe(true);
+    expect(await answer(refused('ccd: --wrapper refused — lane-a is busy; the account was named'))).toBeUndefined();
+    expect(await answer(refused('ccd: could not write the registry row', 2))).toBeUndefined();
+    expect(await answer(ok(), { generationOf: async () => ({ kind: 'unreadable' }) })).toBeUndefined();
+  });
+
   it('a runner that rejects is a lost answer, never a throw', async () => {
     const f = fake(() => new Error('link dropped'));
     const r = await bodyOf(f, { rowOf: async () => ({ kind: 'found' }) }).create(SLUG, ID, 'lane-a', ROUTE, null);
