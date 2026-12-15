@@ -79,6 +79,10 @@ export interface RedactCount {
 /** The same steps as `redact`, counted (#1444). */
 export function redactCount(profile: RedactProfile, text: string, shapes?: RedactShapes): RedactCount;
 
+/** One text rule of the table alone: the step every profile that lists `id` runs, answering its text and its count.
+ *  Takes `shapes` as the egress profiles do; throws for an unknown id and for a history rule. */
+export function ruleStep(id: string, shapes?: RedactShapes): (text: string) => RedactCount;
+
 /** The rule set a history profile names, as `ccd/history/lib.mjs` reads it; fresh expressions on every call. Throws for
  *  any other profile. */
 export function historyRules(profile: HistoryProfile): HistoryRuleSet;

@@ -676,6 +676,20 @@ export function redact(profile, text, shapes) {
   return redactCount(profile, text, shapes).text;
 }
 
+/** One text rule of the table alone, `(text) => { text, masked }`: the same step every profile that lists `id` runs, for
+ *  the tests that measure or compare one rule (masker-header-1). No profile is built from it. It takes `shapes` as the
+ *  egress profiles do, and throws for an unknown id and for a history rule, which is no text step. */
+export function ruleStep(id, shapes) {
+  const rule = BY_ID.get(id);
+  if (rule === undefined) throw new Error(`redact: unknown rule ${String(id)}`);
+  if (rule.make === undefined) throw new Error(`redact: ${id} is a history rule, not a text step`);
+  const step = rule.make(shapes);
+  return (text) => {
+    const tally = { masked: 0 };
+    return { text: step(text, tally), masked: tally.masked };
+  };
+}
+
 /** The rule set a history profile names, as `ccd/history/lib.mjs` reads it: `{ field, final }`, each form a frozen object
  *  of `final` and one pattern per slot, in the profile's order. Every call builds fresh expressions, so no two callers
  *  share a global or sticky expression's `lastIndex`; lib calls it once per profile, at load. */
