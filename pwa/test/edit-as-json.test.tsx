@@ -16,9 +16,10 @@ import { EditAsJsonSection } from '../src/screens/settings/EditAsJsonSection';
 import {
   APPLIED_HEADING, APPLY_AUTH_OFF, APPLY_HAS_REFUSED, APPLY_STEP_UP, APPLY_UNKNOWN, CHECK_FAILED, EDIT_AS_JSON_APPLY, EDIT_AS_JSON_CHECK,
   EDIT_AS_JSON_COPY, EDIT_AS_JSON_DOWNLOAD, EDIT_AS_JSON_FILE_NAME, EDIT_AS_JSON_FORMAT, EDIT_AS_JSON_PASTE, EDIT_AS_JSON_PASTE_UNAVAILABLE,
-  EDIT_AS_JSON_READ_FAILED, EDIT_AS_JSON_RESET, EDIT_AS_JSON_RETRY, PLAN_EMPTY, PLAN_STEP_UP, applyRow, documentText, outcomeWord,
-  planRow, problemLine, problemsHeading, staleSentence, verdictWord, warningWord,
+  EDIT_AS_JSON_READ_FAILED, EDIT_AS_JSON_RESET, EDIT_AS_JSON_RETRY, PLAN_EMPTY, PLAN_STEP_UP, applyRow, documentText, moreProblemsLine,
+  outcomeWord, planRow, problemLine, problemsHeading, staleSentence, verdictWord, warningWord,
 } from '../src/screens/settings/editAsJsonWords';
+import { clearAuthLost, raiseAuthLost } from '../src/lib/auth';
 
 afterEach(() => {
   cleanup();
@@ -148,6 +149,29 @@ describe('Settings › Edit as JSON, the editor (settings plan S2 Task 5)', () =
     const page = document.body.cloneNode(true) as HTMLElement;
     page.querySelectorAll('textarea').forEach((t) => t.remove());
     expect(page.textContent ?? '').not.toContain('a1B2c3D4');
+  });
+
+  it('a server answer naming 100 problems and counting more shows the whole count and the line for the rest (review 5989 F3)', async () => {
+    const problems = Array.from({ length: 100 }, (_, n) => ({ path: `fleet.k${n}`, word: 'unknown-key' as const }));
+    const api = fakeApi({ plan: async () => { throw new ApiError(400, { ok: false, error: 'bad-document', problems, more: 3995 }); } });
+    render(<EditAsJsonSection settingsApi={api} />);
+    await type(documentText(FIXTURE));
+    press(EDIT_AS_JSON_CHECK);
+    await screen.findByText(problemsHeading(4095, 'server'));
+    expect(screen.getByText(moreProblemsLine(3995))).toBeTruthy();
+  });
+
+  it('a sign-in again reads the document again and keeps the text the person typed (review 5989 A1)', async () => {
+    const api = fakeApi();
+    render(<EditAsJsonSection settingsApi={api} />);
+    await waitFor(async () => expect((await box()).value).toBe(documentText(FIXTURE)));
+    const edited = documentText(FIXTURE).replace('"stable"', '"dev"');
+    const field = await type(edited);
+    raiseAuthLost('expired');
+    clearAuthLost();
+    await waitFor(() => expect(api.settingsDocument).toHaveBeenCalledTimes(2));
+    await new Promise((r) => setTimeout(r, 20));
+    expect(field.value).toBe(edited);
   });
 
   it('a problem shows at its line and column', async () => {
@@ -324,7 +348,8 @@ describe('Settings › Edit as JSON, the editor (settings plan S2 Task 5)', () =
     fireEvent.click(screen.getByRole('button', { name: 'Confirm with passphrase' }));
     await waitFor(() => expect(stepUpPassphrase).toHaveBeenCalledTimes(1));
     await waitFor(() => expect(document.querySelector('[data-step-up]')).toBeNull());
-    expect(screen.queryByText(APPLY_STEP_UP)).toBeNull();
+    // The sentence clears in an effect one render after the step unmounts (review 5989's F11).
+    await waitFor(() => expect(screen.queryByText(APPLY_STEP_UP)).toBeNull());
     expect(api.settingsApply).toHaveBeenCalledTimes(1);
     press(EDIT_AS_JSON_APPLY);
     await screen.findByText(APPLIED_HEADING);

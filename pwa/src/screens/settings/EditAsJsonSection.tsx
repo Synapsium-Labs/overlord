@@ -30,7 +30,7 @@ import {
   EDIT_AS_JSON_APPLYING, EDIT_AS_JSON_CHECK, EDIT_AS_JSON_CHECKING, EDIT_AS_JSON_COPIED, EDIT_AS_JSON_COPY, EDIT_AS_JSON_COPY_FAILED,
   EDIT_AS_JSON_DOWNLOAD, EDIT_AS_JSON_FILE_NAME, EDIT_AS_JSON_FORMAT, EDIT_AS_JSON_LABEL, EDIT_AS_JSON_LEAD, EDIT_AS_JSON_PASTE,
   EDIT_AS_JSON_PASTE_UNAVAILABLE, EDIT_AS_JSON_READING, EDIT_AS_JSON_READ_FAILED, EDIT_AS_JSON_RESET, EDIT_AS_JSON_RETRY, PLAN_EMPTY,
-  PLAN_HAS_REFUSED, PLAN_HEADING, PLAN_STEP_UP, applyRow, doorRefusal, documentText, formatText, planRow, problemLine, problemsHeading,
+  PLAN_HAS_REFUSED, PLAN_HEADING, PLAN_STEP_UP, applyRow, doorRefusal, documentText, formatText, moreProblemsLine, planRow, problemLine, problemsHeading,
   readApplied, readPlan, refusalSentence, staleSentence, warningWord,
 } from './editAsJsonWords';
 import type { ResultRowFacts } from './editAsJsonWords';
@@ -53,7 +53,7 @@ type Busy = 'check' | 'apply' | null;
 /** What the page shows under the box: nothing, problems (the browser's or the server's), a plan, what Apply did, or a sentence. */
 type Feedback =
   | { readonly k: 'none' }
-  | { readonly k: 'problems'; readonly problems: readonly DocProblem[]; readonly source: 'browser' | 'server' }
+  | { readonly k: 'problems'; readonly problems: readonly DocProblem[]; readonly more: number; readonly source: 'browser' | 'server' }
   | { readonly k: 'plan'; readonly plan: SettingsPlan; readonly lead: string | null }
   | { readonly k: 'applied'; readonly lines: readonly ApplyLine[] }
   | { readonly k: 'sentence'; readonly text: string; readonly step: boolean };
@@ -93,8 +93,11 @@ function FeedbackView({ feedback }: { feedback: Feedback }): ReactNode {
     case 'problems':
       return (
         <>
-          <StatusLine which="result">{problemsHeading(feedback.problems.length, feedback.source)}</StatusLine>
-          <ul data-edit-as-json="problems">{feedback.problems.map((p, n) => <li key={n} className="settings-note">{problemLine(p)}</li>)}</ul>
+          <StatusLine which="result">{problemsHeading(feedback.problems.length + feedback.more, feedback.source)}</StatusLine>
+          <ul data-edit-as-json="problems">
+            {feedback.problems.map((p, n) => <li key={n} className="settings-note">{problemLine(p)}</li>)}
+            {feedback.more > 0 && <li className="settings-note">{moreProblemsLine(feedback.more)}</li>}
+          </ul>
         </>
       );
     case 'applied':
@@ -139,6 +142,10 @@ export function EditAsJsonSection({ settingsApi = api, stepUpDeps = NO_STEP_UP_D
   const stepUp = useStepUp(ASSUME_FRESH, stepUpDeps);
   /** Bumped by every edit, Reset and new request: a Check's answer that left before the latest of these is dropped. */
   const seq = useRef(0);
+  /** Whether the next read replaces the box's text (`reread`), or keeps it (a sign-in again); and whether any read has
+   *  filled it yet, which the first successful read always does. */
+  const fillBox = useRef(true);
+  const filled = useRef(false);
 
   useEffect(() => {
     let live = true;
@@ -147,7 +154,10 @@ export function EditAsJsonSection({ settingsApi = api, stepUpDeps = NO_STEP_UP_D
       const doc = (answer as { document?: unknown } | null)?.document;
       if (typeof doc !== 'object' || doc === null) { setSlot({ s: 'failed' }); return; }
       setSlot({ s: 'ok', live: doc as SettingsDocument });
-      setText(documentText(doc as SettingsDocument));
+      // The box takes the document on the first read, on Retry and on the re-read after an Apply whose answer never
+      // arrived. A read after a sign-in again keeps what the person has typed (review 5989's A1).
+      if (fillBox.current || !filled.current) setText(documentText(doc as SettingsDocument));
+      filled.current = true;
       // A read after an Apply whose answer never arrived keeps that sentence; any other read starts clean.
       setFeedback((f) => (f.k === 'sentence' && f.text === APPLY_UNKNOWN ? f : NONE));
     }, () => {
@@ -158,9 +168,12 @@ export function EditAsJsonSection({ settingsApi = api, stepUpDeps = NO_STEP_UP_D
     });
     return () => { live = false; };
   }, [settingsApi, nonce]);
-  const reread = useCallback(() => setNonce((n) => n + 1), []);
-  // A sign-in again reads the document again: it was refused (or never read) while this device had no session.
-  useEffect(() => onAuthRegained(reread), [reread]);
+  /** A read that replaces the box's text: Retry, and the re-read after an Apply whose answer never arrived. */
+  const reread = useCallback(() => { fillBox.current = true; setNonce((n) => n + 1); }, []);
+  // A sign-in again reads the document again: it was refused (or never read) while this device had no session. It
+  // refreshes the live document the check reads against, and leaves the box's text as the person left it.
+  const rereadKeepingText = useCallback(() => { fillBox.current = false; setNonce((n) => n + 1); }, []);
+  useEffect(() => onAuthRegained(rereadKeepingText), [rereadKeepingText]);
   // The step is confirmed: the sentence that asked for it goes with it.
   useEffect(() => {
     if (!stepUp.needed) setFeedback((f) => (f.k === 'sentence' && f.step ? NONE : f));
@@ -182,7 +195,7 @@ export function EditAsJsonSection({ settingsApi = api, stepUpDeps = NO_STEP_UP_D
   const refusedHere = (t: string): boolean => {
     const checked = checkDocumentText(t, live);
     if (checked.ok) return false;
-    setFeedback({ k: 'problems', problems: checked.problems, source: 'browser' });
+    setFeedback({ k: 'problems', problems: checked.problems, more: checked.more ?? 0, source: 'browser' });
     return true;
   };
   const sentence = (t: string, step = false): void => setFeedback({ k: 'sentence', text: t, step });
@@ -213,7 +226,7 @@ export function EditAsJsonSection({ settingsApi = api, stepUpDeps = NO_STEP_UP_D
       setBusy(null);
       if (seq.current !== mine) return;
       const refusal = err instanceof ApiError ? doorRefusal(err.body) : null;
-      if (refusal?.word === 'bad-document') setFeedback({ k: 'problems', problems: refusal.problems, source: 'server' });
+      if (refusal?.word === 'bad-document') setFeedback({ k: 'problems', problems: refusal.problems, more: refusal.more, source: 'server' });
       else sentence(CHECK_FAILED);
     });
   };
@@ -231,7 +244,7 @@ export function EditAsJsonSection({ settingsApi = api, stepUpDeps = NO_STEP_UP_D
     setNote(null);
     const formatted = formatText(text, live);
     if (formatted.ok) { edit(formatted.text); return; }
-    setFeedback({ k: 'problems', problems: formatted.problems, source: 'browser' });
+    setFeedback({ k: 'problems', problems: formatted.problems, more: 0, source: 'browser' });
   };
 
   const onReset = (): void => { edit(documentText(live)); };
@@ -252,7 +265,7 @@ export function EditAsJsonSection({ settingsApi = api, stepUpDeps = NO_STEP_UP_D
       // An answer that never arrived, or a 5xx the door did not word, may follow a write: say so and read the live document again.
       // A word the door answered (the gate's 501 `auth-off` among them) is its own refusal, before any write.
       if (refusal === null || (refusal.word === 'other' && writeOutcomeUnknown(err))) { sentence(APPLY_UNKNOWN); reread(); return; }
-      if (refusal.word === 'bad-document') setFeedback({ k: 'problems', problems: refusal.problems, source: 'server' });
+      if (refusal.word === 'bad-document') setFeedback({ k: 'problems', problems: refusal.problems, more: refusal.more, source: 'server' });
       else if (refusal.word === 'has-refused' && refusal.plan !== null) setFeedback({ k: 'plan', plan: refusal.plan, lead: refusalSentence(refusal) });
       else sentence(refusalSentence(refusal));
       return;

@@ -56,6 +56,9 @@ export function problemsHeading(count: number, source: 'browser' | 'server'): st
   return source === 'browser' ? `${found} Nothing was sent.` : `${found} Nothing was changed.`;
 }
 
+/** Said under the problems when the check found more than it names (review 5989's F3): how many it left out. */
+export const moreProblemsLine = (more: number): string => (more === 1 ? 'And one more, not listed.' : `And ${more} more, not listed.`);
+
 /** Each problem word in plain words. A `Record` over the shared words, so a word the check gains is a compile error here. */
 const PROBLEM_WORDS: Readonly<Record<DocProblemWord, string>> = {
   'not-json': 'This is not valid JSON.',
@@ -151,7 +154,7 @@ export const applyRow = (l: ApplyLine): ResultRowFacts =>
 export type DoorRefusal =
   | { readonly word: 'stale'; readonly moved: readonly string[] | null }
   | { readonly word: 'has-refused'; readonly plan: SettingsPlan | null }
-  | { readonly word: 'bad-document'; readonly problems: readonly DocProblem[] }
+  | { readonly word: 'bad-document'; readonly problems: readonly DocProblem[]; readonly more: number }
   | { readonly word: 'revision-missing' | 'auth-off' | 'step-up-required' | 'bad-request' | 'other' };
 
 
@@ -176,7 +179,10 @@ export function doorRefusal(body: unknown): DoorRefusal {
     case 'stale':
       return { word: 'stale', moved: Array.isArray(body['moved']) ? (body['moved'] as unknown[]).filter((k): k is string => typeof k === 'string') : null };
     case 'has-refused': return { word: 'has-refused', plan: readPlan(body['plan']) };
-    case 'bad-document': return { word: 'bad-document', problems: readProblems(body['problems']) };
+    case 'bad-document': return {
+      word: 'bad-document', problems: readProblems(body['problems']),
+      more: typeof body['more'] === 'number' && Number.isInteger(body['more']) && body['more'] > 0 ? body['more'] : 0,
+    };
     case 'revision-missing': case 'auth-off': case 'step-up-required': case 'bad-request': return { word: body['error'] };
     default: return { word: 'other' };
   }
@@ -187,7 +193,7 @@ export function refusalSentence(r: DoorRefusal): string {
   switch (r.word) {
     case 'stale': return staleSentence(r.moved);
     case 'has-refused': return APPLY_HAS_REFUSED;
-    case 'bad-document': return problemsHeading(r.problems.length, 'server');
+    case 'bad-document': return problemsHeading(r.problems.length + r.more, 'server');
     case 'revision-missing': return APPLY_REVISION_MISSING;
     case 'auth-off': return APPLY_AUTH_OFF;
     case 'step-up-required': return APPLY_STEP_UP;
