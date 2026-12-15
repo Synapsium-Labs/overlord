@@ -147,7 +147,8 @@ describe('decideMove', () => {
   it('passes for each landing kind', () => {
     expect(ask()).toEqual({ ok: true, toBlock: 'lint', picked: false });
     expect(ask({ preview: pick, body: apply({ block: 'b' }) })).toEqual({ ok: true, toBlock: 'b', picked: true });
-    expect(ask({ preview: run, body: apply({ current: 'build' }) })).toEqual({ ok: true, toBlock: 'build', picked: false });
+    // A run landing records no block: the runs decide, so the next move reads them again.
+    expect(ask({ preview: run, body: apply({ current: 'build' }) })).toEqual({ ok: true, toBlock: null, picked: false });
     expect(ask({ preview: mk({ kind: 'run', position: pos(null) }, null), body: apply({ current: null }) }))
       .toEqual({ ok: true, toBlock: null, picked: false });
   });
@@ -155,7 +156,7 @@ describe('decideMove', () => {
     const body: MoveBody = { apply: false, from: 1, to: 3 };
     expect(ask({ body })).toEqual({ ok: true, toBlock: 'lint', picked: false });
     expect(ask({ body, preview: pick })).toEqual({ ok: true, toBlock: null, picked: false });
-    expect(ask({ body, preview: run })).toEqual({ ok: true, toBlock: 'build', picked: false });
+    expect(ask({ body, preview: run })).toEqual({ ok: true, toBlock: null, picked: false });
     expect(refused(ask({ body, pinVersion: 2 }))?.refusal).toBe('superseded');
   });
   it('the order: no pin answers before ended, ended before not-newer', () => {

@@ -14,6 +14,21 @@ export const FLOW_GATE_TEXT: Readonly<Record<'auth-off' | 'unauthenticated' | 'i
   'step-up-locked': "Confirm it's you is locked on this device after too many tries; sign out and sign in again",
 };
 
+/** The same refusals for the Move to vN door (Kit wave 17): the act moves a programme's flow pin, never changes a flow. */
+export const FLOW_MOVE_GATE_TEXT: Readonly<Record<keyof typeof FLOW_GATE_TEXT, string>> = {
+  'auth-off': "sign-in is off on this console, and only a signed-in operator can move a programme's flow pin",
+  'unauthenticated': "you are not signed in, and only a signed-in operator can move a programme's flow pin",
+  'insecure-origin': "this console is not served over HTTPS, so it refuses every move of a programme's flow pin",
+  'step-up-locked': FLOW_GATE_TEXT['step-up-locked'],
+};
+
+/** What the step names when a move was refused `step-up-required`: "Changing <this> needs a fresh check that it's you." */
+export const FLOW_STEP_SUBJECT_FLOW = 'this flow';
+export const FLOW_STEP_SUBJECT_MOVE = "which version of a flow a programme follows";
+
+/** The row's own line when the apply was refused `step-up-required`: the step itself is drawn in the editor's note above. */
+export const FLOW_MOVE_STEP_ECHO = "Confirm it's you in the note above, then press Confirm the move again.";
+
 /** The note beside the step when an act was refused `step-up-required`: nothing was changed, and the act is pressed again
  *  after the check (the step never sends it by itself, `useStepUp`'s rule). */
 export const flowStepNote = (act: string): string => `Nothing changed yet. Confirm it's you, then press ${act} again.`;
@@ -73,10 +88,17 @@ export function flowWouldWords(wouldSend: string): string {
 
 /** Whether the coordinator went where the flow led (Kit wave 15, B6): `block` is the newest report's block (its title, or its
  *  id on an older server), `reportedId` its id, and `priorNext` the step the flow led to at the report before it. Null when
- *  no earlier report is on record, so there is nothing to compare. */
-export function flowPriorWords(priorNext: string | undefined, reportedId: string, block: string): string | null {
-  if (priorNext === undefined) return null;
+ *  no earlier report is on record, so there is nothing to compare, and null after a move newer than that report
+ *  (`flowMovedSince`): the operator placed the programme since, so the report is no longer where it stands. */
+export function flowPriorWords(priorNext: string | undefined, reportedId: string, block: string, movedSince = false): string | null {
+  if (priorNext === undefined || movedSince) return null;
   return `the coordinator then reported ${block}, ${priorNext === reportedId ? 'as the flow led' : 'not where the flow led'}`;
+}
+
+/** Whether the programme was moved after its last reported outcome: the newest move is later than the report. */
+export function flowMovedSince(lastOutcomeAt: number, moves: readonly FlowMoveView[] | undefined): boolean {
+  const last = moves === undefined ? undefined : moves[moves.length - 1];
+  return last !== undefined && last.at > lastOutcomeAt;
 }
 
 /** Kit wave 17: the offer to move a programme to the flow's newest version. */

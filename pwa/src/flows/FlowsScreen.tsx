@@ -22,7 +22,7 @@ import { ApiError } from '../lib/apiError';
 import { navigate } from '../lib/router';
 import { FlowDiagram } from './FlowDiagram';
 import {
-  FLOW_GATE_TEXT, FLOW_MOVE_AFTER, FLOW_MOVE_BEFORE, FLOW_MOVE_CANCEL, FLOW_MOVE_CLOSE, FLOW_MOVE_LOADING, flowMoveCancelName,
+  FLOW_GATE_TEXT, FLOW_MOVE_GATE_TEXT, FLOW_MOVE_STEP_ECHO, FLOW_STEP_SUBJECT_FLOW, FLOW_STEP_SUBJECT_MOVE, flowMovedSince, FLOW_MOVE_AFTER, FLOW_MOVE_BEFORE, FLOW_MOVE_CANCEL, FLOW_MOVE_CLOSE, FLOW_MOVE_LOADING, flowMoveCancelName,
   flowMoveCloseName, flowMoveConfirmName, flowMoveNotMoved, flowMoveNotPreviewed, flowMoveOfferName, FLOW_MOVE_CONFIRM, FLOW_MOVE_NO_CHANGED, FLOW_MOVE_NO_REMOVED, FLOW_MOVE_PICK_LABEL, FLOW_MOVE_PICK_NONE,
   FLOW_PUBLISH_REREAD_TEXT, FLOW_SUPERSEDED_KEPT_NOTE, flowMoveCurrentWords, flowMoveHistoryWords, flowMoveLandingWords, flowMoveOfferWord, flowEntryWords, flowPriorWords, flowStepNote, flowLastOutcomeWords, flowSupersededUnreadNote,
 } from './flowWords';
@@ -46,11 +46,11 @@ const TITLED = 'grid min-w-0 gap-1';
 const LINE = 'flex flex-wrap items-center justify-between gap-3';
 /** A refusal's word, with the server's detail when it sent one ("conflict: the draft breaks the flow rules"); the pinned
  *  delete's own word is said in words instead ("it is pinned by 1 programme, and a pinned flow is kept", D-9211). */
-const failWord = (e: unknown): string => {
+const failWord = (e: unknown, gateText: Readonly<Record<string, string>> = FLOW_GATE_TEXT): string => {
   const detail = e instanceof ApiError ? (e.body as { detail?: unknown } | null)?.detail : undefined;
   const word = e instanceof Error ? e.message : String(e);
-  // The account gate's refusals (Kit wave 15 PR A), said in words.
-  const gate = refusalText(e, FLOW_GATE_TEXT);
+  // The account gate's refusals (Kit wave 15 PR A), said in words; the move's own door says them for a move (Kit wave 17).
+  const gate = refusalText(e, gateText);
   if (gate !== null) return gate;
   if (typeof detail !== 'string' || detail === '') return word;
   // The pinned delete's own word (D-9211): said in words, since the detail already counts the programmes.
@@ -177,6 +177,8 @@ function FlowEditor(p: { readonly id: number; readonly stepUpDeps: StepUpDeps })
   const [state, setState] = useState<Loaded | 'loading' | { failed: string }>('loading');
   const [selected, setSelected] = useState<string | null>(null);
   const [note, setNote] = useState<string>('');
+  /** What the one step says it is for: the act last refused `step-up-required` (a move names its own, not "this flow"). */
+  const [stepSubject, setStepSubject] = useState<string>(FLOW_STEP_SUBJECT_FLOW);
   const [serverProblems, setServerProblems] = useState<FlowProblem[] | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -234,7 +236,7 @@ function FlowEditor(p: { readonly id: number; readonly stepUpDeps: StepUpDeps })
       // D-9306: the publish carries the draft on screen (just saved when it had changes), so the door publishes this text or
       // nothing.
       const outcome = await stepUp.runAct(async () => { version = (await api.publishFlow(p.id, doc)).version; });
-      if (outcome === 'step-up') setNote(flowStepNote('Publish'));
+      if (outcome === 'step-up') { setStepSubject(FLOW_STEP_SUBJECT_FLOW); setNote(flowStepNote('Publish')); }
       else { setNote(`Published as version ${version}.`); refresh('Published'); }
     } catch (e) {
       const reread = refusalText(e, FLOW_PUBLISH_REREAD_TEXT);
@@ -273,7 +275,7 @@ function FlowEditor(p: { readonly id: number; readonly stepUpDeps: StepUpDeps })
     // Naming this flow the default takes the step-up (D-9305); stopping never does, so only "Use" can show the step.
     stepUp.runAct(() => api.setDefaultFlow(on ? p.id : null)).then((outcome) => {
       setBusy(false);
-      if (outcome === 'step-up') setNote(flowStepNote('Use for new programmes'));
+      if (outcome === 'step-up') { setStepSubject(FLOW_STEP_SUBJECT_FLOW); setNote(flowStepNote('Use for new programmes')); }
       else refresh('Changed');
     }, (e: unknown) => { setBusy(false); setNote(`Not changed: ${failWord(e)}`); });
   };
@@ -300,7 +302,7 @@ function FlowEditor(p: { readonly id: number; readonly stepUpDeps: StepUpDeps })
         <p className={SECTION_PURPOSE} role="status">{note}</p>
       </div>
       {/* The one step of the editor: drawn only while an act was refused `step-up-required` (it draws nothing otherwise). */}
-      <ConfirmItsYou stepUp={stepUp} subject="this flow" />
+      <ConfirmItsYou stepUp={stepUp} subject={stepSubject} />
       {doc === null ? (
         <Section title="This draft can't be read">
           <p className={SECTION_PURPOSE}>{answer.draft.ok ? '' : answer.draft.reason}. Its published versions are kept.</p>
@@ -349,7 +351,7 @@ function FlowEditor(p: { readonly id: number; readonly stepUpDeps: StepUpDeps })
               ? <Section title="Step"><p className={SECTION_PURPOSE}>Select a step in the outline or on the diagram.</p></Section>
               : <Inspector doc={doc} block={block} onEdit={edit} onSelect={setSelected} />}
           </div>
-          {(answer.flow.pinnedBy ?? 0) > 0 && <ProgrammesOnFlow id={p.id} newest={answer.versions.at(-1)?.version ?? null} stepUp={stepUp} onNote={setNote} />}
+          {(answer.flow.pinnedBy ?? 0) > 0 && <ProgrammesOnFlow id={p.id} newest={answer.versions.at(-1)?.version ?? null} stepUp={stepUp} onNote={setNote} onStepSubject={setStepSubject} />}
           <Section title="Versions" scope={`${answer.versions.length}`} purpose="A published version never changes. A programme pins one when it starts, and a flow a programme pins cannot be deleted; deleting any other flow deletes its versions with it, and if new programmes use it, they stop. Save one as a file to share it.">
             {answer.versions.length === 0
               ? <p className={SECTION_PURPOSE}>Nothing published yet.</p>
@@ -468,8 +470,9 @@ function SelectField(p: {
 /** Wave 3a: the programmes that pin this flow, each on the step the run machine places it, with the fact it read. A step
  *  is named as the pinned version names it (the server's `blockTitle`, review 4528 F6), never from the draft being edited;
  *  an older server's answer, with no title, shows the step's id. A row whose position did not arrive says so (F2). */
-function ProgrammesOnFlow({ id, newest, stepUp, onNote }: {
+function ProgrammesOnFlow({ id, newest, stepUp, onNote, onStepSubject }: {
   readonly id: number; readonly newest: number | null; readonly stepUp: StepUp; readonly onNote: (note: string) => void;
+  readonly onStepSubject: (subject: string) => void;
 }): ReactNode {
   const [rows, setRows] = useState<FlowProgrammeRow[] | 'loading' | { failed: string }>('loading');
   const [reads, setReads] = useState(0);
@@ -499,14 +502,14 @@ function ProgrammesOnFlow({ id, newest, stepUp, onNote }: {
                     line above no longer says "(not acted on yet)": this one says what was done (D-9308). */}
                 {last != null && <span className={SECTION_PURPOSE}>{flowEntryWords(last.entered)}</span>}
                 {last != null && last.prior != null && (
-                  <span className={SECTION_PURPOSE}>{flowPriorWords(last.prior.nextBlock, last.blockId, last.blockTitle ?? last.blockId)}</span>
+                  <span className={SECTION_PURPOSE}>{flowPriorWords(last.prior.nextBlock, last.blockId, last.blockTitle ?? last.blockId, flowMovedSince(last.at, r.moves))}</span>
                 )}
               </span>
               <span className={MONO_META}>{`v${r.version} · ${pos == null || pos.blockId === null ? 'not on a step'
                 : pos.blockTitle ?? pos.blockId}`}</span>
               {(r.moves ?? []).map((m, i) => <span key={i} className={`${SECTION_PURPOSE} basis-full`}>{flowMoveHistoryWords(m)}</span>)}
               {newest !== null && r.version < newest && (
-                <ProgrammeMove flowId={id} row={r} newest={newest} stepUp={stepUp} onNote={onNote} onMoved={() => setReads((n) => n + 1)} />
+                <ProgrammeMove flowId={id} row={r} newest={newest} stepUp={stepUp} onNote={onNote} onStepSubject={onStepSubject} onMoved={() => setReads((n) => n + 1)} />
               )}
             </div>
           );
@@ -522,25 +525,26 @@ type MoveView = 'idle' | 'loading' | { preview: FlowMovePreview } | { refused: s
  *  preview and the door say where the programme lands, and `current` and the picked step are sent as the preview showed them. */
 function ProgrammeMove(p: {
   readonly flowId: number; readonly row: FlowProgrammeRow; readonly newest: number; readonly stepUp: StepUp;
-  readonly onNote: (note: string) => void; readonly onMoved: () => void;
+  readonly onNote: (note: string) => void; readonly onStepSubject: (subject: string) => void; readonly onMoved: () => void;
 }): ReactNode {
   const [view, setView] = useState<MoveView>('idle');
+  const [needStep, setNeedStep] = useState(false);
   const [picked, setPicked] = useState('');
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState('');
   const open = (): void => {
     setView('loading'); setPicked(''); setFailed('');
     api.previewFlowMove(p.flowId, p.row.slug, { from: p.row.version, to: p.newest }).then(
-      (r) => setView({ preview: r.preview }), (e: unknown) => setView({ refused: flowMoveNotPreviewed(failWord(e)) }));
+      (r) => setView({ preview: r.preview }), (e: unknown) => setView({ refused: flowMoveNotPreviewed(failWord(e, FLOW_MOVE_GATE_TEXT)) }));
   };
   const confirm = async (preview: FlowMovePreview): Promise<void> => {
-    setBusy(true); setFailed('');
+    setBusy(true); setFailed(''); setNeedStep(false);
     try {
       const body = { from: preview.from, to: preview.to, current: preview.current?.blockId ?? null, block: preview.landing.kind === 'pick' ? picked : null };
       const outcome = await p.stepUp.runAct(() => api.moveFlow(p.flowId, p.row.slug, body));
-      if (outcome === 'step-up') p.onNote(flowStepNote(FLOW_MOVE_CONFIRM));
+      if (outcome === 'step-up') { p.onStepSubject(FLOW_STEP_SUBJECT_MOVE); p.onNote(flowStepNote(FLOW_MOVE_CONFIRM)); setNeedStep(true); }
       else { p.onNote(''); setView('idle'); p.onMoved(); }
-    } catch (e) { setFailed(flowMoveNotMoved(failWord(e))); }
+    } catch (e) { setFailed(flowMoveNotMoved(failWord(e, FLOW_MOVE_GATE_TEXT))); }
     setBusy(false);
   };
   if (view === 'idle') return <Button variant="ghost" size="fit" aria-label={flowMoveOfferName(p.newest, p.row.title)} onClick={open}>{flowMoveOfferWord(p.newest)}</Button>;
@@ -579,6 +583,7 @@ function ProgrammeMove(p: {
       {preview.removedBlocks.length === 0 ? <p className={SECTION_PURPOSE}>{FLOW_MOVE_NO_REMOVED}</p>
         : <ul className={`${TITLED} m-0 p-0`}>{preview.removedBlocks.map((b) => <li key={b.blockId} className="list-none text-ink-primary">{b.title}</li>)}</ul>}
       {failed !== '' && <p role="alert">{failed}</p>}
+      {needStep && <p className={SECTION_PURPOSE} role="status">{FLOW_MOVE_STEP_ECHO}</p>}
       <div className={ACTIONS}>
         <Button size="fit" disabled={busy || (preview.landing.kind === 'pick' && picked === '')} aria-label={flowMoveConfirmName(p.row.title)} onClick={() => { void confirm(preview); }}>{FLOW_MOVE_CONFIRM}</Button>
         <Button variant="ghost" size="fit" disabled={busy} aria-label={flowMoveCancelName(p.row.title)} onClick={() => setView('idle')}>{FLOW_MOVE_CANCEL}</Button>

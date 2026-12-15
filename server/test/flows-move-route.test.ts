@@ -37,6 +37,8 @@ const V1: FlowDoc = {
     block('gate-a', { kind: 'gate', role: 'coordinator', gate: { kind: 'pr-state', prState: 'merged' }, outcomes: ['approved'] }),
     block('gate-b', { kind: 'gate', role: 'operator', gate: { kind: 'approval' }, outcomes: ['approved'] }),
     block('next-coord', { prompt: 'Plan the next wave of {{programme.slug}}.' }),
+    block('dispatch', { kind: 'protocol', step: 'dispatch', outcomes: ['dispatched'] }),
+    block('review', { kind: 'protocol', step: 'review', role: 'reviewer', outcomes: ['clean'] }),
     block('end', { kind: 'protocol', step: 'end', outcomes: [] }),
   ],
   edges: [
@@ -44,6 +46,8 @@ const V1: FlowDoc = {
     { from: 'report', outcome: 'plan', to: 'next-plan' },
     { from: 'report', outcome: 'pr', to: 'gate-a' },
     { from: 'report', outcome: 'appr', to: 'gate-b' },
+    { from: 'dispatch', outcome: 'dispatched', to: 'next-work' },
+    { from: 'review', outcome: 'clean', to: 'next-coord' },
     { from: 'gate-a', outcome: 'approved', to: 'next-coord' },
     { from: 'gate-b', outcome: 'approved', to: 'next-coord' },
     ...['next-work', 'next-plan', 'next-coord'].map((from) => ({ from, outcome: 'done', to: 'end' })),
@@ -211,6 +215,37 @@ describe('applying the move', () => {
     expect((await outcomeDoor(r, { block: 'report', outcome: 'work', key: 'k-v3' })).statusCode).toBe(200);
   });
 
+  // Red when a landing the runs decided records the block the runs placed it at: the next move would read that non-protocol
+  // block back as the coordinator's report ("report" source) while the run has gone on to its review.
+  it('a run landing records no block, so the next preview reads the runs again', async () => {
+    const r = rig();
+    stepUp(r);
+    const first = await apply(r, 2);
+    expect(first.statusCode, first.body).toBe(200);
+    expect(first.json()).toMatchObject({ ok: true, landing: { kind: 'run' }, toBlock: null, picked: false });
+    expect((await programmes(r))[0].moves).toMatchObject([{ from: 1, to: 2, toBlock: null }]);
+    r.coord.db.prepare("UPDATE runs SET state = 'awaiting-review' WHERE sessionId = 'lane-w'").run();
+    const second = await preview(r, 3, 2);
+    expect(second.statusCode, second.body).toBe(200);
+    expect((second.json() as { preview: FlowMovePreview }).preview.current).toMatchObject({ blockId: 'review', source: 'run' });
+  });
+
+  // Red when a picked protocol step is led as the coordinator's report: a protocol block is the run machine's word.
+  it.each(['review', 'end'])('a pick landing on the protocol step %s is recorded, and the next preview reads the runs', async (picked) => {
+    const r = rig();
+    report(r, 'next-plan', 10);
+    stepUp(r);
+    const res = await apply(r, 3, { current: 'next-plan', block: picked });
+    expect(res.statusCode, res.body).toBe(200);
+    expect(res.json()).toMatchObject({ ok: true, toBlock: picked, picked: true });
+    expect((await programmes(r))[0].moves).toMatchObject([{ from: 1, to: 3, fromBlock: 'next-plan', toBlock: picked, picked: true }]);
+    r.coord.saveFlowDraft(r.flowId, V3, 5);
+    expect(r.coord.publishFlow(r.flowId, V3, 5)).toEqual({ ok: true, version: 4 });
+    const next = await preview(r, 4, 3);
+    expect(next.statusCode, next.body).toBe(200);
+    expect((next.json() as { preview: FlowMovePreview }).preview.current).toMatchObject({ source: 'run' });
+  });
+
   it('with no bound coordinator the answer carries notice null and no mail is queued', async () => {
     const r = rig();
     r.coord.db.prepare("UPDATE programs SET coordinator = NULL, coordinatorUuid = NULL WHERE slug = 'prog-a'").run();
@@ -369,12 +404,13 @@ describe('the account gate', () => {
   it('without a coordination store the door answers unavailable', async () => {
     const app = Fastify({ logger: false });
     apps.push(app);
-    const gate = createAccountGate({ enabled: false, origin: CONSOLE, sessionAuth: () => ({ allow: true, verdict: 'ok', reason: 'session', device: null }),
+    const gate = createAccountGate({ enabled: true, origin: CONSOLE, sessionAuth: () => ({ allow: true, verdict: 'ok', reason: 'session', device: null }),
       fleetState: () => ({ ccdVerbs: [] }), stepUp: { requireRecentAssertion: () => () => false } });
     registerFlowsRoutes(app, { coord: undefined, gate });
-    // Dark, the gate answers first; this pins only that the door is registered and the gate leads.
-    const res = await app.inject({ method: 'POST', url: '/api/flows/1/programmes/prog-a/move', payload: { from: 1, to: 2 } });
-    expect(res.statusCode).toBe(501);
+    // Sign-in armed and a session present, the gate passes and the door reaches its `coord === undefined` branch.
+    const res = await app.inject({ method: 'POST', url: '/api/flows/1/programmes/prog-a/move', payload: { from: 1, to: 2 }, headers: { cookie: COOKIE } });
+    expect(res.statusCode, res.body).toBe(503);
+    expect(res.json()).toMatchObject({ ok: false, error: 'unavailable' });
   });
 });
 

@@ -70,6 +70,9 @@ describe("the tick's refusals on an approval gate's item", () => {
     expect(t).toBe(words.LEDGER_REFUSAL_TEXT['conflict']);
     expect(t).toMatch(/programme/);
     expect(t).toMatch(/nothing was changed/);
+    // A programme that cannot be found will not reappear: the sentence never promises it will.
+    expect(t).toMatch(/Reload the list; if the programme is gone, there is nothing to answer/);
+    expect(t).not.toMatch(/try again/);
   });
 });
 

@@ -188,7 +188,8 @@ describe('3. the consent turned off or held between the verdict and the act refu
       expect(a).toMatchObject({ verdict: { word: 'restart' }, recorded: 'refused', acted: { act: 'none', why: 'not-recorded' } });
       // Review 6027 A4: the answer keeps the writer's detail, word for word (only the consent key's digest is the rig's).
       const moved = how === 'off' ? 'off:op-moved-off' : 'unconfirmed:consent-[0-9a-f]{32}';
-      expect((a.acted as { detail?: string }).detail)
+      if (a.acted.act !== 'none' || a.acted.why !== 'not-recorded') throw new Error(`expected the not-recorded answer, got ${JSON.stringify(a.acted)}`);
+      expect(a.acted.detail)
         .toMatch(new RegExp(`^the start consent read on:consent-[0-9a-f]{32} at the pass and reads ${moved} now$`));
       expect(g.calls).toEqual([]);
       expect(g.delivered).toEqual([]);

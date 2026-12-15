@@ -75,7 +75,7 @@ export function moveHeldDetail(g: { itemId: number; blockId: string; version: nu
 
 /** Whether the move may go ahead, and where it lands, in the refusal order of the plan (first match answers). A preview
  *  (`apply: false`) answers the same pass shape after the checks that need no `current`; `toBlock` is null for a pick, since
- *  nothing is picked yet. */
+ *  nothing is picked yet, and for a run landing, which records no block (see the `run` case). */
 export function decideMove(i: {
   pinVersion: number | null; programmeState: string; published: readonly number[]; body: MoveBody;
   /** Null: the caller could not compute one (no pin, or `to` not published), which the earlier checks refuse first. */
@@ -110,7 +110,10 @@ export function decideMove(i: {
   }
   switch (landing.kind) {
     case 'maps': return { ok: true, toBlock: landing.blockId, picked: false };
-    case 'run': return { ok: true, toBlock: landing.position.blockId, picked: false };
+    // A run landing records no block: the runs decide, and `ledBlockOf` lets this newer null lead, so the next move reads
+    // the runs again. A block the runs placed it at is usually a non-protocol one, which `currentFlowBlockOf` would read
+    // back on the next move as the coordinator's own report.
+    case 'run': return { ok: true, toBlock: null, picked: false };
     case 'pick': return body.apply ? { ok: true, toBlock: body.block, picked: true } : { ok: true, toBlock: null, picked: false };
   }
 }

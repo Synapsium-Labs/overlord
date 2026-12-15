@@ -446,6 +446,13 @@ export interface FlowMovePreview {
   removedBlocks: { blockId: string; title: string }[];
 }
 
+/** Kit wave 17: the move door's answer to an apply, declared once for the door and the console. `toBlock` is null for a
+ *  landing the runs decide, which records no block, and for a pick; `notice` is null when the programme has no bound
+ *  coordinator to tell. */
+export interface FlowMoveAnswer {
+  ok: true; id: number; version: number; landing: FlowMoveLanding; toBlock: string | null; picked: boolean; notice: { mailId: number } | null;
+}
+
 /** The subject of the mail the flows engine sends when it enters an instruction or skill step (Kit wave 15, Decision 1),
  *  spelled once beside the model. */
 export const FLOW_STEP_SUBJECT = 'flow-step';

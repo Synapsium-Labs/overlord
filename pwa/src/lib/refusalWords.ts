@@ -705,7 +705,7 @@ export const LEDGER_REFUSAL_TEXT: Readonly<Record<
   // of: ...`, Kit wave 16), so the sentence says both; the code is the only key `refusalText` reads.
   'bad-request': `The server did not accept that answer. An answer is between 1 and ${ANSWER_MAX} characters; shorten it and try again. On an approval gate, take one of its options: nothing was changed.`,
   // The tick of an approval gate's item when the engine cannot find the item's programme (Kit wave 16, `readEngine`).
-  'conflict': 'The box cannot find the programme this approval gate belongs to, so nothing was changed. The list will update; try again once it has.',
+  'conflict': 'The box cannot find the programme this approval gate belongs to, so nothing was changed. Reload the list; if the programme is gone, there is nothing to answer.',
   'too-large': 'That answer, with its note, is too long to send to the coordinator. Shorten it and try again.',
   'unknown-item': 'The server has no such item any more. The list will update.',
   // The Seen door (D-8126): only a big call can be marked Seen.

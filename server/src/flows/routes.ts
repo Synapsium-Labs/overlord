@@ -15,15 +15,14 @@
 // applying it takes the step-up, beside Publish and the default, because it changes which version's prompts a running
 // programme is sent once the engine is Live.
 import type { FastifyInstance } from 'fastify';
-import type { FlowAnswer, FlowDoc, FlowMovePreview, FlowProgrammeRow, FlowsListAnswer } from '../../../shared/flows.js';
+import type { FlowAnswer, FlowDoc, FlowMoveAnswer, FlowMovePreview, FlowProgrammeRow, FlowsListAnswer } from '../../../shared/flows.js';
 import type { AccountGate } from '../accounts/gate.js';
 import { refuseRoute } from '../refuse.js';
 import type { CoordStore } from '../coord/store.js';
 import { decideCreate, decideDefault, decideDraft, decideMoveBody, decidePublish, flowIdOf, problemsOf, type DoorRefusal } from './doors.js';
-import { currentFlowBlockOf, decideMove, flowMoveNoticeOf, flowMovePreviewOf, ledBlockOf, moveHeldDetail } from './move.js';
+import { currentFlowBlockOf, decideMove, flowMoveNoticeOf, flowMovePreviewOf, ledBlockOf, moveHeldDetail, type MoveRefusal } from './move.js';
 import { FLOW_TEMPLATES } from './templates.js';
 import { flowBlockTitleOf, flowPositionOf } from './position.js';
-
 
 export interface FlowsRouteOpts {
   /** The coordination store; undefined (a test, a script): `unavailable`. */
@@ -35,7 +34,7 @@ export interface FlowsRouteOpts {
 
 export function registerFlowsRoutes(app: FastifyInstance, opts: FlowsRouteOpts): void {
   const now = opts.now ?? Date.now;
-  const refuse = (reply: Parameters<typeof refuseRoute>[0], r: DoorRefusal) =>
+  const refuse = (reply: Parameters<typeof refuseRoute>[0], r: DoorRefusal | MoveRefusal) =>
     refuseRoute(reply, r.refusal, { detail: r.detail, ...(r.refusal === 'conflict' && r.problems ? { problems: r.problems } : {}) });
 
   app.get('/api/flows', async (_req, reply) => {
@@ -141,6 +140,7 @@ export function registerFlowsRoutes(app: FastifyInstance, opts: FlowsRouteOpts):
       if (!programmes.ok) return unavailable(programmes.detail);
       const row = programmes.value.find((q) => q.slug === slug);
       const published = flow.value.versions.map((v) => v.version);
+      // Both documents are read before `decideMove`, so a corrupt or unreadable document answers before an ended programme.
       // Both documents first (they are cheap), then one decision. A document is read only where one exists to read: with no
       // pin, or a `to` that is not published, `decideMove` refuses before it reads the preview.
       const docOf = (version: number): { doc: FlowDoc } | { refusal: 'unavailable' | 'conflict'; detail: string } | { missing: true } => {
@@ -178,10 +178,7 @@ export function registerFlowsRoutes(app: FastifyInstance, opts: FlowsRouteOpts):
         openGateItem = { itemId: gateItem.itemId, blockId: gateItem.blockId, version: gate.value.version };
       }
       const decided = decideMove({ pinVersion: pin === null ? null : pin.version, programmeState: lifecycle.state, published, body, preview, openGateItem });
-      if (!decided.ok) {
-        return decided.refusal === 'programme-ended' || decided.refusal === 'superseded'
-          ? refuseRoute(reply, decided.refusal, { detail: decided.detail }) : refuse(reply, decided as DoorRefusal);
-      }
+      if (!decided.ok) return refuse(reply, decided);
       // `decideMove` never answers ok without a preview; this narrows the type for the answer and the write below.
       if (preview === null) return unavailable(`the move to version ${body.to} has no preview`);
       if (!body.apply) return { ok: true, preview };
@@ -194,8 +191,9 @@ export function registerFlowsRoutes(app: FastifyInstance, opts: FlowsRouteOpts):
         fromBlock: preview.current === null ? null : preview.current.blockId, toBlock: decided.toBlock, picked: decided.picked, byId: 'operator', at: now() }, notice);
       if (done.kind === 'superseded') return refuseRoute(reply, 'superseded', { detail: done.detail });
       if (done.kind === 'held') return refuseRoute(reply, 'conflict', { detail: moveHeldDetail(done) });
-      return { ok: true, id: done.id, version: body.to, landing: preview.landing, toBlock: decided.toBlock, picked: decided.picked,
-        notice: done.noticeMailId === null ? null : { mailId: done.noticeMailId } };
+      const answer: FlowMoveAnswer = { ok: true, id: done.id, version: body.to, landing: preview.landing, toBlock: decided.toBlock,
+        picked: decided.picked, notice: done.noticeMailId === null ? null : { mailId: done.noticeMailId } };
+      return answer;
     } catch (err) {
       return unavailable(err instanceof Error ? err.message : String(err));
     }

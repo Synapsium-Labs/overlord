@@ -13,11 +13,10 @@
 import type { DatabaseSync } from 'node:sqlite';
 import { OPEN_ITEM_STATES } from '../../../shared/ledgers.js';
 import { raiseItemCheckedInTx, type ItemReach } from '../coord/ledgersStore.js';
-import { canonicalFlowJson, enteredRaised, parseFlowDoc, type FlowDoc, type FlowParse, type FlowSource, type FlowSummary, type FlowVersionRow } from '../../../shared/flows.js';
+import { FLOW_MOVE_SUBJECT, canonicalFlowJson, enteredRaised, parseFlowDoc, type FlowDoc, type FlowParse, type FlowSource, type FlowSummary, type FlowVersionRow } from '../../../shared/flows.js';
 import type { WatcherCoordPort } from '../coord/ports.js';
 import { insertSystemMailTx } from '../coord/rundefsTx.js';
 import { tx } from '../coord/tx.js';
-import { FLOW_MOVE_SUBJECT } from '../../../shared/flows.js';
 import { CURRENT_FLOW_VERSION_SQL } from './flowPinSql.js';
 import { enteredSent, shadowVerdictHolds, type FlowEntryFacts, type FlowEntryWriteInput } from './entry.js';
 import type { FlowRunFacts } from './position.js';

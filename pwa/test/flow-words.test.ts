@@ -5,7 +5,7 @@ import { refusalText } from '../src/lib/refusalWords';
 import {
   FLOW_MOVE_AFTER, FLOW_MOVE_BEFORE, FLOW_MOVE_CANCEL, FLOW_MOVE_CLOSE, FLOW_MOVE_LOADING, flowMoveCancelName, flowMoveCloseName,
   flowMoveConfirmName, flowMoveNotMoved, flowMoveNotPreviewed, flowMoveOfferName, FLOW_MOVE_NO_CHANGED, FLOW_MOVE_NO_REMOVED, flowMoveCurrentWords, flowMoveHistoryWords, flowMoveLandingWords, flowMoveOfferWord,
-  FLOW_GATE_TEXT, FLOW_SUPERSEDED_KEPT_NOTE, FLOW_SUPERSEDED_NOTE, flowEntryWords, flowPriorWords, flowStepNote, flowWouldWords, flowSupersededUnreadNote,
+  FLOW_GATE_TEXT, FLOW_MOVE_GATE_TEXT, FLOW_STEP_SUBJECT_FLOW, FLOW_STEP_SUBJECT_MOVE, flowMovedSince, FLOW_SUPERSEDED_KEPT_NOTE, FLOW_SUPERSEDED_NOTE, flowEntryWords, flowPriorWords, flowStepNote, flowWouldWords, flowSupersededUnreadNote,
   stepButtonName, flowLastOutcomeWords,
 } from '../src/flows/flowWords';
 
@@ -99,6 +99,22 @@ describe('whether the coordinator went where the flow led', () => {
   });
   it('says nothing when no earlier report is on record', () => {
     expect(flowPriorWords(undefined, 'build', 'Build')).toBeNull();
+  });
+  it('says nothing after a move newer than the report, which placed the programme since (M3)', () => {
+    expect(flowPriorWords('verify', 'build', 'Build', true)).toBeNull();
+    const move = (at: number) => ({ from: 1, to: 2, fromBlock: null, toBlock: null, picked: false, at });
+    expect(flowMovedSince(5, [move(2), move(9)])).toBe(true);
+    expect(flowMovedSince(5, [move(9), move(2)])).toBe(false);
+    expect(flowMovedSince(5, [])).toBe(false);
+    expect(flowMovedSince(5, undefined)).toBe(false);
+  });
+  it("says a move's refusals as a move of a programme's flow pin, never a change to a flow (M5)", () => {
+    for (const w of Object.keys(FLOW_GATE_TEXT) as (keyof typeof FLOW_GATE_TEXT)[]) {
+      expect(FLOW_MOVE_GATE_TEXT[w], w).not.toMatch(/change a flow/);
+    }
+    expect(FLOW_MOVE_GATE_TEXT['auth-off']).toContain("move a programme's flow pin");
+    expect(FLOW_MOVE_GATE_TEXT['unauthenticated']).toContain("move a programme's flow pin");
+    expect(FLOW_STEP_SUBJECT_MOVE).not.toBe(FLOW_STEP_SUBJECT_FLOW);
   });
 });
 

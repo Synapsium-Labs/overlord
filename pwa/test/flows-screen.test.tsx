@@ -723,8 +723,10 @@ describe('Move to vN on the Flows page (Kit wave 17)', () => {
     render(<FlowsScreen openId={4} stepUpDeps={{ client: stepClient() }} />);
     await offer();
     fireEvent.click(await screen.findByRole('button', { name: /^Confirm the move/ }));
-    expect(await screen.findByText("Changing this flow needs a fresh check that it's you.")).toBeInTheDocument();
+    // The step names the move (a programme's flow version), never "this flow", and the row echoes it (T5).
+    expect(await screen.findByText("Changing which version of a flow a programme follows needs a fresh check that it's you.")).toBeInTheDocument();
     expect(screen.getByText("Nothing changed yet. Confirm it's you, then press Confirm the move again.")).toBeInTheDocument();
+    expect(screen.getByText("Confirm it's you in the note above, then press Confirm the move again.")).toBeInTheDocument();
     fireEvent.change(await screen.findByLabelText('Passphrase'), { target: { value: 'pass' } });
     fireEvent.click(screen.getByRole('button', { name: 'Confirm with passphrase' }));
     await waitFor(() => expect(screen.queryByLabelText('Passphrase')).toBeNull());
@@ -732,6 +734,31 @@ describe('Move to vN on the Flows page (Kit wave 17)', () => {
     fireEvent.click(screen.getByRole('button', { name: /^Confirm the move/ }));
     await waitFor(() => expect(applies).toBe(2));
     expect(calls.filter((c) => c.url === MOVE)).toHaveLength(3);
+  });
+
+  // Red when the move's refusal says it cannot "change a flow": a move changes a programme's pin, not a flow.
+  it('a move refused auth-off says it moves a programme\'s flow pin', async () => {
+    serve((c) => (c.url !== MOVE ? undefined
+      : (c.body as { apply?: boolean }).apply === true ? { status: 501, body: { ok: false, error: 'auth-off' } }
+        : { body: { ok: true, preview: mapsPreview } }));
+    render(<FlowsScreen openId={4} stepUpDeps={{ client: stepClient() }} />);
+    await offer();
+    fireEvent.click(await screen.findByRole('button', { name: /^Confirm the move/ }));
+    expect(await screen.findByText("Not moved: sign-in is off on this console, and only a signed-in operator can move a programme's flow pin")).toBeInTheDocument();
+  });
+
+  // Red when the page judges the coordinator against the flow after the operator moved the programme since its report (M3).
+  it('after a move newer than the last report, the line does not say the coordinator went elsewhere', async () => {
+    const rows = ['older', 'newer'].map((slug) => ({
+      slug, title: `Title ${slug}`, version: 3, position: { blockId: null, blockTitle: null, why: 'before the first wave' },
+      lastOutcome: { blockId: 'review', blockTitle: 'Review the plan', outcome: 'done', nextBlock: 'ship', wouldSend: 'observe ship', at: 3, entered: 'shadow', prior: { nextBlock: 'verify' } },
+      moves: [{ from: 1, to: 3, fromBlock: null, toBlock: null, picked: false, at: slug === 'newer' ? 9 : 2 }],
+    }));
+    stubServer((c) => (c.url.endsWith('/programmes') ? { body: { programmes: rows } } : { body: twoVersions() }));
+    render(<FlowsScreen openId={4} />);
+    await screen.findByText('Title older');
+    // Only the programme whose report is newer than its move is judged.
+    expect(screen.getAllByText(/^the coordinator then reported/)).toHaveLength(1);
   });
 
   it('an apply the server refuses shows its detail, and the preview stays', async () => {

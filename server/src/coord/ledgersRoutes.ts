@@ -1611,6 +1611,7 @@ export function registerLedgerOperatorRoutes(app: FastifyInstance, deps: LedgerO
         const answer = secretAnswer({ setAt: meta.setAt, tail: meta.tail });
         const fresh = coord.itemById(id);
         if (fresh === null) return storedNotTicked(reply, id);
+        // This route's own read of the fresh item's gate, after the slot write; it is not the tick's one read (`tickPlan`'s `gateRead`).
         const plan = tickPlan(coord, fresh, answer, coord.flowGateOfItem(id));
         if (!plan.ok) return storedNotTicked(reply, id);
         const res = tickNow(coord, id, answer, plan, setAt);

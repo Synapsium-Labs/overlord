@@ -268,6 +268,7 @@ describe('the operator\'s tick on an approval gate item (Kit wave 16, Decision 2
     it.each(['withdrawn', 'dismissed'] as const)('on a %s gate item the generic sentence stands', async (state) => {
       const r = await rig(true);
       const id = raiseGate(r, 'gate-two');
+      // Raw SQL on purpose: no store writer reaches these two states for a gate item in this rig.
       r.coord.db.prepare('UPDATE operator_items SET state = ? WHERE id = ?').run(state, id);
       for (const verb of ['confirm', 'return'] as const) {
         const res = await coordMove(r, id, verb);
