@@ -172,19 +172,24 @@ const U_FFFD = String.fromCharCode(0xfffd);
  *  decodes the cut to one U+FFFD (3 bytes for 1 to 3). So the count is taken from the end that is faithful:
  *   - `fromHead`, `start` plus the bytes of the text through its last newline: exact unless the text begins with U+FFFD
  *     (a `start` of 0 always begins on a character boundary);
- *   - `fromEnd`, `size` less the bytes of the text after its last newline: exact unless the text ends with U+FFFD.
+ *   - `fromEnd`, `size` less the bytes of the text after its last newline: exact unless the text ends with U+FFFD, and
+ *     exact only when the read covered the whole range `[start, size)`: if the file is cut during the read, the data comes
+ *     back short and this count over-counts by the missing bytes, as main's answer of the size did.
  *  With both edges broken it is the smaller of the two, which is `fromEnd` (a decode never makes text shorter in bytes): it
  *  under-reports by at most two bytes, landing before the newline on the end of a JSON record (its closing `}`), a
- *  fragment that parses to nothing. An over-report would skip a record; only `fromHead` can make one, and only when the
- *  file holds invalid UTF-8 inside the read, which a transcript writer does not write. A
+ *  fragment that parses to nothing (D-9799). An over-report would skip a record; only `fromHead` can make one, and only
+ *  when the file holds invalid UTF-8 inside the read, which a transcript writer does not write; `fromHead` is clamped at
+ *  `size`, so a file that ends in a newline never answers an offset past its end. A
  *  read with no newline lies wholly inside one record when it begins past 0 (its offset stays `size`, as `frameBacklog`
  *  answers it) and frames nothing when it begins at 0 (offset 0). */
 function recordsEndOf(text: string, start: number, size: number): number {
   const lastNl = text.lastIndexOf('\n');
   if (lastNl < 0) return start > 0 ? size : 0;
-  const fromHead = start + Buffer.byteLength(text.slice(0, lastNl + 1));
+  const fromHead = Math.min(size, start + Buffer.byteLength(text.slice(0, lastNl + 1)));
   const fromEnd = size - Buffer.byteLength(text.slice(lastNl + 1));
   if (start === 0 || !text.startsWith(U_FFFD)) return fromHead;
+  // With both edges broken the head count can only over-count and the end count can only under-count, so the smaller is
+  // always `fromEnd` when size and data agree; the `Math.min` states the rule and keeps a disagreeing pair from over-reporting.
   return text.endsWith(U_FFFD) ? Math.min(fromHead, fromEnd) : fromEnd;
 }
 

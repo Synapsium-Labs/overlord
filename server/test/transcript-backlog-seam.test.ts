@@ -228,4 +228,16 @@ describe('the backlog seam: the decoded fallback holds the offset at the end of 
     expect(b.events.map(textOf)).toEqual(['one', 'two']);
     expect(b.offset).toBe(statSync(file).size);
   });
+
+  it('a file that ends in a newline with a lone invalid byte inside an earlier line still answers its size, never a larger offset', async () => {
+    const file = tmpFile();
+    const first = Buffer.from(userLine('u1', 'aXb'));
+    first[first.indexOf(0x58)] = 0xff;
+    writeFileSync(file, Buffer.concat([first, Buffer.from(userLine('u2', 'two'))]));
+    const size = statSync(file).size;
+    const b = await readBacklog(decodedIO, file, 50);
+    expect(b.events.map(textOf)).toEqual(['a\u{fffd}b', 'two']);
+    // The invalid byte decodes to a 3-byte U+FFFD, so the count from the head is 2 bytes too large: past the end of the file.
+    expect(b.offset).toBe(size);
+  });
 });
