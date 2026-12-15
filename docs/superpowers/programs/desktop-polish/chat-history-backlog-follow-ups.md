@@ -67,10 +67,22 @@ None from the brief.
 
 - A genuine U+FFFD in a file's own text at a window's edge is read by `recordsEndOf` as a broken edge, so it counts from
   the other end instead (equally exact unless that end is broken too). A file with an invalid byte sequence inside a
-  line decodes to a different length than it holds, which `recordsEndOf` cannot see. The decoded fallback is the rare
-  path (an older agent, or a file that shrank under the read); the byte path is exact. **Inferred**, not measured.
+  line decodes to a different length than it holds, which `recordsEndOf` cannot see: there the count from the head can
+  over-report and land inside the unterminated last line, the fault this task closes, so a transcript writer's valid
+  UTF-8 is what that count rests on. The decoded fallback is the rare path (an older agent, or a file that shrank under
+  the read); the byte path is exact. **Inferred**, not measured.
 - Under both edges broken, the offset may land up to two bytes before the true end of the last whole line, on `}` and
   the newline: a tailer started there reads a fragment that parses to nothing, and the next record whole.
-  **Measured** for a 3-byte character cut one byte in (two bytes under, pinned); **inferred** for the other cuts.
+  **Measured** for a 3-byte character cut one byte in (two bytes under, pinned); **inferred** for the other cuts. With
+  both edges broken the smaller count is always the count from the end, since a decode never makes text shorter in
+  bytes. The whole-branch review fuzzed the helper over 200,000 random reads against the exact byte answer: never past
+  the true line end, at worst two bytes short (**measured** by the reviewer, in scratch; not committed).
+- The decoded fallback still cuts its events at exactly `lastN`, as main does, where the byte path emits the oldest
+  covered record whole; the new real-wire case relies on that difference (50 events against 52). **Measured.**
+- Older than this task, outside its files, and no worse than `main` (the whole-branch review's observation; **inferred**
+  from the code, not measured): the remote adapter's decoded read (`server/src/remote/io.ts#createIo`, its
+  `readFileFromMeasured`), given an answer with no `size`, falls back to the decoded text's byte length without the start
+  offset, though every agent sends `size`; and both adapters measure the size before reading, so a file cut short
+  between the two answers a size that is too large. A candidate follow-up ticket for the coordinator.
 - The decoded fallback still reads `[start, size)` as one decoded read and offers no older page; that was the brief's
   settled line.

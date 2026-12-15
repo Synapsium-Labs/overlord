@@ -69,7 +69,8 @@ const decoder = new TextDecoder();
  * record: it is neither parsed nor counted, and the offset is held at the end of the last whole record, so the tailer
  * delivers that line whole once its newline lands (the coordinator's ruling on run 3609's ask). A window with no newline
  * at all after a non-zero start lies wholly inside one record; it frames nothing and its offset stays the file's size, as
- * before. The decoded fallback (`decodedBacklog`) frames the same way, its offset counted by `recordsEndOf`.
+ * before. The decoded fallback (`decodedBacklog`) keeps the same record rule and offset hold (its offset counted by
+ * `recordsEndOf`), but cuts its events at exactly `lastN`, as main always has, rather than at a record start.
  */
 export async function readBacklog(io: FleetIO, file: string, lastN: number): Promise<BacklogRead> {
   // Reads of one window that carry two different identity tokens, or a token beside none, are not shown to be one file
@@ -136,8 +137,9 @@ async function readWindow(io: FleetIO, file: string, start: number, size: number
 }
 
 /** Main's backlog, for a window the byte reader could not answer (review 3643 F1) or answered short (the file shrank
- *  between the server's stat and the agent's open): one decoded read from `start`, framed as `frameBacklog` frames a
- *  window (THE SEAM, above): the last `lastN` events of the whole records after the partial head, and no paging. An
+ *  between the server's stat and the agent's open): one decoded read from `start`, under the record rule `frameBacklog`
+ *  keeps (THE SEAM, above): exactly the last `lastN` events of the whole records after the partial head (main's cut, not a
+ *  record start), and no paging. An
  *  unterminated last line is not a record: neither parsed for events nor for helper facts, and the offset is held at the
  *  end of the last whole record (`recordsEndOf`), so the tailer delivers that line whole once its newline lands. Its own
  *  failure is the window's: a file that really is unreadable stays unreadable. */
@@ -171,8 +173,10 @@ const U_FFFD = String.fromCharCode(0xfffd);
  *   - `fromHead`, `start` plus the bytes of the text through its last newline: exact unless the text begins with U+FFFD
  *     (a `start` of 0 always begins on a character boundary);
  *   - `fromEnd`, `size` less the bytes of the text after its last newline: exact unless the text ends with U+FFFD.
- *  With both edges broken it is the smaller of the two: an under-report lands at most two bytes before the newline, on the
- *  end of a JSON record (its closing `}`), a fragment that parses to nothing, while an over-report would skip a record. A
+ *  With both edges broken it is the smaller of the two, which is `fromEnd` (a decode never makes text shorter in bytes): it
+ *  under-reports by at most two bytes, landing before the newline on the end of a JSON record (its closing `}`), a
+ *  fragment that parses to nothing. An over-report would skip a record; only `fromHead` can make one, and only when the
+ *  file holds invalid UTF-8 inside the read, which a transcript writer does not write. A
  *  read with no newline lies wholly inside one record when it begins past 0 (its offset stays `size`, as `frameBacklog`
  *  answers it) and frames nothing when it begins at 0 (offset 0). */
 function recordsEndOf(text: string, start: number, size: number): number {
