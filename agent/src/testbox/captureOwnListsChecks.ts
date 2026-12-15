@@ -12,18 +12,20 @@
 import { lstatSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
 import path from 'node:path';
 import { OWN_LISTS_AFTER_EXIT_ENTRIES, OWN_LISTS_CONFIG_FILE, OWN_LISTS_MANAGED_PATHS, OWN_LISTS_PARENT_SOURCES, OWN_LISTS_TMUX_MARKERS } from '../../../shared/ownListsLaunch.js';
+import type { ReadFailure } from '../../../shared/agent-protocol.js';
 import type { OwnListsCheck, OwnListsEvidence } from '../../../shared/ownListsResult.js';
 import { CAPTURE_CD_DIR, type CapturePaths } from './capture.js';
 
 // ── the seam ─────────────────────────────────────────────────────────────────────────────────────────────────────
 
 /** A directory's entry names, or why they could not be listed: `absent` (it is not there), `unreadable` (it is there but is not
- *  a directory, is a link, or cannot be listed). Two words, so a caller never reads one as the other. */
-export type Entries = readonly string[] | 'absent' | 'unreadable';
+ *  a directory, is a link, or cannot be listed): the read-failure vocabulary `shared/agent-protocol.ts#ReadFailure`, two words,
+ *  so a caller never reads one as the other. */
+export type Entries = readonly string[] | ReadFailure;
 
 export interface OwnListsFs {
   /** The entry names of a directory; a link or a file where a directory is expected is `unreadable`. */
-  entries(dir: string): string[] | 'absent' | 'unreadable';
+  entries(dir: string): Entries;
   /** Whether a name exists, by lstat (a link, dangling or not, exists); `unreadable` when that cannot be told. */
   exists(p: string): boolean | 'unreadable';
   /** {@link exists} for a system path (`/etc/...`), read under the seam's system root. */
@@ -86,7 +88,7 @@ const ok = (check: OwnListsCheck): OwnListsEvidence => ({ check, clean: true, de
 const no = (check: OwnListsCheck, detail: string): OwnListsEvidence => ({ check, clean: false, detail: line(detail) });
 /** Why a folder's listing is no answer, in words; null when it is a list. */
 const listed = (e: Entries): e is readonly string[] => typeof e !== 'string';
-const unlisted = (e: 'absent' | 'unreadable', what: string): string => (e === 'absent' ? `${what} is absent` : `${what} cannot be listed (not a plain directory, or unreadable)`);
+const unlisted = (e: ReadFailure, what: string): string => (e === 'absent' ? `${what} is absent` : `${what} cannot be listed (not a plain directory, or unreadable)`);
 const sorted = (e: readonly string[]): string[] => [...e].sort();
 
 // ── the deciders ─────────────────────────────────────────────────────────────────────────────────────────────────

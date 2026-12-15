@@ -8,14 +8,12 @@ import { describe, it, expect, beforeAll } from 'vitest';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { launchRowOf } from '../../shared/launchRow.js';
 import { OWN_LISTS_ROLES } from '../../shared/ownListsResult.js';
 import { ccdFlagLine, renderLaunchRow } from '../../shared/ownListsLaunch.js';
 import { mkTmp } from './tmpHelpers.js';
+import { CCD } from './ccdWsHelpers.js';
 
-const here = path.dirname(fileURLToPath(import.meta.url));
-const CCD = path.join(here, '..', '..', 'ccd', 'ccd');
 const US = '\u001f';
 const haveJq = spawnSync('jq', ['--version']).status === 0;
 
