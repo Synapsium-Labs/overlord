@@ -124,6 +124,24 @@ describe('the operator\'s tick on an approval gate item (Kit wave 16, Decision 2
     expect(operatorMail(r.coord)).toHaveLength(1);
   });
 
+  // Review 6058 F3 (R9's production wiring): `server.ts` hands the ledger operator routes the coordination routes' `itemBound`,
+  // so an item a tick raises is bounded and pushed like any other. Red when that one line is deleted: no outbox row.
+  // And (A5) the programmes read, through the same server, names the operator as the author of the tick's outcome.
+  it('through the real server, a tick into another approval gate pushes the fresh item, and the read says the operator wrote the outcome', async () => {
+    const r = await rig(true);
+    const first = raiseGate(r, 'gate-loop');
+    const res = await tick(r, first, { answer: 'again' });
+    expect(res.statusCode, res.body).toBe(200);
+    const fresh = (r.coord.db.prepare('SELECT gateItemId AS g FROM flow_outcomes WHERE clientKey = ?').get(gateTickKey(first)) as { g: number }).g;
+    expect(fresh).not.toBe(first);
+    const pushed = r.coord.db.prepare("SELECT sourceKind, sourceId, state FROM push_outbox WHERE sourceKind = 'item' AND sourceId = ?").all(fresh);
+    expect(pushed).toEqual([{ sourceKind: 'item', sourceId: fresh, state: expect.any(String) }]);
+    const read = await r.app.inject({ method: 'GET', url: `/api/flows/${r.flowId}/programmes` });
+    expect(read.statusCode, read.body).toBe(200);
+    const row = (read.json() as { programmes: { slug: string; lastOutcome?: { by?: string } }[] }).programmes.find((p) => p.slug === 'prog-a');
+    expect(row?.lastOutcome?.by).toBe('operator');
+  });
+
   it('an answer that is not one of the outcomes is 400 bad-request, the item stays open and nothing is written', async () => {
     const r = await rig(true);
     const id = raiseGate(r, 'gate-two');
