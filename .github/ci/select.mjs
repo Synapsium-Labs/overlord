@@ -31,7 +31,7 @@ import { queueScope } from './reach.mjs';
 /** @typedef {import('./select-tests.mjs').Selection} Selection */
 
 /**
- * @typedef {{ tests: 'selected'|'full'|'none', trace: 'none'|'refresh'|'rebuild', skip: boolean, verify?: true }} ModeDecision
+ * @typedef {{ tests: 'selected'|'full'|'none', trace: 'none'|'refresh'|'rebuild', skip: boolean, verify?: true, deferred?: true }} ModeDecision
  */
 
 /**
@@ -56,6 +56,9 @@ import { queueScope } from './reach.mjs';
  *                                                 (the caller's event is its push to `stable`, mode `full`), which
  *                                                 falls through to rule 4 and is no verify run. ci.yml adds no mode
  *                                                 on a push: its pipeline check runs for a pull request or the queue.
+ *                                                 With the merge queue busy (`queueBusy`, verify-yield.mjs) it is
+ *                                                 none / none / verify / deferred instead (D-9736): every verify leg
+ *                                                 skips and the catch-up re-runs it once the queue is idle.
  *   2. `inputMode === 'refresh'`                 -> none / refresh (ci.yml passes it on the refresh schedule, and a
  *                                                 manual dispatch can; D-6769). A push never reaches it.
  *   3. `schedule`                                -> fullGreen ? none/none/skip : full/rebuild
@@ -63,17 +66,21 @@ import { queueScope } from './reach.mjs';
  *   5. `inputMode === 'rebuild'`                  -> none / rebuild
  *   6. anything else                              -> full / none
  *
- * @param {{ event: string, inputMode?: string, fullGreen: boolean, queueDocsOnly?: boolean }} args
+ * @param {{ event: string, inputMode?: string, fullGreen: boolean, queueDocsOnly?: boolean, queueBusy?: boolean }} args
  * @returns {ModeDecision}
  */
-export function decideMode({ event, inputMode, fullGreen, queueDocsOnly = false }) {
+export function decideMode({ event, inputMode, fullGreen, queueDocsOnly = false, queueBusy = false }) {
   if (event === 'merge_group') return { tests: queueDocsOnly ? 'selected' : 'full', trace: 'none', skip: false };
   if (event === 'pull_request') {
     return inputMode === 'full'
       ? { tests: 'full', trace: 'none', skip: false }
       : { tests: 'selected', trace: 'none', skip: false };
   }
-  if (event === 'push' && !inputMode) return { tests: 'full', trace: 'none', skip: false, verify: true };
+  if (event === 'push' && !inputMode) {
+    return queueBusy
+      ? { tests: 'none', trace: 'none', skip: false, verify: true, deferred: true }
+      : { tests: 'full', trace: 'none', skip: false, verify: true };
+  }
   if (inputMode === 'refresh') {
     return { tests: 'none', trace: 'refresh', skip: false };
   }
@@ -489,7 +496,10 @@ function main() {
 
   // A docs-only merge-queue group selects as a pull request does, from the queue's base (D-7868).
   const queueDocsOnly = event === 'merge_group' && queueGroupDocsOnly(repoDir, opt.base);
-  const decide = decideMode({ event, inputMode, fullGreen, queueDocsOnly });
+  // The merge queue's load, asked by ci.yml's `Is the merge queue busy?` step on a push only (verify-yield.mjs, D-9736):
+  // only `busy` defers; `idle`, `unmeasured` and no answer run the verify as before.
+  const queueBusy = opt.queue === 'busy';
+  const decide = decideMode({ event, inputMode, fullGreen, queueDocsOnly, queueBusy });
   const violation = modeInvariantViolation(event, inputMode, decide.tests, queueDocsOnly);
   if (violation) throw new Error(`select.mjs: ${violation} — refusing (ruling T2)`);
   const liveTestsAll = liveTestsOrRefuse(repoDir);
@@ -609,6 +619,8 @@ function main() {
     // The post-merge verify run (fast-merge plan 3.2): ci.yml's `post-merge verify` job runs on it, and the macOS
     // call, storybook-a11y, the trace shards, the install proof (D-9696) and full-suite skip it.
     verify: String(decide.verify === true),
+    // D-9736: a verify run that yielded to a busy merge queue; ci.yml skips every verify leg and `post-merge verify`.
+    deferred: String(decide.deferred === true),
     weight: routeWeight(event, testsOut),
     trace: decide.trace,
     shadow: String(shadowFlag),

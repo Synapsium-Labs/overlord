@@ -290,6 +290,7 @@ jobs:
     outputs:
       tests: ${{ steps.select.outputs.tests }}
       verify: ${{ steps.select.outputs.verify }}
+      deferred: ${{ steps.select.outputs.deferred }}
       trace: ${{ steps.select.outputs.trace }}
       shadow: ${{ steps.select.outputs.shadow }}
       count: ${{ steps.select.outputs.count }}
@@ -454,10 +455,23 @@ jobs:
           node .github/ci/docs-followup.mjs --repo "$REPO" --repo-id "$REPO_ID" --run-id "$RUN_ID" --pr "$PR" --event pull_request \
             --head-sha "$HEAD_SHA" --head-ref "$HEAD_REF" --head-repo-id "$HEAD_REPO_ID" --full-label "$FULL_LABEL" --checkout "$GITHUB_WORKSPACE" \
             || echo "::warning::the docs-only follow-up check failed; everything runs"
+      # D-9736 (fast-merge plan 3.7): while the post-merge verify run is shadow-only, it yields to the merge queue. On a
+      # push to main this asks, with the job's own read-only token, whether a `merge_group` run of this workflow is
+      # queued or running (.github/ci/verify-yield.mjs); `busy` makes select answer `deferred`, and every verify leg
+      # skips. Any doubt answers `unmeasured`, which runs the verify as before.
+      - name: Is the merge queue busy?
+        id: queue
+        if: github.event_name == 'push' && !inputs.mode
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: node .github/ci/verify-yield.mjs queue --repo "$REPO" >> "$GITHUB_OUTPUT"
       - name: Select
         id: select
         env:
           EVENT: ${{ github.event_name }}
+          # D-9736: the queue step's answer ('' when it was not asked).
+          QUEUE: ${{ steps.queue.outputs.queue }}
           # The `full-ci` label, or a head branch under `train/`, asks a pull request for the full suite, as a change
           # under .github/ does (operator ruling 2026-10-28: a train runs the merge queue's full suite before it lands).
           FULL_LABEL: ${{ contains(github.event.pull_request.labels.*.name, 'full-ci') || startsWith(github.head_ref, 'train/') }}
@@ -481,6 +495,7 @@ jobs:
           if [ -f "$RUNNER_TEMP/ci-cache/testtimes.json" ]; then args+=(--times "$RUNNER_TEMP/ci-cache/testtimes.json"); fi
           if [ -f "$RUNNER_TEMP/ci-cache/testtimes-macos.json" ]; then args+=(--macos-times "$RUNNER_TEMP/ci-cache/testtimes-macos.json"); fi
           if [ -n "$INPUT_WORKERS" ]; then args+=(--workers "$INPUT_WORKERS"); fi
+          if [ -n "$QUEUE" ]; then args+=(--queue "$QUEUE"); fi
           # D-7747: the SCHEDULED refresh traces nothing when main's head is the newest map's own commit (no merge since
           # it); a dispatch with mode refresh passes no flag, so it always refreshes.
           if [ "$EVENT" = schedule ] && [ "$INPUT_MODE" = refresh ]; then args+=(--skip-unmoved true); fi
@@ -1049,7 +1064,7 @@ jobs:
     # Pinned — key AND ceiling — by server/test/oss-metadata.test.ts.
     timeout-minutes: 30
     env:
-      CCRC_LEG: ${{ (github.event.schedule == '23 */3 * * *' || inputs.mode == 'refresh' || inputs.mode == 'rebuild') && 'skip' || 'run' }}
+      CCRC_LEG: ${{ (github.event.schedule == '23 */3 * * *' || inputs.mode == 'refresh' || inputs.mode == 'rebuild' || needs.select.outputs.deferred == 'true') && 'skip' || 'run' }}
     strategy:
       fail-fast: false
       matrix:
@@ -1143,7 +1158,7 @@ jobs:
     # by server/test/oss-metadata.test.ts.
     timeout-minutes: 30
     env:
-      CCRC_LEG: ${{ (github.event.schedule == '23 */3 * * *' || inputs.mode == 'refresh' || inputs.mode == 'rebuild') && 'skip' || 'run' }}
+      CCRC_LEG: ${{ (github.event.schedule == '23 */3 * * *' || inputs.mode == 'refresh' || inputs.mode == 'rebuild' || needs.select.outputs.deferred == 'true') && 'skip' || 'run' }}
     strategy:
       fail-fast: false
       matrix:
@@ -1311,7 +1326,7 @@ jobs:
     runs-on: ${{ github.event_name != 'pull_request' && contains(fromJSON(vars.CI_POOL_EVENTS || '[]'), github.event_name) && needs.select.outputs.weight != 'full' && 'ccrc-spot' || 'ubuntu-24.04' }}
     timeout-minutes: 30
     env:
-      CCRC_LEG: ${{ (github.event.schedule == '23 */3 * * *' || inputs.mode == 'refresh' || inputs.mode == 'rebuild') && 'skip' || 'run' }}
+      CCRC_LEG: ${{ (github.event.schedule == '23 */3 * * *' || inputs.mode == 'refresh' || inputs.mode == 'rebuild' || needs.select.outputs.deferred == 'true') && 'skip' || 'run' }}
     steps:
       # D-9015 (landing-order wave 1d): a merge-queue group the queue has rebuilt or removed ends this job here
       # instead of holding a runner the live groups wait for (.github/ci/queue-live.mjs). The script is fetched from
@@ -1458,7 +1473,7 @@ jobs:
     # And not on a docs-only follow-up push (D-8396): select's answer, so the job
     # waits on select; a failed select skips this advisory job, which gates nothing.
     needs: select
-    if: github.event_name != 'merge_group' && !(github.event.schedule == '23 */3 * * *' || inputs.mode == 'refresh' || inputs.mode == 'rebuild') && needs.select.outputs.docs_followup != 'true' && needs.select.outputs.verify != 'true'
+    if: github.event_name != 'merge_group' && !(github.event.schedule == '23 */3 * * *' || inputs.mode == 'refresh' || inputs.mode == 'rebuild' || needs.select.outputs.deferred == 'true') && needs.select.outputs.docs_followup != 'true' && needs.select.outputs.verify != 'true'
     steps:
       # No token left behind: at this checkout major the token sits in a file
       # under the runner's temp directory only for the checkout's own fetch,
@@ -1783,7 +1798,7 @@ jobs:
         shard: [1, 2, 3, 4, 5]
         total: [5]
     env:
-      CCRC_LEG: ${{ (github.event.schedule == '23 */3 * * *' || inputs.mode == 'refresh' || inputs.mode == 'rebuild') && 'skip' || 'run' }}
+      CCRC_LEG: ${{ (github.event.schedule == '23 */3 * * *' || inputs.mode == 'refresh' || inputs.mode == 'rebuild' || needs.select.outputs.deferred == 'true') && 'skip' || 'run' }}
     steps:
       # D-9015 (landing-order wave 1d): a merge-queue group the queue has rebuilt or removed ends this job here
       # instead of holding a runner the live groups wait for (.github/ci/queue-live.mjs). The script is fetched from
@@ -1957,7 +1972,7 @@ jobs:
     # list runs in seconds. 30 is a deadline, not an estimate.
     timeout-minutes: 30
     env:
-      CCRC_LEG: ${{ (github.event.schedule == '23 */3 * * *' || inputs.mode == 'refresh' || inputs.mode == 'rebuild' || (github.event_name == 'pull_request' && (needs.select.outputs.fast == 'true' || needs.select.outputs.floor != 'true' || needs.select.outputs.docs_followup == 'true')) || (github.event_name == 'merge_group' && needs.select.outputs.fast == 'true')) && 'skip' || 'run' }}
+      CCRC_LEG: ${{ (github.event.schedule == '23 */3 * * *' || inputs.mode == 'refresh' || inputs.mode == 'rebuild' || needs.select.outputs.deferred == 'true' || (github.event_name == 'pull_request' && (needs.select.outputs.fast == 'true' || needs.select.outputs.floor != 'true' || needs.select.outputs.docs_followup == 'true')) || (github.event_name == 'merge_group' && needs.select.outputs.fast == 'true')) && 'skip' || 'run' }}
     steps:
       # D-9015 (landing-order wave 1d): a merge-queue group the queue has rebuilt or removed ends this job here
       # instead of holding a runner the live groups wait for (.github/ci/queue-live.mjs). The script is fetched from
@@ -2375,7 +2390,8 @@ jobs:
     # culprit finder (D-9697: the server suite only).
     name: post-merge verify
     needs: [select, server, server-shard, server-typecheck, test, pwa, build-pwa, node-floor, browser-pwa]
-    if: always() && needs.select.outputs.verify == 'true'
+    # D-9736: not on a deferred run, whose legs skipped on purpose; `post-merge verify deferred` records it instead.
+    if: always() && needs.select.outputs.verify == 'true' && needs.select.outputs.deferred != 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -2422,3 +2438,23 @@ jobs:
           path: ${{ runner.temp }}/verify/report/verify-report.json
           if-no-files-found: error
           retention-days: 14
+
+  # D-9736 (fast-merge plan 3.7): a post-merge verify run that yielded to a busy merge queue. It is no verdict: its name
+  # is not main-artifact.mjs's VERIFY_JOB, so `verified` and `last-verified` read the run as unverified, and the culprit
+  # finder never starts on it (the run is green). verify-catchup.yml re-runs it once the queue is idle; its name is
+  # verify-yield.mjs's DEFERRED_JOB, which the catch-up looks for.
+  verify-deferred:
+    name: post-merge verify deferred
+    needs: [select]
+    if: always() && needs.select.result == 'success' && needs.select.outputs.deferred == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Record the deferral
+        run: |
+          {
+            echo '### post-merge verify: deferred (queue busy)'
+            echo
+            echo 'A merge-queue run of ci.yml was queued or running when this push arrived, so every verify leg skipped and'
+            echo 'this run is no verdict either way. verify-catchup.yml re-runs it once the queue is idle (D-9736).'
+          } >> "$GITHUB_STEP_SUMMARY"
