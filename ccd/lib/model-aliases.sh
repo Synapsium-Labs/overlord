@@ -166,7 +166,10 @@ _alias_facts_to() {   # var wrapper class -> var = ONE line: `absent`, `unreadab
 # whether such a lane can serve Fable is whether its registry pins a fable model its catalogue lists. Asked by `_serviceable` only.
 _fable_pin_to() {   # var wrapper -> var = `pinned` (a Codex lane whose registry pins a fable model its catalogue lists), `none` (no Codex lane, no registry, no pin, or a pin the catalogue does not list), `unknown` (a file that cannot be read or parsed); rc 0
   if ! _is_codex_backend "$2"; then printf -v "$1" '%s' none; return 0; fi
-  _ma_answer_to "$1" codexpin "$2" fable "$MODEL_ALIASES_DIR/$2.classes.json" "$MODEL_ALIASES_DIR/$2.json"
+  _ma_codex_to "$1" codexpin "$2" fable
+}
+_ma_codex_to() {   # var mode wrapper class -> var = `_ma_answer_to`'s answer over a Codex lane's two files, the registry and the catalogue (the one line that names them, D-9705); rc 0
+  _ma_answer_to "$1" "$2" "$3" "$4" "$MODEL_ALIASES_DIR/$3.classes.json" "$MODEL_ALIASES_DIR/$3.json"
 }
 _lane_class_efforts_to() {   # var wrapper class -> var = the class's effort levels: an Anthropic lane's `<efforts>` (comma list, `none`, `-`), a Codex lane's catalogue levels (comma list, `-` for an empty or missing list), `unknown` when the files cannot say; rc 0
   local __lc_ans __lc_a __lc_b __lc_e
@@ -175,7 +178,7 @@ _lane_class_efforts_to() {   # var wrapper class -> var = the class's effort lev
     read -r __lc_a __lc_b __lc_e _ <<< "$__lc_ans"
     if [[ "$__lc_a" == facts ]]; then printf -v "$1" '%s' "$__lc_e"; else printf -v "$1" '%s' unknown; fi
   elif _is_codex_backend "$2"; then
-    _ma_answer_to "$1" codex "$2" "$3" "$MODEL_ALIASES_DIR/$2.classes.json" "$MODEL_ALIASES_DIR/$2.json"
+    _ma_codex_to "$1" codex "$2" "$3"
   else
     printf -v "$1" '%s' unknown
   fi

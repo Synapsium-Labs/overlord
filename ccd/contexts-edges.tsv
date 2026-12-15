@@ -65,6 +65,7 @@ _end_cause -> _tmx
 _end_note_gone -> _inflight_write
 _end_note_gone -> _reg_get
 _end_record -> _reg_set
+_fable_pin_to -> _ma_codex_to
 _follow_continued_in -> _reg_get
 _follow_continued_in -> _reg_set
 _fresh_pick_settle -> _typed_note
