@@ -382,6 +382,23 @@ Landed 2026-12-15 as [#5067](https://github.com/Synapsium-Labs/ccrc-pwa/pull/506
 
 Landed 2026-12-15 as [#5066](https://github.com/Synapsium-Labs/ccrc-pwa/pull/5066) (`fd017bda`, from the reviewed head `52b0d13c`); review 6077, call 5751. No departures. Two of the review's minor findings are follow-up candidates (the programme ledger's entry of 2026-12-15, wave 249).
 
+### Task 6q: The left panel led by programmes (`left-panel-programme-first`)
+
+**Approved scope never built.** Goal change 134 (the operator, 2026-11-30) and section 2.6 of the [session overview card spec](../specs/2026-11-29-session-overview-card-design.md#26-the-left-panel-next) set the direction: the left panel leads with programmes, with repositories inside them, and answers four questions at a glance: which coordinators need the operator, which programmes are stalled, how close each is to done, and how much it has done. On main the fleet list is still grouped by repository, with programme boxes inside project cards. The spec's row contents are a proposal, and the spec leaves the plan to choose which existing facts the bar and the count read. The Task 7 reconciliation found this ticket open with no run (call 5787).
+
+- [ ] Write the detailed plan in its own file under `docs/superpowers/plans/` before any source edit: the rows and their words, the Needs you group, the quiet group for sessions with no programme, both skins, phone and desk, and which existing reads each row uses. The bar and the count read the programme's plan and runs, which the console already fetches. No new server field unless the plan proves one is needed, and then as its own reviewed step. Draw the plan's pictures from neutral fixtures, never from the live fleet.
+- [ ] Keep the existing nesting and placement rules of the fleet tree (one model that decides each row's card and parent for both skins). Programmes become the top level without a second placement rule, and a session with no programme renders where it does today.
+- [ ] Get an independent review of the plan before building. Then build it red first, with a mutation proof for each new rule, and run browser cases in both skins at a phone and a desk width.
+- [ ] Read current and recently lapsed claims on the fleet screen, its tree and its stylesheets before the first edit. One draft PR from the workspace branch, reviewed, then landed. Record installed acceptance separately.
+
+### Task 6r: The Work map lists every run that worked on a ticket (`programme-screen-ticket-run-history`)
+
+**Filed at wave 234** (the Work map, #4452) when the plan's ticket rows could draw at most two run pills: the run the ticket names and its last failed run. Section 3 of the [programme screen spec](../specs/2026-12-03-programme-work-map-design.md) asks for one pill per run that worked on the ticket. Goal change 186 (the operator, 2026-12-04) approved that spec as written.
+
+- [ ] Write the plan before any source edit: the server's plan read gains each ticket's runs, oldest first, as an additive field under one reader. An older server omits the field, and the console then draws today's two pills. The plan states where the run-to-ticket link is read from and its bound per ticket.
+- [ ] Red first: a ticket worked by three runs draws three pills in order. A ticket with no run draws none. An older server's answer still draws today's pills. Keep the existing pill tone table and the run link.
+- [ ] Read current and recently lapsed claims on the coordination store, the plan read and the Work map before the first edit, and ask a holder before taking a held file. One draft PR from the workspace branch, reviewed, then landed.
+
 ### Task 7: Reconcile and close the programme (`programme-closeout`)
 
 - [ ] Keep Goals, Work tickets and the programme ledger in sync. Backfill completed work from verified historical runs, not run counts or stale Goals wording. Do not mark a combined Goal met when only one part lands.
