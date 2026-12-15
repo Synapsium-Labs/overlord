@@ -119,6 +119,11 @@ and checked with `cmp` and its sha256; none committed):
   readings of the `wave-boundary` and `new-install` rows are pinned by their own suites.
 - **`f1-reads-count-in-the-decider`:** F1 adds `precompactFieldReadsCount` beside `precompactField`, so the lane names no
   list of roles of its own.
+- **`ready-wait-session-filter-by-name`:** the first push filtered the bound programmes with `b.coordinator === g.sessionId`,
+  which the ARCH-62 census (`run-session-census.test.ts`) counts as a run/session equality site decided by hand, so the
+  first fast run was red on `server 11/12`. The reading now filters by the session's name, as `startScopesOf` and
+  `wakeFactsOf` in the same file do: the binding is the store's (`activeBoundProgrammesOf`) and no run is read. I did not
+  run that census before the first push; it is a whole-tree guard the brief's list did not name.
 - **`f3-log-case-in-the-wake-suite`:** the brief names `continuity-generations-lane.test.ts` for F3's case. It is in
   `continuity-renewal-wake.test.ts`, beside C1's F5 cases, whose rig already fails a store read by name and collects the
   logger's lines; the generations-lane suite has no bound programme, stored scope or failing reader to drive

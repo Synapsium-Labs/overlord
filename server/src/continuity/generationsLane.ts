@@ -1078,7 +1078,10 @@ function softInputsOf(coord: Pick<GenerationsCoord, 'softRenewalsOf' | 'bindings
   let readyUnheld: SoftReading<boolean> = { kind: 'not-applicable' };
   if (readyWaitApplies(g.role, g.dueWhy)) {
     try {
-      const programs = coord.activeBoundProgrammesOf().filter((b) => b.coordinator === g.sessionId).map((b) => b.program);
+      // The programmes this coordinator is bound to, filtered by its session name as `startScopesOf` and `wakeFactsOf` do:
+      // the binding is the store's (`activeBoundProgrammesOf`), and no run is read here.
+      const session = g.sessionId;
+      const programs = coord.activeBoundProgrammesOf().filter((b) => b.coordinator === session).map((b) => b.program);
       readyUnheld = { kind: 'measured', value: openUnsuspendedCountOf(coord.stepWordsAt(programs, now)) > 0 };
     } catch (e) { readyUnheld = { kind: 'unmeasured', why: errText(e) }; }
   }
