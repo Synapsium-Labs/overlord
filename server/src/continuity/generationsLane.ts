@@ -956,8 +956,10 @@ export function wakeFactsOf(deps: ScopeDeps, g: GenRow, r: GenReadings | undefin
       moved,
     });
   }
-  // Review 6023 F4: the outstanding deliveries only (the state test in the query), so a queued one older than the newest
-  // `CARD_MAIL_MAX` of the history still holds; the queued filter runs over outstanding rows alone.
+  // Review 6023 F4, narrowed, not closed (review 6070 F4): the read is the outstanding deliveries (queued, delivered and
+  // abandoned; the state test in the query), so a queued one behind 100 or more newer ACKED rows still holds. The window is
+  // still `CARD_MAIL_MAX` outstanding rows, filtered to `queued` here: a queued delivery behind 100 or more newer outstanding or
+  // abandoned rows is missed. The cure is a reader with `state = 'queued'` in its query, in `store.ts`.
   let queued: WakeFacts['queued'];
   try { queued = coord.outstandingMailFor(id, CARD_MAIL_MAX).some((m) => m.state === 'queued'); } catch (e) { queued = unmeasured('its deliveries', e); }
   const resumeIn = (h: ReturnType<GenerationsCoord['handoverOf']>): boolean => h.ok && h.handover !== null && (h.handover.note.resume ?? '') !== '';
