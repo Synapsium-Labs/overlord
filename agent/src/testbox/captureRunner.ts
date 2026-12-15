@@ -204,6 +204,10 @@ export class CaptureRunner {
   /** Whether this runner runs the box frames recipe: its driver is wired. */
   get frames(): boolean { return this.d.frames !== undefined; }
 
+  /** Whether this runner runs the own-lists recipe: its reads are wired (`main.ts#captureRunnerFor` wires them). A box whose
+   *  runner does not refuses an own-lists submission at the frame, as a box that predates the recipe does. */
+  get ownLists(): boolean { return this.d.ownLists !== undefined; }
+
   /** `part` is the delivery recipe's, and has no default: a delivery capture asked with no part runs nothing and answers no
    *  verdict, never part 0 (the capture owner's call 1208, condition 1). */
   async run(captureId: string, build: string, recipe: CaptureRecipe = 'build-trust', part?: number, role?: string): Promise<CaptureRun> {
