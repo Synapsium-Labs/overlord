@@ -51,6 +51,14 @@ export const INJECTED_PROMPTS = Object.freeze({
   'renewal-first-prompt': Object.freeze({
     text: 'Read your card with `ccrc-api card`, then answer your probes with `ccrc-api probe`.', match: 'exact', typer: 'server',
   }),
+  // A renewed generation's line once its probes pass (D-9704): the first prompt asks only for the card and the probes, so
+  // without it a session whose mail is quiet sat idle after every renewal until the next mail came. Typed by the renewal act's
+  // `resume-work` (`RESUME_PROMPT_OF_ROLE`), for every role but the Overlord. Its last sentence is the idle-compact nudge's
+  // guard: a session that is waiting on someone says so in one line and stops.
+  'renewal-continue': Object.freeze({
+    text: 'Your probes passed. Carry on with your work from the next step your card names. If you are waiting on someone, say who in one line and stop.',
+    match: 'exact', typer: 'server',
+  }),
   // A new Overlord body's first turn, sent by the designate door after the create (Overlord W1, designation A, X4:
   // `overlordRoutes.ts` through `SessionHost.deliver`), and a renewed Overlord generation's (the renewal act's
   // `FIRST_PROMPT_OF_ROLE`). The Overlord has no shell, so it names the door tools (door process A2): the card door is the

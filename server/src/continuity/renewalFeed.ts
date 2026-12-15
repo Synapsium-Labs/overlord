@@ -46,6 +46,14 @@ export const FIRST_PROMPT_OF_ROLE: Readonly<Record<FleetRole, RenewalPrompt>> = 
 /** `carded`'s re-nudge, by role (spec §10.3): only the card and the probes, which the Overlord reads through its doors. */
 export const RENUDGE_PROMPT_OF_ROLE = (role: FleetRole): RenewalPrompt => (role === 'overlord' ? 'overlord-first-prompt' : 'renewal-first-prompt');
 
+/** THE LINE A RENEWED GENERATION GETS ONCE ITS PROBES PASS, BY ROLE (D-9704), or null for none. The first prompt asks only for
+ *  the card and the probes, and a session that did only that then sat idle until its next mail, for hours when its mail was
+ *  quiet. The Overlord has none: its door protocol names its own next step, and its body has no shell. */
+export const RESUME_PROMPT_OF_ROLE: Readonly<Record<FleetRole, RenewalPrompt | null>> = {
+  overlord: null, auditor: 'renewal-continue', replay: 'renewal-continue',
+  researcher: 'renewal-continue', worker: 'renewal-continue', reviewer: 'renewal-continue', coordinator: 'renewal-continue', plain: 'renewal-continue',
+};
+
 /** At most this many generations are newly fed by `resumed-long` in one lane pass (wave 357, fix A's bound). Fix A lets the row
  *  fire on a first generation started by a resume, and how many live generations stood past its threshold at the release could
  *  not be read (no read door exposes the generations), so the first passes are safe by construction: a further `resumed-long`
@@ -251,6 +259,8 @@ export function renewOwed(state: GenerationState, attempts: number, claimedTries
 export type RenewalAct =
   | { readonly kind: 'renew'; readonly try: number }
   | { readonly kind: 'first-prompt' }
+  // D-9704: the line a generation gets once its probes pass (`RESUME_PROMPT_OF_ROLE`).
+  | { readonly kind: 'resume-work' }
   | { readonly kind: 'renudge-card' }
   | { readonly kind: 'ask-handover' }
   | { readonly kind: 'assemble-checkpoint' }
@@ -389,7 +399,7 @@ const raiseOf = (why: string, about: ItemAbout | undefined, refused: boolean): R
 export function actsOfStep(actions: readonly GenAction[], from: GenerationState, event: GenEvent, about?: ItemAbout): readonly RenewalAct[] {
   const out: RenewalAct[] = [];
   for (const a of actions) {
-    if (a === 'assemble-checkpoint' || a === 'ask-handover' || a === 'renudge-card' || a === 'set-hold-off') out.push({ kind: a });
+    if (a === 'assemble-checkpoint' || a === 'ask-handover' || a === 'renudge-card' || a === 'set-hold-off' || a === 'resume-work') out.push({ kind: a });
     else if (a === 'raise-item') out.push(raiseOf(degradeWhy(from, event, about), about, event.kind === 'refused-before-call' && event.lasting));
     else if (a === 'settle-item' && event.kind === 'late-proof') out.push({ kind: 'settle-item', why: lateProofWords(event.readAt, event.passedAt) });
   }

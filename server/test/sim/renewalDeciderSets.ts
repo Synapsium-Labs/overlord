@@ -694,8 +694,9 @@ export const GEN_RULES: readonly Rule[] = [
   { why: 'carded "45, with one re-nudge": the re-nudge at its nudge point, once', st: ['carded'], ev: (e) => e.kind === 'nudge-due',
     when: (g) => !g.renudged, then: () => ({ state: 'carded', over: { renudged: true }, actions: ['renudge-card'] }) },
   { why: 'carded "45": its deadline, set once, degrades (deadline-set-once-rounds-fit-inside)', st: ['carded'], ev: (e) => e.kind === 'deadline', then: DEGRADE },
-  { why: '"When probing passes, generation n+1 is active"', st: ['probing'], ev: (e) => e.kind === 'probes' && e.passed,
-    then: () => ({ state: 'active', over: FRESH, actions: ['release-deliveries', 'wake-if-work'] }) },
+  { why: '"When probing passes, generation n+1 is active", and it is told to carry on (D-9704) and woken if it has work (M2-3)', st: ['probing'],
+    ev: (e) => e.kind === 'probes' && e.passed,
+    then: () => ({ state: 'active', over: FRESH, actions: ['release-deliveries', 'resume-work', 'wake-if-work'] }) },
   { why: 'probing "two rounds at most": a first failure re-reads and probes again', st: ['probing'],
     ev: (e) => e.kind === 'probes' && !e.passed, when: (g) => g.probeRounds === 0,
     then: () => ({ state: 'probing', over: { probeRounds: 1 }, actions: ['renudge-card', 'start-probes'] }) },
@@ -913,7 +914,7 @@ const GEN_SET: MutantSet<GenModule> = {
   modulePath: path.join(ROOT, 'server/src/continuity/generationMachine.ts'),
   mutants: [
     { id: 'G1', old: "if (e.kind === 'card-read' && e.hashMatches) return", new: "if (e.kind === 'card-read') return" },
-    { id: 'G2', old: "if (e.passed) return to(GEN_ACTIVE, 'active', ['release-deliveries', 'wake-if-work']);", new: "if (e.passed || g.probeRounds >= 1) return to(GEN_ACTIVE, 'active', ['release-deliveries', 'wake-if-work']);" },
+    { id: 'G2', old: "if (e.passed) return to(GEN_ACTIVE, 'active', ['release-deliveries', 'resume-work', 'wake-if-work']);", new: "if (e.passed || g.probeRounds >= 1) return to(GEN_ACTIVE, 'active', ['release-deliveries', 'resume-work', 'wake-if-work']);" },
     { id: 'G3', old: "return g.cls === 'hard' ? clear(g)", new: "return false && g.cls === 'hard' ? clear(g)" },
     { id: 'G4', old: "if (!g.hostEnded && !e.afterEnd) return back(g);", new: 'if (!e.afterEnd) return back(g);' },
     { id: 'G5', old: "to(GEN_ACTIVE, 'active', ['release-deliveries', 'set-hold-off', 'wake-if-work'])", new: "to(GEN_ACTIVE, 'active', ['release-deliveries', 'wake-if-work'])" },
@@ -939,7 +940,7 @@ const GEN_SET: MutantSet<GenModule> = {
     // condition 1) a new edge into `active` with no wake.
     { id: 'G27', old: "['release-deliveries', 'set-hold-off', 'wake-if-work']", new: "['release-deliveries', 'set-hold-off']" },
     { id: 'G28', old: "to(GEN_ACTIVE, 'active', ['settle-item', 'wake-if-work'])", new: "to(GEN_ACTIVE, 'active', ['settle-item'])" },
-    { id: 'G29', old: "if (e.passed) return to(GEN_ACTIVE, 'active', ['release-deliveries', 'wake-if-work']);", new: "if (e.passed) return to(GEN_ACTIVE, 'active', ['release-deliveries']);" },
+    { id: 'G29', old: "if (e.passed) return to(GEN_ACTIVE, 'active', ['release-deliveries', 'resume-work', 'wake-if-work']);", new: "if (e.passed) return to(GEN_ACTIVE, 'active', ['release-deliveries', 'resume-work']);" },
     { id: 'G30', old: "'degraded', ['release-deliveries', 'raise-item'])", new: "'degraded', ['release-deliveries', 'raise-item', 'wake-if-work'])" },
     { id: 'G31', old: "    if (e.kind === 'due' && e.cls === 'hard') return drain(g, 'hard');\n", new: "    if (e.kind === 'due' && e.cls === 'hard') return drain(g, 'hard');\n    if (e.kind === 'host-kept') return to(GEN_ACTIVE, 'active', ['release-deliveries']);\n" },
     // Wave 361: the refusal before the call: its edge deleted, a lasting one read as passing, a passing one degrading, and a

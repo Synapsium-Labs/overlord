@@ -90,3 +90,11 @@ export declare function effortFile(
   registry: Registry, catalogue: Catalogue | null,
 ): { byModel: Record<string, string> };
 export declare function classesTsv(registry: Registry, catalogue: Catalogue | null): string;
+/** One session's window on a lane: the smallest of its class model's and its subagent model's (D-9708). */
+export declare function sessionWindowFor(
+  registry: Registry, catalogue: Catalogue | null, windows: ModelWindows | null | undefined, cls: string,
+): number | null;
+/** `<lane>.classwindows.tsv`: `<class>\t<tokens>\t<settings fragment>` for `default` and each class (D-9708). */
+export declare function classWindowsTsv(
+  registry: Registry, catalogue: Catalogue | null, windows: ModelWindows | null | undefined,
+): string;

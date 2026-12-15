@@ -43,7 +43,8 @@ import { genExpectOf, genViewOf, type GenRow } from './continuityStore.js';
 import { generationStep, type GenEvent } from './generationMachine.js';
 import type { ActTarget, PlannedAct } from './generationsLane.js';
 import {
-  FIRST_PROMPT_OF_ROLE, RENUDGE_PROMPT_OF_ROLE, RENEWAL_HANDOVER_SUBJECT, RENEWAL_ITEM_HOME, RENEWAL_MAIL_OF_ROLE, SPOT_PROBE_SUBJECT, actsOfStep, answerActs, handoverInRenewal,
+  FIRST_PROMPT_OF_ROLE, RENUDGE_PROMPT_OF_ROLE, RESUME_PROMPT_OF_ROLE, RENEWAL_HANDOVER_SUBJECT, RENEWAL_ITEM_HOME, RENEWAL_MAIL_OF_ROLE, SPOT_PROBE_SUBJECT, actsOfStep, answerActs,
+  handoverInRenewal,
   itemAboutOf, itemWordsOf, itemsToSettle, renewAnswerEvent, itemProgrammeOf, renewalItemHead, renewalItemPrefix, renewalItemStanding,
   type AnswerFed, type ItemAbout, type KillAfter, type RenewalAct, type SealWindow,
 } from './renewalFeed.js';
@@ -215,6 +216,15 @@ async function act(deps: RenewalActsDeps, t: ActTarget, a: RenewalAct, r: Counts
       const d = await deps.host.deliver(t.sessionId, a.kind === 'first-prompt' ? FIRST_PROMPT_OF_ROLE[t.role] : RENUDGE_PROMPT_OF_ROLE(t.role));
       if (d.kind === 'sent') r.delivered += 1;
       else { r.failed += 1; say(`the ${a.kind} was not delivered (${d.kind === 'refused' ? d.reason : d.detail})`); }
+      return;
+    }
+    case 'resume-work': {
+      // D-9704: the role's carry-on line, typed once the probes passed; a role with none (the Overlord) is skipped.
+      const prompt = RESUME_PROMPT_OF_ROLE[t.role];
+      if (prompt === null) { r.skipped += 1; return; }
+      const d = await deps.host.deliver(t.sessionId, prompt);
+      if (d.kind === 'sent') r.delivered += 1;
+      else { r.failed += 1; say(`the carry-on line was not delivered (${d.kind === 'refused' ? d.reason : d.detail})`); }
       return;
     }
     case 'ask-handover': return mailOnce(deps, t, RENEWAL_HANDOVER_SUBJECT, RENEWAL_MAIL_OF_ROLE[t.role].handover, r, say);

@@ -1,6 +1,7 @@
 // Overlord W1a, the renewal act (Task 4): the generations lane, armed live, renews a coordinator through the `SessionHost`
 // port and goes back, retries or degrades within each state's deadline; in shadow it records each step and sends nothing.
 // A real coord.db, the fake time ports, a fake registry and a fake port; nothing here reaches the fleet.
+import { INJECTED_PROMPTS } from '../../shared/injected-prompts.mjs';
 import { describe, it, expect, afterEach, vi } from 'vitest';
 import path from 'node:path';
 import { openCoordDb } from '../src/coord/db.js';
@@ -1213,6 +1214,33 @@ describe('the first line by role (Overlord W1 door process A2, Task 5: FIRST_PRO
     expect(r.delivered).toBe(4);
     expect(delivered).toEqual(['lane-a-overlord: overlord-first-prompt', 'lane-a-overlord: overlord-first-prompt',
       `${COORD}: coordinator-renewal-first-prompt`, `${COORD}: renewal-first-prompt`]);
+  });
+});
+
+describe('a renewed generation is told to carry on once its probes pass (D-9704: RESUME_PROMPT_OF_ROLE)', () => {
+  it('resume-work delivers renewal-continue to every fleet role but the Overlord, whose door protocol has its own first line', async () => {
+    const delivered: string[] = [];
+    const host = { deliver: async (id: string, p: RenewalPrompt): Promise<DeliverResult> => { delivered.push(`${id}: ${p}`); return { kind: 'sent' }; } } as unknown as SessionHost;
+    const target = (sessionId: string, role: 'overlord' | 'coordinator' | 'worker') =>
+      ({ genId: 1, identity: sessionId, sessionId, role, n: 2, startId: 3, cls: null, episode: 0 }) as never;
+    const logs: string[] = [];
+    const coord = { liveGenerations: () => ({ ok: true, rows: [{ id: 1, state: 'active' }] }) } as never;
+    const r = await runRenewalActs({ coord, host, mail: () => true, now: () => 0, log: (l) => logs.push(l) }, [
+      { target: target(COORD, 'coordinator'), act: { kind: 'resume-work' } },
+      { target: target('lane-a-worker', 'worker'), act: { kind: 'resume-work' } },
+      { target: target('lane-a-overlord', 'overlord'), act: { kind: 'resume-work' } },
+    ]);
+    expect(delivered).toEqual([`${COORD}: renewal-continue`, 'lane-a-worker: renewal-continue']);
+    expect(r.delivered).toBe(2);
+    expect(r.skipped).toBe(1);
+  });
+
+  it('the line tells the session to carry on from its card, and to say in one line who it waits on and stop', () => {
+    const text = INJECTED_PROMPTS['renewal-continue'].text;
+    expect(text).toMatch(/carry on/i);
+    expect(text).toMatch(/card/);
+    expect(text).toMatch(/one line and stop\.$/);
+    expect(INJECTED_PROMPTS['renewal-continue']).toMatchObject({ match: 'exact', typer: 'server' });
   });
 });
 

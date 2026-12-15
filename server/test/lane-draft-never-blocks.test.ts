@@ -249,9 +249,11 @@ const CALL_SITES: readonly Site[] = [
   { file: 'watch.ts', fn: 'idleNudgeOne', policy: 'stash' },                     // the idle compact nudge
   { file: 'watch.ts', fn: 'mailPass', policy: 'stash' },                        // every mail
   // The renewal host's prompts, one call per `RenewalPrompt` row (Overlord W1a; the Overlord's own row, designation; the
-  // coordinator's first prompt and the continue nudge, coordinator unattended work M2-2 and M2-3).
+  // carry-on line typed once a renewed session's probes pass, D-9704; the coordinator's first prompt and the continue nudge,
+  // coordinator unattended work M2-2 and M2-3).
   { file: 'continuity/renewalWiring.ts', fn: 'renewalHostOf', policy: 'stash' }, // `renewal-first-prompt`
   { file: 'continuity/renewalWiring.ts', fn: 'renewalHostOf', policy: 'stash' }, // `overlord-first-prompt`
+  { file: 'continuity/renewalWiring.ts', fn: 'renewalHostOf', policy: 'stash' }, // `renewal-continue` (D-9704)
   { file: 'continuity/renewalWiring.ts', fn: 'renewalHostOf', policy: 'stash' }, // `coordinator-renewal-first-prompt`
   { file: 'continuity/renewalWiring.ts', fn: 'renewalHostOf', policy: 'stash' }, // `renewal-continue-nudge`
   // The paste delivery recipe's driver (Desktop polish wave 178): the route's own options on a test box capture's own session.

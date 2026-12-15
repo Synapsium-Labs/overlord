@@ -61,7 +61,8 @@ export interface GenView {
  *  proven `back()`. The machine only names it: the lane owes the continue nudge for the stay it starts, keyed by the stay's
  *  entry time (D-9724), and `renewalFeed.ts#wakeOwed` decides it on each pass while the stay lasts. */
 export type GenAction = 'hold-deliveries' | 'release-deliveries' | 'assemble-checkpoint' | 'ask-handover' | 'renew'
-  | 'renudge-card' | 'start-probes' | 'raise-item' | 'set-hold-off' | 'mint-next' | 'end-this' | 'settle-item' | 'wake-if-work';
+  | 'renudge-card' | 'start-probes' | 'raise-item' | 'set-hold-off' | 'mint-next' | 'end-this' | 'settle-item' | 'resume-work'
+  | 'wake-if-work';
 
 /** `changed`: the next view differs from the view stepped, in any field (a step can keep the state and change a counter:
  *  `carded`'s re-nudge, `clearing`'s receipt and retries, `probing`'s second round). The lane writes every changed step and
@@ -164,7 +165,9 @@ const HANDLERS: Readonly<Record<GenerationState, (g: GenView, e: GenEvent) => Mo
   probing: (g, e) => {
     if (e.kind === 'disarmed') return disarm(g);
     if (e.kind === 'probes') {
-      if (e.passed) return to(GEN_ACTIVE, 'active', ['release-deliveries', 'wake-if-work']);
+      // D-9704: a passed round also tells the session to carry on (`resume-work`); the first prompt asked only for the card
+      // and the probes, so a session with no mail waiting sat idle after its renewal.
+      if (e.passed) return to(GEN_ACTIVE, 'active', ['release-deliveries', 'resume-work', 'wake-if-work']);
       return g.probeRounds >= 1 ? degrade(g) : to(g, 'probing', ['renudge-card', 'start-probes'], { probeRounds: 1 });
     }
     if (e.kind === 'deadline') return degrade(g);

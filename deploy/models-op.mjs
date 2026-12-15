@@ -76,7 +76,7 @@ import {
   parseWindows, registryFileName,
 } from '../shared/models.mjs';
 import {
-  CLIENT_DEFAULT_CONTEXT_TOKENS, LANE_ENV_KEYS, ModelEnvInvalid, classesTsv, clearSettingsEnv, contextWindowFor,
+  CLIENT_DEFAULT_CONTEXT_TOKENS, LANE_ENV_KEYS, ModelEnvInvalid, classWindowsTsv, classesTsv, clearSettingsEnv, contextWindowFor,
   effortFile, mergeSettingsEnv, modelEnvBlock, readRegular, readSettingsJson, windowCeiling,
 } from '../shared/modelenv.mjs';
 import { SUGGESTED_SUBAGENT_CLASS, suggestedClasses, suggestedModelMap } from '../shared/model-suggest.mjs';
@@ -160,6 +160,7 @@ const registryPath = (id) => path.join(modelsDir(), registryFileName(id));
 // `rm` and `materialise` both name these two by id (`materialFiles`): an ORPHAN
 // id has no `account` to build a path off, so neither builds one off it.
 const classesTsvPath = (id) => path.join(modelsDir(), `${id}.classes.tsv`);
+const classWindowsPath = (id) => path.join(modelsDir(), `${id}.classwindows.tsv`);   // D-9708: each class's session window
 const effortPath = (id) => path.join(modelsDir(), `${id}.effort.json`);
 /** The lane's measured context windows (codex-bridge spec §2.7): a SIBLING of
  *  the registry, never a key in it — `shared/models.mjs`'s `parseWindows` says
@@ -1098,7 +1099,7 @@ function materialise(account, registry, catalogue, windows) {
     // shape `writeRegistry` gives the registry — and 0600 like its siblings.
     // ONE list of what is rendered whole, shared with `materialiseCheck`
     // (Plan 3a Task 4), so "what materialise writes" cannot mean two things.
-    const files = materialFiles(account, registry, catalogue);
+    const files = materialFiles(account, registry, catalogue, windows);
     for (const [, p, text] of files) {
       const tmp = `${p}.${process.pid}.tmp`;
       tmps.push(tmp);
@@ -1384,18 +1385,16 @@ const OPS = {
   litellm: { keys: ['file', 'id', 'template', 'out', 'commit'], required: ['file', 'id', 'template', 'out'], writes: false },
 };
 
-/** The files `materialise` renders WHOLE, as `[key, path, text]` in write
- *  order: the TSV, the effort file and — on a codex-kind lane only — spec
- *  §5.4's `lane.json`. ONE list for the writer (`materialise`) and the checker
- *  (`materialiseCheck`, Plan 3a Task 4), so "what materialise would write"
- *  cannot mean two things. `settings.json` is not here: it is MERGED into a
- *  file the operator owns, never rendered whole, and `show`'s `settingsDrift`
- *  is its measurement. Throws what `classesTsv` and `effortFile` throw; both
- *  callers catch it. */
-function materialFiles(account, registry, catalogue) {
+/** The files `materialise` renders WHOLE, as `[key, path, text]` in write order: the two TSVs (classes, and each
+ *  class's session window, D-9708), the effort file and, on a codex-kind lane only, spec §5.4's `lane.json`. ONE list
+ *  for the writer (`materialise`) and the checker (`materialiseCheck`, Plan 3a Task 4), so "what materialise would
+ *  write" cannot mean two things. `settings.json` is not here: it is MERGED into a file the operator owns, never
+ *  rendered whole, and `show`'s `settingsDrift` is its measurement. Throws what the renderers throw; both callers catch. */
+function materialFiles(account, registry, catalogue, windows) {
   const manifest = laneManifest(account, registry);
   const files = [
     ['classes', classesTsvPath(account.id), classesTsv(registry, catalogue)],
+    ['classwindows', classWindowsPath(account.id), classWindowsTsv(registry, catalogue, windows)],
     ['effort', effortPath(account.id), `${JSON.stringify(effortFile(registry, catalogue))}\n`],
   ];
   if (manifest !== null) files.push(['lane', laneJsonPath(account.id), `${JSON.stringify(manifest, null, 2)}\n`]);
@@ -1414,11 +1413,11 @@ function materialFiles(account, registry, catalogue) {
  *  "legitimately not written". `changed` is null when there is no registry:
  *  nothing would be rendered at all. A file that EXISTS and cannot be read is
  *  a refusal, never "changed": the two remedies differ. */
-function materialiseCheck(account, registry, catalogue) {
+function materialiseCheck(account, registry, catalogue, windows = null) {
   if (registry === null) return { changed: null };
   let files;
   try {
-    files = materialFiles(account, registry, catalogue);
+    files = materialFiles(account, registry, catalogue, windows);
   } catch (e) {
     if (e instanceof ModelEnvInvalid) return { err: ['settings-unwritable', e.message] };
     return { err: ['materialise-failed', `${e.message}`] };
@@ -2437,7 +2436,7 @@ function main(argv) {
     // error: there is no configDirSuffix to find a settings.json through, so
     // the settings step is skipped, and the answer says so.
     const removed = [];
-    for (const p of [aliasesPath(a.id), registryPath(a.id), cataloguePath(a.id), classesTsvPath(a.id), effortPath(a.id),
+    for (const p of [aliasesPath(a.id), registryPath(a.id), cataloguePath(a.id), classesTsvPath(a.id), classWindowsPath(a.id), effortPath(a.id),
       windowsPath(a.id), advancePath(a.id)]) {
       try {
         unlinkSync(p);
@@ -2603,7 +2602,7 @@ function main(argv) {
         return refuse(2, 'bad-argv',
           `--check takes only the value "true" (got ${JSON.stringify(a.check)}); leave it out to write.`);
       }
-      const chk = materialiseCheck(account, registry, catalogue);
+      const chk = materialiseCheck(account, registry, catalogue, windowsOf(win));
       if (chk.err !== undefined) return refuse(1, chk.err[0], chk.err[1]);
       out({ ok: true, op: 'materialise', id: a.id, check: true, changed: chk.changed });
       return 0;

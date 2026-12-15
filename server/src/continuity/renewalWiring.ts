@@ -44,13 +44,16 @@ export function renewalHostOf(
   const now = (): number => deps.time.clock.wall();
   return ccdSessionHost({
     runCcd: deps.runCcd, fleetState: deps.fleetState,
-    // One `sendPrompt` per row the port can name (`RenewalPrompt` has four), each typed by reference to the list.
+    // One `sendPrompt` per row the port can name (`RenewalPrompt` has five: the three first lines, D-9704's carry-on line and
+    // the continue nudge), each typed by reference to the list.
     send: (id, key) => {
       switch (key) {
         case 'overlord-first-prompt':
           return sendPrompt({ tmux: deps.tmux, queue: deps.queue }, id, INJECTED_PROMPTS['overlord-first-prompt'].text, { onDraft: 'stash', ...SEND_OPTS });
         case 'coordinator-renewal-first-prompt':
           return sendPrompt({ tmux: deps.tmux, queue: deps.queue }, id, INJECTED_PROMPTS['coordinator-renewal-first-prompt'].text, { onDraft: 'stash', ...SEND_OPTS });
+        case 'renewal-continue':
+          return sendPrompt({ tmux: deps.tmux, queue: deps.queue }, id, INJECTED_PROMPTS['renewal-continue'].text, { onDraft: 'stash', ...SEND_OPTS });
         case 'renewal-continue-nudge':
           return sendPrompt({ tmux: deps.tmux, queue: deps.queue }, id, INJECTED_PROMPTS['renewal-continue-nudge'].text, { onDraft: 'stash', ...SEND_OPTS });
         case 'renewal-first-prompt':
