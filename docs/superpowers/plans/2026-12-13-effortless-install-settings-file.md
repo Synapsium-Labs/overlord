@@ -216,7 +216,7 @@ Files more than one wave touches, and how they meet:
 | `server/src/settings/readings.ts` | S1, S2, S3, S4, S6, S7 | Each writer wave adds its owners' readers in their own section of `gatherReadings` (D-9665); S7 makes the account set's `untagged` part of the revised document (review 5961's F6). S3, S4, S6 and S7 run side by side, so the second to land merges `main` |
 | `server/src/settings/direction.ts` | S2, S7 | In order: S2 builds it, S7 adds the reversed direction D-9676 allows (review 5961's F6) |
 | `server/src/settings/routes.ts` | S1, S6 | In order: S1 registers `GET /api/settings` and the held snapshots; S6 reads them for its CLI |
-| `shared/switches.ts`, `server/test/switches.test.ts` | S2 | One wave |
+| `shared/switches.ts`, `server/test/switches.test.ts` | S3 | One wave: moved from S2, call 5572 |
 | `pwa/src/lib/api.ts`, `pwa/src/screens/settings/EditAsJsonSection.tsx`, `pwa/src/screens/settings/editAsJsonWords.ts` | S1, S2 | In order: S1 makes the page read only, S2 adds Paste, Check and Apply |
 | `CLAUDE.md` | S1, S2, S5, S8 | S1 and S2 add door sentences, S5 a SAFETY bullet, S8 door sentences and the lane count words. S5 runs beside S1 and S2, so the second to land merges `main` |
 | `docs/manual/README.md` | S1, S5, S6, S8, S9 | S1 and S8 the auth paragraph's exempt-but-authenticated names, S8 its lane count words; S5 and S6 the verb list; S9 the bootstrap's flags. Different paragraphs |
@@ -317,12 +317,12 @@ export const SETTINGS_DOC_VERSION = 1;
  *  is `{"unreadable":true}` (`UNREADABLE`), and its path is also listed under `measured.unreadable`. */
 export type SettingsDocument = { version: 1; revision: string } & Record<SettingSection, unknown>;
 /** A paste: any subset of sections, and the revision of the export it came from, which is required (G23). `null` returns
- *  a key to its default; `{"unreadable":true}` is refused `bad-value`. */
+ *  a key to its default; `{"unreadable":true}` is refused `bad-value`, unless the live value is that mark (D-9690). */
 export type SettingsPaste = { version: 1; revision: string } & Partial<Record<SettingSection, unknown>>;
 /** A changes file (S8's item, S9's console-side lines): no revision; each change guarded by its own `from`. */
 export type SettingsChanges = { version: 1; changes: readonly Change[] };
 export interface DocProblem { readonly path: string; readonly word: 'not-json' | 'version' | 'revision-missing' | 'unknown-key' | 'bad-value' | 'secret-value' | 'secret-shape'; readonly at?: { line: number; column: number } }
-export function checkDocumentText(text: string): { ok: true; paste: SettingsPaste } | { ok: true; changes: SettingsChanges } | { ok: false; problems: DocProblem[] };
+export function checkDocumentText(text: string, live?: SettingsDocument): { ok: true; paste: SettingsPaste } | { ok: true; changes: SettingsChanges } | { ok: false; problems: DocProblem[]; more?: number };   // `live`, `more`: D-9690, D-9689
 export interface Change { readonly path: string; readonly from: unknown; readonly to: unknown }   // `to` may be `null`: back to the default
 export function changesOf(live: SettingsDocument, paste: SettingsPaste): Change[];   // present and different only; stops, measured and an `elsewhere` pointer skipped
 /** The resolver, pure: `null` (and `"auto"` on an `auto` entry, F2) becomes the entry's default before any writer's
@@ -341,8 +341,17 @@ export interface SettingsApplyAnswer { readonly lines: readonly ApplyLine[]; rea
 ```
 
 `checkDocumentText` is the browser's check and the server's first check: JSON, `version`, a paste's `revision` present
-(`revision-missing`), every key known to the catalogue, each value's shape, `{"unreadable":true}` refused in a paste,
-`secrets.*` status only, and no string value that `redactCount` counts as a secret. It never echoes a value.
+(`revision-missing`), every key known to the catalogue, each value's shape, `{"unreadable":true}` refused in a paste
+where the live value reads,
+`secrets.*` status only, and no string value that `redactCount` counts as a secret. It never echoes a value. With `live`
+(D-9690), a key the live document holds skips the key scan, a value equal to the live value skips the value scan, and
+`{"unreadable":true}` is accepted where the live value is that same mark; a text past a size, depth or width cap is refused
+`too-large` before the walk, and at most 100 problems are named, with the rest counted in `more` (D-9689).
+
+`documentValue(entry, v)`, beside `resolveChange` in `shared/settingsDoc.ts`, is the one reader of "`null` means the entry's
+default": a `value` entry's literal, a `switch` entry's row default from `SWITCHES`, and `"auto"` for an `auto` entry.
+`resolveChange`, the planner, the direction, the export's `defaultOf` and the roll idle writer call it, and none of them
+spells the rule (review 5989's F5, call 5594; a single-definition case reds on a second spelling).
 
 `resolveChange(change, entry)` turns a `null` into the entry's default: a `value` entry's literal, a `switch` entry's row
 default from `SWITCHES`, and an `auto` entry's `{clear:true}` (for `null` and for `"auto"` alike), which its writer turns
@@ -770,6 +779,10 @@ writer of `testbox.env` or `ccrc.env` exists.
   sends the door's `pools` list of one or none.
 - [ ] **Task 3: the readers.** Add the reader for this wave's keys in `readings.ts`, with a test that reds before it
   (D-9665, review 5959's F7).
+- **A caller of the check (review 5989's F8, D-9690).** A project or account name can look like a secret to the key scan
+  (an `npm_…` or `sk-…` id). Every caller that checks a text holding this wave's sections passes the live document as
+  `checkDocumentText(text, live)`, so a key the live document holds skips the key scan; a caller that passes none refuses
+  such a name `secret-shape`.
 
 ### S5. `ccrc settings set` and its guards (`settings-3`)
 
@@ -872,6 +885,11 @@ count words move from 131 to 132), `docs/manual/README.md` (the verb list), test
   Tests: export prints a document the checker accepts; `--box-only` writes only the selected entry's keys; two entries
   of the same role refuse, naming both; a file with no `revision` is refused and writes nothing.
 
+  **Open for this wave (review 5989's F8, D-9690).** The box-only path runs `checkDocumentText` with no `live`: it reads
+  only this box's settings, not the console's document. So a project or account key that looks like a secret (`npm_…`,
+  `sk-…`) still fails `secret-shape` there. This wave decides: pass the box's own keys as a partial `live`, or refuse
+  those sections in a box-only file with a sentence that points to the console.
+
 ### S7. The Overlord's authority writers (`settings-4a`)
 
 **Claims:** `server/src/coord/overlordRoutes.ts`, `server/src/coord/decisionModelRoutes.ts`,
@@ -919,6 +937,10 @@ agreement on the act catalogue.
   from `shadow` narrows and still asks the step-up; arming a gate from `off` widens and asks the step-up; a ceiling
   raised widens; retire asks the step-up; a paste that sets `overlord.modelClass` and `overlord.accountPools` and
   `overlord.running: true` writes the two first, and designate is called with the values just written.
+- **Must close (review 5989's A5, carried).** The composition root hands `settingDirection` the authority journal's
+  records and folds an unreadable journal into "no records", so a move the records would mark is read as unmarked. This
+  wave makes an unreadable journal answer `unmeasured` from `settingDirection`, a line the planner then refuses, with a
+  test that reds while the fold stands.
 
 ### S8. The Overlord's acts and its settings doors (`settings-4`): needs the `overlord` coordinator's agreement before dispatch
 
@@ -1277,6 +1299,20 @@ writes its file, and the pinned list moves with it.
     key's value, while a size cap is the whole text's. The word is additive, so S1's readers are unchanged.
   - A depth problem names its path, masked, and no line and column: finding one would walk the text as deep as it nests,
     which is the work the cap refuses.
+  - **Amended (review 5989's F3): size, depth and width caps.** The reviewer measured two shapes under the size cap that
+    still ran for seconds: one very long key holding many children, and a changes body of many-segment paths. So the
+    check also refuses `too-large`, before the walk, a key longer than `SETTINGS_DOC_MAX_KEY_CHARS` (256 characters), more
+    than `SETTINGS_DOC_MAX_KEYS` (4096) keys and array elements in all, and a changes `path` of more than
+    `SETTINGS_DOC_MAX_PATH_SEGMENTS` (32) segments or `SETTINGS_DOC_MAX_PATH_CHARS` (1024) characters. Each problem names
+    the object or the changes element that holds it. It names at most `SETTINGS_DOC_MAX_PROBLEMS` (100) problems and gives
+    the rest as a count, `more`, an additive field of the refusal that the 400 `bad-document` body carries and the page
+    shows as "And N more". Both shapes at the 256 KiB cap answer in under 2 s under `ccrc test`, each pinned by a timing
+    test, and each cap by a refusal test.
+  - The route's body limit is derived from the character cap: `SETTINGS_DOC_MAX_CHARS` times 6 bytes, plus a 4 KiB
+    envelope (review 5989's A3). The ruling's sum used 3 bytes, the most a UTF-16 unit takes in UTF-8. But the body is the
+    text inside a JSON string, and `JSON.stringify` writes a control character or a lone surrogate as a six-byte `\u`
+    escape, so 3 would answer a 413 for a text under the cap. With 6, a text at the cap reaches the check whatever its
+    characters, and one over it is refused `too-large`, never a 413.
 - **D-9690** (section 3's `settingDirection` and `planSettings` signatures; S2). Two additive parameters.
   - `settingDirection(entry, path, from, to, authority, decisionRows)` takes the change's concrete path after the entry.
     The entry of a decision-model key is the pattern `decisionModel.gates.<row>`, so the row whose side the move starts
@@ -1285,6 +1321,14 @@ writes its file, and the pinned list moves with it.
     F17: a pasted value holding the mask word is no change when it equals the masked live value, and is refused
     `bad-value` otherwise. Absent, every such value is refused. `OwnerCheck` is declared in `planner.ts`, its consumer,
     and `ports.ts` re-exports it, so no import points from the policy file to the port.
+  - **Amended (review 5989's F8): `checkDocumentText(text, live?)`.** The check takes the live document as an optional
+    third input, which S2 added without naming it here. With it, two exemptions hold: a key the live document holds
+    skips the key scan, so a project or account named like a token is not refused `secret-shape`; and a value equal to
+    the live value at its path skips the value scan, so an exported value pastes back. A `{"unreadable":true}` mark is
+    accepted where the live value is that same mark (review 5989's F1), so an export with marks checks against itself;
+    pasted where the live value reads, it is refused `bad-value`. Without `live`, neither exemption holds and every mark
+    is refused. The browser and both doors pass it. S4's readers must pass it (its caller note), and S6's box-only path
+    calls the check without it, so S6 decides what that path does with such a key (its note).
 - **D-9691** (section 3's planner rules; S2). A body that sets one key more than once plans every line for that key
   `refused`, `repeated-key: this key is set more than once; keep one`; the other lines plan as usual.
   - The case: two changes lines for one path, or a paste that spells one key both nested and dotted with two values
