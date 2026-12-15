@@ -336,6 +336,28 @@ export function nextItemState(
   return { ok: true, to: row.to };
 }
 
+/** How long a server item's subject stays quiet after its last item closed (D-9770): 24 hours, the start lane's own window. */
+export const ITEM_SUBJECT_COOLDOWN_MS = 24 * 3600 * 1000;
+
+/** What a server raise on a subject does (D-9770): `raise` a new item, `keep` the subject's open item (`id`), or wait while the
+ *  subject is `cooling` until `until`. */
+export type SubjectRaise =
+  | { readonly act: 'raise' }
+  | { readonly act: 'keep'; readonly id: number }
+  | { readonly act: 'cooling'; readonly until: number };
+
+/** The subject's rule (D-9770), the one decider of a server raise on a subject: one open item per subject, so an open item is
+ *  kept; after the subject's last item closed (the server's settle or the operator's move), nothing is raised for
+ *  `ITEM_SUBJECT_COOLDOWN_MS`, so every recurrence inside that window comes to at most one item, raised by the first pass that
+ *  asks once the window has passed. No history raises. Pure. */
+export function subjectRaiseOf(h: { readonly openId: number | null; readonly lastClosedAt: number | null }, now: number): SubjectRaise {
+  if (h.openId !== null) return { act: 'keep', id: h.openId };
+  if (h.lastClosedAt !== null && now - h.lastClosedAt < ITEM_SUBJECT_COOLDOWN_MS) {
+    return { act: 'cooling', until: h.lastClosedAt + ITEM_SUBJECT_COOLDOWN_MS };
+  }
+  return { act: 'raise' };
+}
+
 /** One item as the console shows it. `stale` is the server's verdict (`itemIsStale`, below): a label only. */
 export interface ItemView {
   id: number;

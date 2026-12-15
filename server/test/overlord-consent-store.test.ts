@@ -268,6 +268,7 @@ describe('the migrations from a database at the face-names version (review 4869 
     // 176's start scope record (M2-3), then 175's gate item link (Kit wave 16), then 174's three tables (coordinator
     // unattended work U1-5; its `stall-unattended` row is an INSERT OR IGNORE and may stay), 172's plan act record (M1-3), then
     // 171's stop latch (temp-root cleanup), then 170's stored checkpointed entry (overlord wave 358).
+    db.exec('DROP INDEX operator_items_subject; ALTER TABLE operator_items DROP COLUMN subject;'); // 181, a server item's subject (D-9770)
     db.exec('DROP TABLE flow_pin_moves;');
     db.exec('ALTER TABLE coordinator_calls DROP COLUMN ticketKey');
     db.exec('DROP TABLE admission_wake_mail;');

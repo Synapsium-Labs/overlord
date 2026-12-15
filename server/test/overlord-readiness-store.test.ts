@@ -18,6 +18,7 @@ import type { ResponseStamp } from '../../shared/responses.js';
 import { fakeTime } from './fakeTime.js';
 import { pushSeam } from './pushSeam.js';
 import { OVERLORD_ITEM_PROGRAMME } from '../../shared/overlord-sequence.js';
+import { ITEM_SUBJECT_COOLDOWN_MS } from '../../shared/ledgers.js';
 import { mkTmp, removeTmpFixtures } from './tmpHelpers.js';
 
 let template = '';
@@ -378,7 +379,7 @@ describe('raiseReadinessItem', () => {
     const db = openDb();
     const r = raise(db);
     expect(r).toMatchObject({ ok: true });
-    if (!r.ok) return;
+    if (!r.ok || 'cooling' in r) throw new Error('not raised');
     const item = itemById(db, r.itemId);
     expect(item).toMatchObject({ program: OVERLORD_ITEM_PROGRAMME, runId: null, raisedBy: 'ccrc', kind: 'do', title: TEXT.title, why: TEXT.why,
       how: TEXT.how, options: null, state: 'open', raisedAt: AT });
@@ -392,7 +393,7 @@ describe('raiseReadinessItem', () => {
     const db = openDb();
     const level = (item: 'stranded' | 'count' | 'hold', key: string): string | undefined => {
       const r = raise(db, item, key);
-      return r.ok ? itemById(db, r.itemId)?.neededBy : undefined;
+      return r.ok && 'itemId' in r ? itemById(db, r.itemId)?.neededBy : undefined;
     };
     expect([level('stranded', 'limited'), level('count', 'count'), level('hold', 'lane-a')]).toEqual(['soon', 'later', 'later']);
   });
@@ -446,7 +447,7 @@ describe('raiseReadinessItem', () => {
       for (const [item, key] of [['stranded', 'limited'], ['count', 'count'], ['hold', 'lane-a']] as const) {
         const r = raiseReadinessItem(db, { item, key, text: TEXT }, AT, reach);
         expect(r.ok).toBe(true);
-        if (r.ok) ids.push(r.itemId);
+        if (r.ok && 'itemId' in r) ids.push(r.itemId);
       }
       expect(db.prepare('SELECT sourceKind, sourceId, state, silentWhy, tag FROM push_outbox ORDER BY id').all())
         .toEqual(ids.map((id) => ({ sourceKind: 'item', sourceId: id, state: 'silent', silentWhy: 'level', tag: `item-${id}` })));
@@ -487,9 +488,10 @@ describe('raiseReadinessItem', () => {
 
 describe('settleReadinessItem', () => {
   const TEXT: ReadinessItemText = { title: 'The Overlord cannot run: fixture', why: 'A fixture reason.', how: ['Do it'] };
-  const raised = (db: DatabaseSync, key = 'limited'): { recordId: number; itemId: number } => {
-    const r = raiseReadinessItem(db, { item: 'stranded', key, text: TEXT }, AT);
+  const raised = (db: DatabaseSync, key = 'limited', at = AT): { recordId: number; itemId: number } => {
+    const r = raiseReadinessItem(db, { item: 'stranded', key, text: TEXT }, at);
     if (!r.ok) throw new Error(r.error);
+    if ('cooling' in r) throw new Error('cooling');
     return r;
   };
   const recordRow = (db: DatabaseSync, id: number) =>
@@ -507,12 +509,15 @@ describe('settleReadinessItem', () => {
     expect(db.isTransaction).toBe(false);
   });
 
-  it('a settled record frees (item, key): the same cause raises a new item', () => {
+  it('a settled record frees (item, key): the same cause raises no item while its subject cools, and a new item after (D-9770)', () => {
     const db = openDb();
     const a = raised(db);
     settleReadinessItem(db, a.recordId, 'cleared', AT + 1);
-    const b = raised(db);
+    expect(raiseReadinessItem(db, { item: 'stranded', key: 'limited', text: TEXT }, AT + 2)).toEqual({ ok: true, cooling: AT + 1 + ITEM_SUBJECT_COOLDOWN_MS });
+    expect(db.prepare('SELECT COUNT(*) AS n FROM overlord_readiness_items').get()).toEqual({ n: 1 });
+    const b = raised(db, 'limited', AT + 1 + ITEM_SUBJECT_COOLDOWN_MS);
     expect(b.itemId).not.toBe(a.itemId);
+    expect(db.prepare('SELECT subject FROM operator_items WHERE id = ?').get(b.itemId)).toEqual({ subject: 'overlord-readiness:stranded:limited' });
   });
 
   it('settling twice settles once: the second answers settled false and writes no second event', () => {

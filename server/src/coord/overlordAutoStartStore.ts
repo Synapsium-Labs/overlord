@@ -23,7 +23,7 @@ import {
 } from './overlordAutoStart.js';
 import type { AutoStartStop, AutoStartVerdictWord } from '../../../shared/overlord-autostart.js';
 import { OVERLORD_PROJECT } from '../../../shared/overlord-designation.js';
-import type { RaiseItemInput } from './ledgersStore.js';
+import type { SubjectRaiseInput } from './ledgersStore.js';
 import { consentKeyOf } from './overlordConsent.js';
 import { autoStartRowRead, clearTryAgainInTx, consentRead } from './overlordConsentStore.js';
 import { laneArmRowViewOf, type LaneArmBaseline, type LaneArmRead, type LaneArmRecordCount } from './laneArm.js';
@@ -80,19 +80,21 @@ export type RecordActIntentResult =
   | (Extract<RecordStartPassResult, { ok: true }> & { readonly act: AutoStartActVerdict })
   | Extract<RecordStartPassResult, { ok: false }>;
 
-/** The one `failed` item's two writes (D-9344), handed in by the store's delegation (`ledgersStore.ts#raiseItemCheckedInTx` and
+/** The one `failed` item's two writes (D-9344), handed in by the store's delegation (`ledgersStore.ts#raiseSubjectItemInTx` and
  *  `#settleItemCheckedInTx`), so this module names no other table. Each runs inside the caller's transaction: a raise that throws
  *  rolls the lane's record back with it. The raise carries the push outbox's reach when the pass was given one (the watcher's
- *  item reach, as the readiness item's and the invariant findings' raises do), so the item pushes once, at its raise. */
+ *  item reach, as the readiness item's and the invariant findings' raises do), so the item pushes once, at its raise. It answers
+ *  the item's id (a new one, or the subject's open one kept), or null while the subject cools after its last item closed
+ *  (D-9770): no item is raised and the next pass asks again. */
 export interface LaneItemPorts {
-  readonly raise: (input: RaiseItemInput, at: number) => number;
+  readonly raise: (input: SubjectRaiseInput, at: number) => number | null;
   readonly settle: (id: number, note: string, at: number) => void;
 }
 
 /** The one `do` item a stop raises (plan "One item on `failed`"): the stop's own words (`AUTOSTART_FAILED_ITEM_WORDS`) and what
  *  lifts it. Raised as `ccrc` and needed `blocking`, so the raise's reach pushes once (C86: "It pushes once"; review 4992 F3): while
  *  the lane recovers a body, C23's dead-body push is held, so this is the one push. */
-export function autoStartFailedItemInput(stop: AutoStartStop, failure: AutoStartLastFailure | null = null): RaiseItemInput {
+export function autoStartFailedItemInput(stop: AutoStartStop, failure: AutoStartLastFailure | null = null): SubjectRaiseInput {
   const w = AUTOSTART_FAILED_ITEM_WORDS[stop];
   // The latest failed start, named after the stop's own words (#4932): what failed, not only that three starts did.
   const why = failure === null ? w.why : `${w.why} ${autoStartLastFailureLine(failure)}`;
@@ -101,9 +103,11 @@ export function autoStartFailedItemInput(stop: AutoStartStop, failure: AutoStart
     options: null, neededBy: 'blocking', soonLabel: null, secretSlot: null,
     // The ask list (collaboration spec §4.3, D-9315): an item with no action names its class. As the readiness item's, what
     // the lane waits on before it starts again is a setup or a sign-in only the operator can give.
-    operatorClass: 'O4',
+    operatorClass: 'O4', subject: AUTOSTART_ITEM_SUBJECT,
   };
 }
+/** The stop item's subject (D-9770): one for every stop, so a stop after a lift, inside the cool-down, raises no second item. */
+export const AUTOSTART_ITEM_SUBJECT = 'overlord-autostart:stopped';
 /** The settle's note: the stop it waited on is no longer stored (a lift, a new setup or the lane's own go-live). */
 export const AUTOSTART_FAILED_ITEM_SETTLED = 'the start lane no longer holds a stop';
 
@@ -173,7 +177,11 @@ function laneWrite(db: DatabaseSync, i: RecordStartPassInput,
 function itemMoveInTx(next: AutoStartRecord, open: number | null, word: AutoStartVerdictWord, items: LaneItemPorts, at: number,
   lastFailure: AutoStartLastFailure | null = null): { readonly move: 'raise' | 'settle' | 'none'; readonly failedItemId: number | null } {
   const move = autoStartItemOf(next.counts.stopped, open, word);
-  if (move === 'raise' && next.counts.stopped !== null) return { move, failedItemId: items.raise(autoStartFailedItemInput(next.counts.stopped, lastFailure), at) };
+  if (move === 'raise' && next.counts.stopped !== null) {
+    // A subject cooling after its last item closed raises nothing (D-9770): the column stays empty, and a later pass asks again.
+    const raised = items.raise(autoStartFailedItemInput(next.counts.stopped, lastFailure), at);
+    return raised === null ? { move: 'none', failedItemId: null } : { move, failedItemId: raised };
+  }
   if (move === 'settle' && open !== null) { items.settle(open, AUTOSTART_FAILED_ITEM_SETTLED, at); return { move, failedItemId: null }; }
   return { move: 'none', failedItemId: open };
 }
