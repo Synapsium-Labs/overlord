@@ -107,6 +107,7 @@ const RAISE_SITES: Record<string, { readonly n: number; readonly classFrom: stri
   'src/continuity/quizStore.ts': { n: 1, classFrom: 'the quiz lane port; quizLane.ts#runQuizLane names O5' },
   'src/continuity/renewalActs.ts': { n: 1, classFrom: 'the renewal-degraded item names O5' },
   'src/coord/endRequest.ts': { n: 1, classFrom: 'end-run' },
+  'src/coord/expireArchived.ts': { n: 1, classFrom: 'the archived coordinator held by the expiry lane (tellBoundHold, D-9773) names O3' },
   'src/coord/invariantFindingsStore.ts': { n: 1, classFrom: 'invariantItemOf names O5' },
   'src/coord/ledgersRoutes.ts': { n: 2, classFrom: 'the item door: the stated class, or unclassed in shadow (askClass.ts#classToStore)' },
   'src/coord/ledgersStore.ts': { n: 2, classFrom: 'the definitions of raiseItem and raiseItemCheckedInTx' },

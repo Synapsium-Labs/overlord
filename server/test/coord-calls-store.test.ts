@@ -57,7 +57,7 @@ describe('the migration', () => {
     ]);
     const cols = (db.prepare('PRAGMA table_info(coordinator_calls)').all() as unknown as { name: string }[]).map((c) => c.name);
     expect(cols).toEqual(['id', 'program', 'runId', 'madeBy', 'class', 'question', 'options', 'chosen', 'why', 'reversible',
-      'wakeOn', 'expiresAt', 'at', 'seenAt', 'overturnedAt', 'overturnNote', 'wokenAt', 'build', 'ticketKey']);   // `ticketKey`: entry 178, U4-1
+      'wakeOn', 'expiresAt', 'at', 'seenAt', 'overturnedAt', 'overturnNote', 'wokenAt', 'build', 'ticketKey']);   // `ticketKey`: entry 179, U4-1
     db.close();
   });
 });

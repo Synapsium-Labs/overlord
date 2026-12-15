@@ -331,14 +331,15 @@ export function linearNotConnectedOf(err: unknown): LinearConnectionView | 'unre
 
 /** What the archive door can be asked beyond the plain tap: `force`, and the two consents that answer a refusal
  *  (workspace lifecycle §5.2). */
-export interface ArchiveOptions extends ClaimsChoiceBody { force?: boolean; interrupt?: boolean; programme?: 'end' }
+export interface ArchiveOptions extends ClaimsChoiceBody { force?: boolean; interrupt?: boolean; programme?: ArchiveBody['programme'] }
 
 /** The archive door's body: each consent rides only when given, and a plain tap sends no body at all. */
 export function archiveBody(opts?: ArchiveOptions): ArchiveBody | undefined {
   const body: ArchiveBody = {
     ...(opts?.force === true ? { force: true as const } : {}),
     ...(opts?.interrupt === true ? { interrupt: true as const } : {}),
-    ...(opts?.programme === 'end' ? { programme: 'end' as const } : {}),
+    // D-9773: `keep` answers `coordinator-of-programme` as `end` does, so either rides as given.
+    ...(opts?.programme !== undefined ? { programme: opts.programme } : {}),
     // D-8199: the claims choice, sent only when given; `heir` only beside a hand-over.
     ...(opts?.runs !== undefined ? { runs: opts.runs } : {}),
     ...(opts?.runs === 'handover' && opts.heir !== undefined ? { heir: opts.heir } : {}),

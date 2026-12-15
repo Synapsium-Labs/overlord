@@ -5734,12 +5734,28 @@ export const MIGRATIONS: readonly string[] = [
   `,
 
   // ── 178: user_version 177 -> 178 ──────────────────────────────────────────
+  // Admission wake provenance (Task 6n, spec `docs/superpowers/specs/2026-12-13-admission-wake-provenance-design.md` §2): the
+  // evidence of which run a NEW admission-wake notice verified. One row a notice, keyed by the MAIL row's id (the primary key makes
+  // one row per mail a mechanism), naming the verified run, its programme and the observation row of that wake's episode.
+  // ONE writer, `store.ts#CoordStore.insertAdmissionWakeMail`, insert-only, called by `admissionWakeTx.ts#queueAdmissionWake` inside its
+  // transaction alone. A missing row means "no verified binding from this writer", never "another producer": mail an older build
+  // writes has none. No seed row, no CHECK: a word a newer build writes must not stop an older one opening the file. ONE NEW TABLE:
+  // an older build opening a file at this `user_version` takes `db.ts` rule 3 and never names it. The slot is POSITIONAL (main may be
+  // ahead): slot 175 was Kit wave 16's, 176 the start scope record's (M2-3) and 177 the kickoff read's index (D-9772), so this
+  // entry moved up three times; whoever lands later renumbers; RE-MEASURE before merge (it must print 177 before this entry is
+  // counted):
+  //     git show origin/main:server/src/coord/schema.ts | grep -c '^  // ── [0-9]*: user_version'
+  `
+  CREATE TABLE admission_wake_mail (mailId INTEGER PRIMARY KEY REFERENCES mail(id), runId INTEGER NOT NULL REFERENCES runs(id), program TEXT NOT NULL, eventId INTEGER NOT NULL);
+  `,
+
+  // ── 179: user_version 178 -> 179 ──────────────────────────────────────────
   // Coordinator unattended work, U4-1 (spec 2026-12-12 §3.3, §12.2): `coordinator_calls.ticketKey`, the one ticket of its
   // programme's plan a block names, so that ticket alone waits while the block lives (NULL for every other call, and for every
   // row written before). Writer: `coordCallsStore.ts#insertCall` alone, which names its columns. ONE COLUMN: an older build
   // opening a file at this `user_version` takes `db.ts` rule 3 (it warns, reads as-is and migrates nothing); its INSERT names
   // its own columns, so its rows read NULL, and it reads a block that names a ticket as a programme block. The slot is
-  // POSITIONAL (main may be ahead): whoever lands later renumbers; RE-MEASURE before merge (it must print 177 before this entry
+  // POSITIONAL (main may be ahead): whoever lands later renumbers; RE-MEASURE before merge (it must print 178 before this entry
   // is counted):
   //     git show origin/main:server/src/coord/schema.ts | grep -c '^  // ── [0-9]*: user_version'
   `

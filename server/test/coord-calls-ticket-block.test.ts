@@ -1,7 +1,7 @@
 // A block that names a ticket (coordinator unattended work, plan `docs/superpowers/plans/2026-12-12-coordinator-unattended-work.md`
 // Task U4-1; spec 2026-12-12 §3.3 second bullet, §4.1, Table 5, §12.2). The parser's rules and `blockScopeOf` are pure and run
 // without a database. The door (through the route), the store (the `block-ticket` plan act in the call's own transaction), the
-// move reading and the lane's facts open a coord.db with `coordinator_calls.ticketKey` (schema entry 178). Neutral names
+// move reading and the lane's facts open a coord.db with `coordinator_calls.ticketKey` (schema entry 179). Neutral names
 // only (prog-a, lane-a, t1).
 import { describe, it, expect, afterEach } from 'vitest';
 import path from 'node:path';
@@ -78,7 +78,7 @@ describe('blockScopeOf', () => {
   });
 });
 
-// ── from here on a coord.db is opened, with `coordinator_calls.ticketKey` (schema entry 178) ─────────────────────────────────────
+// ── from here on a coord.db is opened, with `coordinator_calls.ticketKey` (schema entry 179) ─────────────────────────────────────
 
 const epic = { key: 'e1', project: 'project-a', waves: [1], ordinal: 0, title: 'e1', summary: 's' };
 const tk = (program: string, key: string) => ({

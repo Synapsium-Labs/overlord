@@ -263,11 +263,13 @@ describe('applyConsentRestoreInTx (Task 16, D-9295)', () => {
 describe('the migrations from a database at the face-names version (review 4869 A9)', () => {
   it('a database at version 154 migrates through the consent tables to the newest, with every start-lane column', () => {
     const { dir, db } = openDb();
-    // Rewind to the face-names version, newest first. Undo 178's block ticket column (U4-1), then 177's coordinator-kickoff
-    // read's index (D-9772), then 176's start scope record (M2-3), then 175's gate item link (Kit wave 16), then 174's three
-    // tables (coordinator unattended work U1-5; its `stall-unattended` row is an INSERT OR IGNORE and may stay), 172's plan act
-    // record (M1-3), then 171's stop latch (temp-root cleanup), then 170's stored checkpointed entry (overlord wave 358).
+    // Rewind to the face-names version, newest first. Undo 179's block ticket column (U4-1), then 178's admission wake
+    // evidence (Task 6n), 177's kickoff read index (D-9772), 176's start scope record (M2-3), then 175's gate item link (Kit
+    // wave 16), then 174's three tables (coordinator unattended work U1-5; its `stall-unattended` row is an INSERT OR IGNORE
+    // and may stay), 172's plan act record (M1-3), then 171's stop latch (temp-root cleanup), then 170's stored checkpointed
+    // entry (overlord wave 358).
     db.exec('ALTER TABLE coordinator_calls DROP COLUMN ticketKey');
+    db.exec('DROP TABLE admission_wake_mail;');
     db.exec('DROP INDEX mail_runless_by_subject'); // 177, the coordinator-kickoff read's index (D-9772)
     db.exec('DROP TABLE coord_start_scopes');
     db.exec('DROP INDEX flow_outcomes_gate_item; ALTER TABLE flow_outcomes DROP COLUMN gateItemId;');

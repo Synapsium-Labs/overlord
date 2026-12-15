@@ -233,6 +233,8 @@ export const NOT_BINDING_SITES: readonly NotBindingSite[] = [
     why: "the returned-child bind's re-measure (D-7563): the REGISTRY row the re-measured verdict names against the row the child bind gate passed, two row ids compared, no run is asked which session is its" },
   { file: 'server/src/coord/store.ts', text: 'row.claimedBy !== input.expectClaimedBy',
     why: "closeRun's compare-and-set: the claimant of ONE re-read run against the one the caller measured, whichever session works it" },
+  { file: 'server/src/coord/store.ts', text: 'row.claimedBy !== when.claimedBy',
+    why: "the admission observation's compare-and-set (admissionCandidateMatches, Task 6n): the claimant of ONE run re-read by id inside the wake's transaction against the one the lane measured, so a stale candidate is run-gone; no run is asked which session is its" },
   { file: 'server/src/coord/store.ts', text: 'predecessor !== sessionId',
     why: "the open path's own duplicate and claimant decision inside its transaction: a binding WRITER (BINDING_WRITER_VERBS), not a reader (bindSession: whether the bind replaces the occupant, asked once and reused by the birth clear and the occupant stamp)" },
   { file: 'server/src/coord/store.ts', text: 'UPDATE runs SET hadChild = 1 WHERE id = ? AND EXISTS (SELECT 1 FROM runs m WHERE m.sessionId = ? AND m.hadChild = 1)',
