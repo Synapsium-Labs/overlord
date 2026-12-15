@@ -430,6 +430,10 @@ const SEEDS = [
 ];
 
 // ── derive one theme ────────────────────────────────────────────────────────
+/** Which seed hue each step kind draws from (Kit wave 18, D-9800). `:root` and `[data-theme='light']` are hand-tuned in the
+ *  same families, and pwa/design/contrast-check.mjs measures every palette's two pairs per kind. */
+const KIND_HUE = { instruction: 'blue', skill: 'violet', gate: 'attention', protocol: 'idle' };
+
 function build(seed) {
   const { name, dark, page, surface, raised, sheet, well, ink, accent, hues } = seed;
   const up = dark ? 'up' : 'down';          // where legibility lies for INK
@@ -618,6 +622,13 @@ function build(seed) {
     const tint = over(hues[k], dark ? 0.18 : 0.16, surface);
     t[`--acct-${k}-tint`] = tint;
     t[`--acct-${k}`] = fit(`${name} acct-${k}`, hues[k], [tint, surface, page, ...ROW], 4.5, up, 0.3);
+  }
+
+  // Step kinds (Kit wave 18, D-9800): the flow diagram's swatch before a step's kind word. A non-text mark, so 3:1 on the
+  // two card grounds a step is drawn on. The hue is a seed hue of this palette, but the token is its own, so a kind never
+  // reads as an account lane or a session state.
+  for (const k of Object.keys(KIND_HUE)) {
+    t[`--kind-${k}`] = fit(`${name} kind-${k}`, hues[KIND_HUE[k]], [surface, raised], 3, up, 0.1);
   }
 
   t['--limit-track'] = edge(0.03);

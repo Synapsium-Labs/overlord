@@ -48,6 +48,9 @@ const ALL_PALETTES = [['DARK ', DARK], ...Object.entries(byName)
 /** The nine distinct `--syn-*` hues of the code palette, one pair each on the well. */
 const SYN_HUES = ['comment', 'keyword', 'string', 'number', 'function', 'type', 'tag', 'attr', 'punct'];
 
+/** The four step kinds of a flow, each with a `--kind-*` token (ui/design/make-themes.mjs's KIND_HUE for the generated palettes). */
+const STEP_KINDS = ['instruction', 'skill', 'gate', 'protocol'];
+
 /** A token pair is named by its tokens.css custom property; the hex is looked
  *  up per theme, so there is no second copy of the palette to keep in sync. */
 const palette = (theme) => {
@@ -76,6 +79,8 @@ const palette = (theme) => {
     green: of('--acct-green'), greenT: of('--acct-green-tint'),
     track: of('--limit-track'), lOk: of('--limit-ok'), lWarn: of('--limit-warn'), lCrit: of('--limit-critical'),
     diffAdd: of('--diff-add'), diffDel: of('--diff-del'),
+    // The step kinds' swatches (Kit wave 18, D-9800): one token per kind, resolved per palette like every other.
+    kind: Object.fromEntries(STEP_KINDS.map((k) => [k, of(`--kind-${k}`)])),
     accentOnWell: of('--accent-on-well'),
     // The code palette's nine distinct hues (T4a, D-6387): `--syn-deleted` and
     // `--syn-inserted` alias --diff-del / --diff-add, which are paired above.
@@ -286,6 +291,11 @@ const pairs = (T, name) => [
   [`${name} limit ok / track (UI 3:1)`, T.lOk, T.track, 3],
   [`${name} limit warn / track (UI 3:1)`, T.lWarn, T.track, 3],
   [`${name} limit crit / track (UI 3:1)`, T.lCrit, T.track, 3],
+  // The step kinds' swatches (Kit wave 18, D-9800): non-text marks, drawn on the card a step sits on in the flow diagram.
+  ...STEP_KINDS.flatMap((k) => [
+    [`${name} kind-${k} / surface (UI 3:1)`, T.kind[k], T.surface, 3],
+    [`${name} kind-${k} / raised (UI 3:1)`, T.kind[k], T.raised, 3],
+  ]),
   // THE FOURTH BAND IS ABSENT FROM THIS CONTRACT, BY DESIGN. `off` paints
   // `bg-ink-tertiary` (meter.tsx, D-5494), which measures 3.99-5.04 on the
   // track and is gated as text on the card grounds above; it is not a

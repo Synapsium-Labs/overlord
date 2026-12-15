@@ -170,7 +170,9 @@ export function FlowDiagram(p: {
               {/* Keyboard focus has its own cue, a ring inside the edge that a selected step never draws, so the step the arrow
                   keys will move stays visible beside the selected one, and on it (flows.css paints it on :focus-visible). */}
               {move !== undefined && <rect className="flow-focus" x={4} y={4} width={W - 8} height={H - 8} rx={7} />}
-              <text x={12} y={20} fontSize={10} style={{ fill: 'var(--ink-tertiary)', letterSpacing: '0.08em' }}>
+              {/* The kind's own colour (Kit wave 18): decorative, the kind word beside it names the kind. */}
+              <rect x={12} y={12} width={8} height={8} rx={2} aria-hidden="true" style={{ fill: `var(--kind-${b.kind})` }} />
+              <text x={24} y={20} fontSize={10} style={{ fill: 'var(--ink-tertiary)', letterSpacing: '0.08em' }}>
                 {`${KIND_WORD[b.kind].toUpperCase()}${locked ? ' · LOCKED' : ''}`}
               </text>
               <text x={12} y={40} fontSize={13} className="font-ui"

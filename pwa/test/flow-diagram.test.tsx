@@ -5,7 +5,7 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { vi } from 'vitest';
 import { skeletonFlowDoc, type FlowDoc } from '../../shared/flows';
 import { FlowDiagram } from '../src/flows/FlowDiagram';
-import { addStepAfter, setTarget } from '../src/flows/flowEdits';
+import { KIND_WORD, addStepAfter, setTarget } from '../src/flows/flowEdits';
 import { stepButtonName } from '../src/flows/flowWords';
 
 afterEach(cleanup);
@@ -37,6 +37,32 @@ describe('the flow diagram', () => {
     const { container } = render(<FlowDiagram doc={skeletonFlowDoc('x')} selected={null} />);
     expect(container.firstElementChild!.className).toContain('bg-page');
     expect(container.firstElementChild!.className).not.toContain('bg-well');
+  });
+
+  it('draws each step with a swatch in its own kind colour, hidden from assistive tech, before the kind word (Kit wave 18)', () => {
+    const doc = skeletonFlowDoc('x');
+    doc.blocks.push(
+      { id: 'a', kind: 'instruction', title: 'A', role: 'worker', outcomes: ['go'], at: { x: 0, y: 400 } },
+      { id: 's', kind: 'skill', title: 'S', role: 'worker', outcomes: ['go'], at: { x: 200, y: 400 } },
+      { id: 'g', kind: 'gate', title: 'G', role: 'operator', gate: { kind: 'approval' }, outcomes: ['go'], at: { x: 400, y: 400 } },
+    );
+    const { container } = render(<FlowDiagram doc={doc} selected={null} />);
+    expect(new Set(doc.blocks.map((b) => b.kind))).toEqual(new Set(['instruction', 'skill', 'gate', 'protocol']));
+    // Each step's own group holds exactly one 8 x 8 swatch, named by the kind word beside it.
+    const groups = [...container.querySelectorAll('g[transform]')];
+    expect(groups).toHaveLength(doc.blocks.length);
+    for (const b of doc.blocks) {
+      const g = groups.find((x) => x.querySelector('text')?.textContent?.startsWith(KIND_WORD[b.kind].toUpperCase()) === true && x.getAttribute('transform') === `translate(${b.at.x},${b.at.y})`)!;
+      expect(g, b.kind).toBeDefined();
+      const swatches = [...g.querySelectorAll('rect[width="8"]')] as SVGRectElement[];
+      expect(swatches, b.kind).toHaveLength(1);
+      const s = swatches[0]!;
+      expect(s.style.fill, b.kind).toBe(`var(--kind-${b.kind})`);
+      expect(s.getAttribute('aria-hidden')).toBe('true');
+      expect([s.getAttribute('x'), s.getAttribute('y'), s.getAttribute('height'), s.getAttribute('rx')]).toEqual(['12', '12', '8', '2']);
+      // The kind word moved right to make room for it.
+      expect(g.querySelector('text')!.getAttribute('x')).toBe('24');
+    }
   });
 
   it('loops a fix round in one row under the blocks, never across them', () => {
