@@ -3817,6 +3817,18 @@ The operator answered the plan's last open questions: "Q7 don't lower, and rest 
 - **Decisions recorded since the last ledger PR:** call 5764 (land #5067 after review 6088; fold F1 and the note counts here; ticket F2 and F3).
 - **Waves remaining:** 2 to 11: the earlier range, 2 to 9, which covers every answer to item 1260 and the closeout, and up to two more waves should the three open follow-up tickets from waves 248 and 249 run.
 
+## 2026-12-15: the closeout reconciliation begins; two approved tickets were never built
+
+- **Ledger PR #5087 landed** through the merge queue from its head `aa3845d7` and merged as `5e376079`. Its landing entry (1482) was pinned before the enqueue and reads landed.
+- **Task 7's first read.** The Work plan holds 52 tickets that are not done. A read of each against this ledger, the completion plan and the merged pull requests found:
+  - Several are stale: the work landed in a later wave and the ticket never moved. Among them are the Overview card's Tasks window and Worktrees section (#4213), the Browser switch (#4457), and the Programme screen's Waiting tab (#4250, read from the code; to be confirmed).
+  - `helper-backfill` stays open. Its implementation merged (#3159), but Task 5's activation step is not met.
+  - Two tickets inside approved goals were never built: `left-panel-programme-first` (goal change 134) and `programme-screen-ticket-run-history` (goal change 186). The ratified summary's list of remaining work omits both. They become Tasks 6q and 6r, plan first (call 5787).
+  - 38 are review follow-ups and sightings that no goal requires. Task 7 asks for an exclusion the operator has agreed to, so they go to the operator as one decision, grouped by lineage.
+- **Not verified:** that every ticket read as landed is complete. Each one is confirmed before its state moves.
+- **Decisions recorded since the last ledger PR:** call 5787 (open Tasks 6q and 6r as plan-first waves).
+- **Waves remaining:** 3 to 13: the earlier range, with Tasks 6q and 6r added, each of which may take a plan wave and a build wave.
+
 ## Current blockers
 
 | Task | Measured work state | What prevents progress | Next authorized action |
