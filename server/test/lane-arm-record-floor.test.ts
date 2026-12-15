@@ -198,7 +198,7 @@ function seed(coord: CoordStore, n: number,
   for (let i = 0; i < n; i++) {
     coord.recordFlowOutcome({
       program: over.program ?? 'prog-a', flowId: 1, version: 1, blockId: over.blockId ?? `step-${i}`, outcome: over.outcome ?? 'done', nextBlock: 'build',
-      wouldSend: over.wouldSend ?? SEND, byId: 'lane-a', at: 1000 + i, evidence: null, entry: over.entry ?? 'shadow', clientKey: null,
+      wouldSend: over.wouldSend ?? SEND, byId: 'lane-a', at: 1000 + i, evidence: null, entry: over.entry ?? 'shadow', clientKey: null, gateItemId: null,
     });
   }
 }

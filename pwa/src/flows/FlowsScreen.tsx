@@ -22,7 +22,7 @@ import { ApiError } from '../lib/apiError';
 import { navigate } from '../lib/router';
 import { FlowDiagram } from './FlowDiagram';
 import {
-  FLOW_GATE_TEXT, FLOW_PUBLISH_REREAD_TEXT, FLOW_SUPERSEDED_KEPT_NOTE, flowEntryWords, flowPriorWords, flowStepNote, flowSupersededUnreadNote,
+  FLOW_GATE_TEXT, FLOW_PUBLISH_REREAD_TEXT, FLOW_SUPERSEDED_KEPT_NOTE, flowEntryWords, flowPriorWords, flowStepNote, flowWouldWords, flowSupersededUnreadNote,
 } from './flowWords';
 import './flows.css';
 import {
@@ -488,7 +488,7 @@ function ProgrammesOnFlow({ id }: { id: number }): ReactNode {
                 <span className="text-ink-primary">{r.title}</span>
                 <span className={SECTION_PURPOSE}>{pos?.why ?? 'Where it is could not be read.'}</span>
                 {last != null && (
-                  <span className={SECTION_PURPOSE}>{`Last reported: ${last.blockTitle ?? last.blockId} → ${last.outcome}; the flow would ${last.wouldSend}`}</span>
+                  <span className={SECTION_PURPOSE}>{`Last reported: ${last.blockTitle ?? last.blockId} → ${last.outcome}; the flow would ${flowWouldWords(last.wouldSend)}`}</span>
                 )}
                 {/* Kit wave 15 B6: what the engine did with it, and whether the coordinator went where the flow led before. The
                     line above no longer says "(not acted on yet)": this one says what was done (D-9308). */}

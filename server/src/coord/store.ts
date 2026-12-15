@@ -4714,7 +4714,18 @@ export class CoordStore {
   // Kit wave 15 (plan `2026-12-03-kit-flows-engine-live.md` B2): the outcome and its entry in one transaction, the mail
   // through `insertSystemMailTx` with this store as its port (review 4868 N2); the one programme's run facts the entry reads;
   // the shadow sends the `flows-engine` row's floor counts.
-  recordFlowEntry(row: flows.FlowEntryRow, entry: flows.FlowEntryWriteInput): flows.FlowEntryWrite { return flows.recordFlowEntry(this.db, this, row, entry); }
+  recordFlowEntry(row: flows.FlowEntryRow, entry: flows.FlowEntryWriteInput, bound?: outbox.BoundOf): flows.FlowEntryWrite {
+    // A raised approval item reaches the operator through the push outbox, in the raise's own transaction (the coordinator's raise).
+    return flows.recordFlowEntry(this.db, this, row, entry,
+      bound && ((itemId) => { outbox.reachInTx(this.db, 'item', itemId, bound(itemId), row.at); }));
+  }
+  /** `recordFlowEntry` inside a transaction the caller holds (the tick door's pass, Kit wave 16); throws when none is open. */
+  recordFlowEntryInTx(row: flows.FlowEntryRow, entry: flows.FlowEntryWriteInput): flows.FlowEntryWrite { return flows.recordFlowEntryInTx(this.db, this, row, entry); }
+  /** An item's `settle` (ccrc, open or checking to done) inside a transaction the caller holds, through the item move's one writer
+   *  (`ledgersStore.ts#settleItemCheckedInTx`): the tick door settles an approval gate's item in the tick's own transaction (D-9735). */
+  settleItemCheckedInTx(id: number, note: string, now: number): ReturnType<typeof ledgers.settleItemCheckedInTx> { return ledgers.settleItemCheckedInTx(this.db, id, note, now); }
+  /** The gate an item was raised for (`flowsStore.ts#flowGateOfItem`), null for an item no flow raised. */
+  flowGateOfItem(itemId: number): ReturnType<typeof flows.flowGateOfItem> { return flows.flowGateOfItem(this.db, itemId); }
   flowEntryFacts(slug: string): flows.FlowsRead<flows.FlowEntryFacts | null> { return flows.flowEntryFacts(this.db, slug, TERMINAL_RUN_STATES_SQL); }
   flowShadowSends(): flows.FlowsRead<number> { return flows.countShadowSends(this.db); }
   answerMarksOf(kind: answerMarks.AnswerMarkKind, ids: readonly number[]): answerMarks.AnswerMarksRead { return answerMarks.answerMarksOf(this.db, kind, ids); }
@@ -12445,13 +12456,17 @@ export class CoordStore {
    *  conversation of that same row (R1). An item whose programme is an unfiled placeholder bound to the session refuses (F2). Any refusal, by the
    *  policy or by the writer, refuses the whole tick (`tickRebindVerdict`, A4): nothing is written and the item stays open. */
   tickWithMail<T>(id: number, answer: string | null, now: number, queue: (item: ItemRow) => T,
-    renewal?: rebind.TickRenewal) {
+    renewal?: rebind.TickRenewal, flow?: (item: ItemRow) => void) {
     let rebound: SessionRebind | undefined;
     let r: ReturnType<typeof ledgers.tickWithMail<T>>;
     try {
       r = ledgers.tickWithMail(this.db, id, answer, now, (item) => {
         if (renewal !== undefined) rebound = rebind.tickRenewalRebindInTx(this.db, item, renewal, now) ?? undefined;
-        return queue(item);
+        const mail = queue(item);
+        // Kit wave 16: the flow's write (the passed gate's next entry) rides the tick's own transaction, after its mail; a throw
+        // rolls the whole tick back.
+        flow?.(item);
+        return mail;
       });
     } catch (e) {
       if (e instanceof rebind.TickRebindRefused) return { ok: false as const, why: e.verdict.code, rebound: e.rebound, verdict: e.verdict };
