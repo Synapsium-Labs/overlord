@@ -1,5 +1,5 @@
-// The own-lists recipe's clean checks (Overlord own lists W1c; spec `docs/superpowers/specs/2026-12-14-overlord-own-lists-capture-design.md`
-// §3, checks 1 to 5). Two layers, kept apart:
+// The own-lists recipe's clean checks (Overlord own lists W1c; spec 2026-12-14, the own-lists capture design, §3,
+// checks 1 to 5). Two layers, kept apart:
 //  - PURE DECIDERS (L1): one function per check, the data read in, one `OwnListsEvidence` out. Every one fails closed: a
 //    read that did not happen, an absent folder, a non-directory and a link where a directory is expected are all "not clean".
 //  - THIN READERS (L3) over a seam, {@link OwnListsFs}: they read the places and hand the data to the deciders. The production

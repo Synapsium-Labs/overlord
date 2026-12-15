@@ -1,5 +1,5 @@
-// The own-lists recipe's clean checks (Overlord own lists W1c task 3; spec
-// `docs/superpowers/specs/2026-12-14-overlord-own-lists-capture-design.md` §3): one decider per check, input data in, one
+// The own-lists recipe's clean checks (Overlord own lists W1c task 3; spec 2026-12-14, the own-lists capture design,
+// §3): one decider per check, input data in, one
 // `OwnListsEvidence` out, over the thin readers' seam. Every case is a fixture or an in-memory seam: no real `/etc`, no real
 // `/proc`, and no parent chain this suite did not build (a parent of this machine's temp directory may hold a `CLAUDE.md`).
 import { mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';

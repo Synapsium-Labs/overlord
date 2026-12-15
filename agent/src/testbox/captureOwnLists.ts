@@ -1,5 +1,5 @@
-// The own-lists recipe's COMPOSITION and its RESULT (Overlord own lists W1c; spec `docs/superpowers/specs/2026-12-14-overlord-own-lists-capture-design.md`
-// §4.2). L1, pure and clock-free: everything the recipe decides before a process runs (what the build is started with) and
+// The own-lists recipe's COMPOSITION and its RESULT (Overlord own lists W1c; spec 2026-12-14, the own-lists capture
+// design, §4.2). L1, pure and clock-free: everything the recipe decides before a process runs (what the build is started with) and
 // after the drive has read what it read (the result's word). The drive (`captureOwnListsRun.ts`) and the runner
 // (`captureRunner.ts`) act on it.
 //

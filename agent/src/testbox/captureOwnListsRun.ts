@@ -1,5 +1,5 @@
-// The own-lists recipe's DRIVE (Overlord own lists W1c; spec `docs/superpowers/specs/2026-12-14-overlord-own-lists-capture-design.md`
-// §4.2, "The drive" and "The read"). L4: it acts on what `captureOwnLists.ts` decides, inside one capture the runner
+// The own-lists recipe's DRIVE (Overlord own lists W1c; spec 2026-12-14, the own-lists capture design, §4.2, "The
+// drive" and "The read"). L4: it acts on what `captureOwnLists.ts` decides, inside one capture the runner
 // (`captureRunner.ts`) has set up and will tear down. The build is started, the before checks have read clean; this drive checks
 // the build's process, waits for its `SessionStart` (as build trust does), types ONE prompt, waits for the stand-in's first request that carries it, types `/exit`, waits for the build to
 // end, audits the config folder and reads the transcript. Shorter than build trust's: no tool call, no subagent, no compaction.
