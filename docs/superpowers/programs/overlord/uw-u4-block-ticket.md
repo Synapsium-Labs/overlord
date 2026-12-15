@@ -34,10 +34,11 @@ numbers go back unused (the wave-done mail names them, so no tracked file raises
 
 ## The migration slot
 
-Positional entry 177 on this branch (`user_version` 176 to 177), after `main`'s 176. The land order agreed with the two
-other open migrations puts it at 179: run 6033's `admission_wake_mail` lands first (177), then Kit wave 17's
-`flow_pin_moves` (178). Whoever lands later renumbers. The pins that move by one entry: `coord-db.test.ts`'s version,
-`migration-slots.test.ts`'s `NEWEST_SLOTS`, `limit-samples-store.test.ts`'s distance (now 52), and the undo chains in
+Positional entry 178 on this branch (`user_version` 177 to 178), after `main`'s 177 (D-9772's
+`mail_runless_by_subject`, absorbed by one merge when the branch conflicted). The land order agreed with the two other open
+migrations puts it at 180: run 6033's `admission_wake_mail` lands first (178), then Kit wave 17's `flow_pin_moves` (179).
+Whoever lands later renumbers. The pins that move by one entry: `coord-db.test.ts`'s version,
+`migration-slots.test.ts`'s `NEWEST_SLOTS`, `limit-samples-store.test.ts`'s distance (now 53), and the undo chains in
 `limit-samples-store`, `overlord-autostart-store` and `overlord-consent-store`. `run-close-switch`'s chain drops the
 table whole and is unchanged.
 
