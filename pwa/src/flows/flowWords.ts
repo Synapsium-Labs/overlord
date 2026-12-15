@@ -1,6 +1,6 @@
 // The Flows screen's words for assistive tech (flows design 2026-11-19 §9, wave 5a), and for the account gate's answers
 // to a Flows write (Kit wave 15 PR A). Ring L1: pure, no store, no DOM.
-import type { FlowBlock } from '../../../shared/flows';
+import type { FlowBlock, FlowMoveLanding, FlowMovePreview, FlowMoveView } from '../../../shared/flows';
 import { KIND_WORD } from './flowEdits';
 
 /** The account gate's refusals of a Flows write, said in words after "Not saved:", "Not published:" and the like. Since Kit
@@ -68,6 +68,38 @@ export function flowWouldWords(wouldSend: string): string {
 export function flowPriorWords(priorNext: string | undefined, reportedId: string, block: string): string | null {
   if (priorNext === undefined) return null;
   return `the coordinator then reported ${block}, ${priorNext === reportedId ? 'as the flow led' : 'not where the flow led'}`;
+}
+
+/** Kit wave 17: the offer to move a programme to the flow's newest version. */
+export const flowMoveOfferWord = (newest: number): string => `Move to v${newest}`;
+
+/** Where the programme is now, and which fact places it: a coordinator's last report, or its runs. `title` is null when the
+ *  step's title could not be read, so the id is said instead. */
+export function flowMoveCurrentWords(current: FlowMovePreview['current']): string {
+  if (current === null) return 'It is not on a step yet.';
+  const at = current.title ?? current.blockId;
+  return `Now at ${at}, where ${current.source === 'report' ? "its coordinator's last report places it" : 'its runs place it'}.`;
+}
+
+/** Where it lands on version `to`: the same step, where its runs place it, or a step the operator picks. */
+export function flowMoveLandingWords(landing: FlowMoveLanding, to: number): string {
+  if (landing.kind === 'maps') return `It lands on ${landing.title}, the step it is at now.`;
+  if (landing.kind === 'run') return `It lands where its runs place it on v${to}: ${landing.position.why}.`;
+  return `The step it is at is not in v${to}. Pick the step it lands on.`;
+}
+
+/** The preview's own labels: the pick's field and its empty choice, and the act that applies the move. */
+export const FLOW_MOVE_PICK_LABEL = 'Step it lands on';
+export const FLOW_MOVE_PICK_NONE = 'Pick a step';
+export const FLOW_MOVE_CONFIRM = 'Confirm the move';
+
+export const FLOW_MOVE_NO_CHANGED = 'No step has a changed prompt.';
+export const FLOW_MOVE_NO_REMOVED = 'No step is removed.';
+
+/** One move of a programme's pin, as its row's history says it. A null step is the runs' placement, never a step's id. */
+export function flowMoveHistoryWords(m: FlowMoveView): string {
+  const head = `Moved from v${m.from} to v${m.to}`;
+  return m.toBlock === null ? `${head}, where its runs place it` : `${head}, at ${m.toBlock}${m.picked ? ' (picked)' : ''}`;
 }
 
 /** A movable step's accessible name: the step's own text (its kind, whether it is ccrc's locked one, its title and its role),

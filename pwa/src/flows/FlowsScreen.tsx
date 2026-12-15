@@ -10,11 +10,11 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Button, Chip, EmptyState, ListRow, PageScaffold, QuickConfirm, SECTION_PURPOSE, Section, Select, TextInput } from '@ccrc/ui';
 import {
   FLOW_LIMITS, FLOW_VARS, GATE_KINDS, GATE_PR_STATES, canonicalFlowJson, flowExportJson, readFlowFile, validateFlow,
-  type BlockKind, type FlowAnswer, type FlowBlock, type FlowDoc, type FlowPosition, type FlowProblem, type FlowProgrammeRow, type FlowRole, type FlowsListAnswer,
+  type BlockKind, type FlowAnswer, type FlowBlock, type FlowDoc, type FlowMovePreview, type FlowPosition, type FlowProblem, type FlowProgrammeRow, type FlowRole, type FlowsListAnswer,
   type GateKind, type GatePrState,
 } from '../../../shared/flows';
 import { ConfirmItsYou } from '../accounts/ConfirmItsYou';
-import { useStepUp, type StepUpDeps } from '../accounts/useStepUp';
+import { useStepUp, type StepUp, type StepUpDeps } from '../accounts/useStepUp';
 import { saveBytes } from '../docs/objectUrls';
 import { api } from '../lib/api';
 import { refusalText } from '../lib/refusalWords';
@@ -22,7 +22,8 @@ import { ApiError } from '../lib/apiError';
 import { navigate } from '../lib/router';
 import { FlowDiagram } from './FlowDiagram';
 import {
-  FLOW_GATE_TEXT, FLOW_PUBLISH_REREAD_TEXT, FLOW_SUPERSEDED_KEPT_NOTE, flowEntryWords, flowPriorWords, flowStepNote, flowWouldWords, flowSupersededUnreadNote,
+  FLOW_GATE_TEXT, FLOW_MOVE_CONFIRM, FLOW_MOVE_NO_CHANGED, FLOW_MOVE_NO_REMOVED, FLOW_MOVE_PICK_LABEL, FLOW_MOVE_PICK_NONE,
+  FLOW_PUBLISH_REREAD_TEXT, FLOW_SUPERSEDED_KEPT_NOTE, flowMoveCurrentWords, flowMoveHistoryWords, flowMoveLandingWords, flowMoveOfferWord, flowEntryWords, flowPriorWords, flowStepNote, flowWouldWords, flowSupersededUnreadNote,
 } from './flowWords';
 import './flows.css';
 import {
@@ -347,7 +348,7 @@ function FlowEditor(p: { readonly id: number; readonly stepUpDeps: StepUpDeps })
               ? <Section title="Step"><p className={SECTION_PURPOSE}>Select a step in the outline or on the diagram.</p></Section>
               : <Inspector doc={doc} block={block} onEdit={edit} onSelect={setSelected} />}
           </div>
-          {(answer.flow.pinnedBy ?? 0) > 0 && <ProgrammesOnFlow id={p.id} />}
+          {(answer.flow.pinnedBy ?? 0) > 0 && <ProgrammesOnFlow id={p.id} newest={answer.versions.at(-1)?.version ?? null} stepUp={stepUp} onNote={setNote} />}
           <Section title="Versions" scope={`${answer.versions.length}`} purpose="A published version never changes. A programme pins one when it starts, and a flow a programme pins cannot be deleted; deleting any other flow deletes its versions with it, and if new programmes use it, they stop. Save one as a file to share it.">
             {answer.versions.length === 0
               ? <p className={SECTION_PURPOSE}>Nothing published yet.</p>
@@ -466,13 +467,16 @@ function SelectField(p: {
 /** Wave 3a: the programmes that pin this flow, each on the step the run machine places it, with the fact it read. A step
  *  is named as the pinned version names it (the server's `blockTitle`, review 4528 F6), never from the draft being edited;
  *  an older server's answer, with no title, shows the step's id. A row whose position did not arrive says so (F2). */
-function ProgrammesOnFlow({ id }: { id: number }): ReactNode {
+function ProgrammesOnFlow({ id, newest, stepUp, onNote }: {
+  readonly id: number; readonly newest: number | null; readonly stepUp: StepUp; readonly onNote: (note: string) => void;
+}): ReactNode {
   const [rows, setRows] = useState<FlowProgrammeRow[] | 'loading' | { failed: string }>('loading');
+  const [reads, setReads] = useState(0);
   useEffect(() => {
     let live = true;
     api.flowProgrammes(id).then((r) => { if (live) setRows(r.programmes); }, (e: unknown) => { if (live) setRows({ failed: failWord(e) }); });
     return () => { live = false; };
-  }, [id]);
+  }, [id, reads]);
   return (
     <Section title="Programmes on this flow" scope={Array.isArray(rows) ? `${rows.length}` : undefined}
              purpose="Where each programme is, read from its runs. Steps before a wave opens are not tracked yet.">
@@ -499,9 +503,83 @@ function ProgrammesOnFlow({ id }: { id: number }): ReactNode {
               </span>
               <span className={MONO_META}>{`v${r.version} · ${pos == null || pos.blockId === null ? 'not on a step'
                 : pos.blockTitle ?? pos.blockId}`}</span>
+              {(r.moves ?? []).map((m, i) => <span key={i} className={`${SECTION_PURPOSE} basis-full`}>{flowMoveHistoryWords(m)}</span>)}
+              {newest !== null && r.version < newest && (
+                <ProgrammeMove flowId={id} row={r} newest={newest} stepUp={stepUp} onNote={onNote} onMoved={() => setReads((n) => n + 1)} />
+              )}
             </div>
           );
         })}
     </Section>
+  );
+}
+
+type MoveView = 'idle' | 'loading' | { preview: FlowMovePreview } | { refused: string };
+
+/** Kit wave 17: one older row's move. The offer reads the preview and shows it under the row; Confirm applies it behind the
+ *  step-up the editor holds (Publish's path: the act first, `flowStepNote` on `step-up-required`). It decides nothing: the
+ *  preview and the door say where the programme lands, and `current` and the picked step are sent as the preview showed them. */
+function ProgrammeMove(p: {
+  readonly flowId: number; readonly row: FlowProgrammeRow; readonly newest: number; readonly stepUp: StepUp;
+  readonly onNote: (note: string) => void; readonly onMoved: () => void;
+}): ReactNode {
+  const [view, setView] = useState<MoveView>('idle');
+  const [picked, setPicked] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState('');
+  const open = (): void => {
+    setView('loading'); setPicked(''); setFailed('');
+    api.previewFlowMove(p.flowId, p.row.slug, { from: p.row.version, to: p.newest }).then(
+      (r) => setView({ preview: r.preview }), (e: unknown) => setView({ refused: `Not previewed: ${failWord(e)}` }));
+  };
+  const confirm = async (preview: FlowMovePreview): Promise<void> => {
+    setBusy(true); setFailed('');
+    try {
+      const body = { from: preview.from, to: preview.to, current: preview.current?.blockId ?? null, block: preview.landing.kind === 'pick' ? picked : null };
+      const outcome = await p.stepUp.runAct(() => api.moveFlow(p.flowId, p.row.slug, body));
+      if (outcome === 'step-up') p.onNote(flowStepNote(FLOW_MOVE_CONFIRM));
+      else { p.onNote(''); setView('idle'); p.onMoved(); }
+    } catch (e) { setFailed(`Not moved: ${failWord(e)}`); }
+    setBusy(false);
+  };
+  if (view === 'idle') return <Button variant="ghost" size="fit" onClick={open}>{flowMoveOfferWord(p.newest)}</Button>;
+  if (view === 'loading') return <p className={`${SECTION_PURPOSE} basis-full`} role="status">Loading…</p>;
+  if ('refused' in view) {
+    return (
+      <div className={`${STACK} basis-full`}>
+        <p role="alert">{view.refused}</p>
+        <Button variant="ghost" size="fit" onClick={() => setView('idle')}>Close</Button>
+      </div>
+    );
+  }
+  const { preview } = view;
+  return (
+    <div className={`${STACK} basis-full`}>
+      <p className={SECTION_PURPOSE}>{flowMoveCurrentWords(preview.current)}</p>
+      <p className={SECTION_PURPOSE}>{flowMoveLandingWords(preview.landing, preview.to)}</p>
+      {preview.landing.kind === 'pick' && (
+        <label className={FIELD}>{FLOW_MOVE_PICK_LABEL}
+          <Select value={picked} onChange={(ev) => setPicked(ev.target.value)}>
+            <option value="" disabled>{FLOW_MOVE_PICK_NONE}</option>
+            {preview.landing.options.map((o) => <option key={o.blockId} value={o.blockId}>{o.title}</option>)}
+          </Select>
+        </label>
+      )}
+      {preview.changedPrompts.length === 0 ? <p className={SECTION_PURPOSE}>{FLOW_MOVE_NO_CHANGED}</p>
+        : preview.changedPrompts.map((c) => (
+          <div key={c.blockId} className={TITLED}>
+            <span className="text-ink-primary">{c.title}</span>
+            <pre className="flow-prompt">{c.before}</pre>
+            <pre className="flow-prompt">{c.after}</pre>
+          </div>
+        ))}
+      {preview.removedBlocks.length === 0 ? <p className={SECTION_PURPOSE}>{FLOW_MOVE_NO_REMOVED}</p>
+        : <ul className={`${TITLED} m-0 p-0`}>{preview.removedBlocks.map((b) => <li key={b.blockId} className="list-none text-ink-primary">{b.title}</li>)}</ul>}
+      {failed !== '' && <p role="alert">{failed}</p>}
+      <div className={ACTIONS}>
+        <Button size="fit" disabled={busy || (preview.landing.kind === 'pick' && picked === '')} onClick={() => { void confirm(preview); }}>{FLOW_MOVE_CONFIRM}</Button>
+        <Button variant="ghost" size="fit" disabled={busy} onClick={() => setView('idle')}>Cancel</Button>
+      </div>
+    </div>
   );
 }

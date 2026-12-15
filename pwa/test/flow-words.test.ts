@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { ApiError } from '../src/lib/apiError';
 import { refusalText } from '../src/lib/refusalWords';
 import {
+  FLOW_MOVE_NO_CHANGED, FLOW_MOVE_NO_REMOVED, flowMoveCurrentWords, flowMoveHistoryWords, flowMoveLandingWords, flowMoveOfferWord,
   FLOW_GATE_TEXT, FLOW_SUPERSEDED_KEPT_NOTE, FLOW_SUPERSEDED_NOTE, flowEntryWords, flowPriorWords, flowStepNote, flowWouldWords, flowSupersededUnreadNote,
   stepButtonName,
 } from '../src/flows/flowWords';
@@ -90,5 +91,35 @@ describe("a movable step's accessible name", () => {
     expect(stepButtonName({ kind: 'instruction', title: 'Build it', role: 'worker' }))
       .toBe('Build it, instruction, worker: arrow keys move it');
     expect(stepButtonName({ kind: 'gate', title: 'Approve', role: 'operator' })).not.toContain('locked');
+  });
+});
+
+// Kit wave 17: Move to vN. Every sentence the preview and the history show.
+describe('the move to a newer version in words', () => {
+  it('names the offer by the newest version', () => {
+    expect(flowMoveOfferWord(3)).toBe('Move to v3');
+  });
+  it('says where the programme is now, and which fact says so', () => {
+    expect(flowMoveCurrentWords({ blockId: 'build', title: 'Build it', source: 'report' }))
+      .toBe("Now at Build it, where its coordinator's last report places it.");
+    expect(flowMoveCurrentWords({ blockId: 'build', title: 'Build it', source: 'run' })).toBe('Now at Build it, where its runs place it.');
+    expect(flowMoveCurrentWords({ blockId: 'build', title: null, source: 'run' })).toBe('Now at build, where its runs place it.');
+    expect(flowMoveCurrentWords(null)).toBe('It is not on a step yet.');
+  });
+  it('says where it lands, by the three landings', () => {
+    expect(flowMoveLandingWords({ kind: 'maps', blockId: 'build', title: 'Build it' }, 3)).toBe('It lands on Build it, the step it is at now.');
+    expect(flowMoveLandingWords({ kind: 'run', position: { blockId: null, why: 'before the first wave' } }, 3))
+      .toBe('It lands where its runs place it on v3: before the first wave.');
+    expect(flowMoveLandingWords({ kind: 'pick', options: [] }, 3)).toBe('The step it is at is not in v3. Pick the step it lands on.');
+  });
+  it('says the empty lists', () => {
+    expect(FLOW_MOVE_NO_CHANGED).toBe('No step has a changed prompt.');
+    expect(FLOW_MOVE_NO_REMOVED).toBe('No step is removed.');
+  });
+  it('says one move of the history, and when the operator picked the step', () => {
+    const m = { from: 1, to: 3, fromBlock: 'build', toBlock: 'verify', picked: false, at: 1 };
+    expect(flowMoveHistoryWords(m)).toBe('Moved from v1 to v3, at verify');
+    expect(flowMoveHistoryWords({ ...m, picked: true })).toBe('Moved from v1 to v3, at verify (picked)');
+    expect(flowMoveHistoryWords({ ...m, toBlock: null })).toBe('Moved from v1 to v3, where its runs place it');
   });
 });
