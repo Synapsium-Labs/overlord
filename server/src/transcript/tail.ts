@@ -82,7 +82,7 @@ export async function readBacklog(io: FleetIO, file: string, lastN: number): Pro
     const start = Math.max(0, st.size - BACKLOG_TAIL_BYTES);
     const w = await readWindow(io, file, start, st.size);
     if (w.kind === 'decoded') return decodedBacklog(io, file, start, st.size, lastN);
-    if (w.kind === 'failed') return unreadBacklog(w.absent, st.size);
+    if (w.kind === 'absent') return unreadBacklog(true, st.size);
     if (w.kind === 'split' && attempt < 2) continue;
     if (w.kind === 'split') {
       // The offset the tailer starts at comes from a stat of the file as it stands after the split, never the first one's.
@@ -105,7 +105,7 @@ type Window =
   | { kind: 'ok'; bytes: Uint8Array; ident: string | null }
   | { kind: 'split' }
   | { kind: 'decoded' }
-  | { kind: 'failed'; absent: boolean };
+  | { kind: 'absent' };
 
 /** The window `[start, size)` as bounded byte reads of the agent link's read cap, issued together: the ranges are known
  *  once the size is, so the window costs one round trip after the stat, as main's one read did (review 3643 A5). `ident`
@@ -120,12 +120,12 @@ async function readWindow(io: FleetIO, file: string, start: number, size: number
   const ranges: Array<[number, number]> = [];
   for (let at = start; at < size; at += READ_FROM_MAX_BYTES) ranges.push([at, Math.min(READ_FROM_MAX_BYTES, size - at)]);
   const answers = await Promise.all(ranges.map(([at, want]) => io.readFileFromBytesMeasured(file, at, want)));
-  if (answers.some((r) => !r.ok && r.reason === 'absent')) return { kind: 'failed', absent: true };
-  if (answers.some((r) => !r.ok)) return { kind: 'decoded' };
+  if (answers.some((r) => !r.ok && r.reason === 'absent')) return { kind: 'absent' };
   const bytes = new Uint8Array(size - start);
   const tokens = new Set<string>();
   let unmarked = false;
   for (const [n, r] of answers.entries()) {
+    // Any other unreadable read, and a short one, ask main's read (the absent answers were taken above).
     if (!r.ok || r.bytes.length !== ranges[n]![1]) return { kind: 'decoded' };
     bytes.set(r.bytes, ranges[n]![0] - start);
     if (r.ident === undefined) unmarked = true;
@@ -135,7 +135,8 @@ async function readWindow(io: FleetIO, file: string, start: number, size: number
   return { kind: 'ok', bytes, ident: tokens.size === 0 ? null : [...tokens][0]! };
 }
 
-/** Main's backlog, for a window the byte reader could not answer (review 3643 F1): one decoded read from `start`, framed as
+/** Main's backlog, for a window the byte reader could not answer (review 3643 F1) or answered short (the file shrank
+ *  between the server's stat and the agent's open): one decoded read from `start`, framed as
  *  main frames it (the last `lastN` events of the whole lines after the partial head, the offset the read's size), and
  *  no paging. Its own failure is the window's: a file that really is unreadable stays unreadable. */
 async function decodedBacklog(io: FleetIO, file: string, start: number, size: number, lastN: number): Promise<BacklogRead> {
@@ -267,7 +268,7 @@ export class TranscriptTailer extends EventEmitter {
   start(): void {
     if (this.stopped) return;
     void this.io
-      .tailFile(this.file, this.receivedEnd,(chunk) => this.onChunk(chunk), (size) => this.onReset(size))
+      .tailFile(this.file, this.receivedEnd, (chunk) => this.onChunk(chunk), (size) => this.onReset(size))
       .then((close) => {
         if (this.stopped) close();
         else this.closeFn = close;

@@ -129,6 +129,10 @@ describe('a file that shrank after the server\'s stat (B1)', () => {
     expect(b.missing).toBe(false);
     expect(b.events.length).toBeGreaterThan(0);
     expect(b.events.at(-1)).toMatchObject({ uuid: lastUuid });
+    // The decoded read's own size, never the inflated stat's; no window was framed, so no scan seam and no older binding.
+    expect(b.offset).toBe(size);
+    expect(b.scanEnd).toBe(0);
+    expect(b.older).toBeUndefined();
   }, 30_000);
 });
 
