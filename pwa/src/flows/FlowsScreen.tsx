@@ -9,7 +9,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Button, Chip, EmptyState, ListRow, PageScaffold, QuickConfirm, SECTION_PURPOSE, Section, Select, TextInput } from '@ccrc/ui';
 import {
-  FLOW_LIMITS, FLOW_VARS, GATE_KINDS, GATE_PR_STATES, canonicalFlowJson, flowExportJson, readFlowFile, validateFlow,
+  FLOW_LIMITS, FLOW_VARS, GATE_KINDS, GATE_PR_STATES, canonicalFlowJson, flowExportJson, flowMoveSeenOf, readFlowFile, validateFlow,
   type BlockKind, type FlowAnswer, type FlowBlock, type FlowDoc, type FlowMovePreview, type FlowPosition, type FlowProblem, type FlowProgrammeRow, type FlowRole, type FlowsListAnswer,
   type GateKind, type GatePrState,
 } from '../../../shared/flows';
@@ -502,7 +502,7 @@ function ProgrammesOnFlow({ id, newest, stepUp, onNote, onStepSubject }: {
                     line above no longer says "(not acted on yet)": this one says what was done (D-9308). */}
                 {last != null && <span className={SECTION_PURPOSE}>{flowEntryWords(last.entered)}</span>}
                 {last != null && last.prior != null && (
-                  <span className={SECTION_PURPOSE}>{flowPriorWords(last.prior.nextBlock, last.blockId, last.blockTitle ?? last.blockId, flowMovedSince(last.at, r.moves))}</span>
+                  <span className={SECTION_PURPOSE}>{flowPriorWords(last.prior.nextBlock, last.blockId, last.blockTitle ?? last.blockId, flowMovedSince(last.prior.at ?? last.at, r.moves))}</span>
                 )}
               </span>
               <span className={MONO_META}>{`v${r.version} · ${pos == null || pos.blockId === null ? 'not on a step'
@@ -522,7 +522,8 @@ type MoveView = 'idle' | 'loading' | { preview: FlowMovePreview } | { refused: s
 
 /** Kit wave 17: one older row's move. The offer reads the preview and shows it under the row; Confirm applies it behind the
  *  step-up the editor holds (Publish's path: the act first, `flowStepNote` on `step-up-required`). It decides nothing: the
- *  preview and the door say where the programme lands, and `current` and the picked step are sent as the preview showed them. */
+ *  preview and the door say where the programme lands, and the apply sends what the preview showed (`flowMoveSeenOf`) and
+ *  the picked step. */
 function ProgrammeMove(p: {
   readonly flowId: number; readonly row: FlowProgrammeRow; readonly newest: number; readonly stepUp: StepUp;
   readonly onNote: (note: string) => void; readonly onStepSubject: (subject: string) => void; readonly onMoved: () => void;
@@ -533,14 +534,14 @@ function ProgrammeMove(p: {
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState('');
   const open = (): void => {
-    setView('loading'); setPicked(''); setFailed('');
+    setView('loading'); setPicked(''); setFailed(''); setNeedStep(false);
     api.previewFlowMove(p.flowId, p.row.slug, { from: p.row.version, to: p.newest }).then(
       (r) => setView({ preview: r.preview }), (e: unknown) => setView({ refused: flowMoveNotPreviewed(failWord(e, FLOW_MOVE_GATE_TEXT)) }));
   };
   const confirm = async (preview: FlowMovePreview): Promise<void> => {
     setBusy(true); setFailed(''); setNeedStep(false);
     try {
-      const body = { from: preview.from, to: preview.to, current: preview.current?.blockId ?? null, block: preview.mapping.kind === 'pick' ? picked : null };
+      const body = { from: preview.from, to: preview.to, ...flowMoveSeenOf(preview), block: preview.mapping.kind === 'pick' ? picked : null };
       const outcome = await p.stepUp.runAct(() => api.moveFlow(p.flowId, p.row.slug, body));
       if (outcome === 'step-up') { p.onStepSubject(FLOW_STEP_SUBJECT_MOVE); p.onNote(flowStepNote(FLOW_MOVE_CONFIRM)); setNeedStep(true); }
       else { p.onNote(''); setView('idle'); p.onMoved(); }

@@ -88,17 +88,18 @@ export function flowWouldWords(wouldSend: string): string {
 
 /** Whether the coordinator went where the flow led (Kit wave 15, B6): `block` is the newest report's block (its title, or its
  *  id on an older server), `reportedId` its id, and `priorNext` the step the flow led to at the report before it. Null when
- *  no earlier report is on record, so there is nothing to compare, and null after a move newer than that report
- *  (`flowMovedSince`): the operator placed the programme since, so the report is no longer where it stands. */
+ *  no earlier report is on record, so there is nothing to compare, and null when the operator moved the programme at or
+ *  after that earlier report (`flowMovedSince`): `priorNext` is where the flow led at the earlier report, and a move since
+ *  placed the programme elsewhere, so the newest report followed the operator, not the flow. */
 export function flowPriorWords(priorNext: string | undefined, reportedId: string, block: string, movedSince = false): string | null {
   if (priorNext === undefined || movedSince) return null;
   return `the coordinator then reported ${block}, ${priorNext === reportedId ? 'as the flow led' : 'not where the flow led'}`;
 }
 
-/** Whether the programme was moved after its last reported outcome: the newest move is later than the report. */
-export function flowMovedSince(lastOutcomeAt: number, moves: readonly FlowMoveView[] | undefined): boolean {
-  const last = moves === undefined ? undefined : moves[moves.length - 1];
-  return last !== undefined && last.at > lastOutcomeAt;
+/** Whether the operator moved the programme at or after the PRIOR report (`priorAt`): any move with `at >= priorAt`. The tie
+ *  goes to the move, as the server's `ledBlockOf` gives it, so the line is not judged. */
+export function flowMovedSince(priorAt: number, moves: readonly FlowMoveView[] | undefined): boolean {
+  return moves !== undefined && moves.some((m) => m.at >= priorAt);
 }
 
 /** Kit wave 17: the offer to move a programme to the flow's newest version. */

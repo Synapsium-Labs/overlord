@@ -100,11 +100,16 @@ describe('whether the coordinator went where the flow led', () => {
   it('says nothing when no earlier report is on record', () => {
     expect(flowPriorWords(undefined, 'build', 'Build')).toBeNull();
   });
-  it('says nothing after a move newer than the report, which placed the programme since (M3)', () => {
+  it('says nothing after a move at or after the prior report, which placed the programme since (M3)', () => {
     expect(flowPriorWords('verify', 'build', 'Build', true)).toBeNull();
+  });
+  it('a move counts when it is at or after the prior report: before is false, after and a tie are true, order does not matter', () => {
     const move = (at: number) => ({ from: 1, to: 2, fromBlock: null, toBlock: null, picked: false, at });
+    expect(flowMovedSince(5, [move(2)])).toBe(false);
+    expect(flowMovedSince(5, [move(9)])).toBe(true);
+    expect(flowMovedSince(5, [move(5)])).toBe(true);
+    expect(flowMovedSince(5, [move(9), move(2)])).toBe(true);
     expect(flowMovedSince(5, [move(2), move(9)])).toBe(true);
-    expect(flowMovedSince(5, [move(9), move(2)])).toBe(false);
     expect(flowMovedSince(5, [])).toBe(false);
     expect(flowMovedSince(5, undefined)).toBe(false);
   });

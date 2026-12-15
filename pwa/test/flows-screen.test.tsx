@@ -1,7 +1,7 @@
 // The Flows screen (flows design 2026-11-19 §9): the list, a copy from a template, and the editor's save and publish.
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { flowExportJson, skeletonFlowDoc, type FlowAnswer, type FlowDoc, type FlowsListAnswer } from '../../shared/flows';
+import { flowExportJson, flowMoveSeenOf, skeletonFlowDoc, type FlowAnswer, type FlowDoc, type FlowMoveAnswer, type FlowMovePreview, type FlowsListAnswer } from '../../shared/flows';
 import { FlowsScreen } from '../src/flows/FlowsScreen';
 import { stepButtonName } from '../src/flows/flowWords';
 
@@ -678,7 +678,7 @@ describe('Move to vN on the Flows page (Kit wave 17)', () => {
 
   it('a pick shows a Select of the newer version\'s steps, and Confirm waits for one', async () => {
     const calls = serve((c) => (c.url === MOVE
-      ? (c.body as { apply?: boolean }).apply === true ? { body: { ok: true, id: 4, version: 3, mapping: 'pick', toBlock: 'merge', picked: true, notice: 'x' } }
+      ? (c.body as { apply?: boolean }).apply === true ? { body: { ok: true, id: 4, version: 3, mapping: pickPreview.mapping, toBlock: 'merge', picked: true, notice: { mailId: 7 } } satisfies FlowMoveAnswer }
         : { body: { ok: true, preview: pickPreview } } : undefined));
     render(<FlowsScreen openId={4} stepUpDeps={{ client: stepClient() }} />);
     await offer();
@@ -689,14 +689,36 @@ describe('Move to vN on the Flows page (Kit wave 17)', () => {
     fireEvent.click(screen.getByRole('button', { name: /^Confirm the move/ }));
     await waitFor(() => expect(calls.some((c) => (c.body as { apply?: boolean } | undefined)?.apply === true)).toBe(true));
     expect(calls.find((c) => (c.body as { apply?: boolean } | undefined)?.apply === true)!.body)
-      .toEqual({ from: 1, to: 3, current: 'build', block: 'merge', apply: true });
+      .toEqual({ from: 1, to: 3, ...flowMoveSeenOf(pickPreview), block: 'merge', apply: true });
+  });
+
+  // Red when the screen sends only `current`: the door answers superseded for a missing source, mapping or target.
+  it('the apply carries what the preview showed (current, source, mapping, target) for a maps, a pick and a run preview', async () => {
+    const runPreview: FlowMovePreview = {
+      ...mapsPreview, current: { blockId: 'verify', title: 'Verify it', source: 'run' },
+      mapping: { kind: 'run', position: { blockId: 'verify', blockTitle: 'Verify it', why: 'its runs say so' } },
+    };
+    for (const preview of [mapsPreview, pickPreview, runPreview]) {
+      cleanup();
+      const calls = serve((c) => (c.url === MOVE
+        ? (c.body as { apply?: boolean }).apply === true ? { body: { ok: true, id: 4, version: 3, mapping: preview.mapping, toBlock: null, picked: false, notice: null } satisfies FlowMoveAnswer }
+          : { body: { ok: true, preview } } : undefined));
+      render(<FlowsScreen openId={4} stepUpDeps={{ client: stepClient() }} />);
+      await offer();
+      if (preview.mapping.kind === 'pick') fireEvent.change(await screen.findByRole('combobox', { name: 'Step it lands on' }), { target: { value: 'merge' } });
+      fireEvent.click(await screen.findByRole('button', { name: /^Confirm the move/ }));
+      await waitFor(() => expect(calls.some((c) => (c.body as { apply?: boolean } | undefined)?.apply === true)).toBe(true));
+      const body = calls.find((c) => (c.body as { apply?: boolean } | undefined)?.apply === true)!.body;
+      expect(body).toEqual({ from: 1, to: 3, ...flowMoveSeenOf(preview), block: preview.mapping.kind === 'pick' ? 'merge' : null, apply: true });
+      expect(body).toMatchObject({ mapping: preview.mapping.kind });
+    }
   });
 
   it('Confirm on a maps mapping sends block null, then closes the preview and reads the programmes again', async () => {
     let moved = false;
     const calls = serve((c) => {
       if (c.url === MOVE) return (c.body as { apply?: boolean }).apply === true
-        ? (moved = true, { body: { ok: true, id: 4, version: 3, mapping: 'maps', toBlock: 'build', picked: false, notice: 'x' } })
+        ? (moved = true, { body: { ok: true, id: 4, version: 3, mapping: mapsPreview.mapping, toBlock: 'build', picked: false, notice: null } satisfies FlowMoveAnswer })
         : { body: { ok: true, preview: mapsPreview } };
       if (c.url.endsWith('/programmes')) return { body: { programmes: [row('programme-a', moved ? 3 : 1, moved ? { moves: [{ from: 1, to: 3, fromBlock: 'build', toBlock: 'build', picked: false, at: 1 }] } : {})] } };
       return undefined;
@@ -706,7 +728,7 @@ describe('Move to vN on the Flows page (Kit wave 17)', () => {
     fireEvent.click(await screen.findByRole('button', { name: /^Confirm the move/ }));
     expect(await screen.findByText('Moved from v1 to v3, at build')).toBeInTheDocument();
     expect(calls.find((c) => (c.body as { apply?: boolean } | undefined)?.apply === true)!.body)
-      .toEqual({ from: 1, to: 3, current: 'build', block: null, apply: true });
+      .toEqual({ from: 1, to: 3, ...flowMoveSeenOf(mapsPreview), block: null, apply: true });
     expect(screen.queryByText('Old words')).toBeNull();
     expect(screen.queryByRole('button', { name: /^Move to v3/ })).toBeNull();
   });
@@ -718,7 +740,7 @@ describe('Move to vN on the Flows page (Kit wave 17)', () => {
       if ((c.body as { apply?: boolean }).apply !== true) return { body: { ok: true, preview: mapsPreview } };
       applies += 1;
       return applies === 1 ? { status: 403, body: { ok: false, error: 'step-up-required' } }
-        : { body: { ok: true, id: 4, version: 3, mapping: 'maps', toBlock: 'build', picked: false, notice: 'x' } };
+        : { body: { ok: true, id: 4, version: 3, mapping: mapsPreview.mapping, toBlock: 'build', picked: false, notice: { mailId: 8 } } satisfies FlowMoveAnswer };
     });
     render(<FlowsScreen openId={4} stepUpDeps={{ client: stepClient() }} />);
     await offer();
@@ -736,6 +758,21 @@ describe('Move to vN on the Flows page (Kit wave 17)', () => {
     expect(calls.filter((c) => c.url === MOVE)).toHaveLength(3);
   });
 
+  // Red when `open()` does not reset the echo: after Cancel and a reopen the stale step-up line shows again.
+  it('the step-up echo is gone when the preview is cancelled and opened again', async () => {
+    serve((c) => (c.url !== MOVE ? undefined
+      : (c.body as { apply?: boolean }).apply === true ? { status: 403, body: { ok: false, error: 'step-up-required' } }
+        : { body: { ok: true, preview: mapsPreview } }));
+    render(<FlowsScreen openId={4} stepUpDeps={{ client: stepClient() }} />);
+    await offer();
+    fireEvent.click(await screen.findByRole('button', { name: /^Confirm the move/ }));
+    expect(await screen.findByText("Confirm it's you in the note above, then press Confirm the move again.")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /^Cancel the move/ }));
+    await offer();
+    await screen.findByText('Old words');
+    expect(screen.queryByText("Confirm it's you in the note above, then press Confirm the move again.")).toBeNull();
+  });
+
   // Red when the move's refusal says it cannot "change a flow": a move changes a programme's pin, not a flow.
   it('a move refused auth-off says it moves a programme\'s flow pin', async () => {
     serve((c) => (c.url !== MOVE ? undefined
@@ -748,17 +785,22 @@ describe('Move to vN on the Flows page (Kit wave 17)', () => {
   });
 
   // Red when the page judges the coordinator against the flow after the operator moved the programme since its report (M3).
-  it('after a move newer than the last report, the line does not say the coordinator went elsewhere', async () => {
-    const rows = ['older', 'newer'].map((slug) => ({
+  it('judges the coordinator only when no move came at or after the prior report (before judged; between and newer not)', async () => {
+    // The prior report is at 3 and the newest at 6; the move is at 2 (before), 4 (between) or 9 (after the newest).
+    const rows = [['before', 2], ['between', 4], ['newer', 9]].map(([slug, at]) => ({
       slug, title: `Title ${slug}`, version: 3, position: { blockId: null, blockTitle: null, why: 'before the first wave' },
-      lastOutcome: { blockId: 'review', blockTitle: 'Review the plan', outcome: 'done', nextBlock: 'ship', wouldSend: 'observe ship', at: 3, entered: 'shadow', prior: { nextBlock: 'verify' } },
-      moves: [{ from: 1, to: 3, fromBlock: null, toBlock: null, picked: false, at: slug === 'newer' ? 9 : 2 }],
+      lastOutcome: { blockId: 'review', blockTitle: 'Review the plan', outcome: 'done', nextBlock: 'ship', wouldSend: 'observe ship', at: 6, entered: 'shadow', prior: { nextBlock: 'verify', at: 3 } },
+      moves: [{ from: 1, to: 3, fromBlock: null, toBlock: null, picked: false, at }],
     }));
     stubServer((c) => (c.url.endsWith('/programmes') ? { body: { programmes: rows } } : { body: twoVersions() }));
     render(<FlowsScreen openId={4} />);
-    await screen.findByText('Title older');
-    // Only the programme whose report is newer than its move is judged.
-    expect(screen.getAllByText(/^the coordinator then reported/)).toHaveLength(1);
+    await screen.findByText('Title before');
+    const judged = screen.getAllByText(/^the coordinator then reported/);
+    expect(judged).toHaveLength(1);
+    const rowText = judged[0]!.closest('div')!.textContent ?? '';
+    expect(rowText).toContain('Title before');
+    expect(rowText).not.toContain('Title between');
+    expect(rowText).not.toContain('Title newer');
   });
 
   it('an apply the server refuses shows its detail, and the preview stays', async () => {
