@@ -4532,9 +4532,12 @@ export async function buildServer(deps: Deps, bus = new Bus(), watcher?: FleetWa
     if (!r.ok) {
       // THREE facts, three answers. 404 asserts the clip does not exist and is
       // now said only when the read PROVED it. An over-cap clip is a real file
-      // this transport cannot carry — 413, the same status the upload route
-      // gives the same ceiling (`CLIP_MAX_BYTES`, `shared/api.ts`), with
-      // the measured size when the agent sent one. Everything else — a dropped
+      // this transport cannot carry — 413, with the measured size when the
+      // agent sent one. That ceiling is the agent's own base64 read cap
+      // (`MAX_READ_B64_BYTES`, `agent/src/fileops.ts`), which bounds every
+      // base64 read it serves and is kept apart from the shared upload limit
+      // (`CLIP_MAX_BYTES`, `shared/api.ts`), never below it; `localIO` has no
+      // cap and never answers it. Everything else — a dropped
       // agent round trip, a whitelist refusal, an EACCES — is 502, matching
       // `GET /api/peers?of=`'s `registry-unmeasurable` rather than
       // manufacturing an absence out of a failure to look (D-114); this route

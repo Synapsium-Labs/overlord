@@ -4,8 +4,8 @@
 //   F1  a declared picture with NO usable extension whose bytes do not decode
 //       goes up as a document, as `photo.jfif` already does;
 //   F2  the retry of that fallback chip, over the limit, sends no request;
-//   F3  a re-encode no smaller than the original never replaces it, and
-//       "still … after shrinking" is said only of a re-encode that is smaller;
+//   F3  a re-encode no smaller than the original replaces it only over 2048 px,
+//       and "still … after shrinking" is said only of a re-encode that is smaller;
 //   and the refusal table's 12 MB is derived from the one limit.
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
@@ -162,7 +162,7 @@ describe('F2: the retry of an over-limit fallback chip sends nothing', () => {
   });
 });
 
-describe('F3: a re-encode no smaller than the original never replaces it', () => {
+describe('F3: a re-encode no smaller than the original replaces it only over 2048 px', () => {
   it('uploads the original, as it arrived, when its re-encode is larger and the original fits', async () => {
     decodable();
     const upload = vi.spyOn(api, 'upload').mockResolvedValue(CLIP);
@@ -203,12 +203,17 @@ describe('F3: a re-encode no smaller than the original never replaces it', () =>
 
   // Review 6013 F3: the original is kept only when it is within 2048 px (or a
   // small PNG) AND its re-encode is not smaller. The bitmap mock gives the
-  // ORIGINAL 4000 x 3000 and anything else (the re-encode) 2048 x 1536.
-  const decodableAs = (original: File): void => {
+  // ORIGINAL the size asked for (4000 x 3000 by default) and anything else (the
+  // re-encode) `after` (2048 x 1536 by default).
+  const decodableAs = (
+    original: File,
+    [w, h]: [number, number] = [4000, 3000],
+    [afterW, afterH]: [number, number] = [2048, 1536],
+  ): void => {
     vi.stubGlobal('createImageBitmap', vi.fn(async (src: Blob) => (
       src === original
-        ? { width: 4000, height: 3000, close: () => {} }
-        : { width: 2048, height: 1536, close: () => {} }
+        ? { width: w, height: h, close: () => {} }
+        : { width: afterW, height: afterH, close: () => {} }
     )));
   };
 
@@ -216,6 +221,33 @@ describe('F3: a re-encode no smaller than the original never replaces it', () =>
     const upload = vi.spyOn(api, 'upload').mockResolvedValue(CLIP);
     const original = new File([new Uint8Array(2 * MB)], 'shot.png', { type: 'image/png' });
     decodableAs(original);
+    const same = new Blob([new Uint8Array(2 * MB)], { type: 'image/png' });
+    render(<Harness files={[original]} downscale={async () => same} />);
+    fireEvent.click(screen.getByText('add'));
+    await waitFor(() => expect(screen.getByTestId('state-shot.png')).toHaveTextContent('staged'));
+    expect(upload).toHaveBeenCalledTimes(1);
+    const sent = upload.mock.calls[0]![1] as File;
+    expect(sent).not.toBe(original);
+    expect(sent.name).toBe('shot.png');
+    expect(sent.size).toBe(2 * MB);
+  });
+
+  it('a picture exactly 2048 px on its longest edge goes up as it arrived when its re-encode is not smaller', async () => {
+    const upload = vi.spyOn(api, 'upload').mockResolvedValue(CLIP);
+    const original = new File([new Uint8Array(2 * MB)], 'shot.png', { type: 'image/png' });
+    decodableAs(original, [2048, 1536]);
+    const same = new Blob([new Uint8Array(2 * MB)], { type: 'image/png' });
+    render(<Harness files={[original]} downscale={async () => same} />);
+    fireEvent.click(screen.getByText('add'));
+    await waitFor(() => expect(screen.getByTestId('state-shot.png')).toHaveTextContent('staged'));
+    expect(upload).toHaveBeenCalledTimes(1);
+    expect(upload.mock.calls[0]![1]).toBe(original);
+  });
+
+  it('a tall picture over 2048 px, its short edge within it, goes up as its re-encode when that is not smaller', async () => {
+    const upload = vi.spyOn(api, 'upload').mockResolvedValue(CLIP);
+    const original = new File([new Uint8Array(2 * MB)], 'shot.png', { type: 'image/png' });
+    decodableAs(original, [1536, 4000], [1152, 2048]);
     const same = new Blob([new Uint8Array(2 * MB)], { type: 'image/png' });
     render(<Harness files={[original]} downscale={async () => same} />);
     fireEvent.click(screen.getByText('add'));

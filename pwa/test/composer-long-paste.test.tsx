@@ -763,7 +763,9 @@ describe('the save hook on its own', () => {
 
   // The scenario review 4157 A2 narrowed, put back beside the failing one (review 6013 F4): an upload that SUCCEEDS
   // after the id changed. Nothing is in hand to keep, so only the id-change arm itself drops the answer: without it
-  // the save would answer the saved table, and a send would attach a file saved for another session.
+  // the save answers an empty table instead of null. The store records a saved path only while the id is unchanged,
+  // and the id effect empties the table, so a send would find the paste unsaved and attach nothing; what goes red
+  // here is the answer, which is no longer null.
   it('a session change in place while a save runs, then the upload succeeds: nothing is sent, the hold ends, no failure shows', async () => {
     let release!: (c: StagedClip) => void;
     const upload = vi.fn(() => new Promise<StagedClip>((r) => { release = r; }));
