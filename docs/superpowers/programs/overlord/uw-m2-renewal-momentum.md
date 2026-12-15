@@ -170,3 +170,13 @@ committed. All were killed.
   hold work. The other way was to keep D-9704's line for the coordinator and leave the probing edge without the wake;
   that would type a coordinator with no work a line, and drop one of plan M2-3's three edges. The two rows' names,
   `renewal-continue` and `renewal-continue-nudge`, are close; folding them is left to the coordinator.
+
+## The first PR run
+
+The first PR run, on the merge's head, was red in two server shards. Both were the wave's own misses, in files the wave's
+local runs had not included:
+- `idle-compact-nudge.test.ts` pins `readCompactionTail`'s exact shape, and M2-3 added `userEntries`. The measured idle
+  boundary has no user entry after it, so the pin now lists none.
+- `mail-routes.test.ts`'s kebab census read `'woken-elsewhere'`, quoted as a key of `moveScope.ts#MINT_START_KIND_MAP`,
+  as an undeclared code. It is a generation outcome, now admitted through L0's `isGenerationOutcome`. Another run holds
+  that file's claim; its holder approved the two hunks before the edit.
