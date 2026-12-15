@@ -11,6 +11,7 @@ import { localIO } from '../src/io.js';
 import { CLIP_MIME, clipServeHeaders } from '../src/clip.js';
 import { CLIP_IMAGE_EXTS } from '../../shared/api.js';
 import { mkTmp } from './tmpHelpers.js';
+import { parsedFile } from './scan/symbols.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const NAME = (ext: string) => `clip-20261215-010203-a1b2c3d4-notes.${ext}`;
@@ -104,16 +105,21 @@ describe('the store is private', () => {
 describe('the limits have one definition', () => {
   // `CLIP_MAX_BYTES` and `CLIP_MAX_PER_MESSAGE` live in `shared/api.ts`; the server's routes and the console's words
   // read them. A second spelled copy is the drift this pins against.
-  it('the server spells neither limit itself', () => {
-    const src = readFileSync(path.join(ROOT, 'server', 'src', 'server.ts'), 'utf8');
-    expect(src).not.toMatch(/\b12\s*\*\s*1024\s*\*\s*1024\b/);
-    expect(src).not.toMatch(/\b(?:MAX_UPLOAD_BYTES|MAX_ATTACHMENTS)\b/);
-    expect(src).toMatch(/\bCLIP_MAX_BYTES\b/);
-    expect(src).toMatch(/\bCLIP_MAX_PER_MESSAGE\b/);
+  // Keyed on the parse census (`scan/parse.ts`), never on a literal read of the file: `server.ts`'s literal source pins
+  // may only shrink (D-5854).
+  it('the server imports both limits from shared/api.ts and binds no value of its own', () => {
+    const parsed = parsedFile('server/src/server.ts');
+    const fromApi = parsed.imports.filter((e) => e.kind === 'import' && /\/shared\/api\.js$/.test(e.specifier))
+      .flatMap((e) => e.names);
+    expect(fromApi).toEqual(expect.arrayContaining(['CLIP_MAX_BYTES', 'CLIP_MAX_PER_MESSAGE']));
+    const ownLimit = (init: string): boolean => /^12\s*\*\s*1024\s*\*\s*1024$/.test(init.trim())
+      || /CLIP_MAX_(?:BYTES|PER_MESSAGE)/.test(init);
+    expect(parsed.bindings.filter((b) => ownLimit(b.init)).map((b) => `${b.name} = ${b.init}`)).toEqual([]);
   });
 
   it('the console\'s refusal words do not spell the size', () => {
-    const src = readFileSync(path.join(ROOT, 'pwa', 'src', 'lib', 'refusalWords.ts'), 'utf8');
+    const src = readFileSync(path.join(ROOT, 'pwa', 'src', 'lib', 'refusalWords.ts'), 'utf8')
+      .replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');   // code only: a comment may say the number
     expect(src).not.toMatch(/\b12 MB\b/);
   });
 });
