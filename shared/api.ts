@@ -10861,8 +10861,7 @@ export const BOX_SETTING_TABLE = {
   // Effortless install wave 2: the per-session pane scope's limits, which `ccd/ccd-cap-scopes` applies on its timer.
   CCRC_PANE_SCOPE_MEMORY_HIGH: { cls: 'value', family: 'session-slice', roles: ['fleet', 'both'], applies: 'run' },
   CCRC_PANE_SCOPE_MEMORY_MAX: { cls: 'value', family: 'session-slice', roles: ['fleet', 'both'], applies: 'run' },
-  CCRC_PANE_SCOPE_SWAP_MAX: { cls: 'value', family: 'session-slice', roles: ['fleet', 'both'], applies: 'run' },
-  CCRC_PANE_SCOPE_TASKS_MAX: { cls: 'value', family: 'session-slice', roles: ['fleet', 'both'], applies: 'run' },
+  CCRC_PANE_SCOPE_SWAP_MAX: { cls: 'value', family: 'session-slice', roles: ['fleet', 'both'], applies: 'run' }, CCRC_PANE_SCOPE_TASKS_MAX: { cls: 'value', family: 'session-slice', roles: ['fleet', 'both'], applies: 'run' }, // D-9701, joined: shared/api.ts is capped
   CCRC_TEST_SLICE_MEMORY_MAX: { cls: 'value', family: 'test-runs', roles: ['fleet', 'both'], applies: 'run' },
   CCRC_TEST_SLICE_SWAP_MAX: { cls: 'value', family: 'test-runs', roles: ['fleet', 'both'], applies: 'run' },
   CCRC_TEST_SLICE_CPU_WEIGHT: { cls: 'value', family: 'test-runs', roles: ['fleet', 'both'], applies: 'run' },
@@ -11009,9 +11008,8 @@ export const BOX_SETTING_REFUSAL_WORDS = [
   'on or off',
   'space-separated repository keys (<name>-<8 hex digits>)',
   'warn, critical or off',
-  'auto or off',
-  // D-9701: the pane scope's task cap (`_pane_tasks_says`, ccd/ccrc).
-  'a whole number of tasks from 64 to 65536',
+  // D-9701: the pane scope's task cap (`_pane_tasks_says`, ccd/ccrc), joined to the line above it because shared/api.ts is capped.
+  'auto or off', 'a whole number of tasks from 64 to 65536',
 ] as const;
 export type BoxSettingRefusalWord = typeof BOX_SETTING_REFUSAL_WORDS[number];
 
