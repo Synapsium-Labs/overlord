@@ -5739,8 +5739,9 @@ export const MIGRATIONS: readonly string[] = [
   // pin's history. `programs.flowId`/`flowVersion` stay the programme's FIRST pin, written once by its creator (entry 147);
   // each operator move appends one row here, and the current pin is the newest row's `toVersion`, else the first pin
   // (`server/src/flows/flowPinSql.ts#CURRENT_FLOW_VERSION_SQL`, its one spelling). Writer:
-  // `server/src/flows/flowsStore.ts#recordFlowMoveInTx` alone, an INSERT, never an UPDATE or a DELETE. A move stays within
-  // its flow and only goes forward, which the CHECK holds. ONE TABLE AND ONE INDEX: an older build opening a file at this
+  // `server/src/flows/flowsStore.ts#recordFlowMoveInTx` alone, an INSERT, never an UPDATE or a DELETE. A move only goes
+  // forward, which the CHECK holds; that it stays within its flow is that writer's re-check, not the DDL's.
+  // ONE TABLE AND ONE INDEX: an older build opening a file at this
   // `user_version` takes `db.ts` rule 3 and never names the table, so it reads a moved programme at its first pin until the
   // box rolls forward; nothing is lost. The slot is POSITIONAL (main may be ahead): it is the next slot after main's newest
   // when it lands; whoever lands later renumbers; RE-MEASURE before merge (it must print this entry's slot less one):
