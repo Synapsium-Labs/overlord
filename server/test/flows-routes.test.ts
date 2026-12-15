@@ -317,6 +317,21 @@ describe('the Flows doors', () => {
     await app.close();
   });
 
+  // Kit wave 17 Task 1: a later version of the pinned flow moves no programme; the read keeps naming the first pin.
+  it('the programmes read keeps a programme at version 1 after versions 2 and 3 are published', async () => {
+    const { app, coord } = await open();
+    const id = await create(app, { template: 'ccrc' });
+    await publish(app, id);
+    await app.inject({ method: 'PUT', url: '/api/flows/default', payload: { flowId: id } });
+    coord.openRun({ program: 'programme-a', title: 'wave 1', project: 'project-a', wave: 1, waveOf: 2, claimedBy: 'lane-a-project-a' });
+    expect((await publish(app, id)).statusCode).toBe(200);
+    expect((await publish(app, id)).statusCode).toBe(200);
+    expect((await read(app, id)).flow.latestVersion).toBe(3);
+    const res = await app.inject({ method: 'GET', url: `/api/flows/${id}/programmes` });
+    expect((res.json() as { programmes: FlowProgrammeRow[] }).programmes).toMatchObject([{ slug: 'programme-a', version: 1 }]);
+    await app.close();
+  });
+
   it('refuses the programmes read when the latest-outcome query fails, rather than omitting the outcome', async () => {
     const { app, coord } = await open();
     try {
