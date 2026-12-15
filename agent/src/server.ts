@@ -54,7 +54,9 @@ import { measureBackup, type BackupSeams } from './backup.js';
 import { captureTestbox, measureTestbox, realTestboxSeams, syncTestboxTools, type TestboxCaptureSeams, type TestboxOpSeams } from './testboxOp.js';
 import { isClaudeVersion } from '../../shared/claudeVersion.js';
 import { isDeliveryPart } from '../../shared/deliveryResult.js';
+import type { FleetRole } from '../../shared/fleetRoles.js';
 import { isFramesPart } from '../../shared/framesResult.js';
+import { isOwnListsRole } from '../../shared/ownListsResult.js';
 import { answerWitness, readHeldWitness } from './witness.js';
 import { parseWitnessTuple } from '../../shared/authorityWitness.js';
 import { createHistoryOp, realHistoryOpSeams, type HistoryOp, type HistoryOpSeams } from './historyOp.js';
@@ -808,7 +810,9 @@ async function handleReq(ws: WebSocket, req: AgentReq, ctx: ConnCtx, verbCache: 
     }
     case 'testbox-capture': {
       // Build capture runner §2.5. `validateReq` has already refused a build that fails `isClaudeVersion`; the build is
-      // used only inside the one `capture.submit` frame and reaches no spawn and no path. The only spawn is the fixed
+      // used only inside the one `capture.submit` frame and reaches no spawn and no path. The same holds for an own-lists
+      // request's `role` (own lists W1b: a closed word `validateReq` read through `isOwnListsRole`, used only in that
+      // frame, never in a spawn, path, argv or environment). The only spawn is the fixed
       // settings printer (agent/CLAUDE.md, the `testbox` ops' class). Nothing here consults the exec whitelist.
       //
       // No `await` before the busy decision: the gate is checked and taken in one synchronous stretch.
@@ -819,7 +823,7 @@ async function handleReq(ws: WebSocket, req: AgentReq, ctx: ConnCtx, verbCache: 
       ctx.testboxCaptureGate.spawning = true;
       let reply: Awaited<ReturnType<typeof captureTestbox>>;
       try {
-        reply = await captureTestbox(req.build, { ...realTestboxSeams(), ...ctx.testboxSeams }, ctx.cfg.home, req.recipe ?? 'build-trust', req.part);
+        reply = await captureTestbox(req.build, { ...realTestboxSeams(), ...ctx.testboxSeams }, ctx.cfg.home, req.recipe ?? 'build-trust', req.part, req.role);
       } finally {
         ctx.testboxCaptureGate.spawning = false;
       }
@@ -1123,15 +1127,25 @@ function validateReq(msg: Record<string, unknown>): AgentReq | ReqRefusal | Acco
       // The ONE build guard (`isClaudeVersion`, never a regex here). A missing or malformed build is a `ReqRefusal`
       // carrying `bad-build`; any other field is malformed (`null`, `bad-request`: an agent that predates the op).
       // `recipe` and `part` (Desktop polish wave 178; the capture owner's calls 1148 and 1159) are additive and travel
-      // together: absent, build trust; present, only `delivery` or `frames` (wave 187) with a part this side's recipe has;
-      // either one alone, or off its shape, is malformed.
-      if (Object.keys(msg).some((k) => k !== 't' && k !== 'id' && k !== 'op' && k !== 'build' && k !== 'recipe' && k !== 'part')) return null;
-      const hasRecipe = Object.prototype.hasOwnProperty.call(msg, 'recipe');
-      if (hasRecipe !== Object.prototype.hasOwnProperty.call(msg, 'part')) return null;
-      if (hasRecipe && !(msg.recipe === 'delivery' ? isDeliveryPart(msg.part) : msg.recipe === 'frames' && isFramesPart(msg.part))) return null;
+      // together: absent, build trust; present, `delivery` or `frames` (wave 187) with a part this side's recipe has, or
+      // `own-lists` (own lists W1b, spec 2026-12-14 section 4.3) with a `role` a surfaced fleet role names
+      // (`isOwnListsRole`, a closed vocabulary) and no `part`. `role` is the own-lists recipe's field and only its: with no
+      // recipe or beside another recipe it is malformed, as a `part` beside own-lists, or alone, is. Anything off its shape
+      // is malformed. The build and the role are used only inside the one `capture.submit` frame and reach no spawn, path,
+      // argv or environment.
+      if (Object.keys(msg).some((k) => k !== 't' && k !== 'id' && k !== 'op' && k !== 'build' && k !== 'recipe' && k !== 'part' && k !== 'role')) return null;
+      const has = (k: string): boolean => Object.prototype.hasOwnProperty.call(msg, k);
+      const hasRecipe = has('recipe');
+      if (!hasRecipe && (has('part') || has('role'))) return null;
+      if (hasRecipe) {
+        if (msg.recipe === 'own-lists') {
+          if (has('part') || !isOwnListsRole(msg.role)) return null;
+        } else if (has('role') || !(msg.recipe === 'delivery' ? isDeliveryPart(msg.part) : msg.recipe === 'frames' && isFramesPart(msg.part))) return null;
+      }
       if (!isClaudeVersion(msg.build)) return { refuse: 'bad-build', id };
       if (msg.recipe === 'delivery') return { t: 'req', id, op: 'testbox-capture', build: msg.build, recipe: 'delivery', part: msg.part as number } satisfies TestboxCaptureReq;
       if (msg.recipe === 'frames') return { t: 'req', id, op: 'testbox-capture', build: msg.build, recipe: 'frames', part: msg.part as number } satisfies TestboxCaptureReq;
+      if (msg.recipe === 'own-lists') return { t: 'req', id, op: 'testbox-capture', build: msg.build, recipe: 'own-lists', role: msg.role as FleetRole } satisfies TestboxCaptureReq;
       return { t: 'req', id, op: 'testbox-capture', build: msg.build } satisfies TestboxCaptureReq;
     }
     case 'token-sync': {

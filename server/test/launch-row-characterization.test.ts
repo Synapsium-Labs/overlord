@@ -47,8 +47,15 @@ describe('the launch row, characterized on main before the move (own lists W1a)'
     for (const role of FLEET_ROLE_NAMES) {
       expect(sha256(sharedRowText(role)), role).toBe(DIGESTS_AT_MAIN[role]);
       expect(launchDigestOf(role), role).toBe(sha256(sharedRowText(role)));
-      expect(sharedRow(role), role).toStrictEqual(launchRowOf(role));
+      // The hashed text is the row's own JSON and a newline, so the digest and the row cannot describe different bytes.
+      expect(sharedRowText(role), role).toBe(`${JSON.stringify(sharedRow(role))}\n`);
     }
+  });
+
+  it('the server file re-exports the shared composer, never a copy of it (review 6046 F3)', () => {
+    // Comparing the two rows' values would compare one binding with itself while the re-export stands, and would pass
+    // for a forked copy that still agrees today. Identity is what the move promised: one composer, two import paths.
+    expect(launchRowOf).toBe(sharedRow);
   });
 
   it('the committed file\'s rows still hash to the digests measured on main (ccd reads them; the move edits no row)', () => {

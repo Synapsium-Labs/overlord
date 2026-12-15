@@ -9,14 +9,16 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { FLEET_ROLE_NAMES } from '../../shared/fleetRoles.js';
 import { HOOK_EVENTS } from '../../shared/hook-events.js';
+import { compactInstructionsFor } from '../src/continuity/compaction.js';
 import { launchRowOf } from '../src/continuity/launchProfile.js';
 
 const FILE = path.resolve(__dirname, '../../ccd/lib/launch-profiles.json');
 
 /** The projection is `launchRowOf` (Overlord W1 sandbox Task 2): the one function the file, ccd's digest, the route field
  *  `profiledigest` and the sandbox check all call (Review Focus 4). A row with no surface is W1a's five keys: `env`,
- *  `settings`, `autoMemory`, `compactionSettings` (`compaction.settings` or `{}`) and `compactText` (the role's compaction
- *  instructions, `compactInstructionsFor`), and `longLived` (`FLEET_ROLES`'s column); `aboveHardCapPts` stays server-side. A surfaced row adds what ccd renders. */
+ *  `settings`, `autoMemory`, `compactionSettings` (`compaction.settings` or `{}`) and `compactText` (the role's
+ *  `compactInstructions` column, read by `shared/launchRow.ts#launchRowOf` directly; the case below pins
+ *  `compactInstructionsFor` equal to it), and `longLived` (`FLEET_ROLES`'s column); `aboveHardCapPts` stays server-side. A surfaced row adds what ccd renders. */
 const projection = (): unknown => Object.fromEntries([...FLEET_ROLE_NAMES].sort().map((r) => [r, launchRowOf(r)]));
 const expectedText = (): string => `${JSON.stringify(projection(), null, 2)}\n`;
 /** W1a's five keys, and `longLived` (Overlord W1 ccd arms, Task 4): the column ccd's hold-down and `/model` skip read. */
@@ -40,6 +42,11 @@ describe('ccd/lib/launch-profiles.json is the role table, projected (H1)', () =>
     }
     expect(JSON.parse(text)).toStrictEqual(projection());
     expect(text).toBe(expectedText());
+  });
+  it("compactInstructionsFor answers the committed file's compactText for every role (review 6046 F2)", () => {
+    // The row reads the column directly, so this is the one pin that ties the server's own reader to what ccd types.
+    const parsed = JSON.parse(fs.readFileSync(FILE, 'utf8')) as Record<string, { compactText?: unknown }>;
+    for (const role of FLEET_ROLE_NAMES) expect(parsed[role]!.compactText, role).toBe(compactInstructionsFor(role));
   });
   it('carries no role and no key the table lacks', () => {
     const parsed = JSON.parse(fs.readFileSync(FILE, 'utf8')) as Record<string, Record<string, unknown>>;

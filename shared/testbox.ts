@@ -13,8 +13,10 @@ import {
 } from './claudeBuildCapture.js';
 import { readBuildCaptureResult } from './claudeBuildTrust.js';
 import { isDeliveryPart, readDeliveryCaptureResult } from './deliveryResult.js';
+import type { FleetRole } from './fleetRoles.js';
 import { isFramesPart, readFramesCaptureResult } from './framesResult.js';
 import { isClaudeVersion } from './claudeVersion.js';
+import { isOwnListsRole, readOwnListsCaptureResult } from './ownListsResult.js';
 import { utf8Bytes } from './utf8.js';
 
 /** The test service's protocol version (spec §2.4's protocol row compares it with the wrapper's). */
@@ -624,13 +626,19 @@ const build = (v: unknown, at: string): string => (isClaudeVersion(v) ? v : refu
 const names = (o: Obj, k: string): boolean => typeof o === 'object' && o !== null && Object.prototype.hasOwnProperty.call(o, k);
 
 /** A submission with no `recipe` is build trust; with one, it must be `delivery` or `frames` and carry its `part`, a part
- *  of THAT recipe on this side (Desktop polish waves 178 and 187; the capture owner's calls 1148 and 1558). A `part`
- *  without the recipe is an unnamed field. */
+ *  of THAT recipe on this side (Desktop polish waves 178 and 187; the capture owner's calls 1148 and 1558), or `own-lists`
+ *  and carry its `role`, a role with a launch surface, and no `part` (own lists W1b, spec 2026-12-14 section 4.3). A `part`
+ *  without the recipe or beside `own-lists`, and a `role` without the recipe or beside another recipe, is an unnamed field. */
 function readCaptureSubmit(o: Obj): CaptureSubmit {
   const withRecipe = names(o, 'recipe');
-  const f = exact(o, 'capture.submit', withRecipe ? ['t', 'captureId', 'build', 'recipe', 'part'] : ['t', 'captureId', 'build']);
+  const own = withRecipe && o['recipe'] === 'own-lists';
+  const f = exact(o, 'capture.submit', !withRecipe ? ['t', 'captureId', 'build'] : own ? ['t', 'captureId', 'build', 'recipe', 'role'] : ['t', 'captureId', 'build', 'recipe', 'part']);
   const base = { t: 'capture.submit' as const, captureId: runId(f.captureId, 'captureId'), build: build(f.build, 'build') };
   if (!withRecipe) return base;
+  if (own) {
+    if (!isOwnListsRole(f.role)) refuse('role', 'not a surfaced role');
+    return { ...base, recipe: 'own-lists', role: f.role as FleetRole };
+  }
   if (f.recipe === 'frames') {
     if (!isFramesPart(f.part)) refuse('part', 'not a part of the frames recipe');
     return { ...base, recipe: 'frames', part: f.part as number };
@@ -649,8 +657,11 @@ function readCaptureAnswer(o: Obj): CaptureAnswer {
   // A frames capture's frames carry `frames` (Desktop polish wave 187), read by its one reader; a frame never names both.
   const withFrames = names(o, 'frames');
   if (withDelivery && withFrames) refuse('frames', 'beside delivery: a capture runs one recipe');
+  // An own-lists capture's frames carry `ownLists` (own lists W1b), read by its one reader; a frame never names two.
+  const withOwnLists = names(o, 'ownLists');
+  if (withOwnLists && (withDelivery || withFrames)) refuse('ownLists', `beside ${withDelivery ? 'delivery' : 'frames'}: a capture runs one recipe`);
   const keys = ['t', 'captureId', 'build', 'state', 'refusal', 'detail', 'position', 'result'];
-  const f = exact(o, 'capture.state', withDelivery ? [...keys, 'delivery'] : withFrames ? [...keys, 'frames'] : keys);
+  const f = exact(o, 'capture.state', withDelivery ? [...keys, 'delivery'] : withFrames ? [...keys, 'frames'] : withOwnLists ? [...keys, 'ownLists'] : keys);
   const b = build(f.build, 'build');
   const state = word(CAPTURE_STATE_WORD_MAP, f.state, 'state');
   const refusal = f.refusal === null ? null : word(CAPTURE_REFUSAL_MAP, f.refusal, 'refusal');
@@ -671,6 +682,16 @@ function readCaptureAnswer(o: Obj): CaptureAnswer {
     if (state !== 'ended' && frames !== null) refuse('frames', `present on a ${state} capture`);
     if (frames !== null && f.detail !== null) refuse('detail', 'present beside a frames result');
     return { ...answer, frames };
+  }
+  if (withOwnLists) {
+    // As for frames: the result is read for the role it carries; the agent's op holds that role to the one it submitted.
+    const orole = typeof f.ownLists === 'object' && f.ownLists !== null ? (f.ownLists as Obj)['role'] : undefined;
+    const ownLists = f.ownLists === null ? null
+      : ((isOwnListsRole(orole) ? readOwnListsCaptureResult(f.ownLists, b, orole) : null) ?? refuse('ownLists', 'not an own-lists result for this build'));
+    if (result !== null) refuse('result', 'present on an own-lists capture');
+    if (state !== 'ended' && ownLists !== null) refuse('ownLists', `present on a ${state} capture`);
+    if (ownLists !== null && f.detail !== null) refuse('detail', 'present beside an own-lists result');
+    return { ...answer, ownLists };
   }
   if (!withDelivery) return answer;
   // The frame names no submission, so the result is read for the part it carries; the agent's op holds that part to the

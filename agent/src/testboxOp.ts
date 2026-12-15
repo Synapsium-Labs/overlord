@@ -36,6 +36,7 @@ import {
 } from '../../shared/agent-protocol.js';
 import { isReleaseTag } from '../../shared/api.js';
 import type { CaptureRecipe } from '../../shared/claudeBuildCapture.js';
+import type { FleetRole } from '../../shared/fleetRoles.js';
 import { parseBuildInfo } from '../../shared/buildinfo.js';
 import { readTestboxFrame, TESTBOX_TOOLS, type StatusAnswer, type TestboxTool, type ToolsSync } from '../../shared/testbox.js';
 import { absPath, durationMs, parseKnobLines, type KnobLine } from './testbox/config.js';
@@ -274,15 +275,16 @@ export interface TestboxCaptureSeams {
   readonly deadlineMs?: number;
 }
 
-/** The field a recipe's reply carries as null when there is no result: `delivery` or `frames`, none for build trust. */
-const recipeNull = (recipe: CaptureRecipe): { delivery: null } | { frames: null } | Record<string, never> =>
-  (recipe === 'delivery' ? { delivery: null } : recipe === 'frames' ? { frames: null } : {});
+/** The field a recipe's reply carries as null when there is no result: `delivery`, `frames` or `ownLists`, none for build
+ *  trust. */
+const recipeNull = (recipe: CaptureRecipe): { delivery: null } | { frames: null } | { ownLists: null } | Record<string, never> =>
+  (recipe === 'delivery' ? { delivery: null } : recipe === 'frames' ? { frames: null } : recipe === 'own-lists' ? { ownLists: null } : {});
 
 const freshCaptureId = (): string => randomBytes(16).toString('hex');
 
 /** One connection for a capture: the hello, the status answer, one `capture.submit`, then that capture's states until
  *  `refused` or `ended`. Frames of another type or for another capture id are not this call's and are ignored. */
-function callBoxCapture(t: BoxTarget, build: string, captureId: string, deadlineMs: number, recipe: CaptureRecipe = 'build-trust', part?: number): Promise<TestboxCaptureReply> {
+function callBoxCapture(t: BoxTarget, build: string, captureId: string, deadlineMs: number, recipe: CaptureRecipe = 'build-trust', part?: number, role?: FleetRole): Promise<TestboxCaptureReply> {
   return new Promise((resolve) => {
     let done = false;
     let submitted = false;
@@ -295,10 +297,12 @@ function callBoxCapture(t: BoxTarget, build: string, captureId: string, deadline
       try { ws.close(); } catch { /* closed */ }
       // A delivery request's reply always carries `delivery` (Desktop polish wave 178); a build-trust reply never does.
       // A frames request's reply always carries `frames` the same way (wave 187), and never `delivery`.
-      const delivery = recipe === 'delivery' ? { delivery: rest.delivery ?? null } : recipe === 'frames' ? { frames: rest.frames ?? null } : {};
-      const reply: TestboxCaptureReply = { outcome, refusal: rest.refusal ?? null, result: rest.result ?? null, detail: rest.detail ?? null, ...delivery };
+      // An own-lists request's reply always carries `ownLists` the same way (own lists W1b), and never the others.
+      const recipeField = recipe === 'delivery' ? { delivery: rest.delivery ?? null } : recipe === 'frames' ? { frames: rest.frames ?? null }
+        : recipe === 'own-lists' ? { ownLists: rest.ownLists ?? null } : {};
+      const reply: TestboxCaptureReply = { outcome, refusal: rest.refusal ?? null, result: rest.result ?? null, detail: rest.detail ?? null, ...recipeField };
       // The server's reader is the judge of a reply: one it would refuse is an unanswered capture, never sent on.
-      if (readTestboxCaptureReply(reply, build, recipe, part) === null) {
+      if (readTestboxCaptureReply(reply, build, recipe, part, role) === null) {
         resolve({ outcome: submitted ? 'unanswered' : 'bad-answer', refusal: null, result: null, detail: 'the reply was off its shape', ...recipeNull(recipe) });
         return;
       }
@@ -321,7 +325,8 @@ function callBoxCapture(t: BoxTarget, build: string, captureId: string, deadline
         submitted = true;
         clearTimeout(timer);
         timer = setTimeout(() => finish('unanswered', { detail: `no verdict within ${deadlineMs} ms` }), deadlineMs);
-        ws.send(JSON.stringify(recipe === 'delivery' || recipe === 'frames' ? { t: 'capture.submit', captureId, build, recipe, part } : { t: 'capture.submit', captureId, build }));
+        ws.send(JSON.stringify(recipe === 'delivery' || recipe === 'frames' ? { t: 'capture.submit', captureId, build, recipe, part }
+          : recipe === 'own-lists' ? { t: 'capture.submit', captureId, build, recipe, role } : { t: 'capture.submit', captureId, build }));
         return;
       }
       // Whether a frame is this capture's is read off its own fields, so a frame the reader refuses is still told apart.
@@ -336,7 +341,9 @@ function callBoxCapture(t: BoxTarget, build: string, captureId: string, deadline
       // A state frame has its submission's shape (the capture owner's call 1135): a delivery capture's frames carry
       // `delivery`, a build-trust capture's never do; either one off it is no answer to trust.
       // The same for a frames capture's `frames`, and a frame carrying the other recipe's field is off shape (wave 187).
-      if ((recipe === 'delivery') !== Object.prototype.hasOwnProperty.call(f, 'delivery') || (recipe === 'frames') !== Object.prototype.hasOwnProperty.call(f, 'frames')) {
+      // An own-lists capture's frames carry `ownLists` and no other recipe's field (own lists W1b).
+      if ((recipe === 'delivery') !== Object.prototype.hasOwnProperty.call(f, 'delivery') || (recipe === 'frames') !== Object.prototype.hasOwnProperty.call(f, 'frames')
+        || (recipe === 'own-lists') !== Object.prototype.hasOwnProperty.call(f, 'ownLists')) {
         finish('unanswered', { detail: `a state frame off its ${recipe} submission's shape` });
         return;
       }
@@ -350,8 +357,18 @@ function callBoxCapture(t: BoxTarget, build: string, captureId: string, deadline
         finish('unanswered', { detail: `a result for part ${f.frames.part}, not the part ${String(part)} submitted` });
         return;
       }
+      // The frame's reader reads an own-lists result for the role it carries; this check alone binds it to the role submitted.
+      if (recipe === 'own-lists' && f.ownLists !== undefined && f.ownLists !== null && f.ownLists.role !== role) {
+        finish('unanswered', { detail: `a result for role ${f.ownLists.role}, not the role ${String(role)} submitted` });
+        return;
+      }
       if (f.state === 'refused') finish('refused', { refusal: f.refusal, detail: f.detail });
-      else if (f.state === 'ended') finish('answered', { result: f.result, detail: f.detail, ...(recipe === 'delivery' ? { delivery: f.delivery ?? null } : recipe === 'frames' ? { frames: f.frames ?? null } : {}) });
+      else if (f.state === 'ended') {
+        finish('answered', {
+          result: f.result, detail: f.detail,
+          ...(recipe === 'delivery' ? { delivery: f.delivery ?? null } : recipe === 'frames' ? { frames: f.frames ?? null } : recipe === 'own-lists' ? { ownLists: f.ownLists ?? null } : {}),
+        });
+      }
     });
     ws.addEventListener('close', (e) => {
       if (!submitted) {
@@ -370,12 +387,12 @@ function callBoxCapture(t: BoxTarget, build: string, captureId: string, deadline
 /** The `testbox-capture` op: one `capture.submit` for `build` on the box named by the fleet host's settings, and the
  *  capture's verdict, refusal or silence. Spawns only the settings printer; reads only the token file. Never throws. */
 export async function captureTestbox(
-  build: string, seams: TestboxOpSeams & TestboxCaptureSeams, home: string = os.homedir(), recipe: CaptureRecipe = 'build-trust', part?: number,
+  build: string, seams: TestboxOpSeams & TestboxCaptureSeams, home: string = os.homedir(), recipe: CaptureRecipe = 'build-trust', part?: number, role?: FleetRole,
 ): Promise<TestboxCaptureReply> {
   const knobs = await readKnobs(home, seams.agentPath, seams);
   const target = boxTarget(home, knobs);
   if (!('url' in target)) {
     return { outcome: target.failure, refusal: null, result: null, detail: target.detail, ...recipeNull(recipe) };
   }
-  return callBoxCapture(target, build, (seams.randomId ?? freshCaptureId)(), seams.deadlineMs ?? TESTBOX_CAPTURE_DEADLINE_MS, recipe, part);
+  return callBoxCapture(target, build, (seams.randomId ?? freshCaptureId)(), seams.deadlineMs ?? TESTBOX_CAPTURE_DEADLINE_MS, recipe, part, role);
 }
