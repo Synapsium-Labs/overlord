@@ -3,7 +3,9 @@
 // this repository is public.
 import { describe, it, expect } from 'vitest';
 import {
-  SETTINGS_DOC_MAX_CHARS, SETTINGS_DOC_MAX_DEPTH, changesOf, checkDocumentText, liveValueAt, resolveChange, type SettingsDocument,
+  SETTINGS_DOC_MAX_CHARS, SETTINGS_DOC_MAX_DEPTH, SETTINGS_DOC_MAX_KEY_CHARS, SETTINGS_DOC_MAX_KEYS, SETTINGS_DOC_MAX_PATH_CHARS,
+  SETTINGS_DOC_MAX_PATH_SEGMENTS, SETTINGS_DOC_MAX_PROBLEMS, changesOf, checkDocumentText, liveValueAt, resolveChange,
+  type SettingsDocument,
 } from '../../shared/settingsDoc.js';
 import { entryFor } from '../../shared/settingsCatalogue.js';
 import { SWITCHES } from '../../shared/switches.js';
@@ -420,5 +422,106 @@ describe('S2 must-closes on the paste check (review 5961)', () => {
     expect(changesOf(doc, paste)).toEqual([{ path: 'accounts.a.b.pool', from: 'pool-a', to: 'pool-b' }]);
     expect(liveValueAt(doc, 'accounts.a.b.pool')).toBe('pool-a');
     expect(liveValueAt(doc, 'accounts.a.c.pool')).toBeUndefined();
+  });
+});
+
+describe('S2 fix round 1 on the paste check (review 5989)', () => {
+  const MARK = { unreadable: true };
+  const JWT = `eyJ${'fixtureA0'}.eyJ${'fixtureB1'}.${'fixtureC2'}`;
+  /** The problem words and the `more` count of a refused text, or 'ok'. */
+  const answer = (r: ReturnType<typeof checkDocumentText>): unknown => (r.ok ? 'ok' : { words: r.problems.map((p) => [p.path, p.word]), more: r.more });
+  /** The check's answer and how long it took, in ms. */
+  const timed = (t: string): { r: ReturnType<typeof checkDocumentText>; ms: number } => {
+    const started = performance.now();
+    const r = checkDocumentText(t);
+    return { r, ms: performance.now() - started };
+  };
+
+  // F1: the export's own marks pass where the live document holds them; a mark anywhere else is still refused.
+  it('F1: a mark at a key whose live value is the same mark is accepted, at a leaf, under secrets and at a collection', () => {
+    const doc = live();
+    (doc.fleet as Record<string, unknown>)['approvalsOnSingleBox'] = MARK;
+    doc.secrets = { consolePassphrase: MARK };
+    doc.projects = MARK;
+    expect(answer(checkDocumentText(text(doc), doc))).toBe('ok');
+    expect(changesOf(doc, { ...doc })).toEqual([]);
+  });
+  it('F1: a mark pasted at a key whose live value is readable is still refused bad-value', () => {
+    const doc = live();
+    const paste = { ...doc, overlord: { ...(doc.overlord as Record<string, unknown>), rung: MARK } };
+    expect(answer(checkDocumentText(text(paste), doc))).toEqual({ words: [['overlord.rung', 'bad-value']], more: undefined });
+    expect(answer(checkDocumentText(text({ ...doc, projects: MARK }), doc))).toEqual({ words: [['projects', 'bad-value']], more: undefined });
+    // Without a live document every mark is refused, as before.
+    expect(answer(checkDocumentText(text({ version: 1, revision: 'c41f9a07', secrets: { consolePassphrase: MARK } }))))
+      .toEqual({ words: [['secrets.consolePassphrase', 'bad-value']], more: undefined });
+  });
+
+  // F3: each width cap, and the reviewer's two shapes at the size cap, answered in under 2 s (they cost 77 s and about 8
+  // minutes before). The bound is loose on purpose, so a loaded box does not flake it.
+  it('F3: a key longer than the key cap is refused too-large, naming the object that holds it; one at the cap is read', () => {
+    const over = 'k'.repeat(SETTINGS_DOC_MAX_KEY_CHARS + 1);
+    expect(answer(checkDocumentText(text({ version: 1, revision: 'c41f9a07', accounts: { [over]: { pool: 'pool-a' } } }))))
+      .toEqual({ words: [['accounts', 'too-large']], more: undefined });
+    const at = 'k'.repeat(SETTINGS_DOC_MAX_KEY_CHARS);
+    expect(answer(checkDocumentText(text({ version: 1, revision: 'c41f9a07', accounts: { [at]: { pool: 'pool-a' } } })))).toBe('ok');
+  });
+  it('F3: more keys than the key cap, an array\'s elements counted, is refused too-large', () => {
+    const many = Object.fromEntries(Array.from({ length: SETTINGS_DOC_MAX_KEYS }, (_, n) => [`p${n}`, { pool: null }]));
+    expect(answer(checkDocumentText(text({ version: 1, revision: 'c41f9a07', projects: many }))))
+      .toEqual({ words: [['projects', 'too-large']], more: undefined });
+    const list = Array.from({ length: SETTINGS_DOC_MAX_KEYS }, () => 'pool-a');
+    expect(answer(checkDocumentText(text({ version: 1, revision: 'c41f9a07', projects: { 'project-a': { pool: list } } }))))
+      .toEqual({ words: [['projects.project-a.pool', 'too-large']], more: undefined });
+  });
+  it('F3: a changes path past the segment cap or the character cap is refused too-large at its element', () => {
+    const segs = Array.from({ length: SETTINGS_DOC_MAX_PATH_SEGMENTS + 1 }, () => 'a').join('.');
+    const chars = `accounts.${'a'.repeat(SETTINGS_DOC_MAX_PATH_CHARS)}.pool`;
+    for (const p of [segs, chars]) {
+      expect(answer(checkDocumentText(text({ version: 1, changes: [{ path: 'overlord.rung', from: null, to: 'chat' }, { path: p, from: null, to: 1 }] }))))
+        .toEqual({ words: [['changes.1', 'too-large']], more: undefined });
+    }
+  });
+  it('F3: one long key with many children, at the size cap, is answered in under 2 s', () => {
+    // The reviewer's shape, `{accounts:{[long key]:{k0:0,…}}}`, grown to the size cap: a 55 000-character key and 18 000
+    // children, written without indentation.
+    const children = Object.fromEntries(Array.from({ length: 18_000 }, (_, n) => [`k${n}`, 0]));
+    const t = JSON.stringify({ version: 1, revision: 'abcdef12', accounts: { ['a'.repeat(55_000)]: children } });
+    expect(t.length).toBeGreaterThan(SETTINGS_DOC_MAX_CHARS * 0.9);
+    expect(t.length).toBeLessThanOrEqual(SETTINGS_DOC_MAX_CHARS);
+    const { r, ms } = timed(t);
+    expect(answer(r)).toEqual({ words: [['accounts', 'too-large']], more: undefined });
+    expect(ms).toBeLessThan(2000);
+  });
+  it('F3: the widest shape the caps admit (a key at the key cap with children up to the key cap) is answered in under 2 s, naming 100 problems and counting the rest', () => {
+    const n = SETTINGS_DOC_MAX_KEYS - 4;   // version, revision, accounts and the long key take the other four
+    const children = Object.fromEntries(Array.from({ length: n }, (_, k) => [`k${k}`, 0]));
+    const { r, ms } = timed(text({ version: 1, revision: 'abcdef12', accounts: { ['a'.repeat(SETTINGS_DOC_MAX_KEY_CHARS)]: children } }));
+    expect(ms).toBeLessThan(2000);
+    expect(r.ok).toBe(false);
+    if (r.ok) return;
+    expect(r.problems).toHaveLength(SETTINGS_DOC_MAX_PROBLEMS);
+    expect(new Set(r.problems.map((p) => p.word))).toEqual(new Set(['unknown-key']));
+    expect(r.more).toBe(n - SETTINGS_DOC_MAX_PROBLEMS);
+  });
+  it('F3: a JWT path with many ".a" segments, at the size cap, is answered in under 2 s; one within the caps is secret-shape', () => {
+    const tail = '.a'.repeat(Math.floor((SETTINGS_DOC_MAX_CHARS - 200) / 2));
+    const { r, ms } = timed(JSON.stringify({ version: 1, changes: [{ path: `${JWT}${tail}`, from: null, to: 1 }] }));
+    expect(answer(r)).toEqual({ words: [['changes.0', 'too-large']], more: undefined });
+    expect(ms).toBeLessThan(2000);
+    const within = timed(JSON.stringify({ version: 1, changes: [{ path: `${JWT}${'.a'.repeat(SETTINGS_DOC_MAX_PATH_SEGMENTS - 4)}`, from: null, to: 1 }] }));
+    expect(within.ms).toBeLessThan(2000);
+    expect(within.r.ok).toBe(false);
+    if (within.r.ok) return;
+    expect(within.r.problems.map((p) => p.word)).toEqual(['secret-shape']);
+    expect(JSON.stringify(within.r)).not.toContain('fixtureB1');
+  });
+
+  // A8: a key repeated in one object is placed at the copy `JSON.parse` keeps, its last.
+  it('A8: a problem in the second copy of a repeated key is placed at the second copy', () => {
+    const t = '{\n  "version": 1,\n  "revision": "c41f9a07",\n  "overlord": {\n    "rung": "advise",\n    "rung": "not-a-rung"\n  }\n}';
+    const r = checkDocumentText(t);
+    expect(r.ok).toBe(false);
+    if (r.ok) return;
+    expect(r.problems).toEqual([{ path: 'overlord.rung', word: 'bad-value', at: { line: 6, column: 5 } }]);
   });
 });

@@ -2,10 +2,10 @@
 // with S1's carried must-closes F13, F16 and F17 (review 5961). Neutral names only: this repository is public.
 import { describe, it, expect } from 'vitest';
 import { SECRET_MASK } from '../../shared/api.js';
-import { entryFor } from '../../shared/settingsCatalogue.js';
+import { UNREADABLE, entryFor } from '../../shared/settingsCatalogue.js';
 import { SWITCHES } from '../../shared/switches.js';
 import {
-  changesOf, resolveChange, type Change, type SettingsChanges, type SettingsDocument, type SettingsPaste,
+  changesOf, checkDocumentText, resolveChange, type Change, type SettingsChanges, type SettingsDocument, type SettingsPaste,
 } from '../../shared/settingsDoc.js';
 import type { DecisionRowId, DecisionRowSide } from '../../shared/decisionModel.js';
 import type { AuthorityView } from '../src/coord/overlordAuthority.js';
@@ -98,9 +98,12 @@ describe('planSettings: lines', () => {
   it('a null or "auto" at an auto box key resolves to clear and plans one line, with no box read', () => {
     const live = withLeaf(liveDoc(), ['boxes', 'node-2', 'sessionSliceMemoryMax'], '16G');
     for (const to of [null, 'auto']) {
-      const l = onlyLine(input(changes({ path: box, from: '16G', to }), { live }));
-      expect(l.to).toEqual({ clear: true });
+      const i = input(changes({ path: box, from: '16G', to }), { live });
+      expect(i.changes[0]!.to).toEqual({ clear: true });
+      const l = onlyLine(i);
       expect(l.verdict).toBe('do-it-there');
+      // A line Apply does not write carries no value (review 5989's F2).
+      expect(Object.hasOwn(l, 'to') || Object.hasOwn(l, 'from')).toBe(false);
     }
   });
   it('a value the owner check refuses gives refused with the owner\'s words', () => {
@@ -181,7 +184,8 @@ describe('planSettings: what the plan echoes (S1 F16, F17)', () => {
     expect(p.lines).toHaveLength(1);
     expect(p.lines[0]!.verdict).toBe('do-it-there');
     expect(JSON.stringify(p)).not.toContain('pasted-text-here');
-    expect(p.lines[0]!.to).toEqual({ value: { doItThere: entryFor('integrations.testBox')!.place } });
+    expect(Object.hasOwn(p.lines[0]!, 'to') || Object.hasOwn(p.lines[0]!, 'from')).toBe(false);
+    expect(p.lines[0]!.place).toBe(entryFor('integrations.testBox')!.place);
   });
   it('a masked value equal to the masked live value is no change; any other masked value is bad-value (F17)', () => {
     const path = 'boxes.node-1.publicName';
@@ -193,6 +197,55 @@ describe('planSettings: what the plan echoes (S1 F16, F17)', () => {
     expect([refused.verdict, refused.why?.split(':')[0]]).toEqual(['refused', 'bad-value']);
     const other = onlyLine(input(changes({ path, from: 'console.example.org', to: `x${SECRET_MASK}` }), { live, maskedLive, written: [path] }));
     expect(other.verdict).toBe('refused');
+  });
+});
+
+describe('planSettings: a typed from never comes back (review 5989 F2)', () => {
+  // The reviewer's case: a passphrase the shape masker does not count, typed into three changes lines' `from`.
+  const PASS = 'correct horse battery staple ridge';
+  const ROLL = 'retiring.automation.rollIdle';
+  it('the check refuses a secret\'s from that is not the status shape secret-value, and names no part of it', () => {
+    const live = liveDoc();
+    const checked = checkDocumentText(JSON.stringify({ version: 1, changes: [
+      { path: 'secrets.consolePassphrase', from: PASS, to: { set: true } },
+      { path: 'integrations.testBox', from: PASS, to: { note: 'x' } },
+      { path: 'secrets.dnsSecret', from: PASS, to: { set: false } },
+    ] }), live);
+    expect(checked.ok).toBe(false);
+    expect(!checked.ok && checked.problems.map((p) => [p.path, p.word]))
+      .toEqual([['secrets.consolePassphrase', 'secret-value'], ['secrets.dnsSecret', 'secret-value']]);
+    expect(JSON.stringify(checked)).not.toContain('horse');
+  });
+  it('a do-it-there and a moved line the check passes carry no from and no to, so the plan holds no part of it', () => {
+    const live = liveDoc();
+    const checked = checkDocumentText(JSON.stringify({ version: 1, changes: [
+      { path: 'integrations.testBox', from: PASS, to: { note: 'x' } },
+      { path: ROLL, from: PASS, to: 'off' },
+    ] }), live);
+    if (!checked.ok || !('changes' in checked)) throw new Error('the check refused the body');
+    const p = planSettings(input(checked.changes, { live, written: [ROLL] }));
+    expect(p.lines.map((l) => [l.path, l.verdict])).toEqual([['integrations.testBox', 'do-it-there'], [ROLL, 'moved']]);
+    expect(JSON.stringify(p)).not.toContain('horse');
+    for (const l of p.lines) expect(Object.hasOwn(l, 'from') || Object.hasOwn(l, 'to')).toBe(false);
+  });
+  it('a line Apply writes still carries its from and to', () => {
+    const l = onlyLine(input(changes({ path: ROLL, from: null, to: 'off' }), { written: [ROLL] }));
+    expect([l.verdict, l.from, l.to]).toEqual(['applies', null, { value: 'off' }]);
+  });
+});
+
+describe('planSettings: an unreadable live value is unmeasured (review 5989 F4)', () => {
+  const ROLL = 'retiring.automation.rollIdle';
+  const live = (): SettingsDocument => withLeaf(liveDoc(), ['retiring', 'automation', 'rollIdle'], UNREADABLE);
+  it('a changes body\'s line plans refused unmeasured, never moved', () => {
+    const l = onlyLine(input(changes({ path: ROLL, from: null, to: 'off' }), { live: live(), written: [ROLL] }));
+    expect([l.verdict, l.why]).toEqual(['refused', 'unmeasured: the live value could not be read']);
+  });
+  it('a paste\'s line plans refused unmeasured, never applies', () => {
+    const doc = live();
+    const paste: SettingsPaste = { version: 1, revision: doc.revision, retiring: { automation: { rollIdle: 'off' } } };
+    const l = onlyLine(input(paste, { live: doc, written: [ROLL] }));
+    expect([l.verdict, l.why]).toEqual(['refused', 'unmeasured: the live value could not be read']);
   });
 });
 

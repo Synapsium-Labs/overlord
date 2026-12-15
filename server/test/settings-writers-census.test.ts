@@ -4,6 +4,7 @@
 import { describe, expect, it } from 'vitest';
 import { SETTINGS_CATALOGUE } from '../../shared/settingsCatalogue.js';
 import { registerSettingWriters, type SettingWriter } from '../src/settings/ports.js';
+import { parseSource } from './scan/parse.js';
 import { callsIn, symbolOf } from './scan/symbols.js';
 
 const W: SettingWriter = {
@@ -40,5 +41,52 @@ describe('the composition root adds writers only through registerSettingWriters'
     expect(calls.filter((c) => c.startsWith('settingWriters.'))).toEqual([]);
     expect(calls).toContain('registerSettingWriters');
     expect(calls).toContain('rollIdleWriters');
+  });
+  it('Apply is handed the one map registerSettingWriters fills, never an inline or second map', () => {
+    expect(writersTableFaults(symbolOf('server/src/server.ts', 'buildServer').text)).toEqual([]);
+  });
+});
+
+/** The faults in how a source hands Apply its writer table: the `writers:` value of `registerSettingsApplyRoutes` must be
+ *  a name that `registerSettingWriters` fills and that is bound once, by one `new Map`; no other map of writers
+ *  (a `new Map` typed `SettingWriter`, or a `new Map` inside the Apply call) may exist. Text-level, because `new` is not a call to the scanner. */
+function writersTableFaults(text: string): string[] {
+  const faults: string[] = [];
+  const calls = parseSource(text, 'census-source.ts').calls;
+  const apply = calls.filter((c) => c.callee === 'registerSettingsApplyRoutes');
+  const fills = calls.filter((c) => c.callee === 'registerSettingWriters').map((c) => (c.args[0]?.text ?? '').trim());
+  if (apply.length !== 1) return [`expected one registerSettingsApplyRoutes call, found ${apply.length}`];
+  const given = /\bwriters\s*:\s*([^,}]+)/.exec(apply[0]!.args.map((a) => a.text).join(','))?.[1]?.trim() ?? null;
+  if (given === null) return ['the Apply call has no `writers:` value'];
+  if (!/^[A-Za-z_$][\w$]*$/.test(given)) faults.push(`writers: is \`${given}\`, not the registered table's name`);
+  else {
+    if (fills.length === 0 || fills.some((f) => f !== given)) faults.push(`registerSettingWriters fills ${JSON.stringify(fills)}, not \`${given}\``);
+    const binds = text.match(new RegExp(`\\b(?:const|let|var)\\s+${given}\\b[^=;]*=\\s*new\\s+Map\\b`, 'g')) ?? [];
+    if (binds.length !== 1) faults.push(`\`${given}\` is bound by ${binds.length} new Map expressions, not one`);
+  }
+  if ((text.match(/new\s+Map\s*<[^>]*SettingWriter/g) ?? []).length > 1) faults.push('a second new Map of SettingWriter');
+  if (/\bnew\s+Map\b/.test(apply[0]!.args.map((a) => a.text).join(','))) faults.push('a new Map inside the Apply call');
+  return faults;
+}
+
+describe('the writers-table census catches the shapes it exists for (control)', () => {
+  const good = `function buildServer() {
+    const settingWriters = new Map<string, SettingWriter>();
+    registerSettingWriters(settingWriters, rollIdleWriters({}));
+    registerSettingsApplyRoutes(app, { read, writers: settingWriters, gate });
+  }`;
+  it('passes the one-table shape', () => { expect(writersTableFaults(good)).toEqual([]); });
+  it('reports a map built inline in the Apply call', () => {
+    const bad = good.replace('writers: settingWriters', 'writers: new Map([["a", w]])');
+    expect(writersTableFaults(bad).length).toBeGreaterThan(0);
+  });
+  it('reports a second map of writers filled by hand and handed to Apply', () => {
+    const bad = good.replace('const settingWriters', 'const other = new Map<string, SettingWriter>(); other.set("a", w);\n    const settingWriters')
+      .replace('writers: settingWriters', 'writers: other');
+    expect(writersTableFaults(bad).length).toBeGreaterThan(0);
+  });
+  it('reports a second typed map beside the registered one', () => {
+    const bad = good.replace('registerSettingWriters(', 'const extra = new Map<string, SettingWriter>();\n    registerSettingWriters(');
+    expect(writersTableFaults(bad)).toContain('a second new Map of SettingWriter');
   });
 });

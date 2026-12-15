@@ -4,19 +4,24 @@
 // on those verdicts and makes no call of its own.
 //
 // A line is decided in this order: a read-only key is skipped (S1's F13: a changes body may name one); an `elsewhere` pointer
-// plans "Do it there" and never echoes what was pasted under it (S1's F16); a changes body's line whose `from` is not the live
-// value is `moved`; a value holding the console's mask word is `refused` unless it is the masked live value, which is no change
-// (S1's F17); a change that resolves to the live value plans nothing. Then the class, from the catalogue and the direction,
-// and only then the writer: a key with no writer plans "Do it there" with its class and step-up still shown.
+// plans "Do it there"; a key set twice is refused (D-9691); a key whose live value the export could not read is refused
+// `unmeasured` (review 5989's F4); a changes body's line whose `from` is not the live value is `moved`; a value holding the
+// console's mask word is `refused` unless it is the masked live value, which is no change (S1's F17); a change that resolves
+// to the live value plans nothing. Then the class, from the catalogue and the direction, and only then the writer: a key
+// with no writer plans "Do it there" with its class and step-up still shown. A `null` on either side is read by the one
+// reader of "null means the default" (`documentValue`, call 5594).
+//
+// No line Apply does not write echoes a value: a "Do it there", `refused` or `moved` line carries its path, verdict and why
+// (and the catalogue's class, step-up and place), never `from` or `to`, so nothing pasted comes back in it (S1's F16,
+// review 5989's F2). Only an `applies`, `confirm` or `restart` line carries them.
 import { hasSecretMaskNotice } from '../../../shared/docsTracker.js';
-import { SWITCHES, type SettingSwitchName } from '../../../shared/switches.js';
 import { SETTINGS_CATALOGUE, entryFor, restartOf, widestClassOf, type SettingClass, type SettingEntry } from '../../../shared/settingsCatalogue.js';
 import {
-  canon, doItThere, liveValueAt, type PlanLine, type PlanVerdict, type ResolvedChange, type SettingsChanges, type SettingsDocument,
-  type SettingsPaste, type SettingsPlan,
+  AUTO_WORD, canon, documentValue, isUnreadableMark, liveValueAt, type PlanLine, type PlanVerdict, type ResolvedChange,
+  type SettingsChanges, type SettingsDocument, type SettingsPaste, type SettingsPlan,
 } from '../../../shared/settingsDoc.js';
 import type { AuthorityView } from '../coord/overlordAuthority.js';
-import { AUTO_WORD, settingDirection, type DecisionRowsView } from './direction.js';
+import { settingDirection, type DecisionRowsView } from './direction.js';
 import { revisedLeaves } from './revision.js';
 
 /** The owner's decider over one resolved change: a refusal, or none; and a warning, which is not a refusal. Declared here, by
@@ -52,19 +57,10 @@ function holdsMask(v: unknown): boolean {
   return false;
 }
 
-/** A document value with `null` read as its entry's default, as the resolver reads it. */
-function asResolved(entry: SettingEntry, v: unknown): unknown {
-  if (v !== null && v !== undefined) return v;
-  const d = entry.default;
-  if (d.kind === 'value') return d.value;
-  if (d.kind === 'auto') return AUTO_WORD;
-  return SWITCHES[entry.switch as SettingSwitchName].default;
-}
-
 /** Whether a resolved change leaves the live value as it is: it plans no line (plan section 3). */
 function unchanged(entry: SettingEntry, liveV: unknown, change: ResolvedChange): boolean {
   if ('clear' in change.to) return liveV === AUTO_WORD;
-  return canon(asResolved(entry, liveV)) === canon(change.to.value);
+  return canon(documentValue(entry, liveV)) === canon(change.to.value);
 }
 
 /** The keys whose revised value moved between the export a paste came from and the live document (D-9659). */
@@ -78,23 +74,24 @@ function movedPaths(held: SettingsDocument, live: SettingsDocument): string[] {
 
 const confirms = (cls: SettingClass): boolean => cls === 'widening' || cls === 'spend';
 
+/** A line. Only a verdict Apply writes carries the change's `from` and `to` (F2). */
 function line(change: ResolvedChange, entry: SettingEntry, verdict: PlanVerdict, cls: SettingClass, stepUp: boolean,
-  why: string | null, warning: string | null = null, to = change.to): PlanLine {
-  return { path: change.path, from: change.from, to, verdict, cls, yoursAlone: entry.yoursAlone, stepUp, why, warning, place: entry.place };
+  why: string | null, warning: string | null = null): PlanLine {
+  const head = { path: change.path, verdict, cls, yoursAlone: entry.yoursAlone, stepUp, why, warning, place: entry.place };
+  return WRITTEN_VERDICTS.has(verdict) ? { ...head, from: change.from, to: change.to } : head;
 }
 
 /** One change's line, or null when it plans nothing. `repeated` says the body sets this change's path more than once. */
 function planLine(input: PlanInput, change: ResolvedChange, repeated: boolean): PlanLine | null {
   const entry = entryFor(change.path);
   if (entry === null) {
-    return { path: change.path, from: change.from, to: change.to, verdict: 'refused', cls: 'ordinary', yoursAlone: false, stepUp: false,
+    return { path: change.path, verdict: 'refused', cls: 'ordinary', yoursAlone: false, stepUp: false,
       why: 'unknown-key: the catalogue has no such key', warning: null, place: null };
   }
   if (entry.write === 'read-only') return null;
   const fixedCls = widestClassOf(entry);
   if (entry.value.kind === 'elsewhere') {
-    return line(change, entry, 'do-it-there', fixedCls, false, `not set from the file; set it on ${entry.place}`, null,
-      { value: doItThere(entry.place) });
+    return line(change, entry, 'do-it-there', fixedCls, false, `not set from the file; set it on ${entry.place}`);
   }
   // A key set twice (two changes lines, or a nested key and a dotted one in a paste) is refused at every line for it, so no
   // line is planned against one value and written with another (D-9691).
@@ -102,7 +99,12 @@ function planLine(input: PlanInput, change: ResolvedChange, repeated: boolean): 
     return line(change, entry, 'refused', fixedCls, false, 'repeated-key: this key is set more than once; keep one');
   }
   const liveV = liveValueAt(input.live, change.path);
-  if (!isPaste(input.body) && canon(asResolved(entry, liveV ?? null)) !== canon(asResolved(entry, change.from))) {
+  // A live value the export could not read is not a value anything can be measured against: never `moved`, `applies` or
+  // `confirm` (review 5989's F4; the port's failure contract keeps `unmeasured` apart from `refused` at the writer).
+  if (isUnreadableMark(liveV)) {
+    return line(change, entry, 'refused', fixedCls, false, 'unmeasured: the live value could not be read');
+  }
+  if (!isPaste(input.body) && canon(documentValue(entry, liveV)) !== canon(documentValue(entry, change.from))) {
     return line(change, entry, 'moved', fixedCls, false, 'moved: the live value is no longer this change\'s from');
   }
   if ('value' in change.to && holdsMask(change.to.value)) {
@@ -110,7 +112,7 @@ function planLine(input: PlanInput, change: ResolvedChange, repeated: boolean): 
     if (masked !== undefined && canon(masked) === canon(change.to.value)) return null;
     return line(change, entry, 'refused', fixedCls, false, 'bad-value: a masked value; paste the real value or leave the key out');
   }
-  if (unchanged(entry, liveV ?? null, change)) return null;
+  if (unchanged(entry, liveV, change)) return null;
 
   const to = 'value' in change.to ? change.to.value : AUTO_WORD;
   const move = settingDirection(entry, change.path, change.from, to, input.authority, input.decisionRows);

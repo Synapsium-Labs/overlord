@@ -13,11 +13,12 @@
 // read again after the last write.
 //
 // THE PASTE NEVER LEAVES THE REQUEST: neither door logs, journals or records the text or any value of it. A refusal carries
-// the check's problems (masked paths and positions, never a value) or the plan, whose lines never echo a pointer's paste.
+// the check's problems (masked paths and positions, never a value) or the plan, whose refused, moved and "Do it there" lines
+// carry no `from` and no `to` (review 5989's F2), so the 409 `has-refused` body echoes nothing pasted.
 import type { FastifyInstance, FastifyReply } from 'fastify';
 import {
-  changesOf, checkDocumentText, resolveChange, type ApplyLine, type DocProblem, type ResolvedChange, type SettingsChanges,
-  type SettingsPaste, type SettingsPlan,
+  SETTINGS_DOC_MAX_CHARS, changesOf, checkDocumentText, resolveChange, type ApplyLine, type DocProblem, type ResolvedChange,
+  type SettingsChanges, type SettingsPaste, type SettingsPlan,
 } from '../../../shared/settingsDoc.js';
 import { entryFor } from '../../../shared/settingsCatalogue.js';
 import type { AccountGate } from '../accounts/gate.js';
@@ -31,8 +32,15 @@ import { applyRefusal, applySteps, planSettings, problemsRefusal, type OwnerChec
 import type { SettingWriter, SettingWriters, WriteResult } from './ports.js';
 import type { SettingsSnapshots } from './routes.js';
 
-/** The longest body either door reads: the check's own text cap, with room for the envelope. */
-export const SETTINGS_BODY_MAX = 512 * 1024;
+/** The JSON a body wraps its text in, `{"text":""}`, and room for a text a little past the cap, which then reaches the check
+ *  and gets its `too-large`. */
+const BODY_ENVELOPE_BYTES = 4096;
+/** The most bytes one UTF-16 unit of the text takes in the body: three in UTF-8 (a BMP character), and six where
+ *  `JSON.stringify` writes it as a `\u` escape (a control character, a lone surrogate). */
+const BODY_BYTES_PER_UNIT = 6;
+/** The longest body either door reads, derived from the check's own character cap, so a text under that cap always reaches
+ *  the shared check, and one over it gets its `too-large`, never Fastify's bare 413 (review 5989's A3). */
+export const SETTINGS_BODY_MAX = SETTINGS_DOC_MAX_CHARS * BODY_BYTES_PER_UNIT + BODY_ENVELOPE_BYTES;
 
 export interface SettingsApplyDeps {
   /** Every reading Export composes (`readings.ts#gatherReadings`). Never rejects. */
@@ -52,7 +60,7 @@ export interface SettingsApplyDeps {
 }
 
 type Planned =
-  | { readonly kind: 'problems'; readonly problems: readonly DocProblem[] }
+  | { readonly kind: 'problems'; readonly problems: readonly DocProblem[]; readonly more?: number }
   | { readonly kind: 'plan'; readonly plan: SettingsPlan; readonly paste: boolean; readonly byPath: ReadonlyMap<string, ResolvedChange> };
 
 /** The body's text, or null when the body is not `{ text: string }`. */
@@ -69,7 +77,7 @@ const writerOf = (writers: SettingWriters, path: string): SettingWriter | undefi
 async function planText(deps: SettingsApplyDeps, text: string): Promise<Planned> {
   const live = composeDocument(await deps.read());
   const checked = checkDocumentText(text, live);
-  if (!checked.ok) return { kind: 'problems', problems: checked.problems };
+  if (!checked.ok) return { kind: 'problems', problems: checked.problems, ...(checked.more === undefined ? {} : { more: checked.more }) };
   const body: SettingsPaste | SettingsChanges = 'paste' in checked ? checked.paste : checked.changes;
   const raw = 'paste' in checked ? changesOf(live, checked.paste) : checked.changes.changes;
   const changes = raw.map((c): ResolvedChange => {
@@ -102,8 +110,9 @@ function outcomeOf(path: string, r: WriteResult): ApplyLine {
   }
 }
 
-const answerProblems = (reply: FastifyReply, problems: readonly DocProblem[]): FastifyReply =>
-  refuseRoute(reply, 'bad-document', { problems });
+/** The check's problems, and how many more it found past the ones it names (review 5989's F3). */
+const answerProblems = (reply: FastifyReply, planned: { readonly problems: readonly DocProblem[]; readonly more?: number }): FastifyReply =>
+  refuseRoute(reply, 'bad-document', planned.more === undefined ? { problems: planned.problems } : { problems: planned.problems, more: planned.more });
 
 export function registerSettingsApplyRoutes(app: FastifyInstance, deps: SettingsApplyDeps): void {
   const opts = { bodyLimit: SETTINGS_BODY_MAX };
@@ -113,7 +122,7 @@ export function registerSettingsApplyRoutes(app: FastifyInstance, deps: Settings
     const text = textOf(req.body);
     if (text === null) return refuseRoute(reply, 'bad-request', { detail: 'the body is { text }, the document as text' });
     const planned = await planText(deps, text);
-    if (planned.kind === 'problems') return answerProblems(reply, planned.problems);
+    if (planned.kind === 'problems') return answerProblems(reply, planned);
     return reply.code(200).send({ ok: true, plan: planned.plan });
   });
 
@@ -128,7 +137,7 @@ export function registerSettingsApplyRoutes(app: FastifyInstance, deps: Settings
       const r = problemsRefusal(planned.problems);
       return r.word === 'revision-missing'
         ? refuseRoute(reply, 'revision-missing', { detail: 'a pasted document carries the revision of the export it came from' })
-        : answerProblems(reply, planned.problems);
+        : answerProblems(reply, planned);
     }
     const { plan } = planned;
     const refusal = applyRefusal(plan, planned.paste);

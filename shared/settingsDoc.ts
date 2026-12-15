@@ -21,8 +21,10 @@ export type SettingsDocument = { version: 1; revision: string } & Record<Setting
 export type SettingsPaste = { version: 1; revision: string } & Partial<Record<SettingSection, unknown>>;
 /** A changes file (S8's item, S9's console-side lines): no revision; each change guarded by its own `from`. */
 export type SettingsChanges = { version: 1; changes: readonly Change[] };
-/** `too-large` (D-9689): a text longer than `SETTINGS_DOC_MAX_CHARS`, or a value nested deeper than `SETTINGS_DOC_MAX_DEPTH`,
- *  refused before the check walks it (review 5961's F10). */
+/** `too-large` (D-9689, its size, depth and width caps): a text longer than `SETTINGS_DOC_MAX_CHARS`, a value nested deeper
+ *  than `SETTINGS_DOC_MAX_DEPTH` (review 5961's F10), a key longer than `SETTINGS_DOC_MAX_KEY_CHARS`, more than
+ *  `SETTINGS_DOC_MAX_KEYS` keys, or a changes line whose `path` passes `SETTINGS_DOC_MAX_PATH_SEGMENTS` segments or
+ *  `SETTINGS_DOC_MAX_PATH_CHARS` characters (review 5989's F3), each refused before the check walks it. */
 export type DocProblemWord = 'not-json' | 'version' | 'revision-missing' | 'unknown-key' | 'bad-value' | 'secret-value' | 'secret-shape'
   | 'too-large';
 const DOC_PROBLEM_WORD_MAP: Record<DocProblemWord, true> = {
@@ -35,6 +37,16 @@ export const SETTINGS_DOC_MAX_CHARS = 256 * 1024;
 /** The deepest a paste may nest, counted in keys from the top. No catalogue path is more than four keys, and no value kind
  *  nests more than one level below its entry (review 5961's F10). */
 export const SETTINGS_DOC_MAX_DEPTH = 12;
+/** The widths the walk is bounded by (D-9689, review 5989's F3): the longest key, the most keys in the whole document (an
+ *  array's elements counted as keys), and the longest changes line `path`, in segments and characters. The longest catalogue
+ *  key is a few tens of characters, and a whole export of a large fleet holds a few hundred keys. Before these, one long
+ *  key with many children cost 77 s, and a JWT path with many segments about 8 minutes, at the size cap. */
+export const SETTINGS_DOC_MAX_KEY_CHARS = 256;
+export const SETTINGS_DOC_MAX_KEYS = 4096;
+export const SETTINGS_DOC_MAX_PATH_SEGMENTS = 32;
+export const SETTINGS_DOC_MAX_PATH_CHARS = 1024;
+/** The most problems the check names; past it, it answers how many more it found as `more` (review 5989's F3). */
+export const SETTINGS_DOC_MAX_PROBLEMS = 100;
 /** An export's revision: 8 lowercase hex (`server/src/settings/revision.ts`). */
 const REVISION_SHAPE = /^[0-9a-f]{8}$/;
 export const DOC_PROBLEM_WORDS: readonly DocProblemWord[] = Object.keys(DOC_PROBLEM_WORD_MAP) as DocProblemWord[];
@@ -46,7 +58,10 @@ export interface ResolvedChange { readonly path: string; readonly from: unknown;
 export type PlanVerdict = 'applies' | 'confirm' | 'restart' | 'do-it-there' | 'refused' | 'moved';
 const PLAN_VERDICT_MAP: Record<PlanVerdict, true> = { applies: true, confirm: true, restart: true, 'do-it-there': true, refused: true, moved: true };
 export const PLAN_VERDICTS: readonly PlanVerdict[] = Object.keys(PLAN_VERDICT_MAP) as PlanVerdict[];
-export interface PlanLine { readonly path: string; readonly from: unknown; readonly to: Resolved; readonly verdict: PlanVerdict; readonly cls: SettingClass; readonly yoursAlone: boolean; readonly stepUp: boolean; readonly why: string | null; readonly warning: string | null; readonly place: string | null }
+/** One plan line. Only a line Apply writes (`applies`, `confirm`, `restart`) carries `from` and `to`; a `do-it-there`,
+ *  `refused` or `moved` line carries its path, verdict and why, and the catalogue's own class, step-up and place, never a
+ *  value, so nothing pasted comes back in a line Apply does not write (review 5989's F2). */
+export interface PlanLine { readonly path: string; readonly from?: unknown; readonly to?: Resolved; readonly verdict: PlanVerdict; readonly cls: SettingClass; readonly yoursAlone: boolean; readonly stepUp: boolean; readonly why: string | null; readonly warning: string | null; readonly place: string | null }
 /** `stale.moved` is `null` when the list is unknown: the revision's snapshot has left the held map, or the server restarted (D-9659). */
 export interface SettingsPlan { readonly revision: string; readonly stale: { readonly moved: readonly string[] | null } | null; readonly lines: readonly PlanLine[]; readonly stepUp: boolean }
 export type ApplyOutcome = 'applied' | 'unchanged' | 'refused' | 'moved' | 'unmeasured' | 'skipped';
@@ -68,13 +83,17 @@ export function canon(v: unknown): string {
   if (isObj(v)) return `{${Object.keys(v).sort().map((k) => `${JSON.stringify(k)}:${canon(v[k])}`).join(',')}}`;
   return JSON.stringify(v === undefined ? null : v);
 }
-const isUnreadableMark = (v: unknown): boolean => sameJson(v, UNREADABLE);
+/** Whether a value is the export's mark for a value it could not read (`UNREADABLE`). */
+export const isUnreadableMark = (v: unknown): boolean => sameJson(v, UNREADABLE);
+/** The document's spelling of an `auto` entry's derived value, with no override standing (review 5935's F2). */
+export const AUTO_WORD = 'auto';
 
 // ── Where each key sits in the text ─────────────────────────────────────────────────────────────────────────────────
 
 interface At { line: number; column: number }
 /** The line and column of every member key (and array element) of a valid JSON text, keyed by its dotted path. Only ever
- *  run on a text `JSON.parse` accepted. */
+ *  run on a text `JSON.parse` accepted. A key repeated in one object is placed at its last copy, the one `JSON.parse`
+ *  keeps, so a problem in the value the check read is placed where that value is written (review 5989's A8). */
 function locate(text: string): Map<string, At> {
   const out = new Map<string, At>();
   let i = 0;
@@ -104,7 +123,7 @@ function locate(text: string): Map<string, At> {
         const keyAt = i;
         const key = str();
         const p = path === '' ? key : `${path}.${key}`;
-        if (!out.has(p)) out.set(p, atOf(keyAt));
+        out.set(p, atOf(keyAt));
         ws(); i++; // ':'
         value(p);
         ws();
@@ -252,6 +271,43 @@ function tooDeep(v: unknown, keys: readonly string[]): readonly string[] | null 
   return null;
 }
 
+/** The first width cap a parsed document passes (D-9689, review 5989's F3), as the path the problem names; or null. A key
+ *  too long, or the key count passing the cap, names the object that holds it; a changes line's `path` too long names its
+ *  element of `changes`. It visits each key once, stops at the first cap passed, and runs after `tooDeep`, so it recurses
+ *  at most that deep. */
+function tooWide(doc: Obj): string | null {
+  const changes = doc['changes'];
+  if (Array.isArray(changes)) {
+    for (let n = 0; n < changes.length; n++) {
+      const c: unknown = changes[n];
+      const p = isObj(c) ? c['path'] : undefined;
+      if (typeof p !== 'string') continue;
+      if (p.length > SETTINGS_DOC_MAX_PATH_CHARS || p.split('.').length > SETTINGS_DOC_MAX_PATH_SEGMENTS) return `changes.${n}`;
+    }
+  }
+  let keys = 0;
+  const visit = (v: unknown, at: readonly string[]): readonly string[] | null => {
+    if (Array.isArray(v)) {
+      keys += v.length;
+      if (keys > SETTINGS_DOC_MAX_KEYS) return at;
+      for (let n = 0; n < v.length; n++) { const hit = visit(v[n], [...at, String(n)]); if (hit !== null) return hit; }
+      return null;
+    }
+    if (!isObj(v)) return null;
+    const own = Object.keys(v);
+    keys += own.length;
+    if (keys > SETTINGS_DOC_MAX_KEYS) return at;
+    for (const k of own) {
+      if (k.length > SETTINGS_DOC_MAX_KEY_CHARS) return at;
+      const hit = visit(v[k], [...at, k]);
+      if (hit !== null) return hit;
+    }
+    return null;
+  };
+  const hit = visit(doc, []);
+  return hit === null ? null : hit.join('.');
+}
+
 /** The first string under `v` (itself included) that the shared masker counts as a secret, as a path suffix; or null. */
 function secretUnder(v: unknown, at: string): string | null {
   if (typeof v === 'string') return holdsSecret(v) ? at : null;
@@ -278,11 +334,13 @@ function valueProblem(entry: SettingEntry, path: string, v: unknown, liveV: unkn
   if (secret !== null) return { path: secret, word: 'secret-shape' };
   // An export's pointer, a stop and a measured value are ignored by Apply, so whatever they hold is accepted.
   if (entry.write === 'read-only' || entry.value.kind === 'elsewhere') return null;
-  // The unreadable mark first, so it is `bad-value` under `secrets` as in every other section (review 5959's F11).
-  if (isUnreadableMark(v)) return { path, word: 'bad-value' };
+  // The unreadable mark first, so it is `bad-value` under `secrets` as in every other section (review 5959's F11), unless the
+  // live document holds the mark at that key: that is the export pasted back, no change, which `changesOf` drops, so the
+  // editor can check its own export (review 5989's F1).
+  if (isUnreadableMark(v)) return isUnreadableMark(liveV) ? null : { path, word: 'bad-value' };
   if (entry.section === 'secrets') return fits(entry, v) ? null : { path, word: 'secret-value' };
   if (v === null) return null;
-  if (v === 'auto' && entry.default.kind === 'auto') return null;
+  if (v === AUTO_WORD && entry.default.kind === 'auto') return null;
   return fits(entry, v) ? null : { path, word: 'bad-value' };
 }
 
@@ -298,7 +356,8 @@ function walk(keys: readonly string[], scan: readonly string[], v: unknown, live
     if (p !== null) problems.push(p);
     return;
   }
-  if (isUnreadableMark(v)) { problems.push({ path, word: 'bad-value' }); return; }
+  // A collection the export could not list (`projects`) is its mark, accepted where the live document holds the same (F1).
+  if (isUnreadableMark(v)) { if (!isUnreadableMark(liveNode)) problems.push({ path, word: 'bad-value' }); return; }
   // An object at a path with no entries beneath it is an unknown key even when it is empty (review 5952's F12).
   if (!isObj(v) || (Object.keys(v).length === 0 && !isEntryPrefix(path))) {
     const secret = liveNode !== undefined && sameJson(v, liveNode) ? null : secretUnder(v, path);
@@ -324,17 +383,21 @@ function walk(keys: readonly string[], scan: readonly string[], v: unknown, live
  * known to the catalogue, each value's shape, `{"unreadable":true}` refused in a paste, `secrets.*` status only, and no
  * key or string the shared masker (`redactCount`, its `docs` and `linear-egress` profiles) counts as a secret: every key,
  * the top-level ones included, before the check descends into it, a change's path (whole and by segment) and its `from`,
- * and the paste's `revision`, which must then be 8 hex (review 5959's F1, F2; review 5961's F1, F4, F11). A text longer
- * than `SETTINGS_DOC_MAX_CHARS`, or nested deeper than `SETTINGS_DOC_MAX_DEPTH`, is refused `too-large` before it is
- * walked (review 5961's F10). Each problem carries its line and column, and its path with any secret masked out. It never
- * echoes a value.
+ * and the paste's `revision`, which must then be 8 hex (review 5959's F1, F2; review 5961's F1, F4, F11). A secret's
+ * change holds its `from` to the status shape as well as its `to` (review 5989's F2). A text past one of D-9689's caps (its
+ * size, depth and width: `SETTINGS_DOC_MAX_*`) is refused `too-large` before it is walked (review 5961's F10, review
+ * 5989's F3). Each problem carries its line and column, and its path with any secret masked out. It never echoes a value.
+ * It names at most `SETTINGS_DOC_MAX_PROBLEMS`, and `more` counts the rest.
  *
- * `live`, when given, is the document the paste is checked against (the export the editor loaded, or the server's live
- * one): a key it holds at the same place, and a value equal to its own, are the server's text and are not scanned for a
- * secret, so an export round-trips whatever its ids look like (review 5961's F2). Without it every key is scanned.
+ * `live` (D-9690), when given, is the document the paste is checked against (the export the editor loaded, or the server's
+ * live one). Two exemptions follow from it, and nothing else: a key it holds at the same place is not scanned for a secret
+ * (review 5961's F2), and a value equal to its own value at that key is not scanned either, being no change and the
+ * server's own masked text; so is the export's unreadable mark where it holds that mark (review 5989's F1). So an export
+ * round-trips whatever its ids look like. Without it every key and value is scanned, and every mark refused.
  */
 export function checkDocumentText(text: string, live?: SettingsDocument):
-  { ok: true; paste: SettingsPaste } | { ok: true; changes: SettingsChanges } | { ok: false; problems: DocProblem[] } {
+  { ok: true; paste: SettingsPaste } | { ok: true; changes: SettingsChanges }
+  | { ok: false; problems: DocProblem[]; more?: number } {
   if (text.length > SETTINGS_DOC_MAX_CHARS) return { ok: false, problems: [{ path: '', word: 'too-large', at: { line: 1, column: 1 } }] };
   let doc: unknown;
   try {
@@ -348,6 +411,9 @@ export function checkDocumentText(text: string, live?: SettingsDocument):
   // The problem has no line and column, because finding one would walk the text as deep as it nests.
   const deep = tooDeep(doc, []);
   if (deep !== null) return { ok: false, problems: [{ path: maskedPath(deep.join('.')), word: 'too-large' }] };
+  // Width before the walk too: the walk's work per key grows with the path's length, and each key may be a problem (F3).
+  const wide = tooWide(doc);
+  if (wide !== null) return { ok: false, problems: [{ path: maskedPath(wide), word: 'too-large' }] };
   /** A top-level key that is not one this form names: `secret-shape` when it holds a secret, else `unknown-key` (F4). */
   const unknownTop = (key: string): void => { found.push({ path: key, word: holdsSecret(key) ? 'secret-shape' : 'unknown-key' }); };
   if (doc['version'] !== SETTINGS_DOC_VERSION) found.push({ path: 'version', word: 'version' });
@@ -367,6 +433,13 @@ export function checkDocumentText(text: string, live?: SettingsDocument):
         if (pathHoldsSecret(changeScanPath(c['path'], entry, live))) { found.push({ path: c['path'], word: 'secret-shape' }); return; }
         if (entry === null) { found.push({ path: c['path'], word: 'unknown-key' }); return; }
         const liveV = live === undefined ? undefined : liveValueAt(live, c['path']);
+        // A secret's `from` is held to the status shape, as its `to` is: text the masker does not count, such as a
+        // passphrase, never reaches the plan (review 5989's F2). The export's mark is accepted where the live document
+        // holds it, as for `to` (F1).
+        if (entry.section === 'secrets' && !fits(entry, c['from']) && !(isUnreadableMark(c['from']) && isUnreadableMark(liveV))) {
+          found.push({ path: c['path'], word: 'secret-value' });
+          return;
+        }
         // A change's `from` is the person's text as much as its `to` (review 5952's F4).
         const fromSecret = liveV !== undefined && sameJson(c['from'], liveV) ? null : secretUnder(c['from'], c['path']);
         if (fromSecret !== null) { found.push({ path: fromSecret, word: 'secret-shape' }); return; }
@@ -394,13 +467,15 @@ export function checkDocumentText(text: string, live?: SettingsDocument):
     const changePaths = Array.isArray(doc['changes'])
       ? new Map((doc['changes'] as unknown[]).map((c, n) => [isObj(c) && typeof c['path'] === 'string' ? c['path'] : `changes.${n}`, `changes.${n}`]))
       : new Map<string, string>();
-    const problems: DocProblem[] = found.map((p) => {
+    // The first `SETTINGS_DOC_MAX_PROBLEMS`, in the order the walk found them, are placed and masked; the rest are counted.
+    const problems: DocProblem[] = found.slice(0, SETTINGS_DOC_MAX_PROBLEMS).map((p) => {
       const at = where.get(changePaths.get(p.path) ?? p.path) ?? where.get(p.path.split('.')[0]!);
       const path = maskedPath(p.path);
       return at === undefined ? { path, word: p.word } : { path, word: p.word, at };
     });
     problems.sort((a, b) => (a.at?.line ?? 0) - (b.at?.line ?? 0) || (a.at?.column ?? 0) - (b.at?.column ?? 0));
-    return { ok: false, problems };
+    const more = found.length - problems.length;
+    return more > 0 ? { ok: false, problems, more } : { ok: false, problems };
   }
   if (Object.hasOwn(doc, 'changes')) return { ok: true, changes: doc as unknown as SettingsChanges };
   return { ok: true, paste: doc as unknown as SettingsPaste };
@@ -451,20 +526,30 @@ export function changesOf(live: SettingsDocument, paste: SettingsPaste): Change[
 }
 
 /**
- * The resolver, pure: `null` becomes the entry's default before any writer's `check` and `stepUp` run. A `value` entry
- * gives its literal, a `switch` entry its row's default from `SWITCHES`, and an `auto` entry, for `null` and for `"auto"`
- * alike, `{clear: true}`, which its writer turns into its own act (for a box key, the line is removed from `ccrc.env`, so
- * the sized layer or the built-in default answers again). Review 5935's F4: no box default is read, so nothing here is
- * unmeasured. L4 calls it first; no writer re-derives a default.
+ * A document value with `null` read as its entry's catalogue default (spec Table 3): a `value` entry's literal, a `switch`
+ * entry's row default from `SWITCHES`, and an `auto` entry's `"auto"`. A key the document does not hold (`undefined`)
+ * reads as `null`. The one reader of "null means the default" (call 5594, review 5989's F5): the resolver, the planner, the
+ * direction and every writer that reads a change's `from` call it, and none spells the rule itself, so they never disagree
+ * on what a null meant.
+ */
+export function documentValue(entry: SettingEntry, v: unknown): unknown {
+  if (v !== null && v !== undefined) return v;
+  const d = entry.default;
+  if (d.kind === 'value') return d.value;
+  if (d.kind === 'switch') return SWITCHES[entry.switch as SettingSwitchName].default;
+  return AUTO_WORD;
+}
+
+/**
+ * The resolver, pure: `null` becomes the entry's default before any writer's `check` and `stepUp` run, read by
+ * `documentValue`, and an `auto` entry, for `null` and for `"auto"` alike, becomes `{clear: true}`, which its writer turns
+ * into its own act (for a box key, the line is removed from `ccrc.env`, so the sized layer or the built-in default answers
+ * again). Review 5935's F4: no box default is read, so nothing here is unmeasured. L4 calls it first; no writer re-derives a
+ * default.
  */
 export function resolveChange(change: Change, entry: SettingEntry): ResolvedChange {
-  const back = change.to === null || (change.to === 'auto' && entry.default.kind === 'auto');
+  const back = change.to === null || (change.to === AUTO_WORD && entry.default.kind === 'auto');
   if (!back) return { path: change.path, from: change.from, to: { value: change.to } };
-  const d = entry.default;
-  if (d.kind === 'auto') return { path: change.path, from: change.from, to: { clear: true } };
-  if (d.kind === 'switch') {
-    const row = SWITCHES[entry.switch as SettingSwitchName];
-    return { path: change.path, from: change.from, to: { value: row.default } };
-  }
-  return { path: change.path, from: change.from, to: { value: d.value } };
+  if (entry.default.kind === 'auto') return { path: change.path, from: change.from, to: { clear: true } };
+  return { path: change.path, from: change.from, to: { value: documentValue(entry, null) } };
 }

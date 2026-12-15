@@ -4,14 +4,16 @@
 import { afterAll, afterEach, describe, expect, it } from 'vitest';
 import path from 'node:path';
 import Fastify, { type FastifyInstance, type FastifyRequest } from 'fastify';
-import { checkDocumentText } from '../../shared/settingsDoc.js';
+import {
+  changesOf, checkDocumentText, documentValue, isUnreadableMark, liveValueAt, type SettingsDocument,
+} from '../../shared/settingsDoc.js';
 import type { GateDecision } from '../src/auth/gate.js';
 import { MAIL_TOKEN_HEADER } from '../src/coord/token.js';
 import { SETTINGS_HELD_MAX, SettingsSnapshots, registerSettingsRoutes } from '../src/settings/routes.js';
 import { composeDocument } from '../src/settings/compose.js';
 import { boxSourceOf, gatherReadings, type BoxSettingsSource } from '../src/settings/readings.js';
 import type { CoordCapNow } from '../../shared/runCap.js';
-import { SETTINGS_CATALOGUE } from '../../shared/settingsCatalogue.js';
+import { SETTINGS_CATALOGUE, wordsOf } from '../../shared/settingsCatalogue.js';
 import { capNowOf } from '../src/coord/caps.js';
 import { CoordStore } from '../src/coord/store.js';
 import { MIGRATIONS } from '../src/coord/schema.js';
@@ -22,6 +24,8 @@ import { openCoordDb } from '../src/coord/db.js';
 import { DatabaseSync } from 'node:sqlite';
 import { example1 } from './settingsFixture.js';
 import { mkTmp, removeTmpFixtures } from './tmpHelpers.js';
+import { buildServer } from '../src/server.js';
+import { testDeps } from './helpers.js';
 
 const TOKEN = 'fixture-box-token-0123456789abcdef';
 const SESSION_COOKIE = 'fixture-session';
@@ -227,6 +231,47 @@ describe('a collection whose source is unmeasured is unreadable, never dropped (
     const { document } = res.json() as { document: Record<string, Record<string, unknown>> };
     expect(document['boxes']).toEqual({ unreadable: true });
     expect(document['measured']!['unreadable']).toContain('boxes');
+  });
+  it('F8 through the composition root: buildServer with no coordination store answers the boxes unreadable', async () => {
+    const a = await buildServer(testDeps(mkTmp('ccrc-settings-nocoord-')));
+    app = a;
+    const res = await a.inject({ method: 'GET', url: '/api/settings' });
+    expect(res.statusCode).toBe(200);
+    const { document } = res.json() as { document: Record<string, Record<string, unknown>> };
+    expect(document['boxes']).toEqual({ unreadable: true });
+    expect(document['measured']!['unreadable']).toContain('boxes');
+  });
+  it('review 5989 F1: the export the composition root answers, marks and all, checks ok against itself, and one value changed in it is one change', async () => {
+    const a = await buildServer(testDeps(mkTmp('ccrc-settings-roundtrip-')));
+    app = a;
+    const res = await a.inject({ method: 'GET', url: '/api/settings' });
+    const { document } = res.json() as { document: SettingsDocument };
+    // It holds each kind of mark the reviewer named: a secret, a key with no reader, a retiring row with no reader and a
+    // collection with no reader.
+    for (const p of ['secrets.consolePassphrase', 'fleet.approvalsOnSingleBox', 'retiring.continuity.renewalMode', 'projects']) {
+      expect([p, isUnreadableMark(liveValueAt(document, p))]).toEqual([p, true]);
+    }
+    expect(checkDocumentText(JSON.stringify(document, null, 2), document)).toMatchObject({ ok: true });
+    // One readable choice or switch changed to another value: Check answers that one change and nothing else. With no store
+    // few keys read; the first one that is not read-only (the sign-in switch, today) is enough.
+    const entry = SETTINGS_CATALOGUE.find((e) => !e.path.includes('<') && e.write !== 'read-only'
+      && ['choice', 'switch-choice', 'bool'].includes(e.value.kind)
+      && liveValueAt(document, e.path) !== undefined && !isUnreadableMark(liveValueAt(document, e.path)));
+    if (entry === undefined) throw new Error('no readable choice in the export');
+    const now = documentValue(entry, liveValueAt(document, entry.path));
+    const next = entry.value.kind === 'bool' ? now !== true : wordsOf(entry)!.find((w) => w !== now)!;
+    const paste = structuredClone(document) as Record<string, unknown>;
+    const keys = entry.path.split('.');
+    let node = paste;
+    for (const k of keys.slice(0, -1)) node = node[k] as Record<string, unknown>;
+    node[keys.at(-1)!] = next;
+    const text = JSON.stringify(paste, null, 2);
+    const checked = checkDocumentText(text, document);
+    if (!checked.ok || !('paste' in checked)) throw new Error(`the check refused the edited export: ${JSON.stringify(checked)}`);
+    expect(changesOf(document, checked.paste)).toEqual([{ path: entry.path, from: liveValueAt(document, entry.path), to: next }]);
+    const plan = await a.inject({ method: 'POST', url: '/api/settings/plan', payload: { text } });
+    expect(plan.statusCode).toBe(200);
+    expect((plan.json() as { plan: { lines: { path: string }[] } }).plan.lines.map((l) => l.path)).toEqual([entry.path]);
   });
   it('a collection the store measures as empty stays empty', async () => {
     const doc = await gatherWith({ box: { nodes: () => ({ ok: true, nodes: [] }), key: () => ({ unmeasured: 'none' }) } });

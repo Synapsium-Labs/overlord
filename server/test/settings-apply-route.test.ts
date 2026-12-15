@@ -4,6 +4,7 @@
 // per line. Neither door logs the pasted text (review 5961's F16). Neutral names only: this repository is public.
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { SETTINGS_CATALOGUE, entryFor } from '../../shared/settingsCatalogue.js';
+import { SETTINGS_DOC_MAX_CHARS, checkDocumentText, type SettingsDocument } from '../../shared/settingsDoc.js';
 import { openApply, exportDoc, post, type ApplyWorld } from './settingsApplyFixture.js';
 
 const ROLL = 'retiring.automation.rollIdle';
@@ -158,6 +159,41 @@ describe('Apply: POST /api/settings/apply', () => {
       expect(res.body).not.toContain(marker);
     }
     expect(said.join('\n')).not.toContain(marker);
+  });
+});
+
+describe('nothing pasted comes back in a refusal (review 5989 F2, A3)', () => {
+  it('a passphrase in a refused line of a paste is nowhere in the 409 has-refused body', async () => {
+    const w = open({ armed: true, writers: { [ROLL]: {} } });
+    const doc = await exportDoc(w);
+    const node = Object.keys(doc.boxes as Record<string, unknown>)[0]!;
+    // One key spelled twice, nested and dotted: the planner refuses both lines (D-9691), and before F2 each echoed its `to`.
+    const paste = { version: 1, revision: doc.revision, boxes: {
+      [node]: { publicName: 'correct horse battery staple ridge' }, [`${node}.publicName`]: 'correct horse battery staple two',
+    } };
+    const checked = checkDocumentText(JSON.stringify(paste), doc as unknown as SettingsDocument);
+    expect(checked.ok).toBe(true);
+    const res = await post(w, 'apply', JSON.stringify(paste));
+    expect(res.statusCode).toBe(409);
+    const body = res.json() as { error: string; plan: { lines: { path: string; verdict: string }[] } };
+    expect(body.error).toBe('has-refused');
+    expect(body.plan.lines.map((l) => l.verdict)).toEqual(['refused', 'refused']);
+    expect(res.body).not.toContain('horse');
+    expect(w.writes).toEqual([]);
+  });
+
+  it('a text under the check\'s character cap reaches the check whatever its bytes, and one over it gets too-large, never a 413', async () => {
+    const w = open({ armed: true });
+    const word = async (text: string): Promise<[number, string, string[]]> => {
+      const res = await post(w, 'plan', text);
+      const body = res.json() as { error?: string; problems?: { word: string }[] };
+      return [res.statusCode, body.error ?? '', (body.problems ?? []).map((p) => p.word)];
+    };
+    // Three bytes a unit in UTF-8, and six where JSON writes a `\u` escape: each at the cap is the check's own not-json.
+    expect(await word('€'.repeat(SETTINGS_DOC_MAX_CHARS))).toEqual([400, 'bad-document', ['not-json']]);
+    expect(await word('\u0001'.repeat(SETTINGS_DOC_MAX_CHARS))).toEqual([400, 'bad-document', ['not-json']]);
+    expect(await word('€'.repeat(SETTINGS_DOC_MAX_CHARS + 1))).toEqual([400, 'bad-document', ['too-large']]);
+    expect(await word('\u0001'.repeat(SETTINGS_DOC_MAX_CHARS + 1))).toEqual([400, 'bad-document', ['too-large']]);
   });
 });
 
