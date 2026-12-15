@@ -1408,6 +1408,11 @@ function plantModeLane(home: string, id: string, bridge: string): void {
   writeFileSync(lane, JSON.stringify({ ...doc, id, bridge, upstream: 'backend', bridgeFiles: BRIDGE_FILES }));
 }
 
+/** `BRIDGE_VALUES` whose two windows have both reset: a snapshot no figure of which still stands (D-9715). */
+const CLOSED_BRIDGE_VALUES = {
+  ...BRIDGE_VALUES, 'x-codex-primary-reset-at': '1000000000', 'x-codex-secondary-reset-at': '1000000000',
+};
+
 const statsPath = (home: string, id: string): string => join(home, '.ccrc', 'codex', id, BRIDGE_FILES.stats);
 
 /** The bridge's stats file for lane `id`, written by `codexbridge.stats.Stats` itself: one response's headers seen
@@ -1457,8 +1462,8 @@ describe.skipIf(!PY)('ccgpt-usage.py: the direct arm (codex bridge Stage 2, Task
     const home = mkTmp('ccgpt-usage-direct-stale-');
     const id = mintId();
     plantModeLane(home, id, 'direct');
-    // 901 s: one second past BRIDGE_FRESH_S = 900.
-    await bridgeSaw(home, id, BRIDGE_VALUES, nowS() - 901);
+    // 901 s: one second past BRIDGE_FRESH_S = 900. Its windows have reset (D-9715: an open one would floor the row).
+    await bridgeSaw(home, id, CLOSED_BRIDGE_VALUES, nowS() - 901);
     const { url, close, requests } = await startEndpoint(fullHeaders());
     try {
       const r = await runPyAsync(ccgptFile('ccgpt-usage.py'), { home, env: publisherEnv(id, url) });
@@ -1472,6 +1477,59 @@ describe.skipIf(!PY)('ccgpt-usage.py: the direct arm (codex bridge Stage 2, Task
       // with the bridge's ccrc user-agent. Pinned, so the pair a first live check measures is the pair it ships.
       expect(requests[0].headers['user-agent']).toBe(userAgent(FLOOR));
       expect(readRow(home, id)).toMatchObject({ five: 17, seven: 42 });
+    } finally {
+      await close();
+    }
+  });
+
+  // D-9715: the probe reads its own model's window, which the lane's traffic may never touch; a figure the bridge saw
+  // in a window that is still open stands until that window resets.
+  it('a stale snapshot whose windows are still open floors the probe\'s row, with its resets', async () => {
+    const home = mkTmp('ccgpt-usage-direct-open-');
+    const id = mintId();
+    plantModeLane(home, id, 'direct');
+    await bridgeSaw(home, id, BRIDGE_VALUES, nowS() - 3600);
+    const { url, close, requests } = await startEndpoint(fullHeaders());
+    try {
+      const r = await runPyAsync(ccgptFile('ccgpt-usage.py'), { home, env: publisherEnv(id, url) });
+      expect(r.timedOut).toBe(false);
+      expect(r.status, r.stderr).toBe(0);
+      expect(requests.length, 'a stale snapshot still asks upstream').toBe(1);
+      expect(readRow(home, id)).toMatchObject({
+        seven: 61, sevenResetAt: 4102444800, five: 23, fiveResetAt: 4102358400, fiveWindowMinutes: 300,
+      });
+    } finally {
+      await close();
+    }
+  });
+
+  it('an open snapshot lower than the probe leaves the probe\'s figures', async () => {
+    const home = mkTmp('ccgpt-usage-direct-open-lower-');
+    const id = mintId();
+    plantModeLane(home, id, 'direct');
+    await bridgeSaw(home, id, {
+      ...BRIDGE_VALUES, 'x-codex-primary-used-percent': '5', 'x-codex-secondary-used-percent': '3',
+    }, nowS() - 3600);
+    const { url, close } = await startEndpoint(fullHeaders());
+    try {
+      const r = await runPyAsync(ccgptFile('ccgpt-usage.py'), { home, env: publisherEnv(id, url) });
+      expect(r.status, r.stderr).toBe(0);
+      expect(readRow(home, id)).toMatchObject({ seven: 42, five: 17 });
+    } finally {
+      await close();
+    }
+  });
+
+  it('a litellm lane never reads the bridge snapshot, open window or not', async () => {
+    const home = mkTmp('ccgpt-usage-litellm-open-');
+    const id = mintId();
+    plantModeLane(home, id, 'litellm');
+    await bridgeSaw(home, id, BRIDGE_VALUES, nowS() - 3600);
+    const { url, close } = await startEndpoint(fullHeaders());
+    try {
+      const r = await runPyAsync(ccgptFile('ccgpt-usage.py'), { home, env: publisherEnv(id, url) });
+      expect(r.status, r.stderr).toBe(0);
+      expect(readRow(home, id)).toMatchObject({ seven: 42, five: 17 });
     } finally {
       await close();
     }
@@ -1772,7 +1830,7 @@ describe.skipIf(!PY)('ccgpt-usage.py: the user-agent carries the Codex client ve
     const id = mintId();
     if (mode === 'direct') {
       plantModeLane(home, id, 'direct');
-      await bridgeSaw(home, id, BRIDGE_VALUES, nowS() - 901);
+      await bridgeSaw(home, id, CLOSED_BRIDGE_VALUES, nowS() - 901);
     } else {
       plantLane(home, id);
     }

@@ -634,11 +634,11 @@ def _lane_mode(lane: dict) -> str:
     return "direct" if lane.get("bridge") == "direct" else "litellm"
 
 
-def _bridge_headers(lane: dict):
+def _bridge_snapshot(lane: dict):
     """The `x-codex-` values the lane's bridge last saw, as a dict of lower-cased
     header names to their string values, with the epoch second the bridge saw
-    them, as `(values, stamp)`, when its stats file holds a usable snapshot at
-    most `BRIDGE_FRESH_S` old; else None, and the caller asks upstream.
+    them, as `(values, stamp)`, when its stats file holds a usable snapshot of
+    any age (`_bridge_headers` bounds it by `BRIDGE_FRESH_S`); else None.
 
     The file is `lane.json`'s `bridgeFiles.stats`, a plain file name in the lane
     directory (never a path, as the bridge checks it). It is read without
@@ -684,14 +684,48 @@ def _bridge_headers(lane: dict):
         stamp = datetime.datetime.strptime(at, _STATS_STAMP).replace(tzinfo=datetime.timezone.utc).timestamp()
     except ValueError:  # `_STATS_STAMP` bounds the year to 1-9999, so an aware `.timestamp()` cannot overflow
         return None
-    age = time.time() - stamp
-    if not 0 <= age <= BRIDGE_FRESH_S:
+    if time.time() - stamp < 0:
         return None
     if not all(isinstance(v, str) for v in values.values()):  # a JSON object's keys are always strings
         return None
     if not _measured(values):
         return None
     return values, int(stamp)
+
+
+def _bridge_headers(lane: dict):
+    """`_bridge_snapshot`'s answer when it is at most `BRIDGE_FRESH_S` old (the direct arm's no-request
+    publication); else None, and the caller asks upstream."""
+    seen = _bridge_snapshot(lane)
+    if seen is None or not 0 <= time.time() - seen[1] <= BRIDGE_FRESH_S:
+        return None
+    return seen
+
+
+def _with_open_bridge_window(out: dict, lane: dict, now: float) -> dict:
+    """D-9715: a probe's row, raised to what the lane's own traffic last measured in a window that is still open.
+
+    The probe asks with the lane's probe model (its haiku class), and upstream keeps a usage window per model, so on a
+    lane whose traffic runs on another model the probe reads a window nobody used: 0% with a reset of exactly now plus
+    the window (measured 2026-12-14: the bridge's last snapshot read 5% used, the probe 0%). Usage inside one window
+    never falls, so a figure the bridge saw stands until its own reset passes: each of `seven` and `five` is the
+    higher of the probe's and the snapshot's while the snapshot's reset for it is in the future, carried with that
+    reset (and, for `five`, its window minutes). A snapshot whose window has reset, or no usable snapshot, leaves the
+    probe's row as it is."""
+    seen = _bridge_snapshot(lane)
+    if seen is None:
+        return out
+    snap = _build_row(seen[0], ts=seen[1])
+    reset = snap.get("sevenResetAt")
+    if reset is not None and reset > now and snap["seven"] > out["seven"]:
+        out["seven"], out["sevenResetAt"] = snap["seven"], reset
+    reset = snap.get("fiveResetAt")
+    if snap.get("five") is not None and reset is not None and reset > now \
+            and (out.get("five") is None or snap["five"] > out["five"]):
+        out["five"], out["fiveResetAt"] = snap["five"], reset
+        if "fiveWindowMinutes" in snap:
+            out["fiveWindowMinutes"] = snap["fiveWindowMinutes"]
+    return out
 
 
 def _build_row(headers, ts=None) -> dict:
@@ -808,6 +842,8 @@ def main() -> None:
     headers = _fetch_headers(model, reading.access_token, reading.account_id, _ORIGINATOR[mode],
                              user_agent=_user_agent(lib))
     out = _build_row(headers)
+    if mode == "direct":
+        out = _with_open_bridge_window(out, lane, time.time())
     _publish(out)
     print(f"ccgpt-usage: {ACCOUNT_ID} {out['five']}%/5h {out['seven']}%/7d")
 
