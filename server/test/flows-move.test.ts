@@ -158,6 +158,27 @@ describe('decideMove', () => {
     expect(refused(ask({ pinVersion: null, programmeState: 'done' }))?.refusal).toBe('conflict');
     expect(refused(ask({ programmeState: 'done', body: apply({ to: 1 }) }))?.refusal).toBe('programme-ended');
   });
+  const gate = { itemId: 7, blockId: 'gate', version: 1 };
+  it('order 3 before 4: not newer wins over not published', () => {
+    expect(refused(ask({ body: apply({ to: 1 }), published: [] })))
+      .toEqual({ refusal: 'conflict', detail: 'version 1 is not newer than version 1' });
+  });
+  it('order 4 before 5: not published wins over a moved pin', () => {
+    expect(refused(ask({ published: [1, 2], pinVersion: 2 })))
+      .toEqual({ refusal: 'not-found', detail: 'version 3 is not published' });
+  });
+  it('order 5 before 6: a moved pin wins over an open gate item', () => {
+    expect(refused(ask({ pinVersion: 2, openGateItem: gate })))
+      .toEqual({ refusal: 'superseded', detail: 'the programme now pins version 2' });
+  });
+  it('order 6 before 7: an open gate item wins over a current mismatch (apply)', () => {
+    expect(refused(ask({ openGateItem: gate, body: apply({ current: 'other' }) }))).toEqual({
+      refusal: 'conflict', detail: 'item 7 waits on the approval gate gate of version 1: answer or dismiss it, then move' });
+  });
+  it('order 7 before 8: a current mismatch wins over a pick without block (apply)', () => {
+    expect(refused(ask({ preview: pick, body: apply({ current: 'other' }) }))).toEqual({
+      refusal: 'superseded', detail: 'the programme moved on since the preview: it is now at lint' });
+  });
 });
 
 describe('flowMoveNoticeOf', () => {

@@ -18,7 +18,9 @@ export type MoveRefusal = DoorRefusal | { ok: false; refusal: 'programme-ended' 
 /** The step a programme is at, and whose word says so: a coordinator's report (`report`) or the runs (`run`). */
 export type CurrentBlock = { blockId: string; source: 'report' | 'run' };
 
-/** The block the newer of the last reported outcome and the last move led to; a tie goes to the move; null for neither. */
+/** The block the newer of the last reported outcome and the last move led to; a tie goes to the move; null for neither.
+ *  The newer record leads even when its block is null (a move that placed nothing), so an older outcome's block never
+ *  outlives a move. */
 export function ledBlockOf(
   outcome: { nextBlock: string; at: number } | null, move: { toBlock: string | null; at: number } | null,
 ): string | null {
