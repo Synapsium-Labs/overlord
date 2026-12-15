@@ -3,7 +3,7 @@
 // delegate for each. No repository and no async wrapper.
 //
 // ONE WRITER: these functions are the only writers of `flows`, `flow_versions`, (wave 3b) `flow_outcomes` and (Kit wave 17)
-// `flow_pin_moves`. A published version is INSERTED once and never updated; `publishFlow` takes the next number inside its
+// `flow_pin_moves` and (Kit wave 18) `flow_hidden_templates`. A published version is INSERTED once and never updated; `publishFlow` takes the next number inside its
 // own transaction. An outcome row is inserted once and never updated either: `recordFlowOutcome` is its one INSERT, and Kit
 // wave 15's `recordFlowEntry` writes it through that function, in the same transaction as the step's mail. A pin move is
 // inserted once too, by `recordFlowMoveInTx` alone, in the same transaction as its notice's mail.
@@ -249,6 +249,27 @@ export function lastFlowOutcome(db: DatabaseSync, program: string, flowId: numbe
 export function flowOutcomeByKey(db: DatabaseSync, program: string, key: string): FlowOutcomeRow | null {
   return (db.prepare('SELECT * FROM flow_outcomes WHERE program = ? AND clientKey = ?').get(program, key) as unknown as
     FlowOutcomeRow | undefined) ?? null;
+}
+
+// ── Kit wave 18: the hidden templates list (plan `2026-12-15-kit-flows-w5b.md`, Decision 7, D-9801) ─────────────────
+
+const readHiddenTemplatesRaw = (db: DatabaseSync): string[] =>
+  (db.prepare('SELECT template FROM flow_hidden_templates ORDER BY template').all() as Array<{ template: string }>).map((r) => r.template);
+
+/** The ids of the templates the operator hid, sorted ascending. A throw is `{ ok: false, detail }`, never an empty list. */
+export function readHiddenTemplates(db: DatabaseSync): FlowsRead<string[]> {
+  return guard(() => readHiddenTemplatesRaw(db));
+}
+
+/** Hides (`INSERT OR IGNORE`, so a second hide keeps the first `at`) or shows (`DELETE`; a template never hidden is a no-op)
+ *  one template id, and answers the list as `readHiddenTemplates` would, all in ONE transaction. The ONE writer of
+ *  `flow_hidden_templates`. It touches no flow: a copy of a hidden template keeps its source. */
+export function setTemplateHidden(db: DatabaseSync, template: string, hidden: boolean, at: number): FlowsRead<string[]> {
+  return guard(() => tx(db, () => {
+    if (hidden) db.prepare('INSERT OR IGNORE INTO flow_hidden_templates (template, at) VALUES (?, ?)').run(template, at);
+    else db.prepare('DELETE FROM flow_hidden_templates WHERE template = ?').run(template);
+    return readHiddenTemplatesRaw(db);
+  }));
 }
 
 // ── Kit wave 15: the engine's entry, one transaction (plan `2026-12-03-kit-flows-engine-live.md` B2, Decision 3) ─────
