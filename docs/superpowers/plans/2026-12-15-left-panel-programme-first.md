@@ -17,7 +17,8 @@
 - A session with no programme renders where it does today: on its project card, now inside a quiet group. A row in no programme that asks the operator is drawn in Needs you, as the Status view already draws it.
 - The bar and the count read the programmes read the board already owns (`usePrograms`). No new server field, no per-programme read, no edit to `pwa/src/lib/api.ts` (held under claim 11018), and no progress value in the fleet chrome's memoised value.
 - Box hues (`fleetHues`), the stall words (`movementWords`, `motionState`), the coordinator's presence words (`coordinatorGoneOf`, `coordinatorFactWord`) and the Needs-you meaning (`boxNeeds`, `operatorAsk`) keep their one definition; this plan extends them and copies none. `pwa/src/fleet/runWords.ts` is read, not edited (it is under another wave's claim).
-- A fold never hides an operator-facing row (the rollup's rule 5, D-6088), a stalled programme, or the session the operator has open.
+- A fold never hides an operator-facing row (the rollup's rule 5, D-6088), a stalled programme, or the session the operator has open, in either skin: Refined's Programmes section and Instrument's Status Programmes group both draw `programmesKept` when closed (fix round 1, call 5885). A paused fleet hiding a programme behind a closed fold is intended: a pause is the operator's own act, and a programme then reads paused, not stalled.
+- A programme reads stalled at its own threshold with no frame (fix round 1, F1): the clock wakes at each open programme's stall boundary, its runs with no claimant included, beside the boxes' own wakes, which do not change.
 - Pictures in this plan, the tests and the PR use neutral fixtures only: projects `project-a`, `project-b`, `project-c`, lane `lane-a`, programmes `billing`, `search-index`, `port-api`, `docs-sweep`.
 - Every test and typecheck runs through `ccrc test -- <command>` from inside `pwa/`, with the package's own binary (`./node_modules/.bin/vitest run --maxWorkers=2 …`, `./node_modules/.bin/tsc …`), in the foreground; never a bare global runner.
 - Each new rule gets a case that is red before the change, and a mutation proof (`mutation-run.py`, the coordinator references' tool) that removing the rule turns a named case red. Red and green evidence go in the task note.
@@ -129,7 +130,7 @@ No ticket-level share is proposed: waves done of declared waves answers "how clo
 
 **Interfaces:**
 - Consumes: `fleetBoxes` (Task 1), `fleetTree`'s full tree, `groupFleet` (the grouping step, for the rest cards' facts), `CardProgramme` (type only, from `usePrograms.ts`; the caller runs `openCards`), `motionState`, `operatorAsk`, `workerOf`, `cardAbroad`, `coordinatorPresence`, `coordinatorGoneOf`, `coordinatorFactWord`, `selectionHolder`, `RollupPrefs`.
-- Produces in `programmeBoxes.ts`: `programmeOrder` (below; `boxOrder` calls it, so the rank table stays the one copy); `export type LeadFacts` and `export function leadFacts(runs: readonly RunSummary[]): LeadFacts` (today's private `lead` and its type, unchanged, so a programme with no box reads the same progress, waiting and title a box reads); `movementWords(b: Pick<ProgrammeBoxView, 'lastMoveAt' | 'waiting'>, state, now)` (its parameter widened, body unchanged), so a programme with no box words its move with the same function; `footerWords(b, tray)` counts the tray's drawn depth-1 rows when the tray is expanded (today it counts `b.children`, which holds no far member), so far members are counted in both states.
+- Produces in `programmeBoxes.ts`: `programmeOrder` (below; `boxOrder` calls it, so the rank table stays the one copy); `export type LeadFacts` and `export function leadFacts(runs: readonly RunSummary[]): LeadFacts` (today's private `lead` and its type, unchanged, so a programme with no box reads the same progress, waiting and title a box reads); `movementWords(b: Pick<ProgrammeBoxView, 'lastMoveAt' | 'waiting'>, state, now)` (its parameter widened, body unchanged), so a programme with no box words its move with the same function; `footerWords(b, tray)` counts the tray's drawn depth-1 rows when the tray is expanded (today it counts `b.children`, which holds no far member), so far members are counted in both states. As built (fix round 1, A6): `footerWords(tray)`, its unused view parameter dropped once it counted what the tray draws (`788bbdfea1`).
 - Does NOT change `fleetBoxes` (Task 1): its gone-box state stays G3's rule from fix round 2 (review 1177), the coordinator's own ask only. The panel computes a led programme's state itself, by the one needs rule over what the panel draws.
 - Produces in `rollup.ts`: `foldChildren` (unchanged body) exported as `export function foldRows(rows: readonly FleetRow[], open: ReadonlySet<string>, selectedId: string | null): RolledRow[]`; `rollupCard` calls it.
 - Produces, in `programmePanel.ts`:
@@ -249,13 +250,16 @@ No ticket-level share is proposed: waves done of declared waves answers "how clo
 
 ### Task 5: The fleet screen holds the board's programmes read
 
-**Files:**
-- Create: `pwa/src/fleet/FleetProgrammes.tsx`
+**Files** (as built; fix round 1, A2: the read moved to `screens/` so that no `fleet/` file imports from `screens/`, ARCH-05):
+- Create: `pwa/src/fleet/FleetProgrammes.tsx` (the contexts and their readers only)
+- Create: `pwa/src/screens/FleetProgrammesRead.tsx` (the read)
+- Modify: `pwa/src/screens/usePrograms.ts` (`CardProgramme` moves to `pwa/src/fleet/programmePanel.ts` and is re-exported here, so every importer keeps working)
 - Test: `pwa/test/fleet-programmes-read.test.tsx`
 
-**Interfaces:**
-- Produces: `export function FleetProgrammesProvider({ store, read?, children })`, which calls `usePrograms({ read, live: <the runs frame's active runs>, seen: <runs heard> })` once and provides its `answer` in a context of its own (not the fleet chrome's value); and `export function useFleetProgramme(slug: string): ProgrammeRow | undefined` (undefined outside a provider, with no answer, or with no row for the slug).
-- Mounted ONCE, by `FleetScreen` (`pwa/src/screens/FleetScreen.tsx`) around the list it draws (`FleetCards`, or the skin's `FleetList`, which in Instrument's project mode draws `FleetCards` inside it), so each skin and mode makes one read per run-state change, never one per programme (Task 6).
+**Interfaces** (as built):
+- Produces in `FleetProgrammes.tsx`: `export function FleetProgrammesProvider({ answer, cards, children })`, pure: it provides the programmes answer in one context and the open cards in another (not the fleet chrome's value), so a new answer re-renders only the readers of a programme, never the list; `export function useFleetProgramme(slug: string): ProgrammeRow | undefined` (undefined outside a provider, with no answer, or with no row for the slug); and `export function useFleetProgrammeCards(): readonly CardProgramme[] | undefined` (undefined outside a provider, which the list reads as no cards).
+- Produces in `screens/FleetProgrammesRead.tsx`: `export function FleetProgrammesRead({ store, read?, children })`, which calls `usePrograms({ read, live: <the runs frame's active runs>, seen: <runs heard> })` once and `openCards(<active runs>, null)` (memoised on the active runs), and renders `FleetProgrammesProvider`.
+- `FleetProgrammesRead` is mounted ONCE, by `FleetScreen` (`pwa/src/screens/FleetScreen.tsx`) around the list it draws (`FleetCards`, or the skin's `FleetList`, which in Instrument's project mode draws `FleetCards` inside it), so each skin and mode makes one read per run-state change, never one per programme (Task 6).
 - The console's other holders of that read stay as they are: the Runs board (`RunsScreen`) and the Programme screen (`ProgrammeRuns`). With one of them on screen beside the list, the console reads `GET /api/programmes` twice per change (named in the task note; sharing one holder is a follow-up).
 - [ ] **Step 1: Write the failing cases** with a stubbed reader: one read on mount; a frame that moves no run's state → no read; a run's state change → one read; a failed read after a good one keeps the good rows; outside a provider `useFleetProgramme` answers undefined; a leaf reading one slug re-renders on a new answer while a sibling does not (render counts). Run: FAIL.
 - [ ] **Step 2: Implement.** Run the file and `test/fleet-screen.test.tsx`, `test/fleet-list-memo.test.tsx`: PASS.
@@ -266,7 +270,8 @@ No ticket-level share is proposed: waves done of declared waves answers "how clo
 **Files:**
 - Modify: `pwa/src/fleet/ProgrammeBox.tsx`, `pwa/src/fleet/programmeBox.css`
 - Create: `pwa/src/fleet/cardRows.tsx` (moved from `ProjectCard.tsx`)
-- Modify: `pwa/src/fleet/ProjectCard.tsx`, `pwa/src/fleet/FleetCards.tsx`, `pwa/src/fleet/foldState.ts`, `pwa/src/fleet/rollup.ts` (`noSessionsTitle`), `pwa/src/fleet/fleet.css`, `pwa/src/skins/instrument/FleetTable.tsx`, `pwa/src/screens/FleetScreen.tsx` (mount the provider)
+- Modify: `pwa/src/fleet/ProjectCard.tsx`, `pwa/src/fleet/FleetCards.tsx`, `pwa/src/fleet/foldState.ts`, `pwa/src/fleet/rollup.ts` (`noSessionsTitle`), `pwa/src/skins/instrument/FleetTable.tsx`, `pwa/src/screens/FleetScreen.tsx` (mount the read)
+- The list's lead styles (`.fleet-lead*`, `.fleet-lone*`) go in `pwa/src/fleet/programmeBox.css`, which `FleetCards` imports, not in `fleet.css` (as built; fix round 1, A5): `fleet.css` is at its growth cap, and a stylesheet of their own would join the contrast audit's closed list of app sheets. They declare no colour.
 - Test: `pwa/test/fleet-programme-lead.test.tsx`, `pwa/test/programme-box-card.test.tsx`
 
 **Interfaces:**
@@ -288,7 +293,7 @@ Keyboard order is the DOM order: each group head, then per programme its title d
 - [ ] **Step 0: Read the claims; claim** the files above.
 - [ ] **Step 1: Move the row renderer** into `cardRows.tsx`; run `test/project-card.test.tsx`, `test/programme-box-card.test.tsx`, `test/fleet-rollup-render.test.tsx`, `test/fleet-list-memo.test.tsx`: PASS unchanged. Commit `refactor(fleet): the card's row renderer in a module of its own`.
 - [ ] **Step 2: Write the failing kicker cases** in `programme-box-card.test.tsx`: under a provider whose answer has `billing` at 3 done of 8, the kicker reads `3 of 8 waves done` and the bar's width is `38%`; outside a provider it reads `3/6 waves` as today; the repos line reads `project-a · project-b` in the panel and `project-b` on `project-a`'s own card; a second programme's kicker names its coordinator and lead; an orphan's reads `coordinator gone` only with the server's verdict. Run: FAIL. Implement. Run: PASS. Commit `feat(fleet): the box kicker reads the board's progress and names its repositories`.
-- [ ] **Step 3: Write the failing list cases** in `fleet-programme-lead.test.tsx` (Refined `FleetScreen` over `fleetFixture.ts`): `no programme: today's cards, byte for byte` (the list's markup equals the `lead="projects"` render); `group order`; `stalled is a programme, not Needs you`; `a stalled programme shows through a closed Programmes fold`; `an asking row is in Needs you`; `a far worker is drawn once`; `an orphaned programme has a row`; `the quiet group starts closed and remembers`; `the open session holds the quiet group open` (a rest row, and a row in a rest card's Released fold); `the view hold` (a run that moves under a held view does not reorder the drawn programmes until release, and the key equals today's with `lead === 'projects'`); `Instrument project mode stays by project`; `one programmes read in each skin and mode` (a stubbed reader counts one call on mount for Refined, Instrument Status mode and Instrument project mode); `keyboard order` (the focusable elements in document order match the list above). Run: FAIL. Implement. Run: PASS. Commit `feat(fleet): Refined's list leads with programmes (left-panel-programme-first)`.
+- [ ] **Step 3: Write the failing list cases** in `fleet-programme-lead.test.tsx` (Refined `FleetScreen` over `fleetFixture.ts`): `no programme: today's cards, byte for byte` (the list's markup equals the `lead="projects"` render); `group order`; `stalled is a programme, not Needs you`; `a stalled programme shows through a closed Programmes fold`; `an asking row is in Needs you`; `a far worker is drawn once`; `an orphaned programme has a row`; `the quiet group starts closed and remembers`; `the open session holds the quiet group open` (a rest row, and a row in a rest card's Released fold); `the view hold` (as built, fix round 1, A6: the hold, `useHoldView`, is scroll anchoring keyed on what the list draws and never freezes order; its key gains one `|#lead:` segment naming each section's open state and each drawn programme's slug and row count, and equals today's with `lead === 'projects'`); `Instrument project mode stays by project`; `one programmes read in each skin and mode` (a stubbed reader counts one call on mount for Refined, Instrument Status mode and Instrument project mode); `keyboard order` (the focusable elements in document order match the list above). Run: FAIL. Implement. Run: PASS. Commit `feat(fleet): Refined's list leads with programmes (left-panel-programme-first)`.
 - [ ] **Step 4: Run the whole pwa suite** `ccrc test -- ./node_modules/.bin/vitest run --maxWorkers=2`. A case whose fixture has an open run may now find its programme above the cards in Refined: update each such case to the new place in its own commit, naming the cases and why; any other red is a defect to fix.
 
 ### Task 7: Browser cases, both skins, phone and desk
@@ -320,6 +325,42 @@ Keyboard order is the DOM order: each group head, then per programme its title d
 - [ ] **Step 2: Write the task note:** what was built, the rulings (calls 5802, 5803, 5809, 5810, 5812), every departure with its reason, the red and green evidence of each case, the mutants, the pictures' paths in words, the change to how Refined draws a dead coordinator's workers, any process slip in the build (a tree edit not made through the file tools), and the read's other holders (the Runs board and the Programme screen).
 - [ ] **Step 3: Run the guards that read the browser folder and the whole tree** (`test/typecheck-tests`, pwa `tsc --noEmit`, the ui `themes:check` if a token moved), then push once and open one draft PR from `ws/polish-left-panel-250` naming the ticket in words, no issue cited.
 
+### Fix round 1 (review run 6131 at `dd0c68c782`; calls 5885 and 5886)
+
+**F1, a programme stalls at its own threshold.** A second programme, and an orphan whose runs have no claimant, take their
+state from `motionState(card.row.lastMoveAt, clock.now, …)`, but the clock wakes only at the roll's boundaries and at each
+claimant's box boundary (`nextStallBoundary`: per claimant, the newest move over all its runs, runs with no claimant
+skipped). A second programme older than its lead, and a claimant-less orphan, cross their threshold with no wake, read
+moving, and a closed Programmes fold hides them. The design:
+- `pwa/src/fleet/programmeBoxes.ts` gains `nextProgrammeStallBoundary(runs, lastMoveOf, now, quietMs, paused): number | null`:
+  per open programme (the runs grouped by `program`, runs with no claimant included), its last move (the newest
+  `lastMoveOf` over its runs, which is what the fleet's cards read as `row.lastMoveAt`: `openCards(<active runs>, null)`
+  takes the newest `runLastMove` over the programme's open runs) plus `quietMs`, the earliest still ahead of `now`; `null`
+  with no threshold, under the operator's pause, or with none ahead.
+- `nextStallBoundary` is unchanged, so every box keeps its wake. Its outputs are characterized first (a case pinning
+  today's answers over boxes, claimant-less runs and a coordinator's two programmes), green on the old code.
+- `useRollupClock` takes the earliest of the three boundaries: the roll's, the boxes', and the programmes'. `useBoxClock`
+  is unchanged: its `boxNow` keys on `roll.next`, which now also moves at a programme's boundary.
+- Cases: the boundary function (a second programme older than its lead; a claimant-less orphan; paused; no quiet time;
+  past boundaries); and in the list, with fake timers and a closed Programmes fold, a second programme crossing its
+  threshold while its lead keeps moving, and a claimant-less orphan crossing its own, each then drawn through the closed
+  fold. Each goes red when the programme boundary is dropped from the clock.
+
+**F2, the never-hide rule binds Instrument's Status view (call 5885).** `pwa/src/fleet/statusGroups.ts` gains
+`statusKept(entries: readonly StatusProgramme[], kept: readonly PanelProgramme[]): StatusProgramme[]`: a box entry is kept
+when a led programme in `kept` is that box's (same coordinator); a second or orphan entry when it is one of `kept`.
+`FleetTable` draws, for a closed Programmes group, `statusKept(group.programmes, panel.programmesKept)` (the panel it
+already runs, with the open session). Cases: a closed Status Programmes group still draws a stalled box, a stalled orphan
+and a programme drawing the open session, and draws nothing else; the mutant (a closed group draws nothing) turns them
+red.
+
+**Minor.** A1: an older-server case with open runs (runs without `lastMoveAt` or `coordinatorGone`), drawn programme-led
+from the runs frame. A3: the list's "Not in a programme" calls `NO_PROGRAMME_WORD` (`ledgers/ledgerWords.ts`), and this
+wave's two held-open words are constants in `pwa/src/fleet/rollup.ts` that `FleetCards` and `FleetTable` call; the copy in
+`ProjectCardHead.tsx`, which predates this wave and is outside its files, stays. A9: a released coordinator joins the
+presence cases' coordinator kinds. The progress docstring names the plan's four no-bar conditions only, and a case pins a
+landed row with zero done of eight as a 0% bar.
+
 ## Decisions (revision 4, after calls 5802, 5803, 5809, 5810 and 5812)
 
 Built so far: Task 1 (`50be0297e0`), Task 3 (`82047f03d7`), Task 5 (`5ca769ff54`), Task 2 (`2068dc59f7`).
@@ -336,4 +377,5 @@ Built so far: Task 1 (`50be0297e0`), Task 3 (`82047f03d7`), Task 5 (`5ca769ff54`
 
 ## Deviations found
 
-- **D-9831**: a stalled programme ranks first in Programmes, never in Needs you (decision 3, call 5802). The spec's sketch put a stalled programme in Needs you; a stall is not a question to the operator, so it ranks first in Programmes instead, and a stored Programmes fold never hides one (`programmesKept`).
+- **D-9831**: a stalled programme ranks first in Programmes, never in Needs you (decision 3, call 5802). The spec's sketch put a stalled programme in Needs you; a stall is not a question to the operator, so it ranks first in Programmes instead, and a stored Programmes fold never hides one (`programmesKept`), in either skin (fix round 1, call 5885).
+- **D-9833**: the waves readout reads waves done of declared waves from the programmes read (`GET /api/programmes`), not the programme's plan (call 5886). Completion plan Task 6q asks the bar and the count to read "the programme's plan and runs", and the spec asks for done against planned from the plan and a count of what has landed. This wave reads no plan, for the reason call 5803 gives (no per-programme read; the console already fetches the programmes read): so there is no count of what has landed, and a programme with no declared total gets a count and no bar. It narrows Task 6q.
