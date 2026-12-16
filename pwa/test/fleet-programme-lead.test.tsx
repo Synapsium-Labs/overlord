@@ -12,7 +12,7 @@ import type { FleetSession, ProgrammesAnswer, RunSummary, UpdatesView } from '..
 import { FleetCards } from '../src/fleet/FleetCards';
 import { FleetProgrammesProvider } from '../src/fleet/FleetProgrammes';
 import { openCards } from '../src/screens/usePrograms';
-import { api } from '../src/lib/api';
+import { api, ApiError } from '../src/lib/api';
 import { navigate } from '../src/lib/router';
 import { resetAcks } from '../src/lib/seen';
 import { setSkin } from '../src/lib/skin';
@@ -412,6 +412,45 @@ describe('a programme stalls at its own threshold (Refined, closed Programmes fo
     past(2 * MIN);
     expect(titles(lead('programmes')!)).toEqual(['docs-sweep']);
     expect(lead('programmes')!.querySelector('section.pg-box')?.getAttribute('data-state')).toBe('stalled');
+  });
+});
+
+// Review A1: an older server still sends open runs, so the list leads with programmes from the runs frame alone. Its runs carry
+// no `lastMoveAt` and no `coordinatorGone`, it sends no stall quiet time, and it has no programmes read (a 404). The screen
+// mounts its real read, so this is the path the app takes, and the older-server render cases (which mock the read away) do not.
+describe("an older server's open runs draw the programme-led list", () => {
+  it('leads with programmes from the runs frame, the box drawing its frame waves, with no programmes read', async () => {
+    vi.spyOn(api, 'programmes').mockRejectedValue(new ApiError(404, { ok: false }));
+    const w = join({
+      sessions: [coordOf('coord-a', 'project-a'), kidOf('bill-1', 'project-a')],
+      runs: [run(1, 'coord-a', 'bill-1', { ...prog('billing', 'project-a'), wave: 2, waveOf: 4 })],
+    }, {
+      sessions: [kidOf('sweep-1', 'project-b')],
+      runs: [run(2, 'coord-missing', 'sweep-1', { ...prog('docs-sweep', 'project-b'), wave: 1, waveOf: 3 })],
+    }, plainC());
+    // What an older server omits from a run (`RunSummary`'s optional fields), and from the frame.
+    for (const r of w.runs) {
+      expect(r.lastMoveAt).toBeUndefined();
+      expect(r.coordinatorGone).toBeUndefined();
+    }
+    act(() => setSkin(REFINED));
+    const store = newStore();
+    store.setState({ ...frames(w), stallQuietMs: null });
+    renderFleet(<FleetScreen store={store} selectedId={null} />, store);
+    await settle();
+    // The orphan draws no row, so its worker stays in the quiet group beside the plain session.
+    expect(heads()).toEqual(['Programmes · 2', 'Not in a programme · 2']);
+    expect(titles(lead('programmes')!).sort()).toEqual(['billing', 'docs-sweep']);
+    // The led box draws its coordinator, its worker and the frame's waves (no read, so no bar of the read's).
+    const box = lead('programmes')!.querySelector<HTMLElement>('section.pg-box[data-hue]:not([data-kind])')!;
+    expect(box.querySelector('.pg-title')?.textContent).toBe('billing');
+    expect(box.querySelector('.pg-count')?.textContent).toBe('2/4 waves');
+    expect(box.getAttribute('data-state')).toBe('moving');
+    expect(labels(box)).toEqual(['coord-a', 'bill-1']);
+    // The orphan reads the frame's waves too, and no server verdict, so its coordinator is named, never "gone".
+    const orphanBox = lead('programmes')!.querySelector<HTMLElement>('section.pg-box[data-kind="orphan"]')!;
+    expect(orphanBox.querySelector('.pg-count')?.textContent).toBe('1/3 waves');
+    expect(orphanBox.querySelector('.pg-coordwords')?.textContent).toBe('coordinated by coord-missing');
   });
 });
 
