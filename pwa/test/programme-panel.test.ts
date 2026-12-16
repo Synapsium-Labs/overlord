@@ -14,7 +14,7 @@ import type { FleetSession, RunSummary } from '../../shared/api';
 import { fleetTree, type FleetTreeGroup } from '../src/fleet/fleetTree';
 import { fleetRowKey, type FleetRow } from '../src/fleet/nestFleet';
 import {
-  boxOrder, footerWords, leadFacts, movementWords, programmeOrder, trayOf, type ProgrammeBoxView,
+  boxOrder, fleetHues, footerWords, leadFacts, movementWords, programmeOrder, trayOf, type ProgrammeBoxView,
 } from '../src/fleet/programmeBoxes';
 import {
   fleetBoxes, programmeNeeds, programmePanel, type BoxClock, type PanelProgramme, type ProgrammePanel,
@@ -302,7 +302,8 @@ describe('programmePanel (left-panel-programme-first, Task 4)', () => {
     expect(programmeOf(unseen.panel, 'port-api')).toMatchObject({ kind: 'orphan' });
     expect(programmeOf(unseen.panel, 'port-api').kicker.coordinatorWords).toBe('coordinated by coord-z');
     const seen = programmeOf(build(archived, runs).panel, 'port-api').kicker.coordinatorWords;
-    expect(seen === 'coordinated by coord-z' || seen === 'coordinator gone' || seen === 'coordinator asleep').toBe(true);
+    // Measured: the landed frame lists the archived row, so its presence reads gone and the words say so.
+    expect(seen).toBe('coordinator gone');
   });
 
   it('a server verdict of gone reads gone', () => {
@@ -488,6 +489,75 @@ describe('programmePanel (left-panel-programme-first, Task 4)', () => {
     // One far worker asking stays drawn: the footer counts the three the fold hides.
     const asks = build(swap(sessions, 'f1', askOf('coord-a')), runs);
     expect(footerWords(view, trayOf(programmeOf(asks.panel, 'billing').rows, 'coord-a'))?.[0]).toBe('3 more workers');
+  });
+
+  it("a led programme's kicker move is the row's move, the one its state stalls by", () => {
+    // `coord-a` leads billing (moved half an hour ago) and also claims docs-sweep, which moved seconds ago: the box's move,
+    // the one `boxState` reads, is the newer, and the kicker words the same span the state does.
+    const sessions = [coord('coord-a', 'project-a'), worker('w1', 'project-a'), worker('w2', 'project-a'), worker('w3', 'project-a'),
+      worker('w4', 'project-a')];
+    const runs = [
+      run(1, 'coord-a', 'w1', { program: 'billing', project: 'project-a', lastMoveAt: NOW - 30 * MIN }),
+      run(2, 'coord-a', 'w2', { program: 'billing', project: 'project-a', lastMoveAt: NOW - 30 * MIN }),
+      run(3, 'coord-a', 'w3', { program: 'billing', project: 'project-a', lastMoveAt: NOW - 30 * MIN }),
+      run(4, 'coord-a', 'w4', { program: 'docs-sweep', project: 'project-a', lastMoveAt: NOW - 10_000 }),
+    ];
+    const { panel } = build(sessions, runs);
+    const led = programmeOf(panel, 'billing');
+    expect(led.kind).toBe('led');
+    expect(led.card.row.lastMoveAt).toBe(NOW - 30 * MIN);
+    expect(led.lastMoveAt).toBe(NOW - 10_000);
+    expect(led.kicker.lastMoveAt).toBe(led.lastMoveAt);
+    // A second programme keeps its own card's move, which is its row's too.
+    const second = programmeOf(panel, 'docs-sweep');
+    expect(second.kicker.lastMoveAt).toBe(second.lastMoveAt);
+    expect(second.kicker.lastMoveAt).toBe(second.card.row.lastMoveAt);
+  });
+
+  it('a second or orphan row takes its hue from the fleet\'s one hue map, a card carrying its runs or not', () => {
+    const f = billing();
+    // The orphan's runs sit on a project no tree card carries: no card's `hues` holds the slug.
+    const runs = [...f.runs, ghostRun(10, 'port-api', 'ghost', { project: 'project-d' })];
+    const { panel, tree } = build(f.sessions, runs);
+    expect(tree.some((g) => g.hues.has('port-api'))).toBe(false);
+    const fleet = fleetHues(runs);
+    expect(fleet.get('port-api')).toBeDefined();
+    expect(programmeOf(panel, 'port-api').kicker.hue).toBe(fleet.get('port-api'));
+    // The cards' own entries are the fleet map's, so a card-carried slug reads the same hue either way.
+    expect(programmeOf(panel, 'billing').kicker.hue).toBe(fleet.get('billing'));
+    expect(tree.find((g) => g.hues.has('billing'))!.hues.get('billing')).toBe(fleet.get('billing'));
+  });
+
+  it('a card the panel did not touch is the tree\'s own card', () => {
+    const f = billing();
+    const { panel, tree } = build(f.sessions, f.runs);
+    // project-c holds only a plain session no programme lifted: the same object, not a copy.
+    expect(restRow(panel, 'project-c')).toBe(tree.find((g) => g.project === 'project-c'));
+    // project-a and project-b each lost rows to billing, so they are rebuilt.
+    expect(restRow(panel, 'project-a')).not.toBe(tree.find((g) => g.project === 'project-a'));
+    expect(restRow(panel, 'project-b')).not.toBe(tree.find((g) => g.project === 'project-b'));
+    // A card whose abroad changed is rebuilt too.
+    const homed = f.runs.map((r) => (r.id === 3 ? { ...r, homeProject: 'project-c' } : r));
+    const dead = build(swap(f.sessions, 'coord-a', DEAD), homed);
+    expect(dead.tree.find((g) => g.project === 'project-c')!.abroad.map((r) => r.id)).toEqual([3]);
+    expect(restRow(dead.panel, 'project-c')).not.toBe(dead.tree.find((g) => g.project === 'project-c'));
+  });
+
+  it('a card with no project in the list that the panel empties is an empty rest card, in the no-sessions section', () => {
+    // `project-x` is in no list: the tree draws a card for the far worker alone, so once the live head lifts it, the grouping
+    // step over the rest has no group for it, and the rest builds an empty one.
+    const sessions = [coord('coord-a', 'project-a'), worker('k1', 'project-a'), worker('far', 'project-x')];
+    const runs = [
+      run(1, 'coord-a', 'k1', { program: 'billing', project: 'project-a' }),
+      run(2, 'coord-a', 'far', { program: 'billing', project: 'project-x' }),
+    ];
+    const { panel, tree } = build(sessions, runs);
+    expect(tree.find((g) => g.project === 'project-x')!.sessions.map((s) => s.id)).toEqual(['far']);
+    const card = restRow(panel, 'project-x');
+    expect(card).toBeDefined();
+    expect(card).toMatchObject({ sessions: [], archived: [], released: [], attention: false, busy: 0, rows: [] });
+    expect(splitNoSessions(panel.rest, NO_EXTRAS, null).noSessions.map((g) => g.project)).toContain('project-x');
+    expect(splitNoSessions(panel.rest, NO_EXTRAS, null).listed.map((g) => g.project)).not.toContain('project-x');
   });
 
   it('restHeld: the open session is a rest row, or in a rest card\'s Released or Archived fold', () => {

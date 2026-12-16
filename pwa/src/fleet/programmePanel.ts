@@ -13,10 +13,10 @@ import type { FleetSession, RunSummary } from '../../../shared/api';
 import type { Acks } from '../lib/seen';
 import type { CardProgramme } from '../screens/usePrograms';
 import type { FleetTreeGroup } from './fleetTree';
-import { groupFleet } from './groupFleet';
+import { groupFleet, type FleetGroup } from './groupFleet';
 import { fleetRowKey, type FleetRow } from './nestFleet';
 import {
-  boxNeeds, boxOrder, boxState, cardAbroad, leadFacts, motionState, programmeBoxes, programmeOrder, reposOf, rowRun,
+  boxNeeds, boxOrder, boxState, cardAbroad, fleetHues, leadFacts, motionState, programmeBoxes, programmeOrder, reposOf, rowRun,
   type BoxState, type ProgHue, type ProgrammeBoxView,
 } from './programmeBoxes';
 import { coordinatorPresence } from './presence';
@@ -121,8 +121,10 @@ export interface ProgrammeKickerFacts {
   /** `leadFacts(card.open).waiting`. */
   readonly waiting: ProgrammeBoxView['waiting'];
   readonly repos: readonly string[];
-  /** `card.row.lastMoveAt`: worded by `movementWords({ lastMoveAt, waiting }, state, now)`, drawn by `BoxKicker` on its
-   *  second line, right-aligned after the coordinator words, where a led box's coordinator row shows its move. */
+  /** The programme's own `lastMoveAt` (so the kicker never words a different span from the state): a led row's is the
+   *  box's move, the one its state stalls by; a second or orphan row's is `card.row.lastMoveAt`. Worded by
+   *  `movementWords({ lastMoveAt, waiting }, state, now)`, drawn by `BoxKicker` on its second line, right-aligned after
+   *  the coordinator words, where a led box's coordinator row shows its move. */
   readonly lastMoveAt: number | null;
   /** second: `coordinated by <id>, under <lead title>`. orphan: `coordinator <word>` when the server's verdict or the
    *  measured presence answers (`coordinatorFactWord`), else `coordinated by <claimedBy>`; null for led. */
@@ -176,6 +178,20 @@ const asChild = (row: FleetRow): FleetRow => ({ ...row, depth: 1 });
 const sessionIdsOf = (rows: readonly { readonly kind: string }[]): string[] =>
   rows.flatMap((r) => (r.kind === 'session' ? [(r as Extract<FleetRow, { kind: 'session' }>).session.id] : []));
 
+const sameIds = (a: readonly { readonly id: string }[], b: readonly { readonly id: string }[]): boolean =>
+  a.length === b.length && a.every((x, i) => x.id === b[i]!.id);
+const sameRuns = (a: readonly RunSummary[], b: readonly RunSummary[]): boolean =>
+  a.length === b.length && a.every((x, i) => x.id === b[i]!.id);
+
+/** Whether a rebuilt group's facts are the tree card's own: its scalar facts and pin, and its session lists by ids. */
+function sameFacts(a: FleetGroup, b: FleetGroup): boolean {
+  return a.attention === b.attention && a.busy === b.busy && a.unseen === b.unseen && a.stranded === b.stranded
+    && a.pin.state === b.pin.state && (a.pin.state !== 'shared' || (b.pin.state === 'shared' && a.pin.home === b.pin.home))
+    && sameIds(a.sessions, b.sessions) && sameIds(a.archived, b.archived) && sameIds(a.released, b.released)
+    && a.elsewhere.length === b.elsewhere.length
+    && a.elsewhere.every((e, i) => e.project === b.elsewhere[i]!.project && e.count === b.elsewhere[i]!.count);
+}
+
 /** An orphan's coordinator, in words: what the server's verdict on its newest open run and the measured presence say
  *  (`coordinatorFactWord`), else its name. A coordinator that is only missing from the list is never "gone". */
 function orphanWords(
@@ -222,7 +238,10 @@ export function programmePanel(
   const ordered = [...boxes.boxes].sort((a, b) => (place.get(a.view.coordinatorId) ?? Infinity) - (place.get(b.view.coordinatorId) ?? Infinity));
   const leading = new Map<string, FleetBox[]>();
   for (const b of ordered) leading.set(b.view.lead.slug, [...(leading.get(b.view.lead.slug) ?? []), b]);
-  const hueOf = (slug: string): ProgHue | undefined => tree.map((g) => g.hues.get(slug)).find((h) => h !== undefined);
+  // The fleet's one hue map, the call `fleetTree` makes over the runs frame: the board's open runs are that frame (the cards
+  // group it), and the map reads only the set of open slugs, so a programme no tree card carries a run of has its hue too.
+  const hues = fleetHues(cards.flatMap((c) => c.open));
+  const hueOf = (slug: string): ProgHue | undefined => hues.get(slug);
 
   const lifted = new Set<string>();
   const ledViews: ProgrammeBoxView[] = [];
@@ -247,7 +266,7 @@ export function programmePanel(
       state: programmeNeeds(drawn) ? 'needs' : motionState(lastMoveAt, clock.now, clock.quietMs, clock.paused),
       kicker: {
         slug: card.row.slug, title: card.title, hue: box.view.lead.hue, frame: facts.progress, waiting: facts.waiting,
-        repos: reposOf(card.open, box.project), lastMoveAt: card.row.lastMoveAt, coordinatorWords: null,
+        repos: reposOf(card.open, box.project), lastMoveAt, coordinatorWords: null,
       },
       rows: foldRows(drawn, open, selectedId),
       abroad: box.view.abroad.filter((r) => {
@@ -298,12 +317,15 @@ export function programmePanel(
   const rebuilt = new Map(groupFleet(sessions.filter((s) => !lifted.has(s.id)), projects, acks).map((g) => [g.project, g] as const));
   const rest = tree.map((g): FleetTreeGroup => {
     const facts = rebuilt.get(g.project) ?? groupFleet([], [g.project], acks)[0]!;
+    const rows = g.rows.filter((r) => !lifted.has(fleetRowKey(r)));
+    const abroad = cardAbroad(g.abroad, ledViews);
+    // A card nothing was lifted from, whose abroad and facts are its own, is the tree's own object (one identity per card).
+    if (rows.length === g.rows.length && sameRuns(abroad, g.abroad) && sameFacts(facts, g)) return g;
     return {
       ...g,
       sessions: facts.sessions, attention: facts.attention, busy: facts.busy, unseen: facts.unseen, pin: facts.pin,
       stranded: facts.stranded, archived: facts.archived, released: facts.released, elsewhere: facts.elsewhere,
-      rows: g.rows.filter((r) => !lifted.has(fleetRowKey(r))),
-      abroad: cardAbroad(g.abroad, ledViews),
+      rows, abroad,
     };
   });
   return {
