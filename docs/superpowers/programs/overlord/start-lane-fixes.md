@@ -2,7 +2,8 @@
 
 Tickets `overlord-start-card-before-generation` (Part A) and `overlord-failed-start-leftovers` (Part B), epic `follow-ups`. No
 spec: the brief, the tickets and the code's comments are the plan. The issued block D-9846..D-9849 numbers the four departures
-below that change what a reader sees; the rest are named by slug only.
+below that change what a reader sees, defined in `docs/superpowers/plans/2026-12-16-overlord-start-lane-departures.md` (the
+deviation-refs floor counts definitions in plans only); the rest are named by slug only.
 
 ## Part A: the card read waits for the generation
 
