@@ -116,22 +116,41 @@ function isJsonObjectText(w: string): boolean {
   try { return isObj(JSON.parse(w)); } catch { return false; }
 }
 
-/** The first refused word of `words` and the rule it broke, or null when every word passes. */
-export function ownListsArgvVerdict(words: readonly unknown[]): { readonly index: number; readonly rule: ArgvRule } | null {
+/** The argv rule's two patterns. The rule is a function of them, so a test can build a loosened rule and show the
+ *  fingerprint (and so the recipe's version) moves with it. */
+export interface OwnListsArgvGrammar {
+  /** What a plain word must match (letters, digits and `,._-`). */
+  readonly flagWord: RegExp;
+  /** What a `--agents` or `--settings` value may not hold (a quote or a control character). */
+  readonly quoteOrControl: RegExp;
+}
+export const OWN_LISTS_ARGV_GRAMMAR: OwnListsArgvGrammar = { flagWord: FLAG_WORD, quoteOrControl: QUOTE_OR_CONTROL };
+
+export type OwnListsArgvVerdict = { readonly index: number; readonly rule: ArgvRule } | null;
+
+/** The verdict function of a grammar: the first refused word of `words` and the rule it broke, or null when every word passes. */
+export function ownListsArgvVerdictWith(grammar: OwnListsArgvGrammar): (words: readonly unknown[]) => OwnListsArgvVerdict {
+  return (words) => argvVerdictOf(grammar, words);
+}
+
+function argvVerdictOf(grammar: OwnListsArgvGrammar, words: readonly unknown[]): OwnListsArgvVerdict {
   for (let i = 0; i < words.length; i++) {
     const w = words[i];
     if (typeof w !== 'string') return { index: i, rule: 'not-a-string' };
     if (w.endsWith(';')) return { index: i, rule: 'semicolon' };
     const prev = i > 0 ? words[i - 1] : undefined;
     if (typeof prev === 'string' && JSON_VALUE_FLAGS.includes(prev)) {
-      if (QUOTE_OR_CONTROL.test(w)) return { index: i, rule: 'json-quote-or-control' };
+      if (grammar.quoteOrControl.test(w)) return { index: i, rule: 'json-quote-or-control' };
       if (!isJsonObjectText(w)) return { index: i, rule: 'json-not-object' };
-    } else if (!FLAG_WORD.test(w)) return { index: i, rule: 'word-shape' };
+    } else if (!grammar.flagWord.test(w)) return { index: i, rule: 'word-shape' };
   }
   const last = words[words.length - 1];
   if (typeof last === 'string' && JSON_VALUE_FLAGS.includes(last)) return { index: words.length - 1, rule: 'json-missing' };
   return null;
 }
+
+/** The real rule: {@link ownListsArgvVerdictWith} over {@link OWN_LISTS_ARGV_GRAMMAR}. */
+export const ownListsArgvVerdict: (words: readonly unknown[]) => OwnListsArgvVerdict = ownListsArgvVerdictWith(OWN_LISTS_ARGV_GRAMMAR);
 
 /** THE argv word grammar: the words after the build, as the agent's pane command passes them. Null when every word passes,
  *  else one sentence naming the first refused word's index and why. A `--agents` or `--settings` takes one JSON object as
@@ -142,12 +161,16 @@ export function ownListsArgvRefusal(words: readonly unknown[]): string | null {
   return `word ${v.index} of the build's arguments ${ARGV_RULE_TEXT[v.rule]}`;
 }
 
-/** The probe table the fingerprint reads. */
+/** The probe table the fingerprint reads. The first eighteen probes are the original table (do not reorder them). The
+ *  last seven are what tells the rule's patterns apart: a quote, a raw DEL and a whitespace control each inside VALID JSON
+ *  (so `json-not-object` cannot refuse them first), and one flag-boundary character each (`/`, `:`, `+`) in a plain word. */
 const ARGV_PROBES: readonly (readonly unknown[])[] = [
   [], ['--a'], ['a;'], ['a b'],
   ['--settings', '{"a":1}'], ['--settings', "{'a':1}"], ['--settings', '[1]'], ['--settings', '{"a":"\u0007"}'],
   ['--agents', '{"r":{"d":"x"}}'], ['--agents'], ['--tools', 'Read,Grep'], ['x=y'], ['--settings', '{"a":1};'], [1],
   ['--settings', 'not json'], ['--settings', 'null'], ['--agents', '{"a":1}', 'x'], ['a', ''],
+  ['--settings', '{"a":"it\'s"}'], ['--settings', '{"a":"\u007f"}'], ['--settings', '{\n"a":1}'], ['--agents', '{\t"a":1}'],
+  ['a/b'], ['a:b'], ['a+b'],
 ];
 
 /** What `rule` answers on the probe table, as text: for each probe, null or the index of the first refused word. A change in

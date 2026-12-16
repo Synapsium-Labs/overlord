@@ -4,9 +4,10 @@
 import { describe, expect, it } from 'vitest';
 import {
   OWN_LISTS_ADDED_NAMES, OWN_LISTS_AFTER_EXIT_ENTRIES, OWN_LISTS_CONFIG_FILE, OWN_LISTS_MANAGED_PATHS, OWN_LISTS_PARENT_SOURCES,
-  OWN_LISTS_SWITCHES, OWN_LISTS_TMUX_MARKERS, ccdFlagLine, ownListsArgvFingerprint, ownListsArgvFingerprintOf, ownListsArgvRefusal,
-  ownListsArgvVerdict, renderLaunchRow,
+  OWN_LISTS_ARGV_GRAMMAR, OWN_LISTS_SWITCHES, OWN_LISTS_TMUX_MARKERS, ccdFlagLine, ownListsArgvFingerprint, ownListsArgvFingerprintOf,
+  ownListsArgvRefusal, ownListsArgvVerdict, ownListsArgvVerdictWith, renderLaunchRow,
 } from '../../shared/ownListsLaunch.js';
+import { ownListsRecipeVersion, ownListsRecipeVersionOf, ownListsVersionParts } from '../../shared/ownListsResult.js';
 
 type Row = Record<string, unknown>;
 const base = (): Row => ({
@@ -179,6 +180,18 @@ describe('ownListsArgvRefusal, the argv word grammar', () => {
     });
   }
 
+  // The control-character arm alone (review 6098 F3): each value is valid JSON, so `json-not-object` cannot be what refuses it.
+  const controlArm: [string, readonly unknown[]][] = [
+    ['a settings value with a newline', ['--settings', '{\n"a":1}']],
+    ['an agents value with a tab', ['--agents', '{\t"a":1}']],
+  ];
+  for (const [name, w] of controlArm) {
+    it(`refuses ${name} at word 1 by the quote-or-control rule`, () => {
+      expect(() => JSON.parse(w[1] as string)).not.toThrow();
+      expect(ownListsArgvVerdict(w)).toEqual({ index: 1, rule: 'json-quote-or-control' });
+      expect(ownListsArgvRefusal(w)).toContain('word 1 ');
+    });
+  }
   it('each rule has its own reason in the sentence', () => {
     const reasons = new Set([[1], ['a;'], ['--agents'], ['--settings', "{'a':1}"], ['--settings', '[1]'], ['a b']].map((w) => ownListsArgvVerdict(w)?.rule));
     expect(reasons.size).toBe(6);
@@ -207,8 +220,30 @@ describe('ownListsArgvFingerprint', () => {
       null, 1, 1, 1,
       null, 0, null, 0, 1, 0,
       1, 1, null, 1,
+      1, 1, 1, 1,
+      0, 0, 0,
     ]);
   });
+  // A loosened RULE (not a faked answer): the fingerprint and the recipe's version both move with it.
+  const { flagWord, quoteOrControl } = OWN_LISTS_ARGV_GRAMMAR;
+  const loosened: [string, { flagWord: RegExp; quoteOrControl: RegExp }][] = [
+    ['the quote arm removed', { flagWord, quoteOrControl: /[\u0000-\u001f\u007f]/ }],
+    ['the control range removed', { flagWord, quoteOrControl: /['\u007f]/ }],
+    ['DEL removed', { flagWord, quoteOrControl: /['\u0000-\u001f]/ }],
+    ['the flag word widened by a slash', { flagWord: /^[A-Za-z0-9,._/-]+$/, quoteOrControl }],
+    ['the flag word widened by a colon', { flagWord: /^[A-Za-z0-9,._:-]+$/, quoteOrControl }],
+    ['the flag word widened by a plus', { flagWord: /^[A-Za-z0-9,._+-]+$/, quoteOrControl }],
+  ];
+  it('builds the real rule from the real grammar', () => {
+    expect(ownListsArgvFingerprintOf(ownListsArgvVerdictWith(OWN_LISTS_ARGV_GRAMMAR))).toBe(real);
+  });
+  for (const [name, grammar] of loosened) {
+    it(`changes the fingerprint and the recipe version when the rule has ${name}`, () => {
+      const fp = ownListsArgvFingerprintOf(ownListsArgvVerdictWith(grammar));
+      expect(fp).not.toBe(real);
+      expect(ownListsRecipeVersionOf({ ...ownListsVersionParts(), argv: fp })).not.toBe(ownListsRecipeVersion);
+    });
+  }
   // A rule that differs from the real one on one probe changes the text.
   const probes: [string, (w: readonly unknown[]) => boolean][] = [
     ['the semicolon rule', (w) => w.length === 1 && w[0] === 'a;'],
