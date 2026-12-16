@@ -71,7 +71,7 @@ afterEach(async () => {
 });
 
 function build(): Rig {
-  const home = mkTmp('ccrc-fleet-tick-catch-');
+  const home = mkTmp('tick-catch-');
   const deps = testDeps(home);
   mkdirSync(deps.cfg.registryDir, { recursive: true });
   let thrown = 0;
