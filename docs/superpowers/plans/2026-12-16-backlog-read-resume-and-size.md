@@ -35,7 +35,9 @@ file shrank under the window's byte reads), which is D-9799's reachable path.
 - Frames stay additive and `FLEET_PROTO` does not move; an adapter never narrows a distinction it received.
 - No edit to `shared/api.ts` or `server/src/fleet.ts` (another programme's claim), nor to `server/src/remote/io.ts`.
 - Red first: each defect has a case red on `main` and green at the tip, and a named mutant of its guard that turns it red.
-  A cut-short file is made deterministic by a stubbed read, never by timing.
+  A cut-short file is made deterministic by a stubbed read, never by timing. (The amendment for call 6008 removed this
+  line's second clause, "a proof gap closed has a mutant the new case kills", because its only subject was item 2's proof
+  gap, which closes with evidence and no case.)
 - Fixtures: made-up values, neutral names (`lane-a`, `project-a`, agent ids `a1`, `a2`).
 - Tests and typechecks only through `ccrc test -- <command>` from inside `server/`, vitest with `--maxWorkers=2`, in the
   foreground.
@@ -50,8 +52,10 @@ file shrank under the window's byte reads), which is D-9799's reachable path.
 3. The fact the scan completes is never delivered twice: the resumed tailer reads only the tail of that line, which
    parses to nothing (and `foldHelperFacts` is per id, so a repeat would fold to the same fact). Pinned in Task 1.
 4. A file that keeps shrinking under every decoded read, or shrinks and regrows past its first size: the backlog ends
-   unmeasured after the second read, or exact after it, never loops and never answers an offset past the size. Pinned in
-   Task 3.
+   unmeasured after the second read, never loops and never answers an offset past the size. A cut that regrows is caught
+   only above the decode's inflation margin: a cut the decode hides (a few bytes, when the read starts inside a character)
+   that then regrows past the first size passes both checks, as on main (fix round 1, F2; accepted as a limit, call 6029).
+   Pinned in Task 3.
 5. A file unlinked between the decoded read and the size re-measure: answered missing and measured, as the window's
    absent arm is. Pinned in Task 3.
 
@@ -190,10 +194,12 @@ Rule. After a successful decoded read, in this order:
 1. The pure check (S6): `Buffer.byteLength(res.data) < res.size - start` is `'shrank'`. Decoding never makes text
    shorter in bytes (a whole character keeps its length, a broken one becomes U+FFFD, 3 bytes for 1 to 3), and both
    adapters decode with `Buffer#toString('utf8')`, which strips no BOM, so fewer bytes than the range means the read came
-   back short. This catches a file that shrank and then regrew past its first size, which the second stat cannot see.
+   back short. This catches a file that shrank and then regrew past its first size, which the second stat cannot see, when
+   the cut is above the decode's inflation margin.
 2. The second stat: `statMeasured(file)` not ok, or a size below `res.size`, is `'shrank'`. A size at or above it is a
    file that held or grew, and the answer is built as today: growth never trips the unmeasured arm. This catches a cut the
-   decode hides (up to 4 bytes, when the read starts inside a character) and a cut just after the read.
+   decode hides (up to 6 bytes when the read begins inside a character, 2 more when it ends inside one) and a cut just
+   after the read.
 
 - [ ] **Step 1: Characterize before the move.** The split arm's final answer is pinned today by
   `transcript-backlog-leftovers.test.ts` "one read tokened and one tokenless on every attempt: unmeasured after the window
