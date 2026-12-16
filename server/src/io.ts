@@ -14,6 +14,7 @@ import type { BackupRead } from '../../shared/backup.js';
 import { captureTestbox, measureTestbox, realTestboxSeams, syncTestboxTools } from '../../agent/src/testboxOp.js';
 import { makeModelsSpawn, modelsEnv, runModelsOp } from '../../agent/src/modelsop.js';
 import type { ModelClass } from '../../shared/models.js';
+import type { FleetRole } from '../../shared/fleetRoles.js';
 import type { OverlordHistoryRequest } from '../../shared/overlordHistory.js';
 import type { OverlordHistoryAsked } from './coord/overlordHistory.js';
 import { readHostMachine, readScopeStalls, type HostMachineReading, type HostPsi, type ScopeStallReading } from '../../shared/pressure.js';
@@ -303,8 +304,9 @@ export interface FleetIO {
    *  `readTestboxCaptureReply` knows (a job may have gone out). None is ever `ok`. `recipe: 'delivery'` with its `part`
    *  (Desktop polish wave 178) asks for one part of the paste delivery recipe and reads the reply as one; absent, the job is
    *  a build-trust capture; `recipe: 'frames'` (wave 187) asks one part of the box frames recipe the same way. One member whose arguments are either ask, so a delivery ask with no part cannot be written
-   *  (call 1253); an untyped caller's is never sent, and answers `not-started`: no job went out. */
-  testboxCapture(...ask: [build: string] | [build: string, recipe: 'delivery' | 'frames', part: number]): Promise<CaptureAsked>;
+   *  (call 1253); an untyped caller's is never sent, and answers `not-started`: no job went out. `recipe: 'own-lists'` with
+   *  its `role` (Overlord own lists W2) asks one surfaced role's lists capture the same way, the role in the part's place. */
+  testboxCapture(...ask: [build: string] | [build: string, recipe: 'delivery' | 'frames', part: number] | [build: string, recipe: 'own-lists', role: FleetRole]): Promise<CaptureAsked>;
   /** The `testbox-admin` op (test box connect spec §2.1, plan TC12, D-8166): runs `ccrc testbox-admin <sub>` on ITS box with
    *  the builder's argv and the agent's own `--from agent`. Failure contract: never rejects. The builder's refusal is
    *  `refused` (nothing sent), an agent that does not list the op is `unsupported` (never sent it), a frame that never left
@@ -641,7 +643,7 @@ export const localIO: FleetIO = {
   // The agent's own op bodies on this box (D-7411), as `statfsMeasured` calls `measureDisk`; neither ever rejects.
   testboxMeasured: () => localTestbox(os.homedir()),
   testboxToolsSync: () => localTestboxSync(os.homedir()),
-  testboxCapture: (build: string, recipe?: 'delivery' | 'frames', part?: number) => localTestboxCapture(build, os.homedir(), recipe, part),
+  testboxCapture: (build: string, recipe?: 'delivery' | 'frames' | 'own-lists', third?: number | FleetRole) => localTestboxCapture(build, os.homedir(), recipe, third),
   // The server's local arm spawns the verb itself (`testboxAdmin.ts#localTestboxAdminOps`); this seam is the agent arm's.
   testboxAdmin: async () => ({ kind: 'unsupported' }),
   // The bare localIO has no configured home: `localIOFor(home)` runs the local arm, so nothing here ever spawns against
@@ -664,9 +666,12 @@ export async function localTestboxSync(home: string): Promise<TestboxSyncAsked> 
 /** The `testbox-capture` op's body on `home` (build capture runner spec §2.5): the agent's own `captureTestbox` with the
  *  real seams, as `localTestbox` runs the `testbox` op's; it reads the host's settings through `home`'s launcher. No gate
  *  here: the capture lane sends one job at a time. */
-export async function localTestboxCapture(build: string, home: string, recipe?: 'delivery' | 'frames', part?: number): Promise<CaptureAsked> {
-  if (recipe !== undefined && part === undefined) return { ok: false, reason: 'not-started' };
-  try { return { ok: true, reply: await captureTestbox(build, realTestboxSeams(), home, recipe ?? 'build-trust', part) }; } catch { return { ok: false, reason: 'unanswered' }; }
+export async function localTestboxCapture(build: string, home: string, recipe?: 'delivery' | 'frames' | 'own-lists', third?: number | FleetRole): Promise<CaptureAsked> {
+  // The third argument is the part for a delivery or frames ask and the role for an own-lists ask; a missing one is never run.
+  if (recipe !== undefined && third === undefined) return { ok: false, reason: 'not-started' };
+  const part = typeof third === 'number' ? third : undefined;
+  const role = typeof third === 'string' ? third : undefined;
+  try { return { ok: true, reply: await captureTestbox(build, realTestboxSeams(), home, recipe ?? 'build-trust', part, role) }; } catch { return { ok: false, reason: 'unanswered' }; }
 }
 
 /** The `models` op's local arm on `home` (D-8687, D-8693): the agent's own body (`runModelsOp`, the builder again, the
@@ -691,7 +696,7 @@ export function localIOFor(home: string): FleetIO {
   return {
     ...localIO, statfsMeasured: () => measureLocalDisk(home), pressureMeasured: async () => localPressure(home),
     testboxMeasured: () => localTestbox(home), testboxToolsSync: () => localTestboxSync(home),
-    testboxCapture: (build: string, recipe?: 'delivery' | 'frames', part?: number) => localTestboxCapture(build, home, recipe, part),
+    testboxCapture: (build: string, recipe?: 'delivery' | 'frames' | 'own-lists', third?: number | FleetRole) => localTestboxCapture(build, home, recipe, third),
     models: (lane, action, cls) => localModels(home, lane, action, cls),
   };
 }

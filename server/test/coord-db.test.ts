@@ -845,9 +845,10 @@ describe('coord.db: migration 4 — runs.dispatchStartedAt', () => {
     // and MIGRATIONS[179] (flow_pin_moves, the flow pin's history, Kit wave 17),
     // and MIGRATIONS[180] (operator_items.subject, a server item's subject, D-9770),
     // and MIGRATIONS[181] (continuity_degrade_stays, a degraded renewal's notice and its streak, D-9771),
-    // and MIGRATIONS[182] (flow_hidden_templates, the operator's hidden templates list, Kit wave 18).
-    expect(COORD_SCHEMA_VERSION).toBe(183);
-    expect(MIGRATIONS.length).toBe(183);
+    // and MIGRATIONS[182] (claude_build_own_lists, the own-lists capture, Overlord own lists W2),
+    // and MIGRATIONS[183] (flow_hidden_templates, the operator's hidden templates list, Kit wave 18).
+    expect(COORD_SCHEMA_VERSION).toBe(184);
+    expect(MIGRATIONS.length).toBe(184);
   });
 
   it('is ADDITIVE: every column migration 1 wrote is still on the table, unchanged', () => {
@@ -1087,9 +1088,9 @@ describe('coord.db: migration 11— runs.kind and runs.reviews (design 2026-09-1
     // record), and MIGRATIONS[176] (the coordinator-kickoff read's partial index, D-9772), and MIGRATIONS[177] (the
     // admission wake's evidence table, Task 6n), and MIGRATIONS[178] (the ticket a block names), and MIGRATIONS[179] (the
     // flow pin's history, Kit wave 17), and MIGRATIONS[180] (a server item's subject, D-9770), and MIGRATIONS[181] (the
-    // degrade stays, D-9771), and MIGRATIONS[182] (the hidden templates list, Kit wave 18); the migration above is still
-    // entry 11.
-    expect(COORD_SCHEMA_VERSION).toBe(183);
+    // degrade stays, D-9771), and MIGRATIONS[182] (the own-lists capture, own lists W2), and MIGRATIONS[183] (the hidden
+    // templates list, Kit wave 18); the migration above is still entry 11.
+    expect(COORD_SCHEMA_VERSION).toBe(184);
     const row = db.prepare('SELECT kind, reviews FROM runs').get() as { kind: string; reviews: number | null };
     expect(row).toEqual({ kind: 'work', reviews: null });
     db.close();

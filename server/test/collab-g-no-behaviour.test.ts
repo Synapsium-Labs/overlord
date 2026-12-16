@@ -80,7 +80,7 @@ const soft = (readersRunning: SoftInputs['readersRunning']): SoftInputs => ({
   role: 'worker', hibernateHold: { held: false }, readersRunning,
   operatorQuietObservedMs: { kind: 'measured', value: DAY }, placeHiddenObservedMs: { kind: 'not-applicable' },
   mode: 'when-away', dueSinceObservedMs: 0, generationAgeObservedMs: 10 * DAY, holdOffUntilObservedMs: null,
-  softRenewalsInWindow: 0, overlordOutsideActive: false,
+  softRenewalsInWindow: 0, overlordOutsideActive: false, readyUnheld: { kind: 'not-applicable' },
 });
 
 /** The store's own row ids, dropped: G's rows take ids between main's, and no reader decides by an id's value. */

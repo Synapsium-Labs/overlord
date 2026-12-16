@@ -16,8 +16,10 @@ import { TESTBOX_CAPTURE_DEADLINE_MS, UPDATE_SPAWN_DRAIN_MS } from '../../shared
 import type { CaptureAnswer, CaptureSubmit } from '../../shared/claudeBuildCapture.js';
 import { readTestboxFrame } from '../../shared/testbox.js';
 import {
-  CAPTURE_DEADLINE_MARGIN_MS, CAPTURE_LATE_DETAIL, CAPTURE_STEPS, CAPTURE_TIMINGS, captureStartsLate, captureWorstCaseMs, type BuildFileFacts, type CaptureTimings,
+  CAPTURE_DEADLINE_MARGIN_MS, CAPTURE_LATE_DETAIL, CAPTURE_STEPS, CAPTURE_TIMINGS, captureStartsLate, captureWorstCaseMs, ownListsStartsLate, ownListsWorstCaseMs,
+  type BuildFileFacts, type CaptureTimings,
 } from '../src/testbox/capture.js';
+import { nodeOwnListsFs, type OwnListsFs } from '../src/testbox/captureOwnListsChecks.js';
 import { DELIVERY_PART_COUNT, deliveryParts } from '../../shared/deliveryResult.js';
 import { DELIVERY_STEPS_BEFORE, deliveryPartCount, deliveryStartsLate, deliveryWorstCaseMs } from '../src/testbox/captureDelivery.js';
 import { CaptureDesk, type CaptureDeskDeps, type CaptureRunnerLike } from '../src/testbox/captureDesk.js';
@@ -28,7 +30,7 @@ import type { SystemManager } from '../src/testbox/systemd.js';
 import { appendFileSync, mkdirSync, realpathSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import type { TestboxConfig } from '../src/testbox/config.js';
-import { captureDeskComposed, deliveryOf, deliveryWiring } from '../src/testbox/main.js';
+import { captureDeskComposed, deliveryOf, deliveryWiring, ownListsOf } from '../src/testbox/main.js';
 import { framesWorstCaseMs } from '../src/testbox/captureFrames.js';
 import type { FramesDriver } from '../src/testbox/captureFramesRun.js';
 import { framesDriveSteps } from '../../shared/framesCapture.js';
@@ -39,10 +41,13 @@ import { mkTmp } from './tmpHelpers.js';
 const T: CaptureTimings = {
   stepMs: 1000, exitMs: 100, pollMs: 10, tmuxCallMs: 20, stopWaitMs: 50, standInCloseMs: 30, setupMs: 5, removeMs: 7,
   deliveryDriveMs: 300, deliveryKillGraceMs: 60, deliverySettleMs: 200, deliveryQuietMs: 40,
-  framesDriveMs: 250, framesPersonDriveMs: 900, framesHoldMs: 600,
+  framesDriveMs: 250, framesPersonDriveMs: 900, framesHoldMs: 600, ownListsProcessMs: 120,
 };
-/** The delivery recipe's bounds in the contract (Desktop polish wave 178): build trust's worst case never reads them. */
-const DELIVERY_KEYS: readonly (keyof CaptureTimings)[] = ['deliveryDriveMs', 'deliveryKillGraceMs', 'deliverySettleMs', 'deliveryQuietMs', 'framesDriveMs', 'framesPersonDriveMs', 'framesHoldMs'];
+/** The other recipes' bounds in the contract (the delivery recipe's, Desktop polish wave 178; the frames recipe's; the own-lists
+ *  recipe's process wait, own lists W1c): build trust's worst case never reads them. */
+const DELIVERY_KEYS: readonly (keyof CaptureTimings)[] = ['deliveryDriveMs', 'deliveryKillGraceMs', 'deliverySettleMs', 'deliveryQuietMs', 'framesDriveMs', 'framesPersonDriveMs', 'framesHoldMs', 'ownListsProcessMs'];
+/** The bounds the own-lists recipe's worst case reads: the ones it shares with build trust, less the typed steps' own, and its process wait. */
+const OWN_LISTS_KEYS: readonly (keyof CaptureTimings)[] = ['stepMs', 'exitMs', 'pollMs', 'tmuxCallMs', 'stopWaitMs', 'standInCloseMs', 'setupMs', 'removeMs', 'ownListsProcessMs'];
 
 describe('the worst case of one capture by the wired runner (capture.ts#captureWorstCaseMs)', () => {
   it('adds the setup allowance, the start, each typed step\'s two calls, each step\'s wait and a poll, the exit wait and a poll, the stop, the stop wait and a poll, the stand-in\'s close and the removal allowance', () => {
@@ -540,6 +545,155 @@ describe('gate G1: a frames part, composed, every bound taken, ends within its w
   }
   it('two of the longest part in a row, with the margin, fit the fleet agent\'s wait', () => {
     expect(2 * framesWorstCaseMs(t, longest) + CAPTURE_DEADLINE_MARGIN_MS).toBeLessThanOrEqual(TESTBOX_CAPTURE_DEADLINE_MS);
+  });
+});
+
+// Own lists W1c (spec 2026-12-14 section 4.2, the timing contract): the recipe has a worst case of its own, a late check beside
+// the others', and the composed runner's drive is held to it on the virtual clock, as build trust's and the delivery part's are.
+describe('the worst case of one own-lists capture (capture.ts#ownListsWorstCaseMs)', () => {
+  it('adds the setup allowance, the start, the process wait and a poll, the wait for SessionStart (a step) and a poll, the prompt\'s two calls and its wait and a poll, /exit\'s two calls and the exit wait and a poll, and the teardown as build trust counts it (the stop, the stop wait and a poll, the stand-in\'s close, the removal allowance)', () => {
+    const call = T.tmuxCallMs + UPDATE_SPAWN_DRAIN_MS;
+    const teardown = call + T.stopWaitMs + T.pollMs + T.standInCloseMs + T.removeMs;
+    expect(ownListsWorstCaseMs(T)).toBe(
+      T.setupMs + call + (T.ownListsProcessMs + T.pollMs) + (T.stepMs + T.pollMs) + (2 * call + T.stepMs + T.pollMs) + (2 * call + T.exitMs + T.pollMs) + teardown,
+    );
+  });
+  it('grows with each bound it is made of, by the bound\'s own count of it, and with no other', () => {
+    const base = ownListsWorstCaseMs(T);
+    for (const k of Object.keys(T) as (keyof CaptureTimings)[]) {
+      const grown = ownListsWorstCaseMs({ ...T, [k]: T[k] + 1 });
+      if (OWN_LISTS_KEYS.includes(k)) expect(grown, k).toBeGreaterThan(base);
+      else expect(grown, k).toBe(base);
+    }
+  });
+  it('the process wait is a bound of the contract, handed to the runner by the entry point from the contract it is built from, a seam\'s own value never taking its place', () => {
+    expect(CAPTURE_TIMINGS.ownListsProcessMs).toBeGreaterThan(0);
+    const fs = nodeOwnListsFs();
+    expect(ownListsOf({}, T).ownLists).toEqual({ fs: expect.anything(), processWaitMs: T.ownListsProcessMs });
+    expect(ownListsOf({ ownLists: { fs } }, T).ownLists).toEqual({ fs, processWaitMs: T.ownListsProcessMs });
+    expect(ownListsOf({ ownLists: { fs, processWaitMs: 1 } as never }, T).ownLists.processWaitMs).toBe(T.ownListsProcessMs);
+  });
+  it('under the contract, two own-lists captures, one behind the other, and an own-lists capture beside a build-trust one either way, fit the fleet agent\'s deadline with the margin', () => {
+    const own = ownListsWorstCaseMs(CAPTURE_TIMINGS);
+    const trust = captureWorstCaseMs(CAPTURE_TIMINGS);
+    expect(own).toBeLessThan(trust);
+    for (const [ahead, behind] of [[own, own], [own, trust], [trust, own]] as const) {
+      expect(ahead + behind + CAPTURE_DEADLINE_MARGIN_MS, `${ahead} then ${behind}`).toBeLessThanOrEqual(TESTBOX_CAPTURE_DEADLINE_MS);
+    }
+  });
+  it('the late check is the recipe\'s own, from both sides: a capture that waited the last instant the own-lists worst case leaves is not late, a millisecond more is', () => {
+    const last = TESTBOX_CAPTURE_DEADLINE_MS - ownListsWorstCaseMs(CAPTURE_TIMINGS) - CAPTURE_DEADLINE_MARGIN_MS;
+    expect([ownListsStartsLate(0, CAPTURE_TIMINGS), ownListsStartsLate(last, CAPTURE_TIMINGS), ownListsStartsLate(last + 1, CAPTURE_TIMINGS)]).toEqual([false, false, true]);
+    expect(captureStartsLate(last)).toBe(true);
+  });
+});
+
+describe('gate G1: an own-lists capture, composed, every bound taken, ends within its worst case and the pair inside the wait', () => {
+  const t = CAPTURE_TIMINGS;
+  const call = t.tmuxCallMs + UPDATE_SPAWN_DRAIN_MS;
+  /** The worst case less its two allowances and the five polls' overruns (the process wait's, the SessionStart wait's, the prompt
+   *  wait's, the exit wait's and the stop wait's) which this clock never has. Measured EXACTLY, so a bound the composition hands
+   *  the runner other than the contract's shows as a difference. */
+  const atLimits = ownListsWorstCaseMs(t) - t.setupMs - t.removeMs - 5 * t.pollMs;
+  const lastStart = TESTBOX_CAPTURE_DEADLINE_MS - ownListsWorstCaseMs(t) - CAPTURE_DEADLINE_MARGIN_MS;
+
+  /** The production desk and runner (`captureDeskComposed`), the real launcher on a spawner that takes each call's whole bound
+   *  plus the drain, a virtual clock. The build's process becomes the composed one at the process wait's last instant and it records
+   *  SessionStart at the last instant of the wait for it; the stand-in never receives the prompt (the prompt wait runs its whole step bound); the build never exits (the exit wait runs its whole
+   *  bound, the stop wait its whole bound) and the stand-in's close never ends. `heldAfterFirst` moves the clock on as the first
+   *  capture ends. */
+  async function drive(o: { builds: readonly string[]; heldAfterFirst?: number }) {
+    const root = realpathSync(mkTmp('ccrc-capg1o-'));
+    const sys = realpathSync(mkTmp('ccrc-capg1o-sys-'));
+    mkdirSync(path.join(root, 'captures', 'builds'), { recursive: true });
+    for (const b of o.builds) writeFileSync(path.join(root, 'captures', 'builds', b), 'bytes');
+    const cfg = { root, lines: new Map([['A_BOX_LINE', { key: 'A_BOX_LINE', def: '', value: root, from: 'file' }]]) } as unknown as TestboxConfig;
+    const clock = { now: 1_000_000 };
+    let started: { at: number; words: string[]; env: string[]; recording: string; began: boolean } | null = null;
+    const sleeps: number[] = [];
+    const bounds: number[] = [];
+    const calls: string[][] = [];
+    const real = nodeOwnListsFs(sys);
+    const fs: OwnListsFs = {
+      ...real,
+      exists: (p) => (p.startsWith(root) ? real.exists(p) : false),
+      // The process becomes the build exactly when the wait's bound is reached, never before.
+      procArgv: () => (started !== null && clock.now >= started.at + t.ownListsProcessMs ? started.words : null),
+      procEnv: () => (started !== null ? started.env : null),
+    };
+    const desk = captureDeskComposed(cfg, root, true, { home: root, seams: {
+      now: () => clock.now,
+      sleep: async (ms) => {
+        sleeps.push(ms);
+        clock.now += ms;
+        // The build records SessionStart at the last instant the wait for it holds: the process became the build at
+        // `started.at + ownListsProcessMs`, and the wait for the start runs one whole step bound from there.
+        if (started !== null && !started.began && clock.now >= started.at + t.ownListsProcessMs + t.stepMs) {
+          started.began = true;
+          appendFileSync(started.recording, `${JSON.stringify({ kind: 'hook', event: 'SessionStart', payload: {}, status: null })}\n`);
+        }
+      },
+      tmux: {
+        spawner: (env, boundMs) => {
+          bounds.push(boundMs);
+          return async (_file, args) => {
+            clock.now += call;
+            calls.push([...args]);
+            if (args.includes('new-session')) {
+              const at = args.indexOf('/usr/bin/env');
+              started = { at: clock.now, words: args.slice(at + 1), env: Object.entries(env).map(([k, v]) => `${k}=${v}`), recording: env['CCRC_CAPTURE_RECORDING']!, began: false };
+              return { status: 0, stdout: '4242\n', stderr: '', killed: false };
+            }
+            return { status: 0, stdout: '', stderr: '', killed: false };
+          };
+        },
+        signal: () => undefined,
+      },
+      standIn: async () => ({ port: 1, requests: [], routes: [], close: () => new Promise<void>(() => undefined) }),
+      ownLists: { fs },
+    } });
+    const at: number[] = [];
+    const ended: CaptureAnswer[] = [];
+    const t0 = clock.now;
+    const sink = { send: (f: CaptureAnswer): void => {
+      if (f.state === 'ended') {
+        if (at.length === 0) clock.now += o.heldAfterFirst ?? 0;
+        at.push(clock.now - t0);
+        ended.push(f);
+      }
+    } };
+    o.builds.forEach((b, n) => { desk.submit({ ...SUBMIT(n + 1), build: b, recipe: 'own-lists', role: 'overlord' }, sink); });
+    await desk.settled();
+    return { at, ended, bounds, sleeps, calls };
+  }
+
+  it('every bound taken: the process wait and the SessionStart wait to their last instants, the prompt wait and the exit wait in full, /exit, the stop and the stop wait; the first ends exactly at its limits inside its worst case, the second within the wait', async () => {
+    const r = await drive({ builds: [BUILD, '2.1.101'] });
+    // The runner reached its result at every bound (an unmeasured word with the clean checks, since no request and no transcript came).
+    expect(r.ended.map((f) => [f.result, f.detail, f.ownLists?.word])).toEqual([[null, null, 'unmeasured'], [null, null, 'unmeasured']]);
+    expect(r.ended[0]!.ownLists!.evidence.every((e) => e.clean)).toBe(true);
+    expect(atLimits).toBeLessThanOrEqual(ownListsWorstCaseMs(t));
+    expect(r.at).toEqual([atLimits, 2 * atLimits]);
+    expect(r.at[1]! + CAPTURE_DEADLINE_MARGIN_MS).toBeLessThanOrEqual(TESTBOX_CAPTURE_DEADLINE_MS);
+    // Every tmux call is asked at the contract's bound: the start, the prompt's two, /exit's two and the stop, for each capture.
+    expect(r.bounds).toEqual([t.tmuxCallMs, t.tmuxCallMs]);
+    expect(r.calls.filter((c) => c.includes('send-keys'))).toHaveLength(8);
+    // The runner sleeps the process wait's step, the contract's poll, and the stand-in's close bound, and nothing else.
+    expect([...new Set(r.sleeps)].sort((a, b) => a - b)).toEqual([20, t.pollMs, t.standInCloseMs].sort((a, b) => a - b));
+  });
+
+  it('a capture that waited exactly what the own-lists worst case leaves runs, and one that waited a millisecond more is ended late', async () => {
+    expect(lastStart).toBeGreaterThan(atLimits);
+    const fits = await drive({ builds: [BUILD, '2.1.101'], heldAfterFirst: lastStart - atLimits });
+    expect(fits.ended.map((f) => f.detail)).toEqual([null, null]);
+    expect(fits.at).toEqual([lastStart, lastStart + atLimits]);
+    const late = await drive({ builds: [BUILD, '2.1.101'], heldAfterFirst: lastStart - atLimits + 1 });
+    expect(late.ended.map((f) => f.detail)).toEqual([null, CAPTURE_LATE_DETAIL]);
+    expect(late.at).toEqual([lastStart + 1, lastStart + 1]);
+  });
+
+  it(`the setup and the removal are allowances, and a call is its bound plus the drain (the start, two for the prompt, two for /exit, the stop)`, () => {
+    expect(atLimits).toBe(call + t.ownListsProcessMs + t.stepMs + 2 * call + t.stepMs + 2 * call + t.exitMs + call + t.stopWaitMs + t.standInCloseMs);
   });
 });
 

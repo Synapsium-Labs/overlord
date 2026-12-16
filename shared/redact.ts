@@ -3,6 +3,6 @@
 // `redact.d.mts`.
 export {
   EGRESS_MASK, PEM_PRIVATE_KEY_SOURCE, PROFILES, RULE_IDS, docsRuleRows, historyRules, pemBlockSpans, pemStreamSpans, redact,
-  redactCount, type HistoryProfile, type HistoryRuleForm, type HistoryRuleSet, type PemStreamCarry, type RedactCount,
+  redactCount, ruleStep, type HistoryProfile, type HistoryRuleForm, type HistoryRuleSet, type PemStreamCarry, type RedactCount,
   type RedactProfile, type RedactShapes,
 } from './redact.mjs';

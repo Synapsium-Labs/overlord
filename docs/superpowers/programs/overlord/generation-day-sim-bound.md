@@ -2,6 +2,9 @@
 
 Programme `overlord`, wave 225, run 3697 (`generation-day-sim-bound`). Base: `main` at `7b0dc02ff9`.
 
+**Amended 2026-12-15: see §7.** The bound is now 30 s a seed, so 600 s a range and 600 s a mutation case. "In short" and
+§3 to §6 keep the values of 2026-11-25 (15 s a seed, 300 s) as the record of that wave.
+
 ## In short
 
 `server/test/sim/generation-day.test.ts` ran 200 seeds in one case under a 600 s bound. Each seed costs about 0.6 s of
@@ -140,3 +143,34 @@ At CI's worst measured rate (3.7 s a seed), a range takes about 74 s of its 300 
   store reads are its design. A coordinator who wants a faster day could ask for fewer store reads per pass, but that
   is the lane's own question, not this test's.
 - A merge arms nothing.
+
+## 7. Re-derived 2026-12-15: the seed bound doubles (coordinator unattended work C2, reviews 6070 F5, 6094 F2 and 6107 F1)
+
+The lane has grown since §1: a seed now costs 2.6 to 3.9 s of CPU on the dev box, four to six times §1's 0.6 s.
+Review 6070 measured seed 1 at 15.6 s and seeds 1 to 20 at 255 s of their 300 s inside a whole run at a load near 10,
+so the bound had too little headroom. `SEED_MS` is now 30 s, so a range's bound is 600 s and a mutation case's
+(`MUTATION_MS`, 20 seeds' worth) 600 s too. No invariant, scenario step, seed or mutant changed.
+
+CI has measured the current lane. The branch changes this file, so the pull request's fast plan selects it on every head.
+The PR's run 49680281890 at `d1ae9fe148` (job `server 1/12`, 2026-12-16, beside 73 other files) ran it whole: 40 of 40
+cases green, the file in 985.8 s, the ten ranges 70.6 to 93.7 s each (3.5 to 4.7 s a seed on average over a range;
+CI times no single seed), and the slowest mutation case 48.8 s. Review 6107's panel read the same file in the PR's two
+earlier runs (49639199072, 49645723733). This section's first version said that no CI run had selected the file; that
+was wrong, and review 6107 F1 corrected it.
+
+The two sets of measurements:
+
+| Measure | Value |
+|---|---|
+| CI, run 49680281890, job `server 1/12` (2026-12-16) | 40 of 40 green; ranges 70.6 to 93.7 s against 600 s; the worst mutation case 48.8 s against 600 s |
+| dev box, seeds 1 to 20 alone, one worker, load 9 to 11 on 16 cores (2026-12-15) | 2.6 to 3.9 s of CPU a seed, 2.5 to 7.4 s of wall time, 85 s in all |
+| dev box, the real case for seeds 1 to 20, beside a second worker on seeds 21 to 40, load 10 to 12 | 121 s; the worst seed 7.7 s |
+| review 6070, dev box, inside a whole run, load near 10 | seed 1 in 15.6 s, seeds 1 to 20 in 255 s |
+| dev box, the whole file after the change, `--maxWorkers=2`, beside other suites | 40 of 40 cases green; the ten ranges 59 to 150 s each against 600 s |
+
+**§3's rule still holds; the dev box sets the bound above it.** Four times CI's worst measured seed (4.7 s, the worst
+range's average) is 18.7 s, and `SEED_MS` is 30 s, 6.4 times that seed. A range's 600 s is 6.4 times CI's worst range,
+and a mutation case's 600 s is 12 times CI's worst. The loaded dev box is slower than CI here, and its whole-run worst
+sets the 30 s: 1.9 times its worst seed (15.6 s) and 2.35 times its worst range (255 s). **CI is the arbiter:** the pull
+request's fast run, the merge queue and the daily run each run this file in full. A range or mutation case timed out
+there is the measurement that re-derives this bound again, from that run's own timings, before any oracle is touched.

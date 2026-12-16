@@ -5815,6 +5815,38 @@ export const MIGRATIONS: readonly string[] = [
   `,
 
   // ── 183: user_version 182 -> 183 ──────────────────────────────────────────
+  // The own-lists capture (Overlord own lists W2; spec `docs/superpowers/specs/2026-12-14-overlord-own-lists-capture-design.md`
+  // section 4.3): `claude_build_own_lists`, one row per (build, profile digest), beside the trust, delivery and frames tables and
+  // never in them. ONE writer, the capture lane, through `coord/claudeBuildOwnListsStore.ts` (`CoordStore` keeps the delegates).
+  // `version`, `word`, the three name lists (JSON arrays, `listed` only), `evidence` (JSON) and `at` are set together, and null on
+  // a row that holds attempts only; `notSent` is why the last try sent nothing. `faults` counts the tries sent since the last
+  // stored result under recipe version `faultVersion` (the retry bound, review 6098 F1). A NEW TABLE only: an older build opening a file
+  // at this entry's version takes `db.ts` rule 3 and never names it. The slot is POSITIONAL (main may be ahead): whoever lands
+  // later renumbers; RE-MEASURE before merge (it must print 182 before this entry is counted):
+  //     git fetch origin main
+  //     git show origin/main:server/src/coord/schema.ts | grep -c '^  // ── [0-9]*: user_version'
+  `
+  CREATE TABLE claude_build_own_lists (
+    build         TEXT    NOT NULL,
+    digest        TEXT    NOT NULL,
+    role          TEXT    NOT NULL,
+    version       TEXT,
+    word          TEXT,
+    skills        TEXT,
+    agents        TEXT,
+    builtInTypes  TEXT,
+    evidence      TEXT,
+    at            INTEGER,
+    attempts      INTEGER NOT NULL DEFAULT 0 CHECK (attempts >= 0),
+    lastAttemptAt INTEGER,
+    notSent       TEXT,
+    faults        INTEGER NOT NULL DEFAULT 0 CHECK (faults >= 0),
+    faultVersion  TEXT,
+    PRIMARY KEY (build, digest)
+  );
+  `,
+
+  // ── 184: user_version 183 -> 184 ──────────────────────────────────────────
   // Kit wave 18, Flows W5b and Hide a template (plan `docs/superpowers/plans/2026-12-15-kit-flows-w5b.md`, Decision 7,
   // D-9801): the operator's hidden templates list. One row per hidden template id, so hiding a template hides every
   // version of it; a template shown again has its row deleted. Writer: `server/src/flows/flowsStore.ts#setTemplateHidden`
@@ -5822,9 +5854,8 @@ export const MIGRATIONS: readonly string[] = [
   // `readHiddenTemplates`. A hidden template changes no flow: a copy keeps its `sourceTemplate`.
   // ONE TABLE: an older build opening a file at this `user_version` takes `db.ts` rule 3 and never names it, so it lists
   // every template as shown until the box rolls forward; nothing is lost. The slot is POSITIONAL (main may be ahead):
-  // D-9770 landed first at 181 and D-9771 at 182, so this entry moved to 183; another branch, of a different programme,
-  // also appends a migration here, and whichever lands first keeps this number; whoever lands later renumbers; RE-MEASURE
-  // before merge (it must print this entry's slot less one):
+  // D-9770 landed first at 181, D-9771 at 182 and the own-lists capture at 183, so this entry moved to 184; whoever lands
+  // later renumbers; RE-MEASURE before merge (it must print this entry's slot less one):
   //     git show origin/main:server/src/coord/schema.ts | grep -c '^  // ── [0-9]*: user_version'
   `
   CREATE TABLE flow_hidden_templates (template TEXT PRIMARY KEY, at INTEGER NOT NULL);

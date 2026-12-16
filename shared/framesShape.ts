@@ -7,10 +7,10 @@
 // two builds that draw the box in the same form give the same tokens for the same part, whatever their banners and hints
 // say. The tokens and the hash are the server's own: nothing here is ever served (the status read carries words, build
 // names and frame ids only, `framesStanding.ts`).
-import { fnv1a } from './framesCapture.js';
 import { FRAMES_DECORATION, isRuleRow, oursSquashed, rowIsOurs, spans } from './framesReduce.js';
 import { stripFrameSgr } from './framesResult.js';
 import { PROMPT_GLYPH } from './pane-glyph.js';
+import { fnv1a } from './recipeHash.js';
 
 /** The prompt glyph (`pane-glyph.ts`, its one spelling), and its older form, as a row of the box starts with it. */
 export const FRAME_GLYPHS: readonly string[] = Object.freeze([PROMPT_GLYPH, '>']);
@@ -116,7 +116,7 @@ function rowToken(row: string, oursSq: readonly string[]): { readonly cls: Frame
 /** A frame's shape: its tokens and their hash. */
 export interface FrameShape { readonly tokens: readonly string[]; readonly hash: string }
 
-/** 16 lowercase hex over `text`: the recipes' FNV-1a (`framesCapture.ts#fnv1a`, the frames files' one copy) at their
+/** 16 lowercase hex over `text`: the recipes' FNV-1a (`recipeHash.ts#fnv1a`, the frames files' one copy) at their
  *  two seeds. */
 const hex16 = (text: string): string => [0x811c9dc5, 0x9e3779b9].map((s) => fnv1a(text, s).toString(16).padStart(8, '0')).join('');
 

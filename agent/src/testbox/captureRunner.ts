@@ -25,12 +25,18 @@ import path from 'node:path';
 import { readCaptureRecords, replayCapture, type CaptureRecord } from '../../../shared/claudeBuildCapture.js';
 import type { CaptureRecipe } from '../../../shared/claudeBuildCapture.js';
 import type { BuildCaptureResult } from '../../../shared/claudeBuildTrust.js';
+import { ownListsArgvRefusal } from '../../../shared/ownListsLaunch.js';
+import { launchRowOf } from '../../../shared/launchRow.js';
+import { isOwnListsRole, type OwnListsCaptureResult } from '../../../shared/ownListsResult.js';
 import type { DeliveryCaptureResult } from '../../../shared/deliveryResult.js';
 import type { FramesScan } from '../../../shared/framesReduce.js';
 import { FRAMES_PARTS, type FramesCaptureResult } from '../../../shared/framesResult.js';
 import {
   CAPTURE_SOCKET, CAPTURE_STEPS, CAPTURE_TMUX_SESSION, captureClaudeJson, captureEnv, capturePaths, captureSettings, stepDone,
 } from './capture.js';
+import { composeOwnListsLaunch, ownListsResultOf, type OwnListsLaunchPlan } from './captureOwnLists.js';
+import { beforeLaunchEvidence, type OwnListsFs } from './captureOwnListsChecks.js';
+import { nodeTranscriptText, runOwnListsDrive } from './captureOwnListsRun.js';
 import type { StandIn } from './captureStub.js';
 import { DELIVERY_PANE, deliveryStandInReply } from './captureDelivery.js';
 import { runDeliveryDrive, type DeliveryDriver } from './captureDeliveryRun.js';
@@ -43,6 +49,10 @@ import { boundedExec, type Exec } from './exec.js';
 /** What a launcher is handed: the build, where it starts, its WHOLE environment, and its own tmux server's names. */
 export interface CaptureLaunchSpec {
   readonly binary: string;
+  /** The words after the build (own lists W1c): build trust, delivery and frames pass none; the own-lists recipe passes its
+   *  launch row's flags. The pane's command carries them as words of their own, each checked by the one grammar
+   *  (`shared/ownListsLaunch.ts#ownListsArgvRefusal`) in {@link capturePaneCommand}, before any tmux call. */
+  readonly argv: readonly string[];
   readonly cwd: string;
   readonly env: readonly (readonly [string, string])[];
   readonly socket: string;
@@ -61,6 +71,9 @@ export type BuildLife = 'alive' | 'gone' | 'unknown';
 export interface LaunchedBuild {
   /** Types `text`, then Enter. */
   type(text: string): Promise<void>;
+  /** The build's process, as the creating call printed it (`new-session -P -F '#{pane_pid}'`); `null` for a launcher with no
+   *  such process (the tests' fakes). A later reader asks `/proc/<pid>/cmdline` and `/proc/<pid>/environ` through it. */
+  readonly pid: number | null;
   /** The build's life, read from the build's own processes, never from its terminal server (review 3623). */
   life(): Promise<BuildLife>;
   stop(): Promise<void>;
@@ -77,6 +90,19 @@ export interface CaptureRun {
   readonly delivery?: DeliveryCaptureResult | null;
   /** A frames capture's answer only (Desktop polish wave 187): its result, or null. */
   readonly frames?: FramesCaptureResult | null;
+  /** An own-lists capture's answer only (own lists W1c): its result, or null. */
+  readonly ownLists?: OwnListsCaptureResult | null;
+}
+
+/** What the own-lists recipe needs beyond a build-trust capture (own lists W1c). Absent: the runner answers an own-lists capture
+ *  with no result. */
+export interface CaptureOwnListsDeps {
+  /** The seam the clean checks read the folders and `/proc` through (production: `captureOwnListsChecks.ts#nodeOwnListsFs`). */
+  readonly fs: OwnListsFs;
+  /** A transcript file's text, or null when it cannot be read (default `captureOwnListsRun.ts#nodeTranscriptText`). */
+  readonly readText?: (file: string) => string | null;
+  /** How long the process check waits for the start program's exec: the timing contract's, always given (`main.ts#ownListsOf`). */
+  readonly processWaitMs: number;
 }
 
 /** What the delivery recipe needs beyond a build-trust capture (Desktop polish wave 178). Absent: the runner answers a
@@ -133,6 +159,8 @@ export interface CaptureRunnerDeps {
   readonly delivery?: CaptureDeliveryDeps;
   /** The frames recipe's driver, config and bounds; absent, a frames capture answers no result. */
   readonly frames?: CaptureFramesDeps;
+  /** The own-lists recipe's reads and bound; absent, an own-lists capture answers no result. */
+  readonly ownLists?: CaptureOwnListsDeps;
   /** How long one step may take to raise its events. */
   readonly stepTimeoutMs: number;
   /** How long the build may take to exit after the last step. */
@@ -176,9 +204,14 @@ export class CaptureRunner {
   /** Whether this runner runs the box frames recipe: its driver is wired. */
   get frames(): boolean { return this.d.frames !== undefined; }
 
+  /** Whether this runner runs the own-lists recipe: its reads are wired (`main.ts#captureRunnerFor` wires them). A box whose
+   *  runner does not refuses an own-lists submission at the frame, as a box that predates the recipe does. */
+  get ownLists(): boolean { return this.d.ownLists !== undefined; }
+
   /** `part` is the delivery recipe's, and has no default: a delivery capture asked with no part runs nothing and answers no
    *  verdict, never part 0 (the capture owner's call 1208, condition 1). */
-  async run(captureId: string, build: string, recipe: CaptureRecipe = 'build-trust', part?: number): Promise<CaptureRun> {
+  async run(captureId: string, build: string, recipe: CaptureRecipe = 'build-trust', part?: number, role?: string): Promise<CaptureRun> {
+    if (recipe === 'own-lists') return this.runOwnLists(captureId, build, role);
     const delivery = recipe === 'delivery' ? this.d.delivery : undefined;
     if (recipe === 'delivery' && delivery === undefined) return { result: null, delivery: null, detail: 'no delivery driver is wired to this runner' };
     if (recipe === 'delivery' && part === undefined) return { result: null, delivery: null, detail: DELIVERY_NO_PART };
@@ -209,13 +242,13 @@ export class CaptureRunner {
         if (own === null) {
           standIn = await this.d.standIn();
           launched = await this.d.launcher.start({
-            binary: p.buildFile, cwd: work, env: captureEnv(p, standIn.port, this.d.toolsPath()), socket: CAPTURE_SOCKET, session: CAPTURE_TMUX_SESSION,
+            binary: p.buildFile, argv: [], cwd: work, env: captureEnv(p, standIn.port, this.d.toolsPath()), socket: CAPTURE_SOCKET, session: CAPTURE_TMUX_SESSION,
           });
         } else {
           standIn = await this.d.standIn(own.reply);
           deliveryEnv = captureEnv(p, standIn.port, this.d.toolsPath());
           launched = await this.d.launcher.start({
-            binary: p.buildFile, cwd: work, env: deliveryEnv, socket: CAPTURE_SOCKET, session: CAPTURE_TMUX_SESSION,
+            binary: p.buildFile, argv: [], cwd: work, env: deliveryEnv, socket: CAPTURE_SOCKET, session: CAPTURE_TMUX_SESSION,
             pane: own.pane, ...(own.tmuxConf === null ? {} : { tmuxConf: own.tmuxConf }),
           });
         }
@@ -300,19 +333,78 @@ export class CaptureRunner {
     } catch (e) {
       return { result: null, ...nul, detail: `the capture could not be set up: ${why(e)}` };
     } finally {
-      if (launched !== null) {
-        await launched.stop().catch(() => undefined);
-        // Nothing may still write in the directory when it goes: wait, bounded, for the build's processes to be gone.
-        const until = now() + this.d.stopWaitMs;
-        while (await lifeOf(launched) !== 'gone' && now() < until) await sleep(this.d.pollMs);
+      await this.teardown(p, launched, standIn, sleep, now);
+    }
+  }
+
+  /** The end of every capture (F10): stop the build and wait, bounded, until it is gone, close the stand-in, remove the scratch
+   *  and tmux directories. Nothing here replaces the capture's answer; a removal's own failure is logged. */
+  private async teardown(
+    p: { readonly dir: string; readonly tmux: string }, launched: LaunchedBuild | null, standIn: StandIn | null,
+    sleep: (ms: number) => Promise<void>, now: () => number,
+  ): Promise<void> {
+    if (launched !== null) {
+      await launched.stop().catch(() => undefined);
+      // Nothing may still write in the directory when it goes: wait, bounded, for the build's processes to be gone.
+      const until = now() + this.d.stopWaitMs;
+      while (await lifeOf(launched) !== 'gone' && now() < until) await sleep(this.d.pollMs);
+    }
+    if (standIn !== null) {
+      const s = standIn;
+      await Promise.race([s.close().catch(() => undefined), sleep(this.d.standInCloseMs)]);
+    }
+    for (const dir of [p.dir, p.tmux]) {
+      try { (this.d.remove ?? removeDir)(dir); } catch (e) { console.warn(`ccrc-testbox: capture directory not removed: ${why(e)}`); }
+    }
+  }
+
+  /** The own-lists recipe (own lists W1c, spec 2026-12-14 §4.2). `role` is the submission's one word, checked against the roles
+   *  with a launch surface; beside the capture id and the build every recipe takes, nothing else of the submission reaches a
+   *  spawn, a path, the argv or the environment. In order: the
+   *  directories, the one seeded file (`.claude.json`, no `settings.json`), the clean checks before the launch (any not clean:
+   *  an `unclean` result, nothing launched), the stand-in, the composition (refused: no result, nothing launched), the build,
+   *  the drive and the result. A fault of the box answers no result with a detail, so the lane tries again. */
+  private async runOwnLists(captureId: string, build: string, role: string | undefined): Promise<CaptureRun> {
+    const no = (detail: string): CaptureRun => ({ result: null, ownLists: null, detail });
+    const deps = this.d.ownLists;
+    if (deps === undefined) return no('no own-lists reader is wired to this runner');
+    if (role === undefined || !isOwnListsRole(role)) return no('an own-lists capture was asked with no role this box launches: not run, no result');
+    const p = capturePaths(this.d.root, captureId, build, this.d.tmuxBase);
+    const sleep = this.d.sleep ?? ((ms: number) => new Promise<void>((r) => { setTimeout(r, ms); }));
+    const now = this.d.now ?? Date.now;
+    let standIn: StandIn | null = null;
+    let launched: LaunchedBuild | null = null;
+    try {
+      for (const dir of [p.dir, p.home, p.config, p.tmux, p.tmp, p.work, p.cdDir]) mkdirSync(dir, { recursive: true, mode: 0o700 });
+      const work = realpathSync(p.work);
+      // The user source is not placed: `--setting-sources project` excludes it, so the recorder's hooks ride `--settings`.
+      writeFileSync(path.join(p.config, '.claude.json'), JSON.stringify(captureClaudeJson(work)));
+      const before = beforeLaunchEvidence(p, deps.fs);
+      if (before.some((e) => !e.clean)) {
+        return { result: null, ownLists: ownListsResultOf({ build, role, evidence: before, outcome: { kind: 'unread', why: 'nothing was launched: a clean check did not read clean' } }), detail: null };
       }
-      if (standIn !== null) {
-        const s = standIn;
-        await Promise.race([s.close().catch(() => undefined), sleep(this.d.standInCloseMs)]);
+      let plan: OwnListsLaunchPlan;
+      try {
+        standIn = await this.d.standIn();
+        plan = composeOwnListsLaunch(launchRowOf(role), this.d.recorder, captureEnv(p, standIn.port, this.d.toolsPath()));
+        if (!plan.ok) return no(plan.detail);
+        launched = await this.d.launcher.start({ binary: p.buildFile, argv: plan.argv, cwd: work, env: plan.env, socket: CAPTURE_SOCKET, session: CAPTURE_TMUX_SESSION });
+      } catch (e) {
+        return no(`the capture could not start: ${why(e)}`);
       }
-      for (const dir of [p.dir, p.tmux]) {
-        try { (this.d.remove ?? removeDir)(dir); } catch (e) { console.warn(`ccrc-testbox: capture directory not removed: ${why(e)}`); }
-      }
+      const l = launched;
+      const out = await runOwnListsDrive({
+        launched: l, life: () => lifeOf(l), requests: standIn.requests, routes: standIn.routes, records: () => this.recorded(p.recording).records, places: p, fs: deps.fs,
+        readText: deps.readText ?? nodeTranscriptText, expectedArgv: [p.buildFile, ...plan.argv], expectedEnv: plan.env,
+        processWaitMs: deps.processWaitMs,
+        stepTimeoutMs: this.d.stepTimeoutMs, exitTimeoutMs: this.d.exitTimeoutMs, pollMs: this.d.pollMs, sleep, now,
+      });
+      if (out.kind === 'fault') return no(out.detail);
+      return { result: null, ownLists: ownListsResultOf({ build, role, evidence: [...before, ...out.evidence], outcome: out.outcome }), detail: null };
+    } catch (e) {
+      return no(`the capture could not be set up: ${why(e)}`);
+    } finally {
+      await this.teardown(p, launched, standIn, sleep, now);
     }
   }
 }
@@ -337,9 +429,10 @@ export function groupLife(signal: (pid: number, sig: 0) => void, pgid: number): 
 
 /** What starts the build in its pane: tmux runs a command given as two or more words directly, with no shell between it
  *  and the command (tmux's manual, "executed directly (without sh -c)"); a command of one word would go through the pane's
- *  default shell (review 3687 F1; that is now {@link CAPTURE_SHELL}, so the two words are what keeps a shell out). This
- *  fixed system program, then the build's absolute path, is two words: it replaces itself with the build, so no
- *  interpreter reads the build's name and the pane's process is the build. */
+ *  default shell (review 3687 F1; that is now {@link CAPTURE_SHELL}, so the words are what keeps a shell out). This
+ *  fixed system program, then the build's absolute path, then the recipe's argv words (none for build trust, delivery and
+ *  frames, so theirs stay two), are words of their own: it replaces itself with the build, so no interpreter reads the
+ *  build's name and the pane's process is the build, whose `/proc` cmdline is its path then the argv words. */
 export const CAPTURE_START = '/usr/bin/env';
 
 /** The shell the build sees as `SHELL` (programme call 1047): one fixed, absolute system shell its tool step can use, set
@@ -366,16 +459,21 @@ export function executableFile(file: string): boolean {
  *  either, which the start program would read as a variable to set. */
 const CAPTURE_PATH_CHARS = /^[A-Za-z0-9._/-]+$/;
 
-/** The pane's command, built in this one place: {@link CAPTURE_START}, then `binary` as a word of its own. A pane can never
- *  start the fixed program alone (alone, it would print the pane's whole environment into what the capture records), and
- *  never a path tmux could read as anything but that one path, so this throws, before any tmux call, unless `binary` is a
- *  string naming an absolute path in {@link CAPTURE_PATH_CHARS}: an empty, missing, blank or relative path is refused, and
- *  so is one holding any other character. The throw is a fault of the box, never a verdict. */
-export function capturePaneCommand(binary: unknown): readonly [string, string] {
+/** The pane's command, built in this one place: {@link CAPTURE_START}, then `binary` as a word of its own, then each `argv`
+ *  word as a word of its own. A pane can never start the fixed program alone (alone, it would print the pane's whole
+ *  environment into what the capture records), and never a path tmux could read as anything but that one path, so this
+ *  throws, before any tmux call, unless `binary` is a string naming an absolute path in {@link CAPTURE_PATH_CHARS}: an
+ *  empty, missing, blank or relative path is refused, and so is one holding any other character. The argv words are held
+ *  to the one grammar, `shared/ownListsLaunch.ts#ownListsArgvRefusal` (called, never copied: it is what keeps a word tmux
+ *  would read as its own command separator, a trailing `;`, out of the command), and a word it refuses throws its sentence.
+ *  The throw is a fault of the box, never a verdict. */
+export function capturePaneCommand(binary: unknown, argv: readonly unknown[]): readonly string[] {
   if (typeof binary !== 'string' || !path.isAbsolute(binary) || !CAPTURE_PATH_CHARS.test(binary)) {
     throw new Error('the build\'s path is missing, not absolute, or holds a character other than a letter, a digit, ., _, / or -: it cannot be started without a shell as one path');
   }
-  return [CAPTURE_START, binary];
+  const refusal = ownListsArgvRefusal(argv);
+  if (refusal !== null) throw new Error(refusal);
+  return [CAPTURE_START, binary, ...(argv as readonly string[])];
 }
 
 /** The production launcher: the build in its own tmux server (`-L <socket>`, `TMUX_TMPDIR` from the spec's environment, never
@@ -388,7 +486,7 @@ export function tmuxLauncher(tmux: string, boundMs = 15_000, seams: TmuxLauncher
   const signal = seams.signal ?? ((pid: number, sig: NodeJS.Signals | 0) => { process.kill(pid, sig); });
   return {
     async start(spec) {
-      const command = capturePaneCommand(spec.binary);
+      const command = capturePaneCommand(spec.binary, spec.argv);
       if (!(seams.shellUsable ?? executableFile)(CAPTURE_SHELL)) throw new Error(`the capture's shell ${CAPTURE_SHELL} is not an executable file on this box`);
       const exec = (seams.spawner ?? boundedExec)(Object.fromEntries(spec.env), boundMs);
       const base = ['-L', spec.socket];
@@ -412,6 +510,7 @@ export function tmuxLauncher(tmux: string, boundMs = 15_000, seams: TmuxLauncher
       }
       let stopped = false;
       return {
+        pid,
         async type(text) {
           const t = await call(['send-keys', '-t', tmuxTarget(spec.session), '-l', '--', text]);
           if (t.status !== 0) throw new Error(`tmux send-keys exited ${t.status}`);

@@ -354,6 +354,7 @@ describe('the reconstruction drill', () => {
       inPlace: true,   // D-6096 (migration 117): a run its coordinator took in place; absent otherwise
       stuck: true, waitsOn: true, blockedBy: true, coordinatorGone: true,
       workerLastSeen: true, workerLastTurn: true,
+      stallEscalation: true,
     };
     // Bumped 22 -> 24: `kind`/`reviews` (design 2026-09-14 §5.1, task 3).
     // Bumped 24 -> 25: `childReclaim` (child-reclamation wave 5). It is NOT in
@@ -383,7 +384,9 @@ describe('the reconstruction drill', () => {
     // Bumped 36 -> 38 (D-8285): the worker heartbeat, `workerLastSeen` and `workerLastTurn`. NOT in UNRECOVERABLE, `childIds`'
     // reason: nothing stores them, the stall sweep derives them from each worker's turn marker on its next pass.
     // Bumped 38 -> 39 (D-6096): `inPlace`, named in UNRECOVERABLE above.
-    expect(Object.keys(RUN_SUMMARY_KEYS).length).toBe(39);
+    // Bumped 39 -> 40 (programme console C5): `stallEscalation`. NOT in UNRECOVERABLE, the heartbeat's reason: nothing stores it,
+    // the stall sweep's in-memory board fills it from the run's stored notices on its next pass.
+    expect(Object.keys(RUN_SUMMARY_KEYS).length).toBe(40);
 
     const r = reconstruct(fx);
     for (const field of UNRECOVERABLE) {

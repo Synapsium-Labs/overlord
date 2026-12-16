@@ -278,8 +278,10 @@ export interface WorkEpicView {
   dropped: boolean;
   /** Dropped checkpoints are in neither (F23), nor listed. */
   checkpointsMet: number; checkpointsTotal: number;
+  /** `itemId` (programme console C5): the open operator item an `operator-act` checkpoint waits on (`checkpointItems`),
+   *  absent for none and from an older server. */
   checkpoints: { key: string; title: string; kind: CheckpointKind; state: CheckpointState; metAt: number | null;
-    evidence: CheckpointEvidence | null; url: string | null }[];
+    evidence: CheckpointEvidence | null; url: string | null; itemId?: number }[];
   items: string[];
 }
 export interface WorkMapView {

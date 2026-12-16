@@ -40,6 +40,7 @@ import { RUNS_PAGE_LIMIT_MAX, reclaimAttentionRunIds } from './runsPage.js';
 import { parseRunFind } from './runFind.js';
 import { runRecordTrail } from './runRecord.js';
 import { withLastMoves, withVerdicts, withWorkerSeen } from './runWire.js';
+import { withStallEscalation } from './stallEscalation.js';
 import { createRunVerdicts } from './runVerdicts.js';
 import { isMailClientKeyClash, toRunSummary, type ClaimEndResult, type CoordStore, type RunRow, type StallSettingsWrite } from './store.js';
 import type { WatcherCoordPort } from './ports.js';
@@ -181,6 +182,7 @@ import {
   type ApprovalView,
 } from '../../../shared/api.js';
 import { deliveryStandingAnswerOf, deliveryViewsOf } from '../../../shared/deliveryLane.js';
+import { OWN_LISTS_LANE_ROLE, ownListsViewsOf } from '../../../shared/ownListsLane.js';
 import type { DeliveryStandingAnswer } from '../../../shared/deliveryResult.js';
 import { framesStandingReadOf, type FramesStandingAnswer } from '../../../shared/framesStanding.js';
 import { CLAUDE_ROLL_TARGETS, CLAUDE_ROLL_TARGETS_DEFAULT, isClaudeVersion, type ClaudeRollTargets } from '../../../shared/claudeVersion.js';
@@ -188,6 +190,7 @@ import { rollTargetsOf } from './rollTarget.js';
 import { decideRollTargets } from './rollIdleDecide.js';
 import { applyRollTargets } from './rollIdleAct.js';
 import { plainAutoMemoryOf } from '../continuity/profileFor.js';
+import { launchDigestOf } from '../continuity/launchProfile.js';
 import { coordinatorAdvisorOf } from '../continuity/advisorPolicy.js';
 import { markOperatorPrompt } from '../continuity/promptHandoffs.js';
 import {
@@ -2644,13 +2647,15 @@ export function registerCoordRoutes(
   /** D-8289: Settings › Automation › Test box's build list (`GET`, the record as `CoordStore.claudeBuilds` reads it) and the
    *  operator's **Capture again** (`POST`, `{build}` and nothing else: a FAILED build goes back to the queue, which sends it on
    *  its next pass while a session runs that build). The GET also carries `deliveries`, the paste delivery recipe's standing per build (Desktop polish wave 178;
-   *  `shared/deliveryLane.ts#deliveryViewsOf`, additive, no console surface reads it yet). Both session-gated, no box token: no machine lane reads or moves the trusted set. A record that cannot be
+   *  `shared/deliveryLane.ts#deliveryViewsOf`, additive, no console surface reads it yet), and `ownLists`, the stored own-lists word of the Overlord's row for the server's current profile digest per build (Overlord own lists W2; `shared/ownListsLane.ts#ownListsViewsOf`, additive, words and stamps only, no names, no console surface reads it yet). Both session-gated, no box token: no machine lane reads or moves the trusted set. A record that cannot be
    *  read is `unavailable`, never an empty list. Capture again's answer also carries `detail` on every accepted
    *  requeue: words saying when the build is sent (on the next pass while a session runs it). */
   const buildsAnswer = (reply: FastifyReply, coord: NonNullable<typeof deps.coord>, detail?: string): FastifyReply => {
     try {
       return reply.code(200).send({
-        ok: true, claudeBuilds: coord.claudeBuilds(), deliveries: deliveryViewsOf(coord.claudeBuildDeliveries()), ...(detail === undefined ? {} : { detail }),
+        ok: true, claudeBuilds: coord.claudeBuilds(), deliveries: deliveryViewsOf(coord.claudeBuildDeliveries()),
+        ownLists: ownListsViewsOf(coord.claudeBuildOwnListRows(), launchDigestOf(OWN_LISTS_LANE_ROLE)),
+        ...(detail === undefined ? {} : { detail }),
       });
     } catch (err) {
       return refuseRoute(reply, 'unavailable', { detail: `the build record could not be read (${err instanceof Error ? err.message : String(err)})` });
@@ -3550,7 +3555,8 @@ export function registerCoordRoutes(
   /** D-8071: the stuck verdict's fields on a `RunSummary` answer, from the watcher's one reader (`withVerdicts`). A server with
    *  no watcher, or a reader not yet filled, stamps nothing. D-8285: the worker heartbeat rides with them (`withWorkerSeen`). */
   const stampVerdicts = (summaries: RunSummary[]): RunSummary[] =>
-    watcher === undefined ? summaries : withWorkerSeen(watcher.workerSeen, withVerdicts(watcher.runVerdicts, summaries));
+    watcher === undefined ? summaries
+      : withStallEscalation(watcher.stallEscalations, withWorkerSeen(watcher.workerSeen, withVerdicts(watcher.runVerdicts, summaries)));
 
   /** D-8071 (spec §11.2): `lastMoveAt` on a `RunSummary` answer, as the runs frame carries it (`withLastMoves`, ONE read). A read
    *  that fails leaves every run without the field and logs once, so the board still ships. */
@@ -3845,12 +3851,16 @@ export function registerCoordRoutes(
     if (!read.ok) return refuseRoute(reply, 'run-unreadable', { detail: read.detail });
     if (read.run === null) return refuseRoute(reply, 'unknown-run');
     const trail = runRecordTrail(deps.coord.runEvents(id));
+    // Programme console C5: the brief the run was sent and its worker's last report, masked before they leave (D-5513).
+    const mail = (deps.masker ?? SHAPE_ONLY_MASKER).maskDeep(deps.coord.runRecordMail(id));
     return {
       ok: true,
       run: stampVerdicts(stampLastMoves([toRunSummary(read.run)]))[0]!,
       events: trail.events,
       reviewedBy: deps.coord.runsReviewing(id),
       olderEvents: trail.olderEvents,
+      brief: mail.brief,
+      lastReport: mail.lastReport,
       // "Calls made for you" on the run (Overlord W2 act reads): the calls naming it, and the Overlord's answers in a field of
       // their own (`callsFor.ts`), on the console's arm only: the box token's arm carries no act words (`actReadArm`).
       ...callsFor({ view: 'run', runId: id }, deps.coord.callsForRun(id),

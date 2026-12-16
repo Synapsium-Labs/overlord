@@ -31,7 +31,8 @@ import { CaptureDesk, type CaptureRunnerLike } from './captureDesk.js';
 import { nodeDeliveryDriver } from './captureDeliveryRun.js';
 import { nodeFramesDriver } from './captureFramesRun.js';
 import { framesScan } from '../../../shared/framesScan.mjs';
-import { CaptureRunner, tmuxLauncher, type CaptureDeliveryDeps, type CaptureFramesDeps, type CaptureLauncher, type TmuxLauncherSeams } from './captureRunner.js';
+import { nodeOwnListsFs } from './captureOwnListsChecks.js';
+import { CaptureRunner, tmuxLauncher, type CaptureDeliveryDeps, type CaptureFramesDeps, type CaptureLauncher, type CaptureOwnListsDeps, type TmuxLauncherSeams } from './captureRunner.js';
 import { startStandIn, type StandIn } from './captureStub.js';
 import { durationMs, hostPort, readRepoRows, readTestboxConfig, type TestboxConfig } from './config.js';
 import { reflinkProbe, reflinkProbeDir } from './fsprobe.js';
@@ -231,6 +232,9 @@ export interface CaptureSeams {
   readonly delivery?: DeliveryWiring | null;
   /** The box frames recipe's wiring; `null` wires none. Absent: {@link framesWiring}. */
   readonly frames?: FramesWiring | null;
+  /** The own-lists recipe's reads (own lists W1c). Absent: the node folder and `/proc` reads. Its process wait is never a seam's:
+   *  it comes from the timing contract the runner is built from. */
+  readonly ownLists?: Pick<CaptureOwnListsDeps, 'fs' | 'readText'>;
 }
 
 /** The frames recipe's wiring past its bounds: the driver, the tmux config, the box's private strings and the scan. */
@@ -300,14 +304,26 @@ export const deliveryOf = (seams: CaptureSeams, t: CaptureTimings, release: stri
   return d === undefined || d === null ? {} : { delivery: { ...d, release, settleMs: t.deliverySettleMs, quietMs: t.deliveryQuietMs } };
 };
 
+/** The command that runs the recorder, as argv: this process's node and the compiled recorder (`capture.ts#captureSettings`). The
+ *  own-lists recipe writes these words into a double-quoted hook command, so each must pass `captureOwnLists.ts#recorderSettingsOf`'s
+ *  rule on this release's path (`testbox-capture-own-lists.test.ts` holds that, so a release whose path could never compose is red
+ *  there, never a silent refusal on the box). */
+export const captureRecorder = (): readonly string[] => [process.execPath, compiledRecorder()];
+
+/** The runner's own-lists dependencies (own lists W1c): the box's own folder and `/proc` reads (the seam's, or the node ones), with
+ *  `t`'s process wait, so that bound is the one contract's and never a seam's. */
+export const ownListsOf = (seams: CaptureSeams, t: CaptureTimings): { ownLists: CaptureOwnListsDeps } =>
+  ({ ownLists: { ...(seams.ownLists ?? { fs: nodeOwnListsFs() }), processWaitMs: t.ownListsProcessMs } });
+
 export function captureRunnerFor(root: string, tmuxBase: string, toolsPath: () => string | null, t: CaptureTimings = CAPTURE_TIMINGS, seams: CaptureSeams = {}, release: string | null = null): CaptureRunner {
   return new CaptureRunner({
-    root, tmuxBase, recorder: [process.execPath, compiledRecorder()], toolsPath,
+    root, tmuxBase, recorder: captureRecorder(), toolsPath,
     launcher: seams.launcher ?? tmuxLauncher('tmux', t.tmuxCallMs, seams.tmux),
     standIn: seams.standIn ?? ((reply) => startStandIn(reply === undefined ? {} : { reply })),
     stepTimeoutMs: t.stepMs, exitTimeoutMs: t.exitMs, pollMs: t.pollMs, stopWaitMs: t.stopWaitMs, standInCloseMs: t.standInCloseMs,
     ...deliveryOf(seams, t, release),
     ...framesOf(seams, t, release),
+    ...ownListsOf(seams, t),
     ...(seams.now === undefined ? {} : { now: seams.now }), ...(seams.sleep === undefined ? {} : { sleep: seams.sleep }),
   });
 }
