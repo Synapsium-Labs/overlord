@@ -6,8 +6,10 @@
 //
 // EVERY FACT TODAY'S ROW DREW STAYS. The facts that are not columns sit on the row's notes line, each through its existing reader
 // (`branchCommitsNote`, `workerSeenNote`, `dispatchWindow`, `resumeNote`, `childReclaimChip`, `runWarnings`, the spawn, graph and
-// unmeasured chips, a stuck run's `stuckLine`), with the exact time of the last activity for touch. A stuck row keeps Abandon on
-// the row (the coordinator's ruling 4), beside the run link; the run's page keeps Abandon, Reclaim and Keep.
+// unmeasured chips, a stuck run's `stuckLine`), with the exact time of the last activity for touch. Abandon, and Reclaim when the
+// claimant reads gone, sit on a row only once the stall watch escalated its run to the operator (`fallbackActsOf`; the operator's
+// rulings of 2026-12-15, programme console C5, which narrow the coordinator's ruling 4 from every stuck row); the abandon sheet
+// names the run's ticket and what the abandon does to it. The run's page keeps Abandon, Reclaim and Keep.
 //
 // FINISHED. Closed runs fold below, 20 rows drawn at a time; Show more draws 20 more, and reads `find`'s next page when the drawn
 // rows reach the end of what is measured (a reread's carried rows count for no read). A failed read keeps today's sentence and its Try again, under Finished. Show more is never
@@ -21,6 +23,10 @@ import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, 
 import { Button, cn, useNow } from '@overlord/ui';
 import { graphReadCount, unmeasuredFields, type FleetSession, type RunHit, type RunSummary } from '../../../shared/api';
 import { AbandonSheet, abandonChildOf } from '../fleet/AbandonSheet';
+import { ResumeSheet } from '../fleet/ResumeSheet';
+import { resumeHeirs } from '../fleet/resumeHeirs';
+import type { PlanView } from '../../../shared/plan';
+import { abandonTicketOf, fallbackActsOf, RUN_DRAWER_WORDS } from './liveChipWords';
 import { GraphChip, LastSpawnChip, UnmeasuredChip } from '../fleet/chips';
 import { closedLine } from '../fleet/closeWords';
 import { formatElapsed } from '../fleet/formatReset';
@@ -169,12 +175,12 @@ const NO_HITS: readonly RunHit[] = [];
 interface RowProps {
   entry: TableRow; nowMs: number; quietMs: number | null; sessions: ReadonlyMap<string, FleetSession>;
   tickets: ReadonlyMap<number, readonly RunTicket[]>; ticketWhy: TicketWhy; suite: SuiteRead | undefined;
-  epicHref: (key: string) => string; onAbandon: (run: RunSummary) => void;
+  epicHref: (key: string) => string; onAbandon: (run: RunSummary) => void; onReclaim: (run: RunSummary) => void;
 }
 
 /** The props a closed row never reads: the fleet's sessions and the stall clock (its notes line is the closed line) and Abandon
  *  (a closed run has none). */
-const CLOSED_ROW_UNREAD: ReadonlySet<keyof RowProps> = new Set<keyof RowProps>(['sessions', 'quietMs', 'onAbandon']);
+const CLOSED_ROW_UNREAD: ReadonlySet<keyof RowProps> = new Set<keyof RowProps>(['sessions', 'quietMs', 'onAbandon', 'onReclaim']);
 
 /** The same entry: the same run in the same place. The table is built again whenever the open runs move, so its entries are new
  *  objects; the run they hold is the read's own and keeps its identity. */
@@ -204,11 +210,12 @@ function drawsTheSame(a: RowProps, b: RowProps): boolean {
  *  programme's runs reads the plan again, so it can do the same. Guarded by render-count cases, the panel's (Show more, the
  *  clock) and the screen's (frames, the clock and a new plan read, with a plan read in), and by the cases that move one run or
  *  one place with every other input held (review 5061 R3-P1, R3-P2). */
-const Row = memo(function Row({ entry, nowMs, quietMs, sessions, tickets, ticketWhy, suite, epicHref, onAbandon }: RowProps): ReactNode {
+const Row = memo(function Row({ entry, nowMs, quietMs, sessions, tickets, ticketWhy, suite, epicHref, onAbandon, onReclaim }: RowProps): ReactNode {
   const suites = suite === undefined ? NO_SUITES : new Map([[entry.row.run.id, suite]]);
   const f = runRowFacts(entry.row, { tickets, suites, now: nowMs });
   const run = entry.row.live ? entry.row.run : null;
   const session = run === null ? null : workerOf(run, sessions);
+  const acts = fallbackActsOf(run);
   const href = runPath(f.id);
   return (
     <li className="prc-row" data-run={f.id} data-nested={String(entry.nested)} data-live={String(entry.row.live)}>
@@ -246,8 +253,11 @@ const Row = memo(function Row({ entry, nowMs, quietMs, sessions, tickets, ticket
         <Cell col="last" label={RUN_COLUMNS.last} title={f.last === null ? null : exactWhen(f.last)}>{agoWords(f.last, nowMs)}</Cell>
       </div>
       <Notes row={entry.row} session={session} nowMs={nowMs} quietMs={quietMs} facts={f} />
-      {run !== null && isStuckRun(run) && (
+      {run !== null && acts.abandon && (
         <Button variant="danger-ghost" size="fit" className="prc-abandon" aria-label={abandonLabel(run.id)} onClick={() => onAbandon(run)}>{ABANDON_WORD}</Button>
+      )}
+      {run !== null && acts.reclaim && (
+        <Button variant="ghost" size="fit" className="prc-abandon prc-reclaim" onClick={() => onReclaim(run)}>{RUN_DRAWER_WORDS.reclaim}</Button>
       )}
     </li>
   );
@@ -275,10 +285,12 @@ export interface RunsPanelProps {
   epoch: number;
   onReload: () => void;
   readSignals?: ReadRunSignals;
+  /** The plan part of the work read, so the abandon sheet names the run's ticket (C5); null while none is held. */
+  plan?: PlanView | null;
 }
 
 export function RunsPanel({
-  open, closed, retryClosed, moreClosed, sessions, fleetFrameSeen, runsHeard, quietMs, tickets, epicHref, epoch, onReload, readSignals,
+  open, closed, retryClosed, moreClosed, sessions, fleetFrameSeen, runsHeard, quietMs, tickets, epicHref, epoch, onReload, readSignals, plan = null,
 }: RunsPanelProps): ReactNode {
   const nowMs = useNow(anyDispatchPending(open) ? 1_000 : 30_000);
   const closedRuns = closed.kind === 'ok' ? closed.runs : NO_HITS;
@@ -293,6 +305,7 @@ export function RunsPanel({
   const drawUpTo = Math.max(shown, kept);
   const drawnFinished = isOpen ? table.finished.slice(0, drawUpTo) : [];
   const [target, setTarget] = useState<RunSummary | null>(null);
+  const [reclaimTarget, setReclaimTarget] = useState<RunSummary | null>(null);
   const byId = useMemo(() => new Map(sessions.map((s) => [s.id, s] as const)), [sessions]);
   const keep = useRef(onReload);
   keep.current = onReload;
@@ -440,7 +453,7 @@ export function RunsPanel({
   const targetPresence = target === null ? 'unknown' : coordinatorPresence(target.claimedBy, coordinatorOf(target, byId), fleetFrameSeen);
   const row = (e: TableRow): ReactNode => (
     <Row key={e.row.run.id} entry={e} nowMs={nowMs} quietMs={quietMs} sessions={byId} tickets={tickets.byRun} ticketWhy={tickets.why}
-      suite={suites.get(e.row.run.id)} epicHref={epicHref} onAbandon={setTarget} />
+      suite={suites.get(e.row.run.id)} epicHref={epicHref} onAbandon={setTarget} onReclaim={setReclaimTarget} />
   );
   const finishedCount = held === null ? 0 : held.runs.length;
   return (
@@ -476,7 +489,10 @@ export function RunsPanel({
         </div>
       )}
       <AbandonSheet run={target} workspaceChild={abandonChildOf(targetWorker)} coordinatorPresence={targetPresence}
+        ticket={target === null ? undefined : abandonTicketOf(target.id, plan) ?? undefined}
         onClose={() => setTarget(null)} onDone={() => keep.current()} />
+      <ResumeSheet run={reclaimTarget} atReclaim onClose={() => setReclaimTarget(null)} onDone={() => keep.current()}
+        heirs={reclaimTarget === null ? [] : resumeHeirs(sessions, reclaimTarget.homeProject ?? reclaimTarget.project, reclaimTarget.claimedBy, fleetFrameSeen)} />
     </section>
   );
 }

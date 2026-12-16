@@ -699,9 +699,9 @@ describe('a row and its facts', () => {
     expect(container.querySelector('[data-ticket="t-1"]')?.textContent).toContain('done 2026-11-02');
   });
 
-  it('an item link opens the item', () => {
+  it('an item link opens the item: the ticket\'s blocking badge (programme console C5)', () => {
     const { container } = draw(phased());
-    const a = within(container.querySelector('[data-phase="p3"] [data-ticket="t-4"]') as HTMLElement).getByRole('link', { name: 'Item #7' });
+    const a = within(container.querySelector('[data-phase="p3"] [data-ticket="t-4"]') as HTMLElement).getByRole('link', { name: 'Waiting on you · #7' });
     expect(a.getAttribute('href')).toBe('/waiting/7');
   });
 
@@ -710,8 +710,8 @@ describe('a row and its facts', () => {
     v.items[3] = { ...v.items[3]!, itemIds: [404] };
     const { container } = draw(v);
     const row = container.querySelector('[data-phase="p3"] [data-ticket="t-4"]') as HTMLElement;
-    expect(within(row).queryByRole('link', { name: 'Item #404' })).toBeNull();
-    expect(row.textContent).toContain('Item #404');
+    expect(within(row).queryByRole('link', { name: 'Waiting on you · #404' })).toBeNull();
+    expect(row.textContent).toContain('Waiting on you · #404');
   });
 
   it('a ticket back at not started shows its last failed run', () => {

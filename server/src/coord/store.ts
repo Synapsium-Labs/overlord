@@ -5700,6 +5700,22 @@ export class CoordStore {
     ).all(runId) as { at: number; fromState: string; toState: string; causedBy: string; detail: string | null }[];
   }
 
+  /** Programme console C5: the run record's two mail facts. `brief`: the newest wave brief sent on the run (`WAVE_BRIEF_SUBJECT`,
+   *  whoever sent it, as the brief watch reads a taken brief). `lastReport`: the newest mail the run's current worker sent on
+   *  it. Each null for none. A read; the route masks the text before it leaves. */
+  runRecordMail(runId: number): { brief: { at: number; body: string } | null; lastReport: { at: number; subject: string } | null } {
+    const brief = this.db.prepare('SELECT at, body FROM mail WHERE runId = ? AND subject = ? ORDER BY id DESC LIMIT 1')
+      .get(runId, WAVE_BRIEF_SUBJECT) as { at: number; body: string } | undefined;
+    const report = this.db.prepare(
+      'SELECT m.at AS at, m.subject AS subject FROM mail m JOIN runs r ON r.id = m.runId ' +
+      'WHERE m.runId = ? AND m.fromId = r.sessionId ORDER BY m.id DESC LIMIT 1',
+    ).get(runId) as { at: number; subject: string } | undefined;
+    return {
+      brief: brief === undefined ? null : { at: Number(brief.at), body: brief.body },
+      lastReport: report === undefined ? null : { at: Number(report.at), subject: report.subject },
+    };
+  }
+
   /** Routing spec 2026-09-14 §6 "Arms" — this run's OWN event trail, parsed
    *  into the writer's `arm:`/`route:` vocabulary (`parseArmEventDetail`/
    *  `parseRouteEventDetail`, `shared/api.ts`). Read-only, callable on its

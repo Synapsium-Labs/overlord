@@ -222,6 +222,7 @@ import { actHeadRecordedOf, newestActHeadAtOrBefore } from './coord/overlordActH
 import type { DigestActHead } from '../../shared/actJournalHead.js';
 import { toRunSummary, type CoordStore } from './coord/store.js';
 import { incarnationsOfSessions, withChildIds, withLastMoves, withVerdicts, withWorkerSeen } from './coord/runWire.js';
+import { withStallEscalation } from './coord/stallEscalation.js';
 import { AuthSecretUnusable, readAuthSecret, verifyPassphrase, type AuthSecret } from './auth/secret.js';
 import { ABSOLUTE_TTL_MS, SessionStore } from './auth/sessions.js';
 import { LoginRateLimiter, PASSKEY_MAX_FAILURES } from './auth/ratelimit.js';
@@ -2007,7 +2008,8 @@ export async function buildServer(deps: Deps, bus = new Bus(), watcher?: FleetWa
             const withIds = sessions === null ? summaries : withChildIds(deps.coord, summaries, incarnationsOfSessions(deps.coord, sessions), (c, d) => console.warn(`ccrc-server: /ws/fleet cold-start could not read the series of ${c} (${d}) — childIds absent for its runs`));
             // D-8071: the stuck verdict's fields, from the watcher's one reader (`withVerdicts`); no watcher or an empty reader stamps nothing.
             // D-8285: and the worker heartbeat, from the stall sweep's board (`withWorkerSeen`), on the same terms.
-            onRuns(watcher === undefined ? withIds : withWorkerSeen(watcher.workerSeen, withVerdicts(watcher.runVerdicts, withIds)));
+            // Programme console C5: and the stall watch's escalation, from its board (`withStallEscalation`), on the same terms.
+            onRuns(watcher === undefined ? withIds : withStallEscalation(watcher.stallEscalations, withWorkerSeen(watcher.workerSeen, withVerdicts(watcher.runVerdicts, withIds))));
           }
         }
         catch (err) {
