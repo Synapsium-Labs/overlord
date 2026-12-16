@@ -722,9 +722,14 @@ function rng(seed: number): () => number {
 
 const SLUGS = ['billing', 'search-index', 'port-api', 'docs-sweep'] as const;
 const OPEN_STATES = ['dispatched', 'working', 'awaiting-review', 'merging'] as const;
-const COORD_KINDS = ['alive', 'alive', 'alive', 'dead', 'unknown', 'missing', 'archived'] as const;
+const COORD_KINDS = ['alive', 'alive', 'alive', 'dead', 'unknown', 'missing', 'archived', 'released'] as const;
+/** What the server writes on a workspace released from a closed run (`ReleasedFrom`): a released coordinator is a coordinator
+ *  row carrying it, idle, so it sits in its card's Released fold and is no row of the tree. */
+const RELEASED_FROM: NonNullable<FleetSession['releasedFrom']> = {
+  runId: 900, program: 'old-run', programTitle: null, claimedBy: null, closedAt: NOW - HOUR, child: false,
+};
 
-/** A fleet of coordinators alive, dead, unknown, missing and archived; a coordinator nested under another's run; a slug two
+/** A fleet of coordinators alive, dead, unknown, missing, archived and released; a coordinator nested under another's run; a slug two
  *  coordinators lead; workers here, far and placed by the coordinator; pending spawns; asking and plain rows. */
 function generated(seed: number): { sessions: FleetSession[]; runs: RunSummary[] } {
   const rand = rng(seed);
@@ -740,7 +745,9 @@ function generated(seed: number): { sessions: FleetSession[]; runs: RunSummary[]
     sessions.push(c.kind === 'dead' ? coord(c.id, c.project, DEAD)
       : c.kind === 'unknown' ? coord(c.id, c.project, { presence: 'unknown', ...ask })
         : c.kind === 'archived' ? sess(c.id, c.project, { role: 'coordinator', archivedAt: NOW - HOUR })
-          : coord(c.id, c.project, ask));
+          : c.kind === 'released'
+            ? coord(c.id, c.project, { bucket: 'idle', status: 'idle', releasedFrom: RELEASED_FROM })
+            : coord(c.id, c.project, ask));
   }
   let workers = 0;
   let runId = 1;
@@ -844,11 +851,13 @@ describe('programmePanel over generated fleets', () => {
       saw('lone asking', panel.needsLone.length > 0);
       saw('far worker left in rest', panel.rest.some((g) => g.rows.some((r) => r.kind === 'session' && r.depth === 0
         && runs.some((x) => x.sessionId === r.session.id && led.some((p) => p.box?.gone === true && p.box.view.coordinatorId === x.claimedBy)))));
+      saw('released coordinator', led.some((p) => p.kind === 'orphan' && p.card.open.some((r) => bound.some((s) =>
+        s.id === r.claimedBy && s.releasedFrom !== null && s.releasedFrom !== undefined))));
       saw('plain', bound.some((s) => s.id.startsWith('plain-')));
       saw('no programme', panel.lead === 'projects');
     }
     for (const what of ['led', 'second', 'orphan', 'gone head', 'shared slug', 'nested coordinator', 'far member drawn', 'spawn drawn',
-      'needs programme', 'lone asking', 'far worker left in rest', 'plain']) {
+      'needs programme', 'lone asking', 'far worker left in rest', 'released coordinator', 'plain']) {
       expect(coverage[what] ?? 0, `the generator never produced: ${what}`).toBeGreaterThan(0);
     }
   });
