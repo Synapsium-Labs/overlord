@@ -7,6 +7,7 @@
 // itself: the fleet agent does, so it sees what the wrapper sees (spec §2.7).
 import { TESTBOX_ADMIN_SUBS, type TestboxActState, type TestboxAdminStatus } from '../../shared/testbox-admin.js';
 import { actorOf, knownFleetIdentity, type AccountActor } from './accounts/audit.js';
+import { changeLatch } from './changeLatch.js';
 import type { Deps } from './deps.js';
 import type { MeasuredRead, TestboxSyncAsked } from './io.js';
 import { runsLogDates, testboxBlock, toolsSyncNeedsHome, type RunsLogRead, type TestboxAnswer, type TestboxBlock } from './testbox.js';
@@ -40,6 +41,8 @@ export class TestboxLane {
   /** The long acts whose end rows this lane wrote or found written, so a pass does not ask the ledger again. Bounded: the status
    *  names at most seven acts a pass (the current one and the six that ended before it), and the oldest ids are forgotten first. */
   private readonly settledActs = new Set<string>();
+  /** fleet-tick-catch-1: whether `sweep` already warned about this episode of failed passes. */
+  private readonly passFailedWarn = changeLatch<'failed'>();
 
   constructor(private readonly deps: () => TestboxLaneDeps, private readonly now: () => number = Date.now) {}
 
@@ -66,6 +69,14 @@ export class TestboxLane {
       if (answer.ok && answer.reply.pollMs !== null) this.pollMs = answer.reply.pollMs;
       const listing = listed !== null && listed.ok ? listed.entries : null;
       this.held = testboxBlock({ answer, listing, logs: logs as RunsLogRead[], now: this.now(), admin });
+      this.passFailedWarn.clear();
+    } catch (err) {
+      // fleet-tick-catch-1: the reads above carry their own catches, but a throw outside them (the admin status, the
+      // decider, an io that throws instead of rejecting) would reject this pass, which `tick()` never awaits. Said once
+      // until a pass completes; the block keeps the last pass's answer, and the next pass asks again.
+      if (this.passFailedWarn.changed('failed')) {
+        console.warn(`ccrc-server: the test box lane's pass failed, and the next pass still runs (said once until a pass completes): ${err instanceof Error ? (err.stack ?? err.message) : String(err)}`);
+      }
     } finally {
       this.inflight = false;
     }

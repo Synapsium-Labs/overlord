@@ -917,6 +917,9 @@ export class FleetWatcher {
    *  connection's own try/catch (e.g. inside `resolveAndProject`'s own
    *  queueing, which `sweepThenProject` already handles separately). */
   private readonly inventoryRejectWarn = changeLatch<string>();
+  /** fleet-tick-catch-1: whether `dispatchTick` already warned about this episode of failed ticks. One constant key,
+   *  never the message: a tick that fails on every beat with a changing message would otherwise warn every beat. */
+  private readonly tickFailedWarn = changeLatch<'failed'>();
   /** C3 (final fix wave): the (label,nodeId,why) tuples this lane already
    *  warned about — a `node-id-collision` or a `refused` sweep outcome is
    *  otherwise named nowhere but the discarded `SweepOutcome[]` (D-3211's
@@ -1609,9 +1612,27 @@ export class FleetWatcher {
 
   start(): void {
     if (this.timer) return;
-    this.timer = setInterval(() => { void this.tick(); }, this.intervalMs);
+    this.timer = setInterval(() => { this.dispatchTick(); }, this.intervalMs);
     this.timer.unref();
-    void this.tick();
+    this.dispatchTick();
+  }
+
+  /** `start()`'s one dispatch of a tick (fleet-tick-catch-1): the tick's rejection is caught HERE, so an error that
+   *  escapes one tick cannot end the server process, and the next interval's tick still runs (`tick()`'s own `finally`
+   *  has already released `ticking`). The warning speaks once per episode of failure (`tickFailedWarn`) and re-arms
+   *  when a tick that ran completes; a call that found a tick in flight ran nothing, so it proves no recovery. L4:
+   *  it decides nothing and writes no state but the latch. The per-step guards inside `tick()` stay: they keep one
+   *  bad step from skipping the rest of the tick, which this catch cannot do. */
+  private dispatchTick(): void {
+    const runs = !this.ticking;
+    void this.tick().then(
+      () => { if (runs) this.tickFailedWarn.clear(); },
+      (err: unknown) => {
+        if (this.tickFailedWarn.changed('failed')) {
+          console.warn(`ccrc-server: a fleet watcher tick failed, and the next tick still runs (said once until a tick completes): ${err instanceof Error ? (err.stack ?? err.message) : String(err)}`);
+        }
+      },
+    );
   }
 
   stop(): void {
@@ -2878,7 +2899,7 @@ export class FleetWatcher {
       // and the dialog detector must not wait behind it. Its clock is the `diskAlarm` row (D-7895).
       void this.sweepDisk().catch(() => { /* one bad sweep must not kill the poll */ });
       // D-8955: the disk-lane stall alert, on the disk alarm's block, the last coord frame and listing. Its row is `diskLaneStall`.
-      void this.runLane('diskLaneStall', () => { this.diskLaneStall.pass(this.diskAlarm.block(), this.coord, this.lastFleet); });
+      void this.runLane('diskLaneStall', () => { this.diskLaneStall.pass(this.diskAlarm.block(), this.coord, this.lastFleet); })?.catch((err: unknown) => { console.warn(`ccrc-server: the disk-lane stall lane failed, and the next pass still runs: ${err instanceof Error ? (err.stack ?? err.message) : String(err)}`); });
       // The host-pressure beat (#1170), above the fail-shut return for the same reason: a thrash is when that read fails.
       void this.sweepPressure();
       // The adaptive run cap's sample (collaboration design 2026-12-01 section 5), above the fail-shut return too: a strained box is
@@ -2887,7 +2908,7 @@ export class FleetWatcher {
       // The backup-health beat (D-7858) reads no registry either, so it sits with the two above and never waits behind it.
       void this.sweepBackup();
       // The test box's poll (D-7411), above the fail-shut return too: it lists the registry itself. Own clock, never awaited.
-      void this.testboxLane.sweep();
+      void this.testboxLane.sweep().catch((err: unknown) => { console.warn(`ccrc-server: the test box lane's pass failed, and the next pass still runs: ${err instanceof Error ? (err.stack ?? err.message) : String(err)}`); });
       // The tmp sweep's census (D-6624) sits beside it for the same reason: a file read, and the holders are wanted
       // exactly when the registry read fails. Its clock is the `tmpCensus` row (D-7895), never awaited.
       void this.sweepTmpSweepCensus().catch(() => { /* one bad sweep must not kill the poll */ });
@@ -3279,13 +3300,16 @@ export class FleetWatcher {
         // throws SYNCHRONOUSLY — a full disk (this fleet already ships a 10G
         // floor check, so it is not hypothetical) or a second connection
         // holding coord.db's write lock (`BEGIN IMMEDIATE` takes it eagerly,
-        // no busy timeout) is enough. `tick()` is fired by `start()` as `void
+        // no busy timeout) is enough. `tick()` was fired by `start()` as `void
         // this.tick()` with no `unhandledRejection` handler anywhere in this
-        // tree, so an unguarded throw here would kill the whole process over a
+        // tree, so an unguarded throw here would have killed the whole process over a
         // fault every NEIGHBOURING lane already survives (sweepPr/sweepNames/
         // sweepMail's `void …().catch(…)`, saveSnapshot's try/catch below,
         // readRegistry's swallow-by-construction) — these two were the
-        // exception, not the rule this file otherwise keeps.
+        // exception, not the rule this file otherwise keeps. Since
+        // fleet-tick-catch-1 `start()` dispatches through `dispatchTick`, which
+        // catches, so such a throw ends this tick, not the process; the guards
+        // stay, so one bad step does not skip the rest of the tick either.
         try { this.pushNewMail(projects, sessionProjects); }
         catch (err) {
           console.warn(`ccrc-server: pushNewMail failed (${err instanceof Error ? err.message : String(err)}) — one bad sweep must not kill the poll`);
