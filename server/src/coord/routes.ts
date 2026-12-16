@@ -27,7 +27,6 @@ import { mailKeyVerdict, type MailKeyVerdict } from './mailKey.js';
 import { claimLivenessProbe, claimMailHint, lapseWindowStart, normalizeClaimPath, rechainTargets, recentlyLapsedClaims, type LivenessVerdict } from './claims.js';
 import { CCD_ARGV, ccdCan, deviceActor, sweepDec } from '../ccdargv.js';
 import { decideRoute, parseRouteRequest } from './route.js';
-import { CAPS_FEED_TITLE, capAutomaticNotice, capNowWord, decideCaps } from './caps.js';
 import type { CoordCapNow } from '../../../shared/runCap.js';
 import { tx } from './db.js';
 import { LEDGER_ALLOC_MAX } from './ledger.js';
@@ -42,7 +41,7 @@ import { runRecordTrail } from './runRecord.js';
 import { withLastMoves, withVerdicts, withWorkerSeen } from './runWire.js';
 import { withStallEscalation } from './stallEscalation.js';
 import { createRunVerdicts } from './runVerdicts.js';
-import { isMailClientKeyClash, toRunSummary, type ClaimEndResult, type CoordStore, type RunRow, type StallSettingsWrite } from './store.js';
+import { isMailClientKeyClash, toRunSummary, type ClaimEndResult, type CoordStore, type RunRow } from './store.js';
 import type { WatcherCoordPort } from './ports.js';
 import { coordinatorOfRun, runsTouching, workerOfRun } from './bindingReads.js';
 import { readSessionSpendMeasured } from '../shares.js';
@@ -83,18 +82,17 @@ import { queueSystemMail } from './rundefsTx.js';
 import { STALL_QUIET_MS } from './stall.js';
 import {
   STALL_NOTICE_WINDOW_MS, STALL_QUIET_MAX_MS, STALL_QUIET_MIN_MS, STALL_QUIET_STEP_MS, decideStallSettings,
-  parseStallSettings, resolveStallWatch, stallBoxArmingOf, stallBoxHeld, stallEffectKey, stallFilesExceed,
-  stallLevelOf, stallNeedsConfirm, stallNextStep, stallNoticeCounts, stallSettingsAfter, stallSettingsChange,
-  stallStages, stallUnheldBoxOf, stallWriteEffect, type StallBoxArming, type StallResolved,
+  parseStallSettings, resolveStallWatch, stallBoxArmingOf, stallBoxHeld, stallFilesExceed,
+  stallLevelOf, stallNextStep, stallNoticeCounts,
+  stallStages, type StallBoxArming, type StallResolved,
 } from './stallsettings.js';
 import { dispatchAbandonViewOf } from './deadDispatch.js';
-import { isDispatchAbandonChoice } from '../../../shared/dispatch-abandon.js';
 import { decideLaneArmBody, decideLaneArmPost, laneArmRowViewOf, laneArmViewOf, rosterCardFieldOf } from './laneArm.js';
 import { sendLaneArmRefusal, writeLaneArm } from './laneArmAnswer.js';
 import { ROSTER_CARD_LANE, RUNS_ROSTER_CARD_FIELD } from '../../../shared/lane-arm.js';
 import { quizBaselineRead, quizCardReads } from '../continuity/quizStore.js';
-import { isRunCloseChoice, isRunCloseGroup, type RunCloseView } from '../../../shared/run-close.js';
-import { RUN_CLOSE_TALLY_MS, closedByGroup, runCloseHeldOf, runCloseViewOf } from './runCloseSwitch.js';
+import type { RunCloseView } from '../../../shared/run-close.js';
+import { RUN_CLOSE_TALLY_MS, closedByGroup, runCloseViewOf } from './runCloseSwitch.js';
 import { childBindGate } from './childBind.js';
 import {
   openRunPreconditions, type AttributionRead, type HomeProjectVerdict, type OpenRunRefusal, type SessionMarkRead,
@@ -118,7 +116,7 @@ import {
   isRegistryId, isSessionIdShape, routeEventDetail,
   type AskState, type ClaimConflict, type CoordCapsView, type LifecycleQueryResult,
   type MirroredLifecycleEvent, type PeerDeliverable, type PeerSummary, type RunState, type RunSummary,
-  type AdvanceOk, type StallConfirmRequired, type StallWatchEffective, type StallWatchStages, type StallWatchView, type StallWriteEffect,
+  type AdvanceOk, type StallWatchEffective, type StallWatchStages, type StallWatchView,
   type ReviewCapAsk, type ReviewCapLiftAnswer, type ReviewCapView, type LeaseDoorAnswer,
 } from '../../../shared/api.js';
 import { REFUSAL_STATUS, type CollectLaneRouteRefusal, type MailRouteRefusal, type RouteRefusal } from '../../../shared/refusal.js';
@@ -134,8 +132,6 @@ import type { LandingEjectionKind } from '../../../shared/landingLine.js';
 import { readSwitches } from '../../../shared/switches.js';
 import { scopeSweepViewOf, type ScopeSweepView } from '../../../shared/scope-sweep.js';
 import { delegationAdoptionHealthOf } from '../../../shared/api.js';
-import type { DelegationAdoptRequest, DelegationAdoptView } from '../../../shared/delegation-adopt.js';
-import { delegationAdoptSignInRefusal, delegationAdoptViewOf } from './delegation-adopt-switch.js';
 import { checksModeAt } from './landing.js';
 import { refuseAdvance, refuseOtherLane, refuseRateLimited, refuseRoute, refuseRun } from '../refuse.js';
 import type { OtherLane } from './otherLanes.js';
@@ -189,6 +185,14 @@ import { CLAUDE_ROLL_TARGETS, CLAUDE_ROLL_TARGETS_DEFAULT, isClaudeVersion, type
 import { rollTargetsOf } from './rollTarget.js';
 import { decideRollTargets } from './rollIdleDecide.js';
 import { applyRollTargets } from './rollIdleAct.js';
+import {
+  applyCaps, applyDelegationAdopt, applyDispatchAbandon, applyRunClose, applyStallSettings, coordSettingWriters, delegationAdoptNow,
+  type ActRefusal, type CoordSettingActDeps, type DelegationAdoptActDeps,
+} from './coordSettingActs.js';
+import { decideDispatchAbandon } from './dispatchAbandonDecide.js';
+import { decideRunClose } from './runCloseDecide.js';
+import { decideDelegationAdopt } from './delegationAdoptDecide.js';
+import type { SettingWriter } from '../settings/ports.js';
 import { plainAutoMemoryOf } from '../continuity/profileFor.js';
 import { launchDigestOf } from '../continuity/launchProfile.js';
 import { coordinatorAdvisorOf } from '../continuity/advisorPolicy.js';
@@ -621,6 +625,11 @@ export interface CoordRoutesHandle {
   /** The bound push write of an approval gate's raised item, built once (`itemBoundOf`, event `reach`): the outcome door's raise
    *  and the operator's tick, which raises the next gate's item, share it (Kit wave 17, R9). */
   itemBound(item: RaiseItemInput): BoundOf;
+  /** The settings writers of this file's doors (settings plan 2026-12-13, wave S3), by catalogue path, built from the same deps the
+   *  doors use (`coordSettingActs.ts#coordSettingWriters`): the stall watch's level, dispatch abandon, run close's three groups,
+   *  delegation adopt, the workers cap and the Shadow lanes rows. Empty on a server built with no coordination store. A MUTABLE
+   *  map, on purpose: the composition root adds the later groups' writers beside these before it registers the table. */
+  readonly settingWriters: Map<string, SettingWriter>;
 }
 
 /**
@@ -2764,6 +2773,25 @@ export function registerCoordRoutes(
     return waiting === undefined ? view : { ...view, usage: { ...view.usage, waiting, workingOnly: workingOnly === true } };
   };
 
+  // Settings S3 (Tasks 2 and 3): the acts of the stall watch, dispatch abandon, run close, delegation adopt and the workers cap,
+  // and the six doors' settings writers, live in `coordSettingActs.ts`; the doors below and Apply write with one sequence. ONE
+  // set of deps for both, built here from what these routes already read. The delegation adopt act takes the part of it that
+  // needs no coordination store, so a server built without one still runs that door.
+  const delegationActDeps: DelegationAdoptActDeps = {
+    notice, io: deps.io, registryDir: deps.cfg.registryDir, runCcd: (argv) => deps.runCcd(argv), fleetState: () => deps.fleetState,
+    delegationHealth: () => { const h = watcher?.currentDelegationHealth(); return h === undefined ? null : delegationAdoptionHealthOf(h); },
+  };
+  const settingActDeps = (coord: NonNullable<Deps['coord']>): CoordSettingActDeps => ({
+    ...delegationActDeps, coord, now: () => Date.now(), signedIn: () => deps.cfg.authEnabled, dispatchAbandonMs: deps.cfg.dispatchAbandonMs,
+    serial: (fn) => coordMutex.run(fn), capNow: () => capNow(coord, capPorts.hostMachine, capPorts.adaptiveLanePass),
+    capsView: () => capsView(coord),
+  });
+  /** The actor a door's feed row names: the signed-in device when sign-in is armed, else `flag-off`. */
+  const actorOf = (req: FastifyRequest): string => (deps.cfg.authEnabled ? deviceActor(sessionAuth(req).device) : 'flag-off');
+  /** An act's refusal, sent as the door has always sent it: its word, and its detail or its stderr where it has one. */
+  const sendActRefusal = (reply: FastifyReply, r: ActRefusal): FastifyReply =>
+    refuseRoute(reply, r.word, r.detail !== undefined ? { detail: r.detail } : r.stderr !== undefined ? { stderr: r.stderr } : {});
+
   /**
    * `POST /api/coord/review-cap` (D-6795): the operator lifts the review-round cap for ONE work run, `{ run: <id> }`.
    * Caps-style: session-gated like `/api/coord/caps`, no box token, because no machine lane may lift a cap on its own
@@ -2809,79 +2837,17 @@ export function registerCoordRoutes(
   app.post('/api/coord/caps', async (req, reply) => {
     if (!deps.coord) return notConfigured(reply);
     const coord = deps.coord;
-    // SHAPE FIRST, AND OUTSIDE THE MUTEX: a malformed body is decided by this
-    // request alone, and queueing it behind a live dispatch would make the
-    // answer depend on the fleet's weather (the reclaim route's own rule).
-    // This is a shape probe only — the merge that is actually written is
-    // recomputed under the lock below, so the caps it reads here do not matter.
-    const shape = decideCaps(coord.caps(), req.body ?? {});
+    // Settings S3 (Task 2): the shape probe outside the hold, the retired dial, the read-modify-write inside the hold and the feed
+    // row are `coordSettingActs.ts#applyCaps`, shared with the settings writer. This route sends its answer.
+    const r = await applyCaps(settingActDeps(coord), req.body);
     // AN OLDER PWA'S SAVE OF A RETIRED DIAL (D-7068): accepted, written nowhere and recorded
     // nowhere — no cap that still exists moved. The answer is the current view, so that PWA settles on it.
-    if (shape.ok === 'retired') return reply.code(200).send({ ok: true, ...(await capsViewMeasured(coord)) });
-    if (!shape.ok) {
-      return reply.code(400).send({ ok: false, error: 'bad-request', detail: shape.detail });
-    }
-    // THE READ-MODIFY-WRITE IS ONE CRITICAL SECTION, and that is the whole
-    // reason the mutex is here (self-review MAJOR). A partial body means the
-    // value written is `{...before, ...asked}`, so a merge base read OUTSIDE
-    // the lock is a lost update rather than a style point: with a dispatch
-    // holding the mutex across seconds of real ccd/tmux I/O, two operator saves
-    // of DISJOINT dials both read `{3, 12}`, and the second thunk writes back
-    // the first's field unchanged. `CoordMutex`'s own docstring names exactly
-    // this hazard — "two dispatches can no longer both read the count before
-    // either writes it" — and `POST /api/runs` puts its whole body inside for
-    // the same reason.
-    //
-    // `before` is therefore read HERE, under the lock, and is what the feed
-    // event reports: the "3 → 5" it prints is the transition that actually
-    // happened rather than one composed from a reading taken before the wait.
-    //
-    // The thunk is `async` because `CoordMutex.run` takes `() => Promise<T>`;
-    // the work inside it is synchronous, because `node:sqlite` is and this
-    // store's synchrony is a stated concurrency invariant, not an accident to
-    // be wrapped away.
-    const { before, view } = await coordMutex.run(async () => {
-      const current = coord.caps();
-      const merged = decideCaps(current, req.body ?? {});
-      // Unreachable: the same body passed the identical shape check above, and
-      // `decideCaps`'s verdict depends on the BODY alone — `current` only
-      // supplies the untouched fields. Thrown rather than swallowed, so if that
-      // ever stops being true it is a 500 that says so and not a silent 200.
-      if (merged.ok !== true) {
-        throw new Error(`caps decision changed under the lock: ${merged.ok === false ? merged.detail : merged.ok}`);
-      }
-      // D-1169: the moment is L4's to supply — read INSIDE the mutex, so the
-      // timestamp belongs to the write that actually won the lock.
-      // D-8920: the cap in force before the write, read under the lock for `before`'s reason, and the
-      // mode the body asked for written in the same statement as the number (`setCaps`, the one writer of both).
-      const was = capNow(coord, capPorts.hostMachine, capPorts.adaptiveLanePass);
-      coord.setCaps(merged.next, Date.now(), merged.mode);
-      return { before: was, view: capsView(coord) };
-    });
+    if (r.kind === 'retired') return reply.code(200).send({ ok: true, ...(await capsViewMeasured(coord)) });
+    if (r.kind === 'refused') return reply.code(400).send({ ok: false, error: 'bad-request', detail: r.detail });
+    // A stop is the settings writer's guard, which this door passes none of.
+    if (r.kind === 'stopped') throw new Error(`caps write stopped with no guard: ${r.stop.kind}`);
     // D-8792 (review 2875 F1): the worker readings are taken after the lock is released, never inside it.
-    const measured = await capsViewMeasured(coord, view);
-    // A `run_events` row would be WRONG here: there is no run, and
-    // `recordRunEvent` writes `fromState === toState`, which `pushNewRuns`
-    // skips outright — the row would land and be seen by nobody. The durable
-    // feed is where a coordination change with no run belongs.
-    //
-    // Through the notice sink (D-5858), `'record-only'`: recorded whatever the presence, never pushed. A missing
-    // `NotifyLog` degrades the RECORD and never the write; the archive's synchronous throw (`node:sqlite`) is caught
-    // inside `notify`, and the seq `record()` minted is flushed whatever the archive does (D-1213). Refusing an
-    // operator's write because the feed archive is unavailable would be the collapse, not the safety.
-    // D-8920: a move to the derived cap carries the automatic cap's own once-only key
-    // (`capAutomaticNotice`), so the pressure beat's record of that same cap (`FleetWatcher.noteAutomaticCap`) is not
-    // written a second time. Any other move has no key: it is recorded every time.
-    const automatic = capAutomaticNotice(view.caps, view.updatedAt ?? null, view.capNow);
-    notice({
-      kind: 'coord', sessionId: '',
-      title: CAPS_FEED_TITLE,
-      // D-8920: the cap in force on each side, in `capNowWord`'s words, so a move to or from the derived
-      // cap reads as one (`workers automatic (16) → 12`), and an override changed reads as it always did (`3 → 5`).
-      body: `workers ${capNowWord(before)} → ${capNowWord(view.capNow)}`,
-      runId: null,
-    }, 'record-only', { degraded: 'caps written, feed archive degraded', ...(automatic === null ? {} : { dedupeKey: automatic.dedupeKey }) });
-    return reply.code(200).send({ ok: true, ...measured });
+    return reply.code(200).send({ ok: true, ...(await capsViewMeasured(coord, r.view)) });
   });
 
   /** `GET`/`POST /api/coord/stall-watch` — the stall watch's level and quiet time become a choice the operator makes
@@ -3057,38 +3023,11 @@ export function registerCoordRoutes(
     const coord = deps.coord;
     const decided = decideStallSettings(req.body);
     if (!decided.ok) return reply.code(400).send({ ok: false, error: 'bad-request', detail: decided.detail });
-    const names = await deps.io.readdir(deps.cfg.registryDir);
-    // From here to the write there is no `await`.
-    const at = Date.now();
-    let expected = coord.stallSettings();
-    let written: Extract<StallSettingsWrite, { kind: 'written' }> | null = null;
-    // Measured at most twice: on the row read here, and once more on the row a conflict found.
-    for (let measure = 0; measure < 2 && written === null; measure++) {
-      // An effect measured on a row that could not be read would be measured on the wrong row: refused, Fastify's
-      // 500, and nothing written.
-      if (expected.kind === 'unreadable') throw new Error(`stall settings unreadable, nothing written: ${expected.detail}`);
-      const effect: StallWriteEffect = names === null ? { measured: false } : stallWriteEffect(
-        stallBoxArmingOf(names, names.includes(MAIL_DISABLED_MARKER)), stallUnheldBoxOf(names),
-        expected, stallSettingsAfter(expected, decided.patch, at));
-      const effectKey = stallEffectKey(effect, parseStallSettings(expected).updatedAt);
-      if (stallNeedsConfirm(effect) && decided.confirm !== effectKey) {
-        const refusal: StallConfirmRequired = { ok: false, error: 'confirm-required', effect, effectKey };
-        return reply.code(409).send(refusal);
-      }
-      const w = coord.setStallSettings(decided.patch, at, expected);
-      if (w.kind === 'written') written = w;
-      else expected = w.before;
-    }
-    if (written === null) throw new Error('stall settings changed outside the server twice during one write; nothing written');
-    const change = stallSettingsChange(written.before, written.after);
-    // Through the notice sink (D-5858), `'record-only'`, as the caps door's row. The ring check stays here so that the
-    // actor is read only when there is a ring to record it in, as before.
-    if (change !== null && deps.notifyLog) {
-      const actor = deps.cfg.authEnabled ? deviceActor(sessionAuth(req).device) : 'flag-off';
-      notice({ kind: 'coord', sessionId: '', title: 'stall watch changed', body: `${change}; by ${actor}`, runId: null },
-        'record-only', { degraded: 'stall watch settings written, feed archive degraded' });
-    }
-    return reply.code(200).send({ ok: true, ...stallWatchView(coord, names, Date.now(), watcher?.stallFallback() ?? null) });
+    // Settings S3 (Task 2): the listing, the measured write with its confirm and the feed row are
+    // `coordSettingActs.ts#applyStallSettings`, shared with the settings writer. This route sends its answer.
+    const r = await applyStallSettings(settingActDeps(coord), decided, actorOf(req));
+    if (r.kind === 'confirm') return reply.code(409).send(r.refusal);
+    return reply.code(200).send({ ok: true, ...stallWatchView(coord, r.names, Date.now(), watcher?.stallFallback() ?? null) });
   });
 
   /** `GET`/`POST /api/coord/collect-lane` — the temp-root collector's switch on the Settings page (path-identity spec
@@ -3274,24 +3213,13 @@ export function registerCoordRoutes(
   app.post('/api/coord/dispatch-abandon', async (req, reply) => {
     if (!deps.coord) return notConfigured(reply);
     const coord = deps.coord;
-    const body = req.body;
-    const keys = body !== null && typeof body === 'object' && !Array.isArray(body) ? Object.keys(body) : null;
-    const choice = keys !== null && keys.length === 1 && keys[0] === 'choice' ? (body as { choice: unknown }).choice : undefined;
-    if (!isDispatchAbandonChoice(choice)) {
-      return refuseRoute(reply, 'bad-request', { detail: "the body is {choice:'on'|'off'} and nothing else" });
-    }
-    const before = dispatchAbandonViewOf(coord.dispatchAbandonSetting(), deps.cfg.dispatchAbandonMs);
-    if (before.stored === 'unreadable') {
-      return refuseRoute(reply, 'state-unreadable', { detail: before.detail ?? 'the switch could not be read' });
-    }
-    const after = dispatchAbandonViewOf(coord.setDispatchAbandon(choice, Date.now()), deps.cfg.dispatchAbandonMs);
-    if (before.stored !== after.stored && deps.notifyLog) {
-      const actor = deps.cfg.authEnabled ? deviceActor(sessionAuth(req).device) : 'flag-off';
-      notice({ kind: 'coord', sessionId: '', title: 'dispatch abandon changed', runId: null,
-        body: `abandoning dispatches that never came back: ${before.stored} -> ${after.stored}; by ${actor}` },
-      'record-only', { degraded: 'dispatch abandon switch written, feed archive degraded' });
-    }
-    return reply.code(200).send({ ok: true, ...after });
+    // Settings S3 (Task 2): the decider is `dispatchAbandonDecide.ts` (L1) and the act `coordSettingActs.ts#applyDispatchAbandon`
+    // (L4), shared with the settings writer.
+    const d = decideDispatchAbandon(req.body);
+    if (!d.ok) return refuseRoute(reply, d.word, { detail: d.detail });
+    const r = applyDispatchAbandon(settingActDeps(coord), d.next, actorOf(req));
+    if (r.kind === 'refused') return sendActRefusal(reply, r);
+    return reply.code(200).send({ ok: true, ...r.after });
   });
 
   /** `GET`/`POST /api/coord/lane-arm` (D-8274; spec 2026-10-28 R-6): Settings › Automation › Shadow lanes, the one switch of
@@ -3365,29 +3293,13 @@ export function registerCoordRoutes(
   app.post('/api/coord/run-close', async (req, reply) => {
     if (!deps.coord) return notConfigured(reply);
     const coord = deps.coord;
-    const body = req.body as { group?: unknown; choice?: unknown } | null | undefined;
-    if (typeof body !== 'object' || body === null || Array.isArray(body) || Object.keys(body).sort().join() !== 'choice,group'
-      || !isRunCloseGroup(body.group) || !isRunCloseChoice(body.choice)) {
-      return refuseRoute(reply, 'bad-request', { detail: "the body is {group:'never-started'|'claimant-crashed'|'claimant-gone', choice:'off'|'shadow'|'on'} and nothing else" });
-    }
-    const { group, choice } = body;
-    const before = await runCloseNow(coord);
-    if (before.unreadable !== null) return refuseRoute(reply, 'state-unreadable', { detail: before.unreadable });
-    // o12: nothing is armed while the lanes are held. `off` and `shadow` are the safe directions and always go through.
-    if (choice === 'on') {
-      const held = runCloseHeldOf(before.names);
-      if (held !== null) return refuseRoute(reply, before.names === null ? 'registry-unread' : 'coordination-paused', { detail: held });
-    }
-    const was = before.view.groups.find((g) => g.group === group)!.choice;
-    coord.setRunCloseChoice(group, choice, Date.now());
-    const after = await runCloseNow(coord);
-    if (was !== choice && deps.notifyLog) {
-      const actor = deps.cfg.authEnabled ? deviceActor(sessionAuth(req).device) : 'flag-off';
-      notice({ kind: 'coord', sessionId: '', title: 'run close changed', runId: null,
-        body: `the ${group} run-close group: ${was} -> ${choice}; by ${actor}` },
-      'record-only', { degraded: 'run-close switch written, feed archive degraded' });
-    }
-    return reply.code(200).send({ ok: true, ...after.view });
+    // Settings S3 (Task 2): the decider is `runCloseDecide.ts` (L1) and the act `coordSettingActs.ts#applyRunClose` (L4), shared
+    // with the settings writers: the unreadable row, o12's refusal of `on` while the lanes are held, the write and the feed row.
+    const d = decideRunClose(req.body);
+    if (!d.ok) return refuseRoute(reply, d.word, { detail: d.detail });
+    const r = await applyRunClose(settingActDeps(coord), d, actorOf(req));
+    if (r.kind === 'refused') return sendActRefusal(reply, r);
+    return reply.code(200).send({ ok: true, ...(await runCloseNow(coord)).view });
   });
 
   /** `GET`/`POST /api/coord/scope-sweep` (D-7994): the door of the Settings card over the sweep's two switches. The GET
@@ -3437,42 +3349,18 @@ export function registerCoordRoutes(
    *  gate's property sweep), and before any I/O, as collect-lane refuses `live` (review 1665 N8). A change is a record-only feed row naming the actor. No `notConfigured` arm: the verb touches no
    *  coordination row. */
   const signedInOf = (req: FastifyRequest): boolean => deps.cfg.authEnabled && sessionAuth(req).reason === 'session';
-  const delegationAdoptNow = async (signedIn: boolean): Promise<DelegationAdoptView> => {
-    const read = await deps.io.readdirMeasured(deps.cfg.registryDir);
-    const health = watcher?.currentDelegationHealth();
-    return delegationAdoptViewOf(read.ok ? read.entries : null, deps.fleetState?.ccdVerbs ?? null,
-      health === undefined ? null : delegationAdoptionHealthOf(health), signedIn);
-  };
-  app.get('/api/coord/delegation-adopt', async (req, reply) => reply.code(200).send({ ok: true, ...await delegationAdoptNow(signedInOf(req)) }));
+  app.get('/api/coord/delegation-adopt', async (req, reply) => reply.code(200).send({ ok: true, ...await delegationAdoptNow(delegationActDeps, signedInOf(req)) }));
 
+  // Settings S3 (Task 2): the decider is `delegationAdoptDecide.ts` (L1) and the act `coordSettingActs.ts#applyDelegationAdopt`
+  // (L4), shared with the settings writer: the sign-in refusal before any I/O, the rule's refusal, the verb gate, the verb, the
+  // view read after it and the feed row. No `notConfigured` arm: the verb touches no coordination row, so the act's deps are
+  // the part of the set that needs no store.
   app.post('/api/coord/delegation-adopt', async (req, reply) => {
-    const body = req.body as { [K in keyof DelegationAdoptRequest]?: unknown } | null | undefined;
-    if (typeof body !== 'object' || body === null || Object.keys(body).join() !== 'on' || typeof body.on !== 'boolean') {
-      return refuseRoute(reply, 'bad-request', { detail: 'the body is {on: boolean} and nothing else' });
-    }
-    const request: DelegationAdoptRequest = { on: body.on };
-    const signedIn = signedInOf(req);
-    const unsigned = delegationAdoptSignInRefusal(request.on, signedIn);
-    if (unsigned !== null) return refuseRoute(reply, unsigned, { detail: 'turning adoption on needs a signed-in operator' });
-    const before = await delegationAdoptNow(signedIn);
-    const refusal = before.refused[request.on ? 'on' : 'off'];
-    if (refusal !== null) return refuseRoute(reply, refusal, { detail: `the fleet box's ccd caps: switch ${before.caps.verb}, check ${before.caps.audit}` });
-    // The exec path's verb gate (`verb-gate.test.ts` pins one at every `CCD_ARGV` call site; review 1659 F4). It reads the same
-    // caps list the rule just read, and no I/O can run between, so it never refuses what the rule let through: it is the census's gate,
-    // not a re-check. With caps unread it permits (`verbRow`), which is what lets `off` through, as the rule wants.
-    if (!ccdCan(deps.fleetState, 'delegationAdopt')) return refuseRoute(reply, 'fleet-switch-missing');
-    const res = await deps.runCcd(CCD_ARGV.delegationAdopt(request.on ? 'on' : 'off'));
-    // D-6840: the not-ran arm FIRST: a verb that never ran said nothing, so its forged code is not read as its refusal.
-    if (res.ran === false) return refuseRoute(reply, 'fleetFailed', { detail: notRanSentence('ccd delegation-adopt', res) });
-    if (!res.ok) return refuseRoute(reply, 'fleetFailed', { stderr: res.stderr });
-    const after = await delegationAdoptNow(signedIn);
-    if (before.state !== after.state && deps.notifyLog) {
-      const actor = deps.cfg.authEnabled ? deviceActor(sessionAuth(req).device) : 'flag-off';
-      notice({ kind: 'coord', sessionId: '', title: 'delegation keep switch changed', runId: null,
-        body: `keeping finished delegated worktrees: ${before.state} -> ${after.state}; by ${actor}` },
-      'record-only', { degraded: 'delegation keep switch written, feed archive degraded' });
-    }
-    return reply.code(200).send({ ok: true, ...after });
+    const d = decideDelegationAdopt(req.body);
+    if (!d.ok) return refuseRoute(reply, d.word, { detail: d.detail });
+    const r = await applyDelegationAdopt(delegationActDeps, d.request, signedInOf(req), actorOf(req));
+    if (r.kind === 'refused') return sendActRefusal(reply, r);
+    return reply.code(200).send({ ok: true, ...r.after });
   });
 
   /** `GET`/`POST /api/coord/roll-idle` — Settings › Automation › "Roll idle sessions" (D-7453, the operator's rulings of
@@ -5434,5 +5322,6 @@ export function registerCoordRoutes(
     coord: deps.coord, requireMailToken, requireAttribution, coordMutex, notice,
   });
 
-  return { withAbandon, withSweepAbandon, serial: (fn) => coordMutex.run(fn), itemBound };
+  const settingWriters = new Map<string, SettingWriter>(deps.coord === undefined ? [] : [...coordSettingWriters(settingActDeps(deps.coord))]);
+  return { withAbandon, withSweepAbandon, serial: (fn) => coordMutex.run(fn), itemBound, settingWriters };
 }

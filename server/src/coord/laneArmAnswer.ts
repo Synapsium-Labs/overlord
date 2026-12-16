@@ -5,10 +5,10 @@
 // by construction. Three writers write a decided switch through it (`writeLaneArm`): those two and the coordinator's Live door
 // (`POST /api/continuity/quiz-baseline/live`, `quizRoutes.ts`), so the write and its feed row are one sequence (review 4828 D).
 import type { FastifyReply } from 'fastify';
-import { LANE_ARM_FEED_TITLE, LANE_ARM_TEXT, type LaneArmChoice, type LaneArmLane, type LaneArmRowView } from '../../../shared/lane-arm.js';
+import { LANE_ARM_FEED_TITLE, type LaneArmChoice, type LaneArmLane, type LaneArmRowView } from '../../../shared/lane-arm.js';
 import type { NoticeSink } from '../notice.js';
 import { refuseRoute } from '../refuse.js';
-import { laneArmChangeLine, laneArmRowViewOf, type LaneArmPostVerdict } from './laneArm.js';
+import { laneArmChangeLine, laneArmRefusalOf, laneArmRowViewOf, type LaneArmPostVerdict } from './laneArm.js';
 import type { CoordStore } from './store.js';
 
 /** A decided switch, written: the store's one write, then, when the row changed, one record-only feed row naming the actor
@@ -34,12 +34,7 @@ export type LaneArmRefusalVerdict = Exclude<LaneArmPostVerdict, { kind: 'write' 
  *  `sign-in-unarmed`, 503 `state-unreadable` with the detail, and the 409 `confirm-required` body with the facts and the key
  *  that binds them. */
 export function sendLaneArmRefusal(reply: FastifyReply, verdict: LaneArmRefusalVerdict): FastifyReply {
-  switch (verdict.kind) {
-    case 'gated': return refuseRoute(reply, 'lane-gated', { detail: verdict.reason });
-    case 'baseline-missing': return refuseRoute(reply, 'baseline-missing', { detail: LANE_ARM_TEXT.baselineMissing });
-    case 'shadow-record-short': return refuseRoute(reply, 'shadow-record-short', { detail: verdict.detail ?? LANE_ARM_TEXT.recordShort(verdict.count, verdict.min) });
-    case 'sign-in-unarmed': return refuseRoute(reply, 'sign-in-unarmed');
-    case 'unreadable': return refuseRoute(reply, 'state-unreadable', { detail: verdict.detail });
-    case 'confirm': return reply.code(409).send(verdict.body);
-  }
+  if (verdict.kind === 'confirm') return reply.code(409).send(verdict.body);
+  const r = laneArmRefusalOf(verdict);   // the words, spelled once beside the verdict (`laneArm.ts`)
+  return refuseRoute(reply, r.word, r.detail === null ? {} : { detail: r.detail });
 }

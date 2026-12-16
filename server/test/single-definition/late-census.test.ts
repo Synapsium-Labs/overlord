@@ -1147,6 +1147,9 @@ describe('one reader of "null means the entry\'s default" (review 5989 F5, call 
   const SETTINGS_SRC = 'server/src/settings';
   const FILES = [
     OWNER, 'server/src/coord/rollIdleDecide.ts', 'server/src/coord/rollIdleAct.ts',
+    // Settings S3 (part 2a): the coordination doors' deciders and acts, which read "null" through `documentValue` alone.
+    'server/src/coord/dispatchAbandonDecide.ts', 'server/src/coord/runCloseDecide.ts', 'server/src/coord/delegationAdoptDecide.ts',
+    'server/src/coord/coordSettingWriteDecide.ts', 'server/src/coord/coordSettingActs.ts',
     ...readdirSync(path.join(ccrcRoot, SETTINGS_SRC)).filter((f) => f.endsWith('.ts')).map((f) => `${SETTINGS_SRC}/${f}`),
   ];
   /**
