@@ -8,7 +8,7 @@
 //
 // What is read: the shipped trees (the same list as manual-pointers.test.ts, through `shippedTexts.ts`) with a line that is
 // wholly a comment left out, as a comment is for the next engineer; and, whole, the manual and the tracked
-// `deploy/*.example` files, where a `#` line IS what a person reads.
+// `.example` files under `deploy/`, subfolders too, where a `#` line IS what a person reads.
 // The root README is not read: it names no Settings page and no card.
 //
 // WHY THE CARD LIST IS HAND-KEPT: the card titles live in the pwa's `SETTINGS_CARDS`, which a server test does not import
@@ -17,7 +17,9 @@
 // KNOWN WIDTH: the scan reads a line at a time and knows two forms of a place: the page before the card
 // (`Settings › Automation › Test box`, its comma form, and `Settings › Automation's **Test box**`) and the card before
 // the page (`the Test box card (Settings › Automation)`). A place split across a line, and any other phrasing, is held
-// by the positive table alone, which names each place known to say Debug today and counts it exactly.
+// by the positive table alone, which names each place known to say Debug today and counts it exactly. A shipped Markdown
+// file other than the manual is read as code, so its `#` headings and `*` bullets count as comment lines and a stale
+// place on one of them is not seen.
 import { describe, it, expect } from 'vitest';
 import { execFileSync } from 'node:child_process';
 import { MANUAL_PATH } from './manualText.js';
@@ -44,7 +46,7 @@ const SKIPPED = [
 ] as const;
 
 /** A deploy example is read whole: its `#` lines are the words a person reads. */
-const isDeployExample = (file: string): boolean => /^deploy\/[^/]+\.example$/.test(file);
+const isDeployExample = (file: string): boolean => /^deploy\/.+\.example$/.test(file);
 const underShipped = (file: string): boolean => SHIPPED.some((s) => file === s || file.startsWith(`${s}/`));
 
 /** Each line of a text that places a Debug card on an old page, comments read too, as `<file>:<line>`. */
@@ -122,6 +124,8 @@ describe('a Debug card is placed on Debug, in every word a person reads', () => 
     expect(readHits('server/src/x.ts', comment), 'a // comment in a code file').toEqual([]);
     expect(readHits('server/src/x.ts', hits[3]!), 'a # comment in a code file').toEqual([]);
     expect(readHits('deploy/x.example', comment), 'the comment is a hit when comments are read').toEqual(['deploy/x.example:1']);
+    expect(readHits('deploy/testbox/x.example', hits[3]!), 'a # line in a deploy example in a subfolder is read whole')
+      .toEqual(['deploy/testbox/x.example:1']);
     expect(readHits('docs/other.md', hits[0]!), 'a file outside the census is not read').toEqual([]);
   });
 
