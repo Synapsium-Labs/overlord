@@ -25,7 +25,7 @@ import { boardHome, type FleetSession, type ProgrammeRow, type RunState, type Ru
 import type { FleetRow } from './nestFleet';
 import { formatReset } from './formatReset';
 import { operatorAsk, summaryParts, type RolledRow } from './rollup';
-import { RUN_WORD, boundOpenRun, claimedRunsOf, programWave, programmeTitle, runLastMove } from './runWords';
+import { RUN_WORD, boundOpenRun, claimedRunsOf, programWave, programmeTitle, runLastMove, runsByProgram } from './runWords';
 
 export const PROG_HUES = ['cyan', 'violet', 'magenta', 'blue'] as const;
 export type ProgHue = (typeof PROG_HUES)[number];
@@ -179,6 +179,26 @@ export function nextStallBoundary(
   let next: number | null = null;
   for (const id of new Set(runs.flatMap((r) => (r.claimedBy === null ? [] : [r.claimedBy])))) {
     const moved = boxLastMove(boxRunsOf(runs, id), lastMoveOf);
+    if (moved === null || moved + quietMs <= now) continue;
+    next = next === null ? moved + quietMs : Math.min(next, moved + quietMs);
+  }
+  return next;
+}
+
+/** The next instant an open programme crosses the quiet threshold with no new frame (fix round 1, F1): per programme (the
+ *  runs grouped by `program`, runs with no claimant included, the grouping `openCards` makes), its last move (the newest
+ *  `lastMoveOf` over its runs, which is the card's `row.lastMoveAt` the panel states a programme with no box by) plus
+ *  `quietMs`, the earliest still ahead of `now`. A second programme older than its lead, and a claimant-less orphan, cross
+ *  at a boundary `nextStallBoundary` (per claimant) does not name. `null` with no threshold, under the operator's pause, or
+ *  with none ahead. */
+export function nextProgrammeStallBoundary(
+  runs: readonly RunSummary[], lastMoveOf: (r: RunSummary) => number | null, now: number, quietMs: number | null,
+  paused: boolean,
+): number | null {
+  if (quietMs === null || paused) return null;
+  let next: number | null = null;
+  for (const { runs: own } of runsByProgram(runs)) {
+    const moved = boxLastMove(own, lastMoveOf);
     if (moved === null || moved + quietMs <= now) continue;
     next = next === null ? moved + quietMs : Math.min(next, moved + quietMs);
   }

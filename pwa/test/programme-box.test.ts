@@ -6,8 +6,8 @@ import type { FleetSession, ProgrammeRow, RunSummary } from '../../shared/api';
 import { cardsOf, fleetTree } from '../src/fleet/fleetTree';
 import { nestFleet } from '../src/fleet/nestFleet';
 import {
-  PROG_HUES, assignHues, boxNeeds, boxOrder, boxState, fleetHues, motionState, foldedCard, movementWords, nextStallBoundary,
-  programmeBoxes, programmeProgress, rankBoxes, reposOf, reposWords, type BoxState, type ProgrammeBoxView,
+  PROG_HUES, assignHues, boxNeeds, boxOrder, boxState, fleetHues, motionState, foldedCard, movementWords, nextProgrammeStallBoundary,
+  nextStallBoundary, programmeBoxes, programmeProgress, rankBoxes, reposOf, reposWords, type BoxState, type ProgrammeBoxView,
 } from '../src/fleet/programmeBoxes';
 import { runCard, runLastMove } from '../src/fleet/runWords';
 import { HOUR, MIN, NOW, asking, run, sess } from './rollupFixture';
@@ -439,6 +439,49 @@ describe('nextStallBoundary, characterized before the programme wake joins it', 
     expect(next(runs, QUIET, true)).toBeNull();
     expect(next(runs, null)).toBeNull();
     expect(next([at(1, 'coord-a', 'w1', NOW - 3 * HOUR), at(2, 'coord-b', 'w2', NOW - QUIET)])).toBeNull();
+  });
+});
+
+// Fix round 1, F1: a programme with no box (a second programme, a claimant-less orphan) stalls at its OWN threshold, which
+// the boxes' wakes do not name. Per open programme: the newest move over its runs, whoever claims them, plus the quiet time.
+describe('nextProgrammeStallBoundary', () => {
+  const QUIET = 2 * HOUR;
+  const at = (id: number, program: string, claimedBy: string | null, moved: number | null): RunSummary =>
+    run(id, claimedBy as string, `w${id}`, { program, lastMoveAt: moved, claimedBy });
+  const next = (runs: RunSummary[], quiet: number | null = QUIET, paused = false): number | null =>
+    nextProgrammeStallBoundary(runs, runLastMove, NOW, quiet, paused);
+
+  it("a second programme older than its lead gives the second's own boundary", () => {
+    const runs = [at(1, 'port-api', 'coord-a', NOW - 2 * MIN), at(2, 'docs-sweep', 'coord-a', NOW - 100 * MIN)];
+    expect(next(runs)).toBe(NOW + 20 * MIN);
+    // The box wake alone names the claimant's newest move, which is the lead's.
+    expect(nextStallBoundary(runs, runLastMove, NOW, QUIET, false)).toBe(NOW - 2 * MIN + QUIET);
+  });
+
+  it('a programme whose runs have no claimant gives its own boundary', () => {
+    const runs = [at(1, 'docs-sweep', null, NOW - 100 * MIN)];
+    expect(next(runs)).toBe(NOW + 20 * MIN);
+    expect(nextStallBoundary(runs, runLastMove, NOW, QUIET, false)).toBeNull();
+  });
+
+  it("a programme's boundary is the newest move over all its runs", () => {
+    const runs = [at(1, 'docs-sweep', null, NOW - 100 * MIN), at(2, 'docs-sweep', 'coord-a', NOW - 30 * MIN)];
+    expect(next(runs)).toBe(NOW - 30 * MIN + QUIET);
+  });
+
+  it('is the earliest boundary still ahead, and a programme already past its threshold is skipped', () => {
+    const runs = [at(1, 'billing', null, NOW - 3 * HOUR), at(2, 'port-api', null, NOW - 90 * MIN), at(3, 'docs-sweep', null, NOW - 10 * MIN)];
+    expect(next(runs)).toBe(NOW + 30 * MIN);
+    expect(next([runs[0]!])).toBeNull();
+    expect(next([at(4, 'billing', null, NOW - QUIET)])).toBeNull();
+  });
+
+  it('is null with no quiet time, with no known move, and under the operator\'s pause', () => {
+    const runs = [at(1, 'docs-sweep', null, NOW - 100 * MIN)];
+    expect(next(runs, null)).toBeNull();
+    // An older server sends no `lastMoveAt` at all, which reads null (`runLastMove`).
+    expect(next([run(2, 'coord-a', 'w2', { program: 'docs-sweep', claimedBy: null })])).toBeNull();
+    expect(next(runs, QUIET, true)).toBeNull();
   });
 });
 

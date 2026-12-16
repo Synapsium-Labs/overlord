@@ -365,6 +365,55 @@ describe('the list led by programmes (Refined)', () => {
   });
 });
 
+// Fix round 1, F1: a programme with no box stalls at its own threshold, with no frame. The clock wakes at each open
+// programme's boundary beside the boxes' own, so a closed Programmes fold draws it the moment it stalls.
+describe('a programme stalls at its own threshold (Refined, closed Programmes fold)', () => {
+  const timers = (): void => {
+    vi.useRealTimers();
+    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
+    vi.setSystemTime(NOW);
+  };
+  const past = (ms: number): void => { act(() => { vi.advanceTimersByTime(ms); }); };
+
+  it("a coordinator's second programme older than its lead is drawn once it crosses its own threshold", () => {
+    timers();
+    window.localStorage.setItem(FOLDED_KEY, JSON.stringify(['::programmes']));
+    // `coord-p` leads `port-api` (two work runs, moving), and also coordinates `docs-sweep` (one), whose last move is 100
+    // minutes old: its threshold (20 minutes ahead) falls before the lead's, which the box's wake names.
+    const w = join(portApi(), {
+      sessions: [kidOf('port-2', 'project-b'), kidOf('sweep-p', 'project-b')],
+      runs: [
+        run(7, 'coord-p', 'port-2', { ...prog('port-api', 'project-b'), ...moved(NOW - 2 * MIN) }),
+        run(6, 'coord-p', 'sweep-p', { ...prog('docs-sweep', 'project-b'), ...moved(NOW - 100 * MIN) }),
+      ],
+    });
+    mountRefined(w);
+    expect(headOf('programmes').getAttribute('aria-expanded')).toBe('false');
+    expect(titles(lead('programmes')!)).toEqual([]);
+    past(19 * MIN);
+    expect(titles(lead('programmes')!)).toEqual([]);
+    past(2 * MIN);
+    expect(titles(lead('programmes')!)).toEqual(['docs-sweep']);
+    expect(lead('programmes')!.querySelector('section.pg-box')?.getAttribute('data-state')).toBe('stalled');
+  });
+
+  it('an orphan whose runs have no claimant is drawn once it crosses its own threshold', () => {
+    timers();
+    window.localStorage.setItem(FOLDED_KEY, JSON.stringify(['::programmes']));
+    const w = join(portApi(), {
+      sessions: [kidOf('sweep-1', 'project-b')],
+      runs: [run(5, 'coord-missing', 'sweep-1', { ...prog('docs-sweep', 'project-b'), ...moved(NOW - 100 * MIN), claimedBy: null })],
+    });
+    mountRefined(w);
+    expect(titles(lead('programmes')!)).toEqual([]);
+    past(19 * MIN);
+    expect(titles(lead('programmes')!)).toEqual([]);
+    past(2 * MIN);
+    expect(titles(lead('programmes')!)).toEqual(['docs-sweep']);
+    expect(lead('programmes')!.querySelector('section.pg-box')?.getAttribute('data-state')).toBe('stalled');
+  });
+});
+
 describe('Instrument keeps its own list', () => {
   it('Instrument project mode stays by project', () => {
     mountInstrument(join(billing(false), portApi(), plainC()), 'project');
