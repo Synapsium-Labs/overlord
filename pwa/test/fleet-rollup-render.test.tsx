@@ -55,7 +55,16 @@ function mount(skin: SkinId): FleetStore {
       ],
     });
   });
+  openQuietGroup();
   return store;
+}
+
+/** With an open programme the list leads with programmes and the project cards are in the quiet group, closed by default
+ *  (left-panel-programme-first, wave 250). The cases below are about the cards, so the group is opened with its head, as the
+ *  operator does. A fleet with no open programme draws no such group. */
+function openQuietGroup(): void {
+  const head = document.querySelector<HTMLElement>('[data-lead="no-programme"] .fleet-lead-head');
+  if (head !== null && head.getAttribute('aria-expanded') === 'false') act(() => { fireEvent.click(head); });
 }
 
 const cardOf = (project: string): HTMLElement => {
@@ -63,6 +72,13 @@ const cardOf = (project: string): HTMLElement => {
   const card = name?.closest('section');
   if (!card) throw new Error(`no card ${project}`);
   return card as HTMLElement;
+};
+
+/** The coordinator's programme box, drawn in the Needs you group while a worker of it asks (the list leads with programmes). */
+const needsBox = (): HTMLElement => {
+  const box = document.querySelector<HTMLElement>('[data-lead="attention"] section.pg-box');
+  if (box === null) throw new Error('no programme box in Needs you');
+  return box;
 };
 
 /** The card's own ▾ (the `+` beside it names the project too). */
@@ -93,21 +109,20 @@ describe.each([REFINED, INSTRUMENT] as const)('the fleet rollup in the %s fleet 
   // that was the separate summary line.
   it('folds the workers into the programme box and keeps the one with the operator\'s question in its tray', () => {
     mount(skin);
-    const c = cardOf('project-c');
-    expect(c.getAttribute('data-collapsed')).toBeNull();
-    const box = c.querySelector<HTMLElement>('section.pg-box')!;
+    // The coordinator's programme asks (w5), so its box is in Needs you, and project-c's card holds nothing it draws.
+    const box = needsBox();
     const line = within(box).getByRole('button', { name: '4 more workers · 2 working' });
     expect(line.getAttribute('aria-expanded')).toBe('false');
     // The coordinator and the asking worker: two rows, the four quiet siblings folded away.
-    expect(c.querySelectorAll('.sess-line')).toHaveLength(2);
+    expect(box.querySelectorAll('.sess-line')).toHaveLength(2);
     expect(box.querySelector('.pg-tray .sess-label')?.textContent).toBe('w5');
     fireEvent.click(line);
-    expect(c.querySelectorAll('.sess-line')).toHaveLength(6);
+    expect(box.querySelectorAll('.sess-line')).toHaveLength(6);
   });
 
   it('draws each count of the footer as one unbreakable part, and never counts the worker it draws', () => {
     mount(skin);
-    const line = within(cardOf('project-c')).getByRole('button', { name: /more workers/ });
+    const line = within(needsBox()).getByRole('button', { name: /more workers/ });
     const parts = [...line.querySelectorAll('.proj-children-part')].map((el) => el.textContent);
     // The worker that needs you is in the tray, with its ask, so the footer counts only what it hides.
     expect(parts).toEqual(['4 more workers', '2 working']);
@@ -115,15 +130,19 @@ describe.each([REFINED, INSTRUMENT] as const)('the fleet rollup in the %s fleet 
     expect(css).toMatch(/\.proj-children-part\s*\{[^}]*white-space:\s*nowrap/);
   });
 
-  it('keeps a held-open project\'s ▾ in the tab order and says why it does nothing', () => {
+  // The held-open fold is now the Needs you group's head: the asking programme is drawn there, in the place the project card
+  // held it before the list led with programmes.
+  it('keeps a held-open group\'s head in the tab order and says why it does nothing', () => {
     mount(skin);
-    const t = toggleOf(cardOf('project-c'));
+    const t = document.querySelector<HTMLElement>('[data-lead="attention"] .fleet-lead-head')!;
     expect(t.hasAttribute('disabled')).toBe(false);
     expect(t.getAttribute('aria-disabled')).toBe('true');
     expect(t.getAttribute('title')).toBeNull();
     expect(within(t).getByText(/held open: a question here is waiting on you/)).toBeTruthy();
+    expect(t.getAttribute('aria-expanded')).toBe('true');
     fireEvent.click(t);
-    expect(cardOf('project-c').getAttribute('data-collapsed')).toBeNull();
+    expect(t.getAttribute('aria-expanded')).toBe('true');
+    expect(needsBox()).toBeTruthy();
   });
 
   it('opens a rolled-up project on the operator\'s tap, and keeps it open across a remount', () => {
@@ -148,20 +167,21 @@ describe.each([REFINED, INSTRUMENT] as const)('the fleet rollup in the %s fleet 
   it('W4-U31 (D-8782): a folded coordinator\'s line names workers only: a frame of activities, worktrees and unowned work adds no word and no row', () => {
     const store = mount(skin);
     const footer = (): string[] => {
-      const line = within(cardOf('project-c').querySelector<HTMLElement>('section.pg-box')!).getByRole('button', { name: /more workers/ });
+      const line = within(needsBox()).getByRole('button', { name: /more workers/ });
       return [...line.querySelectorAll('.proj-children-part')].map((el) => el.textContent ?? '');
     };
     const before = footer();
     expect(before, 'positive control: the footer names the workers it hides').toEqual(['4 more workers', '2 working']);
     act(() => { store.setState({ delegation: frame({ leases: trees, activities: acts, unowned: [unowned()] }) }); });
     expect(footer()).toEqual(before);
-    const c = cardOf('project-c');
+    // The coordinator's programme box, and the whole list with it: no delegated word or row anywhere.
+    const c = needsBox();
     expect(c.querySelectorAll('.proj-work')).toHaveLength(0);
-    expect(c.textContent).not.toMatch(/delegated|worktree|map the tree|read the plan|Unowned work|Offline coordinator/);
-    fireEvent.click(within(c.querySelector<HTMLElement>('section.pg-box')!).getByRole('button', { name: /more workers/ }));
-    const open = within(cardOf('project-c').querySelector<HTMLElement>('section.pg-box')!).getByRole('button', { name: /^hide/ });
+    expect(document.querySelector('.fleet-list')!.textContent).not.toMatch(/delegated|worktree|map the tree|read the plan|Unowned work|Offline coordinator/);
+    fireEvent.click(within(c).getByRole('button', { name: /more workers/ }));
+    const open = within(needsBox()).getByRole('button', { name: /^hide/ });
     expect([...open.querySelectorAll('.proj-children-part')].map((el) => el.textContent)).toEqual(['hide 5 workers']);
-    expect(cardOf('project-c').querySelectorAll('.proj-work')).toHaveLength(0);
+    expect(needsBox().querySelectorAll('.proj-work')).toHaveLength(0);
   });
 });
 
