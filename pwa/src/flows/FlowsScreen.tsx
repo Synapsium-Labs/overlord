@@ -159,8 +159,9 @@ function FlowsList(): ReactNode {
     const want = focusNext.current;
     focusNext.current = null;
     if (want === null) return;
-    // A stale id's unhide has no Hide button to land on: focus goes to Show hidden while it is still there, and once the last
-    // hidden id is gone (Show hidden unmounts with it) to the first template's Use button, never to the body.
+    // A stale id's unhide has no Hide button to land on: focus goes to Show hidden while it is still there (any hidden id, a
+    // hidden template included), and once the last hidden id is gone (Show hidden unmounts with it) to the first template's Use
+    // button. The body is reached only by a catalogue with no template at all, which never ships: ccrc@1 is always in it.
     const target = want === SHOW_HIDDEN_FOCUS ? showHiddenBtn.current : hideBtns.current.get(want) ?? showHiddenBtn.current;
     (target ?? firstUseBtn.current)?.focus();
   }, [hidden]);
@@ -768,10 +769,18 @@ function ProgrammeMove(p: {
   const [picked, setPicked] = useState('');
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState('');
+  /** A move the kit store cannot serve is refused at the PREVIEW (`decideMove` checks the needs before the preview and apply
+   *  split), so the preview's refusal is read for needs here exactly as `confirm` reads the apply's (review 6206 F1). */
+  const refusedText = (e: unknown): string => {
+    const refused = flowRefusalNeeds(e);
+    if (refused !== null) p.onNeeds({ view: refused, version: p.newest, at: owner });
+    return refused !== null ? flowNeedsRefusedWhy(refused) : failWord(e, FLOW_MOVE_GATE_TEXT);
+  };
   const open = (): void => {
     setView('loading'); setPicked(''); setFailed(''); setNeedStep(false);
+    p.onNeeds(null);
     api.previewFlowMove(p.flowId, p.row.slug, { from: p.row.version, to: p.newest }).then(
-      (r) => setView({ preview: r.preview }), (e: unknown) => setView({ refused: flowMoveNotPreviewed(failWord(e, FLOW_MOVE_GATE_TEXT)) }));
+      (r) => setView({ preview: r.preview }), (e: unknown) => setView({ refused: flowMoveNotPreviewed(refusedText(e)) }));
   };
   const confirm = async (preview: FlowMovePreview): Promise<void> => {
     setBusy(true); setFailed(''); setNeedStep(false);
@@ -783,10 +792,9 @@ function ProgrammeMove(p: {
       else { p.releaseNote(owner); setView('idle'); p.onMoved(); }
     } catch (e) {
       p.releaseNote(owner);
-      // A move the kit store cannot serve (Kit wave 19): the editor's needs block says what, this row says it was not moved.
-      const refused = flowRefusalNeeds(e);
-      if (refused !== null) p.onNeeds({ view: refused, version: p.newest, at: owner });
-      setFailed(flowMoveNotMoved(refused !== null ? flowNeedsRefusedWhy(refused) : failWord(e, FLOW_MOVE_GATE_TEXT)));
+      // A move the kit store stops serving between the preview and the apply (Kit wave 19): the row's needs block says what,
+      // and this row says it was not moved.
+      setFailed(flowMoveNotMoved(refusedText(e)));
     }
     setBusy(false);
   };

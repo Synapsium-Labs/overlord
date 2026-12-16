@@ -1500,9 +1500,48 @@ describe('what a flow needs, and its plugins (Kit wave 19)', () => {
     expect(screen.getByRole('button', { name: 'Publish v2' })).toBeEnabled();
   });
 
-  it('a move refused for needs says the line in the row', async () => {
+  // Review 6206 F1: the server refuses a move the store cannot serve at the PREVIEW (`decideMove` checks the needs before the
+  // preview and apply split), so these two refuse the preview. Red when the preview's refusal is said as its raw code.
+  const MOVE_URL = '/api/flows/4/programmes/programme-a/move';
+  const moveRows = { body: { programmes: [{ slug: 'programme-a', title: 'Title programme-a', version: 1, position: { blockId: null, blockTitle: null, why: 'before the first wave' } }] } };
+  it('a move whose preview is refused for needs says the line in the row, labelled with the version, with Open Kit', async () => {
     const base = withNeeds(skeletonFlowDoc('Mine'), { state: 'read', needs: [] }, [1, 3]);
-    const MOVE = '/api/flows/4/programmes/programme-a/move';
+    stubServer((c) => {
+      if (c.url === MOVE_URL) return needsRefusal;
+      if (c.url.endsWith('/programmes')) return moveRows;
+      return { body: { ...base, flow: { ...base.flow, pinnedBy: 1 } } };
+    });
+    render(<FlowsScreen openId={4} stepUpDeps={{ client: stepClient() }} />);
+    fireEvent.click(await screen.findByRole('button', { name: /^Move to v3/ }));
+    const line = await screen.findByText('v3 needs 2 plugins.');
+    expect(screen.getByText('Not previewed: the kit store cannot serve this flow')).toBeInTheDocument();
+    expect(screen.queryByText(/needs-packages/)).toBeNull();
+    const section = line.closest('section')!;
+    expect(section).toBe(screen.getByRole('heading', { name: 'Programmes on this flow' }).closest('section'));
+    expect(within(section).getByRole('link', { name: 'Open Kit' })).toHaveAttribute('href', '/kit');
+    expect(screen.queryByText('Needs 2 plugins.')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Publish v4' })).toBeEnabled();
+  });
+
+  it('a move whose preview is refused store-unreadable says the store could not be read, and why, in the row', async () => {
+    const base = withNeeds(skeletonFlowDoc('Mine'), { state: 'read', needs: [] }, [1, 3]);
+    stubServer((c) => {
+      if (c.url === MOVE_URL) return { status: 503, body: { error: 'store-unreadable', detail: 'disk gone' } };
+      if (c.url.endsWith('/programmes')) return moveRows;
+      return { body: { ...base, flow: { ...base.flow, pinnedBy: 1 } } };
+    });
+    render(<FlowsScreen openId={4} stepUpDeps={{ client: stepClient() }} />);
+    fireEvent.click(await screen.findByRole('button', { name: /^Move to v3/ }));
+    const line = await screen.findByText('The kit store could not be read: disk gone');
+    expect(screen.getByText('Not previewed: the kit store could not be read')).toBeInTheDocument();
+    expect(screen.queryByText(/store-unreadable/)).toBeNull();
+    expect(line.closest('section')).toBe(screen.getByRole('heading', { name: 'Programmes on this flow' }).closest('section'));
+  });
+
+  // The apply's refusal stays reachable when the store stops serving the version between the preview and the apply.
+  it('a move whose apply is refused for needs (the store changed after the preview) says the line in the row', async () => {
+    const base = withNeeds(skeletonFlowDoc('Mine'), { state: 'read', needs: [] }, [1, 3]);
+    const MOVE = MOVE_URL;
     const preview = { from: 1, to: 3, current: null, mapping: { kind: 'run' as const, position: { blockId: null, why: 'before the first wave' } }, changedPrompts: [], removedBlocks: [] };
     stubServer((c) => {
       if (c.url === MOVE) return (c.body as { apply?: boolean }).apply === true ? needsRefusal : { body: { ok: true, preview } };
@@ -1666,6 +1705,22 @@ describe('what a flow needs, and its plugins (Kit wave 19)', () => {
       expect(screen.queryByText('package-a:gone: no longer offered')).toBeNull();
       // Red when focus falls back to Show hidden, which has unmounted with the last hidden id: focus would drop to the body.
       await waitFor(() => expect(screen.getByRole('button', { name: 'Use template' })).toHaveFocus());
+    });
+
+    // Review 6206 A4: with every template hidden too, Show hidden stays drawn after the last stale id is unhidden, so focus lands
+    // on it, never on the body. Red when the unhide's focus has no fall-back to Show hidden.
+    it('with every template hidden, unhiding the last stale id leaves focus on Show hidden', async () => {
+      const hidden = new Set(['ccrc', 'package-a:gone']);
+      stubServer((c) => {
+        if (c.url === HIDE) { hidden.delete((c.body as { template: string }).template); return { body: { ok: true, hiddenTemplates: [...hidden] } }; }
+        return { body: { flows: [], templates: [template('ccrc', 'Ccrc method')], hiddenTemplates: [...hidden] } };
+      });
+      render(<FlowsScreen />);
+      fireEvent.click(await screen.findByRole('button', { name: 'Show hidden (2)' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Unhide the template package-a:gone' }));
+      const show = await screen.findByRole('button', { name: 'Show hidden (1)' });
+      expect(screen.getByText('Every template is hidden.')).toBeInTheDocument();
+      await waitFor(() => expect(show).toHaveFocus());
     });
 
     it('a stale hidden id counts beside a hidden template, and the all-hidden line is only for templates', async () => {
