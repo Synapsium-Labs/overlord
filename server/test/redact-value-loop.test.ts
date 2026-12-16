@@ -6,7 +6,7 @@
 // input, and that a run of up to 4 MiB is masked exactly as a short run of the same shape is. Each rule is driven
 // alone, through `ruleStep`.
 import { describe, it, expect } from 'vitest';
-import { ruleStep } from '../../shared/redact.js';
+import { PROFILES, redactCount, ruleStep } from '../../shared/redact.js';
 import { credentialMaskSource } from '../../shared/api.js';
 import { BOUNDED_RULES, checkCase, longValueCases } from './redactValueShapes.js';
 
@@ -222,5 +222,203 @@ describe('a run of up to 4 MiB is masked as a short run of the same shape is', (
   it.each([64, MiB, 4 * MiB])('at %i characters', (n) => {
     const wrong = longValueCases(n).map((c) => checkCase(c, ruleStep(c.id, SHAPES))).filter((m) => m !== '');
     expect(wrong).toEqual([]);
+  }, 300_000);
+});
+
+// ---- the differential -----------------------------------------------------------------------------------------------
+// The bounded rules as they were before masker-length-1, frozen here and only here, byte for byte from
+// `shared/redact.mjs` at 2199a855f1 (with the constants they read, so a later change to one cannot move the old side).
+// Each is run against `ruleStep` on identical text, text and count both, over inputs short enough for the old rules.
+
+type Tally = { masked: number };
+type OldStep = (text: string, tally: Tally) => string;
+const OLD_R = '[REDACTED]';
+function oldReplaceCounted(text: string, re: RegExp, fn: (...args: string[]) => string, tally: Tally): string {
+  return text.replace(re, (...args: string[]) => {
+    const out = fn(...args);
+    if (out !== args[0]) tally.masked += 1;
+    return out;
+  });
+}
+const OLD_SECRET_NAME_TEST = /SECRET|TOKEN|PASSWORD|PASSWD|PASSPHRASE|CREDENTIAL|AUTH(?!OR)|PWD|KEY|PASS$|PAT$/i;
+const OLD_ASSIGN_HEAD = /(?<![A-Za-z0-9_])[A-Za-z0-9_]+=/g;
+const OLD_VALUE = String.raw`(?:"[^"]*"|\$?'[^']*'|\\.|[^\s;&|'"\\])+`;
+const OLD_ASSIGN_VALUE = new RegExp(OLD_VALUE, 'y');
+const OLD_SECRET_WORD = new RegExp(String.raw`(?<![A-Za-z0-9_])((?:[A-Za-z0-9]+_)+(?:TOKEN|KEY|SECRET|PASSWORD|PASSWD|PASS|PAT|PWD))([ \t]+)(?:"[^"]*"|'[^']*'|[^\s;&|'"=\[-][^\s;&|'"=\[]*)`, 'gi');
+const OLD_CURL_E_PASS = /(^|[\s'"])(-E)(\s*)(['"]?)([^\s:'"]+):[^\s'"]+/g;
+const OLD_CURL_PROGRAMS = /(?<![\w-])curl(?![\w-])/;
+const OLD_P_FLAG = /(^|[\s'"])-p(?![\s'"=-])(?!\[REDACTED\])(?!ass[A-Za-z]*(?=$|[\s'"=]))[^\s'"]{4,}/g;
+const OLD_SECRET_FLAG = new RegExp(String.raw`(^|[\s'"])(--(?!bypass(?![A-Za-z0-9-]))[A-Za-z0-9-]*(?:pass|password|passwd|passphrase|secret|token|key|apikey|auth|pw|pwd|bearer|credentials?|creds))(\s+(?![<>-])|=)${OLD_VALUE}`, 'gi');
+const OLD_SINGLE_DASH_SECRET = new RegExp(String.raw`(^|[\s'"])(-(?!-)[A-Za-z0-9-]*(?:pass|password|passwd|passphrase|token|secret))(\s+(?![<>-])|=)${OLD_VALUE}`, 'gi');
+const OLD_CAMEL_SECRET_FLAG = new RegExp(String.raw`(^|[\s'"])(--?[a-z][a-z0-9]*(?:[A-Z][a-z0-9]*)*?(?:Token|Secret|Password|Passwd|Pass|ApiKey|Key))(\s+(?![<>-])|=)${OLD_VALUE}`, 'g');
+const OLD_TOKEN_LEFT_ESCAPE = String.raw`(?<=\\[nrt]|(?:\x1b|\\u001[bB])\[[0-?]*[ -/]*[@-~])`;
+const OLD_KNOWN_TOKEN_PREFIX = String.raw`(?:(?<![A-Za-z0-9_-])|` + OLD_TOKEN_LEFT_ESCAPE + String.raw`)(?:(?:sk|rk)_(?:live|test)_|gh[pousr]_|github_pat_|glpat-|lin_api_|xox[abprs]-|xapp-|npm_|pypi-)[A-Za-z0-9_-]+|(?:(?<![A-Za-z0-9])|` + OLD_TOKEN_LEFT_ESCAPE + String.raw`)(?:(?:AKIA|ASIA)[0-9A-Z]{16}|hf_[A-Za-z0-9]{30,}|AIza[0-9A-Za-z_-]{20,}|`
+  + String.raw`SG\.[A-Za-z0-9_-]{22}\.[A-Za-z0-9_-]{43}(?![A-Za-z0-9_=-])|`
+  + String.raw`(?:do[op]_v1_[a-f0-9]{64}|[dD][oO][rR]_[vV]1_[a-fA-F0-9]{64}|AGE-SECRET-KEY-(?:PQ-)?1[QPZRY9X8GF2TVDW0S3JN54KHCE6MUA7L]{58})(?![A-Za-z0-9_-])|`
+  + String.raw`hvs\.[A-Za-z0-9_-]{90,}|hvb\.[A-Za-z0-9_-]{138,}|(?<![_-])key-[a-f0-9]{32}(?![A-Za-z0-9_-])|`
+  + String.raw`ya29\.(?=(?:\.?[A-Za-z0-9_-]){20})[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*|`;
+const OLD_TELEGRAM_BOT = /\bbot[0-9]{5,}:[A-Za-z0-9_-]{20,}/g;
+const OLD_TOKEN_RUN = /[A-Za-z0-9+/_-]{32,}={0,2}/g;
+const OLD_TOKEN_SEGMENT = /^(?=[^/]*[0-9])(?=[^/]*[A-Za-z])[A-Za-z0-9+_-]{32,}={0,2}$/;
+const OLD_P_WORD_PROGRAMS = /(?<![\w-])(?:docker|podman|buildah|nerdctl|twine|helm\s+registry|sshpass|mysql|mariadb|mongo(?:sh|dump|restore|export|import)?)(?![\w-])/;
+const OLD_W_WORD_PROGRAMS = /(?<![\w-])(?:ldap(?:search|modify|add|delete|modrdn|compare|passwd|whoami)|security\s+add-[a-z]+-password)(?![\w-])/;
+const OLD_W_WORD = new RegExp(String.raw`(^|\s)-w([ \t]+(?![<>-])|(?=[^\s'"-]))${OLD_VALUE}`, 'g');
+const OLD_A_WORD_PROGRAMS = /(?<![\w-])redis-cli(?![\w-])/;
+const OLD_P_WORD = new RegExp(String.raw`(^|\s)-p([ \t]+(?![<>-]))${OLD_VALUE}`, 'g');
+const OLD_A_WORD = new RegExp(String.raw`(^|\s)-a([ \t]+(?![<>-]))${OLD_VALUE}`, 'g');
+const OLD_GH_SECRET_SET = /(?<![\w-])gh\s+secret\s+set(?![\w-])/;
+const OLD_BODY_WORD = new RegExp(String.raw`(^|\s)(--body|-b)([ \t]+(?![<>-])|=)${OLD_VALUE}`, 'g');
+const OLD_YAML_SECRET = /(?<![\w-])((?:[A-Za-z0-9]+_)*(?:token|password|passwd|secret|api_?key))(\s*:[ \t]+)[^\s'"](?:[^\r\n'"]*[^\s'"])?/gi;
+const OLD_JSON_PAIR = /"([A-Za-z0-9_-]+)"(\s*:\s*)"(?:[^"\\\n]|\\.)*"/g;
+const OLD_JSON_SECRET_KEY = /password|passwd|passphrase|pass|pwd|credential|auth(?!or)|secret|token|api_?key|private_?key/i;
+
+function oldMaskSecretAssigns(text: string, tally: Tally): string {
+  let out = ''; let from = 0;
+  OLD_ASSIGN_HEAD.lastIndex = 0;
+  for (let m = OLD_ASSIGN_HEAD.exec(text); m !== null; m = OLD_ASSIGN_HEAD.exec(text)) {
+    if (!OLD_SECRET_NAME_TEST.test(m[0].slice(0, -1))) continue;
+    const at = m.index + m[0].length;
+    OLD_ASSIGN_VALUE.lastIndex = at;
+    const v = OLD_ASSIGN_VALUE.exec(text);
+    if (v === null) continue;
+    out += `${text.slice(from, at)}${OLD_R}`;
+    if (v[0] !== OLD_R) tally.masked += 1;
+    from = at + v[0].length;
+    OLD_ASSIGN_HEAD.lastIndex = from;
+  }
+  return out + text.slice(from);
+}
+function oldMaskProgramFlags(text: string, tally: Tally): string {
+  return text.replace(/[^;&|\n]+/g, (seg) => {
+    let out = seg;
+    if (OLD_P_WORD_PROGRAMS.test(out)) out = oldReplaceCounted(out, OLD_P_WORD, (_m, lead, gap) => `${lead}-p${gap}${OLD_R}`, tally);
+    if (OLD_W_WORD_PROGRAMS.test(out)) out = oldReplaceCounted(out, OLD_W_WORD, (_m, lead, gap) => `${lead}-w${gap}${OLD_R}`, tally);
+    if (OLD_CURL_PROGRAMS.test(out)) {
+      out = oldReplaceCounted(out, OLD_CURL_E_PASS, (_m, lead, flag, gap, q, file) => `${lead}${flag}${gap}${q}${file}:${OLD_R}`, tally);
+    }
+    if (OLD_A_WORD_PROGRAMS.test(out)) out = oldReplaceCounted(out, OLD_A_WORD, (_m, lead, gap) => `${lead}-a${gap}${OLD_R}`, tally);
+    if (OLD_GH_SECRET_SET.test(out)) out = oldReplaceCounted(out, OLD_BODY_WORD, (_m, lead, flag, gap) => `${lead}${flag}${gap}${OLD_R}`, tally);
+    return out;
+  });
+}
+const oldSub = (re: RegExp, fn: (...args: string[]) => string): OldStep => (text, tally) => oldReplaceCounted(text, re, fn, tally);
+const oldKnownToken = new RegExp(OLD_KNOWN_TOKEN_PREFIX + SHAPES.genericSk + ')', 'g');
+
+/** The old step of every bounded rule. */
+const OLD_STEPS: Readonly<Record<string, OldStep>> = {
+  'json-pair': oldSub(OLD_JSON_PAIR, (m, key, sep) => (OLD_JSON_SECRET_KEY.test(key!) ? `"${key}"${sep}"${OLD_R}"` : m!)),
+  'yaml-secret': oldSub(OLD_YAML_SECRET, (_m, name, sep) => `${name}${sep}${OLD_R}`),
+  'secret-assigns': oldMaskSecretAssigns,
+  'program-flags': oldMaskProgramFlags,
+  'secret-word': oldSub(OLD_SECRET_WORD, (_m, name, gap) => `${name}${gap}${OLD_R}`),
+  'p-flag': oldSub(OLD_P_FLAG, (_m, lead) => `${lead}-p${OLD_R}`),
+  'secret-flag': oldSub(OLD_SECRET_FLAG, (_m, lead, flag, gap) => `${lead}${flag}${gap}${OLD_R}`),
+  'single-dash-secret': oldSub(OLD_SINGLE_DASH_SECRET, (_m, lead, flag, gap) => `${lead}${flag}${gap}${OLD_R}`),
+  'camel-secret-flag': oldSub(OLD_CAMEL_SECRET_FLAG, (_m, lead, flag, gap) => `${lead}${flag}${gap}${OLD_R}`),
+  'telegram-bot': oldSub(OLD_TELEGRAM_BOT, () => OLD_R),
+  'known-token': oldSub(oldKnownToken, () => OLD_R),
+  'token-segments': (text, tally) => text.replace(OLD_TOKEN_RUN, (run) => run.split('/').map((seg) => {
+    if (!OLD_TOKEN_SEGMENT.test(seg)) return seg;
+    tally.masked += 1;
+    return OLD_R;
+  }).join('/')),
+};
+const oldRun = (id: string, text: string): { text: string; masked: number } => {
+  const tally = { masked: 0 };
+  return { text: OLD_STEPS[id]!(text, tally), masked: tally.masked };
+};
+
+/** A seeded generator (mulberry32), so a red names an input that can be found again. */
+function rng(seed: number): () => number {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+/** What starts each bounded rule's match, and near-misses of it. */
+const HEADS = [
+  'TOKEN=', 'GH_TOKEN=', 'x=', 'auth=', 'PATH=', 'A_KEY=', ' --password ', ' --password=', ' --auth-token ', ' --key-file ',
+  ' --bypass ', ' --dbpassword\t', ' -storepass ', ' -token=', ' --storepass ', ' --accessToken ', ' -aBcKey ', ' --ABToken ',
+  ' --a1B2Secret=', ' --aToken-', 'docker login -p ', 'mysql -p', 'sshpass -p ', 'ldapsearch -w', 'ldapsearch -w ', 'redis-cli -a ',
+  'gh secret set X --body ', 'gh secret set X -b ', 'gh secret set X --body=', 'curl -E c.pem:', '{"password":"', '{"password" : "',
+  '"token":"', '"author":"', '"pwd": "', 'a_b_TOKEN ', 'A__KEY ', '_A_TOKEN ', 'MY_PAT ', 'aws_secret_access_key\t', 'token: ',
+  'my_api_key: ', 'a__token: ', 'db_password :  ', 'x-token: ', ' -p', ' -pass', ' -passin ', ' -p[REDACTED]', 'bot12345:', 'bot1234:',
+  'bot123456:', 'sk-', 'sk_live_', 'AIza', 'hf_', 'hvs.', 'hvb.', 'ya29.', 'ghp_', 'key-', '\\n', '\x1b[31m', '\\u001b[1m',
+];
+/** Single pieces: quotes, escapes, separators, whitespace, Unicode, an astral pair and a lone surrogate, and words. */
+const PIECES = [
+  '"', "'", "$'", '$', '\\', '\\"', '\\\\', '\\\n', ' ', '  ', '\t', '\n', '\r', '\r\n', ';', '&', '|', '=', '<', '>', '-', '--',
+  '_', '__', '.', '..', '/', ':', ',', 'a', 'Z', '1', 'é', '✓', '\u2028', '\u00a0', '\u3000', '\ufeff', '😀', '\ud800',
+  '[REDACTED]', 'Token', 'Key', 'TOKEN', 'token', 'Pass', 'pass', 'ApiKey', 'secret', 'password', '==', '{', '}', '[', ']',
+];
+/** Runs of one shape, for the counted bounds and the scanned spans. */
+const RUN_UNITS = ['a', 'a1', 'A', '1', 'aB', 'a.', 'a_', '-_', 'x+y/', 'ab12', '\\a', '""', "''", 'a b', '\\"'];
+
+function generated(seed: number, count: number): string[] {
+  const r = rng(seed);
+  const pick = <T>(xs: readonly T[]): T => xs[Math.floor(r() * xs.length)]!;
+  const out: string[] = [];
+  for (let i = 0; i < count; i++) {
+    let s = '';
+    const parts = 1 + Math.floor(r() * 12);
+    for (let p = 0; p < parts; p++) {
+      const k = r();
+      if (k < 0.3) s += pick(HEADS);
+      else if (k < 0.7) s += pick(PIECES);
+      else s += pick(RUN_UNITS).repeat(1 + Math.floor(r() * 80));
+    }
+    out.push(s);
+  }
+  return out;
+}
+
+/** Every tail of up to three characters from a small alphabet after every head. */
+function tails(): string[] {
+  const alphabet = ['a', '1', '"', "'", '\\', ' ', '\n', '.', '_', '=', '-', '$'];
+  const words: string[] = [''];
+  for (let len = 1; len <= 3; len++) {
+    for (const w of words.filter((x) => x.length === len - 1)) for (const c of alphabet) words.push(w + c);
+  }
+  return HEADS.flatMap((h) => words.map((w) => h + w));
+}
+
+describe('the differential: each bounded rule answers what its frozen old copy answers', () => {
+  const INPUTS = [...generated(0x6c656e67, 20_000), ...tails(), ...Object.values(PINNED).flatMap((rows) => rows.map(([i]) => i))];
+
+  it('the frozen copies cover every bounded rule, over 140,800 inputs', () => {
+    expect(Object.keys(OLD_STEPS).sort()).toEqual([...BOUNDED_RULES].sort());
+    // 20,000 generated, every tail of up to three characters after each of 64 heads (64 x 1,885), the 160 pinned rows.
+    expect(INPUTS.length).toBe(140_800);
+  });
+
+  it.each(BOUNDED_RULES)('%s', (id) => {
+    const step = ruleStep(id, SHAPES);
+    const differ = INPUTS.filter((input) => {
+      const a = oldRun(id, input); const b = step(input);
+      return a.text !== b.text || a.masked !== b.masked;
+    });
+    expect(differ.slice(0, 5)).toEqual([]);
+  }, 300_000);
+
+  it.each(['egress', 'linear-egress'] as const)('the %s profile whole, its bounded rules run by their old copies', (profile) => {
+    const others = Object.fromEntries(PROFILES[profile].filter((id) => !(id in OLD_STEPS)).map((id) => [id, ruleStep(id, SHAPES)]));
+    const old = (input: string): { text: string; masked: number } => {
+      let text = input; let masked = 0;
+      for (const id of PROFILES[profile]) {
+        const c = id in OLD_STEPS ? oldRun(id, text) : others[id]!(text);
+        text = c.text; masked += c.masked;
+      }
+      return { text, masked };
+    };
+    const differ = INPUTS.filter((input) => {
+      const a = old(input); const b = redactCount(profile, input, SHAPES);
+      return a.text !== b.text || a.masked !== b.masked;
+    });
+    expect(differ.slice(0, 5)).toEqual([]);
   }, 300_000);
 });
