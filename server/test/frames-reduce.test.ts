@@ -852,6 +852,9 @@ describe('a shape wrapped across rows is read joined: the wrapped-shape reading 
       both(at(...heavy(13, 'the model Son', 'net 4 here')), NONE, PRIVATE_SHAPE);
       both(at(...heavy(11, 'with Claude', 'Max tier')), NONE, PRIVATE_SHAPE);
       both(at(...heavy(13, 'key sk-ant-ap', 'i03-abcdefgh').map((r) => `  ${r}`)), NONE, MASKED);
+      // The card end is the border alone or one space and the border: a flush heavy card, the border straight after the text.
+      both(at('┃ key sk-ant-ap┃', '┃ i03-abcdefgh ┃'), NONE, MASKED);
+      both(at('┃ host 10.20.┃', '┃ 30.40 rest┃'), NONE, PRIVATE_SHAPE);
     });
     it(`at ${cols} columns, the heavy card arm's conditions, each alone, pinned kept: a heavy bar or a light one inside either row's content, a first row whose lead lacks the bar, a next row with no border, a first row short of its border`, () => {
       for (const f of [
@@ -864,13 +867,17 @@ describe('a shape wrapped across rows is read joined: the wrapped-shape reading 
         at('┃ key sk-ant-ap  ┃', '┃ i03-abcdefgh  ┃'),
       ]) expect(reduceFrame(f, W, [], [], NONE), f).toEqual(KEPT(f));
     });
-    it(`at ${cols} columns, the heavy card arm's bounds, pinned kept: two columns, a light inner line in the cells, a card light on the left and heavy on the right, and its mirror`, () => {
+    it(`at ${cols} columns, the heavy card arm's bounds: two columns, a light inner line in the cells, a card light on the left and heavy on the right, and its mirror are kept; a next row closed with the other weight than its first row's is refused`, () => {
       for (const f of [
         at('┃ a ┃ sk-ant-ap ┃', '┃ b ┃ i03-abcdefgh ┃'),
         at('┃ a │ sk-ant-ap ┃', '┃ b │ i03-abcdefgh ┃'),
         at('│ key sk-ant-ap ┃', '│ i03-abcdefgh  ┃'),
         at('┃ key sk-ant-ap │', '┃ i03-abcdefgh  │'),
       ]) expect(reduceFrame(f, W, [], [], NONE), f).toEqual(KEPT(f));
+      // The arms read the first row's two borders and the next row's lead only, so a next row closed with the other weight
+      // is chained, and refused: the safe direction.
+      both(at('┃ key sk-ant-ap ┃', '┃ i03-abcdefgh  │'), NONE, MASKED);
+      both(at('│ key sk-ant-ap │', '│ i03-abcdefgh  ┃'), NONE, MASKED);
     });
     if (cols === 20) it('at 20 columns, a heavy card as wide as the pane is chained by the edge arm, a stated limit: the heavy card is refused, the same card drawn with the light bar is kept', () => {
       both(at('┃ on Claude        ┃', '┃ Max tier now     ┃'), NONE, PRIVATE_SHAPE);

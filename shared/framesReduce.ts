@@ -602,7 +602,9 @@ export const PRIVATE_SHAPES: readonly RegExp[] = Object.freeze([
  *    and a wrap inside one of its cells is kept (a stated limit). The border is the light bar (U+2502) or the heavy bar
  *    (U+2503), a card drawn with the heavy bar on both its rows being read by the same conditions with the heavy bar as
  *    the border. The heavy bar is a border for these readings only (`joinSpans`), never a decoration of the list rule 2
- *    reads. A card light on one side and heavy on the other is not chained (a stated limit), and a heavy card as wide as
+ *    reads. An arm reads the first row's two borders and the next row's lead only, never the next row's closing border: a
+ *    first row light on one side and heavy on the other is chained by neither arm (a stated limit), and a next row closed
+ *    with the other weight than its first row's is chained, so refused more, the safe direction. A heavy card as wide as
  *    the pane is chained by the edge arm, not by this one (a stated limit).
  *  A CHAIN is a run of rows each of which but the last continues into the next, so a shape across three rows or more is
  *  one chain. Each chain is read joined two ways, the decoration at the breaks stripped (a next row's indent, its card
@@ -620,7 +622,8 @@ function cardWrapsInto(a: string, b: string): boolean {
   if (sa.lead.includes('│') && CARD_END.test(sa.tail) && sb.lead.includes('│')
     && !sa.content.includes('│') && !sb.content.includes('│')) return true;
   // The heavy arm: the same conditions, the heavy bar the border, read by the join decoration. Neither row's content holds
-  // either bar, so a card light on one side and heavy on the other, or of several columns, is not chained.
+  // either bar, so a card of several columns is not chained, nor is one whose first row is light on one side and heavy on
+  // the other; the next row's closing border is not read, so a next row of the other weight there is chained.
   const [ja, jb] = [joinSpans(a), joinSpans(b)];
   return ja.lead.includes(HEAVY_BAR) && HEAVY_CARD_END.test(ja.tail) && jb.lead.includes(HEAVY_BAR)
     && ![ja.content, jb.content].some((c) => c.includes(HEAVY_BAR) || c.includes('│'));
