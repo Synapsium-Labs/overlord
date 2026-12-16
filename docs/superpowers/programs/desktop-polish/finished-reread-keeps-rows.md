@@ -99,7 +99,7 @@ reread, which is the design's stated rule: a failed page's own Try again would r
 
 ## Deviations
 
-- `D-TBD-reread-press-says-its-rows`: a press that drew rows the hook already held, then waited on a page that a failed reread
+- D-9834 (`reread-press-says-its-rows`, defined in the wave's dated plan): a press that drew rows the hook already held, then waited on a page that a failed reread
   made stale, keeps those rows and says them (`moreShownWords(n)`). This is the same rule by which partial failure says the rows
   of a press whose page failed. The base drew nothing and said nothing. `shown` is not cut back, which matches the base, so after
   Try again the auto-load fills the rest silently. The reads, the presses and the busy flag are the base's. Source: call 5878,

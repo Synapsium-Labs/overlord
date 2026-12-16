@@ -51,7 +51,7 @@ read until Try again, and Try again re-reads the first page. The fix makes the s
 | Show more | gone | hidden while the mark stands, so no press can move `shown` |
 | Page reads until Try again | none | none: the held state keeps its old epoch, so `more()` refuses (the existing rule of review 5899 F1) |
 | A press waiting on its page | settles through the ordinary branch: `held` is null, so `waitingOnPage` is false; `shown` is not cut back | settles through the new reread-failed arm: `waitingOnPage` is false while the mark stands; `shown` is not cut back, as on the base |
-| What the settled press says | nothing (no row is drawn) | the rows it drew, `moreShownWords(n)`, as the partial-failure rule says them (D-TBD-reread-press-says-its-rows) |
+| What the settled press says | nothing (no row is drawn) | the rows it drew, `moreShownWords(n)`, as the partial-failure rule says them (D-9834) |
 | Where the focus goes from a removed Show more | Try again (`focusSurvivor`) | Try again (`focusSurvivor`), from the new arm |
 | Try again's first page lands | replaces the failed read; the auto-load then reads from `shown` | the existing carry path, with the kept rows as "exposed before": rows the page leaves out are carried, and the auto-load reads from the same `shown`, filling the rest silently |
 | Fold heading | `Finished · 0` | the count of the runs kept, with `+` while the unread cursor is held (Limits) |
@@ -256,7 +256,7 @@ any source edit; the commit lands only when green.
 - [ ] **Step 1: Write the note:** the plan amendment commit (call 5878); what changed and why (the table above, measured); the red
   and green lines of Tasks 1 and 2; the mutation table M1 to M12 with each red line; T1's base read sequence; the readers that
   keep the closed runs through a failed reread (heading count, Claims scope, Resume target, R1 pinning the last). Deviations:
-  `D-TBD-reread-press-says-its-rows`. Limits: below.
+  D-9834. Limits: below.
 - [ ] **Step 2: Run the whole pwa suite once:** `cd pwa && ccrc test -- ./node_modules/.bin/vitest run --maxWorkers=2`, then
   `cd pwa && ccrc test -- ./node_modules/.bin/tsc --noEmit`. Its first result is the wave-done `suite:` word. Run the guards that
   read `pwa/` as well (`cd server && ccrc test -- ./node_modules/.bin/vitest run --maxWorkers=2 test/single-definition test/anchors.test.ts test/citations.test.ts`
@@ -272,13 +272,13 @@ any source edit; the commit lands only when green.
 - The Claims scope and the head's Resume target keep the closed runs through a failed reread, where the base lost them (decision
   3); R1 pins Resume's target.
 - A press whose page the failed reread superseded says the rows it drew, where the base said nothing
-  (`D-TBD-reread-press-says-its-rows`).
+  (D-9834).
 - No screen reader's speech is measured; the cases run in jsdom only.
 - The keep rule's decider sits in the L4 hook file until Task 6e's follow-up moves the carry rule into an L1 module.
 
 ## Deviations found
 
-- `D-TBD-reread-press-says-its-rows`: a press that drew held rows and then waited on a page that a failed reread superseded keeps
+- **D-9834 (2026-12-16)** — `reread-press-says-its-rows` (wave 253): a press that drew held rows and then waited on a page that a failed reread superseded keeps
   those rows and says them (`moreShownWords(n)`), as the partial-failure rule says the rows of a press whose page failed. The base
   drew nothing and said nothing. `shown` is not cut back, as on the base, so after Try again the auto-load fills the rest
   silently. The reads, the presses and the busy flag are the base's (call 5878, decision 2; item 1156).
