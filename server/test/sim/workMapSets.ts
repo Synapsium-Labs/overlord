@@ -68,6 +68,18 @@ export const WORK_MAP_SET = set([
   { id: 'V-5', old: "(m === null || r.id > m ? r.id : m)", new: '(m === null ? r.id : m)' },
   // Review 2795 F4 item 7: lastFailedRunId only at not-started.
   { id: 'V-4b', old: "    const lastFailed = status === 'not-started'", new: '    const lastFailed = true' },
+  // Task 6r, a ticket's run history. RH-1 (the pass removed) reds "lists every work run that held it, oldest first".
+  { id: 'RH-1', old: '    runsOfTicket.set(key, [...(runsOfTicket.get(key) ?? []), r]);', new: '' },
+  // RH-2 (the fold's key dropped) reds "a folded auto ticket's run is listed" and "handed on to the wave's next run folds".
+  { id: 'RH-2', old: '    const key = canonical(r.ticketKey);', new: '    const key = r.ticketKey;' },
+  // RH-3 (the sort removed) reds "lists every work run that held it, oldest first".
+  { id: 'RH-3', old: '  for (const list of runsOfTicket.values()) list.sort((a, b) => a.id - b.id);', new: '' },
+  // RH-4 (the sort reversed) reds "lists every work run that held it, oldest first" and "a ticket no run held has an empty history".
+  { id: 'RH-4', old: 'list.sort((a, b) => a.id - b.id);', new: 'list.sort((a, b) => b.id - a.id);' },
+  // RH-5 (the close facts fixed at null) reds "a run's close facts ride its entry".
+  { id: 'RH-5', old: 'closedBy: r.closedBy ?? null, closeDetail: r.closeDetail ?? null }));', new: 'closedBy: null, closeDetail: null }));' },
+  // RH-6 (review runs admitted: the pass reads every run) reds "only this programme's work runs that hold the ticket are listed".
+  { id: 'RH-6', old: '  for (const r of workRuns) {', new: '  for (const r of input.runs) {' },
   // Review 2795 F3: a last move not read is no field, never null.
   { id: 'V-6', old: '  run === undefined || run.lastMoveAt === undefined ? {} : { lastMoveAt: run.lastMoveAt };', new: '  ({ lastMoveAt: run?.lastMoveAt ?? null });' },
   // Review 2795 F7: a verdict the route did not hand reads "not read", never "holds".
