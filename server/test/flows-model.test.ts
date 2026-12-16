@@ -332,6 +332,11 @@ describe('a flow\'s requires (Kit wave 19)', () => {
   it('rule 8: an empty source', () => {
     alone8([{ package: 'package-a', source: '' }], '`package-a` from ``: names no source');
   });
+  it('rule 8: a source outside the name class, over 96 characters, or `.` or `..`', () => {
+    const msg = (s: string): string => `\`package-a\` from \`${s}\`: not a source name (a-z, 0-9, . _ @ -, up to 96)`;
+    for (const s of ['Source A', 'source/a', ' ', '..', '.', 'x'.repeat(97)]) alone8([{ package: 'package-a', source: s }], msg(s));
+    expect(validateFlow(req(ccrc(), [{ package: 'package-a', source: 'x'.repeat(96) }, { package: 'package-b', source: 'source-a.b_c@d' }]))).toEqual([]);
+  });
   it('rule 8: a version outside the route grammar', () => {
     alone8([{ package: 'package-a', source: 'source-a', version: '..' }], '`package-a` from `source-a`: not a version (A-Z, a-z, 0-9, . _ + -, up to 64)');
   });

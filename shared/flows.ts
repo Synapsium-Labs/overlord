@@ -290,7 +290,8 @@ export function validateFlow(doc: FlowDoc): FlowProblem[] {
     const who = `\`${r.package}\` from \`${r.source}\``;
     if (r.package === KIT_CCRC_PACKAGE) add(8, `${who}: the built-in package is in every kit already`);
     else if (!KIT_ROUTE_NAME_RE.test(r.package)) add(8, `${who}: not a package name (a-z, 0-9, . _ @ -, up to 96)`);
-    if (r.source.trim() === '') add(8, `${who}: names no source`);
+    if (r.source === '') add(8, `${who}: names no source`);
+    else if (!KIT_ROUTE_NAME_RE.test(r.source)) add(8, `${who}: not a source name (a-z, 0-9, . _ @ -, up to 96)`);
     if (r.version !== undefined && !KIT_ROUTE_VERSION_RE.test(r.version)) add(8, `${who}: not a version (A-Z, a-z, 0-9, . _ + -, up to 64)`);
     const key = `${r.package}\u0000${r.source}`;
     if (named.has(key)) add(8, `${who}: named twice`);
