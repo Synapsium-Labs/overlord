@@ -13,7 +13,7 @@
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { FLEET_ROLES } from '../../shared/fleetRoles.js';
 import { LADDER_CAUSE_MAP } from '../../shared/overlord-ladder.js';
 import type { DesignationRead, DesignationView } from '../../shared/overlord-designation.js';
@@ -30,16 +30,8 @@ import { passFacts } from './sim/gateSets.js';
 import { renewalBase, softBase } from './sim/renewalDeciderSets.js';
 import { FIXTURE_OWN_LISTS, heldReport, startRow } from './sim/sandboxSets.js';
 
-// The ladder's input reads the release's own lists, which list no build (review 3325 F4); as in `sandbox-ladder-input.test.ts`,
-// the isolated fixture lists stand in for them, so only the constitution decides.
-const lists = vi.hoisted(() => ({ fixture: true }));
-vi.mock('../src/continuity/sandboxCheck.js', async (actual) => {
-  const m = await actual<typeof import('../src/continuity/sandboxCheck.js')>();
-  const { FIXTURE_OWN_LISTS: fixture } = await import('./sim/sandboxSets.js');
-  return { ...m, expectedSurfaceOf: (role: Parameters<typeof m.expectedSurfaceOf>[0], own?: Parameters<typeof m.expectedSurfaceOf>[1]) =>
-    m.expectedSurfaceOf(role, own ?? (lists.fixture ? fixture : undefined)) };
-});
-afterEach(() => { lists.fixture = true; });
+// The ladder's input reads the own-lists table, which lists no build until a capture lands (review 3325 F4); as in
+// `sandbox-ladder-input.test.ts`, the fake store hands the isolated fixture lists through its read, so only the constitution decides.
 
 /** The constitution's sha256 on main before phase 3 (ab17b98e50), written out. */
 const MAIN_SHA = '18a4028e19ec73a4bfbe63917ad0288b093762c03f24a3aba0bee0187fea5ebb';
@@ -63,7 +55,7 @@ const newestOn = (sha: string): NewestStartLoadsRead => ({ ok: true, newest: { s
 function ladderInput(sha: string): 'standing' | 'lifted' | 'unmeasured' {
   const coord = {
     designationRead: () => BOUND, liveGenerations: () => ({ ok: false, detail: 'none' }), laneArmSetting: () => ({ kind: 'absent' }),
-    ladderRungRead: () => ({ kind: 'absent' }), startLoadsOfNewestStart: () => newestOn(sha),
+    ladderRungRead: () => ({ kind: 'absent' }), startLoadsOfNewestStart: () => newestOn(sha), claudeBuildOwnLists: () => FIXTURE_OWN_LISTS,
   } as unknown as Parameters<typeof ladderConditionInputs>[0]['coord'];
   return ladderConditionInputs({ coord, serverCaps: [] })['launch-profile-unengaged']();
 }

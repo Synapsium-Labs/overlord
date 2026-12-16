@@ -1262,8 +1262,12 @@ describe('claude_build_own_lists has one writer (Overlord own lists W2, spec 202
     ...SRC.filter((f) => re.test(readFileSync(f, 'utf8'))).map(rel),
     ...Object.entries(planted).filter(([, text]) => re.test(text)).map(([p]) => p),
   ].sort();
+  /** The one caller each writing method has beside the store file and `CoordStore`: the capture lane for the two it drives, and the
+   *  operator's Capture again door (`coord/routes.ts`) for the reset (own lists W3 step 1). */
+  const ROUTES = 'server/src/coord/routes.ts';
+  const CALLER: Readonly<Record<string, string>> = { markOwnListsAttempt: LANE, recordOwnLists: LANE, resetOwnListsFaults: ROUTES };
   const strayCallers = (name: string, planted: Readonly<Record<string, string>> = {}): string[] =>
-    holdersOfPattern(callOf(name), planted).filter((h) => h !== STORE && h !== COORD_STORE && h !== LANE);
+    holdersOfPattern(callOf(name), planted).filter((h) => h !== STORE && h !== COORD_STORE && h !== CALLER[name]);
 
   it('its INSERT, UPDATE, DELETE and REPLACE statements are in the store file alone, and its CREATE TABLE in schema.ts', () => {
     expect(SRC.map(rel)).toContain(STORE);
@@ -1271,8 +1275,10 @@ describe('claude_build_own_lists has one writer (Overlord own lists W2, spec 202
     expect(holdersOfPattern(CREATE)).toEqual([SCHEMA]);
   });
 
-  it('its two writing methods are called from the capture lane and CoordStore alone (the store file defines them)', () => {
-    for (const name of ['markOwnListsAttempt', 'recordOwnLists']) expect(strayCallers(name), name).toEqual([]);
+  it('its three writing methods are called from their one caller and CoordStore alone (the store file defines them): the capture lane for two, the Capture again door for the reset', () => {
+    for (const name of Object.keys(CALLER)) expect(strayCallers(name), name).toEqual([]);
+    // The reset's one real caller is the door, so a door that stops calling it (or a second caller) is seen here.
+    expect(holdersOfPattern(callOf('resetOwnListsFaults'))).toEqual([ROUTES, STORE, COORD_STORE].sort());
   });
 
   // CONTROLS: the same patterns over the real sources plus a planted text in another path must name the planted path, so a
@@ -1289,10 +1295,13 @@ describe('claude_build_own_lists has one writer (Overlord own lists W2, spec 202
     expect(holdersOfPattern(CREATE, { 'server/src/planted.ts': 'CREATE TABLE claude_build_own_lists (a TEXT);' })).toEqual(['server/src/planted.ts', SCHEMA].sort());
   });
 
-  it('CONTROL: a planted call of either writing method elsewhere is reported', () => {
-    for (const name of ['markOwnListsAttempt', 'recordOwnLists']) {
+  it('CONTROL: a planted call of any writing method elsewhere is reported, and the one allowed caller is not', () => {
+    for (const name of Object.keys(CALLER)) {
       expect(strayCallers(name, { 'server/src/planted.ts': `coord.${name}(a, b);` }), name).toEqual(['server/src/planted.ts']);
-      expect(strayCallers(name, { [LANE]: `coord.${name}(a, b);` }), name).toEqual([]);
+      expect(strayCallers(name, { [CALLER[name]!]: `coord.${name}(a, b);` }), name).toEqual([]);
     }
+    // The reset is not the lane's, and the lane's two are not the door's.
+    expect(strayCallers('resetOwnListsFaults', { [LANE]: 'coord.resetOwnListsFaults(a, b);' })).toEqual([LANE]);
+    expect(strayCallers('recordOwnLists', { [ROUTES]: 'coord.recordOwnLists(a, b);' })).toEqual([ROUTES]);
   });
 });

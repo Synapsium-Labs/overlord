@@ -199,6 +199,9 @@ export const LEDGER_ROUTE_REFUSALS = {
   // row an open switch item already names (`switch-item-open`), and an actor the act's decider does not entrust
   // (`actor-not-entrusted`; only the account-gated operator today).
   laneAlready: 'lane-already', switchItemOpen: 'switch-item-open', actorNotEntrusted: 'actor-not-entrusted',
+  // "Decide this yourself" (programme console C2, spec 2026-12-15 §5.4 item 1): an O1, O2 or O4 item, a class this build cannot
+  // read, or a secret is the operator's to decide, so it is never sent back (`decideYourselfRefusal`, shared/ledgers.ts).
+  yoursToDecide: 'yours-to-decide',
 } as const;
 export type LedgerRouteRefusal = (typeof LEDGER_ROUTE_REFUSALS)[keyof typeof LEDGER_ROUTE_REFUSALS];
 
@@ -944,6 +947,9 @@ export const REFUSAL_STATUS: Readonly<Record<RouteRefusal, number>> = {
   // Switch items (overlord wave 311): CHOSEN, not measured. 409 for the two raise refusals, as `lane-gated`: the row or the item
   // is there, in a state this raise does not fit; 403 for an actor the act does not entrust, as `sign-in-unarmed`.
   [LEDGER_ROUTE_REFUSALS.laneAlready]: 409, [LEDGER_ROUTE_REFUSALS.switchItemOpen]: 409,
+  // "Decide this yourself" (programme console C2): CHOSEN, not measured. 409 as `not-open`: the item is there, of a class this
+  // door does not act on.
+  [LEDGER_ROUTE_REFUSALS.yoursToDecide]: 409,
   [LEDGER_ROUTE_REFUSALS.actorNotEntrusted]: 403,
   // The Linear proxy (#1444, spec §6.8): CHOSEN, not measured — new words, the statuses the spec's table gives them. 400
   // for a body or query field the caller can fix; 404 for a team, a workspace or a name no slot or directory holds; 409

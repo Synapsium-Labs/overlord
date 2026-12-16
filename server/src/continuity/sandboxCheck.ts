@@ -23,7 +23,7 @@ import type { StartRow } from '../../../shared/continuity.js';
 import { FLEET_ROLES, type FleetRole } from '../../../shared/fleetRoles.js';
 import type { DesignationRead } from '../../../shared/overlord-designation.js';
 import {
-  CLAUDE_CODE_OWN_LISTS, UNMEASURED, isSandboxRole, sandboxPropertiesOf, type ClaudeCodeOwnLists, type LoadedEntry,
+  UNMEASURED, isSandboxRole, sandboxPropertiesOf, type ClaudeCodeOwnLists, type LoadedEntry,
   type LoadedInstruction, type SandboxProperty, type SandboxRole,
 } from '../../../shared/overlord-sandbox.js';
 import { RESEARCH_PROJECT } from '../../../shared/research.js';
@@ -65,9 +65,10 @@ export interface ExpectedSurface {
   readonly ownLists: ClaudeCodeOwnLists;
 }
 
-/** The expected surface of a role, or null for a role whose profile has no surface. `ownLists` is the release's table; only a
- *  test passes its own isolated lists (review 3325 F4). */
-export function expectedSurfaceOf(role: FleetRole, ownLists: ClaudeCodeOwnLists = CLAUDE_CODE_OWN_LISTS): ExpectedSurface | null {
+/** The expected surface of a role, or null for a role whose profile has no surface. `ownLists` is required: the Overlord's come
+ *  from the own-lists table through `overlordExpectedSurface.ts` (the one caller in `server/src`), and a test passes its own
+ *  isolated lists. `{}` lists no build, so every build reads `unmeasured`. */
+export function expectedSurfaceOf(role: FleetRole, ownLists: ClaudeCodeOwnLists): ExpectedSurface | null {
   const s = FLEET_ROLES[role].launchProfile.surface;
   if (s === null || !isSandboxRole(role)) return null;
   return {

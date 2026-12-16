@@ -108,6 +108,13 @@ export function stripView(read: ReadState<PortfolioView>): StripView {
   };
 }
 
+/** The portfolio's slugs in the operator's order (the server's: class band, then position, unranked at the end of `standard`),
+ *  for the programme ranking (`ledgers/programmeRank.ts`, design 2026-12-15 §6 call 9). A read with no value is no order: `[]`,
+ *  and the ranking falls back to its later rules. */
+export function portfolioOrderOf(read: ReadState<PortfolioView>): readonly string[] {
+  return read.state === 'answered' || read.state === 'stale' ? read.value.programmes.map((e) => e.slug) : [];
+}
+
 export interface StripDraft { readonly rows: readonly StripRow[]; readonly touched: readonly string[] }
 
 export const draftOf = (rows: readonly StripRow[]): StripDraft => ({ rows, touched: [] });

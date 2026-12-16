@@ -920,7 +920,7 @@ describe('the hierarchy settings', () => {
 
 // D-8808 (wave 8, Task 8.6): the workspace picker, the candidates' workspaces and suggestions, an Overlord link as its call.
 import type { TeamCandidateWire } from '../../shared/linking';
-import { callPath, waitingPath } from '../src/lib/routes';
+import { callPath } from '../src/lib/routes';
 import { KEY_WRITE_WORDS, OVERLORD_LINK_WORDS, PICKER_WORDS, candidateAriaLabel } from '../src/fleet/linkingWords';
 
 const wsView = (id: string, name: string, keys: string[]): LinearWorkspaceView =>
@@ -1122,12 +1122,13 @@ describe('an Overlord link (D-8809, D-8808)', () => {
     expect(link.getAttribute('href')).toBe(callPath(7));
   });
 
-  it('with no readable call id the link is the list, in the old words', async () => {
+  // Programme console C3: the calls live on their programme's Decisions tab alone, so with no readable id there is no link.
+  it('with no readable call id the card draws no call link, and still says how to overturn it', async () => {
     serveWorkspaces('unreadable');
     const l = wire({ teamKey: 'AAA', teamLink: { source: 'overlord', teamName: 'Alpha', evidence: { kind: 'ticket-ids', ids: 9, of: 10 }, at: NOW } as never });
     await mount([row('project-a', l)]);
-    const link = within(rowOf('project-a')).getByRole('link', { name: OVERLORD_LINK_WORDS.call });
-    expect(link.getAttribute('href')).toBe(waitingPath());
+    expect(within(rowOf('project-a')).queryByRole('link', { name: OVERLORD_LINK_WORDS.openCall })).toBeNull();
+    expect(teamLinkLine(l)).toContain(OVERLORD_LINK_WORDS.overturn);
   });
 });
 

@@ -1,7 +1,8 @@
 // Refined's phone header, accounts strip and `+ New` (W2 Task S5, D-5471; the strip is the full one again, desktop-polish
 // S5a), in a real Chrome over the production build.
 //
-// What jsdom cannot hold: at 360, 390 and 438 in both palettes, with a three-digit Runs count and five lanes (and, in a case of
+// What jsdom cannot hold: at 360, 390 and 438 in both palettes, with a three-digit Runs count (a row of the bar's More sheet
+// since programme console C6) and five lanes (and, in a case of
 // its own, the Waiting door's "99+" badge drawn too), the header is one row with nothing cut (the wordmark and Settings; the
 // badged places are the bottom bar's since desktop-polish PL10, D-7952, and measured there), every door is at least 44 x 44 under the phone's touch screen, the readout is one
 // line, the strip's lane cards sit in two columns, the `+ New` clears the last card once the list is scrolled to its
@@ -139,9 +140,8 @@ describe("Refined's phone header is one row of finger-sized doors, and `+ New` c
       try {
         await insetHomeIndicator(ctx, page);
         await page.goto(server!.origin + '/fleet');
+        // The Inbox and Runs counts are rows of the bar's More sheet since programme console C6, so the bar draws none here.
         await page.waitForFunction(() => document.querySelectorAll('.ref-phone-head .account-gauge').length === 5
-          && document.querySelector('.shell-phone-nav [aria-label="Inbox, 1 waiting for you"]') !== null
-          && document.querySelector('.shell-phone-nav [aria-label="Runs, 120 needs you"]') !== null
           && document.querySelectorAll('.proj-card').length > 0 && document.querySelector('.ref-fab') !== null, undefined, { timeout: 20_000 });
         await page.waitForTimeout(200); // the FAB's ResizeObserver publishes
         const faults = await page.evaluate((inset) => {
@@ -164,9 +164,11 @@ describe("Refined's phone header is one row of finger-sized doors, and `+ New` c
             if (r.right > rr.right + 0.5 || r.left < rr.left - 0.5) out.push(`${name} is cut`);
             if (p.matches('[data-command]') && (r.width < 43.5 || r.height < 43.5)) out.push(`${name} is ${Math.round(r.width)} x ${Math.round(r.height)}`);
           }
-          // The badges are the bottom bar's (PL10): on Inbox and Runs, inside the viewport, never over a glyph's centre point.
+          // The badges are the bottom bar's (PL10), and since programme console C6 only Waiting's is on it (Inbox and Runs count in
+          // the More sheet); this fixture has nothing waiting, so none is drawn. Any drawn is inside the viewport, never over a
+          // glyph's centre point.
           const badges = [...document.querySelectorAll<HTMLElement>('.shell-phone-nav .phone-bar-count')];
-          if (badges.length !== 2) out.push(`${badges.length} badges, not Inbox's and Runs'`);
+          if (badges.length !== 0) out.push(`${badges.length} badges on the bar, not none`);
           for (const badge of badges) {
             const br = badge.getBoundingClientRect();
             if (br.right > window.innerWidth + 0.5) out.push('the badge is cut');
@@ -428,10 +430,10 @@ function cardFaults({ expected, cardSel, inside }: { expected: Array<{ label: st
   return out;
 }
 
-// Carry C (D-7951), review 1379 F6: the phone's Waiting door with its widest badge, "99+", drawn beside Inbox's and Runs'. The
-// header case above serves no list, so it asserts two badges; this one serves a hundred open items (with the one asking session,
-// the door counts 101), and holds that the third badge leaves the row's fit as it was: one row, every door whole and a
-// finger's square, each badge clear of its glyph's centre point, and nothing scrolls sideways.
+// Carry C (D-7951), review 1379 F6: the phone's Waiting door with its widest badge, "99+" (the bar's one counted door since
+// programme console C6). The header case above serves no list, so it asserts no badge; this one serves a hundred open items
+// (with the one asking session, the door counts 101), and holds that the badge leaves the row's fit as it was: one row, every
+// door whole and a finger's square, the badge clear of its glyph's centre point, and nothing scrolls sideways.
 const listItem = (id: number): object => ({
   id, program: 'p', runId: null, kind: 'do', title: `Item ${id} title`, why: 'Why.', how: ['Do it.'], options: null,
   neededBy: 'later', soonLabel: null, state: 'open', stale: false, raisedAt: Date.now() - 60_000, tickedAt: null, closedAt: null,
@@ -449,9 +451,7 @@ describe("Refined's phone header and the bottom bar with the Waiting badge drawn
       const { ctx, page, errors } = await openApp(browser!, view, WITH_LIST);
       try {
         await page.goto(server!.origin + '/fleet');
-        await page.waitForFunction(() => document.querySelector('.shell-phone-nav [aria-label="Waiting, 101 waiting on you"]') !== null
-          && document.querySelector('.shell-phone-nav [aria-label="Inbox, 1 waiting for you"]') !== null
-          && document.querySelector('.shell-phone-nav [aria-label="Runs, 120 needs you"]') !== null, undefined, { timeout: 20_000 });
+        await page.waitForFunction(() => document.querySelector('.shell-phone-nav [aria-label="Waiting, 101 waiting on you"]') !== null, undefined, { timeout: 20_000 });
         const faults = await page.evaluate(() => {
           const out: string[] = [];
           if (!matchMedia('(pointer: coarse)').matches) out.push('the coarse pointer was not emulated');
@@ -470,13 +470,13 @@ describe("Refined's phone header and the bottom bar with the Waiting badge drawn
             if (p.matches('[data-command]') && (r.width < 43.5 || r.height < 43.5)) out.push(`${name} is ${Math.round(r.width)} x ${Math.round(r.height)}`);
           }
           // The badges are the bottom bar's since PL10 (D-7952); every bar door at the floor too.
-          for (const d of document.querySelectorAll<HTMLElement>('.shell-phone-nav [data-command]')) {
+          for (const d of document.querySelectorAll<HTMLElement>('.shell-phone-nav .phone-bar-door')) {
             const r = d.getBoundingClientRect();
             if (r.width < 43.5 || r.height < 43.5) out.push(`${d.getAttribute('aria-label')} is ${Math.round(r.width)} x ${Math.round(r.height)}`);
           }
           const badges = [...document.querySelectorAll<HTMLElement>('.shell-phone-nav .phone-bar-count')];
           const on = badges.map((b) => b.closest('[data-command]')!.getAttribute('data-command'));
-          if (on.join(' ') !== 'go-waiting go-inbox go-runs') out.push(`the badges are on ${on.join(' ')}`);
+          if (on.join(' ') !== 'go-waiting') out.push(`the badges are on ${on.join(' ')}`);
           const waitingBadge = badges[0];
           if (waitingBadge?.textContent !== '99+') out.push(`the Waiting badge reads ${waitingBadge?.textContent ?? 'nothing'}`);
           for (const badge of badges) {

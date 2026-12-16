@@ -105,7 +105,10 @@
 .pw-map .pw-waves,
 .pw-map .pw-sync,
 .pw-map .pw-carried,
+.pw-map .pw-earlier,
 .pw-map .pw-identifier { font-size: var(--fs-xs); color: var(--ink-secondary); overflow-wrap: anywhere; }
+/* The earlier-runs count leads the pills; it sits on the middle of their line, not its top. */
+.pw-map .pw-earlier { align-self: center; }
 /* The linked identifier is a TextLink and wears its own hook class, so the plain identifier's colour never lands on it
    over the component's utilities (the hook-class guard): it keeps the link's own colour. */
 .pw-map .pw-identifier-link { font-size: var(--fs-xs); overflow-wrap: anywhere; }

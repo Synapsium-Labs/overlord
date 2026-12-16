@@ -3,21 +3,24 @@
 // only, and not in an open session, where the composer owns the bottom of the screen (`phoneBarShown`): mounted, never
 // CSS-hidden, like every width-gated part.
 //
-// ITS DOORS ARE THE CONSOLE'S PLACES (`placesFor`, `lib/places.ts`, the one derivation both desk bars read too): the
-// Overlord's first while its door is drawn, then the fleet, and then the Search door. As many places as fit beside Search
-// at `PHONE_DOOR_FIT_PX` each (50 px: the tap minimum raised to the width "Accounts" needs, slug
-// `phone-door-floor-is-the-word`) are drawn (`phoneDoorsFit`, over the bar's own measured width), dropped from the end of the
-// list, never the Overlord's or the Fleet's; a dropped place stays reachable through Search (Overlord W1 home, plan question 13). Each place is the registry's "Go to" command (`commandDoor('go-<id>')`), named by the word it
-// shows (its route's title, or the place's `short` word where it has one: "Waiting", review 1722) and, while it counts
-// something, by its count too ("Inbox, 2 waiting for you", "Waiting, 3 waiting on you", `placeBadge`); the place the page is on
-// or under carries `aria-current="page"` (`topRouteOf`, the reader of Instrument's top bar doors too). Search is
-// `commandDoor('open-palette')`, the desk bar's search door. This file holds markup and its own class names only
-// (`styles/shell.css`).
+// ITS DOORS ARE THE CONSOLE'S PHONE PLACES (`placesFor`, `lib/places.ts`, the one derivation both desk bars read too), then More
+// and Search (programme console C6; design 2026-12-15 §6 call 11): Projects, Waiting (with its badge), the Throne Room while its
+// door is drawn, the Fleet, More (`MachinerySheet`: Runs, Inbox, Flows, Archive, Accounts and Docs, each with its count) and
+// Search, the phone's one way to the palette (D-9820). As many places as fit beside More and Search at `PHONE_DOOR_FIT_PX` each
+// (50 px: the tap minimum raised to the width a word needs, slug `phone-door-floor-is-the-word`) are drawn (`phoneDoorsFit`,
+// over the bar's own measured width), dropped from the end of the list, never Projects, the Overlord's or the Fleet's; a dropped
+// place stays reachable through Search (Overlord W1 home, plan question 13). Each place is the registry's "Go to" command
+// (`commandDoor('go-<id>')`), named by the word it shows (its route's title, or the place's `short` word where it has one:
+// "Waiting", review 1722) and, while it counts something, by its count too ("Waiting, 3 waiting on you", `placeBadge`); the
+// place the page is on or under carries `aria-current="page"` (`topRouteOf`, the reader of Instrument's top bar doors too). More
+// carries no count (call 6: mail has no top-level badge). Search is `commandDoor('open-palette')`, the desk bar's search door.
+// This file holds markup and its own class names only (`styles/shell.css`).
 import { useLayoutEffect, useState, type ReactNode } from 'react';
 import { CountBadge, Door, Icon } from '@ccrc/ui';
 import { commandDoor } from '../command/door';
 import { badgePrint, placeBadge, useNavBadges } from '../fleet/navBadges';
-import { phoneDoorsFit, placesFor, type Place } from '../lib/places';
+import { MORE_WORD, phoneDoorsFit, placesFor, type Place } from '../lib/places';
+import { MachinerySheet } from './Machinery';
 import { useLocation } from '../lib/router';
 import { ROUTES, topRouteOf } from '../lib/routes';
 import { useConsentHome, useDesignationState, useOverlordShown } from '../stores/overlord';
@@ -70,9 +73,21 @@ export function PhoneBar(): ReactNode {
   const badges = useNavBadges();
   const places = placesFor(useOverlordShown(), useDesignationState(), useConsentHome());
   const [barRef, width] = useBarWidth();
+  const [more, setMore] = useState(false);
   return (
     <div className="phone-bar" ref={barRef}>
       {phoneDoorsFit(width, places).map((place) => <PlaceDoor key={place.id} place={place} here={here === place.id} {...placeBadge(place.id, badges)} />)}
+      <Door
+        glyph={<Icon name="ellipsis" />}
+        aria-label={MORE_WORD}
+        aria-haspopup="dialog"
+        aria-expanded={more}
+        className="phone-bar-door"
+        onClick={() => setMore(true)}
+      >
+        <span className="phone-bar-word" aria-hidden="true">{MORE_WORD}</span>
+      </Door>
+      <MachinerySheet here={here} open={more} onClose={() => setMore(false)} />
       <Door {...commandDoor('open-palette')} glyph={<Icon name="search" />} aria-label="Search and commands" className="phone-bar-door">
         <span className="phone-bar-word" aria-hidden="true">Search</span>
       </Door>

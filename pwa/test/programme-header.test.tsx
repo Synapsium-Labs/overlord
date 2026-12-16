@@ -49,7 +49,7 @@ function draw(over: {
   const call = over.call ?? vi.fn<ProgrammeStateCall>(async () => ({ ok: true }));
   const handOver = over.handOver ?? vi.fn<ProgrammeHandOverCall>(async () => ({ ok: true }));
   const view = render(
-    <ProgrammeHeader slug="prog-a" title="Programme A" hue="none" counters={COUNTERS} pickerRows={ROWS}
+    <ProgrammeHeader slug="prog-a" title="Programme A" hue="none" counters={COUNTERS} picker={{ groups: [{ key: 'all', label: null, rows: ROWS }], ended: [] }}
       lifecycle={over.lifecycle === undefined ? 'active' : over.lifecycle} onOpenTab={onOpenTab} onRefresh={onRefresh} onChanged={onChanged}
       coordinator={over.coordinator === undefined ? 'lane-a-project-a' : over.coordinator} sessions={SESSIONS}
       project={over.project === undefined ? 'project-a' : over.project}
@@ -66,15 +66,27 @@ describe('the name, the slug and the picker', () => {
     expect(view.container.querySelector('.ph-state')?.textContent).toBe('Active');
   });
 
-  it('the picker lists every programme with its slug and state, the current one marked, and a pick moves the page', async () => {
+  it('the picker leads with All programmes, then lists every programme with its slug and state, the current one marked, and a pick moves the page', async () => {
     draw();
     fireEvent.click(screen.getByRole('button', { name: HEADER_TEXT.picker }));
     const links = await screen.findAllByRole('link');
-    expect(links.map((a) => a.getAttribute('href'))).toEqual(['/programmes/prog-a', '/programmes/prog-b']);
-    expect(links[0]!.getAttribute('aria-current')).toBe('page');
-    expect(links[1]!.textContent).toBe('Programme Bprog-bPaused');
-    fireEvent.click(links[1]!);
+    // Programme console C1 (design §5.2): "All programmes" first, the All programmes scope.
+    expect(links.map((a) => a.getAttribute('href'))).toEqual(['/programmes/all/waiting', '/programmes/prog-a', '/programmes/prog-b']);
+    expect(links[0]!.textContent).toBe(HEADER_TEXT.allProgrammes);
+    expect(links[1]!.getAttribute('aria-current')).toBe('page');
+    expect(links[2]!.textContent).toBe('Programme Bprog-bPaused');
+    fireEvent.click(links[2]!);
     expect(location.pathname).toBe('/programmes/prog-b');
+  });
+  it('the picker groups by project under their names, and folds the ended ones below', async () => {
+    const row = (slug: string, current = false) => ({ slug, title: slug, state: null, current });
+    render(<ProgrammeHeader slug="prog-a" title="prog-a" hue="none" counters={COUNTERS} lifecycle={null}
+      picker={{ groups: [{ key: 'product:1', label: 'Product A', rows: [row('prog-a', true)] }, { key: 'unassigned', label: null, rows: [row('prog-c')] }], ended: [row('prog-x')] }}
+      onOpenTab={() => {}} onRefresh={() => {}} onChanged={() => {}} back={null} />);
+    fireEvent.click(screen.getByRole('button', { name: HEADER_TEXT.picker }));
+    const heads = (await screen.findAllByRole('heading', { level: 3 })).map((h) => h.textContent);
+    expect(heads).toEqual(['Product A', HEADER_TEXT.unassigned]);
+    expect(screen.getByText(HEADER_TEXT.ended(1))).toBeTruthy();
   });
 });
 

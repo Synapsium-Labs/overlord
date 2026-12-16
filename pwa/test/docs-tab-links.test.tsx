@@ -309,6 +309,8 @@ describe('the whole app at a desk', () => {
     expect(open).not.toHaveBeenCalled();
     expect(location.pathname).toBe('/docs');
   });
+  // Programme console C6: Docs and Runs are rows of the top bar's Machinery menu. A row is a menu item, and the Docs row is still
+  // an anchor with its address (the context menu, copy link and a middle click work on it); the Runs row is a button.
   it.each([['Refined', REFINED], ['Instrument', INSTRUMENT]])('%s: the top bar’s Docs place is an in-tab link, its Runs place a button', (_n, skin) => {
     localStorage.clear();
     document.documentElement.removeAttribute('data-skin');
@@ -317,11 +319,18 @@ describe('the whole app at a desk', () => {
     stubWidth(true);
     mountApp();
     const bar = document.querySelector<HTMLElement>('nav[aria-label="Primary"]')!;
-    const docs = within(bar).getByRole('link', { name: /^Docs/ });
+    fireEvent.click(within(bar).getByRole('button', { name: 'Machinery' }));
+    const menu = screen.getByRole('menu', { name: 'Machinery' });
+    const docs = within(menu).getByRole('menuitem', { name: /^Docs/ });
+    expect(docs.tagName).toBe('A');
     expect(docs).toHaveAttribute('href', '/docs');
     expect(docs.getAttribute('target')).toBeNull();
-    expect(within(bar).getByRole('button', { name: /^Runs/ })).toBeInTheDocument();
-    expect(within(bar).queryByRole('link', { name: /^Runs/ })).toBeNull();
+    expect(within(menu).getByRole('menuitem', { name: /^Runs/ }).tagName).toBe('BUTTON');
+    expect(menu.querySelector('a[data-command="go-runs"]')).toBeNull();
+    // A plain click on the Docs row moves this tab and closes the menu.
+    fireEvent.click(docs);
+    expect(location.pathname).toBe('/docs');
+    expect(screen.queryByRole('menu')).toBeNull();
   });
 });
 

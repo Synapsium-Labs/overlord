@@ -5949,7 +5949,11 @@ PR_GH_TIMEOUT=8           # gh pr list has no --timeout of its own; a blocking
 # rollups in 3.09 s and a several-thousand-PR repo's in 3.6 s. A repo whose open
 # PRs cannot be read inside the bound loses its check glyphs for that sweep and
 # nothing else — which is the whole point of the split.
+#
+# `--session` has its own sum: rows 8 + the checks of its one head's open PRs 3 + the train proof 6 = 17 of 25. That read
+# answered in 0.9 s on a head with over a hundred PRs (measured 2026-12-16), so 3 s is its bound.
 PR_GH_CHECKS_TIMEOUT=5
+PR_GH_HEAD_CHECKS_TIMEOUT=3
 PR_JSON_FIELDS=number,state,headRefName,headRefOid,baseRefName,isCrossRepository,mergedAt,mergeCommit,url,title,isDraft,createdAt,labels,closedAt
 # THE TRAIN LABEL. A merge train lands a PR's work through a train PR and then
 # CLOSES the member with this label, so GitHub never says MERGED for it — and
@@ -5963,10 +5967,10 @@ PR_JSON_FIELDS=number,state,headRefName,headRefOid,baseRefName,isCrossRepository
 # `labels`/`closedAt` above are what it is read from (and when the PR landed).
 # shellcheck disable=SC2100  # a hyphenated word assigned as a string, not arithmetic (D-8198)
 PR_LANDED_LABEL_DEFAULT=landed-in-train
-# NAMED ONCE, spent in two places — the head-filtered row window that carries it
-# in-band, and the open-PR window `_gh_pr_checks` asks for on its own. A second
-# spelling of the token is a second thing to keep in step with `checksFor`'s
-# reader, which is what `single-definition` exists to forbid.
+# NAMED ONCE, spent in two places — the open-PR window `_gh_pr_checks` asks for,
+# and the join that puts its answer on the rows. A second spelling of the token
+# is a second thing to keep in step with `checksFor`'s reader, which is what
+# `single-definition` exists to forbid.
 PR_CHECK_FIELD=statusCheckRollup
 
 # pr-landing's two timeouts (spec 3.3): one GraphQL read always, two plain REST GETs on a rules-cache miss. The worst
@@ -6099,53 +6103,40 @@ _gh_pr_list() {   # repo [head-branch] -> rows JSON on stdout; on failure prints
   # The head filter is a NAMED second parameter and the flag is built here — it
   # is never a forwarded "$@". pflag is last-wins, so a passthrough on the one
   # gh call two verbs share would let a caller override --repo or --state.
-  # A caller passes the filter when it asks a question about ONE branch, and
-  # two of the three do: `pr-open`, on both its probe and its read-back, and
-  # `pr-state --session`, whose unfiltered form answered `HTTP 504` in 11.2 s on
-  # a repo with real PR history and 0.78 s with the flag (measured 2026-08-26;
-  # the reasoning is at that call site). `pr-state --project` and `ws-reap` ask
-  # about every branch at once and pass nothing.
+  # A caller passes the filter when it asks a question about ONE branch:
+  # `pr-state --session`, `pr-open` (its probe and its read-back) and
+  # `pr-template` (the same two reads). `pr-state --project`, `pr-train-prove`
+  # and `ws-reap` ask about every branch at once and pass nothing.
   #
-  # ── THE ONE FIELD THAT IS NOT THE SAME FOR BOTH, AND WHY ──────────────
-  # This used to end "every reader gets the same fields, the same 100-PR window
-  # and the same failure classification, which is the point of there being one
-  # reader". Two of those three still hold exactly. The FIELDS no longer do, and
-  # the reason is not a preference — it is that GitHub cannot answer the
-  # question the wide form was asking. Measured 2026-08-26 against the same live
-  # fleet repo the head filter was measured on, and re-measured the day this
-  # split shipped:
+  # ── NO ROW WINDOW CARRIES THE ROLLUP, FILTERED OR NOT ─────────────────
+  # `statusCheckRollup` resolves the check runs of every PR returned, so its
+  # cost is the WINDOW's size and nothing else. Measured 2026-08-26 on a live
+  # fleet repo, no head filter:
   #
-  #   --state all --limit 100, the twelve fields incl. the rollup  11.2 s, HTTP 504 (3/3)
-  #   --state all --limit 100, the same eleven WITHOUT the rollup    0.83 s, rc 0
+  #   --state all --limit 100, every field incl. the rollup        11.2 s, HTTP 504 (3/3)
+  #   --state all --limit 100, the same fields WITHOUT the rollup    0.83 s, rc 0
   #   --state all --limit 100, ONLY `number,statusCheckRollup`     11.2 s, HTTP 504
   #   --state open --limit 100, `number,statusCheckRollup`          3.09 s, rc 0 (19 open)
   #
-  # The third line is the load-bearing one. Narrowing the FIELD list does not
-  # help at all — `statusCheckRollup` resolves the check runs of every PR
-  # returned, so the cost is the WINDOW's size and nothing else. A wide window
-  # therefore cannot carry a rollup at any price, and the only remaining choices
-  # are to narrow the rows or to go without.
+  # A head filter used to bring it back, on the belief that one branch's window
+  # is small. A long-lived branch fills it: over a hundred PRs on one head took
+  # 7.8 s and 9.0 s with the rollup and 1.3 s and 1.6 s without (measured
+  # 2026-12-16), against PR_GH_TIMEOUT's 8 s, and the timeout cost the phase.
   #
-  # So the rollup rides with a question about ONE branch and is asked
-  # separately for a question about every branch. That is a mechanism rather
-  # than a convention: there is no argument a caller can pass that puts a rollup
-  # back into the wide window, so no future call site can re-create the 504 by
-  # forgetting. `pr-state --project` gets its rollups from `_gh_pr_checks` and
-  # joins them by number; `ws-reap`, the other wide caller, never read a rollup
-  # at all (`_pr_py` mode `pick` reads number, url, mergeCommit, headRefOid) and
-  # so pays for nothing.
+  # So no argument puts a rollup in this window. `pr-state` asks `_gh_pr_checks`
+  # for it and joins it by number; no other caller reads one.
   #
-  # The window and the classification are still shared, and they are the halves
-  # that made one reader worth having: one place decides what "100 PRs, all
+  # The window and the classification are shared, and they are what makes one
+  # reader worth having: one place decides what "100 PRs, all
   # states" means and one `case` (`_gh_fail_reason`) decides what a failure IS. A caller still
   # cannot invent a fifth failure vocabulary or a different window by calling
   # this differently.
-  local repo="$1" head="${2:-}" errf out rc err fields="$PR_JSON_FIELDS"
+  local repo="$1" head="${2:-}" errf out rc err
   local -a filter=()
-  [[ -n "$head" ]] && { filter=(--head "$head"); fields="$PR_JSON_FIELDS,$PR_CHECK_FIELD"; }
+  [[ -n "$head" ]] && filter=(--head "$head")
   errf=$(_plat_mktemp)
   out=$(_plat_timeout "$PR_GH_TIMEOUT" gh pr list --repo "$repo" "${filter[@]}" --state all --limit 100 \
-          --json "$fields" 2>"$errf"); rc=$?
+          --json "$PR_JSON_FIELDS" 2>"$errf"); rc=$?
   err=$(cat "$errf" 2>/dev/null); rm -f "$errf"
   if (( rc == 124 )); then printf '{"phase":"unknown","reason":"timeout"}\n'; return 1; fi
   if (( rc != 0 )); then
@@ -6157,10 +6148,11 @@ _gh_pr_list() {   # repo [head-branch] -> rows JSON on stdout; on failure prints
   printf '%s\n' "$out"
 }
 
-_gh_pr_checks() {   # repo -> `[{number, statusCheckRollup}, …]` on stdout for the
+_gh_pr_checks() {   # repo [head-branch] -> `[{number, statusCheckRollup}, …]` on stdout for the
                     # PRs that are still OPEN, or NOTHING and non-zero.
-  # The rollup half of the wide read, split off `_gh_pr_list` because a wide
-  # window cannot carry it (the measurement is up there). Two things about this
+  # The rollup half of `pr-state`'s read, split off `_gh_pr_list` because a
+  # 100-PR window cannot carry it (the measurement is up there). The head is
+  # `--session`'s and takes that form's shorter bound. Two things about this
   # function are deliberate and neither is style.
   #
   # IT PRINTS NOTHING ON FAILURE — no answer object, unlike `_gh_pr_list`, which
@@ -6170,8 +6162,8 @@ _gh_pr_checks() {   # repo -> `[{number, statusCheckRollup}, …]` on stdout for
   # rollups" and "there are none to join", and printing a `{"phase":"unknown"}`
   # object would put a shape into the caller's hands that could be mistaken for
   # rows. The exit code carries the difference for a future caller that needs
-  # it; today's one caller treats both the same way on purpose, because both
-  # mean exactly `checks: null`.
+  # it; today's one caller declares the failure (`PR_CHECKS_UNMEASURED`) and
+  # keeps the rows.
   #
   # `--state open`, AND THAT IS THE WHOLE NARROWING. A rollup is a fact about a
   # pull request that is still being decided, and it is the phases where that is
@@ -6193,15 +6185,17 @@ _gh_pr_checks() {   # repo -> `[{number, statusCheckRollup}, …]` on stdout for
   # it took away was the phase's colour rather than a fact — but it IS a
   # difference, and a reader here should not have to discover it downstream.
   #
-  # The alternative that would have kept merged and closed rows exact — one
-  # head-filtered rollup call per session — is rejected for a measured reason:
+  # For `--project`, the alternative that would have kept merged and closed rows
+  # exact — one head-filtered rollup call per session — is rejected for a measured reason:
   # it makes ONE exec's wall clock scale with the number of workspaces on the
   # project, so a slow GitHub stops being an honest `unavailable` for that repo
   # and becomes the outer bound killing the child, which the server reads as
   # `cut-short` and backs the whole project off on. Two calls is two calls
   # whatever the fleet grows to.
-  local repo="$1" out rc
-  out=$(_plat_timeout "$PR_GH_CHECKS_TIMEOUT" gh pr list --repo "$repo" --state open --limit 100 \
+  local repo="$1" out rc secs="$PR_GH_CHECKS_TIMEOUT"
+  local -a filter=()
+  [[ -n "${2:-}" ]] && { filter=(--head "$2"); secs="$PR_GH_HEAD_CHECKS_TIMEOUT"; }
+  out=$(_plat_timeout "$secs" gh pr list --repo "$repo" "${filter[@]}" --state open --limit 100 \
           --json "number,$PR_CHECK_FIELD" 2>/dev/null); rc=$?
   # STDERR IS DISCARDED HERE, which it is nowhere else in this file, and the
   # reason is that there is nothing this function could do with a classification.
@@ -6532,6 +6526,7 @@ if mode == 'state':
     # must lose the RANKING, never the update: this guard may only remove races.
     checked_at = int(answered_at) if answered_at != '' else int(time.time() * 1000)
     raw_rows = rows_in()
+    unread = {r.get('number') for r in raw_rows or [] if isinstance(r, dict) and r.pop('checksUnread', None) is True}
     if raw_rows is None:
         # THE ID-LESS SHAPE, on purpose: the body is one gh call's answer for the
         # whole repository, so it is unreadable for every session of it at once —
@@ -7058,7 +7053,8 @@ if mode == 'state':
         # answered — both merely lack the key — and it renders the second as the
         # first: "No checks configured", under a fresh timestamp, on a PR whose
         # build may be red.
-        **({'checksUnmeasured': True} if os.environ.get('PR_CHECKS_UNMEASURED') == '1' else {}),
+        **({'checksUnmeasured': True} if os.environ.get('PR_CHECKS_UNMEASURED') == '1'
+           or (chosen is not None and chosen.get('number') in unread) else {}),
         # Only on a project with ccd's own local origin (additive; absent everywhere else): `phaseFor` reads `landed`.
         **({'localOrigin': {'landed': landed}} if LOCAL_ORIGIN else {}),
     }) + '\n')
@@ -7105,33 +7101,29 @@ elif mode == 'rollups':
             raw = f.read().strip()
     except OSError:
         raw = ''
+    try:
+        v = json.loads(raw)
+    except Exception:
+        v = None
+    # Not a list (gh's own sentence at exit 0, an empty body) is no answer: exit 1, the caller declares it unmeasured.
+    if not isinstance(v, list):
+        sys.exit(1)
     by_number = {}
-    if raw:
-        try:
-            v = json.loads(raw)
-        except Exception:
-            v = None
-        if isinstance(v, list):
-            for r in v:
-                # `isinstance(n, int)` and not a truthiness test: PR numbers are
-                # ints from GitHub, and an unhashable `number` (a list, an
-                # object) would raise on the lookup below and take the whole
-                # sweep down. `bool` is an int in python and cannot appear here,
-                # so the narrow check is also the safe one.
-                if isinstance(r, dict) and isinstance(r.get('number'), int):
-                    by_number[r['number']] = r.get(ROLLUP)
+    for r in v:
+        # `isinstance(n, int)`, not truthiness: an unhashable `number` would raise on the lookup and take the sweep down.
+        if isinstance(r, dict) and isinstance(r.get('number'), int):
+            by_number[r['number']] = r.get(ROLLUP)
     for r in rows:
         if not isinstance(r, dict):
             continue
         n = r.get('number')
-        # WRITTEN ONLY WHERE THE SECOND CALL ANSWERED. A row the rollup window
-        # did not cover keeps NO `statusCheckRollup` key, which `checksFor`
-        # reads as `checks: null` (`Array.isArray(undefined)` is false) — the
-        # same answer it gives for a PR GitHub says has no checks. Writing an
-        # explicit null instead would say the same thing in more bytes; writing
-        # `[]` would say "this PR has no checks", which is a claim.
+        # WRITTEN ONLY WHERE THE SECOND CALL ANSWERED; `[]` would claim "no checks". A merged or closed row keeps no key
+        # (`checks: null`, never rendered). An OPEN row the answer lacks merged between the two reads or is past the
+        # open window: it is marked, and `state` pops the mark into `checksUnmeasured` when that row is the bound one.
         if isinstance(n, int) and n in by_number:
             r[ROLLUP] = by_number[n]
+        elif r.get('state') == 'OPEN':
+            r['checksUnread'] = True
     sys.stdout.write(json.dumps(rows) + '\n')
 
 elif mode == 'pick':
@@ -12601,8 +12593,8 @@ _pr_template_open() {   # slug default-branch team default-tip -> the PR rows on
 }
 
 cmd_pr_state() {   # ccd pr-state --session <id> | ccd pr-state --project <project> [--pr <n>]
-  # A CONSTANT NUMBER OF gh CALLS PER REPO, never one per session — one for
-  # `--session`, three for `--project` (the rows, the rollups, and the merge
+  # A CONSTANT NUMBER OF gh CALLS PER REPO, never one per session — two for
+  # `--session` (the rows, and the rollups when its branch has an open PR), three for `--project` (the rows, the rollups, and the merge
   # queue read `_pr_queue_stamp` makes), and one for `--project <p> --pr <n>`
   # (`_pr_state_by_pr`'s `gh pr view`, under PR_GH_VIEW_TIMEOUT), plus, only when
   # that PR is CLOSED with the train label and has no kept proof, the train
@@ -12667,8 +12659,7 @@ cmd_pr_state() {   # ccd pr-state --session <id> | ccd pr-state --project <proje
   # Measured 2026-08-26 against a live fleet repo with several thousand PRs of
   # history — the slug is operator residue and stays out of this tree. The
   # unfiltered call this line used to make answered `HTTP 504` after 11.2 s on
-  # 3/3 attempts; `--head <branch>` answered the same question, with the same
-  # fields, in 0.78 s. The wide window was ninety-nine other branches' PRs
+  # 3/3 attempts; `--head <branch>` answered the same question in 0.78 s. The wide window was ninety-nine other branches' PRs
   # fetched, annotated with a `git cat-file` and a `merge-base` apiece, shipped
   # over the wire and then dropped by the first conjunct that reads them.
   #
@@ -12734,21 +12725,11 @@ cmd_pr_state() {   # ccd pr-state --session <id> | ccd pr-state --project <proje
   # a refusal that stops a phase from ever updating.
   answeredAt=$(_plat_epoch_ms 2>/dev/null)
   [[ "$answeredAt" =~ ^[0-9]+$ ]] || answeredAt=""
-  # THE TRAIN PROOF'S BUDGET (D-7362): `--session` may read train records for
-  # its one branch; the `--project` sweep has no room left inside its bound and
-  # reads only the proofs already kept (see PR_STATE_TRAIN_TIMEOUT).
-  local _PR_TRAIN_DEADLINE=$SECONDS
-  [[ $mode == --session ]] && _PR_TRAIN_DEADLINE=$(( SECONDS + PR_STATE_TRAIN_TIMEOUT ))
-  # This call's train answers only (D-7378): `_pr_train_proofs` refills them per workspace.
-  local _PR_TRAIN_PROOFS="" _PR_TRAIN_FAILS="" _PR_TRAIN_REFUSED=""
-
-  # ── THE ROLLUPS, WHICH THE WIDE WINDOW CANNOT CARRY ────────────────
-  # `_gh_pr_list` sends `statusCheckRollup` only with a head filter, because a
-  # 100-PR window carrying it is answered `HTTP 504` and no field list makes
-  # that cheaper (the measurement is at that function). `--project` is the form
-  # that has no head filter and still has a reader for the field: the server
-  # calls `checksFor` on the ONE row `boundRow` binds, per line. So the rollups
-  # come from their own call and are joined onto the rows by number.
+  # ── THE ROLLUPS, WHICH NO ROW WINDOW CARRIES ───────────────────────
+  # `_gh_pr_list` never sends `statusCheckRollup` (the measurement is at that
+  # function), and both forms have a reader for the field: the server calls
+  # `checksFor` on the ONE row `boundRow` binds, per line. So the rollups come
+  # from their own call and are joined onto the rows by number.
   #
   # AFTER THE STAMP, NEVER BEFORE. `answeredAt` has to describe when GITHUB
   # ANSWERED THE ROWS — it is what `_pr_py`'s compare-and-set ranks answers by,
@@ -12756,35 +12737,30 @@ cmd_pr_state() {   # ccd pr-state --session <id> | ccd pr-state --project <proje
   # is a second network round trip; taking it before the stamp would age every
   # session's answer by however long GitHub took over an annotation.
   #
-  # `--project` AND NOT "no head": those are the same set today, and they say
-  # different things. `--session` with a registry that has lost its `branch`
-  # also sends no filter — and `_pr_state_one` answers that session with its
-  # id-carrying `error` object without reading a row, so spending a second gh
-  # call on it would buy an annotation for an answer that does not exist.
+  # `--session` ASKS ONLY FOR ITS OWN HEAD, AND ONLY WHEN A ROW IS OPEN. Only
+  # open PRs have a rollup to fetch, so a branch with none spends no second call
+  # and declares nothing. `"OPEN"` with its quotes can only be a whole JSON
+  # string: inside a title GitHub's quote is escaped. A registry that has lost
+  # its `branch` sends no head and no call: `_pr_state_one` answers it with its
+  # id-carrying `error` object without reading a row.
   #
   # NOTHING HERE MAY COST THE ROWS. Both `_gh_pr_checks` and the join can fail
   # and each failure leaves `$rows` exactly as it arrived: the first because a
   # failed call assigns nothing (the `||` sets the empty string), the second
-  # because `rows` is only replaced on the join's own exit 0. A missing rollup
-  # is `checks: null` at the far end and nothing else — never a phase, never a
-  # reason, never the id-less object that would back the whole project off.
+  # because `rows` is only replaced on the join's own exit 0. A failed read is
+  # `checks: unmeasured` at the far end and nothing else — never a phase, never
+  # a reason, never the id-less object that would back the whole project off.
   local rollups="" joined="" jrc=0
   # `local -x`: dynamically scoped AND exported, so `_pr_py state` — a python3
   # CHILD, several frames down inside `_pr_state_one` — reads it from the
   # environment without a fourteenth positional argument threaded through a
   # signature three call sites share. It unwinds when this function returns, so
   # nothing leaks into a later verb.
-  #
-  # `--project` ONLY. In `--session` the rollup rides the head-filtered row
-  # window in-band, so if the rows answered the rollup is there; there is no
-  # second call to fail and nothing to declare.
   local -x PR_CHECKS_UNMEASURED=0
-  if [[ $mode == --project ]]; then
-    rollups=$(_gh_pr_checks "$repo") || rollups=""
-    # THE CALL DID NOT ANSWER. Not "this repo has no checks" — a timeout
-    # (PR_GH_CHECKS_TIMEOUT), a 5xx, an unparseable body. Say so, because the
-    # rows below will carry no rollup key and their bare absence is the same
-    # shape a genuinely check-less PR wears.
+  if [[ $mode == --project || ( -n "$head" && "$rows" == *'"OPEN"'* ) ]]; then
+    rollups=$(_gh_pr_checks "$repo" "$head") || rollups=""
+    # THE CALL DID NOT ANSWER (a timeout, a 5xx), which is not "this repo has no checks". Say so: the rows
+    # below carry no rollup key, the same shape a genuinely check-less PR wears.
     [[ -n "$rollups" ]] || PR_CHECKS_UNMEASURED=1
     if [[ -n "$rollups" ]]; then
       # `jrc` on its own line, and the declaration above initialises all three:
@@ -12796,7 +12772,7 @@ cmd_pr_state() {   # ccd pr-state --session <id> | ccd pr-state --project <proje
       if (( jrc == 0 )) && [[ -n "$joined" ]]; then
         rows="$joined"
       else
-        # The call ANSWERED and the pass that attaches its answer is what broke.
+        # The call ANSWERED, but not with a list, or the pass that attaches it broke.
         # Same consequence for the reader as a failed call — no rollup key on any
         # row — so it earns the same declaration. The rows themselves are kept
         # untouched, which is the isolation this split exists for.
@@ -12804,6 +12780,14 @@ cmd_pr_state() {   # ccd pr-state --session <id> | ccd pr-state --project <proje
       fi
     fi
   fi
+  # THE TRAIN PROOF'S BUDGET (D-7362): `--session` may read train records for
+  # its one branch; the `--project` sweep has no room left inside its bound and
+  # reads only the proofs already kept (see PR_STATE_TRAIN_TIMEOUT). Set after
+  # the checks call, whose wall clock must not be taken from a proof's.
+  local _PR_TRAIN_DEADLINE=$SECONDS
+  [[ $mode == --session ]] && _PR_TRAIN_DEADLINE=$(( SECONDS + PR_STATE_TRAIN_TIMEOUT ))
+  # This call's train answers only (D-7378): `_pr_train_proofs` refills them per workspace.
+  local _PR_TRAIN_PROOFS="" _PR_TRAIN_FAILS="" _PR_TRAIN_REFUSED=""
 
   local id
   # `$head` again, as the sixth argument: the rows, the moment they were

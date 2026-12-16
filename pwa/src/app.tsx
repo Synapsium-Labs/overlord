@@ -37,7 +37,7 @@ import { DocsTabContext } from './lib/useTabLink';
 import { startWitnessExchange } from './lib/witness';
 import { lazyScreen, preloadWhenIdle } from './lib/lazyScreen';
 import { navigate, useLocation } from './lib/router';
-import { matchRoute, sessionPath, shellViewOf } from './lib/routes';
+import { callParamOf, matchRoute, placePath, programmeTabOf, sessionPath, shellViewOf } from './lib/routes';
 import { useSkin } from './lib/skin';
 import { AuthResumeInDetail } from './accounts/AuthResumeBanner';
 import { ArchiveScreen } from './screens/ArchiveScreen';
@@ -62,9 +62,11 @@ const RunsAdvancedScreen = lazyScreen(() => import('./screens/RunsAdvancedScreen
 const SessionScreen = lazyScreen(() => import('./screens/SessionScreen').then((m) => m.SessionScreen));
 const SettingsScreen = lazyScreen(() => import('./screens/settings/SettingsFrame').then((m) => m.SettingsScreen));
 import { ProgrammeScreen } from './ledgers/ProgrammeScreen';
+import { ProjectScreen } from './ledgers/ProjectScreen';
+import { ProjectsLanding, ReplaceRoute } from './ledgers/ProjectsLandingRoute';
 import { EpicScreen } from './ledgers/EpicScreen';
 import { UpkeepScreen } from './ledgers/UpkeepScreen';
-import { ItemListColumn, ItemRouteAt, WaitingRoute } from './ledgers/WaitingRoutes';
+import { ItemListColumn, ItemRouteAt, WaitingRedirect, WaitingRoute } from './ledgers/WaitingRoutes';
 import { ShellFrame } from './skins/frame';
 import { SKIN_SETS } from './skins';
 import { useFleetStore } from './stores/fleet';
@@ -273,13 +275,26 @@ export function App(): ReactNode {
     <DocsScreen path={path} search={search} />
   ) : route === 'waiting' ? (
     <WaitingRoute />
+  ) : route === 'waiting-legacy' ? (
+    // `/waiting` replaces itself with the All programmes scope, its query kept (programme console C2, spec §5.6).
+    <WaitingRedirect />
   ) : route === 'item' ? (
     <ItemRouteAt param={at!.param} />
-  ) : route === 'programme' ? (
+  ) : route === 'projects' || route === 'programmes' ? (
+    // Programme console C1 (design 2026-12-15 §5.6): the landing choice, which replaces itself with the place it answers.
+    <ProjectsLanding />
+  ) : route === 'project' ? (
+    // Keyed by the id: one project's page never shows under another's. `accepts` kept the id canonical, so `Number` is exact.
+    <ProjectScreen key={at!.param} id={Number(at!.param)} />
+  ) : route === 'programmes-all-runs' ? (
+    <ReplaceRoute to={placePath('runs')} />
+  ) : route === 'programme' || route === 'programme-tab' ? (
     // Keyed by the slug: one programme's Goals read never shows under another's name. A slug the server would refuse
     // (`shapeProgramSlug`) matches no route (the row's `accepts`), so it is an unknown path: the placeholder below on a
-    // desk, and the fleet on a phone, where `shellViewOf` answers `fleet` for it (carry C, D-7951; review 1388 F1).
-    <ProgrammeScreen key={at!.param} slug={at!.param!} />
+    // desk, and the fleet on a phone, where `shellViewOf` answers `fleet` for it (carry C, D-7951; review 1388 F1). The tab
+    // is the URL's (`programmeTabOf`), so the screen stays mounted across a tab change.
+    <ProgrammeScreen key={at!.param} slug={at!.param!} tab={programmeTabOf(at)}
+      call={programmeTabOf(at) === 'decisions' ? callParamOf(search) : null} />
   ) : route === 'epic' && epicKey !== undefined ? (
     // Keyed by slug and epic key: one epic's read never shows under another's name (Linear hierarchy §11.2, D-8184).
     <EpicScreen key={`${at!.param}/${epicKey}`} slug={at!.param!} epicKey={epicKey} />

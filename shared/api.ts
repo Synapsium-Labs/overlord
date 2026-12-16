@@ -5750,10 +5750,10 @@ export type ProgramSlugShape =
 /** Shape every HTTP programme ingress once before it can reach {@link ledgerPath}. */
 export const shapeProgramSlug = (raw: string): ProgramSlugShape => {
   const slug = raw.trim();
-  if (!/^[A-Za-z0-9_-]+$/.test(slug)) {
+  if (!/^[A-Za-z0-9_-]+$/.test(slug) || slug === 'all') {   // `all` is the console's every-programme scope (design 2026-12-15 §5.6)
     return {
       ok: false,
-      detail: 'program must contain only letters, numbers, underscores, and hyphens',
+      detail: slug === 'all' ? "program must not be 'all', the console's every-programme scope" : 'program must contain only letters, numbers, underscores, and hyphens',
     };
   }
   if (slug.length > PROGRAM_SLUG_MAX_CHARS) {

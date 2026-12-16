@@ -74,8 +74,8 @@ export function sandboxCases(m: SandboxModule): Record<string, SuiteCase> {
       expect(r.engaged).toBe(true);
     },
     'only the overlord and researcher rows have an expected surface': () => {
-      expect(m.expectedSurfaceOf('coordinator')).toBeNull();
-      expect(m.expectedSurfaceOf('worker')).toBeNull();
+      expect(m.expectedSurfaceOf('coordinator', {})).toBeNull();
+      expect(m.expectedSurfaceOf('worker', {})).toBeNull();
       expect(e.toolServer).toBe('door');
       expect(e.readerTypes).toStrictEqual(['overlord-reader']);
       expect(e.properties).toStrictEqual([...SANDBOX_PROPERTIES]);
@@ -188,8 +188,8 @@ export function sandboxCases(m: SandboxModule): Record<string, SuiteCase> {
       expect(v.find((p) => p.property === 'agents')).toMatchObject({ state: 'unmeasured', detail: expect.stringContaining('9.9.9') });
       expect(state(heldReport(e, { claudeVersion: null }), 'skills')).toBe('unmeasured');
     },
-    'the release lists no build: a 2.1.330 report reads skills and agents unmeasured, naming it, and is not engaged (review 3325 F4)': () => {
-      const p = m.expectedSurfaceOf('overlord')!;
+    'an empty own-lists table lists no build: a 2.1.330 report reads skills and agents unmeasured, naming it, and is not engaged (review 3325 F4)': () => {
+      const p = m.expectedSurfaceOf('overlord', {})!;
       expect(Object.keys(p.ownLists)).toStrictEqual([]);
       const v = m.sandboxVerdict(p, heldReport(p, { claudeVersion: '2.1.330' }), WS);
       expect(v.properties.filter((x) => x.state !== 'held').map((x) => [x.property, x.state])).toStrictEqual([['skills', 'unmeasured'], ['agents', 'unmeasured']]);

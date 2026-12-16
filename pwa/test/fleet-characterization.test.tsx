@@ -101,12 +101,11 @@ const BASE_PICTURE: Readonly<Record<'phone' | 'desk', FleetPicture>> = {
     "doors": [
       "go-settings|Settings|",
       "new-session|New session|",
-      "go-fleet|Fleet|page",
+      "go-projects|Projects|", // first since programme console C1 (design 2026-12-15 §6 call 11), Waiting next, then the Fleet
       "go-waiting|Waiting|",
-      "go-inbox|Inbox, 1 waiting for you|",
-      "go-runs|Runs|",
-      "go-accounts|Accounts|",
-      "go-docs|Docs|",
+      "go-fleet|Fleet|page",
+      // Programme console C6: Inbox, Runs, Accounts and Docs are rows of the More sheet (More runs no command, so it is no
+      // door of this census), and Search follows More (D-9820).
       "open-palette|Search and commands|"
     ],
     "detail": "❯Select a session"
@@ -114,19 +113,17 @@ const BASE_PICTURE: Readonly<Record<'phone' | 'desk', FleetPicture>> = {
   desk: {
     "view": "fleet",
     "headers": [
-      ">Overlord_Waiting on youInbox 1RunsFlowsAccountsDocs⌘KSettings+New sessionchecking accounts…"
+      // Programme console C6: the bar is Projects and the Machinery menu (design 2026-12-15 §6 call 11).
+      ">Overlord_ProjectsMachinery⌘KSettings+New sessionchecking accounts…"
     ],
     "column": "2 sessions · 1 waitingRuns · —AutomaticNeeds you1Idle1▾held open: a question here is waiting on youproject-a2 sessionsclaude●+●firstwaitingneeds you···○secondidle···",
     "rows": [
       "▾held open: a question here is waiting on youproject-a2 sessionsclaude●+●firstwaitingneeds you···○secondidle···"
     ],
     "doors": [
-      "go-waiting|Waiting on you|",
-      "go-inbox|Inbox, 1 waiting for you|",
-      "go-runs|Runs|",
-      "go-flows|Flows|", // a desk place since Flows wave 1 (flows design 2026-11-19 §9, D-8889); never on the phone bar
-      "go-accounts|Accounts|",
-      "go-docs|Docs|", // an in-tab link at a desk (desktop polish wave 174 drew it; it opens no new tab)
+      "go-projects|Projects|", // the desk's first place since programme console C1
+      // Programme console C6: Waiting on you is the bell's (C2), and Inbox, Runs, Flows, Accounts and Docs are rows of the
+      // Machinery menu, drawn only while it is open.
       "open-palette|Search and commands|",
       "go-settings|Settings|",
       "new-session|+New session|",

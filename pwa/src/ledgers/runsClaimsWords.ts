@@ -40,13 +40,14 @@ export const NO_HANDOFF = 'no hand-off yet';
 export const CLOSED_TIP_TITLE = 'The closed runs read carries no hand-off commit, so no tip is drawn.';
 export const CLOSED_ABSENT_TITLE = 'The closed runs read does not carry this.';
 /** Why a run's Ticket cell is a dash, by the plan read's state (review 5045 F8; `runsTable.ts#runTicketsOf` decides which). The
- *  join reads each ticket's current run and its last failed run: the plan read carries no done run. */
+ *  join reads each ticket's run history, every run that worked on it (`workTree.ts#runHistoryOf`); an older server sends none,
+ *  and the join then reads each ticket's current run and its last failed run. */
 export const NO_TICKET_TITLE = {
   reading: 'The plan has not been read yet, so no ticket is joined to this run.',
   absent: 'This server sends no plan read, so no ticket is joined to this run.',
   failed: 'The plan could not be read, so no ticket is joined to this run.',
   'no-plan': 'This programme has no plan, so no ticket is joined to this run.',
-  none: 'The plan names no ticket whose current or last failed run this is.',
+  none: 'No ticket in the plan read lists this run.',
 } as const;
 export const COPY_WORD = 'Copy';
 export const COPIED_WORD = 'Copied';

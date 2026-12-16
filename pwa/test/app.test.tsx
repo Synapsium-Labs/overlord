@@ -14,7 +14,7 @@ import { App } from '../src/app';
 import { INSTRUMENT, REFINED } from '@ccrc/ui';
 import { navigate } from '../src/lib/router';
 import { setSkin } from '../src/lib/skin';
-import { matchRoute, ROUTES } from '../src/lib/routes';
+import { callPath, matchRoute, ROUTES } from '../src/lib/routes';
 import { useFleetStore } from '../src/stores/fleet';
 import { api } from '../src/lib/api';
 import { TEST_ROSTER } from './rosterFixture';
@@ -92,7 +92,7 @@ describe('App /archive route', () => {
 describe('the Fleet keeps a path of its own (Overlord W1 home)', () => {
   afterEach(() => { vi.unstubAllGlobals(); });
 
-  it('/fleet draws the fleet column and the placeholder, and / replaces itself with /fleet and draws the same', async () => {
+  it('/fleet draws the fleet column and the placeholder, and / replaces itself with the home, Projects, beside the same column', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => { throw new TypeError('offline'); }));
     act(() => useFleetStore.setState({ conn: 'open', sessions: [s({ id: 'a', status: 'idle', lifecycle: undefined, archivedAt: null, archivedBytes: null })] }));
     navigate('/fleet');
@@ -101,15 +101,17 @@ describe('the Fleet keeps a path of its own (Overlord W1 home)', () => {
     expect(screen.getByText('Select a session')).toBeInTheDocument();
     const column = document.querySelector('.shell-nav')!.textContent;
     expect(column).toContain('1 session');
+    const list = document.querySelector('.shell-nav .fleet-list')!.textContent;
     cleanup();
     const before = history.length;
     navigate('/');
     render(<App />);
-    await waitFor(() => expect(location.pathname).toBe('/fleet'));
+    // Programme console C1: with no Overlord to open on, the home is Projects, a page of the detail pane.
+    await waitFor(() => expect(location.pathname).toBe('/projects'));
     expect(history.length).toBe(before + 1);
-    expect(document.querySelector('.app-shell')).toHaveAttribute('data-view', 'fleet');
-    expect(screen.getByText('Select a session')).toBeInTheDocument();
-    expect(document.querySelector('.shell-nav')!.textContent).toBe(column);
+    expect(document.querySelector('.app-shell')).toHaveAttribute('data-view', 'session');
+    // The same sessions beside it (the column's floating New session belongs to the fleet view alone).
+    expect(document.querySelector('.shell-nav .fleet-list')!.textContent).toBe(list);
   });
 });
 
@@ -440,10 +442,13 @@ describe('ROUTES and the ladder, both ways', () => {
     // `overlord-v1` `/overlord` replaces to the Fleet; both draw their own route, never the placeholder.
     '/', '/fleet', '/fleet/', '/overlord', '/fleetx', `/s/${encodeURIComponent('demo-quiet-basin')}`, '/archive', '/accounts', '/mail', '/runs', '/settings',
     '/digest', '/docs', '/docs/notes/a.md', '/nope', '/docsearch', '/docs-x', '/s/', '/runsx', '/mail/x',
-    // Waiting on you (desktop-polish PL5a): the list, an item, and near misses that name no route.
-    '/waiting', '/waiting/7', '/waiting/x', '/waiting/7/y', '/waitingx',
+    // Waiting on you (desktop-polish PL5a): the list, an item, and near misses that name no route. Since programme console C2 the
+    // list is the All programmes scope, and `/waiting` its old path, which replaces itself with it.
+    '/programmes/all/waiting', '/programmes/all/waiting/', '/waiting', '/waiting/7', '/waiting/x', '/waiting/7/y', '/waitingx',
     // The programme view (desktop-polish PL5b): a programme by slug, and near misses that name no route.
     '/programmes/prog-a', '/programmes/prog-a/', '/programmes', '/programmes/Prog-A', '/programmes/Build_4', '/programmes/a/b', '/programmesx',
+    // A programme's tab (programme console C3; History since C4): a tab by its path, and near misses that name no route.
+    '/programmes/prog-a/decisions', '/programmes/prog-a/waiting/', '/programmes/prog-a/history', '/programmes/prog-a/mail', '/programmes/a.b/decisions',
     // An epic of a programme and a project's Upkeep page (Linear hierarchy §11.2, D-8184), and near misses that name no route.
     '/programmes/prog-a/epics/e-1', '/programmes/prog-a/epics/e-1/', '/programmes/prog-a/epics', '/programmes/a.b/epics/e-1',
     '/programmes/prog-a/epics/%zz', '/projects/project-a/upkeep', '/projects/project-a/upkeep/', '/projects/project-a', '/projects/a/b/upkeep',
@@ -463,6 +468,10 @@ describe('ROUTES and the ladder, both ways', () => {
     '/flows', '/flows/', '/flows/3', '/flows/3/', '/flows/0', '/flows/x', '/flowsx',
     // The first-run steps (effortless install wave 10) and its near miss.
     '/setup', '/setup/', '/setupx',
+    // Programme console C1 (design 2026-12-15 §5.6): the landing, a project's page, a programme's tab and the every-programme
+    // scope, and the near misses that name no route (`all` is no programme, a project id is canonical digits).
+    '/projects', '/projects/', '/projects/3', '/projects/03', '/programmes/prog-a/runs', '/programmes/prog-a/waiting/',
+    '/programmes/prog-a/nope', '/programmes/all/waiting', '/programmes/all/runs', '/programmes/all',
   ];
   const placeholder = (): Element | null => document.querySelector('.shell-placeholder');
 
@@ -470,7 +479,8 @@ describe('ROUTES and the ladder, both ways', () => {
   // taking one (the programme row without its `accepts`, M12) is red here too, not only in its own case (review 1437 A3).
   const OUTSIDE = new Set([
     '/fleetx', '/nope', '/docsearch', '/docs-x', '/s/', '/runsx', '/mail/x', '/waiting/x', '/waiting/7/y', '/waitingx',
-    '/programmes', '/programmes/a/b', '/programmesx', '/programmes/a.b', '/programmes/%zz', '/s/%zz', '/settings/%zz', '/settings/a/b',
+    '/programmes/a/b', '/programmesx', '/projects/03', '/programmes/prog-a/nope', '/programmes/all', '/programmes/a.b', '/programmes/%zz', '/s/%zz', '/settings/%zz', '/settings/a/b',
+    '/programmes/prog-a/mail', '/programmes/a.b/decisions',
     '/runs/0', '/runs/007', '/runs/99999999999999999999', '/runs/x', '/flows/0', '/flows/x', '/flowsx', '/setupx',
     '/programmes/prog-a/epics', '/programmes/a.b/epics/e-1', '/programmes/prog-a/epics/%zz', '/projects/project-a', '/projects/a/b/upkeep',
   ]);
@@ -561,10 +571,10 @@ describe('ROUTES and the ladder, both ways', () => {
       act(() => useFleetStore.setState({ waiting: null, fleetFrameSeen: false, sessions: [] }));
     });
 
-    it('`/waiting` renders the list in the detail pane, and the item path opens one item', () => {
+    it('`/programmes/all/waiting` renders the list in the detail pane, and the item path opens one item', () => {
       vi.stubGlobal('fetch', vi.fn(async () => { throw new TypeError('offline'); }));
       act(() => useFleetStore.setState({ fleetFrameSeen: true, sessions: [], waiting: waitingView({ items: [itemView({ id: 7, title: 'Pick the order' })] }) }));
-      navigate('/waiting');
+      navigate('/programmes/all/waiting');
       const list = render(<App />);
       const detail = document.querySelector('.shell-detail') as HTMLElement;
       expect(within(detail).getByRole('heading', { level: 1, name: 'Waiting on you' })).toBeInTheDocument();
@@ -574,7 +584,7 @@ describe('ROUTES and the ladder, both ways', () => {
       list.unmount();
     });
 
-    it('`/programmes/<slug>` renders that programme\'s Goals page in the detail pane, linking the one list filtered to it (PL11)', () => {
+    it('`/programmes/<slug>` renders that programme\'s page in the detail pane, its Waiting tab the one list held to it (PL11; C2)', () => {
       vi.stubGlobal('fetch', vi.fn(async () => { throw new TypeError('offline'); }));
       act(() => useFleetStore.setState({ fleetFrameSeen: true, sessions: [], waiting: waitingView({ items: [itemView({ id: 7, title: 'Pick the order' })] }) }));
       navigate('/programmes/prog-a');
@@ -583,10 +593,25 @@ describe('ROUTES and the ladder, both ways', () => {
       expect(within(detail).getByRole('heading', { level: 1, name: 'prog-a' })).toBeInTheDocument();
       expect(within(detail).getByRole('region', { name: 'Goals' })).toBeInTheDocument();
       expect(within(detail).queryByRole('button', { name: /Pick the order/ })).toBeNull();
-      // The link sits in the page's Waiting on you tab since desktop polish wave 234.
+      // The page's Waiting on you tab draws the one list held to the programme (programme console C2), its rows and its acts.
       fireEvent.click(within(detail).getByRole('tab', { name: /^Waiting on you/ }));
-      fireEvent.click(within(detail).getByRole('link', { name: '1 waiting on you' }));
-      expect(location.pathname + location.search).toBe('/waiting?programme=prog-a');
+      fireEvent.click(within(detail).getByRole('button', { name: /Pick the order/ }));
+      expect(location.pathname).toBe('/waiting/7');
+    });
+
+    // Programme console C3 (spec 2026-12-15 §6 call 7): a call's address forwards to its programme's Decisions tab, which the
+    // ladder draws as the programme's screen with that tab selected, and stays the same screen across its tabs' paths.
+    it('`/waiting?call=<id>` lands on `/programmes/<slug>/decisions?call=<id>`, the programme\'s screen on its Decisions tab', async () => {
+      vi.stubGlobal('fetch', vi.fn(async () => { throw new TypeError('offline'); }));
+      const call = { id: 7, program: 'prog-a', runId: null, madeBy: 'lane-a', class: 'big' as const, question: 'Which store?', options: ['sql', 'files'],
+        chosen: 'sql', why: 'it is already there', reversible: true, wakeOn: null, at: Date.now(), seenAt: null, overturnedAt: null, overturnNote: null };
+      act(() => useFleetStore.setState({ fleetFrameSeen: true, sessions: [], waiting: waitingView({ calls: [call] }) }));
+      navigate(callPath(7));
+      render(<App />);
+      await waitFor(() => expect(location.pathname + location.search).toBe('/programmes/prog-a/decisions?call=7'));
+      const detail = document.querySelector('.shell-detail') as HTMLElement;
+      expect((await within(detail).findByRole('tab', { name: /^Decisions/ })).getAttribute('aria-selected')).toBe('true');
+      expect(within(detail).getByRole('region', { name: 'Decisions' })).toBeInTheDocument();
     });
 
     it.each(['Build_4', 'pA', '-a'])('`/programmes/%s`, a slug the server accepts, renders that programme\'s view', (slug) => {

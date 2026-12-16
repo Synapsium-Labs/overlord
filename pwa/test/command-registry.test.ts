@@ -170,6 +170,9 @@ describe("the ids are W2's door table's", () => {
       'reader-layout-default', 'reader-layout-classic', 'reader-layout-editorial', 'reader-layout-review', 'reader-layout-guided',
       // Effortless install wave 10: the first-run steps' page, the console's help door to `/setup`.
       'open-setup',
+      // Programme console C1 (design 2026-12-15 §5.1): Projects, the first place, and the palette's two pages, "Go to project…"
+      // and "Go to programme…", offered while the console index lists one.
+      'go-projects', 'go-project', 'go-programme',
     ].sort());
   });
 
@@ -188,7 +191,7 @@ describe('the session commands (W2 Task S2d)', () => {
   const ctx = (session: CommandContext['session']): CommandContext => ({
     path: '/s/project-a-one', sessions: [], runs: [], navigate: () => {}, setSkin: () => {}, setTheme: () => {}, setCharacter: () => {},
     openShortcuts: () => {}, openNewSession: () => {}, openPalette: () => {}, paletteOpen: false, session, overview: null,
-    home: { place: 'fleet', why: 'not-advertised' }, overlordShown: false,
+    home: { place: 'projects', why: 'not-advertised' }, overlordShown: false,
   });
 
   it('are offered only while a session screen hosts its flows, and only where the flows offer the item', () => {
@@ -294,11 +297,20 @@ describe('the top search: terms, tier and search-only (D-6714)', () => {
       // their place (last) and titles are pinned in reader-mode-commands.test.ts.
       && !id.startsWith('reader-layout-')
       // Effortless install wave 10's help door to `/setup` the same way; its place (after Show shortcuts) is pinned in its own case.
-      && id !== 'open-setup');
+      && id !== 'open-setup'
+      // Programme console C1: Go to Projects and the two palette pages the same way; their own rows are pinned below.
+      && id !== 'go-projects' && id !== 'go-project' && id !== 'go-programme');
     // Desktop-polish PL5a adds `go-waiting` (a top route's door); the table is read without it, and its own place is below.
     // The Flows screen (flows design 2026-11-19 §9) adds `go-flows` the same way; its own place is below.
     const rankedBefore = (q: string): string[] => ranked(q).filter((id) => id !== 'go-waiting' && id !== 'go-flows');
     for (const [q, ids] of BEFORE) expect(rankedBefore(q), JSON.stringify(q)).toEqual(ids);
+    // Programme console C1: Projects is the first place, so its Go to leads the empty list, and the palette's two pages follow
+    // the places' Go to rows; "project" finds Projects, the project page and Settings › Projects.
+    const first = rankCommands('', baseCommands()).map((c) => c.id);
+    expect(first[0]).toBe('go-projects');
+    expect(baseCommands().find((c) => c.id === 'go-projects')?.keys).toEqual(['g', 'p']);
+    expect(rankCommands('project', baseCommands()).map((c) => c.id)).toEqual(['go-projects', 'go-settings-projects', 'go-project']);
+    expect(rankCommands('programme', baseCommands()).map((c) => c.id)).toEqual(['go-programme']);
     // The command's own rank row: the one command whose title holds "flows", right after Go to Runs.
     expect(rankCommands('flows', baseCommands()).map((c) => c.id)).toEqual(['go-flows']);
     // The command's own rank row: the one command whose title holds "overview", and nothing answers "inspector" any more.
@@ -345,20 +357,21 @@ describe('the top search: terms, tier and search-only (D-6714)', () => {
       home, overlordShown,
     });
     const ids = (c: CommandContext): string[] => available(baseCommands(), c).map((x) => x.id);
-    expect(ids(ctx(false, { place: 'fleet', why: 'not-advertised' }))).not.toContain('go-overlord');
+    expect(ids(ctx(false, { place: 'projects', why: 'not-advertised' }))).not.toContain('go-overlord');
     expect(ids(ctx(true, { place: 'overlord', why: 'designated' }))).toContain('go-overlord');
     const byId = (id: string) => baseCommands().find((c) => c.id === id)!;
     expect(byId('go-overlord').keys).toEqual(['g', 'o']);
     expect(byId('go-fleet').keys).toEqual(['g', 'f']);
     expect(byId('go-home').keys).toEqual(['g', 'h']);
-    expect(ids(ctx(false, { place: 'fleet', why: 'not-advertised' }))).toContain('go-home');
+    expect(ids(ctx(false, { place: 'projects', why: 'not-advertised' }))).toContain('go-home');
     byId('go-home').run(ctx(true, { place: 'overlord', why: 'designated' }));
-    byId('go-home').run(ctx(true, { place: 'fleet', why: 'rung-off' }));
-    byId('go-fleet').run(ctx(false, { place: 'fleet', why: 'none' }));
-    expect(nav).toEqual(['/overlord', '/fleet', '/fleet']);
+    byId('go-home').run(ctx(true, { place: 'projects', why: 'rung-off' }));
+    byId('go-fleet').run(ctx(false, { place: 'projects', why: 'none' }));
+    // Programme console C1: the home with no Overlord to open on is Projects.
+    expect(nav).toEqual(['/overlord', '/projects', '/fleet']);
     // Review 3319 A1: a chord runs its command whatever its `when`, so Go to Overlord's run refuses without the word.
-    byId('go-overlord').run(ctx(false, { place: 'fleet', why: 'not-advertised' }));
-    expect(nav, 'without the word, Go to Overlord moves nothing').toEqual(['/overlord', '/fleet', '/fleet']);
+    byId('go-overlord').run(ctx(false, { place: 'projects', why: 'not-advertised' }));
+    expect(nav, 'without the word, Go to Overlord moves nothing').toEqual(['/overlord', '/projects', '/fleet']);
     byId('go-overlord').run(ctx(true, { place: 'overlord', why: 'designated' }));
     expect(nav.at(-1)).toBe('/overlord');
     expect(rankCommands('home', baseCommands()).map((c) => c.id)[0]).toBe('go-home');
@@ -375,7 +388,7 @@ describe('the top search: terms, tier and search-only (D-6714)', () => {
     const ctx = (overlordShown: boolean): CommandContext => ({
       path: '/fleet', sessions: [], runs: [], navigate: (h) => { nav.push(h); }, setSkin: () => {}, setTheme: () => {}, setCharacter: () => {},
       openShortcuts: () => {}, openNewSession: () => {}, openPalette: () => {}, paletteOpen: false, session: null, overview: null,
-      home: { place: 'fleet', why: overlordShown ? 'none' : 'not-advertised' }, overlordShown,
+      home: { place: 'projects', why: overlordShown ? 'none' : 'not-advertised' }, overlordShown,
     });
     const go = baseCommands().find((c) => c.id === 'go-settings-overlord')!;
     expect(go.title).toBe('Go to Settings › The Overlord');

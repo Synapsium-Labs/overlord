@@ -20,7 +20,8 @@ import { workspaceId } from '../../../shared/slug.js';
 import { accountOriginClass } from '../accounts/gate.js';
 import type { CallerIdentity } from '../auth/callerIdentity.js';
 import { launchDigestOf } from '../continuity/launchProfile.js';
-import { expectedSurfaceOf, sandboxVerdict } from '../continuity/sandboxCheck.js';
+import { sandboxVerdict } from '../continuity/sandboxCheck.js';
+import { overlordExpectedSurface } from '../continuity/overlordExpectedSurface.js';
 import type { DesignationView } from '../../../shared/overlord-designation.js';
 import { inventoryBuilds } from '../fleetstate.js';
 import { projectHome } from '../limits.js';
@@ -44,7 +45,7 @@ import { PENDING_DEADLINE_MS, createBody, readAccountFacts, restartBody, startFa
  *  records' keys are minted from. */
 export interface StartPassDeps extends Pick<OverlordRouteDeps, 'serial' | 'clock' | 'host' | 'kitRoute' | 'journal'> {
   readonly coord: OverlordCoord & Pick<CoordStore, 'autoStartRow' | 'recordActIntent' | 'recordRestartOutcome' | 'consumeTryAgainUnderKey'
-    | 'armLaneUnderConsent' | 'quizBaseline' | 'flowShadowSends' | 'nodes'>
+    | 'armLaneUnderConsent' | 'quizBaseline' | 'flowShadowSends' | 'nodes' | 'claudeBuildOwnLists'>
     // The failed attempt's stored loads report, which the stop item names (#4932); absent, the item names the outcome alone.
     & Partial<Pick<CoordStore, 'startLoadsOfNewestStart'>>;
   readonly body: OverlordBody;
@@ -99,10 +100,10 @@ export function startPassOf(d: StartPassDeps): (itemReach?: ItemReachOf) => Prom
     readonly ran: boolean; readonly detail: string } | null = null;
   /** The sandbox verdict's properties of a failed attempt's newest start, read again from its stored report, or null when it is
    *  not read. The workspace is not read here, so that property reads unmeasured, and the item names it so beside the others that
-   *  are not held. The check runs against this server's surface and default own lists, not the settle's (`recheck-uses-current-surface`). */
+   *  are not held. The check runs against this server's surface and the own-lists table's lists, not the settle's (`recheck-uses-current-surface`). */
   const sandboxOf = (last: DesignationView['lastAttempt']) => {
     if (last === null || last.outcome !== 'overlord-sandbox-unmet' || d.coord.startLoadsOfNewestStart === undefined) return null;
-    const expected = expectedSurfaceOf('overlord');
+    const expected = overlordExpectedSurface(d.coord);
     const r = d.coord.startLoadsOfNewestStart(last.sessionId);
     if (expected === null || !r.ok || r.newest === null || r.newest.report === null) return null;
     return sandboxVerdict(expected, r.newest.report, { kind: 'unmeasured', reason: 'not read by the start lane' }, r.newest.carry).properties;
