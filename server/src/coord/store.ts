@@ -12501,6 +12501,8 @@ export class CoordStore {
   itemById(id: number): ItemRow | null { return ledgers.itemById(this.db, id); }
   /** The items still waiting and those cleared inside the 7-day window; `program === null` means every programme. */
   itemsFor(program: string | null, now: number): { open: ItemRow[]; cleared: ItemRow[] } { return ledgers.itemsFor(this.db, program, now); }
+  /** A raise's duplicate candidates: live items and ones withdrawn since then (`ledgersStore.ts#raiseNeighbours`, D-9769). */
+  raiseNeighbours(program: string, withdrawnSince: number): ReturnType<typeof ledgers.raiseNeighbours> { return ledgers.raiseNeighbours(this.db, program, withdrawnSince); }
   /** A raiser's items on a programme by title prefix, in any state and held or not (`ledgersStore.ts#itemsTitledFrom`). */
   itemsTitledFrom(program: string, raisedBy: string, prefix: string): ReturnType<typeof ledgers.itemsTitledFrom> { return ledgers.itemsTitledFrom(this.db, program, raisedBy, prefix); }
   /** One move of one item, atomic with its event; the decider is `nextItemState`. */
