@@ -7,11 +7,11 @@
 // kit that quietly lacks its flow. The pin read is the one reader of a programme's CURRENT pin (`readProgrammeFlowPin`, which
 // answers the operator's newest move), so a moved programme reads its new version.
 import type { CoordStore } from '../coord/store.js';
-import type { FlowDoc } from '../../../shared/flows.js';
+import { flowPackageNamesOf, type FlowDoc } from '../../../shared/flows.js';
 import type { DriftFlowView, FlowNeedsView, KitFlowLayerRow } from '../../../shared/kit.js';
 import { isEnded } from '../../../shared/programmeLifecycle.js';
 import type { KitStoreView } from './decideKit.js';
-import { flowLayerOf, flowPackageNamesOf } from './flowLayer.js';
+import { flowLayerOf } from './flowLayer.js';
 import type { FlowLayerRead } from './kitRoute.js';
 
 export type { FlowLayerRead };

@@ -3,7 +3,7 @@
 // `<plugin>:<skill>`. Resolved at every read, never stored (D-9836). Pure: the flow and the store arrive as arguments.
 // Only a MET name joins `packages` (call 5958): a name `decideKit` would refuse never reaches it, so an unmet need never refuses a kit.
 import { isGatewayServicePackage } from '../../../shared/gateway.js';
-import type { FlowDoc, FlowRequirement } from '../../../shared/flows.js';
+import { flowPackageNamesOf, type FlowDoc } from '../../../shared/flows.js';
 import { KIT_CCRC_PACKAGE, type FlowLayer, type FlowNeed } from '../../../shared/kit.js';
 import { storeGapsOf, type KitStoreView } from './decideKit.js';
 
@@ -12,19 +12,6 @@ const compare = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
 const builtIn = (name: string): boolean => name === KIT_CCRC_PACKAGE || isGatewayServicePackage(name);
 /** The plugin part of a store package name `<plugin>@<source>`: the text before its last `@`, or the whole name with none. */
 const pluginOf = (name: string): string => { const at = name.lastIndexOf('@'); return at < 0 ? name : name.slice(0, at); };
-
-/** What a flow names: its `requires` entries as written, and the unique, sorted plugin parts of its skill blocks. A bare skill
- *  (no `:`) names no plugin and `ccrc`'s own skills are built in, so neither is listed. */
-export function flowPackageNamesOf(doc: FlowDoc): { requires: readonly FlowRequirement[]; plugins: readonly string[] } {
-  const plugins = new Set<string>();
-  for (const b of doc.blocks) {
-    if (b.kind !== 'skill' || b.skill === undefined) continue;
-    const colon = b.skill.indexOf(':');
-    const plugin = colon < 0 ? '' : b.skill.slice(0, colon).trim();
-    if (plugin !== '' && plugin !== KIT_CCRC_PACKAGE) plugins.add(plugin);
-  }
-  return { requires: doc.requires ?? [], plugins: [...plugins].sort(compare) };
-}
 
 /** What the flow adds to a kit, read against the store as it stands. A `requires` entry resolves to exactly `<package>@<source>`;
  *  a skill's plugin that no entry names resolves by the store's packages of that plugin, from any source: none is `absent`, two or

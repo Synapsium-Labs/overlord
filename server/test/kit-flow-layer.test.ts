@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { FLEET_ROLES } from '../../shared/fleetRoles.js';
-import type { FlowBlock, FlowDoc, FlowRequirement } from '../../shared/flows.js';
+import { flowPackageNamesOf, type FlowBlock, type FlowDoc, type FlowRequirement } from '../../shared/flows.js';
 import { GATEWAY_SERVICE_PACKAGES } from '../../shared/gateway.js';
 import type { FlowNeed, KitPackage, KitSource } from '../../shared/kit.js';
 import { decideKit, storeGapsOf, type KitStoreView } from '../src/kit/decideKit.js';
-import { flowLayerOf, flowPackageNamesOf } from '../src/kit/flowLayer.js';
+import { flowLayerOf } from '../src/kit/flowLayer.js';
 
 const pkg = (name: string, source: string, version = '1.0.0'): KitPackage => ({
   name, version, source, kind: 'claude-code-plugin', parts: { skills: [], agents: [], mcpServers: [], hookEvents: [] },

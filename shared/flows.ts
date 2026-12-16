@@ -104,6 +104,20 @@ export interface FlowEdge { from: string; outcome: string; to: string }
 export interface FlowRequirement { package: string; source: string; version?: string }
 export interface FlowDoc { schema: 1; title: string; start: string; blocks: FlowBlock[]; edges: FlowEdge[]; requires?: FlowRequirement[] }
 
+/** What a flow names: its `requires` entries as written, and the unique, sorted plugin parts of its skill blocks. A bare skill
+ *  (no `:`) names no plugin and `ccrc`'s own skills are built in, so neither is listed. The one reader of how a flow names
+ *  plugins (Kit wave 19): the server's flow layer and the Flows screen's Plugins section both read it. */
+export function flowPackageNamesOf(doc: FlowDoc): { requires: readonly FlowRequirement[]; plugins: readonly string[] } {
+  const plugins = new Set<string>();
+  for (const b of doc.blocks) {
+    if (b.kind !== 'skill' || b.skill === undefined) continue;
+    const colon = b.skill.indexOf(':');
+    const plugin = colon < 0 ? '' : b.skill.slice(0, colon).trim();
+    if (plugin !== '' && plugin !== KIT_CCRC_PACKAGE) plugins.add(plugin);
+  }
+  return { requires: doc.requires ?? [], plugins: [...plugins].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)) };
+}
+
 /** The shape check. Every field is read once here; a caller never re-checks a parsed doc's shape. */
 export type FlowParse = { ok: true; doc: FlowDoc } | { ok: false; reason: string };
 
