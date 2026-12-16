@@ -1465,9 +1465,14 @@ export async function buildServer(deps: Deps, bus = new Bus(), watcher?: FleetWa
   // an empty fleet. `stale`/`downSince` let the PWA bannner explain why.
   // D-5995: session text in a fleet answer (an ask summary, a task's active form) is masked before it is serialized,
   // on every arm of the route; each row's server-built identity fields (its id, its names) are kept as they are.
-  // Overlord wave 392: every arm's rows are the console's list (`consoleListed`), so no arm can list an Overlord body
-  // the designation no longer holds.
-  app.get('/api/fleet', async () => {
+  // Overlord wave 392: every arm's rows become the console's list (`consoleListed`) in the route's own `preSerialization`
+  // hook, which runs after the masking hook above, so no arm, present or added later, can list an Overlord body the
+  // designation no longer holds. Every arm answers `sessions`; an answer without them (an error's) passes as it is.
+  const listedFleetAnswer = (answer: unknown): unknown => {
+    if (typeof answer !== 'object' || answer === null || !Array.isArray((answer as { sessions?: unknown }).sessions)) return answer;
+    return { ...answer, sessions: consoleListed((answer as { sessions: FleetSession[] }).sessions) };
+  };
+  app.get('/api/fleet', { preSerialization: (_req, _reply, answer, done) => done(null, listedFleetAnswer(answer)) }, async () => {
     const linkDown = deps.cfg.fleetMode === 'remote' && deps.fleetState !== undefined && !deps.fleetState.connected;
     if (linkDown && deps.fleetState) {
       const snap = await loadSnapshot(stateCachePath);
@@ -1475,14 +1480,14 @@ export async function buildServer(deps: Deps, bus = new Bus(), watcher?: FleetWa
       // persisted (spec §5.4.1), so there is nothing measured to serve, and a
       // cached tag rendered as live policy would lie. Absence reads as
       // "unknown" on the PWA, which is the truth here.
-      if (snap) return { sessions: consoleListed(dropStaleLandings(snap.sessions, Date.now())), stale: true, downSince: deps.fleetState.downSince };
+      if (snap) return { sessions: dropStaleLandings(snap.sessions, Date.now()), stale: true, downSince: deps.fleetState.downSince };
     }
     // Console speed S2: the watcher's last listed tick answers whole with its age (no registry read, no pools read, no
     // assembly) while BOTH the listing and the pools read beside its wire are fresh (`servedFleetReads`). Anything less
     // falls to the reads below, which are today's, and so does a link that is down with no snapshot (F3).
     const servedFleet = servedFleetReads(watcher?.currentFleetListing() ?? null, takenAfter(watcher?.currentProjectPoolsRead() ?? null, lastOperatorAct()), Date.now());
     const servedPools = servedFleet.serve ? watcher?.currentPools() ?? null : null;
-    if (servedFleet.serve && servedPools !== null && !linkDown) return { sessions: consoleListed(dropStaleLandings(servedFleet.listing.sessions, Date.now())), pools: servedPools, ageMs: servedFleet.ageMs };
+    if (servedFleet.serve && servedPools !== null && !linkDown) return { sessions: dropStaleLandings(servedFleet.listing.sessions, Date.now()), pools: servedPools, ageMs: servedFleet.ageMs };
     // ONE registry read for this request (spec §2.3), handed to `assembleFleet` as its `records`; that function's own
     // fallback read is reached by tests alone. An UNLISTABLE registry is not an empty fleet: `{sessions: []}` would
     // tell the phone every session had gone. So this serves what the process last knew (the watcher's last
@@ -1494,7 +1499,7 @@ export async function buildServer(deps: Deps, bus = new Bus(), watcher?: FleetWa
     // [registry-refused:stale]
     const reg = await readRegistryMeasured(deps.io, deps.cfg);
     if (!reg.listed) {
-      return { sessions: consoleListed(dropStaleLandings(watcher?.currentFleet() ?? (await loadSnapshot(stateCachePath))?.sessions ?? [], Date.now())), stale: true };
+      return { sessions: dropStaleLandings(watcher?.currentFleet() ?? (await loadSnapshot(stateCachePath))?.sessions ?? [], Date.now()), stale: true };
     }
     // FIRST PAINT (spec §5.4.4). The `pools` frame is emitted ON CHANGE from
     // the watcher tick, so a client connecting into a quiet fleet would
@@ -1518,13 +1523,13 @@ export async function buildServer(deps: Deps, bus = new Bus(), watcher?: FleetWa
       readObservedEpochFromRegistry(deps.io, deps.cfg, PROJECT_POOLS_REQUEST_BUDGET_MS),
     ]);
     return {
-      sessions: consoleListed(await assembleFleet(deps.io, deps.cfg, deps.tmux, liveStateReaderOver(deps.io), fleetNow(), {
+      sessions: await assembleFleet(deps.io, deps.cfg, deps.tmux, liveStateReaderOver(deps.io), fleetNow(), {
         pendingDialogs: watcher?.currentPending(), statuslines: watcher?.currentStatuslines(),
         taskProgress: watcher?.currentTaskProgress(), prStates: watcher?.currentPrStates(),
         hookStates: watcher?.currentHookStates(), records: reg.records, coord: deps.coord,
         usageReadings: watcher?.currentUsage(), headBranches: watcher?.currentHeadBranches(), landings: watcher?.currentLandings(), providerRetries: watcher?.currentProviderRetries(),
         generationHeadroom: watcher?.currentGenerationHeadroom(),
-      })),
+      }),
       pools: poolsWire(
         poolsRead,
         poolsEnforcement(deps.fleetState?.ccdVerbs ?? null),

@@ -122,6 +122,7 @@ describe('assembleFleet: the bound and pending bodies read overlord; a coordinat
   it('a coordinator row is the same row with a designation as without one', async () => {
     const h = fleetHome();
     const without = rowOf(await assemble(h, mkCoord(h)), COORD);
+    expect(without.role).toBe('coordinator');
     const h2 = fleetHome();
     const coord = mkCoord(h2);
     designation(coord, { bound: BOUND, pastIds: [PAST] });
