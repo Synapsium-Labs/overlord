@@ -37,7 +37,7 @@ import {
 import { compareClaudeVersions } from '../../../shared/claudeVersion';
 import { api } from '../lib/api';
 import { usePoll } from '../lib/usePoll';
-import { isRecord } from '../lib/wire';
+import { isCount, isRecord } from '../lib/wire';
 import { ResultLine, SETTINGS_AMBER_NOTE, UNCONFIRMED_TEXT, useResultLine } from './settingsText';
 import type { TestboxBand } from './TestBoxSection';
 import { testboxFailure } from './testboxFailure';
@@ -103,6 +103,9 @@ export const TESTBOX_BUILDS_TEXT = {
   sending: 'Sending',
   /** The queue sends only a build a session runs (slug capture-queue-sends-run-builds-only), so the words say when. */
   queuedAgain: 'Queued again: the test box gets it on the next pass while a session runs this build.',
+  /** A build whose own-lists capture the lane gave up on (`shared/ownListsLane.ts#ownListsGivenUp`): the test box gave no answer to
+   *  `n` tries. Capture again is the operator's reset of it. */
+  ownListsGivenUp: (n: number) => `ccrc stopped asking the test box for the Overlord's own lists of this build after ${n} ${n === 1 ? 'try' : 'tries'} with no answer. Capture again asks again.`,
   unread: 'The build list could not be read.',
   empty: 'No build is recorded yet.',
   older: (n: number) => `Show ${n} older trusted ${n === 1 ? 'build' : 'builds'}`,
@@ -123,6 +126,21 @@ export function buildVerdict(r: ClaudeBuildRecord, said: BuildCaptureNotSent | n
   if (r.notSent !== null) return { text: r.notSent === said ? T.notSentSaid : T.notSent[r.notSent], amber: true };
   return { text: r.attempts === 0 ? T.queued : T.queuedSent(r.attempts), amber: false };
 }
+
+/** The builds whose own-lists capture is given up, each with its fault count, from the builds answer's `ownLists` field (Overlord
+ *  own lists: `shared/ownListsLane.ts#OwnListsView`). A guarded read: an answer with no such field (an older server), one that is
+ *  not a list, and an entry that is not `{build, givenUp: true, faults}` add nothing, so an older server shows nothing new. */
+export function readOwnListsGivenUp(raw: unknown): ReadonlyMap<string, number> {
+  const out = new Map<string, number>();
+  if (!Array.isArray(raw)) return out;
+  for (const v of raw as unknown[]) {
+    if (isRecord(v) && typeof v.build === 'string' && v.givenUp === true && isCount(v.faults)) out.set(v.build, v.faults);
+  }
+  return out;
+}
+
+/** The same read off a whole builds answer (the poll's raw body, or the answer of Capture again). */
+const givenUpOf = (body: unknown): ReadonlyMap<string, number> => readOwnListsGivenUp(isRecord(body) ? body.ownLists : undefined);
 
 /** The builds the card shows at a glance (every untrusted one and the newest trusted one), and the older trusted ones it
  *  folds, each in the list's own order. */
@@ -145,6 +163,7 @@ export function TestBoxBuilds({ band, versions, onLoginRefusal }: {
 }): ReactNode {
   const now = useNow(30_000);
   const [builds, setBuilds] = useState<readonly ClaudeBuildRecord[] | null>(null);
+  const [givenUp, setGivenUp] = useState<ReadonlyMap<string, number>>(new Map());
   const [failed, setFailed] = useState(false);
   const [sending, setSending] = useState<string | null>(null);
   const line = useResultLine();
@@ -155,6 +174,7 @@ export function TestBoxBuilds({ band, versions, onLoginRefusal }: {
       const read = outcome.ok && isRecord(outcome.raw) ? readClaudeBuildRecords(outcome.raw.claudeBuilds) : null;
       if (read === null) { setFailed(true); return; }
       setBuilds(read);
+      setGivenUp(givenUpOf(outcome.ok ? outcome.raw : undefined));
       setFailed(false);
     },
   });
@@ -181,6 +201,7 @@ export function TestBoxBuilds({ band, versions, onLoginRefusal }: {
           if (read === null) { line.say(UNCONFIRMED_TEXT); reload(); return; }
           supersede();
           setBuilds(read);
+          setGivenUp(givenUpOf(answer));
           setFailed(false);
           line.say(T.queuedAgain);
         },
@@ -191,6 +212,7 @@ export function TestBoxBuilds({ band, versions, onLoginRefusal }: {
 
   const row = (r: ClaudeBuildRecord): ReactNode => {
     const v = buildVerdict(r, blocked);
+    const ownFaults = givenUp.get(r.build);
     return (
       <li key={r.build} className="testbox-build" data-build={r.build} data-capture={r.capture}>
         <p className="testbox-build-head">
@@ -205,7 +227,8 @@ export function TestBoxBuilds({ band, versions, onLoginRefusal }: {
             <pre className="testbox-build-log">{r.output === null || r.output === '' ? T.noOutput : r.output}</pre>
           </details>
         )}
-        {r.capture === 'fail' && (
+        {ownFaults !== undefined && <p className={SETTINGS_AMBER_NOTE} data-testbox="own-lists-given-up">{T.ownListsGivenUp(ownFaults)}</p>}
+        {(r.capture === 'fail' || ownFaults !== undefined) && (
           <Button variant="ghost" size={band === 'phone' ? 'full' : 'fit'} className="testbox-build-again" disabled={sending !== null}
             onClick={() => again(r.build)} data-testbox="capture-again">
             {sending === r.build ? T.sending : T.again}
