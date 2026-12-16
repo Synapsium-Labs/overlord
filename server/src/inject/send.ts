@@ -42,8 +42,11 @@ export type SendResult =
         // reader in this file — `draftOf` and `continuationRows` alike, then
         // both anchored on the same last-`❯` scan — answered "empty box" for a
         // box holding 2.8 KB of the operator's text. They are anchored on
-        // `boxSpanOf` now, which answers null (the box reads absent) on a
-        // capture whose last glyph row has no plain rule above it. It is not `draft-present` (we
+        // `boxSpanOf` now, which answers null (the box reads absent) when the
+        // capture's last glyph row has no plain or titled top rule directly
+        // above it, when the first first-column rule below it is a labelled
+        // one, or when another first-column rule follows the closing one.
+        // It is not `draft-present` (we
         // cannot read the draft), not `verify-failed` (on the guard arm nothing
         // was typed), and emphatically not success.
         //
@@ -305,9 +308,26 @@ const PLAIN_RULE_ROW = /^─{8,}$/;
 const plainRule = (line: string): boolean => PLAIN_RULE_ROW.test(boxRowText(line).trimEnd());
 
 /**
+ * A TITLED TOP (D-9844): the box's top border when Claude Code titles it at its right end (ultracode, for one): a run of eight or
+ * more `─`, a space, the title, a space and ONE closing `─` (`────…──── ultracode ─`), the glyph directly under it. The
+ * status line reads the same border every tick (`pane/statusline.ts#TITLED_RULE_RE`, the shape of a real fleet capture,
+ * 2.1.280), and main types into such a box.
+ *
+ * NARROWER THAN `TITLED_RULE_RE` (`/^─{2,} (.+?) ─+$/`) ON PURPOSE. That pattern also reads the recorded 2.1.348 count rule of
+ * a box over its cap (`─── ↑ N more ─────…`, a short leading run and a long closing run) as a title, and this file must
+ * refuse that one: its glyph row is a past turn above a tall box. So the leading run here is eight or more and the closing
+ * run is exactly one. The bottom border is never titled in any capture or source reading on record, so the close
+ * (`boxSpanOf` step 4) stays a plain rule.
+ */
+const TITLED_TOP_ROW = /^─{8,} \S.*? ─$/;
+const titledTop = (line: string): boolean => TITLED_TOP_ROW.test(boxRowText(line).trimEnd());
+
+/**
  * Where the input box is in one capture: its marker row (the row the glyph is on), the rule that closes it (`close`, or
- * `null` when the capture shows none), and whether the box was found by its top rule (`anchored`). `null` from
- * `boxSpanOf` means the capture does not show the box in the recorded grammar.
+ * `null` when the capture shows none), and whether a top rule anchored the span (`anchored`: step 3 found a plain or titled
+ * rule above the marker, step 2's rule-less reading did not). Nothing in production reads `anchored` today: it records which
+ * reading answered, for the stash check's argument (`boxSpanOf`) and the tests. `null` from `boxSpanOf` means the capture
+ * does not show the box in the recorded grammar.
  */
 interface BoxSpan { marker: number; close: number | null; anchored: boolean }
 
@@ -317,14 +337,14 @@ interface BoxSpan { marker: number; close: number | null; anchored: boolean }
  * Wave 257 (#3482), replacing wave 185's last-glyph-row scan guarded by a labelled rule below it.
  *
  * THE RULE. The marker row is the LAST row that starts with the prompt glyph (past user turns above the box start with it
- * too). It is the box's own only when the row directly above it is a PLAIN rule at the first column (`anchored`), the
- * box's first-column rule below it is a plain one (`close`), and no first-column rule follows that close:
+ * too). It is the box's own only when the row directly above it is a PLAIN rule at the first column or a TITLED top
+ * (`anchored`), the box's first-column rule below it is a plain one (`close`), and no first-column rule follows that close:
  *  1. no glyph row: `null`;
  *  2. a capture with no first-column rule row at all keeps main's reading of such a pane, whole: `close` is the first row
  *     below the marker that `isRuleRow` reads as a rule (any indent, eight or more rule characters and spaces), or
  *     `null`, and `anchored` is false. A hand-made pane, and any pane whose box is drawn between indented rules, is read
  *     as it always was (D-9841);
- *  3. otherwise the row above the marker must be a plain first-column rule, or `null`;
+ *  3. otherwise the row above the marker must be a plain first-column rule or a titled top (`titledTop`), or `null`;
  *  4. `close` is the first first-column rule row below the marker. It must be a plain rule, or `null`: a box taller than
  *     its row cap draws a labelled top (`─── ↑ N more ───`) and no glyph on its first row in view, so a labelled rule
  *     below the glyph row means the glyph row is a past turn (wave 185's guard, kept). With none below, `close` is `null`;
@@ -344,8 +364,9 @@ interface BoxSpan { marker: number; close: number | null; anchored: boolean }
  * rule's width is not used: the box corpus records rules shorter than the pane. THE TALL GRAMMAR OF 2.1.332 IS NOT ON
  * RECORD; this is the 2.1.348 shape and nothing else is claimed.
  *
- * `stashHeld` keeps its own read of the marker row and is not asked here: on an anchored span the two agree, and off one
- * a joined read could press C-s over a held stash (`send-tall-box-anchor.test.ts`, the rule-less held stash).
+ * `stashHeld` keeps its own read of the marker row and is not asked here: on a span anchored by a plain top the two agree,
+ * and off one a joined read could press C-s over a held stash (`send-tall-box-anchor.test.ts`, the rule-less held stash).
+ * Under a titled top `stashHeld` answers "not held", as on main (its rule row is plain only).
  */
 function boxSpanOf(lines: readonly string[]): BoxSpan | null {
   let marker = -1;
@@ -355,7 +376,7 @@ function boxSpanOf(lines: readonly string[]): BoxSpan | null {
     for (let i = marker + 1; i < lines.length; i++) if (isRuleRow(boxRowText(lines[i]!))) return { marker, close: i, anchored: false };
     return { marker, close: null, anchored: false };
   }
-  if (marker === 0 || !plainRule(lines[marker - 1]!)) return null;
+  if (marker === 0 || !(plainRule(lines[marker - 1]!) || titledTop(lines[marker - 1]!))) return null;
   let close: number | null = null;
   for (let i = marker + 1; i < lines.length; i++) {
     if (!firstColumnRule(lines[i]!)) continue;

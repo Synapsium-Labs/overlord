@@ -48,8 +48,9 @@ const GLYPH_EXPORT = 'startsWithPromptGlyph';
  *  - `code point`: the number 0x276f (any case, leading zeros) or 10095, as a char-code test spells it;
  *  - `aliased import`: the export imported under another name (`as`);
  *  - `used as a value`: the export's name anywhere but its import and the callee of a call (`.some(<name>)`, a copy).
- * Pure: it reads text only. It finds the shapes above and no others: a glyph assembled at run time, a string compare
- * against a variable, or the export reached through a namespace import and passed as a value are not named.
+ * Pure: it reads text only. It finds the shapes above and no others: a glyph assembled at run time, or a string compare
+ * against a variable, is not named. The function reached through a namespace import (`ns.startsWithPromptGlyph`) and used
+ * as a value is named, as any use of its name that is not the callee of a call.
  */
 function glyphLeaks(code: string): string[] {
   const leaks: string[] = [];

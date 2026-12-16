@@ -102,7 +102,7 @@ describe('wave 257, the residuals wave 185 left open: a box with no plain first-
   // build is recorded drawing, which the labelled-rule guard does not see. Follows `cap-over` with its count rule drawn
   // plain. MAIN pressed ['Enter', 'Enter'] and answered `enter-ignored`: the rows from the past turn to the top rule read
   // as a closed box holding our own text.
-  it('(a) prefix: a past nudge, one blank row, a plain top over the person\'s rows: no key, box-unreadable', async () => {
+  it('(a) prefix: a past nudge, only blank rows, a plain top over the person\'s rows: no key, box-unreadable', async () => {
     const r = await lane(tallPane([...turnRows(NUDGE), ''], PLAIN_TOP), NUDGE, LANE);
     expect(r.keys).toEqual([]);
     expect(r.res).toMatchObject({ ok: false, error: 'box-unreadable' });
@@ -116,7 +116,7 @@ describe('wave 257, the residuals wave 185 left open: a box with no plain first-
     expect(r.res).toMatchObject({ ok: false, error: 'box-unreadable' });
   });
 
-  // (c) The residue clear: a past paste-chip turn, one blank row, an INDENTED top over a 20-row draft. Follows `cap-over`
+  // (c) The residue clear: a past paste-chip turn, only blank rows, an INDENTED top over a 20-row draft. Follows `cap-over`
   // with the top indented. MAIN pressed C-u 24 times and answered `draft-clear-failed`.
   it('(c) a past chip turn above an indented top: no C-u, box-unreadable', async () => {
     const top = `  ${'─'.repeat(40)} ↑ 156 more ${'─'.repeat(40)}`;
@@ -329,6 +329,33 @@ describe('wave 257, green controls: green on main, and after the rule', () => {
 
   it('a pane with no rule at all reads as it did: the glyph row is the draft', () => {
     expect(draftOfMeasured('❯ hello\n')).toEqual({ box: 'present', draft: 'hello' });
+  });
+
+  // The TITLED TOP (final whole-branch review): in some modes (ultracode) Claude Code titles the box's top border at its right
+  // end, `────…──── ultracode ─`, with the glyph directly under it (`statusline.ts#TITLED_RULE_RE`, a real capture's shape).
+  // Main reads such a box and types into it; a span that refused it would answer box-unreadable to every send to that session.
+  const TITLED_TOP = `\x1b[38;5;244m${'─'.repeat(108)} ultracode ─\x1b[39m`;
+  const titledPane = (marker: string) => ['\x1b[38;5;231m⏺\x1b[39m ok', '', TITLED_TOP, marker, PLAIN_RULE, '  statusline row'].join('\n') + '\n';
+
+  it('a titled top over an empty box reads present and empty, and takes a send with one Enter', async () => {
+    const empty = titledPane('\x1b[39m❯ ');
+    expect(draftOfMeasured(empty)).toEqual({ box: 'present', draft: '' });
+    const text = 'hello there';
+    const { tmux, calls } = phased(empty, titledPane(`\x1b[39m❯ ${text}`), empty);
+    const res = await sendPrompt({ tmux, queue: new KeyedQueue(), sleep: noSleep }, 'x', text);
+    expect(res).toEqual({ ok: true });
+    expect(pressed(calls)).toEqual(['Enter']);
+  });
+
+  it('a titled top over a box holding a draft reads the draft', () => {
+    expect(draftOfMeasured(titledPane('\x1b[39m❯ half typed note'))).toEqual({ box: 'present', draft: 'half typed note' });
+  });
+
+  it('the recorded count rule directly above a glyph row is not a title: it reads absent and the lane presses nothing', async () => {
+    const pane = ['\x1b[38;5;231m⏺\x1b[39m ok', '', recordedTall(5), '❯ a past turn', PLAIN_RULE, '  statusline row'].join('\n') + '\n';
+    expect(draftOfMeasured(pane)).toEqual({ box: 'absent' });
+    const r = await lane(pane, NUDGE, LANE);
+    expect(r.keys).toEqual([]);
   });
 
   // Pins the rule-less capture's CLOSING ROW (D-9841). No row starts at the first column with a rule, so the capture keeps
