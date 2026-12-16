@@ -42,14 +42,14 @@ reader (the Runs & claims join, a later screen) is not limited by it.
 
 ## 4. Mutants and the cases that killed them
 
-Server (`WORK_MAP_SET`, run by `mutation-floors -t workMap`, every one killed):
+Server (`WORK_MAP_SET`, run by `mutation-floors -t workMap`, every one killed; the kills as review 6125 measured them on the tip):
 
 | id | change | killed by |
 |---|---|---|
-| RH-1 | the history pass removed | H1 "lists every work run that held it, oldest first" |
-| RH-2 | `canonical(...)` dropped from the key | H4 "a folded auto ticket's run is listed" |
-| RH-3 | sort removed | H1 |
-| RH-4 | sort reversed | H1 |
+| RH-1 | the history pass removed | H1 "lists every work run that held it, oldest first", H2, H3, H4, H4b, H5, H7 |
+| RH-2 | `canonical(...)` dropped from the key | H4 "a folded auto ticket's run is listed", H4b |
+| RH-3 | sort removed | H1, H2, H3, H4b |
+| RH-4 | sort reversed | H1, H2, H3, H4b |
 | RH-5 | close facts fixed at null | H7 "a run's close facts ride its entry" |
 | RH-6 | the pass reads `input.runs` (review runs admitted) | H5 "only this programme's work runs ..." |
 
@@ -106,7 +106,7 @@ What the two pictures read (one phone, one desk) show:
 ## 7. Departures
 
 - `D-9823`: the plan named the coordinator's mutation tool for the console mutants. It runs Python modules, not
-  TypeScript, so the nine console mutants were applied and reverted by hand, each run through the fleet runner, the file
+  TypeScript, so the twelve console mutants (M1 to M12; M13 to M15b of section 9 too) were applied and reverted by hand, each run through the fleet runner, the file
   compared byte for byte with a clean copy after each revert.
 - `D-9824`: the plan said both `plan show` pin items gain an empty history. The pinned test's own worker
   run holds `t1`, so `t1` lists that run and `f1` is empty, derived from the fixture.
@@ -125,3 +125,35 @@ What the two pictures read (one phone, one desk) show:
 A bound on a list belongs in the one reader that draws it, with the full list on the wire: the console can show twelve while
 every other reader still sees all of them. And a plan's claim about where a link is drawn is worth one grep before it is
 written down (section 5).
+
+## 9. Review 6125, fix round 1
+
+- **F1, an abandoned run's tone (D-9832).** An abandoned run's pill read "closed by you" but drew in the danger tone, while
+  the Runs & claims tab drew the same run neutral. Now one predicate, `runWords.ts#endedBySomeone` (a closed run someone
+  ended, `closeWords(run) !== null`), decides both: `runsTable.ts#stateOf` asks it in its two places, and `workTree.ts`'s one
+  tone-key helper answers `closed` (neutral in `STATE_TONE`) for it, ahead of stuck and the run's state, on the history pill
+  and on the frame-held fact (`runFactsOf`), so a row never shows one run in two tones. The pill's state is read only for its
+  tone (`WorkMapTab.tsx`'s `data-tone`); no filter reads it. Red first: P7, changed to pin `state: 'closed'`, and the new P7b
+  "an abandoned run the runs frame holds takes the same neutral tone, in its fact and on the pill" failed on the old code
+  (`Tests 2 failed | 40 passed (42)`, each `- "state": "closed"` against `+ "state": "failed"`); green after, with
+  `runs-table`, `work-map-tab` and `runs-claims-tab` (4 files, 214 passed), and the console typecheck clean. Mutants, by hand,
+  each reverted:
+
+  | # | change | killed by |
+  |---|---|---|
+  | M13 | the history pill's tone key back to the run's state | P7 |
+  | M14 | the ended arm dropped from `runFactsOf` | P7b |
+  | M15 | `endedBySomeone` always false | P7, P7b, and runs-table's "draws a closed run with its close word, ..." |
+  | M15b | only the live-row place of `stateOf` stops asking it | runs-table's "reads a stuck run as stuck in danger, ...", which gained one assertion for it (a live abandoned row reads "closed by you" in the neutral tone); before that assertion this mutant survived, a gap older than this wave |
+
+- **F2, the dash's title.** `NO_TICKET_TITLE.none` now reads "No ticket in the plan read lists this run.", true on the
+  history join and on an older server's join, which knows only a ticket's current and last failed run. The holder of the
+  file's claim agreed to the one line in writing; the cases read the title through the constant.
+- **F3, the one-reader guard has teeth.** `server/test/single-definition/ledgers-console.test.ts` gains "the Work map's run
+  history is read through workTree.ts's runHistoryOf alone (Task 6r, review F3)" and a control beside its pattern: the files
+  that read `runHistory` (a property access, an indexed read or a destructure, comments excluded) are `workTree.ts` alone,
+  the server's writer and the type's file excepted. Measured: a planted second reader in `runsTable.ts` turned it red
+  (`expected [ Array(2) ] to deeply equal [ 'pwa/src/ledgers/workTree.ts' ]`, the planted file listed); reverted, green
+  (8 passed).
+- **F4, this note.** The server table above now lists the kills review 6125 measured, and D-9823 counts the twelve console
+  mutants of section 4.

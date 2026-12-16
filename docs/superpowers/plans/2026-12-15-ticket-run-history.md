@@ -223,7 +223,8 @@ both columns (`RUN_ROW_COLUMNS`), and the test builder leaves them absent, read 
     failed; the pills are 3, 5, then 20 drawn as today's current-run pill (the frame's facts, or the item's wave and null
     word and state). With 13 history runs and the current run missing, 11 history pills, then run 20; `earlierRuns` 2.
   - **P7** "an abandoned run is not drawn as failed": a history run, state `failed`, `closedBy: 'operator'`,
-    `closeDetail: null`, not in the runs map, draws word `closed by you`, state `failed`.
+    `closeDetail: null`, not in the runs map, draws word `closed by you`, state `closed` (the runs rows' neutral tone; this
+    read `failed` before review 6125, D-9832). **P7b**: the same run held by the runs frame takes the same fact and pill.
   - **P8** "a state this build does not know reads unknown, as the runs frame's rows do": state `'later-state'` (cast)
     draws word `unknown`, state `unknown`.
   - In `pwa/test/runs-table.test.ts`, **R1** "every run in a ticket's history joins that ticket": an item `T-4` with
@@ -307,7 +308,7 @@ both columns (`RUN_ROW_COLUMNS`), and the test builder leaves them absent, read 
 
 ## Deviations found
 
-The coordinator issued these five numbers (call 5841) for the departures the task note
+The coordinator issued the first five numbers (call 5841) and D-9832 (call 5857) for the departures the task note
 `docs/superpowers/programs/desktop-polish/6r-ticket-run-history.md` gives in full. They are defined here because
 `deviation-refs.test.ts` counts the definitions in this directory's plans only.
 
@@ -323,3 +324,8 @@ The coordinator issued these five numbers (call 5841) for the departures the tas
   test's fixture before that file was run red; the green run against the derived values is the proof.
 - **D-9826 (2026-12-16)** — `runs-claims-words-held-file` (wave 251): `pwa/src/ledgers/runsClaimsWords.ts` was held by
   another wave's claim. Its holder agreed in writing to the two-line edit, the only change made to it.
+- **D-9832 (2026-12-16)** — `abandoned-pill-neutral-tone` (wave 251, review 6125 fix round 1): an abandoned run's pill
+  takes the runs rows' neutral tone; P7 corrected. P7 as first written pinned the tone key `failed` (the danger tone),
+  against Review focus 3 ("in the tones the runs frame's rows use") and P7's own title. The word stays "closed by you"; the
+  tone key is `closed`, from one predicate shared with the runs rows (`runWords.ts#endedBySomeone`), on both the history pill
+  and the frame-held fact, so one row never shows the same run in two tones.
