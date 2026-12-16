@@ -98,9 +98,29 @@ export function statusRowOf(plainRows: readonly string[]): number | 'refused' {
   return at;
 }
 
+/** THE PATH TAIL (review 4448's N2, desktop polish wave 267): the component after the slash of a cut-short head, as a
+ *  pattern source, repeated. It is a FIXED class, built from `\uXXXX` members (four hex digits each, so a member that is a
+ *  bracket, a backslash, a caret or a hyphen cannot corrupt it) and asked of no engine (review 4161's A4): an ASCII word
+ *  character, `.` or `-`, or any code point above U+007F except
+ *  - the non-ASCII white space (U+0085, U+00A0, U+1680, U+2000 to U+200A, U+2028, U+2029, U+202F, U+205F, U+3000, U+FEFF);
+ *  - the non-ASCII members of the join decoration list, read from `FRAMES_JOIN_DECORATION` and never copied here;
+ *  - U+2500 to U+259F, the rules and box drawing;
+ *  - the two guillemets the tokens are drawn with (U+2039, U+203A).
+ *  So a letter of any script, a code point no table assigns yet included, is a component, and a rule row, a border or a
+ *  token never is. The class has no `u` flag, so every member must lie in the BMP: an astral member would exclude one
+ *  surrogate half and not the code point (a case asserts that of every join decoration member). A component that starts
+ *  with `@`, `+` or `$` is not read (a stated residual). */
+const NON_ASCII_JOIN_MEMBERS = FRAMES_JOIN_DECORATION.filter((c) => c.codePointAt(0)! > 0x7f)
+  .map((c) => `\\u${c.codePointAt(0)!.toString(16).padStart(4, '0')}`).join('');
+const PATH_TAIL = String.raw`(?:[\w.-]|[^\u0000-\u007f\u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff\u2500-\u259f\u2039\u203a`
+  + NON_ASCII_JOIN_MEMBERS + String.raw`])*`;
+
 /** RULE 4: a path-like run, whole or cut short (the owner's condition 2). It is two or more components around `/`, a
- *  leading `/` before two components, or an ellipsis or a home mark followed by `/`. */
-export const PATH_LIKE = /(?:[\w.-]+\/){2,}|(?:\/[\w.-]+){2,}|(?:…|\.\.\.|~)\//;
+ *  leading `/` before two components, or an ellipsis or a home mark followed by `/` and the component after it, if any
+ *  (`PATH_TAIL`). The tail only lengthens a match from a start that already matched, so every reader that asks whether
+ *  a row matches answers as before; the one reader that asks where a match ENDS, the straddle, now sees a cut-short head
+ *  reach across a break into the next row's first component. No `u` flag. */
+export const PATH_LIKE = new RegExp(String.raw`(?:[\w.-]+\/){2,}|(?:\/[\w.-]+){2,}|(?:…|\.\.\.|~)\/` + PATH_TAIL);
 
 /** RULE 5: a model's name, as a word, case-insensitive (the stand-in's own model name included). The classes are
  *  `shared/models.ts`'s `CLASSES`, never a second list of them. */
@@ -584,9 +604,10 @@ function replaced(plainRow: string, token: string): string | null {
 
 /** RULE 9's private shapes, on rows not ours, after reduction: an absolute path under a home or a mount, a home-relative
  *  path, an email, an IPv4 address other than loopback, a dotted host name with a public suffix, and a run of 32 or more
- *  hex characters (an id or a token). */
+ *  hex characters (an id or a token). The home-head shape takes the component after `/home/` (`PATH_TAIL`, as `PATH_LIKE`
+ *  does after its cut-short heads), so the straddle sees it cross a break; whether a row matches is as before. */
 export const PRIVATE_SHAPES: readonly RegExp[] = Object.freeze([
-  /\/(?:home|Users|root|mnt)(?:\/|\b)/, /~\//, /[\w.+-]+@[\w-]+\.[\w.-]+/,
+  new RegExp(String.raw`\/(?:home|Users|root|mnt)(?:\/` + PATH_TAIL + String.raw`|\b)`), /~\//, /[\w.+-]+@[\w-]+\.[\w.-]+/,
   /\b(?!127\.0\.0\.1\b)(?:\d{1,3}\.){3}\d{1,3}\b/,
   /\b[a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:com|net|org|io|dev|ai|app|cloud|ts\.net|duckdns\.org)\b/i,
   /[0-9a-f]{32,}/i,
@@ -708,6 +729,15 @@ export const credentialShaped = (text: string): boolean => CREDENTIAL_RES.some((
  *  the task note's section 12). The form that mirrored both of the edge arm's tests on cards, form (a), refused 14.2% of
  *  the prose frames `main` keeps in all, the first push's refusals and its head-and-tail test included; the blanket test's
  *  own price was not measured alone (review 4448's W6).
+ *
+ *  THE PATH TAIL (review 4448's N2, wave 267): `PATH_LIKE`'s cut-short alternative and the home-head private shape end
+ *  with the component after their slash (`PATH_TAIL`), so a head ending a card row at its border (`~/`, `…/`, `.../`,
+ *  `/home/`) is read into the next row's first component. A match from a start that already matches only gets longer, so
+ *  every reader that asks yes or no (rule 4 and rule 7's leak test per row, rule 9 over the joined rows not ours, the
+ *  reduced-row chains) answers as before, and only this reader moves. It moves in one more shape: the edge arm's
+ *  full-width rule is skipped when the next row is ours, so a replaced row ending in `~/` at the edge over a row of ours is
+ *  now refused. The tail is a fixed class that asks no engine; a component that starts with `@`, `+` or `$` is not read
+ *  (a stated residual).
  *
  *  The engine's preferred match at each start is read, which for these shapes (greedy, their alternatives with distinct
  *  heads) is the longest. It runs inside the reducer, before the box checks its own result, so a frame that check would

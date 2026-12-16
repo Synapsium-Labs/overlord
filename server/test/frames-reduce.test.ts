@@ -12,7 +12,7 @@ import { framesScan } from '../../shared/framesScan.mjs';
 import { FRAMES_NUDGE_TEXT, FRAMES_RECIPE_VERSION, framesOurs } from '../../shared/framesCapture.js';
 import { FRAMES_PARTS, frameSize, FRAMES_VERSION_SHAPE } from '../../shared/framesResult.js';
 import {
-  FRAMES_DECORATION, FRAMES_JOIN_DECORATION, FRAMES_MARK_RANGES, FRAMES_REPLACED, FRAMES_STATUS_TEXT, FRAMES_ONE_CELL_RANGES, FRAMES_WIDE_KEPT, PATH_LIKE, checkReducedFrame, credentialShaped, frameCellWidth, isRuleRow, reduceFrame,
+  FRAMES_DECORATION, FRAMES_JOIN_DECORATION, FRAMES_MARK_RANGES, FRAMES_REPLACED, FRAMES_STATUS_TEXT, FRAMES_ONE_CELL_RANGES, FRAMES_WIDE_KEPT, PATH_LIKE, PRIVATE_SHAPES, checkReducedFrame, credentialShaped, frameCellWidth, isRuleRow, reduceFrame,
   reducerFingerprint, rowIsOurs, runsToTheEdge, statusRowOf, type FramesScan,
 } from '../../shared/framesReduce.js';
 
@@ -1105,6 +1105,86 @@ describe('the replaced row\'s straddle reads the chain as drawn: a shape over th
       expect(reduceFrame(at(edge(`opus 4 ${CANARY.slice(0, 6)}`), tail), W, [], [], COMMITTED)).toEqual(NAME);
     });
   }
+});
+
+describe('the straddle reads a lone path component after a cut-short head (review 4448, N2; desktop polish wave 267)', () => {
+  const SHAPE = { kind: 'refused', refusal: 'private-shape' };
+  // `main`'s two literals, copied: the lengthened patterns answer yes or no as these do.
+  const MAIN_PATH_LIKE = /(?:[\w.-]+\/){2,}|(?:\/[\w.-]+){2,}|(?:…|\.\.\.|~)\//;
+  const MAIN_HOME = /\/(?:home|Users|root|mnt)(?:\/|\b)/;
+  const KAWI_U = String.fromCodePoint(0x11f04);
+  const UNASSIGNED = String.fromCodePoint(0x0378);
+  for (const cols of [40, 80]) {
+    const W = { cols, rows: 6 };
+    const at = (...rows: string[]): string => raw(...rows, '─'.repeat(cols), STATUS);
+    const edge = (head: string): string => `${'x'.repeat(cols - Array.from(head).length - 1)} ${head}`;
+    const inner = Math.min(cols, 60) - 4;
+    // The F6 case's card row: full, the content runs to the border; not full, it stops short of it.
+    const cardRow = (c: string, full: boolean): string => `│ ${full ? c.padStart(inner) : c.padEnd(inner)} │`;
+    const heavyRow = (c: string, full: boolean): string => `┃ ${full ? c.padStart(inner) : c.padEnd(inner)} ┃`;
+    const KEPT = { kind: 'reduced' };
+    // Each: [what it is, the frame]. A card row whose head ends at its border, over a row opening with the path's first component.
+    const REFUSED: readonly (readonly [string, string])[] = [
+      ['~/ over annlee', at(cardRow('xxxxxxxxx see opus 4 ~/', true), cardRow('annlee rest', false))],
+      ['…/ over annlee', at(cardRow('xxxxxxxxx see opus 4 …/', true), cardRow('annlee rest', false))],
+      ['.../ over annlee', at(cardRow('xxxxxxxxx see opus 4 .../', true), cardRow('annlee rest', false))],
+      ['/home/ over a Latin letter with a caron', at(cardRow('opus 4 /home/', true), cardRow('Žofie rest', false))],
+      ['/home/ over a Kawi letter', at(cardRow('opus 4 /home/', true), cardRow(`${KAWI_U}rest`, false))],
+      ['/home/ over an unassigned code point', at(cardRow('opus 4 /home/', true), cardRow(`${UNASSIGNED}rest`, false))],
+      // The same two drawn with the heavy bar: the break is read with the heavy bar stripped.
+      ['~/ over annlee, heavy bar', at(heavyRow('xxxxxxxxx see opus 4 ~/', true), heavyRow('annlee rest', false))],
+      ['/home/ over a Latin letter with a caron, heavy bar', at(heavyRow('opus 4 /home/', true), heavyRow('Žofie rest', false))],
+    ];
+    for (const [what, f] of REFUSED) {
+      it(`at ${cols} columns, ${what}, refuses private-shape`, () => {
+        expect(reduceFrame(f, W, [], [], NONE)).toEqual(SHAPE);
+      });
+    }
+    it(`at ${cols} columns, a replaced row at the edge ending in a home mark, over a row of ours that opens with a component, refuses (the edge arm skips the full-width rule when the next row is ours)`, () => {
+      expect(reduceFrame(at(edge('Sonnet 4 hello ~/'), 'annlee here'), W, ['annlee here'], [], NONE)).toEqual(SHAPE);
+    });
+    it(`at ${cols} columns, kept as on main: a card row short of its border, a full bare row over the lower rule, a non-home head, an '@' component, a guillemet and a non-ASCII space`, () => {
+      for (const head of ['xxxxxxxxx see opus 4 ~/', 'xxxxxxxxx see opus 4 …/', 'xxxxxxxxx see opus 4 .../', 'opus 4 /home/']) {
+        expect(reduceFrame(at(cardRow(head, false), cardRow('annlee rest', false)), W, [], [], NONE)).toMatchObject(KEPT);
+      }
+      expect(reduceFrame(at(edge('see …/')), W, [], [], NONE)).toMatchObject(KEPT);
+      expect(reduceFrame(at(cardRow('opus 4 /work/', true), cardRow('Žofie rest', false)), W, [], [], NONE)).toMatchObject(KEPT);
+      // A residual, pinned as kept: a component that starts with `@` is not read.
+      expect(reduceFrame(at(cardRow('xxxxxxxxx see opus 4 ~/', true), cardRow('@annlee rest', false)), W, [], [], NONE)).toMatchObject(KEPT);
+      expect(reduceFrame(at(cardRow('xxxxxxxxx see opus 4 ~/', true), cardRow('‹model› rest', false)), W, [], [], NONE)).toMatchObject(KEPT);
+      expect(reduceFrame(at(cardRow('xxxxxxxxx see opus 4 ~/', true), cardRow('\u3000annlee rest', false)), W, [], [], NONE)).toMatchObject(KEPT);
+    });
+  }
+  it('the tail stops at each excluded group', () => {
+    const members = ['❯', '⏺', '●', '⎿', '\u00a0', '‹', '›', '\u3000', '\u2028', '\ufeff', '─', '│', '┃'];
+    for (const c of members) {
+      expect(PATH_LIKE.exec(`see ~/${c}rest`)![0], `PATH_LIKE after ${c.codePointAt(0)!.toString(16)}`).toBe('~/');
+      expect(PRIVATE_SHAPES[0]!.exec(`see /home/${c}rest`)![0], `home shape after ${c.codePointAt(0)!.toString(16)}`).toBe('/home/');
+    }
+  });
+  it('every join decoration member lies in the BMP', () => {
+    for (const m of FRAMES_JOIN_DECORATION) for (const cp of Array.from(m)) expect(cp.codePointAt(0)!).toBeLessThanOrEqual(0xffff);
+  });
+  it('the lengthened patterns change no yes or no', () => {
+    const heads = ['~/', '…/', '.../', '/home/'];
+    const rows = [
+      ...heads,
+      ...heads.map((h) => `see ${h}a`), ...heads.map((h) => `see ${h}é`), ...heads.map((h) => `see ${h}${KAWI_U}`), ...heads.map((h) => `see ${h}─`),
+      'see ~/a/b', 'see /home/annlee/x', '/Users/annlee', '/mnt', '/root', '/rootless', 'see /homework',
+      '─'.repeat(30), '│ ' + '─'.repeat(20) + ' │', 'a and/or b, c/d', 'x/y/z', 'a // b', 'http://x.example/a', '...', '…', '~', '/',
+    ];
+    expect(rows.length).toBeGreaterThanOrEqual(20);
+    for (const r of rows) {
+      expect(PATH_LIKE.test(r), `PATH_LIKE ${JSON.stringify(r)}`).toBe(MAIN_PATH_LIKE.test(r));
+      expect(PRIVATE_SHAPES[0]!.test(r), `home ${JSON.stringify(r)}`).toBe(MAIN_HOME.test(r));
+    }
+  });
+  it('the path tail asks no engine', () => {
+    for (const re of [PATH_LIKE, PRIVATE_SHAPES[0]!]) {
+      expect(re.source).not.toContain('\\p{');
+      expect(re.flags).not.toContain('u');
+    }
+  });
 });
 
 describe('the edits that stayed green (review 4217, M3, M4 and M6; review 4225, A4: O3, O4 and O5; the coordinator\'s item 2 for wave 203)', () => {
