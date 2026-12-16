@@ -268,12 +268,15 @@ export function landedAdds(groups: readonly FleetTreeGroup[], awaitingRow: Reado
 }
 
 /** The section's title: what it holds and how many, never a false number (review 4384 T1). `quiet` counts its cards that
- *  hold nothing live; `held`, the cards a hold keeps there although something live is on them. */
-export function noSessionsTitle(quiet: number, held = 0): string {
+ *  hold nothing live; `held`, the cards a hold keeps there although something live is on them. `other`: the section sits
+ *  inside the quiet group of a list led by programmes, where the sessions of the programmes are drawn above it, so a quiet
+ *  project there has "no other sessions" (left-panel-programme-first). */
+export function noSessionsTitle(quiet: number, held = 0, other = false): string {
   const n = (k: number): string => `${k} ${k === 1 ? 'project' : 'projects'}`;
-  if (held === 0) return `${n(quiet)} with no sessions`;
+  const none = other ? 'with no other sessions' : 'with no sessions';
+  if (held === 0) return `${n(quiet)} ${none}`;
   if (quiet === 0) return `${n(held)} in use`;
-  return `${n(quiet)} with no sessions, ${held} in use`;
+  return `${n(quiet)} ${none}, ${held} in use`;
 }
 
 /** The operator's ▾ on a project (rule 4): stored with the current class; a toggle back to the default removes the

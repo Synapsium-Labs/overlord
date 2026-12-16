@@ -28,7 +28,9 @@
 // `needs-only` mode (no fold, no footer, the project in its kicker), and a child never draws as a row of its own: it is
 // in its box's tray while it asks the operator, and nowhere otherwise. Needs you holds the boxes that need the operator,
 // then the rows in no programme that do; Programmes the other boxes; the rest are today's groups over the rows in no
-// programme. Every head counts what its group draws, a box as one. A row's run and its cross-project chip are read
+// programme. Every open programme has a row (left-panel-programme-first, call 5810): a coordinator's second programme and an
+// orphaned one, which have no box, are measured by the panel model (`programmePanel`, run once here) and drawn as their
+// kicker alone, among the boxes in `StatusViewGroup.programmes`' order. Every head counts what its group draws, a box as one. A row's run and its cross-project chip are read
 // through `fleetTree`'s groups, the card the server placed it on, exactly as the project card reads them (D-5527), so
 // the two modes agree on them. Its orphan marker is the same `orphanNote`, given the card's runs too, but asked about
 // `keepers` (the coordinators of the boxes that keep their workers) where the project card passes its live rows. The
@@ -76,10 +78,12 @@ import { ClassChooser } from '../../fleet/ClassChooser';
 import { FleetCards } from '../../fleet/FleetCards';
 import { useFleetChrome } from '../../fleet/FleetChrome';
 import { useFleetFlows } from '../../fleet/FleetFlows';
-import { useFolded } from '../../fleet/foldState';
+import { useFolded, useRollupPrefs } from '../../fleet/foldState';
 import { cardsOf, childRunContext, fleetTree, workingOn, type FleetTreeGroup } from '../../fleet/fleetTree';
 import { orphanNote } from '../../fleet/orphanWords';
-import { ProgrammeBox } from '../../fleet/ProgrammeBox';
+import { BoxKicker, ProgrammeBox } from '../../fleet/ProgrammeBox';
+import { fleetBoxes, programmePanel, type PanelProgramme } from '../../fleet/programmePanel';
+import { openCards } from '../../screens/usePrograms';
 import type { ProgHue } from '../../fleet/programmeBoxes';
 import { boundOpenRun, isRunClosed } from '../../fleet/runWords';
 import { SessionLine } from '../../fleet/SessionLine';
@@ -88,7 +92,8 @@ import { NewProjectDoor } from '../../fleet/NewProjectDoor';
 import { PoolLag, poolLagText } from '../../fleet/poolLag';
 import { openRunAt, openSession } from '../../fleet/openers';
 import {
-  statusGroupLabel, statusView, statusViewTotal, type BoxClock, type StatusBox, type StatusGroupId, type StatusViewGroup,
+  statusGroupLabel, statusView, statusViewTotal, type BoxClock, type StatusBox, type StatusGroupId, type StatusProgramme,
+  type StatusViewGroup,
 } from '../../fleet/statusGroups';
 import { useBoxClock } from '../../fleet/useBoxClock';
 import { ackAll, acksSnapshot, subscribeAcks } from '../../lib/seen';
@@ -219,7 +224,9 @@ function ProjectCards({ selectedId, chooser }: { selectedId: string | null; choo
         sessions={sessions} acks={acks} ackAll={ackAll}
         {...(chooser ? { lead: <ClassChooser rowHeight /> } : {})}
       />
-      <FleetCards selectedId={selectedId} onOpen={openSession} />
+      {/* By repository, on purpose: the programme-led list is Refined's (left-panel-programme-first), and this mode keeps
+          today's cards whatever the fleet holds. */}
+      <FleetCards selectedId={selectedId} onOpen={openSession} lead="projects" />
     </>
   );
 }
@@ -261,8 +268,19 @@ function StatusTable({ selectedId, phoneTab, onTab }: {
   // By id, once per fleet: what `sessions.find` answered, without a scan per row.
   const sessionById = useMemo(() => new Map(sessions.map((s) => [s.id, s] as const)), [sessions]);
   const lookup = useCallback((id: string): FleetSession | null => sessionById.get(id) ?? null, [sessionById]);
-  const groups = useMemo(() => statusView(sessions, treeGroups, acks, selectedId, lookup, frameSeen, clock),
-    [sessions, treeGroups, acks, selectedId, lookup, frameSeen, clock]);
+  // Every open programme has a row here (call 5810): the panel model runs once, and the programmes with no box of their own, a
+  // coordinator's second programme and an orphaned one, are handed to the view beside its boxes. The led ones are the view's
+  // own boxes (`fleetBoxes`, G3's gone-box rule), so they are left out.
+  const [rollupPrefs] = useRollupPrefs();
+  const others = useMemo((): readonly PanelProgramme[] => {
+    const cards = openCards(activeRuns, null);
+    if (cards.length === 0) return [];
+    const panel = programmePanel(cards, sessions, chrome.projects.knownProjects, acks, treeGroups,
+      fleetBoxes(treeGroups, lookup, frameSeen, clock), lookup, frameSeen, clock, rollupPrefs, selectedId);
+    return [...panel.needs, ...panel.programmes].filter((p) => p.kind !== 'led');
+  }, [activeRuns, sessions, chrome.projects.knownProjects, acks, treeGroups, lookup, frameSeen, clock, rollupPrefs, selectedId]);
+  const groups = useMemo(() => statusView(sessions, treeGroups, acks, selectedId, lookup, frameSeen, clock, others),
+    [sessions, treeGroups, acks, selectedId, lookup, frameSeen, clock, others]);
   // Read by key, never compared: the group a key names is the model's answer (instrument-shell's scan).
   const byId = new Map<StatusGroupId, StatusViewGroup>(groups.map((g) => [g.id, g] as const));
   // Where a worker's coordinator is drawn in this view: a box that keeps its workers. The orphan marker asks this in place
@@ -308,6 +326,18 @@ function StatusTable({ selectedId, phoneTab, onTab }: {
       mode={{ folded: 'needs-only', project: b.project }}
     />
   );
+
+  // A programme of a group: a led one is its box, above; a second or orphaned one has no row of its own, so it is its kicker
+  // alone, in the box's frame (the project is its repositories' line, `except` null).
+  const programme = (e: StatusProgramme): ReactNode => {
+    if (e.kind === 'box') return box(e.box);
+    const p = e.programme;
+    return (
+      <section key={`prog:${p.card.row.slug}`} className="pg-box" data-hue={p.kicker.hue} data-state={p.state} data-kind={p.kind}>
+        <BoxKicker facts={p.kicker} state={p.state} except={null} />
+      </section>
+    );
+  };
 
   // Needs you drawing anything is held open, whatever is stored (D-6088 rule 5; the model's `held`); every other group
   // follows its fold.
@@ -367,7 +397,7 @@ function StatusTable({ selectedId, phoneTab, onTab }: {
             </Button>
           )}
         </div>
-        {open && g.boxes.map(box)}
+        {open && g.programmes.map(programme)}
         {open && g.sessions.length > 0 && <ul className="ins-rows">{g.sessions.map((s) => row(s))}</ul>}
       </section>
     );
