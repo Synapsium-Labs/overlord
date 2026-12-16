@@ -78,13 +78,25 @@
 // them on the base's product files, where they go red only on the rows: 150 drawn rows leave at the first page) and that no drawn
 // row leaves the page. They do not assert what a press draws or says while the kept rows stand (review 5971 F4, a known limit).
 // F2: the cases that run longer than about 2 s under load carry an explicit 60 s limit, since vitest's 5 s default timed them out.
+//
+// TASK 6s (review 5978 F8; the operator's ruling on item 1156, calls 5878 and 5533). A reread whose first page FAILS (rejected, or
+// answered without a `runs` array) keeps the runs held, the carry included: the hook marks the read `reread: 'failed'`, the panel
+// draws every row it drew, one failed line follows them (`CLOSED_REREAD_FAILED`, its Try again re-reads the first page), Show more
+// waits, and no page is read from the superseded cursor. Press-by-press parity is the reads, the presses taken and Show more's busy
+// flag; a press that waited is settled by the reread-failed arm. With no run to keep, the failure is the failed line as before (Z1).
+// Each case below ran RED on the base (47b4b5154f): the read was `failed`, so no row was drawn and no `CLOSED_REREAD_FAILED` said
+// (Z1 GREEN there, and C1, which pins what the base already does: its proof is the mutation M4); the line of each red is in the
+// task note. T1's reads were measured on the base by running its schedule there.
+// FIX ROUND 1 (review 6143, call 5920) adds one case for each condition of the reread-failed rule that no case pinned: NC1 (the arm
+// cuts nothing back), CF1 (the arm leaves a closed fold to the cut-back) and PG1 (another programme's answer is not kept). Each is
+// proved by a mutant of its own, recorded in the task note.
 import { afterEach, describe, expect, it } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { Suspense, use, useState, type ReactNode } from 'react';
 import type { RunFindQuery, RunHit, RunSummary } from '../../shared/api';
-import { CLOSED_PAGE, useProgrammeRuns, type ProgrammeRunsView } from '../src/ledgers/ProgrammeRuns';
+import { CLOSED_PAGE, HeadResumeSheet, useProgrammeRuns, type ProgrammeRunsView } from '../src/ledgers/ProgrammeRuns';
 import { RunsPanel } from '../src/ledgers/RunsPanel';
-import { CLOSED_FAILED, READING_MORE, moreShownWords } from '../src/ledgers/runsClaimsWords';
+import { CLOSED_FAILED, CLOSED_REREAD_FAILED, READING_MORE, finishedHeading, moreShownWords } from '../src/ledgers/runsClaimsWords';
 import type { FindReader } from '../src/screens/useRunList';
 import type { ProgrammesReader } from '../src/screens/usePrograms';
 
@@ -639,7 +651,9 @@ describe.each(TRIGGERS)('Finished reread: $name', (trigger) => {
       expect(document.activeElement).toBe(button);
       await s.reread();
       await answerFail(s.find.take());
-      expect(document.querySelector('.prc-fold-body .prc-failed')?.textContent, 'the whole fold body is the failed line').toContain(CLOSED_FAILED);
+      // Desktop polish Task 6s: the held rows stay drawn and the failed line comes after them (it was the whole fold body before).
+      expect(drawnIds(), 'the drawn rows stay').toEqual(range(200, 181));
+      expect(document.querySelector('.prc-fold-body .prc-failed')?.textContent, 'the reread failed line follows the rows').toContain(CLOSED_REREAD_FAILED);
       expect(moreButton()).toBeNull();
       expect(document.activeElement, 'not the page').not.toBe(document.body);
       const retry = document.querySelector<HTMLElement>('.prc-fold-body .prc-retry');
@@ -815,6 +829,326 @@ describe('the carry', () => {
     expect(low.lowest()).toBeGreaterThanOrEqual(70);
     await answerOk(s.find.take(), OLD.slice(49), null);
     expect(drawnIds(), 'final 71').toEqual([300, ...OLD]);
+  });
+});
+
+// ---------------------------------------------------------------- review 5978 F8 (desktop polish Task 6s): a failed first-page
+// reread keeps what was held
+
+/** The two ways a first page's read fails: it rejects, or it answers without a `runs` array. */
+const FAIL_FORMS = [
+  { how: 'rejected', fail: (c: FindCall): Promise<void> => answerFail(c) },
+  { how: 'answered without runs', fail: (c: FindCall): Promise<void> => act(async () => { c.resolve({ ok: false, error: 'unavailable' }); }) },
+];
+const retryEl = (): HTMLElement | null => document.querySelector<HTMLElement>('.prc-fold-body .prc-retry');
+const failedLines = (): HTMLElement[] => [...document.querySelectorAll<HTMLElement>('.prc-fold-body .prc-failed')];
+const rereadOf = (v: ProgrammeRunsView): string | undefined => (v.closed.kind === 'ok' ? v.closed.reread : undefined);
+const moreOf = (v: ProgrammeRunsView): string | undefined => (v.closed.kind === 'ok' ? v.closed.more : undefined);
+/** The first-page read among the calls just taken (a page read of the superseded chain can be out beside it). */
+const firstPageOf = (calls: readonly FindCall[]): FindCall => {
+  const c = calls.find((x) => !x.nextPage);
+  if (c === undefined) throw new Error('no first-page read among the calls');
+  return c;
+};
+
+describe.each(TRIGGERS)('review 5978 F8: a failed first-page reread keeps what was held: $name', (trigger) => {
+  it.each(FAIL_FORMS)('H1: 70 held and 60 drawn stay (the first page $how); the hook marks the read', async ({ fail }) => {
+    const s = await startSixty(trigger);
+    const low = watchDrawn();
+    await s.reread();
+    await fail(s.find.take());
+    expect(latest!.closed.kind, 'the held runs are kept, not replaced by a failure').toBe('ok');
+    expect(rereadOf(latest!), 'the read says its latest reread failed').toBe('failed');
+    expect(moreOf(latest!), 'a page read in flight can never land, so no page is marked reading or failed').toBe('idle');
+    expect(exposedIds(latest!), 'all 70 held runs are still exposed').toEqual(OLD);
+    expect(drawnIds()).toEqual(OLD.slice(0, 60));
+    expect(low.lowest(), 'no change of the page left fewer than 60 rows').toBe(60);
+  });
+
+  it('H2: no page is read from the old cursor while the failed reread stands, and the stale page changes nothing', async () => {
+    const s = await start(trigger, OLD.slice(0, 50), cursorAt(OLD[49]!));
+    fireEvent.click(more());
+    fireEvent.click(more());
+    expect(drawnIds()).toEqual(OLD.slice(0, 50));
+    expect(s.find.nextReads(), 'the second press reads the page from the 50th run').toEqual([OLD[49]]);
+    await s.reread();
+    const calls = s.find.takeAll();
+    const stale = calls.find((c) => c.nextPage)!;
+    expect(stale, 'the page read is still out').toBeDefined();
+    await answerFail(firstPageOf(calls));
+    await act(async () => {});
+    expect(s.find.nextReads(), 'no second page read from the old cursor').toEqual([OLD[49]]);
+    expect(s.find.pending()).toBe(0);
+    await answerOk(stale, OLD.slice(50, 70), null);
+    expect(exposedIds(latest!), 'the stale page lands on nothing').toEqual(OLD.slice(0, 50));
+    expect(s.find.nextReads()).toEqual([OLD[49]]);
+  });
+
+  it('D1: the rows stay drawn, one reread failed line follows them with Try again, Show more waits, and nothing is announced', async () => {
+    const s = await startSixty(trigger);
+    const said = sayings();
+    await s.reread();
+    await answerFail(s.find.take());
+    expect(drawnIds()).toEqual(OLD.slice(0, 60));
+    const failed = failedLines();
+    expect(failed.length, 'exactly one failed line').toBe(1);
+    expect(failed[0]!.textContent).toContain(CLOSED_REREAD_FAILED);
+    expect(failed[0]!.textContent, 'not the page-failed sentence').not.toContain(CLOSED_FAILED);
+    expect(failed[0]!.getAttribute('role')).toBe('alert');
+    expect(moreButton(), 'Show more waits for a reread that lands').toBeNull();
+    expect(said, 'nothing is announced').toEqual([]);
+    expect(foldToggle().textContent, 'the heading counts the 70 kept runs').toBe(finishedHeading(70, false));
+    expect(s.find.pending(), 'no read is made until Try again').toBe(0);
+  });
+
+  it('T1: Try again reads the first page, the mark clears, Show more is back, and the reads are the base\'s', async () => {
+    const s = await startSixty(trigger);
+    const full = [...trigger.top, ...OLD];
+    const present = watchPresent(OLD.slice(0, 60 - trigger.top.length));
+    await s.reread();
+    await answerFail(s.find.take());
+    expect(drawnIds(), 'the rows stay drawn while the line stands').toEqual(OLD.slice(0, 60));
+    expect(failedLines()[0]?.textContent).toContain(CLOSED_REREAD_FAILED);
+    fireEvent.click(retryEl()!);
+    expect(s.find.pending(), 'Try again makes one read').toBe(1);
+    const first = s.find.take();
+    expect(first.nextPage, 'the first page, not a next page').toBe(false);
+    await answerAsFind(first, full);
+    expect(failedLines(), 'the failed line is gone').toEqual([]);
+    expect(rereadOf(latest!), 'the mark clears with the first page').toBeUndefined();
+    expect(moreButton(), 'Show more is back').not.toBeNull();
+    while (s.find.pending() > 0) await answerAsFind(s.find.take(), full);
+    expect(present.missing(), 'no row that was drawn left the page').toEqual([]);
+    expect(drawnIds().length).toBeGreaterThanOrEqual(60);
+    // MEASURED ON THE BASE (47b4b5154f) by running this schedule there: the press's page from the 50th old run (151), then, after
+    // Try again's first page, the auto-load's page from that first page's 50th run (152 under the run on top, 151 on Refresh).
+    expect(s.find.nextReads(), 'the reads the base makes').toEqual(trigger.top.length === 0 ? [151, 151] : [151, 152]);
+  }, 60_000);
+
+  it('P1: a press that drew nothing and waits is settled by the failed reread: the status empties, and Try again takes the focus', async () => {
+    const s = await start(trigger, OLD.slice(0, 40), cursorAt(OLD[39]!));
+    fireEvent.click(more());
+    expect(drawnIds()).toEqual(OLD.slice(0, 40));
+    expect(s.find.nextReads(), 'the auto-load reads the page from the 40th run').toEqual([OLD[39]]);
+    fireEvent.click(more());
+    expect(moreButton()!.getAttribute('aria-busy'), 'the second press waits on the page').toBe('true');
+    expect(moreSaid()).toBe(READING_MORE);
+    moreButton()!.focus();
+    await s.reread();
+    await answerFail(firstPageOf(s.find.takeAll()));
+    expect(moreSaid(), 'the status is empty, with no count').toBe('');
+    expect(moreButton(), 'Show more is gone').toBeNull();
+    expect(drawnIds()).toEqual(OLD.slice(0, 40));
+    expect(document.activeElement, 'the focus is on Try again').toBe(retryEl());
+    expect(retryEl()).not.toBeNull();
+  });
+
+  it('P2: a press that drew held rows and waits says the rows it drew when the reread fails, and Try again takes the focus', async () => {
+    const s = await start(trigger, OLD.slice(0, 50), cursorAt(OLD[49]!));
+    fireEvent.click(more());
+    expect(drawnIds()).toEqual(OLD.slice(0, 40));
+    moreButton()!.focus();
+    fireEvent.click(more());
+    expect(drawnIds(), 'the press draws the 10 rows still held').toEqual(OLD.slice(0, 50));
+    expect(moreButton()!.getAttribute('aria-busy'), 'and waits on the page').toBe('true');
+    await s.reread();
+    await answerFail(firstPageOf(s.find.takeAll()));
+    expect(drawnIds()).toEqual(OLD.slice(0, 50));
+    expect(moreSaid(), 'the rows the press drew are said').toBe(moreShownWords(10));
+    expect(moreButton()).toBeNull();
+    expect(retryEl()).not.toBeNull();
+    expect(document.activeElement, 'the focus is on Try again').toBe(retryEl());
+  });
+
+  it('NC1: a press that waited and was settled by the failed reread is not cut back: Try again\'s auto-load reads the base\'s page and draws the 60', async () => {
+    const s = await start(trigger, OLD.slice(0, 50), cursorAt(OLD[49]!));
+    fireEvent.click(more());
+    fireEvent.click(more());
+    expect(drawnIds()).toEqual(OLD.slice(0, 50));
+    expect(moreButton()!.getAttribute('aria-busy'), 'the press waits on the page from the 50th run').toBe('true');
+    await s.reread();
+    await answerFail(firstPageOf(s.find.takeAll()));
+    expect(drawnIds()).toEqual(OLD.slice(0, 50));
+    const before = s.find.nextReads().length;
+    fireEvent.click(retryEl()!);
+    expect(s.find.pending(), 'Try again makes one read').toBe(1);
+    const first = s.find.take();
+    expect(first.nextPage, 'the first page').toBe(false);
+    await answerOk(first, OLD.slice(0, 50), cursorAt(OLD[49]!));
+    expect(s.find.nextReads().slice(before), 'the auto-load reads the page from the 50th run, once').toEqual([OLD[49]]);
+    expect(s.find.pending()).toBe(1);
+    await answerOk(s.find.take(), OLD.slice(50, 70), null);
+    expect(drawnIds(), 'the press\'s 60 stand: nothing was cut back to the 50 measured').toEqual(OLD.slice(0, 60));
+  });
+
+  it('CF1: a press that waited on a fold closed in the same commit as the failure is cut back as on the base: Try again\'s reads give the 50', async () => {
+    const s = await start(trigger, OLD.slice(0, 50), cursorAt(OLD[49]!));
+    fireEvent.click(more());
+    fireEvent.click(more());
+    expect(drawnIds()).toEqual(OLD.slice(0, 50));
+    expect(moreButton()!.getAttribute('aria-busy'), 'the press waits on the page from the 50th run').toBe('true');
+    await s.reread();
+    const first = firstPageOf(s.find.takeAll());
+    // One act, the rejection first: its state update waits for the microtask and the click's is flushed with it, so the press settles
+    // once, with the failure and the closed fold in the same commit (measured: with the click first, the close commits alone, settles
+    // the press through the closed-fold cut-back, and the failure lands on a settled press).
+    await act(async () => {
+      first.reject(new TypeError('offline'));
+      fireEvent.click(foldToggle());
+    });
+    expect(foldToggle().getAttribute('aria-expanded'), 'the fold is closed').toBe('false');
+    expect(rereadOf(latest!), 'the read says its reread failed').toBe('failed');
+    fireEvent.click(foldToggle());
+    expect(drawnIds()).toEqual(OLD.slice(0, 50));
+    expect(retryEl()).not.toBeNull();
+    fireEvent.click(retryEl()!);
+    expect(s.find.pending(), 'Try again makes one read').toBe(1);
+    const again = s.find.take();
+    expect(again.nextPage).toBe(false);
+    await answerOk(again, OLD.slice(0, 50), cursorAt(OLD[49]!));
+    expect(s.find.pending(), 'the auto-load reads the next page').toBe(1);
+    await answerOk(s.find.take(), OLD.slice(50, 70), null);
+    expect(drawnIds(), 'the closed fold cut the press back to the 50 measured, as the base does').toEqual(OLD.slice(0, 50));
+    expect(moreSaid(), 'the status said no count').toBe('');
+  });
+
+  describe('a page had failed first', () => {
+    /** 50 held, 50 drawn after two presses, the page from the 50th run failed: CLOSED_FAILED shows. Then the reread fails too. */
+    async function pageThenReread(): Promise<Started> {
+      const s = await start(trigger, OLD.slice(0, 50), cursorAt(OLD[49]!));
+      fireEvent.click(more());
+      fireEvent.click(more());
+      expect(s.find.pending()).toBe(1);
+      await answerFail(s.find.take());
+      expect(failedLines().length).toBe(1);
+      expect(failedLines()[0]!.textContent, 'the page-failed line first').toContain(CLOSED_FAILED);
+      return s;
+    }
+
+    it('K1: one alert, the reread\'s, and its Try again makes a first-page read, not a page read', async () => {
+      const s = await pageThenReread();
+      await s.reread();
+      await answerFail(s.find.take());
+      const failed = failedLines();
+      expect(failed.length, 'exactly one alert').toBe(1);
+      expect(failed[0]!.textContent).toContain(CLOSED_REREAD_FAILED);
+      expect(moreOf(latest!), 'the failed page is no longer marked: its Try again would read nothing').toBe('idle');
+      expect(drawnIds()).toEqual(OLD.slice(0, 50));
+      fireEvent.click(retryEl()!);
+      expect(s.find.pending()).toBe(1);
+      expect(s.find.take().nextPage, 'a first-page read').toBe(false);
+    });
+
+    it('J1: the failed line is the same node, so a focus on its Try again stays', async () => {
+      const s = await pageThenReread();
+      const before = retryEl()!;
+      before.focus();
+      expect(document.activeElement).toBe(before);
+      await s.reread();
+      await answerFail(s.find.take());
+      expect(failedLines().length).toBe(1);
+      expect(retryEl(), 'the same Try again element').toBe(before);
+      expect(document.activeElement, 'still focused').toBe(before);
+      expect(failedLines()[0]!.textContent).toContain(CLOSED_REREAD_FAILED);
+    });
+  });
+
+  it('I1: fail, Try again, fail again: the same failed line, the rows kept, and a further Try again reads the first page', async () => {
+    const s = await startSixty(trigger);
+    await s.reread();
+    await answerFail(s.find.take());
+    const line = failedLines()[0]!;
+    expect(line).toBeDefined();
+    fireEvent.click(retryEl()!);
+    expect(s.find.pending()).toBe(1);
+    const again = s.find.take();
+    expect(again.nextPage).toBe(false);
+    await answerFail(again);
+    expect(failedLines().length, 'exactly one failed line').toBe(1);
+    expect(failedLines()[0], 'the same element').toBe(line);
+    expect(rereadOf(latest!)).toBe('failed');
+    expect(drawnIds()).toEqual(OLD.slice(0, 60));
+    fireEvent.click(retryEl()!);
+    expect(s.find.pending()).toBe(1);
+    expect(s.find.take().nextPage, 'a further Try again is one first-page read').toBe(false);
+  });
+
+  it('RS1: Resume\'s target is the newest closed run held, 200', async () => {
+    const s = await startSixty(trigger);
+    await s.reread();
+    await answerFail(s.find.take());
+    render(<HeadResumeSheet open onClose={() => {}} view={latest!} sessions={[]} fleetFrameSeen title="Programme A" project="project-a" />);
+    expect(document.body.textContent, 'the sheet names run 200').toContain(`claims run ${OLD[0]} `);
+  });
+});
+
+describe('review 5978 F8: a carry through a failed reread', () => {
+  it('C2: the carried runs stay carried through a failed Refresh and Try again, and no drawn row leaves', async () => {
+    const s = await start(LIVE_LEAVES, OLD.slice(0, 50), cursorAt(OLD[49]!));
+    fireEvent.click(more());
+    fireEvent.click(more());
+    expect(s.find.pending()).toBe(1);
+    await answerOk(s.find.take(), OLD.slice(50), null);
+    expect(drawnIds()).toEqual(OLD.slice(0, 60));
+    await s.reread();
+    const page1 = [300, ...OLD.slice(0, 49)];
+    await answerOk(s.find.take(), page1, cursorAt(OLD[48]!));
+    expect(carriedOf(latest!), 'the 21 oldest runs are carried').toBe(21);
+    expect(s.find.pending(), 'the auto-load\'s page is left pending').toBe(1);
+    const present = watchPresent([300, ...OLD.slice(0, 59)]);
+    await act(async () => { latest!.reload(); });
+    await answerFail(firstPageOf(s.find.takeAll()));
+    expect(carriedOf(latest!), 'after the failed Refresh').toBe(21);
+    expect(rereadOf(latest!)).toBe('failed');
+    expect(drawnIds()).toEqual([300, ...OLD.slice(0, 59)]);
+    fireEvent.click(retryEl()!);
+    expect(s.find.pending()).toBe(1);
+    const again = s.find.take();
+    expect(again.nextPage).toBe(false);
+    await answerOk(again, page1, cursorAt(OLD[48]!));
+    expect(carriedOf(latest!), 'after Try again\'s first page').toBe(21);
+    expect(rereadOf(latest!)).toBeUndefined();
+    expect(present.missing(), 'no row that was drawn left the page at any step').toEqual([]);
+  });
+});
+
+describe('review 5978 F1: the carry goes into a second reread', () => {
+  it('C1: a Refresh whose first page succeeds with the same ids and cursor keeps the 21 carried runs and every drawn row', async () => {
+    const s = await start(LIVE_LEAVES, OLD.slice(0, 50), cursorAt(OLD[49]!));
+    fireEvent.click(more());
+    fireEvent.click(more());
+    expect(s.find.pending()).toBe(1);
+    await answerOk(s.find.take(), OLD.slice(50), null);
+    expect(drawnIds()).toEqual(OLD.slice(0, 60));
+    await s.reread();
+    const page1 = [300, ...OLD.slice(0, 49)];
+    await answerOk(s.find.take(), page1, cursorAt(OLD[48]!));
+    expect(carriedOf(latest!), 'the 21 oldest runs are carried').toBe(21);
+    expect(s.find.pending(), 'the auto-load\'s page is left pending').toBe(1);
+    const present = watchPresent([300, ...OLD.slice(0, 59)]);
+    await act(async () => { latest!.reload(); });
+    await answerOk(firstPageOf(s.find.takeAll()), page1, cursorAt(OLD[48]!));
+    expect(carriedOf(latest!), 'after the second reread\'s first page').toBe(21);
+    expect(exposedIds(latest!).slice(-21), 'the carried runs end the exposed runs').toEqual(OLD.slice(49));
+    expect(drawnIds()).toEqual([300, ...OLD.slice(0, 59)]);
+    expect(present.missing(), 'no row that was drawn left the page at any step').toEqual([]);
+  });
+});
+
+describe('review 5978 F8: nothing to keep', () => {
+  it('Z1: a read of no runs that fails on a Refresh is the failed line, as before', async () => {
+    const find = fakeFind();
+    render(<Harness liveRuns={NO_LIVE} find={find.read} />);
+    await answerOk(find.take(), [], null);
+    expect(latest!.closed.kind).toBe('ok');
+    await act(async () => { latest!.reload(); });
+    await answerFail(find.take());
+    expect(latest!.closed.kind, 'no run to keep: the read fails').toBe('failed');
+    if (foldToggle().getAttribute('aria-expanded') !== 'true') fireEvent.click(foldToggle());
+    const failed = failedLines();
+    expect(failed.length).toBe(1);
+    expect(failed[0]!.textContent).toContain(CLOSED_FAILED);
+    expect(failed[0]!.textContent).not.toContain(CLOSED_REREAD_FAILED);
   });
 });
 
@@ -1415,6 +1749,23 @@ describe.each(['before', 'after'] as const)('a page of another programme, answer
     expect(exposedIds(latest!), 'only the new programme\'s first page').toEqual(B);
     expect(carriedOf(latest!)).toBe(0);
     expect(latest!.closed.kind === 'ok' && latest!.closed.next, 'the new chain\'s cursor').toEqual(cursorAt(B[49]!));
+  });
+});
+
+// REVIEW 6143 F3 (PG1): a first page that fails for another programme keeps nothing of the one held: the held rows are prog-a's, so
+// the new programme's read is the failed line, never prog-a's rows under prog-b's heading.
+describe('review 6143 F3: a failed first page of another programme keeps nothing', () => {
+  it('PG1: the held answer of prog-a is not kept through prog-b\'s failed first page', async () => {
+    const find = fakeFind();
+    const view = render(<Harness liveRuns={NO_LIVE} find={find.read} />);
+    await answerOk(find.take(), OLD.slice(0, 50), cursorAt(OLD[49]!));
+    expect(latest!.closed.kind).toBe('ok');
+    await act(async () => { view.rerender(<Harness liveRuns={NO_LIVE} find={find.read} slug="prog-b" />); });
+    const first = find.take();
+    expect(first.q.program).toBe('prog-b');
+    await answerFail(first);
+    expect(latest!.closed.kind, 'the held rows are another programme\'s: the read fails').toBe('failed');
+    expect(drawnIds(), 'no row of prog-a is drawn under prog-b').toEqual([]);
   });
 });
 

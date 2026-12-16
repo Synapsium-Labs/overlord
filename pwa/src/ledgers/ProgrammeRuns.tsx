@@ -42,12 +42,15 @@ type Cursor = { beforeAt: number; beforeId: number };
  *  scope, and the head's Resume target; only the panel's page reads and its press decisions count measured runs alone. A first
  *  page that answers the end drops them at once, since the read measured that they are gone. While the fold is closed no page is
  *  read, so a carry lasts until the fold opens and its pages are read, or a re-read's first page returns its runs or answers the
- *  end. */
+ *  end. A re-read of the first page that fails, when this programme's held read exposes at least one run, keeps all of it: the
+ *  runs held, with the carry, are exposed as they were, marked `reread: 'failed'` until a re-read lands (desktop polish Task 6s). */
 export type ClosedRead =
   | { kind: 'loading' }
   | { kind: 'ok'; runs: readonly RunHit[]; next: Cursor | null; more: 'idle' | 'reading' | 'failed';
       /** How many runs at the end of `runs` are carried, not measured; absent when none are. */
-      carried?: number }
+      carried?: number;
+      /** The latest re-read of the first page failed: the runs are the ones held before it, and no page is read until a re-read lands. */
+      readonly reread?: 'failed' }
   | { kind: 'failed' };
 type Ok = Extract<ClosedRead, { kind: 'ok' }>;
 
@@ -75,6 +78,21 @@ function withCarry(measured: readonly RunHit[], carry: Carry): { readonly runs: 
   return { runs: [...measured, ...extra], carried: extra.length };
 }
 
+/** What a failed re-read of the first page leaves held (desktop polish Task 6s, review 5978 F8): the held answer of this programme
+ *  with the mark `reread: 'failed'`, when it is an `ok` read that exposes at least one run, else null (the read then fails as it
+ *  does for a first read: with no run to keep, the failure must still be drawn). The carry and the epoch are kept, so the runs
+ *  exposed stay exactly as they were and no page is read from the superseded cursor until a re-read lands (review 5899 F1). `more`
+ *  is `'idle'`: a page read in flight when the re-read started can never land, and a failed page's own Try again would read
+ *  nothing, so one alert, the re-read's, says it. Both failure arms of the first-page read go through it. It sits here beside
+ *  `withCarry`, the carry rule it extends, which bends the rings; the carry rule's move to an L1 module is the follow-up recorded
+ *  in Task 6e. */
+function keptThroughFailedReread(s: Held, slug: string): Held | null {
+  if (s.slug !== slug || s.read.kind !== 'ok') return null;
+  const exposed = s.carry === null ? s.read.runs : withCarry(s.read.runs, s.carry).runs;
+  if (exposed.length === 0) return null;
+  return { ...s, read: { ...s.read, more: 'idle', reread: 'failed' } };
+}
+
 /** The programme's closed runs from `find`, a page of 50 at a time: the first page on arrival and when `key` moves (a run left
  *  the live frame), the next one on `more()`. A re-read keeps the last answer on screen until the new one lands, and, when its
  *  first page has a next page and leaves out runs that were exposed before, those runs are carried at the end of the exposed
@@ -85,8 +103,9 @@ function withCarry(measured: readonly RunHit[], carry: Carry): { readonly runs: 
  *  first page is out, `more()` reads nothing, and the auto-load reads from the new cursor once it lands (review 5899 F1). A page
  *  read that returns a carried run proves it, and one that answers the end of the pages resolves the whole carry; a page of a
  *  superseded chain changes nothing. A first page that answers the end drops the rows at once. A failed
- *  first read keeps nothing it cannot draw and says so; a failed next page keeps the pages held and the carry, and says so
- *  beside Show more. */
+ *  first read keeps nothing it cannot draw and says so; a failed re-read keeps what was held (the runs and the carry, marked
+ *  `reread: 'failed'`, `keptThroughFailedReread`) and no page is read until a re-read lands, and says so after the rows; a failed
+ *  next page keeps the pages held and the carry, and says so beside Show more. */
 function useClosedWaves(slug: string, key: string, read: FindReader): { read: ClosedRead; retry: () => void; more: () => void } {
   const [state, setState] = useState<Held>({ slug, read: LOADING, carry: null, epoch: 0 });
   const [attempt, setAttempt] = useState(0);
@@ -100,7 +119,7 @@ function useClosedWaves(slug: string, key: string, read: FindReader): { read: Cl
       (a) => {
         if (!live || mine !== epoch.current) return;
         setState((s) => {
-          if (!Array.isArray(a.runs)) return { slug, read: FAILED, carry: null, epoch: mine };
+          if (!Array.isArray(a.runs)) return keptThroughFailedReread(s, slug) ?? { slug, read: FAILED, carry: null, epoch: mine };
           const answered = a.runs;
           const next = cursorOf(a.next);
           const prev = s.slug === slug && s.read.kind === 'ok' ? (s.carry === null ? s.read.runs : withCarry(s.read.runs, s.carry).runs) : null;
@@ -111,7 +130,9 @@ function useClosedWaves(slug: string, key: string, read: FindReader): { read: Cl
           return { slug, read: { kind: 'ok', runs: answered, next, more: 'idle' }, carry, epoch: mine };
         });
       },
-      () => { if (live && mine === epoch.current) setState({ slug, read: FAILED, carry: null, epoch: mine }); },
+      () => {
+        if (live && mine === epoch.current) setState((s) => keptThroughFailedReread(s, slug) ?? { slug, read: FAILED, carry: null, epoch: mine });
+      },
     );
     return () => { live = false; };
   }, [slug, key, attempt, read]);
