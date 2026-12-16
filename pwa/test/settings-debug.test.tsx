@@ -11,7 +11,7 @@ import { navigate } from '../src/lib/router';
 import { matchRoute, ROUTES, SETTINGS_SECTIONS, type SettingsSectionId } from '../src/lib/routes';
 import { AUTOMATION_MOVED_TEXT, SETTINGS_CARDS, SETTINGS_INDEX_TEXT } from '../src/fleet/settingsText';
 import { UNTRUSTED_BUILD_SETTINGS_PATH } from '../../shared/ledgers';
-import { DEBUG_DOORS } from '../src/screens/settings/DebugSection';
+import { DEBUG_DOORS, debugDoorOf } from '../src/screens/settings/DebugSection';
 import { SettingsDataProvider } from '../src/screens/settings/SettingsDataProvider';
 import { SettingsScreen } from '../src/screens/settings/SettingsFrame';
 import { SECTION_ICON } from '../src/screens/settings/SettingsIndex';
@@ -50,8 +50,8 @@ const MOVED = [
   SETTINGS_CARDS.security.approvalCensus.title,
 ] as const;
 const DOORS = [
-  { title: 'Reader lab', href: '/settings/reader-lab', command: 'go-reader-lab' },
-  { title: 'Measure highlighting', href: '/settings/measure-highlighting', command: 'go-measure-highlighting' },
+  { id: 'reader-lab', title: 'Reader lab', href: '/settings/reader-lab', command: 'go-reader-lab' },
+  { id: 'measure-highlighting', title: 'Measure highlighting', href: '/settings/measure-highlighting', command: 'go-measure-highlighting' },
 ] as const;
 const PURPOSE = 'Measurements, test lanes and raw readings for developing ccrc. Nothing here is needed to run the fleet.';
 
@@ -130,7 +130,7 @@ describe('T2: the Debug page', () => {
 
   // A door is written once: its route's row and that path's own "Go to" command (review 4483 A2).
   it('DEBUG_DOORS is the two routes\' own rows and their own Go to commands, in the note\'s order', () => {
-    expect(DEBUG_DOORS.map((d) => ({ title: d.title, href: d.href, command: d.commandId }))).toEqual([...DOORS]);
+    expect(DEBUG_DOORS.map((d) => ({ id: d.id, title: d.title, href: d.href, command: d.commandId }))).toEqual([...DOORS]);
     for (const d of DEBUG_DOORS) {
       const route = ROUTES.find((r) => r.id === d.id);
       expect(route, d.id).toBeDefined();
@@ -138,6 +138,24 @@ describe('T2: the Debug page', () => {
       expect(GO_TO.filter((g) => g.path === d.href).map((g) => g.id)).toEqual([d.commandId]);
       expect(matchRoute(d.href)?.route.id).toBe(d.id);
     }
+  });
+
+  // A door whose route row or "Go to" command is gone is a build-time slip: it fails by name, not as a read of `undefined`
+  // (review 4499 FU6).
+  it('a door whose route row is gone fails by name, not as an undefined read', () => {
+    expect(() => debugDoorOf('reader-lab', ROUTES.filter((r) => r.id !== 'reader-lab')))
+      .toThrow(new Error('DebugSection: no route row with a path for the door reader-lab'));
+  });
+
+  it('a door whose route row has no path fails by name', () => {
+    const routes = ROUTES.map((r) => (r.id === 'reader-lab' ? { ...r, path: null } : r));
+    expect(() => debugDoorOf('reader-lab', routes))
+      .toThrow(new Error('DebugSection: no route row with a path for the door reader-lab'));
+  });
+
+  it('a door whose "Go to" command is gone fails by name', () => {
+    expect(() => debugDoorOf('measure-highlighting', ROUTES, GO_TO.filter((g) => g.path !== '/settings/measure-highlighting')))
+      .toThrow(new Error('DebugSection: no "Go to" command for /settings/measure-highlighting, the door measure-highlighting'));
   });
 
   // The untrusted-build item's step links a path (`UNTRUSTED_BUILD_SETTINGS_PATH`, shared/ledgers.ts) where the operator finds
@@ -183,7 +201,10 @@ describe('T2: the Debug page', () => {
     navigate('/settings/debug');
     render(<><SettingsDataProvider active><SettingsScreen /></SettingsDataProvider><CommandLayer openNewSession={vi.fn()} /></>);
     for (const d of DOORS) {
-      const a = within(document.querySelector<HTMLElement>('[data-debug-doors]')!).getByRole('link', { name: new RegExp(`^${d.title}`) });
+      // The door by its id, and its name read whole: a prefix match let a route's longer title (`Reader laboratory`) pass (review 4499 FU5b).
+      const a = document.querySelector<HTMLElement>(`[data-debug-doors] [data-diagnostic="${d.id}"]`)!;
+      expect(a, `${d.title}: its door`).not.toBeNull();
+      expect(a.querySelector('.settings-index-name')?.textContent).toBe(d.title);
       let notPrevented = false;
       act(() => { notPrevented = fireEvent.click(a, { metaKey: true }); });
       expect(notPrevented, `${d.title}: a modified click left alone`).toBe(true);
