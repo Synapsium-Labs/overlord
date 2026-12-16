@@ -9,8 +9,8 @@
 import { Fragment, useEffect, useRef, useState, type KeyboardEvent, type MouseEvent, type PointerEvent, type ReactNode } from 'react';
 import { flowPhases, type FlowBlock, type FlowDoc } from '../../../shared/flows';
 import { KIND_WORD, gridStep, targetOf } from './flowEdits';
-import { STEP_H as H, STEP_W as W, blockAt, outcomeHandles, type LiveHere } from './flowCanvas';
-import { FLOW_CONNECT_CANCELLED, FLOW_CONNECT_MISSED, flowConnectedWords, flowConnectingWords, flowHandleName, stepButtonName } from './flowWords';
+import { HANDLE_HIT_R, STEP_H as H, STEP_W as W, linkRelease, outcomeHandles, pressMeans, toDiagram, wireLive, type LiveHere } from './flowCanvas';
+import { FLOW_CONNECT_CANCELLED, FLOW_CONNECT_MISSED, flowConnectedWords, flowConnectingWords, flowHandleName, flowHereWords, stepButtonName } from './flowWords';
 
 /** How far apart the two arrows of a pair (a → b and b → a) run, and how far each label sits off its own arrow. */
 const LANE = 10;
@@ -46,9 +46,9 @@ const KEY_STEP: Readonly<Record<string, [number, number]>> = { ArrowLeft: [-1, 0
 interface Drag { id: string; pointer: number; touch: boolean; x0: number; y0: number; dx: number; dy: number }
 /** An outcome waiting to be pointed at a step. */
 interface Wire { block: string; outcome: string }
-/** A pointer drag from a handle: where it started in the diagram's own pixels (`sx`, `sy`, the handle's centre) and where the
- *  pointer has travelled since. `off`: Escape cancelled it; its release does nothing. */
-interface LinkDrag extends Wire { pointer: number; touch: boolean; x0: number; y0: number; dx: number; dy: number; sx: number; sy: number; off: boolean }
+/** A pointer drag from a handle, in the diagram's own pixels: the handle's centre (`sx`, `sy`) and the pointer's own point now
+ *  (`px`, `py`). `off`: Escape cancelled it; its release does nothing. */
+interface LinkDrag extends Wire { pointer: number; touch: boolean; sx: number; sy: number; px: number; py: number; off: boolean }
 
 /** The flow's diagram. With `onMove` (wave 5a) each step is a button: dragged by the pointer, or moved by the arrow keys a
  *  grid step at a time (five with Shift); a click, Enter or Space selects it. With any of `onSelect`, `onMove` and `onConnect`
@@ -102,18 +102,24 @@ export function FlowDiagram(p: {
   const width = Math.max(320, ...doc.blocks.map((b) => b.at.x + W)) + PAD;
   const height = Math.max(160, ...doc.blocks.map((b) => b.at.y + H)) + PAD * 2;
   const move = p.onMove;
-  const wires = (w: Wire | null): boolean => w !== null && p.doc.blocks.some((b) => b.id === w.block && b.outcomes.includes(w.outcome));
-  // A wire whose outcome the draft no longer has (it was removed while the handle waited) is no wire: a press selects again.
-  const pending = wire !== null && wires(wire) ? wire : null;
-  const dragging = link !== null && !link.off && wires(link) ? link : null;
+  // A wire whose outcome the draft no longer has (it was removed while the handle waited) is no wire: a press selects again,
+  // and the effect below clears it and says so.
+  const pending = wire !== null && wireLive(p.doc, wire) ? wire : null;
+  const dragging = link !== null && !link.off && wireLive(p.doc, link) ? link : null;
   const current = dragging ?? pending;
+  useEffect(() => {
+    if (wire !== null && !wireLive(p.doc, wire)) { setWire(null); setNote(FLOW_CONNECT_CANCELLED); }
+  }, [p.doc, wire]);
   const titleOf = (id: string): string => p.doc.blocks.find((b) => b.id === id)?.title ?? id;
   const focusHandle = (w: Wire): void => handleEls.current.get(`${w.block}/${w.outcome}`)?.focus();
+  /** The pointer's own point in the diagram's pixels. The svg's box is read each time, so a scroll during a drag moves nothing. */
+  const pointAt = (ev: { clientX: number; clientY: number }): { x: number; y: number } =>
+    toDiagram(svg.current?.getBoundingClientRect() ?? { left: 0, top: 0 }, { x: ev.clientX, y: ev.clientY });
   /** Points `w`'s outcome at `to`: the caller's edit, then the words, then focus back on the handle. */
   const connect = (w: Wire, to: string): void => {
     setWire(null);
     setLink(null);
-    if (!wires(w) || !p.doc.blocks.some((b) => b.id === to)) { setNote(FLOW_CONNECT_CANCELLED); return; }
+    if (!wireLive(p.doc, w) || !p.doc.blocks.some((b) => b.id === to)) { setNote(FLOW_CONNECT_CANCELLED); return; }
     p.onConnect?.(w.block, w.outcome, to);
     setNote(flowConnectedWords(w.outcome, titleOf(w.block), titleOf(to)));
     focusHandle(w);
@@ -132,8 +138,9 @@ export function FlowDiagram(p: {
   };
   /** A step pressed: while a handle waits, that is its target; otherwise the step is selected. True when it connected. */
   const press = (id: string): boolean => {
-    if (pending !== null) { connect(pending, id); return true; }
-    p.onSelect?.(id);
+    const means = pressMeans(pending, id);
+    if (means.kind === 'connect') { connect(means.wire, means.to); return true; }
+    p.onSelect?.(means.id);
     return false;
   };
   // A step's input: a button named for the step's own text and its keys, pressed when it is the selected step. With `onMove` it
@@ -212,30 +219,32 @@ export function FlowDiagram(p: {
         tapAt.current = null;
         if (ev.button !== 0 || drag !== null || link !== null) return;
         ev.currentTarget.setPointerCapture?.(ev.pointerId);
-        setLink({ ...w, pointer: ev.pointerId, touch: ev.pointerType === 'touch', x0: ev.clientX, y0: ev.clientY, dx: 0, dy: 0, sx: b.at.x + x, sy: b.at.y + y, off: false });
+        const at = pointAt(ev);
+        setLink({ ...w, pointer: ev.pointerId, touch: ev.pointerType === 'touch', sx: b.at.x + x, sy: b.at.y + y, px: at.x, py: at.y, off: false });
       },
       onPointerMove: (ev: PointerEvent<SVGGElement>) => {
         if (link === null || link.pointer !== ev.pointerId || link.off) return;
-        setLink({ ...link, dx: ev.clientX - link.x0, dy: ev.clientY - link.y0 });
+        const at = pointAt(ev);
+        setLink({ ...link, px: at.x, py: at.y });
       },
       onPointerUp: (ev: PointerEvent<SVGGElement>) => {
         if (link === null || link.pointer !== ev.pointerId) return;
         const was = link;
-        const moved = Math.hypot(ev.clientX - was.x0, ev.clientY - was.y0) >= (was.touch ? TOUCH_SLOP : DRAG_SLOP);
         setLink(null);
         end(ev);
         // The click a mouse drag, or an Escaped one, ends with is not a press of the handle.
-        linkDragged.current = moved || was.off;
-        if (was.off) return;
-        if (!moved) {
-          // A tap that wobbled had its touchmove held and may fire no click: it presses here, and the click that may follow
-          // is spent (`tapAt`), so one tap is one press.
+        if (was.off) { linkDragged.current = true; return; }
+        const r = linkRelease(p.doc, { x: was.sx, y: was.sy }, pointAt(ev));
+        linkDragged.current = r.kind !== 'press';
+        if (r.kind === 'press') {
+          // A release still inside the handle's own circle is no drag. A tap that wobbled had its touchmove held and may fire no
+          // click: it presses here, and the click that may follow is spent (`tapAt`), so one tap is one press. A mouse leaves
+          // it to the click that follows.
           if (was.touch) { tapAt.current = Date.now(); toggle(was); }
           return;
         }
-        const to = blockAt(p.doc, { x: was.sx + (ev.clientX - was.x0), y: was.sy + (ev.clientY - was.y0) });
-        if (to === null) { setWire(null); setNote(FLOW_CONNECT_MISSED); focusHandle(was); return; }
-        connect(was, to);
+        if (r.kind === 'missed') { setWire(null); setNote(FLOW_CONNECT_MISSED); focusHandle(was); return; }
+        connect(was, r.to);
       },
       onPointerCancel: (ev: PointerEvent<SVGGElement>) => { setLink(null); end(ev); },
       onLostPointerCapture: (ev: PointerEvent<SVGGElement>) => { if (link !== null && link.pointer === ev.pointerId) setLink(null); },
@@ -244,7 +253,7 @@ export function FlowDiagram(p: {
   // Escape, pressed anywhere in the diagram, ends a connection: a handle waiting, or a pointer drag from one. With none, it
   // is the browser's and changes nothing.
   const escape = (ev: KeyboardEvent<SVGSVGElement>): void => {
-    if (ev.key !== 'Escape' || (wire === null && (link === null || link.off))) return;
+    if (ev.key !== 'Escape' || (pending === null && (link === null || link.off))) return;
     ev.preventDefault();
     const said = current !== null;
     setWire(null);
@@ -306,7 +315,7 @@ export function FlowDiagram(p: {
             // The step, then its outcome handles, in document order: Tab reaches a step and then its handles.
             <Fragment key={b.id}>
             <g transform={`translate(${b.at.x},${b.at.y})`} {...(interactive ? stepProps(b) : {})} {...(move === undefined ? {} : moveProps(b, move))}>
-              {standing !== undefined && <title>{`${standing.titles.length} programme${standing.titles.length === 1 ? '' : 's'} here: ${standing.titles.join(', ')}`}</title>}
+              {standing !== undefined && <title>{flowHereWords(standing)}</title>}
               <rect width={W} height={H} rx={10} strokeWidth={on ? 2 : 1} strokeDasharray={locked ? '4 3' : undefined}
                     style={{ fill: locked ? 'var(--bg-raised)' : 'var(--bg-surface)', stroke: on ? 'var(--accent)' : 'var(--edge-strong)' }} />
               {/* Keyboard focus has its own cue, a ring inside the edge that a selected step never draws, so the step the arrow
@@ -338,7 +347,7 @@ export function FlowDiagram(p: {
                 // Never a child of the step's button (a button inside a button is an accessibility error, and a press on a
                 // child would also start the step's move). A transparent 12 px circle makes the 24 px target.
                 <g key={`${b.id}/${h.outcome}`} transform={`translate(${b.at.x},${b.at.y})`} {...handleProps(b, h.outcome, h.x, h.y)}>
-                  <circle className="flow-handle-hit" cx={h.x} cy={h.y} r={12} style={{ fill: 'transparent' }} />
+                  <circle className="flow-handle-hit" cx={h.x} cy={h.y} r={HANDLE_HIT_R} style={{ fill: 'transparent' }} />
                   <circle cx={h.x} cy={h.y} r={5} style={{ fill: lit ? 'var(--accent)' : 'var(--edge-strong)', pointerEvents: 'none' }} />
                 </g>
               );
@@ -347,7 +356,7 @@ export function FlowDiagram(p: {
           );
         })}
         {dragging !== null && (
-          <line className="flow-link-line" x1={dragging.sx} y1={dragging.sy} x2={dragging.sx + dragging.dx} y2={dragging.sy + dragging.dy}
+          <line className="flow-link-line" x1={dragging.sx} y1={dragging.sy} x2={dragging.px} y2={dragging.py}
                 strokeWidth={1.5} strokeDasharray={FIX_DASH} aria-hidden="true" style={{ stroke: 'var(--accent)', pointerEvents: 'none' }} />
         )}
       </svg>

@@ -6,7 +6,7 @@ import {
   FLOW_MOVE_AFTER, FLOW_MOVE_BEFORE, FLOW_MOVE_CANCEL, FLOW_MOVE_CLOSE, FLOW_MOVE_LOADING, flowMoveCancelName, flowMoveCloseName,
   flowMoveConfirmName, flowMoveNotMoved, flowMoveNotPreviewed, flowMoveOfferName, FLOW_MOVE_NO_CHANGED, FLOW_MOVE_NO_REMOVED, flowMoveCurrentWords, flowMoveHistoryWords, flowMoveMappingWords, flowMoveOfferWord,
   FLOW_GATE_TEXT, FLOW_MOVE_GATE_TEXT, FLOW_STEP_SUBJECT_FLOW, FLOW_STEP_SUBJECT_MOVE, flowMovedSince, FLOW_SUPERSEDED_KEPT_NOTE, FLOW_SUPERSEDED_NOTE, flowEntryWords, flowPriorWords, flowStepNote, flowWouldWords, flowSupersededUnreadNote,
-  stepButtonName, flowLastOutcomeWords, flowProgrammesStale,
+  stepButtonName, flowLastOutcomeWords, flowProgrammesStale, flowHereWords, FLOW_PROGRAMMES_BAD_ROW, FLOW_PROGRAMMES_NO_LIST,
   FLOW_CONNECT_CANCELLED, FLOW_CONNECT_MISSED, flowConnectedWords, flowConnectingWords, flowHandleName,
   FLOW_TEMPLATE_HIDE, FLOW_TEMPLATE_UNHIDE, FLOW_TEMPLATES_ALL_HIDDEN, flowShowHiddenWord, flowTemplateHideName, flowTemplateNotHidden,
   flowTemplateNotUnhidden, flowTemplateUnhideName, flowTemplateHiddenWords, flowTemplateUnhiddenWords,
@@ -146,6 +146,19 @@ describe("a movable step's accessible name", () => {
     expect(stepButtonName(b, { titles: ['A'], ended: true }))
       .toBe('Build it, instruction, worker, 1 programme here: A: arrow keys move it');
     expect(stepButtonName(b, undefined)).toBe('Build it, instruction, worker: arrow keys move it');
+  });
+  it('says who stands on a step once: one title, or two, and the step name carries the same sentence (fix round 1, F13)', () => {
+    expect(flowHereWords({ titles: ['A'], ended: false })).toBe('1 programme here: A');
+    expect(flowHereWords({ titles: ['A', 'B'], ended: true })).toBe('2 programmes here: A, B');
+    const b = { kind: 'instruction', title: 'Build it', role: 'worker' } as const;
+    expect(stepButtonName(b, { titles: ['A', 'B'], ended: false })).toContain(`, ${flowHereWords({ titles: ['A', 'B'], ended: false })}`);
+  });
+  it('says a programmes answer with no list, or a bad entry in it, in one short sentence with no em dash', () => {
+    for (const w of [FLOW_PROGRAMMES_NO_LIST, FLOW_PROGRAMMES_BAD_ROW]) {
+      expect(w, w).not.toContain('—');
+      expect(w).not.toContain('.');
+    }
+    expect(FLOW_PROGRAMMES_BAD_ROW).not.toBe(FLOW_PROGRAMMES_NO_LIST);
   });
   it('drops the key hint on a step the diagram cannot move (Kit wave 18, task 6)', () => {
     const b = { kind: 'instruction', title: 'Build it', role: 'worker' } as const;

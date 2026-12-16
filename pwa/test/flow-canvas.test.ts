@@ -2,7 +2,11 @@
 import { describe, expect, it } from 'vitest';
 import { skeletonFlowDoc, type FlowProgrammeRow } from '../../shared/flows';
 import type { FlowBlock, FlowDoc } from '../../shared/flows';
-import { STEP_H, STEP_W, blockAt, livePositionsOf, outcomeHandles } from '../src/flows/flowCanvas';
+import {
+  HANDLE_HIT_R, STEP_H, STEP_W, blockAt, linkRelease, livePositionsOf, outcomeHandles, pressMeans, readProgrammes, toDiagram, wireLive,
+  type FlowProgrammesView,
+} from '../src/flows/flowCanvas';
+import { FLOW_PROGRAMMES_BAD_ROW, FLOW_PROGRAMMES_NO_LIST, failWord } from '../src/flows/flowWords';
 
 const row = (slug: string, position: unknown): FlowProgrammeRow =>
   ({ slug, title: `Programme ${slug.toUpperCase()}`, version: 1, position }) as FlowProgrammeRow;
@@ -112,5 +116,113 @@ describe('outcomeHandles', () => {
 
   it('draws none for a step with no outcome', () => {
     expect(outcomeHandles(blockOf('end', 0, 0, []))).toEqual([]);
+  });
+});
+
+// Kit wave 18, fix round 1 (R1): where the pointer is, what a release means, and the decisions that left the component.
+describe('toDiagram', () => {
+  it('is the client point less the svg box origin', () => {
+    expect(toDiagram({ left: 40, top: 70 }, { x: 240, y: 170 })).toEqual({ x: 200, y: 100 });
+    expect(toDiagram({ left: 0, top: 0 }, { x: 5, y: 6 })).toEqual({ x: 5, y: 6 });
+    expect(toDiagram({ left: -30, top: 12 }, { x: 0, y: 0 })).toEqual({ x: 30, y: -12 });
+  });
+});
+
+describe('linkRelease', () => {
+  // `a` stands at (0, 0): its handle is on its bottom edge at (160, 64), inside the step's own box edge. `b` is to the right.
+  const doc = docOf(blockOf('a', 0, 0), blockOf('b', 300, 0));
+  const handle = { x: STEP_W - 16, y: STEP_H };
+
+  it('keeps the hit circle at 12 px', () => {
+    expect(HANDLE_HIT_R).toBe(12);
+  });
+
+  it('is a press inside the handle circle, and exactly on it', () => {
+    expect(linkRelease(doc, handle, handle)).toEqual({ kind: 'press' });
+    expect(linkRelease(doc, handle, { x: handle.x - 8, y: handle.y })).toEqual({ kind: 'press' });
+    expect(linkRelease(doc, handle, { x: handle.x, y: handle.y - HANDLE_HIT_R }), 'on the circle, over the step body').toEqual({ kind: 'press' });
+    expect(linkRelease(doc, handle, { x: handle.x + HANDLE_HIT_R, y: handle.y })).toEqual({ kind: 'press' });
+  });
+
+  it('is a missed release past the circle over no step', () => {
+    expect(linkRelease(doc, handle, { x: handle.x, y: handle.y + HANDLE_HIT_R + 1 })).toEqual({ kind: 'missed' });
+    expect(linkRelease(doc, handle, { x: 250, y: 30 })).toEqual({ kind: 'missed' });
+  });
+
+  it('connects to another step under the pointer', () => {
+    expect(linkRelease(doc, handle, { x: 388, y: 32 })).toEqual({ kind: 'connect', to: 'b' });
+  });
+
+  it('connects to its own step from its body, past the circle: a deliberate loop', () => {
+    expect(linkRelease(doc, handle, { x: 88, y: 32 })).toEqual({ kind: 'connect', to: 'a' });
+    expect(linkRelease(doc, handle, { x: handle.x, y: handle.y - HANDLE_HIT_R - 1 })).toEqual({ kind: 'connect', to: 'a' });
+  });
+});
+
+describe('wireLive', () => {
+  const doc = docOf(blockOf('a', 0, 0, ['go', 'stop']));
+
+  it('is true for an outcome the draft has', () => {
+    expect(wireLive(doc, { block: 'a', outcome: 'go' })).toBe(true);
+    expect(wireLive(doc, { block: 'a', outcome: 'stop' })).toBe(true);
+  });
+
+  it('is false for no wire, a step that is gone and an outcome it no longer has', () => {
+    expect(wireLive(doc, null)).toBe(false);
+    expect(wireLive(doc, { block: 'gone', outcome: 'go' })).toBe(false);
+    expect(wireLive(doc, { block: 'a', outcome: 'gone' })).toBe(false);
+  });
+});
+
+describe('pressMeans', () => {
+  it('connects the waiting wire to the pressed step', () => {
+    const wire = { block: 'a', outcome: 'go' };
+    expect(pressMeans(wire, 'b')).toEqual({ kind: 'connect', wire, to: 'b' });
+    expect(pressMeans(wire, 'a')).toEqual({ kind: 'connect', wire, to: 'a' });
+  });
+
+  it('selects the pressed step when nothing waits', () => {
+    expect(pressMeans(null, 'b')).toEqual({ kind: 'select', id: 'b' });
+  });
+});
+
+describe('readProgrammes', () => {
+  const good = [{ slug: 'a', title: 'A', version: 1 }, { slug: 'b', title: 'B', version: 2 }];
+  const loading: FlowProgrammesView = { rows: 'loading', stale: null };
+  const held: FlowProgrammesView = { rows: good as unknown as FlowProgrammeRow[], stale: null };
+
+  it('replaces the rows with a good list and clears the stale word', () => {
+    expect(readProgrammes({ rows: held.rows, stale: 'old trouble' }, { ok: true, raw: { programmes: [{ slug: 'c' }] } })).toEqual({ rows: [{ slug: 'c' }], stale: null });
+    expect(readProgrammes(loading, { ok: true, raw: { programmes: [] } })).toEqual({ rows: [], stale: null });
+  });
+
+  it('reads an answer with no list as a failed read: the first one is the rows\' own failure', () => {
+    const failed = { rows: { failed: failWord(new Error(FLOW_PROGRAMMES_NO_LIST)) }, stale: null };
+    expect(readProgrammes(loading, { ok: true, raw: {} })).toEqual(failed);
+    expect(readProgrammes(loading, { ok: true, raw: null })).toEqual(failed);
+    expect(readProgrammes(loading, { ok: true, raw: { programmes: 'none' } })).toEqual(failed);
+  });
+
+  it('keeps the rows after a failure that follows a good read, and says why they may be old', () => {
+    const e = new Error('offline');
+    expect(readProgrammes(held, { ok: false, err: e })).toEqual({ rows: held.rows, stale: failWord(e) });
+    expect(readProgrammes(held, { ok: true, raw: {} })).toEqual({ rows: held.rows, stale: failWord(new Error(FLOW_PROGRAMMES_NO_LIST)) });
+  });
+
+  it('says a first failure as the rows\' own failure', () => {
+    const e = new Error('offline');
+    expect(readProgrammes(loading, { ok: false, err: e })).toEqual({ rows: { failed: failWord(e) }, stale: null });
+    const was: FlowProgrammesView = { rows: { failed: 'earlier' }, stale: null };
+    expect(readProgrammes(was, { ok: false, err: e })).toEqual({ rows: { failed: failWord(e) }, stale: null });
+  });
+
+  it('reads a list holding anything but an object as a failed read, never a throw (F3)', () => {
+    const bad = { rows: { failed: failWord(new Error(FLOW_PROGRAMMES_BAD_ROW)) }, stale: null };
+    for (const entry of [null, 3, 'text', ['a'], undefined, true]) {
+      const raw = { programmes: [{ slug: 'a' }, entry] };
+      expect(() => readProgrammes(loading, { ok: true, raw }), JSON.stringify(entry)).not.toThrow();
+      expect(readProgrammes(loading, { ok: true, raw }), JSON.stringify(entry)).toEqual(bad);
+      expect(readProgrammes(held, { ok: true, raw }), JSON.stringify(entry)).toEqual({ rows: held.rows, stale: bad.rows.failed });
+    }
   });
 });

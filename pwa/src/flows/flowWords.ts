@@ -33,6 +33,8 @@ export const failWord = (e: unknown, gateText: Readonly<Record<string, string>> 
 
 /** The programmes read answered with no list: a failed read, said after "The programmes could not be read:". */
 export const FLOW_PROGRAMMES_NO_LIST = 'the answer carried no list of programmes';
+/** The answer's list held an entry that is not a programme, so none of it can be trusted: a failed read too. */
+export const FLOW_PROGRAMMES_BAD_ROW = 'the answer held a programme that could not be read';
 
 /** A read that failed after a good one: the rows stay on screen, and this line says they may be old. */
 export const flowProgrammesStale = (why: string): string => `Not read again: ${why}. What is shown may be out of date.`;
@@ -184,14 +186,18 @@ export function flowMoveHistoryWords(m: FlowMoveView): string {
   return m.toBlock === null ? `${head}, where its runs place it` : `${head}, at ${m.toBlock}${m.picked ? ' (picked)' : ''}`;
 }
 
+/** Who stands on a step, said once: "1 programme here: A" or "2 programmes here: A, B". The step's accessible name and its
+ *  `<title>` both use it. */
+export const flowHereWords = (here: LiveHere): string =>
+  `${here.titles.length} programme${here.titles.length === 1 ? '' : 's'} here: ${here.titles.join(', ')}`;
+
 /** A movable step's accessible name: the step's own text (its kind, whether it is ccrc's locked one, its title and its role),
  *  then how to move it. The button's name replaces its children's text, so everything the step shows is said here. A diagram
  *  that cannot move a step (`movable` false: it selects and connects only) does not offer the arrow keys. */
 export function stepButtonName(b: Pick<FlowBlock, 'kind' | 'title' | 'role'>, here?: LiveHere, movable = true): string {
   const locked = b.kind === 'protocol' ? ', locked' : '';
   // Kit wave 18: the programmes standing on the step, said before the key hint.
-  const n = here?.titles.length ?? 0;
-  const who = here === undefined || n === 0 ? '' : `, ${n} programme${n === 1 ? '' : 's'} here: ${here.titles.join(', ')}`;
+  const who = here === undefined || here.titles.length === 0 ? '' : `, ${flowHereWords(here)}`;
   return `${b.title}, ${KIND_WORD[b.kind].toLowerCase()}${locked}, ${b.role}${who}${movable ? ': arrow keys move it' : ''}`;
 }
 

@@ -670,6 +670,15 @@ describe('the programmes on a flow (flows wave 3a)', () => {
     expect(screen.getByText('Programme D')).toBeInTheDocument();
   });
 
+  it('an answer whose list holds a null reads as a failed read and does not throw while rendering (fix round 1, F3)', async () => {
+    const programmes = [{ slug: 'programme-a', title: 'Programme A', version: 1, position: { blockId: 'dispatch', blockTitle: null, why: 'w' } }, null];
+    stubServer((c) => (c.url.endsWith('/programmes') ? { body: { programmes } } : { body: pinnedAnswer() }));
+    const { container } = render(<FlowsScreen openId={4} />);
+    expect(await screen.findByText(/The programmes could not be read/)).toBeInTheDocument();
+    expect(screen.queryByText('Programme A')).toBeNull();
+    expect(container.querySelectorAll('circle.flow-live')).toHaveLength(0);
+  });
+
   it('reads the programmes again after a move succeeds (two reads in all)', async () => {
     let moved = false;
     const base = answerFor(skeletonFlowDoc('Mine'), [1, 3]);
@@ -815,9 +824,10 @@ describe('connecting steps on the canvas (Kit wave 18)', () => {
     render(<FlowsScreen openId={4} />);
     const handle = await screen.findByRole('button', { name: flowHandleName('verified', verify.title, review.title) });
     // verify stands at (464, 96): its handle is centred at (624, 160); close-wave at (904, 96) has its centre at (992, 128).
-    fireEvent.pointerDown(handle, { clientX: 0, clientY: 0, pointerId: 1, button: 0 });
-    fireEvent.pointerMove(handle, { clientX: 368, clientY: -32, pointerId: 1 });
-    fireEvent.pointerUp(handle, { clientX: 368, clientY: -32, pointerId: 1 });
+    // The drop is the pointer's own point (jsdom's svg box is all zeros, so a client point is the diagram's own).
+    fireEvent.pointerDown(handle, { clientX: 624, clientY: 160, pointerId: 1, button: 0 });
+    fireEvent.pointerMove(handle, { clientX: 992, clientY: 128, pointerId: 1 });
+    fireEvent.pointerUp(handle, { clientX: 992, clientY: 128, pointerId: 1 });
     expect(outlineRow(`verified → ${byId(doc, 'close-wave').title}`).getAttribute('aria-pressed')).toBe('true');
     expect(screen.getByText('unsaved changes')).toBeInTheDocument();
   });
