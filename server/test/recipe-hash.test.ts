@@ -39,7 +39,7 @@ describe('the recipes\' FNV-1a', () => {
   });
   it('the two recipe versions are what they were (a moved hash changes neither)', () => {
     expect(FRAMES_RECIPE_VERSION).toBe('f8fec5d143bee0ed');
-    expect(ownListsRecipeVersion).toBe('a7078779d1f6e965');
+    expect(ownListsRecipeVersion).toBe('74b15f0dd20f7cc1');
   });
 });
 

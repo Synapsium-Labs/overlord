@@ -332,6 +332,24 @@ describe('an own-lists capture of a build that lists its start', () => {
     expect(spec.argv.slice(2)).toEqual(renderLaunchRow(launchRowOf(ROLE))!.flags);
   }, 60_000);
 
+  it('the role researcher, the one row without --agents, runs end to end: its own row\'s argv and its own digest', async () => {
+    const { runner, root, h } = rig();
+    const r = await runner.run('res1', BUILD, 'own-lists', undefined, 'researcher');
+    const res = read(r, 'researcher');
+    expect(res.digest).toBe(boxLaunchDigestOf('researcher'));
+    expect(res.digest).not.toBe(boxLaunchDigestOf('overlord'));
+    const spec = h.specs[0]!;
+    const p = capturePaths(root, 'res1', BUILD, root);
+    const plan = composeOwnListsLaunch(launchRowOf('researcher'), RECORDER, captureEnv(p, Number(new URL(Object.fromEntries(spec.env)['ANTHROPIC_BASE_URL']!).port), path.dirname(process.execPath)));
+    if (!plan.ok) throw new Error(plan.detail);
+    expect(spec.argv).toEqual(plan.argv);
+    expect(spec.argv).not.toContain('--agents');
+    expect(spec.argv.slice(2)).toEqual(renderLaunchRow(launchRowOf('researcher'))!.flags);
+    const other = composeOwnListsLaunch(launchRowOf('overlord'), RECORDER, captureEnv(p, Number(new URL(Object.fromEntries(spec.env)['ANTHROPIC_BASE_URL']!).port), path.dirname(process.execPath)));
+    if (!other.ok) throw new Error(other.detail);
+    expect(spec.argv).not.toEqual(other.argv);
+  }, 60_000);
+
   it('no value of the submission other than the role reaches the launch: two capture ids give one spec, but for their paths and the stand-in\'s port', async () => {
     const specOf = async (id: string): Promise<string> => {
       const { runner, h, root } = rig();

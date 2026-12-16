@@ -182,6 +182,7 @@ import {
   type ApprovalView,
 } from '../../../shared/api.js';
 import { deliveryStandingAnswerOf, deliveryViewsOf } from '../../../shared/deliveryLane.js';
+import { OWN_LISTS_LANE_ROLE, ownListsViewsOf } from '../../../shared/ownListsLane.js';
 import type { DeliveryStandingAnswer } from '../../../shared/deliveryResult.js';
 import { framesStandingReadOf, type FramesStandingAnswer } from '../../../shared/framesStanding.js';
 import { CLAUDE_ROLL_TARGETS, CLAUDE_ROLL_TARGETS_DEFAULT, isClaudeVersion, type ClaudeRollTargets } from '../../../shared/claudeVersion.js';
@@ -189,6 +190,7 @@ import { rollTargetsOf } from './rollTarget.js';
 import { decideRollTargets } from './rollIdleDecide.js';
 import { applyRollTargets } from './rollIdleAct.js';
 import { plainAutoMemoryOf } from '../continuity/profileFor.js';
+import { launchDigestOf } from '../continuity/launchProfile.js';
 import { coordinatorAdvisorOf } from '../continuity/advisorPolicy.js';
 import { markOperatorPrompt } from '../continuity/promptHandoffs.js';
 import {
@@ -2645,13 +2647,15 @@ export function registerCoordRoutes(
   /** D-8289: Settings › Automation › Test box's build list (`GET`, the record as `CoordStore.claudeBuilds` reads it) and the
    *  operator's **Capture again** (`POST`, `{build}` and nothing else: a FAILED build goes back to the queue, which sends it on
    *  its next pass while a session runs that build). The GET also carries `deliveries`, the paste delivery recipe's standing per build (Desktop polish wave 178;
-   *  `shared/deliveryLane.ts#deliveryViewsOf`, additive, no console surface reads it yet). Both session-gated, no box token: no machine lane reads or moves the trusted set. A record that cannot be
+   *  `shared/deliveryLane.ts#deliveryViewsOf`, additive, no console surface reads it yet), and `ownLists`, the stored own-lists word of the Overlord's row for the server's current profile digest per build (Overlord own lists W2; `shared/ownListsLane.ts#ownListsViewsOf`, additive, words and stamps only, no names, no console surface reads it yet). Both session-gated, no box token: no machine lane reads or moves the trusted set. A record that cannot be
    *  read is `unavailable`, never an empty list. Capture again's answer also carries `detail` on every accepted
    *  requeue: words saying when the build is sent (on the next pass while a session runs it). */
   const buildsAnswer = (reply: FastifyReply, coord: NonNullable<typeof deps.coord>, detail?: string): FastifyReply => {
     try {
       return reply.code(200).send({
-        ok: true, claudeBuilds: coord.claudeBuilds(), deliveries: deliveryViewsOf(coord.claudeBuildDeliveries()), ...(detail === undefined ? {} : { detail }),
+        ok: true, claudeBuilds: coord.claudeBuilds(), deliveries: deliveryViewsOf(coord.claudeBuildDeliveries()),
+        ownLists: ownListsViewsOf(coord.claudeBuildOwnListRows(), launchDigestOf(OWN_LISTS_LANE_ROLE)),
+        ...(detail === undefined ? {} : { detail }),
       });
     } catch (err) {
       return refuseRoute(reply, 'unavailable', { detail: `the build record could not be read (${err instanceof Error ? err.message : String(err)})` });

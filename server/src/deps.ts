@@ -316,6 +316,9 @@ export interface Deps {
   /** D-8289: the capture queue's transport to the test box, built in `index.ts`. Absent (a test, a script): builds are
    *  recorded and no job is sent. */
   buildCapture?: BuildCaptureTransport;
+  /** Own lists W2: the own-lists recipe's current version (`shared/ownListsResult.ts#ownListsRecipeVersion`), bound in
+   *  `index.ts` only. Absent (a test, a script): the capture lane's own-lists pass sends nothing. */
+  ownListsRecipeVersion?: string;
   /** Build capture runner spec 2026-11-22 §2.2: the copy of a build the test box refused `build-absent`, over the admin lane,
    *  built in `index.ts`. Absent (a test, a script): such a refusal is recorded `no-admin-lane`, and nothing is copied. */
   buildCopy?: BuildCopyTransport;
