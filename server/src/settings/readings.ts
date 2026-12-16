@@ -230,11 +230,11 @@ export async function gatherReadings(d: SettingsReadDeps): Promise<SettingsReadi
     return t !== null ? val(t) : bad(r.kind === 'unreadable' ? r.detail : 'the roll setting holds a value this build does not know');
   }));
   // The rest of the Automation rows and the continuity rows (settings S3, D-9665, review 5959's F7), each through its owner's own
-  // reader and narrowing, with its distinctions kept: a value; `null` for an absent row the owner reads as the default; the
-  // owner's reason, never a default, for a read that failed or a word this build does not know.
+  // reader and narrowing, with its distinctions kept: the owner's value, an absent row included (the owner's reader answers its
+  // own default for it, and compose spells a value equal to the catalogue's default `null`); the owner's reason, never a
+  // default, for a read that failed or a word this build does not know.
   at('retiring.automation.plainAutoMemory', store((s) => {
     const r = s.plainAutoMemorySettings();
-    if (r.kind === 'absent') return val(null);
     if (r.kind === 'unreadable') return bad(r.detail);
     const choice = plainAutoMemoryOf(r);
     return choice === null ? bad('the plain auto memory row holds a word this build does not know') : val(choice);
@@ -243,7 +243,6 @@ export async function gatherReadings(d: SettingsReadDeps): Promise<SettingsReadi
   // for both.
   const advisor = (pick: (a: CoordinatorAdvisorSetting) => unknown): Reading => store((s) => {
     const r = s.coordinatorAdvisorSettings();
-    if (r.kind === 'absent') return val(null);
     if (r.kind === 'unreadable') return bad(r.detail);
     const setting = coordinatorAdvisorOf(r);
     return setting === null ? bad('the coordinator advisor row holds a value this build does not know') : val(pick(setting));
@@ -263,7 +262,6 @@ export async function gatherReadings(d: SettingsReadDeps): Promise<SettingsReadi
   }));
   at('retiring.continuity.renewalMode', store((s) => {
     const r = s.renewalModeSetting();
-    if (r.kind === 'absent') return val(null);
     if (r.kind === 'unreadable') return bad(r.detail);
     const mode = renewalModeOf(r);
     return mode === null ? bad('the renewal mode row holds a word this build does not know') : val(mode);
