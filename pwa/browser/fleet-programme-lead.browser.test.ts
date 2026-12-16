@@ -103,15 +103,16 @@ const FIXTURE: AppFixture = {
   ],
 };
 
-const SKINS = [REFINED, INSTRUMENT] as const;
 const WIDTHS = [390, 1280] as const;
 
+let dist: string | undefined;
 let server: DistServer | undefined;
 let browser: Browser | undefined;
 
 beforeAll(async () => {
   const executablePath = resolveChrome(); // throws on a box with no Chrome: red, never skipped
-  server = await serveDist(sharedDist());
+  dist = sharedDist();
+  server = await serveDist(dist);
   browser = await chromium.launch({ executablePath, headless: true });
 }, 180_000);
 
