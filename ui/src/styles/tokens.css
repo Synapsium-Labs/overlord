@@ -288,13 +288,14 @@
   /* Step kinds (Kit wave 18, D-9800): the swatch before a step's kind word in the flow diagram, a non-text mark (3:1) on the
      card grounds. Hand-tuned here and in the light block in the families the generator draws from: blue, violet, attention,
      idle. Literal values, never an --acct-* or --status-* alias: those carry a lane and a session state. Gate and protocol
-     sit in the attention and idle families by design, so the kind word stays the primary cue; no kind takes an account's
-     colour (kept at least 0.06 OKLab from every --acct-*, pwa/test/kind-tokens.test.ts). Each is measured on the surface
-     and the raised ground by pwa/design/contrast-check.mjs. */
-  --kind-instruction: #78A1E1;  /* 6.86:1 vs surface, 6.27:1 vs raised */
-  --kind-skill:       #B291F2;  /* 7.07:1 vs surface, 6.46:1 vs raised */
-  --kind-gate:        #F2B22F;  /* 9.62:1 vs surface, 8.78:1 vs raised */
-  --kind-protocol:    #7C867D;  /* 4.78:1 vs surface, 4.37:1 vs raised */
+     sit in the attention and idle families by design, so the kind word stays the primary cue, but no kind equals a status
+     value (D-9805): each is kept at least 0.06 OKLab from every hex --status-* of this palette, and at least 0.07 from every
+     --acct-* and every other kind (pwa/test/kind-tokens.test.ts). Each is measured on the surface and the raised ground by
+     pwa/design/contrast-check.mjs. */
+  --kind-instruction: #77A0E0;  /* 6.78:1 vs surface, 6.19:1 vs raised */
+  --kind-skill:       #B08FF0;  /* 6.91:1 vs surface, 6.31:1 vs raised */
+  --kind-gate:        #E3A312;  /* 8.18:1 vs surface, 7.47:1 vs raised */
+  --kind-protocol:    #6B746C;  /* 3.73:1 vs surface, 3.41:1 vs raised */
 
   /* ------------------------------------------------------------------ *
    *  CODE WELLS — syntax spans + chrome. Wells are dark in BOTH themes, *
@@ -575,9 +576,9 @@
 
   /* Step kinds (D-9800), as in :root, for the light grounds. */
   --kind-instruction: #2F6FD0;  /* 4.88:1 vs surface, 4.16:1 vs raised */
-  --kind-skill:       #7F55CA;  /* 5.18:1 vs surface, 4.42:1 vs raised */
-  --kind-gate:        #B27400;  /* 3.90:1 vs surface, 3.32:1 vs raised */
-  --kind-protocol:    #6C766E;  /* 4.71:1 vs surface, 4.02:1 vs raised */
+  --kind-skill:       #8056CB;  /* 5.11:1 vs surface, 4.36:1 vs raised */
+  --kind-gate:        #AB5D09;  /* 4.88:1 vs surface, 4.17:1 vs raised */
+  --kind-protocol:    #7D8880;  /* 3.68:1 vs surface, 3.14:1 vs raised */
 
   /* Light theme earns real shadows; glow dims to a halo (a lamp in daylight). */
   --elev-card:  0 1px 3px rgba(26, 32, 27, 0.10), 0 1px 2px rgba(26, 32, 27, 0.06);
@@ -658,10 +659,10 @@
   --acct-amber:              #FDBAA4;
   --acct-green-tint:         #4E585C;
   --acct-green:              #BFDAA7;
-  --kind-instruction:        #81A1C1;
+  --kind-instruction:        #D3E9FF;
   --kind-skill:              #B790B0;
-  --kind-gate:               #F3D393;
-  --kind-protocol:           #A7B3CA;
+  --kind-gate:               #D6B677;
+  --kind-protocol:           #F9FBFF;
   --limit-track:             #4B5467;
   --limit-ok:                #A3BE8C;
   --limit-warn:              #EBCB8B;
@@ -736,7 +737,7 @@
   --kind-instruction:        #7198EC;
   --kind-skill:              #AC8BE7;
   --kind-gate:               #F8C67F;
-  --kind-protocol:           #6F79A4;
+  --kind-protocol:           #BEC9F9;
   --limit-track:             #30364A;
   --limit-ok:                #9ECE6A;
   --limit-warn:              #E0AF68;
@@ -808,10 +809,10 @@
   --acct-amber:              #FEBC78;
   --acct-green-tint:         #395A50;
   --acct-green:              #50FA7B;
-  --kind-instruction:        #8596CB;
+  --kind-instruction:        #C5D4FE;
   --kind-skill:              #BD93F9;
-  --kind-gate:               #F1FA8C;
-  --kind-protocol:           #C4D2FD;
+  --kind-gate:               #DDE678;
+  --kind-protocol:           #9CA7C7;
   --limit-track:             #4C4F62;
   --limit-ok:                #50FA7B;
   --limit-warn:              #F1FA8C;
@@ -885,8 +886,8 @@
   --acct-green:              #A6E3A1;
   --kind-instruction:        #7FAAEF;
   --kind-skill:              #BE99E9;
-  --kind-gate:               #F9E2AF;
-  --kind-protocol:           #9296AD;
+  --kind-gate:               #CCB684;
+  --kind-protocol:           #D7DCF5;
   --limit-track:             #4D4F62;
   --limit-ok:                #A6E3A1;
   --limit-warn:              #F9E2AF;
@@ -958,10 +959,10 @@
   --acct-amber:              #FDAF81;
   --acct-green-tint:         #525033;
   --acct-green:              #CACD40;
-  --kind-instruction:        #83A598;
+  --kind-instruction:        #89AB9E;
   --kind-skill:              #D3869B;
-  --kind-gate:               #FABD2F;
-  --kind-protocol:           #B5A79C;
+  --kind-gate:               #E2AB2C;
+  --kind-protocol:           #E1D3C6;
   --limit-track:             #58514D;
   --limit-ok:                #B8BB26;
   --limit-warn:              #FABD2F;
@@ -1035,8 +1036,8 @@
   --acct-green:              #A4D085;
   --kind-instruction:        #60AEEE;
   --kind-skill:              #C678DD;
-  --kind-gate:               #F4CE89;
-  --kind-protocol:           #8A92A0;
+  --kind-gate:               #FAD58F;
+  --kind-protocol:           #C4CCDA;
   --limit-track:             #464C59;
   --limit-ok:                #98C379;
   --limit-warn:              #E5C07B;
@@ -1110,8 +1111,8 @@
   --acct-green:              #A6BB3D;
   --kind-instruction:        #3092DA;
   --kind-skill:              #7F86DB;
-  --kind-gate:               #B58900;
-  --kind-protocol:           #799098;
+  --kind-gate:               #EABD51;
+  --kind-protocol:           #B0C9D0;
   --limit-track:             #194E5B;
   --limit-ok:                #90A41D;
   --limit-warn:              #C1941D;
@@ -1187,8 +1188,8 @@
   --acct-green:              #00732B;
   --kind-instruction:        #1A73E5;
   --kind-skill:              #8B5AEA;
-  --kind-gate:               #A26E11;
-  --kind-protocol:           #656D76;
+  --kind-gate:               #B07B26;
+  --kind-protocol:           #7F8790;
   --limit-track:             #ECEEF0;
   --limit-ok:                #1A7F37;
   --limit-warn:              #9A6700;
@@ -1264,8 +1265,8 @@
   --acct-green:              #5B6902;
   --kind-instruction:        #2289CF;
   --kind-skill:              #6C71C4;
-  --kind-gate:               #A47D07;
-  --kind-protocol:           #788585;
+  --kind-gate:               #624800;
+  --kind-protocol:           #424E4E;
   --limit-track:             #E4DECB;
   --limit-ok:                #6F7F11;
   --limit-warn:              #967312;
@@ -1341,8 +1342,8 @@
   --acct-green:              #217508;
   --kind-instruction:        #266EFE;
   --kind-skill:              #954AFF;
-  --kind-gate:               #B97410;
-  --kind-protocol:           #7F8293;
+  --kind-gate:               #734500;
+  --kind-protocol:           #4A4C5C;
   --limit-track:             #DCDFE5;
   --limit-ok:                #288B09;
   --limit-warn:              #AB6A08;
