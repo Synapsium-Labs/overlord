@@ -151,7 +151,7 @@ export function insertSystemMailTx(
 }
 
 /**
- * The evidence of one NEW run notice (run notice provenance; spec 2026-12-13, widened): binds the notice's MAIL row to the run
+ * The evidence of one NEW run notice (run notice provenance; spec 2026-12-15, widening 2026-12-13's): binds the notice's MAIL row to the run
  * and programme its transaction verified, to the observation row of its episode and to the producer's word. It is the ONE helper
  * that calls `CoordStore.insertRunNoticeMail`, and it runs INSIDE the producer's own transaction, after `insertSystemMailTx` and
  * the observation row, so a row that is not written withdraws the whole notice: it throws when the writer answers false (the

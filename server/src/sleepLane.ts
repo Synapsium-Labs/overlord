@@ -903,8 +903,9 @@ function tellCoordinator(deps: StopDoneSweepDeps, id: string, runId: number, sin
     }
     const n = workerAsleepNotice(id, runId, since);
     // `to` was read from the run's claimant above: the notice binds that column, so a claimant that changed since answers
-    // `recipient-changed` and nothing is written. The lane does not retry within its pass; a later pass over the sleeping
-    // worker reads the run again and tells the fresh claimant.
+    // `recipient-changed` and nothing is written. Nothing retries: this notice is the sleep act's, once, so it would be lost
+    // as a `run-gone` one is. The run is read and the notice written synchronously, so the word cannot reach here in one
+    // process; the check stays as defence.
     deps.stallNotice(r.run, { detail: n.detail, at: deps.now(), toId: to, kind: 'status', subject: n.subject, body: n.body, recipient: 'claimedBy' });
   } catch (err) {
     console.warn(`ccrc-server: stop-done: telling run ${runId}'s coordinator that ${id} sleeps failed (${errText(err)})`);

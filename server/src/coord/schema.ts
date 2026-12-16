@@ -5882,7 +5882,7 @@ export const MIGRATIONS: readonly string[] = [
 
   // ── 185: user_version 184 -> 185 ──────────────────────────────────────────
   // Run notice provenance, second slice (plan `docs/superpowers/plans/2026-12-16-run-notice-provenance-second-slice.md`; spec
-  // `2026-12-13-admission-wake-provenance-design.md`, widened): `admission_wake_mail.notice`, the word of the producing
+  // `2026-12-15-run-notice-provenance-design.md`): `admission_wake_mail.notice`, the word of the producing
   // transaction that bound a NEW run notice's mail row (the vocabulary is `rundefs.ts#RUN_NOTICE_WORDS`: the admission wake, the
   // stall watch, the landing notices and the turn report). The one writer is `store.ts#CoordStore.insertRunNoticeMail` (the
   // admission arm's writer, renamed and widened), and the one helper that calls it is `rundefsTx.ts#bindRunNoticeMailTx`, inside

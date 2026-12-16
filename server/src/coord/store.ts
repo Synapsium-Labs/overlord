@@ -1121,7 +1121,7 @@ export interface ObservedRunExpect {
  *  its own explicit comparison, so the run/session census sees each. The admission arm answers a mismatch `run-gone`,
  *  the other two arms `recipient-changed`. */
 function observedRunMatches(
-  row: { readonly claimedBy: string; readonly sessionId: string | null; readonly program: string },
+  row: { readonly claimedBy: string | null; readonly sessionId: string | null; readonly program: string },
   want: ObservedRunExpect,
 ): boolean {
   if (want.column === 'claimedBy' && row.claimedBy !== want.id) return false;
@@ -1131,7 +1131,7 @@ function observedRunMatches(
 }
 
 /** What the observation writer re-reads of a run. */
-interface ObservedRunRow { state: string; claimedBy: string; sessionId: string | null; program: string }
+interface ObservedRunRow { state: string; claimedBy: string | null; sessionId: string | null; program: string }
 
 /** `delegationRunStamps`' answer: every stamp, or the one reason none is given (all-or-failure). */
 export type DelegationRunStampsResult =
