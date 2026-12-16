@@ -550,6 +550,83 @@ describe('the flow diagram: connecting steps', () => {
     expect(onConnect).toHaveBeenCalledWith('review', 'findings', 'verify');
   });
 
+  describe('a second press on the waiting handle cancels the connection, as Escape does', () => {
+    const presses: ReadonlyArray<readonly [string, (el: Element) => void]> = [
+      ['Enter', (el) => { fireEvent.keyDown(el, { key: 'Enter' }); }],
+      ['Space', (el) => { fireEvent.keyDown(el, { key: ' ' }); }],
+      ['a click', (el) => { fireEvent.click(el, { detail: 1 }); }],
+      ['a click no pointer made', (el) => { fireEvent.click(el, { detail: 0 }); }],
+    ];
+    for (const [name, pressIt] of presses) {
+      it(`${name} on the active handle cancels: the cancelled words, aria-pressed off, focus kept, nothing connected`, () => {
+        const { handle, step, status, onConnect, onSelect } = mount();
+        handle().focus();
+        pressIt(handle());
+        expect(handle().getAttribute('aria-pressed')).toBe('true');
+        expect(status().textContent).toBe(flowConnectingWords('opened', open.title));
+        pressIt(handle());
+        expect(status().textContent).toBe(FLOW_CONNECT_CANCELLED);
+        expect(handle().getAttribute('aria-pressed')).toBe('false');
+        expect(handle()).toHaveFocus();
+        expect(onConnect).not.toHaveBeenCalled();
+        // The mode is over: the next press on a step selects, and a press on the handle starts it again.
+        fireEvent.keyDown(step(verify), { key: 'Enter' });
+        expect(onSelect).toHaveBeenCalledWith('verify');
+        pressIt(handle());
+        expect(handle().getAttribute('aria-pressed')).toBe('true');
+      });
+    }
+
+    it('a press on another handle still switches to that outcome, and a third press on it then cancels', () => {
+      const { handle, status, step, onConnect } = mount();
+      fireEvent.keyDown(handle(), { key: 'Enter' });
+      const finding = handle(review, 'findings', 'close-wave');
+      fireEvent.keyDown(finding, { key: 'Enter' });
+      expect(finding.getAttribute('aria-pressed')).toBe('true');
+      expect(handle().getAttribute('aria-pressed')).toBe('false');
+      expect(status().textContent).toBe(flowConnectingWords('findings', review.title));
+      fireEvent.keyDown(finding, { key: 'Enter' });
+      expect(finding.getAttribute('aria-pressed')).toBe('false');
+      expect(status().textContent).toBe(FLOW_CONNECT_CANCELLED);
+      fireEvent.keyDown(step(verify), { key: 'Enter' });
+      expect(onConnect).not.toHaveBeenCalled();
+    });
+
+    it('a pointer drag from the active handle still drags and connects: only a press without a drag toggles', () => {
+      const { handle, onConnect, status } = mount();
+      fireEvent.keyDown(handle(), { key: 'Enter' });
+      dragTo(handle(), 1, { x: 552, y: 128 });
+      fireEvent.click(handle(), { detail: 1 });   // the click the drag ends with
+      expect(onConnect).toHaveBeenCalledWith('open-wave', 'opened', 'verify');
+      expect(status().textContent).toBe(flowConnectedWords('opened', open.title, verify.title));
+    });
+
+    it("a mouse press and release on the active handle, then its click, cancels once", () => {
+      const { handle, status } = mount();
+      fireEvent.click(handle(), { detail: 1 });
+      press(handle(), 1, 10, 10);
+      release(handle(), 1, 11, 11);
+      fireEvent.click(handle(), { detail: 1 });
+      expect(status().textContent).toBe(FLOW_CONNECT_CANCELLED);
+      expect(handle().getAttribute('aria-pressed')).toBe('false');
+    });
+
+    it("a finger's tap presses once even when a click follows it, and a second tap cancels", () => {
+      const { handle, status } = mount();
+      const touch = { pointerType: 'touch' };
+      press(handle(), 1, 10, 10, touch);
+      release(handle(), 1, 12, 12, touch);
+      fireEvent.click(handle(), { detail: 1 });   // the click a tap may be followed by: the same press
+      expect(handle().getAttribute('aria-pressed')).toBe('true');
+      expect(status().textContent).toBe(flowConnectingWords('opened', open.title));
+      press(handle(), 2, 10, 10, touch);
+      release(handle(), 2, 12, 12, touch);
+      fireEvent.click(handle(), { detail: 1 });
+      expect(handle().getAttribute('aria-pressed')).toBe('false');
+      expect(status().textContent).toBe(FLOW_CONNECT_CANCELLED);
+    });
+  });
+
   it('a pointer drag from a handle draws a dashed accent line to the pointer and connects on release over a step', () => {
     const { container, handle, onConnect, onSelect, onMove, status } = mount();
     const h = handle();

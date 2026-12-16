@@ -39,6 +39,8 @@ function sides(a: FlowBlock, b: FlowBlock): [Side, Side] {
  *  a finger, whose tap wobbles. */
 const DRAG_SLOP = 4;
 const TOUCH_SLOP = 10;
+/** How long after a finger's tap on a handle its own click, if the browser sends one, is still that tap. */
+const TAP_CLICK_MS = 700;
 const KEY_STEP: Readonly<Record<string, [number, number]>> = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
 
 interface Drag { id: string; pointer: number; touch: boolean; x0: number; y0: number; dx: number; dy: number }
@@ -69,6 +71,8 @@ export function FlowDiagram(p: {
   // The click a drag ends with is not a selection (nor a connection's start or end).
   const dragged = useRef(false);
   const linkDragged = useRef(false);
+  // When a finger's tap on a handle last pressed it on release; the click that follows within TAP_CLICK_MS is the same press.
+  const tapAt = useRef<number | null>(null);
   const svg = useRef<SVGSVGElement>(null);
   const handleEls = useRef(new Map<string, SVGGElement>());
   const movable = p.onMove !== undefined;
@@ -115,6 +119,17 @@ export function FlowDiagram(p: {
     focusHandle(w);
   };
   const start = (w: Wire): void => { setWire(w); setNote(''); };
+  /** A press of a handle (Enter, Space, a click, a finger's tap): on the handle that is waiting it cancels, as Escape does (a
+   *  toggle that reports `aria-pressed` turns off when pressed again); on any other it starts, or switches to, that outcome. */
+  const toggle = (w: Wire): void => {
+    if (pending !== null && pending.block === w.block && pending.outcome === w.outcome) {
+      setWire(null);
+      setNote(FLOW_CONNECT_CANCELLED);
+      focusHandle(w);
+      return;
+    }
+    start(w);
+  };
   /** A step pressed: while a handle waits, that is its target; otherwise the step is selected. True when it connected. */
   const press = (id: string): boolean => {
     if (pending !== null) { connect(pending, id); return true; }
@@ -180,17 +195,21 @@ export function FlowDiagram(p: {
       ref: (el: SVGGElement | null) => { if (el === null) handleEls.current.delete(`${b.id}/${outcome}`); else handleEls.current.set(`${b.id}/${outcome}`, el); },
       onKeyDown: (ev: KeyboardEvent<SVGGElement>) => {
         if (ev.altKey || ev.ctrlKey || ev.metaKey) return;
-        if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); start(w); }
+        if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); toggle(w); }
       },
-      // The click a drag ends with starts nothing; a click no pointer made (detail 0) always starts.
+      // The click a drag ends with starts nothing; a click no pointer made (detail 0) always presses. The click that follows
+      // a finger's tap, already pressed on release, is the same press: it must not toggle it back.
       onClick: (ev: MouseEvent<SVGGElement>) => {
         const endsDrag = linkDragged.current && ev.detail > 0;
         linkDragged.current = false;
-        if (!endsDrag) start(w);
+        const tapped = tapAt.current !== null && ev.detail > 0 && Date.now() - tapAt.current < TAP_CLICK_MS;
+        tapAt.current = null;
+        if (!endsDrag && !tapped) toggle(w);
       },
       onPointerDown: (ev: PointerEvent<SVGGElement>) => {
         // A press on a handle belongs to the handle alone: nothing above it sees it.
         ev.stopPropagation();
+        tapAt.current = null;
         if (ev.button !== 0 || drag !== null || link !== null) return;
         ev.currentTarget.setPointerCapture?.(ev.pointerId);
         setLink({ ...w, pointer: ev.pointerId, touch: ev.pointerType === 'touch', x0: ev.clientX, y0: ev.clientY, dx: 0, dy: 0, sx: b.at.x + x, sy: b.at.y + y, off: false });
@@ -209,8 +228,9 @@ export function FlowDiagram(p: {
         linkDragged.current = moved || was.off;
         if (was.off) return;
         if (!moved) {
-          // A tap that wobbled had its touchmove held and may fire no click: it starts here. A click starts the same wire again.
-          if (was.touch) start(was);
+          // A tap that wobbled had its touchmove held and may fire no click: it presses here, and the click that may follow
+          // is spent (`tapAt`), so one tap is one press.
+          if (was.touch) { tapAt.current = Date.now(); toggle(was); }
           return;
         }
         const to = blockAt(p.doc, { x: was.sx + (ev.clientX - was.x0), y: was.sy + (ev.clientY - was.y0) });
