@@ -68,7 +68,7 @@ Red was measured on the worktree, before the constant and the line existed: 3 fa
 
 | Case | Before | After |
 |---|---|---|
-| The words case: the note names the three moved cards and Debug | red (`TypeError`: `AUTOMATION_MOVED_TEXT` imports as `undefined`, see §6 D-TBD-red-is-a-type-error) | green |
+| The words case: the note names the three moved cards and Debug | red (`TypeError`: `AUTOMATION_MOVED_TEXT` imports as `undefined`, see §6, D-9868) | green |
 | An item written before the move links `/settings/automation`, and that page draws no Test box | **green on main** (the ground case, not counted) | green |
 | The first line says where the moved cards went, before the first card heading | red (`the pointer line` is null) | green |
 | The pointer is an in-console link: an ordinary click lands on Debug, a modified click is left to the browser | red (`TypeError` reading `link`) | green |
@@ -147,6 +147,7 @@ None was run in the worktree.
 | M5 | The comment skip applied to deploy examples too | case 4 only |
 | M6 | The skip's matcher widened to any non-blank line | case 3 only (the skip matched 510 lines) |
 | M7 | The whitespace collapse removed | case 5 only (P9 counted 0) |
+| M12 | The deploy-example test back to top-level files only (`deploy/<name>.example`; the whole-branch review's fix, which reads `deploy/testbox/ccrc.env.example` and any other example in a subfolder whole) | case 4 only (1 of 5): its new subfolder line. Red on the worktree before the widening, the same case. |
 | M8 | The route lookup back to a bare non-null read, with no throw | route-gone case (1 of 19) |
 | M9 | The path check deleted | path-null case (1 of 19; the message then names the "Go to" lookup with `null`) |
 | M10 | The "Go to" lookup back to a bare non-null read | command-gone case (1 of 19) |
@@ -154,16 +155,17 @@ None was run in the worktree.
 
 ## 6. Departures
 
-The coordinator allocates the numbers, and each departure is also listed in the plan's Deviations found section.
+The coordinator issued the numbers, D-9868 to D-9870, and each departure is also listed in the plan's Deviations found
+section.
 
-- **D-TBD-red-is-a-type-error.** Tasks 1 and 3 said a test file importing a missing export would fail to load. In vitest, a
+- **D-9868 (red is a type error).** Tasks 1 and 3 said a test file importing a missing export would fail to load. In vitest, a
   missing named export imports as `undefined`, so the file loads and each new case fails with a `TypeError`. The red runs
   record that, per case (§4). The red-first claim is unchanged: each case was red before its cure.
-- **D-TBD-census-hit-functions.** The plan's census had its reading rule and its skip inline. For M5 and M6 to have a target
+- **D-9869 (the census's hit functions).** The plan's census had its reading rule and its skip inline. For M5 and M6 to have a target
   a case calls, Task 2 put them in two small functions in the test file: `readHits` (how a file is read: a code file less
   its comment lines, a deploy example or the manual whole) and `skippedHits` (what `SKIPPED` matches). Cases 2, 3 and 4 call
   them.
-- **D-TBD-helper-move-rewires-the-caller.** The helper move commit did more than swap imports. `manual-pointers.test.ts`'s
+- **D-9870 (the helper move rewires its caller).** The helper move commit did more than swap imports. `manual-pointers.test.ts`'s
   `pointerHits` now calls the shared `codeLineHits`, and its file loader is the shared `readTexts`; its `git ls-files` call
   stays in its own source, which CI's fast plan needs. Behaviour is identical: the 3 cases passed before and after
   (measured).
