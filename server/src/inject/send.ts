@@ -3,7 +3,7 @@ import { autoContinueArmed, editHintShown, freeTextRow, hasMenu, parseDialog, st
 import { PROMPT_GLYPH } from '../../../shared/pane-glyph.js';
 import type { KeyedQueue } from './queue.js';
 import {
-  composePrompt, isDialogMultiIndexes, isDialogTab, isDialogText, MAIL_ENVELOPE_FENCE,
+  composePrompt, isDialogMultiIndexes, isDialogTab, isDialogText,
   type Dialog, type DialogAnswered, type DialogMultiRefuseCode, type DialogRefuseCode, type DialogTabMoved,
   type DialogTabRefuseCode, type DialogTextRefuseCode, type FleetSession, type InterruptRefusalBody,
 } from '../../../shared/api.js';
@@ -841,52 +841,19 @@ function matchesOwnDraft(ansiPane: string, parts: readonly string[]): boolean {
 }
 
 /**
- * Draft shapes only THIS system's OLD typed-envelope lane could ever have
- * produced: a Claude Code paste-chip collapse of a multi-line envelope it
- * typed (`[Pasted text #N …]`), or a stranded ```ccrc-mail fence opener —
- * `renderEnvelope`'s own first rendered line — left un-submitted by a lost
- * Enter. The reference-nudge lane (robust-mail-delivery spec §1) never types
- * a multi-line payload again, so once every corrupted box has been migrated
- * past, this matches nothing new — it exists to recover what the old lane
- * already left behind, not to widen what counts as "ours" going forward.
- *
- * Deliberately narrow: a genuine human draft matches NEITHER shape — no
- * human mid-sentence thought starts with a literal `[Pasted text #` chip or
- * opens a ```ccrc-mail fence — so `clearMailResidue`'s gate on this function
- * can never clear a human's own text (F2).
- *
- * AND IT STAYS A PURE TEXT PREDICATE. Task 407 wanted the stranded `/clear`
- * `dispatch.ts` leaves behind cleared too, and the obvious place looked like a
- * third rung here. It is not: `/clear` is four characters a human plausibly
- * types and leaves sitting, so no property of the STRING distinguishes ours
- * from theirs, and this function's whole guarantee above — "matches nothing a
- * human would write" — would have become false. The distinction that actually
- * exists is PROVENANCE, and provenance is not in this function's arguments.
- * See `isStrandedClear` and `sendPrompt`'s `ownStrandedClear` below.
- *
- * The fence comes from `MAIL_ENVELOPE_FENCE` (`shared/api.ts`) rather than a
- * hand-spelled literal — `single-definition.test.ts`'s own recorded gap,
- * taking the invitation its comment left by name.
- */
-/**
  * Claude Code's input box COLLAPSES a large burst of typed text into a chip —
  * `[Pasted text #1]`, or `[Pasted text #1 +54 lines]` when the payload carried
  * newlines. It is the widget's own rendering of text it holds in full, not a
  * truncation: pressing Enter submits the whole thing.
  *
- * Named for the shape rather than for one caller, because it now has two with
- * opposite questions. `isMailResidue` asks "could a human have written this?"
- * (no — so the old lane's residue is safe to clear). The echo check asks "is
- * this our own message, collapsed?" and answers it from PROVENANCE, not from
- * the string: see the ordinary `verify-failed` arm.
+ * Named for the shape rather than for one caller. The box diagnostics ask only
+ * "does this row start like a chip" (a word on the log line), and the echo
+ * check's `submittable` asks "is this our own message, collapsed?" and answers it
+ * from PROVENANCE, not from the string: see the ordinary `verify-failed` arm.
+ * Nothing treats the shape alone as permission to clear: a person can paste a
+ * chip, so a chip the lane cannot prove it typed is a draft like any other.
  */
 const PASTE_CHIP = /^\[Pasted text #\d+/;
-export function isMailResidue(draft: string): boolean {
-  if (draft === '') return false;
-  if (PASTE_CHIP.test(draft)) return true;
-  if (draft.startsWith('```') && draft.includes(MAIL_ENVELOPE_FENCE)) return true;
-  return false;
-}
 
 /**
  * ONE chip and nothing else on the row, in the two shapes Claude Code 2.1.300
@@ -917,7 +884,7 @@ const PASTE_COLLAPSE_FLOOR = 800;
  * half of D-5087. `proven-empty`: the clobber guard read an
  * empty box (no marker-row text, no rows below it). `cleared-by-us`: the box
  * held something and this call's own clear emptied it (`onDraft: 'replace'`,
- * `clearMailResidue`, `ownStrandedClear`), or this call's own `C-s` stashed it and
+ * `ownStrandedClear`), or this call's own `C-s` stashed it and
  * the box was verified empty after (`onDraft: 'stash'`, D-5911). `unproven` is the starting value, so a
  * path that forgets to establish the proof submits nothing.
  */
@@ -1131,8 +1098,9 @@ const STRANDED_CLEAR = INJECTED_PROMPTS.clear.text;
  * `/clear` sitting in a box is equally consistent with an operator having
  * typed one and walked away. `sendPrompt` only consults this when the caller
  * has separately PROVEN the send was its own (`ownStrandedClear`), and a
- * caller with no proof gets the ordinary `draft-present` refusal — the
- * default, not a fallback.
+ * caller with no proof gets the ordinary `onDraft` path (`draft-present` by
+ * default) — the default, not a fallback. It is the only text gate left on a
+ * clear: a paste chip or a fence has none (wave 266).
  *
  * THE WHOLE BOX, not the marker row: the stranded send was one line, so a box
  * with rows below the marker is not the box we left, and a C-u fired at it
@@ -1447,14 +1415,13 @@ export async function typeComposedLines(tmux: Tmux, id: string, parts: readonly 
  * because the earlier send may have landed and nothing is ever retyped. It types, clears and
  * stashes nothing (`onDraft` is not consulted).
  *
- * `clearMailResidue` (robust-mail-delivery spec §2.2): a caller that sets
- * this is stating "if the box holds MACHINE residue this system's own old
- * lane left behind (`isMailResidue`), clear it and proceed — never a human
- * draft, which `isMailResidue` structurally cannot match." Checked AFTER
- * `resumeIfOwn` (an own stale nudge is resumed, not cleared and retyped) and
- * BEFORE the ordinary `onDraft: 'replace'`/`draft-present` fork, so a caller that
- * sets both gets: resume own draft > clear+type over recognized residue >
- * `onDraft` (refuse, replace or stash).
+ * A paste chip or a ```ccrc-mail fence in the box is a draft like any other
+ * (desktop polish wave 266): a person can paste a chip, and nothing in the string
+ * says who typed it, so there is no clear that goes by its shape. It takes the
+ * caller's `onDraft` path (the mail lane stashes it, `C-s`, and gives it back
+ * after the send). The one chip this call may submit is its OWN, proved in the
+ * call (`ownPasteChip`). An older arm that cleared residue by shape, behind an
+ * option named for it, is gone.
  *
  * `ownStrandedClear` (Task 407, operator ruling): a caller that sets this is
  * stating "I HAVE PROOF this system typed a `/clear` into this box and the
@@ -1468,8 +1435,8 @@ export async function typeComposedLines(tmux: Tmux, id: string, parts: readonly 
  * FLAG, not the string, is what opens the clear. `watch.ts` sets it from
  * `CoordStore.strandedClear` — a durable `clear-refused:enter-ignored` run
  * event — and a caller with nothing to read passes nothing and gets the
- * ordinary refusal. Same rung as `clearMailResidue`, and both still lose to
- * `resumeIfOwn`.
+ * ordinary `onDraft` path. It is checked after `resumeIfOwn` and before `onDraft`,
+ * and still loses to `resumeIfOwn`.
  *
  * `holdIfAutoContinueArmed` (D-2368): a caller that sets this is stating "if
  * Claude Code's own limit recovery is armed on this pane, refuse rather than
@@ -1499,7 +1466,7 @@ export function sendPrompt(
   id: string,
   text: string,
   opts: { onDraft?: OnDraft; attachments?: readonly string[]; resumeIfOwn?: boolean | 'whole';
-          clearMailResidue?: boolean; ownStrandedClear?: boolean; holdIfAutoContinueArmed?: boolean;
+          ownStrandedClear?: boolean; holdIfAutoContinueArmed?: boolean;
           refuseIfTurnRunning?: boolean;
           /** Asked inside the session's queue slot, before the first key: `stop` returns `target-moved` and types nothing. */
           recheck?: () => 'go' | 'stop' } = {},
@@ -1650,23 +1617,15 @@ export function sendPrompt(
         // D-6011: the resume goes through the same `submit`, so a held stash gates its retry Enter too.
         return submit(stillStartsWith(needle));
       }
-      // `clearMailResidue`: the box holds MACHINE residue this system's OLD
-      // typed-envelope lane left behind (a paste-chip collapse or a stranded
-      // ```ccrc-mail fence — `isMailResidue`'s own docstring), and the caller
-      // has said it is safe to clear it. Checked before the ordinary
-      // `onDraft: 'replace'`/`draft-present` fork so a residue-aware caller need not
-      // also pass `onDraft: 'replace'` — clearing recognized machine debris is not
-      // the same permission as clearing whatever a human is mid-typing.
-      //
-      // `ownStrandedClear` rides the SAME clear, deliberately: the act is
-      // identical (C-u the box, then type), and only the permission differs.
-      // `isMailResidue` answers "no human writes this"; `ownStrandedClear`
-      // answers "this system PROVED it wrote this one" — a `/clear` with no
-      // proof behind it falls through to the refusal below, untouched, which
-      // is what keeps the refuse-only ruling true for an operator who typed
-      // the same four characters.
-      if ((opts.clearMailResidue === true && isMailResidue(draft))
-          || (opts.ownStrandedClear === true && isStrandedClear(pane))) {
+      // `ownStrandedClear`: the one clear that is not `onDraft: 'replace'`. It is
+      // the caller's PROOF, not the box's shape, that opens it: "this system
+      // PROVED it typed this `/clear`" (`isStrandedClear` is the text half). A
+      // `/clear` with no proof behind it falls through to the `onDraft` fork
+      // below, untouched, which is what keeps the refuse-only ruling true for an
+      // operator who typed the same four characters. A paste chip or a
+      // ```ccrc-mail fence gets no clear of its own: no string tells our chip from
+      // a person's, so it takes that same fork (wave 266).
+      if (opts.ownStrandedClear === true && isStrandedClear(pane)) {
         const cleared = await clearBox(d, id, sleep, { blind: 1, look: REPLACE_MAX_PRESSES - 1 });
         if (cleared.state === 'dead') return { ok: false, error: 'not-alive' };
         if (cleared.state === 'menu') return { ok: false, error: 'dialog-open' };

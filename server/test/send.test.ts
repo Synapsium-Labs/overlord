@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { KeyedQueue } from '../src/inject/queue.js';
-import { sendPrompt, submitEnter, answerDialogText, draftOf, draftOfMeasured, isMailResidue, refusalShape, ECHO_BUDGET_MS, ECHO_POLL_MS, SUBMIT_TRIES } from '../src/inject/send.js';
+import { sendPrompt, submitEnter, answerDialogText, draftOf, draftOfMeasured, refusalShape, ECHO_BUDGET_MS, ECHO_POLL_MS, SUBMIT_TRIES } from '../src/inject/send.js';
 import { parseDialog } from '../src/pane/dialog.js';
 import { Tmux, type Runner } from '../src/exec.js';
 import { renderEnvelope } from '../src/coord/envelope.js';
@@ -62,7 +62,7 @@ function fakeTmux(panes: (string | null)[]) {
  *
  * Module-level because three describes need it and a fourth copy of the same
  * seven rows is how fixtures drift: `clearBox`'s terminator, the clobber
- * guard, and `clearMailResidue`'s refusal are all arguments about THIS pane,
+ * guard, and the clear arm's refusal are all arguments about THIS pane,
  * and they have to be arguments about the same one.
  */
 const BLANK_MARKER_WITH_CONTENT = [
@@ -1048,42 +1048,14 @@ describe('sendPrompt resumeIfOwn discriminates PER DELIVERY, not just per marker
   });
 });
 
-// `clearMailResidue` (robust-mail-delivery spec §2.2): the safe dirty-box
-// clear. The reference-nudge lane's own residue — a CC paste-chip collapse of
-// the OLD lane's typed multi-line envelope, or a stranded ```ccrc-mail fence
-// opener — is recognized and cleared before typing, so the lane can recover a
-// box the old typed-envelope lane left corrupted (build4's wave-2 dogfood)
-// without a human clearing it by hand. Gated on `isMailResidue`'s own
-// fingerprint, which matches NEITHER of the two shapes a genuine human draft
-// would ever produce — F2 (never type over a human) is unaffected.
-describe('isMailResidue', () => {
-  it('matches a CC paste-chip collapse — the shape a multi-line typed envelope leaves behind', () => {
-    expect(isMailResidue('[Pasted text #1 +54 lines]')).toBe(true);
-    expect(isMailResidue('[Pasted text #23 +2 lines]')).toBe(true);
-  });
-
-  it('matches a stranded ```ccrc-mail fence opener — the OLD lane\'s envelope marker row', () => {
-    expect(isMailResidue('```ccrc-mail')).toBe(true);
-    expect(isMailResidue('````ccrc-mail')).toBe(true); // a wider fence, escaped for a body with backticks in it
-  });
-
-  it('does NOT match an ordinary code fence with no ccrc-mail tag — a human\'s own pasted snippet', () => {
-    expect(isMailResidue('```ts')).toBe(false);
-    expect(isMailResidue('```')).toBe(false);
-  });
-
-  it('does NOT match plain human text, including text that happens to mention "Pasted" or "ccrc-mail" mid-sentence', () => {
-    expect(isMailResidue('can you also check the staging deploy')).toBe(false);
-    expect(isMailResidue('I pasted text #1 into the wrong window')).toBe(false); // lowercase, not the chip shape
-    expect(isMailResidue('the ccrc-mail lane looks broken to me')).toBe(false); // mentions it, doesn't fence it
-  });
-
-  it('does NOT match an empty draft', () => {
-    expect(isMailResidue('')).toBe(false);
-  });
-});
-
-describe('sendPrompt clearMailResidue', () => {
+// The dirty-box rule for a paste chip or a ```ccrc-mail fence (robust-mail-delivery
+// spec §2.2, as ruled in desktop polish wave 266). The old typed-envelope lane could
+// leave either behind, and an option once cleared them by their shape. Wave 266
+// removed it (`isMailResidue`, `clearMailResidue`): a person can paste a chip, and no
+// string says who typed it, so the lane cannot prove one is its own. It is a draft
+// like any other, and the caller's `onDraft` path decides what happens to it. F2
+// (never type over a human) holds for every shape.
+describe('sendPrompt: a paste chip or a ccrc-mail fence is a draft like any other', () => {
   // Desktop polish wave 266: nothing proves who typed a chip or a fence, so it is a person's draft like any other.
   it('a paste chip is a draft: refused as draft-present, never cleared', async () => {
     const { tmux, calls } = fakeTmux([
@@ -1094,7 +1066,7 @@ describe('sendPrompt clearMailResidue', () => {
     ]);
     const res = await sendPrompt(
       { tmux, queue: new KeyedQueue(), sleep: noSleep }, 'x', 'ccrc-mail: you have new mail. List it.',
-      { resumeIfOwn: true, clearMailResidue: true },
+      { resumeIfOwn: true },
     );
     expect(res).toEqual({ ok: false, error: 'draft-present', draft: '[Pasted text #1 +54 lines]' });
     expect(sendKeysCalls(calls)).toEqual([]);
@@ -1109,36 +1081,36 @@ describe('sendPrompt clearMailResidue', () => {
     ]);
     const res = await sendPrompt(
       { tmux, queue: new KeyedQueue(), sleep: noSleep }, 'x', 'ccrc-mail: you have new mail. List it.',
-      { resumeIfOwn: true, clearMailResidue: true },
+      { resumeIfOwn: true },
     );
     expect(res).toEqual({ ok: false, error: 'draft-present', draft: '```ccrc-mail' });
     expect(sendKeysCalls(calls)).toEqual([]);
   });
 
-  it('a genuine human draft is STILL refused as draft-present, even with clearMailResidue set — F2 preserved (hard case d)', async () => {
+  it('a genuine human draft is STILL refused as draft-present — F2 preserved (hard case d)', async () => {
     const { tmux, calls } = fakeTmux(['❯ can you also check the staging deploy\n']);
     const res = await sendPrompt(
       { tmux, queue: new KeyedQueue(), sleep: noSleep }, 'x', 'ccrc-mail: you have new mail. List it.',
-      { resumeIfOwn: true, clearMailResidue: true },
+      { resumeIfOwn: true },
     );
     expect(res).toEqual({ ok: false, error: 'draft-present', draft: 'can you also check the staging deploy' });
     // No C-u, nothing typed — the human draft is never touched.
     expect(sendKeysCalls(calls)).toEqual([]);
   });
 
-  // THE SHAPE WITH NO FIXTURE, and the one Task 407 is about to make
-  // dangerous. Widening the clobber guard (§4.2) made this arm reachable for a
-  // box whose MARKER ROW IS BLANK: `draft` is '' while rows 2..N hold a human's
-  // text. It falls through to `draft-present` today only because
-  // `isMailResidue('')` is false — a recogniser that answered TRUE on a blank
-  // marker row would put the mail lane's C-u onto somebody's rows 2..N, under a
-  // refuse-only ruling, and nothing in this file would have gone red. Task 407
-  // extends that recogniser; this is the test that watches it.
+  // THE SHAPE WITH NO FIXTURE, and the one Task 407 made dangerous. Widening
+  // the clobber guard (§4.2) made this arm reachable for a box whose MARKER ROW
+  // IS BLANK: `draft` is '' while rows 2..N hold a human's text. It falls
+  // through to `draft-present` only because the clear arm's text gate reads a
+  // blank marker row as no match — a gate that answered TRUE on a blank marker
+  // row would put the mail lane's C-u onto somebody's rows 2..N, under a
+  // refuse-only ruling, and nothing in this file would have gone red. This is
+  // the test that watches it.
   it('a BLANK marker row with a human’s rows below it is refused, never cleared', async () => {
     const { tmux, calls } = fakeTmux([BLANK_MARKER_WITH_CONTENT]);
     const res = await sendPrompt(
       { tmux, queue: new KeyedQueue(), sleep: noSleep }, 'x', 'ccrc-mail: you have new mail. List it.',
-      { resumeIfOwn: true, clearMailResidue: true },
+      { resumeIfOwn: true },
     );
     expect(res).toMatchObject({ ok: false, error: 'draft-present' });
     // Not one keystroke — no C-u at the human's rows, nothing typed over them.
@@ -1147,26 +1119,16 @@ describe('sendPrompt clearMailResidue', () => {
     expect((res as { draft?: string }).draft).toBe('the human’s real second line\nand a third');
   });
 
-  it('without clearMailResidue, an identical chip is STILL refused as draft-present — opt-in only', async () => {
-    const { tmux, calls } = fakeTmux(['❯ [Pasted text #1 +54 lines]\n']);
-    const res = await sendPrompt(
-      { tmux, queue: new KeyedQueue(), sleep: noSleep }, 'x', 'ccrc-mail: you have new mail. List it.',
-      { resumeIfOwn: true },
-    );
-    expect(res).toEqual({ ok: false, error: 'draft-present', draft: '[Pasted text #1 +54 lines]' });
-    expect(sendKeysCalls(calls)).toEqual([]);
-  });
-
   it('resumeIfOwn still takes priority: a stale OWN nudge is resumed (Enter only), never cleared', async () => {
     const nudge = 'ccrc-mail: you have new mail. List it.';
     const { tmux, calls } = fakeTmux([boxPane([nudge]), EMPTY_BOX]);
     const res = await sendPrompt(
       { tmux, queue: new KeyedQueue(), sleep: noSleep }, 'x', nudge,
-      { resumeIfOwn: true, clearMailResidue: true },
+      { resumeIfOwn: true },
     );
     expect(res).toEqual({ ok: true });
     // Only Enter — no C-u, no retype: resumeIfOwn's own-draft match wins
-    // before clearMailResidue's residue check is ever reached.
+    // before any clear or stash is ever reached.
     expect(sendKeysCalls(calls)).toEqual([['tmux', 'send-keys', '-t', '=cc-x:', 'Enter']]);
   });
 
@@ -1185,11 +1147,11 @@ describe('sendPrompt clearMailResidue', () => {
 // able to PROVE it typed this one (`ownStrandedClear`); with no proof the box
 // is refused, and that is the default rather than a fallback.
 //
-// Which is why this decision is NOT in `isMailResidue`. That function is a
-// pure text predicate: its inputs are one string, and provenance is not in
-// them. Putting `/clear` there would have made it answer a question its
-// arguments cannot see — and would have opened the mail lane's own C-u onto
-// an operator's `/clear` on every delivery with a prior attempt on record.
+// Which is why no rule goes by the box's text alone: a clear that went by the
+// string would answer a question its input cannot see, and would open the mail
+// lane's own C-u onto an operator's `/clear`. Desktop polish wave 266 removed
+// the one shape-based clear that was left (`isMailResidue`, a paste chip or a
+// ```ccrc-mail fence), for the same reason: a person can paste a chip.
 describe('sendPrompt ownStrandedClear', () => {
   const CLEAR_BOX = '❯ /clear\n';
   const NUDGE = 'ccrc-mail: you have new mail. List it.';
@@ -1203,7 +1165,7 @@ describe('sendPrompt ownStrandedClear', () => {
     ]);
     const res = await sendPrompt(
       { tmux, queue: new KeyedQueue(), sleep: noSleep }, 'x', NUDGE,
-      { resumeIfOwn: true, clearMailResidue: true, ownStrandedClear: true },
+      { resumeIfOwn: true, ownStrandedClear: true },
     );
     expect(res).toEqual({ ok: true });
     expect(sendKeysCalls(calls)).toEqual([
@@ -1216,23 +1178,15 @@ describe('sendPrompt ownStrandedClear', () => {
   // THE PAIR THAT IS THE WHOLE POINT: byte-identical box, opposite answers,
   // and the only difference is whether the caller could prove provenance. An
   // implementation that decides this from the text alone cannot pass both.
-  it('refuses a byte-identical /clear it CANNOT prove is its own — even with clearMailResidue set', async () => {
+  it('refuses a byte-identical /clear it CANNOT prove is its own', async () => {
     const { tmux, calls } = fakeTmux([CLEAR_BOX]);
     const res = await sendPrompt(
       { tmux, queue: new KeyedQueue(), sleep: noSleep }, 'x', NUDGE,
-      { resumeIfOwn: true, clearMailResidue: true },
+      { resumeIfOwn: true },
     );
     expect(res).toEqual({ ok: false, error: 'draft-present', draft: '/clear' });
     // REFUSE-ONLY: not one keystroke goes near an operator's four characters.
     expect(sendKeysCalls(calls)).toEqual([]);
-  });
-
-  // The text predicate stays a text predicate. If `/clear` ever migrates into
-  // it, the refusal above stops being reachable through the mail lane — which
-  // passes `clearMailResidue` on every delivery with a prior attempt.
-  it('isMailResidue does not know about /clear — provenance is not in its inputs', () => {
-    expect(isMailResidue('/clear')).toBe(false);
-    expect(isMailResidue(' /clear ')).toBe(false);
   });
 
   it('the permission is scoped to that ONE draft — any other text is still refused', async () => {

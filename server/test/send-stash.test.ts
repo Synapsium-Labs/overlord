@@ -996,7 +996,7 @@ describe("onDraft: 'stash' (D-5911)", () => {
       expect(own.keys).toEqual(['Enter']);
 
       const residue = fakeCc({ box: ['```ccrc-mail'] });
-      await send(residue, 'hi', { ...STASH, clearMailResidue: true });
+      await send(residue, 'hi', { ...STASH });
       // Desktop polish wave 266: nothing proves who typed the fence, so it is a person's draft, stashed and never cleared.
       expect(residue.keys[0]).toBe('C-s');
       expect(residue.keys).not.toContain('C-u');

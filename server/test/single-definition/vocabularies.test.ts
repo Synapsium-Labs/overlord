@@ -126,7 +126,8 @@ describe('Build 4 — one ccrc-mail fence', () => {
     // `MAIL_REJECT_CODES`-excludes-`undeliverable` idiom this file already
     // uses for `'mail-disabled'` one describe up.
     //
-    // `inject/send.ts` (`isMailResidue`) used to test a DRAFT for a stranded
+    // `inject/send.ts` (`isMailResidue`, which desktop polish wave 266 later
+    // removed, not only edited) used to test a DRAFT for a stranded
     // envelope opener with a hand-spelled copy of the info string, recorded
     // here as a named gap with an instruction attached: whoever next had a
     // reason to edit that file should import `MAIL_ENVELOPE_FENCE` and shorten
