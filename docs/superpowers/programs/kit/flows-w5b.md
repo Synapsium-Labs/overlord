@@ -95,7 +95,7 @@ The test in `coord-db.test.ts` finds the entry by its DDL and pins no slot numbe
 
 | Test file | What it pins |
 |---|---|
-| `pwa/test/kind-tokens.test.ts` (new) | all four `--kind-*` tokens in every palette `tokens.css` declares (twelve today), as literal hex, no `var(--acct-` or `var(--status-`, and pairwise at least 0.06 apart in OKLab |
+| `pwa/test/kind-tokens.test.ts` (new) | all four `--kind-*` tokens in every palette `tokens.css` declares (twelve today), as literal hex, no `var(--acct-` or `var(--status-`, pairwise at least 0.06 apart in OKLab, and at least 0.06 from every account colour of the same palette |
 | `pwa/design/contrast-check.mjs` | each kind at 3:1 on the surface and the raised surface, in every palette |
 | `server/test/flows-hidden-templates.test.ts` (new) | the store: hide, show, sorted reads, the first `at` kept, one row per id |
 | `server/test/coord-db.test.ts`, `migration-slots.test.ts`, the four rewind tests | the migration's statement, its slot, and the upgrade from the slot before |
@@ -115,7 +115,8 @@ Each was measured with its change removed and then restored; only these are clai
 
 - **Kind colours.** The generator's kind loop emptied: `themes:check` reports DRIFT. `:root`'s instruction colour set to
   the surface's own: the gate's two rows fail. An instruction token set to `var(--acct-blue)`: the no-borrow case fails. A
-  Dracula protocol colour moved back near its instruction colour: the distinctness case fails.
+  Dracula protocol colour moved back near its instruction colour: the distinctness case fails. Tokyo-night's gate colour
+  put back to its account amber: the no-account-colour case fails.
 - **Hidden list.** A migration shifted one slot: the migration-slots cases fail. The writer's entry removed: the
   writers-map case fails.
 - **Door.** The route asking the step-up: the gate case and the census fail. The route at another path: the census and
@@ -130,7 +131,8 @@ Each was measured with its change removed and then restored; only these are clai
 - **Connecting.** A handle press that also starts the step's move: three fail. A step press that selects while connecting:
   four fail. A drag over its own step treated as a miss: one fails. A miss that falls back to a step: three fail. The
   handle's lost-capture handler removed: one fails. The browser walk with two kinds' fills forced equal: the swatch check
-  fails.
+  fails. The waiting handle's cancel on a second press removed: seven fail. The browser walk's breathing check with the
+  animation removed, and again with its clock stopped (playback rate 0): it fails each time.
 
 The plan said that removing the handle's `stopPropagation` would turn "never starts the step's move" red. That cannot hold,
 because handles are siblings of the step and no diagram ancestor listens. That mutant turns only "does not bubble" red; the
@@ -178,10 +180,28 @@ note's F1 and A-1 themselves. The other minors in that section stay open.
 - The reduced-motion rule and the ended dot's colour were not measured red, and the unpinned read's test waits 30 ms for a
   read that must not come.
 - Unpinning and pinning a flow again in one visit shows the old rows until the next read lands.
-- The Tab-away-while-connecting case pins behaviour; no mutant could turn it red. Pressing the live handle again restarts
-  the wire. The Diagram section's purpose text grew by two sentences.
+- The Tab-away-while-connecting case pins behaviour; no mutant could turn it red. The Diagram section's purpose text grew
+  by two sentences.
 - A handle's 24 px target overlaps the step's bottom 12 px, so a press there starts a connection, not a move (as decision 2
   draws it; seen in the browser walk).
+
+**Taken from the final whole-branch review:**
+- In one palette a kind took an account's exact colour (tokyo-night's gate was its `--acct-amber`). The generator now
+  keeps every kind at least `KIND_APART` (OKLab) from each account colour of its palette, through the fit's existing
+  apart list. Twelve generated values in seven palettes moved, and four hand-written ones in the two seedless palettes
+  moved within their hue family. `kind-tokens.test.ts` holds it, measured red with that palette's old value put back.
+- A second press (Enter, Space or a click) on the handle whose connection is waiting now cancels it, as Escape does, so
+  the handle behaves as the toggle its `aria-pressed` announces. A finger's tap starts on release, so the click the
+  browser sends after that tap (within 700 ms) is spent, rather than cancelling what the tap just started. Measured red
+  with the cancel branch removed.
+
+**Left open from the final review:**
+- Gate and protocol share their families with the attention and idle status hues (Decision 5 chose those seeds), so a
+  gate step's swatch is close to an attention cue on the same diagram. The kind word on the step stays the primary cue,
+  and the generator's comment now says so instead of claiming a kind never reads as a state.
+- A drag measures its distance in client pixels, so a wheel scroll of the diagram or the page during a drag moves the
+  drop point by the scroll. It is announced and unsaved; 5a's move drag has the same shape. Both drags could take the
+  diagram's box at the start and at release.
 
 **Not this wave's:** the settings catalogue's hand list of Settings doors (`settings-catalogue-census.test.ts`) does not
 take the hide door, because it is a Flows-list preference, not a Setting. The palette words guard in
@@ -196,4 +216,6 @@ take the hide door, because it is a Flows-list preference, not a Setting. The pa
   after the fact.
 - One unused import was removed with a shell edit rather than the file tools, against this programme's rule.
 - The merge of `origin/main` was first committed with one conflict hunk of `coord-db.test.ts` still marked; the next commit
-  resolved it, before any test ran or anything was pushed.
+  resolved it, before any test ran or anything was pushed. Every later commit was gated on a marker search.
+- `origin/main` was merged twice before the first push: once because 181 was taken, and again, by the coordinator's
+  leave, because 182 was taken in turn. Each renumber is a commit of its own.
