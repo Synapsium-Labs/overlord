@@ -118,8 +118,9 @@ export function summaryParts(children: readonly WorkerRow[]): CountedPart[] {
 /** Rules 6 and 7 over one card's rows: each coordinator with `CHILD_FOLD_MIN` children or more gets one summary line;
  *  folded, only its operator-facing children and the open session stay under it.
  *
- *  The line is the worker counts (`summaryParts`). A delegation row is no child of a head (D-8782), so none folds. */
-function foldChildren(rows: readonly FleetRow[], open: ReadonlySet<string>, selectedId: string | null): RolledRow[] {
+ *  The line is the worker counts (`summaryParts`). A delegation row is no child of a head (D-8782), so none folds.
+ *  Exported (once `foldChildren`) so the left panel folds a programme's tray, its far members among the children, by this one rule. */
+export function foldRows(rows: readonly FleetRow[], open: ReadonlySet<string>, selectedId: string | null): RolledRow[] {
   const out: RolledRow[] = [];
   let i = 0;
   while (i < rows.length) {
@@ -158,7 +159,7 @@ export function rollupCard(g: FleetTreeGroup, prefs: RollupPrefs, now: number, s
   // may still roll it up, and toggleProject stores that because it departs from this default.
   const byDefault = cls === 'inactive' && !(selectedId !== null && live.some((s) => s.id === selectedId));
   const collapsed = pinnedOpen ? false : own !== undefined && own.cls === cls ? own.collapsed : byDefault;
-  return { cls, collapsed, byDefault, pinnedOpen, lastActive, rows: foldChildren(g.rows, new Set(prefs.openChildren), selectedId) };
+  return { cls, collapsed, byDefault, pinnedOpen, lastActive, rows: foldRows(g.rows, new Set(prefs.openChildren), selectedId) };
 }
 
 /** The whole fleet's rollup, by project. */

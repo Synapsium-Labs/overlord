@@ -22,7 +22,7 @@
 // beside the programme's title in words. The map is the FLEET's (`fleetHues`), assigned once per runs frame over every
 // open programme, so a programme keeps one hue on every card and in every view; a card is handed its own entries.
 import { boardHome, type FleetSession, type ProgrammeRow, type RunState, type RunSummary } from '../../../shared/api';
-import { fleetRowKey, type FleetRow } from './nestFleet';
+import type { FleetRow } from './nestFleet';
 import { formatReset } from './formatReset';
 import { operatorAsk, summaryParts, type RolledRow } from './rollup';
 import { RUN_WORD, boundOpenRun, claimedRunsOf, programWave, programmeTitle, runLastMove } from './runWords';
@@ -80,7 +80,7 @@ export interface ProgrammeBoxView {
   /** How many other programmes this coordinator holds open runs of. */
   more: number;
   progress: { wave: number; waveOf: number | null };
-  /** `nestFleet`'s rows under the coordinator, every one of them; the fold is the rollup's (`foldChildren`). */
+  /** `nestFleet`'s rows under the coordinator, every one of them; the fold is the rollup's (`foldRows`). */
   children: readonly FleetRow[];
   /** The runs it claims whose worker renders on another card. */
   abroad: readonly RunSummary[];
@@ -100,7 +100,7 @@ export interface ProgrammeBoxes {
 }
 
 /** What the lead programme gives its box, before the card's hues are known. */
-type LeadFacts = { slug: string; title: string } & Pick<ProgrammeBoxView, 'more' | 'progress' | 'waiting'>;
+export type LeadFacts = { slug: string; title: string } & Pick<ProgrammeBoxView, 'more' | 'progress' | 'waiting'>;
 
 const WAITING: ReadonlySet<RunState> = new Set<RunState>(['awaiting-review', 'merging']);
 
@@ -141,7 +141,7 @@ export function programmeBoxes(
     while (i < rows.length && rows[i]!.depth === 1) kids.push(rows[i++]!);
     const claimed = head.kind === 'session' ? claims.get(head.session.id) : undefined;
     if (head.kind === 'session' && claimed !== undefined) {
-      drafts.push({ ...lead(claimed), coordinatorId: head.session.id, coordinator: head.session, children: kids,
+      drafts.push({ ...leadFacts(claimed), coordinatorId: head.session.id, coordinator: head.session, children: kids,
         abroad: claimed.filter((r) => farIds.has(r.id)).sort((a, b) => a.id - b.id),
         lastMoveAt: boxLastMove(claimed, lastMoveOf), repos: reposOf(claimed, boardHome(head.session)) });
       continue;
@@ -190,8 +190,9 @@ const newest = (at: readonly (number | null)[]): number | null => {
   return known.length === 0 ? null : Math.max(...known);
 };
 
-/** The lead programme of a coordinator's open runs, and what the box says about it. */
-function lead(claimed: readonly RunSummary[]): LeadFacts {
+/** The lead programme of a coordinator's open runs, and what the box says about it. Exported so a programme with no box
+ *  (the left panel's second and orphan rows) reads the same progress, waiting and title a box reads. */
+export function leadFacts(claimed: readonly RunSummary[]): LeadFacts {
   const by = new Map<string, { work: RunSummary[]; newest: number }>();
   for (const r of claimed) {
     const p = by.get(r.program) ?? { work: [], newest: -Infinity };
@@ -236,7 +237,7 @@ const span = (at: number, now: number): string => formatReset(Math.floor(now / 1
 
 /** The coordinator row's movement readout: `moved 3m ago`, `no move 2h 10m · awaiting review`, `paused`, or nothing
  *  when no move is known. */
-export function movementWords(b: ProgrammeBoxView, state: BoxState, now: number): string {
+export function movementWords(b: Pick<ProgrammeBoxView, 'lastMoveAt' | 'waiting'>, state: BoxState, now: number): string {
   if (b.lastMoveAt === null) return '';
   if (state === 'paused') return 'paused';
   if (state === 'stalled') return `no move ${span(b.lastMoveAt, now)}${b.waiting === null ? '' : ` · ${RUN_WORD[b.waiting]}`}`;
@@ -250,14 +251,24 @@ export const movedWords = (lastMoveAt: number, now: number): string =>
 
 const RANK: Record<BoxState, number> = { needs: 0, stalled: 1, moving: 2, paused: 2 };
 
+/** The one comparison of a box and a programme with no box: needs, then stalled, then moving and paused, then, when both
+ *  moves are known, the longest quiet first. Equal answers return 0, so a stable sort keeps the input order (no title tie).
+ *  `boxOrder` calls it, so the rank table is written once. */
+export function programmeOrder(
+  a: { readonly state: BoxState; readonly lastMoveAt: number | null },
+  b: { readonly state: BoxState; readonly lastMoveAt: number | null },
+): number {
+  const r = RANK[a.state] - RANK[b.state];
+  if (r !== 0 || a.lastMoveAt === null || b.lastMoveAt === null) return r;
+  return a.lastMoveAt - b.lastMoveAt;
+}
+
 /** The card's box order: needs, then stalled, then moving and paused, then the longest quiet first. */
 export function boxOrder(
   a: { readonly state: BoxState; readonly view: ProgrammeBoxView },
   b: { readonly state: BoxState; readonly view: ProgrammeBoxView },
 ): number {
-  const r = RANK[a.state] - RANK[b.state];
-  if (r !== 0 || a.view.lastMoveAt === null || b.view.lastMoveAt === null) return r;
-  return a.view.lastMoveAt - b.view.lastMoveAt;
+  return programmeOrder({ state: a.state, lastMoveAt: a.view.lastMoveAt }, { state: b.state, lastMoveAt: b.view.lastMoveAt });
 }
 
 /** The boxes in the card's order, each with its state. `now` is the card's clock; with none (the card reads no clock
@@ -293,7 +304,7 @@ export function foldedCard<B extends { readonly state: BoxState }>(
 
 export type SummaryRow = Extract<RolledRow, { kind: 'summary' }>;
 
-/** A box's tray as the rollup folded it (`foldChildren`, unchanged): the child rows drawn under the coordinator,
+/** A box's tray as the rollup folded it (`foldRows`, unchanged): the child rows drawn under the coordinator,
  *  and the summary row, which is the footer's state, when the rollup folded them. */
 export interface Tray { rows: FleetRow[]; summary: SummaryRow | null }
 
@@ -312,21 +323,27 @@ const workersWord = (n: number): string => (n === 1 ? 'worker' : 'workers');
 
 /** The footer's words, the existing children toggle's: folded, `2 more workers · 1 working` over the workers the tray
  *  hides; open, `hide 3 workers`. `null` when the rollup did not fold the children, or folded nothing away. Every child
- *  of a box is a worker (a session or a spawn): no delegation row is one (D-8782). */
-export function footerWords(b: ProgrammeBoxView, tray: Tray): readonly string[] | null {
-  if (tray.summary === null) return null;
-  if (tray.summary.expanded) {
-    const n = b.children.length;
+ *  of a box is a worker (a session or a spawn): no delegation row is one (D-8782).
+ *
+ *  It counts what the tray draws and what its summary row counted, never the box view's own `children`: the left panel's
+ *  tray holds the box's far members too, which the view's children do not. Open, the tray's rows are the workers; folded,
+ *  the summary's total less the rows still drawn, and its `working` count less theirs. The view is kept as the first
+ *  parameter for the callers that hand it over. */
+export function footerWords(_b: ProgrammeBoxView, tray: Tray): readonly string[] | null {
+  const { summary } = tray;
+  if (summary === null) return null;
+  if (summary.expanded) {
+    const n = tray.rows.length;
     return n === 0 ? null : [`hide ${n} ${workersWord(n)}`];
   }
-  const shown = new Set(tray.rows.map(fleetRowKey));
-  const hidden = b.children.filter((r) => !shown.has(fleetRowKey(r)));
-  if (hidden.length === 0) return null;
-  const workers = hidden;
-  const working = summaryParts(workers).slice(1).find((p) => p.word === 'working');
+  const hidden = summary.total - tray.rows.length;
+  if (hidden <= 0) return null;
+  const working = (parts: readonly { readonly n: number; readonly word: string }[]): number =>
+    parts.slice(1).find((p) => p.word === 'working')?.n ?? 0;
+  const hiddenWorking = working(summary.parts) - working(summaryParts(tray.rows));
   return [
-    ...(workers.length > 0 ? [`${workers.length} more ${workersWord(workers.length)}`] : []),
-    ...(working ? [`${working.n} working`] : []),
+    `${hidden} more ${workersWord(hidden)}`,
+    ...(hiddenWorking > 0 ? [`${hiddenWorking} working`] : []),
   ];
 }
 
