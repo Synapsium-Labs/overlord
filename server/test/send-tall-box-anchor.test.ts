@@ -16,6 +16,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { KeyedQueue } from '../src/inject/queue.js';
 import { sendPrompt, draftOfMeasured } from '../src/inject/send.js';
+import { hasMenu, stripSgr } from '../src/pane/dialog.js';
 import { Tmux, type Runner } from '../src/exec.js';
 import { renderMailNudge } from '../src/coord/envelope.js';
 
@@ -271,6 +272,62 @@ describe('wave 257, after our Enter a menu is a turn\'s dialog: no further key',
     const res = await sendPrompt({ tmux, queue: new KeyedQueue(), sleep: noSleep }, 'x', text);
     expect(res).toEqual({ ok: true });
     expect(pressed(calls)).toEqual(['Enter']);
+  });
+});
+
+/** Four captures in turn: the empty box before our text is typed, the box holding it, the box still holding it after our
+ *  FIRST Enter (the Enter was swallowed), and the emptied box after the SECOND. Each Enter moves one step. */
+function swallowFirstEnter(captures: readonly [string, string, string, string]) {
+  const calls: string[][] = [];
+  let typed = false;
+  let enters = 0;
+  const tmux = new Tmux(async (cmd, args) => {
+    calls.push([cmd, ...args]);
+    if (args[0] === 'capture-pane') return { ran: true, code: 0, stdout: captures[!typed ? 0 : Math.min(1 + enters, 3)]!, stderr: '' };
+    if (args[0] === 'send-keys' && args.includes('-l')) typed = true;
+    else if (args[0] === 'send-keys' && args.at(-1) === 'Enter') enters++;
+    return { ran: true, code: 0, stdout: '', stderr: '' };
+  });
+  return { tmux, calls };
+}
+
+describe('wave 257, D-9843 narrowed: after our Enter the box still holds our text under a menu-shaped capture, so the retry Enter is pressed', () => {
+  const RULE80 = '─'.repeat(80);
+  /** A pane with NO statusline row, so `promptBoxShowing` never vetoes the menu's text arms. */
+  const paneOf = (above: string[], box: string[]): string => [...above, '', RULE80, ...box, RULE80, '  footer'].join('\n') + '\n';
+  const boxOf = (text: string): string[] => text.split('\n').map((l, i) => (i === 0 ? `\x1b[39m❯ ${l}` : `  ${l}`));
+
+  async function run(text: string, scrollback: string[], menuShapedAlready = false) {
+    const quiet = ['  an earlier reply'];
+    const empty = paneOf(quiet, ['\x1b[39m❯ ']);
+    const typed = paneOf(quiet, boxOf(text));
+    const swallowed = paneOf(scrollback, boxOf(text));
+    const done = paneOf([...scrollback, ...turnRows(text.replace(/\n/g, ' '))], ['\x1b[39m❯ ']);
+    // THE PRECONDITION: the capture seen after the first Enter reads as a menu, so only the box tells the readings apart.
+    expect(hasMenu(stripSgr(swallowed)), 'the capture after the first Enter is menu-shaped').toBe(true);
+    if (!menuShapedAlready) expect(hasMenu(stripSgr(typed)), 'nothing before our Enter is menu-shaped').toBe(false);
+    const { tmux, calls } = swallowFirstEnter([empty, typed, swallowed, done]);
+    const res = await sendPrompt({ tmux, queue: new KeyedQueue(), sleep: noSleep }, 'x', text);
+    return { res, pressed: pressed(calls) };
+  }
+
+  // Main: Enter, Enter, ok. The tip (D-9843 as first written): Enter, then a false ok with the text still in the box.
+  it('a quoted "Enter to select" in scrollback, no statusline row: two Enters, ok', async () => {
+    const r = await run('fix the build please', ['  the docs say: Enter to select · Esc to cancel']);
+    expect(r.pressed).toEqual(['Enter', 'Enter']);
+    expect(r.res).toEqual({ ok: true });
+  });
+
+  it('a past numbered-cursor turn with a second numbered row in scrollback: two Enters, ok', async () => {
+    const r = await run('fix the build please', ['\x1b[38;5;246m❯ 1. an older question\x1b[39m', '  2. and its second row']);
+    expect(r.pressed).toEqual(['Enter', 'Enter']);
+    expect(r.res).toEqual({ ok: true });
+  });
+
+  it('our own message shaped like a menu, no statusline row: M-Enter, then two Enters, ok', async () => {
+    const r = await run('1. fix the bug\n2. run the tests', [], true);
+    expect(r.pressed).toEqual(['M-Enter', 'Enter', 'Enter']);
+    expect(r.res).toEqual({ ok: true });
   });
 });
 
