@@ -136,7 +136,8 @@ problems (it is a draft). The rules:
 8. `requires` (§14.3): each entry's `package` and `version` use the kit's route grammar, its `source` is 1 to 96 characters
    of the same name class, no `package`/`source` pair appears twice, there are at most 20 entries, and `package` is never the
    built-in `ccrc`. *As built (`plans/2026-12-16-kit-w6-flow.md`, Kit wave 19, D-9835):* like rules 1 to 7 it runs at
-   publish; the parser checks shape only.
+   publish; the parser checks shape only. Neither `package` nor `source` holds an `@`, since the store's name is composed
+   `<package>@<source>` and an `@` inside either would make it ambiguous.
 
 Every list here (`BLOCK_KINDS`, `ROLES`, `GATE_KINDS`, `PROTOCOL_STEPS`, `FLOW_VARS`) is derived once from its type, per the
 single-definition rule.
@@ -378,8 +379,11 @@ A flow states, per harness, one of three levels:
 - **Signatures** are checked by ccrc before install, against publisher keys the operator trusts (Settings). An unsigned
   package installs only if the operator has allowed unsigned packages from that source.
 - **If Claude Code cannot load a plugin for one session only** (the wave 6 measurement fails), wave 6 stops there and comes
-  back to the operator as a decision; it does not fall back to enabling plugins for a whole home.
+  back to the operator as a decision; it does not fall back to enabling plugins for a whole home. *Superseded: K16 makes the
+  per-session load Kit's, so this measurement and stop are not this wave's; see the as-built paragraph below.*
 - A flow with an unmet requirement can be edited but **not published or pinned**, and shows "needs N plugins · Install".
+  *Superseded: Publish, naming the default and Move refuse it, but a first pin follows the default unchecked, versions
+  published before are not re-checked, and no Install is drawn until wave 25; see the as-built paragraph below.*
 - **The confirm screen** lists, per plugin: name, source, version, already installed or not, and what it brings (skills,
   agents, MCP servers, hooks). **Hooks get a warning line**, because a plugin's hook can approve what a guard denies (§2,
   `overlord-mods`). Buttons: "Install and continue", and "Continue without" (the flow stays blocked).

@@ -95,7 +95,7 @@ panning the page. A drag from a step's centre still moves the step.
   status value of its palette (D-9805), and its fit measures the hex it will write, so the 0.07 spacing holds on the
   shipped values. Kind values moved in the ten generated palettes and in the two hand-tuned ones; no palette needed the step-down. The largest moves, which hold 3:1 and the
   hue but change the lightness a lot: nord's protocol is now near white (`#F9FBFF`), solarized-light's protocol and
-  catppuccin-latte's protocol are now close to the text colour (`#424E4E`, `#4A4C5C`), their gates are darker
+  catppuccin-latte's protocol are now close to the text colour (`#424E4E`, `#4A4C5C`), their gates are darker than before the recolour
   (`#624800`, `#734500`) but stay over 0.1 OKLab from it, and the light palette's gate turned about 14 degrees toward
   orange (`#AB5D09`).
 - **Tests only (F10, F15):** 5a's Tab walk asserts the exact press count; the hide door, the failed write and the store's
