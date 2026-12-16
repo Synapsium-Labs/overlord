@@ -152,7 +152,7 @@ export function ClaimsPanel({ claims, sessionIds, onReload, call = breakClaim }:
     if (inFlight.current !== null) return;
     // The console's clock decides, on the freshest row the panel holds for this claim (a newer read may have renewed the lease the
     // sheet's snapshot carries), and a lapsed claim reaches no door. The window between this clock and the box's closes only at the
-    // door, which refuses a claim that has already ended (a residual named in the task note).
+    // door, which today still breaks a live claim past its lease that no sweep has reached (the residual the task note names).
     const latest = rows.current;
     const fresh = (typeof latest === 'string' ? undefined : latest.find((r) => r.claim.id === c.id)?.claim) ?? c;
     if (!breakable(fresh, Date.now())) {

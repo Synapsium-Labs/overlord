@@ -52,6 +52,9 @@ assertion that failed, as the runner printed it.
   before. Only the break door can close that window: the store's break could sweep first, or refuse `claim-terminal` with state
   `lapsed` for a claim past its lease. That changes what the server records, so it is the operator's to rule; it is the server
   change to make if the operator asks. The code names this residual in a comment beside the press check.
+  The tab's lease clock only ever moves forward: the rows are drawn with the later of the 30 s clock and the last lease end it
+  reached. So if the browser's clock is corrected backwards after a lease end, a claim renewed in the meantime can be drawn lapsed,
+  without Break, until the wall clock catches up or the tab is left. It fails safe: it hides Break and never offers it wrongly.
 - **Follow-up.** When a newer read shows the claim released or broken rather than lapsed, the press still says the lapsed sentence
   (the case is rare; the plan fixed the lapsed sentence). Choosing the sentence by the read's own state is a follow-up.
 

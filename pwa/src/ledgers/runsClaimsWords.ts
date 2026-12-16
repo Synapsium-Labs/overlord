@@ -100,14 +100,14 @@ export const breakRefusedWords = (claimId: number, sentence: string): string => 
 /** Two outcomes said in one status read as two sentences: the held one first, ended with a full stop when it has none. */
 export const saidTogether = (held: string, own: string): string => `${/[.!?]$/.test(held) ? held : `${held}.`} ${own}`;
 
-/** One sentence per refusal (plan §4). `claim-terminal` reads by the row's state; `ended` is its arm for any other state or
- *  none; `unsent` is no answer, or a word this build does not hold. */
 // The break door's own words stay hand-kept: no shared list of them exists, and making one is a server change outside this wave.
 const DOOR_WORDS = ['unknown-claim', 'bad-request', 'not-configured', 'unauthenticated', 'foreign-origin'] as const;
 type DoorWord = (typeof DOOR_WORDS)[number];
 /** Every claim state but live, drawn from the shared list: a state added there is a compile error below until it has a sentence. */
 const TERMINAL_STATES = CLAIM_STATES.filter((s): s is Exclude<ClaimState, 'live'> => s !== 'live');
 
+/** One sentence per refusal (plan §4). `claim-terminal` reads by the row's state; `ended` is its arm for any other state or
+ *  none; `unsent` is no answer, or a word this build does not hold. */
 export const BREAK_REFUSAL_TEXT = {
   lapsed: 'This claim had already lapsed, so there was nothing to break.',
   released: 'The holder released this claim before the break.',

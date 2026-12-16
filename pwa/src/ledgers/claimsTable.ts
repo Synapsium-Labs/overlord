@@ -62,7 +62,9 @@ export interface ProgrammeClaim {
 }
 
 /** When the soonest lease among the active rows ends, or null when no row is active. The caller hands it rows drawn with the clock
- *  they are drawn with, so every active row's `expiresAt` is after that clock and the answer is always a future end. */
+ *  they are drawn with, so every active row's `expiresAt` is after that clock and the answer is a future end against that clock
+ *  only. That clock can be up to 30 s behind the wall clock, so by the wall clock the end may already be past, and the caller's
+ *  timer then fires at once. */
 export function nextLeaseEnd(rows: readonly ProgrammeClaim[]): number | null {
   let end: number | null = null;
   for (const r of rows) if (r.word === 'active' && (end === null || r.claim.expiresAt < end)) end = r.claim.expiresAt;
