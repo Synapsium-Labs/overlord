@@ -1,0 +1,148 @@
+# Wave 262: the History timeline's line drawn once, and three proof gaps
+
+Task note for desktop-polish wave 262, the carries of the History timeline review (review 4817, items 1 and 2). Plan:
+`docs/superpowers/plans/2026-12-16-history-timeline-line.md`. Claims are labelled **measured** (run here) or **read**
+(from the code).
+
+## 1. In short
+
+- **The line no longer breaks.** Before, each row drew its own stretch of the line. The line stopped at each day's heading,
+  under an opened row's panel and under a hovered or pressed row, and it showed a faint seam where two rows met at 1x
+  and 1.5x. Now the list draws it once (`.htl::before`): above a row's ground, below its dot, its mark and a focused
+  control. The gap keeps its dashed stretch, drawn over a mask of the row's ground. The first day's heading carries the
+  sheet's ground, so the line still starts at the first row's top. Its extents, width, colour and position are
+  unchanged.
+- **The three proof gaps are closed.** Declared is named in the browser (visible, its text, its ink). Nothing scrolls
+  sideways with an event and the gap open. The tap floor is read at every row and every width, plus a touch screen at a
+  desk.
+- **Proof.** A browser case is red on main and green at the tip for each break: (a) past the day headings, (b) under an
+  opened row, (c) under the pointer and a pressed row, and (d) row-to-row seams. Each runs in both skins, at 390 and 1280,
+  1x and 1.5x. Nineteen mutants are each killed by a named assertion.
+- **Kept from wave 230 (measured).** The contrast gate reads ALL 15372 PASS, uncovered 181 (main 181). The dots' tones,
+  the gap's dashed stretch, the mark and its ring, the sheet body's zero overflow and the scroll padding are unchanged.
+  The characters drawn at rest are 402 at the tip and 402 on main, measured in the same hour (section 6).
+
+## 2. What changed
+
+| File | Change |
+|---|---|
+| `pwa/src/session/history-timeline.css` | `.htl` gets `position: relative; isolation: isolate`. The line is `.htl::before` at `z-index: 1`. `.htl-gap::before` is the dashed stretch over `background: var(--bg-sheet)` (`--bg-hover` and `--bg-pressed` under a hovered or pressed gap). The dot is at `z-index: 2`, the mark at `z-index: 3`, and `.htl .htl-head:focus-visible` at `z-index: 3`. The first day's heading is at `z-index: 2` on the sheet's ground. No row draws a `::before` of its own. |
+| `pwa/browser/app.ts` | `AppView.scale?`, passed as the context's `deviceScaleFactor` only when it is set. Absent gives a device scale of 1, which is asserted. |
+| `pwa/browser/history-timeline.browser.test.ts` | The line case (pixels down the line's column, every row, closed and with rows open), the pressed case, the focus case, the mark's ring between mark and dot, the Declared, sideways and tap-floor checks, a touch-at-desk case, and the focused picture. |
+
+## 3. Before and after (measured)
+
+Main is `384beac8d5`; the plan's table holds its full measurement. The tip is this branch's head.
+
+| Break | Main | Tip |
+|---|---|---|
+| (a) between two days | 34 CSS px gap in Refined, 32.5 in Instrument, at both day changes, in every view | none |
+| (b) under an opened row | 8 CSS px under each opened row, every view | none |
+| (c) under the pointer, a pressed row | the hover or pressed ground replaces the line for the row's height (1280, and a pressed row at 390) | the line is drawn over the ground; a hovered or pressed gap keeps its dashes |
+| (d) row to row | faint seams at 1x and 1.5x (worst line-ness 0.51 to 0.82 by view; Phosphor 1x 0.64, light 1x 0.68) | none below `SEAM_T` |
+
+**The seam threshold (S6).** `SEAM_T` is 0.85. The plan's rule set 0.9 unless some view's lowest line-ness at the tip
+fell below 0.92. Three of the six measured views did:
+
+| View | Tip `lowestT` | Tip edge seams (t) | Main's (d) |
+|---|---|---|---|
+| Refined 390 | 0.902 | 1 (0.794) | 20 seams |
+| Refined 1280 | 1.000 | 1 (0.843) | none at 1280 |
+| Instrument 390 | 0.902 | 1 (0.794) | 20 seams |
+| Instrument 1280 | 0.912 | 1 (0.824) | none at 1280 |
+| Refined 390, 1.5x | 1.000 | none | no seam (`D-TBD-refined-1p5x-no-seam`) |
+| Instrument 390, 1.5x | 1.000 | 1 (0.736) | 11 seams |
+
+Main's worst seam, 0.82, still fails 0.85. **Edge seams** are residuals of (d). Each is the one anti-aliased device pixel at
+a gap box's edge, where the dashed stretch begins or ends on a half device pixel. An edge row is exempt only as a seam,
+never as a break, and every edge seam must hold `t >= 0.6`.
+
+## 4. Red first (measured)
+
+The cases at `18947ba262` were run against main's stylesheet (restored byte for byte from the plan commit). Result: 20
+failed, 10 passed, 1 skipped.
+
+| View | Failing messages |
+|---|---|
+| Refined 390 | (a) the line runs past the day headings; (b) the line runs under an opened row; (d) no seam where two rows meet (20); the line covers the rows outright (577 < 664); the line is 2px wide (0); the line covers the rows outright when everything fits (115 < 118); the line is drawn under a pressed row (t 0.44); a pressed gap stays dashed (0 runs); the focus ring is whole across the line (first row) and (a middle row) |
+| Instrument 390 | the same set: (d) 20 seams; covers 590 < 674; fits 119 < 122 |
+| Refined 1280 | (a); (b); covers 379 < 444; (c) the line is drawn under the pointer (t 0.195); a hovered gap stays dashed (0 runs); the line is 2px wide; the focus ring (both) |
+| Instrument 1280 | (a); (b); covers 379 < 441; (c); a hovered gap stays dashed; the line is 2px wide; the focus ring (both) |
+| Refined 390, 1.5x | (a); (b); covers 917 < 1018; the focus ring (both). No (d): see `D-TBD-refined-1p5x-no-seam` |
+| Instrument 390, 1.5x | (a); (b); (d) 11 seams; covers 912 < 1019; the focus ring (both) |
+
+**The focus case is red on main, though the plan expected it green there.** On main, the next row's own stretch of line
+is painted after the focused control, so it covers the ring's bottom stroke. The pixel 3 px below the control is the
+line's exact colour. The ring's top stroke is whole. `.htl-head:focus-visible { z-index: 3 }` cures it, and M46 below
+proves that rule guards it.
+
+## 5. Mutants (measured)
+
+Run on a scratch clone, one exact text replacement at a time, against the tip's browser file. The unmutated clone was
+green first (32 passed, 1 skipped). Every kill below failed on a named assertion.
+
+| Mutant | Replacement | Killed by (measured) |
+|---|---|---|
+| M33 | The whole line block, as main has it: the per-row `::before` pair with the rows positioned. The first heading's ground goes and `.htl::before` is removed. | (a) the line runs past the day headings; (b) the line runs under an opened row; (c) the line is drawn under the pointer; (d) no seam where two rows meet; a hovered gap stays dashed; a pressed gap stays dashed; the line covers the rows outright; the line is 2px wide; the line is drawn under a pressed row |
+| M33b | The per-row `::before` appended without the event's `position` | no event row draws a stretch of the line of its own |
+| M34 | `z-index: 1` dropped from `.htl::before` | (c) the line is drawn under the pointer; the line is drawn under a pressed row |
+| M35 | `z-index: 2` dropped from the first heading | the line starts at the first row |
+| M36 | `background: var(--bg-sheet)` dropped from `.htl-gap::before` | the gap is still a dashed stretch |
+| M37 | `z-index: 2` dropped from `.htl .htl-dot` | the line does not run through an intent ring |
+| M38 | `.htl-detail .htl-dec { visibility: hidden; }` before `.htl-detail .htl-label {` | Declared is drawn where a person can see it |
+| M39 | `.htl-detail .htl-dec { color: transparent; }` at the same place | Declared is in the secondary ink |
+| M40 | `.htl-detail p` gains `white-space: nowrap` | with an event and the gap open, neither the timeline nor the sheet scrolls sideways (after the fixture fix below) |
+| M41 | `(min-width: 900px) and (pointer: fine)` → `(min-width: 900px)` | every event control is at least 44px tall (touch screen at 1280, both skins) |
+| M42 | the gap's phone floor `calc(var(--tap-min) + var(--sp-3))` → `var(--tap-min)` | the gap control is at least 56px tall (44) |
+| M43 | `padding-inline-start` of `.htl .htl-day` → `0` | a day heading's text is clear of the line |
+| M44 | the hovered gap's `:has(> .htl-head:hover)` rule dropped | a hovered gap stays dashed |
+| M45 | `z-index: 3` dropped from the mark's `::after` | the mark's ring stays between the mark and its dot |
+| M46 | `.htl .htl-head:focus-visible { z-index: 3; }` dropped | the focus ring is whole across the line (first row) and (a middle row) |
+| M47 | the pressed gap's `:has(> .htl-head:active)` rule dropped | a pressed gap stays dashed |
+| M48 | the desk's event floor `min-height: 32px` → `0` | every event control is at least 32px tall (30.5 Refined, 27.5 Instrument) |
+| M49 | the desk's gap floor `min-height: 48px` → `0` | the gap control is at least 48px tall (30.5, 27.5) |
+| M50 | `.htl .htl-event:not([data-corr='disagrees']) .htl-head { min-height: 0; }` appended | every event control is at least 44px tall (390) and 32px (1280): the every-row read, where the old one-row check on the swap row stayed green |
+
+**M40 survived its first run.** The fixture's gap detail ("generation shrank below its cursor; re-read from 0") fitted
+one line of a phone's panel, so a panel that stopped wrapping changed nothing. The browser fixture's detail is now
+longer than a phone's line (`c7815d6c44`). Measured on the clone: the unmutated file stayed green, and M40 was killed by
+the sideways check. Only the browser file's fixture changed; the jsdom fixture is untouched.
+
+**Natural heights (S8).** These are measured with `min-height: 0`, the event and the gap control alike: 30.5 CSS px in
+Refined at 390 and 1280, 30.5 in Instrument at 390, and 27.5 in Instrument at 1280. No floor (32, 44, 48, 56) is met by
+content alone, so every floor is guarded by its assertion and no mutant is left out.
+
+**Isolation (unguarded).** `isolation: isolate` on `.htl` has no mutant. Nothing outside the timeline sits under it, so
+removing it changes no pixel of this sheet. It keeps the timeline's z-indexes inside the timeline for later neighbours.
+
+## 6. The gate, the suites and the pictures (measured)
+
+- Contrast gate (`node design/contrast-check.mjs`): ALL 15372 PASS, 181 uncovered (main 181).
+- Each of these files was run alone through the fleet test wrapper: `history-tab`, `journal-words`, `contrast`,
+  `review-contrast`, `role-census`, `control-census`, `tap-targets`, `hover-states`, `shape-census`, `css-vars`,
+  `utility-pairs`, `base-defaults`, `focus-ring`, `motion-reduced`, `skin-axis-census`, `sheet-ring-room`,
+  `hook-class-collision`, `browser-dist`, `browser-theme-ids` and `fleet-list-memo`. All twenty are green.
+  `hook-class-collision` timed out once, at 5319 ms against its 5000 ms bound, at a load average of 22. Re-run alone at a
+  load of 7, it passed 13 of 13. Its only failure was the timeout, never an assertion.
+- pwa `tsc --noEmit`: clean.
+- The browser file at the tip, with pictures: 33 passed. Pictures (closed, opened, focused; both skins, both palettes,
+  390 and 1280) stay in the session's temp root; none is committed.
+- **Characters drawn at rest: 402 at the tip, 402 on main.** Both were measured within the same hour, in every one of the
+  eight views. The plan's 401 came from wave 230's run at another hour. The fixture's times are relative to the clock,
+  so a short time can gain or lose a character. The count is unchanged by this wave.
+
+## 7. Limits
+
+- **A row that is focused and also hovered or pressed covers the line for its height.** The focused control is lifted
+  to `z-index: 3`, above the line, and its hover or pressed ground is opaque. The plan states this limit (call 6022); no
+  case reads it. Fixing it would mean narrowing that ground off the line's column, which is a design change.
+- The line-end check assumes a solid end. A dashed stretch at the very end of the list would read as a short line.
+- Dot rows are skipped by the line-ness reads. The dot and its ring are checked by their own cases.
+
+## 8. Deviations
+
+- `D-TBD-line-drawn-once`: wave 230's first case asserted that every event row draws its own stretch of the line. That
+  assertion was the defect's mechanism, so it is replaced by "no event row draws a stretch of the line of its own" and
+  a check of the list's own `::before`.
+- `D-TBD-refined-1p5x-no-seam`: Refined at 1.5x shows no seam on main, so (d) has no red first in that view. Breaks (a)
+  and (b) and the coverage count hold that view red.
