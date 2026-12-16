@@ -11,7 +11,8 @@ import fastifyStatic from '@fastify/static';
 import { pwaNotFound, pwaStaticOptions } from './pwaStatic.js';
 import { configDirFor, fleetRebootTarget } from './config.js';
 import type { Deps } from './deps.js';
-import { assembleFleet, dropStaleLandings, fleetNow } from './fleet.js';
+import { assembleFleet, dropStaleLandings, fleetNow, readDesignationOnce } from './fleet.js';
+import { fleetListed } from './roleOf.js';
 import { liveStateReaderOver, readLiveState } from './livestate.js';
 import { readLaneStates, readLimits, projectHome, projectPlacement } from './limits.js';
 import { loadFactsOf } from './accountLoad.js';
@@ -1446,13 +1447,30 @@ export async function buildServer(deps: Deps, bus = new Bus(), watcher?: FleetWa
     throw maskedError(deps.masker ?? SHAPE_ONLY_MASKER, err);
   });
 
+  // Overlord wave 392 (`overlord-failed-start-leftovers`): the console's list, the one seam both `GET /api/fleet` and every
+  // `/ws/fleet` frame pass through. The rows are the assembly's whole; which of the Overlord's bodies are listed is
+  // `roleOf.ts#fleetListed`'s decision, over the designation read here by the assembly's own reader, once per answer or frame.
+  // No store, no row: nothing is hidden. A read that fails is `unmeasured`, which hides nothing. The per-session socket and
+  // the server's lanes read every row.
+  const consoleListed = (sessions: FleetSession[]): FleetSession[] => {
+    const read = readDesignationOnce(deps.coord);
+    return fleetListed(sessions, read.ok ? read.fact : 'unmeasured');
+  };
+
   // Degraded mode: while the remote fleet host is unreachable, serve the
   // last-known-good snapshot (fleetstate.ts, written by FleetWatcher on every
   // successful poll) instead of a live assemble that would otherwise read as
   // an empty fleet. `stale`/`downSince` let the PWA bannner explain why.
   // D-5995: session text in a fleet answer (an ask summary, a task's active form) is masked before it is serialized,
   // on every arm of the route; each row's server-built identity fields (its id, its names) are kept as they are.
-  app.get('/api/fleet', async () => {
+  // Overlord wave 392: every arm's rows become the console's list (`consoleListed`) in the route's own `preSerialization`
+  // hook, which runs after the masking hook above, so no arm, present or added later, can list an Overlord body the
+  // designation no longer holds. Every arm answers `sessions`; an answer without them (an error's) passes as it is.
+  const listedFleetAnswer = (answer: unknown): unknown => {
+    if (typeof answer !== 'object' || answer === null || !Array.isArray((answer as { sessions?: unknown }).sessions)) return answer;
+    return { ...answer, sessions: consoleListed((answer as { sessions: FleetSession[] }).sessions) };
+  };
+  app.get('/api/fleet', { preSerialization: (_req, _reply, answer, done) => done(null, listedFleetAnswer(answer)) }, async () => {
     const linkDown = deps.cfg.fleetMode === 'remote' && deps.fleetState !== undefined && !deps.fleetState.connected;
     if (linkDown && deps.fleetState) {
       const snap = await loadSnapshot(stateCachePath);
@@ -1894,8 +1912,10 @@ export async function buildServer(deps: Deps, bus = new Bus(), watcher?: FleetWa
     const beat = setInterval(() => socket.send(JSON.stringify({ type: 'beat', at: Date.now() } satisfies FleetMsg)), BEAT_MS).unref();
     // D-5995: the session-derived frames (fleet, notice, runs, coord) are masked before they are serialized, once per
     // broadcast (`maskedFrame`); a fleet row's server-built identity fields are kept as they are (`maskFleetFrame`).
+    // Overlord wave 392: the frame carries the console's list (`consoleListed`), built inside the cached builder, so the
+    // designation is read and the list decided once per broadcast, like the masking, and every socket gets the same rows.
     const sendFleet = (sessions: FleetSession[]) =>
-      socket.send(maskedFrame(sessions, (mk) => maskFleetFrame(mk, { type: 'fleet', sessions } satisfies FleetMsg)));
+      socket.send(maskedFrame(sessions, (mk) => maskFleetFrame(mk, { type: 'fleet', sessions: consoleListed(sessions) } satisfies FleetMsg)));
     // THE COLD FRAME IS THE WATCHER'S LAST BROADCAST once there is one
     // (`currentFleet`), less any landing past its window (`dropStaleLandings`,
     // D-7481), and a snapshot is assembled only before it. The watcher

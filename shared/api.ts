@@ -101,13 +101,17 @@ export const CHILD_RUN_ID = /^[1-9][0-9]{0,9}$/;
  *  known, so every operator path — the PWA "+", the create sheets, the CLI — is
  *  covered with no new marker, and a recycled slug cannot inherit a stale role
  *  because `.child` is cleared with its row. Coordinator-ness is not parenthood:
- *  a run still binds a parent (spec §4). */
-export type SessionRole = 'coordinator' | 'child';
+ *  a run still binds a parent (spec §4). `overlord` (Overlord wave 392, D-9847): the body
+ *  the Overlord's designation binds or waits on, read off the designation by
+ *  `server/src/roleOf.ts#sessionRoleOf` through `shared/fleetRoles.ts`'s column, so
+ *  it never reads as a coordinator. A reader that knows only the first two words
+ *  reads it as neither: the PWA's one reader shows no coordinator badge for it. */
+export type SessionRole = 'coordinator' | 'child' | 'overlord';
 
 /** Derived-enumeration discipline (`SESSION_LIFECYCLE_MAP`'s): a member added
  *  to the union with no key here fails LOUDLY (TS2741), and a stray key fails
  *  the other way (TS2353). */
-const SESSION_ROLE_MAP: Record<SessionRole, true> = { coordinator: true, child: true };
+const SESSION_ROLE_MAP: Record<SessionRole, true> = { coordinator: true, child: true, overlord: true };
 export const SESSION_ROLES: readonly SessionRole[] = Object.keys(SESSION_ROLE_MAP) as SessionRole[];
 
 /** The only way to narrow an untrusted value to a `SessionRole` — the
@@ -648,9 +652,13 @@ export interface FleetSession {
 
   /**
    * What this session is to the routing (D-5301, coordinator-first spec §8):
-   * `sessionRoleOf(child)` (`server/src/roleOf.ts#sessionRoleOf`), the one derivation, computed by
-   * `server/src/fleet.ts` from the registry's `.child` reading. The PWA shows a
+   * `sessionRoleOf(child, designation)` (`server/src/roleOf.ts#sessionRoleOf`), the one derivation, computed by
+   * `server/src/fleet.ts` from the registry's `.child` reading and the designation's place for the row (Overlord
+   * wave 392: the Overlord's bound or pending body reads `overlord`). The PWA shows a
    * quiet "coordinator" badge from it before any run exists.
+   *
+   * A build that knows only `coordinator` and `child` rejects a persisted row carrying `overlord` (`reviveSessionRole`'s
+   * stance), and so reads such a snapshot as no data until its next frame or tick.
    *
    * ADDITIVE, absence-permits: `null` is "this record does not say" — an older
    * persisted `FleetSession[]` revives with `null` (`reviveFleetSession`), and

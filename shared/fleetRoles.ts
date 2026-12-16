@@ -6,8 +6,9 @@ import type { ProbeClass } from './continuity.js';
  *  `docs/superpowers/specs/2026-11-09-overlord-design.md`). Ring L0, context K: pure vocabulary, type-only
  *  imports of siblings, no runtime import. The L1 reader `roleOf` consumes this table.
  *
- *  Columns that ship with values now: `longLived` (Table 3.3.9a), `sessionRole`, today's two-word
- *  view, which becomes a column read with one definition, `cardRenderer` (the card door piece of W1a,
+ *  Columns that ship with values now: `longLived` (Table 3.3.9a), `sessionRole`, the wire's view (`SessionRole`), a column
+ *  read with one definition (`server/src/roleOf.ts#sessionRoleOfReading`): `coordinator` and `child`, and `overlord` for the
+ *  Overlord's own row (Overlord wave 392, so its body never reads as a coordinator), `cardRenderer` (the card door piece of W1a,
  *  spec §3.3.3, C38 and C51): the renderer each role's card is drawn by; `auditor` and `replay` take `plain`,
  *  `probeSet` (the probe piece of W1a, spec §3.3.5, C41 and C52): the classes a role's probe rounds draw from, empty for
  *  a role that is not long-lived, and `launchProfile` (the launch-profile piece of W1a, spec §3.6 H1, §3.3.7 H14, §3.3.4 C39): the switches a
@@ -177,7 +178,7 @@ export const RESEARCHER_SURFACE: LaunchSurface = {
 
 export interface FleetRoleRow {
   readonly longLived: boolean;
-  /** Today's two-word view (`SessionRole`). */
+  /** The wire's view (`SessionRole`). */
   readonly sessionRole: SessionRole;
   /** The role's launch switches (`LaunchProfile`). */
   readonly launchProfile: LaunchProfile;
@@ -196,7 +197,7 @@ export interface FleetRoleRow {
 export const FLEET_ROLES: Readonly<Record<FleetRole, FleetRoleRow>> = {
   overlord: {
     longLived: true,
-    sessionRole: 'coordinator',
+    sessionRole: 'overlord',
     launchProfile: {
       env: { CLAUDE_CODE_FORK_SUBAGENT: '0', CLAUDE_CODE_DISABLE_AGENT_VIEW: '1', CLAUDE_CODE_SUBAGENT_MODEL: 'sonnet',
         CLAUDE_CODE_SUBAGENT_MODEL_FORCE: '1' },
