@@ -12,7 +12,7 @@ import { NOW, ID, PEER, emptyBox, echoedBox, sendCalls, literalSends, primed, de
 import { INJECTED_PROMPTS } from '../../shared/injected-prompts.mjs';
 import { renderInboxWakeBody, renderInboxWakeLine, renderSpotProbeLine } from '../../shared/overlordInbox.js';
 import { renderProviderRetryLine } from '../../shared/provider-retry.js';
-import { MAIL_ENVELOPE_FENCE, PROGRAM_SLUG_MAX_CHARS } from '../../shared/api.js';
+import { PROGRAM_SLUG_MAX_CHARS } from '../../shared/api.js';
 import { operatorMessageSubject } from '../../shared/operatorMessages.js';
 import {
   FIXED_LINE_MAIL, renderMailNudge, renderOperatorMessageNudge, renderPairStandsLine, renderTimerFiredLine, type FixedLineMailRow,
@@ -127,8 +127,8 @@ describe('no line the mail lane types can collapse into a paste chip or open a f
   const wake = renderInboxWakeBody({ keys: [], waiting: MAX, firstDue: { kind: 'by', at: MAX } });
   // A total map: a new row name is a compile error until it has an entry. Each entry is the mail that makes its row's line longest.
   const LONGEST: Record<FixedLineMailRow['name'], { readonly subject: string; readonly body: string }> = {
-    // The pair line prints both slugs; its figure (266 today) rests on the slug writers' 56-character bound, since neither
-    // the pair-key parser nor the renderer bounds a slug.
+    // The pair line prints both slugs; its figure (266 today) rests on the slug writers' 56-character bound (`shapeProgramSlug`
+    // in shared/api.ts enforces it), since neither the pair-key parser nor the renderer bounds a slug.
     pair: { subject: `pair: goal-conflict:${'p'.repeat(PROGRAM_SLUG_MAX_CHARS)}:${'q'.repeat(PROGRAM_SLUG_MAX_CHARS)}#${MAX}`, body: '' },
     timer: { subject: `timer: ${MAX} due`, body: '' },
     'operator-message': { subject: operatorMessageSubject(MAX), body: '' },
@@ -157,7 +157,7 @@ describe('no line the mail lane types can collapse into a paste chip or open a f
     expect(line('inbox-wake')).toContain(`the first lapses in ${Math.ceil(MAX / 1000)} s`);
   });
 
-  // The known limit: above CROSSING, Claude Code can fold the generic nudge into a chip of the lane's own, and the in-call chip
+  // The known limit: at CROSSING and above, Claude Code can fold the generic nudge into a chip of the lane's own, and the in-call chip
   // proof then submits it; a leftover one is stashed, never cleared.
   it('the generic nudge stays at or under the collapse floor up to an 80-character id, and first exceeds it at 81', () => {
     expect(renderMailNudge('a'.repeat(CROSSING - 1)).length).toBeLessThanOrEqual(FLOOR);
@@ -175,10 +175,9 @@ describe('no line the mail lane types can collapse into a paste chip or open a f
   it('no line opens with a fence', () => {
     const lines = [renderMailNudge('a'.repeat(CROSSING - 1)), ...FIXED_LINE_MAIL.map((row) => row.line(LONGEST[row.name], 0))];
     for (const line of lines) {
-      // A fence is three or more backticks, then its info string (the mail envelope's is MAIL_ENVELOPE_FENCE). The line's head,
-      // `ccrc-mail:`, begins with the info string's word but is no fence, so the fence is what is refused here.
+      // A fence is three or more backticks, then its info string (the mail envelope's is `ccrc-mail`). The line's head,
+      // `ccrc-mail:`, begins with the info string's word but is no fence, so the backticks are what is refused here.
       expect(line.startsWith('```'), line.slice(0, 40)).toBe(false);
-      expect(line.startsWith(`\`\`\`${MAIL_ENVELOPE_FENCE}`), line.slice(0, 40)).toBe(false);
     }
   });
 });
