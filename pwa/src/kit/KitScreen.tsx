@@ -25,7 +25,7 @@ import { api } from '../lib/api';
 import { navigate } from '../lib/router';
 import { DoorLines, useCardDoor, type SectionCtx } from '../screens/settings/overlordCards';
 import {
-  SOURCE_KIND_LABEL, KIT_WORDS as W, addChoicesOf, ccrcPackageLineOf, driftLabelOf, driftRoleWords, driftSummary, heldRolesOf, homeOnlyLinesOf, hookWarningOf, kitReadWords, launchLineOf, pinLineOf,
+  SOURCE_KIND_LABEL, KIT_WORDS as W, addChoicesOf, ccrcPackageLineOf, driftFlowLinesOf, flowLayerRowsOf, flowLayersUnreadableLine, type FlowLayerRowView, driftLabelOf, driftRoleWords, driftSummary, heldRolesOf, homeOnlyLinesOf, hookWarningOf, kitReadWords, launchLineOf, pinLineOf,
   sourceNameWords,
   kitRefusalText, layerNoticesOf, layerRowsOf, layerSavedWords, partsLine, roleRowWords, seedAppliedWords, seedCountsLine, seedEmptyMajorityWords,
   seedLeftOutLines, seedPartOf, seedRoleLayersHeldLine, sortDriftRows, sourceSavedWords, trustNoticeOf, unmeasuredWords, type KitRead, type LayerRow,
@@ -99,6 +99,7 @@ function DriftItem({ row }: { readonly row: DriftRow }): ReactNode {
   const pin = pinLineOf(row.pin);
   const launch = launchLineOf(row.launch);
   const ccrcPackage = ccrcPackageLineOf(row.ccrcPackage);
+  const flowLines = driftFlowLinesOf(row.flow);
   return (
     <li className="kit-item" data-kit-drift-row={row.sessionId} data-kit-state={row.state}>
       <div className="kit-item-head">
@@ -109,6 +110,7 @@ function DriftItem({ row }: { readonly row: DriftRow }): ReactNode {
       {pin !== null && <p className={pin.tone === 'warn' ? 'kit-warning' : 'kit-note'} data-kit-pin={pin.tone}>{pin.text}</p>}
       {launch !== null && <p className="kit-warning" data-kit-launch={row.launch?.state}>{launch.text}</p>}
       {ccrcPackage !== null && <p className="kit-warning" data-kit-ccrc-package>{ccrcPackage}</p>}
+      {flowLines.map((line) => <p key={line} className={row.flow?.state === 'unreadable' ? 'kit-warning' : 'kit-note'} data-kit-flow-line>{line}</p>)}
       {/* A row unmeasured only because its pin's launch is refused or unreadable (no reason of its own) says so in its launch line. */}
       {row.state === 'unmeasured' && (row.why !== null || launch === null) && <p className="kit-note" data-kit-why>{unmeasuredWords(row.why)}</p>}
       {own.length > 0 && (
@@ -148,6 +150,19 @@ function LayerItem({ ctx, row, store, sources, seeded, held, reading, reread }: 
     );
   }
   return <EditableLayerItem ctx={ctx} row={row} store={store} sources={sources} reading={reading} reread={reread} />;
+}
+
+/** A pinned flow's layer (Kit wave 19): read only, with no Remove and no picker. The flow owns its packages, so the row names the
+ *  programmes that pin it and says where it is edited. */
+function FlowLayerItem({ row }: { readonly row: FlowLayerRowView }): ReactNode {
+  return (
+    <li className="kit-item" data-kit-layer={row.key} data-kit-flow-layer>
+      <p className="kit-name">{`Flow: ${row.title}`}</p>
+      {row.programmes.length > 0 && <p className="kit-note" data-kit-flow-programmes>{`Programmes: ${row.programmes.join(', ')}`}</p>}
+      {row.packages.length === 0 ? <p className="kit-note">{W.emptyLayer}</p> : <Names names={row.packages} />}
+      {row.needs.map((n) => <p key={n} className="kit-warning" data-kit-flow-need>{n}</p>)}
+      <p className="kit-note" data-kit-flow-note>{row.note}</p>    </li>
+  );
 }
 
 /** F4: one warning per package of the layer whose source is not trusted, from `layerNoticesOf` (L1). */
@@ -513,7 +528,11 @@ export function KitScreen({ stepUpDeps = NO_STEP_UP_DEPS }: { readonly stepUpDep
                     held={heldRolesOf(preview === null ? null : preview.roleLayersHeld, kit.layers, kit.seeded)} reading={store.reading} reread={afterWrite}
                   />
                 ))}
+                {kit.flowLayers !== undefined && !('unreadable' in kit.flowLayers) && flowLayerRowsOf(kit.flowLayers).map((r) => <FlowLayerItem key={r.key} row={r} />)}
               </ul>
+            )}
+            {kit !== null && kit.flowLayers !== undefined && 'unreadable' in kit.flowLayers && (
+              <p className="kit-warning" data-kit-flow-layers-unreadable>{flowLayersUnreadableLine(kit.flowLayers.unreadable)}</p>
             )}
           </div>
         </Section>

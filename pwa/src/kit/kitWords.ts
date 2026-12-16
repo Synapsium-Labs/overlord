@@ -14,10 +14,11 @@ import { FLEET_ROLE_NAMES } from '../../../shared/fleetRoles';
 import { GATEWAY_SERVICE_PACKAGES, isGatewayServicePackage } from '../../../shared/gateway';
 import { KIT_GATEWAY_OAUTH_LANE } from '../../../shared/lane-arm';
 import {
-  CATALOG_OUTCOME_PREFIX, CCRC_PACKAGE_STATES, KIT_CCRC_PACKAGE, KIT_LAUNCH_WORDS, TOOL_ERROR_OUTCOME, KIT_REFUSALS, KIT_SOURCE_KINDS, reviveKitLaunchView, reviveKitPinView, roleLayersHeldOf, type DriftCcrcPackage, type DriftRow, type DriftUnmeasured, type KitDriftAnswer, type KitEntry, type KitLayer,
+  CATALOG_OUTCOME_PREFIX, CCRC_PACKAGE_STATES, KIT_CCRC_PACKAGE, KIT_LAUNCH_WORDS, TOOL_ERROR_OUTCOME, KIT_REFUSALS, KIT_SOURCE_KINDS, reviveDriftFlowView, reviveKitLaunchView, reviveKitPinView, roleLayersHeldOf, type DriftCcrcPackage, type DriftFlowView, type KitFlowLayerRow, type DriftRow, type DriftUnmeasured, type KitDriftAnswer, type KitEntry, type KitLayer,
   type KitLaunchView, type KitLaunchWord, type KitPackage, type KitPackageParts, type KitPinCheck, type KitPinView, type KitRefusal, type KitSeedAnswer, type KitSource, type KitSourceKind,
   type GatewayRecordRow, type GatewayRecordView, type KitStoreAnswer, type SeedExpectation, type SeedPlan, type KitServicesAnswer, type SignInService,
 } from '../../../shared/kit';
+import { flowNeedWords } from '../flows/flowWords';
 import { resetClock } from '../lib/clock';
 import type { KitDoorRefusal, KitOauthRefusal } from '../../../shared/refusal';
 import { ApiError } from '../lib/apiError';
@@ -287,6 +288,17 @@ export function pinLineOf(pin: KitPinView | undefined): { text: string; tone: 'q
   return { text: `${head} · ${n} ${n === 1 ? 'package' : 'packages'} · ${pin.pin.digest.slice(0, 12)}`, tone: 'quiet' };
 }
 
+/** The lines a drift row draws for the flows its project pins (Kit wave 19): none for no reading (an older server) and for no flow;
+ *  else, per layer, what the flow adds and one sentence per need (the Flows screen's own, `flowNeedWords`); or why the flow could not be read. */
+export function driftFlowLinesOf(flow: DriftFlowView | undefined): string[] {
+  if (flow === undefined || flow.state === 'none') return [];
+  if (flow.state === 'unreadable') return [`The flow could not be read: ${flow.detail}`];
+  return flow.layers.flatMap((l) => [
+    `Flow: ${l.title} v${l.version} ${l.packages.length === 0 ? 'adds no package' : `adds ${l.packages.join(', ')}`}.`,
+    ...l.needs.map(flowNeedWords),
+  ]);
+}
+
 const STATE_RANK: Readonly<Record<DriftRow['state'], number>> = { differs: 0, unmeasured: 1, same: 2 };
 
 /** The rows in the order they are read: what differs first, then what could not be measured, then the rest; each by project, role,
@@ -309,6 +321,32 @@ export function layerRowsOf(layers: readonly KitLayer[]): LayerRow[] {
     .map((l): LayerRow => ({ scope: 'project', key: l.key, packages: l.packages }));
   return [...roles, ...projects];
 }
+
+/** The note a flow row carries: its packages come from the pinned flow, so this place never edits them. */
+export const flowLayerNote = 'Set by the flow; edit it in Flows.';
+
+/** One flow row of the Layers list (Kit wave 19): read only, keyed `flow:<id>@<version>`, never a `LayerRow` (it has no scope this
+ *  console can write). `needs` are the Flows screen's own sentences, from `flowNeedWords`. */
+export interface FlowLayerRowView {
+  readonly scope: 'flow';
+  readonly key: string;
+  readonly title: string;
+  readonly programmes: readonly string[];
+  readonly packages: readonly string[];
+  readonly needs: readonly string[];
+  readonly note: string;
+}
+
+/** One row per pinned flow version, by title, then version, then flow id. */
+export function flowLayerRowsOf(rows: readonly KitFlowLayerRow[]): FlowLayerRowView[] {
+  return [...rows].sort((a, b) => compare(a.title, b.title) || a.version - b.version || a.flowId - b.flowId).map((r): FlowLayerRowView => ({
+    scope: 'flow', key: `flow:${r.flowId}@${r.version}`, title: `${r.title} v${r.version}`, programmes: r.programmes, packages: r.packages,
+    needs: r.needs.map(flowNeedWords), note: flowLayerNote,
+  }));
+}
+
+/** The one line for flow layers the server could not read. */
+export const flowLayersUnreadableLine = (detail: string): string => `The flow layers could not be read: ${detail}`;
 
 /** A package's source as the store's sources list it: a package whose key names no marketplace (its source is `''`) can never be
  *  trusted from this screen; one whose source is not listed or not trusted is not trusted yet. */
@@ -576,6 +614,14 @@ function listOf<T>(v: unknown, one: (x: unknown) => T | null): T[] | null {
   return out;
 }
 
+/** The store answer's flow layers (Kit wave 19): the rows, read by the shared drift-flow reviver (the one reader of a flow layer row off
+ *  the wire), or the unreadable reason. Null for absent (an older server) and for a value this console cannot read: no reading, never an empty one. */
+function flowLayersOf(v: unknown): KitStoreAnswer['flowLayers'] | null {
+  if (isRecord(v) && isStr(v['unreadable'])) return { unreadable: v['unreadable'] };
+  const view = Array.isArray(v) ? reviveDriftFlowView({ state: 'pinned', layers: v }) : null;
+  return view !== null && view.state === 'pinned' ? view.layers : null;
+}
+
 /** `GET /api/kit`, or null for an answer this console cannot read. */
 export function kitAnswerOf(body: unknown): KitStoreAnswer | null {
   if (!isRecord(body) || body['ok'] !== true || typeof body['seeded'] !== 'boolean') return null;
@@ -587,9 +633,10 @@ export function kitAnswerOf(body: unknown): KitStoreAnswer | null {
   const gateway = body['gateway'] === undefined ? null : gatewayOf(body['gateway']);
   // Kit W5 (final review I1): the OAuth services' record, read by the same reader, apart from Linear's.
   const gatewayOAuth = body['gatewayOAuth'] === undefined ? null : gatewayOf(body['gatewayOAuth']);
+  const flowLayers = flowLayersOf(body['flowLayers']);
   return {
     ok: true, seeded: body['seeded'], seededAt, packages, sources, layers,
-    ...(gateway === null ? {} : { gateway }), ...(gatewayOAuth === null ? {} : { gatewayOAuth }),
+    ...(gateway === null ? {} : { gateway }), ...(gatewayOAuth === null ? {} : { gatewayOAuth }), ...(flowLayers === null ? {} : { flowLayers }),
   };
 }
 
@@ -614,9 +661,12 @@ function driftRowOf(v: unknown): DriftRow | null {
   const launch = v['launch'] === undefined ? null : reviveKitLaunchView(v['launch']);
   // Review 4421 F4: the ccrc package's state; absent (an older server) or a word this console does not list is `unmeasured`.
   const ccrcPackage: DriftCcrcPackage = isOneOf(CCRC_PACKAGE_STATES, v['ccrcPackage']) ? v['ccrcPackage'] : 'unmeasured';
+  // Kit wave 19: what the pinned flows add, through the shared reviver; absent (an older server) or a shape it cannot read shows no flow line.
+  const flow = v['flow'] === undefined ? null : reviveDriftFlowView(v['flow']);
   return {
     ...(pin === null ? {} : { pin }),
     ...(launch === null ? {} : { launch }),
+    ...(flow === null ? {} : { flow }),
     ccrcPackage,
     sessionId: v['sessionId'], account: v['account'], project: v['project'], role: v['role'], state: v['state'],
     // A reason this console does not list (a newer server's) is read as none, and `unmeasuredWords(null)` says the generic sentence.

@@ -689,6 +689,58 @@ describe('Seed', () => {
   });
 });
 
+describe('the flow layer (Kit wave 19)', () => {
+  const need = { package: 'package-z', source: null, why: 'absent' as const, from: 'requires' as const };
+  const flowA = { flowId: 7, title: 'flow-a', version: 3, programmes: ['programme-a', 'programme-b'], packages: ['package-a', 'package-b'], needs: [need] };
+  const flowItems = (): HTMLElement[] => Array.from(document.querySelectorAll<HTMLElement>('[data-kit-flow-layer]'));
+
+  it('a drift row draws its flow lines under the head: what the flow adds, and each need', async () => {
+    await open({ drift: driftOf([row({ flow: { state: 'pinned', layers: [flowA] } }), row({ sessionId: 's2', flow: { state: 'none' } }), row({ sessionId: 's3' })]) });
+    const lines = Array.from(document.querySelectorAll('[data-kit-drift-row="s1"] [data-kit-flow-line]')).map((e) => e.textContent);
+    expect(lines).toEqual(['Flow: flow-a v3 adds package-a, package-b.', 'package-z is not in the kit store. Installing a package arrives with the package store.']);
+    expect(document.querySelectorAll('[data-kit-drift-row="s2"] [data-kit-flow-line]')).toHaveLength(0);
+    expect(document.querySelectorAll('[data-kit-drift-row="s3"] [data-kit-flow-line]')).toHaveLength(0);
+  });
+
+  it('a drift row whose flow could not be read says why, as a warning, beside its unmeasured sentence', async () => {
+    await open({ drift: driftOf([row({ state: 'unmeasured', why: 'kit-refused:flow-unreadable', flow: { state: 'unreadable', detail: 'the flow store is locked' } })]) });
+    const line = document.querySelector<HTMLElement>('[data-kit-drift-row="s1"] [data-kit-flow-line]')!;
+    expect(line.textContent).toBe('The flow could not be read: the flow store is locked');
+    expect(line.className).toBe('kit-warning');
+    expect(document.body.textContent).not.toContain('flow-unreadable');
+  });
+
+  it('the Layers list draws a read-only row per pinned flow after the project rows, naming its programmes, with no Remove and no picker', async () => {
+    await open({ store: storeOf({ flowLayers: [flowA] }) });
+    const ids = Array.from(part('layers')!.querySelectorAll('[data-kit-layer]')).map((e) => e.getAttribute('data-kit-layer'));
+    expect(ids).toEqual([...FLEET_ROLE_NAMES.map((r) => `role:${r}`), 'project:project-a', 'flow:7@3']);
+    const f = layerRow('flow:7@3');
+    expect(f.textContent).toContain('flow-a v3');
+    expect(f.textContent).toContain('programme-a, programme-b');
+    expect(f.textContent).toContain('package-a');
+    expect(f.textContent).toContain('Set by the flow; edit it in Flows.');
+    expect(f.textContent).toContain('package-z is not in the kit store.');
+    expect(within(f).queryAllByRole('button')).toHaveLength(0);
+    expect(f.querySelector('select')).toBeNull();
+  });
+
+  it('flow rows never reach the add picker of another layer', async () => {
+    await open({ store: storeOf({ flowLayers: [flowA] }) });
+    const picker = layerRow('project:project-a').querySelector('select');
+    expect(picker?.textContent ?? '').not.toContain('flow-a');
+  });
+
+  it('an unreadable flow store draws one warning line and no flow row; an older server draws nothing new', async () => {
+    await open({ store: storeOf({ flowLayers: { unreadable: 'the flow store is locked' } }) });
+    expect(document.querySelector('[data-kit-flow-layers-unreadable]')!.textContent).toBe('The flow layers could not be read: the flow store is locked');
+    expect(flowItems()).toHaveLength(0);
+    cleanup();
+    await open();
+    expect(document.querySelector('[data-kit-flow-layers-unreadable]')).toBeNull();
+    expect(flowItems()).toHaveLength(0);
+  });
+});
+
 describe('the credential gateway line (Kit W4)', () => {
   const grow = (outcome: string, lane: 'live' | 'shadow' = 'shadow') => ({ at: 1, launch: { kind: 'fleet' as const, id: 'launch-a' }, service: 'service-a', tool: 'tool-a', lane, outcome });
   const line = (): string | null => document.querySelector('[data-kit-gateway]')?.textContent ?? null;
