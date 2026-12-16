@@ -225,6 +225,21 @@ describe('wave 257, residual (b): the stash arm never submits the person\'s draf
   }
 });
 
+/** The empty box until our text is typed, the box holding it until our Enter, then `after` for every read. The three
+ *  captures the send reads in turn, as a send over a real session reads them. */
+function phased(before: string, typed: string, after: string) {
+  const calls: string[][] = [];
+  let phase = 0;
+  const tmux = new Tmux(async (cmd, args) => {
+    calls.push([cmd, ...args]);
+    if (args[0] === 'capture-pane') return { ran: true, code: 0, stdout: phase === 0 ? before : phase === 1 ? typed : after, stderr: '' };
+    if (args[0] === 'send-keys' && args.includes('-l')) phase = 1;
+    else if (args[0] === 'send-keys' && args.at(-1) === 'Enter') phase = 2;
+    return { ran: true, code: 0, stdout: '', stderr: '' };
+  });
+  return { tmux, calls };
+}
+
 describe('wave 257, after our Enter a menu is a turn\'s dialog: no further key', () => {
   const EMPTY_300 = readFileSync(path.join(here, 'fixtures/panes/cc300-paste-empty-box.txt'), 'utf8');
   const withText = (pane: string, text: string): string => {
@@ -234,20 +249,6 @@ describe('wave 257, after our Enter a menu is a turn\'s dialog: no further key',
     lines.splice(marker, 1, `\x1b[39m❯ ${text}`);
     return lines.join('\n');
   };
-  /** The empty box until our text is typed, the box holding it until our Enter, then `after` for every read. The three
-   *  captures the send reads in turn, as a send over a real session reads them. */
-  function phased(before: string, typed: string, after: string) {
-    const calls: string[][] = [];
-    let phase = 0;
-    const tmux = new Tmux(async (cmd, args) => {
-      calls.push([cmd, ...args]);
-      if (args[0] === 'capture-pane') return { ran: true, code: 0, stdout: phase === 0 ? before : phase === 1 ? typed : after, stderr: '' };
-      if (args[0] === 'send-keys' && args.includes('-l')) phase = 1;
-      else if (args[0] === 'send-keys' && args.at(-1) === 'Enter') phase = 2;
-      return { ran: true, code: 0, stdout: '', stderr: '' };
-    });
-    return { tmux, calls };
-  }
 
   // The permission menu (cc280-permission.txt: its past turn is `perm2`, its cursor row indented). MAIN pressed
   // ['Enter', 'Enter']: the second answered the dialog (D-9843).
@@ -328,6 +329,21 @@ describe('wave 257, green controls: green on main, and after the rule', () => {
 
   it('a pane with no rule at all reads as it did: the glyph row is the draft', () => {
     expect(draftOfMeasured('❯ hello\n')).toEqual({ box: 'present', draft: 'hello' });
+  });
+
+  // Pins the rule-less capture's CLOSING ROW (D-9841). No row starts at the first column with a rule, so the capture keeps
+  // main's whole reading: the box closes at the first row `isRuleRow` takes for a rule, at any indent. Here that is the
+  // indented bottom rule, so the footer under it is not box content. A reading that kept main's marker row but closed
+  // nothing (`close: null`) would read the footer as a row of the box: the send would refuse before typing (draft-present).
+  it('a rule-less pane closes at its indented bottom rule: an empty box with a footer under it takes a send, one Enter (D-9841)', async () => {
+    const rule = `  ${'─'.repeat(40)}`;
+    const paneOf = (marker: string) => ['  an earlier reply', '', rule, marker, rule, '  ? for shortcuts'].join('\n') + '\n';
+    const empty = paneOf('❯ ');
+    const text = 'a short note for the session';
+    const { tmux, calls } = phased(empty, paneOf(`❯ ${text}`), empty);
+    const res = await sendPrompt({ tmux, queue: new KeyedQueue(), sleep: noSleep }, 'x', text);
+    expect(res).toEqual({ ok: true });
+    expect(pressed(calls)).toEqual(['Enter']);
   });
 
   // M6's killing case. No first-column rule in the capture, the box drawn between INDENTED rules, a held-stash row above the
