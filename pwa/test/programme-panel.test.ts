@@ -22,7 +22,7 @@ import {
 import {
   foldRows, NO_ROLLUP_PREFS, rollupCard, selectionHolder, splitNoSessions, type RollupPrefs,
 } from '../src/fleet/rollup';
-import { statusView, type StatusProgramme, type StatusViewGroup } from '../src/fleet/statusGroups';
+import { statusKept, statusView, type StatusProgramme, type StatusViewGroup } from '../src/fleet/statusGroups';
 import { openCards } from '../src/screens/usePrograms';
 import { asking, HOUR, MIN, NOW, run, sess } from './rollupFixture';
 import { withRunBinding } from './runBindingFixture';
@@ -660,6 +660,29 @@ describe("the Status view's programmes (left-panel-programme-first, Task 4b)", (
     expect(group('attention').sessions.map((x) => x.id)).toEqual(['ow']);
     expect(group('attention')).toMatchObject({ count: 1, held: true });
     expect(group('programmes').sessions).toEqual([]);
+  });
+
+  it('statusKept: a closed Programmes group keeps a stalled box, a stalled orphan and a programme drawing the open session (fix round 1, F2)', () => {
+    const sessions = [...billing().sessions, coord('coord-s', 'project-b'), worker('s1', 'project-b')];
+    const runs = [
+      ...billing().runs,
+      run(4, 'coord-s', 's1', { program: 'search-index', project: 'project-b', lastMoveAt: NOW - 5 * HOUR }),
+      ghostRun(10, 'port-api', 'ghost', { lastMoveAt: NOW - 5 * HOUR }),
+      ghostRun(11, 'docs-sweep', 'ghost-2', { lastMoveAt: NOW - MIN }),
+    ];
+    const keptOf = (o: BuildOpts = {}): string[] => {
+      const { group, panel } = statusOf(sessions, runs, o);
+      return statusKept(group('programmes').programmes, panel.programmesKept).map(entryOf);
+    };
+    // The group draws four; closed, only the stalled box and the stalled orphan stay, in the group's own order.
+    const all = statusOf(sessions, runs).group('programmes').programmes.map(entryOf);
+    expect([...all].sort()).toEqual(['box:billing', 'box:search-index', 'orphan:docs-sweep', 'orphan:port-api']);
+    expect(keptOf().sort()).toEqual(['box:search-index', 'orphan:port-api']);
+    // The open session is in billing's box: that moving box is kept too. The moving orphan never is.
+    expect(keptOf({ selectedId: 'k1' }).sort()).toEqual(['box:billing', 'box:search-index', 'orphan:port-api']);
+    // Nothing kept: nothing drawn. A pause reads every programme paused, not stalled.
+    expect(statusKept(statusOf(sessions, runs).group('programmes').programmes, [])).toEqual([]);
+    expect(keptOf({ clock: clock({ paused: true }) })).toEqual([]);
   });
 
   it('two boxes with no known move keep card order', () => {

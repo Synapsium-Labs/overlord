@@ -92,7 +92,7 @@ import { NewProjectDoor } from '../../fleet/NewProjectDoor';
 import { PoolLag, poolLagText } from '../../fleet/poolLag';
 import { openRunAt, openSession } from '../../fleet/openers';
 import {
-  statusGroupLabel, statusView, statusViewTotal, type BoxClock, type StatusBox, type StatusGroupId, type StatusProgramme,
+  statusGroupLabel, statusKept, statusView, statusViewTotal, type BoxClock, type StatusBox, type StatusGroupId, type StatusProgramme,
   type StatusViewGroup,
 } from '../../fleet/statusGroups';
 import { useBoxClock } from '../../fleet/useBoxClock';
@@ -274,11 +274,13 @@ function StatusTable({ selectedId, phoneTab, onTab }: {
   const [rollupPrefs] = useRollupPrefs();
   // The cards come from the screen's one read (`useFleetProgrammeCards`); with no provider, a table rendered alone, there are none.
   const openProgrammes = useFleetProgrammeCards();
-  const others = useMemo((): readonly PanelProgramme[] => {
-    if (openProgrammes === undefined || openProgrammes.length === 0) return [];
+  // The panel's `programmesKept` is what a closed Programmes group still draws (fix round 1, F2, call 5885): the panel runs
+  // with the open session, and the group matches its entries to that one answer (`statusKept`).
+  const { others, kept } = useMemo((): { others: readonly PanelProgramme[]; kept: readonly PanelProgramme[] } => {
+    if (openProgrammes === undefined || openProgrammes.length === 0) return { others: [], kept: [] };
     const panel = programmePanel(openProgrammes, sessions, chrome.projects.knownProjects, acks, treeGroups,
       fleetBoxes(treeGroups, lookup, frameSeen, clock), lookup, frameSeen, clock, rollupPrefs, selectedId);
-    return [...panel.needs, ...panel.programmes].filter((p) => p.kind !== 'led');
+    return { others: [...panel.needs, ...panel.programmes].filter((p) => p.kind !== 'led'), kept: panel.programmesKept };
   }, [openProgrammes, sessions, chrome.projects.knownProjects, acks, treeGroups, lookup, frameSeen, clock, rollupPrefs, selectedId]);
   const groups = useMemo(() => statusView(sessions, treeGroups, acks, selectedId, lookup, frameSeen, clock, others),
     [sessions, treeGroups, acks, selectedId, lookup, frameSeen, clock, others]);
@@ -394,7 +396,9 @@ function StatusTable({ selectedId, phoneTab, onTab }: {
             </Button>
           )}
         </div>
-        {open && g.programmes.map(programme)}
+        {/* A closed Programmes group still draws its stalled programmes and the one drawing the open session (the rule that
+            a fold never hides them, fix round 1, F2); its count stays the whole group's. */}
+        {(open ? g.programmes : g.id === 'programmes' ? statusKept(g.programmes, kept) : []).map(programme)}
         {open && g.sessions.length > 0 && <ul className="ins-rows">{g.sessions.map((s) => row(s))}</ul>}
       </section>
     );

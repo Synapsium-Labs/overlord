@@ -246,6 +246,17 @@ export function statusView(
   });
 }
 
+/** What a closed Programmes group still draws (fix round 1, F2, call 5885; the fleet rollup's rule 5 and D-9831): a stalled
+ *  programme, and any programme that draws the open session. `kept` is the panel model's own answer for the same fleet
+ *  (`programmesKept`, decided once there), so this only matches the group's entries to it: a box entry is kept when a
+ *  led programme in `kept` is that box's (the same coordinator), a second or orphan entry when it is one of `kept` (a
+ *  slug is never both led and not, so the slug names it). The entries keep the group's order. */
+export function statusKept(entries: readonly StatusProgramme[], kept: readonly PanelProgramme[]): StatusProgramme[] {
+  return entries.filter((e) => (e.kind === 'box'
+    ? kept.some((k) => k.kind === 'led' && k.box?.view.coordinatorId === e.box.view.coordinatorId)
+    : kept.some((k) => k.kind !== 'led' && k.card.row.slug === e.programme.card.row.slug)));
+}
+
 /** Everything the Status view draws, the All tab's count: the sum of its groups' counts. */
 export const statusViewTotal = (groups: readonly StatusViewGroup[]): number =>
   groups.reduce((n, g) => n + g.count, 0);

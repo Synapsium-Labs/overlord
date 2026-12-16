@@ -13,6 +13,7 @@ import { FleetCards } from '../src/fleet/FleetCards';
 import { FleetProgrammesProvider } from '../src/fleet/FleetProgrammes';
 import { openCards } from '../src/screens/usePrograms';
 import { api } from '../src/lib/api';
+import { navigate } from '../src/lib/router';
 import { resetAcks } from '../src/lib/seen';
 import { setSkin } from '../src/lib/skin';
 import { FleetScreen } from '../src/screens/FleetScreen';
@@ -429,6 +430,41 @@ describe('Instrument keeps its own list', () => {
     expect(group.querySelector('.pg-title')?.textContent).toBe('docs-sweep');
     expect(group.querySelector('.pg-coordwords')?.textContent).toBe('coordinated by coord-missing');
     expect(group.querySelector('.ins-group-count')?.textContent).toBe(' · 1');
+  });
+
+  // Fix round 1, F2 (call 5885): the never-hide rule binds Instrument's Status view too. Its Programmes group, closed, still
+  // draws a stalled box, a stalled orphan and a programme that draws the open session, and nothing else.
+  describe('a closed Programmes group (fix round 1, F2)', () => {
+    const closedWorld = (): World => join(billing(false), portApi(), stalled(), {
+      sessions: [kidOf('sweep-1', 'project-b')],
+      runs: [run(5, 'coord-missing', 'sweep-1', { ...prog('docs-sweep', 'project-b'), ...moved(NOW - 3 * HOUR) })],
+    }, {
+      sessions: [kidOf('quiet-1', 'project-c')],
+      runs: [run(7, 'coord-quiet', 'quiet-1', { ...prog('billing-docs', 'project-c'), ...moved(NOW - MIN) })],
+    });
+    const group = (): HTMLElement => document.querySelector<HTMLElement>('section[data-status-group="programmes"]')!;
+    const closeIt = (): void => { window.localStorage.setItem(FOLDED_KEY, JSON.stringify(['status::programmes'])); };
+    afterEach(() => { act(() => navigate('/')); });
+
+    it('draws a stalled box and a stalled orphan, and no moving programme', () => {
+      closeIt();
+      mountInstrument(closedWorld(), 'status');
+      expect(group().querySelector('.ins-group-head')?.getAttribute('aria-expanded')).toBe('false');
+      expect(titles(group()).sort()).toEqual(['docs-sweep', 'search-index']);
+      expect(group().querySelector('section.pg-box[data-state="stalled"]')).not.toBeNull();
+      // The count stays the whole group's: four programmes, two drawn.
+      expect(group().querySelector('.ins-group-count')?.textContent).toBe(' · 5');
+      // Opening it (the stored key removed) draws every programme.
+      fireEvent.click(group().querySelector<HTMLElement>('.ins-group-head')!);
+      expect(titles(group()).sort()).toEqual(['billing', 'billing-docs', 'docs-sweep', 'port-api', 'search-index']);
+    });
+
+    it('draws the programme that draws the open session, though it moves', () => {
+      closeIt();
+      act(() => navigate('/s/bill-1'));
+      mountInstrument(closedWorld(), 'status');
+      expect(titles(group()).sort()).toEqual(['billing', 'docs-sweep', 'search-index']);
+    });
   });
 
   it('a second programme draws in the Status view beside its box', () => {
