@@ -43,7 +43,7 @@ The first half binds each notice to the observation row its producer already wri
 
 - **No arm admits the states.** The observation writer has three arms: `active`, `episode` and `admission`. Anything else is `run-gone` (D-3584). The abandon notice is sent on a `failed` run. The refusals and asks fire on idle runs, such as a run at `awaiting-review`. A new arm would have to admit idle and terminal runs.
 - **A new row would become a dedupe.** An observation row lasts forever, and its `(runId, detail)` key refuses a second insert. The three refusal subjects are constant per door. A row keyed on them would allow only one refusal per run, ever. Today a refusal is mailed again once the previous one has been acked.
-- **Readers would move.** A new row on a run changes three readers that count every row. `childStaleActivity` would see a notice as activity and delay a stale child's reclaim. The coordinator ball lane's newest event time would rise, so the idle nudge's `tasks-stale` hold would fire later. `historyOf` would add a line to the programme story for every notice.
+- **Readers would move.** A new row on a run changes three readers that count every row. `childStaleActivity` would see a notice as activity and delay a stale child's reclaim. The idle nudge's open-run read, `idleNudgeOpenRunOf` in the coordinator ball lane, takes the newest event time of every claimed open run. That time would rise, so the nudge's `tasks-stale` hold would fire later. `historyOf` would add a line to the programme story for every notice.
 
 So this half writes no row to `run_events`. It anchors each notice on a row that already exists.
 
@@ -51,7 +51,7 @@ So this half writes no row to `run_events`. It anchors each notice on a row that
 
 **The anchor: the run's newest transition.** `advanceInner` (`server/src/coord/store.ts`) is the only writer of state moves. Every move writes one `run_events` row whose `fromState` differs from its `toState`, in the same transaction as the move. The bound run's newest such row, read inside the sending transaction, names the move that put the run in the state the transaction saw. This half stores that row's id in the evidence's `eventId`. The column keeps its type and its meaning: a `run_events` row of the bound run that admitted the send. For the first half's notices that row is a new observation; for this half's it is the newest transition. The notice word says which, through one table in the coordination policy that gives each word its anchor kind.
 
-**A run still at `planned` has no anchor.** `openRun` writes no `run_events` row, and no move leads back to `planned`. A notice about such a run sends as it does today, with no evidence, and the helper answers `no-witness`. Only a producer that sends about a run not yet dispatched can meet this. The end request ask is the one whose decider admits `planned` by name.
+**A run still at `planned` has no anchor.** `openRun` writes no `run_events` row, and no move leads back to `planned`. A notice about such a run sends as it does today, with no evidence, and the helper answers `no-witness`. Only a producer that sends about a run not yet dispatched can meet this. The end request ask's decider admits `planned`, because it refuses only terminal runs.
 
 **The check.** Inside the sending transaction, the helper reads the bound run once: its state, programme, `claimedBy`, `sessionId` and newest transition id. It then runs the same compare the first half's observation arms run: the expected programme against the run's `program` column, and, when the recipient is a column of the run, the expected session against that column. It checks no state. Each producer's own guards have already decided to send, and this half changes none of them. So every producer still sends in every state it sends in today, including on terminal runs. D-3584 is not touched, because no row is written to `run_events`.
 
@@ -103,6 +103,8 @@ The reasons are `recipient-changed` (the first half's word), `run-gone` (the run
 | End request withdrawn | the item's run | the item's `raisedBy`, which is not a run column | the item's transaction: the mail's recipient is the moved item's `raisedBy`, and the helper checks only the run's programme against the item's | `hold`: the route answers 409, nothing is kept. Cannot fire, because `raisedBy` is written once | newest transition |
 | End request declined | the item's run | as above | as above | as above | newest transition |
 
+Several producers mail only in some cases, and this half keeps those cases as they are. The end request ask mails only when the item is held and the run has a claimant. The review kept ask mails only when the reviewed run has a coordinator. The close refused ask mails only on the close lane's tell-and-hold route. The withdraw door mails only when the asker is not the one withdrawing. The review kept and close refused asks keep their `wake: 'never'`. Where no mail is sent, no evidence is written.
+
 The two item moves need a word. The asker may be a review run's worker, which is not a column of the item's run. That is fine, because the notice is about the request, and the request names its asker. The item is moved, and the mail inserted, in one transaction, from one read of the item.
 
 ## 6. States and dedupe
@@ -114,13 +116,13 @@ The two item moves need a word. The asker may be a review run's worker, which is
 | Review-close refusal | `working` | as above |
 | Advance refusal | `working`, `awaiting-review` | as above |
 | Dispatch abandoned | `failed` (terminal) | outstanding identical mail; once per run, because a failed run is never a candidate again |
-| `merged:#` | `merging` | a mail with the same subject, ever; the subject names the PR |
-| `dequeued:#` | any | as above; the subject names the PR and the removal time |
+| `merged:#` | `merging` | a mail with the same sender, run, recipient and subject, ever, then the outstanding-mail check; the subject names the PR |
+| `dequeued:#` | any but terminal (the open sibling run) | as above; the subject names the PR and the removal time |
 | Stale child reclaimed | any, often terminal | outstanding identical mail; sent once, after the reclaim |
 | Landing withdrawn and held | any | a mail with the same subject, ever; the subject hashes the journal record |
 | End request ask | any but terminal | the item deciders: already asked, recently asked |
 | Review kept ask | the reviewed run open | one item per review run |
-| Close refused ask | the runs the close lane refused | an open item with the same doors |
+| Close refused ask | the runs the close lane refused | the run-close anchor, written after the item and its mail, so a failed raise is tried again; an open item whose doors have changed is raised again |
 | End request withdrawn and declined | any | the item's state machine |
 
 None of these states is checked by the helper. The table records what the proof must show still sends.
@@ -142,7 +144,7 @@ This half does not set the mail's run field. Doing so would change delivery: a r
 | Case | Required observation |
 |---|---|
 | New notice, each word | Mail, delivery and transition rows get deliberately different ids. Exactly one evidence row joins the new mail, with the measured run, programme, transition row and notice word. |
-| Every state it sends in | Each producer sends, and binds, in every state section 6 lists, terminal ones included: the abandon notice on a `failed` run, and the stale child notice on a `done` and a `failed` run. |
+| Every state it sends in | Each producer sends, and binds, in every state section 6 lists and in every case section 5 says it mails, and sends nothing in the cases it does not, terminal ones included: the abandon notice on a `failed` run, and the stale child notice on a `done` and a `failed` run. |
 | The anchor is the newest move | After two moves of the run, the evidence names the second transition row, not an observation row written after it, such as the abandon's journal row. |
 | No witness | A run at `planned`, reached by calling the helper directly: the mail sends as today, there is no evidence, and the answer is `no-witness`. |
 | Changed recipient, `hold` | Reached by calling the helper, or the item callback, directly with hand-built input. No mail, delivery, evidence or item is kept, and the answer is `recipient-changed`. The landing sweep does not latch. The next pass, with the fresh recipient, sends once. The routes answer 409 with nothing kept. |
@@ -150,7 +152,7 @@ This half does not set the mail's run field. Doing so would change delivery: a r
 | Dedupe unchanged | For each refusal door: a first refusal is acked, then a new refusal is mailed again with its own evidence. While an identical one is outstanding: no mail and no evidence. The same for an abandon, a re-dispatched brief and a second removal's `dequeued:#`. |
 | Runless mail | The eight notices with an empty run field each get an evidence row that names the run, and their run field stays empty. |
 | Nothing binds without a run | A runless `dequeued:#` feed record, a landing entry with no run, an item with no run, and the flow step: no evidence. |
-| Readers unchanged | The `run_events` row count is the same after each send as before. `childStaleActivity`, the coordinator ball lane's newest event time and the programme story answer exactly as they did. |
+| Readers unchanged | The `run_events` row count is the same after each send as before. `childStaleActivity`, `idleNudgeOpenRunOf`'s newest event time and the programme story answer exactly as they did. |
 | Fault | A throwing evidence insert and a throwing later write, injected through a wrapped port. Nothing from the transaction survives. Lanes send once on the next pass. Routes answer an error with nothing kept. One-shot producers log and do not resend, exactly as they do today for a failed mail insert. The landing doors fail their authority transaction as they do today for a failed notice insert. |
 | Census | One writer of the evidence table, one helper, and the helper's callers exactly as listed in section 4. A deletion-sensitive test for each recipient compare, each programme compare and each binding. |
 | Flow step | Unchanged: no evidence, and the boundary test passes untouched. |
