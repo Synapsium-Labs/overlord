@@ -6,14 +6,18 @@
 // read by `documentValue`, the one reader the planner reads it with too, so the two never disagree on what null meant), the
 // live value again `unchanged`, else the write. The three doors that have no decider are lifted into their own files
 // (`dispatchAbandonDecide.ts`, `runCloseDecide.ts`, `delegationAdoptDecide.ts`).
-import type { CoordCaps } from '../../../shared/api.js';
+import type { CoordCaps, StallWriteEffect } from '../../../shared/api.js';
 import { isLaneArmLane, type LaneArmChoice, type LaneArmLane, type LaneArmRowView } from '../../../shared/lane-arm.js';
 import type { CoordCapNow } from '../../../shared/runCap.js';
 import { SETTINGS_CATALOGUE, type SettingEntry } from '../../../shared/settingsCatalogue.js';
 import { AUTO_WORD, documentValue, type Resolved } from '../../../shared/settingsDoc.js';
 import { capNowWord, ceilingOf, decideCaps } from './caps.js';
 import { LANE_ARM_UNREADABLE_DETAIL, decideLaneArmBody, laneArmRefusalOf, type LaneArmPostVerdict } from './laneArm.js';
-import { decideStallSettings, type StallSettingsPatch, type StallSettingsRead } from './stallsettings.js';
+import { MAIL_DISABLED_MARKER } from './rundefs.js';
+import {
+  decideStallSettings, parseStallSettings, stallBoxArmingOf, stallEffectKey, stallNeedsConfirm, stallSettingsAfter, stallUnheldBoxOf,
+  stallWriteEffect, type StallSettingsPatch, type StallSettingsRead,
+} from './stallsettings.js';
 
 /** The detail of a `confirm-required` refusal from a writer: a writer never computes or supplies a confirm key, so a door that
  *  asks one (a stall-watch level that turns a stage on, a Shadow lanes row going Live) answers it with the Settings card where
@@ -42,6 +46,17 @@ export function decideStallLevelWrite(from: unknown, to: unknown, live: StallSet
   const was = documentValue(STALL_LEVEL_ENTRY, from);
   if (was !== now) return { kind: 'moved', detail: `the setting is ${String(now)} now` };
   return d.patch.level === now ? { kind: 'unchanged' } : { kind: 'write', patch: d.patch };
+}
+
+/** What a write of `patch` over the row `expected` does, measured on one registry listing (`names`, `null` when it did not read): the
+ *  effect, the key that binds it, and whether the door asks a confirm for it. Pure: the act lists, this measures. An effect
+ *  measured on a row that could not be read would be measured on the wrong row, so the caller refuses that first. */
+export function measureStallWrite(names: readonly string[] | null, expected: Exclude<StallSettingsRead, { readonly kind: 'unreadable' }>,
+  patch: StallSettingsPatch, at: number): { readonly effect: StallWriteEffect; readonly effectKey: string; readonly needsConfirm: boolean } {
+  const effect: StallWriteEffect = names === null ? { measured: false } : stallWriteEffect(
+    stallBoxArmingOf(names, names.includes(MAIL_DISABLED_MARKER)), stallUnheldBoxOf(names),
+    expected, stallSettingsAfter(expected, patch, at));
+  return { effect, effectKey: stallEffectKey(effect, parseStallSettings(expected).updatedAt), needsConfirm: stallNeedsConfirm(effect) };
 }
 
 // ── the workers cap ────────────────────────────────────────────────────────────────────────────────────────────────

@@ -25,9 +25,11 @@ import { decideDelegationAdoptWrite } from '../src/coord/delegationAdoptDecide.j
 import { decideDispatchAbandonWrite } from '../src/coord/dispatchAbandonDecide.js';
 import { decideRunCloseWrite } from '../src/coord/runCloseDecide.js';
 import { laneArmRowViewOf } from '../src/coord/laneArm.js';
+import { LANE_ARM_DEGRADED, laneArmVerdictOf } from '../src/coord/laneArmAnswer.js';
 import { capNowOf } from '../src/coord/caps.js';
 import type { Deps } from '../src/server.js';
 import type { SettingWriter } from '../src/settings/ports.js';
+import { notRanSentence } from '../src/unmeasured.js';
 import type { ResolvedChange } from '../../shared/settingsDoc.js';
 import { COORDINATOR_PAUSE_MARKER, DELEGATION_ADOPT_MARKER } from '../../shared/switches.js';
 import { testDeps } from './helpers.js';
@@ -81,10 +83,19 @@ const rig = async (o: RigOpts = {}) => {
   const base = testDeps(home, o.runner ?? moving);
   const state: FleetState | undefined = o.verbs === undefined ? undefined
     : { connected: true, downSince: null, rosterFp: null, build: null, ccdVerbs: [...o.verbs] };
-  const io: FleetIO = o.unlistable !== true ? base.io : {
+  const plain: FleetIO = o.unlistable !== true ? base.io : {
     ...base.io,
     readdirMeasured: async () => ({ ok: false as const, reason: 'unreadable' as const }),
     readdir: async () => null,
+  };
+  /** A registry listing that runs `hooks.onList` (the listing's call number, from 1) BEFORE it resolves: the window in which the
+   *  row can change under a writer, which is the race the settings writers must not lose. */
+  const hooks: { onList: ((n: number) => void) | null; listings: number } = { onList: null, listings: 0 };
+  const listed = (): void => { hooks.listings++; hooks.onList?.(hooks.listings); };
+  const io: FleetIO = {
+    ...plain,
+    readdir: async (...a: Parameters<FleetIO['readdir']>) => { listed(); return plain.readdir(...a); },
+    readdirMeasured: async (...a: Parameters<FleetIO['readdirMeasured']>) => { listed(); return plain.readdirMeasured(...a); },
   };
   const deps: Deps = {
     ...base, io, notifyLog, cfg: { ...base.cfg, authEnabled: o.authEnabled ?? false },
@@ -95,7 +106,7 @@ const rig = async (o: RigOpts = {}) => {
   const app = Fastify();
   const handle = registerCoordRoutes(app, deps, new Bus(), sessionAuth, { tmux: deps.tmux, queue: deps.queue, readAsk: async () => null }, undefined);
   apps.push(app);
-  return { app, coord, argvs, home, reg, deps, writers: handle.settingWriters, marker: path.join(reg, DELEGATION_ADOPT_MARKER) };
+  return { app, coord, argvs, home, reg, deps, hooks, writers: handle.settingWriters, marker: path.join(reg, DELEGATION_ADOPT_MARKER) };
 };
 
 const change = (p: string, from: unknown, to: unknown): ResolvedChange => ({ path: p, from, to: { value: to } });
@@ -112,8 +123,10 @@ const feed = (coord: CoordStore): [string, string, string][] => coord.feedEvents
 describe('registerCoordRoutes returns the six doors\' writers in one extensible map', () => {
   it('holds the eight catalogue paths, a pattern path for the Shadow lanes rows, and takes a later group\'s writers', async () => {
     const t = await rig();
-    expect([...t.writers.keys()].sort()).toEqual([ABANDON, ADOPT, CAP, 'retiring.lanes.<row>', `${RUN_CLOSE}.claimantCrashed`,
-      `${RUN_CLOSE}.claimantGone`, `${RUN_CLOSE}.neverStarted`, STALL].sort());
+    // The map holds every later group's writers too (`settings-automation-writers-launch.test.ts` pins those): this group's eight
+    // are present, whatever else the map carries.
+    expect([...t.writers.keys()]).toEqual(expect.arrayContaining([ABANDON, ADOPT, CAP, 'retiring.lanes.<row>', `${RUN_CLOSE}.claimantCrashed`,
+      `${RUN_CLOSE}.claimantGone`, `${RUN_CLOSE}.neverStarted`, STALL]));
     t.writers.set('later.group', t.writers.get(STALL)!);
     expect(t.writers.has('later.group')).toBe(true);
   });
@@ -170,6 +183,22 @@ describe('the stall watch\'s level writer', () => {
     expect(await w.check(change(STALL, null, 'off'))).toEqual({ refusal: null, warning: null });
     expect(await w.write(change(STALL, null, 'off'), ACTOR)).toMatchObject({ kind: 'unmeasured' });
   });
+
+  it('a row that changes while the registry lists is moved and is not written over (the moved check follows the listing)', async () => {
+    const t = await rig();
+    t.hooks.onList = () => { t.coord.setStallSettings({ level: 'log' }, 9, t.coord.stallSettings()); };
+    expect(await writerOf(t.writers, STALL).write(change(STALL, null, 'off'), ACTOR)).toMatchObject({ kind: 'moved' });
+    expect(t.coord.stallSettings()).toMatchObject({ kind: 'row', row: { level: 'log', updatedAt: 9n } });
+    expect(feed(t.coord)).toEqual([]);
+  });
+
+  it('a compare-and-set conflict answers moved at once and is never retried (the door\'s own two-pass loop is not the writer\'s)', async () => {
+    const t = await rig();
+    const set = vi.spyOn(t.coord, 'setStallSettings').mockImplementation(() => ({ kind: 'conflict', before: t.coord.stallSettings() }));
+    expect(await writerOf(t.writers, STALL).write(change(STALL, null, 'off'), ACTOR)).toMatchObject({ kind: 'moved' });
+    expect(set).toHaveBeenCalledTimes(1);
+    expect(feed(t.coord)).toEqual([]);
+  });
 });
 
 // ── dispatch abandon ─────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -197,6 +226,16 @@ describe('the dispatch abandon writer', () => {
     expect(await w.write(change(ABANDON, null, 'off'), ACTOR)).toMatchObject({ kind: 'moved' });
     t.coord.db.exec('DROP TABLE dispatch_abandon_settings');
     expect(await w.write(change(ABANDON, 'off', 'on'), ACTOR)).toMatchObject({ kind: 'unmeasured' });
+  });
+
+  it('a row the act cannot read, though the writer read it a moment before, is the act\'s state-unreadable and so unmeasured (the one refusal the act has)', async () => {
+    const t = await rig();
+    const was = t.coord.dispatchAbandonSetting();
+    const read = vi.spyOn(t.coord, 'dispatchAbandonSetting');
+    read.mockReturnValueOnce(was).mockReturnValueOnce({ kind: 'unreadable', detail: 'gone between the reads' });
+    expect(await writerOf(t.writers, ABANDON).write(change(ABANDON, null, 'off'), ACTOR)).toEqual({ kind: 'unmeasured', why: 'gone between the reads' });
+    expect(t.coord.dispatchAbandonSetting()).toEqual(was);
+    expect(feed(t.coord)).toEqual([]);
   });
 });
 
@@ -253,6 +292,36 @@ describe('the run close writers', () => {
     t.coord.db.exec('DROP TABLE run_close_settings');
     expect(await writerOf(t.writers, p).write(change(p, null, 'off'), ACTOR)).toMatchObject({ kind: 'unmeasured' });
   });
+
+  it('a row that changes while the registry lists is moved and is not written over (the moved check follows the listing)', async () => {
+    const t = await rig();
+    const p = `${RUN_CLOSE}.neverStarted`;
+    t.hooks.onList = () => { t.coord.setRunCloseChoice('never-started', 'off', 9); };
+    expect(await writerOf(t.writers, p).write(change(p, null, 'on'), ACTOR)).toMatchObject({ kind: 'moved' });
+    expect(t.coord.runCloseChoice('never-started')).toBe('off');
+    expect(feed(t.coord)).toEqual([]);
+  });
+
+  it('lists the registry once, so the row it decides on is the row it writes over (a later listing would be a second window)', async () => {
+    const t = await rig();
+    const p = `${RUN_CLOSE}.neverStarted`;
+    // The row changes at the SECOND listing: a writer that listed twice would write `on` over it; one that lists once never sees it.
+    t.hooks.onList = (n) => { if (n === 2) t.coord.setRunCloseChoice('never-started', 'off', 9); };
+    expect(await writerOf(t.writers, p).write(change(p, null, 'on'), ACTOR)).toEqual({ kind: 'applied' });
+    expect(t.hooks.listings).toBe(1);
+    expect(t.coord.runCloseChoice('never-started')).toBe('on');
+  });
+
+  it('answers the act\'s refusal as the owner\'s word (refused), and only an unreadable row as unmeasured', async () => {
+    const paused = await rig({ names: [COORDINATOR_PAUSE_MARKER] });
+    const p = `${RUN_CLOSE}.claimantCrashed`;
+    expect(await writerOf(paused.writers, p).write(change(p, null, 'on'), ACTOR)).toEqual({ kind: 'refused', word: 'coordination-paused', detail: 'coordination-paused' });
+    const unlisted = await rig({ unlistable: true });
+    expect(await writerOf(unlisted.writers, p).write(change(p, null, 'on'), ACTOR)).toEqual({ kind: 'refused', word: 'registry-unread', detail: 'registry-unread' });
+    const unreadable = await rig();
+    unreadable.coord.db.exec('DROP TABLE run_close_settings');
+    expect(await writerOf(unreadable.writers, p).write(change(p, null, 'on'), ACTOR)).toMatchObject({ kind: 'unmeasured' });
+  });
 });
 
 // ── delegation adopt ─────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -293,6 +362,24 @@ describe('the delegation adopt writer', () => {
     const t = await rig({ verbs: BOTH, authEnabled: true, runner: async () => ({ ran: true, code: 0, stdout: '', stderr: '' }) });
     const r = await writerOf(t.writers, ADOPT).write(change(ADOPT, null, true), ACTOR);
     expect(r).toMatchObject({ kind: 'unmeasured' });
+    expect(existsSync(t.marker)).toBe(false);
+    expect(feed(t.coord)).toEqual([]);
+  });
+
+  it('on while sign-in is dark is refused sign-in-unarmed on the write path too, before any verb runs', async () => {
+    const t = await rig({ verbs: BOTH, authEnabled: false });
+    expect(await writerOf(t.writers, ADOPT).write(change(ADOPT, null, true), ACTOR))
+      .toEqual({ kind: 'refused', word: 'sign-in-unarmed', detail: 'turning adoption on needs a signed-in operator' });
+    expect(t.argvs).toEqual([]);
+    expect(existsSync(t.marker)).toBe(false);
+    expect(feed(t.coord)).toEqual([]);
+  });
+
+  it('a verb that never ran (`ran: false`) is the door\'s fleetFailed with the not-ran sentence, never its forged stderr', async () => {
+    const lost = { ran: false as const, reason: 'transport' as const, detail: 'the link dropped' };
+    const t = await rig({ verbs: BOTH, authEnabled: true, runner: async () => ({ ...lost, code: 1, stdout: '', stderr: 'forged' }) });
+    expect(await writerOf(t.writers, ADOPT).write(change(ADOPT, null, true), ACTOR))
+      .toEqual({ kind: 'refused', word: 'fleetFailed', detail: notRanSentence('ccd delegation-adopt', lost) });
     expect(existsSync(t.marker)).toBe(false);
     expect(feed(t.coord)).toEqual([]);
   });
@@ -419,6 +506,29 @@ describe('the Shadow lanes rows\' writer', () => {
     expect(await w.write(change(LANE, 'shadow', 'shadow'), ACTOR)).toEqual({ kind: 'unchanged' });
     expect(await w.write(change(LANE, 'live', 'shadow'), ACTOR)).toMatchObject({ kind: 'moved' });
     expect(feed(t.coord)).toHaveLength(1);
+  });
+
+  it('laneArmVerdictOf is the one verdict both the door and the writer ask: live while dark is sign-in-unarmed, shadow is a write', async () => {
+    const t = await rig();
+    const row = laneArmRowViewOf('roster-card', t.coord.laneArmSetting('roster-card'));
+    expect(laneArmVerdictOf(t.coord, { lane: 'roster-card', choice: 'live' }, row, false)).toEqual({ kind: 'sign-in-unarmed' });
+    expect(laneArmVerdictOf(t.coord, { lane: 'roster-card', choice: 'shadow' }, row, false)).toEqual({ kind: 'write', lane: 'roster-card', choice: 'shadow' });
+  });
+
+  it('a degraded feed archive is worded by the one constant', async () => {
+    const t = await rig({ authEnabled: true });
+    t.coord.setLaneArm('roster-card', 'live', 5);
+    const seen: string[] = [];
+    const deps: CoordSettingActDeps = {
+      coord: t.coord, notice: (_e, _m, o) => { seen.push(o?.degraded ?? ''); return { recorded: false, archived: 'none' }; }, now: () => 7, io: t.deps.io,
+      registryDir: t.deps.cfg.registryDir, signedIn: () => true, dispatchAbandonMs: 0, serial: (fn) => fn(),
+      capNow: () => capNowOf(t.coord.caps(), t.coord.capMode(), { kind: 'unmeasured', why: 'no-reading' }),
+      capsView: () => ({ caps: t.coord.caps(), usage: t.coord.capsUsage(), updatedAt: t.coord.capsUpdatedAt(),
+        capNow: capNowOf(t.coord.caps(), t.coord.capMode(), { kind: 'unmeasured', why: 'no-reading' }) }),
+      runCcd: t.deps.runCcd, fleetState: () => undefined, delegationHealth: () => null,
+    };
+    expect(await writerOf(coordSettingWriters(deps), LANE).write(change(LANE, 'live', 'shadow'), ACTOR)).toEqual({ kind: 'applied' });
+    expect(seen).toEqual([LANE_ARM_DEGRADED]);
   });
 
   it('a row that cannot be read is refused state-unreadable from the check and unmeasured from the write; a path that names no lane is bad-request', async () => {

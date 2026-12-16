@@ -21,7 +21,7 @@
 //   moved check inside that hold; its writer's `write` takes the hold itself, and its `check` never does.
 // - Delegation adopt is verb-backed: the writer runs the door's verb and re-measures the marker from the registry listing,
 //   and answers `applied` only when the re-measured state is the requested one, `unmeasured` otherwise.
-import type { CoordCaps, CoordCapsView, DelegationAdoptionHealth, StallConfirmRequired, StallWriteEffect } from '../../../shared/api.js';
+import type { CoordCaps, CoordCapsView, DelegationAdoptionHealth, StallConfirmRequired } from '../../../shared/api.js';
 import type { DelegationAdoptRequest, DelegationAdoptView } from '../../../shared/delegation-adopt.js';
 import type { DispatchAbandonChoice, DispatchAbandonView } from '../../../shared/dispatch-abandon.js';
 import type { LaneArmChoice, LaneArmLane, LaneArmRowView } from '../../../shared/lane-arm.js';
@@ -29,7 +29,6 @@ import type { RouteRefusal } from '../../../shared/refusal.js';
 import { RUN_CLOSE_GROUPS, type RunCloseChoice, type RunCloseGroup } from '../../../shared/run-close.js';
 import type { CoordCapNow } from '../../../shared/runCap.js';
 import type { Resolved } from '../../../shared/settingsDoc.js';
-import { quizBaselineRead } from '../continuity/quizStore.js';
 import { CCD_ARGV, ccdCan } from '../ccdargv.js';
 import type { Deps } from '../deps.js';
 import type { FleetState } from '../fleetstate.js';
@@ -40,7 +39,7 @@ import { notRanSentence } from '../unmeasured.js';
 import { CAPS_FEED_TITLE, capAutomaticNotice, capNowWord, decideCaps } from './caps.js';
 import {
   LANE_ARM_ENTRY, STALL_LEVEL_ENTRY, WORKERS_CAP_ENTRY, capsBodyOf, confirmRequiredDetail, decideCapsWrite, decideLaneArmWrite,
-  decideStallLevelWrite, laneArmCheckRefusal, laneOfPath, type CapsWriteDecision,
+  decideStallLevelWrite, laneArmCheckRefusal, laneOfPath, measureStallWrite, type CapsWriteDecision, type StallLevelWriteDecision,
 } from './coordSettingWriteDecide.js';
 import { dispatchAbandonViewOf } from './deadDispatch.js';
 import {
@@ -51,14 +50,12 @@ import { delegationAdoptViewOf } from './delegation-adopt-switch.js';
 import {
   DISPATCH_ABANDON_ENTRY, decideDispatchAbandon, decideDispatchAbandonWrite, dispatchAbandonFeedLine, dispatchAbandonUnreadable,
 } from './dispatchAbandonDecide.js';
-import { decideLaneArmBody, decideLaneArmPost, laneArmRowViewOf } from './laneArm.js';
-import { writeLaneArm } from './laneArmAnswer.js';
-import { MAIL_DISABLED_MARKER } from './rundefs.js';
-import { RUN_CLOSE_ENTRIES, decideRunClose, decideRunCloseHeld, decideRunCloseWrite, runCloseFeedLine } from './runCloseDecide.js';
+import { decideLaneArmBody, laneArmRowViewOf } from './laneArm.js';
+import { LANE_ARM_DEGRADED, laneArmVerdictOf, writeLaneArm } from './laneArmAnswer.js';
 import {
-  decideStallSettings, parseStallSettings, stallBoxArmingOf, stallEffectKey, stallNeedsConfirm, stallSettingsAfter, stallSettingsChange,
-  stallUnheldBoxOf, stallWriteEffect, type StallSettingsPatch, type StallSettingsRead,
-} from './stallsettings.js';
+  RUN_CLOSE_ENTRIES, decideRunClose, decideRunCloseHeld, decideRunCloseWrite, runCloseFeedLine, type RunCloseLive, type RunCloseWriteDecision,
+} from './runCloseDecide.js';
+import { decideStallSettings, stallSettingsChange, type StallSettingsPatch, type StallSettingsRead } from './stallsettings.js';
 import type { CoordStore, StallSettingsWrite } from './store.js';
 
 /** Everything the six doors' acts read and write: one set, handed by `registerCoordRoutes` from the same deps its routes use. */
@@ -107,32 +104,40 @@ export interface ActRefusal {
 export const stallNamesOf = (deps: Pick<CoordSettingActDeps, 'io' | 'registryDir'>): Promise<readonly string[] | null> =>
   deps.io.readdir(deps.registryDir);
 
-/** What a write of `patch` over the row `expected` does, measured on one listing: the effect, the key that binds it, and whether
- *  the door asks a confirm for it. An effect measured on a row that could not be read would be measured on the wrong row, so the
- *  caller refuses that first. */
-export function measureStallWrite(names: readonly string[] | null, expected: Exclude<StallSettingsRead, { readonly kind: 'unreadable' }>,
-  patch: StallSettingsPatch, at: number): { readonly effect: StallWriteEffect; readonly effectKey: string; readonly needsConfirm: boolean } {
-  const effect: StallWriteEffect = names === null ? { measured: false } : stallWriteEffect(
-    stallBoxArmingOf(names, names.includes(MAIL_DISABLED_MARKER)), stallUnheldBoxOf(names),
-    expected, stallSettingsAfter(expected, patch, at));
-  return { effect, effectKey: stallEffectKey(effect, parseStallSettings(expected).updatedAt), needsConfirm: stallNeedsConfirm(effect) };
-}
-
 export type StallApply =
   | { readonly kind: 'confirm'; readonly refusal: StallConfirmRequired }
   | { readonly kind: 'written'; readonly names: readonly string[] | null };
 
+/** What the writer's guard found on the row the write was about to replace: `moved`, `unchanged`, `unmeasured` or a refusal. */
+export type StallStop = Exclude<StallLevelWriteDecision, { readonly kind: 'write' }>;
+
+/** The writer's guard, asked AFTER the listing and on the row the write is made over, with no `await` between it and the write: a
+ *  stop, or `null` to go on. With a guard a compare-and-set conflict is `moved` (the row changed under the write), never a retry. */
+export type StallGuard = (live: StallSettingsRead) => StallStop | null;
+
+export type StallApplyGuarded = StallApply | { readonly kind: 'stopped'; readonly stop: StallStop };
+
 /** `POST /api/coord/stall-watch`'s write: measured at most twice (on the row read, and once more on the row a conflict found),
  *  confirmed when the effect asks it and `decided.confirm` is not its key, written over the row measured, and recorded as a
- *  record-only feed row naming the actor on a change. A row that cannot be read throws (nothing written): the door's 500. */
+ *  record-only feed row naming the actor on a change. A row that cannot be read throws (nothing written): the door's 500.
+ *  The settings writer passes a `guard` (its moved check): it runs on the row read after the listing, immediately before the
+ *  write, and a conflict then answers `stopped` `moved` at once, so the writer never writes over a row it did not decide on. */
+export function applyStallSettings(deps: CoordSettingActDeps, decided: { readonly patch: StallSettingsPatch; readonly confirm: string | null },
+  actor: string): Promise<StallApply>;
+export function applyStallSettings(deps: CoordSettingActDeps, decided: { readonly patch: StallSettingsPatch; readonly confirm: string | null },
+  actor: string, guard: StallGuard): Promise<StallApplyGuarded>;
 export async function applyStallSettings(deps: CoordSettingActDeps, decided: { readonly patch: StallSettingsPatch; readonly confirm: string | null },
-  actor: string): Promise<StallApply> {
+  actor: string, guard?: StallGuard): Promise<StallApplyGuarded> {
   const names = await stallNamesOf(deps);
   // From here to the write there is no `await`.
   const at = deps.now();
   let expected = deps.coord.stallSettings();
   let written: Extract<StallSettingsWrite, { kind: 'written' }> | null = null;
   for (let measure = 0; measure < 2 && written === null; measure++) {
+    if (guard !== undefined) {
+      const stop = guard(expected);
+      if (stop !== null) return { kind: 'stopped', stop };
+    }
     // An effect measured on a row that could not be read would be measured on the wrong row: refused, and nothing written.
     if (expected.kind === 'unreadable') throw new Error(`stall settings unreadable, nothing written: ${expected.detail}`);
     const m = measureStallWrite(names, expected, decided.patch, at);
@@ -141,6 +146,7 @@ export async function applyStallSettings(deps: CoordSettingActDeps, decided: { r
     }
     const w = deps.coord.setStallSettings(decided.patch, at, expected);
     if (w.kind === 'written') written = w;
+    else if (guard !== undefined) return { kind: 'stopped', stop: { kind: 'moved', detail: 'the setting changed while it was being written' } };
     else expected = w.before;
   }
   if (written === null) throw new Error('stall settings changed outside the server twice during one write; nothing written');
@@ -182,23 +188,39 @@ const measuredNamesOf = async (deps: Pick<CoordSettingActDeps, 'io' | 'registryD
   return read.ok ? read.entries : null;
 };
 
-/** One group's live row, as the store reads it. */
-const runCloseLiveOf = (coord: CoordStore, group: RunCloseGroup): Parameters<typeof decideRunCloseWrite>[3] => {
-  const s = coord.runCloseSetting();
-  return s.kind === 'row' ? { kind: 'row', choice: coord.runCloseChoice(group), updatedAt: s.updatedAt } : { kind: 'unreadable', detail: s.detail };
+/** The column of each group in the one row (`CoordStore.runCloseSetting`'s fields), so a group's choice is taken from ONE read of
+ *  the row: a second read could throw or fold to the default after the first said the row was readable. */
+const RUN_CLOSE_FIELD: Readonly<Record<RunCloseGroup, 'neverStarted' | 'claimantCrashed' | 'claimantGone'>> = {
+  'never-started': 'neverStarted', 'claimant-crashed': 'claimantCrashed', 'claimant-gone': 'claimantGone',
 };
 
-export type RunCloseApply = ActRefusal | { readonly kind: 'written' };
+/** One group's live row, as the store reads it: one read of the row, the choice and the write time from it. */
+const runCloseLiveOf = (coord: CoordStore, group: RunCloseGroup): RunCloseLive => {
+  const s = coord.runCloseSetting();
+  return s.kind === 'row' ? { kind: 'row', choice: s[RUN_CLOSE_FIELD[group]], updatedAt: s.updatedAt } : { kind: 'unreadable', detail: s.detail };
+};
+
+export type RunCloseApply = ActRefusal | { readonly kind: 'written' } | { readonly kind: 'stopped'; readonly stop: RunCloseStop };
+
+/** What the writer's guard found on the row the write was about to replace: `moved`, `unchanged`, `unmeasured` or a refusal. */
+export type RunCloseStop = Exclude<RunCloseWriteDecision, { readonly kind: 'write' }>;
+
+/** The writer's guard, asked after the act's own listing and read of the row and right before the write, with no `await`
+ *  between: a stop, or `null` to write. */
+export type RunCloseGuard = (live: RunCloseLive, names: readonly string[] | null) => RunCloseStop | null;
 
 /** `POST /api/coord/run-close`'s write: an unreadable row refuses `state-unreadable`; `on` is refused while the lanes are held
- *  (o12); otherwise the group's choice is written and a change is a record-only feed row naming the actor. */
+ *  (o12); otherwise the group's choice is written and a change is a record-only feed row naming the actor. The settings writer
+ *  passes a `guard` (its moved check), asked on the listing and row this act decided on, so it lists once. */
 export async function applyRunClose(deps: CoordSettingActDeps, req: { readonly group: RunCloseGroup; readonly choice: RunCloseChoice },
-  actor: string): Promise<RunCloseApply> {
+  actor: string, guard?: RunCloseGuard): Promise<RunCloseApply> {
   const names = await measuredNamesOf(deps);
   const live = runCloseLiveOf(deps.coord, req.group);
   if (live.kind === 'unreadable') return { kind: 'refused', word: 'state-unreadable', detail: live.detail };
   const held = decideRunCloseHeld(req.choice, names);
   if (held !== null) return { kind: 'refused', word: held.word, detail: held.detail };
+  const stop = guard === undefined ? null : guard(live, names);
+  if (stop !== null) return { kind: 'stopped', stop };
   deps.coord.setRunCloseChoice(req.group, req.choice, deps.now());
   const line = runCloseFeedLine(req.group, live.choice, req.choice, actor);
   if (line !== null) {
@@ -310,19 +332,21 @@ export async function applyCaps(deps: CoordSettingActDeps, body: unknown, guard?
 
 // ── the writers ────────────────────────────────────────────────────────────────────────────────────────────────────
 
-const valueOf = (to: Resolved): unknown => ('value' in to ? to.value : undefined);
+/** The value a resolved change writes, or `undefined` for a clear (which a door's own decider then refuses). Shared by every
+ *  group's writers (`launchSettingActs.ts`, `workspaceSettingActs.ts`, `paneScopeStopAct.ts`). */
+export const valueOf = (to: Resolved): unknown => ('value' in to ? to.value : undefined);
 const messageOf = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 /** A check never rejects: a read that threw is a warning on the line, and the write then answers for itself. */
-const safeCheck = async (run: () => Promise<{ word: string; detail: string } | null>): Promise<OwnerCheck> => {
+export const safeCheck = async (run: () => Promise<{ word: string; detail: string } | null>): Promise<OwnerCheck> => {
   try { return { refusal: await run(), warning: null }; } catch (e) { return { refusal: null, warning: `could not be checked: ${messageOf(e)}` }; }
 };
 /** A write never rejects: a throw is the owner's read or write that failed, `unmeasured` with its message. */
-const safeWrite = async (run: () => Promise<WriteResult>): Promise<WriteResult> => {
+export const safeWrite = async (run: () => Promise<WriteResult>): Promise<WriteResult> => {
   try { return await run(); } catch (e) { return { kind: 'unmeasured', why: messageOf(e) }; }
 };
 
 /** One act refusal, as a writer's: the door's word, its detail or its stderr or, where the door sends none, the word itself. */
-const refusedOf = (r: ActRefusal): WriteResult => ({ kind: 'refused', word: r.word, detail: r.detail ?? r.stderr ?? r.word });
+export const refusedOf = (r: ActRefusal): WriteResult => ({ kind: 'refused', word: r.word, detail: r.detail ?? r.stderr ?? r.word });
 
 /** The stall watch's level writer. Its check refuses `confirm-required` whenever the door would answer its 409 (the effect asks
  *  a confirm); the write never supplies a key. */
@@ -339,10 +363,20 @@ function stallLevelWriter(deps: CoordSettingActDeps): SettingWriter {
     }),
     stepUp: () => false,
     write: (c, actor) => safeWrite(async () => {
-      const d = decideStallLevelWrite(c.from, valueOf(c.to), deps.coord.stallSettings());
-      if (d.kind !== 'write') return d;
-      const r = await applyStallSettings(deps, { patch: d.patch, confirm: null }, actor.subject);
-      return r.kind === 'confirm' ? { kind: 'refused', word: 'confirm-required', detail: confirmRequiredDetail(STALL_LEVEL_ENTRY) } : { kind: 'applied' };
+      const to = valueOf(c.to);
+      // The body's shape is refused before any I/O; everything that reads the row (moved, unchanged, unmeasured) is the guard's,
+      // asked by the act after its listing and on the row it writes over, so the moved check and the write share one read.
+      const d = decideStallSettings({ level: to });
+      if (!d.ok) return { kind: 'refused', word: 'bad-request', detail: d.detail };
+      const r = await applyStallSettings(deps, { patch: d.patch, confirm: null }, actor.subject, (live) => {
+        const w = decideStallLevelWrite(c.from, to, live);
+        return w.kind === 'write' ? null : w;
+      });
+      switch (r.kind) {
+        case 'stopped': return r.stop;
+        case 'confirm': return { kind: 'refused', word: 'confirm-required', detail: confirmRequiredDetail(STALL_LEVEL_ENTRY) };
+        case 'written': return { kind: 'applied' };
+      }
     }),
   };
 }
@@ -374,11 +408,20 @@ function runCloseWriter(deps: CoordSettingActDeps, group: RunCloseGroup): Settin
     }),
     stepUp: () => false,
     write: (c, actor) => safeWrite(async () => {
-      const names = await measuredNamesOf(deps);
-      const d = decideRunCloseWrite(group, c.from, valueOf(c.to), runCloseLiveOf(deps.coord, group), names);
-      if (d.kind !== 'write') return d;
-      const r = await applyRunClose(deps, { group: d.group, choice: d.choice }, actor.subject);
-      return r.kind === 'refused' ? { kind: 'unmeasured', why: r.detail ?? r.word } : { kind: 'applied' };
+      const to = valueOf(c.to);
+      // The body's shape is refused before any I/O; the act lists once and asks the guard on that listing and the row it writes.
+      const body = decideRunClose({ group, choice: to });
+      if (!body.ok) return { kind: 'refused', word: body.word, detail: body.detail };
+      const r = await applyRunClose(deps, { group, choice: body.choice }, actor.subject, (live, names) => {
+        const w = decideRunCloseWrite(group, c.from, to, live, names);
+        return w.kind === 'write' ? null : w;
+      });
+      switch (r.kind) {
+        case 'stopped': return r.stop;
+        // A refusal is the owner's: its word and detail unchanged. Only an unreadable row is a read that did not measure.
+        case 'refused': return r.word === 'state-unreadable' ? { kind: 'unmeasured', why: r.detail ?? r.word } : refusedOf(r);
+        case 'written': return { kind: 'applied' };
+      }
     }),
   };
 }
@@ -434,8 +477,7 @@ function workersCapWriter(deps: CoordSettingActDeps): SettingWriter {
  *  confirm key, so `live` is refused `confirm-required` from its check, whatever the facts. */
 function laneArmWriter(deps: CoordSettingActDeps): SettingWriter {
   const verdictOf = (lane: LaneArmLane, choice: LaneArmChoice, row: LaneArmRowView) =>
-    decideLaneArmPost({ request: { lane, choice }, row, signedIn: deps.signedIn(), baseline: quizBaselineRead(deps.coord.db),
-      recorded: deps.coord.laneRecordCount(lane) });
+    laneArmVerdictOf(deps.coord, { lane, choice }, row, deps.signedIn());
   return {
     check: (c) => safeCheck(async () => {
       const b = decideLaneArmBody({ lane: laneOfPath(c.path), choice: valueOf(c.to) });
@@ -452,7 +494,7 @@ function laneArmWriter(deps: CoordSettingActDeps): SettingWriter {
       const refusal = laneArmCheckRefusal(verdictOf(d.lane, d.choice, d.before), LANE_ARM_ENTRY);
       if (refusal !== null) return { kind: 'refused', word: refusal.word, detail: refusal.detail };
       writeLaneArm(deps.coord, deps.notice, { lane: d.lane, choice: d.choice, before: d.before, actor: actor.subject, at: deps.now(),
-        degraded: 'shadow lane switch written, feed archive degraded' });
+        degraded: LANE_ARM_DEGRADED });
       return { kind: 'applied' };
     }),
   };
