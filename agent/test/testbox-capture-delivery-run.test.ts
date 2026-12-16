@@ -52,6 +52,7 @@ function pipeLauncher(): { launcher: CaptureLauncher; child: () => ChildProcess;
       child.on('error', () => { exited = true; });
       return {
         type: async (text) => { child.stdin!.write(`${text}\n`); },
+        pid: null,
         life: async () => (exited ? 'gone' as const : 'alive' as const),
         stop: async () => { child.kill('SIGKILL'); },
       };
@@ -360,7 +361,7 @@ describe('the delivery launch on a real tmux', () => {
       });
       const vars = Object.fromEntries(env);
       try {
-        const l = await launcher.start({ binary, cwd: realpathSync(p.work), env, socket: CAPTURE_SOCKET, session: CAPTURE_TMUX_SESSION, pane: DELIVERY_PANE, tmuxConf: conf });
+        const l = await launcher.start({ binary, argv: [], cwd: realpathSync(p.work), env, socket: CAPTURE_SOCKET, session: CAPTURE_TMUX_SESSION, pane: DELIVERY_PANE, tmuxConf: conf });
         const shown = spawnSync(REAL_TMUX!, ['-L', CAPTURE_SOCKET, 'display-message', '-p', '-t', tmuxTarget(CAPTURE_TMUX_SESSION), '#{pane_start_command} #{pane_width}x#{pane_height}'], { timeout: 10_000, env: vars, encoding: 'utf8' });
         expect(shown.status, shown.stderr).toBe(0);
         // Exactly the two words, the fixed start program and the build's path, which tmux runs with no shell; the fleet's size.
@@ -401,7 +402,8 @@ describe('the build-trust recipe is unchanged beside it', () => {
     expect(r.result).toMatchObject({ build: GOOD, pass: true, cwd: true });
     expect(r).not.toHaveProperty('delivery');
     expect(asked).toEqual([[]]);
-    expect(Object.keys(l.specs[0]!).sort()).toEqual(['binary', 'cwd', 'env', 'session', 'socket']);
+    expect(Object.keys(l.specs[0]!).sort()).toEqual(['argv', 'binary', 'cwd', 'env', 'session', 'socket']);
+    expect(l.specs[0]!.argv).toEqual([]);
   }, 120_000);
 
   it('the stand-in\'s default rule is still build trust\'s, and the delivery rule is never it', () => {
@@ -416,7 +418,7 @@ describe('the build-trust recipe is unchanged beside it', () => {
       spawner: () => async (_file, args) => { calls.push([...args]); return { status: 0, stdout: args.includes('new-session') ? '4242\n' : '', stderr: '', killed: false }; },
       signal: () => undefined, shellUsable: () => true,
     });
-    const spec = { binary: '/srv/box/captures/builds/2.1.100', cwd: '/w', env: [['PATH', '/usr/bin']] as const, socket: 'ccrc-capture', session: 'capture' };
+    const spec = { binary: '/srv/box/captures/builds/2.1.100', argv: [] as readonly string[], cwd: '/w', env: [['PATH', '/usr/bin']] as const, socket: 'ccrc-capture', session: 'capture' };
     await launcher.start(spec);
     expect(calls[0]!.slice(0, 4)).toEqual(['-L', 'ccrc-capture', '-f', '/dev/null']);
     expect(calls[0]!.slice(calls[0]!.indexOf('-x'), calls[0]!.indexOf('-c'))).toEqual(['-x', '200', '-y', '50']);
@@ -556,7 +558,7 @@ describe('the drive on a scripted window', () => {
       },
     };
     const ctx: DeliveryDriveContext = {
-      launched: { type: async (text) => { if (text.startsWith('/model')) { hook('PreModelSwitch'); hook('PostModelSwitch'); } if (text === '/exit') hook('SessionEnd'); }, life: async () => 'alive', stop: async () => undefined },
+      launched: { type: async (text) => { if (text.startsWith('/model')) { hook('PreModelSwitch'); hook('PostModelSwitch'); } if (text === '/exit') hook('SessionEnd'); }, pid: null, life: async () => 'alive', stop: async () => undefined },
       life: async () => 'alive', requests, routes, others, records: () => records, input: { capture: '/c', tmux: '/t' }, place: { path: '', tmpBase: '' },
       build: GOOD, part, driver, settleMs: SETTLE, quietMs: QUIET, stepTimeoutMs: 1000, exitTimeoutMs: 100, pollMs: POLL,
       release: o.release ?? null, unmeasured: o.unmeasured === true ? ['fleet-tmux-config'] : [],

@@ -9,7 +9,7 @@
 //
 // An unknown shape reads `unmeasured`, never an empty list, as the jq's `sl_names` does: a `names` that is not an array of
 // strings, an `addedTypes` that is not an array.
-import { isPluginShapedName } from './ownListsResult.js';
+import { compareCodePoints, isPluginShapedName } from './ownListsResult.js';
 import { UNMEASURED } from './overlord-sandbox.js';
 
 type Unmeasured = typeof UNMEASURED;
@@ -20,8 +20,9 @@ export type OwnListsRead = {
   readonly skills: readonly string[] | Unmeasured;
   readonly agents: readonly string[] | Unmeasured;
   readonly builtInTypes: readonly string[] | Unmeasured;
-  /** The skills for which `ownListsResult.ts#isPluginShapedName` is true, sorted; `[]` when `skills` is unmeasured. */
-  readonly pluginSkills: readonly string[];
+  /** The skills for which `ownListsResult.ts#isPluginShapedName` is true, sorted; `UNMEASURED` exactly when `skills` is, so
+   *  "no plugin skill" (`[]`) and "the skills could not be read" never share one value. */
+  readonly pluginSkills: readonly string[] | Unmeasured;
   readonly pluginAgentTypes: readonly string[] | Unmeasured;
 };
 
@@ -51,21 +52,10 @@ function attachmentsOf(rows: readonly Row[], kind: string): Row[] {
   return out;
 }
 
-/** jq orders strings by code point; JavaScript's default sort is by UTF-16 unit, which differs above the BMP. */
-function byCodePoint(a: string, b: string): number {
-  const x = Array.from(a);
-  const y = Array.from(b);
-  for (let i = 0; i < Math.min(x.length, y.length); i++) {
-    const d = x[i]!.codePointAt(0)! - y[i]!.codePointAt(0)!;
-    if (d !== 0) return d;
-  }
-  return x.length - y.length;
-}
-
 /** `sl_names`: an array whose every element is a string, sorted ascending with duplicates removed; anything else is unmeasured. */
 function namesOf(v: unknown): readonly string[] | Unmeasured {
   if (!Array.isArray(v) || !v.every((e) => typeof e === 'string')) return UNMEASURED;
-  return [...new Set(v as string[])].sort(byCodePoint);
+  return [...new Set(v as string[])].sort(compareCodePoints);
 }
 
 /** jq's `==` over parsed JSON: structural, object keys unordered. */
@@ -94,7 +84,7 @@ function unionOf(deltas: readonly Row[], field: string): readonly string[] | Unm
 export function ownListsOfTranscript(text: string): OwnListsRead {
   const rows = rowsOf(text);
   const m = rows.findIndex(isMarker);
-  if (m < 0) return { skills: UNMEASURED, agents: UNMEASURED, builtInTypes: UNMEASURED, pluginSkills: [], pluginAgentTypes: UNMEASURED };
+  if (m < 0) return { skills: UNMEASURED, agents: UNMEASURED, builtInTypes: UNMEASURED, pluginSkills: UNMEASURED, pluginAgentTypes: UNMEASURED };
   const pre = rows.slice(0, m);
 
   const listings = attachmentsOf(pre, 'skill_listing');
@@ -120,6 +110,6 @@ export function ownListsOfTranscript(text: string): OwnListsRead {
   }
 
   const pluginAgentTypes = deltas.length === 0 ? UNMEASURED : unionOf(deltas, 'builtInPluginTypes');
-  const pluginSkills = skills === UNMEASURED ? [] : skills.filter(isPluginShapedName);
+  const pluginSkills = skills === UNMEASURED ? UNMEASURED : skills.filter(isPluginShapedName);
   return { skills, agents, builtInTypes, pluginSkills, pluginAgentTypes };
 }
