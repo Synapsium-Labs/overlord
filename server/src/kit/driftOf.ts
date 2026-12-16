@@ -7,7 +7,7 @@
 import { createHash } from 'node:crypto';
 import { FLEET_ROLES, type FleetRole } from '../../../shared/fleetRoles.js';
 import {
-  KIT_CCRC_PACKAGE, type CcrcPackageState, type CensusHome, type CensusLine, type CensusPart, type DriftCcrcPackage, type DriftRow,
+  KIT_CCRC_PACKAGE, type CcrcPackageState, type CensusHome, type CensusLine, type CensusPart, type DriftCcrcPackage, type DriftFlowView, type DriftRow,
   type DriftUnmeasured, type KitDecision, type KitEntry, type KitLaunchView, type KitPinView, type LaunchCensusEntry,
 } from '../../../shared/kit.js';
 import { isGatewayServicePackage } from '../../../shared/gateway.js';
@@ -60,9 +60,17 @@ const launchSettingsOf = (entry: LaunchCensusEntry | 'unmeasured'): NonNullable<
   entry === 'unmeasured' ? { state: 'unmeasured', foreignHooks: 0 }
     : { state: entry.settings.state, foreignHooks: entry.settings.hooks.filter((h) => h.fingerprint !== OWN_HOOK_FINGERPRINT).length };
 
+/** The met package names a pinned flow's rows add to a kit: their union, sorted, once each (an unmet need is in no row's `packages`,
+ *  so it is in none here). None for a view that pins nothing or cannot be read. */
+const flowPackagesOf = (flow: DriftFlowView | undefined): readonly string[] =>
+  flow?.state === 'pinned' ? sorted(flow.layers.flatMap((l) => l.packages)) : [];
+
+/** `flow` is the session's flow reading (Kit wave 19), given when the route reads flows: a pinned view adds its rows' packages to the
+ *  kit `kitFor` composes, and an unreadable one reads `unmeasured` (`kit-refused:flow-unreadable`), as the mint refuses it. Every row
+ *  carries the view it was given, and none is carried when none was given. */
 export function driftOf(
-  s: DriftSession, census: ReadonlyMap<string, CensusHome>, kitFor: (role: FleetRole) => KitDecision, seeded: boolean,
-  ccrcPackage?: CcrcPackageState, pin?: KitPinView, launchEntry?: LaunchCensusEntry | 'unmeasured',
+  s: DriftSession, census: ReadonlyMap<string, CensusHome>, kitFor: (role: FleetRole, flowPackages: readonly string[]) => KitDecision, seeded: boolean,
+  ccrcPackage?: CcrcPackageState, pin?: KitPinView, launchEntry?: LaunchCensusEntry | 'unmeasured', flow?: DriftFlowView,
 ): DriftRow {
   // A live pin decides the launch (Kit W2, the live arm): ccd composes it from the pin's own entries with `--setting-sources
   // project,local`, so nothing loads from the home whatever the role's profile says, and where the pin refuses or cannot be
@@ -70,10 +78,11 @@ export function driftOf(
   const launch = launchOf(pin);
   const loads = s.role === 'unmeasured' || launch !== undefined ? false : userSourceLoads(FLEET_ROLES[s.role].launchProfile);
   const packageWord = ccrcPackageWord(ccrcPackage);
+  const flowField = flow === undefined ? {} : { flow };
   const unmeasured = (why: DriftUnmeasured | null): DriftRow => ({
     sessionId: s.sessionId, account: s.account, project: s.project, role: s.role, state: 'unmeasured', why,
     kit: [], loadsNow: [], missing: [], extra: [], homeOnly: NO_HOME_ONLY, userSourceLoads: loads, ccrcPackage: packageWord,
-    ...(launch === undefined ? {} : { launch }),
+    ...(launch === undefined ? {} : { launch }), ...flowField,
   });
 
   if (!seeded) return unmeasured('not-seeded');
@@ -86,7 +95,9 @@ export function driftOf(
   if (launch !== undefined && launch.state !== 'composes') return unmeasured(null);
   // A home the launch never reads cannot make a row unreadable: with the user source off the Overlord loads nothing from it.
   if (loads && !homePartsMeasured(home, DRIFT_HOME_PARTS)) return unmeasured('home-unread');
-  const decision = kitFor(s.role);
+  // A flow that cannot be read composes no kit at the mint (`flow-unreadable`), so the row names that, never a kit without its layer.
+  if (flow?.state === 'unreadable') return unmeasured('kit-refused:flow-unreadable');
+  const decision = kitFor(s.role, flowPackagesOf(flow));
   if (decision.kind === 'refused') return unmeasured(`kit-refused:${decision.refusal}`);
 
   const entries = decision.kit.entries;
@@ -120,6 +131,6 @@ export function driftOf(
     state: missing.length === 0 && extra.length === 0 && !foreign ? 'same' : 'differs', why: null,
     kit: entries, loadsNow, missing, extra, homeOnly, userSourceLoads: loads, ccrcPackage: packageWord,
     ...(launch === undefined ? {} : { launch }),
-    ...(launchSettings === undefined ? {} : { launchSettings }),
+    ...(launchSettings === undefined ? {} : { launchSettings }), ...flowField,
   };
 }

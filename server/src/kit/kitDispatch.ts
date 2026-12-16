@@ -4,18 +4,36 @@
 // store means) is `kitRouteFor`'s, and the reads happen only when it asks (review 4421 F8). A read that throws answers null,
 // which `kitRouteFor` reads as "cannot be read". `routeWithKit` is the creates' one act on that answer: it asks
 // `kitRouteFieldOf` whether the field rides, adds it, and logs an omission, so no create spells the rule again.
+import type { DatabaseSync } from 'node:sqlite';
 import type { RouteFields } from '../../../shared/api.js';
 import type { FleetRole } from '../../../shared/fleetRoles.js';
+import type { FlowDoc } from '../../../shared/flows.js';
+import type { FlowNeedsView, KitLayer } from '../../../shared/kit.js';
 import { KIT_LIVE_CAP, KIT_ROLES_CAP, KIT_ROUTE_CAP, ROUTE_ARGV_CAP, capSupported } from '../ccdargv.js';
 import type { FleetState } from '../fleetstate.js';
 import type { CoordStore } from '../coord/store.js';
 import { laneArmRowViewOf } from '../coord/laneArm.js';
 import type { KitStoreView } from './decideKit.js';
-import { flowLayerOfProgramme, type FlowLayerReads } from './flowLayerRead.js';
+import { flowLayerOfProgramme, flowNeedsOf, type FlowLayerReads } from './flowLayerRead.js';
 import { kitStoreView } from './kitStore.js';
 import { kitRoleOfRun, kitRouteFieldOf, kitRouteFor, type KitMintCaps, type KitRouteDecision } from './kitRoute.js';
 
 type KitCoord = Pick<CoordStore, 'db' | 'laneArmSetting'> & FlowLayerReads;
+
+/** The kit store as a mint reads it (its layers and its view), or null: no database, a read that throws and a store that is not
+ *  readable all answer null, which `kitRouteFor` reads as "cannot be read". The one such read, so no caller spells it again. */
+export function kitStoreOrNull(db: DatabaseSync | undefined): { layers: readonly KitLayer[]; store: KitStoreView } | null {
+  if (db === undefined) return null;
+  let read;
+  try { read = kitStoreView(db); } catch { return null; }
+  return read.kind === 'read' ? { layers: read.value.layers, store: read.value } : null;
+}
+
+/** The Flows screen's read of a stored draft's needs against the kit store, for `registerFlowsRoutes`'s `needsOf`. The store is read
+ *  only when the document names a package (`flowNeedsOf`), and a store that cannot be read is `unreadable`, never no needs. */
+export function flowNeedsPortOf(db: () => DatabaseSync | undefined): (doc: FlowDoc) => FlowNeedsView {
+  return (doc) => flowNeedsOf(doc, () => kitStoreOrNull(db())?.store ?? null);
+}
 
 /** The kit a session of `role` in `project` is minted with. A `programme` (a dispatched run's) adds the layer of the flow it pins;
  *  a mint with none (a console create, the designation's) asks no flow layer. */
@@ -25,11 +43,7 @@ export function kitRouteForSession(coord: KitCoord, s: { role: FleetRole; projec
     role: s.role, project: s.project, liveArm: caps.liveArm, rolesArm: caps.rolesArm,
     ...(programme !== undefined ? { readFlowLayer: (store: KitStoreView) => flowLayerOfProgramme(coord, programme, store) } : {}),
     readLane: (lane) => { try { return laneArmRowViewOf(lane, coord.laneArmSetting(lane)); } catch { return null; } },
-    readStore: () => {
-      let read;
-      try { read = kitStoreView(coord.db); } catch { return null; }
-      return read.kind === 'read' ? { layers: read.value.layers, store: read.value } : null;
-    },
+    readStore: () => kitStoreOrNull(coord.db),
   });
 }
 

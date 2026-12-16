@@ -27,6 +27,10 @@
 // writers, which are the only writers of a kit table (`kitStore.ts`). A store write that throws answers the table's
 // `write-failed`, logged as `ccrc-server: …`; a stored row that no longer parses answers `store-unreadable`, never a smaller store.
 //
+// THE FLOW LAYER (Kit wave 19). With the flow readers wired (`flowReads`), `GET /api/kit` answers `flowLayers` (one row per pinned flow
+// version, or `{ unreadable }`) and each drift row carries `flow`, the layers of the programmes the session's open runs belong to; a
+// row's kit includes their met packages, and one whose flow cannot be read reads `unmeasured` (`kit-refused:flow-unreadable`).
+//
 // A SESSION'S ROLE IS THE LAUNCH-PROFILE LANE'S. The drift read assembles no role facts: it takes the roles the lane's last pass
 // decided (`profileRoles`, `FleetWatcher.lastProfileRoles`) and reads a session the pass did not decide as `unmeasured`, so a role
 // is never guessed. The answer carries the time of that pass (`rolesAt`), or null when there has been none.
@@ -53,6 +57,7 @@ import { measuredWrapperOf, rowStanding, type RowStandingFacts } from '../sessio
 import { decideKit, layerRefusalOf, layerSeedRefusalOf, layerWidens, roleLayersHeldOf, seededOf, type KitStoreView } from './decideKit.js';
 import { driftHomesOf, driftOf, type DriftSession } from './driftOf.js';
 import { KIT_HAND_ROLE, kitHandRouteOf } from './handRoute.js';
+import { pinnedFlowLayersOf, sessionFlowView, type FlowLayerReads } from './flowLayerRead.js';
 import { readHomeCensus } from './homeCensus.js';
 import { readLaunchCensus } from './launchCensus.js';
 import { kitPinViewIn, type KitPinFacts } from './kitRoute.js';
@@ -88,6 +93,10 @@ export interface KitRouteDeps {
   readonly gatewayOAuth?: () => GatewayRecordView;
   /** The box token `GET /api/kit/route` checks (`checkMailToken`); null when this server was given none (`unconfigured`). */
   readonly mailToken: () => string | BoxTokenHolder | null;
+  /** The Flows store's readers (Kit wave 19): what `GET /api/kit` and the drift read to show the flow layer, a programme's pinned flow
+   *  beside the role and project layers. Failure contract: each read answers its own `unreadable` (`flowLayerRead.ts`), never an empty
+   *  list. Absent, or answering undefined (no coordination store): no flow reading, no `flowLayers` and no row `flow`, as before. */
+  readonly flowReads?: () => FlowLayerReads | undefined;
 }
 
 type View = Extract<KitRead<KitStoreView & { layers: readonly KitLayer[]; seededAt: number | null }>, { kind: 'read' }>['value'];
@@ -132,11 +141,14 @@ export function registerKitRoutes(app: FastifyInstance, deps: KitRouteDeps): voi
     const got = viewOf(reply);
     if (got === null) return reply;
     const { db, view } = got;
+    // Kit wave 19: one row per pinned flow version (or why they cannot be read); absent with no port, as before.
+    const flowReads = deps.flowReads?.();
     // The events ride beside the console's typed fields (the console never reads them), so the typed part is checked as its own value.
     const answer = {
       ok: true, seeded: seededOf(view), seededAt: view.seededAt,
       packages: [...view.packages.values()], sources: [...view.sources.values()], layers: view.layers, gateway: deps.gateway(),
       ...(deps.gatewayOAuth === undefined ? {} : { gatewayOAuth: deps.gatewayOAuth() }),
+      ...(flowReads === undefined ? {} : { flowLayers: pinnedFlowLayersOf(flowReads, view) }),
     } satisfies KitStoreAnswer;
     return { ...answer, events: kitEvents(db, KIT_EVENTS_SHOWN) };
   });
@@ -150,6 +162,7 @@ export function registerKitRoutes(app: FastifyInstance, deps: KitRouteDeps): voi
     const fleet = deps.fleet();
     if (fleet === null) return refuseRoute(reply, 'fleet-unmeasured', { detail: 'no current fleet listing could be measured' });
     const lane = deps.profileRoles();
+    const flowReads = deps.flowReads?.();
     const pins = deps.kitPins();
     const census = new Map<string, CensusHome>(line.homes.map((h) => [h.account, h]));
     // Kit W3 PR B: what each live launch's own settings file loads (`ccd kit-launches --all`). A ccd without the verb is asked
@@ -163,10 +176,13 @@ export function registerKitRoutes(app: FastifyInstance, deps: KitRouteDeps): voi
       const session: DriftSession = { sessionId: s.id, account: measuredWrapperOf(s), project: s.project, role: lane?.roles.get(s.id) ?? 'unmeasured' };
       // Kit W2: the pin re-measured against the route's `kit` (`kitPinViewIn`), which the drift also reads for a live pin that holds.
       const pin = kitPinViewIn(pins, s.id);
-      const row = driftOf(session, census, (role) => decideKit({
+      // Kit wave 19: the programmes the session's open runs belong to pin flows, the kit's third layer. With no port the row carries
+      // no reading and the kit is today's.
+      const flow = flowReads === undefined ? undefined : sessionFlowView(flowReads, s.id, view);
+      const row = driftOf(session, census, (role, flowPackages) => decideKit({
         role, profile: FLEET_ROLES[role].launchProfile, roleLayer: layerOf('role', role), projectLayer: layerOf('project', s.project),
-        flowPackages: [], store: view,
-      }), seeded, line.ccrcPackage, pin, launchOf(s.id));
+        flowPackages, store: view,
+      }), seeded, line.ccrcPackage, pin, launchOf(s.id), flow);
       return { ...row, pin };
     });
     // The drift's own count of its homes (the parts a row reports on), not the seed's.
