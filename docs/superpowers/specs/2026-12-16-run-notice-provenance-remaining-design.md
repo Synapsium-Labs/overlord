@@ -263,3 +263,7 @@ Independent design review before build, and an exact-head review before landing.
 - Rewrite the Programme Mail read plan against both halves, with section 8's rule if decision 1 is taken, then its separate access review.
 - Two answers on main that this design reads but does not change. The dispatch route's `briefQueued` reports a gate, not whether the brief was queued. The abandon's `mailed` is true even when the mail was deduped. Either could be made to report the helper's answer later.
 - If a reader ever needs the producer's own row (the item, the rejection record, the landing journal record), a nullable reference column could be added then. Nothing needs it now.
+
+```promise-delta
+none - a design spec that ships no behaviour; its build pull requests carry any Promise change
+```
