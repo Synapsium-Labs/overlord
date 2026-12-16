@@ -64,8 +64,10 @@ text; review 4251 F3). The item's own anchor and image decide it
 and the drawing cannot disagree; the link step carries no mark for it. The transcript and the Docs reader do not run it, and
 the summary projection never carries the host. The choices' accessible description is the recommendation's drawn why, under
 the same rule, so it carries a worded outside link's host (review 4236 U6; name, order and act unchanged) and names the
-address a link opens, never words that name another. It also carries a fenced block's bar words (its language and Copy): a
-stated limit (review 4219 F7), whose cure belongs to the renderer (wave 200, fix round 1). The policy also refuses an
+address a link opens, never words that name another. It reads a hidden twin of the drawn why, drawn without a code block's
+bar (wave 261), so a fenced block's language and Copy are not in it; the plain-text fallbacks (a pre-scan refusal, a text
+too wide, a worker outcome that is not a tree) still carry a fence's language word into the description, which is not a
+bar word and stays out of this wave. The policy also refuses an
 address with a userinfo part (`https://github.com@evil.example/`), which reads as one host and opens another (F9).
 
 ### Old prose (the guard)

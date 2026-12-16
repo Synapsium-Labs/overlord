@@ -538,11 +538,13 @@ function Panel({ item, programmeLive, onTick, onDismiss, onDecideYourself, saveS
         <>
           {/* The reasons come BEFORE the choices and describe them, so they are read before the pick; nothing is picked for
               the operator, who may take any option; on an ordinary item they may write their own, but an approval gate's item takes one
-              of the gate's options only, and the door refuses any other answer (`answer one of: ...`). */}
+              of the gate's options only, and the door refuses any other answer (`answer one of: ...`). The choices are described
+              by the reasons' hidden twin (`twinId`: the same parse drawn again, a fenced block as its code only), so a
+              screen reader never hears a block's language label or its Copy button (wave 261). */}
           {rec !== null && (
             <section className="wi-why-rec" aria-label={RECOMMENDED_WHY_HEADING}>
               <h3 className="wi-h">{RECOMMENDED_WHY_HEADING}</h3>
-              <div id={whyId} className={cn('wi-text', PROSE)}><ItemMarkdown text={rec.why} links={links} /></div>
+              <div className={cn('wi-text', PROSE)}><ItemMarkdown text={rec.why} links={links} twinId={whyId} /></div>
             </section>
           )}
           <RadioFieldset legend="Your decision" name={`item-${item.id}`} optionClassName="wi-opt"
