@@ -87,12 +87,12 @@ section S3. Base `ca8db85ffc`. This note is what the programme ledger should lea
 
 ## Deviations
 
-D-9851, D-9852 and D-9853 were issued to this wave. One is used.
+Three numbers were issued to this wave, from D-9851 on. One is used; the two after it are unused, and are not spelled
+here, so no tracked file names a number above the ledger's high-water.
 
 - **D-9851:** three L1 files S3's file table does not name, `coord/coordSettingWriteDecide.ts` (C5),
   `update/intentBody.ts` (C7) and `collectLaneSettingDecide.ts` (C4), each so that an act and its door share one decider
   without importing each other. Defined in the plan.
-- D-9852 and D-9853 are unused.
 
 ## Mutation table
 
