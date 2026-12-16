@@ -151,8 +151,9 @@ export function ClaimsPanel({ claims, sessionIds, onReload, call = breakClaim }:
   const submit = async (c: ClaimSummary): Promise<void> => {
     if (inFlight.current !== null) return;
     // The console's clock decides, on the freshest row the panel holds for this claim (a newer read may have renewed the lease the
-    // sheet's snapshot carries), and a claim that is not breakable reaches no door; the refusal says the freshest row's own state. The window between this clock and the box's closes only at the
-    // door, which today still breaks a live claim past its lease that no sweep has reached (the residual the task note names).
+    // sheet's snapshot carries), and a claim that is not breakable reaches no door; the refusal says the freshest row's own state.
+    // The window between this clock and the box's closes only at the door, which today still breaks a live claim past its lease that
+    // no sweep has reached (the residual the task note names).
     const latest = rows.current;
     const fresh = (typeof latest === 'string' ? undefined : latest.find((r) => r.claim.id === c.id)?.claim) ?? c;
     if (!breakable(fresh, Date.now())) {
