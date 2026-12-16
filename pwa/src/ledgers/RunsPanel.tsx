@@ -65,27 +65,35 @@ function Cell({ col, label, title, children }: { col: string; label: string; tit
 export const SAID_HOLD_MS = 3_000;
 
 /** The hand-off commit's Copy: "Copied" said in a status only once the clipboard took it, the failure sentence otherwise. A press
- *  empties the status first, and "Copied" is emptied after `SAID_HOLD_MS`, so each Copy's outcome is said again. */
+ *  empties the status and cancels any pending hold first, so an earlier press's hold never empties a later press's failure.
+ *  "Copied" is emptied after `SAID_HOLD_MS`; the failure stays until the next press. Every outcome is said as a fresh child node
+ *  of the one polite region (keyed by a count, as Show more's status is), so a repeated failure is announced again, and the
+ *  region holds no child when nothing is said, so its `:empty` rule collapses it. */
 function CopySha({ runId, sha }: { runId: number; sha: string }): ReactNode {
-  const [said, setSaid] = useState<string>('');
+  const [said, setSaid] = useState<{ readonly n: number; readonly text: string } | null>(null);
+  const saidCount = useRef(0);
   const hold = useRef<ReturnType<typeof setTimeout> | null>(null);
-  useEffect(() => () => { if (hold.current !== null) clearTimeout(hold.current); }, []);
+  const cancelHold = (): void => { if (hold.current !== null) { clearTimeout(hold.current); hold.current = null; } };
+  useEffect(() => cancelHold, []);
+  const say = (text: string): void => setSaid({ n: ++saidCount.current, text });
   const copied = (): void => {
-    setSaid(COPIED_WORD);
-    if (hold.current !== null) clearTimeout(hold.current);
-    hold.current = setTimeout(() => { hold.current = null; setSaid(''); }, SAID_HOLD_MS);
+    say(COPIED_WORD);
+    cancelHold();
+    hold.current = setTimeout(() => { hold.current = null; setSaid(null); }, SAID_HOLD_MS);
   };
+  const failed = (): void => { cancelHold(); say(COPY_FAILED); };
   const onCopy = (): void => {
-    setSaid('');
+    cancelHold();
+    setSaid(null);
     // `navigator.clipboard` is absent outside a secure context, whatever the DOM types say.
     const clip = (navigator as { clipboard?: Clipboard }).clipboard;
-    if (clip === undefined) { setSaid(COPY_FAILED); return; }
-    clip.writeText(sha).then(copied, () => setSaid(COPY_FAILED));
+    if (clip === undefined) { failed(); return; }
+    clip.writeText(sha).then(copied, failed);
   };
   return (
     <>
       <Button variant="ghost" size="fit" className="prc-copy" aria-label={copyLabel(runId)} onClick={onCopy}>{COPY_WORD}</Button>
-      <span className="prc-copied" role="status">{said}</span>
+      <span className="prc-copied" role="status">{said !== null && <span key={said.n}>{said.text}</span>}</span>
     </>
   );
 }

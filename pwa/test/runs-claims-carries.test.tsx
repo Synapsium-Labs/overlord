@@ -4,16 +4,17 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { useState, type ReactNode } from 'react';
-import type { ClaimSummary, ClaimsListAnswer, RunHit } from '../../shared/api';
+import type { ClaimSummary, ClaimsListAnswer, RunHit, RunSummary } from '../../shared/api';
+import { COPY_FAILED } from '../src/fleet/TroubleCard';
 import type { RunSignalsAnswer } from '../src/lib/api';
 import { ApiError } from '../src/lib/apiError';
 import { clearAuthLost } from '../src/lib/auth';
 import { ClaimsPanel, type BreakClaim } from '../src/ledgers/ClaimsPanel';
 import { programmeClaimsOf } from '../src/ledgers/claimsTable';
 import type { ClosedRead } from '../src/ledgers/ProgrammeRuns';
-import { RunsPanel, type RunsPanelProps } from '../src/ledgers/RunsPanel';
+import { RunsPanel, SAID_HOLD_MS, type RunsPanelProps } from '../src/ledgers/RunsPanel';
 import {
-  BREAK_REFUSAL_TEXT, breakRefusedWords, claimBrokenWords, moreShownWords, READING_MORE,
+  BREAK_REFUSAL_TEXT, breakRefusedWords, claimBrokenWords, COPIED_WORD, moreShownWords, READING_MORE,
 } from '../src/ledgers/runsClaimsWords';
 
 afterEach(() => { cleanup(); clearAuthLost(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
@@ -269,5 +270,103 @@ describe('Break: one request in flight, owned by the panel', () => {
     act(() => setClaims([claim({ id: 88 })]));
     expect(screen.queryByRole('button', { name: 'Break claim 87' })).toBeNull();
     expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Break claim 88' }));
+  });
+});
+
+describe('Copy: a failure is held for its duration and said again on every failure', () => {
+  const SHA = 'abcdef0123456789abcdef0123456789abcdef01';
+  const run = (): RunSummary => ({
+    id: 13, program: 'prog-a', programTitle: 'Programme A', kind: 'work', reviews: null, wave: 13, waveOf: null, project: 'project-a',
+    homeProject: 'project-a', branch: 'ws/w13', workspace: 'w13', state: 'working', claimedBy: 'prog-a-coord', sessionId: 'w13',
+    handoffCommit: SHA, items: { done: 1, total: 3 }, reviewCap: { rounds: 1, cap: 3, askedAt: null, liftedAt: null, granted: 0, askHandledAt: null, coordLift: null },
+    openedAt: NOW - HOUR, dispatchedAt: NOW - 50 * MIN, closedAt: null, lastMoveAt: NOW - 4 * MIN, stuck: null,
+  } as RunSummary);
+  const region = (): HTMLElement => document.querySelector<HTMLElement>('li[data-run="13"] .prc-copied[role="status"]')!;
+  const press = (): void => { fireEvent.click(screen.getByRole('button', { name: /^Copy .*13/ })); };
+  /** Lets a settled clipboard promise and its continuation run. */
+  const flush = (): Promise<void> => act(async () => { await Promise.resolve(); await Promise.resolve(); });
+  const withClipboard = (clipboard: unknown): void => { vi.stubGlobal('navigator', { ...navigator, clipboard }); };
+  const rejecting = (): ReturnType<typeof vi.fn> => vi.fn(async () => { throw new Error('denied'); });
+
+  // Only the timers are faked, so the promises settle as they do in the browser.
+  const withTimers = async (body: () => Promise<void>): Promise<void> => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try { await body(); } finally { vi.useRealTimers(); }
+  };
+
+  it('(a) a copy that took, then a refusal inside the first hold: the failure is still said after that hold would have ended', async () => {
+    await withTimers(async () => {
+      const writeText = vi.fn<(s: string) => Promise<void>>()
+        .mockImplementationOnce(async () => {})
+        .mockImplementationOnce(async () => { throw new Error('denied'); });
+      withClipboard({ writeText });
+      render(<RunsPanel {...panel({ open: [run()] })} />);
+      press();
+      await flush();
+      expect(region().textContent).toBe(COPIED_WORD);
+      act(() => { vi.advanceTimersByTime(SAID_HOLD_MS - 1_000); });
+      press();
+      await flush();
+      expect(writeText).toHaveBeenCalledTimes(2);
+      expect(region().textContent).toBe(COPY_FAILED);
+      // The first press's hold would fire inside this advance: it must not empty the failure.
+      act(() => { vi.advanceTimersByTime(SAID_HOLD_MS); });
+      expect(region().textContent).toBe(COPY_FAILED);
+      act(() => { vi.advanceTimersByTime(10 * SAID_HOLD_MS); });
+      expect(region().textContent).toBe(COPY_FAILED);
+    });
+  });
+
+  it('(b) two refusals in a row with no clipboard (a synchronous failure): the second is a new node in the same region', () => {
+    withClipboard(undefined);
+    render(<RunsPanel {...panel({ open: [run()] })} />);
+    const live = region();
+    press();
+    const first = live.firstElementChild;
+    expect(live.textContent).toBe(COPY_FAILED);
+    expect(first).not.toBeNull();
+    press();
+    const second = live.firstElementChild;
+    expect(live.textContent).toBe(COPY_FAILED);
+    expect(second).not.toBeNull();
+    expect(second).not.toBe(first);
+    // The region itself stays the one mounted node.
+    expect(region()).toBe(live);
+  });
+
+  it('(c) two refusals in a row by a rejected write (an asynchronous failure): the second is a new node in the same region', async () => {
+    withClipboard({ writeText: rejecting() });
+    render(<RunsPanel {...panel({ open: [run()] })} />);
+    const live = region();
+    press();
+    await flush();
+    const first = live.firstElementChild;
+    expect(live.textContent).toBe(COPY_FAILED);
+    expect(first).not.toBeNull();
+    press();
+    await flush();
+    const second = live.firstElementChild;
+    expect(live.textContent).toBe(COPY_FAILED);
+    expect(second).not.toBeNull();
+    expect(second).not.toBe(first);
+    expect(region()).toBe(live);
+  });
+
+  it('(d) characterization: Copied is emptied after SAID_HOLD_MS and the region has no child then, so it collapses', async () => {
+    await withTimers(async () => {
+      withClipboard({ writeText: vi.fn(async () => {}) });
+      render(<RunsPanel {...panel({ open: [run()] })} />);
+      // Nothing said yet: the region is mounted and empty.
+      expect(region().childNodes).toHaveLength(0);
+      press();
+      await flush();
+      expect(region().textContent).toBe(COPIED_WORD);
+      act(() => { vi.advanceTimersByTime(SAID_HOLD_MS - 1); });
+      expect(region().textContent).toBe(COPIED_WORD);
+      act(() => { vi.advanceTimersByTime(1); });
+      expect(region().textContent).toBe('');
+      expect(region().childNodes).toHaveLength(0);
+      expect(region().matches(':empty')).toBe(true);
+    });
   });
 });
