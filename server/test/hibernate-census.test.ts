@@ -212,6 +212,12 @@ const CENSUS: readonly Row[] = [
   { source: 'presence-reader', file: 'pwa/src/ledgers/RunsPanel.tsx', hits: 1, stances: ['consults'], via: 'pwa/src/fleet/presence.ts',
     why: 'the abandon sheet\'s coordinator sentence, moved with the Runs table into the Runs & claims tab (desktop polish wave 235), '
       + 'reads `coordinatorPresence` (D-7181, D-8075): a sleeper reads `hibernated`, never gone' },
+  { source: 'presence-reader', file: 'pwa/src/ledgers/RunDrawer.tsx', hits: 1, stances: ['consults'], via: 'pwa/src/fleet/presence.ts',
+    why: 'the run drawer\'s abandon sheet (programme console C5) reads `coordinatorPresence` (D-7181) for its coordinator sentence, as '
+      + 'the Runs & claims tab does: a sleeper reads `hibernated`, never gone' },
+  { source: 'presence-reader', file: 'pwa/src/ledgers/liveChipWords.ts', hits: 1, stances: ['consults', 'true-of-pane'],
+    why: 'the live chip\'s worker word (programme console C5, `workerStateOf`): a sleeper (`hibernatedSince`) reads `asleep` before '
+      + 'the pane test, and only a gone pane that is not asleep (`paneGone`, D-7181) reads `worker gone`; no door hangs on the word' },
   { source: 'presence-reader', file: 'pwa/src/screens/RunDetailScreen.tsx', hits: 2, stances: ['consults'], via: 'pwa/src/fleet/presence.ts',
     why: 'those reads, for the coordinator and the worker: the server\'s `asleep`, spelled `hibernated`, reads as asleep, never gone' },
   { source: 'stopped-compare', file: 'pwa/src/fleet/lifecycleWords.ts', hits: 1, stances: ['consults'], via: 'pwa/src/fleet/sessionFacts.ts',
