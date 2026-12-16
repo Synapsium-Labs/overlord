@@ -22,7 +22,10 @@ export function overlordExpectedSurface(
   if (override !== undefined) return expectedSurfaceOf('overlord', override);
   let lists: ClaudeCodeOwnLists = {};
   if (coord !== undefined) {
-    try { lists = coord.claudeBuildOwnLists(launchDigestOf('overlord'), ownListsRecipeVersion); } catch { lists = {}; }
+    try { lists = coord.claudeBuildOwnLists(launchDigestOf('overlord'), ownListsRecipeVersion); } catch (e) {
+      console.warn(`ccrc-server: the own-lists table could not be read, so every build reads unmeasured: ${e instanceof Error ? e.message : String(e)}`);
+      lists = {};
+    }
   }
   return expectedSurfaceOf('overlord', lists);
 }

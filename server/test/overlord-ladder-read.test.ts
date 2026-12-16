@@ -74,6 +74,7 @@ describe('composed ladder read', () => {
       liveGenerations: () => ({ ok: true as const, rows: [row] }),
       laneArmSetting: () => ({ kind: 'row' as const, choice: 'live' as const, updatedAt: 1, importedAt: null, imported: null }),
       ladderRungRead: () => coord.ladderRungRead(),
+      claudeBuildOwnLists: () => ({}),
     };
     expect(ladderConditionInputs({ coord: source, serverCaps: [], continuityGate: () => null })['generation-degraded']()).toBe('lifted');
     expect(ladderConditionInputs({ coord: source, serverCaps: [], continuityGate: () => 'closed' })['generation-degraded']()).toBe('standing');

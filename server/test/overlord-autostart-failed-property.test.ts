@@ -351,7 +351,7 @@ describe('the pass names the latest failed start in the item its stop raises (#4
     g.clock.t = T0;
     expect(await pass()).toMatchObject({ verdict: { word: 'start' }, acted: { act: 'start', ok: true } });
     // The body's first start reports three instruction files, and the settle records the attempt `overlord-sandbox-unmet`.
-    const e = sandbox.expectedSurfaceOf('overlord')!;
+    const e = sandbox.expectedSurfaceOf('overlord', {})!;
     const uuid = '99999999-2222-3333-4444-555555555555';
     const start = g.r.coord.insertStart({ sessionId: NEW_ID, reportId: 'r-0001', uuid, source: 'startup', model: 'claude-opus-5-5',
       rowIncarnation: GEN, reportedAt: T0 + 100, receivedAt: T0 + 100 });

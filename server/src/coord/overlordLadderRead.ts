@@ -4,7 +4,8 @@ import type { CONTINUITY_LANE } from '../../../shared/lane-arm.js';
 import { liveGenerationOf } from '../continuity/liveGeneration.js';
 import { degradedReading, effectiveRung, latchKnown, narrowingState, offModelReading, rungAvailable, rungWordReading, type EffectiveRung } from './overlordLadder.js';
 import { offModelOf, type SidecarClass } from '../continuity/hookReports.js';
-import { expectedSurfaceOf, profileEngagedOf } from '../continuity/sandboxCheck.js';
+import { profileEngagedOf } from '../continuity/sandboxCheck.js';
+import { overlordExpectedSurface } from '../continuity/overlordExpectedSurface.js';
 import { familyClassOf } from '../../../shared/models.js';
 import { OVERLORD_PROJECT } from '../../../shared/overlord-designation.js';
 import type { SessionUsage } from '../../../shared/api.js';
@@ -43,7 +44,7 @@ export type LadderConditionInputsFor<T extends Readonly<Record<string, { readonl
   readonly [K in keyof T as T[K]['kind'] extends 'condition' ? K : never]: () => ConditionReading
 };
 export type LadderConditionInputs = LadderConditionInputsFor<typeof LADDER_CAUSE_MAP>;
-type InputStore = Pick<CoordStore, 'designationRead' | 'liveGenerations' | 'laneArmSetting' | 'ladderRungRead'>;
+type InputStore = Pick<CoordStore, 'designationRead' | 'liveGenerations' | 'laneArmSetting' | 'ladderRungRead' | 'claudeBuildOwnLists'>;
 type RowStore = Pick<CoordStore, 'ladderRows'>;
 export interface NarrowingWitness { heldFor(recordSequence: number): 'held' | 'not-yet' | 'unmeasured' }
 export const NO_WITNESS_YET: NarrowingWitness = { heldFor: () => 'not-yet' };
@@ -87,7 +88,7 @@ export function ladderConditionInputs(deps: { coord: InputStore & Partial<Pick<C
       try {
         const designation = deps.coord.designationRead();
         if (designation.kind !== 'designated') return designation.kind === 'unmeasured' ? 'unmeasured' : 'lifted';
-        const expected = expectedSurfaceOf('overlord');
+        const expected = overlordExpectedSurface(deps.coord);
         const read = deps.coord.startLoadsOfNewestStart?.(designation.sessionId);
         if (expected === null || read === undefined || !read.ok) return 'unmeasured';
         return profileEngagedOf(read.newest, expected, { kind: 'measured', project: OVERLORD_PROJECT }, read.newest?.carry) === 'engaged' ? 'lifted' : 'standing';

@@ -93,7 +93,8 @@ export interface ReplyRecord {
  *  coordination serialiser, so a settle never interleaves with a designate or a retire. */
 export interface SandboxSettlePort {
   serial<T>(fn: () => Promise<T>): Promise<T>;
-  /** The Overlord's expected surface: `expectedSurfaceOf('overlord')` with the release's own lists (a test's isolated ones). */
+  /** The Overlord's expected surface: `overlordExpectedSurface` (`overlordExpectedSurface.ts`), the own-lists table's lists read
+   *  for the Overlord's launch digest, or a test's isolated ones through the seam that replaces the table. */
   expected(): ExpectedSurface | null;
   read(): DesignationRead;
   /** The pending attempt becomes the binding; `ok: false` names why (the authority journal refused it, a row it cannot read).

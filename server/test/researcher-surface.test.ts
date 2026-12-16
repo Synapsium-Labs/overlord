@@ -53,7 +53,7 @@ describe('RESEARCHER_SURFACE (C89)', () => {
     const list = sandboxPropertiesOf('researcher');
     expect(list).toStrictEqual([...SANDBOX_PROPERTIES, 'start-context']);
     expect(sandboxPropertiesOf('overlord')).toStrictEqual(SANDBOX_PROPERTIES);
-    const expected = expectedSurfaceOf('researcher');
+    const expected = expectedSurfaceOf('researcher', {});
     expect(expected).not.toBeNull();
     // Every property the list names is one the check rules on for a researcher start, in the list's order.
     expect(sandboxVerdict(expected!, null, { kind: 'unmeasured', reason: 'x' }).properties.map((p) => p.property)).toStrictEqual(list);

@@ -2,7 +2,7 @@
 // from the store for the Overlord's launch digest and the current recipe version, failing closed (`{}`: every build `unmeasured`).
 // The wave's spec-9 cases at the end run the helper's surface through `sandboxVerdict` over a fixture report. Fixture coord.db files
 // only, in a temporary home, never the live one.
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { mkdirSync } from 'node:fs';
 import path from 'node:path';
 import { openCoordDb } from '../src/coord/db.js';
@@ -68,11 +68,41 @@ describe('overlordExpectedSurface', () => {
     const c = store();
     c.recordOwnLists(listed(DIGEST), 10);
     c.db.exec('DROP TABLE claude_build_own_lists');
-    expect(overlordExpectedSurface(c)!.ownLists).toEqual({});
-    expect(overlordExpectedSurface({ claudeBuildOwnLists: () => { throw new Error('unreadable'); } })!.ownLists).toEqual({});
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    try {
+      expect(overlordExpectedSurface(c)!.ownLists).toEqual({});
+      expect(overlordExpectedSurface({ claudeBuildOwnLists: () => { throw new Error('unreadable'); } })!.ownLists).toEqual({});
+      expect(warn).toHaveBeenCalledTimes(2);
+    } finally { warn.mockRestore(); }
   });
-  it('no coord at all gives no lists', () => {
-    expect(overlordExpectedSurface(undefined)!.ownLists).toEqual({});
+  it('a store whose read throws writes one ccrc-server line naming the cause, and the surface is still no lists', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    try {
+      const e = overlordExpectedSurface({ claudeBuildOwnLists: () => { throw new Error('table locked'); } })!;
+      expect(e.ownLists).toEqual({});
+      expect(e.digest).toBe(DIGEST);
+      expect(warn).toHaveBeenCalledTimes(1);
+      const line = String(warn.mock.calls[0]![0]);
+      expect(line).toMatch(/^ccrc-server: .*own-lists table could not be read.*every build reads unmeasured.*table locked/);
+      expect(line).not.toContain('\n');
+      // The override reads nothing, and so warns of nothing.
+      overlordExpectedSurface({ claudeBuildOwnLists: () => { throw new Error('never read'); } }, {});
+      expect(warn).toHaveBeenCalledTimes(1);
+    } finally { warn.mockRestore(); }
+  });
+  it('a read that throws a non-Error value is named too, and the surface is still no lists', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    try {
+      expect(overlordExpectedSurface({ claudeBuildOwnLists: () => { throw 'plain text'; } })!.ownLists).toEqual({});
+      expect(String(warn.mock.calls[0]![0])).toContain('plain text');
+    } finally { warn.mockRestore(); }
+  });
+  it('no coord at all gives no lists, and warns of nothing', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    try {
+      expect(overlordExpectedSurface(undefined)!.ownLists).toEqual({});
+      expect(warn).not.toHaveBeenCalled();
+    } finally { warn.mockRestore(); }
   });
 });
 

@@ -298,8 +298,8 @@ export interface Deps {
    *  `not-configured`. */
   actJournal?: ActJournalPort;
   ladderServerCaps?: readonly string[];
-  /** The sandbox settle step's test seams (W1 sandbox B, review 3325 F4 and F6): isolated own lists in place of the release's
-   *  (`CLAUDE_CODE_OWN_LISTS`, which lists no build), and a completion signal per settle. Absent: the release's lists, no signal. */
+  /** The sandbox settle step's test seams (W1 sandbox B, review 3325 F4 and F6): isolated own lists in place of the own-lists
+   *  table's (read through `overlordExpectedSurface`), and a completion signal per settle. Absent: the table's lists, no signal. */
   overlordSandbox?: { readonly ownLists?: ClaudeCodeOwnLists; readonly settled?: (o: SettleOutcome) => void };
   /** D-7672 (#1444, spec §8): the policy decision point on Linear writes; `index.ts` wires `allowAll`. Absent: as
    *  `linearJournal`. Never a grant by actor. */

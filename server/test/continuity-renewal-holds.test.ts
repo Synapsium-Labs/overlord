@@ -56,7 +56,7 @@ const view = (): DesignationView => ({
 });
 const BOUND: DesignationRead = { kind: 'designated', sessionId: BODY, term: 2, row: view() };
 const NONE: DesignationRead = { kind: 'not-designated', row: null };
-const expected = expectedSurfaceOf('overlord')!;
+const expected = expectedSurfaceOf('overlord', {})!; // the store's table is empty here, so no build is listed
 
 /** A real store, the session's `startup` start, and the hold step's deps over it with the designation handed in; every read and
  *  write the step makes is counted. */
@@ -71,6 +71,7 @@ function rig(designation: DesignationRead = BOUND) {
     designationRead: () => { calls.push('designation'); return designation; },
     startLoadsOfNewestStart: (id: string) => { calls.push(`loads:${id}`); return s.startLoadsOfNewestStart(id); },
     holdAccount: (h: { lane: string; startId: number; at: number }) => { calls.push(`hold:${h.lane}:${h.startId}`); return s.holdAccount(h); },
+    claudeBuildOwnLists: (digest: string, version: string) => s.claudeBuildOwnLists(digest, version),
   };
   const deps = { coord, holdsSettled: new Set<number>(), log: (l: string) => { logs.push(l); } };
   const gen = { id: 1, identity: 'overlord', sessionId: BODY, role: 'overlord', lane: 'lane-a', startId: start.id } as unknown as GenRow;
