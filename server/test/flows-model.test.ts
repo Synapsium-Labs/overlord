@@ -2,7 +2,7 @@
 // goes red when its check is deleted (mutation-table discipline).
 import { describe, expect, it } from 'vitest';
 import {
-  FLOW_LIMITS, FLOW_SCHEMA, PROTOCOL, PROTOCOL_STEPS, briefBlockFor, flowExportJson, flowPhases, parseFlowDoc, readFlowFile, renderFlowPrompt, skeletonFlowDoc,
+  FLOW_LIMITS, FLOW_SCHEMA, PROTOCOL, PROTOCOL_STEPS, briefBlockFor, canonicalFlowJson, flowExportJson, flowPhases, parseFlowDoc, readFlowFile, renderFlowPrompt, skeletonFlowDoc,
   validateFlow,
   type FlowBlock, type FlowDoc,
 } from '../../shared/flows.js';
@@ -141,7 +141,7 @@ describe('validateFlow: each rule', () => {
   });
   it('every problem is a numbered rule of §4', () => {
     const d = ccrc(); d.edges = []; d.start = 'nope';
-    for (const p of validateFlow(d)) expect([1, 2, 3, 4, 5, 6, 7]).toContain(p.rule);
+    for (const p of validateFlow(d)) expect([1, 2, 3, 4, 5, 6, 7, 8]).toContain(p.rule);
   });
 });
 
@@ -287,5 +287,65 @@ describe('the brief a flow composes (wave 2)', () => {
   it('an instruction block renders its prompt alone', () => {
     const b: FlowBlock = { ...block(ccrc(), 'build'), kind: 'instruction', skill: undefined, prompt: 'slug {{programme.slug}}' };
     expect(renderFlowPrompt(b, { 'programme.slug': 'programme-a' })).toEqual({ text: 'slug programme-a', missing: [] });
+  });
+});
+
+// Kit wave 19, Task 1: a flow's `requires` (the packages it needs), its shape check and its rule 8.
+describe('a flow\'s requires (Kit wave 19)', () => {
+  const withRequires = (requires: unknown): unknown => ({ ...ccrc(), requires });
+  const req = (d: FlowDoc, requires: FlowDoc['requires']): FlowDoc => ({ ...d, requires });
+
+  it('parseFlowDoc keeps a requirement, in its own field order, after the edges', () => {
+    const p = parseFlowDoc(withRequires([{ package: 'package-a', source: 'source-a' }]));
+    expect(p).toEqual({ ok: true, doc: expect.objectContaining({ requires: [{ package: 'package-a', source: 'source-a' }] }) });
+    const v = parseFlowDoc(withRequires([{ version: '1.2.0', source: 'source-a', package: 'package-a' }]));
+    expect(v.ok && JSON.stringify(v.doc.requires)).toBe('[{"package":"package-a","source":"source-a","version":"1.2.0"}]');
+  });
+  it('parseFlowDoc drops an empty list: the result has no requires key', () => {
+    const p = parseFlowDoc(withRequires([]));
+    expect(p.ok && 'requires' in p.doc).toBe(false);
+  });
+  it('parseFlowDoc refuses a list that is no list, an entry with no source and a version that is not text', () => {
+    for (const bad of ['x', [{ package: 'package-a' }], [{ package: 'package-a', source: 'source-a', version: 3 }], ['package-a'], [null]]) {
+      const p = parseFlowDoc(withRequires(bad));
+      expect(p.ok, JSON.stringify(bad)).toBe(false);
+      if (!p.ok) expect(p.reason).toMatch(/requires|requirement/);
+    }
+  });
+  it('an empty list canonicalises as no list (Review Focus 5)', () => {
+    const doc = ccrc();
+    expect(canonicalFlowJson(req(doc, []))).toBe(canonicalFlowJson(doc));
+    expect(canonicalFlowJson(req(doc, [{ package: 'package-a', source: 'source-a' }]))).not.toBe(canonicalFlowJson(doc));
+  });
+  it('a requirement round-trips through the canonical text', () => {
+    const doc = req(ccrc(), [{ package: 'package-a', source: 'source-a', version: '1.0.0' }]);
+    expect(parseFlowDoc(JSON.parse(canonicalFlowJson(doc)))).toEqual({ ok: true, doc });
+  });
+
+  const alone8 = (requires: FlowDoc['requires'], message: string): void => {
+    expect(validateFlow(req(ccrc(), requires))).toEqual([expect.objectContaining({ rule: 8, message })]);
+  };
+  it('rule 8: a package name outside the route grammar, and the built-in', () => {
+    alone8([{ package: 'Package A', source: 'source-a' }], '`Package A` from `source-a`: not a package name (a-z, 0-9, . _ @ -, up to 96)');
+    alone8([{ package: 'ccrc', source: 'source-a' }], '`ccrc` from `source-a`: the built-in package is in every kit already');
+  });
+  it('rule 8: an empty source', () => {
+    alone8([{ package: 'package-a', source: '' }], '`package-a` from ``: names no source');
+  });
+  it('rule 8: a version outside the route grammar', () => {
+    alone8([{ package: 'package-a', source: 'source-a', version: '..' }], '`package-a` from `source-a`: not a version (A-Z, a-z, 0-9, . _ + -, up to 64)');
+  });
+  it('rule 8: the same package from the same source twice', () => {
+    alone8([{ package: 'package-a', source: 'source-a' }, { package: 'package-a', source: 'source-a', version: '1.0.0' }],
+      '`package-a` from `source-a`: named twice');
+  });
+  it('rule 8: more than the limit', () => {
+    const many = Array.from({ length: FLOW_LIMITS.requires + 1 }, (_, i) => ({ package: `package-${i}`, source: 'source-a' }));
+    alone8(many, `a flow requires at most ${FLOW_LIMITS.requires} packages`);
+    expect(validateFlow(req(ccrc(), many.slice(0, FLOW_LIMITS.requires)))).toEqual([]);
+  });
+  it('rule 8: the same package from two sources is allowed, and so is an empty list', () => {
+    expect(validateFlow(req(ccrc(), [{ package: 'package-a', source: 'source-a' }, { package: 'package-a', source: 'source-b' }]))).toEqual([]);
+    expect(validateFlow(req(ccrc(), []))).toEqual([]);
   });
 });

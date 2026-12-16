@@ -2,7 +2,7 @@
 // runs, and the rules a publish runs.
 //
 // Ring: L0/L1, context Coordination (C5). The server (store, routes) and the PWA (the Flows screen) both read
-// this file, so it is pure: its two imports are siblings' types, never `node:*`.
+// this file, so it is pure: its imports are siblings' types and the kit's name grammar (Kit wave 19), never `node:*`.
 //
 // TWO CHECKS, TWO MOMENTS. `parseFlowDoc` checks SHAPE and runs on every read: a stored document it
 // cannot read is `unreadable`, never absent. `validateFlow` checks POLICY and runs at publish only, so a
@@ -10,6 +10,7 @@
 
 import type { PrPhase } from './api.js';
 import type { FleetRole } from './fleetRoles.js';
+import { KIT_CCRC_PACKAGE, KIT_ROUTE_NAME_RE, KIT_ROUTE_VERSION_RE, type FlowNeedsView } from './kit.js';
 
 /** What a block is. A `protocol` block is ccrc's fleet protocol: placed, never edited (§4 rule 4). */
 export type BlockKind = 'instruction' | 'skill' | 'gate' | 'protocol';
@@ -79,8 +80,9 @@ export const FLOW_VARS = Object.keys(FLOW_VAR_MAP) as readonly FlowVar[];
 export const FLOW_SCHEMA = 1;
 /** `fileBytes`: a shared flow file's cap, checked on its UTF-8 bytes before it is parsed (§14.1); 60 prompts at their cap fit,
  *  and it stays under the server's 1 MiB request body. `canvas`: a block's `at.x` and `at.y` each lie in 0 to this (rule 7,
- *  D-9210), so an imported file cannot size the diagram past any screen or draw a block off its edge. */
-export const FLOW_LIMITS = { blocks: 60, prompt: 4000, title: 80, outcome: 40, fileBytes: 786432, canvas: 10000 } as const;
+ *  D-9210), so an imported file cannot size the diagram past any screen or draw a block off its edge. `requires` (Kit wave 19,
+ *  rule 8): the most packages a flow names. */
+export const FLOW_LIMITS = { blocks: 60, prompt: 4000, title: 80, outcome: 40, fileBytes: 786432, canvas: 10000, requires: 20 } as const;
 const ID_RE = /^[a-z0-9-]{1,40}$/;
 const OUTCOME_RE = /^[a-z0-9-]{1,40}$/;
 const VAR_RE = /\{\{\s*([^}]*?)\s*\}\}/g;
@@ -98,7 +100,9 @@ export interface FlowBlock {
   at: { x: number; y: number };
 }
 export interface FlowEdge { from: string; outcome: string; to: string }
-export interface FlowDoc { schema: 1; title: string; start: string; blocks: FlowBlock[]; edges: FlowEdge[] }
+/** A package the flow needs (Kit wave 19, rule 8): its name, the source the kit takes it from and, when the flow cares, the version. */
+export interface FlowRequirement { package: string; source: string; version?: string }
+export interface FlowDoc { schema: 1; title: string; start: string; blocks: FlowBlock[]; edges: FlowEdge[]; requires?: FlowRequirement[] }
 
 /** The shape check. Every field is read once here; a caller never re-checks a parsed doc's shape. */
 export type FlowParse = { ok: true; doc: FlowDoc } | { ok: false; reason: string };
@@ -155,7 +159,19 @@ export function parseFlowDoc(v: unknown): FlowParse {
     if (!isObj(e) || !isStr(e.from) || !isStr(e.outcome) || !isStr(e.to)) return { ok: false, reason: `edge ${i} is malformed` };
     edges.push({ from: e.from, outcome: e.outcome, to: e.to });
   }
-  return { ok: true, doc: { schema: FLOW_SCHEMA, title: v.title, start: v.start, blocks, edges } };
+  // `requires` (Kit wave 19) after the edges; absent and empty read alike, and an empty list is not carried, so two
+  // documents that differ only in it are equal text (`canonicalFlowJson`).
+  const requires: FlowRequirement[] = [];
+  if (v.requires !== undefined) {
+    if (!Array.isArray(v.requires)) return { ok: false, reason: 'requires is not a list' };
+    for (const [i, r] of v.requires.entries()) {
+      if (!isObj(r) || !isStr(r.package) || !isStr(r.source) || (r.version !== undefined && !isStr(r.version))) {
+        return { ok: false, reason: `requirement ${i} is malformed` };
+      }
+      requires.push({ package: r.package, source: r.source, ...(r.version !== undefined ? { version: r.version } : {}) });
+    }
+  }
+  return { ok: true, doc: { schema: FLOW_SCHEMA, title: v.title, start: v.start, blocks, edges, ...(requires.length > 0 ? { requires } : {}) } };
 }
 
 /** The one serialisation a stored document has: the parser's field order, so two equal documents are equal text
@@ -263,6 +279,22 @@ export function validateFlow(doc: FlowDoc): FlowProblem[] {
     if ((b.prompt ?? '').length > FLOW_LIMITS.prompt) add(7, `a prompt holds at most ${FLOW_LIMITS.prompt} characters`, { block: b.id });
     const onCanvas = (n: number): boolean => n >= 0 && n <= FLOW_LIMITS.canvas;
     if (!onCanvas(b.at.x) || !onCanvas(b.at.y)) add(7, `"${b.title}" sits off the canvas (0 to ${FLOW_LIMITS.canvas} each way)`, { block: b.id });
+  }
+
+  // Rule 8 (Kit wave 19): the packages the flow requires. Each entry's names are the kit's own grammar, and one package from one
+  // source is named once; the same package from two sources is two entries, since the store may hold it from both.
+  const requires = doc.requires ?? [];
+  if (requires.length > FLOW_LIMITS.requires) add(8, `a flow requires at most ${FLOW_LIMITS.requires} packages`);
+  const named = new Set<string>();
+  for (const r of requires) {
+    const who = `\`${r.package}\` from \`${r.source}\``;
+    if (r.package === KIT_CCRC_PACKAGE) add(8, `${who}: the built-in package is in every kit already`);
+    else if (!KIT_ROUTE_NAME_RE.test(r.package)) add(8, `${who}: not a package name (a-z, 0-9, . _ @ -, up to 96)`);
+    if (r.source.trim() === '') add(8, `${who}: names no source`);
+    if (r.version !== undefined && !KIT_ROUTE_VERSION_RE.test(r.version)) add(8, `${who}: not a version (A-Z, a-z, 0-9, . _ + -, up to 64)`);
+    const key = `${r.package}\u0000${r.source}`;
+    if (named.has(key)) add(8, `${who}: named twice`);
+    named.add(key);
   }
 
   // Rule 1: a start, and every block reachable from it.
@@ -383,10 +415,15 @@ export interface FlowSource { template: string; version: number }
 /** `pinnedBy` (wave 2): how many programmes pin this flow; absent from an older server reads as 0. */
 export interface FlowSummary { id: number; title: string; source: FlowSource | null; updatedAt: number; latestVersion: number | null; pinnedBy?: number }
 export interface FlowVersionRow { version: number; publishedAt: number }
-export interface FlowTemplateView { id: string; version: number; title: string; note: string; doc: FlowDoc }
+/** `package` (Kit wave 19): the package that contributes the template, by name and version; absent for a built-in template. */
+export interface FlowTemplateView { id: string; version: number; title: string; note: string; doc: FlowDoc; package?: { name: string; version: string } }
 /** `defaultFlowId` (wave 2): the flow new programmes pin; absent from an older server reads as null. `hiddenTemplates` (Kit
  *  wave 18, spec §13 Q2): the template ids hidden from the list, sorted; absent from an older server reads as none. */
-export interface FlowsListAnswer { flows: FlowSummary[]; templates: FlowTemplateView[]; defaultFlowId?: number | null; hiddenTemplates?: string[] }
+export interface FlowsListAnswer {
+  flows: FlowSummary[]; templates: FlowTemplateView[]; defaultFlowId?: number | null; hiddenTemplates?: string[];
+  /** Kit wave 19: the package templates the server could not take, each with why; absent from an older server, which reads as none. */
+  skippedTemplates?: { id: string; reason: string }[];
+}
 /** `PUT /api/flows/templates/hidden` (Kit wave 18): the list of hidden template ids after the write, sorted. */
 export interface FlowTemplateHiddenAnswer { ok: true; hiddenTemplates: string[] }
 /** One flow. `draft` keeps the read's distinction: an unreadable draft carries its reason and no problems. */
@@ -397,6 +434,8 @@ export interface FlowAnswer {
   versions: FlowVersionRow[];
   /** Wave 2: whether new programmes pin this flow; absent from an older server reads as false. */
   isDefault?: boolean;
+  /** Kit wave 19: the packages the stored draft needs that the kit cannot take as they stand; absent from an older server. */
+  needs?: FlowNeedsView;
 }
 
 /** Wave 3a: where a programme is on its flow. `blockId` null is "on no block the run machine can name", and `why` says

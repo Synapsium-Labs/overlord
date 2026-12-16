@@ -101,6 +101,7 @@ export const KIT_REFUSAL_WORDS: Readonly<Record<KitRefusal, string>> = {
   'overlord-hook': "The Overlord's kit may not include a package that carries, or may carry, a hook.",
   'role-unmeasured': "The kit could not be worked out because the session's role is not measured.",
   'store-unreadable': 'The kit store could not be read, so no kit was worked out.',
+  'flow-unreadable': "The flow this session's programme pins could not be read, so no kit was composed.",
 };
 
 /** Every reason a drift row can be unmeasured, derived from the two lists: a refusal added to `KIT_REFUSALS` joins it. */
