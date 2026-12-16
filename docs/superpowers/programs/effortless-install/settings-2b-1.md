@@ -13,7 +13,7 @@ section S3. Base `ca8db85ffc`. This note is what the programme ledger should lea
 | 2. Extract (C5) | `coord/dispatchAbandonDecide.ts`, `runCloseDecide.ts`, `delegationAdoptDecide.ts`, `coordSettingWriteDecide.ts` (L1); `coord/coordSettingActs.ts` (L4); `laneArm.ts`, `laneArmAnswer.ts`; the doors in `coord/routes.ts` | Done |
 | 2. Extract (C3, C4, C2) | `coord/plainAutoMemoryDecide.ts`, `coordinatorAdvisorDecide.ts`, `scopeSweepDecide.ts`, `paneScopeStopDecide.ts`, `collectLaneSettingDecide.ts` (L1); `coord/launchSettingActs.ts`, `workspaceSettingActs.ts`, `paneScopeStopAct.ts` (L4); `collectLane.ts`; the doors in `coord/routes.ts` | Done |
 | 2. Extract (C3, C7) | `continuity/renewalModeDecide.ts`, `renewalBackstopDecide.ts` (L1), `continuity/renewalSettings.ts` (L4); `update/intentBody.ts` (L1, `parseIntentBody` moved verbatim), `update/updateIntentSetting.ts` (L4); `continuity/routes.ts`, `update/routes.ts` | Done |
-| 3. Register, planner cases | `server/test/settings-automation-planner.test.ts`; `registerCoordRoutes` returns `settingWriters`; `server.ts`'s registration line | Cases done; the `server.ts` line is below ("The held paths") |
+| 3. Register, planner cases | `server/test/settings-automation-planner.test.ts`; `registerCoordRoutes` returns `settingWriters`; `server.ts`'s registration line | Done; the `server.ts` line was a held path (below), pinned in `settings-writers-census.test.ts` |
 | 4. Readers | `server/src/settings/readings.ts`, `server/test/settings-automation-readers.test.ts`, `server/test/settings-route.test.ts` (one expectation) | Done |
 | The default census | `late-census.test.ts`: every S3 decider and act file in the list, and each S3 write decider pinned as a caller of `documentValue` | Done |
 | Place word (the coordinator's addition, mail 65213) | `shared/settingsCatalogue.ts` (`AT_SHADOW_LANES` reads `Settings › Debug › Shadow lanes`), the lane writer case, the door's comment | Done |
@@ -117,7 +117,22 @@ D-9851, D-9852 and D-9853 were issued to this wave. One is used.
 | Readers: the backstop (Task 4) | a failed read answers the default | killed: 2 of 17 red |
 | Readers: the channel | a present row's null channel reads `null` | killed: same run |
 | Readers: every key of the wave has one | two readers back to "no reader" | killed: 7 of 45 red (readers and planner) |
+| The composition root registers S3's writers (`settings-writers-census.test.ts`) | `registerSettingWriters(settingWriters, coordRoutes.settingWriters)` removed from `buildServer` | killed: 1 of 10 red |
 
 ## The held paths
 
-<!-- filled in at the end of the wave -->
+Both were held by other sessions through the wave: `server/src/server.ts` by the Overlord start-lane wave (#5157), and
+the architecture spec by desktop polish wave 250 (#5121). Every other edit was done first. Then the coordinator
+settled the order (mails 65339, 65344, 65348): apply both now, one commit each, under the holders' claims, since the
+edits are additive and in regions the holders' wave intents do not name.
+
+- **`server.ts`:** #5157 lands first and S3 after it. The edit is the registration in `buildServer`'s
+  `deps.coord` block, after roll idle's line: `coordRoutes.settingWriters`, `renewalSettingWriters`, and
+  `updateIntentWriters` where the update intent's journal exists, plus their two imports.
+- **The spec:** #5121 is parked, so S3 may land first and wave 250 absorbs the conflict; its change in the file is the C1
+  row, above S3's rows. The edit is the file rows in the server column: C2 `coord/paneScopeStopDecide.ts`,
+  `coord/paneScopeStopAct.ts`; C3 `coord/plainAutoMemoryDecide.ts`, `coord/coordinatorAdvisorDecide.ts`,
+  `coord/launchSettingActs.ts`; C4 `collectLaneSettingDecide.ts`, `coord/scopeSweepDecide.ts`,
+  `coord/workspaceSettingActs.ts`. Without the C4 row for `collectLaneSettingDecide.ts`, `rings/totality` is red.
+
+When measured before the push, neither holder had landed, so nothing from either was merged into this branch.

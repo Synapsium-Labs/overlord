@@ -758,7 +758,7 @@ characterization test pins all three.
   read-modify-write inside its own hold. A verb-backed writer
   (scope sweep, delegation adopt, pane scope stop) answers `applied` only for a state it re-measured, and `unmeasured`
   for `requested`.
-- [ ] **Task 3: register** each writer. Planner cases through the real writers:
+- [x] **Task 3: register** each writer. Planner cases through the real writers:
   - collect lane `off` to `live` while sign-in is dark gives `refused` with the door's own words;
   - the workers cap up gives `confirm` (class `spend` from its `order` direction's `widening`, yours alone);
   - `fleet.update.channel` to `dev` applies after the step-up;
