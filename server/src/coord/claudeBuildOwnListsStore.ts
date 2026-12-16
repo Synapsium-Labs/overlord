@@ -10,7 +10,8 @@
 import type { DatabaseSync } from 'node:sqlite';
 import { compareClaudeVersions, isClaudeVersion } from '../../../shared/claudeVersion.js';
 import { DELIVERY_NOT_SENT_MAP, type DeliveryNotSent } from '../../../shared/deliveryResult.js';
-import type { OwnListsRow, OwnListsToStore } from '../../../shared/ownListsLane.js';
+import type { ClaudeCodeOwnLists } from '../../../shared/overlord-sandbox.js';
+import { ownListsServedOf, type OwnListsRow, type OwnListsToStore } from '../../../shared/ownListsLane.js';
 import {
   OWN_LISTS_CHECK_MAP, OWN_LISTS_VERSION_SHAPE, OWN_LISTS_WORD_MAP, isOwnListsRole, type OwnListsEvidence, type OwnListsWord,
 } from '../../../shared/ownListsResult.js';
@@ -82,6 +83,13 @@ export function claudeBuildOwnListRows(db: DatabaseSync): OwnListsRow[] {
     });
   }
   return out.sort((a, b) => compareClaudeVersions(b.build, a.build) || (a.digest < b.digest ? -1 : a.digest > b.digest ? 1 : 0));
+}
+
+/** The Overlord's captured own lists for one launch digest under recipe `version`: `ownListsServedOf` (the one rule, `shared/ownListsLane.ts`)
+ *  over every row, so only a clean, current `listed` row of this digest names its build. Throws when the table cannot be read: the
+ *  caller fails closed (every build `unmeasured`). */
+export function claudeBuildOwnLists(db: DatabaseSync, digest: string, version: string): ClaudeCodeOwnLists {
+  return ownListsServedOf(claudeBuildOwnListRows(db), digest, version);
 }
 
 /** The lane tried one (build, digest) at `now` under recipe `version`: the retry clock is stamped either way; a job that went out

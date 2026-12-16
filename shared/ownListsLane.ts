@@ -4,7 +4,8 @@
 // and passes the digests in; `server/src/buildCaptureLane.ts` acts on these answers and decides nothing of its own:
 // - `nextOwnListsJob`: which (build) to send next, for the one role the lane captures;
 // - `ownListsToStore`: what a result its one reader accepted becomes in `claude_build_own_lists`, or why nothing is stored;
-// - `ownListsViewsOf`: each build's standing for the builds read, with no names.
+// - `ownListsViewsOf`: each build's standing for the builds read, with no names;
+// - `ownListsServedOf`: the Overlord's captured lists for one digest, the one rule the sandbox check's expected surface reads.
 //
 // IT NEVER TOUCHES BUILD TRUST. An own-lists row lives in its own table, and the trust predicate has ONE owner,
 // `deliveryLane.ts#trustedBuildsNewestFirst`.
@@ -13,7 +14,8 @@ import { BUILD_CAPTURE_FAIL_CEILING, captureRetryAfterMs, type ClaudeBuildRecord
 import { trustedBuildsNewestFirst } from './deliveryLane.js';
 import type { DeliveryNotSent } from './deliveryResult.js';
 import { FLEET_ROLES, type FleetRole } from './fleetRoles.js';
-import type { OwnListsCaptureResult, OwnListsEvidence, OwnListsWord } from './ownListsResult.js';
+import type { ClaudeCodeOwnLists } from './overlord-sandbox.js';
+import { everyOwnListsCheckClean, type OwnListsCaptureResult, type OwnListsEvidence, type OwnListsWord } from './ownListsResult.js';
 
 /** The one role the lane captures (spec 4.3, "Only the Overlord's row"). */
 export const OWN_LISTS_LANE_ROLE: FleetRole = 'overlord';
@@ -55,6 +57,24 @@ export interface OwnListsCurrent {
 /** A row holds a CURRENT capture: the current recipe version, word `listed`, both name lists and a time. */
 export function isCurrentOwnLists(r: Pick<OwnListsRow, 'version' | 'word' | 'skills' | 'agents' | 'at'>, version: string): boolean {
   return r.version === version && r.word === 'listed' && r.skills !== null && r.agents !== null && r.at !== null;
+}
+
+/** THE ONE READ of the Overlord's captured own lists for one launch digest (spec 4.3, section 8; the reader switch): each build
+ *  with a row of role {@link OWN_LISTS_LANE_ROLE}, this `digest`, a CURRENT capture ({@link isCurrentOwnLists}: the current recipe
+ *  `version`, word `listed`, both lists, a time) AND evidence that is stored, non-empty and clean on every check
+ *  ({@link everyOwnListsCheckClean}, the re-check a stored row gets because the table's writer is not its reader, M3), maps to its
+ *  `{ agents, skills }`. A row that fails any of these is left out, so its build reads `unmeasured` (fail closed): the sandbox
+ *  check's `ownLists` for the Overlord is this and nothing else. */
+export function ownListsServedOf(rows: readonly OwnListsRow[], digest: string, version: string): ClaudeCodeOwnLists {
+  const out: Record<string, { readonly agents: readonly string[]; readonly skills: readonly string[] }> = {};
+  for (const r of rows) {
+    if (r.role !== OWN_LISTS_LANE_ROLE || r.digest !== digest || !isCurrentOwnLists(r, version)) continue;
+    // Stored, and every check named and clean: an empty list names none, so it fails the same rule (M3).
+    if (r.evidence === null || !everyOwnListsCheckClean(r.evidence)) continue;
+    if (r.agents === null || r.skills === null) continue;
+    out[r.build] = { agents: r.agents, skills: r.skills };
+  }
+  return out;
 }
 
 /** The faults a row counts under `version`: its `faults` while its `faultVersion` is `version`, else none. With no current

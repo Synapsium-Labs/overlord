@@ -5,10 +5,10 @@ import { BUILD_CAPTURE_FAIL_CEILING, BUILD_CAPTURE_RETRY_MS } from '../../shared
 import { trustedBuildsNewestFirst } from '../../shared/deliveryLane.js';
 import { FLEET_ROLES } from '../../shared/fleetRoles.js';
 import {
-  captureAgainPlan, isCurrentOwnLists, nextOwnListsJob, ownListsGivenUp, ownListsToStore, ownListsTryIsFault, ownListsViewsOf, OWN_LISTS_LANE_ROLE,
+  captureAgainPlan, isCurrentOwnLists, nextOwnListsJob, ownListsGivenUp, ownListsServedOf, ownListsToStore, ownListsTryIsFault, ownListsViewsOf, OWN_LISTS_LANE_ROLE,
   type OwnListsCurrent, type OwnListsRow,
 } from '../../shared/ownListsLane.js';
-import { OWN_LISTS_ROLES, type OwnListsCaptureResult } from '../../shared/ownListsResult.js';
+import { OWN_LISTS_CHECKS, OWN_LISTS_ROLES, type OwnListsCaptureResult } from '../../shared/ownListsResult.js';
 import { record } from './deliveryLaneHelpers.js';
 
 const AT = 10_000_000;
@@ -296,5 +296,60 @@ describe('captureAgainPlan', () => {
   it('faults counted under another recipe version are not a give-up', () => {
     const other = attemptOnly('2.1.320', { faults: BUILD_CAPTURE_FAIL_CEILING, faultVersion: V2 });
     expect(captureAgainPlan('2.1.320', passed, other, V1)).toMatchObject({ kind: 'refuse', error: 'conflict' });
+  });
+});
+
+describe('ownListsServedOf (the one read of the Overlord\'s own lists, with the M3 evidence re-check)', () => {
+  const CLEAN = OWN_LISTS_CHECKS.map((check) => ({ check, clean: true, detail: null }));
+  const served = (build: string, o: Partial<OwnListsRow> = {}): OwnListsRow => row(build, { evidence: CLEAN, ...o });
+  const OK = { '2.1.320': { agents: ['a'], skills: ['s'] } };
+
+  it('empty rows serve no build', () => {
+    expect(ownListsServedOf([], D1, V1)).toEqual({});
+  });
+  it('a current listed row of the digest serves its build with its lists', () => {
+    expect(ownListsServedOf([served('2.1.320')], D1, V1)).toEqual(OK);
+    expect(ownListsServedOf([served('2.1.320'), served('2.1.321', { skills: ['s2'], agents: [] })], D1, V1)).toEqual({
+      ...OK, '2.1.321': { agents: [], skills: ['s2'] },
+    });
+  });
+  it('leaves out another digest', () => {
+    expect(ownListsServedOf([served('2.1.320', { digest: D2 })], D1, V1)).toEqual({});
+  });
+  it('leaves out another role', () => {
+    const other = OWN_LISTS_ROLES.find((r) => r !== OWN_LISTS_LANE_ROLE);
+    expect(other).toBeDefined();
+    expect(ownListsServedOf([served('2.1.320', { role: other as OwnListsRow['role'] })], D1, V1)).toEqual({});
+  });
+  it('leaves out an older recipe version', () => {
+    expect(ownListsServedOf([served('2.1.320', { version: V2 })], D1, V1)).toEqual({});
+  });
+  it.each(['unclean', 'plugin-name', 'unmeasured'] as const)('leaves out the word %s', (word) => {
+    expect(ownListsServedOf([served('2.1.320', { word })], D1, V1)).toEqual({});
+  });
+  it('leaves out a row with a list null', () => {
+    expect(ownListsServedOf([served('2.1.320', { skills: null })], D1, V1)).toEqual({});
+    expect(ownListsServedOf([served('2.1.320', { agents: null })], D1, V1)).toEqual({});
+  });
+  it('leaves out a row with no time', () => {
+    expect(ownListsServedOf([served('2.1.320', { at: null })], D1, V1)).toEqual({});
+  });
+  describe('the evidence re-check (M3)', () => {
+    it('leaves out null evidence', () => {
+      expect(ownListsServedOf([served('2.1.320', { evidence: null })], D1, V1)).toEqual({});
+    });
+    it('leaves out empty evidence', () => {
+      expect(ownListsServedOf([served('2.1.320', { evidence: [] })], D1, V1)).toEqual({});
+    });
+    it('leaves out evidence with one check missing', () => {
+      expect(ownListsServedOf([served('2.1.320', { evidence: CLEAN.slice(1) })], D1, V1)).toEqual({});
+    });
+    it('leaves out evidence with one check not clean', () => {
+      const dirty = CLEAN.map((e, i) => (i === 0 ? { ...e, clean: false, detail: 'a file' } : e));
+      expect(ownListsServedOf([served('2.1.320', { evidence: dirty })], D1, V1)).toEqual({});
+    });
+  });
+  it('one bad row never hides a good one', () => {
+    expect(ownListsServedOf([served('2.1.321', { evidence: [] }), served('2.1.320')], D1, V1)).toEqual(OK);
   });
 });
