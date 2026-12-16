@@ -85,8 +85,10 @@
 .pg-repos,
 .pg-coordline { flex: 0 0 100%; min-width: 0; }
 .pg-repos { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.pg-coordline { display: flex; align-items: baseline; gap: var(--sp-1); }
-.pg-coordwords { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* The words wrap rather than clip: "coordinated by coord-p, under port-api" names the programme the coordinator leads, which an
+   ellipsis would cut first in Instrument's 320 px column. The move stays on the words' last line, pushed to its end. */
+.pg-coordline { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: var(--sp-1); }
+.pg-coordwords { flex: 0 1 auto; min-width: 0; overflow-wrap: anywhere; }
 /* Its move, after the words and pushed to the line's end. Here the readout sits on the kicker's tint, so it keeps the kicker's
    ink (the quiet ink `.pg-coord .pg-moved` uses is measured on the card's surface, not on a tint); the state is the words. */
 .pg-coordline .pg-moved { margin-left: auto; flex: none; white-space: nowrap; color: inherit; }

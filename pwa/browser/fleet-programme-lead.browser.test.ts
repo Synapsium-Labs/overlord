@@ -147,6 +147,8 @@ interface BoxFacts {
   /** The project the Status view's box names beside its title (`.pg-project`); null where the box names none. */
   readonly project: string | null;
   readonly coordWords: string | null;
+  /** The coordinator's words are drawn whole: no part of them is clipped (an ellipsis or a hidden overflow). */
+  readonly coordWhole: boolean;
   /** The kicker lies inside its box, the box inside the page, and neither overflows sideways. */
   readonly inside: boolean;
 }
@@ -169,6 +171,7 @@ const measureBoxes = (root: string): BoxFacts[] => {
       repos: kicker.querySelector('.pg-repos')?.textContent ?? null,
       project: kicker.querySelector('.pg-project')?.textContent ?? null,
       coordWords: kicker.querySelector('.pg-coordwords')?.textContent ?? null,
+      coordWhole: ((w) => w === null || w.scrollWidth <= w.clientWidth + 1)(kicker.querySelector<HTMLElement>('.pg-coordwords')),
       inside: within(kicker.getBoundingClientRect(), box.getBoundingClientRect())
         && within(box.getBoundingClientRect(), view)
         && kicker.scrollWidth <= kicker.clientWidth + 1 && box.scrollWidth <= box.clientWidth + 1,
@@ -220,6 +223,7 @@ function expectOthers(boxes: readonly BoxFacts[], where: string): void {
   expect(sweep!.drawnShare, `${where}: no declared total, no bar`).toBeNull();
   expect(sweep!.count, `${where}: docs-sweep's count`).toBe('2 waves done');
   expect(sweep!.coordWords).toBe('coordinated by coord-p, under port-api');
+  expect(sweep!.coordWhole, `${where}: docs-sweep's coordinator words are drawn whole`).toBe(true);
   expect(sweep!.inside, `${where}: docs-sweep inside its box`).toBe(true);
 }
 
