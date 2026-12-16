@@ -4,7 +4,9 @@
 
 **Goal:** The sender reads the input box only where Claude Code's recorded grammar puts it. The marker row is the glyph row directly under a plain first-column rule, and the box closes at the next first-column rule, which must be plain and the last in the capture. So the five residual panes of #3482 press no key and clear nothing.
 
-**Architecture:** One pure reader in `server/src/inject/send.ts`, `boxSpanOf`, answers where the box is (marker row, closing rule, whether a top rule anchors it) or `null`. Every sender reader that finds the box goes through it: `draftOfMeasured`, `boxRows`, `continuationRows` and `stashHeld`. It replaces `boxMarkerIndex`, wave 185's labelled-rule guard and the sender's two rule predicates. Refusing toward an unreadable box stays the safe direction: every new `null` is `box-unreadable` for the callers that act.
+**Architecture:** One pure reader in `server/src/inject/send.ts`, `boxSpanOf`, answers where the box is (marker row, closing rule, whether a top rule anchors it) or `null`. Every sender reader that finds the box's rows goes through it: `draftOfMeasured`, `boxRows` and `continuationRows`. It replaces `boxMarkerIndex` and wave 185's labelled-rule guard; the sender's `isRuleRow` is kept for captures with no first-column rule, which read as today (D-9841). The stash check, `stashHeld`, keeps its own read (argued below). After our Enter, a capture with a menu up reads as the turn taken and buys no retry Enter (D-9843). Refusing toward an unreadable box stays the safe direction: every new `null` is `box-unreadable` for the callers that act before Enter, and a blind poll after it.
+
+**Amended** at the coordinator's go with changes (call 5942) in a commit of its own, before any source edit: the after-Enter menu reading, the stash check's own read, the M2 and M6 killing cases, a claims task, the prompt-glyph guard's widening, the lane-suite check after the push, and the counts corrected.
 
 **Tech Stack:** TypeScript (Node ≥ 22.16), vitest. Tests run from `server/` as `~/.local/bin/ccrc test -- ./node_modules/.bin/vitest run --maxWorkers=2 <files>`, in the foreground.
 
@@ -28,7 +30,11 @@
   - (a) to (d) answer no key and `box-unreadable`;
   - (e) answers C-s, the lane's ordinary stash of a person's draft, and no Enter;
   - every one of the 52 frames keeps its reading and its keys;
-  - of the 210 recorded panes under `server/test/fixtures/panes/`, 83 change their reading and all 83 are menus (`hasMenu`), where the glyph is the menu cursor: they now read absent, and every acting caller refuses a menu before it reads the box. No pane gains a different marker row.
+  - of the 158 recorded pane files under `server/test/fixtures/panes/` (129 `.txt`, 29 `.ansi`; the first count, 210, was those files and the 52 frames scanned together), 83 change their reading and all 83 are menus (`hasMenu`), where the glyph is the menu cursor: they now read absent. No pane gains a different marker row. Every acting caller refuses a menu at ENTRY before it reads the box, but not every read after Enter does: see "After our Enter" below.
+- **The independent plan review, on main's sender (41dff24c9f):**
+  - after Enter, the submit watch, the final read of `enterIgnored`, the echo polls (and the own paste chip and own rendered box reads they call) and the stash give-back read the box with no menu check. `pressEnterAndConfirm` presses its second Enter after a watch whose reads were all absent; only the two stash paths stop there (D-6366). Under the rule alone, the captures empty box, our text echoed, then the recorded open one-question ask menu (`cc300-ask-1q-open.txt`) give Enter, Enter, `enter-ignored`, where main gives one Enter and `ok`;
+  - main already presses a second Enter into the recorded permission menu (`cc280-permission.txt`) when the past turn above it is our own text: its menu cursor is indented, so the last glyph row is that turn, read as our text still in the box;
+  - a hand-made pane with indented rules and the held-stash row, rule-less at the first column: main answers `stash-occupied` with no key. A stash check joined to the rule answered "not held" there and pressed C-s over the held stash.
 - **Every test file that imports the sender, run against the prototype:** 22 red cases. Fifteen are the intended moves listed in Tasks 1 and 2. The rest are not the rule's:
   - three load timeouts (`injected-prompts-characterization`, `run-binding-bind-records`), each run again alone in Task 3;
   - gaps in the scratch copy (no `pwa/`, no git), which fail on main's sender there too.
@@ -52,8 +58,8 @@
 1. **Our own message holding a rule-like line** (`────────────`, `─── notes ───`, a table's `──┼──`): it renders indented under the marker, so it must neither close the box nor stop our own send. Pinned in Task 2's green controls.
 2. **A short box in the recorded grammar** (glyph directly under a plain top, the cwd field or the hint row above it) still reads its marker row and resumes our stranded nudge with one Enter. Pinned in Task 2's green controls.
 3. **A capture with no first-column rule at all** (a hand-made test pane; no recorded box pane is rule-less) keeps today's reading. Pinned in Task 2 and as mutant M5.
-4. **The held-stash indicator** (` › stashed ·`) must never read as held above a box the anchor rejects: a false positive presses the retry Enter (D-6009). Pinned by mutant M6 in Task 3, and a case if M6 reds nothing.
-5. **A menu's cursor row** now reads absent. Every acting caller already refuses `hasMenu` first; the census case in Task 2 pins that every moved recorded pane is a menu.
+4. **The held-stash indicator** (` › stashed ·`) keeps main's reading on every pane: a false "not held" presses C-s over a held stash, and a false "held" buys the retry Enter (D-6009). Pinned by the rule-less stash case in Task 2 and mutant M6.
+5. **A menu's cursor row** now reads absent. Every acting caller refuses `hasMenu` at entry, and after our Enter a menu reads as the turn taken with no retry Enter (D-9843). Pinned by the ask-menu and permission-menu cases in Task 2, and the census case that every moved recorded pane is a menu.
 
 ---
 
@@ -68,7 +74,7 @@ function boxSpanOf(lines: readonly string[]): BoxSpan | null
 Rows are read SGR-stripped and undimmed (`stripSgr(undim(row))`). A **first-column rule row** starts with `─`. A **plain rule** is a row whose right-trimmed text matches `/^─{8,}$/`.
 
 1. `marker` is the last row whose SGR-stripped text starts with the prompt glyph (`startsWithPromptGlyph`). If there is none, the answer is `null`.
-2. **A capture with no first-column rule row at all** answers `{ marker, close: null, anchored: false }`, which is today's reading of such a pane. Deviation `D-TBD-ruleless-capture`, below.
+2. **A capture with no first-column rule row at all** answers today's reading of such a pane, whole: `close` is the first row below `marker` that main's `isRuleRow` reads as a rule (trimmed, eight or more characters, only `─` and spaces, any indent), or `null` when none does, and `anchored: false`. So a rule-less pane drawn between indented rules closes where it closes on main, for `boxRows` and `continuationRows` alike. Deviation D-9841, below.
 3. Otherwise the row directly above `marker` must be a plain first-column rule, or the answer is `null`. When it is, `anchored: true`.
 4. `close` is the first first-column rule row below `marker`. It must be a plain rule, or the answer is `null`; this keeps wave 185's labelled-rule guard. With no first-column rule row below `marker`, `close` is `null`, as today: `boxRows` answers `null`, and `continuationRows` reads to the capture's end.
 5. When `close` is set, no first-column rule row may follow it, or the answer is `null`.
@@ -77,17 +83,36 @@ Readers:
 - `draftOfMeasured` reads `marker`.
 - `boxRows` reads `marker`..`close` and answers `null` when `close` is `null`.
 - `continuationRows` reads `marker + 1` up to `close`, or to the capture's end.
-- `stashHeld` answers true only when `anchored`, `marker ≥ 2` and `STASH_HELD_RE` matches the row at `marker - 2`.
 
-**The stash check joins the rule, it does not keep its own top read.** Its own scan read the same fact, a plain rule directly above the last glyph row, through a second rule predicate (`/^─+$/`, trimmed, any indent). With the join, every pane on which the two answers differ is one where the joined answer is `false`. That is `stashHeld`'s safe direction: a false `false` refuses the retry Enter (`maybe-restored`), and a false `true` presses it.
+**The stash check keeps its own read** (`stashHeld`, unchanged: the last glyph row, `RULE_ROW` on the row above it, trimmed, and `STASH_HELD_RE` on the row above that). Joined to the rule it would answer `anchored && marker ≥ 2 && STASH_HELD_RE` on `marker - 2`. On an anchored span that is the same answer: the same marker row, and a plain first-column rule above it always passes `RULE_ROW`. The two differ only off an anchored span, and there neither direction is safe for every caller, so main's answer stands. Caller by caller:
+- `stashDraft` (C-s unless a stash is held): a false "not held" presses C-s over a held stash and destroys it. Main answers `stash-occupied` with no key on a rule-less pane with indented rules and the held-stash row (the review's measure); a joined read pressed C-s there. Reached only on a box that reads present, so on an anchored or rule-less span.
+- `sendPrompt`'s `heldBefore` (which submit to take): a false "not held" skips `submitOverHeldStash`, so a restored human draft that starts with our needle can take the retry Enter. Reached only after the entry refusal of an absent box.
+- `submitAroundStash`'s `stashAwareStill`: a false "not held" reads a box equal to the stashed text as gone, an unsent send claimed delivered. Called only on reads that hold a box.
+- `submitOverHeldStash`'s classify: a false "held" buys the retry Enter onto a possibly restored draft, and a false "not held" ends in `maybe-restored`, no retry. Called only on reads that hold a box.
+- `popHeldStash` (C-s pops only when held, D-6009): asked only after `boxEmptyAndFree`, so only on a present box.
+- `giveBackStash`: on a `null` span (a capture the rule refuses) it decides only between a warn line that says where the draft is and silence: both branches end with no key, because an absent box strands before any key. Main's read keeps main's warn line.
+So `stashHeld` stays one of two direct callers of `startsWithPromptGlyph`, with `boxSpanOf`, and `RULE_ROW` stays.
 
-After the change, `boxMarkerIndex`, `isLabelledRule`, `LABELLED_RULE_START`, `RULE_ROW` and the sender's `isRuleRow` have no caller and are deleted. Their doc comments move onto `boxSpanOf`, rewritten to state the rule above and the measurements it rests on.
+**After our Enter.** One reading of a post-Enter capture, used by `watchSubmit` and by `enterIgnored`'s final read: a capture with a menu up (`hasMenu` on the SGR-stripped capture) reads `gone`, and `watchSubmit` returns at once. Claude Code draws a dialog in place of the input box only while a turn runs, and the read before our Enter showed the box free and holding our text, so the dialog belongs to a turn: the one our Enter started (an ask, a permission), or a running turn our message was queued behind. Any further key would answer the dialog. So no caller presses a retry Enter after it, the plain submit answers `ok`, and the stash paths take their `gone` arm (`verifyRestore`, whose reads refuse a menu and press nothing while it is up). This is main's answer wherever main reads the cursor row as the box (the ask menu); where main read a past turn of ours above an indented cursor (the permission menu), main pressed a second Enter into the dialog, and that residual closes here (D-9843). Before our Enter, an echo poll that meets a menu now reads absent and the send refuses `box-unreadable` with no Enter, where main answered `verify-failed` with the menu's cursor row as its `draft`; the own paste chip and own rendered box reads answer `null` on it, as on any unreadable box. Neither presses a key, on main or here.
+
+After the change, `boxMarkerIndex`, `isLabelledRule` and `LABELLED_RULE_START` have no caller and are deleted; `isRuleRow` stays, read only by step 2's rule-less reading. Their doc comments move onto `boxSpanOf`, rewritten to state the rule above and the measurements it rests on. The `SendResult` comment on `box-unreadable` ("anchored on the same last-`❯` scan") is corrected to name `boxSpanOf`.
 
 ---
 
+### Task 0: Claims, before the first edit of the tree
+
+- [ ] **Step 1: Re-read the claims** (`~/.local/bin/ccrc-api claims list`), looking for any open claim on the paths below.
+- [ ] **Step 2: Claim** what this wave changes, all at once (claim 11110 already holds the plan and the task note):
+  - `server/src/inject/send.ts`;
+  - `server/test/send-tall-box-anchor.test.ts` (new);
+  - the eight test files modified: `send-tall-box`, `pane-prompt-glyph`, `ccd-pane-box-draft`, `send-box-corpus`, `overlord-prompt-record`, `send-echo-clock`, `send-paste-chip` and `submit-route` (each `server/test/<name>.test.ts`);
+  - `server/test/fixtures/panes/box/verdicts.json`;
+  - `docs/superpowers/programs/desktop-polish/tall-box-top-anchor.md`, if claim 11110 does not already hold it.
+  A 409 names its holder: mail the holder and work what is uncontested.
+
 ### Task 1: Hand-made panes that draw only a bottom rule gain the top rule
 
-Seven cases pass today on panes that draw the box's bottom rule but no top rule, a shape no recorded build draws. Under the rule they read absent. Each pane gains the plain top rule every recorded box draws, and no assertion changes. The cases are green on main before and after this task, which shows that the pane change alone moves nothing. This is deviation `D-TBD-bottom-only-panes`.
+Seven cases pass today on panes that draw the box's bottom rule but no top rule, a shape no recorded build draws. Under the rule they read absent. Each pane gains the plain top rule every recorded box draws, and no assertion changes. The cases are green on main before and after this task, which shows that the pane change alone moves nothing. This is deviation D-9842.
 
 **Files:**
 - Modify:
@@ -100,7 +125,7 @@ Seven cases pass today on panes that draw the box's bottom rule but no top rule,
   - `framedBox(text)` becomes `` `${'─'.repeat(40)}\n❯ ${text}\n${'─'.repeat(40)}\n` ``, and `wrapped` gains the same top line.
   - The echo-clock pane becomes `` `${RULE}\n❯ ${row}\n${RULE}\n` ``.
   - The submit-route pane gains `'──────────\n'` before `'❯ '`.
-  - `nineteen` keeps the pane's height with the glyph still under the top rule: `[...rows.slice(0, i - 1), '', rows[i - 1]!, '❯ ' + rows[i + 1]!.replace(SGR, '').trim(), ...rows.slice(i + 2)]`.
+  - `nineteen` keeps the pane's height with the glyph still under the top rule: `[...rows.slice(0, i - 1), '', rows[i - 1]!, '❯ ' + rows[i + 1]!.replace(SGR, '').trim(), ...rows.slice(i + 2)]`. Its height and its top are derived from the box's top rule (`boxSpan(TALL40)`), so the case asserts that derivation before it asserts anything else: `nineteen` has as many rows as `TALL40`, its marker row is row `i` (`boxSpan(nineteen).marker === i`), and the row above it is `TALL40`'s top rule, `rows[i - 1]`.
 - [ ] **Step 2: Run the four files on main's sender.** Run `~/.local/bin/ccrc test -- ./node_modules/.bin/vitest run --maxWorkers=2 test/overlord-prompt-record.test.ts test/send-echo-clock.test.ts test/send-paste-chip.test.ts test/submit-route.test.ts`. Expected: all green.
 - [ ] **Step 3: Commit:** `test(send): hand-made box panes draw the top rule every recorded box draws (wave 257)`.
 
@@ -137,6 +162,9 @@ Seven cases pass today on panes that draw the box's bottom rule but no top rule,
   | (d) under a rule | a plain rule, then the past `NUDGE` turn directly under it, blank, a plain rule, blank, the hint row, `recordedTall(156)` over the draft | expected `['Enter','Enter']` (main closes the box at the transcript's rule); the case states what Step 2 measures | `[]`, `box-unreadable` |
   | (e) | short box (`cap`): a plain top, our stranded nudge wrapped on the marker row and one row below it, the person's row `'  ' + '─'.repeat(12)`, their text row, a plain bottom | `['Enter','Enter']`, `enter-ignored` | `keys` contains no `Enter`, and equals `['C-s']`, `stash-failed` (the lane stashes a person's draft) |
   | (e) 8 and spaced | the same with `'─'.repeat(8)` and with `'─      ─'` | `['Enter','Enter']` | the same as (e) |
+  | permission menu after Enter (D-9843) | `sendPrompt` of `perm2` over three captures: `cc300-paste-empty-box.txt` (the empty box), the same with `perm2` echoed on the marker row, then `cc280-permission.txt` (its past turn `perm2`, its cursor indented) | `['Enter','Enter']`: the second answers the dialog | keys exactly `['Enter']`, `{ ok: true }` |
+
+  **The ask-menu case, red on the rule alone.** `sendPrompt` of a short text of our own that no row of `cc300-ask-1q-open.txt` starts with, over three captures: the empty box, the same with our text echoed, then `cc300-ask-1q-open.txt`. Main: one Enter, `{ ok: true }`. Expected after: the same. It is red once `boxSpanOf` lands without the after-Enter menu reading (Enter, Enter, `enter-ignored`), and is recorded red there, then green with it: write the rule first (Step 3a), run this case red, then add the menu reading (Step 3b).
 
   **The key-following model for (b)**, stated in the case's comment exactly as built:
   - C-s on a non-empty box stashes it whole and empties the box;
@@ -151,9 +179,12 @@ Seven cases pass today on panes that draw the box's bottom rule but no top rule,
   - Our own message holding `'─'.repeat(12)`, `'─'.repeat(8)`, `'─── notes ───'` and `` `${'─'.repeat(12)}┼${'─'.repeat(12)}` `` on the `followingBox` model: `{ ok: true }`, one Enter, and `turns` equal to the first line.
   - A tall box in the recorded grammar (`cap-over`: hint row, `recordedTall(5)`, 20 rows, plain bottom). `draftOfMeasured` answers `{ box: 'absent' }`, and `LANE` presses no key.
   - A rule-less pane `'❯ hello\n'` reads `{ box: 'present', draft: 'hello' }`.
+  - **The rule-less held stash** (M6's killing case): a pane with no first-column rule, its box drawn between indented rules (`'  ' + '─'.repeat(40)`), the held-stash row ` › stashed · ctrl+s to restore` above the top one, and a person's draft on the marker row. `sendPrompt` with `onDraft: 'stash'` answers `stash-occupied` and presses no key.
+  - **An anchored box closed by a labelled rule** (M2's killing case): a plain top, the glyph row holding a draft, one draft row, then `─── ↑ 3 more ` padded with `─` as the last first-column rule, nothing after it. `draftOfMeasured` answers `{ box: 'absent' }` (main: the same, by wave 185's guard), and `LANE` presses no key.
 
-- [ ] **Step 2: Run the new file on main's sender.** Run `~/.local/bin/ccrc test -- ./node_modules/.bin/vitest run --maxWorkers=2 test/send-tall-box-anchor.test.ts`. Expected: every red-first case fails, with main's keys as tabled, and every control passes. Record the red output for the task note.
-- [ ] **Step 3: Write `boxSpanOf`** in `send.ts`, as in "The rule", and move the four readers onto it. Delete the dead helpers. Correct the poll comment above the `lastBox.box === 'absent'` refusal ("the name is what tells them to go clear an over-tall draft"): it should say the name tells them the box could not be read, so nothing was typed or pressed in it, and argue for no clear. The console's words are wave 256's.
+- [ ] **Step 2: Run the new file on main's sender.** Run `~/.local/bin/ccrc test -- ./node_modules/.bin/vitest run --maxWorkers=2 test/send-tall-box-anchor.test.ts`. Expected: every red-first case fails, with main's keys as tabled, and every control and the ask-menu case pass. Record the red output for the task note.
+- [ ] **Step 3a: Write `boxSpanOf`** in `send.ts`, as in "The rule", and move `draftOfMeasured`, `boxRows` and `continuationRows` onto it. `stashHeld` is not touched. Delete the dead helpers. Correct the poll comment above the `lastBox.box === 'absent'` refusal ("the name is what tells them to go clear an over-tall draft"): it should say the name tells them the box could not be read, so nothing was typed or pressed in it, and argue for no clear. Correct the `SendResult` comment on `box-unreadable`. The console's words are wave 256's. Run the new file: the ask-menu case is red (Enter, Enter, `enter-ignored`); record it.
+- [ ] **Step 3b: The after-Enter menu reading**, as in "After our Enter": one helper reads a post-Enter capture (`null` capture: blind and failed; menu up: `gone`; absent box: blind; else the caller's classify), used by `watchSubmit` and by `enterIgnored`'s final read. Its doc comment carries D-9843. Run the new file: all green.
 - [ ] **Step 4: Update the existing pins this rule moves on purpose.** Each change below is the rule's intent.
   - `send-tall-box.test.ts`:
     - point 1's first two cases now expect `keys` `[]` and `box-unreadable`, and their comment on residual (b) goes;
@@ -161,9 +192,10 @@ Seven cases pass today on panes that draw the box's bottom rule but no top rule,
     - the recorded-panes census becomes: every pane whose reading moves is a menu (`hasMenu(stripSgr(pane))`), none moves from absent to present, and none moves to a different row;
     - the residual (a) and (e) pins are deleted (the new file holds their cases). Its header comment points at the new file.
   - `pane-prompt-glyph.test.ts` (it reads `send.ts` as text):
-    - exactly one function calls `startsWithPromptGlyph` directly, `boxSpanOf`;
-    - `draftOfMeasured`, `boxRows`, `continuationRows` and `stashHeld` each call `boxSpanOf`, and none tests the glyph;
-    - the header says why.
+    - exactly two functions call `startsWithPromptGlyph` directly, `boxSpanOf` and `stashHeld`;
+    - `draftOfMeasured`, `boxRows` and `continuationRows` each call `boxSpanOf`, and none tests the glyph;
+    - the header says why, and why `stashHeld` keeps its own read;
+    - **the guard widens** (the review's carry from #3482): it does not today catch a char-code test of the glyph, an escaped spelling, or the glyph function used as a value or through an alias. One pure check over comment-stripped source, `glyphLeaks(code: string): string[]`, answers each leak it finds: a `❯` or `\u{276f}` escape (any case, leading zeros), the number `0x276f` or `10095`, an `import` of `startsWithPromptGlyph` under another name (`as`), and any use of the name that is neither its import nor the callee of a call (`.some(startsWithPromptGlyph)`, `const g = startsWithPromptGlyph`). Red first: a case feeds it one small source per shape and expects each to be named, written and run red (the check absent) before the check is written; then `glyphLeaks` of `send.ts`'s code is `[]`. The title says what it checks, no more.
   - `ccd-pane-box-draft.test.ts`: in "the limit dialog reads absent", the server side now agrees. Assert `draftOfMeasured(pane)` equals `{ box: 'absent' }`, in place of `draftOf(pane)` not `''`.
   - `fixtures/panes/box/verdicts.json`: the two `rate-limit-dialog*` rows' `draftOfMeasured` become `{ "box": "absent" }`. `send-box-corpus.test.ts`'s case title says the read is now absent, and `hasMenu` still answers first.
 - [ ] **Step 5: Run the touched files.** Run `~/.local/bin/ccrc test -- ./node_modules/.bin/vitest run --maxWorkers=2 test/send-tall-box-anchor.test.ts test/send-tall-box.test.ts test/pane-prompt-glyph.test.ts test/ccd-pane-box-draft.test.ts test/send-box-corpus.test.ts`. Expected: all green.
@@ -181,12 +213,14 @@ Seven cases pass today on panes that draw the box's bottom rule but no top rule,
   | Mutant | Must red at least |
   |---|---|
   | M1: no top anchor (skip rule step 3) | (b), (c): their tops are not first-column rules, so only the anchor stops them |
-  | M2: the closing row need not be plain (skip step 4's check) | wave 185's labelled-rule cases |
+  | M2: the closing row need not be plain (skip step 4's check) | the anchored box closed by a labelled rule (wave 185's own labelled panes are refused at step 3, and the labelled-then-plain pane at step 5, so neither depends on step 4) |
   | M3: rows after the closing rule not checked (skip step 5) | (d) under a rule |
   | M1 and M3 together | (a) and (d): each is held by both guards (its past turn is not anchored, and the box's own two rules follow the rule it would close at), so neither mutant alone reds them, as expected |
   | M4: a rule-like row at any indent closes the box (the old trimmed `isRuleRow`) | (e) |
   | M5: no rule-less fallback (skip step 2) | the rule-less control, and the hand-made `'❯ …'` cases across `send.test.ts` (count them) |
-  | M6: `stashHeld` on its own scan again | if nothing reds, add a case that reds on M6: an anchored-box pane where its own scan answers held and `boxSpanOf` answers `null` (a held-stash row and a plain rule above a past turn, the recorded count rule below). Its retry Enter is never pressed. Then record it. |
+  | M6: `stashHeld` joined to the rule (true only when `boxSpanOf` answers an anchored span, `STASH_HELD_RE` on `marker - 2`) | the rule-less held stash: C-s pressed over the held stash where the case expects `stash-occupied` and no key |
+  | M7: no after-Enter menu reading (Step 3b removed) | the ask-menu case and the permission-menu case |
+  | M8: each `glyphLeaks` arm removed in turn | the shape case for that arm |
 
 - [ ] **Step 2: The frames check**, local, through the frames read. Read each of the 52 frames with `~/.local/bin/ccrc-api testbox frames --build 2.1.348 --frame <case>@<cols>x<rows>` (first JSON line), into the session's temp root. With a script there, compare main's `send.ts` (`git show b9ec0ed384:server/src/inject/send.ts` into the temp root) and this branch's on each frame: `draftOfMeasured`, and the keys and answer of a `LANE` send on the static frame. Expected:
   - the 20 short frames read the same marker row;
@@ -201,7 +235,7 @@ Seven cases pass today on panes that draw the box's bottom rule but no top rule,
   - `single-definition/advance-switches`, `single-definition/ask-digest`, `single-definition/injected-prompts`, `single-definition/vocabularies`;
   - `stall-unattended-census`.
 
-  Run each file alone. Then run every file that imports the sender (`grep -rlE "inject/send(\.js)?'" server/test`), plus `run-binding-bind-records`. Record each count in the note. A timeout is re-run alone before it counts.
+  Run each file alone. Then run every file that imports the sender (`grep -rlE "inject/send(\.js)?'" server/test`), plus `run-binding-bind-records`. Record each count in the note. A timeout is re-run alone before it counts. The lane suites that reach the sender through the watcher without importing it are checked after the push, against the PR's selected tests (Task 4).
 - [ ] **Step 4: The whole-tree guards** before the push: `single-definition/*`, `deviation-refs`, `anchors`, `citations`, `growth-check`, `dtbd`, `typecheck-tests` and `topology-clean --local`, as the CLAUDE.md fast-run list names them.
 - [ ] **Step 5: Write the task note**, `docs/superpowers/programs/desktop-polish/tall-box-top-anchor.md`, in public words:
   - the rule;
@@ -210,12 +244,16 @@ Seven cases pass today on panes that draw the box's bottom rule but no top rule,
   - the mutant table;
   - the frames check counts;
   - the source-reader runs;
-  - the two departures (`D-TBD-ruleless-capture`, `D-TBD-bottom-only-panes`);
+  - the plan amendment's commit, by sha;
+  - the three deviations (D-9841, D-9842, D-9843);
+  - the pane count reconciled: 158 recorded pane files, 83 move, all menus;
   - **What stays open**:
+    - #3470's task note (`docs/superpowers/programs/desktop-polish/tall-draft-submit.md`), section 8, names the residual (a) and (e) pins this wave deletes; this wave does not edit that note, and the coordinator corrects it on the ledger PR;
+    - a dialog that opens between the echo read and our Enter takes that Enter; the sender reads the menu after it as the turn taken, as main does;
     - ccd's box reader still closes the box at a row of eight or more rule characters at any indent, so (e)'s shape reaches its `_pane_box_draft`, `_pane_box_read`, `_pane_outside_box` and `_pane_box_dialog`; another context, behind its own boundary, left as it is in this wave;
     - the mail lane's clear of a person's own paste chip (the coordinator takes it to the operator);
     - no build is recorded drawing a tall box under a plain, words-first or indented top: the rule refuses all three, and a capture that ever shows one decides whether that refusal costs a send;
-    - a rule-less capture keeps today's reading.
+    - a rule-less capture keeps today's reading (D-9841), and with it the residue clear of a past paste-chip turn read as the draft there, as on main.
 - [ ] **Step 6: Commit** the note: `docs(desktop-polish): task note for the tall box top anchor (wave 257)`.
 
 ### Task 4: Push once, draft PR, wave-done
@@ -226,9 +264,11 @@ Seven cases pass today on panes that draw the box's bottom rule but no top rule,
   - the title is `fix(send): read the input box under its top rule (desktop polish wave 257)`;
   - the body explains the rule, the residuals closed, the measurements, the departures and **What stays open** (copied from the note);
   - the body says `Refs #3482`, not `Closes`, and ends with the attribution line.
-- [ ] **Step 4:** Once the fast run has finished on the exact tip, measure the fingerprint once and send `wave-done` (clause 9, 15).
+- [ ] **Step 4: The lane suites.** Read the PR's `plan fast server tests` summary and confirm it lists the lane suites that drive sends through the watcher (the mail lane's delivery and stash suites, found by searching the test tree for `sendPrompt` callers reached through the watcher). If it does not, say which are missing in the wave-done; the coordinator decides whether a full run is owed.
+- [ ] **Step 5:** Once the fast run has finished on the exact tip, measure the fingerprint once and send `wave-done` (clause 9, 15), naming the amendment commit.
 
 ## Deviations found
 
-- **D-TBD-ruleless-capture** (`tall-box-top-anchor`): a capture with no first-column rule row at all keeps today's reading: the last glyph row, no closing rule. No recorded box pane is rule-less (the recorded rule-less panes are six menus and one two-line spinner fragment). About 140 hand-made cases across `send.test.ts` and its neighbours build panes such as `'❯ \n'`, and reading them absent would rewrite every one of them. No residual can arise in such a capture, because each needs a rule. Mutant M5 measures how much the fallback carries.
-- **D-TBD-bottom-only-panes** (`tall-box-top-anchor`): seven hand-made panes in four test files draw a box's bottom rule and no top rule, a shape no recorded build draws. They gain the top rule (Task 1), green on main before and after. No assertion changes.
+- **D-9841** (`ruleless-capture`, `tall-box-top-anchor`): a capture with no first-column rule row at all keeps today's reading, whole: the last glyph row, closed by the first rule-like row below it at any indent (main's `isRuleRow`), and the stash check's own read. No recorded box pane is rule-less (the recorded rule-less panes are six menus and one two-line spinner fragment). About 140 hand-made cases across `send.test.ts` and its neighbours build panes such as `'❯ \n'`, and reading them absent would rewrite every one of them. Residuals (a), (b), (d) and (e) cannot arise in such a capture, because each needs a first-column rule. (c)'s mechanism needs none: in a rule-less capture the residue clear still clears a past paste-chip turn read as the draft, as main does. The paste-chip clear stays out of this wave, as scoped. Mutant M5 measures how much the fallback carries.
+- **D-9842** (`bottom-only-panes`, `tall-box-top-anchor`): seven hand-made panes in four test files draw a box's bottom rule and no top rule, a shape no recorded build draws. They gain the top rule (Task 1), green on main before and after. No assertion changes; where a pane's height is derived from the box's top rule, the case asserts the derivation.
+- **D-9843** (`menu-after-enter-no-retry`, `tall-box-top-anchor`): a capture with a menu up after our Enter reads as the turn taken and buys no retry Enter, where main pressed a second Enter whenever its last glyph row read as our text still in the box (the recorded permission menu, its cursor indented, under a past turn of ours). Without it the rule alone would press a second Enter into the recorded ask menu, which main reads as the box and answers `ok` after one. See "After our Enter".
