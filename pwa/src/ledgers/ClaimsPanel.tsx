@@ -34,11 +34,11 @@ import { api } from '../lib/api';
 import { GHOST_ANCHOR } from '../lib/ghostAnchor';
 import { inAppClick } from '../fleet/settingsText';
 import { runPath, sessionPath } from '../lib/routes';
-import { breakable, type ProgrammeClaim } from './claimsTable';
+import { breakable, pressRefusalOf, type ProgrammeClaim } from './claimsTable';
 import { SheetActions } from './ProgrammeHeader';
 import { FailedLine } from './RunsPanel';
 import {
-  BREAK_REFUSAL_TEXT, BREAK_WORD, CLAIMS_FAILED, CLAIMS_HEADING, CLAIM_COLUMNS, NO_CLAIMS, breakLabel, breakMaybeLandedWords, breakQuestion,
+  BREAK_WORD, CLAIMS_FAILED, CLAIMS_HEADING, CLAIM_COLUMNS, NO_CLAIMS, breakLabel, breakMaybeLandedWords, breakQuestion,
   breakRefusalOf, breakRefusedWords, breakSentence, claimBrokenWords, openRunLabel, saidTogether,
 } from './runsClaimsWords';
 import { toneOf } from './stateTone';
@@ -151,12 +151,12 @@ export function ClaimsPanel({ claims, sessionIds, onReload, call = breakClaim }:
   const submit = async (c: ClaimSummary): Promise<void> => {
     if (inFlight.current !== null) return;
     // The console's clock decides, on the freshest row the panel holds for this claim (a newer read may have renewed the lease the
-    // sheet's snapshot carries), and a lapsed claim reaches no door. The window between this clock and the box's closes only at the
+    // sheet's snapshot carries), and a claim that is not breakable reaches no door; the refusal says the freshest row's own state. The window between this clock and the box's closes only at the
     // door, which today still breaks a live claim past its lease that no sweep has reached (the residual the task note names).
     const latest = rows.current;
     const fresh = (typeof latest === 'string' ? undefined : latest.find((r) => r.claim.id === c.id)?.claim) ?? c;
     if (!breakable(fresh, Date.now())) {
-      setRefusal(BREAK_REFUSAL_TEXT.lapsed);
+      setRefusal(pressRefusalOf(fresh));
       onReload();
       return;
     }
