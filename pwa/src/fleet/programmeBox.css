@@ -181,8 +181,8 @@
    does. Needs you's head is held open (`aria-disabled`, never `disabled`): it stays focusable, its tap is ignored and the
    pointer says so. A section's body keeps the list's own gap. None of these rules declares a colour: each reads the page's
    own ink, so the contrast audit's census (which lists every colour-bearing rule it cannot ground, `design/audit.mjs`)
-   gains nothing. They live with the programme's own styles, which `FleetCards` imports through `ProgrammeBox`, so the
-   fleet stylesheet stays within its growth cap and no new stylesheet joins the audit's closed list. */
+   gains nothing. They live with the programme's own styles, which `FleetCards` imports itself (as `ProgrammeBox` does), so
+   the fleet stylesheet stays within its growth cap and no new stylesheet joins the audit's closed list. */
 .fleet-lead { display: grid; gap: var(--sp-2); min-width: 0; }
 .fleet-lead-head {
   display: flex;
