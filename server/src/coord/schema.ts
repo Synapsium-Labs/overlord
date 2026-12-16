@@ -5898,6 +5898,24 @@ export const MIGRATIONS: readonly string[] = [
   `,
 
   // ── 186: user_version 185 -> 186 ──────────────────────────────────────────
+  // Programme console C7 (plan `docs/superpowers/plans/2026-12-16-programme-console-c7.md`, D-9816; design
+  // `2026-12-15-programme-console-design.md` §5.3a): a project's tracker link, `products.trackerKind` (`PRODUCT_TRACKERS`;
+  // NULL is unset and reads `linear`, today's behaviour), `trackerBase` and `trackerProjectKey` (Jira's and Keryx's base address
+  // and project key, NULL for the other two), and a plan ticket's key in that tracker, `plan_tickets.trackerKey` (NULL for none).
+  // ONE writer of each: `productsStore.ts` (`setSources`, and `mergeProducts`, which keeps the chosen side's with `trackerOf`)
+  // and `planStore.ts`'s ticket writers. No CHECK: the doors shape every value. FOUR NEW COLUMNS: an older build opening a file
+  // at this `user_version` takes `db.ts` rule 3 and never names them; its INSERTs name their own columns, so its rows read
+  // unset. The slot is POSITIONAL (main may be ahead); whoever lands later renumbers; RE-MEASURE before merge (it must print
+  // 185 before this entry is counted):
+  //     git show origin/main:server/src/coord/schema.ts | grep -c '^  // ── [0-9]*: user_version'
+  `
+  ALTER TABLE products ADD COLUMN trackerKind TEXT;
+  ALTER TABLE products ADD COLUMN trackerBase TEXT;
+  ALTER TABLE products ADD COLUMN trackerProjectKey TEXT;
+  ALTER TABLE plan_tickets ADD COLUMN trackerKey TEXT;
+  `,
+
+  // ── 187: user_version 186 -> 187 ──────────────────────────────────────────
   // Run notice provenance, second slice (plan `docs/superpowers/plans/2026-12-16-run-notice-provenance-second-slice.md`; spec
   // `2026-12-15-run-notice-provenance-design.md`): `admission_wake_mail.notice`, the word of the producing
   // transaction that bound a NEW run notice's mail row (the vocabulary is `rundefs.ts#RUN_NOTICE_WORDS`: the admission wake, the
@@ -5909,8 +5927,8 @@ export const MIGRATIONS: readonly string[] = [
   // still works against this file and is labelled by the default (it was the admission wake's, as it always was). The table
   // must never be dropped or renamed: an older build's wake would throw on a missing table. ONE COLUMN: an older build opening
   // a file at this `user_version` takes `db.ts` rule 3 and never names it. The slot is POSITIONAL (main may be ahead): Kit
-  // wave 18's hidden templates list landed first at 185, so this entry moved to 186; whoever lands later renumbers;
-  // RE-MEASURE before merge (it must print this entry's slot less one):
+  // wave 18's hidden templates list landed first at 185 and programme console C7's tracker links at 186, so this entry
+  // moved to 187; whoever lands later renumbers; RE-MEASURE before merge (it must print this entry's slot less one):
   //     git show origin/main:server/src/coord/schema.ts | grep -c '^  // ── [0-9]*: user_version'
   `
   ALTER TABLE admission_wake_mail ADD COLUMN notice TEXT NOT NULL DEFAULT 'admission-wake';

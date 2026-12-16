@@ -52,7 +52,8 @@ import type { LandingJournalPort, LandingJournalSnapshot } from './landingJourna
 import { redactCommand } from './redact.js';
 import { REVIEW_CAP_SUMMARY_MAX, cutWhole, reviewCapRefuses, reviewCapStatus } from './reviewcap.js';
 import { linkTeamAuto, linkTeamOverlord, linkingAll, linkingFor, linkingOf, recordReading, recordTeamCandidates, recordTeamSuggestion, setLinking } from './linkingStore.js';
-import { productOfProgramme, trackerRepositoryOf } from './productsStore.js';
+import { productOfProgramme, programmeTrackerOf, trackerRepositoryOf } from './productsStore.js';
+import type { ProductTrackerLink } from '../../../shared/products.js';
 import * as builds from './claudeBuildsStore.js';
 import * as deliveries from './claudeBuildDeliveriesStore.js';
 import * as framesStore from './claudeBuildFramesStore.js';
@@ -6351,6 +6352,12 @@ export class CoordStore {
    *  programme's project's `trackerOf` repository when it keeps one. `programme` null is `linkingOf`. */
   linkingFor(project: string, programme: string | null): ProjectLinkingWire {
     return linkingFor(this.db, project, programme === null ? null : trackerRepositoryOf(this.db, programme));
+  }
+
+  /** Programme console C7: a programme's project and its tracker link (the plan read's `tracker`), or null for a programme in no
+   *  project. */
+  programmeTracker(slug: string): { product: number; link: ProductTrackerLink } | null {
+    return programmeTrackerOf(this.db, slug);
   }
 
   /** Projects P2 (call P-d): a programme's project id, which its dispatch passes to ccd as the session's project; null when

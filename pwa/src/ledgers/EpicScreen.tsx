@@ -51,5 +51,5 @@ export function EpicScreen({ slug, epicKey }: { slug: string; epicKey: string })
   if (read.kind === 'failed') return <EpicLine head={head} line={read.text} role="alert" />;
   const epic = read.plan.epics.find((e) => e.key === epicKey);
   if (epic === undefined) return <EpicLine head={head} line={EPIC_TEXT.noSuchEpic} role="status" />;
-  return <EpicBody epic={epic} showCheckpoints programmeHref={programmePath(slug)} head={<EpicHead epic={epic} back={<Back to={programmePath(slug)} label={EPIC_TEXT.backProgramme} />} />} />;
+  return <EpicBody epic={epic} showCheckpoints programmeHref={programmePath(slug)} tracker={read.plan.tracker ?? null} head={<EpicHead epic={epic} back={<Back to={programmePath(slug)} label={EPIC_TEXT.backProgramme} />} />} />;
 }

@@ -369,6 +369,8 @@ export const MASKED_GET_ROUTES: ReadonlySet<string> = new Set([
   '/api/products',
   // Programme console C4: a programme's mail, each delivery's subject and its sender's and recipient's names, session-written.
   '/api/programmes/:slug/mail',
+  // A Keryx ticket for the drawer (programme console C7): its title, description, status and comments are a third party's text.
+  '/api/products/:id/keryx/tickets/:key',
   // The approval census's read (approvals PR 1): each row's summary is a prompt's command text, masked and redacted at
   // write; the hook masks the answer again with the masker's current fingerprints.
   '/api/approvals/census',
@@ -2394,6 +2396,7 @@ export async function buildServer(deps: Deps, bus = new Bus(), watcher?: FleetWa
   // `auth-gate.test.ts`'s `ROUTES` and the box-token census (`PRODUCT_DOORS`) read by name.
   registerProductsRoutes(app, {
     store: () => (deps.coord === undefined ? undefined : productsStoreOver(deps.coord.db)), now: () => deps.time.clock.wall(),
+    keryx: () => deps.keryx,
   });
   // The one-time pass over the delegation broker's unmeasured records (session helpers S2, D-8874): its dry run, pass and undo, session-gated,
   // no box token, registered from its own file, which `auth-gate.test.ts`'s `ROUTES` and the box-token census (`DELEGATION_BACKFILL_DOORS`) read.
