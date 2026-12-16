@@ -25,7 +25,7 @@ import { callsIn, parsedFile, symbolOf } from './scan/symbols.js';
 describe('startsWithPromptGlyph', () => {
   it('is true for a row that starts with the prompt glyph, bare or with text', () => {
     expect(startsWithPromptGlyph('❯')).toBe(true);
-    expect(startsWithPromptGlyph('❯ ')).toBe(true);
+    expect(startsWithPromptGlyph('❯ ')).toBe(true);
     expect(startsWithPromptGlyph('❯ fix the test')).toBe(true);
   });
   it('is false for a row where the glyph is not first, and for an empty row', () => {
