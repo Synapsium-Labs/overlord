@@ -7,7 +7,7 @@ import { cardsOf, fleetTree } from '../src/fleet/fleetTree';
 import { nestFleet } from '../src/fleet/nestFleet';
 import {
   PROG_HUES, assignHues, boxNeeds, boxOrder, boxState, fleetHues, motionState, foldedCard, movementWords, nextStallBoundary,
-  programmeBoxes, rankBoxes, type BoxState, type ProgrammeBoxView,
+  programmeBoxes, rankBoxes, reposOf, reposWords, type BoxState, type ProgrammeBoxView,
 } from '../src/fleet/programmeBoxes';
 import { runCard, runLastMove } from '../src/fleet/runWords';
 import { HOUR, MIN, NOW, asking, run, sess } from './rollupFixture';
@@ -36,7 +36,7 @@ const only = (b: ReturnType<typeof programmeBoxes>): ProgrammeBoxView => {
 const view = (over: Partial<ProgrammeBoxView> = {}): ProgrammeBoxView => ({
   coordinatorId: 'coord', coordinator: coord,
   lead: { slug: 'port-api', title: 'Port the API', hue: 'blue' }, more: 0,
-  progress: { wave: 1, waveOf: 3 }, children: [], abroad: [], lastMoveAt: null, waiting: null, ...over,
+  progress: { wave: 1, waveOf: 3 }, children: [], abroad: [], lastMoveAt: null, waiting: null, repos: [], ...over,
 });
 
 describe('assignHues', () => {
@@ -419,5 +419,82 @@ describe('motionState', () => {
       expect(boxState(b, false, NOW, quiet, paused)).toBe(motionState(b.lastMoveAt, NOW, quiet, paused));
       expect(boxState(b, true, NOW, quiet, paused)).toBe('needs');
     }
+  });
+});
+
+describe('reposOf', () => {
+  const inRepo = (id: number, project: string): RunSummary => run(id, 'coord', `w${id}`, { project });
+
+  it('names the distinct projects, the first one first and the rest in alphabetical order', () => {
+    const runs = [inRepo(1, 'project-c'), inRepo(2, 'project-b'), inRepo(3, 'project-c')];
+    expect(reposOf(runs, null)).toEqual(['project-b', 'project-c']);
+    expect(reposOf(runs, 'project-c')).toEqual(['project-c', 'project-b']);
+  });
+
+  it('puts the first project nowhere when no run is in it', () => {
+    expect(reposOf([inRepo(1, 'project-b')], 'project-a')).toEqual(['project-b']);
+  });
+
+  it('is empty for no runs', () => {
+    expect(reposOf([], 'project-a')).toEqual([]);
+  });
+});
+
+describe('programmeBoxes repos', () => {
+  /** A card on `card`: the coordinator and its workers all render there, as the fleet tree nests them. */
+  const onCard = (card: string, runs: RunSummary[], coordOver: Partial<FleetSession> = {}): ProgrammeBoxView => {
+    const sessions = withRunBinding(
+      [sess('coord', card, { role: 'coordinator', status: 'busy', bucket: 'working', ...coordOver }),
+        ...runs.flatMap((r) => (r.sessionId === null ? [] : [sess(r.sessionId, card, { role: 'child' })]))],
+      runs,
+    );
+    const cards = cardsOf(sessions);
+    const here = runs.filter((r) => runCard(r, cards) === card);
+    const far = runs.filter((r) => runCard(r, cards) !== card);
+    return only(programmeBoxes(nestFleet(sessions, here), here, far, () => null, fleetHues(runs)));
+  };
+  const inRepo = (id: number, project: string): RunSummary => run(id, 'coord', `w${id}`, { project });
+
+  it("lists the box's own project first, then the others", () => {
+    const b = onCard('project-a', [inRepo(1, 'project-b'), inRepo(2, 'project-a')]);
+    expect(b.repos).toEqual(['project-a', 'project-b']);
+  });
+
+  it('lists only the projects its runs work in when none is its own', () => {
+    const b = onCard('project-a', [inRepo(1, 'project-c'), inRepo(2, 'project-c')]);
+    expect(b.repos).toEqual(['project-c']);
+  });
+
+  it('counts a run whose worker renders on another card', () => {
+    const sessions = withRunBinding(
+      [sess('coord', 'project-a', { role: 'coordinator', status: 'busy', bucket: 'working' }),
+        sess('w1', 'project-b', { role: 'child' })],
+      [inRepo(1, 'project-b')],
+    );
+    const runs = [inRepo(1, 'project-b')];
+    const cards = cardsOf(sessions);
+    const here = runs.filter((r) => runCard(r, cards) === 'project-a');
+    const far = runs.filter((r) => runCard(r, cards) !== 'project-a');
+    expect(far).toHaveLength(1);
+    const b = only(programmeBoxes(nestFleet(sessions.filter((s) => s.id === 'coord'), here), here, far, () => null, fleetHues(runs)));
+    expect(b.abroad.map((r) => r.id)).toEqual([1]);
+    expect(b.repos).toEqual(['project-b']);
+  });
+
+  it("puts the coordinator's card first when the board homes it elsewhere than its project", () => {
+    const b = onCard('project-a', [inRepo(1, 'project-b'), inRepo(2, 'project-c')], { boardProject: 'project-c' });
+    expect(b.repos).toEqual(['project-c', 'project-b']);
+  });
+});
+
+describe('reposWords', () => {
+  it('joins the repositories less the excepted one', () => {
+    expect(reposWords(['project-a', 'project-b'], 'project-a')).toBe('project-b');
+    expect(reposWords(['project-a', 'project-b'], null)).toBe('project-a · project-b');
+  });
+
+  it('is null when none is left', () => {
+    expect(reposWords(['project-a'], 'project-a')).toBeNull();
+    expect(reposWords([], null)).toBeNull();
   });
 });

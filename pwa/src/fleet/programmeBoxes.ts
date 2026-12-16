@@ -21,7 +21,7 @@
 // HUE. Each programme carries one of four cool hues (`assignHues`): the `--prog-*` aliases of the lane hues, always
 // beside the programme's title in words. The map is the FLEET's (`fleetHues`), assigned once per runs frame over every
 // open programme, so a programme keeps one hue on every card and in every view; a card is handed its own entries.
-import type { FleetSession, RunState, RunSummary } from '../../../shared/api';
+import { boardHome, type FleetSession, type RunState, type RunSummary } from '../../../shared/api';
 import { fleetRowKey, type FleetRow } from './nestFleet';
 import { formatReset } from './formatReset';
 import { operatorAsk, summaryParts, type RolledRow } from './rollup';
@@ -86,6 +86,9 @@ export interface ProgrammeBoxView {
   abroad: readonly RunSummary[];
   lastMoveAt: number | null;
   waiting: 'awaiting-review' | 'merging' | null;
+  /** The repositories the box's runs work in, here and far: its card's project first, then the rest alphabetically
+   *  (`reposOf`). Said in words by `reposWords`. */
+  repos: readonly string[];
 }
 
 export interface ProgrammeBoxes {
@@ -140,7 +143,7 @@ export function programmeBoxes(
     if (head.kind === 'session' && claimed !== undefined) {
       drafts.push({ ...lead(claimed), coordinatorId: head.session.id, coordinator: head.session, children: kids,
         abroad: claimed.filter((r) => farIds.has(r.id)).sort((a, b) => a.id - b.id),
-        lastMoveAt: boxLastMove(claimed, lastMoveOf) });
+        lastMoveAt: boxLastMove(claimed, lastMoveOf), repos: reposOf(claimed, boardHome(head.session)) });
       continue;
     }
     const by = rowRun(head, runs)?.claimedBy ?? null;
@@ -334,6 +337,20 @@ export function progressWords(p: ProgrammeBoxView['progress']): { text: string; 
   if (p.waveOf === null || p.waveOf <= 0) return { text: `wave ${p.wave}`, share: null };
   return { text: `${p.wave}/${p.waveOf} waves`, share: Math.min(1, p.wave / p.waveOf) };
 }
+
+/** The repositories a set of runs work in: the distinct `project` of the runs, `first` first when it is among them, the
+ *  rest in alphabetical order. */
+export function reposOf(runs: readonly RunSummary[], first: string | null): readonly string[] {
+  const all = [...new Set(runs.map((r) => r.project))].sort();
+  return first !== null && all.includes(first) ? [first, ...all.filter((p) => p !== first)] : all;
+}
+
+/** The repositories in words: less `except` (the project the row's own line already names), joined by ` · `; `null`
+ *  when none is left. */
+export const reposWords = (repos: readonly string[], except: string | null): string | null => {
+  const rest = repos.filter((p) => p !== except);
+  return rest.length === 0 ? null : rest.join(' · ');
+};
 
 /** The card's own abroad list, less every run a box on it already lists in its tray. */
 export function cardAbroad(abroad: readonly RunSummary[], boxes: readonly ProgrammeBoxView[]): readonly RunSummary[] {
