@@ -74,9 +74,8 @@ The scan is linear, holds no state per piece, and keeps the pattern's own readin
 
 ## Follow-ups
 
-- `docs-long-runs-1`: the docs profile's `docs-gh-token` (a counted run), and the docs rules read with the Unicode
-  flag. ccd holds no copy of them (its docs helper runs this table through
-  `shared/redact-cli.mjs`), so the change is this file's alone.
+- `docs-long-runs-1`: the docs profile's long runs. ccd holds no copy of them (its docs helper runs this table
+  through `shared/redact-cli.mjs`), so the change is this file's alone.
 - `history-json-long-1`: the history json rule's field form. Its bytes are part of every stored history index text,
   so a change to it is a `BELT_VERSION` change, the history programme's.
 

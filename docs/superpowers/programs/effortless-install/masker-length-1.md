@@ -65,8 +65,8 @@ shape's at 64 characters.
 A row's time is all of that rule's long-input shapes together (`redactValueShapes.ts`), building the input included.
 Every rule doubles its time with its input. `program-flags` runs four programs' shapes, seven value shapes each.
 
-**Out of this wave, to the follow-ups:** `docs-gh-token` and the history json rule's field form, and the docs rules
-read with the Unicode flag (follow-up `docs-long-runs-1`).
+**Out of this wave, to the follow-ups:** the history json rule's field form (follow-up `history-json-long-1`), and
+the docs profile's long runs (follow-up `docs-long-runs-1`).
 
 **The linear-cost pins (wave 17), on the fixed table**, `REDACT_COST_REPORT=1`: every family of every rule green. The
 worst ratio (2N over N) of each bounded rule's families:

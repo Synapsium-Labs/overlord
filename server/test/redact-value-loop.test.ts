@@ -3,8 +3,11 @@
 // joins it into one word (`VALUE` in `shared/redact.mjs`), and `json-pair` reads a JSON string; `secret-word`,
 // `yaml-secret` and `camel-secret-flag` read a name as a run of parts; `known-token`, `token-segments`, `p-flag` and
 // `telegram-bot` read a run with a counted lower bound (D-9743). This file pins what each rule answers today, input by
-// input, and that a run of up to 4 MiB is masked exactly as a short run of the same shape is. Each rule is driven
-// alone, through `ruleStep`.
+// input, and that a long run is masked exactly as a short run of the same shape is; each of those rules is driven
+// alone, through `ruleStep`. The differential holds a frozen copy of every changed pattern and step, and checks that
+// each bounded rule, and the egress and linear-egress profiles whole, answer what the copy answers over generated
+// short inputs. The last block reads every caller credential shape (`CREDENTIAL_MASKS`) through `boundedRepeats` and
+// checks that the rewritten shape matches where the original does; it calls no rule.
 import { describe, it, expect } from 'vitest';
 import { PROFILES, redactCount, ruleStep } from '../../shared/redact.js';
 import { boundedRepeats } from '../../shared/redact.mjs';
