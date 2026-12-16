@@ -222,6 +222,23 @@ and 19. The guard runs before the fix wave were green too: 84 files and 2910 tes
 | `git merge-tree` against `origin/HEAD` (main 14 ahead) | clean |
 | Private-name scan of the diff and the commit messages, by each entry's match mode | no hit |
 
+The PR's first fast run, on the first pushed head, was **red**. It ran two whole-tree censuses that the list above did
+not:
+- `pwa/test/refusal-literal-ratchet.test.ts` counted a 33rd literal refusal branch against its pin of 32:
+  `flowRefusalNeeds` compared `refusalText`'s answer with `'store-unreadable'`. Each of the two codes now has a table of its
+  own, so `refusalText` alone tells them apart.
+- `server/test/census-w4/bindings.test.ts` (ARCH-42) counted `sessionFlowView`'s `openRunsForSession` call as a second
+  bound-by site against its pin of 1. `FlowLayerReads` now takes `bindingsOf`, and the view asks
+  `bindingsOf(id).worker()`.
+
+Both suites are green on the fixed tree, beside the suites they touch: the census and flow-layer suites (8 files, 243
+passed), and the ratchet, `flow-words` and `flows-screen` (3 files, 156 passed). The server tests typecheck and `pwa`'s
+`tsc` are clean.
+
+The same run also timed out `server/test/ccrc-update-flip-backups.test.ts` at 20 s, on one end-to-end `ccrc update`
+case. A pull request's run does not retry. This wave touches nothing that test runs, and alone, at load 16, the file
+passed.
+
 ## 5. Deviations
 
 - **D-9835:** the requirement's shape and publish rule 8.
