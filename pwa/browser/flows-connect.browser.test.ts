@@ -31,7 +31,7 @@ import { chromium, type Browser, type Locator, type Page } from 'playwright-core
 import { PHOSPHOR } from '@overlord/ui';
 import { BLOCK_KINDS, skeletonFlowDoc, validateFlow, type FlowAnswer, type FlowBlock, type FlowDoc, type FlowProgrammeRow } from '../../shared/flows';
 import { STEP_H, STEP_W } from '../src/flows/flowCanvas';
-import { FLOW_CONNECT_CANCELLED, FLOW_CONNECT_MISSED, flowConnectedWords, flowConnectingWords, flowHandleName, stepButtonName } from '../src/flows/flowWords';
+import { FLOW_CONNECT_CANCELLED, FLOW_CONNECT_MISSED, flowConnectedWords, flowConnectingWords, flowDraggingWords, flowHandleName, stepButtonName } from '../src/flows/flowWords';
 import { resolveChrome } from './harness';
 import { openApp, serveDist, sharedDist, type AppFixture, type DistServer } from './app';
 
@@ -182,7 +182,7 @@ describe.each([{ theme: 'light' }, { theme: PHOSPHOR }])('connecting at 1440 px,
       await page.mouse.down();
       await page.mouse.move(hx + 20, hy + 40, { steps: 3 });
       await hasCount(page.locator('.flow-link-line'), 1, 'a dashed line follows the pointer while it drags');
-      await says(status(page), flowConnectingWords('done', PLAN.title), 'the status line says what the drag does');
+      await says(status(page), flowDraggingWords('done', PLAN.title), 'the status line says what the drag does');
       await page.mouse.move(tx, ty, { steps: 6 });
       await page.mouse.up();
       await hasCount(handleOf(page, PLANNED, 'done', CHECKED), 1, 'the handle names the new step');
