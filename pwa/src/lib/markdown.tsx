@@ -18,6 +18,9 @@
 // W5h-a Task 6 (base spec 2026-10-01 section 4.10 "Highlighting"): this file no longer imports highlight.js. The grammar registration moved to `highlightGrammars.ts` (the highlight worker's closure), `LANG_LABEL` and `codeLanguage` to `highlightNames.ts`, the cache into the worker. `CodeBlock` reads a highlight store (`PreHighlightContext`) with `useSyncExternalStore`, requests in an effect, renders plain first, and draws through `HighlightedCode`, the one `dangerouslySetInnerHTML` in `pwa/src`, which inserts only a value `isCheckedHighlightHtml` accepts. `ChatMarkdown` holds one store per message on `chatHighlighter`.
 import Markdown, { defaultUrlTransform, type Options as MarkdownOptions } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
+import remarkParse from 'remark-parse';
+import remarkRehype from 'remark-rehype';
+import { unified, type PluggableList } from 'unified';
 import type { Components } from 'react-markdown';
 import type { Element as HastElement, Root as HastRoot } from 'hast';
 import React, {
@@ -570,6 +573,9 @@ export const ChatMarkdown = memo(function ChatMarkdown({ text, parser = chatPars
 //     never inside code.
 // The transcript's output does not change: chat's list, components and paths are untouched (`item-markdown.test.tsx` feeds
 // one text to both).
+// A block text may also ask for a twin (`twinId`, desktop polish wave 261): the SAME parse outcome drawn a second time, hidden,
+// through `ITEM_TWIN_COMPONENTS` (a fenced block as its code only), for a control's accessible description to read. One parse
+// feeds both drawings, on the main thread and on the worker path alike.
 
 /** An item's heading, which only a setext underline makes (the guard switches `#` headings off): bold text, the item's own
  *  type scale is its title's. */
@@ -645,16 +651,22 @@ function useLinkStep(links: TextLinkSplitter | undefined): NonNullable<MarkdownO
   return useMemo(() => (links === undefined ? [] : [() => (tree: HastRoot) => linkProseRuns(tree, links)]), [links]);
 }
 
+/** Why a text of at most `CHAT_SYNC_MAX_BYTES` is not formatted on the main thread: the pre-scan's refusal, then the table-cell
+ *  bound's, as the plain-text note it shows under it; `null` when it is formatted. The one decision both synchronous drawings
+ *  (`SyncItemMarkdown` and `SyncItemTwinned`) read. */
+function syncPlainNote(text: string): string | null {
+  const scan = prescanMarkdown(text);
+  if (!scan.ok) return chatPlainNote({ kind: 'refused', why: scan.why, line: scan.line, value: scan.value });
+  const cells = countChatTableCells(text);
+  return cells > DOCS_MAX_RENDER_ELEMENTS ? chatPlainNote({ kind: 'too-wide', elements: cells }) : null;
+}
+
 /** At most `CHAT_SYNC_MAX_BYTES`, or any inline text: the pre-scan, the table-cell bound, then react-markdown on the main
  *  thread, as chat's synchronous path. An inline text that is not formatted shows as its words. */
 function SyncItemMarkdown({ text, inline, links }: { text: string; inline: boolean; links: TextLinkSplitter | undefined }): ReactNode {
   const rehype = useLinkStep(links);
-  const scan = prescanMarkdown(text);
-  if (!scan.ok) {
-    return inline ? text : <MsgPlain text={text} note={chatPlainNote({ kind: 'refused', why: scan.why, line: scan.line, value: scan.value })} />;
-  }
-  const cells = countChatTableCells(text);
-  if (cells > DOCS_MAX_RENDER_ELEMENTS) return inline ? text : <MsgPlain text={text} note={chatPlainNote({ kind: 'too-wide', elements: cells })} />;
+  const note = syncPlainNote(text);
+  if (note !== null) return inline ? text : <MsgPlain text={text} note={note} />;
   return (
     <Markdown remarkPlugins={ITEM_REMARK_PLUGINS} rehypePlugins={rehype} components={ITEM_COMPONENTS}
               {...(inline ? { allowedElements: ITEM_INLINE_ELEMENTS, unwrapDisallowed: true } : {})}>
@@ -666,16 +678,73 @@ function SyncItemMarkdown({ text, inline, links }: { text: string; inline: boole
 /** How a tree from the worker renders as an item: the item's components and react-markdown's own url transform. */
 const ITEM_RENDER: RenderHastOptions = { components: ITEM_COMPONENTS, urlTransform: defaultUrlTransform };
 
+/** A fenced block in an item's twin: its code, and nothing else (desktop polish wave 261). The twin is what a control's
+ *  accessible description reads (`aria-describedby`), and the code block's bar (its language label, its Copy button) is not
+ *  part of what the text says; read through the shared `pre`, a description said "bash" and "Copy code" in the middle of the
+ *  prose. Only an item's hidden twin draws it: the transcript, the Docs reader and the visible item keep `SharedPre`'s bar. */
+function ItemTwinPre({ children }: { children?: ReactNode }): ReactNode {
+  return <pre><code>{codeBlockParts(children).raw}</code></pre>;
+}
+
+/** The item's components with the code block as its code only: every other entry is the item's own (one table, one row apart). */
+export const ITEM_TWIN_COMPONENTS: Components = { ...ITEM_COMPONENTS, pre: ItemTwinPre };
+
+/** How the item's twin renders a tree: `ITEM_RENDER` with the twin's components. */
+const ITEM_TWIN_RENDER: RenderHastOptions = { components: ITEM_TWIN_COMPONENTS, urlTransform: defaultUrlTransform };
+
+/** The twin: hidden, so no one sees or tabs into it, but a control's `aria-describedby` still reads it. */
+function ItemTwin({ id, children }: { id: string; children?: ReactNode }): ReactNode {
+  return <div id={id} hidden>{children}</div>;
+}
+
+/** The hast tree react-markdown's synchronous pipeline hands its renderer for `text`: the item's remark plugins,
+ *  remark-rehype with raw HTML kept, the link step, then every `raw` node as a `text` node of its value (react-markdown's
+ *  `post()` with `skipHtml` off), so raw HTML is drawn as text. Walks with an explicit stack; the tree is this call's own. */
+function itemHast(text: string, rehype: PluggableList): HastRoot {
+  const processor = unified().use(remarkParse).use(ITEM_REMARK_PLUGINS).use(remarkRehype, { allowDangerousHtml: true }).use(rehype);
+  const root = processor.runSync(processor.parse(text), text) as HastRoot;
+  interface Walk { type: string; value?: string; children?: Walk[] }
+  const stack: Walk[] = [root as unknown as Walk];
+  while (stack.length > 0) {
+    const parent = stack.pop()!;
+    const kids = parent.children;
+    if (kids === undefined) continue;
+    for (let i = 0; i < kids.length; i += 1) {
+      const kid = kids[i]!;
+      if (kid.type === 'raw') kids[i] = { type: 'text', value: kid.value ?? '' };
+      else stack.push(kid);
+    }
+  }
+  return root;
+}
+
+/** A block text of at most `CHAT_SYNC_MAX_BYTES` that asks for a twin: the same pre-scan and cell bound as
+ *  `SyncItemMarkdown`, then one tree from `itemHast` (memoised on the text and the link step), drawn twice. A plain-text
+ *  outcome is drawn the same in both places. */
+function SyncItemTwinned({ text, links, twinId }: { text: string; links: TextLinkSplitter | undefined; twinId: string }): ReactNode {
+  const rehype = useLinkStep(links);
+  const note = syncPlainNote(text);
+  const tree = useMemo(() => (note === null ? itemHast(text, rehype) : null), [note, text, rehype]);
+  if (tree === null) {
+    return <><MsgPlain text={text} note={note ?? undefined} /><ItemTwin id={twinId}><MsgPlain text={text} note={note ?? undefined} /></ItemTwin></>;
+  }
+  return <>{renderHast(tree, ITEM_RENDER)}<ItemTwin id={twinId}>{renderHast(tree, ITEM_TWIN_RENDER)}</ItemTwin></>;
+}
+
 /** Over `CHAT_SYNC_MAX_BYTES`: the worker, in the item profile, as chat's asynchronous path; the splitter runs over the tree
- *  it returns. */
-function AsyncItemMarkdown({ text, parser, links }: { text: string; parser: MarkdownParser; links: TextLinkSplitter | undefined }): ReactNode {
+ *  it returns. With a `twinId`, the one outcome (the one `linked` tree, or the one plain-text answer) is drawn twice. */
+function AsyncItemMarkdown({ text, parser, links, twinId }: { text: string; parser: MarkdownParser; links: TextLinkSplitter | undefined; twinId: string | undefined }): ReactNode {
   const { outcome, lastGood, pending } = useParsedMarkdown(text, parser, { profile: 'item', budgetMs: CHAT_PARSE_BUDGET_MS });
   useEvictAfterCommit(useContext(PreHighlightContext));
   const tree = pending && lastGood !== null ? lastGood : outcome?.kind === 'tree' ? outcome.tree : null;
   const linked = useMemo(() => (tree === null || links === undefined ? tree : linkProseRuns(tree, links)), [tree, links]);
-  if (linked !== null) return renderHast(linked, ITEM_RENDER);
-  if (outcome !== null && outcome.kind !== 'tree' && !pending) return <MsgPlain text={text} note={chatPlainNote(outcome)} />;
-  return <MsgPlain text={text} />;
+  const drawn = (render: RenderHastOptions): ReactNode => {
+    if (linked !== null) return renderHast(linked, render);
+    if (outcome !== null && outcome.kind !== 'tree' && !pending) return <MsgPlain text={text} note={chatPlainNote(outcome)} />;
+    return <MsgPlain text={text} />;
+  };
+  if (twinId === undefined) return drawn(ITEM_RENDER);
+  return <>{drawn(ITEM_RENDER)}<ItemTwin id={twinId}>{drawn(ITEM_TWIN_RENDER)}</ItemTwin></>;
 }
 
 export interface ItemMarkdownProps {
@@ -687,11 +756,15 @@ export interface ItemMarkdownProps {
   readonly links?: TextLinkSplitter;
   /** The parser of a long text; absent, chat's worker (`chatRunner`). */
   readonly parser?: MarkdownParser;
+  /** A block text's twin (desktop polish wave 261): after the text, `<div id={twinId} hidden>` holds the same parse outcome
+   *  drawn a second time with each fenced block as its code only, for a control's `aria-describedby` to read. Ignored for an
+   *  inline text. Absent, the drawing is exactly what it was. */
+  readonly twinId?: string;
 }
 
 /** An item's text as Markdown (see the section above). The caller draws the prose box (`PROSE`) around a block text; an
  *  inline text sits in its own element (a heading, a label). One highlight store per text, as one per chat message. */
-export const ItemMarkdown = memo(function ItemMarkdown({ text, inline = false, links, parser = chatParse }: ItemMarkdownProps): ReactNode {
+export const ItemMarkdown = memo(function ItemMarkdown({ text, inline = false, links, parser = chatParse, twinId }: ItemMarkdownProps): ReactNode {
   const highlighters = useContext(HighlighterContext);
   const store = useChatHighlightStore();
   useEffect(() => { if (!inline) highlighters.chat.prewarm(); }, [highlighters.chat, inline]);
@@ -699,8 +772,10 @@ export const ItemMarkdown = memo(function ItemMarkdown({ text, inline = false, l
   return (
     <PreHighlightContext value={store}>
       {inline || utf8ByteLength(text) <= CHAT_SYNC_MAX_BYTES
-        ? <SyncItemMarkdown text={text} inline={inline} links={links} />
-        : <AsyncItemMarkdown text={text} parser={parser} links={links} />}
+        ? (!inline && twinId !== undefined
+          ? <SyncItemTwinned text={text} links={links} twinId={twinId} />
+          : <SyncItemMarkdown text={text} inline={inline} links={links} />)
+        : <AsyncItemMarkdown text={text} parser={parser} links={links} twinId={twinId} />}
     </PreHighlightContext>
   );
 });
