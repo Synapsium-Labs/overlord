@@ -1,12 +1,17 @@
-// Pins the two `box-unreadable` sentences: they never advise clearing the box (desktop polish wave 256, ticket box-unreadable-advice-words).
+// Pins the two `box-unreadable` sentences: they never advise clearing the box, never promise that nothing was sent,
+// and tell the person to discard the bubble if they send from the terminal (desktop polish wave 256, ticket
+// box-unreadable-advice-words, review 6164).
 import { describe, expect, it, vi } from 'vitest';
 import { sendErrorText, submitErrorText, ApiError } from '../src/lib/api';
 import { refusalWords } from '../src/overlord/useOverlordChat';
 import { createSessionStore } from '../src/stores/session';
 
-const SEND = 'The session’s input box can’t be read from here, so nothing was sent. In the terminal, check what the box holds before you send or change it — clearing it loses that text.';
-const SUBMIT = 'The box can’t be read from here, so Enter was not pressed. In the terminal, check what the box holds before you send or change it — clearing it loses that text.';
-const WARNING = ' — clearing it loses that text.';
+const SEND = 'The session’s input box can’t be read from here, so sending stopped. Part of this message may already be in the session or in its box: look at the terminal before you send or change anything — clearing the box loses what it holds. If you send it from the terminal, discard it here, so Retry doesn’t send it twice.';
+const SUBMIT = 'The box can’t be read from here, so Enter was not pressed. Look at the terminal before you send or change anything — clearing the box loses what it holds. If you send it from the terminal, discard it here, so Retry doesn’t send it twice.';
+const WARNING = ' — clearing the box loses what it holds.';
+const DISCARD = 'If you send it from the terminal, discard it here, so Retry doesn’t send it twice.';
+// Every spelling of advice to clear the box: the word, the keys in their spellings, and the words for emptying it.
+const CLEARING = [/clear/i, /ctrl[-+ ]?c\b/i, /\^c/i, /\besc/i, /\bempty/i, /\bwipe/i, /\bdelete/i, /\bc-u\b/i, /send again/i];
 
 describe('box-unreadable words (desktop polish wave 256)', () => {
   it('pins the send sentence', () => {
@@ -19,14 +24,21 @@ describe('box-unreadable words (desktop polish wave 256)', () => {
   });
   it('never advises clearing the box', () => {
     for (const s of [sendErrorText('box-unreadable'), submitErrorText('box-unreadable')]) {
-      expect(s.endsWith(WARNING)).toBe(true);
-      const advice = s.slice(0, -WARNING.length);   // the warning stripped, no other part may mention a clear
-      expect(advice).not.toMatch(/clear/i);
-      expect(advice).not.toMatch(/ctrl-c/i);
-      expect(advice).not.toMatch(/send again/i);
-      expect(advice).toMatch(/check what the box holds before you send or change it/);
-      expect(advice).toMatch(/terminal/);
+      expect(s).toContain(WARNING);
+      const advice = s.replace(WARNING, ' ');   // the warning stripped, no other part may advise a clear
+      for (const p of CLEARING) expect(advice, String(p)).not.toMatch(p);
+      expect(advice).toMatch(/look at the terminal before you send or change anything/i);
     }
+  });
+  it('claims only what every arm proves', () => {
+    // The send arms after typing may follow an auto-submit split, so the send sentence never says nothing was sent.
+    expect(sendErrorText('box-unreadable')).not.toMatch(/nothing was sent/i);
+    expect(sendErrorText('box-unreadable')).toMatch(/Part of this message may already be in the session or in its box/);
+    // The Send it rescue answers before its one Enter, so it may say so.
+    expect(submitErrorText('box-unreadable')).toMatch(/Enter was not pressed/);
+  });
+  it('tells the person to discard the message here if they send it from the terminal', () => {
+    for (const s of [sendErrorText('box-unreadable'), submitErrorText('box-unreadable')]) expect(s.endsWith(DISCARD)).toBe(true);
   });
   it('the Overlord chat shows the new sentence', () => {
     expect(refusalWords('box-unreadable')).toBe(SEND);

@@ -48,12 +48,18 @@ const SEND_ERROR_TEXT: Record<string, string> = {
   // The server's capture holds no box marker row (`send.ts`'s `box-unreadable`):
   // the box is taller than the pane (measured on a live session 2026-09-18),
   // sits under a labelled top rule (wave 185), or no prompt row is on screen.
-  // No Enter is pressed on any arm, so "nothing was sent" is true. The words
-  // never advise a clear: the box may hold the person's own draft or our own
-  // unsent message, and the console cannot tell which. The advice is to check
-  // first, in the terminal, because a clear cut short can leave a fragment,
-  // and sending would send it.
-  'box-unreadable': 'The session’s input box can’t be read from here, so nothing was sent. In the terminal, check what the box holds before you send or change it — clearing it loses that text.',
+  // No plain Enter is pressed on any arm, but the words do not say "nothing
+  // was sent" (review 6164 F1): on the arms that answer after our message was
+  // typed, the line loop's M-Enter can submit a long first line alone (the
+  // auto-submit split the sender records), and nothing checks that before
+  // this answer. The code does not tell the arms apart, so one sentence fits
+  // them all: part of the message may already be in the session or the box.
+  // The words never advise a clear: the box may hold the person's own draft,
+  // our own message or a fragment of either, and the console cannot tell
+  // which. The advice is to look first, in the terminal. The last clause is
+  // for the failed bubble's Retry, which types the message again: a person who
+  // sends it from the terminal discards it here (review 6164 F2).
+  'box-unreadable': 'The session’s input box can’t be read from here, so sending stopped. Part of this message may already be in the session or in its box: look at the terminal before you send or change anything — clearing the box loses what it holds. If you send it from the terminal, discard it here, so Retry doesn’t send it twice.',
   'not-alive': 'That session is not running.',
   // D-2368/D-2369: the recipient's OWN limit recovery is armed (any keystroke
   // cancels it) — only the mail lane's `holdIfAutoContinueArmed` opt-in ever
@@ -127,9 +133,10 @@ const SUBMIT_ERROR_TEXT: Record<string, string> = {
   'dialog-open': 'A question is up — answer that first.',
   'not-alive': 'That session is not running.',
   'enter-ignored': "Still not taking it — open the terminal.",
-  // `submitEnter`'s own copy of the refusal above, with the same reasoning:
-  // Enter was not pressed, and the words advise a check, never a clear.
-  'box-unreadable': 'The box can’t be read from here, so Enter was not pressed. In the terminal, check what the box holds before you send or change it — clearing it loses that text.',
+  // `submitEnter`'s own copy of the refusal above. Its one path answers before
+  // its one Enter, so "Enter was not pressed" is true here; the advice and the
+  // Discard clause are the send sentence's, for the same reasons.
+  'box-unreadable': 'The box can’t be read from here, so Enter was not pressed. Look at the terminal before you send or change anything — clearing the box loses what it holds. If you send it from the terminal, discard it here, so Retry doesn’t send it twice.',
 };
 
 export const submitErrorText = (code: string): string => SUBMIT_ERROR_TEXT[code] ?? code;
