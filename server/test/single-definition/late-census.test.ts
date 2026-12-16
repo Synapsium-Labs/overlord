@@ -1167,6 +1167,14 @@ describe('one reader of "null means the entry\'s default" (review 5989 F5, call 
     };
     const isSwitchRow = (e: ts.Expression): boolean => (ts.isElementAccessExpression(e) && ts.isIdentifier(e.expression) && e.expression.text === 'SWITCHES')
       || (ts.isIdentifier(e) && boundToRow.has(e.text));
+    /** An entry's default: `x.default`, `x['default']`, or a name bound to one (review 6018's F5). */
+    const isDefault = (e: ts.Expression): boolean => defaultOf(e) !== null || (ts.isIdentifier(e) && boundToDefault.has(e.text));
+    /** `value` named by a property access or a string-literal element access, or null. */
+    const valueOf = (e: ts.Node): ts.Expression | null => {
+      if (ts.isPropertyAccessExpression(e) && e.name.text === 'value') return e.expression;
+      if (ts.isElementAccessExpression(e) && ts.isStringLiteralLike(e.argumentExpression) && e.argumentExpression.text === 'value') return e.expression;
+      return null;
+    };
     const visit = (n: ts.Node): void => {
       if (ts.isVariableDeclaration(n) && ts.isIdentifier(n.name) && n.initializer !== undefined) {
         if (defaultOf(n.initializer) !== null) boundToDefault.add(n.name.text);
@@ -1174,14 +1182,19 @@ describe('one reader of "null means the entry\'s default" (review 5989 F5, call 
       }
       if (ts.isBindingElement(n)) {
         const p = n.propertyName ?? n.name;
-        if ((ts.isIdentifier(p) || ts.isStringLiteralLike(p)) && p.text === 'default') out.push(n.getStart(sf));
+        const named = (ts.isIdentifier(p) || ts.isStringLiteralLike(p)) ? p.text : null;
+        if (named === 'default') out.push(n.getStart(sf));
+        // `const { value } = entry.default` (or of a name bound to one): the literal, destructured (review 6018's F5).
+        const decl = n.parent.parent;
+        if (named === 'value' && ts.isObjectBindingPattern(n.parent) && ts.isVariableDeclaration(decl)
+          && decl.initializer !== undefined && isDefault(decl.initializer)) out.push(n.getStart(sf));
       }
       if (ts.isPropertyAccessExpression(n) || ts.isElementAccessExpression(n)) {
         const of = defaultOf(n);
-        const o = n.expression;
         const switchRow = of !== null && isSwitchRow(of);
-        const literal = ts.isPropertyAccessExpression(n) && n.name.text === 'value'
-          && (defaultOf(o) !== null || (ts.isIdentifier(o) && boundToDefault.has(o.text)));
+        // `….default.value`, `….default['value']`, and either read off a name bound to a default (review 6018's F5).
+        const valueBase = valueOf(n);
+        const literal = valueBase !== null && isDefault(valueBase);
         if (switchRow || literal) out.push(n.getStart(sf));
       }
       ts.forEachChild(n, visit);
@@ -1200,6 +1213,16 @@ describe('one reader of "null means the entry\'s default" (review 5989 F5, call 
     expect(defaultReads("const was = from ?? SWITCHES[ROLL_IDLE_SWITCH]['default'];")).toHaveLength(1);
     expect(defaultReads('const { default: was } = SWITCHES[ROLL_IDLE_SWITCH];')).toHaveLength(1);
     expect(defaultReads('const row = SWITCHES[ROLL_IDLE_SWITCH]; const k = row.kind; const { kind } = row;')).toEqual([]);
+  });
+  it('CONTROL (review 6018 F5, settings S3 must-close): the scan sees a value entry\'s literal destructured, in brackets, and bound then indexed', () => {
+    expect(defaultReads('const { value } = entry.default;')).toHaveLength(1);
+    expect(defaultReads('const { value: v } = entry.default;')).toHaveLength(1);
+    expect(defaultReads("const v = entry.default['value'];")).toHaveLength(1);
+    expect(defaultReads("const d = entry.default; return d['value'];")).toHaveLength(1);
+    expect(defaultReads("const d = entry['default']; const { value } = d;")).toHaveLength(1);
+    // Not a default's literal: a value read off anything else, and a default's other fields.
+    expect(defaultReads("const { value } = change.to; const v = change.to['value']; const { kind } = entry.default;")).toEqual([]);
+    expect(defaultReads("const d = entry.default; const k = d['kind'];")).toEqual([]);
   });
   it('only documentValue reads an entry\'s default value, in every file of the settings lane', () => {
     const owner = symbolOf(OWNER, 'documentValue');
