@@ -81,6 +81,23 @@ describe('the project doors (Projects P1)', () => {
     expect(await post(app, '/api/programmes/programme-a/product', { product: a.id })).toEqual({ status: 200, body: { ok: true, slug: 'programme-a', product: a.id } });
   });
 
+  it('sets whose pool and Linear team a project keeps (Projects P2): a member or null; a non-member, a bad body and an unknown project refused', async () => {
+    const db = fresh();
+    const app = appWith(db);
+    const a = ((await post(app, '/api/products', { name: 'product-a', repositories: ['repo-a', 'repo-b'] })).body as unknown as ProductAnswer).product;
+    const r = (await post(app, `/api/products/${a.id}/sources`, { pool: 'repo-b', tracker: 'repo-a' })).body as unknown as ProductAnswer;
+    expect([r.product.poolOf, r.product.trackerOf]).toEqual(['repo-b', 'repo-a']);
+    const t = (await post(app, `/api/products/${a.id}/sources`, { tracker: null })).body as unknown as ProductAnswer;
+    expect([t.product.poolOf, t.product.trackerOf], 'an absent side is unchanged').toEqual(['repo-b', null]);
+    expect(await post(app, `/api/products/${a.id}/sources`, { pool: 'repo-c' }))
+      .toEqual({ status: 409, body: { ok: false, error: 'repository-not-in-product' } });
+    expect((await post(app, `/api/products/${a.id}/sources`, {})).status).toBe(400);
+    expect((await post(app, `/api/products/${a.id}/sources`, { pool: 'a/b' })).status).toBe(400);
+    expect((await post(app, `/api/products/${a.id}/sources`, { pool: 'repo-a', extra: 1 })).status).toBe(400);
+    expect((await post(app, '/api/products/9999/sources', { pool: null })).status).toBe(404);
+    expect((await post(app, '/api/products/x/sources', { pool: null })).status).toBe(404);
+  });
+
   it('a server without a coordination database answers unavailable on every door', async () => {
     const app = appWith(undefined);
     expect((await app.inject({ method: 'GET', url: '/api/products' })).statusCode).toBe(503);

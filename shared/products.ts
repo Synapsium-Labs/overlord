@@ -12,7 +12,8 @@ export interface ProductProgrammeWire {
 }
 
 /** One project: its repositories, its programmes and their counts. `poolOf` and `trackerOf` name the repository whose pool
- *  and Linear team the project keeps (recorded in P1, moved onto the project in P2); null when none was chosen. */
+ *  and Linear team the project keeps, always one of its own or null for none (Projects P2: its sessions are placed by the
+ *  `poolOf` repository's tag, and its programmes' tracker reads take the `trackerOf` repository's team). */
 export interface ProductWire {
   readonly id: number;
   readonly name: string;
@@ -44,6 +45,13 @@ export interface ProductAnswer {
   readonly product: ProductWire;
 }
 
+/** `POST /api/products/:id/sources`' body (Projects P2): whose pool (`pool`) and whose Linear team (`tracker`) the project
+ *  keeps, each one of its repositories or null for none; an absent side is unchanged. */
+export interface ProductSourcesBody {
+  readonly pool?: string | null;
+  readonly tracker?: string | null;
+}
+
 /** `POST /api/programmes/:slug/product`'s answer. */
 export interface ProgrammeProductAnswer {
   readonly ok: true;
@@ -66,7 +74,7 @@ export interface ProductMergeBody {
  *  (`PROGRAMME_DOOR_REFUSALS`' idiom). CHOSEN, not measured. The doors also answer `bad-request` (400) and
  *  `unknown-programme` (404), which older tables hold. */
 export const PRODUCT_DOOR_REFUSALS = {
-  'unknown-product': 404, 'product-name-taken': 409, 'merge-into-self': 409,
+  'unknown-product': 404, 'product-name-taken': 409, 'merge-into-self': 409, 'repository-not-in-product': 409,
 } as const;
 export type ProductDoorRefusal = keyof typeof PRODUCT_DOOR_REFUSALS;
 

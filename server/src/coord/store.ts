@@ -50,7 +50,8 @@ type LandingAnyWrite = LandingAuthorityWrite | LandingPauseWrite | LandingWithdr
 import type { LandingJournalPort, LandingJournalSnapshot } from './landingJournalPort.js';
 import { redactCommand } from './redact.js';
 import { REVIEW_CAP_SUMMARY_MAX, cutWhole, reviewCapRefuses, reviewCapStatus } from './reviewcap.js';
-import { linkTeamAuto, linkTeamOverlord, linkingAll, linkingOf, recordReading, recordTeamCandidates, recordTeamSuggestion, setLinking } from './linkingStore.js';
+import { linkTeamAuto, linkTeamOverlord, linkingAll, linkingFor, linkingOf, recordReading, recordTeamCandidates, recordTeamSuggestion, setLinking } from './linkingStore.js';
+import { productOfProgramme, trackerRepositoryOf } from './productsStore.js';
 import * as builds from './claudeBuildsStore.js';
 import * as deliveries from './claudeBuildDeliveriesStore.js';
 import * as framesStore from './claudeBuildFramesStore.js';
@@ -6309,6 +6310,18 @@ export class CoordStore {
   /** D-8147: one project's linking facts; a project with no row reads unmeasured. */
   linkingOf(project: string): ProjectLinkingWire {
     return linkingOf(this.db, project);
+  }
+
+  /** Projects P2 (D-9814): one repository's linking facts as a programme reads them, the tracker facts taken from the
+   *  programme's project's `trackerOf` repository when it keeps one. `programme` null is `linkingOf`. */
+  linkingFor(project: string, programme: string | null): ProjectLinkingWire {
+    return linkingFor(this.db, project, programme === null ? null : trackerRepositoryOf(this.db, programme));
+  }
+
+  /** Projects P2 (call P-d): a programme's project id, which its dispatch passes to ccd as the session's project; null when
+   *  it has none. */
+  productOfProgramme(slug: string): number | null {
+    return productOfProgramme(this.db, slug);
   }
 
   /** D-8147: every stored project's linking facts in one query. */

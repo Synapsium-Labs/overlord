@@ -68,7 +68,7 @@ import type { RenewalMode, RenewalModeView } from '../../../shared/continuity';
 import type { TestboxAdminFields, TestboxAdminSub } from '../../../shared/testbox-admin';
 import type { ProjectAddAnswer, ProjectAddBody } from '../../../shared/projectAdd';
 import type { LinkingWriteBody, ProjectLinkingWire } from '../../../shared/linking';
-import type { ProductAnswer, ProductMergeBody, ProductsAnswer, ProgrammeProductAnswer } from '../../../shared/products';
+import type { ProductAnswer, ProductMergeBody, ProductSourcesBody, ProductsAnswer, ProgrammeProductAnswer } from '../../../shared/products';
 import type { DesignateBody, DesignationView, OverlordModelClass, RebindSaw } from '../../../shared/overlord-designation';
 import type { ConsentAnswer, ConsentDoorBody, StartNowConsent } from '../../../shared/overlord-consent';
 import type { PoolSet } from '../../../shared/poolset';
@@ -767,6 +767,7 @@ export function createApi(fetchImpl: typeof fetch = (...args) => fetch(...args))
     setProductRepository: (id: number, repository: string, member: boolean) =>
       postJson<ProductAnswer>(`/api/products/${id}/repositories`, { repository, member }),
     mergeProduct: (id: number, body: ProductMergeBody) => postJson<ProductAnswer>(`/api/products/${id}/merge`, body),
+    setProductSources: (id: number, body: ProductSourcesBody) => postJson<ProductAnswer>(`/api/products/${id}/sources`, body),
     assignProgrammeProduct: (slug: string, product: number) =>
       postJson<ProgrammeProductAnswer>(`/api/programmes/${encodeURIComponent(slug)}/product`, { product }),
     /** The hierarchy settings (D-8184): `GET /api/hierarchy`, `POST /api/projects/:project/hierarchy` (the stored settings), and

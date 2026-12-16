@@ -11,9 +11,14 @@
 //   * `setRepository`    adds or removes one `product_repositories` row;
 //   * `mergeProducts`    moves a project's repositories and programmes into another, writes the kept `poolOf`/`trackerOf`,
 //                        and is the only DELETE of a project;
+//   * `setSources`       the operator's choice of `poolOf`/`trackerOf` (Projects P2): one of the project's repositories, or none;
 //   * `assignProgramme`  the operator's assignment of `programs.product`;
 //   * `inferProductInTx` the start's inference of `programs.product`, called by `programmeLifecycleStore.ts#mintInTx` alone.
-// Nothing here touches a pool, a linking row or ccd: P1 records whose pool and Linear team a project keeps, and P2 moves them.
+// `poolOf` and `trackerOf` are always one of the project's own repositories or null: `setSources` refuses any other, and
+// `setRepository` clears either when its repository leaves the project.
+// Nothing here touches a pool, a linking row or ccd. P2 makes the two choices effective by reading them: the pool sync's
+// read carries `productPoolSources` (ccd places a project's sessions by the `poolOf` repository's tag, D-9813), and
+// `trackerRepositoryOf` names the repository whose tracker facts a programme's reads take (`linkingStore.ts#linkingFor`).
 import type { DatabaseSync } from 'node:sqlite';
 import { TERMINAL_RUN_STATES } from '../../../shared/api.js';
 import { LINEAR_SYNC_PROGRAMME } from '../../../shared/plan.js';
@@ -26,7 +31,7 @@ const TERMINAL_SQL = `('${TERMINAL_RUN_STATES.join("','")}')`;
 
 export type ProductWrite =
   | { readonly ok: true; readonly product: ProductWire }
-  | { readonly ok: false; readonly refusal: Extract<ProductDoorRefusal, 'unknown-product' | 'product-name-taken' | 'merge-into-self'> };
+  | { readonly ok: false; readonly refusal: Extract<ProductDoorRefusal, 'unknown-product' | 'product-name-taken' | 'merge-into-self' | 'repository-not-in-product'> };
 
 export type ProgrammeAssign =
   | { readonly ok: true }
@@ -116,7 +121,13 @@ export function setRepository(db: DatabaseSync, id: number, repository: string, 
   const ok = tx(db, () => {
     if (!exists(db, id)) return false;
     if (member) db.prepare('INSERT OR IGNORE INTO product_repositories (product, repository) VALUES (?, ?)').run(id, repository);
-    else db.prepare('DELETE FROM product_repositories WHERE product = ? AND repository = ?').run(id, repository);
+    else {
+      db.prepare('DELETE FROM product_repositories WHERE product = ? AND repository = ?').run(id, repository);
+      // A source that leaves the project stops being its source (P2): the project then keeps none, and its sessions place
+      // by their own repository, as before projects, until the operator picks another.
+      db.prepare('UPDATE products SET poolOf = NULL WHERE id = ? AND poolOf = ?').run(id, repository);
+      db.prepare('UPDATE products SET trackerOf = NULL WHERE id = ? AND trackerOf = ?').run(id, repository);
+    }
     return true;
   });
   return ok ? written(db, id) : { ok: false, refusal: 'unknown-product' };
@@ -145,6 +156,49 @@ export function mergeProducts(
     return true;
   });
   return ok ? written(db, target) : { ok: false, refusal: 'unknown-product' };
+}
+
+/** The operator's choice of whose pool and whose Linear team the project keeps (Projects P2, Settings › Projects): each side
+ *  absent (unchanged), null (none) or one of the project's own repositories; any other is `repository-not-in-product`. */
+export function setSources(
+  db: DatabaseSync, id: number, sources: { readonly poolOf?: string | null; readonly trackerOf?: string | null },
+): ProductWrite {
+  const refusal = tx(db, () => {
+    if (!exists(db, id)) return 'unknown-product' as const;
+    const member = (r: string): boolean =>
+      db.prepare('SELECT 1 FROM product_repositories WHERE product = ? AND repository = ?').get(id, r) !== undefined;
+    for (const r of [sources.poolOf, sources.trackerOf]) if (typeof r === 'string' && !member(r)) return 'repository-not-in-product' as const;
+    if (sources.poolOf !== undefined) db.prepare('UPDATE products SET poolOf = ? WHERE id = ?').run(sources.poolOf, id);
+    if (sources.trackerOf !== undefined) db.prepare('UPDATE products SET trackerOf = ? WHERE id = ?').run(sources.trackerOf, id);
+    return null;
+  });
+  return refusal === null ? written(db, id) : { ok: false, refusal };
+}
+
+/** The pool sync's products (`GET /api/pools/epoch`, call P-a): every project's pool source and repositories, keyed by id. */
+export function productPoolSources(db: DatabaseSync): Record<string, { poolOf: string | null; repositories: string[] }> {
+  const out: Record<string, { poolOf: string | null; repositories: string[] }> = {};
+  for (const p of db.prepare('SELECT id, poolOf FROM products ORDER BY id').all() as unknown as { id: number; poolOf: string | null }[]) {
+    out[String(p.id)] = { poolOf: p.poolOf, repositories: [] };
+  }
+  for (const r of db.prepare('SELECT product, repository FROM product_repositories ORDER BY repository').all() as unknown as
+    { product: number; repository: string }[]) out[String(r.product)]?.repositories.push(r.repository);
+  return out;
+}
+
+/** The repository whose tracker facts a programme's reads take (D-9814): its project's `trackerOf`, or null when the
+ *  programme has no project, the project keeps no tracker, or there is no such programme. */
+export function trackerRepositoryOf(db: DatabaseSync, slug: string): string | null {
+  const row = db.prepare('SELECT p.trackerOf AS t FROM programs g JOIN products p ON p.id = g.product WHERE g.slug = ?').get(slug) as
+    { t: string | null } | undefined;
+  return row?.t ?? null;
+}
+
+/** A programme's project id, or null (call P-d: what its dispatch passes to ccd as the session's project). */
+export function productOfProgramme(db: DatabaseSync, slug: string): number | null {
+  const row = db.prepare('SELECT p.id AS id FROM programs g JOIN products p ON p.id = g.product WHERE g.slug = ?').get(slug) as
+    { id: number } | undefined;
+  return row === undefined ? null : Number(row.id);
 }
 
 /** The operator's Assign: the programme belongs to this project from now on (whatever it belonged to before). */
@@ -179,5 +233,7 @@ export function productsStoreOver(db: DatabaseSync) {
     merge: (source: number, target: number, keep: { readonly pool: ProductMergeKeep; readonly tracker: ProductMergeKeep }) =>
       mergeProducts(db, source, target, keep),
     assign: (slug: string, product: number) => assignProgramme(db, slug, product),
+    setSources: (id: number, sources: { readonly poolOf?: string | null; readonly trackerOf?: string | null }) => setSources(db, id, sources),
+    exists: (id: number) => exists(db, id),
   };
 }
