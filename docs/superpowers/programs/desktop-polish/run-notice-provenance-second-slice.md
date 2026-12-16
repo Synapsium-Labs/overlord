@@ -143,3 +143,13 @@ After the absorb (measured on the merged tree):
   `consolidation-census`, `landing-entry-census`, `watcher-quiet-census`, `ownership`): green.
 - `test/single-definition/` and `test/rings/`: 16 files timed out at 20 s at a load average near 12, every failure a
   timeout and none an assertion; all 16 were green re-run four at a time.
+
+The second absorb. After the push, programme console C7's tracker links landed on main (`7a330d6fd2`) at slot 186, and the
+draft pull request read as conflicting. The conflict probe exited 1 on the same files, so this wave merged main again, in
+`acb8f62fbf`, and moved its migration to **187** inside that merge commit (`user_version` 186 → 187; the count command prints
+186 on main `7a330d6fd2` and 187 on this branch). With it: the three version pins at 187, a `MIGRATIONS[185]` comment line for
+C7 beside this wave's `MIGRATIONS[186]`, the slot row `[186, 'ALTER TABLE admission_wake_mail ADD COLUMN notice']` after C7's
+`[185, …]`, `limit-samples-store`'s relative pin `COORD_SCHEMA_VERSION - 62` (sixty-two replayed), and the four rewind chains
+undoing 187, then 186 (C7's four columns), then 185. Measured on the merged tree: the server typecheck clean; the migration,
+upgrade, notice and census files with C7's two new store tests, 15 files, 419 passed; both single-definition files this wave
+touches, 135 passed.
