@@ -747,7 +747,7 @@ describe('the tab', () => {
     fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Break' }));
     await waitFor(() => expect(document.querySelector('li[data-claim="87"]')).toBeNull());
     expect(claims).toHaveBeenCalledTimes(2);
-    expect(claimsStatus().textContent).toBe('Claim #87 broken');
+    await waitFor(() => expect(claimsStatus().textContent).toBe('Claim #87 broken'));
     await waitFor(() => expect(document.activeElement).toBe(claimsHeading()));
     await act(async () => { await new Promise((r) => setTimeout(r, 20)); });
     expect(document.activeElement).toBe(claimsHeading());
@@ -763,7 +763,7 @@ describe('the tab', () => {
     fireEvent.click(opener);
     fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Break' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
-    expect(claimsStatus().textContent).toBe(breakMaybeLandedWords(87));
+    await waitFor(() => expect(claimsStatus().textContent).toBe(breakMaybeLandedWords(87)));
     await waitFor(() => expect(claims).toHaveBeenCalledTimes(2));
     expect(screen.getByRole('button', { name: 'Break claim 87' })).toBeTruthy();
     await waitFor(() => expect(document.activeElement).toBe(claimsHeading()));
