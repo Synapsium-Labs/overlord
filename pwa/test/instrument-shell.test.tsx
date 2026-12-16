@@ -467,7 +467,7 @@ const doorNamed = (name: string): HTMLElement => within(topBar()).getByRole('but
 /** One path per `ROUTES` row, and one outside the table. */
 const ROUTE_PATHS: Record<string, string> = {
   session: `/s/${S.id}`, 'settings-section': '/settings/nope', digest: '/digest', item: '/waiting/1',
-  programme: '/programmes/prog-a', 'programme-tab': '/programmes/prog-a/decisions', run: '/runs/410', 'runs-advanced': '/runs/advanced',
+  programme: '/programmes/prog-a', run: '/runs/410', 'runs-advanced': '/runs/advanced',
   epic: epicPath('prog-a', 'e1'), upkeep: upkeepPath('project-a'), flow: '/flows/1',
   project: '/projects/1', 'programme-tab': '/programmes/prog-a/runs',
 };
