@@ -413,6 +413,9 @@ Built as planned, with these differences. The task note, `docs/superpowers/progr
   final merge of `origin/main` (47b4b5154f) at the end of fix round 2 and took the next free slot, 185: the coord-db pins
   (185), the migration-slots row (index 184), the four rewind tests (this table, then P1's tables and column) and the
   limit-samples offset (60). The same merge moved the auth gate's route count to 430 HTTP routes (`ROUTES.length` 433).
+  While the round's checks ran, Projects P2 (#5108) landed with one more door and no migration. The branch then
+  conflicted on the gate's route count, so, still before the round's one push, it merged `origin/main` (b9ec0ed384)
+  once more: 431 HTTP routes, `ROUTES.length` 434. The slot stayed 185.
 - **Task 3's answer guard.** Its rule became "apply an answer only if no later act's answer has been applied", so a
   refused newer act no longer drops an older act's good answer (review ruling).
 - **Task 5** added, in review, a stale line for a failed read after a good one, a guard on an answer with no list, and dots

@@ -137,7 +137,8 @@ coordinator held the slot provisional through review 6133 and granted one final 
 185, the migration-slots row is index 184, the four rewind tests drop this table first and then P1's two tables, index
 and `programs.product` column, and the limit-samples offset is 60 (`limit_samples` stays at index 125, and the replay is
 sixty entries). The same merge moved the auth gate's count to 430 HTTP routes (`ROUTES.length` 433): main's 429 and this
-branch's one door.
+branch's one door. Projects P2 (#5108) then landed with one more door and no migration, so before the round's push the
+branch merged `origin/main` (b9ec0ed384) once more: 431 HTTP routes, `ROUTES.length` 434, the slot still 185.
 The test in `coord-db.test.ts` finds the entry by its DDL and pins no slot number.
 
 ## 3. The tests
@@ -386,7 +387,10 @@ take the hide door, because it is a Flows-list preference, not a Setting. The pa
   not renumber, as the coordinator had asked. The coordinator held the slot provisional through review 6133 (call 5865),
   then granted one final merge as the last step of fix round 2 (call 5879): the fourth merge, at 47b4b5154f, with the
   renumber to 185 in its resolution. The limit-samples offset sat in no conflict hunk (both sides read 59), so it was
-  re-derived by hand, as at the third merge.
+  re-derived by hand, as at the third merge. Projects P2 landed while the round's guards ran, and the probe conflicted
+  again on the gate's route count alone, so a fifth merge (b9ec0ed384) came just before the push, under the same
+  ruling's "just before you push". Its count comments matched on both sides (430, 433) and sat in no hunk, so they were
+  re-derived by hand too (431, 434).
 - Fix round 2 ran as one implementer task for the canvas (F1, F2, F6), reviewed and approved with four minors. The
   controller took three (a wrapped comment, a note at the F2 test, and the slop line's mutant run) and wrote the text
   fixes (F3, F4) and the follow-ups (F5, F7).
