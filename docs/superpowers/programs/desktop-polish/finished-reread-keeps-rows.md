@@ -21,7 +21,7 @@ coordinator's go with changes (call 5878) amended it in `715fd467db`, before any
 - `settle` has a reread-failed arm. It says the rows the press drew, and hands the focus to Try again when Show more left
   holding it. It does not cut `shown` back, which matches the base.
 - Every reader keeps the closed runs through a failed reread: the rows, the fold heading's count, the Claims scope and the
-  head's Resume target. Case R1 pins the Resume target.
+  head's Resume target. Case RS1 (R1 in the plan) pins the Resume target.
 
 ## Parity with the base
 
@@ -54,7 +54,7 @@ keep" path.
 | K1 | `expected 'Could not load closed waves. Try agai...' to include undefined` (the new constant does not exist on the base) |
 | J1 | `the same Try again element: expected <button ...> to be <button ...>` |
 | I1 | `expected undefined to be 'failed'` |
-| R1 | `the sheet names run 200: expected 'Outside the panelRunsNo run is open.F...' to contain 'claims run 200 '` |
+| RS1 | `the sheet names run 200: expected 'Outside the panelRunsNo run is open.F...' to contain 'claims run 200 '` |
 | C2 (F8 evidence: a carry lost through a failed reread) | `after the failed Refresh: expected +0 to be 21` |
 
 The same run also had two failures in the existing block "the carry": F3 timed out and F8 failed as a result. That run hit a
@@ -110,7 +110,11 @@ reread, which is the design's stated rule: a failed page's own Try again would r
 - The closed fold's heading now keeps its count through a failed reread, with its unread-cursor mark (`+`) while Show more is
   hidden. The base read `Finished · 0`. Runs held past the drawn rows cannot be drawn while the mark stands, because Show more
   waits for a reread that lands, so the heading can count more runs than are shown.
-- The Claims scope and the head's Resume target keep the closed runs through a failed reread, where the base lost them.
+- The Claims scope and the head's Resume target keep the closed runs through a failed reread, where the base lost them. Resume
+  can therefore name an older run while the mark stands. For example, when a run that left the live frame has not been read yet,
+  Resume names the newest run read before it. The base had the same staleness while a reread was in flight; here it lasts until a
+  reread lands. The coordinator the sheet acts on still comes from the programme's row.
+- While the fold is closed, nothing says the list is stale: the alert is inside the fold body, as the base's alert was.
 - `settle`'s reread-failed arm is guarded by `isOpen`, so a closed fold keeps the base's cut-back branch. The `isOpen` half has
   no mutation proof. It matters only when the fold closes and the reread fails in the same commit, because a fold closed on its
   own settles its press first.

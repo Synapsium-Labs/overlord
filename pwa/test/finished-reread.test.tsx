@@ -85,7 +85,8 @@
 // waits, and no page is read from the superseded cursor. Press-by-press parity is the reads, the presses taken and Show more's busy
 // flag; a press that waited is settled by the reread-failed arm. With no run to keep, the failure is the failed line as before (Z1).
 // Each case below ran RED on the base (47b4b5154f): the read was `failed`, so no row was drawn and no `CLOSED_REREAD_FAILED` said
-// (Z1 GREEN there); the line of each red is in the task note. T1's reads were measured on the base by running its schedule there.
+// (Z1 GREEN there, and C1, which pins what the base already does: its proof is the mutation M4); the line of each red is in the
+// task note. T1's reads were measured on the base by running its schedule there.
 import { afterEach, describe, expect, it } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { Suspense, use, useState, type ReactNode } from 'react';
@@ -838,7 +839,7 @@ const FAIL_FORMS = [
 ];
 const retryEl = (): HTMLElement | null => document.querySelector<HTMLElement>('.prc-fold-body .prc-retry');
 const failedLines = (): HTMLElement[] => [...document.querySelectorAll<HTMLElement>('.prc-fold-body .prc-failed')];
-const rereadOf = (v: ProgrammeRunsView): string | undefined => (v.closed.kind === 'ok' ? (v.closed as { reread?: string }).reread : undefined);
+const rereadOf = (v: ProgrammeRunsView): string | undefined => (v.closed.kind === 'ok' ? v.closed.reread : undefined);
 const moreOf = (v: ProgrammeRunsView): string | undefined => (v.closed.kind === 'ok' ? v.closed.more : undefined);
 /** The first-page read among the calls just taken (a page read of the superseded chain can be out beside it). */
 const firstPageOf = (calls: readonly FindCall[]): FindCall => {
@@ -1017,7 +1018,7 @@ describe.each(TRIGGERS)('review 5978 F8: a failed first-page reread keeps what w
     expect(s.find.take().nextPage, 'a further Try again is one first-page read').toBe(false);
   });
 
-  it('R1: Resume\'s target is the newest closed run held, 200', async () => {
+  it('RS1: Resume\'s target is the newest closed run held, 200', async () => {
     const s = await startSixty(trigger);
     await s.reread();
     await answerFail(s.find.take());

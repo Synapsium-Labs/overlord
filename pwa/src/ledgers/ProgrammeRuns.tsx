@@ -42,8 +42,8 @@ type Cursor = { beforeAt: number; beforeId: number };
  *  scope, and the head's Resume target; only the panel's page reads and its press decisions count measured runs alone. A first
  *  page that answers the end drops them at once, since the read measured that they are gone. While the fold is closed no page is
  *  read, so a carry lasts until the fold opens and its pages are read, or a re-read's first page returns its runs or answers the
- *  end. A re-read of the first page that fails keeps all of it: the runs held, with the carry, are exposed as they were, marked
- *  `reread: 'failed'` until a re-read lands (desktop polish Task 6s). */
+ *  end. A re-read of the first page that fails, when this programme's held read exposes at least one run, keeps all of it: the
+ *  runs held, with the carry, are exposed as they were, marked `reread: 'failed'` until a re-read lands (desktop polish Task 6s). */
 export type ClosedRead =
   | { kind: 'loading' }
   | { kind: 'ok'; runs: readonly RunHit[]; next: Cursor | null; more: 'idle' | 'reading' | 'failed';
