@@ -1,7 +1,7 @@
 // The project tree's words (programme console C1; design 2026-12-15 §5.1): L1, pure. Every sentence the side panel's tree and
 // the project page say about a project, a programme and its sessions, decided once.
 import type { FleetSession, RunSummary } from '../../../shared/api';
-import { hibernatedSince } from '../fleet/hibernated';
+import { presenceOf } from '../fleet/presence';
 import { boundOpenRun } from '../fleet/runWords';
 import { PROJECTS_TEXT } from '../screens/settings/projectsWords';
 import type { TreeProgramme, TreeProject } from './projectTree';
@@ -44,11 +44,13 @@ export const sourcesLine = (g: TreeProject): string | null => (g.product === nul
 export const flagText = (n: number | null): string | null => (n === null || n === 0 ? null : `⚑${n}`);
 
 /** The coordinator line of a programme card (design §5.2): whether it has a live coordinator, a sleeping one, a stopped one,
- *  or none. */
+ *  or none. The server's word for the row (`presenceOf`), so a sleeper reads asleep, never stopped; one the server could not
+ *  measure says so. */
+const PRESENCE_WORD: Readonly<Record<ReturnType<typeof presenceOf>, string>> = {
+  alive: 'coordinator: alive', asleep: 'coordinator: asleep', dead: 'coordinator: stopped', unknown: 'coordinator: not measured',
+};
 export function coordinatorStateWord(lead: FleetSession | null): string {
-  if (lead === null) return 'coordinator: none';
-  if (hibernatedSince(lead) !== null) return 'coordinator: asleep';
-  return lead.bucket === 'dead' ? 'coordinator: stopped' : 'coordinator: alive';
+  return lead === null ? 'coordinator: none' : PRESENCE_WORD[presenceOf(lead)];
 }
 
 /** A programme card's progress line, from its row's wave counts: "3 of 7 waves done", or null with no wave yet. */

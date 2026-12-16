@@ -63,7 +63,7 @@ redirects to today's `/waiting` until then); the Machinery menu and the phone ba
 
 ## Deviations found
 
-- **D-9811.** The design says the side panel "becomes" the project tree. The repository cards carry doors the tree has no
+- **D-9811** — the side panel keeps the repository cards. The design says the side panel "becomes" the project tree. The repository cards carry doors the tree has no
   place for yet (a repository's pool, add a workspace, archive the released workspaces, the landing line, the Released and
   Archived folds), so they are kept behind a "By repository" switch in the panel's head, kept per device, and they are what a
   server without `GET /api/products` shows (absence permits). The tree is the default whenever the products read answers.

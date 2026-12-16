@@ -183,6 +183,9 @@ const CENSUS: readonly Row[] = [
   { source: 'presence-reader', file: 'pwa/src/screens/programmeLifecycleWords.ts', hits: 1, stances: ['consults'], via: 'pwa/src/fleet/presence.ts',
     why: 'the Hand over sheet\'s list (`handOverChoices`, D-9495) drops a session `presenceOf` reads `dead` and keeps a sleeper '
       + '(`asleep`): the door wakes no session, and a sleeping coordinator is still one to hand a programme to' },
+  { source: 'presence-reader', file: 'pwa/src/ledgers/treeWords.ts', hits: 1, stances: ['consults'], via: 'pwa/src/fleet/presence.ts',
+    why: 'a project page\'s programme card (programme console C1, `coordinatorStateWord`) words its coordinator by `presenceOf`: '
+      + 'a sleeper reads `asleep`, never stopped, and only the server\'s `dead` reads stopped' },
   { source: 'dead-compare', file: 'pwa/src/face/mood.ts', hits: 1, stances: ['consults'],
     why: 'the Overlord face\'s mood (`cryDeath`): the face cries for a dead row only when `hibernatedAt` is null (and no operator stop), '
       + 'because a sleep is one the operator chose, so a hibernated session never makes the face cry (the face plan, Task 5)' },

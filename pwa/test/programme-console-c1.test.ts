@@ -210,8 +210,9 @@ describe('the portfolio bar', () => {
 describe('the words', () => {
   it("says the coordinator's state and the programme's progress", () => {
     expect(coordinatorStateWord(null)).toBe('coordinator: none');
-    expect(coordinatorStateWord(fleetSession({ bucket: 'dead' }))).toBe('coordinator: stopped');
-    expect(coordinatorStateWord(fleetSession())).toBe('coordinator: alive');
+    expect(coordinatorStateWord(fleetSession({ presence: 'dead' }))).toBe('coordinator: stopped');
+    expect(coordinatorStateWord(fleetSession({ presence: 'asleep' }))).toBe('coordinator: asleep');
+    expect(coordinatorStateWord(fleetSession({ presence: 'alive' }))).toBe('coordinator: alive');
     expect(progressLine({ done: 3, working: 1, waiting: 0, queued: 3, failed: 0 })).toBe('3 of 7 waves done');
     expect(progressLine({ done: 0, working: 0, waiting: 0, queued: 0, failed: 0 })).toBeNull();
   });
