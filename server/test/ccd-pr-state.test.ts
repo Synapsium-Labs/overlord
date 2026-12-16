@@ -369,7 +369,7 @@ describe('the project sweep fetches the rollup it reads, not the ninety-nine it 
   });
 
   // "AFTER THE STAMP, NEVER BEFORE" is the one invariant in the rollup block
-  // that had no red behind it: hoisting the whole `if [[ $mode == --project ]]`
+  // that had no red behind it: hoisting the whole rollup `if` (`--project`, or an open `--session` row)
   // block above `answeredAt=$(date +%s%3N)` is legal bash, reads like tidying
   // two network calls together, and left every suite green (measured).
   //
@@ -598,6 +598,33 @@ describe('the per-session form reads its checks in a second, narrow call', () =>
       expect(h.reg(ID, 'prphase')).toBe('open');
       expect(h.reg(ID, 'prnumber')).toBe('42');
     });
+
+  // An answer at exit 0 that does not cover the open PR is no measurement: "No checks configured" there would be a claim.
+  it.each([
+    ['a body that is not a JSON list', `printf 'gh: could not determine base repository'`],
+    ['no entry for the open PR (it merged between the two reads)', `printf '[]'`],
+  ])('a checks read with %s is unmeasured, never no checks', (_how, arm) => {
+    const { tip } = workspaceWithCommit('demo', 'quiet-basin');
+    h.ghRows([openRow({ headRefOid: tip })]);
+    expect(state(twoAnswerGh(arm)))
+      .toMatchObject({ phase: 'open', number: 42, reason: null, checks: 'unmeasured', checkNames: null });
+  });
+
+  it('--project: an open PR the checks answer does not cover is unmeasured, a covered one is measured', () => {
+    const { tip } = workspaceWithCommit('demo', 'quiet-basin');
+    h.sh(`${WS_ADD} CCD_WS_SLUG=still-pond cmd_ws_add demo`);
+    const other = path.join(h.home, 'worktrees', 'demo', 'still-pond');
+    fs.writeFileSync(path.join(other, 'g.txt'), 'work\n');
+    h.git(other, 'add', 'g.txt');
+    h.git(other, 'commit', '-m', 'the other work');
+    h.ghRows([openRow({ headRefOid: tip }),
+      openRow({ number: 43, headRefName: 'ws/still-pond', headRefOid: h.git(other, 'rev-parse', 'HEAD') })]);
+    const lines = parsePrLines(h.sh(`${twoAnswerGh(`printf '%s' '[{"number":43,"statusCheckRollup":[]}]'`)} `
+      + 'cmd_pr_state --project demo'));
+    const by = (n: number) => phaseFor(lines.find((l) => phaseFor(l as never).number === n) as never);
+    expect(by(42)).toMatchObject({ phase: 'open', checks: 'unmeasured' });
+    expect(by(43)).toMatchObject({ phase: 'open', checks: null });
+  });
 
   it('makes no checks call when the branch has no open PR, and claims no unmeasured checks', () => {
     const { tip } = workspaceWithCommit('demo', 'quiet-basin');

@@ -6526,6 +6526,7 @@ if mode == 'state':
     # must lose the RANKING, never the update: this guard may only remove races.
     checked_at = int(answered_at) if answered_at != '' else int(time.time() * 1000)
     raw_rows = rows_in()
+    unread = {r.get('number') for r in raw_rows or [] if isinstance(r, dict) and r.pop('checksUnread', None) is True}
     if raw_rows is None:
         # THE ID-LESS SHAPE, on purpose: the body is one gh call's answer for the
         # whole repository, so it is unreadable for every session of it at once —
@@ -7052,7 +7053,8 @@ if mode == 'state':
         # answered — both merely lack the key — and it renders the second as the
         # first: "No checks configured", under a fresh timestamp, on a PR whose
         # build may be red.
-        **({'checksUnmeasured': True} if os.environ.get('PR_CHECKS_UNMEASURED') == '1' else {}),
+        **({'checksUnmeasured': True} if os.environ.get('PR_CHECKS_UNMEASURED') == '1'
+           or (chosen is not None and chosen.get('number') in unread) else {}),
         # Only on a project with ccd's own local origin (additive; absent everywhere else): `phaseFor` reads `landed`.
         **({'localOrigin': {'landed': landed}} if LOCAL_ORIGIN else {}),
     }) + '\n')
@@ -7099,33 +7101,29 @@ elif mode == 'rollups':
             raw = f.read().strip()
     except OSError:
         raw = ''
+    try:
+        v = json.loads(raw)
+    except Exception:
+        v = None
+    # Not a list (gh's own sentence at exit 0, an empty body) is no answer: exit 1, the caller declares it unmeasured.
+    if not isinstance(v, list):
+        sys.exit(1)
     by_number = {}
-    if raw:
-        try:
-            v = json.loads(raw)
-        except Exception:
-            v = None
-        if isinstance(v, list):
-            for r in v:
-                # `isinstance(n, int)` and not a truthiness test: PR numbers are
-                # ints from GitHub, and an unhashable `number` (a list, an
-                # object) would raise on the lookup below and take the whole
-                # sweep down. `bool` is an int in python and cannot appear here,
-                # so the narrow check is also the safe one.
-                if isinstance(r, dict) and isinstance(r.get('number'), int):
-                    by_number[r['number']] = r.get(ROLLUP)
+    for r in v:
+        # `isinstance(n, int)`, not truthiness: an unhashable `number` would raise on the lookup and take the sweep down.
+        if isinstance(r, dict) and isinstance(r.get('number'), int):
+            by_number[r['number']] = r.get(ROLLUP)
     for r in rows:
         if not isinstance(r, dict):
             continue
         n = r.get('number')
-        # WRITTEN ONLY WHERE THE SECOND CALL ANSWERED. A row the rollup window
-        # did not cover keeps NO `statusCheckRollup` key, which `checksFor`
-        # reads as `checks: null` (`Array.isArray(undefined)` is false) — the
-        # same answer it gives for a PR GitHub says has no checks. Writing an
-        # explicit null instead would say the same thing in more bytes; writing
-        # `[]` would say "this PR has no checks", which is a claim.
+        # WRITTEN ONLY WHERE THE SECOND CALL ANSWERED; `[]` would claim "no checks". A merged or closed row keeps no key
+        # (`checks: null`, never rendered). An OPEN row the answer lacks merged between the two reads or is past the
+        # open window: it is marked, and `state` pops the mark into `checksUnmeasured` when that row is the bound one.
         if isinstance(n, int) and n in by_number:
             r[ROLLUP] = by_number[n]
+        elif r.get('state') == 'OPEN':
+            r['checksUnread'] = True
     sys.stdout.write(json.dumps(rows) + '\n')
 
 elif mode == 'pick':
@@ -12749,9 +12747,9 @@ cmd_pr_state() {   # ccd pr-state --session <id> | ccd pr-state --project <proje
   # NOTHING HERE MAY COST THE ROWS. Both `_gh_pr_checks` and the join can fail
   # and each failure leaves `$rows` exactly as it arrived: the first because a
   # failed call assigns nothing (the `||` sets the empty string), the second
-  # because `rows` is only replaced on the join's own exit 0. A missing rollup
-  # is `checks: null` at the far end and nothing else — never a phase, never a
-  # reason, never the id-less object that would back the whole project off.
+  # because `rows` is only replaced on the join's own exit 0. A failed read is
+  # `checks: unmeasured` at the far end and nothing else — never a phase, never
+  # a reason, never the id-less object that would back the whole project off.
   local rollups="" joined="" jrc=0
   # `local -x`: dynamically scoped AND exported, so `_pr_py state` — a python3
   # CHILD, several frames down inside `_pr_state_one` — reads it from the
@@ -12761,10 +12759,8 @@ cmd_pr_state() {   # ccd pr-state --session <id> | ccd pr-state --project <proje
   local -x PR_CHECKS_UNMEASURED=0
   if [[ $mode == --project || ( -n "$head" && "$rows" == *'"OPEN"'* ) ]]; then
     rollups=$(_gh_pr_checks "$repo" "$head") || rollups=""
-    # THE CALL DID NOT ANSWER. Not "this repo has no checks" — a timeout
-    # (`_gh_pr_checks`'s bound), a 5xx, an unparseable body. Say so, because the
-    # rows below will carry no rollup key and their bare absence is the same
-    # shape a genuinely check-less PR wears.
+    # THE CALL DID NOT ANSWER (a timeout, a 5xx), which is not "this repo has no checks". Say so: the rows
+    # below carry no rollup key, the same shape a genuinely check-less PR wears.
     [[ -n "$rollups" ]] || PR_CHECKS_UNMEASURED=1
     if [[ -n "$rollups" ]]; then
       # `jrc` on its own line, and the declaration above initialises all three:
@@ -12776,7 +12772,7 @@ cmd_pr_state() {   # ccd pr-state --session <id> | ccd pr-state --project <proje
       if (( jrc == 0 )) && [[ -n "$joined" ]]; then
         rows="$joined"
       else
-        # The call ANSWERED and the pass that attaches its answer is what broke.
+        # The call ANSWERED, but not with a list, or the pass that attaches it broke.
         # Same consequence for the reader as a failed call — no rollup key on any
         # row — so it earns the same declaration. The rows themselves are kept
         # untouched, which is the isolation this split exists for.

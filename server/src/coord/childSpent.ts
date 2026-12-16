@@ -222,7 +222,7 @@ const LIVE_PHASE: Readonly<Record<PrPhase, 'spent' | 'unspent' | 'unmeasured'>> 
  * alone, and is REQUIRED here anyway so no caller can reach rung 3 without it.
  *
  * COST, measured rather than assumed: steps 1–2 are file reads; step 3, absent
- * a pre-read `line`, is one gh call on the fleet box, bounded by `pr-state`'s
+ * a pre-read `line`, is one `pr-state --session` read on the fleet box (up to two gh calls plus train reads), bounded by `pr-state`'s
  * 25 s remote budget, and it runs only for a CHILD with no PR on record —
  * never for a workspace with no marker (`childBindGate` returns before
  * calling this). A caller already holding this session's own measured
@@ -267,7 +267,7 @@ export async function childSpent(
  * `childSpentLiveFrom` directly, at the cost of one fewer `pr-state` call
  * inside the same mutex section.
  *
- * COST: one gh call on the fleet box, bounded by `pr-state`'s 25 s remote
+ * COST: one `pr-state --session` read on the fleet box (up to two gh calls plus train reads), bounded by `pr-state`'s 25 s remote
  * budget — for the close, inside whatever lock the close holds.
  */
 export async function childSpentLive(
