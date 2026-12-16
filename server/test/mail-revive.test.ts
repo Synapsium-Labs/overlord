@@ -273,7 +273,7 @@ describe('reviveParkedDeliveries: the server\'s own notices stay parked (the rea
       queued(queueSystemMail(s, run, { fromId: 'operator', toId: COORD, runId, kind: 'status', subject, body: 'b' }));
     const notices = [
       queued(queueStallNotice(s, run, { detail: BRIEF_NOTICE_DETAIL, at: NOW, toId: COORD, kind: 'status',
-        subject: briefNotTakenSubject(WORKER, runId, 'held by the draft gate'), body: 'b' })),
+        subject: briefNotTakenSubject(WORKER, runId, 'held by the draft gate'), body: 'b', recipient: 'claimedBy' })),
       operatorMail(DISPATCH_ABANDON_SUBJECT),
       operatorMail(mergedSubject(42)),
       operatorMail(dequeuedSubject(42, null)),

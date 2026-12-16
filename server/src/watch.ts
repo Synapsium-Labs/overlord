@@ -3869,7 +3869,7 @@ export class FleetWatcher {
       const coordinator = c.id;
       const told = coordinator !== null && coordinator !== b.toId
         ? queueStallNotice(store, { id: b.runId, program: b.program, wave: b.wave, waveOf: b.waveOf }, {
-          detail: BRIEF_NOTICE_DETAIL, at: now, toId: coordinator, kind: 'status', subject,
+          detail: BRIEF_NOTICE_DETAIL, at: now, toId: coordinator, kind: 'status', subject, recipient: 'claimedBy',
           body: briefNotTakenBody(b.toId, b.runId, reason, b.state === 'rejected') }).queued
         : store.recordStallObservation(b.runId, BRIEF_NOTICE_DETAIL, now).recorded;
       if (!told) continue;
@@ -7981,13 +7981,13 @@ export class FleetWatcher {
     const facts = stallFacts(input);
     if (n.to === 'worker') {
       const text = stallCheckMail(input, facts, now);
-      queueStallNotice(store, primary, { detail, at: now, toId: worker, kind: 'status', subject: text.subject, body: text.body });
+      queueStallNotice(store, primary, { detail, at: now, toId: worker, kind: 'status', subject: text.subject, body: text.body, recipient: 'sessionId' });
       return;
     }
     if (n.to === 'coordinator') {
       if (n.arm !== 'quiet') {
         const report = n.arm === 'asleep' ? stallAsleepReportMail(input, facts, n, now) : stallW2ReportMail(input, facts, n, now);
-        queueStallNotice(store, primary, { detail, at: now, toId: n.coordinatorId, kind: 'status', subject: report.subject, body: report.body });
+        queueStallNotice(store, primary, { detail, at: now, toId: n.coordinatorId, kind: 'status', subject: report.subject, body: report.body, recipient: 'claimedBy' });
         return;
       }
       // r2's body cites r1: `stallCitedCheck` (L1, M7a) picks its earliest LIVE row when one exists, else its
@@ -8007,7 +8007,7 @@ export class FleetWatcher {
       const r1Delivery = r1Mail === null || r1Row === null ? null
         : { queuedAt: r1Mail.at, deliveredAt: r1Row.deliveredAt, ackedAt: r1Row.ackedAt };
       const text = stallReportMail(input, facts, r1, r1Delivery, now);
-      queueStallNotice(store, primary, { detail, at: now, toId: n.coordinatorId, kind: 'status', subject: text.subject, body: text.body });
+      queueStallNotice(store, primary, { detail, at: now, toId: n.coordinatorId, kind: 'status', subject: text.subject, body: text.body, recipient: 'claimedBy' });
       return;
     }
     const obs = store.recordStallObservation(primary.id, detail, now);
@@ -8055,12 +8055,12 @@ export class FleetWatcher {
     const detail = stallDetail('live', v.arm, v.rung, v.key);
     if (v.to === 'worker') {
       const text = stallSessionMail(si, v, now);
-      queueStallNotice(store, run, { detail, at: now, toId: id, kind: 'status', subject: text.subject, body: text.body });
+      queueStallNotice(store, run, { detail, at: now, toId: id, kind: 'status', subject: text.subject, body: text.body, recipient: 'sessionId' });
       return;
     }
     if (v.to === 'coordinator') {
       const text = stallSessionMail(si, v, now);
-      queueStallNotice(store, run, { detail, at: now, toId: v.coordinatorId, kind: 'status', subject: text.subject, body: text.body });
+      queueStallNotice(store, run, { detail, at: now, toId: v.coordinatorId, kind: 'status', subject: text.subject, body: text.body, recipient: 'claimedBy' });
       return;
     }
     const route = stallPushRoute(v, id, run === null ? null : run.id);
@@ -10211,6 +10211,10 @@ export class FleetWatcher {
             ...(ask.cause !== undefined ? { cause: ask.cause } : {}), ...(failing !== null && ask.word === 'red' ? { failing } : {}) }),
         });
         if (!q.queued && q.why === 'run-gone') gone = true;
+        // The coordinator was replaced between the read above and this write: nothing was mailed. Held, as a missing
+        // recipient is: nothing latched, the fast cadence, and the next pass reads the run again (the fold's unmailed rows
+        // are already written, so it mails the same edge once to the fresh coordinator).
+        if (!q.queued && q.why === 'recipient-changed') held = true;
       }
     }
     if (held) return true;

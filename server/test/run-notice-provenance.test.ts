@@ -12,10 +12,11 @@ import { mergingAtDetail, checksRowDetail } from '../../shared/landing.js';
 import { TURN_REPORT_LANE } from '../../shared/lane-arm.js';
 import { SHAPE_ONLY_MASKER } from '../src/accounts/mask.js';
 import { openCoordDb } from '../src/coord/db.js';
-import { queueLandingNotice, queueStallNotice } from '../src/coord/rundefsTx.js';
+import { queueLandingNotice, queueStallNotice, queueSystemMail } from '../src/coord/rundefsTx.js';
 import { stallDetail, type TurnMarkRead } from '../src/coord/stall.js';
 import { CoordStore, type ObservedRunExpect } from '../src/coord/store.js';
 import { turnReportAct } from '../src/coord/turnReportTx.js';
+import { applyCue, countsOf, cueMails, cueObservations, evidenceRows, landingMerging, landingNoRunEntry, landingStore } from './runNoticeFixture.js';
 import { mkTmp, removeTmpFixtures } from './tmpHelpers.js';
 
 afterEach(removeTmpFixtures);
@@ -97,7 +98,7 @@ describe('run notice provenance: what the three run-notice writers write today (
     const run = workingRun(s);
     const row = runRow(s, run);
     const detail = stallDetail('live', 'coord-ball', 1, 7);
-    const n = { detail, at: 5_000, toId: WORKER, kind: 'status' as const, subject: 'stall-check: worker-a quiet', body: 'are you still there?' };
+    const n = { detail, at: 5_000, toId: WORKER, kind: 'status' as const, subject: 'stall-check: worker-a quiet', body: 'are you still there?', recipient: 'sessionId' as const };
     const first = queueStallNotice(s, row, n);
     expect(first.queued).toBe(true);
     if (!first.queued) return;
@@ -312,5 +313,144 @@ describe("the observation writer's recipient check", () => {
     // The three-argument form is today's.
     expect(s.insertStallObservation(runId, detailOf(3), 2_003).recorded).toBe(true);
     expect(rowsOf(s, runId)).toBe(2);
+  });
+});
+
+describe('a new stall or landing notice binds its evidence in its own transaction', () => {
+  const stallN = (toId: string, recipient: 'claimedBy' | 'sessionId', over: { detail?: string; subject?: string } = {}) => ({
+    detail: over.detail ?? stallDetail('live', 'coord-ball', 1, 7), at: 5_000, toId, kind: 'status' as const,
+    subject: over.subject ?? 'stall notice', body: 'a stall notice body', recipient,
+  });
+  /** The ids a notice wrote are pairwise different, and the one evidence row binds exactly them. */
+  const expectBound = (s: CoordStore, q: { mailId: number; deliveryId: number; eventId: number | null }, runId: number, notice: string): void => {
+    expect(q.eventId).not.toBeNull();
+    expectIdsApart(q.eventId!, q.mailId, q.deliveryId);
+    expect(evidenceRows(s)).toEqual([{ mailId: q.mailId, runId, program: 'prog-a', eventId: q.eventId, notice }]);
+  };
+
+  it('a worker stall notice (recipient sessionId) writes one evidence row: the new mail, the run, its programme, the observation and the word stall', () => {
+    const s = store(); filler(s);
+    const run = workingRun(s);
+    const q = queueStallNotice(s, runRow(s, run), stallN(WORKER, 'sessionId'));
+    expect(q.queued).toBe(true);
+    if (!q.queued) return;
+    expectBound(s, q, run, 'stall');
+    expect(noticeMail(s).map((m) => m.id)).toEqual([q.mailId]);
+  });
+
+  it('a coordinator report (recipient claimedBy) writes one evidence row with the word stall', () => {
+    const s = store(); filler(s);
+    const run = workingRun(s);
+    const q = queueStallNotice(s, runRow(s, run), stallN(COORD, 'claimedBy', { detail: stallDetail('live', 'quiet', 2, 7), subject: 'stall report' }));
+    expect(q.queued).toBe(true);
+    if (!q.queued) return;
+    expectBound(s, q, run, 'stall');
+  });
+
+  it('a checks notice writes one evidence row with the word landing', () => {
+    const s = store(); filler(s);
+    const { runId, e } = mergingRun(s);
+    const q = queueLandingNotice(s, runRow(s, runId), { detail: checksRowDetail(e, 0, 'green', 'a'.repeat(12)), at: 6_000, episode: e, toId: COORD, subject: 'checks:#42:green', body: 'green' });
+    expect(q.queued).toBe(true);
+    if (!q.queued) return;
+    expectBound(s, q, runId, 'landing');
+  });
+
+  it('the next-to-land cue of a run episode writes one evidence row with the word landing', () => {
+    const s = landingStore();
+    const runId = landingMerging(s);
+    expect(applyCue(s)).toMatchObject({ kind: 'queued' });
+    const [mail] = cueMails(s);
+    const [obs] = cueObservations(s);
+    expect(evidenceRows(s)).toEqual([{ mailId: mail!.id, runId, program: 'prog-a', eventId: obs!.id, notice: 'landing' }]);
+    expect(applyCue(s)).toMatchObject({ kind: 'duplicate' });
+    expect(evidenceRows(s)).toHaveLength(1);
+  });
+
+  it.each([
+    ['a worker stall notice', 'sessionId' as const, WORKER, 'worker-b'],
+    ['a coordinator report', 'claimedBy' as const, COORD, 'coord-b'],
+  ])('%s to a recipient that changed after the caller read it writes nothing and answers recipient-changed; the fresh recipient is sent once', (_name, column, toId, fresh) => {
+    const s = store(); filler(s);
+    const run = workingRun(s);
+    const row = runRow(s, run);
+    s.db.prepare(`UPDATE runs SET ${column} = ? WHERE id = ?`).run(fresh, run);
+    const before = countsOf(s);
+    expect(queueStallNotice(s, row, stallN(toId, column))).toEqual({ queued: false, why: 'recipient-changed' });
+    expect(countsOf(s)).toEqual(before);
+    const q = queueStallNotice(s, row, stallN(fresh, column));
+    expect(q.queued).toBe(true);
+    if (!q.queued) return;
+    expectBound(s, q, run, 'stall');
+    expect(noticeMail(s).map((m) => m.toId)).toEqual([fresh]);
+  });
+
+  it('a checks notice to a claimant that changed answers recipient-changed and writes nothing; the fresh claimant is sent once', () => {
+    const s = store(); filler(s);
+    const { runId, e } = mergingRun(s);
+    const row = runRow(s, runId);
+    const n = (toId: string) => ({ detail: checksRowDetail(e, 0, 'green', 'a'.repeat(12)), at: 6_000, episode: e, toId, subject: 'checks:#42:green', body: 'green' });
+    s.db.prepare('UPDATE runs SET claimedBy = ? WHERE id = ?').run('coord-b', runId);
+    const before = countsOf(s);
+    expect(queueLandingNotice(s, row, n(COORD))).toEqual({ queued: false, why: 'recipient-changed' });
+    expect(countsOf(s)).toEqual(before);
+    const q = queueLandingNotice(s, row, n('coord-b'));
+    expect(q.queued).toBe(true);
+    if (!q.queued) return;
+    expectBound(s, q, runId, 'landing');
+  });
+
+  it('a duplicate writes no second mail and no evidence, and an older mail written by hand keeps none', () => {
+    const s = store(); filler(s);
+    const run = workingRun(s);
+    const older = s.insertMail({ fromId: 'operator', fromUuid: 'operator', toId: WORKER, runId: run, kind: 'status', subject: 'older notice', body: 'b', artifacts: [] });
+    const row = runRow(s, run);
+    const n = stallN(WORKER, 'sessionId');
+    const first = queueStallNotice(s, row, n);
+    expect(first.queued).toBe(true);
+    if (!first.queued) return;
+    const after = countsOf(s);
+    expect(queueStallNotice(s, row, n)).toEqual({ queued: false, why: 'duplicate' });
+    expect(countsOf(s)).toEqual(after);
+    expect(evidenceRows(s).map((r) => r.mailId)).toEqual([first.mailId]);
+    expect(evidenceRows(s).map((r) => r.mailId)).not.toContain(older.id);
+  });
+
+  it('a duplicate checks notice writes no second mail and no evidence', () => {
+    const s = store(); filler(s);
+    const { runId, e } = mergingRun(s);
+    const row = runRow(s, runId);
+    const n = { detail: checksRowDetail(e, 0, 'green', 'a'.repeat(12)), at: 6_000, episode: e, toId: COORD, subject: 'checks:#42:green', body: 'green' };
+    const first = queueLandingNotice(s, row, n);
+    expect(first.queued).toBe(true);
+    const after = countsOf(s);
+    expect(queueLandingNotice(s, row, n)).toEqual({ queued: false, why: 'duplicate' });
+    expect(countsOf(s)).toEqual(after);
+  });
+
+  it('a run-less stall notice and the cue of a no-run entry write mail and no evidence', () => {
+    const s = store(); filler(s);
+    const q = queueStallNotice(s, null, stallN(COORD, 'claimedBy', { subject: 'run-less notice' }));
+    expect(q).toMatchObject({ queued: true, eventId: null });
+    expect(evidenceRows(s)).toEqual([]);
+    const l = landingStore();
+    landingNoRunEntry(l);
+    expect(applyCue(l)).toMatchObject({ kind: 'queued' });
+    expect(cueMails(l)).toHaveLength(1);
+    expect(cueMails(l)[0]).toMatchObject({ toId: 'creator-a', runId: null });
+    expect(evidenceRows(l)).toEqual([]);
+  });
+
+  it('shadow rows, push-only rungs, the brief retry row, the checks lane\'s unmailed rows and ordinary session mail write no evidence', () => {
+    const s = store(); filler(s);
+    const run = workingRun(s);
+    expect(s.recordStallObservation(run, stallDetail('shadow', 'quiet', 1, 9), 7_000).recorded).toBe(true);
+    expect(s.recordStallObservation(run, stallDetail('live', 'quiet', 3, 9), 7_001).recorded).toBe(true);
+    expect(s.recordStallObservation(run, 'brief-retry', 7_002).recorded).toBe(true);
+    const { runId, e } = mergingRun(s);
+    expect(s.recordObservation(runId, checksRowDetail(e, 0, 'open'), 7_100, { kind: 'episode', episode: e }).recorded).toBe(true);
+    const q = queueSystemMail(s, { program: 'prog-a', wave: 1, waveOf: 1 },{ fromId: 'operator', toId: COORD, runId: run, kind: 'status', subject: 'ordinary', body: 'b' });
+    expect(q.queued).toBe(true);
+    expect(evidenceRows(s)).toEqual([]);
   });
 });

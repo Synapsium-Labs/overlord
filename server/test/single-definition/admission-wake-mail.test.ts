@@ -86,7 +86,7 @@ describe('admission_wake_mail: the method has one caller, the notice helper', ()
   });
 });
 
-const HELPER_CALLERS = ['server/src/coord/admissionWakeTx.ts'];
+const HELPER_CALLERS = ['server/src/coord/admissionWakeTx.ts', 'server/src/coord/rundefsTx.ts'];
 
 /** The source files that CALL `bindRunNoticeMailTx(`, comment lines blanked as above. The helper's own definition
  *  (`function bindRunNoticeMailTx(`) is not a call, so `rundefsTx.ts` is named only once a producer there calls it. */
@@ -110,8 +110,9 @@ describe('admission_wake_mail: the notice helper is called by the producers\' tr
     // A caller added to the tree is what the census below would refuse: the same function over the tree plus that file.
     const tree = ALL.filter((f) => !rel(f).startsWith('pwa/'));
     expect(helperCallersOf([...tree, calls]).length).toBe(helperCallersOf(tree).length + 1);
-    // The helper's own file is not listed for its definition.
-    expect(helperCallersOf([path.join(ccrcRoot, CALLER)])).toEqual([]);
+    // The helper's own file is listed for its producers' CALLS (the stall and landing notices), not for its definition: `quiet.ts`
+    // above pins that a definition alone is not a call.
+    expect(helperCallersOf([path.join(ccrcRoot, CALLER)])).toEqual([CALLER]);
   });
 
   it('the source files under server/src, agent/src and shared that call it are exactly the producers\' transactions', () => {

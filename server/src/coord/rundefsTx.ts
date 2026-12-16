@@ -185,8 +185,10 @@ export type StallNoticeQueued =
  * the `run_events` observation row that dedupes the rung
  * (`insertStallObservation`), then the mail from `operator`
  * (`insertSystemMailTx`). If the mail write throws, the row rolls back with it,
- * so a failed send never burns its rung. If the row is a duplicate or the run
- * is gone (absent or no longer active, D-3584), no mail is written.
+ * so a failed send never burns its rung. If the row is a duplicate, the run
+ * is gone (absent or no longer active, D-3584) or its recipient changed since the
+ * caller read it (`n.recipient`), no mail is written. The new mail's evidence row
+ * (`bindRunNoticeMailTx`, the word `stall`) is written in the same transaction.
  *
  * NOT `queueSystemMail`'s dedupe. That one sees only OUTSTANDING mail, so an
  * acked stall-check would not stop a second one, and a restart would re-send
@@ -208,14 +210,22 @@ export type StallNoticeQueued =
 export function queueStallNotice(
   coord: WatcherCoordPort,
   run: Pick<RunRow, 'id' | 'program' | 'wave' | 'waveOf'> | null,
-  n: { detail: string; at: number; toId: string; kind: MailKind; subject: string; body: string },
+  n: {
+    detail: string; at: number; toId: string; kind: MailKind; subject: string; body: string;
+    /** WHICH column of the run `toId` was read from (run notice provenance): `sessionId` for a notice to the run's worker,
+     *  `claimedBy` for one to its coordinator. The observation row is written only while the run still names `toId` there
+     *  (and still has `run.program`): a recipient that changed after the caller read it answers `recipient-changed` and
+     *  writes nothing. The run-less arm ignores it. */
+    recipient: 'claimedBy' | 'sessionId';
+  },
 ): StallNoticeQueued {
   if (run === null) return queueRunlessNotice(coord, n);
   return tx(coord.db, (): StallNoticeQueued => {
-    const seen = coord.insertStallObservation(run.id, n.detail, n.at);
+    const seen = coord.insertStallObservation(run.id, n.detail, n.at, { column: n.recipient, id: n.toId, program: run.program });
     if (!seen.recorded) return { queued: false, why: seen.why };
     const q = insertSystemMailTx(coord, run, { fromId: 'operator', toId: n.toId, runId: run.id,
       kind: n.kind, subject: n.subject, body: n.body });
+    bindRunNoticeMailTx(coord, 'stall', q.mailId, run, seen.eventId);
     return { queued: true, mailId: q.mailId, deliveryId: q.deliveryId, eventId: seen.eventId };
   });
 }
@@ -256,7 +266,9 @@ export type LandingNoticeQueued = StallNoticeQueued;
  * The checks lane's mailed row (PR landing in ccrc, stage 1; spec §3.5): the episode's observation row and its mail in
  * ONE transaction, in `queueStallNotice`'s shape: the row first (`insertObservation` under the `episode` predicate, so a
  * run that left `merging` or re-entered it as a new episode writes neither), then `insertSystemMailTx` from `operator`.
- * A `duplicate` or `run-gone` answer writes no mail, and a throw after the row rolls both back.
+ * A `duplicate`, `run-gone` or `recipient-changed` answer writes no mail, and a throw after the row (the mail, the delivery's
+ * envelope stamp or the notice's evidence row, `bindRunNoticeMailTx`) rolls all of them back. The row is written only while the
+ * run's claimant is still `n.toId` (the caller read it there) and its programme is still `run.program`.
  *
  * The `(runId, detail)` dedupe alone does not make a generation's `stuck` or its edge once-only, because a `stuck`
  * row's detail carries its reading and two edge rows of one generation differ by word. So, INSIDE the transaction, a
@@ -287,9 +299,12 @@ export function queueLandingNoticeTx(
       : own.some((r) => r.row.what === 'green' || r.row.what === 'red');
     if (held) return { queued: false, why: 'duplicate' };
   }
-  const seen = coord.insertObservation(run.id, n.detail, n.at, { kind: 'episode', episode: n.episode });
+  // The notice goes to the run's claimant (`toId`): the row is written only while the run still has that claimant and programme.
+  const seen = coord.insertObservation(run.id, n.detail, n.at,
+    { kind: 'episode', episode: n.episode, expect: { column: 'claimedBy', id: n.toId, program: run.program } });
   if (!seen.recorded) return { queued: false, why: seen.why };
   const q = insertSystemMailTx(coord, run, { fromId: 'operator', toId: n.toId, runId: run.id,
     kind: 'status', subject: n.subject, body: n.body });
+  bindRunNoticeMailTx(coord, 'landing', q.mailId, run, seen.eventId);
   return { queued: true, mailId: q.mailId, deliveryId: q.deliveryId, eventId: seen.eventId };
 }
