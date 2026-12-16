@@ -5,7 +5,8 @@ import path from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import { openCoordDb } from '../src/coord/db.js';
 import {
-  assignProgramme, createProduct, inferProductInTx, listProducts, mergeProducts, renameProduct, setRepository,
+  assignProgramme, createProduct, inferProductInTx, listProducts, mergeProducts, productOfProgramme as productIdOfProgramme,
+  productPoolSources, renameProduct, setRepository, setSources, trackerRepositoryOf,
 } from '../src/coord/productsStore.js';
 import { mintInTx } from '../src/coord/programmeLifecycleStore.js';
 import { tx } from '../src/coord/tx.js';
@@ -167,5 +168,57 @@ describe('the products store (Projects P1)', () => {
     expect(b.counts).toEqual({ repositories: 1, programmes: 2, liveProgrammes: 1, openRuns: 1 });
     expect(list.products[0]!.counts).toEqual({ repositories: 0, programmes: 0, liveProgrammes: 0, openRuns: 0 });
     expect(list.unassigned.map((p) => p.slug)).toEqual(['programme-c']);
+  });
+});
+
+describe('a project\'s pool and tracker sources (Projects P2)', () => {
+  it('sets each side to one of its repositories or none; an absent side is unchanged; a non-member is refused and writes nothing', () => {
+    const db = fresh();
+    const a = created(db, 'product-a', ['repo-a', 'repo-b']);
+    let r = setSources(db, a, { poolOf: 'repo-b' });
+    expect(r.ok && [r.product.poolOf, r.product.trackerOf]).toEqual(['repo-b', null]);
+    r = setSources(db, a, { trackerOf: 'repo-a' });
+    expect(r.ok && [r.product.poolOf, r.product.trackerOf]).toEqual(['repo-b', 'repo-a']);
+    expect(setSources(db, a, { poolOf: 'repo-a', trackerOf: 'repo-c' })).toEqual({ ok: false, refusal: 'repository-not-in-product' });
+    expect(listProducts(db).products[0]!.poolOf, 'the refused write left the pool as it was').toBe('repo-b');
+    r = setSources(db, a, { poolOf: null });
+    expect(r.ok && [r.product.poolOf, r.product.trackerOf]).toEqual([null, 'repo-a']);
+    expect(setSources(db, 999, { poolOf: null })).toEqual({ ok: false, refusal: 'unknown-product' });
+  });
+
+  it('a repository that leaves the project stops being its source', () => {
+    const db = fresh();
+    const a = created(db, 'product-a', ['repo-a', 'repo-b']);
+    setSources(db, a, { poolOf: 'repo-a', trackerOf: 'repo-a' });
+    const r = setRepository(db, a, 'repo-a', false);
+    expect(r.ok && [r.product.poolOf, r.product.trackerOf]).toEqual([null, null]);
+    setSources(db, a, { poolOf: 'repo-b', trackerOf: 'repo-b' });
+    const kept = setRepository(db, a, 'repo-c', false);
+    expect(kept.ok && [kept.product.poolOf, kept.product.trackerOf], 'another repository leaving changes nothing').toEqual(['repo-b', 'repo-b']);
+  });
+
+  it('the pool sync\'s read: every project by id with its source and repositories', () => {
+    const db = fresh();
+    const a = created(db, 'product-a', ['repo-b', 'repo-a']);
+    const b = created(db, 'product-b');
+    setSources(db, a, { poolOf: 'repo-a' });
+    expect(productPoolSources(db)).toEqual({
+      [String(a)]: { poolOf: 'repo-a', repositories: ['repo-a', 'repo-b'] },
+      [String(b)]: { poolOf: null, repositories: [] },
+    });
+  });
+
+  it('a programme\'s project and its tracker repository; none for a programme with no project', () => {
+    const db = fresh();
+    const a = created(db, 'product-a', ['repo-a', 'repo-b']);
+    prog(db, 'prog-a', 'repo-a'); prog(db, 'prog-b', 'repo-b');
+    assignProgramme(db, 'prog-a', a);
+    expect(productIdOfProgramme(db, 'prog-a')).toBe(a);
+    expect(productIdOfProgramme(db, 'prog-b')).toBeNull();
+    expect(trackerRepositoryOf(db, 'prog-a')).toBeNull();
+    setSources(db, a, { trackerOf: 'repo-b' });
+    expect(trackerRepositoryOf(db, 'prog-a')).toBe('repo-b');
+    expect(trackerRepositoryOf(db, 'prog-b')).toBeNull();
+    expect(trackerRepositoryOf(db, 'prog-none')).toBeNull();
   });
 });

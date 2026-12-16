@@ -1061,11 +1061,13 @@ describe('the scanner is looking at something', () => {
     // 432 with the operator's project doors (Projects P1), `GET /api/products` and five writes in `coord/productsRoutes.ts`, a
     // routes file of its own, session-gated and NOT EXEMPT, no box token: the HTTP half 423 -> 429, the gated count 275 -> 281
     // (429 - 148), the exempt-HTTP count stays 148.
-    // 433 with Kit wave 18's `PUT /api/flows/templates/hidden` (hide or show a template in the Flows list), in `flows/routes.ts`,
+    // 433 with Projects P2's `POST /api/products/:id/sources`, the seventh project door, session-gated and NOT EXEMPT, no box
+    // token: the HTTP half 429 -> 430, the gated count 281 -> 282, the exempt-HTTP count stays 148.
+    // 434 with Kit wave 18's `PUT /api/flows/templates/hidden` (hide or show a template in the Flows list), in `flows/routes.ts`,
     // session-gated and NOT EXEMPT, behind the account gate with no step-up, no box token (in FLAG_AWARE): the HTTP half
-    // 429 -> 430, the gated count 281 -> 282 (430 - 148), the exempt-HTTP count stays 148.
-    expect(ROUTES.length).toBe(433);
-    expect(scanRoutes('coord/productsRoutes.ts').length).toBe(6);
+    // 430 -> 431, the gated count 282 -> 283 (431 - 148), the exempt-HTTP count stays 148.
+    expect(ROUTES.length).toBe(434);
+    expect(scanRoutes('coord/productsRoutes.ts').length).toBe(7);
     expect(scanRoutes('laneModelsRoutes.ts').length).toBe(1);
     expect(scanRoutes('coord/delegationBackfillRoutes.ts').length).toBe(2);
     expect(scanRoutes('coord/approvalCensusRoutes.ts').length).toBe(1);
@@ -1268,7 +1270,7 @@ describe('the scanner is COMPLETE — measured against Fastify\'s own route tabl
     const w = await openApp(); app = w.app;
     const real = realRouteTable(app);
     expect([...real].filter((r) => r.startsWith('UNPARSED'))).toEqual([]);
-    // 433 scanned + the static wildcard when the bundle is built.
+    // 434 scanned + the static wildcard when the bundle is built.
     // (59 stood here across several waves; the account-pools merge is where
     // it was finally re-measured, not where it went stale.)
     expect(real.size).toBe(ROUTES.length + (HAS_PWA ? 1 : 0));
@@ -2199,7 +2201,7 @@ describe('with CCRC_AUTH off — the shipped default', () => {
   });
 
   it('the gate changes the status of EXACTLY the gated routes, and of nothing else', async () => {
-    // THE PROPERTY, in one loop over all 430 HTTP routes, with THREE probes each:
+    // THE PROPERTY, in one loop over all 431 HTTP routes, with THREE probes each:
     // dark, armed-anonymous, and armed-with-a-live-session. Comparing dark
     // against AUTHENTICATED is what makes this a real status assertion for the
     // gated routes too (review R1) — the earlier version asserted only
@@ -2263,7 +2265,7 @@ describe('with CCRC_AUTH off — the shipped default', () => {
           }
 
           // 3. Armed WITH a live session: identical to dark, for every route that
-          //    is not itself flag-aware — the assertion that covers all 430 HTTP routes, not the 148 exempt.
+          //    is not itself flag-aware — the assertion that covers all 431 HTTP routes, not the 148 exempt.
           //    (Both counts are derived and checked against this very sentence at the
           //    bottom of this file. They read fifty-five and fifteen for several builds
           //    after the tree had grown past both — D-1223.)

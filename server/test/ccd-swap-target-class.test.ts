@@ -541,7 +541,8 @@ describe('F9: a row carrying a poolset never reaches the id-less placement path'
     expect(callersOf('_ws_lane_why')).toEqual(['_ws_wrapper_why', 'cmd_ws_add']);
   });
   it('the _auto_swap_check call of _ws_least_loaded sits inside the branch guarded by `"$pps" != "set "*`', () => {
-    const at = lines.findIndex((l) => /new=\$\(_ws_least_loaded "\$project"\)/.test(l));
+    // Projects P2: the call passes the tick's own side word (`"" "$pps"`), so one decision reads one fact; the guard is unchanged.
+    const at = lines.findIndex((l) => /new=\$\(_ws_least_loaded "\$project" "" "\$pps"\)/.test(l));
     expect(at).toBeGreaterThan(0);
     // walk up to the nearest enclosing `if` of lesser indent and check it is the set-side guard
     const indent = (l: string): number => l.length - l.trimStart().length;

@@ -1,7 +1,8 @@
 // Settings › Projects (Projects P1, plan `docs/superpowers/plans/2026-12-16-projects-p1.md`; design
 // `2026-12-15-programme-console-design.md` §5.1): the operator's projects, each with its repositories and programmes. Create,
 // rename, merge (with whose pool and Linear team the result keeps), add or remove a repository from the box's repositories,
-// make a project of a repository in none, and assign a programme in none.
+// make a project of a repository in none, and assign a programme in none. Projects P2: each project's Pool from and Linear team
+// from, one of its repositories or none, which placement and its programmes' tracker reads follow.
 //
 // Ring L4: it draws and calls. What it offers and every sentence are `projectsWords.ts`'s; the box's repositories are the
 // section's one `GET /api/projects` read (`useProjectList`). Every write re-reads the list on its answer, so the screen shows
@@ -16,13 +17,13 @@ import { onAuthRegained } from '../../lib/auth';
 import { CardField } from './overlordCards';
 import {
   MERGE_KEEP_CHOICES, PROJECTS_TEXT as W, mergeTargets, nameToSend, productLine, productsOf, projectsRefusal,
-  repositoriesInNoProject, repositoriesToAdd,
+  repositoriesInNoProject, repositoriesToAdd, sourceOptions, sourceToSend,
 } from './projectsWords';
 import { useProjectList } from './useProjectList';
 
 /** The doors the section calls, which a test replaces. */
 export type ProjectsApi = Pick<typeof api,
-  'products' | 'createProduct' | 'renameProduct' | 'setProductRepository' | 'mergeProduct' | 'assignProgrammeProduct'>;
+  'products' | 'createProduct' | 'renameProduct' | 'setProductRepository' | 'mergeProduct' | 'assignProgrammeProduct' | 'setProductSources'>;
 
 type Slot = { readonly s: 'loading' } | { readonly s: 'ok'; readonly answer: ProductsAnswer } | { readonly s: 'failed' };
 
@@ -189,6 +190,23 @@ function ProductRow({ product: p, products, box, busy, act, productsApi }: {
           value={adding} onPick={setAdding} busy={busy} input="project-repository-add" control="project-repository-add" act={W.add}
           onAct={() => act(() => productsApi.setProductRepository(p.id, adding, true), () => { setAdding(''); return W.saved; })}
         />
+      )}
+      {p.repositories.length > 0 && (
+        <div className="ovs-fields" data-product-sources>
+          <p className="settings-note">{W.sourcesWhy}</p>
+          <CardField label={W.poolFrom}>
+            <Select value={p.poolOf ?? ''} disabled={busy} data-settings-input="project-pool-from"
+              onChange={(e) => { const v = sourceToSend(e.currentTarget.value); act(() => productsApi.setProductSources(p.id, { pool: v }), () => W.saved); }}>
+              {sourceOptions(p).map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+            </Select>
+          </CardField>
+          <CardField label={W.trackerFrom}>
+            <Select value={p.trackerOf ?? ''} disabled={busy} data-settings-input="project-tracker-from"
+              onChange={(e) => { const v = sourceToSend(e.currentTarget.value); act(() => productsApi.setProductSources(p.id, { tracker: v }), () => W.saved); }}>
+              {sourceOptions(p).map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+            </Select>
+          </CardField>
+        </div>
       )}
       {p.programmes.length > 0 && (
         <p className="settings-note" data-product-programmes>{`${W.programmes}: ${p.programmes.map((g) => g.slug).join(', ')}`}</p>

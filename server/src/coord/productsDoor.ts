@@ -59,6 +59,19 @@ export function parseMerge(body: unknown): DoorParse<{ into: number; pool: Produ
   return { ok: true, value: { into, pool, tracker } };
 }
 
+/** `POST /api/products/:id/sources` (Projects P2): `{pool?, tracker?}`, each a repository name or null; at least one. Whether
+ *  the repository is the project's own is the store's to answer (`repository-not-in-product`). */
+export function parseSources(body: unknown): DoorParse<{ poolOf?: string | null; trackerOf?: string | null }> {
+  const b = objectOf(body);
+  if (b === null || !onlyKeys(b, ['pool', 'tracker']) || Object.keys(b).length === 0) return bad('the body is { pool?, tracker? }, at least one');
+  const side = (v: unknown): v is string | null | undefined => v === undefined || v === null || isRepositoryName(v);
+  if (!side(b['pool']) || !side(b['tracker'])) return bad('pool and tracker: a repository of the project, or null for none');
+  return { ok: true, value: {
+    ...(b['pool'] === undefined ? {} : { poolOf: b['pool'] as string | null }),
+    ...(b['tracker'] === undefined ? {} : { trackerOf: b['tracker'] as string | null }),
+  } };
+}
+
 /** `POST /api/programmes/:slug/product`: `{product}`. */
 export function parseAssign(body: unknown): DoorParse<{ product: number }> {
   const b = objectOf(body);

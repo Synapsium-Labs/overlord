@@ -8,7 +8,9 @@
 //   POST /api/products/:id/name             rename `{name}`
 //   POST /api/products/:id/repositories     add or remove one repository `{repository, member}`
 //   POST /api/products/:id/merge            merge this project into `{into}`, keeping `pool` and `tracker` from the target
-//                                           (the default) or the source (call P-b); P1 only RECORDS which, P2 moves them
+//                                           (the default) or the source (call P-b)
+//   POST /api/products/:id/sources          whose pool and whose Linear team the project keeps `{pool?, tracker?}`, each one of
+//                                           its repositories or null (Projects P2: placement and tracker reads follow them)
 //   POST /api/programmes/:slug/product      assign a programme `{product}` (the Assign act for an unassigned one, call P-e)
 //
 // SESSION-GATED, NO BOX TOKEN: the global auth gate takes every one when sign-in is armed (none is in an EXEMPT table), and no
@@ -20,7 +22,7 @@ import type {
   ProductAnswer, ProductMergeKeep, ProductProgrammeWire, ProductsAnswer, ProductWire, ProgrammeProductAnswer,
 } from '../../../shared/products.js';
 import { refuseRoute } from '../refuse.js';
-import { parseAssign, parseCreate, parseMerge, parseRename, parseRepository, productIdOf } from './productsDoor.js';
+import { parseAssign, parseCreate, parseMerge, parseRename, parseRepository, parseSources, productIdOf } from './productsDoor.js';
 import type { ProductWrite, ProgrammeAssign } from './productsStore.js';
 
 /** What the doors ask of the store: its one writer's acts and its list read, over a handle the composition root binds
@@ -32,6 +34,7 @@ export interface ProductsStorePort {
   setRepository(id: number, repository: string, member: boolean): ProductWrite;
   merge(source: number, target: number, keep: { readonly pool: ProductMergeKeep; readonly tracker: ProductMergeKeep }): ProductWrite;
   assign(slug: string, product: number): ProgrammeAssign;
+  setSources(id: number, sources: { readonly poolOf?: string | null; readonly trackerOf?: string | null }): ProductWrite;
 }
 
 export interface ProductsRouteDeps {
@@ -87,6 +90,16 @@ export function registerProductsRoutes(app: FastifyInstance, deps: ProductsRoute
     const body = parseMerge(req.body);
     if (!body.ok) return refuseRoute(reply, 'bad-request', { detail: body.detail });
     return answer(reply, store.merge(id, body.value.into, { pool: body.value.pool, tracker: body.value.tracker }));
+  });
+
+  app.post('/api/products/:id/sources', async (req, reply) => {
+    const store = deps.store();
+    if (store === undefined) return refuseRoute(reply, 'unavailable');
+    const id = productIdOf((req.params as { id: string }).id);
+    if (id === null) return refuseRoute(reply, 'unknown-product');
+    const body = parseSources(req.body);
+    if (!body.ok) return refuseRoute(reply, 'bad-request', { detail: body.detail });
+    return answer(reply, store.setSources(id, body.value));
   });
 
   app.post('/api/programmes/:slug/product', async (req, reply) => {
