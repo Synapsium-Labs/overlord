@@ -4,11 +4,14 @@
 // Neutral names only: this repository is public.
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import path from 'node:path';
+import Fastify, { type FastifyInstance } from 'fastify';
 import { BACKSTOP_DEFAULT } from '../../shared/renewal-readings.js';
 import { SETTINGS_CATALOGUE } from '../../shared/settingsCatalogue.js';
 import { resolveChange, type ResolvedChange } from '../../shared/settingsDoc.js';
 import type { RecordedActor } from '../src/auth/callerIdentity.js';
 import { openCoordDb } from '../src/coord/db.js';
+import { registerContinuityRoutes } from '../src/continuity/routes.js';
+import type { FleetWatcher } from '../src/watch.js';
 import { CoordStore, type NodeMeasurement } from '../src/coord/store.js';
 import { UpdateIntentLog, defaultUpdateIntentLogPath } from '../src/coord/updateintentlog.js';
 import { BACKSTOP_ENTRY, BACKSTOP_PATH, decideBackstopWrite } from '../src/continuity/renewalBackstopDecide.js';
@@ -23,7 +26,11 @@ import { updateIntentWriters } from '../src/update/updateIntentSetting.js';
 import { testDeps } from './helpers.js';
 import { mkTmp } from './tmpHelpers.js';
 
-afterEach(() => { vi.restoreAllMocks(); });
+const apps: FastifyInstance[] = [];
+afterEach(async () => {
+  vi.restoreAllMocks();
+  while (apps.length) await apps.pop()!.close();
+});
 
 const NOW = 1_800_000_000_000;
 const actor = { kind: 'operator', subject: 'device-a 0123abcd' } as unknown as RecordedActor;
@@ -50,7 +57,7 @@ describe('the renewal mode\'s write decision', () => {
   it('refuses the door\'s bad-request, and answers unmeasured, moved, unchanged or the write', () => {
     expect(decideRenewalModeWrite(null, 'sometimes', { kind: 'absent' }))
       .toEqual({ kind: 'refused', word: 'bad-request', detail: 'mode must be one of when-away, on-schedule' });
-    expect(decideRenewalModeWrite(null, 'on-schedule', { kind: 'unreadable', detail: 'x' })).toMatchObject({ kind: 'unmeasured' });
+    expect(decideRenewalModeWrite(null, 'on-schedule', { kind: 'unreadable' })).toMatchObject({ kind: 'unmeasured' });
     expect(decideRenewalModeWrite(null, 'on-schedule', row('mystery'))).toMatchObject({ kind: 'unmeasured' });
     expect(decideRenewalModeWrite('on-schedule', 'when-away', { kind: 'absent' })).toMatchObject({ kind: 'moved' });
     // A null `from` is the document's default, `when-away`, and an absent row reads as the default.
@@ -93,6 +100,45 @@ describe('the renewal mode writer', () => {
     const w = t.renewal.get(RENEWAL_MODE_PATH)!;
     t.coord.db.exec('DROP TABLE renewal_mode_settings');
     expect(await w.write(change(RENEWAL_MODE_PATH, null, 'on-schedule'), actor)).toMatchObject({ kind: 'unmeasured' });
+  });
+
+  it('a store whose setRenewalMode throws after a good read is unmeasured with its message, and records no feed row', async () => {
+    const t = await rig();
+    const spy = vi.spyOn(t.coord, 'setRenewalMode').mockImplementation(() => { throw new Error('disk full'); });
+    const w = t.renewal.get(RENEWAL_MODE_PATH)!;
+    expect(await w.write(change(RENEWAL_MODE_PATH, null, 'on-schedule'), actor)).toEqual({ kind: 'unmeasured', why: 'disk full' });
+    expect(spy).toHaveBeenCalledTimes(1);
+    expect(feed(t.coord)).toEqual([]);
+  });
+});
+
+describe('the renewal doors answer write-failed when the store cannot write', () => {
+  const doorRig = async () => {
+    const t = await rig();
+    const app = Fastify({ logger: false });
+    const unasked = async (): Promise<never> => { throw new Error('these doors read no registry'); };
+    registerContinuityRoutes(app, {
+      coord: t.coord, mailToken: () => 'f'.repeat(64), wall: () => NOW, attribute: unasked, attributeReader: unasked, setterStamp: unasked,
+      cardRegistry: { childMark: unasked, incarnation: unasked, declaredIntent: () => false },
+    } as unknown as Parameters<typeof registerContinuityRoutes>[1]);
+    await app.ready();
+    apps.push(app);
+    return { app, coord: t.coord };
+  };
+
+  it('POST /api/coord/renewal-mode is 503 write-failed when setRenewalMode throws, and the row stays absent', async () => {
+    const t = await doorRig();
+    vi.spyOn(t.coord, 'setRenewalMode').mockImplementation(() => { throw new Error('disk full'); });
+    const r = await t.app.inject({ method: 'POST', url: '/api/coord/renewal-mode', payload: { mode: 'on-schedule' } });
+    expect([r.statusCode, r.json()]).toEqual([503, { ok: false, error: 'write-failed', detail: 'renewal_mode_settings could not be written' }]);
+    expect(t.coord.renewalModeSetting()).toEqual({ kind: 'absent' });
+  });
+
+  it('POST /api/continuity/renewal-backstop is 503 write-failed when setBackstop answers not-ok', async () => {
+    const t = await doorRig();
+    vi.spyOn(t.coord, 'setBackstop').mockReturnValue({ ok: false });
+    const r = await t.app.inject({ method: 'POST', url: '/api/continuity/renewal-backstop', payload: { hour: 23, zone: 'UTC' } });
+    expect([r.statusCode, r.json()]).toEqual([503, { ok: false, error: 'write-failed', detail: 'renewal_backstop_settings could not be written' }]);
   });
 });
 
@@ -153,6 +199,22 @@ describe('the renewal backstop writer', () => {
     t.coord.db.exec('DELETE FROM renewal_backstop_settings');
     expect(await w.write(change(BACKSTOP_PATH, null, { hour: 5, zone: 'UTC' }), actor))
       .toEqual({ kind: 'unmeasured', why: 'renewal_backstop_settings has no row' });
+  });
+
+  it('a setBackstop that answers not-ok is unmeasured, never applied', async () => {
+    const t = await rig();
+    const spy = vi.spyOn(t.coord, 'setBackstop').mockReturnValue({ ok: false });
+    const w = t.renewal.get(BACKSTOP_PATH)!;
+    expect(await w.write(change(BACKSTOP_PATH, null, { hour: 23, zone: 'UTC' }), actor))
+      .toEqual({ kind: 'unmeasured', why: 'renewal_backstop_settings could not be written' });
+    expect(spy).toHaveBeenCalledTimes(1);
+  });
+
+  it('a setBackstop that throws is unmeasured with its message, never a throw', async () => {
+    const t = await rig();
+    vi.spyOn(t.coord, 'setBackstop').mockImplementation(() => { throw new Error('disk full'); });
+    expect(await t.renewal.get(BACKSTOP_PATH)!.write(change(BACKSTOP_PATH, null, { hour: 23, zone: 'UTC' }), actor))
+      .toEqual({ kind: 'unmeasured', why: 'disk full' });
   });
 
   it('registers both writers under writable catalogue paths', async () => {
@@ -240,6 +302,88 @@ describe('the update intent writers', () => {
     expect(await w.check(change(AUTO, null, 'stable'))).toEqual({ refusal: null, warning: null });
     expect(await w.write(change(AUTO, null, 'stable'), actor)).toEqual({ kind: 'applied' });
     expect(t.coord.intentFor('*')).toMatchObject({ auto: 'stable' });
+  });
+
+  // A rig whose inventory watcher and intent journal a test can replace.
+  const rigWith = async (o: { watcher?: Pick<FleetWatcher, 'inventoryNow' | 'triggerDispatch'>; log?: UpdateIntentLog } = {}) => {
+    const home = mkTmp('ccrc-settings-continuity-intent-');
+    const coord = new CoordStore(openCoordDb(path.join(home, '.ccrc', 'coord.db')));
+    const base = testDeps(home);
+    const updateIntentLog = o.log ?? new UpdateIntentLog(defaultUpdateIntentLogPath(base.cfg.ccrcDir));
+    return { coord, updateIntentLog, intent: updateIntentWriters({ coord, updateIntentLog, cfg: base.cfg, watcher: o.watcher }) };
+  };
+  const plantBadChannel = (coord: CoordStore): void => {
+    coord.db.exec(`INSERT OR REPLACE INTO update_intent (scope, channel, pinnedTag, auto, notify, setAt, setBy) VALUES ('*', 'nightly', NULL, 'off', 'channel', 1, 'x')`);
+    expect(coord.intentFor('*')).toMatchObject({ channel: null });
+  };
+
+  it('a stored fleet row whose channel this build cannot name is unmeasured for the channel, never the default', async () => {
+    const t = await rigWith();
+    plantBadChannel(t.coord);
+    expect(await t.intent.get(CHANNEL)!.write(change(CHANNEL, null, 'dev'), actor))
+      .toEqual({ kind: 'unmeasured', why: 'the stored channel is not one this build can name' });
+    expect(t.coord.updateEpoch().epoch).toBe(0);
+  });
+
+  it('another field over that row is refused no-channel in the door\'s words, naming the scope that holds it', async () => {
+    const t = await rigWith();
+    plantBadChannel(t.coord);
+    expect(await t.intent.get(NOTIFY)!.write(change(NOTIFY, null, 'stable'), actor))
+      .toEqual({ kind: 'refused', word: 'no-channel', detail: '*' });
+    expect(t.coord.updateEpoch().epoch).toBe(0);
+  });
+
+  it('a store that throws is unmeasured with its message, never a throw', async () => {
+    const t = await rigWith();
+    vi.spyOn(t.coord, 'intents').mockImplementation(() => { throw new Error('boom'); });
+    expect(await t.intent.get(NOTIFY)!.write(change(NOTIFY, null, 'stable'), actor)).toEqual({ kind: 'unmeasured', why: 'boom' });
+  });
+
+  it('a journal that cannot be read or written is unmeasured with a fixed sentence, never the error text, and the raw text is logged', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const RAW = 'EACCES: permission denied, open \'/home/secret/.ccrc/update-intent.log\'';
+    const unreadable = await rigWith({ log: { maxEpoch: () => { throw new Error(RAW); }, append: () => undefined } as unknown as UpdateIntentLog });
+    expect(await unreadable.intent.get(NOTIFY)!.write(change(NOTIFY, null, 'stable'), actor))
+      .toEqual({ kind: 'unmeasured', why: 'the intent journal could not be read — see the server log' });
+    const unwritable = await rigWith({ log: { maxEpoch: () => null, append: () => { throw new Error(RAW); } } as unknown as UpdateIntentLog });
+    expect(await unwritable.intent.get(NOTIFY)!.write(change(NOTIFY, null, 'stable'), actor))
+      .toEqual({ kind: 'unmeasured', why: 'the intent journal could not be written — see the server log' });
+    expect(unwritable.coord.updateEpoch().epoch).toBe(0);
+    const logged = warn.mock.calls.map((c) => String(c[0])).join('\n');
+    expect(logged).toContain('journal-unreadable');
+    expect(logged).toContain('journal-unwritable');
+    expect(logged).toContain('/home/secret/.ccrc');
+  });
+
+  it('check answers a refusal naming the unreadable node list when nodes() throws, and never rejects', async () => {
+    const t = await rigWith();
+    vi.spyOn(t.coord, 'nodes').mockImplementation(() => { throw new Error('/home/secret/.ccrc/coord.db is locked'); });
+    const w = t.intent.get(AUTO)!;
+    const c = await w.check(change(AUTO, null, 'stable'));
+    expect(c).toEqual({ refusal: { word: 'nodes-unreadable', detail: 'the node list could not be read' }, warning: null });
+    // off never reads the nodes, so it is not refused by a node list that cannot be read.
+    expect(await w.check(change(AUTO, 'stable', 'off'))).toEqual({ refusal: null, warning: null });
+  });
+
+  it('an auto the door wrote while the inventory sweep ran is moved: the writer does not overwrite it, and the row keeps the door\'s value', async () => {
+    let t!: Awaited<ReturnType<typeof rigWith>>;
+    const watcher = {
+      inventoryNow: async () => {
+        // The door's write of `auto: channel`, landing in the sweep's await.
+        const r = t.coord.setIntent('*', { auto: 'channel' }, t.updateIntentLog, NOW);
+        expect(r.ok).toBe(true);
+        await Promise.resolve();
+        return [];
+      },
+      triggerDispatch: () => undefined,
+    };
+    t = await rigWith({ watcher });
+    plant(t.coord, ['verify', 'node-id', 'floor', UPDATE_GATE_CAP]);
+    const w = t.intent.get(AUTO)!;
+    expect(await w.check(change(AUTO, null, 'stable'))).toEqual({ refusal: null, warning: null });
+    expect(await w.write(change(AUTO, null, 'stable'), actor)).toEqual({ kind: 'moved', detail: 'the setting is channel now' });
+    expect(t.coord.intentFor('*')).toMatchObject({ auto: 'channel' });
+    expect(t.coord.updateEpoch().epoch).toBe(1);
   });
 
   it('asks no step-up of its own, as the door asks none', async () => {

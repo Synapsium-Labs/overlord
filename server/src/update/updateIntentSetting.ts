@@ -9,8 +9,11 @@
 // `check` runs `parseIntentBody` over `{ scope: '*', <field>: value }`, and for `auto` other than `off` the auto gate over the
 // STORED nodes (no inventory sweep; the act runs the gate again, after a sweep, as the door does). `write` re-reads the fleet row:
 // a live field that is not the change's `from` is `moved` (a missing row is the entry's default, read by `documentValue`), the
-// live value again `unchanged`, else the act. The door asks no step-up and takes no hold, so neither does a writer. The act's
-// refusals keep the door's own words; a store throw is `unmeasured`.
+// live value again `unchanged`, else the act, which runs the moved check once more, synchronously, right before `setIntent` (the
+// act may await an inventory sweep first). The door asks no step-up and takes no hold, so neither does a writer. The act's
+// refusals keep the door's own words, except the two journal arms, which are I/O failures and answer `unmeasured` with the
+// door's fixed sentence; a store throw is `unmeasured`; `check` never rejects (a node list it cannot read is the refusal
+// `nodes-unreadable`).
 import type { Deps } from '../server.js';
 import type { FleetWatcher } from '../watch.js';
 import type { CoordStore, UpdateIntentPatch, UpdateIntentRow, SetIntentResult } from '../coord/store.js';
@@ -105,12 +108,17 @@ function intentRefusal(r: Exclude<SetIntentResult, { ok: true }>): Omit<UpdateRo
     // name) and the patch names none: a state of the stored row, not of the
     // request — so 409, naming the scope whose row holds it.
     case 'no-channel': return { error: 'no-channel', detail: r.base };
-    case 'journal-unreadable':
-      return { error: 'journal-unreadable', detail: 'the intent journal could not be read — see the server log' };
-    case 'journal-unwritable':
-      return { error: 'journal-unwritable', detail: 'the intent journal could not be written — see the server log' };
+    case 'journal-unreadable': return { error: 'journal-unreadable', detail: JOURNAL_SENTENCE['journal-unreadable'] };
+    case 'journal-unwritable': return { error: 'journal-unwritable', detail: JOURNAL_SENTENCE['journal-unwritable'] };
   }
 }
+
+/** The fixed sentences of the two journal arms, spelled once: the door's body and the writer's `unmeasured` both carry them,
+ *  never `setIntent`'s own `detail`. */
+const JOURNAL_SENTENCE = {
+  'journal-unreadable': 'the intent journal could not be read — see the server log',
+  'journal-unwritable': 'the intent journal could not be written — see the server log',
+} as const;
 
 export interface UpdateIntentActDeps extends UpdateInventoryDeps {
   readonly coord: CoordStore;
@@ -132,10 +140,24 @@ export type UpdateIntentAct =
  * `[]`, and `autoGateBlockers('*', [])` is `[]` — so `auto` can still be set
  * before any node has ever been measured (fix round 1, F7). Nothing here
  * enforces the gate again later; that is the dispatcher's job.
+ *
+ * THE OPTIONAL PRECONDITION is the settings writer's moved check, run SYNCHRONOUSLY right before `setIntent`, after the
+ * `ensureInventory` await, so nothing can land between the check and the write: it answers `null` when the write may go on,
+ * else a detail, and the act then writes nothing and answers `{ ok: false, moved }`. The door passes none and keeps its
+ * answer type.
  */
+export type UpdateIntentPrecondition = () => string | null;
+export type UpdateIntentMoved = { readonly ok: false; readonly moved: string };
+
 export async function applyUpdateIntent(
   deps: UpdateIntentActDeps, parsed: { scope: string; patch: UpdateIntentPatch }, now: number,
-): Promise<UpdateIntentAct> {
+): Promise<UpdateIntentAct>;
+export async function applyUpdateIntent(
+  deps: UpdateIntentActDeps, parsed: { scope: string; patch: UpdateIntentPatch }, now: number, precondition: UpdateIntentPrecondition,
+): Promise<UpdateIntentAct | UpdateIntentMoved>;
+export async function applyUpdateIntent(
+  deps: UpdateIntentActDeps, parsed: { scope: string; patch: UpdateIntentPatch }, now: number, precondition?: UpdateIntentPrecondition,
+): Promise<UpdateIntentAct | UpdateIntentMoved> {
   if (parsed.patch.auto !== undefined && parsed.patch.auto !== 'off') {
     // EXCEPTION to `reproject`'s "a write route must not wait out a whole
     // sweep's agent reads": the auto gate must be measured, not
@@ -148,6 +170,9 @@ export async function applyUpdateIntent(
     const blockers = autoGateBlockers(parsed.scope, deps.coord.nodes().map((n) => ({ nodeId: n.nodeId, caps: n.caps })));
     if (blockers.length > 0) return { ok: false, refusal: { error: 'auto-needs-rollback-gate', nodes: blockers } };
   }
+  // No await from here to the write: the precondition and `setIntent` run in one synchronous stretch.
+  const stale = precondition?.() ?? null;
+  if (stale !== null) return { ok: false, moved: stale };
   const written = deps.coord.setIntent(parsed.scope, parsed.patch, deps.updateIntentLog, now);
   if (!written.ok) {
     // The raw fs error (which may embed the server's own ~/.ccrc path) is
@@ -199,11 +224,20 @@ export function updateIntentWriters(deps: UpdateIntentWriterDeps): ReadonlyMap<s
       patch.auto !== undefined && patch.auto !== 'off'
         ? autoGateBlockers('*', deps.coord.nodes().map((n) => ({ nodeId: n.nodeId, caps: n.caps })))
         : [];
+    const fleetRow = (): UpdateIntentRow | undefined => deps.coord.intents().find((i) => i.scope === '*');
+    const liveOf = (row: UpdateIntentRow | undefined): unknown => documentValue(entry, row === undefined ? null : row[field]);
+    const movedFrom = (from: unknown, live: unknown): boolean => documentValue(entry, from) !== live;
     writers.set(path, {
       check: async (c) => {
         const p = parseIntentBody(bodyOf(valueOf(c.to)));
         if (!p.ok) return { refusal: { word: p.error, detail: `field ${p.field}` }, warning: null };
-        const blockers = gateOf(p.patch);
+        // `check` never rejects (the port's contract): a node list the store cannot read is a refusal with a fixed detail, never
+        // the error's text, which may hold a path; the raw message is logged server-side only.
+        let blockers: readonly string[];
+        try { blockers = gateOf(p.patch); } catch (e) {
+          console.warn(`ccrc-server: update: the node list could not be read for the auto gate: ${messageOf(e)}`);
+          return { refusal: { word: 'nodes-unreadable', detail: 'the node list could not be read' }, warning: null };
+        }
         return { refusal: blockers.length === 0 ? null : { word: 'auto-needs-rollback-gate', detail: `nodes without update-gate: ${blockers.join(', ')}` }, warning: null };
       },
       stepUp: () => false,
@@ -212,16 +246,26 @@ export function updateIntentWriters(deps: UpdateIntentWriterDeps): ReadonlyMap<s
           const to = valueOf(c.to);
           const p = parseIntentBody(bodyOf(to));
           if (!p.ok) return { kind: 'refused', word: p.error, detail: `field ${p.field}` };
-          const row = deps.coord.intents().find((i) => i.scope === '*');
+          const row = fleetRow();
           if (field === 'channel' && row !== undefined && row.channel === null) {
             return { kind: 'unmeasured', why: 'the stored channel is not one this build can name' };
           }
-          const live = documentValue(entry, row === undefined ? null : row[field]);
-          if (documentValue(entry, c.from) !== live) return { kind: 'moved', detail: `the setting is ${String(live)} now` };
+          const live = liveOf(row);
+          if (movedFrom(c.from, live)) return { kind: 'moved', detail: `the setting is ${String(live)} now` };
           if (to === live) return { kind: 'unchanged' };
-          const r = await applyUpdateIntent(deps, p, Date.now());
+          // The moved check runs again, synchronously, right before `setIntent`: the act may `await` an inventory sweep first,
+          // and a door's write landing in that await must not be overwritten.
+          const r = await applyUpdateIntent(deps, p, Date.now(), () => {
+            const now = liveOf(fleetRow());
+            return movedFrom(c.from, now) ? `the setting is ${String(now)} now` : null;
+          });
+          if ('moved' in r) return { kind: 'moved', detail: r.moved };
           if (r.ok) return { kind: 'applied' };
           const refusal = r.refusal;
+          // The journal arms are I/O failures, not the operator's refusal: `unmeasured`, with the fixed sentence of the door's body.
+          if (refusal.error === 'journal-unreadable' || refusal.error === 'journal-unwritable') {
+            return { kind: 'unmeasured', why: JOURNAL_SENTENCE[refusal.error] };
+          }
           const detail = 'nodes' in refusal && refusal.nodes !== undefined ? `nodes without update-gate: ${refusal.nodes.join(', ')}`
             : refusal.detail ?? ('field' in refusal && refusal.field !== undefined ? `field ${refusal.field}` : refusal.error);
           return { kind: 'refused', word: refusal.error, detail };
