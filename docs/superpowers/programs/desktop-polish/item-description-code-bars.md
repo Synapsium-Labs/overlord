@@ -41,9 +41,15 @@ library artefact, never the rule (measured in both).
 ## 3. The cure, and where it sits
 
 No ARIA attribute takes a visible, reachable descendant out of an `aria-describedby` traversal, so a description that is
-read from the visible why reads its bar. The coordinator's ruling (call 6013) took the option of a hidden twin; options (a)
-and (d) of that call were rejected there, and the shared code block, which the transcript and the Docs reader also draw,
-stays as it is.
+read from the visible why reads its bar. The coordinator's ruling (call 6013) took the hidden twin and rejected two other
+placements:
+
+- `aria-hidden` on the shared code block's bar or label: it would take the language and Copy out of the accessibility tree
+  for every reader, so the transcript and the Docs reader would announce less and a screen reader could not reach Copy;
+- an `aria-description` built from the drawn page: an ARIA 1.3 draft attribute with uneven support, and a walk of the page
+  in delivery code.
+
+The shared code block, which the transcript and the Docs reader also draw, stays as it is.
 
 - `ItemMarkdown` (`pwa/src/lib/markdown.tsx`) takes one option, `twinId`. For a block text it draws the why's one parse outcome
   twice: once as today, then once inside `<div id={twinId} hidden>` through `ITEM_TWIN_COMPONENTS`, which is
