@@ -42,9 +42,10 @@ const H = 3_600_000;
  *  - beside a second worker running seeds 21 to 40, load 10 to 12: the case for seeds 1 to 20 in 121 s, the worst seed 7.7 s;
  *  - inside a whole run, load near 10 (review 6070's own measure): seed 1 in 15.6 s, seeds 1 to 20 in 255 s.
  *  So the bound is set from the worst measured, the whole run's: 30 s a seed is 1.9 times its worst seed, and a range's
- *  600 s (below) 2.35 times its worst range. A hung seed still fails its range. No CI runner has measured a seed of today's
- *  lane, so this margin is the dev box's, not the old rule's four times the worst CI seed; CI is the arbiter, and a case it
- *  times out re-derives this bound from that run's timings (generation-day-sim-bound.md §7, review 6094 F2). */
+ *  600 s (below) 2.35 times its worst range. A hung seed still fails its range. CI measured the file too (the PR's run
+ *  49680281890, job server 1/12, 2026-12-16): the ten ranges 70.6 to 93.7 s, so 4.7 s a seed at worst, and 30 s is 6.4 times
+ *  that, above the old rule's four times the worst CI seed. CI is the arbiter, and a case it times out re-derives this bound
+ *  from that run's timings (generation-day-sim-bound.md §7, reviews 6094 F2 and 6107 F1). */
 const SEED_MS = 30_000;
 /** The seeded cases' seeds (the defaults, or the replay variables' choice), cut into ranges of 20, one case each: 600 s a
  *  case (`SEED_MS` above says how it was derived). */

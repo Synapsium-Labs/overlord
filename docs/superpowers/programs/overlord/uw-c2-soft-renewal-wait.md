@@ -35,6 +35,7 @@ Each its own commit, before C2-1. Every behaviour change red first, with a mutan
   | seeds 1 to 20 alone, one worker, load 9 to 11 on 16 cores | 2.6 to 3.9 s of CPU a seed, 2.5 to 7.4 s of wall time, 85 s in all |
   | the real case for seeds 1 to 20, beside a second worker on seeds 21 to 40, load 10 to 12 | 121 s; the probe's worst seed 7.7 s |
   | review 6070, inside a whole run, load near 10 | seed 1 in 15.6 s, seeds 1 to 20 in 255 s |
+  | CI, the PR's run 49680281890 at `d1ae9fe148`, job `server 1/12` (added in fix round 2) | 40 of 40 green; ranges 70.6 to 93.7 s against 600 s |
 
   A seed costs 4 to 6 times its 0.6 s of November. `SEED_MS` is now 30 s, 1.9 times the worst measured seed, and a range's
   600 s is 2.35 times the worst measured range (`MUTATION_MS`, 20 seeds' worth, moves with it). The comments say how, and
@@ -133,10 +134,15 @@ and checked with `cmp` and its sha256; none committed):
   logger's lines; the generations-lane suite has no bound programme, stored scope or failing reader to drive
   `wakeFactsOf` with.
 
-- **`generation-day-bound-dev-box-measured`** (review 6094 F2): `SEED_MS` and the range bound rest on dev-box
-  measurements, not on the old rule of four times the worst CI seed: no CI run of this branch selected the file, so no CI
-  seed time exists for today's lane. `generation-day-sim-bound.md` §7 records the change of rule and names CI (the merge
-  queue and the daily run, which run the file in full) as the arbiter. No oracle changed.
+- **`generation-day-bound-dev-box-measured`** (review 6094 F2; withdrawn by review 6107 F1): **no longer a departure.**
+  Fix round 1 wrote it on a false premise, that no CI run of this branch had selected the file. The branch changes the
+  file, so the fast plan runs it on every head. The PR's run 49680281890 at `d1ae9fe148` (job `server 1/12`) ran it
+  whole: 40 of 40 green, ranges 70.6 to 93.7 s against 600 s, the worst mutation case 48.8 s. So §3's old rule of four
+  times the worst CI seed still holds: 4 times 4.7 s is 18.7 s, below `SEED_MS`'s 30 s. The 30 s is set higher by the
+  loaded dev box's worst whole-run seed (15.6 s, 1.9 times over). What replaces the departure is that record:
+  `generation-day-sim-bound.md` §7 gives both sets of measurements and names CI (the pull request's fast run, the merge
+  queue and the daily run, each running the file in full) as the arbiter. No oracle changed. The slug stays here so
+  the ledger can find it.
 
 ## Known limits
 
