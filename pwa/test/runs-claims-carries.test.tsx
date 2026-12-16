@@ -53,11 +53,21 @@ const settleTask = (): Promise<void> => act(async () => { await new Promise((r) 
 describe('Show more after a page that nests a review under a run already drawn', () => {
   const next = { beforeAt: 1, beforeId: 1 };
   let answerWith: (c: ClosedRead) => void = () => {};
-  function Harness({ first, moreClosed }: { first: ClosedRead; moreClosed: () => void }): ReactNode {
+  let openWith: (o: RunSummary[]) => void = () => {};
+  function Harness({ first, moreClosed, firstOpen = [] }: { first: ClosedRead; moreClosed: () => void; firstOpen?: RunSummary[] }): ReactNode {
     const [closed, setClosed] = useState(first);
+    const [open, setOpen] = useState(firstOpen);
     answerWith = setClosed;
-    return <RunsPanel {...panel({ closed, moreClosed })} />;
+    openWith = setOpen;
+    return <RunsPanel {...panel({ open, closed, moreClosed })} />;
   }
+  /** A review run that is live, of the work run `of`. */
+  const liveReview = (id: number, of: number): RunSummary => ({
+    id, program: 'prog-a', programTitle: 'Programme A', kind: 'review', reviews: of, wave: id, waveOf: null, project: 'project-a',
+    homeProject: 'project-a', branch: `ws/w${id}`, workspace: `w${id}`, state: 'working', claimedBy: 'prog-a-coord', sessionId: `w${id}`,
+    handoffCommit: null, items: { done: 0, total: 1 }, reviewCap: { rounds: 0, cap: 3, askedAt: null, liftedAt: null, granted: 0, askHandledAt: null, coordLift: null },
+    openedAt: NOW - HOUR, dispatchedAt: NOW - 50 * MIN, closedAt: null, lastMoveAt: NOW - 4 * MIN, stuck: null,
+  } as RunSummary);
   const more = (): HTMLElement => screen.getByRole('button', { name: 'Show 20 more' });
   const moreSaid = (): string => document.querySelector('.prc-more-said')!.textContent ?? '';
   const drawnIds = (): number[] => [...document.querySelectorAll<HTMLElement>('.prc-fold-body li.prc-row')].map((li) => Number(li.dataset.run));
@@ -107,6 +117,27 @@ describe('Show more after a page that nests a review under a run already drawn',
     expect(drawnIds()).toHaveLength(31);
     expect(screen.queryByRole('button', { name: 'Show 20 more' })).toBeNull();
     expect(document.activeElement).toBe(runLink(200));
+  });
+
+  it('a review that was live at the press and closes while the page is awaited, under a drawn work run, does not take the focus', () => {
+    const held = many(25);
+    // Work run 97 is closed and drawn; its review 201 is live, so the fold starts shut and is opened by hand.
+    render(<Harness first={okClosed(held, { next })} firstOpen={[liveReview(201, 97)]} moreClosed={() => {}} />);
+    fireEvent.click(document.querySelector<HTMLElement>('.prc-fold')!);
+    expect(drawnIds()).toHaveLength(20);
+    expect(drawnIds()).toContain(97);
+    more().focus();
+    fireEvent.click(more());
+    act(() => answerWith(okClosed(held, { next, more: 'reading' })));
+    // The page: four older work runs. The review closes meanwhile (its close is the newest but one) and nests under run 97.
+    const page = Array.from({ length: 4 }, (_, i) => hit(75 - i, NOW - (31 + i) * HOUR));
+    act(() => { openWith([]); answerWith(okClosed([hit(201, NOW - 2 * MIN, { kind: 'review', reviews: 97 }), ...held, ...page], { next: null })); });
+    expect(screen.queryByRole('button', { name: 'Show 20 more' })).toBeNull();
+    // The closed review sits directly under run 97, a row that was drawn before the press, and is not a row the press added.
+    expect(drawnIds().indexOf(201)).toBe(drawnIds().indexOf(97) + 1);
+    // The first row the press added is run 80, the first held row the press drew.
+    expect(drawnIds().indexOf(80)).toBe(drawnIds().indexOf(81) + 1);
+    expect(document.activeElement).toBe(runLink(80));
   });
 
   it('characterization (green on main): a press that does not draw the last rows leaves the focus on Show more', () => {

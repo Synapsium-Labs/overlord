@@ -336,8 +336,9 @@ export function RunsPanel({
   // and its status) and a further press waits with it. Once the press's rows are drawn its status says how many it added, and when
   // that press drew the last rows, so the button has left, the focus goes to the first new row's link, never to the page. The first
   // new row is the first row in reading order that the press added, which a review nested under an already drawn work run can put
-  // above the rows drawn before (`pressedAt.drawn` names those); a run that closed while the page was awaited sits above every
-  // drawn row, so only rows past the first drawn one count.
+  // above the rows drawn before. A row counts as added only when its id is neither a Finished row drawn at the press nor a live
+  // run at the press (`pressedAt.drawn` and `.live`), so a run that closed while the page was awaited, a work run or a review,
+  // never takes the focus; and only rows from the first drawn one on count, which leaves out a run the panel never saw.
   //
   // A SHRINK THAT REMOVES A FOCUSED SHOW MORE (desktop polish task 6e). A reread with no press can answer fewer runs, or fail, and
   // so take the button away while it holds the focus. The button's ref is a stable callback that sees it detach before React
@@ -377,8 +378,11 @@ export function RunsPanel({
   const [moreSaid, setMoreSaid] = useState<{ readonly n: number; readonly text: string } | null>(null);
   const saidCount = useRef(0);
   const sayMore = (text: string | null): void => setMoreSaid(text === null ? null : { n: ++saidCount.current, text });
-  // `drawn` is the ids of the Finished rows on screen when the press was made, so `settle` can tell the rows the press added.
-  const pressedAt = useRef<{ readonly from: number; readonly upTo: number; readonly drawn: ReadonlySet<number> } | null>(null);
+  // What the panel held when the press was made, so `settle` can tell the rows the press added: `drawn` is the ids of the Finished
+  // rows on screen, `live` the ids of the open runs (a run that is live now and closes while the page is awaited is not an add).
+  const pressedAt = useRef<{
+    readonly from: number; readonly upTo: number; readonly drawn: ReadonlySet<number>; readonly live: ReadonlySet<number>;
+  } | null>(null);
   const finishedList = useRef<HTMLUListElement>(null);
   const moreButton = useRef<HTMLButtonElement | null>(null);
   const foldBody = useRef<HTMLDivElement>(null);
@@ -413,7 +417,7 @@ export function RunsPanel({
   });
   // One decision for a press that is drawn: the effect and a later press both settle through it. It reads and clears the record
   // that Show more left holding the focus, so the record never outlives the press it waited with.
-  const settle = (from: number, drawn: ReadonlySet<number>): void => {
+  const settle = (from: number, drawn: ReadonlySet<number>, live: ReadonlySet<number>): void => {
     const left = moreLeftFocused.current;
     moreLeftFocused.current = false;
     pressedAt.current = null;
@@ -430,11 +434,14 @@ export function RunsPanel({
     }
     const added = drawnCount - from;
     sayMore(added > 0 ? moreShownWords(added) : null);
-    // Past the first row the press had drawn: a run that closed while the page was awaited enters above every drawn row, and the
-    // press did not add it. A nested review sits below its drawn work run, so it still qualifies.
+    // A row the press added is one the panel held neither as a drawn Finished row nor as a live run when the press was made. A run
+    // that was live and closed while the page was awaited (a work run, or a review nested under a drawn work run) is the second
+    // kind, so it never takes the focus. The slice from the first drawn row is for a run the panel never saw, one that opened and
+    // closed while the page was awaited: it enters above every drawn row, and the press did not add it.
     const rows = [...(finishedList.current?.querySelectorAll<HTMLElement>(':scope > li.prc-row') ?? [])];
+    const heldAtPress = (li: HTMLElement): boolean => { const id = Number(li.dataset.run); return drawn.has(id) || live.has(id); };
     const firstDrawn = rows.findIndex((li) => drawn.has(Number(li.dataset.run)));
-    const first = rows.slice(Math.max(firstDrawn, 0)).find((li) => !drawn.has(Number(li.dataset.run)))?.querySelector<HTMLElement>('.prc-run-link');
+    const first = rows.slice(Math.max(firstDrawn, 0)).find((li) => !heldAtPress(li))?.querySelector<HTMLElement>('.prc-run-link');
     if (moreButton.current === null && onPage()) {
       if (first !== undefined && first !== null) first.focus();
       else if (left) focusSurvivor();
@@ -446,14 +453,16 @@ export function RunsPanel({
     if (waitingOnPage) { setMoreSaid((s) => (s?.text === READING_MORE ? s : { n: ++saidCount.current, text: READING_MORE })); return; }
     // A press made after this render committed is drawn by the next render, which settles it.
     if (isOpen && !pageFailed && shown < press.upTo) return;
-    settle(press.from, press.drawn);
+    settle(press.from, press.drawn, press.live);
   }, [waitingOnPage, pageFailed, isOpen, drawnCount, heldCount, shown]);
   const pressMore = (): void => {
     if (waitingOnPage || (pageFailed && shown >= measuredRows)) return;
     // A press still recorded here, with this render not waiting on its page, is drawn but unsettled: settle it first, with the
     // values its own effect would read (this render's).
-    if (pressedAt.current !== null) settle(pressedAt.current.from, pressedAt.current.drawn);
-    pressedAt.current = { from: drawnCount, upTo: shown + FINISHED_FOLD, drawn: new Set(drawnFinished.map((e) => e.row.run.id)) };
+    if (pressedAt.current !== null) settle(pressedAt.current.from, pressedAt.current.drawn, pressedAt.current.live);
+    pressedAt.current = {
+      from: drawnCount, upTo: shown + FINISHED_FOLD, drawn: new Set(drawnFinished.map((e) => e.row.run.id)), live: new Set(open.map((r) => r.id)),
+    };
     setShown((n) => n + FINISHED_FOLD);
   };
 
