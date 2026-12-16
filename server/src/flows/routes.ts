@@ -14,12 +14,19 @@
 // Kit wave 17's Move to vN follows the same rule on one door: its preview asks the gate with no step-up and writes nothing;
 // applying it takes the step-up, beside Publish and the default, because it changes which version's prompts a running
 // programme is sent once the engine is Live.
+// Kit wave 18's hide or show of a template (`PUT /api/flows/templates/hidden`) asks the gate once with no step-up, beside a new
+// flow, a draft and a delete: hiding and showing are reversible in one tap and change no flow, version or programme, while
+// Publish, a default that names a flow and a move's apply each change what programmes pin or are sent.
 import type { FastifyInstance } from 'fastify';
-import type { FlowAnswer, FlowDoc, FlowMoveAnswer, FlowMovePreview, FlowProgrammeRow, FlowsListAnswer } from '../../../shared/flows.js';
+import type {
+  FlowAnswer, FlowDoc, FlowMoveAnswer, FlowMovePreview, FlowProgrammeRow, FlowsListAnswer, FlowTemplateHiddenAnswer,
+} from '../../../shared/flows.js';
 import type { AccountGate } from '../accounts/gate.js';
 import { refuseRoute } from '../refuse.js';
 import type { CoordStore } from '../coord/store.js';
-import { decideCreate, decideDefault, decideDraft, decideMoveBody, decidePublish, flowIdOf, problemsOf, type DoorRefusal } from './doors.js';
+import {
+  decideCreate, decideDefault, decideDraft, decideMoveBody, decidePublish, decideTemplateHidden, flowIdOf, problemsOf, type DoorRefusal,
+} from './doors.js';
 import { currentFlowBlockOf, decideMove, flowMoveNoticeOf, flowMovePreviewOf, ledBlockOf, moveHeldDetail, type MoveRefusal } from './move.js';
 import { FLOW_TEMPLATES } from './templates.js';
 import { flowBlockTitleOf, flowPositionOf } from './position.js';
@@ -41,7 +48,24 @@ export function registerFlowsRoutes(app: FastifyInstance, opts: FlowsRouteOpts):
     if (opts.coord === undefined) return refuseRoute(reply, 'unavailable');
     const list = opts.coord.listFlows();
     if (!list.ok) return refuseRoute(reply, 'unavailable', { detail: list.detail });
-    const answer: FlowsListAnswer = { flows: list.value, templates: [...FLOW_TEMPLATES], defaultFlowId: opts.coord.readDefaultFlow() };
+    // Kit wave 18: a failed read of the hidden list refuses the answer, rather than reading as none hidden.
+    const hidden = opts.coord.readHiddenTemplates();
+    if (!hidden.ok) return refuseRoute(reply, 'unavailable', { detail: hidden.detail });
+    const answer: FlowsListAnswer = { flows: list.value, templates: [...FLOW_TEMPLATES], defaultFlowId: opts.coord.readDefaultFlow(),
+      hiddenTemplates: hidden.value };
+    return answer;
+  });
+
+  // Kit wave 18: hide or show a template in the Flows list. Registered before the `:id` routes. One hidden list per installation;
+  // it changes no flow, version or programme, and a copy of a hidden template keeps its source.
+  app.put('/api/flows/templates/hidden', async (req, reply) => {
+    if (!opts.gate(req, reply, { cap: null, stepUp: false }).pass) return reply;
+    if (opts.coord === undefined) return refuseRoute(reply, 'unavailable');
+    const d = decideTemplateHidden(req.body);
+    if (!d.ok) return refuse(reply, d);
+    const done = opts.coord.setTemplateHidden(d.template, d.hidden, now());
+    if (!done.ok) return refuseRoute(reply, 'unavailable', { detail: done.detail });
+    const answer: FlowTemplateHiddenAnswer = { ok: true, hiddenTemplates: done.value };
     return answer;
   });
 

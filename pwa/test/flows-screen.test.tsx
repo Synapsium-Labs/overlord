@@ -1,9 +1,10 @@
 // The Flows screen (flows design 2026-11-19 §9): the list, a copy from a template, and the editor's save and publish.
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { flowExportJson, flowMoveSeenOf, skeletonFlowDoc, type FlowAnswer, type FlowDoc, type FlowMoveAnswer, type FlowMovePreview, type FlowsListAnswer } from '../../shared/flows';
 import { FlowsScreen } from '../src/flows/FlowsScreen';
-import { stepButtonName } from '../src/flows/flowWords';
+import { flowHandleName, stepButtonName } from '../src/flows/flowWords';
 
 type Call = { url: string; method: string; body: unknown };
 
@@ -36,6 +37,220 @@ describe('the Flows list', () => {
     await waitFor(() => expect(calls.some((c) => c.method === 'POST' && c.url === '/api/flows')).toBe(true));
     expect(calls.find((c) => c.method === 'POST')?.body).toEqual({ template: 'ccrc' });
     await waitFor(() => expect(location.pathname).toBe('/flows/4'));
+  });
+});
+
+// Kit wave 18, §13 Q2: hiding changes the list only; a hidden template stays usable from Show hidden.
+describe('the Flows list: hiding a template', () => {
+  const template = (id: string, title: string) => ({ id, version: 1, title, note: `${title} note.`, doc: skeletonFlowDoc(title) });
+  const two: FlowsListAnswer = { flows: [], templates: [template('ccrc', 'Ccrc method'), template('lean', 'Lean method')] };
+  const HIDE = '/api/flows/templates/hidden';
+  const gate = { status: 403, body: { ok: false, error: 'auth-off' } };
+
+  it('Hide takes a template off the list, and Show hidden brings it back', async () => {
+    const hidden = new Set<string>();
+    const calls = stubServer((c) => {
+      if (c.url === HIDE) {
+        const b = c.body as { template: string; hidden: boolean };
+        if (b.hidden) hidden.add(b.template); else hidden.delete(b.template);
+        return { body: { ok: true, hiddenTemplates: [...hidden] } };
+      }
+      return { body: { ...two, hiddenTemplates: [] } };
+    });
+    render(<FlowsScreen />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Hide the template Ccrc method' }));
+    await waitFor(() => expect(screen.queryByText('Ccrc method note.')).toBeNull());
+    expect(calls.find((c) => c.url === HIDE)).toMatchObject({ method: 'PUT', body: { template: 'ccrc', hidden: true } });
+    expect(screen.getByText('Lean method note.')).toBeInTheDocument();
+    const show = screen.getByRole('button', { name: 'Show hidden (1)' });
+    // The result is said in a polite status line, and focus lands on the Show hidden button (the pressed row is gone).
+    expect(screen.getByRole('status')).toHaveTextContent('Ccrc method is hidden.');
+    expect(show).toHaveFocus();
+    expect(show).toHaveAttribute('aria-expanded', 'false');
+    expect(show).toHaveAttribute('aria-controls');
+    // Red when the panel is drawn only open: `aria-controls` would name nothing while the disclosure is closed.
+    const collapsed = document.getElementById(show.getAttribute('aria-controls')!);
+    expect(collapsed).not.toBeNull();
+    expect(collapsed).not.toBeVisible();
+    fireEvent.click(show);
+    expect(show).toHaveAttribute('aria-expanded', 'true');
+    const panel = document.getElementById(show.getAttribute('aria-controls')!)!;
+    expect(panel).toBeVisible();
+    expect(within(panel).getByText('Ccrc method note.')).toBeInTheDocument();
+    expect(within(panel).getByText('hidden')).toBeInTheDocument();
+    expect(within(panel).getByRole('button', { name: 'Use template' })).toBeInTheDocument();
+    fireEvent.click(within(panel).getByRole('button', { name: 'Unhide the template Ccrc method' }));
+    await waitFor(() => expect(screen.queryByRole('button', { name: /^Show hidden/ })).toBeNull());
+    expect(calls.filter((c) => c.url === HIDE).at(-1)?.body).toEqual({ template: 'ccrc', hidden: false });
+    const back = screen.getByRole('button', { name: 'Hide the template Ccrc method' });
+    expect(screen.getByRole('status')).toHaveTextContent('Ccrc method is back in the list.');
+    expect(back).toHaveFocus();
+    // The last hidden template is back: the disclosure closes, so a later hide does not open it by itself.
+    fireEvent.click(screen.getByRole('button', { name: 'Hide the template Lean method' }));
+    const again = await screen.findByRole('button', { name: 'Show hidden (1)' });
+    expect(again).toHaveAttribute('aria-expanded', 'false');
+    // The list is not re-read after an act: the answer carries the hidden ids.
+    expect(calls.filter((c) => c.method === 'GET' && c.url === '/api/flows')).toHaveLength(1);
+  });
+
+  it('a hidden template can still be used from Show hidden', async () => {
+    const calls = stubServer((c) => (c.method === 'POST' ? { body: { ok: true, id: 4 } } : { body: { ...two, hiddenTemplates: ['ccrc'] } }));
+    render(<FlowsScreen />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Show hidden (1)' }));
+    fireEvent.click(screen.getAllByRole('button', { name: 'Use template' })[1]!);
+    await waitFor(() => expect(calls.find((c) => c.method === 'POST')?.body).toEqual({ template: 'ccrc' }));
+  });
+
+  it('an older server\'s list shows every template', async () => {
+    stubServer(() => ({ body: two }));
+    render(<FlowsScreen />);
+    expect(await screen.findByText('Ccrc method note.')).toBeInTheDocument();
+    expect(screen.getByText('Lean method note.')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^Show hidden/ })).toBeNull();
+    expect(screen.queryByText('Every template is hidden.')).toBeNull();
+  });
+
+  it('every template hidden: the section says so and still offers Show hidden', async () => {
+    stubServer(() => ({ body: { ...two, hiddenTemplates: ['ccrc', 'lean'] } }));
+    render(<FlowsScreen />);
+    expect(await screen.findByText('Every template is hidden.')).toBeInTheDocument();
+    expect(screen.queryByText('Ccrc method note.')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Show hidden (2)' })).toBeInTheDocument();
+  });
+
+  it('a refused hide says why and keeps the list', async () => {
+    stubServer((c) => (c.url === HIDE ? gate : { body: { ...two, hiddenTemplates: [] } }));
+    render(<FlowsScreen />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Hide the template Ccrc method' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Not hidden: sign-in is off on this console, and only a signed-in operator can change a flow');
+    expect(screen.getByText('Ccrc method note.')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^Show hidden/ })).toBeNull();
+  });
+
+  it('a refused unhide says why and keeps the template hidden', async () => {
+    stubServer((c) => (c.url === HIDE ? gate : { body: { ...two, hiddenTemplates: ['ccrc'] } }));
+    render(<FlowsScreen />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Show hidden (1)' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Unhide the template Ccrc method' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Still hidden: sign-in is off on this console');
+    expect(screen.getByRole('button', { name: 'Show hidden (1)' })).toBeInTheDocument();
+  });
+
+  // Red when an older answer is applied after a newer one was sent: the list would show the first act's ids.
+  it('the newer of two hide answers wins', async () => {
+    const releases: (() => void)[] = [];
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200, headers: { 'content-type': 'application/json' } });
+      if (String(input) !== HIDE) return json({ ...two, hiddenTemplates: [] });
+      const sent = JSON.parse(String(init?.body)) as { template: string };
+      // The first act's answer (only ccrc hidden) resolves after the second's (both hidden).
+      const answer = sent.template === 'ccrc' ? ['ccrc'] : ['ccrc', 'lean'];
+      await new Promise<void>((r) => { releases.push(r); });
+      return json({ ok: true, hiddenTemplates: answer });
+    }));
+    render(<FlowsScreen />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Hide the template Ccrc method' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Hide the template Lean method' }));
+    await waitFor(() => expect(releases).toHaveLength(2));
+    releases[1]!();
+    expect(await screen.findByText('Every template is hidden.')).toBeInTheDocument();
+    releases[0]!();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(screen.getByText('Every template is hidden.')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Show hidden (2)' })).toBeInTheDocument();
+  });
+
+  // Red when an answer is dropped because a later act was merely sent: the server hid ccrc, and the list would show it.
+  it('an older hide answer still lands when the newer act is refused', async () => {
+    const releases: Record<string, () => void> = {};
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
+      if (String(input) !== HIDE) return json(200, { ...two, hiddenTemplates: [] });
+      const sent = JSON.parse(String(init?.body)) as { template: string };
+      await new Promise<void>((r) => { releases[sent.template] = r; });
+      return sent.template === 'ccrc' ? json(200, { ok: true, hiddenTemplates: ['ccrc'] }) : json(403, { ok: false, error: 'auth-off' });
+    }));
+    render(<FlowsScreen />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Hide the template Ccrc method' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Hide the template Lean method' }));
+    await waitFor(() => expect(Object.keys(releases)).toHaveLength(2));
+    releases.lean!();
+    expect(await screen.findByRole('alert')).toHaveTextContent('Not hidden: sign-in is off on this console');
+    releases.ccrc!();
+    await waitFor(() => expect(screen.queryByText('Ccrc method note.')).toBeNull());
+    expect(screen.getByText('Lean method note.')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Show hidden (1)' })).toBeInTheDocument();
+    // The refusal still reads for the newest act, and the late answer set no status or focus of its own.
+    expect(screen.getByRole('alert')).toHaveTextContent('Not hidden: ');
+    expect(screen.getByRole('status')).toBeEmptyDOMElement();
+  });
+
+  it('a repeated identical refusal is announced again', async () => {
+    stubServer((c) => (c.url === HIDE ? gate : { body: { ...two, hiddenTemplates: [] } }));
+    render(<FlowsScreen />);
+    const hide = await screen.findByRole('button', { name: 'Hide the template Ccrc method' });
+    fireEvent.click(hide);
+    await screen.findByRole('alert');
+    fireEvent.click(hide);
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(await screen.findByRole('alert')).toHaveTextContent('Not hidden: ');
+  });
+
+  it('a hide answer with no list is a failed act: no throw, the list stays, and the note says why (fix round 1, F5)', async () => {
+    const calls = stubServer((c) => (c.url === HIDE ? { body: { ok: true } } : { body: { ...two, hiddenTemplates: [] } }));
+    render(<FlowsScreen />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Hide the template Ccrc method' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Not hidden: the answer carried no list of hidden templates');
+    expect(calls.filter((c) => c.url === HIDE)).toHaveLength(1);
+    expect(screen.getByText('Ccrc method note.')).toBeInTheDocument();
+    expect(screen.getByText('Lean method note.')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^Show hidden/ })).toBeNull();
+    expect(screen.queryByText('Ccrc method is hidden.')).toBeNull();
+  });
+
+  it('an unhide answer with no list says it is still hidden, and keeps the template hidden (fix round 1, F5)', async () => {
+    stubServer((c) => (c.url === HIDE ? { body: { ok: true, hiddenTemplates: 'ccrc' } } : { body: { ...two, hiddenTemplates: ['ccrc'] } }));
+    render(<FlowsScreen />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Show hidden (1)' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Unhide the template Ccrc method' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Still hidden: the answer carried no list of hidden templates');
+    expect(screen.getByRole('button', { name: 'Show hidden (1)' })).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByRole('button', { name: 'Unhide the template Ccrc method' })).toBeInTheDocument();
+  });
+
+  it('unhiding the last hidden template closes Show hidden, so a later hide leaves it collapsed (fix round 1, F15)', async () => {
+    const hidden = new Set<string>(['ccrc']);
+    stubServer((c) => {
+      if (c.url === HIDE) {
+        const b = c.body as { template: string; hidden: boolean };
+        if (b.hidden) hidden.add(b.template); else hidden.delete(b.template);
+        return { body: { ok: true, hiddenTemplates: [...hidden] } };
+      }
+      return { body: { ...two, hiddenTemplates: [...hidden] } };
+    });
+    render(<FlowsScreen />);
+    const show = await screen.findByRole('button', { name: 'Show hidden (1)' });
+    fireEvent.click(show);
+    expect(show).toHaveAttribute('aria-expanded', 'true');
+    fireEvent.click(screen.getByRole('button', { name: 'Unhide the template Ccrc method' }));
+    await waitFor(() => expect(screen.queryByRole('button', { name: /^Show hidden/ })).toBeNull());
+    fireEvent.click(screen.getByRole('button', { name: 'Hide the template Lean method' }));
+    const again = await screen.findByRole('button', { name: 'Show hidden (1)' });
+    expect(again).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.queryByText('Lean method note.')).toBeNull();
+    fireEvent.click(again);
+    expect(screen.getByText('Lean method note.')).toBeInTheDocument();
+  });
+
+  it('Hide works from the keyboard', async () => {
+    const calls = stubServer((c) => (c.url === HIDE ? { body: { ok: true, hiddenTemplates: ['ccrc'] } } : { body: { ...two, hiddenTemplates: [] } }));
+    render(<FlowsScreen />);
+    const hide = await screen.findByRole('button', { name: 'Hide the template Ccrc method' });
+    for (let i = 0; i < 12 && document.activeElement !== hide; i++) await userEvent.tab();
+    expect(hide).toHaveFocus();
+    await userEvent.keyboard('{Enter}');
+    await waitFor(() => expect(calls.find((c) => c.url === HIDE)?.body).toEqual({ template: 'ccrc', hidden: true }));
+    expect(await screen.findByRole('button', { name: 'Show hidden (1)' })).toHaveFocus();
   });
 });
 
@@ -463,6 +678,142 @@ describe('the programmes on a flow (flows wave 3a)', () => {
     expect(calls.some((c) => c.url.endsWith('/programmes'))).toBe(false);
     expect(screen.queryByText('Programmes on this flow')).toBeNull();
   });
+
+  // Kit wave 18, task 5: one read of the programmes, shared by the section and the canvas.
+  const reads = (calls: Call[]): number => calls.filter((c) => c.url.endsWith('/programmes')).length;
+
+  it('reads the programmes once for a pinned flow, and never for an unpinned one', async () => {
+    const programmes = [{ slug: 'programme-a', title: 'Programme A', version: 1, position: { blockId: 'dispatch', blockTitle: null, why: 'w' } }];
+    const pinned = stubServer((c) => (c.url.endsWith('/programmes') ? { body: { programmes } } : { body: pinnedAnswer() }));
+    const one = render(<FlowsScreen openId={4} />);
+    expect(await screen.findByText('Programme A')).toBeInTheDocument();
+    expect(reads(pinned)).toBe(1);
+    one.unmount();
+    vi.unstubAllGlobals();
+    const unpinned = stubServer((c) => (c.url.endsWith('/programmes') ? { body: { programmes } } : { body: answerFor(skeletonFlowDoc('Mine'), [1]) }));
+    render(<FlowsScreen openId={4} />);
+    expect(await screen.findByText('Steps')).toBeInTheDocument();
+    await new Promise((r) => setTimeout(r, 30));
+    expect(reads(unpinned)).toBe(0);
+    expect(screen.queryByText('Programmes on this flow')).toBeNull();
+  });
+
+  it("draws a programme's dot on its step in the diagram, and none for a null, an unplaced or a vanished step", async () => {
+    const programmes = [
+      { slug: 'programme-a', title: 'Programme A', version: 1, position: { blockId: 'dispatch', blockTitle: null, why: 'w' } },
+      { slug: 'programme-b', title: 'Programme B', version: 1, position: null },
+      { slug: 'programme-c', title: 'Programme C', version: 1 },
+      { slug: 'programme-d', title: 'Programme D', version: 1, position: { blockId: 'removed-since', blockTitle: 'Gone', why: 'w' } },
+    ];
+    stubServer((c) => (c.url.endsWith('/programmes') ? { body: { programmes } } : { body: pinnedAnswer() }));
+    const { container } = render(<FlowsScreen openId={4} />);
+    await screen.findByText('Programme A');
+    await waitFor(() => expect(container.querySelectorAll('circle.flow-live')).toHaveLength(1));
+    const dispatch = skeletonFlowDoc('Mine').blocks.find((b) => b.id === 'dispatch')!;
+    const step = screen.getByRole('button', { name: stepButtonName(dispatch, { titles: ['Programme A'], ended: false }) });
+    expect(step.querySelector('circle.flow-live')).not.toBeNull();
+    // The vanished step's programme is still listed below, not drawn.
+    expect(screen.getByText('Programme D')).toBeInTheDocument();
+  });
+
+  it('an answer whose list holds a null reads as a failed read and does not throw while rendering (fix round 1, F3)', async () => {
+    const programmes = [{ slug: 'programme-a', title: 'Programme A', version: 1, position: { blockId: 'dispatch', blockTitle: null, why: 'w' } }, null];
+    stubServer((c) => (c.url.endsWith('/programmes') ? { body: { programmes } } : { body: pinnedAnswer() }));
+    const { container } = render(<FlowsScreen openId={4} />);
+    expect(await screen.findByText(/The programmes could not be read/)).toBeInTheDocument();
+    expect(screen.queryByText('Programme A')).toBeNull();
+    expect(container.querySelectorAll('circle.flow-live')).toHaveLength(0);
+  });
+
+  it('reads the programmes again after a move succeeds (two reads in all)', async () => {
+    let moved = false;
+    const base = answerFor(skeletonFlowDoc('Mine'), [1, 3]);
+    const twoVersions: FlowAnswer = { ...base, flow: { ...base.flow, pinnedBy: 1 } };
+    const preview: FlowMovePreview = {
+      from: 1, to: 3, current: { blockId: 'build', title: 'Build it', source: 'report' },
+      mapping: { kind: 'maps', blockId: 'build', title: 'Build it' }, changedPrompts: [], removedBlocks: [],
+    };
+    const MOVE = '/api/flows/4/programmes/programme-a/move';
+    const calls = stubServer((c) => {
+      if (c.url === MOVE) return (c.body as { apply?: boolean }).apply === true
+        ? (moved = true, { body: { ok: true, id: 4, version: 3, mapping: preview.mapping, toBlock: 'build', picked: false, notice: null } satisfies FlowMoveAnswer })
+        : { body: { ok: true, preview } };
+      if (c.url.endsWith('/programmes')) return { body: { programmes: [{ slug: 'programme-a', title: 'Programme A', version: moved ? 3 : 1, position: { blockId: null, blockTitle: null, why: 'w' } }] } };
+      return { body: twoVersions };
+    });
+    render(<FlowsScreen openId={4} stepUpDeps={{ client: { stepUpStart: vi.fn(), stepUpFinish: vi.fn(), stepUpPassphrase: vi.fn() } }} />);
+    fireEvent.click(await screen.findByRole('button', { name: /^Move to v3/ }));
+    expect(reads(calls)).toBe(1);
+    fireEvent.click(await screen.findByRole('button', { name: /^Confirm the move/ }));
+    await waitFor(() => expect(reads(calls)).toBe(2));
+    expect(await screen.findByText('v3 · not on a step')).toBeInTheDocument();
+  });
+
+  // Fix round 1 (review of task 5, item 1): a read that fails after a good one keeps the rows, and says they may be old.
+  it('a failed re-read after a move keeps the rows and says they may be out of date; a later good read clears it', async () => {
+    let moved = false;
+    let down = false;
+    const base = answerFor(skeletonFlowDoc('Mine'), [1, 3]);
+    const twoVersions: FlowAnswer = { ...base, flow: { ...base.flow, pinnedBy: 1 } };
+    const preview: FlowMovePreview = {
+      from: 1, to: 3, current: { blockId: 'build', title: 'Build it', source: 'report' },
+      mapping: { kind: 'maps', blockId: 'build', title: 'Build it' }, changedPrompts: [], removedBlocks: [],
+    };
+    const MOVE = '/api/flows/4/programmes/programme-a/move';
+    stubServer((c) => {
+      if (c.url === MOVE) return (c.body as { apply?: boolean }).apply === true
+        ? (moved = true, down = true, { body: { ok: true, id: 4, version: 3, mapping: preview.mapping, toBlock: 'build', picked: false, notice: null } satisfies FlowMoveAnswer })
+        : { body: { ok: true, preview } };
+      if (c.url.endsWith('/programmes')) {
+        return down ? { status: 503, body: { ok: false, error: 'unavailable' } }
+          : { body: { programmes: [{ slug: 'programme-a', title: 'Programme A', version: moved ? 3 : 1, position: { blockId: null, blockTitle: null, why: 'w' } }] } };
+      }
+      return { body: twoVersions };
+    });
+    render(<FlowsScreen openId={4} stepUpDeps={{ client: { stepUpStart: vi.fn(), stepUpFinish: vi.fn(), stepUpPassphrase: vi.fn() } }} />);
+    fireEvent.click(await screen.findByRole('button', { name: /^Move to v3/ }));
+    expect(screen.queryByRole('alert')).toBeNull();
+    fireEvent.click(await screen.findByRole('button', { name: /^Confirm the move/ }));
+    const alert = await screen.findByRole('alert');
+    expect(alert.textContent).toMatch(/^Not read again: .+\. What is shown may be out of date\.$/);
+    expect(screen.getByText('v1 · not on a step')).toBeInTheDocument();
+    down = false;
+    await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
+    expect(await screen.findByText('v3 · not on a step')).toBeInTheDocument();
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('a first read that fails shows the could-not-be-read alert and no rows, and no stale line', async () => {
+    stubServer((c) => (c.url.endsWith('/programmes') ? { status: 503, body: { ok: false, error: 'unavailable' } } : { body: pinnedAnswer() }));
+    render(<FlowsScreen openId={4} />);
+    const alert = await screen.findByRole('alert');
+    expect(alert.textContent).toMatch(/^The programmes could not be read: /);
+    expect(screen.queryByText(/Not read again/)).toBeNull();
+    expect(screen.queryByText(/^v1 · (not on a step|dispatch)/)).toBeNull();
+  });
+
+  // Fix round 1, item 4: an answer with no list is a failed read, with a word, not an empty list and not a throw.
+  it('an answer with no programmes list is a failed read with a word', async () => {
+    stubServer((c) => (c.url.endsWith('/programmes') ? { body: {} } : { body: pinnedAnswer() }));
+    render(<FlowsScreen openId={4} />);
+    expect(await screen.findByRole('alert')).toHaveTextContent('The programmes could not be read: the answer carried no list of programmes');
+  });
+
+  // Fix round 1, item 3: the dots follow the pin. A flow that stops being pinned while open draws none.
+  it('draws no dot once the flow is no longer pinned', async () => {
+    let pinnedBy = 1;
+    stubServer((c) => {
+      if (c.method === 'PUT' && c.url === '/api/flows/default') { pinnedBy = 0; return { body: { ok: true, defaultFlowId: 4 } }; }
+      if (c.url.endsWith('/programmes')) return { body: { programmes: [{ slug: 'programme-a', title: 'Programme A', version: 1, position: { blockId: 'dispatch', blockTitle: null, why: 'w' } }] } };
+      const a = answerFor(skeletonFlowDoc('Mine'), [1]);
+      return { body: { ...a, flow: { ...a.flow, pinnedBy } } };
+    });
+    const { container } = render(<FlowsScreen openId={4} />);
+    await waitFor(() => expect(container.querySelectorAll('circle.flow-live')).toHaveLength(1));
+    fireEvent.click(screen.getByRole('button', { name: 'Use for new programmes' }));
+    await waitFor(() => expect(screen.queryByText('Programmes on this flow')).toBeNull());
+    expect(container.querySelectorAll('circle.flow-live')).toHaveLength(0);
+  });
 });
 
 describe('moving a step on the canvas (flows wave 5a)', () => {
@@ -483,6 +834,63 @@ describe('moving a step on the canvas (flows wave 5a)', () => {
     expect(saved.blocks.find((b) => b.id === first.id)?.at).toEqual({ x: first.at.x + 40, y: first.at.y });
     // A move is a draft edit only: nothing publishes, and no flow runs.
     expect(calls.filter((c) => c.method === 'POST'), 'no publish, no other write').toEqual([]);
+  });
+});
+
+// Kit wave 18, task 6: connecting on the canvas, and selection's one owner (the editor's `selected`).
+describe('connecting steps on the canvas (Kit wave 18)', () => {
+  const byId = (doc: FlowDoc, id: string) => doc.blocks.find((b) => b.id === id)!;
+  const outlineRow = (word: string): HTMLElement => screen.getByText(word, { exact: false }).closest('button')!;
+
+  it('a keyboard connection changes the outline, marks the draft unsaved, selects the source step and opens its inspector', async () => {
+    const doc = skeletonFlowDoc('Mine');
+    const [dispatch, verify, review] = [byId(doc, 'dispatch'), byId(doc, 'verify'), byId(doc, 'review')];
+    const calls = stubServer(() => ({ body: answerFor(doc) }));
+    render(<FlowsScreen openId={4} />);
+    const handle = await screen.findByRole('button', { name: flowHandleName('dispatched', dispatch.title, verify.title) });
+    expect(outlineRow(`dispatched → ${verify.title}`).getAttribute('aria-pressed')).toBe('false');
+    expect(screen.queryByText('unsaved changes')).toBeNull();
+    fireEvent.keyDown(handle, { key: 'Enter' });
+    fireEvent.keyDown(screen.getByRole('button', { name: stepButtonName(review) }), { key: 'Enter' });
+    // The outline's line for the step now reads the new target, and that row is the pressed one.
+    const row = outlineRow(`dispatched → ${review.title}`);
+    expect(row.getAttribute('aria-pressed')).toBe('true');
+    expect(screen.getByText('unsaved changes')).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: dispatch.title })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: stepButtonName(dispatch) }).getAttribute('aria-pressed')).toBe('true');
+    // The inspector shows the new target.
+    expect(screen.getByLabelText('Where dispatched leads')).toHaveValue('review');
+    expect(calls.filter((c) => c.method !== 'GET'), 'a connection is a draft edit only').toEqual([]);
+  });
+
+  it('a pointer drag from a handle to a step does the same', async () => {
+    const doc = skeletonFlowDoc('Mine');
+    const [verify, review] = [byId(doc, 'verify'), byId(doc, 'review')];
+    stubServer(() => ({ body: answerFor(doc) }));
+    render(<FlowsScreen openId={4} />);
+    const handle = await screen.findByRole('button', { name: flowHandleName('verified', verify.title, review.title) });
+    // verify stands at (464, 96): its handle is centred at (624, 160); close-wave at (904, 96) has its centre at (992, 128).
+    // The drop is the pointer's own point (jsdom's svg box is all zeros, so a client point is the diagram's own).
+    fireEvent.pointerDown(handle, { clientX: 624, clientY: 160, pointerId: 1, button: 0 });
+    fireEvent.pointerMove(handle, { clientX: 992, clientY: 128, pointerId: 1 });
+    fireEvent.pointerUp(handle, { clientX: 992, clientY: 128, pointerId: 1 });
+    expect(outlineRow(`verified → ${byId(doc, 'close-wave').title}`).getAttribute('aria-pressed')).toBe('true');
+    expect(screen.getByText('unsaved changes')).toBeInTheDocument();
+  });
+
+  it('selecting on the canvas presses the outline row, and selecting in the outline presses the canvas step', async () => {
+    const doc = skeletonFlowDoc('Mine');
+    const [dispatch, verify] = [byId(doc, 'dispatch'), byId(doc, 'verify')];
+    stubServer(() => ({ body: answerFor(doc) }));
+    render(<FlowsScreen openId={4} />);
+    const canvasStep = (b: typeof dispatch) => screen.getByRole('button', { name: stepButtonName(b) });
+    fireEvent.click(await screen.findByRole('button', { name: stepButtonName(dispatch) }), { detail: 1 });
+    expect(outlineRow(`dispatched → ${verify.title}`).getAttribute('aria-pressed')).toBe('true');
+    expect(canvasStep(dispatch).getAttribute('aria-pressed')).toBe('true');
+    fireEvent.click(outlineRow(`verified → `));
+    expect(canvasStep(verify).getAttribute('aria-pressed')).toBe('true');
+    expect(canvasStep(dispatch).getAttribute('aria-pressed')).toBe('false');
+    expect(outlineRow(`dispatched → `).getAttribute('aria-pressed')).toBe('false');
   });
 });
 
@@ -787,6 +1195,8 @@ describe('Move to vN on the Flows page (Kit wave 17)', () => {
     fireEvent.click(screen.getByRole('button', { name: /^Confirm the move/ }));
     await waitFor(() => expect(applies).toBe(2));
     expect(calls.filter((c) => c.url === MOVE)).toHaveLength(3);
+    // Review of task 4: red when the success path stops releasing the note this move claimed: it would still say "press Confirm again".
+    await waitFor(() => expect(screen.queryByText(STEP_NOTE)).toBeNull());
   });
 
   // Red when `open()` does not reset the echo: after Cancel and a reopen the stale step-up line shows again.
@@ -805,6 +1215,75 @@ describe('Move to vN on the Flows page (Kit wave 17)', () => {
     await offer();
     await screen.findByText('Old words');
     expect(screen.queryByText("Confirm it's you in the note above, then press Confirm the move again.")).toBeNull();
+  });
+
+  const STEP_NOTE = "Nothing changed yet. Confirm it's you, then press Confirm the move again.";
+  const confirmPassphrase = async (): Promise<void> => {
+    fireEvent.change(await screen.findByLabelText('Passphrase'), { target: { value: 'pass' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm with passphrase' }));
+    await waitFor(() => expect(screen.queryByLabelText('Passphrase')).toBeNull());
+  };
+
+  // Review 6069 F1: red when a second Confirm loses the note's owner, so a later refusal or Cancel leaves "press Confirm again".
+  it('a second refusal after the step-up, then Cancel: the move\'s note is gone', async () => {
+    let applies = 0;
+    serve((c) => {
+      if (c.url !== MOVE) return undefined;
+      if ((c.body as { apply?: boolean }).apply !== true) return { body: { ok: true, preview: mapsPreview } };
+      applies += 1;
+      return applies === 1 ? { status: 403, body: { ok: false, error: 'step-up-required' } }
+        : { status: 409, body: { ok: false, error: 'superseded', detail: 'the programme moved since the preview' } };
+    });
+    render(<FlowsScreen openId={4} stepUpDeps={{ client: stepClient() }} />);
+    await offer();
+    fireEvent.click(await screen.findByRole('button', { name: /^Confirm the move/ }));
+    expect(await screen.findByText(STEP_NOTE)).toBeInTheDocument();
+    await confirmPassphrase();
+    fireEvent.click(screen.getByRole('button', { name: /^Confirm the move/ }));
+    expect(await screen.findByText('Not moved: superseded: the programme moved since the preview')).toBeInTheDocument();
+    expect(screen.queryByText(STEP_NOTE)).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: /^Cancel the move/ }));
+    expect(screen.queryByText(STEP_NOTE)).toBeNull();
+  });
+
+  // Review 6069 A-1: red when Cancel clears whichever note is showing, not only the one this move set.
+  it('Cancel leaves a note another act set while the preview was open', async () => {
+    serve((c) => {
+      if (c.method === 'PUT') return { body: { ok: true, problems: [] } };
+      if (c.url !== MOVE) return undefined;
+      return (c.body as { apply?: boolean }).apply === true ? { status: 403, body: { ok: false, error: 'step-up-required' } }
+        : { body: { ok: true, preview: mapsPreview } };
+    });
+    render(<FlowsScreen openId={4} stepUpDeps={{ client: stepClient() }} />);
+    await offer();
+    fireEvent.click(await screen.findByRole('button', { name: /^Confirm the move/ }));
+    expect(await screen.findByText(STEP_NOTE)).toBeInTheDocument();
+    await confirmPassphrase();
+    fireEvent.change(screen.getByRole('textbox', { name: 'Title' }), { target: { value: 'Renamed' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save draft' }));
+    expect(await screen.findByText('Draft saved.')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /^Cancel the move/ }));
+    expect(screen.getByText('Draft saved.')).toBeInTheDocument();
+  });
+
+  // Wave 17 note section 6 minor (plan decision 9, D-9804): red when a successful move wipes a note another act set.
+  it('a move that succeeds leaves another act\'s note alone', async () => {
+    serve((c) => {
+      if (c.method === 'PUT') return { body: { ok: true, problems: [] } };
+      if (c.url !== MOVE) return undefined;
+      return (c.body as { apply?: boolean }).apply === true
+        ? { body: { ok: true, id: 4, version: 3, mapping: mapsPreview.mapping, toBlock: 'build', picked: false, notice: null } satisfies FlowMoveAnswer }
+        : { body: { ok: true, preview: mapsPreview } };
+    });
+    render(<FlowsScreen openId={4} stepUpDeps={{ client: stepClient() }} />);
+    await offer();
+    await screen.findByText('Old words');
+    fireEvent.change(screen.getByRole('textbox', { name: 'Title' }), { target: { value: 'Renamed' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save draft' }));
+    expect(await screen.findByText('Draft saved.')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /^Confirm the move/ }));
+    await waitFor(() => expect(screen.queryByText('Old words')).toBeNull());
+    expect(screen.getByText('Draft saved.')).toBeInTheDocument();
   });
 
   // Red when the move's refusal says it cannot "change a flow": a move changes a programme's pin, not a flow.

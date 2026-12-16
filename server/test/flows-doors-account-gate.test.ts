@@ -70,25 +70,27 @@ async function call(r: Rig, method: Method, url: string, payload?: object, cooki
   return { status: res.statusCode, body: res.json() as Record<string, unknown> };
 }
 
-/** The five writes, each with a body that would succeed past the gate. */
+/** The six writes this file drives (the move door's gate cases are its own file's), each with a body that would succeed past
+ *  the gate. Kit wave 18 added hiding a template. */
 const writes = (id: number): readonly (readonly [Method, string, object | undefined])[] => [
   ['POST', '/api/flows', { template: 'ccrc' }],
   ['PUT', `/api/flows/${id}/draft`, { doc: findTemplate('ccrc')!.doc }],
   ['POST', `/api/flows/${id}/publish`, { doc: findTemplate('ccrc')!.doc }],
   ['PUT', '/api/flows/default', { flowId: id }],
+  ['PUT', '/api/flows/templates/hidden', { template: 'ccrc', hidden: true }],
   ['DELETE', `/api/flows/${id}`, undefined],
 ];
 
-/** What a write could have moved: the flows, their versions, and the default. */
+/** What a write could have moved: the flows, their versions, the default, and the hidden templates. */
 const snapshot = (coord: CoordStore): string => {
   const list = coord.listFlows();
   if (!list.ok) throw new Error(list.detail);
-  return JSON.stringify({ flows: list.value, def: coord.readDefaultFlow() });
+  return JSON.stringify({ flows: list.value, def: coord.readDefaultFlow(), hidden: coord.readHiddenTemplates() });
 };
 
 describe('the Flows writes ask the account gate (Kit wave 15 PR A)', () => {
   // Red when any write loses its gate call: that write then acts dark and the store moves.
-  it('each of the five writes refuses auth-off while sign-in is dark, and the store is unchanged', async () => {
+  it('each of the six writes refuses auth-off while sign-in is dark, and the store is unchanged', async () => {
     const r = rig({ enabled: false });
     const id = seedPublished(r.coord);
     const before = snapshot(r.coord);
@@ -101,7 +103,7 @@ describe('the Flows writes ask the account gate (Kit wave 15 PR A)', () => {
   });
 
   // Red when any write loses its gate call: with sign-in armed and no session, that write would act.
-  it('each of the five writes refuses unauthenticated with no session, and the store is unchanged', async () => {
+  it('each of the six writes refuses unauthenticated with no session, and the store is unchanged', async () => {
     const r = rig();
     const id = seedPublished(r.coord);
     const before = snapshot(r.coord);
@@ -169,6 +171,19 @@ describe('the Flows writes ask the account gate (Kit wave 15 PR A)', () => {
     const del = await call(r, 'DELETE', `/api/flows/${id}`, undefined, COOKIE);
     expect(del).toEqual({ status: 409, body: { ok: false, error: 'flow-pinned', detail: 'pinned by 1 programme' } });
     expect(r.coord.readFlow(id)).toMatchObject({ ok: true, value: { versions: [{ version: 1 }] } });
+  });
+
+  // Kit wave 18: hiding or showing a template is reversible and changes no flow, version or programme, so it takes no step-up.
+  // Red when a step-up is added to the door: a session that has not stepped up would then answer step-up-required, and when the
+  // gate call is dropped the dark and anonymous cases above go red with it.
+  it('the hide door asks the account gate with no step-up: a session that never stepped up hides and shows a template', async () => {
+    const r = rig();
+    expect(r.steppedUp.size).toBe(0);
+    expect(await call(r, 'PUT', '/api/flows/templates/hidden', { template: 'ccrc', hidden: true }, COOKIE))
+      .toEqual({ status: 200, body: { ok: true, hiddenTemplates: ['ccrc'] } });
+    expect(r.coord.readHiddenTemplates()).toEqual({ ok: true, value: ['ccrc'] });
+    expect(await call(r, 'PUT', '/api/flows/templates/hidden', { template: 'ccrc', hidden: false }, COOKIE))
+      .toEqual({ status: 200, body: { ok: true, hiddenTemplates: [] } });
   });
 
   // Red when a read gains the gate: it would then answer auth-off dark.

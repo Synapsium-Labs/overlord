@@ -842,9 +842,14 @@ describe('coord.db: migration 4 — runs.dispatchStartedAt', () => {
     // and MIGRATIONS[176] (mail_runless_by_subject, the coordinator-kickoff read's partial index, D-9772),
     // and MIGRATIONS[177] (admission_wake_mail, the admission wake notice's evidence of the run it verified, Task 6n),
     // and MIGRATIONS[178] (coordinator_calls.ticketKey, the ticket a block names, coordinator unattended work U4-1),
-    // and MIGRATIONS[179] (flow_pin_moves, the flow pin's history, Kit wave 17).
-    expect(COORD_SCHEMA_VERSION).toBe(184);
-    expect(MIGRATIONS.length).toBe(184);
+    // and MIGRATIONS[179] (flow_pin_moves, the flow pin's history, Kit wave 17),
+    // and MIGRATIONS[180] (operator_items.subject, a server item's subject, D-9770),
+    // and MIGRATIONS[181] (continuity_degrade_stays, a degraded renewal's notice and its streak, D-9771),
+    // and MIGRATIONS[182] (claude_build_own_lists, the own-lists capture, Overlord own lists W2),
+    // and MIGRATIONS[183] (products, product_repositories and programs.product, the operator's project, Projects P1),
+    // and MIGRATIONS[184] (flow_hidden_templates, the operator's hidden templates list, Kit wave 18).
+    expect(COORD_SCHEMA_VERSION).toBe(185);
+    expect(MIGRATIONS.length).toBe(185);
   });
 
   it('is ADDITIVE: every column migration 1 wrote is still on the table, unchanged', () => {
@@ -1083,8 +1088,11 @@ describe('coord.db: migration 11— runs.kind and runs.reviews (design 2026-09-1
     // and MIGRATIONS[174] (the gate item's link on flow_outcomes, Kit wave 16), and MIGRATIONS[175] (the start scope
     // record), and MIGRATIONS[176] (the coordinator-kickoff read's partial index, D-9772), and MIGRATIONS[177] (the
     // admission wake's evidence table, Task 6n), and MIGRATIONS[178] (the ticket a block names), and MIGRATIONS[179] (the
-    // flow pin's history, Kit wave 17); the migration above is still entry 11.
-    expect(COORD_SCHEMA_VERSION).toBe(184);
+    // flow pin's history, Kit wave 17), and MIGRATIONS[180] (a server item's subject, D-9770), and MIGRATIONS[181] (the
+    // degrade stays, D-9771), and MIGRATIONS[182] (the own-lists capture, own lists W2), and MIGRATIONS[183] (the
+    // operator's project, Projects P1), and MIGRATIONS[184] (the hidden templates list, Kit wave 18); the migration above
+    // is still entry 11.
+    expect(COORD_SCHEMA_VERSION).toBe(185);
     const row = db.prepare('SELECT kind, reviews FROM runs').get() as { kind: string; reviews: number | null };
     expect(row).toEqual({ kind: 'work', reviews: null });
     db.close();
@@ -3660,6 +3668,34 @@ describe('coord.db: flow_pin_moves, the flow pin’s history (Kit wave 17)', () 
     expect(() => ins.run(3, 3)).toThrow(/CHECK/);
     expect(() => ins.run(3, 2)).toThrow(/CHECK/);
     expect(() => db.prepare("INSERT INTO flow_pin_moves (program, flowId, fromVersion, toVersion, picked, byId, at) VALUES ('p', 1, 3, 4, 2, 'operator', 3)").run()).toThrow(/CHECK/);
+    db.close();
+  });
+});
+
+describe('coord.db: flow_hidden_templates, the hidden templates list (Kit wave 18, D-9801)', () => {
+  /** Found by its DDL, never hard-coded: slots are positional, and a sibling migration landing first moves this one. */
+  const SLOT = MIGRATIONS.findIndex((m) => m.includes('CREATE TABLE flow_hidden_templates')) + 1;
+  it('is appended after Kit wave 17\'s pin history, and is exactly one table', () => {
+    expect(SLOT).toBeGreaterThan(MIGRATIONS.findIndex((m) => m.includes('CREATE TABLE flow_pin_moves')) + 1);
+    expect(MIGRATIONS[SLOT - 1]!.replace(/--[^\n]*/g, '').replace(/\s+/g, ' ').trim()).toBe(
+      'CREATE TABLE flow_hidden_templates (template TEXT PRIMARY KEY, at INTEGER NOT NULL);');
+  });
+
+  it('upgrades a database at the slot before: it starts empty, and one row per template id', () => {
+    const p = dbPathIn(mkTmp('ccrc-coord-'));
+    mkdirSync(path.dirname(p), { recursive: true });
+    const raw = new DatabaseSync(p);
+    tx(raw, () => {
+      for (let v = 0; v < SLOT - 1; v++) raw.exec(MIGRATIONS[v]!);
+      raw.exec(`PRAGMA user_version = ${SLOT - 1}`);
+    });
+    raw.close();
+    const db = openCoordDb(p);
+    expect((db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version).toBe(COORD_SCHEMA_VERSION);
+    expect(db.prepare('SELECT COUNT(*) AS n FROM flow_hidden_templates').get()).toEqual({ n: 0 });
+    const ins = db.prepare('INSERT INTO flow_hidden_templates (template, at) VALUES (?, 1)');
+    ins.run('a');
+    expect(() => ins.run('a')).toThrow(/UNIQUE/);
     db.close();
   });
 });

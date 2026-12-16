@@ -4740,6 +4740,9 @@ export class CoordStore {
   deleteFlow(id: number): ReturnType<typeof flows.deleteFlow> { return flows.deleteFlow(this.db, id); }
   readDefaultFlow(): number | null { return flows.readDefaultFlow(this.db); }
   setDefaultFlow(id: number | null): ReturnType<typeof flows.setDefaultFlow> { return flows.setDefaultFlow(this.db, id); }
+  // Kit wave 18 (D-9801): the hidden templates list, sorted ids; `flowsStore.ts#setTemplateHidden` is its one writer.
+  readHiddenTemplates(): flows.FlowsRead<string[]> { return flows.readHiddenTemplates(this.db); }
+  setTemplateHidden(template: string, hidden: boolean, at: number): flows.FlowsRead<string[]> { return flows.setTemplateHidden(this.db, template, hidden, at); }
   flowPinnedBy(id: number): number { return flows.flowPinnedBy(this.db, id); }
   readProgrammeFlowPin(slug: string): flows.FlowPin | null { return flows.readProgrammeFlowPin(this.db, slug); }
   recordFlowOutcome(r: Omit<flows.FlowOutcomeRow, 'id'>): number { return flows.recordFlowOutcome(this.db, r); }
