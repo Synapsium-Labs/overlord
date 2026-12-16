@@ -89,6 +89,10 @@ export const claimBrokenWords = (claimId: number): string => `Claim #${claimId} 
 export const breakMaybeLandedWords = (claimId: number): string =>
   `The break of claim #${claimId} may have landed; the list is read again.`;
 
+/** A refusal that came back after its sheet was closed (or open on another claim): the panel's polite status says it, with the
+ *  claim's number, since the sheet that would have shown the sentence is gone. */
+export const breakRefusedWords = (claimId: number, sentence: string): string => `Break of claim #${claimId}: ${sentence}`;
+
 /** One sentence per refusal (plan §4). `claim-terminal` reads by the row's state; `ended` is its arm for any other state or
  *  none; `unsent` is no answer, or a word this build does not hold. */
 export const BREAK_REFUSAL_TEXT = {

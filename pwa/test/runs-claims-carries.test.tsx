@@ -1,0 +1,265 @@
+// The Runs & claims tab's focus and Break edges (desktop polish completion plan, Task 6b, step 2): the focus after a page that
+// nests a review under an already drawn run, and Break's double press, its cancellation while a request is pending, and its
+// cancellation before a re-read removes the opener. Every fetch is injected. Placeholders only.
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { useState, type ReactNode } from 'react';
+import type { ClaimSummary, ClaimsListAnswer, RunHit } from '../../shared/api';
+import type { RunSignalsAnswer } from '../src/lib/api';
+import { ApiError } from '../src/lib/apiError';
+import { clearAuthLost } from '../src/lib/auth';
+import { ClaimsPanel, type BreakClaim } from '../src/ledgers/ClaimsPanel';
+import { programmeClaimsOf } from '../src/ledgers/claimsTable';
+import type { ClosedRead } from '../src/ledgers/ProgrammeRuns';
+import { RunsPanel, type RunsPanelProps } from '../src/ledgers/RunsPanel';
+import {
+  BREAK_REFUSAL_TEXT, breakRefusedWords, claimBrokenWords, moreShownWords, READING_MORE,
+} from '../src/ledgers/runsClaimsWords';
+
+afterEach(() => { cleanup(); clearAuthLost(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
+
+const NOW = Date.now();
+const MIN = 60_000;
+const HOUR = 60 * MIN;
+
+const claim = (over: Partial<ClaimSummary> & { id: number }): ClaimSummary => ({
+  project: 'project-a', paths: ['pwa/src/a.ts'], heldBy: 'worker-a', heldByUuid: null, intent: 'wave 3',
+  runId: 412, state: 'live', createdAt: NOW - HOUR, renewedAt: NOW - MIN, expiresAt: NOW + 12 * MIN,
+  hardExpiresAt: NOW - HOUR + 8 * HOUR, endedAt: null, endedBy: null, chainedFrom: null, ...over,
+});
+const answer = (claims: ClaimSummary[]): ClaimsListAnswer => ({ ok: true, claims, recentlyLapsed: [] });
+const hit = (id: number, closedAt: number, over: Partial<RunHit> = {}): RunHit => ({
+  id, program: 'prog-a', programTitle: 'Programme A', wave: id, waveOf: null, kind: 'work', reviews: null, state: 'done',
+  project: 'project-a', workspace: `w${id}`, branch: `ws/w${id}`, claimedBy: 'prog-a-coord', openedAt: closedAt - HOUR, closedAt,
+  runTitle: null, closedBy: 'coordinator', closeDetail: null, ...over,
+});
+const okClosed = (runs: RunHit[], over: Partial<Extract<ClosedRead, { kind: 'ok' }>> = {}): ClosedRead =>
+  ({ kind: 'ok', runs, next: null, more: 'idle', ...over });
+const signals = (): RunSignalsAnswer =>
+  ({ ok: true, signals: { signals: { suite: { ok: true, value: 'green' } } } } as unknown as RunSignalsAnswer);
+const many = (n: number, from = 100): RunHit[] => Array.from({ length: n }, (_, i) => hit(from - i, NOW - (i + 1) * HOUR));
+
+function panel(over: Partial<RunsPanelProps> = {}): RunsPanelProps {
+  return {
+    open: [], closed: okClosed([]), retryClosed: () => {}, moreClosed: () => {}, sessions: [], fleetFrameSeen: true, runsHeard: true,
+    quietMs: null, tickets: { byRun: new Map(), why: 'none' }, epicHref: (k) => `/programmes/prog-a/epics/${k}`, epoch: 0, onReload: () => {},
+    readSignals: vi.fn(async () => signals()), ...over,
+  };
+}
+
+const settleTask = (): Promise<void> => act(async () => { await new Promise((r) => setTimeout(r, 20)); });
+
+describe('Show more after a page that nests a review under a run already drawn', () => {
+  const next = { beforeAt: 1, beforeId: 1 };
+  let answerWith: (c: ClosedRead) => void = () => {};
+  function Harness({ first, moreClosed }: { first: ClosedRead; moreClosed: () => void }): ReactNode {
+    const [closed, setClosed] = useState(first);
+    answerWith = setClosed;
+    return <RunsPanel {...panel({ closed, moreClosed })} />;
+  }
+  const more = (): HTMLElement => screen.getByRole('button', { name: 'Show 20 more' });
+  const moreSaid = (): string => document.querySelector('.prc-more-said')!.textContent ?? '';
+  const drawnIds = (): number[] => [...document.querySelectorAll<HTMLElement>('.prc-fold-body li.prc-row')].map((li) => Number(li.dataset.run));
+  const runLink = (id: number): HTMLElement => document.querySelector<HTMLElement>(`li[data-run="${id}"] .prc-run-link`)!;
+
+  it('the focus goes to a row the press added (the nested review), not to a row drawn before the press', () => {
+    const held = many(25);
+    const moreClosed = vi.fn();
+    render(<Harness first={okClosed(held, { next })} moreClosed={moreClosed} />);
+    expect(drawnIds()).toHaveLength(20);
+    more().focus();
+    fireEvent.click(more());
+    expect(moreSaid()).toBe(READING_MORE);
+    expect(more().getAttribute('aria-busy')).toBe('true');
+    expect(moreClosed).toHaveBeenCalledTimes(1);
+    act(() => answerWith(okClosed(held, { next, more: 'reading' })));
+    const before = new Set(drawnIds());
+    // The page: one review of the 4th drawn work run (97) and four work runs, every one closed before the held rows.
+    const page = [
+      hit(200, NOW - 30 * HOUR, { kind: 'review', reviews: 97 }),
+      ...Array.from({ length: 4 }, (_, i) => hit(75 - i, NOW - (31 + i) * HOUR)),
+    ];
+    act(() => answerWith(okClosed([...held, ...page], { next: null })));
+    expect(drawnIds()).toHaveLength(30);
+    expect(screen.queryByRole('button', { name: 'Show 20 more' })).toBeNull();
+    // The review is drawn directly under its work run, above rows that were drawn before the press.
+    expect(drawnIds().indexOf(200)).toBe(drawnIds().indexOf(97) + 1);
+    expect(before.has(200)).toBe(false);
+    expect(document.activeElement).toBe(runLink(200));
+    expect(moreSaid()).toBe(moreShownWords(10));
+  });
+
+  it('characterization (green on main): a press that does not draw the last rows leaves the focus on Show more', () => {
+    const held = many(45);
+    render(<Harness first={okClosed(held, { next })} moreClosed={() => {}} />);
+    more().focus();
+    fireEvent.click(more());
+    expect(drawnIds()).toHaveLength(40);
+    expect(document.activeElement).toBe(more());
+    expect(moreSaid()).toBe(moreShownWords(20));
+  });
+});
+
+describe('Break: one request in flight, owned by the panel', () => {
+  const rows = (claims: ClaimSummary[]) => programmeClaimsOf([answer(claims)], new Set([412]), NOW);
+  const lapsed = (): ApiError => new ApiError(409, { ok: false, error: 'claim-terminal', state: 'lapsed' });
+
+  interface Pending { resolve: (v: unknown) => void; reject: (e: unknown) => void }
+  /** A `call` whose every request stays pending until the case answers it. */
+  function pendingCall(): { call: ReturnType<typeof vi.fn<BreakClaim>>; pending: Pending[] } {
+    const pending: Pending[] = [];
+    const call = vi.fn<BreakClaim>(() => new Promise((resolve, reject) => { pending.push({ resolve, reject }); }));
+    return { call, pending };
+  }
+
+  let setClaims: (c: ClaimSummary[]) => void = () => {};
+  function Harness({ initial, call, onReload }: { initial: ClaimSummary[]; call: BreakClaim; onReload: () => void }): ReactNode {
+    const [claims, set] = useState(initial);
+    setClaims = set;
+    return <ClaimsPanel claims={rows(claims)} sessionIds={new Set()} onReload={onReload} call={call} />;
+  }
+  // An open sheet hides the rest of the page from the accessibility tree, so the panel's own nodes are found by class.
+  const status = (): HTMLElement => screen.getByTestId('programme-claims').querySelector<HTMLElement>('p.prc-said[role="status"]')!;
+  const heading = (): HTMLElement => screen.getByTestId('programme-claims').querySelector<HTMLElement>('h2')!;
+  const openSheet = (id: number): HTMLElement => {
+    fireEvent.click(screen.getByRole('button', { name: `Break claim ${id}` }));
+    return screen.getByRole('dialog', { name: `Break claim #${id}?` });
+  };
+  const breakAct = (sheet: HTMLElement): HTMLElement => within(sheet).getByRole('button', { name: 'Break' });
+  const cancel = (sheet: HTMLElement): void => { fireEvent.click(within(sheet).getByRole('button', { name: 'Cancel' })); };
+  const formOf = (sheet: HTMLElement): HTMLFormElement => sheet.querySelector<HTMLFormElement>('form[data-sheet="break"]')!;
+
+  it('a second submit of the form while a break is in flight sends nothing', () => {
+    const { call } = pendingCall();
+    render(<Harness initial={[claim({ id: 87 })]} call={call} onReload={() => {}} />);
+    const form = formOf(openSheet(87));
+    act(() => { fireEvent.submit(form); fireEvent.submit(form); });
+    expect(call).toHaveBeenCalledTimes(1);
+  });
+
+  it('characterization (green on main, the button disables): two clicks on Break send one request', () => {
+    const { call } = pendingCall();
+    render(<Harness initial={[claim({ id: 87 })]} call={call} onReload={() => {}} />);
+    const act1 = breakAct(openSheet(87));
+    fireEvent.click(act1);
+    fireEvent.click(act1);
+    expect(call).toHaveBeenCalledTimes(1);
+    expect(act1).toBeDisabled();
+  });
+
+  it('(a) Cancel while pending, then another claim opened: its sheet stays open and quiet when the first answers, and says the first broke', async () => {
+    const { call, pending } = pendingCall();
+    const onReload = vi.fn();
+    render(<Harness initial={[claim({ id: 87 }), claim({ id: 88 })]} call={call} onReload={onReload} />);
+    const first = openSheet(87);
+    fireEvent.click(breakAct(first));
+    expect(call).toHaveBeenCalledTimes(1);
+    cancel(first);
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    const second = openSheet(88);
+    // One break at a time, for any claim: the second sheet cannot send while the first is in flight; Cancel still works.
+    expect(breakAct(second)).toBeDisabled();
+    expect(within(second).getByRole('button', { name: 'Cancel' })).not.toBeDisabled();
+    await act(async () => { pending[0]!.resolve({ ok: true, state: 'broken' }); });
+    await settleTask();
+    expect(screen.getByRole('dialog', { name: 'Break claim #88?' })).toBeTruthy();
+    expect(within(screen.getByRole('dialog')).queryByRole('alert')).toBeNull();
+    expect(status().textContent).toBe(claimBrokenWords(87));
+    expect(call).toHaveBeenCalledTimes(1);
+    expect(onReload).toHaveBeenCalledTimes(1);
+    expect(document.activeElement).not.toBe(heading());
+    // The request has settled: the other claim's Break works again.
+    expect(breakAct(screen.getByRole('dialog'))).not.toBeDisabled();
+  });
+
+  it('(b) the same, the first refused: the panel says the refusal with the claim\'s number, and the other sheet shows none', async () => {
+    const { call, pending } = pendingCall();
+    const onReload = vi.fn();
+    render(<Harness initial={[claim({ id: 87 }), claim({ id: 88 })]} call={call} onReload={onReload} />);
+    const first = openSheet(87);
+    fireEvent.click(breakAct(first));
+    cancel(first);
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    openSheet(88);
+    await act(async () => { pending[0]!.reject(lapsed()); });
+    await settleTask();
+    expect(status().textContent).toBe(breakRefusedWords(87, BREAK_REFUSAL_TEXT.lapsed));
+    expect(screen.getByRole('dialog', { name: 'Break claim #88?' })).toBeTruthy();
+    expect(within(screen.getByRole('dialog')).queryByRole('alert')).toBeNull();
+    expect(onReload).toHaveBeenCalledTimes(1);
+    expect(call).toHaveBeenCalledTimes(1);
+    expect(document.activeElement).not.toBe(heading());
+    expect(breakAct(screen.getByRole('dialog'))).not.toBeDisabled();
+  });
+
+  it('(c) Cancel while pending, the same claim reopened: its Break is disabled and sends nothing, by button or by submit', async () => {
+    const { call, pending } = pendingCall();
+    render(<Harness initial={[claim({ id: 87 })]} call={call} onReload={() => {}} />);
+    const first = openSheet(87);
+    fireEvent.click(breakAct(first));
+    cancel(first);
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    const again = openSheet(87);
+    expect(breakAct(again)).toBeDisabled();
+    fireEvent.click(breakAct(again));
+    fireEvent.submit(formOf(again));
+    expect(call).toHaveBeenCalledTimes(1);
+    await act(async () => { pending[0]!.resolve({ ok: true, state: 'broken' }); });
+    await settleTask();
+    expect(call).toHaveBeenCalledTimes(1);
+  });
+
+  it('an answer to a sheet still open on that claim is as before: success closes it and says it, a refusal stays in it', async () => {
+    const { call, pending } = pendingCall();
+    const onReload = vi.fn();
+    render(<Harness initial={[claim({ id: 87 })]} call={call} onReload={onReload} />);
+    const sheet = openSheet(87);
+    fireEvent.click(breakAct(sheet));
+    expect(breakAct(sheet)).toBeDisabled();
+    await act(async () => { pending[0]!.reject(lapsed()); });
+    expect(within(sheet).getByRole('alert').textContent).toBe(BREAK_REFUSAL_TEXT.lapsed);
+    expect(breakAct(sheet)).not.toBeDisabled();
+    expect(onReload).toHaveBeenCalledTimes(1);
+    expect(status().textContent).toBe('');
+    fireEvent.click(breakAct(sheet));
+    await act(async () => { pending[1]!.resolve({ ok: true, state: 'broken' }); });
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(status().textContent).toBe(claimBrokenWords(87));
+    expect(onReload).toHaveBeenCalledTimes(2);
+    await waitFor(() => expect(document.activeElement).toBe(heading()));
+  });
+
+  it('Cancel before the re-read removes the opener: the focus goes to the panel heading, never the page', async () => {
+    const { call, pending } = pendingCall();
+    const onReload = vi.fn();
+    render(<Harness initial={[claim({ id: 87 })]} call={call} onReload={onReload} />);
+    const opener = screen.getByRole('button', { name: 'Break claim 87' });
+    opener.focus();
+    const sheet = openSheet(87);
+    fireEvent.click(breakAct(sheet));
+    await act(async () => { pending[0]!.reject(lapsed()); });
+    expect(within(sheet).getByRole('alert').textContent).toBe(BREAK_REFUSAL_TEXT.lapsed);
+    expect(onReload).toHaveBeenCalledTimes(1);
+    // The operator cancels before the re-read lands.
+    cancel(sheet);
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    await settleTask();
+    // The sheet's own give-back returns the focus to the opener (measured in jsdom; no explicit focus is needed).
+    expect(document.activeElement).toBe(opener);
+    // The re-read lands without the claim (it lapsed): the opener goes, holding the focus.
+    act(() => setClaims([]));
+    expect(screen.queryByRole('button', { name: 'Break claim 87' })).toBeNull();
+    expect(document.activeElement).toBe(heading());
+    await settleTask();
+    expect(document.activeElement).toBe(heading());
+  });
+
+  it('an opener that goes while the focus is elsewhere moves nothing', async () => {
+    render(<Harness initial={[claim({ id: 87 }), claim({ id: 88 })]} call={vi.fn()} onReload={() => {}} />);
+    const other = screen.getByRole('button', { name: 'Break claim 88' });
+    other.focus();
+    act(() => setClaims([claim({ id: 88 })]));
+    expect(screen.queryByRole('button', { name: 'Break claim 87' })).toBeNull();
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Break claim 88' }));
+  });
+});

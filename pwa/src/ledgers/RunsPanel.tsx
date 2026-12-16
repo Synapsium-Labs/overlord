@@ -321,7 +321,9 @@ export function RunsPanel({
 
   // SHOW MORE KEEPS THE FOCUS (review 5045 F5). It is never disabled: while a press waits on the next page it says so (`aria-busy`
   // and its status) and a further press waits with it. Once the press's rows are drawn its status says how many it added, and when
-  // that press drew the last rows, so the button has left, the focus goes to the first new row's link, never to the page.
+  // that press drew the last rows, so the button has left, the focus goes to the first new row's link, never to the page. The first
+  // new row is the first row in reading order that the press added, which a review nested under an already drawn work run can put
+  // above the rows drawn before (`pressedAt.drawn` names those).
   //
   // A SHRINK THAT REMOVES A FOCUSED SHOW MORE (desktop polish task 6e). A reread with no press can answer fewer runs, or fail, and
   // so take the button away while it holds the focus. The button's ref is a stable callback that sees it detach before React
@@ -361,7 +363,8 @@ export function RunsPanel({
   const [moreSaid, setMoreSaid] = useState<{ readonly n: number; readonly text: string } | null>(null);
   const saidCount = useRef(0);
   const sayMore = (text: string | null): void => setMoreSaid(text === null ? null : { n: ++saidCount.current, text });
-  const pressedAt = useRef<{ readonly from: number; readonly upTo: number } | null>(null);
+  // `drawn` is the ids of the Finished rows on screen when the press was made, so `settle` can tell the rows the press added.
+  const pressedAt = useRef<{ readonly from: number; readonly upTo: number; readonly drawn: ReadonlySet<number> } | null>(null);
   const finishedList = useRef<HTMLUListElement>(null);
   const moreButton = useRef<HTMLButtonElement | null>(null);
   const foldBody = useRef<HTMLDivElement>(null);
@@ -396,7 +399,7 @@ export function RunsPanel({
   });
   // One decision for a press that is drawn: the effect and a later press both settle through it. It reads and clears the record
   // that Show more left holding the focus, so the record never outlives the press it waited with.
-  const settle = (from: number): void => {
+  const settle = (from: number, drawn: ReadonlySet<number>): void => {
     const left = moreLeftFocused.current;
     moreLeftFocused.current = false;
     pressedAt.current = null;
@@ -413,7 +416,8 @@ export function RunsPanel({
     }
     const added = drawnCount - from;
     sayMore(added > 0 ? moreShownWords(added) : null);
-    const first = finishedList.current?.querySelectorAll<HTMLElement>(':scope > li.prc-row')[from]?.querySelector<HTMLElement>('.prc-run-link');
+    const first = [...(finishedList.current?.querySelectorAll<HTMLElement>(':scope > li.prc-row') ?? [])]
+      .find((li) => !drawn.has(Number(li.dataset.run)))?.querySelector<HTMLElement>('.prc-run-link');
     if (moreButton.current === null && onPage()) {
       if (first !== undefined && first !== null) first.focus();
       else if (left) focusSurvivor();
@@ -425,14 +429,14 @@ export function RunsPanel({
     if (waitingOnPage) { setMoreSaid((s) => (s?.text === READING_MORE ? s : { n: ++saidCount.current, text: READING_MORE })); return; }
     // A press made after this render committed is drawn by the next render, which settles it.
     if (isOpen && !pageFailed && shown < press.upTo) return;
-    settle(press.from);
+    settle(press.from, press.drawn);
   }, [waitingOnPage, pageFailed, isOpen, drawnCount, heldCount, shown]);
   const pressMore = (): void => {
     if (waitingOnPage || (pageFailed && shown >= measuredRows)) return;
     // A press still recorded here, with this render not waiting on its page, is drawn but unsettled: settle it first, with the
     // values its own effect would read (this render's).
-    if (pressedAt.current !== null) settle(pressedAt.current.from);
-    pressedAt.current = { from: drawnCount, upTo: shown + FINISHED_FOLD };
+    if (pressedAt.current !== null) settle(pressedAt.current.from, pressedAt.current.drawn);
+    pressedAt.current = { from: drawnCount, upTo: shown + FINISHED_FOLD, drawn: new Set(drawnFinished.map((e) => e.row.run.id)) };
     setShown((n) => n + FINISHED_FOLD);
   };
 

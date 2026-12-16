@@ -8,10 +8,19 @@
 // stays in the sheet as one plain sentence (`breakRefusalOf`), never a bare code, and the panel re-reads after it too, so a claim
 // that lapsed while the sheet was open reads lapsed and loses its Break.
 //
+// ONE BREAK IN FLIGHT, OWNED BY THE PANEL. The panel, not the sheet, holds the request that is out: which claim it is for, guarded
+// by a ref so a second submit in the same batch sends nothing. While one is out, Break is disabled in every sheet, for any claim;
+// Cancel stays enabled, closes the sheet and cannot recall the request. An answer that finds the sheet no longer open on its claim
+// (closed, or open on another claim) says its outcome in the panel's status ("Claim #N broken", the maybe-landed sentence, or
+// `breakRefusedWords` for a refusal, since the sheet that would show it is gone) and re-reads, and moves no focus and shows
+// nothing in the sheet that is open.
+//
 // THE FOCUS (review 5045 F4). A settled break puts the focus on the panel's heading, and so does closing the sheet once its opener
 // has left the list (a refusal that took the row away): never the page. The sheet's own give-back, and the dialog library's on the
-// next task, go to the opener first, so the panel moves the focus after both.
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+// next task, go to the opener first, so the panel moves the focus after both. A re-read that removes the opener after the sheet is
+// closed (Cancel before the re-read lands) is caught by each Break button's stable ref, which sees the focused button detach, and
+// a layout effect hands the focus to the heading when the page holds it.
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { Button, MONO_PATH, Sheet, cn } from '@overlord/ui';
 import type { ClaimSummary } from '../../../shared/api';
 import { api } from '../lib/api';
@@ -23,7 +32,7 @@ import { SheetActions } from './ProgrammeHeader';
 import { FailedLine } from './RunsPanel';
 import {
   BREAK_WORD, CLAIMS_FAILED, CLAIMS_HEADING, CLAIM_COLUMNS, NO_CLAIMS, breakLabel, breakMaybeLandedWords, breakQuestion,
-  breakRefusalOf, breakSentence, claimBrokenWords, openRunLabel,
+  breakRefusalOf, breakRefusedWords, breakSentence, claimBrokenWords, openRunLabel,
 } from './runsClaimsWords';
 import { toneOf } from './stateTone';
 
@@ -37,34 +46,22 @@ export type ClaimsView = 'reading' | 'failed' | readonly ProgrammeClaim[];
 /** How a break settled: the door answered, or its 2xx could not be read. */
 type Settled = 'broken' | 'maybe';
 
-function BreakSheet({ claim, onClose, onSettled, onRefused, call }: {
-  claim: ClaimSummary | null; onClose: () => void; onSettled: (id: number, how: Settled) => void; onRefused: () => void; call: BreakClaim;
+/** Whether the focus is on the page: nothing holds it, or what held it has left the document. */
+const focusOnPage = (): boolean => {
+  const active = document.activeElement;
+  return active === null || active === document.body || !active.isConnected;
+};
+
+/** The confirmation, drawn from what the panel holds: the claim, the sentence of a refusal, and whether a break is in flight (for
+ *  any claim). It owns no request. */
+function BreakSheet({ claim, refusal, busy, onClose, onSubmit }: {
+  claim: ClaimSummary | null; refusal: string | null; busy: boolean; onClose: () => void; onSubmit: (claim: ClaimSummary) => void;
 }): ReactNode {
-  const [busy, setBusy] = useState(false);
-  const [refusal, setRefusal] = useState<string | null>(null);
-  const mounted = useRef(true);
-  useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
-  useEffect(() => { setRefusal(null); setBusy(false); }, [claim?.id]);
   if (claim === null) return null;
-  const submit = async (): Promise<void> => {
-    setBusy(true);
-    setRefusal(null);
-    try {
-      const answer = await call(claim.id);
-      if (!mounted.current) return;
-      onSettled(claim.id, answer === 'unreadable' ? 'maybe' : 'broken');
-    } catch (err) {
-      if (!mounted.current) return;
-      setRefusal(breakRefusalOf(err));
-      onRefused();
-    } finally {
-      if (mounted.current) setBusy(false);
-    }
-  };
   return (
     <Sheet open onClose={onClose} title={breakQuestion(claim.id)}>
       {/* The header's sheet rules (`.ph-sheet`, programmeWork.css): one look for the screen's confirmations. */}
-      <form className="ph-sheet" data-sheet="break" onSubmit={(ev) => { ev.preventDefault(); void submit(); }}>
+      <form className="ph-sheet" data-sheet="break" onSubmit={(ev) => { ev.preventDefault(); onSubmit(claim); }}>
         <p className="ph-consequence">{breakSentence(claim)}</p>
         {refusal !== null && <p className="ph-refusal" role="alert">{refusal}</p>}
         <SheetActions onCancel={onClose} act={BREAK_WORD} variant="danger" disabled={busy} />
@@ -81,16 +78,46 @@ export function ClaimsPanel({ claims, sessionIds, onReload, call = breakClaim }:
   call?: BreakClaim;
 }): ReactNode {
   const [target, setTarget] = useState<ClaimSummary | null>(null);
+  /** The claim the sheet is open on, as an answer that arrives later reads it (the committed `target` is not visible to it). */
+  const openOn = useRef<number | null>(null);
   const [said, setSaid] = useState('');
+  const [refusal, setRefusal] = useState<string | null>(null);
+  /** The claim whose break request is out, or null: a ref so a second submit in the same batch sees it, and state to draw Break disabled. */
+  const inFlight = useRef<number | null>(null);
+  const [breaking, setBreaking] = useState<number | null>(null);
+  const mounted = useRef(true);
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   const heading = useRef<HTMLHeadingElement>(null);
   /** Set when the sheet closes: `true` puts the focus on the heading whatever holds it, `false` only when the page holds it. */
   const refocus = useRef<boolean | null>(null);
-  const close = (): void => { refocus.current ??= false; setTarget(null); };
-  const settled = (id: number, how: Settled): void => {
-    setSaid(how === 'broken' ? claimBrokenWords(id) : breakMaybeLandedWords(id));
-    refocus.current = true;
+  const show = (next: ClaimSummary | null): void => { openOn.current = next === null ? null : next.id; setTarget(next); };
+  const close = (): void => { refocus.current ??= false; show(null); };
+  const submit = async (c: ClaimSummary): Promise<void> => {
+    if (inFlight.current !== null) return;
+    inFlight.current = c.id;
+    setBreaking(c.id);
+    setRefusal(null);
+    let how: Settled | null = null;
+    let sentence = '';
+    try {
+      how = (await call(c.id)) === 'unreadable' ? 'maybe' : 'broken';
+    } catch (err) {
+      sentence = breakRefusalOf(err);
+    }
+    inFlight.current = null;
+    if (!mounted.current) return;
+    setBreaking(null);
+    const stillHere = openOn.current === c.id;
+    if (how === null) {
+      // A refusal stays in the sheet while it is open on this claim; else the panel says it, with the claim's number.
+      if (stillHere) setRefusal(sentence); else setSaid(breakRefusedWords(c.id, sentence));
+      onReload();
+      return;
+    }
+    setSaid(how === 'broken' ? claimBrokenWords(c.id) : breakMaybeLandedWords(c.id));
     onReload();
-    setTarget(null);
+    // Only a sheet still open on this claim is closed and the focus moved: an operator who moved on is left where they are.
+    if (stillHere) { refocus.current = true; show(null); }
   };
   useEffect(() => {
     if (target !== null || refocus.current === null) return undefined;
@@ -98,12 +125,37 @@ export function ClaimsPanel({ claims, sessionIds, onReload, call = breakClaim }:
     refocus.current = null;
     // After the sheet's give-back and the dialog library's (a task later), so this placement is the last.
     const t = setTimeout(() => {
-      const active = document.activeElement;
-      const dropped = active === null || active === document.body || !active.isConnected;
-      if (always || dropped) heading.current?.focus({ preventScroll: true });
+      if (always || focusOnPage()) heading.current?.focus({ preventScroll: true });
     }, 0);
     return () => clearTimeout(t);
   }, [target]);
+  // A Break button that leaves while it holds the focus (a re-read that took its row away after the sheet was closed): each
+  // button's ref is stable per claim, so React detaches it only on a real removal, while it is still the active element.
+  const openers = useRef(new Map<number, HTMLButtonElement>());
+  const openerRefs = useRef(new Map<number, (node: HTMLButtonElement | null) => void>());
+  const openerLeft = useRef<number | null>(null);
+  const openerRef = (id: number): ((node: HTMLButtonElement | null) => void) => {
+    let ref = openerRefs.current.get(id);
+    if (ref === undefined) {
+      ref = (node) => {
+        if (node === null) {
+          const was = openers.current.get(id);
+          if (was !== undefined && document.activeElement === was) openerLeft.current = id;
+          openers.current.delete(id);
+        } else {
+          openers.current.set(id, node);
+          if (openerLeft.current === id) openerLeft.current = null;
+        }
+      };
+      openerRefs.current.set(id, ref);
+    }
+    return ref;
+  };
+  useLayoutEffect(() => {
+    if (openerLeft.current === null) return;
+    openerLeft.current = null;
+    if (focusOnPage()) heading.current?.focus({ preventScroll: true });
+  });
   return (
     <section className="pv-card prc-claims" aria-label={CLAIMS_HEADING} data-testid="programme-claims">
       <h2 className="pv-h" ref={heading} tabIndex={-1}>{CLAIMS_HEADING}</h2>
@@ -138,14 +190,14 @@ export function ClaimsPanel({ claims, sessionIds, onReload, call = breakClaim }:
                       {claim.intent !== '' && <span className="prc-intent">{claim.intent}</span>}
                     </span>
                     {breakable && (
-                      <Button variant="danger-ghost" size="fit" className="prc-break" aria-label={breakLabel(claim.id)}
-                        onClick={() => setTarget(claim)}>{BREAK_WORD}</Button>
+                      <Button ref={openerRef(claim.id)} variant="danger-ghost" size="fit" className="prc-break" aria-label={breakLabel(claim.id)}
+                        onClick={() => { setRefusal(null); show(claim); }}>{BREAK_WORD}</Button>
                     )}
                   </li>
                 ))}
               </ul>
             )}
-      <BreakSheet claim={target} onClose={close} onSettled={settled} onRefused={onReload} call={call} />
+      <BreakSheet claim={target} refusal={refusal} busy={breaking !== null} onClose={close} onSubmit={(c) => { void submit(c); }} />
     </section>
   );
 }
