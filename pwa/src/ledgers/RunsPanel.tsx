@@ -73,22 +73,27 @@ function CopySha({ runId, sha }: { runId: number; sha: string }): ReactNode {
   const [said, setSaid] = useState<{ readonly n: number; readonly text: string } | null>(null);
   const saidCount = useRef(0);
   const hold = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // The latest press: only its clipboard answer is said. An earlier press's answer, arriving late, does nothing.
+  const press = useRef(0);
   const cancelHold = (): void => { if (hold.current !== null) { clearTimeout(hold.current); hold.current = null; } };
-  useEffect(() => cancelHold, []);
+  // Safe as a bare cleanup: `cancelHold` reads and writes only the `hold` ref, so the first render's closure is always current.
+  // Unmounting also counts as a press, so a write that takes after the panel is gone says nothing and starts no hold.
+  useEffect(() => () => { press.current++; cancelHold(); }, []);
   const say = (text: string): void => setSaid({ n: ++saidCount.current, text });
-  const copied = (): void => {
+  const copied = (mine: number): void => {
+    if (mine !== press.current) return;
     say(COPIED_WORD);
-    cancelHold();
     hold.current = setTimeout(() => { hold.current = null; setSaid(null); }, SAID_HOLD_MS);
   };
-  const failed = (): void => { cancelHold(); say(COPY_FAILED); };
+  const failed = (mine: number): void => { if (mine === press.current) say(COPY_FAILED); };
   const onCopy = (): void => {
+    const mine = ++press.current;
     cancelHold();
     setSaid(null);
     // `navigator.clipboard` is absent outside a secure context, whatever the DOM types say.
     const clip = (navigator as { clipboard?: Clipboard }).clipboard;
-    if (clip === undefined) { failed(); return; }
-    clip.writeText(sha).then(copied, failed);
+    if (clip === undefined) { failed(mine); return; }
+    clip.writeText(sha).then(() => copied(mine), () => failed(mine));
   };
   return (
     <>

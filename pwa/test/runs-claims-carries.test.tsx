@@ -369,4 +369,59 @@ describe('Copy: a failure is held for its duration and said again on every failu
       expect(region().matches(':empty')).toBe(true);
     });
   });
+
+  // Only the latest press's clipboard answer is said: an earlier press's answer, arriving late, does nothing.
+  interface Deferred { resolve: () => void; reject: (e: unknown) => void }
+  /** A clipboard whose every write stays pending until the case settles it, in the order the presses were made. */
+  function manualClipboard(): { clipboard: { writeText: ReturnType<typeof vi.fn> }; writes: Deferred[] } {
+    const writes: Deferred[] = [];
+    const writeText = vi.fn(() => new Promise<void>((resolve, reject) => { writes.push({ resolve, reject }); }));
+    return { clipboard: { writeText }, writes };
+  }
+
+  it('(e) an earlier press that is refused after a later one took: "Copied" stays, and its hold still ends it', async () => {
+    await withTimers(async () => {
+      const { clipboard, writes } = manualClipboard();
+      withClipboard(clipboard);
+      render(<RunsPanel {...panel({ open: [run()] })} />);
+      press();
+      press();
+      expect(writes).toHaveLength(2);
+      await act(async () => { writes[1]!.resolve(); });
+      expect(region().textContent).toBe(COPIED_WORD);
+      await act(async () => { writes[0]!.reject(new Error('denied')); });
+      expect(region().textContent).toBe(COPIED_WORD);
+      act(() => { vi.advanceTimersByTime(SAID_HOLD_MS); });
+      expect(region().textContent).toBe('');
+    });
+  });
+
+  it('(f) an earlier press that took after a later one was refused: the failure stays, with no hold started', async () => {
+    await withTimers(async () => {
+      const { clipboard, writes } = manualClipboard();
+      withClipboard(clipboard);
+      render(<RunsPanel {...panel({ open: [run()] })} />);
+      press();
+      press();
+      await act(async () => { writes[1]!.reject(new Error('denied')); });
+      expect(region().textContent).toBe(COPY_FAILED);
+      await act(async () => { writes[0]!.resolve(); });
+      expect(region().textContent).toBe(COPY_FAILED);
+      expect(vi.getTimerCount()).toBe(0);
+      act(() => { vi.advanceTimersByTime(10 * SAID_HOLD_MS); });
+      expect(region().textContent).toBe(COPY_FAILED);
+    });
+  });
+
+  it('(g) a write that takes after the panel is gone says nothing and starts no hold', async () => {
+    await withTimers(async () => {
+      const { clipboard, writes } = manualClipboard();
+      withClipboard(clipboard);
+      const view = render(<RunsPanel {...panel({ open: [run()] })} />);
+      press();
+      view.unmount();
+      await act(async () => { writes[0]!.resolve(); });
+      expect(vi.getTimerCount()).toBe(0);
+    });
+  });
 });
