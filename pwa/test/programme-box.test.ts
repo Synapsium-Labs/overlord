@@ -2,12 +2,12 @@
 // programme, its progress, its hue, its state and its movement words. Pure, skin-independent; the card that draws it
 // is pinned in `programme-box-card.test.tsx`.
 import { describe, expect, it } from 'vitest';
-import type { FleetSession, RunSummary } from '../../shared/api';
+import type { FleetSession, ProgrammeRow, RunSummary } from '../../shared/api';
 import { cardsOf, fleetTree } from '../src/fleet/fleetTree';
 import { nestFleet } from '../src/fleet/nestFleet';
 import {
   PROG_HUES, assignHues, boxNeeds, boxOrder, boxState, fleetHues, motionState, foldedCard, movementWords, nextStallBoundary,
-  programmeBoxes, rankBoxes, reposOf, reposWords, type BoxState, type ProgrammeBoxView,
+  programmeBoxes, programmeProgress, rankBoxes, reposOf, reposWords, type BoxState, type ProgrammeBoxView,
 } from '../src/fleet/programmeBoxes';
 import { runCard, runLastMove } from '../src/fleet/runWords';
 import { HOUR, MIN, NOW, asking, run, sess } from './rollupFixture';
@@ -484,6 +484,49 @@ describe('programmeBoxes repos', () => {
   it("puts the coordinator's card first when the board homes it elsewhere than its project", () => {
     const b = onCard('project-a', [inRepo(1, 'project-b'), inRepo(2, 'project-c')], { boardProject: 'project-c' });
     expect(b.repos).toEqual(['project-c', 'project-b']);
+  });
+});
+
+describe('programmeProgress', () => {
+  const row = (done: number, waveOf: number | null, over: Partial<ProgrammeRow> = {}): ProgrammeRow => ({
+    slug: 'billing', title: 'Billing', currentWave: null, waveOf, claimedBy: 'coord',
+    waves: { working: 0, waiting: 0, queued: 0, done, failed: 0 }, lastMoveAt: null, ending: null, ...over,
+  });
+  const frame = { wave: 3, waveOf: 6 };
+
+  it('row: 3 of 8 waves done', () => {
+    expect(programmeProgress(row(3, 8), frame)).toEqual({ text: '3 of 8 waves done', share: 0.375 });
+  });
+
+  it('row with a failure adds the failed count', () => {
+    const r = row(3, 8, { waves: { working: 0, waiting: 0, queued: 0, done: 3, failed: 1 } });
+    expect(programmeProgress(r, frame)).toEqual({ text: '3 of 8 waves done · 1 failed', share: 0.375 });
+  });
+
+  it('the clamp: more done than declared fills the bar and no more', () => {
+    expect(programmeProgress(row(9, 8), frame)!.share).toBe(1);
+  });
+
+  it('row, no total: the count alone, no bar', () => {
+    expect(programmeProgress(row(2, null), frame)).toEqual({ text: '2 waves done', share: null });
+    expect(programmeProgress(row(1, null), frame)).toEqual({ text: '1 wave done', share: null });
+  });
+
+  it('no row: frame waves', () => {
+    expect(programmeProgress(undefined, frame)).toEqual({ text: '3/6 waves', share: 0.5 });
+  });
+
+  it('ended row: frame waves', () => {
+    const ended = row(8, 8, { ending: { outcome: 'complete', waves: 8, neverStarted: 0, closedBy: null } });
+    expect(programmeProgress(ended, frame)).toEqual({ text: '3/6 waves', share: 0.5 });
+  });
+
+  it('empty row: frame waves', () => {
+    expect(programmeProgress(row(0, null), frame)).toEqual({ text: '3/6 waves', share: 0.5 });
+  });
+
+  it('no row, no wave: null', () => {
+    expect(programmeProgress(undefined, { wave: 0, waveOf: null })).toBeNull();
   });
 });
 

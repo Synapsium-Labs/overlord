@@ -21,7 +21,7 @@
 // HUE. Each programme carries one of four cool hues (`assignHues`): the `--prog-*` aliases of the lane hues, always
 // beside the programme's title in words. The map is the FLEET's (`fleetHues`), assigned once per runs frame over every
 // open programme, so a programme keeps one hue on every card and in every view; a card is handed its own entries.
-import { boardHome, type FleetSession, type RunState, type RunSummary } from '../../../shared/api';
+import { boardHome, type FleetSession, type ProgrammeRow, type RunState, type RunSummary } from '../../../shared/api';
 import { fleetRowKey, type FleetRow } from './nestFleet';
 import { formatReset } from './formatReset';
 import { operatorAsk, summaryParts, type RolledRow } from './rollup';
@@ -336,6 +336,25 @@ export function progressWords(p: ProgrammeBoxView['progress']): { text: string; 
   if (p.wave <= 0) return null;
   if (p.waveOf === null || p.waveOf <= 0) return { text: `wave ${p.wave}`, share: null };
   return { text: `${p.wave}/${p.waveOf} waves`, share: Math.min(1, p.wave / p.waveOf) };
+}
+
+/** A programme's progress from the board's programmes read: `3 of 8 waves done` with the share of a bar when the row
+ *  declares its total (` · 1 failed` when a wave failed), `2 waves done` with no bar when it does not. The frame's own
+ *  waves (`progressWords`) answer wherever the row cannot: no row (not landed, failed, an older server, no row for the
+ *  slug), an ending set while the frame holds an open run, or a row with no total and nothing done. Never a zero bar. */
+export function programmeProgress(
+  row: ProgrammeRow | undefined, frame: ProgrammeBoxView['progress'],
+): { text: string; share: number | null } | null {
+  if (row === undefined || row.ending !== null) return progressWords(frame);
+  const { done, failed } = row.waves;
+  if (row.waveOf !== null && row.waveOf > 0) {
+    return {
+      text: `${done} of ${row.waveOf} waves done${failed > 0 ? ` · ${failed} failed` : ''}`,
+      share: Math.min(1, done / row.waveOf),
+    };
+  }
+  if (done > 0) return { text: `${done} ${done === 1 ? 'wave' : 'waves'} done`, share: null };
+  return progressWords(frame);
 }
 
 /** The repositories a set of runs work in: the distinct `project` of the runs, `first` first when it is among them, the
