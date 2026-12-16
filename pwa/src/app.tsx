@@ -37,7 +37,7 @@ import { DocsTabContext } from './lib/useTabLink';
 import { startWitnessExchange } from './lib/witness';
 import { lazyScreen, preloadWhenIdle } from './lib/lazyScreen';
 import { navigate, useLocation } from './lib/router';
-import { matchRoute, placePath, programmeTabOf, sessionPath, shellViewOf, waitingPath } from './lib/routes';
+import { callParamOf, matchRoute, placePath, programmeTabOf, sessionPath, shellViewOf, waitingPath } from './lib/routes';
 import { useSkin } from './lib/skin';
 import { AuthResumeInDetail } from './accounts/AuthResumeBanner';
 import { ArchiveScreen } from './screens/ArchiveScreen';
@@ -292,7 +292,8 @@ export function App(): ReactNode {
     // (`shapeProgramSlug`) matches no route (the row's `accepts`), so it is an unknown path: the placeholder below on a
     // desk, and the fleet on a phone, where `shellViewOf` answers `fleet` for it (carry C, D-7951; review 1388 F1). The tab
     // is the URL's (`programmeTabOf`), so the screen stays mounted across a tab change.
-    <ProgrammeScreen key={at!.param} slug={at!.param!} tab={programmeTabOf(at)} />
+    <ProgrammeScreen key={at!.param} slug={at!.param!} tab={programmeTabOf(at)}
+      call={programmeTabOf(at) === 'decisions' ? callParamOf(search) : null} />
   ) : route === 'epic' && epicKey !== undefined ? (
     // Keyed by slug and epic key: one epic's read never shows under another's name (Linear hierarchy §11.2, D-8184).
     <EpicScreen key={`${at!.param}/${epicKey}`} slug={at!.param!} epicKey={epicKey} />

@@ -86,7 +86,7 @@ import { readLabelRead, readLabelSend, type LabelRead, type LabelSend } from '..
 import type { PoolRunwayWire } from '../../../shared/loadLines';
 import type { AutoTicketChoice, AutoTicketOverride, EpicView, HierarchyAnswer, HierarchyProjectRow, MigrationView, PlanView, RolloutChoice, TicketDoneMode, WorkAnswer } from '../../../shared/plan';
 import type { ReceiptIn, ResponseRetentionView, ResponseRowBrief } from '../../../shared/responses';
-import type { LinearItemAct, SecretRemoveAnswer, SecretSaveAnswer, StoredSecretsAnswer } from '../../../shared/ledgers';
+import type { DecisionsRead, LinearItemAct, SecretRemoveAnswer, SecretSaveAnswer, StoredSecretsAnswer } from '../../../shared/ledgers';
 
 /** `GET /api/projects/:project/upkeep`'s answer (`hierarchyRoutes.ts`): the Upkeep epic (null before first use) and the inbound closes Linear refused (`at` is the server's `actedAt`, which may be null). */
 export interface UpkeepClose { readonly identifier: string; readonly teamKey: string; readonly word: string; readonly at: number | null }
@@ -1496,6 +1496,10 @@ export function createApi(fetchImpl: typeof fetch = (...args) => fetch(...args))
      *  with when each was saved and the item that asked for it, never any part of a value. `secrets-unreadable` (a store the
      *  box could not read) rejects with an `ApiError`, never an empty list. Session-gated when armed. */
     storedSecrets: (slug: string) => getJson<StoredSecretsAnswer>(`/api/programmes/${encodeURIComponent(slug)}/secrets`),
+    /** `GET /api/programmes/:slug/decisions` (programme console C3): the programme's coordinator calls of every class and the asks
+     *  measure of the last 7 days. An older server's 404 rejects, which the tab says it could not read. */
+    programmeDecisions: (slug: string) =>
+      getJson<{ readonly ok: true; readonly decisions: DecisionsRead }>(`/api/programmes/${encodeURIComponent(slug)}/decisions`),
     /** `DELETE /api/programmes/:slug/secrets/:slot` (programme item 9): removes one stored secret. A credential act: session-gated
      *  with a step-up when armed. A refusal (`step-up-required`, `secret-not-stored`, `remove-failed`, …) rejects with an
      *  `ApiError` like every non-2xx. No body is sent and none of the value comes back. */

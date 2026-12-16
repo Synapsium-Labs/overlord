@@ -23,6 +23,7 @@ import { answerActsIn } from './overlordActsStore.js';
 import * as advisor from './advisorStore.js';
 import type { CoordinatorAdvisorSetting } from '../../../shared/coordinatorAdvisor.js';
 import type { CallRow, NewCall } from './coordCalls.js';
+import type { AskFacts } from './asksMeasure.js';
 import * as planStore from './planStore.js';
 import * as lifecycle from './programmeLifecycleStore.js';
 import { identityPathUuid } from './incarnationRebindPolicy.js';
@@ -12616,6 +12617,7 @@ export class CoordStore {
     return bound === undefined ? res : { ...res, row: row as outbox.BoundRowRef | null };
   }
   itemHistory(id: number): ItemEventRow[] { return ledgers.itemHistory(this.db, id); }
+  askFactsSince(program: string, since: number): AskFacts[] { return ledgers.askFactsSince(this.db, program, since); }
   setSpecPin(program: string, specPath: string, inShort: string, now: number, doneWhen: readonly string[] | null, source: WrittenSource): void { ledgers.setSpecPin(this.db, program, specPath, inShort, now, doneWhen, source); }
   setDoneWhen(program: string, doneWhen: readonly string[], now: number, modId: number): void { ledgers.setDoneWhen(this.db, program, doneWhen, now, modId); }
   addModification(program: string, m: { text: string; ruling: string | null; itemId: number | null; pr: number | null; doneWhen?: readonly string[] | null; requestId?: number | null }, now: number): number { return ledgers.addModification(this.db, program, m, now); }
@@ -12652,6 +12654,7 @@ export class CoordStore {
   bigCallsIn(fromMs: number, toMs: number): CallRow[] { return calls.bigCallsIn(this.db, fromMs, toMs); }
   callsForOperator(now: number): { open: CallRow[]; cleared: CallRow[] } { return calls.callsForOperator(this.db, now); }
   bigCalls(): CallRow[] { return calls.bigCalls(this.db); }
+  programmeCalls(program: string, perClass: number): CallRow[] { return calls.programmeCalls(this.db, program, perClass); }
   /** The Overlord's answers made in `[from, to)` (Overlord W2 act reads, `callsFor.ts`), through the act rows' one SQL owner. */
   answerActsIn(from: number, to: number): ReturnType<typeof answerActsIn> { return answerActsIn(this.db, from, to); }
   liveBlocksOf(madeBy: string, now: number): CallRow[] { return calls.liveBlocksOf(this.db, madeBy, now); }

@@ -374,6 +374,8 @@ export const MASKED_GET_ROUTES: ReadonlySet<string> = new Set([
   '/api/programmes/:slug/items',
   // The operator's reads of the same text (plan PL4): the waiting list, and one programme's goals (an In short copy a session wrote).
   '/api/waiting', '/api/programmes/:slug/goals',
+  // Programme console C3: the Decisions tab's read carries the coordinators' call text (question, options, chosen, why, note).
+  '/api/programmes/:slug/decisions',
   // One item by its id (D-8194): the same session-written title, reason, steps and history.
   '/api/items/:id',
   // The stored-secrets read (the PL6 follow-up, programme item 9): no value, but each slot's asking item's title, which a session wrote.

@@ -16,7 +16,7 @@
 // The pure rules (`isLiveBlock`, `callIsForOperator`, `callClearedAt`, `blockExpiresAt`) are `coordCalls.ts`'s, and the
 // operator's group is `callsFor.ts`'s.
 import type { DatabaseSync } from 'node:sqlite';
-import type { CallWake, CoordCallClass } from '../../../shared/api.js';
+import { CALL_CLASSES, type CallWake, type CoordCallClass } from '../../../shared/api.js';
 import { tx } from './tx.js';
 import { operatorCallRows } from './callsFor.js';
 import { blockExpiresAt, isLiveBlock, parseWake, type CallRow, type NewCall } from './coordCalls.js';
@@ -112,6 +112,14 @@ export function bigCallsFor(db: DatabaseSync, program: string | null, limit: num
   return (db.prepare(
     `SELECT ${CALL_COLS} FROM coordinator_calls WHERE class = 'big'${scope} ORDER BY at DESC, id DESC LIMIT ?`,
   ).all(...args) as unknown as CallRowRaw[]).map(callRowOf);
+}
+
+/** One programme's calls of every class for the Decisions tab (programme console C3): the newest `perClass` of each class, all
+ *  newest first. Each class is read on its own, so a run of routine calls never pushes the big ones out. */
+export function programmeCalls(db: DatabaseSync, program: string, perClass: number): CallRow[] {
+  const read = db.prepare(`SELECT ${CALL_COLS} FROM coordinator_calls WHERE program = ? AND class = ? ORDER BY at DESC, id DESC LIMIT ?`);
+  return CALL_CLASSES.flatMap((cls) => (read.all(program, cls, perClass) as unknown as CallRowRaw[]).map(callRowOf))
+    .sort((a, b) => b.at - a.at || b.id - a.id);
 }
 
 /** Big calls made inside `[fromMs, toMs)`, oldest first: the digest's window read (`callDecision` names which are lines). */

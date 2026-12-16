@@ -39,7 +39,9 @@ import { programmeTitle } from '../fleet/runWords';
 import { api } from '../lib/api';
 import { LEDGER_REFUSAL_TEXT } from '../lib/refusalWords';
 import { navigate, useLocation } from '../lib/router';
-import { PROGRAMME_FILTER_QUERY, ROUTES, callParamOf, programmeIsOpenable, programmePath, sessionPath, waitingPath } from '../lib/routes';
+import { PROGRAMME_FILTER_QUERY, ROUTES, callParamOf, decisionsCallPath, programmeIsOpenable, programmePath, sessionPath, waitingPath } from '../lib/routes';
+import { CALL_REDIRECT_WORDS, callRedirectOf } from './callWords';
+import { useReplaceWhen } from '../overlord/HomeRoute';
 import { FleetBanners } from '../screens/FleetScreen';
 import { useFrameSet } from '../skins/frame';
 import { useFleetStore, type FleetStore } from '../stores/fleet';
@@ -109,7 +111,11 @@ export function useUnavailable(store: FleetStore, listed: boolean): string | nul
 }
 
 /** `/waiting`, with the side rail's filter read from and written to its URL (`?programme=`), so the way back from an item
- *  opened under the filter lands on the filtered list (plan PL9). The URL is the filter's one home: the screen keeps no copy. */
+ *  opened under the filter lands on the filtered list (plan PL9). The URL is the filter's one home: the screen keeps no copy.
+ *
+ *  A CALL'S ADDRESS (`?call=<id>`, `callPath`) FORWARDS (programme console C3, spec 2026-12-15 §6 call 7): the calls live on their
+ *  programme's Decisions tab alone, so once the list is heard the route replaces itself with `decisionsCallPath` of the call's
+ *  programme (`callRedirectOf` decides); a call it cannot place is said over the list instead. */
 export function WaitingRoute({ store = useFleetStore }: { store?: FleetStore }): ReactNode {
   const view = store((s) => s.waiting);
   const saved = store((s) => s.waitingSaved);
@@ -126,12 +132,16 @@ export function WaitingRoute({ store = useFleetStore }: { store?: FleetStore }):
   const notCurrent = drawn === null ? {} : { notCurrent: drawn.kind === 'saved-list' ? savedListWords(drawn.savedAt, now) : SAVED_ROWS_WORD };
   const listed = drawn?.view ?? view;
   const itemHref = useItemHref(listed === null ? [] : listed.items.flatMap(itemTexts), listed, null);
+  const redirect = call === null || listed === null ? null : callRedirectOf(listed, call, drawn?.kind !== 'saved-list');
+  const to = redirect?.at === 'to' && call !== null ? decisionsCallPath(redirect.program, call) : null;
+  // After the whole commit (`useReplaceWhen`): on a cold start the shell's router listens only once its own effect has run.
+  useReplaceWhen(to);
   return (
     <WaitingScreen view={listed} sessions={drawn?.sessions ?? sessions} runs={runs} now={now} unavailable={unavailable}
-                   programme={programme} call={call} {...notCurrent} {...(drawn?.kind === 'saved-list' ? { listSaved: true } : {})} itemHref={itemHref}
+                   programme={programme} {...notCurrent} itemHref={itemHref}
+                   {...(redirect === null || redirect.at === 'to' ? {} : { callNotice: { at: redirect.at, words: CALL_REDIRECT_WORDS[redirect.at] } })}
                    onFilter={(programme) => navigate(waitingPath(programme), { replace: true })}
-                   onOpenItem={(id, list) => navigate(itemPath(id, list))} onOpenSession={(id) => navigate(sessionPath(id))}
-                   onSeen={(id) => api.markCallSeen(id)} onOverturn={(body) => api.correctDigest(body)} />
+                   onOpenItem={(id, list) => navigate(itemPath(id, list))} onOpenSession={(id) => navigate(sessionPath(id))} />
   );
 }
 

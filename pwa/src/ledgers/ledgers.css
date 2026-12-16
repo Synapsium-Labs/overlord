@@ -398,8 +398,8 @@
 .wl-beside .wl-acts { justify-content: flex-start; }
 .wl-beside .wl-capitem { grid-template-columns: minmax(0, 1fr); }
 .wl-beside .wl-capitem .wl-meta { justify-items: start; }
-/* The open item, and (`?call=`, D-8808) the call a link names, in its group or on the trail, carry the same ring. */
-.wl-beside .wl-item[aria-current='page'], .wl-call[data-target='true'], .wl-cleared-row[data-target='true'] { box-shadow: inset 0 0 0 2px var(--accent); }
+/* The open item, and (`?call=`, D-8808) the call a link names on the Decisions tab, carry the same ring. */
+.wl-beside .wl-item[aria-current='page'], .wl-call[data-target='true'] { box-shadow: inset 0 0 0 2px var(--accent); }
 
 /* The programme view (desktop-polish PL5b, D-7713; the prototype's view 2): the programme's head, Goals on one side and its
    share of the list on the other. GROUNDS, as above: the head and each card state their own ground and ink, so the audit
@@ -574,8 +574,8 @@
   .wi-act[data-sticky='foot'] { position: sticky; bottom: var(--safe-bottom, 0px); z-index: var(--z-header); }
 }
 
-/* Calls made for you (D-8126): a collapsed group below a programme's rows. Seen is a plain button on each call, a refusal is said
-   on the row, and a line wraps whole at every width. */
+/* A coordinator's calls (D-8126), on the programme's Decisions tab since programme console C3: a group per class, the routine
+   one collapsed. Seen is a plain button on each call, a refusal is said on the row, and a line wraps whole at every width. */
 .wl-calls { border-top: 1px dashed var(--edge-strong); padding-top: var(--sp-1); min-width: 0; }
 .wl .wl-calls-sum { font-size: var(--fs-xs); color: var(--ink-secondary); cursor: pointer; min-height: var(--tap-min); display: flex; align-items: center; }
 .wl-calls-list { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--sp-1); }

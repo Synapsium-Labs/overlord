@@ -90,7 +90,8 @@ import type { BoundOf, BoundRowRef } from './pushOutboxStore.js';
 import { WAITING_URL } from '../pushOutbox.js';
 import { itemBoundOf, type OutboxView } from '../pushSender.js';
 import type { OtherLane } from './otherLanes.js';
-import { isEndProgrammeAction } from '../../../shared/ledgers.js';
+import { ASKS_WINDOW_MS, DECISIONS_CALLS_PER_CLASS, isEndProgrammeAction, isProgramSlug, type DecisionsRead } from '../../../shared/ledgers.js';
+import { asksMeasureOf } from './asksMeasure.js';
 import { itemPlainText } from '../../../shared/itemText.js';
 import { isEnded } from '../../../shared/programmeLifecycle.js';
 import { parseEndProposal, programmeDoors, raiseEndProposal, type ProgrammeDoorPorts } from './programmeLifecycleRoutes.js';
@@ -1169,6 +1170,23 @@ export function registerLedgerOperatorRoutes(app: FastifyInstance, deps: LedgerO
     const coord = deps.coord;
     if (!coord) return refuseRoute(reply, 'not-configured');
     return reply.code(200).send({ ok: true, ...goalsReadOf(coord, (req.params as { slug: string }).slug, deps.now()) });
+  });
+
+  // Programme console C3 (spec 2026-12-15 §5.3, §5.4 item 3): the Decisions tab's read. The programme's calls of every class,
+  // newest first (`DECISIONS_CALLS_PER_CLASS` of each), and the asks measure (`asksMeasure.ts`, the one reader). The operator's
+  // read: session-gated only, no box token (`LEDGER_OPERATOR_DOORS`). A slug the owner's grammar refuses is `bad-request`.
+  app.get('/api/programmes/:slug/decisions', (req, reply) => {
+    const coord = deps.coord;
+    if (!coord) return refuseRoute(reply, 'not-configured');
+    const slug = (req.params as { slug: string }).slug;
+    if (!isProgramSlug(slug)) return bad(reply, 'the programme is a slug of letters, digits, \'_\' and \'-\'');
+    const now = deps.now();
+    const decisions: DecisionsRead = {
+      program: slug,
+      calls: coord.programmeCalls(slug, DECISIONS_CALLS_PER_CLASS).map(callViewOf),
+      asks: asksMeasureOf(coord.askFactsSince(slug, now - ASKS_WINDOW_MS), now),
+    };
+    return reply.code(200).send({ ok: true, decisions });
   });
 
   // ── programme lifecycle W2: the operator's doors and the two reads (spec §5, §11, §14; D-8987, D-8989, D-8992, D-8993) ──

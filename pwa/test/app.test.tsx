@@ -14,7 +14,7 @@ import { App } from '../src/app';
 import { INSTRUMENT, REFINED } from '@ccrc/ui';
 import { navigate } from '../src/lib/router';
 import { setSkin } from '../src/lib/skin';
-import { matchRoute, ROUTES } from '../src/lib/routes';
+import { callPath, matchRoute, ROUTES } from '../src/lib/routes';
 import { useFleetStore } from '../src/stores/fleet';
 import { api } from '../src/lib/api';
 import { TEST_ROSTER } from './rosterFixture';
@@ -446,6 +446,8 @@ describe('ROUTES and the ladder, both ways', () => {
     '/waiting', '/waiting/7', '/waiting/x', '/waiting/7/y', '/waitingx',
     // The programme view (desktop-polish PL5b): a programme by slug, and near misses that name no route.
     '/programmes/prog-a', '/programmes/prog-a/', '/programmes', '/programmes/Prog-A', '/programmes/Build_4', '/programmes/a/b', '/programmesx',
+    // A programme's tab (programme console C3): a tab by its path, and near misses that name no route.
+    '/programmes/prog-a/decisions', '/programmes/prog-a/waiting/', '/programmes/prog-a/history', '/programmes/a.b/decisions',
     // An epic of a programme and a project's Upkeep page (Linear hierarchy §11.2, D-8184), and near misses that name no route.
     '/programmes/prog-a/epics/e-1', '/programmes/prog-a/epics/e-1/', '/programmes/prog-a/epics', '/programmes/a.b/epics/e-1',
     '/programmes/prog-a/epics/%zz', '/projects/project-a/upkeep', '/projects/project-a/upkeep/', '/projects/project-a', '/projects/a/b/upkeep',
@@ -477,6 +479,7 @@ describe('ROUTES and the ladder, both ways', () => {
   const OUTSIDE = new Set([
     '/fleetx', '/nope', '/docsearch', '/docs-x', '/s/', '/runsx', '/mail/x', '/waiting/x', '/waiting/7/y', '/waitingx',
     '/programmes/a/b', '/programmesx', '/projects/03', '/programmes/prog-a/nope', '/programmes/all', '/programmes/a.b', '/programmes/%zz', '/s/%zz', '/settings/%zz', '/settings/a/b',
+    '/programmes/prog-a/history', '/programmes/a.b/decisions',
     '/runs/0', '/runs/007', '/runs/99999999999999999999', '/runs/x', '/flows/0', '/flows/x', '/flowsx', '/setupx',
     '/programmes/prog-a/epics', '/programmes/a.b/epics/e-1', '/programmes/prog-a/epics/%zz', '/projects/project-a', '/projects/a/b/upkeep',
   ]);
@@ -593,6 +596,21 @@ describe('ROUTES and the ladder, both ways', () => {
       fireEvent.click(within(detail).getByRole('tab', { name: /^Waiting on you/ }));
       fireEvent.click(within(detail).getByRole('link', { name: '1 waiting on you' }));
       expect(location.pathname + location.search).toBe('/waiting?programme=prog-a');
+    });
+
+    // Programme console C3 (spec 2026-12-15 §6 call 7): a call's address forwards to its programme's Decisions tab, which the
+    // ladder draws as the programme's screen with that tab selected, and stays the same screen across its tabs' paths.
+    it('`/waiting?call=<id>` lands on `/programmes/<slug>/decisions?call=<id>`, the programme\'s screen on its Decisions tab', async () => {
+      vi.stubGlobal('fetch', vi.fn(async () => { throw new TypeError('offline'); }));
+      const call = { id: 7, program: 'prog-a', runId: null, madeBy: 'lane-a', class: 'big' as const, question: 'Which store?', options: ['sql', 'files'],
+        chosen: 'sql', why: 'it is already there', reversible: true, wakeOn: null, at: Date.now(), seenAt: null, overturnedAt: null, overturnNote: null };
+      act(() => useFleetStore.setState({ fleetFrameSeen: true, sessions: [], waiting: waitingView({ calls: [call] }) }));
+      navigate(callPath(7));
+      render(<App />);
+      await waitFor(() => expect(location.pathname + location.search).toBe('/programmes/prog-a/decisions?call=7'));
+      const detail = document.querySelector('.shell-detail') as HTMLElement;
+      expect((await within(detail).findByRole('tab', { name: /^Decisions/ })).getAttribute('aria-selected')).toBe('true');
+      expect(within(detail).getByRole('region', { name: 'Decisions' })).toBeInTheDocument();
     });
 
     it.each(['Build_4', 'pA', '-a'])('`/programmes/%s`, a slug the server accepts, renders that programme\'s view', (slug) => {

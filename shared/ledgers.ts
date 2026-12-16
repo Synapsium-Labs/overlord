@@ -559,6 +559,20 @@ export interface GoalsRead {
   bigCalls: CallView[];
 }
 
+/** How far back the asks measure reaches (programme console spec 2026-12-15 §5.4 item 3): the last 7 days. */
+export const ASKS_WINDOW_MS = 7 * 86_400_000;
+/** The most calls of each class the Decisions read answers, newest first (programme console C3). */
+export const DECISIONS_CALLS_PER_CLASS = 50;
+
+/** The asks measure (spec §5.4 item 3; decided by `server/src/coord/asksMeasure.ts#asksMeasureOf`, the one reader): over the
+ *  programme's items the operator was shown, raised at or after `since`, how many were `raised`, how many the operator
+ *  `answered`, how many the operator `sentBack` with "Decide this yourself", and how many were `withdrawn` unanswered. */
+export interface AsksMeasure { since: number; raised: number; answered: number; sentBack: number; withdrawn: number }
+
+/** What the Decisions tab reads of one programme (`GET /api/programmes/:slug/decisions`, programme console C3): its coordinator
+ *  calls of every class, newest first, at most `DECISIONS_CALLS_PER_CLASS` of each class, and the asks measure. */
+export interface DecisionsRead { program: string; calls: CallView[]; asks: AsksMeasure }
+
 export interface WaitingView {
   items: ItemView[];
   cleared: ItemView[];
