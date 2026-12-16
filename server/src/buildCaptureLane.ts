@@ -64,9 +64,12 @@
 // alone. The result is read by its one reader (`readOwnListsCaptureResult`) and decided by `ownListsToStore`: stored only
 // with this server's launch digest and this recipe version, a `listed` one with the profile's own names subtracted and
 // any other word with no names, a refusal storing its word; another digest or version stores nothing and says so in one
-// log line. Retried every `BUILD_CAPTURE_RETRY_MS`, and a build the box answers with no result (and only that: never release skew or an answer that
-// is no own-lists result, `ownListsTryIsFault`) is bounded by the decider's retry bound (three tries, one hour then two
-// apart; one log line at the third, no item, no push). AN OWN-LISTS RESULT NEVER TOUCHES A TRUST, DELIVERY OR FRAMES ROW.
+// log line. Retried every `BUILD_CAPTURE_RETRY_MS`. A build the box gives no answer to is bounded by the decider's retry
+// bound (three tries, one hour then two apart; one log line at the third, no item, no push): a fault is a try with no
+// result, a deadline, a lost link or an op error (`ownListsTryIsFault`), and only that. An answer whose result this side's
+// reader refuses (`unread`, another release's shape) is NO FAULT: the try is stamped sent, nothing is stored, one log line
+// says so, and the build is asked again at the hour, never given up on. A result stored, or skipped for another version or
+// launch row, is no fault either. AN OWN-LISTS RESULT NEVER TOUCHES A TRUST, DELIVERY OR FRAMES ROW.
 //
 // `watch.ts` owns one of these and calls `sweep()` from its tick beside the roll, never awaited.
 import {
@@ -110,7 +113,10 @@ export type BuildCaptureUnavailable = BuildCaptureNotSent | 'recipe-not-run' | '
  *  there is none. */
 export type BuildCaptureAnswer =
   | { readonly kind: 'answered'; readonly result: unknown }
-  | { readonly kind: 'unavailable'; readonly why: BuildCaptureUnavailable; readonly detail?: string };
+  | { readonly kind: 'unavailable'; readonly why: BuildCaptureUnavailable; readonly detail?: string }
+  /** The job went out and the box answered a result this side's reader refuses (release skew in the result's shape); an
+   *  own-lists job's only. A sent try with nothing to store and no fault. */
+  | { readonly kind: 'unread'; readonly detail?: string };
 
 /** THE PORT: one capture job to the test box through the fleet agent. A rejection reads as `unanswered`. */
 export interface BuildCaptureTransport {
@@ -212,7 +218,8 @@ export class BuildCaptureLane {
     // The try just recorded is the queue's newest: the refused-login item moves on it in this pass, not the next, and only this
     // pass's own acts can say that its copy got through (the record keeps the last act alone).
     this.loginItem(coord, coord.claudeBuilds(), versions, steps, at);
-    if (answer === null || answer.kind === 'unavailable') return;
+    // `unread` is an own-lists job's word: a trust job never receives it, and it would hold nothing to store.
+    if (answer === null || answer.kind === 'unavailable' || answer.kind === 'unread') return;
     const result = readBuildCaptureResult(answer.result, build);
     if (result === null) {
       console.warn(`ccrc-server: build capture: the answer for ${build} is not a capture result — it stays queued`);
@@ -250,12 +257,18 @@ export class BuildCaptureLane {
       // line is written at the try that moves the row to given up. No item, no push.
       if (answer.why === 'unanswered') {
         if (!ownListsGivenUp(rowOf(rows), version) && ownListsGivenUp(rowOf(coord.claudeBuildOwnListRows()), version)) {
-          console.warn(`ccrc-server: own-lists capture: ${build}: the test box answered ${BUILD_CAPTURE_FAIL_CEILING} tries with no result (the ceiling); not asked again under recipe version ${version}`);
+          console.warn(`ccrc-server: own-lists capture: ${build}: the test box gave no answer to ${BUILD_CAPTURE_FAIL_CEILING} tries (no result, a deadline, a lost link or an op error) (the ceiling); not asked again under recipe version ${version}`);
         }
       }
       if (answer.why === 'recipe-not-run') {
         console.warn(`ccrc-server: own-lists capture: ${build}: not sent: ${answer.detail ?? 'the test box closed the connection on the own-lists frame'}; no attempt counted, asked again after the spacing`);
       }
+      return true;
+    }
+    if (answer.kind === 'unread') {
+      // The box answered, in a shape this side's reader refuses (the two run different releases): a sent try, stamped with no
+      // fault (`ownListsTryIsFault`), so it is never given up on; nothing is stored, and it is asked again at the hour.
+      console.warn(`ccrc-server: own-lists capture: ${build}: the test box answered a result this side's reader refuses (another release's shape); no row is stored and no fault is counted, asked again at the hour`);
       return true;
     }
     const result = readOwnListsCaptureResult(answer.result, build, role);
@@ -307,6 +320,7 @@ export class BuildCaptureLane {
       }
       return;
     }
+    if (answer.kind === 'unread') return; // an own-lists job's word: never received here, and nothing to store
     const result = readDeliveryCaptureResult(answer.result, build, part);
     if (result === null) {
       console.warn(`ccrc-server: delivery capture: the answer for ${build} part ${part} is not a delivery result — no row is stored`);
@@ -341,6 +355,7 @@ export class BuildCaptureLane {
       }
       return;
     }
+    if (answer.kind === 'unread') return; // an own-lists job's word: never received here, and nothing to store
     const result = readFramesCaptureResult(answer.result, build, part);
     if (result === null) {
       console.warn(`ccrc-server: frames capture: the answer for ${build} part ${part} is not a frames result — no row is stored`);
