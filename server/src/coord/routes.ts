@@ -182,7 +182,7 @@ import {
   type ApprovalView,
 } from '../../../shared/api.js';
 import { deliveryStandingAnswerOf, deliveryViewsOf } from '../../../shared/deliveryLane.js';
-import { OWN_LISTS_LANE_ROLE, ownListsViewsOf } from '../../../shared/ownListsLane.js';
+import { OWN_LISTS_LANE_ROLE, ownListsGivenUp, ownListsViewsOf, type OwnListsRow } from '../../../shared/ownListsLane.js';
 import type { DeliveryStandingAnswer } from '../../../shared/deliveryResult.js';
 import { framesStandingReadOf, type FramesStandingAnswer } from '../../../shared/framesStanding.js';
 import { CLAUDE_ROLL_TARGETS, CLAUDE_ROLL_TARGETS_DEFAULT, isClaudeVersion, type ClaudeRollTargets } from '../../../shared/claudeVersion.js';
@@ -2654,7 +2654,7 @@ export function registerCoordRoutes(
     try {
       return reply.code(200).send({
         ok: true, claudeBuilds: coord.claudeBuilds(), deliveries: deliveryViewsOf(coord.claudeBuildDeliveries()),
-        ownLists: ownListsViewsOf(coord.claudeBuildOwnListRows(), launchDigestOf(OWN_LISTS_LANE_ROLE)),
+        ownLists: ownListsViewsOf(coord.claudeBuildOwnListRows(), launchDigestOf(OWN_LISTS_LANE_ROLE), deps.ownListsRecipeVersion),
         ...(detail === undefined ? {} : { detail }),
       });
     } catch (err) {
@@ -2668,12 +2668,29 @@ export function registerCoordRoutes(
     if (typeof body !== 'object' || body === null || Object.keys(body).join() !== 'build' || !isClaudeVersion(body.build)) {
       return refuseRoute(reply, 'bad-request', { detail: 'the body is {build}, a Claude Code build such as 2.1.302' });
     }
+    // The Overlord's own-lists row of the current digest is read BEFORE anything moves, so a record that cannot be read refuses
+    // with nothing changed. A row is the operator's to reset only when the retry bound has given it up (`ownListsGivenUp`, the
+    // lane's one rule, under this server's recipe version); a server that binds no version gives up nothing.
+    const digest = launchDigestOf(OWN_LISTS_LANE_ROLE);
+    let ownRow: OwnListsRow | undefined;
+    try {
+      ownRow = deps.coord.claudeBuildOwnListRows().find((o) => o.build === body.build && o.digest === digest && o.role === OWN_LISTS_LANE_ROLE);
+    } catch (err) {
+      return refuseRoute(reply, 'unavailable', { detail: `the build record could not be read (${err instanceof Error ? err.message : String(err)})` });
+    }
+    const ownGivenUp = deps.ownListsRecipeVersion !== undefined && ownListsGivenUp(ownRow, deps.ownListsRecipeVersion);
     const r = deps.coord.requeueClaudeBuild(body.build);
-    if (r === 'unknown-build') return refuseRoute(reply, 'not-found', { detail: `no build ${body.build} is recorded` });
-    if (r === 'not-failed') return refuseRoute(reply, 'conflict', { detail: `build ${body.build} has not failed its capture` });
+    const ownReset = ownGivenUp && deps.coord.resetOwnListsFaults(body.build, digest);
+    if (r === 'unknown-build' && ownRow === undefined) return refuseRoute(reply, 'not-found', { detail: `no build ${body.build} is recorded` });
+    if (r !== 'queued' && !ownReset) {
+      return refuseRoute(reply, 'conflict', { detail: `build ${body.build} has not failed its capture and its own-lists capture is not given up` });
+    }
     // The queue sends only a build a session runs (`nextCaptureJob`, slug capture-queue-sends-run-builds-only), so the answer
-    // says when it goes, never that it goes on the next pass whatever runs.
-    const queuedWords = `build ${body.build} is queued for its capture again: the test box gets it on the next pass while a session runs this build`;
+    // says when it goes, never that it goes on the next pass whatever runs. The own-lists capture goes on the next pass too,
+    // for a build a session runs or the newest trusted one (`nextOwnListsJob`).
+    const trustWords = `build ${body.build} is queued for its capture again: the test box gets it on the next pass while a session runs this build`;
+    const ownWords = `build ${body.build} is queued for its own-lists capture again: the test box gets it on the next pass while a session runs this build or it is the newest trusted build`;
+    const queuedWords = r === 'queued' ? (ownReset ? `${trustWords}; its own-lists capture is queued again with it` : trustWords) : ownWords;
     if (deps.notifyLog) {
       const actor = deps.cfg.authEnabled ? deviceActor(sessionAuth(req).device) : 'flag-off';
       notice({ kind: 'coord', sessionId: '', title: 'Claude Code build sent to capture again', runId: null,

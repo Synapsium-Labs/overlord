@@ -268,7 +268,7 @@ export class BuildCaptureLane {
     if (answer.kind === 'unread') {
       // The box answered, in a shape this side's reader refuses (the two run different releases): a sent try, stamped with no
       // fault (`ownListsTryIsFault`), so it is never given up on; nothing is stored, and it is asked again at the hour.
-      console.warn(`ccrc-server: own-lists capture: ${build}: the test box answered a result this side's reader refuses (another release's shape); no row is stored and no fault is counted, asked again at the hour`);
+      console.warn(`ccrc-server: own-lists capture: ${build}: the test box answered a result this side's reader refuses (another release's shape)${answer.detail === undefined ? '' : `: ${answer.detail}`}; no row is stored and no fault is counted, asked again at the hour`);
       return true;
     }
     const result = readOwnListsCaptureResult(answer.result, build, role);

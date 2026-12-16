@@ -154,6 +154,31 @@ describe('claude_build_own_lists: the fault count (the retry bound, review 6098 
   });
 });
 
+describe('claude_build_own_lists: the operator\'s reset (own lists W3 step 1)', () => {
+  it('sets faults to 0 and clears the retry clock, keeping the version, the attempts and the why', () => {
+    const c = store();
+    for (let t = 1; t <= 3; t += 1) c.markOwnListsAttempt('2.1.100', D1, 'overlord', t * 1000, 'sent', VER, true);
+    expect(c.resetOwnListsFaults('2.1.100', D1)).toBe(true);
+    expect(c.claudeBuildOwnListRows()[0]).toMatchObject({ faults: 0, lastAttemptAt: null, faultVersion: VER, attempts: 3 });
+  });
+  it('touches only the named (build, digest) row', () => {
+    const c = store();
+    c.markOwnListsAttempt('2.1.100', D1, 'overlord', 1000, 'sent', VER, true);
+    c.markOwnListsAttempt('2.1.100', D2, 'overlord', 1000, 'sent', VER, true);
+    c.markOwnListsAttempt('2.1.101', D1, 'overlord', 1000, 'sent', VER, true);
+    expect(c.resetOwnListsFaults('2.1.100', D1)).toBe(true);
+    expect(raw(c, 'faults', '2.1.100', D2)).toBe(1);
+    expect(raw(c, 'lastAttemptAt', '2.1.100', D2)).toBe(1000);
+    expect(raw(c, 'faults', '2.1.101')).toBe(1);
+    expect(raw(c, 'faults', '2.1.100')).toBe(0);
+  });
+  it('a row that is not there answers false and writes nothing', () => {
+    const c = store();
+    expect(c.resetOwnListsFaults('2.1.100', D1)).toBe(false);
+    expect(c.claudeBuildOwnListRows()).toEqual([]);
+  });
+});
+
 describe('claude_build_own_lists: record', () => {
   it('keeps attempts and the clock, replaces the result, clears notSent', () => {
     const c = store();

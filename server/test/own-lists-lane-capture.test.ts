@@ -326,6 +326,8 @@ describe('the retry bound of a box fault (review 6098 F1)', () => {
     expect(warned().filter((l) => l.includes('own-lists capture'))).toEqual([
       expect.stringMatching(/^ccrc-server: own-lists capture: 2\.1\.302: .*no row is stored and no fault is counted, asked again at the hour$/),
     ]);
+    // The answer's own detail rides the one line, so a box that answers unread every hour says why.
+    expect(warned().filter((l) => l.includes('own-lists capture'))[0]).toContain('(another release\'s shape): another release\'s shape; no row is stored');
     await s.pass();
     expect(ownJobs(t), 'within the spacing: no second own-lists job').toHaveLength(1);
     s.tick(BUILD_CAPTURE_RETRY_MS);
@@ -340,6 +342,8 @@ describe('the retry bound of a box fault (review 6098 F1)', () => {
     expect(ownJobs(t)).toHaveLength(4);
     expect(rowOf(s)).toMatchObject({ attempts: 4, faults: 0, faultVersion: null });
     expect(ceilingLines()).toEqual([]);
+    // An answer with no detail adds none to the line.
+    for (const l of warned().filter((x) => x.includes('own-lists capture'))) expect(l).toContain("(another release's shape); no row is stored");
   });
   it('defence in depth: a fake answer that is no own-lists result (the lane\'s own reader check) is no box fault either', async () => {
     const t = fake((job) => (job.recipe === 'own-lists' ? { kind: 'answered', result: { recipe: 'own-lists' } } : { kind: 'unavailable', why: 'unanswered' }));

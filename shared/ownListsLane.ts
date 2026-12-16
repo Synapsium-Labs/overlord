@@ -39,8 +39,9 @@ export interface OwnListsRow {
   readonly attempts: number;
   readonly lastAttemptAt: number | null;
   readonly notSent: DeliveryNotSent | null;
-  /** Sent tries the box answered with no result ({@link ownListsTryIsFault}) since the last stored result, under recipe version
-   *  {@link OwnListsRow.faultVersion}: the retry bound's count. */
+  /** Sent tries the box gave no answer to ({@link ownListsTryIsFault}: no result, a deadline, a lost link or an op error) since
+   *  the last stored result, under recipe version {@link OwnListsRow.faultVersion}: the retry bound's count. An answer whose
+   *  result this side's reader refuses (`unread`) is no fault and is not counted. */
   readonly faults: number;
   readonly faultVersion: string | null;
 }
@@ -68,10 +69,12 @@ export function ownListsGivenUp(row: OwnListsRow | undefined, version: string): 
   return countedFaults(row, version) >= BUILD_CAPTURE_FAIL_CEILING;
 }
 
-/** Whether a sent try's answer is a BOX FAULT, the only thing the retry bound counts: the box ended with no result, the job went
- *  unanswered, or the transport threw (the lane maps a throw to this same answer). A result that is skipped for another version or
- *  digest (release skew), one that is not an own-lists result, and one that is stored are no fault. The shape is structural
- *  because `shared/` cannot import the server's answer type. */
+/** Whether a sent try's answer is a BOX FAULT, the only thing the retry bound counts: the box gave no answer to a job that went
+ *  out (it ended with no result, the request hit its deadline, the link was lost after the send, the id was already used, or an
+ *  agent op failed), or the transport threw (the lane maps all of these to the one `unanswered` answer). An answer whose result
+ *  this side's reader refuses (`unread`, another release's shape), a result that is skipped for another version or digest
+ *  (release skew), one that is not an own-lists result, and one that is stored are no fault. The shape is structural because
+ *  `shared/` cannot import the server's answer type. */
 export function ownListsTryIsFault(answer: { readonly kind: string; readonly why?: string }): boolean {
   return answer.kind === 'unavailable' && answer.why === 'unanswered';
 }
@@ -86,8 +89,8 @@ export function ownListsTryIsFault(answer: { readonly kind: string; readonly why
  *  another role is not this role's row.
  *
  *  THE RETRY BOUND (review 6098 F1; the build-trust lane's own `BUILD_CAPTURE_FAIL_CEILING` and `captureRetryAfterMs`, no
- *  second mechanism): a build the test box keeps answering with no result (a box fault, {@link ownListsTryIsFault}: only that
- *  counts, never release skew or an answer that is not an own-lists result) is sent at most three times, one hour and then
+ *  second mechanism): a build the test box keeps giving no answer to (a box fault, {@link ownListsTryIsFault}: only that
+ *  counts, never an `unread` answer, release skew or an answer that is not an own-lists result) is sent at most three times, one hour and then
  *  two hours apart, under one recipe version ({@link ownListsGivenUp}). A row's `faults` count only while its `faultVersion` is the
  *  current recipe version. The count is RESET by a stored result of any word (`recordOwnLists` zeroes it, so a refused
  *  `unclean` row is retried at the hour as ever, F11), by a new recipe version (a new runner release: the stored
@@ -159,11 +162,21 @@ export interface OwnListsView {
   readonly attempts: number;
   readonly lastAttemptAt: number | null;
   readonly notSent: DeliveryNotSent | null;
+  /** The faults the row counts under the current recipe version (0 for another `faultVersion`, and with no current version). */
+  readonly faults: number;
+  /** The retry bound's verdict ({@link ownListsGivenUp}): the lane no longer asks the test box for this build under the current
+   *  recipe version. The console words it and offers the operator's reset. */
+  readonly givenUp: boolean;
 }
 
-/** The views of the rows with role {@link OWN_LISTS_LANE_ROLE} and this digest, newest build first, builds off the version grammar left out. */
-export function ownListsViewsOf(rows: readonly OwnListsRow[], digest: string): OwnListsView[] {
+/** The views of the rows with role {@link OWN_LISTS_LANE_ROLE} and this digest, newest build first, builds off the version grammar
+ *  left out. `version` is the current recipe version: `faults` and `givenUp` are read under it (with `undefined`, as on a server
+ *  that binds none, no fault counts and nothing is given up). */
+export function ownListsViewsOf(rows: readonly OwnListsRow[], digest: string, version: string | undefined): OwnListsView[] {
   return rows.filter((r) => r.role === OWN_LISTS_LANE_ROLE && r.digest === digest && isClaudeVersion(r.build))
     .sort((a, b) => compareClaudeVersions(b.build, a.build))
-    .map((r) => ({ build: r.build, word: r.word, version: r.version, at: r.at, attempts: r.attempts, lastAttemptAt: r.lastAttemptAt, notSent: r.notSent }));
+    .map((r) => ({
+      build: r.build, word: r.word, version: r.version, at: r.at, attempts: r.attempts, lastAttemptAt: r.lastAttemptAt, notSent: r.notSent,
+      faults: version === undefined ? 0 : countedFaults(r, version), givenUp: version !== undefined && ownListsGivenUp(r, version),
+    }));
 }

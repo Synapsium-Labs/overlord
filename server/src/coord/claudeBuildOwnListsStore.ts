@@ -103,6 +103,14 @@ export function markOwnListsAttempt(
   ).run(build, digest, role, sent ? 1 : 0, now, sent ? null : tried, counted ? 1 : 0, counted ? version : null).changes) === 1;
 }
 
+/** The operator's reset of a given-up capture (**Capture again**, `routes.ts`): the fault count is 0 and the retry clock is cleared,
+ *  so the decider (`shared/ownListsLane.ts#nextOwnListsJob`) names the build on its next pass. `faultVersion`, the attempts, the
+ *  stored result and the why stay. The caller decided the row is given up (`ownListsGivenUp`); nothing here decides that.
+ *  True when one row changed. */
+export function resetOwnListsFaults(db: DatabaseSync, build: string, digest: string): boolean {
+  return Number(db.prepare('UPDATE claude_build_own_lists SET faults = 0, lastAttemptAt = NULL WHERE build = ? AND digest = ?').run(build, digest).changes) === 1;
+}
+
 /** One result, an upsert: the role, version, word, the three lists (null stored as SQL NULL) and the evidence as JSON replace an
  *  older version's, `at` is `now`, the why is cleared and the fault count is 0 (a result of any word ends the bound's count;
  *  `faultVersion` stays), while the attempts and the retry clock stay. The caller read the

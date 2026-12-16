@@ -7218,6 +7218,8 @@ export class CoordStore {
   }
   /** One current result, replacing an older version's; attempts and the retry clock stay. */
   recordOwnLists(row: OwnListsToStore, now: number): boolean { return ownListsStore.recordOwnLists(this.db, row, now); }
+  /** The operator's reset of a given-up capture (**Capture again**): faults 0 and no retry clock, so the next pass names the build. */
+  resetOwnListsFaults(build: string, digest: string): boolean { return ownListsStore.resetOwnListsFaults(this.db, build, digest); }
 
   // ── stall watch settings (design 2026-10-05 §8, §11) ───────────────────────
 
