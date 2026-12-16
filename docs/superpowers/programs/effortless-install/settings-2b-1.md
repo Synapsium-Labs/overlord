@@ -1,0 +1,123 @@
+# Settings S3 (`settings-2b`): the Automation rows, the workers cap, the update intent and the renewal backstop
+
+Programme effortless-install, wave 20, run 6186. Plan: `docs/superpowers/plans/2026-12-13-effortless-install-settings-file.md`,
+section S3. Base `ca8db85ffc`. This note is what the programme ledger should learn from the wave.
+
+## What landed
+
+| Task | Files | State |
+|---|---|---|
+| 0. Roll idle's default | `shared/switches.ts` (`roll-idle-targets` reads `all`), `server/test/switches.test.ts` | Done, red first (1 failed on main's row) |
+| Must close (review 6018's F5) | `server/test/single-definition/late-census.test.ts` | Done, CONTROL case red under each arm |
+| 1. Characterize | `server/test/settings-automation-characterization.test.ts` (63 cases through HTTP) | Done; green on `main` (`ca8db85ffc`, 63 of 63, measured in a scratch tree holding only the test) and unchanged by every later commit |
+| 2. Extract (C5) | `coord/dispatchAbandonDecide.ts`, `runCloseDecide.ts`, `delegationAdoptDecide.ts`, `coordSettingWriteDecide.ts` (L1); `coord/coordSettingActs.ts` (L4); `laneArm.ts`, `laneArmAnswer.ts`; the doors in `coord/routes.ts` | Done |
+| 2. Extract (C3, C4, C2) | `coord/plainAutoMemoryDecide.ts`, `coordinatorAdvisorDecide.ts`, `scopeSweepDecide.ts`, `paneScopeStopDecide.ts`, `collectLaneSettingDecide.ts` (L1); `coord/launchSettingActs.ts`, `workspaceSettingActs.ts`, `paneScopeStopAct.ts` (L4); `collectLane.ts`; the doors in `coord/routes.ts` | Done |
+| 2. Extract (C3, C7) | `continuity/renewalModeDecide.ts`, `renewalBackstopDecide.ts` (L1), `continuity/renewalSettings.ts` (L4); `update/intentBody.ts` (L1, `parseIntentBody` moved verbatim), `update/updateIntentSetting.ts` (L4); `continuity/routes.ts`, `update/routes.ts` | Done |
+| 3. Register, planner cases | `server/test/settings-automation-planner.test.ts`; `registerCoordRoutes` returns `settingWriters`; `server.ts`'s registration line | Cases done; the `server.ts` line is below ("The held paths") |
+| 4. Readers | `server/src/settings/readings.ts`, `server/test/settings-automation-readers.test.ts`, `server/test/settings-route.test.ts` (one expectation) | Done |
+| The default census | `late-census.test.ts`: every S3 decider and act file in the list, and each S3 write decider pinned as a caller of `documentValue` | Done |
+| Place word (the coordinator's addition, mail 65213) | `shared/settingsCatalogue.ts` (`AT_SHADOW_LANES` reads `Settings › Debug › Shadow lanes`), the lane writer case, the door's comment | Done |
+
+## Each door: decider, act, planner case
+
+| Door (catalogue path) | Decider (L1) | Act (L4) | Planner / Apply case |
+|---|---|---|---|
+| Stall watch (`retiring.automation.stallWatch`) | `decideStallSettings`, `decideStallLevelWrite` | `applyStallSettings` | applied |
+| Plain auto memory (`…plainAutoMemory`) | `decidePlainAutoMemory(Write)` | `applyPlainAutoMemory` | applied |
+| Coordinator advisor (`…coordinatorAdvisor`, `…coordinatorAdvisorCap`) | `decideCoordinatorAdvisor`, `decideAdvisorChoiceWrite`, `decideAdvisorCapWrite` | `applyCoordinatorAdvisor` (writes the whole setting, only its field changed) | applied, each |
+| Dispatch abandon (`…dispatchAbandon`) | `decideDispatchAbandon(Write)` | `applyDispatchAbandon` | applied |
+| Run close (`…runClose.*`, three groups) | `decideRunClose`, `decideRunCloseHeld`, `decideRunCloseWrite` | `applyRunClose` | applied, each group |
+| Collect lane (`…collectLane`) | `decideCollectLaneBody`/`Post` (reused), `collectLaneSignInRefusal`, `decideCollectLaneSettingWrite` | `applyCollectLane` | `off` to `live` dark: refused `sign-in-unarmed`, the door's words |
+| Scope sweep (`…scopeSweep`) | `decideScopeSweep(Write)` | `applyScopeSweep` (verb-backed) | applied on a re-measured marker |
+| Delegation adopt (`…delegationAdopt`) | `decideDelegationAdopt`, `…SignIn`, `…Caps`, `…Write` | `applyDelegationAdopt` (verb-backed) | applied on a re-measured marker |
+| Shadow lanes rows (`retiring.lanes.<row>`) | `decideLaneArmBody`/`Post` (reused, through `laneArmVerdictOf`), `decideLaneArmWrite` | `writeLaneArm` (existing) | a row to `shadow`: applied |
+| Pane scope stop (`…paneScopeStop`) | `decidePaneScopeStop(Write)`, `paneScopeStopStateOf` | `applyPaneScopeStop` (verb-backed) | `live`: unmeasured while the marker is not raised, applied once it is |
+| Workers cap (`fleet.workersCap`) | `decideCaps` (reused), `decideCapsWrite` | `applyCaps`, its read-modify-write inside the caps door's own hold | up: `confirm`, class `spend`, yours alone, step-up asked; applied with it |
+| Renewal mode (`retiring.continuity.renewalMode`) | `decideRenewalMode(Write)` | `applyRenewalMode` | applied |
+| Renewal backstop (`…renewalBackstop`) | `decideBackstop(Write)` | `applyBackstop` (`{hour, zone}` in one call) | `{23, UTC}` applied; no `zone` refused (the document check's `bad-value` first; the writer's own `bad-request` through `planSettings`); `null` resolves to `BACKSTOP_DEFAULT` and writes hour 4, UTC |
+| Update intent (`fleet.update.channel`, `.auto`, `.notify`, `.pinnedTag`) | `parseIntentBody` (reused, moved to `update/intentBody.ts`) | `applyUpdateIntent` | channel to `dev`: 403 `step-up-required` without the step-up, applied with it; the other three applied |
+
+## Readings, not deviations
+
+- **Confirm-key doors.** The collect lane's `live`, a Shadow lanes row's `live` and a stall watch level whose effect asks
+  a confirm take a key that the console's card computes from what it showed. A writer's `check` refuses
+  `confirm-required`, its detail naming the card (`Settings › Debug › Shadow lanes`, `Settings › Automation`), and never
+  computes or supplies a key, so Apply cannot turn on what the door asks a person to confirm.
+- **Sign-in.** A writer reads the sign-in fact as `cfg.authEnabled`: Apply sits behind the account gate, so a line it
+  writes is always signed in when sign-in is armed.
+- **The moved check sits right before the write.** Where an act awaits a listing between the writer's read and its
+  write (stall watch, run close, scope sweep, the collect lane, the update intent), the act takes an optional guard asked
+  on its own re-read, immediately before the write; a change in that window answers `moved`, never `applied`.
+- **Kept as is:** `update/intentBody.ts` (L1) imports the `UpdateIntentPatch` type from `coord/store.ts`; moving the
+  type would edit the store, which this wave does not touch.
+
+## Pins that moved with the code
+
+- `collect-lane-route.test.ts`: the POST slice reads its actor once, now through `doorActorOf(req)` (named so, not
+  `actorOf`, which `single-definition/ask-digest` reads as a second definition beside the accounts audit's), and the
+  helper is defined once as the device actor or `flag-off`.
+- `single-definition/child-reclaim.test.ts`: the door-side `setCollectLane` caller is
+  `workspaceSettingActs.ts#applyCollectLane`, and the route's POST calls `applyCollectLane` once and `setCollectLane`
+  never.
+- `settings-route.test.ts`: with no coordination store, each Shadow lanes row is its own unreadable mark
+  (`retiring.lanes.<row>`), where one unlisted collection mark stood.
+- `settings-automation-writers-coord.test.ts`: the writer map holds more than the C5 paths, so its exact key check is
+  `arrayContaining` over them.
+
+## Known limits (the Tasks 3 and 4 review)
+
+- **`fleet.update.auto` and `.notify` cannot read unreadable.** The store folds a word this build does not know to
+  `INTENT_AUTO_FALLBACK` (`off`) or `INTENT_NOTIFY_FALLBACK` (`channel`) inside `intentOfDb`, and those are the
+  catalogue's defaults, so after a rollback over a newer word the export spells `null`. The reader keeps every
+  distinction it receives and receives none here. The cure is in `coord/store.ts` (keep the unknown word, as `channel`
+  now is), which this wave does not touch: follow-up `intent-unknown-word-1`, filed in the settings epic. `channel` itself is fixed: a present row with a channel this
+  build cannot name reads unreadable (an earlier review's F8).
+- **`retiring.automation.collectLane` is the stored choice.** The reader reads the collector's row through
+  `measureCollectLaneRow`, not the door's control state (`collectLaneControl`, which also reads the lane's journal), so
+  with `coord.db` restored alone the card reads the lane safety-stopped while the export shows the stored `live`. The
+  entry is the choice a person writes, and Apply's `off` still stops it; showing the control state would need the
+  journal in `SettingsReadDeps`, a `server.ts` change.
+- **An export taken before this upgrade is stale after it.** Keys that read `{"unreadable":true}` before now read values,
+  and the revision covers every writable key, so a pre-upgrade paste is refused `stale` and nothing is written; the
+  person exports again. The same holds whenever a later wave adds a reader, and a short registry listing outage moves the
+  revision through the three marker rows.
+- **The backstop with no `zone` through Apply** is refused by the shared document check first (`bad-value`, 400
+  `bad-document`), so the door's own words show only through `planSettings` with the writer's check; the planner test
+  pins both.
+
+## Deviations
+
+D-9851, D-9852 and D-9853 were issued to this wave. One is used.
+
+- **D-9851:** three L1 files S3's file table does not name, `coord/coordSettingWriteDecide.ts` (C5),
+  `update/intentBody.ts` (C7) and `collectLaneSettingDecide.ts` (C4), each so that an act and its door share one decider
+  without importing each other. Defined in the plan.
+- D-9852 and D-9853 are unused.
+
+## Mutation table
+
+| Guard | Mutant | Result |
+|---|---|---|
+| Roll idle's default (Task 0) | `roll-idle-targets` default back to `coordinators` | killed: `switches.test.ts` arm red (main's row) |
+| Default census: binding-element arm (must close) | the `{ value }` binding arm off | killed: CONTROL (6018) red |
+| Default census: bracket arm (must close) | the `['value']` arm off | killed: CONTROL (6018) red |
+| Default census: bound name (must close) | `isDefault` drops names bound to a default | killed: CONTROL (S2) and CONTROL (6018) red |
+
+| C5 writers' moved check (review of `72d80036c7`) | stall watch and run close write without the guard asked after their listing | killed: the race cases answer `applied`, not `moved` |
+| C5 writers' compare-and-set | a conflict retried instead of answered | killed: the conflict case writes |
+| Run close's held refusals | narrowed to `unmeasured` | killed: the owner's word is asserted |
+| Update intent's check (review of `610d4bbbef`) | the node-list read left to reject | killed: the check rejects instead of `nodes-unreadable` |
+| Update intent's precondition | `setIntent` without the synchronous precondition | killed: the race answers `applied`, not `moved` |
+| Renewal and backstop store failures, an unknown stored channel | each mapped to a default | killed: each case asserts `unmeasured` |
+| Collect writer, `write-failed` (review of `cd3962cb0d`) | the mapping to `unmeasured` off | killed: answers `refused write-failed` |
+| Collect writer, the `marker` arm | the arm writes instead of refusing | killed |
+| Collect writer's race | the row read before the listing, as the extracted code did | killed: answers `applied`, not `moved` |
+| Scope sweep's race | the guard always passes | killed: the verb runs and answers `applied` |
+| Scope sweep's one listing | a second listing put back | killed: three listings counted, not two |
+| Readers: the backstop (Task 4) | a failed read answers the default | killed: 2 of 17 red |
+| Readers: the channel | a present row's null channel reads `null` | killed: same run |
+| Readers: every key of the wave has one | two readers back to "no reader" | killed: 7 of 45 red (readers and planner) |
+
+## The held paths
+
+<!-- filled in at the end of the wave -->

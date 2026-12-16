@@ -742,15 +742,15 @@ row the migration seeds. The backstop's entry is the door's whole body, `{hour, 
 call. A missing backstop row reads `unavailable`, which composes as `{"unreadable":true}`, never as the default. The
 characterization test pins all three.
 
-- [ ] **Task 0 (moved from S2, call 5572): the roll idle row's default.** `SWITCHES['roll-idle-targets'].default` reads
+- [x] **Task 0 (moved from S2, call 5572): the roll idle row's default.** `SWITCHES['roll-idle-targets'].default` reads
   `coordinators`, but the default in force is `'all'` (`CLAUDE_ROLL_TARGETS_DEFAULT`, D-8276). Add a `switches.test.ts`
   arm, red first, that the row's default equals `CLAUDE_ROLL_TARGETS_DEFAULT`, then correct the row. The migration's seed
   still spells `coordinators`; it needs no change, because `rollTargetsOf` reads a seeded row (never written by an
   operator) as the default. S2's roll idle tests derive the default from the row, so they stay green across the change
   (a seeded row then composes as `null`). Do this first: S2's commit `32efc2be08`, reverted on its branch, is the change.
-- [ ] **Task 1: characterize** every door above in `server/test/settings-automation-characterization.test.ts`, green on
+- [x] **Task 1: characterize** every door above in `server/test/settings-automation-characterization.test.ts`, green on
   `main`.
-- [ ] **Task 2: extract.** Reuse the existing decider (`decideStallSettings`, `decideCollectLaneBody` and
+- [x] **Task 2: extract.** Reuse the existing decider (`decideStallSettings`, `decideCollectLaneBody` and
   `decideCollectLanePost`, `decideLaneArmBody` and `decideLaneArmPost`, `decideCaps`) and extract only the act; for
   `lane-arm` the act is `writeLaneArm` already; for the update intent the decider is `parseIntentBody`. Lift a decider
   only for the doors with none (plain auto memory, coordinator advisor, dispatch abandon, run close, scope sweep,
@@ -765,7 +765,7 @@ characterization test pins all three.
   - pane scope stop to `live` answers `unmeasured` until the marker is measured;
   - the backstop `{hour: 23, zone: "UTC"}` applies; a value with no `zone` is refused with the door's own words;
   - `null` on the backstop resolves to `BACKSTOP_DEFAULT`.
-- [ ] **Task 4: the readers.** Add the reader for this wave's keys in `readings.ts`, with a test that reds before it
+- [x] **Task 4: the readers.** Add the reader for this wave's keys in `readings.ts`, with a test that reds before it
   (D-9665, review 5959's F7).
 - **The default census (review 6005's F5 (i)).** This wave adds its own writer files (its deciders and acts above) to the
   file list of the census that keeps one reader of "`null` means the entry's default"
@@ -1459,6 +1459,16 @@ writes its file, and the pinned list moves with it.
     equal to the live value is no change (`changesOf`), so it never makes a key repeated.
   - With it, a changes line's `from` reads `null` as the default in force on both sides of the `moved` test, as
     `unchanged` already did (the review's nit 2).
+- **D-9851** (S3's file table). Three L1 files the table does not name, each so that an act and a door share one decider
+  without importing each other:
+  - `server/src/coord/coordSettingWriteDecide.ts` (L1, C5): the stall watch's, the workers cap's and the Shadow lanes
+    rows' write decisions (the moved and unchanged test against the live row), beside their reused door deciders.
+  - `server/src/update/intentBody.ts` (L1, C7): `parseIntentBody`, `INTENT_BODY_KEYS` and `ParsedIntentBody`, moved
+    verbatim out of `update/routes.ts` and re-exported from it, so the intent's act file and the routes do not import
+    each other. It imports the `UpdateIntentPatch` type from `coord/store.ts`, as the routes did.
+  - `server/src/collectLaneSettingDecide.ts` (L1, C4): the collect lane entry and its write decision, kept out of
+    `collectLane.ts`, which is growth-capped; `collectLaneSignInRefusal` stays in `collectLane.ts` beside the door's body
+    decider, which the door calls. It takes a file row under C4 in the architecture spec.
 
 ## Where things stand
 
