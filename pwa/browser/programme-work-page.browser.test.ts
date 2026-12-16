@@ -393,6 +393,72 @@ describe('an unreadable re-read keeps the last view (WM4)', () => {
   }
 });
 
+// A ticket that fifteen runs worked on (desktop polish Task 6r): its row draws the newest twelve pills, counts the three it leaves out, and
+// wraps the pills inside its own box (the pills are a wrapping flex row; a phone has them under the facts, a desk in the third track).
+// The page's `WORK` plus one ticket, t-6, listed by its epic and its phase as every ticket is, so the sample data stays consistent.
+describe('a busy ticket draws its newest runs and wraps them in its row (Task 6r)', () => {
+  const RUN_STATES = ['failed', 'done', 'failed', 'done', 'done', 'done', 'failed', 'done', 'done', 'done', 'done', 'done', 'done', 'done', 'working'] as const;
+  const HISTORY = RUN_STATES.map((state, i) => ({ runId: 101 + i, wave: 1 + i, state, closedBy: null, closeDetail: null }));
+  const BUSY_TICKET = ticket('t-6', 'Worked on by many runs', 'working', 'in-progress', {
+    runId: 115, wave: 15, lastMoveAt: NOW - 2 * 60_000, runHistory: HISTORY, phases: [{ key: 'p2', number: 2, carriedTo: null, carriedFrom: [] }],
+  });
+  const BUSY: WorkMapView = {
+    ...WORK,
+    counts: { ...WORK.counts, 'in-progress': WORK.counts['in-progress'] + 1 },
+    items: [...WORK.items, BUSY_TICKET],
+    phases: WORK.phases.map((p) => (p.key === 'p2' ? { ...p, counts: { ...p.counts, 'in-progress': p.counts['in-progress'] + 1 }, items: [...p.items, 't-6'] } : p)),
+    epics: WORK.epics.map((e) => (e.key === 'epic-a' ? { ...e, total: e.total + 1, items: [...e.items, 't-6'] } : e)),
+  };
+  const BUSY_FIXTURE: AppFixture = { ...FIXTURE, api: { ...FIXTURE.api,
+    '/api/programmes/prog-a/plan': { ok: true, plan: { program: 'prog-a', planned: true, initiatives: [], epics: [], doneWhen: [] }, work: BUSY } } };
+
+  it('the busy fixture agrees with itself', () => {
+    for (const e of BUSY.epics) expect(BUSY.items.filter((i) => i.epic?.key === e.key).map((i) => i.key), `epic ${e.key}`).toEqual(e.items);
+    expect(HISTORY, 'fifteen runs').toHaveLength(15);
+  });
+
+  for (const width of [360, 1280]) {
+    for (const skin of SKINS) {
+      it(`at ${width}px, ${skin}, light`, async () => {
+        const { ctx, page, errors, root } = await open({ skin, theme: 'light', width }, BUSY_FIXTURE);
+        try {
+          await openAll(root);
+          const row = root.locator('.pw-map .wk-row[data-ticket="t-6"]');
+          await row.waitFor({ timeout: 30_000 });
+          await picture(page, root, width, `busy-${skin}-${width}.png`);
+          const m = await row.evaluate((r) => {
+            const box = r.getBoundingClientRect();
+            const pills = r.querySelector('.pw-pills:not(.pw-badges)');
+            // A run pill links its run, or, where the screen gives a run drawer, the ticket's current run is its live chip
+            // (`.pw-chip`, programme console C5), which opens the drawer: either way it names its run.
+            const runPills = [...(pills?.querySelectorAll('a, .pw-chip') ?? [])];
+            return {
+              runs: runPills.map((e) => e.getAttribute('data-chip') ?? e.getAttribute('href')?.replace('/runs/', '') ?? null),
+              earlier: pills?.querySelector('.pw-earlier')?.textContent ?? null,
+              countFirst: pills?.firstElementChild?.classList.contains('pw-earlier') ?? false,
+              outside: [...(pills?.querySelectorAll('a, .pw-chip, .pw-earlier') ?? [])]
+                .filter((e) => { const b = e.getBoundingClientRect(); return b.left < box.left - 0.5 || b.right > box.right + 0.5 || b.bottom > box.bottom + 0.5; })
+                .map((e) => e.textContent),
+              pageScrollWidth: document.documentElement.scrollWidth,
+              pageClientWidth: document.documentElement.clientWidth,
+            };
+          });
+          expect(m.runs.length, 'twelve run pills').toBe(12);
+          expect(m.runs[0], 'the oldest drawn is the fourth run').toBe('104');
+          expect(m.runs[11], 'the newest is the last').toBe('115');
+          expect(m.earlier, 'the count of runs left out').toBe('+3 earlier runs');
+          expect(m.countFirst, 'the count comes before the first run link').toBe(true);
+          expect(m.outside, 'a pill or the count is outside the row').toEqual([]);
+          expect(m.pageScrollWidth, 'the page scrolls sideways').toBeLessThanOrEqual(m.pageClientWidth);
+          expect(errors, 'page errors').toEqual([]);
+        } finally {
+          await ctx.close();
+        }
+      }, 120_000);
+    }
+  }
+});
+
 // The same page with titles of ordinary length: what the operator sees first, and the pictures the task note names (`CCRC_SHOTS`).
 describe('the page with ordinary titles (WM4)', () => {
   const PLAIN = JSON.parse(JSON.stringify(WORK).replaceAll(LONG, 'with a plain name')) as WorkMapView;

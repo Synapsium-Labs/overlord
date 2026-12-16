@@ -19,6 +19,31 @@ describe('the ledgers console has one owner of each reader, builder and list (ca
     expect(stallCodeText('// function isGoalsFor(v)\nconst x = 1;')).not.toMatch(decl('isGoalsFor'));
   });
 
+  it("the Work map's run-history reader and its display bound are declared in workTree.ts alone (Task 6r)", () => {
+    for (const name of ['runHistoryOf', 'TICKET_PILLS_MAX']) expect(holders(decl(name)), name).toEqual(['pwa/src/ledgers/workTree.ts']);
+  });
+
+  // Review F3 (Task 6r): `WorkItemView.runHistory` is read ONLY through `runHistoryOf` (the wire comment in shared/plan.ts), so a
+  // second console reader of the field cannot appear beside the first. A read is a property access (`.runHistory`, `?.runHistory`,
+  // `['runHistory']`) or a destructure naming it. The server's writer (`workMap.ts`, an object key) and the type's file
+  // (`plan.ts`, the declaration) are named exceptions; the four roots hold no test file, and comments are not code (`stallCode`).
+  const RUN_HISTORY_READ = /(?:\?\.|\.)runHistory\b|\[\s*['"]runHistory['"]\s*\]|\{[^{}]*\brunHistory\b[^{}]*\}\s*(?:=(?!=)|:\s*\w)/;
+  const RUN_HISTORY_EXCEPT = ['server/src/coord/workMap.ts', 'shared/plan.ts'];
+
+  it('CONTROL: the run-history read pattern sees a property access, an optional one and a destructure, and passes over a key and a comment (Task 6r)', () => {
+    for (const read of ['const h = x.runHistory;', 'const h = x?.runHistory ?? [];', "const h = x['runHistory'];", 'const { runHistory } = it;',
+      'const { key, runHistory: h } = it;', 'function f({ runHistory }: WorkItemView) {}']) expect(RUN_HISTORY_READ.test(read), read).toBe(true);
+    for (const other of ['runHistory: historyOf(t.key),', 'runHistory?: WorkItemRun[];', 'const o = { runHistory: [] };', 'const runHistoryOf = 1;']) {
+      expect(RUN_HISTORY_READ.test(other), other).toBe(false);
+    }
+    expect(RUN_HISTORY_READ.test(stallCodeText('// reads it.runHistory\nconst x = 1;'))).toBe(false);
+  });
+
+  it("the Work map's run history is read through workTree.ts's runHistoryOf alone (Task 6r, review F3)", () => {
+    const readers = holders(RUN_HISTORY_READ).filter((f) => !RUN_HISTORY_EXCEPT.includes(f));
+    expect(readers).toEqual(['pwa/src/ledgers/workTree.ts']);
+  });
+
   it('the waiting list and a Goals view are each recognised in waitingView.ts alone (review 1437 A2)', () => {
     for (const name of ['isWaitingView', 'isGoalsFor']) expect(holders(decl(name)), name).toEqual(['pwa/src/ledgers/waitingView.ts']);
   });
