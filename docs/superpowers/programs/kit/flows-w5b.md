@@ -202,6 +202,10 @@ note's F1 and A-1 themselves. The other minors in that section stay open.
 - A drag measures its distance in client pixels, so a wheel scroll of the diagram or the page during a drag moves the
   drop point by the scroll. It is announced and unsaved; 5a's move drag has the same shape. Both drags could take the
   diagram's box at the start and at release.
+- No test pins that a new press on any handle clears the tap's 700 ms window (a tap on one handle, then a mouse click on
+  another within it). The code does clear it; a later edit that drops the clear would go unnoticed.
+- Keeping the kinds apart from the account colours moved Dracula's protocol colour to a much lighter blue (`#9BADE2` to
+  `#C4D2FD`), still in its family and fitted by the generator.
 
 **Not this wave's:** the settings catalogue's hand list of Settings doors (`settings-catalogue-census.test.ts`) does not
 take the hide door, because it is a Flows-list preference, not a Setting. The palette words guard in
