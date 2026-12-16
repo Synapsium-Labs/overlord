@@ -464,6 +464,7 @@ async function press(ctx: BrowserContext, page: Page, head: Locator, x: number, 
     // Off the control before the button comes up, so the press ends without a tap that would open the row.
     return { via: 'mouse', release: async () => { await page.mouse.move(1, 1); await page.mouse.up(); } };
   }
+  // The touch fallback has never run: `:active` holds under the mouse in every view measured; it stays for a Chrome where it does not.
   await page.mouse.up();
   const cdp = await ctx.newCDPSession(page);
   await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] });
@@ -697,6 +698,7 @@ describe('the History sheet is a vertical timeline (desktop polish wave 230)', (
         expect.soft(kind(closed, 'between days'), '(a) the line runs past the day headings').toEqual([]);
         expect.soft(closed.seams, '(d) no seam where two rows meet').toEqual([]);
         expect.soft(kind(closed, 'between rows'), 'no other break in the line').toEqual([]);
+        expect.soft(closed.edgeSeams.filter((x) => x.t < 0.6), 'an edge seam is only anti-aliasing (t >= 0.6)').toEqual([]);
         expect.soft(Math.abs(closed.firstLine - closed.firstRowTop), 'the line starts at the first row').toBeLessThanOrEqual(1);
         expect.soft(Math.abs(closed.lastLine - closed.lastRowBottom), 'the line ends at the last row').toBeLessThanOrEqual(1);
         expect.soft(closed.dashGaps, 'the gap is still a dashed stretch').toBeGreaterThanOrEqual(3);
@@ -770,6 +772,10 @@ describe('the History sheet is a vertical timeline (desktop polish wave 230)', (
         await page.waitForTimeout(250);
         const opened = await lineColumn(page);
         expect.soft(kind(opened, 'under an opened panel'), '(b) the line runs under an opened row').toEqual([]);
+        expect.soft(kind(opened, 'between days'), '(a) the line runs past the day headings (rows open)').toEqual([]);
+        expect.soft(kind(opened, 'between rows'), 'no other break in the line (rows open)').toEqual([]);
+        expect.soft(opened.seams, '(d) no seam where two rows meet (rows open)').toEqual([]);
+        expect.soft(opened.edgeSeams.filter((x) => x.t < 0.6), 'an edge seam is only anti-aliasing (t >= 0.6) (rows open)').toEqual([]);
         expect(errors).toEqual([]);
       } finally {
         await ctx.close();
@@ -780,13 +786,13 @@ describe('the History sheet is a vertical timeline (desktop polish wave 230)', (
       const { ctx, page, sheet, errors } = await openHistory(view);
       try {
         const geo = await lineGeo(page);
-        const named3 = { ring: await tone(page, '--accent'), line: await tone(page, '--edge-strong'), ground: await tone(page, '--bg-sheet') };
+        const ringColours = { ring: await tone(page, '--accent'), line: await tone(page, '--edge-strong'), ground: await tone(page, '--bg-sheet') };
         const x = geo.lineLeft + geo.lineW / 2;
         const strokes = async (head: Locator): Promise<[string, string]> => {
           const box = (await head.boundingBox())!;
-          const pt = await strokeAt(page, x, box.y - 3, named3.ring);
-          const pb = await strokeAt(page, x, box.y + box.height + 3, named3.ring);
-          return [nearest(pt, named3), nearest(pb, named3)];
+          const pt = await strokeAt(page, x, box.y - 3, ringColours.ring);
+          const pb = await strokeAt(page, x, box.y + box.height + 3, ringColours.ring);
+          return [nearest(pt, ringColours), nearest(pb, ringColours)];
         };
         // The first row, reached by the keyboard from the sheet's close control.
         const heads = sheet.locator('.htl-event .htl-head');
