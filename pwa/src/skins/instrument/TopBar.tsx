@@ -12,9 +12,10 @@
 // one instance, since the bar mounts only at the desk. No breadcrumb: every page says where it is (spec §2.4).
 //
 // ONE REGISTRY, `deskDoorsFor`, left to right: the console's desk places (`deskPlacesFor`, `lib/places.ts`, the one derivation
-// Refined's desk bar and the phone's bottom bar read too), with Archive, Instrument's own door, after Accounts. A door's word is
-// `ROUTES`' title for its id and its door is the registry's own "Go to" command (`commandDoor('go-<id>')`), so the bar, the
-// palette and the keys run one command. The door the page is on or under carries `aria-current="page"` (`topRouteOf`), the
+// Refined's desk bar and the phone's bottom bar read too: Projects, and the Throne Room while its door is drawn), then the
+// Machinery ▾ menu (`MachineryMenu`, programme console C6: Runs, Inbox, Flows, Archive, Accounts and Docs; Archive, once
+// Instrument's own door after Accounts, is its row in both skins now). A door's word is `ROUTES`' title for its id and its door
+// is the registry's own "Go to" command (`commandDoor('go-<id>')`), so the bar, the palette and the keys run one command. The door the page is on or under carries `aria-current="page"` (`topRouteOf`), the
 // wordmark door included, but only where no other door is (Overlord W1 home, plan question 14): while no Fleet door is drawn
 // it is current wherever `topRouteOf` answers Fleet, on `/fleet` and on a session (`home-door-follows-toprouteof`); with the
 // Fleet door drawn, that door is current there and the wordmark nowhere, so every path marks at most one door. The wordmark
@@ -33,6 +34,9 @@
 // RESERVED, NOT RENDERED: Activity is F4's (W4). Its entry is here so the activity log adds one flag, and no control that does
 // nothing ships.
 //
+// THE MENU'S BUTTON wears a door's two forms too: its icon and its word from 1280, its icon and a tip below. It carries no count
+// (call 6) and is no page, so it never says `aria-current`; while the page is one of its rows it shows so (`data-here`).
+//
 // THE OVERFLOW ORDER (900 to about 1100, instrument.css): the command field takes the room the doors leave, its words shrink
 // away and its ⌘K and its accessible name stay. The lanes row wraps onto more lines instead of shrinking.
 import type { ReactNode } from 'react';
@@ -43,7 +47,8 @@ import { AccountsStrip } from '../../fleet/AccountsStrip';
 import { badgePrint, placeBadge, useNavBadges, type NavBadges } from '../../fleet/navBadges';
 import { FaceMark } from '../../face/FaceMark';
 import { NotificationBell } from '../../fleet/NotificationBell';
-import { deskPlacesFor, FLEET_PLACE, type Place } from '../../lib/places';
+import { deskPlacesFor, FLEET_PLACE, MACHINERY_WORD, type Place } from '../../lib/places';
+import { MachineryMenu } from '../Machinery';
 import { PlaceDoor } from '../DoorLink';
 import { useLocation } from '../../lib/router';
 import { ROUTES, topRouteOf } from '../../lib/routes';
@@ -53,19 +58,15 @@ import { useConsentHome, useDesignationState, useOverlordShown } from '../../sto
 export type DeskDoor =
   /** A door to the top route `id`. */
   | { readonly id: string; readonly icon: IconName }
+  /** The Machinery ▾ menu (programme console C6). */
+  | { readonly id: 'machinery'; readonly opens: 'machinery' }
   /** A slot held for a later task, never rendered. */
   | { readonly id: string; readonly reserved: string };
 
-/** Instrument's own door among the places: Archive, after Accounts (its place before PL10). */
-const ARCHIVE_AFTER = 'accounts';
-
-/** The bar's doors after the wordmark, left to right, for the desk places in force (`deskPlacesFor`). Bell and Settings are
- *  not doors of this list: the bar places them by hand after the command field. */
+/** The bar's doors after the wordmark, left to right, for the desk places in force (`deskPlacesFor`), then the Machinery menu.
+ *  Bell and Settings are not doors of this list: the bar places them by hand after the command field. */
 export function deskDoorsFor(places: readonly Place[]): readonly DeskDoor[] {
-  return [
-    ...places.flatMap((p): DeskDoor[] => (p.id === ARCHIVE_AFTER ? [p, { id: 'archive', icon: 'archive' }] : [p])),
-    { id: 'activity', reserved: 'F4, W4' },
-  ];
+  return [...places, { id: 'machinery', opens: 'machinery' }, { id: 'activity', reserved: 'F4, W4' }];
 }
 
 /** At and above this width each door shows its icon and its word; below it, the icon and a tip. */
@@ -137,9 +138,19 @@ export function TopBar(): ReactNode {
           >
             <Wordmark />
           </Door>
-          {doors.map((d) => ('reserved' in d
-            ? null
-            : <DeskDoorEntry key={d.id} id={d.id} icon={d.icon} current={current} badges={badges} words={words} />))}
+          {doors.map((d) => {
+            if ('reserved' in d) return null;
+            if ('opens' in d) {
+              return (
+                <MachineryMenu key={d.id} here={current} className="ins-door" glyph={<Icon name="network" />}>
+                  {words
+                    ? <span className="ins-door-word">{MACHINERY_WORD}</span>
+                    : <span className="ins-door-tip" aria-hidden="true">{MACHINERY_WORD}</span>}
+                </MachineryMenu>
+              );
+            }
+            return <DeskDoorEntry key={d.id} id={d.id} icon={d.icon} current={current} badges={badges} words={words} />;
+          })}
         </nav>
         <BareRow className="ins-command" aria-label={COMMAND_FIELD_WORDS} {...commandDoor('open-palette')}>
           <Icon name="search" />

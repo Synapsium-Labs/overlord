@@ -176,8 +176,11 @@ describe("the home's replace, held by its view transition, never lands over a ta
       // it ends, after the held update has run.
       await page.waitForFunction(() => (window as unknown as { __held: string }).__held !== 'none', undefined, { timeout: 20_000, polling: 25 });
       expect(await page.evaluate(() => (window as unknown as { __held: string }).__held)).toBe('held:/');
-      // A tap on the Runs tab while the replace waits (a DOM click: the page is mid-transition, so no hit test).
-      await page.evaluate(() => { document.querySelector<HTMLElement>('.ref-tabs [data-command="go-runs"]')!.click(); });
+      // A tap on Runs while the replace waits (DOM clicks: the page is mid-transition, so no hit test). Runs is a row of the
+      // Machinery menu since programme console C6: the button opens the menu, and its row is tapped.
+      await page.evaluate(() => { document.querySelector<HTMLElement>('.ref-tabs [aria-label="Machinery"]')!.click(); });
+      await page.waitForFunction(() => document.querySelector('[role="menu"] [data-command="go-runs"]') !== null, undefined, { timeout: 20_000, polling: 25 });
+      await page.evaluate(() => { document.querySelector<HTMLElement>('[role="menu"] [data-command="go-runs"]')!.click(); });
       await page.waitForFunction(() => location.pathname === '/runs', undefined, { timeout: 20_000, polling: 25 });
       expect(await page.evaluate(() => (window as unknown as { __held: string }).__held), 'the tap landed while the replace waited').toBe('held:/');
       await page.waitForFunction(() => (window as unknown as { __held: string }).__held === 'ran', undefined, { timeout: 20_000, polling: 25 });
@@ -186,8 +189,10 @@ describe("the home's replace, held by its view transition, never lands over a ta
         path: location.pathname,
         view: document.querySelector('.app-shell')?.getAttribute('data-view') ?? null,
         current: [...document.querySelectorAll('header [aria-current="page"]')].map((d) => d.getAttribute('data-command')),
+        held: document.querySelector('.ref-tabs [aria-label="Machinery"]')?.hasAttribute('data-here') ?? false,
       }));
-      expect(after, 'the late replace did nothing: the page is where the tap took it').toEqual({ path: '/runs', view: 'session', current: ['go-runs'] });
+      // On a Machinery page no tab is the page; the menu's button holds it (`data-here`).
+      expect(after, 'the late replace did nothing: the page is where the tap took it').toEqual({ path: '/runs', view: 'session', current: [], held: true });
       // Two overlapping transitions are this case's point: Chrome skips the first when the tap starts the second and rejects
       // its `ready` promise, which `navigate` has never held (any two moves within a frame raise it). That rejection, at most
       // once, is the scenario's own; any other page error fails the case.

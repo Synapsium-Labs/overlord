@@ -154,6 +154,33 @@
   pointer-events: none;
 }
 
+/* ---- The Machinery places (programme console C6) ----------------------- */
+/* The desk bars' Machinery ▾ menu and the phone's More sheet list the same rows (`skins/Machinery.tsx`): each a door the
+   panel's width, its icon, its title in the UI face (the row's `font-ui text-ui`) and its count after it, a finger's height, on the sheet's ground that both
+   the menu's panel and the sheet are drawn on (so the contrast audit measures its ink). The row of the page the operator is on
+   wears the accent's edge, as a bar's current door does. */
+.machinery-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.machinery-row {
+  justify-content: flex-start;
+  width: 100%;
+  gap: var(--sp-2);
+  padding-inline: var(--sp-2);
+  background: var(--bg-sheet);
+  color: var(--ink-primary);
+  white-space: nowrap;
+}
+.machinery-row[aria-current='page'] {
+  box-shadow: inset 2px 0 0 var(--accent);
+  font-weight: var(--weight-medium);
+}
+.machinery-row:focus-visible {
+  outline-offset: -2px;
+}
+
 /* ---- Desktop: accounts top-bar + two-pane master–detail ------------- */
 @media (min-width: 900px) {
   .app-shell {

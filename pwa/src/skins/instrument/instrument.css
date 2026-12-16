@@ -162,8 +162,10 @@
   order: 2;
 }
 /* The current door: a 2px accent underline on its bottom edge, beside `aria-current="page"`, as the list column's chosen
-   tab is drawn (`.ins-tab[aria-selected='true']::after`). It takes no room, so choosing moves no door. */
-.ins-door[aria-current='page']::after {
+   tab is drawn (`.ins-tab[aria-selected='true']::after`). It takes no room, so choosing moves no door. The Machinery menu's
+   button is drawn so while the page is one of its rows (`data-here`, programme console C6): it is no page itself. */
+.ins-door[aria-current='page']::after,
+.ins-door[data-here]::after {
   content: '';
   position: absolute;
   inset: auto 0 0;

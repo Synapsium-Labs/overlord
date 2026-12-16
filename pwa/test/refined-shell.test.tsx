@@ -31,7 +31,12 @@ vi.mock('../src/lib/routes', async (importOriginal) => {
     }
     return null;
   };
-  return { ...real, ROUTES, matchRoute };
+  // The place a path is under reads the planted table too, so the Machinery menu marks its Inbox row on `/letters`.
+  const topRouteOf = (p: string): ReturnType<typeof real.topRouteOf> => {
+    const at = matchRoute(p);
+    return at?.route.top === true ? at.route : real.topRouteOf(p);
+  };
+  return { ...real, ROUTES, matchRoute, topRouteOf };
 });
 
 // The bell renders only where the browser can push; this one can, so the bar's full order is on screen.
@@ -65,8 +70,10 @@ function atWidth(width: number): void {
 }
 
 // The desk's places: no fleet place, since the sessions are in the column beside every page (desktop-polish PL10, D-7952; D25).
-/** Projects first (programme console C1, design 2026-12-15 §6 call 11). */
-const TAB_IDS = ['projects', 'waiting', 'inbox', 'runs', 'flows', 'accounts', 'docs'] as const;
+/** Projects, then the Machinery menu (programme console C6, design 2026-12-15 §6 call 11); Waiting is the bell's (C2). */
+const TAB_IDS = ['projects'] as const;
+/** The Machinery menu's rows, in order (design §5.1). */
+const MENU_IDS = ['runs', 'inbox', 'flows', 'archive', 'accounts', 'docs'] as const;
 const tabTitle = (id: string): string => ROUTES.find((r) => r.id === id)!.title;
 
 beforeEach(() => {
@@ -86,18 +93,28 @@ afterEach(() => {
 const bar = (): HTMLElement => document.querySelector<HTMLElement>('header.shell-accounts')!;
 const primary = (): HTMLElement => within(bar()).getByRole('navigation', { name: 'Primary' });
 const tabs = (): HTMLElement[] => [...primary().querySelectorAll<HTMLElement>('[data-command^="go-"]')];
+const machinery = (): HTMLElement => within(primary()).getByRole('button', { name: 'Machinery' });
+/** The Machinery menu, opened from its button (programme console C6). */
+function openMenu(): HTMLElement {
+  if (screen.queryByRole('menu', { name: 'Machinery' }) === null) fireEvent.click(machinery());
+  return screen.getByRole('menu', { name: 'Machinery' });
+}
+const menuRow = (name: string | RegExp): HTMLElement => within(openMenu()).getByRole('menuitem', { name });
 
 describe('the app bar (W2 Task S4b)', () => {
-  it('the app bar renders the wordmark, the seven tabs from ROUTES (no fleet place), the bell, search, settings and New session, in that order', () => {
+  it('the app bar renders the wordmark, the Projects tab and the Machinery menu (no fleet place), the bell, search, settings and New session, in that order', () => {
     atWidth(1280);
     render(<App />);
     const b = bar();
     expect(b).not.toBeNull();
-    // The tabs say what ROUTES calls each place, in the order the bar draws them.
+    // The tabs say what ROUTES calls each place, in the order the bar draws them; the menu's rows too.
     expect(tabs().map((t) => t.textContent?.trim())).toEqual(TAB_IDS.map(tabTitle));
+    expect(within(openMenu()).getAllByRole('menuitem').map((r) => r.textContent?.trim())).toEqual(MENU_IDS.map(tabTitle));
+    fireEvent.keyDown(openMenu(), { key: 'Escape' });
     const order = [
       b.querySelector('[data-wordmark]'),
       ...tabs(),
+      machinery(),
       within(b).getByRole('button', { name: /^Notifications/ }),
       within(b).getByRole('button', { name: 'Search and commands' }),
       within(b).getByRole('button', { name: /^Settings/ }),
@@ -110,14 +127,14 @@ describe('the app bar (W2 Task S4b)', () => {
     }
   });
 
-  // D-9209: below 1200 px Refined's bar leaves Flows off, with or without the Overlord's door; from 1200 Flows is a desk tab
-  // (flows design 2026-11-19 §9).
-  it('Flows is off the bar at 900 and a tab at 1280 (D-9209)', () => {
-    for (const [width, shown] of [[900, false], [1199, false], [1280, true]] as const) {
+  // Programme console C6: Flows is a row of the Machinery menu at every desk width (D-9209's below-1200 rule, which left it off
+  // a crowded bar, has nothing left to drop).
+  it('Flows is a row of the menu at 900, 1199 and 1280, and never a tab', () => {
+    for (const width of [900, 1199, 1280]) {
       atWidth(width);
       render(<App />);
-      expect(tabs().map((t) => t.getAttribute('data-command')), `${width}`)
-        .toEqual(TAB_IDS.filter((id) => shown || id !== 'flows').map((id) => `go-${id}`));
+      expect(tabs().map((t) => t.getAttribute('data-command')), `${width}`).toEqual(TAB_IDS.map((id) => `go-${id}`));
+      expect(menuRow('Flows'), `${width}`).toHaveAttribute('data-command', 'go-flows');
       cleanup();
     }
   });
@@ -130,10 +147,10 @@ describe('the app bar (W2 Task S4b)', () => {
     expect(within(b).getByRole('button', { name: 'Search and commands' })).toHaveAttribute('data-command', 'open-palette');
     expect(within(b).getByRole('button', { name: /^Settings/ })).toHaveAttribute('data-command', 'go-settings');
     expect(within(b).getByRole('button', { name: /New session/ })).toHaveAttribute('data-command', 'new-session');
-    // A tab runs its command: the layer navigates to the route's own path.
-    fireEvent.click(within(primary()).getByRole('button', { name: /^Runs/ }));
+    // A menu row runs its command: the layer navigates to the route's own path.
+    fireEvent.click(menuRow(/^Runs/));
     expect(location.pathname).toBe('/runs');
-    fireEvent.click(within(primary()).getByRole('button', { name: /^Inbox/ }));
+    fireEvent.click(menuRow(/^Inbox/));
     expect(location.pathname).toBe('/letters');
   });
 
@@ -143,12 +160,23 @@ describe('the app bar (W2 Task S4b)', () => {
     render(<App />);
     // The fleet is the column beside every page at a desk, and no tab (PL10, D25): on it, no tab is current.
     expect(current()).toEqual([]);
+    expect(machinery()).not.toHaveAttribute('data-here');
+    act(() => { navigate('/projects'); });
+    expect(current()).toEqual(['go-projects']);
+    // A Machinery page (programme console C6): its menu row is the page, and the menu's button, no page, shows it holds it.
     act(() => { navigate('/runs'); });
-    expect(current()).toEqual(['go-runs']);
+    expect(current()).toEqual([]);
+    expect(machinery()).toHaveAttribute('data-here', '');
+    expect(machinery()).not.toHaveAttribute('aria-current');
+    expect(menuRow(/^Runs/)).toHaveAttribute('aria-current', 'page');
+    fireEvent.keyDown(openMenu(), { key: 'Escape' });
     act(() => { navigate('/letters'); });
-    expect(current()).toEqual(['go-inbox']);
+    expect(current()).toEqual([]);
+    expect(menuRow(/^Inbox/)).toHaveAttribute('aria-current', 'page');
+    fireEvent.keyDown(openMenu(), { key: 'Escape' });
     act(() => { navigate('/s/a'); });
     expect(current()).toEqual([]);
+    expect(machinery()).not.toHaveAttribute('data-here');
     for (const t of tabs()) if (t.getAttribute('aria-current') !== 'page') expect(t).not.toHaveAttribute('aria-current');
   });
 
@@ -166,41 +194,48 @@ describe('the app bar (W2 Task S4b)', () => {
       fleetSession({ id: 'ask-b', bucket: 'attention' }),
       fleetSession({ id: 'held-child', bucket: 'working' }),
     ];
-    // The same count through the phone header's Inbox door (W2 Task S5) and the desk's Inbox tab.
+    // The same count through the phone's More sheet (programme console C6) and the desk's Machinery menu: the Inbox row counts,
+    // and neither the More door nor the menu's button does (call 6: mail has no top-level badge).
     atWidth(899);
     render(<App />);
     // The offline snapshot's rows before the first fleet frame are not a fact: no badge yet.
     act(() => useFleetStore.setState({ conn: 'open', feed, sessions }));
-    expect(screen.getByRole('button', { name: 'Inbox' })).toBeInTheDocument();
     act(() => useFleetStore.setState({ fleetFrameSeen: true }));
-    expect(screen.getByRole('button', { name: 'Inbox, 2 waiting for you' })).toHaveTextContent(/2$/);
+    expect(screen.getByRole('button', { name: 'More' }), 'More counts nothing').toHaveTextContent(/^More$/);
+    act(() => useFleetStore.setState({ fleetFrameSeen: false }));
+    fireEvent.click(screen.getByRole('button', { name: 'More' }));
+    const sheet = (): HTMLElement => screen.getByRole('dialog', { name: 'Machinery' });
+    expect(within(sheet()).getByRole('button', { name: 'Inbox' })).toBeInTheDocument();
+    act(() => useFleetStore.setState({ fleetFrameSeen: true }));
+    expect(within(sheet()).getByRole('button', { name: 'Inbox, 2 waiting for you' })).toHaveTextContent(/2$/);
     cleanup();
     vi.unstubAllGlobals();
     vi.stubGlobal('fetch', vi.fn(async () => { throw new TypeError('offline'); }));
     atWidth(900);
     render(<App />);
-    expect(within(primary()).getByRole('button', { name: 'Inbox, 2 waiting for you' })).toHaveTextContent(/2$/);
-    // At zero the tab is its word alone, with no badge printed.
+    expect(menuRow('Inbox, 2 waiting for you')).toHaveTextContent(/2$/);
+    expect(machinery()).toHaveTextContent(/^Machinery$/);
+    // At zero the row is its word alone, with no badge printed.
     act(() => useFleetStore.setState({ sessions: [fleetSession({ id: 'held-child', bucket: 'working' })] }));
-    expect(within(primary()).getByRole('button', { name: 'Inbox' })).toHaveTextContent(/^Inbox$/);
+    expect(menuRow('Inbox')).toHaveTextContent(/^Inbox$/);
   });
 
-  // Desktop-polish PL5a (D-7712): the Waiting on you tab counts open items plus the sessions' questions, never an item
-  // being checked, and prints nothing before the waiting frame has landed.
-  it("the Waiting on you tab's name says 'waiting on you' with the count of open items and questions, not checking", () => {
-    // A roomy bar (1200 and up): below it the six tabs since programme console C1 crowd the bar, which says "Waiting".
-    atWidth(1280);
+  // Desktop-polish PL5a (D-7712): the Waiting door counts open items plus the sessions' questions, never an item being
+  // checked, and prints nothing before the waiting frame has landed. Since programme console C6 the door is the phone bar's
+  // (the desk's is the bell, C2), named by its short word.
+  it("the Waiting door's name says 'waiting on you' with the count of open items and questions, not checking", () => {
+    atWidth(390);
     render(<App />);
-    const tab = (name: string) => within(primary()).getByRole('button', { name });
+    const door = (name: string) => within(document.querySelector<HTMLElement>('nav.shell-phone-nav')!).getByRole('button', { name });
     act(() => useFleetStore.setState({ conn: 'open', fleetFrameSeen: true, sessions: [fleetSession({ id: 'ask-a', bucket: 'attention' })] }));
     // Before the waiting frame: not heard, so no badge.
-    expect(tab('Waiting on you')).toHaveTextContent(/^Waiting on you$/);
+    expect(door('Waiting')).toHaveTextContent(/^Waiting$/);
     act(() => useFleetStore.setState({
       waiting: waitingView({ items: [itemView({ id: 1 }), itemView({ id: 2 }), itemView({ id: 3, state: 'checking' })] }),
     }));
-    expect(tab('Waiting on you, 3 waiting on you')).toHaveTextContent(/3$/); // 2 open items + 1 question
+    expect(door('Waiting, 3 waiting on you')).toHaveTextContent(/3$/); // 2 open items + 1 question
     act(() => useFleetStore.setState({ waiting: waitingView({ items: [itemView({ id: 3, state: 'checking' })] }), sessions: [] }));
-    expect(tab('Waiting on you')).toHaveTextContent(/^Waiting on you$/);
+    expect(door('Waiting')).toHaveTextContent(/^Waiting$/);
     act(() => useFleetStore.setState({ waiting: null }));
   });
 
@@ -209,14 +244,14 @@ describe('the app bar (W2 Task S4b)', () => {
     render(<App />);
     const sessions = [fleetSession({ id: 'ask', bucket: 'attention' }), fleetSession({ id: 'calm', bucket: 'idle' })];
     act(() => useFleetStore.setState({ conn: 'open', sessions, fleetFrameSeen: true }));
-    // Before any runs frame "no runs" is not yet known: the tab is plain.
-    expect(within(primary()).getByRole('button', { name: 'Runs' })).toBeInTheDocument();
+    // Before any runs frame "no runs" is not yet known: the row is plain.
+    expect(menuRow('Runs')).toBeInTheDocument();
     const run = (id: number, state: string, sessionId: string, claimedBy: string): RunSummary =>
       ({ id, program: 'p', state, closedAt: null, sessionId, claimedBy }) as unknown as RunSummary;
     // Its worker waits on you; its coordinator does; neither does; closed, though its worker waits.
     const runs = [run(1, 'working', 'ask', 'calm'), run(2, 'planned', 'calm', 'ask'), run(3, 'working', 'calm', 'calm'), run(4, 'done', 'ask', 'calm')];
     act(() => useFleetStore.setState({ runs, runsFrameSeen: true, sessions: withRunBinding(sessions, runs) }));
-    expect(within(primary()).getByRole('button', { name: 'Runs, 2 needs you' })).toBeInTheDocument();
+    expect(menuRow('Runs, 2 needs you')).toBeInTheDocument();
   });
 
   it('a badge prints at most 99+, while the tab\'s name carries the real count', () => {
@@ -224,7 +259,7 @@ describe('the app bar (W2 Task S4b)', () => {
     render(<App />);
     const runs = Array.from({ length: 120 }, (_, i) => ({ id: i + 1, program: 'p', state: 'working', closedAt: null, sessionId: null, claimedBy: 'ask' }) as unknown as RunSummary);
     act(() => useFleetStore.setState({ sessions: [fleetSession({ id: 'ask', bucket: 'attention' })], fleetFrameSeen: true, runs, runsFrameSeen: true }));
-    const tab = within(primary()).getByRole('button', { name: 'Runs, 120 needs you' });
+    const tab = menuRow('Runs, 120 needs you');
     expect(tab).toHaveTextContent(/99\+$/);
     // Review 1643 F5 (desktop-polish Task C14, D-8110): no contract change. At such counts label in name is read on the tab's
     // word, not on its pill: the word is in the name, and the printed "99" is not, by design (`badgePrint`).
@@ -240,7 +275,7 @@ describe('the app bar (W2 Task S4b)', () => {
     render(<App />);
     const runs = [1, 2].map((id) => ({ id, program: 'p', state: 'working', closedAt: null, sessionId: null, claimedBy: 'ask' }) as unknown as RunSummary);
     act(() => useFleetStore.setState({ sessions: [fleetSession({ id: 'ask', bucket: 'attention' })], fleetFrameSeen: true, runs, runsFrameSeen: true }));
-    const tab = within(primary()).getByRole('button', { name: 'Runs, 2 needs you' });
+    const tab = menuRow('Runs, 2 needs you');
     expect(shownText(tab)).toMatch(/^Runs\s+2$/);
     expect(labelInName(shownText(tab), tab.getAttribute('aria-label')!)).toBe(true);
   });
@@ -335,8 +370,9 @@ describe('the app bar (W2 Task S4b)', () => {
         // bottom bar's, outside the column (desktop-polish PL10, D-7952).
         expect(within(fleet).getByRole('button', { name: /^Settings/ })).toHaveAttribute('data-command', 'go-settings');
         expect(within(fleet).queryByRole('button', { name: /^Inbox/ })).toBeNull();
-        expect(within(document.querySelector<HTMLElement>('nav.shell-phone-nav')!).getByRole('button', { name: /^Inbox/ }))
-          .toHaveAttribute('data-command', 'go-inbox');
+        // The Inbox is a row of the bar's More sheet since programme console C6.
+        expect(within(document.querySelector<HTMLElement>('nav.shell-phone-nav')!).getByRole('button', { name: 'More' }))
+          .toHaveAttribute('aria-haspopup', 'dialog');
       }
     });
   }

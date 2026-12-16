@@ -1,22 +1,28 @@
 // The console's places (desktop-polish PL10, D-7952; spec 2026-10-31 §2, D25): the ONE list of the places the navigation
 // offers, in its order, with each place's icon. Pure (ring L1): no store, no DOM.
 //
-// Three readers, no second list: Refined's desk bar (`AppBar`, its tabs), Instrument's top bar doors (`TopBar`,
-// `DESK_DOORS`) and the phone's bottom bar (`PhoneBar`, shared by both skins). A place added here appears on all three with no
-// second edit. Each id is a `ROUTES` row that is `top`, and its door is the registry's own "Go to" command
-// (`commandDoor('go-<id>')`).
+// Four readers, no second list: Refined's desk bar (`AppBar`, its tabs), Instrument's top bar doors (`TopBar`, `deskDoorsFor`),
+// the phone's bottom bar (`PhoneBar`, shared by both skins) and the Machinery menu (`MachineryMenu`, both desk bars, and the
+// phone bar's More sheet). A place added here appears on all of them with no second edit. Each id is a `ROUTES` row that is
+// `top`, and its door is the registry's own "Go to" command (`commandDoor('go-<id>')`).
 //
-// PROJECTS IS FIRST (programme console C1; design 2026-12-15 §5.1 and §6 call 11): the console is organised around projects,
-// so Projects leads every bar. The Throne Room follows it while its door is drawn: second on a desk, and on a phone after
-// Waiting, the phone's one-tap way to what waits on the operator.
+// THE BARS HOLD THE DAILY PLACES; MACHINERY HOLDS THE REST (programme console C6; design 2026-12-15 §5.1 and §6 call 11). A desk
+// bar is Projects, the Throne Room while its door is drawn, and the Machinery ▾ menu; Waiting on you is the bell's on a desk (C2,
+// call 6). A phone bar is Projects, Waiting, the Throne Room, the Fleet, then More (the Machinery places, in a sheet) and Search.
+// The Machinery places (`MACHINERY_PLACES`) are the old cross-programme screens, unchanged: ordinary navigation, not a second
+// home. Doctor is not one of them: the console has no view of doctor's results (D-9819).
+//
+// PROJECTS IS FIRST (programme console C1): the console is organised around projects, so Projects leads every bar. The Throne Room
+// follows it while its door is drawn: second on a desk, and on a phone after Waiting, the phone's one-tap way to what waits on
+// the operator.
 //
 // THE FLEET PLACE IS THE PHONE'S ONLY (D25). At a desk the sessions are in the column beside every page, so neither desk
-// navigation shows a fleet place, with or without the Overlord's door (`deskPlacesFor`; the Fleet door a desk drew while the
-// home was the Throne Room, ruled F5, retires with C1: the side panel is the project tree on every page). On a phone the bar is
-// how the operator gets back to the sessions from another screen, so it keeps the fleet (`placesFor`). Operator, 2026-11-04:
-// "the sessions button in main nav is useless at the moment on desktop … On mobile it's useful".
+// navigation shows a fleet place, with or without the Overlord's door (`deskPlacesFor`). On a phone the bar is how the operator
+// gets back to the sessions from another screen, so it keeps the fleet (`placesFor`). Operator, 2026-11-04: "the sessions
+// button in main nav is useless at the moment on desktop … On mobile it's useful".
 //
-// THE BADGES are `placeBadge`'s (`fleet/navBadges.ts`), over the one reader every door's count comes from (`useNavBadges`).
+// THE BADGES are `placeBadge`'s (`fleet/navBadges.ts`), over the one reader every door's count comes from (`useNavBadges`). The
+// Machinery trigger and the More door carry none (call 6: mail has no top-level badge); the menu's rows carry theirs.
 //
 // THE LIST IS DERIVED (Overlord W1 home, Task 1; spec 2026-11-09 §4, C8): `placesFor` and `deskPlacesFor` answer it from the
 // designation's state, so no second list can drift from it. The Overlord's door is drawn while one is designated, and while a
@@ -29,27 +35,43 @@ export interface Place {
   /** A `top` row of `ROUTES`; its door is `go-<id>`. */
   readonly id: string;
   readonly icon: IconName;
-  /** The word under the phone bar's icon, where the route's title is too long for a seventh of a phone; absent, the title.
-   *  The phone bar's door is named by this word too ("Waiting, 3 waiting on you"), so the text it shows is in its name
-   *  (review 1722); the desk bars name the place by its title. */
+  /** The word under the phone bar's icon, where the route's title is too long for a phone bar door; absent, the title. The
+   *  phone bar's door is named by this word too ("Waiting, 3 waiting on you"), so the text it shows is in its name (review
+   *  1722); the desk bars name the place by its title. */
   readonly short?: string;
-  /** `false`: a desk place only. The phone bar holds a seventh of a phone per door, so a place an operator visits from a
-   *  desk (Flows, flows design 2026-11-19 §9) stays off it, and a phone reaches it through the palette's "Go to". */
-  readonly phone?: false;
+  /** `false`: a phone bar place only. Waiting is the bell's on a desk (programme console C2 and C6, call 6), and the Fleet is the
+   *  side panel's there (D25). */
+  readonly desk?: false;
 }
 
-/** The places, in the navigation's order, Projects first: the list every bar draws, less the Overlord's door, which
- *  `withOverlord` places. */
-const BASE_PLACES: readonly Place[] = [
+/** The bar places, in the bars' order, Projects first, less the Overlord's door, which `withOverlord` places. */
+const BAR_PLACES: readonly Place[] = [
   { id: 'projects', icon: 'folder-code' },
-  { id: 'waiting', icon: 'hand', short: 'Waiting' },
-  { id: 'fleet', icon: 'layout-list' },
-  { id: 'inbox', icon: 'mail' },
+  { id: 'waiting', icon: 'hand', short: 'Waiting', desk: false },
+  { id: 'fleet', icon: 'layout-list', desk: false },
+];
+
+/** The Machinery places (programme console C6, design §5.1), in the menu's order: the old cross-programme screens, which the
+ *  desk bars' Machinery ▾ menu and the phone bar's More sheet list. Doctor is left out: the console has no view of it (D-9819). */
+export const MACHINERY_PLACES: readonly Place[] = [
   { id: 'runs', icon: 'workflow' },
-  { id: 'flows', icon: 'list-checks', phone: false },
+  { id: 'inbox', icon: 'mail' },
+  { id: 'flows', icon: 'list-checks' },
+  { id: 'archive', icon: 'archive' },
   { id: 'accounts', icon: 'key-round' },
   { id: 'docs', icon: 'file-text' },
 ];
+
+/** The Machinery menu's word, its trigger's name on a desk, and the More sheet's title on a phone. */
+export const MACHINERY_WORD = 'Machinery';
+/** The phone bar's door to the Machinery places. */
+export const MORE_WORD = 'More';
+
+/** The Machinery place a page is under (`top`, `topRouteOf`'s id), or null for a page under no Machinery place: the menu marks
+ *  that row as the page's, and its trigger as holding it. */
+export function machineryPlaceOf(top: string | null): Place | null {
+  return MACHINERY_PLACES.find((p) => p.id === top) ?? null;
+}
 
 /** The Overlord's place, the Throne Room (the rebrand to Overlord, design §3), drawn while its door is drawn. Its title is too
  *  long for a seventh of a phone ("Throne R…" at 390), so the phone bar says "Throne". */
@@ -68,32 +90,23 @@ function withOverlord(places: readonly Place[], after: string, shown: boolean, d
   return [...places.slice(0, at), OVERLORD_PLACE, ...places.slice(at)];
 }
 
-/** The places, in the phone's order (design §6 call 11): Projects, Waiting, the Throne Room while its door is drawn, the Fleet,
- *  then the rest, every place but a desk-only one (`phone: false`). */
+/** The phone bar's places (design §6 call 11): Projects, Waiting, the Throne Room while its door is drawn, the Fleet. More and
+ *  Search follow them (`PHONE_FIXED_DOORS`). */
 export function placesFor(shown: boolean, d: DesignationState, consent: ConsentHome): readonly Place[] {
-  return withOverlord(BASE_PLACES.filter((p) => p.phone !== false), 'waiting', shown, d, consent);
+  return withOverlord(BAR_PLACES, 'waiting', shown, d, consent);
 }
 
-/** The places a desk's navigation shows (design §6 call 11): Projects, the Throne Room while its door is drawn, then the rest,
- *  never the Fleet (D25): the side panel beside every page is the sessions' place at a desk. */
+/** The places a desk's bar shows (design §6 call 11): Projects and the Throne Room while its door is drawn; the Machinery menu
+ *  follows them. Never Waiting (the bell's, call 6) or the Fleet (D25): the side panel beside every page is the sessions'. */
 export function deskPlacesFor(shown: boolean, d: DesignationState, consent: ConsentHome): readonly Place[] {
-  return withOverlord(BASE_PLACES.filter((p) => p.id !== FLEET_PLACE), PROJECTS_PLACE, shown, d, consent);
-}
-
-/** The place Refined's desk bar leaves out below 1200 px (D-9209). */
-export const FLOWS_PLACE = 'flows';
-
-/** The tabs Refined's desk bar draws from `deskPlacesFor`'s list: all of them, but Flows is left off while the bar is not `roomy`
- *  (below `REF_ROOMY_QUERY`'s 1200 px), with or without the Overlord's door (D-9209, extending the operator's ruling of
- *  2026-11-25 that Flows is the one to go): eight tabs cut New session at 900 to 1000 even with the short words
- *  (refined-bar.browser.test.ts), and the default bar keeps its five uncrowded tabs there. Instrument's doors keep it, and its
- *  URL and the palette's "Go to" still reach it. */
-export function refinedDeskPlaces(places: readonly Place[], roomy: boolean): readonly Place[] {
-  return roomy ? places : places.filter((p) => p.id !== FLOWS_PLACE);
+  return withOverlord(BAR_PLACES.filter((p) => p.desk !== false), PROJECTS_PLACE, shown, d, consent);
 }
 
 /** The tap minimum, in CSS pixels, of a phone bar door (WCAG 2.5.8's enhanced target, the console's `--tap-min`). */
 export const PHONE_DOOR_MIN_PX = 44;
+/** The phone bar's doors that are no place and are never dropped: More (the Machinery places) and Search, the phone's one way
+ *  to the palette (D-9820). */
+export const PHONE_FIXED_DOORS = 2;
 /** The width a phone bar door keeps when places are fitted: the tap minimum, raised to the measured width at which every
  *  place's word shows whole. The bar shares its width evenly, and "Accounts" needs 49 px in the browser leg (its word was cut
  *  at 45.7 px and at 48 px), so a door keeps 50 (slug `phone-door-floor-is-the-word`). */
@@ -101,11 +114,11 @@ export const PHONE_DOOR_FIT_PX = 50;
 /** The places `phoneDoorsFit` never drops: the way to the projects, to the Overlord and back to the sessions. */
 const PHONE_KEEPS: ReadonlySet<string> = new Set([PROJECTS_PLACE, OVERLORD_PLACE.id, FLEET_PLACE]);
 
-/** The places a phone bar `widthPx` wide draws beside its Search door, each at least `PHONE_DOOR_FIT_PX` wide (plan question
- *  13, slug `phone-bar-sheds-doors-to-search`): as many as fit, dropped from the end of the list, never Projects, the Overlord or the
- *  Fleet. A dropped place stays reachable through Search, whose palette lists every "Go to" command. */
+/** The places a phone bar `widthPx` wide draws beside its More and Search doors, each at least `PHONE_DOOR_FIT_PX` wide (plan
+ *  question 13, slug `phone-bar-sheds-doors-to-search`): as many as fit, dropped from the end of the list, never Projects, the
+ *  Overlord or the Fleet. A dropped place stays reachable through Search, whose palette lists every "Go to" command. */
 export function phoneDoorsFit(widthPx: number, places: readonly Place[]): readonly Place[] {
-  const room = Math.max(0, Math.floor(widthPx / PHONE_DOOR_FIT_PX) - 1);
+  const room = Math.max(0, Math.floor(widthPx / PHONE_DOOR_FIT_PX) - PHONE_FIXED_DOORS);
   let over = places.length - room;
   if (over <= 0) return places;
   const kept = [...places];

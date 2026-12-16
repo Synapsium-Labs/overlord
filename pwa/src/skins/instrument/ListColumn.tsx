@@ -1,9 +1,10 @@
 // Instrument's list column (W2 Task S9, D-5472): the frame's `nav` slot, 340px at the frame's left edge (420 at >=1600), on
 // `--bg-page`. It holds the shared `FleetColumn`, whose list is this set's `FleetList` part, the status-grouped table (S10, D-5473).
 // At a desk its head is the pool lag alone, and none at all when the epochs agree (W2 desk polish T2e, D-6335; T2g,
-// D-6715): the top bar holds the wordmark and the Docs, Accounts, Settings, Inbox and Bell doors (desk-nav Task A, D-8100), and
-// the status bar the fleet's count, so a second set in the column is a second head. The same holds for the runs: the
-// top bar's Runs door (`go-runs`), mounted at every desk width, is the door, and the status bar prints the open runs in its
+// D-6715): the top bar holds the wordmark, the Settings and Bell doors and the Machinery menu with its Docs, Accounts and Inbox
+// rows (desk-nav Task A, D-8100; programme console C6), and the status bar the fleet's count, so a second set in the column is a
+// second head. The same holds for the runs: the top bar's Machinery menu, mounted at every desk width, holds the Runs door
+// (`go-runs`), and the status bar prints the open runs in its
 // count when there are any, so the column draws no runs line (T2f, D-6371); the class chooser, the line's other half,
 // sits on the table's toggle row in project mode (`FleetTable`). The banner stack stays
 // here, because Instrument's `Banners` part is `null`; on the item route, where the frame's nav slot holds the item's list
