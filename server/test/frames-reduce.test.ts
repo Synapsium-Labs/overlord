@@ -535,6 +535,18 @@ describe('the capture owner\'s condition: a row truly at the edge is at the edge
     const bordered = `ab/${'c'.repeat(16)}│`; // 20 cells, its last a border character
     expect(both(boxed(bordered, 'tail rest'))).toEqual(KEPT(boxed(bordered, 'tail rest')));
   });
+  // Wave 258: the next row's first character is read with the heavy bar stripped too, beside the decoration reading, so a
+  // straddle behind a heavy bar is seen. The control is the same frame with the light bar, which the decoration list strips.
+  const P40 = { cols: 40, rows: 8 };
+  const at40 = (...rows: string[]): string => raw(...rows, '─'.repeat(P40.cols), STATUS);
+  const on40 = (f: string): unknown[] => [reduceFrame(f, P40, [], [], NONE), checkReducedFrame(f, P40, [], NONE)];
+  const EDGE40 = `${'x'.repeat(35)} /pr`; // 39 cells: one short of the pane
+  it('the control: a straddle whose next row begins with the light bar before the wide character refuses on both hosts already (wave 258)', () => {
+    expect(on40(at40(EDGE40, `│${WIDE}ject rest`))).toEqual(REFUSED);
+  });
+  it('a straddle whose next row begins with the heavy bar before the wide character refuses on both hosts, as it does with the light bar (wave 258)', () => {
+    expect(on40(at40(EDGE40, `┃${WIDE}ject rest`))).toEqual(REFUSED);
+  });
 });
 
 describe('a path\'s tail past the first run of the next row: the token-row arm and the full-row arm, told apart (review 4179, U8 and U7; the coordinator\'s ruling for wave 197)', () => {
@@ -589,6 +601,41 @@ describe('a path\'s tail past the first run of the next row: the token-row arm a
       for (const next of [`${IDEO}ject/rest`, `  ${IDEO}ject/rest`]) expect(on(at('x'.repeat(cols), next)), JSON.stringify(next)).toEqual(REFUSED);
     });
   }
+
+  // Wave 258, pane 40 columns: the heavy bar is read off a row's edge wherever the reducer strips one for a continuation.
+  // The token row is given as the box draws it (`reduceFrame`) and as the server reads it back (the token, padded).
+  describe('the heavy bar at a row\'s edge (wave 258)', () => {
+    const P = { cols: 40, rows: 8 };
+    const at = (...rows: string[]): string => raw(...rows, '─'.repeat(P.cols), STATUS);
+    const model = FRAMES_REPLACED.model;
+    const on = (f: string, ours: readonly string[] = []): unknown[] => [reduceFrame(f, P, ours, [], NONE), checkReducedFrame(f, P, ours, NONE)];
+    it('the token-row arm\'s straddle: a token row one cell short, then a heavy bar and a wide character before a slash, refuses on both hosts', () => {
+      expect(reduceFrame(at(`Haiku 9${' '.repeat(32)}`, `┃${WIDE}ne Doe/pro rest`), P, [], [], NONE)).toEqual(REFUSED[0]);
+      expect(checkReducedFrame(at(padTo(model, 39), `┃${WIDE}ne Doe/pro rest`), P, [], NONE)).toEqual(REFUSED[1]);
+    });
+    it('the path tail after a token row: the next row\'s first run, read past a leading heavy bar, holds a slash, and refuses on both hosts', () => {
+      expect(reduceFrame(at('Haiku 9 here', '┃ /x tail'), P, [], [], NONE)).toEqual(REFUSED[0]);
+      expect(checkReducedFrame(at(padTo(model, 12), '┃ /x tail'), P, [], NONE)).toEqual(REFUSED[1]);
+    });
+    it('a token row inside a heavy card, then a path\'s tail, refuses on the server\'s check: the row ends in a token once the heavy bar is stripped', () => {
+      expect(checkReducedFrame(at(`┃ ${model}       ┃`, '/x tail'), P, [], NONE)).toEqual(REFUSED[1]);
+    });
+    // The readers that keep main's reading, pinned: a stripping that unions them would change these answers.
+    it('a full-width row ending in the heavy bar, then the rest of a path, refuses (Review Focus 5)', () => {
+      const row = `${'x'.repeat(35)} /pr┃`;
+      expect(cellsOf(row)).toBe(P.cols);
+      expect(on(at(row, 'oject rest'))).toEqual(REFUSED);
+    });
+    it('a full-width row ending in a path head, then a heavy card row of ours, refuses (Review Focus 4)', () => {
+      const row = `${'x'.repeat(36)} /pr`;
+      expect(cellsOf(row)).toBe(P.cols);
+      expect(on(at(row, '┃ ours text here ┃'), ['ours text here'])).toEqual(REFUSED);
+    });
+    it('a token row padded to the edge and ending in the heavy bar, then a slash past the first run, refuses by the shared list, not by the last-character test', () => {
+      expect(reduceFrame(at(`Haiku 9${' '.repeat(32)}┃`, 'ne Doe/pro rest'), P, [], [], NONE)).toEqual(REFUSED[0]);
+      expect(checkReducedFrame(at(`${padTo(model, 39)}┃`, 'ne Doe/pro rest'), P, [], NONE)).toEqual(REFUSED[1]);
+    });
+  });
 });
 
 describe('a variation selector or a combining mark inside a run is read through: each rule reads the text as drawn and less its marks (review 4086, F-D; the coordinator\'s item 5 for wave 197)', () => {
@@ -753,6 +800,15 @@ describe('a box string with a space, wrapped AT that space, is refused whole on 
       }
     });
   }
+  // Wave 258: a card drawn with the heavy bar. The wrap rule's stripped reading takes the bar off a row's edge too, so a
+  // box string wrapped inside such a card, or across a border-only heavy middle row, is read through.
+  it('a box string wrapped inside a card drawn with the heavy bar, or across a border-only heavy middle row, refuses on the box (wave 258)', () => {
+    const P = { cols: 40, rows: 8 };
+    const at = (...rows: string[]): string => raw(...rows, '─'.repeat(P.cols), STATUS);
+    for (const rows of [['┃ seen Ann ┃', '┃ Lee here ┃'], ['┃ seen Ann ┃', `┃${' '.repeat(10)}┃`, '┃ Lee here ┃']]) {
+      expect(reduceFrame(at(...rows), P, [], ['Ann Lee'], NONE), JSON.stringify(rows)).toEqual(REFUSED);
+    }
+  });
 });
 
 describe('a shape wrapped across rows is read joined: the wrapped-shape reading (review 4217, R2; the coordinator\'s item 1 and ruling for wave 203)', () => {

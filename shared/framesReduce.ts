@@ -33,12 +33,13 @@ const DECOR = new Set(FRAMES_DECORATION);
 /** The heavy vertical bar (U+2503): the one spelling of it in this module. A card may be drawn with it. */
 const HEAVY_BAR = '┃';
 
-/** THE JOIN DECORATION: the decoration list and the heavy bar. It is the set the wrapped-shape reading strips at a break
- *  and reads a card's border by (`joinSpans`), and nothing else uses it. It is a second list beside the decoration list
- *  on purpose: the decoration list decides which rows are OURS (rule 2) and where the shape rule's other-row class reads
- *  a row's edges (`spans`, exported), and a heavy bar on that list would make a row of our text between two heavy bars
- *  ours, kept byte for byte, where today the later rules read it. A card drawn with the heavy bar needs its border
- *  stripped for a shape across its break to be read, and that is all this set is for. */
+/** THE JOIN DECORATION: the decoration list and the heavy bar. It is the set that readings of a break strip and read a
+ *  card's border by (`joinSpans`): the wrapped-shape reading's card arm and chains, the wrap rule's stripped reading, the
+ *  two straddle tests' next-row reading, `pathTail` and `endsInToken`. Everything else reads the decoration list. It is a
+ *  second list beside it on purpose: the decoration list decides which rows are OURS (rule 2) and where the shape rule's
+ *  other-row class reads a row's edges (`spans`, exported), and a heavy bar on that list would make a row of our text
+ *  between two heavy bars ours, kept byte for byte, where today the later rules read it. A card drawn with the heavy bar
+ *  needs its border stripped for a shape across its break to be read, and that is all this set is for. */
 export const FRAMES_JOIN_DECORATION: readonly string[] = Object.freeze([...FRAMES_DECORATION, HEAVY_BAR]);
 const JOIN_DECOR = new Set(FRAMES_JOIN_DECORATION);
 
@@ -173,8 +174,8 @@ export const holdsPrivate = (text: string, privates: readonly string[]): boolean
 const replacesPrivate = (text: string, privates: readonly string[]): boolean => heldIn(text, privates, false);
 
 /** A row less the decoration at its end, and a row less the decoration at its start. */
-const lessTail = (row: string): string => { const s = spans(row); return s.lead + s.content; };
-const lessLead = (row: string): string => { const s = spans(row); return s.content + s.tail; };
+const lessTail = (row: string, spansOf: (row: string) => RowSpans = spans): string => { const s = spansOf(row); return s.lead + s.content; };
+const lessLead = (row: string, spansOf: (row: string) => RowSpans = spans): string => { const s = spansOf(row); return s.content + s.tail; };
 
 /** THE WRAP RULE, on the box (review 4069's F2): a private string whose head ends one row and whose tail starts the next,
  *  at any split point, read on the rows as drawn and again with the decoration at the break stripped, so padding or a
@@ -198,25 +199,32 @@ const lessLead = (row: string): string => { const s = spans(row); return s.conte
  *  the squashed head. A string of three characters or fewer, squashed, is not read so: it keeps the whole-word rule on the
  *  readings above (`bo` is not read in `therob` then `otruns`). The length is the SQUASHED one, so a string of four or
  *  more as written and three or fewer squashed (`Al B`), wrapped at its space, is kept (review 4225's A2). This reading
- *  only refuses. */
+ *  only refuses.
+ *
+ *  THE HEAVY BAR (wave 258): the stripped reading is made twice, with the decoration list and with that list and the heavy
+ *  bar (`joinSpans`), so a string wrapped inside a card drawn with the heavy bar, or across a middle row of bars only, is
+ *  read through. The stop at an empty or border-only row keeps main's reading. */
 function privateFrom(rows: readonly string[], i: number, privates: readonly string[]): boolean {
   const longest = Math.max(...privates.map((p) => p.length));
-  for (const strip of [false, true]) {
+  // THREE STRIP MODES: none, the decoration list (`spans`) and that list with the heavy bar (`joinSpans`), so the bar of a
+  // card drawn with it is stripped from a break too, beside the reading main has always made.
+  for (const stripWith of [null, spans, joinSpans] as const) {
     for (const bare of [false, true]) {
       for (const sq of [false, true]) {
         const read = (s: string): string => { const t = bare ? lessMarks(s) : s; return sq ? squash(t) : t; };
         const ps = (bare ? privates.map(lessMarks) : privates).map((p) => (sq ? squash(p) : p))
           .filter((p) => p !== '' && (!sq || Array.from(p).length > FRAMES_SHORT_PRIVATE_MAX));
-        const head = read(strip ? lessTail(rows[i]!) : rows[i]!);
+        const head = read(stripWith ? lessTail(rows[i]!, stripWith) : rows[i]!);
         let joined = head;
         for (let j = i + 1; j < rows.length; j++) {
-          const upTo = joined + read(strip ? lessLead(rows[j]!) : rows[j]!);
+          const upTo = joined + read(stripWith ? lessLead(rows[j]!, stripWith) : rows[j]!);
           for (const p of ps) if (privateAt(upTo, p).some((k) => k < head.length && k + p.length > head.length)) return true;
           // R3: never read through an empty or border-only row. After the check above, so that row is read once (review
           // 4225's O3, a case); at the end of this body instead it would answer the same, since `joined` is read only by
           // the next pass (the task note's 11.2).
+          // The stop reads main's content in every mode, so a heavy middle row of bars only does not end it earlier than main.
           if (spans(rows[j]!).content === '') break;
-          joined += read(strip ? spans(rows[j]!).content : rows[j]!);
+          joined += read(stripWith ? stripWith(rows[j]!).content : rows[j]!);
           if (joined.length - head.length >= longest) break;
         }
       }
@@ -228,8 +236,10 @@ function privateFrom(rows: readonly string[], i: number, privates: readonly stri
 /** The first run of a row's content (after its leading decoration and any further leading whitespace), and whether it
  *  reads as the tail of a path: it holds a `/`. The whitespace skip is review 4168's F1: a content that begins with a
  *  Unicode space off the decoration list (U+3000, U+2000 to U+200A, U+202F, U+205F, U+1680) read as no run at all, so a
- *  path after it was kept. Those spaces stay off the decoration list, so the straddle test still sees U+3000 first. */
-const pathTail = (row: string): boolean => (/^\s*(\S+)/u.exec(spans(row).content)?.[1] ?? '').includes('/');
+ *  path after it was kept. Those spaces stay off the decoration list, so the straddle test still sees U+3000 first.
+ *  Read both ways (wave 258): with the decoration list and with the heavy bar a decoration too, since stripping the bar
+ *  can change which run is first (a heavy bar, a space, then `/x`), and either holding a `/` is a path's tail. */
+const pathTail = (row: string): boolean => [spans, joinSpans].some((spansOf) => (/^\s*(\S+)/u.exec(spansOf(row).content)?.[1] ?? '').includes('/'));
 
 /** THE ONE-CELL TABLE (review 4109's R1, the coordinator's rulings 1 and 2 on wave 195, and on review 4133's F2): every
  *  code point the Unicode Character Database file EastAsianWidth-17.0.0.txt lists as N (neutral), Na (narrow), H
@@ -472,6 +482,12 @@ function firstCells(content: string): number {
  *  decoration (`spans`), which both the straddle test and the tail are read from, so the two cannot disagree. */
 const nextRowContent = (next: string): string => spans(next).content;
 
+/** The next row's content read both ways, for the two straddle tests only (wave 258): main's (`nextRowContent`) and the
+ *  one with the heavy bar a decoration too, duplicates dropped. A wide character behind a heavy bar is a straddle, as it
+ *  is behind the light one. `pathOffTheEdge` and the token-row arm's slash test keep reading `nextRowContent` alone: the
+ *  join content is a substring of main's, so a `/` found in it is found in main's too. */
+const nextRowContents = (next: string): string[] => [...new Set([nextRowContent(next), joinSpans(next).content])];
+
 /** Whether a row's text runs to its last column (review 4086's F-B, review 4109's R1): measured in screen cells AFTER its
  *  trailing spaces are dropped, its last character is neither the decoration nor a rule's `─`, and it either fills the
  *  pane's width, or it ends ONE CELL SHORT and the next row's content (after its leading decoration, the one reader)
@@ -484,7 +500,7 @@ export function runsToTheEdge(row: string, next: string, pane: FramesPane): bool
   const last = cps[cps.length - 1];
   if (last === undefined || DECOR.has(last) || last === '─') return false;
   const cells = cellsOf(cps);
-  return cells >= pane.cols || (cells === pane.cols - 1 && firstCells(nextRowContent(next)) === 2);
+  return cells >= pane.cols || (cells === pane.cols - 1 && nextRowContents(next).some((c) => firstCells(c) === 2));
 }
 
 /** THE FULL-WIDTH RULE, on both hosts (review 4069's F2): a token holding a `/` that runs to a full-width row's last
@@ -518,7 +534,7 @@ function tokenRowAtTheEdge(a: string, b: string, pane: FramesPane): boolean {
   const last = cps[cps.length - 1];
   if (last === undefined || (DECOR.has(last) && !SPACES.has(last))) return false;
   const cells = cellsOf(cps);
-  return cells >= pane.cols || (cells === pane.cols - 1 && firstCells(nextRowContent(b)) === 2);
+  return cells >= pane.cols || (cells === pane.cols - 1 && nextRowContents(b).some((c) => firstCells(c) === 2));
 }
 
 /** Each token less its opening quote (what follows a `‹`), and less its closing quote (what precedes a `›`). */
@@ -548,7 +564,7 @@ function cutToken(plain: string): boolean {
   }
   return false;
 }
-const endsInToken = (row: string): boolean => TOKENS.some((t) => lessTail(row).endsWith(t));
+const endsInToken = (row: string): boolean => [spans, joinSpans].some((spansOf) => TOKENS.some((t) => lessTail(row, spansOf).endsWith(t)));
 
 /** A row with its content replaced by `token`, padded with spaces to the content's width, its two decoration spans kept,
  *  its SGR gone with its content: every row keeps its width on screen, both measured in screen cells (review 4109's F5),
