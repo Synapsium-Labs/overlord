@@ -56,8 +56,8 @@ import { BUCKET_ORDER, sessionAsk, substrateFault, type FleetSession, type Sessi
 import { isUnseen, type Acks } from '../lib/seen';
 import type { FleetTreeGroup } from './fleetTree';
 import type { FleetRow } from './nestFleet';
-import type { BoxState, ProgHue, ProgrammeBoxView, Tray } from './programmeBoxes';
-import { fleetBoxes, NO_CLOCK, type BoxClock } from './programmePanel';
+import { programmeOrder, type BoxState, type ProgHue, type ProgrammeBoxView, type Tray } from './programmeBoxes';
+import { fleetBoxes, NO_CLOCK, type BoxClock, type PanelProgramme } from './programmePanel';
 import { operatorAsk } from './rollup';
 import { sortFleet } from './sortFleet';
 
@@ -148,18 +148,28 @@ export interface StatusBox {
   readonly gone: boolean;
 }
 
+/** One programme of a Status view group (call 5810): a led programme's box, or a programme with no box of its own, a
+ *  coordinator's second programme or an orphaned one, which the panel model (`programmePanel`) measured and the caller
+ *  passed in. */
+export type StatusProgramme =
+  | { readonly kind: 'box'; readonly box: StatusBox }
+  | { readonly kind: 'programme'; readonly programme: PanelProgramme };
+
 export interface StatusViewGroup {
   readonly id: StatusGroupId;
   readonly label: string;
   /** In `boxOrder`: by rank, then the longest quiet first among boxes whose move is known; a box with an unknown move keeps
    *  the tree's card order within its rank. */
   readonly boxes: readonly StatusBox[];
+  /** Every programme the group draws: its boxes in `boxes`' order, then the second and orphan rows the caller passed, the
+   *  whole list stable-sorted by `programmeOrder` over each one's state and move (a box's is its view's). */
+  readonly programmes: readonly StatusProgramme[];
   /** The rows in no programme, in `sortFleet`'s order. */
   readonly sessions: readonly FleetSession[];
-  /** What the group draws: each box as one, each row as one. */
+  /** What the group draws: each programme as one, each row as one. */
   readonly count: number;
   /** What Mark all seen acks, and `unseen` counts: what the group draws, each box's coordinator and tray, then the rows
-   *  in no programme. */
+   *  in no programme. A second or orphan programme draws no session, so it adds none. */
   readonly seen: readonly FleetSession[];
   readonly unseen: number;
   readonly folds: boolean;
@@ -172,6 +182,11 @@ export type { BoxClock } from './programmePanel';
 
 const rowSession = (r: FleetRow): FleetSession | null => (r.kind === 'session' ? r.session : null);
 
+/** What `programmeOrder` ranks a Status entry by: its state and its move (a box's is its view's). */
+const rankOf = (e: StatusProgramme): { readonly state: BoxState; readonly lastMoveAt: number | null } =>
+  e.kind === 'box' ? { state: e.box.state, lastMoveAt: e.box.view.lastMoveAt }
+    : { state: e.programme.state, lastMoveAt: e.programme.lastMoveAt };
+
 /** The Status view's groups, every one in the fixed order, an empty one kept with a count of 0 (the view decides
  *  whether to show it). `tree` is the fleet's cards (`fleetTree`). A box's move is its runs' (`runLastMove`) and its state
  *  is `boxState`'s over `clock`, as on its project card (Task G1c, D-7380), so Programmes runs stalled first, then moving
@@ -180,10 +195,16 @@ const rowSession = (r: FleetRow): FleetSession | null => (r.kind === 'session' ?
  *  has open: a member keeps its place in its box's tray while open, by `foldChildren`'s own rule (G3's Step 0 ruling), and
  *  makes the box need nothing.
  *  `coordOf` and `frameSeen` are what the orphan marker reads (`orphanNote`): a coordinator they measure dead keeps none
- *  of its workers. */
+ *  of its workers.
+ *  `others` are the panel model's second and orphan programmes (the caller runs `programmePanel` once and passes the rows
+ *  whose `kind` is not `led`; this view runs no panel and reads no projects or prefs). Each draws no session row, so by the
+ *  panel's one needs rule it never needs you: it is placed by `state !== 'needs'` as a box is, which for such a row is
+ *  always Programmes, and it is ranked beside the boxes there (`StatusViewGroup.programmes`). A gone box's state stays
+ *  `fleetBoxes`' (G3's rule), unchanged by the panel's. */
 export function statusView(
   sessions: readonly FleetSession[], tree: readonly FleetTreeGroup[], acks: Acks, selectedId: string | null,
   coordOf: (id: string) => FleetSession | null, frameSeen: boolean, clock: BoxClock = NO_CLOCK,
+  others: readonly PanelProgramme[] = [],
 ): StatusViewGroup[] {
   // The box-and-members step is `fleetBoxes`' (programmePanel.ts): which coordinators are boxes, their members, their
   // state and what they draw. This view keeps each box's tray (the members that ask the operator, or are open) and its groups.
@@ -208,9 +229,17 @@ export function statusView(
       ...inBoxes.flatMap((b) => [b.view.coordinator, ...b.tray.rows.map(rowSession).filter((s): s is FleetSession => s !== null)]),
       ...rows,
     ];
-    const count = inBoxes.length + rows.length;
+    // The group's programmes: its boxes in today's order, then the passed rows placed as a box is, the whole list
+    // stable-sorted by the one comparison (`Array#sort` is stable, and equal answers keep this order).
+    const inOthers = id === 'programmes' ? others.filter((p) => p.state !== 'needs')
+      : id === 'attention' ? others.filter((p) => p.state === 'needs') : [];
+    const programmes = [
+      ...inBoxes.map((box): StatusProgramme => ({ kind: 'box', box })),
+      ...inOthers.map((programme): StatusProgramme => ({ kind: 'programme', programme })),
+    ].sort((a, b) => programmeOrder(rankOf(a), rankOf(b)));
+    const count = programmes.length + rows.length;
     return {
-      id, label, boxes: inBoxes, sessions: rows, count, seen,
+      id, label, boxes: inBoxes, programmes, sessions: rows, count, seen,
       unseen: seen.filter((s) => isUnseen(s, acks)).length,
       folds, held: id === 'attention' && count > 0,
     };

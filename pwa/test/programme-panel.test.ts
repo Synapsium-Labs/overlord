@@ -22,6 +22,7 @@ import {
 import {
   foldRows, NO_ROLLUP_PREFS, rollupCard, selectionHolder, splitNoSessions, type RollupPrefs,
 } from '../src/fleet/rollup';
+import { statusView, type StatusProgramme, type StatusViewGroup } from '../src/fleet/statusGroups';
 import { openCards } from '../src/screens/usePrograms';
 import { asking, HOUR, MIN, NOW, run, sess } from './rollupFixture';
 import { withRunBinding } from './runBindingFixture';
@@ -526,6 +527,85 @@ describe('programmePanel (left-panel-programme-first, Task 4)', () => {
   });
 });
 
+// ─── Task 4b: the Status view draws every programme (call 5810) ─────────────────────────────────────────────────────────
+
+/** The Status view over a fleet, called the way `FleetTable`'s Status mode will: the panel runs once and the caller passes
+ *  its second and orphan rows (`kind !== 'led'`) to `statusView`, which runs no panel of its own. */
+function statusOf(s: readonly FleetSession[], r: readonly RunSummary[], o: BuildOpts = {}) {
+  const built = build(s, r, o);
+  const others = [...built.panel.needs, ...built.panel.programmes].filter((p) => p.kind !== 'led');
+  const clk = o.clock ?? clock();
+  const groups = statusView(built.bound, built.tree, {}, o.selectedId ?? null, lookupIn(built.bound), o.frameSeen ?? true, clk, others);
+  const group = (id: StatusViewGroup['id']): StatusViewGroup => groups.find((g) => g.id === id)!;
+  return { ...built, groups, group, others };
+}
+
+/** What a programmes entry is, in a word a case can compare: a box by its lead's slug, a programme by its card's. */
+const entryOf = (e: StatusProgramme): string => (e.kind === 'box' ? `box:${e.box.view.lead.slug}` : `${e.programme.kind}:${e.programme.card.row.slug}`);
+
+describe("the Status view's programmes (left-panel-programme-first, Task 4b)", () => {
+  it('an orphaned programme is in Programmes', () => {
+    const f = billing();
+    const at = NOW - 3 * HOUR;
+    const { group, groups, others } = statusOf(f.sessions, [...f.runs, ghostRun(10, 'port-api', 'ghost', { lastMoveAt: at })]);
+    expect(others.map((p) => p.kind)).toEqual(['orphan']);
+    // Stalled ranks before billing's moving box, whatever the order the groups were built in.
+    expect(group('programmes').programmes.map(entryOf)).toEqual(['orphan:port-api', 'box:billing']);
+    const entry = group('programmes').programmes[0]!;
+    expect(entry.kind === 'programme' && entry.programme).toBe(others[0]);
+    expect(group('programmes').boxes.map((b) => b.view.lead.slug)).toEqual(['billing']);
+    expect(group('programmes').count).toBe(2);
+    expect(group('attention').programmes).toEqual([]);
+    expect(groups.reduce((n, g) => n + g.programmes.length, 0)).toBe(2);
+  });
+
+  it('a second programme is in Programmes', () => {
+    const sessions = [coord('coord-a', 'project-a'), worker('w1', 'project-a'), worker('w2', 'project-a'), worker('w3', 'project-a'),
+      worker('w4', 'project-a')];
+    const runs = [
+      run(1, 'coord-a', 'w1', { program: 'billing', project: 'project-a', lastMoveAt: NOW - MIN }),
+      run(2, 'coord-a', 'w2', { program: 'billing', project: 'project-a', lastMoveAt: NOW - MIN }),
+      run(3, 'coord-a', 'w3', { program: 'billing', project: 'project-a', lastMoveAt: NOW - MIN }),
+      run(4, 'coord-a', 'w4', { program: 'docs-sweep', project: 'project-a', lastMoveAt: NOW - 30 * MIN }),
+    ];
+    const { group, others } = statusOf(sessions, runs);
+    expect(others.map((p) => p.kind)).toEqual(['second']);
+    // Both move; the longest quiet first, so the second programme is above the box that leads billing.
+    expect(group('programmes').programmes.map(entryOf)).toEqual(['second:docs-sweep', 'box:billing']);
+    expect(group('programmes').count).toBe(2);
+    // Its worker is a child of the box: never a row of its own.
+    expect(group('idle').sessions.map((x) => x.id)).toEqual([]);
+    expect(group('working').sessions.map((x) => x.id)).toEqual([]);
+  });
+
+  it('an orphan whose worker asks stays in Programmes, its worker a lone row in Needs you', () => {
+    const sessions = [...billing().sessions, worker('ow', 'project-b', askOf('ghost'))];
+    const runs = [...billing().runs, run(5, 'ghost', 'ow', { program: 'search-index', project: 'project-b', lastMoveAt: NOW - MIN })];
+    const { group, others } = statusOf(sessions, runs);
+    expect(others.map((p) => [p.kind, p.card.row.slug, p.state])).toEqual([['orphan', 'search-index', 'moving']]);
+    expect(group('programmes').programmes.map(entryOf).sort()).toEqual(['box:billing', 'orphan:search-index']);
+    expect(group('attention').programmes).toEqual([]);
+    expect(group('attention').sessions.map((x) => x.id)).toEqual(['ow']);
+    expect(group('attention')).toMatchObject({ count: 1, held: true });
+    expect(group('programmes').sessions).toEqual([]);
+  });
+
+  it('two boxes with no known move keep card order', () => {
+    const sessions = [coord('coord-a', 'project-a'), worker('wa', 'project-a'), coord('coord-b', 'project-b'), worker('wb', 'project-b')];
+    const runs = [
+      // An absent `lastMoveAt` is an older server: no move is known (`runLastMove`).
+      run(1, 'coord-a', 'wa', { program: 'billing', project: 'project-a' }),
+      run(2, 'coord-b', 'wb', { program: 'search-index', project: 'project-b' }),
+    ];
+    const { group, boxes, tree } = statusOf(sessions, runs);
+    expect(boxes.boxes.map((b) => b.view.lastMoveAt)).toEqual([null, null]);
+    const inTree = tree.flatMap((g) => g.rows).flatMap((r) => (r.kind === 'session' && r.depth === 0 && r.session.role === 'coordinator' ? [r.session.id] : []));
+    expect(group('programmes').programmes.map((e) => (e.kind === 'box' ? e.box.view.coordinatorId : null))).toEqual(inTree);
+    // With no second or orphan row, the entries are the group's boxes, in the order `boxes` has.
+    expect(group('programmes').programmes).toEqual(group('programmes').boxes.map((box) => ({ kind: 'box', box })));
+  });
+});
+
 // ─── the property cases ─────────────────────────────────────────────────────────────────────────────────────────────
 
 /** Mulberry32: a seeded generator, so a failing fleet is the one named in the failure. */
@@ -688,6 +768,28 @@ describe('programmePanel over generated fleets', () => {
         for (const p of panel.programmes) {
           for (const r of p.rows) if (r.kind === 'session') expect(r.session.bucket, `${label} ${p.card.row.slug}`).not.toBe('attention');
         }
+      }
+    }
+  });
+
+  it("every asking row shows once under the Status view's Needs you", () => {
+    for (const seed of SEEDS) {
+      const { sessions, runs } = generated(seed);
+      const { group, groups, bound } = statusOf(sessions, runs);
+      const label = `seed ${seed}`;
+      const needsYou = group('attention');
+      // What Needs you draws: its lone rows, and each box's coordinator and tray.
+      const shown = (id: string): number =>
+        needsYou.sessions.filter((x) => x.id === id).length
+        + needsYou.boxes.reduce((n, b) => n + [b.view.coordinator.id, ...sessionIds(b.tray.rows)].filter((x) => x === id).length, 0);
+      for (const s of bound.filter((x) => x.bucket === 'attention')) expect(shown(s.id), `${label} ${s.id}`).toBe(1);
+      // A second or orphan row never needs you; nor does a programmes entry anywhere draw an asking session.
+      expect(needsYou.programmes.every((e) => e.kind === 'box'), label).toBe(true);
+      expect(needsYou.programmes.length, label).toBe(needsYou.boxes.length);
+      expect(needsYou.count, label).toBe(needsYou.programmes.length + needsYou.sessions.length);
+      for (const g of groups) {
+        expect(g.count, `${label} ${g.id}`).toBe(g.programmes.length + g.sessions.length);
+        expect(g.programmes.filter((e) => e.kind === 'box').map((e) => (e as { box: unknown }).box), `${label} ${g.id}`).toEqual(g.boxes);
       }
     }
   });
