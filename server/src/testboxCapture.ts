@@ -69,7 +69,8 @@ function answerOf(r: TestboxCaptureReply, recipe: Recipe): BuildCaptureAnswer {
       const got = recipe === 'delivery' ? r.delivery ?? null : recipe === 'frames' ? r.frames ?? null : recipe === 'own-lists' ? r.ownLists ?? null : r.result;
       return got === null ? gone('unanswered') : { kind: 'answered', result: got };
     }
-    case 'unanswered': return gone('unanswered');
+    // The new outcome word (a result in another release's shape) counts as `unanswered` here until the lane tells it apart.
+    case 'unanswered': case 'unread': return gone('unanswered');
   }
 }
 

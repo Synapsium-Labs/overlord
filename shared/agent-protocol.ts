@@ -1400,11 +1400,16 @@ export const TESTBOX_CAPTURE_REQUEST_MS = TESTBOX_CAPTURE_DEADLINE_MS + 2 * 60_0
  *  `not-taken` (the box closed the connection as a policy refusal of the frame: a box that predates the job kind),
  *  `refused` (a `capture.state refused`, its word in `refusal`), `answered` (a `capture.state ended`; `result` is null when
  *  the box had no verdict), `unanswered` (no refused or ended state within the deadline, the connection lost after the
- *  job was sent, or a frame for this capture off its shape). */
-export type TestboxCaptureOutcome = 'unconfigured' | 'unreachable' | 'bad-answer' | 'not-taken' | 'refused' | 'answered' | 'unanswered';
+ *  job was sent, or a frame for this capture off its shape), and `unread` (after the job was sent, the box ended the
+ *  capture with an own-lists result this side's reader refuses, another release's shape; an own-lists request's reply only,
+ *  with `refusal`, `result` and `ownLists` null and `detail` a short sentence). */
+export type TestboxCaptureOutcome = 'unconfigured' | 'unreachable' | 'bad-answer' | 'not-taken' | 'refused' | 'answered' | 'unanswered' | 'unread';
 export const TESTBOX_CAPTURE_OUTCOME_MAP: Record<TestboxCaptureOutcome, true> = {
-  unconfigured: true, unreachable: true, 'bad-answer': true, 'not-taken': true, refused: true, answered: true, unanswered: true,
+  unconfigured: true, unreachable: true, 'bad-answer': true, 'not-taken': true, refused: true, answered: true, unanswered: true, unread: true,
 };
+
+/** The `detail` of an `unread` reply. */
+export const OWN_LISTS_UNREAD_DETAIL = "the test box answered an own-lists result whose shape this side's reader refuses (the two run different releases)";
 
 /** The op's reply. `refusal` only on `refused`; `result` only on `answered` (and null there when the box had no
  *  verdict); `detail` is a short sentence for the log, never a decision input. */
@@ -1443,7 +1448,7 @@ export function readTestboxCaptureReply(raw: unknown, build: string, recipe: Cap
     // As the frames arm: a reply with no `ownLists` field does not echo the recipe, which the checks below refuse.
     if (!isObj(raw)) return null;
     const { ownLists: ol, ...rest } = raw;
-    const base = readTestboxCaptureReply(rest, build);
+    const base = readCaptureBase(rest, build, true);
     if (base === null || base.result !== null) return null;
     if (base.outcome !== 'answered' && ol !== null) return null;
     if (role === undefined) return null;
@@ -1455,7 +1460,7 @@ export function readTestboxCaptureReply(raw: unknown, build: string, recipe: Cap
     // As the delivery arm: a reply with no `frames` field does not echo the recipe, which the two checks below refuse.
     if (!isObj(raw)) return null;
     const { frames: fr, ...rest } = raw;
-    const base = readTestboxCaptureReply(rest, build);
+    const base = readCaptureBase(rest, build, false);
     if (base === null || base.result !== null) return null;
     if (base.outcome !== 'answered' && fr !== null) return null;
     if (part === undefined) return null;
@@ -1468,7 +1473,7 @@ export function readTestboxCaptureReply(raw: unknown, build: string, recipe: Cap
     // (on an answered reply the result's reader refuses it; on any other, it is not null).
     if (!isObj(raw)) return null;
     const { delivery: d, ...rest } = raw;
-    const base = readTestboxCaptureReply(rest, build);
+    const base = readCaptureBase(rest, build, false);
     if (base === null || base.result !== null) return null;
     if (base.outcome !== 'answered' && d !== null) return null;
     // The result must echo the part asked (call 1148); a delivery request with no part has no answer.
@@ -1477,10 +1482,18 @@ export function readTestboxCaptureReply(raw: unknown, build: string, recipe: Cap
     if (d !== null && delivery === null) return null;
     return { ...base, delivery };
   }
+  return readCaptureBase(raw, build, false);
+}
+
+/** The four-field base of a capture reply, shared by every recipe's arm of {@link readTestboxCaptureReply}. `admitUnread`
+ *  is true for an own-lists request's arm only: the outcome `unread` is that recipe's word, and any other recipe's reply
+ *  naming it is no answer to trust. */
+function readCaptureBase(raw: unknown, build: string, admitUnread: boolean): TestboxCaptureReply | null {
   if (isObj(raw) && (['delivery', 'frames', 'ownLists'] as const).some((k) => Object.prototype.hasOwnProperty.call(raw, k))) return null;
   if (!isObj(raw) || !['outcome', 'refusal', 'result', 'detail'].every((k) => Object.prototype.hasOwnProperty.call(raw, k))) return null;
   const { outcome, refusal, result, detail } = raw;
   if (typeof outcome !== 'string' || !Object.prototype.hasOwnProperty.call(TESTBOX_CAPTURE_OUTCOME_MAP, outcome)) return null;
+  if (outcome === 'unread' && !admitUnread) return null;
   if (!shortTextOrNull(detail)) return null;
   if ((outcome === 'refused') !== (refusal !== null)) return null;
   if (refusal !== null && (typeof refusal !== 'string' || !Object.prototype.hasOwnProperty.call(CAPTURE_REFUSAL_MAP, refusal))) return null;
@@ -1489,12 +1502,21 @@ export function readTestboxCaptureReply(raw: unknown, build: string, recipe: Cap
   if (result !== null && read === null) return null;
   return { outcome: outcome as TestboxCaptureOutcome, refusal: refusal as CaptureRefusal | null, result: read, detail };
 }
+
+/** True exactly when `raw` is an `answered` own-lists reply whose envelope reads once its `ownLists` is set aside, and whose
+ *  `ownLists` is a result for this `build` and `role` that the result's reader refuses ({@link ownListsResultUnread}): the
+ *  box answered, in another release's shape. The server's remote arm asks it of a reply its reader refused. */
+export function ownListsReplyUnread(raw: unknown, build: string, role: FleetRole): boolean {
+  if (!isObj(raw) || raw['outcome'] !== 'answered' || raw['ownLists'] === null || raw['ownLists'] === undefined) return false;
+  if (!ownListsResultUnread(raw['ownLists'], build, role)) return false;
+  return readTestboxCaptureReply({ ...raw, ownLists: null }, build, 'own-lists', undefined, role) !== null;
+}
 import { CAPTURE_REFUSAL_MAP, type CaptureRecipe, type CaptureRefusal } from './claudeBuildCapture.js';
 import { readBuildCaptureResult, type BuildCaptureResult } from './claudeBuildTrust.js';
 import { readDeliveryCaptureResult, type DeliveryCaptureResult } from './deliveryResult.js';
 import type { FleetRole } from './fleetRoles.js';
 import { readFramesCaptureResult, type FramesCaptureResult } from './framesResult.js';
-import { readOwnListsCaptureResult, type OwnListsCaptureResult } from './ownListsResult.js';
+import { ownListsResultUnread, readOwnListsCaptureResult, type OwnListsCaptureResult } from './ownListsResult.js';
 
 // ── the `witness` op (Overlord W1, w1-authority-journal.md Task 6; spec §7.6) ──
 // The server offers the agent its current authority tuple; the agent keeps the higher epoch in its own file
