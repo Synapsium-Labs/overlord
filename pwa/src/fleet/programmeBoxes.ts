@@ -377,7 +377,9 @@ export function progressWords(p: ProgrammeBoxView['progress']): { text: string; 
 /** A programme's progress from the board's programmes read: `3 of 8 waves done` with the share of a bar when the row
  *  declares its total (` · 1 failed` when a wave failed), `2 waves done` with no bar when it does not. The frame's own
  *  waves (`progressWords`) answer wherever the row cannot: no row (not landed, failed, an older server, no row for the
- *  slug), an ending set while the frame holds an open run, or a row with no total and nothing done. Never a zero bar. */
+ *  slug), an ending set while the frame holds an open run, or a row with no total and nothing done (an empty row). A row
+ *  that declares its waves draws its bar whatever is done: with nothing done it is an empty bar (`0 of 8 waves done`,
+ *  share 0). The read's bar is withheld in those cases alone. */
 export function programmeProgress(
   row: ProgrammeRow | undefined, frame: ProgrammeBoxView['progress'],
 ): { text: string; share: number | null } | null {

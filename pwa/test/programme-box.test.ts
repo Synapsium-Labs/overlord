@@ -607,6 +607,10 @@ describe('programmeProgress', () => {
     expect(programmeProgress(row(0, null), frame)).toEqual({ text: '3/6 waves', share: 0.5 });
   });
 
+  it('a landed row with nothing done of its declared waves: an empty bar, not the frame waves', () => {
+    expect(programmeProgress(row(0, 8), frame)).toEqual({ text: '0 of 8 waves done', share: 0 });
+  });
+
   it('no row, no wave: null', () => {
     expect(programmeProgress(undefined, { wave: 0, waveOf: null })).toBeNull();
   });
