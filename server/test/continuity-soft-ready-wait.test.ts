@@ -106,6 +106,11 @@ describe('readyWaitApplies: Table 14, which soft rows wait', () => {
 // ═══════════════════════════════════════════════════════════════════════════════════════════════════════════════════════
 
 const OTHER_PROG = 'prog-b';
+/** A second coordinator and its own programme (review 6094 F1's case). Neutral names. */
+const THIRD_PROG = 'prog-c';
+const OTHER_COORD = 'coord-b';
+const OTHER_UUID = 'd'.repeat(36);
+const OTHER_PID = 4242;
 const FREE: DrainRead = { held: false };
 const usage: UsageRead = { kind: 'reading', uuid: null, usage: {
   ts: 1, model: 'claude-opus-5-5', class: null, effort: null, ctxPct: null, ctxTokens: 10_000, ctxWindow: 1_000_000, cost: null, cacheExpiresAt: null, stale: false,
@@ -232,6 +237,28 @@ describe('the lane takes the soft reading from the bound programmes\' episodes (
     await r.stall();
     expect(r.world.episodes().length).toBeGreaterThan(0);
     expect(r.world.episodes().every((e) => e.stepWord === 'block')).toBe(true);
+    const res = r.pass();
+    expect(lastReading(r)).toEqual(M(false));
+    expect(res.waits['ready-unheld']).toBeUndefined();
+  });
+
+  it('another coordinator\'s programme with ready work unheld is not this one\'s: measured false (review 6094 F1, the session filter)', async () => {
+    const r = await lane();
+    // This coordinator's own programme: every episode blocked.
+    r.s.insertCall(PROG, COORD, { class: 'block', runId: null, question: null, options: null, chosen: 'wait for the shared build',
+      why: 'the build is running', reversible: true, wakeOn: 'disk' }, null, r.wall());
+    // A second ACTIVE programme bound to another session, its plan with a current phase, nothing blocked.
+    r.world.addSession({ id: OTHER_COORD, uuid: OTHER_UUID, pid: OTHER_PID });
+    r.world.startProgramme(THIRD_PROG, OTHER_COORD, OTHER_UUID, r.wall());
+    r.world.putPlan(THIRD_PROG, { tickets: ['tc', 'td'], phases: [{ key: 'q1', refs: ['tc', 'td'] }] }, r.wall(), 'e3');
+    r.world.setIdle(OTHER_COORD, r.wall() - 5 * MIN);
+    await r.stall();
+    expect(r.s.activeBoundProgrammesOf().find((b) => b.program === THIRD_PROG)?.coordinator).toBe(OTHER_COORD);
+    expect(r.world.episodes().length).toBeGreaterThan(0);
+    expect(r.world.episodes().every((e) => e.stepWord === 'block')).toBe(true);
+    const others = r.world.episodes({ program: THIRD_PROG });
+    expect(others.length).toBeGreaterThan(0);
+    expect(others.every((e) => e.stepWord === null && e.endedOff === null)).toBe(true);
     const res = r.pass();
     expect(lastReading(r)).toEqual(M(false));
     expect(res.waits['ready-unheld']).toBeUndefined();

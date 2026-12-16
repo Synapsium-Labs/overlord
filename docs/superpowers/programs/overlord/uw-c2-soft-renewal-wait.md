@@ -68,6 +68,9 @@ Each its own commit, before C2-1. Every behaviour change red first, with a mutan
   does not; `probe-failed` and the Overlord read not applicable; a hard row is never asked; past the ceiling it goes on; and
   `busy`, `limit` and `renewing`, each driven through a judged stall pass (measured with a temporary probe: each pass held
   exactly that word), still wait. Red first: 18 red, the hard-row control green.
+- Fix round 1 (review 6094 F1) adds the case the session filter lacked: this coordinator's own programme blocked on every
+  episode while a second active programme, bound to another coordinator, has open unheld episodes; the reading is measured
+  `false`. With the filter removed it is red, and it is the only case that is (20 cases in the file).
 - The Overlord spec (`2026-11-09-overlord-design.md`): Table 3.3.11b's `new-install` and `wave-boundary` rows gain the
   coordinator's wait, its caption a second Amended note naming the unattended-work spec, and C50's triggers bullet names
   §9.2 beside §9.1 (D-9795).
@@ -95,6 +98,7 @@ and checked with `cmp` and its sha256; none committed):
 | An episode with a step-side word read as unheld (`stepWordsAt(…).length > 0`) | `softInputsOf` | killed: the block case and the census |
 | `stepWord === null` inlined | `softInputsOf` | killed: the census (U1-8's source rule) |
 | The programmes taken from `coordinatorProgrammes` | `softInputsOf` | killed: 7 cases, the no-open-run case among them |
+| The session filter dropped (every active bound programme read as this coordinator's), fix round 1 | `softInputsOf` | killed: the other-coordinator case alone (review 6094 F1: before that case, nothing went red) |
 | `busy` and `limit` on the step side (`STEP_SUSPENSIONS` derived with them) | `shared/unattended.ts` | killed: the `busy` and `limit` cases |
 | `renewing` on the step side, the same way | `shared/unattended.ts` | killed: the `renewing` case |
 | F1: the gate back to integer-first | `generationsLane.ts` | killed: the NaN-count case |
@@ -128,6 +132,21 @@ and checked with `cmp` and its sha256; none committed):
   `continuity-renewal-wake.test.ts`, beside C1's F5 cases, whose rig already fails a store read by name and collects the
   logger's lines; the generations-lane suite has no bound programme, stored scope or failing reader to drive
   `wakeFactsOf` with.
+
+- **`generation-day-bound-dev-box-measured`** (review 6094 F2): `SEED_MS` and the range bound rest on dev-box
+  measurements, not on the old rule of four times the worst CI seed: no CI run of this branch selected the file, so no CI
+  seed time exists for today's lane. `generation-day-sim-bound.md` §7 records the change of rule and names CI (the merge
+  queue and the daily run, which run the file in full) as the arbiter. No oracle changed.
+
+## Known limits
+
+- **A due time that is null reads as age 0** (review 6094 F3): `generationsLane.ts#softTimesOf` folds a null
+  `dueSinceObservedMs` to 0, so if one were ever null the two-hour ceiling would restart every pass and the wait could not
+  time out. Not reachable today: both rows that wait set it with the due (only an `operator` due clears it). The fold is
+  older than this wave and is left as it is.
+- **The census sees the operand's name only** (review 6094 F4, refuted as a defect): the run/session census scans text, so
+  a comparison through a differently named local is not counted. The filter compares a programme binding row's
+  coordinator, not a run's, as its siblings in the same file do.
 
 ## Waves left for unattended work after this one
 

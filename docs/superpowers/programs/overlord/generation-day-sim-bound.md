@@ -140,3 +140,27 @@ At CI's worst measured rate (3.7 s a seed), a range takes about 74 s of its 300 
   store reads are its design. A coordinator who wants a faster day could ask for fewer store reads per pass, but that
   is the lane's own question, not this test's.
 - A merge arms nothing.
+
+## 7. Re-derived 2026-12-15: the rule changes (coordinator unattended work C2, reviews 6070 F5 and 6094 F2)
+
+The lane has grown since §1: a seed now costs 2.6 to 3.9 s of CPU on the dev box, four to six times §1's 0.6 s.
+Review 6070 measured seed 1 at 15.6 s and seeds 1 to 20 at 255 s of their 300 s inside a whole run at a load near 10,
+so the bound had too little headroom. `SEED_MS` is now 30 s, so a range's bound is 600 s and a mutation case's
+(`MUTATION_MS`, 20 seeds' worth) 600 s too. No invariant, scenario step, seed or mutant changed.
+
+**The rule is no longer §3's "four times the worst measured CI seed".** No CI runner has measured a seed of the current
+lane: the pull request's fast run (C2's, two heads) did not select this file, and no newer CI timing of it was at hand.
+The new bound rests on dev-box measurements only (the comment above `SEED_MS` lists them):
+
+| Measure (dev box, 2026-12-15) | Value |
+|---|---|
+| seeds 1 to 20 alone, one worker, load 9 to 11 on 16 cores | 2.6 to 3.9 s of CPU a seed, 2.5 to 7.4 s of wall time, 85 s in all |
+| the real case for seeds 1 to 20, beside a second worker on seeds 21 to 40, load 10 to 12 | 121 s; the worst seed 7.7 s |
+| review 6070, inside a whole run, load near 10 | seed 1 in 15.6 s, seeds 1 to 20 in 255 s |
+| the whole file after the change, `--maxWorkers=2`, beside other suites | 40 of 40 cases green; the ten ranges 59 to 150 s each against 600 s |
+
+So the margin is 2.35 times the worst measured range and 1.9 times the worst measured seed, measured on the dev box.
+§1's ratio of CI to the dev box (3 to 6 times) would put a CI range at roughly 250 to 500 s if it held for today's lane,
+inside 600 s but with less than §3's four times over. **CI is the arbiter:** the merge queue runs this file in full
+before every merge, and the daily run does too. A range or mutation case timed out there is the measurement that
+re-derives this bound again, from that run's own timings, before any oracle is touched.
