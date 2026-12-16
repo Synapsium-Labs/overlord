@@ -339,6 +339,22 @@ describe('the list led by programmes (Refined)', () => {
     // Nothing the lead adds takes a tab index of its own.
     expect(list().querySelectorAll('.fleet-lead-head[tabindex], .fleet-lone[tabindex], section.pg-box[tabindex]')).toHaveLength(0);
   });
+
+  it('a led programme\'s opened tray survives a new frame: the reset reads the box\'s head too, not only the quiet group\'s cards', () => {
+    const w = join(billing(true), plainC());
+    const store = mountRefined(w);
+    const toggle = (): HTMLElement => document.querySelector<HTMLElement>('section.pg-box .proj-children-toggle')!;
+    expect(toggle().getAttribute('aria-expanded')).toBe('false');
+    fireEvent.click(toggle());
+    expect(toggle().getAttribute('aria-expanded')).toBe('true');
+    expect((stored(ROLLUP_KEY) as { openChildren: string[] }).openChildren).toContain('coord-a');
+    // A fresh frame that changes nothing about the programme: every row a new object, and one more session elsewhere, so the
+    // reset (which runs when the fleet's ids or a card's class move) reads the fleet again.
+    const next = join(billing(true), plainC(), { sessions: [plainOf('plain-new', 'project-c')], runs: [] });
+    act(() => { store.setState({ ...frames(next), sessions: next.sessions.map((s) => ({ ...s })), runs: next.runs.map((r) => ({ ...r })) }); });
+    expect(toggle().getAttribute('aria-expanded')).toBe('true');
+    expect((stored(ROLLUP_KEY) as { openChildren: string[] }).openChildren).toContain('coord-a');
+  });
 });
 
 describe('Instrument keeps its own list', () => {
