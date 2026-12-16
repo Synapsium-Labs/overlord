@@ -452,7 +452,7 @@ describe('ROUTES and the ladder, both ways', () => {
     // Settings' nine pages and the catch-all (D-5504). The Overlord's (home C) draws the index without `overlord-v1`, which
     // is still the Settings frame, its own screen. Edit as JSON (settings S1) comes just before Debug (polish wave 214), the last.
     '/settings/updates', '/settings/appearance', '/settings/notifications', '/settings/automation',
-    '/settings/security', '/settings/integrations', '/settings/overlord', '/settings/edit-as-json', '/settings/debug', '/settings/bogus', '/settings/a/b', '/settings/measure-highlighting',
+    '/settings/security', '/settings/projects', '/settings/integrations', '/settings/overlord', '/settings/edit-as-json', '/settings/debug', '/settings/bogus', '/settings/a/b', '/settings/measure-highlighting',
     // The reader lab (the reader lab plan, Task 10).
     '/settings/reader-lab',
     // The Kit place (Kit W1 B1).

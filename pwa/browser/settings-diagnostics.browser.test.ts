@@ -129,8 +129,9 @@ function expectDoors(m: Measured): void {
 
 // Polish wave 214: Reader lab and Measure highlighting are doors on Settings › Debug, after its cards; the index keeps one door,
 // the Kit place, after the section rows, the last of which is Debug, which draws no status line. The fixture advertises no
-// `overlord-v1`, so the Overlord's row is not drawn: eight section rows since settings S1 added Edit as JSON before Debug.
-describe("Settings' index: the Kit door after the eight sections, Debug the last with no status line, in both skins", () => {
+// `overlord-v1`, so the Overlord's row is not drawn: nine section rows since Projects P1 put Projects first (eight since settings S1
+// added Edit as JSON before Debug).
+describe("Settings' index: the Kit door after the nine sections, Projects first, Debug the last with no status line, in both skins", () => {
   for (const view of VIEWS) {
     it(named(view), async () => {
       const { ctx, page, errors } = await openApp(browser!, view, FIXTURE);
@@ -142,7 +143,8 @@ describe("Settings' index: the Kit door after the eight sections, Debug the last
         console.log(`T9-FIGURES settings-diagnostics index ${named(view)} ${JSON.stringify(m.doors.map((d) => ({ id: d.id, h: d.box.height, icons: d.icons })))}`);
         expect(m.order.slice(-INDEX_DOORS.length), 'the Kit door follows the section rows').toEqual(INDEX_DOORS.map((d) => `diagnostic:${d}`));
         const sections = m.order.filter((o) => !o.startsWith('diagnostic:'));
-        expect(sections, 'eight section rows before it, Debug the last').toHaveLength(8);
+        expect(sections, 'nine section rows before it, Debug the last').toHaveLength(9);
+        expect(sections[0], 'Projects first (Projects P1)').toBe('projects');
         expect(sections[sections.length - 2], 'Edit as JSON just before Debug').toBe('edit-as-json');
         expect(sections[sections.length - 1]).toBe('debug');
         expect(m.debug, 'the Debug row').not.toBeNull();

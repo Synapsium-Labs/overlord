@@ -2432,23 +2432,24 @@ describe('SettingsScreen — stall watch: the section (design 2026-10-05 §13)',
   // each page keeps today's order inside it.
   // Polish wave 214: Debug joins the list, the last section, drawn always.
   // Settings plan S1 Task 5: Edit as JSON joins the list, right before Debug.
-  it('the index lists Updates, Appearance, Notifications, Automation, Security, Integrations, Edit as JSON, Debug, in that order', () => {
+  // Projects P1: Projects joins the list, the first.
+  it('the index lists Projects, Updates, Appearance, Notifications, Automation, Security, Integrations, Edit as JSON, Debug, in that order', () => {
     vi.spyOn(api, 'updates').mockReturnValue(new Promise(() => {}));
     renderSettings(null);
     const nav = screen.getByRole('navigation', { name: 'Settings sections' });
     const rows = Array.from(nav.querySelectorAll('a[data-section]')).map((a) => a.getAttribute('data-section'));
-    expect(rows).toEqual(['updates', 'appearance', 'notifications', 'automation', 'security', 'integrations', 'edit-as-json', 'debug']);
+    expect(rows).toEqual(['projects', 'updates', 'appearance', 'notifications', 'automation', 'security', 'integrations', 'edit-as-json', 'debug']);
   });
 
   // Polish wave 214: Reader lab and Measure highlighting are doors on the Debug page (`settings-debug.test.tsx`), so the
   // index's one diagnostic-style row is the Kit place, after the eight sections.
-  it('the index\'s one diagnostic-style row (the Kit place, Kit W1 B1) follows the eight sections and opens its page on a click; a modified click opens nothing here', () => {
+  it('the index\'s one diagnostic-style row (the Kit place, Kit W1 B1) follows the nine sections and opens its page on a click; a modified click opens nothing here', () => {
     vi.spyOn(api, 'updates').mockReturnValue(new Promise(() => {}));
     navigate('/settings');
     render(<><SettingsDataProvider active><SettingsScreen /></SettingsDataProvider><CommandLayer openNewSession={vi.fn()} /></>);
     const nav = screen.getByRole('navigation', { name: 'Settings sections' });
     expect(Array.from(nav.querySelectorAll('a[data-diagnostic]')).map((a) => a.getAttribute('href'))).toEqual(['/kit']);
-    expect(within(nav).getAllByRole('link')).toHaveLength(9);
+    expect(within(nav).getAllByRole('link')).toHaveLength(10);
     for (const mod of ['metaKey', 'ctrlKey', 'shiftKey', 'altKey'] as const) {
       fireEvent.click(within(nav).getByRole('link', { name: /^Kit/ }), { [mod]: true });
       expect(location.pathname, mod).toBe('/settings');

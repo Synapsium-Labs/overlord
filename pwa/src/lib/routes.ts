@@ -27,6 +27,9 @@ export interface Route {
  *  linking and GitHub, which sat on Security) comes before the Overlord's, which is drawn only under `overlord-v1`
  *  (Overlord W1 home C); Debug (polish wave 214) is the last, always drawn. */
 export const SETTINGS_SECTIONS = [
+  // Settings › Projects (Projects P1): the operator's projects, their repositories and programmes, first because a project is
+  // the console's top level (design 2026-12-15, goal 6). Its "Go to" is derived like the others'.
+  { id: 'projects', title: 'Projects' },
   { id: 'updates', title: 'Updates' },
   { id: 'appearance', title: 'Appearance' },
   { id: 'notifications', title: 'Notifications' },

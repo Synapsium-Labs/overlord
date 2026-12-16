@@ -98,6 +98,9 @@ const DECISION_MODEL_SRC = read('server/src/coord/decisionModelRoutes.ts');
 /** The label card doors (Overlord W2, the label queue): a routes file of its own with NO box-token lane. The read and the answer are
  *  the operator's, behind the account gate: `LABEL_DOORS`. */
 const LABEL_SRC = read('server/src/coord/labelCardRoutes.ts');
+/** The operator's project doors (Projects P1): a routes file of its own with NO box-token lane. Its six, the list read and five
+ *  writes, are the operator's and session-gated: `PRODUCT_DOORS`. */
+const PRODUCTS_SRC = read('server/src/coord/productsRoutes.ts');
 const GATE_SRC = read('server/src/auth/gate.ts');
 const README = read(MANUAL_PATH);
 const CLAUDE_MD = read('CLAUDE.md');
@@ -343,6 +346,13 @@ const LABEL_DOORS = ['/api/labels', '/api/labels/:id'];
  *  registrations less its one lane, the read, in both directions below. It consults no box token and sits in no EXEMPT row. */
 const ACT_DOORS = ['/api/acts/:id/seen'];
 
+/** The operator's project doors (Projects P1), registered from `coord/productsRoutes.ts`, which no harvest above can see: the list,
+ *  create, rename, a repository's add or remove, merge, and a programme's assign. Hand-kept for the NAMES only (one path is
+ *  registered twice, `GET` and `POST /api/products`, so listed once per registration), compared with the file's registrations
+ *  in both directions below. None consults the box token or sits in EXEMPT. */
+const PRODUCT_DOORS = ['/api/products', '/api/products', '/api/products/:id/name', '/api/products/:id/repositories',
+  '/api/products/:id/merge', '/api/programmes/:slug/product'];
+
 /** The operator's request doors (Overlord W2, plan `w2-operator-request-doors.md` §6, OD11), registered from `coord/requestRoutes.ts`
  *  beside the coordinator's four box-token lanes: the requests read and the five taps, behind the session gate (the taps behind the
  *  account gate, hand back with its step-up), no box token, in no EXEMPT row. Hand-kept for the NAMES only, beside
@@ -354,7 +364,7 @@ const OVERLORD_REQUEST_DOORS = ['/api/requests', '/api/requests/:id/answer', '/a
 const SESSION_ONLY_ALL = [...SESSION_ONLY_DOORS, KICKOFF, ARCHIVE, DIGEST_CORRECT, PROMPT, ...LEDGER_OPERATOR_DOORS, ...UPDATE_DOORS, ...TOKEN_DOORS,
   ...CONTINUITY_SESSION_DOORS, ...OVERLORD_OPERATOR_DOORS, ...NAME_LIST_DOORS, ...QUIZ_SESSION_DOORS,
   ...DECISION_MODEL_DOORS, ...DELEGATION_BACKFILL_DOORS, ...MODELS_DOORS,...APPROVAL_CENSUS_DOORS, ...LABEL_DOORS, ...ACT_DOORS,
-  ...OVERLORD_REQUEST_DOORS];
+  ...OVERLORD_REQUEST_DOORS, ...PRODUCT_DOORS];
 
 /** Number words, index-addressed. Starts the SCAN at `two` for the same reason
  *  `coord-pause-route.test.ts`'s `CARD_RE` does: `one` and `zero` are ordinary
@@ -863,6 +873,25 @@ describe('the box-token surface is derived, and no prose site under-claims it', 
       .toEqual([...DECISION_MODEL_DOORS].sort());
     expect(lanesIn(DECISION_MODEL_SRC), 'a decision-model door consults the box token — all are the operator\'s').toEqual([]);
     for (const key of keys) expect(GATE_SRC, `${key} is EXEMPT — the operator's doors sit behind the auth gate`).not.toContain(`  ['${key}',`);
+  });
+
+  it('PRODUCT_DOORS is exactly what the project doors\' file registers, in both directions; none is a lane or EXEMPT (Projects P1)', () => {
+    const keys = registrationsIn(PRODUCTS_SRC).map((r) => r.key);
+    expect(keys.map((k) => k.slice(k.indexOf(' ') + 1)).sort(),
+      'productsRoutes.ts and PRODUCT_DOORS disagree — a door was registered, or a name listed, on one side only')
+      .toEqual([...PRODUCT_DOORS].sort());
+    expect(lanesIn(PRODUCTS_SRC), 'a project door consults the box token — all are the operator\'s').toEqual([]);
+    for (const key of keys) expect(GATE_SRC, `${key} is EXEMPT — the operator's doors sit behind the auth gate`).not.toContain(`  ['${key}',`);
+    for (const door of PRODUCT_DOORS) {
+      expect(ALL_LANES.map((k) => k.slice(k.indexOf(' ') + 1)), `${door} consults the box token — it is the operator's door`).not.toContain(door);
+    }
+  });
+
+  it('a box-token call planted in the project doors\' file is SEEN — the lane source is live (the control)', () => {
+    const LINE = "app.post('/api/products/:id/merge', async (req, reply) => {";
+    expect(PRODUCTS_SRC, 'the registration line moved — re-point this control at it').toContain(LINE);
+    const planted = PRODUCTS_SRC.replace(LINE, `${LINE}\n    requireMailToken(req, reply);`);
+    expect(lanesIn(planted), 'a planted requireMailToken went unseen').toEqual(['POST /api/products/:id/merge']);
   });
 
   it('LABEL_DOORS is exactly what the label card file registers, in both directions; none is a lane or EXEMPT (the label queue)', () => {

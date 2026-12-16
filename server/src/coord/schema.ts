@@ -5847,6 +5847,40 @@ export const MIGRATIONS: readonly string[] = [
   `,
 
   // ── 184: user_version 183 -> 184 ──────────────────────────────────────────
+  // Projects P1 (plan `docs/superpowers/plans/2026-12-16-projects-p1.md`; design `2026-12-15-programme-console-design.md` §5.0, pull
+  // request #5096): the operator's project, code name `product` (a `project` stays a repository everywhere). `products` (its
+  // name, and `poolOf`/`trackerOf`: the repository whose pool and Linear team the project keeps, recorded now and moved onto
+  // the project in P2), `product_repositories` (many-to-many: a repository may be in any number of products) and
+  // `programs.product` (NULL = unassigned, call P-e). THE ONE-TIME SEED is the INSERTs below: one product per repository
+  // coord.db knows (a programme's home, a run's repository, a linking row), named after it and holding it alone, and every
+  // programme with a home repository assigned that repository's product. A repository known only from the fleet box (an
+  // ad-hoc session, a pool file) is not here (D-9808): Settings › Projects offers it. A seeded product's `createdAt` is 0,
+  // because SQL never reads the clock (time ports, spec §11.5). After the seed the one writer of all three is
+  // `productsStore.ts`. `programs.product` has no REFERENCES clause and no index, so an undo can drop it; a merge moves
+  // programmes before it deletes its source. Two new tables and one column: an older build opening a file at this
+  // `user_version` takes `db.ts` rule 3 and never names them; its INSERT into programs names its own columns, so its rows
+  // read unassigned. The slot is POSITIONAL (main may be ahead); whoever lands later renumbers; RE-MEASURE before merge (it
+  // must print 182 before this entry is counted):
+  //     git show origin/main:server/src/coord/schema.ts | grep -c '^  // ── [0-9]*: user_version'
+  `
+  CREATE TABLE products (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL UNIQUE, createdAt INTEGER NOT NULL, poolOf TEXT, trackerOf TEXT);
+  CREATE TABLE product_repositories (
+    product INTEGER NOT NULL REFERENCES products(id), repository TEXT NOT NULL, PRIMARY KEY (product, repository));
+  CREATE INDEX product_repositories_by_repository ON product_repositories (repository);
+  ALTER TABLE programs ADD COLUMN product INTEGER;
+  INSERT INTO products (name, createdAt, poolOf, trackerOf)
+    SELECT repo, 0, repo, repo FROM (
+      SELECT homeProject AS repo FROM programs WHERE homeProject IS NOT NULL AND trim(homeProject) != ''
+      UNION SELECT project FROM runs WHERE trim(project) != ''
+      UNION SELECT project FROM project_linking WHERE trim(project) != '')
+    ORDER BY repo;
+  INSERT INTO product_repositories (product, repository) SELECT id, name FROM products;
+  UPDATE programs SET product = (SELECT r.product FROM product_repositories r WHERE r.repository = programs.homeProject)
+    WHERE homeProject IS NOT NULL;
+  `,
+
+  // ── 185: user_version 184 -> 185 ──────────────────────────────────────────
   // Kit wave 18, Flows W5b and Hide a template (plan `docs/superpowers/plans/2026-12-15-kit-flows-w5b.md`, Decision 7,
   // D-9801): the operator's hidden templates list. One row per hidden template id, so hiding a template hides every
   // version of it; a template shown again has its row deleted. Writer: `server/src/flows/flowsStore.ts#setTemplateHidden`
@@ -5854,8 +5888,8 @@ export const MIGRATIONS: readonly string[] = [
   // `readHiddenTemplates`. A hidden template changes no flow: a copy keeps its `sourceTemplate`.
   // ONE TABLE: an older build opening a file at this `user_version` takes `db.ts` rule 3 and never names it, so it lists
   // every template as shown until the box rolls forward; nothing is lost. The slot is POSITIONAL (main may be ahead):
-  // D-9770 landed first at 181, D-9771 at 182 and the own-lists capture at 183, so this entry moved to 184; whoever lands
-  // later renumbers; RE-MEASURE before merge (it must print this entry's slot less one):
+  // D-9770 landed first at 181, D-9771 at 182, the own-lists capture at 183 and Projects P1 at 184, so this entry moved to
+  // 185; whoever lands later renumbers; RE-MEASURE before merge (it must print this entry's slot less one):
   //     git show origin/main:server/src/coord/schema.ts | grep -c '^  // ── [0-9]*: user_version'
   `
   CREATE TABLE flow_hidden_templates (template TEXT PRIMARY KEY, at INTEGER NOT NULL);
