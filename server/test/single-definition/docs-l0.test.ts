@@ -521,8 +521,9 @@ describe('Docs tracker defaults (X2 P4.4)', () => {
 // masker-header-1 (plan docs/superpowers/plans/2026-12-15-redact-header-rule-bound.md, fix round 1). APPENDED. `ruleStep`
 // answers one text rule of the redactor's table alone, for the tests that measure or compare one rule. It is defined in
 // `shared/redact.mjs` and re-exported with the rest of the module by `shared/redact.ts`; no shipped source reads it, so
-// nothing runs a rule outside the profile that lists it. Code lines only (`stallCode`), over every shipped root: shared,
-// server/src, pwa/src, agent/src and ui/src, and the `.mjs` under ccd, deploy and shared. `server/test/` is no root.
+// nothing runs a rule outside the profile that lists it. Code lines only (the code-line reader), over every shipped
+// root: shared, server/src, pwa/src, agent/src and ui/src, and the `.mjs` under ccd, deploy and shared. `server/test/`
+// is no root.
 import { ALL_MJS, sources, stallCode, stallCodeText } from './helpers.js';
 
 describe('ruleStep is read by the tests alone (masker-header-1)', () => {

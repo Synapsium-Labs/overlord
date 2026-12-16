@@ -5,7 +5,10 @@
 // times on one line, each repeat failing. A family passes when doubling its input at most `RATIO` times its CPU time,
 // or when the doubled input still takes under `FLOOR_MS` (so a fast run's noise never reds it). Linear doubles the
 // time; quadratic quadruples it. `N` is large enough that a quadratic over only half its input is past the floor on a
-// fast runner too, while the slowest linear family stays well under it; the pin's own control case below holds that.
+// fast runner too: the pin's own control case below holds a half-input quadratic red, and a linear replace over the
+// same text green. The floor is absolute CPU time, so the pin catches a quadratic whose step runs at regular-expression
+// speed, the header rule's class; a quadratic whose step is a native scan (an `indexOf` from every position) can stay
+// under the floor however steep its ratio.
 // `REDACT_COST_REPORT=1` prints the measured table.
 import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
@@ -146,8 +149,8 @@ function families(head: string, cls: string, n: number): Record<string, string> 
 }
 
 /** The CPU time one run takes, in ms. Not the wall clock: the test runner's slice caps the CPU its runs share, and a
- *  throttled run stalls on the wall clock (a linear family read ratios from 1.2 to 4.8 there) while its CPU time does
- *  not move. */
+ *  throttled run is slowed on the wall clock (a linear family read ratios from 1.2 to 4.8 there) while its CPU time
+ *  does not move. */
 function cpuMs(run: () => void): number {
   const at = process.cpuUsage();
   run();
