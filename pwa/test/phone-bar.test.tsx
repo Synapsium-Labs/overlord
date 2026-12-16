@@ -118,7 +118,7 @@ describe('the one list of places', () => {
   });
 
   it('the bar shows on every page but an open session', () => {
-    for (const path of ['/', '/fleet', '/waiting', '/waiting/1', '/programmes/prog-a', '/docs', '/docs/project-a/specs/a.md', '/settings', '/runs', '/nope']) {
+    for (const path of ['/', '/fleet', '/programmes/all/waiting', '/waiting/1', '/programmes/prog-a', '/docs', '/docs/project-a/specs/a.md', '/settings', '/runs', '/nope']) {
       expect(phoneBarShown(path), path).toBe(true);
     }
     expect(phoneBarShown(`/s/${SESSION.id}`)).toBe(false);
@@ -146,7 +146,7 @@ for (const skin of [REFINED, INSTRUMENT] as const) {
 
     it('the phone bar shows the desk places with their badges on the ledger pages', () => {
       for (const width of [360, 390, 899]) {
-        for (const path of ['/waiting', '/waiting/1', '/programmes/prog-a', '/docs', '/settings', '/fleet']) {
+        for (const path of ['/programmes/all/waiting', '/waiting/1', '/programmes/prog-a', '/docs', '/settings', '/fleet']) {
           atWidth(width);
           mount(path);
           const bar = phoneBar();
@@ -322,7 +322,7 @@ for (const skin of [REFINED, INSTRUMENT] as const) {
       expect(location.pathname).toBe('/fleet');
       expect(current()).toEqual(['go-fleet']);
       fireEvent.click(within(phoneBar()!).getByRole('button', { name: /^Waiting\b/ }));
-      expect(location.pathname).toBe('/waiting');
+      expect(location.pathname).toBe('/programmes/all/waiting');
       expect(current()).toEqual(['go-waiting']);
     });
 
@@ -334,7 +334,7 @@ for (const skin of [REFINED, INSTRUMENT] as const) {
         cleanup();
       }
       for (const width of [900, 1280]) {
-        for (const path of ['/waiting', '/waiting/1', '/', `/s/${SESSION.id}`]) {
+        for (const path of ['/programmes/all/waiting', '/waiting/1', '/', `/s/${SESSION.id}`]) {
           atWidth(width);
           mount(path);
           expect(phoneBar(), `${width} ${path}`).toBeNull();
@@ -347,7 +347,7 @@ for (const skin of [REFINED, INSTRUMENT] as const) {
     // (it lands on the Fleet while no Overlord is designated); no place door goes to the Fleet at a desk (D25).
     it('the desk bar shows no fleet place, and the phone bar shows Projects first', () => {
       atWidth(1280);
-      mount('/waiting');
+      mount('/programmes/all/waiting');
       const primary = document.querySelector('nav[aria-label="Primary"]')!;
       const desk = doorsOf(primary).filter((c) => c.startsWith('go-') && c !== 'go-home' && c !== 'go-settings' && c !== 'go-archive');
       expect(desk, 'the desk navigation').toEqual(DESK_TABS);
@@ -357,7 +357,7 @@ for (const skin of [REFINED, INSTRUMENT] as const) {
       if (skin === INSTRUMENT) expect(home[0]!.querySelector('[data-wordmark]'), 'it holds the wordmark').not.toBeNull();
       cleanup();
       atWidth(390);
-      mount('/waiting');
+      mount('/programmes/all/waiting');
       expect(doorsOf(phoneBar()!)[0]).toBe('go-projects');
     });
 
@@ -412,7 +412,7 @@ describe("Refined's desk tabs with the Overlord's", () => {
     for (const skin of [REFINED, INSTRUMENT]) {
       setSkin(skin);
       const home = skin === INSTRUMENT ? ['go-home'] : [];
-      for (const [where, want] of [['/fleet', home], [`/s/${SESSION.id}`, home], ['/waiting', []], ['/runs', []], ['/programmes/prog-a', ['go-projects']], ['/overlord', ['go-overlord']]] as const) {
+      for (const [where, want] of [['/fleet', home], [`/s/${SESSION.id}`, home], ['/programmes/all/waiting', []], ['/runs', []], ['/programmes/prog-a', ['go-projects']], ['/overlord', ['go-overlord']]] as const) {
         atWidth(1280);
         withOverlord();
         mount(where);

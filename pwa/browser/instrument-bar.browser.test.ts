@@ -128,7 +128,7 @@ describe('the bar fits on one line with every badge at 99+', () => {
               const parts: [string, Element | null][] = [
                 ...[...bar.querySelectorAll('nav.ins-doors > .ins-door')].map((d): [string, Element] => [d.getAttribute('aria-label')!, d]),
                 ['⌘K', bar.querySelector('.ins-command > :last-child')],
-                ['bell', bar.querySelector('.ins-bar-doors > .bell')],
+                ['bell', bar.querySelector('.ins-bar-doors > .waiting-bell')],
                 ['Settings', bar.querySelector('.ins-bar-doors > .ins-door')],
                 ['+', bar.querySelector('.ins-new')],
               ];
@@ -188,7 +188,7 @@ describe("the bar with the Overlord's door", () => {
           const bar = document.querySelector<HTMLElement>('.ins-topbar')!;
           const b = bar.getBoundingClientRect();
           const doors = [...document.querySelectorAll<HTMLElement>('nav.ins-doors > .ins-door')];
-          const parts = [...doors, bar.querySelector('.ins-command > :last-child'), bar.querySelector('.ins-bar-doors > .bell'),
+          const parts = [...doors, bar.querySelector('.ins-command > :last-child'), bar.querySelector('.ins-bar-doors > .waiting-bell'),
             bar.querySelector('.ins-bar-doors > .ins-door'), bar.querySelector('.ins-new')];
           const outside = parts.filter((el) => {
             if (el === null) return true;
@@ -418,7 +418,7 @@ describe('a touch screen keeps the floor', () => {
           const controls = [...document.querySelectorAll<HTMLElement>('.ins-topbar button, .ins-topbar a[href]')];
           return {
             coarse: matchMedia('(pointer: coarse)').matches,
-            bell: document.querySelector('.ins-topbar .bell') !== null,
+            bell: document.querySelector('.ins-topbar .waiting-bell') !== null,
             count: controls.length,
             small: controls.map((c) => [c.getAttribute('aria-label') ?? c.textContent, c.getBoundingClientRect()] as const)
               .filter(([, r]) => r.width < 44 - 0.5 || r.height < 44 - 0.5)

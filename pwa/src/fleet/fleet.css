@@ -155,6 +155,10 @@
   opacity: 0.35;
   cursor: default;
 }
+/* The bar's bell (programme console C2, `WaitingBell`): the Waiting on you count on the glyph's top-right corner, as a desk door's
+   pill sits (`.ins-door-count`), taking no clicks of its own. */
+.waiting-bell { position: relative; }
+.waiting-bell .bell-count { position: absolute; top: 0; right: 0; pointer-events: none; }
 
 /* — Build 2, attention UX: bucket chips. One per non-empty bucket
    (attention/working/done/idle/cleanup/archived/dead), above the project

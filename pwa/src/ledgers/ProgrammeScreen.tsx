@@ -3,14 +3,16 @@
 // head facts under them) and three tabs. **Work map** (the default) holds the goals panel and the tree of phases, epics,
 // checkpoints and tickets (`WorkMapTab`, `ProgrammeGoals`); **Runs & claims** (wave 235, `RunsClaimsTab`) holds the Runs table with
 // its Finished fold, the programme's claims with Break, and Stored secrets whole;
-// **Waiting on you** holds today's Waiting card whole; **Decisions** (programme console C3, `DecisionsTab`) holds the coordinators'
-// calls, the end proposal and the asks measure, read from `GET /api/programmes/:slug/decisions` while the tab is open, again when
-// the frame's calls of this programme move (a Seen, an Overturn…, a new big call) and on Refresh. The title of the programme's box opens it, and so does the Goals icon in the
+// **Waiting on you** draws the one Waiting on you list held to this programme (programme console C2); **Decisions** (programme
+// console C3, `DecisionsTab`) holds the coordinators' calls, the end proposal and the asks measure, read from
+// `GET /api/programmes/:slug/decisions` while the tab is open, again when the frame's calls of this programme move (a Seen, an
+// Overturn…, a new big call) and on Refresh. The title of the programme's box opens it, and so does the Goals icon in the
 // chrome of a session in the programme. **History** (programme console C4, `ProgrammeHistoryTab`) holds the programme's
 // events, newest first, a page at a time.
 //
-// IT DRAWS NO LIST OF ITS OWN (PL11, D-7986; spec §2, D29). The Waiting on you tab links the one Waiting on you list filtered to this
-// programme (`waitingPath`, the one builder), so the navigation, the box's chip and this link all land on it.
+// IT DRAWS NO LIST OF ITS OWN (PL11, D-7986; spec §2, D29; programme console C2, spec 2026-12-15 §5.3). The Waiting on you tab is
+// the one list's body (`WaitingList`, the All programmes scope's too) held to this programme, with every act it carries: the same
+// component under a second filter, never a second list.
 //
 // THE WORK MAP. The page reads the plan on arrival and again when its key moves (`planKey`: this programme's runs and items as the
 // frames hold them) or Refresh is tapped, keeps the last view and the plan part beside it and the time of the last good read
@@ -26,8 +28,8 @@
 // navigates. It decides nothing: the counters are `programmeCounters`', the count is `programmeWaitingCount`'s (the chip's own
 // number), what the programme waits on is `programmeWaitsOn`'s, the lifecycle's word and door `programmeLifecycleWords.ts`'.
 //
-// "NOTHING NEEDS YOU" is said only for what is KNOWN: with no open item the Waiting card says what the programme waits on
-// instead (spec section 3), and names it only once the runs frame has landed; a programme is never called ended on runs not heard.
+// "NOTHING NEEDS YOU" is said only for what is KNOWN: with nothing waiting the held list says what the programme waits on instead
+// (spec section 3), and names it only once the runs frame has landed; a programme is never called ended on runs not heard.
 //
 // MAIL (programme console C4, `ProgrammeMailSection`): the Runs & claims tab ends with the programme's mail, folded, after Stored
 // secrets; it reads only once opened.
@@ -46,7 +48,7 @@
 // drawer, so a plain click on the pinned spec opens it in the drawer and a modified click stays the browser's.
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { KeyboardEvent, ReactNode } from 'react';
-import { Button, cn, useNow } from '@overlord/ui';
+import { Button, useNow } from '@overlord/ui';
 import type { CoordCapsView, FleetSession, RunSummary } from '../../../shared/api';
 import type { DecisionsRead } from '../../../shared/ledgers';
 import { itemPlainText } from '../../../shared/itemText';
@@ -60,10 +62,7 @@ import { markerState } from '../fleet/coordWords';
 import { fleetHues } from '../fleet/programmeBoxes';
 import { programmeTitle, programWave, waveOfWords } from '../fleet/runWords';
 import { api } from '../lib/api';
-import { WAITING_BADGE_UNIT } from '../fleet/navBadges';
-import { inAppClick } from '../fleet/settingsText';
-import { GHOST_ANCHOR } from '../lib/ghostAnchor';
-import { FLEET_PATH, PROGRAMME_TABS, decisionsCallPath, epicPath, programmeTabPath, runPath, waitingPath, type ProgrammeTab } from '../lib/routes';
+import { FLEET_PATH, PROGRAMME_TABS, decisionsCallPath, epicPath, programmeTabPath, runPath, type ProgrammeTab } from '../lib/routes';
 import { navigate } from '../lib/router';
 import { boundCoordinatorOf, lifecycleOf, lifecycleWord } from '../screens/programmeLifecycleWords';
 import { isStuckRun } from '../screens/StuckBand';
@@ -71,7 +70,7 @@ import { DocsDrawerOpenerContext } from '../session/docsDrawerOpener';
 import { useSessionDocsDrawer } from '../session/useSessionDocsDrawer';
 import { useFleetStore, type FleetStore } from '../stores/fleet';
 import { homeProjectOf } from './ledgerLinks';
-import { EMPTY_WORD, NO_FRAME_WORD, ageWords, itemPath, openRunsOf, programmeWaitingCount, type ItemList } from './ledgerWords';
+import { EMPTY_WORD, ageWords, itemPath, openRunsOf, programmeWaitingCount, type ItemList } from './ledgerWords';
 import { STORED_TEXT, StoredSecretRemove, removeStoredSecret, type RemoveSecret } from './ItemView';
 import { needsYou, needsYouCount } from './needsYou';
 import { ProgrammeDocsPanel } from './ProgrammeDocsPanel';
@@ -89,7 +88,7 @@ import { ProgrammeHistoryTab, type ReadHistory } from './ProgrammeHistoryTab';
 import type { HistoryLinks } from './programmeHistoryWords';
 import { ProgrammeMailSection, type ReadProgrammeMail } from './ProgrammeMailSection';
 import { useHeard } from '../fleet/useHeard';
-import { Back, useUnavailable } from './WaitingRoutes';
+import { Back, WaitingList, useUnavailable } from './WaitingRoutes';
 import { WorkMapTab } from './WorkMapTab';
 import { BriefDrawer, type BriefTarget } from './BriefDrawer';
 import { RunDrawer, type DrawerTicket } from './RunDrawer';
@@ -203,40 +202,6 @@ function waitsOnSentence(waitsOn: WaitsOn | null): string {
   return `${EMPTY_WORD} Waiting on: ${WAITS_ON_WORDS[waitsOn]}`;
 }
 
-/** The Waiting on you tab: how many things wait on the operator, as a link to the one list filtered to this programme, or what
- *  the programme waits on when nothing does. */
-function WaitingCard({ slug, view, sessions, runs, unavailable }: {
-  slug: string; view: WaitingView | null; sessions: readonly FleetSession[] | null; runs: readonly RunSummary[] | null;
-  unavailable: string | null;
-}): ReactNode {
-  if (view === null || sessions === null) {
-    return (
-      <section className="pv-card" aria-label="Waiting on you">
-        <h2 className="pv-h">Waiting on you</h2>
-        {unavailable !== null
-          ? <p className="wl-note" role="alert">{unavailable}</p>
-          : <p className="wl-note" role="status">{NO_FRAME_WORD}</p>}
-      </section>
-    );
-  }
-  // The chip's own number (`programmeWaitingCount`): the programme's open items plus its sessions' questions.
-  const waiting = programmeWaitingCount(view, sessions, runs, slug) ?? 0;
-  // What the programme waits on, over ALL its runs: `programmeWaitsOn` leaves the finished ones out itself.
-  const waitsOn = runs === null ? null : programmeWaitsOn(runs.filter((r) => r.program === slug));
-  const href = waitingPath(slug);
-  return (
-    <section className="pv-card" aria-label="Waiting on you">
-      <h2 className="pv-h">Waiting on you</h2>
-      {waiting === 0
-        ? <p className="pv-none">{waitsOnSentence(waitsOn)}</p>
-        : (
-          // A link that stands alone is a control: `buttonVariants` on an anchor (`GHOST_ANCHOR`), never a bare TextLink.
-          <a className={cn(GHOST_ANCHOR, 'pv-waiting')} href={href} onClick={inAppClick(href)}>{`${waiting} ${WAITING_BADGE_UNIT}`}</a>
-        )}
-    </section>
-  );
-}
-
 /** The Decisions tab's read and acts (programme console C3); a test passes its own. */
 export interface DecisionsReaders {
   readonly read: (slug: string) => Promise<{ readonly ok: true; readonly decisions: DecisionsRead }>;
@@ -338,7 +303,8 @@ export function ProgrammeScreen({ slug, tab: routeTab = 'work', store = useFleet
 }): ReactNode {
   const view = store((s) => s.waiting);
   const { sessions, runs } = useHeard(store);
-  const unavailable = useUnavailable(store, view !== null);
+  // With no list yet, ask for it once on arrival (the header's counters read it, whichever tab is open).
+  useUnavailable(store, view !== null);
   const { read, reread } = useGoalsRead(slug);
   const heard = runs ?? NO_RUNS;
   const open = openRunsOf(slug, heard);
@@ -465,7 +431,10 @@ export function ProgrammeScreen({ slug, tab: routeTab = 'work', store = useFleet
               <ProgrammeMailSection slug={slug} epoch={epoch} {...(mail === undefined ? {} : { read: mail })} />
             </RunsClaimsTab>
           )}
-          {tab === 'waiting' && <WaitingCard slug={slug} view={view} sessions={sessions} runs={runs} unavailable={unavailable} />}
+          {tab === 'waiting' && (
+            // What the programme waits on, over ALL its runs (`programmeWaitsOn` leaves the finished ones out itself), once heard.
+            <WaitingList store={store} scope={slug} emptyWords={waitsOnSentence(runs === null ? null : programmeWaitsOn(runs.filter((r) => r.program === slug)))} />
+          )}
           {tab === 'decisions' && (
             <DecisionsTab slug={slug} view={view} read={decisionsRead} now={now} call={call} itemHref={itemHref}
               onSeen={decisions.seen} onOverturn={decisions.overturn} />

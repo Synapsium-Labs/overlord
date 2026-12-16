@@ -71,10 +71,9 @@ export const ROUTES: readonly Route[] = [
   { id: 'project', pattern: /^\/projects\/(\d+)\/?$/, title: 'Project', top: false, path: null, accepts: isRunId },
   // `/programmes` (§5.6): the same landing choice as `/projects`.
   { id: 'programmes', pattern: /^\/programmes\/?$/, title: 'Programmes', top: false, path: '/programmes' },
-  // The every-programme scope (§5.6, call 12): `all` is no programme (`shapeProgramSlug` refuses it), so these two rows can never
-  // shadow a programme. Each redirects: its Waiting tab to today's one Waiting on you list (C2 moves that list here), its runs to
-  // the Runs board.
-  { id: 'programmes-all-waiting', pattern: /^\/programmes\/all\/waiting\/?$/, title: 'Waiting on you', top: false, path: '/programmes/all/waiting' },
+  // The every-programme scope (§5.6, call 12): `all` is no programme (`shapeProgramSlug` refuses it), so its rows can never shadow
+  // a programme. Its runs redirect to the Runs board; its Waiting tab is the one Waiting on you list itself, the `waiting` row
+  // below (programme console C2 moved the list there).
   { id: 'programmes-all-runs', pattern: /^\/programmes\/all\/runs\/?$/, title: 'Runs', top: false, path: '/programmes/all/runs' },
   // The Overlord's place (spec 2026-11-09 §4, C8): drawn only while the server advertises `overlord-v1`; without the word the
   // route replaces to the Fleet (`OverlordRoute`).
@@ -126,8 +125,12 @@ export const ROUTES: readonly Route[] = [
   { id: 'settings-section', pattern: /^\/settings\/([^/]+)\/?$/, title: 'Settings', top: false, path: null },
   // `/digest?day=YYYY-MM-DD` (D-5300): the daily digest push's deep link.
   { id: 'digest', pattern: /^\/digest\/?$/, title: 'Digest', top: false, path: null },
-  // Waiting on you (desktop-polish PL5a, D-7712): the combined list, and one item under it by its numeric id.
-  { id: 'waiting', pattern: /^\/waiting\/?$/, title: 'Waiting on you', top: true, path: '/waiting' },
+  // Waiting on you (desktop-polish PL5a, D-7712): the combined list, and one item by its numeric id. Since programme console C2
+  // (spec 2026-12-15 §5.6) the list is the All programmes scope, `/programmes/all/waiting` (`all` is no programme slug, the
+  // owner refuses it); the old `/waiting` stays a door that replaces itself with it, its query kept (`waiting-legacy`), and an
+  // item keeps its `/waiting/<id>` page. Both sit under Waiting (`topRouteOf`).
+  { id: 'waiting', pattern: /^\/programmes\/all\/waiting\/?$/, title: 'Waiting on you', top: true, path: '/programmes/all/waiting' },
+  { id: 'waiting-legacy', pattern: /^\/waiting\/?$/, title: 'Waiting on you', top: false, path: null },
   { id: 'item', pattern: /^\/waiting\/(\d+)\/?$/, title: 'Item', top: false, path: null },
   // The programme view (desktop-polish PL5b, D-7713), its Goals page since PL11 (D-7986): one programme by slug, opened from the
   // title of its box and from a session in it. It takes one path
@@ -251,9 +254,9 @@ export function programmeTabOf(at: RouteMatch | null): ProgrammeTab {
   return t !== undefined && isProgrammeTab(t) ? t : 'work';
 }
 
-/** The All programmes scope (design §5.6): the `programmes-all-waiting` row's path, read off the table. The picker's first row
- *  and the portfolio bar's "waiting on you" link open it. */
-export const ALL_PROGRAMMES_PATH: string = ROUTES.find((r) => r.id === 'programmes-all-waiting')?.path ?? '/waiting';
+/** The All programmes scope (design §5.6): the `waiting` row's path, read off the table, the one Waiting on you list unfiltered
+ *  (programme console C2). The picker's first row and the portfolio bar's "waiting on you" link open it. */
+export const ALL_PROGRAMMES_PATH: string = waitingPath();
 
 /** The one builder of a project's page path, `/projects/<id>`, which the `project` row parses. */
 export function projectPath(id: number): string {
@@ -271,13 +274,18 @@ export const runsShowsStalled = (search: string): boolean => new URLSearchParams
  *  no programme, or absent for every programme. It rides the URL, so a reload, a shared link and the way back from an item keep it. */
 export const PROGRAMME_FILTER_QUERY = 'programme';
 
-/** The one builder of the Waiting on you list's path, `/waiting`, read off the `waiting` row above, with its side rail's filter
- *  as its query (`null`: every programme). THERE IS ONE WAITING ON YOU PAGE (desktop-polish PL11, D-7986; spec §2, D29): the
+/** The one builder of the Waiting on you list's path, `/programmes/all/waiting` (the All programmes scope, programme console C2),
+ *  read off the `waiting` row above, with its side rail's filter as its query (`null`: every programme). THERE IS ONE WAITING ON YOU PAGE (desktop-polish PL11, D-7986; spec §2, D29): the
  *  navigation, a programme box's chip and the programme's Goals page all open it, the last two filtered to the programme. */
 export function waitingPath(programme: string | null = null): string {
   const path = ROUTES.find((r) => r.id === 'waiting')?.path ?? FLEET_PATH;
   return programme === null ? path : `${path}?${new URLSearchParams({ [PROGRAMME_FILTER_QUERY]: programme })}`;
 }
+
+/** The head of an item's page, `/waiting/<id>` (the `item` row above): an item kept its address when the list moved to the All
+ *  programmes scope (programme console C2, spec 2026-12-15 §5.6), so pushes, digests and links to items stay good. `itemPath`
+ *  (`ledgers/ledgerWords.ts`) is its one reader. */
+export const ITEM_PATH_HEAD = '/waiting';
 
 /** A call's query (`?call=<id>`, D-8808, D-8809): a call has no page of its own, it is a place in a list. Since programme console
  *  C3 (spec 2026-12-15 §6 call 7) that list is the Decisions tab of the call's programme; the address a link carries
@@ -478,6 +486,8 @@ export function topRouteOf(path: string): Route | null {
   const at = matchRoute(path);
   if (at?.route.top === true) return at.route;
   if (at?.route.id === 'session') return ROUTES.find((r) => r.id === 'fleet') ?? null;
+  // An item's page and the old list path are under Waiting, whose path moved to the All programmes scope (programme console C2).
+  if (at?.route.id === 'item' || at?.route.id === 'waiting-legacy') return ROUTES.find((r) => r.id === 'waiting') ?? null;
   if (at === null) return null;
   // A project's page and a programme's pages sit under Projects (programme console C1, design §5.1).
   if (UNDER_PROJECTS.has(at.route.id)) return ROUTES.find((r) => r.id === 'projects') ?? null;
