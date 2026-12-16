@@ -688,14 +688,14 @@ export type DocsFailureBody = { ok: false; failure: DocsFailure; detail?: string
  * The redactor, declared once (section 2 (b) "One redactor"), as the `docs` profile of `shared/redact.mjs` (D-5867;
  * this constant is that profile's rows). `_docs_py` runs it over every string derived from
  * stderr or a traceback; the L3 adapter runs `redactDocsText` again over every such string field of a failure
- * body. `_docs_py` holds ONE parity-checked literal copy of these rules as `REDACT_RULES`.
+ * body. `_docs_py` holds no copy of these rules: it runs them through `shared/redact-cli.mjs`.
  *
  * Each rule is `[pattern, suffix]`, applied in order, globally. A match becomes group 1 (when the pattern has
- * one) followed by `suffix`. That form needs no replacement-template syntax, which differs between python
- * (`\1`) and JS (`$1`).
+ * one) followed by `suffix`. That form, kept from when ccd held a python copy, needs no replacement-template
+ * syntax, which differs between python (`\1`) and JS (`$1`).
  *
  * Whitespace is the explicit ASCII class `[\t\n\v\f\r ]`, never `\s`: python's str `\s` also matches
- * U+001C..U+001F and JS's matches U+FEFF, so one `\s` literal would redact differently on the two sides.
+ * U+001C..U+001F and JS's matches U+FEFF, which mattered while a python copy existed.
  * Refines the spec table's `\s` (recorded in the plan's spec refinements).
  */
 export const DOCS_REDACT_RULES: readonly (readonly [pattern: string, suffix: string])[] = docsRuleRows();
