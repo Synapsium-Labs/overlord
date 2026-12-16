@@ -54,14 +54,22 @@ brought up to date without removing their history.
    tick.
 5. **Mutants**, recorded in the task note: the `.catch` removed; the warn said on every failing tick; `ticking = false`
    removed from `tick()`'s `finally`.
+6. **The three un-awaited lanes** (D-9742, joined to this wave by the coordinator's ruling): in `watch.ts`, a one-line
+   `.catch` that warns on the `runLane('diskLaneStall', …)` call and on the `testboxLane.sweep()` dispatch; in
+   `server/src/pressureLane.ts`, a catch in `PressureLane.sweep` past its guarded read that releases the ask in flight
+   and warns once per episode; in `server/src/testboxLane.ts`, a catch inside `TestboxLane.sweep`'s `try`/`finally`
+   that warns once per episode. Each warn-once is the same `changeLatch` kernel. Tests: two cases in
+   `server/test/fleet-tick-catch.test.ts` and `server/test/lane-catch.test.ts`, each red when its catch is removed,
+   recorded in the task note's mutation table.
+
+`watch.ts` was held by another run's claim. Its edits here are the three its holder consented to, through the two
+coordinators: `start()` with `dispatchTick()` and the latch field, the stale comment, and the two lanes' `.catch`.
 
 ## Follow-ups
 
-Reported with the wave-done, for the coordinator to rule on (the census in the task note has the detail):
-
-- `server/src/sessionws.ts#SessionStream.tick`: the same `void this.tick()` shape from a timer, with four dispatch
-  sites and no catch. Its fix is more than one line, so it is not made here.
-- The lanes `tick()` starts and never awaits with no catch of their own (D-9742, below).
+- `session-stream-catch-1` (filed by the coordinator): `server/src/sessionws.ts#SessionStream.tick`, the same
+  `void this.tick()` shape from a timer with four dispatch sites and no catch, and `sessionFeed.ts`'s `poll` from the
+  pane event. Neither fix is one line, so neither is made here.
 
 ## Deviations found
 
@@ -70,5 +78,7 @@ Reported with the wave-done, for the coordinator to rule on (the census in the t
   `tick()` starts with `void` and never awaits reject on their own promise, which the dispatch's catch never sees. The
   census found three such lanes with no catch: `runLane('diskLaneStall', …)` (its row has no `warnKey`, so the runner
   hands the rejection back), `testboxLane.sweep()` (a `try`/`finally` with no catch) and the remainder of
-  `sweepPressure()` after its guarded read. The brief limits `watch.ts` to `start()`, the catch and the stale
-  comments, so they are reported, not fixed, and the coordinator rules whether they join this wave or a follow-up.
+  `sweepPressure()` after its guarded read (where a throw also left the ask marked in flight, so no beat asked
+  again). The brief limited `watch.ts` to `start()`, the catch and the stale comments. **Resolved in this wave**: the
+  coordinator ruled that the three lanes join it, and Task 6 catches each one, so no lane `tick()` starts is left
+  without a catch.

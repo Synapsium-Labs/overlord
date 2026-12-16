@@ -103,7 +103,7 @@ function build(): Rig {
     thrown: () => thrown,
     ticks,
     unhandled,
-    warns: () => spy.mock.calls.map((c) => String(c[0])).filter((m) => m.includes(WARN)),
+    warns: () => spy.mock.calls.map((c: unknown[]) => String(c[0])).filter((m: string) => m.includes(WARN)),
   };
   rig = r;
   return r;
@@ -157,5 +157,44 @@ describe("the fleet watcher's tick dispatch catches its own errors (fleet-tick-c
     expect(r.thrown()).toBe(3);
     expect(r.warns()).toHaveLength(2);
     expect(r.unhandled).toEqual([]);
+  });
+});
+
+// D-9742: two lanes the tick starts with `void` and never awaits. Their rejection is on their own promise, which the
+// tick's catch never sees, so each dispatch carries its own. The lane's method is replaced by a plain function on the
+// instance (no spy, which would settle the promise and hide the defect).
+describe('the lanes the tick starts and never awaits catch their own errors (fleet-tick-catch-1, D-9742)', () => {
+  const allWarns = (): string[] => (warnSpy?.mock.calls ?? []).map((c: unknown[]) => String(c[0]));
+
+  it('a throwing disk-lane stall pass rejects to no one, and is warned', async () => {
+    const r = build();
+    r.failing = false;
+    let passes = 0;
+    (r.w as unknown as { diskLaneStall: { pass: () => void } }).diskLaneStall.pass = () => {
+      passes += 1;
+      throw new Error('injected: the disk-lane stall pass threw');
+    };
+    r.w.start();
+    await tickDone(r, 1);
+    expect(passes).toBe(1);
+    expect(r.unhandled).toEqual([]);
+    expect(allWarns().filter((m) => m.includes('the disk-lane stall lane failed'))).toHaveLength(1);
+    await expect(r.ticks[0]!).resolves.toBeUndefined();
+  });
+
+  it("a rejecting test box lane pass rejects to no one, and is warned", async () => {
+    const r = build();
+    r.failing = false;
+    let passes = 0;
+    (r.w as unknown as { testboxLane: { sweep: () => Promise<void> } }).testboxLane.sweep = () => {
+      passes += 1;
+      return Promise.reject(new Error('injected: the test box pass rejected'));
+    };
+    r.w.start();
+    await tickDone(r, 1);
+    expect(passes).toBe(1);
+    expect(r.unhandled).toEqual([]);
+    expect(allWarns().filter((m) => m.includes("the test box lane's pass failed"))).toHaveLength(1);
+    await expect(r.ticks[0]!).resolves.toBeUndefined();
   });
 });
