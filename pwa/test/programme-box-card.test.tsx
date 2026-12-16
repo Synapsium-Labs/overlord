@@ -8,7 +8,7 @@ import { act, cleanup, fireEvent, render, screen, within } from '@testing-librar
 import { INSTRUMENT, REFINED, type SkinId } from '@ccrc/ui';
 import type { FleetSession, ProgrammeRow, ProgrammesAnswer, RunSummary, UpdatesView } from '../../shared/api';
 import { BoxKicker } from '../src/fleet/ProgrammeBox';
-import { FleetProgrammesProvider } from '../src/fleet/FleetProgrammes';
+import { FleetProgrammesRead } from '../src/screens/FleetProgrammesRead';
 import type { ProgrammeKickerFacts } from '../src/fleet/programmePanel';
 import type { ProgrammesReader } from '../src/screens/usePrograms';
 import { fleetTree } from '../src/fleet/fleetTree';
@@ -789,10 +789,10 @@ describe('the box kicker (left-panel-programme-first)', () => {
     const g = tree.find((x) => x.project === 'project-c')!;
     const rollup = rollupFleet(tree, NO_ROLLUP_PREFS, NOW, null).cards.get('project-c');
     const { container } = render(
-      <FleetProgrammesProvider store={newStore()} read={read}>
+      <FleetProgrammesRead store={newStore()} read={read}>
         <ProjectCard group={g} rollup={rollup} runs={g.runs} abroad={g.abroad} nowMs={NOW} boxNow={NOW}
           onOpen={noop} onActions={noop} onToggleChildren={noop} />
-      </FleetProgrammesProvider>,
+      </FleetProgrammesRead>,
     );
     await settle();
     return container;
