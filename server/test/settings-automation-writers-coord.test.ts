@@ -489,7 +489,7 @@ describe('the Shadow lanes rows\' writer', () => {
     const armed = await rig({ authEnabled: true });
     const asked = (await writerOf(armed.writers, LANE).check(change(LANE, null, 'live'))).refusal;
     expect(asked).toMatchObject({ word: 'confirm-required' });
-    expect(asked!.detail).toContain('Settings › Automation › Shadow lanes');
+    expect(asked!.detail).toContain('Settings › Debug › Shadow lanes');
     // The writer never supplies the key, so a live write is refused the same way and writes nothing.
     expect(await writerOf(armed.writers, LANE).write(change(LANE, null, 'live'), ACTOR)).toMatchObject({ kind: 'refused', word: 'confirm-required' });
     expect(armed.coord.laneArmSetting('roster-card')).toMatchObject({ kind: 'row', choice: 'shadow' });

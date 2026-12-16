@@ -3170,7 +3170,7 @@ export function registerCoordRoutes(
     return reply.code(200).send({ ok: true, ...r.after });
   });
 
-  /** `GET`/`POST /api/coord/lane-arm` (D-8274; spec 2026-10-28 R-6): Settings › Automation › Shadow lanes, the one switch of
+  /** `GET`/`POST /api/coord/lane-arm` (D-8274; spec 2026-10-28 R-6): Settings › Debug › Shadow lanes, the one switch of
    *  each lane that ships in shadow. One path for both verbs, the dispatch-abandon door's shape: session-gated when
    *  `CCRC_AUTH` is armed, open dark, no box token (no machine lane calls it, and no skill names it). The view is L1's
    *  (`laneArm.ts`): a lane is live on an exact `live` only. The POST takes `{lane, choice, confirm?}` and nothing else, and
