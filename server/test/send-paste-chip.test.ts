@@ -375,7 +375,13 @@ describe('a box that is not provably what we typed keeps today\'s refusal (D-508
     // DERIVED from TALL40: the top visible row removed and `❯` moved onto the next one, so the box shows 19 rows of
     // our tail. Not a shape the cap draws, so a head is missing for some other reason.
     const { lines: rows, marker: i } = boxSpan(TALL40);
-    const nineteen = [...rows.slice(0, i), '', '❯ ' + rows[i + 1]!.replace(SGR, '').trim(), ...rows.slice(i + 2)].join('\n');
+    // The top rule stays directly above the marker row: the glyph moves one row down and the rule one row with it.
+    const nineteenRows = [...rows.slice(0, i - 1), '', rows[i - 1]!, '❯ ' + rows[i + 1]!.replace(SGR, '').trim(), ...rows.slice(i + 2)];
+    const nineteen = nineteenRows.join('\n');
+    expect(nineteenRows).toHaveLength(rows.length);
+    expect(boxSpan(nineteen).marker).toBe(i + 1);
+    expect(nineteenRows[i]).toBe(rows[i - 1]);
+    expect(nineteenRows[i]!.replace(SGR, '').trim()).toMatch(/^─{8,}$/);
     expect(markerRowOf(nineteen).startsWith('tall40L21 ')).toBe(true);
     await refuses(nineteen, TEXT.tall40);
   });
