@@ -1,8 +1,8 @@
 // The Docs head's layout deciders (desk-nav Part B, D-8101; moved out of DocsHead.tsx by desktop-polish Task C16,
 // D-8139, review 1704 F10): which head a page draws, how the full head is drawn, and the stages the desk row tries in
 // order. Pure: each answers from its arguments, and DocsHead.tsx measures and renders. The trial render that finds a
-// row's stage (`useRowStage`) and the two DOM readers it uses (`nameCut`, `rowFits`) stay in DocsHead.tsx, because they
-// read the laid-out page; this module only names the order they try.
+// row's stage (`useRowStage`) and the DOM reader it uses (`rowFits`) stay in DocsHead.tsx, because they read the
+// laid-out page; the cut read is `lib/textCut.ts`'s `textCut`. This module only names the order they try.
 import { DOCS_CLASS_CAP, pdfVerdict, type DocContentClass, type DocsFailureBody, type DocsPageLocation } from '../../../shared/docs';
 import { rangeOfTooLarge } from './range/rangePolicy';
 
