@@ -10,7 +10,8 @@
 //   * the sheet opens scrolled to the newest event with its title still in view; only the timeline scrolls, never the
 //     sheet's body, and with everything fitting nothing scrolls; nothing scrolls sideways at a phone or a desk;
 //   * on a phone every event's control is at least 44px tall.
-// `CCRC_SHOTS=<a directory>` keeps the pictures for the operator (closed, and with one event opened, at 390 and 1280,
+// `CCRC_SHOTS=<a directory>` keeps the pictures for the operator (closed, with one event opened, and folded again by
+// Enter with its focus ring showing, at 390 and 1280,
 // both skins, the Phosphor and the light palette) and the characters the sheet draws at rest; that case asserts nothing
 // a build before the timeline lacks, so the same file takes the "before" pictures on main.
 //
@@ -883,6 +884,12 @@ describe('the History sheet is a vertical timeline (desktop polish wave 230)', (
           await head.first().scrollIntoViewIfNeeded();
         }
         await page.screenshot({ path: path.join(shots, `history-${tag}-opened.png`) });
+        // Folded again with Enter on its focused control: the focus ring beside the line.
+        if (await head.count() > 0) {
+          await head.first().press('Enter');
+          await page.waitForTimeout(200);
+          await page.screenshot({ path: path.join(shots, `history-${tag}-focused.png`) });
+        }
       } finally {
         await ctx.close();
       }
