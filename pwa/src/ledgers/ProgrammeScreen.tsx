@@ -32,6 +32,10 @@
 // NEVER any part of the value, and a Remove control (`StoredSecretRemove`) that asks for confirmation. A store the box could
 // not read says so; it is never drawn as a programme with no secrets.
 //
+// THE RUN AND BRIEF DRAWERS (programme console C5). A ticket's live chip opens its run in the run drawer (`RunDrawer`), whose
+// Claims link switches to the Runs & claims tab; a ticket's name with no Linear issue to open opens its brief (`BriefDrawer`).
+// The chips are `liveChipsOf`'s, over the frames the screen already holds.
+//
 // THE DOCS DRAWER. The screen provides the Docs drawer's opener (`useSessionDocsDrawer`, reused as it stands) and mounts the
 // drawer, so a plain click on the pinned spec opens it in the drawer and a modified click stays the browser's.
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
@@ -73,6 +77,9 @@ import { RunsClaimsTab, type RunsClaimsReaders } from './RunsClaimsTab';
 import { useHeard } from '../fleet/useHeard';
 import { Back, useUnavailable } from './WaitingRoutes';
 import { WorkMapTab } from './WorkMapTab';
+import { BriefDrawer, type BriefTarget } from './BriefDrawer';
+import { RunDrawer, type DrawerTicket } from './RunDrawer';
+import { liveChipsOf } from './liveChipWords';
 import { runFactsOf } from './workTree';
 import { planKey } from './workRead';
 import { useWorkRead } from './useWorkRead';
@@ -306,6 +313,9 @@ export function ProgrammeScreen({ slug, store = useFleetStore, secrets, readers,
   // The plan is read again when one of this programme's runs or items moves (the frames' own rows, never a second poll), or on Refresh.
   const work = useWorkRead(slug, `${planKey(slug, heard, view)}#${epoch}`);
   const runFacts = useMemo(() => runFactsOf(slug, heard), [slug, heard]);
+  const chips = useMemo(() => liveChipsOf(runs, sessions, slug), [runs, sessions, slug]);
+  const [runDrawer, setRunDrawer] = useState<{ runId: number; ticket: DrawerTicket | null } | null>(null);
+  const [brief, setBrief] = useState<BriefTarget | null>(null);
   const fleetSessions = sessions ?? NO_SESSIONS;
   const entries = view === null || sessions === null || runs === null ? [] : needsYou(view.items, sessions, runs);
   const row = runsView.row;
@@ -355,6 +365,7 @@ export function ProgrammeScreen({ slug, store = useFleetStore, secrets, readers,
             <WorkMapTab slug={slug} read={work} runs={runFacts} runHref={(id) => runPath(id)} itemHref={itemHref}
               epicHref={(key) => epicPath(slug, key)}
               documents={<ProgrammeDocsPanel slug={slug} read={keyDocsRead} />}
+              chips={chips} onOpenRun={(runId, ticket) => setRunDrawer({ runId, ticket })} onOpenBrief={setBrief}
               goals={(figures, source) => (
                 <ProgrammeGoals slug={slug} title={title} read={read} held={held} reread={reread} homeProject={home}
                   stateWord={lifecycle === null ? null : lifecycleWord(lifecycle)} itemHref={itemHref} figures={figures} doneWhenSource={source} />
@@ -371,6 +382,9 @@ export function ProgrammeScreen({ slug, store = useFleetStore, secrets, readers,
           {tab === 'waiting' && <WaitingCard slug={slug} view={view} sessions={sessions} runs={runs} unavailable={unavailable} />}
         </div>
       </div>
+      <RunDrawer runId={runDrawer?.runId ?? null} ticket={runDrawer?.ticket ?? null} runs={runs} sessions={sessions} fleetFrameSeen={fleetFrameSeen}
+        claims={{ onOpen: () => setTab('runs') }} onClose={() => setRunDrawer(null)} />
+      <BriefDrawer target={brief} onClose={() => setBrief(null)} />
       <DocsDrawer {...docs.drawer} fallbackFocus={() => tabsRef.current?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]') ?? null} />
     </DocsDrawerOpenerContext>
   );

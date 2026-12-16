@@ -256,6 +256,9 @@ export interface AbandonSheetProps {
   /** D-8558: the "Close this run" door of a refused close whose coordinator the registry no longer holds: the same act, with the
    *  operator's reason, and, when the item offers it (`offerEnd`), the programme's end; `endFirst` opens with "done" picked. */
   closeRun?: { readonly offerEnd: boolean; readonly endFirst: boolean };
+  /** Programme console C5: the run's ticket and what the abandon does to it (`abandonTicketLine`, `ledgers/liveChipWords.ts`),
+   *  named under the run when the sheet is opened from the work map's fallback. */
+  ticket?: { readonly key: string; readonly title: string; readonly line: string | null };
 }
 
 /** D-8558: the close-run mode's words, once. */
@@ -293,6 +296,7 @@ export function AbandonSheet({
   itemId,
   anyway = false,
   closeRun,
+  ticket,
   abandonRun = api.abandonRun,
   actItem = api.actItem,
 }: AbandonSheetProps & {
@@ -413,6 +417,8 @@ export function AbandonSheet({
     >
       <div className="abandon-sheet">
         <p className="abandon-name">{runRowName(run)}</p>
+        {ticket !== undefined && <p className="abandon-ticket">{`Ticket ${ticket.key}: ${ticket.title}`}</p>}
+        {ticket !== undefined && ticket.line !== null && <p className="abandon-note abandon-ticket-line">{ticket.line}</p>}
         {line !== null && <p className="abandon-line">{line}</p>}
         <p className={QC_CONSEQUENCE}>
           {abandonConsequence(run, workspaceChild)}
