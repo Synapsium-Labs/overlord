@@ -7,6 +7,7 @@ import {
   flowMoveConfirmName, flowMoveNotMoved, flowMoveNotPreviewed, flowMoveOfferName, FLOW_MOVE_NO_CHANGED, FLOW_MOVE_NO_REMOVED, flowMoveCurrentWords, flowMoveHistoryWords, flowMoveMappingWords, flowMoveOfferWord,
   FLOW_GATE_TEXT, FLOW_MOVE_GATE_TEXT, FLOW_STEP_SUBJECT_FLOW, FLOW_STEP_SUBJECT_MOVE, flowMovedSince, FLOW_SUPERSEDED_KEPT_NOTE, FLOW_SUPERSEDED_NOTE, flowEntryWords, flowPriorWords, flowStepNote, flowWouldWords, flowSupersededUnreadNote,
   stepButtonName, flowLastOutcomeWords, flowProgrammesStale, flowHereWords, FLOW_PROGRAMMES_BAD_ROW, FLOW_PROGRAMMES_NO_LIST,
+  FLOW_HIDDEN_NO_LIST, failWord,
   FLOW_CONNECT_CANCELLED, FLOW_CONNECT_MISSED, flowConnectedWords, flowConnectingWords, flowHandleName,
   FLOW_TEMPLATE_HIDE, FLOW_TEMPLATE_UNHIDE, FLOW_TEMPLATES_ALL_HIDDEN, flowShowHiddenWord, flowTemplateHideName, flowTemplateNotHidden,
   flowTemplateNotUnhidden, flowTemplateUnhideName, flowTemplateHiddenWords, flowTemplateUnhiddenWords,
@@ -159,6 +160,12 @@ describe("a movable step's accessible name", () => {
       expect(w).not.toContain('.');
     }
     expect(FLOW_PROGRAMMES_BAD_ROW).not.toBe(FLOW_PROGRAMMES_NO_LIST);
+  });
+  it('says a hide answer with no list in one short sentence with no em dash (fix round 1, F5)', () => {
+    expect(FLOW_HIDDEN_NO_LIST).not.toContain('—');
+    expect(FLOW_HIDDEN_NO_LIST).not.toContain('.');
+    expect(FLOW_HIDDEN_NO_LIST).toBe(FLOW_HIDDEN_NO_LIST.toLowerCase());
+    expect(flowTemplateNotHidden(failWord(new Error(FLOW_HIDDEN_NO_LIST)))).toBe(`Not hidden: ${FLOW_HIDDEN_NO_LIST}`);
   });
   it('drops the key hint on a step the diagram cannot move (Kit wave 18, task 6)', () => {
     const b = { kind: 'instruction', title: 'Build it', role: 'worker' } as const;

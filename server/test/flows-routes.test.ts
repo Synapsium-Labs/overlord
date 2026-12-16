@@ -305,6 +305,44 @@ describe('the Flows doors', () => {
     await app.close();
   });
 
+  it('a template id of exactly 200 characters passes the shape check, and 201 does not (fix round 1, F15)', async () => {
+    const { app } = await open();
+    const at200 = 'x'.repeat(200);
+    // Showing any id is allowed, so a 200-character id answers ok; hiding it passes the shape check and stops at not-found.
+    const show = await putHidden(app, { template: at200, hidden: false });
+    expect(show.statusCode).toBe(200);
+    expect(show.json()).toEqual({ ok: true, hiddenTemplates: [] });
+    const hide = await putHidden(app, { template: at200, hidden: true });
+    expect(hide.statusCode).toBe(404);
+    expect(hide.json()).toMatchObject({ ok: false, error: 'not-found' });
+    const over = await putHidden(app, { template: 'x'.repeat(201), hidden: false });
+    expect(over.statusCode).toBe(400);
+    expect(over.json()).toMatchObject({ ok: false, error: 'bad-request' });
+    await app.close();
+  });
+
+  it('refuses the hide door `unavailable` when there is no store (fix round 1, F15)', async () => {
+    const app = Fastify({ logger: false });
+    registerFlowsRoutes(app, { coord: undefined, gate: PASS });
+    await app.ready();
+    const res = await putHidden(app, { template: 'ccrc', hidden: true });
+    expect(res.statusCode).toBe(503);
+    expect(res.json()).toMatchObject({ ok: false, error: 'unavailable' });
+    await app.close();
+  });
+
+  it('refuses the hide door `unavailable` with the store\'s detail when the write fails (fix round 1, F15)', async () => {
+    const { app, coord } = await open();
+    coord.db.exec('DROP TABLE flow_hidden_templates');
+    const res = await putHidden(app, { template: 'ccrc', hidden: true });
+    expect(res.statusCode).toBe(503);
+    const body = res.json() as { ok: boolean; error: string; detail?: string };
+    expect(body).toMatchObject({ ok: false, error: 'unavailable' });
+    expect(typeof body.detail).toBe('string');
+    expect(body.detail).not.toBe('');
+    await app.close();
+  });
+
   it('creating from a hidden template still works', async () => {
     const { app } = await open();
     await putHidden(app, { template: 'ccrc', hidden: true });

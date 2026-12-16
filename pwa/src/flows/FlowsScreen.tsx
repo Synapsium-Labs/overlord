@@ -24,7 +24,7 @@ import { FlowDiagram } from './FlowDiagram';
 import { livePositionsOf } from './flowCanvas';
 import { useFlowProgrammes, type FlowProgrammesRows } from './useFlowProgrammes';
 import {
-  failWord, flowProgrammesStale, FLOW_MOVE_GATE_TEXT, FLOW_MOVE_STEP_ECHO, FLOW_STEP_SUBJECT_FLOW, FLOW_STEP_SUBJECT_MOVE, flowMovedSince, FLOW_MOVE_AFTER, FLOW_MOVE_BEFORE, FLOW_MOVE_CANCEL, FLOW_MOVE_CLOSE, FLOW_MOVE_LOADING, flowMoveCancelName,
+  failWord, flowProgrammesStale, FLOW_HIDDEN_NO_LIST, FLOW_MOVE_GATE_TEXT, FLOW_MOVE_STEP_ECHO, FLOW_STEP_SUBJECT_FLOW, FLOW_STEP_SUBJECT_MOVE, flowMovedSince, FLOW_MOVE_AFTER, FLOW_MOVE_BEFORE, FLOW_MOVE_CANCEL, FLOW_MOVE_CLOSE, FLOW_MOVE_LOADING, flowMoveCancelName,
   flowMoveCloseName, flowMoveConfirmName, flowMoveNotMoved, flowMoveNotPreviewed, flowMoveOfferName, FLOW_MOVE_CONFIRM, FLOW_MOVE_NO_CHANGED, FLOW_MOVE_NO_REMOVED, FLOW_MOVE_PICK_LABEL, FLOW_MOVE_PICK_NONE,
   FLOW_PUBLISH_REREAD_TEXT, FLOW_SUPERSEDED_KEPT_NOTE, flowMoveCurrentWords, flowMoveHistoryWords, flowMoveMappingWords, flowMoveOfferWord, flowEntryWords, flowPriorWords, flowStepNote, flowLastOutcomeWords, flowSupersededUnreadNote,
   FLOW_TEMPLATE_HIDE, FLOW_TEMPLATE_UNHIDE, FLOW_TEMPLATES_ALL_HIDDEN, flowShowHiddenWord, flowTemplateHideName, flowTemplateNotHidden,
@@ -32,8 +32,8 @@ import {
 } from './flowWords';
 import './flows.css';
 import {
-  EDITABLE_KINDS, KIND_WORD, addOutcome, addStepAfter, flowFileName, moveBlock, outlineOrder, protocolNote, removeOutcome,
-  removeStep, roleOptionsFor, setBlock, setTarget, targetOf,
+  EDITABLE_KINDS, KIND_WORD, addOutcome, addStepAfter, flowFileName, hiddenTemplatesOf, moveBlock, outlineOrder, protocolNote,
+  removeOutcome, removeStep, roleOptionsFor, setBlock, setTarget, targetOf,
 } from './flowEdits';
 
 const flowPath = (id: number): string => `/flows/${id}`;
@@ -117,15 +117,21 @@ function FlowsList(): ReactNode {
       // An answer is the server's whole hidden list, so the newest one applied wins: an answer is dropped only when a later
       // act's answer has already been applied, never because a later act was merely sent (that act may yet be refused).
       if (mine <= applied.current) return;
+      // An answer with no list of ids is a failed act, not a throw: nothing is applied, and the newest act says so.
+      const ids = hiddenTemplatesOf(r);
+      if (ids === null) {
+        if (mine === acts.current) setHideNote((hide ? flowTemplateNotHidden : flowTemplateNotUnhidden)(failWord(new Error(FLOW_HIDDEN_NO_LIST))));
+        return;
+      }
       applied.current = mine;
-      setHidden(r.hiddenTemplates);
+      setHidden(ids);
       // Only the newest act speaks and takes focus; an older answer that lands late just corrects the list.
       if (mine !== acts.current) return;
       setHideStatus((hide ? flowTemplateHiddenWords : flowTemplateUnhiddenWords)(t.title));
       // The row that was pressed unmounts: focus goes to the Show hidden button after a hide, and to the template's own Hide
       // button after an unhide, once the list has re-rendered (the effect on `hidden`).
       focusNext.current = hide ? SHOW_HIDDEN_FOCUS : t.id;
-      if (!templates.some((x) => r.hiddenTemplates.includes(x.id))) setShowHidden(false);
+      if (!templates.some((x) => ids.includes(x.id))) setShowHidden(false);
     }, (e: unknown) => {
       // A refusal is shown only when it belongs to the newest act sent.
       if (mine !== acts.current) return;

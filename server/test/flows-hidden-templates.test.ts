@@ -38,6 +38,17 @@ describe('the hidden templates list', () => {
     expect(s.db.prepare('SELECT template, at FROM flow_hidden_templates').all()).toEqual([{ template: 'b', at: 2 }]);
   });
 
+  it('a write that fails answers { ok: false } with a detail, and never throws (fix round 1, F15)', () => {
+    const s = mk();
+    s.db.exec('DROP TABLE flow_hidden_templates');
+    for (const hidden of [true, false]) {
+      const r = s.setTemplateHidden('a', hidden, 1);
+      expect(r.ok).toBe(false);
+      if (!r.ok) expect(r.detail).toEqual(expect.any(String));
+      if (!r.ok) expect(r.detail).not.toBe('');
+    }
+  });
+
   it('a hidden template changes no flow: a copy keeps its source and still publishes', () => {
     const s = mk();
     const doc = skeletonFlowDoc('Mine');

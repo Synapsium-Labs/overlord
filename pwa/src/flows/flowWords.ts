@@ -33,6 +33,8 @@ export const failWord = (e: unknown, gateText: Readonly<Record<string, string>> 
 
 /** The programmes read answered with no list: a failed read, said after "The programmes could not be read:". */
 export const FLOW_PROGRAMMES_NO_LIST = 'the answer carried no list of programmes';
+/** A hide or unhide answered with no list of hidden templates: a failed act, said after "Not hidden:" or "Still hidden:". */
+export const FLOW_HIDDEN_NO_LIST = 'the answer carried no list of hidden templates';
 /** The answer's list held an entry that is not a programme, so none of it can be trusted: a failed read too. */
 export const FLOW_PROGRAMMES_BAD_ROW = 'the answer held a programme that could not be read';
 
