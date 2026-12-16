@@ -15,7 +15,7 @@ import type { CoordStore } from '../coord/store.js';
 import { laneArmRowViewOf } from '../coord/laneArm.js';
 import type { KitStoreView } from './decideKit.js';
 import { flowLayerOfProgramme, flowNeedsOf, type FlowLayerReads } from './flowLayerRead.js';
-import { kitStoreView } from './kitStore.js';
+import { kitStoreView, type KitRead } from './kitStore.js';
 import { kitRoleOfRun, kitRouteFieldOf, kitRouteFor, type KitMintCaps, type KitRouteDecision } from './kitRoute.js';
 
 type KitCoord = Pick<CoordStore, 'db' | 'laneArmSetting'> & FlowLayerReads;
@@ -23,16 +23,27 @@ type KitCoord = Pick<CoordStore, 'db' | 'laneArmSetting'> & FlowLayerReads;
 /** The kit store as a mint reads it (its layers and its view), or null: no database, a read that throws and a store that is not
  *  readable all answer null, which `kitRouteFor` reads as "cannot be read". The one such read, so no caller spells it again. */
 export function kitStoreOrNull(db: DatabaseSync | undefined): { layers: readonly KitLayer[]; store: KitStoreView } | null {
-  if (db === undefined) return null;
+  const read = kitStoreRead(db);
+  return read.kind === 'read' ? read.value : null;
+}
+
+/** The same read with its reason kept (`KitRead`): no database, a read that throws and a store that is not readable are each
+ *  `unreadable` with a detail, so a caller that tells the operator why (the Flows screen's needs) never loses what the store said.
+ *  `kitStoreOrNull` is this read with the reason dropped, for the mint, which refuses `store-unreadable` for every one of them. */
+export function kitStoreRead(db: DatabaseSync | undefined): KitRead<{ layers: readonly KitLayer[]; store: KitStoreView }> {
+  if (db === undefined) return { kind: 'unreadable', detail: 'the coordination database is not open' };
   let read;
-  try { read = kitStoreView(db); } catch { return null; }
-  return read.kind === 'read' ? { layers: read.value.layers, store: read.value } : null;
+  try { read = kitStoreView(db); } catch (err) { return { kind: 'unreadable', detail: err instanceof Error ? err.message : String(err) }; }
+  return read.kind === 'read' ? { kind: 'read', value: { layers: read.value.layers, store: read.value } } : read;
 }
 
 /** The Flows screen's read of a stored draft's needs against the kit store, for `registerFlowsRoutes`'s `needsOf`. The store is read
  *  only when the document names a package (`flowNeedsOf`), and a store that cannot be read is `unreadable`, never no needs. */
 export function flowNeedsPortOf(db: () => DatabaseSync | undefined): (doc: FlowDoc) => FlowNeedsView {
-  return (doc) => flowNeedsOf(doc, () => kitStoreOrNull(db())?.store ?? null);
+  return (doc) => flowNeedsOf(doc, () => {
+    const read = kitStoreRead(db());
+    return read.kind === 'read' ? read.value.store : { unreadable: read.detail };
+  });
 }
 
 /** The kit a session of `role` in `project` is minted with. A `programme` (a dispatched run's) adds the layer of the flow it pins;

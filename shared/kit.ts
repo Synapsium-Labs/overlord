@@ -112,7 +112,7 @@ export const FLOW_NEED_WHYS: readonly FlowNeedWhy[] = Object.keys(FLOW_NEED_WHY_
 
 /** One package a pinned flow needs that the kit cannot take as it stands. `from` says where the flow named it: its `requires` list,
  *  or a skill block (`<package>:<skill>`). `source` is null when the flow named none and the store does not decide one;
- *  `candidates` are the sources that hold it, when `ambiguous`. */
+ *  `candidates` are the full store names that hold it (`package-a@source-a`), when `ambiguous`. */
 export interface FlowNeed {
   package: string;
   source: string | null;
@@ -132,7 +132,8 @@ export type FlowNeedsView =
   | { state: 'read'; needs: readonly FlowNeed[] }
   | { state: 'unreadable'; detail: string };
 
-/** One pinned flow version's layer in a drift row: the flow, the programmes of the session's project that pin it, and what it adds. */
+/** One pinned flow version's layer in a drift row: the flow, the programmes pinned to that version (every programme that pins it,
+ *  with no project filter), and what it adds. */
 export interface KitFlowLayerRow {
   flowId: number;
   title: string;
@@ -151,7 +152,9 @@ export type DriftFlowView =
 const isRec = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 const isStrList = (v: unknown): v is string[] => Array.isArray(v) && v.every((x) => typeof x === 'string');
 
-function reviveFlowNeed(v: unknown): FlowNeed | null {
+/** The one reader of one `FlowNeed` off the wire (Kit wave 19): null for a value that is not one, an unknown `why` included, so a
+ *  newer server's word is never read as an older one's. */
+export function reviveFlowNeed(v: unknown): FlowNeed | null {
   if (!isRec(v) || typeof v.package !== 'string') return null;
   if (v.source !== null && typeof v.source !== 'string') return null;
   if (typeof v.why !== 'string' || !(FLOW_NEED_WHYS as readonly string[]).includes(v.why)) return null;
@@ -161,6 +164,21 @@ function reviveFlowNeed(v: unknown): FlowNeed | null {
     package: v.package, source: v.source, why: v.why as FlowNeedWhy, from: v.from,
     ...(v.candidates !== undefined ? { candidates: [...v.candidates] } : {}),
   };
+}
+
+/** The one reader of a `FlowNeedsView` off the wire (Kit wave 19): `read` with a list (empty or not) whose every need revives, all or
+ *  nothing; `unreadable` with a string detail; null for anything else, so the caller drops the field and renders as an older server. */
+export function reviveFlowNeedsView(v: unknown): FlowNeedsView | null {
+  if (!isRec(v)) return null;
+  if (v.state === 'unreadable') return typeof v.detail === 'string' ? { state: 'unreadable', detail: v.detail } : null;
+  if (v.state !== 'read' || !Array.isArray(v.needs)) return null;
+  const needs: FlowNeed[] = [];
+  for (const n of v.needs) {
+    const need = reviveFlowNeed(n);
+    if (need === null) return null;
+    needs.push(need);
+  }
+  return { state: 'read', needs };
 }
 
 function reviveFlowLayerRow(v: unknown): KitFlowLayerRow | null {

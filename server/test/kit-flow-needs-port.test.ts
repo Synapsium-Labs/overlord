@@ -7,7 +7,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { skeletonFlowDoc, type FlowDoc } from '../../shared/flows.js';
 import type { KitPackage } from '../../shared/kit.js';
 import { openCoordDb } from '../src/coord/db.js';
-import { flowNeedsPortOf, kitStoreOrNull } from '../src/kit/kitDispatch.js';
+import { flowNeedsPortOf, kitStoreOrNull, kitStoreRead } from '../src/kit/kitDispatch.js';
 import { applySeed } from '../src/kit/kitStore.js';
 import { mkTmp, removeTmpFixtures } from './tmpHelpers.js';
 
@@ -44,6 +44,19 @@ describe('kitStoreOrNull', () => {
   });
 });
 
+describe('kitStoreRead, the same read with its reason kept', () => {
+  it('a readable store is read, with the layers and the view', () => {
+    const got = kitStoreRead(seeded());
+    expect(got.kind).toBe('read');
+    expect(got.kind === 'read' && [...got.value.store.packages.keys()]).toEqual(['package-a@source-a']);
+  });
+
+  it('a database that throws is unreadable with the reason; no database is unreadable with its own', () => {
+    expect(kitStoreRead(throwingDb())).toEqual({ kind: 'unreadable', detail: 'kit store query failed: boom' });
+    expect(kitStoreRead(undefined)).toEqual({ kind: 'unreadable', detail: 'the coordination database is not open' });
+  });
+});
+
 describe('flowNeedsPortOf', () => {
   it('a doc naming nothing never reads the store', () => {
     const db = vi.fn(() => seeded());
@@ -62,7 +75,7 @@ describe('flowNeedsPortOf', () => {
   });
 
   it('a database that throws is unreadable, with a reason; no database is unreadable too', () => {
-    expect(flowNeedsPortOf(() => throwingDb())(docNaming('package-a:x'))).toMatchObject({ state: 'unreadable', detail: expect.any(String) });
-    expect(flowNeedsPortOf(() => undefined)(docNaming('package-a:x'))).toMatchObject({ state: 'unreadable' });
+    expect(flowNeedsPortOf(() => throwingDb())(docNaming('package-a:x'))).toEqual({ state: 'unreadable', detail: 'kit store query failed: boom' });
+    expect(flowNeedsPortOf(() => undefined)(docNaming('package-a:x'))).toEqual({ state: 'unreadable', detail: 'the coordination database is not open' });
   });
 });

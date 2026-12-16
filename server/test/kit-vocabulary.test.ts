@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { ccdSource } from './ccdWsHelpers.js';
 import {
-  CENSUS_PARTS, FLOW_NEED_WHYS, KIT_CCRC_PACKAGE, KIT_LAYER_SCOPES, KIT_PACKAGE_KINDS, KIT_REFUSALS, KIT_SOURCE_KINDS, reviveDriftFlowView,
+  CENSUS_PARTS, FLOW_NEED_WHYS, KIT_CCRC_PACKAGE, KIT_LAYER_SCOPES, KIT_PACKAGE_KINDS, KIT_REFUSALS, KIT_SOURCE_KINDS, reviveDriftFlowView, reviveFlowNeed, reviveFlowNeedsView,
 } from '../../shared/kit.js';
 
 const SRC = readFileSync(new URL('../../shared/kit.ts', import.meta.url), 'utf8');
@@ -67,6 +67,29 @@ describe('reviveDriftFlowView, the one reader of a drift row\'s flow field (Kit 
       { state: 'pinned', layers: [null] },
       { state: 'unreadable' }, { state: 'unreadable', detail: 4 },
     ]) expect(reviveDriftFlowView(bad), JSON.stringify(bad)).toBeNull();
+  });
+});
+
+describe('reviveFlowNeedsView, the one reader of a flow\'s needs off the wire (Kit wave 19, final review)', () => {
+  const need = { package: 'package-a', source: 'source-a', why: 'absent', from: 'requires' };
+
+  it('reads a read view whose list is empty or holds needs, and an unreadable view with its reason', () => {
+    expect(reviveFlowNeedsView({ state: 'read', needs: [] })).toEqual({ state: 'read', needs: [] });
+    expect(reviveFlowNeedsView({ state: 'read', needs: [need] })).toEqual({ state: 'read', needs: [need] });
+    expect(reviveFlowNeedsView({ state: 'unreadable', detail: 'the kit store could not be read' })).toEqual({ state: 'unreadable', detail: 'the kit store could not be read' });
+  });
+  it('keeps a skill need\'s null source and its candidates', () => {
+    const n = { package: 'package-a', source: null, why: 'ambiguous', from: 'skill', candidates: ['package-a@source-a', 'package-a@source-b'] };
+    expect(reviveFlowNeedsView({ state: 'read', needs: [n] })).toEqual({ state: 'read', needs: [n] });
+  });
+  it('an unknown why does not revive, and one bad need drops the whole view (all or nothing)', () => {
+    expect(reviveFlowNeed({ ...need, why: 'newer-word' })).toBeNull();
+    expect(reviveFlowNeedsView({ state: 'read', needs: [need, { ...need, why: 'newer-word' }] })).toBeNull();
+    expect(reviveFlowNeed(need)).toEqual(need);
+  });
+  it('answers null for anything else', () => {
+    for (const bad of [null, undefined, 'x', 3, [], {}, { state: 'read' }, { state: 'read', needs: 'x' }, { state: 'read', needs: [null] },
+      { state: 'unreadable' }, { state: 'unreadable', detail: 4 }, { state: 'other', needs: [] }]) expect(reviveFlowNeedsView(bad), JSON.stringify(bad)).toBeNull();
   });
 });
 

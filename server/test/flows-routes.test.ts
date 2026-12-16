@@ -554,7 +554,7 @@ describe('the Flows doors refuse a version whose packages the kit store cannot s
     const reads = { n: 0 };
     const app = Fastify({ logger: false });
     registerFlowsRoutes(app, { coord, gate: PASS,
-      ...(port ? { needsOf: (doc: FlowDoc) => flowNeedsOf(doc, () => { reads.n += 1; return held.store; }) } : {}) });
+      ...(port ? { needsOf: (doc: FlowDoc) => flowNeedsOf(doc, () => { reads.n += 1; return held.store ?? { unreadable: 'the kit store could not be read' }; }) } : {}) });
     await app.ready();
     return { app, coord, held, reads };
   };
@@ -682,6 +682,44 @@ describe('the Flows doors refuse a version whose packages the kit store cannot s
     const { app } = await rig(null);
     const id = await draftOf(app, docWith('Flow A', 'package-z:x'));
     expect((await read(app, id)).needs).toEqual({ state: 'unreadable', detail: 'the kit store could not be read' });
+    await app.close();
+  });
+
+  // Plan D-9837: a default the store later fails is shown on the Flows page. Red when the GET stops answering the newest version's needs.
+  it('GET the default flow carries its NEWEST version\'s needs (defaultNeeds), which the store may have stopped serving since the pin', async () => {
+    const { app, held } = await rig(storeOf('package-z'));
+    const id = await draftOf(app, docWith('Flow A', 'package-z:x'));
+    expect((await publish(app, id)).json()).toEqual({ ok: true, version: 1 });
+    expect((await setDefault(app, id)).json()).toEqual({ ok: true, defaultFlowId: id });
+    expect((await read(app, id)).defaultNeeds).toEqual({ state: 'read', needs: [] });
+    held.store = storeOf('package-a');
+    expect((await read(app, id)).defaultNeeds).toEqual({ state: 'read', needs: [{ package: 'package-z', source: null, why: 'absent', from: 'skill' }] });
+    held.store = null;
+    expect((await read(app, id)).defaultNeeds).toEqual({ state: 'unreadable', detail: 'the kit store could not be read' });
+    await app.close();
+  });
+
+  it('GET a flow that is not the default carries no defaultNeeds, nor does the default with no needs port', async () => {
+    const { app } = await rig(storeOf('package-a'));
+    const id = await draftOf(app, docWith('Flow A', 'package-z:x'));
+    await publish(app, id).catch(() => undefined);
+    expect('defaultNeeds' in (await read(app, id))).toBe(false);
+    await app.close();
+    const plain = await rig(null, false);
+    const pid = await draftOf(plain.app, docWith('Flow B', null));
+    expect((await publish(plain.app, pid)).json()).toEqual({ ok: true, version: 1 });
+    expect((await setDefault(plain.app, pid)).json()).toEqual({ ok: true, defaultFlowId: pid });
+    expect('defaultNeeds' in (await read(plain.app, pid))).toBe(false);
+    await plain.app.close();
+  });
+
+  it('GET the default flow whose newest stored document does not parse answers defaultNeeds unreadable with the parse reason', async () => {
+    const { app, coord } = await rig(storeOf('package-a'));
+    const id = await draftOf(app, docWith('Flow A', null));
+    expect((await publish(app, id)).json()).toEqual({ ok: true, version: 1 });
+    expect((await setDefault(app, id)).json()).toEqual({ ok: true, defaultFlowId: id });
+    coord.db.prepare('UPDATE flow_versions SET doc = ? WHERE flowId = ? AND version = 1').run('{"schema": 9}', id);
+    expect((await read(app, id)).defaultNeeds).toEqual({ state: 'unreadable', detail: `flow ${id} version 1 cannot be read: unknown schema 9` });
     await app.close();
   });
 

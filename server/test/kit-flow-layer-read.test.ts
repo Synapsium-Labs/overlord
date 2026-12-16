@@ -149,8 +149,14 @@ describe('flowNeedsOf', () => {
     expect(flowNeedsOf(docWith('Flow A', 'brainstorming'), never)).toEqual({ state: 'read', needs: [] });
   });
 
-  it('a doc naming package-a:x with a store that cannot be read is unreadable', () => {
-    expect(flowNeedsOf(docWith('Flow A', 'package-z:x'), () => null)).toMatchObject({ state: 'unreadable' });
+  it('a doc naming package-a:x with a store that cannot be read is unreadable, and says why (the store\'s own reason)', () => {
+    expect(flowNeedsOf(docWith('Flow A', 'package-z:x'), () => ({ unreadable: 'kit store query failed: torn page' }))).toEqual({
+      state: 'unreadable', detail: 'kit store query failed: torn page',
+    });
+  });
+
+  it('a read that throws is unreadable with the throw\'s message', () => {
+    expect(flowNeedsOf(docWith('Flow A', 'package-z:x'), () => { throw new Error('boom'); })).toEqual({ state: 'unreadable', detail: 'boom' });
   });
 
   it('a doc naming a package reads its needs against the store', () => {

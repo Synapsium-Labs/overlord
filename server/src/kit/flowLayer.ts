@@ -1,6 +1,6 @@
 // L1 policy, context C12 (Kit): `flowLayerOf`, what one pinned flow adds to a kit, and the needs of it that the store cannot meet
-// (Kit wave 19). The one reader of how a flow names packages: its `requires` entries and the plugin part of each skill block's
-// `<plugin>:<skill>`. Resolved at every read, never stored (D-9836). Pure: the flow and the store arrive as arguments.
+// (Kit wave 19). It reads how a flow names packages, its `requires` entries and the plugin part of each skill block's
+// `<plugin>:<skill>`, through `flowPackageNamesOf` (`shared/flows.ts`, the one reader of that); it is not that reader. Resolved at every read, never stored (D-9836). Pure: the flow and the store arrive as arguments.
 // Only a MET name joins `packages` (call 5958): a name `decideKit` would refuse never reaches it, so an unmet need never refuses a kit.
 import { isGatewayServicePackage } from '../../../shared/gateway.js';
 import { flowPackageNamesOf, type FlowDoc } from '../../../shared/flows.js';

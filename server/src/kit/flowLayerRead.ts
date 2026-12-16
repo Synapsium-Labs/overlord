@@ -49,13 +49,14 @@ export function flowLayerOfProgramme(reads: FlowLayerReads, slug: string, store:
 }
 
 /** The needs of a flow's document against the kit store (the Flows screen's read of a stored draft). The store is read only when
- *  the flow names a package at all: a flow naming none has no needs and asks nothing of it. */
-export function flowNeedsOf(doc: FlowDoc, readStore: () => KitStoreView | null): FlowNeedsView {
+ *  the flow names a package at all: a flow naming none has no needs and asks nothing of it. A store that cannot be read arrives as
+ *  `{ unreadable: <why> }` and keeps its reason (the same shape `pinnedFlowLayersOf` answers). */
+export function flowNeedsOf(doc: FlowDoc, readStore: () => KitStoreView | { unreadable: string }): FlowNeedsView {
   const names = flowPackageNamesOf(doc);
   if (names.requires.length === 0 && names.plugins.length === 0) return { state: 'read', needs: [] };
-  let store: KitStoreView | null;
+  let store: KitStoreView | { unreadable: string };
   try { store = readStore(); } catch (err) { return { state: 'unreadable', detail: whyOf(err) }; }
-  if (store === null) return { state: 'unreadable', detail: 'the kit store could not be read' };
+  if ('unreadable' in store) return { state: 'unreadable', detail: store.unreadable };
   return { state: 'read', needs: flowLayerOf(doc, store).needs };
 }
 

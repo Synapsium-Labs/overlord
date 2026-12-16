@@ -297,15 +297,17 @@ export function validateFlow(doc: FlowDoc): FlowProblem[] {
 
   // Rule 8 (Kit wave 19): the packages the flow requires. Each entry's names are the kit's own grammar, and one package from one
   // source is named once; the same package from two sources is two entries, since the store may hold it from both.
+  // `@` is in neither name: the store's name is composed `<package>@<source>`, so one inside either would make that name ambiguous.
+  const requireNameOk = (name: string): boolean => KIT_ROUTE_NAME_RE.test(name) && !name.includes('@');
   const requires = doc.requires ?? [];
   if (requires.length > FLOW_LIMITS.requires) add(8, `a flow requires at most ${FLOW_LIMITS.requires} packages`);
   const named = new Set<string>();
   for (const r of requires) {
     const who = `\`${r.package}\` from \`${r.source}\``;
     if (r.package === KIT_CCRC_PACKAGE) add(8, `${who}: the built-in package is in every kit already`);
-    else if (!KIT_ROUTE_NAME_RE.test(r.package)) add(8, `${who}: not a package name (a-z, 0-9, . _ @ -, up to 96)`);
+    else if (!requireNameOk(r.package)) add(8, `${who}: not a package name (a-z, 0-9, . _ -, up to 96)`);
     if (r.source === '') add(8, `${who}: names no source`);
-    else if (!KIT_ROUTE_NAME_RE.test(r.source)) add(8, `${who}: not a source name (a-z, 0-9, . _ @ -, up to 96)`);
+    else if (!requireNameOk(r.source)) add(8, `${who}: not a source name (a-z, 0-9, . _ -, up to 96)`);
     if (r.version !== undefined && !KIT_ROUTE_VERSION_RE.test(r.version)) add(8, `${who}: not a version (A-Z, a-z, 0-9, . _ + -, up to 64)`);
     const key = `${r.package}\u0000${r.source}`;
     if (named.has(key)) add(8, `${who}: named twice`);
@@ -451,6 +453,10 @@ export interface FlowAnswer {
   isDefault?: boolean;
   /** Kit wave 19: the packages the stored draft needs that the kit cannot take as they stand; absent from an older server. */
   needs?: FlowNeedsView;
+  /** Kit wave 19: the NEWEST published version's needs against the kit store, present only for the flow new programmes pin (the
+   *  default) when the server has the needs port. A default the store later stops serving shows here; `unreadable` carries why
+   *  (the store, or the newest version's document). Absent from an older server, and for any flow that is not the default. */
+  defaultNeeds?: FlowNeedsView;
 }
 
 /** Wave 3a: where a programme is on its flow. `blockId` null is "on no block the run machine can name", and `why` says

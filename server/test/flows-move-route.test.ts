@@ -513,7 +513,7 @@ describe('a move to a version with needs (Kit wave 19)', () => {
   const V5: FlowDoc = { ...structuredClone(V2), title: 'met' };
   const needsRig = (store: KitStoreView | null): { r: Rig; held: { store: KitStoreView | null } } => {
     const held = { store };
-    const r = rig({ needsOf: (doc) => flowNeedsOf(doc, () => held.store) });
+    const r = rig({ needsOf: (doc) => flowNeedsOf(doc, () => held.store ?? { unreadable: 'the kit store could not be read' }) });
     r.coord.saveFlowDraft(r.flowId, V4, 5);
     expect(r.coord.publishFlow(r.flowId, V4, 5)).toEqual({ ok: true, version: 4 });
     r.coord.saveFlowDraft(r.flowId, V5, 6);

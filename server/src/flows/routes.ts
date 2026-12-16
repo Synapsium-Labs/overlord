@@ -61,6 +61,9 @@ function versionDocOf(coord: CoordStore, id: number, version: number):
   return { doc: read.value.doc.doc };
 }
 
+/** The newest published version number of a flow's version rows; 0 for none. The default door and the flow read both ask it. */
+const newestVersionOf = (versions: readonly { version: number }[]): number => Math.max(0, ...versions.map((v) => v.version));
+
 export function registerFlowsRoutes(app: FastifyInstance, opts: FlowsRouteOpts): void {
   const now = opts.now ?? Date.now;
   /** The templates the doors consult, ccrc's then the packages', read per request so an install shows without a restart. */
@@ -111,7 +114,7 @@ export function registerFlowsRoutes(app: FastifyInstance, opts: FlowsRouteOpts):
     if (d.flowId !== null && opts.needsOf !== undefined) {
       const flow = opts.coord.readFlow(d.flowId);
       if (!flow.ok) return refuseRoute(reply, 'unavailable', { detail: flow.detail });
-      const newest = flow.value === null ? undefined : Math.max(0, ...flow.value.versions.map((v) => v.version));
+      const newest = flow.value === null ? undefined : newestVersionOf(flow.value.versions);
       if (newest !== undefined && newest > 0) {
         const version = versionDocOf(opts.coord, d.flowId, newest);
         if ('refusal' in version) return refuseRoute(reply, version.refusal, { detail: version.detail });
@@ -136,9 +139,21 @@ export function registerFlowsRoutes(app: FastifyInstance, opts: FlowsRouteOpts):
     if (!read.ok) return refuseRoute(reply, 'unavailable', { detail: read.detail });
     if (read.value === null) return refuseRoute(reply, 'not-found');
     const { draft, versions, ...flow } = read.value;
-    const answer: FlowAnswer = { flow, draft, problems: problemsOf(draft), versions, isDefault: opts.coord.readDefaultFlow() === id,
+    const isDefault = opts.coord.readDefaultFlow() === id;
+    // Kit wave 19: the newest version's needs for the default only (plan D-9837: a default the store later fails is shown on the
+    // Flows page), read as the default door reads it (`versionDocOf`, `newestVersionOf`): a version that cannot be had is
+    // `unreadable` with why, never no needs.
+    let defaultNeeds: FlowNeedsView | undefined;
+    const newest = newestVersionOf(versions);
+    if (isDefault && opts.needsOf !== undefined && newest > 0) {
+      const version = versionDocOf(opts.coord, id, newest);
+      if ('doc' in version) defaultNeeds = opts.needsOf(version.doc);
+      else defaultNeeds = { state: 'unreadable', detail: 'detail' in version ? version.detail : `flow ${id} has no version ${newest}` };
+    }
+    const answer: FlowAnswer = { flow, draft, problems: problemsOf(draft), versions, isDefault,
       // Kit wave 19: the needs of a draft that reads; none for one that does not, and none without the port.
-      ...(draft.ok && opts.needsOf !== undefined ? { needs: opts.needsOf(draft.doc) } : {}) };
+      ...(draft.ok && opts.needsOf !== undefined ? { needs: opts.needsOf(draft.doc) } : {}),
+      ...(defaultNeeds !== undefined ? { defaultNeeds } : {}) };
     return answer;
   });
 
