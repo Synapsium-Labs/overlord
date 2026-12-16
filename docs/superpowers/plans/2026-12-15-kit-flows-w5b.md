@@ -373,7 +373,7 @@ section). Wave 17's final review: `review-6085-3a7e0f63.md` (F1, A-1).
   default Phosphor & Ink, and `[data-theme='light']`) have no seed, so their four `--kind-*` values are written by hand in
   the same hue families and held by the same contrast rows as the generated ten.
 - **D-9801:** the hidden list adds a Flows table to §7 (the sixth in the schema, after wave 17's `flow_pin_moves`),
-  `flow_hidden_templates` (slot 181 at this plan, positional; landed at 183, see Outcome),
+  `flow_hidden_templates` (slot 181 at this plan, positional; now at 184, see Outcome),
   keyed by template id so every version of a hidden template stays hidden, and an eleventh door to §8,
   `PUT /api/flows/templates/hidden`, behind the account gate with no step-up.
 - **D-9802:** §13 Q2's "still gets its template moved to vN notice" cannot be tested against a notice, because none exists
@@ -400,7 +400,10 @@ Built as planned, with these differences. The task note, `docs/superpowers/progr
 - **Slot.** D-9770 (#5048) landed a migration at 181 first, so this branch merged `origin/main` and renumbered
   `flow_hidden_templates` to 182 in a commit of its own, with the coord-db pins, the migration-slots row, the four rewind
   tests and the limit-samples offset. Then D-9771 (#5050) landed at 182 before this branch's first push, so, by the
-  coordinator's leave, it merged `origin/main` once more and renumbered to 183 the same way.
+  coordinator's leave, it merged `origin/main` once more and renumbered to 183 the same way. After fix round 1, the
+  own-lists capture (#5081) landed at 183, so, by the coordinator's ruling under call 5813 (whoever lands second
+  renumbers), the branch merged `origin/main` a third time and moved the table to 184 in the merge's resolution: the
+  coord-db pins (184), the migration-slots row (index 183), the four rewind tests and the limit-samples offset (59).
 - **Task 3's answer guard.** Its rule became "apply an answer only if no later act's answer has been applied", so a
   refused newer act no longer drops an older act's good answer (review ruling).
 - **Task 5** added, in review, a stale line for a failed read after a good one, a guard on an answer with no list, and dots

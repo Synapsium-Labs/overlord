@@ -105,13 +105,16 @@ One entry, `flow_hidden_templates (template TEXT PRIMARY KEY, at INTEGER NOT NUL
 every version of a hidden template stays hidden. A hide is an INSERT OR IGNORE (the first `at` is kept) and a show is a
 DELETE. No other statement writes it.
 
-**Its slot is 183.** The plan took 181. While this wave was built, D-9770 (#5048, a server item's subject) landed at 181
+**Its slot is 184.** The plan took 181. While this wave was built, D-9770 (#5048, a server item's subject) landed at 181
 first, so this branch merged `origin/main` and renumbered to 182 in a commit of its own. Then D-9771 (#5050, a degraded
 renewal's notice) landed at 182 before this branch's first push, so, by the coordinator's leave, the branch merged
 `origin/main` again and renumbered to 183 the same way: the coord-db pins (183), the migration-slots row (index 182), the
 four rewind tests (this table dropped first, then 182's table, then 181's column and index) and the limit-samples offset
-(58). Another open pull request, #5081, also appends a migration after 181 (its author said so by mail on 2026-12-15);
-whichever of the two lands second renumbers again.
+(58). After fix round 1, the other open pull request that appended after 181, #5081 (the own-lists capture), landed at
+183 first. By the coordinator's ruling under call 5813 (whoever lands second renumbers), the branch merged `origin/main`
+a third time and moved this table to 184 in the merge's resolution: the coord-db pins (184), the migration-slots row
+(index 183), the four rewind tests (this table dropped first, then 183's `claude_build_own_lists`, then the rest as
+before) and the limit-samples offset (59, the same slot).
 The test in `coord-db.test.ts` finds the entry by its DDL and pins no slot number.
 
 ## 3. The tests
@@ -196,7 +199,7 @@ guard that matters is the mutant above, a handle press that starts the move, whi
 
 - **D-9800:** the two hand-tuned palettes have no seeds, so their four `--kind-*` values are hand-written in the same hue
   families and held by the same contrast rows as the generated ten.
-- **D-9801:** the hidden list adds `flow_hidden_templates` to §7 (slot 183 as landed; the plan said 181) and an eleventh
+- **D-9801:** the hidden list adds `flow_hidden_templates` to §7 (slot 184 on this branch; the plan said 181) and an eleventh
   Flows door to §8, `PUT /api/flows/templates/hidden`, behind the account gate with no step-up.
 - **D-9802:** §13 Q2's "still gets its template moved to vN notice" is held by construction, since no such notice exists
   until `ccrc@2` ships (D-8893): the hidden list's one reader is the list answer, and a hidden template can still be copied.
@@ -278,7 +281,9 @@ Left open, as the coordinator ruled:
   no revision, so ordering by it needs a revision on the wire. It is a follow-up.
 - **F7:** there is no client path to unhide a stale id of a template that is no longer shipped, because the list shows only
   shipped templates, though the door would take it. It is a follow-up.
-- **F12:** the slot 183 prose stands under call 5813. If `main` takes 183 before this lands, the coordinator will say so.
+- **F12:** the slot 183 prose stood under call 5813. After fix round 1, #5081 took 183 on `main`, so the prose went
+  stale as F12 foresaw; the coordinator granted the third renumber, and the plan, this note and the source comments now
+  say 184.
 
 Also left open (not ruled into this round, or minors the round's task reviews left):
 - The generator's kind fit keeps its own hue list beside the account loop's (review 6117 F13's last sentence).
@@ -292,7 +297,7 @@ Also left open (not ruled into this round, or minors the round's task reviews le
   (`ui/design/make-themes.mjs`) is the one constant that would lessen them, at the price of a smaller distance from the
   status colours.
 - `typecheck-tests` was not run to a result in review 6117 (it fails on the test box for a missing module and was killed
-  for memory locally).
+  for memory locally). In fix round 1 it was run locally in the heavy slice with one worker, and passed 12 of 12.
 
 **Not this wave's:** the settings catalogue's hand list of Settings doors (`settings-catalogue-census.test.ts`) does not
 take the hide door, because it is a Flows-list preference, not a Setting. The palette words guard in
@@ -313,7 +318,9 @@ take the hide door, because it is a Flows-list preference, not a Setting. The pa
   a commit of its own (only the `--kind-*` values in its two copies differ; there they were added, since the fixture had none before,
   though that commit's message says "move"). Fix round 1 regenerated it again, in a commit of its own, for the moved kind values.
 - `origin/main` was merged twice before the first push: once because 181 was taken, and again, by the coordinator's
-  leave, because 182 was taken in turn. Each renumber is a commit of its own.
+  leave, because 182 was taken in turn. Each renumber is a commit of its own. After fix round 1 it was merged a third
+  time, by the coordinator's ruling, because 183 was taken; that renumber is in the merge commit's resolution, since the
+  conflict was the two entries at the same slot.
 - Fix round 1 ran as four tasks, each reviewed: the canvas (F1, F3, F8, F9, F13), the Flows list and the server tests (F5,
   F15), the kind colours (F2, F4), and this note with 5a's Tab bound (F10, F11, F14). Some earlier commit messages carry
   wrong counts: twelve generated values moved at the first colour fix, two more palettes under 0.03 apart at `ad62783a75`,
