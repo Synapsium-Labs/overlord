@@ -336,9 +336,12 @@ export function RunsPanel({
   // and its status) and a further press waits with it. Once the press's rows are drawn its status says how many it added, and when
   // that press drew the last rows, so the button has left, the focus goes to the first new row's link, never to the page. The first
   // new row is the first row in reading order that the press added, which a review nested under an already drawn work run can put
-  // above the rows drawn before. A row counts as added only when its id is neither a Finished row drawn at the press nor a live
-  // run at the press (`pressedAt.drawn` and `.live`), so a run that closed while the page was awaited, a work run or a review,
-  // never takes the focus; and only rows from the first drawn one on count, which leaves out a run the panel never saw.
+  // above the rows drawn before. A row counts as added only when its id is neither a Finished row drawn at the press nor an open
+  // run the panel was handed at the press or at any render while the press waited (`pressedAt.drawn` and `.live`), so a run the
+  // panel saw live that closed while the page was awaited, a work run or a review, never takes the focus. Only rows from the first
+  // drawn one on count, which leaves out a WORK run the panel never saw (one that opened and closed between two renders): it enters
+  // above every drawn row. A REVIEW the panel never saw, of a drawn work run, nests under it past the first drawn row, so it can
+  // still take the focus: no rule over what the panel was handed can tell it from a row the page added.
   //
   // A SHRINK THAT REMOVES A FOCUSED SHOW MORE (desktop polish task 6e). A reread with no press can answer fewer runs, or fail, and
   // so take the button away while it holds the focus. The button's ref is a stable callback that sees it detach before React
@@ -379,10 +382,16 @@ export function RunsPanel({
   const saidCount = useRef(0);
   const sayMore = (text: string | null): void => setMoreSaid(text === null ? null : { n: ++saidCount.current, text });
   // What the panel held when the press was made, so `settle` can tell the rows the press added: `drawn` is the ids of the Finished
-  // rows on screen, `live` the ids of the open runs (a run that is live now and closes while the page is awaited is not an add).
+  // rows on screen, `live` the ids of the open runs at the press and every open run handed to the panel since, while the press is
+  // recorded (a run that was live and closes while the page is awaited is not an add), so `live` only grows.
   const pressedAt = useRef<{
-    readonly from: number; readonly upTo: number; readonly drawn: ReadonlySet<number>; readonly live: ReadonlySet<number>;
+    readonly from: number; readonly upTo: number; readonly drawn: ReadonlySet<number>; readonly live: Set<number>;
   } | null>(null);
+  // Declared before the press's own effect, so a run handed in with the page's answer is added before the press settles.
+  useEffect(() => {
+    const press = pressedAt.current;
+    if (press !== null) for (const r of open) press.live.add(r.id);
+  }, [open]);
   const finishedList = useRef<HTMLUListElement>(null);
   const moreButton = useRef<HTMLButtonElement | null>(null);
   const foldBody = useRef<HTMLDivElement>(null);
@@ -434,10 +443,11 @@ export function RunsPanel({
     }
     const added = drawnCount - from;
     sayMore(added > 0 ? moreShownWords(added) : null);
-    // A row the press added is one the panel held neither as a drawn Finished row nor as a live run when the press was made. A run
-    // that was live and closed while the page was awaited (a work run, or a review nested under a drawn work run) is the second
-    // kind, so it never takes the focus. The slice from the first drawn row is for a run the panel never saw, one that opened and
-    // closed while the page was awaited: it enters above every drawn row, and the press did not add it.
+    // A row the press added is one the panel held neither as a drawn Finished row nor as a live run, at the press or at any render
+    // since. A run the panel saw live that closed while the page was awaited (a work run, or a review nested under a drawn work run)
+    // is the second kind, so it never takes the focus. The slice from the first drawn row is for a WORK run the panel never saw
+    // (opened and closed between two renders): it enters above every drawn row, and the press did not add it. A review the panel
+    // never saw, under a drawn work run, is past that row and can still take the focus.
     const rows = [...(finishedList.current?.querySelectorAll<HTMLElement>(':scope > li.prc-row') ?? [])];
     const heldAtPress = (li: HTMLElement): boolean => { const id = Number(li.dataset.run); return drawn.has(id) || live.has(id); };
     const firstDrawn = rows.findIndex((li) => drawn.has(Number(li.dataset.run)));

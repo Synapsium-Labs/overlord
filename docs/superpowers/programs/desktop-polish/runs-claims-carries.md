@@ -40,8 +40,8 @@ characterization.
 - **A review nested under an already drawn parent (A4).** Finished rows are ordered with each review directly under its work
   run. When the page a press waits on brings a review of a work run that is already drawn, the review is put above the rows the
   press drew, so the press's "first new row", read as the row at the press's count, was an old row: the focus went to the run
-  drawn just before the press. The press record now keeps the ids of the Finished rows drawn at the press and the ids of the live
-  runs at the press, and the focus goes to the first row in reading order whose id is in neither set (and that sits from the first
+  drawn just before the press. The press record now keeps the ids of the Finished rows drawn at the press and the ids of the open
+  runs the panel was handed from the press on, and the focus goes to the first row in reading order whose id is in neither set (and that sits from the first
   row drawn at the press on), the nested review. Red before: the focus was on `Open run 81`, an old row, where `Open run 200`, the
   review, was expected. The count said is unchanged (10 rows, a fresh node). Characterization: a press that does not draw the last
   rows leaves the focus on Show more. (Fix round 1 below changed which runs count as added; the first wording here named drawn rows
@@ -113,9 +113,10 @@ red before the fix, and a mutant that turns it red again.
   bare-space join, turns it red. Red before: the words were already in the hidden status while the other sheet
   was open.
 - **A run that closed while a press waited took the focus.** A run that closes while Show more waits on a page enters Finished above
-  every drawn row, and it was not drawn at the press, so it counted as the press's first new row. The first new row is now the
-  first undrawn row at or after the first row drawn at the press, so a nested review still qualifies and a newly closed run at the
-  top does not. Red before: the focus on the newly closed run instead of the nested review.
+  every drawn row, and it was not drawn at the press, so it counted as the press's first new row. As this round left it, the first
+  new row was the first undrawn row at or after the first row drawn at the press, so a nested review qualified and a newly closed
+  run at the top did not. Fix round 1 (below) narrowed that: a nested review the panel saw live no longer qualifies. Red before:
+  the focus on the newly closed run instead of the nested review.
 - A test assertion that counted every fake timer while the panel was mounted is dropped (fragile against unrelated timers), and the
   wide case's comment now says a nested review is checked for its indent, not for column alignment.
 - The first version put a held outcome in the status in the same render that closes the sheet, before the dialog library shows the
@@ -132,11 +133,17 @@ F1 and F2 reds are the failure text of the new case run against the old code or 
   falls, so a review that was live at the press and closed while the page was awaited landed right under a drawn work run and was
   taken for an added row (the earlier comment, "it sits above every drawn row", held for a closed work run only). The press
   record now keeps the live runs' ids beside the drawn rows' ids, and a row counts as added only when its id is in neither. The
-  slice from the first drawn row stays: it leaves out a run the panel never saw (opened and closed while the page was awaited),
-  which neither set holds, and the existing case of a newly closed run at the top pins it. Case: "a review that was live at the
-  press and closes while the page is awaited, under a drawn work run, does not take the focus". Red before:
-  `expected <a …> to be <a …>`, the focus on `Open run 201` (the review) where `Open run 80`, the first row the press drew, was
-  expected. Green after.
+  live set starts as the open runs at the press and takes in every open run the panel is handed while the press is recorded (each
+  time `open` changes), so a review dispatched after the press and closed before the page arrives is skipped too. The slice from
+  the first drawn row stays: it leaves out a WORK run the panel never saw (opened and closed between two renders), which neither
+  set holds and which enters above every drawn row; the existing case of a newly closed run at the top pins it. **The remaining
+  edge:** a REVIEW that opens and closes entirely between two renders, so the panel never sees it live, of a drawn work run, nests
+  under that run past the first drawn row and can still take the focus; nothing the panel holds tells it from a row the page
+  added. Cases: "a review that was live at the press and closes while the page is awaited, under a drawn work run, does not take
+  the focus" and, from the follow-up, "a review that appears live after the press, then closes before the page arrives, under a
+  drawn work run, does not take the focus". Red before (the first): `expected <a …> to be <a …>`, the focus on `Open run 201` (the
+  review) where `Open run 80`, the first row the press drew, was expected. Red under the press-time-only live set (the second): the
+  same text. Green after.
 - **F2: the said outcome was written while the status was still hidden.** The status text was written in the same commit that closes
   the sheet, while the panel was inside the dialog library's `aria-hidden` subtree; text already in a region when it is exposed is
   not announced. The order was measured in jsdom with a probe that wrapped the status's child insertion and the removal of
@@ -166,6 +173,9 @@ F1 and F2 reds are the failure text of the new case run against the old code or 
 - **Mutants of this round**, each run, red as named, and restored:
   - F1: the old drawn-only rule restored (a row counts as added when its id is not among the drawn rows) turns the F1 case red
     (`expected <a …> to be <a …>`, the focus on the review).
+  - F1 follow-up: the live set frozen at the press (no growth when `open` changes while the press is recorded) turns "a review that
+    appears live after the press, then closes before the page arrives, under a drawn work run, does not take the focus" red
+    (`expected <a …> to be <a …>`, the focus on the review); the first F1 case stays green under it.
   - F2: the sentence written at once whatever hides the status turns (a), (b) and the own-success case red
     (`[ 'inserted while hidden', 'exposed' ]` against `[ 'exposed', 'inserted' ]`) and the watcher case red (no watcher made);
     the watcher not disconnected on unmount turns the watcher case red (`expected [...] to include <Anonymous Class>{}`); a sentence
@@ -179,7 +189,7 @@ F1 and F2 reds are the failure text of the new case run against the old code or 
 
 All on the fleet box through the test slice, at the branch's last code commit, on neutral fixtures.
 
-- `pwa/test/runs-claims-carries.test.tsx` (new, 25 cases after fix round 1; 19 before), `runs-claims-tab`, `programme-screen` and
+- `pwa/test/runs-claims-carries.test.tsx` (new, 26 cases after fix round 1 and its follow-up; 19 before), `runs-claims-tab`, `programme-screen` and
   `runs-claims-words`: green (205 tests). The pwa typecheck: no errors. The figures below this line, from the first round of gates,
   were not re-measured in fix round 1.
 - The guards that read the browser folder (`browser-dist`, `browser-leg`, `browser-theme-ids`, `browser-tools`): 75 of 75. The server's

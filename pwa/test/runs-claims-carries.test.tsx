@@ -140,6 +140,27 @@ describe('Show more after a page that nests a review under a run already drawn',
     expect(document.activeElement).toBe(runLink(80));
   });
 
+  it('a review that appears live after the press, then closes before the page arrives, under a drawn work run, does not take the focus', () => {
+    const held = many(25);
+    render(<Harness first={okClosed(held, { next })} moreClosed={() => {}} />);
+    // No live run: Finished starts open. Two presses of its toggle make the open state explicit, so a live run later cannot shut it.
+    fireEvent.click(document.querySelector<HTMLElement>('.prc-fold')!);
+    fireEvent.click(document.querySelector<HTMLElement>('.prc-fold')!);
+    expect(drawnIds()).toHaveLength(20);
+    more().focus();
+    fireEvent.click(more());
+    act(() => answerWith(okClosed(held, { next, more: 'reading' })));
+    // The review of drawn run 97 is dispatched after the press, while the page is awaited ...
+    act(() => openWith([liveReview(201, 97)]));
+    expect(document.querySelector('.prc-fold-body')).not.toBeNull();
+    // ... and closes before the page arrives: it nests under run 97, and the press did not add it.
+    const page = Array.from({ length: 4 }, (_, i) => hit(75 - i, NOW - (31 + i) * HOUR));
+    act(() => { openWith([]); answerWith(okClosed([hit(201, NOW - 2 * MIN, { kind: 'review', reviews: 97 }), ...held, ...page], { next: null })); });
+    expect(screen.queryByRole('button', { name: 'Show 20 more' })).toBeNull();
+    expect(drawnIds().indexOf(201)).toBe(drawnIds().indexOf(97) + 1);
+    expect(document.activeElement).toBe(runLink(80));
+  });
+
   it('characterization (green on main): a press that does not draw the last rows leaves the focus on Show more', () => {
     const held = many(45);
     render(<Harness first={okClosed(held, { next })} moreClosed={() => {}} />);

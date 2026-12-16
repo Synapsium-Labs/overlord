@@ -16,10 +16,11 @@
 // nothing in the sheet that is open. An open sheet hides the panel from assistive technology, so an outcome that arrives while a
 // sheet is open on another claim is held and said, as a fresh node of the one status, when that sheet closes.
 //
-// SAID ONLY ONCE THE STATUS IS EXPOSED. Text already in a region when it stops being hidden is not announced, and the dialog
-// library keeps the page hidden (`aria-hidden`) until after a sheet's close, through its exit animation. So every sentence this
-// panel says, a held outcome and a sheet's own answer alike, is written into the status only once no ancestor of the status
-// carries `aria-hidden="true"`: at once when none does, else when a watcher on the page first sees it exposed.
+// SAID ONLY ONCE THE STATUS IS EXPOSED. Text already in a region when it stops being hidden is not announced, and the panel can
+// be hidden (`aria-hidden`) at the moment a sentence is said: a sheet that is open hides it, and the sheet lifts that hide as it
+// closes, a step after the close that says the sentence. So every sentence this panel says, a held outcome and a sheet's own answer
+// alike, is written into the status only once no ancestor of the status carries `aria-hidden="true"`: at once when none does, else
+// when a watcher on the page first sees it exposed. The exposure is measured, never timed.
 //
 // THE FOCUS (review 5045 F4). A settled break puts the focus on the panel's heading, and so does closing the sheet once its opener
 // has left the list (a refusal that took the row away): never the page. The sheet's own give-back, and the dialog library's on the
