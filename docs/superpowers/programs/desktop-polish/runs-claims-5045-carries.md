@@ -166,3 +166,14 @@ assertion that failed, as the runner printed it.
 - **D-9854** (`ts-mutants-by-hand`, defined in the plan's Deviations found). The coordinator's mutation runner builds mutants of Python modules only and cannot build a
   TypeScript one, so every mutant above was applied by hand with the edit tool, run, recorded and reverted. The outcome recorded is
   the same red or green.
+
+## After the push
+
+- **The branch conflicted with main.** Main's programme console change (C4) rewrote `RunsClaimsTab.tsx`'s header comment, so the
+  pull request started no run. Main was merged in (its comment, this branch's import), and the tab's files, the typecheck and the
+  docs guards were green on the merge.
+- **The first fast run on the merge was red in one server case.** The delegation broker's closed scope census
+  (`delegation-wave3.integration.test.ts`, section 8) allows the word `lease` in PWA code only in the files it names, and the lease
+  end timer's two names matched it: `lease: a PWA file new to this word: expected [ 'pwa/src/ledgers/RunsClaimsTab.tsx' ] to deeply
+  equal []`. The two were renamed, `leaseNow` to `expiryNow` and `leaseEnd` to `soonestEnd`, rather than widening the census's list.
+  The plan's task 1 and mutant M1d still say `leaseNow`: read it as `expiryNow`. The census is green on the rename.

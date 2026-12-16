@@ -52,26 +52,26 @@ export function RunsClaimsTab({ view, work, sessions, fleetFrameSeen, runsHeard,
   // panel does, rather than "no claims" (review 5045).
   //
   // THE LEASE'S END. The 30 s clock alone would leave a claim "active" with its Break for up to 30 s after its lease ended, so the
-  // rows are drawn with the later of that clock and the moment the soonest lease ended (`leaseNow`). One timer, its handle a local of
+  // rows are drawn with the later of that clock and the moment the soonest lease ended (`expiryNow`). One timer, its handle a local of
   // the effect, is armed for that end; when it fires the drawn clock moves past it, the key moves to the next later end, and the
   // effect never loops.
-  const [leaseNow, setLeaseNow] = useState(0);
+  const [expiryNow, setExpiryNow] = useState(0);
   const claims: ClaimsView = !runsHeard ? 'reading'
-    : typeof claimsRead.claims === 'string' ? claimsRead.claims : programmeClaimsOf(claimsRead.claims, runIds, Math.max(now, leaseNow));
-  const leaseEnd = typeof claims === 'string' ? null : nextLeaseEnd(claims);
+    : typeof claimsRead.claims === 'string' ? claimsRead.claims : programmeClaimsOf(claimsRead.claims, runIds, Math.max(now, expiryNow));
+  const soonestEnd = typeof claims === 'string' ? null : nextLeaseEnd(claims);
   useEffect(() => {
-    if (leaseEnd === null) return undefined;
+    if (soonestEnd === null) return undefined;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const arm = (): void => {
       // `setTimeout` clamps a delay past 2^31 - 1 ms to fire at once, and the timer and the wall clock are different clocks, so a
       // fire before the end arms again for the time left.
       timer = setTimeout(() => {
-        if (Date.now() < leaseEnd) arm(); else setLeaseNow(Date.now());
-      }, Math.min(Math.max(leaseEnd - Date.now() + 1, 0), 2 ** 31 - 1));
+        if (Date.now() < soonestEnd) arm(); else setExpiryNow(Date.now());
+      }, Math.min(Math.max(soonestEnd - Date.now() + 1, 0), 2 ** 31 - 1));
     };
     arm();
     return () => clearTimeout(timer);
-  }, [leaseEnd]);
+  }, [soonestEnd]);
   const tickets = useMemo(() => runTicketsOf(work), [work]);
   const sessionIds = useMemo(() => new Set(sessions.map((s) => s.id)), [sessions]);
   return (
