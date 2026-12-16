@@ -5,7 +5,6 @@
 // by construction. Three writers write a decided switch through it (`writeLaneArm`): those two and the coordinator's Live door
 // (`POST /api/continuity/quiz-baseline/live`, `quizRoutes.ts`), so the write and its feed row are one sequence (review 4828 D).
 import type { FastifyReply } from 'fastify';
-import { quizBaselineRead } from '../continuity/quizStore.js';
 import { LANE_ARM_FEED_TITLE, type LaneArmChoice, type LaneArmLane, type LaneArmRequest, type LaneArmRowView } from '../../../shared/lane-arm.js';
 import type { NoticeSink } from '../notice.js';
 import { refuseRoute } from '../refuse.js';
@@ -20,9 +19,9 @@ export const LANE_ARM_DEGRADED = 'shadow lane switch written, feed archive degra
  *  quiz's baseline and the floored rows' shadow record) taken here, so the door and the settings writer ask one question in one
  *  way: neither re-composes the reads. `signedIn` is the caller's own fact (the door measures it per request, the writer takes the
  *  server's `authEnabled`). */
-export function laneArmVerdictOf(coord: Pick<CoordStore, 'db' | 'laneRecordCount'>, request: LaneArmRequest, row: LaneArmRowView,
+export function laneArmVerdictOf(coord: Pick<CoordStore, 'quizBaseline' | 'laneRecordCount'>, request: LaneArmRequest, row: LaneArmRowView,
   signedIn: boolean): LaneArmPostVerdict {
-  return decideLaneArmPost({ request, row, signedIn, baseline: quizBaselineRead(coord.db), recorded: coord.laneRecordCount(request.lane) });
+  return decideLaneArmPost({ request, row, signedIn, baseline: coord.quizBaseline(), recorded: coord.laneRecordCount(request.lane) });
 }
 
 /** A decided switch, written: the store's one write, then, when the row changed, one record-only feed row naming the actor

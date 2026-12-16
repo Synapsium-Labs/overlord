@@ -21,7 +21,8 @@ import type { FleetState } from '../src/fleetstate.js';
 import { NotifyLog } from '../src/notifylog.js';
 import { FleetIdentityCell } from '../src/fleetidentity.js';
 import { collectLaneJournalAt, defaultCollectLaneJournalPath } from '../src/coord/collectLaneJournal.js';
-import { collectLaneSignInRefusal, decideCollectLaneSettingWrite, type CollectLaneWriteRequest } from '../src/collectLane.js';
+import { collectLaneSignInRefusal, type CollectLaneWriteRequest } from '../src/collectLane.js';
+import { decideCollectLaneSettingWrite } from '../src/collectLaneSettingDecide.js';
 import { decidePlainAutoMemoryWrite } from '../src/coord/plainAutoMemoryDecide.js';
 import { ADVISOR_BAD_BODY_DETAIL, decideAdvisorCapWrite, decideAdvisorChoiceWrite } from '../src/coord/coordinatorAdvisorDecide.js';
 import { decideScopeSweepWrite } from '../src/coord/scopeSweepDecide.js';
@@ -71,6 +72,9 @@ interface RigOpts {
   unlistable?: boolean;
   /** Wire the collect lane's journal and the fleet identity (the collect lane's writer needs both). */
   collect?: boolean;
+  /** Runs just before the n-th (1-based) registry listing is made, so a state change lands DURING that listing and is in what it
+   *  answers: how a test makes a write race its own listing. */
+  beforeList?: (n: number, h: { coord: CoordStore; journal: ReturnType<typeof collectLaneJournalAt>; reg: string }) => void;
 }
 
 /** The routes of `registerCoordRoutes` on a bare Fastify, over a fixture home, and the writers it returns. */
@@ -100,10 +104,15 @@ const rig = async (o: RigOpts = {}) => {
   const verbs = o.verbs ?? (o.collect === true ? COLLECT_CAPS : undefined);
   const state: FleetState | undefined = verbs === undefined ? undefined
     : { connected: true, downSince: null, rosterFp: null, build: null, ccdVerbs: [...verbs] };
-  const io: FleetIO = o.unlistable !== true ? base.io : {
+  const inner: FleetIO = o.unlistable !== true ? base.io : {
     ...base.io,
     readdirMeasured: async () => ({ ok: false as const, reason: 'unreadable' as const }),
     readdir: async () => null,
+  };
+  const listed = { n: 0 };
+  const io: FleetIO = {
+    ...inner,
+    readdirMeasured: async (p) => { listed.n += 1; o.beforeList?.(listed.n, { coord, journal, reg }); return inner.readdirMeasured(p); },
   };
   const deps: Deps = {
     ...base, io, notifyLog, cfg: { ...base.cfg, authEnabled: o.authEnabled ?? false },
@@ -116,7 +125,7 @@ const rig = async (o: RigOpts = {}) => {
   const handle = registerCoordRoutes(app, deps, new Bus(), sessionAuth, { tmux: deps.tmux, queue: deps.queue, readAsk: async () => null }, undefined);
   apps.push(app);
   return {
-    app, coord, journal, argvs, home, reg, writers: handle.settingWriters,
+    app, coord, journal, argvs, home, reg, listed, writers: handle.settingWriters,
     marker: (verb: string): string => path.join(reg, VERB_MARKERS[verb]!.marker),
   };
 };
@@ -271,8 +280,9 @@ describe('the collect lane\'s writer', () => {
     retire(t);
     const before = t.coord.collectLaneRow();
     const w = writerOf(t.writers, COLLECT);
-    expect((await w.check(change(COLLECT, null, 'live'))).refusal).toEqual({ word: 'sign-in-unarmed', detail: 'sign-in-unarmed' });
-    expect(await w.write(change(COLLECT, null, 'live'), ACTOR)).toEqual({ kind: 'refused', word: 'sign-in-unarmed', detail: 'sign-in-unarmed' });
+    const detail = 'turning the temp root collector live needs a signed-in operator; arm sign-in first';
+    expect((await w.check(change(COLLECT, null, 'live'))).refusal).toEqual({ word: 'sign-in-unarmed', detail });
+    expect(await w.write(change(COLLECT, null, 'live'), ACTOR)).toEqual({ kind: 'refused', word: 'sign-in-unarmed', detail });
     expect(t.coord.collectLaneRow()).toEqual(before);
     expect(feed(t.coord)).toEqual([]);
     expect(w.stepUp(change(COLLECT, null, 'live'))).toBe(false);
@@ -324,6 +334,50 @@ describe('the collect lane\'s writer', () => {
     expect(await w.write(change(COLLECT, 'live', 'off'), ACTOR)).toMatchObject({ kind: 'refused', word: 'marker-still-controls' });
     expect(feed(t.coord)).toEqual([]);
   });
+
+  it('the marker arm is the verdict\'s own: the store is never asked, and the detail is the door\'s word, not the store\'s', async () => {
+    const t = await rig({ collect: true });
+    live(t);
+    const asked = vi.spyOn(t.coord, 'setCollectLane');
+    // The store's own refusal carries its own detail; only the verdict's marker arm answers the bare word.
+    expect(await writerOf(t.writers, COLLECT).write(change(COLLECT, 'live', 'off'), ACTOR))
+      .toEqual({ kind: 'refused', word: 'marker-still-controls', detail: 'marker-still-controls' });
+    expect(asked).not.toHaveBeenCalled();
+  });
+
+  it('a write that could not begin, or that the re-read does not prove, is unmeasured with the act\'s reason: never refused, never applied', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const t = await rig({ collect: true });
+    retire(t);
+    live(t);
+    const w = writerOf(t.writers, COLLECT);
+    const spy = vi.spyOn(t.coord, 'setCollectLane').mockImplementationOnce(() => { throw new Error('database is locked'); });
+    expect(await w.write(change(COLLECT, 'live', 'off'), ACTOR)).toEqual({ kind: 'unmeasured', why: 'the write could not begin' });
+    spy.mockImplementationOnce(() => ({ kind: 'unchanged' }) as unknown as ReturnType<CoordStore['setCollectLane']>);
+    expect(await w.write(change(COLLECT, 'live', 'off'), ACTOR))
+      .toEqual({ kind: 'unmeasured', why: 'the re-read after the write does not show the requested state' });
+    expect(t.coord.collectLaneRow()).toMatchObject({ kind: 'row', row: { choice: 'live' } });
+    expect(feed(t.coord)).toEqual([]);
+  });
+
+  it('a row that changes during the one listing is moved, and nothing is written over it (one read of the row decides and writes)', async () => {
+    let after: unknown = null;
+    const t = await rig({
+      collect: true,
+      beforeList: (n, h) => {
+        if (n === 1) { h.coord.setCollectLane({ kind: 'off' }, WALL, h.journal); after = h.coord.collectLaneRow(); }
+      },
+    });
+    retire(t);
+    live(t);
+    const asked = vi.spyOn(t.coord, 'setCollectLane');
+    expect(await writerOf(t.writers, COLLECT).write(change(COLLECT, 'live', 'off'), ACTOR)).toMatchObject({ kind: 'moved' });
+    // The test's own change through the hook is the only write: the writer asked the store for none.
+    expect(asked).toHaveBeenCalledTimes(1);
+    expect(t.coord.collectLaneRow()).toEqual(after);
+    expect(feed(t.coord)).toEqual([]);
+    expect(t.listed.n).toBe(1);
+  });
 });
 
 // ── the scope sweep ──────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -350,6 +404,23 @@ describe('the scope sweep\'s writer', () => {
     expect(await w.write(change(SWEEP, null, true), ACTOR)).toMatchObject({ kind: 'moved' });
     expect(await w.write(change(SWEEP, true, false), ACTOR)).toEqual({ kind: 'applied' });
     expect(existsSync(t.marker('scope-sweep-busy'))).toBe(false);
+  });
+
+  it('lists the registry twice for a write (the act\'s before and after), never a third time for the moved check', async () => {
+    const t = await rig({ verbs: ['scope-sweep-busy'] });
+    expect(await writerOf(t.writers, SWEEP).write(change(SWEEP, null, true), ACTOR)).toEqual({ kind: 'applied' });
+    expect(t.listed.n).toBe(2);
+  });
+
+  it('a marker that changes during the act\'s listing is moved, and the verb never runs (the guard asks that listing, right before it)', async () => {
+    const t = await rig({
+      verbs: ['scope-sweep-busy'],
+      beforeList: (n, h) => { if (n === 1) writeFileSync(path.join(h.reg, SCOPE_SWEEP_BUSY_LIVE_MARKER), ''); },
+    });
+    expect(await writerOf(t.writers, SWEEP).write(change(SWEEP, null, true), ACTOR)).toMatchObject({ kind: 'moved' });
+    expect(t.argvs).toEqual([]);
+    expect(feed(t.coord)).toEqual([]);
+    expect(t.listed.n).toBe(1);
   });
 
   it('a verb that ran and did not move the marker is unmeasured, never applied', async () => {

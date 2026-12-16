@@ -1,7 +1,7 @@
 // The workspace doors' acts and their settings writers (settings plan 2026-12-13, wave S3, Tasks 2 and 3): the temp-root
 // collector's switch (`POST /api/coord/collect-lane`) and the scope sweep's busy arm (`POST /api/coord/scope-sweep`). L4, context
 // C4, beside the deciders it calls (`collectLane.ts`'s `decideCollectLaneBody`, `collectLaneSignInRefusal`,
-// `decideCollectLanePost` and `decideCollectLaneSettingWrite`, and `scopeSweepDecide.ts`): each act is lifted out of its route in
+// `decideCollectLanePost`, `collectLaneSettingDecide.ts`'s `decideCollectLaneSettingWrite`, and `scopeSweepDecide.ts`): each act is lifted out of its route in
 // `routes.ts`, store write, feed row, proof and log lines as they were (title, body and degraded text unchanged), so the door and
 // Apply write with one sequence. This file decides nothing a decider can: a route sends an act's answer as a reply, a writer
 // maps it to a `WriteResult`.
@@ -24,11 +24,12 @@ import type { CollectLaneRouteRefusal } from '../../../shared/refusal.js';
 import { scopeSweepViewOf, type ScopeSweepView } from '../../../shared/scope-sweep.js';
 import { CCD_ARGV, ccdCan } from '../ccdargv.js';
 import {
-  COLLECT_LANE_ENTRY, COLLECT_SETTING_FEED_TITLE, collectLaneSettingChange, collectLaneSignInRefusal, collectLaneWriteProved,
-  decideCollectLaneBody, decideCollectLanePost, decideCollectLaneSettingWrite,
+  COLLECT_SETTING_FEED_TITLE, collectLaneSettingChange, collectLaneSignInRefusal, collectLaneWriteProved,
+  decideCollectLaneBody, decideCollectLanePost,
   type CollectCurrentNode, type CollectEpochPair, type CollectLaneCaps, type CollectLaneCounts, type CollectLaneJournalRead,
   type CollectLaneRowRead, type CollectLaneSwitches, type CollectLaneWriteRequest, type CollectPostDecision,
 } from '../collectLane.js';
+import { COLLECT_LANE_ENTRY, decideCollectLaneSettingWrite } from '../collectLaneSettingDecide.js';
 import { clearCollectNewClassBoxLatch } from '../collectNewClassStopLane.js';
 import type { CollectLaneDeps } from '../deps.js';
 import type { FleetIdentityCell } from '../fleetidentity.js';
@@ -38,7 +39,9 @@ import { notRanSentence } from '../unmeasured.js';
 import { collectControlNow, collectLaneCaps, collectSwitches } from './collectTempRoot.js';
 import { confirmRequiredDetail } from './coordSettingWriteDecide.js';
 import { refusedOf, safeCheck, safeWrite, valueOf, type ActRefusal, type CoordSettingActDeps } from './coordSettingActs.js';
-import { SCOPE_SWEEP_ENTRY, decideScopeSweep, decideScopeSweepWrite, scopeSweepFeedLine } from './scopeSweepDecide.js';
+import {
+  SCOPE_SWEEP_ENTRY, decideScopeSweep, decideScopeSweepWrite, scopeSweepFeedLine, type ScopeSweepWriteDecision,
+} from './scopeSweepDecide.js';
 import type { CoordStore } from './store.js';
 
 // ── the collect lane ───────────────────────────────────────────────────────────────────────────────────────────────
@@ -151,20 +154,30 @@ export function applyCollectLane(deps: CollectLaneActDeps, request: CollectLaneW
   return { kind: 'written', row: proofRow, journal: proofJournal };
 }
 
-/** What a writer's check and write both ask for one choice: the door's own refusals over the facts measured (sign-in, then the
- *  listing, the control state and the marker, then the confirm), or the request to write. A `confirm-required` is the writer's
- *  own: it never supplies a key, so a Live is always refused at the confirm, naming the card. */
-async function collectVerdict(deps: CollectLaneActDeps, choice: CollectLaneChoice):
-Promise<{ readonly refusal: { readonly word: string; readonly detail: string } } | { readonly write: CollectLaneWriteRequest }> {
-  const unsigned = collectLaneSignInRefusal(choice, deps.signedIn());
-  if (unsigned !== null) return { refusal: { word: unsigned, detail: unsigned } };
-  const d = collectPostOf(deps, await measureCollectFacts(deps), { choice });
+type CollectVerdict = { readonly refusal: { readonly word: string; readonly detail: string } } | { readonly write: CollectLaneWriteRequest };
+
+/** The door's own refusals over facts ONE listing measured (the control state and the marker, then the confirm), or the request
+ *  to write: synchronous, so the caller that decided on the same facts' row can write with no `await` between. A
+ *  `confirm-required` is the writer's own: it never supplies a key, so a Live is always refused at the confirm, naming the card. */
+function collectVerdictOver(deps: CollectLaneActDeps, facts: CollectFacts, choice: CollectLaneChoice): CollectVerdict {
+  const d = collectPostOf(deps, facts, { choice });
   switch (d.kind) {
     case 'unmeasurable': return { refusal: { word: 'state-unmeasurable', detail: d.detail } };
     case 'marker': return { refusal: { word: 'marker-still-controls', detail: 'marker-still-controls' } };
     case 'confirm': return { refusal: { word: 'confirm-required', detail: confirmRequiredDetail(COLLECT_LANE_ENTRY) } };
     case 'write': return { write: d.request };
   }
+}
+
+/** The writer's sentence for the door's `sign-in-unarmed` (the door's own reply carries the bare word): said once, by the check
+ *  and the write alike, in the delegation adopt writer's style. */
+const COLLECT_SIGN_IN_DETAIL = 'turning the temp root collector live needs a signed-in operator; arm sign-in first';
+
+/** The check's verdict for one choice: sign-in first (before any I/O, as the door asks it), then the facts of one listing. */
+async function collectVerdict(deps: CollectLaneActDeps, choice: CollectLaneChoice): Promise<CollectVerdict> {
+  const unsigned = collectLaneSignInRefusal(choice, deps.signedIn());
+  if (unsigned !== null) return { refusal: { word: unsigned, detail: COLLECT_SIGN_IN_DETAIL } };
+  return collectVerdictOver(deps, await measureCollectFacts(deps), choice);
 }
 
 /** The collect lane writer. */
@@ -178,9 +191,15 @@ function collectLaneWriter(deps: CollectLaneActDeps): SettingWriter {
     }),
     stepUp: () => false,
     write: (c, actor) => safeWrite(async () => {
-      const d = decideCollectLaneSettingWrite(c.from, valueOf(c.to), deps.coord.collectLaneRow());
+      // One listing (the write's only `await`) and, after it, ONE read of the row: the moved, unchanged and unmeasured verdict, the
+      // door's own verdict and the store write all stand on the facts it measured, with no `await` between them, so a row that
+      // changed during the listing is `moved`, never written over.
+      const facts = await measureCollectFacts(deps);
+      const d = decideCollectLaneSettingWrite(c.from, valueOf(c.to), facts.read.row);
       if (d.kind !== 'write') return d;
-      const v = await collectVerdict(deps, d.choice);
+      const unsigned = collectLaneSignInRefusal(d.choice, deps.signedIn());
+      if (unsigned !== null) return { kind: 'refused', word: unsigned, detail: COLLECT_SIGN_IN_DETAIL };
+      const v = collectVerdictOver(deps, facts, d.choice);
       if ('refusal' in v) return { kind: 'refused', ...v.refusal };
       const r = applyCollectLane(deps, v.write, actor.subject);
       if (r.kind === 'refused') {
@@ -209,12 +228,26 @@ export type ScopeSweepApply =
   | ActRefusal
   | { readonly kind: 'applied'; readonly before: ScopeSweepView; readonly after: ScopeSweepView };
 
+/** What the writer's guard found on the view the verb was about to be run over: `unmeasured`, `moved`, `unchanged` or a refusal. */
+export type ScopeSweepStop = Exclude<ScopeSweepWriteDecision, { readonly kind: 'write' }>;
+
+/** The writer's guard, asked on the act's own `before` view immediately before the verb runs, with no `await` between: a stop, or
+ *  `null` to run it. The act lists once for it; a change between two listings is never one the guard decided on. */
+export type ScopeSweepGuard = (before: ScopeSweepView) => ScopeSweepStop | null;
+
+export type ScopeSweepApplyGuarded = ScopeSweepApply | { readonly kind: 'stopped'; readonly stop: ScopeSweepStop };
+
 /** `POST /api/coord/scope-sweep`'s act: the skew gate (`unsupported` for a box whose `ccd caps` lacks the verb), the view before,
  *  `ccd scope-sweep-busy --state on|off` through the agent's whitelist (a verb that never ran answers its own reason, one that
- *  failed its stderr: D-6840, the not-ran arm FIRST), the view read after it, and a record-only feed row on a change. */
-export async function applyScopeSweep(deps: ScopeSweepActDeps, on: boolean, actor: string): Promise<ScopeSweepApply> {
+ *  failed its stderr: D-6840, the not-ran arm FIRST), the view read after it, and a record-only feed row on a change. The settings
+ *  writer passes a `guard` (its moved check), asked on that `before` view right before the verb. */
+export function applyScopeSweep(deps: ScopeSweepActDeps, on: boolean, actor: string): Promise<ScopeSweepApply>;
+export function applyScopeSweep(deps: ScopeSweepActDeps, on: boolean, actor: string, guard: ScopeSweepGuard): Promise<ScopeSweepApplyGuarded>;
+export async function applyScopeSweep(deps: ScopeSweepActDeps, on: boolean, actor: string, guard?: ScopeSweepGuard): Promise<ScopeSweepApplyGuarded> {
   if (!ccdCan(deps.fleetState(), 'scopeSweepBusy')) return { kind: 'refused', word: 'unsupported' };
   const before = await scopeSweepNow(deps);
+  const stop = guard === undefined ? null : guard(before);
+  if (stop !== null) return { kind: 'stopped', stop };
   const res = await deps.runCcd(CCD_ARGV.scopeSweepBusy(on ? 'on' : 'off'));
   if (res.ran === false) return { kind: 'refused', word: 'fleetFailed', detail: notRanSentence('ccd scope-sweep-busy', res) };
   if (!res.ok) return { kind: 'refused', word: 'fleetFailed', stderr: res.stderr };
@@ -237,12 +270,17 @@ function scopeSweepWriter(deps: ScopeSweepActDeps): SettingWriter {
     }),
     stepUp: () => false,
     write: (c, actor) => safeWrite(async () => {
-      const busy: MarkerState = (await scopeSweepNow(deps)).busy;
-      const d = decideScopeSweepWrite(c.from, valueOf(c.to), busy);
-      if (d.kind !== 'write') return d;
-      const r = await applyScopeSweep(deps, d.on, actor.subject);
+      const to = valueOf(c.to);
+      // The body's shape is refused before any I/O; the act lists once and asks the guard on that listing, right before the verb.
+      const body = decideScopeSweep({ on: to });
+      if (!body.ok) return { kind: 'refused', word: body.word, detail: body.detail };
+      const r = await applyScopeSweep(deps, body.on, actor.subject, (before) => {
+        const d = decideScopeSweepWrite(c.from, to, before.busy);
+        return d.kind === 'write' ? null : d;
+      });
+      if (r.kind === 'stopped') return r.stop;
       if (r.kind === 'refused') return refusedOf(r);
-      const requested: MarkerState = d.on ? 'set' : 'clear';
+      const requested: MarkerState = body.on ? 'set' : 'clear';
       return r.after.busy === requested ? { kind: 'applied' }
         : { kind: 'unmeasured', why: `the busy arm reads ${r.after.busy} after the verb ran, not ${requested}` };
     }),

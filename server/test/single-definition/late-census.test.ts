@@ -1153,7 +1153,7 @@ describe('one reader of "null means the entry\'s default" (review 5989 F5, call 
     // Settings S3 (part 2b): the launch-profile, workspace and pane-scope doors' deciders and acts, and the collect lane's decider.
     'server/src/coord/plainAutoMemoryDecide.ts', 'server/src/coord/coordinatorAdvisorDecide.ts', 'server/src/coord/launchSettingActs.ts',
     'server/src/coord/scopeSweepDecide.ts', 'server/src/coord/workspaceSettingActs.ts',
-    'server/src/coord/paneScopeStopDecide.ts', 'server/src/coord/paneScopeStopAct.ts', 'server/src/collectLane.ts',
+    'server/src/coord/paneScopeStopDecide.ts', 'server/src/coord/paneScopeStopAct.ts', 'server/src/collectLaneSettingDecide.ts',
     // Settings S3 (part 2c): renewal mode, the backstop and the update intent's deciders and acts.
     'server/src/continuity/renewalModeDecide.ts', 'server/src/continuity/renewalBackstopDecide.ts',
     'server/src/continuity/renewalSettings.ts', 'server/src/update/intentBody.ts', 'server/src/update/updateIntentSetting.ts',
@@ -1253,7 +1253,7 @@ describe('one reader of "null means the entry\'s default" (review 5989 F5, call 
       ['server/src/coord/coordSettingWriteDecide.ts', 'decideStallLevelWrite'],
       ['server/src/coord/plainAutoMemoryDecide.ts', 'decidePlainAutoMemoryWrite'], ['server/src/coord/coordinatorAdvisorDecide.ts', 'decideFieldWrite'],
       ['server/src/coord/scopeSweepDecide.ts', 'decideScopeSweepWrite'], ['server/src/coord/paneScopeStopDecide.ts', 'decidePaneScopeStopWrite'],
-      ['server/src/collectLane.ts', 'decideCollectLaneSettingWrite'],
+      ['server/src/collectLaneSettingDecide.ts', 'decideCollectLaneSettingWrite'],
       ['server/src/continuity/renewalModeDecide.ts', 'decideRenewalModeWrite'], ['server/src/continuity/renewalBackstopDecide.ts', 'decideBackstopWrite'],
       ['server/src/update/updateIntentSetting.ts', 'updateIntentWriters'],
     ];

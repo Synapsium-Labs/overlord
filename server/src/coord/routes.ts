@@ -198,7 +198,7 @@ import {
 import { decideDispatchAbandon } from './dispatchAbandonDecide.js';
 import { decideRunClose } from './runCloseDecide.js';
 import { decideDelegationAdopt } from './delegationAdoptDecide.js';
-import type { SettingWriter } from '../settings/ports.js';
+import { registerSettingWriters, type SettingWriter } from '../settings/ports.js';
 import { plainAutoMemoryOf } from '../continuity/profileFor.js';
 import { launchDigestOf } from '../continuity/launchProfile.js';
 import { coordinatorAdvisorOf } from '../continuity/advisorPolicy.js';
@@ -2792,7 +2792,7 @@ export function registerCoordRoutes(
     ...settingActDeps(coord), io: deps.io, lane, link: deps.fleetIdentity ?? NO_FLEET_IDENTITY, counts: () => watcher?.currentCollectCounts() ?? null,
   });
   /** The actor a door's feed row names: the signed-in device when sign-in is armed, else `flag-off`. */
-  const actorOf = (req: FastifyRequest): string => (deps.cfg.authEnabled ? deviceActor(sessionAuth(req).device) : 'flag-off');
+  const doorActorOf = (req: FastifyRequest): string => (deps.cfg.authEnabled ? deviceActor(sessionAuth(req).device) : 'flag-off');
   /** An act's refusal, sent as the door has always sent it: its word, and its detail or its stderr where it has one. */
   const sendActRefusal = (reply: FastifyReply, r: ActRefusal): FastifyReply =>
     refuseRoute(reply, r.word, r.detail !== undefined ? { detail: r.detail } : r.stderr !== undefined ? { stderr: r.stderr } : {});
@@ -3030,7 +3030,7 @@ export function registerCoordRoutes(
     if (!decided.ok) return reply.code(400).send({ ok: false, error: 'bad-request', detail: decided.detail });
     // Settings S3 (Task 2): the listing, the measured write with its confirm and the feed row are
     // `coordSettingActs.ts#applyStallSettings`, shared with the settings writer. This route sends its answer.
-    const r = await applyStallSettings(settingActDeps(coord), decided, actorOf(req));
+    const r = await applyStallSettings(settingActDeps(coord), decided, doorActorOf(req));
     if (r.kind === 'confirm') return reply.code(409).send(r.refusal);
     return reply.code(200).send({ ok: true, ...stallWatchView(coord, r.names, Date.now(), watcher?.stallFallback() ?? null) });
   });
@@ -3140,7 +3140,7 @@ export function registerCoordRoutes(
     if (decided.kind === 'unmeasurable') return collectRefuse(reply, 'state-unmeasurable', decided.detail);
     if (decided.kind === 'marker') return collectRefuse(reply, 'marker-still-controls');
     if (decided.kind === 'confirm') return reply.code(409).send(decided.body);
-    const r = applyCollectLane(act, decided.request, actorOf(req));
+    const r = applyCollectLane(act, decided.request, doorActorOf(req));
     if (r.kind === 'refused') return collectRefuse(reply, r.error, r.detail);
     return reply.code(200).send({ ok: true, ...collectLaneView({
       row: r.row, journal: r.journal, switches: facts.switches, epoch: facts.epoch, node: facts.node, caps: facts.caps,
@@ -3165,7 +3165,7 @@ export function registerCoordRoutes(
     // (L4), shared with the settings writer.
     const d = decideDispatchAbandon(req.body);
     if (!d.ok) return refuseRoute(reply, d.word, { detail: d.detail });
-    const r = applyDispatchAbandon(settingActDeps(coord), d.next, actorOf(req));
+    const r = applyDispatchAbandon(settingActDeps(coord), d.next, doorActorOf(req));
     if (r.kind === 'refused') return sendActRefusal(reply, r);
     return reply.code(200).send({ ok: true, ...r.after });
   });
@@ -3244,7 +3244,7 @@ export function registerCoordRoutes(
     // with the settings writers: the unreadable row, o12's refusal of `on` while the lanes are held, the write and the feed row.
     const d = decideRunClose(req.body);
     if (!d.ok) return refuseRoute(reply, d.word, { detail: d.detail });
-    const r = await applyRunClose(settingActDeps(coord), d, actorOf(req));
+    const r = await applyRunClose(settingActDeps(coord), d, doorActorOf(req));
     if (r.kind === 'refused') return sendActRefusal(reply, r);
     return reply.code(200).send({ ok: true, ...(await runCloseNow(coord)).view });
   });
@@ -3264,7 +3264,7 @@ export function registerCoordRoutes(
   app.post('/api/coord/scope-sweep', async (req, reply) => {
     const d = decideScopeSweep(req.body);
     if (!d.ok) return refuseRoute(reply, d.word, { detail: d.detail });
-    const r = await applyScopeSweep(delegationActDeps, d.on, actorOf(req));
+    const r = await applyScopeSweep(delegationActDeps, d.on, doorActorOf(req));
     if (r.kind === 'refused') return sendActRefusal(reply, r);
     return reply.code(200).send({ ok: true, ...r.after });
   });
@@ -3291,7 +3291,7 @@ export function registerCoordRoutes(
   app.post('/api/coord/delegation-adopt', async (req, reply) => {
     const d = decideDelegationAdopt(req.body);
     if (!d.ok) return refuseRoute(reply, d.word, { detail: d.detail });
-    const r = await applyDelegationAdopt(delegationActDeps, d.request, signedInOf(req), actorOf(req));
+    const r = await applyDelegationAdopt(delegationActDeps, d.request, signedInOf(req), doorActorOf(req));
     if (r.kind === 'refused') return sendActRefusal(reply, r);
     return reply.code(200).send({ ok: true, ...r.after });
   });
@@ -3335,7 +3335,7 @@ export function registerCoordRoutes(
     // (L4), shared with the settings writer.
     const d = decidePlainAutoMemory(req.body);
     if (!d.ok) return refuseRoute(reply, d.word, { detail: d.detail });
-    applyPlainAutoMemory(settingActDeps(deps.coord), d.next, actorOf(req));
+    applyPlainAutoMemory(settingActDeps(deps.coord), d.next, doorActorOf(req));
     return reply.code(200).send({ ok: true, ...plainMemoryView(deps.coord) });
   });
 
@@ -3357,7 +3357,7 @@ export function registerCoordRoutes(
     // `launchSettingActs.ts#applyCoordinatorAdvisor` (L4), shared with the settings writers.
     const d = decideCoordinatorAdvisor(req.body);
     if (!d.ok) return refuseRoute(reply, d.word, { detail: d.detail });
-    applyCoordinatorAdvisor(settingActDeps(deps.coord), d.next, actorOf(req));
+    applyCoordinatorAdvisor(settingActDeps(deps.coord), d.next, doorActorOf(req));
     return reply.code(200).send({ ok: true, ...advisorView(deps.coord) });
   });
 
@@ -5250,7 +5250,7 @@ export function registerCoordRoutes(
       coordSettingWriters(act), launchSettingWriters(act),
       workspaceSettingWriters({ scope: delegationActDeps, ...(deps.collectLane === undefined ? {} : { collect: collectActDeps(deps.coord, deps.collectLane) }) }),
       paneScopeStopWriters(delegationActDeps),
-    ]) for (const [path, writer] of group) settingWriters.set(path, writer);
+    ]) registerSettingWriters(settingWriters, group);
   }
   return { withAbandon, withSweepAbandon, serial: (fn) => coordMutex.run(fn), itemBound, settingWriters };
 }

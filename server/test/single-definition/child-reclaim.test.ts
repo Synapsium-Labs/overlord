@@ -260,14 +260,21 @@ describe('child reclamation wave 10: the collector switch has one writer, one jo
     expect(SERVER.map(rel)).toContain(STORE);
   });
 
-  it('setCollectLane is defined in store.ts and called only in the route’s POST and collectRetireLatch', () => {
+  // Settings S3 (Task 2) lifted the door's store write out of routes.ts into `applyCollectLane` (the one act the route's POST and
+  // the settings writer share), so the door-side caller is that function, and the route's POST calls the act, never the store.
+  it('setCollectLane is defined in store.ts and called only in applyCollectLane (the door’s act) and collectRetireLatch', () => {
+    const ACTS = 'server/src/coord/workspaceSettingActs.ts';
     expect(sitesOf(/\bsetCollectLane\s*\(/g), 'a second caller, or a second definition')
-      .toEqual([`${EXECUTOR}:1`, `${ROUTES}:1`, `${STORE}:1`]);
+      .toEqual([`${EXECUTOR}:1`, `${STORE}:1`, `${ACTS}:1`]);
     expect(code(STORE), 'the store’s one spelling is not the single-line method head')
       .toMatch(/^[ \t]*setCollectLane\s*\([^)]*\)\s*:\s*CollectLaneWrite\s*\{[ \t]*$/m);
+    const act = bodyAfter(code(ACTS), /^export function applyCollectLane\(/m);
+    expect(act, 'the act is gone — this scan is over nothing').not.toBe('');
+    expect(count(act, /\bsetCollectLane\s*\(/g), 'the acts file’s call is not in applyCollectLane').toBe(1);
     const post = postSlice(code(ROUTES));
     expect(post, 'the POST registration is gone — this scan is over nothing').toContain("app.post('/api/coord/collect-lane'");
-    expect(count(post, /\bsetCollectLane\s*\(/g), 'the routes.ts call is not in the POST handler').toBe(1);
+    expect(count(post, /\bapplyCollectLane\s*\(/g), 'the POST handler does not write through the act').toBe(1);
+    expect(count(post, /\bsetCollectLane\s*\(/g), 'the routes.ts POST calls the store itself').toBe(0);
     expect(count(bodyAfter(code(EXECUTOR), /^export function collectRetireLatch\(/m), /\bsetCollectLane\s*\(/g),
       'the executor file’s call is not in the latch helper').toBe(1);
   });

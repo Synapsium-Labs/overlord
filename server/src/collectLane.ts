@@ -1,8 +1,9 @@
 // The temp-root collector's server lane: its PURE half (child reclamation spec 2026-09-22 §5.10; attention, §5.9).
 //
-// L1. This file imports `shared/api.js` and `./childReclaimSweep.js` only (L1 to L1, one way: `childReclaimSweep.ts`
-// never imports this file), ONE import statement each, and every later block merges its names into those two.
-// The readers need the first alone. It reaches no file, process, timer or clock: every instant and interval
+// L1. This file imports L0 `shared/*.js` files (`api`, `switches`, `ccd-refusal`, `workspaceTransitions`) and L1 files
+// (`./childReclaimSweep.js`, `./journalKernel.js`, `./heldByRead.js`), one way: none of them imports this file, and neither
+// does an L0 file. `collectLaneSettingDecide.ts` (the settings writer's decider) imports this file, never the reverse.
+// The readers need `shared/api.js` alone. It reaches no file, process, timer or clock: every instant and interval
 // a rule here decides with is an argument. The executor (`coord/collectTempRoot.ts`, L3) runs ccd and hands its answers
 // here, and the watcher (`watch.ts`, L4) wires the pass and decides nothing.
 //
@@ -22,8 +23,6 @@ import {
   type ChildReclaimCollectInput, type ChildReclaimLaneNow, type ChildReclaimTierState,
 } from './childReclaimSweep.js';
 import { COLLECT_LANE_LIVE_MARKER } from '../../shared/switches.js';
-import { SETTINGS_CATALOGUE, type SettingEntry } from '../../shared/settingsCatalogue.js';
-import { documentValue } from '../../shared/settingsDoc.js';
 import { CCD_LOCK_UNOPENABLE, readCcdRefusal, withoutCcdRefusal } from '../../shared/ccd-refusal.js';
 import { isWorkspaceRefusal, type WorkspaceRefusal } from '../../shared/workspaceTransitions.js';
 import { splitJournalRecords } from './journalKernel.js';
@@ -2473,12 +2472,12 @@ const COLLECT_LANE_REQUEST_KEYS = ['choice', 'confirm'] as const satisfies reado
 /** A confirm key as `collectConfirmKey` writes it. A `confirm` of any other shape is refused before anything is read. */
 const COLLECT_CONFIRM_KEY_RE = /^[0-9a-f]{8}$/;
 /** How many code points a sentence quotes of an unknown body key or a stored choice token, and of a node id. */
-const COLLECT_LANE_WORD_MAX = 32;
+export const COLLECT_LANE_WORD_MAX = 32;
 const COLLECT_LANE_NODE_MAX = 64;
 
 /** `text` as one plain bounded line: `childReclaimDetailText` turns every control, format and separator character into
  *  a space and trims the ends, then at most `max` code points are kept, an ellipsis marking a cut. */
-function collectBoundedWords(text: string, max: number): string {
+export function collectBoundedWords(text: string, max: number): string {
   const cps = [...childReclaimDetailText(text)];
   return cps.length <= max ? cps.join('') : `${cps.slice(0, max).join('')}…`;
 }
@@ -2520,35 +2519,6 @@ export function decideCollectLaneBody(body: unknown): CollectLaneBody {
  *  before any I/O. The route and the settings writer's check (settings S3) both ask it; each supplies its own "signed in". */
 export function collectLaneSignInRefusal(choice: CollectLaneChoice, signedIn: boolean): 'sign-in-unarmed' | null {
   return choice === 'live' && !signedIn ? 'sign-in-unarmed' : null;
-}
-
-/** The catalogue entry the settings writer writes (settings plan 2026-12-13, wave S3): found by its switch row. */
-export const COLLECT_LANE_ENTRY: SettingEntry = SETTINGS_CATALOGUE.find((e) => e.switch === 'collect-lane-choice')!;
-
-/** What the settings writer does with one change (plan section 3, the writer contract): the door's body refusal, unchanged
- *  (`decideCollectLaneBody` over `{choice}`: the writer never supplies a confirm key); a row that is absent, cannot be read or is
- *  malformed `unmeasured`, as the door answers `state-unmeasurable` for it; a stored choice that is not the change's `from`
- *  (`null`, the document's default, read by `documentValue`) `moved`; the stored choice again `unchanged`; else the write. The
- *  door's sign-in, listing, marker and confirm refusals are asked over the facts the act measures
- *  (`decideCollectLaneBody`, `collectLaneSignInRefusal` and `decideCollectLanePost`). */
-export type CollectLaneSettingWriteDecision =
-  | { readonly kind: 'refused'; readonly word: 'bad-request'; readonly detail: string }
-  | { readonly kind: 'unmeasured'; readonly why: string }
-  | { readonly kind: 'moved'; readonly detail: string }
-  | { readonly kind: 'unchanged' }
-  | { readonly kind: 'write'; readonly choice: CollectLaneChoice };
-
-export function decideCollectLaneSettingWrite(from: unknown, to: unknown, live: CollectLaneRowRead): CollectLaneSettingWriteDecision {
-  const b = decideCollectLaneBody({ choice: to });
-  if (!b.ok) return { kind: 'refused', word: 'bad-request', detail: b.detail };
-  const m = measureCollectLaneRow(live);
-  if (m.kind !== 'seed' && m.kind !== 'row') {
-    return { kind: 'unmeasured', why: m.kind === 'malformed' ? `the collector's settings row holds a value this build cannot read (${m.field})`
-      : m.kind === 'unreadable' ? "the collector's settings row cannot be read" : "the collector's settings row is missing" };
-  }
-  const was = documentValue(COLLECT_LANE_ENTRY, from);
-  if (was !== m.row.choice) return { kind: 'moved', detail: `the setting is ${collectBoundedWords(m.row.choice, COLLECT_LANE_WORD_MAX)} now` };
-  return b.request.choice === m.row.choice ? { kind: 'unchanged' } : { kind: 'write', choice: b.request.choice };
 }
 
 /** Every fact a Live confirm stands on (path-identity spec §5.6): the server process (`boot`, a nonce minted once per

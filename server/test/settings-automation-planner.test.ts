@@ -165,7 +165,7 @@ describe('collect lane, off to live', () => {
     const { status, body } = await plan(t, { [COLLECT]: 'live' });
     expect(status).toBe(200);
     expect(body.plan.lines).toHaveLength(1);
-    expect(lineOf(body.plan, COLLECT)).toMatchObject({ verdict: 'refused', why: 'sign-in-unarmed: sign-in-unarmed' });
+    expect(lineOf(body.plan, COLLECT)).toMatchObject({ verdict: 'refused', why: 'sign-in-unarmed: turning the temp root collector live needs a signed-in operator; arm sign-in first' });
     // Check changes nothing, and Apply refuses auth-off dark whatever the plan says.
     const applied = await apply(t, { [COLLECT]: 'live' });
     expect([applied.status, applied.body.error]).toEqual([501, 'auth-off']);
