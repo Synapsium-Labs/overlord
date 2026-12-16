@@ -5,7 +5,7 @@ import { BUILD_CAPTURE_FAIL_CEILING, BUILD_CAPTURE_RETRY_MS } from '../../shared
 import { trustedBuildsNewestFirst } from '../../shared/deliveryLane.js';
 import { FLEET_ROLES } from '../../shared/fleetRoles.js';
 import {
-  isCurrentOwnLists, nextOwnListsJob, ownListsToStore, ownListsViewsOf, OWN_LISTS_LANE_ROLE,
+  isCurrentOwnLists, nextOwnListsJob, ownListsGivenUp, ownListsToStore, ownListsTryIsFault, ownListsViewsOf, OWN_LISTS_LANE_ROLE,
   type OwnListsCurrent, type OwnListsRow,
 } from '../../shared/ownListsLane.js';
 import { OWN_LISTS_ROLES, type OwnListsCaptureResult } from '../../shared/ownListsResult.js';
@@ -91,6 +91,22 @@ describe('nextOwnListsJob', () => {
       const two = (waited: number): OwnListsRow[] => [attemptOnly('2.1.320', { faults: 2, faultVersion: V1, lastAttemptAt: AT - waited })];
       expect(nextOwnListsJob(both, two(H), AT, CURRENT, BOTH)).toBeNull();
       expect(nextOwnListsJob(both, two(2 * H), AT, CURRENT, BOTH)?.build).toBe('2.1.320');
+    });
+    it('ownListsGivenUp: the counted faults under the current version have reached the ceiling, and nothing else', () => {
+      const at = (faults: number, faultVersion: string | null): OwnListsRow => attemptOnly('2.1.320', { faults, faultVersion });
+      expect(ownListsGivenUp(undefined, V1)).toBe(false);
+      expect(ownListsGivenUp(at(BUILD_CAPTURE_FAIL_CEILING - 1, V1), V1)).toBe(false);
+      expect(ownListsGivenUp(at(BUILD_CAPTURE_FAIL_CEILING, V1), V1)).toBe(true);
+      expect(ownListsGivenUp(at(BUILD_CAPTURE_FAIL_CEILING + 1, V1), V1)).toBe(true);
+      expect(ownListsGivenUp(at(BUILD_CAPTURE_FAIL_CEILING, V2), V1)).toBe(false);
+      expect(ownListsGivenUp(at(BUILD_CAPTURE_FAIL_CEILING, null), V1)).toBe(false);
+    });
+    it('ownListsTryIsFault: only a try the box ended with no result is a box fault', () => {
+      expect(ownListsTryIsFault({ kind: 'unavailable', why: 'unanswered' })).toBe(true);
+      expect(ownListsTryIsFault({ kind: 'answered' })).toBe(false);
+      expect(ownListsTryIsFault({ kind: 'unavailable', why: 'busy' })).toBe(false);
+      expect(ownListsTryIsFault({ kind: 'unavailable', why: 'recipe-not-run' })).toBe(false);
+      expect(ownListsTryIsFault({ kind: 'unavailable' })).toBe(false);
     });
     it('a refused row with a stored result holds no faults and is due at one hour (F11)', () => {
       const unclean = row('2.1.320', { word: 'unclean', skills: null, agents: null, builtInTypes: null, faults: 0, faultVersion: V1, lastAttemptAt: AT - H });

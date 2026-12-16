@@ -299,6 +299,29 @@ describe('the retry bound of a box fault (review 6098 F1)', () => {
     expect(sent, 'a new recipe version sends it again').toHaveLength(4);
     expect(rowOf(s)).toMatchObject({ faults: 1, faultVersion: OTHER_VERSION });
   });
+  it('release skew is no box fault: three answers of another version or digest do not give the build up', async () => {
+    const answers: Array<(job: BuildCaptureJob) => BuildCaptureAnswer> = [
+      ownResult({ version: OTHER_VERSION }), ownResult({ digest: OTHER_DIGEST }), ownResult({ version: OTHER_VERSION }),
+    ];
+    let n = 0;
+    const t = fake((job) => (job.recipe === 'own-lists' ? answers[Math.min(n++, answers.length - 1)]!(job) : { kind: 'unavailable', why: 'unanswered' }));
+    const s = await setup(t);
+    for (let i = 0; i < 3; i++) { s.tick(BUILD_CAPTURE_RETRY_MS); await s.pass(); }
+    expect(ownJobs(t)).toHaveLength(3);
+    expect(rowOf(s)).toMatchObject({ attempts: 3, word: null, faults: 0, faultVersion: null });
+    s.tick(BUILD_CAPTURE_RETRY_MS);
+    await s.pass();
+    expect(ownJobs(t), 'asked again after the spacing').toHaveLength(4);
+    expect(ceilingLines()).toEqual([]);
+  });
+  it('an answer that is not an own-lists result is no box fault either', async () => {
+    const t = fake((job) => (job.recipe === 'own-lists' ? { kind: 'answered', result: { recipe: 'own-lists' } } : { kind: 'unavailable', why: 'unanswered' }));
+    const s = await setup(t);
+    for (let i = 0; i < 4; i++) { s.tick(BUILD_CAPTURE_RETRY_MS); await s.pass(); }
+    expect(ownJobs(t)).toHaveLength(4);
+    expect(rowOf(s)).toMatchObject({ attempts: 4, faults: 0, faultVersion: null });
+    expect(ceilingLines()).toEqual([]);
+  });
   it('a stored refusal is still asked again at the hour however long it has stood (F11)', async () => {
     const t = fake(ownResult({ word: 'unclean' }));
     const s = await setup(t);

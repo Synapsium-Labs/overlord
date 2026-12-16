@@ -59,13 +59,14 @@
 // THE OWN-LISTS CAPTURE (Overlord own lists W2; spec 2026-12-14 section 4.3; `shared/ownListsLane.ts` decides, this file
 // acts). After the trust part and BEFORE delivery and frames (the Overlord waits on it), and only when this pass sent no trust
 // job, `nextOwnListsJob` names at most ONE build for the Overlord's row alone, sent through the same transport. It is bounded
-// to the builds a session runs (ruling K1): the newest trusted build and the trusted builds in the pass's `versions` (the live
-// sessions' builds), never a back-fill of older trusted builds; an empty or unmeasured snapshot leaves the newest alone. The result is
-// read by its one reader (`readOwnListsCaptureResult`) and decided by `ownListsToStore`: stored only with this server's launch
+// to the builds a session runs (ruling K1): the newest trusted build and the trusted builds in the pass's `versions` (the
+// live sessions' builds), never a back-fill of older trusted builds; an empty or unmeasured snapshot leaves the newest
+// alone. The result is read by its one reader (`readOwnListsCaptureResult`) and decided by `ownListsToStore`: stored only with this server's launch
 // digest and this recipe version, a `listed` one with the profile's own names subtracted and any other word with no names, a
 // refusal storing its word; another digest or version stores nothing and says so in one log line. Retried every
-// `BUILD_CAPTURE_RETRY_MS`, and a build the box answers with no result is bounded by the decider's retry bound (three tries,
-// one hour then two apart; one log line at the third, no item, no push). AN OWN-LISTS RESULT NEVER TOUCHES A TRUST, DELIVERY OR FRAMES ROW.
+// `BUILD_CAPTURE_RETRY_MS`, and a build the box answers with no result (and only that: never release skew or an answer that
+// is no own-lists result, `ownListsTryIsFault`) is bounded by the decider's retry bound (three tries, one hour then two
+// apart; one log line at the third, no item, no push). AN OWN-LISTS RESULT NEVER TOUCHES A TRUST, DELIVERY OR FRAMES ROW.
 //
 // `watch.ts` owns one of these and calls `sweep()` from its tick beside the roll, never awaited.
 import {
@@ -83,7 +84,9 @@ import { FRAMES_PARTS, readFramesCaptureResult } from '../../shared/framesResult
 import { framesShapeToStore } from '../../shared/framesStanding.js';
 import { framesScan } from '../../shared/framesScan.mjs';
 import type { FleetRole } from '../../shared/fleetRoles.js';
-import { nextOwnListsJob, OWN_LISTS_LANE_ROLE, ownListsToStore, type OwnListsCurrent } from '../../shared/ownListsLane.js';
+import {
+  nextOwnListsJob, OWN_LISTS_LANE_ROLE, ownListsGivenUp, ownListsToStore, ownListsTryIsFault, type OwnListsCurrent, type OwnListsRow,
+} from '../../shared/ownListsLane.js';
 import { readOwnListsCaptureResult } from '../../shared/ownListsResult.js';
 import { launchDigestOf } from './continuity/launchProfile.js';
 import type { SecretMasker } from './accounts/mask.js';
@@ -232,20 +235,20 @@ export class BuildCaptureLane {
     records: readonly ClaudeBuildRecord[], at: number, versions: readonly (string | null)[],
   ): Promise<boolean> {
     const version = d.ownListsRecipeVersion;
-    if (version === undefined) return false;
-    const current: OwnListsCurrent = { digests: { [OWN_LISTS_LANE_ROLE]: (d.ownListsDigest ?? launchDigestOf)(OWN_LISTS_LANE_ROLE) }, version };
-    const job = nextOwnListsJob(records, coord.claudeBuildOwnListRows(), at, current, versions);
+    if (version === undefined) return false;    const current: OwnListsCurrent = { digests: { [OWN_LISTS_LANE_ROLE]: (d.ownListsDigest ?? launchDigestOf)(OWN_LISTS_LANE_ROLE) }, version };
+    const rows = coord.claudeBuildOwnListRows();
+    const job = nextOwnListsJob(records, rows, at, current, versions);
     if (job === null) return false;
     const { build, role, digest } = job;
+    const rowOf = (all: readonly OwnListsRow[]): OwnListsRow | undefined => all.find((r) => r.build === build && r.digest === digest && r.role === role);
     let answer: BuildCaptureAnswer;
     try { answer = await transport.capture({ build, recipe: 'own-lists', role }); } catch { answer = { kind: 'unavailable', why: 'unanswered' }; }
-    if (!coord.markOwnListsAttempt(build, digest, role, at, answer.kind === 'unavailable' && answer.why !== 'unanswered' ? answer.why : 'sent', version)) return true;
+    if (!coord.markOwnListsAttempt(build, digest, role, at, answer.kind === 'unavailable' && answer.why !== 'unanswered' ? answer.why : 'sent', version, ownListsTryIsFault(answer))) return true;
     if (answer.kind === 'unavailable') {
-      // The retry bound (`shared/ownListsLane.ts#nextOwnListsJob`): the decider then skips this build on every pass, so the one
-      // line is written at the try that reaches the ceiling. No item, no push.
+      // The retry bound (`shared/ownListsLane.ts#ownListsGivenUp`): the decider then skips this build on every pass, so the one
+      // line is written at the try that moves the row to given up. No item, no push.
       if (answer.why === 'unanswered') {
-        const after = coord.claudeBuildOwnListRows().find((r) => r.build === build && r.digest === digest && r.role === role);
-        if (after !== undefined && after.faultVersion === version && after.faults === BUILD_CAPTURE_FAIL_CEILING) {
+        if (!ownListsGivenUp(rowOf(rows), version) && ownListsGivenUp(rowOf(coord.claudeBuildOwnListRows()), version)) {
           console.warn(`ccrc-server: own-lists capture: ${build}: the test box answered ${BUILD_CAPTURE_FAIL_CEILING} tries with no result (the ceiling); not asked again under recipe version ${version}`);
         }
       }

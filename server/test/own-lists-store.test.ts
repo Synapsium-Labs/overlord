@@ -94,34 +94,54 @@ describe('claude_build_own_lists: attempts', () => {
 describe('claude_build_own_lists: the fault count (the retry bound, review 6098 F1)', () => {
   const OTHER = 'fedcba9876543210';
   const faultsOf = (c: CoordStore): unknown => { const r = c.claudeBuildOwnListRows()[0]!; return [r.faults, r.faultVersion]; };
-  it('a sent try under one version counts 1, then 2', () => {
+  it('a sent try that the lane calls a fault, under one version, counts 1, then 2', () => {
     const c = store();
-    c.markOwnListsAttempt('2.1.100', D1, 'overlord', 1000, 'sent', VER);
+    c.markOwnListsAttempt('2.1.100', D1, 'overlord', 1000, 'sent', VER, true);
     expect(faultsOf(c)).toEqual([1, VER]);
-    c.markOwnListsAttempt('2.1.100', D1, 'overlord', 2000, 'sent', VER);
+    c.markOwnListsAttempt('2.1.100', D1, 'overlord', 2000, 'sent', VER, true);
     expect(faultsOf(c)).toEqual([2, VER]);
+  });
+  it('a sent try that is no fault is an attempt and counts none: neither the count nor the version moves', () => {
+    const c = store();
+    c.markOwnListsAttempt('2.1.100', D1, 'overlord', 1000, 'sent', VER, false);
+    const [first] = c.claudeBuildOwnListRows();
+    expect(first).toMatchObject({ attempts: 1, lastAttemptAt: 1000, notSent: null, faults: 0, faultVersion: null });
+    c.markOwnListsAttempt('2.1.100', D1, 'overlord', 2000, 'sent', VER, true);
+    c.markOwnListsAttempt('2.1.100', D1, 'overlord', 3000, 'sent', OTHER, false);
+    expect(faultsOf(c)).toEqual([1, VER]);
+    expect(c.claudeBuildOwnListRows()[0]).toMatchObject({ attempts: 3, lastAttemptAt: 3000 });
   });
   it('a sent try under another version restarts at 1', () => {
     const c = store();
-    c.markOwnListsAttempt('2.1.100', D1, 'overlord', 1000, 'sent', VER);
-    c.markOwnListsAttempt('2.1.100', D1, 'overlord', 2000, 'sent', VER);
-    c.markOwnListsAttempt('2.1.100', D1, 'overlord', 3000, 'sent', OTHER);
+    c.markOwnListsAttempt('2.1.100', D1, 'overlord', 1000, 'sent', VER, true);
+    c.markOwnListsAttempt('2.1.100', D1, 'overlord', 2000, 'sent', VER, true);
+    c.markOwnListsAttempt('2.1.100', D1, 'overlord', 3000, 'sent', OTHER, true);
     expect(faultsOf(c)).toEqual([1, OTHER]);
   });
-  it('a not-sent try changes neither', () => {
+  it('a not-sent try changes neither, whatever fault it is told', () => {
     const c = store();
     const why = Object.keys(DELIVERY_NOT_SENT_MAP)[0] as keyof typeof DELIVERY_NOT_SENT_MAP;
-    c.markOwnListsAttempt('2.1.100', D1, 'overlord', 1000, 'sent', VER);
-    c.markOwnListsAttempt('2.1.100', D1, 'overlord', 2000, why, OTHER);
+    c.markOwnListsAttempt('2.1.100', D1, 'overlord', 1000, 'sent', VER, true);
+    c.markOwnListsAttempt('2.1.100', D1, 'overlord', 2000, why, OTHER, true);
     expect(faultsOf(c)).toEqual([1, VER]);
-    c.markOwnListsAttempt('2.1.101', D1, 'overlord', 2000, why, VER);
+    c.markOwnListsAttempt('2.1.101', D1, 'overlord', 2000, why, VER, true);
     const r = c.claudeBuildOwnListRows().find((x) => x.build === '2.1.101')!;
     expect([r.faults, r.faultVersion]).toEqual([0, null]);
   });
+  it('a faults value that is not a non-negative safe integer reads 0 (whole, like faultVersion)', () => {
+    const c = store();
+    c.markOwnListsAttempt('2.1.100', D1, 'overlord', 1000, 'sent', VER, true);
+    for (const bad of [1.5, 'x']) { // the table's CHECK keeps a negative out, and a REAL or TEXT value is what it lets through
+      setRaw(c, 'faults', bad, '2.1.100');
+      expect(c.claudeBuildOwnListRows()[0]!.faults, String(bad)).toBe(0);
+    }
+    setRaw(c, 'faults', 2, '2.1.100');
+    expect(c.claudeBuildOwnListRows()[0]!.faults).toBe(2);
+  });
   it('a stored result sets faults to 0 and leaves the version', () => {
     const c = store();
-    c.markOwnListsAttempt('2.1.100', D1, 'overlord', 1000, 'sent', VER);
-    c.markOwnListsAttempt('2.1.100', D1, 'overlord', 2000, 'sent', VER);
+    c.markOwnListsAttempt('2.1.100', D1, 'overlord', 1000, 'sent', VER, true);
+    c.markOwnListsAttempt('2.1.100', D1, 'overlord', 2000, 'sent', VER, true);
     c.recordOwnLists(rowFor('2.1.100', D1, { word: 'unclean', skills: null, agents: null, builtInTypes: null }), 3000);
     expect(faultsOf(c)).toEqual([0, VER]);
   });

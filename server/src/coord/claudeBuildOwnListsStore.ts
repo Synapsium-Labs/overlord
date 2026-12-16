@@ -77,7 +77,7 @@ export function claudeBuildOwnListRows(db: DatabaseSync): OwnListsRow[] {
     if (!isClaudeVersion(r.build) || !isOwnListsRole(r.role)) continue;
     out.push({
       build: r.build, digest: r.digest, role: r.role, ...wholeOf(r), attempts: r.attempts, lastAttemptAt: r.lastAttemptAt,
-      faults: r.faults, faultVersion: typeof r.faultVersion === 'string' ? r.faultVersion : null,
+      faults: Number.isSafeInteger(r.faults) && r.faults >= 0 ? r.faults : 0, faultVersion: typeof r.faultVersion === 'string' ? r.faultVersion : null,
       notSent: ownWord(DELIVERY_NOT_SENT_MAP, r.notSent) ? r.notSent as DeliveryNotSent : null,
     });
   }
@@ -85,20 +85,22 @@ export function claudeBuildOwnListRows(db: DatabaseSync): OwnListsRow[] {
 }
 
 /** The lane tried one (build, digest) at `now` under recipe `version`: the retry clock is stamped either way; a job that went out
- *  is one more attempt and clears the why; a try that sent nothing counts none and records why. A SENT try is also a fault
- *  until a result is stored (`recordOwnLists` clears it): `faults` becomes 1 when the stored `faultVersion` is not `version`
- *  (or is null), else `faults + 1`, and `faultVersion` is `version`; a not-sent try changes neither. The decider reads them
- *  as the retry bound (`shared/ownListsLane.ts#nextOwnListsJob`). True when one row changed. */
+ *  is one more attempt and clears the why; a try that sent nothing counts none and records why. A SENT try that the lane says is
+ *  a `fault` (`shared/ownListsLane.ts#ownListsTryIsFault`, decided there, passed in here) is also a fault until a result is
+ *  stored (`recordOwnLists` clears it): `faults` becomes 1 when the stored `faultVersion` is not `version` (or is null), else
+ *  `faults + 1`, and `faultVersion` is `version`; a sent try that is no fault, and a not-sent try, change neither. The decider
+ *  reads them as the retry bound (`shared/ownListsLane.ts#nextOwnListsJob`). True when one row changed. */
 export function markOwnListsAttempt(
-  db: DatabaseSync, build: string, digest: string, role: string, now: number, tried: 'sent' | DeliveryNotSent, version: string,
+  db: DatabaseSync, build: string, digest: string, role: string, now: number, tried: 'sent' | DeliveryNotSent, version: string, fault = false,
 ): boolean {
   const sent = tried === 'sent';
+  const counted = sent && fault;
   return Number(db.prepare(
     `INSERT INTO claude_build_own_lists (build, digest, role, attempts, lastAttemptAt, notSent, faults, faultVersion) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
      ON CONFLICT(build, digest) DO UPDATE SET attempts = attempts + excluded.attempts, lastAttemptAt = excluded.lastAttemptAt, notSent = excluded.notSent,
        faults = CASE WHEN excluded.faults = 0 THEN faults WHEN faultVersion IS excluded.faultVersion THEN faults + 1 ELSE 1 END,
        faultVersion = CASE WHEN excluded.faults = 0 THEN faultVersion ELSE excluded.faultVersion END`,
-  ).run(build, digest, role, sent ? 1 : 0, now, sent ? null : tried, sent ? 1 : 0, sent ? version : null).changes) === 1;
+  ).run(build, digest, role, sent ? 1 : 0, now, sent ? null : tried, counted ? 1 : 0, counted ? version : null).changes) === 1;
 }
 
 /** One result, an upsert: the role, version, word, the three lists (null stored as SQL NULL) and the evidence as JSON replace an

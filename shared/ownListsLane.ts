@@ -39,7 +39,8 @@ export interface OwnListsRow {
   readonly attempts: number;
   readonly lastAttemptAt: number | null;
   readonly notSent: DeliveryNotSent | null;
-  /** Tries sent since the last stored result under recipe version {@link OwnListsRow.faultVersion}: the retry bound's count. */
+  /** Sent tries the box answered with no result ({@link ownListsTryIsFault}) since the last stored result, under recipe version
+   *  {@link OwnListsRow.faultVersion}: the retry bound's count. */
   readonly faults: number;
   readonly faultVersion: string | null;
 }
@@ -55,6 +56,26 @@ export function isCurrentOwnLists(r: Pick<OwnListsRow, 'version' | 'word' | 'ski
   return r.version === version && r.word === 'listed' && r.skills !== null && r.agents !== null && r.at !== null;
 }
 
+/** The faults a row counts under `version`: its `faults` while its `faultVersion` is `version`, else none. */
+function countedFaults(row: OwnListsRow | undefined, version: string): number {
+  return row !== undefined && row.faultVersion === version ? row.faults : 0;
+}
+
+/** THE ONE GIVE-UP RULE (the trust lane's `captureStandingOf` reading of `BUILD_CAPTURE_FAIL_CEILING`): the row's counted faults
+ *  under `version` have reached the ceiling. {@link nextOwnListsJob} skips such a build, and the lane tells once when a try
+ *  moves a row from false to true; neither re-derives it. */
+export function ownListsGivenUp(row: OwnListsRow | undefined, version: string): boolean {
+  return countedFaults(row, version) >= BUILD_CAPTURE_FAIL_CEILING;
+}
+
+/** Whether a sent try's answer is a BOX FAULT, the only thing the retry bound counts: the box ended with no result, the job went
+ *  unanswered, or the transport threw (the lane maps a throw to this same answer). A result that is skipped for another version or
+ *  digest (release skew), one that is not an own-lists result, and one that is stored are no fault. The shape is structural
+ *  because `shared/` cannot import the server's answer type. */
+export function ownListsTryIsFault(answer: { readonly kind: string; readonly why?: string }): boolean {
+  return answer.kind === 'unavailable' && answer.why === 'unanswered';
+}
+
 /** The own-lists job to send next, or null. Bounded to the builds a session runs (ruling K1, no back-fill of older trusted
  *  builds): the candidates are the trusted builds that are the newest trusted build (so a new profile is listed before any
  *  session moves) or one of `sessionBuilds`, the versions the live sessions run (null entries add nothing; a null, empty or
@@ -65,8 +86,9 @@ export function isCurrentOwnLists(r: Pick<OwnListsRow, 'version' | 'word' | 'ski
  *  another role is not this role's row.
  *
  *  THE RETRY BOUND (review 6098 F1; the build-trust lane's own `BUILD_CAPTURE_FAIL_CEILING` and `captureRetryAfterMs`, no
- *  second mechanism): a build the test box keeps answering with no result (a box fault) is sent at most three times, one
- *  hour and then two hours apart, under one recipe version. A row's `faults` count only while its `faultVersion` is the
+ *  second mechanism): a build the test box keeps answering with no result (a box fault, {@link ownListsTryIsFault}: only that
+ *  counts, never release skew or an answer that is not an own-lists result) is sent at most three times, one hour and then
+ *  two hours apart, under one recipe version ({@link ownListsGivenUp}). A row's `faults` count only while its `faultVersion` is the
  *  current recipe version. The count is RESET by a stored result of any word (`recordOwnLists` zeroes it, so a refused
  *  `unclean` row is retried at the hour as ever, F11), by a new recipe version (a new runner release: the stored
  *  `faultVersion` no longer matches) and per digest (a new profile is a new row). */
@@ -81,8 +103,8 @@ export function nextOwnListsJob(
   for (const build of trusted.filter((b, i) => i === 0 || run.has(b))) {
     const row = rows.find((r) => r.build === build && r.digest === digest && r.role === OWN_LISTS_LANE_ROLE);
     if (row !== undefined && isCurrentOwnLists(row, current.version)) continue;
-    const faults = row !== undefined && row.faultVersion === current.version ? row.faults : 0;
-    if (faults >= BUILD_CAPTURE_FAIL_CEILING) continue;
+    if (ownListsGivenUp(row, current.version)) continue;
+    const faults = countedFaults(row, current.version);
     if (row !== undefined && row.lastAttemptAt !== null && at - row.lastAttemptAt < captureRetryAfterMs(faults)) return null;
     return { build, role: OWN_LISTS_LANE_ROLE, digest };
   }
