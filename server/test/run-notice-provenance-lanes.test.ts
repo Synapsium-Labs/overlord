@@ -20,7 +20,7 @@ import type { SessionRecord } from '../src/registry.js';
 import { openCoordDb } from '../src/coord/db.js';
 import { CoordStore } from '../src/coord/store.js';
 import { queueSystemMail, queueStallNotice } from '../src/coord/rundefsTx.js';
-import { STALL_ESCALATE_MS, STALL_QUIET_MS, STALL_RESTARTED_PREFIX, parseStallDetail, stallDetail } from '../src/coord/stall.js';
+import { MAIL_STUCK_MS, STALL_ESCALATE_MS, STALL_QUIET_MS, STALL_RESTARTED_PREFIX, parseStallDetail, stallDetail } from '../src/coord/stall.js';
 import { mergingAtDetail } from '../../shared/landing.js';
 import type { PushPayload } from '../src/push.js';
 import type { FleetSession } from '../../shared/api.js';
@@ -261,11 +261,40 @@ describe('the stall watch: a recipient that changed between the lane\'s read and
       expect(restartedTo(coord, OTHER_WORKER)).toEqual([]);
       expect(restartedTo(coord, COORD)).toEqual([]);
       expect(stallRows(coord, runId)).toEqual([]);
+      // The pass judged the run's old worker: its heartbeat (the stall sweep's board) holds that worker's marker, and the one
+      // expecting insert (rung 1's) is the only one the rewrite has seen.
+      expect(w.workerSeen.of(runId)).toEqual({ lastSeen: RESTART_AT, turn: { state: 'done', startedAt: RESTART_AT - 900_000, endedAt: RESTART_AT - 600_000 } });
+      expect(hook.calls()).toBe(1);
 
       at(RESTART_AT + 2 * 60_000 + STALL_SWEEP_MS);
       await w.sweepStalls([fleetRow(WORKER)], W2, tickOf());
+      // The second sweep ran and judged the run afresh: the run names OTHER_WORKER, which has no marker, so the board holds no
+      // heartbeat for the run any more; it tried no further expecting insert, wrote no stall row and sent no notice at all.
+      expect(w.workerSeen.of(runId)).toBeNull();
+      expect(hook.calls()).toBe(1);
+      expect(stallRows(coord, runId)).toEqual([]);
+      expect(operatorMail(coord)).toEqual([]);
       expect(restartedTo(coord, COORD).filter((m) => m.subject.includes(WORKER))).toEqual([]);
       expect(restartedTo(coord, WORKER)).toEqual([]);
+    });
+
+    it('a refused rung 1 stops only the restarted pair: the mail-stuck arm still applies in the same pass', async () => {
+      const { home, coord, w, hook } = await rig({ rewrite: rebindTo(OTHER_WORKER) });
+      seedRegistry(home, COORD, COORD_UUID);
+      const runId = seedRun(coord);
+      seedCaseD(home);
+      // A mail queued to the worker (a delivery the gate has not landed) has waited MAIL_STUCK_MS past the pane's idle start, so the arm is due beside rung 1.
+      at(INBOUND_AT);
+      const queued = queueSystemMail(coord, { program: 'demo-program', wave: 9, waveOf: 9 }, { fromId: COORD, toId: WORKER, runId, kind: 'answer', subject: 'queued for the worker', body: 'b' });
+      if (!queued.queued) throw new Error('mail not queued');
+      const stuckId = queued.deliveryId;
+      at(RESTART_AT + 60_000 + MAIL_STUCK_MS + 60_000);
+      await w.sweepStalls([fleetRow(WORKER)], W2, tickOf());
+      expect(hook.fired()).toBe(true);
+      expect(restartedTo(coord, WORKER)).toEqual([]);
+      expect(restartedTo(coord, OTHER_WORKER)).toEqual([]);
+      expect(restartedTo(coord, COORD)).toEqual([]);
+      expect(stallRows(coord, runId).map((r) => r.detail)).toEqual([stallDetail('live', 'mail-stuck', 1, stuckId)]);
     });
 
     it('rung 2 to a coordinator replaced after the read: not sent within the pass and nothing latched; while the marker still reads as the candidate the next pass sends once to the new coordinator', async () => {
