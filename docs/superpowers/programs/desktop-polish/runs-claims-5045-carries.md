@@ -1,0 +1,165 @@
+# Runs & claims review 5045 carries (task note)
+
+Desktop polish wave 259, ticket `runs-claims-review-5045-carries`, plan
+`docs/superpowers/plans/2026-12-16-runs-claims-5045-carries.md`. The first review of the programme's Runs & claims tab (review
+5045, wave 235) left five items to the coordinator ("Carried by the coordinator, not this round" in `programme-runs-claims.md`).
+They were measured on main `99c8bd7af3` before any change: one defect (item 3), two costs that reproduce with no wrong word on
+screen (items 1 and 2) and two proof gaps (items 4 and 5).
+
+Every change is in the PWA's Runs & claims tab (`pwa/src/ledgers/`) and its tests. No route, server field, store, polling or paging
+changed: what Show more draws, when a page is read and what a press counts are as on main. The Mail panel is not touched, and
+neither is any file wave 251 holds (the run words, the runs table, the work tree and work map, `programmeWork.css`); the pending
+rule is imported from the run words module, unedited. Every case uses neutral fixtures.
+
+Mutants were applied by hand with the edit tool, run, and reverted (see D-TBD-ts-mutants-by-hand below). Each red below is the
+assertion that failed, as the runner printed it.
+
+## Item 3 (defect): a claim past its lease is broken from the console
+
+- **Measured on main.** The server breaks a live claim whose lease has passed but which no sweep has reached yet (the sweep runs
+  only inside a claim attempt): in a store probe on a fixture database, the break door answered ok and recorded the claim
+  `broken`, ended by the operator. The project read is right: it moves such a claim into the recently lapsed list, and the panel
+  draws it "lapsed" with no Break. The wrong path was the tab's 30 s clock. (a) A lease that ended between ticks left the row drawn
+  "active" with Break for up to 30 s after it passed (lease ended at t+5 s, still active with Break at t+20 s). (b) A Break sheet
+  opened before the lease ended kept Break enabled after the row turned lapsed; pressing it called the door once, the panel said
+  "Claim #87 broken", and the server recorded broken a claim whose lease had already passed.
+- **What changed.** The press decides first (`ClaimsPanel.tsx`): it judges the freshest read of the claim (the latest `claims`
+  prop, through a ref; the sheet's snapshot only if the claim is no longer drawn) against the console's clock with the existing
+  `breakable` decider. Past its lease: no door call, the lapsed sentence (`BREAK_REFUSAL_TEXT.lapsed`), then the re-read. The tab
+  also redraws when the earliest drawn lease ends (`RunsClaimsTab.tsx`, keyed on the new L1 decider `nextLeaseEnd` in
+  `claimsTable.ts`, the smallest lease end among the rows drawn active), so a row turns lapsed with its lease instead of at the next
+  30 s tick. The timer's handle is a local of its effect and is cleared on unmount.
+- **Cases** (`pwa/test/runs-claims-tab.test.tsx`, `pwa/test/claims-table.test.ts`), red on main:
+  - Break pressed after the lease has passed: `expected "vi.fn()" to be called +0 times, but got 1 times` (the door was called).
+  - A claim turns lapsed when its lease ends: `expected 'active' to be 'lapsed'`.
+  - Two claims whose leases end inside one clock window both turn lapsed: `expected 'active' to be 'lapsed'`.
+  - `nextLeaseEnd`: `nextLeaseEnd is not a function`.
+  - A Break pressed after the sheet's snapshot lapsed but a newer read renewed the lease calls the door once (green on main; it pins
+    that the press judges the freshest read, not the snapshot).
+- **Mutants.**
+  - M1a, the press check removed: the lapsed press calls the door, `expected "vi.fn()" to be called +0 times, but got 1 times`.
+  - M1b, the lease timer keyed on the 30 s clock's rows: the second of two claims stays active, `expected 'active' to be 'lapsed'`.
+  - M1c, the press judges the snapshot: the renewed claim is refused, `expected "vi.fn()" to be called 1 times, but got 0 times`.
+  - M1d, rows drawn with the 30 s clock only: two cases red, `expected 'active' to be 'lapsed'`.
+  - M1e, the timer not cleared on unmount: `expected 1 to be +0` (a timer left standing after unmount).
+- **At the tip.** A row turns lapsed within a second of its lease (the cases step 1 s); a press past the lease never reaches the
+  door.
+- **Test note.** The two-claim case steps eleven 1 s `act`s rather than one 11 s advance: React holds a state change made inside one
+  `act` until the act ends, so one long advance fires the second timer before the redraw that arms it. A real clock never does
+  this; the assertions are the plan's.
+- **Residual: the two clocks.** The console decides with its own clock. A press just inside the console's view of the lease can
+  still reach the door after the server's clock has passed it (clock skew plus network time), and the server then breaks it as
+  before. Only the break door can close that window: the store's break could sweep first, or refuse `claim-terminal` with state
+  `lapsed` for a claim past its lease. That changes what the server records, so it is the operator's to rule; it is the server
+  change to make if the operator asks. The code names this residual in a comment beside the press check.
+- **Follow-up.** When a newer read shows the claim released or broken rather than lapsed, the press still says the lapsed sentence
+  (the case is rare; the plan fixed the lapsed sentence). Choosing the sentence by the read's own state is a follow-up.
+
+## Item 1 (cost): the clock while a dispatch is pending
+
+- **Measured on main.** With six live runs and one dispatch pending, every live row drew again every second (6 row draws per 1 s
+  tick, 180 per 30 s), though only the pending row's words move. With none pending, 6 row draws per 30 s. Closed rows drew 0 per
+  tick. Draws are counted as calls of the row-facts decider (`runRowFacts`), never timings.
+- **What changed** (`RunsPanel.tsx`). Two clocks: a 30 s clock for every row, and a 1 s clock that runs only while some dispatch is
+  pending (`useNow(1_000, anyDispatchPending(open))`). A row takes the 1 s clock only while it is live and its dispatch is pending
+  (`isDispatchPending`, the run words module's own rule).
+- **Figures** (six live runs, run 6 pending): main 6 row draws per 1 s tick and 6 at the 30 s tick; the tip 1 per 1 s tick (the
+  pending row only) and 6 at the 30 s tick. With nothing pending, no 1 s interval stands at all.
+- **Cases.** "a 1 s tick draws only the pending run's row; the 30 s tick draws them all" is red on main: `run 1 drawn by a 1 s tick
+  at 1 s: expected 1 to be +0`. "with no dispatch pending, no 1 s interval stands" and the landing case (a run moving from planned
+  to working draws `working` at once, with no dispatch note, and is drawn by no later 1 s step) are green on main: they pin the
+  change's edges.
+- **Mutants.** M2a, the 1 s clock handed to every row: the first case red, `run 1 drawn by a 1 s tick at 1 s: expected 1 to be +0`.
+  M2b, the 1 s clock always running: the no-pending case red, `expected [ 30000, 1000 ] to not include 1000`. The landing case has
+  no mutant by design.
+- **Main's definition kept.** A stalled dispatch is still pending (the run words module's definition: its dispatch window has a
+  phase, and `stalled` is one), so its row keeps the 1 s clock for good, as the whole panel did on main.
+- **Accepted step-back.** When a row leaves the 1 s clock (its dispatch lands), it is drawn by the 30 s clock from then on, so a
+  minute-ladder word on that row, read from a clock up to 30 s older, may step back once (for example from "3m" to "2m") until
+  the next 30 s tick. Its new state is still drawn at once, because the run object changes. The step-back was accepted in the plan.
+- **Known gaps.** A row that turns pending while the tab is open reads the 1 s clock as it stood when that clock last ran, for one
+  painted frame, until the clock's effect snaps it to now; a dispatch that arrived already stalled can show "in flight" for that
+  frame. The landing case asserts that no row is drawn by later 1 s steps, not that the 1 s interval stops, so a panel going from
+  pending to none that kept an idle interval would not be caught by it. Both are left as follow-ups; each wants a red case of its
+  own.
+
+## Item 2 (cost): suite reads on leaving the tab
+
+- **Measured on main.** With six live work runs and every read held open, 4 reads were in flight at unmount (the cap of 4). The
+  hook called its reader with the run id only, so the client's fetch got no signal and none of the 4 was aborted; their answers
+  were dropped later by the hook's mounted guard. No read started after unmount, and nothing showed on screen.
+- **What changed** (`useRunSuites.ts`). The reader takes the read's `AbortSignal` (`api.runSignals(id, { signal })`; the client
+  already accepted one, and `lib/api.ts` is unchanged). One controller per mount, held in a ref, made in the mount effect and
+  aborted in its cleanup. A read whose own signal was aborted is dropped: it leaves the in-flight set, nothing is held as failed
+  for it, and the pump runs again only while mounted. Any other rejection is still held as failed.
+- **Figures.** Main: 4 reads in flight at unmount, 0 aborted. The tip: 4 in flight, 4 aborted, no read started after.
+- **Cases** (`pwa/test/run-suites.test.tsx`), red on main:
+  - Leaving aborts every read still in flight and starts none: on main the reader gets no signal (`Cannot read properties of
+    undefined (reading 'aborted')`).
+  - The production reader hands `api.runSignals` the signal: `expected undefined to be an instance of AbortSignal`.
+  - Under StrictMode every run is read again after the first mount's reads are aborted, and none shows failed: on main the case's
+    reader stops at the missing signal, as the first case does; measured once with a reader that tolerates a missing signal (not
+    committed), its counts are red, `expected [ 1, 2, 3, 4 ] to deeply equal [ 1, 2, 3, 4, 1, 2, 3, 4 ]` (the remount reads
+    nothing, because the first mount's reads still hold every slot).
+- **Mutants.**
+  - M3a, no abort in the cleanup: the first case red, `expected false to be true` (every signal aborted).
+  - M3b, an aborted read held as failed: the StrictMode case red, `expected [ 1, 2, 3, 4, 5, 6 ] to deeply equal [ 1, 2, 3, 4, 1, 2,
+    3, 4 ]`.
+  - M3c, the default reader drops the signal: the production-reader case red, `expected undefined to be an instance of
+    AbortSignal`.
+  - M3d, the pump runs again after a dropped read without checking it is mounted: the first case never finishes (a loop of reads
+    that reject at once); the run was stopped after 90 s. The plan counts a runaway loop as a kill.
+  - M3e, the in-flight set cleared in the mount effect: the StrictMode case red, `expected [ 1, 2, 3, 4, 1, 2, 3, 4, 1, 2, 3, 4 ] to
+    deeply equal [ 1, 2, 3, 4, 1, 2, 3, 4 ]` (a third read per run).
+
+## Item 4 (proof gap): the Break refusal table
+
+- **What it held on main.** One case per row (ten sentences) and a hand-kept list of the ten keys. The terminal arm's three claim
+  states were a hand-kept list, so a state added to the shared claim states would fall silently to "This claim had already
+  ended."; nothing went red.
+- **What changed** (`runsClaimsWords.ts`). The terminal states are derived from the shared `CLAIM_STATES`, less `live`. The table is
+  checked with `satisfies Record<Exclude<ClaimState, 'live'> | 'ended' | DoorWord | 'unsent', string>`, so a state added to the
+  shared list is a compile error until it has a sentence, and an extra key is one too. The ten rows and their order are unchanged.
+- **Case.** "every claim state but live has a sentence of its own" (`pwa/test/runs-claims-words.test.ts`), green on main.
+- **Mutant M4**, `'expired'` added to `CLAIM_STATES` in the working copy only (restored at once): the new case red, `expected
+  'undefined' to be 'string'`; the old key-list case stays green; the typecheck fails on the table, TS1360 `Property 'expired' is
+  missing`, with TS7053 in `breakRefusalOf` beside it.
+- **Why the door words stay hand-kept.** The break door's five refusal words (`unknown-claim`, `bad-request`, `not-configured`,
+  `unauthenticated`, `foreign-origin`) have no shared list to derive from; making one is a server change outside this wave. They
+  are now one `as const` list with its type derived from it, and the code says why.
+- **Follow-up.** `claimWord`'s switch in `claimsTable.ts` is hand-kept too; it fails safe (an unknown state draws "ended") but
+  would not go red on a new state.
+
+## Item 5 (proof gap): the long path wraps
+
+- **What it held on main.** The browser fit case computed the path's line count but never asserted it; only that the path's right
+  edge stays inside its row. A path cut to one line with an ellipsis, or with its overflow hidden, kept that true.
+- **What changed** (`pwa/browser/programme-runs-tab.browser.test.ts`). Lines are the path's height over its computed line height,
+  with no fallback for a missing line height. `room` is the claim row's content width (its width less its left and right padding),
+  and `oneLine` the width of a hidden clone of the path laid out on one line. The case asserts, in order: the line height is a
+  number; at 390 and 768 px the fixture path is wider than its row (so a shrinking fixture fails as too short, never as a false
+  "does not wrap"); wherever it is wider than its row, it takes two lines or more; and the existing inside check.
+- **Measured on main** (all 12 width, skin and theme combinations, line height 16px): 4 lines at 390 px, 2 at 768 and 2 at 1280.
+- **At the tip** (the PWA built from the branch, served to the case through a throwaway config kept outside the tree, since the
+  setup's own build of about 2.5 min runs close to its 170 s bound on a loaded box), all 12 combinations pass, `inside` true at each:
+
+  | width | skin | lines (both themes) | line height | one-line width | room |
+  |---|---|---|---|---|---|
+  | 390 | instrument | 4 | 16px | 1152px | 322px |
+  | 390 | refined | 4 | 16px | 1152px | 314px |
+  | 768 | instrument | 2 | 16px | 1152px | 700px |
+  | 768 | refined | 2 | 16px | 1152px | 692px |
+  | 1280 | instrument | 2 | 16px | 1152px | 864px |
+  | 1280 | refined | 2 | 16px | 1152px | 868px |
+
+  The themes are `light` and `phosphor`, the same figures in each. At 1280 the path is also wider than its row, so the wrap
+  assertion holds there too (the wider-than-row assertion itself is stated only at 390 and 768).
+- **Mutant M5**, a copy of the case outside the tree that adds `.prc-claims .prc-path { display: inline-block; max-width: 100%;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis }` before the tab opens: all 12 red, `the long path wraps onto
+  more than one line: expected 1 to be greater than or equal to 2`, while the line-height, wider-than-row and inside checks pass.
+
+## Departures
+
+- **D-TBD-ts-mutants-by-hand.** The coordinator's mutation runner builds mutants of Python modules only and cannot build a
+  TypeScript one, so every mutant above was applied by hand with the edit tool, run, recorded and reverted. The outcome recorded is
+  the same red or green.
