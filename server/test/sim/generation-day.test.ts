@@ -34,12 +34,21 @@ const FULL = process.env.CCRC_SIM === 'full';
 /** 200 seeds in CI; CCRC_SIM=full runs 5,000. */
 const DEFAULTS = Array.from({ length: FULL ? 5_000 : 200 }, (_, i) => i + 1);
 const H = 3_600_000;
-/** A seed's time bound. A seed runs the real lane and store for a day, about 2,800 passes: measured 2026-11-25 at about 0.6 s
- *  a seed on the dev box, 1.9 s on the test box and up to 3.7 s on CI's runners (737 s for 200 seeds), so 15 s is four times
- *  the worst measured (docs/superpowers/programs/overlord/generation-day-sim-bound.md). */
-const SEED_MS = 15_000;
-/** The seeded cases' seeds (the defaults, or the replay variables' choice), cut into ranges of 20, one case each: 300 s a
- *  case, which the worst measured runner meets four times over, and which a hung seed still fails. */
+/** A seed's time bound. A seed runs the real lane and store for a day, about 2,800 passes. It was about 0.6 s of CPU a seed on
+ *  the dev box when this bound was first set (2026-11-25, docs/superpowers/programs/overlord/generation-day-sim-bound.md); the
+ *  lane has grown since. Re-measured 2026-12-15 on the dev box (review 6070 F5, coordinator unattended work C2), with a probe
+ *  outside the tree that calls `simulate` seed by seed:
+ *  - alone, one worker, load 9 to 11 on 16 cores: 2.6 to 3.9 s of CPU a seed, 2.5 to 7.4 s of wall time, seeds 1 to 20 in 85 s;
+ *  - beside a second worker running seeds 21 to 40, load 10 to 12: the case for seeds 1 to 20 in 121 s, the worst seed 7.7 s;
+ *  - inside a whole run, load near 10 (review 6070's own measure): seed 1 in 15.6 s, seeds 1 to 20 in 255 s.
+ *  So the bound is set from the worst measured, the whole run's: 30 s a seed is 1.9 times its worst seed, and a range's
+ *  600 s (below) 2.35 times its worst range. A hung seed still fails its range. CI measured the file too (the PR's run
+ *  49680281890, job server 1/12, 2026-12-16): the ten ranges 70.6 to 93.7 s, so 4.7 s a seed at worst, and 30 s is 6.4 times
+ *  that, above the old rule's four times the worst CI seed. CI is the arbiter, and a case it times out re-derives this bound
+ *  from that run's timings (generation-day-sim-bound.md §7, reviews 6094 F2 and 6107 F1). */
+const SEED_MS = 30_000;
+/** The seeded cases' seeds (the defaults, or the replay variables' choice), cut into ranges of 20, one case each: 600 s a
+ *  case (`SEED_MS` above says how it was derived). */
 const SEEDS = simSeeds(DEFAULTS);
 const RANGES = seedRanges(SEEDS, 20);
 /** A mutation case's time bound: it runs the defaults until the first red, measured at seed 1, 7, 8, 9 or 15 (the budget
