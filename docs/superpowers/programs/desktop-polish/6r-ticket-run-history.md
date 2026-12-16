@@ -157,3 +157,24 @@ written down (section 5).
   (8 passed).
 - **F4, this note.** The server table above now lists the kills review 6125 measured, and D-9823 counts the twelve console
   mutants of section 4.
+
+## 10. The merge queue's red, and the live chip
+
+The merge queue removed the pull request: its browser leg failed the busy-ticket case at every width and skin with
+`twelve run pills: expected 11 to be 12`. The cause is main's work map live chips (programme console C5), which landed
+after this branch's base: where the screen gives a run drawer, the ticket's current run is drawn as a chip (a button,
+`.pw-chip`, naming its run in `data-chip`) instead of a link, and the case counted links only. The row still drew twelve
+pills; only the case's count was wrong, and the pull request's own run does not run the browser cases, so nothing saw it
+before the queue.
+
+Measured locally, the case alone and then the whole browser file:
+
+| tree | the case before the fix | after the fix |
+|---|---|---|
+| this branch alone | green (5 passed) | green (the file, 29 passed) |
+| this branch merged with the queue's main | red (4 failed, `expected 11 to be 12`) | green (the file, 29 passed) |
+
+The fix is in the case alone: a run pill is a link or the chip, each named by its run, read from the pills row that is not
+the blocking-badges row, and the chip is held inside the row as the links are. No product file changed, and main was not
+merged into this branch: the merges above are throwaway commits on no branch. The console typecheck is clean on both, and
+the guard tests that read the browser folder pass (4 files, 71 passed).
