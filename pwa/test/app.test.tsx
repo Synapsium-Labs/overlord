@@ -446,8 +446,8 @@ describe('ROUTES and the ladder, both ways', () => {
     '/waiting', '/waiting/7', '/waiting/x', '/waiting/7/y', '/waitingx',
     // The programme view (desktop-polish PL5b): a programme by slug, and near misses that name no route.
     '/programmes/prog-a', '/programmes/prog-a/', '/programmes', '/programmes/Prog-A', '/programmes/Build_4', '/programmes/a/b', '/programmesx',
-    // A programme's tab (programme console C3): a tab by its path, and near misses that name no route.
-    '/programmes/prog-a/decisions', '/programmes/prog-a/waiting/', '/programmes/prog-a/history', '/programmes/a.b/decisions',
+    // A programme's tab (programme console C3; History since C4): a tab by its path, and near misses that name no route.
+    '/programmes/prog-a/decisions', '/programmes/prog-a/waiting/', '/programmes/prog-a/history', '/programmes/prog-a/mail', '/programmes/a.b/decisions',
     // An epic of a programme and a project's Upkeep page (Linear hierarchy §11.2, D-8184), and near misses that name no route.
     '/programmes/prog-a/epics/e-1', '/programmes/prog-a/epics/e-1/', '/programmes/prog-a/epics', '/programmes/a.b/epics/e-1',
     '/programmes/prog-a/epics/%zz', '/projects/project-a/upkeep', '/projects/project-a/upkeep/', '/projects/project-a', '/projects/a/b/upkeep',
@@ -479,7 +479,7 @@ describe('ROUTES and the ladder, both ways', () => {
   const OUTSIDE = new Set([
     '/fleetx', '/nope', '/docsearch', '/docs-x', '/s/', '/runsx', '/mail/x', '/waiting/x', '/waiting/7/y', '/waitingx',
     '/programmes/a/b', '/programmesx', '/projects/03', '/programmes/prog-a/nope', '/programmes/all', '/programmes/a.b', '/programmes/%zz', '/s/%zz', '/settings/%zz', '/settings/a/b',
-    '/programmes/prog-a/history', '/programmes/a.b/decisions',
+    '/programmes/prog-a/mail', '/programmes/a.b/decisions',
     '/runs/0', '/runs/007', '/runs/99999999999999999999', '/runs/x', '/flows/0', '/flows/x', '/flowsx', '/setupx',
     '/programmes/prog-a/epics', '/programmes/a.b/epics/e-1', '/programmes/prog-a/epics/%zz', '/projects/project-a', '/projects/a/b/upkeep',
   ]);

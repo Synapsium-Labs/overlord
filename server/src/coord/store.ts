@@ -5949,6 +5949,8 @@ export class CoordStore {
   }
   withdrawProgrammeEnd(item: ItemRow, by: string, now: number): boolean { return tx(this.db, () => acts.withdrawEndInTx(this.db, item, by, now)); }
   programmeHistory(slug: string): ReturnType<typeof acts.historyOf> { return acts.historyOf(this.db, slug); }
+  /** One page of the story with checkpoints, items and calls (programme console C4): `acts.historyPageOf`. */
+  programmeHistoryPage(slug: string, q: Parameters<typeof acts.historyPageOf>[2]): ReturnType<typeof acts.historyPageOf> { return acts.historyPageOf(this.db, slug, q); }
   programmeOpenRunIds(slug: string): number[] { return acts.openRunIdsOf(this.db, slug); }
   programmeLifecycleRows(): ReturnType<typeof acts.lifecycleRowsOf> { return acts.lifecycleRowsOf(this.db); }
   coordinatorsWithoutProgramme(): ReturnType<typeof acts.coordinatorsWithoutProgrammeOf> { return acts.coordinatorsWithoutProgrammeOf(this.db); }

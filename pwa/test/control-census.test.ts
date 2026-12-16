@@ -465,6 +465,14 @@ const CONTROLS: Record<string, string> = {
   'ledgers/EpicBody.tsx <button> (computed)':
     'SELECTOR .wk-ticket-name. A ticket\'s name on the epic page when it opens the ticket\'s brief (programme console C5), as on the '
     + 'work map, wearing the same rule, which declares the floor.',
+  'ledgers/ProgrammeHistoryTab.tsx <a> (computed)':
+    'VARIANT buttonVariants. The History tab\'s rows (programme console C4): each event\'s line opens its object (a run, an epic, '
+    + 'an item, a call): `GHOST_ANCHOR`, the ghost button on an anchor, whose `min-h-tap` this census checks. An anchor, not a button, '
+    + 'because it navigates; it stands alone as the row\'s line, so it is no in-sentence TextLink.',
+  'ledgers/ProgrammeMailSection.tsx <a> (computed)':
+    'VARIANT buttonVariants. The Mail section\'s rows (programme console C4): each delivery\'s subject opens the Inbox: `GHOST_ANCHOR`, '
+    + 'the ghost button on an anchor, whose `min-h-tap` this census checks. An anchor, not a button, because it navigates; it stands '
+    + 'alone in its row, so it is no in-sentence TextLink.',
   'ledgers/RunsPanel.tsx <a> (computed)':
     'VARIANT buttonVariants. The Runs & claims tab\'s run rows (desktop polish wave 235): the row\'s run, the run a review reviews, '
     + 'its tickets\' epics and the run it waits on: `GHOST_ANCHOR`, the ghost button on an anchor, whose `min-h-tap` this census '

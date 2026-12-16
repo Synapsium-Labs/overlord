@@ -72,7 +72,7 @@ function heard(over: Partial<ReturnType<ReturnType<typeof mk>['getState']>> = {}
 
 /** Opens one of the screen's tabs (desktop polish wave 234: the Waiting card is on Waiting on you, the Runs section and Stored
  *  secrets on Runs & claims; the page opens on the Work map). */
-const toTab = (name: 'Work map' | 'Runs & claims' | 'Waiting on you' | 'Decisions'): void => {
+const toTab = (name: 'Work map' | 'Runs & claims' | 'Waiting on you' | 'Decisions' | 'History'): void => {
   // No tab name holds a character special in a pattern ('&' is not one), so the name is the pattern's start as it is.
   fireEvent.click(screen.getByRole('tab', { name: new RegExp(`^${name}`) }));
 };
@@ -769,14 +769,16 @@ describe('the programme page: Runs', () => {
 
   // Desktop polish wave 234 (spec 2026-12-03 §2) replaced the two columns (o8, WM4) with three tabs: the Work map holds the goals
   // panel and the tree, Runs & claims the Runs section and Stored secrets, Waiting on you the Waiting card; one panel at a time.
-  it('three tabs, one panel at a time: the Work map by default, the Runs section on Runs & claims, the Waiting card on Waiting on you', async () => {
+  // Programme console C3 adds Decisions and C4 History, five in all.
+  it('five tabs, one panel at a time: the Work map by default, the Runs section on Runs & claims, the Waiting card on Waiting on you, History', async () => {
     const { readers } = readersOf([answerRow()]);
-    const view = render(<ProgrammeScreen slug="prog-a" store={heard()} readers={readers} />);
+    const view = render(<ProgrammeScreen slug="prog-a" store={heard()} readers={readers}
+      history={async () => ({ ok: true, slug: 'prog-a', events: [], next: null })} />);
     await screen.findByTestId('programme-facts');
     expect(view.container.querySelector('.pv-two')).toBeNull();
     const tabs = screen.getAllByRole('tab');
-    expect(tabs.map((t) => t.getAttribute('data-tab'))).toEqual(['work', 'runs', 'waiting', 'decisions']);
-    expect(tabs.map((t) => t.getAttribute('aria-selected'))).toEqual(['true', 'false', 'false', 'false']);
+    expect(tabs.map((t) => t.getAttribute('data-tab'))).toEqual(['work', 'runs', 'waiting', 'decisions', 'history']);
+    expect(tabs.map((t) => t.getAttribute('aria-selected'))).toEqual(['true', 'false', 'false', 'false', 'false']);
     expect(screen.getAllByRole('tabpanel')).toHaveLength(1);
     const panel = (): HTMLElement => screen.getByRole('tabpanel');
     expect(panel().querySelector('.pg-goals')).not.toBeNull();
@@ -791,8 +793,12 @@ describe('the programme page: Runs', () => {
     // Only the selected tab names its panel, and that panel is in the page: an unselected tab's id would name nothing drawn
     // (wave 1's second review, F1).
     const named = screen.getAllByRole('tab').map((t) => t.getAttribute('aria-controls'));
-    expect(named).toEqual([null, null, panel().id, null]);
+    expect(named).toEqual([null, null, panel().id, null, null]);
     expect(document.getElementById(named[2]!)).toBe(panel());
+    toTab('History');
+    expect(panel().querySelector('[data-testid="programme-history"]')).not.toBeNull();
+    expect(panel().querySelector('section[aria-label="Waiting on you"]')).toBeNull();
+    expect(await screen.findByText('Nothing has happened in this programme yet.')).toBeTruthy();
   });
 
   // Found by the browser leg: a caps answer with no cap in it threw inside the read's callback, an unhandled rejection the page
@@ -969,7 +975,7 @@ describe('the programme page: Runs', () => {
 
   it('the arrow keys, Home and End move between the tabs and select as they go, and only the selected tab is in the tab order', async () => {
     const { readers } = readersOf([answerRow()]);
-    render(<ProgrammeScreen slug="prog-a" store={heard()} readers={readers} />);
+    render(<ProgrammeScreen slug="prog-a" store={heard()} readers={readers} history={async () => ({ ok: true, slug: 'prog-a', events: [], next: null })} />);
     await screen.findByTestId('programme-facts');
     const list = screen.getByRole('tablist');
     const selected = (): string | null => screen.getAllByRole('tab').find((t) => t.getAttribute('aria-selected') === 'true')!.getAttribute('data-tab');
@@ -979,14 +985,15 @@ describe('the programme page: Runs', () => {
     fireEvent.keyDown(list, { key: 'ArrowRight' });
     fireEvent.keyDown(list, { key: 'ArrowRight' });
     fireEvent.keyDown(list, { key: 'ArrowRight' });
+    fireEvent.keyDown(list, { key: 'ArrowRight' });
     expect(selected()).toBe('work');
     fireEvent.keyDown(list, { key: 'ArrowLeft' });
-    expect(selected()).toBe('decisions');
+    expect(selected()).toBe('history');
     fireEvent.keyDown(list, { key: 'Home' });
     expect(selected()).toBe('work');
     fireEvent.keyDown(list, { key: 'End' });
-    expect(selected()).toBe('decisions');
-    expect(screen.getAllByRole('tab').map((t) => t.getAttribute('tabindex'))).toEqual(['-1', '-1', '-1', '0']);
+    expect(selected()).toBe('history');
+    expect(screen.getAllByRole('tab').map((t) => t.getAttribute('tabindex'))).toEqual(['-1', '-1', '-1', '-1', '0']);
   });
 
   describe('Resume sits once on the head (F25, A46, A55, A60)', () => {

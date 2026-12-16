@@ -2,7 +2,7 @@
 // §8.5, §9.5), in a real Chrome over the production build: 360, 390, 1280, 1470 and 1920 wide, both skins, both themes.
 // jsdom cannot lay a column out, so what the page FITS is measured here: no sideways page scroll, no row wider than its box,
 // Resume and the closed-waves fold at the tap floor. Since desktop polish wave 234 (spec 2026-12-03 §2) the page is a header
-// and its tabs (four since programme console C3 added Decisions), so the columns of o8 are gone: the header's counters, Refresh and the tabs sit at the tap floor, the tabs
+// and its tabs (five since programme console C3 added Decisions and C4 History), so the columns of o8 are gone: the header's counters, Refresh and the tabs sit at the tap floor, the tabs
 // sit under the header, and the Runs section is the Runs & claims tab's panel, opened by its tab. This fixture's plan answers
 // no work; `programme-work-page.browser.test.ts` draws the Work map and measures it. Names are neutral.
 //
@@ -148,7 +148,9 @@ for (const width of WIDTHS) {
             // The header, then the tabs, then the one panel, each inside the window; every control at the tap floor.
             expect(m.counters, 'the four counters').toHaveLength(4);
             for (const h of [...m.counters, ...m.tabs, m.refresh]) expect(h, 'a header control or tab at the tap floor').toBeGreaterThanOrEqual(m.tap - 1);
-            expect(m.tabs, 'four tabs (programme console C3 adds Decisions)').toHaveLength(4);
+            // Five since programme console C3's Decisions and C4's History: the row wraps at phone widths (`.ph-tabs`' flex-wrap), so
+            // each tab keeps the tap floor and `wide` below proves none ends past the window.
+            expect(m.tabs, 'five tabs').toHaveLength(5);
             expect(m.order.tabsT, 'the tabs sit under the header').toBeGreaterThanOrEqual(m.order.headB - 1);
             expect(m.order.panelT, 'the panel sits under the tabs').toBeGreaterThanOrEqual(m.order.tabsB - 1);
             expect(m.wide, 'nothing ends past the window').toEqual([]);

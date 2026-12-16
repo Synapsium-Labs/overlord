@@ -6,7 +6,8 @@
 // **Waiting on you** holds today's Waiting card whole; **Decisions** (programme console C3, `DecisionsTab`) holds the coordinators'
 // calls, the end proposal and the asks measure, read from `GET /api/programmes/:slug/decisions` while the tab is open, again when
 // the frame's calls of this programme move (a Seen, an Overturn…, a new big call) and on Refresh. The title of the programme's box opens it, and so does the Goals icon in the
-// chrome of a session in the programme.
+// chrome of a session in the programme. **History** (programme console C4, `ProgrammeHistoryTab`) holds the programme's
+// events, newest first, a page at a time.
 //
 // IT DRAWS NO LIST OF ITS OWN (PL11, D-7986; spec §2, D29). The Waiting on you tab links the one Waiting on you list filtered to this
 // programme (`waitingPath`, the one builder), so the navigation, the box's chip and this link all land on it.
@@ -27,6 +28,9 @@
 //
 // "NOTHING NEEDS YOU" is said only for what is KNOWN: with no open item the Waiting card says what the programme waits on
 // instead (spec section 3), and names it only once the runs frame has landed; a programme is never called ended on runs not heard.
+//
+// MAIL (programme console C4, `ProgrammeMailSection`): the Runs & claims tab ends with the programme's mail, folded, after Stored
+// secrets; it reads only once opened.
 //
 // STORED SECRETS (the operator's ruling on programme item 9): the Runs & claims tab ends with a "Stored secrets" section, shown
 // only when the programme has one, read from `GET /api/programmes/:slug/secrets` on arrival and again whenever one of this
@@ -59,7 +63,7 @@ import { api } from '../lib/api';
 import { WAITING_BADGE_UNIT } from '../fleet/navBadges';
 import { inAppClick } from '../fleet/settingsText';
 import { GHOST_ANCHOR } from '../lib/ghostAnchor';
-import { FLEET_PATH, PROGRAMME_TABS, epicPath, programmeTabPath, runPath, waitingPath, type ProgrammeTab } from '../lib/routes';
+import { FLEET_PATH, PROGRAMME_TABS, decisionsCallPath, epicPath, programmeTabPath, runPath, waitingPath, type ProgrammeTab } from '../lib/routes';
 import { navigate } from '../lib/router';
 import { boundCoordinatorOf, lifecycleOf, lifecycleWord } from '../screens/programmeLifecycleWords';
 import { isStuckRun } from '../screens/StuckBand';
@@ -81,6 +85,9 @@ import { PortfolioBar } from './PortfolioBar';
 import { useConsoleIndex } from '../stores/projects';
 import { HeadResumeSheet, ProgrammeHeadFacts, useProgrammeRuns, type ProgrammeRunsReaders } from './ProgrammeRuns';
 import { RunsClaimsTab, type RunsClaimsReaders } from './RunsClaimsTab';
+import { ProgrammeHistoryTab, type ReadHistory } from './ProgrammeHistoryTab';
+import type { HistoryLinks } from './programmeHistoryWords';
+import { ProgrammeMailSection, type ReadProgrammeMail } from './ProgrammeMailSection';
 import { useHeard } from '../fleet/useHeard';
 import { Back, useUnavailable } from './WaitingRoutes';
 import { WorkMapTab } from './WorkMapTab';
@@ -263,7 +270,8 @@ function callsKey(slug: string, view: WaitingView | null): string {
     .map((c) => `${c.id}:${c.seenAt ?? ''}:${c.overturnedAt ?? ''}`).sort().join(',');
 }
 
-const TAB_WORD: Readonly<Record<ProgrammeTab, string>> = { work: 'Work map', runs: 'Runs & claims', waiting: 'Waiting on you', decisions: DECISIONS_WORD };
+const TAB_WORD: Readonly<Record<ProgrammeTab, string>> = { work: 'Work map', runs: 'Runs & claims', waiting: 'Waiting on you', decisions: DECISIONS_WORD,
+  history: 'History' };
 
 /** The tab list: the tabs, one selected, the arrow keys (and Home, End) moving between them and selecting as they go. */
 function Tabs({ tab, onTab, counts, ids }: {
@@ -306,7 +314,7 @@ function Tabs({ tab, onTab, counts, ids }: {
 /** `/programmes/<slug>`. Keyed by the slug where it is mounted, so one programme's Goals never show under another's name.
  *  `secrets` replaces the stored-secrets read, the Remove call and the step-up's injectables (a test's); `caps` the cap read;
  *  `state` the lifecycle door's call; `keyDocs` the key documents panel's read. */
-export function ProgrammeScreen({ slug, tab: routeTab = 'work', store = useFleetStore, secrets, readers, tabReaders, caps, state, keyDocs, call = null, decisions = decisionsReaders }: {
+export function ProgrammeScreen({ slug, tab: routeTab = 'work', store = useFleetStore, secrets, readers, tabReaders, caps, state, keyDocs, call = null, decisions = decisionsReaders, history, mail }: {
   slug: string;
   /** The tab the URL names (`programmeTabOf`, programme console C1); `work` on the programme's own path. */
   tab?: ProgrammeTab;
@@ -324,6 +332,9 @@ export function ProgrammeScreen({ slug, tab: routeTab = 'work', store = useFleet
   state?: ProgrammeStateCall;
   /** The Docs reader's programme read for the key documents panel, a test's. */
   keyDocs?: KeyDocsReader;
+  /** The History tab's page read and the Mail section's read, a test's. */
+  history?: ReadHistory;
+  mail?: ReadProgrammeMail;
 }): ReactNode {
   const view = store((s) => s.waiting);
   const { sessions, runs } = useHeard(store);
@@ -359,6 +370,10 @@ export function ProgrammeScreen({ slug, tab: routeTab = 'work', store = useFleet
   const refresh = useCallback(() => { reread(); reloadRuns(); setEpoch((n) => n + 1); }, [reread, reloadRuns]);
   // One link maker per programme, so the Runs table's memoised rows are not drawn again on every render of the screen.
   const epicHrefOf = useCallback((key: string) => epicPath(slug, key), [slug]);
+  // The History tab's links: an item opens its page from this programme's list whatever its age (D-8194's read); a call its place
+  // on this programme's Decisions tab (`decisionsCallPath`, programme console C3).
+  const historyLinks = useMemo<HistoryLinks>(() => ({ run: (id) => runPath(id), epic: (key) => epicPath(slug, key),
+    item: (id) => itemPath(id, { at: 'waiting', programme: slug, back: 'goals' }), call: (id) => decisionsCallPath(slug, id) }), [slug]);
   // The plan is read again when one of this programme's runs or items moves (the frames' own rows, never a second poll), or on Refresh.
   const work = useWorkRead(slug, `${planKey(slug, heard, view)}#${epoch}`);
   const runFacts = useMemo(() => runFactsOf(slug, heard), [slug, heard]);
@@ -427,6 +442,7 @@ export function ProgrammeScreen({ slug, tab: routeTab = 'work', store = useFleet
             waiting: { text: waitingCount === null ? NO_FRAME : String(waitingCount), tone: waitingTone },
             // The big calls still to see, as the frame holds them: a call never counts as waiting, so its tone is never danger.
             decisions: { text: view === null ? NO_FRAME : String(openCallsOf(view, slug).length), tone: 'neutral' },
+            history: null,
           }} />
         </div>
         <div className="ph-panel" role="tabpanel" id={ids(tab).panel} aria-labelledby={ids(tab).tab} data-panel={tab}>
@@ -446,6 +462,7 @@ export function ProgrammeScreen({ slug, tab: routeTab = 'work', store = useFleet
               <StoredSecretsSection slug={slug} secrets={stored.secrets} now={now} onRemoved={stored.reread}
                 removeSecret={secrets?.remove ?? removeStoredSecret}
                 {...(secrets?.stepUpDeps === undefined ? {} : { stepUpDeps: secrets.stepUpDeps })} />
+              <ProgrammeMailSection slug={slug} epoch={epoch} {...(mail === undefined ? {} : { read: mail })} />
             </RunsClaimsTab>
           )}
           {tab === 'waiting' && <WaitingCard slug={slug} view={view} sessions={sessions} runs={runs} unavailable={unavailable} />}
@@ -453,6 +470,7 @@ export function ProgrammeScreen({ slug, tab: routeTab = 'work', store = useFleet
             <DecisionsTab slug={slug} view={view} read={decisionsRead} now={now} call={call} itemHref={itemHref}
               onSeen={decisions.seen} onOverturn={decisions.overturn} />
           )}
+          {tab === 'history' && <ProgrammeHistoryTab slug={slug} epoch={epoch} links={historyLinks} {...(history === undefined ? {} : { read: history })} />}
         </div>
       </div>
       <RunDrawer runId={runDrawer?.runId ?? null} ticket={runDrawer?.ticket ?? null} runs={runs} sessions={sessions} fleetFrameSeen={fleetFrameSeen}

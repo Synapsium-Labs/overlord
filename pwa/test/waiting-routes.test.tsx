@@ -298,9 +298,10 @@ describe('the routes\' own paths', () => {
     expect([at?.route.id, at?.param, at?.rest]).toEqual(['programme-tab', 'prog-a', ['decisions']]);
     expect(programmeTabOf(at)).toBe('decisions');
     expect(callParamOf(decisionsCallPath('prog-a', 7).slice(decisionsCallPath('prog-a', 7).indexOf('?')))).toBe(7);
-    for (const t of ['work', 'runs', 'waiting', 'decisions']) expect(matchRoute(`/programmes/prog-a/${t}/`)?.route.id, t).toBe('programme-tab');
-    for (const bad of ['/programmes/prog-a/history', '/programmes/a.b/decisions', '/programmes/prog-a/decisions/x']) expect(matchRoute(bad)?.route.id ?? null, bad).not.toBe('programme-tab');
+    for (const t of ['work', 'runs', 'waiting', 'decisions', 'history']) expect(matchRoute(`/programmes/prog-a/${t}/`)?.route.id, t).toBe('programme-tab');
+    for (const bad of ['/programmes/prog-a/mail', '/programmes/a.b/decisions', '/programmes/prog-a/decisions/x']) expect(matchRoute(bad)?.route.id ?? null, bad).not.toBe('programme-tab');
     expect(programmeTabOf(matchRoute('/programmes/prog-a'))).toBe('work');
+    expect(programmeTabOf(matchRoute('/programmes/prog-a/history'))).toBe('history');
   });
   it('callParamOf refuses anything but a canonical positive safe integer', () => {
     for (const bad of ['?call=0', '?call=07', '?call=-1', '?call=abc', '', '?programme=x', `?call=${Number.MAX_SAFE_INTEGER + 1}`]) {
