@@ -129,17 +129,19 @@ describe('the start scan completes the line its seam cuts (wave 260 item 1, D-98
     expect(io.forward).toHaveLength(1);
   });
 
-  it('(a characterization) the resumed tailer from that offset delivers no helper fact once the record lands', async () => {
+  it('the scan from the decoded offset and a tailer from the same offset deliver the helper fact exactly once', async () => {
     const { file, record, fragmentLen } = bothEdges();
     const b = await readBacklog(decodedIO, file, 50);
+    const { ids: scanned } = await scanIds(recording(b.offset), file, b.offset);
     appendFileSync(file, record.subarray(fragmentLen));
     const t = new TranscriptTailer(localIO, file, b.offset);
-    const helpersSeen: string[] = [];
-    t.on('helpers', (facts) => { helpersSeen.push(...facts.map((f) => f.id)); });
+    const tailed: string[] = [];
+    t.on('helpers', (facts) => { tailed.push(...facts.map((f) => f.id)); });
     const frame = onceEvents(t);
     t.start();
     try { await frame; } finally { t.stop(); }
-    expect(helpersSeen).toEqual([]);
+    expect(tailed).toEqual([]); // the tailer reads only the rest of the line, which parses to nothing
+    expect([...scanned, ...tailed]).toEqual(['a1']);
   });
 
   it('a seam on a line boundary makes no forward read', async () => {
@@ -311,6 +313,30 @@ describe('the decoded backlog checks its read against its size (wave 260 item 3,
     expect(calls).toBe(4 + 4);
     expect(c.reads()).toBe(1);
     expect(b.measured).toBe(false);
+    expect(b.offset).toBe(statSync(file).size);
+  });
+
+  it('(fix round 1, F6) a shrink then a split ends unmeasured', async () => {
+    const { file } = cutFixture();
+    const c = cutOnce(file, 10);
+    // The first window's byte reads answer `unreadable` (decoded, which shrinks); the second window's carry two different
+    // tokens (a split), and a third attempt would read a window again.
+    let calls = 0;
+    const io: FleetIO = {
+      ...c.io,
+      readFileFromBytesMeasured: async (p, at, n) => {
+        const call = calls;
+        calls += 1;
+        if (call < 4) return { ok: false, reason: 'unreadable' };
+        const r = await localIO.readFileFromBytesMeasured(p, at, n);
+        return r.ok ? { ...r, ident: call % 2 === 0 ? 'a'.repeat(64) : 'b'.repeat(64) } : r;
+      },
+    };
+    const b = await readBacklog(io, file, 50);
+    expect(calls).toBe(4 + 4);
+    expect(c.reads()).toBe(1);
+    expect(b.measured).toBe(false);
+    expect(b.missing).toBe(false);
     expect(b.offset).toBe(statSync(file).size);
   });
 
