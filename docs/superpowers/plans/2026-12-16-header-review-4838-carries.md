@@ -7,109 +7,207 @@ the title's text can be selected, a long project name can no longer squeeze the 
 cases that can fail.
 
 **Architecture:** `HeaderTitleText` (`pwa/src/session/SessionHeader.tsx`) draws the native button only while the title
-is cut, open or focused, and a plain box otherwise; whether it is cut is measured in the browser by a small hook of its
-own. The stylesheet lets the title's text be selected and caps Instrument's crumb inside the heading so the title keeps
-a width. Each change is proved red first in a real Chrome (the repo's browser leg) and, where jsdom can hold it, in the
-header unit file.
+is cut, open or focused, and a plain box otherwise. The choice is a pure decision in the header's view module (L1), and
+whether the title is cut is measured in the browser by a small hook that reuses the Docs head's sub-pixel cut read, moved
+into `lib/`. The stylesheet lets the title's text be selected, keeps the button's pointer and touch reach on the button
+alone, and gives Instrument's title a floor of its row so a long crumb gives way only below it. Each change is proved red
+first in a real Chrome (the repo's browser leg) and, where jsdom can hold it, in a unit file.
 
-**Tech Stack:** React 19, TypeScript, CSS; vitest (jsdom) and the browser leg (`vitest.browser.config.ts`, playwright-core
-over the production build).
+**Tech Stack:** React 19, TypeScript, CSS (container query units); vitest (jsdom) and the browser leg
+(`vitest.browser.config.ts`, playwright-core over the production build).
 
 **Spec:** the measurement mailed to the coordinator for run 6198 (`measured`, 2026-12-16), which re-measured review
-4838's findings on main 7a330d6fd2; the wave 229 task note
-`docs/superpowers/programs/desktop-polish/visual-polish-round-2-header.md` (sections 1, 2 and 7) and the wave 231 note
-`docs/superpowers/programs/desktop-polish/card-trim-tasks-worktrees.md` (carry G4) say what is settled.
+4838's findings on main 7a330d6fd2; the coordinator's rulings, call 6039 (scope) and call 6044 (this revision's changes,
+C1 to C15 and the nits); the wave 229 task note `docs/superpowers/programs/desktop-polish/visual-polish-round-2-header.md`
+(sections 1, 2 and 7) and the wave 231 note `docs/superpowers/programs/desktop-polish/card-trim-tasks-worktrees.md`
+(carry G4) say what is settled.
 
 ## Global Constraints
 
 - Keep what waves 229 and 231 settled: the title's toggle where it is cut (a native `<button type="button">` with
-  `aria-expanded`, class `chat-title-text`), the header's height at each width (the session-header file's
-  `HEAD_1280_PX` 65.5 and `HEAD_900_PX` 84, and the session-polish height figures), the doors row, G4's coarse-pointer hit
-  area (padding and negative margin, `overflow: clip visible` on the heading), and the contrast gate's pass.
-- The title stays one line, cut with an ellipsis, while closed; the hover `title` stays on the title's box while it is cut.
+  `aria-expanded`, class `chat-title-text`, written as a literal `<button>` in `SessionHeader.tsx`, never a dynamic tag,
+  so the control census entry stands), the header's height at each width (the session-header file's `HEAD_1280_PX` 65.5
+  and `HEAD_900_PX` 84, and the session-polish height figures), the doors row, G4's coarse-pointer hit area (padding and
+  negative margin, `overflow: clip visible` on the heading) on the button, and the contrast gate's pass.
+- The title stays one line, cut with an ellipsis, while closed; the hover `title` stays on the title's box while it is a
+  button.
 - No new token, theme seed, font, keyframe, animation or transition; no package or lockfile change.
 - Fixtures use made-up values and neutral names only (`project-a`, `lane-a`, `ws-a`).
+- A browser case changes a session's title through the harness's fleet frame (`opened.send('/ws/fleet',
+  fleetFrame([...]))`, `browser/app.ts`) or a fixture, never by editing a DOM text node: the span and the button are two
+  elements, so React remounts the title on the swap and an edited node is lost (call 6044 C2, C15).
 - Every test and typecheck runs through `ccrc test -- <command>` from inside `pwa/`, vitest with `--maxWorkers=2`, in the
-  foreground; the browser leg with `CCRC_CHROME` set to a Chrome or Chromium binary.
-- Do not edit `pwa/test/control-census.test.ts` or `pwa/test/markup-census.test.ts` (another run holds them): the title
-  stays a `<button>` with the same class in the same file, so its census entry stands. If either census reds, stop and
-  report it; do not edit it.
-- No picture is committed. A comment that cites code cites it by anchor or symbol, never by line.
+  foreground; the browser leg with `CCRC_CHROME` set to a Chrome or Chromium binary; the typecheck with the package's own
+  binary, `ccrc test -- ./node_modules/.bin/tsc --noEmit`.
+- Do not edit `pwa/test/control-census.test.ts` or `pwa/test/markup-census.test.ts` (another run holds them). If either
+  reds, stop and report it; do not edit it.
+- No picture is committed. A source comment that cites code cites it by anchor or symbol, never by line.
 
 ## Review Focus
 
-- A title that becomes cut after it is drawn (a rename typing in through `TypedLabel`, a narrower window): it must turn
-  into the button without a reload. Task 1 pins the resize and the late text.
-- A keyboard user whose focus sits on the title when the window widens: focus must not fall to the page. Task 1 keeps the
-  button while it has focus.
-- A drag that ends inside the cut title must select, not toggle; a plain click must still toggle. Task 2 pins both.
-- A long project name in Refined: its crumb is on a line of its own and must stay whole and uncut. Task 3 reads Refined
-  beside Instrument.
-- A coordinator's badge while the title is open: it must stay on screen, after the name. Task 4 pins it.
+- A title that becomes cut after it is drawn (a longer name from the fleet, a narrower window): it must turn into the
+  button without a reload. Task 1 pins both, through the fleet frame and the viewport.
+- A keyboard user whose focus sits on the cut title when the window widens: focus must stay on the button, drawn as
+  focused, and the title becomes plain text only once focus leaves. Task 1 pins it (C3).
+- A tap that closes an open title on a browser that does not focus a tapped button (Safari): the title must stay the
+  button, not read uncut from its open shape. Task 1 holds the last closed measure while open (C9).
+- A drag that ends inside the cut title must select, not toggle; a plain click, Enter and Space must still toggle, a
+  selection elsewhere or not. Task 2 pins all four (C12).
+- A long project name in Instrument at a desk beside a short title: its crumb stays whole; only where the row would leave
+  the title less than its floor does the crumb give way. Task 3 pins 320, 390, 900 and 1280 around the measured trigger
+  (C1).
+
+## Changes in this revision (call 6044 and call 6039)
+
+| Point | Where |
+|---|---|
+| C1 the crumb rule, D-TBD | Task 3 (the title's floor of its row; cases at 1280 and 900; the trigger pair at 390); Deviations found |
+| C2 late-cut cases | Task 1 step 3 (fleet frame, a real 40-character name, a plain span asserted first) |
+| C3 the focused arm | Task 1 step 3 and mutant (c) |
+| C4 assertions Task 1 turns | Task 1 "Intended changes to existing cases"; the coordinator badge file added to Files and claims |
+| C5 Task 3's Tab read | Task 3 step 1 (only where the title is cut) |
+| C6 the ellipsis case's text loop | Task 3 step 2 |
+| C7 the open-title unit case | Task 1 step 1 (a capturing `ResizeObserver` stub) and mutant (d) |
+| C8 the heading observer | Task 1 Interfaces (one observer, on the title's own box) and mutant (b) |
+| C9 typed label, stale close | Task 1 Interfaces (the hold; the typed label's jump accepted) and mutant (g) |
+| C10 the cut read, the observer | Task 1 (`lib/textCut.ts` from the Docs head's `nameCut`; why not `useMeasured`; the decision in L1) |
+| C11 pointer and reach on the button | Task 1 step 5 and the G4 status-wrap case |
+| C12 the guard on pointer clicks | Task 2 Interfaces and step 1 |
+| C13 Chromium selects in a button | Measured (below) |
+| C14 the badge pin | Task 4 step 3 |
+| C15 the open wrap by fixture | Task 4 step 2 |
+| Nits | Global Constraints (literal button, tsc binary); Task 1 mutants (e), (f); Task 4 step 1 (the surface token); Task 5 (G7 and G8 by file and line); claims |
+| 6039: the narrower trigger | Task 3 (crumb gives way only below the title's floor) |
+| 6039: D-TBD in a Deviations found section | Deviations found |
+| 6039: G3's pin is Chromium's | Task 1 step 3 |
+
+C13, measured on main 7a330d6fd2 before this revision (Chromium, the title a button in every view): with `user-select:
+text` on `.chat-title-text`, a mouse drag across the title selected `ws-b` and a prefix of the long title in all eight
+views (Refined and Instrument, phosphor and light, 390 and 1280); without it, `""`. The fallback, should the build's run
+read otherwise: the name's text in a `<span>` inside the button carries the `user-select`, and the button's own rule
+stays as now.
 
 ---
 
-### Task 1: The title is a toggle only where it is cut (G2, G3's pin, G12a)
+### Task 1: The title is a toggle only where it is cut (G2, G3's pin, G12a, G4's case)
 
 **Files:**
-- Create: `pwa/src/session/useTitleCut.ts`
-- Modify: `pwa/src/session/SessionHeader.tsx` (`HeaderTitleText` and its doc comment)
-- Test: `pwa/test/header.test.tsx`, `pwa/browser/session-polish.browser.test.ts` (the describe "round 2, the session
-  header: one line of title, and no PR door")
+- Create: `pwa/src/lib/textCut.ts`, `pwa/src/session/useTitleCut.ts`, `pwa/test/text-cut.test.ts`
+- Modify: `pwa/src/docs/DocsHead.tsx` (`nameCut` moves out; `rowFits` imports `textCut`), `pwa/src/session/sessionHeaderView.ts`
+  (`titleToggle`), `pwa/src/session/SessionHeader.tsx` (`HeaderTitleText` and its doc comment), `pwa/src/session/chat.css`
+  (the pointer and the touch reach on the button)
+- Test: `pwa/test/header.test.tsx`, `pwa/test/coordinator-badge.test.tsx`, `pwa/browser/session-polish.browser.test.ts`
+  (the describe "round 2, the session header: one line of title, and no PR door"), `pwa/browser/session-header.browser.test.ts`
+  (the status-wrap describe), `pwa/browser/role-fact.browser.test.ts` (the name-length sweep and the long-name picture)
 
 **Interfaces:**
-- Produces: `useTitleCut(el: HTMLElement | null, text: string): boolean` in `useTitleCut.ts`: true while `el`'s
-  `scrollWidth` exceeds its `clientWidth`. Measured in a layout effect when `el` or `text` changes, again on a
-  `ResizeObserver` callback for `el` and for `el.parentElement` (the heading), and on a `MutationObserver` over `el`'s
-  subtree (`childList`, `characterData`, `subtree`), so a `TypedLabel` that types in re-measures. Returns false while
-  `el` is null. Observers are disconnected on cleanup.
-- Produces: `HeaderTitleText` keeps one piece of state per concern: `wholeFor` (as now), the element (a callback ref
-  into state, since the element changes between span and button), and `focused` (set by `onFocus`, cleared by
-  `onBlur`). `const toggle = whole || cut || focused`. While `toggle`: the existing `<button type="button"
-  className="chat-title-text" title={view.title} aria-expanded={whole} onClick=…>`. Otherwise:
-  `<span className="chat-title-text">{name}</span>`, with no `title`, no `aria-expanded`, no tab stop. The badge after it
-  is unchanged.
+- Produces: `textCut(el: HTMLElement): boolean` in `lib/textCut.ts` (L4, a DOM reader): `el.scrollWidth > el.clientWidth`,
+  or its text's own width (a `Range` over its contents) more than 0.01 px past its box's, which still draws an ellipsis
+  while the integer widths agree; no `Range` geometry (jsdom): the integer read alone. The Docs head's `nameCut`, moved
+  with its comment; `rowFits` calls `textCut(here)` in place of its two reads. A move: `docs-desk-head.test.tsx`,
+  `browser/docs-compact-head.browser.test.ts` and `browser/docs-drawer-ways-in.browser.test.ts` pass unchanged.
+- Produces: `titleToggle(s: { open: boolean; cut: boolean; focused: boolean }): boolean` in `sessionHeaderView.ts` (L1):
+  `open || cut || focused`.
+- Produces: `useTitleCut(el: HTMLElement | null, open: boolean): boolean` in `session/useTitleCut.ts` (L4): `textCut(el)`
+  read in a layout effect when `el` changes and on every callback of one `ResizeObserver` on `el`, the title's own box.
+  That one observer is enough: an uncut title's box is its text's width, so a longer text, or a narrower row, resizes the
+  box at the moment it becomes cut, and a cut box resizes when the row widens or the text shortens below it. No heading
+  observer and no `MutationObserver` (C8). While `open`, a read is skipped and the last closed reading stands (C9: open,
+  the title wraps and reads uncut, and a tap that closes it without focusing it, as Safari's, must not drop the button);
+  the first read after closing replaces it. False while `el` is null; disconnects on cleanup. Why not `useMeasured`
+  (`lib/useMeasured.ts`), recorded in the hook's comment: that observer hands a reader one element's width through a ref
+  that never changes, and this decision needs the text's width against the box, follows an element React replaces (span
+  and button), and holds while open; it decides one control's shape, not a layout from a width.
+- Produces: `HeaderTitleText` keeps `wholeFor` (as now), the element (a callback ref into state, since it changes between
+  span and button) and `focused` (`onFocus` sets, `onBlur` clears). `const cut = useTitleCut(el, whole)`;
+  `titleToggle({ open: whole, cut, focused })` true: the existing literal `<button type="button" className="chat-title-text"
+  title={view.title} aria-expanded={whole} onClick=… onFocus=… onBlur=…>`; false: `<span className="chat-title-text">{name}</span>`
+  with no `title`, no `aria-expanded`, no tab stop. The badge after it is unchanged. The swap remounts the typed label
+  (`TypedLabel`): a rename typing into a title that becomes cut mid-way shows the rest of the name at once. Accepted, and
+  said in the doc comment: the typing is a flourish under a second long, and the name is whole either way.
 
-- [ ] **Step 1: Write the failing unit cases** in `header.test.tsx`, beside "the title is a button …":
-  - `it('an uncut title is plain text: no button, no tab stop, no aria-expanded, no hover title')`: render a workspace
-    session with jsdom's widths (0 and 0: not cut). Expect `within(h1).queryByRole('button')` null, the
-    `.chat-title-text` element's `tagName` `'SPAN'`, no `aria-expanded`, no `title`, no `tabindex`, and the heading's
-    name still holds the title once (the existing names/descriptions read).
-  - Amend "the title is a button …": stub the title box as cut for the case (`Object.defineProperty` on
-    `HTMLElement.prototype` for `scrollWidth` 400 and `clientWidth` 100 when `this.classList.contains('chat-title-text')`,
-    restored in a `finally`), and add `expect(toggle, 'whole after the third tap').toHaveAttribute('aria-expanded',
-    'true')` between the third `fireEvent.click(toggle)` and the `rerender` (G12a).
-  - `it('an open title stays a button when it no longer measures cut')`: cut stub, click, then switch the stub to not
-    cut and fire the `ResizeObserver` (or re-render): the button is still there with `aria-expanded="true"`.
-- [ ] **Step 2: Run it and see it fail.** `ccrc test -- ./node_modules/.bin/vitest run --maxWorkers=2
-  test/header.test.tsx`. Expected: the uncut case fails (a `BUTTON` today).
-- [ ] **Step 3: Write the failing browser cases** in session-polish's round-2 describe, at 390 and 1280 in both skins
-  and both palettes (`views([390, 1280])`):
-  - `the uncut title is plain text and no stop on the way to the doors (${named(view)})`: open `NO_PR` (`ws-b`, short).
-    Expect `.chat-head .chat-title-text` tag `SPAN`, no `aria-expanded`, and that Tab from the Back door (or from the
-    page's start at 1280, where `.chat-back` may be absent: focus `document.body`, then Tab until a `.chat-head`
-    element has focus) never puts focus on `.chat-title-text`.
-  - In the existing "the long title is one line, cut …" case, add the button's accessible description read through the
-    browser's own tree: `const cdp = await ctx.newCDPSession(page)`, `DOM.getDocument`, `DOM.querySelector` for
-    `.chat-head .chat-title-text`, `Accessibility.getPartialAXTree({ nodeId, fetchRelatives: false })`; expect the
-    node's `name.value` to be `TITLE` and its `description` absent or empty (G3).
-  - `a title that comes to be cut becomes the toggle (${named(view)})`, Refined and Instrument, phosphor, at 1280: open
-    `NO_PR`; (i) set the title's text to a long run in the page (as the status-wrap case in the session-header file
-    does, through the name's first text node) and expect the button within 5 s (`expect.poll`), `aria-expanded="false"`;
-    (ii) in a fresh page, narrow the viewport with `page.setViewportSize` until the plain title measures cut (a title of
-    about 40 characters, set the same way, at 1280, then the viewport at 900) and expect the button the same way.
+**Intended changes to existing cases** (C4; jsdom measures every title uncut, so the title there is the plain box):
+- `header.test.tsx`, the crumb-and-title case ("The crumb is drawn first …"): `toHaveAttribute('title', 'ws/quiet-basin')`
+  becomes `not.toHaveAttribute('title')` with the tag `SPAN`; the names and descriptions read stays.
+- `header.test.tsx`, "a main checkout's title is plain text …": both `toHaveAttribute('title', …)` reads become
+  `not.toHaveAttribute('title')`; the typed label still sits inside `.chat-title-text`.
+- `header.test.tsx`, "the title is a button that shows the whole title …": runs under the cut stub (step 1), so its reads
+  stand.
+- `coordinator-badge.test.tsx`, "the session header draws the badge on the title line …": `name.getAttribute('title')`
+  is read under the cut stub (the same helper), so the whole name on hover stays pinned where the title is a button.
+- `session-polish.browser.test.ts`, "a tap on the cut title …": after `go(NONE_PR.id)` the wait is on the title's text
+  `ws-c` (not its `title` attribute) and the read is the tag `SPAN` with `aria-expanded` null; the return to `SESSION`
+  still waits on `title === TITLE` and reads `'false'`.
+- `session-header.browser.test.ts`, the status-wrap case (G4's, C11): the cut title is made through the fleet frame (a
+  name of 130 characters of the case's words), the case waits for `button.chat-title-text` and asserts it, then hit-tests
+  as now; the in-place length loop goes. Its "off" control style keeps its selector (it still matches the button).
+- `role-fact.browser.test.ts`, the name-length sweep: before the sweep the coordinator's title is made cut through the
+  fleet frame (its project, 130 characters, since a main checkout's title is its project), and the case waits for
+  `button.chat-title-text`; the sweep then edits that button's text node inside its one synchronous evaluate, as now, so
+  it measures the button at every length. The long-name picture sends the long name through the fleet frame too.
+
+- [ ] **Step 1: Write the failing unit cases.** A helper in `header.test.tsx`, `stubTitleCut(cut: boolean): () => void`,
+  defines `scrollWidth` and `clientWidth` getters on `HTMLElement.prototype` (400 and 100 for a `.chat-title-text` when
+  cut, else the original), returning the restore; and `captureResizeObservers()`, which installs a `ResizeObserver` stub
+  that records its callbacks and returns `fire()` (calls each with `[]` inside `act`). The coordinator badge file imports
+  neither: it defines its own three-line cut stub (no shared test helper module for one use).
+  - `it('an uncut title is plain text: no button, no tab stop, no aria-expanded, no hover title')`: no stub. Expect
+    `within(h1).queryByRole('button')` null, `.chat-title-text` `tagName` `'SPAN'`, no `aria-expanded`, `title` or
+    `tabindex`, and the heading's name still the title once.
+  - Amend "the title is a button …": run under `stubTitleCut(true)`; between the third `fireEvent.click(toggle)` and the
+    `rerender`, `expect(toggle, 'whole after the third tap').toHaveAttribute('aria-expanded', 'true')` (G12a).
+  - `it('an open title stays a button when it no longer measures cut, and a closed one follows the measure')`:
+    `captureResizeObservers()`, `stubTitleCut(true)`, render, click (open); swap to `stubTitleCut(false)`, `fire()`: still
+    a `BUTTON` with `aria-expanded="true"` (C7). Click (close): still a `BUTTON`, `'false'` (the held closed reading, C9).
+    `fire()` again: now a `SPAN`.
+  - `it('a focused title stays a button until focus leaves')`: cut stub, `toggle.focus()`, swap to uncut, `fire()`: still
+    a `BUTTON` and `document.activeElement` is it; `toggle.blur()`: a `SPAN`.
+  - `text-cut.test.ts`: `textCut` true for scroll 101 over client 100; false for 100 and 100 with no `Range` geometry; with
+    `Range.prototype.getBoundingClientRect` and the element's `getBoundingClientRect` stubbed (text 100.4 wide, box 100):
+    true; (text 100.005, box 100): false.
+- [ ] **Step 2: Run them and see them fail.** `ccrc test -- ./node_modules/.bin/vitest run --maxWorkers=2
+  test/header.test.tsx test/text-cut.test.ts`. Expected: the uncut, open, focused and text-cut cases fail (a `BUTTON`
+  today; no `textCut` module).
+- [ ] **Step 3: Write the failing browser cases** in session-polish's round-2 describe. Fixtures: `NO_PR` (`ws-b`, short)
+  as now, and `MID` (`project-a-ws-d`, workspace `ws-d`, name `ws-d-a-session-name-of-about-forty-characters` padded to 48
+  characters, idle: whole at 1280 and cut at 360 in both skins, which the case asserts before relying on it); add `MID` to
+  `HEADER_FIXTURE`.
+  - `the uncut title is plain text and no stop on the way to the doors (${named(view)})`, `views([390, 1280])`, `NO_PR`:
+    tag `SPAN`, no `aria-expanded`; focus `document.body`, then Tab until a `.chat-head` element has focus or 30 presses:
+    focus never lands on `.chat-title-text`.
+  - In "the long title is one line, cut …", the description read through Chromium's own tree (`ctx.newCDPSession(page)`,
+    `DOM.getDocument`, `DOM.querySelector` for `.chat-head .chat-title-text`, `Accessibility.getPartialAXTree({ nodeId,
+    fetchRelatives: false })`): `name.value` is `TITLE` and `description` absent or empty. Its comment says this is
+    Chromium's reading only; Firefox and WebKit are unmeasured (G3).
+  - `a title that comes to be cut becomes the toggle (${named(view)})`, both skins, phosphor, 1280: (i) open `NO_PR`,
+    assert tag `SPAN`; send the fleet frame with `NO_PR`'s name set to `TITLE`; expect within 5 s (`expect.poll`) a
+    `BUTTON` with `aria-expanded="false"` and `title` `TITLE`. (ii) Fresh page, open `MID` at 1280, assert `SPAN`;
+    `page.setViewportSize` to 360 wide (844 tall); expect the `BUTTON` the same way.
+  - `a focused cut title stays the button as the window widens, then is text once focus leaves (${named(view)})`, both
+    skins, phosphor: open `MID` at 360, assert `BUTTON`; focus it by keyboard (focus it, Shift+Tab, Tab); widen to 1280;
+    `document.activeElement` is the `.chat-title-text` `BUTTON` and matches `:focus-visible`; Tab: it is a `SPAN` and
+    focus is on the next control (C3).
 - [ ] **Step 4: Run them and see them fail.** `CCRC_CHROME=<chrome> ccrc test -- ./node_modules/.bin/vitest run
-  --maxWorkers=2 --config vitest.browser.config.ts browser/session-polish.browser.test.ts`. Expected: the uncut case and
-  the two late-cut cases fail; the description read passes already (it is a pin; its mutant is in step 7).
-- [ ] **Step 5: Implement** `useTitleCut` and the `HeaderTitleText` change as the Interfaces say. Rewrite the doc
-  comment's "THE WHOLE TITLE ON A TAP" paragraph to say the box is a button only while the title is cut, open or
-  focused (focused, so a widening window never drops a keyboard user's focus), and plain text otherwise.
-- [ ] **Step 6: Run the unit file and the browser file;** both pass. Also run the session-header browser file (its
-  status-wrap case reads the title's first text node) and `test/coordinator-badge.test.tsx`.
-- [ ] **Step 7: Mutants** (each on the tree, restored after, results into the task note): (a) `const toggle = true`
-  turns the uncut unit and browser cases red; (b) `useTitleCut` with no `MutationObserver` turns the late-cut case red
-  (if it does not, the case is not reading what it claims: fix the case); (c) no `ResizeObserver` on the heading turns
-  the narrowing case red; (d) `aria-description={view.title}` on the button turns the G3 description pin red.
+  --maxWorkers=2 --config vitest.browser.config.ts browser/session-polish.browser.test.ts`. Expected red on main: the
+  uncut case, both late-cut cases and the focus case (each asserts a `SPAN` that main never draws); the description read
+  passes (a pin; its mutant is (e)).
+- [ ] **Step 5: Implement** `textCut` (the move), `titleToggle`, `useTitleCut` and the `HeaderTitleText` change as the
+  Interfaces say. In chat.css: `.chat-title-text { text-align: start; }` and `button.chat-title-text { cursor: pointer; }`;
+  the coarse-pointer padding and negative margin move to `.chat-title > button.chat-title-text` (C11). Rewrite the doc
+  comment's "THE WHOLE TITLE ON A TAP" paragraph and chat.css's to say the box is a button only while cut, open or focused.
+  Make the intended changes to the existing cases listed above.
+- [ ] **Step 6: Run** the unit files (`header`, `text-cut`, `coordinator-badge`, `typed-label`, `skin-switch`,
+  `docs-desk-head`, `shape-census`) and the browser files (`session-polish`, `session-header`, `role-fact`,
+  `docs-compact-head`, `docs-drawer-ways-in`); all pass. If `shape-census` reds on the moved selectors, update that entry's
+  key and reason in the same commit.
+- [ ] **Step 7: Mutants** (each on the tree, restored after, figures into the task note): (a) `titleToggle` returns true:
+  the uncut unit and browser cases red; (b) no `ResizeObserver` in `useTitleCut`: the narrowing case and the open-title
+  unit case red; (c) `titleToggle` without `focused`: the focus unit and browser cases red; (d) without `open`: the
+  open-title unit case red; (e) `title={`${view.title}.`}` on the button: the G3 description pin red; (f) the third click
+  does not toggle (a click counter that ignores the third): the G12a read red; (g) no hold while open: the open-title unit
+  case red at its close; (h) `textCut` without its `Range` arm: the sub-pixel `text-cut` case red; (i) the coarse padding
+  on `.chat-title > .chat-title-text` again (both elements): none of the above reds, and the status-wrap case still
+  passes (recorded: C11's scope is pinned by the status-wrap case's button assertion only).
 - [ ] **Step 8: Commit** `fix(console): the session title is a toggle only where it is cut (review 4838 G2)`.
 
 ### Task 2: The title's text can be selected (G5)
@@ -122,59 +220,86 @@ over the production build).
 **Interfaces:**
 - Consumes: Task 1's `HeaderTitleText` (the button exists only while cut, open or focused).
 - Produces: `.chat-title-text { … user-select: text; -webkit-user-select: text; }`. The button's `onClick(e)` returns
-  without toggling when `e.detail > 1`, or when `getSelection()` is not collapsed and its `anchorNode` or `focusNode`
-  is inside the button.
+  without toggling when `e.detail > 1`, or when `e.detail >= 1` (a pointer's click; Enter and Space click with detail 0)
+  and `getSelection()` is not collapsed with its `anchorNode` or `focusNode` inside the button (C12).
 
-- [ ] **Step 1: Unit case** `it('a click that ends a selection inside the title does not toggle it')`: cut stub, make a
-  `Range` over the button's text, `getSelection().addRange(range)`, `fireEvent.click(toggle)`: `aria-expanded` stays
-  `'false'`; clear the selection and click: `'true'`. And `fireEvent.click(toggle, { detail: 2 })` does not toggle.
+- [ ] **Step 1: Unit cases** (cut stub): `it('a click that ends a selection inside the title does not toggle it')`: a
+  `Range` over the button's text added to `getSelection()`, `fireEvent.click(toggle, { detail: 1 })`: `aria-expanded`
+  stays `'false'`; clear the selection, click with detail 1: `'true'`. `fireEvent.click(toggle, { detail: 2 })` does not
+  toggle. `it('Enter and Space still toggle while a selection sits in the title')`: the same selection,
+  `fireEvent.click(toggle, { detail: 0 })` toggles.
 - [ ] **Step 2: Browser case** in the round-2 describe, `views([390, 1280])`:
-  `a drag across the title selects its text and does not open it (${named(view)})`: for `SESSION` (cut) and `NO_PR`
-  (plain), drag with the mouse from 2 px inside the title box's start to 2 px inside its end at its vertical middle
-  (`page.mouse.move/down/move(steps 8)/up`); expect `getSelection().toString()` non-empty and a prefix of the title, and
-  for `SESSION` `aria-expanded` still `'false'`. Then a plain click on `SESSION`'s title still opens it.
-- [ ] **Step 3: Run both; they fail** (the selection is `""`, and the drag opens the title).
-- [ ] **Step 4: Implement** the rule and the guard. Say in the chat.css comment above the rule why (a button's text is
-  not selectable in Chromium without it; the name shows only here for a named session).
-- [ ] **Step 5: Run both files; pass.** Run `test/shape-census.test.ts` too: if the title's rule joining
-  `user-select` moves it out of its census cluster, update that entry's key and reason in the same commit.
-- [ ] **Step 6: Mutants:** drop `user-select: text` (the drag case reds on its selection); drop the selection guard
-  (the drag case reds on `aria-expanded`); drop the `detail` guard (the unit case reds).
+  `a drag across the title selects its text and does not open it (${named(view)})`: for `SESSION` (cut, a button) and
+  `NO_PR` (plain), drag with the mouse from 2 px inside the title box's start to 2 px inside its end at its vertical middle
+  (`page.mouse.move/down/move(steps 8)/up`); expect `getSelection().toString()` non-empty and a prefix of the title, and for
+  `SESSION` `aria-expanded` still `'false'`. Then a plain click on `SESSION`'s title still opens it.
+- [ ] **Step 3: Run both; they fail** (the selection is `""` in the button, and the drag opens the title).
+- [ ] **Step 4: Implement** the rule and the guard. The chat.css comment says why (a button's text is not selectable in
+  Chromium without it; the name shows only here for a named session).
+- [ ] **Step 5: Run both files; pass.** Run `test/shape-census.test.ts` too and update an entry the rule moves.
+- [ ] **Step 6: Mutants:** drop `user-select: text` (the drag case reds on its selection); drop the selection guard (the
+  drag case reds on `aria-expanded`); drop the `detail > 1` guard (the unit case reds); the selection guard on every click,
+  `detail` ignored (the Enter case reds).
 - [ ] **Step 7: Commit** `fix(console): the session title's text can be selected, and a drag does not open it (review 4838 G5)`.
 
-### Task 3: A long project name never squeezes the title away (G6's F4 half, G10)
+### Task 3: A long project name gives way only below the title's floor (G6's F4 half, G10)
 
 **Files:**
-- Modify: `pwa/src/session/chat.css` (a new rule after `.chat-title > .chat-title-text`), the chat.css comment
-  "ONE LINE, CUT" (the crumb is drawn whole up to its cap)
+- Modify: `pwa/src/session/chat.css` (`.chat-title-wrap`, a new `.chat-title > .chat-crumb` rule, the comment "ONE LINE,
+  CUT")
 - Test: `pwa/browser/session-header.browser.test.ts`
 
 **Interfaces:**
-- Produces: `.chat-title > .chat-crumb { max-width: 60%; overflow: hidden; text-overflow: ellipsis; }` (Instrument's
-  crumb, inside the heading; Refined's crumb is outside it and is untouched). It outranks the later
-  `.chat-crumb { overflow: visible; text-overflow: clip; }` by specificity.
+- Produces: `.chat-title-wrap { container-type: inline-size; }` and `.chat-title > .chat-crumb { max-width: calc(100cqi -
+  5rem); min-width: 0; overflow: hidden; text-overflow: ellipsis; }` (Instrument's crumb, inside the heading; Refined's is
+  outside it and untouched). It outranks the later `.chat-crumb { overflow: visible; text-overflow: clip; }` by
+  specificity. `100cqi` is the title's row (`.chat-title-wrap`), whose width the header gives it and no content sets, so
+  the floor does not move with the title's own length: the crumb is whole wherever the row leaves the title at least
+  5rem less the separator (about 65 px, six characters), at any desk width beside any title, and gives way below that.
+  Why not a `min-width` on the title, as call 6044 C1 put it: a floor that is "a few characters or the title's own width,
+  whichever is less" is not expressible on the title in CSS every engine reads (an intrinsic size inside `min()` is
+  invalid; `calc-size()` is Chromium's alone), and a fixed `min-width: 5rem` widens every shorter title's box (`ws-b` is
+  36 px), which moves a coordinator's badge off the name and grows the button's reach. The floor is the title's, held on
+  the row; the trade, said in the note: a crumb just past the trigger beside a short title is cut by at most the floor
+  less that title.
+- `.chat-title-wrap` is a flex item of `flex: 1` (its width never came from its content), so its size containment changes
+  no width; the build measures that the header heights (`HEAD_1280_PX`, `HEAD_900_PX`, the session-polish figures) and the
+  role-fact sweep are unchanged.
 
-- [ ] **Step 1: Browser case** in the session-header file, a new describe, `views([320, 390, 1280])`:
-  `a long project name leaves the title a width, cut, and nothing overflows the heading (${named(view)})`, with a new
-  fixture session `LONG_CRUMB` (project `project-a-with-a-very-long-project-name-that-fills-the-line`, workspace `ws-c`,
-  name `ws-c-a-branch-title`; add the project to the fixture's `/api/projects`). Expect: the title box's width at least
-  40 px; the heading's `scrollWidth <= clientWidth + 1`; one Tab from the element before the title focuses it and it
-  matches `:focus-visible` with a width of at least 40 px. In Instrument at 320 and 390 also expect the crumb cut
-  (`scrollWidth > clientWidth`, computed `text-overflow: ellipsis`); in Refined at every width, and in Instrument at
-  1280, expect the crumb not cut.
-- [ ] **Step 2: Amend the ellipsis case** "no chip text is ellipsized …": the allowed list of the header's ellipsis
-  boxes becomes `['chat-crumb', 'chat-title-text']` in Instrument and `['chat-title-text']` in Refined (the crumb's own
-  `scrollWidth > clientWidth` check, already in `texts`, keeps it uncut for the fixture's names), and add the heading's
-  own overflow read: `.chat-head .chat-title` `scrollWidth <= clientWidth + 1` (G10). Name the reason in the case's
-  comment.
-- [ ] **Step 3: Run; the new case fails** in Instrument at 320 and 390 (title 0 px, heading overflowing).
-- [ ] **Step 4: Implement** the rule and the comment.
-- [ ] **Step 5: Run the session-header file whole** (the heights, the ellipsis case, the status-wrap case) and the
-  session-polish file; both pass. Run `test/shape-census.test.ts` and `test/contrast*.test.ts`; if the crumb's rule
-  forms or joins a census cluster, add or update its entry with the reason.
-- [ ] **Step 6: Mutants:** drop `max-width` (the new case reds in Instrument at 320 and 390); `max-width: 100%` (reds the
-  same); drop `text-overflow: ellipsis` (the crumb-cut read reds).
-- [ ] **Step 7: Commit** `fix(console): a long project name leaves the session title a width (review 4838 G6, G10)`.
+- [ ] **Step 1: Measure the trigger, then write the browser cases** in the session-header file, a new describe. First, in
+  the build's scratch (never committed), measure in Instrument (phosphor) at 320, 390 and 1280 the longest project name of
+  the case's letters whose crumb is whole beside `ws-c-a-branch-title`; those three numbers go into the task note and
+  `TRIGGER_390` into the file as a constant with its measured date. Fixtures: `LONG_CRUMB` (project
+  `project-a-with-a-very-long-project-name-that-fills-the-line`, 59 characters, workspace `ws-c`, name
+  `ws-c-a-branch-title`), `LONG_CRUMB_SHORT` (the same project, name `ws-e`), `UNDER` and `OVER` (projects of
+  `TRIGGER_390 - 2` and `TRIGGER_390 + 3` characters, name `ws-c-a-branch-title`); add the projects to the fixture's
+  `/api/projects`.
+  - `a long project name leaves the title its floor, and nothing overflows the heading (${named(view)})`,
+    `views([320, 390, 1280])`, `LONG_CRUMB`: the title box's width at least 60 px; the heading's `scrollWidth <=
+    clientWidth + 1`. Where the title reads cut (`textCut`'s two reads, done in the page), one Tab from the element before
+    it focuses the title's `BUTTON`, matching `:focus-visible`, at least 60 px wide (C5); where it is not cut, the title is
+    a `SPAN`. In Instrument at 320 and 390 the crumb is cut (`scrollWidth > clientWidth`, computed `text-overflow:
+    ellipsis`); in Refined at every width and in Instrument at 1280 it is whole.
+  - `a long project name beside a short title stays whole at a desk (${named(view)})`, `views([900, 1280])`,
+    `LONG_CRUMB_SHORT`: the crumb's `scrollWidth <= clientWidth` and its text whole (C1).
+  - `a project name just under the trigger stays whole at 390, and just over it gives way (${named(view)})`, Instrument,
+    both palettes, 390: `UNDER`'s crumb whole and the title at least 60 px; `OVER`'s crumb cut.
+- [ ] **Step 2: Amend the ellipsis case** "no chip text is ellipsized …": in Instrument the header's allowed ellipsis
+  boxes become `['chat-crumb', 'chat-title-text']`, in Refined `['chat-title-text']`; the per-text loop's `texts` list
+  keeps `.chat-head .chat-crumb` and its own `scrollWidth > clientWidth` check, which keeps the crumb uncut for the
+  fixture's names (C6); add the heading's own overflow read, `.chat-head .chat-title` `scrollWidth <= clientWidth + 1`
+  (G10). The case's comment names why.
+- [ ] **Step 3: Run; the new cases fail** on main in Instrument at 320 and 390 (title 0 px, the heading overflowing;
+  `OVER`'s crumb whole), and pass at 900 and 1280.
+- [ ] **Step 4: Implement** the two rules and the comment.
+- [ ] **Step 5: Run the session-header file whole** (the heights, the ellipsis case, the status-wrap case), the
+  session-polish and role-fact files; all pass. Run `test/shape-census.test.ts` and `test/contrast*.test.ts`; if the crumb's
+  rule forms or joins a census cluster, add or update its entry with the reason, and reword the title's entry ("the crumb
+  … keep their width") to the floor.
+- [ ] **Step 6: Mutants:** drop `max-width` (Instrument at 320 and 390 red); `max-width: calc(100% - 5rem)`, a percentage
+  of the heading (the short-title desk case red: C1's point, recorded with its figures); drop `container-type` (`cqi` then
+  reads the small viewport; the `OVER` case red); drop `text-overflow: ellipsis` (the crumb-cut read red).
+- [ ] **Step 7: Commit** `fix(console): a long project name leaves the session title a floor (review 4838 G6, G10)`.
 
 ### Task 4: The proof gaps (G6's ring, G12b, G12c)
 
@@ -185,24 +310,26 @@ over the production build).
 - Consumes: Tasks 1 to 3.
 
 - [ ] **Step 1: The ring** `the title's focus ring draws on all four sides inside its box, at 3:1 (${named(view)})`,
-  `views([390, 1280])`, `SESSION`: focus the title by keyboard (focus it, Shift+Tab, Tab; assert `:focus-visible`),
-  read `outline-color` and the box; take a page screenshot clipped to the box plus 6 px; at each side's midpoint, 1 px
-  inside the box edge, the pixel is within 60 (sum of absolute RGB differences) of the outline colour; and the contrast
-  of the outline colour against the pixel 4 px outside the box at the same point (the header's ground) is at least 3.
-  Compute relative luminance in the case (WCAG formula). Before the focus, the same four pixels are not the outline
-  colour (the control).
+  `views([390, 1280])`, `SESSION` (a button): focus the title by keyboard (focus it, Shift+Tab, Tab; assert
+  `:focus-visible`), read `outline-color` and the box; take a page screenshot clipped to the box plus 6 px; at each side's
+  midpoint, 1 px inside the box edge, the pixel is within 60 (sum of absolute RGB differences) of the outline colour.
+  The ground is the header's surface token, read as `.chat-head`'s computed `background-color`, and the outline colour's
+  contrast against it is at least 3 (WCAG relative luminance, computed in the case). Before the focus, the same four pixels
+  are not the outline colour (the control).
 - [ ] **Step 2: The open title wraps without hyphens (G12b)** `an open title of one unbroken run wraps inside the
-  header (${named(view)})`, `views([390])`: replace the name's text node with `ws-` plus 90 `a`s (no hyphen after the
-  first), open it, expect more than one line (`Range.getClientRects` tops), `scrollWidth <= clientWidth`, and no
-  sideways page scroll.
+  header (${named(view)})`, `views([390])`: a fixture session `UNBROKEN` (workspace `ws-f`, name `ws-` and 90 `a`s);
+  open it, expect more than one line (`Range.getClientRects` tops), `scrollWidth <= clientWidth`, and no sideways page
+  scroll (C15).
 - [ ] **Step 3: The badge while open (G12c)** `a coordinator's badge stays after the name while the title is open
-  (${named(view)})`, `views([390, 1280])`: a new fixture session `COORD` (`role: 'coordinator'`, a long name), open the
-  title; expect `.chat-title-role` drawn, inside the header's box (left, right, top, bottom), its left edge at or after
-  the left of the title's last line box, and its top within the last line's top and bottom.
+  (${named(view)})`, `views([390, 1280])`: a fixture session `COORD` (`role: 'coordinator'`, a main checkout, its project
+  130 characters, since its title is its project, C14); open the title; expect `.chat-title-role` drawn, its box inside the
+  header's box (left, right, top, bottom), and its left edge at or after the name's box's left and its index in the heading
+  right after the name's box: after the name's box, inside the header (the heading aligns on the baseline, so the badge
+  sits on the open title's first line, which the case records and does not pin).
 - [ ] **Step 4: Run; these pass on the tree** (they are pins), and record it.
 - [ ] **Step 5: Mutants:** `outline-offset: 2px` on `.chat-title-text:focus-visible` (the ring reds at 1280, where the
   heading clips); `outline: none` (reds everywhere); drop `overflow-wrap: anywhere` (G12b reds); `.chat-title-role {
-  display: none }`… (G12c reds on drawn); `flex-basis: 100%` on `.chat-title-role` (reds on its place).
+  display: none }` (G12c reds on drawn); `order: -1` on `.chat-title-role` (reds on its place).
 - [ ] **Step 6: Commit** `test(console): the title's ring, its open wrap and a coordinator's badge, read in a browser (review 4838 G6, G12)`.
 
 ### Task 5: The task note, and the whole-tree guards
@@ -212,12 +339,35 @@ over the production build).
 
 - [ ] **Step 1: Write the note**: the measurement (each of G2 to G12: holds, where, the evidence, its class), the four
   tasks with the before and after figures (title box widths, the selection strings, the heading's scroll and client
-  widths, the ring's pixels and contrast), the red-first counts and the mutant table, G7 and G8 closed with their
-  evidence, G9's corrections to the wave 229 note's figures (16 to 20 under the flex mutant; the PR row's red-first
-  count as the review read it), G11 unmeasured with the reason, and one departure: `D-TBD-crumb-cap` (wave 229 chose a
-  crumb that is never cut; it is now cut past 60% of the heading, in Instrument, so the title keeps a width).
-- [ ] **Step 2: Typecheck and the guards.** From `pwa/`: `ccrc test -- npx tsc --noEmit`; the unit files touched;
-  `test/shape-census.test.ts`, the contrast gate, `test/control-census.test.ts` and `test/markup-census.test.ts` (read
-  only); the word censuses and the private-name scan over the tree; `server/`'s `test/anchors.test.ts` and
+  widths, the measured triggers at 320, 390 and 1280, the ring's pixels and contrast), the red-first counts and the
+  mutant table, G7 and G8 closed with their evidence by file and line at 7a330d6fd2 (the inert door `useSessionDoor` in
+  `pwa/src/inspector/sessionDoor.ts`, used only by `HistorySection.tsx`, mounted only by `InspectorSections.tsx`, which
+  only suites call; the card's PR section's removal in wave 232, `pwa/src/session/prCap.ts`), G9's corrections to the wave
+  229 note's figures (16 to 20 under the flex mutant; the PR row's red-first count as the review read it), G11 unmeasured
+  with the reason (WebKit's MiniBrowser lacks a system library on this box), G3's pin as Chromium's reading only, the
+  typed label's jump on the swap (accepted), and the departure `D-TBD-crumb-floor`.
+- [ ] **Step 2: Typecheck and the guards.** From `pwa/`: `ccrc test -- ./node_modules/.bin/tsc --noEmit`; the unit files
+  touched; `test/shape-census.test.ts`, the contrast gate, `test/control-census.test.ts` and `test/markup-census.test.ts`
+  (read only); the word censuses and the private-name scan over the tree; `server/`'s `test/anchors.test.ts` and
   `test/citations.test.ts`.
 - [ ] **Step 3: Commit** `docs(desktop-polish): wave 264 task note (review 4838 carries)`.
+
+## Claims
+
+Claimed before the first source edit, after re-reading the claims list: `pwa/src/lib/textCut.ts`,
+`pwa/src/session/useTitleCut.ts`, `pwa/src/docs/DocsHead.tsx`, `pwa/src/session/sessionHeaderView.ts`,
+`pwa/src/session/SessionHeader.tsx`, `pwa/src/session/chat.css`, `pwa/test/header.test.tsx`, `pwa/test/text-cut.test.ts`,
+`pwa/test/coordinator-badge.test.tsx`, `pwa/browser/session-polish.browser.test.ts`,
+`pwa/browser/session-header.browser.test.ts`, `pwa/browser/role-fact.browser.test.ts`, and `pwa/test/shape-census.test.ts`
+only if it reds. The plan and the task note are held already (claim 11180). The control and markup censuses are another
+run's (claim 11158) and are not edited.
+
+## Deviations found
+
+- **D-TBD-crumb-floor** (the coordinator mints the number). Wave 229 drew Instrument's crumb whole at every width
+  (`.chat-title > *` never shrinks; D-5545's `.chat-crumb` rule), so a project name of 59 characters at 390 left the title
+  0 px, focusable and drawn as nothing (review 4838 G6, F4). Now the title keeps a floor of its row: the crumb is whole
+  wherever the title's row leaves the title at least 5rem less the separator, and gives way, cut with an ellipsis, below
+  that, in Instrument only (Refined's crumb has a line of its own). The trigger does not depend on the title's length;
+  estimated from the stylesheet at about 44 characters at 390 and about 33 at 320, and well past any project name at
+  1280; the build measures all three and the note records them.
