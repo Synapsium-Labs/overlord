@@ -751,8 +751,17 @@ describe('the drift row\'s flow lines', () => {
     const needs = [need(), need({ package: 'package-y', why: 'untrusted-source', source: 'source-a' })];
     const lines = driftFlowLinesOf({ state: 'pinned', layers: [flowRow({ needs }), flowRow({ flowId: 8, title: 'flow-b', version: 1, packages: ['package-a'] })] });
     expect(lines).toEqual([
-      'Flow: flow-a v3 adds package-a, package-b.', flowNeedWords(needs[0]!), flowNeedWords(needs[1]!), 'Flow: flow-b v1 adds package-a.',
+      'Flow: flow-a v3 adds package-a, package-b.', flowNeedWords(needs[0]!, 'kit'), flowNeedWords(needs[1]!, 'kit'), 'Flow: flow-b v1 adds package-a.',
     ]);
+  });
+  it('the need sentences point where the reader is: an untrusted source says only that, and an ambiguous one names Flows', () => {
+    const lines = driftFlowLinesOf({ state: 'pinned', layers: [flowRow({ needs: [
+      need({ why: 'untrusted-source', source: 'source-a' }), need({ package: 'package-y', why: 'ambiguous', candidates: ['source-a', 'source-b'] }),
+    ] })] });
+    expect(lines.slice(1)).toEqual([
+      "package-z's source is not trusted.", 'package-y is offered by two sources (source-a, source-b): name one in Flows, under Plugins.',
+    ]);
+    expect(lines.join(' ')).not.toContain('on the Kit page');
   });
   it('an unreadable flow says its detail', () => {
     expect(driftFlowLinesOf({ state: 'unreadable', detail: 'the flow store is locked' })).toEqual(['The flow could not be read: the flow store is locked']);
@@ -765,7 +774,7 @@ describe('the flow layer rows', () => {
     expect(rows.map((r) => r.key)).toEqual(['flow:7@2', 'flow:7@3', 'flow:9@1']);
     expect(rows[1]).toEqual({
       scope: 'flow', key: 'flow:7@3', title: 'flow-a v3', programmes: ['programme-a'], packages: ['package-a', 'package-b'],
-      needs: [flowNeedWords(need())], note: flowLayerNote,
+      needs: [flowNeedWords(need(), 'kit')], note: flowLayerNote,
     });
     expect(flowLayerNote).toBe('Set by the flow; edit it in Flows.');
   });

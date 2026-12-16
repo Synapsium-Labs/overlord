@@ -702,6 +702,16 @@ describe('the flow layer (Kit wave 19)', () => {
     expect(document.querySelectorAll('[data-kit-drift-row="s3"] [data-kit-flow-line]')).toHaveLength(0);
   });
 
+  it('two pinned flows that need the same package, or repeat a need, each draw their line: no duplicate React key', async () => {
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const flowB = { ...flowA, flowId: 8, title: 'flow-b', needs: [need, need] };
+    await open({ drift: driftOf([row({ flow: { state: 'pinned', layers: [flowA, flowB] } })]), store: storeOf({ flowLayers: [flowB] }) });
+    const lines = Array.from(document.querySelectorAll('[data-kit-drift-row="s1"] [data-kit-flow-line]')).map((e) => e.textContent);
+    expect(lines.filter((l) => l?.startsWith('package-z is not in the kit store'))).toHaveLength(3);
+    expect(document.querySelectorAll('[data-kit-layer="flow:8@3"] [data-kit-flow-need]')).toHaveLength(2);
+    expect(errors.mock.calls.filter((c) => String(c[0]).includes('same key'))).toEqual([]);
+  });
+
   it('a drift row whose flow could not be read says why, as a warning, beside its unmeasured sentence', async () => {
     await open({ drift: driftOf([row({ state: 'unmeasured', why: 'kit-refused:flow-unreadable', flow: { state: 'unreadable', detail: 'the flow store is locked' } })]) });
     const line = document.querySelector<HTMLElement>('[data-kit-drift-row="s1"] [data-kit-flow-line]')!;

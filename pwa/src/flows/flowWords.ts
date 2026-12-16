@@ -224,14 +224,25 @@ export const FLOW_CONNECT_MISSED = 'Not connected: release over a step.';
 /** The plugin count a flow needs from the kit store: "Needs 2 plugins." */
 export const flowNeedsLine = (needs: readonly FlowNeed[]): string => `Needs ${needs.length} plugin${needs.length === 1 ? '' : 's'}.`;
 
-/** One need, in a sentence: what the kit store lacks of the plugin, and where the operator mends it. */
-export function flowNeedWords(n: FlowNeed): string {
+/** Where a need sentence is read: the Flows editor (the default) or the Kit page. Only the clause that points the operator at the
+ *  place to mend it varies, so the page the reader is on never sends them to itself. */
+export type FlowNeedPlace = 'flows' | 'kit';
+
+/** The pointer clause of a need sentence, by place. It ends the sentence, full stop included. */
+const NEED_POINTER: Readonly<Record<FlowNeedPlace, { untrusted: string; ambiguous: string }>> = {
+  flows: { untrusted: ': trust it on the Kit page.', ambiguous: ': name one under Plugins.' },
+  kit: { untrusted: '.', ambiguous: ': name one in Flows, under Plugins.' },
+};
+
+/** One need, in a sentence: what the kit store lacks of the plugin, and where the operator mends it (`at`: the place it is read in). */
+export function flowNeedWords(n: FlowNeed, at: FlowNeedPlace = 'flows'): string {
+  const pointer = NEED_POINTER[at];
   if (n.why === 'absent') return `${n.package} is not in the kit store. Installing a package arrives with the package store.`;
-  if (n.why === 'untrusted-source') return `${n.package}'s source is not trusted: trust it on the Kit page.`;
+  if (n.why === 'untrusted-source') return `${n.package}'s source is not trusted${pointer.untrusted}`;
   if (n.why === 'other-version') return `The kit store holds ${n.package} at another version.`;
   const from = n.candidates ?? [];
-  return from.length === 0 ? `${n.package} is offered by more than one source: name one under Plugins.`
-    : `${n.package} is offered by ${from.length === 2 ? 'two' : from.length} sources (${from.join(', ')}): name one under Plugins.`;
+  return from.length === 0 ? `${n.package} is offered by more than one source${pointer.ambiguous}`
+    : `${n.package} is offered by ${from.length === 2 ? 'two' : from.length} sources (${from.join(', ')})${pointer.ambiguous}`;
 }
 
 export const FLOW_OPEN_KIT = 'Open Kit';

@@ -110,7 +110,7 @@ function DriftItem({ row }: { readonly row: DriftRow }): ReactNode {
       {pin !== null && <p className={pin.tone === 'warn' ? 'kit-warning' : 'kit-note'} data-kit-pin={pin.tone}>{pin.text}</p>}
       {launch !== null && <p className="kit-warning" data-kit-launch={row.launch?.state}>{launch.text}</p>}
       {ccrcPackage !== null && <p className="kit-warning" data-kit-ccrc-package>{ccrcPackage}</p>}
-      {flowLines.map((line) => <p key={line} className={row.flow?.state === 'unreadable' ? 'kit-warning' : 'kit-note'} data-kit-flow-line>{line}</p>)}
+      {flowLines.map((line, i) => <p key={`${i}:${line}`} className={row.flow?.state === 'unreadable' ? 'kit-warning' : 'kit-note'} data-kit-flow-line>{line}</p>)}
       {/* A row unmeasured only because its pin's launch is refused or unreadable (no reason of its own) says so in its launch line. */}
       {row.state === 'unmeasured' && (row.why !== null || launch === null) && <p className="kit-note" data-kit-why>{unmeasuredWords(row.why)}</p>}
       {own.length > 0 && (
@@ -160,7 +160,7 @@ function FlowLayerItem({ row }: { readonly row: FlowLayerRowView }): ReactNode {
       <p className="kit-name">{`Flow: ${row.title}`}</p>
       {row.programmes.length > 0 && <p className="kit-note" data-kit-flow-programmes>{`Programmes: ${row.programmes.join(', ')}`}</p>}
       {row.packages.length === 0 ? <p className="kit-note">{W.emptyLayer}</p> : <Names names={row.packages} />}
-      {row.needs.map((n) => <p key={n} className="kit-warning" data-kit-flow-need>{n}</p>)}
+      {row.needs.map((n, i) => <p key={`${i}:${n}`} className="kit-warning" data-kit-flow-need>{n}</p>)}
       <p className="kit-note" data-kit-flow-note>{row.note}</p>    </li>
   );
 }

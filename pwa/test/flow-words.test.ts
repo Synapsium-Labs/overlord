@@ -270,6 +270,14 @@ describe('what a flow needs (Kit wave 19)', () => {
   it('an ambiguous need with no candidates read still says what to do', () => {
     expect(flowNeedWords(need({ why: 'ambiguous', source: null }))).toBe('package-a is offered by more than one source: name one under Plugins.');
   });
+  it('read on the Kit page, only the pointer clause changes: no circular "on the Kit page", and Flows named for the Plugins list', () => {
+    expect(flowNeedWords(need({ why: 'untrusted-source' }), 'kit')).toBe("package-a's source is not trusted.");
+    expect(flowNeedWords(need({ why: 'ambiguous', source: null, candidates: ['source-a', 'source-b'] }), 'kit'))
+      .toBe('package-a is offered by two sources (source-a, source-b): name one in Flows, under Plugins.');
+    expect(flowNeedWords(need({ why: 'ambiguous', source: null }), 'kit')).toBe('package-a is offered by more than one source: name one in Flows, under Plugins.');
+    for (const why of ['absent', 'other-version'] as const) expect(flowNeedWords(need({ why }), 'kit')).toBe(flowNeedWords(need({ why }), 'flows'));
+    expect(flowNeedWords(need({ why: 'untrusted-source' }), 'flows')).toBe(flowNeedWords(need({ why: 'untrusted-source' })));
+  });
   it('names the Open Kit door', () => { expect(FLOW_OPEN_KIT).toBe('Open Kit'); });
   // Red when Publish stops waiting on a saved draft's needs, or on a needs read that failed.
   it('gates Publish on a saved draft with needs or an unreadable read, never on a dirty draft, no needs or an older server', () => {

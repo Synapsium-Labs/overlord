@@ -295,7 +295,7 @@ export function driftFlowLinesOf(flow: DriftFlowView | undefined): string[] {
   if (flow.state === 'unreadable') return [`The flow could not be read: ${flow.detail}`];
   return flow.layers.flatMap((l) => [
     `Flow: ${l.title} v${l.version} ${l.packages.length === 0 ? 'adds no package' : `adds ${l.packages.join(', ')}`}.`,
-    ...l.needs.map(flowNeedWords),
+    ...l.needs.map((n) => flowNeedWords(n, 'kit')),
   ]);
 }
 
@@ -341,7 +341,7 @@ export interface FlowLayerRowView {
 export function flowLayerRowsOf(rows: readonly KitFlowLayerRow[]): FlowLayerRowView[] {
   return [...rows].sort((a, b) => compare(a.title, b.title) || a.version - b.version || a.flowId - b.flowId).map((r): FlowLayerRowView => ({
     scope: 'flow', key: `flow:${r.flowId}@${r.version}`, title: `${r.title} v${r.version}`, programmes: r.programmes, packages: r.packages,
-    needs: r.needs.map(flowNeedWords), note: flowLayerNote,
+    needs: r.needs.map((n) => flowNeedWords(n, 'kit')), note: flowLayerNote,
   }));
 }
 
