@@ -1086,6 +1086,16 @@ export function reducerFingerprint(): string {
     'x'.repeat(35) + ` /pr\n${HEAVY_BAR}` + String.fromCodePoint(0x6F22) + 'ject rest',
     'Haiku 9' + ' '.repeat(32) + `\n${HEAVY_BAR}` + String.fromCodePoint(0x6F22) + 'ne Doe/pro rest',
     `Haiku 9 here\n${HEAVY_BAR} /x tail`,
+    // Wave 267 (review 4448's N1 and N2), one probe per changed rule, none asking the engine, each kept before the change:
+    // N2's card arm (a row ending in `~/` at its card's border, the path's first component in the next card row, refused
+    // `private-shape`); N2's non-ASCII head (a model row's `/home/` at the border over a row opening with a letter beyond
+    // ASCII, refused `private-shape`); N1's bare form (a short model row over the value row of a credential field, refused
+    // `masked`); and N1's card (the field and its value both stored in a card, the upper row short of its border, refused
+    // `masked`).
+    '│ ' + 'xxxxxxxxx see opus 4 ~/'.padStart(36) + ' │\n│ ' + 'annlee rest'.padEnd(36) + ' │',
+    '│ ' + 'opus 4 /home/'.padStart(20) + ' │\n│ ' + (String.fromCodePoint(0x17d) + 'ofie rest').padEnd(20) + ' │',
+    'xxxx opus 4 "refresh_token":\n"Zq9opaqueValue77abc" rest',
+    '│ ' + 'see "refresh_token":'.padEnd(26) + ' │\n│ ' + '"Zq9opaqueValue77abc" rest'.padEnd(26) + ' │',
   ];
   // Each probe drawn as a box draws it: between two rules, the capture's status row under the lower one (rule 8). And the
   // status rule's own probes: no rule, another status text, the text twice.

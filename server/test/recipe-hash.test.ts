@@ -39,7 +39,8 @@ describe('the recipes\' FNV-1a', () => {
   });
   it('the frames and own-lists recipe versions have the values pinned here (moved on purpose when a recipe input changes)', () => {
     // Moved once by wave 258's seven heavy-bar probes (it was f8fec5d143bee0ed); the shape version did not move.
-    expect(FRAMES_RECIPE_VERSION).toBe('398707bad9712e6e');
+    // Moved once by wave 267's four probes (it was 398707bad9712e6e); the shape version did not move.
+    expect(FRAMES_RECIPE_VERSION).toBe('8164e5b045eb0494');
     expect(ownListsRecipeVersion).toBe('e90adc903c5b747c');
   });
 });

@@ -1032,7 +1032,8 @@ describe('the replaced row\'s straddle: a shape across the break beside a token 
 describe('the replaced row\'s straddle reads the chain as drawn: a shape over three rows, a field name before the break, a path in a card, and the committed matcher with no window excuse (review 4430; the coordinator\'s ruling for wave 211\'s fix round 1)', () => {
   // Every wrap chain of the rows as drawn that holds a replaced row and a stored row is read joined, and a match that takes
   // characters from both kinds refuses. Each refusing case below was kept by round 1 of this wave, which read one break
-  // beside a token, except the F3 canary case, which round 1 refused already and is here as a pin; each kept side is kept
+  // beside a token, except the F3 canary case, which round 1 refused already and is here as a pin, and review 4460's F2 frame
+  // (`opus 4 /home/ann` over `lee rest`, a second pin beside it: the first push refused it too); each kept side is kept
   // by both.
   const MASKED = { kind: 'refused', refusal: 'masked' };
   const SHAPE = { kind: 'refused', refusal: 'private-shape' };
@@ -1095,6 +1096,15 @@ describe('the replaced row\'s straddle reads the chain as drawn: a shape over th
       // each adjacent pair keeps the frame with the middle row and the tail stored.
       const WHOLE: FramesScan = (t) => t.includes('quill-harbour-north-wind');
       expect(reduceFrame(at(edge('opus 4 qu'), 'ill-harbour-north-wi', 'nd rest'), W, [], [], WHOLE)).toEqual(NAME);
+    });
+    if (cols === 20) it('at 20 columns, the committed canary split 4/5/3 across three unpadded card rows is refused by the committed matcher (review 4460, F1; a pin, refused on main too)', () => {
+      expect(reduceFrame(at('│ opus 4 zq-c │', '│ anary │', '│ -x7 rest │'), W, [], [], COMMITTED)).toEqual(NAME);
+    });
+    if (cols === 20) it('at 20 columns, a four-row chain: a name of 44 characters, its head in a replaced row and its tail two full rows on, is refused (review 4460, A1; a pin, refused on main too)', () => {
+      // The invented name `quill-harbour-north-wind-east-coast-sea-gull` is split 2/20/20/2 over the rows below: no three
+      // rows hold it whole, so only a matcher over the whole chain finds it.
+      const WHOLE_NAME: FramesScan = (t) => t.includes('quill-harbour-north-wind-east-coast-sea-gull');
+      expect(reduceFrame(at(edge('opus 4 qu'), 'ill-harbour-north-wi', 'nd-east-coast-sea-gu', 'll rest'), { cols, rows: 7 }, [], [], WHOLE_NAME)).toEqual(NAME);
     });
     it(`at ${cols} columns, a match across the break of two replaced rows, in a chain that runs on into a stored row, is kept: it takes no character of a stored row`, () => {
       const full = (s: string): string => s + ' ' + 'x'.repeat(cols - Array.from(s).length - 1);
@@ -1700,7 +1710,7 @@ describe('rule 10, and the receiver\'s check', () => {
     // The nine probes after the eighteen of round 2, wave 197's eleven and wave 203's fifteen, each drawn in its box: a
     // change in what the reducer does with any of them moves the version. None has an answer that depends on the engine.
     const answers = JSON.parse(reducerFingerprint()) as { kind: string; refusal?: string; text?: string; replaced?: Record<string, number> }[];
-    expect(answers).toHaveLength(68);
+    expect(answers).toHaveLength(72);
     expect(answers[18]).toMatchObject({ kind: 'reduced' });
     expect(answers[18]!.text).toContain('› stashed');
     // 27 U6 (a token row, then U+3000, then the tail), 28 U8's token-row arm, 29 its full-row arm, 30 the mark table's
@@ -1755,6 +1765,14 @@ describe('rule 10, and the receiver\'s check', () => {
     // heavy bar). `endsInToken`'s join half answers only on the server's check, so a case holds it, not this table.
     expect(answers.slice(58, 59)).toEqual([{ kind: 'refused', refusal: 'masked' }]);
     for (const i of [59, 60, 61, 62, 63, 64]) expect(answers[i], String(i)).toEqual({ kind: 'refused', refusal: 'private-shape' });
+    // Wave 267, one probe per changed rule, none asking the engine, each kept before the change: 65 a card row ending in `~/`
+    // at its border over a row opening with a component (N2), 66 a model row's `/home/` at a card's border over a row opening
+    // with a letter beyond ASCII (N2), 67 a short model row over the value row of a credential field, bare (N1), 68 the same
+    // field and value both stored in a card, the upper row short of its border (N1).
+    expect(answers.slice(65, 69)).toEqual([
+      { kind: 'refused', refusal: 'private-shape' }, { kind: 'refused', refusal: 'private-shape' },
+      { kind: 'refused', refusal: 'masked' }, { kind: 'refused', refusal: 'masked' },
+    ]);
   });
 });
 
