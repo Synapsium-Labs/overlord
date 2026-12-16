@@ -314,16 +314,16 @@ describe('a Docs page reached inside the console on a phone, in a real Chrome, u
   }
 });
 
-// NO DOCS LINK OPENS A BROWSER TAB. From a console tab, the bar's Docs place (a real anchor at a desk) and the palette's
-// "Go to Docs" (at a desk, and on a phone through the phone bar's Search) move the SAME page to Docs: no `page` event, the console stays the
+// NO DOCS LINK OPENS A BROWSER TAB. From a console tab, the bar's Docs place (a real anchor in the Machinery menu at a desk, a
+// button in the More sheet on a phone) and the palette's "Go to Docs" (at a desk, and on a phone through the phone bar's Search)
+// move the SAME page to Docs: no `page` event, the console stays the
 // console (no `data-tab`, the tab's mark still reads `console`). From a quiet Docs tab at a desk, the bar's Console link moves
 // the same page to the console, and Browser Back returns to the document INSIDE the console, never to the quiet shell.
 describe('Docs links keep to one tab, in a real Chrome', () => {
   for (const [label, view] of [['1280', DESK], ['390', PHONE]] as const) {
     const desk = view === DESK;
-    // Programme console C1 put Projects first, so at 390 the phone bar sheds Docs to its Search (seven places and Search; six fit
-    // beside it): a phone reaches Docs through Search's "Go to Docs", the way every shed place is reached (`phoneDoorsFit`).
-    for (const how of (desk ? ['the bar’s Docs place', 'the palette’s Go to Docs'] : ['the phone bar’s Search, Go to Docs']) as readonly string[]) {
+    // On a phone Docs is a row of the bar's More sheet (programme console C6), and Search's "Go to Docs" reaches it too.
+    for (const how of (desk ? ['the bar’s Docs place', 'the palette’s Go to Docs'] : ['the phone bar’s More, Docs', 'the phone bar’s Search, Go to Docs']) as readonly string[]) {
       it(`${label}, from the console, by ${how}: this page moves to Docs, no tab opens, and it stays the console`, async () => {
         const app = await openAt(view, REFINED, '/fleet');
         try {
@@ -331,8 +331,13 @@ describe('Docs links keep to one tab, in a real Chrome', () => {
           await app.page.waitForTimeout(300);
           const newPages: unknown[] = [];
           app.ctx.on('page', (p) => { newPages.push(p); });
+          // Docs is a row of the bar's Machinery menu at a desk and of the More sheet on a phone (programme console C6).
           if (how === 'the bar’s Docs place') {
-            await app.page.click('nav[aria-label="Primary"] a[href="/docs"]');
+            await app.page.click('nav[aria-label="Primary"] [aria-label="Machinery"]');
+            await app.page.click('[role="menu"] a[href="/docs"]');
+          } else if (how === 'the phone bar’s More, Docs') {
+            await app.page.click('nav.shell-phone-nav [aria-label="More"]');
+            await app.page.click('[role="dialog"] button:has-text("Docs")');
           } else if (how === 'the phone bar’s Search, Go to Docs') {
             await app.page.click('nav.shell-phone-nav [data-command="open-palette"]');
             await app.page.waitForTimeout(300);
