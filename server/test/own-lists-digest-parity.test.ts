@@ -37,8 +37,8 @@ describe('the box\'s launch digest equals the server\'s, for every role an own-l
   });
 });
 
-describe('the parity is red when either side\'s input changes (measured mutants, built here)', () => {
-  it('a box that hashes other bytes (a missing newline) differs from the server\'s digest for every role', () => {
+describe('the parity is red when either side\'s input changes (each digest differs from the hash of a near-miss text)', () => {
+  it('the hash of the row text without its trailing newline differs from both digests, for every role', () => {
     for (const role of OWN_LISTS_ROLES) {
       const mutant = sha256(launchRowTextOf(role).trimEnd());
       expect(mutant).not.toBe(launchDigestOf(role));
@@ -46,7 +46,7 @@ describe('the parity is red when either side\'s input changes (measured mutants,
     }
   });
 
-  it('a role whose row is edited in a test-local copy hashes to another digest, for every role', () => {
+  it('the hash of the row text with `longLived` flipped, in a test-local copy, differs from both digests, for every role', () => {
     for (const role of OWN_LISTS_ROLES) {
       const row = launchRowOf(role) as Record<string, unknown>;
       const edited = `${JSON.stringify({ ...row, longLived: !(row['longLived'] as boolean) })}\n`;

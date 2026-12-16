@@ -2,6 +2,7 @@
 // an OWN-LISTS job's rows as a frames job's, with the role in place of the part, and the two io arms (`remote/io.ts`,
 // `io.ts#localTestboxCapture`) carry the recipe and the role. Twin of `frames-transport.test.ts`; nothing reaches a box.
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import * as testboxOp from '../../agent/src/testboxOp.js';
 import { testboxCaptureTransport } from '../src/testboxCapture.js';
 import { localIOFor, localTestboxCapture, type CaptureAsked } from '../src/io.js';
 import type { BuildCaptureUnavailable } from '../src/buildCaptureLane.js';
@@ -147,5 +148,16 @@ describe('the local arm of FleetIO.testboxCapture, an own-lists ask', () => {
     expect(await localTestboxCapture(BUILD, '/nonexistent-fixture-home', 'own-lists')).toEqual({ ok: false, reason: 'not-started' });
     const asked = await (localIOFor('/nonexistent-fixture-home').testboxCapture as (...a: unknown[]) => Promise<CaptureAsked>)(BUILD, 'own-lists');
     expect(asked).toEqual({ ok: false, reason: 'not-started' });
+  });
+  it('an own-lists ask with a role hands the role to the box-side capture, as the role and never as a part', async () => {
+    const ended: TestboxCaptureReply = { outcome: 'answered', refusal: null, result: null, detail: null, ownLists: RESULT };
+    const capture = vi.spyOn(testboxOp, 'captureTestbox').mockResolvedValue(ended);
+    const home = '/nonexistent-fixture-home';
+    expect(await localTestboxCapture(BUILD, home, 'own-lists', ROLE)).toEqual({ ok: true, reply: ended });
+    expect(capture).toHaveBeenCalledExactlyOnceWith(BUILD, expect.anything(), home, 'own-lists', undefined, ROLE);
+    capture.mockClear();
+    const asked = await (localIOFor(home).testboxCapture as (...a: unknown[]) => Promise<CaptureAsked>)(BUILD, 'own-lists', ROLE);
+    expect(asked).toEqual({ ok: true, reply: ended });
+    expect(capture).toHaveBeenCalledExactlyOnceWith(BUILD, expect.anything(), home, 'own-lists', undefined, ROLE);
   });
 });
