@@ -963,7 +963,11 @@ describe('Build 7 nouns', () => {
       'pageMemoryStore.ts',
       // The pair notice's write (Overlord W2 overlaps B, Task 5; review 5849 F2): `pairMailTx.ts` holds each new episode's mail
       // and the stamp of its row in ONE `tx(coord.db, …)`, in `turnReportTx.ts`' idiom, so the overlaps lane only calls it.
-      'pairMailTx.ts']);
+      'pairMailTx.ts',
+      // The operator's projects (Projects P1): `productsStore.ts` is the one writer of `products`, `product_repositories` and
+      // `programs.product` and their reads, in `programmeLifecycleStore.ts`' idiom: it takes the handle by argument and names it
+      // by `import type`; the doors reach it through the port the composition root binds (`productsStoreOver`).
+      'productsStore.ts']);
     const coordFiles = sources(coordDir);
 
     it('visits the whole directory — a moved directory must turn this red, not disarm it', () => {

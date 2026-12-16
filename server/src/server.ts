@@ -134,6 +134,8 @@ import { registerTokenRoutes } from './token/routes.js';
 import { registerLaneModelsRoutes } from './laneModelsRoutes.js';
 import { registerApprovalCensusRoutes } from './coord/approvalCensusRoutes.js';
 import { registerDelegationBackfillRoutes } from './coord/delegationBackfillRoutes.js';
+import { registerProductsRoutes } from './coord/productsRoutes.js';
+import { productsStoreOver } from './coord/productsStore.js';
 import { overridesViewNow } from './overridesRead.js';
 import { readLaneModels } from './laneModels.js';
 import { registerLinearRoutes, registerLinearWorkspaceRoutes } from './linear/routes.js';
@@ -363,6 +365,8 @@ export const MASKED_GET_ROUTES: ReadonlySet<string> = new Set([
   '/api/approvals/:id', '/api/coord/review-cap/:id',
   // Programme lifecycle W2: a programme's story carries every act's why, written by the operator, a coordinator or the Overlord.
   '/api/programmes/:slug/history',
+  // The operator's projects (Projects P1): programme titles a coordinator wrote.
+  '/api/products',
   // The approval census's read (approvals PR 1): each row's summary is a prompt's command text, masked and redacted at
   // write; the hook masks the answer again with the masker's current fingerprints.
   '/api/approvals/census',
@@ -2382,6 +2386,11 @@ export async function buildServer(deps: Deps, bus = new Bus(), watcher?: FleetWa
   // The approval census's read (approvals plan 2026-11-18, Task 1.4): session-gated, no box token, registered from its own
   // file, which `auth-gate.test.ts`'s `ROUTES` and the box-token census (`APPROVAL_CENSUS_DOORS`) read by name.
   registerApprovalCensusRoutes(app, { sources: (fromMs, toMs) => questions.censusSources(fromMs, toMs), wall: () => deps.time.clock.wall() });
+  // The operator's project doors (Projects P1): session-gated, no box token, registered from their own file, which
+  // `auth-gate.test.ts`'s `ROUTES` and the box-token census (`PRODUCT_DOORS`) read by name.
+  registerProductsRoutes(app, {
+    store: () => (deps.coord === undefined ? undefined : productsStoreOver(deps.coord.db)), now: () => deps.time.clock.wall(),
+  });
   // The one-time pass over the delegation broker's unmeasured records (session helpers S2, D-8874): its dry run, pass and undo, session-gated,
   // no box token, registered from its own file, which `auth-gate.test.ts`'s `ROUTES` and the box-token census (`DELEGATION_BACKFILL_DOORS`) read.
   registerDelegationBackfillRoutes(app, {

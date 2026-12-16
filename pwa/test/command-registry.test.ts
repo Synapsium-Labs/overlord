@@ -77,8 +77,9 @@ describe('the base commands', () => {
   });
 
   it('the two Settings diagnostics keep their own routes and Go to commands, and are not sections (library 1.1 take-up, Task 9)', () => {
-    // Nine since settings plan S1 Task 5 (Edit as JSON); eight since polish wave 214 (Debug, whose page is now their door).
-    expect(SETTINGS_SECTIONS).toHaveLength(9);
+    // Ten since Projects P1 (Projects, the first); nine since settings plan S1 Task 5 (Edit as JSON); eight since polish wave 214
+    // (Debug, whose page is now their door).
+    expect(SETTINGS_SECTIONS).toHaveLength(10);
     for (const [id, path] of [['go-reader-lab', '/settings/reader-lab'], ['go-measure-highlighting', '/settings/measure-highlighting']] as const) {
       expect(GO_TO.find((g) => g.id === id)?.path, id).toBe(path);
       expect(matchRoute(path)?.route.id, path).toBe(id.slice(3));
@@ -136,6 +137,8 @@ describe("the ids are W2's door table's", () => {
       // The Flows screen (flows design 2026-11-19 §9): a top route's door.
       'go-flows',
       // Settings Task R2b1 (D-5504): one per section, its door the section's index row.
+      // Projects P1: Settings › Projects, the first section; its door is its index row.
+      'go-settings-projects',
       'go-settings-updates', 'go-settings-appearance', 'go-settings-notifications', 'go-settings-automation',
       'go-settings-security',
       // D-8932: the Integrations section, Settings' sixth; its door is its index row.
@@ -283,6 +286,8 @@ describe('the top search: terms, tier and search-only (D-6714)', () => {
       && id !== 'go-settings-debug'
       // Settings plan S1 Task 5: Go to Settings › Edit as JSON the same way; its own place is pinned below.
       && id !== 'go-settings-edit-as-json'
+      // Projects P1: Go to Settings › Projects the same way; its own rank row and place are pinned below.
+      && id !== 'go-settings-projects'
       // Reader mode's `r` (X6 XR1.5) is read without the same way: its `when` keeps it out of the palette.
       && id !== 'toggle-reader-mode'
       // The reader layouts' five commands (D-9180) are read without the same way: their `when` keeps them off every other screen, and
@@ -313,6 +318,9 @@ describe('the top search: terms, tier and search-only (D-6714)', () => {
     // Settings plan S1 Task 5: Settings › Edit as JSON, the eighth page, right after the Overlord's.
     expect(baseCommands().find((c) => c.id === 'go-settings-edit-as-json')?.title).toBe('Go to Settings › Edit as JSON');
     expect(empty.indexOf('go-settings-edit-as-json'), 'after Overlord').toBe(empty.indexOf('go-settings-overlord') + 1);
+    // Projects P1: Settings › Projects, the first page, right before Updates.
+    expect(baseCommands().find((c) => c.id === 'go-settings-projects')?.title).toBe('Go to Settings › Projects');
+    expect(empty.indexOf('go-settings-projects'), 'before Updates').toBe(empty.indexOf('go-settings-updates') - 1);
     // Polish wave 214: Settings › Debug, the ninth page, right after Edit as JSON, and the one command whose title holds "debug".
     expect(rankCommands('debug', baseCommands()).map((c) => c.id)).toEqual(['go-settings-debug']);
     expect(empty.indexOf('go-settings-debug'), 'after Edit as JSON').toBe(empty.indexOf('go-settings-edit-as-json') + 1);

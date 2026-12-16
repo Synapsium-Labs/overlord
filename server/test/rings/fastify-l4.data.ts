@@ -74,6 +74,7 @@ export const FASTIFY_L4_ALLOWLIST: EntrySet = {
   'server/src/coord/overlordResearchRoutes.ts': { reason: "the Overlord's research ask door: a box-token lane behind the gate, in shadow, each question recorded with its line through the one read runner's write arm, and nothing leaves (W2r PR 3)", since: '2026-12-04' },
   'server/src/coord/overlordRequestRoutes.ts': { reason: "the Overlord's four request doors: box-token lanes behind the gate, each refused capability-missing until overlord-route-v1, each one transaction that writes its act and its request (W2 request record PR B)", since: '2026-12-13' },
   'server/src/laneModelsRoutes.ts': { reason: "the Models sheet's write door, POST /api/models/:lane (revert of one class; model-class-advance R4)", since: '2026-11-18' },
+  'server/src/coord/productsRoutes.ts': { reason: "the operator's project doors: the list, create, rename, repositories, merge and a programme's assign, session-gated (Projects P1)", since: '2026-12-15' },
   'server/src/coord/approvalCensusRoutes.ts': { reason: "the approval census's read, its one session-gated GET (approvals PR 1, Task 1.4)", since: '2026-11-18' },
   'server/src/coord/approvalParkDoor.ts': { reason: "the operator door's approval arm, its step-up ladder over the request and reply (approvals PR 3)", since: '2026-11-19' },
   'server/src/responses/routes.ts': { reason: 'the receipts door, POST /api/responses/receipts (Overlord W1 responses A)', since: '2026-11-16' },

@@ -68,6 +68,7 @@ import type { RenewalMode, RenewalModeView } from '../../../shared/continuity';
 import type { TestboxAdminFields, TestboxAdminSub } from '../../../shared/testbox-admin';
 import type { ProjectAddAnswer, ProjectAddBody } from '../../../shared/projectAdd';
 import type { LinkingWriteBody, ProjectLinkingWire } from '../../../shared/linking';
+import type { ProductAnswer, ProductMergeBody, ProductsAnswer, ProgrammeProductAnswer } from '../../../shared/products';
 import type { DesignateBody, DesignationView, OverlordModelClass, RebindSaw } from '../../../shared/overlord-designation';
 import type { ConsentAnswer, ConsentDoorBody, StartNowConsent } from '../../../shared/overlord-consent';
 import type { PoolSet } from '../../../shared/poolset';
@@ -757,6 +758,17 @@ export function createApi(fetchImpl: typeof fetch = (...args) => fetch(...args))
      *  clears each). The answer is the stored row, read back after the write, and is what the card shows. */
     saveLinking: (project: string, body: LinkingWriteBody) =>
       postJson<{ ok: true; linking: ProjectLinkingWire }>(`/api/projects/${encodeURIComponent(project)}/linking`, body),
+    /** The operator's projects (Projects P1): the list read, and its five writes. Each write answers the project it left (the
+     *  assign answers the programme and its project); a refusal rejects with the server's word in the `ApiError`'s body. */
+    products: () => getJson<ProductsAnswer>('/api/products'),
+    createProduct: (name: string, repositories: readonly string[] = []) =>
+      postJson<ProductAnswer>('/api/products', { name, repositories }),
+    renameProduct: (id: number, name: string) => postJson<ProductAnswer>(`/api/products/${id}/name`, { name }),
+    setProductRepository: (id: number, repository: string, member: boolean) =>
+      postJson<ProductAnswer>(`/api/products/${id}/repositories`, { repository, member }),
+    mergeProduct: (id: number, body: ProductMergeBody) => postJson<ProductAnswer>(`/api/products/${id}/merge`, body),
+    assignProgrammeProduct: (slug: string, product: number) =>
+      postJson<ProgrammeProductAnswer>(`/api/programmes/${encodeURIComponent(slug)}/product`, { product }),
     /** The hierarchy settings (D-8184): `GET /api/hierarchy`, `POST /api/projects/:project/hierarchy` (the stored settings), and
      *  `POST /api/hierarchy/owner` (one coordinator for every project). */
     hierarchy: () => getJson<HierarchyAnswer>('/api/hierarchy'),

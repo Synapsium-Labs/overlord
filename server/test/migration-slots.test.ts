@@ -38,6 +38,8 @@ const NEWEST_SLOTS: ReadonlyArray<readonly [number, string]> = [
   [175, 'CREATE TABLE coord_start_scopes'],
   [178, 'ALTER TABLE coordinator_calls ADD COLUMN ticketKey TEXT'],
   [181, 'CREATE TABLE continuity_degrade_stays'],
+  // Projects P1: the products tables and programs.product.
+  [183, 'CREATE TABLE product_repositories'],
 ];
 
 /** A migration's text with SQL line comments dropped and whitespace collapsed, so a banner's wording never matches. */

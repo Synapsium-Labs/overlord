@@ -44,6 +44,8 @@ export const SETTINGS_INDEX_TEXT = {
     automation: 'What the server does to the fleet by itself: checking on quiet workers, abandoning dispatches that never '
       + 'came back, and clearing what dead sessions leave behind.',
     security: 'Who can open this console, and the key the fleet box uses to call this server.',
+    // Projects P1: what a project is, in the design's words (§1, second ruling).
+    projects: 'Your projects: the repositories each one works with, and the programmes that run in it.',
     integrations: 'Linear keys and project linking, GitHub, and the folders, item links and default branches used by Docs.',
     overlord: 'The Overlord: start, rebind, restart or retire it, how far it acts alone, its model class and accounts, when it '
       + 'renews, and the facts it reads about each account.',
@@ -528,6 +530,13 @@ export const SETTINGS_CARDS = {
     privateNames: {
       scope: SETTINGS_SCOPE.fleet, title: 'Private-name list',
       purpose: 'Names the relay checks outgoing text for. The list is never shown back.',
+    },
+  },
+  /** Projects P1: one card, the projects list; its sentences are `projectsWords.ts`'s. */
+  projects: {
+    list: {
+      scope: SETTINGS_SCOPE.fleet, title: 'Projects',
+      purpose: 'What you own and work on. A project holds repositories and the programmes that run in them; a repository may be in more than one project.',
     },
   },
   /** Settings plan S1 Task 5: Edit as JSON is one document and no cards; its words are `editAsJsonWords.ts`'s. */
