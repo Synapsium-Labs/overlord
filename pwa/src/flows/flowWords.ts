@@ -1,6 +1,7 @@
 // The Flows screen's words for assistive tech (flows design 2026-11-19 §9, wave 5a), and for the account gate's answers
 // to a Flows write (Kit wave 15 PR A). Ring L1: pure, no store, no DOM.
 import type { FlowBlock, FlowMoveMapping,FlowMovePreview, FlowMoveView } from '../../../shared/flows';
+import type { FlowNeed, FlowNeedsView } from '../../../shared/kit';
 import { ApiError } from '../lib/apiError';
 import { refusalText } from '../lib/refusalWords';
 import { KIND_WORD } from './flowEdits';
@@ -217,3 +218,78 @@ export const flowDraggingWords = (outcome: string, from: string): string =>
 export const flowConnectedWords = (outcome: string, from: string, to: string): string => `${outcome} from ${from} now leads to ${to}.`;
 export const FLOW_CONNECT_CANCELLED = 'Not connected.';
 export const FLOW_CONNECT_MISSED = 'Not connected: release over a step.';
+
+// Kit wave 19, task 7: what a flow needs from the kit store, and the plugin templates beside the built-in ones.
+
+/** The plugin count a flow needs from the kit store: "Needs 2 plugins." */
+export const flowNeedsLine = (needs: readonly FlowNeed[]): string => `Needs ${needs.length} plugin${needs.length === 1 ? '' : 's'}.`;
+
+/** One need, in a sentence: what the kit store lacks of the plugin, and where the operator mends it. */
+export function flowNeedWords(n: FlowNeed): string {
+  if (n.why === 'absent') return `${n.package} is not in the kit store. Installing a package arrives with the package store.`;
+  if (n.why === 'untrusted-source') return `${n.package}'s source is not trusted: trust it on the Kit page.`;
+  if (n.why === 'other-version') return `The kit store holds ${n.package} at another version.`;
+  const from = n.candidates ?? [];
+  return from.length === 0 ? `${n.package} is offered by more than one source: name one under Plugins.`
+    : `${n.package} is offered by ${from.length === 2 ? 'two' : from.length} sources (${from.join(', ')}): name one under Plugins.`;
+}
+
+export const FLOW_OPEN_KIT = 'Open Kit';
+
+/** A needs read says what it says in one line: the count, nothing for none, or why the kit store could not be read. */
+export function flowNeedsViewLine(view: FlowNeedsView): string {
+  if (view.state === 'unreadable') {
+    return view.detail === '' ? 'The kit store could not be read, so what this flow needs is not known.' : `The kit store could not be read: ${view.detail}`;
+  }
+  return view.needs.length === 0 ? '' : flowNeedsLine(view.needs);
+}
+
+/** Whether Publish waits: the draft is saved (a dirty draft saves first, and the save's answer decides) and the kit store cannot
+ *  serve it, or could not be read. An older server sends no reading, which gates nothing. */
+export const flowPublishGated = (needs: FlowNeedsView | undefined, dirty: boolean): boolean =>
+  !dirty && needs !== undefined && (needs.state === 'unreadable' || needs.needs.length > 0);
+
+const isFlowNeed = (v: unknown): v is FlowNeed => typeof v === 'object' && v !== null && typeof (v as { package?: unknown }).package === 'string'
+  && typeof (v as { why?: unknown }).why === 'string';
+
+/** The two codes a Flows write is refused with when the kit store cannot serve the flow (Kit wave 19), keyed for `refusalText`:
+ *  `needs-packages` (409, carrying the needs) and `store-unreadable` (503, carrying the reason). */
+const FLOW_NEEDS_REFUSALS: Readonly<Record<'needs-packages' | 'store-unreadable', string>> = {
+  'needs-packages': 'needs-packages', 'store-unreadable': 'store-unreadable',
+};
+
+/** A refused Publish, "Use for new programmes" or move read as a needs view: the needs the 409 carries, or the 503's reason. Null
+ *  for any other refusal, and for a 409 whose needs do not read, which the caller says in its ordinary words. */
+export function flowRefusalNeeds(e: unknown): FlowNeedsView | null {
+  const code = refusalText(e, FLOW_NEEDS_REFUSALS);
+  if (code === null) return null;
+  const body = (e as ApiError).body as { needs?: unknown; detail?: unknown };
+  if (code === 'store-unreadable') return { state: 'unreadable', detail: typeof body.detail === 'string' ? body.detail : '' };
+  return Array.isArray(body.needs) && body.needs.every(isFlowNeed) ? { state: 'read', needs: body.needs } : null;
+}
+
+/** Why a write was refused for the kit store, said after "Not published:", "Not changed:" and "Not moved:"; the needs themselves
+ *  are said under the action row. */
+export const flowNeedsRefusedWhy = (view: FlowNeedsView): string =>
+  view.state === 'unreadable' ? 'the kit store could not be read' : 'the kit store cannot serve this flow';
+
+/** What the Plugins section says it is for, and its two lists. */
+export const FLOW_PLUGINS_PURPOSE =
+  "The plugins this flow needs. A skill step names its plugin; list one here to say which source it comes from.";
+export const FLOW_PLUGINS_FROM_STEPS = 'From steps';
+export const FLOW_PLUGINS_LISTED = 'Listed';
+export const FLOW_PLUGINS_NONE_STEPS = 'No step names a plugin.';
+export const FLOW_PLUGINS_NONE_LISTED = 'None listed.';
+
+/** One listed requirement, as the kit store names it: `<package>@<source>`, then the version when the flow cares. */
+export const flowRequirementWords = (r: { readonly package: string; readonly source: string; readonly version?: string }): string =>
+  `${r.package}@${r.source}${r.version === undefined ? '' : ` ${r.version}`}`;
+
+/** The chip on a template a package contributes: the package and its version. */
+export const flowTemplatePackageWords = (p: { readonly name: string; readonly version: string }): string => `from ${p.name} ${p.version}`;
+
+/** The Templates section's line when the server took none of some package templates. */
+export const flowSkippedTemplatesLine = (n: number): string => `${n} package template${n === 1 ? '' : 's'} could not be read.`;
+
+/** A hidden id no template carries any more (a package that left the kit store), listed under Show hidden so it can be unhidden. */
+export const flowStaleHiddenWords = (id: string): string => `${id}: no longer offered`;

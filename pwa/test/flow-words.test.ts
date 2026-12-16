@@ -11,7 +11,10 @@ import {
   FLOW_CONNECT_CANCELLED, FLOW_CONNECT_MISSED, flowConnectedWords, flowConnectingWords, flowDraggingWords, flowHandleName,
   FLOW_TEMPLATE_HIDE, FLOW_TEMPLATE_UNHIDE, FLOW_TEMPLATES_ALL_HIDDEN, flowShowHiddenWord, flowTemplateHideName, flowTemplateNotHidden,
   flowTemplateNotUnhidden, flowTemplateUnhideName, flowTemplateHiddenWords, flowTemplateUnhiddenWords,
+  FLOW_OPEN_KIT, flowNeedWords, flowNeedsLine, flowNeedsViewLine, flowPublishGated, flowRefusalNeeds, flowSkippedTemplatesLine, flowStaleHiddenWords,
+  flowTemplatePackageWords, flowNeedsRefusedWhy, flowRequirementWords,
 } from '../src/flows/flowWords';
+import type { FlowNeed } from '../../shared/kit';
 
 // Kit wave 15 PR A: the account gate's refusals of a Flows write, in words, read through `refusalText` (review 4863 F3).
 describe("the account gate's words on the Flows page", () => {
@@ -247,5 +250,69 @@ describe('the move to a newer version in words', () => {
     expect(flowMoveHistoryWords(m)).toBe('Moved from v1 to v3, at verify');
     expect(flowMoveHistoryWords({ ...m, picked: true })).toBe('Moved from v1 to v3, at verify (picked)');
     expect(flowMoveHistoryWords({ ...m, toBlock: null })).toBe('Moved from v1 to v3, where its runs place it');
+  });
+});
+
+// Kit wave 19, task 7: what a flow needs from the kit store, said in words, and when Publish waits for it.
+describe('what a flow needs (Kit wave 19)', () => {
+  const need = (n: Partial<FlowNeed>): FlowNeed => ({ package: 'package-a', source: 'source-a', why: 'absent', from: 'requires', ...n });
+  it('counts the plugins, one or many', () => {
+    expect(flowNeedsLine([need({}), need({ package: 'package-b' })])).toBe('Needs 2 plugins.');
+    expect(flowNeedsLine([need({})])).toBe('Needs 1 plugin.');
+  });
+  it('says one sentence per reason, naming the plugin', () => {
+    expect(flowNeedWords(need({ why: 'absent' }))).toBe('package-a is not in the kit store. Installing a package arrives with the package store.');
+    expect(flowNeedWords(need({ why: 'untrusted-source' }))).toBe("package-a's source is not trusted: trust it on the Kit page.");
+    expect(flowNeedWords(need({ why: 'ambiguous', source: null, candidates: ['source-a', 'source-b'] })))
+      .toBe('package-a is offered by two sources (source-a, source-b): name one under Plugins.');
+    expect(flowNeedWords(need({ why: 'other-version' }))).toBe('The kit store holds package-a at another version.');
+  });
+  it('an ambiguous need with no candidates read still says what to do', () => {
+    expect(flowNeedWords(need({ why: 'ambiguous', source: null }))).toBe('package-a is offered by more than one source: name one under Plugins.');
+  });
+  it('names the Open Kit door', () => { expect(FLOW_OPEN_KIT).toBe('Open Kit'); });
+  // Red when Publish stops waiting on a saved draft's needs, or on a needs read that failed.
+  it('gates Publish on a saved draft with needs or an unreadable read, never on a dirty draft, no needs or an older server', () => {
+    const read = (n: FlowNeed[]) => ({ state: 'read' as const, needs: n });
+    expect(flowPublishGated(read([need({})]), false)).toBe(true);
+    expect(flowPublishGated({ state: 'unreadable', detail: 'x' }, false)).toBe(true);
+    expect(flowPublishGated(read([]), false)).toBe(false);
+    expect(flowPublishGated(undefined, false)).toBe(false);
+    // Dirty: Publish saves first, and the save's answer decides.
+    expect(flowPublishGated(read([need({})]), true)).toBe(false);
+  });
+  it('says a view in one line: the count, or why the store could not be read', () => {
+    expect(flowNeedsViewLine({ state: 'read', needs: [need({})] })).toBe('Needs 1 plugin.');
+    expect(flowNeedsViewLine({ state: 'read', needs: [] })).toBe('');
+    expect(flowNeedsViewLine({ state: 'unreadable', detail: 'disk gone' })).toBe('The kit store could not be read: disk gone');
+    expect(flowNeedsViewLine({ state: 'unreadable', detail: '' })).toBe('The kit store could not be read, so what this flow needs is not known.');
+  });
+  it('says why a write was refused, after "Not published:" and the like', () => {
+    expect(flowNeedsRefusedWhy({ state: 'read', needs: [need({})] })).toBe('the kit store cannot serve this flow');
+    expect(flowNeedsRefusedWhy({ state: 'unreadable', detail: 'x' })).toBe('the kit store could not be read');
+  });
+  it('says an ambiguous need by its count of sources, however many', () => {
+    expect(flowNeedWords(need({ why: 'ambiguous', source: null, candidates: ['source-a', 'source-b', 'source-c'] })))
+      .toBe('package-a is offered by 3 sources (source-a, source-b, source-c): name one under Plugins.');
+  });
+  it('reads a needs-packages refusal and a store-unreadable one off the wire, and nothing else', () => {
+    const n = need({});
+    expect(flowRefusalNeeds(new ApiError(409, { error: 'needs-packages', detail: 'needs 1 plugin(s)', needs: [n] }))).toEqual({ state: 'read', needs: [n] });
+    expect(flowRefusalNeeds(new ApiError(503, { error: 'store-unreadable', detail: 'disk gone' }))).toEqual({ state: 'unreadable', detail: 'disk gone' });
+    expect(flowRefusalNeeds(new ApiError(503, { error: 'store-unreadable' }))).toEqual({ state: 'unreadable', detail: '' });
+    for (const e of [new ApiError(409, { error: 'conflict' }), new ApiError(409, { error: 'needs-packages' }), new ApiError(409, { error: 'needs-packages', needs: 'x' }),
+      new ApiError(409, { error: 'needs-packages', needs: [{ nope: 1 }] }), new ApiError(409, null), new Error('x'), null]) {
+      expect(flowRefusalNeeds(e), String(e)).toBeNull();
+    }
+  });
+  it('says a listed requirement as the kit store names it', () => {
+    expect(flowRequirementWords({ package: 'package-a', source: 'source-a' })).toBe('package-a@source-a');
+    expect(flowRequirementWords({ package: 'package-a', source: 'source-a', version: '1.0.0' })).toBe('package-a@source-a 1.0.0');
+  });
+  it('says a package template chip, the skipped line and a stale hidden row', () => {
+    expect(flowTemplatePackageWords({ name: 'package-a', version: '1.2.0' })).toBe('from package-a 1.2.0');
+    expect(flowSkippedTemplatesLine(1)).toBe('1 package template could not be read.');
+    expect(flowSkippedTemplatesLine(3)).toBe('3 package templates could not be read.');
+    expect(flowStaleHiddenWords('package-a:lean')).toBe('package-a:lean: no longer offered');
   });
 });

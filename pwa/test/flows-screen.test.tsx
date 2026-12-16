@@ -3,7 +3,9 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { flowExportJson, flowMoveSeenOf, skeletonFlowDoc, type FlowAnswer, type FlowDoc, type FlowMoveAnswer, type FlowMovePreview, type FlowsListAnswer } from '../../shared/flows';
+import type { FlowNeed, FlowNeedsView } from '../../shared/kit';
 import { FlowsScreen } from '../src/flows/FlowsScreen';
+import { addStepAfter, setBlock } from '../src/flows/flowEdits';
 import { flowHandleName, stepButtonName } from '../src/flows/flowWords';
 
 type Call = { url: string; method: string; body: unknown };
@@ -1356,5 +1358,228 @@ describe('Move to vN on the Flows page (Kit wave 17)', () => {
     const first = await screen.findByText('Moved from v1 to v2, where its runs place it');
     const second = screen.getByText('Moved from v2 to v3, at merge (picked)');
     expect(first.compareDocumentPosition(second) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+});
+
+// Kit wave 19, task 7: what a flow needs from the kit store, its Plugins section and the templates a package contributes.
+describe('what a flow needs, and its plugins (Kit wave 19)', () => {
+  const need = (n: Partial<FlowNeed> = {}): FlowNeed => ({ package: 'package-a', source: null, why: 'absent', from: 'skill', ...n });
+  const withNeeds = (doc: FlowDoc, needs: FlowNeedsView | undefined, versions: number[] = []): FlowAnswer => ({ ...answerFor(doc, versions), ...(needs !== undefined ? { needs } : {}) });
+  /** A skeleton with one skill step naming `package-a`'s skill. */
+  const skillDoc = (): FlowDoc => {
+    const added = addStepAfter(skeletonFlowDoc('Mine'), 'dispatch')!;
+    return setBlock(added.doc, added.id, { kind: 'skill', skill: 'package-a:lean' });
+  };
+  const needsRefusal = { status: 409, body: { error: 'needs-packages', detail: 'needs 2 plugin(s)', needs: [need(), need({ package: 'package-b', why: 'untrusted-source', source: 'source-b' })] } };
+  const stepClient = () => ({
+    stepUpStart: vi.fn().mockResolvedValue({ allowCredentialIdsB64url: [] }),
+    stepUpFinish: vi.fn(),
+    stepUpPassphrase: vi.fn().mockResolvedValue({ stepUpFreshUntil: Date.now() + 300_000 }),
+  });
+
+  // Red when the Publish gate is removed: the button would be enabled over a draft the kit store cannot serve.
+  it('a saved draft with needs says what, offers Open Kit, and Publish waits', async () => {
+    stubServer(() => ({ body: withNeeds(skeletonFlowDoc('Mine'), { state: 'read', needs: [need(), need({ package: 'package-b', why: 'other-version', source: 'source-b', from: 'requires' })] }) }));
+    render(<FlowsScreen openId={4} />);
+    expect(await screen.findByText('Needs 2 plugins.')).toBeInTheDocument();
+    expect(screen.getByText('package-a is not in the kit store. Installing a package arrives with the package store.')).toBeInTheDocument();
+    expect(screen.getByText('The kit store holds package-b at another version.')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Open Kit' })).toHaveAttribute('href', '/kit');
+    expect(screen.getByRole('button', { name: 'Publish v1' })).toBeDisabled();
+  });
+
+  it('a needs read that failed says so, and Publish waits', async () => {
+    stubServer(() => ({ body: withNeeds(skeletonFlowDoc('Mine'), { state: 'unreadable', detail: 'disk gone' }) }));
+    render(<FlowsScreen openId={4} />);
+    expect(await screen.findByText('The kit store could not be read: disk gone')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Publish v1' })).toBeDisabled();
+  });
+
+  it('a draft that needs nothing, and an older server that says nothing, show no needs and publish', async () => {
+    stubServer(() => ({ body: withNeeds(skeletonFlowDoc('Mine'), { state: 'read', needs: [] }) }));
+    const first = render(<FlowsScreen openId={4} />);
+    expect(await screen.findByRole('button', { name: 'Publish v1' })).toBeEnabled();
+    expect(screen.queryByText(/^Needs \d/)).toBeNull();
+    expect(screen.queryByRole('link', { name: 'Open Kit' })).toBeNull();
+    first.unmount();
+    stubServer(() => ({ body: withNeeds(skeletonFlowDoc('Mine'), undefined) }));
+    render(<FlowsScreen openId={4} />);
+    expect(await screen.findByRole('button', { name: 'Publish v1' })).toBeEnabled();
+    expect(screen.queryByText(/^Needs \d/)).toBeNull();
+  });
+
+  // Red when Publish publishes after a save that answered needs: it must save, show the needs and stop.
+  it('Publish on an unsaved draft saves first, and does not publish when the save answers needs', async () => {
+    const calls = stubServer((c) => {
+      if (c.method === 'PUT') return { body: { ok: true, problems: [], needs: { state: 'read', needs: [need()] } } };
+      if (c.method === 'POST') return { body: { ok: true, version: 1 } };
+      return { body: withNeeds(skeletonFlowDoc('Mine'), { state: 'read', needs: [] }) };
+    });
+    render(<FlowsScreen openId={4} />);
+    fireEvent.change(await screen.findByRole('textbox', { name: 'Title' }), { target: { value: 'Renamed' } });
+    expect(screen.getByRole('button', { name: 'Publish v1' })).toBeEnabled();
+    fireEvent.click(screen.getByRole('button', { name: 'Publish v1' }));
+    expect(await screen.findByText('Needs 1 plugin.')).toBeInTheDocument();
+    expect(calls.filter((c) => c.method === 'PUT')).toHaveLength(1);
+    expect(calls.filter((c) => c.method === 'POST')).toHaveLength(0);
+    expect(screen.getByRole('button', { name: 'Publish v1' })).toBeDisabled();
+  });
+
+  it('a save that answers no needs lets Publish go on', async () => {
+    let saved = false;
+    stubServer((c) => {
+      if (c.method === 'PUT') { saved = true; return { body: { ok: true, problems: [], needs: { state: 'read', needs: [] } } }; }
+      if (c.method === 'POST') return { body: { ok: true, version: 1 } };
+      // The stored draft needed a plugin until the save; the server reads it again after the publish.
+      return { body: withNeeds(skeletonFlowDoc('Mine'), { state: 'read', needs: saved ? [] : [need()] }) };
+    });
+    render(<FlowsScreen openId={4} />);
+    fireEvent.change(await screen.findByRole('textbox', { name: 'Title' }), { target: { value: 'Renamed' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Publish v1' }));
+    expect(await screen.findByText('Published as version 1.')).toBeInTheDocument();
+    expect(screen.queryByText(/^Needs \d/)).toBeNull();
+  });
+
+  it('a needs-packages refusal of Publish shows the same line, the sentences and Open Kit', async () => {
+    stubServer((c) => (c.method === 'POST' ? needsRefusal : { body: withNeeds(skeletonFlowDoc('Mine'), { state: 'read', needs: [] }) }));
+    render(<FlowsScreen openId={4} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Publish v1' }));
+    expect(await screen.findByText('Needs 2 plugins.')).toBeInTheDocument();
+    expect(screen.getByText("package-b's source is not trusted: trust it on the Kit page.")).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Open Kit' })).toHaveAttribute('href', '/kit');
+    expect(screen.getByText('Not published: the kit store cannot serve this flow')).toBeInTheDocument();
+  });
+
+  it('a store-unreadable refusal shows its detail', async () => {
+    stubServer((c) => (c.method === 'POST' ? { status: 503, body: { error: 'store-unreadable', detail: 'disk gone' } } : { body: withNeeds(skeletonFlowDoc('Mine'), undefined) }));
+    render(<FlowsScreen openId={4} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Publish v1' }));
+    expect(await screen.findByText('The kit store could not be read: disk gone')).toBeInTheDocument();
+  });
+
+  it('naming the flow the default refused for needs shows the line', async () => {
+    stubServer((c) => (c.method === 'PUT' && c.url === '/api/flows/default' ? needsRefusal : { body: withNeeds(skeletonFlowDoc('Mine'), { state: 'read', needs: [] }, [1]) }));
+    render(<FlowsScreen openId={4} stepUpDeps={{ client: stepClient() }} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Use for new programmes' }));
+    expect(await screen.findByText('Needs 2 plugins.')).toBeInTheDocument();
+    expect(screen.getByText('Not changed: the kit store cannot serve this flow')).toBeInTheDocument();
+  });
+
+  it('a move refused for needs says the line in the row', async () => {
+    const base = withNeeds(skeletonFlowDoc('Mine'), { state: 'read', needs: [] }, [1, 3]);
+    const MOVE = '/api/flows/4/programmes/programme-a/move';
+    const preview = { from: 1, to: 3, current: null, mapping: { kind: 'run' as const, position: { blockId: null, why: 'before the first wave' } }, changedPrompts: [], removedBlocks: [] };
+    stubServer((c) => {
+      if (c.url === MOVE) return (c.body as { apply?: boolean }).apply === true ? needsRefusal : { body: { ok: true, preview } };
+      if (c.url.endsWith('/programmes')) return { body: { programmes: [{ slug: 'programme-a', title: 'Title programme-a', version: 1, position: { blockId: null, blockTitle: null, why: 'before the first wave' } }] } };
+      return { body: { ...base, flow: { ...base.flow, pinnedBy: 1 } } };
+    });
+    render(<FlowsScreen openId={4} stepUpDeps={{ client: stepClient() }} />);
+    fireEvent.click(await screen.findByRole('button', { name: /^Move to v3/ }));
+    fireEvent.click(await screen.findByRole('button', { name: /^Confirm the move/ }));
+    expect((await screen.findAllByText('Needs 2 plugins.')).length).toBeGreaterThan(0);
+    expect(screen.getByText('Not moved: the kit store cannot serve this flow')).toBeInTheDocument();
+  });
+
+  it('editing after a refusal clears it, so the line is the stored draft\'s again', async () => {
+    stubServer((c) => (c.method === 'POST' ? needsRefusal : { body: withNeeds(skeletonFlowDoc('Mine'), { state: 'read', needs: [] }) }));
+    render(<FlowsScreen openId={4} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Publish v1' }));
+    await screen.findByText('Needs 2 plugins.');
+    fireEvent.change(screen.getByRole('textbox', { name: 'Title' }), { target: { value: 'Renamed' } });
+    expect(screen.queryByText('Needs 2 plugins.')).toBeNull();
+  });
+
+  describe('the Plugins section', () => {
+    it('lists the plugins the steps name, read-only, and says none when none is named', async () => {
+      stubServer(() => ({ body: withNeeds(skillDoc(), { state: 'read', needs: [] }) }));
+      const first = render(<FlowsScreen openId={4} />);
+      const section = (await screen.findByRole('heading', { name: 'Plugins' })).closest('section')!;
+      expect(within(section).getByText('From steps')).toBeInTheDocument();
+      expect(within(section).getByText('package-a')).toBeInTheDocument();
+      expect(within(section).queryByRole('button', { name: /Remove package-a$/ })).toBeNull();
+      first.unmount();
+      stubServer(() => ({ body: withNeeds(skeletonFlowDoc('Mine'), undefined) }));
+      render(<FlowsScreen openId={4} />);
+      expect(await screen.findByText('No step names a plugin.')).toBeInTheDocument();
+      expect(screen.getByText('None listed.')).toBeInTheDocument();
+    });
+
+    it('adds a listed plugin, marks the draft unsaved, saves it, and removes it again', async () => {
+      const calls = stubServer((c) => (c.method === 'PUT' ? { body: { ok: true, problems: [] } } : { body: withNeeds(skeletonFlowDoc('Mine'), undefined) }));
+      render(<FlowsScreen openId={4} />);
+      fireEvent.change(await screen.findByRole('textbox', { name: 'Plugin package' }), { target: { value: 'package-a' } });
+      expect(screen.getByRole('button', { name: 'Add plugin' })).toBeDisabled();
+      fireEvent.change(screen.getByRole('textbox', { name: 'Plugin source' }), { target: { value: 'source-a' } });
+      fireEvent.change(screen.getByRole('textbox', { name: 'Plugin version (optional)' }), { target: { value: '1.0.0' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Add plugin' }));
+      expect(screen.getByText('package-a@source-a 1.0.0')).toBeInTheDocument();
+      expect(screen.getByText('unsaved changes')).toBeInTheDocument();
+      expect(screen.getByRole('textbox', { name: 'Plugin package' })).toHaveValue('');
+      fireEvent.click(screen.getByRole('button', { name: 'Save draft' }));
+      await waitFor(() => expect(calls.some((c) => c.method === 'PUT')).toBe(true));
+      expect((calls.find((c) => c.method === 'PUT')!.body as { doc: FlowDoc }).doc.requires).toEqual([{ package: 'package-a', source: 'source-a', version: '1.0.0' }]);
+      fireEvent.click(screen.getByRole('button', { name: 'Remove package-a@source-a' }));
+      expect(screen.queryByText('package-a@source-a 1.0.0')).toBeNull();
+      expect(screen.getByText('None listed.')).toBeInTheDocument();
+    });
+
+    it('shows a listed plugin of the stored draft, and rule 8\'s problem for a name the kit cannot take', async () => {
+      const doc = { ...skeletonFlowDoc('Mine'), requires: [{ package: 'Package A', source: 'source-a' }] };
+      stubServer(() => ({ body: withNeeds(doc, undefined) }));
+      render(<FlowsScreen openId={4} />);
+      expect(await screen.findByText('Package A@source-a')).toBeInTheDocument();
+      const problems = (await screen.findByRole('heading', { name: 'Problems' })).closest('section')!;
+      expect(within(problems).getByText(/not a package name/)).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Publish v1' })).toBeDisabled();
+    });
+  });
+
+  describe('templates a package contributes', () => {
+    const template = (id: string, title: string, extra: object = {}) => ({ id, version: 1, title, note: `${title} note.`, doc: skeletonFlowDoc(title), ...extra });
+    const HIDE = '/api/flows/templates/hidden';
+
+    it('marks a package template with its package and version, and a built-in one with nothing', async () => {
+      stubServer(() => ({ body: { flows: [], templates: [template('ccrc', 'Ccrc method'), template('package-a:lean', 'Lean', { package: { name: 'package-a', version: '1.2.0' } })] } }));
+      render(<FlowsScreen />);
+      expect(await screen.findByText('from package-a 1.2.0')).toBeInTheDocument();
+      expect(screen.getAllByText(/^from package-/)).toHaveLength(1);
+    });
+
+    it('says how many package templates could not be read, and nothing when none', async () => {
+      stubServer(() => ({ body: { flows: [], templates: [template('ccrc', 'Ccrc method')], skippedTemplates: [{ id: 'package-a:x', reason: 'bad' }, { id: 'package-a:y', reason: 'bad' }] } }));
+      const first = render(<FlowsScreen />);
+      expect(await screen.findByText('2 package templates could not be read.')).toBeInTheDocument();
+      first.unmount();
+      stubServer(() => ({ body: { flows: [], templates: [template('ccrc', 'Ccrc method')], skippedTemplates: [] } }));
+      render(<FlowsScreen />);
+      await screen.findByText('Ccrc method note.');
+      expect(screen.queryByText(/could not be read\.$/)).toBeNull();
+    });
+
+    // Red when the stale id is dropped from Show hidden: a template gone from the store could never be unhidden.
+    it('a hidden id no template carries is listed under Show hidden as no longer offered, and Unhide asks the door for that id', async () => {
+      const hidden = new Set(['package-a:gone']);
+      const calls = stubServer((c) => {
+        if (c.url === HIDE) { hidden.delete((c.body as { template: string }).template); return { body: { ok: true, hiddenTemplates: [...hidden] } }; }
+        return { body: { flows: [], templates: [template('ccrc', 'Ccrc method')], hiddenTemplates: [...hidden] } };
+      });
+      render(<FlowsScreen />);
+      const show = await screen.findByRole('button', { name: 'Show hidden (1)' });
+      fireEvent.click(show);
+      expect(screen.getByText('package-a:gone: no longer offered')).toBeInTheDocument();
+      fireEvent.click(screen.getByRole('button', { name: 'Unhide the template package-a:gone' }));
+      await waitFor(() => expect(screen.queryByRole('button', { name: /^Show hidden/ })).toBeNull());
+      expect(calls.filter((c) => c.url === HIDE).at(-1)).toMatchObject({ method: 'PUT', body: { template: 'package-a:gone', hidden: false } });
+      expect(screen.queryByText('package-a:gone: no longer offered')).toBeNull();
+    });
+
+    it('a stale hidden id counts beside a hidden template, and the all-hidden line is only for templates', async () => {
+      stubServer(() => ({ body: { flows: [], templates: [template('ccrc', 'Ccrc method')], hiddenTemplates: ['package-a:gone'] } }));
+      render(<FlowsScreen />);
+      expect(await screen.findByText('Ccrc method note.')).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Show hidden (1)' })).toBeInTheDocument();
+      expect(screen.queryByText('Every template is hidden.')).toBeNull();
+    });
   });
 });

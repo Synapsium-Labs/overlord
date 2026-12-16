@@ -9,7 +9,7 @@
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Button, Chip, EmptyState, ListRow, PageScaffold, QuickConfirm, SECTION_PURPOSE, Section, Select, TextInput } from '@ccrc/ui';
 import {
-  FLOW_LIMITS, FLOW_VARS, GATE_KINDS, GATE_PR_STATES, canonicalFlowJson, flowExportJson, flowMoveSeenOf, readFlowFile, validateFlow,
+  FLOW_LIMITS, FLOW_VARS, GATE_KINDS, GATE_PR_STATES, canonicalFlowJson, flowExportJson, flowMoveSeenOf, flowPackageNamesOf, readFlowFile, validateFlow,
   type BlockKind, type FlowAnswer, type FlowBlock, type FlowDoc, type FlowMovePreview, type FlowPosition, type FlowProblem, type FlowProgrammeRow, type FlowRole, type FlowTemplateView, type FlowsListAnswer,
   type GateKind, type GatePrState,
 } from '../../../shared/flows';
@@ -20,6 +20,9 @@ import { api } from '../lib/api';
 import { refusalText } from '../lib/refusalWords';
 import { ApiError } from '../lib/apiError';
 import { navigate } from '../lib/router';
+import { inAppClick } from '../fleet/settingsText';
+import { GHOST_ANCHOR } from '../lib/ghostAnchor';
+import type { FlowNeedsView } from '../../../shared/kit';
 import { FlowDiagram } from './FlowDiagram';
 import { livePositionsOf } from './flowCanvas';
 import { useFlowProgrammes, type FlowProgrammesRows } from './useFlowProgrammes';
@@ -29,11 +32,14 @@ import {
   FLOW_PUBLISH_REREAD_TEXT, FLOW_SUPERSEDED_KEPT_NOTE, flowMoveCurrentWords, flowMoveHistoryWords, flowMoveMappingWords, flowMoveOfferWord, flowEntryWords, flowPriorWords, flowStepNote, flowLastOutcomeWords, flowSupersededUnreadNote,
   FLOW_TEMPLATE_HIDE, FLOW_TEMPLATE_UNHIDE, FLOW_TEMPLATES_ALL_HIDDEN, flowShowHiddenWord, flowTemplateHideName, flowTemplateNotHidden,
   flowTemplateNotUnhidden, flowTemplateUnhideName, flowTemplateHiddenWords, flowTemplateUnhiddenWords,
+  FLOW_OPEN_KIT, FLOW_PLUGINS_FROM_STEPS, FLOW_PLUGINS_LISTED, FLOW_PLUGINS_NONE_LISTED, FLOW_PLUGINS_NONE_STEPS, FLOW_PLUGINS_PURPOSE,
+  flowNeedWords, flowNeedsRefusedWhy, flowNeedsViewLine, flowPublishGated, flowRefusalNeeds, flowSkippedTemplatesLine, flowStaleHiddenWords,
+  flowRequirementWords, flowTemplatePackageWords,
 } from './flowWords';
 import './flows.css';
 import {
-  EDITABLE_KINDS, KIND_WORD, addOutcome, addStepAfter, flowFileName, hiddenTemplatesOf, moveBlock, outlineOrder, protocolNote,
-  removeOutcome, removeStep, roleOptionsFor, setBlock, setTarget, targetOf,
+  EDITABLE_KINDS, KIND_WORD, addOutcome, addRequirement, addStepAfter, flowFileName, hiddenTemplatesOf, moveBlock, outlineOrder, protocolNote,
+  removeOutcome, removeRequirement, removeStep, roleOptionsFor, setBlock, setTarget, staleHiddenIds, targetOf,
 } from './flowEdits';
 
 const flowPath = (id: number): string => `/flows/${id}`;
@@ -48,6 +54,12 @@ const ACTIONS = 'flex flex-wrap gap-2';
 const TITLED = 'grid min-w-0 gap-1';
 /** A line of text with its button at the end. */
 const LINE = 'flex flex-wrap items-center justify-between gap-3';
+/** A short list of sentences: the problems, and what a flow needs. */
+const BULLETS = 'm-0 grid gap-1 p-0 pl-4';
+/** The machine's voice for a fact, with its act at the end of the line: a version, a listed plugin, a hidden id. */
+const metaLine = (key: string | number, text: string, act: ReactNode): ReactNode => (
+  <div key={key} className={LINE}><span className={MONO_META}>{text}</span>{act}</div>
+);
 const SHOW_HIDDEN_FOCUS = '\u0000show-hidden';
 /** Wave 2: how many programmes pin a flow. */
 const pinnedWord = (n: number): string => `pinned by ${n} programme${n === 1 ? '' : 's'}`;
@@ -108,7 +120,8 @@ function FlowsList(): ReactNode {
   };
   // Kit wave 18, §13 Q2: hiding changes the list only. A hidden template is still usable from Show hidden.
   const templates = typeof list === 'object' && 'templates' in list ? list.templates : [];
-  const act = (t: FlowTemplateView, hide: boolean): void => {
+  // A hidden id no template carries any more (review 6117 F7) is acted on by its id alone: `title` is the id then.
+  const act = (t: { readonly id: string; readonly title: string }, hide: boolean): void => {
     const mine = ++acts.current;
     // The line of the last act is cleared at the start, so a repeated identical refusal is announced again.
     setHideNote('');
@@ -131,7 +144,7 @@ function FlowsList(): ReactNode {
       // The row that was pressed unmounts: focus goes to the Show hidden button after a hide, and to the template's own Hide
       // button after an unhide, once the list has re-rendered (the effect on `hidden`).
       focusNext.current = hide ? SHOW_HIDDEN_FOCUS : t.id;
-      if (!templates.some((x) => ids.includes(x.id))) setShowHidden(false);
+      if (!templates.some((x) => ids.includes(x.id)) && staleHiddenIds(ids, templates).length === 0) setShowHidden(false);
     }, (e: unknown) => {
       // A refusal is shown only when it belongs to the newest act sent.
       if (mine !== acts.current) return;
@@ -142,12 +155,13 @@ function FlowsList(): ReactNode {
     const want = focusNext.current;
     focusNext.current = null;
     if (want === null) return;
-    (want === SHOW_HIDDEN_FOCUS ? showHiddenBtn.current : hideBtns.current.get(want))?.focus();
+    // A stale id's unhide has no Hide button to land on: focus goes to Show hidden while it is still there.
+    (want === SHOW_HIDDEN_FOCUS ? showHiddenBtn.current : hideBtns.current.get(want) ?? showHiddenBtn.current)?.focus();
   }, [hidden]);
   const templateRow = (t: FlowTemplateView, isHidden: boolean): ReactNode => (
     <div key={`${t.id}@${t.version}`} className={LINE}>
       <span className={TITLED}>
-        <span className="text-ink-primary">{t.title} <span className={MONO_META}>v{t.version}</span>{isHidden && <> <Chip>hidden</Chip></>}</span>
+        <span className="text-ink-primary">{t.title} <span className={MONO_META}>v{t.version}</span>{t.package !== undefined && <> <Chip>{flowTemplatePackageWords(t.package)}</Chip></>}{isHidden && <> <Chip>hidden</Chip></>}</span>
         <span className={SECTION_PURPOSE}>{t.note}</span>
       </span>
       <span className={ACTIONS}>
@@ -160,6 +174,9 @@ function FlowsList(): ReactNode {
   );
   const shown = templates.filter((t) => !hidden.includes(t.id));
   const hiddenRows = templates.filter((t) => hidden.includes(t.id));
+  const staleHidden = staleHiddenIds(hidden, templates);
+  const hiddenCount = hiddenRows.length + staleHidden.length;
+  const skipped = typeof list === 'object' && 'templates' in list ? list.skippedTemplates?.length ?? 0 : 0;
   return (
     <PageScaffold title="Flows" actions={(
       <>
@@ -220,15 +237,24 @@ function FlowsList(): ReactNode {
               <p role="status" className={hideStatus === '' ? 'sr-only' : undefined}>{hideStatus}</p>
               {shown.map((t) => templateRow(t, false))}
               {shown.length === 0 && hiddenRows.length > 0 && <EmptyState>{FLOW_TEMPLATES_ALL_HIDDEN}</EmptyState>}
-              {hiddenRows.length > 0 && (
+              {skipped > 0 && <p className={SECTION_PURPOSE}>{flowSkippedTemplatesLine(skipped)}</p>}
+              {hiddenCount > 0 && (
                 <>
                   <div className={ACTIONS}>
                     <Button variant="ghost" size="fit" ref={showHiddenBtn} aria-expanded={showHidden} aria-controls={hiddenPanelId}
-                            onClick={() => setShowHidden(!showHidden)}>{flowShowHiddenWord(hiddenRows.length)}</Button>
+                            onClick={() => setShowHidden(!showHidden)}>{flowShowHiddenWord(hiddenCount)}</Button>
                   </div>
                   {/* The panel is always in the tree while the button is, so `aria-controls` never dangles; its rows are drawn only open. */}
                   <div id={hiddenPanelId} hidden={!showHidden}>
-                    {showHidden && <div className={STACK}>{hiddenRows.map((t) => templateRow(t, true))}</div>}
+                    {showHidden && (
+                      <div className={STACK}>
+                        {hiddenRows.map((t) => templateRow(t, true))}
+                        {staleHidden.map((id) => metaLine(id, flowStaleHiddenWords(id), (
+                          <Button variant="ghost" size="fit" disabled={busy} aria-label={flowTemplateUnhideName(id)}
+                                  onClick={() => act({ id, title: id }, false)}>{FLOW_TEMPLATE_UNHIDE}</Button>
+                        )))}
+                      </div>
+                    )}
                   </div>
                 </>
               )}
@@ -256,6 +282,9 @@ function FlowEditor(p: { readonly id: number; readonly stepUpDeps: StepUpDeps })
   /** What the one step says it is for: the act last refused `step-up-required` (a move names its own, not "this flow"). */
   const [stepSubject, setStepSubject] = useState<string>(FLOW_STEP_SUBJECT_FLOW);
   const [serverProblems, setServerProblems] = useState<FlowProblem[] | null>(null);
+  /** What the kit store said when a Publish, "Use for new programmes" or move was refused for it (Kit wave 19): shown in place of
+   *  the stored draft's needs until the next edit or save. */
+  const [refusedNeeds, setRefusedNeeds] = useState<FlowNeedsView | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [busy, setBusy] = useState(false);
   /** The document on screen at the last render, for an answer that lands later (a superseded publish's re-read). */
@@ -286,20 +315,24 @@ function FlowEditor(p: { readonly id: number; readonly stepUpDeps: StepUpDeps })
   if ('failed' in state) return <PageScaffold title="Flow" back={back}><p role="alert">{state.failed}</p></PageScaffold>;
   const { answer } = state;
   const dirty = doc !== null && canonicalFlowJson(doc) !== state.saved;
-  const edit = (next: FlowDoc): void => { setState({ ...state, doc: next }); setServerProblems(null); setNote(''); };
+  const edit = (next: FlowDoc): void => { setState({ ...state, doc: next }); setServerProblems(null); setRefusedNeeds(null); setNote(''); };
 
   // A request's answer lands after more typing may have happened (review 4445 F4): it sets only what it measured, through a
   // functional update, and never puts back the document as it was when the request left. `saved` is what the server now
   // holds, so text typed since stays and stays marked unsaved.
-  const save = async (): Promise<boolean> => {
-    if (doc === null) return false;
+  // The save's answer carries what the saved draft needs from the kit store (Kit wave 19; an older server sends none), which is
+  // the stored draft's reading from now on and is returned for Publish, which does not go on past a draft the store cannot serve.
+  const save = async (): Promise<{ readonly ok: boolean; readonly needs?: FlowNeedsView }> => {
+    if (doc === null) return { ok: false };
     const sent = canonicalFlowJson(doc);
     try {
-      await api.saveFlowDraft(p.id, doc);
-      setState((s) => (typeof s === 'object' && 'answer' in s ? { ...s, saved: sent } : s));
+      const r = await api.saveFlowDraft(p.id, doc);
+      setState((s) => (typeof s === 'object' && 'answer' in s
+        ? { ...s, saved: sent, answer: r.needs === undefined ? s.answer : { ...s.answer, needs: r.needs } } : s));
+      setRefusedNeeds(null);
       setNote('Draft saved.');
-      return true;
-    } catch (e) { setNote(`Not saved: ${failWord(e)}`); return false; }
+      return { ok: true, ...(r.needs !== undefined ? { needs: r.needs } : {}) };
+    } catch (e) { setNote(`Not saved: ${failWord(e)}`); return { ok: false }; }
   };
   /** After a publish or a default change: the new versions, the default and the server's draft as `saved`, keeping the
    *  document being edited (review 4492 F1: a toggle of the default never drops unsaved text). `done` names the act. */
@@ -314,7 +347,11 @@ function FlowEditor(p: { readonly id: number; readonly stepUpDeps: StepUpDeps })
   };
   const publish = async (): Promise<void> => {
     setBusy(true);
-    if (doc === null || (dirty && !(await save()))) { setBusy(false); return; }
+    if (doc === null) { setBusy(false); return; }
+    if (dirty) {
+      const saved = await save();
+      if (!saved.ok || flowPublishGated(saved.needs, false)) { setBusy(false); return; }
+    }
     const sent = canonicalFlowJson(doc);
     try {
       let version = 0;
@@ -343,6 +380,8 @@ function FlowEditor(p: { readonly id: number; readonly stepUpDeps: StepUpDeps })
         }, (re: unknown) => setNote(flowSupersededUnreadNote(failWord(re)))).then(() => setBusy(false));
         return;
       }
+      const refused = flowRefusalNeeds(e);
+      if (refused !== null) { setRefusedNeeds(refused); setNote(`Not published: ${flowNeedsRefusedWhy(refused)}`); setBusy(false); return; }
       const body = e instanceof ApiError ? (e.body as { problems?: FlowProblem[] } | null) : null;
       if (body?.problems) setServerProblems(body.problems);
       setNote(`Not published: ${failWord(e)}`);
@@ -362,7 +401,12 @@ function FlowEditor(p: { readonly id: number; readonly stepUpDeps: StepUpDeps })
       setBusy(false);
       if (outcome === 'step-up') { setStepSubject(FLOW_STEP_SUBJECT_FLOW); setNote(flowStepNote('Use for new programmes')); }
       else refresh('Changed');
-    }, (e: unknown) => { setBusy(false); setNote(`Not changed: ${failWord(e)}`); });
+    }, (e: unknown) => {
+      setBusy(false);
+      const refused = flowRefusalNeeds(e);
+      if (refused !== null) { setRefusedNeeds(refused); setNote(`Not changed: ${flowNeedsRefusedWhy(refused)}`); return; }
+      setNote(`Not changed: ${failWord(e)}`);
+    });
   };
   const remove = (): void => {
     api.deleteFlow(p.id).then(() => navigate('/flows'), (e: unknown) => setNote(`Not deleted: ${failWord(e)}`));
@@ -377,7 +421,7 @@ function FlowEditor(p: { readonly id: number; readonly stepUpDeps: StepUpDeps })
       actions={(
         <>
           <Button variant="ghost" size="fit" disabled={!dirty || busy} onClick={() => { void save(); }}>Save draft</Button>
-          <Button size="fit" disabled={doc === null || problems.length > 0 || busy} onClick={() => { void publish(); }}>{`Publish v${next}`}</Button>
+          <Button size="fit" disabled={doc === null || problems.length > 0 || busy || flowPublishGated(answer.needs, dirty)} onClick={() => { void publish(); }}>{`Publish v${next}`}</Button>
         </>
       )}>
       <div className="flex flex-wrap items-center gap-2">
@@ -394,9 +438,10 @@ function FlowEditor(p: { readonly id: number; readonly stepUpDeps: StepUpDeps })
         </Section>
       ) : (
         <>
+          <NeedsBlock view={refusedNeeds ?? answer.needs} />
           {shown.length > 0 && (
             <Section title="Problems" scope={`${shown.length}`} purpose="A flow with problems can be saved as a draft, but not published.">
-              <ul className="m-0 grid gap-1 p-0 pl-4">
+              <ul className={BULLETS}>
                 {shown.map((pr, i) => (
                   <li key={i} className={SECTION_PURPOSE}>
                     {pr.message}
@@ -411,6 +456,7 @@ function FlowEditor(p: { readonly id: number; readonly stepUpDeps: StepUpDeps })
               <TextInput value={doc.title} onChange={(ev) => edit({ ...doc, title: ev.target.value })} />
             </label>
           </Section>
+          <Plugins doc={doc} onEdit={edit} />
           <div className="grid gap-4 @min-[900px]:grid-cols-[minmax(0,1fr)_360px] @min-[900px]:items-start">
             <div className="grid min-w-0 gap-4">
               <Section title="Diagram" purpose="Dashed steps are ccrc's own and locked; an amber arrow is a fix round. Drag a step, or focus it and use the arrow keys, to move it. Drag from the dot under a step to another step to connect an outcome, or focus the dot, press Enter, then press the step.">
@@ -437,16 +483,13 @@ function FlowEditor(p: { readonly id: number; readonly stepUpDeps: StepUpDeps })
               ? <Section title="Step"><p className={SECTION_PURPOSE}>Select a step in the outline or on the diagram.</p></Section>
               : <Inspector doc={doc} block={block} onEdit={edit} onSelect={setSelected} />}
           </div>
-          {(answer.flow.pinnedBy ?? 0) > 0 && <ProgrammesOnFlow id={p.id} rows={programmes.rows} stale={programmes.stale} reload={programmes.reload} newest={answer.versions.at(-1)?.version ?? null} stepUp={stepUp} claimNote={claimNote} releaseNote={releaseNote} onStepSubject={setStepSubject} />}
+          {(answer.flow.pinnedBy ?? 0) > 0 && <ProgrammesOnFlow id={p.id} rows={programmes.rows} stale={programmes.stale} reload={programmes.reload} newest={answer.versions.at(-1)?.version ?? null} stepUp={stepUp} claimNote={claimNote} releaseNote={releaseNote} onStepSubject={setStepSubject} onNeeds={setRefusedNeeds} />}
           <Section title="Versions" scope={`${answer.versions.length}`} purpose="A published version never changes. A programme pins one when it starts, and a flow a programme pins cannot be deleted; deleting any other flow deletes its versions with it, and if new programmes use it, they stop. Save one as a file to share it.">
             {answer.versions.length === 0
               ? <p className={SECTION_PURPOSE}>Nothing published yet.</p>
-              : answer.versions.map((v) => (
-                <div key={v.version} className={LINE}>
-                  <span className={MONO_META}>{`v${v.version} · ${new Date(v.publishedAt).toLocaleString()}`}</span>
-                  <Button variant="ghost" size="fit" aria-label={`Save v${v.version} as a file`} onClick={() => exportVersion(v.version)}>Save as file</Button>
-                </div>
-              ))}
+              : answer.versions.map((v) => metaLine(v.version, `v${v.version} · ${new Date(v.publishedAt).toLocaleString()}`, (
+                <Button variant="ghost" size="fit" aria-label={`Save v${v.version} as a file`} onClick={() => exportVersion(v.version)}>Save as file</Button>
+              )))}
             {answer.isDefault === true ? (
               <div className={LINE}>
                 <span className={SECTION_PURPOSE}>New programmes pin this flow's newest version.</span>
@@ -535,6 +578,61 @@ function Inspector(p: { readonly doc: FlowDoc; readonly block: FlowBlock; readon
   );
 }
 
+/** Kit wave 19: what the flow needs from the kit store, under the action row: the count, one sentence per need and the door to the
+ *  Kit page, where a source is trusted. Draws nothing for a flow that needs nothing, or from an older server that said nothing. */
+function NeedsBlock({ view }: { readonly view: FlowNeedsView | undefined }): ReactNode {
+  if (view === undefined || (view.state === 'read' && view.needs.length === 0)) return null;
+  return (
+    <div className={STACK}>
+      <p className="m-0 text-ink-primary">{flowNeedsViewLine(view)}</p>
+      {view.state === 'read' && (
+        <ul className={BULLETS}>{view.needs.map((n, i) => <li key={i} className={SECTION_PURPOSE}>{flowNeedWords(n)}</li>)}</ul>
+      )}
+      <div className={ACTIONS}>
+        <a href="/kit" className={GHOST_ANCHOR} onClick={inAppClick('/kit')}>{FLOW_OPEN_KIT}</a>
+      </div>
+    </div>
+  );
+}
+
+/** Kit wave 19: the plugins the flow uses. "From steps" is read from the skill blocks by the one reader of how a flow names
+ *  plugins (`flowPackageNamesOf`) and cannot be edited here; "Listed" is the flow's own `requires`, where a plugin gets its
+ *  source and, when it matters, its version. Rule 8 judges the names with the other rules. */
+function Plugins(p: { readonly doc: FlowDoc; readonly onEdit: (d: FlowDoc) => void }): ReactNode {
+  const { requires, plugins } = flowPackageNamesOf(p.doc);
+  const [pkg, setPkg] = useState('');
+  const [source, setSource] = useState('');
+  const [version, setVersion] = useState('');
+  const add = (): void => {
+    const next = addRequirement(p.doc, { package: pkg, source, version });
+    if (next === p.doc) return;
+    p.onEdit(next);
+    setPkg(''); setSource(''); setVersion('');
+  };
+  return (
+    <Section title="Plugins" purpose={FLOW_PLUGINS_PURPOSE}>
+      <div className={STACK}>
+        <span className={FIELD}>{FLOW_PLUGINS_FROM_STEPS}</span>
+        {plugins.length === 0 ? <span className={MONO_META}>{FLOW_PLUGINS_NONE_STEPS}</span>
+          : plugins.map((n) => <span key={n} className={MONO_META}>{n}</span>)}
+      </div>
+      <div className={STACK}>
+        <span className={FIELD}>{FLOW_PLUGINS_LISTED}</span>
+        {requires.length === 0 ? <span className={MONO_META}>{FLOW_PLUGINS_NONE_LISTED}</span>
+          : requires.map((r, i) => metaLine(`${r.package}@${r.source}#${i}`, flowRequirementWords(r), (
+            <Button variant="ghost" size="fit" aria-label={`Remove ${r.package}@${r.source}`} onClick={() => p.onEdit(removeRequirement(p.doc, i))}>Remove</Button>
+          )))}
+        <form className="flex flex-wrap gap-2" onSubmit={(ev) => { ev.preventDefault(); add(); }}>
+          <TextInput aria-label="Plugin package" placeholder="package" value={pkg} onChange={(ev) => setPkg(ev.target.value)} />
+          <TextInput aria-label="Plugin source" placeholder="source" value={source} onChange={(ev) => setSource(ev.target.value)} />
+          <TextInput aria-label="Plugin version (optional)" placeholder="version, if it matters" value={version} onChange={(ev) => setVersion(ev.target.value)} />
+          <Button type="submit" variant="ghost" size="fit" aria-label="Add plugin" disabled={pkg.trim() === '' || source.trim() === ''}>Add</Button>
+        </form>
+      </div>
+    </Section>
+  );
+}
+
 const GATE_WORD: Readonly<Record<GateKind, string>> = {
   approval: 'Operator approves', 'pr-state': 'PR reaches a state', attested: 'Session attests, with evidence',
 };
@@ -556,10 +654,10 @@ function SelectField(p: {
 /** Wave 3a: the programmes that pin this flow, each on the step the run machine places it, with the fact it read. A step
  *  is named as the pinned version names it (the server's `blockTitle`, review 4528 F6), never from the draft being edited;
  *  an older server's answer, with no title, shows the step's id. A row whose position did not arrive says so (F2). */
-function ProgrammesOnFlow({ id, rows, stale, reload, newest, stepUp, claimNote, releaseNote, onStepSubject }: {
+function ProgrammesOnFlow({ id, rows, stale, reload, newest, stepUp, claimNote, releaseNote, onStepSubject, onNeeds }: {
   readonly id: number; readonly rows: FlowProgrammesRows; readonly stale: string | null; readonly reload: () => void; readonly newest: number | null; readonly stepUp: StepUp;
   readonly claimNote: (owner: string, text: string) => void; readonly releaseNote: (owner: string) => void;
-  readonly onStepSubject: (subject: string) => void;
+  readonly onStepSubject: (subject: string) => void; readonly onNeeds: (view: FlowNeedsView) => void;
 }): ReactNode {
   return (
     <Section title="Programmes on this flow" scope={Array.isArray(rows) ? `${rows.length}` : undefined}
@@ -592,7 +690,7 @@ function ProgrammesOnFlow({ id, rows, stale, reload, newest, stepUp, claimNote, 
                 : pos.blockTitle ?? pos.blockId}`}</span>
               {(r.moves ?? []).map((m, i) => <span key={i} className={`${SECTION_PURPOSE} basis-full`}>{flowMoveHistoryWords(m)}</span>)}
               {newest !== null && r.version < newest && (
-                <ProgrammeMove flowId={id} row={r} newest={newest} stepUp={stepUp} claimNote={claimNote} releaseNote={releaseNote} onStepSubject={onStepSubject} onMoved={reload} />
+                <ProgrammeMove flowId={id} row={r} newest={newest} stepUp={stepUp} claimNote={claimNote} releaseNote={releaseNote} onStepSubject={onStepSubject} onNeeds={onNeeds} onMoved={reload} />
               )}
             </div>
           );
@@ -610,7 +708,7 @@ type MoveView = 'idle' | 'loading' | { preview: FlowMovePreview } | { refused: s
 function ProgrammeMove(p: {
   readonly flowId: number; readonly row: FlowProgrammeRow; readonly newest: number; readonly stepUp: StepUp;
   readonly claimNote: (owner: string, text: string) => void; readonly releaseNote: (owner: string) => void;
-  readonly onStepSubject: (subject: string) => void; readonly onMoved: () => void;
+  readonly onStepSubject: (subject: string) => void; readonly onNeeds: (view: FlowNeedsView) => void; readonly onMoved: () => void;
 }): ReactNode {
   /** This row's hold on the editor's page note. `needStep` below is only the row's own echo line, not who owns the note. */
   const owner = `move:${p.row.slug}`;
@@ -631,7 +729,13 @@ function ProgrammeMove(p: {
       const outcome = await p.stepUp.runAct(() => api.moveFlow(p.flowId, p.row.slug, body));
       if (outcome === 'step-up') { p.onStepSubject(FLOW_STEP_SUBJECT_MOVE); p.claimNote(owner, flowStepNote(FLOW_MOVE_CONFIRM)); setNeedStep(true); }
       else { p.releaseNote(owner); setView('idle'); p.onMoved(); }
-    } catch (e) { p.releaseNote(owner); setFailed(flowMoveNotMoved(failWord(e, FLOW_MOVE_GATE_TEXT))); }
+    } catch (e) {
+      p.releaseNote(owner);
+      // A move the kit store cannot serve (Kit wave 19): the editor's needs block says what, this row says it was not moved.
+      const refused = flowRefusalNeeds(e);
+      if (refused !== null) p.onNeeds(refused);
+      setFailed(flowMoveNotMoved(refused !== null ? flowNeedsRefusedWhy(refused) : failWord(e, FLOW_MOVE_GATE_TEXT)));
+    }
     setBusy(false);
   };
   if (view === 'idle') return <Button variant="ghost" size="fit" aria-label={flowMoveOfferName(p.newest, p.row.title)} onClick={open}>{flowMoveOfferWord(p.newest)}</Button>;

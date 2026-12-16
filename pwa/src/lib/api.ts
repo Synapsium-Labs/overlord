@@ -24,7 +24,7 @@ import type { DelegationAdoptRequest, DelegationAdoptView } from '../../../share
 import type { RotateAnswer } from '../../../shared/box-token';
 import type { RosterFactsChange } from '../../../shared/rosterFacts';
 import type { DecisionHostKind, DecisionRowId, DecisionRowSide } from '../../../shared/decisionModel';
-import type { KitLayerScope, SeedExpectation } from '../../../shared/kit';
+import type { FlowNeedsView, KitLayerScope, SeedExpectation } from '../../../shared/kit';
 import { KIT_NO_ANSWER, readKitDrift, readKitSeed, readKitServices, readKitStore } from '../kit/kitWords';
 import type { NameListUpload } from '../../../shared/privateNames';
 import type { ResolveRead } from '../fleet/workspaceNameWords';
@@ -1235,9 +1235,10 @@ export function createApi(fetchImpl: typeof fetch = (...args) => fetch(...args))
         `/api/flows/${id}/programmes/${encodeURIComponent(slug)}/move`, { ...body, apply: true }),
     createFlow: (body: { title?: string; template?: string; import?: FlowDoc }) => postJson<{ ok: true; id: number }>('/api/flows', body),
     getFlowVersion: (id: number, version: number) => getJson<{ doc: FlowParse; publishedAt: number }>(`/api/flows/${id}/versions/${version}`),
-    saveFlowDraft: async (id: number, doc: FlowDoc): Promise<{ ok: true; problems: FlowProblem[] }> => (await request(`/api/flows/${id}/draft`, {
+    /** `needs` (Kit wave 19): what the saved draft needs from the kit store; absent from an older server. */
+    saveFlowDraft: async (id: number, doc: FlowDoc): Promise<{ ok: true; problems: FlowProblem[]; needs?: FlowNeedsView }> => (await request(`/api/flows/${id}/draft`, {
       method: 'PUT', headers: { 'content-type': 'application/json', accept: 'application/json' }, body: JSON.stringify({ doc }),
-    })).json() as Promise<{ ok: true; problems: FlowProblem[] }>,
+    })).json() as Promise<{ ok: true; problems: FlowProblem[]; needs?: FlowNeedsView }>,
     /** Kit wave 15 PR A (D-9306): the publish carries the draft it publishes, and the door refuses it `superseded` when the
      *  stored draft is no longer that one. */
     publishFlow: (id: number, doc: FlowDoc) => postJson<{ ok: true; version: number }>(`/api/flows/${id}/publish`, { doc }),
