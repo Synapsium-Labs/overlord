@@ -437,6 +437,57 @@ describe('Refined at a desk: Accounts, Settings, Mail, Archive, Runs, Waiting on
   }
 });
 
+const WIDE_DESKS = [[1600, 900], [1920, 1080]] as const;
+
+describe('Refined above 1440: the two wide screens (Runs, Waiting on you) share one column; Instrument keeps the ledgers\' 72rem (desktop polish wave 263)', () => {
+  for (const [width, height] of WIDE_DESKS) {
+    for (const theme of THEMES) {
+      const view = `${theme}, ${width}x${height}`;
+      it(`refined, ${view}: Runs' and Waiting on you's text boxes have the same left and the same right`, async () => {
+        const { ctx, page, errors } = await openApp(browser!, { skin: REFINED, theme, width }, FIRST);
+        try {
+          await page.setViewportSize({ width, height });
+          const boxes: Record<string, readonly [number, number, number, number]> = {};
+          for (const p of PAGES.filter((q) => q.kind === 'wide')) {
+            const m = await at(page, p.path, ANCHORS[p.title]!);
+            boxes[p.name] = need(m, p.pad);
+          }
+          const runs = boxes['Runs']!;
+          const waiting = boxes['Waiting on you']!;
+          expect(Math.abs(runs[0] - waiting[0]), `left: Runs ${runs[0]}, Waiting on you ${waiting[0]}`).toBeLessThan(NEAR);
+          expect(Math.abs(runs[2] - waiting[2]), `right: Runs ${runs[2]}, Waiting on you ${waiting[2]}`).toBeLessThan(NEAR);
+          expect(errors).toEqual([]);
+        } finally {
+          await ctx.close();
+        }
+      }, 120_000);
+
+      it(`instrument, ${view}: Waiting on you's list keeps the ledgers' 72rem and starts --gutter from its pane`, async () => {
+        const { ctx, page, errors } = await openApp(browser!, { skin: INSTRUMENT, theme, width }, FIRST);
+        try {
+          await page.setViewportSize({ width, height });
+          const m = await at(page, '/waiting', ANCHORS['waitingTitle']!);
+          // The expected 72rem is what the document itself computes for it, never a literal pixel count.
+          const { maxWidth, rem72 } = await page.evaluate(() => {
+            const wl = [...document.querySelectorAll('.shell-detail .wl')].find((e) => e.getBoundingClientRect().width > 0)!;
+            const probe = document.createElement('div');
+            probe.style.cssText = 'position:absolute;visibility:hidden;width:72rem';
+            document.body.appendChild(probe);
+            const out = { maxWidth: getComputedStyle(wl).maxWidth, rem72: getComputedStyle(probe).width };
+            probe.remove();
+            return out;
+          });
+          expect(maxWidth, 'Waiting on you\'s max-width against 72rem').toBe(rem72);
+          expect(need(m, 'waitingPad')[0] - m.detail!.left, 'Waiting on you at --gutter from the pane').toBeCloseTo(m.tokens.gutter, 0);
+          expect(errors).toEqual([]);
+        } finally {
+          await ctx.close();
+        }
+      }, 120_000);
+    }
+  }
+});
+
 /** Every button or select in a page scaffold's head row on the four screens that draw one in the first run: the control's
  *  box, its focus ring's reach (outline width + offset, read from the stylesheet the control would draw focused), whether
  *  its label is cut, and the row's box; plus one control in the page's BODY, which the rule must not reach. */
