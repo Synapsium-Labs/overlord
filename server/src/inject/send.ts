@@ -43,9 +43,11 @@ export type SendResult =
         // both anchored on the same last-`❯` scan — answered "empty box" for a
         // box holding 2.8 KB of the operator's text. They are anchored on
         // `boxSpanOf` now, which answers null (the box reads absent) when the
-        // capture's last glyph row has no plain or titled top rule directly
-        // above it, when the first first-column rule below it is a labelled
-        // one, or when another first-column rule follows the closing one.
+        // capture shows a first-column rule and its last glyph row has no plain
+        // or titled top rule directly above it, when the first first-column
+        // rule below it is a labelled one, or when another first-column rule
+        // follows the closing one. A capture with no first-column rule at all
+        // is read with main's reading, a span with no top rule (D-9841).
         // It is not `draft-present` (we
         // cannot read the draft), not `verify-failed` (on the guard arm nothing
         // was typed), and emphatically not success.
@@ -324,12 +326,10 @@ const titledTop = (line: string): boolean => TITLED_TOP_ROW.test(boxRowText(line
 
 /**
  * Where the input box is in one capture: its marker row (the row the glyph is on), the rule that closes it (`close`, or
- * `null` when the capture shows none), and whether a top rule anchored the span (`anchored`: step 3 found a plain or titled
- * rule above the marker, step 2's rule-less reading did not). Nothing in production reads `anchored` today: it records which
- * reading answered, for the stash check's argument (`boxSpanOf`) and the tests. `null` from `boxSpanOf` means the capture
- * does not show the box in the recorded grammar.
+ * `null` when the capture shows none). `null` from `boxSpanOf` means the capture does not show the box in the recorded
+ * grammar.
  */
-interface BoxSpan { marker: number; close: number | null; anchored: boolean }
+interface BoxSpan { marker: number; close: number | null }
 
 /**
  * THE ONE ANSWER to "where is the input box", for `draftOfMeasured` (reads `marker`), `boxRows` (reads `marker` to
@@ -337,12 +337,12 @@ interface BoxSpan { marker: number; close: number | null; anchored: boolean }
  * Wave 257 (#3482), replacing wave 185's last-glyph-row scan guarded by a labelled rule below it.
  *
  * THE RULE. The marker row is the LAST row that starts with the prompt glyph (past user turns above the box start with it
- * too). It is the box's own only when the row directly above it is a PLAIN rule at the first column or a TITLED top
- * (`anchored`), the box's first-column rule below it is a plain one (`close`), and no first-column rule follows that close:
+ * too). It is the box's own only when the row directly above it is a PLAIN rule at the first column or a TITLED top,
+ * the box's first-column rule below it is a plain one (`close`), and no first-column rule follows that close:
  *  1. no glyph row: `null`;
  *  2. a capture with no first-column rule row at all keeps main's reading of such a pane, whole: `close` is the first row
  *     below the marker that `isRuleRow` reads as a rule (any indent, eight or more rule characters and spaces), or
- *     `null`, and `anchored` is false. A hand-made pane, and any pane whose box is drawn between indented rules, is read
+ *     `null`. A hand-made pane, and any pane whose box is drawn between indented rules, is read
  *     as it always was (D-9841);
  *  3. otherwise the row above the marker must be a plain first-column rule or a titled top (`titledTop`), or `null`;
  *  4. `close` is the first first-column rule row below the marker. It must be a plain rule, or `null`: a box taller than
@@ -364,7 +364,7 @@ interface BoxSpan { marker: number; close: number | null; anchored: boolean }
  * rule's width is not used: the box corpus records rules shorter than the pane. THE TALL GRAMMAR OF 2.1.332 IS NOT ON
  * RECORD; this is the 2.1.348 shape and nothing else is claimed.
  *
- * `stashHeld` keeps its own read of the marker row and is not asked here: on an anchored span (a plain or titled top) the two
+ * `stashHeld` keeps its own read of the marker row and is not asked here: on a span with a plain or titled top the two
  * agree, and off one a joined read could press C-s over a held stash (`send-tall-box-anchor.test.ts`, the rule-less held stash).
  * Under a titled top `stashHeld` reads the same titled top (D-9845), through `titledTop`.
  */
@@ -373,8 +373,8 @@ function boxSpanOf(lines: readonly string[]): BoxSpan | null {
   for (let i = 0; i < lines.length; i++) if (startsWithPromptGlyph(stripSgr(lines[i]!))) marker = i;
   if (marker === -1) return null;
   if (!lines.some(firstColumnRule)) {
-    for (let i = marker + 1; i < lines.length; i++) if (isRuleRow(boxRowText(lines[i]!))) return { marker, close: i, anchored: false };
-    return { marker, close: null, anchored: false };
+    for (let i = marker + 1; i < lines.length; i++) if (isRuleRow(boxRowText(lines[i]!))) return { marker, close: i };
+    return { marker, close: null };
   }
   if (marker === 0 || !(plainRule(lines[marker - 1]!) || titledTop(lines[marker - 1]!))) return null;
   let close: number | null = null;
@@ -385,7 +385,7 @@ function boxSpanOf(lines: readonly string[]): BoxSpan | null {
     break;
   }
   if (close !== null) for (let i = close + 1; i < lines.length; i++) if (firstColumnRule(lines[i]!)) return null;
-  return { marker, close, anchored: true };
+  return { marker, close };
 }
 
 /**

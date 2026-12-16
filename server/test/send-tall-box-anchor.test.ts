@@ -353,6 +353,40 @@ function followingBox() {
   return { tmux: new Tmux(run), calls, turns };
 }
 
+// The TITLED TOP (final whole-branch review): in some modes (ultracode) Claude Code titles the box's top border at its right
+// end, `────…──── ultracode ─`, with the glyph directly under it (`statusline.ts#TITLED_RULE_RE`, a real capture's shape).
+// Main reads such a box and types into it; a span that refused it would answer box-unreadable to every send to that session.
+const TITLED_TOP = `\x1b[38;5;244m${'─'.repeat(108)} ultracode ─\x1b[39m`;
+const HELD = ' › stashed · ctrl+s to restore';
+
+describe('wave 257, new behaviour under the rule: the count rule is not a title, and a stash held above a titled top is held', () => {
+  // RED on main's sender: main read these panes as a box and pressed keys.
+  it('the recorded count rule directly above a glyph row is not a title: it reads absent and the lane presses nothing', async () => {
+    const pane = ['\x1b[38;5;231m⏺\x1b[39m ok', '', recordedTall(5), '❯ a past turn', PLAIN_RULE, '  statusline row'].join('\n') + '\n';
+    expect(draftOfMeasured(pane)).toEqual({ box: 'absent' });
+    const r = await lane(pane, NUDGE, LANE);
+    expect(r.keys).toEqual([]);
+  });
+
+  // D-9845: the stash check reads the same titled top. A stash held above a titled box is held: C-s would pop it and destroy
+  // it, so the lane answers stash-occupied and presses nothing. BEFORE D-9845 `stashHeld` read only a plain rule above the
+  // marker row, so it answered "not held" here and the lane pressed C-s.
+  it('a stash held above a titled top is held: stash-occupied, no key (D-9845)', async () => {
+    const pane = [HELD, TITLED_TOP, '\x1b[39m❯ the person\'s draft', PLAIN_RULE, '  footer'].join('\n') + '\n';
+    const r = await lane(pane, NUDGE, { onDraft: 'stash' });
+    expect(r.res).toMatchObject({ ok: false, error: 'stash-occupied' });
+    expect(r.keys).toEqual([]);
+  });
+
+  it('the recorded count rule under a held-stash row and directly above a glyph row is not a title: absent, no key (D-9845)', async () => {
+    const pane = [HELD, recordedTall(5), '❯ a past turn', PLAIN_RULE, '  footer'].join('\n') + '\n';
+    expect(draftOfMeasured(pane)).toEqual({ box: 'absent' });
+    const r = await lane(pane, NUDGE, { onDraft: 'stash' });
+    expect(r.keys).toEqual([]);
+    expect(r.res).toMatchObject({ ok: false, error: 'box-unreadable' });
+  });
+});
+
 describe('wave 257, green controls: green on main, and after the rule', () => {
   it('a short box in the recorded grammar holding our whole nudge under a plain top is resumed with one Enter', async () => {
     const { tmux, calls } = fakeTmux([capPane(wrapped(NUDGE, W - 4)), capPane([''])]);
@@ -388,10 +422,7 @@ describe('wave 257, green controls: green on main, and after the rule', () => {
     expect(draftOfMeasured('❯ hello\n')).toEqual({ box: 'present', draft: 'hello' });
   });
 
-  // The TITLED TOP (final whole-branch review): in some modes (ultracode) Claude Code titles the box's top border at its right
-  // end, `────…──── ultracode ─`, with the glyph directly under it (`statusline.ts#TITLED_RULE_RE`, a real capture's shape).
-  // Main reads such a box and types into it; a span that refused it would answer box-unreadable to every send to that session.
-  const TITLED_TOP = `\x1b[38;5;244m${'─'.repeat(108)} ultracode ─\x1b[39m`;
+  // The TITLED TOP (final whole-branch review): see `TITLED_TOP` above.
   const titledPane = (marker: string) => ['\x1b[38;5;231m⏺\x1b[39m ok', '', TITLED_TOP, marker, PLAIN_RULE, '  statusline row'].join('\n') + '\n';
 
   it('a titled top over an empty box reads present and empty, and takes a send with one Enter', async () => {
@@ -408,37 +439,11 @@ describe('wave 257, green controls: green on main, and after the rule', () => {
     expect(draftOfMeasured(titledPane('\x1b[39m❯ half typed note'))).toEqual({ box: 'present', draft: 'half typed note' });
   });
 
-  it('the recorded count rule directly above a glyph row is not a title: it reads absent and the lane presses nothing', async () => {
-    const pane = ['\x1b[38;5;231m⏺\x1b[39m ok', '', recordedTall(5), '❯ a past turn', PLAIN_RULE, '  statusline row'].join('\n') + '\n';
-    expect(draftOfMeasured(pane)).toEqual({ box: 'absent' });
-    const r = await lane(pane, NUDGE, LANE);
-    expect(r.keys).toEqual([]);
-  });
-
-  // D-9845: the stash check reads the same titled top. A stash held above a titled box is held: C-s would pop it and destroy
-  // it, so the lane answers stash-occupied and presses nothing. BEFORE D-9845 `stashHeld` read only a plain rule above the
-  // marker row, so it answered "not held" here and the lane pressed C-s.
-  const HELD = ' › stashed · ctrl+s to restore';
-  it('a stash held above a titled top is held: stash-occupied, no key (D-9845)', async () => {
-    const pane = [HELD, TITLED_TOP, '\x1b[39m❯ the person\'s draft', PLAIN_RULE, '  footer'].join('\n') + '\n';
-    const r = await lane(pane, NUDGE, { onDraft: 'stash' });
-    expect(r.res).toMatchObject({ ok: false, error: 'stash-occupied' });
-    expect(r.keys).toEqual([]);
-  });
-
   it('control: a titled top with no stash row above it stashes the draft as usual: C-s pressed (D-9845)', async () => {
     const pane = ['\x1b[38;5;231m⏺\x1b[39m ok', '', TITLED_TOP, '\x1b[39m❯ the person\'s draft', PLAIN_RULE, '  footer'].join('\n') + '\n';
     const r = await lane(pane, NUDGE, { onDraft: 'stash' });
     expect(r.keys).toEqual(['C-s']);
     expect(r.res).toMatchObject({ ok: false, error: 'stash-failed' });
-  });
-
-  it('control: the recorded count rule under a held-stash row and directly above a glyph row is not a title: absent, no key (D-9845)', async () => {
-    const pane = [HELD, recordedTall(5), '❯ a past turn', PLAIN_RULE, '  footer'].join('\n') + '\n';
-    expect(draftOfMeasured(pane)).toEqual({ box: 'absent' });
-    const r = await lane(pane, NUDGE, { onDraft: 'stash' });
-    expect(r.keys).toEqual([]);
-    expect(r.res).toMatchObject({ ok: false, error: 'box-unreadable' });
   });
 
   // Pins the rule-less capture's CLOSING ROW (D-9841). No row starts at the first column with a rule, so the capture keeps

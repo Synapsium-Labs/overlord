@@ -4,10 +4,11 @@
  * of the glyph meant finding every spelling.
  *
  * TWO DIRECT SITES, since Desktop polish wave 257 (#3482): `boxSpanOf` is the one answer to "where is the input box"
- * (its marker row, the rule that closes it, whether a plain rule sits above it), and `draftOfMeasured`, `boxRows` and
+ * (its marker row and the rule that closes it; a capture that shows a first-column rule must show a plain or titled top
+ * directly above the marker row, D-9844), and `draftOfMeasured`, `boxRows` and
  * `continuationRows` ask it rather than scan for the glyph each on its own. `stashHeld` keeps its own read, and so calls
- * the export itself: it asks for the last glyph row, a plain rule trimmed directly above it, and the held-stash row above
- * that, whatever the rest of the capture draws. Joined to the span it would answer differently off an anchored span, on
+ * the export itself: it asks for the last glyph row, a plain rule or a titled top (D-9845) trimmed directly above it, and
+ * the held-stash row above that, whatever the rest of the capture draws. Joined to the span it would answer differently, on
  * a pane with no first-column rule and its box drawn between indented rules, where it would read "no stash held" and
  * the stash path would press C-s over a held one, which destroys it (`send-tall-box-anchor.test.ts`, the rule-less held
  * stash). A third direct site, or one of the three finding the marker row its own way, goes red here.
