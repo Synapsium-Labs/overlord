@@ -61,10 +61,10 @@
 // job, `nextOwnListsJob` names at most ONE build for the Overlord's row alone, sent through the same transport. It is bounded
 // to the builds a session runs (ruling K1): the newest trusted build and the trusted builds in the pass's `versions` (the
 // live sessions' builds), never a back-fill of older trusted builds; an empty or unmeasured snapshot leaves the newest
-// alone. The result is read by its one reader (`readOwnListsCaptureResult`) and decided by `ownListsToStore`: stored only with this server's launch
-// digest and this recipe version, a `listed` one with the profile's own names subtracted and any other word with no names, a
-// refusal storing its word; another digest or version stores nothing and says so in one log line. Retried every
-// `BUILD_CAPTURE_RETRY_MS`, and a build the box answers with no result (and only that: never release skew or an answer that
+// alone. The result is read by its one reader (`readOwnListsCaptureResult`) and decided by `ownListsToStore`: stored only
+// with this server's launch digest and this recipe version, a `listed` one with the profile's own names subtracted and
+// any other word with no names, a refusal storing its word; another digest or version stores nothing and says so in one
+// log line. Retried every `BUILD_CAPTURE_RETRY_MS`, and a build the box answers with no result (and only that: never release skew or an answer that
 // is no own-lists result, `ownListsTryIsFault`) is bounded by the decider's retry bound (three tries, one hour then two
 // apart; one log line at the third, no item, no push). AN OWN-LISTS RESULT NEVER TOUCHES A TRUST, DELIVERY OR FRAMES ROW.
 //
@@ -235,7 +235,8 @@ export class BuildCaptureLane {
     records: readonly ClaudeBuildRecord[], at: number, versions: readonly (string | null)[],
   ): Promise<boolean> {
     const version = d.ownListsRecipeVersion;
-    if (version === undefined) return false;    const current: OwnListsCurrent = { digests: { [OWN_LISTS_LANE_ROLE]: (d.ownListsDigest ?? launchDigestOf)(OWN_LISTS_LANE_ROLE) }, version };
+    if (version === undefined) return false;
+    const current: OwnListsCurrent = { digests: { [OWN_LISTS_LANE_ROLE]: (d.ownListsDigest ?? launchDigestOf)(OWN_LISTS_LANE_ROLE) }, version };
     const rows = coord.claudeBuildOwnListRows();
     const job = nextOwnListsJob(records, rows, at, current, versions);
     if (job === null) return false;
