@@ -88,6 +88,11 @@ press drew (`moreShownWords(drawnCount - from)`, nothing for none), sends the fo
 it and the focus is on the page (the base's failed-reread outcome: Try again comes first), and does not cut `shown` back or touch
 `kept`. After Try again lands, the auto-load reads from that same `shown` and fills the rest silently, as on the base.
 
+**The arm leaves a closed fold to the cut-back (a departure from the text above, review 6143 F2, call 5920).** The arm's condition
+is `rereadFailed && isOpen`. A closed fold draws nothing and says nothing, so a press settled with the fold closed keeps the base's
+cut-back, and later presses read on the base's schedule. A fold closed on its own settles its press first, so the half matters only
+when the fold closes in the same commit as the failure; case CF1 builds that commit and goes red without the half.
+
 ## Review Focus
 
 1. A failed reread while a press waits on its page: the press settles, the status stops saying "Reading more…", and the focus

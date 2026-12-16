@@ -40,7 +40,7 @@ busy flag. The plan's table gives each concern side by side.
 
 Command: `cd pwa && ccrc test -- ./node_modules/.bin/vitest run --maxWorkers=2 test/finished-reread.test.tsx`. It ran with the
 new cases on the base product. Every new case was red under both triggers, except Z1, which pins the unchanged "nothing to
-keep" path.
+keep" path, and C1, which pins carry behaviour the base already has (see F1 below).
 
 | Case | Red line on the base |
 |---|---|
@@ -97,6 +97,27 @@ M9 is proven through the hook's `more` word, not through "two alerts" as the pla
 reread line always wins the slot, so two alerts cannot happen. K1 and H1 assert that `closed.more` is `'idle'` after the failed
 reread, which is the design's stated rule: a failed page's own Try again would read nothing.
 
+## Fix round 1 (review 6143, call 5920)
+
+Review 6143 found three rules of the reread-failed arm with no case behind them. Its mutants X5, X1 and X2 each left all 81
+cases green. Each rule now has a case, and each case is proved by its mutant: red with it, green without it. The mutants were
+applied and restored with the file tools, and `git diff` was clean on the product files after each. NC1 and CF1 run under both
+triggers. The file has 86 cases.
+
+| Case | Rule it pins | Mutant | Red line |
+|---|---|---|---|
+| NC1 | The arm cuts nothing back: a press that waited keeps its 60 rows, and Try again's auto-load reads the page from the 50th run once (F1) | X5: the arm also runs `setShown((n) => Math.min(n, Math.max(FINISHED_FOLD, measuredRows)))` | `the press's 60 stand: nothing was cut back to the 50 measured: expected [ 200, 199, 198, 197, 196, 195, …(44) ] to deeply equal [ 200, 199, 198, 197, 196, 195, …(54) ]` |
+| CF1 | A fold closed in the same commit as the failure leaves the press to the base's cut-back, so the 50 stand and the status said no count (F2) | X1: the arm's condition drops `&& isOpen` | `the closed fold cut the press back to the 50 measured, as the base does: expected [ 200, 199, 198, 197, 196, 195, …(54) ] to deeply equal [ 200, 199, 198, 197, 196, 195, …(44) ]` |
+| PG1 | The keep rule is for the same programme: another programme's failed first page is the failed read (F3) | X2: `keptThroughFailedReread` drops its `s.slug !== slug` half | `the held rows are another programme's: the read fails: expected 'loading' to be 'failed'` |
+
+NC1's reads were measured at the tip before its expectations were written: after Try again, the next-page reads are exactly
+`[151]`, the page from the 50th run, once, and the 60 stand once it lands. CF1 needs one commit that holds both the failure
+and the closed fold. Clicking the toggle first does not make it: the click commits alone, settles the press through the closed-fold
+cut-back, and the failure lands on a settled press, so X1 stays green. Rejecting the read first in the same `act`, then clicking,
+puts both in one commit (measured with a throwaway log of `settle`'s inputs, removed: `rereadFailed` true, `isOpen` false). A
+live run entering the frame cannot stand in for the click, because it moves the hook's key and a new first-page read supersedes the
+failing one. Under X2, PG1 reads `loading`, not `ok`: the kept state names prog-a, so the view for prog-b shows it as loading.
+
 ## Deviations
 
 - D-9834 (`reread-press-says-its-rows`, defined in the wave's dated plan): a press that drew rows the hook already held, then waited on a page that a failed reread
@@ -115,9 +136,9 @@ reread, which is the design's stated rule: a failed page's own Try again would r
   Resume names the newest run read before it. The base had the same staleness while a reread was in flight; here it lasts until a
   reread lands. The coordinator the sheet acts on still comes from the programme's row.
 - While the fold is closed, nothing says the list is stale: the alert is inside the fold body, as the base's alert was.
-- `settle`'s reread-failed arm is guarded by `isOpen`, so a closed fold keeps the base's cut-back branch. The `isOpen` half has
-  no mutation proof. It matters only when the fold closes and the reread fails in the same commit, because a fold closed on its
-  own settles its press first.
+- `settle`'s reread-failed arm is guarded by `isOpen`, so a closed fold keeps the base's cut-back branch. The half matters only
+  when the fold closes and the reread fails in the same commit, because a fold closed on its own settles its press first. CF1
+  pins it, and goes red without it (mutant X1).
 - No screen reader's speech was measured. The cases run in jsdom only.
 - The decider `keptThroughFailedReread` lives in the hook file (L4) beside `withCarry`. That bends the rings. Task 6e's
   recorded follow-up (`finished-reread-focus.md`) moves the carry rule into an L1 module, and this decider should move with it.
