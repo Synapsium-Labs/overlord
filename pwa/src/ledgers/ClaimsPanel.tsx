@@ -16,6 +16,11 @@
 // nothing in the sheet that is open. An open sheet hides the panel from assistive technology, so an outcome that arrives while a
 // sheet is open on another claim is held and said, as a fresh node of the one status, when that sheet closes.
 //
+// SAID ONLY ONCE THE STATUS IS EXPOSED. Text already in a region when it stops being hidden is not announced, and the dialog
+// library keeps the page hidden (`aria-hidden`) until after a sheet's close, through its exit animation. So every sentence this
+// panel says, a held outcome and a sheet's own answer alike, is written into the status only once no ancestor of the status
+// carries `aria-hidden="true"`: at once when none does, else when a watcher on the page first sees it exposed.
+//
 // THE FOCUS (review 5045 F4). A settled break puts the focus on the panel's heading, and so does closing the sheet once its opener
 // has left the list (a refusal that took the row away): never the page. The sheet's own give-back, and the dialog library's on the
 // next task, go to the opener first, so the panel moves the focus after both. A re-read that removes the opener after the sheet is
@@ -88,18 +93,41 @@ export function ClaimsPanel({ claims, sessionIds, onReload, call = breakClaim }:
   /** An outcome that arrived while a sheet was open on another claim: the open sheet hides the panel from assistive technology,
    *  so it is said when that sheet closes. */
   const held = useRef<string | null>(null);
+  const region = useRef<HTMLParagraphElement>(null);
+  /** The sentence said but not yet written: words already in a region when it is exposed again are not announced, so while an
+   *  ancestor of the region carries `aria-hidden="true"` (the dialog library's hide, which outlasts a sheet's close) it waits here
+   *  and a watcher on the page writes it the first time the region is exposed. */
+  const pending = useRef<string | null>(null);
+  const watcher = useRef<MutationObserver | null>(null);
+  const stopWatching = (): void => { watcher.current?.disconnect(); watcher.current = null; };
+  const flush = (): void => {
+    const text = pending.current;
+    const el = region.current;
+    if (text === null || el === null || el.closest('[aria-hidden="true"]') !== null) return;
+    pending.current = null;
+    stopWatching();
+    setSaid({ n: ++saidCount.current, text });
+  };
   /** A held outcome goes first, so a sheet's own answer never drops it. */
   const say = (text: string): void => {
     const all = held.current === null ? text : saidTogether(held.current, text);
     held.current = null;
-    setSaid({ n: ++saidCount.current, text: all });
+    pending.current = pending.current === null ? all : saidTogether(pending.current, all);
+    flush();
+    if (pending.current !== null && watcher.current === null) {
+      watcher.current = new MutationObserver(flush);
+      watcher.current.observe(document.body, { subtree: true, attributes: true, attributeFilter: ['aria-hidden'] });
+    }
   };
   const [refusal, setRefusal] = useState<string | null>(null);
   /** The claim whose break request is out, or null: a ref so a second submit in the same batch sees it, and state to draw Break disabled. */
   const inFlight = useRef<number | null>(null);
   const [breaking, setBreaking] = useState<number | null>(null);
   const mounted = useRef(true);
-  useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
+  useEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; pending.current = null; stopWatching(); };
+  }, []);
   const heading = useRef<HTMLHeadingElement>(null);
   /** Set when the sheet closes: `true` puts the focus on the heading whatever holds it, `false` only when the page holds it. */
   const refocus = useRef<boolean | null>(null);
@@ -183,7 +211,7 @@ export function ClaimsPanel({ claims, sessionIds, onReload, call = breakClaim }:
   return (
     <section className="pv-card prc-claims" aria-label={CLAIMS_HEADING} data-testid="programme-claims">
       <h2 className="pv-h" ref={heading} tabIndex={-1}>{CLAIMS_HEADING}</h2>
-      <p className="prc-said" role="status">{said !== null && <span key={said.n}>{said.text}</span>}</p>
+      <p className="prc-said" role="status" ref={region}>{said !== null && <span key={said.n}>{said.text}</span>}</p>
       {claims === 'reading' ? null
         : claims === 'failed'
           ? <FailedLine text={CLAIMS_FAILED} onRetry={onReload} />

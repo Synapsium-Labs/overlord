@@ -14,7 +14,7 @@ import { programmeClaimsOf } from '../src/ledgers/claimsTable';
 import type { ClosedRead } from '../src/ledgers/ProgrammeRuns';
 import { RunsPanel, SAID_HOLD_MS, type RunsPanelProps } from '../src/ledgers/RunsPanel';
 import {
-  BREAK_REFUSAL_TEXT, breakRefusedWords, claimBrokenWords, COPIED_WORD, moreShownWords, READING_MORE, saidTogether,
+  BREAK_REFUSAL_TEXT, claimBrokenWords, COPIED_WORD, moreShownWords, READING_MORE, saidTogether,
 } from '../src/ledgers/runsClaimsWords';
 
 afterEach(() => { cleanup(); clearAuthLost(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
@@ -187,13 +187,37 @@ describe('Break: one request in flight, owned by the panel', () => {
     expect(region.closest('[aria-hidden="true"]')).not.toBeNull();
     expect(region.textContent).toBe('');
     expect(region.firstChild).toBeNull();
+    const order = watchOrder(region);
     cancel(screen.getByRole('dialog'));
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     await waitFor(() => expect(region.closest('[aria-hidden="true"]')).toBeNull());
+    await waitFor(() => expect(region.textContent).toBe(words));
     expect(status()).toBe(region);
-    expect(region.textContent).toBe(words);
     expect(region.firstElementChild).not.toBeNull();
     expect(region.firstElementChild!.textContent).toBe(words);
+    // Words already in a region when it is exposed again are not announced: the node goes in after the page is un-hidden.
+    expect(order).toEqual(['exposed', 'inserted']);
+  }
+  /** Records, as they happen, two events in the status region: the page being exposed to assistive technology (the first removal
+   *  of an `aria-hidden` that leaves no hidden ancestor above the region) and each node put into the region, with whether the
+   *  region was still hidden when it went in. */
+  function watchOrder(region: HTMLElement): string[] {
+    const log: string[] = [];
+    const hidden = (): boolean => region.closest('[aria-hidden="true"]') !== null;
+    let wasHidden = hidden();
+    const removeAttribute = Element.prototype.removeAttribute;
+    vi.spyOn(Element.prototype, 'removeAttribute').mockImplementation(function (this: Element, name: string): void {
+      removeAttribute.call(this, name);
+      if (name === 'aria-hidden' && wasHidden && !hidden()) { wasHidden = false; log.push('exposed'); }
+    });
+    for (const name of ['appendChild', 'insertBefore'] as const) {
+      const real = Node.prototype[name] as (this: Node, ...args: unknown[]) => unknown;
+      Object.defineProperty(region, name, {
+        configurable: true,
+        value(this: Node, ...args: unknown[]): unknown { log.push(hidden() ? 'inserted while hidden' : 'inserted'); return real.apply(this, args); },
+      });
+    }
+    return log;
   }
 
   it('a second submit of the form while a break is in flight sends nothing', () => {
@@ -258,7 +282,73 @@ describe('Break: one request in flight, owned by the panel', () => {
     expect(document.activeElement).not.toBe(heading());
     expect(screen.getByRole('dialog').contains(document.activeElement)).toBe(true);
     expect(breakAct(screen.getByRole('dialog'))).not.toBeDisabled();
-    await expectHeldThenSaid(breakRefusedWords(87, BREAK_REFUSAL_TEXT.lapsed));
+    // The sentence is written out: a change to the refusal's format changes only the code, never the expectation.
+    await expectHeldThenSaid('Break of claim #87: This claim had already lapsed, so there was nothing to break.');
+  });
+
+  it('(e) a held outcome that already ends in a full stop is joined with the sheet\'s own answer without a second one', async () => {
+    const { call, pending } = pendingCall();
+    render(<Harness initial={[claim({ id: 87 }), claim({ id: 88 })]} call={call} onReload={() => {}} />);
+    const first = openSheet(87);
+    fireEvent.click(breakAct(first));
+    cancel(first);
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    openSheet(88);
+    // The first break's 2xx cannot be read: its sentence ends in a full stop and is held behind the open sheet.
+    await act(async () => { pending[0]!.resolve('unreadable'); });
+    await settleTask();
+    expect(status().textContent).toBe('');
+    fireEvent.click(breakAct(screen.getByRole('dialog')));
+    await act(async () => { pending[1]!.resolve({ ok: true, state: 'broken' }); });
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    await waitFor(() => expect(status().textContent).toBe('The break of claim #87 may have landed; the list is read again. Claim #88 broken'));
+    expect(status().children).toHaveLength(1);
+  });
+
+  it('a sentence is said at once when nothing hides the status: the answer to a break whose sheet is gone, with no sheet open', async () => {
+    const { call, pending } = pendingCall();
+    render(<Harness initial={[claim({ id: 87 })]} call={call} onReload={() => {}} />);
+    const first = openSheet(87);
+    fireEvent.click(breakAct(first));
+    cancel(first);
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    await waitFor(() => expect(status().closest('[aria-hidden="true"]')).toBeNull());
+    await act(async () => { pending[0]!.resolve({ ok: true, state: 'broken' }); });
+    expect(status().textContent).toBe(claimBrokenWords(87));
+  });
+
+  it('the sheet\'s own success is said only after the page is exposed again, the same order as a held outcome', async () => {
+    const { call, pending } = pendingCall();
+    render(<Harness initial={[claim({ id: 87 })]} call={call} onReload={() => {}} />);
+    const sheet = openSheet(87);
+    fireEvent.click(breakAct(sheet));
+    const region = status();
+    expect(region.closest('[aria-hidden="true"]')).not.toBeNull();
+    const order = watchOrder(region);
+    await act(async () => { pending[0]!.resolve({ ok: true, state: 'broken' }); });
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    await waitFor(() => expect(region.textContent).toBe(claimBrokenWords(87)));
+    expect(order).toEqual(['exposed', 'inserted']);
+  });
+
+  it('the watcher for an exposed status is disconnected when the panel unmounts', async () => {
+    const { call, pending } = pendingCall();
+    const watching: unknown[] = [];
+    const stopped: unknown[] = [];
+    // A page watcher that never fires, so the sentence stays pending while the panel goes.
+    vi.stubGlobal('MutationObserver', class {
+      constructor(_cb: unknown) {}
+      observe(_target: unknown, options: { attributeFilter?: string[] }): void { if (options.attributeFilter?.includes('aria-hidden')) watching.push(this); }
+      disconnect(): void { stopped.push(this); }
+      takeRecords(): unknown[] { return []; }
+    });
+    const view = render(<Harness initial={[claim({ id: 87 })]} call={call} onReload={() => {}} />);
+    fireEvent.click(breakAct(openSheet(87)));
+    await act(async () => { pending[0]!.resolve({ ok: true, state: 'broken' }); });
+    expect(watching).toHaveLength(1);
+    expect(stopped).not.toContain(watching[0]);
+    view.unmount();
+    expect(stopped).toContain(watching[0]);
   });
 
   it('(d) a held outcome and the open sheet\'s own answer are said together, in order, in one fresh node, and nothing is owed after', async () => {
@@ -280,7 +370,7 @@ describe('Break: one request in flight, owned by the panel', () => {
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     const together = saidTogether(claimBrokenWords(87), claimBrokenWords(88));
     expect(together).toBe('Claim #87 broken. Claim #88 broken');
-    expect(status().textContent).toBe(together);
+    await waitFor(() => expect(status().textContent).toBe(together));
     expect(status().children).toHaveLength(1);
     const node = status().firstElementChild;
     await waitFor(() => expect(document.activeElement).toBe(heading()));
@@ -309,7 +399,7 @@ describe('Break: one request in flight, owned by the panel', () => {
     // the focus goes to the heading.
     await act(async () => { pending[0]!.resolve({ ok: true, state: 'broken' }); });
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
-    expect(status().textContent).toBe(claimBrokenWords(87));
+    await waitFor(() => expect(status().textContent).toBe(claimBrokenWords(87)));
     await waitFor(() => expect(document.activeElement).toBe(heading()));
     await settleTask();
     expect(document.activeElement).toBe(heading());
@@ -331,7 +421,7 @@ describe('Break: one request in flight, owned by the panel', () => {
     fireEvent.click(breakAct(sheet));
     await act(async () => { pending[1]!.resolve({ ok: true, state: 'broken' }); });
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
-    expect(status().textContent).toBe(claimBrokenWords(87));
+    await waitFor(() => expect(status().textContent).toBe(claimBrokenWords(87)));
     expect(onReload).toHaveBeenCalledTimes(2);
     await waitFor(() => expect(document.activeElement).toBe(heading()));
   });
@@ -368,6 +458,16 @@ describe('Break: one request in flight, owned by the panel', () => {
     act(() => setClaims([claim({ id: 88 })]));
     expect(screen.queryByRole('button', { name: 'Break claim 87' })).toBeNull();
     expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Break claim 88' }));
+  });
+
+  it('an opener that does not hold the focus goes while the focus is on the page: the heading does not take it', () => {
+    render(<Harness initial={[claim({ id: 87 }), claim({ id: 88 })]} call={vi.fn()} onReload={() => {}} />);
+    (document.activeElement as HTMLElement | null)?.blur();
+    expect(document.activeElement).toBe(document.body);
+    act(() => setClaims([claim({ id: 88 })]));
+    expect(screen.queryByRole('button', { name: 'Break claim 87' })).toBeNull();
+    expect(document.activeElement).toBe(document.body);
+    expect(document.activeElement).not.toBe(heading());
   });
 });
 
