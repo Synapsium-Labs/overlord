@@ -307,7 +307,8 @@ case for each and proves it with that mutant, red with it and green without it, 
   programme" block: render with `prog-a`, answer its first page with runs, rerender with another programme, fail the new
   first page. Expect `latest!.closed.kind` to be `'failed'`.
 - [ ] **Step 6: X2 red, then green.** Remove the `s.slug !== slug` half of `keptThroughFailedReread`'s condition. PG1 must go
-  red (`expected 'ok' to be 'failed'`). Restore; PG1 green.
+  red (measured: `expected 'loading' to be 'failed'`, because the kept state names the first programme, so the second
+  programme's view reads it as loading). Restore; PG1 green.
 - [ ] **Step 7: Run the file, the neighbouring files and the typecheck** (Task 1 Step 4's commands). All green.
 - [ ] **Step 8: The note:** a "Fix round 1" section with NC1, PG1 and CF1 (or the drop) and their X5, X2 and X1 red lines;
   "every new case was red, except Z1 and C1"; the `isOpen` Limit rewritten to what Step 4 found. Commit the tests, any

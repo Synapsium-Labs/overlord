@@ -21,7 +21,7 @@ coordinator's go with changes (call 5878) amended it in `715fd467db`, before any
 - `settle` has a reread-failed arm. It says the rows the press drew, and hands the focus to Try again when Show more left
   holding it. It does not cut `shown` back, which matches the base.
 - Every reader keeps the closed runs through a failed reread: the rows, the fold heading's count, the Claims scope and the
-  head's Resume target. Case RS1 (R1 in the plan) pins the Resume target.
+  head's Resume target. Case RS1 pins the Resume target.
 
 ## Parity with the base
 
