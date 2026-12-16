@@ -19,6 +19,10 @@ describe('the ledgers console has one owner of each reader, builder and list (ca
     expect(stallCodeText('// function isGoalsFor(v)\nconst x = 1;')).not.toMatch(decl('isGoalsFor'));
   });
 
+  it("the Work map's run-history reader and its display bound are declared in workTree.ts alone (Task 6r)", () => {
+    for (const name of ['runHistoryOf', 'TICKET_PILLS_MAX']) expect(holders(decl(name)), name).toEqual(['pwa/src/ledgers/workTree.ts']);
+  });
+
   it('the waiting list and a Goals view are each recognised in waitingView.ts alone (review 1437 A2)', () => {
     for (const name of ['isWaitingView', 'isGoalsFor']) expect(holders(decl(name)), name).toEqual(['pwa/src/ledgers/waitingView.ts']);
   });

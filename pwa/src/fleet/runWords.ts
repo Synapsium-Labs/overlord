@@ -52,7 +52,7 @@ export const runState = (run: { state: RunState }): RunState =>
  *  an abandoned run never reads "failed"; then "stuck" when the server set a verdict, then "reviewed" when the run awaits
  *  review and its next move is the coordinator's; otherwise `RUN_WORD`. It has no input from the PWA's own liveness, and an
  *  older server sends neither field, so every run then reads exactly as before. */
-export const runStateWord = (run: RunSummary): string => {
+export const runStateWord = (run: Pick<RunSummary, 'state' | 'closedBy' | 'closeDetail' | 'stuck' | 'waitsOn'>): string => {
   const closed = closeWords(run);
   if (closed !== null) return closed;
   if (run.stuck !== undefined && run.stuck !== null) return 'stuck';

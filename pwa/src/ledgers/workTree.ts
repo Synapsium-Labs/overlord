@@ -19,7 +19,7 @@
 // THE FILTER: a state (All, Open, Started, Waiting on you, Failed) and a text over keys and titles of epics, checkpoints and
 // tickets. It keeps the matching rows and every level above each; a parent with no match below it is hidden. All with no text
 // is not a filter at all and answers the tree it was given, so a memo keyed on it holds.
-import type { EpicView, PlanView, TicketView, WorkEpicView, WorkItemView, WorkMapView, WorkPhaseView, WorkStatus } from '../../../shared/plan';
+import type { EpicView, PlanView, TicketView, WorkEpicView, WorkItemRun, WorkItemView, WorkMapView, WorkPhaseView, WorkStatus } from '../../../shared/plan';
 import { WORK_COUNTED_GROUPS } from '../../../shared/plan';
 import type { RunSummary } from '../../../shared/api';
 import { runState, runStateWord } from '../fleet/runWords';
@@ -55,7 +55,10 @@ export interface TreeTicket {
   /** Carried out of this phase (`WorkPhaseView.carriedOut`): drawn "carried", with its status now. */
   readonly carriedOut: boolean;
   readonly started: boolean;
+  /** The ticket's runs as pills, oldest first: at most `TICKET_PILLS_MAX` of its history's newest. */
   readonly pills: readonly RunPill[];
+  /** The history's runs that are not drawn, the oldest ones; 0 with no history. */
+  readonly earlierRuns: number;
 }
 export type TreeCheckpoint = WorkEpicView['checkpoints'][number];
 export interface TreeGroup {
@@ -92,17 +95,48 @@ const EMPTY: WorkTree = { phases: [], notInPhase: [], topEpics: [] };
 const NOT_IN = '~';
 const TOP = '-';
 
-function pillsOf(it: WorkItemView, runs: ReadonlyMap<number, RunFact>): RunPill[] {
-  const out: RunPill[] = [];
-  if (it.runId !== null) {
-    const f = runs.get(it.runId);
-    out.push({ runId: it.runId, wave: f?.wave ?? it.wave, word: f?.word ?? null, state: f?.state ?? null });
+/** How many run pills a ticket row draws: its newest runs, the rest counted (`TreeTicket.earlierRuns`). The server sends every
+ *  run that held the ticket; this bound is the console's alone. */
+export const TICKET_PILLS_MAX = 12;
+
+/** The ticket's run history (every run that held it, oldest first), or null when the field is absent or malformed, which reads as
+ *  an older server's answer: the one reader of `WorkItemView.runHistory`. An entry's state need not be one this build knows
+ *  (`runState` reads it as `unknown`); its run id and wave must be numbers. */
+export function runHistoryOf(it: WorkItemView): readonly WorkItemRun[] | null {
+  const h: unknown = it.runHistory;
+  if (!Array.isArray(h)) return null;
+  const ok = h.every((r: unknown) => typeof r === 'object' && r !== null
+    && typeof (r as { runId?: unknown }).runId === 'number' && typeof (r as { wave?: unknown }).wave === 'number');
+  return ok ? (h as WorkItemRun[]) : null;
+}
+
+/** Today's pills, for a server that sends no history: the ticket's current run and its last failed run. */
+function linkPill(it: WorkItemView, runs: ReadonlyMap<number, RunFact>, runId: number): RunPill {
+  const f = runs.get(runId);
+  return { runId, wave: f?.wave ?? it.wave, word: f?.word ?? null, state: f?.state ?? null };
+}
+
+function pillsOf(it: WorkItemView, runs: ReadonlyMap<number, RunFact>): { pills: RunPill[]; earlierRuns: number } {
+  const history = runHistoryOf(it);
+  if (history === null) {
+    const out: RunPill[] = [];
+    if (it.runId !== null) out.push(linkPill(it, runs, it.runId));
+    if (it.lastFailedRunId !== null && it.lastFailedRunId !== it.runId) {
+      const f = runs.get(it.lastFailedRunId);
+      out.push({ runId: it.lastFailedRunId, wave: f?.wave ?? null, word: f?.word ?? 'failed', state: f?.state ?? 'failed' });
+    }
+    return { pills: out, earlierRuns: 0 };
   }
-  if (it.lastFailedRunId !== null && it.lastFailedRunId !== it.runId) {
-    const f = runs.get(it.lastFailedRunId);
-    out.push({ runId: it.lastFailedRunId, wave: f?.wave ?? null, word: f?.word ?? 'failed', state: f?.state ?? 'failed' });
-  }
-  return out;
+  // A current run the history does not hold keeps today's link, last, and takes one of the bound's places.
+  const missing = it.runId !== null && !history.some((r) => r.runId === it.runId);
+  const room = TICKET_PILLS_MAX - (missing ? 1 : 0);
+  const shown = history.slice(Math.max(0, history.length - room));
+  const pills = shown.map((r): RunPill => {
+    const f = runs.get(r.runId);
+    return { runId: r.runId, wave: f?.wave ?? r.wave, word: f?.word ?? runStateWord(r), state: f?.state ?? runState(r) };
+  });
+  if (missing && it.runId !== null) pills.push(linkPill(it, runs, it.runId));
+  return { pills, earlierRuns: history.length - shown.length };
 }
 
 interface Join {
@@ -127,10 +161,13 @@ function epicRow(j: Join, seg: string, epicKey: string | null, title: string, wo
   const ek = epicKey ?? '';
   const first = epicKey !== null && !j.placed.has(epicKey);
   if (epicKey !== null) j.placed.add(epicKey);
-  const ticketRow = (it: WorkItemView): TreeTicket => ({
-    kind: 'ticket', rowKey: `ticket:${seg}:${it.key}`, key: it.key, item: it, ticket: j.planTicket.get(it.key) ?? null, phaseKey,
-    carriedOut: carried.has(it.key), started: isStarted(it.status) && !carried.has(it.key), pills: pillsOf(it, j.runs),
-  });
+  const ticketRow = (it: WorkItemView): TreeTicket => {
+    const { pills, earlierRuns } = pillsOf(it, j.runs);
+    return {
+      kind: 'ticket', rowKey: `ticket:${seg}:${it.key}`, key: it.key, item: it, ticket: j.planTicket.get(it.key) ?? null, phaseKey,
+      carriedOut: carried.has(it.key), started: isStarted(it.status) && !carried.has(it.key), pills, earlierRuns,
+    };
+  };
   const groups: TreeGroup[] = [];
   for (const c of work?.checkpoints ?? []) {
     const mine = items.filter((it) => cpOf(j, it, work) === c.key);
