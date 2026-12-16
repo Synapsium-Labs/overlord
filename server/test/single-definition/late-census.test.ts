@@ -1150,6 +1150,10 @@ describe('one reader of "null means the entry\'s default" (review 5989 F5, call 
     // Settings S3 (part 2a): the coordination doors' deciders and acts, which read "null" through `documentValue` alone.
     'server/src/coord/dispatchAbandonDecide.ts', 'server/src/coord/runCloseDecide.ts', 'server/src/coord/delegationAdoptDecide.ts',
     'server/src/coord/coordSettingWriteDecide.ts', 'server/src/coord/coordSettingActs.ts',
+    // Settings S3 (part 2b): the launch-profile, workspace and pane-scope doors' deciders and acts, and the collect lane's decider.
+    'server/src/coord/plainAutoMemoryDecide.ts', 'server/src/coord/coordinatorAdvisorDecide.ts', 'server/src/coord/launchSettingActs.ts',
+    'server/src/coord/scopeSweepDecide.ts', 'server/src/coord/workspaceSettingActs.ts',
+    'server/src/coord/paneScopeStopDecide.ts', 'server/src/coord/paneScopeStopAct.ts', 'server/src/collectLane.ts',
     ...readdirSync(path.join(ccrcRoot, SETTINGS_SRC)).filter((f) => f.endsWith('.ts')).map((f) => `${SETTINGS_SRC}/${f}`),
   ];
   /**

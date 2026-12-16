@@ -99,10 +99,17 @@ import {
 } from './openRun.js';
 import { collectControlNow, collectLaneCaps, collectSwitches } from './collectTempRoot.js';
 import {
-  COLLECT_LANE_APPLIES_TEXT, COLLECT_SETTING_FEED_TITLE, collectLaneSettingChange, collectLaneView,
-  collectLaneWriteProved, decideCollectLaneBody, decideCollectLanePost, type CollectLaneControl,
+  applyCollectLane, applyScopeSweep, collectPostOf, collectWarn, measureCollectFacts, scopeSweepNow, workspaceSettingWriters, type CollectLaneActDeps,
+} from './workspaceSettingActs.js';
+import { decideScopeSweep } from './scopeSweepDecide.js';
+import { applyPaneScopeStop, paneScopeStopWriters } from './paneScopeStopAct.js';
+import { decidePaneScopeStop } from './paneScopeStopDecide.js';
+import { applyCoordinatorAdvisor, applyPlainAutoMemory, launchSettingWriters } from './launchSettingActs.js';
+import { decidePlainAutoMemory } from './plainAutoMemoryDecide.js';
+import { decideCoordinatorAdvisor } from './coordinatorAdvisorDecide.js';
+import {
+  COLLECT_LANE_APPLIES_TEXT, collectLaneSignInRefusal, collectLaneView, decideCollectLaneBody, type CollectLaneControl,
 } from '../collectLane.js';
-import { clearCollectNewClassBoxLatch } from '../collectNewClassStopLane.js';
 import { collectCleanupStopView } from '../collectNewClassStop.js';
 import { NO_FLEET_IDENTITY } from '../fleetidentity.js';
 import {
@@ -130,7 +137,6 @@ import { landingAdvanceOf } from './landingEntry.js';
 import { landingEjectionAsk } from './landingLine.js';
 import type { LandingEjectionKind } from '../../../shared/landingLine.js';
 import { readSwitches } from '../../../shared/switches.js';
-import { scopeSweepViewOf, type ScopeSweepView } from '../../../shared/scope-sweep.js';
 import { delegationAdoptionHealthOf } from '../../../shared/api.js';
 import { checksModeAt } from './landing.js';
 import { refuseAdvance, refuseOtherLane, refuseRateLimited, refuseRoute, refuseRun } from '../refuse.js';
@@ -198,12 +204,11 @@ import { launchDigestOf } from '../continuity/launchProfile.js';
 import { coordinatorAdvisorOf } from '../continuity/advisorPolicy.js';
 import { markOperatorPrompt } from '../continuity/promptHandoffs.js';
 import {
-  ADVISOR_CAP_MAX, ADVISOR_CAP_MIN, ADVISOR_CHOICES, ADVISOR_SCOPE_MAX_IDS, COORDINATOR_ADVISOR_DEFAULT, advisorScopeOf, isAdvisorCap,
-  isAdvisorChoice, type CoordinatorAdvisorView,
+  ADVISOR_CAP_MAX, ADVISOR_CAP_MIN, ADVISOR_CHOICES, COORDINATOR_ADVISOR_DEFAULT, type CoordinatorAdvisorView,
 } from '../../../shared/coordinatorAdvisor.js';
 import { compactRefusal } from '../continuity/compactOwner.js';
 import {
-  PLAIN_AUTO_MEMORY_CHOICES, PLAIN_AUTO_MEMORY_DEFAULT, isPlainAutoMemoryChoice, type PlainAutoMemoryView,
+  PLAIN_AUTO_MEMORY_CHOICES, PLAIN_AUTO_MEMORY_DEFAULT, type PlainAutoMemoryView,
 } from '../../../shared/plainAutoMemory.js';
 import { planStorePort } from './planStore.js';
 import { planFactsOf } from './planRunFacts.js';
@@ -2539,18 +2544,14 @@ export function registerCoordRoutes(
    *  `ccdCan(state, 'paneScopeStop')`: a box whose `ccd caps` lacks the verb is refused 501 rather than sent a usage
    *  error. No `coordMutex` and no `notConfigured` arm: it writes no coordination row. `requested`, never the state:
    *  the authoritative answer is the next `{type:'coord'}` frame's `paneScopeStop`, and the card settles on that. */
+  // Settings S3 (Task 2): the decider is `paneScopeStopDecide.ts` (L1) and the act `paneScopeStopAct.ts#applyPaneScopeStop` (L4),
+  // shared with the settings writer: the skew gate, the verb and its not-ran and failed arms. The door records no feed row.
   app.post('/api/coord/pane-scope-stop', async (req, reply) => {
-    const body = req.body as { state?: unknown } | null | undefined;
-    if (typeof body !== 'object' || body === null || Object.keys(body).join() !== 'state'
-      || (body.state !== 'live' && body.state !== 'shadow')) {
-      return refuseRoute(reply, 'bad-request');
-    }
-    if (!ccdCan(deps.fleetState, 'paneScopeStop')) return refuseRoute(reply, 'unsupported');
-    const res = await deps.runCcd(CCD_ARGV.paneScopeStop(body.state));
-    // D-6840: the not-ran arm FIRST, as the test box switch reads it: a verb that never ran said nothing.
-    if (res.ran === false) return refuseRoute(reply, 'fleetFailed', { detail: notRanSentence('ccd pane-scope-stop', res) });
-    if (!res.ok) return refuseRoute(reply, 'fleetFailed', { stderr: res.stderr });
-    return reply.code(200).send({ ok: true, requested: body.state });
+    const d = decidePaneScopeStop(req.body);
+    if (!d.ok) return refuseRoute(reply, d.word);
+    const r = await applyPaneScopeStop(delegationActDeps, d.state);
+    if (r.kind === 'refused') return sendActRefusal(reply, r);
+    return reply.code(200).send({ ok: true, requested: r.state });
   });
 
   /** Test box plan TB9 (D-7411; spec 2026-10-28 §2.7): the test box's three doors.
@@ -2785,6 +2786,10 @@ export function registerCoordRoutes(
     ...delegationActDeps, coord, now: () => Date.now(), signedIn: () => deps.cfg.authEnabled, dispatchAbandonMs: deps.cfg.dispatchAbandonMs,
     serial: (fn) => coordMutex.run(fn), capNow: () => capNow(coord, capPorts.hostMachine, capPorts.adaptiveLanePass),
     capsView: () => capsView(coord),
+  });
+  /** The collect lane's act and writer deps (settings S3, Task 2): the same set the door uses, beside its store and journal. */
+  const collectActDeps = (coord: NonNullable<Deps['coord']>, lane: NonNullable<Deps['collectLane']>): CollectLaneActDeps => ({
+    ...settingActDeps(coord), io: deps.io, lane, link: deps.fleetIdentity ?? NO_FLEET_IDENTITY, counts: () => watcher?.currentCollectCounts() ?? null,
   });
   /** The actor a door's feed row names: the signed-in device when sign-in is armed, else `flag-off`. */
   const actorOf = (req: FastifyRequest): string => (deps.cfg.authEnabled ? deviceActor(sessionAuth(req).device) : 'flag-off');
@@ -3074,12 +3079,6 @@ export function registerCoordRoutes(
    *  An Off accepted after an act's argv was handed to ccd cannot stop that act. The 200's notice says the choice
    *  applies from the collector's next check. */
   const collectViewWarned = new Set<string>();
-  /** The collector door's log line: prefixed, bounded, and never a failure of the reply. */
-  const collectWarn = (line: string): void => {
-    try {
-      console.warn(`ccrc-server: collect-lane: ${line.slice(0, 300)}`);
-    } catch { /* a log line must not fail the reply */ }
-  };
   /** One line per standing fault in one part of the view, re-armed when that part next reads clean. This is the
    *  stall-watch view's latch, so a page polling every minute does not repeat the line. */
   const collectViewNote = (part: string, fault: string | null): void => {
@@ -3130,73 +3129,22 @@ export function registerCoordRoutes(
     const coord = deps.coord;
     const lane = deps.collectLane;
     const request = parsed.request;
-    if (request.choice === 'live' && !(deps.cfg.authEnabled && sessionAuth(req).reason === 'session')) {
-      return collectRefuse(reply, 'sign-in-unarmed');
-    }
-    const link = deps.fleetIdentity ?? NO_FLEET_IDENTITY;
-    const before = link.epochNow();
-    const switches = await collectSwitches(deps.io, deps.cfg.registryDir);
-    // From the listing's return to the reply there is no `await`: every fact below is read after the listing.
-    const epoch = { before, after: link.epochNow() };
-    const node = link.current();
-    const read = collectControlNow({ coord, journal: lane.journal });
-    const caps = collectLaneCaps(deps.fleetState);
-    const counts = watcher?.currentCollectCounts() ?? null;
-    const decided = decideCollectLanePost({
-      request, row: read.row, journal: read.journal, switches, epoch, node, caps, boot: lane.bootNonce, counts,
-    });
+    // Settings S3 (Task 2): the sign-in refusal is `collectLaneSignInRefusal` (collectLane.ts, L1), asked here before any I/O; the
+    // POST's reads, the store write with its refusal arms, the feed row, the proof re-read and a Live's stop clears are
+    // `workspaceSettingActs.ts` (`measureCollectFacts`, `applyCollectLane`, L4), shared with the settings writer.
+    const unsigned = collectLaneSignInRefusal(request.choice, deps.cfg.authEnabled && sessionAuth(req).reason === 'session');
+    if (unsigned !== null) return collectRefuse(reply, unsigned);
+    const act = collectActDeps(coord, lane);
+    const facts = await measureCollectFacts(act);
+    const decided = collectPostOf(act, facts, request);
     if (decided.kind === 'unmeasurable') return collectRefuse(reply, 'state-unmeasurable', decided.detail);
     if (decided.kind === 'marker') return collectRefuse(reply, 'marker-still-controls');
     if (decided.kind === 'confirm') return reply.code(409).send(decided.body);
-    let w: ReturnType<typeof coord.setCollectLane>;
-    try {
-      w = coord.setCollectLane(decided.request, Date.now(), lane.journal);
-    } catch (err) {
-      collectWarn(`the ${decided.request.kind} write could not begin (${err instanceof Error ? err.message : String(err)})`);
-      return collectRefuse(reply, 'write-failed', 'the write could not begin');
-    }
-    if (w.kind === 'refused') {
-      if (w.code === 'conflict') return collectRefuse(reply, 'conflict', w.detail);
-      if (w.code === 'marker-still-controls') return collectRefuse(reply, 'marker-still-controls', w.detail);
-      // `not-coherent` is the answer to the latch's retire, which this door never sends. It is logged, and refused
-      // as unmeasurable.
-      if (w.code === 'not-coherent') {
-        collectWarn(`the store refused a ${decided.request.kind} write as not coherent: ${w.detail}`);
-      }
-      return collectRefuse(reply, 'state-unmeasurable', w.detail);
-    }
-    if (w.kind === 'failed') {
-      collectWarn(`the ${decided.request.kind} write failed at its ${w.phase} step (${w.code}); nothing is proved written`);
-      return collectRefuse(reply, 'write-failed', `the write failed at its ${w.phase} step`);
-    }
-    const change = w.kind === 'written' ? collectLaneSettingChange(w.before, w.after, w.journalBefore) : null;
-    // Through the notice sink (D-5858), `'record-only'`, as the stall-watch door's row (the actor read only with a ring).
-    if (change !== null && deps.notifyLog) {
-      const actor = deps.cfg.authEnabled ? deviceActor(sessionAuth(req).device) : 'flag-off';
-      notice({ kind: 'coord', sessionId: '', title: COLLECT_SETTING_FEED_TITLE, body: `${change}; by ${actor}`, runId: null },
-        'record-only', { degraded: 'collector setting written, feed archive degraded' });
-    }
-    const proof = collectControlNow({ coord, journal: lane.journal });
-    const proofRow = proof.row;
-    const proofJournal = proof.journal;
-    // `not-configured` cannot be reached here (501 above); the view admits no such read, so it is narrowed, never folded.
-    if (!collectLaneWriteProved(decided.request, w.kind === 'written' ? w.generation : null, proofRow, proofJournal)
-      || proofRow.kind === 'absent' || proofJournal.kind === 'not-configured') {
-      collectWarn(`a ${decided.request.kind} write answered ${w.kind}, and the re-read after it does not show the requested state`);
-      return collectRefuse(reply, 'write-failed', 'the re-read after the write does not show the requested state');
-    }
-    // Temp-root cleanup spec 2026-12-02 §7: a Live the operator confirmed clears the cleanup's server stop, Live already
-    // standing included (that write answers `unchanged`), and the fleet box's stop through ccd (the ruling of 2026-12-10),
-    // never awaited: the reply keeps this listing's facts, and the stop's next pass re-measures both.
-    if (decided.request.kind === 'live') {
-      try { coord.writeCollectNewClassStop({ kind: 'clear' }, Date.now()); } catch (err) {
-        collectWarn(`the temp-root cleanup stop could not be cleared (${err instanceof Error ? err.message : String(err)})`);
-      }
-      void clearCollectNewClassBoxLatch({ io: deps.io, registryDir: deps.cfg.registryDir, runCcd: deps.runCcd, fleetState: deps.fleetState });
-    }
+    const r = applyCollectLane(act, decided.request, actorOf(req));
+    if (r.kind === 'refused') return collectRefuse(reply, r.error, r.detail);
     return reply.code(200).send({ ok: true, ...collectLaneView({
-      row: proofRow, journal: proofJournal, switches, epoch, node, caps, counts, notice: COLLECT_LANE_APPLIES_TEXT,
-      collectStop: collectCleanupStopView(coord.collectNewClassStopRead()),
+      row: r.row, journal: r.journal, switches: facts.switches, epoch: facts.epoch, node: facts.node, caps: facts.caps,
+      counts: facts.counts, notice: COLLECT_LANE_APPLIES_TEXT, collectStop: collectCleanupStopView(coord.collectNewClassStopRead()),
     }) });
   });
 
@@ -3309,31 +3257,17 @@ export function registerCoordRoutes(
    *  the stall-watch door's shape: session-gated when `CCRC_AUTH` is armed, no box token, so no coordinator can arm a stop
    *  of processes. A change is a record-only feed row naming the actor. No `notConfigured` arm: neither verb touches the
    *  coordination database. */
-  const scopeSweepNow = async (): Promise<ScopeSweepView> => {
-    const read = await deps.io.readdirMeasured(deps.cfg.registryDir);
-    return scopeSweepViewOf(read.ok ? read.entries : null);
-  };
-  app.get('/api/coord/scope-sweep', async (_req, reply) => reply.code(200).send({ ok: true, ...await scopeSweepNow() }));
+  app.get('/api/coord/scope-sweep', async (_req, reply) => reply.code(200).send({ ok: true, ...await scopeSweepNow(delegationActDeps) }));
 
+  // Settings S3 (Task 2): the decider is `scopeSweepDecide.ts` (L1) and the act `workspaceSettingActs.ts#applyScopeSweep` (L4),
+  // shared with the settings writer: the skew gate, the verb and its not-ran and failed arms, the view read after it and the
+  // feed row. No `notConfigured` arm: the verb touches no coordination row, so the act's deps need no store.
   app.post('/api/coord/scope-sweep', async (req, reply) => {
-    const body = req.body as { on?: unknown } | null | undefined;
-    if (typeof body !== 'object' || body === null || Object.keys(body).join() !== 'on' || typeof body.on !== 'boolean') {
-      return refuseRoute(reply, 'bad-request', { detail: 'the body is {on: boolean} and nothing else' });
-    }
-    if (!ccdCan(deps.fleetState, 'scopeSweepBusy')) return refuseRoute(reply, 'unsupported');
-    const before = await scopeSweepNow();
-    const res = await deps.runCcd(CCD_ARGV.scopeSweepBusy(body.on ? 'on' : 'off'));
-    // D-6840: the not-ran arm FIRST: a verb that never ran said nothing, so its forged code is not read as its refusal.
-    if (res.ran === false) return refuseRoute(reply, 'fleetFailed', { detail: notRanSentence('ccd scope-sweep-busy', res) });
-    if (!res.ok) return refuseRoute(reply, 'fleetFailed', { stderr: res.stderr });
-    const after = await scopeSweepNow();
-    if (before.busy !== after.busy && deps.notifyLog) {
-      const actor = deps.cfg.authEnabled ? deviceActor(sessionAuth(req).device) : 'flag-off';
-      notice({ kind: 'coord', sessionId: '', title: 'scope sweep busy arm changed', runId: null,
-        body: `stopping a dead session's busy scopes: ${before.busy} -> ${after.busy}; by ${actor}` },
-      'record-only', { degraded: 'scope sweep busy switch written, feed archive degraded' });
-    }
-    return reply.code(200).send({ ok: true, ...after });
+    const d = decideScopeSweep(req.body);
+    if (!d.ok) return refuseRoute(reply, d.word, { detail: d.detail });
+    const r = await applyScopeSweep(delegationActDeps, d.on, actorOf(req));
+    if (r.kind === 'refused') return sendActRefusal(reply, r);
+    return reply.code(200).send({ ok: true, ...r.after });
   });
 
   /** `GET`/`POST /api/coord/delegation-adopt` (D-8112, D-8113, D-8114): the operator's door over the delegation
@@ -3398,17 +3332,11 @@ export function registerCoordRoutes(
   });
   app.post('/api/coord/plain-auto-memory', async (req, reply) => {
     if (!deps.coord) return notConfigured(reply);
-    const body = req.body as { choice?: unknown } | null | undefined;
-    const choice = body !== null && typeof body === 'object' ? body.choice : undefined;
-    if (!isPlainAutoMemoryChoice(choice)) {
-      return refuseRoute(reply, 'bad-request', { detail: `choice must be one of ${PLAIN_AUTO_MEMORY_CHOICES.join(', ')}` });
-    }
-    const before = plainAutoMemoryOf(deps.coord.setPlainAutoMemory(choice, Date.now()).before);
-    if (before !== choice && deps.notifyLog) {
-      const actor = deps.cfg.authEnabled ? deviceActor(sessionAuth(req).device) : 'flag-off';
-      notice({ kind: 'coord', sessionId: '', title: 'plain auto memory changed', body: `auto memory for plain sessions: ${before ?? 'unreadable'} -> ${choice}; by ${actor}`, runId: null },
-        'record-only', { degraded: 'plain auto memory written, feed archive degraded' });
-    }
+    // Settings S3 (Task 2): the decider is `plainAutoMemoryDecide.ts` (L1) and the act `launchSettingActs.ts#applyPlainAutoMemory`
+    // (L4), shared with the settings writer.
+    const d = decidePlainAutoMemory(req.body);
+    if (!d.ok) return refuseRoute(reply, d.word, { detail: d.detail });
+    applyPlainAutoMemory(settingActDeps(deps.coord), d.next, actorOf(req));
     return reply.code(200).send({ ok: true, ...plainMemoryView(deps.coord) });
   });
 
@@ -3426,19 +3354,11 @@ export function registerCoordRoutes(
   });
   app.post('/api/coord/coordinator-advisor', async (req, reply) => {
     if (!deps.coord) return notConfigured(reply);
-    const b = (req.body ?? {}) as { choice?: unknown; cap?: unknown; scope?: unknown };
-    const scope = advisorScopeOf(b.scope);
-    if (!isAdvisorChoice(b.choice) || !isAdvisorCap(b.cap) || scope === null) {
-      return refuseRoute(reply, 'bad-request', { detail: `choice must be one of ${ADVISOR_CHOICES.join(', ')}, cap ${ADVISOR_CAP_MIN}..${ADVISOR_CAP_MAX}, scope {kind:'all'} or {kind:'sessions', ids} (1..${ADVISOR_SCOPE_MAX_IDS} session ids)` });
-    }
-    const next = { choice: b.choice, cap: b.cap, scope };
-    const before = coordinatorAdvisorOf(deps.coord.setCoordinatorAdvisor(next, Date.now()).before);
-    if (JSON.stringify(before) !== JSON.stringify(next) && deps.notifyLog) {
-      const actor = deps.cfg.authEnabled ? deviceActor(sessionAuth(req).device) : 'flag-off';
-      const word = (v: typeof next | null): string => (v === null ? 'unreadable' : `${v.choice}, cap ${v.cap}, ${v.scope.kind === 'all' ? 'every coordinator' : v.scope.ids.join(' ')}`);
-      notice({ kind: 'coord', sessionId: '', title: 'coordinator advisor changed', body: `coordinator advisor: ${word(before)} -> ${word(next)}; by ${actor}`, runId: null },
-        'record-only', { degraded: 'coordinator advisor written, feed archive degraded' });
-    }
+    // Settings S3 (Task 2): the decider is `coordinatorAdvisorDecide.ts` (L1) and the act
+    // `launchSettingActs.ts#applyCoordinatorAdvisor` (L4), shared with the settings writers.
+    const d = decideCoordinatorAdvisor(req.body);
+    if (!d.ok) return refuseRoute(reply, d.word, { detail: d.detail });
+    applyCoordinatorAdvisor(settingActDeps(deps.coord), d.next, actorOf(req));
     return reply.code(200).send({ ok: true, ...advisorView(deps.coord) });
   });
 
@@ -5322,6 +5242,16 @@ export function registerCoordRoutes(
     coord: deps.coord, requireMailToken, requireAttribution, coordMutex, notice,
   });
 
-  const settingWriters = new Map<string, SettingWriter>(deps.coord === undefined ? [] : [...coordSettingWriters(settingActDeps(deps.coord))]);
+  // The doors' writers, by catalogue path, built from the same deps the doors use. Every group is built only where its deps exist:
+  // the store-backed groups with a coordination store, the collect lane's writer besides with the collector's journal.
+  const settingWriters = new Map<string, SettingWriter>();
+  if (deps.coord !== undefined) {
+    const act = settingActDeps(deps.coord);
+    for (const group of [
+      coordSettingWriters(act), launchSettingWriters(act),
+      workspaceSettingWriters({ scope: delegationActDeps, ...(deps.collectLane === undefined ? {} : { collect: collectActDeps(deps.coord, deps.collectLane) }) }),
+      paneScopeStopWriters(delegationActDeps),
+    ]) for (const [path, writer] of group) settingWriters.set(path, writer);
+  }
   return { withAbandon, withSweepAbandon, serial: (fn) => coordMutex.run(fn), itemBound, settingWriters };
 }

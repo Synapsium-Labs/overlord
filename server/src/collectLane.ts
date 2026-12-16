@@ -22,6 +22,8 @@ import {
   type ChildReclaimCollectInput, type ChildReclaimLaneNow, type ChildReclaimTierState,
 } from './childReclaimSweep.js';
 import { COLLECT_LANE_LIVE_MARKER } from '../../shared/switches.js';
+import { SETTINGS_CATALOGUE, type SettingEntry } from '../../shared/settingsCatalogue.js';
+import { documentValue } from '../../shared/settingsDoc.js';
 import { CCD_LOCK_UNOPENABLE, readCcdRefusal, withoutCcdRefusal } from '../../shared/ccd-refusal.js';
 import { isWorkspaceRefusal, type WorkspaceRefusal } from '../../shared/workspaceTransitions.js';
 import { splitJournalRecords } from './journalKernel.js';
@@ -2511,6 +2513,42 @@ export function decideCollectLaneBody(body: unknown): CollectLaneBody {
     return { ok: false, detail: 'confirm must be the eight lowercase hex characters a 409 answered with' };
   }
   return { ok: true, request: { choice, confirm } };
+}
+
+/** The POST's sign-in refusal (path-identity spec §5.6; review 1665 N8): `live` from a caller that is not a signed-in operator
+ *  is `sign-in-unarmed`, because arming unattended deletion needs one; `off` never is. Decided from the parsed choice alone,
+ *  before any I/O. The route and the settings writer's check (settings S3) both ask it; each supplies its own "signed in". */
+export function collectLaneSignInRefusal(choice: CollectLaneChoice, signedIn: boolean): 'sign-in-unarmed' | null {
+  return choice === 'live' && !signedIn ? 'sign-in-unarmed' : null;
+}
+
+/** The catalogue entry the settings writer writes (settings plan 2026-12-13, wave S3): found by its switch row. */
+export const COLLECT_LANE_ENTRY: SettingEntry = SETTINGS_CATALOGUE.find((e) => e.switch === 'collect-lane-choice')!;
+
+/** What the settings writer does with one change (plan section 3, the writer contract): the door's body refusal, unchanged
+ *  (`decideCollectLaneBody` over `{choice}`: the writer never supplies a confirm key); a row that is absent, cannot be read or is
+ *  malformed `unmeasured`, as the door answers `state-unmeasurable` for it; a stored choice that is not the change's `from`
+ *  (`null`, the document's default, read by `documentValue`) `moved`; the stored choice again `unchanged`; else the write. The
+ *  door's sign-in, listing, marker and confirm refusals are asked over the facts the act measures
+ *  (`decideCollectLaneBody`, `collectLaneSignInRefusal` and `decideCollectLanePost`). */
+export type CollectLaneSettingWriteDecision =
+  | { readonly kind: 'refused'; readonly word: 'bad-request'; readonly detail: string }
+  | { readonly kind: 'unmeasured'; readonly why: string }
+  | { readonly kind: 'moved'; readonly detail: string }
+  | { readonly kind: 'unchanged' }
+  | { readonly kind: 'write'; readonly choice: CollectLaneChoice };
+
+export function decideCollectLaneSettingWrite(from: unknown, to: unknown, live: CollectLaneRowRead): CollectLaneSettingWriteDecision {
+  const b = decideCollectLaneBody({ choice: to });
+  if (!b.ok) return { kind: 'refused', word: 'bad-request', detail: b.detail };
+  const m = measureCollectLaneRow(live);
+  if (m.kind !== 'seed' && m.kind !== 'row') {
+    return { kind: 'unmeasured', why: m.kind === 'malformed' ? `the collector's settings row holds a value this build cannot read (${m.field})`
+      : m.kind === 'unreadable' ? "the collector's settings row cannot be read" : "the collector's settings row is missing" };
+  }
+  const was = documentValue(COLLECT_LANE_ENTRY, from);
+  if (was !== m.row.choice) return { kind: 'moved', detail: `the setting is ${collectBoundedWords(m.row.choice, COLLECT_LANE_WORD_MAX)} now` };
+  return b.request.choice === m.row.choice ? { kind: 'unchanged' } : { kind: 'write', choice: b.request.choice };
 }
 
 /** Every fact a Live confirm stands on (path-identity spec §5.6): the server process (`boot`, a nonce minted once per
