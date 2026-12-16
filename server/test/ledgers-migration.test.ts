@@ -108,8 +108,9 @@ describe('the programme ledgers’ tables are one new entry that seeds nothing (
     // The plan model's six columns come after it (D-8181, migration 59; its own pin is plan-store.test.ts), then the
     // goals versions' four ratification columns (Overlord W1, portfolio B; its own pin is coord-db.test.ts), then the
     // programme lifecycle's five (W1, D-8985: the binding and the placeholder; its own pin is programme-lifecycle-migration),
-    // then the flow pin's two (Flows wave 2, migration 147; its own pin is flows-pin.test.ts).
-    expect(programs.slice(-21, -17)).toEqual([
+    // then the flow pin's two (Flows wave 2, migration 147; its own pin is flows-pin.test.ts), then the project's one (Projects P1,
+    // migration 183; its own pin is products-migration.test.ts).
+    expect(programs.slice(-22, -18)).toEqual([
       ['specPath', 'TEXT', 0, null, 0], ['inShort', 'TEXT', 0, null, 0], ['inShortAt', 'INTEGER', 0, null, 0],
       ['doneWhen', 'TEXT', 0, null, 0]]);
     db.close();
