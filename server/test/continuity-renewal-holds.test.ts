@@ -71,7 +71,7 @@ function rig(designation: DesignationRead = BOUND) {
     designationRead: () => { calls.push('designation'); return designation; },
     startLoadsOfNewestStart: (id: string) => { calls.push(`loads:${id}`); return s.startLoadsOfNewestStart(id); },
     holdAccount: (h: { lane: string; startId: number; at: number }) => { calls.push(`hold:${h.lane}:${h.startId}`); return s.holdAccount(h); },
-    claudeBuildOwnLists: (digest: string, version: string) => s.claudeBuildOwnLists(digest, version),
+    claudeBuildOwnLists: (digest: string, version: string) => { calls.push('own-lists'); return s.claudeBuildOwnLists(digest, version); },
   };
   const deps = { coord, holdsSettled: new Set<number>(), log: (l: string) => { logs.push(l); } };
   const gen = { id: 1, identity: 'overlord', sessionId: BODY, role: 'overlord', lane: 'lane-a', startId: start.id } as unknown as GenRow;
@@ -96,7 +96,7 @@ describe('holdOverlordStart: the generations pass\'s account hold (PR H, Task 11
     expect(r.s.insertStartLoads(BODY, report(FOREIGN_HOOK()), NOW)).toMatchObject({ ok: true });
     holdOverlordStart(r.deps, [r.gen], NOW);
     expect(r.s.accountHolds()).toEqual({ ok: true, lanes: ['lane-a'] });
-    expect(r.calls).toEqual(['designation', `loads:${BODY}`, `hold:lane-a:${r.startId}`]);
+    expect(r.calls).toEqual(['designation', `loads:${BODY}`, 'own-lists', `hold:lane-a:${r.startId}`]);
     expect(r.logs).toHaveLength(1);
     // settled: its loads report is still read each pass, but the decision and the write are skipped (one write, ever)
     expect(r.deps.holdsSettled.has(r.startId)).toBe(true);
@@ -161,7 +161,7 @@ describe('holdOverlordStart: the generations pass\'s account hold (PR H, Task 11
     const r = rig(NONE);
     r.s.insertStartLoads(BODY, report(FOREIGN_HOOK()), NOW);
     holdOverlordStart(r.deps, [r.gen], NOW);
-    expect(r.calls).toEqual(['designation']);
+    expect(r.calls).toEqual(['designation']); // and the own-lists table is not read either: no 'own-lists' call
     expect(r.s.accountHolds()).toEqual({ ok: true, lanes: [] });
     expect(r.s.db.prepare('SELECT COUNT(*) AS n FROM overlord_account_holds').get()).toEqual({ n: 0 });
   });

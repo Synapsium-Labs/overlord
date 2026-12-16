@@ -1288,13 +1288,15 @@ export function renewalInputsOf(g: GenRow, r: GenReadings | undefined, wave: Rea
 export function holdOverlordStart(deps: Pick<GenerationsDeps, 'holdsSettled' | 'log'>
   & { readonly coord: Pick<GenerationsCoord, 'designationRead' | 'startLoadsOfNewestStart' | 'holdAccount' | 'claudeBuildOwnLists'> }, rows: readonly GenRow[], now: number): void {
   const settled = deps.holdsSettled;
-  const expected = overlordExpectedSurface(deps.coord);
-  if (settled === undefined || expected === null) return;
+  if (settled === undefined) return;
   const { coord } = deps;
   const g = holdTargetOf(coord.designationRead(), rows);
   if (g === null) return;
   const read = coord.startLoadsOfNewestStart(g.sessionId);
   if (!read.ok) return;
+  // The surface is first needed here, so the own-lists table is read only for a designated, settled pass with a start to check.
+  const expected = overlordExpectedSurface(coord);
+  if (expected === null) return;
   const v = newestStartVerdict(read.newest, expected, { kind: 'measured', project: OVERLORD_PROJECT });
   if (v === null || settled.has(v.startId) || v.startId > g.startId) return;
   const h = holdOfStart(v.verdict, g.lane);
