@@ -428,22 +428,24 @@ describe('a busy ticket draws its newest runs and wraps them in its row (Task 6r
           await picture(page, root, width, `busy-${skin}-${width}.png`);
           const m = await row.evaluate((r) => {
             const box = r.getBoundingClientRect();
-            const pills = r.querySelector('.pw-pills');
-            const links = [...(pills?.querySelectorAll('a') ?? [])];
+            const pills = r.querySelector('.pw-pills:not(.pw-badges)');
+            // A run pill links its run, or, where the screen gives a run drawer, the ticket's current run is its live chip
+            // (`.pw-chip`, programme console C5), which opens the drawer: either way it names its run.
+            const runPills = [...(pills?.querySelectorAll('a, .pw-chip') ?? [])];
             return {
-              links: links.map((a) => a.getAttribute('href')),
+              runs: runPills.map((e) => e.getAttribute('data-chip') ?? e.getAttribute('href')?.replace('/runs/', '') ?? null),
               earlier: pills?.querySelector('.pw-earlier')?.textContent ?? null,
               countFirst: pills?.firstElementChild?.classList.contains('pw-earlier') ?? false,
-              outside: [...(pills?.querySelectorAll('a, .pw-earlier') ?? [])]
+              outside: [...(pills?.querySelectorAll('a, .pw-chip, .pw-earlier') ?? [])]
                 .filter((e) => { const b = e.getBoundingClientRect(); return b.left < box.left - 0.5 || b.right > box.right + 0.5 || b.bottom > box.bottom + 0.5; })
                 .map((e) => e.textContent),
               pageScrollWidth: document.documentElement.scrollWidth,
               pageClientWidth: document.documentElement.clientWidth,
             };
           });
-          expect(m.links.length, 'twelve run pills').toBe(12);
-          expect(m.links[0], 'the oldest drawn is the fourth run').toBe('/runs/104');
-          expect(m.links[11], 'the newest is the last').toBe('/runs/115');
+          expect(m.runs.length, 'twelve run pills').toBe(12);
+          expect(m.runs[0], 'the oldest drawn is the fourth run').toBe('104');
+          expect(m.runs[11], 'the newest is the last').toBe('115');
           expect(m.earlier, 'the count of runs left out').toBe('+3 earlier runs');
           expect(m.countFirst, 'the count comes before the first run link').toBe(true);
           expect(m.outside, 'a pill or the count is outside the row').toEqual([]);
