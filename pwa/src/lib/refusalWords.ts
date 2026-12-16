@@ -45,14 +45,15 @@ const SEND_ERROR_TEXT: Record<string, string> = {
   // the lines before it may be sitting in the box (Retry sees them as a draft).
   'type-failed': "Couldn't type the whole message, so it wasn't sent.",
   'draft-clear-failed': "Couldn't clear the existing draft — open the terminal.",
-  // The box is TALLER THAN THE PANE, so its `❯` row has scrolled out of the
-  // capture the server reads and nothing in the box can be read at all
-  // (`send.ts`'s `box-unreadable`, measured on a live session 2026-09-18).
-  // This sentence has to name the remedy, because it is the one failure the
-  // PWA genuinely cannot fix from here: nothing typed from this app can shrink
-  // that draft — every attempt used to make it taller. The operator clears the
-  // box in the terminal (Ctrl-C once), and sends work again immediately.
-  'box-unreadable': 'The session’s input box is too full to read — clear it in the terminal (Ctrl-C once), then send again.',
+  // The server's capture holds no box marker row (`send.ts`'s `box-unreadable`):
+  // the box is taller than the pane (measured on a live session 2026-09-18),
+  // sits under a labelled top rule (wave 185), or no prompt row is on screen.
+  // No Enter is pressed on any arm, so "nothing was sent" is true. The words
+  // never advise a clear: the box may hold the person's own draft or our own
+  // unsent message, and the console cannot tell which. The advice is to check
+  // first, in the terminal, because a clear cut short can leave a fragment,
+  // and sending would send it.
+  'box-unreadable': 'The session’s input box can’t be read from here, so nothing was sent. In the terminal, check what the box holds before you send or change it — clearing it loses that text.',
   'not-alive': 'That session is not running.',
   // D-2368/D-2369: the recipient's OWN limit recovery is armed (any keystroke
   // cancels it) — only the mail lane's `holdIfAutoContinueArmed` opt-in ever
@@ -126,9 +127,9 @@ const SUBMIT_ERROR_TEXT: Record<string, string> = {
   'dialog-open': 'A question is up — answer that first.',
   'not-alive': 'That session is not running.',
   'enter-ignored': "Still not taking it — open the terminal.",
-  // `submitEnter`'s own copy of the refusal above. Same remedy, and the same
-  // reason it cannot be done from here.
-  'box-unreadable': 'The box is too full to read — clear it in the terminal (Ctrl-C once).',
+  // `submitEnter`'s own copy of the refusal above, with the same reasoning:
+  // Enter was not pressed, and the words advise a check, never a clear.
+  'box-unreadable': 'The box can’t be read from here, so Enter was not pressed. In the terminal, check what the box holds before you send or change it — clearing it loses that text.',
 };
 
 export const submitErrorText = (code: string): string => SUBMIT_ERROR_TEXT[code] ?? code;

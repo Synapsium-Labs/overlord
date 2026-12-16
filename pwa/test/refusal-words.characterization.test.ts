@@ -101,9 +101,9 @@ describe('the PWA refusal copy, pinned (ARCH-13b)', () => {
         ],
         [
           "box-unreadable",
-          "The session’s input box is too full to read — clear it in the terminal (Ctrl-C once), then send again.",
-          "The session’s input box is too full to read — clear it in the terminal (Ctrl-C once), then send again.",
-          "The box is too full to read — clear it in the terminal (Ctrl-C once).",
+          "The session’s input box can’t be read from here, so nothing was sent. In the terminal, check what the box holds before you send or change it — clearing it loses that text.",
+          "The session’s input box can’t be read from here, so nothing was sent. In the terminal, check what the box holds before you send or change it — clearing it loses that text.",
+          "The box can’t be read from here, so Enter was not pressed. In the terminal, check what the box holds before you send or change it — clearing it loses that text.",
           "box-unreadable",
           "box-unreadable",
           "box-unreadable",
