@@ -67,8 +67,9 @@
 // log line. Retried every `BUILD_CAPTURE_RETRY_MS`. A build the box gives no answer to is bounded by the decider's retry
 // bound (three tries, one hour then two apart; one log line at the third, no item, no push): a fault is a try with no
 // result, a deadline, a lost link or an op error (`ownListsTryIsFault`), and only that. An answer whose result this side's
-// reader refuses (`unread`, another release's shape) is NO FAULT: the try is stamped sent, nothing is stored, one log line
-// says so, and the build is asked again at the hour, never given up on. A result stored, or skipped for another version or
+// reader refuses (`unread`, most likely another release's shape) is NO FAULT: the try is stamped sent, nothing is stored, one
+// log line says so, no fault is counted and the row's earlier faults stand, so the build is asked again at its retry spacing
+// (`captureRetryAfterMs(faults)`), and a later fault can still give it up. A result stored, or skipped for another version or
 // launch row, is no fault either. AN OWN-LISTS RESULT NEVER TOUCHES A TRUST, DELIVERY OR FRAMES ROW.
 //
 // `watch.ts` owns one of these and calls `sweep()` from its tick beside the roll, never awaited.
@@ -276,9 +277,10 @@ export class BuildCaptureLane {
       return true;
     }
     if (answer.kind === 'unread') {
-      // The box answered, in a shape this side's reader refuses (the two run different releases): a sent try, stamped with no
-      // fault (`ownListsTryIsFault`), so it is never given up on; nothing is stored, and it is asked again at the hour.
-      console.warn(`ccrc-server: own-lists capture: ${build}: the test box answered a result this side's reader refuses (another release's shape)${answer.detail === undefined ? '' : `: ${boxDetailForLog(answer.detail)}`}; no row is stored and no fault is counted, asked again at the hour`);
+      // The box answered, in a shape this side's reader refuses (most likely another release's): a sent try, stamped with no
+      // fault (`ownListsTryIsFault`) that leaves the row's earlier faults as they were; nothing is stored, and it is asked
+      // again at its retry spacing (`captureRetryAfterMs(faults)`), so a later fault can still give the build up.
+      console.warn(`ccrc-server: own-lists capture: ${build}: the test box answered a result this side's reader refuses (most likely another release's shape)${answer.detail === undefined ? '' : `: ${boxDetailForLog(answer.detail)}`}; no row is stored and no fault is counted; it is asked again at its retry spacing`);
       return true;
     }
     const result = readOwnListsCaptureResult(answer.result, build, role);

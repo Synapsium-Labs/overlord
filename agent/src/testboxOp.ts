@@ -337,7 +337,7 @@ function callBoxCapture(t: BoxTarget, build: string, captureId: string, deadline
       const r = readTestboxFrame(text);
       if (!r.ok) {
         // An own-lists capture's ended frame whose result this side's reader refuses, with the frame otherwise reading, is
-        // another release's result shape, not a box fault (spec 2026-12-14, review 6121 F1): told apart as `unread`.
+        // a result shape it refuses (most likely another release's), not a box fault (spec 2026-12-14, review 6121 F1): told apart as `unread`.
         if (recipe === 'own-lists' && role !== undefined && (raw as { state?: unknown }).state === 'ended'
           && ownListsResultUnread((raw as { ownLists?: unknown }).ownLists, build, role)) {
           const bare = readTestboxFrame(JSON.stringify({ ...(raw as Record<string, unknown>), ownLists: null }));

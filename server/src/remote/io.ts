@@ -403,7 +403,7 @@ export function createIo(client: FleetClient): FleetIO {
             : recipe === 'frames'
               ? readTestboxCaptureReply(raw, build, 'frames', part)
               : readTestboxCaptureReply(raw, build, 'own-lists', undefined, role);
-        // An own-lists reply the reader refuses because its result is in another release's shape is a box that ANSWERED: told
+        // An own-lists reply the reader refuses because its result is in a shape it refuses (most likely another release's) is a box that ANSWERED: told
         // from no answer (`unanswered`, a fault), so the lane counts no fault for it. An agent of this release sends the
         // `unread` outcome itself, which the reader admits above; an older agent sends the result as it read it, which lands here.
         if (reply === null && recipe === 'own-lists' && role !== undefined && ownListsReplyUnread(raw, build, role)) {

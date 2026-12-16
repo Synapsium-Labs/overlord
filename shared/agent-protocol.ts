@@ -1401,15 +1401,16 @@ export const TESTBOX_CAPTURE_REQUEST_MS = TESTBOX_CAPTURE_DEADLINE_MS + 2 * 60_0
  *  `refused` (a `capture.state refused`, its word in `refusal`), `answered` (a `capture.state ended`; `result` is null when
  *  the box had no verdict), `unanswered` (no refused or ended state within the deadline, the connection lost after the
  *  job was sent, or a frame for this capture off its shape), and `unread` (after the job was sent, the box ended the
- *  capture with an own-lists result this side's reader refuses, another release's shape; an own-lists request's reply only,
+ *  capture with an own-lists result this side's reader refuses, most likely another release's shape; an own-lists request's reply only,
  *  with `refusal`, `result` and `ownLists` null and `detail` a short sentence). */
 export type TestboxCaptureOutcome = 'unconfigured' | 'unreachable' | 'bad-answer' | 'not-taken' | 'refused' | 'answered' | 'unanswered' | 'unread';
 export const TESTBOX_CAPTURE_OUTCOME_MAP: Record<TestboxCaptureOutcome, true> = {
   unconfigured: true, unreachable: true, 'bad-answer': true, 'not-taken': true, refused: true, answered: true, unanswered: true, unread: true,
 };
 
-/** The `detail` of an `unread` reply. */
-export const OWN_LISTS_UNREAD_DETAIL = "the test box answered an own-lists result whose shape this side's reader refuses (the two run different releases)";
+/** The `detail` of an `unread` reply. It claims no more than the test measures: the result names this build, role and
+ *  recipe and this side's reader refuses it, which is most likely another release's shape and can be a box-side fault. */
+export const OWN_LISTS_UNREAD_DETAIL = "the test box answered an own-lists result in a shape this side's reader refuses, most likely from another release";
 
 /** The op's reply. `refusal` only on `refused`; `result` only on `answered` (and null there when the box had no
  *  verdict); `detail` is a short sentence for the log, never a decision input. */
@@ -1505,7 +1506,7 @@ function readCaptureBase(raw: unknown, build: string, admitUnread: boolean): Tes
 
 /** True exactly when `raw` is an `answered` own-lists reply whose envelope reads once its `ownLists` is set aside, and whose
  *  `ownLists` is a result for this `build` and `role` that the result's reader refuses ({@link ownListsResultUnread}): the
- *  box answered, in another release's shape. The server's remote arm asks it of a reply its reader refused. */
+ *  box answered, in a shape this side refuses (most likely another release's). The server's remote arm asks it of a reply its reader refused. */
 export function ownListsReplyUnread(raw: unknown, build: string, role: FleetRole): boolean {
   if (!isObj(raw) || raw['outcome'] !== 'answered' || raw['ownLists'] === null || raw['ownLists'] === undefined) return false;
   if (!ownListsResultUnread(raw['ownLists'], build, role)) return false;

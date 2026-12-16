@@ -59,6 +59,10 @@ describe('everyOwnListsCheckClean: the one rule', () => {
 describe('readTestboxCaptureReply: the outcome unread is an own-lists reply\'s word only', () => {
   const unread = { outcome: 'unread', refusal: null, result: null, detail: OWN_LISTS_UNREAD_DETAIL };
   it('the outcome map carries the word', () => expect(Object.keys(TESTBOX_CAPTURE_OUTCOME_MAP)).toContain('unread'));
+  it('the detail claims no more than the test measures: a shape the reader refuses, most likely another release', () => {
+    expect(OWN_LISTS_UNREAD_DETAIL).toBe("the test box answered an own-lists result in a shape this side's reader refuses, most likely from another release");
+    expect(OWN_LISTS_UNREAD_DETAIL).not.toMatch(/run different releases/);
+  });
   it('reads an unread own-lists reply with ownLists null', () => {
     expect(readTestboxCaptureReply({ ...unread, ownLists: null }, BUILD, 'own-lists', undefined, ROLE))
       .toEqual({ ...unread, ownLists: null });

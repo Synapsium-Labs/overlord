@@ -207,8 +207,8 @@ export function readOwnListsCaptureResult(raw: unknown, build: string, role: str
   return { ...head, skills: null, agents: null, builtInTypes: null };
 }
 
-/** THE ONE test of "the box answered this job with a result whose shape this side's reader refuses (another release's
- *  shape)": `raw` is an object that names the own-lists recipe, the `build` and the `role` asked, and
+/** THE ONE test of "the box answered this job with a result whose shape this side's reader refuses (most likely
+ *  another release's shape, though a box-side fault in the same release meets the same test)": `raw` is an object that names the own-lists recipe, the `build` and the `role` asked, and
  *  {@link readOwnListsCaptureResult} answers null for it. A result naming another build or role, or not naming the recipe, is
  *  not unread: it is no answer to this job, a fault as ever. */
 export function ownListsResultUnread(raw: unknown, build: string, role: string): boolean {
