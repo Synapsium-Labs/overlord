@@ -19,7 +19,7 @@ type DesignationState =
   | { kind: 'pending'; sessionId: string } | { kind: 'bound'; sessionId: string };
 type CapRead = { kind: 'unmeasured' } | { kind: 'caps'; caps: readonly string[] };
 type RungRead = { kind: 'unmeasured' } | { kind: 'rung'; rung: string };
-interface HomeAnswer { place: 'overlord' | 'fleet'; why: string }
+interface HomeAnswer { place: 'overlord' | 'projects'; why: string }
 interface Row {
   bound: { sessionId: string; generation: string } | null;
   pending: { sessionId: string } | null;
@@ -58,7 +58,7 @@ interface ReadOutcomeModule {
 interface Place { id: string }
 interface PlacesModule {
   placesFor(shown: boolean, d: DesignationState, consent?: ConsentHome): readonly Place[];
-  deskPlacesFor(shown: boolean, d: DesignationState, home: HomeAnswer, consent?: ConsentHome): readonly Place[];
+  deskPlacesFor(shown: boolean, d: DesignationState, consent?: ConsentHome): readonly Place[];
   phoneDoorsFit(widthPx: number, places: readonly Place[]): readonly Place[];
 }
 
@@ -91,10 +91,15 @@ const S: Readonly<Record<DesignationState['kind'], DesignationState>> = {
 const OFF: RungRead = { kind: 'rung', rung: 'off' };
 const CHAT: RungRead = { kind: 'rung', rung: 'chat' };
 const UNREAD: RungRead = { kind: 'unmeasured' };
-const TODAY = ['fleet', 'waiting', 'inbox', 'runs', 'accounts', 'docs'];
-/** A desk's places with no Overlord's door: today's less the fleet (D25), with Flows, a desk-only place (flows design
+/** The phone's places with no Overlord's door (programme console C1, design 2026-12-15 §6 call 11): Projects first. */
+const TODAY = ['projects', 'waiting', 'fleet', 'inbox', 'runs', 'accounts', 'docs'];
+/** The phone's places with the door: the Throne Room after Waiting. */
+const PHONE_DOOR = ['projects', 'waiting', 'overlord', 'fleet', 'inbox', 'runs', 'accounts', 'docs'];
+/** A desk's places with no Overlord's door: the phone's less the fleet (D25), with Flows, a desk-only place (flows design
  *  2026-11-19 §9, D-8889), after Runs. The phone's list (`TODAY`) never holds it. */
-const DESK = ['waiting', 'inbox', 'runs', 'flows', 'accounts', 'docs'];
+const DESK = ['projects', 'waiting', 'inbox', 'runs', 'flows', 'accounts', 'docs'];
+/** A desk's places with the door: the Throne Room second, after Projects, and still no Fleet (C1 retires F5's desk Fleet door). */
+const DESK_DOOR = ['projects', 'overlord', 'waiting', 'inbox', 'runs', 'flows', 'accounts', 'docs'];
 const ids = (ps: readonly Place[]): string[] => ps.map((p) => p.id);
 
 export function designationCases(m: HomeModule): Record<string, SuiteCase> {
@@ -134,21 +139,21 @@ export function homeCases(m: HomeModule): Record<string, SuiteCase> {
   return {
     'without the word the home is the Fleet, not advertised': () => {
       for (const caps of [{ kind: 'caps', caps: [] } as CapRead, { kind: 'unmeasured' } as CapRead]) {
-        for (const d of Object.values(S)) for (const r of [OFF, CHAT, UNREAD]) expect(m.homePlace(caps, d, r)).toEqual({ place: 'fleet', why: 'not-advertised' });
+        for (const d of Object.values(S)) for (const r of [OFF, CHAT, UNREAD]) expect(m.homePlace(caps, d, r)).toEqual({ place: 'projects', why: 'not-advertised' });
       }
     },
     'a designated Overlord is the home unless the rung is off': () => {
       for (const d of [S.bound, S.pending]) {
         expect(m.homePlace(word, d!, CHAT)).toEqual({ place: 'overlord', why: 'designated' });
         expect(m.homePlace(word, d!, UNREAD)).toEqual({ place: 'overlord', why: 'rung-unmeasured' });
-        expect(m.homePlace(word, d!, OFF)).toEqual({ place: 'fleet', why: 'rung-off' });
+        expect(m.homePlace(word, d!, OFF)).toEqual({ place: 'projects', why: 'rung-off' });
       }
     },
     'no Overlord, a failed start and an unread designation are the Fleet': () => {
       for (const r of [OFF, CHAT, UNREAD]) {
-        expect(m.homePlace(word, S.none!, r)).toEqual({ place: 'fleet', why: 'none' });
-        expect(m.homePlace(word, S['failed-start']!, r)).toEqual({ place: 'fleet', why: 'failed-start' });
-        expect(m.homePlace(word, S.unmeasured!, r)).toEqual({ place: 'fleet', why: 'designation-unmeasured' });
+        expect(m.homePlace(word, S.none!, r)).toEqual({ place: 'projects', why: 'none' });
+        expect(m.homePlace(word, S['failed-start']!, r)).toEqual({ place: 'projects', why: 'failed-start' });
+        expect(m.homePlace(word, S.unmeasured!, r)).toEqual({ place: 'projects', why: 'designation-unmeasured' });
       }
     },
     // Auto-start PR 4 (§4, "While it starts"): with the consent on, nothing bound is the Throne Room unless the rung is off.
@@ -156,22 +161,22 @@ export function homeCases(m: HomeModule): Record<string, SuiteCase> {
       for (const k of ['none', 'failed-start'] as const) {
         expect(m.homePlace(word, S[k]!, CHAT, 'on')).toEqual({ place: 'overlord', why: 'start-consent' });
         expect(m.homePlace(word, S[k]!, UNREAD, 'on')).toEqual({ place: 'overlord', why: 'start-consent' });
-        expect(m.homePlace(word, S[k]!, OFF, 'on')).toEqual({ place: 'fleet', why: 'rung-off' });
+        expect(m.homePlace(word, S[k]!, OFF, 'on')).toEqual({ place: 'projects', why: 'rung-off' });
       }
     },
     'the consent on: a designated Overlord and an unread designation answer as before': () => {
       expect(m.homePlace(word, S.bound!, CHAT, 'on')).toEqual({ place: 'overlord', why: 'designated' });
-      expect(m.homePlace(word, S.pending!, OFF, 'on')).toEqual({ place: 'fleet', why: 'rung-off' });
-      expect(m.homePlace(word, S.unmeasured!, CHAT, 'on')).toEqual({ place: 'fleet', why: 'designation-unmeasured' });
+      expect(m.homePlace(word, S.pending!, OFF, 'on')).toEqual({ place: 'projects', why: 'rung-off' });
+      expect(m.homePlace(word, S.unmeasured!, CHAT, 'on')).toEqual({ place: 'projects', why: 'designation-unmeasured' });
     },
     'the consent off, unmeasured or not served: today\'s answers': () => {
       for (const c of ['off', 'unmeasured', 'not-served'] as const) {
-        expect(m.homePlace(word, S.none!, CHAT, c)).toEqual({ place: 'fleet', why: 'none' });
-        expect(m.homePlace(word, S['failed-start']!, CHAT, c)).toEqual({ place: 'fleet', why: 'failed-start' });
+        expect(m.homePlace(word, S.none!, CHAT, c)).toEqual({ place: 'projects', why: 'none' });
+        expect(m.homePlace(word, S['failed-start']!, CHAT, c)).toEqual({ place: 'projects', why: 'failed-start' });
       }
     },
     'without the word the consent changes nothing': () => {
-      expect(m.homePlace({ kind: 'caps', caps: [] }, S.none!, CHAT, 'on')).toEqual({ place: 'fleet', why: 'not-advertised' });
+      expect(m.homePlace({ kind: 'caps', caps: [] }, S.none!, CHAT, 'on')).toEqual({ place: 'projects', why: 'not-advertised' });
     },
     'the consent words: unconfirmed reads as on, off and unmeasured as themselves, no answer is not served': () => {
       expect(m.consentHomeOf({ read: { word: 'on' } })).toBe('on');
@@ -318,12 +323,12 @@ export function placesCases(m: PlacesModule): Record<string, SuiteCase> {
       expect(ids(m.placesFor(true, S.none!))).toEqual(TODAY);
       expect(ids(m.placesFor(true, S.unmeasured!))).toEqual(TODAY);
     },
-    'the Overlord first for bound, pending and a failed start': () => {
-      for (const k of ['bound', 'pending', 'failed-start'] as const) expect(ids(m.placesFor(true, S[k]!))).toEqual(['overlord', ...TODAY]);
+    'the Overlord after Waiting for bound, pending and a failed start': () => {
+      for (const k of ['bound', 'pending', 'failed-start'] as const) expect(ids(m.placesFor(true, S[k]!))).toEqual(PHONE_DOOR);
     },
     // Auto-start PR 4 (§4, "Its door"): the door with nothing bound while the consent is on.
     'the consent on draws the door with nothing bound, and none for an unread designation or without the word': () => {
-      expect(ids(m.placesFor(true, S.none!, 'on'))).toEqual(['overlord', ...TODAY]);
+      expect(ids(m.placesFor(true, S.none!, 'on'))).toEqual(PHONE_DOOR);
       expect(ids(m.placesFor(true, S.unmeasured!, 'on'))).toEqual(TODAY);
       expect(ids(m.placesFor(false, S.none!, 'on'))).toEqual(TODAY);
     },
@@ -334,26 +339,21 @@ export function placesCases(m: PlacesModule): Record<string, SuiteCase> {
 }
 
 export function deskCases(m: PlacesModule): Record<string, SuiteCase> {
-  const OVER: HomeAnswer = { place: 'overlord', why: 'designated' };
   return {
-    'no Fleet door with no Overlord door (D25), whatever the home says': () => {
-      expect(ids(m.deskPlacesFor(false, S.bound!, OVER))).toEqual(DESK);
-      expect(ids(m.deskPlacesFor(true, S.none!, { place: 'fleet', why: 'none' }))).toEqual(DESK);
+    'no Fleet door with no Overlord door (D25)': () => {
+      expect(ids(m.deskPlacesFor(false, S.bound!))).toEqual(DESK);
+      expect(ids(m.deskPlacesFor(true, S.none!))).toEqual(DESK);
     },
-    'the Fleet door second while the home is the Overlord': () => {
-      expect(ids(m.deskPlacesFor(true, S.bound!, OVER))).toEqual(['overlord', 'fleet', ...DESK]);
+    // Programme console C1 (design §6 call 11): the desk never draws the Fleet, and the Throne Room is second, after Projects.
+    'the Overlord door second, after Projects, and still no Fleet door': () => {
+      for (const k of ['bound', 'pending', 'failed-start'] as const) expect(ids(m.deskPlacesFor(true, S[k]!))).toEqual(DESK_DOOR);
     },
-    'no Fleet door while the home is the Fleet': () => {
-      expect(ids(m.deskPlacesFor(true, S.bound!, { place: 'fleet', why: 'rung-off' }))).toEqual(['overlord', ...DESK]);
-    },
-    // Auto-start PR 4: the consent on and nothing bound draws the Overlord's door and, the home being the Throne Room, the Fleet's.
-    'the consent on, nothing bound: the Overlord door and the Fleet door second': () => {
-      const START: HomeAnswer = { place: 'overlord', why: 'start-consent' };
-      expect(ids(m.deskPlacesFor(true, S.none!, START, 'on'))).toEqual(['overlord', 'fleet', ...DESK]);
-      expect(ids(m.deskPlacesFor(true, S['failed-start']!, START, 'on'))).toEqual(['overlord', 'fleet', ...DESK]);
-      expect(ids(m.deskPlacesFor(true, S.none!, { place: 'fleet', why: 'rung-off' }, 'on'))).toEqual(['overlord', ...DESK]);
-      expect(ids(m.deskPlacesFor(true, S.none!, START, 'off'))).toEqual(DESK);
-      expect(ids(m.deskPlacesFor(true, S.none!, START, 'not-served'))).toEqual(DESK);
+    // Auto-start PR 4: the consent on and nothing bound draws the Overlord's door.
+    'the consent on, nothing bound: the Overlord door; off, unmeasured or not served: none': () => {
+      expect(ids(m.deskPlacesFor(true, S.none!, 'on'))).toEqual(DESK_DOOR);
+      expect(ids(m.deskPlacesFor(true, S['failed-start']!, 'on'))).toEqual(DESK_DOOR);
+      expect(ids(m.deskPlacesFor(true, S.none!, 'off'))).toEqual(DESK);
+      expect(ids(m.deskPlacesFor(true, S.none!, 'not-served'))).toEqual(DESK);
     },
   };
 }
@@ -361,19 +361,19 @@ export function deskCases(m: PlacesModule): Record<string, SuiteCase> {
 export function phoneCases(m: PlacesModule): Record<string, SuiteCase> {
   const eight = (): readonly Place[] => m.placesFor(true, S.bound!);
   return {
-    'six doors at 320 px and seven at 360 and 390, dropped from the end': () => {
-      expect(ids(m.phoneDoorsFit(320, eight()))).toEqual(['overlord', ...TODAY.slice(0, -2)]);
-      expect(ids(m.phoneDoorsFit(360, eight()))).toEqual(['overlord', ...TODAY.slice(0, -1)]);
-      expect(ids(m.phoneDoorsFit(390, eight()))).toEqual(['overlord', ...TODAY.slice(0, -1)]);
+    'five doors at 320 px and six at 360 and 390, dropped from the end': () => {
+      expect(ids(m.phoneDoorsFit(320, eight()))).toEqual(PHONE_DOOR.slice(0, -3));
+      expect(ids(m.phoneDoorsFit(360, eight()))).toEqual(PHONE_DOOR.slice(0, -2));
+      expect(ids(m.phoneDoorsFit(390, eight()))).toEqual(PHONE_DOOR.slice(0, -2));
     },
-    'all eight from 400 px': () => {
-      expect(ids(m.phoneDoorsFit(400, eight()))).toEqual(['overlord', ...TODAY]);
-      expect(ids(m.phoneDoorsFit(412, eight()))).toEqual(['overlord', ...TODAY]);
+    'seven from 400 px, all eight from 450': () => {
+      expect(ids(m.phoneDoorsFit(400, eight()))).toEqual(PHONE_DOOR.slice(0, -1));
+      expect(ids(m.phoneDoorsFit(450, eight()))).toEqual(PHONE_DOOR);
     },
-    'the Overlord and the Fleet are never dropped': () => {
-      expect(ids(m.phoneDoorsFit(132, eight()))).toEqual(['overlord', 'fleet']);
-      expect(ids(m.phoneDoorsFit(88, eight()))).toEqual(['overlord', 'fleet']);
-      expect(ids(m.phoneDoorsFit(88, m.placesFor(false, S.none!)))).toEqual(['fleet']);
+    'Projects, the Overlord and the Fleet are never dropped': () => {
+      expect(ids(m.phoneDoorsFit(132, eight()))).toEqual(['projects', 'overlord', 'fleet']);
+      expect(ids(m.phoneDoorsFit(88, eight()))).toEqual(['projects', 'overlord', 'fleet']);
+      expect(ids(m.phoneDoorsFit(88, m.placesFor(false, S.none!)))).toEqual(['projects', 'fleet']);
     },
   };
 }
@@ -449,16 +449,16 @@ const DESIGNATION_SET: MutantSet<HomeModule> = {
 const HOME_SET: MutantSet<HomeModule> = {
   modulePath: HOME,
   mutants: [
-    { id: 'H1', old: "= {\n  off: FLEET('rung-off'),\n  unmeasured: { place: 'overlord', why: 'rung-unmeasured' },", new: "= {\n  off: { place: 'overlord', why: 'designated' },\n  unmeasured: { place: 'overlord', why: 'rung-unmeasured' }," },
+    { id: 'H1', old: "= {\n  off: PROJECTS('rung-off'),\n  unmeasured: { place: 'overlord', why: 'rung-unmeasured' },", new: "= {\n  off: { place: 'overlord', why: 'designated' },\n  unmeasured: { place: 'overlord', why: 'rung-unmeasured' }," },
     { id: 'H2', old: 'if (!overlordShown(caps)) return NOT_ADVERTISED;', new: '' },
     // The consent rows (auto-start PR 4): the consent ignored, always applied, or each of its rows lost.
     { id: 'H19', old: "const table = consent === 'on' ? HOME_TABLE_CONSENT_ON : HOME_TABLE;", new: 'const table = HOME_TABLE;' },
     { id: 'H20', old: "const table = consent === 'on' ? HOME_TABLE_CONSENT_ON : HOME_TABLE;", new: 'const table = HOME_TABLE_CONSENT_ON;' },
-    { id: 'H21', old: "  off: FLEET('rung-off'),\n  unmeasured: { place: 'overlord', why: 'start-consent' },", new: "  off: { place: 'overlord', why: 'start-consent' },\n  unmeasured: { place: 'overlord', why: 'start-consent' }," },
-    { id: 'H22', old: "  other: { place: 'overlord', why: 'start-consent' },\n});", new: "  other: FLEET('none'),\n});" },
+    { id: 'H21', old: "  off: PROJECTS('rung-off'),\n  unmeasured: { place: 'overlord', why: 'start-consent' },", new: "  off: { place: 'overlord', why: 'start-consent' },\n  unmeasured: { place: 'overlord', why: 'start-consent' }," },
+    { id: 'H22', old: "  other: { place: 'overlord', why: 'start-consent' },\n});", new: "  other: PROJECTS('none'),\n});" },
     { id: 'H23', old: "  none: START_CONSENT(),", new: '  none: HOME_TABLE.none,' },
     { id: 'H24', old: "  'failed-start': START_CONSENT(),", new: "  'failed-start': HOME_TABLE['failed-start']," },
-    { id: 'H32', old: "unmeasured: { place: 'overlord', why: 'start-consent' },\n  other", new: "unmeasured: FLEET('none'),\n  other" },
+    { id: 'H32', old: "unmeasured: { place: 'overlord', why: 'start-consent' },\n  other", new: "unmeasured: PROJECTS('none'),\n  other" },
     // `unconfirmed` read as off, the unmeasured word folded into on, and no answer read as a word.
     { id: 'H25', old: "unconfirmed: 'on',", new: "unconfirmed: 'off'," },
     { id: 'H26', old: "answer === undefined ? 'not-served'", new: "answer === undefined ? 'off'" },
@@ -523,18 +523,20 @@ const READ_FAILED_SET: MutantSet<ReadOutcomeModule> = {
 const PLACES_SET: MutantSet<PlacesModule> = {
   modulePath: PLACES,
   mutants: [
-    { id: 'H5', old: 'shown && overlordDoorOf(d, consent) ?', new: 'shown ?' },
-    { id: 'H38', old: 'overlordDoorOf(d, consent) ?', new: "overlordDoorOf(d, 'not-served') ?" },
-    { id: 'H39', old: 'return allPlacesFor(shown, d, consent).filter', new: "return allPlacesFor(shown, d, 'not-served').filter" },
+    { id: 'H5', old: 'shown && overlordDoorOf(d, consent)', new: 'shown' },
+    { id: 'H38', old: 'overlordDoorOf(d, consent)', new: "overlordDoorOf(d, 'not-served')" },
+    { id: 'H39', old: "'waiting', shown, d, consent)", new: "'waiting', shown, d, 'not-served')" },
   ],
   suite: placesCases,
 };
+// Programme console C1 retired F5's desk Fleet door, and the mutants that pinned it (H6, H40) with it: the ids now name the C1
+// rule's mutants (the Fleet back on a desk, the Throne Room after Waiting on a desk, the consent unread on a desk).
 const DESK_SET: MutantSet<PlacesModule> = {
   modulePath: PLACES,
   mutants: [
-    { id: 'H6', old: 'rest[0]?.id !== OVERLORD_PLACE.id || ', new: '' },
-    { id: 'H40', old: "home.place === 'fleet' || ", new: '' },
-    { id: 'H41', old: 'const all = allPlacesFor(shown, d, consent);\n  const rest', new: "const all = allPlacesFor(shown, d, 'not-served');\n  const rest" },
+    { id: 'H6', old: 'BASE_PLACES.filter((p) => p.id !== FLEET_PLACE)', new: 'BASE_PLACES' },
+    { id: 'H40', old: 'p.id !== FLEET_PLACE), PROJECTS_PLACE', new: "p.id !== FLEET_PLACE), 'waiting'" },
+    { id: 'H41', old: 'PROJECTS_PLACE, shown, d, consent)', new: "PROJECTS_PLACE, shown, d, 'not-served')" },
   ],
   suite: deskCases,
 };

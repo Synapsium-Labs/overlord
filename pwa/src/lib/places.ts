@@ -6,20 +6,23 @@
 // second edit. Each id is a `ROUTES` row that is `top`, and its door is the registry's own "Go to" command
 // (`commandDoor('go-<id>')`).
 //
-// THE FLEET PLACE IS THE PHONE'S ONLY (D25), while no Overlord's door is drawn. At a desk the sessions are in the column beside
-// every page, so neither desk navigation shows a fleet place (`deskPlacesFor`); on a phone the bar is how the operator gets back
-// to the sessions from another screen, so it keeps the fleet (`placesFor`). Operator, 2026-11-04: "the sessions button in main
-// nav is useless at the moment on desktop … On mobile it's useful".
+// PROJECTS IS FIRST (programme console C1; design 2026-12-15 §5.1 and §6 call 11): the console is organised around projects,
+// so Projects leads every bar. The Throne Room follows it while its door is drawn: second on a desk, and on a phone after
+// Waiting, the phone's one-tap way to what waits on the operator.
+//
+// THE FLEET PLACE IS THE PHONE'S ONLY (D25). At a desk the sessions are in the column beside every page, so neither desk
+// navigation shows a fleet place, with or without the Overlord's door (`deskPlacesFor`; the Fleet door a desk drew while the
+// home was the Throne Room, ruled F5, retires with C1: the side panel is the project tree on every page). On a phone the bar is
+// how the operator gets back to the sessions from another screen, so it keeps the fleet (`placesFor`). Operator, 2026-11-04:
+// "the sessions button in main nav is useless at the moment on desktop … On mobile it's useful".
 //
 // THE BADGES are `placeBadge`'s (`fleet/navBadges.ts`), over the one reader every door's count comes from (`useNavBadges`).
 //
-// THE LIST IS DERIVED (Overlord W1 home, Task 1; spec 2026-11-09 §4, C8): `placesFor` answers it from the designation's state,
-// so no second list can drift from it. The Overlord's door is first on every bar while one is designated, and while a failed
-// first start stands, and only while the server advertises `overlord-v1` (`overlordShown`). A desk gains a Fleet door only
-// while the Overlord's door is drawn and the home is not the Fleet (`deskPlacesFor`, ruled F5): the wordmark no longer leads
-// to the Fleet then. D25 stands otherwise.
+// THE LIST IS DERIVED (Overlord W1 home, Task 1; spec 2026-11-09 §4, C8): `placesFor` and `deskPlacesFor` answer it from the
+// designation's state, so no second list can drift from it. The Overlord's door is drawn while one is designated, and while a
+// failed first start stands, and only while the server advertises `overlord-v1` (`overlordShown`).
 import type { IconName } from '@ccrc/ui';
-import { overlordDoorOf, type ConsentHome, type DesignationState, type HomeAnswer } from '../overlord/homePlace';
+import { overlordDoorOf, type ConsentHome, type DesignationState } from '../overlord/homePlace';
 import { matchRoute } from './routes';
 
 export interface Place {
@@ -35,10 +38,12 @@ export interface Place {
   readonly phone?: false;
 }
 
-/** Today's places, in the navigation's order, fleet first: the list every bar draws with no Overlord's door. */
+/** The places, in the navigation's order, Projects first: the list every bar draws, less the Overlord's door, which
+ *  `withOverlord` places. */
 const BASE_PLACES: readonly Place[] = [
-  { id: 'fleet', icon: 'layout-list' },
+  { id: 'projects', icon: 'folder-code' },
   { id: 'waiting', icon: 'hand', short: 'Waiting' },
+  { id: 'fleet', icon: 'layout-list' },
   { id: 'inbox', icon: 'mail' },
   { id: 'runs', icon: 'workflow' },
   { id: 'flows', icon: 'list-checks', phone: false },
@@ -46,33 +51,33 @@ const BASE_PLACES: readonly Place[] = [
   { id: 'docs', icon: 'file-text' },
 ];
 
-/** The Overlord's place, the Throne Room (the rebrand to Overlord, design §3), first on every bar while its door is drawn.
- *  Its title is too long for a seventh of a phone ("Throne R…" at 390), so the phone bar says "Throne". */
+/** The Overlord's place, the Throne Room (the rebrand to Overlord, design §3), drawn while its door is drawn. Its title is too
+ *  long for a seventh of a phone ("Throne R…" at 390), so the phone bar says "Throne". */
 export const OVERLORD_PLACE: Place = { id: 'overlord', icon: 'bot', short: 'Throne' };
 
-/** The place a desk's navigation leaves out while D25 stands: the sessions are in the column beside every page there. */
+/** The place a desk's navigation leaves out (D25): the sessions are in the column beside every page there. */
 export const FLEET_PLACE = 'fleet';
+/** The console's first place (programme console C1). */
+export const PROJECTS_PLACE = 'projects';
 
-/** Every place, desk-only ones included: the Overlord first while its door is drawn (`shown` is `overlordShown`), then today's. */
-function allPlacesFor(shown: boolean, d: DesignationState, consent: ConsentHome): readonly Place[] {
-  return shown && overlordDoorOf(d, consent) ? [OVERLORD_PLACE, ...BASE_PLACES] : BASE_PLACES;
+/** `places` with the Overlord's door placed right after the place `after`, while it is drawn (`shown` is `overlordShown`;
+ *  `overlordDoorOf` reads the designation and the start consent). */
+function withOverlord(places: readonly Place[], after: string, shown: boolean, d: DesignationState, consent: ConsentHome): readonly Place[] {
+  if (!(shown && overlordDoorOf(d, consent))) return places;
+  const at = places.findIndex((p) => p.id === after) + 1;
+  return [...places.slice(0, at), OVERLORD_PLACE, ...places.slice(at)];
 }
 
-/** The places, in the phone's order: every place but a desk-only one (`phone: false`), the Overlord first while its door is
- *  drawn (`shown` is `overlordShown`; `overlordDoorOf` reads the designation and the start consent), then today's. */
+/** The places, in the phone's order (design §6 call 11): Projects, Waiting, the Throne Room while its door is drawn, the Fleet,
+ *  then the rest, every place but a desk-only one (`phone: false`). */
 export function placesFor(shown: boolean, d: DesignationState, consent: ConsentHome): readonly Place[] {
-  return allPlacesFor(shown, d, consent).filter((p) => p.phone !== false);
+  return withOverlord(BASE_PLACES.filter((p) => p.phone !== false), 'waiting', shown, d, consent);
 }
 
-/** The places a desk's navigation shows: every place but the fleet, in the same order, and the Fleet second, after the
- *  Overlord, only while the Overlord's door is drawn and the home is not the Fleet (ruled F5). With the consent on and nothing
- *  bound the door is drawn and the home is the Throne Room, so the desk gains its Fleet door (§4, "Its door"). */
-export function deskPlacesFor(shown: boolean, d: DesignationState, home: HomeAnswer, consent: ConsentHome): readonly Place[] {
-  const all = allPlacesFor(shown, d, consent);
-  const rest = all.filter((p) => p.id !== FLEET_PLACE);
-  const fleet = all.find((p) => p.id === FLEET_PLACE);
-  if (rest[0]?.id !== OVERLORD_PLACE.id || home.place === 'fleet' || fleet === undefined) return rest;
-  return [rest[0], fleet, ...rest.slice(1)];
+/** The places a desk's navigation shows (design §6 call 11): Projects, the Throne Room while its door is drawn, then the rest,
+ *  never the Fleet (D25): the side panel beside every page is the sessions' place at a desk. */
+export function deskPlacesFor(shown: boolean, d: DesignationState, consent: ConsentHome): readonly Place[] {
+  return withOverlord(BASE_PLACES.filter((p) => p.id !== FLEET_PLACE), PROJECTS_PLACE, shown, d, consent);
 }
 
 /** The place Refined's desk bar leaves out below 1200 px (D-9209). */
@@ -93,11 +98,11 @@ export const PHONE_DOOR_MIN_PX = 44;
  *  place's word shows whole. The bar shares its width evenly, and "Accounts" needs 49 px in the browser leg (its word was cut
  *  at 45.7 px and at 48 px), so a door keeps 50 (slug `phone-door-floor-is-the-word`). */
 export const PHONE_DOOR_FIT_PX = 50;
-/** The places `phoneDoorsFit` never drops: the way to the Overlord and the way back to the sessions. */
-const PHONE_KEEPS: ReadonlySet<string> = new Set([OVERLORD_PLACE.id, FLEET_PLACE]);
+/** The places `phoneDoorsFit` never drops: the way to the projects, to the Overlord and back to the sessions. */
+const PHONE_KEEPS: ReadonlySet<string> = new Set([PROJECTS_PLACE, OVERLORD_PLACE.id, FLEET_PLACE]);
 
 /** The places a phone bar `widthPx` wide draws beside its Search door, each at least `PHONE_DOOR_FIT_PX` wide (plan question
- *  13, slug `phone-bar-sheds-doors-to-search`): as many as fit, dropped from the end of the list, never the Overlord or the
+ *  13, slug `phone-bar-sheds-doors-to-search`): as many as fit, dropped from the end of the list, never Projects, the Overlord or the
  *  Fleet. A dropped place stays reachable through Search, whose palette lists every "Go to" command. */
 export function phoneDoorsFit(widthPx: number, places: readonly Place[]): readonly Place[] {
   const room = Math.max(0, Math.floor(widthPx / PHONE_DOOR_FIT_PX) - 1);

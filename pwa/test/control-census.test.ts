@@ -269,6 +269,18 @@ const CONTROLS: Record<string, string> = {
     'VARIANT buttonVariants. The sign-in URL card\'s Open ↗ (accounts plan Task A22, D-7849): the primary at ≥900 (52px, '
     + '`acct-open-primary`) and the ghost below 900 (`GHOST_ANCHOR`). An anchor, not a button, because it opens the '
     + 'sign-in page in a new tab; the styling is the button\'s, whose base carries `min-h-tap`.',
+  'ledgers/PortfolioBar.tsx <a> (computed)':
+    'VARIANT buttonVariants. The portfolio bar\'s "stalled" and "waiting on you" links (programme console C1): `GHOST_ANCHOR`, the ghost '
+    + 'button on an anchor, whose `min-h-tap` this census checks.',
+  'ledgers/ProjectScreen.tsx <a> (computed)':
+    'VARIANT buttonVariants. A project page\'s links (programme console C1): Settings › Projects, a programme card\'s title and an other '
+    + 'session\'s name: `GHOST_ANCHOR`, the ghost button on an anchor, whose `min-h-tap` this census checks.',
+  'ledgers/ProjectTreePanel.tsx <a> (computed)':
+    'VARIANT buttonVariants. The side panel tree\'s project and programme names (programme console C1): `GHOST_ANCHOR`, the ghost button '
+    + 'on an anchor, whose `min-h-tap` this census checks.',
+  'ledgers/ProjectsLandingRoute.tsx <a> (computed)':
+    'VARIANT buttonVariants. The landing\'s list of projects (programme console C1): `GHOST_ANCHOR`, the ghost button on an anchor, '
+    + 'whose `min-h-tap` this census checks.',
   'fleet/CollectLaneSection.tsx <a> (computed)':
     'VARIANT buttonVariants. The paused Cleanup pause card\'s one resume door, '
     + 'a link to Runs that stands alone in the card foot, so it wears the ghost '

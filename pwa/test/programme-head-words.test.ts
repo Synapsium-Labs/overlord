@@ -107,7 +107,10 @@ describe('one writer per predicate', () => {
   it('the header words read the owners of the active run and the blocking item, and spell neither rule', () => {
     const words = code('ledgers/programmeHeadWords.ts');
     expect(words).toMatch(/\bisActiveRun\b/);
-    expect(words).toMatch(/\bisBlockingItem\b/);
+    // Programme console C1 moved `programmeBlocks` into `ledgerWords.ts`, beside `isBlockingItem`, which it reads: the ranking
+    // reads it too, so it has one home.
+    expect(words).toMatch(/\bprogrammeBlocks\b/);
+    expect(code('ledgers/ledgerWords.ts')).toMatch(/programmeBlocks = [^\n]*isBlockingItem\(i\)/);
     expect(words).not.toMatch(/ACTIVE_RUN_STATES/);
     expect(words).not.toMatch(/neededBy/);
   });
