@@ -272,21 +272,22 @@ export function flowDefaultNeedsLine(view: FlowNeedsView | undefined, version: n
 export const flowPublishGated = (needs: FlowNeedsView | undefined, dirty: boolean): boolean =>
   !dirty && needs !== undefined && (needs.state === 'unreadable' || needs.needs.length > 0);
 
-/** The two codes a Flows write is refused with when the kit store cannot serve the flow (Kit wave 19), keyed for `refusalText`:
- *  `needs-packages` (409, carrying the needs) and `store-unreadable` (503, carrying the reason). */
-const FLOW_NEEDS_REFUSALS: Readonly<Record<'needs-packages' | 'store-unreadable', string>> = {
-  'needs-packages': 'needs-packages', 'store-unreadable': 'store-unreadable',
-};
+/** The two codes a Flows write is refused with when the kit store cannot serve the flow (Kit wave 19), each in a table of its own
+ *  so `refusalText` alone tells them apart and no branch compares a code to a literal (ARCH-13b's ratchet): `needs-packages` (409,
+ *  carrying the needs) and `store-unreadable` (503, carrying the reason). */
+const FLOW_NEEDS_PACKAGES: Readonly<Record<'needs-packages', string>> = { 'needs-packages': 'needs-packages' };
+const FLOW_STORE_UNREADABLE: Readonly<Record<'store-unreadable', string>> = { 'store-unreadable': 'store-unreadable' };
 
 /** A refused Publish, "Use for new programmes" or move read as a needs view: the needs the 409 carries, or the 503's reason. Null
  *  for any other refusal, and for a 409 whose needs do not read, which the caller says in its ordinary words. */
 export function flowRefusalNeeds(e: unknown): FlowNeedsView | null {
-  const code = refusalText(e, FLOW_NEEDS_REFUSALS);
-  if (code === null) return null;
-  const body = (e as ApiError).body as { needs?: unknown; detail?: unknown };
-  if (code === 'store-unreadable') return { state: 'unreadable', detail: typeof body.detail === 'string' ? body.detail : '' };
+  if (refusalText(e, FLOW_STORE_UNREADABLE) !== null) {
+    const detail = ((e as ApiError).body as { detail?: unknown }).detail;
+    return { state: 'unreadable', detail: typeof detail === 'string' ? detail : '' };
+  }
+  if (refusalText(e, FLOW_NEEDS_PACKAGES) === null) return null;
   // The one shared reader: an unknown `why` does not revive, and a 409 that names no need is no needs view.
-  const view = reviveFlowNeedsView({ state: 'read', needs: body.needs });
+  const view = reviveFlowNeedsView({ state: 'read', needs: ((e as ApiError).body as { needs?: unknown }).needs });
   return view !== null && view.state === 'read' && view.needs.length > 0 ? view : null;
 }
 
