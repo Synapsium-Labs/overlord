@@ -517,3 +517,30 @@ describe('Docs tracker defaults (X2 P4.4)', () => {
     },
   );
 });
+
+// masker-header-1 (plan docs/superpowers/plans/2026-12-15-redact-header-rule-bound.md, fix round 1). APPENDED. `ruleStep`
+// answers one text rule of the redactor's table alone, for the tests that measure or compare one rule. It is defined in
+// `shared/redact.mjs` and re-exported with the rest of the module by `shared/redact.ts`; no shipped source reads it, so
+// nothing runs a rule outside the profile that lists it. Code lines only (the code-line reader), over every shipped
+// root: shared, server/src, pwa/src, agent/src and ui/src, and the `.mjs` under ccd, deploy and shared. `server/test/`
+// is no root.
+import { ALL_MJS, sources, stallCode, stallCodeText } from './helpers.js';
+
+describe('ruleStep is read by the tests alone (masker-header-1)', () => {
+  const NAME = /\bruleStep\b/;
+  const uiSrc = path.join(ccrcRoot, 'ui', 'src');
+  const shipped = (): string[] =>
+    [...new Set([...ALL, ...(statSync(uiSrc, { throwIfNoEntry: false }) ? sources(uiSrc) : []), ...ALL_MJS])];
+
+  it('CONTROL: the scan sees an import and a call, and passes over a comment line and a longer name', () => {
+    expect(NAME.test(stallCodeText("import { redact, ruleStep } from '../../shared/redact.js';"))).toBe(true);
+    expect(NAME.test(stallCodeText('const one = mod.ruleStep(id, shapes);'))).toBe(true);
+    expect(NAME.test(stallCodeText('// ruleStep is for the tests'))).toBe(false);
+    expect(NAME.test(stallCodeText('const ruleSteps = [];'))).toBe(false);
+  });
+
+  it('only shared/redact.mjs, its definition, and shared/redact.ts, the typed re-export, name it on a code line', () => {
+    const holders = shipped().filter((f) => NAME.test(stallCode(f))).map(rel).sort();
+    expect(holders).toEqual(['shared/redact.mjs', 'shared/redact.ts']);
+  });
+});

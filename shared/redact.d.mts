@@ -79,6 +79,13 @@ export interface RedactCount {
 /** The same steps as `redact`, counted (#1444). */
 export function redactCount(profile: RedactProfile, text: string, shapes?: RedactShapes): RedactCount;
 
+/** One text rule of the table alone: the step every profile that lists `id` runs, answering its text and its count.
+ *  Takes `shapes` as the egress profiles do. Throws for an unknown id, for a history rule, and, as its profile does, for
+ *  a rule built from a shape (`jwt` from `shapes.jwt`, `known-token` from `shapes.genericSk`) when that shape is not
+ *  given ("this profile needs shapes.<name>"). For the tests only: no shipped source imports it (single-definition,
+ *  `docs-l0.test.ts`). */
+export function ruleStep(id: string, shapes?: RedactShapes): (text: string) => RedactCount;
+
 /** The rule set a history profile names, as `ccd/history/lib.mjs` reads it; fresh expressions on every call. Throws for
  *  any other profile. */
 export function historyRules(profile: HistoryProfile): HistoryRuleSet;
