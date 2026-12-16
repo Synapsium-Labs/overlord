@@ -137,9 +137,13 @@ F1 and F2 reds are the failure text of the new case run against the old code or 
   time `open` changes), so a review dispatched after the press and closed before the page arrives is skipped too. The slice from
   the first drawn row stays: it leaves out a WORK run the panel never saw (opened and closed between two renders), which neither
   set holds and which enters above every drawn row; the existing case of a newly closed run at the top pins it. **The remaining
-  edge:** a REVIEW that opens and closes entirely between two renders, so the panel never sees it live, of a drawn work run, nests
-  under that run past the first drawn row and can still take the focus; nothing the panel holds tells it from a row the page
-  added. Cases: "a review that was live at the press and closes while the page is awaited, under a drawn work run, does not take
+  edge** (corrected in fix round 2): a REVIEW of a drawn work run that is neither a drawn row at the press nor an open run at
+  any render while the press is recorded nests under that run past the first drawn row and can still take the focus. That is a
+  review that opens and closes entirely between two renders, so the panel never sees it live, and also one the panel did see live
+  that left the open runs before the press while the closed re-read was still out, when the press then waits on a page: the
+  re-read brings it in under its drawn work run. Nothing in the press record tells it from a row the page added. The edge is
+  accepted as it stands (call 5850); closing it, with a case, is a recorded carry.
+  Cases: "a review that was live at the press and closes while the page is awaited, under a drawn work run, does not take
   the focus" and, from the follow-up, "a review that appears live after the press, then closes before the page arrives, under a
   drawn work run, does not take the focus". Red before (the first): `expected <a …> to be <a …>`, the focus on `Open run 201` (the
   review) where `Open run 80`, the first row the press drew, was expected. Red under the press-time-only live set (the second): the
@@ -190,8 +194,9 @@ F1 and F2 reds are the failure text of the new case run against the old code or 
 All on the fleet box through the test slice, at the branch's last code commit, on neutral fixtures.
 
 - `pwa/test/runs-claims-carries.test.tsx` (new, 26 cases after fix round 1 and its follow-up; 19 before), `runs-claims-tab`, `programme-screen` and
-  `runs-claims-words`: green (205 tests). The pwa typecheck: no errors. The figures below this line, from the first round of gates,
-  were not re-measured in fix round 1.
+  `runs-claims-words`: green (206 tests: 26 + 53 + 113 + 14), re-measured in fix round 2 on the tree of b3a4d4e12c plus fix round
+  2's wording change, which touches no case. The pwa typecheck: no errors. The figures below this line, from the first round of
+  gates, were not re-measured in fix rounds 1 and 2.
 - The guards that read the browser folder (`browser-dist`, `browser-leg`, `browser-theme-ids`, `browser-tools`): 75 of 75. The server's
   hibernation and delegation censuses: 54 of 54.
 - The browser file, whole: 21 of 22, every wide-layout, fit and keyboard case green. The red one is the 200-run timing case, on a time
