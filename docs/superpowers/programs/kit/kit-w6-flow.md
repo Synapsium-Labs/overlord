@@ -15,8 +15,13 @@ A programme's pinned flow is now the kit's third layer, after the role and proje
   `decideKit`. Only packages the kit store holds, from a trusted source, at the named version, join. An unmet need never
   refuses the kit (the coordinator's call 5958). It is left out, journalled by the dispatch (`kit-flow-needs:<n>`) and
   named in the drift's flow line. A pin or version that cannot be read refuses the kit (`flow-unreadable`).
+- **One exception: the route cap.** Otherwise the role and project layers always compose. A flow whose met packages push
+  the encoded route past `KIT_ROUTE_MAX_BYTES` makes the mint answer `too-large`. The whole kit is then omitted and
+  journalled `kit-omitted:too-large`, and `kit-flow-needs` is not journalled on that path. This is a known limit, and
+  §7's follow-up `kit-flow-budget-1` is owed before any Kit launch row goes Live.
 - **A flow the store cannot serve can still be edited.** Publish, naming it the default for new programmes, and Move to vN
-  refuse with `needs-packages` (409). The editor says "Needs N plugins", names each package's remedy and offers Open Kit.
+  refuse with `needs-packages` (409). A move is refused at its preview, before anything is shown to confirm, and again at
+  its apply if the store changed in between. The editor says "Needs N plugins", names each package's remedy and offers Open Kit.
   The Publish button stays off while needs stand. Installing a package is wave 25, so no install button or verb exists.
 - **Packages contribute flow templates.** A package's `flows/<stem>.json` is listed beside ccrc's own, as
   `<package>:<stem>`. A file that does not read or breaks a rule is listed as skipped, with its reason. The package source
@@ -82,8 +87,15 @@ A programme's pinned flow is now the kit's third layer, after the role and proje
 
 - The needs block names each package's remedy and offers Open Kit, a link to `/kit`. A refusal is labelled with the
   version it refused ("v3 needs 2 plugins.") and shown beside the control that was refused, never as the draft's needs.
-  Each act (Publish, the default, a move) clears an earlier refusal, so a refusal never outlives a later success. A Publish
-  that saves first and stops on the save's needs says "Draft saved. Not published: …" in the status line.
+  Each act (Publish, the default, a move's preview and its apply) clears an earlier refusal, so a refusal never outlives a
+  later success. A Publish that saves first and stops on the save's needs says "Draft saved. Not published: …" in the
+  status line.
+- A move is refused for needs at its **preview** (`decideMove` checks the target's needs before the preview and apply
+  split). The row reads that refusal through `flowRefusalNeeds`, as it reads an apply's. It draws the version's needs block
+  in the row ("v3 needs 2 plugins.", the remedies, Open Kit) and says "Not previewed: the kit store cannot serve this flow",
+  or "… could not be read" with the reason for `store-unreadable`. An apply refused the same way is still read: the store
+  can change between the preview and the apply. (Review 6206 F1: the first build read only the apply, so a real refusal
+  showed its raw code.)
 - `FlowNeed` has one reader on the wire, `reviveFlowNeedsView` (`shared/kit.ts`). The console reads a refusal's needs and
   the needs on `GET /api/flows/:id` and `PUT …/draft` through it; a value that does not revive renders as an older server's
   answer.
@@ -98,8 +110,10 @@ A programme's pinned flow is now the kit's third layer, after the role and proje
 - `flowNeedWords(n, at)` takes a place, `flows` by default or `kit`. Only the pointer clause changes ("trust it on the Kit
   page" in Flows, nothing on the Kit page; "name one in Flows, under Plugins" on the Kit page). An untrusted source is
   named, a version mismatch points at Plugins, and an absent package says installing is not available yet.
-- The Plugins form hints that a package is the name before `@`, a duplicate Add says "Already listed.", and unhiding the
-  last stale id moves focus to the Templates heading.
+- The Plugins form hints that a package is the name before `@`, and a duplicate Add says "Already listed.". Unhiding a
+  stale id moves focus to Show hidden while any id stays hidden, a hidden template included. Once none is left, focus
+  moves to the first template's Use template. It reaches the body only for a catalogue with no template at all, which
+  never ships, since ccrc@1 is always in it.
 
 ### Package templates (D-9839)
 
@@ -107,7 +121,9 @@ A programme's pinned flow is now the kit's third layer, after the role and proje
   through `readFlowFile`, then its optional `template` key (`version`, default 1, and `note`, up to 200 characters), then
   `validateFlow`. Every reject is a skipped entry with its reason, and so is a second file with the same id.
 - `templateCatalogueOf(files)` is ccrc's own templates followed by the packages'. `findTemplate(catalogue, id, version?)`
-  is the one finder. With no version it now picks the highest version; it used to pick the last in list order.
+  is the one finder. With no version it now picks the highest version; it used to pick the last in list order. Today a
+  catalogue carries one file per id, so this cannot happen yet. A case pins it anyway, with a list out of order (review 6206
+  A3).
 - `decideCreate` and `decideTemplateHidden` take the catalogue. A copy of a package template records
   `source: { template, version }`, as a ccrc copy does. Hide applies by id, in the one list per installation.
 - `FlowsRouteOpts.packageTemplateFiles` is the port, with no adapter until wave 25. `GET /api/flows` answers
@@ -185,7 +201,7 @@ Each line names the change removed and what went red; each was restored and meas
 | Publish is off while needs stand | `flowPublishGated` in Publish's `disabled` | 3 (`flows-screen`) |
 | A save that answers needs does not publish | the after-save check | 1 (`flows-screen`) |
 | Flow rows are read-only | a Remove button on a flow row | 1 (`kit-screen`) |
-| The drift draws its flow lines | `driftFlowLinesOf` replaced by `[]` | 2 (`kit-screen`) |
+| The drift draws its flow lines | `driftFlowLinesOf` replaced by `[]` | 3 (`kit-screen`), as review 6206 measured at the tip. The first measure, 2, came before `e659412e7f` added the third case |
 | Need lines key by position | the old `key={line}` and `key={n}` | 1 of 3 (`kit-screen`) |
 | The Kit page's need sentences | the place argument | 2 of 3 (`kit-words`, `flow-words`) |
 | F1's off-centre slide | the press without the box | 2 (`flow-diagram`) |
@@ -196,8 +212,14 @@ Each line names the change removed and what went red; each was restored and meas
 | Rule 8 refuses `@` | the `@` check | 1 per case (`flows-model`) |
 | The default's needs on the flow read | before `defaultNeeds` | 2 (`flows-routes`) |
 | A refusal never outlives a success, is labelled by version, and save-then-stop says so | before the screen fixes | 12 (`flows-screen`) |
+| A move refused at its preview draws the version's needs (review 6206 F1) | the preview's refusal read through `flowRefusalNeeds`, as at `f65851f27b` | 2 (`flows-screen`: `needs-packages` and `store-unreadable`) |
+| `findTemplate` picks the highest version (A3) | the old `all.at(-1)` | 1 (`flows-package-templates`) |
+| Unhiding the last stale id with every template hidden leaves focus on Show hidden (A4) | the fall-back to Show hidden | 1 (`flows-screen`) |
 
 Not measured red:
+- review 6206 A2's cases. They pin the shipped `ccrc@1` template through `flowLayerOf` and `flowNeedsOf` (one package,
+  `superpowers`, from its three skill blocks; met, and absent), and are characterization: they hold what the code already
+  did, so they were green at once (`kit-flow-layer`);
 - task 7's `flow-words` and `flow-edits` pure cases, written after their code (the screen cases that use them were
   measured);
 - the final fix wave's word, tone and api cases (`flow-words`, `kit-words`, `api`, `kit-screen`), written before the
@@ -239,6 +261,17 @@ The same run also timed out `server/test/ccrc-update-flip-backups.test.ts` at 20
 case. A pull request's run does not retry. This wave touches nothing that test runs, and alone, at load 16, the file
 passed.
 
+**Fix round 1 (review run 6206).** On the fixed tree, through `ccrc test`:
+
+| What | Result |
+|---|---|
+| PWA: `flows-screen`, `flow-words`, `kit-screen`, `kit-words`, `refusal-literal-ratchet`, `control-census`, `markup-census` | 7 files, 332 passed |
+| Server: `kit-flow-layer`, `flows-package-templates`, `kit-drift`, `kit-routes`, `kit-flow-layer-read`, `census-w4/bindings`, `kit-vocabulary`, `flows-move-route`, `flows-routes` | 9 files, 309 passed |
+| `citations`, `anchors`, `deviation-refs` (after `git fetch`) | 3 files, 48 passed |
+| `tsc --noEmit` | the PWA, and the server's tests project |
+
+§3 holds this round's three red-then-green rows.
+
 ## 5. Deviations
 
 - **D-9835:** the requirement's shape and publish rule 8.
@@ -248,7 +281,18 @@ passed.
   are not re-checked.
 - **D-9838:** until wave 25, the needs line names each remedy and offers Open Kit, and nothing installs.
 - **D-9839:** the package template format, the catalogue, the unwired port, and Hide by id with Unhide for a stale id.
-- **D-9840:** not used.
+- **D-9840:** not used. It stays spare (the coordinator's ruling on review 6206).
+
+As built, where the code departs from the plan's text. These are recorded here, not as D-numbers (the coordinator's
+ruling on review 6206):
+- A session's runs are read through `bindingsOf(id).worker()` where the plan names `openRunsForSession`
+  (`census-w4/bindings`, ARCH-42).
+- `flowPackageNamesOf` lives in `shared/flows.ts`, so the server's flow layer and the PWA's Plugins section use one
+  reader.
+- `FlowAnswer.defaultNeeds` is a new optional field: the newest version's needs for the default flow, the plan's
+  promised signal for a default the store later fails.
+- Rule 8 also refuses `@` in a requirement's package and source.
+- `flowNeedsOf`'s store read answers `{ unreadable }` with the store's reason, so a `store-unreadable` refusal says why.
 
 ## 6. Rollback reading
 
@@ -269,12 +313,25 @@ the older build clears it, at the cost of the requirement, which a roll forward 
   - `GET /api/flows` should join the answer hook's masked routes, since template text and skip reasons become
     package-written;
   - the catalogue should be built only where a template is named.
-- **A flow can push a kit past the route cap.** No publish-time bound covers what a flow adds against
-  `KIT_ROUTE_MAX_BYTES` (1024): up to 20 `requires` entries and up to 60 skill plugins. A flow whose met packages push the
-  encoded route past the cap makes every dispatch of its programmes refuse `too-large`, and the role and project layers go
-  with it. That is not an unmet need, so call 5958 does not cover it. Publish cannot measure it alone, because each run's
-  role and project layers differ. A later wave should either bound a flow layer's encoded share at Publish, or let the
-  mint drop the flow layer (journalled) before it drops the kit.
+- **`kit-flow-budget-1`: a flow's layer must fit the route (the coordinator's ruling on review 6206 F2). It rides wave
+  24, and it is owed before any Kit launch row goes Live.** The cap is `KIT_ROUTE_MAX_BYTES`, 1024 bytes. A flow layer's
+  met packages join the same `decideKit` entries as the role and project layers. Past the cap, `encodeKitRoute` answers
+  null and `kitRouteFor` answers `too-large`, and the mint omits the WHOLE kit. The dispatch journals
+  `kit-omitted:too-large`, but not `kit-flow-needs`, which is decided after `too-large`.
+  - The budget, as review 6206 measured it: the fixed header plus `ccrc=builtin` takes about 94-96 bytes. That leaves room
+    for about:
+    - 37 entries at fixture lengths (`package-a@source-a=1.0.0`);
+    - 22 at typical marketplace lengths;
+    - 13 with 40-character commit versions;
+    - 5 at the name and version maximums.
+  - Rule 8 allows 20 `requires` entries, and every distinct skill plugin adds one more.
+  - Nothing warns earlier: the drift composes through `decideKit` without encoding, so the Kit page can show a kit the mint
+    never sends.
+  - Reachable only through an operator-published flow that names many trusted packages the store holds. While the
+    `kit-launch` row is shadow, the dispatch proceeds and journals the omission.
+  - The follow-up: Publish, the default door and a move refuse a version whose flow layer alone cannot fit the budget,
+    computed from its met entries plus the fixed header, without the role and project layers. `kitRoute.ts` is unchanged
+    this wave.
 - **One programme at the mint, all at the drift.** A dispatch mints the run's own programme's flow layer, while the drift
   unions every programme the session has an open run in. A session with two programmes can therefore show drift that is
   not a fault.
@@ -324,5 +381,15 @@ the older build clears it, at the cost of the requirement, which a roll forward 
   important items was the plan's promised Flows-page line for a default the store later fails, which had not been built.
   One fixer took one list of 18 items in one pass: the 6 important items and 12 items of minors (4 server, 8 PWA and
   documents). The rest are recorded in section 7 or in this note's text. A scoped re-review found all 18 addressed.
+- Review run 6206 read the head after the first fix round, `f65851f27b`. It found 2 confirmed findings and 5
+  advisories:
+  - F1: a move refused at its preview showed its raw code. Fixed.
+  - F2: the route cap. Recorded as a known limit by the coordinator's ruling, with follow-up `kit-flow-budget-1`.
+  - A1: comments that said "the session's project". Corrected.
+  - A2: Review Focus 1 was unpinned. Now pinned.
+  - A3: `findTemplate`'s order was unpinned. Now pinned.
+  - A4: the focus claim was wrong. Now true, and tested.
+  - A5: a stale count in §3. Corrected.
+  Fix round 1 changed these and nothing else.
 - The box was heavily loaded throughout, at load 16 to 38. Tree-scanning guards timed out at their 20 s limit in the slice
   and passed alone with a longer timeout.
