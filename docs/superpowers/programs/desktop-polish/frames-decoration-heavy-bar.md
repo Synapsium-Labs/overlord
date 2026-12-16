@@ -26,7 +26,10 @@ value in a case or a table is made up.
   tip, and no frame both keep stores a different text. 0 of the recorded panes differ.
 - **The recipe version moved once**, `f8fec5d143bee0ed` to `398707bad9712e6e`, by seven probes added in one commit. The
   shape version did not move.
-- **Ruling: accepted** (call 5996). The measured cost stands and the design lands unchanged (section 6).
+- **Ruling: accepted** (call 5996). The measured cost stands and the design lands unchanged (section 5).
+- **Fix round 1** (call 6016, on review 6190): two cases added, one stated limit reworded, the mutant counts re-measured,
+  the new refusals counted by arm, and this note and the plan corrected where they did not hold. No change to what the
+  reducer does, its probes or either version (section 10).
 
 ## 2. The readers of the list, as built
 
@@ -54,18 +57,32 @@ directions. Rule 2's reading of decoration KEEPS text, so a bar added to that li
 only to refuse more. The light bar sits on the keeping list since the owner's corrected rule 2, and moving the heavy bar
 onto it would loosen: measured on main, it keeps three frames main refuses (Review Focus 4 and 5 of the plan, and the token
 row padded to the edge that ends in the bar). Those three are cases at the tip, so a later move of the bar onto the shared
-list goes red (the `naiveList` mutant, section 4). The set is derived from the list, never a second hand-kept list, and
-the bar has one spelling, `HEAVY_BAR`.
+list goes red (the `naiveList` mutant, section 4). Only the cases stop that move: adding the bar to the list leaves the
+shape version (`0c5ce52bcb608c17`) unmoved, as the review measured on main and on the tip, so no version guards it. The set
+is derived from the list, never a second hand-kept list, and the bar has one spelling, `HEAVY_BAR`.
 
 **Where a union can change no answer (read).** `joinSpans` strips a superset of what `spans` strips, so a row's join
 content is always a substring of its main content. A `/` found in the join content is therefore found in main's. That is
 why `pathOffTheEdge` and the token-row arm's slash test keep main's single reading. `pathTail` is different: it reads the
 content's FIRST run, and stripping the bar can bring a `/` into it, so its union stays.
 
-**No hit is lost when a chain lengthens (read, then measured).** A heavy link can extend or merge one of main's chains.
-A heavy-arm link needs the row to end in the bar, so main's tail there is empty and main's reading of the row is
-unchanged, and the next row's main content starts with the bar, so no boundary main read at that row's start is affected.
-The cost run measured it: (a) is 0 in every configuration (section 5).
+**No hit is lost when a chain lengthens (read, then measured).** A new link can extend or merge one of main's chains, so
+a row that was a chain's last row (its content and tail read) or first row (its lead and content read) can become a
+middle row (its content alone read). Each row a check hits on its own still splits the windows at the same places, since
+that test reads the row alone.
+- *A heavy-arm link* needs the upper row to end in the bar, so main's tail there is empty and dropping it loses nothing.
+  The lower row's main content starts with the bar, so a match could start in its main lead (spaces and light bars) only
+  by also consuming that bar, which no shape does.
+- *An edge-arm link* (the edge test's next row, through `nextRowContents`) is new only where the lower row's main content
+  starts with the bar and its join content with a wide character. Its upper row can carry a trailing blank cell (the
+  straddle's blank, read as a space), which its main tail holds and which is dropped when it becomes a middle row. A match
+  that ended in that blank would need trailing whitespace inside it, which no shape asks. A match that ended at the
+  upper row's content still ends at a boundary: the space reading joins the rows with a space, and the plain reading puts
+  the lower row's bar after it. The lower row's lead is the heavy-arm case above.
+
+The cost run measured it: (a) is 0 in every configuration (section 5). The review's own targeted generator also measured
+it: 109,800 frames cutting a shape at every position before an edge, heavy or mixed row, 62,820 of them refused by main,
+and 0 kept at the tip.
 
 **The comment carry.** Task 2 added `nextRowContents`, used in the straddle tests of `runsToTheEdge` and
 `tokenRowAtTheEdge`. The doc comments on `nextRowContent`, `runsToTheEdge` and `tokenRowAtTheEdge` no longer say they have
@@ -89,27 +106,32 @@ and `endsInToken` on the server's check. The light-bar controls and the three pi
 **D-9850.** The plan's Task 3 Step 1 names the shared mutation runner, which mutates Python modules only and cannot edit
 `shared/framesReduce.ts`. So the mutants ran in a scratch clone of the tip in the session's temp root, one exact-text
 edit at a time (asserted to occur once), the reducer's test file run once for each, the file restored and the clone's
-status checked clean after each. This is the box frames note's own precedent (its scratch-clone mutants). The same 21
-mutants and the same named cases as the plan.
+status checked clean after each. This is the box frames note's own precedent (its scratch-clone mutants). The plan's 21
+mutants and its named cases, and one more from fix round 1, `heavyEndSpace`.
 
-**21 mutants: 20 killed, 0 survived, 1 equivalent.** The baseline is 241 of 241 passing.
+**22 mutants: 21 killed, 0 survived, 1 equivalent**, measured at the tip of fix round 1 (`fe495d9b0b`, the round's cases
+in), where the baseline is 241 of 241 passing. The first count, before the probes and the round's cases, read one lower for
+eight mutants, because each probe and case added later is one more red. This table replaces it.
 
 | Mutant (the edit) | Red | Killed by |
 |---|---|---|
-| `noJoinBar` (the bar left out of the join set) | 11 | the heavy straddle, edge and path-tail cases |
-| `noHeavyArm` (the heavy card arm returns false) | 3 | the heavy card arm's refusals |
-| `hvFirstLead`, `hvNextLead` (an arm condition dropped) | 2 each | `the heavy card arm's conditions, each alone` |
+| `noJoinBar` (the bar left out of the join set) | 14 | the heavy card arm, its bounds, the pane-wide heavy card, the heavy straddle, edge, token-row and path-tail cases, the check's `endsInToken` case, the box-string wrap, the join pin, the probe table |
+| `noHeavyArm` (the heavy card arm returns false) | 7 | the heavy card arm and its bounds (20 and 220 columns), the heavy path straddle at 220, the reduced-passes-the-check case, the probe table |
+| `hvFirstLead` (the first row's lead need not hold the bar) | 3 | `the heavy card arm's conditions, each alone` (20 and 220), the reduced-passes-the-check case |
+| `hvNextLead` (the next row's lead need not hold the bar) | 2 | `the heavy card arm's conditions, each alone` (20 and 220) |
 | `hvFirstTail` (the end pattern loosened to any spaces) | 2 | the same case, the two-space frame |
 | `hvFirstHeavyInside`, `hvNextHeavyInside`, `hvFirstLightInside`, `hvNextLightInside` | 2 each | the same case, each its own frame |
-| `noJoinReadings` (`joinedReadings`' join readings dropped) | 3 | the heavy card refusals |
-| `noJoinStraddle` (`straddlesTheChain`'s join loop dropped) | 2 | the heavy path-in-a-card straddle |
-| `noJoinWrap` (`privateFrom`'s join mode dropped) | 1 | the heavy-card box-string wrap |
+| `heavyEndSpace` (the end pattern's space made required) | 2 | the heavy card arm (20 and 220), its two flush frames |
+| `noJoinReadings` (`joinedReadings`' join readings dropped) | 6 | the heavy card arm and its bounds (20 and 220), the pane-wide heavy card, the probe table |
+| `noJoinStraddle` (`straddlesTheChain`'s join loop dropped) | 3 | the heavy path-in-a-card straddle (20 and 220), the probe table |
+| `noJoinWrap` (`privateFrom`'s join mode dropped) | 2 | the heavy-card box-string wrap, the probe table |
 | `joinStop` (the wrap rule's empty-row stop reads `joinSpans`) | 1 | the border-only heavy middle row |
-| `nextJoinEdge` (`runsToTheEdge` back to `nextRowContent`) | 1 | the edge straddle |
-| `nextJoinToken` (`tokenRowAtTheEdge` back to `nextRowContent`) | 1 | the token-row straddle |
-| `noJoinPathTail`, `noJoinEndsInToken` | 1 each | the path tail after a token row; the check's `endsInToken` case |
+| `nextJoinEdge` (`runsToTheEdge` back to `nextRowContent`) | 2 | the edge straddle, the probe table |
+| `nextJoinToken` (`tokenRowAtTheEdge` back to `nextRowContent`) | 2 | the token-row straddle, the probe table |
+| `noJoinPathTail` | 2 | the path tail after a token row, the probe table |
+| `noJoinEndsInToken` | 1 | the check's `endsInToken` case |
 | `oursJoin` (rule 2 reads the join set) | 1 | Review Focus 4 (a full row, then a heavy row of ours) |
-| `edgeLastJoin` (`runsToTheEdge`'s last character reads the join set) | 2 | Review Focus 5 (a full row ending in the bar) |
+| `edgeLastJoin` (`runsToTheEdge`'s last character reads the join set) | 2 | Review Focus 5 (a full row ending in the bar), the 20-column pane-wide heavy card |
 | `naiveList` (the bar added to the decoration list) | 7 | the three pinned keeping-reader frames, the list's pin, the join pin, the border-only middle row, the 20-column pane-wide heavy card |
 | `tokenLastJoin` (`tokenRowAtTheEdge`'s last character reads the join set) | 0 | none: equivalent, argued below |
 
@@ -118,15 +140,18 @@ failing frame, and each mutant's first failing frame is its own. `noJoinReadings
 hex, model and account heavy cards were run singly through it as well: under `noJoinReadings`, `noHeavyArm` and `noJoinBar`
 each of the five is KEPT, and at the tip each is refused (the key `masked`, the other four `private-shape`).
 
-**`tokenLastJoin` is equivalent (read, plan review S2).** The test asks whether a token row's last character is a
-decoration other than a space, to say a border closes the row. Read it with the join set and the only new character it
-adds is the heavy bar. But `replaced` keeps only `spans`' lead and tail, and the heavy bar is content to `spans`, so on
-the box a replaced token row never ends in the bar. On the server's check, main's `endsInToken` is false for a row that
-ends in the bar, so such a row never reaches the arm. The join reading's last character is then always a character the
-main reading also sees, so the test's keep or refuse answer cannot differ and no frame separates the two. The frame first
-measured for this reader (a token row padded to the edge ending in the bar, then `'ne Doe/pro rest'`) is refused by
-`pathOffTheEdge` first. It stays a case because the naive list move keeps it, but it does not separate the two. The
-mutant reds nothing, as the plan expected.
+**`tokenLastJoin` is equivalent (read, then confirmed by the review).** The test asks whether a token row's last
+character is a decoration other than a space, to say a border closes the row. Read with the join set, the only new
+character it adds is the heavy bar. So the mutant differs only on a token row whose last character is the bar. Such a row
+can reach the token-row arm: on the server's check, `endsInToken`'s join half finds the token once the bar is stripped
+(the wave's own `endsInToken` case relies on it). (An earlier draft of this note said such a row never reaches the arm,
+which is false at the tip.) The full-width rule (`pathOffTheEdge`) runs first and refuses the same frame. On a row whose
+last character is the bar, the bar is content to the edge test, so the token-row arm's edge test equals `runsToTheEdge`'s,
+and its slash test equals the full-row arm's, on the same rows. So wherever the mutant could change the token-row arm's
+answer, the frame is already refused, and no frame separates the two. The frame first measured for this reader (a token
+row padded to the edge ending in the bar, then `'ne Doe/pro rest'`) is that case: `pathOffTheEdge` refuses it first. It
+stays a case because the naive list move keeps it. The mutant reds nothing, and the review built it and found no input
+that tells it apart.
 
 ## 5. The cost against main (measured)
 
@@ -167,8 +192,46 @@ configurations are within 0.1 point):
 | **all prose** | **1,912 / 100,147** | **1.91%** |
 
 Under the live masker the same rows are 7.02% (heavy), 1.89% (pane-wide heavy) and 1.90% (all prose). The new prose
-refusals are almost all `private-shape` (1,893 of 1,915 in the first configuration), with 22 `masked`; under the live masker
-`masked` is 3. The bare, light and pane-wide light controls change by exactly 0 frames.
+refusals in this configuration are almost all `private-shape` (1,890 of 1,912), with 22 `masked`. (An earlier draft gave
+"1,893 of 1,915", which is the committed-matcher, box-list configuration's row, not this one.) Under the live masker
+`masked` is 3. The bare, light and pane-wide light controls change by exactly 0 frames. Those three controls cannot
+change, by construction, and are 60% of the sample, so the pooled 1.91% understates what a heavy card costs: the measure
+of that is the per-drawing share, 7.03% for a heavy card and 1.89% for a pane-wide one. The corpus is this repository's
+own docs, which are rich in paths and model names.
+
+**The new refusals by arm** (fix round 1, the plan's Task 3 Step 2). The same configuration was regenerated from the same
+seeds, and its totals equal the run above (prose: 120,000 frames, 100,147 kept by main, 1,912 newly refused; fuzz:
+162,000, 52,497, 10,365). Each new refusal was then reduced under each single-arm ablation of the tip: one exact edit
+from the mutant list per arm. A frame belongs to an arm when that arm's ablation alone returns main's answer and no other
+single ablation does. It belongs to a pair when each of two ablations alone returns it, so the refusal needs both arms.
+It is "none" when no single ablation returns it: at least two arms each refuse it alone.
+
+| Arm (prose, 1,912) | `masked` | `private-shape` | Total | Heavy card | Pane-wide heavy |
+|---|---|---|---|---|---|
+| the straddle's join loop | 2 | 159 | 161 | 0 | 161 |
+| the chain's join readings | 7 | 138 | 145 | 0 | 145 |
+| `pathTail`'s join half | 0 | 142 | 142 | 142 | 0 |
+| the heavy card arm | 1 | 32 | 33 | 33 | 0 |
+| the heavy card arm and the straddle's join loop | 1 | 713 | 714 | 714 | 0 |
+| the heavy card arm and the chain's join readings | 11 | 347 | 358 | 358 | 0 |
+| none (two arms each refuse it) | 0 | 359 | 359 | 349 | 10 |
+| **total** | **22** | **1,890** | **1,912** | **1,596** | **316** |
+
+In the fuzz frames, the 10,365 new refusals split as follows:
+- the chain's join readings alone, 2,828;
+- the straddle's join loop alone, 1,334;
+- the heavy card arm alone, 389;
+- `pathTail`'s join half alone, 19;
+- the edge test's next row alone, 2;
+- the heavy card arm with the join readings, 4,557;
+- the heavy card arm with the straddle loop, 844;
+- none, 392.
+
+Leaving the bar out of the join set (`noJoinBar`) returns every new refusal in both sets to kept, the "none" frames
+included. The wrap rule's join mode, the token-row test's next row and `endsInToken`'s join half account for no new
+refusal in either set: the wrap rule needs a box list, which this configuration has none of, and `endsInToken` answers
+only on the server's check. The pane-wide heavy card is chained by the edge arm, so its refusals fall to the readers that
+read the chain (the join readings and the straddle loop), never to the heavy card arm.
 
 The final review's own fuzz (160,000 frames, two seeds) agreed with (a) 0 and (b) 0, and found that about 0.3% of the
 frames both main and the tip refuse now carry a different refusal word, because an earlier rule (for example `pathTail`)
@@ -211,10 +274,17 @@ separate as stated, so none was redrawn.
 | 63 | the token-row test's next row | `Haiku 9` padded to the edge, then the bar, a wide character, `ne Doe/pro rest` | kept | `private-shape` |
 | 64 | `pathTail`'s join half | `Haiku 9 here` over `┃ /x tail` | kept | `private-shape` |
 
-Each probe returns to KEPT under its own rule's mutant (probe 1 under `noJoinBar`, `noHeavyArm` and `noJoinReadings`; 2
-under `noJoinBar` and `noJoinReadings`; 3 under `noJoinBar`, `noHeavyArm` and `noJoinStraddle`; 4 under `noJoinBar` and
-`noJoinWrap`; 5 under `nextJoinEdge`; 6 under `nextJoinToken`; 7 under `noJoinPathTail`), so no probe is held by another's
-rule alone. `endsInToken`'s join half answers only on the server's check of a received text, so the table cannot hold it
+Each probe returns to KEPT under its own rule's mutant, so no probe is held by another's rule alone:
+- probe 1 under `noJoinBar`, `noHeavyArm` and `noJoinReadings`;
+- probe 2 under `noJoinBar` and `noJoinReadings`;
+- probe 3 under `noJoinBar`, `noHeavyArm` and `noJoinStraddle`;
+- probe 4 under `noJoinBar` and `noJoinWrap`;
+- probe 5 under `noJoinBar` and `nextJoinEdge`;
+- probe 6 under `noJoinBar` and `nextJoinToken`;
+- probe 7 under `noJoinBar` and `noJoinPathTail`.
+
+An earlier draft left `noJoinBar` off probes 5 to 7. No probe holds the heavy arm's seven conditions one by one (the
+`hv*` mutants and `heavyEndSpace` leave every probe refused): their cases do. `endsInToken`'s join half answers only on the server's check of a received text, so the table cannot hold it
 and its case does, as the table's comment says.
 
 - **The recipe version moved once.** `FRAMES_RECIPE_VERSION` is computed from `reducerFingerprint()`: **before the first
@@ -229,9 +299,20 @@ and its case does, as the table's comment says.
 
 ## 8. Stated limits (pinned by cases, each kept or refused as stated)
 
-- **A card with two borders either way round** (light on one side, heavy on the other): chained by neither arm, each of
-  which asks one border on both rows. Pinned kept both ways. A key wrapped in one is kept by the box's default masker and
-  refused `masked` by the server's live masker (section 5's (d)); main shares this.
+- **What each card arm reads:** the FIRST row's two borders and the NEXT row's lead only, never the next row's closing
+  border.
+  - A first row light on one side and heavy on the other is chained by neither arm. Pinned kept both ways. A key wrapped
+    in one is kept by the box's default masker and refused `masked` by the server's live masker (section 5's (d)); main
+    shares this.
+  - A next row closed with the other weight than its first row is chained: `┃ key sk-ant-ap ┃` over
+    `┃ i03-abcdefgh  │` by the heavy arm (new: main keeps it), and its mirror `│ key sk-ant-ap │` over
+    `│ i03-abcdefgh  ┃` by the light arm (as on main). It only refuses more. Both pinned refused, `masked`, in fix round 1
+    (review 6190's F2: the earlier wording said a card of two borders either way round was chained by neither arm).
+- **The card end.** The heavy arm's end pattern is the border alone or one space and the border (`^ ?┃$`). Fix round 1
+  pins the border-alone half with two flush frames (`┃ key sk-ant-ap┃` over `┃ i03-abcdefgh ┃`, refused `masked`, and
+  `┃ host 10.20.┃` over `┃ 30.40 rest┃`, refused `private-shape`), which kill `heavyEndSpace`. **Observation for the
+  ledger, not built:** the light arm's `CARD_END` has the same gap on main. A flush light card is refused on main, and no
+  case pins the border-alone half of its end.
 - **A heavy card of several columns** (a bar inside the content): not chained by the heavy arm, as the light arm does not
   chain one. Pinned kept, one frame per condition of the arm.
 - **The one-space card end.** The heavy arm's end pattern is one optional space, then the bar. A card row whose tail is
@@ -249,5 +330,32 @@ and its case does, as the table's comment says.
 
 - **D-9850:** the mutants ran in a scratch clone, one exact edit at a time, because the shared mutation runner mutates
   Python modules only (section 4). It is the one entry in the plan's `## Deviations found`.
-- **The probe table's literal pin.** The plan did not name `server/test/recipe-hash.test.ts`, which pins the recipe
-  version as a literal, so the pin moved in the same commit as the probes (section 7). Not a deviation of the design.
+- **The probe table's literal pin.** The plan first did not name `server/test/recipe-hash.test.ts`, which pins the
+  recipe version as a literal, so the pin moved in the same commit as the probes (section 7). Fix round 1 names it in the
+  plan's Task 4 Files (review 6190's F10).
+
+## 10. Fix round 1 (call 6016, on review 6190 of `7ce2e6c278`)
+
+The review found no defect in what the change does: only-tighten held in its own runs (109,800 targeted frames and
+360,000 random ones, (a) 0 and (b) 0). What changed:
+
+- **F1:** two flush heavy frames in the heavy card arm's case, killing `heavyEndSpace` (section 8). They were red-first:
+  the mutant had 0 red before them.
+- **F2:** the limit reworded in the reducer's comments, the plan's Review Focus 2 and section 8, to name what the arms
+  read. The two forms with the next row's tail of the other weight are pinned refused. The arm, the probes and the recipe
+  version do not move.
+- **F3:** the true reason `tokenLastJoin` is equivalent (section 4).
+- **F4:** the red counts re-measured at `fe495d9b0b` (section 4).
+- **F5:** 1,912 against 1,915 settled from the generator's output: two configurations' rows. The ruling's section cite
+  is corrected.
+- **F6:** adding the bar to the list leaves the shape version unmoved; only the cases stop that move (section 2, and the
+  plan).
+- **F7:** the new refusals by arm (section 5). They were measured, so no departure is recorded.
+- **F8:** the plan's amendment header lists the four changes it made beyond M1 to M3 and S1 to S8.
+- **F9:** the no-lost-hit argument covers the edge arm's links (section 2, and the plan).
+- **F10:** the recipe pin file named in Task 4, and the probe-to-mutant list completed (section 7).
+
+**The tests' own compile guard** (`server/test/typecheck-tests.test.ts`), which the review could not measure, passed
+12 of 12 in this workspace through `ccrc test --local`, with `ui`, `pwa` and `agent` installed. The default route (the
+test box) has no pwa install, so it cannot run it. Earlier local tries were stopped by the test slice's memory cap while
+other runs shared it.

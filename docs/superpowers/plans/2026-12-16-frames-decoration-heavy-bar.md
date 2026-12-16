@@ -6,7 +6,15 @@
 > (`docs/superpowers/programs/desktop-polish/closeout-carries.md`, the "frames" rows; history: the ledger row
 > `frames-reducer-review-4217-carries`, review 4225's item A8, carried by wave 203).
 > **Amended** for the coordinator's go with changes (call 5960) on the plan review of commit 2213cef57e: M1 to M3 and
-> S1 to S8 of that review are folded in below.
+> S1 to S8 of that review are folded in below. The amendment also made four changes of its own:
+> - it dropped Task 4's planned case "the shape version does not move" and cites the existing pin in
+>   `server/test/frames-shape.test.ts` instead;
+> - it moved the scratch files from the work tree to the session's temp root;
+> - it runs the package's own `tsc` binary instead of `npx tsc`;
+> - it added a 24-column width to Task 3's generator.
+>
+> **Fix round 1** (call 6016, on review 6190) corrected Review Focus 2, sections 1 and 2 and Task 4's Files, as the task
+> note's section 10 lists.
 
 **Goal:** a card drawn with the heavy vertical bar (U+2503) no longer hides a wrapped string from the frames reducer: its
 rows are chained and read joined as a light-bar card's are, so a wrapped hex id, address, model or account word, key,
@@ -49,8 +57,10 @@ mail 64748, by the plan review's prototype, or by a named case).
 
 1. A heavy-bar card of SEVERAL columns (a bar inside the content): not chained by the heavy card arm, as the light arm
    does not chain one; a stated limit, pinned by cases, one per condition of the arm (Task 1).
-2. A card drawn with the light bar on one side and the heavy bar on the other, either way round: chained by neither arm
-   (each arm asks one border on both rows); a stated limit, pinned kept both ways (Task 1).
+2. Each card arm reads the first row's two borders and the next row's lead only, never the next row's closing border.
+   A first row drawn with the light bar on one side and the heavy bar on the other, either way round, is chained by
+   neither arm: a stated limit, pinned kept both ways (Task 1). A next row closed with the other weight than its first
+   row is chained, refused more, the safe direction: pinned refused both ways (fix round 1, review 6190's F2).
 3. A border-only heavy row in the middle of a box-string wrap ("bar, blanks, bar"): the wrap rule's empty-row stop keeps
    main's reading (main reads through such a row, since the bar is content to it), so the join reading never stops
    earlier than main; a case pins the string refused across it, and kills the stop's join mutant (Task 2).
@@ -72,8 +82,9 @@ mail 64748, by the plan review's prototype, or by a named case).
 - **Why:** `cardWrapsInto` spells the light bar; `spans`, the one reader of a row's edges, reads `FRAMES_DECORATION`, which
   holds only the light bar. So the rows are never chained, and no chain reading strips the heavy bar at a break.
 - **Why not simply add it to the list (measured):** in the readers where decoration keeps text, adding the bar keeps
-  three frames main refuses (section 2), and the shape rule reads the list, so its version would move. Those three
-  frames are cases at the tip (Task 2), so a later move of the bar onto the shared list goes red.
+  three frames main refuses (section 2). Those three frames are cases at the tip (Task 2), so a later move of the bar
+  onto the shared list goes red. Only the cases stop that move: adding the bar to the list leaves the shape version
+  unmoved (measured by review 6190 on main and on the tip; an earlier draft said it would move).
 - **The cure:** a join reading beside main's, in every reader that joins or strips and where it can change an answer
   (section 2).
 - **A new limit, stated:** a heavy card as wide as the pane is chained by the EDGE arm whatever its padding (the bar is
@@ -116,22 +127,32 @@ row's join content is always a substring of its main content. Hence: the token-r
 single reading. `pathTail` is different: it reads the content's FIRST run, and stripping the bar can bring a `/` into it
 (`'┃ /x tail'`), so its union stays.
 
-**`tokenRowAtTheEdge`'s last character (review S2, read and measured).** On the box, `replaced` keeps only `spans`' lead
-and tail, and the heavy bar is content to `spans`, so a replaced token row never ends in the bar; in a text handed to the
-check, main's `endsInToken` is false for a row ending in the bar. So the token-row arm never reaches a row ending in the
-bar, and a join mutant of that last-character test is equivalent (argued in the note). The frame first measured for this
-reader (a token row padded to the edge ending in the bar, then `'ne Doe/pro rest'`) is refused by `pathOffTheEdge`
-first; it stays a case because the naive move of the bar onto the shared list keeps it (measured, mail 64748), but it does
-not separate the last-character mutants.
+**`tokenRowAtTheEdge`'s last character (review S2, read and measured; reason corrected in fix round 1).** A join mutant
+of that last-character test differs only on a token row whose last character is the bar. Such a row can reach the
+token-row arm: on the server's check, `endsInToken`'s join half finds the token once the bar is stripped. But the
+full-width rule (`pathOffTheEdge`) runs first and refuses the same frame. On a row ending in the bar, the bar is content
+to the edge test, so the token-row arm's edge test equals `runsToTheEdge`'s, and its slash test equals the full-row
+arm's, on the same rows. So the mutant is equivalent (argued in the note). An earlier draft said such a row never reaches
+the arm, which is false at the tip. The frame first measured for this reader (a token row padded to the edge ending in
+the bar, then `'ne Doe/pro rest'`) is refused by `pathOffTheEdge` first. It stays a case because the naive move of the bar
+onto the shared list keeps it (measured, mail 64748), but it does not separate the last-character mutants.
 
 **`endsInToken` (read).** For the same reason, on the box a token row never ends in the bar, so `endsInToken`'s join half
 answers only on the server's check of a received text. The probe table answers the box, so this reader is held by its
 case only, as the table's comments already do for the committed matcher.
 
 **Chains lengthen, and no hit is lost (review S6, argued; Task 3 measures).** A heavy link can extend or merge one of
-main's chains, which moves a window's ends and which row reads as first or last. No hit is lost: a heavy-arm link needs
-the row to end in the bar, so main's tail there is empty and main's reading of the row is unchanged; and the next row's
-main content starts with the bar, so no shape or word boundary main read at that row's start is affected.
+main's chains, which moves a window's ends and which row reads as first or last. No hit is lost.
+- A heavy-arm link needs the row to end in the bar, so main's tail there is empty and main's reading of the row is
+  unchanged. The next row's main content starts with the bar, so no shape or word boundary main read at that row's start
+  is affected.
+- An edge-arm link through the next row's join content (`nextRowContents`) is new only where that row's main content
+  starts with the bar. Its upper row can carry a trailing blank cell, which is dropped when it becomes a middle row. A
+  match ending in that blank would need trailing whitespace inside it, which no shape asks. A match ending at the row's
+  content still ends at a boundary: a space in the spaced reading, the next row's bar in the plain one.
+
+This bullet was added in fix round 1 (review 6190's F9). The argument is the task note's section 2, and the review's
+targeted generator measured it.
 
 ---
 
@@ -287,6 +308,7 @@ Scratch: main's `shared/` exported from `origin/main` into the temp root, and th
 **Files:**
 - Modify: `shared/framesReduce.ts` (`reducerFingerprint`'s probe table)
 - Test: `server/test/frames-reduce.test.ts` (`rule 10, and the receiver's check`)
+- Modify: `server/test/recipe-hash.test.ts` (the recipe version's literal pin; named in fix round 1, review 6190's F10)
 - Create: `docs/superpowers/programs/desktop-polish/frames-decoration-heavy-bar.md`
 
 One probe per changed rule (review S4), each kept by main's reducer and refused at the tip, all added in one commit so the
