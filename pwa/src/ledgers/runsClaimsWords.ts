@@ -46,7 +46,7 @@ export const NO_TICKET_TITLE = {
   absent: 'This server sends no plan read, so no ticket is joined to this run.',
   failed: 'The plan could not be read, so no ticket is joined to this run.',
   'no-plan': 'This programme has no plan, so no ticket is joined to this run.',
-  none: 'The plan names no ticket this run worked on.',
+  none: 'No ticket in the plan read lists this run.',
 } as const;
 export const COPY_WORD = 'Copy';
 export const COPIED_WORD = 'Copied';
