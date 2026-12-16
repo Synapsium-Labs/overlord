@@ -836,6 +836,30 @@ describe('with the plan part joined (spec 2026-12-03 §3.2)', () => {
     const pills = [...(container.querySelector('[data-ticket="t-2"] .pw-pills') as HTMLElement).querySelectorAll('a')].map((a) => a.getAttribute('href'));
     expect(pills).toEqual(['/runs/12', '/runs/11']);
   });
+
+  // Task 6r (wave 251): the row draws the newest twelve runs of a ticket's history and counts the rest.
+  const historyOf = (n: number) => Array.from({ length: n }, (_, i) => ({ runId: i + 1, wave: i + 1, state: 'done' as const, closedBy: null, closeDetail: null }));
+  const busy = (n: number): WorkMapView => {
+    const v = phased();
+    v.items[1] = { ...v.items[1]!, runId: n, runHistory: historyOf(n) };
+    return v;
+  };
+
+  it('a ticket whose history lists 15 runs draws the newest 12, in order, and "+3 earlier runs" inside its pills (T1)', () => {
+    const { container } = draw(busy(15), NOW - MIN, false, joined());
+    const pills = container.querySelector('[data-ticket="t-2"] .pw-pills') as HTMLElement;
+    expect([...pills.querySelectorAll('a')].map((a) => a.getAttribute('href')))
+      .toEqual(Array.from({ length: 12 }, (_, i) => `/runs/${i + 4}`));
+    expect(pills.querySelector('.pw-earlier')?.textContent).toBe('+3 earlier runs');
+  });
+
+  it('a ticket with exactly 12 runs draws all of them and no earlier-runs text (T1)', () => {
+    const { container } = draw(busy(12), NOW - MIN, false, joined());
+    const pills = container.querySelector('[data-ticket="t-2"] .pw-pills') as HTMLElement;
+    expect(pills.querySelectorAll('a')).toHaveLength(12);
+    expect(pills.textContent).not.toMatch(/earlier/);
+    expect(pills.querySelector('.pw-earlier')).toBeNull();
+  });
 });
 
 describe('the card writes no word the operator struck out', () => {

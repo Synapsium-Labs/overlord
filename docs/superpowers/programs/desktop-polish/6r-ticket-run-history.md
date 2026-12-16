@@ -1,0 +1,115 @@
+# Task 6r (wave 251): a ticket's row lists every run that worked on it
+
+Task note for desktop-polish Task 6r, wave 251, ticket `programme-screen-ticket-run-history`. Before this wave a ticket row in
+the Work map tab drew at most two run pills: its current run and its last failed run. A ticket that several runs worked on
+(a first attempt that failed, a retry, a review round) hid the rest. Now the server's plan read carries, on each ticket, the
+list of every run that held it, and the console draws the newest twelve as pills and counts the others as "+n earlier runs".
+
+## 1. What is built
+
+- **Wire (commit `bb96570fc7`).** `WorkItemView.runHistory?: WorkItemRun[]` in `shared/plan.ts`, each entry
+  `{ runId, wave, state, closedBy, closeDetail }`, oldest first, filled by `workMapOf` (`server/src/coord/workMap.ts`). The
+  wire carries every run; nothing is cut there.
+- **Reader and bound (commit `1cca4ff80f`).** `pwa/src/ledgers/workTree.ts` owns `runHistoryOf` (the one reader of the field,
+  null for an absent or malformed one, so an older server draws as before) and `TICKET_PILLS_MAX = 12`. `pillsOf` draws the
+  newest twelve, or eleven plus the ticket's current run added back when the history lacks it, and `TreeTicket.earlierRuns`
+  counts the runs not drawn. The Runs & claims join (`runsTable.ts`) reads the same reader.
+- **The row (this commit).** `WorkMapTab.tsx`'s `TicketRow` draws `<span class="pw-earlier">+3 earlier runs</span>` after the
+  pills, inside `.pw-pills`, when `earlierRuns > 0`. The words are `earlierRunsWords` in `workTreeWords.ts`
+  ("+1 earlier run", "+3 earlier runs"). `.pw-map .pw-earlier` joins the secondary-ink selector group in `programmeWork.css`
+  (no new colour or token).
+
+## 2. Where the run-to-ticket link is read from, and the bound
+
+The link is `runs.ticketId`, read through the existing `programmeWorkRuns`: no new read, no new column. A run's ticket key is
+folded through the same `canonical` as the rest of the read, so an auto ticket folded into a plan ticket lists its runs under
+the plan ticket. The bound of twelve pills is a display limit in the console only. The wire carries every run, so another
+reader (the Runs & claims join, a later screen) is not limited by it.
+
+## 3. Red-first evidence, by commit
+
+- **`bb96570fc7` (server).** Before the implementation `test/work-map.test.ts` was `7 failed | 97 passed (104)` (H1, H2, H3, H4,
+  H4b, H5, H7; H6 pins what stays and passed), e.g. `expected undefined to deeply equal [ { runId: 3, wave: 3, ...(3) }, ... ]`.
+  Green after: `Test Files 2 passed, Tests 165 passed` (`work-map`, `plan-phases`).
+- **`1cca4ff80f` (console reader and bound).** Before: `Tests 10 failed | 52 passed (62)` over `work-tree` and `runs-table`
+  (P1 to P8, R1, R2; P5 `TypeError: runHistoryOf is not a function`), and the server's single-definition case S1 red
+  (`expected [] to deeply equal [ 'pwa/src/ledgers/workTree.ts' ]`). Green after: `Test Files 4 passed, Tests 271 passed`, S1
+  `Tests 6 passed`.
+- **This commit (row).** Case T1 (`test/work-map-tab.test.tsx`, "a ticket whose history lists 15 runs draws the newest 12 ...")
+  was red before the row change: `expected undefined to be '+3 earlier runs'`, `Tests 1 failed | 97 passed (98)`; the case
+  beside it (exactly 12 runs, no such text) passed already, as it pins what must stay. Green after, with
+  `programme-screen`, `contrast`, `runs-claims-tab` and `work-tree`: `Test Files 5 passed, Tests 694 passed`.
+
+## 4. Mutants and the cases that killed them
+
+Server (`WORK_MAP_SET`, run by `mutation-floors -t workMap`, every one killed):
+
+| id | change | killed by |
+|---|---|---|
+| RH-1 | the history pass removed | H1 "lists every work run that held it, oldest first" |
+| RH-2 | `canonical(...)` dropped from the key | H4 "a folded auto ticket's run is listed" |
+| RH-3 | sort removed | H1 |
+| RH-4 | sort reversed | H1 |
+| RH-5 | close facts fixed at null | H7 "a run's close facts ride its entry" |
+| RH-6 | the pass reads `input.runs` (review runs admitted) | H5 "only this programme's work runs ..." |
+
+Console, nine mutants applied and reverted by hand:
+
+| # | change | killed by |
+|---|---|---|
+| M1 | history branch of `pillsOf` removed | P1, P2, P3, P4, P6, P7, P8 |
+| M2 | frame-first fact order swapped | P2 |
+| M3 | "history governs" replaced by a union with the last failed run | P3 |
+| M4 | the slice keeps the oldest twelve | P4, P6 |
+| M5 | current-run add-back removed | P6 |
+| M6 | `runHistoryOf`'s fallback to null removed | P5 |
+| M7 | numeric `wave` check removed | P5 |
+| M8 | `runStateWord(r)` replaced by the bare state table | P7 |
+| M9 | `ticketsByRun`'s history branch removed | R1, R2 |
+
+## 5. Who reads the last failed run in the Work map tab
+
+The first draft of the plan named the "last run failed" link as a fact of the plan tree's rows. That was wrong. There are two
+readers, and they are not the same:
+
+- **The tree's Failed filter**, `STATE_TEST.failed` in `pwa/src/ledgers/workTree.ts`, which reads `lastFailedRunId`.
+- **The no-plan list's row**, `WorkMapTab.tsx#RunRow`, which draws the "last run failed" link, and only for the
+  `source: 'runs'` fallback (a programme with no plan). The plan tree's ticket rows do not draw it.
+
+`lastFailedRunId` is unchanged by this wave: a ticket with a history still carries it, and the history governs which pills
+are drawn (case P3).
+
+## 6. The pictures
+
+Taken in a local Chromium over the production build, from the browser case "a busy ticket draws its newest runs and wraps
+them in its row (Task 6r)", at 360px and 1280px, in both skins (Refined and Instrument), light theme, with the page's
+sample plan plus one ticket (`t-6`) that fifteen runs worked on (states failed, done, working). They were kept under
+`$TMPDIR/shots-6r` (`busy-<skin>-<width>.png`), never in the repository. The four cases passed on their first run (`Tests 5 passed | 24 skipped`, the fifth being the fixture's
+own consistency case); they could not have been run red first, as the row change was in the tree when the file was first run.
+What the two pictures read (one phone, one desk) show:
+
+- **Phone, 360px, Refined.** The row is one column: status, key and title, the "moved 2m ago" fact, then the pills, which wrap
+  two to a line down the row's width, oldest drawn first (W4 #104) to newest last (W15 #115, working). "+3 earlier runs" stands
+  in the secondary ink on a line of its own under the last pill. The failed pill (W7 #107) wears the danger ink. Nothing runs past
+  the row's edge and the page does not scroll sideways.
+- **Desk, 1280px, Instrument.** The row is three columns and the pills fill the third, right-aligned, two to a line, so a busy
+  ticket's row is taller than its neighbours, which is the intended cost. "+3 earlier runs" sits right of the newest pill on the last
+  line, level with the pill's top edge rather than its text, in the same quiet ink. The title column keeps its room.
+
+## 7. Departures
+
+- `D-TBD-mutation-by-hand`: the plan named the coordinator's mutation tool for the console mutants. It runs Python modules, not
+  TypeScript, so the nine console mutants were applied and reverted by hand, each run through the fleet runner, the file
+  compared byte for byte with a clean copy after each revert.
+- `D-TBD-plan-show-pin-derived`: the plan said both `plan show` pin items gain an empty history. The pinned test's own worker
+  run holds `t1`, so `t1` lists that run and `f1` is empty, derived from the fixture.
+- `D-TBD-characterization-not-red-first`: the characterization values were derived from the test's fixture before that file
+  was run red. The green run against the derived values is the proof, and the review confirmed the derivation.
+- `D-TBD-runs-claims-words-held-file`: `pwa/src/ledgers/runsClaimsWords.ts` was held by another wave's claim. Its holder agreed in
+  writing to the two-line edit, which is the only change made to it.
+
+## 8. What the ledger should learn
+
+A bound on a list belongs in the one reader that draws it, with the full list on the wire: the console can show twelve while
+every other reader still sees all of them. And a plan's claim about where a link is drawn is worth one grep before it is
+written down (section 5).

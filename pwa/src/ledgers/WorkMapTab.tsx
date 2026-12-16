@@ -23,7 +23,7 @@ import {
 } from './workMapWords';
 import {
   CLEAR_FILTER, EVIDENCE_WORD, FILTER_LABEL, FILTER_TEXT_LABEL, FILTER_WORDS, NOTHING_MATCHES, OTHER_TICKETS, RUNNING_MARK, WORK_MAP_NEEDS_SERVER,
-  epicCarriedWords, epicFigures, exactWhen, metAgoWords, phaseEpicsWords, pillWords, syncWords, wavesWords, type StateFilter,
+  earlierRunsWords, epicCarriedWords, epicFigures, exactWhen, metAgoWords, phaseEpicsWords, pillWords, syncWords, wavesWords, type StateFilter,
 } from './workTreeWords';
 import { toneOf } from './stateTone';
 import {
@@ -154,6 +154,7 @@ function TicketRow({ t, ctx }: { t: TreeTicket; ctx: Ctx }): ReactNode {
               </a>
             );
           })}
+          {t.earlierRuns > 0 && <span className="pw-earlier">{earlierRunsWords(t.earlierRuns)}</span>}
         </span>
       )}
     </li>
