@@ -64,11 +64,12 @@
 // read by its one reader (`readOwnListsCaptureResult`) and decided by `ownListsToStore`: stored only with this server's launch
 // digest and this recipe version, a `listed` one with the profile's own names subtracted and any other word with no names, a
 // refusal storing its word; another digest or version stores nothing and says so in one log line. Retried every
-// `BUILD_CAPTURE_RETRY_MS` with no ceiling, no item and no push. AN OWN-LISTS RESULT NEVER TOUCHES A TRUST, DELIVERY OR FRAMES ROW.
+// `BUILD_CAPTURE_RETRY_MS`, and a build the box answers with no result is bounded by the decider's retry bound (three tries,
+// one hour then two apart; one log line at the third, no item, no push). AN OWN-LISTS RESULT NEVER TOUCHES A TRUST, DELIVERY OR FRAMES ROW.
 //
 // `watch.ts` owns one of these and calls `sweep()` from its tick beside the roll, never awaited.
 import {
-  BUILD_CAPTURE_OUTPUT_MAX, captureNextAct, capturesToRetry, capturesToRetryForRunner, captureTryOf, givenUpToTell, nextCaptureJob,
+  BUILD_CAPTURE_FAIL_CEILING, BUILD_CAPTURE_OUTPUT_MAX, captureNextAct, capturesToRetry, capturesToRetryForRunner, captureTryOf, givenUpToTell, nextCaptureJob,
   readBuildCaptureResult, unrecordedBuilds, type BuildCaptureJob, type BuildCaptureNotSent, type BuildCopyFailure,
   type CapturePassStep, type ClaudeBuildRecord,
 } from '../../shared/claudeBuildTrust.js';
@@ -238,8 +239,16 @@ export class BuildCaptureLane {
     const { build, role, digest } = job;
     let answer: BuildCaptureAnswer;
     try { answer = await transport.capture({ build, recipe: 'own-lists', role }); } catch { answer = { kind: 'unavailable', why: 'unanswered' }; }
-    if (!coord.markOwnListsAttempt(build, digest, role, at, answer.kind === 'unavailable' && answer.why !== 'unanswered' ? answer.why : 'sent')) return true;
+    if (!coord.markOwnListsAttempt(build, digest, role, at, answer.kind === 'unavailable' && answer.why !== 'unanswered' ? answer.why : 'sent', version)) return true;
     if (answer.kind === 'unavailable') {
+      // The retry bound (`shared/ownListsLane.ts#nextOwnListsJob`): the decider then skips this build on every pass, so the one
+      // line is written at the try that reaches the ceiling. No item, no push.
+      if (answer.why === 'unanswered') {
+        const after = coord.claudeBuildOwnListRows().find((r) => r.build === build && r.digest === digest && r.role === role);
+        if (after !== undefined && after.faultVersion === version && after.faults === BUILD_CAPTURE_FAIL_CEILING) {
+          console.warn(`ccrc-server: own-lists capture: ${build}: the test box answered ${BUILD_CAPTURE_FAIL_CEILING} tries with no result (the ceiling); not asked again under recipe version ${version}`);
+        }
+      }
       if (answer.why === 'recipe-not-run') {
         console.warn(`ccrc-server: own-lists capture: ${build}: not sent: ${answer.detail ?? 'the test box closed the connection on the own-lists frame'}; no attempt counted, asked again after the spacing`);
       }

@@ -9,7 +9,7 @@
 // IT NEVER TOUCHES BUILD TRUST. An own-lists row lives in its own table, and the trust predicate has ONE owner,
 // `deliveryLane.ts#trustedBuildsNewestFirst`.
 import { compareClaudeVersions, isClaudeVersion } from './claudeVersion.js';
-import { BUILD_CAPTURE_RETRY_MS, type ClaudeBuildRecord } from './claudeBuildTrust.js';
+import { BUILD_CAPTURE_FAIL_CEILING, captureRetryAfterMs, type ClaudeBuildRecord } from './claudeBuildTrust.js';
 import { trustedBuildsNewestFirst } from './deliveryLane.js';
 import type { DeliveryNotSent } from './deliveryResult.js';
 import { FLEET_ROLES, type FleetRole } from './fleetRoles.js';
@@ -39,6 +39,9 @@ export interface OwnListsRow {
   readonly attempts: number;
   readonly lastAttemptAt: number | null;
   readonly notSent: DeliveryNotSent | null;
+  /** Tries sent since the last stored result under recipe version {@link OwnListsRow.faultVersion}: the retry bound's count. */
+  readonly faults: number;
+  readonly faultVersion: string | null;
 }
 
 /** What the lane passes in: the server's current profile digest per role and the current recipe version. */
@@ -56,9 +59,17 @@ export function isCurrentOwnLists(r: Pick<OwnListsRow, 'version' | 'word' | 'ski
  *  builds): the candidates are the trusted builds that are the newest trusted build (so a new profile is listed before any
  *  session moves) or one of `sessionBuilds`, the versions the live sessions run (null entries add nothing; a null, empty or
  *  all-null snapshot leaves the newest trusted build alone). An untrusted session build is never a candidate. Walks the
- *  candidates newest first: a build with a current row for the role's current digest is done; a build whose last try is
- *  within {@link BUILD_CAPTURE_RETRY_MS} makes the lane WAIT (null, never a skip ahead to an older build); any other build is
- *  the job. A row of another digest or another role is not this role's row. */
+ *  candidates newest first: a build with a current row for the role's current digest is done; a build GIVEN UP (the retry
+ *  bound, below) is skipped for the next candidate; a build whose last try is within `captureRetryAfterMs(faults)` of it makes
+ *  the lane WAIT (null, never a skip ahead to an older build); any other build is the job. A row of another digest or
+ *  another role is not this role's row.
+ *
+ *  THE RETRY BOUND (review 6098 F1; the build-trust lane's own `BUILD_CAPTURE_FAIL_CEILING` and `captureRetryAfterMs`, no
+ *  second mechanism): a build the test box keeps answering with no result (a box fault) is sent at most three times, one
+ *  hour and then two hours apart, under one recipe version. A row's `faults` count only while its `faultVersion` is the
+ *  current recipe version. The count is RESET by a stored result of any word (`recordOwnLists` zeroes it, so a refused
+ *  `unclean` row is retried at the hour as ever, F11), by a new recipe version (a new runner release: the stored
+ *  `faultVersion` no longer matches) and per digest (a new profile is a new row). */
 export function nextOwnListsJob(
   records: readonly ClaudeBuildRecord[], rows: readonly OwnListsRow[], at: number, current: OwnListsCurrent,
   sessionBuilds: readonly (string | null)[] | null,
@@ -70,7 +81,9 @@ export function nextOwnListsJob(
   for (const build of trusted.filter((b, i) => i === 0 || run.has(b))) {
     const row = rows.find((r) => r.build === build && r.digest === digest && r.role === OWN_LISTS_LANE_ROLE);
     if (row !== undefined && isCurrentOwnLists(row, current.version)) continue;
-    if (row !== undefined && row.lastAttemptAt !== null && at - row.lastAttemptAt < BUILD_CAPTURE_RETRY_MS) return null;
+    const faults = row !== undefined && row.faultVersion === current.version ? row.faults : 0;
+    if (faults >= BUILD_CAPTURE_FAIL_CEILING) continue;
+    if (row !== undefined && row.lastAttemptAt !== null && at - row.lastAttemptAt < captureRetryAfterMs(faults)) return null;
     return { build, role: OWN_LISTS_LANE_ROLE, digest };
   }
   return null;

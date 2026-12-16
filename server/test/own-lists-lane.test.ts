@@ -1,7 +1,7 @@
 // The own-lists lane's deciders (Overlord own lists W2; `shared/ownListsLane.ts`): the next job, what a result stores, and the
 // views. Pure: no store, no transport.
 import { describe, expect, it } from 'vitest';
-import { BUILD_CAPTURE_RETRY_MS } from '../../shared/claudeBuildTrust.js';
+import { BUILD_CAPTURE_FAIL_CEILING, BUILD_CAPTURE_RETRY_MS } from '../../shared/claudeBuildTrust.js';
 import { trustedBuildsNewestFirst } from '../../shared/deliveryLane.js';
 import { FLEET_ROLES } from '../../shared/fleetRoles.js';
 import {
@@ -20,7 +20,7 @@ const CURRENT: OwnListsCurrent = { digests: { overlord: D1 }, version: V1 };
 
 const row = (build: string, o: Partial<OwnListsRow> = {}): OwnListsRow => ({
   build, digest: D1, role: 'overlord', version: V1, word: 'listed', skills: ['s'], agents: ['a'], builtInTypes: ['t'], evidence: [],
-  at: AT - 1000, attempts: 1, lastAttemptAt: AT - 1000, notSent: null, ...o,
+  at: AT - 1000, attempts: 1, lastAttemptAt: AT - 1000, notSent: null, faults: 0, faultVersion: null, ...o,
 });
 const attemptOnly = (build: string, o: Partial<OwnListsRow> = {}): OwnListsRow =>
   row(build, { version: null, word: null, skills: null, agents: null, builtInTypes: null, evidence: null, at: null, ...o });
@@ -72,6 +72,30 @@ describe('nextOwnListsJob', () => {
     const records = [record('2.1.320', 'pass')];
     const refused = row('2.1.320', { word: 'unclean', skills: null, agents: null, builtInTypes: null, lastAttemptAt: AT - BUILD_CAPTURE_RETRY_MS });
     expect(nextOwnListsJob(records, [refused], AT, CURRENT, BOTH)?.build).toBe('2.1.320');
+  });
+  describe('the retry bound (review 6098 F1)', () => {
+    const H = BUILD_CAPTURE_RETRY_MS;
+    const both = [record('2.1.310', 'pass'), record('2.1.320', 'pass')];
+    it('a candidate with the ceiling of faults under the current version is given up: skipped, the next candidate is the job', () => {
+      const given = attemptOnly('2.1.320', { faults: BUILD_CAPTURE_FAIL_CEILING, faultVersion: V1, lastAttemptAt: AT - 100 * H });
+      expect(nextOwnListsJob(both, [given], AT, CURRENT, BOTH)).toEqual({ build: '2.1.310', role: 'overlord', digest: D1 });
+      expect(nextOwnListsJob([record('2.1.320', 'pass')], [given], AT, CURRENT, ['2.1.320'])).toBeNull();
+    });
+    it('the same faults under ANOTHER recipe version do not count: the build is the job (reset by version)', () => {
+      const old = attemptOnly('2.1.320', { faults: BUILD_CAPTURE_FAIL_CEILING, faultVersion: V2, lastAttemptAt: AT - H });
+      expect(nextOwnListsJob(both, [old], AT, CURRENT, BOTH)?.build).toBe('2.1.320');
+      const none = attemptOnly('2.1.320', { faults: BUILD_CAPTURE_FAIL_CEILING, faultVersion: null, lastAttemptAt: AT - H });
+      expect(nextOwnListsJob(both, [none], AT, CURRENT, BOTH)?.build).toBe('2.1.320');
+    });
+    it('the spacing after two faults is two hours: not due at one, due at two', () => {
+      const two = (waited: number): OwnListsRow[] => [attemptOnly('2.1.320', { faults: 2, faultVersion: V1, lastAttemptAt: AT - waited })];
+      expect(nextOwnListsJob(both, two(H), AT, CURRENT, BOTH)).toBeNull();
+      expect(nextOwnListsJob(both, two(2 * H), AT, CURRENT, BOTH)?.build).toBe('2.1.320');
+    });
+    it('a refused row with a stored result holds no faults and is due at one hour (F11)', () => {
+      const unclean = row('2.1.320', { word: 'unclean', skills: null, agents: null, builtInTypes: null, faults: 0, faultVersion: V1, lastAttemptAt: AT - H });
+      expect(nextOwnListsJob(both, [unclean], AT, CURRENT, BOTH)?.build).toBe('2.1.320');
+    });
   });
   it('asks again for a listed row of another recipe version when due', () => {
     const records = [record('2.1.320', 'pass')];

@@ -7195,9 +7195,9 @@ export class CoordStore {
 
   /** Every `claude_build_own_lists` row, newest build first, by digest. Throws when the table cannot be read. */
   claudeBuildOwnListRows(): OwnListsRow[] { return ownListsStore.claudeBuildOwnListRows(this.db); }
-  /** The capture lane tried one (build, digest): a job went out, or why none could. */
-  markOwnListsAttempt(build: string, digest: string, role: string, now: number, tried: 'sent' | DeliveryNotSent): boolean {
-    return ownListsStore.markOwnListsAttempt(this.db, build, digest, role, now, tried);
+  /** The capture lane tried one (build, digest) under recipe `version`: a job went out, or why none could. */
+  markOwnListsAttempt(build: string, digest: string, role: string, now: number, tried: 'sent' | DeliveryNotSent, version: string): boolean {
+    return ownListsStore.markOwnListsAttempt(this.db, build, digest, role, now, tried, version);
   }
   /** One current result, replacing an older version's; attempts and the retry clock stay. */
   recordOwnLists(row: OwnListsToStore, now: number): boolean { return ownListsStore.recordOwnLists(this.db, row, now); }

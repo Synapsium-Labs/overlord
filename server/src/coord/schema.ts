@@ -5819,7 +5819,8 @@ export const MIGRATIONS: readonly string[] = [
   // section 4.3): `claude_build_own_lists`, one row per (build, profile digest), beside the trust, delivery and frames tables and
   // never in them. ONE writer, the capture lane, through `coord/claudeBuildOwnListsStore.ts` (`CoordStore` keeps the delegates).
   // `version`, `word`, the three name lists (JSON arrays, `listed` only), `evidence` (JSON) and `at` are set together, and null on
-  // a row that holds attempts only; `notSent` is why the last try sent nothing. A NEW TABLE only: an older build opening a file
+  // a row that holds attempts only; `notSent` is why the last try sent nothing. `faults` counts the tries sent since the last
+  // stored result under recipe version `faultVersion` (the retry bound, review 6098 F1). A NEW TABLE only: an older build opening a file
   // at this entry's version takes `db.ts` rule 3 and never names it. The slot is POSITIONAL (main may be ahead): whoever lands
   // later renumbers; RE-MEASURE before merge (it must print 182 before this entry is counted):
   //     git fetch origin main
@@ -5839,6 +5840,8 @@ export const MIGRATIONS: readonly string[] = [
     attempts      INTEGER NOT NULL DEFAULT 0 CHECK (attempts >= 0),
     lastAttemptAt INTEGER,
     notSent       TEXT,
+    faults        INTEGER NOT NULL DEFAULT 0 CHECK (faults >= 0),
+    faultVersion  TEXT,
     PRIMARY KEY (build, digest)
   );
   `,

@@ -81,8 +81,9 @@ async function setup(transport: BuildCaptureTransport, o: { version?: string | u
   await notifyLog.load();
   let clock = 1_000_000_000_000;
   let digest = o.digest;
+  let version = o.version;
   const lane = new BuildCaptureLane(() => ({
-    coord, notifyLog, buildCapture: transport, ownListsRecipeVersion: o.version,
+    coord, notifyLog, buildCapture: transport, ownListsRecipeVersion: version,
     ...(digest === undefined ? {} : { ownListsDigest: () => digest!() }),
   }), () => clock);
   const pass = (versions: (string | null)[] = []): Promise<void> => {
@@ -91,7 +92,7 @@ async function setup(transport: BuildCaptureTransport, o: { version?: string | u
     started.push(run);
     return run;
   };
-  return { coord, pass, tick: (ms: number) => { clock += ms; }, setDigest: (f: () => string) => { digest = f; } };
+  return { coord, pass, tick: (ms: number) => { clock += ms; }, setDigest: (f: () => string) => { digest = f; }, setVersion: (v: string) => { version = v; } };
 }
 type Rig = Awaited<ReturnType<typeof setup>>;
 const warned = (): string[] => (console.warn as unknown as { mock: { calls: unknown[][] } }).mock.calls.map((c) => String(c[0]));
@@ -265,6 +266,45 @@ describe('what each other answer comes to', () => {
       expect(t.jobs.at(-1)).toEqual({ build: RIG, recipe: 'own-lists', role: 'overlord' });
       expect(rowOf(s)).toMatchObject({ attempts: 2 });
     }
+  });
+});
+
+describe('the retry bound of a box fault (review 6098 F1)', () => {
+  const faulting = () => testboxCaptureTransport(() => ({
+    testboxCapture: async () => ({ ok: true as const, reply: { outcome: 'answered' as const, refusal: null, result: null, detail: null, ownLists: null } }),
+  }));
+  const ceilingLines = (): string[] => warned().filter((l) => l.includes('own-lists capture') && l.includes('ceiling'));
+  it('three tries, one then two hours apart, then no fourth; one line names the ceiling; a new recipe version sends it again', async () => {
+    const sent: number[] = [];
+    const inner = faulting();
+    const s = await setup({ capture: (job) => { if (job.recipe === 'own-lists') sent.push(1); return inner.capture(job); } });
+    await s.pass();
+    expect(sent).toHaveLength(1);
+    s.tick(BUILD_CAPTURE_RETRY_MS);
+    await s.pass();
+    expect(sent).toHaveLength(2);
+    s.tick(BUILD_CAPTURE_RETRY_MS);
+    await s.pass();
+    expect(sent, 'one hour after the second try is too soon: two hours apart').toHaveLength(2);
+    s.tick(BUILD_CAPTURE_RETRY_MS);
+    await s.pass();
+    expect(sent).toHaveLength(3);
+    expect(rowOf(s)).toMatchObject({ attempts: 3, faults: 3, faultVersion: VERSION });
+    expect(ceilingLines()).toHaveLength(1);
+    for (let i = 0; i < 4; i++) { s.tick(100 * BUILD_CAPTURE_RETRY_MS); await s.pass(); }
+    expect(sent, 'given up: never sent a fourth time').toHaveLength(3);
+    expect(ceilingLines(), 'one line at the try that reached it, none on later passes').toHaveLength(1);
+    s.setVersion(OTHER_VERSION);
+    await s.pass();
+    expect(sent, 'a new recipe version sends it again').toHaveLength(4);
+    expect(rowOf(s)).toMatchObject({ faults: 1, faultVersion: OTHER_VERSION });
+  });
+  it('a stored refusal is still asked again at the hour however long it has stood (F11)', async () => {
+    const t = fake(ownResult({ word: 'unclean' }));
+    const s = await setup(t);
+    for (let i = 0; i < 5; i++) { s.tick(BUILD_CAPTURE_RETRY_MS); await s.pass(); }
+    expect(ownJobs(t)).toHaveLength(5);
+    expect(rowOf(s)).toMatchObject({ word: 'unclean', faults: 0 });
   });
 });
 
