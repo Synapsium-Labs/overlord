@@ -11,12 +11,23 @@ One pure reader in `server/src/inject/send.ts`, `boxSpanOf(lines)`, answers wher
 1. The marker is the last row starting with the prompt glyph; none is `null`.
 2. A capture with no first-column rule row at all reads as main read it: the marker, closed by the first rule-like row below
    it at any indent (`isRuleRow`), not anchored (D-9841).
-3. Otherwise the row directly above the marker must be a plain first-column rule (`/^─{8,}$/`, right-trimmed), or `null`.
+3. Otherwise the row directly above the marker must be a plain first-column rule (`/^─{8,}$/`, right-trimmed) or the box's
+   titled top (`titledTop`, `/^─{8,} \S.*? ─$/`, D-9844), or `null`.
 4. The box closes at the first first-column rule row below the marker, which must be plain, or `null`.
 5. No first-column rule row may follow the closing rule, or `null`.
 
 `draftOfMeasured`, `boxRows` and `continuationRows` read it. `boxMarkerIndex` and wave 185's labelled-rule guard are gone.
 `stashHeld` keeps its own read: on an anchored span the two agree, and off one a joined read would press C-s over a held stash.
+It reads a titled top as a top too, through the same `titledTop` (D-9845).
+
+**The titled top, found after the build.** The final whole-branch review found that Claude Code titles the box's top border
+in some modes (`────…──── ultracode ─`, glyph directly under it; a real fleet capture's shape, which the status line reads
+every tick). The rule as first built refused it, so every send to a session in such a mode answered `box-unreadable`, where
+main types and sends (measured with a probe on both senders: main one Enter and `ok`, the build `box-unreadable` and no key).
+Step 3 now accepts it (D-9844). The sender's pattern is narrower than the status line's own (`/^─{2,} (.+?) ─+$/`), which also
+reads the recorded count rule `─── ↑ N more ─────…` as a title; the sender must refuse that. On main, a stash held above a
+titled box read "not held", and the stash path pressed C-s over it and destroyed it; `stashHeld` now reads the titled top
+through the same predicate (D-9845, the coordinator's call 5976).
 
 After our Enter, one reading of a capture (`readAfterEnter`, used by the submit watch and by `enterIgnored`'s final read): a
 capture with a menu up reads as the turn taken, and no caller presses a retry Enter after it (D-9843).
@@ -45,6 +56,12 @@ capture with a menu up reads as the turn taken, and no caller presses a retry En
 | (d); (d) under a rule | Enter, Enter | no key, `box-unreadable` |
 | (e) 12, 8, and two rule characters six spaces apart | Enter, Enter | C-s, `stash-failed`, no Enter |
 | a permission menu after our Enter (D-9843) | Enter, Enter: the second into the dialog | one Enter, `ok` |
+| a stash held above a titled box (D-9845) | C-s over the held stash | `stash-occupied`, no key |
+
+The titled-top cases (D-9844) were red on the branch before the fix and are green on main and after: a titled top over an
+empty box takes a send with one Enter, and over a draft reads the draft; the recorded count rule directly above a glyph row
+is still refused. The D-9845 controls are green throughout: a titled top with no stash above it reads not held, and the count
+rule never reads as a titled top.
 
 The ask-menu case (empty box, our text echoed, then the recorded open one-question ask menu) is green on main (one Enter,
 `ok`), went red once `boxSpanOf` landed without the menu reading (Enter, Enter, `enter-ignored`), and is green with it.
@@ -77,6 +94,12 @@ TypeScript mutants were applied to the copy's file and the box test files run th
 | M6 `stashHeld` joined to the rule | killed | the rule-less held stash, the corpus's ccd column |
 | M7 no after-Enter menu reading | killed | the ask-menu and permission-menu cases |
 | M8a to M8e each `glyphLeaks` arm removed | killed | that arm's shape cases |
+| M9 no titled arm in step 3 (D-9844) | killed | the titled top over an empty box and over a draft, the stash case and its control |
+| M10 no titled arm in `stashHeld` (D-9845) | killed | a stash held above a titled top |
+
+After the final review's fix wave, the mutants on the two source lines it changed (step 3 and `stashHeld`'s row test) ran
+again on the new tip: M1, M1b, M1 with M3, and M6 are still killed, and M9 and M10 are new. The other mutants' lines did
+not change, and the test files only gained cases, so their earlier kills stand.
 
 ## Every test that reads the sender
 
@@ -95,6 +118,12 @@ Each file that reads `send.ts` as text, or reaches it through the ask-pairing st
 Every test file that imports the sender (40 files): 1282 tests green at the fix commit; the later commits change test files
 only, and those were run again. `run-binding-bind-records`, a load timeout in the prototype's run, is green alone (25).
 
+At the final head, after the final review's fix wave: every importer of the sender, the readers above but the ask-pairing
+ones, and every `single-definition` file, 114 files and 3690 tests, green in one run. The whole-tree guards
+(`deviation-refs`, `anchors`, `citations`, `dtbd`, `growth-check`, `topology-clean`, `ownership`, the rings files) are
+green; under load their only reds were timeouts, and each is green at a longer timeout or alone. `typecheck-tests` needs
+the console packages, which this work tree does not have; the PR's checks run it.
+
 The lane suites that reach the sender through the watcher without importing it are checked against the pull request's
 selected tests after the push, and named in the wave-done.
 
@@ -108,6 +137,9 @@ selected tests after the push, and named in the wave-done.
   is `i + 1`, directly under the top rule; the plan's "row `i`" was a slip).
 - **D-9843** (`menu-after-enter-no-retry`): a menu after our Enter buys no retry Enter, where main pressed a second one into
   the recorded permission menu.
+- **D-9844** (`titled-top-anchor`): step 3 accepts the box's titled top beside a plain one.
+- **D-9845** (`titled-top-stash`): `stashHeld` reads the titled top through the same predicate, so a stash held above a
+  titled box is no longer pressed over.
 
 ## What stays open
 
@@ -121,5 +153,9 @@ selected tests after the push, and named in the wave-done.
   draft there, as on main.
 - A dialog that opens between the echo read and our Enter takes that Enter; the sender reads the menu after it as the turn
   taken. A race main shares, not a departure of this wave.
+- Two readers of the box's titled border: the status line's `TITLED_RULE_RE` and the sender's `titledTop`. They differ on
+  purpose (the status line reads the count rule as a title, the sender must refuse it), but one border reader in the pane
+  module that both ask would be the consolidated shape; left for a later wave, since this one is the sender's only.
+- No capture of a titled top is committed; the cases are hand-made from the status line's recorded shape.
 - #3470's task note (`tall-draft-submit.md`), section 8, names the residual (a) and (e) pins this wave deletes; this wave does
   not edit that note, and the coordinator corrects it on the ledger PR.
