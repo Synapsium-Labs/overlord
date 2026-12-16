@@ -79,6 +79,10 @@ export interface LaunchSurface {
    *  digest: each pattern names a file a directory above the workspace can hold and the workspace cannot (ccd refuses any
    *  `.claude` entry in it but the staged skills). Empty renders no key, so a row without a list keeps its digest. */
   readonly instructionExcludes: readonly string[];
+  /** Built-in plugins kept off the start (D-9864): plugin id -> the tool server it registers. The row sets each id `false` in
+   *  `enabledPlugins` and denies each server in `deniedMcpServers`, both merged into the one `--settings`. Empty renders neither
+   *  key. */
+  readonly pluginsOff: Readonly<Record<string, string>>;
   /** sha256 of the `memory` file (`ccd/lib/overlord-constitution.md`, `ccd/lib/researcher-constitution.md`), held equal to
    *  the file by `overlord-constitution.test.ts` and `researcher-surface.test.ts`. */
   readonly constitutionSha256: string;
@@ -130,6 +134,18 @@ const ANCESTOR_INSTRUCTION_EXCLUDES = ['**/.claude*/CLAUDE.md', '**/.claude*/rul
  *  of the offered list (measured on 2.1.348: `--tools Agent,Skill` with `Skill` denied offers `Task` alone). Claude Code has
  *  no deny-by-default rule for a built-in it adds later, so a new one fails the check closed until it is named here. */
 const UNLISTED_BUILT_INS = ['EndConversation'] as const;
+/** Built-in plugins kept off a surfaced start, each id with the tool server it registers (D-9864). The Overlord's last failed
+ *  start (Claude Code 2.1.348) was offered `mcp__easel__chart` from a tool server `easel`, which the built-in plugin
+ *  `cc-plugin-easel@builtin` (it ships inside the Claude Code binary and registers for a signed-in account) adds past
+ *  `--setting-sources project` and `--strict-mcp-config`. Measured on 2.1.350 in the capture rig: `enabledPlugins` with the
+ *  plugin's id set to `false` in `--settings` removes a built-in's registration (shown on `cc-plugin-diff@builtin`). The rig
+ *  cannot make `easel` itself appear (its fixture is an API-key account), so proof on `easel` is owed to the first signed-in
+ *  start. A row renders each id as `enabledPlugins: false` and each server as a `deniedMcpServers` entry. */
+const PLUGINS_OFF: Readonly<Record<string, string>> = { 'cc-plugin-easel@builtin': 'easel' };
+/** The env switch beside `PLUGINS_OFF` (D-9864): `CLAUDE_CODE_SKIP_PLUGIN_MCP_SERVERS=1` skips plugin tool-server discovery
+ *  (measured on 2.1.350 in the capture rig, shown on a `--plugin-dir` plugin), so a plugin this table does not name yet
+ *  registers no tool server on a surfaced start either. */
+const SKIP_PLUGIN_MCP_ENV = { CLAUDE_CODE_SKIP_PLUGIN_MCP_SERVERS: '1' } as const;
 /** The Overlord's surface (spec §3.6 H1, W0-15 to W0-19, the W0 results' proposals 1, 3 and 5): its doors' tools only,
  *  every other tool denied (the cron tools included, proposal 3), one reader type on `sonnet` with one read tool (C55),
  *  the project source alone, and the staged `ccrc-overlord` skill and the constitution, linked by ccd. */
@@ -146,6 +162,7 @@ const OVERLORD_SURFACE: LaunchSurface = {
   stagedSkills: { 'ccrc-overlord': 'overlord-skill' },
   memory: 'lib/overlord-constitution.md',
   instructionExcludes: ANCESTOR_INSTRUCTION_EXCLUDES,
+  pluginsOff: PLUGINS_OFF,
   constitutionSha256: '34b3082e41c247b9cf20c95142d182a87d8cdb9f6fe9a0b0d6789d3ace04ea18',
   // The constitution before the rebrand's phase 3 said ccrc where it now says Overlord. Drop this (null) once no start report
   // can carry it: once every designated Overlord has started again on the file above since the update that shipped it.
@@ -172,6 +189,7 @@ export const RESEARCHER_SURFACE: LaunchSurface = {
   memory: 'lib/researcher-constitution.md',
   // None yet: the research body's start is measured on its own (the task note's follow-up), so its row keeps its digest.
   instructionExcludes: [],
+  pluginsOff: PLUGINS_OFF,
   constitutionSha256: '02f0207f3d201ed1675f75aea304973fd401f7f2f57ec15033f6c245a9744f13',
   constitutionPredecessorSha256: null,
 };
@@ -200,7 +218,7 @@ export const FLEET_ROLES: Readonly<Record<FleetRole, FleetRoleRow>> = {
     sessionRole: 'overlord',
     launchProfile: {
       env: { CLAUDE_CODE_FORK_SUBAGENT: '0', CLAUDE_CODE_DISABLE_AGENT_VIEW: '1', CLAUDE_CODE_SUBAGENT_MODEL: 'sonnet',
-        CLAUDE_CODE_SUBAGENT_MODEL_FORCE: '1' },
+        CLAUDE_CODE_SUBAGENT_MODEL_FORCE: '1', ...SKIP_PLUGIN_MCP_ENV },
       // `skipDangerousModePermissionPrompt`: Task 1's M3 measured no bypass dialog with it in `--settings` (proposal 5).
       // `crossSessionInbound`: the fleet pin carries it too, and the row says it itself (§3.6 H1).
       settings: SURFACED_SETTINGS,
@@ -239,7 +257,7 @@ export const FLEET_ROLES: Readonly<Record<FleetRole, FleetRoleRow>> = {
     longLived: false,
     sessionRole: 'child',
     launchProfile: { env: { CLAUDE_CODE_FORK_SUBAGENT: '0', CLAUDE_CODE_DISABLE_AGENT_VIEW: '1',
-      CLAUDE_CODE_DISABLE_OFFICIAL_MARKETPLACE_AUTOINSTALL: '1' }, settings: SURFACED_SETTINGS,
+      CLAUDE_CODE_DISABLE_OFFICIAL_MARKETPLACE_AUTOINSTALL: '1', ...SKIP_PLUGIN_MCP_ENV }, settings: SURFACED_SETTINGS,
       autoMemory: 'off', compaction: null, surface: RESEARCHER_SURFACE },
     cardRenderer: 'none',
     compactInstructions: compactText('researcher', 'the question id, every declared field and its type, and every source URL and span you have quoted'),
