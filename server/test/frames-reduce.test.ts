@@ -1230,7 +1230,8 @@ describe('the masker reads every row break as the whole-frame mask does: a crede
     it(`at ${cols} columns, kept as on main: a value closed in the context row, a field and value inside one replaced row, a field name and its value in two replaced rows`, () => {
       expect(reduceFrame(at(`opus 4 ${FIELD} "Zq9opaque"`, '" rest'), W, [], [], NONE)).toMatchObject(KEPT);
       expect(reduceFrame(at(`opus 4 ${FIELD} "Zq9opaque" rest`, 'plain row'), W, [], [], NONE)).toMatchObject(KEPT);
-      expect(reduceFrame(at(`opus 4 ${FIELD}`, 'opus 4 "Zq9opaque" rest', 'plain row'), W, [], [], NONE)).toMatchObject(KEPT);
+      // The second row opens with a quote, so the field's shape does cross the break; both rows are replaced, so it is kept.
+      expect(reduceFrame(at(`opus 4 ${FIELD}`, '"Zq9opaque" opus 4', 'plain row'), W, [], [], NONE)).toMatchObject(KEPT);
     });
   }
   // Each of these is 80 columns only: the first fills a 40-column pane, so the edge arm refuses it on main already; the

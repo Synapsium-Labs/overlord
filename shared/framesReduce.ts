@@ -760,11 +760,13 @@ function withContext(re: RegExp): RegExp {
   return re;
 }
 const straddleOf = (re: RegExp): RegExp => stickyOf(withContext(re));
+/** The masker's shapes as `straddleOf` reads them: the straddle's masked check and `maskerAcrossRows` read these. */
+const CREDENTIAL_STRADDLE: readonly RegExp[] = CREDENTIAL_RES.map(straddleOf);
 const STRADDLE_CHECKS: readonly { readonly res: readonly RegExp[]; readonly refusal: FramesRefusal }[] = [
   { res: PRIVATE_SHAPES.map(straddleOf), refusal: 'private-shape' },
   { res: [straddleOf(MODEL_WORD)], refusal: 'private-shape' },
   { res: [straddleOf(ACCOUNT_WORD)], refusal: 'private-shape' },
-  { res: CREDENTIAL_RES.map(straddleOf), refusal: 'masked' },
+  { res: CREDENTIAL_STRADDLE, refusal: 'masked' },
   { res: [straddleOf(PATH_LIKE)], refusal: 'private-shape' },
 ];
 /** Whether a check's match in a drawn chain takes characters from a replaced row and a stored row (`token`: which rows of
@@ -809,8 +811,6 @@ function straddlesTheChain(rows: readonly string[], token: readonly boolean[], r
   return false;
 }
 
-/** The masker's shapes, each as `straddleOf` reads them: sticky, its lookbehind consumed (compiled once). */
-const MASKER_ACROSS: readonly RegExp[] = CREDENTIAL_RES.map(straddleOf);
 /** Whether the masker's credential shapes match across the frame's row breaks, as the whole-frame mask reads them (review 4448,
  *  N1; desktop polish wave 267): a match whose characters come from two rows or more, at least one of them not replaced
  *  (`token`: which rows rules 3 to 7 replaced). `rows` are the rows as drawn, SGR removed.
@@ -847,7 +847,7 @@ function maskerAcrossRows(rows: readonly string[], token: readonly boolean[]): b
       for (let g = 0; g < p.length; g++) owner.push(j);
     });
     if (!CREDENTIAL_RES.some((re) => re.test(text))) continue;
-    for (const re of MASKER_ACROSS) {
+    for (const re of CREDENTIAL_STRADDLE) {
       for (let s = 0; s < text.length; s++) {
         if (owner[s] === -1) continue;
         re.lastIndex = s;
