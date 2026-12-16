@@ -5,14 +5,14 @@
 // same remote-control word, and that both refuse the same malformed rows. The jq program is cut out of `ccd/ccd` as text and
 // written to this file's temp directory, so a measured mutant is planted in the copy, never in the tracked file.
 import { describe, it, expect, beforeAll } from 'vitest';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { writeFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import path from 'node:path';
 import { launchRowOf } from '../../shared/launchRow.js';
 import { OWN_LISTS_ROLES } from '../../shared/ownListsResult.js';
 import { ccdFlagLine, renderLaunchRow } from '../../shared/ownListsLaunch.js';
 import { mkTmp } from './tmpHelpers.js';
-import { CCD } from './ccdWsHelpers.js';
+import { ccdSource } from './ccdWsHelpers.js';
 
 const US = '\u001f';
 const haveJq = spawnSync('jq', ['--version']).status === 0;
@@ -51,7 +51,7 @@ function jqRender(role: string, row: unknown): JqOut | JqRow {
 beforeAll(() => {
   dir = mkTmp('own-lists-render-parity-');
   program = path.join(dir, 'profile-row.jq');
-  writeFileSync(program, profileRowJq(readFileSync(CCD, 'utf8')));
+  writeFileSync(program, profileRowJq(ccdSource()));
 });
 
 const rowOf = (role: (typeof OWN_LISTS_ROLES)[number]): Row => launchRowOf(role);
@@ -113,7 +113,7 @@ function expectSame(role: string, row: unknown): void {
 // Not behind the jq gate: finding the literal needs no jq, so a box without it still pins the one copy.
 describe('the program literal', () => {
   it('finds the program literal exactly once in ccd/ccd', () => {
-    expect(profileRowJq(readFileSync(CCD, 'utf8')).startsWith('.[$r] as $x')).toBe(true);
+    expect(profileRowJq(ccdSource()).startsWith('.[$r] as $x')).toBe(true);
     expect(() => profileRowJq('nothing here')).toThrow(/found 0 times/);
     expect(() => profileRowJq("PROFILE_ROW_JQ='a'\nPROFILE_ROW_JQ='b'")).toThrow(/found 2 times/);
   });
