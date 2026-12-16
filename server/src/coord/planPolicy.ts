@@ -3,6 +3,7 @@
 import type { ProgramState } from '../../../shared/api.js';
 import type { CoordinatorPresence } from '../../../shared/ledgers.js';
 import { endRecorded, isEnded } from '../../../shared/programmeLifecycle.js';
+import { isTrackerTicketKey } from '../../../shared/products.js';
 import {
   CHECKPOINT_KINDS, FLEET_TICKET_PREFIX, PHASE_REF_KINDS, PLAN_BOUNDS, PLAN_END_OUTCOMES, TICKET_KINDS, TRIAGE_DECISIONS, isFleetTicketKey, isPlanKey,
   type CheckpointEvidence, type CheckpointState, type EpicState, type PlanCloseBody, type PlanEndOutcome, type PlanEpicBody, type PlanPhaseBody,
@@ -120,7 +121,7 @@ export function parsePlanPut(body: unknown, opts: PlanPutOpts = {}):
     for (const t of (e.tickets ?? []) as unknown[]) {
       if (++tickets > PLAN_BOUNDS.ticketsPerBody) return tooLarge(`more than ${PLAN_BOUNDS.ticketsPerBody} tickets`);
       if (!isObj(t)) return bad(`epic ${e.key}: a ticket is not an object`);
-      const tx = closed(t, ['key', 'kind', 'title', 'body', 'project', 'checkpoint'], 'ticket');
+      const tx = closed(t, ['key', 'kind', 'title', 'body', 'project', 'checkpoint', 'trackerKey'], 'ticket');
       if (tx) return bad(tx);
       if (!isPlanKey(t.key)) return bad(`epic ${e.key}: a ticket key is not a plan key`);
       if (ticketKeys.has(t.key)) return bad(`ticket key ${t.key} is repeated`);
@@ -130,6 +131,7 @@ export function parsePlanPut(body: unknown, opts: PlanPutOpts = {}):
       if (t.body !== undefined && typeof t.body !== 'string') return bad(`ticket ${t.key}: body is not text`);
       if (t.project !== undefined && !textOk(t.project, PLAN_BOUNDS.titleChars, true)) return bad(`ticket ${t.key}: project is not a project name`);
       if (t.checkpoint !== undefined && (typeof t.checkpoint !== 'string' || !cpKeys.has(t.checkpoint))) return bad(`ticket ${t.key}: checkpoint is not one of its epic's`);
+      if (!trackerKeyOk(t.trackerKey)) return bad(`ticket ${t.key}: ${TRACKER_KEY_DETAIL}`);
     }
   }
   return { ok: true, put: body as unknown as PlanPutBody };
@@ -226,10 +228,14 @@ export function parsePlanMet(body: unknown):
   return verbBad('evidence is not a pull request number, an item id or a path');
 }
 
+/** A ticket's tracker key in a body (programme console C7): absent, null (clear) or a tracker ticket key (`ABC-12`). */
+const trackerKeyOk = (v: unknown): boolean => v === undefined || v === null || isTrackerTicketKey(v);
+const TRACKER_KEY_DETAIL = 'trackerKey is not a tracker ticket key, such as ABC-12 (or null to clear it)';
+
 /** `plan ticket-add`: a ticket's body and the key of the epic it joins. */
 export function parsePlanTicketAdd(body: unknown): { ok: true; add: { epic: string; ticket: PlanTicketBody } } | VerbBad {
   if (!isObj(body)) return verbBad('the body is not an object');
-  const x = closed(body, ['epic', 'key', 'kind', 'title', 'body', 'project', 'checkpoint'], 'body');
+  const x = closed(body, ['epic', 'key', 'kind', 'title', 'body', 'project', 'checkpoint', 'trackerKey'], 'body');
   if (x) return verbBad(x);
   if (!isPlanKey(body.epic)) return verbBad('epic is not a plan key');
   if (!isPlanKey(body.key)) return verbBad('a ticket key is not a plan key');
@@ -240,6 +246,7 @@ export function parsePlanTicketAdd(body: unknown): { ok: true; add: { epic: stri
   if (body.body !== undefined && (typeof body.body !== 'string' || Buffer.byteLength(body.body, 'utf8') > PLAN_BOUNDS.bodyBytes)) return verbBad('body is not text within bounds');
   if (body.project !== undefined && !textOk(body.project, PLAN_BOUNDS.titleChars, true)) return verbBad('project is not a project name');
   if (body.checkpoint !== undefined && !isPlanKey(body.checkpoint)) return verbBad('checkpoint is not a plan key');
+  if (!trackerKeyOk(body.trackerKey)) return verbBad(TRACKER_KEY_DETAIL);
   const { epic, ...ticket } = body as Record<string, unknown> & { epic: string };
   return { ok: true, add: { epic, ticket: ticket as unknown as PlanTicketBody } };
 }
@@ -453,6 +460,7 @@ export function diffPlan(stored: StoredPlan, put: PlanPutBody, ctx: PlanCtx): { 
         changes.tickets.insert.push({
           program: stored.program, epicKey: e.key, checkpointKey: t.checkpoint ?? null, key: t.key, kind: t.kind, title: t.title,
           body: t.body ?? '', project: t.project ?? project, source: 'plan',
+          ...(typeof t.trackerKey === 'string' ? { trackerKey: t.trackerKey } : {}),
         });
         continue;
       }
@@ -462,6 +470,8 @@ export function diffPlan(stored: StoredPlan, put: PlanPutBody, ctx: PlanCtx): { 
       if (tw.title !== t.title) p.title = t.title;
       if (t.body !== undefined && tw.body !== t.body) p.body = t.body;
       if (t.project !== undefined && tw.project !== t.project) p.project = t.project;
+      // C7: absent keeps the stored key, null clears it
+      if (t.trackerKey !== undefined && (tw.trackerKey ?? null) !== t.trackerKey) p.trackerKey = t.trackerKey;
       if (Object.keys(p).length > 0) changes.tickets.update.push({ id: tw.id, ...p });
     }
   }

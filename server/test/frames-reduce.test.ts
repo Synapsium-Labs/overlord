@@ -12,7 +12,7 @@ import { framesScan } from '../../shared/framesScan.mjs';
 import { FRAMES_NUDGE_TEXT, FRAMES_RECIPE_VERSION, framesOurs } from '../../shared/framesCapture.js';
 import { FRAMES_PARTS, frameSize, FRAMES_VERSION_SHAPE } from '../../shared/framesResult.js';
 import {
-  FRAMES_DECORATION, FRAMES_MARK_RANGES, FRAMES_REPLACED, FRAMES_STATUS_TEXT, FRAMES_ONE_CELL_RANGES, FRAMES_WIDE_KEPT, PATH_LIKE, checkReducedFrame, credentialShaped, frameCellWidth, isRuleRow, reduceFrame,
+  FRAMES_DECORATION, FRAMES_JOIN_DECORATION, FRAMES_MARK_RANGES, FRAMES_REPLACED, FRAMES_STATUS_TEXT, FRAMES_ONE_CELL_RANGES, FRAMES_WIDE_KEPT, PATH_LIKE, checkReducedFrame, credentialShaped, frameCellWidth, isRuleRow, reduceFrame,
   reducerFingerprint, rowIsOurs, runsToTheEdge, statusRowOf, type FramesScan,
 } from '../../shared/framesReduce.js';
 
@@ -535,6 +535,18 @@ describe('the capture owner\'s condition: a row truly at the edge is at the edge
     const bordered = `ab/${'c'.repeat(16)}│`; // 20 cells, its last a border character
     expect(both(boxed(bordered, 'tail rest'))).toEqual(KEPT(boxed(bordered, 'tail rest')));
   });
+  // Wave 258: the next row's first character is read with the heavy bar stripped too, beside the decoration reading, so a
+  // straddle behind a heavy bar is seen. The control is the same frame with the light bar, which the decoration list strips.
+  const P40 = { cols: 40, rows: 8 };
+  const at40 = (...rows: string[]): string => raw(...rows, '─'.repeat(P40.cols), STATUS);
+  const on40 = (f: string): unknown[] => [reduceFrame(f, P40, [], [], NONE), checkReducedFrame(f, P40, [], NONE)];
+  const EDGE40 = `${'x'.repeat(35)} /pr`; // 39 cells: one short of the pane
+  it('the control: a straddle whose next row begins with the light bar before the wide character refuses on both hosts already (wave 258)', () => {
+    expect(on40(at40(EDGE40, `│${WIDE}ject rest`))).toEqual(REFUSED);
+  });
+  it('a straddle whose next row begins with the heavy bar before the wide character refuses on both hosts, as it does with the light bar (wave 258)', () => {
+    expect(on40(at40(EDGE40, `┃${WIDE}ject rest`))).toEqual(REFUSED);
+  });
 });
 
 describe('a path\'s tail past the first run of the next row: the token-row arm and the full-row arm, told apart (review 4179, U8 and U7; the coordinator\'s ruling for wave 197)', () => {
@@ -589,6 +601,41 @@ describe('a path\'s tail past the first run of the next row: the token-row arm a
       for (const next of [`${IDEO}ject/rest`, `  ${IDEO}ject/rest`]) expect(on(at('x'.repeat(cols), next)), JSON.stringify(next)).toEqual(REFUSED);
     });
   }
+
+  // Wave 258, pane 40 columns: the heavy bar is read off a row's edge wherever the reducer strips one for a continuation.
+  // The token row is given as the box draws it (`reduceFrame`) and as the server reads it back (the token, padded).
+  describe('the heavy bar at a row\'s edge (wave 258)', () => {
+    const P = { cols: 40, rows: 8 };
+    const at = (...rows: string[]): string => raw(...rows, '─'.repeat(P.cols), STATUS);
+    const model = FRAMES_REPLACED.model;
+    const on = (f: string, ours: readonly string[] = []): unknown[] => [reduceFrame(f, P, ours, [], NONE), checkReducedFrame(f, P, ours, NONE)];
+    it('the token-row arm\'s straddle: a token row one cell short, then a heavy bar and a wide character before a slash, refuses on both hosts', () => {
+      expect(reduceFrame(at(`Haiku 9${' '.repeat(32)}`, `┃${WIDE}ne Doe/pro rest`), P, [], [], NONE)).toEqual(REFUSED[0]);
+      expect(checkReducedFrame(at(padTo(model, 39), `┃${WIDE}ne Doe/pro rest`), P, [], NONE)).toEqual(REFUSED[1]);
+    });
+    it('the path tail after a token row: the next row\'s first run, read past a leading heavy bar, holds a slash, and refuses on both hosts', () => {
+      expect(reduceFrame(at('Haiku 9 here', '┃ /x tail'), P, [], [], NONE)).toEqual(REFUSED[0]);
+      expect(checkReducedFrame(at(padTo(model, 12), '┃ /x tail'), P, [], NONE)).toEqual(REFUSED[1]);
+    });
+    it('a token row inside a heavy card, then a path\'s tail, refuses on the server\'s check: the row ends in a token once the heavy bar is stripped', () => {
+      expect(checkReducedFrame(at(`┃ ${model}       ┃`, '/x tail'), P, [], NONE)).toEqual(REFUSED[1]);
+    });
+    // The readers that keep main's reading, pinned: a stripping that unions them would change these answers.
+    it('a full-width row ending in the heavy bar, then the rest of a path, refuses (Review Focus 5)', () => {
+      const row = `${'x'.repeat(35)} /pr┃`;
+      expect(cellsOf(row)).toBe(P.cols);
+      expect(on(at(row, 'oject rest'))).toEqual(REFUSED);
+    });
+    it('a full-width row ending in a path head, then a heavy card row of ours, refuses (Review Focus 4)', () => {
+      const row = `${'x'.repeat(36)} /pr`;
+      expect(cellsOf(row)).toBe(P.cols);
+      expect(on(at(row, '┃ ours text here ┃'), ['ours text here'])).toEqual(REFUSED);
+    });
+    it('a token row padded to the edge and ending in the heavy bar, then a slash past the first run, refuses by the shared list, not by the last-character test', () => {
+      expect(reduceFrame(at(`Haiku 9${' '.repeat(32)}┃`, 'ne Doe/pro rest'), P, [], [], NONE)).toEqual(REFUSED[0]);
+      expect(checkReducedFrame(at(`${padTo(model, 39)}┃`, 'ne Doe/pro rest'), P, [], NONE)).toEqual(REFUSED[1]);
+    });
+  });
 });
 
 describe('a variation selector or a combining mark inside a run is read through: each rule reads the text as drawn and less its marks (review 4086, F-D; the coordinator\'s item 5 for wave 197)', () => {
@@ -753,6 +800,15 @@ describe('a box string with a space, wrapped AT that space, is refused whole on 
       }
     });
   }
+  // Wave 258: a card drawn with the heavy bar. The wrap rule's stripped reading takes the bar off a row's edge too, so a
+  // box string wrapped inside such a card, or across a border-only heavy middle row, is read through.
+  it('a box string wrapped inside a card drawn with the heavy bar, or across a border-only heavy middle row, refuses on the box (wave 258)', () => {
+    const P = { cols: 40, rows: 8 };
+    const at = (...rows: string[]): string => raw(...rows, '─'.repeat(P.cols), STATUS);
+    for (const rows of [['┃ seen Ann ┃', '┃ Lee here ┃'], ['┃ seen Ann ┃', `┃${' '.repeat(10)}┃`, '┃ Lee here ┃']]) {
+      expect(reduceFrame(at(...rows), P, [], ['Ann Lee'], NONE), JSON.stringify(rows)).toEqual(REFUSED);
+    }
+  });
 });
 
 describe('a shape wrapped across rows is read joined: the wrapped-shape reading (review 4217, R2; the coordinator\'s item 1 and ruling for wave 203)', () => {
@@ -787,6 +843,47 @@ describe('a shape wrapped across rows is read joined: the wrapped-shape reading 
       both(at(...card(13, 'the model Son', 'net 4 here')), NONE, PRIVATE_SHAPE);
       both(at(...card(13, 'key sk-ant-ap', 'i03-abcdefgh').map((r) => `  ${r}`)), NONE, MASKED);
     });
+    /** Rows drawn in a card with the heavy bar whose content width is `inner`. */
+    const heavy = (inner: number, ...cs: string[]): string[] => cs.map((c) => `┃ ${c.padEnd(inner)} ┃`);
+    it(`at ${cols} columns, the heavy card arm: a key, a 32-hex id, an address, a model word and an account word wrapped inside a card drawn with the heavy bar refuse on both hosts`, () => {
+      both(at(...heavy(13, 'key sk-ant-ap', 'i03-abcdefgh')), NONE, MASKED);
+      both(at(...heavy(13, 'id 0123456789', 'abcdef0123456', '789abcdef0123')), NONE, PRIVATE_SHAPE);
+      both(at(...heavy(11, 'host 10.20.', '30.40 rest')), NONE, PRIVATE_SHAPE);
+      both(at(...heavy(13, 'the model Son', 'net 4 here')), NONE, PRIVATE_SHAPE);
+      both(at(...heavy(11, 'with Claude', 'Max tier')), NONE, PRIVATE_SHAPE);
+      both(at(...heavy(13, 'key sk-ant-ap', 'i03-abcdefgh').map((r) => `  ${r}`)), NONE, MASKED);
+      // The card end is the border alone or one space and the border: a flush heavy card, the border straight after the text.
+      both(at('┃ key sk-ant-ap┃', '┃ i03-abcdefgh ┃'), NONE, MASKED);
+      both(at('┃ host 10.20.┃', '┃ 30.40 rest┃'), NONE, PRIVATE_SHAPE);
+    });
+    it(`at ${cols} columns, the heavy card arm's conditions, each alone, pinned kept: a heavy bar or a light one inside either row's content, a first row whose lead lacks the bar, a next row with no border, a first row short of its border`, () => {
+      for (const f of [
+        at('┃ a ┃ sk-ant-ap ┃', '┃ i03-abcdefgh  ┃'),
+        at('┃ key sk-ant-ap ┃', '┃ i03-abcdefgh ┃ y┃'),
+        at('┃ a │ sk-ant-ap ┃', '┃ i03-abcdefgh  ┃'),
+        at('┃ key sk-ant-ap ┃', '┃ i03-abcdefgh │ y┃'),
+        at('key sk-ant-ap ┃', '┃ i03-abcdefgh  ┃'),
+        at('┃ key sk-ant-ap ┃', 'i03-abcdefgh rest'),
+        at('┃ key sk-ant-ap  ┃', '┃ i03-abcdefgh  ┃'),
+      ]) expect(reduceFrame(f, W, [], [], NONE), f).toEqual(KEPT(f));
+    });
+    it(`at ${cols} columns, the heavy card arm's bounds: two columns, a light inner line in the cells, a card light on the left and heavy on the right, and its mirror are kept; a next row closed with the other weight than its first row's is refused`, () => {
+      for (const f of [
+        at('┃ a ┃ sk-ant-ap ┃', '┃ b ┃ i03-abcdefgh ┃'),
+        at('┃ a │ sk-ant-ap ┃', '┃ b │ i03-abcdefgh ┃'),
+        at('│ key sk-ant-ap ┃', '│ i03-abcdefgh  ┃'),
+        at('┃ key sk-ant-ap │', '┃ i03-abcdefgh  │'),
+      ]) expect(reduceFrame(f, W, [], [], NONE), f).toEqual(KEPT(f));
+      // The arms read the first row's two borders and the next row's lead only, so a next row closed with the other weight
+      // is chained, and refused: the safe direction.
+      both(at('┃ key sk-ant-ap ┃', '┃ i03-abcdefgh  │'), NONE, MASKED);
+      both(at('│ key sk-ant-ap │', '│ i03-abcdefgh  ┃'), NONE, MASKED);
+    });
+    if (cols === 20) it('at 20 columns, a heavy card as wide as the pane is chained by the edge arm, a stated limit: the heavy card is refused, the same card drawn with the light bar is kept', () => {
+      both(at('┃ on Claude        ┃', '┃ Max tier now     ┃'), NONE, PRIVATE_SHAPE);
+      const f = at('│ on Claude        │', '│ Max tier now     │');
+      expect(reduceFrame(f, W, [], [], NONE), f).toEqual(KEPT(f));
+    });
     it(`at ${cols} columns, a chain of three rows: a token whose every two rows hold no shape refuses on both hosts`, () => {
       const filler = 'ghijklmnopqrstuvwxyz'.repeat(12).slice(0, cols - 1);
       both(at(`${'x'.repeat(cols - 2)}ey`, `J${filler}`, '.eyJabc.x rest'), NONE, MASKED);
@@ -818,11 +915,10 @@ describe('a shape wrapped across rows is read joined: the wrapped-shape reading 
       const f = at(edge('hello'), 'our plan is here');
       expect(reduceFrame(f, W, ours, [], NONE)).toEqual(KEPT(f));
     });
-    it(`at ${cols} columns, a card of several columns is not chained by the card arm: the cell under a cell is no continuation of the row, so no word is made across its columns; and the stated limits, pinned: a key wrapped inside one of its cells, or inside a card drawn with a border off the decoration list, is kept`, () => {
+    it(`at ${cols} columns, a card of several columns is not chained by the card arm: the cell under a cell is no continuation of the row, so no word is made across its columns; and the stated limit, pinned: a key wrapped inside one of its cells is kept`, () => {
       for (const f of [
         at('│ x │ the Son │', '│ net 4 │ y     │'),
         at('│ a │ sk-ant-ap │', '│ b │ i03-abcdefgh │'),
-        at('┃ key sk-ant-ap ┃', '┃ i03-abcdefgh  ┃'),
       ]) expect(reduceFrame(f, W, [], [], NONE), f).toEqual(KEPT(f));
     });
     it(`at ${cols} columns, each half of the several-columns guard alone: a border inside the first row only, or inside the next row only, is no card-arm chain (review 4358, F4); and the card end is one ASCII space, so a no-break space before the border is no chain either (a stated limit)`, () => {
@@ -974,6 +1070,9 @@ describe('the replaced row\'s straddle reads the chain as drawn: a shape over th
       const cardRow = (c: string, full: boolean): string => `│ ${full ? c.padStart(inner) : c.padEnd(inner)} │`;
       expect(reduceFrame(at(cardRow('opus 4 /home/', true), cardRow('annlee rest', false)), W, [], [], NONE)).toEqual(SHAPE);
       expect(reduceFrame(at(cardRow('opus 4 /home/ann', true), cardRow('lee rest', false)), W, [], [], NONE)).toEqual(SHAPE);
+      // The same frame drawn with the heavy bar: the chain's break is read with the heavy bar stripped too.
+      const heavyRow = (c: string, full: boolean): string => `┃ ${full ? c.padStart(inner) : c.padEnd(inner)} ┃`;
+      expect(reduceFrame(at(heavyRow('opus 4 /home/', true), heavyRow('annlee rest', false)), W, [], [], NONE)).toEqual(SHAPE);
       // Kept: the card row short of its border continues nothing.
       expect(reduceFrame(at(cardRow('opus 4 /home/', false), cardRow('annlee rest', false)), W, [], [], NONE)).toMatchObject({ kind: 'reduced', replaced: { model: 1 } });
       // Kept, a stated limit (the coordinator's ruling: F6's form (b)): a card's path over two STORED rows, neither row a
@@ -1297,6 +1396,10 @@ describe('rule 2: ours after the closed decoration list (the owner\'s four cases
   it('the decoration list is closed: borders, the glyph, the turn markers and spaces', () => {
     expect(FRAMES_DECORATION).toEqual(['│', '╭', '╮', '╰', '╯', '❯', '>', '⏺', '●', '⎿', ' ', ' ']);
   });
+  it('the join decoration is the list and the heavy bar, by value: the set the wrapped-shape reading strips at a break, never the set a row is ours by', () => {
+    expect(FRAMES_JOIN_DECORATION).toEqual([...FRAMES_DECORATION, '┃']);
+    expect(FRAMES_JOIN_DECORATION).toEqual(['│', '╭', '╮', '╰', '╯', '❯', '>', '⏺', '●', '⎿', ' ', ' ', '┃']);
+  });
 });
 
 describe('rules 3 to 6: a row replaced keeps its width and its border', () => {
@@ -1457,7 +1560,7 @@ describe('rule 10, and the receiver\'s check', () => {
     // The nine probes after the eighteen of round 2, wave 197's eleven and wave 203's fifteen, each drawn in its box: a
     // change in what the reducer does with any of them moves the version. None has an answer that depends on the engine.
     const answers = JSON.parse(reducerFingerprint()) as { kind: string; refusal?: string; text?: string; replaced?: Record<string, number> }[];
-    expect(answers).toHaveLength(61);
+    expect(answers).toHaveLength(68);
     expect(answers[18]).toMatchObject({ kind: 'reduced' });
     expect(answers[18]!.text).toContain('› stashed');
     // 27 U6 (a token row, then U+3000, then the tail), 28 U8's token-row arm, 29 its full-row arm, 30 the mark table's
@@ -1503,6 +1606,15 @@ describe('rule 10, and the receiver\'s check', () => {
     // 56 a field name across the break, its value a character past it (F4); 57 a path's head at a card row's border, its
     // tail in the next card row (the path rule's card arm, F6).
     expect(answers.slice(55, 58)).toEqual([{ kind: 'refused', refusal: 'masked' }, { kind: 'refused', refusal: 'masked' }, { kind: 'refused', refusal: 'private-shape' }]);
+    // Wave 258, one probe per changed rule, each kept by the reducer before the heavy bar was read as a join and refused
+    // now, none asking the engine: 58 the heavy card arm (a key wrapped inside a card drawn with the heavy bar, masked);
+    // 59 the chain's join readings (a model word split at the edge, the next row led by the heavy bar); 60 the straddle's
+    // join loop (a model row's path head at a heavy card's border, its tail in the next card row); 61 the wrap rule's join
+    // mode (a box string wrapped across a heavy bar); 62 the edge test's next row (a wide character behind the heavy bar);
+    // 63 the token-row test's next row (the same, after a token row); 64 `pathTail`'s join half (a path's tail behind the
+    // heavy bar). `endsInToken`'s join half answers only on the server's check, so a case holds it, not this table.
+    expect(answers.slice(58, 59)).toEqual([{ kind: 'refused', refusal: 'masked' }]);
+    for (const i of [59, 60, 61, 62, 63, 64]) expect(answers[i], String(i)).toEqual({ kind: 'refused', refusal: 'private-shape' });
   });
 });
 

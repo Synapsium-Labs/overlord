@@ -37,7 +37,7 @@ import { DocsTabContext } from './lib/useTabLink';
 import { startWitnessExchange } from './lib/witness';
 import { lazyScreen, preloadWhenIdle } from './lib/lazyScreen';
 import { navigate, useLocation } from './lib/router';
-import { callParamOf, matchRoute, placePath, programmeTabOf, sessionPath, shellViewOf, waitingPath } from './lib/routes';
+import { callParamOf, matchRoute, placePath, programmeTabOf, sessionPath, shellViewOf } from './lib/routes';
 import { useSkin } from './lib/skin';
 import { AuthResumeInDetail } from './accounts/AuthResumeBanner';
 import { ArchiveScreen } from './screens/ArchiveScreen';
@@ -66,7 +66,7 @@ import { ProjectScreen } from './ledgers/ProjectScreen';
 import { ProjectsLanding, ReplaceRoute } from './ledgers/ProjectsLandingRoute';
 import { EpicScreen } from './ledgers/EpicScreen';
 import { UpkeepScreen } from './ledgers/UpkeepScreen';
-import { ItemListColumn, ItemRouteAt, WaitingRoute } from './ledgers/WaitingRoutes';
+import { ItemListColumn, ItemRouteAt, WaitingRedirect, WaitingRoute } from './ledgers/WaitingRoutes';
 import { ShellFrame } from './skins/frame';
 import { SKIN_SETS } from './skins';
 import { useFleetStore } from './stores/fleet';
@@ -275,6 +275,9 @@ export function App(): ReactNode {
     <DocsScreen path={path} search={search} />
   ) : route === 'waiting' ? (
     <WaitingRoute />
+  ) : route === 'waiting-legacy' ? (
+    // `/waiting` replaces itself with the All programmes scope, its query kept (programme console C2, spec §5.6).
+    <WaitingRedirect />
   ) : route === 'item' ? (
     <ItemRouteAt param={at!.param} />
   ) : route === 'projects' || route === 'programmes' ? (
@@ -283,8 +286,6 @@ export function App(): ReactNode {
   ) : route === 'project' ? (
     // Keyed by the id: one project's page never shows under another's. `accepts` kept the id canonical, so `Number` is exact.
     <ProjectScreen key={at!.param} id={Number(at!.param)} />
-  ) : route === 'programmes-all-waiting' ? (
-    <ReplaceRoute to={waitingPath()} />
   ) : route === 'programmes-all-runs' ? (
     <ReplaceRoute to={placePath('runs')} />
   ) : route === 'programme' || route === 'programme-tab' ? (

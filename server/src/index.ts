@@ -28,6 +28,7 @@ import { Viewers } from './viewer.js';
 import { KeyedQueue } from './inject/queue.js';
 import { systemTimePorts } from './time/system.js';
 import { OverlordAuthorityJournal, overlordAuthorityFileAt } from './coord/overlordAuthorityJournal.js';
+import { keryxHttpReader } from './coord/keryxHttp.js';
 import { OverlordAuthorityGuard, runOverlordAuthorityBoot, type AuthorityBootPort } from './coord/overlordAuthorityGuard.js';
 import { OverlordActJournal, overlordActsFileAt } from './coord/overlordActJournal.js';
 import { readActHeadAnswer, runActHeadSignPass } from './coord/overlordActHeadLane.js';
@@ -429,6 +430,9 @@ deps.tokenDriver = tokenDriver;
 // each call, so nothing else holds a bucket. Its state lives in memory and starts each lane at a quarter on a restart.
 const linearRate = new LinearRateService(Date.now);
 deps.linearRate = linearRate;
+// The Keryx port's adapter (programme console C7, D-9817): one read-only GET of a ticket under a project's base address, no
+// credential, for the Keryx drawer.
+deps.keryx = keryxHttpReader({ fetch: (...a) => fetch(...a) });
 // The ONE background refresher (D-7668; spec §4.3), over the same rate service: it alone asks Linear for a slot's teams
 // after a routing miss, a slot at a time, on each slot's floor, never inside a request.
 const linearRefresher = new LinearRefresher({ ccrcDir: cfg.ccrcDir, rate: linearRate });

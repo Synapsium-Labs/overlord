@@ -110,21 +110,24 @@ export function useUnavailable(store: FleetStore, listed: boolean): string | nul
   return unavailable;
 }
 
-/** `/waiting`, with the side rail's filter read from and written to its URL (`?programme=`), so the way back from an item
- *  opened under the filter lands on the filtered list (plan PL9). The URL is the filter's one home: the screen keeps no copy.
+/** THE ONE WAITING ON YOU LIST'S BODY (programme console C2, spec 2026-12-15 §5.3, D29): the All programmes scope's route and a
+ *  programme's Waiting tab draw it, two filters of one list. Absent `scope`, the side rail's filter is read from and written to
+ *  the URL (`?programme=`), so the way back from an item opened under the filter lands on the filtered list (plan PL9); the URL
+ *  is the filter's one home and the screen keeps no copy. With `scope`, the list is held to that programme (`WaitingScreen`'s
+ *  `scope`), says `emptyWords` when it holds nothing, and an item opened from it goes back to the programme's page.
  *
  *  A CALL'S ADDRESS (`?call=<id>`, `callPath`) FORWARDS (programme console C3, spec 2026-12-15 §6 call 7): the calls live on their
  *  programme's Decisions tab alone, so once the list is heard the route replaces itself with `decisionsCallPath` of the call's
- *  programme (`callRedirectOf` decides); a call it cannot place is said over the list instead. */
-export function WaitingRoute({ store = useFleetStore }: { store?: FleetStore }): ReactNode {
+ *  programme (`callRedirectOf` decides); a call it cannot place is said over the list instead. A held list reads no call. */
+export function WaitingList({ store = useFleetStore, scope, emptyWords }: { store?: FleetStore; scope?: string; emptyWords?: string }): ReactNode {
   const view = store((s) => s.waiting);
   const saved = store((s) => s.waitingSaved);
   const deviceRows = store((s) => s.sessions);
   const { sessions, runs } = useHeard(store);
   const unavailable = useUnavailable(store, view !== null);
   const { search } = useLocation();
-  const programme = new URLSearchParams(search).get(PROGRAMME_FILTER_QUERY);
-  const call = callParamOf(search);
+  const programme = scope ?? new URLSearchParams(search).get(PROGRAMME_FILTER_QUERY);
+  const call = scope === undefined ? callParamOf(search) : null;
   const now = Date.now();
   // Figure 8: live as today; else a box with no coordination database says so; else the copy, marked; else the waiting line.
   const source = unavailable === null ? listSource({ view, sessions }, saved, deviceRows) : null;
@@ -140,9 +143,25 @@ export function WaitingRoute({ store = useFleetStore }: { store?: FleetStore }):
     <WaitingScreen view={listed} sessions={drawn?.sessions ?? sessions} runs={runs} now={now} unavailable={unavailable}
                    programme={programme} {...notCurrent} itemHref={itemHref}
                    {...(redirect === null || redirect.at === 'to' ? {} : { callNotice: { at: redirect.at, words: CALL_REDIRECT_WORDS[redirect.at] } })}
+                   {...(scope === undefined ? {} : { scope })} {...(emptyWords === undefined ? {} : { emptyWords })}
                    onFilter={(programme) => navigate(waitingPath(programme), { replace: true })}
-                   onOpenItem={(id, list) => navigate(itemPath(id, list))} onOpenSession={(id) => navigate(sessionPath(id))} />
+                   // An item opened from a programme's tab goes back to the programme's page, as one opened from its work map does.
+                   onOpenItem={(id, list) => navigate(itemPath(id, scope !== undefined && list.programme === scope ? { ...list, back: 'goals' } : list))}
+                   onOpenSession={(id) => navigate(sessionPath(id))} />
   );
+}
+
+/** `/programmes/all/waiting`, the All programmes scope (programme console C2): the one list, unfiltered unless its URL says. */
+export function WaitingRoute({ store = useFleetStore }: { store?: FleetStore }): ReactNode {
+  return <WaitingList store={store} />;
+}
+
+/** `/waiting`, the list's old path (programme console C2, spec §5.6): replaced with the All programmes scope's, its query kept,
+ *  through the one replacer the home uses (`useReplaceWhen`), so a push, a digest, a bookmark and chat's links keep working. */
+export function WaitingRedirect(): ReactNode {
+  const { search } = useLocation();
+  useReplaceWhen(`${waitingPath()}${search}`);
+  return <p className="shell-placeholder-copy" role="status">Loading…</p>;
 }
 
 /** `/waiting/<id>`'s arm of the ladder: the id is digits by the route's pattern, and one past the safe integers names no
@@ -430,6 +449,12 @@ export function ItemRoute({ id, store = useFleetStore }: { id: number | null; st
                 }}
                 onDismiss={async () => {
                   await api.dismissItem(item.id);
+                  await refetchWaiting(store);
+                  navigate(way.to);
+                }}
+                // "Decide this yourself" (programme console C2): the item leaves the list, so the page goes back as a dismiss does.
+                onDecideYourself={async () => {
+                  await api.decideYourself(item.id);
                   await refetchWaiting(store);
                   navigate(way.to);
                 }} />

@@ -235,7 +235,8 @@ describe('the start lane\'s pass, acting (PR 3 Task 8)', () => {
     expect(order).toEqual([`designate:${NEW_ID}`]);
     expect(desRow(g.r)).toMatchObject({ pendingId: NEW_ID, pendingKind: 'designate', pendingActor: 'ccrc server: overlord-start', pendingActorKind: 'server', pendingGeneration: GEN });
     expect(g.calls).toEqual(['ensureProject', 'create', 'writeSet', 'keepAwake-on']);
-    expect(g.delivered).toEqual([NEW_ID]);
+    // No first prompt from the start (wave 392): the generations lane's mint types it (`overlord-start-card-order.test.ts`).
+    expect(g.delivered).toEqual([]);
     expect(g.r.journal.seen.filter((m) => m.kind !== 'authority-consent').length).toBeGreaterThan(0);
   });
 

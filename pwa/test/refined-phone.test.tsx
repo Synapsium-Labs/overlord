@@ -162,7 +162,7 @@ describe("Refined's phone header (W2 Task S5)", () => {
     }));
     expect(within(h).getByRole('button', { name: 'Waiting, 2 waiting on you' })).toHaveTextContent(/2$/);
     fireEvent.click(within(h).getByRole('button', { name: 'Waiting, 2 waiting on you' }));
-    expect(location.pathname).toBe('/waiting');
+    expect(location.pathname).toBe('/programmes/all/waiting');
   });
 
   it("the subtitle is `fleetSummary`'s readout", () => {

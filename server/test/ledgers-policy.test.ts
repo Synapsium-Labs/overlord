@@ -8,7 +8,8 @@ import {
   orderItems, waitingCount, programmeWaitsOn, WAITS_ON_WORDS, isSlotSlug, isSpecPath,
   CLEARED_WINDOW_MS, SOON_LABEL_MAX, ITEM_TITLE_MAX, ITEM_TEXT_MAX, ITEM_STEPS_MAX,
   ITEM_OPTIONS_MAX, ANSWER_MAX, recommendationOf, earlierTickBlocks, doneWhenOf, DONE_WHEN_MAX_ITEMS, DONE_WHEN_ITEM_MAX,
-  actionAdmits, type ItemAction, type ItemAct, type ItemActor, type ItemState, type ItemView, type NeededBy, type WaitsOn,
+  actionAdmits, decideYourselfRefusal, type ItemAction, type ItemAct, type ItemActor, type ItemState, type ItemView, type NeededBy,
+  type WaitsOn,
 } from '../../shared/ledgers.js';
 import { OUTSTANDING_DELIVERY_STATES, TERMINAL_DELIVERY_STATES, type RunKind, type RunState } from '../../shared/api.js';
 
@@ -16,11 +17,12 @@ const ACTORS: readonly ItemActor[] = ['operator', 'coordinator', 'ccrc'];
 const ACTS = Object.keys(ITEM_TRANSITIONS) as ItemAct[];
 
 // The five rows of the spec's Figure 2 and the three of spec 2026-11-04 §10 (D-8076), spelled out independently of the table.
-const EXPECTED: Record<ItemAct, { actor: ItemActor; from: readonly ItemState[]; to: ItemState }> = {
+// Programme console C2 (spec 2026-12-15 §5.4 item 1): the operator withdraws too, from `open` only ("Decide this yourself").
+const EXPECTED: Record<ItemAct, { actor: ItemActor; from: readonly ItemState[]; to: ItemState; also?: { actor: ItemActor; from: readonly ItemState[] } }> = {
   tick: { actor: 'operator', from: ['open'], to: 'checking' },
   confirm: { actor: 'coordinator', from: ['checking'], to: 'done' },
   return: { actor: 'coordinator', from: ['checking'], to: 'open' },
-  withdraw: { actor: 'coordinator', from: ['open', 'checking'], to: 'withdrawn' },
+  withdraw: { actor: 'coordinator', from: ['open', 'checking'], to: 'withdrawn', also: { actor: 'operator', from: ['open'] } },
   dismiss: { actor: 'operator', from: ['open', 'checking'], to: 'dismissed' },
   act: { actor: 'operator', from: ['open'], to: 'done' },
   decline: { actor: 'operator', from: ['open'], to: 'dismissed' },
@@ -65,7 +67,8 @@ describe('the transition table', () => {
     for (const state of ITEM_STATES) {
       for (const act of ACTS) {
         for (const actor of ACTORS) {
-          const row = EXPECTED[act];
+          // The clause that names this actor (`also`, programme console C2), else the row's own.
+          const row = EXPECTED[act].also?.actor === actor ? { ...EXPECTED[act], ...EXPECTED[act].also! } : EXPECTED[act];
           const got = nextItemState(state, act, actor, { programmeHasOpenRun: false });
           const label = `${state} ${act} ${actor}`;
           if (!row.from.includes(state)) {
@@ -98,6 +101,13 @@ describe('the transition table', () => {
       .toEqual({ ok: false, why: 'programme-live' });
     expect(nextItemState('open', 'dismiss', 'operator', { programmeHasOpenRun: false }))
       .toEqual({ ok: true, to: 'dismissed' });
+  });
+
+  it('the operator withdraws an open item, and only an open one (programme console C2, "Decide this yourself")', () => {
+    expect(nextItemState('open', 'withdraw', 'operator', { programmeHasOpenRun: true })).toEqual({ ok: true, to: 'withdrawn' });
+    expect(nextItemState('checking', 'withdraw', 'operator', { programmeHasOpenRun: true })).toEqual({ ok: false, why: 'not-open' });
+    expect(nextItemState('checking', 'withdraw', 'coordinator', { programmeHasOpenRun: true })).toEqual({ ok: true, to: 'withdrawn' });
+    expect(nextItemState('open', 'withdraw', 'ccrc', { programmeHasOpenRun: true })).toEqual({ ok: false, why: 'wrong-actor' });
   });
 
   it('a dismiss by the wrong actor or from a closed state is refused for that reason, not programme-live', () => {
@@ -318,5 +328,29 @@ describe('actionAdmits (A-1)', () => {
       expect(actionAdmits(action, 'dismiss'), `${action.verb} dismiss`).toBe(false);
       for (const act of ['act', 'decline', 'withdraw', 'settle'] as const) expect(actionAdmits(action, act), `${action.verb} ${act}`).toBe(true);
     }
+  });
+});
+
+// Programme console C2 (spec 2026-12-15 §5.4 item 1): "Decide this yourself" is offered on every open Waiting item but an
+// O1, O2 or O4 one. One rule, which the console asks before it offers the act and the door asks before it acts.
+describe('decideYourselfRefusal, the one rule of who may be sent back to decide', () => {
+  type Facts = Parameters<typeof decideYourselfRefusal>[0];
+  const item = (over: Partial<Facts> = {}): Facts => ({ state: 'open', kind: 'decide', action: null, operatorClass: 'O3', ...over });
+
+  it('offers it on an open item of every class but O1, O2 and O4, and on one with no class read or stated', () => {
+    for (const cls of ['none', 'O3', 'O5', 'O6', 'O7', 'O8', 'unclassed', null, undefined] as const) {
+      expect(decideYourselfRefusal(item({ operatorClass: cls })), String(cls)).toBeNull();
+    }
+    for (const kind of ['decide', 'do', 'value'] as const) expect(decideYourselfRefusal(item({ kind })), kind).toBeNull();
+  });
+
+  it('refuses O1, O2 and O4, a class this build cannot read (it may be one of them), and a secret, which is O4 by its kind', () => {
+    for (const cls of ['O1', 'O2', 'O4', 'unknown'] as const) expect(decideYourselfRefusal(item({ operatorClass: cls })), cls).toBe('yours-to-decide');
+    expect(decideYourselfRefusal(item({ kind: 'secret', operatorClass: null }))).toBe('yours-to-decide');
+  });
+
+  it('refuses an item that is not open, and one carrying an action (its own controls answer it)', () => {
+    for (const state of ['checking', 'done', 'withdrawn', 'dismissed'] as const) expect(decideYourselfRefusal(item({ state })), state).toBe('not-open');
+    expect(decideYourselfRefusal(item({ action: { verb: 'temp-cleanup-stop' } }))).toBe('not-open');
   });
 });

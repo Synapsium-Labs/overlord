@@ -4,6 +4,8 @@
 // recording fake body, a fake host and wrappers over the store's three create-side writers, so it pins today's inputs and
 // outputs: the designate door's call order, each failure's answer and drain, a foreign marker's item, `prompted: false`,
 // the pending deadline, and rebind's forced stop before the pending row. It must stay green across the move unchanged.
+// Overlord wave 392 changed one output on purpose, in its own commit: the create types no first prompt (the generations lane's
+// mint types it, `overlord-start-card-order.test.ts`), so no `deliver` closes the order and Start and Rebind answer no `prompted`.
 import { describe, it, expect, afterEach, afterAll, beforeAll } from 'vitest';
 import Fastify, { type FastifyInstance } from 'fastify';
 import type { DatabaseSync } from 'node:sqlite';
@@ -46,7 +48,6 @@ const GEN = '11111111-2222-3333-4444-555555555555';
 /** A retire's actor as the door mints it: the gate's actor through the identity port. */
 const OPERATOR = attributionIdentity({ attribute: async () => ({ ok: true }), incarnation: async () => ({ kind: 'unmeasured', reason: 'absent' }) })
   .operator(gateActorOf('device-a', 'abcdef0123456789'));
-const PROMPT = 'overlord-first-prompt';
 const HEALTHY = Object.fromEntries(
   ['lane-a', 'lane-b', 'lane-c', 'lane-d', 'lane-pay'].map((id) => [id, limit()]).concat([['lane-off', limit({ disabled: true })]]));
 /** The pending deadline today: the three states a healthy first start passes through, read from the constants, never copied. */
@@ -152,17 +153,17 @@ const items = (r: Rig): { title: string; why: string }[] => r.db.prepare('SELECT
 // ── the designate door's steps ────────────────────────────────────────────────────────────────────────────────────────
 
 describe('designate: the create steps in today\'s order, with today\'s inputs', () => {
-  it('runs poolAnswer, designatePending, ensureProject, create, bindPendingGeneration, writeSet, keepAwake on, the first prompt', async () => {
+  it('runs poolAnswer, designatePending, ensureProject, create, bindPendingGeneration, writeSet, keepAwake on, and no first prompt', async () => {
     const r = await rig();
     const res = await post(r);
     expect(res.statusCode).toBe(200);
     expect(r.events).toEqual([
-      'poolAnswer', 'designatePending', 'ensureProject', 'create', 'bindPendingGeneration', 'writeSet', 'keepAwake-on', `deliver:${PROMPT}`,
+      'poolAnswer', 'designatePending', 'ensureProject', 'create', 'bindPendingGeneration', 'writeSet', 'keepAwake-on',
     ]);
     const id = res.json().sessionId as string;
     expect(id).toMatch(/^overlord-[0-9a-f]{8}$/);
     for (const op of ['poolAnswer', 'create', 'writeSet', 'keepAwake-on']) expect(r.body.idsOf(op), op).toEqual([id]);
-    expect(r.host.delivered).toEqual([`${id}:${PROMPT}`]);
+    expect(r.host.delivered).toEqual([]);
   });
 
   it('the create carries the route fields class, profile and profiledigest, and the set goes in its own write', async () => {
@@ -183,8 +184,8 @@ describe('designate: the create steps in today\'s order, with today\'s inputs', 
     const at = r.time.ports.clock.wall();
     const res = await post(r);
     const j = res.json();
-    expect(Object.keys(j).sort()).toEqual(['awake', 'deadlineAt', 'ok', 'prompted', 'sessionId', 'state', 'warnings']);
-    expect(j).toMatchObject({ ok: true, state: 'pending', awake: true, prompted: true, warnings: [] });
+    expect(Object.keys(j).sort()).toEqual(['awake', 'deadlineAt', 'ok', 'sessionId', 'state', 'warnings']);
+    expect(j).toMatchObject({ ok: true, state: 'pending', awake: true, warnings: [] });
     expect(PENDING_MS).toBeGreaterThan(0);
     expect(j.deadlineAt - at).toBe(PENDING_MS);
     expect(view(r)!.pending).toMatchObject({ sessionId: j.sessionId, kind: 'designate', generation: GEN, deadlineAt: at + PENDING_MS });
@@ -296,29 +297,31 @@ describe('designate: each failure after the row answers 502 fleetFailed, ends th
   });
 });
 
-describe('designate: a foreign marker and a first prompt that is not delivered', () => {
+describe('designate: a foreign marker, and no first prompt from the door', () => {
   it('a foreign keep-awake marker still succeeds and raises one item naming the body and the marker', async () => {
     const r = await rig();
     r.body.keepAwakeAnswer = (s) => (s === 'on' ? { ok: true, foreign: ['no-hibernate'] } : { ok: true, foreign: [] });
     const res = await post(r);
     expect(res.statusCode).toBe(200);
     const id = res.json().sessionId as string;
-    expect(res.json()).toMatchObject({ state: 'pending', awake: true, prompted: true });
+    expect(res.json()).toMatchObject({ state: 'pending', awake: true });
     const list = items(r);
     expect(list).toHaveLength(1);
     expect(list[0]!.title).toBe(`The new Overlord body ${id} carries a keep-awake marker Overlord did not write`);
     expect(list[0]!.why).toContain('(no-hibernate)');
-    expect(r.events.slice(-2)).toEqual(['keepAwake-on', `deliver:${PROMPT}`]);
+    expect(r.events.at(-1)).toBe('keepAwake-on');
     expect(r.body.idsOf('stop')).toEqual([]);
   });
 
-  it('a first prompt that does not answer sent says prompted: false and keeps the attempt pending', async () => {
+  it('the door never asks the host, whatever it would answer: no prompted in the answer, and the attempt stays pending', async () => {
     for (const answer of [{ kind: 'refused', reason: 'draft-present' }, { kind: 'unreachable', detail: 'gone' }] as DeliverResult[]) {
       const r = await rig();
       r.host.answer = answer;
       const res = await post(r);
       expect(res.statusCode).toBe(200);
-      expect(res.json()).toMatchObject({ state: 'pending', prompted: false, awake: true });
+      expect(res.json()).toMatchObject({ state: 'pending', awake: true });
+      expect(res.json()).not.toHaveProperty('prompted');
+      expect(r.events.filter((e) => e.startsWith('deliver:'))).toEqual([]);
       expect(view(r)!.pending).not.toBeNull();
       expect(r.body.idsOf('stop')).toEqual([]);
     }
@@ -334,12 +337,12 @@ describe('rebind: the forced stop comes before the pending row, then the same cr
     const res = await rebind(r, { force: true });
     expect(res.statusCode).toBe(200);
     expect(r.events).toEqual([
-      'poolAnswer', 'stop', 'rebindPending', 'ensureProject', 'create', 'bindPendingGeneration', 'writeSet', 'keepAwake-on', `deliver:${PROMPT}`,
+      'poolAnswer', 'stop', 'rebindPending', 'ensureProject', 'create', 'bindPendingGeneration', 'writeSet', 'keepAwake-on',
     ]);
     const j = res.json();
     const id = j.sessionId as string;
-    expect(Object.keys(j).sort()).toEqual(['awake', 'deadlineAt', 'forced', 'kind', 'ok', 'previous', 'prompted', 'sessionId', 'state']);
-    expect(j).toMatchObject({ ok: true, state: 'pending', kind: 'rebind', previous: r.oldId, forced: true, awake: true, prompted: true });
+    expect(Object.keys(j).sort()).toEqual(['awake', 'deadlineAt', 'forced', 'kind', 'ok', 'previous', 'sessionId', 'state']);
+    expect(j).toMatchObject({ ok: true, state: 'pending', kind: 'rebind', previous: r.oldId, forced: true, awake: true });
     expect(j.deadlineAt - at).toBe(PENDING_MS);
     expect(r.body.calls.find((c) => c.op === 'stop')!.id).toBe(r.oldId);
     expect(r.body.idsOf('create')).toEqual([id]);

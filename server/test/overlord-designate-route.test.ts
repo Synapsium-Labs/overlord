@@ -52,7 +52,6 @@ afterAll(() => removeTmpFixtures());
 
 const PAYLOAD = { model: 'opus', accountPools: { pools: ['pool-a', 'pool-b'], untagged: false } };
 const GEN = '11111111-2222-3333-4444-555555555555';
-const PROMPT = 'overlord-first-prompt';
 const HEALTHY = Object.fromEntries(
   ['lane-a', 'lane-b', 'lane-c', 'lane-d', 'lane-pay'].map((id) => [id, limit()]).concat([['lane-off', limit({ disabled: true })]]));
 
@@ -336,12 +335,13 @@ describe('every refusal reaches the wire with its status, and writes nothing', (
 // ── the create ──────────────────────────────────────────────────────────────────────────────────────────────────────
 
 describe('a create', () => {
-  it('answers pending: the row, the bound generation, the set, the markers and the first prompt, in order', async () => {
+  it('answers pending: the row, the bound generation, the set and the markers, in order, and no first prompt (wave 392)', async () => {
     const r = await rig();
     const res = await post(r);
     expect(res.statusCode).toBe(200);
     const j = res.json();
-    expect(j).toMatchObject({ ok: true, state: 'pending', awake: true, prompted: true, warnings: [] });
+    expect(j).toMatchObject({ ok: true, state: 'pending', awake: true, warnings: [] });
+    expect(j).not.toHaveProperty('prompted');
     const id: string = j.sessionId;
     expect(id).toMatch(/^overlord-[0-9a-f]{8}$/);
     expect(j.deadlineAt).toBe(r.time.ports.clock.wall() + (STATE_DEADLINE_S.clearing + STATE_DEADLINE_S.carded + STATE_DEADLINE_S.probing) * 1000);
@@ -362,7 +362,8 @@ describe('a create', () => {
     expect(row.term).toBe(0);
     // The set and the class are journalled with the designate; the go-live record is the settle step's, not the door's.
     expect(r.journal.seen.map((e) => e.kind)).toEqual(['authority-account-set', 'authority-model-class']);
-    expect(r.host.delivered).toEqual([`${id}:${PROMPT}`]);
+    // The body's first prompt is the generations lane's, at the mint of its start's generation (`overlord-start-card-order`).
+    expect(r.host.delivered).toEqual([]);
     expect(items(r)).toEqual([]);
   });
 
@@ -381,15 +382,15 @@ describe('a create', () => {
     expect(view(r)?.accountPools).toEqual({ pools: ['pool-a', 'pool-zz', 'pool-b'], untagged: false });
   });
 
-  it('a first prompt that is not delivered answers prompted: false and keeps the attempt pending', async () => {
+  it('the door never asks the host, whatever it would answer, and the attempt stays pending', async () => {
     for (const answer of [{ kind: 'refused', reason: 'draft-present' }, { kind: 'unreachable', detail: 'gone' }] as DeliverResult[]) {
       const r = await rig();
       r.host.answer = answer;
       const res = await post(r);
       expect(res.statusCode).toBe(200);
-      expect(res.json()).toMatchObject({ state: 'pending', prompted: false, awake: true });
+      expect(res.json()).toMatchObject({ state: 'pending', awake: true });
       expect(view(r)!.pending).not.toBeNull();
-      expect(r.host.delivered).toHaveLength(1);
+      expect(r.host.delivered).toEqual([]);
       expect(r.body.count('stop')).toBe(0);
     }
   });
@@ -720,7 +721,7 @@ describe('two concurrent designates', () => {
     expect([a, b].find((x) => x.statusCode === 409)!.json()).toMatchObject({ error: 'overlord-exists' });
     expect(r.body.count('create')).toBe(1);
     expect(r.body.count('keepAwake-on')).toBe(1);
-    expect(r.host.delivered).toHaveLength(1);
+    expect(r.host.delivered).toEqual([]);
   });
 });
 
@@ -800,7 +801,7 @@ describe('a foreign keep-awake marker', () => {
     r.body.keepAwakeAnswer = (s) => (s === 'on' ? { ok: true, foreign: ['no-hibernate', 'overlord-x.no-roll'] } : { ok: true, foreign: [] });
     const res = await post(r);
     expect(res.statusCode).toBe(200);
-    expect(res.json()).toMatchObject({ state: 'pending', awake: true, prompted: true });
+    expect(res.json()).toMatchObject({ state: 'pending', awake: true });
     expect(view(r)!.pending).not.toBeNull();
     const rows = items(r);
     expect(rows).toHaveLength(1);

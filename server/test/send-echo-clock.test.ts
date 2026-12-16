@@ -204,7 +204,7 @@ describe('a late echo keeps the echo proof (D-6366)', () => {
       if (args[0] === 'capture-pane') {
         if (typed && !entered && args.includes('-e')) polls++;
         const row = entered ? MSG.slice(0, 30) : typed && polls >= ECHO_TRIES ? MSG : '';
-        return { ran: true, code: 0, stdout: `❯ ${row}\n${RULE}\n`, stderr: '' };
+        return { ran: true, code: 0, stdout: `${RULE}\n❯ ${row}\n${RULE}\n`, stderr: '' };
       }
       return { ran: true, code: 0, stdout: '', stderr: '' };
     };

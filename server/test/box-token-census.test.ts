@@ -261,7 +261,10 @@ const LEDGER_OPERATOR_DOORS = ['/api/waiting', '/api/items/:id', '/api/items/:id
   // Programme console C3: the Decisions tab's read, the programme's calls and the asks measure; session only, no box token.
   '/api/programmes/:slug/decisions',
   // Programme console C4: the operator's read of a programme's mail, for its Runs & claims tab; no body.
-  '/api/programmes/:slug/mail'];
+  '/api/programmes/:slug/mail',
+
+  // Programme console C2: "Decide this yourself", the operator sends an item back to its coordinator; session only, no box token.
+  '/api/items/:id/decide-yourself'];
 
 /** The continuity routes file's session-gated doors (Overlord W1a, the timers piece, slug continuity-session-doors-list):
  *  every door `continuity/routes.ts` registers beyond its box-token lanes (`CONTINUITY_LANES`), whichever piece adds it. The
@@ -355,7 +358,9 @@ const ACT_DOORS = ['/api/acts/:id/seen'];
  *  registered twice, `GET` and `POST /api/products`, so listed once per registration), compared with the file's registrations
  *  in both directions below. None consults the box token or sits in EXEMPT. */
 const PRODUCT_DOORS = ['/api/products', '/api/products', '/api/products/:id/name', '/api/products/:id/repositories',
-  '/api/products/:id/merge', '/api/products/:id/sources', '/api/programmes/:slug/product'];
+  '/api/products/:id/merge', '/api/products/:id/sources', '/api/programmes/:slug/product',
+  // programme console C7: the Keryx drawer's read
+  '/api/products/:id/keryx/tickets/:key'];
 
 /** The operator's request doors (Overlord W2, plan `w2-operator-request-doors.md` §6, OD11), registered from `coord/requestRoutes.ts`
  *  beside the coordinator's four box-token lanes: the requests read and the five taps, behind the session gate (the taps behind the

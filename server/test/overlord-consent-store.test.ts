@@ -268,6 +268,7 @@ describe('the migrations from a database at the face-names version (review 4869 
     // 176's start scope record (M2-3), then 175's gate item link (Kit wave 16), then 174's three tables (coordinator
     // unattended work U1-5; its `stall-unattended` row is an INSERT OR IGNORE and may stay), 172's plan act record (M1-3), then
     // 171's stop latch (temp-root cleanup), then 170's stored checkpointed entry (overlord wave 358).
+    db.exec('ALTER TABLE plan_tickets DROP COLUMN trackerKey; ALTER TABLE products DROP COLUMN trackerProjectKey; ALTER TABLE products DROP COLUMN trackerBase; ALTER TABLE products DROP COLUMN trackerKind;'); // 186, programme console C7: tracker links (D-9816)
     db.exec('DROP TABLE flow_hidden_templates;'); // 185, Kit wave 18
     db.exec('ALTER TABLE programs DROP COLUMN product; DROP INDEX product_repositories_by_repository; DROP TABLE product_repositories; DROP TABLE products;'); // 184, Projects P1: products
     db.exec('DROP TABLE claude_build_own_lists;'); // 183, own lists W2

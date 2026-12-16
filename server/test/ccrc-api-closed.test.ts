@@ -46,6 +46,9 @@ describe("the operator's act and decline are not in ccrc-api's table", () => {
     for (const door of ['/api/items/:id/act', '/api/items/:id/decline']) {
       expect(paths, `${door} is a row of the client: a session could end a run`).not.toContain(door);
     }
+    // Programme console C2: "Decide this yourself" is the operator's ruling, so no session reaches it through the client either.
+    expect(paths, 'a session could send an item back in the operator\'s name').not.toContain('/api/items/:id/decide-yourself');
+    expect(client()).not.toContain('decide-yourself');
     // The coordinator's own decline of a request it owns (Overlord W2, `/api/requests/{id}/decline`) is another door: it ends no
     // run and keeps none, so its one row is taken out, by its whole path, before the text is read.
     const text = fs.readFileSync(CCRC_API, 'utf8').replaceAll('/api/requests/{id}/decline', '');

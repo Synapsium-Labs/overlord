@@ -123,6 +123,15 @@ describe('the programme route', () => {
     expect(isProgrammeSlug('a'.repeat(PROGRAM_SLUG_MAX_CHARS))).toBe(true);
   });
 
+  // Programme console C1 and C2 (spec 2026-12-15 §5.6): `all` names the All programmes scope, so the owner refuses it (C1's rule,
+  // the word as the path spells it), and `/programmes/all` is no programme's page. A slug that only contains it stays a slug.
+  it('refuses `all`: the All programmes scope is never a programme', () => {
+    expect(isProgrammeSlug('all')).toBe(false);
+    expect(programmeIsOpenable('all')).toBe(false);
+    expect(matchRoute('/programmes/all')?.route.id).not.toBe('programme');
+    for (const slug of ['all-a', 'a-all', 'ally', 'small']) expect(isProgrammeSlug(slug), slug).toBe(true);
+  });
+
   // Carry C (D-7951), review 1388 F1: a slug the owner refuses is no route, so a phone shows the fleet rather than a blank
   // pane (`shell.css` hides both the fleet column and the placeholder under `[data-view='session']` below 900).
   it('a slug the owner refuses is no route at all: matchRoute answers null, and the frame\'s view is the fleet', () => {
@@ -387,7 +396,7 @@ describe('the programme view: Goals', () => {
     render(<ProgrammeScreen slug="prog-a" store={heard({ waiting: waitingView({ items: [itemView({ id: 4, title: 'Pick the order' })] }) })} />);
     expect((await screen.findByRole('alert')).textContent).toBe('Goals could not be read.');
     toTab('Waiting on you');
-    expect(screen.getByRole('link', { name: '1 waiting on you' })).toBeTruthy();
+    expect(screen.getByText('Pick the order')).toBeTruthy();
   });
 
   it('a failed read leaves the list\'s copy on screen', async () => {
@@ -419,9 +428,10 @@ describe('the programme view: Goals', () => {
   });
 });
 
-// ONE WAITING ON YOU PAGE (desktop-polish PL11, D-7986; spec §2, D29): the programme page is the programme's Goals page. It
-// draws no list of its own; it says how many things wait on the operator as a link to the one list, filtered to the programme.
-describe('the Goals page: no list of its own, a link to the filtered list', () => {
+// ONE WAITING ON YOU LIST (desktop-polish PL11, D-7986; spec §2, D29; programme console C2, spec 2026-12-15 §5.3): the Waiting tab
+// draws the one list's body (`WaitingList`), held to this programme with its acts; never a list of its own, never another
+// programme's rows.
+describe('the Waiting tab: the one list, held to this programme', () => {
   const items = [
     itemView({ id: 1, program: 'prog-a', title: 'Pick the order', neededBy: 'blocking' }),
     itemView({ id: 2, program: 'prog-a', title: 'Switch it on' }),
@@ -429,19 +439,19 @@ describe('the Goals page: no list of its own, a link to the filtered list', () =
     itemView({ id: 4, program: 'prog-b', title: 'Another programme\'s item' }),
   ];
 
-  it('the programme page draws no list of its own and links the filtered list', () => {
+  it('draws this programme\'s rows and its cleared trail, none of another programme\'s, no rail, and opens an item back to here', () => {
     const cleared = [itemView({ id: 20, program: 'prog-a', state: 'done', title: 'Approve v6', closedAt: NOW - 60 * MIN })];
     const view = render(<ProgrammeScreen slug="prog-a" store={heard({ waiting: waitingView({ items, cleared }) })} />);
     toTab('Waiting on you');
-    const card = screen.getByRole('region', { name: 'Waiting on you' });
-    expect(within(card).queryAllByRole('listitem')).toEqual([]);
-    expect(view.container.querySelectorAll('.wl-item')).toHaveLength(0);
-    for (const t of ['Pick the order', 'Switch it on', 'Being checked', 'Another programme\'s item', 'Approve v6']) expect(screen.queryByText(t)).toBeNull();
-    expect(screen.queryByRole('region', { name: 'Recently cleared' })).toBeNull();
-    const link = within(card).getByRole('link', { name: '2 waiting on you' });
-    expect(link.getAttribute('href')).toBe('/waiting?programme=prog-a');
-    fireEvent.click(link);
-    expect(location.pathname + location.search).toBe('/waiting?programme=prog-a');
+    const panel = screen.getByRole('tabpanel');
+    for (const t of ['Pick the order', 'Switch it on', 'Being checked', 'Approve v6']) expect(within(panel).getByText(t), t).toBeTruthy();
+    expect(within(panel).queryByText('Another programme\'s item')).toBeNull();
+    // The list's own pieces that are not this programme's: the rail (its filter is fixed here) and the list's heading (the tab names it).
+    expect(within(panel).queryByRole('navigation', { name: 'Programmes' })).toBeNull();
+    expect(within(panel).queryByRole('heading', { level: 1 })).toBeNull();
+    expect(view.container.querySelector('.wl-grid')?.getAttribute('data-held')).toBe('true');
+    fireEvent.click(view.container.querySelector('.wl-item[data-item="1"]')!);
+    expect(location.pathname + location.search).toBe(itemPath(1, { at: 'waiting', programme: 'prog-a', back: 'goals' }));
   });
 
   it('counts a session\'s question of this programme beside the items: the chip\'s number', () => {
@@ -449,9 +459,10 @@ describe('the Goals page: no list of its own, a link to the filtered list', () =
     const runs = [runRow({ id: 1, program: 'prog-a', state: 'working', sessionId: 'project-a-ask', claimedBy: 'project-a-coord' })];
     const store = heard({ sessions: withRunBinding([asker], runs), runs, waiting: waitingView({ items: [items[0]!] }) });
     render(<ProgrammeScreen slug="prog-a" store={store} />);
+    expect(screen.getByRole('tab', { name: /^Waiting on you/ }).querySelector('.ph-tab-count')?.textContent).toBe('2');
     toTab('Waiting on you');
-    expect(screen.getByRole('link', { name: '2 waiting on you' })).toBeTruthy();
-    expect(screen.queryByText('Keep the old flag?')).toBeNull();
+    // The question is a row of the list, as on the All programmes scope.
+    expect(within(screen.getByRole('tabpanel')).getByText('Keep the old flag?')).toBeTruthy();
   });
 
   it('the Waiting tab\'s count is danger exactly when the waiting counter is: an open blocking item, never a soon one (review 4952 C5)', () => {
@@ -468,12 +479,11 @@ describe('the Goals page: no list of its own, a link to the filtered list', () =
     expect(tone(waitingView({ items: [items[3]!] }))).toEqual(['neutral', 'neutral']);
   });
 
-  it('draws no link while nothing waits on the operator: the waits-on sentence says why instead', () => {
-    render(<ProgrammeScreen slug="prog-a" store={heard({ waiting: waitingView({ items: [items[2]!, items[3]!] }) })} />);
+  it('with nothing of its own waiting it says what the programme waits on, and never falls back to another programme\'s rows', () => {
+    render(<ProgrammeScreen slug="prog-a" store={heard({ waiting: waitingView({ items: [items[3]!] }) })} />);
     toTab('Waiting on you');
-    // The card's own links: the portfolio bar above the header (programme console C1) links the All programmes scope.
-    expect(within(screen.getByRole('region', { name: 'Waiting on you' })).queryByRole('link', { name: /waiting on you/ })).toBeNull();
     expect(screen.getByText(`Nothing needs you. Waiting on: ${WAITS_ON_WORDS.work}`)).toBeTruthy();
+    expect(screen.queryByText('Another programme\'s item')).toBeNull();
   });
 });
 
@@ -481,7 +491,7 @@ describe('the programme view: when nothing needs the operator', () => {
   const says = (store: ReturnType<typeof mk>): string => {
     const view = render(<ProgrammeScreen slug="prog-a" store={store} />);
     toTab('Waiting on you');
-    const text = screen.getByRole('region', { name: 'Waiting on you' }).textContent ?? '';
+    const text = screen.getByRole('tabpanel').textContent ?? '';
     view.unmount();
     return text;
   };
@@ -507,12 +517,18 @@ describe('the programme view: when nothing needs the operator', () => {
     expect(says(store)).toContain('Nothing needs you. The programme has no open run.');
   });
 
-  it('an item the coordinator is checking is not the operator\'s: the sentence stands, and the page lists no item', () => {
+  // Programme console C2: the tab is the one list, which draws an item the coordinator is checking as its row ("ticked …"), as
+  // the All programmes scope does; it is not counted (the tab's count and the chip's are the open items'), and no sentence
+  // claims the list is empty while it draws a row.
+  it('an item the coordinator is checking is drawn as the list draws it, uncounted, with no "nothing needs you"', () => {
     const checking = itemView({ id: 3, program: 'prog-a', title: 'Being checked', state: 'checking', tickedAt: NOW - MIN });
     const store = heard({ waiting: waitingView({ items: [checking] }) });
+    const view = render(<ProgrammeScreen slug="prog-a" store={store} />);
+    expect(screen.getByRole('tab', { name: /^Waiting on you/ }).querySelector('.ph-tab-count')?.textContent).toBe('0');
+    view.unmount();
     const text = says(store);
-    expect(text).toContain(`Nothing needs you. Waiting on: ${WAITS_ON_WORDS.work}`);
-    expect(text).not.toContain('Being checked');
+    expect(text).toContain('Being checked');
+    expect(text).not.toContain('Nothing needs you');
   });
 
   it('says nothing of what the programme waits on while an item waits on the operator', () => {
@@ -788,7 +804,7 @@ describe('the programme page: Runs', () => {
     expect(panel().querySelector('[data-testid="programme-runs"]')).not.toBeNull();
     expect(panel().querySelector('.pg-goals')).toBeNull();
     toTab('Waiting on you');
-    expect(panel().querySelector('section[aria-label="Waiting on you"]')).not.toBeNull();
+    expect(panel().querySelector('.wl')).not.toBeNull();
     expect(panel().querySelector('[data-testid="programme-runs"]')).toBeNull();
     // Only the selected tab names its panel, and that panel is in the page: an unselected tab's id would name nothing drawn
     // (wave 1's second review, F1).

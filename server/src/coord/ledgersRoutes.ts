@@ -63,6 +63,7 @@ import { endRequestEndedMail, itemMailSubject, tickMail } from './ledgersMail.js
 import { callViewOf } from './coordCalls.js';
 import { actsInOf, callsFor, operatorActsSince } from './callsFor.js';
 import { insertSystemMailTx } from './rundefsTx.js';
+import { DECIDE_YOURSELF_BY, decideYourselfPlan } from './decideYourself.js';
 import { programmeRequestVerdict } from './requestMail.js';
 import { WITHDRAWN_DUPLICATE_WINDOW_MS, decideItemRaise, readDoneWhenLine } from './itemRaisePolicy.js';
 import type { PlanStorePort } from './planStore.js';
@@ -824,6 +825,9 @@ export interface LedgerOperatorDeps {
   /** Programme lifecycle W2: the reclaim ladder, the serialiser and one registry reading, for the start naming a session,
    *  the hand-over and the session's programme read. Absent, those answer `not-configured`. */
   lifecycle?: ProgrammeDoorPorts;
+  /** The server's build stamp, the one `/health` answers as `version`, for the operator's ruling recorded as a call ("Decide this
+   *  yourself"); absent or null where the build carries none, as the coordinator's call door has it. */
+  build?: string | null;
 }
 
 /** What the tick of a degraded renewal's item carries into the store: the registry's two readings and who ticked. */
@@ -1562,6 +1566,36 @@ export function registerLedgerOperatorRoutes(app: FastifyInstance, deps: LedgerO
     }
     deps.bus.emit('waiting');
     return reply.code(200).send({ ok: true, item: operatorView(coord, res.item, now) });
+  });
+
+  /**
+   * `POST /api/items/:id/decide-yourself` (programme console C2, spec 2026-12-15 §5.4 item 1): the operator sends an open item
+   * back to its programme's coordinator, "this was yours to decide; record the call and continue". SESSION ONLY: no box token,
+   * no body. Decided by `decideYourselfPlan` (L1: never an O1, O2 or O4 item, a secret, an item with an action, a held or closed
+   * one, an ended programme's or one with no coordinator), then ONE transaction (`moveItemWithMail`): the item's withdraw by the
+   * operator with the note, the system mail to the coordinator, and the ruling's call (`routine`, made by `operator`). A throw in
+   * either write rolls all three back. Synchronous from its first read to its write, as the tick is.
+   */
+  app.post('/api/items/:id/decide-yourself', (req, reply) => {
+    const coord = deps.coord;
+    if (!coord) return refuseRoute(reply, 'not-configured');
+    const id = itemIdOf(req);
+    if (id === null) return bad(reply, 'the item id is a positive integer');
+    const item = coord.itemById(id);
+    if (item === null) return refuseRoute(reply, 'unknown-item', { detail: `no item ${id}` });
+    const now = deps.now();
+    const plan = decideYourselfPlan(item, coord.programmeLifecycleRow(item.program), now);
+    if (!plan.ok) {
+      const why = plan.why === 'programme-ended' ? LEDGER_ROUTE_REFUSALS.programmeEnded : plan.why;
+      return refuseRoute(reply, why, { detail: plan.detail });
+    }
+    const moved = coord.moveItemWithMail(id, 'withdraw', 'operator', { note: plan.note }, now, { programmeHasOpenRun: true }, (m) => ({
+      mail: insertSystemMailTx(coord, null, { fromId: 'operator', toId: plan.coordinator, runId: null, kind: 'answer', subject: plan.mail.subject, body: plan.mail.body }),
+      callId: coord.insertCall(m.program, DECIDE_YOURSELF_BY, plan.call, deps.build ?? null, now),
+    }));
+    if (!moved.ok) return refuseRoute(reply, moved.why, { detail: `item ${id} cannot be sent back from here` });
+    deps.bus.emit('waiting');
+    return reply.code(200).send({ ok: true, item: operatorView(coord, moved.item, now), callId: moved.mail.callId });
   });
 
   /**

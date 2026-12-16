@@ -46,7 +46,7 @@ import { COMMAND_FIELD_WORDS } from '../../command/registry';
 import { AccountsStrip } from '../../fleet/AccountsStrip';
 import { badgePrint, placeBadge, useNavBadges, type NavBadges } from '../../fleet/navBadges';
 import { FaceMark } from '../../face/FaceMark';
-import { NotificationBell } from '../../fleet/NotificationBell';
+import { WaitingBell } from '../../fleet/WaitingBell';
 import { deskPlacesFor, FLEET_PLACE, MACHINERY_WORD, type Place } from '../../lib/places';
 import { MachineryMenu } from '../Machinery';
 import { PlaceDoor } from '../DoorLink';
@@ -158,7 +158,7 @@ export function TopBar(): ReactNode {
           <KeyHint keys={[COMMAND_KEY, 'K']} />
         </BareRow>
         <div className="ins-bar-doors">
-          <NotificationBell />
+          <WaitingBell />
           <DeskDoorEntry id="settings" icon="settings" current={current} badges={badges} words={false} />
         </div>
         <Button variant="primary" size="fit" className="ins-new" aria-label="New session" {...commandDoor('new-session')}>

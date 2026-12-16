@@ -144,7 +144,7 @@ const here = (page: Page): Promise<string> => page.evaluate(() => decodeURICompo
 describe.each(SKINS)('moving between items in %s', (skin) => {
   for (const width of WIDTHS) {
     it(`at ${width}: the way back is drawn, previous and next step through the combined list, no sideways scroll`, async () => {
-      const { ctx, page, errors } = await open(skin, width, '/waiting', ITEMS, false, '.wl-group');
+      const { ctx, page, errors } = await open(skin, width, '/programmes/all/waiting', ITEMS, false, '.wl-group');
       try {
         await page.click('.wl-groups .wl-item[data-item="2"]');
         await page.waitForSelector('.wi');
@@ -158,9 +158,9 @@ describe.each(SKINS)('moving between items in %s', (skin) => {
         await page.waitForFunction(() => location.pathname === '/waiting/2');
         expect(await sideways(page), 'sideways scroll').toBe(0);
         await page.click('.wi-nav .wi-back');
-        await page.waitForFunction(() => location.pathname === '/waiting'); // the list beside is a `.wl-group` too
+        await page.waitForFunction(() => location.pathname === '/programmes/all/waiting'); // the list beside is a `.wl-group` too
         await page.waitForSelector('.wl-grid');
-        expect(await here(page)).toBe('/waiting');
+        expect(await here(page)).toBe('/programmes/all/waiting');
         expect(errors).toEqual([]);
       } finally {
         await ctx.close();
@@ -170,7 +170,7 @@ describe.each(SKINS)('moving between items in %s', (skin) => {
     // ONE WAITING ON YOU PAGE (desktop-polish PL11, D-7986; spec §2, D29): the programme view drew its own share of the list until
     // PL11; a programme's list is now the one list filtered to it, and an item opened there steps along it and goes back to it.
     it(`at ${width}: opened from the list filtered to a programme, the steps stay in that programme and the way back returns to it`, async () => {
-      const { ctx, page, errors } = await open(skin, width, '/waiting?programme=prog-a', ITEMS, false, '.wl-groups .wl-item[data-item="4"]');
+      const { ctx, page, errors } = await open(skin, width, '/programmes/all/waiting?programme=prog-a', ITEMS, false, '.wl-groups .wl-item[data-item="4"]');
       try {
         await page.click('.wl-groups .wl-item[data-item="4"]');
         await page.waitForSelector('.wi');
@@ -183,7 +183,7 @@ describe.each(SKINS)('moving between items in %s', (skin) => {
         expect(await drawn(page, '.wi-nav .wi-back')).toBe(true);
         await page.click('.wi-nav .wi-back');
         await page.waitForSelector('.wl-groups');
-        expect(await here(page)).toBe('/waiting?programme=prog-a');
+        expect(await here(page)).toBe('/programmes/all/waiting?programme=prog-a');
         expect(await page.locator('.wl-groups .wl-item').count(), 'the filtered list: prog-a\'s two items').toBe(2);
         expect(errors).toEqual([]);
       } finally {

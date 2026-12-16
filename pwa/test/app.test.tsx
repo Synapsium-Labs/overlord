@@ -442,8 +442,9 @@ describe('ROUTES and the ladder, both ways', () => {
     // `overlord-v1` `/overlord` replaces to the Fleet; both draw their own route, never the placeholder.
     '/', '/fleet', '/fleet/', '/overlord', '/fleetx', `/s/${encodeURIComponent('demo-quiet-basin')}`, '/archive', '/accounts', '/mail', '/runs', '/settings',
     '/digest', '/docs', '/docs/notes/a.md', '/nope', '/docsearch', '/docs-x', '/s/', '/runsx', '/mail/x',
-    // Waiting on you (desktop-polish PL5a): the list, an item, and near misses that name no route.
-    '/waiting', '/waiting/7', '/waiting/x', '/waiting/7/y', '/waitingx',
+    // Waiting on you (desktop-polish PL5a): the list, an item, and near misses that name no route. Since programme console C2 the
+    // list is the All programmes scope, and `/waiting` its old path, which replaces itself with it.
+    '/programmes/all/waiting', '/programmes/all/waiting/', '/waiting', '/waiting/7', '/waiting/x', '/waiting/7/y', '/waitingx',
     // The programme view (desktop-polish PL5b): a programme by slug, and near misses that name no route.
     '/programmes/prog-a', '/programmes/prog-a/', '/programmes', '/programmes/Prog-A', '/programmes/Build_4', '/programmes/a/b', '/programmesx',
     // A programme's tab (programme console C3; History since C4): a tab by its path, and near misses that name no route.
@@ -570,10 +571,10 @@ describe('ROUTES and the ladder, both ways', () => {
       act(() => useFleetStore.setState({ waiting: null, fleetFrameSeen: false, sessions: [] }));
     });
 
-    it('`/waiting` renders the list in the detail pane, and the item path opens one item', () => {
+    it('`/programmes/all/waiting` renders the list in the detail pane, and the item path opens one item', () => {
       vi.stubGlobal('fetch', vi.fn(async () => { throw new TypeError('offline'); }));
       act(() => useFleetStore.setState({ fleetFrameSeen: true, sessions: [], waiting: waitingView({ items: [itemView({ id: 7, title: 'Pick the order' })] }) }));
-      navigate('/waiting');
+      navigate('/programmes/all/waiting');
       const list = render(<App />);
       const detail = document.querySelector('.shell-detail') as HTMLElement;
       expect(within(detail).getByRole('heading', { level: 1, name: 'Waiting on you' })).toBeInTheDocument();
@@ -583,7 +584,7 @@ describe('ROUTES and the ladder, both ways', () => {
       list.unmount();
     });
 
-    it('`/programmes/<slug>` renders that programme\'s Goals page in the detail pane, linking the one list filtered to it (PL11)', () => {
+    it('`/programmes/<slug>` renders that programme\'s page in the detail pane, its Waiting tab the one list held to it (PL11; C2)', () => {
       vi.stubGlobal('fetch', vi.fn(async () => { throw new TypeError('offline'); }));
       act(() => useFleetStore.setState({ fleetFrameSeen: true, sessions: [], waiting: waitingView({ items: [itemView({ id: 7, title: 'Pick the order' })] }) }));
       navigate('/programmes/prog-a');
@@ -592,10 +593,10 @@ describe('ROUTES and the ladder, both ways', () => {
       expect(within(detail).getByRole('heading', { level: 1, name: 'prog-a' })).toBeInTheDocument();
       expect(within(detail).getByRole('region', { name: 'Goals' })).toBeInTheDocument();
       expect(within(detail).queryByRole('button', { name: /Pick the order/ })).toBeNull();
-      // The link sits in the page's Waiting on you tab since desktop polish wave 234.
+      // The page's Waiting on you tab draws the one list held to the programme (programme console C2), its rows and its acts.
       fireEvent.click(within(detail).getByRole('tab', { name: /^Waiting on you/ }));
-      fireEvent.click(within(detail).getByRole('link', { name: '1 waiting on you' }));
-      expect(location.pathname + location.search).toBe('/waiting?programme=prog-a');
+      fireEvent.click(within(detail).getByRole('button', { name: /Pick the order/ }));
+      expect(location.pathname).toBe('/waiting/7');
     });
 
     // Programme console C3 (spec 2026-12-15 §6 call 7): a call's address forwards to its programme's Decisions tab, which the

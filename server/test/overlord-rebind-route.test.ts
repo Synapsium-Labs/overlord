@@ -525,7 +525,8 @@ describe('POST /api/overlord/rebind: a success', () => {
     const id: string = j.sessionId;
     expect(id).toMatch(/^overlord-[0-9a-f]{8}$/);
     expect(id).not.toBe(r.oldId);
-    expect(j).toMatchObject({ ok: true, state: 'pending', kind: 'rebind', previous: r.oldId, forced: false, awake: true, prompted: true });
+    expect(j).toMatchObject({ ok: true, state: 'pending', kind: 'rebind', previous: r.oldId, forced: false, awake: true });
+    expect(j).not.toHaveProperty('prompted');
     expect(j.deadlineAt).toBe(r.time.ports.clock.wall() + PENDING_MS);
 
     // No force: the old body is not stopped. The order is the create's.
@@ -535,7 +536,8 @@ describe('POST /api/overlord/rebind: a success', () => {
     expect(r.body.log.find((c) => c.op === 'create')!.id).toBe(id);
     expect(r.body.log.find((c) => c.op === 'writeSet')).toMatchObject({ id, extra: { poolset: 'pool-a,pool-b', acctorder: 'lane-a,lane-c,lane-b' } });
     expect(r.body.log.find((c) => c.op === 'keepAwake-on')!.id).toBe(id);
-    expect(r.host.delivered).toEqual([`${id}:${PROMPT}`]);
+    // No first prompt from the door (wave 392): the generations lane's mint of the new body's generation types it.
+    expect(r.host.delivered).toEqual([]);
 
     // The row: the live binding unchanged, a pending rebind for the new id, no term change, nothing recorded at the door.
     const row = view(r)!;
@@ -576,12 +578,13 @@ describe('POST /api/overlord/rebind: a success', () => {
     expect(r.journal.seen).toEqual([]);
   });
 
-  it('a first prompt that is not delivered answers prompted: false and keeps the attempt pending', async () => {
+  it('the door never asks the host, whatever it would answer, and the attempt stays pending', async () => {
     const r = await rig();
     r.host.answer = { kind: 'refused', reason: 'draft-present' };
     const res = await rebind(r);
     expect(res.statusCode).toBe(200);
-    expect(res.json()).toMatchObject({ state: 'pending', kind: 'rebind', prompted: false, awake: true });
+    expect(res.json()).toMatchObject({ state: 'pending', kind: 'rebind', awake: true });
+    expect(r.host.delivered).toEqual([]);
     expect(view(r)!.pending).not.toBeNull();
     expect(r.body.count('stop')).toBe(0);
   });
@@ -669,7 +672,7 @@ describe('POST /api/overlord/rebind: two racing rebinds', () => {
     expect(r.serialRuns.n).toBe(2);
     expect(r.body.count('create')).toBe(1);
     expect(r.body.count('keepAwake-on')).toBe(1);
-    expect(r.host.delivered).toHaveLength(1);
+    expect(r.host.delivered).toEqual([]);
     expect(view(r)!.pending).toMatchObject({ kind: 'rebind' });
   });
 

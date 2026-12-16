@@ -68,7 +68,7 @@ import type { RenewalMode, RenewalModeView } from '../../../shared/continuity';
 import type { TestboxAdminFields, TestboxAdminSub } from '../../../shared/testbox-admin';
 import type { ProjectAddAnswer, ProjectAddBody } from '../../../shared/projectAdd';
 import type { LinkingWriteBody, ProjectLinkingWire } from '../../../shared/linking';
-import type { ProductAnswer, ProductMergeBody, ProductSourcesBody, ProductsAnswer, ProgrammeProductAnswer } from '../../../shared/products';
+import type { KeryxTicketAnswer, ProductAnswer, ProductMergeBody, ProductSourcesBody, ProductsAnswer, ProgrammeProductAnswer } from '../../../shared/products';
 import type { DesignateBody, DesignationView, OverlordModelClass, RebindSaw } from '../../../shared/overlord-designation';
 import type { ConsentAnswer, ConsentDoorBody, StartNowConsent } from '../../../shared/overlord-consent';
 import type { PoolSet } from '../../../shared/poolset';
@@ -768,6 +768,9 @@ export function createApi(fetchImpl: typeof fetch = (...args) => fetch(...args))
       postJson<ProductAnswer>(`/api/products/${id}/repositories`, { repository, member }),
     mergeProduct: (id: number, body: ProductMergeBody) => postJson<ProductAnswer>(`/api/products/${id}/merge`, body),
     setProductSources: (id: number, body: ProductSourcesBody) => postJson<ProductAnswer>(`/api/products/${id}/sources`, body),
+    /** Programme console C7: one Keryx ticket of a project, for the Keryx drawer; the answer always carries the link out it can. */
+    keryxTicket: (product: number, key: string) =>
+      getJson<KeryxTicketAnswer>(`/api/products/${product}/keryx/tickets/${encodeURIComponent(key)}`),
     assignProgrammeProduct: (slug: string, product: number) =>
       postJson<ProgrammeProductAnswer>(`/api/programmes/${encodeURIComponent(slug)}/product`, { product }),
     /** The hierarchy settings (D-8184): `GET /api/hierarchy`, `POST /api/projects/:project/hierarchy` (the stored settings), and
@@ -1537,6 +1540,9 @@ export function createApi(fetchImpl: typeof fetch = (...args) => fetch(...args))
         `/api/programmes/${encodeURIComponent(slug)}/coordinator`, body),
     /** `POST /api/items/:id/dismiss` (PL4): refused `programme-live` while the programme has an open run. */
     dismissItem: (id: number) => postJson<{ readonly ok: true; readonly item: ItemView }>(`/api/items/${id}/dismiss`),
+    /** `POST /api/items/:id/decide-yourself` (programme console C2): sends an open item back to its coordinator to decide. No body;
+     *  refused `operator-only` for an O1, O2 or O4 item, as `decideYourselfRefusal` says. */
+    decideYourself: (id: number) => postJson<{ readonly ok: true; readonly item: ItemView; readonly callId: number }>(`/api/items/${id}/decide-yourself`),
     /** `POST /api/answer-marks` (Overlord W1, §9.2.1): one of the operator's two marks on a row, ticked or not; it answers the
      *  mark's new value. `not-markable` (the row left the list) rejects with an `ApiError` like every non-2xx. Session-gated when
      *  armed; it works dark too. */

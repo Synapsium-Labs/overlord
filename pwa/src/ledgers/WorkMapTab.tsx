@@ -19,7 +19,7 @@
 // node under it (`blockingItemsOf`). Every decision is `liveChipWords.ts`'.
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { Button, TEXT_LINK, TextInput, TextLink, cn, useNow } from '@overlord/ui';
-import type { WorkItemView, WorkMapView } from '../../../shared/plan';
+import type { PlanView, WorkItemView, WorkMapView } from '../../../shared/plan';
 import { inAppClick } from '../fleet/settingsText';
 import {
   CHECKPOINT_KIND_WORD, LAST_RUN_FAILED, NOTES, NOT_IN_PHASE_WORD, OPEN_EPIC, OPEN_IN_LINEAR, beforePlanLine, carriedTargetsOf,
@@ -40,9 +40,11 @@ import { doneWhenSourceOf, heldViewOf, type DoneWhenSource, type WorkMapRead } f
 import { GHOST_ANCHOR } from '../lib/ghostAnchor';
 import { openExternal } from '../lib/markdown';
 import type { BriefTarget } from './BriefDrawer';
+import { KeryxDrawer, type KeryxTarget } from './KeryxDrawer';
+import { ticketNameLabel, ticketTargetOf } from './ticketTargetWords';
 import type { DrawerTicket } from './RunDrawer';
 import {
-  blockingBadgeWords, blockingItemsOf, chipLabel, chipParts, ticketNameLabel, ticketTargetOf, WORKER_STATE_TONE, type LiveChip,
+  blockingBadgeWords, blockingItemsOf, chipLabel, chipParts, WORKER_STATE_TONE, type LiveChip,
 } from './liveChipWords';
 import './programmeWork.css';
 
@@ -101,6 +103,9 @@ interface Ctx {
   readonly chips: ReadonlyMap<number, LiveChip>;
   readonly onOpenRun: WorkMapTabProps['onOpenRun'];
   readonly onOpenBrief: WorkMapTabProps['onOpenBrief'];
+  /** C7: the programme's project's tracker (the plan read's), and the Keryx drawer's opener, which this tab hosts. */
+  readonly tracker: PlanView['tracker'] | null;
+  readonly onOpenKeryx: (t: KeryxTarget) => void;
 }
 
 const NO_CHIPS: ReadonlyMap<number, LiveChip> = new Map();
@@ -129,16 +134,19 @@ function TicketName({ t, ctx }: { t: TreeTicket; ctx: Ctx }): ReactNode {
   const title = it.title ?? untitledWords(it);
   if (ctx.onOpenBrief === undefined) return <span className="wk-ticket-title">{title}</span>;
   const open = ctx.onOpenBrief;
-  const target = ticketTargetOf(t.ticket);
-  if (target.kind === 'linear') {
+  // C7 (D-9818): the one reader, with the programme's project's tracker.
+  const target = ticketTargetOf(t.ticket, ctx.tracker);
+  if (target.kind === 'linear' || target.kind === 'jira') {
     const url = target.url;
     return <TextLink href={url} onClick={(e) => openExternal(e, url)} className="wk-ticket-link" aria-label={ticketNameLabel(it.key, target)}>{title}</TextLink>;
   }
   return (
     <button type="button" className={cn(TEXT_LINK, 'wk-ticket-name')} aria-label={ticketNameLabel(it.key, target)}
-      onClick={() => open({
-        key: it.key, title, epic: it.epic?.title ?? null, checkpoint: t.ticket?.checkpoint ?? null, runId: it.runId, note: target.note,
-      })}>{title}</button>
+      onClick={() => (target.kind === 'keryx'
+        ? ctx.onOpenKeryx({ product: target.product, key: target.key, title, href: target.href })
+        : open({
+          key: it.key, title, epic: it.epic?.title ?? null, checkpoint: t.ticket?.checkpoint ?? null, runId: it.runId, note: target.note,
+        }))}>{title}</button>
   );
 }
 
@@ -501,6 +509,7 @@ function Body({ slug, view, plan, readAt, runs, runHref, itemHref, epicHref, chi
   const now = useNow(30_000);
   const [filter, setFilter] = useState<TreeFilter>(NO_FILTER);
   const tree = useMemo(() => workTreeOf(view, plan, runs), [view, plan, runs]);
+  const [keryx, setKeryx] = useState<KeryxTarget | null>(null);
   const initial = useMemo(() => initialOpen(tree), [tree]);
   const running = useMemo(() => firstStarted(tree), [tree]);
   const shown = useMemo(() => filterTree(tree, filter), [tree, filter]);
@@ -512,7 +521,7 @@ function Body({ slug, view, plan, readAt, runs, runHref, itemHref, epicHref, chi
     toggle: (k) => toggle(k, isOpenRow(k, initial, stored)),
     runHref, itemHref, epicHref,
     carriedTo: (k) => carried.get(k) ?? [],
-    chips: chips ?? NO_CHIPS, onOpenRun, onOpenBrief,
+    chips: chips ?? NO_CHIPS, onOpenRun, onOpenBrief, tracker: plan?.tracker ?? null, onOpenKeryx: setKeryx,
   };
   // The first started ticket is scrolled into view once on arrival (per programme), never again on a re-read.
   const scrolled = useRef<string | null>(null);
@@ -555,6 +564,7 @@ function Body({ slug, view, plan, readAt, runs, runHref, itemHref, epicHref, chi
       )}
       {view.beforePlan !== null && <p className="wk-before">{beforePlanLine(view.beforePlan.runs)}</p>}
       <Initiatives view={view} />
+      <KeryxDrawer target={keryx} onClose={() => setKeryx(null)} />
     </>
   );
 }

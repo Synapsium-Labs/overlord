@@ -707,9 +707,10 @@ describe('the session role is enumerated and narrowed once in shared/api.ts, and
     expect(api).not.toMatch(/SESSION_ROLES[^=]*=\s*\[/);
   });
 
-  it("the wire field is computed in server/src/fleet.ts only, through sessionRoleOf of the registry's child", () => {
+  // Overlord wave 392 (D-9847): the row's place in the designation is the second fact the wire field reads.
+  it("the wire field is computed in server/src/fleet.ts only, through sessionRoleOf of the registry's child and the row's place in the designation", () => {
     expect(holders(/\brole:\s*sessionRoleOf\(/)).toEqual(['server/src/fleet.ts']);
-    expect(stallCode(path.join(ccrcRoot, 'server/src/fleet.ts'))).toMatch(/\brole:\s*sessionRoleOf\(r\.child\)/);
+    expect(stallCode(path.join(ccrcRoot, 'server/src/fleet.ts'))).toMatch(/\brole:\s*sessionRoleOf\(r\.child,\s*designationOf\(r\.id\)\)/);
   });
 });
 

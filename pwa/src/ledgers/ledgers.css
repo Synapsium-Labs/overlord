@@ -65,6 +65,8 @@
 /* Rail and list. */
 .wl-grid { display: grid; grid-template-columns: 15rem minmax(0, 1fr); gap: var(--sp-3); align-items: start; }
 @media (max-width: 760px) { .wl-grid { grid-template-columns: minmax(0, 1fr); } }
+/* A list held to one programme (its Waiting tab, programme console C2) draws no rail, so its groups take the whole width. */
+.wl-grid[data-held] { grid-template-columns: minmax(0, 1fr); }
 .wl-rail { display: flex; flex-direction: column; gap: var(--sp-1); min-width: 0; }
 .wl-rail-btn {
   display: flex; align-items: center; gap: var(--sp-2); min-height: var(--row-h); padding: var(--sp-1) var(--sp-2);
@@ -747,3 +749,9 @@
 .ph-picker-rows .ph-picker-waiting { font-family: var(--family-mono); color: var(--status-attention-text); }
 .ph-picker-rows .ph-picker-stalled { color: var(--status-dead-text); }
 .ph-picker-ended summary { cursor: pointer; min-height: var(--tap-min); padding: var(--sp-1) 0; color: var(--ink-secondary); }
+
+/* The Keryx drawer (programme console C7): a Keryx ticket drawn inside Overlord. Keryx's text is plain text, its line breaks
+   kept and a long word wrapped, never clipped. */
+.keryx-drawer { display: grid; gap: var(--sp-2); min-width: 0; }
+.keryx-drawer .keryx-title { margin: 0; font-weight: var(--weight-medium); overflow-wrap: anywhere; }
+.keryx-drawer .keryx-text { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
