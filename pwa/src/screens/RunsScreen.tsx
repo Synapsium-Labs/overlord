@@ -33,7 +33,7 @@ import { CoordBanner } from '../fleet/CoordBanner';
 import { StartProgramSheet } from '../fleet/StartProgramSheet';
 import { inAppClick } from '../fleet/settingsText';
 import { navigate, useLocation } from '../lib/router';
-import { runParam, runPath, runQueryOf, runsAdvancedPath, type RunsFilter } from '../lib/routes';
+import { placePath, runParam, runPath, runQueryOf, runsAdvancedPath, runsShowsStalled, type RunsFilter } from '../lib/routes';
 import { peek, put, runsBoardKey } from '../lib/screenCache';
 import { backToFleet } from '../command/door';
 import { Button, EmptyState, PageScaffold, cn, useNow } from '@overlord/ui';
@@ -55,6 +55,13 @@ import { useMeasuredColumn } from './runColumn';
 import { RUN_FIND_ID, RunFindBox, RunFindResults } from './RunFind';
 import { finishedProgrammes, localMidnight, openCards, quietSplit, sortCards, usePrograms, type ProgrammesReader } from './usePrograms';
 
+
+/** The Stalled filter's line (programme console C1). */
+export const STALLED_ONLY_WORDS = {
+  some: 'Showing the stalled runs only.',
+  none: 'No run is stalled.',
+  all: 'Show every run',
+} as const;
 
 /** The board's scroll place: the nearest scrolling ancestor of the search box (the desktop pane), else the document. */
 function readBoardScroll(): { scroller: HTMLElement | null; top: number } {
@@ -284,6 +291,9 @@ function RunsBoard({
   // and `?run=` never meets `?q=` (A50); no arrival has to find a row folded under a Stuck head.
   const search = useLocation().search;
   const runId = runParam(search);
+  // The Stalled filter (programme console C1; design 2026-12-15 §6 call 12): `?show=stalled`, where the portfolio bar's
+  // "stalled" link lands, draws the Stuck band alone, with the way back to every run.
+  const stalledOnly = runsShowsStalled(search);
   useEffect(() => {
     if (runId !== null) navigate(runPath(runId), { replace: true });
   }, [runId]);
@@ -456,15 +466,22 @@ function RunsBoard({
       {!finding && !noSignalYet && <StuckBand runs={active} nowMs={now} openId={openId} onAbandon={setAbandonTarget}
         presence={(r) => coordinatorPresence(r.claimedBy, coordinatorOf(r, sessionById), fleetHeard)} onGroupDone={() => { void loadCold(); }} />}
 
+      {stalledOnly && (
+        <p className="runs-info" data-info="stalled-only">
+          {active.some(isStuckRun) ? STALLED_ONLY_WORDS.some : STALLED_ONLY_WORDS.none}{' '}
+          <a className={cn(GHOST_ANCHOR)} href={placePath('runs')} onClick={inAppClick(placePath('runs'))}>{STALLED_ONLY_WORDS.all}</a>
+        </p>
+      )}
+
       {/* Closed today (§8.2 item 5): below the Stuck band, above everything healthy, so no healthy work sits above the band
           (check 12). The counts come from the programmes read, which asks from the operator's local midnight. */}
-      {!finding && !noSignalYet && programmes.answer !== null && <ClosedToday counts={programmes.answer.closedToday} midnight={localMidnight(now)} />}
+      {!stalledOnly && !finding && !noSignalYet && programmes.answer !== null && <ClosedToday counts={programmes.answer.closedToday} midnight={localMidnight(now)} />}
 
       {/* Waiting on its coordinator (§8.2 item 6): one folded row below Stuck; a stuck run is in the Stuck band alone (R2). */}
-      {!finding && !noSignalYet && <WaitingBand runs={active} nowMs={now} openId={openId}
+      {!stalledOnly && !finding && !noSignalYet && <WaitingBand runs={active} nowMs={now} openId={openId}
         coordinatorOpenable={(r) => coordinatorOf(r, sessionById) !== null} />}
 
-      {finding ? <RunFindResults q={findText} store={store} openId={openId} /> : (<>
+      {stalledOnly ? null : finding ? <RunFindResults q={findText} store={store} openId={openId} /> : (<>
       {!noSignalYet && <RunInfoLines runs={active} />}
       {noSignalYet ? (
         // Review finding 19: neither source has answered yet, so this is not

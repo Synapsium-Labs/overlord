@@ -469,7 +469,8 @@ describe('the Goals page: no list of its own, a link to the filtered list', () =
   it('draws no link while nothing waits on the operator: the waits-on sentence says why instead', () => {
     render(<ProgrammeScreen slug="prog-a" store={heard({ waiting: waitingView({ items: [items[2]!, items[3]!] }) })} />);
     toTab('Waiting on you');
-    expect(screen.queryByRole('link', { name: /waiting on you/ })).toBeNull();
+    // The card's own links: the portfolio bar above the header (programme console C1) links the All programmes scope.
+    expect(within(screen.getByRole('region', { name: 'Waiting on you' })).queryByRole('link', { name: /waiting on you/ })).toBeNull();
     expect(screen.getByText(`Nothing needs you. Waiting on: ${WAITS_ON_WORDS.work}`)).toBeTruthy();
   });
 });

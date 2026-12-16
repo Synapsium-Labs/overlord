@@ -1,5 +1,5 @@
 // The console's root and the Overlord's route (Overlord W1 home, Task 2; plan question 1): `/` replaces itself with the place
-// `homePlace` answers once it is decided, and leaves no `/` in history; `/overlord` without `overlord-v1` replaces to `/fleet`.
+// `homePlace` answers once it is decided (Projects with no Overlord to open on, programme console C1), and leaves no `/` in history; `/overlord` without `overlord-v1` replaces to `/fleet`.
 import type { ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, render, screen } from '@testing-library/react';
@@ -68,19 +68,19 @@ describe('the route table (Overlord W1 home, Task 2)', () => {
 });
 
 describe('HomeRoute, `/`', () => {
-  it('with no word, replaces to /fleet and leaves no / entry in history', async () => {
+  it('with no word, replaces to /projects and leaves no / entry in history', async () => {
     const before = history.length;
     setReads({ caps: caps(['continuity-v1']) });
     render(<HomeRoute />);
     await flush();
-    expect(location.pathname).toBe('/fleet');
+    expect(location.pathname).toBe('/projects');
     expect(history.length).toBe(before);
   });
-  it('with the word and no designation, replaces to /fleet', async () => {
+  it('with the word and no designation, replaces to /projects', async () => {
     setReads({ caps: WORD, designation: { state: 'answered', value: null, at: AT } });
     render(<HomeRoute />);
     await flush();
-    expect(location.pathname).toBe('/fleet');
+    expect(location.pathname).toBe('/projects');
   });
   it('with the word and a bound Overlord, replaces to /overlord', async () => {
     const before = history.length;
@@ -91,12 +91,12 @@ describe('HomeRoute, `/`', () => {
     expect(history.length).toBe(before);
   });
   // Auto-start PR 4, Task 7 (review 5093 F5): the start consent on or unconfirmed (D-9425), nothing bound, is an Overlord home.
-  it('with the word, nothing designated and the start consent on or unconfirmed, replaces to /overlord; off, to /fleet', async () => {
+  it('with the word, nothing designated and the start consent on or unconfirmed, replaces to /overlord; off, to /projects', async () => {
     const values = { model: 'opus', accountPools: { pools: ['pool-a'], untagged: false }, lanes: [] } as const;
     const reads = [
       [{ word: 'unconfirmed', why: 'never' }, '/overlord'],
       [{ word: 'on', values, tryAgainPending: false }, '/overlord'],
-      [{ word: 'off', values }, '/fleet'],
+      [{ word: 'off', values }, '/projects'],
     ] as const;
     try {
       for (const [read, path] of reads) {
@@ -113,11 +113,11 @@ describe('HomeRoute, `/`', () => {
       useOverlordStore.setState({ consent: undefined });
     }
   });
-  it('with the rung off, replaces to /fleet', async () => {
+  it('with the rung off, replaces to /projects', async () => {
     setReads({ caps: WORD, designation: { state: 'answered', value: ROW, at: AT }, ladder: ladder('off') });
     render(<HomeRoute />);
     await flush();
-    expect(location.pathname).toBe('/fleet');
+    expect(location.pathname).toBe('/projects');
   });
   // Review 3319 F3: each wait is checked AFTER the deferred replace has had its chance to run (`flush`), so a missing wait
   // fails here rather than passing before the microtask; and the eventual answer's destination and history are pinned.
@@ -139,7 +139,7 @@ describe('HomeRoute, `/`', () => {
     expect(location.pathname).toBe('/overlord');
     expect(history.length, 'replaced, so no / entry').toBe(before);
   });
-  it('with the word, waits for the designation: a loading designation never lands on /fleet early', async () => {
+  it('with the word, waits for the designation: a loading designation never lands on /projects early', async () => {
     const before = history.length;
     setReads({ caps: WORD });
     render(<HomeRoute />);
@@ -150,7 +150,7 @@ describe('HomeRoute, `/`', () => {
     expect(location.pathname).toBe('/overlord');
     expect(history.length).toBe(before);
   });
-  it('a designated Overlord waits for its ladder: an unread ladder never lands on /overlord early, and the rung off lands on /fleet', async () => {
+  it('a designated Overlord waits for its ladder: an unread ladder never lands on /overlord early, and the rung off lands on /projects', async () => {
     const before = history.length;
     setReads({ caps: WORD, designation: { state: 'answered', value: ROW, at: AT } });
     render(<HomeRoute />);
@@ -158,20 +158,20 @@ describe('HomeRoute, `/`', () => {
     expect(location.pathname).toBe('/');
     act(() => { useOverlordStore.setState({ ladder: ladder('off') }); });
     await flush();
-    expect(location.pathname).toBe('/fleet');
+    expect(location.pathname).toBe('/projects');
     expect(history.length).toBe(before);
   });
-  it('after a 503 on the caps read, lands on /fleet', async () => {
+  it('after a 503 on the caps read, lands on /projects', async () => {
     setReads({ caps: { state: 'unmeasured', error: 'HTTP 503' } });
     render(<HomeRoute />);
     await flush();
-    expect(location.pathname).toBe('/fleet');
+    expect(location.pathname).toBe('/projects');
   });
-  it('a designation read that failed lands on /fleet; an unread rung keeps the place', async () => {
+  it('a designation read that failed lands on /projects; an unread rung keeps the place', async () => {
     setReads({ caps: WORD, designation: { state: 'unmeasured', error: 'timeout' } });
     render(<HomeRoute />);
     await flush();
-    expect(location.pathname).toBe('/fleet');
+    expect(location.pathname).toBe('/projects');
     cleanup();
     history.pushState(null, '', '/');
     setReads({ caps: WORD, designation: { state: 'answered', value: ROW, at: AT }, ladder: { state: 'unmeasured', error: 'HTTP 503' } });
@@ -192,8 +192,8 @@ describe('the replace reaches a shell that subscribes in its own effect', () => 
     setReads({ caps: caps([]) });
     render(<Shell />);
     await flush();
-    expect(location.pathname).toBe('/fleet');
-    expect(screen.getByTestId('at').textContent).toBe('/fleet');
+    expect(location.pathname).toBe('/projects');
+    expect(screen.getByTestId('at').textContent).toBe('/projects');
   });
 
   // Review 3319 F1: `navigate` runs its history call inside a view transition where the platform has one, a frame later. The
@@ -235,9 +235,9 @@ describe('the replace reaches a shell that subscribes in its own effect', () => 
       await flush();
       expect(location.pathname).toBe('/');
       act(() => { held.shift()!(); });
-      expect(location.pathname).toBe('/fleet');
+      expect(location.pathname).toBe('/projects');
       expect(history.length).toBe(before);
-      expect(screen.getByTestId('at').textContent).toBe('/fleet');
+      expect(screen.getByTestId('at').textContent).toBe('/projects');
     });
   });
 });

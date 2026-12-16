@@ -17,17 +17,18 @@ import { FaceMark } from '../../face/FaceMark';
 import { AccountsStrip } from '../../fleet/AccountsStrip';
 import { badgePrint, placeBadge, useNavBadges } from '../../fleet/navBadges';
 import { NotificationBell } from '../../fleet/NotificationBell';
-import { deskPlacesFor, FLEET_PLACE, refinedDeskPlaces, type Place } from '../../lib/places';
+import { deskPlacesFor, FLEET_PLACE, PROJECTS_PLACE, refinedDeskPlaces, type Place } from '../../lib/places';
 import { PlaceDoor } from '../DoorLink';
 import { useLocation } from '../../lib/router';
 import { matchRoute, ROUTES, topRouteOf } from '../../lib/routes';
 import { useMediaQuery } from '../../lib/useMediaQuery';
-import { useConsentHome, useDesignationState, useHome, useOverlordShown } from '../../stores/overlord';
+import { useConsentHome, useDesignationState, useOverlordShown } from '../../stores/overlord';
 
-/** Below this width the bar is crowded once the Overlord's and the Fleet's tabs are drawn (Overlord W1 home, measured in
+/** Below this width the bar is crowded once it draws more than five tabs (Overlord W1 home, measured in
  *  refined-bar.browser.test.ts: at 900 the line ran 105 px past its frame and at 1100 1 px, New session cut). A crowded bar names each tab
  *  by its place's short word where it has one ("Waiting", the phone bar's word) and draws New session as its "+" alone,
- *  named "New session", as Instrument's is (slug `refined-crowded-bar-sheds-words`). Five tabs are never crowded. Flows, a desk
+ *  named "New session", as Instrument's is (slug `refined-crowded-bar-sheds-words`). Five tabs are never crowded; with Projects
+ *  first (programme console C1) the default bar draws six below 1200, so it is crowded there too. Flows, a desk
  *  place (flows design 2026-11-19 §9), is left off this bar below 1200 px with or without the Overlord's tabs
  *  (`refinedDeskPlaces`, D-9209), so the default bar keeps its five there and Flows is reached through the palette. */
 export const REF_ROOMY_QUERY = '(min-width: 1200px)';
@@ -60,10 +61,12 @@ export function AppBar(): ReactNode {
   // A session sits under the Fleet (`topRouteOf`, the route table's rule, which Instrument's doors read too), so the Fleet
   // tab, where it is drawn, is current on `/fleet` and on a session (plan question 14, review 3319 A5). Every other tab is
   // current on its own route, as before.
-  const here = topRouteOf(path)?.id === FLEET_PLACE ? FLEET_PLACE : (matchRoute(path)?.route.id ?? null);
+  // A project's page and a programme's pages sit under Projects (programme console C1), so its tab is current there too.
+  const top = topRouteOf(path)?.id ?? null;
+  const here = top === FLEET_PLACE || top === PROJECTS_PLACE ? top : (matchRoute(path)?.route.id ?? null);
   const badges = useNavBadges();
   const roomy = useMediaQuery(REF_ROOMY_QUERY);
-  const places = refinedDeskPlaces(deskPlacesFor(useOverlordShown(), useDesignationState(), useHome(), useConsentHome()), roomy);
+  const places = refinedDeskPlaces(deskPlacesFor(useOverlordShown(), useDesignationState(), useConsentHome()), roomy);
   const crowded = places.length > ROOMY_TABS && !roomy;
   return (
     <>

@@ -237,8 +237,9 @@ describe('a Docs tab draws the reader alone', () => {
         // A plain click moves this tab: the shell is the console now, and nothing was opened.
         await act(async () => { fireEvent.click(back); await new Promise((r) => setTimeout(r, 30)); });
         expect(open).not.toHaveBeenCalled();
-        // The console's root redirects in place to the fleet, so no entry of its own stands between the document and here.
-        expect(location.pathname).toBe('/fleet');
+        // The console's root redirects in place to the home (Projects since programme console C1), so no entry of its own
+        // stands between the document and here.
+        expect(location.pathname).toBe('/projects');
         expect(shell()).not.toHaveAttribute('data-tab');
         // Browser Back returns to the document INSIDE the console: this tab is the console for good.
         await act(async () => { history.back(); await new Promise((r) => setTimeout(r, 50)); });

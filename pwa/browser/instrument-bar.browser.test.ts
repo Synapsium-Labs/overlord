@@ -146,7 +146,7 @@ describe('the bar fits on one line with every badge at 99+', () => {
               };
             });
             console.log(`DESK-NAV-FIGURE ${viewName(view)}: bar ${m.figure.bar} px, doors ${m.figure.doors} px, command field ${m.figure.field} px`);
-            expect(m.doorCount, 'the wordmark door and seven doors are measured (Flows the seventh)').toBe(8);
+            expect(m.doorCount, 'the wordmark door and eight doors are measured (Projects the first since programme console C1)').toBe(9);
             for (const t of m.tops) expect(Math.abs(t - m.tops[0]!), `one line: tops ${m.tops.join(', ')}`).toBeLessThanOrEqual(1);
             expect(m.faceHeights, 'the face is in the bar').toHaveLength(1);
             for (const c of m.centres) expect(Math.abs(c - m.centres[0]!), `one line: centres ${m.centres.join(', ')}`).toBeLessThanOrEqual(1);
@@ -171,15 +171,17 @@ describe('the bar fits on one line with every badge at 99+', () => {
 // the Fleet's, still one line with nothing cut and no sideways scroll; `/fleet` marks the Fleet door alone, and the wordmark
 // nowhere.
 // The plan's matrix asks a light and a dark palette (review 3319 A6): Phosphor, the dark, at every width, and Daylight at 1280.
-describe("the bar with the Overlord's and the Fleet's doors", () => {
+// Programme console C1 retires the desk Fleet door (F5): Projects leads, the Throne Room follows it, and `/fleet` marks the
+// wordmark, the way home, as it does with no Overlord.
+describe("the bar with the Overlord's door", () => {
   for (const [theme, width] of [[PHOSPHOR, 900], [PHOSPHOR, 1100], [PHOSPHOR, 1280], [PHOSPHOR, 1920], ['light', 1280]] as const) {
-    it(`${theme}, ${width}px: one line, every control inside it, and /fleet marks the Fleet door alone`, async () => {
+    it(`${theme}, ${width}px: one line, every control inside it, and /fleet marks the wordmark alone`, async () => {
       const opened = await openApp(browser!, { skin: INSTRUMENT, theme, width }, FIXTURE_OVERLORD);
       await seedStripExpanded(opened.ctx);
       const { ctx, page, errors } = opened;
       try {
         await page.goto(server!.origin + '/fleet');
-        await page.waitForSelector('nav.ins-doors [data-command="go-fleet"]', { timeout: 20_000 });
+        await page.waitForSelector('nav.ins-doors [data-command="go-overlord"]', { timeout: 20_000 });
         await page.waitForTimeout(300);
         const m = await page.evaluate(() => {
           const bar = document.querySelector<HTMLElement>('.ins-topbar')!;
@@ -200,8 +202,8 @@ describe("the bar with the Overlord's and the Fleet's doors", () => {
             pageScroll: document.documentElement.scrollWidth - window.innerWidth,
           };
         });
-        expect(m.commands).toEqual(['go-home', 'go-overlord', 'go-fleet', 'go-waiting', 'go-inbox', 'go-runs', 'go-flows', 'go-accounts', 'go-archive', 'go-docs']);
-        expect(m.current, '/fleet marks exactly one door').toEqual(['go-fleet']);
+        expect(m.commands).toEqual(['go-home', 'go-projects', 'go-overlord', 'go-waiting', 'go-inbox', 'go-runs', 'go-flows', 'go-accounts', 'go-archive', 'go-docs']);
+        expect(m.current, '/fleet marks exactly one door').toEqual(['go-home']);
         expect(m.line, 'the bar is one 44 px line').toBeLessThanOrEqual(44.5);
         expect(m.outside, 'every door, ⌘K, the bell, Settings and + inside the bar').toBe(0);
         expect(m.barScroll, 'the bar does not scroll sideways').toBeLessThanOrEqual(0);
@@ -229,9 +231,9 @@ describe('the doors show words from 1280', () => {
             tips: doors.filter((d) => d.querySelector('.ins-door-tip') !== null).length,
           };
         });
-        expect(m.doors).toBe(7);
-        expect(m.words, 'doors showing their word').toBe(width >= 1280 ? 7 : 0);
-        expect(m.tips, 'doors with a tip').toBe(width >= 1280 ? 0 : 7);
+        expect(m.doors).toBe(8);
+        expect(m.words, 'doors showing their word').toBe(width >= 1280 ? 8 : 0);
+        expect(m.tips, 'doors with a tip').toBe(width >= 1280 ? 0 : 8);
       } finally {
         await ctx.close();
       }
@@ -423,8 +425,8 @@ describe('a touch screen keeps the floor', () => {
         });
         expect(m.coarse, 'the coarse pointer is emulated').toBe(true);
         expect(m.bell, 'the bell is in the bar').toBe(true);
-        // The wordmark door, seven doors (Flows the seventh), the command field, the bell, Settings and +.
-        expect(m.count, 'controls measured').toBe(12);
+        // The wordmark door, eight doors (Projects first since programme console C1), the command field, the bell, Settings and +.
+        expect(m.count, 'controls measured').toBe(13);
         expect(m.small).toEqual([]);
       } finally {
         await ctx.close();

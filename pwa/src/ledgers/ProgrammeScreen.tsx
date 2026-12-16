@@ -56,7 +56,8 @@ import { api } from '../lib/api';
 import { WAITING_BADGE_UNIT } from '../fleet/navBadges';
 import { inAppClick } from '../fleet/settingsText';
 import { GHOST_ANCHOR } from '../lib/ghostAnchor';
-import { FLEET_PATH, epicPath, runPath, waitingPath } from '../lib/routes';
+import { FLEET_PATH, PROGRAMME_TABS, epicPath, programmeTabPath, runPath, waitingPath, type ProgrammeTab } from '../lib/routes';
+import { navigate } from '../lib/router';
 import { boundCoordinatorOf, lifecycleOf, lifecycleWord } from '../screens/programmeLifecycleWords';
 import { isStuckRun } from '../screens/StuckBand';
 import { DocsDrawerOpenerContext } from '../session/docsDrawerOpener';
@@ -71,7 +72,10 @@ import { keyDocsCoordinator, keyDocsProject } from './programmeDocsWords';
 import { ProgrammeGoals, useGoalsRead } from './ProgrammeGoals';
 import { ProgrammeHeader, type ProgrammeStateCall } from './ProgrammeHeader';
 import { useProgrammeKeyDocs, type KeyDocsReader } from './useProgrammeKeyDocs';
-import { NO_FRAME, programmeCounters, programmePickerRows, type CounterTab } from './programmeHeadWords';
+import { NO_FRAME, programmeCounters, programmePicker, type CounterTab } from './programmeHeadWords';
+import { rememberProgramme } from './lastProgramme';
+import { PortfolioBar } from './PortfolioBar';
+import { useConsoleIndex } from '../stores/projects';
 import { HeadResumeSheet, ProgrammeHeadFacts, useProgrammeRuns, type ProgrammeRunsReaders } from './ProgrammeRuns';
 import { RunsClaimsTab, type RunsClaimsReaders } from './RunsClaimsTab';
 import { useHeard } from '../fleet/useHeard';
@@ -218,9 +222,6 @@ function WaitingCard({ slug, view, sessions, runs, unavailable }: {
   );
 }
 
-/** The three tabs, in order. */
-export const PROGRAMME_TABS = ['work', 'runs', 'waiting'] as const;
-export type ProgrammeTab = (typeof PROGRAMME_TABS)[number];
 const TAB_WORD: Readonly<Record<ProgrammeTab, string>> = { work: 'Work map', runs: 'Runs & claims', waiting: 'Waiting on you' };
 
 /** The tab list: three tabs, one selected, the arrow keys (and Home, End) moving between them and selecting as they go. */
@@ -264,8 +265,11 @@ function Tabs({ tab, onTab, counts, ids }: {
 /** `/programmes/<slug>`. Keyed by the slug where it is mounted, so one programme's Goals never show under another's name.
  *  `secrets` replaces the stored-secrets read, the Remove call and the step-up's injectables (a test's); `caps` the cap read;
  *  `state` the lifecycle door's call; `keyDocs` the key documents panel's read. */
-export function ProgrammeScreen({ slug, store = useFleetStore, secrets, readers, tabReaders, caps, state, keyDocs }: {
-  slug: string; store?: FleetStore;
+export function ProgrammeScreen({ slug, tab: routeTab = 'work', store = useFleetStore, secrets, readers, tabReaders, caps, state, keyDocs }: {
+  slug: string;
+  /** The tab the URL names (`programmeTabOf`, programme console C1); `work` on the programme's own path. */
+  tab?: ProgrammeTab;
+  store?: FleetStore;
   /** The Runs section's two reads (`GET /api/programmes` and `GET /api/runs/find`), a test's. */
   readers?: ProgrammeRunsReaders;
   /** The Runs & claims tab's claims read, suite read and Break, a test's. */
@@ -333,7 +337,23 @@ export function ProgrammeScreen({ slug, store = useFleetStore, secrets, readers,
   const counters = programmeCounters({ slug, runs, cap, waiting: waitingCount, items: view?.items ?? NO_ITEMS, isStuck: isStuckRun });
   // The Waiting tab's tone is the waiting counter's danger and nothing else: the counter owns the blocking rule (review 4952 C5).
   const waitingTone = counters.find((c) => c.key === 'waiting')?.tone === 'danger' ? 'danger' : 'neutral';
-  const [tab, setTab] = useState<ProgrammeTab>('work');
+  // The tab is the URL's (programme console C1, design §5.6): a tab tapped moves the address, and the address moves the tab, so a
+  // reload, a link and Back keep it. The state follows the route, and moves at once on a tap.
+  const [tab, setTabState] = useState<ProgrammeTab>(routeTab);
+  useEffect(() => { setTabState(routeTab); }, [routeTab]);
+  const setTab = useCallback((t: ProgrammeTab): void => {
+    setTabState(t);
+    const href = programmeTabPath(slug, t);
+    if (location.pathname !== href) navigate(href);
+  }, [slug]);
+  // Projects lands here next time (design §6 call 1): the programme last opened on this device.
+  useEffect(() => { rememberProgramme(slug); }, [slug]);
+  const index = useConsoleIndex();
+  const picker = programmePicker({
+    index: index.programmes, rows: runsView.rows, current: slug,
+    waitingOf: (s) => programmeWaitingCount(view, sessions, runs, s),
+    stalledOf: (s) => (runs ?? []).some((r) => r.program === s && isStuckRun(r)),
+  });
   const base = useId();
   const ids = (t: ProgrammeTab): { tab: string; panel: string } => ({ tab: `${base}-tab-${t}`, panel: `${base}-panel-${t}` });
   const docs = useSessionDocsDrawer();
@@ -342,7 +362,8 @@ export function ProgrammeScreen({ slug, store = useFleetStore, secrets, readers,
   return (
     <DocsDrawerOpenerContext value={docs.opener}>
       <div className="wl pv" data-program={slug} data-hue={hue}>
-        <ProgrammeHeader slug={slug} title={title} hue={hue} counters={counters} pickerRows={programmePickerRows(runsView.rows, slug)}
+        <PortfolioBar store={store} />
+        <ProgrammeHeader slug={slug} title={title} hue={hue} counters={counters} picker={picker}
           lifecycle={lifecycle} coordinator={boundCoordinatorOf(row)} sessions={fleetSessions} project={home} onOpenTab={openTab} onRefresh={refresh} onChanged={refresh}
           back={<Back to={FLEET_PATH} label="Back to Fleet" />}
           {...(state === undefined ? {} : { call: state })}

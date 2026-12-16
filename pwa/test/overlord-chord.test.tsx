@@ -1,6 +1,6 @@
 // The Overlord's chords at the keyboard (Overlord W1 home, Task 3; review 3319 A1). `useShortcuts` binds every `g` chord
 // whatever its command's `when`, so without `overlord-v1` the `g o` keys must move nothing: Go to Overlord's run refuses there.
-// With the word, `g o` opens the place; `g h` goes where the home is, the Overlord's place or the Fleet.
+// With the word, `g o` opens the place; `g h` goes where the home is, the Overlord's place or Projects.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render } from '@testing-library/react';
 import type { DesignationView } from '../../shared/overlord-designation';
@@ -38,7 +38,7 @@ afterEach(() => {
 });
 
 describe('the Overlord chords', () => {
-  it('without overlord-v1, g o moves nothing and pushes no entry; g h lands on the Fleet', () => {
+  it('without overlord-v1, g o moves nothing and pushes no entry; g h lands on Projects (the home since programme console C1)', () => {
     act(() => useOverlordStore.setState({ caps: caps(['continuity-v1']), designation: { state: 'loading' }, ladder: { state: 'loading' } }));
     render(<CommandLayer openNewSession={vi.fn()} />);
     navigate('/runs');
@@ -47,7 +47,7 @@ describe('the Overlord chords', () => {
     expect(location.pathname).toBe('/runs');
     expect(history.length).toBe(before);
     chord('h');
-    expect(location.pathname).toBe('/fleet');
+    expect(location.pathname).toBe('/projects');
   });
 
   it('with the word and a bound Overlord, g o opens the place and g h goes there too', () => {

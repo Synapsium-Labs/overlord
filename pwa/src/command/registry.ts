@@ -2,6 +2,7 @@
 // them. Pure: no store, no DOM. Both skins reach the same registry (the ⌘K
 // palette in each, and Instrument's top-bar field in W2), so a command added
 // here is in every skin, the palette and the shortcut sheet at once.
+import type { PaletteIndex } from './consoleEntries';
 import type { FleetSession, RunSummary } from '../../../shared/api';
 import type { Character as CharacterName } from '../../../shared/face';
 import type { OverviewPlacement } from '../inspector/overviewPlacement';
@@ -48,6 +49,9 @@ export interface CommandContext {
    *  flip, desktop polish T3e, D-6385), while a session screen places a card: null elsewhere, so its command is offered
    *  only where there is a card to show or hide. */
   overview: OverviewCommandTarget | null;
+  /** The console index (programme console C1), ranked: "Go to project…" and "Go to programme…" list it. Absent where no index
+   *  is read (a test's context), and then neither is offered. */
+  index?: PaletteIndex;
 }
 
 /** What a session command reaches (D-5466): the open session's flows, which say whether an item is offered (its

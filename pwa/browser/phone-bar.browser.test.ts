@@ -110,7 +110,10 @@ const FIXTURE_OVERLORD: AppFixture = {
 const SKINS = [REFINED, INSTRUMENT] as const;
 const PHONES = [360, 390] as const;
 const DESKS = [900, 1280] as const;
-const PHONE_DOORS = ['go-fleet', 'go-waiting', 'go-inbox', 'go-runs', 'go-accounts', 'go-docs', 'open-palette'];
+/** Programme console C1 (design 2026-12-15 §6 call 11): Projects first, then Waiting, the Fleet and today's others. Seven places
+ *  and Search shed Docs at 360 and 390 (six fit at 50 px a door beside Search). */
+const PHONE_DOORS = ['go-projects', 'go-waiting', 'go-fleet', 'go-inbox', 'go-runs', 'go-accounts', 'go-docs', 'open-palette'];
+const AT_PHONES = PHONE_DOORS.filter((d) => d !== 'go-docs');
 /** Each page with the selector that says it is drawn. */
 const PAGES = [
   ['/waiting', '.wl-group'], ['/waiting/2', '.wi'], ['/programmes/prog-a', '.pv'], ['/docs', '.shell-detail'],
@@ -188,13 +191,15 @@ const measureBar = (page: Page) => page.evaluate(() => {
 // 360, 390 and 899, both skins, a light and a dark palette; review 3319 A6), and 412, the first common width with all eight.
 const THEMES = ['light', PHOSPHOR] as const;
 describe.each(SKINS)('the phone bar with the Overlord in %s', (skin) => {
-  const EIGHT = ['go-overlord', ...PHONE_DOORS];
+  // With the Throne Room after Waiting (programme console C1): eight places and Search, all from 450 px.
+  const NINE = ['go-projects', 'go-waiting', 'go-overlord', 'go-fleet', 'go-inbox', 'go-runs', 'go-accounts', 'go-docs', 'open-palette'];
+  const shed = (...ids: string[]): string[] => NINE.filter((d) => !ids.includes(d));
   const cases = [
-    [320, EIGHT.filter((d) => d !== 'go-docs' && d !== 'go-accounts')], [360, EIGHT.filter((d) => d !== 'go-docs')],
-    [390, EIGHT.filter((d) => d !== 'go-docs')], [412, EIGHT], [899, EIGHT],
+    [320, shed('go-docs', 'go-accounts', 'go-runs')], [360, shed('go-docs', 'go-accounts')],
+    [390, shed('go-docs', 'go-accounts')], [412, shed('go-docs')], [899, NINE],
   ] as const;
   for (const theme of THEMES) for (const [width, doors] of cases) {
-    it(`${theme}, at ${width}: the Overlord's door is first, ${doors.length} doors, each at least 44 x 44 inside the viewport, words whole`, async () => {
+    it(`${theme}, at ${width}: the Overlord's door follows Waiting, ${doors.length} doors, each at least 44 x 44 inside the viewport, words whole`, async () => {
       const { ctx, page, errors } = await open(skin, width, '/fleet', '[data-command="go-overlord"]', undefined, FIXTURE_OVERLORD, theme);
       try {
         const bar = await measureBar(page);
@@ -228,7 +233,7 @@ describe.each(SKINS)('the phone bar in %s', (skin) => {
           expect(bar, `${path}: the bar`).not.toBeNull();
           expect(bar!.position, path).toBe('fixed');
           expect(Math.abs(bar!.bottom - bar!.innerHeight), `${path}: at the viewport's foot ${JSON.stringify(bar)}`).toBeLessThanOrEqual(0.5);
-          expect(bar!.doors.map((d) => d.command), path).toEqual(PHONE_DOORS);
+          expect(bar!.doors.map((d) => d.command), path).toEqual(AT_PHONES);
           for (const d of bar!.doors) {
             expect(d.h, `${path} ${d.command} height`).toBeGreaterThanOrEqual(44);
             expect(d.w, `${path} ${d.command} width`).toBeGreaterThanOrEqual(44);

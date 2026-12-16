@@ -330,6 +330,10 @@ export interface ProgrammeGroup {
  *  programme header's Waiting counter takes its danger tone from it (review 4952 C5). */
 export const isBlockingItem = (i: ItemView): boolean => i.state === 'open' && i.neededBy === 'blocking';
 
+/** Whether an open item of this programme blocks: the programme header's waiting counter's danger tone (which the Waiting tab
+ *  reads), and the first rule of the programme ranking (`programmeRank.ts`, design 2026-12-15 §6 call 9). */
+export const programmeBlocks = (slug: string, items: readonly ItemView[]): boolean => items.some((i) => i.program === slug && isBlockingItem(i));
+
 /** The list grouped by programme: programmes with a blocking item first, then by slug, "Not in a programme" last. Within a
  *  group the open blocking items come first, then the sessions stopped on a usage limit (D-8123: a stopped session is the most
  *  urgent thing a session can ask), then the session questions, then the review caps that wait (`caps`: the runs `capWaiting`

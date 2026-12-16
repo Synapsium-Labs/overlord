@@ -1,5 +1,5 @@
 // The portfolio strip on the Overlord's place (Overlord W1 home B, Task 6; spec §5.6 H38; plan Global Constraints "Portfolio").
-// L4 (context C5): it reads `GET /api/portfolio` on mount, keeps it as a `ReadState` through `nextReadState`, holds the
+// L4 (context C5): it reads `GET /api/portfolio` on mount (`readPortfolio`, the one reader the console index shares), keeps it as a `ReadState` through `nextReadState`, holds the
 // operator's draft, and writes `POST /api/portfolio/rank`. `portfolioWords.ts` (L1) decides every row, every edit and the
 // body; this file decides nothing.
 //
@@ -21,39 +21,15 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import { Button, Select, TextInput } from '@overlord/ui';
 import type { PortfolioView, ServiceClass } from '../../../shared/portfolio';
 import { SERVICE_CLASSES } from '../../../shared/portfolio';
-import { api, ApiError, ApiTimeout, apiErrorText } from '../lib/api';
+import { api, ApiError, apiErrorText } from '../lib/api';
 import { LEDGER_REFUSAL_TEXT, refusalText } from '../lib/refusalWords';
 import {
   CLASS_WORDS, PORTFOLIO_WORDS, canMove, draftOf, isDirty, isRankChanged, moveRow, rankWriteOf, setClass, setFixedDate, stripView,
   type StripDraft,
 } from './portfolioWords';
-import { nextReadState, type ReadOutcome } from './readOutcome';
+import { nextReadState } from './readOutcome';
+import { isView, readPortfolio } from './readPortfolio';
 import type { ReadState } from './readState';
-
-/** A failure's words, as the strip prints them: the 503's own detail, else its status. Never a value. */
-function failureWords(err: unknown): string {
-  if (err instanceof ApiError) {
-    const detail = typeof err.body === 'object' && err.body !== null ? (err.body as { detail?: unknown }).detail : undefined;
-    return typeof detail === 'string' && detail.length > 0 ? detail : `HTTP ${err.status}`;
-  }
-  if (err instanceof ApiTimeout) return 'timeout';
-  return err instanceof Error ? err.message : String(err);
-}
-
-const isView = (v: unknown): v is PortfolioView =>
-  typeof v === 'object' && v !== null && Array.isArray((v as { programmes?: unknown }).programmes)
-  && typeof (v as { revision?: unknown }).revision === 'number';
-
-async function readPortfolio(): Promise<ReadOutcome<PortfolioView>> {
-  try {
-    const body = await api.portfolio();
-    if ('absent' in body) return { kind: 'absent' };
-    // A 2xx body that is not a portfolio is a failure the strip prints, never an empty strip.
-    return isView(body.portfolio) ? { kind: 'value', value: body.portfolio } : { kind: 'failed', error: 'unreadable answer' };
-  } catch (err) {
-    return { kind: 'failed', error: failureWords(err) };
-  }
-}
 
 /** The two moves of a row's rank control, one button each. */
 const MOVES = [{ by: -1, word: 'up', label: 'Up' }, { by: 1, word: 'down', label: 'Down' }] as const;

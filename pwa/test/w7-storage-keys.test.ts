@@ -19,6 +19,8 @@ import { act, cleanup, fireEvent, render, renderHook, screen } from '@testing-li
 import { fleetSession } from './fleetFixture';
 import { loadFolded, loadRollupPrefs, saveFolded, saveRollupPrefs } from '../src/fleet/foldState';
 import { foldsFor, rememberFold } from '../src/ledgers/workTreeFolds';
+import { lastProgramme, rememberProgramme } from '../src/ledgers/lastProgramme';
+import { rememberPanelView, storedPanelView } from '../src/ledgers/panelView';
 import { dismissRelease, readDismissed, resetDismissalForTests } from '../src/fleet/releaseDismissal';
 import { setStripExpanded, useStripExpanded } from '../src/fleet/stripExpanded';
 import { loadMark, saveMark } from '../src/lib/notifymark';
@@ -77,6 +79,12 @@ describe('each storage owner\'s keys (read and write), byte for byte', () => {
   });
   it('ledgers/workTreeFolds.ts (the programme Work map tree\'s folds, desktop polish wave 234)', async () => {
     expect(await keysTouched(() => { rememberFold('prog-a', 'epic:epic-a', false); foldsFor('prog-a'); })).toEqual(['ccrc.programme-folds.v1']);
+  });
+  it('ledgers/lastProgramme.ts (the programme last opened on this device, programme console C1)', async () => {
+    expect(await keysTouched(() => { rememberProgramme('prog-a'); lastProgramme(); })).toEqual(['ccrc.programme-last.v1']);
+  });
+  it('ledgers/panelView.ts (the side panel\'s view on this device, programme console C1, D-9811)', async () => {
+    expect(await keysTouched(() => { rememberPanelView('repositories'); storedPanelView(); })).toEqual(['ccrc.panel-view.v1']);
   });
   it('fleet/stripExpanded.ts (the desk strip\'s choice: a write, then a read; a phone reads nothing)', async () => {
     expect(await keysTouched(() => {
@@ -181,8 +189,8 @@ describe('every key, across the owners above, as one sorted list', () => {
     expect([...ALL].sort()).toEqual([
       'ccrc-accounts-strip', 'ccrc-character', 'ccrc-character-names-v1', 'ccrc-character-v2', 'ccrc-fleet-group', 'ccrc-overview-folds', 'ccrc-reader-turn',
       'ccrc-release-dismissed', 'ccrc-skin', 'ccrc-theme',
-      'ccrc.drawer-view.v1', 'ccrc.fleet-folded.v1', 'ccrc.fleet-rollup.v1', 'ccrc.fleet-snapshot.v1',
-      'ccrc.programme-folds.v1', 'ccrc.waiting-snapshot.v1', 'ccrc:chat-row-samples', 'ccrc:chat-row-samples-v2', 'ccrc:notify:v1', 'ccrc:seen:v1',
+      'ccrc.drawer-view.v1', 'ccrc.fleet-folded.v1', 'ccrc.fleet-rollup.v1', 'ccrc.fleet-snapshot.v1', 'ccrc.panel-view.v1',
+      'ccrc.programme-folds.v1', 'ccrc.programme-last.v1', 'ccrc.waiting-snapshot.v1', 'ccrc:chat-row-samples', 'ccrc:chat-row-samples-v2', 'ccrc:notify:v1', 'ccrc:seen:v1',
     ]);
   });
 });
