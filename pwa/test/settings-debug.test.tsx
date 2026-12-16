@@ -9,7 +9,7 @@ import { GO_TO } from '../src/command/commands';
 import { api } from '../src/lib/api';
 import { navigate } from '../src/lib/router';
 import { matchRoute, ROUTES, SETTINGS_SECTIONS, type SettingsSectionId } from '../src/lib/routes';
-import { SETTINGS_CARDS, SETTINGS_INDEX_TEXT } from '../src/fleet/settingsText';
+import { AUTOMATION_MOVED_TEXT, SETTINGS_CARDS, SETTINGS_INDEX_TEXT } from '../src/fleet/settingsText';
 import { UNTRUSTED_BUILD_SETTINGS_PATH } from '../../shared/ledgers';
 import { DEBUG_DOORS } from '../src/screens/settings/DebugSection';
 import { SettingsDataProvider } from '../src/screens/settings/SettingsDataProvider';
@@ -192,6 +192,54 @@ describe('T2: the Debug page', () => {
       expect(location.pathname).toBe(d.href);
       act(() => navigate('/settings/debug'));
     }
+  });
+});
+
+// FU1 (polish wave 265): an item written before wave 214 names `/settings/automation` for the Test box, Shadow lanes or
+// Work in transcript folders. That page now draws a first line saying where those cards went, in the shape Security uses
+// for its moved Linear cards.
+describe('FU1: an old link to Automation', () => {
+  it('the pointer\'s words, and the section they name is Debug\'s', () => {
+    expect(AUTOMATION_MOVED_TEXT).toEqual({ note: 'Shadow lanes, Test box and Work in transcript folders are now in Debug.', link: 'Open Debug' });
+    expect(AUTOMATION_MOVED_TEXT.note.endsWith(` ${SETTINGS_SECTIONS.find((s) => s.id === 'debug')?.title}.`)).toBe(true);
+    for (const card of [SETTINGS_CARDS.automation.shadowLanes, SETTINGS_CARDS.automation.testbox, SETTINGS_CARDS.automation.transcripts]) {
+      expect(AUTOMATION_MOVED_TEXT.note).toContain(card.title);
+    }
+  });
+
+  it('an item written before the move links /settings/automation, and that page draws no Test box (green on main: the defect\'s ground)', async () => {
+    reads();
+    expect(matchRoute('/settings/automation')?.route.id).toBe('settings-automation');
+    renderSettings('automation');
+    await settle();
+    expect(screen.queryByRole('heading', { level: 3, name: SETTINGS_CARDS.automation.testbox.title })).toBeNull();
+  });
+
+  it('Automation\'s first line says where its moved cards went, and links the page that mounts the Test box card', async () => {
+    reads();
+    renderSettings('automation');
+    await settle();
+    const line = document.querySelector<HTMLElement>('[data-automation-moved]');
+    expect(line, 'the pointer line').not.toBeNull();
+    expect(line).toHaveTextContent(AUTOMATION_MOVED_TEXT.note);
+    const link = within(line!).getByRole('link', { name: AUTOMATION_MOVED_TEXT.link });
+    expect(link).toHaveAttribute('href', UNTRUSTED_BUILD_SETTINGS_PATH);
+    const first = screen.getAllByRole('heading', { level: 3 })[0]!;
+    expect(line!.compareDocumentPosition(first) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it('the pointer is an in-console link: an ordinary click lands on Debug, a modified one is left to the browser', async () => {
+    reads();
+    navigate('/settings/automation');
+    render(<><SettingsDataProvider active><SettingsScreen /></SettingsDataProvider><CommandLayer openNewSession={vi.fn()} /></>);
+    await settle();
+    const a = within(document.querySelector<HTMLElement>('[data-automation-moved]')!).getByRole('link', { name: AUTOMATION_MOVED_TEXT.link });
+    let notPrevented = false;
+    act(() => { notPrevented = fireEvent.click(a, { metaKey: true }); });
+    expect(notPrevented, 'a modified click left alone').toBe(true);
+    expect(location.pathname).toBe('/settings/automation');
+    act(() => { fireEvent.click(a); });
+    expect(location.pathname).toBe('/settings/debug');
   });
 });
 
