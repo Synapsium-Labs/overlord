@@ -46,6 +46,7 @@ import { useFleetChrome } from './FleetChrome';
 import { useFleetFlows } from './FleetFlows';
 import { acksSnapshot, subscribeAcks } from '../lib/seen';
 import './fleet.css';
+import './fleetLead.css';
 
 // THE LIST LED BY PROGRAMMES (left-panel-programme-first, wave 250; plan 2026-12-15, Task 6). With `lead === 'programmes'`
 // and an open programme, the list is three sections in this DOM order, which is also the keyboard's: Needs you (each
