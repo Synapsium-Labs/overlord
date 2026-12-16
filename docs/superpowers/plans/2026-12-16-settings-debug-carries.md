@@ -273,4 +273,13 @@ migration or Settings card moves; the route table is not touched.
 
 ## Deviations found
 
-None yet. A departure is written in the task note as `D-TBD-<slug>`; the coordinator allocates numbers.
+A departure is written here and in the task note as `D-TBD-<slug>`; the coordinator allocates numbers.
+
+- **D-TBD-red-is-a-type-error.** Tasks 1 and 3 said the test file fails to load on the missing export. In vitest a missing
+  named export imports as `undefined`, so the file loads and each new case fails with a `TypeError`; the red runs record
+  that, per case. Each case was still red before its cure.
+- **D-TBD-census-hit-functions.** Task 2's census keeps its reading rule and its skip in two small functions of the test
+  file, `readHits` and `skippedHits`, which its cases call, so that M5 and M6 have a target; the plan had them inline.
+- **D-TBD-helper-move-rewires-the-caller.** The helper move commit also points `manual-pointers.test.ts`'s `pointerHits` at
+  the shared `codeLineHits` and its loader at `readTexts`, beyond an import swap; its own `git ls-files` call stays, and its
+  three cases are green before and after.
