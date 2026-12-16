@@ -3392,7 +3392,7 @@ export async function buildServer(deps: Deps, bus = new Bus(), watcher?: FleetWa
     itemBound: coordRoutes.itemBound,
     authEnabled: deps.cfg.authEnabled, sessionAuth, mailToken: () => deps.mailToken ?? null,
     // Overlord wave 311: a switch item's act records the Shadow lanes change in the feed, as the lane-arm door does.
-    notice,
+    notice, build: deps.build?.version ?? null,
     registerSecret: (laneId, value, o) => deps.masker?.ingestSecret(laneId, value, o) ?? 'unregistered',
     retireSecret: (laneId) => { deps.masker?.retireSecret(laneId); },
     ...(deps.plan === undefined ? {} : { plan: deps.plan }),

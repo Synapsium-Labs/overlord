@@ -435,8 +435,8 @@ describe("Refined's frame (refined.css)", () => {
   });
   it("the bar's icon doors and its bell are at least one tap square, off the shared token", () => {
     expect(declaredValues(css, '.ref-bar-door', 'min-width')).toEqual(['var(--tap-min)']);
-    expect(declaredValues(css, '.ref-bar-doors > .bell', 'min-width')).toEqual(['var(--tap-min)']);
-    expect(declaredValues(css, '.ref-bar-doors > .bell', 'min-height')).toEqual(['var(--tap-min)']);
+    expect(declaredValues(css, '.ref-bar-doors > .waiting-bell', 'min-width')).toEqual(['var(--tap-min)']);
+    expect(declaredValues(css, '.ref-bar-doors > .waiting-bell', 'min-height')).toEqual(['var(--tap-min)']);
   });
   it("a focused tab's ring is drawn inside the tab, so the bar's edges cannot cut it", () => {
     const offsets = declaredValues(css, '.ref-tab:focus-visible', 'outline-offset');

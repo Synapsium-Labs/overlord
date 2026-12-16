@@ -69,6 +69,13 @@ export interface WaitingScreenProps {
   /** The notice for a call's address the route could not forward to its programme's Decisions tab (programme console C3,
    *  `callRedirectOf`), in words, or absent. */
   readonly callNotice?: { readonly at: 'gone' | 'unheard'; readonly words: string };
+  /** The programme the list is held to: its Waiting tab (programme console C2, spec 2026-12-15 §5.3), the same list under a fixed
+   *  filter (D29). Its filter never settles to the combined list, so a programme with nothing waiting draws `emptyWords`, never
+   *  another programme's rows; the side rail (its filter is fixed), the parked approvals and the label cards (filed under no
+   *  programme) are not drawn. Absent: the All programmes scope, its filter the URL's (`programme`). */
+  readonly scope?: string;
+  /** What a held list says when its programme has nothing waiting (the programme's own sentence). Absent: `EMPTY_WORD`. */
+  readonly emptyWords?: string;
 }
 
 /** An item reference's page, or null (D-8194). */
@@ -372,7 +379,7 @@ export function WaitingScreen(props: WaitingScreenProps): ReactNode {
   if (view === null || sessions === null) {
     return (
       <div className="wl">
-        <WaitingHead />
+        {props.scope === undefined && <WaitingHead />}
         {typeof props.unavailable === 'string'
           ? <p className="wl-note" role="alert">{props.unavailable}</p>
           : <p className="wl-note" role="status">{NO_FRAME_WORD}</p>}
@@ -390,33 +397,37 @@ export function WaitingScreen(props: WaitingScreenProps): ReactNode {
   // A list drawn from the device's saved copy acts on nothing, like every other act on a saved copy.
   const rowActs: RowActs = { acts, runs, enabled: props.notCurrent === undefined };
   const hues = fleetHues(heardRuns);
-  const filter = props.programme ?? null;
+  const scope = props.scope;
+  const filter = scope ?? props.programme ?? null;
   // The sessions in no programme: the one filter no item list names (it holds questions only). Stale when no such group is drawn.
   const noProgramme = filter === NO_PROGRAMME_FILTER && groups.some((g) => g.program === null);
   // The list an item opens from: the filter's programme, settled by the one stale-list rule (`resolveList`), or the combined list.
-  const list: ItemList = filter === null || filter === NO_PROGRAMME_FILTER ? COMBINED_LIST : resolveList({ at: 'waiting', programme: filter }, groups);
+  // A held list is its programme's whatever it holds (programme console C2): it never settles to the combined list.
+  const list: ItemList = scope !== undefined ? { at: 'waiting', programme: scope }
+    : filter === null || filter === NO_PROGRAMME_FILTER ? COMBINED_LIST : resolveList({ at: 'waiting', programme: filter }, groups);
   const filtered = noProgramme || list.programme !== null;
-  // What is drawn is that list's groups (`listGroups`, the one reader the item's steps use too).
-  const shown = noProgramme ? groups.filter((g) => g.program === null) : listGroups(list, groups);
+  // What is drawn is that list's groups (`listGroups`, the one reader the item's steps use too); a held list, its programme's alone.
+  const shown = scope !== undefined ? groups.filter((g) => g.program === scope) : noProgramme ? groups.filter((g) => g.program === null) : listGroups(list, groups);
   const pressed = (program: string | null): boolean => (program === null ? noProgramme : list.programme === program);
   // The pills count what is drawn (`shownSummary`, review 1537 F4): under a filter, that filter's share alone.
   const words = summaryWords(shownSummary(shown));
   // A parked approval waits on the operator too (approvals PR 3, review 2889 F7): a screen holding only those is not empty.
-  const empty = groups.length === 0 && (view.approvals?.length ?? 0) === 0;
+  const empty = scope !== undefined ? shown.length === 0 : groups.length === 0 && (view.approvals?.length ?? 0) === 0;
   // The ask list's counts by class (D-9322): no line when the server sent none, so absence never reads as zero.
   const mixLine = classMixLine(view.classMix);
   return (
     <div className="wl">
-      <WaitingHead />
+      {/* A held list is a tab, which names it: no second heading (programme console C2). */}
+      {props.scope === undefined && <WaitingHead />}
       {props.callNotice !== undefined && <p className="wl-note" role="status" data-call-target={props.callNotice.at}>{props.callNotice.words}</p>}
       {props.notCurrent !== undefined && <NotCurrentLine words={props.notCurrent} />}
-      <ParkedApprovals approvals={view.approvals} />
+      {scope === undefined && <ParkedApprovals approvals={view.approvals} />}
       {/* A saved source never says "Nothing needs you." (review 1561 F4): an empty list from the device's copy, or a
           list drawn with the device's rows, is not a fact, so it says it is waiting, under the not-current line. */}
       {empty
         ? (
           <>
-            <p className="wl-note">{props.notCurrent === undefined ? EMPTY_WORD : NO_FRAME_WORD}</p>
+            <p className="wl-note">{props.notCurrent === undefined ? props.emptyWords ?? EMPTY_WORD : NO_FRAME_WORD}</p>
           </>
         )
         : (
@@ -427,9 +438,10 @@ export function WaitingScreen(props: WaitingScreenProps): ReactNode {
                 {words.map((w) => <li key={`${w.tone}:${w.text}`} className="wl-pill" data-tone={w.tone}>{w.text}</li>)}
               </ul>
             )}
-            {mixLine !== null && <p className="wl-classmix" data-classmix="">{mixLine}</p>}
-            <div className="wl-grid">
-              <nav className="wl-rail" aria-label="Programmes">
+            {/* The class counts are every programme's: a held list does not draw them. */}
+            {scope === undefined && mixLine !== null && <p className="wl-classmix" data-classmix="">{mixLine}</p>}
+            <div className="wl-grid" {...(scope === undefined ? {} : { 'data-held': 'true' })}>
+              {scope === undefined && <nav className="wl-rail" aria-label="Programmes">
                 <BareRow className="wl-rail-btn" aria-pressed={!filtered} onClick={() => pick(null)}>
                   <span className="wl-rail-name">All programmes</span>
                   <span className="wl-rail-n">{groups.reduce((n, g) => n + g.waiting, 0)}</span>
@@ -442,7 +454,7 @@ export function WaitingScreen(props: WaitingScreenProps): ReactNode {
                     <span className="wl-rail-n">{g.waiting}</span>
                   </BareRow>
                 ))}
-              </nav>
+              </nav>}
               <div className="wl-groups">
                 {shown.map((g) => (
                   <ListGroup key={keyOf(g.program)} group={g} runs={runs} now={now}
@@ -456,7 +468,7 @@ export function WaitingScreen(props: WaitingScreenProps): ReactNode {
         )}
       {/* The operator's label cards (Overlord W2, the label queue): after the operator's own items, never above them, and
           collapsed while any of them is open. */}
-      <LabelCards collapsed={!empty} />
+      {scope === undefined && <LabelCards collapsed={!empty} />}
       {/* The trail follows the filter (PL11, D-7986): the programme's page lost its own trail, so the list filtered to one
           programme holds that programme's, without naming it on every row, and the sessions in no programme hold only their
           cleared asks (answer marks B). */}

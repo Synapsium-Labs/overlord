@@ -152,12 +152,6 @@ const TWIN_FLOORS: Record<string, string> = {
   '.settings-bell-row .bell':
     'NotificationBell in SETTINGS, which has both floors. The fleet header copy '
     + 'is the one the `.bell` entry is about, and it is UNDER on main.',
-  '.ref-bar-doors > .bell':
-    "NotificationBell in REFINED'S DESK BAR, which has both floors (W2 Task S4b, D-5471). The fleet header copy, "
-    + 'still drawn on the phone and in Instrument, is the one the `.bell` entry is about.',
-  '.ins-bar-doors > .bell':
-    "NotificationBell in INSTRUMENT'S DESK BAR, which has both floors (desk-nav Task A, D-8100). The fleet header copy, "
-    + 'still drawn on the phone, is the one the `.bell` entry is about.',
 };
 
 /** Does the rule with exactly this selector declare the floor token? */
@@ -442,10 +436,6 @@ const CONTROLS: Record<string, string> = {
     'VARIANT buttonVariants. The three link doors of a refused-close item (the runs rebuild, Task 27, D-8077): "Open the PR", "Open the '
     + 'worker" and "Open the coordinator": `GHOST_ANCHOR`, the ghost button on an anchor, whose `min-h-tap` this census checks. Anchors, '
     + 'not buttons, because they navigate; each stands alone on the row, so none is an in-sentence TextLink.',
-  'ledgers/ProgrammeScreen.tsx <a> (computed)':
-    'VARIANT buttonVariants. The Goals page\'s "N waiting on you" link to the one Waiting on you list, filtered to the '
-    + 'programme (desktop-polish PL11, D-7986): `GHOST_ANCHOR`, the ghost button on an anchor, whose `min-h-tap` this '
-    + 'census checks. An anchor, not a button, because it navigates; it stands alone, so it is no in-sentence TextLink.',
   'ledgers/ProgrammeHeader.tsx <a> (computed)':
     'VARIANT buttonVariants. The programme header\'s picker rows (desktop polish wave 234): each row links to that programme\'s '
     + 'page: `GHOST_ANCHOR`, the ghost button on an anchor, whose `min-h-tap` this census checks. An anchor, not a button, '

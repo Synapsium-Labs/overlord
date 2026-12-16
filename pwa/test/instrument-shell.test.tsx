@@ -245,7 +245,7 @@
 //   7 `.ins-command`'s min-width raised to 280px ....... "the command field takes the rest, with its floor at the tap square and --sp-10";
 //                                                         SURVIVED by the browser's "the bar fits on one line with every badge at 99+" (24 of 24 green):
 //                                                         the field is 329 px at 900, so a 280 px floor never binds there and the bar keeps 49 px
-//   8 the `.ins-bar-doors > .bell` rule deleted ........ "the bell in the bar is at the tap floor"; control-census "every twin exemption …";
+//   8 the `.ins-bar-doors > .waiting-bell` rule deleted "the bell in the bar is at the tap floor"; control-census "every twin exemption …";
 //                                                         browser "a touch screen keeps the floor" at 900 and 1280 ("Notifications off: 28 x 28")
 //   9 the 52px track put back .......................... "the grid has two tracks …"; browser instrument-desk "the tracks follow the width …"
 //  10 the tip's :focus-visible rule deleted ............ "a door's tip shows on hover and on focus-visible, …"; browser "… by hover and by Tab" (8 of 8, "Tab: opacity")
@@ -466,7 +466,7 @@ describe('the desk doors, characterized', () => {
 
 /** The bar's line, and its controls in DOM order: every `[data-command]` and the bell. */
 const barLine = (): HTMLElement => topBar().querySelector<HTMLElement>('.ins-topbar')!;
-const barControls = (root: Element = topBar()): Element[] => [...root.querySelectorAll('[data-command], .bell, [aria-haspopup="menu"]')];
+const barControls = (root: Element = topBar()): Element[] => [...root.querySelectorAll('[data-command], .waiting-bell, [aria-haspopup="menu"]')];
 /** The wordmark door, and the six place doors. */
 const homeDoor = (): HTMLElement => topBar().querySelector<HTMLElement>('.ins-door.ins-home')!;
 const placeDoors = (): HTMLElement[] => within(primary()).getAllByRole('button').filter((b) => !b.classList.contains('ins-home'));
@@ -475,7 +475,7 @@ const doorNamed = (name: string): HTMLElement => within(topBar()).getByRole('but
 
 /** One path per `ROUTES` row, and one outside the table. */
 const ROUTE_PATHS: Record<string, string> = {
-  session: `/s/${S.id}`, 'settings-section': '/settings/nope', digest: '/digest', item: '/waiting/1',
+  session: `/s/${S.id}`, 'settings-section': '/settings/nope', digest: '/digest', item: '/waiting/1', 'waiting-legacy': '/programmes/all/waiting',
   programme: '/programmes/prog-a', run: '/runs/410', 'runs-advanced': '/runs/advanced',
   epic: epicPath('prog-a', 'e1'), upkeep: upkeepPath('project-a'), flow: '/flows/1',
   project: '/projects/1', 'programme-tab': '/programmes/prog-a/runs',
@@ -612,7 +612,7 @@ describe('the desk top bar (desk-nav Task A)', () => {
 
   it('it is current nowhere else', () => {
     stubAt(1280);
-    for (const at of ['/runs', '/mail', '/settings', '/settings/updates', '/docs', '/waiting', '/waiting/1', '/archive', '/digest', '/nope']) {
+    for (const at of ['/runs', '/mail', '/settings', '/settings/updates', '/docs', '/programmes/all/waiting', '/waiting/1', '/archive', '/digest', '/nope']) {
       mount(at);
       expect(homeDoor().getAttribute('aria-current'), at).toBeNull();
       cleanup();
@@ -760,8 +760,8 @@ describe('the desk top bar (desk-nav Task A)', () => {
   it('the bell in the bar is at the tap floor', () => {
     stubAt(1280);
     mount('/fleet');
-    expect(topBar().querySelector('.ins-bar-doors > .bell')).not.toBeNull();
-    const rule = declsOf('.ins-bar-doors > .bell');
+    expect(topBar().querySelector('.ins-bar-doors > .waiting-bell')).not.toBeNull();
+    const rule = declsOf('.ins-bar-doors > .waiting-bell');
     expect(rule).toMatch(/min-height:\s*var\(--tap-min\)/);
     expect(rule).toMatch(/min-width:\s*var\(--tap-min\)/);
   });
@@ -1099,7 +1099,8 @@ function doorCounts(): Record<string, number> {
     inbox: count(/^Inbox\b/),
     mail: count(/^Mail\b/),
     waiting: count(/\d+ waiting for you$/),
-    bell: count(/^Notifications (on|off)$/),
+    // The bar's bell is the Waiting on you counter since programme console C2 ("Notifications", with its count once above zero).
+    bell: count(/^Notifications(, \d+ waiting on you)?$/),
   };
 }
 
@@ -1235,7 +1236,7 @@ describe('the desk (T2e): no second head in the list column, no empty fourth col
     const door = within(bar).getByRole('button', { name: 'Waiting, 2 waiting on you' }); // 1 open item + 1 question
     expect(door).toHaveAttribute('data-command', 'go-waiting');
     fireEvent.click(door);
-    expect(window.location.pathname).toBe('/waiting');
+    expect(window.location.pathname).toBe('/programmes/all/waiting');
   });
 
   // Review 1466 F4 (desktop-polish PL10, fix round 1): the bar's badges are `placeBadge`'s, the one decision the phone bar and

@@ -209,9 +209,9 @@
   align-items: center;
   gap: var(--sp-1);
 }
-/* The bell is the fleet head's own control, 28 square there; in the bar it is a finger's square like its neighbours, as in
-   Refined's bar (`.ref-bar-doors > .bell`). */
-.ins-bar-doors > .bell {
+/* The bell (the Waiting on you counter since programme console C2) is a finger's square in the bar like its neighbours, as in
+   Refined's bar (`.ref-bar-doors > .waiting-bell`). */
+.ins-bar-doors > .waiting-bell {
   display: inline-flex;
   align-items: center;
   justify-content: center;

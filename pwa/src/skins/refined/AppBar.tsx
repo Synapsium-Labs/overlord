@@ -19,7 +19,7 @@ import { commandDoor } from '../../command/door';
 import { FaceMark } from '../../face/FaceMark';
 import { AccountsStrip } from '../../fleet/AccountsStrip';
 import { badgePrint, placeBadge, useNavBadges } from '../../fleet/navBadges';
-import { NotificationBell } from '../../fleet/NotificationBell';
+import { WaitingBell } from '../../fleet/WaitingBell';
 import { deskPlacesFor, FLEET_PLACE, MACHINERY_WORD, PROJECTS_PLACE, type Place } from '../../lib/places';
 import { MachineryMenu } from '../Machinery';
 import { PlaceDoor } from '../DoorLink';
@@ -76,7 +76,7 @@ export function AppBar(): ReactNode {
           </MachineryMenu>
         </nav>
         <div className="ref-bar-doors">
-          <NotificationBell />
+          <WaitingBell />
           <Door {...commandDoor('open-palette')} glyph={<Icon name="search" />} aria-label="Search and commands" className="ref-bar-door">
             <kbd className="ref-bar-key font-mono">⌘K</kbd>
           </Door>
