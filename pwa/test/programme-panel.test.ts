@@ -397,10 +397,13 @@ describe('programmePanel (left-panel-programme-first, Task 4)', () => {
   });
 
   it('equal programmes keep input order', () => {
-    const runs = [ghostRun(1, 'search-index', 'g1'), ghostRun(2, 'billing', 'g2')];
+    // Three titles in an order that is neither ascending nor descending, so a title tie in the panel's own sort, in either
+    // direction, would reorder them away from the cards' order (mutation M11d).
+    const runs = [ghostRun(1, 'search-index', 'g1', { programTitle: 'Search index' }), ghostRun(2, 'billing', 'g2', { programTitle: 'Billing' }),
+      ghostRun(3, 'port-api', 'g3', { programTitle: 'Port the API' })];
     const { panel, cards } = build([], runs);
     expect(slugsOf(panel.programmes)).toEqual(cards.map((c) => c.row.slug));
-    expect(slugsOf(panel.programmes)).toEqual(['search-index', 'billing']);
+    expect(slugsOf(panel.programmes)).toEqual(['search-index', 'billing', 'port-api']);
     expect(programmeOrder({ state: 'moving', lastMoveAt: null }, { state: 'moving', lastMoveAt: 3 })).toBe(0);
     expect(programmeOrder({ state: 'moving', lastMoveAt: 3 }, { state: 'moving', lastMoveAt: 3 })).toBe(0);
   });
@@ -660,14 +663,19 @@ describe("the Status view's programmes (left-panel-programme-first, Task 4b)", (
   });
 
   it('two boxes with no known move keep card order', () => {
-    const sessions = [coord('coord-a', 'project-a'), worker('wa', 'project-a'), coord('coord-b', 'project-b'), worker('wb', 'project-b')];
+    const sessions = [coord('coord-a', 'project-a'), worker('wa', 'project-a'), coord('coord-b', 'project-b'), worker('wb', 'project-b'),
+      coord('coord-c', 'project-c'), worker('wc', 'project-c')];
+    // Three titles in an order that is neither ascending nor descending, so a title tie in either direction would reorder
+    // the boxes away from card order (mutations M11a and M11a2).
     const runs = [
       // An absent `lastMoveAt` is an older server: no move is known (`runLastMove`).
-      run(1, 'coord-a', 'wa', { program: 'billing', project: 'project-a' }),
-      run(2, 'coord-b', 'wb', { program: 'search-index', project: 'project-b' }),
+      run(1, 'coord-a', 'wa', { program: 'search-index', programTitle: 'Search index', project: 'project-a' }),
+      run(2, 'coord-b', 'wb', { program: 'billing', programTitle: 'Billing', project: 'project-b' }),
+      run(3, 'coord-c', 'wc', { program: 'port-api', programTitle: 'Port the API', project: 'project-c' }),
     ];
     const { group, boxes, tree } = statusOf(sessions, runs);
-    expect(boxes.boxes.map((b) => b.view.lastMoveAt)).toEqual([null, null]);
+    expect(boxes.boxes.map((b) => b.view.lastMoveAt)).toEqual([null, null, null]);
+    expect(boxes.boxes.map((b) => b.view.coordinatorId)).toEqual(['coord-a', 'coord-b', 'coord-c']);
     const inTree = tree.flatMap((g) => g.rows).flatMap((r) => (r.kind === 'session' && r.depth === 0 && r.session.role === 'coordinator' ? [r.session.id] : []));
     expect(group('programmes').programmes.map((e) => (e.kind === 'box' ? e.box.view.coordinatorId : null))).toEqual(inTree);
     // With no second or orphan row, the entries are the group's boxes, in the order `boxes` has.
