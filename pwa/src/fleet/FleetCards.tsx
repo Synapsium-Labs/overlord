@@ -31,7 +31,7 @@ import { landingLineHoldPart, landingMarkerOf } from './landingLineView';
 import { useBoxClock } from './useBoxClock';
 import { cardBoxes, fleetHues, foldedCard, rowRun, trayOf } from './programmeBoxes';
 import { cardRows, type CardRows } from './cardRows';
-import { BoxKicker, ProgrammeBox } from './ProgrammeBox';
+import { ProgrammeBox, ProgrammeRowKicker } from './ProgrammeBox';
 import { fleetBoxes, programmePanel, type BoxClock, type PanelProgramme } from './programmePanel';
 import { fleetRowKey, type FleetRow } from './nestFleet';
 import { statusGroupLabel } from './statusGroups';
@@ -364,11 +364,7 @@ export function FleetCards({ selectedId, onOpen, lead = 'programmes' }: {
         />
       );
     }
-    return (
-      <section key={`prog:${p.card.row.slug}`} className="pg-box" data-hue={p.kicker.hue} data-state={p.state} data-kind={p.kind}>
-        <BoxKicker facts={p.kicker} state={p.state} except={null} />
-      </section>
-    );
+    return <ProgrammeRowKicker key={`prog:${p.card.row.slug}`} programme={p} />;
   };
   /** A row in no programme that asks the operator, lifted alone, its project named. */
   const lone = ({ project, row }: { project: string; row: FleetRow }): ReactNode => {

@@ -81,7 +81,7 @@ import { useFleetFlows } from '../../fleet/FleetFlows';
 import { useFolded, useRollupPrefs } from '../../fleet/foldState';
 import { cardsOf, childRunContext, fleetTree, workingOn, type FleetTreeGroup } from '../../fleet/fleetTree';
 import { orphanNote } from '../../fleet/orphanWords';
-import { BoxKicker, ProgrammeBox } from '../../fleet/ProgrammeBox';
+import { ProgrammeBox, ProgrammeRowKicker } from '../../fleet/ProgrammeBox';
 import { fleetBoxes, programmePanel, type PanelProgramme } from '../../fleet/programmePanel';
 import { useFleetProgrammeCards } from '../../fleet/FleetProgrammes';
 import type { ProgHue } from '../../fleet/programmeBoxes';
@@ -333,11 +333,7 @@ function StatusTable({ selectedId, phoneTab, onTab }: {
   const programme = (e: StatusProgramme): ReactNode => {
     if (e.kind === 'box') return box(e.box);
     const p = e.programme;
-    return (
-      <section key={`prog:${p.card.row.slug}`} className="pg-box" data-hue={p.kicker.hue} data-state={p.state} data-kind={p.kind}>
-        <BoxKicker facts={p.kicker} state={p.state} except={null} />
-      </section>
-    );
+    return <ProgrammeRowKicker key={`prog:${p.card.row.slug}`} programme={p} />;
   };
 
   // Needs you drawing anything is held open, whatever is stored (D-6088 rule 5; the model's `held`); every other group

@@ -37,7 +37,7 @@ import {
   footerWords, movementWords, programmeProgress, reposWords, type BoxState, type ProgHue, type ProgrammeBoxView, type Tray,
 } from './programmeBoxes';
 import { useFleetProgramme } from './FleetProgrammes';
-import type { ProgrammeKickerFacts } from './programmePanel';
+import type { PanelProgramme, ProgrammeKickerFacts } from './programmePanel';
 import './programmeBox.css';
 
 /** No runs heard: the Spec link's home project is looked for in none. */
@@ -164,6 +164,17 @@ export function BoxKicker({ facts, state, except, now, more = 0, project }: {
         </div>
       )}
     </div>
+  );
+}
+
+/** A programme with no box of its own, a coordinator's second programme or an orphaned one (`PanelProgramme.kind`): its kicker
+ *  alone, in the box's frame, its repositories' line naming every project (`except` null). Both skins draw it, so the one
+ *  component says how (the caller keys it). */
+export function ProgrammeRowKicker({ programme }: { programme: PanelProgramme }): ReactNode {
+  return (
+    <section className="pg-box" data-hue={programme.kicker.hue} data-state={programme.state} data-kind={programme.kind}>
+      <BoxKicker facts={programme.kicker} state={programme.state} except={null} />
+    </section>
   );
 }
 
