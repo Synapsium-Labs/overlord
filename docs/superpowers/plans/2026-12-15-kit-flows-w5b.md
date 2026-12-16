@@ -372,7 +372,8 @@ section). Wave 17's final review: `review-6085-3a7e0f63.md` (F1, A-1).
 - **D-9800:** the spec's kind colours are "generated with the theme seeds"; the two hand-tuned palettes (`:root`, the
   default Phosphor & Ink, and `[data-theme='light']`) have no seed, so their four `--kind-*` values are written by hand in
   the same hue families and held by the same contrast rows as the generated ten.
-- **D-9801:** the hidden list adds a fifth Flows table to §7, `flow_hidden_templates` (slot 181 at this plan, positional),
+- **D-9801:** the hidden list adds a fifth Flows table to §7, `flow_hidden_templates` (slot 181 at this plan, positional;
+  landed at 182, see Outcome),
   keyed by template id so every version of a hidden template stays hidden, and an eleventh door to §8,
   `PUT /api/flows/templates/hidden`, behind the account gate with no step-up.
 - **D-9802:** §13 Q2's "still gets its template moved to vN notice" cannot be tested against a notice, because none exists
@@ -387,4 +388,19 @@ section). Wave 17's final review: `review-6085-3a7e0f63.md` (F1, A-1).
 
 ## Outcome
 
-To be written when the wave is built.
+Built as planned, with these differences. The task note, `docs/superpowers/programs/kit/flows-w5b.md`, has the detail.
+
+- **Order.** Task 7 (the kind tokens) was built first, by the coordinator's leave; then Tasks 1 to 6, 8 and 9.
+- **Slot.** D-9770 (#5048) landed a migration at 181 first, so this branch merged `origin/main` and renumbered
+  `flow_hidden_templates` to 182 in a commit of its own, with the coord-db pins, the migration-slots row, the four rewind
+  tests and the limit-samples offset.
+- **Task 3's answer guard.** Its rule became "apply an answer only if no later act's answer has been applied", so a
+  refused newer act no longer drops an older act's good answer (review ruling).
+- **Task 5** added, in review, a stale line for a failed read after a good one, a guard on an answer with no list, and dots
+  only while the flow is pinned. `failWord` moved to `flowWords.ts` so the new hook can use it.
+- **Task 6's red measurement.** Removing the handle's `stopPropagation` cannot turn "never starts the step's move" red,
+  since handles are siblings; the guard was measured with a handle press that starts the move instead. `stepButtonName`
+  gained `movable`, so a diagram that cannot move a step does not offer the arrow keys.
+- **Task 8** found 5a's browser walk stale: Tab now reaches a step's handles before the next step, as Decision 2 orders it.
+  The walk was updated to tab through them.
+- D-9805 was not used.
