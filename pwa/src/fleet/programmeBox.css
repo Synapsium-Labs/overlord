@@ -174,3 +174,31 @@
   background: var(--bg-surface);
 }
 .pg-sub { text-transform: uppercase; letter-spacing: 0.08em; }
+
+/* Left panel, programme first (desktop polish wave 250): the list led by programmes is three sections (`FleetCards`), each
+   under a head that is the Status view's group head at list scale (`.ins-group-head`): the chevron, the label and the
+   count, on the list's ground. A head is a row of the list, so it takes the tap floor, as the no-sessions toggle beside it
+   does. Needs you's head is held open (`aria-disabled`, never `disabled`): it stays focusable, its tap is ignored and the
+   pointer says so. A section's body keeps the list's own gap. None of these rules declares a colour: each reads the page's
+   own ink, so the contrast audit's census (which lists every colour-bearing rule it cannot ground, `design/audit.mjs`)
+   gains nothing. They live with the programme's own styles, which `FleetCards` imports through `ProgrammeBox`, so the
+   fleet stylesheet stays within its growth cap and no new stylesheet joins the audit's closed list. */
+.fleet-lead { display: grid; gap: var(--sp-2); min-width: 0; }
+.fleet-lead-head {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-1);
+  min-height: var(--tap-min);
+  padding: 0;
+  font-family: var(--family-mono);
+  font-size: var(--fs-sm);
+}
+.fleet-lead-head[aria-disabled='true'] { cursor: default; }
+.fleet-lead-count { font-variant-numeric: tabular-nums; }
+.fleet-lead-body { display: grid; gap: var(--sp-3); min-width: 0; }
+/* A row in no programme that asks the operator, lifted into Needs you: its project is named above it. */
+.fleet-lone { display: grid; gap: var(--sp-1); min-width: 0; }
+.fleet-lone-project {
+  font-family: var(--family-mono);
+  font-size: var(--fs-2xs);
+}
