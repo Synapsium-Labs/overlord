@@ -249,7 +249,7 @@ const childFlags = (child: number | null): string[] =>
  *  for `childFlags`' measured reason. A project id is a SQLite rowid: a positive safe integer, refused here otherwise. */
 const productFlags = (product: number | null): string[] => {
   if (product === null) return [];
-  if (!Number.isSafeInteger(product) || product < 1) throw new Error('CCD_ARGV: a project id is a positive integer');
+  if (!Number.isSafeInteger(product) || product < 1) throw new Error('CCD_ARGV.wsAdd: a project id (--product) is a positive integer');
   return ['--product', String(product)];
 };
 

@@ -41,6 +41,10 @@ export const PROJECTS_TEXT = {
   saved: 'Saved.',
   merged: (target: string): string => `Merged into ${target}.`,
   assigned: (slug: string, name: string): string => `${slug} is now in ${name}.`,
+  poolFrom: 'Pool from',
+  trackerFrom: 'Linear team from',
+  noSource: "None (each repository's own)",
+  sourcesWhy: "The project's sessions are placed by this repository's pool, and its programmes use this repository's Linear team.",
 } as const;
 
 /** Whose pool or Linear team a merge keeps, as the sheet offers it: the target's first (the default, call P-b). */
@@ -87,6 +91,15 @@ export function mergeTargets(products: readonly ProductWire[], source: number): 
   return products.filter((p) => p.id !== source);
 }
 
+/** What a project's Pool from and Linear team from offer (Projects P2): none first (each session's own repository, as before
+ *  projects), then each of its repositories. The value of none is the empty string. */
+export function sourceOptions(p: ProductWire): { value: string; label: string }[] {
+  return [{ value: '', label: PROJECTS_TEXT.noSource }, ...p.repositories.map((r) => ({ value: r, label: r }))];
+}
+
+/** A Pool from or Linear team from choice as the door takes it: the empty string is null (none). */
+export const sourceToSend = (value: string): string | null => (value === '' ? null : value);
+
 /** A name the create and rename doors will take (trimmed, non-blank), or null: the button stays off for null. */
 export function nameToSend(raw: string): string | null {
   const name = raw.trim();
@@ -98,6 +111,7 @@ const REFUSALS: Readonly<Record<string, string>> = {
   'unknown-product': 'That project is gone. Read the list again.',
   'unknown-programme': 'That programme is gone. Read the list again.',
   'merge-into-self': 'A project cannot merge into itself.',
+  'repository-not-in-product': 'That repository is not in this project any more. Read the list again.',
   'bad-request': 'The server refused the request.',
   unavailable: 'This server has no coordination database, so it holds no projects.',
 };

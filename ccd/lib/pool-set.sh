@@ -94,16 +94,19 @@ _session_pool_side() {   # id [project] -> "set <spelling>" | set-unreadable | s
 # A project id is the server's row id: a positive integer, no leading zero, at most 16 digits (bash's arithmetic never sees
 # it; the bound only keeps a runaway field small). Spelled once here; `cmd_ws_add` checks its `--product` against it.
 PRODUCT_ID_RE='^[1-9][0-9]{0,15}$'
+# The products projection's name under `$REG`, spelled once here (ccd-pool-sync, its writer, spells it once too). A variable,
+# not a literal path, so the account projection's filename scans (`pool-name-parity.test.ts`) keep counting that file alone.
+PRODUCT_POOLS_NAME=product-pools
 _product_id_valid() { local LC_ALL=C; [[ "${1-}" =~ $PRODUCT_ID_RE ]]; }   # word -> 0 iff a project id
 _product_field_read() {   # id -> PRODUCT_FIELD_ID (the project id) or PRODUCT_FIELD_WHY (`unreadable` | `malformed`); call it bare
   # THE ONE READER OF `$REG/<id>.product`. The poolset entry's tests: a link, a non-regular or an unreadable file is
   # `unreadable`; the read is bounded and a NUL, a cap hit or bytes off the id grammar (a trailing newline included, since
   # `ws-add` writes the bare id) are `malformed`. Neither is ever a refusal: the caller places by the repository.
-  local LC_ALL=C f="$REG/$1.product" v=""
+  local LC_ALL=C f="$REG/$1.product" pid=""
   PRODUCT_FIELD_ID=''; PRODUCT_FIELD_WHY=''
   [[ -L "$f" || ! -f "$f" || ! -r "$f" ]] && { PRODUCT_FIELD_WHY=unreadable; return 0; }
-  if { IFS= read -r -d '' -n 17 v; } 2>/dev/null < "$f"; then v=""; fi
-  if _product_id_valid "$v"; then PRODUCT_FIELD_ID="$v"; else PRODUCT_FIELD_WHY=malformed; fi
+  if { IFS= read -r -d '' -n 17 pid; } 2>/dev/null < "$f"; then pid=""; fi
+  if _product_id_valid "$pid"; then PRODUCT_FIELD_ID="$pid"; else PRODUCT_FIELD_WHY=malformed; fi
   return 0
 }
 _product_pool_source() {   # project-id -> PRODUCT_POOL_SRC (the repository whose tag is the project's pool) and PRODUCT_POOL_STATE (that tag's word), or PRODUCT_POOL_WHY; call it bare
@@ -114,8 +117,8 @@ _product_pool_source() {   # project-id -> PRODUCT_POOL_SRC (the repository whos
   # grammar, a repeated row or field, past its lease) is a reason WHY on the variable, and the caller places by the
   # session's own repository, as before P2 (call P-a). A positive answer needs a whole, fresh document naming the project
   # with a repository: `-` is a project that keeps no repository's pool. Bounded and fork-free: it runs on the tick.
-  local LC_ALL=C f="$REG/product-pools" body="" line k v id src found="" lease="" now sEpoch="" sIssued="" sLease="" sEnd=""
-  local numRe='^(0|[1-9][0-9]{0,17})$' srcRe='^([A-Za-z0-9_][A-Za-z0-9._-]{0,127}|-)$' bad="is in a malformed products projection"
+  local LC_ALL=C f="$REG/$PRODUCT_POOLS_NAME" body="" line k v id src found="" lease="" now sEpoch="" sIssued="" sLease="" sEnd=""
+  local prodNumRe='^(0|[1-9][0-9]{0,17})$' srcRe='^([A-Za-z0-9_][A-Za-z0-9._-]{0,127}|-)$' bad="is in a malformed products projection"
   local -A prod_seen=()
   PRODUCT_POOL_SRC=''; PRODUCT_POOL_STATE=''; PRODUCT_POOL_WHY=''
   [[ ! -e "$f" && ! -L "$f" ]] && { PRODUCT_POOL_WHY="has no products projection ($f absent)"; return 0; }
@@ -127,9 +130,9 @@ _product_pool_source() {   # project-id -> PRODUCT_POOL_SRC (the repository whos
     [[ -z "$line" ]] && continue
     k=${line%% *}; v=${line#* }
     case "$k" in
-      epoch)  [[ -z "$sEpoch" && "$v" =~ $numRe ]] || { PRODUCT_POOL_WHY="$bad"; return 0; }; sEpoch=1 ;;
-      issued) [[ -z "$sIssued" && "$v" =~ $numRe ]] || { PRODUCT_POOL_WHY="$bad"; return 0; }; sIssued=1 ;;
-      lease)  [[ -z "$sLease" && "$v" =~ $numRe ]] || { PRODUCT_POOL_WHY="$bad"; return 0; }; sLease=1; lease="$v" ;;
+      epoch)  [[ -z "$sEpoch" && "$v" =~ $prodNumRe ]] || { PRODUCT_POOL_WHY="$bad"; return 0; }; sEpoch=1 ;;
+      issued) [[ -z "$sIssued" && "$v" =~ $prodNumRe ]] || { PRODUCT_POOL_WHY="$bad"; return 0; }; sIssued=1 ;;
+      lease)  [[ -z "$sLease" && "$v" =~ $prodNumRe ]] || { PRODUCT_POOL_WHY="$bad"; return 0; }; sLease=1; lease="$v" ;;
       prod)   [[ "$v" == *' '* ]] || { PRODUCT_POOL_WHY="$bad"; return 0; }
               id=${v%% *}; src=${v#* }
               _product_id_valid "$id" && [[ "$src" =~ $srcRe && -z "${prod_seen[$id]+x}" ]] || { PRODUCT_POOL_WHY="$bad"; return 0; }

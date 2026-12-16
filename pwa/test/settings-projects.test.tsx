@@ -7,6 +7,7 @@ import type { ProductsAnswer, ProductWire } from '../../shared/products';
 import { ProjectsSection, type ProjectsApi } from '../src/screens/settings/ProjectsSection';
 import {
   PROJECTS_TEXT as W, mergeTargets, nameToSend, productLine, productsOf, projectsRefusal, repositoriesInNoProject, repositoriesToAdd,
+  sourceOptions, sourceToSend,
 } from '../src/screens/settings/projectsWords';
 
 vi.mock('../src/fleet/useProjectRows', () => ({ loadProjects: () => Promise.resolve({ roots: [], projects: [] }) }));
@@ -32,6 +33,7 @@ const fakeApi = (list: unknown = LIST) => {
     setProductRepository: vi.fn(async () => answer),
     mergeProduct: vi.fn(async () => answer),
     assignProgrammeProduct: vi.fn(async () => ({ ok: true, slug: 'programme-a', product: 1 })),
+    setProductSources: vi.fn(async () => answer),
   };
 };
 const mount = async (api = fakeApi(), box: string[] = ['repo-a', 'repo-b', 'repo-c']) => {
@@ -60,6 +62,14 @@ describe('projectsWords (L1)', () => {
     expect(nameToSend(' product-c ')).toBe('product-c');
     expect(projectsRefusal({ status: 409, body: { ok: false, error: 'product-name-taken' } })).toBe('Another project already has that name.');
     expect(projectsRefusal(new Error('network'))).toBe('The request failed. Try again.');
+    expect(projectsRefusal({ status: 409, body: { ok: false, error: 'repository-not-in-product' } }))
+      .toBe('That repository is not in this project any more. Read the list again.');
+  });
+
+  it('offers none, then each of the project\'s repositories, as a pool or team source; none is sent as null', () => {
+    expect(sourceOptions(product(3, 'p', ['repo-a', 'repo-b'])).map((o) => o.value)).toEqual(['', 'repo-a', 'repo-b']);
+    expect(sourceToSend('')).toBeNull();
+    expect(sourceToSend('repo-a')).toBe('repo-a');
   });
 });
 
@@ -135,6 +145,26 @@ describe('Settings › Projects', () => {
     fireEvent.change(rowOf(1).querySelector('[data-settings-input="project-rename"]')!, { target: { value: 'product-b' } });
     fireEvent.click(rowOf(1).querySelector('[data-settings-control="project-rename-save"]')!);
     await screen.findByText('Another project already has that name.');
+  });
+
+  it("sets whose pool and Linear team a project keeps: one of its repositories or none (Projects P2)", async () => {
+    const two = product(1, 'product-a', ['repo-a', 'repo-b'], { poolOf: 'repo-a' });
+    const api = await mount(fakeApi({ ...LIST, products: [two, B] }));
+    const pool = rowOf(1).querySelector('[data-settings-input="project-pool-from"]') as HTMLSelectElement;
+    const tracker = rowOf(1).querySelector('[data-settings-input="project-tracker-from"]') as HTMLSelectElement;
+    expect([...pool.options].map((o) => o.value)).toEqual(['', 'repo-a', 'repo-b']);
+    expect([pool.value, tracker.value]).toEqual(['repo-a', '']);
+    fireEvent.change(pool, { target: { value: 'repo-b' } });
+    await waitFor(() => expect(api.setProductSources).toHaveBeenCalledWith(1, { pool: 'repo-b' }));
+    fireEvent.change(tracker, { target: { value: 'repo-a' } });
+    await waitFor(() => expect(api.setProductSources).toHaveBeenCalledWith(1, { tracker: 'repo-a' }));
+    fireEvent.change(pool, { target: { value: '' } });
+    await waitFor(() => expect(api.setProductSources).toHaveBeenCalledWith(1, { pool: null }));
+  });
+
+  it('a project with no repositories offers no pool or team choice', async () => {
+    await mount(fakeApi({ ...LIST, products: [product(1, 'product-a', [])] }));
+    expect(rowOf(1).querySelector('[data-product-sources]')).toBeNull();
   });
 
   it('a failed read shows Read again, never an empty list', async () => {
