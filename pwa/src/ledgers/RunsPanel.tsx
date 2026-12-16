@@ -336,7 +336,8 @@ export function RunsPanel({
   // and its status) and a further press waits with it. Once the press's rows are drawn its status says how many it added, and when
   // that press drew the last rows, so the button has left, the focus goes to the first new row's link, never to the page. The first
   // new row is the first row in reading order that the press added, which a review nested under an already drawn work run can put
-  // above the rows drawn before (`pressedAt.drawn` names those).
+  // above the rows drawn before (`pressedAt.drawn` names those); a run that closed while the page was awaited sits above every
+  // drawn row, so only rows past the first drawn one count.
   //
   // A SHRINK THAT REMOVES A FOCUSED SHOW MORE (desktop polish task 6e). A reread with no press can answer fewer runs, or fail, and
   // so take the button away while it holds the focus. The button's ref is a stable callback that sees it detach before React
@@ -429,8 +430,11 @@ export function RunsPanel({
     }
     const added = drawnCount - from;
     sayMore(added > 0 ? moreShownWords(added) : null);
-    const first = [...(finishedList.current?.querySelectorAll<HTMLElement>(':scope > li.prc-row') ?? [])]
-      .find((li) => !drawn.has(Number(li.dataset.run)))?.querySelector<HTMLElement>('.prc-run-link');
+    // Past the first row the press had drawn: a run that closed while the page was awaited enters above every drawn row, and the
+    // press did not add it. A nested review sits below its drawn work run, so it still qualifies.
+    const rows = [...(finishedList.current?.querySelectorAll<HTMLElement>(':scope > li.prc-row') ?? [])];
+    const firstDrawn = rows.findIndex((li) => drawn.has(Number(li.dataset.run)));
+    const first = rows.slice(Math.max(firstDrawn, 0)).find((li) => !drawn.has(Number(li.dataset.run)))?.querySelector<HTMLElement>('.prc-run-link');
     if (moreButton.current === null && onPage()) {
       if (first !== undefined && first !== null) first.focus();
       else if (left) focusSurvivor();

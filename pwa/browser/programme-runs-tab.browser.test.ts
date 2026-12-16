@@ -280,8 +280,8 @@ for (const width of [1280, 390] as const) {
 // that much room beside the console's own rail, so the wide branch was never laid out in a case. This window is chosen to cross the
 // threshold, and the case first proves that it does, so it can never pass on the stacked branch. It then measures what the branch
 // is for: the header row drawn with its nine column names, one track per column in every row's cells, each row's cells starting
-// where the header's columns start (a review indented under its work run by its own indent), no stacked label shown, and nothing
-// scrolling sideways. `CCRC_SHOTS=<a directory>` keeps one picture per skin and palette of the panel with Finished open.
+// where the header's columns start, no stacked label shown, and nothing scrolling sideways. A nested review is checked only for
+// its indent (greater than zero), not for the alignment of its columns. `CCRC_SHOTS=<a directory>` keeps one picture per skin and palette of the panel with Finished open.
 const WIDE = 1600;
 for (const skin of SKINS) {
   for (const theme of THEMES) {

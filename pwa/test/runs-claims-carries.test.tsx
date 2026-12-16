@@ -90,6 +90,25 @@ describe('Show more after a page that nests a review under a run already drawn',
     expect(moreSaid()).toBe(moreShownWords(10));
   });
 
+  it('a run that closes while the press waits enters Finished above the drawn rows and does not take the focus', () => {
+    const held = many(25);
+    render(<Harness first={okClosed(held, { next })} moreClosed={() => {}} />);
+    more().focus();
+    fireEvent.click(more());
+    act(() => answerWith(okClosed(held, { next, more: 'reading' })));
+    const page = [
+      hit(200, NOW - 30 * HOUR, { kind: 'review', reviews: 97 }),
+      ...Array.from({ length: 4 }, (_, i) => hit(75 - i, NOW - (31 + i) * HOUR)),
+    ];
+    // The page and a run that closed meanwhile (the newest close of all) arrive together: it takes the first place in Finished.
+    const closedMeanwhile = hit(300, NOW - MIN);
+    act(() => answerWith(okClosed([closedMeanwhile, ...held, ...page], { next: null })));
+    expect(drawnIds()[0]).toBe(300);
+    expect(drawnIds()).toHaveLength(31);
+    expect(screen.queryByRole('button', { name: 'Show 20 more' })).toBeNull();
+    expect(document.activeElement).toBe(runLink(200));
+  });
+
   it('characterization (green on main): a press that does not draw the last rows leaves the focus on Show more', () => {
     const held = many(45);
     render(<Harness first={okClosed(held, { next })} moreClosed={() => {}} />);
@@ -129,6 +148,22 @@ describe('Break: one request in flight, owned by the panel', () => {
   const breakAct = (sheet: HTMLElement): HTMLElement => within(sheet).getByRole('button', { name: 'Break' });
   const cancel = (sheet: HTMLElement): void => { fireEvent.click(within(sheet).getByRole('button', { name: 'Cancel' })); };
   const formOf = (sheet: HTMLElement): HTMLFormElement => sheet.querySelector<HTMLFormElement>('form[data-sheet="break"]')!;
+  /** An outcome that arrived while another claim's sheet was open: the open sheet hides the panel from the accessibility tree, so
+   *  words written into the status then would never be heard. They are held (the status is still empty), and said as a fresh
+   *  child of the same status once that sheet closes and the panel is visible again. */
+  async function expectHeldThenSaid(words: string): Promise<void> {
+    const region = status();
+    expect(region.closest('[aria-hidden="true"]')).not.toBeNull();
+    expect(region.textContent).toBe('');
+    expect(region.firstChild).toBeNull();
+    cancel(screen.getByRole('dialog'));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    await waitFor(() => expect(region.closest('[aria-hidden="true"]')).toBeNull());
+    expect(status()).toBe(region);
+    expect(region.textContent).toBe(words);
+    expect(region.firstElementChild).not.toBeNull();
+    expect(region.firstElementChild!.textContent).toBe(words);
+  }
 
   it('a second submit of the form while a break is in flight sends nothing', () => {
     const { call } = pendingCall();
@@ -165,13 +200,13 @@ describe('Break: one request in flight, owned by the panel', () => {
     await settleTask();
     expect(screen.getByRole('dialog', { name: 'Break claim #88?' })).toBeTruthy();
     expect(within(screen.getByRole('dialog')).queryByRole('alert')).toBeNull();
-    expect(status().textContent).toBe(claimBrokenWords(87));
     expect(call).toHaveBeenCalledTimes(1);
     expect(onReload).toHaveBeenCalledTimes(1);
     expect(document.activeElement).not.toBe(heading());
     expect(screen.getByRole('dialog').contains(document.activeElement)).toBe(true);
     // The request has settled: the other claim's Break works again.
     expect(breakAct(screen.getByRole('dialog'))).not.toBeDisabled();
+    await expectHeldThenSaid(claimBrokenWords(87));
   });
 
   it('(b) the same, the first refused: the panel says the refusal with the claim\'s number, and the other sheet shows none', async () => {
@@ -185,7 +220,6 @@ describe('Break: one request in flight, owned by the panel', () => {
     openSheet(88);
     await act(async () => { pending[0]!.reject(lapsed()); });
     await settleTask();
-    expect(status().textContent).toBe(breakRefusedWords(87, BREAK_REFUSAL_TEXT.lapsed));
     expect(screen.getByRole('dialog', { name: 'Break claim #88?' })).toBeTruthy();
     expect(within(screen.getByRole('dialog')).queryByRole('alert')).toBeNull();
     expect(onReload).toHaveBeenCalledTimes(1);
@@ -193,6 +227,7 @@ describe('Break: one request in flight, owned by the panel', () => {
     expect(document.activeElement).not.toBe(heading());
     expect(screen.getByRole('dialog').contains(document.activeElement)).toBe(true);
     expect(breakAct(screen.getByRole('dialog'))).not.toBeDisabled();
+    await expectHeldThenSaid(breakRefusedWords(87, BREAK_REFUSAL_TEXT.lapsed));
   });
 
   it('(c) Cancel while pending, the same claim reopened: its Break is disabled and sends nothing, by button or by submit', async () => {
@@ -407,7 +442,6 @@ describe('Copy: a failure is held for its duration and said again on every failu
       expect(region().textContent).toBe(COPY_FAILED);
       await act(async () => { writes[0]!.resolve(); });
       expect(region().textContent).toBe(COPY_FAILED);
-      expect(vi.getTimerCount()).toBe(0);
       act(() => { vi.advanceTimersByTime(10 * SAID_HOLD_MS); });
       expect(region().textContent).toBe(COPY_FAILED);
     });

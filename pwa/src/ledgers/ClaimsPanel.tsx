@@ -13,7 +13,8 @@
 // Cancel stays enabled, closes the sheet and cannot recall the request. An answer that finds the sheet no longer open on its claim
 // (closed, or open on another claim) says its outcome in the panel's status ("Claim #N broken", the maybe-landed sentence, or
 // `breakRefusedWords` for a refusal, since the sheet that would show it is gone) and re-reads, and moves no focus and shows
-// nothing in the sheet that is open.
+// nothing in the sheet that is open. An open sheet hides the panel from assistive technology, so an outcome that arrives while a
+// sheet is open on another claim is held and said, as a fresh node of the one status, when that sheet closes.
 //
 // THE FOCUS (review 5045 F4). A settled break puts the focus on the panel's heading, and so does closing the sheet once its opener
 // has left the list (a refusal that took the row away): never the page. The sheet's own give-back, and the dialog library's on the
@@ -80,7 +81,19 @@ export function ClaimsPanel({ claims, sessionIds, onReload, call = breakClaim }:
   const [target, setTarget] = useState<ClaimSummary | null>(null);
   /** The claim the sheet is open on, as an answer that arrives later reads it (the committed `target` is not visible to it). */
   const openOn = useRef<number | null>(null);
-  const [said, setSaid] = useState('');
+  // The panel's polite status: one region that never moves; each thing it says is a fresh node keyed by its own number, so a
+  // sentence said again is a change a screen reader hears, and the region holds no child while quiet (`.prc-said:empty`).
+  const [said, setSaid] = useState<{ readonly n: number; readonly text: string } | null>(null);
+  const saidCount = useRef(0);
+  /** An outcome that arrived while a sheet was open on another claim: the open sheet hides the panel from assistive technology,
+   *  so it is said when that sheet closes. */
+  const held = useRef<string | null>(null);
+  /** A held outcome goes first, so a sheet's own answer never drops it. */
+  const say = (text: string): void => {
+    const all = held.current === null ? text : `${held.current} ${text}`;
+    held.current = null;
+    setSaid({ n: ++saidCount.current, text: all });
+  };
   const [refusal, setRefusal] = useState<string | null>(null);
   /** The claim whose break request is out, or null: a ref so a second submit in the same batch sees it, and state to draw Break disabled. */
   const inFlight = useRef<number | null>(null);
@@ -91,7 +104,18 @@ export function ClaimsPanel({ claims, sessionIds, onReload, call = breakClaim }:
   /** Set when the sheet closes: `true` puts the focus on the heading whatever holds it, `false` only when the page holds it. */
   const refocus = useRef<boolean | null>(null);
   const show = (next: ClaimSummary | null): void => { openOn.current = next === null ? null : next.id; setTarget(next); };
-  const close = (): void => { refocus.current ??= false; show(null); };
+  const close = (): void => {
+    refocus.current ??= false;
+    const owed = held.current;
+    held.current = null;
+    if (owed !== null) say(owed);
+    show(null);
+  };
+  /** Says an outcome now, or holds it while a sheet is open on another claim (the claim's own sheet is closing as it says it). */
+  const sayOrHold = (id: number, text: string): void => {
+    if (openOn.current !== null && openOn.current !== id) held.current = held.current === null ? text : `${held.current} ${text}`;
+    else say(text);
+  };
   const submit = async (c: ClaimSummary): Promise<void> => {
     if (inFlight.current !== null) return;
     inFlight.current = c.id;
@@ -110,11 +134,11 @@ export function ClaimsPanel({ claims, sessionIds, onReload, call = breakClaim }:
     const stillHere = openOn.current === c.id;
     if (how === null) {
       // A refusal stays in the sheet while it is open on this claim; else the panel says it, with the claim's number.
-      if (stillHere) setRefusal(sentence); else setSaid(breakRefusedWords(c.id, sentence));
+      if (stillHere) setRefusal(sentence); else sayOrHold(c.id, breakRefusedWords(c.id, sentence));
       onReload();
       return;
     }
-    setSaid(how === 'broken' ? claimBrokenWords(c.id) : breakMaybeLandedWords(c.id));
+    sayOrHold(c.id, how === 'broken' ? claimBrokenWords(c.id) : breakMaybeLandedWords(c.id));
     onReload();
     // Only a sheet still open on this claim is closed and the focus moved: an operator who moved on is left where they are.
     if (stillHere) { refocus.current = true; show(null); }
@@ -159,7 +183,7 @@ export function ClaimsPanel({ claims, sessionIds, onReload, call = breakClaim }:
   return (
     <section className="pv-card prc-claims" aria-label={CLAIMS_HEADING} data-testid="programme-claims">
       <h2 className="pv-h" ref={heading} tabIndex={-1}>{CLAIMS_HEADING}</h2>
-      <p className="prc-said" role="status">{said}</p>
+      <p className="prc-said" role="status">{said !== null && <span key={said.n}>{said.text}</span>}</p>
       {claims === 'reading' ? null
         : claims === 'failed'
           ? <FailedLine text={CLAIMS_FAILED} onRetry={onReload} />
