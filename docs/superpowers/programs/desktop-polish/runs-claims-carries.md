@@ -40,10 +40,12 @@ characterization.
 - **A review nested under an already drawn parent (A4).** Finished rows are ordered with each review directly under its work
   run. When the page a press waits on brings a review of a work run that is already drawn, the review is put above the rows the
   press drew, so the press's "first new row", read as the row at the press's count, was an old row: the focus went to the run
-  drawn just before the press. The press record now keeps the ids of the Finished rows drawn at the press, and the focus goes to
-  the first row in reading order that is not one of them, the nested review. Red before: the focus was on `Open run 81`, an old
-  row, where `Open run 200`, the review, was expected. The count said is unchanged (10 rows, a fresh node). Characterization: a
-  press that does not draw the last rows leaves the focus on Show more.
+  drawn just before the press. The press record now keeps the ids of the Finished rows drawn at the press and the ids of the live
+  runs at the press, and the focus goes to the first row in reading order whose id is in neither set (and that sits from the first
+  row drawn at the press on), the nested review. Red before: the focus was on `Open run 81`, an old row, where `Open run 200`, the
+  review, was expected. The count said is unchanged (10 rows, a fresh node). Characterization: a press that does not draw the last
+  rows leaves the focus on Show more. (Fix round 1 below changed which runs count as added; the first wording here named drawn rows
+  only.)
 - **Break pressed twice (P4).** A second submit while a break is in flight sends nothing: a synchronous guard, since two submits
   in one batch both ran before the button's disabled state was drawn (red before: 2 calls where 1 was expected). Two separate
   clicks already sent one, because the button disables between them (characterization).
@@ -65,9 +67,11 @@ characterization.
 - **Mutants**, each reverted by hand and restored: the first-new-row choice back to the row at the count; the in-flight guard
   removed; Break disabled only for the claim in flight; the answer treating the sheet as always still open; the opener's focus
   move removed. Each turned a named case red.
-- **Left as they are, by ruling:** the per-claim Break refs are kept for every claim drawn, never pruned (bounded, harmless); a Break
-  disabled by another claim's break in flight says nothing about why (not asked); `breakRefusedWords` has no case of its own in the
-  words suite (the cancel-and-refused case pins its exact sentence).
+- **Left as they are:** the per-claim Break refs are kept for every claim drawn, never pruned (bounded, harmless). Two more are the
+  worker's own reading of the plan, not rulings. The cross-claim lock (Break disabled in every sheet while any break is in flight)
+  is the worker's reading of carry A2, which the coordinator accepted as built; the plan does not ask for it. Words for a Break
+  that is disabled by another claim's break stay a parked item: the plan did not ask for them, so a disabled Break says nothing
+  about why. The refusal sentence of `breakRefusedWords` is pinned by a case that writes it out in full (fix round 1, F3).
 
 ## Step 3: Copy's failure, held and said again
 
@@ -114,16 +118,70 @@ red before the fix, and a mutant that turns it red again.
   top does not. Red before: the focus on the newly closed run instead of the nested review.
 - A test assertion that counted every fake timer while the panel was mounted is dropped (fragile against unrelated timers), and the
   wide case's comment now says a nested review is checked for its indent, not for column alignment.
-- **Known limit, not fixed (parity with main):** a held outcome is put in the status in the same render that closes the sheet, before
-  the dialog library shows the rest of the page to assistive technology again. The own-sheet success path has said its words the same
-  way since #4318. The jsdom cases measure the end state only; no screen reader was measured.
+- The first version put a held outcome in the status in the same render that closes the sheet, before the dialog library shows the
+  rest of the page to assistive technology again, and the own-sheet success path had said its words that way since #4318. Fix round 1
+  (F2, below) fixed both.
+
+## Fix round 1 (review 6118)
+
+The review of the pushed branch found six things. The coordinator ruled that all six be fixed in one round. A seventh (a real-browser
+press onto a nested review) and the 200-run timing case need no action. Measured red before each fix on the code as it stood; the
+F1 and F2 reds are the failure text of the new case run against the old code or the mutant that restores it.
+
+- **F1: a review that was live at the press took the focus.** A closed review is placed under its work run wherever its own close
+  falls, so a review that was live at the press and closed while the page was awaited landed right under a drawn work run and was
+  taken for an added row (the earlier comment, "it sits above every drawn row", held for a closed work run only). The press
+  record now keeps the live runs' ids beside the drawn rows' ids, and a row counts as added only when its id is in neither. The
+  slice from the first drawn row stays: it leaves out a run the panel never saw (opened and closed while the page was awaited),
+  which neither set holds, and the existing case of a newly closed run at the top pins it. Case: "a review that was live at the
+  press and closes while the page is awaited, under a drawn work run, does not take the focus". Red before:
+  `expected <a …> to be <a …>`, the focus on `Open run 201` (the review) where `Open run 80`, the first row the press drew, was
+  expected. Green after.
+- **F2: the said outcome was written while the status was still hidden.** The status text was written in the same commit that closes
+  the sheet, while the panel was inside the dialog library's `aria-hidden` subtree; text already in a region when it is exposed is
+  not announced. The order was measured in jsdom with a probe that wrapped the status's child insertion and the removal of
+  `aria-hidden`: the node went in while hidden and the un-hide came after. Now every sentence the panel says is kept pending while any
+  ancestor of the status carries `aria-hidden="true"`, and a `MutationObserver` on the page (subtree, `aria-hidden` only) writes it
+  the first time the status is exposed, then disconnects; it is written at once when the status is already exposed, and the
+  observer is disconnected on unmount. The held outcome and the sheet's own success share the one path, so the own-sheet path
+  (which had said its words that way since #4318) is fixed too, and the earlier known limit is gone. The cases record the order with
+  a wrap of the status's `appendChild` and `insertBefore` and of `removeAttribute`, and expect `['exposed', 'inserted']`: the held
+  cases (a) and (b) through `expectHeldThenSaid`, and "the sheet's own success is said only after the page is exposed again, the
+  same order as a held outcome". Red before (with the sentence written at once): `expected [ 'inserted while hidden', 'exposed' ] to
+  deeply equal [ 'exposed', 'inserted' ]`, in all three. Two more cases guard the new code: "a sentence is said at once when nothing
+  hides the status" and "the watcher for an exposed status is disconnected when the panel unmounts". Cases that read the status
+  right after the dialog left now wait for the words. No screen reader was run; the claim is the measured order plus the platform
+  rule that a region reports changes made while it is exposed.
+- **F3: the refusal sentence and the join were not pinned by a literal.** Case (b) built its expected text by calling
+  `breakRefusedWords`, so a change to the format changed both sides. It now expects
+  `Break of claim #87: This claim had already lapsed, so there was nothing to break.` written out. New case (e) holds a sentence that
+  already ends in a full stop (`breakMaybeLandedWords`, the unreadable 2xx) behind another claim's sheet and joins it with that
+  sheet's own answer; it expects `The break of claim #87 may have landed; the list is read again. Claim #88 broken` written out.
+  Red with each mutant of F3 below. The words suite has no case of its own for either, so these two cases are their pin.
+- **F4: the focus check on a Break's removal had no case.** The case "an opener that does not hold the focus goes while the focus is
+  on the page: the heading does not take it" puts the focus on the body, removes a Break that does not hold it by a re-read, and
+  expects the focus still on the body. Red with the check removed: `expected <h2 class="pv-h" tabindex="-1"> to be <body …>`.
+- **F5** is the wording change under "Left as they are", in Step 2. **F6** moves the wide-layout block above the keyboard Show more
+  case's header comment in the browser file, so each comment heads its own `describe`; content unchanged, typecheck only.
+- **Mutants of this round**, each run, red as named, and restored:
+  - F1: the old drawn-only rule restored (a row counts as added when its id is not among the drawn rows) turns the F1 case red
+    (`expected <a …> to be <a …>`, the focus on the review).
+  - F2: the sentence written at once whatever hides the status turns (a), (b) and the own-success case red
+    (`[ 'inserted while hidden', 'exposed' ]` against `[ 'exposed', 'inserted' ]`) and the watcher case red (no watcher made);
+    the watcher not disconnected on unmount turns the watcher case red (`expected [...] to include <Anonymous Class>{}`); a sentence
+    never written at once turns "a sentence is said at once…" red (`expected '' to be 'Claim #87 broken'`).
+  - F3: the refusal format with the `#` dropped, with the colon dropped, and with the `Break of` prefix changed each turn (b) red
+    (`expected 'Break of claim 87: …' to be 'Break of claim #87: …'`, and the like); `saidTogether` always appending a full stop turns
+    (e) red (`expected 'The break of claim #87 may have lande…' to be …`).
+  - F4: the `document.activeElement === was` check removed turns the new case red.
 
 ## Gates run before the push
 
 All on the fleet box through the test slice, at the branch's last code commit, on neutral fixtures.
 
-- `pwa/test/runs-claims-carries.test.tsx` (new, 19 cases), `runs-claims-tab`, `programme-screen` and `runs-claims-words`: green. The
-  pwa typecheck: no errors.
+- `pwa/test/runs-claims-carries.test.tsx` (new, 25 cases after fix round 1; 19 before), `runs-claims-tab`, `programme-screen` and
+  `runs-claims-words`: green (205 tests). The pwa typecheck: no errors. The figures below this line, from the first round of gates,
+  were not re-measured in fix round 1.
 - The guards that read the browser folder (`browser-dist`, `browser-leg`, `browser-theme-ids`, `browser-tools`): 75 of 75. The server's
   hibernation and delegation censuses: 54 of 54.
 - The browser file, whole: 21 of 22, every wide-layout, fit and keyboard case green. The red one is the 200-run timing case, on a time

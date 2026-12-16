@@ -270,11 +270,6 @@ for (const width of [1280, 390] as const) {
   });
 }
 
-// Show more with the keyboard (review 5045 F5): Enter on the focused button draws the next rows; across each `find` page boundary
-// the button stays enabled and focused while the page reads (a disabled control drops the focus to the page in Chrome), its
-// status says what each press added, and the press that draws the last rows moves the focus to the first new row. Every later
-// page is held until the case lets it go (review 5053 A8), and every press puts a new node in the status, the same count as the
-// last press's included (review 5053 F1).
 // THE WIDE BRANCH (desktop polish completion plan task 6b). The header row and the grid of columns are drawn only once the Runs
 // panel is at least 64rem wide (a container query on the panel, not the window), and the window widths above never give the panel
 // that much room beside the console's own rail, so the wide branch was never laid out in a case. This window is chosen to cross the
@@ -367,6 +362,11 @@ for (const skin of SKINS) {
   }
 }
 
+// Show more with the keyboard (review 5045 F5): Enter on the focused button draws the next rows; across each `find` page boundary
+// the button stays enabled and focused while the page reads (a disabled control drops the focus to the page in Chrome), its
+// status says what each press added, and the press that draws the last rows moves the focus to the first new row. Every later
+// page is held until the case lets it go (review 5053 A8), and every press puts a new node in the status, the same count as the
+// last press's included (review 5053 F1).
 describe('Show more with the keyboard, past the page boundaries', () => {
   it('keeps the focus on Show more while a page reads, says what each press added, and ends on the first new row', async () => {
     const { ctx, page, errors } = await openApp(browser!, { skin: REFINED, theme: 'light', width: 1280 }, FIXTURE);
