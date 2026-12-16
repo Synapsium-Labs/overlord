@@ -55,8 +55,16 @@ assertion that failed, as the runner printed it.
   The tab's lease clock only ever moves forward: the rows are drawn with the later of the 30 s clock and the last lease end it
   reached. So if the browser's clock is corrected backwards after a lease end, a claim renewed in the meantime can be drawn lapsed,
   without Break, until the wall clock catches up or the tab is left. It fails safe: it hides Break and never offers it wrongly.
-- **Follow-up.** When a newer read shows the claim released or broken rather than lapsed, the press still says the lapsed sentence
-  (the case is rare; the plan fixed the lapsed sentence). Choosing the sentence by the read's own state is a follow-up.
+- **Fix round 1, review F2: the press's sentence follows the freshest row's state.** Built first, the press said the lapsed sentence
+  whenever it refused, so a claim a newer read showed released or broken was called "lapsed", where main's door gave the true
+  sentence. The plan is amended: the new L1 decider `pressRefusalOf` in `claimsTable.ts` answers the refusal table's `released` and
+  `broken` sentences for those states and `lapsed` for a lapsed row or a live row past its lease; a claim state added later falls to
+  the `ended` sentence, as `claimWord` draws it "ended". Still no door call, still the re-read.
+  - Red at c37a549b1f: the unit case, `TypeError: pressRefusalOf is not a function`; the two panel cases ("a Break pressed after a
+    newer read made the claim released|broken calls no door, says it was released|broken and reads the list again"), `expected
+    'This claim had already lapsed, so the…' to be 'The holder released this claim before…'` and `… to be 'This claim was already
+    broken.'`.
+  - Mutant F2m, `released` and `broken` answering the lapsed sentence: all three cases red with the same texts.
 
 ## Item 1 (cost): the clock while a dispatch is pending
 
@@ -72,7 +80,10 @@ assertion that failed, as the runner printed it.
   at 1 s: expected 1 to be +0`. "with no dispatch pending, no 1 s interval stands" and the landing case (a run moving from planned
   to working draws `working` at once, with no dispatch note, and is drawn by no later 1 s step) are green on main: they pin the
   change's edges.
-- **Mutants.** M2a, the 1 s clock handed to every row: the first case red, `run 1 drawn by a 1 s tick at 1 s: expected 1 to be +0`.
+- **Mutants.** M2a, the 1 s clock handed to every row: two cases red, the first, `run 1 drawn by a 1 s tick at 1 s: expected 1 to
+  be +0`, and the older "Show more draws only the new rows, and a clock tick draws again no Finished row whose words did not move",
+  `expected 'Last activityLast activity: 59m ago' to contain '1h ago'` (corrected in fix round 1, review F5; the first record named
+  one case).
   M2b, the 1 s clock always running: the no-pending case red, `expected [ 30000, 1000 ] to not include 1000`. The landing case has
   no mutant by design.
 - **Main's definition kept.** A stalled dispatch is still pending (the run words module's definition: its dispatch window has a
@@ -80,11 +91,22 @@ assertion that failed, as the runner printed it.
 - **Accepted step-back.** When a row leaves the 1 s clock (its dispatch lands), it is drawn by the 30 s clock from then on, so a
   minute-ladder word on that row, read from a clock up to 30 s older, may step back once (for example from "3m" to "2m") until
   the next 30 s tick. Its new state is still drawn at once, because the run object changes. The step-back was accepted in the plan.
-- **Known gaps.** A row that turns pending while the tab is open reads the 1 s clock as it stood when that clock last ran, for one
-  painted frame, until the clock's effect snaps it to now; a dispatch that arrived already stalled can show "in flight" for that
-  frame. The landing case asserts that no row is drawn by later 1 s steps, not that the 1 s interval stops, so a panel going from
-  pending to none that kept an idle interval would not be caught by it. Both are left as follow-ups; each wants a red case of its
-  own.
+- **Fix round 1, review F3: a row turning pending never reads a frozen clock.** Built first, a row that turned pending while the
+  tab was open read the 1 s clock as it stood when that clock last ran (since mount, or the last pending episode) for one painted
+  frame, so a dispatch that arrived already stalled could show "in flight". A pending row is now handed the later of the two
+  clocks (`Math.max(fastNow, slowNow)` in `RunsPanel.tsx`).
+  - Case "a dispatch that turns pending after minutes of the 30 s clock is never drawn with the clock frozen at mount" (counted:
+    it reads the `now` handed to every `runRowFacts` call for the run after it turned pending). Red at c37a549b1f: `a clock older
+    than the frame run 6 turned pending in: expected 1797458768376 to be greater than or equal to 1797459338376`.
+  - Mutant F3m, the pending row handed the 1 s clock alone again: the case red with the same text (its figures move with the
+    clock).
+- **Fix round 1, review F4: an idle 1 s interval after the last pending dispatch lands is caught.** Case "after a pending
+  dispatch lands, no 1 s interval stands" (it tracks the intervals that stand: a 1 s one while pending, none after the landing).
+  It is green at c37a549b1f, which already stops the interval; its proof is its mutant.
+  - Mutant F4m, the 1 s clock latched on once any dispatch was pending: the new case red, `a 1 s interval standing after the
+    dispatch landed: expected [ 30000, 1000 ] to not include 1000`, and no other case red, so before this round nothing caught it.
+  - The landing case's comment now says truthfully which half guards: its first half (the landed row drawn `working` at once);
+    the idle-interval half is the new case's.
 
 ## Item 2 (cost): suite reads on leaving the tab
 
@@ -105,7 +127,8 @@ assertion that failed, as the runner printed it.
     committed), its counts are red, `expected [ 1, 2, 3, 4 ] to deeply equal [ 1, 2, 3, 4, 1, 2, 3, 4 ]` (the remount reads
     nothing, because the first mount's reads still hold every slot).
 - **Mutants.**
-  - M3a, no abort in the cleanup: the first case red, `expected false to be true` (every signal aborted).
+  - M3a, no abort in the cleanup: three cases red, the first, `expected false to be true` (every signal aborted), the
+    production-reader case and the StrictMode case (corrected in fix round 1, review F5; the first record named one case).
   - M3b, an aborted read held as failed: the StrictMode case red, `expected [ 1, 2, 3, 4, 5, 6 ] to deeply equal [ 1, 2, 3, 4, 1, 2,
     3, 4 ]`.
   - M3c, the default reader drops the signal: the production-reader case red, `expected undefined to be an instance of
@@ -166,6 +189,10 @@ assertion that failed, as the runner printed it.
 - **D-9854** (`ts-mutants-by-hand`, defined in the plan's Deviations found). The coordinator's mutation runner builds mutants of Python modules only and cannot build a
   TypeScript one, so every mutant above was applied by hand with the edit tool, run, recorded and reverted. The outcome recorded is
   the same red or green.
+- **D-9863** (`clock-name-census`, defined in the plan's Deviations found; review F1, fix round 1). The lease-end clock of `RunsClaimsTab.tsx` is named `expiryNow`, and its
+  key `soonestEnd`, not the plan's `leaseNow`: the delegation broker's closed scope census (`delegation-wave3.integration.test.ts`,
+  section 8) allows the word `lease` in PWA code only in the files it names. A pure rename, found by the fast run on the merge of
+  main (below); the plan now carries the new names.
 
 ## After the push
 
@@ -176,4 +203,5 @@ assertion that failed, as the runner printed it.
   (`delegation-wave3.integration.test.ts`, section 8) allows the word `lease` in PWA code only in the files it names, and the lease
   end timer's two names matched it: `lease: a PWA file new to this word: expected [ 'pwa/src/ledgers/RunsClaimsTab.tsx' ] to deeply
   equal []`. The two were renamed, `leaseNow` to `expiryNow` and `leaseEnd` to `soonestEnd`, rather than widening the census's list.
-  The plan's task 1 and mutant M1d still say `leaseNow`: read it as `expiryNow`. The census is green on the rename.
+  The census is green on the rename. Fix round 1 (review F1) corrected the plan's stale name and its M1d line, and records the
+  rename as a departure under Departures.

@@ -114,14 +114,18 @@ FAILS on a missing export.
 - `claimsTable.ts`: add `nextLeaseEnd` (signature above).
 - `ClaimsPanel.tsx`: hold the latest `claims` prop in a ref. In `submit`, before taking the in-flight slot, take the freshest row for
   `c.id` from that ref (the row whose `claim.id` is `c.id` when the ref holds rows) and take its `claim`, falling back to the sheet's
-  snapshot `c`; call that `ClaimSummary` `fresh`. If `!breakable(fresh, Date.now())`, set the sheet's refusal to `BREAK_REFUSAL_TEXT.lapsed`, call `onReload()` and return without
-  calling the door. No `sayOrHold` arm: `submit` is called only from the sheet open on `c`. A short comment says the console's
+  snapshot `c`; call that `ClaimSummary` `fresh`. If `!breakable(fresh, Date.now())`, set the sheet's refusal to the sentence for
+  `fresh`'s state, call `onReload()` and return without calling the door. (Amended in fix round 1, review F2: the sentence is
+  `pressRefusalOf(fresh)`, an L1 decider in `claimsTable.ts` that answers the table's `released` and `broken` sentences for those
+  states and `lapsed` only for a lapsed row or a live row past its lease; the plan first said `BREAK_REFUSAL_TEXT.lapsed` always,
+  which named a released or broken claim "lapsed" where main's door gave the true sentence.) No `sayOrHold` arm: `submit` is called only from the sheet open on `c`. A short comment says the console's
   clock decides, and that the window between the two clocks closes only at the door (a residual named in the task note).
-- `RunsClaimsTab.tsx`: keep the 30 s `useNow`; add a state `leaseNow` (starting at 0). The drawn clock is
-  `drawnNow = Math.max(now, leaseNow)`, handed to `programmeClaimsOf`, and the lease-end effect is keyed on
+- `RunsClaimsTab.tsx`: keep the 30 s `useNow`; add a state `expiryNow` (starting at 0; first written here as `leaseNow`, renamed
+  because the delegation census allows that word in named PWA files only, D-9863). The drawn clock is
+  `drawnNow = Math.max(now, expiryNow)`, handed to `programmeClaimsOf`, and the lease-end effect (its key named `soonestEnd`) is keyed on
   `nextLeaseEnd(rows drawn with drawnNow)`. With an end, it arms one `setTimeout` (its handle held in a `let` local of the effect,
   which every re-arm overwrites, so the cleanup clears whichever timer is pending) for `min(max(end - Date.now() + 1, 0), 2 ** 31 - 1)` ms. When it fires: if `Date.now() < end` (the timer and the wall
-  clock are different clocks, and a clamped delay fires early), arm again for the time left; else `setLeaseNow(Date.now())`. Each
+  clock are different clocks, and a clamped delay fires early), arm again for the time left; else `setExpiryNow(Date.now())`. Each
   fire moves the drawn clock past the end that armed it, so the key moves to the next later end and the effect never loops.
 
 - [ ] **Step 4: Run the tests and see them pass**
@@ -133,7 +137,8 @@ Same command. Expected: PASS, and the whole of both files passes.
 - M1a: remove the press-time `breakable` check: the first tab case goes red.
 - M1b: key the lease timer on rows drawn with the 30 s clock `now` (the plan's first design): the two-claim case goes red.
 - M1c: judge the sheet's snapshot `c` instead of the freshest row: the renewed-lease case goes red.
-- M1d: hand `now` alone to `programmeClaimsOf` (drop `leaseNow`): the third case goes red.
+- M1d: hand `now` alone to `programmeClaimsOf` (drop `expiryNow`): two cases go red, the third (a claim turns lapsed when its
+  lease ends) and the two-claim case.
 - M1e: leave the timer uncleared in the effect's cleanup: the third case's `vi.getTimerCount()` assertion goes red.
 
 Run each with the mutation runner (`mutation-run.py` beside the coordinator skill's references, `--help`), which builds mutants in
@@ -408,3 +413,7 @@ draft PR from `ws/polish-runs-claims-5045-259` that names the ticket key in word
   only, so every TypeScript mutant of this plan (M1a to M1e, M2a and M2b, M3a to M3e, M4, M5) was applied by hand with the edit
   tool, then run, recorded and reverted. Each mutant's id and its result (killed, with the runner's red; M3d killed as a runaway
   loop stopped after 90 s) are listed in the task note, `docs/superpowers/programs/desktop-polish/runs-claims-5045-carries.md`.
+- **D-9863 (2026-12-16)** — `clock-name-census` (wave 259, fix round 1, review F1): the lease-end clock of `RunsClaimsTab.tsx` is
+  named `expiryNow`, and its key `soonestEnd`, not this plan's first `leaseNow`, because the delegation broker's closed scope
+  census (`delegation-wave3.integration.test.ts`, section 8) allows the word `lease` in PWA code only in the files it names. A pure
+  rename, found by the fast run on the merge of main; Task 1 now carries the new names, and the task note records the red.
