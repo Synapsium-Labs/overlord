@@ -106,7 +106,7 @@ section). Wave 17's final review: `review-6085-3a7e0f63.md` (F1, A-1).
 - The Flows list from an older server (no `hiddenTemplates`), and with every template hidden: every template shown; an
   empty Templates section that still offers Show hidden (Task 3).
 - Two quick hides whose answers land out of order: the list shows the newer answer, never the older one (Task 3: an act's
-  answer replaces `hiddenTemplates` only if no later act was sent).
+  answer applies unless a later act's answer has already been applied).
 
 ---
 
@@ -385,6 +385,12 @@ section). Wave 17's final review: `review-6085-3a7e0f63.md` (F1, A-1).
 - **D-9804:** wave 17's F1 fix also releases the move's own note when an apply is refused for any reason but the step-up,
   and on success, so the success path no longer wipes another act's note (the move-vn note §6 minor, taken here because it
   is the same state in the same file).
+- **D-9805:** review 6117's F2 and the coordinator's call 5834: every `--kind-*` value is kept at least 0.06 OKLab from
+  each six-digit hex `--status-*` value of its own palette (the `colour-mix` tint is skipped), and never equal to one.
+  Where a palette cannot meet 0.06 with 3:1 kept, the generator steps the distance down by 0.005 to the largest one that
+  still fits, never below 0.03. No palette needed the step-down: every pair is at least 0.06 (the closest is 0.0600, in
+  dracula; the other palettes' closest are between 0.0601 and 0.0971). Decision 5's gate and protocol still draw from
+  the attention and idle seeds, but they no longer sit near those status values by value.
 
 ## Outcome
 
@@ -404,4 +410,19 @@ Built as planned, with these differences. The task note, `docs/superpowers/progr
   gained `movable`, so a diagram that cannot move a step does not offer the arrow keys.
 - **Task 8** found 5a's browser walk stale: Tab now reaches a step's handles before the next step, as Decision 2 orders it.
   The walk was updated to tab through them.
-- D-9805 was not used.
+- **`useFlowProgrammes`** returns `{ rows, stale, reload }`; Task 5 listed `{ rows, reload }`. What an answer means is
+  `readProgrammes` in `flowCanvas.ts` (fix round 1, F13), and a list holding a row that is not an object is a failed
+  read (F3).
+- **`stepButtonName(b, here, movable)`** is the signature (see Task 6's bullet above).
+- **The generator's `fit()`** gained an `apart` argument, a list of colours with a minimum OKLab distance (Decision 5
+  names `fit(...)` without it). Since fix round 1 it measures the hex it will write (F4).
+- **Decision 1 changed in fix round 1** (F1 and F8, call 5833). It said the connect hit test needs no DOM measurement.
+  The diagram now reads the svg's box at the press, at each move and at the release, and hit-tests at the pointer's own
+  diagram point through `toDiagram`. A release still inside the source handle's 12 px hit circle (`HANDLE_HIT_R`) is no
+  drag. "Its own step connects" stands: a deliberate release in the body of its own step still connects.
+- **F9's choice:** a waiting connection whose outcome leaves the draft clears at once and says the cancel word.
+- **F2 (call 5834):** kinds are kept at least 0.06 OKLab from every six-digit hex `--status-*` value of their palette
+  (the `colour-mix` tint is skipped), and at least 0.07 from each other and from every account colour, on the shipped
+  hex (D-9805). Every palette met 0.06 with no step-down; the closest pair is 0.0600, in dracula.
+- **F10:** 5a's walk now asserts the exact number of Tab presses (a step's outcome count plus one), so it fails if
+  handles stop being tabbable. Measured: with the handle's `tabIndex` at -1 the four cases of that walk fail.

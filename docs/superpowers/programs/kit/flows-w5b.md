@@ -76,6 +76,29 @@ a mouse drag and the keyboard twin connect, a pinned programme's dot is on its s
 reduced motion), the four kind swatches' computed fills differ, and at 390 a touch drag from a handle connects without
 panning the page. A drag from a step's centre still moves the step.
 
+**Fix round 1 (review 6117).**
+- **The drop is where the pointer is (F1, F8).** The diagram reads the svg's box at the press, at each move and at the
+  release, and hit-tests at the pointer's own diagram point (`toDiagram`). The dashed line runs from the handle to that
+  point. A release still inside the handle's 12 px hit circle (`HANDLE_HIT_R`) is no drag: it is a press, so a short slide
+  no longer writes a loop. A deliberate release in the body of its own step still connects, as the plan said. This
+  changes plan Decision 1, which said the hit test needs no DOM measurement.
+- **A waiting connection clears when its outcome goes (F9).** If the draft no longer has the outcome a handle waits on,
+  the connection clears at once and the status line says the cancel word. Escape is left alone when nothing is waiting.
+- **The decisions moved to `flowCanvas.ts` (F13).** Whether a waiting connection is still live (`wireLive`), whether a press
+  connects or selects (`pressMeans`), and what a programmes answer means (`readProgrammes`) are L1 now. The "N programme(s)
+  here: A, B" sentence is built once, by `flowHereWords`, for the step's name and its `<title>`.
+- **Two failed reads (F3, F5).** A programmes list holding a row that is not an object is a failed read, not a throw while
+  rendering. A hide or unhide answer with no list of hidden templates is a failed act: nothing changes and the line says
+  "Not hidden: ..." or "Still hidden: ...".
+- **Kinds apart from status colours (F2, F4).** The generator now keeps every kind at least 0.06 OKLab from every hex
+  status value of its palette (D-9805), and its fit measures the hex it will write, so the 0.07 spacing holds on the
+  shipped values. Kind values moved in the ten generated palettes and in the two hand-tuned ones; no palette needed the step-down. The largest moves, which hold 3:1 and the
+  hue but change the lightness a lot: nord's protocol is now near white (`#F9FBFF`), solarized-light's gate and protocol
+  and catppuccin-latte's gate and protocol are now close to the text colour (`#624800`, `#424E4E`, `#734500`, `#4A4C5C`),
+  and the light palette's gate turned about 14 degrees toward orange (`#AB5D09`).
+- **Tests only (F10, F15):** 5a's Tab walk asserts the exact press count; the hide door, the failed write and the store's
+  failed write have tests (see §3 and §4).
+
 ## 2. The migration
 
 One entry, `flow_hidden_templates (template TEXT PRIMARY KEY, at INTEGER NOT NULL)`: one row per hidden template id, so
@@ -95,7 +118,7 @@ The test in `coord-db.test.ts` finds the entry by its DDL and pins no slot numbe
 
 | Test file | What it pins |
 |---|---|
-| `pwa/test/kind-tokens.test.ts` (new) | all four `--kind-*` tokens in every palette `tokens.css` declares (twelve today), as literal hex, no `var(--acct-` or `var(--status-`, pairwise at least 0.06 apart in OKLab, and at least 0.06 from every account colour of the same palette |
+| `pwa/test/kind-tokens.test.ts` (new) | all four `--kind-*` tokens in every palette `tokens.css` declares (twelve today), as literal hex, no `var(--acct-` or `var(--status-`, pairwise at least 0.07 apart in OKLab, at least 0.07 from every account colour of the same palette, and (fix round 1, D-9805) at least 0.06 from every hex status value of it and never equal |
 | `pwa/design/contrast-check.mjs` | each kind at 3:1 on the surface and the raised surface, in every palette |
 | `server/test/flows-hidden-templates.test.ts` (new) | the store: hide, show, sorted reads, the first `at` kept, one row per id |
 | `server/test/coord-db.test.ts`, `migration-slots.test.ts`, the four rewind tests | the migration's statement, its slot, and the upgrade from the slot before |
@@ -103,11 +126,14 @@ The test in `coord-db.test.ts` finds the entry by its DDL and pins no slot numbe
 | `server/test/flows-routes.test.ts`, `flows-doors-account-gate.test.ts` | the door: hide, show, the body refusals, `not-found` only when hiding, the list answer, the account gate with no step-up, dark and unauthenticated |
 | `server/test/box-token-census.test.ts`, `auth-gate.test.ts` | the door's rows: in `FLOW_DOORS`, session-gated, no box token; CLAUDE.md's Flows sentence names it |
 | `pwa/test/flows-screen.test.tsx` | the list (Hide, Show hidden, Unhide, focus, the status and alert lines, the newest answer wins, an older server's list shows every template); the Move note's owner (refusal, step-up, Confirm again, a second refusal, Cancel; another act's note kept; success); the one programmes read (once for a pinned flow, none for an unpinned one, again after a move, the stale line, the no-list answer, dots gone when unpinned); connecting from the editor |
-| `pwa/test/flow-words.test.ts` | every new word |
-| `pwa/test/flow-canvas.test.ts` (new) | `livePositionsOf`'s skips, `blockAt`, and `outcomeHandles` for one, six, seven and eight outcomes |
-| `pwa/test/flow-diagram.test.tsx` | the swatch, the dot and its title, the handles (order, names, placement), the drag, the keyboard twin, Escape, a miss, its own step, a lost capture, the touch hold over a handle, and pointer capture released on every end |
+| `pwa/test/flow-words.test.ts` | every new word; fix round 1 adds `flowHereWords` (one and many programmes) and the words for a bad programmes row and a hide answer with no list |
+| `pwa/test/flow-canvas.test.ts` (new) | `livePositionsOf`'s skips, `blockAt`, and `outcomeHandles` for one, six, seven and eight outcomes; fix round 1 adds `toDiagram`, `linkRelease` (press, missed, connect, and exactly on the circle), `wireLive`, `pressMeans` and `readProgrammes` (a list holding anything but an object is a failed read) |
+| `pwa/test/flow-diagram.test.tsx` | the swatch, the dot and its title, the handles (order, names, placement), the drag, the keyboard twin, Escape, a miss, its own step, a lost capture, the touch hold over a handle, and pointer capture released on every end; fix round 1 adds the drop at the pointer's own point (at a svg box that is not at the origin), a slide of 8 px that writes no edge, a slide up into its own step inside the circle, a deliberate release in its own body, the wire cleared with the cancel word when its outcome goes, the 700 ms tap window, and Tab away while connecting |
+| `pwa/test/flow-edits.test.ts` | fix round 1: `hiddenTemplatesOf` for a good list, an empty one, and every shape that is no list |
+| `pwa/test/flows-screen.test.tsx` | fix round 1 adds: a null row in the programmes list reads as a failed read; a hide answer with no list shows "Not hidden: ..." and an unhide answer with a bad list shows "Still hidden: ...", both keeping the rows; the Show hidden reset |
+| `server/test/flows-routes.test.ts`, `flows-hidden-templates.test.ts` | fix round 1 adds: a 200-character id (show answers 200, hide answers not-found, 201 characters is bad-request); no store answers 503; a failed write answers 503 with a detail; the store's `ok: false` for a hide and a show when the table is gone |
 | `pwa/browser/flows-connect.browser.test.ts` (new) | the walk above, in Chrome |
-| `pwa/browser/flows-move.browser.test.ts` | 5a's walk, now tabbing through a step's handles to reach the next step |
+| `pwa/browser/flows-move.browser.test.ts` | 5a's walk, now tabbing through a step's handles to reach the next step, and asserting the exact number of Tab presses (a step's outcome count plus one), there and back |
 
 ## 4. Guards measured red
 
@@ -134,6 +160,34 @@ Each was measured with its change removed and then restored; only these are clai
   fails. The waiting handle's cancel on a second press removed: seven fail. The browser walk's breathing check with the
   animation removed, and again with its clock stopped (playback rate 0): it fails each time.
 
+**Fix round 1.** Each was measured with its change removed and then restored.
+- **The drop.** `linkRelease`'s press branch made unreachable: eight fail (the canvas case, the slide cases, and the tap and
+  active-handle click cases). `toDiagram` returning the client point unchanged: two fail. The old model put back (the handle's
+  centre plus the pointer's displacement): two fail, the cases that press 12 px to one side of the handle's centre and release where the old point and the new one differ.
+- **The wire.** The clear-when-the-outcome-goes effect made inert: two fail. `wireLive` ignoring the outcome: three fail.
+  The tap window's `tapAt` clear removed from the handle's press: one fails. An `onBlur` that clears the wire added to the
+  handle: two fail (Tab away was already pinned by an older case, so this case adds a keydown Tab and a press that then
+  connects, not a new guard).
+- **Decisions in `flowCanvas.ts`.** `pressMeans` always selecting: seven fail (one canvas case and six diagram cases).
+  `flowHereWords` always plural: three fail.
+- **Failed reads.** The programmes list check (`every`) replaced by a constant true: two fail. In `flowEdits.ts`, the
+  strings check dropped from `hiddenTemplatesOf`: one fails. In the screen, the hide answer's list taken with no shape
+  check: two fail.
+- **Show hidden's reset.** The reset line removed: two fail, the new case and the older "Hide takes a template off the
+  list" case. So that line was already guarded before this round, and F15's claim that it was not did not hold for it.
+- **Door and store.** The id length bound `>` changed to `>=`: the 200-character case fails. The no-store branch removed: the
+  case fails (500, not 503). The failed-write branch removed: the case fails (200, not 503). The store's guard replaced by
+  an unguarded result: two fail.
+- **Kind colours.** `:root`'s protocol colour put back to the idle status colour's value: the new status case fails. With
+  the fit's rounding removed, the generator refuses on one palette (dracula's protocol) and writes nothing; only that
+  refusal is claimed, not a red 0.07 case on a written file.
+- **Browser.** The handle's `tabIndex` at -1: the four cases of 5a's focus walk fail ("each outcome handle takes one Tab,
+  then the next step: expected 1 to be 2"). Restored: both browser files pass (34 passed, 2 skipped).
+
+Not measured: the value of `HANDLE_HIT_R` (the tests use offsets of 2, 6, 8 and 12 px, so the canvas case pins 12 but no
+mutant of the value was run), the new hide word's text rules on their own, and the raised 0.07 floor of the kind-tokens
+case against the old 0.0698 pairs.
+
 The plan said that removing the handle's `stopPropagation` would turn "never starts the step's move" red. That cannot hold,
 because handles are siblings of the step and no diagram ancestor listens. That mutant turns only "does not bubble" red; the
 guard that matters is the mutant above, a handle press that starts the move, which was measured.
@@ -150,7 +204,12 @@ guard that matters is the mutant above, a handle press that starts the move, whi
   no longer has is listed but not drawn, and a programme on `end` is a still dot in the done hue.
 - **D-9804:** the Move note's release also covers any refusal but the step-up, and success, so the success path no longer
   wipes another act's note.
-- D-9805 was not used.
+- **D-9805:** review 6117's F2 and the coordinator's call 5834: every `--kind-*` value is kept at least 0.06 OKLab from each
+  six-digit hex `--status-*` value of its own palette (the `colour-mix` tint is skipped), and never equal to one. Where a
+  palette cannot meet 0.06 with 3:1 kept, the generator steps the distance down by 0.005 to the largest one that still fits,
+  never below 0.03. No palette needed the step-down: the closest pair is 0.0600 (dracula), and every other palette's closest
+  is between 0.0601 and 0.0971. Decision 5's gate and protocol still draw from the attention and idle seeds, but no longer sit
+  near those status values by value.
 
 ## 6. Rollback reading
 
@@ -188,7 +247,8 @@ note's F1 and A-1 themselves. The other minors in that section stay open.
 **Taken from the final whole-branch review:**
 - In one palette a kind took an account's exact colour (tokyo-night's gate was its `--acct-amber`). The generator now
   keeps every kind at least `KIND_APART` (OKLab) from each account colour of its palette, through the fit's existing
-  apart list. Twelve generated values in seven palettes moved, and four hand-written ones in the two seedless palettes
+  apart list. Fourteen generated values in seven palettes moved (the first count here, twelve, was wrong; fixed in fix
+  round 1), and four hand-written ones in the two seedless palettes
   moved within their hue family. `kind-tokens.test.ts` holds it, measured red with that palette's old value put back.
 - A second press (Enter, Space or a click) on the handle whose connection is waiting now cancels it, as Escape does, so
   the handle behaves as the toggle its `aria-pressed` announces. A finger's tap starts on release, so the click the
@@ -196,16 +256,43 @@ note's F1 and A-1 themselves. The other minors in that section stay open.
   with the cancel branch removed.
 
 **Left open from the final review:**
-- Gate and protocol share their families with the attention and idle status hues (Decision 5 chose those seeds), so a
-  gate step's swatch is close to an attention cue on the same diagram. The kind word on the step stays the primary cue,
-  and the generator's comment now says so instead of claiming a kind never reads as a state.
-- A drag measures its distance in client pixels, so a wheel scroll of the diagram or the page during a drag moves the
-  drop point by the scroll. It is announced and unsaved; 5a's move drag has the same shape. Both drags could take the
-  diagram's box at the start and at release.
-- No test pins that a new press on any handle clears the tap's 700 ms window (a tap on one handle, then a mouse click on
-  another within it). The code does clear it; a later edit that drops the clear would go unnoticed.
+- Gate and protocol share their families with the attention and idle status hues (Decision 5 chose those seeds). This was
+  true by value when the line was written (some kinds equalled a status colour). Since fix round 1 it is true by hue only:
+  every kind is at least 0.06 OKLab from every hex status value of its palette (D-9805), though a step's swatch can still
+  read as an attention or idle cue by family. The kind word on the step stays the primary cue.
+- A move drag (5a's) measures its distance in client pixels, so a wheel scroll of the diagram or the page during it moves
+  the drop by the scroll. It is announced and unsaved. The connect drag took the diagram's box at each move and at the
+  release in fix round 1, so it no longer has this shape.
+- (Taken in fix round 1: a test now pins that a new press on a handle clears the tap's 700 ms window.)
 - Keeping the kinds apart from the account colours moved Dracula's protocol colour to a much lighter blue (`#9BADE2` to
-  `#C4D2FD`), still in its family and fitted by the generator.
+  `#C4D2FD`), still in its family and fitted by the generator. Fix round 1 moved it again, to `#9CA7C7`.
+
+**Review 6117 (fix round 1).** Taken: F1 and F8 (the drop at the pointer, a short slide is no drag), F2 and F4 (kinds
+apart from status colours, the fit on the shipped hex), F3 and F5 (the failed reads), F9, F10, F11, F13, F14 and F15's
+items (the tap window, the id bound, Show hidden's reset, the hide route's two branches and the store's failed write, Tab
+away while connecting). Several lines above this heading about untested branches, Show hidden's reset and Tab away are
+therefore taken, and stay only as history.
+
+Left open, as the coordinator ruled:
+- **F6:** a hide or unhide answer is ordered by the order the acts were sent, not by the server's order. The answer carries
+  no revision, so ordering by it needs a revision on the wire. It is a follow-up.
+- **F7:** there is no client path to unhide a stale id of a template that is no longer shipped, because the list shows only
+  shipped templates, though the door would take it. It is a follow-up.
+- **F12:** the slot 183 prose stands under call 5813. If `main` takes 183 before this lands, the coordinator will say so.
+
+Also left open (not ruled into this round, or minors the round's task reviews left):
+- The generator's kind fit keeps its own hue list beside the account loop's (review 6117 F13's last sentence).
+- The Tab-away case overlaps an older one ("Tab to another step while connecting keeps the mode").
+- `HANDLE_HIT_R`'s value is not mutated, and the new hide word has no mutant of its own.
+- A late, older answer with no list is dropped silently, with no test.
+- The generator's status step-down loop and its refusal are exercised by no seed and no test today.
+- The kind-tokens case's raised 0.07 floor was not measured red against the base's 0.0698 pairs.
+- Some kind moves are large. They hold 3:1 and their hue, but change the lightness a lot: nord's protocol is now near white,
+  and solarized-light's and catppuccin-latte's gate and protocol are now close to the text colour. `KIND_STATUS_APART`
+  (`ui/design/make-themes.mjs`) is the one constant that would lessen them, at the price of a smaller distance from the
+  status colours.
+- `typecheck-tests` was not run to a result in review 6117 (it fails on the test box for a missing module and was killed
+  for memory locally).
 
 **Not this wave's:** the settings catalogue's hand list of Settings doors (`settings-catalogue-census.test.ts`) does not
 take the hide door, because it is a Flows-list preference, not a Setting. The palette words guard in
@@ -223,6 +310,12 @@ take the hide door, because it is a Flows-list preference, not a Setting. The pa
   resolved it, before any test ran or anything was pushed. Every later commit was gated on a marker search.
 - The kind tokens moved the bytes Export embeds, and the review lab fixture (`pwa/generated/reviewLabFixture.ts`) was not
   regenerated with them; the first whole pwa suite after the build found it, and it was regenerated by its own command in
-  a commit of its own (only the `--kind-*` values in its two copies move).
+  a commit of its own (only the `--kind-*` values in its two copies differ; there they were added, since the fixture had none before,
+  though that commit's message says "move"). Fix round 1 regenerated it again, in a commit of its own, for the moved kind values.
 - `origin/main` was merged twice before the first push: once because 181 was taken, and again, by the coordinator's
   leave, because 182 was taken in turn. Each renumber is a commit of its own.
+- Fix round 1 ran as four tasks, each reviewed: the canvas (F1, F3, F8, F9, F13), the Flows list and the server tests (F5,
+  F15), the kind colours (F2, F4), and this note with 5a's Tab bound (F10, F11, F14). Some earlier commit messages carry
+  wrong counts: twelve generated values moved at the first colour fix, two more palettes under 0.03 apart at `ad62783a75`,
+  and the fixture's kind values "moved". The messages cannot change, so their words are corrected here: fourteen values
+  moved, only nord was under 0.03 (0.027, beside dracula's equal pair at 0.000), and the fixture's kind values were added.

@@ -100,16 +100,17 @@ const at = (x: number, y: number): string => `translate(${x},${y})`;
 /** The outline's row for a step: its text starts with the title (a locked step's goes on " · locked"). */
 const rowOf = (page: Page, title: string): Locator => page.locator('.flow-step').filter({ hasText: new RegExp(`^${title}`) });
 
-/** Real key presses until the element named `name` has the focus, at most `max` of them: a step's outcome handles stand between it
- *  and the next step in the tab order (Kit wave 18), one per outcome, so the way there is the outcome count plus one. Fails
+/** Real key presses until the element named `name` has the focus, at most `max` of them, and how many it took: a step's outcome
+ *  handles stand between it and the next step in the tab order (Kit wave 18), one per outcome, so the way there is the outcome
+ *  count plus one, and a caller asserts that exact number (a handle that is not tabbable brings the focus in one press). Fails
  *  naming the presses made and where the focus is. */
-async function pressUntilFocused(page: Page, key: 'Tab' | 'Shift+Tab', name: string, max: number): Promise<void> {
+async function pressUntilFocused(page: Page, key: 'Tab' | 'Shift+Tab', name: string, max: number): Promise<number> {
   const seen: (string | null)[] = [];
   for (let n = 1; n <= max; n++) {
     await page.keyboard.press(key);
     const now = await page.evaluate(() => document.activeElement?.getAttribute('aria-label') ?? null);
     seen.push(now);
-    if (now === name) return;
+    if (now === name) return n;
   }
   throw new Error(`${key} did not reach "${name}" within ${max} presses; the focus went ${JSON.stringify(seen)}`);
 }
@@ -207,7 +208,8 @@ describe.each([
       await page.keyboard.press('Enter');   // select the first step
       await expect.poll(() => first.getAttribute('aria-pressed')).toBe('true');
       // and focus the second by the keyboard: Tab passes the first step's outcome handles (Kit wave 18) on the way
-      await pressUntilFocused(page, 'Tab', stepButtonName(SECOND), FIRST.outcomes.length + 1);
+      const presses = FIRST.outcomes.length + 1;
+      expect(await pressUntilFocused(page, 'Tab', stepButtonName(SECOND), presses), 'each outcome handle takes one Tab, then the next step').toBe(presses);
       const sel = await cuesOf(first);
       const foc = await cuesOf(second);
       expect(sel.edge, 'the selected step: an accent edge').toBe(sel.accent);
@@ -218,7 +220,7 @@ describe.each([
       expect(await second.getAttribute('aria-pressed')).toBe('false');
       await shoot(page, `flows-move-focus-other-${width}-${theme}`);
       // back to the selected step, through its handles again: both cues at once
-      await pressUntilFocused(page, 'Shift+Tab', stepButtonName(FIRST), FIRST.outcomes.length + 1);
+      expect(await pressUntilFocused(page, 'Shift+Tab', stepButtonName(FIRST), presses), 'and back through the same handles').toBe(presses);
       const both = await cuesOf(first);
       expect(both.edge, 'still the selected edge').toBe(both.accent);
       expect(both.ring, 'and the focus ring on it').toBe(both.accent);

@@ -218,10 +218,11 @@ hues stay accounts') and live positions (a breathing dot on a block).
 - **Selection** on the canvas goes through the editor's one selection; the diagram keeps no copy.
 - **Connecting**: each outcome has a handle on its step's bottom edge. A drag from it to another step connects that outcome
   there; so do Enter, Space or a click on the handle followed by a press on the step. Escape, or a second press on the
-  same handle, cancels, and the diagram's status line says each step.
+  same handle, cancels, and the diagram's status line says each step. A release still on the handle (inside its hit
+  circle) is no drag, and the drop is where the pointer is.
 - **Kind colours**: each kind has a `--kind-*` token. The theme seeds generate it in ten palettes; the two hand-tuned
   palettes, which have no seeds, carry hand values (D-9800). The contrast gate holds each at 3:1 on the surface and on the
-  raised surface, and no kind takes an account colour of its own palette.
+  raised surface, and no kind takes an account or a status colour of its own palette (kept apart by value, D-9805).
 - **Live positions**: a pinned flow's diagram draws a breathing dot where each programme stands, from the one programmes
   read. A programme on `end` is a still dot, and one on a step the draft no longer has is listed but not drawn (D-9803).
 - **Hide a template** (§13 Q2): Hide on each template in the Flows list, and "Show hidden" brings it back.
