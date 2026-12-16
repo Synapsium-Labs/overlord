@@ -21,7 +21,7 @@ P2 (`2026-12-16-projects-p1.md`, `2026-12-16-projects-p2.md`).
 | What a ticket's name opens | `pwa/src/ledgers/ticketTargetWords.ts#ticketTargetOf` | L1 |
 | The Keryx read: whether to read (`keryxReadOf`), the port (`KeryxTicketPort`, declared by its consumer), the HTTP adapter | `keryxRead.ts` (L1), `productsRoutes.ts` (port, L4), `keryxHttp.ts` (L3) | L1 / L3 / L4 |
 | `GET /api/products/:id/keryx/tickets/:key`, session-gated, no box token | `productsRoutes.ts` | L4 |
-| The Keryx drawer, and the epic page's ticket link | `KeryxDrawer.tsx`, `EpicBody.tsx` | L4 |
+| The Keryx drawer, and the ticket names that open it (the epic page, the work map) | `KeryxDrawer.tsx`, `EpicBody.tsx`, `WorkMapTab.tsx` | L4 |
 | Settings › Projects: the tracker, its base address and project key | `ProjectsSection.tsx`, `projectsWords.ts` | L4 / L1 |
 
 **The reader's order** (`ticketTargetOf(ticket, tracker)`): Keryx (the project's tracker is Keryx, its link is whole and the
@@ -57,7 +57,7 @@ one can be made. No credential: Keryx's API is read without one until its shape 
 
 ### Task 5: the console
 - [x] `pwa/test/keryx-drawer.test.tsx`, `pwa/test/settings-projects.test.tsx`: the drawer's three answers; the tracker card.
-- [x] The epic page's ticket row opens the ticket by the reader.
+- [x] The epic page's and the work map's ticket names open the ticket by the reader; C5's copy of it is gone.
 
 ### Task 6: guards
 - [x] growth-check, rings, single-definition, deviation-refs, dtbd, anchors, citations, box-token census, auth gate, tsc
@@ -74,8 +74,8 @@ one can be made. No credential: Keryx's API is read without one until its shape 
   (`keryxHttp.ts#KERYX_TICKET_API_PATH`, `shared/products.ts#trackerTicketHref`). A Keryx ticket key takes Jira's grammar
   (`ABC-12`). Every read that does not answer that shape is `unreachable`, so the drawer shows the link out, which is the
   design's answer until Keryx's API is reachable. No credential is sent.
-- **D-9818** — the ticket-name reader for Linear and the brief is wave C5's (`liveChipWords.ts#ticketTargetOf`, pull request
-  #5107), which is not on `main`. This wave builds the one reader (`ticketTargetWords.ts#ticketTargetOf`) with C5's two
-  answers and their notes word for word, plus Jira and Keryx; C5's rebase deletes its copy and imports this one, and its
-  ticket name then opens the Keryx drawer. Until then the epic page's ticket row draws the reader's link (Linear, Jira, or Open
-  in Keryx), where it drew "Open in Linear".
+- **D-9818** — the ticket-name reader for Linear and the brief was wave C5's (`liveChipWords.ts#ticketTargetOf`, pull request
+  #5107). This wave builds the one reader (`ticketTargetWords.ts#ticketTargetOf`) with C5's two answers and their notes word for
+  word, plus Jira and Keryx, and, C5 having merged first, deletes C5's copy: the work map's and the epic page's ticket names ask
+  the one reader, a Keryx ticket's name opens the Keryx drawer (which each of those two surfaces hosts), a Jira ticket's name opens
+  its issue in a new tab, and C5's reader cases moved their import and stand unchanged.
