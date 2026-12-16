@@ -33,8 +33,10 @@ A programme's pinned flow is now the kit's third layer, after the role and proje
 
 - `shared/flows.ts`: `FlowRequirement`, `FlowDoc.requires?`, and `FLOW_LIMITS.requires = 20`. `parseFlowDoc` reads
   `requires`. An empty list is not carried, so `[]` and an absent field give one canonical text.
-- Publish rule 8: package and source match Kit's name grammar (`KIT_ROUTE_NAME_RE`, up to 96 characters), no pair twice,
-  at most 20 entries, and never the built-in `ccrc`. Like rules 1 to 7, it runs at publish only.
+- Publish rule 8: package and source match Kit's name grammar (`KIT_ROUTE_NAME_RE`, up to 96 characters) with no `@`,
+  because the store name is composed `<package>@<source>` and an `@` inside either half would make two entries spell one
+  name. A version matches `KIT_ROUTE_VERSION_RE`. No pair twice, at most 20 entries, and never the built-in `ccrc`. Like
+  rules 1 to 7, it runs at publish only.
 - `flowPackageNamesOf(doc)` (`shared/flows.ts`) is the one reader of how a flow names packages: its `requires` entries,
   and the plugin of each `plugin:skill` step. The server's flow layer and the Flows screen's Plugins section both use it.
 
@@ -52,8 +54,9 @@ A programme's pinned flow is now the kit's third layer, after the role and proje
 - `server/src/kit/kitRoute.ts` and `kitDispatch.ts`: `kitRouteForDispatch` passes the run's programme, so the dispatch
   mints that programme's flow layer into the kit. `server/src/coord/dispatch.ts` journals `kit-flow-needs:<n>` beside the
   minted kit. A coordinator, a console create, the Overlord and a hand run get no flow layer.
-- `kitStoreOrNull(db)` and `flowNeedsPortOf(db)` in `kitDispatch.ts` are the one store read behind the mint, the drift and
-  the Flows doors' needs port.
+- `kitStoreRead(db)` in `kitDispatch.ts` is the one store read behind the mint and the Flows doors' needs port
+  (`flowNeedsPortOf(db)`): no database, a throw and an unreadable store each answer `unreadable` with a reason.
+  `kitStoreOrNull` is the same read with the reason dropped, for the mint, which refuses `store-unreadable` for all three.
 
 ### The three refusals (D-9837)
 
@@ -68,20 +71,35 @@ A programme's pinned flow is now the kit's third layer, after the role and proje
 - `GET /api/flows/:id` and `PUT /api/flows/:id/draft` answer `needs` for the draft.
 - A programme's first pin still follows the default inside its row's insert, unchecked. Versions published before this
   wave are not re-checked: rules run at publish only (spec §7). At a mint, their unmet needs are left out of the kit.
+- So that a default the store later fails is seen (the plan's reason the first pin may stay unchecked),
+  `GET /api/flows/:id` also answers `defaultNeeds` for the default flow: its newest version's needs, or `unreadable` when
+  that version cannot be read. The editor draws one line under "New programmes pin this flow's newest version." with Open
+  Kit. Absent on an older server, or with the needs port unwired.
+- `kitStoreRead(db)` keeps the store's reason, so a 503 `store-unreadable` and the console's line say why the store could
+  not be read.
 
 ### The Flows screen (D-9838)
 
-- The needs block names each package's remedy and offers Open Kit, a link to `/kit`. A refusal from Publish, the default
-  or Move shows the same block.
+- The needs block names each package's remedy and offers Open Kit, a link to `/kit`. A refusal is labelled with the
+  version it refused ("v3 needs 2 plugins.") and shown beside the control that was refused, never as the draft's needs.
+  Each act (Publish, the default, a move) clears an earlier refusal, so a refusal never outlives a later success. A Publish
+  that saves first and stops on the save's needs says "Draft saved. Not published: …" in the status line.
+- `FlowNeed` has one reader on the wire, `reviveFlowNeedsView` (`shared/kit.ts`). The console reads a refusal's needs and
+  the needs on `GET /api/flows/:id` and `PUT …/draft` through it; a value that does not revive renders as an older server's
+  answer.
 - The Publish gate is a pure function, `flowPublishGated` (`pwa/src/flows/flowWords.ts`). Publish is off while the saved
   draft has needs or its needs read was unreadable. A dirty draft saves first and does not publish if the save answers
   needs.
 - The Plugins section edits `requires` entries and lists, under From steps, the plugins the steps name, read through
   `flowPackageNamesOf`.
-- Template rows name their package. A skipped-templates line lists files that could not be offered. Show hidden lists a
-  hidden id no template carries any more as "no longer offered", with Unhide (review 6117 F7).
+- Template rows name their package. A skipped-templates line counts the files that could not be offered; their reasons
+  are on the wire (`skippedTemplates`), not drawn. Show hidden lists a hidden id no template carries any more as "no longer
+  offered", with Unhide (review 6117 F7).
 - `flowNeedWords(n, at)` takes a place, `flows` by default or `kit`. Only the pointer clause changes ("trust it on the Kit
-  page" in Flows, nothing on the Kit page; "name one in Flows, under Plugins" on the Kit page).
+  page" in Flows, nothing on the Kit page; "name one in Flows, under Plugins" on the Kit page). An untrusted source is
+  named, a version mismatch points at Plugins, and an absent package says installing is not available yet.
+- The Plugins form hints that a package is the name before `@`, a duplicate Add says "Already listed.", and unhiding the
+  last stale id moves focus to the Templates heading.
 
 ### Package templates (D-9839)
 
@@ -105,7 +123,8 @@ A programme's pinned flow is now the kit's third layer, after the role and proje
 - `pwa/src/kit/kitWords.ts` and `KitScreen.tsx`: `driftFlowLinesOf` draws the flow lines under a drift row's head, and
   `flowLayerRowsOf` draws read-only rows keyed `flow:<id>@<version>`, after the project rows, each with
   "Set by the flow; edit it in Flows." and its programmes. `driftRowOf` reads `flow` only through `reviveDriftFlowView`
-  and drops one that does not revive.
+  and drops one that does not revive. `driftFlowLinesOf` returns each line with its tone (the flow line a note, each need
+  and an unreadable detail a warning), so the screen only maps tone to class.
 
 ### The composition root
 
@@ -172,14 +191,36 @@ Each line names the change removed and what went red; each was restored and meas
 | F1's off-centre slide | the press without the box | 2 (`flow-diagram`) |
 | F2's dead link clears | the old `!link.off` | 1 (`flow-diagram`) |
 | F7's pointer id on cancel | the handle and step checks | 1 each (`flow-diagram`) |
+| One `FlowNeed` reviver on the wire | before `reviveFlowNeedsView` existed | 4 (`kit-vocabulary`) |
+| The store's reason reaches the needs | before `kitStoreRead` | 4 (`kit-flow-needs-port` 3, `kit-flow-layer-read` 1) |
+| Rule 8 refuses `@` | the `@` check | 1 per case (`flows-model`) |
+| The default's needs on the flow read | before `defaultNeeds` | 2 (`flows-routes`) |
+| A refusal never outlives a success, is labelled by version, and save-then-stop says so | before the screen fixes | 12 (`flows-screen`) |
 
-Not measured red: the `flow-words` and `flow-edits` pure cases of task 7, written after their code (the screen cases that
-use them were measured), and the extraction of `kitStoreOrNull`, which is a characterization move whose existing cases
-stayed green unchanged.
+Not measured red:
+- task 7's `flow-words` and `flow-edits` pure cases, written after their code (the screen cases that use them were
+  measured);
+- the final fix wave's word, tone and api cases (`flow-words`, `kit-words`, `api`, `kit-screen`), written before the
+  code, but first run after it;
+- the extraction of `kitStoreOrNull`, a characterization move whose existing cases stayed green unchanged.
 
 ## 4. Before the push
 
-PLACEHOLDER: filled from the measured runs before the push.
+Measured on the final tree, after the final review's fix wave, through `ccrc test`, while the box's load was between 8
+and 19. The guard runs before the fix wave were green too: 84 files and 2910 tests.
+
+| What | Result |
+|---|---|
+| Server: every touched test file, plus every `kit-*`, `flows-*`, `coord-dispatch*` and `refusal*` suite | 50 files, 1491 passed, 1 skipped |
+| PWA: every touched test file, plus every `flow*` and `kit*` suite | 12 files, 687 passed |
+| `deviation-refs` (after `git fetch`), `anchors`, `citations`, `box-token-census`, `auth-gate`, `refusal-status`, `ownership`, `growth-caps` | 8 files, 761 passed |
+| `single-definition` and `rings` | 75 of 76 files, 2140 passed, 9 skipped. `rings/watcher-store-port`'s census hook timed out at 60 s under load, and the file alone passed 23 of 23 |
+| `growth-check`, armed (`GROWTH_CHECK=1`, run locally) | 104 passed, none skipped |
+| `topology-clean`, run locally | The tree walk timed out at its 60 s under load. Alone, with the load time scale, it passed 65 of 65 |
+| `typecheck-tests` | The whole file was killed three times by the shared test slice's 12 GiB memory cap, with other runs holding about 7 GiB. Its three typechecks, run one at a time, were clean: server tests, agent tests and the PWA |
+| `tsc --noEmit` | server, and the PWA (which typechecks `ui` source) |
+| `git merge-tree` against `origin/HEAD` (main 14 ahead) | clean |
+| Private-name scan of the diff and the commit messages, by each entry's match mode | no hit |
 
 ## 5. Deviations
 
@@ -196,7 +237,10 @@ PLACEHOLDER: filled from the measured runs before the push.
 
 Additive only: every new wire field is optional, and an older peer reads as before. With the two ports unwired (an older
 `server.ts`), the Flows doors check no needs and the Kit reads answer no flow layer, which is the behaviour before this
-wave. No stored data changes shape, so rolling back leaves any `requires` in a flow's document unread, but kept.
+wave. No table changes shape. A flow document that holds `requires` is a different case: an older build's `parseFlowDoc`
+drops the field, so the next draft save there removes it. Until that save, the older Publish compares the stored draft
+text (still holding `requires`) with its canonical text (without it) and answers `superseded`. Saving the draft once on
+the older build clears it, at the cost of the requirement, which a roll forward does not bring back.
 
 ## 7. Follow-ups
 
@@ -208,13 +252,41 @@ wave. No stored data changes shape, so rolling back leaves any `requires` in a f
   - `GET /api/flows` should join the answer hook's masked routes, since template text and skip reasons become
     package-written;
   - the catalogue should be built only where a template is named.
+- **A flow can push a kit past the route cap.** No publish-time bound covers what a flow adds against
+  `KIT_ROUTE_MAX_BYTES` (1024): up to 20 `requires` entries and up to 60 skill plugins. A flow whose met packages push the
+  encoded route past the cap makes every dispatch of its programmes refuse `too-large`, and the role and project layers go
+  with it. That is not an unmet need, so call 5958 does not cover it. Publish cannot measure it alone, because each run's
+  role and project layers differ. A later wave should either bound a flow layer's encoded share at Publish, or let the
+  mint drop the flow layer (journalled) before it drops the kit.
 - **One programme at the mint, all at the drift.** A dispatch mints the run's own programme's flow layer, while the drift
   unions every programme the session has an open run in. A session with two programmes can therefore show drift that is
   not a fault.
 - **Wave 18's open items stay open:** review 6117 F6 (hide answers ordered by send order), review 6133 F5 (the handle's
   toggle and `connectTarget` in L4) and F7 (the generator's 0.005 step-down), and the minors listed in `flows-w5b.md`.
 
-PLACEHOLDER: the task reviews' minors the final review left.
+- **Minors the task reviews and the final review left as follow-ups:**
+  - `flowLayer.ts`'s `pluginOf` parses the `<plugin>@<source>` key a third time, beside `server/src/kit/seedOf.ts#sourceOfKey` and its
+    own composition. The candidates could be picked from each store row's `source` instead.
+  - The `requires` branch asks the store twice, and `flowLayer.ts` re-declares `compare`.
+  - Untested: one plugin from two sources, one of them untrusted, is `ambiguous`; two `requires` entries for one package
+    give two needs.
+  - The mint's `flow-unreadable` refusal journals no flow id and no reason.
+  - The "asked after the store is read" case would not go red if the flow layer were asked before the lane read.
+  - The eight `findTemplate` wrappers in tests are copies, some placed between import statements; a test helper would
+    hold one.
+  - Package templates:
+    - their names and versions are not checked;
+    - the skipped list is unbounded;
+    - the `template` key is parsed again outside `readFlowFile`.
+    All are reachable only once wave 25 wires a source.
+  - The drift reads `sessionFlowView` for every live row, including one already unmeasured for another reason (an
+    indexed query; a comment would say so).
+  - Rule 8 refuses `@` for newly published versions only; a version published earlier is not re-checked, like every rule.
+  - The composed-server suite proves `flowLayers` with an empty list, not a pinned row, and has no `store-unreadable` case
+    of its own (the route suites carry both).
+  - The canvas: `end(ev)`'s skip for another pointer's cancel is untested, and the neighbouring "slides 11 px" cases use
+    no box.
+  - The NeedsBlock has no live region of its own; the status line carries each outcome.
 
 ## 8. Process notes
 
@@ -228,5 +300,12 @@ PLACEHOLDER: the task reviews' minors the final review left.
   and found none.
 - Tasks 7 and 9 ran beside server tasks in one worktree, as did tasks 5 and 6, and tasks 8 and 11. Each implementer
   committed by explicit path only.
+- Task 4 needed one fix round: the default door let a newest version it could not read become the default unchecked.
+  Task 8 needed one: need lines keyed by their text, and need sentences that pointed at the Kit page from the Kit page.
+- The final whole-branch review ran as two reviewers, one for the server and shared code and one for the PWA and the
+  documents. It found no critical issue, 6 important ones (all in the PWA and the documents) and 20 minor ones. One of the
+  important items was the plan's promised Flows-page line for a default the store later fails, which had not been built.
+  One fixer took one list of 18 items in one pass: the 6 important items and 12 items of minors (4 server, 8 PWA and
+  documents). The rest are recorded in section 7 or in this note's text. A scoped re-review found all 18 addressed.
 - The box was heavily loaded throughout, at load 16 to 38. Tree-scanning guards timed out at their 20 s limit in the slice
   and passed alone with a longer timeout.
