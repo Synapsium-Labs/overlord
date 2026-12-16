@@ -82,10 +82,11 @@ function errorName(e: unknown): string {
  *  no attribute. `<BR>`, `<br class=x>` and a block-level raw node holding more than the tag do not match. */
 const DOCS_BR = /^<br(?: ?\/)?>$/;
 
-/** Step 3: every `raw` node becomes a `text` node with the same value, in place, with an explicit stack; in the
+/** Step 3 (also the item twin's main-thread raw step, `itemHast` in `markdown.tsx`): every `raw` node becomes a `text` node
+ *  with the same value, in place, with an explicit stack; in the
  *  docs profile a raw node `DOCS_BR` matches becomes an empty `br` element instead. No HTML is parsed: the element
  *  is built here, and every other raw value stays text in both profiles. */
-function rawToText(tree: WalkNode, profile: MarkdownProfile): void {
+export function rawToText(tree: WalkNode, profile: MarkdownProfile): void {
   const stack: WalkNode[] = [tree];
   while (stack.length > 0) {
     const node = stack.pop()!;

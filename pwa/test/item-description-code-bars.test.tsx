@@ -9,10 +9,6 @@
 // the item without a twin keep their bar; an inline text draws no twin.
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, render, waitFor, within } from '@testing-library/react';
-// The package comes with Testing Library (no direct dependency of ours); its exports map hides its own types from the bundler
-// resolution, so the one function this file reads is typed here.
-// @ts-expect-error TS7016: the declaration file is not reachable through the package's exports map
-import { computeAccessibleDescription as accessibleDescription } from 'dom-accessibility-api';
 import Markdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { renderToStaticMarkup } from 'react-dom/server';
@@ -28,7 +24,8 @@ import { withSyncHighlight } from './highlightTestStore';
 
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
-const BAR_WORDS = ['bash', 'BASH', 'text', 'TEXT', 'Copy', 'Copy code'];
+/** The words a code block's bar says (its language label and its Copy button): none of them may be in a description. */
+const BAR_WORDS = /\b(?:bash|BASH|text|TEXT|Copy|Copy code)\b/;
 const FENCE = 'Run this first:\n\n```bash\nnpm test\n```\n\nThen land it.';
 const AFTER = 'Run this first: npm test Then land it.';
 // Two bytes a letter: 2100 of them are 4200 bytes, over `CHAT_SYNC_MAX_BYTES`, so the text goes to the parse worker.
@@ -66,9 +63,10 @@ function drawTwin(
   return { ...get(), rerender: (next) => r.rerender(tree(next)) };
 }
 
-const described = (probe: HTMLElement): string => (accessibleDescription as (el: Element) => string)(probe);
-const refusesBarWords = (words: string): void => {
-  for (const w of BAR_WORDS) expect(words.split(/\s+/)).not.toContain(w);
+/** The probe's description is exactly `words` (jest-dom's matcher, as `setup.ts` loads it) and says none of the bar's words. */
+const describes = (probe: HTMLElement, words: string): void => {
+  expect(probe).toHaveAccessibleDescription(words);
+  expect(probe).not.toHaveAccessibleDescription(BAR_WORDS);
 };
 
 describe('the twin draws a fenced block as its code only', () => {
@@ -80,9 +78,7 @@ describe('the twin draws a fenced block as its code only', () => {
   for (const [name, text] of fences) {
     it(`${name}: the description is the prose and the code, no bar word`, () => {
       const { box, probe, twin } = drawTwin(text);
-      const words = described(probe);
-      expect(words).toBe(AFTER);
-      refusesBarWords(words);
+      describes(probe, AFTER);
       expect(twin).not.toBeNull();
       expect(twin!.querySelector('.code-block-bar')).toBeNull();
       expect(twin!.querySelector('button')).toBeNull();
@@ -105,7 +101,11 @@ describe('the twin draws a fenced block as its code only', () => {
 });
 
 describe('the visible drawing is unchanged by the twin', () => {
+  // Each sample is drawn with the splitter, except the ones named `(no splitter)`.
   const SAMPLES: readonly (readonly [string, string])[] = [
+    ['raw html inside a list item', '- item with <b>bold</b> and <i>x</i>\n- second <script>y</script> item'],
+    ['a top-level html block', '<div>\nblock\n</div>\n\nafter it'],
+    ['an unsafe link (no splitter)', 'Click [x](javascript:alert(1)) now, or [y](https://example.com/y).'],
     ['a fenced block', FENCE],
     ['a worded outside link and a fence', 'See [the guide](https://runbooks.example.com/x) then:\n\n```bash\nnpm test\n```'],
     ['raw html', '<b>x</b> and <script>y</script>'],
@@ -117,8 +117,9 @@ describe('the visible drawing is unchanged by the twin', () => {
   ];
   for (const [name, text] of SAMPLES) {
     it(name, () => {
-      const plain = drawTwin(text, { links: httpsOnly, twin: false });
-      const withTwin = drawTwin(text, { links: httpsOnly });
+      const links = name.includes('(no splitter)') ? {} : { links: httpsOnly };
+      const plain = drawTwin(text, { ...links, twin: false });
+      const withTwin = drawTwin(text, links);
       expect(withTwin.twin).not.toBeNull();
       const kept = withTwin.box.cloneNode(true) as HTMLElement;
       kept.querySelector('#d')?.remove();
@@ -134,7 +135,7 @@ describe('a block nested in a list item', () => {
     expect(twin!.querySelectorAll('pre')).toHaveLength(1);
     expect(twin!.querySelector('pre')?.textContent).toBe('npm test');
     expect(twin!.querySelector('.code-block-bar')).toBeNull();
-    refusesBarWords(described(probe));
+    describes(probe, 'Run it: npm test');
     const plain = drawTwin(NESTED, { twin: false });
     expect(plain.box.querySelectorAll('.code-block-bar')).toHaveLength(1);
     expect(plain.box.querySelector('.code-block-lang')?.textContent).toBe('bash');
@@ -145,10 +146,12 @@ describe('links keep the item rule', () => {
   it('the twin holds the visible link\'s anchor and the description says the words and the host', () => {
     const text = 'Read [the runbook](https://runbooks.example.com/x) first.\n\n```bash\nnpm test\n```';
     const { container, box, probe, twin } = drawTwin(text, { links: httpsOnly });
-    // The host's span carries its own leading space (` (host)`); `dom-accessibility-api` trims each child's text, so the
-    // library's description closes the gap that the DOM text (and a browser's description) keeps.
+    // The host's span carries its own leading space (` (host)`). jsdom's accessible-name library drops it; Chrome keeps it
+    // (measured on a scratch page: Chrome read 'Read the runbook (runbooks.example.com) first.'). So the description is the
+    // wanted words with the optional space before the bracket allowed, and the DOM text pins the space itself.
     expect(twin!.textContent).toBe('Read the runbook (runbooks.example.com) first.\nnpm test');
-    expect(described(probe)).toBe('Read the runbook(runbooks.example.com) first. npm test');
+    expect(probe).toHaveAccessibleDescription(/^Read the runbook ?\(runbooks\.example\.com\) first\. npm test$/);
+    expect(probe).not.toHaveAccessibleDescription(BAR_WORDS);
     const seen = box.querySelector('a');
     const inTwin = twin!.querySelectorAll('a');
     expect(inTwin).toHaveLength(1);
@@ -178,9 +181,7 @@ describe('the worker path (a text over the synchronous limit)', () => {
     expect(new TextEncoder().encode(LONG).length).toBeGreaterThan(CHAT_SYNC_MAX_BYTES);
     const { box, probe, twin } = drawTwin(LONG, { parser: parserOf() });
     await waitFor(() => expect(twin!.querySelectorAll('pre')).toHaveLength(1));
-    const words = described(probe);
-    expect(words).toBe(LONG_AFTER);
-    refusesBarWords(words);
+    describes(probe, LONG_AFTER);
     expect(twin!.querySelector('pre')?.textContent).toBe('npm test');
     expect(twin!.querySelector('.code-block-bar')).toBeNull();
     expect(twin!.querySelector('button')).toBeNull();
@@ -220,25 +221,21 @@ describe('one parse', () => {
 describe('the description follows the text', () => {
   it('on the main thread: a changed text is described anew, never with the old one', () => {
     const { probe, rerender } = drawTwin(FENCE);
-    expect(described(probe)).toBe(AFTER);
+    describes(probe, AFTER);
     rerender('Second:\n\n```bash\nccrc doctor\n```');
-    const words = described(probe);
-    expect(words).toBe('Second: ccrc doctor');
-    expect(words).not.toContain('npm test');
-    expect(words).not.toContain('Run this first');
+    describes(probe, 'Second: ccrc doctor');
+    expect(probe).not.toHaveAccessibleDescription(/npm test|Run this first/);
   });
 
   it('on the worker path: a changed text is described anew once it settles, never with the old one', async () => {
     const parser = vi.fn<MarkdownParser>(async (src, opts) => parseMarkdown(src, opts.profile));
     const { probe, rerender } = drawTwin(LONG, { parser });
-    await waitFor(() => expect(described(probe)).toBe(LONG_AFTER));
+    await waitFor(() => expect(probe).toHaveAccessibleDescription(LONG_AFTER));
     const next = 'ü'.repeat(2100) + '\n\nSecond:\n\n```bash\nccrc doctor\n```';
     rerender(next);
-    await waitFor(() => expect(described(probe)).toBe('ü'.repeat(2100) + ' Second: ccrc doctor'));
-    const words = described(probe);
-    expect(words).not.toContain('npm test');
-    expect(words).not.toContain('Run this first');
-    expect(words).not.toContain('é');
+    await waitFor(() => expect(probe).toHaveAccessibleDescription('ü'.repeat(2100) + ' Second: ccrc doctor'));
+    expect(probe).not.toHaveAccessibleDescription(/npm test|Run this first|é/);
+    expect(probe).not.toHaveAccessibleDescription(BAR_WORDS);
   });
 });
 

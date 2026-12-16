@@ -46,7 +46,7 @@ import {
   MD_MAX_TREE_DEPTH,
 } from './markdownLimits';
 import { keystrokeParts, prescanMarkdown, utf8ByteLength } from './markdownGuard';
-import { ITEM_REMARK_PLUGINS, type ParseOutcome } from './markdownParse';
+import { ITEM_REMARK_PLUGINS, rawToText, type ParseOutcome } from './markdownParse';
 import { TEXT_LINK_ATTR, linkProseRuns, type TextLinkSplitter } from './hastLinkRuns';
 import { chatRunner, type MarkdownParser } from './markdownRunner';
 import { renderHast, type RenderHastOptions } from './renderHast';
@@ -698,23 +698,15 @@ function ItemTwin({ id, children }: { id: string; children?: ReactNode }): React
 }
 
 /** The hast tree react-markdown's synchronous pipeline hands its renderer for `text`: the item's remark plugins,
- *  remark-rehype with raw HTML kept, the link step, then every `raw` node as a `text` node of its value (react-markdown's
- *  `post()` with `skipHtml` off), so raw HTML is drawn as text. Walks with an explicit stack; the tree is this call's own. */
+ *  remark-rehype with raw HTML kept, the link step, then the parse step's own `rawToText` (the item profile's arm is
+ *  react-markdown's `post()` with `skipHtml` off: every `raw` node as a `text` node of its value), so raw HTML is drawn as
+ *  text. It does not call `parseMarkdown` whole because react-markdown runs the link step BEFORE the raw step (`parseMarkdown`
+ *  takes raw first), and `parseMarkdown`'s measuring step can refuse a text the main-thread path draws today. The tree is this
+ *  call's own, so the walk may write it. */
 function itemHast(text: string, rehype: PluggableList): HastRoot {
   const processor = unified().use(remarkParse).use(ITEM_REMARK_PLUGINS).use(remarkRehype, { allowDangerousHtml: true }).use(rehype);
   const root = processor.runSync(processor.parse(text), text) as HastRoot;
-  interface Walk { type: string; value?: string; children?: Walk[] }
-  const stack: Walk[] = [root as unknown as Walk];
-  while (stack.length > 0) {
-    const parent = stack.pop()!;
-    const kids = parent.children;
-    if (kids === undefined) continue;
-    for (let i = 0; i < kids.length; i += 1) {
-      const kid = kids[i]!;
-      if (kid.type === 'raw') kids[i] = { type: 'text', value: kid.value ?? '' };
-      else stack.push(kid);
-    }
-  }
+  rawToText(root as unknown as Parameters<typeof rawToText>[0], 'item');
   return root;
 }
 
