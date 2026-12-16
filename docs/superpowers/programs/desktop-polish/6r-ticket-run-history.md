@@ -69,6 +69,7 @@ Console, M1 to M9 on the reader and M10 to M12 on the row, applied and reverted 
 | M10 | the `.pw-earlier` span removed from the row | T1 "a ticket whose history lists 15 runs ..." (`expected undefined to be '+3 earlier runs'`, the red of section 3) |
 | M11 | the count moved back after the pills | T1 (its order assertions: the count is the pills' first child and precedes the first run link) |
 | M12 | `.pw-map .pw-earlier` removed from the secondary-ink selector group | the CSS pin beside the `.pw-carried` pins, "the tree's own rules use tokens only ..." (measured red: that one case failed, `Tests 1 failed | 97 passed (98)`; green again once the selector was put back) |
+
 ## 5. Who reads the last failed run in the Work map tab
 
 The first draft of the plan named the "last run failed" link as a fact of the plan tree's rows. That was wrong. There are two
