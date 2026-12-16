@@ -2,7 +2,8 @@
 // word the Runs and Claims panels draw is spelt here once, and the Break refusal table is here (`BREAK_REFUSAL_TEXT`), one plain
 // sentence per refusal word the break door and the gate before it can answer, never a bare code.
 import { elapsedShort } from '@overlord/ui';
-import type { SuiteWord } from '../../../shared/api';
+import { CLAIM_STATES } from '../../../shared/api';
+import type { ClaimState, SuiteWord } from '../../../shared/api';
 import { RUN_PAGE_WORDS } from '../fleet/runDetailWords';
 import { ApiError } from '../lib/apiError';
 
@@ -101,6 +102,12 @@ export const saidTogether = (held: string, own: string): string => `${/[.!?]$/.t
 
 /** One sentence per refusal (plan §4). `claim-terminal` reads by the row's state; `ended` is its arm for any other state or
  *  none; `unsent` is no answer, or a word this build does not hold. */
+// The break door's own words stay hand-kept: no shared list of them exists, and making one is a server change outside this wave.
+const DOOR_WORDS = ['unknown-claim', 'bad-request', 'not-configured', 'unauthenticated', 'foreign-origin'] as const;
+type DoorWord = (typeof DOOR_WORDS)[number];
+/** Every claim state but live, drawn from the shared list: a state added there is a compile error below until it has a sentence. */
+const TERMINAL_STATES = CLAIM_STATES.filter((s): s is Exclude<ClaimState, 'live'> => s !== 'live');
+
 export const BREAK_REFUSAL_TEXT = {
   lapsed: 'This claim had already lapsed, so there was nothing to break.',
   released: 'The holder released this claim before the break.',
@@ -112,11 +119,7 @@ export const BREAK_REFUSAL_TEXT = {
   unauthenticated: 'Sign in again to break a claim.',
   'foreign-origin': "The break was refused because it did not come from this console's address.",
   unsent: 'The break could not be sent. Try again.',
-} as const;
-
-type RefusalKey = keyof typeof BREAK_REFUSAL_TEXT;
-const DOOR_WORDS: readonly RefusalKey[] = ['unknown-claim', 'bad-request', 'not-configured', 'unauthenticated', 'foreign-origin'];
-const TERMINAL_STATES: readonly RefusalKey[] = ['lapsed', 'released', 'broken'];
+} as const satisfies Record<Exclude<ClaimState, 'live'> | 'ended' | DoorWord | 'unsent', string>;
 
 /** The sentence for a failed break: the refusal's word read off the `ApiError` body, anything else the fallback. */
 export function breakRefusalOf(err: unknown): string {
