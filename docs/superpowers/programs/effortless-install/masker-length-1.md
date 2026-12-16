@@ -19,7 +19,9 @@ modules) for the value loop, the JSON body, the name loops and each counted run 
   Unchanged: `boundedRepeats` rewrites the shape when the rule is built.
 - **Other shape lists with counted class runs, not copies of this table and not changed here:** `ccd/history/lib.mjs`
   (`SECRET_SHAPE_RES`), `ccd/codexbridge/record.py` (`SCRUB_PATTERNS`), `shared/framesReduce.ts` (`PRIVATE_SHAPES`),
-  and the other rows of `CREDENTIAL_MASKS` as its other readers use them.
+  and the other rows of `CREDENTIAL_MASKS` as its other readers use them. Also named here, unchanged, for follow-up
+  `shape-lists-long-1`: `shared/api.ts` (`codexTokenField`), `server/src/accounts/mask.ts` (`CODEX_VALUE_OPEN`,
+  `codexValueOpenAt`), `ccd/ccrc` (`_art_masked`), and the shape reader `shared/settingsDoc.ts`.
 
 ## The differential
 
@@ -28,12 +30,17 @@ text, text and count both, per rule and over the `egress` and `linear-egress` pr
 
 | set | inputs |
 |---|---|
-| seeded generated (seed `0x6c656e67`): 1 to 12 parts a line, each a rule head or near-miss head (64), a single piece (quotes, `$'`, escapes, an escaped line feed, separators, whitespace, U+2028, U+00A0, U+3000, U+FEFF, an astral pair, a lone surrogate, secret words, `[REDACTED]`), or a run of one of 15 units up to 80 long | 20,000 |
+| seeded generated (seed `0x6c656e67`): 1 to 12 parts a line, each a rule head or near-miss head (64), a single piece (quotes, `$'`, escapes, an escaped line feed, separators, whitespace, U+2028, U+2029 bare and after a backslash, U+00A0, U+3000, U+FEFF, an astral pair, a lone surrogate, secret words, `[REDACTED]`), or a run of one of 15 units up to 80 long | 20,000 |
 | every tail of up to three characters from a 12-character alphabet after each of the 64 heads (64 x 1,885) | 120,640 |
-| the characterized rows | 160 |
-| **total** | **140,800** |
+| the characterized rows, with each counted minimum of `known-token` and one either side of it | 166 |
+| **total** | **140,806** |
 
 No input differs. The test pins the count.
+
+The caller's shapes: every `CREDENTIAL_MASKS` shape, read through `boundedRepeats` (exported from `shared/redact.mjs`
+for this test), keeps no counted lower bound and matches where the shape itself matches, over its own samples (its
+counted minimum and one either side, its classes' edges, near-misses), alone, inside text and twice over. The `jwt`
+shape goes through the same rewrite and holds no counted class, so it is left as it is.
 
 ## Measurements
 
@@ -58,14 +65,13 @@ shape's at 64 characters.
 A row's time is all of that rule's long-input shapes together (`redactValueShapes.ts`), building the input included.
 Every rule doubles its time with its input. `program-flags` runs four programs' shapes, seven value shapes each.
 
-**Out of this wave, to the follow-ups:** `docs-gh-token` and the history json rule's field form, measured the same way
-as the old rows above; and the docs rules read with the Unicode flag (`docs-url-userinfo`, `docs-query-token`,
-`docs-authorization`), which are not masked right at 16 MiB on a run of U+2028 or U+3000.
+**Out of this wave, to the follow-ups:** `docs-gh-token` and the history json rule's field form, and the docs rules
+read with the Unicode flag (follow-up `docs-long-runs-1`).
 
 **The linear-cost pins (wave 17), on the fixed table**, `REDACT_COST_REPORT=1`: every family of every rule green. The
-worst ratio (2N over N, N = 32,768) of each bounded rule's families:
+worst ratio (2N over N) of each bounded rule's families:
 
-| rule | worst family | at N | at 2N | ratio |
+| rule | worst family | at N = 32,768 | at 2N | ratio |
 |---|---|---|---|---|
 | json-pair | startsQuote | 0.36 ms | 1.27 ms | 3.55 |
 | program-flags | escapedQuotes | 0.05 ms | 0.17 ms | 3.29 |
@@ -80,7 +86,8 @@ worst ratio (2N over N, N = 32,768) of each bounded rule's families:
 | telegram-bot | valueThenTabs | 0.01 ms | 0.03 ms | 2.08 |
 | secret-word | runBare | 0.36 ms | 0.75 ms | 2.05 |
 
-Every ratio above 3 is on a family under 2 ms at 2N, far under the pin's 100 ms floor, where it is noise.
+Every ratio above 3 is on a family far under the pin's floor at 2N (the table's last two timing columns), where it
+is noise.
 
 ## Mutations
 
@@ -90,13 +97,13 @@ Each mutant is one edit to a copy of `shared/redact.mjs` in a temporary tree, ru
 | mutant | edit | result |
 |---|---|---|
 | M0 | the fix reverted (the file at `2199a855f1`) | the differential and the characterization green; all 24 long-input pins red |
-| M1 | `valueEnd` reads one piece only | killed: differential, both profiles, the 4 MiB pins (25 red) |
+| M1 | `valueEnd` reads one piece only | killed: differential, both profiles, the long-input pins (25 red) |
 | M2 | `VALUE_READ` without `\$?` before `'` | equivalent: a bare `$` is an unquoted character, so the value ends at the same place |
 | M3 | `jsonStringEnd` takes a body with no closing quote | killed: differential (3 red) |
 | M4 | after a failed JSON body, the search resumes past the head, not at the next character | equivalent: no pair can start inside a failed head or body (its quotes are escaped, and a key never follows `\`) |
 | M5 | `NAME_PARTS` without its `__` lookahead | killed: differential (5 red) |
-| M6 | `boundedRepeats` leaves a caller's shape as it is | killed: `known-token` at 16 and 32 MiB (2 red); the differential green, as for M0 |
-| M7 | `dottedEnd` reads no part | killed: differential, the 4 MiB pins (9 red) |
+| M6 | `boundedRepeats` leaves a caller's shape as it is | killed: the long-input pins of `known-token` (2 red); the differential green, as for M0. In fix round 1 the caller-shape test reds it too (M25) |
+| M7 | `dottedEnd` reads no part | killed: differential, the long-input pins (9 red) |
 | M8 | `TOKEN_RUN` from 31 | equivalent: a 31-character run holds no 32-character segment |
 | M8b | `TOKEN_SEGMENT` from 31 | killed: differential (2 red) |
 | M9 | `camel-secret-flag`'s flag lower case only | killed: differential, the long-input pins (8 red) |
@@ -105,6 +112,18 @@ Each mutant is one edit to a copy of `shared/redact.mjs` in a temporary tree, ru
 | M12 | `yaml-secret`'s name parts required | killed: differential (3 red) |
 | M13 | `replaceRunOn` counts every span, changed or not | killed: differential (8 red) |
 | M14 | `secret-assigns` masks an empty value | killed: differential, both profiles (4 red) |
+
+Fix round 1 adds one slip either side of each counted minimum, and in the caller-shape rewrite, run against
+`redact-value-loop.test.ts` alone; its baseline copy passes all 39 tests:
+
+| mutant | edit | result |
+|---|---|---|
+| M15, M16 | `hvb.`'s minimum one lower, one higher | killed: the pinned rows, the differential, both profiles (4 red each) |
+| M17, M18 | `AIza`'s minimum one lower, one higher | killed: the same four (4 red each) |
+| M19, M20 | `hvs.`'s minimum one lower, one higher | killed: the same four (4 red each) |
+| M21, M22 | `hf_`'s minimum one lower, one higher | killed: the same four (4 red each) |
+| M23, M24 | `boundedRepeats` writes the fixed count one lower, one higher | killed: the same four, and the caller-shape test for `anthropic`, `openrouter` and `genericSk` (7 red each) |
+| M25 | `boundedRepeats` writes the counted lower bound back | killed: the caller-shape test for the same three shapes (3 red) |
 
 ## Comments corrected (F9)
 
