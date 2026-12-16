@@ -11,17 +11,33 @@
 // writes (Decision 9): a throw inside the cue's apply sets the landing fence, so the next apply answers `landing-fenced` and only a
 // durable replay lets the cue through, once. That differs from the spec's Fault row, which has the next pass send once
 // (`D-TBD-landing-cue-fault-fences`).
-import { afterEach, describe, expect, it } from 'vitest';
+//
+// The turn report takes the same four faults and a fifth, `supersedeTurnReports` throwing, the write after its evidence
+// (Decision 6). Its door is driven through the real route over a wrapped store: a failed act answers its existing `unmeasured`
+// refusal (502) with nothing persisted, and the next report sends once.
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import Fastify, { type FastifyInstance } from 'fastify';
 import { checksRowDetail } from '../../shared/landing.js';
+import { TURN_REPORT_LANE } from '../../shared/lane-arm.js';
+import { SHAPE_ONLY_MASKER } from '../src/accounts/mask.js';
+import { registerContinuityRoutes } from '../src/continuity/routes.js';
 import { queueLandingNotice, queueStallNotice } from '../src/coord/rundefsTx.js';
-import { stallDetail } from '../src/coord/stall.js';
+import { stallDetail, type TurnMarkRead } from '../src/coord/stall.js';
+import { turnReportAct } from '../src/coord/turnReportTx.js';
 import {
   COORD, WORKER, applyCue, countsOf, cueMails, cueObservations, evidenceRows, landingMerging, landingStore, mergingRun, newStore,
   once, runRow, workingRun, wrapStore, type Wrap,
 } from './runNoticeFixture.js';
+import { ID_GATE_TOKEN } from './idGateFixture.js';
 import { removeTmpFixtures } from './tmpHelpers.js';
 
-afterEach(removeTmpFixtures);
+let app: FastifyInstance | undefined;
+afterEach(async () => {
+  vi.restoreAllMocks();
+  if (app) await app.close();
+  app = undefined;
+  removeTmpFixtures();
+});
 
 const boom = (): never => { throw new Error('boom'); };
 
@@ -106,5 +122,80 @@ describe('a fault in the next-to-land cue\'s evidence insert fences the line unt
     expect(evidenceRows(s)).toEqual([{ mailId: mail!.id, runId, program: 'prog-a', eventId: obs!.id, notice: 'landing' }]);
     expect(applyCue(s)).toMatchObject({ kind: 'duplicate' });
     expect(evidenceRows(s)).toHaveLength(1);
+  });
+});
+
+const okMark = (stopAt: number): TurnMarkRead => ({
+  ok: true, sessionId: 'u', state: 'done', event: 'Stop', at: stopAt, turnAt: stopAt - 10, stopAt,
+  bg: 0, bgKinds: [], bgIds: [], err: null, restartAt: null, lostBg: 0, lostKinds: [], lostIds: [], crons: 0, graceUntil: null,
+});
+const reportInput = (stopAt: number) => ({
+  report: { word: 'text' as const, text: 'zq-unique-reply-marker done', truncated: false, stopAt, sinceAt: stopAt - 100, tools: 2, plumb: 0, toolsCut: false },
+  workerId: WORKER, mark: { kind: 'none' as const }, marker: okMark(stopAt), at: stopAt + 1,
+});
+const mask = (s: string): string => SHAPE_ONLY_MASKER.maskText(s);
+
+/** The turn report's faults: the four above and the superseding write, which runs after its evidence. */
+const REPORT_FAULTS: readonly [string, () => Readonly<Record<string, Wrap>>][] = [
+  ...FAULTS,
+  ['the superseding write throws', () => ({ supersedeTurnReports: once(boom) })],
+];
+
+describe('a fault in a later write withdraws the whole turn report, evidence included', () => {
+  it.each(REPORT_FAULTS)('%s leaves nothing; the same report after sends once with one evidence row', (_name, wraps) => {
+    const real = newStore();
+    real.setLaneArm(TURN_REPORT_LANE, 'live', 5);
+    const run = workingRun(real);
+    const port = wrapStore(real, wraps());
+    const before = countsOf(real);
+    expect(() => turnReportAct(port, reportInput(5000), mask)).toThrow();
+    expect(countsOf(real)).toEqual(before);
+    expect(real.db.isTransaction).toBe(false);
+
+    const sent = turnReportAct(port, reportInput(5000), mask);
+    expect(sent.verdict).toEqual({ act: 'send' });
+    expect(sent.mail).not.toBeNull();
+    expect(countsOf(real)).toEqual({ events: before.events + 1, mails: before.mails + 1, deliveries: before.deliveries + 1, evidence: 1 });
+    expect(evidenceRows(real)).toEqual([{ mailId: sent.mail!.mailId, runId: run, program: 'prog-a',
+      eventId: (sent.observation as { eventId: number }).eventId, notice: 'turn-report' }]);
+    expect(turnReportAct(port, reportInput(5000), mask).verdict).toEqual({ act: 'quiet', why: 'observed' });
+    expect(evidenceRows(real)).toHaveLength(1);
+  });
+});
+
+describe('the turn-end door answers its existing unmeasured refusal when the evidence cannot be bound', () => {
+  const UUID = '11111111-2222-3333-4444-555555555555';
+  const post = (a: FastifyInstance, stopAt: number) => a.inject({ method: 'POST', url: `/api/sessions/${WORKER}/report`,
+    headers: { 'x-ccrc-mail-token': ID_GATE_TOKEN },
+    payload: { fromId: WORKER, fromUuid: UUID, at: stopAt + 1, kind: 'turn-end', word: 'text', text: 'zq-unique-door-marker done',
+      truncated: false, stopAt, sinceAt: stopAt - 100, tools: 2, plumb: 0 } });
+
+  it.each(REPORT_FAULTS)('%s: 502 unmeasured, nothing persisted, and the next report sends once', async (_name, wraps) => {
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const real = newStore();
+    real.setLaneArm(TURN_REPORT_LANE, 'live', 5);
+    const run = workingRun(real);
+    let marker = okMark(5_000);
+    const a = Fastify({ logger: false });
+    const unasked = async (): Promise<never> => { throw new Error('the turn-end arm reads no such port'); };
+    registerContinuityRoutes(a, {
+      coord: wrapStore(real, wraps()), mailToken: () => ID_GATE_TOKEN, wall: () => 1_800_000_000_000, attribute: async () => ({ ok: true }),
+      attributeReader: unasked, setterStamp: unasked,
+      cardRegistry: { childMark: async () => ({ kind: 'none' }), incarnation: unasked, declaredIntent: () => false },
+      notice: (() => ({ recorded: true })) as never,
+      turnMark: async () => marker,
+    });
+    await a.ready();
+    app = a;
+    const before = countsOf(real);
+    const refused = await post(a, 5_000);
+    expect([refused.statusCode, (refused.json() as { error?: string }).error]).toEqual([502, 'unmeasured']);
+    expect(countsOf(real)).toEqual(before);
+
+    marker = okMark(5_000);
+    const sent = await post(a, 5_000);
+    expect([sent.statusCode, sent.json()]).toEqual([200, { ok: true, verdict: 'send' }]);
+    expect(countsOf(real)).toEqual({ events: before.events + 1, mails: before.mails + 1, deliveries: before.deliveries + 1, evidence: 1 });
+    expect(evidenceRows(real).map((r) => [r.runId, r.notice])).toEqual([[run, 'turn-report']]);
   });
 });

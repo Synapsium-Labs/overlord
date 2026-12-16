@@ -86,7 +86,7 @@ describe('admission_wake_mail: the method has one caller, the notice helper', ()
   });
 });
 
-const HELPER_CALLERS = ['server/src/coord/admissionWakeTx.ts', 'server/src/coord/rundefsTx.ts'];
+const HELPER_CALLERS = ['server/src/coord/admissionWakeTx.ts', 'server/src/coord/rundefsTx.ts', 'server/src/coord/turnReportTx.ts'];
 
 /** The source files that CALL `bindRunNoticeMailTx(`, comment lines blanked as above. The helper's own definition
  *  (`function bindRunNoticeMailTx(`) is not a call, so `rundefsTx.ts` is named only once a producer there calls it. */

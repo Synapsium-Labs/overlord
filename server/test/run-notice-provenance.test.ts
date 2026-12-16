@@ -16,7 +16,10 @@ import { queueLandingNotice, queueStallNotice, queueSystemMail } from '../src/co
 import { stallDetail, type TurnMarkRead } from '../src/coord/stall.js';
 import { CoordStore, type ObservedRunExpect } from '../src/coord/store.js';
 import { turnReportAct } from '../src/coord/turnReportTx.js';
-import { applyCue, countsOf, cueMails, cueObservations, evidenceRows, landingMerging, landingNoRunEntry, landingStore } from './runNoticeFixture.js';
+import {
+  applyCue, countsOf, cueMails, cueObservations, evidenceRows, landingMerging, landingNoRunEntry, landingStore, reclaimTo,
+  rewriteBeforeExpectingInsert,
+} from './runNoticeFixture.js';
 import { mkTmp, removeTmpFixtures } from './tmpHelpers.js';
 
 afterEach(removeTmpFixtures);
@@ -452,5 +455,69 @@ describe('a new stall or landing notice binds its evidence in its own transactio
     const q = queueSystemMail(s, { program: 'prog-a', wave: 1, waveOf: 1 },{ fromId: 'operator', toId: COORD, runId: run, kind: 'status', subject: 'ordinary', body: 'b' });
     expect(q.queued).toBe(true);
     expect(evidenceRows(s)).toEqual([]);
+  });
+});
+
+describe('a live turn report binds its evidence in its own transaction', () => {
+  const reportInput = (stopAt: number) => ({
+    report: { word: 'text' as const, text: 'zq-unique-reply-marker done', truncated: false, stopAt, sinceAt: stopAt - 100, tools: 2, plumb: 0, toolsCut: false },
+    workerId: WORKER, mark: { kind: 'none' as const }, marker: okMark(stopAt), at: stopAt + 1,
+  });
+  const liveStore = (): CoordStore => { const s = store(); filler(s); s.setLaneArm(TURN_REPORT_LANE, 'live', 5); return s; };
+
+  it('a send writes one evidence row: the new mail, the run, its programme, the observation and the word turn-report', () => {
+    const s = liveStore();
+    const run = workingRun(s);
+    const before = countsOf(s);
+    const first = turnReportAct(s, reportInput(5000), mask);
+    expect(first.verdict).toEqual({ act: 'send' });
+    expect(first.observation).toMatchObject({ recorded: true });
+    const eventId = (first.observation as { eventId: number }).eventId;
+    expectIdsApart(eventId, first.mail!.mailId, first.mail!.deliveryId);
+    expect(evidenceRows(s)).toEqual([{ mailId: first.mail!.mailId, runId: run, program: 'prog-a', eventId, notice: 'turn-report' }]);
+    expect(countsOf(s)).toEqual({ events: before.events + 1, mails: before.mails + 1, deliveries: before.deliveries + 1, evidence: 1 });
+
+    // The same report again is quiet and binds nothing more; a later report is a new mail with its own evidence row.
+    expect(turnReportAct(s, reportInput(5000), mask).verdict).toEqual({ act: 'quiet', why: 'observed' });
+    expect(evidenceRows(s)).toHaveLength(1);
+    const later = turnReportAct(s, reportInput(6000), mask);
+    expect(later.verdict).toEqual({ act: 'send' });
+    expect(evidenceRows(s).map((r) => [r.mailId, r.notice])).toEqual([[first.mail!.mailId, 'turn-report'], [later.mail!.mailId, 'turn-report']]);
+  });
+
+  it('a claimant that changed between the binding read and the observation write answers recipient-changed and writes nothing', () => {
+    const s = liveStore();
+    const run = workingRun(s);
+    const seam = rewriteBeforeExpectingInsert(s, reclaimTo('coord-b'));
+    const before = countsOf(s);
+    const refused = turnReportAct(seam.store, reportInput(5000), mask);
+    expect(seam.fired()).toBe(true);
+    expect(refused.verdict).toEqual({ act: 'send' });
+    expect(refused.observation).toEqual({ recorded: false, why: 'recipient-changed' });
+    expect(refused.mail).toBeNull();
+    expect(countsOf(s)).toEqual(before);
+    expect(observations(s, run, 'turn-report%')).toEqual([]);
+
+    // The fresh claimant is sent the same report once, with its evidence row.
+    const again = turnReportAct(s, reportInput(5000), mask);
+    expect(again.verdict).toEqual({ act: 'send' });
+    expect(again.coordinatorId).toBe('coord-b');
+    expect(noticeMail(s).map((m) => m.toId)).toEqual(['coord-b']);
+    expect(evidenceRows(s)).toEqual([{ mailId: again.mail!.mailId, runId: run, program: 'prog-a',
+      eventId: (again.observation as { eventId: number }).eventId, notice: 'turn-report' }]);
+  });
+
+  it('a shadow row writes no evidence, no mail and carries no expectation', () => {
+    const s = store(); filler(s);
+    const run = workingRun(s);
+    const seam = rewriteBeforeExpectingInsert(s, reclaimTo('coord-b'));
+    const before = countsOf(s);
+    const shadow = turnReportAct(seam.store, reportInput(5000), mask);
+    expect(shadow.verdict).toEqual({ act: 'shadow' });
+    expect(shadow.observation).toMatchObject({ recorded: true });
+    expect(seam.calls()).toBe(0);
+    expect(countsOf(s)).toEqual({ ...before, events: before.events + 1 });
+    expect(evidenceRows(s)).toEqual([]);
+    expect(observations(s, run, 'turn-report-shadow:%')).toHaveLength(1);
   });
 });
