@@ -108,13 +108,14 @@ export function FlowDiagram(p: {
   const pending = wire !== null && wireLive(p.doc, wire) ? wire : null;
   const dragging = link !== null && !link.off && wireLive(p.doc, link) ? link : null;
   const current = dragging ?? pending;
-  // A wire, or a pointer drag, whose outcome the draft no longer has ends here, with the cancel word.
+  // A wire, or a pointer drag, whose outcome the draft no longer has ends here. A drag that Escape had already cancelled is
+  // cleared too (its handle is gone, so no pointer event would ever clear it), but its cancel word was said by Escape.
   useEffect(() => {
     const deadWire = wire !== null && !wireLive(p.doc, wire);
-    const deadLink = link !== null && !link.off && !wireLive(p.doc, link);
+    const deadLink = link !== null && !wireLive(p.doc, link);
     if (deadWire) setWire(null);
     if (deadLink) setLink(null);
-    if (deadWire || deadLink) setNote(FLOW_CONNECT_CANCELLED);
+    if (deadWire || (deadLink && !link.off)) setNote(FLOW_CONNECT_CANCELLED);
   }, [p.doc, wire, link]);
   const titleOf = (id: string): string => p.doc.blocks.find((b) => b.id === id)?.title ?? id;
   const focusHandle = (w: Wire): void => handleEls.current.get(`${w.block}/${w.outcome}`)?.focus();
@@ -196,7 +197,7 @@ export function FlowDiagram(p: {
       // the click does not select the target.
       else if (!dragged.current && drag.touch) dragged.current = press(drag.id);
     },
-    onPointerCancel: () => setDrag(null),
+    onPointerCancel: (ev: PointerEvent<SVGGElement>) => { if (drag !== null && drag.pointer === ev.pointerId) setDrag(null); },
   });
   // An outcome's handle: its own button beside its step (never inside it), a drag to a step or a press and then a step.
   const handleProps = (b: FlowBlock, outcome: string, x: number, y: number) => {
@@ -252,7 +253,7 @@ export function FlowDiagram(p: {
         if (r.kind === 'missed') { setWire(null); setNote(FLOW_CONNECT_MISSED); focusHandle(was); return; }
         connect(was, r.to);
       },
-      onPointerCancel: (ev: PointerEvent<SVGGElement>) => { setLink(null); end(ev); },
+      onPointerCancel: (ev: PointerEvent<SVGGElement>) => { if (link !== null && link.pointer === ev.pointerId) { setLink(null); end(ev); } },
       onLostPointerCapture: (ev: PointerEvent<SVGGElement>) => { if (link !== null && link.pointer === ev.pointerId) setLink(null); },
     };
   };
@@ -261,10 +262,9 @@ export function FlowDiagram(p: {
   const escape = (ev: KeyboardEvent<SVGSVGElement>): void => {
     if (ev.key !== 'Escape' || !escapeEnds(p.doc, wire, link)) return;
     ev.preventDefault();
-    const said = current !== null;
     setWire(null);
     if (link !== null) setLink({ ...link, off: true });
-    if (said) setNote(FLOW_CONNECT_CANCELLED);
+    setNote(FLOW_CONNECT_CANCELLED);
   };
   const status = dragging !== null ? flowDraggingWords(dragging.outcome, titleOf(dragging.block))
     : current === null ? note : flowConnectingWords(current.outcome, titleOf(current.block));

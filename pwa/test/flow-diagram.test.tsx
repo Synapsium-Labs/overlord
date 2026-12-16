@@ -857,11 +857,50 @@ describe('the flow diagram: connecting steps', () => {
     rerender(<FlowDiagram doc={gone} selected={null} onSelect={onSelect} onConnect={onConnect} onMove={() => {}} />);
     expect(status().textContent).toBe(FLOW_CONNECT_CANCELLED);
     expect(container.querySelector('.flow-link-line')).toBeNull();
-    // The effect has cleared the drag before this Escape, so the diagram's old `wire === null` guard would pass here too
-    // (an equivalent mutant, measured). The guard's own pin is `escapeEnds` in flow-canvas.test.ts.
+    // The effect has cleared the drag before this Escape, so a call-site mutant (`wire === null` in place of `escapeEnds`) passes
+    // here too. Under `act()` that mutant is not distinguishable, which is not the same as equivalent: a promise-driven update
+    // (the superseded-publish re-read) flushes its effects a task later, and a key in that window runs the old closure. So the
+    // real guard, `escapeEnds` (pinned in flow-canvas.test.ts), is load-bearing, not cosmetic (review 6155, F3).
     expect(fireEvent.keyDown(step(verify), { key: 'Escape' }), 'not prevented').toBe(true);
     expect(status().textContent).toBe(FLOW_CONNECT_CANCELLED);
     expect(onConnect).not.toHaveBeenCalled();
+  });
+
+  it('a pointer drag that Escape cancelled and whose outcome then leaves the draft is cleared: a new pointer drag works (review 6155, F2)', () => {
+    const { container, handle, step, onConnect, onSelect, rerender, status } = mount();
+    const h = handle();
+    press(h, 1, HANDLE.x, HANDLE.y);
+    moveTo(h, 1, 300, 300);
+    // The button stays held: Escape cancels the drag (the link is off, still set), then the outcome leaves the draft.
+    fireEvent.keyDown(step(verify), { key: 'Escape' });
+    expect(status().textContent).toBe(FLOW_CONNECT_CANCELLED);
+    const gone = { ...doc, blocks: doc.blocks.map((b) => (b.id === 'open-wave' ? { ...b, outcomes: [] } : b)) };
+    rerender(<FlowDiagram doc={gone} selected={null} onSelect={onSelect} onConnect={onConnect} onMove={() => {}} />);
+    expect(status().textContent, 'the cancel word is not said twice or replaced').toBe(FLOW_CONNECT_CANCELLED);
+    // The handle is gone, so none of its pointer events ever fire for pointer 1. A drag from another handle must still start.
+    const d = handle(dispatch, 'dispatched', 'verify');
+    press(d, 2, 404, 160);
+    moveTo(d, 2, 552, 128);
+    expect(container.querySelector('.flow-link-line'), 'the new drag is live').not.toBeNull();
+    release(d, 2, 552, 128);
+    expect(onConnect).toHaveBeenCalledWith('dispatch', 'dispatched', 'verify');
+  });
+
+  it("another pointer's cancel leaves a live drag standing, on a handle and on a step (review 6155, F7)", () => {
+    const { container, handle, step } = mount();
+    const h = handle();
+    dragTo(h, 1, { x: 552, y: 128 }, false);
+    fireEvent.pointerCancel(h, { pointerId: 9 });
+    expect(container.querySelector('.flow-link-line'), 'the handle drag stands').not.toBeNull();
+    fireEvent.pointerCancel(h, { pointerId: 1 });
+    expect(container.querySelector('.flow-link-line')).toBeNull();
+    press(step(verify), 1, 10, 10);
+    moveTo(step(verify), 1, 30, 50);
+    const moved = step(verify).getAttribute('transform');
+    fireEvent.pointerCancel(step(verify), { pointerId: 9 });
+    expect(step(verify).getAttribute('transform'), 'the step drag stands').toBe(moved);
+    fireEvent.pointerCancel(step(verify), { pointerId: 1 });
+    expect(step(verify).getAttribute('transform')).not.toBe(moved);
   });
 
   it('while a pointer drag is live the status line says a release connects; while a handle waits it says to press a step (Kit wave 18, fix round 2: F6)', () => {
@@ -936,11 +975,14 @@ describe('the flow diagram: connecting steps', () => {
     // Kit wave 18, fix round 2 (F1): a release is also a press within the pointer's slop of where it went down. A press may land
     // anywhere in the 12 px circle, and its upper half is over the step's own body.
     it('a mouse press 10 px above the centre that slides 3 px further up into the step body writes no edge; its click then starts waiting', () => {
-      const { handle, onConnect, status } = mount();
+      const { container, handle, onConnect, status } = mount();
+      // The svg's box is off the origin, so the press point must be converted to diagram pixels when it is stored: stored as
+      // the client point, it would sit (OX, OY) from the release and the slop would never apply (review 6155, F1).
+      box(container);
       const h = handle();
-      press(h, 1, HANDLE.x, HANDLE.y - 10);
-      moveTo(h, 1, HANDLE.x, HANDLE.y - 13);
-      release(h, 1, HANDLE.x, HANDLE.y - 13);
+      press(h, 1, OX + HANDLE.x, OY + HANDLE.y - 10);
+      moveTo(h, 1, OX + HANDLE.x, OY + HANDLE.y - 13);
+      release(h, 1, OX + HANDLE.x, OY + HANDLE.y - 13);
       expect(onConnect, 'no loop from a slide inside the slop').not.toHaveBeenCalled();
       fireEvent.click(h, { detail: 1 });
       expect(onConnect).not.toHaveBeenCalled();
@@ -949,12 +991,13 @@ describe('the flow diagram: connecting steps', () => {
     });
 
     it('a finger press 10 px above the centre that wobbles 5 px further up writes no edge, waits on release, and its click does not toggle it back', () => {
-      const { handle, onConnect } = mount();
+      const { container, handle, onConnect } = mount();
+      box(container);   // off the origin: the press point is converted when stored (review 6155, F1)
       const touch = { pointerType: 'touch' };
       const h = handle();
-      press(h, 1, HANDLE.x, HANDLE.y - 10, touch);
-      moveTo(h, 1, HANDLE.x, HANDLE.y - 15);
-      release(h, 1, HANDLE.x, HANDLE.y - 15, touch);
+      press(h, 1, OX + HANDLE.x, OY + HANDLE.y - 10, touch);
+      moveTo(h, 1, OX + HANDLE.x, OY + HANDLE.y - 15);
+      release(h, 1, OX + HANDLE.x, OY + HANDLE.y - 15, touch);
       expect(onConnect, 'no loop from a wobble inside the slop').not.toHaveBeenCalled();
       expect(handle().getAttribute('aria-pressed'), 'the touch press toggles on release').toBe('true');
       fireEvent.click(handle(), { detail: 1 });
