@@ -20,7 +20,7 @@ this wave) or **inferred**.
   - the deploy example (`deploy/ccrc.env.example`, the Test box keys);
   - three places in the manual: the transcript-work doctor row, the box settings sentence and the test box section's
     opening.
-  
+
   One census holds them, `server/test/debug-card-places.test.ts`. It reads the shipped trees, the manual and the deploy
   examples for a Debug card placed on its old page. It also counts, once each, the eleven place words that name Debug.
 - **The Debug doors fail by name.** If a door's route row is missing, or has no path, or its "Go to" command is missing,
@@ -136,7 +136,7 @@ None was run in the worktree.
 | MP1 | `shared/coordinatorAdvisor.ts`'s place (P1) back to Automation | census cases 2 and 5 |
 | MP2 | `shared/plainAutoMemory.ts` (P2) | cases 2 and 5 |
 | MP3 | `server/src/continuity/quiz.ts`'s `(Settings, Debug, Shadow lanes)` (P3) | cases 2 and 5 |
-| MP4 | `server/src/coord/buildCaptureLane.ts` (P4) | cases 2 and 5 |
+| MP4 | `server/src/buildCaptureLane.ts` (P4) | cases 2 and 5 |
 | MP5 | `ccd/ccrc-doctor-checks`'s Test box remedy (P5) | cases 2 and 5 |
 | MP6 | `ccd/ccrc-doctor-checks`'s Shadow lanes remedy (P6) | cases 2 and 5 |
 | MP7 | `deploy/ccrc.env.example` (P7) | cases 2 and 5 |
@@ -150,7 +150,7 @@ None was run in the worktree.
 | M8 | The route lookup back to a bare non-null read, with no throw | route-gone case (1 of 19) |
 | M9 | The path check deleted | path-null case (1 of 19; the message then names the "Go to" lookup with `null`) |
 | M10 | The "Go to" lookup back to a bare non-null read | command-gone case (1 of 19) |
-| M11 | Reader lab's route title set to `Reader laboratory` (in `routes.ts`, in the clone only) | **At the tip, 5 cases red in 3 of 4 files.** `settings-debug` 3: the mount-order case, the `DEBUG_DOORS` case, and **the door-click case**. `command-registry` 1: the R19 measurement-page case. `settings-frame` 1: "Reader lab is a door on the Debug page, after its cards". `command-layer` 0. **On `main`, 3 cases red in 3 of 4 files**: the same cases, less the door-click case, which stayed green (its `^Reader lab` prefix matched). The only difference between `main` and the tip is the door-click case turning red: FU5b. |
+| M11 | Reader lab's route title set to `Reader laboratory` (in `routes.ts`, in the clone only) | **At the tip, 5 cases red in 3 of 4 files.** `settings-debug` 3: the mount-order case, the `DEBUG_DOORS` case, and **the door-click case**. `command-registry` 1: the R19 measurement-page case. `settings-frame` 1: "Reader lab is a door on the Debug page, after its cards". `command-layer` 0. **On `main`, 4 cases red in 3 of 4 files**: the same cases, less the door-click case, which stayed green (its `^Reader lab` prefix matched). The only difference between `main` and the tip is the door-click case turning red: FU5b. |
 
 ## 6. Departures
 
@@ -173,7 +173,9 @@ The coordinator allocates the numbers, and each departure is also listed in the 
 - **The catalogue's Shadow lanes place** (`AT_SHADOW_LANES` in `shared/settingsCatalogue.ts`, which the settings planner
   shows a person on Check and Apply) moves to Debug together with the case that pins its old text. Both move in the settings
   S3 run's pull request, which holds those files (call 6035). If that run declines, a later wave takes it. The census's
-  `SKIPPED` entry goes in the same change, and the census's case 3 will then fail until it does.
+  case 3 accepts the line in either form, so it stays green when the word moves (written exactly
+  `Settings › Debug › Shadow lanes`). Taking the `SKIPPED` entry out means deleting or rewriting case 3 in the same change,
+  because case 3 reads `SKIPPED[0]`.
 - **Typing the Debug door ids from the route ids** (FU6a's second half). This needs the route table's ids as literal types.
   Open until a wave may edit `pwa/src/lib/routes.ts`.
 
