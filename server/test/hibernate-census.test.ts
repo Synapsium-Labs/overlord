@@ -191,14 +191,15 @@ const CENSUS: readonly Row[] = [
       + '"coordinator gone"' },
   { source: 'presence-reader', file: 'pwa/src/fleet/orphanWords.ts', hits: 1, stances: ['consults'],
     why: 'that read: `coordinatorPresence` (D-7181) spells the server\'s `asleep` `hibernated`, never `dead`' },
-  { source: 'dead-compare', file: 'pwa/src/fleet/statusGroups.ts', hits: 1, stances: ['consults'],
-    why: '`statusView` (desktop-polish G3) makes a claimant\'s workers lone rows with the orphan marker, not members of its '
-      + 'box, only when `coordinatorPresence` answers `dead`: D-7377 as amended (review 1177\'s N1, ruling 12287), these '
-      + 'rows by the ruling on ask 191. Safe across a sleep: a sleeper reads `hibernated`, so its workers '
-      + 'stay its box\'s members' },
-  { source: 'presence-reader', file: 'pwa/src/fleet/statusGroups.ts', hits: 1, stances: ['consults'],
+  { source: 'dead-compare', file: 'pwa/src/fleet/programmePanel.ts', hits: 1, stances: ['consults'],
+    why: '`fleetBoxes` (lifted out of `statusView` by desktop-polish wave 250; G3\'s rule unchanged) makes a claimant\'s '
+      + 'workers lone rows with the orphan marker, not members of its box, only when `coordinatorPresence` answers `dead`: '
+      + 'D-7377 as amended (review 1177\'s N1, ruling 12287), these rows by the ruling on ask 191. Safe across a sleep: a '
+      + 'sleeper reads `hibernated`, so its workers stay its box\'s members. The programme-led list reads the same boxes' },
+  { source: 'presence-reader', file: 'pwa/src/fleet/programmePanel.ts', hits: 2, stances: ['consults'],
     why: 'that read (D-7377 as amended): the orphan marker\'s own `coordinatorPresence` (D-7181), through the same lookup, '
-      + 'which spells the server\'s `asleep` `hibernated`, never `dead`' },
+      + 'which spells the server\'s `asleep` `hibernated`, never `dead`; and an orphaned programme\'s coordinator words '
+      + '(`coordinatorFactWord`), handed the same presence, so a sleeping coordinator never reads gone' },
   { source: 'dead-compare', file: 'pwa/src/fleet/runWords.ts', hits: 1, stances: ['other-meaning'],
     why: '`coordinatorGoneOf` takes the server\'s `coordinatorGone` first and falls back to a `CoordinatorPresence` its caller hands in (D-7181): that word spells a sleeper `hibernated`, so `dead` there is never a sleeper' },
   { source: 'presence-reader', file: 'pwa/src/screens/RunsScreen.tsx', hits: 2, stances: ['consults'], via: 'pwa/src/fleet/presence.ts',

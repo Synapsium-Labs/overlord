@@ -39,6 +39,17 @@ export function saveFolded(folded: ReadonlySet<string>): void {
  *  on a first run, a cleared store and a corrupt one. No project is named by an empty string, so the key names none. */
 export const NO_SESSIONS_FOLD_KEY = '::no-sessions';
 
+/** Left panel, programme first (wave 250): the Programmes group of Refined's list, kept in the set above under this key.
+ *  Presence means CLOSED, as a project's own name does: the group starts open on a first run, a cleared store and a corrupt
+ *  one. A closed group still draws a stalled programme and any programme holding the open session (`programmePanel`'s
+ *  `programmesKept`). The `::` prefix names no project, as `NO_SESSIONS_FOLD_KEY`'s does. */
+export const PROGRAMMES_FOLD_KEY = '::programmes';
+
+/** The quiet group "Not in a programme" of the same list, under this key. Presence means OPEN, the inversion
+ *  `NO_SESSIONS_FOLD_KEY` uses, so it starts closed on a first run, a cleared store and a corrupt one. The open session
+ *  holds it open whatever is stored (`programmePanel`'s `restHeld`). */
+export const NO_PROGRAMME_FOLD_KEY = '::no-programme';
+
 /** The collapsed set plus a toggle that persists. The initializer is lazy, so
  *  storage is read once per mount rather than on every render. */
 export function useFolded(): [ReadonlySet<string>, (project: string) => void] {

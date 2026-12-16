@@ -20,87 +20,40 @@
 // PROGRAMME BOXES (Task G2): a coordinator's open work is one box (`ProgrammeBox`), drawn first, most urgent first;
 // the workers of programmes elsewhere and the rows in no programme follow under their sub-headings. The decision is
 // `programmeBoxes.ts`'s; this maps over it with the one row renderer below. A box's movement readout ticks itself.
-import { Fragment, memo, useRef } from 'react';
+import { memo, useRef } from 'react';
 import type { ReactNode } from 'react';
-import { BareRow, Button, useNow } from '@ccrc/ui';
+import { BareRow, Button } from '@ccrc/ui';
 import type {
   FleetSession, ProjectedHome, ProjectPoolWire, ProjectPoolsWire, RosterWire, RunSummary,
 } from '../../../shared/api';
-import { orphanNote, type OrphanNote } from './orphanWords';
 import { addWorkspaceLabel, poolOfPlacement, type ProjectPlacementRead } from './placementWords';
-import { formatElapsed } from './formatReset';
 import { releasedByProgramme, type FleetGroup } from './groupFleet';
 import { archivableReleased } from './archiveReleased';
 import { fleetRowKey, nestFleet, type FleetRow } from './nestFleet';
-import { childRunContext, workingOnCard, type FleetTreeGroup } from './fleetTree';
+import type { FleetTreeGroup } from './fleetTree';
 import { ProjectCardHead } from './ProjectCardHead';
-import { partWords, type CardRollup, type RolledRow } from './rollup';
-import { CROSSING_GLYPH, DISPATCH_GLYPH, boundOpenRun, dispatchWindow, waveLabel } from './runWords';
+import type { CardRollup, RolledRow } from './rollup';
 import {
-  cardAbroad, cardBoxes, fleetHues, foldedCard, rowRun, trayOf, type BoxState, type ProgHue, type ProgrammeBoxView, type SummaryRow,
+  cardAbroad, cardBoxes, fleetHues, foldedCard, rowRun, trayOf, type BoxState, type ProgHue, type ProgrammeBoxView,
 } from './programmeBoxes';
 import { ProgrammeBox } from './ProgrammeBox';
 import { LandingMarker } from './LandingMarker';
 import type { LandingCardState } from './landingLineView';
-import { SessionLine } from './SessionLine';
+import { cardRows } from './cardRows';
 import { sameCardProps } from './lineProps';
-import { openRunAt } from './openers';
 import { actionDoor } from '../command/door';
 import './fleet.css';
 
-/** The nesting prefix, spelled ONCE (Task 4). Both branches that can draw a
- *  child — a settled session row and a spawn that has none yet — read it from
- *  here, so the tree cannot end up drawn with two different glyphs, and
- *  project-card.test.tsx asserts against the constant rather than a literal it
- *  would have to keep in step by hand. */
-export const NEST_BRACKET = '└─';
+// The nesting prefix and the pending-spawn line moved with the row drawers to `cardRows.tsx`; the prefix stays
+// importable from here.
+export { NEST_BRACKET } from './cardRows';
 
-/** The line for a child that does not exist yet: a run whose `ws-add` is in
- *  flight, or one whose dispatch never came back.
- *
- *  The DECISION that this row belongs here at all is `nestFleet`'s, and the
- *  three-way phase is `dispatchWindow`'s (Task 3) — this picks words, the same
- *  division `RunsScreen`'s own row already follows. Two cues on both branches,
- *  a word and a glyph, so neither is read out of colour.
- *
- *  The two sentences are this SURFACE's own, not copies of the board's. On
- *  /runs the row IS the run, so it says "dispatching…"; on the fleet card it is
- *  a phantom child under the coordinator that asked for it, so it says what is
- *  being spawned. And the wedge stops at "spawn never completed" here rather
- *  than adding the board's "a workspace may exist" — this card is the list of
- *  workspaces, so if one exists the operator is already looking at it. */
 /** What the chip says when the fleet host's `ccd` has no pool machinery yet
  *  (`enforcement: 'unavailable'`). Hand-written tags still display, but nothing
  *  on the fleet is enforcing them, so the chip stops being a control.
  *
  *  Exported so the suite pins the sentence rather than a paraphrase of it. */
 export const POOL_UNAVAILABLE_TEXT = 'fleet ccd predates pools';
-
-function PendingSpawn({ run, nowMs }: { run: RunSummary; nowMs: number | undefined }): ReactNode {
-  // The readout's own clock (C9, D-6441), to the second, while it is drawn; a test passes its clock instead. Only this
-  // leaf re-renders each second, never its card or the card's rows.
-  const tick = useNow(1_000, nowMs === undefined);
-  const spawn = dispatchWindow(run, nowMs ?? tick);
-  // Unreachable by construction — `nestFleet` emits this row only for a run
-  // `dispatchWindow` has already answered non-`none` for, and THAT half of its
-  // answer never reads the clock (`isDispatchPending`'s docstring). Handled
-  // rather than asserted away with a `!`: a renderer that insists on a shape
-  // it was handed is exactly where a NaN clock gets in.
-  if (spawn.phase === 'none') return null;
-  return (
-    <div className="proj-pending" data-phase={spawn.phase}>
-      <span className="proj-pending-glyph" aria-hidden="true">{DISPATCH_GLYPH[spawn.phase]}</span>
-      <span className="proj-pending-meta">
-        <span className="proj-pending-word">
-          {spawn.phase === 'stalled' ? 'spawn never completed' : 'spawning a worker'}
-        </span>
-        <span className="proj-pending-program">{run.program}</span>
-        <span className="proj-pending-elapsed">{formatElapsed(spawn.elapsedMs)}</span>
-      </span>
-    </div>
-  );
-}
-
 
 function ProjectCardView({
   group,
@@ -331,28 +284,6 @@ function ProjectCardView({
     }
     return out;
   };
-  // Task 5: the hold reason's door, decided HERE because this is the level that
-  // holds the runs. `boundOpenRun` answers off the wire's binding and the run
-  // rows — never by reading the id out of the hold string, which stays
-  // display-only (its docstring carries the measurement). `null` when the board
-  // has no row for this session's open bound run, and `SessionLine` renders
-  // exactly the inert cell it always did for
-  // that, so a hand hold and a hold outliving its run both read as text.
-  //
-  // The door opens the run's page, `/runs/<id>` (the runs rebuild, D-8072). `openRunAt` keeps one function per run, so a
-  // memo'd line is handed the same door on every render.
-  const openRunFor = (session: FleetSession): (() => void) | null => {
-    const bound = boundOpenRun(runs, session);
-    return bound === null ? null : openRunAt(bound.id);
-  };
-
-  // The orphaned worker's marker and every ruling about when it stays silent:
-  // `orphanWords.ts`. Bound here to this card's own runs, project and LIVE
-  // rows — never `group.archived`, which is this card's rows too but not its
-  // live ones.
-  const noteFor = (row: FleetRow): OrphanNote | null =>
-    orphanNote(row, runs, group.project, group.sessions, coordOf, frameSeen);
-
   // Spec §6's repo label left the row in D-5545: a row whose project differs from this card's carries the
   // cross-project chip (D-5527), which keeps two same-slug rows' accessible names apart, and the session header
   // names the repository (`SessionScreen`'s `repo`). The card is a glance; the header holds the rest.
@@ -365,84 +296,25 @@ function ProjectCardView({
   const selectionInReleased = selectedId !== null && group.released.some((s) => s.id === selectedId);
   const releasedShown = releasedOpen || selectionInReleased;
 
-  /** ONE spelling of this card's eight-prop `SessionLine` call. It was
-   *  written out three times — here, in the released fold and in the archived
-   *  fold — which is three places that have to agree about what a row on THIS
-   *  card knows: its pool, its run door and whether its repo needs saying. */
-  const line = (
-    s: FleetSession, note: OrphanNote | null = null,
-  ): ReactNode => (
-    <SessionLine
-      key={s.id}
-      session={s}
-      onOpen={onOpen}
-      selected={s.id === selectedId}
-      onActions={onActions}
-      roster={roster}
-      projectPool={poolOf(s)}
-      onOpenRun={openRunFor(s)}
-      workingOn={workingOnCard(s, group.project)}
-      childRun={childRunContext(s, runs, coordOf)}
-      coordinator={note?.presence ?? null}
-      {...(note === null ? {} : { coordinatorTitle: note.title })}
-    />
-  );
-
-  // Task G2: a coordinator's folded workers are its programme box's footer now (`ProgrammeBox`), so a body row is a
-  // session or a spawn (a delegation row is none: D-8782); the rollup's summary row is read only as that footer's state
-  // (`trayOf`), or, for a head outside a box, as its own line (`summaryLine`).
-  const rowBody = (row: FleetRow): ReactNode => (
-    row.kind === 'session' ? line(row.session, noteFor(row)) : <PendingSpawn run={row.run} nowMs={nowMs} />
-  );
-
-  /** D-6088 rule 6 outside a box (delegation broker wave 4): a head's folded children as one line, the Released
-   *  fold's disclosure in the row's place. A box's own fold is its footer (`ProgrammeBox`). */
-  const summaryLine = (row: SummaryRow): ReactNode => (
-    <div key={`workers:${row.parentId}`} className="proj-nest" data-depth={row.depth}>
-      <span className="proj-nest-bracket" aria-hidden="true">{NEST_BRACKET}</span>
-      <BareRow
-        className="proj-children-toggle"
-        aria-expanded={row.expanded}
-        onClick={() => onToggleChildren?.(row.parentId)}
-      >
-        <span className="proj-card-chevron" aria-hidden="true">{row.expanded ? '▾' : '▸'}</span>
-        {/* D-6088: each count unbreakable, so a narrow column wraps only between counts; `needs you` in its ink. */}
-        <span className="proj-children-parts">
-          {row.parts.map((p, i) => (
-            <Fragment key={p.word}>
-              {i > 0 && ' · '}
-              <span className={`proj-children-part${p.word === 'needs you' ? ' proj-children-part--needs-you' : ''}`}>
-                {partWords(p)}
-              </span>
-            </Fragment>
-          ))}
-        </span>
-      </BareRow>
-    </div>
-  );
+  // The row drawers (`line`, `nested`, `summaryLine`, `abroadLine`, and the `rowBody` under `nested`) are
+  // `cardRows.tsx`'s, built over this card's values, so a programme row can draw the same rows.
+  const { line, nested, summaryLine, abroadLine } = cardRows({
+    project: group.project,
+    runs,
+    live: group.sessions,
+    coordOf,
+    frameSeen,
+    roster,
+    poolOf,
+    selectedId,
+    onOpen,
+    onActions,
+    onToggleChildren,
+    nowMs,
+  });
   /** A free row (`freeRows`) as the card draws it: the summary line, or the one body row spelling. */
   const freeRow = (row: RolledRow, hue?: ProgHue): ReactNode => (row.kind === 'summary' ? summaryLine(row) : nested(row, hue));
 
-  // ONE spelling of a body row: a depth-0 row exactly as it shipped before the tree existed (a Fragment, no wrapper),
-  // a depth-1 row under its bracket, in its programme's hue when it sits in a box's tray.
-  const nested = (row: FleetRow, hue?: ProgHue): ReactNode => (
-    row.depth === 0 ? (
-      // A Fragment, never a wrapper element: the top-level row's DOM stays byte-identical to the one that
-      // shipped before the tree existed, and `.proj-card-body`'s column flex lays out its children directly.
-      <Fragment key={rowKey(row)}>{rowBody(row)}</Fragment>
-    ) : (
-      <div key={rowKey(row)} className="proj-nest" data-depth={row.depth} data-hue={hue}>
-        <span className="proj-nest-bracket" aria-hidden="true">{NEST_BRACKET}</span>
-        {rowBody(row)}
-      </div>
-    )
-  );
-  const abroadLine = (r: RunSummary): ReactNode => (
-    <span key={r.id} className="proj-abroad-line">
-      <span className="proj-abroad-glyph" aria-hidden="true">{CROSSING_GLYPH}</span>
-      {`${r.program} ${waveLabel(r)} in ${r.project}`}
-    </span>
-  );
   const hueOf = (row: FleetRow): ProgHue | undefined => prog.hues.get(rowRun(row, boxRuns)?.program ?? '');
   const box = ({ view, state }: { view: ProgrammeBoxView; state: BoxState }): ReactNode => (
     <ProgrammeBox
