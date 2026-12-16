@@ -136,7 +136,7 @@ describe('sessionFlowView', () => {
   });
 
   it('a failed read of the session\'s runs is unreadable', () => {
-    const failing = { openRunsForSession: () => ({ ok: false, kind: 'run-unreadable', detail: 'torn row' }) } as unknown as CoordStore;
+    const failing = { bindingsOf: () => ({ worker: () => ({ ok: false, kind: 'run-unreadable', detail: 'torn row' }) }) } as unknown as CoordStore;
     expect(sessionFlowView(failing, 'session-a', STORE)).toEqual({ state: 'unreadable', detail: 'torn row' });
   });
 });

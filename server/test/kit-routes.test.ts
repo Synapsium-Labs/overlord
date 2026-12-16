@@ -18,6 +18,7 @@ import { KIT_HOMES_CAP, KIT_LAUNCHES_CAP } from '../src/ccdargv.js';
 import { openCoordDb } from '../src/coord/db.js';
 import { MAIL_TOKEN_HEADER } from '../src/coord/token.js';
 import { CoordStore } from '../src/coord/store.js';
+import { bindingsOver } from '../src/coord/bindingReads.js';
 import type { CcdResult, RunCcd } from '../src/coord/ports.js';
 import { kitDigestOf } from '../src/kit/decideKit.js';
 import { OWN_HOOK_FINGERPRINT } from '../src/kit/driftOf.js';
@@ -817,7 +818,11 @@ describe('the flow layer in GET /api/kit/drift and GET /api/kit (Kit wave 19)', 
     r.flow.reads = {
       readProgrammeFlowPin: (s) => coord.readProgrammeFlowPin(s), readFlowVersion: (f, v) => coord.readFlowVersion(f, v),
       listFlows: () => coord.listFlows(), flowProgrammes: (f) => coord.flowProgrammes(f),
-      openRunsForSession: (id) => ({ ok: true, siblings: (bound[id] ?? []).map((program, i) => ({ id: i + 1, program, wave: 1, waveOf: 2 })) }),
+      // The session's bindings through the one reader (ARCH-42), its worker binding faked: the fixture binds a session by hand.
+      bindingsOf: (id) => bindingsOver({
+        openRunsForSession: () => ({ ok: true, siblings: (bound[id] ?? []).map((program, i) => ({ id: i + 1, program, wave: 1, waveOf: 2 })) }),
+        bindingRunsOf: (sid) => coord.bindingRunsOf(sid),
+      }, id),
     };
     return coord;
   };

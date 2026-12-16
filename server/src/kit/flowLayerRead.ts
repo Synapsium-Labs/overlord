@@ -16,8 +16,9 @@ import type { FlowLayerRead } from './kitRoute.js';
 
 export type { FlowLayerRead };
 
-/** The flow readers these reads use, named by the consumer: the store's own delegates. */
-export type FlowLayerReads = Pick<CoordStore, 'readProgrammeFlowPin' | 'readFlowVersion' | 'listFlows' | 'flowProgrammes' | 'openRunsForSession'>;
+/** The flow readers these reads use, named by the consumer: the store's own delegates, and a session's bindings asked once through
+ *  `bindingsOf` (ARCH-42), never a binding reader of its own. */
+export type FlowLayerReads = Pick<CoordStore, 'readProgrammeFlowPin' | 'readFlowVersion' | 'listFlows' | 'flowProgrammes' | 'bindingsOf'>;
 
 const compare = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
 const whyOf = (err: unknown): string => (err instanceof Error ? err.message : String(err));
@@ -85,12 +86,12 @@ export function pinnedFlowLayersOf(reads: FlowLayerReads, store: KitStoreView): 
   return rows;
 }
 
-/** A session's flow reading: the layers of the programmes its open runs belong to (`openRunsForSession`, the session-id binding of a
- *  worker or a reviewer), a programme's pin once and two programmes on one version in one row. `none` when no open run has a pinned
- *  flow; `unreadable` when the runs or a pinned flow cannot be read. */
+/** A session's flow reading: the layers of the programmes its open runs belong to (`bindingsOf(id).worker()`, the session-id binding
+ *  of a worker or a reviewer), a programme's pin once and two programmes on one version in one row. `none` when no open run has a
+ *  pinned flow; `unreadable` when the runs or a pinned flow cannot be read. */
 export function sessionFlowView(reads: FlowLayerReads, sessionId: string, store: KitStoreView): DriftFlowView {
   let open;
-  try { open = reads.openRunsForSession(sessionId); } catch (err) { return { state: 'unreadable', detail: whyOf(err) }; }
+  try { open = reads.bindingsOf(sessionId).worker(); } catch (err) { return { state: 'unreadable', detail: whyOf(err) }; }
   if (!open.ok) return { state: 'unreadable', detail: open.detail };
   const slugs = [...new Set(open.siblings.map((s) => s.program).filter((p) => p !== ''))].sort(compare);
   const byKey = new Map<string, KitFlowLayerRow>();
