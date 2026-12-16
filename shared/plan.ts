@@ -1,9 +1,8 @@
 // The plan vocabulary (Linear hierarchy design 2026-11-10, wave 2, D-8181). L0: this file imports `./api.js` (the programme
-// slug grammar) and TYPES from `./ledgers.js`, and `shared/api.ts` never imports it (`peers-claims-l0.test.ts`,
+// slug grammar, and the run's state and closer types) and TYPES from `./ledgers.js`, and `shared/api.ts` never imports it (`peers-claims-l0.test.ts`,
 // `collect-lane-l0.test.ts`). Every list, bound and reserved word of the plan is spelled once, here
 // (`server/test/single-definition/plan.test.ts`).
-import { shapeProgramSlug } from './api.js';
-import type { RunClosedBy, RunState } from './api.js';
+import { shapeProgramSlug, type RunClosedBy, type RunState } from './api.js';
 
 /** An epic's states: planned, running, finished, or dropped from the plan. */
 export const EPIC_STATES = ['planned', 'active', 'done', 'dropped'] as const;

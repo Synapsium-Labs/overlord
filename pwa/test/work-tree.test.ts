@@ -297,6 +297,10 @@ describe('the run pills', () => {
       const many = pillsFor(item('t-1', 'working', { runId: 20, wave: 6, runHistory: Array.from({ length: 13 }, (_, i) => hrun(i + 1)) }));
       expect(many.pills.map((p) => p.runId)).toEqual([3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 20]);
       expect(many.earlierRuns).toBe(2);
+      // An empty history is a history too: the current run is added back and nothing is left out.
+      const empty = pillsFor(item('t-1', 'working', { runId: 20, wave: 6, runHistory: [] }));
+      expect(empty.pills).toEqual([{ runId: 20, wave: 6, word: null, state: null }]);
+      expect(empty.earlierRuns).toBe(0);
       // A current run the history holds is drawn once, where the history has it.
       expect(pillsFor(item('t-1', 'working', { runId: 5, runHistory: [hrun(3), hrun(5)] })).pills.map((p) => p.runId)).toEqual([3, 5]);
     });

@@ -2,7 +2,7 @@
 
 Task note for desktop-polish Task 6r, wave 251, ticket `programme-screen-ticket-run-history`. Before this wave a ticket row in
 the Work map tab drew at most two run pills: its current run and its last failed run. A ticket that several runs worked on
-(a first attempt that failed, a retry, a review round) hid the rest. Now the server's plan read carries, on each ticket, the
+(a first attempt that failed, a retry) hid the rest. Review runs hold no ticket and are left out of the list. Now the server's plan read carries, on each ticket, the
 list of every run that held it, and the console draws the newest twelve as pills and counts the others as "+n earlier runs".
 
 ## 1. What is built
@@ -14,10 +14,10 @@ list of every run that held it, and the console draws the newest twelve as pills
   null for an absent or malformed one, so an older server draws as before) and `TICKET_PILLS_MAX = 12`. `pillsOf` draws the
   newest twelve, or eleven plus the ticket's current run added back when the history lacks it, and `TreeTicket.earlierRuns`
   counts the runs not drawn. The Runs & claims join (`runsTable.ts`) reads the same reader.
-- **The row (this commit).** `WorkMapTab.tsx`'s `TicketRow` draws `<span class="pw-earlier">+3 earlier runs</span>` after the
-  pills, inside `.pw-pills`, when `earlierRuns > 0`. The words are `earlierRunsWords` in `workTreeWords.ts`
+- **The row.** `WorkMapTab.tsx`'s `TicketRow` draws `<span class="pw-earlier">+3 earlier runs</span>` before the
+  pills (see `D-TBD-earlier-count-first`), inside `.pw-pills`, when `earlierRuns > 0`. The words are `earlierRunsWords` in `workTreeWords.ts`
   ("+1 earlier run", "+3 earlier runs"). `.pw-map .pw-earlier` joins the secondary-ink selector group in `programmeWork.css`
-  (no new colour or token).
+  (no new colour or token) and has its own small rule, `align-self: center`.
 
 ## 2. Where the run-to-ticket link is read from, and the bound
 
@@ -53,7 +53,7 @@ Server (`WORK_MAP_SET`, run by `mutation-floors -t workMap`, every one killed):
 | RH-5 | close facts fixed at null | H7 "a run's close facts ride its entry" |
 | RH-6 | the pass reads `input.runs` (review runs admitted) | H5 "only this programme's work runs ..." |
 
-Console, nine mutants applied and reverted by hand:
+Console, M1 to M9 on the reader and M10 to M12 on the row, applied and reverted by hand:
 
 | # | change | killed by |
 |---|---|---|
@@ -66,7 +66,9 @@ Console, nine mutants applied and reverted by hand:
 | M7 | numeric `wave` check removed | P5 |
 | M8 | `runStateWord(r)` replaced by the bare state table | P7 |
 | M9 | `ticketsByRun`'s history branch removed | R1, R2 |
-
+| M10 | the `.pw-earlier` span removed from the row | T1 "a ticket whose history lists 15 runs ..." (`expected undefined to be '+3 earlier runs'`, the red of section 3) |
+| M11 | the count moved back after the pills | T1 (its order assertions: the count is the pills' first child and precedes the first run link) |
+| M12 | `.pw-map .pw-earlier` removed from the secondary-ink selector group | the CSS pin beside the `.pw-carried` pins, "the tree's own rules use tokens only ..." (measured red: that one case failed, `Tests 1 failed | 97 passed (98)`; green again once the selector was put back) |
 ## 5. Who reads the last failed run in the Work map tab
 
 The first draft of the plan named the "last run failed" link as a fact of the plan tree's rows. That was wrong. There are two
@@ -84,17 +86,21 @@ are drawn (case P3).
 Taken in a local Chromium over the production build, from the browser case "a busy ticket draws its newest runs and wraps
 them in its row (Task 6r)", at 360px and 1280px, in both skins (Refined and Instrument), light theme, with the page's
 sample plan plus one ticket (`t-6`) that fifteen runs worked on (states failed, done, working). They were kept under
-`$TMPDIR/shots-6r` (`busy-<skin>-<width>.png`), never in the repository. The four cases passed on their first run (`Tests 5 passed | 24 skipped`, the fifth being the fixture's
-own consistency case); they could not have been run red first, as the row change was in the tree when the file was first run.
+`$TMPDIR/shots-6r` (`busy-<skin>-<width>.png`), never in the repository. They were taken again after the count was moved before
+the pills (`D-TBD-earlier-count-first`): the four cases passed (`Tests 5 passed | 24 skipped`, the fifth being the fixture's own
+consistency case), the case now also asserting that the count is the pills' first child. The first run of the cases was with the
+row change already in the tree, so they could not be run red first.
 What the two pictures read (one phone, one desk) show:
 
 - **Phone, 360px, Refined.** The row is one column: status, key and title, the "moved 2m ago" fact, then the pills, which wrap
   two to a line down the row's width, oldest drawn first (W4 #104) to newest last (W15 #115, working). "+3 earlier runs" stands
-  in the secondary ink on a line of its own under the last pill. The failed pill (W7 #107) wears the danger ink. Nothing runs past
-  the row's edge and the page does not scroll sideways.
+  in the secondary ink at the head of the first line, just left of the oldest pill drawn (W4 #104), so it reads as naming the
+  runs before it. The failed pill (W7 #107) wears the danger ink. Nothing runs past the row's edge and the page does not scroll
+  sideways.
 - **Desk, 1280px, Instrument.** The row is three columns and the pills fill the third, right-aligned, two to a line, so a busy
-  ticket's row is taller than its neighbours, which is the intended cost. "+3 earlier runs" sits right of the newest pill on the last
-  line, level with the pill's top edge rather than its text, in the same quiet ink. The title column keeps its room.
+  ticket's row is taller than its neighbours, which is the intended cost. "+3 earlier runs" sits on the first line, left of the
+  oldest pill (W4 #104), centred on that pill's height (the `align-self: center` rule), in the same quiet ink. The title column
+  keeps its room.
 
 ## 7. Departures
 
@@ -107,6 +113,11 @@ What the two pictures read (one phone, one desk) show:
   was run red. The green run against the derived values is the proof, and the review confirmed the derivation.
 - `D-TBD-runs-claims-words-held-file`: `pwa/src/ledgers/runsClaimsWords.ts` was held by another wave's claim. Its holder agreed in
   writing to the two-line edit, which is the only change made to it.
+
+- `D-TBD-earlier-count-first`: the plan said the "+n earlier runs" count goes after the pills. It goes before the oldest pill
+  drawn, because the pills run oldest first and a person read the count after the newest as attached to it (the whole-branch
+  review). The T1 case pins the order (the count is the pills' first child and precedes the first run link), and the browser
+  case checks it too.
 
 ## 8. What the ledger should learn
 

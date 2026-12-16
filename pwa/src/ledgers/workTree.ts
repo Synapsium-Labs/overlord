@@ -110,7 +110,8 @@ export function runHistoryOf(it: WorkItemView): readonly WorkItemRun[] | null {
   return ok ? (h as WorkItemRun[]) : null;
 }
 
-/** Today's pills, for a server that sends no history: the ticket's current run and its last failed run. */
+/** One run pill from the run facts. Two uses: today's pills for a server that sends no history (the ticket's current run and its
+ *  last failed run), and the ticket's current run added back when a history lacks it. */
 function linkPill(it: WorkItemView, runs: ReadonlyMap<number, RunFact>, runId: number): RunPill {
   const f = runs.get(runId);
   return { runId, wave: f?.wave ?? it.wave, word: f?.word ?? null, state: f?.state ?? null };

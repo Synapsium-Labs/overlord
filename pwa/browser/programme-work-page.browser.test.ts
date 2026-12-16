@@ -433,6 +433,7 @@ describe('a busy ticket draws its newest runs and wraps them in its row (Task 6r
             return {
               links: links.map((a) => a.getAttribute('href')),
               earlier: pills?.querySelector('.pw-earlier')?.textContent ?? null,
+              countFirst: pills?.firstElementChild?.classList.contains('pw-earlier') ?? false,
               outside: [...(pills?.querySelectorAll('a, .pw-earlier') ?? [])]
                 .filter((e) => { const b = e.getBoundingClientRect(); return b.left < box.left - 0.5 || b.right > box.right + 0.5 || b.bottom > box.bottom + 0.5; })
                 .map((e) => e.textContent),
@@ -444,6 +445,7 @@ describe('a busy ticket draws its newest runs and wraps them in its row (Task 6r
           expect(m.links[0], 'the oldest drawn is the fourth run').toBe('/runs/104');
           expect(m.links[11], 'the newest is the last').toBe('/runs/115');
           expect(m.earlier, 'the count of runs left out').toBe('+3 earlier runs');
+          expect(m.countFirst, 'the count comes before the first run link').toBe(true);
           expect(m.outside, 'a pill or the count is outside the row').toEqual([]);
           expect(m.pageScrollWidth, 'the page scrolls sideways').toBeLessThanOrEqual(m.pageClientWidth);
           expect(errors, 'page errors').toEqual([]);

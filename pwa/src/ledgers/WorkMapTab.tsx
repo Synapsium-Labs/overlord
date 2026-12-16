@@ -144,6 +144,8 @@ function TicketRow({ t, ctx }: { t: TreeTicket; ctx: Ctx }): ReactNode {
       <TicketFacts t={t} ctx={ctx} />
       {t.pills.length > 0 && (
         <span className="pw-pills">
+          {/* The pills run oldest first, so the count of the runs older than the first one drawn leads them. */}
+          {t.earlierRuns > 0 && <span className="pw-earlier">{earlierRunsWords(t.earlierRuns)}</span>}
           {t.pills.map((p) => {
             // A run pill is a stand-alone control, so it is built as the Waiting card's ghost anchors are (`GHOST_ANCHOR`): the
             // ghost button's tap floor, focus ring and hover, never an inline text link (review 4952 F5).
@@ -154,7 +156,6 @@ function TicketRow({ t, ctx }: { t: TreeTicket; ctx: Ctx }): ReactNode {
               </a>
             );
           })}
-          {t.earlierRuns > 0 && <span className="pw-earlier">{earlierRunsWords(t.earlierRuns)}</span>}
         </span>
       )}
     </li>
