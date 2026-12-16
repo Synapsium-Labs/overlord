@@ -8,7 +8,7 @@
 import { describe, it, expect } from 'vitest';
 import { ruleStep } from '../../shared/redact.js';
 import { credentialMaskSource } from '../../shared/api.js';
-import { BOUNDED_RULES, longValueCases, mismatch } from './redactValueShapes.js';
+import { BOUNDED_RULES, checkCase, longValueCases } from './redactValueShapes.js';
 
 const SHAPES = { genericSk: credentialMaskSource('genericSk'), jwt: credentialMaskSource('jwt') };
 const MiB = 1024 * 1024;
@@ -220,7 +220,7 @@ describe('a run of up to 4 MiB is masked as a short run of the same shape is', (
   });
 
   it.each([64, MiB, 4 * MiB])('at %i characters', (n) => {
-    const wrong = longValueCases(n).map((c) => mismatch(c, ruleStep(c.id, SHAPES)(c.input))).filter((m) => m !== '');
+    const wrong = longValueCases(n).map((c) => checkCase(c, ruleStep(c.id, SHAPES))).filter((m) => m !== '');
     expect(wrong).toEqual([]);
   }, 300_000);
 });
