@@ -36,6 +36,21 @@ vi.mock('../src/fleet/useHoldView', async (load) => {
   return { useHoldView: (...args: Parameters<typeof real.useHoldView>): void => { holdKeys.push(args[1]); real.useHoldView(...args); } };
 });
 
+// The list leads with programmes (left-panel-programme-first, wave 250) when the screen mounts its programmes read, and then a
+// box is in the Programmes group, which no project card's fold rolls up. A case about the CARD's fold of a box (the rollup keeps
+// a stalled box on a folded card and counts the rest; the card's view-hold key) is about the list `lead="projects"` draws, which
+// Instrument's project mode still draws. It calls `cardsLeadList()`, which mounts the screen without the read (the list's own
+// `lead: 'projects'` arm). The programme-led list's own fold and hold key are pinned in `fleet-programme-lead.test.tsx`.
+const programmeRead = vi.hoisted(() => ({ mounted: true }));
+vi.mock('../src/screens/FleetProgrammesRead', async (importOriginal) => {
+  const real = await importOriginal<typeof import('../src/screens/FleetProgrammesRead')>();
+  return {
+    FleetProgrammesRead: (props: Parameters<typeof real.FleetProgrammesRead>[0]) =>
+      programmeRead.mounted ? <real.FleetProgrammesRead {...props} /> : props.children,
+  };
+});
+const cardsLeadList = (): void => { programmeRead.mounted = false; };
+
 /** project-c: a coordinator with three workers (`w1` asks the operator, `w2` works, `w3` idles) and two sessions
  *  in no programme. */
 function fleet(w1: Partial<FleetSession> = asking(), waveOf: number | null = 6): { sessions: FleetSession[]; runs: RunSummary[] } {
@@ -70,6 +85,7 @@ const labels = (root: Element): string[] =>
   [...root.querySelectorAll('.sess-line .sess-label')].map((e) => e.textContent ?? '');
 
 beforeEach(() => {
+  programmeRead.mounted = true;
   window.localStorage.clear();
   resetAcks();
 });
@@ -362,6 +378,7 @@ describe.each([REFINED, INSTRUMENT] as const)('the box\'s fold in the %s fleet l
   it('a folded card shows its box once it stalls with no frame, and counts the rest (review 1152 F2)', () => {
     vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
     vi.setSystemTime(NOW);
+    cardsLeadList();
     const store = mount();
     const f = quietFleet(NOW - QUIET + MIN);
     // Every session idle for hours: the project is inactive, so the rollup folds its card and keeps no moving box.
@@ -441,6 +458,7 @@ describe.each([REFINED, INSTRUMENT] as const)('the box\'s fold in the %s fleet l
   it('the clock wakes at the rollup\'s window end when it comes before a box\'s boundary (F4)', () => {
     vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
     vi.setSystemTime(NOW);
+    cardsLeadList();
     const store = mount();
     const f = quietFleet(NOW - 10 * MIN);   // the box's boundary is 110 minutes out
     // Nobody working; the coordinator's last change was 25 minutes ago, so the card rolls up in 5 minutes.
@@ -482,6 +500,7 @@ describe.each([REFINED, INSTRUMENT] as const)('the box\'s fold in the %s fleet l
   it('a folded card that gains a stalled box with no frame changes its view-hold key, from `project-c:-0` to `project-c:-1` (D-6090; F1, F5)', () => {
     vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
     vi.setSystemTime(NOW);
+    cardsLeadList();
     const store = mount();
     const f = quietFleet(NOW - QUIET + MIN);
     const sessions = f.sessions.map((x) => ({ ...x, status: 'idle' as const, bucket: 'idle' as const }));
@@ -496,6 +515,7 @@ describe.each([REFINED, INSTRUMENT] as const)('the box\'s fold in the %s fleet l
   it('a folded card\'s view-hold key holds across a frame that changes no kept box, whatever the clock read (F5)', () => {
     vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
     vi.setSystemTime(NOW);
+    cardsLeadList();
     const store = mount();
     const f = quietFleet(NOW - QUIET + MIN);
     const sessions = f.sessions.map((x) => ({ ...x, status: 'idle' as const, bucket: 'idle' as const }));
