@@ -37,6 +37,14 @@ in 20 of the 24 views; in the other four (Instrument at 1.5x) one device pixel a
 stretch is faint, which is the stretch's own antialiased edge. A hovered event row keeps its line; in a hovered gap row
 the dash gaps take the hover ground.
 
+The seam (d) by view on main: at 1x at 390 in both skins (Phosphor, every row boundary; light, a few), none at 1280;
+at 1.5x in Instrument at 390 and 1280; none at 1.5x in Refined, and none at 2x.
+
+**The coordinator's ruling (call 6018, mail 65118):** no design change. The line running beside the day headings is
+item 1's own cure; keep the headings' text clear of the line and legible in both skins. Build all three proof gaps.
+Each of breaks (a) to (d) has a case red on main and green at the tip, in both skins, (d) pinned at 1x and 1.5x, and
+each mutant of the cure that turns a case red is named.
+
 ## Global Constraints
 
 - Keep what wave 230 settled: the characters drawn at rest (401 on the fixture), the dots' tones, the gap's dashed
@@ -74,14 +82,17 @@ the dash gaps take the hover ground.
 **Files:**
 - Modify: `pwa/src/session/history-timeline.css` (the header comment's line paragraph, the "The line" block, the dot
   rule, the day heading rules)
+- Modify: `pwa/browser/app.ts` (`AppView` gains `readonly scale?: number`, the device scale factor, and `openApp` passes
+  `deviceScaleFactor: view.scale ?? 1` to `newContext`; absent, every existing case is unchanged)
 - Test: `pwa/browser/history-timeline.browser.test.ts`
 
 **Interfaces:**
+- Produces: `AppView.scale?: number` (device pixels per CSS pixel; absent means 1).
 - Produces: a module-level helper in the browser file, `lineColumn(page: Page): Promise<LineColumn>`, with
-  `interface LineColumn { breaks: { at: number; length: number; where: string }[]; faint: { at: number; where: string }[];
-  firstLine: number; lastLine: number; firstRowTop: number; lastRowBottom: number; dashGaps: number }`
-  (all positions in device pixels of the timeline's content, `where` a plain label such as `between days`,
-  `under an opened panel`, `between rows`). Task 2 does not use it.
+  `interface LineColumn { breaks: { at: number; length: number; where: Where }[]; seams: { at: number }[];
+  firstLine: number; lastLine: number; firstRowTop: number; lastRowBottom: number; dashGaps: number }` and
+  `type Where = 'between days' | 'under an opened panel' | 'between rows'` (all positions in device pixels of the
+  timeline's content). Task 2 does not use it.
 
 - [ ] **Step 1: Write the failing case and its helper**
 
@@ -91,28 +102,35 @@ pseudo-element's `border-left-color`, and the ground from a `--bg-sheet` probe (
 `.htl-scroll` through its height in steps of its client height less 40 px; at each step take
 `page.screenshot({ clip })` of the line's column (its x less 2 to its x plus its width plus 2, the scroller's client box),
 decode it in the page with an `Image` and a canvas, and give each device row a line-ness `t`, the projection of its most
-line-like pixel onto the ground-to-line colour vector. Skip rows within 1.5 px of any `.htl-dot` box. Between the first
-and the last row with `t >= 0.85`: a run with `t < 0.5` inside a `.htl-gap` row counts toward `dashGaps`; any other run
-with `t < 0.5` is a break, and a row with `0.5 <= t < 0.85` outside a `.htl-gap` row is faint. Label each by the rows
-around it.
+line-like pixel onto the ground-to-line colour vector. Skip rows within 1.5 px of any `.htl-dot` box; a row inside a
+`.htl-gap` box, or within one device pixel of its edge, belongs to the dashed stretch (that edge is the stretch's own
+antialiased start). Between the first and the last row with `t >= 0.85`: a run with `t < 0.5` in the dashed stretch
+counts toward `dashGaps`; any other run with `t < 0.5` is a break, labelled `between days` when the rows above and
+below it are in different `.htl-days > li`, `under an opened panel` when the row above holds a `.htl-detail`, else
+`between rows`; a row with `0.5 <= t < 0.85` outside the dashed stretch is a seam.
 
-Inside the existing `for (const view of VIEWS)` loop, a new case:
+The line case runs in `LINE_VIEWS`: the existing `VIEWS` (both skins, Phosphor, 390 and 1280, scale 1) plus both skins
+at `{ width: 390, theme: PHOSPHOR, scale: 1.5 }`, where (d) was measured. Each break kind is its own soft assertion
+(`expect.soft`), so red first shows every kind a view fails:
 
 ```ts
 it(`${named(view)}: one line runs unbroken from the first row to the last, past the days, under an opened row and the pointer`, async () => {
-  // open the disagreeing swap and the gap, then move the pointer off the sheet
-  const closed = await lineColumn(page);            // before opening
-  expect(closed.breaks, 'no break in the line at rest').toEqual([]);
-  expect(closed.faint, 'no faint seam in the line at rest').toEqual([]);
-  expect(Math.abs(closed.firstLine - closed.firstRowTop), 'the line starts at the first row').toBeLessThanOrEqual(1);
-  expect(Math.abs(closed.lastLine - closed.lastRowBottom), 'the line ends at the last row').toBeLessThanOrEqual(1);
-  expect(closed.dashGaps, 'the gap is still a dashed stretch').toBeGreaterThanOrEqual(3);
-  const opened = await lineColumn(page);            // after opening both
-  expect(opened.breaks, 'no break under an opened row').toEqual([]);
-  // the intent row's dot: its centre pixel is the sheet's ground ('the line does not run through an intent ring')
-  // at 1280 only: hover the second event's control, then the gap's; read each row's column (one screenshot each)
-  //   the hovered event row: every device row outside its dot has t >= 0.85 ('the line is drawn under the pointer')
-  //   the hovered gap row: at least 3 dash gaps, and no dash gap reads the sheet's ground (each reads the hover ground)
+  const closed = await lineColumn(page);            // at rest, pointer off the sheet
+  const kind = (c: LineColumn, w: Where) => c.breaks.filter((b) => b.where === w);
+  expect.soft(kind(closed, 'between days'), '(a) the line runs past the day headings').toEqual([]);
+  expect.soft(closed.seams, '(d) no seam where two rows meet').toEqual([]);
+  expect.soft(kind(closed, 'between rows'), 'no other break in the line').toEqual([]);
+  expect.soft(Math.abs(closed.firstLine - closed.firstRowTop), 'the line starts at the first row').toBeLessThanOrEqual(1);
+  expect.soft(Math.abs(closed.lastLine - closed.lastRowBottom), 'the line ends at the last row').toBeLessThanOrEqual(1);
+  expect.soft(closed.dashGaps, 'the gap is still a dashed stretch').toBeGreaterThanOrEqual(3);
+  // each .htl-day's text (a Range over its text node) starts at least 8 CSS px right of the line's right edge:
+  //   'a day heading's text is clear of the line'
+  // the intent row's dot: its centre pixel is the sheet's ground: 'the line does not run through an intent ring'
+  // open the disagreeing swap and the gap, pointer off the sheet, read again:
+  expect.soft(kind(opened, 'under an opened panel'), '(b) the line runs under an opened row').toEqual([]);
+  // at a desk (width >= 900): hover the second event's control, read that row's column from one screenshot:
+  //   every device row outside its dot has t >= 0.85: '(c) the line is drawn under the pointer'
+  // then hover the gap's control: at least 3 dash gaps, none reading the sheet's ground ('a hovered gap stays dashed')
 });
 ```
 
@@ -125,8 +143,10 @@ is `solid`, `2px` wide and taller than the sum of the rows' heights less 1, and 
 - [ ] **Step 2: Run it on main's stylesheet and watch it fail**
 
 Run: `ccrc test -- ./node_modules/.bin/vitest run --maxWorkers=2 --config vitest.browser.config.ts browser/history-timeline.browser.test.ts`
-Expected: the new case FAILS in all four views on `no break in the line at rest` (two `between days` breaks of 34 or
-32-33 device px), and the first case FAILS on `.htl::before`. Record each failure line for the task note.
+Expected, from the measurement: (a) and (b) FAIL in all six line views, both skins; (c) FAILS at 1280, both skins;
+(d) FAILS at 390 and scale 1 in both skins and at scale 1.5 in Instrument (Refined measured no seam at 1.5x, so its
+1.5x view fails on (a) and (b) only). The first case FAILS on `.htl::before`. Record each failure line, by view, for
+the task note.
 
 - [ ] **Step 3: Draw the line once in `history-timeline.css`**
 
@@ -153,7 +173,7 @@ Run: the browser file, as in Step 2. Expected: PASS, every case (the picture cas
 - [ ] **Step 5: Commit**
 
 ```bash
-git add pwa/src/session/history-timeline.css pwa/browser/history-timeline.browser.test.ts
+git add pwa/src/session/history-timeline.css pwa/browser/app.ts pwa/browser/history-timeline.browser.test.ts
 git commit -m "fix(history): the timeline's line is drawn once, unbroken past days, opened rows and the pointer (desktop polish wave 262)"
 ```
 
@@ -223,9 +243,11 @@ first. Each kill must fail on a named assertion, not a file that does not load.
 
 | Mutant | Replacement | Killed by |
 |---|---|---|
-| M33 | the line back on each row: `.htl::before` → `.htl-event::before, .htl-gap::before`, `top: 0` kept | `no break in the line at rest` (between days) |
-| M34 | the line under the row's ground: drop `z-index: 1` from `.htl::before` | `the line is drawn under the pointer` |
+| M33 | the line back on each row: `.htl::before` → `.htl-event::before, .htl-gap::before`, `top: 0` kept | (a), (b) and (d) |
+| M34 | the line under the row's ground: drop `z-index: 1` from `.htl::before` | (c) `the line is drawn under the pointer` |
 | M35 | the first heading's mask gone: drop `z-index: 2` from the first heading rule | `the line starts at the first row` |
+| M43 | a day heading's text on the line: `padding-inline-start` of `.htl .htl-day` → `0` | `a day heading's text is clear of the line` |
+| M44 | a hovered gap's dash gaps in the sheet's ground: drop the `:has(> .htl-head:hover)` rule | `a hovered gap stays dashed` |
 | M36 | the gap's mask gone: drop `background: var(--bg-sheet)` from `.htl-gap::before` | `the gap is still a dashed stretch` |
 | M37 | the dot under the line: drop `z-index: 2` from `.htl .htl-dot` | `the line does not run through an intent ring` |
 | M38 | Declared hidden: `.htl-dec` gains `visibility: hidden` | `Declared is drawn where a person can see it` |
@@ -239,7 +261,8 @@ first. Each kill must fail on a named assertion, not a file that does not load.
 From `pwa/`: `node design/contrast-check.mjs` (ALL PASS; uncovered at most 181), and through `ccrc test --`:
 `history-tab`, `journal-words`, `contrast`, `review-contrast`, `role-census`, `control-census`, `tap-targets`,
 `hover-states`, `shape-census`, `css-vars`, `utility-pairs`, `base-defaults`, `focus-ring`, `motion-reduced`,
-`skin-axis-census`, `sheet-ring-room`, `hook-class-collision`, pwa `tsc --noEmit` (browser files included), and the
+`skin-axis-census`, `sheet-ring-room`, `hook-class-collision`, the hermetic readers of the browser harness
+(`browser-dist`, `browser-theme-ids`, `fleet-list-memo`), pwa `tsc --noEmit` (browser files included), and the
 browser file. A known load flake is re-run alone before it is called a break.
 
 - [ ] **Step 4: Pictures and characters**
