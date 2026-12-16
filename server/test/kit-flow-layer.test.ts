@@ -5,6 +5,8 @@ import { GATEWAY_SERVICE_PACKAGES } from '../../shared/gateway.js';
 import type { FlowNeed, KitPackage, KitSource } from '../../shared/kit.js';
 import { decideKit, storeGapsOf, type KitStoreView } from '../src/kit/decideKit.js';
 import { flowLayerOf } from '../src/kit/flowLayer.js';
+import { flowNeedsOf } from '../src/kit/flowLayerRead.js';
+import { FLOW_TEMPLATES } from '../src/flows/templates.js';
 
 const pkg = (name: string, source: string, version = '1.0.0'): KitPackage => ({
   name, version, source, kind: 'claude-code-plugin', parts: { skills: [], agents: [], mcpServers: [], hookEvents: [] },
@@ -132,5 +134,32 @@ describe('flowLayerOf', () => {
         if (d.kind === 'kit') expect(d.kit.entries.map((e) => e.name)).toContain('package-b@source-a');
       });
     }
+  });
+});
+
+// Review Focus 1 (plan), pinned at review 6206 A2: the template ccrc ships names its skills by plugin, so the flow layer
+// reads one package from its three skill blocks and nothing from its other blocks.
+describe('the shipped ccrc@1 template through the flow layer', () => {
+  const ccrc1 = FLOW_TEMPLATES.find((t) => t.id === 'ccrc' && t.version === 1)!.doc;
+  const withSuperpowers: KitStoreView = {
+    packages: new Map([pkg('superpowers@source-a', 'source-a')].map((p) => [p.name, p])),
+    sources: new Map([source('source-a', true)].map((s) => [s.name, s])),
+  };
+
+  it('names one package, from its three superpowers skill blocks, and requires nothing', () => {
+    expect(ccrc1.blocks.filter((b) => b.kind === 'skill').map((b) => b.skill)).toEqual([
+      'superpowers:brainstorming', 'superpowers:writing-plans', 'superpowers:subagent-driven-development']);
+    expect(flowPackageNamesOf(ccrc1)).toEqual({ requires: [], plugins: ['superpowers'] });
+  });
+
+  it('met: a trusted package holding the plugin joins the layer, and no need is named', () => {
+    expect(flowLayerOf(ccrc1, withSuperpowers)).toEqual({ packages: ['superpowers@source-a'], needs: [] });
+    expect(flowNeedsOf(ccrc1, () => withSuperpowers)).toEqual({ state: 'read', needs: [] });
+  });
+
+  it('absent: a store without the plugin adds nothing and names one need, from the skills', () => {
+    const absent = need({ package: 'superpowers', source: null, why: 'absent', from: 'skill' });
+    expect(flowLayerOf(ccrc1, STORE)).toEqual({ packages: [], needs: [absent] });
+    expect(flowNeedsOf(ccrc1, () => STORE)).toEqual({ state: 'read', needs: [absent] });
   });
 });

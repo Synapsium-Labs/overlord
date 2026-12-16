@@ -146,6 +146,14 @@ describe('templateCatalogueOf and findTemplate', () => {
     expect(findTemplate(c, 'package-a:none')).toBeUndefined();
   });
 
+  // Review 6206 A3: red under the old `all.at(-1)` (the last in list order). The catalogue keeps one file per id today
+  // (`packageTemplatesOf` skips a second), so this list is built by hand: the rule holds for whatever a catalogue carries.
+  it('with no version, picks the highest version, whatever the list order', () => {
+    const t = (version: number) => ({ ...FLOW_TEMPLATES[0]!, id: 'package-a:t', version });
+    const c = { templates: [t(3), t(1), t(2)], skipped: [] };
+    expect(findTemplate(c, 'package-a:t')?.version).toBe(3);
+  });
+
   it('the doors decide over the catalogue they are given', () => {
     const c = templateCatalogueOf([fileOf('t', { version: 2 })]);
     const created = decideCreate({ template: 'package-a:t' }, c);
