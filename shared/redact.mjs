@@ -9,7 +9,8 @@
 // A RULE is an id and a step: `make(shapes)` returns `(text, tally) => text`, and the step adds to `tally.masked` one
 // for each span it replaced with a different text (`redactCount`; a span a pattern matches and gives back unchanged,
 // such as an already masked value, is not counted). A rule that is one pattern and one replacement is built by `sub`;
-// the three that need a loop (`secret-assigns`, `program-flags`, `token-segments`) are written as steps of their own.
+// a rule whose match runs on through a span a scan reads (`json-pair`, the flag rules) is built by `subRunOn`; the rest
+// (`secret-assigns`, `program-flags`, `token-segments`, `known-token`, and the shape-built rules) are steps of their own.
 // Rule ids are unique. A PROFILE is a plain frozen list of rule ids, in the order they run, and it lists every id it
 // runs: no profile inherits another's rules, so reading one list tells what that profile does. `linear-egress` lists
 // rules `egress` also lists; that is two lists naming one rule, not one profile inheriting another.
@@ -18,7 +19,8 @@
 //     2026-10-17 section 6.7). Every mask is `[REDACTED]`. It is a security boundary: its output over the 196-row
 //     corpus (`server/test/fixtures/approvals/redact-corpus.json`) is byte for byte what it was before this table.
 //   - `docs`: the native Docs reader's redactor (docs W1, design 2026-10-01 section 2 (b)). Every mask is `***`. ccd's
-//     python `REDACT_RULES` is a parity copy of its rows (`docs-parity.test.ts`).
+//     docs helper runs this profile through `shared/redact-cli.mjs` and holds no copy of its rows (`docs-parity.test.ts`;
+//     `single-definition/docs-l0.test.ts` keeps ccd's python rule tables at zero).
 //   - `linear-egress`: the redactor for prose a session sends to Linear (#1444): a title, a description, a comment body,
 //     a search term. It lists only the credential-shape rules of `egress` (`pem-block`, `jwt`, `header`, `bearer`, the
 //     two URL-userinfo rules, `secret-assigns`, `known-token`), and leaves out `token-segments`, the flag rules,
@@ -124,12 +126,13 @@
 //     `-...pass` word read as a secret flag (`-bypass X` is masked: an over-mask);
 //   - input the command does not hold: a here-string or piped secret (`<<< X`, `echo X | sudo -S`, `--password-stdin`).
 //
-// THE DOCS SHAPES. `_docs_py` runs the docs profile over every string derived from stderr or a traceback; the L3
-// adapter runs it again over every such string field of a failure body. Each docs row is `[pattern, suffix]`, applied
-// in order, globally; a match becomes group 1 (when the pattern has one) followed by `suffix`. That form needs no
-// replacement-template syntax, which differs between python (`\1`) and JS (`$1`). Whitespace is the explicit ASCII
-// class `[\t\n\v\f\r ]`, never `\s`: python's str `\s` also matches U+001C..U+001F and JS's matches U+FEFF, so one `\s`
-// literal would redact differently on the two sides. The docs rows are pure ASCII.
+// THE DOCS SHAPES. `_docs_py` runs the docs profile, through `shared/redact-cli.mjs`, over every string derived from
+// stderr or a traceback; the L3 adapter runs it again over every such string field of a failure body. Each docs row is
+// `[pattern, suffix]`, applied in order, globally; a match becomes group 1 (when the pattern has one) followed by
+// `suffix`. The rows keep the form a python copy of them once needed, while ccd held one: no replacement-template
+// syntax, which differs between python (`\1`) and JS (`$1`), and whitespace as the explicit ASCII class
+// `[\t\n\v\f\r ]`, never `\s` (python's str `\s` also matches U+001C..U+001F and JS's matches U+FEFF). The docs rows are
+// pure ASCII.
 
 /** The egress mask. */
 export const EGRESS_MASK = '[REDACTED]';
@@ -544,7 +547,7 @@ function maskProgramFlags(text, tally) {
 
 // ---- the docs rows ----------------------------------------------------------------------------------------------
 
-/** The docs profile's rows, `[pattern, suffix]` each, the form ccd's python `REDACT_RULES` holds. */
+/** The docs profile's rows, `[pattern, suffix]` each (`DOCS_REDACT_RULES`, `shared/docs.ts`). */
 const DOCS_ROWS = {
   'docs-url-userinfo': [String.raw`(://)[^/@\t\n\v\f\r ]+@`, '***@'],
   'docs-query-token': [String.raw`([?&](?:access_token|token)=)[^&\t\n\v\f\r ]+`, '***'],
