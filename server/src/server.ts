@@ -95,6 +95,8 @@ import { SettingsSnapshots, registerSettingsRoutes } from './settings/routes.js'
 import { registerSettingsApplyRoutes } from './settings/applyRoutes.js';
 import { registerSettingWriters, type SettingWriter } from './settings/ports.js';
 import { rollIdleWriters } from './coord/rollIdleAct.js';
+import { renewalSettingWriters } from './continuity/renewalSettings.js';
+import { updateIntentWriters } from './update/updateIntentSetting.js';
 import { authorityFold } from './coord/overlordAuthority.js';
 import { boxSourceOf, gatherReadings } from './settings/readings.js';
 import { capNow } from './coord/dispatch.js';
@@ -3338,6 +3340,13 @@ export async function buildServer(deps: Deps, bus = new Bus(), watcher?: FleetWa
   const settingWriters = new Map<string, SettingWriter>();
   if (deps.coord !== undefined) {
     registerSettingWriters(settingWriters, rollIdleWriters({ coord: deps.coord, notice: deps.notifyLog ? notice : undefined, now: () => Date.now() }));
+    // Settings S3: the Automation rows, the workers cap and the Shadow lanes rows (registerCoordRoutes'), renewal mode and
+    // the backstop, and the update intent's fleet fields.
+    registerSettingWriters(settingWriters, coordRoutes.settingWriters);
+    registerSettingWriters(settingWriters, renewalSettingWriters({ coord: deps.coord, notice: deps.notifyLog ? notice : undefined, wall: () => Date.now() }));
+    if (deps.updateIntentLog !== undefined) {
+      registerSettingWriters(settingWriters, updateIntentWriters({ coord: deps.coord, updateIntentLog: deps.updateIntentLog, cfg: deps.cfg, watcher }));
+    }
   }
   registerSettingsApplyRoutes(app, { read: settingsRead, snapshots: settingsSnapshots, writers: settingWriters, gate: accountGate,
     operator: (a) => identity.operator(a), serial: coordRoutes.serial,
