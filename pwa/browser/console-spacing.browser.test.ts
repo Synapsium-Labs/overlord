@@ -276,22 +276,21 @@ describe('Instrument at a desk: one inset and one head line in both panes (Accou
         }
       }, 120_000);
 
-      it(`${view}: New project rides the toggle's line at --row-h, ending at the column's inset, and the lag line sits --sp-2 under that row`, async () => {
+      it(`${view}: New project rides the toggle's line at --row-h, ending at the column's inset, and the lag line sits --sp-2 under the head band`, async () => {
         const { ctx, page, errors } = await openApp(browser!, { skin: INSTRUMENT, theme, width }, FIRST);
         try {
           await page.setViewportSize({ width, height });
           const m = await at(page, '/waiting', '.shell-nav .fleet-new-project');
-          const { rowH, sp2, sp3 } = m.tokens;
+          const { rowH, headH, sp2, sp3 } = m.tokens;
           const door = need(m, 'door');
           const toggle = need(m, 'toggle');
-          const row = need(m, 'headRow');
           const lag = need(m, 'lag');
           const group = need(m, 'firstGroup');
           expect(door[3] - door[1], 'the door is --row-h tall under a mouse').toBeCloseTo(rowH, 0);
           expect(Math.abs(centreY(door) - centreY(toggle)), 'the door is on the toggle\'s line').toBeLessThan(NEAR);
           expect(Math.abs(door[2] - need(m, 'fleetPad')[2]), 'the door ends at the column\'s right inset').toBeLessThan(NEAR);
           expect(door[0] - toggle[2], 'the door follows the toggle, not over it').toBeGreaterThanOrEqual(0);
-          expect(lag[1] - row[3], 'head row to the lag line, its first line: --sp-2, the scaffold\'s value (ruling 4)').toBeCloseTo(sp2, 0);
+          expect(lag[1] - m.nav!.top, 'the pane\'s top to the lag line, its first line: --head-h then --sp-2, a detail screen\'s line (wave 263)').toBeCloseTo(headH + sp2, 0);
           expect(group[1] - lag[3], 'the lag line to the first group: --sp-3').toBeCloseTo(sp3, 0);
           expect(lag[0] - m.nav!.left, 'the lag line starts at the inset').toBeCloseTo(m.tokens.gutter, 0);
           expect(errors).toEqual([]);
@@ -300,7 +299,7 @@ describe('Instrument at a desk: one inset and one head line in both panes (Accou
         }
       }, 120_000);
 
-      it(`${view}: the head blocks' gaps are tokens (head row then --sp-2, in the list column in both modes too; groups --sp-3)`, async () => {
+      it(`${view}: the head blocks' gaps are tokens (--sp-2 under the head band, in the list column in both modes too; groups --sp-3)`, async () => {
         const { ctx, page, errors } = await openApp(browser!, { skin: INSTRUMENT, theme, width }, BUSY);
         try {
           await page.setViewportSize({ width, height });
@@ -311,14 +310,16 @@ describe('Instrument at a desk: one inset and one head line in both panes (Accou
           expect(head[1] - w.detail!.top, 'its row starts at the pane\'s top').toBeCloseTo(0, 0);
           expect(need(w, 'waitingSummary')[1] - head[3], 'head row to the first line: --sp-2').toBeCloseTo(sp2, 0);
           expect(need(w, 'waitingGrid')[1] - need(w, 'waitingSummary')[3], 'between groups: --sp-3').toBeCloseTo(sp3, 0);
-          expect(need(w, 'firstGroup')[1] - need(w, 'headRow')[3], 'status mode: the list\'s head row to its first group: --sp-2 (ruling 4)').toBeCloseTo(sp2, 0);
+          const first = need(w, 'firstGroup')[1] - w.nav!.top;
+          expect(first, 'status mode: the list\'s first group is --sp-2 under the head band from the pane\'s top (wave 263)').toBeCloseTo(headH + sp2, 0);
+          expect(first, 'status mode: the list\'s first line is on Waiting\'s first line, the two panes agree').toBeCloseTo(need(w, 'waitingSummary')[1] - w.detail!.top, 0);
           // Pressing the switch moves nothing under the head row: Project mode's first line, which the chooser opens (the
-          // bucket counts' line since desktop polish wave 227), is --sp-2 down too.
+          // bucket counts' line since desktop polish wave 227), is --sp-2 under the head band too.
           await page.click('.shell-nav .ins-head-row [role="radio"]:not([aria-checked="true"])');
           await page.waitForSelector('.shell-nav .bucket-bar > .class-chooser', { timeout: 20_000 });
           await settle(page, ['.shell-nav .ins-head-row', '.shell-nav .bucket-bar > .class-chooser']);
           const p = await measure(page, { ...ANCHORS, chooser: '.shell-nav .bucket-bar > .class-chooser' });
-          expect(need(p, 'chooser')[1] - need(p, 'headRow')[3], 'project mode: the list\'s head row to the chooser: --sp-2 (ruling 4)').toBeCloseTo(sp2, 0);
+          expect(need(p, 'chooser')[1] - p.nav!.top, 'project mode: the chooser is --sp-2 under the head band from the pane\'s top (wave 263)').toBeCloseTo(headH + sp2, 0);
           const a = await at(page, '/mail', ANCHORS.scaffoldTitle!);
           expect(need(a, 'scaffoldBody')[1] - need(a, 'scaffoldRow')[3], 'a page\'s head row to its first line: --sp-2').toBeCloseTo(sp2, 0);
           expect(errors).toEqual([]);
@@ -326,8 +327,67 @@ describe('Instrument at a desk: one inset and one head line in both panes (Accou
           await ctx.close();
         }
       }, 120_000);
+
+      // Under touch the head row is already --head-h tall, so the list's first line was on the detail screens' line before
+      // wave 263 and stays there (the half-difference of --head-h and --row-h is 0).
+      it(`${view}, touch: the list's first line is --sp-2 under the head band in both modes, on Waiting's first line`, async () => {
+        const { ctx, page, errors } = await openApp(browser!, { skin: INSTRUMENT, theme, width, touch: true }, BUSY);
+        try {
+          await page.setViewportSize({ width, height });
+          const w = await at(page, '/waiting', '.shell-detail .wl-summary');
+          const { sp2, headH } = w.tokens;
+          const waitingFirst = need(w, 'waitingSummary')[1] - w.detail!.top;
+          expect(waitingFirst, 'Waiting\'s first line is --sp-2 under its head band').toBeCloseTo(headH + sp2, 0);
+          expect(need(w, 'firstGroup')[1] - w.nav!.top, 'touch, status mode: the list\'s first group is --sp-2 under the head band').toBeCloseTo(headH + sp2, 0);
+          expect(need(w, 'firstGroup')[1] - w.nav!.top, 'touch, status mode: on Waiting\'s first line').toBeCloseTo(waitingFirst, 0);
+          await page.click('.shell-nav .ins-head-row [role="radio"]:not([aria-checked="true"])');
+          await page.waitForSelector('.shell-nav .bucket-bar > .class-chooser', { timeout: 20_000 });
+          await settle(page, ['.shell-nav .ins-head-row', '.shell-nav .bucket-bar > .class-chooser']);
+          const p = await measure(page, { ...ANCHORS, chooser: '.shell-nav .bucket-bar > .class-chooser' });
+          expect(need(p, 'chooser')[1] - p.nav!.top, 'touch, project mode: the chooser is --sp-2 under the head band').toBeCloseTo(headH + sp2, 0);
+          expect(need(p, 'chooser')[1] - p.nav!.top, 'touch, project mode: on Waiting\'s first line').toBeCloseTo(waitingFirst, 0);
+          expect(errors).toEqual([]);
+        } finally {
+          await ctx.close();
+        }
+      }, 120_000);
     }
   }
+
+  // Under a banner the head row cannot sit on the title band, so the first line is --sp-2 under the row, as it was.
+  it('instrument, 1280x800: under a banner on top of the column the first line is --sp-2 under the head row, in both modes', async () => {
+    const GIB = 2 ** 30;
+    const health = {
+      mode: 'remote', connected: true, downSince: null,
+      disk: {
+        at: NOW, level: 'critical', pressure: true, holders: [], expectedMounts: [],
+        filesystems: [{ dev: 'dev-a', mount: 'mount-a', fsType: 'ext4', roots: ['projects'], sizeBytes: Math.round((41 * GIB * 100) / 7),
+          availBytes: 41 * GIB, freeBytes: 41 * GIB, files: 1000, filesFree: 900, readOnly: false, level: 'critical' }],
+      },
+    };
+    const fixture: AppFixture = { ...BUSY, api: { ...BUSY.api, '/api/fleet/health': health } };
+    const { ctx, page, errors } = await openApp(browser!, { skin: INSTRUMENT, theme: PHOSPHOR, width: 1280 }, fixture);
+    try {
+      await page.setViewportSize({ width: 1280, height: 800 });
+      const banner = '.shell-nav [data-banner="disk"] [role="status"]';
+      const anchors = { ...ANCHORS, banner };
+      const m = await at(page, '/waiting', banner, anchors);
+      const b = need(m, 'banner');
+      expect(b[2] - b[0] > 0 && b[3] - b[1] > 0, 'the disk banner is drawn with a box in the list column').toBe(true);
+      expect(b[0] >= m.nav!.left && b[2] <= m.nav!.right, 'the banner is inside the list column').toBe(true);
+      expect(b[3], 'the banner is above the head row').toBeLessThanOrEqual(need(m, 'headRow')[1]);
+      const { sp2 } = m.tokens;
+      expect(need(m, 'firstGroup')[1] - need(m, 'headRow')[3], 'banner, status mode: the head row to the first group: --sp-2').toBeCloseTo(sp2, 0);
+      await page.click('.shell-nav .ins-head-row [role="radio"]:not([aria-checked="true"])');
+      await page.waitForSelector('.shell-nav .bucket-bar > .class-chooser', { timeout: 20_000 });
+      await settle(page, ['.shell-nav .ins-head-row', '.shell-nav .bucket-bar > .class-chooser']);
+      const p = await measure(page, { ...anchors, chooser: '.shell-nav .bucket-bar > .class-chooser' });
+      expect(need(p, 'chooser')[1] - need(p, 'headRow')[3], 'banner, project mode: the head row to the chooser: --sp-2').toBeCloseTo(sp2, 0);
+      expect(errors).toEqual([]);
+    } finally {
+      await ctx.close();
+    }
+  }, 120_000);
 });
 
 describe('Refined at a desk: Accounts, Settings, Mail, Archive, Runs, Waiting on you and a session agree with each other; its list column and centred page column stay', () => {
