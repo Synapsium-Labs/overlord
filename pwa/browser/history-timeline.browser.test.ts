@@ -154,6 +154,19 @@ async function openHistory(view: AppView, fixture: AppFixture = FIXTURE) {
 const sideways = (page: Page): Promise<number> =>
   page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
 
+/** Every event control is at least `floor.event` px tall and the gap's at least `floor.gap` (the tap floor, desktop polish
+ *  wave 262). */
+async function expectTapFloor(sheet: Locator, floor: { event: number; gap: number }, label: string): Promise<void> {
+  const heights = await sheet.evaluate((el) => ({
+    events: [...el.querySelectorAll('.htl-event .htl-head')].map((h) => h.getBoundingClientRect().height),
+    gaps: [...el.querySelectorAll('.htl-gap .htl-head')].map((h) => h.getBoundingClientRect().height),
+  }));
+  expect(heights.events.length, `${label}: every event has a control`).toBe(20);
+  expect(heights.gaps.length, `${label}: the gap has a control`).toBe(1);
+  expect(Math.min(...heights.events), `${label}: every event control is at least ${floor.event}px tall`).toBeGreaterThanOrEqual(floor.event);
+  expect(Math.min(...heights.gaps), `${label}: the gap control is at least ${floor.gap}px tall`).toBeGreaterThanOrEqual(floor.gap);
+}
+
 /** The colour a token resolves to inside the timeline, read off a probe, so a check can pin a tone and not only a
  *  difference (review fix round 1, F4). */
 const tone = (page: Page, token: string): Promise<string> => page.evaluate((t) => {
@@ -610,7 +623,7 @@ describe('the History sheet is a vertical timeline (desktop polish wave 230)', (
         const swap = sheet.locator('.htl-event').filter({ has: page.locator('.htl-sentence', { hasText: /^Account swapped$/ }) });
         expect(await swap.count()).toBe(1);
         const head = swap.locator('.htl-head');
-        if (view.width < 900) expect((await head.boundingBox())!.height, 'a 44px tap target on a phone').toBeGreaterThanOrEqual(44);
+        await expectTapFloor(sheet, view.width < 900 ? { event: 44, gap: 56 } : { event: 32, gap: 48 }, named(view));
         await head.click();
         expect(await head.getAttribute('aria-expanded')).toBe('true');
         const obs = await swap.locator('.htl-obs').boundingBox();
@@ -619,6 +632,17 @@ describe('the History sheet is a vertical timeline (desktop polish wave 230)', (
         expect(dec, 'declared is drawn').not.toBeNull();
         expect(Math.abs(obs!.y - dec!.y), 'observed and declared on one line').toBeLessThan(4);
         expect(obs!.x + obs!.width, 'observed left of declared').toBeLessThanOrEqual(dec!.x + 1);
+        const declared = swap.locator('.htl-dec');
+        expect(await declared.isVisible(), 'Declared is drawn where a person can see it').toBe(true);
+        expect(await declared.textContent(), 'Declared reads its label and the declaration').toBe('Declaredpwa');
+        expect(await declared.evaluate((el) => getComputedStyle(el).color), 'Declared is in the secondary ink').toBe(await tone(page, '--ink-secondary'));
+        // With an event and the gap both open, nothing scrolls sideways.
+        await sheet.locator('.htl-gap .htl-head').click();
+        const across = await sheet.evaluate((el) => {
+          const t = el.querySelector('.htl-scroll')!; const b = el.querySelector('.sheet-body')!;
+          return { timeline: t.scrollWidth - t.clientWidth, body: b.scrollWidth - b.clientWidth };
+        });
+        expect(across, 'with an event and the gap open, neither the timeline nor the sheet scrolls sideways').toEqual({ timeline: 0, body: 0 });
         const corr = swap.locator('.htl-corr');
         expect(await corr.getAttribute('data-corr')).toBe('disagrees');
         const colours = await page.evaluate(() => {
@@ -640,6 +664,20 @@ describe('the History sheet is a vertical timeline (desktop polish wave 230)', (
         expect(await head.getAttribute('aria-expanded')).toBe('false');
         expect(await swap.locator('.htl-detail').count()).toBe(0);
         expect(await sideways(page), 'the page has no sideways scroll').toBe(0);
+        expect(errors).toEqual([]);
+      } finally {
+        await ctx.close();
+      }
+    });
+  }
+
+  // A touch screen at a desk keeps the tap floor of a phone (desktop polish wave 262).
+  for (const skin of [REFINED, INSTRUMENT]) {
+    const view: AppView = { skin, theme: PHOSPHOR, width: 1280, touch: true };
+    it(`${named(view)}: a touch screen at a desk keeps the tap floor`, async () => {
+      const { ctx, sheet, errors } = await openHistory(view);
+      try {
+        await expectTapFloor(sheet, { event: 44, gap: 56 }, named(view));
         expect(errors).toEqual([]);
       } finally {
         await ctx.close();
