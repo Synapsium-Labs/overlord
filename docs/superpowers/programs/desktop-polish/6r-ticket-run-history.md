@@ -15,7 +15,7 @@ list of every run that held it, and the console draws the newest twelve as pills
   newest twelve, or eleven plus the ticket's current run added back when the history lacks it, and `TreeTicket.earlierRuns`
   counts the runs not drawn. The Runs & claims join (`runsTable.ts`) reads the same reader.
 - **The row.** `WorkMapTab.tsx`'s `TicketRow` draws `<span class="pw-earlier">+3 earlier runs</span>` before the
-  pills (see `D-TBD-earlier-count-first`), inside `.pw-pills`, when `earlierRuns > 0`. The words are `earlierRunsWords` in `workTreeWords.ts`
+  pills (see `D-9822`), inside `.pw-pills`, when `earlierRuns > 0`. The words are `earlierRunsWords` in `workTreeWords.ts`
   ("+1 earlier run", "+3 earlier runs"). `.pw-map .pw-earlier` joins the secondary-ink selector group in `programmeWork.css`
   (no new colour or token) and has its own small rule, `align-self: center`.
 
@@ -88,7 +88,7 @@ Taken in a local Chromium over the production build, from the browser case "a bu
 them in its row (Task 6r)", at 360px and 1280px, in both skins (Refined and Instrument), light theme, with the page's
 sample plan plus one ticket (`t-6`) that fifteen runs worked on (states failed, done, working). They were kept under
 `$TMPDIR/shots-6r` (`busy-<skin>-<width>.png`), never in the repository. They were taken again after the count was moved before
-the pills (`D-TBD-earlier-count-first`): the four cases passed (`Tests 5 passed | 24 skipped`, the fifth being the fixture's own
+the pills (`D-9822`): the four cases passed (`Tests 5 passed | 24 skipped`, the fifth being the fixture's own
 consistency case), the case now also asserting that the count is the pills' first child. The first run of the cases was with the
 row change already in the tree, so they could not be run red first.
 What the two pictures read (one phone, one desk) show:
@@ -105,17 +105,17 @@ What the two pictures read (one phone, one desk) show:
 
 ## 7. Departures
 
-- `D-TBD-mutation-by-hand`: the plan named the coordinator's mutation tool for the console mutants. It runs Python modules, not
+- `D-9823`: the plan named the coordinator's mutation tool for the console mutants. It runs Python modules, not
   TypeScript, so the nine console mutants were applied and reverted by hand, each run through the fleet runner, the file
   compared byte for byte with a clean copy after each revert.
-- `D-TBD-plan-show-pin-derived`: the plan said both `plan show` pin items gain an empty history. The pinned test's own worker
+- `D-9824`: the plan said both `plan show` pin items gain an empty history. The pinned test's own worker
   run holds `t1`, so `t1` lists that run and `f1` is empty, derived from the fixture.
-- `D-TBD-characterization-not-red-first`: the characterization values were derived from the test's fixture before that file
+- `D-9825`: the characterization values were derived from the test's fixture before that file
   was run red. The green run against the derived values is the proof, and the review confirmed the derivation.
-- `D-TBD-runs-claims-words-held-file`: `pwa/src/ledgers/runsClaimsWords.ts` was held by another wave's claim. Its holder agreed in
+- `D-9826`: `pwa/src/ledgers/runsClaimsWords.ts` was held by another wave's claim. Its holder agreed in
   writing to the two-line edit, which is the only change made to it.
 
-- `D-TBD-earlier-count-first`: the plan said the "+n earlier runs" count goes after the pills. It goes before the oldest pill
+- `D-9822`: the plan said the "+n earlier runs" count goes after the pills. It goes before the oldest pill
   drawn, because the pills run oldest first and a person read the count after the newest as attached to it (the whole-branch
   review). The T1 case pins the order (the count is the pills' first child and precedes the first run link), and the browser
   case checks it too.

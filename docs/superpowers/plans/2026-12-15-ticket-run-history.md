@@ -304,3 +304,22 @@ both columns (`RUN_ROW_COLUMNS`), and the test builder leaves them absent, read 
 3. **Pictures** are owed in proportion: one busy-ticket case in the existing browser suite, phone and desk widths, both
    skins (Task 3, Step 3).
 4. **The pins** move in the behaviour commit, their values derived from the fixture's runs (Task 1, Step 7).
+
+## Deviations found
+
+The coordinator issued these five numbers (call 5841) for the departures the task note
+`docs/superpowers/programs/desktop-polish/6r-ticket-run-history.md` gives in full. They are defined here because
+`deviation-refs.test.ts` counts the definitions in this directory's plans only.
+
+- **D-9822 (2026-12-16)** — `earlier-count-first` (wave 251): Task 3 put the "+n earlier runs" count after the pills. It
+  goes before the oldest pill drawn, because the pills run oldest first and the count read after the newest as attached to
+  it (the whole-branch review). The row case T1 and the browser case pin the order.
+- **D-9823 (2026-12-16)** — `mutation-by-hand` (wave 251): the plan named the coordinator's mutation tool for the console
+  mutants. It runs Python modules only, so the console mutants were applied and reverted by hand, each run through the
+  fleet runner and the file compared with a clean copy after each revert.
+- **D-9824 (2026-12-16)** — `plan-show-pin-derived` (wave 251): the plan said both `plan show` pin items gain an empty
+  history. The pinned test's own worker run holds `t1`, so `t1` lists that run and `f1` is empty, derived from the fixture.
+- **D-9825 (2026-12-16)** — `characterization-not-red-first` (wave 251): the characterization values were derived from the
+  test's fixture before that file was run red; the green run against the derived values is the proof.
+- **D-9826 (2026-12-16)** — `runs-claims-words-held-file` (wave 251): `pwa/src/ledgers/runsClaimsWords.ts` was held by
+  another wave's claim. Its holder agreed in writing to the two-line edit, the only change made to it.
