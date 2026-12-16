@@ -327,17 +327,26 @@ describe.each([{ theme: 'light' }, { theme: PHOSPHOR }])('connecting at 1440 px,
       expect(dotBox.y + dotBox.height).toBeLessThanOrEqual(stepBox.y + stepBox.height);
       expect(dotBox.x - stepBox.x, 'at the right of the step').toBeGreaterThan(STEP_W / 2);
       expect(await planned.locator('text').filter({ hasText: /^2$/ }).count(), 'the count of two programmes beside the dot').toBe(1);
+      // `anims`: the dot's running animations as the browser's animation engine has them (`getAnimations`), with the clock of
+      // the first: that clock advances while it runs, which no two equal opacities can fake or hide (the opacity wave repeats).
       const css = (dot: Locator) => dot.evaluate((c) => {
         const s = getComputedStyle(c);
-        return { name: s.animationName, state: s.animationPlayState, fill: s.fill, opacity: Number(s.opacity) };
+        const anims = c.getAnimations().map((a) => ({ name: (a as CSSAnimation).animationName, state: a.playState, time: Number(a.currentTime) }));
+        return { name: s.animationName, state: s.animationPlayState, fill: s.fill, opacity: Number(s.opacity), anims };
       });
       const first = await css(dotOn);
       expect(first.name, 'the design system\'s own breathing').toBe('dot-breathe');
       expect(first.state).toBe('running');
-      await page.waitForTimeout(900);
+      expect(first.anims.map((a) => [a.name, a.state]), 'one running animation on the dot').toEqual([['dot-breathe', 'running']]);
+      await page.waitForTimeout(400);
+      const mid = await css(dotOn);
+      await page.waitForTimeout(500);
       const second = await css(dotOn);
-      expect(second.opacity, 'the dot breathes: its opacity moved between two reads').not.toBe(first.opacity);
-      for (const o of [first.opacity, second.opacity]) { expect(o).toBeGreaterThanOrEqual(0.5); expect(o).toBeLessThanOrEqual(1); }
+      expect(mid.anims[0]!.time, 'the animation clock advances between reads').toBeGreaterThanOrEqual(first.anims[0]!.time + 300);
+      expect(second.anims[0]!.time).toBeGreaterThanOrEqual(mid.anims[0]!.time + 400);
+      const opacities = [first.opacity, mid.opacity, second.opacity];
+      expect(new Set(opacities).size, `the dot breathes: its opacity moved over three reads, ${opacities.join(', ')}`).toBeGreaterThan(1);
+      for (const o of opacities) { expect(o).toBeGreaterThanOrEqual(0.5); expect(o).toBeLessThanOrEqual(1); }
       const still = await css(dotEnd);
       expect(still.name, 'the end step\'s dot does not animate').toBe('none');
       expect(still.opacity).toBe(1);
@@ -350,6 +359,7 @@ describe.each([{ theme: 'light' }, { theme: PHOSPHOR }])('connecting at 1440 px,
         await page.waitForTimeout(700);
         const b = await css(dot);
         expect(a.name, 'under reduced motion no dot animates').toBe('none');
+        expect(a.anims, 'and the browser runs no animation on it').toEqual([]);
         expect(b.opacity, 'and it stays put').toBe(a.opacity);
         expect(a.opacity).toBe(1);
       }
@@ -406,6 +416,11 @@ describe.each([{ theme: 'light' }, { theme: PHOSPHOR }])('connecting by touch at
         diagram: document.querySelector('svg[aria-label="The flow\'s diagram"]')!.parentElement!.scrollLeft,
       }));
       const before = await scrolls();
+      // The page may scroll in the app's own pane, which `window.scrollY` never sees: the steps' places on the screen read it.
+      const onScreen = async () => ({ source: await stepOf(page, PLANNED).boundingBox(), target: await target.boundingBox() });
+      const boxesBefore = await onScreen();
+      expect(boxesBefore.source).not.toBeNull();
+      expect(boxesBefore.target).not.toBeNull();
       // Chrome ignores `touch-action` on an svg's inner elements: the diagram holds each one-finger touchmove of a touch that
       // started on a step or a handle (D-9216), or the browser takes the drag as a pan and sends pointercancel.
       await handle.evaluate((g) => {
@@ -434,6 +449,13 @@ describe.each([{ theme: 'light' }, { theme: PHOSPHOR }])('connecting by touch at
       expect(out.__held.length, 'the drag sent touchmoves').toBeGreaterThan(0);
       expect(out.__held.every((h) => h === '1:held'), `every one-finger touchmove was held: ${out.__held.join(' ')}`).toBe(true);
       expect(await scrolls(), 'the touch drew a connection, it did not move the page or the diagram').toEqual(before);
+      // The connecting step is selected, so its 2 px edge widens its box by a pixel (measured: 65x177 becomes 66x178, half a pixel
+      // each way); a pane that scrolled would move both boxes by far more, and the target's must not change at all.
+      const boxesAfter = await onScreen();
+      expect(boxesAfter.target, 'nor the app\'s own pane: the target step is where it was on the screen').toEqual(boxesBefore.target);
+      for (const k of ['x', 'y', 'width', 'height'] as const) {
+        expect(Math.abs(boxesAfter.source![k] - boxesBefore.source![k]), `the source step's ${k} on the screen (only its selected edge)`).toBeLessThanOrEqual(1);
+      }
       expect(await placeOf(stepOf(page, PLANNED)), 'a connection moves no step').toBe(at(PLANNED.at.x, PLANNED.at.y));
       expect(await rowOf(page, PLAN.title).getAttribute('aria-pressed'), 'the connecting step is selected').toBe('true');
       expect(writes).toEqual([]);
