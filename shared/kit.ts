@@ -132,8 +132,9 @@ export type FlowNeedsView =
   | { state: 'read'; needs: readonly FlowNeed[] }
   | { state: 'unreadable'; detail: string };
 
-/** One pinned flow version's layer in a drift row: the flow, the programmes pinned to that version (every programme that pins it,
- *  with no project filter), and what it adds. */
+/** One pinned flow version's layer: the flow, the programmes pinned to that version, and what it adds. On the Kit page (`flowLayers`)
+ *  the programmes are every programme not ended that pins the version, with no project filter; in a drift row they are only those of
+ *  the session's own open worker runs (`bindingsOf(id).worker()`) that pin it. */
 export interface KitFlowLayerRow {
   flowId: number;
   title: string;
@@ -510,8 +511,9 @@ export interface DriftRow {
    *  ccrc's makes the row `differs`. Optional: only a live pin that composes carries it, and only while the fleet box's ccd
    *  advertises the census. */
   launchSettings?: { state: LaunchSettingsState | 'unmeasured'; foreignHooks: number };
-  /** What the flows the session's project pins add to its kit (Kit wave 19). Optional: an older server sends none, and a value the
-   *  console's one reader (`reviveDriftFlowView`) cannot read drops the field; either reads as "no flow reading", never as `none`. */
+  /** What the flows pinned by the programmes of the session's own open worker runs add to its kit (Kit wave 19; no project is read).
+   *  Optional: an older server sends none, and a value the console's one reader (`reviveDriftFlowView`) cannot read drops the
+   *  field; either reads as "no flow reading", never as `none`. */
   flow?: DriftFlowView;
 }
 

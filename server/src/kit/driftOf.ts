@@ -66,8 +66,9 @@ const flowPackagesOf = (flow: DriftFlowView | undefined): readonly string[] =>
   flow?.state === 'pinned' ? sorted(flow.layers.flatMap((l) => l.packages)) : [];
 
 /** `flow` is the session's flow reading (Kit wave 19), given when the route reads flows: a pinned view adds its rows' packages to the
- *  kit `kitFor` composes, and an unreadable one reads `unmeasured` (`kit-refused:flow-unreadable`), as the mint refuses it. Every row
- *  carries the view it was given, and none is carried when none was given. */
+ *  kit `kitFor` composes, and an unreadable one reads `unmeasured` (`kit-refused:flow-unreadable`). The view is unreadable when ANY of
+ *  the session's programmes' pinned flows cannot be read, while a mint reads only the dispatched run's programme, so a row can read
+ *  unmeasured where one run's mint would compose. Every row carries the view it was given, and none when none was given. */
 export function driftOf(
   s: DriftSession, census: ReadonlyMap<string, CensusHome>, kitFor: (role: FleetRole, flowPackages: readonly string[]) => KitDecision, seeded: boolean,
   ccrcPackage?: CcrcPackageState, pin?: KitPinView, launchEntry?: LaunchCensusEntry | 'unmeasured', flow?: DriftFlowView,

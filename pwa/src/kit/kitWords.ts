@@ -292,9 +292,9 @@ export function pinLineOf(pin: KitPinView | undefined): { text: string; tone: 'q
  *  a `note`; a need it cannot have met and a flow that could not be read are each a `warning`. */
 export interface FlowLine { readonly text: string; readonly tone: 'note' | 'warning' }
 
-/** The lines a drift row draws for the flows its project pins (Kit wave 19): none for no reading (an older server) and for no flow;
- *  else, per layer, what the flow adds (a note) and one sentence per need (the Flows screen's own, `flowNeedWords`; a warning); or why
- *  the flow could not be read (a warning). */
+/** The lines a drift row draws for the flows pinned by the programmes of the session's own open worker runs (Kit wave 19): none for
+ *  no reading (an older server) and for no flow; else, per layer, what the flow adds (a note) and one sentence per need (the Flows
+ *  screen's own, `flowNeedWords`; a warning); or why the flow could not be read (a warning). */
 export function driftFlowLinesOf(flow: DriftFlowView | undefined): FlowLine[] {
   if (flow === undefined || flow.state === 'none') return [];
   if (flow.state === 'unreadable') return [{ text: `The flow could not be read: ${flow.detail}`, tone: 'warning' }];

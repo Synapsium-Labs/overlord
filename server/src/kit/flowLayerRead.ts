@@ -74,6 +74,8 @@ export function pinnedFlowLayersOf(reads: FlowLayerReads, store: KitStoreView): 
     if (!progs.ok) return { unreadable: progs.detail };
     const byVersion = new Map<number, string[]>();
     for (const p of progs.value) {
+      // An ended programme dispatches no run, so its pin adds to no kit: the Kit page lists only the pins a mint can still read.
+      // `sessionFlowView` needs no such rule, because it reads open runs only.
       if (isEnded(p.facts.programmeState)) continue;
       byVersion.set(p.version, [...(byVersion.get(p.version) ?? []), p.slug]);
     }
