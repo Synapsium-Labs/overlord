@@ -196,8 +196,9 @@ at the commit that built the step, before later steps added cases. The tip table
 | `reader-imports-the-version` | The helper imports `ownListsRecipeVersion` from `shared/ownListsResult.ts` (a pure computed constant) rather than taking it through four callers' wiring. The lane keeps its bound `deps.ownListsRecipeVersion`. |
 | `reset-outside-candidates-waits` | A reset row is named on the decider's next pass only while its build is a candidate (the newest trusted build, or one a session runs). A reset row of any other build waits until it is one again. The decider asks only candidates by design (`bounded-to-session-builds`, W2). |
 | `writes-not-one-transaction` | Capture again's two writes (the trust requeue and the own-lists reset) are two statements. A throw from the second answers 503 with a detail saying the first one landed. |
+| `unreadable-table-refuses-capture-again` | The door reads the own-lists row before it decides, so while that table cannot be read it answers 503 `unavailable` for every build, a failed trust capture included, where before this wave it requeued that one. Nothing moves; a route case pins it. Deciding on half the facts would let the door answer 409 for a given-up row it cannot see. |
 | `unreadable-table-warns-each-read` | While the table cannot be read, the helper writes its warn line on every ladder read and pass. An unreadable table in `coord.db` is an incident, and the line is its alarm; no shared dedupe owner exists for it. |
-| `text-helper-across-contexts` | The `unread` log line flattens the box's detail through `server/src/coord/childReclaimSweep.ts#childReclaimDetailText`, the server's one helper for foreign text in a log line (pure, L1), which `collectLane.ts` already reuses. Moving it to a shared kernel is a later, separate step. |
+| `text-helper-across-contexts` | The `unread` log line flattens the box's detail through `server/src/childReclaimSweep.ts#childReclaimDetailText`, the server's one helper for foreign text in a log line (pure, L1), which `collectLane.ts` already reuses. Moving it to a shared kernel is a later, separate step. |
 | `own-lists-fixture-through-the-store` | Two tests (`sandbox-ladder-input`, `overlord-constitution-predecessor`) mocked the old default; they now hand their fixture lists through a fake store's `claudeBuildOwnLists`, so they run the real helper. |
 | `f2-case-two-faults` | The F2 lane case uses two faults, not one, for the reason in the corrections table. |
 | `recipe-version-moved` | The F4 probe moves the own-lists recipe version (`74b15f0dd20f7cc1` to `e90adc903c5b747c`). Rows of the old version read `unmeasured` until the lane captures them again under the new one; the box's agent must carry the same release, or its results are skipped as `another-version` (no fault); faults counted under the old version stop counting. |
@@ -228,8 +229,9 @@ The W2 note (`own-lists-w2-server-side.md`) is not edited here. Review 6121 asks
 ## Known limits
 
 - **A waiting decider can starve an older build** (review 6121 F5, on record as W2's `wait-never-skips-ahead`). A newest
-  trusted build whose row holds a stored non-listed word forever is asked every hour and never given up, and an older
-  trusted build a session runs is not reached. From this wave the table is load-bearing, so it matters when the
+  trusted build whose row holds a stored non-listed word forever, or whose box answers `unread` every time (a box on
+  another release, or a box-side fault the reader refuses), is asked again at its spacing and not given up by those
+  answers, and an older trusted build a session runs is not reached. From this wave the table is load-bearing, so it matters when the
   Overlord is pinned below a newest build that never lists: its build reads `unmeasured` and Start stays closed.
 - **Fail closed everywhere.** An empty table, a missing row, an older version, a refused row and unclean or empty
   evidence all read `unmeasured`, as before the wave.
