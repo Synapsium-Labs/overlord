@@ -239,8 +239,8 @@ note's F1 and A-1 themselves. The other minors in that section stay open.
 - The reduced-motion rule and the ended dot's colour were not measured red, and the unpinned read's test waits 30 ms for a
   read that must not come.
 - Unpinning and pinning a flow again in one visit shows the old rows until the next read lands.
-- The Tab-away-while-connecting case pins behaviour; no mutant could turn it red. The Diagram section's purpose text grew
-  by two sentences.
+- The Tab-away-while-connecting case pins behaviour; at this review no mutant could turn it red (fix round 1 later measured
+  it red with a blur that cancels added, §4). The Diagram section's purpose text grew by two sentences.
 - A handle's 24 px target overlaps the step's bottom 12 px, so a press there starts a connection, not a move (as decision 2
   draws it; seen in the browser walk).
 
