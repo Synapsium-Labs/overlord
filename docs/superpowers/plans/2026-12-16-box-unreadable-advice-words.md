@@ -1,0 +1,180 @@
+# Box-unreadable advice words Implementation Plan
+
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+
+**Goal:** When a send or a Send it rescue answers `box-unreadable`, the console's words never tell the person to clear the
+session's input box; they say nothing was sent and what the person can safely do in the terminal.
+
+**Architecture:** Words only. The two `box-unreadable` sentences in the PWA's refusal words module
+(`pwa/src/lib/refusalWords.ts`, L1) change, with the comments that argued for the clear. Every reader keeps its line: the
+session store's failed bubble and the Overlord chat read `sendErrorText`, and the failed bubble's Send it toast reads
+`submitErrorText`. No change to the sender (`server/src/inject/send.ts`), to which answer it gives, or to any route,
+field or setting; wave 257 works on the sender under its own ticket.
+
+**Tech Stack:** TypeScript, vitest (pwa package, jsdom).
+
+**Spec:** the wave brief (programme desktop-polish, wave 256, ticket `box-unreadable-advice-words`), the closeout list
+`docs/superpowers/programs/desktop-polish/closeout-carries.md` (row "tall draft submit", `box-unreadable-advice-words`),
+and the ledger row `tall-draft-submit` in `docs/superpowers/programs/desktop-polish.md` (review 4018 of #3470 ruled the
+advice to this ticket). The measurement is the `measured` mail of run 6153, summarised below.
+
+## What was measured (origin/main `b9ec0ed384`, read)
+
+Today's sentences:
+
+- send table: `The session’s input box is too full to read — clear it in the terminal (Ctrl-C once), then send again.`
+- submit table: `The box is too full to read — clear it in the terminal (Ctrl-C once).`
+
+The sender answers `box-unreadable` when its capture of the pane holds no box marker row (`draftOfMeasured` answers
+`absent`): a box taller than the pane, a labelled top rule above the box (wave 185), or no prompt row on screen at all.
+On the console's prompt route (`onDraft` `refuse` or `replace`) and the Send it rescue, the box then holds:
+
+| case | where in the sender | what the box holds | keys pressed |
+|---|---|---|---|
+| A | first box read, before typing | the person's own tall draft; or our own earlier tall send (a Retry after `box-unreadable` sends no resume, so it lands here); or no box on screen | none |
+| C | Replace draft's clear | part of the person's draft they asked to replace | some `C-u` |
+| D | echo poll lost the box, before the clear | our own message, untouched | typed only |
+| E | the blind clear after a failed echo | part of our own message | typed, some `C-u` |
+| F | no echo poll ever saw a box | our own message, untouched | typed only |
+| G | `submitEnter` (Send it) | whatever is there; Enter not pressed | none |
+
+(B, the mail lane's residue clear, never reaches the console's words.)
+
+In A the advice throws the person's own unsent draft away; in D and F it throws away our own unsent message. No case is
+one where clearing is the only safe act, and in D and F "then send again" after the person sends the box from the
+terminal sends the message twice.
+
+## Proposed words (for the coordinator's ruling)
+
+- send table (`box-unreadable`):
+  `The session’s input box can’t be read from here, so nothing was sent. In the terminal, send or shorten what the box holds — don’t clear it unless you mean to lose that text.`
+- submit table (`box-unreadable`):
+  `The box can’t be read from here, so Enter was not pressed. In the terminal, send or shorten what it holds — don’t clear it unless you mean to lose that text.`
+
+Why these: "can’t be read" is true in every case above (tall box, labelled rule, no box on screen), where "too full" is
+not; "nothing was sent" / "Enter was not pressed" is true in every case (no Enter is pressed on any arm); "send or
+shorten" are the two acts that keep the text; the last clause names the one act that loses it, as a warning, never as
+advice. "then send again" is dropped: after case D or F the person may have just sent our message from the terminal.
+
+Considered and set aside:
+
+- Naming Claude Code's prompt stash key (Ctrl-S) as the safe act: with a stash already held it replaces that stash, the
+  sender's own `stash-occupied` refusal. A key that can lose a person's text is not offered.
+- Keeping "too tall": the main cause, but false for a screen with no prompt row; "can’t be read from here" covers both.
+- Splitting the sentence by case: the console cannot tell whose text is in the box (the sender reads nothing), and the
+  scope is words only, no new field.
+
+## Global Constraints
+
+- Words only, in `pwa/src/lib/refusalWords.ts`, drawn by its existing readers. No change under `server/`, `shared/`,
+  `agent/` or `ccd/`; no new route, field, setting or export.
+- Copy keeps the module's typographic apostrophe (`’`) and em dash (`—`), as the old sentences do.
+- Every test runs through `ccrc test -- npx vitest run --maxWorkers=2 <files>` from inside `pwa/`, in the foreground.
+- Public repository: no private names, hosts, absolute paths or tracker ids in code, commits, notes or the PR.
+
+## Review Focus
+
+- A person whose own tall draft is in the box reads the words: nothing in them may read as "clear it" or name Ctrl-C.
+  Pinned by `never advises clearing the box` (Task 1).
+- Our own tall send is in the box (cases D, F): the words must not tell the person to send again after sending from the
+  terminal. Pinned by the exact-sentence cases (Task 1), which carry no "send again".
+- The Overlord chat shows the same refusal through its own `refusalWords`: it must show the new sentence, not the slug.
+  Pinned by `the Overlord chat shows the new sentence` (Task 1).
+- The failed bubble in a session shows the new sentence through the store. Pinned by
+  `the session store's failed bubble carries the new sentence` (Task 1).
+- `verify-failed`'s collapsed sentence and every other code's sentence are unchanged: the characterization snapshot
+  changes in exactly the three `box-unreadable` cells (Task 1).
+
+---
+
+### Task 1: The two sentences, their pins, and the mutation proof
+
+**Files:**
+- Modify: `pwa/src/lib/refusalWords.ts` (the `box-unreadable` entry of `SEND_ERROR_TEXT` and its comment above; the
+  `box-unreadable` entry of `SUBMIT_ERROR_TEXT` and its comment above)
+- Create: `pwa/test/box-unreadable-words.test.ts`
+- Modify: `pwa/test/refusal-words.characterization.test.ts` (the three `box-unreadable` cells of the inline snapshot only)
+- Create: `docs/superpowers/programs/desktop-polish/box-unreadable-advice-words.md` (task note)
+
+**Interfaces:**
+- Consumes: `sendErrorText(code, submittable?)`, `submitErrorText(code)` from `pwa/src/lib/api`;
+  `refusalWords(error)` from `pwa/src/overlord/useOverlordChat`; `createSessionStore(id, { api: { prompt } })` from
+  `pwa/src/stores/session`, whose `pending[n].error` is the failed bubble's sentence; `ApiError` from `pwa/src/lib/api`.
+- Produces: nothing new; the two table values change.
+
+- [ ] **Step 1: Write the failing test file `pwa/test/box-unreadable-words.test.ts`**
+
+```ts
+const SEND = 'The session’s input box can’t be read from here, so nothing was sent. In the terminal, send or shorten what the box holds — don’t clear it unless you mean to lose that text.';
+const SUBMIT = 'The box can’t be read from here, so Enter was not pressed. In the terminal, send or shorten what it holds — don’t clear it unless you mean to lose that text.';
+
+describe('box-unreadable words (desktop polish wave 256)', () => {
+  it('pins the send sentence', () => {
+    expect(sendErrorText('box-unreadable')).toBe(SEND);
+    expect(sendErrorText('box-unreadable', true)).toBe(SEND);
+    expect(sendErrorText('box-unreadable', false)).toBe(SEND);
+  });
+  it('pins the submit sentence', () => {
+    expect(submitErrorText('box-unreadable')).toBe(SUBMIT);
+  });
+  it('never advises clearing the box', () => {
+    for (const s of [sendErrorText('box-unreadable'), submitErrorText('box-unreadable')]) {
+      expect(s).not.toMatch(/ctrl-c/i);
+      expect(s).not.toMatch(/(^|[.—]\s*)clear it/i);   // "clear it" only inside "don’t clear it"
+      expect(s).not.toMatch(/send again/i);
+      expect(s).toMatch(/send or shorten/);
+      expect(s).toMatch(/terminal/);
+    }
+  });
+  it('the Overlord chat shows the new sentence', () => {
+    expect(refusalWords('box-unreadable')).toBe(SEND);
+  });
+  it("the session store's failed bubble carries the new sentence", async () => {
+    // prompt rejects once with new ApiError(409, { ok: false, error: 'box-unreadable' });
+    // after store.getState().send('my message'): pending[0].error === SEND and pending[0].code === 'box-unreadable'.
+  });
+});
+```
+
+The store case follows `stores.test.ts`'s Retry case for its setup (a `vi.fn()` prompt, `createSessionStore('s1', { api: { prompt } })`).
+
+- [ ] **Step 2: Run it and see it fail**
+
+Run (in `pwa/`): `ccrc test -- npx vitest run --maxWorkers=2 test/box-unreadable-words.test.ts`
+Expected: FAIL on all five cases (the old sentences), and the failures are assertion failures, not import errors.
+
+- [ ] **Step 3: Change the two table entries to `SEND` and `SUBMIT` above, byte for byte, and rewrite both comments**
+
+The send comment keeps the measured cause (a box taller than the pane, the labelled top rule, no prompt row) and says
+why the words never advise a clear: the box may hold the person's own draft or our own unsent message, and the console
+cannot tell which. The submit comment says it is `submitEnter`'s copy with the same reasoning. No other line of the module changes.
+
+- [ ] **Step 4: Update the characterization snapshot's three `box-unreadable` cells to the new sentences**
+
+Only those three strings; every other cell byte-identical (`git diff` of the file shows three changed lines).
+
+- [ ] **Step 5: Run the new file, the characterization file and the two older pins**
+
+Run (in `pwa/`): `ccrc test -- npx vitest run --maxWorkers=2 test/box-unreadable-words.test.ts test/refusal-words.characterization.test.ts test/api.test.ts test/stores.test.ts test/overlord-chat.test.tsx`
+Expected: all pass (`api.test.ts`'s send-failure copy case asserts `terminal` only, which still holds).
+
+- [ ] **Step 6: Mutation proof, recorded in the task note**
+
+Restore the old send sentence alone, run the new file, record the red case names; restore it; then the same with the old
+submit sentence. Expected: the send mutant reds `pins the send sentence`, `never advises clearing the box`,
+`the Overlord chat shows the new sentence` and `the session store's failed bubble carries the new sentence`; the submit
+mutant reds `pins the submit sentence` and `never advises clearing the box`. Put the module back and re-run green.
+The task note records: the measurement table, the words before and after, the mutants and their red cases, the commands
+run with pass counts, and any departure as `D-TBD-<slug>`.
+
+- [ ] **Step 7: Typecheck the pwa package**
+
+Run (in `pwa/`): `ccrc test -- npx tsc --noEmit`
+Expected: no errors.
+
+- [ ] **Step 8: Commit**
+
+```bash
+git add pwa/src/lib/refusalWords.ts pwa/test/box-unreadable-words.test.ts pwa/test/refusal-words.characterization.test.ts docs/superpowers/programs/desktop-polish/box-unreadable-advice-words.md
+git commit -m "fix(console): box-unreadable words never advise clearing the input box (desktop polish wave 256)"
+```
