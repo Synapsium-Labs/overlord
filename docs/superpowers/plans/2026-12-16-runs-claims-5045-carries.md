@@ -17,6 +17,9 @@ store, polling or paging change; the Mail panel is not touched.
 coordinator on 2026-12-16, and `docs/superpowers/programs/desktop-polish/programme-runs-claims.md` ("Carried by the coordinator, not
 this round"). Earlier notes on the same tab: `runs-claims-carries.md` (wave 252) and `finished-reread-keeps-rows.md` (wave 253).
 
+**Amended** after the independent plan review (go with changes, call 5971): Must fix 1 to 7 and Should fix 1 to 7 are folded in
+below; Task 5 carries the measured correction of its line count.
+
 ## Global Constraints
 
 - Scope: the five items, in the PWA's Runs & claims tab and its words, and the tests that hold them. No route, server field, store or
@@ -30,22 +33,32 @@ this round"). Earlier notes on the same tab: `runs-claims-carries.md` (wave 252)
   paths or tracker ids anywhere.
 - Every test and typecheck runs through `ccrc test -- <command>` from inside `pwa/`, vitest with `--maxWorkers=2`, in the
   foreground. Browser cases run with a short `TMPDIR` under `~/.cc-tmp/` (Chrome's socket path is too long under the session's own).
+- No scratch file enters the work tree. A throwaway config or probe lives in the session's temp root and is never committed.
 - Departures are written in the task note as `D-TBD-<short-slug>` with their reason; the coordinator allocates numbers.
 
 ## Review Focus
 
 1. **A claim whose lease ends while its Break sheet is open.** The sheet is open from before the lease end; the person presses Break
-   after it. Expected: no door call, the lapsed sentence in the sheet, a re-read, and the row reads lapsed. Task 1 pins it.
-2. **The browser clock behind the server's.** The console decides lapsed by its own clock; a browser clock behind the server's can
+   after it, with no newer read. Expected: no door call, the lapsed sentence in the sheet, a re-read, and the row reads lapsed.
+   Task 1 pins it.
+2. **A lease renewed while the sheet is open.** The server renews the live claims of a running holder, so a lease that "ends" under
+   an open sheet is usually renewed by the next read. Expected: the press judges the freshest row for that claim, not the sheet's
+   snapshot, and calls the door. Task 1 pins it.
+3. **The browser clock behind the server's.** The console decides lapsed by its own clock; a browser clock behind the server's can
    still send a break the server records as broken, and one ahead says "lapsed" for a claim the server still holds. Only the door
-   can close that window (out of scope; named in the task note as a follow-up for the coordinator). Task 1's comment says so.
-3. **A run that stops pending.** When its dispatch lands or stalls the row leaves the 1 s clock for the 30 s clock, whose value can be
-   up to 30 s older; a minute-ladder word on that row may step back once. Task 2 pins that the row still draws its new state at once
-   (the run object changes), and the note records the step-back as accepted.
-4. **StrictMode's mount, unmount, mount.** The app runs under `<StrictMode>` (`src/main.tsx`), so the first mount's reads are aborted
-   at once. Expected: no suite shows "could not be read"; every run is read again and shows its suite. Task 3 pins it.
-5. **A narrow width with a short path.** The wrap assertion must not demand two lines from a path that fits. Task 5 asserts it on the
-   long fixture path only, at the widths where it is wider than its row (measured, recorded in the note).
+   can close that window (out of scope; named in the task note as a residual, with the server door change as the way to close it if
+   the operator asks). Task 1's comment says so.
+4. **A run whose dispatch lands, or stalls.** A row whose dispatch lands leaves the 1 s clock for the 30 s clock, whose value can be
+   up to 30 s older; a minute-ladder word on that row may step back once (accepted, recorded in the note). Its new state is drawn at
+   once, because the run object changes: Task 2 pins that. A stalled dispatch stays pending (`isDispatchPending` is
+   `dispatchWindow(run, 0).phase !== 'none'`, true for `stalled`), so a stalled row keeps the 1 s clock for good, as the whole panel
+   does on main. That is main's definition, kept and recorded in the note, not changed here (`runWords.ts` is wave 251's).
+5. **StrictMode's mount, unmount, mount.** The app runs under `<StrictMode>` (`src/main.tsx`), so the first mount's reads are aborted
+   at once. Expected: no suite shows "could not be read"; every run is read again and shows its suite, never more than four reads
+   live at once. Task 3 pins it.
+6. **A narrow width with a short path.** The wrap assertion must not demand two lines from a path that fits. Task 5 asserts it only
+   where the path's one-line width is wider than the box it is laid out in, and asserts that the fixture is that wide at 390 and
+   768 px.
 
 ---
 
@@ -53,28 +66,38 @@ this round"). Earlier notes on the same tab: `runs-claims-carries.md` (wave 252)
 
 **Files:**
 - Modify: `pwa/src/ledgers/claimsTable.ts` (one new decider)
-- Modify: `pwa/src/ledgers/ClaimsPanel.tsx` (`submit`)
+- Modify: `pwa/src/ledgers/ClaimsPanel.tsx` (`submit`, a ref to the latest rows)
 - Modify: `pwa/src/ledgers/RunsClaimsTab.tsx` (the lease-end redraw)
 - Test: `pwa/test/runs-claims-tab.test.tsx` (the `the tab` describe), `pwa/test/claims-table.test.ts`
 
 **Interfaces:**
 - Produces: `nextLeaseEnd(rows: readonly ProgrammeClaim[]): number | null` in `claimsTable.ts`: the smallest `claim.expiresAt` of the
-  rows whose `word` is `'active'`, or `null` when none is.
+  rows whose `word` is `'active'`, or `null` when none is. The caller hands it rows drawn with the clock the rows are drawn with, so
+  every row it sees as active has `expiresAt` after that clock.
 - Consumes: `breakable(c: ClaimSummary, now: number): boolean` (`claimsTable.ts`, unchanged), `BREAK_REFUSAL_TEXT.lapsed`.
 
 - [ ] **Step 1: Write the failing tests**
 
 In `runs-claims-tab.test.tsx`, `describe('the tab')`, with fake timers for `setTimeout`, `clearTimeout`, `setInterval`,
 `clearInterval` and `Date` installed before render (`vi.setSystemTime(NOW)`), and promises flushed with
-`await vi.advanceTimersByTimeAsync(n)`:
+`await vi.advanceTimersByTimeAsync(n)`. The claims reader is re-read by the 30 s poll (`CLAIMS_POLL_MS`) inside these cases, so a
+read count is asserted as a difference, never as a total.
 
 - `'a Break pressed after the claim\'s lease has passed calls no door, says it had lapsed and reads the list again'`: claim 87,
-  `expiresAt: NOW + 5_000`; open its sheet at t = 0; advance 40 s; press the sheet's Break. Assert `breakClaim` was called 0 times,
-  the sheet's `role="alert"` text is `BREAK_REFUSAL_TEXT.lapsed`, and the claims reader was called 2 times. (Main: called once and
-  the status says "Claim #87 broken".)
+  `expiresAt: NOW + 5_000`, the same answer on every read; open its sheet at t = 0; advance 40 s; note the claims reader's call
+  count; press the sheet's Break. Assert `breakClaim` was called 0 times, the sheet's `role="alert"` text is
+  `BREAK_REFUSAL_TEXT.lapsed`, and the claims reader was called exactly once more than before the press. (Main: the door is called
+  once and the status says "Claim #87 broken".)
+- `'a Break pressed after the sheet\'s snapshot lapsed but a newer read renewed the lease calls the door'`: claim 87, first answer
+  `expiresAt: NOW + 5_000`, every later answer `expiresAt: NOW + 45 * MIN`; open its sheet at t = 0; advance 40 s (the 30 s poll
+  brings the renewed row); press the sheet's Break. Assert `breakClaim` was called once with 87 and no `role="alert"` refusal is
+  drawn. (Green on main, which never checks; it is the guard against judging the snapshot, mutant M1c.)
 - `'a claim turns lapsed when its lease ends, not at the next clock tick'`: claim 87, `expiresAt: NOW + 5_000`; advance 6 s. Assert
   `li[data-claim="87"]` has `data-word="lapsed"`, its `.prc-expiry` reads `Lease: lapsed`, and there is no `Break claim 87` button.
-  (Main: still `active` with Break until the 30 s tick.)
+  Then unmount and assert `vi.getTimerCount()` is 0. (Main: still `active` with Break until the 30 s tick.)
+- `'two claims whose leases end inside one clock window both turn lapsed when each ends'`: claims 87 and 88, `expiresAt` `NOW +
+  5_000` and `NOW + 10_000`; advance 11 s. Assert both rows have `data-word="lapsed"` and neither has a Break button. (Red on main,
+  and red against a lease timer keyed on rows drawn with the 30 s clock, mutant M1b.)
 
 In `claims-table.test.ts`: `nextLeaseEnd` answers the earliest active row's `expiresAt` from three rows (active at +5 s, active at
 +2 s, lapsed at -1 s) and `null` for no active row.
@@ -82,19 +105,23 @@ In `claims-table.test.ts`: `nextLeaseEnd` answers the earliest active row's `exp
 - [ ] **Step 2: Run them and see them fail**
 
 Run: `ccrc test -- ./node_modules/.bin/vitest run --maxWorkers=2 test/runs-claims-tab.test.tsx test/claims-table.test.ts`
-Expected: the two tab cases FAIL as described above; the `nextLeaseEnd` case FAILS on a missing export.
+Expected: the first, third and fourth tab cases FAIL as described above; the renewed-lease case PASSES; the `nextLeaseEnd` case
+FAILS on a missing export.
 
 - [ ] **Step 3: Implement**
 
 - `claimsTable.ts`: add `nextLeaseEnd` (signature above).
-- `ClaimsPanel.tsx`, `submit`: before taking the in-flight slot, if `!breakable(c, Date.now())`, set the sheet's refusal to
-  `BREAK_REFUSAL_TEXT.lapsed` when the sheet is open on `c` (else say `breakRefusedWords(c.id, BREAK_REFUSAL_TEXT.lapsed)` through
-  `sayOrHold`), call `onReload()` and return without calling the door. A short comment says the console's clock decides, and that
-  the window between the two clocks closes only at the door (a follow-up for the coordinator, not this wave).
-- `RunsClaimsTab.tsx`: keep the 30 s `useNow`; add a lease-end clock: a state `leaseNow` and an effect keyed on
-  `nextLeaseEnd(rows)` that sets a `setTimeout` for `end - Date.now() + 1` ms (clamped at 0) to `setLeaseNow(Date.now())`, cleared
-  on change and unmount. The `now` handed to `programmeClaimsOf` is `Math.max(now, leaseNow)`. Compute the rows once with the 30 s
-  clock to find the end, then with the combined one; never loop.
+- `ClaimsPanel.tsx`: hold the latest `claims` prop in a ref. In `submit`, before taking the in-flight slot, take the freshest row for
+  `c.id` from that ref (the row whose `claim.id` is `c.id` when the ref holds rows), falling back to the sheet's snapshot `c`. If
+  `!breakable(fresh, Date.now())`, set the sheet's refusal to `BREAK_REFUSAL_TEXT.lapsed`, call `onReload()` and return without
+  calling the door. No `sayOrHold` arm: `submit` is called only from the sheet open on `c`. A short comment says the console's
+  clock decides, and that the window between the two clocks closes only at the door (a residual named in the task note).
+- `RunsClaimsTab.tsx`: keep the 30 s `useNow`; add a state `leaseNow` (starting at 0). The drawn clock is
+  `drawnNow = Math.max(now, leaseNow)`, handed to `programmeClaimsOf`, and the lease-end effect is keyed on
+  `nextLeaseEnd(rows drawn with drawnNow)`. With an end, it arms one `setTimeout` (its handle a local of the effect, cleared in the
+  cleanup) for `min(max(end - Date.now() + 1, 0), 2 ** 31 - 1)` ms. When it fires: if `Date.now() < end` (the timer and the wall
+  clock are different clocks, and a clamped delay fires early), arm again for the time left; else `setLeaseNow(Date.now())`. Each
+  fire moves the drawn clock past the end that armed it, so the key moves to the next later end and the effect never loops.
 
 - [ ] **Step 4: Run the tests and see them pass**
 
@@ -102,9 +129,14 @@ Same command. Expected: PASS, and the whole of both files passes.
 
 - [ ] **Step 5: Mutants (record each in the task note)**
 
-M1a: remove the press-time `breakable` check, and the first tab case goes red. M1b: hand `now` alone to `programmeClaimsOf` (drop
-`leaseNow`), and the second tab case goes red. Run each mutant with the worker skill's mutation runner (`mutation-run.py`
-beside the coordinator skill's references, `--help`), which builds mutants in memory and removes its own temp tree.
+- M1a: remove the press-time `breakable` check: the first tab case goes red.
+- M1b: key the lease timer on rows drawn with the 30 s clock `now` (the plan's first design): the two-claim case goes red.
+- M1c: judge the sheet's snapshot `c` instead of the freshest row: the renewed-lease case goes red.
+- M1d: hand `now` alone to `programmeClaimsOf` (drop `leaseNow`): the third case goes red.
+- M1e: leave the timer uncleared in the effect's cleanup: the third case's `vi.getTimerCount()` assertion goes red.
+
+Run each with the mutation runner (`mutation-run.py` beside the coordinator skill's references, `--help`), which builds mutants in
+memory and removes its own temp tree.
 
 - [ ] **Step 6: Commit**
 
@@ -123,32 +155,46 @@ git commit -m "fix(programme): a claim past its lease is not broken from the con
 - Consumes: `isDispatchPending(run)` and `anyDispatchPending(runs)` from `pwa/src/fleet/runWords.ts` (import only; that file is under
   wave 251's claim).
 
-- [ ] **Step 1: Write the failing test**
+- [ ] **Step 1: Write the failing tests**
 
-`'with a dispatch pending, a 1 s tick draws the pending row only, and the 30 s tick draws every live row'`: six live runs, run 6
-`state: 'planned'` with `dispatchStartedAt: NOW - 10_000`; fake `setInterval`, `clearInterval` and `Date`. Clear the
-`runRowFacts` mock, step 1 s at a time for 29 s: each step draws run 6 at least once and runs 1 to 5 zero times, and run 6's
-`.prc-dispatch` text moves each step. Then one more step to 30 s: each of runs 1 to 5 is drawn at least once.
-Measured on main: 6 row draws per 1 s tick (180 per 30 s); the expected figures at the tip are 1 per 1 s tick and 6 at the 30 s tick.
+Each case fakes `setInterval`, `clearInterval` and `Date`, and passes a suite reader that never settles
+(`vi.fn(() => new Promise<never>(() => {}))`, as the existing count case does), so no suite answer draws a row mid-count.
 
-- [ ] **Step 2: Run it and see it fail**
+- `'with a dispatch pending, a 1 s tick draws the pending row only, and the 30 s tick draws every live row'`: six live runs, run 6
+  `state: 'planned'` with `dispatchStartedAt: NOW - 10_000`. Clear the `runRowFacts` mock, step 1 s at a time for 29 s: each step
+  draws run 6 at least once and runs 1 to 5 zero times, and run 6's `.prc-dispatch` text moves each step. Then one more step to 30 s:
+  each of runs 1 to 5 is drawn at least once. Measured on main: 6 row draws per 1 s tick (180 per 30 s); expected at the tip: 1 per
+  1 s tick and 6 at the 30 s tick.
+- `'a run whose dispatch lands draws its new state at once and leaves the 1 s clock'`: the same six runs; rerender with run 6 at
+  `state: 'working'`, advancing no timer. Assert run 6's `[data-col="state"]` reads `working` and the row has no `.prc-dispatch`
+  note; then clear the mock and step 1 s five times: no row is drawn.
+- `'with no dispatch pending the panel keeps no 1 s clock'`: six live runs, none pending; spy on `setInterval` before render.
+  Assert no `setInterval` call has a delay of `1_000`.
 
-Run: `ccrc test -- ./node_modules/.bin/vitest run --maxWorkers=2 test/runs-claims-tab.test.tsx -t "a 1 s tick draws the pending row only"`
-Expected: FAIL, run 1 drawn again by a 1 s tick.
+- [ ] **Step 2: Run them and see them fail**
+
+Run: `ccrc test -- ./node_modules/.bin/vitest run --maxWorkers=2 test/runs-claims-tab.test.tsx -t "1 s"`
+Expected: the first case FAILS, run 1 drawn again by a 1 s tick. The other two PASS on main. The third guards the change (mutant
+M2b). The second is Review Focus 4's pin, which the plan review asked for: no mutant of this wave's guard turns it red (a landed row
+is drawn again whichever clock it moves to), and the note says so.
 
 - [ ] **Step 3: Implement**
 
 In `RunsPanel`: `const slowNow = useNow(30_000); const fastNow = useNow(1_000, anyDispatchPending(open));` and the `row` factory
 hands `nowMs={e.row.live && isDispatchPending(e.row.run) ? fastNow : slowNow}`. Nothing else reads the panel's clock (measured:
-only `Row` and `Notes` read it). Update the `Row` memo's doc comment to name the two clocks.
+only `Row` and `Notes` read it). Update the `Row` memo's doc comment to name the two clocks, and that a stalled dispatch is still
+pending by `runWords.ts`' definition.
 
-- [ ] **Step 4: Run it and see it pass**
+- [ ] **Step 4: Run them and see them pass**
 
 Same command, then the whole file. Expected: PASS.
 
-- [ ] **Step 5: Mutant M2**
+- [ ] **Step 5: Mutants**
 
-Hand `fastNow` to every row, and the case goes red (run 1 drawn by a 1 s tick). Record it in the note.
+- M2a: hand `fastNow` to every row: the first case goes red (run 1 drawn by a 1 s tick).
+- M2b: drop `active` from the 1 s `useNow`: the third case goes red.
+
+Record each in the note.
 
 - [ ] **Step 6: Commit**
 
@@ -170,25 +216,32 @@ git commit -m "perf(programme): only a pending dispatch's row redraws every seco
 
 - [ ] **Step 1: Write the failing tests**
 
-- `'leaving aborts every read still in flight and starts none'`: six wanted runs, a reader that records each signal and never
-  settles; unmount. Assert 4 signals were handed out, all 4 are `aborted`, and no fifth read started. (Main: the reader gets no
-  signal.)
+- `'leaving aborts every read still in flight and starts none'`: six wanted runs, a reader that records each signal, never settles
+  on its own, and rejects with an `AbortError` when its signal aborts (or at once, if it arrives aborted); unmount and flush. Assert
+  4 signals were handed out, all 4 are `aborted`, and the reader was called exactly 4 times. (Main: the reader gets no signal.)
+- `'the production reader hands api.runSignals the signal, and leaving aborts it'`: render with no reader, `api.runSignals` mocked to
+  a never-settling promise; assert each of its 4 calls has a second argument `{ signal }` with an `AbortSignal`, then unmount and
+  assert each is `aborted`.
 - `'under StrictMode every run is read again after the first mount\'s reads are aborted, and none shows failed'`: render the hook's
-  host inside `<StrictMode>` with a reader that rejects with an `AbortError` when its signal aborts and otherwise answers green.
-  Assert every wanted run settles to the green suite read, never `failed`.
+  host inside `<StrictMode>` with a reader that rejects with an `AbortError` when its signal aborts and otherwise answers green, and
+  counts reads live at once (started, not settled, signal not aborted). Assert runs 1 to 4 are read twice (the first read aborted),
+  runs 5 and 6 once, never more than 4 live reads at once, and every wanted run settles to the green suite read, never `failed`.
 
 - [ ] **Step 2: Run them and see them fail**
 
 Run: `ccrc test -- ./node_modules/.bin/vitest run --maxWorkers=2 test/run-suites.test.tsx`
-Expected: the first case FAILS (no signal). The second may pass on main, since main never aborts. It is the guard against
-the abort's own regression, and its mutant is in Step 5.
+Expected: the first two cases FAIL (no signal). The StrictMode case may pass on main, since main never aborts; it guards the abort's
+own regressions (mutants M3b and M3e).
 
 - [ ] **Step 3: Implement**
 
-One `AbortController` per mount: created in the mount effect (so StrictMode's second mount gets a fresh one), aborted in its
-cleanup, and its signal handed to every read. A read whose signal was aborted is dropped: it leaves `flying`, nothing is held for
-it, and if the hook is mounted the pump runs again, so the run is read anew. Update the file's head comment ("ONE READ PER DRAWN
-WORK RUN…") with one sentence on the abort.
+One `AbortController` per mount, held in a ref: created in the mount effect (so StrictMode's second mount gets a fresh one) and
+aborted in its cleanup. The mount effect stays declared before the pump effect, so a remount has its new controller before the pump
+runs. Each read takes the current controller's signal through the ref when it starts and keeps that signal. A read whose own
+captured signal was aborted is dropped: it leaves `flying`, nothing is held for it, and only if the hook is mounted the pump runs
+again, so the run is read anew under the current controller (judging by the read's own signal, not the ref's, is what stops an
+aborted signal plus drop-and-pump from looping). Update the file's head comment ("ONE READ PER DRAWN WORK RUN…") with one sentence on
+the abort.
 
 - [ ] **Step 4: Run them and see them pass**
 
@@ -196,8 +249,14 @@ Same command. Expected: PASS. Then `test/runs-claims-tab.test.tsx` whole (its re
 
 - [ ] **Step 5: Mutants**
 
-M3a: drop the abort in the cleanup, and the first case goes red. M3b: hold an aborted read as `failed` instead of dropping it, and
-the StrictMode case goes red. Record both.
+- M3a: drop the abort in the cleanup: the first case goes red.
+- M3b: hold an aborted read as `failed` instead of dropping it: the StrictMode case goes red.
+- M3c: the default reader `(id) => api.runSignals(id)`, dropping the signal: the production-reader case goes red.
+- M3d: pump again after a dropped read without checking `mounted`: the first case goes red (a fifth read starts; a runaway loop under
+  the runner's timeout also counts as a kill).
+- M3e: clear `flying` in the mount effect (a remount forgets the reads in flight): the StrictMode case goes red on its counts.
+
+Record each.
 
 - [ ] **Step 6: Commit**
 
@@ -209,7 +268,7 @@ git commit -m "fix(programme): leaving the Runs & claims tab aborts its suite re
 ### Task 4: The refusal table's terminal arm is drawn from the shared claim states (item 4, proof gap)
 
 **Files:**
-- Modify: `pwa/src/ledgers/runsClaimsWords.ts` (`TERMINAL_STATES`, `BREAK_REFUSAL_TEXT`'s type)
+- Modify: `pwa/src/ledgers/runsClaimsWords.ts` (`DOOR_WORDS`, `TERMINAL_STATES`, `BREAK_REFUSAL_TEXT`'s type)
 - Test: `pwa/test/runs-claims-words.test.ts`
 
 **Interfaces:**
@@ -228,11 +287,13 @@ Expected: PASS on main (a proof gap, not a defect); the kill is Step 5.
 
 - [ ] **Step 3: Implement**
 
-`TERMINAL_STATES` is derived: `CLAIM_STATES.filter((s): s is Exclude<ClaimState, 'live'> => s !== 'live')`.
-`BREAK_REFUSAL_TEXT` keeps its ten rows and its order, and is checked with `satisfies Record<Exclude<ClaimState, 'live'> | 'ended'
-| DoorWord | 'unsent', string>`, where `DoorWord` is the union of the five door words, so a state added to the shared list is
-a compile error until it has a sentence. The door words stay a hand-kept list, with one comment line saying why: no shared list of
-the break door's words exists, and making one is a server change outside this wave.
+- `DOOR_WORDS` becomes `['unknown-claim', 'bad-request', 'not-configured', 'unauthenticated', 'foreign-origin'] as const`, declared
+  above the table, and `type DoorWord = (typeof DOOR_WORDS)[number]`: one copy of the door words, with one comment line saying why
+  they stay hand-kept (no shared list of the break door's words exists, and making one is a server change outside this wave).
+- `TERMINAL_STATES` is derived: `CLAIM_STATES.filter((s): s is Exclude<ClaimState, 'live'> => s !== 'live')`.
+- `BREAK_REFUSAL_TEXT` keeps its ten rows and its order, and is checked with
+  `satisfies Record<Exclude<ClaimState, 'live'> | 'ended' | DoorWord | 'unsent', string>`, so a state added to the shared list is a
+  compile error until it has a sentence, and an extra key is one too.
 
 - [ ] **Step 4: Run the file and the typecheck**
 
@@ -241,8 +302,10 @@ the break door's words exists, and making one is a server change outside this wa
 
 - [ ] **Step 5: Mutant M4**
 
-In memory, add `'expired'` to `CLAIM_STATES` in `shared/api.ts`: the new case goes red, and the old hand-kept key list case stays
-green (record both outcomes). Restore at once.
+In memory, add `'expired'` to `CLAIM_STATES` in `shared/api.ts`: the new case goes red, the old hand-kept key list case stays green,
+and `tsc --noEmit -p .` fails on `BREAK_REFUSAL_TEXT`'s `satisfies` (the item's own guard). Record all three outcomes and the compile
+error's text. Restore at once. The note names `claimWord`'s hand-kept switch (`claimsTable.ts`, which fails safe to "ended") as a
+follow-up.
 
 - [ ] **Step 6: Commit**
 
@@ -256,25 +319,41 @@ git commit -m "test(programme): the Break refusal table's terminal arm follows t
 **Files:**
 - Modify: `pwa/browser/programme-runs-tab.browser.test.ts` (the fit case, `'fits every row and panel, wraps a long path, …'`)
 
-- [ ] **Step 1: Change the measurement and add the assertion**
+Measured on main (all 12 width, skin and theme combinations, line height 16px everywhere): 4 lines at 390 px, 2 at 768 and 2 at
+1280, the same for both skins and both themes. The path is a block with `break-all` (`MONO_PATH`) laid out as a flex item, so
+`getClientRects()` answers one rect at every width: lines are counted by height over line height.
 
-Measure lines as `path.getClientRects().length` (one rect per line box of the inline path; no line-height parsing, whose
-`'normal'` would be `NaN`), and the path's one-line width, from an off-screen clone with `white-space: nowrap`, against the claim
-row's content width. Assert `expect(m.path.lines, 'the long path wraps onto more than one line').toBeGreaterThanOrEqual(2)`
-wherever the one-line width exceeds the row, and assert that the fixture is that wide at 390 and 768 px (so the check cannot go
-quiet). Keep the `inside` assertion.
+- [ ] **Step 1: Change the measurement and add the assertions**
+
+In the page's `evaluate`:
+- `lineHeight = parseFloat(getComputedStyle(path).lineHeight)` and `lines = Math.round(path.getBoundingClientRect().height /
+  lineHeight)`; drop the `|| '16'` fallback, which guards only an empty string (`'normal'` would give `NaN`).
+- `room` = the width of the box the path is laid out in (`path.getBoundingClientRect().width`).
+- `oneLine` = the width of a clone of the path appended beside it with inline `position:absolute; visibility:hidden;
+  white-space:nowrap; width:max-content; max-width:none; display:block; overflow:visible`, then removed.
+
+Assert, in this order:
+1. `expect(Number.isFinite(m.path.lineHeight), 'the path has a numeric line height').toBe(true)`.
+2. At 390 and 768 px: `expect(m.path.oneLine, 'the fixture path is wider than its row').toBeGreaterThan(m.path.room + 1)`, so a
+   shrinking fixture fails as too short, never as a false "does not wrap".
+3. Wherever `m.path.oneLine > m.path.room + 1`: `expect(m.path.lines, 'the long path wraps onto more than one line')
+   .toBeGreaterThanOrEqual(2)`.
+4. The existing `inside` assertion, kept.
 
 - [ ] **Step 2: Run the case**
 
 Run (short `TMPDIR`, see Global Constraints):
 `TMPDIR=~/.cc-tmp/r259 ccrc test -- ./node_modules/.bin/vitest run --config vitest.browser.config.ts --maxWorkers=2 programme-runs-tab -t "fits every row"`
-Expected: PASS at all 12 width, skin and theme combinations. Record lines per width in the note.
+If the global setup's build passes its bound under load (measured: 3m29s against 170 s), build the dist once into the session temp
+root and run with a throwaway config in that temp root (its `root` set to the package, its imports absolute, its global setup
+providing the prebuilt dist); it never enters the work tree.
+Expected: PASS at all 12 combinations. Record `lines`, `oneLine` and `room` for every combination in the note.
 
 - [ ] **Step 3: Mutant M5**
 
-In a scratch copy of the case, inject `.prc-claims .prc-path { display: inline-block; max-width: 100%; white-space: nowrap;
-overflow: hidden; text-overflow: ellipsis }` with `page.addStyleTag` before measuring: the new assertion goes red and `inside` stays
-green. Record it. The scratch copy is deleted by its literal path.
+In a scratch copy of the case in the session temp root, inject `.prc-claims .prc-path { display: inline-block; max-width: 100%;
+white-space: nowrap; overflow: hidden; text-overflow: ellipsis }` with `page.addStyleTag` before measuring: the wrap assertion goes
+red and `inside` stays green. Record it. The scratch copy is deleted by its literal path.
 
 - [ ] **Step 4: Commit**
 
@@ -292,9 +371,14 @@ git commit -m "test(programme): the Runs & claims fit case asserts the long path
 
 For each item: what was measured on main (the figures from the measured report), what changed, the case that pins it (red on main
 or killing its mutant), each mutant's outcome, and the figures at the tip (row draws per tick before and after; reads aborted at
-unmount before and after; lines per width). Name the follow-up for the coordinator: the break door could sweep, or refuse
-`claim-terminal` with `lapsed`, for a claim past its lease, the only way to close the two-clock window. List any departure as
-`D-TBD-<short-slug>`. No absolute paths, hosts or private names.
+unmount before and after; lines, one-line width and room for all 12 browser combinations). Name:
+- the residual: the window between the browser's clock and the server's, which only the break door can close (the door could sweep,
+  or refuse `claim-terminal` with `lapsed`, for a claim past its lease), the server change to make if the operator asks;
+- main's definition kept: a stalled dispatch is still pending, so its row keeps the 1 s clock;
+- the accepted step-back of a minute-ladder word when a row leaves the 1 s clock;
+- why the door words stay hand-kept, and `claimWord`'s hand-kept switch as a follow-up.
+
+List any departure as `D-TBD-<short-slug>`. No absolute paths, hosts or private names.
 
 - [ ] **Step 2: Run the guards that read docs**
 
