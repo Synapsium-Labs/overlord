@@ -1836,7 +1836,9 @@ function stallRestartedInner(input: StallSessionInput, now: number): StallVerdic
  *  AND rung 2 together, both from this one marker read: the worker takes a turn on its notice within a mail sweep,
  *  which ends the candidate, so a rung 2 left to the next stall sweep would almost never be judged and the heads-up
  *  text (it names what the worker was told was lost) would no longer be readable. Once rung 1 is recorded, rung 2
- *  alone is judged, for as long as the marker still reads as the candidate. */
+ *  alone is judged, for as long as the marker still reads as the candidate. The lane applies them in this order and stops
+ *  at a refused write: rung 2 says the worker was sent its own notice, so a refused rung 1 (`recipient-changed`, `run-gone`)
+ *  ends the pair for that pass, and the next pass judges the run afresh. */
 function stallRestartedRungs(input: StallSessionInput, now: number): StallVerdict[] {
   if (!stallRunBound(input)) return stallRestartedRunLess(input, now);
   const held = stallSessionHold(input, now);

@@ -249,7 +249,7 @@ describe('the stall watch: a recipient that changed between the lane\'s read and
     };
     const restartedTo = (coord: CoordStore, id: string) => mailTo(coord, id).filter((m) => m.subject.startsWith(STALL_RESTARTED_PREFIX));
 
-    it('rung 1 to a worker that was rebound after the read: nothing sent to it; the heads-up to the coordinator still goes', async () => {
+    it('rung 1 to a worker that was rebound after the read: nothing sent to it, and the heads-up to the coordinator is not sent in that pass; the next pass judges the run afresh', async () => {
       const { home, coord, w, hook } = await rig({ rewrite: rebindTo(OTHER_WORKER) });
       seedRegistry(home, COORD, COORD_UUID);
       const runId = seedRun(coord);
@@ -259,7 +259,13 @@ describe('the stall watch: a recipient that changed between the lane\'s read and
       expect(hook.fired()).toBe(true);
       expect(restartedTo(coord, WORKER)).toEqual([]);
       expect(restartedTo(coord, OTHER_WORKER)).toEqual([]);
-      expect(stallRows(coord, runId).map((r) => r.detail)).toEqual([stallDetail('live', 'restarted', 2, RESTART_AT)]);
+      expect(restartedTo(coord, COORD)).toEqual([]);
+      expect(stallRows(coord, runId)).toEqual([]);
+
+      at(RESTART_AT + 2 * 60_000 + STALL_SWEEP_MS);
+      await w.sweepStalls([fleetRow(WORKER)], W2, tickOf());
+      expect(restartedTo(coord, COORD).filter((m) => m.subject.includes(WORKER))).toEqual([]);
+      expect(restartedTo(coord, WORKER)).toEqual([]);
     });
 
     it('rung 2 to a coordinator replaced after the read: not sent within the pass and nothing latched; while the marker still reads as the candidate the next pass sends once to the new coordinator', async () => {
