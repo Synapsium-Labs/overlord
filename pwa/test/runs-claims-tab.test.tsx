@@ -811,6 +811,87 @@ describe('the tab', () => {
     await act(async () => { r.rerender(<RunsClaimsTab {...props} epoch={1} />); });
     await waitFor(() => expect(claims).toHaveBeenCalledTimes(2));
   });
+
+  // A claim past its lease (item 3). The clock is faked from before the render, and promises are flushed by advancing it. The
+  // claims read is re-read by its 30 s poll inside these cases, so a read count is asserted as a difference, never as a total.
+  describe('a lease that ends', () => {
+    const faked = async (body: () => Promise<void>): Promise<void> => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] });
+      vi.setSystemTime(NOW);
+      try { await body(); } finally { cleanup(); vi.useRealTimers(); }
+    };
+    const advance = (ms: number): Promise<void> => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+    const row = (id: number): HTMLElement | null => document.querySelector<HTMLElement>(`li[data-claim="${id}"]`);
+
+    it('a Break pressed after the claim\'s lease has passed calls no door, says it had lapsed and reads the list again', async () => {
+      await faked(async () => {
+        const claims = vi.fn(async () => answer([claim({ id: 87, expiresAt: NOW + 5_000 })]));
+        const breakClaim = vi.fn(async () => ({ ok: true, state: 'broken' }));
+        breakTab(claims, breakClaim);
+        await advance(0);
+        fireEvent.click(screen.getByRole('button', { name: 'Break claim 87' }));
+        const sheet = screen.getByRole('dialog');
+        await advance(40_000);
+        const before = claims.mock.calls.length;
+        fireEvent.click(within(sheet).getByRole('button', { name: 'Break' }));
+        await advance(0);
+        expect(breakClaim).toHaveBeenCalledTimes(0);
+        expect(within(sheet).getByRole('alert').textContent).toBe(BREAK_REFUSAL_TEXT.lapsed);
+        expect(claims.mock.calls.length - before).toBe(1);
+      });
+    });
+
+    it('a Break pressed after the sheet\'s snapshot lapsed but a newer read renewed the lease calls the door', async () => {
+      await faked(async () => {
+        let reads = 0;
+        const claims = vi.fn(async () => answer([claim({ id: 87, expiresAt: reads++ === 0 ? NOW + 5_000 : NOW + 45 * MIN })]));
+        const breakClaim = vi.fn(async () => ({ ok: true, state: 'broken' }));
+        breakTab(claims, breakClaim);
+        await advance(0);
+        fireEvent.click(screen.getByRole('button', { name: 'Break claim 87' }));
+        const sheet = screen.getByRole('dialog');
+        await advance(40_000);
+        expect(reads).toBeGreaterThan(1);
+        fireEvent.click(within(sheet).getByRole('button', { name: 'Break' }));
+        await advance(0);
+        expect(breakClaim).toHaveBeenCalledTimes(1);
+        expect(breakClaim).toHaveBeenCalledWith(87);
+        expect(screen.queryByRole('alert')).toBeNull();
+      });
+    });
+
+    it('a claim turns lapsed when its lease ends, not at the next clock tick', async () => {
+      await faked(async () => {
+        breakTab(vi.fn(async () => answer([claim({ id: 87, expiresAt: NOW + 5_000 })])), vi.fn());
+        await advance(0);
+        expect(row(87)!.dataset.word).toBe('active');
+        await advance(6_000);
+        expect(row(87)!.dataset.word).toBe('lapsed');
+        expect(row(87)!.querySelector('.prc-expiry')!.textContent).toBe('Lease: lapsed');
+        expect(screen.queryByRole('button', { name: 'Break claim 87' })).toBeNull();
+        // The timer is held by the effect and cleared with it: a lease still pending at unmount leaves none behind.
+        cleanup();
+        breakTab(vi.fn(async () => answer([claim({ id: 87, expiresAt: NOW + 5 * MIN })])), vi.fn());
+        await advance(2_000);
+        expect(row(87)!.dataset.word).toBe('active');
+        cleanup();
+        expect(vi.getTimerCount()).toBe(0);
+      });
+    });
+
+    it('two claims whose leases end inside one clock window both turn lapsed when each ends', async () => {
+      await faked(async () => {
+        breakTab(vi.fn(async () => answer([claim({ id: 87, expiresAt: NOW + 5_000 }), claim({ id: 88, expiresAt: NOW + 10_000 })])), vi.fn());
+        await advance(0);
+        // One second at a time: React holds a state change made inside one `act` until the act ends, so a single 11 s advance would
+        // run the second timer before the first end's redraw had armed it, which a real clock never does.
+        for (let s = 0; s < 11; s++) await advance(1_000);
+        expect(row(87)!.dataset.word).toBe('lapsed');
+        expect(row(88)!.dataset.word).toBe('lapsed');
+        expect(screen.queryByRole('button', { name: /^Break claim/ })).toBeNull();
+      });
+    });
+  });
 });
 
 describe('the tab\'s stylesheet', () => {

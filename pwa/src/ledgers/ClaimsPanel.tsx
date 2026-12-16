@@ -34,11 +34,11 @@ import { api } from '../lib/api';
 import { GHOST_ANCHOR } from '../lib/ghostAnchor';
 import { inAppClick } from '../fleet/settingsText';
 import { runPath, sessionPath } from '../lib/routes';
-import type { ProgrammeClaim } from './claimsTable';
+import { breakable, type ProgrammeClaim } from './claimsTable';
 import { SheetActions } from './ProgrammeHeader';
 import { FailedLine } from './RunsPanel';
 import {
-  BREAK_WORD, CLAIMS_FAILED, CLAIMS_HEADING, CLAIM_COLUMNS, NO_CLAIMS, breakLabel, breakMaybeLandedWords, breakQuestion,
+  BREAK_REFUSAL_TEXT, BREAK_WORD, CLAIMS_FAILED, CLAIMS_HEADING, CLAIM_COLUMNS, NO_CLAIMS, breakLabel, breakMaybeLandedWords, breakQuestion,
   breakRefusalOf, breakRefusedWords, breakSentence, claimBrokenWords, openRunLabel, saidTogether,
 } from './runsClaimsWords';
 import { toneOf } from './stateTone';
@@ -85,6 +85,9 @@ export function ClaimsPanel({ claims, sessionIds, onReload, call = breakClaim }:
   call?: BreakClaim;
 }): ReactNode {
   const [target, setTarget] = useState<ClaimSummary | null>(null);
+  /** The latest rows the panel was handed, as a press reads them (the sheet holds the claim as it was when it opened). */
+  const rows = useRef(claims);
+  rows.current = claims;
   /** The claim the sheet is open on, as an answer that arrives later reads it (the committed `target` is not visible to it). */
   const openOn = useRef<number | null>(null);
   // The panel's polite status: one region that never moves; each thing it says is a fresh node keyed by its own number, so a
@@ -147,6 +150,16 @@ export function ClaimsPanel({ claims, sessionIds, onReload, call = breakClaim }:
   };
   const submit = async (c: ClaimSummary): Promise<void> => {
     if (inFlight.current !== null) return;
+    // The console's clock decides, on the freshest row the panel holds for this claim (a newer read may have renewed the lease the
+    // sheet's snapshot carries), and a lapsed claim reaches no door. The window between this clock and the box's closes only at the
+    // door, which refuses a claim that has already ended (a residual named in the task note).
+    const latest = rows.current;
+    const fresh = (typeof latest === 'string' ? undefined : latest.find((r) => r.claim.id === c.id)?.claim) ?? c;
+    if (!breakable(fresh, Date.now())) {
+      setRefusal(BREAK_REFUSAL_TEXT.lapsed);
+      onReload();
+      return;
+    }
     inFlight.current = c.id;
     setBreaking(c.id);
     setRefusal(null);

@@ -2,7 +2,7 @@
 // programme, their order, the word each is drawn with, its lease words, and whether Break is offered.
 import { describe, expect, it } from 'vitest';
 import type { ClaimSummary, ClaimsListAnswer } from '../../shared/api';
-import { breakable, claimLease, claimWord, programmeClaimsOf, readClaimsAnswers } from '../src/ledgers/claimsTable';
+import { breakable, claimLease, claimWord, nextLeaseEnd, programmeClaimsOf, readClaimsAnswers } from '../src/ledgers/claimsTable';
 
 const NOW = 1_800_000_000_000;
 const MIN = 60_000;
@@ -36,6 +36,17 @@ describe('breakable', () => {
     expect(breakable(claim({ id: 1 }), NOW)).toBe(true);
     expect(breakable(claim({ id: 1, expiresAt: NOW - 1 }), NOW)).toBe(false);
     for (const state of ['lapsed', 'released', 'broken'] as const) expect(breakable(claim({ id: 1, state }), NOW), state).toBe(false);
+  });
+});
+
+describe('nextLeaseEnd', () => {
+  it('answers the earliest end among the active rows, and null when no row is active', () => {
+    const rows = programmeClaimsOf([answer([
+      claim({ id: 1, expiresAt: NOW + 5_000 }), claim({ id: 2, expiresAt: NOW + 2_000 }), claim({ id: 3, expiresAt: NOW - 1_000 }),
+    ])], new Set([412]), NOW);
+    expect(nextLeaseEnd(rows)).toBe(NOW + 2_000);
+    expect(nextLeaseEnd(rows.filter((r) => r.word !== 'active'))).toBeNull();
+    expect(nextLeaseEnd([])).toBeNull();
   });
 });
 

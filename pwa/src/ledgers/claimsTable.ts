@@ -61,6 +61,14 @@ export interface ProgrammeClaim {
   readonly breakable: boolean;
 }
 
+/** When the soonest lease among the active rows ends, or null when no row is active. The caller hands it rows drawn with the clock
+ *  they are drawn with, so every active row's `expiresAt` is after that clock and the answer is always a future end. */
+export function nextLeaseEnd(rows: readonly ProgrammeClaim[]): number | null {
+  let end: number | null = null;
+  for (const r of rows) if (r.word === 'active' && (end === null || r.claim.expiresAt < end)) end = r.claim.expiresAt;
+  return end;
+}
+
 /** The programme's claims from the per-project answers: the rows whose run is one of `runIds`, each once, active first, then
  *  the rest, each part newest first (by claim number, the order claims are taken). */
 export function programmeClaimsOf(
