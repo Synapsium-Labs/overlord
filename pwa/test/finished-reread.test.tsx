@@ -1056,6 +1056,29 @@ describe('review 5978 F8: a carry through a failed reread', () => {
   });
 });
 
+describe('review 5978 F1: the carry goes into a second reread', () => {
+  it('C1: a Refresh whose first page succeeds with the same ids and cursor keeps the 21 carried runs and every drawn row', async () => {
+    const s = await start(LIVE_LEAVES, OLD.slice(0, 50), cursorAt(OLD[49]!));
+    fireEvent.click(more());
+    fireEvent.click(more());
+    expect(s.find.pending()).toBe(1);
+    await answerOk(s.find.take(), OLD.slice(50), null);
+    expect(drawnIds()).toEqual(OLD.slice(0, 60));
+    await s.reread();
+    const page1 = [300, ...OLD.slice(0, 49)];
+    await answerOk(s.find.take(), page1, cursorAt(OLD[48]!));
+    expect(carriedOf(latest!), 'the 21 oldest runs are carried').toBe(21);
+    expect(s.find.pending(), 'the auto-load\'s page is left pending').toBe(1);
+    const present = watchPresent([300, ...OLD.slice(0, 59)]);
+    await act(async () => { latest!.reload(); });
+    await answerOk(firstPageOf(s.find.takeAll()), page1, cursorAt(OLD[48]!));
+    expect(carriedOf(latest!), 'after the second reread\'s first page').toBe(21);
+    expect(exposedIds(latest!).slice(-21), 'the carried runs end the exposed runs').toEqual(OLD.slice(49));
+    expect(drawnIds()).toEqual([300, ...OLD.slice(0, 59)]);
+    expect(present.missing(), 'no row that was drawn left the page at any step').toEqual([]);
+  });
+});
+
 describe('review 5978 F8: nothing to keep', () => {
   it('Z1: a read of no runs that fails on a Refresh is the failed line, as before', async () => {
     const find = fakeFind();
