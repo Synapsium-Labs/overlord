@@ -661,7 +661,58 @@ describe('the Runs panel', () => {
       }
     });
 
-    // Review Focus 4's pin. No mutant of this wave's guard turns it red: a landed row is drawn again whichever clock it moves to.
+    // Review 6197 F3: a row entering pending in the frame it turns pending is handed a clock no older than that frame's slow one.
+    it('a dispatch that turns pending after minutes of the 30 s clock is never drawn with the clock frozen at mount', () => {
+      vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'Date'] });
+      vi.setSystemTime(NOW);
+      try {
+        const facts = vi.mocked(runRowFacts);
+        const props = panel({ open: [live(1), live(2), live(3), live(4), live(5), live(6)], readSignals: never() });
+        const view = render(<RunsPanel {...props} />);
+        step(10 * MIN);
+        const turned = NOW + 10 * MIN;
+        facts.mockClear();
+        view.rerender(<RunsPanel {...props} open={sixRuns()} />);
+        step(3_000);
+        const nows = facts.mock.calls.filter((c) => c[0].run.id === 6).map((c) => c[1].now);
+        expect(nows.length, 'run 6 drawn after it turned pending').toBeGreaterThanOrEqual(1);
+        for (const n of nows) expect(n, 'a clock older than the frame run 6 turned pending in').toBeGreaterThanOrEqual(turned - 30_000);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    // Review 6197 F4: the idle half. The first half of the landing case below (the row draws `working` at once) guards the draw;
+    // this case guards the clock: after a dispatch has been pending and then lands, no 1 s interval stands.
+    it('after a pending dispatch lands, no 1 s interval stands', () => {
+      vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'Date'] });
+      vi.setSystemTime(NOW);
+      const fakeSet = globalThis.setInterval;
+      const fakeClear = globalThis.clearInterval;
+      const standing = new Map<unknown, unknown>();
+      globalThis.setInterval = ((...args: Parameters<typeof setInterval>) => {
+        const id = fakeSet(...args);
+        standing.set(id, args[1]);
+        return id;
+      }) as typeof setInterval;
+      globalThis.clearInterval = ((id: Parameters<typeof clearInterval>[0]) => { standing.delete(id); return fakeClear(id); }) as typeof clearInterval;
+      try {
+        const props = panel({ open: sixRuns(), readSignals: never() });
+        const view = render(<RunsPanel {...props} />);
+        expect([...standing.values()], 'a 1 s interval stands while the dispatch is pending').toContain(1_000);
+        view.rerender(<RunsPanel {...props} open={sixRuns('working')} />);
+        expect([...standing.values()], 'a 1 s interval standing after the dispatch landed').not.toContain(1_000);
+      } finally {
+        cleanup();
+        globalThis.setInterval = fakeSet;
+        globalThis.clearInterval = fakeClear;
+        vi.useRealTimers();
+      }
+    });
+
+    // Review Focus 4's pin. Its first half (the landed row draws `working` at once, whichever clock it reads) is what it guards; no
+    // mutant of this wave's guard turns that half red. A 1 s clock left standing after the landing is the case above's half, and
+    // this case's last assertion only sees it when that clock draws a row.
     it('a run whose dispatch lands draws its new state at once and leaves the 1 s clock', () => {
       vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'Date'] });
       vi.setSystemTime(NOW);
@@ -915,6 +966,28 @@ describe('the tab', () => {
         expect(claims.mock.calls.length - before).toBe(1);
       });
     });
+
+    // Review 6197 F2: the sentence follows the freshest row's state, not "lapsed" for every refusal.
+    it.each([['released', 'released'], ['broken', 'broken']] as const)(
+      'a Break pressed after a newer read made the claim %s calls no door, says it was %s and reads the list again', async (state, key) => {
+        await faked(async () => {
+          let reads = 0;
+          const claims = vi.fn(async () => answer([claim(reads++ === 0 ? { id: 87 } : { id: 87, state, endedAt: NOW })]));
+          const breakClaim = vi.fn(async () => ({ ok: true, state: 'broken' }));
+          breakTab(claims, breakClaim);
+          await advance(0);
+          fireEvent.click(screen.getByRole('button', { name: 'Break claim 87' }));
+          const sheet = screen.getByRole('dialog');
+          await advance(40_000);
+          expect(reads).toBeGreaterThan(1);
+          const before = claims.mock.calls.length;
+          fireEvent.click(within(sheet).getByRole('button', { name: 'Break' }));
+          await advance(0);
+          expect(breakClaim).toHaveBeenCalledTimes(0);
+          expect(within(sheet).getByRole('alert').textContent).toBe(BREAK_REFUSAL_TEXT[key]);
+          expect(claims.mock.calls.length - before).toBe(1);
+        });
+      });
 
     it('a Break pressed after the sheet\'s snapshot lapsed but a newer read renewed the lease calls the door', async () => {
       await faked(async () => {
