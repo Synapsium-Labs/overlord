@@ -23,6 +23,7 @@ import type { SessionRecord } from '../src/registry.js';
 import type { GenRow } from '../src/continuity/continuityStore.js';
 import type { Candidates } from '../src/accountLoad.js';
 import { heldOutOfList } from '../../shared/renewal-readings.js';
+import { ITEM_SUBJECT_COOLDOWN_MS } from '../../shared/ledgers.js';
 import { READINESS_DEAF_MS, READINESS_RESTART_BOUND_MS } from '../../shared/overlord-readiness.js';
 import { mkTmp, removeTmpFixtures } from './tmpHelpers.js';
 import { laneRowOf } from './overlordStartPassRig.js';
@@ -375,20 +376,27 @@ describe('the stranded and count items, end to end', () => {
     ]);
   });
 
-  it('dismiss then recur: the operator dismisses, the cause stands, the next pass closes the record and raises a new item', async () => {
+  it('dismiss then recur: the operator dismisses, the cause stands, the next pass closes the record and raises nothing inside the cool-down (D-9770)', async () => {
     const h = harness();
     await h.warm();
     h.s.candidates = { kind: 'candidates', list: [] };
     await h.pass(UP());
     const [first] = items(h.db);
-    const moved = moveItemInTx(h.db, first!.id, 'dismiss', 'operator', {}, W0, { programmeHasOpenRun: false });
+    const moved = moveItemInTx(h.db, first!.id, 'dismiss', 'operator', {}, h.s.wall, { programmeHasOpenRun: false });
     expect(moved.ok).toBe(true);
+    await h.pass(UP());
+    await h.pass(UP());
+    expect(items(h.db).map((i) => i.state)).toEqual(['dismissed']);
+    expect(records(h.db)).toMatchObject([{ itemId: first!.id, closedBy: 'operator' }]);
+    expect(h.db.prepare("SELECT COUNT(*) AS n FROM operator_item_events WHERE itemId = ? AND act = 'settle'").get(first!.id)).toEqual({ n: 0 });
+    expect(h.logs.filter((l) => l.includes('could not raise'))).toEqual([]);
+    // once the cool-down has passed, the cause still standing raises one new item, and the next pass keeps it
+    h.advance(ITEM_SUBJECT_COOLDOWN_MS);
+    await h.pass(UP());
     await h.pass(UP());
     const all = items(h.db);
     expect(all.map((i) => i.state)).toEqual(['dismissed', 'open']);
-    expect(all[1]!.id).not.toBe(first!.id);
     expect(records(h.db)).toMatchObject([{ itemId: first!.id, closedBy: 'operator' }, { itemId: all[1]!.id, closedBy: null, settledAt: null }]);
-    expect(h.db.prepare("SELECT COUNT(*) AS n FROM operator_item_events WHERE itemId = ? AND act = 'settle'").get(first!.id)).toEqual({ n: 0 });
   });
 
   it('a dismissed item whose cause then clears is closed by the operator and never settled', async () => {
@@ -812,6 +820,41 @@ describe('the holds (renewal readings PR H): read once a pass, into the candidat
     (h.port as { holds: ReadinessLanePort['holds'] }).holds = () => { throw new Error('holds boom'); };
     const r = await h.pass(UP());
     expect([r?.word, r?.why]).toEqual(['unmeasured', 'stranded: holds unread']);
+  });
+
+  // D-9770: the held account is the item's subject, so a hold re-raised on a later pass, or held again after it cleared, raises
+  // no second item inside the cool-down; the lane settles the item itself when the hold clears.
+  it('a held account raises one item; the lane settles it when the hold clears; held again inside the cool-down raises none, after it one', async () => {
+    const h = harness();
+    await h.warm();
+    h.s.holds = { kind: 'read', lanes: ['lane-a'] };
+    await h.pass(UP());
+    await h.pass(UP());
+    const held = () => items(h.db).filter((i) => i.neededBy === 'later');
+    expect(held().map((i) => i.state)).toEqual(['open']);
+    h.s.holds = { kind: 'read', lanes: [] };
+    await h.pass(UP());
+    expect(held().map((i) => i.state)).toEqual(['done']);
+    expect(records(h.db).filter((r) => r.item === 'hold')).toMatchObject([{ key: 'lane-a', closedBy: 'lane' }]);
+    h.s.holds = { kind: 'read', lanes: ['lane-a'] };
+    await h.pass(UP());
+    await h.pass(UP());
+    expect(held().map((i) => i.state)).toEqual(['done']);
+    h.advance(ITEM_SUBJECT_COOLDOWN_MS);
+    await h.pass(UP());
+    expect(held().map((i) => i.state)).toEqual(['done', 'open']);
+  });
+
+  it('another held account is its own subject: its item is raised while the first one cools', async () => {
+    const h = harness();
+    await h.warm();
+    h.s.holds = { kind: 'read', lanes: ['lane-a'] };
+    await h.pass(UP());
+    h.s.holds = { kind: 'read', lanes: [] };
+    await h.pass(UP());
+    h.s.holds = { kind: 'read', lanes: ['lane-a', 'lane-b'] };
+    await h.pass(UP());
+    expect(records(h.db).filter((r) => r.item === 'hold').map((r) => [r.key, r.closedBy])).toEqual([['lane-a', 'lane'], ['lane-b', null]]);
   });
 
   it('a hold that leaves only an account at its ceiling reaches the word as stranded (limited)', async () => {

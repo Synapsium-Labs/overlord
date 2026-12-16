@@ -91,6 +91,13 @@ describe('reads by id: the meta and the transcript of each helper the roster lis
     })]);
   });
 
+  it('a meta with no effort key (a Workflow\'s agent) reaches the row as inheriting the session\'s effort (D-9781)', async () => {
+    writeFileSync(path.join(sub, 'agent-a1.meta.json'), JSON.stringify({ agentType: 'Explore', description: 'look at a1', model: 'model-a' }));
+    seedTranscript('a1', plainLine(NOW - 60_000));
+    const { arm } = await read(new SessionHelpers(localIO, S), listed(['a1']));
+    expect(arm.agents).toEqual([expect.objectContaining({ id: 'a1', effort: null, effortInherited: true })]);
+  });
+
   it('the reader never lists the helpers\' directory', async () => {
     seedMeta('a1');
     seedTranscript('a1', plainLine(NOW - 1_000));

@@ -34,6 +34,7 @@ import {
 } from '../../../shared/unattended.js';
 import { turnSays, turnWordOf } from '../sessionReading.js';
 import { isAutoTicketKey } from './planPolicy.js';
+import { CARD_TEXT_PREFACE, UNTRUSTED_CAP_BYTES, untrustedBlock } from './untrusted.js';
 import { stallSessionHolds, stallSessionLive, type LiveWordRead, type StallHold, type StallSessionInput, type TurnMarkState } from './stall.js';
 
 // ── the words, each taken from the list that holds it ───────────────────────────────────────────────────────────────────
@@ -219,6 +220,12 @@ function heldOf(f: TicketFacts): ProgrammeHold | null {
   return null;
 }
 
+/** Whether a block names a ticket (U4-1's `coordinator_calls.ticketKey`): such a block holds that ticket and nothing else
+ *  (spec §3.7, D-9588). THE one reading of it: `blockScopeOf`, the coord-ball notice's input (`coordBallLane.ts`) and the
+ *  admission wake (`admissionWake.ts#blockWokenWith`) each ask it (unattended work U5, step 0: review 6066's F-A). */
+export const blockNamesTicket = (b: { readonly ticketKey?: string | null }): b is { readonly ticketKey: string } =>
+  b.ticketKey !== null && b.ticketKey !== undefined;
+
 /** What a set of live blocks holds (unattended work U4-1, spec §3.3), the decider's reading of which tickets they name:
  *  `programme` when some block names no ticket (it suspends every episode), `tickets` the keys the others name (each defers
  *  its own ticket and nothing else). The rows are typed by shape alone, so this file imports nothing of the call record. */
@@ -226,8 +233,8 @@ export function blockScopeOf(rows: readonly { readonly ticketKey?: string | null
   const tickets = new Set<string>();
   let programme = false;
   for (const r of rows) {
-    if (r.ticketKey === null || r.ticketKey === undefined) programme = true;
-    else tickets.add(r.ticketKey);
+    if (blockNamesTicket(r)) tickets.add(r.ticketKey);
+    else programme = true;
   }
   return { programme, tickets };
 }
@@ -618,4 +625,33 @@ export function unattendedDigest(due: readonly DueRung[]): readonly DigestMail[]
     });
   }
   return out;
+}
+
+const minuteOf = (at: number): string => `${new Date(at).toISOString().slice(0, 16)}Z`;
+const plural = (n: number, word: string): string => `${n} ${word}${n === 1 ? '' : 's'}`;
+
+/** The Live digest's body (spec §6.3): per programme, its named episode's ticket, phase, start and parked runs, with the count of
+ *  the others; then the answers of §5.2 step 3, and no ask for a reply. The ticket titles are coordinator-written text, so they
+ *  ride only inside the fenced untrusted block, after the prose (A6 R6). */
+export function unattendedDigestBody(d: DigestMail): string {
+  const line = (p: DigestMail['programmes'][number]): string => {
+    const det = p.named.detail;
+    const phase = det?.phase === null || det?.phase === undefined ? 'in no phase' : `phase ${det.phase.key}`;
+    const more = p.others > 0 ? `, and ${plural(p.others, 'more due step')} in this programme` : '';
+    return `- ${p.program}: ${det?.ticketKey ?? `ticket ${p.named.key.ticketId}`} (${phase}), ready with nothing moving it since `
+      + `${minuteOf(p.named.key.startedAt)}, notice ${p.named.rung} of 2 to you; ${plural(det?.parkedRuns ?? 0, 'parked run')}${more}.`;
+  };
+  const titles = d.due.flatMap((r) => (r.detail?.title === null || r.detail?.title === undefined ? [] : [`${r.detail.ticketKey}: ${r.detail.title}`]));
+  return [
+    `A ready step has waited with nothing moving it. ${d.programmes.length === 1 ? 'The programme' : 'The programmes, oldest first'}:`,
+    '',
+    ...d.programmes.map(line),
+    '',
+    'For each ready step, do exactly one: advance it (open its run with its ticket and dispatch it, under the cap and every gate), '
+      + 'sequence it (carry it to a later phase, or record a block that names the ticket with its wake), or hand it over (raise an '
+      + 'item that names the step). The turn-close reference (references/turn-close.md) says how. Answer by acting: this mail asks '
+      + 'for no reply.',
+    ...(titles.length === 0 ? [] : ['', 'The tickets\' titles, as the plan holds them:', '',
+      untrustedBlock(titles.join('\n'), UNTRUSTED_CAP_BYTES, 'in the plan', CARD_TEXT_PREFACE)]),
+  ].join('\n');
 }

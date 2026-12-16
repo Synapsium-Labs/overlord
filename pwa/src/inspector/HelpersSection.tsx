@@ -18,27 +18,27 @@ import { useInspectorSession } from './useInspectorSession';
 
 /** The section's words from the store, subscribed through the store's own `subscribe` (D-5560's pattern): the reducer
  *  replaces each member on every frame, so each snapshot is stable between frames. */
-function useHelpers(store: SessionStore) {
+function useHelpers(store: SessionStore, sessionEffort: string | null) {
   const workflows = useSyncExternalStore(store.subscribe, () => store.getState().workflows);
   const workflowsUnreadable = useSyncExternalStore(store.subscribe, () => store.getState().workflowsUnreadable);
   const agents = useSyncExternalStore(store.subscribe, () => store.getState().agents);
   const agentsUnmeasured = useSyncExternalStore(store.subscribe, () => store.getState().agentsUnmeasured);
   const readEvery = useSyncExternalStore(store.subscribe, () => store.getState().readEvery);
   const reports = useSyncExternalStore(store.subscribe, () => store.getState().reports);
-  const input = { workflows, workflowsUnreadable, agents, agentsUnmeasured, readEvery };
+  const input = { workflows, workflowsUnreadable, agents, agentsUnmeasured, readEvery, sessionEffort };
   const view = helpersView(input);
   const onReport = (id: string): void => store.getState().requestHelperReport(id);
   return { input, view, reports, onReport };
 }
 
 /** Under the transcript: the collapsible strip. */
-export function HelpersStripFor({ store }: { store: SessionStore }): ReactNode {
-  const { view, reports, onReport } = useHelpers(store);
+export function HelpersStripFor({ store, sessionEffort = null }: { store: SessionStore; sessionEffort?: string | null }): ReactNode {
+  const { view, reports, onReport } = useHelpers(store, sessionEffort);
   return view === null ? null : <HelpersStrip view={view} reports={reports} onReport={onReport} />;
 }
 
-function HelpersBody({ store, fold }: { store: SessionStore; fold: boolean }): ReactNode {
-  const { input, view, reports, onReport } = useHelpers(store);
+function HelpersBody({ store, fold, sessionEffort }: { store: SessionStore; fold: boolean; sessionEffort: string | null }): ReactNode {
+  const { input, view, reports, onReport } = useHelpers(store, sessionEffort);
   const [expanded, setExpanded] = useState(false);
   const listId = useId();
   if (view === null) return null;
@@ -70,5 +70,5 @@ function HelpersBody({ store, fold }: { store: SessionStore; fold: boolean }): R
  *  detail as before. */
 export function HelpersSection({ fold = false }: { fold?: boolean } = {}): ReactNode {
   const session = useInspectorSession();
-  return session === null ? null : <HelpersBody store={session.store} fold={fold} />;
+  return session === null ? null : <HelpersBody store={session.store} fold={fold} sessionEffort={session.row?.effort ?? null} />;
 }

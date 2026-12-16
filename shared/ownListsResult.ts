@@ -1,15 +1,22 @@
 // The own-lists recipe's RESULT (Overlord own lists W1b; spec `docs/superpowers/specs/2026-12-14-overlord-own-lists-capture-design.md`
 // §4.2 and §4.3). Ring L0, context C3 (Session Conversation): pure vocabulary and ONE reader, imports only `./` siblings
-// (`fleetRoles.ts`, `overlord-sandbox.ts`) and nothing from `node:*`, because the test box's agent and the front end both pull it in.
+// (`fleetRoles.ts`, `overlord-sandbox.ts`, `recipeHash.ts` for `fnv1a`, `ownListsLaunch.ts` for the recipe's named
+// parts) and nothing from `node:*`, because the test box's agent and the front end both pull it in. The graph is acyclic:
+// `ownListsLaunch.ts` imports nothing, and `ownListsTranscript.ts` imports this file, never the reverse.
 //
-// The recipe's version is declared here (its shape) and COMPUTED by W1c, the capture runner's wave; this file never computes
-// it. A result is what a test box sends back after it ran a surfaced role's launch row on a Claude Code build and read the
+// The recipe's version is declared here (its shape) and computed here (`ownListsRecipeVersionOf`, W1c).
+// A result is what a test box sends back after it ran a surfaced role's launch row on a Claude Code build and read the
 // transcript's start attachments: the two name lists (skills, agents) and the built-in agent types, with the checks that say
 // the list is the role's own and nothing else's. Modelled on `deliveryResult.ts#readDeliveryCaptureResult`.
 //
 // IT NEVER TOUCHES BUILD TRUST: an own-lists result is never a `BuildCaptureResult` and decides nothing by itself.
 import { FLEET_ROLES, FLEET_ROLE_NAMES, type FleetRole } from './fleetRoles.js';
+import {
+  OWN_LISTS_ADDED_NAMES, OWN_LISTS_AFTER_EXIT_ENTRIES, OWN_LISTS_CONFIG_FILE, OWN_LISTS_MANAGED_PATHS, OWN_LISTS_PARENT_SOURCES,
+  OWN_LISTS_SWITCHES, OWN_LISTS_TMUX_MARKERS, ownListsArgvFingerprint,
+} from './ownListsLaunch.js';
 import { START_LOADS_MAX_LIST } from './overlord-sandbox.js';
+import { fnv1a } from './recipeHash.js';
 
 /** The roles an own-lists capture is for: the fleet roles with a launch surface (`FLEET_ROLES`'s `launchProfile.surface`),
  *  DERIVED from the table, never a hand list. */
@@ -23,7 +30,9 @@ export type OwnListsWord = 'listed' | 'unclean' | 'plugin-name' | 'unmeasured';
 export const OWN_LISTS_WORD_MAP: Record<OwnListsWord, true> = { listed: true, unclean: true, 'plugin-name': true, unmeasured: true };
 export const OWN_LISTS_WORDS: readonly OwnListsWord[] = Object.keys(OWN_LISTS_WORD_MAP) as OwnListsWord[];
 
-/** The checks that say a list is the role's own (spec §3, checks 1 to 5; check 4 is two entries), in the order the recipe runs them. */
+/** The checks that say a list is the role's own (spec §3, checks 1 to 5), in the order the recipe runs them. Three of the five
+ *  split, which makes the eight entries: check 1 into `home-empty` and `config-only`, check 2 into `work-folder` and
+ *  `parents`, and check 4 into `process-env` and `process-argv`. */
 export type OwnListsCheck = 'home-empty' | 'config-only' | 'work-folder' | 'parents' | 'managed-settings' | 'process-env' | 'process-argv' | 'config-after-exit';
 export const OWN_LISTS_CHECK_MAP: Record<OwnListsCheck, true> = {
   'home-empty': true, 'config-only': true, 'work-folder': true, parents: true, 'managed-settings': true,
@@ -38,8 +47,44 @@ export interface OwnListsEvidence {
   readonly detail: string | null;
 }
 
-/** The recipe version's shape: 16 lowercase hex characters, computed by W1c. */
+/** The recipe version's shape: 16 lowercase hex characters, computed by {@link ownListsRecipeVersionOf}. */
 export const OWN_LISTS_VERSION_SHAPE = /^[0-9a-f]{16}$/;
+
+/** What the recipe's version covers: the checks, the switches and names the box adds, the tmux markers, the named places
+ *  of the clean checks and the argv grammar's fingerprint. */
+export interface OwnListsVersionParts {
+  readonly checks: readonly string[];
+  readonly switches: readonly (readonly [string, string])[];
+  readonly addedNames: readonly string[];
+  readonly tmuxMarkers: readonly string[];
+  readonly managedPaths: readonly string[];
+  readonly parentSources: readonly string[];
+  readonly configFile: string;
+  readonly afterExitEntries: readonly string[];
+  readonly argv: string;
+}
+
+/** The parts of THIS release's recipe, each read from its one owner. */
+export function ownListsVersionParts(): OwnListsVersionParts {
+  return {
+    checks: OWN_LISTS_CHECKS, switches: OWN_LISTS_SWITCHES, addedNames: OWN_LISTS_ADDED_NAMES, tmuxMarkers: OWN_LISTS_TMUX_MARKERS,
+    managedPaths: OWN_LISTS_MANAGED_PATHS, parentSources: OWN_LISTS_PARENT_SOURCES, configFile: OWN_LISTS_CONFIG_FILE,
+    afterExitEntries: OWN_LISTS_AFTER_EXIT_ENTRIES, argv: ownListsArgvFingerprint(),
+  };
+}
+
+/** The recipe's version: 16 hex characters, two FNV-1a passes (as `deliveryCapture.ts#deliveryRecipeVersionOf` builds its)
+ *  over one JSON text of every part. A change to any of them is a new recipe, so the lane measures a build again. */
+export function ownListsRecipeVersionOf(parts: OwnListsVersionParts = ownListsVersionParts()): string {
+  const text = JSON.stringify({
+    checks: parts.checks, switches: parts.switches, addedNames: parts.addedNames, tmuxMarkers: parts.tmuxMarkers,
+    managedPaths: parts.managedPaths, parentSources: parts.parentSources, configFile: parts.configFile,
+    afterExitEntries: parts.afterExitEntries, argv: parts.argv,
+  });
+  const hex = (n: number): string => n.toString(16).padStart(8, '0');
+  return hex(fnv1a(text, 0x811c9dc5)) + hex(fnv1a(text, 0x9e3779b9));
+}
+export const ownListsRecipeVersion: string = ownListsRecipeVersionOf();
 /** A launch row's digest: 64 lowercase hex, the sha256 of the role's `launchRowTextOf` row the box ran. */
 const DIGEST_SHAPE = /^[0-9a-f]{64}$/;
 
@@ -80,16 +125,32 @@ const isName = (v: unknown): v is string => typeof v === 'string' && v.length > 
 /** A detail line: null, or 1 to 512 characters with no control character. */
 const isDetail = (v: unknown): v is string | null => v === null || (typeof v === 'string' && v.length > 0 && v.length <= DETAIL_MAX && !CONTROL.test(v));
 
-/** A list of names: within the cap, each a name, sorted ascending (default string order) and strictly so, so no duplicate. */
-function readNames(v: unknown): string[] | null {
-  if (!Array.isArray(v) || v.length > START_LOADS_MAX_LIST) return null;
-  const out: string[] = [];
-  for (const x of v as unknown[]) {
-    if (!isName(x) || (out.length > 0 && !(out[out.length - 1]! < x))) return null;
-    out.push(x);
+/** THE ONE string order of a list: by code point, which is jq's order and the transcript reader's (`ownListsTranscript.ts`),
+ *  not JavaScript's default (UTF-16 code units), which puts a character above U+FFFF before one in U+E000..U+FFFF. */
+export function compareCodePoints(a: string, b: string): number {
+  const x = Array.from(a);
+  const y = Array.from(b);
+  for (let i = 0; i < Math.min(x.length, y.length); i++) {
+    const d = x[i]!.codePointAt(0)! - y[i]!.codePointAt(0)!;
+    if (d !== 0) return d;
   }
-  return out;
+  return x.length - y.length;
 }
+
+/** THE ONE list rule: within the cap ({@link START_LOADS_MAX_LIST}), each a name (1 to {@link OWN_LISTS_NAME_MAX} characters,
+ *  no control character), strictly ascending by {@link compareCodePoints}, so no duplicate. The reader applies it to what it
+ *  receives and the box applies it to what it is about to send, so the box never sends a list the server reads as null. */
+export function ownListsListSendable(list: unknown): boolean {
+  if (!Array.isArray(list) || list.length > START_LOADS_MAX_LIST) return false;
+  for (let i = 0; i < list.length; i++) {
+    const x: unknown = list[i];
+    if (!isName(x) || (i > 0 && !(compareCodePoints(list[i - 1] as string, x) < 0))) return false;
+  }
+  return true;
+}
+
+/** A list of names under {@link ownListsListSendable}, copied; null when it is not one. */
+const readNames = (v: unknown): string[] | null => (ownListsListSendable(v) ? [...(v as string[])] : null);
 
 const EVIDENCE_KEYS = ['check', 'clean', 'detail'];
 /** The evidence: entries of exactly their three keys, a known check each, no check twice. */

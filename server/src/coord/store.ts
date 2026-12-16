@@ -73,12 +73,12 @@ import { openPracticeCase, practiceCaseNewest, type PracticeCaseNewestRead, type
 import type { CaseDue } from './practiceCases.js';
 import {
   advanceCursor, advanceObserved, answerRenewCall, appendNote, cardReadOfStart, checkpointBefore, checkpointedEntryOf, claimRenewCall, clearShadowWalk,
-  generationsCursor, handoverBefore, handoverOf, outcomeBefore, insertCardRead, insertSnapshot, insertStart, liveGenerations, liveNotes, mintGeneration, noteById,
+  degradeStaysOf, noteDegradeStay, generationsCursor, handoverBefore, handoverOf, outcomeBefore, insertCardRead, insertSnapshot, insertStart, liveGenerations, liveNotes, mintGeneration, noteById,
   putCheckpoint, putHandover, renewCallsOf, renewEpisodeBefore, rulingRowsOf, setGenerationDue, recordSoftRenewal, setHoldOff, softRenewalsOf, startById, firstStartSince, startsOf, startsSince, stepGeneration, insertStartLoads, startLoadsOfNewestStart,
   type CardReadInsert, type CardReadRead, type CursorAdvance, type CursorRead, type DueWrite, type SnapshotInsert,
   type GenExpect, type GenerationsRead, type MintInput, type MintResult, type StartInsert, type StartInsertResult, type StartRead, type StartsRead,
   type HandoverRead, type NoteByIdRead, type NoteInsert, type NotesRead, type StartLoadsInsertResult, type NewestStartLoadsRead, type StartLoadsReport,
-  type CheckpointInsert, type CheckpointRead, type CheckpointedEntryRead, type RenewCallKey, type RenewCallsRead, type RenewEpisodeRead, type RulingsRead, type StepResult,
+  type CheckpointInsert, type CheckpointRead, type CheckpointedEntryRead, type DegradeStayRow, type DegradeStaysRead, type RenewCallKey, type RenewCallsRead, type RenewEpisodeRead, type RulingsRead, type StepResult,
 } from '../continuity/continuityStore.js';
 import * as timers from '../continuity/continuityStore.js';
 import * as probes from '../continuity/continuityStore.js';
@@ -6039,12 +6039,15 @@ export class CoordStore {
   consumeTryAgainUnderKey(i: { readonly consentSeen: string; readonly at: number }): ReturnType<typeof autostart.consumeTryAgainUnderKeyInTx> {
     return tx(this.db, () => autostart.consumeTryAgainUnderKeyInTx(this.db, i));
   }
-  /** The lane's item writes, inside the lane's own transaction (`ledgersStore.ts#raiseItemCheckedInTx`, `#settleItemCheckedInTx`);
-   *  a raise writes its reach in the same transaction when one is given. */
+  /** The lane's item writes, inside the lane's own transaction (`ledgersStore.ts#raiseSubjectItemInTx`, `#settleItemCheckedInTx`);
+   *  a raise writes its reach in the same transaction when one is given, and answers null while its subject cools (D-9770). */
   private laneItemPorts(reach?: outbox.ItemReachOf): autostart.LaneItemPorts {
     return {
-      raise: (input, at) => ledgers.raiseItemCheckedInTx(this.db, input, at, 'ccrc',
-        reach && ((id) => { outbox.reachInTx(this.db, 'item', id, reach({ title: input.title, neededBy: input.neededBy })(id), at); })),
+      raise: (input, at) => {
+        const r = ledgers.raiseSubjectItemInTx(this.db, input, at,
+          reach && ((id) => { outbox.reachInTx(this.db, 'item', id, reach({ title: input.title, neededBy: input.neededBy })(id), at); }));
+        return r.kind === 'cooling' ? null : r.id;
+      },
       settle: (id, note, at) => { ledgers.settleItemCheckedInTx(this.db, id, note, at); },
     };
   }
@@ -6188,6 +6191,10 @@ export class CoordStore {
   answerRenewCall(k: RenewCallKey, answer: string): ReturnType<typeof answerRenewCall> { return answerRenewCall(this.db, k, answer); }
   renewCallsOf(generationId: number, episode: number): RenewCallsRead { return renewCallsOf(this.db, generationId, episode); }
   renewEpisodeBefore(generationId: number, episode: number): RenewEpisodeRead { return renewEpisodeBefore(this.db, generationId, episode); }
+  /** D-9771: a degraded generation's stay, noted once (the session's notice is claimed by a generation's first), and the
+   *  session's uncleared stays, the streak the operator's item waits for (`continuityStore.ts`). */
+  noteDegradeStay(s: Omit<DegradeStayRow, 'clearedAt'>): ReturnType<typeof noteDegradeStay> { return noteDegradeStay(this.db, s); }
+  degradeStaysOf(sessionId: string): DegradeStaysRead { return degradeStaysOf(this.db, sessionId); }
   checkpointedEntryOf(generationId: number): CheckpointedEntryRead { return checkpointedEntryOf(this.db, generationId); }
   rulingRowsOf(sessionId: string, limit: number): RulingsRead { return rulingRowsOf(this.db, sessionId, limit); }
   /** Overlord §3.3.5 C41 (the probes piece, `continuityStore.ts`): the lane's round writer, the probe door's answer writer, the
@@ -12507,6 +12514,8 @@ export class CoordStore {
   itemById(id: number): ItemRow | null { return ledgers.itemById(this.db, id); }
   /** The items still waiting and those cleared inside the 7-day window; `program === null` means every programme. */
   itemsFor(program: string | null, now: number): { open: ItemRow[]; cleared: ItemRow[] } { return ledgers.itemsFor(this.db, program, now); }
+  /** A raise's duplicate candidates: live items and ones withdrawn since then (`ledgersStore.ts#raiseNeighbours`, D-9769). */
+  raiseNeighbours(program: string, withdrawnSince: number): ReturnType<typeof ledgers.raiseNeighbours> { return ledgers.raiseNeighbours(this.db, program, withdrawnSince); }
   /** A raiser's items on a programme by title prefix, in any state and held or not (`ledgersStore.ts#itemsTitledFrom`). */
   itemsTitledFrom(program: string, raisedBy: string, prefix: string): ReturnType<typeof ledgers.itemsTitledFrom> { return ledgers.itemsTitledFrom(this.db, program, raisedBy, prefix); }
   /** One move of one item, atomic with its event; the decider is `nextItemState`. */

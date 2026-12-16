@@ -111,3 +111,8 @@ export type UnattendedRung = (typeof UNATTENDED_RUNGS)[number];
 /** The nudge mail's subject prefix (spec §6.3): never `stall:`, which the mail push lane classes as a stall report and
  *  pushes to the operator's phone. */
 export const UNATTENDED_MAIL_PREFIX = 'unattended:';
+/** The lane's nudge as the mail push lane sees it (spec §6.3, U5-2): from `operator` (the stall watch's sender) under the
+ *  prefix. `watch.ts#pushNewMail` records it and never pushes it. */
+export function isUnattendedMail(m: { readonly fromId: string; readonly subject: string }): boolean {
+  return m.fromId === 'operator' && m.subject.startsWith(UNATTENDED_MAIL_PREFIX);
+}

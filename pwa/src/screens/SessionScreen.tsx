@@ -862,7 +862,7 @@ export function SessionScreen({
 
         {/* Session helpers H2 (D-8872): the session's subagents and workflows, between the mail and the plan, where the
             workflow strip of D-5560 sat; at a desk the card holds them instead, as it holds the mail and the plan. */}
-        {!cardHoldsStrips && <HelpersStripFor store={useStore} />}
+        {!cardHoldsStrips && <HelpersStripFor store={useStore} sessionEffort={live?.effort ?? null} />}
 
         {/* Sits between the conversation and the composer — where the TUI puts it,
             directly above the prompt you're about to type into. */}

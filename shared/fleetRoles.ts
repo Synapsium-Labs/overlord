@@ -123,13 +123,19 @@ const MEMORY_OFF: LaunchProfile = { env: CHECKPOINTS_OFF, settings: {}, autoMemo
  *  `CLAUDE.md` or `CLAUDE.local.md` above the workspace is ccd's to refuse (its profile workspace check), since no
  *  workspace-independent pattern could take it without the workspace's own. */
 const ANCESTOR_INSTRUCTION_EXCLUDES = ['**/.claude*/CLAUDE.md', '**/.claude*/rules/**'] as const;
+/** Built-in tools Claude Code offers whatever `--tools` names, so only a deny rule keeps them off a surfaced role's list
+ *  (D-9807): the fleet's current builds offer `EndConversation` to the Overlord's interactive start beside `--tools Agent,Skill`
+ *  (every start report of 2026-12-15), and the sandbox check's closed tool list failed every Overlord start on it. A deny rule naming the whole tool takes it out
+ *  of the offered list (measured on 2.1.348: `--tools Agent,Skill` with `Skill` denied offers `Task` alone). Claude Code has
+ *  no deny-by-default rule for a built-in it adds later, so a new one fails the check closed until it is named here. */
+const UNLISTED_BUILT_INS = ['EndConversation'] as const;
 /** The Overlord's surface (spec §3.6 H1, W0-15 to W0-19, the W0 results' proposals 1, 3 and 5): its doors' tools only,
  *  every other tool denied (the cron tools included, proposal 3), one reader type on `sonnet` with one read tool (C55),
  *  the project source alone, and the staged `ccrc-overlord` skill and the constitution, linked by ccd. */
 const OVERLORD_SURFACE: LaunchSurface = {
   tools: ['Agent', 'Skill'],
   deny: ['Bash', 'Edit', 'Write', 'NotebookEdit', 'WebFetch', 'WebSearch', 'SendMessage', 'ListAgents', 'Workflow',
-    'CronCreate', 'CronList', 'CronDelete'],
+    'CronCreate', 'CronList', 'CronDelete', ...UNLISTED_BUILT_INS],
   readerTypes: { 'overlord-reader': { description: 'Reads one record through the door and reports what it found',
     prompt: 'You read records through the door read tool and report what they say. You change nothing.',
     model: 'sonnet', tools: ['mcp__door__read'] } },
@@ -156,7 +162,7 @@ const SURFACED_SETTINGS = { enableWorkflows: false, switchModelsOnFlag: true, sk
 export const RESEARCHER_SURFACE: LaunchSurface = {
   tools: ['WebSearch'],
   deny: ['Bash', 'Read', 'Glob', 'Grep', 'Edit', 'Write', 'NotebookEdit', 'WebFetch', 'Agent', 'Skill', 'ToolSearch', 'Monitor',
-    'Workflow', 'CronCreate', 'CronList', 'CronDelete', 'SendMessage', 'ListAgents'],
+    'Workflow', 'CronCreate', 'CronList', 'CronDelete', 'SendMessage', 'ListAgents', ...UNLISTED_BUILT_INS],
   readerTypes: {},
   toolServer: 'door',
   settingSources: ['project'],

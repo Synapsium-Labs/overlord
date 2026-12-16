@@ -140,14 +140,19 @@ export const blockWakesHeld = (names: readonly string[]): boolean =>
 
 /** The wake mail a parked thread's coordinator gets: from the operator (the plan's A6-5 sender), naming the call, its
  *  programme and the condition it waited on. `chosen` is the coordinator's own earlier words, returned to it fenced as
- *  data (`untrustedBlock` under `CARD_TEXT_PREFACE`), as the timer lane returns a note (C63; review 2817 R6). */
+ *  data (`untrustedBlock` under `CARD_TEXT_PREFACE`), as the timer lane returns a note (C63; review 2817 R6). A block that
+ *  names a ticket (U4-1) is woken on its own, so its mail says which: the ticket's key is the coordinator's own text too,
+ *  so it rides first inside the same fenced block (unattended work U5 step 0, review 6066's third minor). */
 export function blockWakeMail(row: CallRow): { readonly subject: string; readonly body: string } {
   const what = row.wakeOn?.startsWith('time:') === true ? 'the time you set' : `the ${row.wakeOn ?? 'condition'} you named`;
   const where = row.program === '' ? '' : ` on programme ${row.program}`;
+  const ticket = row.ticketKey ?? null;
+  const parked = ticket === null ? row.chosen : `ticket: ${ticket}\n\n${row.chosen}`;
   return {
     subject: `wake: call ${row.id} (${row.wakeOn ?? ''})`,
     body: `The thread you parked${where} (call ${row.id}) is ready to pick up. It waited on ${what}, and that has come. `
-      + `Continue it now. What you chose when you parked it:\n\n${untrustedBlock(row.chosen, UNTRUSTED_CAP_BYTES, 'on the call row', CARD_TEXT_PREFACE)}`,
+      + `Continue it now. ${ticket === null ? '' : 'It held one ticket, named first below. '}What you chose when you parked it:\n\n`
+      + untrustedBlock(parked, UNTRUSTED_CAP_BYTES, 'on the call row', CARD_TEXT_PREFACE),
   };
 }
 

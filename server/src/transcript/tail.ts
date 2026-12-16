@@ -69,7 +69,8 @@ const decoder = new TextDecoder();
  * record: it is neither parsed nor counted, and the offset is held at the end of the last whole record, so the tailer
  * delivers that line whole once its newline lands (the coordinator's ruling on run 3609's ask). A window with no newline
  * at all after a non-zero start lies wholly inside one record; it frames nothing and its offset stays the file's size, as
- * before.
+ * before. The decoded fallback (`decodedBacklog`) keeps the same record rule and offset hold (its offset counted by
+ * `recordsEndOf`), but cuts its events at exactly `lastN`, as main always has, rather than at a record start.
  */
 export async function readBacklog(io: FleetIO, file: string, lastN: number): Promise<BacklogRead> {
   // Reads of one window that carry two different identity tokens, or a token beside none, are not shown to be one file
@@ -136,25 +137,60 @@ async function readWindow(io: FleetIO, file: string, start: number, size: number
 }
 
 /** Main's backlog, for a window the byte reader could not answer (review 3643 F1) or answered short (the file shrank
- *  between the server's stat and the agent's open): one decoded read from `start`, framed as
- *  main frames it (the last `lastN` events of the whole lines after the partial head, the offset the read's size), and
- *  no paging. Its own failure is the window's: a file that really is unreadable stays unreadable. */
+ *  between the server's stat and the agent's open): one decoded read from `start`, under the record rule `frameBacklog`
+ *  keeps (THE SEAM, above): exactly the last `lastN` events of the whole records after the partial head (main's cut, not a
+ *  record start), and no paging. An
+ *  unterminated last line is not a record: neither parsed for events nor for helper facts, and the offset is held at the
+ *  end of the last whole record (`recordsEndOf`), so the tailer delivers that line whole once its newline lands. Its own
+ *  failure is the window's: a file that really is unreadable stays unreadable. */
 async function decodedBacklog(io: FleetIO, file: string, start: number, size: number, lastN: number): Promise<BacklogRead> {
   const res = await io.readFileFromMeasured(file, start);
   if (!res.ok) return unreadBacklog(res.reason === 'absent', size);
-  let text = res.data;
+  const lastNl = res.data.lastIndexOf('\n');
+  let body = lastNl >= 0 ? res.data.slice(0, lastNl + 1) : '';
   let cut: string | undefined;
   if (start > 0) {
-    const nl = text.indexOf('\n');
-    cut = nl >= 0 ? text.slice(0, nl) : text;
-    text = nl >= 0 ? text.slice(nl + 1) : '';
+    const nl = res.data.indexOf('\n');
+    cut = nl >= 0 ? res.data.slice(0, nl) : res.data;
+    body = nl >= 0 ? body.slice(nl + 1) : '';
   }
-  const lines = text.split('\n').filter((l) => l.trim() !== '');
+  const lines = body.split('\n').filter((l) => l.trim() !== '');
   const helpers = lines.flatMap(helperFactsOf);
   return {
-    events: lines.flatMap(parseTranscriptLine).slice(-lastN), offset: res.size, missing: false, measured: true,
-    ...(helpers.length > 0 ? { helpers } : {}), scanEnd: start, ...(cut !== undefined ? { cut } : {}),
+    events: lines.flatMap(parseTranscriptLine).slice(-lastN), offset: recordsEndOf(res.data, start, res.size), missing: false,
+    measured: true, ...(helpers.length > 0 ? { helpers } : {}), scanEnd: start, ...(cut !== undefined ? { cut } : {}),
   };
+}
+
+/** The replacement character a UTF-8 decode puts where bytes did not form a character, spelled by its code point. */
+const U_FFFD = String.fromCharCode(0xfffd);
+
+/** The byte offset just past the last newline of a DECODED read `text` of the bytes `[start, size)`, so the decoded
+ *  fallback holds its offset where the byte path does (`frameBacklog`). Pure: no new read, the answer is worked out of the
+ *  text. The one wrinkle is that decoding is not length-preserving at a broken edge: a read that begins inside a multi-byte
+ *  character decodes each lone continuation byte to one U+FFFD (3 bytes for 1), and one that ends inside a character
+ *  decodes the cut to one U+FFFD (3 bytes for 1 to 3). So the count is taken from the end that is faithful:
+ *   - `fromHead`, `start` plus the bytes of the text through its last newline: exact unless the text begins with U+FFFD
+ *     (a `start` of 0 always begins on a character boundary);
+ *   - `fromEnd`, `size` less the bytes of the text after its last newline: exact unless the text ends with U+FFFD, and
+ *     exact only when the read covered the whole range `[start, size)`: if the file is cut during the read, the data comes
+ *     back short and this count over-counts by the missing bytes, as main's answer of the size did.
+ *  With both edges broken it is the smaller of the two, which is `fromEnd` (a decode never makes text shorter in bytes): it
+ *  under-reports by at most two bytes, landing before the newline on the end of a JSON record (its closing `}`), a
+ *  fragment that parses to nothing (D-9799). An over-report would skip a record; only `fromHead` can make one, and only
+ *  when the file holds invalid UTF-8 inside the read, which a transcript writer does not write; `fromHead` is clamped at
+ *  `size`, so a file that ends in a newline never answers an offset past its end. A
+ *  read with no newline lies wholly inside one record when it begins past 0 (its offset stays `size`, as `frameBacklog`
+ *  answers it) and frames nothing when it begins at 0 (offset 0). */
+function recordsEndOf(text: string, start: number, size: number): number {
+  const lastNl = text.lastIndexOf('\n');
+  if (lastNl < 0) return start > 0 ? size : 0;
+  const fromHead = Math.min(size, start + Buffer.byteLength(text.slice(0, lastNl + 1)));
+  const fromEnd = size - Buffer.byteLength(text.slice(lastNl + 1));
+  if (start === 0 || !text.startsWith(U_FFFD)) return fromHead;
+  // With both edges broken the head count can only over-count and the end count can only under-count, so the smaller is
+  // always `fromEnd` when size and data agree; the `Math.min` states the rule and keeps a disagreeing pair from over-reporting.
+  return text.endsWith(U_FFFD) ? Math.min(fromHead, fromEnd) : fromEnd;
 }
 
 /** The window's bytes framed into whole records (THE SEAM, above), and what an older page may bind to. */

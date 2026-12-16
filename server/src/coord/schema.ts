@@ -5784,13 +5784,44 @@ export const MIGRATIONS: readonly string[] = [
   `,
 
   // ── 181: user_version 180 -> 181 ──────────────────────────────────────────
+  // D-9770, a server item's subject (plan `docs/superpowers/plans/2026-12-15-server-item-subject.md`): `operator_items.subject`,
+  // the machinery notice a server raise names (an account hold, the start lane's stop), NULL for every other row and for every
+  // row written before, with a partial index for the subject's one read. Writer: `ledgersStore.ts#raiseItemInTx` alone, behind
+  // `#raiseSubjectItemInTx` and its decider (`shared/ledgers.ts#subjectRaiseOf`). ONE COLUMN AND ONE PARTIAL INDEX: an older build
+  // opening a file at this `user_version` takes `db.ts` rule 3; its INSERT names its own columns, so its rows read NULL. The slot
+  // is POSITIONAL (main may be ahead); whoever lands later renumbers; RE-MEASURE before merge (it must print 180 before this
+  // entry is counted):
+  //     git show origin/main:server/src/coord/schema.ts | grep -c '^  // ── [0-9]*: user_version'
+  `
+  ALTER TABLE operator_items ADD COLUMN subject TEXT;
+  CREATE INDEX operator_items_subject ON operator_items (subject) WHERE subject IS NOT NULL;
+  `,
+
+  // ── 182: user_version 181 -> 182 ──────────────────────────────────────────
+  // D-9771, a degraded renewal's notice and its streak (plan `docs/superpowers/plans/2026-12-15-renewal-degrade-notice.md`):
+  // one row a stay of a generation in `degraded` (its id and the time it entered the state), with its session, its number,
+  // when the act noted it and why it degraded; `clearedAt` is set when a later live step of the same session proves a
+  // conversation. The session is told once a generation (the first row of a generation is the notice's claim), and the
+  // operator's item is raised only for a run of uncleared rows (`renewalFeed.ts#degradeItemOwed`). ONE writer module,
+  // `continuityStore.ts` (`noteDegradeStay`, and `stepGeneration`'s clear). No CHECK. ONE NEW TABLE AND ITS INDEX: an older build
+  // opening a file at this `user_version` takes `db.ts` rule 3 and never names it. The slot is POSITIONAL (main may be ahead):
+  // whoever lands later renumbers; RE-MEASURE before merge (it must print 181 before this entry is counted):
+  //     git show origin/main:server/src/coord/schema.ts | grep -c '^  // ── [0-9]*: user_version'
+  `
+  CREATE TABLE continuity_degrade_stays (
+    genId INTEGER NOT NULL, stayAt INTEGER NOT NULL, sessionId TEXT NOT NULL, n INTEGER NOT NULL, at INTEGER NOT NULL,
+    why TEXT NOT NULL, clearedAt INTEGER, PRIMARY KEY (genId, stayAt));
+  CREATE INDEX continuity_degrade_stays_session ON continuity_degrade_stays (sessionId, clearedAt);
+  `,
+
+  // ── 183: user_version 182 -> 183 ──────────────────────────────────────────
   // The own-lists capture (Overlord own lists W2; spec `docs/superpowers/specs/2026-12-14-overlord-own-lists-capture-design.md`
   // section 4.3): `claude_build_own_lists`, one row per (build, profile digest), beside the trust, delivery and frames tables and
   // never in them. ONE writer, the capture lane, through `coord/claudeBuildOwnListsStore.ts` (`CoordStore` keeps the delegates).
   // `version`, `word`, the three name lists (JSON arrays, `listed` only), `evidence` (JSON) and `at` are set together, and null on
   // a row that holds attempts only; `notSent` is why the last try sent nothing. A NEW TABLE only: an older build opening a file
   // at this entry's version takes `db.ts` rule 3 and never names it. The slot is POSITIONAL (main may be ahead): whoever lands
-  // later renumbers; RE-MEASURE before merge (it must print 180 before this entry is counted):
+  // later renumbers; RE-MEASURE before merge (it must print 182 before this entry is counted):
   //     git fetch origin main
   //     git show origin/main:server/src/coord/schema.ts | grep -c '^  // ── [0-9]*: user_version'
   `

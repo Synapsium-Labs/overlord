@@ -5,9 +5,16 @@ import { FLEET_ROLES, FLEET_ROLE_NAMES } from '../../shared/fleetRoles.js';
 import { START_LOADS_MAX_LIST } from '../../shared/overlord-sandbox.js';
 import {
   OWN_LISTS_CHECKS, OWN_LISTS_CHECK_MAP, OWN_LISTS_NAME_MAX, OWN_LISTS_ROLES, OWN_LISTS_VERSION_SHAPE, OWN_LISTS_WORDS,
-  OWN_LISTS_WORD_MAP, isOwnListsRole, isPluginShapedName, readOwnListsCaptureResult,
-  type OwnListsCaptureResult, type OwnListsEvidence, type OwnListsWord,
+  OWN_LISTS_WORD_MAP, compareCodePoints, isOwnListsRole, isPluginShapedName, ownListsListSendable, ownListsRecipeVersion,
+  ownListsRecipeVersionOf, ownListsVersionParts, readOwnListsCaptureResult,
+  type OwnListsCaptureResult, type OwnListsEvidence, type OwnListsVersionParts, type OwnListsWord,
 } from '../../shared/ownListsResult.js';
+import {
+  OWN_LISTS_ADDED_NAMES, OWN_LISTS_AFTER_EXIT_ENTRIES, OWN_LISTS_CONFIG_FILE, OWN_LISTS_MANAGED_PATHS, OWN_LISTS_PARENT_SOURCES,
+  OWN_LISTS_SWITCHES, OWN_LISTS_TMUX_MARKERS, ownListsArgvFingerprint, ownListsArgvFingerprintOf,
+} from '../../shared/ownListsLaunch.js';
+import { ownListsOfTranscript } from '../../shared/ownListsTranscript.js';
+import { EDITED_TRANSCRIPTS } from './ownListsTranscriptCases.js';
 
 const BUILD = '2.1.320';
 const ROLE = 'overlord';
@@ -187,5 +194,100 @@ describe('refusals', () => {
   it('a detail on listed', () => { expect(read({ ...listed(), detail: 'something' })).toBeNull(); });
   it('a bad detail on any word', () => {
     for (const d of ['', 'x'.repeat(513), 'a\nb', 'a\u007fb', 3]) expect(read({ ...unmeasured(), detail: d })).toBeNull();
+  });
+});
+
+describe('the code-point order has one owner (F1)', () => {
+  it('compareCodePoints orders above the BMP after U+E000..U+FFFF, which the default sort does not', () => {
+    expect(['\u{1F600}a', '\u{E000}a'].sort()).toEqual(['\u{1F600}a', '\u{E000}a']);
+    expect(compareCodePoints('\u{E000}a', '\u{1F600}a')).toBeLessThan(0);
+    expect(compareCodePoints('\u{1F600}a', '\u{E000}a')).toBeGreaterThan(0);
+    expect(compareCodePoints('a', 'a')).toBe(0);
+    expect(compareCodePoints('a', 'ab')).toBeLessThan(0);
+    expect(compareCodePoints('b', 'ab')).toBeGreaterThan(0);
+  });
+  it('a list the transcript reader returns reads back through the result reader', () => {
+    const t = ownListsOfTranscript(EDITED_TRANSCRIPTS.find((e) => e.name === 'skill names across the BMP and the astral plane')!.text);
+    expect(t.skills).toEqual(['a', '\u{E000}a', '\u{1F600}a']);
+    const got = read(wire({ ...listed(), skills: t.skills }));
+    expect(got).not.toBeNull();
+    expect(got!.skills).toEqual(t.skills);
+  });
+  it('the reader refuses the UTF-16 order of the same two names', () => {
+    expect(read(wire({ ...listed(), skills: ['\u{1F600}a', '\u{E000}a'] }))).toBeNull();
+  });
+});
+
+describe('ownListsListSendable: the reader\'s own rule over a candidate list', () => {
+  it('a sorted, in-cap list of good names is sendable', () => {
+    expect(ownListsListSendable(['alpha', 'beta'])).toBe(true);
+    expect(ownListsListSendable([])).toBe(true);
+    expect(ownListsListSendable(['\u{E000}a', '\u{1F600}a'])).toBe(true);
+  });
+  it('a 129-character name, a control character, an empty name or too many names is not', () => {
+    expect(ownListsListSendable(['x'.repeat(OWN_LISTS_NAME_MAX)])).toBe(true);
+    expect(ownListsListSendable(['x'.repeat(OWN_LISTS_NAME_MAX + 1)])).toBe(false);
+    expect(ownListsListSendable(['a\u0001b'])).toBe(false);
+    expect(ownListsListSendable([''])).toBe(false);
+    expect(ownListsListSendable(Array.from({ length: START_LOADS_MAX_LIST + 1 }, (_, i) => `n${String(i).padStart(4, '0')}`))).toBe(false);
+  });
+  it('an unsorted or duplicated list is not', () => {
+    expect(ownListsListSendable(['b', 'a'])).toBe(false);
+    expect(ownListsListSendable(['a', 'a'])).toBe(false);
+  });
+  it('agrees with the reader: a list is sendable exactly when a listed result carrying it reads', () => {
+    const lists: unknown[][] = [
+      ['alpha'], ['x'.repeat(129)], ['a\u0001b'], [''], ['b', 'a'], ['a', 'a'], ['\u{1F600}a', '\u{E000}a'], ['\u{E000}a', '\u{1F600}a'],
+      ['x'.repeat(128)], ['a\u007fb'],
+    ];
+    for (const l of lists) {
+      expect(ownListsListSendable(l as string[]), JSON.stringify(l)).toBe(read(wire({ ...listed(), skills: l })) !== null);
+    }
+  });
+});
+
+describe('the recipe version', () => {
+  it('is sixteen lowercase hex characters, and the const is the function over its own parts', () => {
+    expect(OWN_LISTS_VERSION_SHAPE.test(ownListsRecipeVersion)).toBe(true);
+    expect(ownListsRecipeVersionOf()).toBe(ownListsRecipeVersion);
+  });
+  it('is stable across two calls', () => {
+    expect(ownListsRecipeVersionOf()).toBe(ownListsRecipeVersionOf());
+    expect(ownListsRecipeVersionOf(ownListsVersionParts())).toBe(ownListsRecipeVersion);
+  });
+  it('covers the checks, the additions, the markers, the named places and the argv rule: any one input changes it', () => {
+    const base = ownListsVersionParts();
+    const variants: Record<keyof OwnListsVersionParts, OwnListsVersionParts[keyof OwnListsVersionParts]> = {
+      checks: [...base.checks, 'extra-check'],
+      switches: [...base.switches, ['X', '1']],
+      addedNames: [...base.addedNames, 'EXTRA'],
+      tmuxMarkers: [...base.tmuxMarkers, 'EXTRA'],
+      managedPaths: [...base.managedPaths, '/etc/extra'],
+      parentSources: [...base.parentSources, 'EXTRA.md'],
+      configFile: `${base.configFile}.x`,
+      afterExitEntries: [...base.afterExitEntries, 'extra'],
+      argv: ownListsArgvFingerprintOf(() => null),
+    };
+    expect(Object.keys(variants).sort()).toEqual(Object.keys(base).sort());
+    const seen = new Set<string>([ownListsRecipeVersion]);
+    for (const k of Object.keys(variants) as (keyof OwnListsVersionParts)[]) {
+      const v = ownListsRecipeVersionOf({ ...base, [k]: variants[k] } as OwnListsVersionParts);
+      expect(v, k).not.toBe(ownListsRecipeVersion);
+      expect(OWN_LISTS_VERSION_SHAPE.test(v), k).toBe(true);
+      seen.add(v);
+    }
+    expect(seen.size).toBe(Object.keys(variants).length + 1);
+  });
+  it('the parts are the named tables, not copies', () => {
+    const p = ownListsVersionParts();
+    expect(p.checks).toEqual(OWN_LISTS_CHECKS);
+    expect(p.switches).toEqual(OWN_LISTS_SWITCHES);
+    expect(p.addedNames).toEqual(OWN_LISTS_ADDED_NAMES);
+    expect(p.tmuxMarkers).toEqual(OWN_LISTS_TMUX_MARKERS);
+    expect(p.managedPaths).toEqual(OWN_LISTS_MANAGED_PATHS);
+    expect(p.parentSources).toEqual(OWN_LISTS_PARENT_SOURCES);
+    expect(p.configFile).toBe(OWN_LISTS_CONFIG_FILE);
+    expect(p.afterExitEntries).toEqual(OWN_LISTS_AFTER_EXIT_ENTRIES);
+    expect(p.argv).toBe(ownListsArgvFingerprint());
   });
 });
