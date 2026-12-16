@@ -57,8 +57,8 @@ below; Task 5 carries the measured correction of its line count.
    at once. Expected: no suite shows "could not be read"; every run is read again and shows its suite, never more than four reads
    live at once. Task 3 pins it.
 6. **A narrow width with a short path.** The wrap assertion must not demand two lines from a path that fits. Task 5 asserts it only
-   where the path's one-line width is wider than the box it is laid out in, and asserts that the fixture is that wide at 390 and
-   768 px.
+   where the path's one-line width is wider than its claim row's content width, and asserts that the fixture is that wide at 390
+   and 768 px.
 
 ---
 
@@ -94,7 +94,8 @@ read count is asserted as a difference, never as a total.
   drawn. (Green on main, which never checks; it is the guard against judging the snapshot, mutant M1c.)
 - `'a claim turns lapsed when its lease ends, not at the next clock tick'`: claim 87, `expiresAt: NOW + 5_000`; advance 6 s. Assert
   `li[data-claim="87"]` has `data-word="lapsed"`, its `.prc-expiry` reads `Lease: lapsed`, and there is no `Break claim 87` button.
-  Then unmount and assert `vi.getTimerCount()` is 0. (Main: still `active` with Break until the 30 s tick.)
+  Then, in a fresh render of the same claim, advance 2 s (its lease timer still armed), unmount and assert `vi.getTimerCount()` is
+  0. (Main: still `active` with Break until the 30 s tick.)
 - `'two claims whose leases end inside one clock window both turn lapsed when each ends'`: claims 87 and 88, `expiresAt` `NOW +
   5_000` and `NOW + 10_000`; advance 11 s. Assert both rows have `data-word="lapsed"` and neither has a Break button. (Red on main,
   and red against a lease timer keyed on rows drawn with the 30 s clock, mutant M1b.)
@@ -112,14 +113,14 @@ FAILS on a missing export.
 
 - `claimsTable.ts`: add `nextLeaseEnd` (signature above).
 - `ClaimsPanel.tsx`: hold the latest `claims` prop in a ref. In `submit`, before taking the in-flight slot, take the freshest row for
-  `c.id` from that ref (the row whose `claim.id` is `c.id` when the ref holds rows), falling back to the sheet's snapshot `c`. If
-  `!breakable(fresh, Date.now())`, set the sheet's refusal to `BREAK_REFUSAL_TEXT.lapsed`, call `onReload()` and return without
+  `c.id` from that ref (the row whose `claim.id` is `c.id` when the ref holds rows) and take its `claim`, falling back to the sheet's
+  snapshot `c`; call that `ClaimSummary` `fresh`. If `!breakable(fresh, Date.now())`, set the sheet's refusal to `BREAK_REFUSAL_TEXT.lapsed`, call `onReload()` and return without
   calling the door. No `sayOrHold` arm: `submit` is called only from the sheet open on `c`. A short comment says the console's
   clock decides, and that the window between the two clocks closes only at the door (a residual named in the task note).
 - `RunsClaimsTab.tsx`: keep the 30 s `useNow`; add a state `leaseNow` (starting at 0). The drawn clock is
   `drawnNow = Math.max(now, leaseNow)`, handed to `programmeClaimsOf`, and the lease-end effect is keyed on
-  `nextLeaseEnd(rows drawn with drawnNow)`. With an end, it arms one `setTimeout` (its handle a local of the effect, cleared in the
-  cleanup) for `min(max(end - Date.now() + 1, 0), 2 ** 31 - 1)` ms. When it fires: if `Date.now() < end` (the timer and the wall
+  `nextLeaseEnd(rows drawn with drawnNow)`. With an end, it arms one `setTimeout` (its handle held in a `let` local of the effect,
+  which every re-arm overwrites, so the cleanup clears whichever timer is pending) for `min(max(end - Date.now() + 1, 0), 2 ** 31 - 1)` ms. When it fires: if `Date.now() < end` (the timer and the wall
   clock are different clocks, and a clamped delay fires early), arm again for the time left; else `setLeaseNow(Date.now())`. Each
   fire moves the drawn clock past the end that armed it, so the key moves to the next later end and the effect never loops.
 
@@ -230,8 +231,9 @@ git commit -m "perf(programme): only a pending dispatch's row redraws every seco
 - [ ] **Step 2: Run them and see them fail**
 
 Run: `ccrc test -- ./node_modules/.bin/vitest run --maxWorkers=2 test/run-suites.test.tsx`
-Expected: the first two cases FAIL (no signal). The StrictMode case may pass on main, since main never aborts; it guards the abort's
-own regressions (mutants M3b and M3e).
+Expected: all three FAIL. The first two fail on the missing signal. The StrictMode case fails on its counts: on main the remount
+reads runs 1 to 4 once only, because the first mount's four reads stay in `flying` and the pump finds no free slot. Record that red.
+The case also guards the abort's own regressions (mutants M3b and M3e).
 
 - [ ] **Step 3: Implement**
 
@@ -328,7 +330,8 @@ Measured on main (all 12 width, skin and theme combinations, line height 16px ev
 In the page's `evaluate`:
 - `lineHeight = parseFloat(getComputedStyle(path).lineHeight)` and `lines = Math.round(path.getBoundingClientRect().height /
   lineHeight)`; drop the `|| '16'` fallback, which guards only an empty string (`'normal'` would give `NaN`).
-- `room` = the width of the box the path is laid out in (`path.getBoundingClientRect().width`).
+- `room` = the claim row's content width: for `row = path.closest('li')`, `row.clientWidth` less its computed `padding-left` and
+  `padding-right`. Not the path's own box, whose width equals the one-line width for a path that overflows unwrapped.
 - `oneLine` = the width of a clone of the path appended beside it with inline `position:absolute; visibility:hidden;
   white-space:nowrap; width:max-content; max-width:none; display:block; overflow:visible`, then removed.
 
@@ -347,7 +350,8 @@ Run (short `TMPDIR`, see Global Constraints):
 If the global setup's build passes its bound under load (measured: 3m29s against 170 s), build the dist once into the session temp
 root and run with a throwaway config in that temp root (its `root` set to the package, its imports absolute, its global setup
 providing the prebuilt dist); it never enters the work tree.
-Expected: PASS at all 12 combinations. Record `lines`, `oneLine` and `room` for every combination in the note.
+Expected: PASS at all 12 combinations. Record `lines`, `lineHeight`, `oneLine` and `room` for every combination in the note (the 4/2/2 lines
+and 16px line height above are claims this step measures again).
 
 - [ ] **Step 3: Mutant M5**
 
