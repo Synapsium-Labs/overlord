@@ -4,8 +4,9 @@
 // them equal for every role an own-lists capture is for, so a drift reads red here and never as a `listed` result the server
 // stores under a digest it does not hold (the server stores a result only when the digest equals its own).
 //
-// The mutants are built in the file, not in the tracked sources: a box that hashes other bytes, and a role whose row is edited
-// in a test-local copy. Each must differ from the server's digest, which is what makes the equality above worth anything.
+// The near-miss texts are built in the file, not in the tracked sources: the row text without its trailing newline, and the row
+// text with `longLived` flipped in a test-local copy. The hash of each must differ from both digests, which is what makes the
+// equality above worth anything. No digest function is mutated here.
 import { createHash } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import { boxLaunchDigestOf } from '../../agent/src/testbox/captureOwnLists.js';
@@ -40,9 +41,9 @@ describe('the box\'s launch digest equals the server\'s, for every role an own-l
 describe('the parity is red when either side\'s input changes (each digest differs from the hash of a near-miss text)', () => {
   it('the hash of the row text without its trailing newline differs from both digests, for every role', () => {
     for (const role of OWN_LISTS_ROLES) {
-      const mutant = sha256(launchRowTextOf(role).trimEnd());
-      expect(mutant).not.toBe(launchDigestOf(role));
-      expect(mutant).not.toBe(boxLaunchDigestOf(role));
+      const nearMiss = sha256(launchRowTextOf(role).trimEnd());
+      expect(nearMiss).not.toBe(launchDigestOf(role));
+      expect(nearMiss).not.toBe(boxLaunchDigestOf(role));
     }
   });
 
