@@ -18,7 +18,8 @@ first in a real Chrome (the repo's browser leg) and, where jsdom can hold it, in
 
 **Spec:** the measurement mailed to the coordinator for run 6198 (`measured`, 2026-12-16), which re-measured review
 4838's findings on main 7a330d6fd2; the coordinator's rulings, call 6039 (scope), call 6044 (the previous revision's
-changes, C1 to C15 and the nits) and call 6047 (this revision's, points 1 to 10); the wave 229 task note `docs/superpowers/programs/desktop-polish/visual-polish-round-2-header.md`
+changes, C1 to C15 and the nits), call 6047 (points 1 to 10) and call 6056 (the go, with this amendment's points 1 to
+9); the wave 229 task note `docs/superpowers/programs/desktop-polish/visual-polish-round-2-header.md`
 (sections 1, 2 and 7) and the wave 231 note `docs/superpowers/programs/desktop-polish/card-trim-tasks-worktrees.md`
 (carry G4) say what is settled.
 
@@ -35,10 +36,19 @@ changes, C1 to C15 and the nits) and call 6047 (this revision's, points 1 to 10)
 - Fixtures use made-up values and neutral names only (`project-a`, `lane-a`, `ws-a`).
 - A browser case changes a session's title through the harness's fleet frame (`opened.send('/ws/fleet',
   fleetFrame([...]))`, `browser/app.ts`) or a fixture, never by editing a DOM text node: the span and the button are two
-  elements, so React remounts the title on the swap and an edited node is lost (call 6044 C2, C15).
-- Every test and typecheck runs through `ccrc test -- <command>` from inside `pwa/`, vitest with `--maxWorkers=2`, in the
-  foreground; the browser leg with `CCRC_CHROME` set to a Chrome or Chromium binary; the typecheck with the package's own
-  binary, `ccrc test -- ./node_modules/.bin/tsc --noEmit`.
+  elements, so React remounts the title on the swap and an edited node is lost (call 6044 C2, C15). The one exception
+  (call 6056 point 9): the role-fact name-length sweep edits the button's text node in place, as now, inside one
+  synchronous evaluate, so no observer callback runs between its lengths; it starts from a title the fleet frame made cut.
+  A case that lengthens a name through the fleet frame waits for `button.chat-title-text` whose text is the whole new name
+  (the rename types into the span; the swap to the button remounts the label, which draws the name whole).
+- Every test and typecheck runs through `ccrc test -- <command>` in the foreground, vitest with `--maxWorkers=2`, from
+  inside `pwa/`, except Task 5's two server guards, which run from inside `server/` (call 6056 point 9); the browser leg
+  with `CCRC_CHROME` set to a Chrome or Chromium binary; the typecheck with the package's own binary,
+  `ccrc test -- ./node_modules/.bin/tsc --noEmit`.
+- A box is whole when both of the cut read's checks say so: `scrollWidth <= clientWidth` (the integer read) and its text's
+  width (a `Range` over its contents) no more than 0.01 px past its box's width (the sub-pixel read), that is
+  `!textCut(el)`; it is cut when either says otherwise (call 6056 point 5). Every "whole" and "cut" below, and every
+  measured trigger, means that.
 - Do not edit `pwa/test/control-census.test.ts` or `pwa/test/markup-census.test.ts` (another run holds them). If either
   reds, stop and report it; do not edit it.
 - No picture is committed. A source comment that cites code cites it by anchor or symbol, never by line.
@@ -58,7 +68,21 @@ changes, C1 to C15 and the nits) and call 6047 (this revision's, points 1 to 10)
   (389 px) is cut there, and the title floor wins (call 6039, call 6047 point 1). Task 3 pins 320, 390, 900 and 1280 around
   the measured trigger.
 
-## Changes in this revision (call 6047)
+## Amended at the go (call 6056)
+
+| Point | Where |
+|---|---|
+| 1 the role-fact coordinator is a workspace session | Task 1 "Intended changes", the role-fact sweep (its name, not its project, lengthened) and the long-name picture |
+| 2 the observer rebuilt at each toggle | Task 1 Interfaces (`useTitleCut`: no observer and no read while open) and step 1 (the stub drops a callback on disconnect) |
+| 3 step 0 is a move with a rename and a fold | Task 1 step 0 (said plainly; no new test in it) and step 1 (`text-cut.test.ts` lands with Task 1) |
+| 4 the note's four triggers | Task 5 step 1 (900 added) |
+| 5 two figures re-measured, "whole" defined | Global Constraints (whole by both checks); the measured table and its note below; Task 3 step 1; Deviations found |
+| 6 the Tab walk's start | Task 1 step 3 (from the last element before the title's row, Back where drawn; 10 presses) |
+| 7 the step 2 wording | Task 1 step 2 |
+| 8 the cut read's mutants | Task 1 step 7, mutants (m) and (n) |
+| 9 the two exceptions | Global Constraints (the sweep's in-place edit; the server guards from `server/`) |
+
+## Changes in the previous revision (call 6047)
 
 | Point | Where |
 |---|---|
@@ -80,15 +104,29 @@ two rules injected into the page for the "with the floor" columns; 1rem is 16 px
 | Width | Title row (`.chat-title-wrap`) | Title on main | Crumb cap (row less 5rem) | Title with the floor | Trigger (characters) | Without `container-type`: cap, trigger |
 |---|---|---|---|---|---|---|
 | 320 | 300 px | 0 px | 220 px | 62.98 px | 33 | 240 px, 36 |
-| 390 | 370 px | 0 px | 290 px | 62.98 px | 44 | 310 px, 47 |
+| 390 | 370 px | 0 px | 290 px | 62.98 px | 43 | 310 px, 46 |
 | 900 | 372.19 px | 0 px | 292.19 px | 62.98 px | 44 | 820 px (the viewport less 5rem), 124 |
-| 1280 | 698.34 px | 171 px | 618.34 px | 171 px | 93 | 1200 px, 179 |
+| 1280 | 698.34 px | 171 px | 618.34 px | 171 px | 93 | 1200 px (the viewport less 5rem), more than 179 |
 
-The trigger is the longest project name of the case's letters whose crumb stays whole; it does not move with the title
-(the same figures beside `ws-c-a-branch-title` and beside `ws-e`). The title's floor is 5rem less the separator (9.02 px)
-and the heading's two gaps around it (8 px): 62.98 px. On main the title is 0 px at 900 beside any title, as at 320 and 390.
+The trigger is the longest project name of the case's letters whose crumb stays whole by both checks (Global
+Constraints); it does not move with the title (the same figures beside `ws-c-a-branch-title` and beside `ws-e`). The
+title's floor is 5rem less the separator (9.02 px) and the heading's two gaps around it (8 px): 62.98 px. On main the title
+is 0 px at 900 beside any title, as at 320 and 390.
 
-## Folded in the previous revision (call 6044 and call 6039)
+Re-measured at the go (call 6056 point 5), on main 7a330d6fd2 with the rules injected, each check read at the trigger
+and one past it (text width by a `Range`, box width by `getBoundingClientRect`):
+- 390: 43 characters are whole (text 283.81 px in its box); 44 are 290.41 px of text in a 290 px box, whole to the
+  integer read only (scroll and client both 290), so cut. The trigger is 43; the previous revision's 44 was the integer
+  read's. Without `container-type` likewise: 46 whole (303.61 px), 47 cut by the sub-pixel read (310.20 px in 310).
+- 1280 without `container-type`: the document is 1280 px wide (`clientWidth` equals `innerWidth`, no scrollbar), so the
+  cap is 1200 px. The case's letters end at 179 characters (the 59-character project three times with two hyphens),
+  whose text is 1181.39 px, still whole under that cap, so 179 was where the letters ran out, not a trigger; the trigger
+  lies past it. At the per-character advance (about 6.6 px) the 18.6 px left fit about two more characters. With the
+  rules, 93 at 1280 is 613.80 px whole in a 618.34 px cap and 94 is 620.41 px, cut.
+- 320 and 900 are unchanged by the second check: 33 (217.81 px; 34 is 224.41 px in 220) and 44 (290.41 px in a
+  292.19 px box; 45 is 297.00 px), and 36 and 124 without the container.
+
+## Folded earlier (call 6044 and call 6039)
 
 | Point | Where |
 |---|---|
@@ -150,7 +188,10 @@ stays as now.
   a span and back, losing the node, in the frame it closes). The layout effect's dependencies are `[el, open]`, so it also
   reads when `open` turns false, in the closed shape, before paint (call 6047 point 4: cut, open, widen until the text
   fits, close; the open and the closed boxes are the same size, so no observer fires, and without that read an uncut
-  title stays a button). False while `el` is null; disconnects on cleanup. Why not `useMeasured`
+  title stays a button). False while `el` is null; disconnects on cleanup. Said outright (call 6056 point 2): when `open`
+  turns true the effect's cleanup disconnects the closed observer, and the new run makes no read and installs no observer,
+  so nothing can read the open shape; when `open` turns false the new run reads once and installs a fresh observer. No
+  callback reads `open` through a closure or a ref: an observer exists only while closed. Why not `useMeasured`
   (`lib/useMeasured.ts`), recorded in the hook's comment: that observer hands a reader one element's width through a ref
   that never changes, and this decision needs the text's width against the box, follows an element React replaces (span
   and button), and holds while open; it decides one control's shape, not a layout from a width.
@@ -188,21 +229,31 @@ stays as now.
   CONTROL that some point under the line is no status's, and its "off" style stand. The closed header height it compares
   is the same page's, so a long name changes no pinned figure.
 - `role-fact.browser.test.ts`, the name-length sweep: before the sweep the coordinator's title is made cut through the
-  fleet frame (its project, 130 characters, since a main checkout's title is its project), and the case waits for
-  `button.chat-title-text`; the sweep then edits that button's text node inside its one synchronous evaluate, as now, so
-  it measures the button at every length. The long-name picture sends the long name through the fleet frame too.
+  fleet frame: its session's name set to 130 characters of the sweep's words (call 6056 point 1: the fixture's
+  coordinator, `head-coord`, is a workspace session, so its title is its name and its project is the crumb; a longer
+  project would lengthen the crumb, which before Task 3 pushes the badge past the heading in Instrument and leaves
+  Refined's title uncut). The case waits for `button.chat-title-text` with that whole name; the sweep then edits that
+  button's text node inside its one synchronous evaluate, as now, so it measures the button at every length (the one
+  exception in Global Constraints). The long-name picture sends its long name as the session's name through the fleet
+  frame too, and waits for `.chat-title-text`'s text to be that whole name (a picture asserts nothing about its tag).
 
 - [ ] **Step 0: Move the cut read, alone, first** (call 6047 point 8). `nameCut` and its comment move from DocsHead.tsx to
   `lib/textCut.ts` as `textCut`, its body joined to the integer read `rowFits` makes beside it (`el.scrollWidth >
   el.clientWidth ||` the moved body), so `rowFits`'s line becomes `if (textCut(here)) return false;`, the same boolean;
   DocsHead.tsx changes only that line, the removed function and an import. `docsHeadWords.ts`'s head comment says the cut
-  read now lives in `lib/textCut.ts`. `text-cut.test.ts` (its four cases below) pins the moved reader. Run
-  `docs-desk-head`, `text-cut`, and the browser files `docs-compact-head` and `docs-drawer-ways-in`: all pass, the Docs
-  head cases unchanged. Commit `refactor(console): the Docs head's cut read moves to lib/textCut.ts (no behaviour change)`.
+  read now lives in `lib/textCut.ts`. Said plainly (call 6056 point 3): this commit is a move with a rename (`nameCut`
+  to `textCut`) and a fold (the integer read joins the function; the one caller's boolean is unchanged), and it adds no
+  test. Its characterization is the Docs head's own cases, green before and after it with no edit: `docs-desk-head`, and
+  the browser files `docs-compact-head` and `docs-drawer-ways-in`; run all three. The new pin of the moved reader,
+  `text-cut.test.ts`, cannot be green against the old code (`nameCut` is not exported), so it lands in Task 1's commit
+  (step 1), where its mutants, (h), (m) and (n), prove it. Commit `refactor(console): the Docs head's cut read moves to lib/textCut.ts
+  (no behaviour change)`.
 - [ ] **Step 1: Write the failing unit cases.** A helper in `header.test.tsx`, `stubTitleCut(cut: boolean): () => void`,
   defines `scrollWidth` and `clientWidth` getters on `HTMLElement.prototype` (400 and 100 for a `.chat-title-text` when
   cut, else the original), returning the restore; and `captureResizeObservers()`, which installs a `ResizeObserver` stub
-  that records its callbacks and returns `fire()` (calls each with `[]` inside `act`). Each case that blurs spies
+  that records its callbacks and returns `fire()` (calls each with `[]` inside `act`). The stub drops an observer's
+  callback on `disconnect()`, as a real observer stops delivering, so `fire()` reaches only connected observers and a
+  callback built before a toggle can never read for a harness reason (call 6056 point 2). Each case that blurs spies
   `document.hasFocus` to return true (jsdom's answer around a blur is not relied on), except the window case, which returns
   false. One stub story (call 6047 point 10): the coordinator badge file needs one cut title for one read, so it defines its
   own three-line stub with the same two getters rather than importing from a test file or adding a shared helper module
@@ -228,22 +279,26 @@ stays as now.
   - `it('a focused title stays a button while the window is away')` (point 5): cut stub, `toggle.focus()`, swap to uncut,
     `fire()`; `document.hasFocus` returns false, `fireEvent.blur(toggle)`: still a `BUTTON`; `hasFocus` true again,
     `toggle.blur()`: a `SPAN`.
-  - `text-cut.test.ts`: `textCut` true for scroll 101 over client 100; false for 100 and 100 with no `Range` geometry; with
+  - `text-cut.test.ts` (new in this commit, not step 0's; call 6056 point 3): `textCut` true for scroll 101 over client 100; false for 100 and 100 with no `Range` geometry; with
     `Range.prototype.getBoundingClientRect` and the element's `getBoundingClientRect` stubbed (text 100.4 wide, box 100):
     true; (text 100.005, box 100): false.
 - [ ] **Step 2: Run them and see them fail.** `ccrc test -- ./node_modules/.bin/vitest run --maxWorkers=2
-  test/header.test.tsx`. Expected: the uncut case, both open-title cases that end on a `SPAN`, the focused case and the
-  window case fail (a `BUTTON` today, the title never a span); the same-node and open-arm cases pass on main (each title
-  is always a button there) and are proved by their mutants, (g) and (d).
+  test/header.test.tsx`. Expected: the uncut case, the first open-title case ("… closing reads it again", the one that
+  ends on a `SPAN`), the focused case and the window case fail (a `BUTTON` today, the title never a span); the same-node
+  and open-arm cases end on a button, pass on main (each title is always a button there) and are proved by their mutants,
+  (g) and (d) (call 6056 point 7). `text-cut.test.ts` passes from its first run (a pin of moved code; mutants (h), (m),
+  (n)).
 - [ ] **Step 3: Write the failing browser cases** in session-polish's round-2 describe. Fixtures: `NO_PR` (`ws-b`, short)
   as now, and `MID` (`project-a-ws-d`, workspace `ws-d`, name `ws-d-a-session-name-of-about-forty-characters` padded to 48
   characters, idle: whole at 1280 and cut at 360 in both skins, which the case asserts before relying on it); add `MID` to
   `HEADER_FIXTURE`.
   - `the uncut title is plain text and no stop on the way to the actions (${named(view)})`, `views([390, 1280])`, `NO_PR`:
-    tag `SPAN`, no `aria-expanded`; focus `document.body`, then Tab until focus is inside `.chat-head-actions` or 40
-    presses, recording each stop: focus reached the actions (the CONTROL, so the walk passed the title's place after
-    Back), and no stop was `.chat-title-text` (call 6047 point 6: Back comes before the title, so stopping at the first
-    header element could not fail).
+    tag `SPAN`, no `aria-expanded`; focus the last drawn, focusable element before `.chat-title-wrap` in document order
+    (Back at 390, where it is drawn; at 1280, where the desk hides Back, the element before the head; call 6056 point 6:
+    a walk from the body would spend its budget on the skip link, the bar, the banners and the fleet column), then Tab
+    until focus is inside `.chat-head-actions` or 10 presses, recording each stop: focus reached the actions (the CONTROL,
+    so the walk passed the title's place), and no stop was `.chat-title-text` (call 6047 point 6: Back comes before the
+    title, so stopping at the first header element could not fail).
   - In "the long title is one line, cut …", the description read through Chromium's own tree (`ctx.newCDPSession(page)`,
     `DOM.getDocument`, `DOM.querySelector` for `.chat-head .chat-title-text`, `Accessibility.getPartialAXTree({ nodeId,
     fetchRelatives: false })`): `name.value` is `TITLE` and `description` absent or empty. Its comment says this is
@@ -283,7 +338,10 @@ stays as now.
   case red; (i) the coarse padding and margin on `.chat-title > .chat-title-text` again (both elements): the coarse span
   case red (point 7); (j) the layout effect's dependencies without `open` (no read at close): the first open-title unit
   case red at its close (point 4); (k) `onBlur` clears `focused` whatever `document.hasFocus()` says: the window case red
-  (point 5); (l) `cursor: pointer` on `.chat-title-text` again: the coarse span case red on its cursor.
+  (point 5); (l) `cursor: pointer` on `.chat-title-text` again: the coarse span case red on its cursor; (m) `textCut`
+  without its `el.scrollWidth > el.clientWidth` check: the integer `text-cut` case (scroll 101 over client 100, no
+  `Range` geometry) red; (n) the tolerance 0.01 set to 0: the tolerance `text-cut` case (text 100.005, box 100) red
+  (call 6056 point 8).
 - [ ] **Step 8: Commit** `fix(console): the session title is a toggle only where it is cut (review 4838 G2)`.
 
 ### Task 2: The title's text can be selected (G5)
@@ -353,9 +411,10 @@ stays as now.
 - [ ] **Step 1: Re-measure the trigger, then write the browser cases** in the session-header file, a new describe. The
   plan's table was measured on main with the two rules injected; the build re-measures it on its own tree, in scratch
   (never committed), in Instrument (phosphor) at 320, 390, 900 and 1280 (the longest project name of the case's letters
-  whose crumb is whole beside `ws-c-a-branch-title`), and the note records the four. `TRIGGER_390` and `TRIGGER_900` go
-  into the file as constants with their measured date (44 and 44 in the table; a build figure that differs is used and
-  said in the note). Fixtures: `LONG_CRUMB` (project `project-a-with-a-very-long-project-name-that-fills-the-line`, 59
+  whose crumb is whole by both checks beside `ws-c-a-branch-title`, read at the trigger and one past it, with the text
+  and box widths), and the note records the four. `TRIGGER_390` and `TRIGGER_900` go into the file as constants with
+  their measured date (43 and 44 in the table, call 6056 point 5; a build figure that differs is used and said in the
+  note). Fixtures: `LONG_CRUMB` (project `project-a-with-a-very-long-project-name-that-fills-the-line`, 59
   characters, workspace `ws-c`, name `ws-c-a-branch-title`), `LONG_CRUMB_SHORT` (the same project, workspace and name
   `ws-e`), `UNDER` and `OVER` (projects of `TRIGGER_390 - 2` and `TRIGGER_390 + 3` characters, name
   `ws-c-a-branch-title`), `FITS_SHORT` (a project of `TRIGGER_900 - 2` characters, workspace and name `ws-e`); add the
@@ -372,11 +431,10 @@ stays as now.
     whole at 900); in Refined at every width and in Instrument at 1280 it is whole.
   - `a long project name beside a short title is cut at 900 and whole at 1280 (${named(view)})`, `views([900, 1280])`,
     `LONG_CRUMB_SHORT`: in Instrument at 900 the crumb is cut, its width `capOf()` within 1 px, and the title `ws-e` whole
-    (`scrollWidth <= clientWidth`); at 1280, and in Refined at both, the crumb's `scrollWidth <= clientWidth` and its text
-    whole (C1; the title floor wins at 900, call 6047 point 1).
+    (by both checks, read in the page); at 1280, and in Refined at both, the crumb whole by both checks and its text the
+    project (C1; the title floor wins at 900, call 6047 point 1).
   - `a project name that fits the row less the floor stays whole beside a short title at 900 (${named(view)})`,
-    `views([900])`, `FITS_SHORT`: the crumb whole (`scrollWidth <= clientWidth`, its text the project), the title `ws-e`
-    whole.
+    `views([900])`, `FITS_SHORT`: the crumb whole by both checks, its text the project; the title `ws-e` whole.
   - `a project name just under the trigger stays whole at 390, and just over it gives way (${named(view)})`, Instrument,
     both palettes, 390: `UNDER`'s crumb whole and the title at least `floorOf() - 0.5`; `OVER`'s crumb cut and its width
     `capOf()` within 1 px.
@@ -438,7 +496,7 @@ stays as now.
 
 - [ ] **Step 1: Write the note**: the measurement (each of G2 to G12: holds, where, the evidence, its class), the four
   tasks with the before and after figures (title box widths, the selection strings, the heading's scroll and client
-  widths, the measured triggers at 320, 390 and 1280, the ring's pixels and contrast), the red-first counts and the
+  widths, the measured triggers at 320, 390, 900 and 1280 (call 6056 point 4), the ring's pixels and contrast), the red-first counts and the
   mutant table, G7 and G8 closed with their evidence by file and line at 7a330d6fd2 (call 6047 point 9: the session door
   hook, `pwa/src/inspector/sessionDoor.ts` line 23, `export function useSessionDoor`; the History section's two lines,
   `pwa/src/inspector/HistorySection.tsx` line 5, its import, and line 11, `useSessionDoor('open-history')`; the Inspector
@@ -471,8 +529,9 @@ run's (claim 11158) and are not edited.
   0 px, focusable and drawn as nothing (review 4838 G6, F4). Now the title keeps a floor of its row: the crumb is whole
   wherever the title's row leaves the title at least 5rem less the separator and its gaps (62.98 px), and gives way, cut
   with an ellipsis at the row's width less 5rem, below that, in Instrument only (Refined's crumb has a line of its own).
-  The trigger does not depend on the title's length. Measured on main 7a330d6fd2 with the rules injected (the table under
-  "Changes in this revision"): 33 characters at 320 (row 300 px), 44 at 390 (row 370 px), 44 at 900 (the detail pane's
+  The trigger does not depend on the title's length. Measured on main 7a330d6fd2 with the rules injected, whole by both of
+  the cut read's checks (the table under "Changes in the previous revision", re-measured at the go, call 6056 point 5):
+  33 characters at 320 (row 300 px), 43 at 390 (row 370 px), 44 at 900 (the detail pane's
   row, 372 px) and 93 at 1280 (row 698 px). At 900 a 59-character project's crumb (389 px) is therefore cut beside any
   title, the title floor winning as call 6039 ruled (call 6047 point 1); on main the title there is 0 px. The build
   re-measures the four widths on its tree and the note records them.
