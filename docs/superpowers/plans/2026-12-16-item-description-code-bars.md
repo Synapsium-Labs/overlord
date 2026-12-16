@@ -164,7 +164,7 @@ rest of Task 3.
 - Modify: `pwa/src/ledgers/ItemView.tsx` (the `wi-why-rec` section; the `RadioFieldset`'s `describedBy`)
 - Modify: `pwa/test/item-view.test.tsx` (the recommendation `describe` block)
 - Modify: `docs/superpowers/programs/desktop-polish/item-view-reading.md` (S7: the "stated limit (review 4219 F7)" sentence
-  only), with a `Ledger-Edit: D-TBD-item-view-reading-limit-sentence` trailer on the head commit of the push
+  only), with a `Ledger-Edit:` trailer naming D-9862 on the head commit of the push
 
 **Interfaces:**
 - Consumes: `ItemMarkdownProps.twinId` (Task 1).
@@ -244,6 +244,6 @@ rest of Task 3.
 
 ## Deviations found
 
-- `D-TBD-item-view-reading-limit-sentence`: the brief keeps existing files under `docs/superpowers/programs/` untouched; the
-  coordinator's ruling S7 (call 6015) asks for the stale sentence in `item-view-reading.md` to be amended, so this wave edits
-  that one sentence under a `Ledger-Edit:` trailer.
+- **D-9862** (`item-view-reading-limit-sentence`): the brief keeps existing files under `docs/superpowers/programs/`
+  untouched; the coordinator's ruling S7 (call 6015, accepted in call 6017) asks for the stale sentence in
+  `item-view-reading.md` to be amended, so this wave edits that one sentence under a `Ledger-Edit:` trailer.

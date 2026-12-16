@@ -171,9 +171,9 @@ the bar is not drawn. The sentence in `item-view-reading.md` says so, and it sta
 
 | Slug | What | Why |
 |---|---|---|
-| `D-TBD-item-view-reading-limit-sentence` | this wave edits one sentence of `docs/superpowers/programs/desktop-polish/item-view-reading.md` (the "stated limit" sentence on the choices' description) | the brief keeps existing files under `docs/superpowers/programs/` untouched; ruling S7 (call 6015) asked for that one stale sentence to be amended, accepted in call 6017. Carried by a `Ledger-Edit:` trailer on the head commit of the push |
+| D-9862 (`item-view-reading-limit-sentence`) | this wave edits one sentence of `docs/superpowers/programs/desktop-polish/item-view-reading.md` (the "stated limit" sentence on the choices' description) | the brief keeps existing files under `docs/superpowers/programs/` untouched; ruling S7 (call 6015) asked for that one stale sentence to be amended, accepted in call 6017. Carried by a `Ledger-Edit:` trailer on the head commit of the push |
 
-The coordinator allocates the number.
+The coordinator issued D-9862 for it; the plan's Deviations found section defines it.
 
 ### Other measured deviations from the brief
 
