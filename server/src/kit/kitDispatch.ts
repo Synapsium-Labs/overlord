@@ -10,15 +10,20 @@ import { KIT_LIVE_CAP, KIT_ROLES_CAP, KIT_ROUTE_CAP, ROUTE_ARGV_CAP, capSupporte
 import type { FleetState } from '../fleetstate.js';
 import type { CoordStore } from '../coord/store.js';
 import { laneArmRowViewOf } from '../coord/laneArm.js';
+import type { KitStoreView } from './decideKit.js';
+import { flowLayerOfProgramme, type FlowLayerReads } from './flowLayerRead.js';
 import { kitStoreView } from './kitStore.js';
 import { kitRoleOfRun, kitRouteFieldOf, kitRouteFor, type KitMintCaps, type KitRouteDecision } from './kitRoute.js';
 
-type KitCoord = Pick<CoordStore, 'db' | 'laneArmSetting'>;
+type KitCoord = Pick<CoordStore, 'db' | 'laneArmSetting'> & FlowLayerReads;
 
-/** The kit a session of `role` in `project` is minted with. */
-export function kitRouteForSession(coord: KitCoord, s: { role: FleetRole; project: string }, caps: KitMintCaps): KitRouteDecision {
+/** The kit a session of `role` in `project` is minted with. A `programme` (a dispatched run's) adds the layer of the flow it pins;
+ *  a mint with none (a console create, the designation's) asks no flow layer. */
+export function kitRouteForSession(coord: KitCoord, s: { role: FleetRole; project: string; programme?: string }, caps: KitMintCaps): KitRouteDecision {
+  const programme = s.programme;
   return kitRouteFor({
     role: s.role, project: s.project, liveArm: caps.liveArm, rolesArm: caps.rolesArm,
+    ...(programme !== undefined ? { readFlowLayer: (store: KitStoreView) => flowLayerOfProgramme(coord, programme, store) } : {}),
     readLane: (lane) => { try { return laneArmRowViewOf(lane, coord.laneArmSetting(lane)); } catch { return null; } },
     readStore: () => {
       let read;
@@ -28,9 +33,10 @@ export function kitRouteForSession(coord: KitCoord, s: { role: FleetRole; projec
   });
 }
 
-/** The kit a run's session is minted with: a review run's is a reviewer, any other run's a worker. */
-export function kitRouteForDispatch(coord: KitCoord, run: { kind: string; project: string }, caps: KitMintCaps): KitRouteDecision {
-  return kitRouteForSession(coord, { role: kitRoleOfRun(run.kind), project: run.project }, caps);
+/** The kit a run's session is minted with: a review run's is a reviewer, any other run's a worker, with the layer of the flow the
+ *  run's programme pins. */
+export function kitRouteForDispatch(coord: KitCoord, run: { kind: string; project: string; program?: string }, caps: KitMintCaps): KitRouteDecision {
+  return kitRouteForSession(coord, { role: kitRoleOfRun(run.kind), project: run.project, ...(run.program !== undefined ? { programme: run.program } : {}) }, caps);
 }
 
 /** A create's route with the decided kit added, as `kitRouteFieldOf` rules (a create the server makes knows its role: the

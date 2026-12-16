@@ -8,13 +8,14 @@
 // advertises `kit-live-v1` (`liveArm`, read by the caller), else `shadow`: a live kit is never minted for a box that cannot launch it.
 // A row that cannot be read mints nothing, so the dispatch launches as today. The kit is `decideKit`'s, whole: the role
 // layer, the project layer, the built-in `ccrc`, and the policy after the union; a refused kit is the dispatch's to log.
+// Kit wave 19: a dispatched run has a programme, and the flow it pins adds its met packages to that union (`readFlowLayer`).
 import { FLEET_ROLES, isFleetRole, type FleetRole } from '../../../shared/fleetRoles.js';
 import { KIT_ROLE_LANES, type KitLaunchRole, type LaneArmLane, type LaneArmRowView } from '../../../shared/lane-arm.js';
 import type { ReadFailure } from '../../../shared/agent-protocol.js';
 import {
   KIT_LANE_WORDS, KIT_LAUNCH_WORDS, KIT_ROUTE_MAX_BYTES, KIT_ROUTE_MODES, KIT_ROUTE_NAME_RE, KIT_ROUTE_VERSION_RE, parseKitEntries,
-  type KitEntry, type KitLaunchView, type KitLayer, type KitPin, type KitPinCheck, type KitPinView, type KitRefusal, type KitRouteMode,
-  type KitRouteValue, type KitTornPinRoute,
+  type KitEntry, type KitFlowLayerRow, type KitLaunchView, type KitLayer, type KitPin, type KitPinCheck, type KitPinView, type KitRefusal,
+  type KitRouteMode, type KitRouteValue, type KitTornPinRoute,
 } from '../../../shared/kit.js';
 import { decideKit, kitDigestOf, type KitStoreView } from './decideKit.js';
 
@@ -83,6 +84,11 @@ export function kitRoleOfRun(kind: string): FleetRole {
   return kind === 'review' ? 'reviewer' : 'worker';
 }
 
+/** What the programme's pinned flow adds to a kit, as the mint reads it (Kit wave 19; declared here by its consumer, answered by
+ *  `flowLayerRead.ts#flowLayerOfProgramme`): no flow pinned, the layer (its `packages` are met store names only), or why the
+ *  flow could not be read. */
+export type FlowLayerRead = { kind: 'none' } | { kind: 'layer'; row: KitFlowLayerRow } | { kind: 'unreadable'; detail: string };
+
 export interface KitRouteInputs {
   role: FleetRole;
   /** The project the session is minted in: its project layer's key. */
@@ -91,6 +97,9 @@ export interface KitRouteInputs {
   readLane: (lane: LaneArmLane) => Pick<LaneArmRowView, 'stored' | 'live'> | null;
   /** The store, asked only once the role and the row admit a kit: its layers and view, or null when it cannot be read. */
   readStore: () => { layers: readonly KitLayer[]; store: KitStoreView } | null;
+  /** The pinned flow's layer (Kit wave 19), asked after the store is read, with that store. Absent for a mint with no programme
+   *  (a console create, a hand run): no flow layer, today's kit. */
+  readFlowLayer?: (store: KitStoreView) => FlowLayerRead;
   /** The fleet box's ccd advertises `kit-live-v1` (`KIT_LIVE_CAP`): it composes a live kit's launch. The dispatch reads the cap
    *  and hands the fact here; a box without it is minted `shadow` whatever the row says. */
   liveArm: boolean;
@@ -105,8 +114,15 @@ export type KitMintCaps = Pick<KitRouteInputs, 'liveArm' | 'rolesArm'>;
 
 export type KitRouteDecision =
   | { kind: 'none' }
-  | { kind: 'route'; value: string }
+  /** `flowNeeds`: how many of the pinned flow's package needs the store could not meet (Kit wave 19); present only when there are
+   *  some, so a decision with none is `{ kind: 'route', value }`, today's. The kit is minted all the same: an unmet need never refuses. */
+  | { kind: 'route'; value: string; flowNeeds?: number }
   | { kind: 'refused'; refusal: KitRefusal | 'too-large' };
+
+/** The run event a dispatch journals for a route whose flow has unmet needs: the ONE place the word is spelled. */
+export function kitFlowNeedsWordOf(d: KitRouteDecision): string | null {
+  return d.kind === 'route' && d.flowNeeds !== undefined ? `kit-flow-needs:${d.flowNeeds}` : null;
+}
 
 export function kitRouteFor(i: KitRouteInputs): KitRouteDecision {
   const laneName = kitLaneOfRole(i.role);
@@ -116,11 +132,18 @@ export function kitRouteFor(i: KitRouteInputs): KitRouteDecision {
   const s = i.readStore();
   if (s === null) return { kind: 'refused', refusal: 'store-unreadable' };
   const layer = (scope: KitLayer['scope'], key: string): KitLayer | null => s.layers.find((l) => l.scope === scope && l.key === key) ?? null;
+  // The programme's pinned flow adds its MET packages (Kit wave 19, call 5958): a flow that cannot be read refuses, never a kit
+  // without its flow layer; an unmet need is counted and journalled by the dispatch, never a refusal.
+  const flow = i.readFlowLayer?.(s.store) ?? { kind: 'none' as const };
+  if (flow.kind === 'unreadable') return { kind: 'refused', refusal: 'flow-unreadable' };
+  const flowPackages = flow.kind === 'layer' ? flow.row.packages : [];
   const d = decideKit({ role: i.role, profile: FLEET_ROLES[i.role].launchProfile, roleLayer: layer('role', i.role),
-    projectLayer: layer('project', i.project), flowPackages: [], store: s.store });
+    projectLayer: layer('project', i.project), flowPackages, store: s.store });
   if (d.kind === 'refused') return { kind: 'refused', refusal: d.refusal };
   const value = encodeKitRoute({ mode: lane.live && i.liveArm ? 'live' : 'shadow', role: i.role, digest: d.kit.digest, entries: d.kit.entries });
-  return value === null ? { kind: 'refused', refusal: 'too-large' } : { kind: 'route', value };
+  if (value === null) return { kind: 'refused', refusal: 'too-large' };
+  const flowNeeds = flow.kind === 'layer' ? flow.row.needs.length : 0;
+  return flowNeeds > 0 ? { kind: 'route', value, flowNeeds } : { kind: 'route', value };
 }
 
 /** Whether a create sends the decided kit (Kit W3): the ONE rule every minting path asks. The field rides only to a box that

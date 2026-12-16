@@ -131,6 +131,18 @@ describe('routeWithKit', () => {
     c.setLaneArm(KIT_LAUNCH_OVERLORD_LANE, 'shadow', 2);
     expect(parseKitRoute(kitOf(routeWithKit(c, fleetOf(ALL_CAPS), 'overlord', OVERLORD_PROJECT, null))!)).toMatchObject({ role: 'overlord' });
   });
+
+  // Kit wave 19: a console create has no programme, so no flow layer is asked and the kit is today's.
+  it('never asks a flow layer: no flow reader is called, and the kit is the one with no flow', () => {
+    const c = freshCoord();
+    c.setLaneArm(KIT_LAUNCH_PLAIN_LANE, 'shadow', 1);
+    const asked = vi.spyOn(c, 'readProgrammeFlowPin');
+    const runs = vi.spyOn(c, 'openRunsForSession');
+    const out = routeWithKit(c, fleetOf(ALL_CAPS), 'plain', PROJECT, null);
+    expect(parseKitRoute(kitOf(out)!)).toMatchObject({ mode: 'shadow', role: 'plain' });
+    expect(asked).not.toHaveBeenCalled();
+    expect(runs).not.toHaveBeenCalled();
+  });
 });
 
 // ── the console's creates ───────────────────────────────────────────────────────────────────────────────────────────────
