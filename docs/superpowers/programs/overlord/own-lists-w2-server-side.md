@@ -4,15 +4,17 @@ Overlord programme, wave 388, run 6079, ticket `own-lists-w2-server-side` (epic 
 [`2026-12-14-overlord-own-lists-capture-design.md`](../../specs/2026-12-14-overlord-own-lists-capture-design.md), its
 wave 2 (sections 2, 4.2, 4.3, 8 and 9). Base: main `363d3530ea` (W1b, #5062). W1c (the box's runner, run 6078) ran beside
 this wave. No deviation number was taken: the wave's allocated block stays unused, and every departure below is named by
-slug.
+slug. A pre-landing round (below) followed review 6091 and, once W1c merged, review 6098 of W1c.
 
 ## What was built
 
 - **The L1 decider, `shared/ownListsLane.ts`** (ring L1, context C3). It imports only `shared/` siblings and no `node:*`,
   so the lane passes the digests in.
-  - `nextOwnListsJob` walks the trusted builds, newest first, and picks the first whose row for the Overlord's current
-    digest is missing, holds no result, is refused, or holds another recipe version, once its retry is due
-    (`BUILD_CAPTURE_RETRY_MS`). A row inside its spacing makes it answer null.
+  - `nextOwnListsJob` walks the candidate builds, newest first: the newest trusted build, and every other trusted build a
+    live session runs (the sessions' builds, which the lane's sweep already carries; null, empty or unmeasured means the
+    newest trusted build only). It picks the first whose row for the Overlord's current digest is missing, holds no
+    result, is refused, or holds another recipe version, once its retry is due. A row inside its spacing makes it answer
+    null. A build given up (the retry bound, below) is skipped.
   - `ownListsToStore` is the store rule. It skips a result of another recipe version (`another-version`) or another digest
     than the server's (`another-digest`). A `listed` result is stored less the profile's own names: the surface's `skills`
     and the keys of its `readerTypes`. Any other word is stored with no names.
@@ -38,7 +40,8 @@ slug.
   - It reads the answer through `readOwnListsCaptureResult`, acts on `ownListsToStore`'s answer, and writes only
     through the store.
   - The digest is `launchDigestOf('overlord')`, overridable in the deps for tests. The recipe version is a dependency,
-    `ownListsRecipeVersion`; while it is absent, the pass sends nothing.
+    `ownListsRecipeVersion`, bound in `server/src/index.ts` only (review 6091 K2); while it is absent (a test, a script),
+    the pass sends nothing.
 - **The port and its arms** (W1b's departure `answerof-arm-with-wave-2`, review 6004 m7).
   - `BuildCaptureJob` takes `recipe: 'own-lists'` with `role`.
   - The `testboxCapture` member of `FleetIO` takes `[build, 'own-lists', role]`, in its local arms and its remote arm,
@@ -100,16 +103,116 @@ slug.
   - the field removed;
   - another digest passed.
 
+## Pre-landing round (fix-round 64175)
+
+In the order the coordinator set, each a commit of its own:
+
+1. **The merge of `origin/main`** (W1c #5091, D-9770, D-9771). Measured conflicts: `server/src/coord/schema.ts` (both
+   sides added migrations at the end) and the five rewind suites that count entries (`coord-db`, `limit-samples-store`,
+   `overlord-autostart-store`, `overlord-consent-store`, `run-close-switch`). Resolution: `main`'s blocks and comments
+   kept byte-identical; this table's entry renumbered to 183 after them; in each suite only this table's drop line (first)
+   and the version pins changed. See `migration-positional`.
+2. **The recipe version moves when the argv rule loosens** (review 6098 F2 and F3). `shared/ownListsLaunch.ts` builds the
+   verdict from its two patterns (`ownListsArgvVerdictWith`, `OWN_LISTS_ARGV_GRAMMAR`; the real verdict is that builder
+   over the real patterns, one body), and the probe table gains seven probes: valid JSON holding a quote, a raw DEL, a
+   newline (`--settings`) and a tab (`--agents`), and the flag words `a/b`, `a:b` and `a+b`. Cases mutate the RULE through
+   the builder and show both the fingerprint and the version move; two F3 cases refuse the newline and tab forms at word 1
+   with rule `json-quote-or-control`. **The recipe version changes value, as expected: `a7078779d1f6e965` becomes
+   `74b15f0dd20f7cc1`.** Its one pin (`recipe-hash.test.ts`) moved; nothing else pins it or the fingerprint text, and the
+   frames version is unchanged.
+3. **The version is bound** in `server/src/index.ts` (review 6091 K2): `recipe-version-bound-in-index`.
+4. **K1, the decider bounded to builds a session runs**: `bounded-to-session-builds`.
+5. **Tests.** M1 (review 6091): the local arm hands the role to the box's capture as its sixth argument. M2: a current row
+   of another role for the same build and digest is not this role's row. F3: above. F4 (review 6098): the `researcher` row,
+   the one without `--agents`, runs end to end through the real runner. F10: the digest parity block, its header and its
+   variable say "near-miss", not "mutant"; no digest function is mutated there.
+6. **The retry bound**: `own-lists-retry-ceiling`.
+7. **M3, for W3.** The store accepts a `listed` row with any well-formed evidence list, an empty one included; the "every
+   check clean, list complete" rule lives in the wire reader (`shared/ownListsResult.ts`) and the lane is the table's only
+   writer. W3's one reader of the table must re-check the evidence list (non-empty, every check present and clean) before
+   it serves a row's names, or state that the writer is the guard.
+8. **M4.** Commit `d25b9542c1`'s message says "Migration 180"; the entry is 183 now (181 after the first merge). Commit
+   messages are immutable, so the message stays; the code, the schema comment and the tests say 183.
+
+### Mutants of the round, each measured red, then restored
+
+| Step | Mutant | What went red |
+|---|---|---|
+| 2 | quote arm removed from `QUOTE_OR_CONTROL` | before the fix: version unchanged (`a7078779d1f6e965`); after: version `f033284d58547799`, 5 launch cases |
+| 2 | control range removed | before: unchanged; after: `ec6077bfaf369ee3`, 5 cases, both F3 cases among them |
+| 2 | DEL removed | before: unchanged; after: `3652da17dcd67223`, 4 cases |
+| 2 | `FLAG_WORD` widened by `/` | before: unchanged; after: `302216646e468bb0`, 2 cases |
+| 2 | `FLAG_WORD` widened by `:` | before: unchanged; after: `be9ea31ca341be88`, 2 cases |
+| 2 | `FLAG_WORD` widened by `+` | before: unchanged; after: `52c15004469e5b30`, 2 cases |
+| 2 (F3) | control range dropped at the argv check only, the row grammar's use kept | both F3 cases, among 6 |
+| 4 | every trusted build a candidate (the back-fill back) | the no-back-fill case, the three fallback cases, the null case, two lane cases |
+| 4 | session builds only (newest-trusted arm dropped) | the new-profile case, the fallback cases, 16 lane cases |
+| 4 | an empty or unmeasured list falls back to every trusted build | the fallback cases for null, `[]` and `[null]`, two lane cases |
+| 4 | an untrusted session build admitted | both untrusted cases |
+| 5 (M1) | `const role = undefined;` in the local arm | the local arm's role case |
+| 5 (M2) | the row match's role check dropped | the other-role case |
+| 5 (F4) | the runner composes `launchRowOf('overlord')` | the `researcher` case |
+| 5 (F4) | the result takes `boxLaunchDigestOf('overlord')` | the `researcher` case |
+| 6 | the ceiling check removed | the lane's three-tries case, the decider's given-up case |
+| 6 | faults counted across recipe versions | the lane's three-tries case, the decider's other-version case |
+| 6 | the spacing kept flat at one hour | the lane's three-tries case, the decider's two-hour case |
+| 6 | a stored result not resetting the faults | the store's reset case, the lane's F11 case |
+| 6 | a not-sent try counting a fault | the store's not-sent case |
+
+## Corrections to W1c's note (`own-lists-w1c-box-runner.md`), for the ledger
+
+The ledger guard refuses an edit to an existing programme note from a feature branch, so review 6098's record findings
+on W1c's note are here, as replacement text for the coordinator to fold.
+
+- **F1, the follow-up's example.** Replace "(for example a build that refuses a flag)" with "(for example a build that
+  became itself and was then read as another process)". A build that refuses a flag runs with exactly the composed
+  words, passes the process checks and lands on the other fault arm: "exited before it recorded anything"
+  (`agent/src/testbox/captureOwnListsRun.ts`). Add: "Both arms answer a box fault, and any build that rejects the
+  composed argv answers one on every pass. The lane's retry bound (W2, `own-lists-retry-ceiling`) gives such a build up
+  after three tries, an hour then two apart, under one recipe version."
+- **F5, a departures row.** `prompt-request-is-any-messages-request`: the drive waits for any `messages` request whose last
+  user message holds the mark, where spec 4.2 says "the first main-thread request". The stand-in cannot tell the main
+  thread (it records only the route and the body; the thread label is in the transcript), so this is the only observable
+  form, and it fails closed: a too-early `/exit` leaves no main-thread marker, so the read is `unmeasured`.
+- **F6, `real-tmux-cases-skip-here`.** Replace with: "The real-tmux cases are, in `agent/test/testbox-capture-runner.test.ts`,
+  'runs the good build in its own tmux server on a test-only socket, and the capture passes', 'starts the build from two
+  words tmux runs with no shell, under the fixed shell, when the caller's shell refuses logins' and 'on a real tmux the
+  pane's process cmdline is the build's path then the argv words', and in `agent/test/testbox-capture-delivery-run.test.ts`
+  'starts the build with no shell under the fleet config, and gives it the capture's environment, whatever the config
+  adds'. Each skips when no tmux is found at the paths the suite tries, when the socket path passes 100 bytes, or when the
+  temp root fails `CAPTURE_PATH_SET` (a `+` in a fleet session's temp root does it); the cmdline case also without
+  `/proc/self/cmdline`, the delivery case without `/proc/self/environ`. The arbiter is CI's `test (agent)` leg (on
+  `ubuntu-24.04` for a pull request, its temp root under `/tmp`), where they should run; nothing fails the leg if they
+  skip, so a runner image without tmux would skip them silently." Review 6098 measured that they skip on the fleet, not
+  that they pass in CI.
+- **F7, four record errors.** (a) The "Shared readers (16)" headline lists 15: read "(15)". (b) The final fix wave's
+  mutant "the life read after a process check that is not clean removed" describes a mutant, not the code: the read is
+  still in `captureOwnListsRun.ts`; read it as "the life read ... removed, as a mutant". (c) `version-covers-the-spec-inputs`
+  also leaves out the renderer, the composition, the checks' decision logic and the drive; add them to its list of what a
+  change does not re-capture. (d) `del-spelled-as-jq-spells-it` holds for the renderer only: the launch composes
+  `--settings` with `JSON.stringify` and the argv grammar refuses a raw DEL, so a row holding a DEL is refused on the box
+  (fails closed; no row holds one today).
+- **F8, a departures row.** `unclean-places-by-reader-alone`: four of the eight checked places (a plugin entry appearing,
+  HOME, process environment, process argv) have an unclean case through a full capture; the other four before-launch
+  places (config-only, work folder, parents, managed settings) have one through the check reader over an in-memory seam.
+  The runner stops on any unclean before-check in one branch, which the HOME case runs, so coverage holds in substance.
+- **F9.** W1c's move commit for the hash also added the console-graph block of `recipe-hash.test.ts`; the rule that a
+  move commit changes only imports held for the characterised cases, and the new guard belonged in its own commit. The
+  case pins the frames version and the own-lists version; the delivery version keeps its own hash copy and is checked by
+  shape only.
+- **F10.** Done in code by this round (above).
+
 ## Departures, by slug
 
 | Slug | What and why |
 |---|---|
 | `wait-never-skips-ahead` | While the newest unfinished trusted build's row is inside its retry spacing, the decider answers null rather than moving on to an older build. So a box that keeps refusing costs at most one own-lists job an hour, and delivery and frames, which run after this pass, are never starved. |
-| `back-fill-older-trusted-builds` | Once the newest trusted build's row is current, older trusted builds are captured one a pass, newest first, ahead of delivery and frames (spec 4.3, "newest first"). A build the box no longer holds answers `build-absent`, a not-sent word, so its row waits out the spacing and delivery runs meanwhile. If the back-fill proves wasteful, a bound to the builds a session runs is a one-line change in the decider. |
+| `bounded-to-session-builds` | Replaces the first build's `back-fill-older-trusted-builds` (the coordinator's ruling K1, call 5779, review 6091 K1). The decider captures the newest trusted build, so a new profile is listed before any session moves, and every other trusted build a live session runs; it never back-fills an older trusted build no session runs. The sessions' builds are the ones the watcher already sweeps the capture lane with (`FleetSession.version`, one reader for the trust pass and this one); a null adds nothing, and a null, empty or all-null list falls back to the newest trusted build only. |
 | `no-copy-on-build-absent` | Unlike the trust pass, the own-lists pass never copies a build to the box. A build the box lacks stays not-sent, asked again every hour. |
-| `recipe-version-unbound` | W1c computes `ownListsRecipeVersion`, and it was not on `main` when this branch was built. The lane takes the version as a dependency, and production sets none, so the pass sends nothing until it is bound in one place after W1c merges. |
+| `recipe-version-bound-in-index` | Replaces `recipe-version-unbound`. W1c computes `ownListsRecipeVersion`; once it merged, `server/src/index.ts` binds it, in that one place, after the argv probes were fixed (review 6098 F2), so from this PR on production sends own-lists jobs. |
+| `own-lists-retry-ceiling` | Review 6098 F1 and F11. A try sent with no result stored counts one fault in `faults`, under the recipe version it was sent with (`faultVersion`). At `BUILD_CAPTURE_FAIL_CEILING` (3) faults the build is given up: skipped, never sent again, with one log line at the try that reaches it. The spacing is `captureRetryAfterMs(faults)`: one hour, then two. Both are the build-trust lane's own (`shared/claudeBuildTrust.ts`), imported. Reset: a stored result of any word sets `faults` to 0; a new recipe version (a runner release) restarts the count; a new profile digest is a new row. A refused word such as `unclean` is a stored result, so it is asked again at the hour, as before (F11). A not-sent try (`recipe-not-run`, `build-absent`, no box) counts nothing. Known limits: a thrown transport call and a box that ends with no result read alike (`unanswered`), so three link outages in a row, an hour then two apart, give a healthy build up until the next recipe version, and there is no operator reset; a sent try whose answer is not an own-lists result, or is skipped for another digest or version, counts a fault and logs its own line but not the give-up line. |
 | `row-read-named-for-rows` | The row read is `claudeBuildOwnListRows`. The name `claudeBuildOwnLists` is left for wave 3's reader, which answers `ClaudeCodeOwnLists` (spec 4.3, "The one reader"). |
-| `migration-positional` | `main` ended at entry 179, and Kit wave 17 (#5055) takes 180 on its own branch. By peer packet (mail 63735, answered 63740 and 63744), this entry is the slot after Kit wave 17's. Kit wave 17 landed first, so on the merge of `origin/main` this entry became 181, by the resolution the coordinator ruled (mail 63813). Kit's block stays 180 unchanged, and the rewind suites drop this table first, then Kit's. In `run-close-switch`, Kit's comment said its table is "dropped first", and now says "dropped second". The rewind suites `overlord-autostart-store` and `overlord-consent-store` each gained the drop line as well, at the holder's suggestion, and `limit-samples-store`'s pin moved by one. |
+| `migration-positional` | `main` ended at entry 179, and Kit wave 17 (#5055) takes 180 on its own branch. By peer packet (mail 63735, answered 63740 and 63744), this entry is the slot after Kit wave 17's. Kit wave 17 landed first, so on the first merge of `origin/main` this entry became 181, by the resolution the coordinator ruled (mail 63813). The second merge (pre-landing round) brought `main`'s 181 (D-9770) and 182 (D-9771), so this entry is now **183**, the last. Every block and comment of `main`'s is byte-identical; the rewind suites (`coord-db`, `limit-samples-store`, `overlord-autostart-store`, `overlord-consent-store`, `run-close-switch`) each gain only this table's drop line, first, and their version pins (`limit-samples-store`'s offset is now 58). Kit wave 18 also holds a table at 183 on its own unmerged branch: whoever lands second renumbers. The table gained two columns in the pre-landing round (`faults`, `faultVersion`, the retry bound), agreed by peer packet with that branch's worker. |
 | `refused-row-is-stored` | A refusal of the server's digest and version stores its word, evidence and no names, so the builds read can show it. Another digest or version stores no result. |
 | `dead-digest-rows-kept` | A profile change leaves the old digest's rows in the table. The builds read filters them out. Pruning them is a follow-up. |
 | `builds-read-key-pin` | `delivery-lane-capture.test.ts`'s exact-key pin of the builds answer gains `ownLists`. The console's reader (`pwa/src/fleet/TestBoxBuilds.tsx`) reads `claudeBuilds` by name and ignores the rest. |
@@ -117,8 +220,8 @@ slug.
 
 ## Waves left for own lists after this one: 1 to 2
 
-W1c, the box's runner, runs beside this wave.
+W1c, the box's runner, is on `main`, and the recipe version is bound.
 
-1. **W3, the reader switch:** one helper reads the table, and `CLAUDE_CODE_OWN_LISTS` is deleted. Before or with it,
-   the recipe version is bound in one place, once W1c is on `main`.
+1. **W3, the reader switch:** one helper reads the table, and `CLAUDE_CODE_OWN_LISTS` is deleted. It re-checks a row's
+   evidence before serving its names (M3, above).
 2. **W4, only if the first Start after W3 shows extra skill names** (spec section 6).
