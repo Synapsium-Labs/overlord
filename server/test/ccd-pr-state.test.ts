@@ -99,18 +99,18 @@ describe('pr-state argv', () => {
     const call = h.ghCalls().find((c) => c.startsWith('pr list'))!;
     expect(call).toContain('--state all');
     expect(call).toContain('--limit 100');
-    for (const f of ['headRefOid', 'isCrossRepository', 'baseRefName', 'mergeCommit', 'mergedAt', 'statusCheckRollup']) {
+    for (const f of ['headRefOid', 'isCrossRepository', 'baseRefName', 'mergeCommit', 'mergedAt']) {
       expect(call).toContain(f);
     }
     expect(call).not.toContain('mergeStateStatus');   // literal "UNKNOWN" on merged PRs
     expect(call).not.toContain('mergeable');
-    // The whole list, in order. The loop above says WHY six of these are here;
-    // this says that none of the fifteen may quietly leave, which the loop
+    // The whole list, in order. The loop above says WHY five of these are here;
+    // this says that none of the fourteen may quietly leave, which the loop
     // cannot: the stub returns its rows whatever --json asks for, and `state`
     // is a substring of `--state all`, so five field names were assertable
     // only as an exact string. Task 12's prstate.ts reads every one of them.
-    expect(call).toContain('--json number,state,headRefName,headRefOid,baseRefName,'
-      + 'isCrossRepository,mergedAt,mergeCommit,url,title,isDraft,createdAt,labels,closedAt,statusCheckRollup');
+    expect(call.endsWith('--json number,state,headRefName,headRefOid,baseRefName,'
+      + 'isCrossRepository,mergedAt,mergeCommit,url,title,isDraft,createdAt,labels,closedAt')).toBe(true);
     // …and the call is WRAPPED. `gh pr list` has no timeout of its own, so a
     // blocking DNS hang is bounded by this and nothing else; without the stub
     // logging its own argv, dropping the wrapper left the suite green.
@@ -514,8 +514,8 @@ describe('the project sweep fetches the rollup it reads, not the ninety-nine it 
     // the phase `none`, which CLEARS the persisted `prnumber` and retires a
     // live PR into the append-only `.prhistory`.
     //
-    // Only `--project` can reach it, because only `--project` joins, and that
-    // is exactly the sweep that runs unattended every 120 s against every repo
+    // Only `--project` can reach it (`--session` joins only when its rows hold
+    // an open PR, which an unreadable body does not), and that is exactly the sweep that runs unattended every 120 s against every repo
     // on the box. So the join refuses — nothing on stdout, non-zero — and the
     // rows reach `_pr_py state` exactly as gh left them, where the answer is
     // the id-less failure object it has always been.
@@ -539,21 +539,71 @@ describe('the project sweep fetches the rollup it reads, not the ninety-nine it 
     expect(h.reg('demo-quiet-basin', 'prcheckedat')).toBe(before);
     expect(fs.existsSync(path.join(h.home, '.cc-sessions', 'demo-quiet-basin.prhistory'))).toBe(false);
   });
+});
 
-  it('leaves the per-session call whole — one call, rollup and all', () => {
-    // The other direction of the split, and the reason it is drawn where it is.
-    // `--session` asks about ONE branch (Task 2), and that call carries the
-    // rollup for the same reason it can carry the wide window's twelve fields:
-    // measured at 0.78–1.1 s with the rollup included. Splitting it too would
-    // buy nothing and cost a second round trip on the path a human is waiting
-    // on — the PR sheet fires this one on every open.
+describe('the per-session form reads its checks in a second, narrow call', () => {
+  // A LONG-LIVED BRANCH BREAKS "one branch's window is small". `--head` narrows the rows to one branch, and a branch that
+  // has carried a hundred PRs still fills the window, so the rollup in-band cost the whole answer. Measured 2026-12-16 on a
+  // public repo whose release bot reuses one head: `--state all` with the rollup 7.8 s and 9.0 s, against an 8 s bound;
+  // the same rows without it 1.3 s and 1.6 s; `--state open` with the rollup 0.9 s.
+  const ID = 'demo-quiet-basin';
+  const lists = (): string[] => h.ghCalls().filter((c) => c.startsWith('pr list'));
+  const state = (gh: string): ReturnType<typeof phaseFor> => {
+    const l = parsePrLines(h.sh(`${gh} cmd_pr_state --session ${ID}`))[0];
+    expect(l).toBeDefined();
+    expect(isFullLine(l!)).toBe(true);
+    return phaseFor(l as never);
+  };
+
+  it('answers the phase on a branch whose whole history cannot be read with its check results', () => {
     const { tip } = workspaceWithCommit('demo', 'quiet-basin');
-    h.ghRows([mergedRow({ headRefOid: tip })]);
-    h.sh(`${GH_STUB} cmd_pr_state --session demo-quiet-basin`);
-    const calls = h.ghCalls().filter((c) => c.startsWith('pr list'));
-    expect(calls).toHaveLength(1);
-    expect(calls[0]).toContain('statusCheckRollup');
-    expect(calls[0]).toContain('--head ws/quiet-basin');
+    h.ghRows([openRow({ headRefOid: tip })]);
+    // GitHub as the long-lived branch meets it: any `--state all` window that carries the rollup runs out of time.
+    const gh = `${twoAnswerGh(`printf '[]'`)}
+      eval "answer_$(declare -f gh)"
+      gh() { [[ "$*" == *'--state all'* && "$*" == *statusCheckRollup* ]] && return 124; answer_gh "$@"; };
+    `;
+    expect(state(gh)).toMatchObject({ phase: 'open', number: 42, reason: null });
+  });
+
+  it('asks for the rows without the rollup, then for the rollup of that head\'s open PRs on its own bound', () => {
+    const { tip } = workspaceWithCommit('demo', 'quiet-basin');
+    h.ghRows([openRow({ headRefOid: tip })]);
+    h.sh(`${GH_STUB} cmd_pr_state --session ${ID}`);
+    const [rows, checks, ...more] = lists();
+    expect(more).toEqual([]);
+    expect(rows).toContain('--head ws/quiet-basin --state all --limit 100 --json number,state,');
+    expect(rows).not.toContain('statusCheckRollup');
+    expect(checks).toBe('pr list --repo o/r --head ws/quiet-basin --state open --limit 100 --json number,statusCheckRollup');
+    expect(h.ghCalls()).toContain(`timeout ${ccdSeconds('PR_GH_HEAD_CHECKS_TIMEOUT')} gh ${checks}`);
+  });
+
+  it('joins the rollup onto the bound row by number', () => {
+    const { tip } = workspaceWithCommit('demo', 'quiet-basin');
+    h.ghRows([openRow({ headRefOid: tip }), openRow({ number: 41, baseRefName: 'other', headRefOid: tip })]);
+    const rollups = JSON.stringify([
+      { number: 41, statusCheckRollup: [{ name: 'lint', conclusion: 'SUCCESS' }] },
+      { number: 42, statusCheckRollup: [{ name: 'e2e', conclusion: 'FAILURE' }] },
+    ]);
+    expect(state(twoAnswerGh(`printf '%s' '${rollups}'`)))
+      .toMatchObject({ phase: 'open', number: 42, checks: 'fail', checkNames: ['e2e'] });
+  });
+
+  it.each([['times out', 'return 124'], ['answers 504', `printf 'HTTP 504: no\\n' >&2; return 1`]])(
+    'a checks read that %s costs the checks only, never the phase', (_how, arm) => {
+      const { tip } = workspaceWithCommit('demo', 'quiet-basin');
+      h.ghRows([openRow({ headRefOid: tip })]);
+      expect(state(twoAnswerGh(arm)))
+        .toMatchObject({ phase: 'open', number: 42, reason: null, checks: 'unmeasured', checkNames: null });
+      expect(h.reg(ID, 'prphase')).toBe('open');
+      expect(h.reg(ID, 'prnumber')).toBe('42');
+    });
+
+  it('makes no checks call when the branch has no open PR, and claims no unmeasured checks', () => {
+    const { tip } = workspaceWithCommit('demo', 'quiet-basin');
+    h.ghRows([mergedRow({ headRefOid: tip, title: 'say "OPEN" to it' })]);
+    expect(state(twoAnswerGh('return 124'))).toMatchObject({ phase: 'merged', number: 42, checks: null });
+    expect(lists()).toHaveLength(1);
   });
 });
 
