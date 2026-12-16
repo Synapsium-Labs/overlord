@@ -769,8 +769,11 @@ describe("Instrument's desk column: no runs row, and the class chooser under the
     expect(column().querySelector('.fleet-runs-line'), 'the runs line').toBeNull();
     expect(within(column()).queryByRole('button', { name: /^Runs · / }), 'a Runs · n door').toBeNull();
     expect(choosers(), 'class choosers').toHaveLength(0);
-    // The rail's Runs is the door that stays.
-    expect(document.querySelectorAll('[data-command="go-runs"]'), 'the rail\'s Runs door').toHaveLength(1);
+    // The top bar's Runs is the door that stays: a row of its Machinery menu since programme console C6, one tap past its button.
+    expect(document.querySelectorAll('[data-command="go-runs"]'), 'no Runs door outside the menu').toHaveLength(0);
+    fireEvent.click(screen.getByRole('button', { name: 'Machinery' }));
+    expect(within(screen.getByRole('menu', { name: 'Machinery' })).getAllByRole('menuitem').filter((r) => r.getAttribute('data-command') === 'go-runs'),
+      'the menu\'s Runs door').toHaveLength(1);
   });
 
   it("project mode at the desk: the chooser opens the bucket counts' line under the toggle's row (wave 182, ruling A; wave 227)", () => {

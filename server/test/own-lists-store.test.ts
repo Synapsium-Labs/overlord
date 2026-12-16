@@ -10,6 +10,7 @@ import { MIGRATIONS } from '../src/coord/schema.js';
 import { CoordStore } from '../src/coord/store.js';
 import { DELIVERY_NOT_SENT_MAP } from '../../shared/deliveryResult.js';
 import type { OwnListsToStore } from '../../shared/ownListsLane.js';
+import { OWN_LISTS_CHECKS } from '../../shared/ownListsResult.js';
 import { mkTmp, removeTmpFixturesEachTest } from './tmpHelpers.js';
 
 const CREATE = /CREATE TABLE claude_build_own_lists(?![A-Za-z0-9_])/;
@@ -154,6 +155,31 @@ describe('claude_build_own_lists: the fault count (the retry bound, review 6098 
   });
 });
 
+describe('claude_build_own_lists: the operator\'s reset (own lists W3 step 1)', () => {
+  it('sets faults to 0 and clears the retry clock, keeping the version, the attempts and the why', () => {
+    const c = store();
+    for (let t = 1; t <= 3; t += 1) c.markOwnListsAttempt('2.1.100', D1, 'overlord', t * 1000, 'sent', VER, true);
+    expect(c.resetOwnListsFaults('2.1.100', D1)).toBe(true);
+    expect(c.claudeBuildOwnListRows()[0]).toMatchObject({ faults: 0, lastAttemptAt: null, faultVersion: VER, attempts: 3 });
+  });
+  it('touches only the named (build, digest) row', () => {
+    const c = store();
+    c.markOwnListsAttempt('2.1.100', D1, 'overlord', 1000, 'sent', VER, true);
+    c.markOwnListsAttempt('2.1.100', D2, 'overlord', 1000, 'sent', VER, true);
+    c.markOwnListsAttempt('2.1.101', D1, 'overlord', 1000, 'sent', VER, true);
+    expect(c.resetOwnListsFaults('2.1.100', D1)).toBe(true);
+    expect(raw(c, 'faults', '2.1.100', D2)).toBe(1);
+    expect(raw(c, 'lastAttemptAt', '2.1.100', D2)).toBe(1000);
+    expect(raw(c, 'faults', '2.1.101')).toBe(1);
+    expect(raw(c, 'faults', '2.1.100')).toBe(0);
+  });
+  it('a row that is not there answers false and writes nothing', () => {
+    const c = store();
+    expect(c.resetOwnListsFaults('2.1.100', D1)).toBe(false);
+    expect(c.claudeBuildOwnListRows()).toEqual([]);
+  });
+});
+
 describe('claude_build_own_lists: record', () => {
   it('keeps attempts and the clock, replaces the result, clears notSent', () => {
     const c = store();
@@ -248,6 +274,33 @@ describe('claude_build_own_lists: which rows are read', () => {
     c.recordOwnLists(rowFor('2.1.99', D1), 10);
     c.recordOwnLists(rowFor('2.1.101', D1), 10);
     expect(c.claudeBuildOwnListRows().map((r) => `${r.build}/${r.digest[0]}`)).toEqual(['2.1.101/a', '2.1.100/a', '2.1.100/b', '2.1.99/a']);
+  });
+  describe('claudeBuildOwnLists (the Overlord\'s own lists for one digest)', () => {
+    const CLEAN = OWN_LISTS_CHECKS.map((check) => ({ check, clean: true, detail: null }));
+    const served = (build: string, digest = D1, over: Partial<OwnListsToStore> = {}): OwnListsToStore => rowFor(build, digest, { evidence: CLEAN, ...over });
+    it('an empty table serves none', () => {
+      expect(store().claudeBuildOwnLists(D1, VER)).toEqual({});
+    });
+    it('rows written through recordOwnLists read back as their build with their lists', () => {
+      const c = store();
+      c.recordOwnLists(served('2.1.100'), 10);
+      c.recordOwnLists(served('2.1.101', D1, { skills: ['x'], agents: [] }), 10);
+      expect(c.claudeBuildOwnLists(D1, VER)).toEqual({ '2.1.100': { agents: ['a1'], skills: ['s1', 's2'] }, '2.1.101': { agents: [], skills: ['x'] } });
+    });
+    it('a row of another digest, another version, another word or unclean evidence is left out', () => {
+      const c = store();
+      c.recordOwnLists(served('2.1.100', D2), 10);
+      c.recordOwnLists(served('2.1.101', D1, { version: 'fedcba9876543210' }), 10);
+      c.recordOwnLists(served('2.1.102', D1, { word: 'unclean', skills: null, agents: null, builtInTypes: null }), 10);
+      c.recordOwnLists(rowFor('2.1.103'), 10); // two checks only: the evidence re-check leaves it out
+      c.markOwnListsAttempt('2.1.104', D1, 'overlord', 5, 'sent', VER); // an attempt-only row
+      expect(c.claudeBuildOwnLists(D1, VER)).toEqual({});
+    });
+    it('an unreadable table throws (the caller fails closed)', () => {
+      const c = store();
+      c.db.exec('DROP TABLE claude_build_own_lists');
+      expect(() => c.claudeBuildOwnLists(D1, VER)).toThrow();
+    });
   });
   it('the other build tables are never touched', () => {
     const c = store();

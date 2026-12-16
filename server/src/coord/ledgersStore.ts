@@ -21,6 +21,7 @@ import {
 import { isStatedClass, readStoredClass, readStoredEffect, type ItemEffect, type StoredClass } from '../../../shared/overlord.js';
 import { readStatedEffect, serverItemClass } from './askClass.js';
 import { tx } from './tx.js';
+import type { AskFacts } from './asksMeasure.js';
 
 /** An operator item as the store holds it (migration 37). `how` and `options` are parsed from their JSON columns. */
 export interface ItemRow {
@@ -531,6 +532,21 @@ export function setBlocking(db: DatabaseSync, id: number, blocking: boolean, now
     if (blocking) arm?.(id);
     return { ok: true, changed: true } as const;
   });
+}
+
+/** The asks measure's facts (programme console C3, `asksMeasure.ts`): every item of `program` raised at or after `since`, with
+ *  the hold rule's times, its state and its moves, oldest first. The measure decides which count; this read decides nothing. */
+export function askFactsSince(db: DatabaseSync, program: string, since: number): AskFacts[] {
+  const rows = db.prepare(
+    'SELECT id, raisedAt, heldUntil, closedAt, state FROM operator_items WHERE program = ? AND raisedAt >= ? ORDER BY id',
+  ).all(program, since) as unknown as { id: number; raisedAt: number; heldUntil: number | null; closedAt: number | null; state: ItemState }[];
+  const events = db.prepare(
+    'SELECT e.itemId, e.act, e.actor FROM operator_item_events e JOIN operator_items i ON i.id = e.itemId '
+    + 'WHERE i.program = ? AND i.raisedAt >= ? ORDER BY e.id',
+  ).all(program, since) as unknown as { itemId: number; act: string; actor: string }[];
+  const byItem = new Map<number, { act: string; actor: string }[]>();
+  for (const e of events) byItem.set(e.itemId, [...(byItem.get(e.itemId) ?? []), { act: e.act, actor: e.actor }]);
+  return rows.map((r) => ({ raisedAt: r.raisedAt, heldUntil: r.heldUntil, closedAt: r.closedAt, state: r.state, events: byItem.get(r.id) ?? [] }));
 }
 
 /** An item's moves, oldest first. */

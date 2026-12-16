@@ -10,8 +10,8 @@
 //
 // THIS HEADER AND THAT PANEL ARE A PHONE'S ONLY: the frame mounts this head in the fleet column below 900 px alone. At the
 // desk the strip sits under the app bar, and that strip draws All accounts at its end, the `go-accounts` door, and opens no
-// panel; on a phone the bar's Accounts door is the only one (review 1466 F3; review 1511 F2). Docs is the bar's, one tap from every page
-// (S17). The bell is Settings' (its notifications section renders it), one tap from the Settings door. Every count comes
+// panel; on a phone the bar's More sheet holds the only Accounts door (review 1466 F3; review 1511 F2; programme console C6). Docs is
+// a row of that sheet too, two taps from every page (S17; C6). The bell is Settings' (its notifications section renders it), one tap from the Settings door. Every count comes
 // from a shared function (`fleetSummary`, `poolLagText`); this file holds markup and its own class names only.
 import type { ReactNode } from 'react';
 import { Door, Icon, Lockup } from '@overlord/ui';

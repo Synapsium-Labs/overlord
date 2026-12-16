@@ -5,6 +5,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { GoalsView, StoredSecretsAnswer } from '../../shared/ledgers';
+import type { CallView } from '../../shared/api';
+import { DECISIONS_TEXT } from '../src/ledgers/decisionsWords';
 import { WAITS_ON_WORDS } from '../../shared/ledgers';
 import { ApiError } from '../src/lib/apiError';
 import { api } from '../src/lib/api';
@@ -70,7 +72,7 @@ function heard(over: Partial<ReturnType<ReturnType<typeof mk>['getState']>> = {}
 
 /** Opens one of the screen's tabs (desktop polish wave 234: the Waiting card is on Waiting on you, the Runs section and Stored
  *  secrets on Runs & claims; the page opens on the Work map). */
-const toTab = (name: 'Work map' | 'Runs & claims' | 'Waiting on you'): void => {
+const toTab = (name: 'Work map' | 'Runs & claims' | 'Waiting on you' | 'Decisions' | 'History'): void => {
   // No tab name holds a character special in a pattern ('&' is not one), so the name is the pattern's start as it is.
   fireEvent.click(screen.getByRole('tab', { name: new RegExp(`^${name}`) }));
 };
@@ -469,7 +471,8 @@ describe('the Goals page: no list of its own, a link to the filtered list', () =
   it('draws no link while nothing waits on the operator: the waits-on sentence says why instead', () => {
     render(<ProgrammeScreen slug="prog-a" store={heard({ waiting: waitingView({ items: [items[2]!, items[3]!] }) })} />);
     toTab('Waiting on you');
-    expect(screen.queryByRole('link', { name: /waiting on you/ })).toBeNull();
+    // The card's own links: the portfolio bar above the header (programme console C1) links the All programmes scope.
+    expect(within(screen.getByRole('region', { name: 'Waiting on you' })).queryByRole('link', { name: /waiting on you/ })).toBeNull();
     expect(screen.getByText(`Nothing needs you. Waiting on: ${WAITS_ON_WORDS.work}`)).toBeTruthy();
   });
 });
@@ -766,14 +769,16 @@ describe('the programme page: Runs', () => {
 
   // Desktop polish wave 234 (spec 2026-12-03 §2) replaced the two columns (o8, WM4) with three tabs: the Work map holds the goals
   // panel and the tree, Runs & claims the Runs section and Stored secrets, Waiting on you the Waiting card; one panel at a time.
-  it('three tabs, one panel at a time: the Work map by default, the Runs section on Runs & claims, the Waiting card on Waiting on you', async () => {
+  // Programme console C3 adds Decisions and C4 History, five in all.
+  it('five tabs, one panel at a time: the Work map by default, the Runs section on Runs & claims, the Waiting card on Waiting on you, History', async () => {
     const { readers } = readersOf([answerRow()]);
-    const view = render(<ProgrammeScreen slug="prog-a" store={heard()} readers={readers} />);
+    const view = render(<ProgrammeScreen slug="prog-a" store={heard()} readers={readers}
+      history={async () => ({ ok: true, slug: 'prog-a', events: [], next: null })} />);
     await screen.findByTestId('programme-facts');
     expect(view.container.querySelector('.pv-two')).toBeNull();
     const tabs = screen.getAllByRole('tab');
-    expect(tabs.map((t) => t.getAttribute('data-tab'))).toEqual(['work', 'runs', 'waiting']);
-    expect(tabs.map((t) => t.getAttribute('aria-selected'))).toEqual(['true', 'false', 'false']);
+    expect(tabs.map((t) => t.getAttribute('data-tab'))).toEqual(['work', 'runs', 'waiting', 'decisions', 'history']);
+    expect(tabs.map((t) => t.getAttribute('aria-selected'))).toEqual(['true', 'false', 'false', 'false', 'false']);
     expect(screen.getAllByRole('tabpanel')).toHaveLength(1);
     const panel = (): HTMLElement => screen.getByRole('tabpanel');
     expect(panel().querySelector('.pg-goals')).not.toBeNull();
@@ -788,8 +793,12 @@ describe('the programme page: Runs', () => {
     // Only the selected tab names its panel, and that panel is in the page: an unselected tab's id would name nothing drawn
     // (wave 1's second review, F1).
     const named = screen.getAllByRole('tab').map((t) => t.getAttribute('aria-controls'));
-    expect(named).toEqual([null, null, panel().id]);
+    expect(named).toEqual([null, null, panel().id, null, null]);
     expect(document.getElementById(named[2]!)).toBe(panel());
+    toTab('History');
+    expect(panel().querySelector('[data-testid="programme-history"]')).not.toBeNull();
+    expect(panel().querySelector('section[aria-label="Waiting on you"]')).toBeNull();
+    expect(await screen.findByText('Nothing has happened in this programme yet.')).toBeTruthy();
   });
 
   // Found by the browser leg: a caps answer with no cap in it threw inside the read's callback, an unhandled rejection the page
@@ -966,7 +975,7 @@ describe('the programme page: Runs', () => {
 
   it('the arrow keys, Home and End move between the tabs and select as they go, and only the selected tab is in the tab order', async () => {
     const { readers } = readersOf([answerRow()]);
-    render(<ProgrammeScreen slug="prog-a" store={heard()} readers={readers} />);
+    render(<ProgrammeScreen slug="prog-a" store={heard()} readers={readers} history={async () => ({ ok: true, slug: 'prog-a', events: [], next: null })} />);
     await screen.findByTestId('programme-facts');
     const list = screen.getByRole('tablist');
     const selected = (): string | null => screen.getAllByRole('tab').find((t) => t.getAttribute('aria-selected') === 'true')!.getAttribute('data-tab');
@@ -975,14 +984,16 @@ describe('the programme page: Runs', () => {
     expect(document.activeElement?.getAttribute('data-tab')).toBe('runs');
     fireEvent.keyDown(list, { key: 'ArrowRight' });
     fireEvent.keyDown(list, { key: 'ArrowRight' });
+    fireEvent.keyDown(list, { key: 'ArrowRight' });
+    fireEvent.keyDown(list, { key: 'ArrowRight' });
     expect(selected()).toBe('work');
     fireEvent.keyDown(list, { key: 'ArrowLeft' });
-    expect(selected()).toBe('waiting');
+    expect(selected()).toBe('history');
     fireEvent.keyDown(list, { key: 'Home' });
     expect(selected()).toBe('work');
     fireEvent.keyDown(list, { key: 'End' });
-    expect(selected()).toBe('waiting');
-    expect(screen.getAllByRole('tab').map((t) => t.getAttribute('tabindex'))).toEqual(['-1', '-1', '0']);
+    expect(selected()).toBe('history');
+    expect(screen.getAllByRole('tab').map((t) => t.getAttribute('tabindex'))).toEqual(['-1', '-1', '-1', '-1', '0']);
   });
 
   describe('Resume sits once on the head (F25, A46, A55, A60)', () => {
@@ -1634,5 +1645,68 @@ describe('the work read: the page keeps the last view, and the time of the last 
     const otherCleared = itemView({ id: 5, program: 'prog-b', state: 'done' });
     expect(planKey('prog-a', [], waitingView({ items: [open], cleared: [cleared, otherCleared] }))).toBe('|6:done,7:open');
     expect(planKey('prog-a', [], waitingView({ items: [open] }))).toBe('|7:open');
+  });
+});
+
+// Programme console C3 (spec 2026-12-15 §5.3, §5.4, §6 call 7): the Decisions tab, opened by a tap or by its path, reads the
+// programme's decisions while it is open and again when the frame's calls of the programme move, and acts through the doors.
+describe('the Decisions tab on the screen (programme console C3)', () => {
+  const bigCall = (over: Partial<CallView> = {}): CallView => ({
+    id: 7, program: 'prog-a', runId: null, madeBy: 'lane-a', class: 'big', question: 'Which store?', options: ['sql', 'files'],
+    chosen: 'sql', why: 'it is already there', reversible: true, wakeOn: null, at: NOW - 5 * MIN, seenAt: null,
+    overturnedAt: null, overturnNote: null, ...over,
+  });
+  const ASKS = { since: NOW - 7 * 86_400_000, raised: 3, answered: 1, sentBack: 0, withdrawn: 1 };
+  const readers = (calls: CallView[]) => ({
+    read: vi.fn(async (slug: string) => ({ ok: true as const, decisions: { program: slug, calls, asks: ASKS } })),
+    seen: vi.fn(async () => ({ ok: true })), overturn: vi.fn(async () => ({ ok: true })),
+  });
+
+  it('its count is the frame\'s big calls still to see; it reads only once opened, and draws the calls and the measure', async () => {
+    const d = readers([bigCall()]);
+    render(<ProgrammeScreen slug="prog-a" store={heard({ waiting: waitingView({ calls: [bigCall(), bigCall({ id: 9, program: 'prog-b' })] }) })} decisions={d} />);
+    const tab = screen.getByRole('tab', { name: /^Decisions/ });
+    expect(tab.querySelector('.ph-tab-count')!.textContent).toBe('1');
+    expect(d.read).not.toHaveBeenCalled();
+    toTab('Decisions');
+    await waitFor(() => expect(screen.getByRole('tabpanel').querySelector('li[data-call="7"]')).not.toBeNull());
+    expect(d.read).toHaveBeenCalledWith('prog-a');
+    expect(screen.getByRole('tabpanel').querySelector('[data-asks]')!.textContent).toMatch(/^Asks in the last 7 days: 3 raised/);
+    fireEvent.click(screen.getByRole('button', { name: 'Seen' }));
+    expect(d.seen).toHaveBeenCalledWith(7);
+  });
+
+  it('opened by its path with a call named, the tab is selected and the call marked; a frame that moves the call re-reads', async () => {
+    const d = readers([bigCall()]);
+    const store = heard({ waiting: waitingView({ calls: [bigCall()] }) });
+    render(<ProgrammeScreen slug="prog-a" store={store} decisions={d} tab="decisions" call={7} />);
+    expect(screen.getByRole('tab', { name: /^Decisions/ }).getAttribute('aria-selected')).toBe('true');
+    await waitFor(() => expect(document.querySelector('li[data-call="7"]')?.getAttribute('aria-current')).toBe('true'));
+    expect(d.read).toHaveBeenCalledTimes(1);
+    act(() => store.setState({ waiting: waitingView({ calls: [], callsCleared: [bigCall({ seenAt: NOW })] }) }));
+    await waitFor(() => expect(d.read).toHaveBeenCalledTimes(2));
+  });
+
+  it('a path that names another tab while the screen is open selects it', () => {
+    const d = readers([]);
+    const view = render(<ProgrammeScreen slug="prog-a" store={heard()} decisions={d} />);
+    expect(screen.getByRole('tab', { name: /^Work map/ }).getAttribute('aria-selected')).toBe('true');
+    view.rerender(<ProgrammeScreen slug="prog-a" store={heard()} decisions={d} tab="decisions" call={null} />);
+    expect(screen.getByRole('tab', { name: /^Decisions/ }).getAttribute('aria-selected')).toBe('true');
+  });
+
+  it('a read for another programme, or a refused one, is said as unreadable, never as no calls', async () => {
+    const d = { ...readers([]), read: vi.fn(async () => ({ ok: true as const, decisions: { program: 'prog-b', calls: [], asks: ASKS } })) };
+    render(<ProgrammeScreen slug="prog-a" store={heard()} decisions={d} tab="decisions" />);
+    expect((await screen.findByRole('alert')).textContent).toBe(DECISIONS_TEXT.unreadable);
+  });
+
+  it('by default it reads the decisions route and Seen posts the Seen door', async () => {
+    const read = vi.spyOn(api, 'programmeDecisions').mockResolvedValue({ ok: true, decisions: { program: 'prog-a', calls: [bigCall()], asks: ASKS } });
+    const seen = vi.spyOn(api, 'markCallSeen').mockResolvedValue({ ok: true, call: null });
+    render(<ProgrammeScreen slug="prog-a" store={heard()} tab="decisions" />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Seen' }));
+    expect(read).toHaveBeenCalledWith('prog-a');
+    expect(seen).toHaveBeenCalledWith(7);
   });
 });

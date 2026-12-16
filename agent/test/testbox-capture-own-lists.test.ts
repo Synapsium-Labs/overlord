@@ -10,7 +10,7 @@ import path from 'node:path';
 import { WebSocketServer, type WebSocket as WsSocket } from 'ws';
 import type { RunningAgent } from '../src/server.js';
 import { captureTestbox } from '../src/testboxOp.js';
-import { readTestboxCaptureReply, TESTBOX_CAPTURE_DEADLINE_MS, type TestboxCaptureReply } from '../../shared/agent-protocol.js';
+import { OWN_LISTS_UNREAD_DETAIL, readTestboxCaptureReply, TESTBOX_CAPTURE_DEADLINE_MS, type TestboxCaptureReply } from '../../shared/agent-protocol.js';
 import type { CaptureAnswer, CaptureSubmit } from '../../shared/claudeBuildCapture.js';
 import type { FleetRole } from '../../shared/fleetRoles.js';
 import { OWN_LISTS_CHECKS, OWN_LISTS_ROLES } from '../../shared/ownListsResult.js';
@@ -136,6 +136,31 @@ describe('captureTestbox with the own-lists recipe', () => {
     expect(r).toMatchObject({ outcome: 'answered', result: null, ownLists: { word: 'listed', build: BUILD, role: ROLE } });
     expect(r).not.toHaveProperty('delivery');
     expect(r).not.toHaveProperty('frames');
+  });
+
+  it('an ended frame whose own-lists result this side\'s reader refuses (another release\'s shape) answers unread, with ownLists null', async () => {
+    const b = await box((ws) => send(ws, state({ state: 'ended', position: null, ownLists: { ...RESULT, futureKey: 1 } })));
+    expect(await run(world(b.url), 'own-lists')).toEqual({
+      outcome: 'unread', refusal: null, result: null, detail: OWN_LISTS_UNREAD_DETAIL, ownLists: null,
+    });
+  });
+
+  it('a result of an unread shape that is not on an ended frame, or names another build or role, or is no object, stays unanswered', async () => {
+    const odd = { ...RESULT, futureKey: 1 };
+    for (const ol of [{ ...odd, build: '2.1.151' }, { ...odd, role: 'researcher' }, { ...odd, recipe: 'other' }, 'text', 7]) {
+      const b = await box((ws) => send(ws, state({ state: 'ended', position: null, ownLists: ol })));
+      expect(await run(world(b.url), 'own-lists'), JSON.stringify(ol)).toMatchObject({ outcome: 'unanswered', ownLists: null });
+    }
+  });
+
+  it('an unread-shaped result on a frame that is not an ended state stays unanswered', async () => {
+    const b = await box((ws) => send(ws, state({ state: 'queued', ownLists: { ...RESULT, futureKey: 1 } })));
+    expect(await run(world(b.url), 'own-lists')).toMatchObject({ outcome: 'unanswered', ownLists: null });
+  });
+
+  it('an unread-shaped result on a frame whose envelope is itself malformed stays unanswered', async () => {
+    const b = await box((ws) => send(ws, state({ state: 'ended', position: null, extra: 1, ownLists: { ...RESULT, futureKey: 1 } })));
+    expect(await run(world(b.url), 'own-lists')).toMatchObject({ outcome: 'unanswered', ownLists: null });
   });
 
   it('the researcher role rides the submission as asked', async () => {

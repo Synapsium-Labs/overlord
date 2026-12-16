@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import { FLOW_LIMITS, skeletonFlowDoc, validateFlow, type FlowDoc } from '../../shared/flows';
 import {
-  GRID, addOutcome, addStepAfter, flowFileName, freshId, gridStep, moveBlock, outlineOrder, removeOutcome, removeStep, roleOptionsFor,
+  GRID, addOutcome, addStepAfter, flowFileName, freshId, gridStep, hiddenTemplatesOf, moveBlock, outlineOrder, removeOutcome, removeStep, roleOptionsFor,
   setBlock, setTarget, targetOf,
 } from '../src/flows/flowEdits';
 
@@ -148,5 +148,13 @@ describe('moving a step on the canvas (wave 5a)', () => {
     expect(after).toEqual({ ...locked, at: { x: 400, y: 320 } });
     expect(moved.edges).toBe(doc.edges);
     expect(validateFlow(moved)).toEqual([]);
+  });
+
+  it('reads the hidden list of a hide answer, and nothing from an answer without a list of strings (fix round 1, F5)', () => {
+    expect(hiddenTemplatesOf({ ok: true, hiddenTemplates: ['a', 'b'] })).toEqual(['a', 'b']);
+    expect(hiddenTemplatesOf({ ok: true, hiddenTemplates: [] })).toEqual([]);
+    for (const bad of [null, undefined, 'x', 7, {}, { ok: true }, { hiddenTemplates: 'x' }, { hiddenTemplates: null }, { hiddenTemplates: ['a', 7] }]) {
+      expect(hiddenTemplatesOf(bad), JSON.stringify(bad)).toBeNull();
+    }
   });
 });

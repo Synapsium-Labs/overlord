@@ -5819,8 +5819,10 @@ export const MIGRATIONS: readonly string[] = [
   // section 4.3): `claude_build_own_lists`, one row per (build, profile digest), beside the trust, delivery and frames tables and
   // never in them. ONE writer, the capture lane, through `coord/claudeBuildOwnListsStore.ts` (`CoordStore` keeps the delegates).
   // `version`, `word`, the three name lists (JSON arrays, `listed` only), `evidence` (JSON) and `at` are set together, and null on
-  // a row that holds attempts only; `notSent` is why the last try sent nothing. `faults` counts the tries sent since the last
-  // stored result under recipe version `faultVersion` (the retry bound, review 6098 F1). A NEW TABLE only: an older build opening a file
+  // a row that holds attempts only; `notSent` is why the last try sent nothing. `faults` counts the box faults (sent tries the
+  // box gave no answer to: no result, a deadline, a lost link or an op error; `shared/ownListsLane.ts#ownListsTryIsFault`)
+  // since the last stored result under recipe version `faultVersion` (the retry bound, review 6098 F1).
+  // A NEW TABLE only: an older build opening a file
   // at this entry's version takes `db.ts` rule 3 and never names it. The slot is POSITIONAL (main may be ahead): whoever lands
   // later renumbers; RE-MEASURE before merge (it must print 182 before this entry is counted):
   //     git fetch origin main
@@ -5878,6 +5880,21 @@ export const MIGRATIONS: readonly string[] = [
   INSERT INTO product_repositories (product, repository) SELECT id, name FROM products;
   UPDATE programs SET product = (SELECT r.product FROM product_repositories r WHERE r.repository = programs.homeProject)
     WHERE homeProject IS NOT NULL;
+  `,
+
+  // ── 185: user_version 184 -> 185 ──────────────────────────────────────────
+  // Kit wave 18, Flows W5b and Hide a template (plan `docs/superpowers/plans/2026-12-15-kit-flows-w5b.md`, Decision 7,
+  // D-9801): the operator's hidden templates list. One row per hidden template id, so hiding a template hides every
+  // version of it; a template shown again has its row deleted. Writer: `server/src/flows/flowsStore.ts#setTemplateHidden`
+  // alone (an INSERT OR IGNORE on hide, which keeps the first `at`, and a DELETE on show); the list is read by
+  // `readHiddenTemplates`. A hidden template changes no flow: a copy keeps its `sourceTemplate`.
+  // ONE TABLE: an older build opening a file at this `user_version` takes `db.ts` rule 3 and never names it, so it lists
+  // every template as shown until the box rolls forward; nothing is lost. The slot is POSITIONAL (main may be ahead):
+  // D-9770 landed first at 181, D-9771 at 182, the own-lists capture at 183 and Projects P1 at 184, so this entry moved to
+  // 185; whoever lands later renumbers; RE-MEASURE before merge (it must print this entry's slot less one):
+  //     git show origin/main:server/src/coord/schema.ts | grep -c '^  // ── [0-9]*: user_version'
+  `
+  CREATE TABLE flow_hidden_templates (template TEXT PRIMARY KEY, at INTEGER NOT NULL);
   `,
 ];
 

@@ -517,7 +517,11 @@ describe('the scanner is looking at something', () => {
     // 32 since overlaps B (Overlord W2): `POST /api/programme-pairs/rule`, the operator's ruling of a goal-conflict pair,
     // the same registration, session-gated and NOT EXEMPT, no box token; like the rank door it works dark (`flag-off`) and
     // reads its body before any gate, so it is not in FLAG_AWARE.
-    expect(scanRoutes('coord/ledgersRoutes.ts').length).toBe(32);
+    // 33 since programme console C3: `GET /api/programmes/:slug/decisions`, the Decisions tab's read, session-gated and NOT
+    // EXEMPT, no box token, not in FLAG_AWARE.
+    // 34 since programme console C4: `GET /api/programmes/:slug/mail`, the operator's read of a programme's mail, the same
+    // registration, session-gated and NOT EXEMPT, no box token; a read, so not in FLAG_AWARE.
+    expect(scanRoutes('coord/ledgersRoutes.ts').length).toBe(34);
     // 1 in `coord/coordCallsRoute.ts` (D-8126, wave A3): `POST /api/coord/programmes/:slug/calls`, a box-token machine lane IN EXEMPT.
     expect(scanRoutes('coord/coordCallsRoute.ts').length).toBe(1);
     // 1 in `coord/programmeRemainingRoute.ts` (Overlord W2 remaining work A): `POST /api/coord/programmes/:slug/remaining`, a
@@ -970,7 +974,8 @@ describe('the scanner is looking at something', () => {
     // `flows/routes.ts`, session-gated, NOT EXEMPT, no box token: the HTTP half 368 -> 369, the gated count 243 -> 244
     // (369 - 125), the exempt-HTTP count stays 125.
     // Kit wave 17: the tenth, `POST /api/flows/:id/programmes/:slug/move` (counted at the whole total below).
-    expect(scanRoutes('flows/routes.ts').length).toBe(10);
+    // Kit wave 18: the eleventh, `PUT /api/flows/templates/hidden` (counted at the whole total below).
+    expect(scanRoutes('flows/routes.ts').length).toBe(11);
     // 374 with the comment send and the console's list (spec 2026-11-30, SC2), `POST /api/doc-comments` and
     // `GET /api/doc-comments` in `coord/docCommentsRoutes.ts`, session-gated and NOT EXEMPT, behind the account gate, no box
     // token (both in FLAG_AWARE): the HTTP half 369 -> 371, the gated count 244 -> 246 (371 - 125), the exempt-HTTP count stays 125.
@@ -1062,8 +1067,15 @@ describe('the scanner is looking at something', () => {
     // (429 - 148), the exempt-HTTP count stays 148.
     // 433 with Projects P2's `POST /api/products/:id/sources`, the seventh project door, session-gated and NOT EXEMPT, no box
     // token: the HTTP half 429 -> 430, the gated count 281 -> 282, the exempt-HTTP count stays 148.
-    expect(ROUTES.length).toBe(433);
+    // 434 with Kit wave 18's `PUT /api/flows/templates/hidden` (hide or show a template in the Flows list), in `flows/routes.ts`,
+    // session-gated and NOT EXEMPT, behind the account gate with no step-up, no box token (in FLAG_AWARE): the HTTP half
+    // 430 -> 431, the gated count 282 -> 283 (431 - 148), the exempt-HTTP count stays 148.
     expect(scanRoutes('coord/productsRoutes.ts').length).toBe(7);
+    // 435 with programme console C3's `GET /api/programmes/:slug/decisions` in `coord/ledgersRoutes.ts`, session-gated and NOT
+    // EXEMPT, no box token: the HTTP half 431 -> 432, the gated count 283 -> 284 (432 - 148), the exempt-HTTP count stays 148.
+    // 436 with programme console C4's `GET /api/programmes/:slug/mail` in `coord/ledgersRoutes.ts`, session-gated and NOT
+    // EXEMPT, no box token: the HTTP half 432 -> 433, the gated count 284 -> 285 (433 - 148), the exempt-HTTP count stays 148.
+    expect(ROUTES.length).toBe(436);
     expect(scanRoutes('laneModelsRoutes.ts').length).toBe(1);
     expect(scanRoutes('coord/delegationBackfillRoutes.ts').length).toBe(2);
     expect(scanRoutes('coord/approvalCensusRoutes.ts').length).toBe(1);
@@ -1266,7 +1278,7 @@ describe('the scanner is COMPLETE — measured against Fastify\'s own route tabl
     const w = await openApp(); app = w.app;
     const real = realRouteTable(app);
     expect([...real].filter((r) => r.startsWith('UNPARSED'))).toEqual([]);
-    // 433 scanned + the static wildcard when the bundle is built.
+    // 436 scanned + the static wildcard when the bundle is built.
     // (59 stood here across several waves; the account-pools merge is where
     // it was finally re-measured, not where it went stale.)
     expect(real.size).toBe(ROUTES.length + (HAS_PWA ? 1 : 0));
@@ -2106,6 +2118,8 @@ describe('with CCRC_AUTH off — the shipped default', () => {
     'POST /api/settings/apply',
     // Kit wave 17's Move to vN asks the account gate first too (`cap: null`, no step-up for the preview), so dark it answers `auth-off`.
     'POST /api/flows/:id/programmes/:slug/move',
+    // Kit wave 18's hide or show of a template asks the account gate first too (`cap: null`, no step-up), so dark it answers `auth-off`.
+    'PUT /api/flows/templates/hidden',
   ]);
 
   it('FLAG_AWARE is exactly the listed routes — joining it is how a route leaves the sweep', () => {
@@ -2181,6 +2195,7 @@ describe('with CCRC_AUTH off — the shipped default', () => {
       'PUT /api/decision-model/key',
       'PUT /api/flows/:id/draft',
       'PUT /api/flows/default',
+      'PUT /api/flows/templates/hidden',
       'PUT /api/items/:id/secret',
       'PUT /api/kit/layers/:scope/:key',
       'PUT /api/kit/sources/:name',
@@ -2194,7 +2209,7 @@ describe('with CCRC_AUTH off — the shipped default', () => {
   });
 
   it('the gate changes the status of EXACTLY the gated routes, and of nothing else', async () => {
-    // THE PROPERTY, in one loop over all 430 HTTP routes, with THREE probes each:
+    // THE PROPERTY, in one loop over all 433 HTTP routes, with THREE probes each:
     // dark, armed-anonymous, and armed-with-a-live-session. Comparing dark
     // against AUTHENTICATED is what makes this a real status assertion for the
     // gated routes too (review R1) — the earlier version asserted only
@@ -2258,7 +2273,7 @@ describe('with CCRC_AUTH off — the shipped default', () => {
           }
 
           // 3. Armed WITH a live session: identical to dark, for every route that
-          //    is not itself flag-aware — the assertion that covers all 430 HTTP routes, not the 148 exempt.
+          //    is not itself flag-aware — the assertion that covers all 433 HTTP routes, not the 148 exempt.
           //    (Both counts are derived and checked against this very sentence at the
           //    bottom of this file. They read fifty-five and fifteen for several builds
           //    after the tree had grown past both — D-1223.)

@@ -238,8 +238,11 @@ describe.each(SKINS)('moving between items in %s', (skin) => {
     for (const width of [360, 1920]) {
       const { ctx, page, errors } = await open(skin, width, '/waiting/1', CROWD);
       try {
-        if (width >= 900) {
-          expect(await page.evaluate(() => document.body.textContent?.includes('99+') ?? false), 'the navigation count reads 99+').toBe(true);
+        // The count is the phone bar's Waiting door's: since programme console C6 the desk bar draws no Waiting door (its bell, C2,
+        // counts it there).
+        if (width < 900) {
+          expect(await page.evaluate(() => document.querySelector('nav.shell-phone-nav [data-command="go-waiting"]')?.textContent?.includes('99+') ?? false),
+            'the navigation count reads 99+').toBe(true);
         }
         expect(await page.textContent('.wi-nav .wi-pos')).toBe('1 of 105');
         expect(await drawn(page, '.wi-nav .wi-back')).toBe(true);

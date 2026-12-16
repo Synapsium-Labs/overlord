@@ -748,7 +748,7 @@ generated value is never hand-edited, and the contrast gate rules on the result 
   registered in `server.ts` for the kickoff route's reason, so `box-token-census.test.ts` names it beside that
   route's literal. So does `POST /api/digest/correct` (coordinator-first routing D-5300): it queues the operator's
   correction of a digest line as durable system mail to that line's coordinator, consults no box token, is
-  session-gated when armed, and is registered in `server.ts`, so the census names it beside the kickoff literal too. So does `POST /api/sessions/:id/prompt` (Overlord W1 private store B): for the designated session it records the operator's message in the private store, then queues the nudge as system mail and writes the `@overlord` operator mark in one `coord.db` transaction, and types nothing; it consults no box token, is session-gated when armed, and is registered in `server.ts`, so the census names it beside the kickoff literal as well. The programme ledgers' operator doors (plan PL4), `GET /api/waiting`, `GET /api/items/:id` (one item by its id, whatever its state and age, D-8194), `GET /api/programmes/:slug/goals`,
+  session-gated when armed, and is registered in `server.ts`, so the census names it beside the kickoff literal too. So does `POST /api/sessions/:id/prompt` (Overlord W1 private store B): for the designated session it records the operator's message in the private store, then queues the nudge as system mail and writes the `@overlord` operator mark in one `coord.db` transaction, and types nothing; it consults no box token, is session-gated when armed, and is registered in `server.ts`, so the census names it beside the kickoff literal as well. The programme ledgers' operator doors (plan PL4), `GET /api/waiting`, `GET /api/items/:id` (one item by its id, whatever its state and age, D-8194), `GET /api/programmes/:slug/decisions` (the Decisions tab's read: the programme's calls of every class and the asks measure, programme console C3), `GET /api/programmes/:slug/goals`,
   `POST /api/items/:id/tick`, `POST /api/items/:id/dismiss`, `POST /api/items/:id/act` and `POST /api/items/:id/decline` (the operator's
   Abandon run and Keep the run on an end-request item: body-less, the act running the abandon arm inside the coordination hold as
   the operator and closing its item, the decline mailing the asker; on a programme end proposal, programme lifecycle W2, the act
@@ -757,7 +757,8 @@ generated value is never hand-edited, and the contrast gate rules on the result 
   the Shadow lanes row the item names through that door's own decision and answers its refusals alike, behind the account
   gate with no step-up, so it refuses while sign-in is dark; the decline ("Not now") closes it and sets nothing, working while
   sign-in is dark as the Keep does, and a tick never closes it), `POST /api/calls/:id/seen` (D-8126: the operator's Seen on a big call a coordinator made in their name), `PUT /api/items/:id/secret` (plan PL6), and
-  `GET /api/programmes/:slug/secrets` and `DELETE /api/programmes/:slug/secrets/:slot` (the PL6 follow-up), `GET /api/portfolio`
+  `GET /api/programmes/:slug/secrets` and `DELETE /api/programmes/:slug/secrets/:slot` (the PL6 follow-up), `GET /api/programmes/:slug/mail`
+  (programme console C4: the operator's read of a programme's mail, its deliveries' subjects and names, never a body), `GET /api/portfolio`
   and `POST /api/portfolio/rank` (Overlord W1: the operator's portfolio read and the rank door, which works while sign-in is dark
   and records `flag-off` then; Overlord W2 overlaps B: the read also answers the standing programme pairs and their firing rate),
   and `POST /api/programme-pairs/rule` (Overlord W2 overlaps B: the operator's ruling of a goal-conflict pair, which, as the
@@ -871,11 +872,12 @@ while sign-in is dark) consults no box token and is session-gated when armed. Al
   and `DELETE /api/flows/:id`, wave 2's `PUT /api/flows/default` (the flow new programmes pin), and wave 3a's
   `GET /api/flows/:id/programmes` (the programmes on a flow and where each one is, derived from their runs on the read and
   masked by the one answer hook), and Kit wave 17's `POST /api/flows/:id/programmes/:slug/move` (the operator's Move to vN: a
-  preview, then the move itself), are session-gated when
-  armed and consult no box token: a session never writes a flow or moves a programme. The four reads ask no account gate, but each of the six
+  preview, then the move itself), and Kit wave 18's `PUT /api/flows/templates/hidden` (hide or show a template in the Flows
+  list: one hidden list per installation, changing no flow or programme), are session-gated when
+  armed and consult no box token: a session never writes a flow or moves a programme. The four reads ask no account gate, but each of the seven
   writes asks it first (Kit wave 15), so every write refuses `auth-off` while sign-in is dark and `unauthenticated` without
   a session. Publish, setting the default to a flow and applying a move take the step-up, Publish by the Kit ledger's carried constraint, the
-  default by D-9305 and the move because it changes which version's prompts a running programme is sent; a move's preview, a new flow, a draft, a delete and clearing the default take none. Applying a move mails the programme's bound coordinator one notice of where it now stands (no step prompt). All ten register from
+  default by D-9305 and the move because it changes which version's prompts a running programme is sent; a move's preview, a new flow, a draft, a delete, clearing the default and hiding or showing a template take none. Applying a move mails the programme's bound coordinator one notice of where it now stands (no step prompt). All eleven register from
   `server/src/flows/routes.ts`, which the census checks against `FLOW_DOORS` in both directions, outside the
   coordination-write counts.
   Comments on a document section (native Docs reader SC1 to SC3, spec 2026-11-30 §6 to §10) have two sets of doors.

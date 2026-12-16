@@ -54,6 +54,9 @@ export function syncWords(sync: BindingState | 'none' | 'unsynced', syncWord: st
 export const pillWords = (p: { runId: number; wave: number | null; word: string | null }): string =>
   [...(p.wave === null ? [] : [`W${p.wave}`]), `#${p.runId}`, ...(p.word === null ? [] : [p.word])].join(' ');
 
+/** The runs a ticket's row does not draw (Task 6r): "+1 earlier run", "+3 earlier runs". */
+export const earlierRunsWords = (n: number): string => `+${plural(n, 'earlier run', 'earlier runs')}`;
+
 /** "met 4d ago", on the design system's coarse ladder; "met just now" under a minute. */
 export const metAgoWords = (at: number, now: number): string => {
   const ago = elapsedShort(now - at);

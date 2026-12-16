@@ -8,8 +8,8 @@
 // `waiting · needs you` and the context, when a long name and the state do not fit side by side; T3b, R21's F2 and
 // D-7252: the state word then ends the context line instead, but only where the whole context fits beside it, which at
 // 1600 makes project-a-review-wave-two two lines), which under a touch
-// screen is the tap floor again, the status bar's count whole at 900 under both pointers, and the rail's Inbox count pill on
-// its Inbox door's top-right corner.
+// screen is the tap floor again, the status bar's count whole at 900 under both pointers, and the Inbox count pill after its
+// word in the Machinery menu's row (programme console C6; the rail's Inbox door, then the bar's, held it on its icon before).
 //
 // The fixture is 14 sessions across two projects, in every bucket (3 attention, 3 working, 3 done, 3 idle, 2 dead: nine
 // open rows by default), with realistic workspace names of 17 to 25 characters, like a fleet's slugs, because a row's
@@ -239,48 +239,32 @@ const BEFORE = 352;
 const AFTER_OFFSET = 223;
 const BUDGET = BEFORE - AFTER_OFFSET;
 
-describe("the bar's Inbox count (T2e review R32, F7; desk-nav Task A, D-8100)", () => {
+// Programme console C6: the Inbox door is a row of the Machinery menu, and the bar's own doors count nothing (call 6). The row's
+// count pill follows its word, inside the row, clear of the word, at every desk width. (The pill on a bar door's icon, which
+// T2e review R32 F7 measured here, has no counted bar door left to sit on.)
+describe("the Machinery menu's Inbox count (T2e review R32, F7; programme console C6)", () => {
   for (const [width, theme] of [900, 1280].flatMap((w) => THEMES.map((t) => [w, t] as const))) {
-    it(`at ${width}x800 the count pill sits on the Inbox door's icon, at its top-right corner, inside the door (${theme})`, async () => {
+    it(`at ${width}x800 the count pill follows the Inbox row's word, inside the row (${theme})`, async () => {
       const { ctx, page } = await open(theme, width, 800, '/fleet');
       try {
-        await page.waitForSelector('.ins-door-count', { timeout: 20_000 });
+        expect(await page.locator('.ins-topbar .ins-door-count').count(), 'no bar door counts').toBe(0);
+        await page.click('nav.ins-doors [aria-label="Machinery"]');
+        await page.waitForSelector('[role="menu"] [aria-label="Inbox, 3 waiting for you"] .machinery-row-count', { timeout: 20_000 });
         const m = await page.evaluate(() => {
-          const door = document.querySelector('.ins-door[aria-label="Inbox, 3 waiting for you"]')!;
-          const pill = door.querySelector('.ins-door-count')!;
-          const icon = door.querySelector('svg')!.getBoundingClientRect();
-          // `--sp-1` as the page resolves it: the width of a probe that takes the token.
-          const probe = document.createElement('div');
-          probe.style.cssText = 'position:absolute;visibility:hidden;width:var(--sp-1)';
-          document.body.append(probe);
-          const sp1 = probe.getBoundingClientRect().width;
-          probe.remove();
-          const d = door.getBoundingClientRect();
+          const row = document.querySelector('[role="menu"] [aria-label="Inbox, 3 waiting for you"]')!;
+          const pill = row.querySelector('.machinery-row-count')!;
+          const word = row.querySelector('.machinery-row-word')!.getBoundingClientRect();
+          const d = row.getBoundingClientRect();
           const p = pill.getBoundingClientRect();
-          const word = door.querySelector('.ins-door-word')?.getBoundingClientRect() ?? null;
           return {
-            sp1, pillText: pill.textContent,
+            pillText: pill.textContent,
             inside: { left: p.left - d.left, top: p.top - d.top, right: d.right - p.right, bottom: d.bottom - p.bottom },
-            // The pill against the icon's right edge, and the word's left edge against the pill's right (null below 1280).
-            overIconRight: { from: p.left - icon.right, to: p.right - icon.right },
-            wordClears: word === null ? null : word.left - p.right,
+            wordClears: p.left - word.right,
           };
         });
         expect(m.pillText, 'the pill prints the count').toBe('3');
-        expect(m.sp1, '--sp-1 resolves to a length').toBeGreaterThan(0);
-        // Inside the door's box (a pixel of rounding).
-        for (const [edge, gap] of Object.entries(m.inside)) expect(gap, `the pill's ${edge} edge is inside the door`).toBeGreaterThanOrEqual(-1);
-        // On the icon's top-right corner: the `--sp-1` inset from the door's top, and across the icon's right edge.
-        expect(Math.abs(m.inside.top - m.sp1), `top inset ${m.inside.top} vs --sp-1 ${m.sp1}`).toBeLessThanOrEqual(2);
-        expect(m.overIconRight.from, "the pill starts left of the icon's right edge").toBeLessThan(0);
-        expect(m.overIconRight.to, "and ends right of it").toBeGreaterThan(0);
-        if (width < 1280) {
-          // The icon door: the pill on the door's top-right corner, `--sp-1` in, as the rail drew it.
-          expect(Math.abs(m.inside.right - m.sp1), `right inset ${m.inside.right} vs --sp-1 ${m.sp1}`).toBeLessThanOrEqual(2);
-        } else {
-          // The door with its word: the word starts clear of the pill.
-          expect(m.wordClears, 'the word clears the pill').toBeGreaterThanOrEqual(-0.5);
-        }
+        for (const [edge, gap] of Object.entries(m.inside)) expect(gap, `the pill's ${edge} edge is inside the row`).toBeGreaterThanOrEqual(-1);
+        expect(m.wordClears, 'the pill follows the word, clear of it').toBeGreaterThanOrEqual(-0.5);
       } finally {
         await ctx.close();
       }

@@ -6,7 +6,11 @@ import {
   FLOW_MOVE_AFTER, FLOW_MOVE_BEFORE, FLOW_MOVE_CANCEL, FLOW_MOVE_CLOSE, FLOW_MOVE_LOADING, flowMoveCancelName, flowMoveCloseName,
   flowMoveConfirmName, flowMoveNotMoved, flowMoveNotPreviewed, flowMoveOfferName, FLOW_MOVE_NO_CHANGED, FLOW_MOVE_NO_REMOVED, flowMoveCurrentWords, flowMoveHistoryWords, flowMoveMappingWords, flowMoveOfferWord,
   FLOW_GATE_TEXT, FLOW_MOVE_GATE_TEXT, FLOW_STEP_SUBJECT_FLOW, FLOW_STEP_SUBJECT_MOVE, flowMovedSince, FLOW_SUPERSEDED_KEPT_NOTE, FLOW_SUPERSEDED_NOTE, flowEntryWords, flowPriorWords, flowStepNote, flowWouldWords, flowSupersededUnreadNote,
-  stepButtonName, flowLastOutcomeWords,
+  stepButtonName, flowLastOutcomeWords, flowProgrammesStale, flowHereWords, FLOW_PROGRAMMES_BAD_ROW, FLOW_PROGRAMMES_NO_LIST,
+  FLOW_HIDDEN_NO_LIST, failWord,
+  FLOW_CONNECT_CANCELLED, FLOW_CONNECT_MISSED, flowConnectedWords, flowConnectingWords, flowDraggingWords, flowHandleName,
+  FLOW_TEMPLATE_HIDE, FLOW_TEMPLATE_UNHIDE, FLOW_TEMPLATES_ALL_HIDDEN, flowShowHiddenWord, flowTemplateHideName, flowTemplateNotHidden,
+  flowTemplateNotUnhidden, flowTemplateUnhideName, flowTemplateHiddenWords, flowTemplateUnhiddenWords,
 } from '../src/flows/flowWords';
 
 // Kit wave 15 PR A: the account gate's refusals of a Flows write, in words, read through `refusalText` (review 4863 F3).
@@ -133,6 +137,67 @@ describe("a movable step's accessible name", () => {
       .toBe('Build it, instruction, worker: arrow keys move it');
     expect(stepButtonName({ kind: 'gate', title: 'Approve', role: 'operator' })).not.toContain('locked');
   });
+  it('says the programmes read is stale, with why', () => {
+    expect(flowProgrammesStale('unavailable')).toBe('Not read again: unavailable. What is shown may be out of date.');
+  });
+  it('names the programmes standing on the step, before the key hint (Kit wave 18)', () => {
+    const b = { kind: 'instruction', title: 'Build it', role: 'worker' } as const;
+    expect(stepButtonName(b, { titles: ['A', 'B'], ended: false }))
+      .toBe('Build it, instruction, worker, 2 programmes here: A, B: arrow keys move it');
+    expect(stepButtonName(b, { titles: ['A'], ended: true }))
+      .toBe('Build it, instruction, worker, 1 programme here: A: arrow keys move it');
+    expect(stepButtonName(b, undefined)).toBe('Build it, instruction, worker: arrow keys move it');
+  });
+  it('says who stands on a step once: one title, or two, and the step name carries the same sentence (fix round 1, F13)', () => {
+    expect(flowHereWords({ titles: ['A'], ended: false })).toBe('1 programme here: A');
+    expect(flowHereWords({ titles: ['A', 'B'], ended: true })).toBe('2 programmes here: A, B');
+    const b = { kind: 'instruction', title: 'Build it', role: 'worker' } as const;
+    expect(stepButtonName(b, { titles: ['A', 'B'], ended: false })).toContain(`, ${flowHereWords({ titles: ['A', 'B'], ended: false })}`);
+  });
+  it('says a programmes answer with no list, or a bad entry in it, in one short sentence with no em dash', () => {
+    for (const w of [FLOW_PROGRAMMES_NO_LIST, FLOW_PROGRAMMES_BAD_ROW]) {
+      expect(w, w).not.toContain('—');
+      expect(w).not.toContain('.');
+    }
+    expect(FLOW_PROGRAMMES_BAD_ROW).not.toBe(FLOW_PROGRAMMES_NO_LIST);
+  });
+  it('says a hide answer with no list in one short sentence with no em dash (fix round 1, F5)', () => {
+    expect(FLOW_HIDDEN_NO_LIST).not.toContain('—');
+    expect(FLOW_HIDDEN_NO_LIST).not.toContain('.');
+    expect(FLOW_HIDDEN_NO_LIST).toBe(FLOW_HIDDEN_NO_LIST.toLowerCase());
+    expect(flowTemplateNotHidden(failWord(new Error(FLOW_HIDDEN_NO_LIST)))).toBe(`Not hidden: ${FLOW_HIDDEN_NO_LIST}`);
+  });
+  it('drops the key hint on a step the diagram cannot move (Kit wave 18, task 6)', () => {
+    const b = { kind: 'instruction', title: 'Build it', role: 'worker' } as const;
+    expect(stepButtonName(b, undefined, false)).toBe('Build it, instruction, worker');
+    expect(stepButtonName({ kind: 'protocol', title: 'Open', role: 'coordinator' }, { titles: ['A'], ended: false }, false))
+      .toBe('Open, protocol, locked, coordinator, 1 programme here: A');
+  });
+});
+
+// Kit wave 18, task 6: connecting one step's outcome to another.
+describe("an outcome handle's words", () => {
+  it('names the handle for the outcome, its step and where it leads now', () => {
+    expect(flowHandleName('done', 'Build it', 'Review')).toBe('Connect done from Build it; it leads to Review');
+    expect(flowHandleName('done', 'Build it', null)).toBe('Connect done from Build it; it leads to nowhere yet');
+  });
+  it('says what connecting waits for, and what it did', () => {
+    expect(flowConnectingWords('done', 'Build it')).toBe('Connecting done from Build it. Press a step to lead it there, or Escape to cancel.');
+    expect(flowConnectedWords('done', 'Build it', 'Review')).toBe('done from Build it now leads to Review.');
+    expect(FLOW_CONNECT_CANCELLED).toBe('Not connected.');
+    expect(FLOW_CONNECT_MISSED).toBe('Not connected: release over a step.');
+  });
+  it('says what a pointer drag does, apart from a handle that waits (Kit wave 18, fix round 2: F6)', () => {
+    const w = flowDraggingWords('done', 'Build it');
+    expect(w).toBe('Connecting done from Build it. Release over a step to lead it there, or Escape to cancel.');
+    expect(w).toContain('Release over a step');
+    expect(w).not.toBe(flowConnectingWords('done', 'Build it'));
+  });
+  it('uses no em dash', () => {
+    for (const w of [flowHandleName('a', 'b', null), flowConnectingWords('a', 'b'), flowDraggingWords('a', 'b'), flowConnectedWords('a', 'b', 'c'), FLOW_CONNECT_CANCELLED, FLOW_CONNECT_MISSED]) {
+      expect(w).not.toContain('—');
+    }
+  });
 });
 
 // Kit wave 17: Move to vN. Every sentence the preview and the history show.
@@ -165,6 +230,17 @@ describe('the move to a newer version in words', () => {
     expect(flowMoveConfirmName('Programme A')).toBe('Confirm the move, Programme A');
     expect(flowMoveCancelName('Programme A')).toBe('Cancel the move, Programme A');
     expect(flowMoveCloseName('Programme A')).toBe('Close the preview, Programme A');
+  });
+  it('says the hide words and a refused hide or unhide', () => {
+    expect([FLOW_TEMPLATE_HIDE, FLOW_TEMPLATE_UNHIDE]).toEqual(['Hide', 'Unhide']);
+    expect(flowTemplateHideName('Lean')).toBe('Hide the template Lean');
+    expect(flowTemplateUnhideName('Lean')).toBe('Unhide the template Lean');
+    expect(flowShowHiddenWord(2)).toBe('Show hidden (2)');
+    expect(FLOW_TEMPLATES_ALL_HIDDEN).toBe('Every template is hidden.');
+    expect(flowTemplateHiddenWords('Lean')).toBe('Lean is hidden.');
+    expect(flowTemplateUnhiddenWords('Lean')).toBe('Lean is back in the list.');
+    expect(flowTemplateNotHidden('conflict: x')).toBe('Not hidden: conflict: x');
+    expect(flowTemplateNotUnhidden('conflict: x')).toBe('Still hidden: conflict: x');
   });
   it('says one move of the history, and when the operator picked the step', () => {
     const m = { from: 1, to: 3, fromBlock: 'build', toBlock: 'verify', picked: false, at: 1 };

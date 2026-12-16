@@ -110,7 +110,8 @@ import { overlordFirst, type OverlordGenerationReading } from './renewalOrder.js
 import type { DrainRead } from './renewalDrain.js';
 import { designatedClassAtMint, holdOfStart, holdTargetOf, placeHiddenOf, probesFailedTwiceOf, type PlaceMarkReading, type W1Inputs } from './renewalReadings.js';
 import { OVERLORD_PROJECT, type AttemptAction, type DesignationRead, type SettleFact } from '../../../shared/overlord-designation.js';
-import { expectedSurfaceOf, newestStartVerdict } from './sandboxCheck.js';
+import { newestStartVerdict } from './sandboxCheck.js';
+import { overlordExpectedSurface } from './overlordExpectedSurface.js';
 import { pendingDeadlineOf } from '../coord/overlordDesignation.js';
 import type { LadderLatchCause } from '../../../shared/overlord-ladder.js';
 import {
@@ -153,7 +154,9 @@ export type GenerationsCoord = Pick<CoordStore, 'startsSince' | 'startsOf' | 'li
   | 'activeBoundProgrammesOf' | 'stepWordsAt' | 'firstMoveSince' | 'noteStartScope' | 'startScopeOf' | 'newestCompactionScopeAt'
   | 'outcomeBefore' | 'startById' | 'hasNotice' | 'currentAsksFor' | 'handoverBefore'
   // Review 6023 F4: the wake's queued hold reads the outstanding deliveries, whose state test is in the query
-  | 'outstandingMailFor'>;
+  | 'outstandingMailFor'
+  // Own lists W3: the hold's expected surface reads the Overlord's own lists through `overlordExpectedSurface`
+  | 'claudeBuildOwnLists'>;
 
 /** What the registry says of one row at the pass: its current conversation (null: unreadable), its account and its child
  *  mark. */
@@ -1283,15 +1286,17 @@ export function renewalInputsOf(g: GenRow, r: GenReadings | undefined, wave: Rea
  *  2183 F10). A start newer than the generation's own is not yet its account's, so it waits for its mint. Nobody designated:
  *  nothing is read or written. */
 export function holdOverlordStart(deps: Pick<GenerationsDeps, 'holdsSettled' | 'log'>
-  & { readonly coord: Pick<GenerationsCoord, 'designationRead' | 'startLoadsOfNewestStart' | 'holdAccount'> }, rows: readonly GenRow[], now: number): void {
+  & { readonly coord: Pick<GenerationsCoord, 'designationRead' | 'startLoadsOfNewestStart' | 'holdAccount' | 'claudeBuildOwnLists'> }, rows: readonly GenRow[], now: number): void {
   const settled = deps.holdsSettled;
-  const expected = expectedSurfaceOf('overlord');
-  if (settled === undefined || expected === null) return;
+  if (settled === undefined) return;
   const { coord } = deps;
   const g = holdTargetOf(coord.designationRead(), rows);
   if (g === null) return;
   const read = coord.startLoadsOfNewestStart(g.sessionId);
   if (!read.ok) return;
+  // The surface is first needed here, so the own-lists table is read only for a designated, settled pass with a start to check.
+  const expected = overlordExpectedSurface(coord);
+  if (expected === null) return;
   const v = newestStartVerdict(read.newest, expected, { kind: 'measured', project: OVERLORD_PROJECT });
   if (v === null || settled.has(v.startId) || v.startId > g.startId) return;
   const h = holdOfStart(v.verdict, g.lane);

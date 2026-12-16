@@ -269,6 +269,18 @@ const CONTROLS: Record<string, string> = {
     'VARIANT buttonVariants. The sign-in URL card\'s Open ↗ (accounts plan Task A22, D-7849): the primary at ≥900 (52px, '
     + '`acct-open-primary`) and the ghost below 900 (`GHOST_ANCHOR`). An anchor, not a button, because it opens the '
     + 'sign-in page in a new tab; the styling is the button\'s, whose base carries `min-h-tap`.',
+  'ledgers/PortfolioBar.tsx <a> (computed)':
+    'VARIANT buttonVariants. The portfolio bar\'s "stalled" and "waiting on you" links (programme console C1): `GHOST_ANCHOR`, the ghost '
+    + 'button on an anchor, whose `min-h-tap` this census checks.',
+  'ledgers/ProjectScreen.tsx <a> (computed)':
+    'VARIANT buttonVariants. A project page\'s links (programme console C1): Settings › Projects, a programme card\'s title and an other '
+    + 'session\'s name: `GHOST_ANCHOR`, the ghost button on an anchor, whose `min-h-tap` this census checks.',
+  'ledgers/ProjectTreePanel.tsx <a> (computed)':
+    'VARIANT buttonVariants. The side panel tree\'s project and programme names (programme console C1): `GHOST_ANCHOR`, the ghost button '
+    + 'on an anchor, whose `min-h-tap` this census checks.',
+  'ledgers/ProjectsLandingRoute.tsx <a> (computed)':
+    'VARIANT buttonVariants. The landing\'s list of projects (programme console C1): `GHOST_ANCHOR`, the ghost button on an anchor, '
+    + 'whose `min-h-tap` this census checks.',
   'fleet/CollectLaneSection.tsx <a> (computed)':
     'VARIANT buttonVariants. The paused Cleanup pause card\'s one resume door, '
     + 'a link to Runs that stands alone in the card foot, so it wears the ghost '
@@ -453,6 +465,14 @@ const CONTROLS: Record<string, string> = {
   'ledgers/EpicBody.tsx <button> (computed)':
     'SELECTOR .wk-ticket-name. A ticket\'s name on the epic page when it opens the ticket\'s brief (programme console C5), as on the '
     + 'work map, wearing the same rule, which declares the floor.',
+  'ledgers/ProgrammeHistoryTab.tsx <a> (computed)':
+    'VARIANT buttonVariants. The History tab\'s rows (programme console C4): each event\'s line opens its object (a run, an epic, '
+    + 'an item, a call): `GHOST_ANCHOR`, the ghost button on an anchor, whose `min-h-tap` this census checks. An anchor, not a button, '
+    + 'because it navigates; it stands alone as the row\'s line, so it is no in-sentence TextLink.',
+  'ledgers/ProgrammeMailSection.tsx <a> (computed)':
+    'VARIANT buttonVariants. The Mail section\'s rows (programme console C4): each delivery\'s subject opens the Inbox: `GHOST_ANCHOR`, '
+    + 'the ghost button on an anchor, whose `min-h-tap` this census checks. An anchor, not a button, because it navigates; it stands '
+    + 'alone in its row, so it is no in-sentence TextLink.',
   'ledgers/RunsPanel.tsx <a> (computed)':
     'VARIANT buttonVariants. The Runs & claims tab\'s run rows (desktop polish wave 235): the row\'s run, the run a review reviews, '
     + 'its tickets\' epics and the run it waits on: `GHOST_ANCHOR`, the ghost button on an anchor, whose `min-h-tap` this census '

@@ -8,7 +8,7 @@ import { localIOFor, localTestboxCapture, type CaptureAsked } from '../src/io.js
 import type { BuildCaptureUnavailable } from '../src/buildCaptureLane.js';
 import { createIo, FRAMES_BAD_REQUEST_DETAIL, OWN_LISTS_BAD_REQUEST_DETAIL } from '../src/remote/io.js';
 import { AgentOpError } from '../src/remote/errors.js';
-import { TESTBOX_CAPTURE_OP, type TestboxCaptureOutcome, type TestboxCaptureReply } from '../../shared/agent-protocol.js';
+import { OWN_LISTS_UNREAD_DETAIL, TESTBOX_CAPTURE_OP, type TestboxCaptureOutcome, type TestboxCaptureReply } from '../../shared/agent-protocol.js';
 import type { CaptureRefusal } from '../../shared/claudeBuildCapture.js';
 import type { BuildCaptureResult } from '../../shared/claudeBuildTrust.js';
 import { OWN_LISTS_CHECKS, type OwnListsCaptureResult } from '../../shared/ownListsResult.js';
@@ -52,6 +52,15 @@ describe('testboxCaptureTransport, an own-lists job: every row maps as a frames 
     expect(await run(reply('answered', { result: TRUST, ownLists: null }))).toEqual(un('unanswered'));
     const bare: CaptureAsked = { ok: true, reply: { outcome: 'answered', refusal: null, result: null, detail: null } };
     expect(await run(bare)).toEqual(un('unanswered'));
+  });
+  it('unread: an own-lists job\'s unread, with the detail and no log line; any other recipe\'s job reads it as unanswered', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    expect(await run(reply('unread', { detail: 'skewed' }))).toEqual({ kind: 'unread', detail: 'skewed' });
+    expect(await run(reply('unread'))).toEqual({ kind: 'unread' });
+    expect(warn).not.toHaveBeenCalled();
+    expect(await via(reply('unread', { detail: 'x' })).capture({ build: BUILD })).toEqual(un('unanswered'));
+    expect(await via(reply('unread')).capture({ build: BUILD, recipe: 'frames', part: 0 })).toEqual(un('unanswered'));
+    expect(await via(reply('unread')).capture({ build: BUILD, recipe: 'delivery', part: 0 })).toEqual(un('unanswered'));
   });
   it('not-taken: recipe-not-run, with the detail; a trust job\'s stays no-runner', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
@@ -105,6 +114,41 @@ describe('the remote arm of FleetIO.testboxCapture, an own-lists ask', () => {
     const request = vi.fn(async () => GOOD);
     expect(await ioOf(request).testboxCapture(BUILD, 'own-lists', ROLE)).toEqual({ ok: true, reply: GOOD });
     expect(request).toHaveBeenCalledExactlyOnceWith({ t: 'req', op: TESTBOX_CAPTURE_OP, build: BUILD, recipe: 'own-lists', role: ROLE }, expect.any(Number));
+  });
+  // A result for this build and role that this side's reader refuses: another release's shape (a word it does not know).
+  const SKEWED = { ...RESULT, word: 'a-word-from-a-newer-release' };
+  const UNREAD_REPLY = { outcome: 'unread', refusal: null, result: null, detail: OWN_LISTS_UNREAD_DETAIL, ownLists: null };
+  it('an agent of this release answers unread: the reader admits it and it is handed on as it is', async () => {
+    expect(await ioOf(async () => UNREAD_REPLY).testboxCapture(BUILD, 'own-lists', ROLE)).toEqual({ ok: true, reply: UNREAD_REPLY });
+  });
+  it('an older agent sends the unread-shaped result as answered: it reaches the lane as unread, never unanswered', async () => {
+    const asked = await ioOf(async () => ({ ...GOOD, ownLists: SKEWED })).testboxCapture(BUILD, 'own-lists', ROLE);
+    expect(asked).toEqual({ ok: true, reply: UNREAD_REPLY });
+    const io = ioOf(async () => ({ ...GOOD, ownLists: SKEWED }));
+    expect(await testboxCaptureTransport(() => io).capture({ build: BUILD, recipe: 'own-lists', role: ROLE }))
+      .toEqual({ kind: 'unread', detail: OWN_LISTS_UNREAD_DETAIL });
+    const io2 = ioOf(async () => UNREAD_REPLY);
+    expect(await testboxCaptureTransport(() => io2).capture({ build: BUILD, recipe: 'own-lists', role: ROLE }))
+      .toEqual({ kind: 'unread', detail: OWN_LISTS_UNREAD_DETAIL });
+  });
+  it('an unread-shaped result whose envelope is off shape, or that names another build or role, stays unanswered', async () => {
+    const unanswered = { ok: false, reason: 'unanswered' };
+    const ask = (r: unknown) => ioOf(async () => r).testboxCapture(BUILD, 'own-lists', ROLE);
+    expect(await ask({ ...GOOD, ownLists: SKEWED, outcome: 'a-newer-outcome' })).toEqual(unanswered);
+    expect(await ask({ ...GOOD, ownLists: SKEWED, detail: 7 })).toEqual(unanswered);
+    expect(await ask({ ...GOOD, ownLists: SKEWED, result: TRUST })).toEqual(unanswered);
+    expect(await ask({ outcome: 'answered', ownLists: SKEWED })).toEqual(unanswered);
+    expect(await ask({ ...GOOD, ownLists: { ...SKEWED, build: '2.1.999' } })).toEqual(unanswered);
+    expect(await ask({ ...GOOD, ownLists: { ...SKEWED, role: 'auditor' } })).toEqual(unanswered);
+    expect(await ask({ ...GOOD, ownLists: { ...SKEWED, recipe: 'frames' } })).toEqual(unanswered);
+    expect(await ask({ ...GOOD, outcome: 'unanswered', ownLists: SKEWED })).toEqual(unanswered);
+  });
+  it('an unread reply to any other recipe\'s ask is no answer: unanswered', async () => {
+    const ioFor = (r: unknown) => ioOf(async () => r);
+    const bare = { outcome: 'unread', refusal: null, result: null, detail: null };
+    expect(await ioFor(bare).testboxCapture(BUILD)).toEqual({ ok: false, reason: 'unanswered' });
+    expect(await ioFor({ ...bare, delivery: null }).testboxCapture(BUILD, 'delivery', 0)).toEqual({ ok: false, reason: 'unanswered' });
+    expect(await ioFor({ ...bare, frames: null }).testboxCapture(BUILD, 'frames', 0)).toEqual({ ok: false, reason: 'unanswered' });
   });
   it('a result for another role, or a reply with no ownLists field, is unanswered', async () => {
     const other = { ...RESULT, role: 'auditor' };

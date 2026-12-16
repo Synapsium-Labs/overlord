@@ -10,7 +10,8 @@
 import type { DatabaseSync } from 'node:sqlite';
 import { compareClaudeVersions, isClaudeVersion } from '../../../shared/claudeVersion.js';
 import { DELIVERY_NOT_SENT_MAP, type DeliveryNotSent } from '../../../shared/deliveryResult.js';
-import type { OwnListsRow, OwnListsToStore } from '../../../shared/ownListsLane.js';
+import type { ClaudeCodeOwnLists } from '../../../shared/overlord-sandbox.js';
+import { ownListsServedOf, type OwnListsRow, type OwnListsToStore } from '../../../shared/ownListsLane.js';
 import {
   OWN_LISTS_CHECK_MAP, OWN_LISTS_VERSION_SHAPE, OWN_LISTS_WORD_MAP, isOwnListsRole, type OwnListsEvidence, type OwnListsWord,
 } from '../../../shared/ownListsResult.js';
@@ -84,6 +85,13 @@ export function claudeBuildOwnListRows(db: DatabaseSync): OwnListsRow[] {
   return out.sort((a, b) => compareClaudeVersions(b.build, a.build) || (a.digest < b.digest ? -1 : a.digest > b.digest ? 1 : 0));
 }
 
+/** The Overlord's captured own lists for one launch digest under recipe `version`: `ownListsServedOf` (the one rule, `shared/ownListsLane.ts`)
+ *  over every row, so only a clean, current `listed` row of this digest names its build. Throws when the table cannot be read: the
+ *  caller fails closed (every build `unmeasured`). */
+export function claudeBuildOwnLists(db: DatabaseSync, digest: string, version: string): ClaudeCodeOwnLists {
+  return ownListsServedOf(claudeBuildOwnListRows(db), digest, version);
+}
+
 /** The lane tried one (build, digest) at `now` under recipe `version`: the retry clock is stamped either way; a job that went out
  *  is one more attempt and clears the why; a try that sent nothing counts none and records why. A SENT try that the lane says is
  *  a `fault` (`shared/ownListsLane.ts#ownListsTryIsFault`, decided there, passed in here) is also a fault until a result is
@@ -101,6 +109,14 @@ export function markOwnListsAttempt(
        faults = CASE WHEN excluded.faults = 0 THEN faults WHEN faultVersion IS excluded.faultVersion THEN faults + 1 ELSE 1 END,
        faultVersion = CASE WHEN excluded.faults = 0 THEN faultVersion ELSE excluded.faultVersion END`,
   ).run(build, digest, role, sent ? 1 : 0, now, sent ? null : tried, counted ? 1 : 0, counted ? version : null).changes) === 1;
+}
+
+/** The operator's reset of a given-up capture (**Capture again**, `routes.ts`): the fault count is 0 and the retry clock is cleared,
+ *  so the decider (`shared/ownListsLane.ts#nextOwnListsJob`) names the build on its next pass. `faultVersion`, the attempts, the
+ *  stored result and the why stay. The caller decided the row is given up (`ownListsGivenUp`); nothing here decides that.
+ *  True when one row changed. */
+export function resetOwnListsFaults(db: DatabaseSync, build: string, digest: string): boolean {
+  return Number(db.prepare('UPDATE claude_build_own_lists SET faults = 0, lastAttemptAt = NULL WHERE build = ? AND digest = ?').run(build, digest).changes) === 1;
 }
 
 /** One result, an upsert: the role, version, word, the three lists (null stored as SQL NULL) and the evidence as JSON replace an

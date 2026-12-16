@@ -2,7 +2,7 @@
 // WebSocket streams; every WRITE goes through here. Each function throws
 // ApiError { status, body } on non-2xx — callers branch on status/body
 // (e.g. 409 { error: 'draft-present', draft } from prompt).
-import type { FlowAnswer, FlowDoc, FlowMoveAnswer, FlowMovePreview, FlowMoveSeen, FlowParse, FlowProblem, FlowProgrammeRow, FlowsListAnswer } from '../../../shared/flows';
+import type { FlowAnswer, FlowDoc, FlowMoveAnswer, FlowMovePreview, FlowMoveSeen, FlowParse, FlowProblem, FlowProgrammeRow, FlowTemplateHiddenAnswer, FlowsListAnswer } from '../../../shared/flows';
 import type { AccountAuthCancelBody, AccountAuthCodeBody, AccountAuthStartAnswer, AccountAuthStartBody, AccountAuthStatusAnswer, AccountSetBody, AccountSignOutAnswer } from '../../../shared/api';
 import type { AccountAddAnswer, AccountAddBody, AccountCheckAnswer, AccountCredentialAnswer, AccountCredentialBody, AccountRemoveAnswer, AccountRemoveBody, AccountRemoveCheckAnswer, AccountRevokeAckBody, AccountsResponse, AccountSwitchAnswer, AckAnswer, ApplyUpdateBody, CatalogueState, CatchUp, ClaimSummary, ClaimsListAnswer, CollectLaneRequest, CollectLaneView, CoordCapsView, FleetHealth, FleetSession, IntentWriteAnswer, LifecycleQueryResult, LoginRequest, MoveRequestAnswer, NotifyEvent, PaneHistoryReply, PasskeyAssertFinish, PasskeyAssertStart, PasskeyListResponse, PasskeyRegisterFinish, PasskeyRegisterStart, ProjectPoolWire, ProjectRow, PrView, ProgrammesAnswer, ReapResult, ReviewCapLiftAnswer, ReviewCapView, RollbackUpdateBody, RouteField, RunFindAnswer, RunFindQuery, RunRecordAnswer, RunSignals, RunSpend, RunSummary, SlashCommand, StagedClip, StallWatchRequest, StallWatchView, StepUpAnswer, StepUpStart, UpdatesView, WorkItemState, WsAudit } from '../../../shared/api';
 import type { CoordCapsWrite } from '../../../shared/runCap';
@@ -86,7 +86,7 @@ import { readLabelRead, readLabelSend, type LabelRead, type LabelSend } from '..
 import type { PoolRunwayWire } from '../../../shared/loadLines';
 import type { AutoTicketChoice, AutoTicketOverride, EpicView, HierarchyAnswer, HierarchyProjectRow, MigrationView, PlanView, RolloutChoice, TicketDoneMode, WorkAnswer } from '../../../shared/plan';
 import type { ReceiptIn, ResponseRetentionView, ResponseRowBrief } from '../../../shared/responses';
-import type { LinearItemAct, SecretRemoveAnswer, SecretSaveAnswer, StoredSecretsAnswer } from '../../../shared/ledgers';
+import type { DecisionsRead, LinearItemAct, SecretRemoveAnswer, SecretSaveAnswer, StoredSecretsAnswer } from '../../../shared/ledgers';
 
 /** `GET /api/projects/:project/upkeep`'s answer (`hierarchyRoutes.ts`): the Upkeep epic (null before first use) and the inbound closes Linear refused (`at` is the server's `actedAt`, which may be null). */
 export interface UpkeepClose { readonly identifier: string; readonly teamKey: string; readonly word: string; readonly at: number | null }
@@ -1246,6 +1246,10 @@ export function createApi(fetchImpl: typeof fetch = (...args) => fetch(...args))
     setDefaultFlow: async (flowId: number | null): Promise<{ ok: true; defaultFlowId: number | null }> => (await request('/api/flows/default', {
       method: 'PUT', headers: { 'content-type': 'application/json', accept: 'application/json' }, body: JSON.stringify({ flowId }),
     })).json() as Promise<{ ok: true; defaultFlowId: number | null }>,
+    /** Kit wave 18: hide a template from the Flows list, or show it again. Answers the ids now hidden; a refusal rejects with `ApiError`. */
+    setFlowTemplateHidden: async (template: string, hidden: boolean): Promise<FlowTemplateHiddenAnswer> => (await request('/api/flows/templates/hidden', {
+      method: 'PUT', headers: { 'content-type': 'application/json', accept: 'application/json' }, body: JSON.stringify({ template, hidden }),
+    })).json() as Promise<FlowTemplateHiddenAnswer>,
     getFace: () => getJson<FaceAnswer>('/api/face'),
     /** `POST /api/face` `{ character }`: answers the row; a refusal (400 `bad-request`) rejects with `ApiError`. */
     setFace: (character: CharacterName) => postJson<FaceAnswer>('/api/face', { character }),
@@ -1492,6 +1496,22 @@ export function createApi(fetchImpl: typeof fetch = (...args) => fetch(...args))
      *  with when each was saved and the item that asked for it, never any part of a value. `secrets-unreadable` (a store the
      *  box could not read) rejects with an `ApiError`, never an empty list. Session-gated when armed. */
     storedSecrets: (slug: string) => getJson<StoredSecretsAnswer>(`/api/programmes/${encodeURIComponent(slug)}/secrets`),
+    /** `GET /api/programmes/:slug/decisions` (programme console C3): the programme's coordinator calls of every class and the asks
+     *  measure of the last 7 days. An older server's 404 rejects, which the tab says it could not read. */
+    programmeDecisions: (slug: string) =>
+      getJson<{ readonly ok: true; readonly decisions: DecisionsRead }>(`/api/programmes/${encodeURIComponent(slug)}/decisions`),
+    /** `GET /api/programmes/:slug/history?limit=…[&before=…][&kinds=…]` (programme console C4): one page of the programme's
+     *  history, newest first. Answered `unknown`: an older server answers the whole story with no `events`, and
+     *  `programmeHistoryWords.ts#readHistoryPage` is the one reader that tells the two apart. Session-gated when armed. */
+    programmeHistory: (slug: string, q: { readonly limit: number; readonly before: string | null; readonly kinds: readonly string[] | null }) => {
+      const params = new URLSearchParams({ limit: String(q.limit) });
+      if (q.before !== null) params.set('before', q.before);
+      if (q.kinds !== null) params.set('kinds', q.kinds.join(','));
+      return getJson<unknown>(`/api/programmes/${encodeURIComponent(slug)}/history?${params}`);
+    },
+    /** `GET /api/programmes/:slug/mail` (programme console C4): the programme's newest mail deliveries, no body. Answered
+     *  `unknown` for `programmeMailWords.ts#readProgrammeMail`; an older server's 404 rejects with an `ApiError`. Session-gated. */
+    programmeMail: (slug: string) => getJson<unknown>(`/api/programmes/${encodeURIComponent(slug)}/mail`),
     /** `DELETE /api/programmes/:slug/secrets/:slot` (programme item 9): removes one stored secret. A credential act: session-gated
      *  with a step-up when armed. A refusal (`step-up-required`, `secret-not-stored`, `remove-failed`, …) rejects with an
      *  `ApiError` like every non-2xx. No body is sent and none of the value comes back. */

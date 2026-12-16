@@ -58,8 +58,8 @@ work, separate from the live-engine integration and its gate reviews. The build 
 | 15 | Flows: the engine live, after its shadow reading (PR A: the Flows writes ask the account gate) | #4198, #4232 | done (merged 2026-12-04, 2026-12-07) | flows-live |
 | 16 | Flows W4b: the approval and PR-state gates | #5001 | done (merged 2026-12-15) | flows-live |
 | 17 | Flows: Move a programme to a newer flow version (Q1) | #5055 | done (merged 2026-12-15) | flows-live |
-| 18 | Flows W5b: the canvas finished, and Hide a template (Q2) | — | running (run 6086, opened 2026-12-15) | flows-live |
-| 19 | W6 with Flows W6: a flow's requires joins the kit; plugin templates (K16) | — | planned | flow-layer |
+| 18 | Flows W5b: the canvas finished, and Hide a template (Q2) | #5113 | done (merged 2026-12-16) | flows-live |
+| 19 | W6 with Flows W6: a flow's requires joins the kit; plugin templates (K16) | — | running (run 6158, opened 2026-12-16) | flow-layer |
 | 20 | Flows W7: harness support levels and the policy hook | — | planned | flows-reach |
 | 21 | Flows W8: managed flows | — | planned | flows-reach |
 | 22 | W5a.0: measure Atlassian's `twg` CLI for the gateway's CLI arm (the operator's steer of 2026-12-04) | #4252 | done (merged 2026-12-06) | gateway |
@@ -291,6 +291,39 @@ different files.
   found PWA state and test gaps, not design faults. Wave 18 is canvas and PWA work, so the routing stays: Opus xhigh,
   with Sonnet subagents at high effort.
 
+- 2026-12-16, wave 18 landed. PR #5113 merged as e31d9f89eb through the merge queue, bound to the reviewed head
+  577671f675. Its deviations are D-9800 to D-9805, defined in `docs/superpowers/plans/2026-12-15-kit-flows-w5b.md`; its
+  task note is `docs/superpowers/programs/kit/flows-w5b.md`. It took three review rounds, the cap:
+  - Review 6117 (round 1) found that a drop was measured away from the pointer, that kind colours equalled status
+    colours in several palettes, and gaps in the failed reads. The coordinator took them in fix round 1, kept every kind
+    at least 0.06 OKLab from its palette's status colours (calls 5833 and 5834; D-9805), and left F6 (a hide
+    answer is ordered by send order, not the server's) and F7 (no client path to unhide a template no longer shipped) as
+    follow-ups.
+  - Review 6133 (round 2) found that an off-centre press could slide into its own step and write a loop, and that a
+    pointer drag whose outcome left the draft was never cleared. The coordinator took F1, F2, F4 and F6 in fix round 2,
+    kept F3's trade-off (a kind can sit near the ink colour; the swatch is `aria-hidden` and the kind word names it), and
+    left F5 (two canvas decisions still in delivery code) and F7 (the step-down's 0.005 resolution) as follow-ups
+    (call 5879).
+  - Review 6155 (round 3) found the wave fit to land, with no critical finding. The coordinator landed without a fourth
+    round (big call 5930) and carries into wave 19: F1, the off-centre slop tests never set the svg's box, so the press
+    point's conversion is unguarded (a mutant storing the client point passed all 79 diagram tests); F2, a pointer drag
+    that Escape cancelled and whose outcome then leaves the draft is never cleared and blocks pointer drags until the
+    diagram remounts; and the text points F3 to F7. A fix would have moved the head past the review cap; F1 is a test
+    gap, and F2 needs a held button, Escape and a removal from another input, touches no data and no authority, and
+    leaves clicks and the keyboard working. The calls follow call 5758's precedent.
+  - Migration slot: the hidden-template table moved 181, 182, 183, 184 and landed at 185 as other PRs took each slot
+    first. Whoever lands second renumbers (call 5813); the coordinator held the slot provisional through review
+    6133 (call 5865, which call 5879 superseded) and granted one final merge in fix round 2 (call 5879). The desktop-polish coordinator agreed that
+    wave 18 lands first and their migration takes the next free slot (routine call 5924).
+  - `typecheck-tests` ran to no result in all three reviews (the test box has no pwa typescript); the worker's local
+    run passed 12 of 12. Process slips are in the task note's §8.
+- 2026-12-16, the operator agreed item 1216: table 4 and K18 to K20 of the open-install spec stand as proposed, and
+  the spec now says so (this ledger PR). Item 1217 (the three new done-conditions) still waits. Review 6133's reviewer
+  also passed on two security notes about code already on main from another programme's PR; kit raised them as item
+  1283 for the operator to route, and they are not kit's scope unless ruled so.
+- 2026-12-16, wave 18's queue entry was removed once by a failed artifact upload in the queue's run (no test failed);
+  the coordinator re-enqueued it at the same head, and it merged.
+
 ## Carried constraints
 
 - R7: no wave edits a home. A finding that something cannot be switched off without editing a home stops at the
@@ -339,25 +372,40 @@ different files.
 
 ## Next-wave brief
 
-Wave 18 (Flows W5b: the canvas finished, and Hide a template). Ticket `flows-w5b`. Opened 2026-12-15 as run 6086,
-with a six-number deviation block issued at the open (named once the wave's plan lands). Waves left after it: 8 to 10.
-- **Plan first.** The worker reads the Flows design (§4's Template, §9's canvas paragraph, §10 item 5, §13 Q2) and
-  wave 12's plan (`docs/superpowers/plans/2026-11-20-flows-w5a.md`, D-8898). It writes the plan as a new plan file and
-  mails it for the coordinator's yes before any code.
-- **The canvas finished.** Connect two steps by dragging, select on the canvas, kind colour tokens generated with the
-  theme seeds through the contrast gate (account hues stay accounts'), and live positions, a breathing dot on a block,
-  fed by the programmes read wave 9 built. Every drag has a keyboard twin, as 5a's move has. No drag-and-drop library
-  unless the plan argues one against the design's §11.
-- **Hide a template** (§13 Q2, the operator's yes of 2026-11-25). A Hide action on each template in the Flows list,
-  "Show hidden" to bring one back, one hidden list per installation. Hiding changes the list only: a flow copied from a
-  hidden template keeps working and keeps its "template moved" notice. The plan decides the list's one writer and its
-  door, which joins `FLOW_DOORS` and the Flows doors sentence in `CLAUDE.md`.
-- **Carried from wave 17's review 6085, to fix in this wave:**
-  - F1 and A-1 together: the Move section decides whether the page note is its own with `needStep`, which a second
-    Confirm resets. Keep that ownership in state that survives a second Confirm, so Cancel clears only a note the move
-    set and still shows. Add the case: refusal, step-up, Confirm again, a second refusal, Cancel (red without the fix).
-  - Review 6058 A6, 6069 A-9 and A-10 and the other minors in the task note's §6 stay open. The worker takes a minor
-    only where its files are already being touched.
-- **Migration slots are positional.** Re-measure the next free slot at every land-sync.
+Wave 19 (W6 with Flows W6: a flow's `requires` joins the kit; plugin templates, K16). Ticket `kit-w6-flow`. Opened
+2026-12-16 as run 6158, with a six-number deviation block issued at the open (named once the wave's plan lands). Waves
+left after it: 7 to 9.
+- **Plan first.** The worker reads the Kit spec (`docs/superpowers/specs/2026-11-27-kit-design.md`: K2, K16, the decider
+  and its layers, W6), the Flows design's §6 template bullets and §14.3, and the open-install spec
+  (`docs/superpowers/specs/2026-12-08-kit-open-install-design.md`) for what waves 24 to 26 will own. It writes the plan as
+  a new plan file and mails it for the coordinator's yes before any code.
+- **The flow layer.** A pinned flow's `requires` (and each `skill` block's package) joins the union, after the role and
+  project layers, through the one kit decider; a layer only adds. The drift report and the console's Kit place show the
+  flow layer as its own row. A flow with a requirement the store cannot serve can be edited but not published or
+  pinned, and says "needs N plugins". Installing is not this wave's: Kit's store is the one install path (K16) and the
+  Install door is wave 25, so the plan says what the button does until then.
+- **Plugin templates.** A package contributes flow templates as `flows/*.json` in its own tree, listed beside ccrc's own.
+  The plan measures what today's store holds and says what waits for wave 24's package store. No private package's
+  template, name or marketplace is written into this public repository.
+- **The Flows spec amendment** (carried since wave 7): §6 and §14.3 say Flows wave 6 is this wave, and that the install
+  verb is Kit's store (K16).
+- **Carried from wave 18's review 6155 (big call 5930), to fix in this wave:**
+  - F1: give one mouse and one finger short-slide case in `pwa/test/flow-diagram.test.tsx` a non-zero svg box
+    (`box(container)`) and press and release at the box's origin plus the offsets, so a press point stored unconverted
+    goes red (measure that mutant red, then green).
+  - F2: an Escaped pointer drag (`link.off`) whose outcome then leaves the draft must clear too, so pointer drags keep
+    working; add the case: a held button, Escape, a removal, then a new pointer drag (red without the fix). Say the
+    cancel word only when the link was not already off.
+  - F3: the comment and the task note say the call-site Escape mutant is "not distinguishable under act()", and that
+    the real guard is load-bearing.
+  - F4: the note's ink-distance sentence adds tokyo-night (0.0074) and catppuccin-mocha (0.0084), and drops the gate.
+  - F5: the Flows spec's as-built Connecting paragraph gains the slop arm; the consequence sentences say "at least the
+    slop", as the code does.
+  - F6: the kind-tokens comment's pair count; F7: the handle's and the step's `onPointerCancel` check the pointer id,
+    and the dead `said` check goes.
+  - Wave 18's open follow-ups (review 6117 F6 and F7, review 6133 F5 and F7, and the note's §7 minors) stay open; the
+    worker takes one only where its files are already being touched.
+- **Migration slots are positional.** Re-measure the next free slot at every land-sync. The desktop-polish programme
+  agreed to take the slot after ours; mail the coordinator if this wave needs one.
 - **Guards:** R7 (no home is edited), the Flows design's §3 anti-goals and the Kit spec's §9 anti-goals.
 - **Routing:** Opus xhigh; Sonnet subagents at high effort; Haiku scouts; workflow mode off; compact 40.

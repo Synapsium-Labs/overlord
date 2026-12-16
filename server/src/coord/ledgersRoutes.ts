@@ -36,7 +36,7 @@ import {
   actAbandons, doneWhenOf, earlierTickBlocks, isCloseRefusedAction, parseItemActBody, refusedCloseDetail, isEndRunAction, isLaneArmItemAction, isReleaseReviewAction, isOneLine, isSecretValue, isSlotSlug, isSpecPath, itemIsStale,
   laneArmItemAction, nextItemState, outsideDocLink, parseGoalsVersion, secretAnswer, secretTailOf,
   type CoordinatorPresence, type GoalsRead, type ItemAction, type ItemKind, type ItemView, type LaneArmItemAction, type NeededBy, type SecretRemoveAnswer,
-  type StoredSecret, type StoredSecretsAnswer, type WaitingView,
+  PROGRAMME_MAIL_LIMIT, type ProgrammeMailAnswer, type StoredSecret, type StoredSecretsAnswer, type WaitingView,
 } from '../../../shared/ledgers.js';
 import { GATE_ITEM_SETTLED_NOTE, decideGatePass, gateItemNotOpenDetail, gateTickKey } from '../flows/gatePass.js';
 import { decideEntry, engineAfterSettling, entryWriteOf } from '../flows/entry.js';
@@ -90,7 +90,8 @@ import type { BoundOf, BoundRowRef } from './pushOutboxStore.js';
 import { WAITING_URL } from '../pushOutbox.js';
 import { itemBoundOf, type OutboxView } from '../pushSender.js';
 import type { OtherLane } from './otherLanes.js';
-import { isEndProgrammeAction } from '../../../shared/ledgers.js';
+import { ASKS_WINDOW_MS, DECISIONS_CALLS_PER_CLASS, isEndProgrammeAction, isProgramSlug, type DecisionsRead } from '../../../shared/ledgers.js';
+import { asksMeasureOf } from './asksMeasure.js';
 import { itemPlainText } from '../../../shared/itemText.js';
 import { isEnded } from '../../../shared/programmeLifecycle.js';
 import { parseEndProposal, programmeDoors, raiseEndProposal, type ProgrammeDoorPorts } from './programmeLifecycleRoutes.js';
@@ -1171,6 +1172,23 @@ export function registerLedgerOperatorRoutes(app: FastifyInstance, deps: LedgerO
     return reply.code(200).send({ ok: true, ...goalsReadOf(coord, (req.params as { slug: string }).slug, deps.now()) });
   });
 
+  // Programme console C3 (spec 2026-12-15 §5.3, §5.4 item 3): the Decisions tab's read. The programme's calls of every class,
+  // newest first (`DECISIONS_CALLS_PER_CLASS` of each), and the asks measure (`asksMeasure.ts`, the one reader). The operator's
+  // read: session-gated only, no box token (`LEDGER_OPERATOR_DOORS`). A slug the owner's grammar refuses is `bad-request`.
+  app.get('/api/programmes/:slug/decisions', (req, reply) => {
+    const coord = deps.coord;
+    if (!coord) return refuseRoute(reply, 'not-configured');
+    const slug = (req.params as { slug: string }).slug;
+    if (!isProgramSlug(slug)) return bad(reply, 'the programme is a slug of letters, digits, \'_\' and \'-\'');
+    const now = deps.now();
+    const decisions: DecisionsRead = {
+      program: slug,
+      calls: coord.programmeCalls(slug, DECISIONS_CALLS_PER_CLASS).map(callViewOf),
+      asks: asksMeasureOf(coord.askFactsSince(slug, now - ASKS_WINDOW_MS), now),
+    };
+    return reply.code(200).send({ ok: true, decisions });
+  });
+
   // ── programme lifecycle W2: the operator's doors and the two reads (spec §5, §11, §14; D-8987, D-8989, D-8992, D-8993) ──
   // Each door's credential is `doorCredential`'s (spec §14), asked first by the handler in `programmeLifecycleRoutes.ts`; none
   // consults the box token. The two reads are EXEMPT-BUT-AUTHENTICATED: a live session OR the box token, 401 only when both
@@ -1667,6 +1685,19 @@ export function registerLedgerOperatorRoutes(app: FastifyInstance, deps: LedgerO
       return { slot: s.slot, setAt: s.setAt, item: item !== null && item.program === slug ? { id: item.id, title: item.title } : null };
     });
     const answer: StoredSecretsAnswer = { ok: true, program: slug, slots };
+    return reply.code(200).send(answer);
+  });
+
+  // `GET /api/programmes/:slug/mail` (programme console C4; design 2026-12-15 §6 call 3): the programme's mail for the folded
+  // section of its Runs & claims tab. The operator's read: session-gated, no box token, not EXEMPT; masked by the answer hook
+  // (`MASKED_GET_ROUTES`). The store's `mailForProgram` (deliveries of mail naming one of the programme's runs, every state),
+  // as `GET /api/mail?program=`'s `all` arm reads it, with no body: a row opens the Inbox. A programme with no mail, or none
+  // by that name, answers an empty list, as that arm does. D-9810: no body, so not plan 2026-12-05 §5's account-gated door.
+  app.get('/api/programmes/:slug/mail', (req, reply) => {
+    const coord = deps.coord;
+    if (!coord) return refuseRoute(reply, 'not-configured');
+    const slug = (req.params as { slug: string }).slug;
+    const answer: ProgrammeMailAnswer = { ok: true, program: slug, mail: coord.mailForProgram(slug, { limit: PROGRAMME_MAIL_LIMIT, all: true }) };
     return reply.code(200).send(answer);
   });
 

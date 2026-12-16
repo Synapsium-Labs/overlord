@@ -29,7 +29,7 @@ const CCD_VERB_TIMEOUT_MS: Record<string, number> = {
   // 25, not 20, since landing-order wave 2: `pr-state --project` makes THREE
   // gh calls now (rows, rollups, the merge-queue read), and their timeouts are
   // summed against this number by `pr-timeout-budget.test.ts`. The key is the
-  // VERB, so `--session` (one gh call) is bounded at 25 s too, and it is read
+  // VERB, so `--session` (its rows, its open PRs' checks, train reads) is bounded at 25 s too, and it is read
   // INSIDE `coordMutex` — by `verifyDone` at close and at advance, and through
   // `childSpent` by every child-bind check (`childBindGate` on `POST /api/runs`,
   // dispatch's resume arm) and by the close's child gate (`childGateAtClose`,

@@ -125,7 +125,8 @@
             "wave": 1,
             "doneAt": "<time>",
             "itemIds": [],
-            "lastFailedRunId": null
+            "lastFailedRunId": null,
+            "runHistory": [{"runId": 1, "wave": 1, "state": "done", "closedBy": null, "closeDetail": null}]
           },
           {
             "key": "e1-t2",
@@ -142,7 +143,8 @@
             "wave": 1,
             "doneAt": null,
             "itemIds": [],
-            "lastFailedRunId": null
+            "lastFailedRunId": null,
+            "runHistory": [{"runId": 2, "wave": 1, "state": "working", "closedBy": null, "closeDetail": null}]
           },
           {
             "key": "e1-t3",
@@ -159,7 +161,8 @@
             "wave": null,
             "doneAt": null,
             "itemIds": [],
-            "lastFailedRunId": null
+            "lastFailedRunId": null,
+            "runHistory": []
           },
           {
             "key": "e1-t4",
@@ -176,7 +179,8 @@
             "wave": null,
             "doneAt": null,
             "itemIds": [],
-            "lastFailedRunId": 3
+            "lastFailedRunId": 3,
+            "runHistory": [{"runId": 3, "wave": 1, "state": "failed", "closedBy": null, "closeDetail": null}]
           },
           {
             "key": "e2-t1",
@@ -206,7 +210,8 @@
             "wave": null,
             "doneAt": null,
             "itemIds": [],
-            "lastFailedRunId": null
+            "lastFailedRunId": null,
+            "runHistory": []
           },
           {
             "key": "e2-t2",
@@ -236,7 +241,8 @@
             "wave": null,
             "doneAt": null,
             "itemIds": [],
-            "lastFailedRunId": null
+            "lastFailedRunId": null,
+            "runHistory": []
           },
           {
             "key": "e3-t1",
@@ -253,7 +259,8 @@
             "wave": null,
             "doneAt": null,
             "itemIds": [],
-            "lastFailedRunId": null
+            "lastFailedRunId": null,
+            "runHistory": []
           }
         ],
         "phases": [
@@ -407,7 +414,8 @@
             "wave": 1,
             "doneAt": null,
             "itemIds": [],
-            "lastFailedRunId": null
+            "lastFailedRunId": null,
+            "runHistory": [{"runId": 1, "wave": 1, "state": "working", "closedBy": null, "closeDetail": null}]
           },
           {
             "key": "e1-t2",
@@ -422,7 +430,8 @@
             "wave": null,
             "doneAt": null,
             "itemIds": [],
-            "lastFailedRunId": null
+            "lastFailedRunId": null,
+            "runHistory": []
           }
         ],
         "phases": [],
@@ -603,7 +612,8 @@
             "wave": null,
             "doneAt": 901,
             "itemIds": [],
-            "lastFailedRunId": null
+            "lastFailedRunId": null,
+            "runHistory": []
           },
           {
             "key": "e1-t2",
@@ -618,7 +628,8 @@
             "wave": null,
             "doneAt": 900,
             "itemIds": [],
-            "lastFailedRunId": null
+            "lastFailedRunId": null,
+            "runHistory": [{"runId": 1, "wave": 1, "state": "done", "closedBy": null, "closeDetail": null}]
           }
         ],
         "phases": [],
@@ -697,7 +708,8 @@
             "wave": null,
             "doneAt": null,
             "itemIds": [],
-            "lastFailedRunId": null
+            "lastFailedRunId": null,
+            "runHistory": []
           },
           {
             "key": "e1-t2",
@@ -712,7 +724,8 @@
             "wave": null,
             "doneAt": 900,
             "itemIds": [],
-            "lastFailedRunId": null
+            "lastFailedRunId": null,
+            "runHistory": []
           },
           {
             "key": "run-1",
@@ -727,7 +740,8 @@
             "wave": 1,
             "doneAt": "<time>",
             "itemIds": [],
-            "lastFailedRunId": null
+            "lastFailedRunId": null,
+            "runHistory": [{"runId": 1, "wave": 1, "state": "done", "closedBy": null, "closeDetail": null}]
           }
         ],
         "phases": [],

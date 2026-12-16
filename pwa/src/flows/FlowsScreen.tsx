@@ -6,11 +6,11 @@
 // screen acts first and shows the step on `step-up-required` (`useStepUp`, as the Kit page does), which Publish and "Use
 // for new programmes" can answer. The editor holds the one `ConfirmItsYou`; the operator presses the act again after it.
 // The gate's other refusals read through `refusalText` with `FLOW_GATE_TEXT`.
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Button, Chip, EmptyState, ListRow, PageScaffold, QuickConfirm, SECTION_PURPOSE, Section, Select, TextInput } from '@ccrc/ui';
 import {
   FLOW_LIMITS, FLOW_VARS, GATE_KINDS, GATE_PR_STATES, canonicalFlowJson, flowExportJson, flowMoveSeenOf, readFlowFile, validateFlow,
-  type BlockKind, type FlowAnswer, type FlowBlock, type FlowDoc, type FlowMovePreview, type FlowPosition, type FlowProblem, type FlowProgrammeRow, type FlowRole, type FlowsListAnswer,
+  type BlockKind, type FlowAnswer, type FlowBlock, type FlowDoc, type FlowMovePreview, type FlowPosition, type FlowProblem, type FlowProgrammeRow, type FlowRole, type FlowTemplateView, type FlowsListAnswer,
   type GateKind, type GatePrState,
 } from '../../../shared/flows';
 import { ConfirmItsYou } from '../accounts/ConfirmItsYou';
@@ -21,15 +21,19 @@ import { refusalText } from '../lib/refusalWords';
 import { ApiError } from '../lib/apiError';
 import { navigate } from '../lib/router';
 import { FlowDiagram } from './FlowDiagram';
+import { livePositionsOf } from './flowCanvas';
+import { useFlowProgrammes, type FlowProgrammesRows } from './useFlowProgrammes';
 import {
-  FLOW_GATE_TEXT, FLOW_MOVE_GATE_TEXT, FLOW_MOVE_STEP_ECHO, FLOW_STEP_SUBJECT_FLOW, FLOW_STEP_SUBJECT_MOVE, flowMovedSince, FLOW_MOVE_AFTER, FLOW_MOVE_BEFORE, FLOW_MOVE_CANCEL, FLOW_MOVE_CLOSE, FLOW_MOVE_LOADING, flowMoveCancelName,
+  failWord, flowProgrammesStale, FLOW_HIDDEN_NO_LIST, FLOW_MOVE_GATE_TEXT, FLOW_MOVE_STEP_ECHO, FLOW_STEP_SUBJECT_FLOW, FLOW_STEP_SUBJECT_MOVE, flowMovedSince, FLOW_MOVE_AFTER, FLOW_MOVE_BEFORE, FLOW_MOVE_CANCEL, FLOW_MOVE_CLOSE, FLOW_MOVE_LOADING, flowMoveCancelName,
   flowMoveCloseName, flowMoveConfirmName, flowMoveNotMoved, flowMoveNotPreviewed, flowMoveOfferName, FLOW_MOVE_CONFIRM, FLOW_MOVE_NO_CHANGED, FLOW_MOVE_NO_REMOVED, FLOW_MOVE_PICK_LABEL, FLOW_MOVE_PICK_NONE,
   FLOW_PUBLISH_REREAD_TEXT, FLOW_SUPERSEDED_KEPT_NOTE, flowMoveCurrentWords, flowMoveHistoryWords, flowMoveMappingWords, flowMoveOfferWord, flowEntryWords, flowPriorWords, flowStepNote, flowLastOutcomeWords, flowSupersededUnreadNote,
+  FLOW_TEMPLATE_HIDE, FLOW_TEMPLATE_UNHIDE, FLOW_TEMPLATES_ALL_HIDDEN, flowShowHiddenWord, flowTemplateHideName, flowTemplateNotHidden,
+  flowTemplateNotUnhidden, flowTemplateUnhideName, flowTemplateHiddenWords, flowTemplateUnhiddenWords,
 } from './flowWords';
 import './flows.css';
 import {
-  EDITABLE_KINDS, KIND_WORD, addOutcome, addStepAfter, flowFileName, moveBlock, outlineOrder, protocolNote, removeOutcome,
-  removeStep, roleOptionsFor, setBlock, setTarget, targetOf,
+  EDITABLE_KINDS, KIND_WORD, addOutcome, addStepAfter, flowFileName, hiddenTemplatesOf, moveBlock, outlineOrder, protocolNote,
+  removeOutcome, removeStep, roleOptionsFor, setBlock, setTarget, targetOf,
 } from './flowEdits';
 
 const flowPath = (id: number): string => `/flows/${id}`;
@@ -44,18 +48,7 @@ const ACTIONS = 'flex flex-wrap gap-2';
 const TITLED = 'grid min-w-0 gap-1';
 /** A line of text with its button at the end. */
 const LINE = 'flex flex-wrap items-center justify-between gap-3';
-/** A refusal's word, with the server's detail when it sent one ("conflict: the draft breaks the flow rules"); the pinned
- *  delete's own word is said in words instead ("it is pinned by 1 programme, and a pinned flow is kept", D-9211). */
-const failWord = (e: unknown, gateText: Readonly<Record<string, string>> = FLOW_GATE_TEXT): string => {
-  const detail = e instanceof ApiError ? (e.body as { detail?: unknown } | null)?.detail : undefined;
-  const word = e instanceof Error ? e.message : String(e);
-  // The account gate's refusals (Kit wave 15 PR A), said in words; the move's own door says them for a move (Kit wave 17).
-  const gate = refusalText(e, gateText);
-  if (gate !== null) return gate;
-  if (typeof detail !== 'string' || detail === '') return word;
-  // The pinned delete's own word (D-9211): said in words, since the detail already counts the programmes.
-  return word === 'flow-pinned' ? `it is ${detail}, and a pinned flow is kept` : `${word}: ${detail}`;
-};
+const SHOW_HIDDEN_FOCUS = '\u0000show-hidden';
 /** Wave 2: how many programmes pin a flow. */
 const pinnedWord = (n: number): string => `pinned by ${n} programme${n === 1 ? '' : 's'}`;
 
@@ -74,9 +67,23 @@ function FlowsList(): ReactNode {
   const [review, setReview] = useState<{ doc: FlowDoc; name: string } | null>(null);
   const [importNote, setImportNote] = useState('');
   const file = useRef<HTMLInputElement>(null);
+  /** The template ids hidden from the list: the list answer's, then each newest act's. An older server omits them: none. */
+  const [hidden, setHidden] = useState<readonly string[]>([]);
+  const [showHidden, setShowHidden] = useState(false);
+  /** The refusal of the newest act (an alert), and the result of the newest act that was applied (a polite status). */
+  const [hideNote, setHideNote] = useState('');
+  const [hideStatus, setHideStatus] = useState('');
+  /** Hide and Unhide acts sent, and the highest act number whose answer has been applied. */
+  const acts = useRef(0);
+  const applied = useRef(0);
+  /** Where focus goes once the list has re-rendered after a successful act: `SHOW_HIDDEN_FOCUS` or a template's id. */
+  const focusNext = useRef<string | null>(null);
+  const showHiddenBtn = useRef<HTMLButtonElement | null>(null);
+  const hideBtns = useRef(new Map<string, HTMLButtonElement | null>());
+  const hiddenPanelId = useId();
   useEffect(() => {
     let live = true;
-    api.listFlows().then((l) => { if (live) setList(l); }, (e: unknown) => { if (live) setList({ failed: failWord(e) }); });
+    api.listFlows().then((l) => { if (live) { setHidden(l.hiddenTemplates ?? []); setList(l); } }, (e: unknown) => { if (live) setList({ failed: failWord(e) }); });
     return () => { live = false; };
   }, []);
   const create = (body: { template?: string; import?: FlowDoc }): void => {
@@ -99,6 +106,60 @@ function FlowsList(): ReactNode {
       setReview({ doc: r.doc, name: f.name });
     }, (e: unknown) => setImportNote(`${f.name} could not be read: ${failWord(e)}`));
   };
+  // Kit wave 18, §13 Q2: hiding changes the list only. A hidden template is still usable from Show hidden.
+  const templates = typeof list === 'object' && 'templates' in list ? list.templates : [];
+  const act = (t: FlowTemplateView, hide: boolean): void => {
+    const mine = ++acts.current;
+    // The line of the last act is cleared at the start, so a repeated identical refusal is announced again.
+    setHideNote('');
+    setHideStatus('');
+    api.setFlowTemplateHidden(t.id, hide).then((r) => {
+      // An answer is the server's whole hidden list, so the newest one applied wins: an answer is dropped only when a later
+      // act's answer has already been applied, never because a later act was merely sent (that act may yet be refused).
+      if (mine <= applied.current) return;
+      // An answer with no list of ids is a failed act, not a throw: nothing is applied, and the newest act says so.
+      const ids = hiddenTemplatesOf(r);
+      if (ids === null) {
+        if (mine === acts.current) setHideNote((hide ? flowTemplateNotHidden : flowTemplateNotUnhidden)(failWord(new Error(FLOW_HIDDEN_NO_LIST))));
+        return;
+      }
+      applied.current = mine;
+      setHidden(ids);
+      // Only the newest act speaks and takes focus; an older answer that lands late just corrects the list.
+      if (mine !== acts.current) return;
+      setHideStatus((hide ? flowTemplateHiddenWords : flowTemplateUnhiddenWords)(t.title));
+      // The row that was pressed unmounts: focus goes to the Show hidden button after a hide, and to the template's own Hide
+      // button after an unhide, once the list has re-rendered (the effect on `hidden`).
+      focusNext.current = hide ? SHOW_HIDDEN_FOCUS : t.id;
+      if (!templates.some((x) => ids.includes(x.id))) setShowHidden(false);
+    }, (e: unknown) => {
+      // A refusal is shown only when it belongs to the newest act sent.
+      if (mine !== acts.current) return;
+      setHideNote((hide ? flowTemplateNotHidden : flowTemplateNotUnhidden)(failWord(e)));
+    });
+  };
+  useEffect(() => {
+    const want = focusNext.current;
+    focusNext.current = null;
+    if (want === null) return;
+    (want === SHOW_HIDDEN_FOCUS ? showHiddenBtn.current : hideBtns.current.get(want))?.focus();
+  }, [hidden]);
+  const templateRow = (t: FlowTemplateView, isHidden: boolean): ReactNode => (
+    <div key={`${t.id}@${t.version}`} className={LINE}>
+      <span className={TITLED}>
+        <span className="text-ink-primary">{t.title} <span className={MONO_META}>v{t.version}</span>{isHidden && <> <Chip>hidden</Chip></>}</span>
+        <span className={SECTION_PURPOSE}>{t.note}</span>
+      </span>
+      <span className={ACTIONS}>
+        <Button variant="ghost" size="fit" disabled={busy} onClick={() => create({ template: t.id })}>Use template</Button>
+        <Button variant="ghost" size="fit" disabled={busy} aria-label={(isHidden ? flowTemplateUnhideName : flowTemplateHideName)(t.title)}
+                ref={isHidden ? undefined : (el) => { hideBtns.current.set(t.id, el); }}
+                onClick={() => act(t, !isHidden)}>{isHidden ? FLOW_TEMPLATE_UNHIDE : FLOW_TEMPLATE_HIDE}</Button>
+      </span>
+    </div>
+  );
+  const shown = templates.filter((t) => !hidden.includes(t.id));
+  const hiddenRows = templates.filter((t) => hidden.includes(t.id));
   return (
     <PageScaffold title="Flows" actions={(
       <>
@@ -154,15 +215,23 @@ function FlowsList(): ReactNode {
                 ))}
             </Section>
             <Section title="Templates" purpose="Shipped with ccrc. Use one to make your own copy; a template itself never changes here.">
-              {list.templates.map((t) => (
-                <div key={`${t.id}@${t.version}`} className={LINE}>
-                  <span className={TITLED}>
-                    <span className="text-ink-primary">{t.title} <span className={MONO_META}>v{t.version}</span></span>
-                    <span className={SECTION_PURPOSE}>{t.note}</span>
-                  </span>
-                  <Button variant="ghost" size="fit" disabled={busy} onClick={() => create({ template: t.id })}>Use template</Button>
-                </div>
-              ))}
+              {hideNote !== '' && <p role="alert">{hideNote}</p>}
+              {/* Always in the tree, so a screen reader announces its text when it changes. */}
+              <p role="status" className={hideStatus === '' ? 'sr-only' : undefined}>{hideStatus}</p>
+              {shown.map((t) => templateRow(t, false))}
+              {shown.length === 0 && hiddenRows.length > 0 && <EmptyState>{FLOW_TEMPLATES_ALL_HIDDEN}</EmptyState>}
+              {hiddenRows.length > 0 && (
+                <>
+                  <div className={ACTIONS}>
+                    <Button variant="ghost" size="fit" ref={showHiddenBtn} aria-expanded={showHidden} aria-controls={hiddenPanelId}
+                            onClick={() => setShowHidden(!showHidden)}>{flowShowHiddenWord(hiddenRows.length)}</Button>
+                  </div>
+                  {/* The panel is always in the tree while the button is, so `aria-controls` never dangles; its rows are drawn only open. */}
+                  <div id={hiddenPanelId} hidden={!showHidden}>
+                    {showHidden && <div className={STACK}>{hiddenRows.map((t) => templateRow(t, true))}</div>}
+                  </div>
+                </>
+              )}
             </Section>
           </>
         )}
@@ -176,7 +245,14 @@ function FlowEditor(p: { readonly id: number; readonly stepUpDeps: StepUpDeps })
   const stepUp = useStepUp(ASSUME_FRESH, p.stepUpDeps);
   const [state, setState] = useState<Loaded | 'loading' | { failed: string }>('loading');
   const [selected, setSelected] = useState<string | null>(null);
-  const [note, setNote] = useState<string>('');
+  /** The page note and who holds it (Kit wave 18, review 6069 F1 with A-1). The editor's own acts set it with no owner; a
+   *  programme row's move claims it under `move:<slug>` and can release it only while it still holds it, so another act's
+   *  note, set in between, is never wiped by a Cancel or a finished move. */
+  const [noteState, setNoteState] = useState<{ readonly text: string; readonly owner: string | null }>({ text: '', owner: null });
+  const note = noteState.text;
+  const setNote = (text: string): void => setNoteState({ text, owner: null });
+  const claimNote = (owner: string, text: string): void => setNoteState({ text, owner });
+  const releaseNote = (owner: string): void => setNoteState((s) => (s.owner === owner ? { text: '', owner: null } : s));
   /** What the one step says it is for: the act last refused `step-up-required` (a move names its own, not "this flow"). */
   const [stepSubject, setStepSubject] = useState<string>(FLOW_STEP_SUBJECT_FLOW);
   const [serverProblems, setServerProblems] = useState<FlowProblem[] | null>(null);
@@ -196,6 +272,15 @@ function FlowEditor(p: { readonly id: number; readonly stepUpDeps: StepUpDeps })
   const doc = typeof state === 'object' && 'answer' in state ? state.doc : null;
   docNow.current = doc;
   const problems = useMemo(() => (doc === null ? [] : validateFlow(doc)), [doc]);
+  // The one read of the programmes that pin this flow (Kit wave 18): "Programmes on this flow" lists the rows, and the diagram
+  // draws a dot on the draft's step each one stands on. Called before the early returns, and asked only while the flow is pinned.
+  const pinned = typeof state === 'object' && 'answer' in state && (state.answer.flow.pinnedBy ?? 0) > 0;
+  const programmes = useFlowProgrammes(p.id, pinned);
+  const here = useMemo(
+    // Only while the flow is pinned: the read stops when it is not, and its last rows must not keep drawing dots.
+    () => (!pinned || doc === null || !Array.isArray(programmes.rows) ? undefined : livePositionsOf(programmes.rows, doc)),
+    [pinned, doc, programmes.rows],
+  );
   if (state === 'loading') return <PageScaffold title="Flow"><p role="status">Loading…</p></PageScaffold>;
   const back = { label: 'Flows', onClick: () => navigate('/flows') };
   if ('failed' in state) return <PageScaffold title="Flow" back={back}><p role="alert">{state.failed}</p></PageScaffold>;
@@ -328,8 +413,9 @@ function FlowEditor(p: { readonly id: number; readonly stepUpDeps: StepUpDeps })
           </Section>
           <div className="grid gap-4 @min-[900px]:grid-cols-[minmax(0,1fr)_360px] @min-[900px]:items-start">
             <div className="grid min-w-0 gap-4">
-              <Section title="Diagram" purpose="Dashed steps are ccrc's own and locked; an amber arrow is a fix round. Drag a step, or focus it and use the arrow keys, to move it.">
-                <FlowDiagram doc={doc} selected={selected} onSelect={setSelected} onMove={(id, at) => edit(moveBlock(doc, id, at))} />
+              <Section title="Diagram" purpose="Dashed steps are ccrc's own and locked; an amber arrow is a fix round. Drag a step, or focus it and use the arrow keys, to move it. Drag from the dot under a step to another step to connect an outcome, or focus the dot, press Enter, then press the step.">
+                <FlowDiagram doc={doc} selected={selected} onSelect={setSelected} onMove={(id, at) => edit(moveBlock(doc, id, at))}
+                             onConnect={(f, o, t) => { edit(setTarget(doc, f, o, t)); setSelected(f); }} here={here} />
               </Section>
               <Section title="Steps" scope="outline">
                 <ol className="m-0 grid gap-0 p-0">
@@ -351,7 +437,7 @@ function FlowEditor(p: { readonly id: number; readonly stepUpDeps: StepUpDeps })
               ? <Section title="Step"><p className={SECTION_PURPOSE}>Select a step in the outline or on the diagram.</p></Section>
               : <Inspector doc={doc} block={block} onEdit={edit} onSelect={setSelected} />}
           </div>
-          {(answer.flow.pinnedBy ?? 0) > 0 && <ProgrammesOnFlow id={p.id} newest={answer.versions.at(-1)?.version ?? null} stepUp={stepUp} onNote={setNote} onStepSubject={setStepSubject} />}
+          {(answer.flow.pinnedBy ?? 0) > 0 && <ProgrammesOnFlow id={p.id} rows={programmes.rows} stale={programmes.stale} reload={programmes.reload} newest={answer.versions.at(-1)?.version ?? null} stepUp={stepUp} claimNote={claimNote} releaseNote={releaseNote} onStepSubject={setStepSubject} />}
           <Section title="Versions" scope={`${answer.versions.length}`} purpose="A published version never changes. A programme pins one when it starts, and a flow a programme pins cannot be deleted; deleting any other flow deletes its versions with it, and if new programmes use it, they stop. Save one as a file to share it.">
             {answer.versions.length === 0
               ? <p className={SECTION_PURPOSE}>Nothing published yet.</p>
@@ -470,20 +556,16 @@ function SelectField(p: {
 /** Wave 3a: the programmes that pin this flow, each on the step the run machine places it, with the fact it read. A step
  *  is named as the pinned version names it (the server's `blockTitle`, review 4528 F6), never from the draft being edited;
  *  an older server's answer, with no title, shows the step's id. A row whose position did not arrive says so (F2). */
-function ProgrammesOnFlow({ id, newest, stepUp, onNote, onStepSubject }: {
-  readonly id: number; readonly newest: number | null; readonly stepUp: StepUp; readonly onNote: (note: string) => void;
+function ProgrammesOnFlow({ id, rows, stale, reload, newest, stepUp, claimNote, releaseNote, onStepSubject }: {
+  readonly id: number; readonly rows: FlowProgrammesRows; readonly stale: string | null; readonly reload: () => void; readonly newest: number | null; readonly stepUp: StepUp;
+  readonly claimNote: (owner: string, text: string) => void; readonly releaseNote: (owner: string) => void;
   readonly onStepSubject: (subject: string) => void;
 }): ReactNode {
-  const [rows, setRows] = useState<FlowProgrammeRow[] | 'loading' | { failed: string }>('loading');
-  const [reads, setReads] = useState(0);
-  useEffect(() => {
-    let live = true;
-    api.flowProgrammes(id).then((r) => { if (live) setRows(r.programmes); }, (e: unknown) => { if (live) setRows({ failed: failWord(e) }); });
-    return () => { live = false; };
-  }, [id, reads]);
   return (
     <Section title="Programmes on this flow" scope={Array.isArray(rows) ? `${rows.length}` : undefined}
              purpose="Where each programme is, read from its runs. Steps before a wave opens are not tracked yet.">
+      {/* A failed re-read keeps the last good rows (no flicker) and says so above them. */}
+      {stale !== null && <p role="alert">{flowProgrammesStale(stale)}</p>}
       {rows === 'loading' ? <p role="status">Loading…</p>
         : 'failed' in rows ? <p role="alert">The programmes could not be read: {rows.failed}</p>
         : rows.map((r) => {
@@ -510,7 +592,7 @@ function ProgrammesOnFlow({ id, newest, stepUp, onNote, onStepSubject }: {
                 : pos.blockTitle ?? pos.blockId}`}</span>
               {(r.moves ?? []).map((m, i) => <span key={i} className={`${SECTION_PURPOSE} basis-full`}>{flowMoveHistoryWords(m)}</span>)}
               {newest !== null && r.version < newest && (
-                <ProgrammeMove flowId={id} row={r} newest={newest} stepUp={stepUp} onNote={onNote} onStepSubject={onStepSubject} onMoved={() => setReads((n) => n + 1)} />
+                <ProgrammeMove flowId={id} row={r} newest={newest} stepUp={stepUp} claimNote={claimNote} releaseNote={releaseNote} onStepSubject={onStepSubject} onMoved={reload} />
               )}
             </div>
           );
@@ -527,8 +609,11 @@ type MoveView = 'idle' | 'loading' | { preview: FlowMovePreview } | { refused: s
  *  the picked step. */
 function ProgrammeMove(p: {
   readonly flowId: number; readonly row: FlowProgrammeRow; readonly newest: number; readonly stepUp: StepUp;
-  readonly onNote: (note: string) => void; readonly onStepSubject: (subject: string) => void; readonly onMoved: () => void;
+  readonly claimNote: (owner: string, text: string) => void; readonly releaseNote: (owner: string) => void;
+  readonly onStepSubject: (subject: string) => void; readonly onMoved: () => void;
 }): ReactNode {
+  /** This row's hold on the editor's page note. `needStep` below is only the row's own echo line, not who owns the note. */
+  const owner = `move:${p.row.slug}`;
   const [view, setView] = useState<MoveView>('idle');
   const [needStep, setNeedStep] = useState(false);
   const [picked, setPicked] = useState('');
@@ -544,9 +629,9 @@ function ProgrammeMove(p: {
     try {
       const body = { from: preview.from, to: preview.to, ...flowMoveSeenOf(preview), block: preview.mapping.kind === 'pick' ? picked : null };
       const outcome = await p.stepUp.runAct(() => api.moveFlow(p.flowId, p.row.slug, body));
-      if (outcome === 'step-up') { p.onStepSubject(FLOW_STEP_SUBJECT_MOVE); p.onNote(flowStepNote(FLOW_MOVE_CONFIRM)); setNeedStep(true); }
-      else { p.onNote(''); setView('idle'); p.onMoved(); }
-    } catch (e) { setFailed(flowMoveNotMoved(failWord(e, FLOW_MOVE_GATE_TEXT))); }
+      if (outcome === 'step-up') { p.onStepSubject(FLOW_STEP_SUBJECT_MOVE); p.claimNote(owner, flowStepNote(FLOW_MOVE_CONFIRM)); setNeedStep(true); }
+      else { p.releaseNote(owner); setView('idle'); p.onMoved(); }
+    } catch (e) { p.releaseNote(owner); setFailed(flowMoveNotMoved(failWord(e, FLOW_MOVE_GATE_TEXT))); }
     setBusy(false);
   };
   if (view === 'idle') return <Button variant="ghost" size="fit" aria-label={flowMoveOfferName(p.newest, p.row.title)} onClick={open}>{flowMoveOfferWord(p.newest)}</Button>;
@@ -586,10 +671,11 @@ function ProgrammeMove(p: {
         : <ul className={`${TITLED} m-0 p-0`}>{preview.removedBlocks.map((b) => <li key={b.blockId} className="list-none text-ink-primary">{b.title}</li>)}</ul>}
       {failed !== '' && <p role="alert">{failed}</p>}
       {needStep && <p className={SECTION_PURPOSE} role="status">{FLOW_MOVE_STEP_ECHO}</p>}
-      {/* Review 6069 A-2: Cancel takes back the step-up note this move set (needStep), and leaves any other note alone. */}
+      {/* Review 6069 A-2, F1, A-1: Cancel, a finished move and a refused one release the page note only while this row still
+          holds it (`releaseNote`); a note another act set in between is left alone. */}
       <div className={ACTIONS}>
         <Button size="fit" disabled={busy || (preview.mapping.kind === 'pick' && picked === '')} aria-label={flowMoveConfirmName(p.row.title)} onClick={() => { void confirm(preview); }}>{FLOW_MOVE_CONFIRM}</Button>
-        <Button variant="ghost" size="fit" disabled={busy} aria-label={flowMoveCancelName(p.row.title)} onClick={() => { if (needStep) p.onNote(''); setView('idle'); }}>{FLOW_MOVE_CANCEL}</Button>
+        <Button variant="ghost" size="fit" disabled={busy} aria-label={flowMoveCancelName(p.row.title)} onClick={() => { p.releaseNote(owner); setView('idle'); }}>{FLOW_MOVE_CANCEL}</Button>
       </div>
     </div>
   );

@@ -98,11 +98,11 @@ describe('homePlace (plan Task 1, the second table)', () => {
     expect(Object.keys(HOME_TABLE).sort()).toEqual(Object.keys(STATES).sort());
     for (const cells of Object.values(HOME_TABLE)) expect(Object.keys(cells).sort()).toEqual(['off', 'other', 'unmeasured']);
   });
-  it('without the word, or with the caps unread, the home is the Fleet whatever else reads', () => {
+  it('without the word, or with the caps unread, the home is Projects whatever else reads', () => {
     for (const caps of [WITHOUT_WORD, CAPS_UNMEASURED]) {
       for (const d of Object.values(STATES)) for (const r of RUNGS) expect(homePlace(caps, d, r)).toEqual(NOT_ADVERTISED);
     }
-    expect(NOT_ADVERTISED).toEqual({ place: 'fleet', why: 'not-advertised' });
+    expect(NOT_ADVERTISED).toEqual({ place: 'projects', why: 'not-advertised' });
   });
   it('with the word, every cell of the table is what homePlace answers', () => {
     for (const d of Object.values(STATES)) {
@@ -111,16 +111,16 @@ describe('homePlace (plan Task 1, the second table)', () => {
   });
   it('the rows, as the plan writes them', () => {
     for (const k of ['bound', 'pending'] as const) {
-      expect(homePlace(WITH_WORD, STATES[k], { kind: 'rung', rung: 'off' })).toEqual({ place: 'fleet', why: 'rung-off' });
+      expect(homePlace(WITH_WORD, STATES[k], { kind: 'rung', rung: 'off' })).toEqual({ place: 'projects', why: 'rung-off' });
       expect(homePlace(WITH_WORD, STATES[k], { kind: 'unmeasured' })).toEqual({ place: 'overlord', why: 'rung-unmeasured' });
       for (const rung of ['chat', 'advise', 'full', 'a-later-word']) {
         expect(homePlace(WITH_WORD, STATES[k], { kind: 'rung', rung })).toEqual({ place: 'overlord', why: 'designated' });
       }
     }
     for (const r of RUNGS) {
-      expect(homePlace(WITH_WORD, STATES['failed-start'], r)).toEqual({ place: 'fleet', why: 'failed-start' });
-      expect(homePlace(WITH_WORD, STATES.none, r)).toEqual({ place: 'fleet', why: 'none' });
-      expect(homePlace(WITH_WORD, STATES.unmeasured, r)).toEqual({ place: 'fleet', why: 'designation-unmeasured' });
+      expect(homePlace(WITH_WORD, STATES['failed-start'], r)).toEqual({ place: 'projects', why: 'failed-start' });
+      expect(homePlace(WITH_WORD, STATES.none, r)).toEqual({ place: 'projects', why: 'none' });
+      expect(homePlace(WITH_WORD, STATES.unmeasured, r)).toEqual({ place: 'projects', why: 'designation-unmeasured' });
     }
   });
   it('monotone: no unmeasured input and no missing word ever answers the Overlord as designated', () => {
@@ -166,21 +166,21 @@ describe('homePlace with the start consent (§4, "While it starts")', () => {
     for (const k of ['none', 'failed-start'] as const) {
       expect(homePlaceOf(WITH_WORD, STATES[k], { kind: 'rung', rung: 'chat' }, 'on')).toEqual({ place: 'overlord', why: 'start-consent' });
       expect(homePlaceOf(WITH_WORD, STATES[k], { kind: 'unmeasured' }, 'on')).toEqual({ place: 'overlord', why: 'start-consent' });
-      expect(homePlaceOf(WITH_WORD, STATES[k], { kind: 'rung', rung: 'off' }, 'on')).toEqual({ place: 'fleet', why: 'rung-off' });
+      expect(homePlaceOf(WITH_WORD, STATES[k], { kind: 'rung', rung: 'off' }, 'on')).toEqual({ place: 'projects', why: 'rung-off' });
     }
   });
   it('with the consent on, a designated Overlord and an unreadable designation answer as before', () => {
     for (const k of ['bound', 'pending', 'unmeasured'] as const) {
       for (const r of RUNGS) expect(homePlaceOf(WITH_WORD, STATES[k], r, 'on')).toEqual(HOME_TABLE[k][rungClassOf(r)]);
     }
-    expect(homePlaceOf(WITH_WORD, STATES.unmeasured, { kind: 'rung', rung: 'chat' }, 'on')).toEqual({ place: 'fleet', why: 'designation-unmeasured' });
+    expect(homePlaceOf(WITH_WORD, STATES.unmeasured, { kind: 'rung', rung: 'chat' }, 'on')).toEqual({ place: 'projects', why: 'designation-unmeasured' });
   });
   it('with the consent off, unmeasured or not served, today\'s answers stand', () => {
     for (const consent of NOT_ON) for (const d of Object.values(STATES)) for (const r of RUNGS) {
       expect(homePlaceOf(WITH_WORD, d, r, consent)).toEqual(HOME_TABLE[d.kind][rungClassOf(r)]);
     }
   });
-  it('without the word the home is the Fleet whatever the consent says', () => {
+  it('without the word the home is Projects whatever the consent says', () => {
     for (const d of Object.values(STATES)) for (const r of RUNGS) expect(homePlaceOf(WITHOUT_WORD, d, r, 'on')).toEqual(NOT_ADVERTISED);
   });
 });
@@ -205,7 +205,7 @@ describe('homeSettled with the start consent (F7)', () => {
     expect(Object.keys(LADDER_WAITS).sort()).toEqual(Object.keys(STATES).sort());
     expect(LADDER_WAITS_CONSENT_ON).toEqual({ bound: true, pending: true, 'failed-start': true, none: true, unmeasured: false });
   });
-  it('with the consent on, no Overlord or a failed start waits for the ladder, whose off would send it to the Fleet', () => {
+  it('with the consent on, no Overlord or a failed start waits for the ladder, whose off would send it to Projects', () => {
     for (const d of [answered(null), answered(FAILED)]) {
       expect(homeSettled(caps, d, loading, 'on')).toBe(false);
       expect(homeSettled(caps, d, ladderAnswered, 'on')).toBe(true);

@@ -153,7 +153,7 @@ import { registerContinuityRoutes, settleFactOf, settleLoads, type SandboxSettle
 import { registerWorkStateRoutes } from './continuity/workStateRoutes.js';
 import { workStateOf } from './continuity/workState.js';
 import { workStateEntriesOf } from './continuity/workStateStore.js';
-import { expectedSurfaceOf } from './continuity/sandboxCheck.js';
+import { overlordExpectedSurface } from './continuity/overlordExpectedSurface.js';
 import { registerQuizRoutes } from './continuity/quizRoutes.js';
 import { witnessPorts } from './continuity/witnessPorts.js';
 import { markOperatorPrompt } from './continuity/promptHandoffs.js';
@@ -367,6 +367,8 @@ export const MASKED_GET_ROUTES: ReadonlySet<string> = new Set([
   '/api/programmes/:slug/history',
   // The operator's projects (Projects P1): programme titles a coordinator wrote.
   '/api/products',
+  // Programme console C4: a programme's mail, each delivery's subject and its sender's and recipient's names, session-written.
+  '/api/programmes/:slug/mail',
   // The approval census's read (approvals PR 1): each row's summary is a prompt's command text, masked and redacted at
   // write; the hook masks the answer again with the masker's current fingerprints.
   '/api/approvals/census',
@@ -374,6 +376,8 @@ export const MASKED_GET_ROUTES: ReadonlySet<string> = new Set([
   '/api/programmes/:slug/items',
   // The operator's reads of the same text (plan PL4): the waiting list, and one programme's goals (an In short copy a session wrote).
   '/api/waiting', '/api/programmes/:slug/goals',
+  // Programme console C3: the Decisions tab's read carries the coordinators' call text (question, options, chosen, why, note).
+  '/api/programmes/:slug/decisions',
   // One item by its id (D-8194): the same session-written title, reason, steps and history.
   '/api/items/:id',
   // The stored-secrets read (the PL6 follow-up, programme item 9): no value, but each slot's asking item's title, which a session wrote.
@@ -2600,7 +2604,7 @@ export async function buildServer(deps: Deps, bus = new Bus(), watcher?: FleetWa
   const overlordKitRoute = (route: RouteFields): RouteFields => routeWithKit(deps.coord, deps.fleetState, 'overlord', OVERLORD_PROJECT, route) ?? route;
   // The loads door's settle step (W1 sandbox B, Task 9): the designation's writers and its one drain, on the serialiser.
   const settlePort: SandboxSettlePort | undefined = designationStore === undefined ? undefined : { serial: coordRoutes.serial, read: () => designationStore.coord.designationRead(),
-      expected: () => expectedSurfaceOf('overlord', deps.overlordSandbox?.ownLists), settled: deps.overlordSandbox?.settled,
+      expected: () => overlordExpectedSurface(deps.coord, deps.overlordSandbox?.ownLists), settled: deps.overlordSandbox?.settled,
       goLive: (id, g, at) => {
         const r = designationStore.coord.goLive(designationStore.journal, id, g, at);
         if (!r.ok) return { ok: false, detail: r.detail };

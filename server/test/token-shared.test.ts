@@ -397,8 +397,8 @@ describe('the rotation interval: declared once in L0, pinned by name and by valu
     expect(sevenDayHolders(ALL).filter((h) => h in OWN_FACTS)).toEqual(Object.keys(OWN_FACTS).sort());
   });
 
-  it('the holders across shared, server/src, pwa/src and agent/src are exactly the twenty-five separate seven-day quantities', () => {
-    // A weekly interval anywhere else must import the one in shared/box-token.ts. These twenty-five are separate
+  it('the holders across shared, server/src, pwa/src and agent/src are exactly the twenty-six separate seven-day quantities', () => {
+    // A weekly interval anywhere else must import the one in shared/box-token.ts. These twenty-six are separate
     // quantities (the coordinator confirmed them, Q2); a new, unrelated seven-day quantity needs a ruling to join.
     // The delegation health window, spec §5.3's seven-day observation window, is a separate quantity ruled in by delegation wave 3
     // (R81), and it does not import the token interval. The review-child ceiling (D-5942) is the separate quantity
@@ -454,6 +454,9 @@ describe('the rotation interval: declared once in L0, pinned by name and by valu
     // docs/superpowers/plans/2026-11-16-overlord-w2/w2-operator-request-doors.md: a request that ended seven days ago or more is off
     // `GET /api/requests`) is the twenty-fifth: a display window, unrelated to token rotation, and it does not import the token
     // interval. Named to the coordinator for its ruling in that wave's wave-done.
+    // The asks measure's window (programme console C3, spec 2026-12-15 §5.4 item 3: the items a programme raised "for the last 7
+    // days") is the twenty-sixth, ruled a separate quantity by the coordinator (PR #5104): a reporting window unrelated to token
+    // rotation, and it does not import the token interval.
     expect(sevenDayHolders(ALL).filter((h) => !(h in OWN_FACTS)), HOLDERS_MESSAGE).toEqual([
       'pwa/src/screens/usePrograms.ts:QUIET_AFTER_MS',
       'server/src/childReclaimSweep.ts:CHILD_RECLAIM_LEAF_KEPT_HORIZON_MS',
@@ -476,6 +479,7 @@ describe('the rotation interval: declared once in L0, pinned by name and by valu
       'shared/continuity-reports.ts:REPORT_KEEP_MS',
       'shared/docsReview.ts:REVIEW_IDLE_MS',
       'shared/docsReview.ts:REVIEW_TOMBSTONE_MS',
+      'shared/ledgers.ts:ASKS_WINDOW_MS',
       'shared/overlordRequests.ts:FIRST_NEWS_MAX_MS',
       'shared/overlordRequests.ts:REQUEST_DONE_SHOWN_MS',
       'shared/push-outbox.ts:OUTBOX_KEEP_MS',

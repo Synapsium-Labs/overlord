@@ -91,16 +91,8 @@ export interface StartLoadsBody {
   readonly reportedAt: number;
 }
 
-/** Claude Code's own agent types and skills by build: the shape of `CLAUDE_CODE_OWN_LISTS` and of a test's isolated fixture. */
+/** Claude Code's own agent types and skills by build, keyed by the build they were measured on (question 4, slug
+ *  `claude-code-own-lists-are-keyed-by-build`): the shape of the own-lists table's read (`overlordExpectedSurface.ts`, the clean,
+ *  current rows of the Overlord's launch digest) and of a test's isolated fixture. The check allows exactly the profile's names
+ *  plus the report build's lists; a build with no entry reads `skills` and `agents` `unmeasured`, naming the build. */
 export type ClaudeCodeOwnLists = Readonly<Record<string, { readonly agents: readonly string[]; readonly skills: readonly string[] }>>;
-
-/** Claude Code's own agent types and skills, which a session lists whatever its setting sources, keyed by the build they
- *  were measured on (question 4, slug `claude-code-own-lists-are-keyed-by-build`). The check allows exactly the profile's
- *  names plus the report build's lists; a build with no entry reads `skills` and `agents` `unmeasured`, naming the build.
- *
- *  NO BUILD IS LISTED (review 3325 F4, ruled in fix round 1 of W1 sandbox PR B). An entry needs built-in provenance, and the
- *  names an account's sessions list are account inventory, not that: an account's own configuration can supply a name. The
- *  capture inventory, queued, supplies the provenance; until it lands every build, 2.1.330 included, reads `unmeasured`, so
- *  no designation goes live on real skills or agents. The rig's 2.1.323 and 2.1.325 lists were lower bounds (load-path.md,
- *  M5) and are gone too. A test passes its own isolated lists to `expectedSurfaceOf`, never through this table. */
-export const CLAUDE_CODE_OWN_LISTS: ClaudeCodeOwnLists = {};

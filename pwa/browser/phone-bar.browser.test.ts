@@ -2,7 +2,8 @@
 // Chrome over the production build, in both skins.
 //
 // At 360 and 390 the bottom bar of the console's places shows on the combined list, the item view, the programme view, Docs,
-// Settings and the fleet: fixed to the bottom of the viewport, seven doors in one row (the places, fleet first, then Search),
+// Settings and the fleet: fixed to the bottom of the viewport, five doors in one row (Projects, Waiting, the Fleet, More and
+// Search, programme console C6; More opens the sheet of the Machinery places, measured below),
 // every door at least 44 x 44 inside the viewport, its word whole, no sideways scroll, the page's last line clear of it and the
 // fleet's `+ New` above it. In an open session there is none. At 900 and 1280 there is none either. On a long item at a phone
 // width the strip with the way back, Previous and Next stays in view after a scroll to the end, above the bar.
@@ -110,7 +111,11 @@ const FIXTURE_OVERLORD: AppFixture = {
 const SKINS = [REFINED, INSTRUMENT] as const;
 const PHONES = [360, 390] as const;
 const DESKS = [900, 1280] as const;
-const PHONE_DOORS = ['go-fleet', 'go-waiting', 'go-inbox', 'go-runs', 'go-accounts', 'go-docs', 'open-palette'];
+/** Programme console C6 (design 2026-12-15 §6 call 11): Projects, Waiting, the Fleet, More (which runs no command: `(more)`) and
+ *  Search (D-9820). All five fit at 360 and 390. */
+const MORE = '(more)';
+const PHONE_DOORS = ['go-projects', 'go-waiting', 'go-fleet', MORE, 'open-palette'];
+const AT_PHONES = PHONE_DOORS;
 /** Each page with the selector that says it is drawn. */
 const PAGES = [
   ['/waiting', '.wl-group'], ['/waiting/2', '.wi'], ['/programmes/prog-a', '.pv'], ['/docs', '.shell-detail'],
@@ -168,11 +173,11 @@ const measureBar = (page: Page) => page.evaluate(() => {
   const bar = document.querySelector<HTMLElement>('nav.shell-phone-nav');
   if (bar === null) return null;
   const r = bar.getBoundingClientRect();
-  const doors = [...bar.querySelectorAll<HTMLElement>('[data-command]')].map((d) => {
+  const doors = [...bar.querySelectorAll<HTMLElement>('.phone-bar-door')].map((d) => {
     const b = d.getBoundingClientRect();
     const word = d.querySelector<HTMLElement>('.phone-bar-word');
     return {
-      command: d.getAttribute('data-command'), w: b.width, h: b.height, left: b.left, right: b.right, top: b.top,
+      command: d.getAttribute('data-command') ?? '(more)', w: b.width, h: b.height, left: b.left, right: b.right, top: b.top,
       wordWhole: word !== null && word.scrollWidth <= word.clientWidth + 0.5,
     };
   });
@@ -182,19 +187,17 @@ const measureBar = (page: Page) => page.evaluate(() => {
   };
 });
 
-// Overlord W1 home, Task 3 (plan question 13, slug `phone-bar-sheds-doors-to-search`): with the Overlord's door the bar has
-// eight doors. A door keeps the width its word needs (50 px, `PHONE_DOOR_FIT_PX`, measured here: "Accounts" needs 49 px), so
-// from 400 px all eight fit, at 360 to 399 Docs is reached through Search, and at 320 Accounts too. The plan's matrix (320,
-// 360, 390 and 899, both skins, a light and a dark palette; review 3319 A6), and 412, the first common width with all eight.
+// Overlord W1 home, Task 3 (plan question 13, slug `phone-bar-sheds-doors-to-search`): with the Overlord's door the bar has six
+// doors since programme console C6 (four places, More and Search). A door keeps the width its word needs (50 px,
+// `PHONE_DOOR_FIT_PX`), so all six fit from 300 px. The plan's matrix (320, 360, 390 and 899, both skins, a light and a dark
+// palette; review 3319 A6), and 412.
 const THEMES = ['light', PHOSPHOR] as const;
 describe.each(SKINS)('the phone bar with the Overlord in %s', (skin) => {
-  const EIGHT = ['go-overlord', ...PHONE_DOORS];
-  const cases = [
-    [320, EIGHT.filter((d) => d !== 'go-docs' && d !== 'go-accounts')], [360, EIGHT.filter((d) => d !== 'go-docs')],
-    [390, EIGHT.filter((d) => d !== 'go-docs')], [412, EIGHT], [899, EIGHT],
-  ] as const;
+  // With the Throne Room after Waiting (programme console C1), then More and Search (C6): all six from 300 px.
+  const SIX = ['go-projects', 'go-waiting', 'go-overlord', 'go-fleet', MORE, 'open-palette'];
+  const cases = [[320, SIX], [360, SIX], [390, SIX], [412, SIX], [899, SIX]] as const;
   for (const theme of THEMES) for (const [width, doors] of cases) {
-    it(`${theme}, at ${width}: the Overlord's door is first, ${doors.length} doors, each at least 44 x 44 inside the viewport, words whole`, async () => {
+    it(`${theme}, at ${width}: the Overlord's door follows Waiting, ${doors.length} doors, each at least 44 x 44 inside the viewport, words whole`, async () => {
       const { ctx, page, errors } = await open(skin, width, '/fleet', '[data-command="go-overlord"]', undefined, FIXTURE_OVERLORD, theme);
       try {
         const bar = await measureBar(page);
@@ -218,7 +221,7 @@ describe.each(SKINS)('the phone bar with the Overlord in %s', (skin) => {
 
 describe.each(SKINS)('the phone bar in %s', (skin) => {
   for (const width of PHONES) {
-    it(`at ${width}: the bar is fixed to the foot on every ledger page, Docs, Settings and the fleet, seven doors, each at least 44 x 44, words whole`, async () => {
+    it(`at ${width}: the bar is fixed to the foot on every ledger page, Docs, Settings and the fleet, five doors, each at least 44 x 44, words whole`, async () => {
       for (const [path, ready] of PAGES) {
         const { ctx, page, errors } = await open(skin, width, path, ready);
         try {
@@ -228,7 +231,7 @@ describe.each(SKINS)('the phone bar in %s', (skin) => {
           expect(bar, `${path}: the bar`).not.toBeNull();
           expect(bar!.position, path).toBe('fixed');
           expect(Math.abs(bar!.bottom - bar!.innerHeight), `${path}: at the viewport's foot ${JSON.stringify(bar)}`).toBeLessThanOrEqual(0.5);
-          expect(bar!.doors.map((d) => d.command), path).toEqual(PHONE_DOORS);
+          expect(bar!.doors.map((d) => d.command), path).toEqual(AT_PHONES);
           for (const d of bar!.doors) {
             expect(d.h, `${path} ${d.command} height`).toBeGreaterThanOrEqual(44);
             expect(d.w, `${path} ${d.command} width`).toBeGreaterThanOrEqual(44);
@@ -333,6 +336,39 @@ describe.each(SKINS)('the phone bar in %s', (skin) => {
       }
     });
 
+    // Programme console C6: More opens the sheet of the Machinery places, six rows, each a finger's height, whole and inside the
+    // viewport; a tap on one goes to its place and closes the sheet.
+    it(`at ${width}: More opens the Machinery sheet, six rows each at least 44 tall and whole; a tap goes there`, async () => {
+      const { ctx, page, errors } = await open(skin, width, '/fleet', '.shell-nav .fleet');
+      try {
+        await page.click('nav.shell-phone-nav [aria-label="More"]');
+        await page.waitForSelector('[role="dialog"][aria-label="Machinery"] .machinery-row, [role="dialog"] .machinery-row', { timeout: 20_000 });
+        await page.waitForTimeout(400); // the sheet's rise settles
+        const rows = await page.evaluate(() => [...document.querySelectorAll<HTMLElement>('[role="dialog"] .machinery-row')].map((r) => {
+          const b = r.getBoundingClientRect();
+          const word = r.querySelector<HTMLElement>('.machinery-row-word')!;
+          return {
+            command: r.getAttribute('data-command'), h: b.height, left: b.left, right: b.right, bottom: b.bottom,
+            whole: word.scrollWidth <= word.clientWidth + 0.5, innerWidth, innerHeight,
+          };
+        }));
+        expect(rows.map((r) => r.command)).toEqual(['go-runs', 'go-inbox', 'go-flows', 'go-archive', 'go-accounts', 'go-docs']);
+        for (const r of rows) {
+          expect(r.h, `${r.command} height`).toBeGreaterThanOrEqual(44);
+          expect(r.left, `${r.command}`).toBeGreaterThanOrEqual(0);
+          expect(r.right, `${r.command}`).toBeLessThanOrEqual(r.innerWidth + 0.5);
+          expect(r.bottom, `${r.command}`).toBeLessThanOrEqual(r.innerHeight + 0.5);
+          expect(r.whole, `${r.command}: its word is whole`).toBe(true);
+        }
+        await page.click('[role="dialog"] .machinery-row[data-command="go-runs"]');
+        await page.waitForFunction(() => location.pathname === '/runs');
+        await page.waitForFunction(() => document.querySelector('[role="dialog"] .machinery-row') === null, undefined, { timeout: 20_000 });
+        expect(errors).toEqual([]);
+      } finally {
+        await ctx.close();
+      }
+    });
+
     it(`at ${width}: on the fleet, + New sits above the bar`, async () => {
       const { ctx, page, errors } = await open(skin, width, '/fleet', '.shell-nav .fleet');
       try {
@@ -423,15 +459,16 @@ describe.each(SKINS)('the phone bar in %s', (skin) => {
     for (const width of [320, 360, 390]) {
       const { ctx, page, errors } = await open(skin, width, '/waiting', '.wl-group', undefined, FIXTURE_99);
       try {
-        await page.waitForFunction(() => document.querySelectorAll('.shell-phone-nav .phone-bar-count').length === 3, undefined, { timeout: 20_000 });
-        const at = await page.evaluate(() => [...document.querySelectorAll<HTMLElement>('.shell-phone-nav [data-command]')].map((d) => {
+        // Waiting is the bar's one counted door since programme console C6 (Inbox and Runs count in the More sheet).
+        await page.waitForFunction(() => document.querySelectorAll('.shell-phone-nav .phone-bar-count').length === 1, undefined, { timeout: 20_000 });
+        const at = await page.evaluate(() => [...document.querySelectorAll<HTMLElement>('.shell-phone-nav .phone-bar-door')].map((d) => {
           const b = d.getBoundingClientRect();
           const badge = d.querySelector<HTMLElement>('.phone-bar-count');
           const g = d.querySelector('svg')!.getBoundingClientRect();
           const word = d.querySelector<HTMLElement>('.phone-bar-word')!;
           const r = badge?.getBoundingClientRect() ?? null;
           return {
-            command: d.getAttribute('data-command'), left: b.left, right: b.right, w: b.width, h: b.height,
+            command: d.getAttribute('data-command') ?? '(more)', left: b.left, right: b.right, w: b.width, h: b.height,
             badge: r === null ? null : { left: r.left, right: r.right, top: r.top, bottom: r.bottom, text: badge!.textContent },
             cx: g.left + g.width / 2, cy: g.top + g.height / 2, overflow: getComputedStyle(word).textOverflow,
           };
@@ -440,7 +477,7 @@ describe.each(SKINS)('the phone bar in %s', (skin) => {
         if (boxes !== undefined && boxes !== '') {
           appendFileSync(boxes, `${skin} ${width} ${JSON.stringify(at.map((d) => [d.command, +d.left.toFixed(2), +d.w.toFixed(2), +d.h.toFixed(2)]))}\n`);
         }
-        expect.soft(at.filter((d) => d.badge?.text === '99+').map((d) => d.command), `${width}`).toEqual(['go-waiting', 'go-runs']);
+        expect.soft(at.filter((d) => d.badge?.text === '99+').map((d) => d.command), `${width}`).toEqual(['go-waiting']);
         for (const d of at) {
           expect.soft(d.h, `${width} ${d.command}`).toBeGreaterThanOrEqual(44);
           expect.soft(d.w, `${width} ${d.command}`).toBeGreaterThanOrEqual(44);

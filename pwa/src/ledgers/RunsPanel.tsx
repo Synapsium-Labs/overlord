@@ -12,7 +12,8 @@
 // names the run's ticket and what the abandon does to it. The run's page keeps Abandon, Reclaim and Keep.
 //
 // FINISHED. Closed runs fold below, 20 rows drawn at a time; Show more draws 20 more, and reads `find`'s next page when the drawn
-// rows reach the end of what is measured (a reread's carried rows count for no read). A failed read keeps today's sentence and its Try again, under Finished. Show more is never
+// rows reach the end of what is measured (a reread's carried rows count for no read). A failed read keeps today's sentence and its Try again, under Finished. A failed
+// re-read of the first page keeps the rows drawn and says so with its Try again; Show more waits for a re-read that lands. Show more is never
 // disabled, so it keeps the focus while a page reads; its status says what each press added (review 5045 F5).
 //
 // THREE FACTS ARE NOT DRAWN ON THE ROW, deliberately (review 5045; placed exactly in review 5053): the dispatch age and the
@@ -48,7 +49,7 @@ import {
   runRowFacts, runsTableOf, type RowFacts, type RunTicket, type RunTickets, type SuiteRead, type TableRow, type TicketWhy,
 } from './runsTable';
 import {
-  ABANDON_WORD, ABSENT, CLOSED_FAILED, CLOSED_TIP_TITLE, COPIED_WORD, COPY_WORD, DISPATCHING_WORD, HANDOFF_TITLE, NO_HANDOFF,
+  ABANDON_WORD, ABSENT, CLOSED_FAILED, CLOSED_REREAD_FAILED, CLOSED_TIP_TITLE, COPIED_WORD, COPY_WORD, DISPATCHING_WORD, HANDOFF_TITLE, NO_HANDOFF,
   NO_RUN_OPEN, NO_TICKET_TITLE, READING_MORE, RUNS_HEADING, RUN_COLUMNS, TRY_AGAIN, WORK_KIND_WORD, abandonLabel, agoWords,
   copyLabel, finishedHeading, handoffWords, moreShownWords, openRunLabel, reviewsWords, showMoreWords,
 } from './runsClaimsWords';
@@ -360,7 +361,9 @@ export function RunsPanel({
   // it from a row the page added (an edge accepted in review 6122, F1).
   //
   // A SHRINK THAT REMOVES A FOCUSED SHOW MORE (desktop polish task 6e). A reread with no press can answer fewer runs, or fail, and
-  // so take the button away while it holds the focus. The button's ref is a stable callback that sees it detach before React
+  // so take the button away while it holds the focus (a reread that fails keeps the rows and hides Show more; a recorded press
+  // settles through the reread-failed arm, which says the rows it drew, hands the focus to `focusSurvivor` and does not cut
+  // `shown` back). The button's ref is a stable callback that sees it detach before React
   // removes it, while it is still the active element, and records that the focus left with it. With no press recorded, the
   // layout effect of that commit consumes the record. With a press recorded, `settle`, the one decider of a recorded press,
   // reads and clears it first, when that press settles; the button stays while its page is awaited, and a fold that closes or
@@ -392,8 +395,13 @@ export function RunsPanel({
   // count cut back to the measured rows, as the base does, so every later press reads the next page when the base's does. Rows that
   // press drew from a carry are not taken off the screen: `kept` holds them, so a later press draws only the rows past them and says
   // that smaller count.
-  const moreToCome = held !== null && (drawUpTo < table.finished.length || held.next !== null);
-  const waitingOnPage = isOpen && held !== null && held.next !== null && held.more !== 'failed' && shown > measuredRows;
+  //
+  // A FAILED REREAD KEEPS THE ROWS AND HIDES SHOW MORE (desktop polish Task 6s, review 5978 F8). While the hook's mark stands, the
+  // runs held are drawn as they were, no page is read (the hook's epoch rule refuses the auto-load), and no press can move `shown`:
+  // Show more waits for a reread that lands, and a press that waits is not waiting on a page any more.
+  const rereadFailed = held?.reread === 'failed';
+  const moreToCome = held !== null && !rereadFailed && (drawUpTo < table.finished.length || held.next !== null);
+  const waitingOnPage = isOpen && held !== null && !rereadFailed && held.next !== null && held.more !== 'failed' && shown > measuredRows;
   const [moreSaid, setMoreSaid] = useState<{ readonly n: number; readonly text: string } | null>(null);
   const saidCount = useRef(0);
   const sayMore = (text: string | null): void => setMoreSaid(text === null ? null : { n: ++saidCount.current, text });
@@ -446,6 +454,15 @@ export function RunsPanel({
     const left = moreLeftFocused.current;
     moreLeftFocused.current = false;
     pressedAt.current = null;
+    // A reread that failed settles the press that waited: the rows it drew are said, Try again takes the focus Show more left, and
+    // nothing is cut back (`shown` stays where the press put it, and the auto-load reads from it once Try again lands). A closed
+    // fold draws nothing and says nothing, so it keeps the cut-back below, as before (Task 6s, call 5878 A).
+    if (rereadFailed && isOpen) {
+      const drew = drawnCount - from;
+      sayMore(drew > 0 ? moreShownWords(drew) : null);
+      if (left && onPage()) focusSurvivor();
+      return;
+    }
     if (pageFailed || !isOpen) {
       setShown((n) => Math.min(n, Math.max(FINISHED_FOLD, measuredRows)));
       setKept(Math.min(drawUpTo, Math.max(FINISHED_FOLD, heldCount)));
@@ -520,7 +537,11 @@ export function RunsPanel({
                   <>
                     <Header />
                     <ul className="prc-rows" ref={finishedList}>{drawnFinished.map(row)}</ul>
-                    {held !== null && held.more === 'failed' && <FailedLine text={CLOSED_FAILED} onRetry={moreClosed} />}
+                    {/* ONE failed-line slot (call 5878 J): the reread's line, else the page's, so the node and a focus on its Try
+                        again survive the one becoming the other. */}
+                    {(rereadFailed || pageFailed) && (
+                      <FailedLine text={rereadFailed ? CLOSED_REREAD_FAILED : CLOSED_FAILED} onRetry={rereadFailed ? retryClosed : moreClosed} />
+                    )}
                     {moreToCome && (
                       <Button ref={moreRef} variant="ghost" size="fit" className="prc-more" aria-busy={waitingOnPage}
                         onClick={pressMore}>{showMoreWords(FINISHED_FOLD)}</Button>

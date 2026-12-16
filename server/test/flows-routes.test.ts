@@ -260,6 +260,106 @@ describe('the Flows doors', () => {
     await app.close();
   });
 
+  // Kit wave 18: the hidden list of templates. The door is `PUT /api/flows/templates/hidden`; the account gate's cases are
+  // `flows-doors-account-gate.test.ts`'s.
+  const putHidden = (app: FastifyInstance, payload: unknown) => app.inject({ method: 'PUT', url: '/api/flows/templates/hidden', payload: payload as object });
+  const listOf = async (app: FastifyInstance) => (await app.inject({ method: 'GET', url: '/api/flows' })).json() as FlowsListAnswer;
+
+  it('hides and shows a template, and the list answers it', async () => {
+    const { app } = await open();
+    expect((await listOf(app)).hiddenTemplates).toEqual([]);
+    const hid = await putHidden(app, { template: 'ccrc', hidden: true });
+    expect(hid.statusCode).toBe(200);
+    expect(hid.json()).toEqual({ ok: true, hiddenTemplates: ['ccrc'] });
+    const list = await listOf(app);
+    expect(list.hiddenTemplates).toEqual(['ccrc']);
+    // The template is still listed: the list answers what is hidden, the console decides what to show.
+    expect(list.templates.map((t) => t.id)).toContain('ccrc');
+    expect((await putHidden(app, { template: 'ccrc', hidden: false })).json()).toEqual({ ok: true, hiddenTemplates: [] });
+    expect((await listOf(app)).hiddenTemplates).toEqual([]);
+    await app.close();
+  });
+
+  it('hiding an unknown template is not-found, showing one is allowed', async () => {
+    const { app, coord } = await open();
+    const hid = await putHidden(app, { template: 'no-such-template', hidden: true });
+    expect(hid.statusCode).toBe(404);
+    expect(hid.json()).toMatchObject({ ok: false, error: 'not-found', detail: 'no such template' });
+    expect(coord.readHiddenTemplates()).toEqual({ ok: true, value: [] });
+    // A stale row of a template no longer shipped can be cleared: showing any id answers ok.
+    const show = await putHidden(app, { template: 'no-such-template', hidden: false });
+    expect(show.statusCode).toBe(200);
+    expect(show.json()).toEqual({ ok: true, hiddenTemplates: [] });
+    await app.close();
+  });
+
+  it('a bad body is bad-request', async () => {
+    const { app, coord } = await open();
+    for (const body of [{ template: 'ccrc' }, { template: 'ccrc', hidden: 'yes' }, { template: '', hidden: true },
+      { template: 'x'.repeat(201), hidden: false }, { template: 7, hidden: true }, { hidden: true }, null, []]) {
+      const res = await putHidden(app, body);
+      expect(res.statusCode, JSON.stringify(body)).toBe(400);
+      expect(res.json(), JSON.stringify(body)).toMatchObject({ ok: false, error: 'bad-request', detail: 'the body is { template, hidden }' });
+    }
+    expect(coord.readHiddenTemplates()).toEqual({ ok: true, value: [] });
+    await app.close();
+  });
+
+  it('a template id of exactly 200 characters passes the shape check, and 201 does not (fix round 1, F15)', async () => {
+    const { app } = await open();
+    const at200 = 'x'.repeat(200);
+    // Showing any id is allowed, so a 200-character id answers ok; hiding it passes the shape check and stops at not-found.
+    const show = await putHidden(app, { template: at200, hidden: false });
+    expect(show.statusCode).toBe(200);
+    expect(show.json()).toEqual({ ok: true, hiddenTemplates: [] });
+    const hide = await putHidden(app, { template: at200, hidden: true });
+    expect(hide.statusCode).toBe(404);
+    expect(hide.json()).toMatchObject({ ok: false, error: 'not-found' });
+    const over = await putHidden(app, { template: 'x'.repeat(201), hidden: false });
+    expect(over.statusCode).toBe(400);
+    expect(over.json()).toMatchObject({ ok: false, error: 'bad-request' });
+    await app.close();
+  });
+
+  it('refuses the hide door `unavailable` when there is no store (fix round 1, F15)', async () => {
+    const app = Fastify({ logger: false });
+    registerFlowsRoutes(app, { coord: undefined, gate: PASS });
+    await app.ready();
+    const res = await putHidden(app, { template: 'ccrc', hidden: true });
+    expect(res.statusCode).toBe(503);
+    expect(res.json()).toMatchObject({ ok: false, error: 'unavailable' });
+    await app.close();
+  });
+
+  it('refuses the hide door `unavailable` with the store\'s detail when the write fails (fix round 1, F15)', async () => {
+    const { app, coord } = await open();
+    coord.db.exec('DROP TABLE flow_hidden_templates');
+    const res = await putHidden(app, { template: 'ccrc', hidden: true });
+    expect(res.statusCode).toBe(503);
+    const body = res.json() as { ok: boolean; error: string; detail?: string };
+    expect(body).toMatchObject({ ok: false, error: 'unavailable' });
+    expect(typeof body.detail).toBe('string');
+    expect(body.detail).not.toBe('');
+    await app.close();
+  });
+
+  it('creating from a hidden template still works', async () => {
+    const { app } = await open();
+    await putHidden(app, { template: 'ccrc', hidden: true });
+    const id = await create(app, { template: 'ccrc' });
+    expect((await read(app, id)).flow.source).toEqual({ template: 'ccrc', version: 1 });
+    await app.close();
+  });
+
+  it('refuses the list answer `unavailable` when the hidden list cannot be read, rather than reading as none hidden', async () => {
+    const { app, coord } = await open();
+    coord.db.exec('DROP TABLE flow_hidden_templates');
+    const res = await app.inject({ method: 'GET', url: '/api/flows' });
+    expect(res.statusCode).toBe(503);
+    expect(res.json()).toMatchObject({ ok: false, error: 'unavailable' });
+    await app.close();
+  });
+
   it('refuses to delete a flow a programme pins (wave 2)', async () => {
     const { app, coord } = await open();
     const id = await create(app, { template: 'ccrc' });
@@ -415,7 +515,7 @@ describe('the Flows doors', () => {
 
   it('is session-gated when the gate is armed', async () => {
     const { app } = await openArmed();
-    for (const [method, url] of [['GET', '/api/flows'], ['POST', '/api/flows'], ['PUT', '/api/flows/1/draft'], ['PUT', '/api/flows/default'], ['GET', '/api/flows/1/programmes']] as const) {
+    for (const [method, url] of [['GET', '/api/flows'], ['POST', '/api/flows'], ['PUT', '/api/flows/1/draft'], ['PUT', '/api/flows/default'], ['PUT', '/api/flows/templates/hidden'], ['GET', '/api/flows/1/programmes']] as const) {
       expect((await app.inject({ method, url, payload: method === 'GET' ? undefined : {} })).statusCode).toBe(401);
     }
     await app.close();
