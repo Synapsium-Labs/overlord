@@ -2,7 +2,9 @@
 
 Task note for the ledger. Plan: `docs/superpowers/plans/2026-12-16-tall-box-top-anchor.md`, written at 3417b9b4b0 and amended at
 the coordinator's go with changes (call 5942) in a commit of its own, 2716ab8b25, before any source edit. The amendment's two
-calls (the stash check keeps its own read; a rule-less capture keeps main's whole reading) stand (call 5944).
+calls (the stash check keeps its own read; a rule-less capture keeps main's whole reading) stand (call 5944). D-9845
+revises the first for the titled top only (call 5976). Later amendments are at 5467909f63 and 2ef13e10f6 (the titled top),
+and in fix round 1 (call 6021: D-9843 narrowed, the unread `anchored` field dropped).
 
 ## The rule
 
@@ -46,7 +48,11 @@ capture with a menu up reads as the turn taken, and no caller presses a retry En
 
 ## Red, then green
 
-`server/test/send-tall-box-anchor.test.ts`, on main's sender: 11 red, 11 green.
+`server/test/send-tall-box-anchor.test.ts`, run against main's sender (b9ec0ed384's `send.ts` under this branch's tests,
+measured at fix round 1's tip): 31 cases, 14 red and 17 green. The 14 red are the 11 residual cases below, the D-9845
+stash case, and the two count-rule cases. The 17 green are the controls, the three titled-top cases that main also reads
+(the empty box, the draft, and the no-stash control), the ask-menu case, and fix round 1's three menu-shaped cases. All
+31 pass at the branch's tip.
 
 | Case | Main | Now |
 |---|---|---|
@@ -59,12 +65,41 @@ capture with a menu up reads as the turn taken, and no caller presses a retry En
 | a stash held above a titled box (D-9845) | C-s over the held stash | `stash-occupied`, no key |
 
 The titled-top cases (D-9844) were red on the branch before the fix and are green on main and after: a titled top over an
-empty box takes a send with one Enter, and over a draft reads the draft; the recorded count rule directly above a glyph row
-is still refused. The D-9845 controls are green throughout: a titled top with no stash above it reads not held, and the count
-rule never reads as a titled top.
+empty box takes a send with one Enter, and over a draft reads the draft. The recorded count rule directly above a glyph row
+is refused (absent, no key); that case is new behaviour and is red on main, where the glyph row read as the box. Of the
+D-9845 cases, the control is green on main and after: a titled top with no stash above it reads not held, and the lane
+presses C-s. The count rule under a held-stash row, directly above a glyph row, reads absent with no key; that case is red
+on main too, so it is new behaviour, not a control. The test file holds these three red-on-main cases in a describe of
+their own, apart from the controls.
+
+Under a titled top, the titled top also changes the stash give-back and restore arms (`popHeldStash`, `giveBackStash`,
+and `submitAroundStash`'s D-6008 arm): they now act as they do under a plain top. On a build that does not restore at
+submit, the branch presses C-s, Enter, C-s and answers `restored`, where main pressed C-s, Enter and answered
+`restore-unverified`. That is a key main did not press, but none is pressed where main refused, and it matches the plain-top
+behaviour.
 
 The ask-menu case (empty box, our text echoed, then the recorded open one-question ask menu) is green on main (one Enter,
 `ok`), went red once `boxSpanOf` landed without the menu reading (Enter, Enter, `enter-ignored`), and is green with it.
+
+**D-9843 narrowed (fix round 1, call 6021).** As first built, the after-Enter reading tested for a menu across the whole
+capture before it read the box. After a swallowed first Enter, a menu-shaped capture whose box still held our text then
+answered `ok` with no retry Enter, where main pressed it and delivered. The reading now reads the box first:
+- a present box is the caller's own reading of it, so a box that still holds our text takes the retry Enter as on main;
+- only an absent box with a menu up reads as the turn taken.
+
+The permission menu and the ask menu read the box absent, so both stay closed. The stash path reads through the same
+function, so the false "gone" that could reach the restore check (answering `restore-unverified` with the person's draft
+left in the stash) is closed with it.
+
+Three cases pin the narrowing. In each, the capture after our first Enter is menu-shaped (asserted inside the case), and
+the box still holds our text:
+- a quoted `Enter to select` in scrollback, with no statusline row under the box, as when an overlay hides it;
+- a past numbered-cursor turn (`❯ 1. …` and a second numbered row) in scrollback;
+- our own message `1. fix the bug` / `2. run the tests` on a pane with no statusline.
+
+At ebf85c7255 (commit 7a40891dcd, the cases on the old reading) the three were red: one Enter and a false `ok`, or for the
+third, M-Enter then one Enter. At 1a72c2f2ed all three are green with the retry Enter (two Enters, `ok`). On main's sender
+they are green, as main presses the retry Enter.
 
 The green controls, green on main and after: a short box in the 2.1.348 grammar resumes with one Enter; our own message
 holding `'─'.repeat(12)`, `'─'.repeat(8)`, `'─── notes ───'` and a table's `┼` line submits once; a tall box in the recorded
@@ -91,8 +126,9 @@ TypeScript mutants were applied to the copy's file and the box test files run th
 | M4 a rule-like row at any indent closes the box | killed | (e) all three, our own 12- and 8-character rows |
 | M5 no rule-less fallback (step 2) | killed | the rule-less controls, the census; across `send.test.ts`, 83 of its 158 cases |
 | M5b rule-less capture without main's closing row | survived, then killed | the rule-less closing-row control, added for it |
-| M6 `stashHeld` joined to the rule | killed | the rule-less held stash, the corpus's ccd column |
-| M7 no after-Enter menu reading | killed | the ask-menu and permission-menu cases |
+| M6 `stashHeld` joined to the rule | killed, then retired | the rule-less held stash, the corpus's ccd column. Retired in fix round 1 with the unread `anchored` field it was built on (review A6); its killing case stays |
+| M7 no after-Enter menu reading | killed | the ask-menu and permission-menu cases (run again on fix round 1's tip: still killed) |
+| M11 the broad D-9843 restored: the menu test before the box read (fix round 1) | killed | exactly the three menu-shaped captures that still hold our text after our Enter |
 | M8a to M8e each `glyphLeaks` arm removed | killed | that arm's shape cases |
 | M9 no titled arm in step 3 (D-9844) | killed | the titled top over an empty box and over a draft, the stash case and its control |
 | M10 no titled arm in `stashHeld` (D-9845) | killed | a stash held above a titled top |
@@ -100,6 +136,10 @@ TypeScript mutants were applied to the copy's file and the box test files run th
 After the final review's fix wave, the mutants on the two source lines it changed (step 3 and `stashHeld`'s row test) ran
 again on the new tip: M1, M1b, M1 with M3, and M6 are still killed, and M9 and M10 are new. The other mutants' lines did
 not change, and the test files only gained cases, so their earlier kills stand.
+
+In fix round 1, M11 and M7 ran on its tip, over the anchor file, `send-stash` and `send.test.ts` (257 cases; the baseline
+was green). M11 reds exactly the three new cases. M7 reds the permission-menu and ask-menu cases. Fix round 1 changed only
+`readAfterEnter` among the mutated lines, so the other kills stand.
 
 ## Every test that reads the sender
 
@@ -124,6 +164,23 @@ ones, and every `single-definition` file, 114 files and 3690 tests, green in one
 green; under load their only reds were timeouts, and each is green at a longer timeout or alone. `typecheck-tests` needs
 the console packages, which this work tree does not have; the PR's checks run it.
 
+`typecheck-tests` in fix round 1, with the agent, ui and console packages installed in the work tree, could not run whole
+here:
+- through the test slice on the test box, its checkout has no console packages (`Cannot find module 'typescript'`, no
+  tests collected);
+- run locally through the slice, the slice's 12 GB memory cap killed it, and also killed the server arm run alone
+  (`tsc -p test/tsconfig.tests.json`).
+
+What did run here: the agent arm (`tsc -p test/tsconfig.tests.json` in `agent/`) is clean, and the server's own typecheck
+(`tsc --noEmit -p tsconfig.json`) is clean at the fix round's tip.
+
+The suite runs whole in the PR's fast run, as a guard suite in every plan. At ebf85c7255 it ran in shard 6 of 12, and its
+12 tests were green in 357 s (run 49865039271). The fix round's tip is measured there again.
+
+After fix round 1, the 12 box and sender files (the anchor file, `send-tall-box`, `send-box-corpus`,
+`ccd-pane-box-draft`, `send-paste-chip`, `send-stash`, `send`, `pane-prompt-glyph`, `lane-draft-never-blocks`,
+`submit-route`, `send-echo-clock` and `overlord-prompt-record`): 557 tests, green.
+
 The lane suites that reach the sender through the watcher without importing it are checked against the pull request's
 selected tests after the push, and named in the wave-done.
 
@@ -136,7 +193,8 @@ selected tests after the push, and named in the wave-done.
   rule, green on main before and after, with no assertion changed. The `nineteen` pane asserts its derivation (its marker row
   is `i + 1`, directly under the top rule; the plan's "row `i`" was a slip).
 - **D-9843** (`menu-after-enter-no-retry`): a menu after our Enter buys no retry Enter, where main pressed a second one into
-  the recorded permission menu.
+  the recorded permission menu. Narrowed in fix round 1: a menu reads as the turn taken only when the box reads absent. A
+  menu-shaped capture whose box still holds our text is judged by the box, and takes the retry Enter as on main.
 - **D-9844** (`titled-top-anchor`): step 3 accepts the box's titled top beside a plain one.
 - **D-9845** (`titled-top-stash`): `stashHeld` reads the titled top through the same predicate, so a stash held above a
   titled box is no longer pressed over.
