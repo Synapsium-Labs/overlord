@@ -122,3 +122,161 @@ describe('characterization: a session with no project is placed by its repositor
     expect(r.out).toContain(`tag:malformed ${reg}/pools/repo-a`);
   });
 });
+
+const plantProductField = (bytes: string): void => { fs.writeFileSync(path.join(reg, `${ID}.product`), bytes); };
+const NOTE = (why: string): string => `ccd: note: ${ID}: placed by its repository's pool (repo-a) — project 7 ${why}`;
+
+describe('the project arm of _session_pool_side (call P-a)', () => {
+  beforeEach(() => { fleet(); plantProductField('7'); });
+
+  it('the projection names the project: its source repository\'s tag decides, and nothing is logged', () => {
+    plantProducts({ 7: 'repo-b' });
+    expect(side()).toBe('named pool-a|rc=0');
+    expect(errLines()).toEqual([]);
+  });
+
+  it('the source\'s tag keeps _project_pool_state\'s four words: an untagged source is untagged', () => {
+    plantProducts({ 7: 'repo-c' });
+    expect(side()).toBe('untagged|rc=0');
+  });
+
+  it('…and a malformed source tag refuses as a malformed repository tag does (fail closed where today fails closed)', () => {
+    tag('repo-c', 'Pool-A\n');
+    plantProducts({ 7: 'repo-c' });
+    expect(side()).toBe('malformed|rc=0');
+  });
+
+  it('a pool set still binds before the project', () => {
+    plantProducts({ 7: 'repo-b' });
+    fs.writeFileSync(path.join(reg, `${ID}.poolset`), 'pool-b');
+    expect(side()).toBe('set pool-b|rc=0');
+  });
+
+  it.each([
+    ['the projection does not name it', () => plantProducts({ 8: 'repo-b' }), 'is not in the products projection'],
+    ['no projection at all', () => {}, 'has no products projection (<reg>/product-pools absent)'],
+    ['a projection past its lease', () => plantProducts({ 7: 'repo-b' }, { lease: 1 }), 'is in a stale products projection'],
+    ['a torn projection (no end line)', () => plantProducts({ 7: 'repo-b' }, { tail: 'prod 9 repo-b' }), 'is in a malformed products projection'],
+    ['a row off the grammar', () => plantProducts({ 7: '../repo-b' }), 'is in a malformed products projection'],
+    ['a project named twice', () => plantProducts({ 7: 'repo-b' }, { tail: 'prod 7 repo-c\nend' }), 'is in a malformed products projection'],
+    ['a project that keeps no repository\'s pool', () => plantProducts({ 7: '-' }), 'keeps no repository\'s pool'],
+  ] as const)('%s: falls back to the repository, is never refused, and logs once', (_n, plant, why) => {
+    plant();
+    expect(side()).toBe('named pool-b|rc=0');
+    expect(side(), 'a second read is the same answer').toBe('named pool-b|rc=0');
+    expect(errLines(), 'one line for the session, not one per read').toEqual([NOTE(why.replace('<reg>', reg))]);
+  });
+
+  it('a different reason later is logged once more', () => {
+    plantProducts({ 8: 'repo-b' });
+    side();
+    plantProducts({ 7: 'repo-b' }, { lease: 1 });
+    side(); side();
+    expect(errLines()).toEqual([NOTE('is not in the products projection'), NOTE('is in a stale products projection')]);
+  });
+
+  it.each([
+    ['not a project id', 'seven', 'malformed'],
+    ['a leading zero', '07', 'malformed'],
+    ['a trailing newline', '7\n', 'malformed'],
+    ['empty', '', 'malformed'],
+  ] as const)('a .product that is %s falls back to the repository (never refused)', (_n, bytes, word) => {
+    plantProducts({ 7: 'repo-b' });
+    plantProductField(bytes);
+    expect(side()).toBe('named pool-b|rc=0');
+    expect(errLines()).toEqual([`ccd: note: ${ID}: placed by its repository's pool (repo-a) — its project field is ${word}`]);
+  });
+
+  it('a .product that is a directory or a link is unreadable, and falls back', () => {
+    plantProducts({ 7: 'repo-b' });
+    fs.rmSync(path.join(reg, `${ID}.product`));
+    fs.mkdirSync(path.join(reg, `${ID}.product`));
+    expect(side()).toBe('named pool-b|rc=0');
+    fs.rmSync(path.join(reg, `${ID}.product`), { recursive: true });
+    fs.writeFileSync(path.join(h.home, 'seven'), '7');
+    fs.symlinkSync(path.join(h.home, 'seven'), path.join(reg, `${ID}.product`));
+    expect(side()).toBe('named pool-b|rc=0');
+    expect(errLines()).toEqual([`ccd: note: ${ID}: placed by its repository's pool (repo-a) — its project field is unreadable`]);
+  });
+
+  it('with no project argument the row\'s own project field is the repository it falls back to', () => {
+    h.sh(`_reg_set ${ID} project repo-a`);
+    plantProducts({ 7: 'repo-b' });
+    expect(h.sh(`_session_pool_side ${ID} 2>>"$HOME/err"`)).toBe('named pool-a');
+    plantProducts({});
+    expect(h.sh(`_session_pool_side ${ID} 2>>"$HOME/err"`)).toBe('named pool-b');
+  });
+});
+
+describe('ws-add --product: the session\'s project, written once at spawn (call P-d)', () => {
+  beforeEach(() => { fleet(); h.makeRepo('repo-a'); });
+
+  it('writes .product and places by the project\'s pool', () => {
+    plantProducts({ 7: 'repo-b' });
+    const r = wsAdd('--no-rc --product 7 repo-a', 'quiet-mesa');
+    expect(r.status, r.out).toBe(0);
+    expect(h.reg('repo-a-quiet-mesa', 'product')).toBe('7');
+    expect(h.reg('repo-a-quiet-mesa', 'wrapper')).toBe('claude-b');
+    expect(r.out).not.toContain('ccd: note:');
+  });
+
+  it('the flag may trail the project too, as every ws-add flag may', () => {
+    plantProducts({ 7: 'repo-b' });
+    const r = wsAdd('--no-rc repo-a --product=7', 'quiet-mesa');
+    expect(r.status, r.out).toBe(0);
+    expect(h.reg('repo-a-quiet-mesa', 'product')).toBe('7');
+  });
+
+  it('a project the projection does not name: placed by the repository, the field still written, one note', () => {
+    plantProducts({ 8: 'repo-b' });
+    const r = wsAdd('--no-rc --product 7 repo-a', 'quiet-mesa');
+    expect(r.status, r.out).toBe(0);
+    expect(h.reg('repo-a-quiet-mesa', 'wrapper')).toBe('gpt');
+    expect(h.reg('repo-a-quiet-mesa', 'product')).toBe('7');
+    expect(r.out.split('\n').filter((l) => l.startsWith('ccd: note:'))).toEqual(
+      ["ccd: note: repo-a-quiet-mesa: placed by its repository's pool (repo-a) — project 7 is not in the products projection"]);
+    // The session's later reads do not log the same reason again.
+    expect(h.sh('_session_pool_side repo-a-quiet-mesa repo-a 2>&1')).toBe('named pool-b');
+  });
+
+  it('the refusal names the source repository\'s tag when the project\'s pool is undecidable', () => {
+    tag('repo-c', 'Pool-A\n');
+    plantProducts({ 7: 'repo-c' });
+    const r = wsAdd('--no-rc --product 7 repo-a', 'quiet-mesa');
+    expect(r.status).not.toBe(0);
+    expect(r.out).toContain(`tag:malformed ${reg}/pools/repo-c`);
+    expect(fs.existsSync(path.join(reg, 'repo-a-quiet-mesa.uuid')), 'nothing was created').toBe(false);
+  });
+
+  it.each(['0', '07', 'seven', '-7', '1234567890123456789', ''])('refuses --product %j before anything is created', (bad) => {
+    const r = wsAdd(`--no-rc --product '${bad}' repo-a`, 'quiet-mesa');
+    expect(r.status).not.toBe(0);
+    expect(r.out).toContain('--product needs a project id');
+    expect(fs.existsSync(path.join(reg, 'repo-a-quiet-mesa.uuid'))).toBe(false);
+  });
+
+  it('refuses a second --product', () => {
+    const r = wsAdd('--no-rc --product 7 --product 8 repo-a', 'quiet-mesa');
+    expect(r.status).not.toBe(0);
+    expect(fs.existsSync(path.join(reg, 'repo-a-quiet-mesa.uuid'))).toBe(false);
+  });
+
+  it('an older ccd (the flag arm removed) refuses the LEADING flag loudly, never places the workspace silently', () => {
+    const src = fs.readFileSync(CCD, 'utf8');
+    const arm = src.split('\n').filter((l) => /^\s+--product(=\*)?\)/.test(l));
+    expect(arm, 'the flag arm is two lines, `--product)` and `--product=*)`').toHaveLength(2);
+    const older = path.join(h.home, 'ccd-older');
+    fs.writeFileSync(older, src.split('\n').filter((l) => !arm.includes(l)).join('\n'), { mode: 0o755 });
+    plantProducts({ 7: 'repo-b' });
+    let status = 0; let out = '';
+    try {
+      out = h.sh(`source "${older}"; ${WS_ADD_REAL_SPAWN} CCD_WS_SLUG=quiet-mesa cmd_ws_add --no-rc --product 7 repo-a 2>&1`);
+    } catch (e) { const err = e as { status?: number; stdout?: string }; status = err.status ?? -1; out = err.stdout ?? ''; }
+    expect(status, out).not.toBe(0);
+    expect(out).toContain("invalid project '--product'");
+  });
+
+  it('ccd caps advertises product-argv-v1', () => {
+    expect(h.sh('cmd_caps').split('\n')).toContain('product-argv-v1');
+  });
+});

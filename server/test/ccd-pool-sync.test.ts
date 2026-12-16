@@ -593,3 +593,61 @@ describe('ccd-pool-sync', () => {
     rmSync(path.join(h.home, 'curl-poison'));
   });
 });
+
+// Projects P2 (D-9812): the products projection, `$REG/product-pools`, from the same answer. Fail safe, never shut: a bad
+// product row leaves the products file as it was and never touches the account document or fails the run.
+describe('ccd-pool-sync: the products projection (Projects P2)', () => {
+  beforeEach(seedConfig);
+  const products = (): string => readFileSync(path.join(h.home, '.cc-sessions', 'product-pools'), 'utf8');
+  const productsExist = (): boolean => existsSync(path.join(h.home, '.cc-sessions', 'product-pools'));
+
+  it('writes each project and its source repository, in id order; a project with none is `-`', () => {
+    const bin = stubCurl('{"epoch":4,"issuedAt":10,"leaseUntil":1900,"accounts":{},"products":{"12":{"poolOf":"repo-b","repositories":["repo-b"]},"7":{"poolOf":null,"repositories":[]},"9":{"poolOf":"repo-a","repositories":["repo-a","repo-c"]}}}');
+    expect(run(bin).rc).toBe(0);
+    expect(products()).toBe('epoch 4\nissued 10\nlease 1900\nprod 7 -\nprod 9 repo-a\nprod 12 repo-b\nend\n');
+    expect(doc(), 'the account document is the one it always was').toBe('epoch 4\nissued 10\nlease 1900\nend\n');
+  });
+
+  it('an answer with no products (an older control plane) writes no products file', () => {
+    const bin = stubCurl('{"epoch":4,"issuedAt":10,"leaseUntil":1900,"accounts":{}}');
+    expect(run(bin).rc).toBe(0);
+    expect(productsExist()).toBe(false);
+  });
+
+  it('a source off ccd\'s project grammar renders `-` (that project places by each session\'s repository)', () => {
+    const bin = stubCurl('{"epoch":4,"issuedAt":10,"leaseUntil":1900,"accounts":{},"products":{"7":{"poolOf":"../repo-a"},"8":{"poolOf":"repo-a\\nprod 9 repo-b"}}}');
+    expect(run(bin).rc).toBe(0);
+    expect(products()).toBe('epoch 4\nissued 10\nlease 1900\nprod 7 -\nprod 8 -\nend\n');
+  });
+
+  it.each([
+    ['a product id that is not one', '{"x7":{"poolOf":"repo-a"}}'],
+    ['a row that is not an object', '{"7":"repo-a"}'],
+    ['products that are not an object', '["repo-a"]'],
+  ])('%s: the products file is unchanged, the account document is still written, and the run succeeds', (_n, bad) => {
+    expect(run(stubCurl('{"epoch":1,"issuedAt":1,"leaseUntil":1900,"accounts":{},"products":{"7":{"poolOf":"repo-a"}}}')).rc).toBe(0);
+    const before = products();
+    const r = run(stubCurl(`{"epoch":2,"issuedAt":2,"leaseUntil":2900,"accounts":{"acct-a":{"pools":["pool-a"]}},"products":${bad}}`));
+    expect(r.rc).toBe(0);
+    expect(products()).toBe(before);
+    expect(doc()).toBe('epoch 2\nissued 2\nlease 2900\nacct acct-a pool-a\nend\n');
+  });
+
+  it('a refused account document writes no products file either (the products ride the same accepted answer)', () => {
+    const bin = stubCurl('{"epoch":2,"issuedAt":1,"leaseUntil":9999999999,"accounts":{"acct-a":{"pools":["Bad_Name"]}},"products":{"7":{"poolOf":"repo-a"}}}');
+    expect(run(bin).rc).not.toBe(0);
+    expect(productsExist()).toBe(false);
+  });
+
+  it('what it writes is what ccd reads: the projection names project 7 with repo-a', () => {
+    expect(run(stubCurl('{"epoch":1,"issuedAt":1,"leaseUntil":9999999999,"accounts":{},"products":{"7":{"poolOf":"repo-a"},"8":{"poolOf":null}}}')).rc).toBe(0);
+    // A harness of its own for ccd's reader: this file's module-level one loses its planted tools at every cleanup.
+    const reader = makeCcdHarness('pool-sync-reader');
+    try {
+      mkdirSync(path.join(reader.home, '.cc-sessions'), { recursive: true });
+      writeFileSync(path.join(reader.home, '.cc-sessions', 'product-pools'), products());
+      expect(reader.sh('_product_pool_source 7; printf "%s|%s" "$PRODUCT_POOL_SRC" "$PRODUCT_POOL_WHY"')).toBe('repo-a|');
+      expect(reader.sh('_product_pool_source 8; printf "%s|%s" "$PRODUCT_POOL_SRC" "$PRODUCT_POOL_WHY"')).toBe("|keeps no repository's pool");
+    } finally { reader.cleanup(); }
+  });
+});

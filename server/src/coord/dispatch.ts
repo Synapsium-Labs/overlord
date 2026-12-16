@@ -8,7 +8,7 @@ import type { TurnVerdict } from './archiveDoor.js';
 import { fieldMeasured, readRegistryMeasured } from '../registry.js';
 import { readHookStateMeasured } from '../hookstate.js';
 import {
-  BROWSER_ROUTE_CAP, CCD_ARGV, CHILD_ARGV_CAP, KIT_LIVE_CAP, KIT_ROLES_CAP, KIT_ROUTE_CAP, ROUTE_ARGV_CAP, ROUTE_DEFAULT_CAP, capSupported, ccdCan,
+  BROWSER_ROUTE_CAP, CCD_ARGV, CHILD_ARGV_CAP, KIT_LIVE_CAP, KIT_ROLES_CAP, KIT_ROUTE_CAP, PRODUCT_ARGV_CAP, ROUTE_ARGV_CAP, ROUTE_DEFAULT_CAP, capSupported, ccdCan,
   sweepDec, type ActorFlags,
 } from '../ccdargv.js';
 import { type AdvanceResult, type CoordStore } from './store.js';
@@ -724,11 +724,18 @@ async function spawnFresh(
   // token ALWAYS journals the omission: a workspace minted without the marker is simply not a child.
   const child = capSupported(deps.fleetState, CHILD_ARGV_CAP) ? run.id : null;
   if (child === null) coord.recordRunEvent(run.id, 'coordinator', 'child-omitted:no-child-argv-cap');
+  // THE SESSION'S PROJECT (Projects P2, call P-d): the programme's project rides `--product`, which ccd writes once to the
+  // session's registry and places by. Sent only to a box that advertises `product-argv-v1` (an older ccd refuses the leading
+  // flag and would stop the dispatch); a withheld project is journalled, never a stop: the session is then placed by its
+  // repository's pool, as every session was before projects. A programme with no project sends nothing and journals nothing.
+  const productOf = coord.productOfProgramme(run.program);
+  const product = productOf !== null && capSupported(deps.fleetState, PRODUCT_ARGV_CAP) ? productOf : null;
+  if (productOf !== null && product === null) coord.recordRunEvent(run.id, 'coordinator', 'product-omitted:no-product-argv-cap');
   // `wsAddWorker`, not `wsAdd`: the one call site that knows the spawn is a dispatched program worker, so it
   // declares `--no-rc` at creation (the 2026-08-13 ruling) and WHO (D-410's remedy): the same `dispatchDec` the hold
   // spends, so the journal's `create` row and the `hold` row that follows read as one act by one lane. `null` (an
   // older ccd, no `actor-flags-v1`) composes the bare argv that shipped before.
-  const argv = CCD_ARGV.wsAddWorker(run.project, dispatchDec, capSupported(deps.fleetState, ROUTE_ARGV_CAP) ? routeFields : null, child, childSlug, defaultOk);
+  const argv = CCD_ARGV.wsAddWorker(run.project, dispatchDec, capSupported(deps.fleetState, ROUTE_ARGV_CAP) ? routeFields : null, child, childSlug, defaultOk, product);
   // BEFORE the call, never after: the only moment the run can say "a dispatch is in flight" (the id does not exist
   // yet). ONE MEASUREMENT, SPENT TWICE (child-reclamation spec §5.1): this instant is this attempt's
   // `dispatchStartedAt` AND, only for a clean spawn, this session's `sessionBornAt`.
@@ -844,9 +851,11 @@ export async function dispatchRun(
   // Everything the request says, in D-46's order: the cheapest refusal first, and nothing listed, counted, spawned or
   // held for a request that was never going to be accepted. SYNCHRONOUS up to the first `await` below on purpose:
   // two calls fired together both read the same `planned` row (`coord-decide.test.ts`).
-  const req = decideDispatch({ step: 'request', read: coord.run(id), brief, items, route, slug, intents,
+  const read = coord.run(id);
+  const req = decideDispatch({ step: 'request', read, brief, items, route, slug, intents,
     held: (project, keys) => coord.heldLandingIntents(project, keys),
-    linking: (project) => { try { const l = coord.linkingOf(project); return { mode: l.mode, teamKey: l.teamKey }; } catch { return null; } },
+    // Projects P2 (D-9814): the team the run's programme's project keeps.
+    linking: (project) => { try { const l = coord.linkingFor(project, read.ok && read.run !== null ? read.run.program : null); return { mode: l.mode, teamKey: l.teamKey }; } catch { return null; } },
     prefixes: { work: WORKER_KICKOFF_PREFIX, review: REVIEWER_KICKOFF_PREFIX } });
   if (req.kind !== 'go') return stopped(coord, id, req);
   const { run, body, itemTitles, routeFields: plannedRoute, routeDefaulted, childSlug, intentKeys, hold } = req.plan;
