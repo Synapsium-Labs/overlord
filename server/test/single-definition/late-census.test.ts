@@ -1154,6 +1154,9 @@ describe('one reader of "null means the entry\'s default" (review 5989 F5, call 
     'server/src/coord/plainAutoMemoryDecide.ts', 'server/src/coord/coordinatorAdvisorDecide.ts', 'server/src/coord/launchSettingActs.ts',
     'server/src/coord/scopeSweepDecide.ts', 'server/src/coord/workspaceSettingActs.ts',
     'server/src/coord/paneScopeStopDecide.ts', 'server/src/coord/paneScopeStopAct.ts', 'server/src/collectLane.ts',
+    // Settings S3 (part 2c): renewal mode, the backstop and the update intent's deciders and acts.
+    'server/src/continuity/renewalModeDecide.ts', 'server/src/continuity/renewalBackstopDecide.ts',
+    'server/src/continuity/renewalSettings.ts', 'server/src/update/intentBody.ts', 'server/src/update/updateIntentSetting.ts',
     ...readdirSync(path.join(ccrcRoot, SETTINGS_SRC)).filter((f) => f.endsWith('.ts')).map((f) => `${SETTINGS_SRC}/${f}`),
   ];
   /**
@@ -1243,6 +1246,16 @@ describe('one reader of "null means the entry\'s default" (review 5989 F5, call 
       [OWNER, 'resolveChange'], ['server/src/settings/planner.ts', 'planLine'], ['server/src/settings/planner.ts', 'unchanged'],
       ['server/src/settings/direction.ts', 'settingDirection'], ['server/src/settings/compose.ts', 'defaultOf'],
       ['server/src/coord/rollIdleDecide.ts', 'decideRollWrite'],
+      // Settings S3: every writer's moved check reads the change's `from` through it.
+      ['server/src/coord/dispatchAbandonDecide.ts', 'decideDispatchAbandonWrite'], ['server/src/coord/runCloseDecide.ts', 'decideRunCloseWrite'],
+      ['server/src/coord/delegationAdoptDecide.ts', 'decideDelegationAdoptWrite'],
+      ['server/src/coord/coordSettingWriteDecide.ts', 'decideCapsWrite'], ['server/src/coord/coordSettingWriteDecide.ts', 'decideLaneArmWrite'],
+      ['server/src/coord/coordSettingWriteDecide.ts', 'decideStallLevelWrite'],
+      ['server/src/coord/plainAutoMemoryDecide.ts', 'decidePlainAutoMemoryWrite'], ['server/src/coord/coordinatorAdvisorDecide.ts', 'decideFieldWrite'],
+      ['server/src/coord/scopeSweepDecide.ts', 'decideScopeSweepWrite'], ['server/src/coord/paneScopeStopDecide.ts', 'decidePaneScopeStopWrite'],
+      ['server/src/collectLane.ts', 'decideCollectLaneSettingWrite'],
+      ['server/src/continuity/renewalModeDecide.ts', 'decideRenewalModeWrite'], ['server/src/continuity/renewalBackstopDecide.ts', 'decideBackstopWrite'],
+      ['server/src/update/updateIntentSetting.ts', 'updateIntentWriters'],
     ];
     for (const [f, sym] of callers) expect(callsIn(symbolOf(f, sym)).map((c) => c.name), `${f}#${sym}`).toContain('documentValue');
   });

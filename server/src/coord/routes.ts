@@ -87,10 +87,10 @@ import {
   stallStages, type StallBoxArming, type StallResolved,
 } from './stallsettings.js';
 import { dispatchAbandonViewOf } from './deadDispatch.js';
-import { decideLaneArmBody, decideLaneArmPost, laneArmRowViewOf, laneArmViewOf, rosterCardFieldOf } from './laneArm.js';
-import { sendLaneArmRefusal, writeLaneArm } from './laneArmAnswer.js';
+import { decideLaneArmBody, laneArmRowViewOf, laneArmViewOf, rosterCardFieldOf } from './laneArm.js';
+import { LANE_ARM_DEGRADED, laneArmVerdictOf, sendLaneArmRefusal, writeLaneArm } from './laneArmAnswer.js';
 import { ROSTER_CARD_LANE, RUNS_ROSTER_CARD_FIELD } from '../../../shared/lane-arm.js';
-import { quizBaselineRead, quizCardReads } from '../continuity/quizStore.js';
+import { quizCardReads } from '../continuity/quizStore.js';
 import type { RunCloseView } from '../../../shared/run-close.js';
 import { RUN_CLOSE_TALLY_MS, closedByGroup, runCloseViewOf } from './runCloseSwitch.js';
 import { childBindGate } from './childBind.js';
@@ -3196,12 +3196,11 @@ export function registerCoordRoutes(
     const { lane } = parsed.request;
     const before = laneArmRowViewOf(lane, coord.laneArmSetting(lane));
     const signedIn = deps.cfg.authEnabled && sessionAuth(req).reason === 'session';
-    const decided = decideLaneArmPost({ request: parsed.request, row: before, signedIn, baseline: quizBaselineRead(coord.db),
-      recorded: coord.laneRecordCount(lane) });
+    const decided = laneArmVerdictOf(coord, parsed.request, before, signedIn);
     if (decided.kind !== 'write') return sendLaneArmRefusal(reply, decided);
     const actor = deps.cfg.authEnabled ? deviceActor(sessionAuth(req).device) : 'flag-off';
     writeLaneArm(coord, notice, { lane: decided.lane, choice: decided.choice, before, actor, at: Date.now(),
-      degraded: 'shadow lane switch written, feed archive degraded' });
+      degraded: LANE_ARM_DEGRADED });
     return reply.code(200).send({ ok: true, ...laneArmViewOf((l) => coord.laneArmSetting(l), quizCardReads(coord.db)) });
   });
 
