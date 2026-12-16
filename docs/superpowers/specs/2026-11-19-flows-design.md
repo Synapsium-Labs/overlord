@@ -184,7 +184,8 @@ both. Wave 2 adds `flow_settings` (one row: `defaultFlowId`, the flow new progra
 `programs.flowId` and `programs.flowVersion`, written by the programme row's creator. Wave 3b adds the append-only
 `flow_outcomes (id, program, flowId, version, blockId, outcome, nextBlock, wouldSend, byId, at)`, indexed by programme,
 flow and time. The programmes read selects the latest outcome per programme and flow. A deleted flow's outcomes remain
-as history; its auto-incremented ID is never reused. coord.db's snapshot carries all four tables.
+as history; its auto-incremented ID is never reused. coord.db's snapshot carries every Flows table (wave 17 added the pin
+history, `flow_pin_moves`; `plans/2026-12-15-kit-flows-move-vn.md`).
 *As built (`plans/2026-12-15-kit-flows-w5b.md`, Kit wave 18, D-9801):* the hidden templates list (§13 Q2) is one more table,
 `flow_hidden_templates (template TEXT PRIMARY KEY, at INTEGER NOT NULL)`, one row per hidden template id, so every version of
 a hidden template stays hidden. `flowsStore.ts#setTemplateHidden` is its one writer, and the list answer is its one reader.

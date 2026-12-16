@@ -372,8 +372,8 @@ section). Wave 17's final review: `review-6085-3a7e0f63.md` (F1, A-1).
 - **D-9800:** the spec's kind colours are "generated with the theme seeds"; the two hand-tuned palettes (`:root`, the
   default Phosphor & Ink, and `[data-theme='light']`) have no seed, so their four `--kind-*` values are written by hand in
   the same hue families and held by the same contrast rows as the generated ten.
-- **D-9801:** the hidden list adds a fifth Flows table to §7, `flow_hidden_templates` (slot 181 at this plan, positional;
-  landed at 182, see Outcome),
+- **D-9801:** the hidden list adds a Flows table to §7 (the sixth in the schema, after wave 17's `flow_pin_moves`),
+  `flow_hidden_templates` (slot 181 at this plan, positional; landed at 182, see Outcome),
   keyed by template id so every version of a hidden template stays hidden, and an eleventh door to §8,
   `PUT /api/flows/templates/hidden`, behind the account gate with no step-up.
 - **D-9802:** §13 Q2's "still gets its template moved to vN notice" cannot be tested against a notice, because none exists

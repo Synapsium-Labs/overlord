@@ -85,14 +85,15 @@ DELETE. No other statement writes it.
 **Its slot is 182.** The plan took 181. While this wave was built, D-9770 (#5048, a server item's subject) landed at 181
 first, so this branch merged `origin/main` and renumbered in a commit of its own: the coord-db pins (182), the
 migration-slots row (index 181), the four rewind tests (this table dropped first, then 181's column and index) and the
-limit-samples offset (57). Another open branch also appends a migration after 181; whichever lands second renumbers again.
+limit-samples offset (57). Another open pull request, #5081, also appends a migration after 181 (its author said so by mail
+on 2026-12-15); whichever of the two lands second renumbers again.
 The test in `coord-db.test.ts` finds the entry by its DDL and pins no slot number.
 
 ## 3. The tests
 
 | Test file | What it pins |
 |---|---|
-| `pwa/test/kind-tokens.test.ts` (new) | all four `--kind-*` tokens in all twelve palettes, as literal hex, no `var(--acct-` or `var(--status-`, and pairwise at least 0.06 apart in OKLab |
+| `pwa/test/kind-tokens.test.ts` (new) | all four `--kind-*` tokens in every palette `tokens.css` declares (twelve today), as literal hex, no `var(--acct-` or `var(--status-`, and pairwise at least 0.06 apart in OKLab |
 | `pwa/design/contrast-check.mjs` | each kind at 3:1 on the surface and the raised surface, in every palette |
 | `server/test/flows-hidden-templates.test.ts` (new) | the store: hide, show, sorted reads, the first `at` kept, one row per id |
 | `server/test/coord-db.test.ts`, `migration-slots.test.ts`, the four rewind tests | the migration's statement, its slot, and the upgrade from the slot before |
