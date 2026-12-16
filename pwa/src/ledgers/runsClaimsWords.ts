@@ -93,6 +93,9 @@ export const breakMaybeLandedWords = (claimId: number): string =>
  *  claim's number, since the sheet that would have shown the sentence is gone. */
 export const breakRefusedWords = (claimId: number, sentence: string): string => `Break of claim #${claimId}: ${sentence}`;
 
+/** Two outcomes said in one status read as two sentences: the held one first, ended with a full stop when it has none. */
+export const saidTogether = (held: string, own: string): string => `${/[.!?]$/.test(held) ? held : `${held}.`} ${own}`;
+
 /** One sentence per refusal (plan §4). `claim-terminal` reads by the row's state; `ended` is its arm for any other state or
  *  none; `unsent` is no answer, or a word this build does not hold. */
 export const BREAK_REFUSAL_TEXT = {

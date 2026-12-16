@@ -14,7 +14,7 @@ import { programmeClaimsOf } from '../src/ledgers/claimsTable';
 import type { ClosedRead } from '../src/ledgers/ProgrammeRuns';
 import { RunsPanel, SAID_HOLD_MS, type RunsPanelProps } from '../src/ledgers/RunsPanel';
 import {
-  BREAK_REFUSAL_TEXT, breakRefusedWords, claimBrokenWords, COPIED_WORD, moreShownWords, READING_MORE,
+  BREAK_REFUSAL_TEXT, breakRefusedWords, claimBrokenWords, COPIED_WORD, moreShownWords, READING_MORE, saidTogether,
 } from '../src/ledgers/runsClaimsWords';
 
 afterEach(() => { cleanup(); clearAuthLost(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
@@ -228,6 +228,38 @@ describe('Break: one request in flight, owned by the panel', () => {
     expect(screen.getByRole('dialog').contains(document.activeElement)).toBe(true);
     expect(breakAct(screen.getByRole('dialog'))).not.toBeDisabled();
     await expectHeldThenSaid(breakRefusedWords(87, BREAK_REFUSAL_TEXT.lapsed));
+  });
+
+  it('(d) a held outcome and the open sheet\'s own answer are said together, in order, in one fresh node, and nothing is owed after', async () => {
+    const { call, pending } = pendingCall();
+    const onReload = vi.fn();
+    render(<Harness initial={[claim({ id: 87 }), claim({ id: 88 })]} call={call} onReload={onReload} />);
+    const first = openSheet(87);
+    fireEvent.click(breakAct(first));
+    cancel(first);
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    openSheet(88);
+    await act(async () => { pending[0]!.resolve({ ok: true, state: 'broken' }); });
+    await settleTask();
+    expect(status().textContent).toBe('');
+    // The sheet that is open breaks its own claim: its answer says both, the held one first, as two sentences.
+    fireEvent.click(breakAct(screen.getByRole('dialog')));
+    expect(call).toHaveBeenCalledTimes(2);
+    await act(async () => { pending[1]!.resolve({ ok: true, state: 'broken' }); });
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    const together = saidTogether(claimBrokenWords(87), claimBrokenWords(88));
+    expect(together).toBe('Claim #87 broken. Claim #88 broken');
+    expect(status().textContent).toBe(together);
+    expect(status().children).toHaveLength(1);
+    const node = status().firstElementChild;
+    await waitFor(() => expect(document.activeElement).toBe(heading()));
+    // Nothing is held any more: another sheet opened and closed says nothing and puts no new node in the status.
+    cancel(openSheet(87));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    await settleTask();
+    expect(status().textContent).toBe(together);
+    expect(status().firstElementChild).toBe(node);
+    expect(onReload).toHaveBeenCalledTimes(2);
   });
 
   it('(c) Cancel while pending, the same claim reopened: its Break is disabled and sends nothing, by button or by submit', async () => {

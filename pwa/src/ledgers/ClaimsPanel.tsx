@@ -33,7 +33,7 @@ import { SheetActions } from './ProgrammeHeader';
 import { FailedLine } from './RunsPanel';
 import {
   BREAK_WORD, CLAIMS_FAILED, CLAIMS_HEADING, CLAIM_COLUMNS, NO_CLAIMS, breakLabel, breakMaybeLandedWords, breakQuestion,
-  breakRefusalOf, breakRefusedWords, breakSentence, claimBrokenWords, openRunLabel,
+  breakRefusalOf, breakRefusedWords, breakSentence, claimBrokenWords, openRunLabel, saidTogether,
 } from './runsClaimsWords';
 import { toneOf } from './stateTone';
 
@@ -90,7 +90,7 @@ export function ClaimsPanel({ claims, sessionIds, onReload, call = breakClaim }:
   const held = useRef<string | null>(null);
   /** A held outcome goes first, so a sheet's own answer never drops it. */
   const say = (text: string): void => {
-    const all = held.current === null ? text : `${held.current} ${text}`;
+    const all = held.current === null ? text : saidTogether(held.current, text);
     held.current = null;
     setSaid({ n: ++saidCount.current, text: all });
   };
@@ -113,7 +113,7 @@ export function ClaimsPanel({ claims, sessionIds, onReload, call = breakClaim }:
   };
   /** Says an outcome now, or holds it while a sheet is open on another claim (the claim's own sheet is closing as it says it). */
   const sayOrHold = (id: number, text: string): void => {
-    if (openOn.current !== null && openOn.current !== id) held.current = held.current === null ? text : `${held.current} ${text}`;
+    if (openOn.current !== null && openOn.current !== id) held.current = held.current === null ? text : saidTogether(held.current, text);
     else say(text);
   };
   const submit = async (c: ClaimSummary): Promise<void> => {
