@@ -170,8 +170,10 @@ const tone = (page: Page, token: string): Promise<string> => page.evaluate((t) =
 // line's column down the whole timeline and gives every device row a line-ness `t`: 0 is the sheet's ground, 1 the line's
 // own colour.
 
-/** A row with `t` at or above this is line. 0.9 is the plan's first setting (S6); the note records each view's lowest `t`. */
-const SEAM_T = 0.9;
+/** A row with `t` at or above this is line (S6). The plan's first setting was 0.9; the lowest `t` outside the dashed stretch
+ *  and its edges measured 0.902 to 1.0 by view at the tip, under 0.92 in three of six, so it is the measured 0.85: a seam
+ *  of main's measured 0.51 to 0.82 still fails it. */
+const SEAM_T = 0.85;
 type Rgb = [number, number, number];
 type Where = 'between days' | 'under an opened panel' | 'between rows';
 interface LineColumn {
@@ -234,13 +236,33 @@ const decode = (page: Page, png: Buffer): Promise<{ width: number; height: numbe
 /** The device pixel at a CSS point of the page, read from a 3 by 3 CSS px screenshot. */
 async function pixelAt(page: Page, x: number, y: number): Promise<Rgb> {
   const k = await page.evaluate(() => devicePixelRatio);
-  const x0 = Math.floor(x) - 1;
-  const y0 = Math.floor(y) - 1;
+  // The clip starts on a whole device pixel at 1x, 1.5x and 2x (an even CSS px), so no pixel is a blend of two.
+  const x0 = 2 * Math.floor(x / 2);
+  const y0 = 2 * Math.floor(y / 2);
   const img = await decode(page, await page.screenshot({ clip: { x: x0, y: y0, width: 3, height: 3 } }));
   const px = Math.min(img.width - 1, Math.floor((x - x0) * k));
   const py = Math.min(img.height - 1, Math.floor((y - y0) * k));
   const i = (py * img.width + px) * 3;
   return [img.rgb[i]!, img.rgb[i + 1]!, img.rgb[i + 2]!];
+}
+
+/** The pixel of a 3 CSS px band centred on `y` that is closest to `colour`: a stroke of a ring that falls between two
+ *  device rows (a 1.5x screen) blends into both of its edge rows, and `pixelAt` at one point can land on such an edge. A
+ *  stroke covered by anything else shows no pixel of its colour in the band. */
+async function strokeAt(page: Page, x: number, y: number, colour: string): Promise<Rgb> {
+  const x0 = 2 * Math.floor(x / 2);
+  const y0 = 2 * Math.floor((y - 1.5) / 2);
+  const img = await decode(page, await page.screenshot({ clip: { x: x0, y: y0, width: 2, height: 4 } }));
+  const px = Math.min(img.width - 1, Math.floor((x - x0) * (img.width / 2)));
+  const want = rgbOf(colour);
+  let best: Rgb = [0, 0, 0];
+  let bestD = Infinity;
+  for (let row = 0; row < img.height; row++) {
+    const i = (row * img.width + px) * 3;
+    const p: Rgb = [img.rgb[i]!, img.rgb[i + 1]!, img.rgb[i + 2]!];
+    if (distance(p, want) < bestD) { bestD = distance(p, want); best = p; }
+  }
+  return best;
 }
 
 /** Where the line is, how wide, and in what colour, over what ground: from the element that draws it (the list's own
@@ -293,16 +315,19 @@ const scrollTo = (page: Page, y: number): Promise<number> => page.evaluate(async
 const rowIndex = (head: Locator): Promise<number> =>
   head.evaluate((el) => [...document.querySelectorAll('.htl .htl-event, .htl .htl-gap')].indexOf(el.closest('li')!));
 
-/** The device rows of one screenshot of the line's column, from the CSS y `y0` (an integer, in the viewport) down `h` CSS px,
- *  each keyed by its device row in the scroller's content. The two device rows at each edge of the clip are dropped. */
+/** The device rows of one screenshot of the line's column, from the CSS y `y0` (an even integer, in the viewport, so that it
+ *  lands on a whole device pixel at 1x, 1.5x and 2x) down `h` CSS px. A row is keyed by its device row in the scroller's
+ *  content, in the key space where a box edge at content y `c` is `round((c + clientTop) * scale)`: Chrome snaps an edge to
+ *  the device grid in the viewport, so the key is the viewport row less the scroll, which a step of a whole device pixel
+ *  shifts exactly. The two device rows at each edge of the clip are dropped. */
 async function readRows(page: Page, geo: Geo, g: { scrollTop: number; clientTop: number }, y0: number, h: number): Promise<RowPx[]> {
   const k = geo.scale;
-  const x0 = Math.floor(geo.lineLeft) - 2;
-  const w = Math.ceil(geo.lineW) + 5;
-  const img = await decode(page, await page.screenshot({ clip: { x: x0, y: y0, width: w, height: h } }));
+  const x0 = 2 * Math.floor(geo.lineLeft / 2) - 2;
+  const w = 2 * Math.ceil((geo.lineLeft + geo.lineW - x0 + 2) / 2);
+  const img = await decode(page, await page.screenshot({ clip: { x: x0, y: y0, width: w, height: 2 * Math.floor(h / 2) } }));
   const lo = Math.max(0, Math.floor((geo.lineLeft - x0) * k) - 1);
   const hi = Math.min(img.width - 1, Math.ceil((geo.lineLeft + geo.lineW - x0) * k));
-  const base = Math.round((g.scrollTop + (y0 - g.clientTop)) * k);
+  const base = Math.round(y0 * k) + Math.round(g.scrollTop * k);
   const out: RowPx[] = [];
   for (let i = 2; i < img.height - 2; i++) {
     const px: Rgb[] = [];
@@ -314,7 +339,7 @@ async function readRows(page: Page, geo: Geo, g: { scrollTop: number; clientTop:
 
 /** True for a device row within 1.5 CSS px of a dot box. */
 const dotRow = (geo: Geo, g: Geom) => (r: number): boolean => {
-  const y = (r + 0.5) / geo.scale;
+  const y = (r + 0.5) / geo.scale - g.clientTop;
   return g.dots.some(([a, b]) => y >= a - 1.5 && y <= b + 1.5);
 };
 
@@ -343,7 +368,7 @@ async function lineColumn(page: Page): Promise<LineColumn> {
     const at = Math.min(s, maxScroll);
     const scrollTop = await scrollTo(page, at);
     const g = await geometry(page);
-    const y0 = Math.ceil(g.clientTop);
+    const y0 = 2 * Math.ceil(g.clientTop / 2);
     const rows = await readRows(page, geo, { scrollTop, clientTop: g.clientTop }, y0, Math.floor(g.clientTop + g.clientH - y0));
     // A content row seen by two steps keeps the lower of its two readings.
     for (const row of rows) { const was = seen.get(row.r); if (was === undefined || row.t < was.t) seen.set(row.r, row); }
@@ -352,18 +377,23 @@ async function lineColumn(page: Page): Promise<LineColumn> {
   const g = await geometry(page);
   const skip = dotRow(geo, g);
   const gaps = g.rows.filter((x) => x.gap);
-  const inStretch = (r: number): boolean => gaps.some((x) => (r + 0.5) / k >= x.top && (r + 0.5) / k < x.bottom);
-  const atGapEdge = (r: number): boolean => gaps.some((x) => Math.abs(r - Math.round(x.top * k)) <= 1 || Math.abs(r - Math.round(x.bottom * k)) <= 1);
-  const firstRowTop = Math.round(g.rows[0]!.top * k);
-  const lastRowBottom = Math.round(g.rows[g.rows.length - 1]!.bottom * k);
+  const edgeKey = (c: number): number => Math.round((c + g.clientTop) * k);
+  const inStretch = (r: number): boolean => gaps.some((x) => r >= edgeKey(x.top) && r < edgeKey(x.bottom));
+  // A row is at a gap box's edge when its centre is within one device pixel of the edge's own position, which falls between
+  // two device rows on a 1.5x screen (the faint pixel there is the edge's anti-aliasing, a (d) residual of the sub-pixel
+  // mechanism, S4).
+  const atGapEdge = (r: number): boolean => gaps.some((x) => Math.abs(r + 0.5 - (x.top + g.clientTop) * k) <= 1 || Math.abs(r + 0.5 - (x.bottom + g.clientTop) * k) <= 1);
+  const firstRowTop = edgeKey(g.rows[0]!.top);
+  // The device row of the last row's bottom pixel, so that a line that ends where the row does is at 0 from it.
+  const lastRowBottom = edgeKey(g.rows[g.rows.length - 1]!.bottom) - 1;
   const all = [...seen.values()].sort((a, b) => a.r - b.r);
   const lineRowsAll = all.filter((x) => !skip(x.r) && x.t >= SEAM_T);
   const firstLine = lineRowsAll.length === 0 ? -1 : lineRowsAll[0]!.r;
   const lastLine = lineRowsAll.length === 0 ? -1 : lineRowsAll[lineRowsAll.length - 1]!.r;
   const within = all.filter((x) => x.r >= firstLine && x.r <= lastLine);
   const where = (from: number, to: number): Where => {
-    const yTop = from / k;
-    const yBottom = (to + 1) / k;
+    const yTop = from / k - g.clientTop;
+    const yBottom = (to + 1) / k - g.clientTop;
     const above = [...g.rows].reverse().find((x) => x.top <= yTop + 0.01);
     const below = g.rows.find((x) => x.top >= yBottom - 0.01);
     if (above !== undefined && below !== undefined && above.day !== below.day) return 'between days';
@@ -392,8 +422,8 @@ async function lineColumn(page: Page): Promise<LineColumn> {
     if (run.stretch && length <= limit) out.dashGaps += 1;
     else out.breaks.push({ at: run.from, length, where: where(run.from, run.to) });
   }
-  for (let r = firstRowTop; r < lastRowBottom; r++) {
-    if (skip(r) || inStretch(r)) continue;
+  for (let r = firstRowTop; r <= lastRowBottom; r++) {
+    if (skip(r) || inStretch(r) || atGapEdge(r)) continue;
     out.spanRows += 1;
     const row = seen.get(r);
     if (row !== undefined && row.t >= SEAM_T) out.lineRows += 1;
@@ -405,10 +435,12 @@ async function lineColumn(page: Page): Promise<LineColumn> {
 async function readRow(page: Page, geo: Geo, idx: number): Promise<{ g: Geom; rows: RowPx[] }> {
   const g = await geometry(page);
   const row = g.rows[idx]!;
-  const y0 = Math.floor(row.top - g.scrollTop + g.clientTop) - 4;
-  const rows = await readRows(page, geo, g, y0, Math.ceil(row.bottom - row.top) + 9);
+  const y0 = 2 * Math.floor((row.top - g.scrollTop + g.clientTop) / 2) - 4;
+  const rows = await readRows(page, geo, g, y0, Math.ceil(row.bottom - row.top) + 12);
   const k = geo.scale;
-  return { g, rows: rows.filter((x) => x.r >= Math.round(row.top * k) && x.r < Math.round(row.bottom * k)) };
+  const from = Math.round((row.top + g.clientTop) * k);
+  const to = Math.round((row.bottom + g.clientTop) * k);
+  return { g, rows: rows.filter((x) => x.r >= from && x.r < to) };
 }
 
 /** Press and hold at a CSS point of the page; through the touch screen when the mouse's press does not hold `:active`. */
@@ -623,7 +655,6 @@ describe('the History sheet is a vertical timeline (desktop polish wave 230)', (
         await page.mouse.move(1, 1);
         const geo = await lineGeo(page);
         const closed = await lineColumn(page); // at rest, the pointer off the sheet
-        console.log(`W262 ${named(view)} lowestT=${closed.lowestT.toFixed(3)} seams=${JSON.stringify(closed.seams.length)} edgeSeams=${JSON.stringify(closed.edgeSeams)}`);
         const kind = (c: LineColumn, w: Where) => c.breaks.filter((b) => b.where === w);
         expect.soft(kind(closed, 'between days'), '(a) the line runs past the day headings').toEqual([]);
         expect.soft(closed.seams, '(d) no seam where two rows meet').toEqual([]);
@@ -700,7 +731,6 @@ describe('the History sheet is a vertical timeline (desktop polish wave 230)', (
         await page.mouse.move(1, 1);
         await page.waitForTimeout(250);
         const opened = await lineColumn(page);
-        console.log(`W262 ${named(view)} opened lowestT=${opened.lowestT.toFixed(3)} breaks=${JSON.stringify(opened.breaks.map((b) => b.where))}`);
         expect.soft(kind(opened, 'under an opened panel'), '(b) the line runs under an opened row').toEqual([]);
         expect(errors).toEqual([]);
       } finally {
@@ -716,7 +746,9 @@ describe('the History sheet is a vertical timeline (desktop polish wave 230)', (
         const x = geo.lineLeft + geo.lineW / 2;
         const strokes = async (head: Locator): Promise<[string, string]> => {
           const box = (await head.boundingBox())!;
-          return [nearest(await pixelAt(page, x, box.y - 3), named3), nearest(await pixelAt(page, x, box.y + box.height + 3), named3)];
+          const pt = await strokeAt(page, x, box.y - 3, named3.ring);
+          const pb = await strokeAt(page, x, box.y + box.height + 3, named3.ring);
+          return [nearest(pt, named3), nearest(pb, named3)];
         };
         // The first row, reached by the keyboard from the sheet's close control.
         const heads = sheet.locator('.htl-event .htl-head');
@@ -753,7 +785,6 @@ describe('the History sheet is a vertical timeline (desktop polish wave 230)', (
         const second = sheet.locator('.htl-event .htl-head').nth(1);
         const box = (await second.boundingBox())!;
         const held = await press(ctx, page, second, box.x + box.width / 2, box.y + box.height / 2);
-        console.log(`W262 ${named(view)} press held by the ${held.via}`);
         expect(await second.evaluate((el) => el.matches(':active')), 'the press holds :active').toBe(true);
         const read = await readRow(page, geo, await rowIndex(second));
         const skip = dotRow(geo, read.g);

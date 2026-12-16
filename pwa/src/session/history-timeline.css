@@ -1,9 +1,12 @@
 /* The session's History sheet as a vertical timeline (desktop polish wave 230; the session overview card design,
    section 2.8, "History becomes a timeline"). HistoryTab.tsx draws it.
 
-   One line runs down the left: every row draws its own stretch of it (`::before`), solid for an event and dashed for a
-   gap in the journal (D6), so a hole reads as a broken stretch of the same line, never as silence. Every event sits on
-   the line as a dot in its outcome's tone, the existing text tones (no new colour token): done in the busy green,
+   One line runs down the left, drawn ONCE by the list itself (`.htl::before`), above a row's ground (a hovered or pressed
+   row's too) and below its dot, so it runs unbroken past a day's heading, under an opened row and where two rows meet,
+   whatever the device's pixel grid. A gap in the journal (D6) draws its own dashed stretch of it (`.htl-gap::before`)
+   over a mask of the row's ground, whose dash gaps hide the line beneath, so a hole reads as a broken stretch of the
+   same line, never as silence. The first day's heading carries the sheet's ground, so the line shows from the first
+   row's top. Every event sits on the line as a dot in its outcome's tone, the existing text tones (no new colour token): done in the busy green,
    refused in the attention amber, failed in the dead red, an intent as a hollow ring, an unmodelled outcome in the
    tertiary ink. The outcome is in the sentence's words as well, so no outcome is read out of colour alone.
 
@@ -35,6 +38,9 @@
 }
 .htl {
   --htl-dot: 10px;
+  /* The line's and the dots' z-indexes stay inside the timeline. */
+  position: relative;
+  isolation: isolate;
   list-style: none;
   margin: 0;
   padding: 0;
@@ -49,19 +55,39 @@
   font-weight: 600;
   color: var(--ink-tertiary);
 }
-.htl > li:first-child .htl-day { margin-top: 0; }
+/* The first day's heading masks the line beside it, so the line shows from the first row's top; the other headings sit
+   beside the line, which paints above them. */
+.htl > li:first-child .htl-day {
+  position: relative;
+  z-index: 2;
+  margin-top: 0;
+  margin-bottom: 0;
+  padding-bottom: var(--sp-1);
+  background: var(--bg-sheet);
+}
 
-/* The line: each row's own stretch, centred under the dots. */
-.htl-event, .htl-gap { position: relative; }
-.htl-event::before, .htl-gap::before {
+/* The line: drawn once, down the whole list, centred under the dots. */
+.htl::before {
   content: '';
   position: absolute;
   top: 0;
   bottom: 0;
   left: calc(var(--htl-dot) / 2 - 1px);
   border-left: 2px solid var(--edge-strong);
+  z-index: 1;
 }
-.htl-gap::before { border-left-style: dashed; }
+/* A gap draws a dashed stretch of its own over a mask of the row's ground, so its dash gaps hide the line beneath. */
+.htl-gap { position: relative; }
+.htl-gap::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: calc(var(--htl-dot) / 2 - 1px);
+  border-left: 2px dashed var(--edge-strong);
+  background: var(--bg-sheet);
+  z-index: 1;
+}
 
 /* A row's one control. */
 .htl .htl-head {
@@ -86,8 +112,12 @@
 }
 @media (hover: hover) {
   .htl .htl-head:hover { color: var(--ink-primary); background: var(--bg-hover); }
+  .htl .htl-gap:has(> .htl-head:hover)::before { background: var(--bg-hover); }
 }
 .htl .htl-head:active { color: var(--ink-primary); background: var(--bg-pressed); }
+.htl .htl-gap:has(> .htl-head:active)::before { background: var(--bg-pressed); }
+/* A focused control is lifted over the line and the first heading's mask, so its ring is whole. */
+.htl .htl-head:focus-visible { z-index: 3; }
 .htl .htl-sentence { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
 .htl .htl-ago {
   flex: none;
@@ -100,6 +130,8 @@
 /* The dots, on the line, in the outcome's tone. A border the dot's own width wide fills it, in `currentColor`, so the
    dot is drawn in the ink the audit measures. */
 .htl .htl-dot {
+  position: relative;
+  z-index: 2;
   flex: none;
   box-sizing: border-box;
   width: var(--htl-dot);
@@ -131,6 +163,7 @@
 .htl .htl-event[data-corr='disagrees'] .htl-head::after {
   content: '';
   position: absolute;
+  z-index: 3;
   top: calc(50% - var(--htl-dot) / 2 - 4px);
   left: calc(var(--htl-dot) - 2px);
   box-sizing: border-box;
