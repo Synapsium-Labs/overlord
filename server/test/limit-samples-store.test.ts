@@ -104,6 +104,7 @@ describe('the migration (the plan\'s F15)', () => {
     // reopen, so the replay's INSERT OR IGNORE cannot hide a missing seed. The reopen replays all fifty-seven from the
     // version before limit samples.
     first.exec('DROP TABLE flow_hidden_templates;'); // 182, Kit wave 18
+    first.exec('DROP TABLE continuity_degrade_stays;'); // 182, the degrade stays (D-9771)
     first.exec('DROP INDEX operator_items_subject; ALTER TABLE operator_items DROP COLUMN subject;'); // 181, a server item's subject (D-9770)
     first.exec('DROP TABLE flow_pin_moves;'); // 180, Kit wave 17 (its index goes with the table)
     first.exec('ALTER TABLE coordinator_calls DROP COLUMN ticketKey;'); // 179, coordinator unattended work U4-1

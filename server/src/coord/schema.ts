@@ -5798,6 +5798,23 @@ export const MIGRATIONS: readonly string[] = [
   `,
 
   // ── 182: user_version 181 -> 182 ──────────────────────────────────────────
+  // D-9771, a degraded renewal's notice and its streak (plan `docs/superpowers/plans/2026-12-15-renewal-degrade-notice.md`):
+  // one row a stay of a generation in `degraded` (its id and the time it entered the state), with its session, its number,
+  // when the act noted it and why it degraded; `clearedAt` is set when a later live step of the same session proves a
+  // conversation. The session is told once a generation (the first row of a generation is the notice's claim), and the
+  // operator's item is raised only for a run of uncleared rows (`renewalFeed.ts#degradeItemOwed`). ONE writer module,
+  // `continuityStore.ts` (`noteDegradeStay`, and `stepGeneration`'s clear). No CHECK. ONE NEW TABLE AND ITS INDEX: an older build
+  // opening a file at this `user_version` takes `db.ts` rule 3 and never names it. The slot is POSITIONAL (main may be ahead):
+  // whoever lands later renumbers; RE-MEASURE before merge (it must print 181 before this entry is counted):
+  //     git show origin/main:server/src/coord/schema.ts | grep -c '^  // ── [0-9]*: user_version'
+  `
+  CREATE TABLE continuity_degrade_stays (
+    genId INTEGER NOT NULL, stayAt INTEGER NOT NULL, sessionId TEXT NOT NULL, n INTEGER NOT NULL, at INTEGER NOT NULL,
+    why TEXT NOT NULL, clearedAt INTEGER, PRIMARY KEY (genId, stayAt));
+  CREATE INDEX continuity_degrade_stays_session ON continuity_degrade_stays (sessionId, clearedAt);
+  `,
+
+  // ── 183: user_version 182 -> 183 ──────────────────────────────────────────
   // Kit wave 18, Flows W5b and Hide a template (plan `docs/superpowers/plans/2026-12-15-kit-flows-w5b.md`, Decision 7,
   // D-9801): the operator's hidden templates list. One row per hidden template id, so hiding a template hides every
   // version of it; a template shown again has its row deleted. Writer: `server/src/flows/flowsStore.ts#setTemplateHidden`

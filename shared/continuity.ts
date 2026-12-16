@@ -12,7 +12,7 @@ const GENERATION_STATE_MAP = {
   clearing: "the session's host ends the conversation and starts a fresh one",
   carded: 'the anchor is injected, the card is read, and the served hash comes back',
   probing: 'the probes run',
-  degraded: 'no soft renewal; one operator item',
+  degraded: 'no soft renewal; the session is told once, and the operator is asked once its renewals keep degrading (D-9771)',
   ended: 'a later generation replaced it, or the operator ended the binding (terminal)',
 } as const;
 export type GenerationState = keyof typeof GENERATION_STATE_MAP;

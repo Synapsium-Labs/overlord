@@ -79,6 +79,7 @@ describe('autoStartRowRead over migration 156 (Task 7)', () => {
     // flow_pin_moves (Kit wave 17; its index goes with the table), then 179's block ticket column (U4-1), then 178's admission wake evidence (Task 6n), then 177's kickoff
     // read index (D-9772), then 176's start scope record (M2-3), then 175's gate item link (Kit wave 16).
     first.exec('DROP TABLE flow_hidden_templates;');
+    first.exec('DROP TABLE continuity_degrade_stays;'); // 182, the degrade stays (D-9771)
     first.exec('DROP INDEX operator_items_subject; ALTER TABLE operator_items DROP COLUMN subject;'); // 181, a server item's subject (D-9770)
     first.exec('DROP TABLE flow_pin_moves;');
     first.exec('ALTER TABLE coordinator_calls DROP COLUMN ticketKey');

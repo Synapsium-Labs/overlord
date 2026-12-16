@@ -87,13 +87,16 @@ const at = (lines: readonly string[], pred: (r: Record<string, any>) => boolean,
 const isMarker = (r: Record<string, any>): boolean => r.type === 'api-request' && r.querySource === 'repl_main_thread';
 const isToolSnap = (r: Record<string, any>): boolean => r.type === 'attachment' && r.attachment?.type === 'prompt_snapshot' && Array.isArray(r.attachment.tools);
 
-const ENV = { CCRC_LAUNCH_PROFILE: `overlord:${DIGEST}`, CCRC_LAUNCH_RC: 'off', CLAUDE_CODE_EXECPATH: `/x/versions/${BUILD}` };
+/** No `CLAUDE_CODE_EXECPATH`: a current build gives its hooks none (D-9807, measured on 2.1.348), and the build is read from the
+ *  transcript's own rows. The variable is removed from the inherited environment too, so a suite run inside a session sees none. */
+const ENV = { CCRC_LAUNCH_PROFILE: `overlord:${DIGEST}`, CCRC_LAUNCH_RC: 'off' };
 const base = (): object => ({ session_id: SID, transcript_path: tpath(), cwd: path.join(home, 'rig', 'repo') });
 const start = (source: string): object => ({ ...base(), hook_event_name: 'SessionStart', source, model: 'claude-model-a' });
 const stop = (): object => ({ ...base(), hook_event_name: 'Stop', stop_hook_active: false, permission_mode: 'bypassPermissions' });
+const inherited = (): NodeJS.ProcessEnv => { const e = { ...process.env }; delete e['CLAUDE_CODE_EXECPATH']; return e; };
 const hook = (p: object, env: Record<string, string> = ENV): number | null => spawnSyncGroup('bash', [HOOK], {
   input: JSON.stringify(p), encoding: 'utf8', timeout: 60_000,
-  env: { ...process.env, HOME: home, PATH: `${path.join(home, 'bin')}:${process.env['PATH'] ?? ''}`, TMUX_PANE: '%1',
+  env: { ...inherited(), HOME: home, PATH: `${path.join(home, 'bin')}:${process.env['PATH'] ?? ''}`, TMUX_PANE: '%1',
     CLAUDE_CODE_SESSION_ID: SID, CLAUDE_PID: '4242', CCRC_SESSION_GENERATION: GENERATION, ...env },
 }).status;
 const sha = (s: string): string => createHash('sha256').update(s).digest('hex');
@@ -130,7 +133,7 @@ describe('the pending report (Task 4)', () => {
 describe('the body (Task 4, M4 fixtures)', () => {
   for (const build of ['2.1.325', '2.1.323']) {
     it(`a startup on ${build}: every kind measured, sent once, the file removed and the start remembered`, () => {
-      const env = { ...ENV, CLAUDE_CODE_EXECPATH: `/x/versions/${build}` };
+      const env = ENV;
       writeT([]); fs.rmSync(tpath());
       hook(start('startup'), env);
       writeT(fixLines(`transcript-${build}-startup.jsonl`));
@@ -326,13 +329,48 @@ describe('a stale file and a purge (review 2135 F1, F3)', () => {
   });
 });
 
+describe('the build is the transcript\'s own word (D-9807)', () => {
+  it('with no CLAUDE_CODE_EXECPATH the report names the build the start\'s rows carry', () => {
+    startup();
+    expect(body().claudeVersion).toBe(BUILD);
+    expect(fs.readFileSync(path.join(reg(), `${ID}.loadlast`), 'utf8').split('\t')[2]).toBe(BUILD);
+  });
+  it('a CLAUDE_CODE_EXECPATH naming another build is not read: an inherited one can name a parent session\'s build', () => {
+    startup({ ...ENV, CLAUDE_CODE_EXECPATH: '/x/versions/2.1.300' });
+    expect(body().claudeVersion).toBe(BUILD);
+  });
+  it('rows up to the first request naming two builds, or none, read the build null', () => {
+    for (const [name, edit] of [
+      ['two', (l: string, i: number): string => (i === 0 ? l.split(`"version":"${BUILD}"`).join('"version":"2.1.300"') : l)],
+      ['none', (l: string): string => l.split(`"version":"${BUILD}"`).join('"version":"x"')],
+    ] as const) {
+      fs.rmSync(path.join(home, 'api.bodies'), { force: true });
+      writeT([]); fs.rmSync(tpath());
+      hook(start('startup'));
+      const lines = fixLines(`transcript-${BUILD}-startup.jsonl`);
+      const first = lines.findIndex((l) => l.includes(`"version":"${BUILD}"`));
+      writeT(lines.map((l, i) => edit(l, i - first)));
+      hook(stop());
+      expect(body().claudeVersion, name).toBeNull();
+    }
+  });
+  it('a spooled body sent later still records its build for the next resume\'s carry', () => {
+    answer('500 internal');
+    startup();
+    answer('202');
+    hook(stop());
+    expect(fs.existsSync(pend())).toBe(false);
+    expect(fs.readFileSync(path.join(reg(), `${ID}.loadlast`), 'utf8').split('\t')[2]).toBe(BUILD);
+  });
+});
+
 describe('the resume carries its own start, under equality (ruled 2026-11-15, slug resume-carries-its-own-start)', () => {
   /** A startup reported (202), then `between` appended, then a resume of the same transcript: the resume fixture's resume
    *  region appended. */
-  const resume = (env: Record<string, string>, between: readonly string[] = []): void => {
+  const resume = (env: Record<string, string>, between: readonly string[] = [], edit: (l: string) => string = (l) => l): void => {
     startup();
     if (between.length) fs.appendFileSync(tpath(), `${between.join('\n')}\n`);
-    const r = fixLines(`transcript-${BUILD}-resume.jsonl`);
+    const r = fixLines(`transcript-${BUILD}-resume.jsonl`).map(edit);
     const from = at(r, (x) => isMarker(x) && x.timestamp > '2026-11-15T05:17');   // the resume's request
     hook(start('resume'), env);
     fs.appendFileSync(tpath(), `${r.slice(from - 2).join('\n')}\n`);
@@ -368,8 +406,9 @@ describe('the resume carries its own start, under equality (ruled 2026-11-15, sl
     expect(body(1).loaded).toMatchObject({ instructions: 'unmeasured', hooks: 'unmeasured' });
     expect(body(1)).not.toHaveProperty('carriedFrom');
   });
-  it('a build that differs: unmeasured, nothing carried', () => {
-    resume({ ...ENV, CLAUDE_CODE_EXECPATH: '/x/versions/2.1.323' });
+  it('a build that differs: unmeasured, nothing carried (the resume\'s rows name another build, D-9807)', () => {
+    resume(ENV, [], (l) => l.split(`"version":"${BUILD}"`).join('"version":"2.1.323"'));
+    expect(body(1).claudeVersion).toBe('2.1.323');
     expect(body(1).loaded).toMatchObject({ instructions: 'unmeasured', hooks: 'unmeasured' });
     expect(body(1)).not.toHaveProperty('carriedFrom');
   });
