@@ -153,6 +153,11 @@ describe('captureTestbox with the own-lists recipe', () => {
     }
   });
 
+  it('an unread-shaped result on a frame that is not an ended state stays unanswered', async () => {
+    const b = await box((ws) => send(ws, state({ state: 'queued', ownLists: { ...RESULT, futureKey: 1 } })));
+    expect(await run(world(b.url), 'own-lists')).toMatchObject({ outcome: 'unanswered', ownLists: null });
+  });
+
   it('an unread-shaped result on a frame whose envelope is itself malformed stays unanswered', async () => {
     const b = await box((ws) => send(ws, state({ state: 'ended', position: null, extra: 1, ownLists: { ...RESULT, futureKey: 1 } })));
     expect(await run(world(b.url), 'own-lists')).toMatchObject({ outcome: 'unanswered', ownLists: null });
