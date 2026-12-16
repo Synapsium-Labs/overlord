@@ -18,7 +18,7 @@ The hook and the panel land in one commit, so no commit shows kept rows without 
 **Spec:** the completion plan `docs/superpowers/plans/2026-11-23-desktop-polish-completion.md`, section "Task 6s: Finished
 rereads keep the rows they drew". Background: the task note `docs/superpowers/programs/desktop-polish/finished-reread-focus.md`
 (Task 6e: the carry, its readers and its Limits) and the wave brief of run 6135. The coordinator's go with changes, call 5878,
-amended this plan (first version `9b79b55cd7`).
+amended this plan (first version `9b79b55cd7`). Review 6143's fix round (call 5920) added Task 4 and the F4 wording fixes.
 
 ## Global Constraints
 
@@ -159,7 +159,7 @@ any source edit; the commit lands only when green.
   - **I1, fail, Try again, fail again:** `startSixty`, reread, fail; hold the `.prc-failed` element. Click Try again and fail that
     first page too. Expect exactly one `.prc-failed`, the same element, `drawnIds()` still `OLD.slice(0, 60)`, and a further Try
     again making one first-page read (`nextPage` false).
-  - **R1, Resume's target:** `startSixty`, reread, fail. Then render
+  - **RS1, Resume's target:** `startSixty`, reread, fail. Then render
     `<HeadResumeSheet open onClose={() => {}} view={latest!} sessions={[]} fleetFrameSeen title="Programme A" project="project-a" />`
     and expect the sheet to name run `OLD[0]` (200, the newest closed run read; the live run 300 has left the frame and no page has
     read it). On the base the target is null and no sheet opens.
@@ -181,7 +181,7 @@ any source edit; the commit lands only when green.
 - [ ] **Step 2: Run them on the base product and record the red; measure T1's reads**
 
   Run: `cd pwa && ccrc test -- ./node_modules/.bin/vitest run --maxWorkers=2 test/finished-reread.test.tsx`
-  Expected on the base product: H1, H2, D1, T1, P1, P2, K1, J1, I1, R1, C2 and the re-pinned edge B case red (`closed.kind` is
+  Expected on the base product: H1, H2, D1, T1, P1, P2, K1, J1, I1, RS1, C2 and the re-pinned edge B case red (`closed.kind` is
   `'failed'`, no row is drawn, no `CLOSED_REREAD_FAILED`); Z1 green. C2's red is the F8 evidence of a carry lost through a failed
   reread. Copy each failure line into the task note. To measure T1's base reads, add a throwaway case that runs T1's schedule and
   prints only `s.find.nextReads()`, run it on the base product, write the sequence into T1 and the note, and delete the throwaway
@@ -220,7 +220,7 @@ any source edit; the commit lands only when green.
   | M6 | `waitingOnPage` without `&& !rereadFailed` | P1 (status stays `READING_MORE`, focus not handed on) |
   | M7 | the reread line's retry is `moreClosed` | T1 and K1 (no first-page read) |
   | M8 | the reread line says `CLOSED_FAILED` | D1 |
-  | M9 | the decider keeps `s.read.more` | K1 (two alerts) |
+  | M9 | the decider keeps `s.read.more` | K1 (`closed.more` stays `'failed'`: with one failed-line slot two alerts cannot happen, so the rule is proven at the hook's seam) |
   | M11 | delete `settle`'s reread-failed arm | P2 (focus not on Try again) |
   | M12 | two separate failed-line conditionals instead of one slot | J1 (a new node; focus lost) |
 
@@ -243,7 +243,8 @@ any source edit; the commit lands only when green.
   page (pick it by `nextPage` false) with the same ids and cursor. Expect `carriedOf(latest!)` 21, `exposedIds(latest!)` to end
   with `OLD.slice(49)`, and `drawnIds()` equal to `[300, ...OLD.slice(0, 59)]` (run 300 on top pushes one old row below the 60
   shown, as the Task 6e Limits say).
-- [ ] **Step 2: Run it; green** (it pins behaviour the base already has).
+- [ ] **Step 2: Run it; green** (it pins behaviour the base already has). Of the new cases, Z1 and C1 are the two green on
+  the base; every other new case is red there.
 - [ ] **Step 3: Mutation M4:** in the success arm compute `prev` as `s.read.runs` instead of through `withCarry`. C1 and C2 go
   red (F1). Record the red lines, and restore.
 - [ ] **Step 4: Commit** `test(programme): pin the carry into a second Finished reread (desktop polish Task 6s)`.
@@ -255,7 +256,7 @@ any source edit; the commit lands only when green.
 
 - [ ] **Step 1: Write the note:** the plan amendment commit (call 5878); what changed and why (the table above, measured); the red
   and green lines of Tasks 1 and 2; the mutation table M1 to M12 with each red line; T1's base read sequence; the readers that
-  keep the closed runs through a failed reread (heading count, Claims scope, Resume target, R1 pinning the last). Deviations:
+  keep the closed runs through a failed reread (heading count, Claims scope, Resume target, RS1 pinning the last). Deviations:
   D-9834. Limits: below.
 - [ ] **Step 2: Run the whole pwa suite once:** `cd pwa && ccrc test -- ./node_modules/.bin/vitest run --maxWorkers=2`, then
   `cd pwa && ccrc test -- ./node_modules/.bin/tsc --noEmit`. Its first result is the wave-done `suite:` word. Run the guards that
@@ -265,12 +266,55 @@ any source edit; the commit lands only when green.
   ticket `runs-claims-reread-follow-ups` in words and cites no issue, and says the keep rule's decider bends the rings (design,
   "One decider"). Then measure and send the wave-done.
 
+### Task 4: Fix round 1 (review 6143, call 5920): pin the arm's three conditions
+
+Review 6143 found three rules with no case behind them: the reread-failed arm does not cut `shown` back (F1), the arm's `isOpen`
+half (F2), and the keep rule's same-programme half (F3). Its mutants X5, X1 and X2 each left all 81 cases green. This task adds a
+case for each and proves it with that mutant, red with it and green without it, recorded in the note. Cases go in the F8 block
+(`describe.each(TRIGGERS)`, both triggers) unless stated.
+
+**Files:**
+- Test: `pwa/test/finished-reread.test.tsx`
+- Modify, only if F2's case cannot be built: `pwa/src/ledgers/RunsPanel.tsx` (`settle`'s arm and its comment)
+- Modify: the task note (`docs/superpowers/programs/desktop-polish/finished-reread-keeps-rows.md`)
+
+- [ ] **Step 1: NC1, nothing is cut back (F1).** P2's schedule: `start(trigger, OLD.slice(0, 50), cursorAt(OLD[49]!))`, press
+  once, press again (it draws 10 and waits on the page from `OLD[49]`), reread, fail the first page. Click Try again and answer
+  its first page with `OLD.slice(0, 50)` and `cursorAt(OLD[49]!)`. The auto-load reads the page from `OLD[49]`; answer it with
+  `OLD.slice(50, 70)` and no cursor. Expect the next-page reads made after Try again to be exactly `[OLD[49]]`, and `drawnIds()`
+  to equal `OLD.slice(0, 60)` once that page lands (the press's 60 stand, uncut). Measure, do not assume, the reads and rows at
+  the tip first, then write the case to them.
+- [ ] **Step 2: X5 red, then green.** In the arm, before its `return`, add
+  `setShown((n) => Math.min(n, Math.max(FINISHED_FOLD, measuredRows)));`. NC1 must go red (expected: 50 rows drawn, not 60).
+  Restore; NC1 green.
+- [ ] **Step 3: CF1, the closed fold (F2).** P2's schedule up to the waiting press; then, in one `act`, close the fold (click
+  the fold toggle) and fail the first page, so the press settles with the mark standing and the fold closed in one commit.
+  Reopen the fold, click Try again, answer its first page with `OLD.slice(0, 50)` and `cursorAt(OLD[49]!)`, answer the auto-load's
+  page with `OLD.slice(50, 70)` and no cursor. Expect `drawnIds()` to equal `OLD.slice(0, 50)` (the closed fold cut the press
+  back, as the base does) and the status to have said no count.
+- [ ] **Step 4: X1 red, then green, or drop the half.** Drop `&& isOpen` from the arm. If CF1 goes red under X1 and green
+  without it, keep the half: add a paragraph to this plan's design ("`settle`'s reread-failed arm") recording the closed-fold
+  exclusion as a departure from the plan's text (a closed fold draws nothing and says nothing, so the press keeps the base's
+  cut-back and later presses read on the base's schedule), and record CF1 and its red in the note. If no schedule separates
+  them, remove `&& isOpen` from the arm and the closed-fold sentence from its comment, drop CF1, and say in the note that the
+  half was dropped because no case could tell it apart (call 5920).
+- [ ] **Step 5: PG1, another programme's answer is not kept (F3).** Outside `describe.each`, beside the "a page of another
+  programme" block: render with `prog-a`, answer its first page with runs, rerender with another programme, fail the new
+  first page. Expect `latest!.closed.kind` to be `'failed'`.
+- [ ] **Step 6: X2 red, then green.** Remove the `s.slug !== slug` half of `keptThroughFailedReread`'s condition. PG1 must go
+  red (`expected 'ok' to be 'failed'`). Restore; PG1 green.
+- [ ] **Step 7: Run the file, the neighbouring files and the typecheck** (Task 1 Step 4's commands). All green.
+- [ ] **Step 8: The note:** a "Fix round 1" section with NC1, PG1 and CF1 (or the drop) and their X5, X2 and X1 red lines;
+  "every new case was red, except Z1 and C1"; the `isOpen` Limit rewritten to what Step 4 found. Commit the tests, any
+  `RunsPanel.tsx` change and the note together:
+  `test(programme): pin the reread-failed arm's conditions (desktop polish Task 6s, review 6143)`.
+
 ## Limits
 
 - The closed fold's heading keeps its count through a failed reread, with its unread-cursor mark (`+`) while Show more is
   hidden, where the base read `Finished · 0` (call 5878, K).
 - The Claims scope and the head's Resume target keep the closed runs through a failed reread, where the base lost them (decision
-  3); R1 pins Resume's target.
+  3); RS1 pins Resume's target.
 - A press whose page the failed reread superseded says the rows it drew, where the base said nothing
   (D-9834).
 - No screen reader's speech is measured; the cases run in jsdom only.
