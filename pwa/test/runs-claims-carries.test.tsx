@@ -168,6 +168,7 @@ describe('Break: one request in flight, owned by the panel', () => {
     expect(call).toHaveBeenCalledTimes(1);
     expect(onReload).toHaveBeenCalledTimes(1);
     expect(document.activeElement).not.toBe(heading());
+    expect(screen.getByRole('dialog').contains(document.activeElement)).toBe(true);
     // The request has settled: the other claim's Break works again.
     expect(breakAct(screen.getByRole('dialog'))).not.toBeDisabled();
   });
@@ -189,6 +190,7 @@ describe('Break: one request in flight, owned by the panel', () => {
     expect(onReload).toHaveBeenCalledTimes(1);
     expect(call).toHaveBeenCalledTimes(1);
     expect(document.activeElement).not.toBe(heading());
+    expect(screen.getByRole('dialog').contains(document.activeElement)).toBe(true);
     expect(breakAct(screen.getByRole('dialog'))).not.toBeDisabled();
   });
 
@@ -204,8 +206,14 @@ describe('Break: one request in flight, owned by the panel', () => {
     fireEvent.click(breakAct(again));
     fireEvent.submit(formOf(again));
     expect(call).toHaveBeenCalledTimes(1);
+    // The request answers while this sheet is still open on its claim: today's arm, the sheet closes, the panel says it and
+    // the focus goes to the heading.
     await act(async () => { pending[0]!.resolve({ ok: true, state: 'broken' }); });
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(status().textContent).toBe(claimBrokenWords(87));
+    await waitFor(() => expect(document.activeElement).toBe(heading()));
     await settleTask();
+    expect(document.activeElement).toBe(heading());
     expect(call).toHaveBeenCalledTimes(1);
   });
 
