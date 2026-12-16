@@ -697,7 +697,10 @@ describe('the flow layer (Kit wave 19)', () => {
   it('a drift row draws its flow lines under the head: what the flow adds, and each need', async () => {
     await open({ drift: driftOf([row({ flow: { state: 'pinned', layers: [flowA] } }), row({ sessionId: 's2', flow: { state: 'none' } }), row({ sessionId: 's3' })]) });
     const lines = Array.from(document.querySelectorAll('[data-kit-drift-row="s1"] [data-kit-flow-line]')).map((e) => e.textContent);
-    expect(lines).toEqual(['Flow: flow-a v3 adds package-a, package-b.', 'package-z is not in the kit store. Installing a package arrives with the package store.']);
+    expect(lines).toEqual(['Flow: flow-a v3 adds package-a, package-b.', 'package-z is not in the kit store. Installing a package is not available yet.']);
+    // The tone is decided in L1: what the flow adds is a note, and a need is a warning, here and in the Layers list alike.
+    const classes = Array.from(document.querySelectorAll('[data-kit-drift-row="s1"] [data-kit-flow-line]')).map((e) => e.className);
+    expect(classes).toEqual(['kit-note', 'kit-warning']);
     expect(document.querySelectorAll('[data-kit-drift-row="s2"] [data-kit-flow-line]')).toHaveLength(0);
     expect(document.querySelectorAll('[data-kit-drift-row="s3"] [data-kit-flow-line]')).toHaveLength(0);
   });
@@ -730,14 +733,22 @@ describe('the flow layer (Kit wave 19)', () => {
     expect(f.textContent).toContain('package-a');
     expect(f.textContent).toContain('Set by the flow; edit it in Flows.');
     expect(f.textContent).toContain('package-z is not in the kit store.');
+    expect(f.querySelector('[data-kit-flow-need]')!.className).toBe('kit-warning');
     expect(within(f).queryAllByRole('button')).toHaveLength(0);
     expect(f.querySelector('select')).toBeNull();
   });
 
+  it('the Layers section says a session of a programme\'s run also gets its pinned flow\'s packages', async () => {
+    await open({ store: storeOf({ flowLayers: [flowA] }) });
+    expect(part('layers')!.textContent).toContain("A session of a programme's run also gets its pinned flow's packages.");
+  });
+
   it('flow rows never reach the add picker of another layer', async () => {
     await open({ store: storeOf({ flowLayers: [flowA] }) });
+    // The picker must exist before its options can be said to lack the flow: a missing picker would pass the check below.
     const picker = layerRow('project:project-a').querySelector('select');
-    expect(picker?.textContent ?? '').not.toContain('flow-a');
+    expect(picker).not.toBeNull();
+    expect(picker!.textContent ?? '').not.toContain('flow-a');
   });
 
   it('an unreadable flow store draws one warning line and no flow row; an older server draws nothing new', async () => {

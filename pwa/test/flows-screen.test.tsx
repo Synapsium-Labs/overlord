@@ -1382,8 +1382,8 @@ describe('what a flow needs, and its plugins (Kit wave 19)', () => {
     stubServer(() => ({ body: withNeeds(skeletonFlowDoc('Mine'), { state: 'read', needs: [need(), need({ package: 'package-b', why: 'other-version', source: 'source-b', from: 'requires' })] }) }));
     render(<FlowsScreen openId={4} />);
     expect(await screen.findByText('Needs 2 plugins.')).toBeInTheDocument();
-    expect(screen.getByText('package-a is not in the kit store. Installing a package arrives with the package store.')).toBeInTheDocument();
-    expect(screen.getByText('The kit store holds package-b at another version.')).toBeInTheDocument();
+    expect(screen.getByText('package-a is not in the kit store. Installing a package is not available yet.')).toBeInTheDocument();
+    expect(screen.getByText('The kit store holds package-b at another version: change or drop the version under Plugins.')).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Open Kit' })).toHaveAttribute('href', '/kit');
     expect(screen.getByRole('button', { name: 'Publish v1' })).toBeDisabled();
   });
@@ -1423,6 +1423,8 @@ describe('what a flow needs, and its plugins (Kit wave 19)', () => {
     expect(calls.filter((c) => c.method === 'PUT')).toHaveLength(1);
     expect(calls.filter((c) => c.method === 'POST')).toHaveLength(0);
     expect(screen.getByRole('button', { name: 'Publish v1' })).toBeDisabled();
+    // Red when the status line says only "Draft saved.": the page's one live region would never say Publish did not happen.
+    expect(screen.getByText('Draft saved. Not published: the kit store cannot serve this flow')).toBeInTheDocument();
   });
 
   it('a save that answers no needs lets Publish go on', async () => {
@@ -1444,8 +1446,9 @@ describe('what a flow needs, and its plugins (Kit wave 19)', () => {
     stubServer((c) => (c.method === 'POST' ? needsRefusal : { body: withNeeds(skeletonFlowDoc('Mine'), { state: 'read', needs: [] }) }));
     render(<FlowsScreen openId={4} />);
     fireEvent.click(await screen.findByRole('button', { name: 'Publish v1' }));
-    expect(await screen.findByText('Needs 2 plugins.')).toBeInTheDocument();
-    expect(screen.getByText("package-b's source is not trusted: trust it on the Kit page.")).toBeInTheDocument();
+    // A refusal of Publish is the draft being published: its block is headed with the version it would have become.
+    expect(await screen.findByText('v1 needs 2 plugins.')).toBeInTheDocument();
+    expect(screen.getByText("package-b's source, source-b, is not trusted: trust it on the Kit page.")).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Open Kit' })).toHaveAttribute('href', '/kit');
     expect(screen.getByText('Not published: the kit store cannot serve this flow')).toBeInTheDocument();
   });
@@ -1457,12 +1460,44 @@ describe('what a flow needs, and its plugins (Kit wave 19)', () => {
     expect(await screen.findByText('The kit store could not be read: disk gone')).toBeInTheDocument();
   });
 
-  it('naming the flow the default refused for needs shows the line', async () => {
+  // Red when a refusal outlives a later success: the retry publishes, and the page still says the store could not be read.
+  it('a refusal never outlives a later success: a 503 Publish, then a Publish that works, leaves no "could not be read" line', async () => {
+    let posts = 0;
+    stubServer((c) => {
+      if (c.method === 'POST') { posts += 1; return posts === 1 ? { status: 503, body: { error: 'store-unreadable', detail: 'disk gone' } } : { body: { ok: true, version: 1 } }; }
+      return { body: withNeeds(skeletonFlowDoc('Mine'), undefined, posts > 1 ? [1] : []) };
+    });
+    render(<FlowsScreen openId={4} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Publish v1' }));
+    expect(await screen.findByText('The kit store could not be read: disk gone')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Publish v1' }));
+    expect(await screen.findByText('Published as version 1.')).toBeInTheDocument();
+    expect(screen.queryByText(/The kit store could not be read/)).toBeNull();
+  });
+
+  it('a refused default, then a default that works, leaves no needs line behind', async () => {
+    let puts = 0;
+    stubServer((c) => {
+      if (c.method === 'PUT' && c.url === '/api/flows/default') { puts += 1; return puts === 1 ? needsRefusal : { body: { ok: true, defaultFlowId: 4 } }; }
+      return { body: { ...withNeeds(skeletonFlowDoc('Mine'), { state: 'read', needs: [] }, [1]), isDefault: puts > 1 } };
+    });
+    render(<FlowsScreen openId={4} stepUpDeps={{ client: stepClient() }} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Use for new programmes' }));
+    expect(await screen.findByText('v1 needs 2 plugins.')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Use for new programmes' }));
+    expect(await screen.findByText("New programmes pin this flow's newest version.")).toBeInTheDocument();
+    expect(screen.queryByText('v1 needs 2 plugins.')).toBeNull();
+  });
+
+  it('naming the flow the default refused for needs says which version needs them, beside the control', async () => {
     stubServer((c) => (c.method === 'PUT' && c.url === '/api/flows/default' ? needsRefusal : { body: withNeeds(skeletonFlowDoc('Mine'), { state: 'read', needs: [] }, [1]) }));
     render(<FlowsScreen openId={4} stepUpDeps={{ client: stepClient() }} />);
     fireEvent.click(await screen.findByRole('button', { name: 'Use for new programmes' }));
-    expect(await screen.findByText('Needs 2 plugins.')).toBeInTheDocument();
+    const line = await screen.findByText('v1 needs 2 plugins.');
     expect(screen.getByText('Not changed: the kit store cannot serve this flow')).toBeInTheDocument();
+    // It sits in the Versions section, where the refused control is, and not in the draft's own place.
+    expect(line.closest('section')).toBe(screen.getByRole('heading', { name: 'Versions' }).closest('section'));
+    expect(screen.getByRole('button', { name: 'Publish v2' })).toBeEnabled();
   });
 
   it('a move refused for needs says the line in the row', async () => {
@@ -1477,17 +1512,50 @@ describe('what a flow needs, and its plugins (Kit wave 19)', () => {
     render(<FlowsScreen openId={4} stepUpDeps={{ client: stepClient() }} />);
     fireEvent.click(await screen.findByRole('button', { name: /^Move to v3/ }));
     fireEvent.click(await screen.findByRole('button', { name: /^Confirm the move/ }));
-    expect((await screen.findAllByText('Needs 2 plugins.')).length).toBeGreaterThan(0);
+    // The refused version's needs are its own, in the row, labelled with the version; the draft's block is not drawn for them
+    // (the draft is mended, so Publish stays on).
+    const line = await screen.findByText('v3 needs 2 plugins.');
     expect(screen.getByText('Not moved: the kit store cannot serve this flow')).toBeInTheDocument();
+    expect(line.closest('section')).toBe(screen.getByRole('heading', { name: 'Programmes on this flow' }).closest('section'));
+    expect(screen.queryByText('Needs 2 plugins.')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Publish v4' })).toBeEnabled();
+  });
+
+  // Red when the default's needs lose their place: the flow's newest version is no longer served and the page says nothing.
+  it('the default flow\'s newest version that the store no longer serves says so under the default line, with Open Kit', async () => {
+    const needs: FlowNeedsView = { state: 'read', needs: [need(), need({ package: 'package-b', why: 'untrusted-source', source: 'source-b' })] };
+    stubServer(() => ({ body: { ...withNeeds(skeletonFlowDoc('Mine'), { state: 'read', needs: [] }, [1, 2]), isDefault: true, defaultNeeds: needs } }));
+    render(<FlowsScreen openId={4} />);
+    const line = await screen.findByText('v2 needs 2 plugins: new programmes are pinned to it anyway.');
+    expect(line.closest('section')).toBe(screen.getByRole('heading', { name: 'Versions' }).closest('section'));
+    expect(within(line.closest('section')!).getByRole('link', { name: 'Open Kit' })).toHaveAttribute('href', '/kit');
+    expect(screen.getByRole('button', { name: 'Publish v3' })).toBeEnabled();
+  });
+
+  it('the default whose newest version could not be read says why; no needs and an older server say nothing', async () => {
+    stubServer(() => ({ body: { ...withNeeds(skeletonFlowDoc('Mine'), undefined, [1]), isDefault: true, defaultNeeds: { state: 'unreadable', detail: 'flow 4 version 1 cannot be read: torn' } } }));
+    const first = render(<FlowsScreen openId={4} />);
+    expect(await screen.findByText('The kit store could not be read: flow 4 version 1 cannot be read: torn')).toBeInTheDocument();
+    first.unmount();
+    stubServer(() => ({ body: { ...withNeeds(skeletonFlowDoc('Mine'), undefined, [1]), isDefault: true, defaultNeeds: { state: 'read', needs: [] } } }));
+    const second = render(<FlowsScreen openId={4} />);
+    await screen.findByText("New programmes pin this flow's newest version.");
+    expect(screen.queryByText(/pinned to it anyway/)).toBeNull();
+    expect(screen.queryByRole('link', { name: 'Open Kit' })).toBeNull();
+    second.unmount();
+    stubServer(() => ({ body: { ...withNeeds(skeletonFlowDoc('Mine'), undefined, [1]), isDefault: true } }));
+    render(<FlowsScreen openId={4} />);
+    await screen.findByText("New programmes pin this flow's newest version.");
+    expect(screen.queryByRole('link', { name: 'Open Kit' })).toBeNull();
   });
 
   it('editing after a refusal clears it, so the line is the stored draft\'s again', async () => {
     stubServer((c) => (c.method === 'POST' ? needsRefusal : { body: withNeeds(skeletonFlowDoc('Mine'), { state: 'read', needs: [] }) }));
     render(<FlowsScreen openId={4} />);
     fireEvent.click(await screen.findByRole('button', { name: 'Publish v1' }));
-    await screen.findByText('Needs 2 plugins.');
+    await screen.findByText('v1 needs 2 plugins.');
     fireEvent.change(screen.getByRole('textbox', { name: 'Title' }), { target: { value: 'Renamed' } });
-    expect(screen.queryByText('Needs 2 plugins.')).toBeNull();
+    expect(screen.queryByText('v1 needs 2 plugins.')).toBeNull();
   });
 
   describe('the Plugins section', () => {
@@ -1522,6 +1590,30 @@ describe('what a flow needs, and its plugins (Kit wave 19)', () => {
       fireEvent.click(screen.getByRole('button', { name: 'Remove package-a@source-a' }));
       expect(screen.queryByText('package-a@source-a 1.0.0')).toBeNull();
       expect(screen.getByText('None listed.')).toBeInTheDocument();
+    });
+
+    // Red when a duplicate Add is silent: nothing would say why the list did not grow.
+    it('a duplicate Add says "Already listed." in the status line and leaves the fields as they are', async () => {
+      stubServer(() => ({ body: withNeeds(skeletonFlowDoc('Mine'), undefined) }));
+      render(<FlowsScreen openId={4} />);
+      const type = (name: string, value: string): void => { fireEvent.change(screen.getByRole('textbox', { name }), { target: { value } }); };
+      await screen.findByRole('textbox', { name: 'Plugin package' });
+      type('Plugin package', 'package-a'); type('Plugin source', 'source-a');
+      fireEvent.click(screen.getByRole('button', { name: 'Add plugin' }));
+      expect(screen.getByText('package-a@source-a')).toBeInTheDocument();
+      type('Plugin package', 'package-a'); type('Plugin source', 'source-a'); type('Plugin version (optional)', '2.0.0');
+      fireEvent.click(screen.getByRole('button', { name: 'Add plugin' }));
+      expect(screen.getByText('Already listed.')).toBeInTheDocument();
+      expect(screen.getAllByText('package-a@source-a')).toHaveLength(1);
+      expect(screen.getByRole('textbox', { name: 'Plugin package' })).toHaveValue('package-a');
+      expect(screen.getByRole('textbox', { name: 'Plugin source' })).toHaveValue('source-a');
+      expect(screen.getByRole('textbox', { name: 'Plugin version (optional)' })).toHaveValue('2.0.0');
+    });
+
+    it('the package field says it is the name before @', async () => {
+      stubServer(() => ({ body: withNeeds(skeletonFlowDoc('Mine'), undefined) }));
+      render(<FlowsScreen openId={4} />);
+      expect(await screen.findByRole('textbox', { name: 'Plugin package' })).toHaveAttribute('placeholder', 'package (the name before @)');
     });
 
     it('shows a listed plugin of the stored draft, and rule 8\'s problem for a name the kit cannot take', async () => {
@@ -1572,6 +1664,8 @@ describe('what a flow needs, and its plugins (Kit wave 19)', () => {
       await waitFor(() => expect(screen.queryByRole('button', { name: /^Show hidden/ })).toBeNull());
       expect(calls.filter((c) => c.url === HIDE).at(-1)).toMatchObject({ method: 'PUT', body: { template: 'package-a:gone', hidden: false } });
       expect(screen.queryByText('package-a:gone: no longer offered')).toBeNull();
+      // Red when focus falls back to Show hidden, which has unmounted with the last hidden id: focus would drop to the body.
+      await waitFor(() => expect(screen.getByRole('button', { name: 'Use template' })).toHaveFocus());
     });
 
     it('a stale hidden id counts beside a hidden template, and the all-hidden line is only for templates', async () => {

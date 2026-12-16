@@ -11,7 +11,7 @@ import {
   FLOW_CONNECT_CANCELLED, FLOW_CONNECT_MISSED, flowConnectedWords, flowConnectingWords, flowDraggingWords, flowHandleName,
   FLOW_TEMPLATE_HIDE, FLOW_TEMPLATE_UNHIDE, FLOW_TEMPLATES_ALL_HIDDEN, flowShowHiddenWord, flowTemplateHideName, flowTemplateNotHidden,
   flowTemplateNotUnhidden, flowTemplateUnhideName, flowTemplateHiddenWords, flowTemplateUnhiddenWords,
-  FLOW_OPEN_KIT, flowNeedWords, flowNeedsLine, flowNeedsViewLine, flowPublishGated, flowRefusalNeeds, flowSkippedTemplatesLine, flowStaleHiddenWords,
+  FLOW_OPEN_KIT, flowDefaultNeedsLine, flowNeedWords, flowNeedsLine, flowNeedsViewLine, flowPublishGated, flowRefusalNeeds, flowSkippedTemplatesLine, flowStaleHiddenWords,
   flowTemplatePackageWords, flowNeedsRefusedWhy, flowRequirementWords,
 } from '../src/flows/flowWords';
 import type { FlowNeed } from '../../shared/kit';
@@ -261,21 +261,25 @@ describe('what a flow needs (Kit wave 19)', () => {
     expect(flowNeedsLine([need({})])).toBe('Needs 1 plugin.');
   });
   it('says one sentence per reason, naming the plugin', () => {
-    expect(flowNeedWords(need({ why: 'absent' }))).toBe('package-a is not in the kit store. Installing a package arrives with the package store.');
-    expect(flowNeedWords(need({ why: 'untrusted-source' }))).toBe("package-a's source is not trusted: trust it on the Kit page.");
+    expect(flowNeedWords(need({ why: 'absent' }))).toBe('package-a is not in the kit store. Installing a package is not available yet.');
+    expect(flowNeedWords(need({ why: 'untrusted-source', source: 'source-b' }))).toBe("package-a's source, source-b, is not trusted: trust it on the Kit page.");
     expect(flowNeedWords(need({ why: 'ambiguous', source: null, candidates: ['source-a', 'source-b'] })))
       .toBe('package-a is offered by two sources (source-a, source-b): name one under Plugins.');
-    expect(flowNeedWords(need({ why: 'other-version' }))).toBe('The kit store holds package-a at another version.');
+    expect(flowNeedWords(need({ why: 'other-version' }))).toBe('The kit store holds package-a at another version: change or drop the version under Plugins.');
+  });
+  it('an untrusted need whose source is not known still says the source is not trusted', () => {
+    expect(flowNeedWords(need({ why: 'untrusted-source', source: null }))).toBe("package-a's source is not trusted: trust it on the Kit page.");
   });
   it('an ambiguous need with no candidates read still says what to do', () => {
     expect(flowNeedWords(need({ why: 'ambiguous', source: null }))).toBe('package-a is offered by more than one source: name one under Plugins.');
   });
   it('read on the Kit page, only the pointer clause changes: no circular "on the Kit page", and Flows named for the Plugins list', () => {
-    expect(flowNeedWords(need({ why: 'untrusted-source' }), 'kit')).toBe("package-a's source is not trusted.");
+    expect(flowNeedWords(need({ why: 'untrusted-source', source: 'source-b' }), 'kit')).toBe("package-a's source, source-b, is not trusted.");
     expect(flowNeedWords(need({ why: 'ambiguous', source: null, candidates: ['source-a', 'source-b'] }), 'kit'))
       .toBe('package-a is offered by two sources (source-a, source-b): name one in Flows, under Plugins.');
     expect(flowNeedWords(need({ why: 'ambiguous', source: null }), 'kit')).toBe('package-a is offered by more than one source: name one in Flows, under Plugins.');
-    for (const why of ['absent', 'other-version'] as const) expect(flowNeedWords(need({ why }), 'kit')).toBe(flowNeedWords(need({ why }), 'flows'));
+    expect(flowNeedWords(need({ why: 'other-version' }), 'kit')).toBe('The kit store holds package-a at another version: change or drop the version in Flows, under Plugins.');
+    expect(flowNeedWords(need({ why: 'absent' }), 'kit')).toBe(flowNeedWords(need({ why: 'absent' }), 'flows'));
     expect(flowNeedWords(need({ why: 'untrusted-source' }), 'flows')).toBe(flowNeedWords(need({ why: 'untrusted-source' })));
   });
   it('names the Open Kit door', () => { expect(FLOW_OPEN_KIT).toBe('Open Kit'); });
@@ -295,6 +299,19 @@ describe('what a flow needs (Kit wave 19)', () => {
     expect(flowNeedsViewLine({ state: 'unreadable', detail: 'disk gone' })).toBe('The kit store could not be read: disk gone');
     expect(flowNeedsViewLine({ state: 'unreadable', detail: '' })).toBe('The kit store could not be read, so what this flow needs is not known.');
   });
+  it('a version\'s needs are headed with that version, so they never pose as the draft\'s', () => {
+    expect(flowNeedsViewLine({ state: 'read', needs: [need({}), need({ package: 'package-b' })] }, 3)).toBe('v3 needs 2 plugins.');
+    expect(flowNeedsViewLine({ state: 'read', needs: [need({})] }, 3)).toBe('v3 needs 1 plugin.');
+    expect(flowNeedsViewLine({ state: 'read', needs: [] }, 3)).toBe('');
+    expect(flowNeedsViewLine({ state: 'unreadable', detail: 'disk gone' }, 3)).toBe('The kit store could not be read: disk gone');
+  });
+  it('says what a default the store no longer serves means: new programmes are pinned to it anyway', () => {
+    expect(flowDefaultNeedsLine({ state: 'read', needs: [need({}), need({ package: 'package-b' })] }, 4)).toBe('v4 needs 2 plugins: new programmes are pinned to it anyway.');
+    expect(flowDefaultNeedsLine({ state: 'read', needs: [need({})] }, 4)).toBe('v4 needs 1 plugin: new programmes are pinned to it anyway.');
+    expect(flowDefaultNeedsLine({ state: 'read', needs: [] }, 4)).toBe('');
+    expect(flowDefaultNeedsLine({ state: 'unreadable', detail: 'disk gone' }, 4)).toBe('The kit store could not be read: disk gone');
+    expect(flowDefaultNeedsLine(undefined, 4)).toBe('');
+  });
   it('says why a write was refused, after "Not published:" and the like', () => {
     expect(flowNeedsRefusedWhy({ state: 'read', needs: [need({})] })).toBe('the kit store cannot serve this flow');
     expect(flowNeedsRefusedWhy({ state: 'unreadable', detail: 'x' })).toBe('the kit store could not be read');
@@ -309,7 +326,11 @@ describe('what a flow needs (Kit wave 19)', () => {
     expect(flowRefusalNeeds(new ApiError(503, { error: 'store-unreadable', detail: 'disk gone' }))).toEqual({ state: 'unreadable', detail: 'disk gone' });
     expect(flowRefusalNeeds(new ApiError(503, { error: 'store-unreadable' }))).toEqual({ state: 'unreadable', detail: '' });
     for (const e of [new ApiError(409, { error: 'conflict' }), new ApiError(409, { error: 'needs-packages' }), new ApiError(409, { error: 'needs-packages', needs: 'x' }),
-      new ApiError(409, { error: 'needs-packages', needs: [{ nope: 1 }] }), new ApiError(409, null), new Error('x'), null]) {
+      new ApiError(409, { error: 'needs-packages', needs: [{ nope: 1 }] }), new ApiError(409, null), new Error('x'), null,
+      // An empty list is no needs view (a refusal that names nothing to mend), and an unknown why is a newer server's word.
+      new ApiError(409, { error: 'needs-packages', needs: [] }),
+      new ApiError(409, { error: 'needs-packages', needs: [{ ...n, why: 'newer-word' }] }),
+      new ApiError(409, { error: 'needs-packages', needs: [n, { ...n, from: 'elsewhere' }] })]) {
       expect(flowRefusalNeeds(e), String(e)).toBeNull();
     }
   });

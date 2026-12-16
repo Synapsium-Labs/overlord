@@ -24,7 +24,7 @@ import type { DelegationAdoptRequest, DelegationAdoptView } from '../../../share
 import type { RotateAnswer } from '../../../shared/box-token';
 import type { RosterFactsChange } from '../../../shared/rosterFacts';
 import type { DecisionHostKind, DecisionRowId, DecisionRowSide } from '../../../shared/decisionModel';
-import type { FlowNeedsView, KitLayerScope, SeedExpectation } from '../../../shared/kit';
+import { reviveFlowNeedsView, type FlowNeedsView, type KitLayerScope, type SeedExpectation } from '../../../shared/kit';
 import { KIT_NO_ANSWER, readKitDrift, readKitSeed, readKitServices, readKitStore } from '../kit/kitWords';
 import type { NameListUpload } from '../../../shared/privateNames';
 import type { ResolveRead } from '../fleet/workspaceNameWords';
@@ -160,6 +160,16 @@ async function closeAnswerOf(res: Response): Promise<CloseAnswer> {
     ...(body.alreadyClosed === true ? { alreadyClosed: true as const } : {}),
     ...(body.childReclaim === 'queued' || body.childReclaim === 'not-queued' ? { childReclaim: body.childReclaim } : {}),
   };
+}
+
+/** A Flows answer's `needs` and `defaultNeeds` (Kit wave 19) read through the one shared reviver, never a cast: a value that does
+ *  not revive (an unknown word of a newer server, a shape that is none of the two) is dropped, so the page renders as it did against
+ *  an older server and no sentence is guessed from a word it cannot read. Every other field is as it came. */
+function withRevivedNeeds<T extends { needs?: FlowNeedsView; defaultNeeds?: FlowNeedsView }>(answer: T): T {
+  const { needs, defaultNeeds, ...rest } = answer;
+  const n = needs === undefined ? null : reviveFlowNeedsView(needs);
+  const d = defaultNeeds === undefined ? null : reviveFlowNeedsView(defaultNeeds);
+  return { ...rest, ...(n !== null ? { needs: n } : {}), ...(d !== null ? { defaultNeeds: d } : {}) } as T;
 }
 
 /** Injectable for tests; defaults to the real global fetch. */
@@ -1222,7 +1232,7 @@ export function createApi(fetchImpl: typeof fetch = (...args) => fetch(...args))
     /** The Flows doors (flows design 2026-11-19 §8): the operator's own, session-gated when armed, no box token. A refusal
      *  rejects with `ApiError`; a publish refused `conflict` carries the draft's `problems` in its body. */
     listFlows: () => getJson<FlowsListAnswer>('/api/flows'),
-    getFlow: (id: number) => getJson<FlowAnswer>(`/api/flows/${id}`),
+    getFlow: async (id: number): Promise<FlowAnswer> => withRevivedNeeds(await getJson<FlowAnswer>(`/api/flows/${id}`)),
     /** Wave 3a: the programmes that pin a flow, each with where it is. */
     flowProgrammes: (id: number) => getJson<{ programmes: FlowProgrammeRow[] }>(`/api/flows/${id}/programmes`),
     /** Kit wave 17: the operator's Move to vN. The preview sends `{ from, to }` alone (the door refuses `apply: false`) and
@@ -1236,9 +1246,10 @@ export function createApi(fetchImpl: typeof fetch = (...args) => fetch(...args))
     createFlow: (body: { title?: string; template?: string; import?: FlowDoc }) => postJson<{ ok: true; id: number }>('/api/flows', body),
     getFlowVersion: (id: number, version: number) => getJson<{ doc: FlowParse; publishedAt: number }>(`/api/flows/${id}/versions/${version}`),
     /** `needs` (Kit wave 19): what the saved draft needs from the kit store; absent from an older server. */
-    saveFlowDraft: async (id: number, doc: FlowDoc): Promise<{ ok: true; problems: FlowProblem[]; needs?: FlowNeedsView }> => (await request(`/api/flows/${id}/draft`, {
-      method: 'PUT', headers: { 'content-type': 'application/json', accept: 'application/json' }, body: JSON.stringify({ doc }),
-    })).json() as Promise<{ ok: true; problems: FlowProblem[]; needs?: FlowNeedsView }>,
+    saveFlowDraft: async (id: number, doc: FlowDoc): Promise<{ ok: true; problems: FlowProblem[]; needs?: FlowNeedsView }> => withRevivedNeeds(
+      await (await request(`/api/flows/${id}/draft`, {
+        method: 'PUT', headers: { 'content-type': 'application/json', accept: 'application/json' }, body: JSON.stringify({ doc }),
+      })).json() as { ok: true; problems: FlowProblem[]; needs?: FlowNeedsView }),
     /** Kit wave 15 PR A (D-9306): the publish carries the draft it publishes, and the door refuses it `superseded` when the
      *  stored draft is no longer that one. */
     publishFlow: (id: number, doc: FlowDoc) => postJson<{ ok: true; version: number }>(`/api/flows/${id}/publish`, { doc }),

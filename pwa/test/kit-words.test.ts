@@ -744,27 +744,30 @@ describe('the drift row\'s flow lines', () => {
     expect(driftFlowLinesOf({ state: 'none' })).toEqual([]);
   });
   it('one "Flow: <title> v<N> adds a, b." line per pinned layer, and no package names none', () => {
-    expect(driftFlowLinesOf({ state: 'pinned', layers: [flowRow()] })).toEqual(['Flow: flow-a v3 adds package-a, package-b.']);
-    expect(driftFlowLinesOf({ state: 'pinned', layers: [flowRow({ packages: [] })] })).toEqual(['Flow: flow-a v3 adds no package.']);
+    expect(driftFlowLinesOf({ state: 'pinned', layers: [flowRow()] })).toEqual([{ text: 'Flow: flow-a v3 adds package-a, package-b.', tone: 'note' }]);
+    expect(driftFlowLinesOf({ state: 'pinned', layers: [flowRow({ packages: [] })] })).toEqual([{ text: 'Flow: flow-a v3 adds no package.', tone: 'note' }]);
   });
-  it('each need reads in the Flows screen\'s sentence, one line each, after its flow\'s line', () => {
+  it('each need reads in the Flows screen\'s sentence, one warning line each, after its flow\'s note line (the tone is L1\'s)', () => {
     const needs = [need(), need({ package: 'package-y', why: 'untrusted-source', source: 'source-a' })];
     const lines = driftFlowLinesOf({ state: 'pinned', layers: [flowRow({ needs }), flowRow({ flowId: 8, title: 'flow-b', version: 1, packages: ['package-a'] })] });
     expect(lines).toEqual([
-      'Flow: flow-a v3 adds package-a, package-b.', flowNeedWords(needs[0]!, 'kit'), flowNeedWords(needs[1]!, 'kit'), 'Flow: flow-b v1 adds package-a.',
+      { text: 'Flow: flow-a v3 adds package-a, package-b.', tone: 'note' },
+      { text: flowNeedWords(needs[0]!, 'kit'), tone: 'warning' }, { text: flowNeedWords(needs[1]!, 'kit'), tone: 'warning' },
+      { text: 'Flow: flow-b v1 adds package-a.', tone: 'note' },
     ]);
   });
-  it('the need sentences point where the reader is: an untrusted source says only that, and an ambiguous one names Flows', () => {
+  it('the need sentences point where the reader is: an untrusted source names itself, and an ambiguous one names Flows', () => {
     const lines = driftFlowLinesOf({ state: 'pinned', layers: [flowRow({ needs: [
       need({ why: 'untrusted-source', source: 'source-a' }), need({ package: 'package-y', why: 'ambiguous', candidates: ['source-a', 'source-b'] }),
     ] })] });
-    expect(lines.slice(1)).toEqual([
-      "package-z's source is not trusted.", 'package-y is offered by two sources (source-a, source-b): name one in Flows, under Plugins.',
+    expect(lines.slice(1).map((l) => l.text)).toEqual([
+      "package-z's source, source-a, is not trusted.", 'package-y is offered by two sources (source-a, source-b): name one in Flows, under Plugins.',
     ]);
-    expect(lines.join(' ')).not.toContain('on the Kit page');
+    expect(lines.map((l) => l.text).join(' ')).not.toContain('on the Kit page');
   });
-  it('an unreadable flow says its detail', () => {
-    expect(driftFlowLinesOf({ state: 'unreadable', detail: 'the flow store is locked' })).toEqual(['The flow could not be read: the flow store is locked']);
+  it('an unreadable flow says its detail, as a warning', () => {
+    expect(driftFlowLinesOf({ state: 'unreadable', detail: 'the flow store is locked' }))
+      .toEqual([{ text: 'The flow could not be read: the flow store is locked', tone: 'warning' }]);
   });
 });
 
@@ -774,7 +777,7 @@ describe('the flow layer rows', () => {
     expect(rows.map((r) => r.key)).toEqual(['flow:7@2', 'flow:7@3', 'flow:9@1']);
     expect(rows[1]).toEqual({
       scope: 'flow', key: 'flow:7@3', title: 'flow-a v3', programmes: ['programme-a'], packages: ['package-a', 'package-b'],
-      needs: [flowNeedWords(need(), 'kit')], note: flowLayerNote,
+      needs: [{ text: flowNeedWords(need(), 'kit'), tone: 'warning' }], note: flowLayerNote,
     });
     expect(flowLayerNote).toBe('Set by the flow; edit it in Flows.');
   });

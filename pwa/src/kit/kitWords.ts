@@ -41,7 +41,7 @@ export const KIT_WORDS = {
   driftPurpose: 'Each live session against the kit it would be given today.',
   noSessions: 'No live sessions to compare.',
   layersTitle: 'Layers',
-  layersPurpose: 'The packages a role adds, and the packages a project adds. A session gets both, together.',
+  layersPurpose: "The packages a role adds, and the packages a project adds. A session gets both, together. A session of a programme's run also gets its pinned flow's packages.",
   packagesTitle: 'Packages and sources',
   packagesPurpose: 'What the store holds, and which sources may put packages into a launch.',
   seedTitle: 'Seed',
@@ -288,14 +288,19 @@ export function pinLineOf(pin: KitPinView | undefined): { text: string; tone: 'q
   return { text: `${head} · ${n} ${n === 1 ? 'package' : 'packages'} · ${pin.pin.digest.slice(0, 12)}`, tone: 'quiet' };
 }
 
+/** One line a flow adds to the Kit page and how it is drawn, decided here and only mapped to a class by the screen: what a flow adds is
+ *  a `note`; a need it cannot have met and a flow that could not be read are each a `warning`. */
+export interface FlowLine { readonly text: string; readonly tone: 'note' | 'warning' }
+
 /** The lines a drift row draws for the flows its project pins (Kit wave 19): none for no reading (an older server) and for no flow;
- *  else, per layer, what the flow adds and one sentence per need (the Flows screen's own, `flowNeedWords`); or why the flow could not be read. */
-export function driftFlowLinesOf(flow: DriftFlowView | undefined): string[] {
+ *  else, per layer, what the flow adds (a note) and one sentence per need (the Flows screen's own, `flowNeedWords`; a warning); or why
+ *  the flow could not be read (a warning). */
+export function driftFlowLinesOf(flow: DriftFlowView | undefined): FlowLine[] {
   if (flow === undefined || flow.state === 'none') return [];
-  if (flow.state === 'unreadable') return [`The flow could not be read: ${flow.detail}`];
-  return flow.layers.flatMap((l) => [
-    `Flow: ${l.title} v${l.version} ${l.packages.length === 0 ? 'adds no package' : `adds ${l.packages.join(', ')}`}.`,
-    ...l.needs.map((n) => flowNeedWords(n, 'kit')),
+  if (flow.state === 'unreadable') return [{ text: `The flow could not be read: ${flow.detail}`, tone: 'warning' }];
+  return flow.layers.flatMap((l): FlowLine[] => [
+    { text: `Flow: ${l.title} v${l.version} ${l.packages.length === 0 ? 'adds no package' : `adds ${l.packages.join(', ')}`}.`, tone: 'note' },
+    ...l.needs.map((n): FlowLine => ({ text: flowNeedWords(n, 'kit'), tone: 'warning' })),
   ]);
 }
 
@@ -333,7 +338,7 @@ export interface FlowLayerRowView {
   readonly title: string;
   readonly programmes: readonly string[];
   readonly packages: readonly string[];
-  readonly needs: readonly string[];
+  readonly needs: readonly FlowLine[];
   readonly note: string;
 }
 
@@ -341,7 +346,7 @@ export interface FlowLayerRowView {
 export function flowLayerRowsOf(rows: readonly KitFlowLayerRow[]): FlowLayerRowView[] {
   return [...rows].sort((a, b) => compare(a.title, b.title) || a.version - b.version || a.flowId - b.flowId).map((r): FlowLayerRowView => ({
     scope: 'flow', key: `flow:${r.flowId}@${r.version}`, title: `${r.title} v${r.version}`, programmes: r.programmes, packages: r.packages,
-    needs: r.needs.map((n) => flowNeedWords(n, 'kit')), note: flowLayerNote,
+    needs: r.needs.map((n): FlowLine => ({ text: flowNeedWords(n, 'kit'), tone: 'warning' })), note: flowLayerNote,
   }));
 }
 

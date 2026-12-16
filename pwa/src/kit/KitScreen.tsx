@@ -25,7 +25,7 @@ import { api } from '../lib/api';
 import { navigate } from '../lib/router';
 import { DoorLines, useCardDoor, type SectionCtx } from '../screens/settings/overlordCards';
 import {
-  SOURCE_KIND_LABEL, KIT_WORDS as W, addChoicesOf, ccrcPackageLineOf, driftFlowLinesOf, flowLayerRowsOf, flowLayersUnreadableLine, type FlowLayerRowView, driftLabelOf, driftRoleWords, driftSummary, heldRolesOf, homeOnlyLinesOf, hookWarningOf, kitReadWords, launchLineOf, pinLineOf,
+  SOURCE_KIND_LABEL, KIT_WORDS as W, addChoicesOf, ccrcPackageLineOf, driftFlowLinesOf, flowLayerRowsOf, flowLayersUnreadableLine, type FlowLayerRowView, type FlowLine, driftLabelOf, driftRoleWords, driftSummary, heldRolesOf, homeOnlyLinesOf, hookWarningOf, kitReadWords, launchLineOf, pinLineOf,
   sourceNameWords,
   kitRefusalText, layerNoticesOf, layerRowsOf, layerSavedWords, partsLine, roleRowWords, seedAppliedWords, seedCountsLine, seedEmptyMajorityWords,
   seedLeftOutLines, seedPartOf, seedRoleLayersHeldLine, sortDriftRows, sourceSavedWords, trustNoticeOf, unmeasuredWords, type KitRead, type LayerRow,
@@ -39,6 +39,8 @@ const NO_STEP_UP_DEPS: StepUpDeps = {};
 /** The screen acts first and shows the step on `step-up-required` (`useStepUp`'s rule): the server's gate is the authority. */
 const ASSUME_FRESH = Infinity;
 const refuse = (err: unknown): string => kitRefusalText(err);
+/** The screen only maps a flow line's tone, which `kitWords` decided, to its class. */
+const FLOW_TONE_CLASS: Readonly<Record<FlowLine['tone'], string>> = { note: 'kit-note', warning: 'kit-warning' };
 
 /** One of the three reads, kept as its `KitRead` (every answer read, a refusal and a 404 included, so the part can say which read
  *  failed and why). `null` is the read in flight. It is `useCardRead`'s idiom without its `T | null` parse: that reader would need a
@@ -110,7 +112,7 @@ function DriftItem({ row }: { readonly row: DriftRow }): ReactNode {
       {pin !== null && <p className={pin.tone === 'warn' ? 'kit-warning' : 'kit-note'} data-kit-pin={pin.tone}>{pin.text}</p>}
       {launch !== null && <p className="kit-warning" data-kit-launch={row.launch?.state}>{launch.text}</p>}
       {ccrcPackage !== null && <p className="kit-warning" data-kit-ccrc-package>{ccrcPackage}</p>}
-      {flowLines.map((line, i) => <p key={`${i}:${line}`} className={row.flow?.state === 'unreadable' ? 'kit-warning' : 'kit-note'} data-kit-flow-line>{line}</p>)}
+      {flowLines.map((line, i) => <p key={`${i}:${line.text}`} className={FLOW_TONE_CLASS[line.tone]} data-kit-flow-line>{line.text}</p>)}
       {/* A row unmeasured only because its pin's launch is refused or unreadable (no reason of its own) says so in its launch line. */}
       {row.state === 'unmeasured' && (row.why !== null || launch === null) && <p className="kit-note" data-kit-why>{unmeasuredWords(row.why)}</p>}
       {own.length > 0 && (
@@ -160,8 +162,9 @@ function FlowLayerItem({ row }: { readonly row: FlowLayerRowView }): ReactNode {
       <p className="kit-name">{`Flow: ${row.title}`}</p>
       {row.programmes.length > 0 && <p className="kit-note" data-kit-flow-programmes>{`Programmes: ${row.programmes.join(', ')}`}</p>}
       {row.packages.length === 0 ? <p className="kit-note">{W.emptyLayer}</p> : <Names names={row.packages} />}
-      {row.needs.map((n, i) => <p key={`${i}:${n}`} className="kit-warning" data-kit-flow-need>{n}</p>)}
-      <p className="kit-note" data-kit-flow-note>{row.note}</p>    </li>
+      {row.needs.map((n, i) => <p key={`${i}:${n.text}`} className={FLOW_TONE_CLASS[n.tone]} data-kit-flow-need>{n.text}</p>)}
+      <p className="kit-note" data-kit-flow-note>{row.note}</p>
+    </li>
   );
 }
 
