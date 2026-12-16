@@ -35,7 +35,7 @@ import { runWhen } from '../fleet/runDetailWords';
 import { coordinatorPresence } from '../fleet/presence';
 import {
   DISPATCH_GLYPH, DISPATCH_STALLED_WORDS, FINISHED_FOLD, anyDispatchPending, branchCommitsNote, childReclaimChip, childReclaimTitle,
-  coordinatorOf, dispatchStalledTitle, dispatchWindow, resumeNote, runWarnings, workerOf, workerSeenNote,
+  coordinatorOf, dispatchStalledTitle, dispatchWindow, isDispatchPending, resumeNote, runWarnings, workerOf, workerSeenNote,
 } from '../fleet/runWords';
 import { inAppClick } from '../fleet/settingsText';
 import { spawnVerdictChip } from '../fleet/spawnWords';
@@ -217,6 +217,9 @@ function drawsTheSame(a: RowProps, b: RowProps): boolean {
 
 /** One row, memoised (`drawsTheSame`): a row is drawn again when its own run or its place (nested, or standing alone with its
  *  reviews link) moves, when its own suite moves, when the clock moves words it reads, or when the shared ticket map is a new one.
+ *  The clock it is handed is one of the panel's two: the 1 s one for a live row whose dispatch is pending (`isDispatchPending`: a
+ *  planned run with a dispatch stamp, so a dispatch that has stalled is still pending by `runWords.ts`' definition and keeps the
+ *  1 s clock), the 30 s one for every other row.
  *  So a suite read that settles, a Show more or a tick never draws the other rows again. On the screen, a fleet frame, a runs
  *  frame that moves none of this programme's runs, and the screen's own clock draw no unchanged Finished row again: the work read
  *  keeps one value per answer (`useWorkRead`), so the ticket map keeps its identity. A new plan answer is a new map, compared by
@@ -306,7 +309,10 @@ export interface RunsPanelProps {
 export function RunsPanel({
   open, closed, retryClosed, moreClosed, sessions, fleetFrameSeen, runsHeard, quietMs, tickets, epicHref, epoch, onReload, readSignals, plan = null,
 }: RunsPanelProps): ReactNode {
-  const nowMs = useNow(anyDispatchPending(open) ? 1_000 : 30_000);
+  // Two clocks (Runs & claims 5045 carries, Task 2): the 30 s one every live row reads, and a 1 s one that runs only while a
+  // dispatch is pending and is read only by a row whose own dispatch is pending, so a 1 s tick draws that row alone.
+  const slowNow = useNow(30_000);
+  const fastNow = useNow(1_000, anyDispatchPending(open));
   const closedRuns = closed.kind === 'ok' ? closed.runs : NO_HITS;
   const table = useMemo(() => runsTableOf(open, closedRuns), [open, closedRuns]);
   const [finishedOpen, setFinishedOpen] = useState<boolean | null>(null);
@@ -513,7 +519,7 @@ export function RunsPanel({
   const targetWorker = target === null ? undefined : workerOf(target, byId) ?? undefined;
   const targetPresence = target === null ? 'unknown' : coordinatorPresence(target.claimedBy, coordinatorOf(target, byId), fleetFrameSeen);
   const row = (e: TableRow): ReactNode => (
-    <Row key={e.row.run.id} entry={e} nowMs={nowMs} quietMs={quietMs} sessions={byId} tickets={tickets.byRun} ticketWhy={tickets.why}
+    <Row key={e.row.run.id} entry={e} nowMs={e.row.live && isDispatchPending(e.row.run) ? fastNow : slowNow} quietMs={quietMs} sessions={byId} tickets={tickets.byRun} ticketWhy={tickets.why}
       suite={suites.get(e.row.run.id)} epicHref={epicHref} onAbandon={setTarget} onReclaim={setReclaimTarget} />
   );
   const finishedCount = held === null ? 0 : held.runs.length;

@@ -626,6 +626,81 @@ describe('the Runs panel', () => {
     }
   });
 
+  // The panel's two clocks (Runs & claims 5045 carries, Task 2): only a row whose dispatch is pending reads the 1 s clock; every
+  // other live row reads the 30 s one, so a 1 s tick draws the pending row alone. The suite reader never answers, so no suite
+  // answer draws a row mid-count.
+  describe('only a row whose dispatch is pending takes the 1 s clock', () => {
+    const pendingRun = (state: RunSummary['state'] = 'planned'): RunSummary =>
+      live(6, { state, dispatchStartedAt: NOW - 10_000 } as Partial<RunSummary>);
+    const sixRuns = (state: RunSummary['state'] = 'planned'): RunSummary[] => [live(1), live(2), live(3), live(4), live(5), pendingRun(state)];
+    const never = () => vi.fn(() => new Promise<never>(() => {}));
+    const step = (ms: number): void => { act(() => { vi.advanceTimersByTime(ms); }); };
+
+    it('with a dispatch pending, a 1 s tick draws the pending row only, and the 30 s tick draws every live row', () => {
+      vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'Date'] });
+      vi.setSystemTime(NOW);
+      try {
+        const facts = vi.mocked(runRowFacts);
+        const drawsOf = (id: number): number => facts.mock.calls.filter((c) => c[0].run.id === id).length;
+        const dispatchNote = (): string => document.querySelector('li[data-run="6"] .prc-dispatch')!.textContent ?? '';
+        render(<RunsPanel {...panel({ open: sixRuns(), readSignals: never() })} />);
+        facts.mockClear();
+        let said = dispatchNote();
+        for (let s = 1; s <= 29; s++) {
+          step(1_000);
+          expect(drawsOf(6), `run 6 drawn at ${s} s`).toBeGreaterThanOrEqual(1);
+          for (const id of [1, 2, 3, 4, 5]) expect(drawsOf(id), `run ${id} drawn by a 1 s tick at ${s} s`).toBe(0);
+          expect(dispatchNote(), `run 6's dispatch note at ${s} s`).not.toBe(said);
+          said = dispatchNote();
+          facts.mockClear();
+        }
+        step(1_000);
+        for (const id of [1, 2, 3, 4, 5]) expect(drawsOf(id), `run ${id} drawn by the 30 s tick`).toBeGreaterThanOrEqual(1);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    // Review Focus 4's pin. No mutant of this wave's guard turns it red: a landed row is drawn again whichever clock it moves to.
+    it('a run whose dispatch lands draws its new state at once and leaves the 1 s clock', () => {
+      vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'Date'] });
+      vi.setSystemTime(NOW);
+      try {
+        const facts = vi.mocked(runRowFacts);
+        const props = panel({ open: sixRuns(), readSignals: never() });
+        const view = render(<RunsPanel {...props} />);
+        expect(document.querySelector('li[data-run="6"] .prc-dispatch')).not.toBeNull();
+        view.rerender(<RunsPanel {...props} open={sixRuns('working')} />);
+        const row = document.querySelector<HTMLElement>('li[data-run="6"]')!;
+        expect(row.querySelector('[data-col="state"]')!.textContent).toContain('working');
+        expect(row.querySelector('.prc-dispatch')).toBeNull();
+        facts.mockClear();
+        for (let s = 1; s <= 5; s++) step(1_000);
+        expect(facts.mock.calls.map((c) => c[0].run.id), 'a row drawn by a 1 s tick after the dispatch landed').toEqual([]);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('with no dispatch pending the panel keeps no 1 s clock', () => {
+      vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'Date'] });
+      vi.setSystemTime(NOW);
+      // The recorder wraps the FAKE setInterval, and is put back before the real timers return, so no later case finds it standing.
+      const fake = globalThis.setInterval;
+      const delays: unknown[] = [];
+      globalThis.setInterval = ((...args: Parameters<typeof setInterval>) => { delays.push(args[1]); return fake(...args); }) as typeof setInterval;
+      try {
+        render(<RunsPanel {...panel({ open: [live(1), live(2), live(3), live(4), live(5), live(6)], readSignals: never() })} />);
+        expect(delays.length, 'the panel keeps its 30 s clock').toBeGreaterThanOrEqual(1);
+        expect(delays, 'a 1 s interval standing with no dispatch pending').not.toContain(1_000);
+      } finally {
+        cleanup();
+        globalThis.setInterval = fake;
+        vi.useRealTimers();
+      }
+    });
+  });
+
   // The comparator's other direction (review 5061 R3-P1, R3-P2): a row is drawn again when its own run or its place moves. Each
   // case holds one props object, so the tickets, the sessions, the epic links and the suite reader keep their identity, and the
   // suite reader never answers, so no suite moves; only the run or its place does.
