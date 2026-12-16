@@ -218,11 +218,20 @@ afterEach(() => {
   navigate('/');
 });
 
-/** Refined's list: `FleetScreen` over the shared cards. */
+/** With an open programme Refined's list leads with programmes and the project cards are in the quiet group, closed by
+ *  default (left-panel-programme-first, wave 250). These cases are about the cards, so the group is opened with its head, as
+ *  the operator does. */
+const openQuietGroup = (): void => {
+  const head = document.querySelector<HTMLElement>('[data-lead="no-programme"] .fleet-lead-head');
+  if (head !== null && head.getAttribute('aria-expanded') === 'false') act(() => { fireEvent.click(head); });
+};
+
+/** Refined's list: `FleetScreen` over the shared cards, the quiet group open. */
 const mountScreen = async (runs: readonly RunSummary[]): Promise<Driven> => {
   const d = driven(FLEET, runs);
   renderFleet(<><FleetScreen store={d.store} /><SheetDoor /></>, d.store);
   await settle();
+  openQuietGroup();
   return d;
 };
 
@@ -246,17 +255,23 @@ describe('the 1 s countdown of a spawning dispatch reaches only its readout (C9,
   const mountSpawning = async (): Promise<void> => {
     vi.useFakeTimers({ now: NOW, toFake: ['Date', 'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] });
     await mountScreen([...RUNS, SPAWNING]);
-    // The mount is real: both counters fired, and the readout is on project-b's card.
+    // The mount is real: both counters fired, and the readout is in its coordinator's programme box (the pending child sits
+    // in the box's tray now, not on project-b's card).
     expect(probe.lines.length).toBeGreaterThan(0);
     expect(probe.heads.length).toBeGreaterThan(0);
-    expect(within(cardOf('project-b')).getByText('0:42')).toBeTruthy();
+    expect(readout('0:42')).toBeTruthy();
+  };
+  const readout = (words: string): HTMLElement => {
+    const el = screen.getByText(words);
+    if (el.closest('.pg-box') === null) throw new Error(`the readout ${words} is not in a programme box`);
+    return el;
   };
 
   it('the 1 s countdown re-renders no SessionLine', async () => {
     await mountSpawning();
     resetProbe();
     act(() => { vi.advanceTimersByTime(3_000); });
-    expect(within(cardOf('project-b')).getByText('0:45')).toBeTruthy();
+    expect(readout('0:45')).toBeTruthy();
     expect(probe.lines).toEqual([]);
   });
 
@@ -264,7 +279,7 @@ describe('the 1 s countdown of a spawning dispatch reaches only its readout (C9,
     await mountSpawning();
     resetProbe();
     act(() => { vi.advanceTimersByTime(3_000); });
-    expect(within(cardOf('project-b')).getByText('0:45')).toBeTruthy();
+    expect(readout('0:45')).toBeTruthy();
     expect(probe.heads).toEqual([]);
   });
 });
@@ -332,6 +347,7 @@ describe('the memoised rollup at a window\'s end (C9, D-6441)', () => {
     const d = driven([...FLEET, x], RUNS);
     renderFleet(<FleetScreen store={d.store} />, d.store);
     await settle();
+    openQuietGroup();
     expect(cardOf('project-x').getAttribute('data-collapsed')).toBeNull();
     // Past the window's end with its timer unfired, a chrome change re-renders the list over the same fleet: the clock's
     // next boundary moves past this one, which clears that timer, so the rollup must be rebuilt on this render.
