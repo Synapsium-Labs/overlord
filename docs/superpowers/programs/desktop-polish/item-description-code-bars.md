@@ -66,7 +66,10 @@ The shared code block, which the transcript and the Docs reader also draw, stays
 - The twin's `hidden` is the boolean attribute, never `until-found`.
 
 Markdown is not a ring change: choosing a component table by a prop is drawing, so `markdown.tsx` stays a component module
-(L4), and no import edge was added.
+(L4). Its new imports (`unified`, `remark-parse`, `remark-rehype`, and `rawToText` from `markdownParse.ts`) all point
+inward or to libraries react-markdown already uses. The main thread builds the why's tree with react-markdown's own chain
+rather than calling `parseMarkdown`, because react-markdown runs the link step before the raw step and `parseMarkdown`'s
+measuring step can refuse a text the main thread draws today; the raw step itself stays `rawToText`'s.
 
 ## 4. The region holds the why twice, and why that is safe
 
