@@ -401,3 +401,10 @@ git commit -m "docs(programme): task note for the Runs & claims review 5045 carr
 The whole pwa suite and typecheck once (`ccrc test -- ./node_modules/.bin/vitest run --maxWorkers=2`,
 `ccrc test -- ./node_modules/.bin/tsc --noEmit -p .`) and the browser file whole; one push with code, tests, plan and note; one
 draft PR from `ws/polish-runs-claims-5045-259` that names the ticket key in words; wave-done after the PR's fast run.
+
+## Deviations found
+
+- **D-9854 (2026-12-16)** — `ts-mutants-by-hand` (wave 259): the coordinator's mutation runner builds mutants of Python modules
+  only, so every TypeScript mutant of this plan (M1a to M1e, M2a and M2b, M3a to M3e, M4, M5) was applied by hand with the edit
+  tool, then run, recorded and reverted. Each mutant's id and its result (killed, with the runner's red; M3d killed as a runaway
+  loop stopped after 90 s) are listed in the task note, `docs/superpowers/programs/desktop-polish/runs-claims-5045-carries.md`.

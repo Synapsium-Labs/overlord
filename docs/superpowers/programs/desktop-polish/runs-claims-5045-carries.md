@@ -11,7 +11,7 @@ changed: what Show more draws, when a page is read and what a press counts are a
 neither is any file wave 251 holds (the run words, the runs table, the work tree and work map, `programmeWork.css`); the pending
 rule is imported from the run words module, unedited. Every case uses neutral fixtures.
 
-Mutants were applied by hand with the edit tool, run, and reverted (see D-TBD-ts-mutants-by-hand below). Each red below is the
+Mutants were applied by hand with the edit tool, run, and reverted (see D-9854 below). Each red below is the
 assertion that failed, as the runner printed it.
 
 ## Item 3 (defect): a claim past its lease is broken from the console
@@ -163,6 +163,6 @@ assertion that failed, as the runner printed it.
 
 ## Departures
 
-- **D-TBD-ts-mutants-by-hand.** The coordinator's mutation runner builds mutants of Python modules only and cannot build a
+- **D-9854** (`ts-mutants-by-hand`, defined in the plan's Deviations found). The coordinator's mutation runner builds mutants of Python modules only and cannot build a
   TypeScript one, so every mutant above was applied by hand with the edit tool, run, recorded and reverted. The outcome recorded is
   the same red or green.
