@@ -485,7 +485,7 @@ describe('the desk top bar (desk-nav Task A)', () => {
   it("the bar's DOM order is its focus order", () => {
     stubAt(1280);
     mount('/fleet');
-    const order = barControls().map((el) => el.getAttribute('data-command') ?? (el.matches('.bell') ? '(bell)' : el.getAttribute('aria-label')));
+    const order = barControls().map((el) => el.getAttribute('data-command') ?? (el.matches('.waiting-bell') ? '(bell)' : el.getAttribute('aria-label')));
     expect(order.slice(0, 7)).toEqual([
       'go-home', 'go-projects', 'Machinery', 'open-palette', '(bell)', 'go-settings', 'new-session',
     ]);

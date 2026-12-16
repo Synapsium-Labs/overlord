@@ -179,7 +179,8 @@ for (const skin of [REFINED, INSTRUMENT] as const) {
     });
 
     it('every old route still opens its page: /runs, /runs/<id>, /mail, /waiting, /flows, /archive, /accounts', () => {
-      for (const [path, id] of [['/runs', 'runs'], ['/runs/7', 'run'], ['/mail', 'inbox'], ['/waiting', 'waiting'], ['/flows', 'flows'], ['/archive', 'archive'], ['/accounts', 'accounts']] as const) {
+      // `/waiting` is the list's old path since programme console C2: its row (`waiting-legacy`) replaces itself with the list's.
+      for (const [path, id] of [['/runs', 'runs'], ['/runs/7', 'run'], ['/mail', 'inbox'], ['/waiting', 'waiting-legacy'], ['/flows', 'flows'], ['/archive', 'archive'], ['/accounts', 'accounts']] as const) {
         expect(ROUTES.find((r) => r.id === id)!.pattern.test(path), path).toBe(true);
       }
     });
