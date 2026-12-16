@@ -251,6 +251,29 @@ describe('POST /api/testbox/builds/capture (D-8289)', () => {
       expect((await capture(app, { build: '2.1.398' })).statusCode).toBe(409);
     });
 
+    it('a store that throws on the reset write is unavailable, never a 500, and the detail says the trust capture had landed', async () => {
+      const { app, coord, notifyLog } = await setup();
+      failTrust(coord, '2.1.321');
+      fault(coord, '2.1.321', BUILD_CAPTURE_FAIL_CEILING);
+      coord.resetOwnListsFaults = () => { throw new Error('disk full'); };
+      const r = await capture(app, { build: '2.1.321' });
+      expect(r.statusCode).toBe(503);
+      expect(r.json()).toMatchObject({ error: 'unavailable', detail: 'the build record could not be written (disk full); the capture was queued again, the own-lists capture was not' });
+      expect(ownRowOf(coord, '2.1.321')?.faults).toBe(BUILD_CAPTURE_FAIL_CEILING);
+      expect(noticeBodies(notifyLog)).toEqual([]);
+    });
+
+    it('a store that throws on the requeue write is unavailable with nothing moved', async () => {
+      const { app, coord } = await setup();
+      failTrust(coord, '2.1.321');
+      fault(coord, '2.1.321', BUILD_CAPTURE_FAIL_CEILING);
+      coord.requeueClaudeBuild = () => { throw new Error('locked'); };
+      const r = await capture(app, { build: '2.1.321' });
+      expect(r.statusCode).toBe(503);
+      expect(r.json()).toMatchObject({ error: 'unavailable', detail: 'the build record could not be written (locked)' });
+      expect(ownRowOf(coord, '2.1.321')?.faults).toBe(BUILD_CAPTURE_FAIL_CEILING);
+    });
+
     it('a record that cannot be read refuses before anything moves', async () => {
       const { app, coord } = await setup();
       failTrust(coord, '2.1.321');

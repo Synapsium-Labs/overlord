@@ -5,7 +5,7 @@ import { BUILD_CAPTURE_FAIL_CEILING, BUILD_CAPTURE_RETRY_MS } from '../../shared
 import { trustedBuildsNewestFirst } from '../../shared/deliveryLane.js';
 import { FLEET_ROLES } from '../../shared/fleetRoles.js';
 import {
-  isCurrentOwnLists, nextOwnListsJob, ownListsGivenUp, ownListsToStore, ownListsTryIsFault, ownListsViewsOf, OWN_LISTS_LANE_ROLE,
+  captureAgainPlan, isCurrentOwnLists, nextOwnListsJob, ownListsGivenUp, ownListsToStore, ownListsTryIsFault, ownListsViewsOf, OWN_LISTS_LANE_ROLE,
   type OwnListsCurrent, type OwnListsRow,
 } from '../../shared/ownListsLane.js';
 import { OWN_LISTS_ROLES, type OwnListsCaptureResult } from '../../shared/ownListsResult.js';
@@ -250,5 +250,51 @@ describe('ownListsViewsOf', () => {
         expect(ownListsViewsOf([r], D1, V1)[0]!.givenUp, String(f)).toBe(ownListsGivenUp(r, V1));
       }
     });
+    it('ownListsGivenUp itself answers false with no current version, whatever the row holds (the one place the rule is written)', () => {
+      expect(ownListsGivenUp(faulty('2.1.320', BUILD_CAPTURE_FAIL_CEILING), undefined)).toBe(false);
+      expect(ownListsGivenUp(faulty('2.1.320', BUILD_CAPTURE_FAIL_CEILING, null), undefined)).toBe(false);
+    });
+  });
+});
+
+// The operator's Capture again, decided (own lists W3 step 1; fix round 1): which of the two captures moves, and the words.
+describe('captureAgainPlan', () => {
+  const given = attemptOnly('2.1.320', { faults: BUILD_CAPTURE_FAIL_CEILING, faultVersion: V1 });
+  const notGiven = attemptOnly('2.1.320', { faults: BUILD_CAPTURE_FAIL_CEILING - 1, faultVersion: V1 });
+  const failed = { capture: 'fail' } as const;
+  const passed = { capture: 'pass' } as const;
+  const TRUST = 'build 2.1.320 is queued for its capture again: the test box gets it on the next pass while a session runs this build';
+
+  it('a failed trust row alone is requeued, with the trust words', () => {
+    expect(captureAgainPlan('2.1.320', failed, undefined, V1)).toEqual({ kind: 'act', requeueTrust: true, resetOwnLists: false, words: TRUST });
+    expect(captureAgainPlan('2.1.320', failed, notGiven, V1)).toEqual({ kind: 'act', requeueTrust: true, resetOwnLists: false, words: TRUST });
+  });
+  it('a given-up own-lists row alone is reset, with the own-lists words, whether the trust row passed, is queued or is absent', () => {
+    for (const trust of [passed, { capture: 'queued' } as const, undefined]) {
+      const plan = captureAgainPlan('2.1.320', trust, given, V1);
+      expect(plan).toMatchObject({ kind: 'act', requeueTrust: false, resetOwnLists: true });
+      expect((plan as { words: string }).words).toBe('build 2.1.320 is queued for its own-lists capture again: the test box gets it on the next pass while a session runs this build or it is the newest trusted build');
+    }
+  });
+  it('both: both move, and the words say both', () => {
+    const plan = captureAgainPlan('2.1.320', failed, given, V1);
+    expect(plan).toEqual({ kind: 'act', requeueTrust: true, resetOwnLists: true, words: `${TRUST}; its own-lists capture is queued again with it` });
+  });
+  it('neither, with a row of either kind: a conflict that says both reasons', () => {
+    const conflict = { kind: 'refuse', error: 'conflict', detail: 'build 2.1.320 has not failed its capture and its own-lists capture is not given up' };
+    expect(captureAgainPlan('2.1.320', passed, notGiven, V1)).toEqual(conflict);
+    expect(captureAgainPlan('2.1.320', passed, undefined, V1)).toEqual(conflict);
+    expect(captureAgainPlan('2.1.320', undefined, notGiven, V1)).toEqual(conflict);
+  });
+  it('no trust row and no own-lists row: not found', () => {
+    expect(captureAgainPlan('2.1.320', undefined, undefined, V1)).toEqual({ kind: 'refuse', error: 'not-found', detail: 'no build 2.1.320 is recorded' });
+  });
+  it('a server that binds no recipe version gives up nothing: a given-up-looking row is a conflict, a failed trust row still moves', () => {
+    expect(captureAgainPlan('2.1.320', passed, given, undefined)).toMatchObject({ kind: 'refuse', error: 'conflict' });
+    expect(captureAgainPlan('2.1.320', failed, given, undefined)).toMatchObject({ kind: 'act', requeueTrust: true, resetOwnLists: false });
+  });
+  it('faults counted under another recipe version are not a give-up', () => {
+    const other = attemptOnly('2.1.320', { faults: BUILD_CAPTURE_FAIL_CEILING, faultVersion: V2 });
+    expect(captureAgainPlan('2.1.320', passed, other, V1)).toMatchObject({ kind: 'refuse', error: 'conflict' });
   });
 });

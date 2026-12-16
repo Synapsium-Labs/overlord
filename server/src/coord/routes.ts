@@ -182,7 +182,7 @@ import {
   type ApprovalView,
 } from '../../../shared/api.js';
 import { deliveryStandingAnswerOf, deliveryViewsOf } from '../../../shared/deliveryLane.js';
-import { OWN_LISTS_LANE_ROLE, ownListsGivenUp, ownListsViewsOf, type OwnListsRow } from '../../../shared/ownListsLane.js';
+import { OWN_LISTS_LANE_ROLE, captureAgainPlan, ownListsViewsOf, type CaptureAgainPlan } from '../../../shared/ownListsLane.js';
 import type { DeliveryStandingAnswer } from '../../../shared/deliveryResult.js';
 import { framesStandingReadOf, type FramesStandingAnswer } from '../../../shared/framesStanding.js';
 import { CLAUDE_ROLL_TARGETS, CLAUDE_ROLL_TARGETS_DEFAULT, isClaudeVersion, type ClaudeRollTargets } from '../../../shared/claudeVersion.js';
@@ -2646,8 +2646,8 @@ export function registerCoordRoutes(
 
   /** D-8289: Settings › Automation › Test box's build list (`GET`, the record as `CoordStore.claudeBuilds` reads it) and the
    *  operator's **Capture again** (`POST`, `{build}` and nothing else: a FAILED build goes back to the queue, which sends it on
-   *  its next pass while a session runs that build). The GET also carries `deliveries`, the paste delivery recipe's standing per build (Desktop polish wave 178;
-   *  `shared/deliveryLane.ts#deliveryViewsOf`, additive, no console surface reads it yet), and `ownLists`, the stored own-lists word of the Overlord's row for the server's current profile digest per build (Overlord own lists W2; `shared/ownListsLane.ts#ownListsViewsOf`, additive, words and stamps only, no names, no console surface reads it yet). Both session-gated, no box token: no machine lane reads or moves the trusted set. A record that cannot be
+   *  its next pass while a session runs that build, and a build whose own-lists capture is given up is reset, `captureAgainPlan`). The GET also carries `deliveries`, the paste delivery recipe's standing per build (Desktop polish wave 178;
+   *  `shared/deliveryLane.ts#deliveryViewsOf`, additive, no console surface reads it yet), and `ownLists`, the stored own-lists word of the Overlord's row for the server's current profile digest per build (Overlord own lists W2; `shared/ownListsLane.ts#ownListsViewsOf`, additive, words, stamps and the retry bound's `faults` and `givenUp` under the server's recipe version, no names; the builds card reads `givenUp` and `faults`, and Capture again resets a given-up row). Both session-gated, no box token: no machine lane reads or moves the trusted set. A record that cannot be
    *  read is `unavailable`, never an empty list. Capture again's answer also carries `detail` on every accepted
    *  requeue: words saying when the build is sent (on the next pass while a session runs it). */
   const buildsAnswer = (reply: FastifyReply, coord: NonNullable<typeof deps.coord>, detail?: string): FastifyReply => {
@@ -2668,29 +2668,30 @@ export function registerCoordRoutes(
     if (typeof body !== 'object' || body === null || Object.keys(body).join() !== 'build' || !isClaudeVersion(body.build)) {
       return refuseRoute(reply, 'bad-request', { detail: 'the body is {build}, a Claude Code build such as 2.1.302' });
     }
-    // The Overlord's own-lists row of the current digest is read BEFORE anything moves, so a record that cannot be read refuses
-    // with nothing changed. A row is the operator's to reset only when the retry bound has given it up (`ownListsGivenUp`, the
-    // lane's one rule, under this server's recipe version); a server that binds no version gives up nothing.
+    // READ, DECIDE, ACT. Both rows are read BEFORE anything moves, so a record that cannot be read refuses with nothing changed;
+    // `captureAgainPlan` (L1) says which of the two captures moves and the words; the writes follow in the same synchronous turn.
+    // A store that throws on either is `unavailable`, as the read of the same record answers (`buildsAnswer`). The two writes
+    // are separate statements, not one transaction: when the second throws the first has landed, and the detail says so.
     const digest = launchDigestOf(OWN_LISTS_LANE_ROLE);
-    let ownRow: OwnListsRow | undefined;
+    const build = body.build;
+    let plan: CaptureAgainPlan;
     try {
-      ownRow = deps.coord.claudeBuildOwnListRows().find((o) => o.build === body.build && o.digest === digest && o.role === OWN_LISTS_LANE_ROLE);
+      const ownRow = deps.coord.claudeBuildOwnListRows().find((o) => o.build === build && o.digest === digest && o.role === OWN_LISTS_LANE_ROLE);
+      plan = captureAgainPlan(build, deps.coord.claudeBuilds().find((b) => b.build === build), ownRow, deps.ownListsRecipeVersion);
     } catch (err) {
       return refuseRoute(reply, 'unavailable', { detail: `the build record could not be read (${err instanceof Error ? err.message : String(err)})` });
     }
-    const ownGivenUp = deps.ownListsRecipeVersion !== undefined && ownListsGivenUp(ownRow, deps.ownListsRecipeVersion);
-    const r = deps.coord.requeueClaudeBuild(body.build);
-    const ownReset = ownGivenUp && deps.coord.resetOwnListsFaults(body.build, digest);
-    if (r === 'unknown-build' && ownRow === undefined) return refuseRoute(reply, 'not-found', { detail: `no build ${body.build} is recorded` });
-    if (r !== 'queued' && !ownReset) {
-      return refuseRoute(reply, 'conflict', { detail: `build ${body.build} has not failed its capture and its own-lists capture is not given up` });
+    if (plan.kind === 'refuse') return refuseRoute(reply, plan.error, { detail: plan.detail });
+    let requeued = false;
+    try {
+      if (plan.requeueTrust) { deps.coord.requeueClaudeBuild(build); requeued = true; }
+      if (plan.resetOwnLists) deps.coord.resetOwnListsFaults(build, digest);
+    } catch (err) {
+      return refuseRoute(reply, 'unavailable', {
+        detail: `the build record could not be written (${err instanceof Error ? err.message : String(err)})${requeued ? '; the capture was queued again, the own-lists capture was not' : ''}`,
+      });
     }
-    // The queue sends only a build a session runs (`nextCaptureJob`, slug capture-queue-sends-run-builds-only), so the answer
-    // says when it goes, never that it goes on the next pass whatever runs. The own-lists capture goes on the next pass too,
-    // for a build a session runs or the newest trusted one (`nextOwnListsJob`).
-    const trustWords = `build ${body.build} is queued for its capture again: the test box gets it on the next pass while a session runs this build`;
-    const ownWords = `build ${body.build} is queued for its own-lists capture again: the test box gets it on the next pass while a session runs this build or it is the newest trusted build`;
-    const queuedWords = r === 'queued' ? (ownReset ? `${trustWords}; its own-lists capture is queued again with it` : trustWords) : ownWords;
+    const queuedWords = plan.words;
     if (deps.notifyLog) {
       const actor = deps.cfg.authEnabled ? deviceActor(sessionAuth(req).device) : 'flag-off';
       notice({ kind: 'coord', sessionId: '', title: 'Claude Code build sent to capture again', runId: null,

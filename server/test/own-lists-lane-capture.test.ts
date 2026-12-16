@@ -335,6 +335,20 @@ describe('the retry bound of a box fault (review 6098 F1)', () => {
     expect(ownJobs(t), 'at the hour: asked again').toHaveLength(2);
     expect(rowOf(s)).toMatchObject({ attempts: 2, faults: 0, faultVersion: null });
   });
+  it('the box\'s detail on the unread line is one line and bounded: control characters become one space, a long text is cut', async () => {
+    const t = fake((job) => (job.recipe === 'own-lists'
+      ? { kind: 'unread', detail: `first\nsecond\r\n\t third‮end ${'x'.repeat(500)}` }
+      : { kind: 'unavailable', why: 'unanswered' }));
+    const s = await setup(t);
+    await s.pass();
+    const [line] = warned().filter((l) => l.includes('own-lists capture'));
+    expect(line).toBeDefined();
+    expect(line).not.toMatch(/[\u0000-\u001f\u007f‮]/);
+    expect(line).toContain('first second third end ');
+    const detail = line!.split('(another release\'s shape): ')[1]!.split('; no row is stored')[0]!;
+    expect([...detail].length).toBe(201); // 200 characters and the ellipsis
+    expect(detail.endsWith('…')).toBe(true);
+  });
   it('three unread tries in a row never give the build up: a fourth job is still named after the spacing', async () => {
     const t = fake((job) => (job.recipe === 'own-lists' ? { kind: 'unread' } : { kind: 'unavailable', why: 'unanswered' }));
     const s = await setup(t);

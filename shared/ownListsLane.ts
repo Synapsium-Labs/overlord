@@ -57,15 +57,18 @@ export function isCurrentOwnLists(r: Pick<OwnListsRow, 'version' | 'word' | 'ski
   return r.version === version && r.word === 'listed' && r.skills !== null && r.agents !== null && r.at !== null;
 }
 
-/** The faults a row counts under `version`: its `faults` while its `faultVersion` is `version`, else none. */
-function countedFaults(row: OwnListsRow | undefined, version: string): number {
+/** The faults a row counts under `version`: its `faults` while its `faultVersion` is `version`, else none. With no current
+ *  version (a server that binds none) no fault counts, since a stored `faultVersion` is a string or null and never equals
+ *  `undefined`: the one place that rule is written. */
+function countedFaults(row: OwnListsRow | undefined, version: string | undefined): number {
   return row !== undefined && row.faultVersion === version ? row.faults : 0;
 }
 
 /** THE ONE GIVE-UP RULE (the trust lane's `captureStandingOf` reading of `BUILD_CAPTURE_FAIL_CEILING`): the row's counted faults
- *  under `version` have reached the ceiling. {@link nextOwnListsJob} skips such a build, and the lane tells once when a try
- *  moves a row from false to true; neither re-derives it. */
-export function ownListsGivenUp(row: OwnListsRow | undefined, version: string): boolean {
+ *  under `version` have reached the ceiling; with no current version nothing is given up. {@link nextOwnListsJob} skips such a
+ *  build, the lane tells once when a try moves a row from false to true, the builds read says it, and the Capture again door
+ *  resets it; none re-derives it. */
+export function ownListsGivenUp(row: OwnListsRow | undefined, version: string | undefined): boolean {
   return countedFaults(row, version) >= BUILD_CAPTURE_FAIL_CEILING;
 }
 
@@ -177,6 +180,34 @@ export function ownListsViewsOf(rows: readonly OwnListsRow[], digest: string, ve
     .sort((a, b) => compareClaudeVersions(b.build, a.build))
     .map((r) => ({
       build: r.build, word: r.word, version: r.version, at: r.at, attempts: r.attempts, lastAttemptAt: r.lastAttemptAt, notSent: r.notSent,
-      faults: version === undefined ? 0 : countedFaults(r, version), givenUp: version !== undefined && ownListsGivenUp(r, version),
+      faults: countedFaults(r, version), givenUp: ownListsGivenUp(r, version),
     }));
+}
+
+/** What the operator's Capture again does for one build: refuse (`not-found` when the build has no trust row and no own-lists
+ *  row, `conflict` when neither capture can be asked again) or act on `requeueTrust` (a failed trust row goes back to the queue)
+ *  and `resetOwnLists` (a given-up own-lists row is reset), with the one sentence that says which. The caller reads the two rows
+ *  and acts in the same synchronous turn, so the plan is what the writes find. */
+export type CaptureAgainPlan =
+  | { readonly kind: 'refuse'; readonly error: 'not-found' | 'conflict'; readonly detail: string }
+  | { readonly kind: 'act'; readonly requeueTrust: boolean; readonly resetOwnLists: boolean; readonly words: string };
+
+/** THE CAPTURE AGAIN DECISION (decided here, acted on by `server/src/coord/routes.ts`): `trust` is the build's trust row (absent
+ *  when none is recorded), `ownRow` its own-lists row for the Overlord's current digest, `version` the current recipe version.
+ *  Only a `fail` trust row is requeued and only a row {@link ownListsGivenUp} names is reset; no other row moves. */
+export function captureAgainPlan(
+  build: string, trust: Pick<ClaudeBuildRecord, 'capture'> | undefined, ownRow: OwnListsRow | undefined, version: string | undefined,
+): CaptureAgainPlan {
+  const requeueTrust = trust?.capture === 'fail';
+  const resetOwnLists = ownListsGivenUp(ownRow, version);
+  if (!requeueTrust && !resetOwnLists) {
+    return trust === undefined && ownRow === undefined
+      ? { kind: 'refuse', error: 'not-found', detail: `no build ${build} is recorded` }
+      : { kind: 'refuse', error: 'conflict', detail: `build ${build} has not failed its capture and its own-lists capture is not given up` };
+  }
+  // The queue sends only a build a session runs (slug capture-queue-sends-run-builds-only), so the words say when it goes, never
+  // that it goes on the next pass whatever runs; the own-lists capture also goes for the newest trusted build (`nextOwnListsJob`).
+  const trustWords = `build ${build} is queued for its capture again: the test box gets it on the next pass while a session runs this build`;
+  const ownWords = `build ${build} is queued for its own-lists capture again: the test box gets it on the next pass while a session runs this build or it is the newest trusted build`;
+  return { kind: 'act', requeueTrust, resetOwnLists, words: !resetOwnLists ? trustWords : !requeueTrust ? ownWords : `${trustWords}; its own-lists capture is queued again with it` };
 }

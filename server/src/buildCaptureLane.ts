@@ -91,6 +91,7 @@ import {
   nextOwnListsJob, OWN_LISTS_LANE_ROLE, ownListsGivenUp, ownListsToStore, ownListsTryIsFault, type OwnListsCurrent, type OwnListsRow,
 } from '../../shared/ownListsLane.js';
 import { readOwnListsCaptureResult } from '../../shared/ownListsResult.js';
+import { childReclaimDetailText } from './childReclaimSweep.js';
 import { launchDigestOf } from './continuity/launchProfile.js';
 import type { SecretMasker } from './accounts/mask.js';
 import { CAPTURE_LOGIN_ITEM_PROGRAMME, captureLoginItemMoves, openCaptureLoginItems } from './coord/captureLoginItem.js';
@@ -100,6 +101,15 @@ import {
 } from './coord/untrustedBuildItem.js';
 import { notify, type NoticeDeps } from './notice.js';
 import type { PayloadMasker } from './push.js';
+
+/** A text the box supplied, on a log line: ONE line (the server's one flattener of foreign text, `childReclaimDetailText`: each run
+ *  of control, bidi and line-separator characters becomes one space; a run of whitespace is then one space too) and at most
+ *  `BOX_DETAIL_LOG_CHARS` characters. */
+const BOX_DETAIL_LOG_CHARS = 200;
+function boxDetailForLog(detail: string): string {
+  const chars = [...childReclaimDetailText(detail).replace(/\s+/g, ' ')];
+  return chars.length > BOX_DETAIL_LOG_CHARS ? `${chars.slice(0, BOX_DETAIL_LOG_CHARS).join('')}…` : chars.join('');
+}
 
 /** The lane's clock: once a minute. A new build is sent on the first pass after a session runs it. */
 export const BUILD_CAPTURE_SWEEP_MS = 60_000;
@@ -268,7 +278,7 @@ export class BuildCaptureLane {
     if (answer.kind === 'unread') {
       // The box answered, in a shape this side's reader refuses (the two run different releases): a sent try, stamped with no
       // fault (`ownListsTryIsFault`), so it is never given up on; nothing is stored, and it is asked again at the hour.
-      console.warn(`ccrc-server: own-lists capture: ${build}: the test box answered a result this side's reader refuses (another release's shape)${answer.detail === undefined ? '' : `: ${answer.detail}`}; no row is stored and no fault is counted, asked again at the hour`);
+      console.warn(`ccrc-server: own-lists capture: ${build}: the test box answered a result this side's reader refuses (another release's shape)${answer.detail === undefined ? '' : `: ${boxDetailForLog(answer.detail)}`}; no row is stored and no fault is counted, asked again at the hour`);
       return true;
     }
     const result = readOwnListsCaptureResult(answer.result, build, role);
