@@ -36,9 +36,10 @@ import { fleetBoxes, programmePanel, type BoxClock, type PanelProgramme } from '
 import { fleetRowKey, type FleetRow } from './nestFleet';
 import { statusGroupLabel } from './statusGroups';
 import {
-  FIRST_DRAW, NO_HAND, landedAdds, noSessionsTitle, prunePrefs, rollupFleet, splitNoSessions, toggleChildren, toggleProject,
-  type LastDraw,
+  FIRST_DRAW, HELD_OPEN_QUESTION_WORD, HELD_OPEN_SESSION_WORD, NO_HAND, landedAdds, noSessionsTitle, prunePrefs, rollupFleet,
+  splitNoSessions, toggleChildren, toggleProject, type LastDraw,
 } from './rollup';
+import { NO_PROGRAMME_WORD } from '../ledgers/ledgerWords';
 import type { FleetSession, RunSummary } from '../../../shared/api';
 import { useFleetProgrammeCards } from './FleetProgrammes';
 import { useProjectedHome } from './useProjectedHome';
@@ -406,7 +407,7 @@ export function FleetCards({ selectedId, onOpen, lead = 'programmes' }: {
         /* Held open while it draws anything: an operator-facing row is never rolled up (the rollup's rule 5, D-6088), and
            its head says why in the words Instrument's Status view uses. */
         <section className="fleet-lead" data-lead="attention">
-          {head(statusGroupLabel('attention'), needsCount, true, noop, 'held open: a question here is waiting on you')}
+          {head(statusGroupLabel('attention'), needsCount, true, noop, HELD_OPEN_QUESTION_WORD)}
           <div className="fleet-lead-body">
             {panel.needs.map(programme)}
             {panel.needsLone.map(lone)}
@@ -420,8 +421,7 @@ export function FleetCards({ selectedId, onOpen, lead = 'programmes' }: {
         </section>
       )}
       <section className="fleet-lead" data-lead="no-programme">
-        {head('Not in a programme', panel.restCount, restOpen, onToggleRest,
-          panel.restHeld ? 'held open: the session you have open is here' : null)}
+        {head(NO_PROGRAMME_WORD, panel.restCount, restOpen, onToggleRest, panel.restHeld ? HELD_OPEN_SESSION_WORD : null)}
         {restOpen && (
           <div className="fleet-lead-body">
             {split.listed.map(card)}

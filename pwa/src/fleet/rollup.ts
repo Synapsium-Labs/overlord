@@ -267,6 +267,12 @@ export function landedAdds(groups: readonly FleetTreeGroup[], awaitingRow: Reado
   return groups.filter((g) => awaitingRow.has(g.project) && (g.sessions.length > 0 || g.released.length > 0)).map((g) => g.project);
 }
 
+/** The words a held-open group head says to a screen reader (left-panel-programme-first, review A3): Needs you, held open
+ *  by a question, in Refined's list and Instrument's Status view; and the quiet group, held open by the session the operator
+ *  has open. The project card's own head (`ProjectCardHead`) predates them and keeps its own copy. */
+export const HELD_OPEN_QUESTION_WORD = 'held open: a question here is waiting on you';
+export const HELD_OPEN_SESSION_WORD = 'held open: the session you have open is here';
+
 /** The section's title: what it holds and how many, never a false number (review 4384 T1). `quiet` counts its cards that
  *  hold nothing live; `held`, the cards a hold keeps there although something live is on them. `other`: the section sits
  *  inside the quiet group of a list led by programmes, where the sessions of the programmes are drawn above it, so a quiet

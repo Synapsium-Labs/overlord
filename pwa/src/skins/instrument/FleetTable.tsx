@@ -91,6 +91,7 @@ import { markAllSeenLabel, useMarkSeen } from '../../fleet/markSeen';
 import { NewProjectDoor } from '../../fleet/NewProjectDoor';
 import { PoolLag, poolLagText } from '../../fleet/poolLag';
 import { openRunAt, openSession } from '../../fleet/openers';
+import { HELD_OPEN_QUESTION_WORD } from '../../fleet/rollup';
 import {
   statusGroupLabel, statusKept, statusView, statusViewTotal, type BoxClock, type StatusBox, type StatusGroupId, type StatusProgramme,
   type StatusViewGroup,
@@ -381,7 +382,7 @@ function StatusTable({ selectedId, phoneTab, onTab }: {
                 <CountBadge aria-label={`${g.unseen} new`}>{g.unseen} new</CountBadge>
               </>
             )}
-            {hold && <span className="sr-only">held open: a question here is waiting on you</span>}
+            {hold && <span className="sr-only">{HELD_OPEN_QUESTION_WORD}</span>}
           </BareRow>
           {g.unseen > 0 && (
             // The group is IN the name, as the chips' is: three badged groups are not three buttons named alike.
