@@ -112,17 +112,19 @@ describe('a Debug card is placed on Debug, in every word a person reads', () => 
       'Settings › Security › Permission prompts',
     ];
     // A code line is a hit in a shipped code file; the `#` line is a comment there, so it is read as a deploy example is.
-    for (const l of hits.filter((h) => !h.startsWith('#'))) expect(readHits('server/src/x.ts', l), l).toEqual(['server/src/x.ts:1']);
+    // The made-up code file is named once, so no `file.ts:N` literal reads as a line citation (citations.test.ts).
+    const CODE = 'server/src/x.ts';
+    for (const l of hits.filter((h) => !h.startsWith('#'))) expect(readHits(CODE, l), l).toEqual([`${CODE}:1`]);
     for (const l of hits) expect(readHits('deploy/x.example', l), `${l} read as a deploy example`).toEqual(['deploy/x.example:1']);
     for (const l of hits) expect(readHits(MANUAL_PATH, l), `${l} read as the manual`).toEqual([`${MANUAL_PATH}:1`]);
     const passes = hits.map((l) => l.replace(/Automation|Updates|Security/, 'Debug'));
     for (const l of passes) {
-      for (const file of ['server/src/x.ts', 'deploy/x.example', MANUAL_PATH]) expect(readHits(file, l), `${l} in ${file}`).toEqual([]);
+      for (const file of [CODE, 'deploy/x.example', MANUAL_PATH]) expect(readHits(file, l), `${l} in ${file}`).toEqual([]);
     }
     // A comment line in a shipped code file is not read, though the same words read whole are a hit.
     const comment = '// D-8274: Settings › Automation › Shadow lanes, the one card';
-    expect(readHits('server/src/x.ts', comment), 'a // comment in a code file').toEqual([]);
-    expect(readHits('server/src/x.ts', hits[3]!), 'a # comment in a code file').toEqual([]);
+    expect(readHits(CODE, comment), 'a // comment in a code file').toEqual([]);
+    expect(readHits(CODE, hits[3]!), 'a # comment in a code file').toEqual([]);
     expect(readHits('deploy/x.example', comment), 'the comment is a hit when comments are read').toEqual(['deploy/x.example:1']);
     expect(readHits('deploy/testbox/x.example', hits[3]!), 'a # line in a deploy example in a subfolder is read whole')
       .toEqual(['deploy/testbox/x.example:1']);
