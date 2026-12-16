@@ -97,7 +97,7 @@ describe('submitEnter', () => {
   // ever reaches chrome below the box (which shares the box's own two-space
   // indent and would otherwise look just like a continuation row).
   it('still refuses nothing-to-submit when the blank row is closed by the box\'s own rule, chrome and all', async () => {
-    const { keys, d } = deps(['❯ \n──────────\n  👤 team·max │ chrome status bar\n']);
+    const { keys, d } = deps(['──────────\n❯ \n──────────\n  👤 team·max │ chrome status bar\n']);
     expect(await submitEnter(d as never, 'cc-x', 'anything')).toEqual({ ok: false, error: 'nothing-to-submit' });
     expect(keys).toEqual([]);
   });

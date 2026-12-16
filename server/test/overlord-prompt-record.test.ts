@@ -499,7 +499,7 @@ const MAIL_REPLAY_MS = 600_000;
 const emptyBox = '❯ \n';
 const echoedBox = (text: string): string => `❯ ${text}\n`;
 /** A box with its closing rule, the shape `resumeIfOwn: 'whole'` reads whole (`boxRows` needs the rule under the box). */
-const framedBox = (text: string): string => `❯ ${text}\n${'─'.repeat(40)}\n`;
+const framedBox = (text: string): string => `${'─'.repeat(40)}\n❯ ${text}\n${'─'.repeat(40)}\n`;
 const LINE = renderOperatorMessageNudge(7);
 /** An operator nudge's delivery reads the box once BEFORE `sendPrompt` (slug `whole-mode-never-types`), so each script below starts
  *  with that read. */
@@ -626,7 +626,7 @@ describe('sweepMail: the operator-message branch (open question 3)', () => {
 
   it('a box that wrapped THIS delivery\'s own line over two rows is still resumed with one Enter and nothing typed (review 2550 F4)', async () => {
     const own = store();
-    const wrapped = `❯ ${LINE.slice(0, 40)}\n  ${LINE.slice(40)}\n${'─'.repeat(40)}\n`;
+    const wrapped = `${'─'.repeat(40)}\n❯ ${LINE.slice(0, 40)}\n  ${LINE.slice(40)}\n${'─'.repeat(40)}\n`;
     const a = await primed([wrapped], own, {}, true);
     const { id } = queue(a.coord, 'operator', operatorMessageSubject(7));
     await a.w.sweepMail();
