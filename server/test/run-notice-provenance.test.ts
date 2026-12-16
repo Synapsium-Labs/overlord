@@ -14,7 +14,7 @@ import { SHAPE_ONLY_MASKER } from '../src/accounts/mask.js';
 import { openCoordDb } from '../src/coord/db.js';
 import { queueLandingNotice, queueStallNotice } from '../src/coord/rundefsTx.js';
 import { stallDetail, type TurnMarkRead } from '../src/coord/stall.js';
-import { CoordStore } from '../src/coord/store.js';
+import { CoordStore, type ObservedRunExpect } from '../src/coord/store.js';
 import { turnReportAct } from '../src/coord/turnReportTx.js';
 import { mkTmp, removeTmpFixtures } from './tmpHelpers.js';
 
@@ -195,5 +195,122 @@ describe('run notice provenance: what the three run-notice writers write today (
     expect([mailCount(s), deliveryCount(s)]).toEqual([mails2, deliveries2]);
     expect([mails2, deliveries2]).toEqual([mails, deliveries]);
     expect(noticeMail(s)).toEqual([]);
+  });
+});
+
+describe("the observation writer's recipient check", () => {
+  const forCoord: ObservedRunExpect = { column: 'claimedBy', id: COORD, program: 'prog-a' };
+  const detailOf = (n: number): string => `recipient-check:${n}`;
+  /** A hand-built working run, claimed by `COORD`, worked by `WORKER`, of `prog-a`. */
+  const fresh = (): { s: CoordStore; runId: number } => { const s = store(); return { s, runId: workingRun(s) }; };
+  const rowsOf = (s: CoordStore, runId: number): number => observations(s, runId, 'recipient-check:%').length;
+  /** The run's claimant changed under the caller (a reclaim or a hand-over between its read and this write). */
+  const reclaim = (s: CoordStore, runId: number, to: string): void => {
+    s.db.prepare('UPDATE runs SET claimedBy = ? WHERE id = ?').run(to, runId);
+  };
+
+  it('active, expect claimedBy matching: recorded', () => {
+    const { s, runId } = fresh();
+    const seen = s.recordObservation(runId, detailOf(1), 2_000, { kind: 'active', expect: forCoord });
+    expect(seen.recorded).toBe(true);
+    expect(rowsOf(s, runId)).toBe(1);
+  });
+
+  it('episode, expect claimedBy matching: recorded', () => {
+    const s = store();
+    const { runId, e } = mergingRun(s);
+    const seen = s.recordObservation(runId, detailOf(1), 2_000, { kind: 'episode', episode: e, expect: forCoord });
+    expect(seen.recorded).toBe(true);
+    expect(rowsOf(s, runId)).toBe(1);
+  });
+
+  it('active, claimant changed: recipient-changed and no row', () => {
+    const { s, runId } = fresh();
+    reclaim(s, runId, 'coord-b');
+    expect(s.recordObservation(runId, detailOf(1), 2_000, { kind: 'active', expect: forCoord }))
+      .toEqual({ recorded: false, why: 'recipient-changed' });
+    expect(rowsOf(s, runId)).toBe(0);
+  });
+
+  it('episode, claimant changed: recipient-changed and no row', () => {
+    const s = store();
+    const { runId, e } = mergingRun(s);
+    reclaim(s, runId, 'coord-b');
+    expect(s.recordObservation(runId, detailOf(1), 2_000, { kind: 'episode', episode: e, expect: forCoord }))
+      .toEqual({ recorded: false, why: 'recipient-changed' });
+    expect(rowsOf(s, runId)).toBe(0);
+  });
+
+  it('active, expect sessionId: a run whose worker changed is recipient-changed', () => {
+    const { s, runId } = fresh();
+    const forWorker: ObservedRunExpect = { column: 'sessionId', id: WORKER, program: 'prog-a' };
+    expect(s.recordObservation(runId, detailOf(1), 2_000, { kind: 'active', expect: forWorker }).recorded).toBe(true);
+    s.db.prepare('UPDATE runs SET sessionId = ? WHERE id = ?').run('worker-b', runId);
+    expect(s.recordObservation(runId, detailOf(2), 2_001, { kind: 'active', expect: forWorker }))
+      .toEqual({ recorded: false, why: 'recipient-changed' });
+    expect(rowsOf(s, runId)).toBe(1);
+  });
+
+  it('wrong programme: recipient-changed', () => {
+    const { s, runId } = fresh();
+    expect(s.recordObservation(runId, detailOf(1), 2_000, { kind: 'active', expect: { ...forCoord, program: 'prog-b' } }))
+      .toEqual({ recorded: false, why: 'recipient-changed' });
+    expect(rowsOf(s, runId)).toBe(0);
+  });
+
+  it('the identity check precedes the duplicate check: an existing detail with a changed claimant answers recipient-changed', () => {
+    const { s, runId } = fresh();
+    expect(s.recordObservation(runId, detailOf(1), 2_000, { kind: 'active', expect: forCoord }).recorded).toBe(true);
+    expect(s.recordObservation(runId, detailOf(1), 2_001, { kind: 'active', expect: forCoord }))
+      .toEqual({ recorded: false, why: 'duplicate' });
+    reclaim(s, runId, 'coord-b');
+    expect(s.recordObservation(runId, detailOf(1), 2_002, { kind: 'active', expect: forCoord }))
+      .toEqual({ recorded: false, why: 'recipient-changed' });
+    expect(rowsOf(s, runId)).toBe(1);
+  });
+
+  it('an absent or inactive run is still run-gone, never recipient-changed', () => {
+    const { s, runId } = fresh();
+    reclaim(s, runId, 'coord-b');
+    s.db.prepare("UPDATE runs SET state = 'done' WHERE id = ?").run(runId);
+    expect(s.recordObservation(runId, detailOf(1), 2_000, { kind: 'active', expect: forCoord }))
+      .toEqual({ recorded: false, why: 'run-gone' });
+    expect(s.recordObservation(runId + 1_000, detailOf(1), 2_000, { kind: 'active', expect: forCoord }))
+      .toEqual({ recorded: false, why: 'run-gone' });
+  });
+
+  it("no expectation: today's answers", () => {
+    const { s, runId } = fresh();
+    reclaim(s, runId, 'coord-b');
+    const first = s.recordObservation(runId, detailOf(1), 2_000, { kind: 'active' });
+    expect(first.recorded).toBe(true);
+    expect(s.recordObservation(runId, detailOf(1), 2_001, { kind: 'active' })).toEqual({ recorded: false, why: 'duplicate' });
+    expect(s.recordObservation(runId + 1_000, detailOf(1), 2_002, { kind: 'active' })).toEqual({ recorded: false, why: 'run-gone' });
+    expect(rowsOf(s, runId)).toBe(1);
+  });
+
+  it('the admission arm still answers run-gone for its own mismatch', () => {
+    const s = store();
+    const o = s.openRun({ program: 'prog-a', title: 'waiting', project: 'project-a', wave: 1, waveOf: 1, claimedBy: COORD });
+    if (!('id' in o)) throw new Error('fixture: openRun refused');
+    s.stampAdmissionWait(o.id, 1_000);
+    const refusedAt = s.admissionWaiters().find((w) => w.runId === o.id)!.lastRefusedAt;
+    const admission = (claimedBy: string, program: string) => ({ kind: 'admission' as const, refusedAt, claimedBy, program });
+    expect(s.recordObservation(o.id, detailOf(1), 2_000, admission('coord-b', 'prog-a'))).toEqual({ recorded: false, why: 'run-gone' });
+    expect(s.recordObservation(o.id, detailOf(1), 2_000, admission(COORD, 'prog-b'))).toEqual({ recorded: false, why: 'run-gone' });
+    expect(rowsOf(s, o.id)).toBe(0);
+    expect(s.recordObservation(o.id, detailOf(1), 2_000, admission(COORD, 'prog-a')).recorded).toBe(true);
+  });
+
+  it('insertStallObservation with an expectation answers as the active arm does', () => {
+    const { s, runId } = fresh();
+    expect(s.insertStallObservation(runId, detailOf(1), 2_000, forCoord).recorded).toBe(true);
+    expect(s.insertStallObservation(runId, detailOf(1), 2_001, forCoord)).toEqual({ recorded: false, why: 'duplicate' });
+    reclaim(s, runId, 'coord-b');
+    expect(s.insertStallObservation(runId, detailOf(2), 2_002, forCoord)).toEqual({ recorded: false, why: 'recipient-changed' });
+    expect(rowsOf(s, runId)).toBe(1);
+    // The three-argument form is today's.
+    expect(s.insertStallObservation(runId, detailOf(3), 2_003).recorded).toBe(true);
+    expect(rowsOf(s, runId)).toBe(2);
   });
 });
