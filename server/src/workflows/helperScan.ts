@@ -22,7 +22,12 @@
 // offset. The backlog drops the partial line its window starts in, and hands it over (`BacklogRead.cut`); the scan's newest
 // segment ends in that line's head, and joins the two, so the line the seam cuts is parsed once, by the scan. A character
 // the seam splits reads as U+FFFD in that one line's text. A resumed stream whose offset falls inside a line (the client
-// counts the bytes its tailer held as a partial line) loses that one line, for the scan as for the chat.
+// counts the bytes its tailer held as a partial line, and the backlog's decoded fallback can count a cut character short)
+// has no backlog `cut`, so the scan completes that line with one forward read from the seam, through the same byte reader
+// (D-9861, a fix to D-9799; so not on an agent whose byte reader is unreadable): the bytes up to its newline join the head,
+// raw, and the line is decoded once, so its facts are found and a split character decodes whole. A read that fails, throws
+// or finds no newline within `READ_FROM_MAX_BYTES` drops the head as before and stops nothing. The chat side is unchanged:
+// the tailer reads the rest of that line as a fragment that parses to nothing.
 //
 // LEGITIMATELY DIFFERENT from the tailer (`transcript/tail.ts`), the other reader of the session transcript (the
 // consolidation rule; review 2900 F4). The tailer reads FORWARD from the seam, the backlog's window then each appended
@@ -96,6 +101,8 @@ export class HelperStartScan {
   /** The oldest time in the read that stopped the scan on time: a cutoff lowered to it or below reads on (F7). */
   private stoppedOn: number | null = null;
   private cut: string | undefined;
+  /** The raw bytes from a resumed seam to the newline that ends the line it cuts, when `completeCut` found them (D-9861). */
+  private cutBytes: Uint8Array | undefined;
   private end = 0;
   private newest = true;
   private quota = 0;
@@ -138,6 +145,7 @@ export class HelperStartScan {
     this.walk = walkBack(this.io, seam.file, seam.end, SCAN_SIZES);
     this.end = seam.end;
     this.cut = seam.cut;
+    this.cutBytes = undefined;
     this.newest = true;
     this.cutoff = cutoff;
     this.stoppedOn = null;
@@ -168,6 +176,7 @@ export class HelperStartScan {
         this.cost.reads++;
         if (!r.ok) { this.cost.stop = 'unreadable'; break; }
         this.cost.bytes += this.end - r.segment.start;
+        await this.completeCut(r.segment);
         this.end = r.segment.start;
         const lines = this.linesOf(r.segment);
         for (const l of lines) this.found.push(...helperFactsOf(l));
@@ -185,17 +194,46 @@ export class HelperStartScan {
     if (this.cost.stop === null && !this.walk!.more()) this.cost.stop = this.end === 0 ? 'start' : 'bytes';
   }
 
+  /** The line a resumed seam cuts, completed (D-9861): the newest segment of a seam with no backlog `cut` ends inside a line,
+   *  and one forward read from the seam, the same byte reader, finds that line's newline. The bytes before it are kept raw in
+   *  `cutBytes`, joined to the head before the one decode. The read is part of the read that framed the segment (no quota
+   *  unit), counts as a read and as the bytes up to and with the newline, and runs with `inflight` set. A read that is not
+   *  ok, that throws or that holds no newline in its bound leaves `cutBytes` unset: the head is dropped as before, and no
+   *  stop is set by it. */
+  private async completeCut(seg: BackSegment): Promise<void> {
+    if (!this.newest || this.cut !== undefined || this.seam!.end <= 0) return;
+    if (seg.start > 0 && seg.cut === seg.bytes.length) return; // carried whole: `linesOf` frames nothing from it
+    if (seg.bytes.length === 0 || seg.bytes[seg.bytes.length - 1] === 10) return; // a seam on a line boundary has no head
+    let r: Awaited<ReturnType<FleetIO['readFileFromBytesMeasured']>> | null;
+    this.inflight = true;
+    try { r = await this.io.readFileFromBytesMeasured(this.seam!.file, this.seam!.end, READ_FROM_MAX_BYTES); } catch { r = null; } // never a rejection nobody awaits
+    this.inflight = false;
+    this.cost.reads++;
+    if (r === null || !r.ok) return;
+    const nl = r.bytes.indexOf(10);
+    if (nl < 0) return;
+    this.cost.bytes += nl + 1;
+    this.cutBytes = r.bytes.slice(0, nl);
+  }
+
   /** A segment's whole lines, decoded, oldest first. The newest segment's last piece is the head of the line the seam cut:
-   *  joined to the backlog's `cut` when there is one (a seam on a line boundary leaves no head, and `cut` is that line). A
-   *  segment with no newline is carried whole into the next one (`walkBack`), so the head is looked for there. */
+   *  joined to the backlog's `cut` when there is one (a seam on a line boundary leaves no head, and `cut` is that line), or,
+   *  on a resumed seam, to `cutBytes` as raw bytes when the completion found them, so a character the seam splits decodes
+   *  whole. A segment with no newline is carried whole into the next one (`walkBack`), so the head is looked for there. */
   private linesOf(seg: BackSegment): string[] {
     if (this.newest && seg.start > 0 && seg.cut === seg.bytes.length) return [];
     const dec = new TextDecoder();
-    const lines = wholeLines(seg).map((b) => dec.decode(b));
-    if (this.newest) {
-      this.newest = false;
-      const head = seg.bytes.length > 0 && seg.bytes[seg.bytes.length - 1] !== 10 ? lines.pop() ?? '' : '';
-      if (this.cut !== undefined) lines.push(head + this.cut);
+    const pieces = wholeLines(seg);
+    if (!this.newest) return pieces.map((b) => dec.decode(b));
+    this.newest = false;
+    const head = seg.bytes.length > 0 && seg.bytes[seg.bytes.length - 1] !== 10 ? pieces.pop() ?? new Uint8Array(0) : new Uint8Array(0);
+    const lines = pieces.map((b) => dec.decode(b));
+    if (this.cut !== undefined) lines.push(dec.decode(head) + this.cut);
+    else if (this.cutBytes !== undefined) {
+      const whole = new Uint8Array(head.length + this.cutBytes.length);
+      whole.set(head, 0);
+      whole.set(this.cutBytes, head.length);
+      lines.push(dec.decode(whole));
     }
     return lines;
   }

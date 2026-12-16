@@ -8,7 +8,7 @@
 //
 // RED FIRST: committed before the code, against origin/main, where none of it exists.
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { appendFileSync, mkdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { appendFileSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { localIO, type FleetIO } from '../src/io.js';
 import { READ_FROM_MAX_BYTES } from '../../shared/agent-protocol.js';
@@ -123,7 +123,9 @@ describe('the time it reads back to (scanCutoff)', () => {
 describe('where it reads: backwards from the seam, in READ_FROM_MAX_BYTES reads, no byte twice', () => {
   it('every read is at most READ_FROM_MAX_BYTES, ends at or before the seam, and the reads tile the file below it exactly once', async () => {
     writeFileSync(file, fillerBlock(NOW - 60_000, 2 * MIB));
-    const end = size() - 300 * KIB;
+    // A line boundary: a seam inside a line has that line completed by one forward read (D-9861), the case below.
+    const end = readFileSync(file).lastIndexOf(10, size() - 300 * KIB - 1) + 1;
+    expect(end).toBeGreaterThan(0);
     const io = ranged();
     const scan = new HelperStartScan(io, file);
     await drain(scan, { file, end });
@@ -136,6 +138,25 @@ describe('where it reads: backwards from the seam, in READ_FROM_MAX_BYTES reads,
     expect(scan.cost.bytes).toBe(end);
     expect(scan.cost.reads).toBe(Math.ceil(end / READ_FROM_MAX_BYTES));
     expect(HELPER_SCAN_CHUNKS * READ_FROM_MAX_BYTES).toBe(HELPER_SCAN_BYTES);
+  });
+
+  it('a mid-line resumed seam: the reads below it tile the file once, and one forward read at the seam completes the cut line', async () => {
+    writeFileSync(file, fillerBlock(NOW - 60_000, 2 * MIB));
+    const bytes = readFileSync(file);
+    const end = size() - 300 * KIB;
+    expect(bytes[end - 1]).not.toBe(10); // inside a line
+    const cutBytes = bytes.indexOf(10, end) - end; // the distance from the seam to the cut line's newline
+    const io = ranged();
+    const scan = new HelperStartScan(io, file);
+    await drain(scan, { file, end });
+    expect(scan.cost.stop).toBe('start');
+    const below = io.ranges.filter((r) => r.offset < end).sort((a, b) => a.offset - b.offset);
+    expect(below[0]!.offset).toBe(0);
+    for (let k = 1; k < below.length; k++) expect(below[k]!.offset).toBe(below[k - 1]!.offset + below[k - 1]!.max);
+    expect(below[below.length - 1]!.offset + below[below.length - 1]!.max).toBe(end);
+    expect(io.ranges.filter((r) => r.offset >= end)).toEqual([{ offset: end, max: READ_FROM_MAX_BYTES }]);
+    expect(scan.cost.reads).toBe(Math.ceil(end / READ_FROM_MAX_BYTES) + 1);
+    expect(scan.cost.bytes).toBe(end + cutBytes + 1);
   });
 
   it('the facts it finds are those below the seam, and none above it', async () => {
