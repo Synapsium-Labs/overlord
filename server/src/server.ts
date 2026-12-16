@@ -369,6 +369,8 @@ export const MASKED_GET_ROUTES: ReadonlySet<string> = new Set([
   '/api/products',
   // Programme console C4: a programme's mail, each delivery's subject and its sender's and recipient's names, session-written.
   '/api/programmes/:slug/mail',
+  // A Keryx ticket for the drawer (programme console C7): its title, description, status and comments are a third party's text.
+  '/api/products/:id/keryx/tickets/:key',
   // The approval census's read (approvals PR 1): each row's summary is a prompt's command text, masked and redacted at
   // write; the hook masks the answer again with the masker's current fingerprints.
   '/api/approvals/census',
