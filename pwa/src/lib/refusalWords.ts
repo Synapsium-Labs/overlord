@@ -57,8 +57,9 @@ const SEND_ERROR_TEXT: Record<string, string> = {
   // The words never advise a clear: the box may hold the person's own draft,
   // our own message or a fragment of either, and the console cannot tell
   // which. The advice is to look first, in the terminal. The last clause is
-  // for the failed bubble's Retry, which types the message again: a person who
-  // sends it from the terminal discards it here (review 6164 F2).
+  // for this code's failed bubble, whose Retry types the message again (it
+  // does not resume): a person who sends it from the terminal discards it
+  // here (review 6164 F2).
   'box-unreadable': 'The session’s input box can’t be read from here, so sending stopped. Part of this message may already be in the session or in its box: look at the terminal before you send or change anything — clearing the box loses what it holds. If you send it from the terminal, discard it here, so Retry doesn’t send it twice.',
   'not-alive': 'That session is not running.',
   // D-2368/D-2369: the recipient's OWN limit recovery is armed (any keystroke
@@ -134,9 +135,11 @@ const SUBMIT_ERROR_TEXT: Record<string, string> = {
   'not-alive': 'That session is not running.',
   'enter-ignored': "Still not taking it — open the terminal.",
   // `submitEnter`'s own copy of the refusal above. Its one path answers before
-  // its one Enter, so "Enter was not pressed" is true here; the advice and the
-  // Discard clause are the send sentence's, for the same reasons.
-  'box-unreadable': 'The box can’t be read from here, so Enter was not pressed. Look at the terminal before you send or change anything — clearing the box loses what it holds. If you send it from the terminal, discard it here, so Retry doesn’t send it twice.',
+  // its one Enter, so "Enter was not pressed" is true here; the advice is the
+  // send sentence's, for the same reasons. No Discard clause (review 6175 F1):
+  // Send it shows only on `enter-ignored` and `verify-failed` bubbles, whose
+  // Retry resumes and types nothing, so it cannot send the message twice.
+  'box-unreadable': 'The box can’t be read from here, so Enter was not pressed. Look at the terminal before you send or change anything — clearing the box loses what it holds.',
 };
 
 export const submitErrorText = (code: string): string => SUBMIT_ERROR_TEXT[code] ?? code;
