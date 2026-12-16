@@ -79,6 +79,17 @@
 }
 .pg-prog { margin-left: auto; display: flex; align-items: center; gap: var(--sp-1); flex: none; }
 .pg-count { white-space: nowrap; }
+/* The repositories the programme's runs work in, and a programme with no coordinator row's coordinator line: each on a line of
+   its own under the title and the progress (the kicker wraps before them, title and chip first, then the bar and its words,
+   then these), in the kicker's own ink on its tint, the gated pair. A long list is cut, not wrapped. */
+.pg-repos,
+.pg-coordline { flex: 0 0 100%; min-width: 0; }
+.pg-repos { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pg-coordline { display: flex; align-items: baseline; gap: var(--sp-1); }
+.pg-coordwords { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Its move, after the words and pushed to the line's end. Here the readout sits on the kicker's tint, so it keeps the kicker's
+   ink (the quiet ink `.pg-coord .pg-moved` uses is measured on the card's surface, not on a tint); the state is the words. */
+.pg-coordline .pg-moved { margin-left: auto; flex: none; white-space: nowrap; color: inherit; }
 /* The waiting chip (desktop-polish PL5b): "N waiting on you", a `Door` that opens the Waiting on you list filtered to this
    programme (PL11, D-7986). It is NOT tinted and not the
    hue's text: it states its own ground and ink (`--bg-surface` under `--ink-primary`, the page's own pair), with the hue as its
