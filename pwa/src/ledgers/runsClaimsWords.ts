@@ -61,6 +61,9 @@ export const showMoreWords = (n: number): string => `Show ${n} more`;
 export const READING_MORE = 'Reading more finished runs…';
 export const moreShownWords = (n: number): string => `${n} more finished ${n === 1 ? 'run' : 'runs'} shown`;
 export const CLOSED_FAILED = 'Could not load closed waves. Try again.';
+/** A re-read of the first page failed while closed runs were held: the Finished rows stay drawn and this follows them
+ *  (desktop polish Task 6s; review 5978 F8). */
+export const CLOSED_REREAD_FAILED = 'Could not load closed waves again; showing the ones loaded before. Try again.';
 
 export const openRunLabel = (runId: number): string => `Open run ${runId}`;
 /** A work run's kind word, where a review row names the run it reviews. */
