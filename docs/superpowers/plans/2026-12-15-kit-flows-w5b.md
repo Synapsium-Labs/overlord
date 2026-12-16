@@ -378,7 +378,7 @@ section). Wave 17's final review: `review-6085-3a7e0f63.md` (F1, A-1).
   default Phosphor & Ink, and `[data-theme='light']`) have no seed, so their four `--kind-*` values are written by hand in
   the same hue families and held by the same contrast rows as the generated ten.
 - **D-9801:** the hidden list adds a Flows table to §7 (the sixth in the schema, after wave 17's `flow_pin_moves`),
-  `flow_hidden_templates` (slot 181 at this plan, positional; now at 184, see Outcome),
+  `flow_hidden_templates` (slot 181 at this plan, positional; now at 185, see Outcome),
   keyed by template id so every version of a hidden template stays hidden, and an eleventh door to §8,
   `PUT /api/flows/templates/hidden`, behind the account gate with no step-up.
 - **D-9802:** §13 Q2's "still gets its template moved to vN notice" cannot be tested against a notice, because none exists
@@ -409,6 +409,10 @@ Built as planned, with these differences. The task note, `docs/superpowers/progr
   own-lists capture (#5081) landed at 183, so, by the coordinator's ruling under call 5813 (whoever lands second
   renumbers), the branch merged `origin/main` a third time and moved the table to 184 in the merge's resolution: the
   coord-db pins (184), the migration-slots row (index 183), the four rewind tests and the limit-samples offset (59).
+  Then Projects P1 (#5105) landed at 184 after that push. By the coordinator's ruling (call 5879), the branch made one
+  final merge of `origin/main` (47b4b5154f) at the end of fix round 2 and took the next free slot, 185: the coord-db pins
+  (185), the migration-slots row (index 184), the four rewind tests (this table, then P1's tables and column) and the
+  limit-samples offset (60). The same merge moved the auth gate's route count to 430 HTTP routes (`ROUTES.length` 433).
 - **Task 3's answer guard.** Its rule became "apply an answer only if no later act's answer has been applied", so a
   refused newer act no longer drops an older act's good answer (review ruling).
 - **Task 5** added, in review, a stale line for a failed read after a good one, a guard on an answer with no list, and dots

@@ -122,7 +122,7 @@ One entry, `flow_hidden_templates (template TEXT PRIMARY KEY, at INTEGER NOT NUL
 every version of a hidden template stays hidden. A hide is an INSERT OR IGNORE (the first `at` is kept) and a show is a
 DELETE. No other statement writes it.
 
-**Its slot is 184.** The plan took 181. While this wave was built, D-9770 (#5048, a server item's subject) landed at 181
+**Its slot is 185.** The plan took 181. While this wave was built, D-9770 (#5048, a server item's subject) landed at 181
 first, so this branch merged `origin/main` and renumbered to 182 in a commit of its own. Then D-9771 (#5050, a degraded
 renewal's notice) landed at 182 before this branch's first push, so, by the coordinator's leave, the branch merged
 `origin/main` again and renumbered to 183 the same way: the coord-db pins (183), the migration-slots row (index 182), the
@@ -131,7 +131,13 @@ four rewind tests (this table dropped first, then 182's table, then 181's column
 183 first. By the coordinator's ruling under call 5813 (whoever lands second renumbers), the branch merged `origin/main`
 a third time and moved this table to 184 in the merge's resolution: the coord-db pins (184), the migration-slots row
 (index 183), the four rewind tests (this table dropped first, then 183's `claude_build_own_lists`, then the rest as
-before) and the limit-samples offset (59, the same slot).
+before) and the limit-samples offset (59, the same slot). Then Projects P1 (#5105) landed at 184, after that push. The
+coordinator held the slot provisional through review 6133 and granted one final merge at the end of fix round 2 (call
+5879): `origin/main` at 47b4b5154f, with 184 entries, and the table took the next free slot, 185. The coord-db pins read
+185, the migration-slots row is index 184, the four rewind tests drop this table first and then P1's two tables, index
+and `programs.product` column, and the limit-samples offset is 60 (`limit_samples` stays at index 125, and the replay is
+sixty entries). The same merge moved the auth gate's count to 430 HTTP routes (`ROUTES.length` 433): main's 429 and this
+branch's one door.
 The test in `coord-db.test.ts` finds the entry by its DDL and pins no slot number.
 
 ## 3. The tests
@@ -235,7 +241,7 @@ guard that matters is the mutant above, a handle press that starts the move, whi
 
 - **D-9800:** the two hand-tuned palettes have no seeds, so their four `--kind-*` values are hand-written in the same hue
   families and held by the same contrast rows as the generated ten.
-- **D-9801:** the hidden list adds `flow_hidden_templates` to §7 (slot 184 on this branch; the plan said 181) and an eleventh
+- **D-9801:** the hidden list adds `flow_hidden_templates` to §7 (slot 185 on this branch; the plan said 181) and an eleventh
   Flows door to §8, `PUT /api/flows/templates/hidden`, behind the account gate with no step-up.
 - **D-9802:** §13 Q2's "still gets its template moved to vN notice" is held by construction, since no such notice exists
   until `ccrc@2` ships (D-8893): the hidden list's one reader is the list answer, and a hidden template can still be copied.
@@ -320,8 +326,8 @@ Left open, as the coordinator ruled:
 - **F7:** there is no client path to unhide a stale id of a template that is no longer shipped, because the list shows only
   shipped templates, though the door would take it. It is a follow-up.
 - **F12:** the slot 183 prose stood under call 5813. After fix round 1, #5081 took 183 on `main`, so the prose went
-  stale as F12 foresaw; the coordinator granted the third renumber, and the plan, this note and the source comments now
-  say 184.
+  stale as F12 foresaw; the coordinator granted the third renumber, to 184. Projects P1 then took 184 too, and the final
+  merge of fix round 2 (call 5879) moved the table to 185; the plan, this note and the source comments now say 185.
 
 Also left open (not ruled into this round, or minors the round's task reviews left):
 - The generator's kind fit keeps its own hue list beside the account loop's (review 6117 F13's last sentence).
@@ -376,7 +382,14 @@ take the hide door, because it is a Flows-list preference, not a Setting. The pa
 - `origin/main` was merged twice before the first push: once because 181 was taken, and again, by the coordinator's
   leave, because 182 was taken in turn. Each renumber is a commit of its own. After fix round 1 it was merged a third
   time, by the coordinator's ruling, because 183 was taken; that renumber is in the merge commit's resolution, since the
-  conflict was the two entries at the same slot.
+  conflict was the two entries at the same slot. Projects P1 took 184 after that push. The wave-done said so, and did
+  not renumber, as the coordinator had asked. The coordinator held the slot provisional through review 6133 (call 5865),
+  then granted one final merge as the last step of fix round 2 (call 5879): the fourth merge, at 47b4b5154f, with the
+  renumber to 185 in its resolution. The limit-samples offset sat in no conflict hunk (both sides read 59), so it was
+  re-derived by hand, as at the third merge.
+- Fix round 2 ran as one implementer task for the canvas (F1, F2, F6), reviewed and approved with four minors. The
+  controller took three (a wrapped comment, a note at the F2 test, and the slop line's mutant run) and wrote the text
+  fixes (F3, F4) and the follow-ups (F5, F7).
 - Fix round 1 ran as four tasks, each reviewed: the canvas (F1, F3, F8, F9, F13), the Flows list and the server tests (F5,
   F15), the kind colours (F2, F4), and this note with 5a's Tab bound (F10, F11, F14). Some earlier commit messages carry
   wrong counts: twelve generated values moved at the first colour fix, two more palettes under 0.03 apart at `ad62783a75`,
