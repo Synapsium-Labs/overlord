@@ -358,6 +358,32 @@ describe('wave 257, green controls: green on main, and after the rule', () => {
     expect(r.keys).toEqual([]);
   });
 
+  // D-9845: the stash check reads the same titled top. A stash held above a titled box is held: C-s would pop it and destroy
+  // it, so the lane answers stash-occupied and presses nothing. BEFORE D-9845 `stashHeld` read only a plain rule above the
+  // marker row, so it answered "not held" here and the lane pressed C-s.
+  const HELD = ' › stashed · ctrl+s to restore';
+  it('a stash held above a titled top is held: stash-occupied, no key (D-9845)', async () => {
+    const pane = [HELD, TITLED_TOP, '\x1b[39m❯ the person\'s draft', PLAIN_RULE, '  footer'].join('\n') + '\n';
+    const r = await lane(pane, NUDGE, { onDraft: 'stash' });
+    expect(r.res).toMatchObject({ ok: false, error: 'stash-occupied' });
+    expect(r.keys).toEqual([]);
+  });
+
+  it('control: a titled top with no stash row above it stashes the draft as usual: C-s pressed (D-9845)', async () => {
+    const pane = ['\x1b[38;5;231m⏺\x1b[39m ok', '', TITLED_TOP, '\x1b[39m❯ the person\'s draft', PLAIN_RULE, '  footer'].join('\n') + '\n';
+    const r = await lane(pane, NUDGE, { onDraft: 'stash' });
+    expect(r.keys).toEqual(['C-s']);
+    expect(r.res).toMatchObject({ ok: false, error: 'stash-failed' });
+  });
+
+  it('control: the recorded count rule under a held-stash row and directly above a glyph row is not a title: absent, no key (D-9845)', async () => {
+    const pane = [HELD, recordedTall(5), '❯ a past turn', PLAIN_RULE, '  footer'].join('\n') + '\n';
+    expect(draftOfMeasured(pane)).toEqual({ box: 'absent' });
+    const r = await lane(pane, NUDGE, { onDraft: 'stash' });
+    expect(r.keys).toEqual([]);
+    expect(r.res).toMatchObject({ ok: false, error: 'box-unreadable' });
+  });
+
   // Pins the rule-less capture's CLOSING ROW (D-9841). No row starts at the first column with a rule, so the capture keeps
   // main's whole reading: the box closes at the first row `isRuleRow` takes for a rule, at any indent. Here that is the
   // indented bottom rule, so the footer under it is not box content. A reading that kept main's marker row but closed

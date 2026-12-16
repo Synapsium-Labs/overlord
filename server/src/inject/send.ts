@@ -364,9 +364,9 @@ interface BoxSpan { marker: number; close: number | null; anchored: boolean }
  * rule's width is not used: the box corpus records rules shorter than the pane. THE TALL GRAMMAR OF 2.1.332 IS NOT ON
  * RECORD; this is the 2.1.348 shape and nothing else is claimed.
  *
- * `stashHeld` keeps its own read of the marker row and is not asked here: on a span anchored by a plain top the two agree,
- * and off one a joined read could press C-s over a held stash (`send-tall-box-anchor.test.ts`, the rule-less held stash).
- * Under a titled top `stashHeld` answers "not held", as on main (its rule row is plain only).
+ * `stashHeld` keeps its own read of the marker row and is not asked here: on an anchored span (a plain or titled top) the two
+ * agree, and off one a joined read could press C-s over a held stash (`send-tall-box-anchor.test.ts`, the rule-less held stash).
+ * Under a titled top `stashHeld` reads the same titled top (D-9845), through `titledTop`.
  */
 function boxSpanOf(lines: readonly string[]): BoxSpan | null {
   let marker = -1;
@@ -1156,6 +1156,11 @@ export const STASH_KEY = 'C-s';
  * reads it as "the stash has not popped, so the box is ours" and presses the retry Enter, which would submit a
  * restored human draft that starts with our needle. So a transcript, todo or spinner row that merely says
  * "stashed" (`git stash` output, "Restore the stashed changes") never answers, and a scrollback turn never does.
+ *
+ * D-9845: the rule over the marker row is a plain rule (`RULE_ROW`, trimmed) or a TITLED TOP (`titledTop`, the one
+ * predicate `boxSpanOf` step 3 reads, D-9844). A stash held above a titled box is held: reading it "not held" let the
+ * stash path press C-s over it, which pops and destroys it. Nothing else about this read changes: it keeps its own scan
+ * of the last glyph row (see `boxSpanOf` for why it is not joined to the span).
  */
 const STASH_HELD_RE = /(?:^|\s)›\s+stashed(?:\s+·|\s*$)/;
 const RULE_ROW = /^─+$/;
@@ -1163,7 +1168,7 @@ function stashHeld(ansiPane: string): boolean {
   const lines = ansiPane.split('\n').map((l) => stripSgr(l));
   let marker = -1;
   for (let i = 0; i < lines.length; i++) if (startsWithPromptGlyph(lines[i]!)) marker = i;
-  if (marker < 2 || !RULE_ROW.test(lines[marker - 1]!.trim())) return false;
+  if (marker < 2 || !(RULE_ROW.test(lines[marker - 1]!.trim()) || titledTop(lines[marker - 1]!))) return false;
   return STASH_HELD_RE.test(lines[marker - 2]!);
 }
 
