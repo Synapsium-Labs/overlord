@@ -4,7 +4,7 @@
 // the tailer, which starts at the same offset, reads only its tail, so the last record's helper fact was found by neither. The
 // scan now reads forward once, from the seam to the line's newline, and parses the line whole. Every fixture is synthetic and
 // written to its own temp file; the byte reader is the real one, wrapped to log (and to fail) the forward reads.
-import { appendFileSync, statSync, writeFileSync } from 'node:fs';
+import { appendFileSync, readFileSync, statSync, truncateSync, unlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { readBacklog, TranscriptTailer } from '../src/transcript/tail.js';
@@ -207,5 +207,126 @@ describe('the start scan completes the line its seam cuts (wave 260 item 1, D-98
     const { facts } = await scanIds(io, file, end);
     expect(facts.map((f) => f.summary)).toEqual(['日本語 done']);
     expect(statSync(file).size).toBeGreaterThan(end);
+  });
+});
+
+// Desktop polish wave 260, item 3 (D-9860): the decoded backlog checks its read against its size. The decoded read answers
+// the size it measured beside data that may be shorter (the file was cut during the read), and the offset was worked out
+// from that size, so it could stand past the end of the file as it is. Now the data's byte length is checked against the range
+// it should cover (decoding never shortens text in bytes), then a second stat against the size the read measured; either
+// says `shrank`, and the window is read once more, sharing the split's attempt count.
+
+/** A `decodedIO` whose decoded read measures the size, truncates the file by `shrink` bytes, reads the short data, runs `then`
+ *  (an append or an unlink) and answers that data beside the earlier size. On its first call only, unless `always`: later
+ *  calls read the file as it stands. `reads` counts the decoded reads. */
+function cutOnce(file: string, shrink: number, then?: () => void, always = false): { io: FleetIO; reads: () => number } {
+  let reads = 0;
+  const io: FleetIO = {
+    ...decodedIO,
+    readFileFromMeasured: async (p, offset) => {
+      reads += 1;
+      if (reads > 1 && !always) return localIO.readFileFromMeasured(p, offset);
+      const size = statSync(file).size;
+      truncateSync(file, size - shrink);
+      const short = await localIO.readFileFromMeasured(p, offset);
+      then?.();
+      return short.ok ? { ok: true, data: short.data, size } : short;
+    },
+  };
+  return { io, reads: () => reads };
+}
+
+/** The straddling fixture: two whole records then a 60-byte ASCII unterminated tail, the window starting one byte into `日`. */
+const cutFixture = (): { file: string; size: number; wholeEnd: number } =>
+  straddlingFile(userLine('u1', 'one') + userLine('u2', 'two'), Buffer.from('z'.repeat(60)));
+
+/** One past the last newline of the file as it stands. */
+const trueEndOf = (file: string): number => readFileSync(file).lastIndexOf(10) + 1;
+
+describe('the decoded backlog checks its read against its size (wave 260 item 3, D-9860)', () => {
+  it('a cut within the unterminated tail: the offset is the end of the last whole line of the file as it now stands', async () => {
+    const { file } = cutFixture();
+    const c = cutOnce(file, 10);
+    const b = await readBacklog(c.io, file, 50);
+    expect(b.offset).toBe(trueEndOf(file));
+    expect(b.measured).toBe(true);
+    expect(c.reads()).toBe(2);
+  });
+
+  it('a cut past the unterminated tail: the offset never passes the size', async () => {
+    const { file, wholeEnd } = cutFixture();
+    const c = cutOnce(file, 200);
+    const b = await readBacklog(c.io, file, 50);
+    expect(trueEndOf(file)).toBeLessThan(wholeEnd);
+    expect(b.offset).toBe(trueEndOf(file));
+    expect(b.offset).toBeLessThanOrEqual(statSync(file).size);
+    expect(c.reads()).toBe(2);
+  });
+
+  it('a cut the decode hides is caught by the second stat', async () => {
+    // The window begins one byte into a 3-byte character: its two lone continuation bytes decode to 6 bytes (4 too many), so a
+    // cut of 3 bytes leaves the data longer than its range and only the second stat sees the file is shorter.
+    const { file, size } = cutFixture();
+    const c = cutOnce(file, 3);
+    const b = await readBacklog(c.io, file, 50);
+    expect(statSync(file).size).toBe(size - 3);
+    expect(b.offset).toBe(trueEndOf(file));
+    expect(c.reads()).toBe(2);
+  });
+
+  it('a cut then a regrowth past the first size is caught by the data\'s length', async () => {
+    const { file, size } = cutFixture();
+    const c = cutOnce(file, 200, () => { appendFileSync(file, userLine('u3', 'three') + userLine('u4', 'four') + userLine('u5', 'five')); });
+    const b = await readBacklog(c.io, file, 50);
+    expect(statSync(file).size).toBeGreaterThan(size);
+    expect(b.offset).toBe(statSync(file).size);
+    expect(c.reads()).toBe(2);
+  });
+
+  it('a file that shrinks under every decoded read ends unmeasured after two', async () => {
+    const { file } = cutFixture();
+    const c = cutOnce(file, 10, undefined, true);
+    const b = await readBacklog(c.io, file, 50);
+    expect(b).toMatchObject({ measured: false, missing: false, events: [] });
+    expect(b.offset).toBe(statSync(file).size);
+    expect(c.reads()).toBe(2);
+  });
+
+  it('a split then a shrink ends unmeasured', async () => {
+    const { file } = cutFixture();
+    const c = cutOnce(file, 10);
+    // The first window's byte reads carry two different tokens (a split); the second window's answer `unreadable` (decoded).
+    let calls = 0;
+    const io: FleetIO = {
+      ...c.io,
+      readFileFromBytesMeasured: async (p, at, n) => {
+        const call = calls;
+        calls += 1;
+        if (call >= 4) return { ok: false, reason: 'unreadable' };
+        const r = await localIO.readFileFromBytesMeasured(p, at, n);
+        return r.ok ? { ...r, ident: call % 2 === 0 ? 'a'.repeat(64) : 'b'.repeat(64) } : r;
+      },
+    };
+    const b = await readBacklog(io, file, 50);
+    expect(calls).toBe(4 + 4);
+    expect(c.reads()).toBe(1);
+    expect(b.measured).toBe(false);
+    expect(b.offset).toBe(statSync(file).size);
+  });
+
+  it('a file unlinked before the re-measure is missing and measured', async () => {
+    const { file } = cutFixture();
+    const c = cutOnce(file, 0, () => { unlinkSync(file); });
+    const b = await readBacklog(c.io, file, 50);
+    expect(b).toMatchObject({ missing: true, measured: true });
+  });
+
+  it('a file that grew during the read answers the read\'s backlog, measured', async () => {
+    const { file, wholeEnd } = cutFixture();
+    const c = cutOnce(file, 0, () => { appendFileSync(file, userLine('u3', 'three')); });
+    const b = await readBacklog(c.io, file, 50);
+    expect(b.offset).toBe(wholeEnd);
+    expect(b.measured).toBe(true);
+    expect(c.reads()).toBe(1);
   });
 });
