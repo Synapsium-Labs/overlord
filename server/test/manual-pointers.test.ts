@@ -16,29 +16,18 @@
 // KNOWN WIDTH: a pointer split across a line, one in a trailing comment's form on a code line, and any other phrasing
 // ("as the README says") are not caught.
 import { describe, it, expect } from 'vitest';
-import { readFileSync, statSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
-import path from 'node:path';
-import { fileURLToPath } from 'node:url';
-
-const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
-const SHIPPED = ['ccd', 'deploy', 'install.sh', 'pwa/src', 'ui/src', 'shared', 'server/src', 'agent/src'] as const;
+import { ROOT, SHIPPED, codeLineHits, readTexts } from './shippedTexts.js';
 
 const POINTER = /README(?:\\?'s|,|:)\s*(?:hand route|going-dark route|['"\\(]|[A-Z][a-z]+ [a-z])|\bSee README\b/;
-const COMMENT_LINE = /^\s*(?:#|\/\/|\*|\/\*)/;
 
 /** Each line of one file that points at a README section, as `<file>:<line>`. */
 function pointerHits(file: string, text: string): string[] {
-  return text.split('\n').flatMap((l, i) => !COMMENT_LINE.test(l) && POINTER.test(l) ? [`${file}:${i + 1}`] : []);
+  return codeLineHits(file, text, POINTER);
 }
 
-const FILES: readonly { readonly file: string; readonly text: string }[] = execFileSync('git', ['ls-files', '-z', '--',
-  ...SHIPPED], { cwd: ROOT, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 }).split('\0').filter(Boolean).flatMap((file) => {
-  const abs = path.join(ROOT, file);
-  if (!statSync(abs, { throwIfNoEntry: false })?.isFile()) return [];
-  const bytes = readFileSync(abs);
-  return bytes.includes(0) ? [] : [{ file, text: bytes.toString('utf8') }];
-});
+const FILES = readTexts(execFileSync('git', ['ls-files', '-z', '--', ...SHIPPED],
+  { cwd: ROOT, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 }).split('\0').filter(Boolean));
 
 describe('user-facing text points at the manual, never at a README section', () => {
   it('the scan read the shipped trees, ccd/ccrc and the account words among them', () => {
