@@ -7,11 +7,13 @@
 //
 // THE CREATE'S ORDER (plan Task 5 with the 2026-11-16 rulings): `designatePending`, `body.ensureProject()`, `body.create(…)`
 // (its route carries `class`, `profile` and `profiledigest`, never `poolset` or `acctorder`), `bindPendingGeneration`,
-// `body.writeSet({poolset, acctorder})`, `body.keepAwake(id, 'on')`, then the first prompt. `acctorder` is written in the same
+// `body.writeSet({poolset, acctorder})`, then `body.keepAwake(id, 'on')`; no first prompt (Overlord wave 392: the generations
+// lane's mint types it, `overlordStartSteps.ts#createBody`), so Start and Rebind answer no `prompted`. `acctorder` is written in the same
 // act as keep-awake on, and a retire clears both (`drainOwedStops`). Any failure from `designatePending` on, a failed keep-awake
 // included (slug `keep-awake-failure-fails-the-create`), records `create-failed`, owes the stop of whatever may exist, drains it
 // (an `unknown` create answer is recorded owed and left undrained, review 2366 N2) and answers 502. A keep-awake that reports
-// a FOREIGN marker (`kept-foreign`, rc 0) succeeds and raises one operator item that names it. A failed first prompt does not fail the door: the answer says `prompted: false` and the attempt stays pending.
+// a FOREIGN marker (`kept-foreign`, rc 0) succeeds and raises one operator item that names it. Restart types its first prompt
+// itself; a failed one does not fail the door: the answer says `prompted: false`.
 //
 // THE PORT. `OverlordBody` is declared here by its consumer; its adapter over ccd is a later task (`overlordBody.ts`), so a test
 // hands a fake. No method throws: every failure is an answer.
@@ -446,7 +448,7 @@ export function registerOverlordRoutes(app: FastifyInstance, deps: OverlordRoute
     const consent = parsed.lanes === undefined ? undefined : startNowConsentOf(parsed, parsed.lanes, actor);
     const f = await accountFactsOf().catch(() => null);
     const warnings = f === null ? [] : parsed.accountPools.pools.filter((p) => !poolRostered(f.roster, p)).map((pool) => ({ warning: 'unknown-pool' as const, pool }));
-    return { ok: true, state: 'pending', sessionId: id, deadlineAt, warnings, awake: true, prompted: made.prompted, ...(consent === undefined ? {} : { consent }) };
+    return { ok: true, state: 'pending', sessionId: id, deadlineAt, warnings, awake: true, ...(consent === undefined ? {} : { consent }) };
   }
 
   /** The consent Start now records, built by the consent door's own verdict over a read made here and written through the consent
@@ -550,7 +552,7 @@ export function registerOverlordRoutes(app: FastifyInstance, deps: OverlordRoute
     if (!pending.ok) return writerRefusal(reply, pending);
     const made = await createBody(deps, { id, slug, verdict, model, dec });
     if (!made.ok) return refuseRoute(reply, 'fleetFailed', { detail: made.detail, sessionId: made.sessionId });
-    return { ok: true, state: 'pending', kind: 'rebind', sessionId: id, previous: oldId, forced: force, deadlineAt, awake: true, prompted: made.prompted };
+    return { ok: true, state: 'pending', kind: 'rebind', sessionId: id, previous: oldId, forced: force, deadlineAt, awake: true };
   }
 
   // POST: Restart the Overlord (designation B, plan Task 7; §6.4 C23): the same session id again, by the resume path. A recovery
