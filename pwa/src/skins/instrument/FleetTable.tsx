@@ -83,7 +83,7 @@ import { cardsOf, childRunContext, fleetTree, workingOn, type FleetTreeGroup } f
 import { orphanNote } from '../../fleet/orphanWords';
 import { BoxKicker, ProgrammeBox } from '../../fleet/ProgrammeBox';
 import { fleetBoxes, programmePanel, type PanelProgramme } from '../../fleet/programmePanel';
-import { openCards } from '../../screens/usePrograms';
+import { useFleetProgrammeCards } from '../../fleet/FleetProgrammes';
 import type { ProgHue } from '../../fleet/programmeBoxes';
 import { boundOpenRun, isRunClosed } from '../../fleet/runWords';
 import { SessionLine } from '../../fleet/SessionLine';
@@ -272,13 +272,14 @@ function StatusTable({ selectedId, phoneTab, onTab }: {
   // coordinator's second programme and an orphaned one, are handed to the view beside its boxes. The led ones are the view's
   // own boxes (`fleetBoxes`, G3's gone-box rule), so they are left out.
   const [rollupPrefs] = useRollupPrefs();
+  // The cards come from the screen's one read (`useFleetProgrammeCards`); with no provider, a table rendered alone, there are none.
+  const openProgrammes = useFleetProgrammeCards();
   const others = useMemo((): readonly PanelProgramme[] => {
-    const cards = openCards(activeRuns, null);
-    if (cards.length === 0) return [];
-    const panel = programmePanel(cards, sessions, chrome.projects.knownProjects, acks, treeGroups,
+    if (openProgrammes === undefined || openProgrammes.length === 0) return [];
+    const panel = programmePanel(openProgrammes, sessions, chrome.projects.knownProjects, acks, treeGroups,
       fleetBoxes(treeGroups, lookup, frameSeen, clock), lookup, frameSeen, clock, rollupPrefs, selectedId);
     return [...panel.needs, ...panel.programmes].filter((p) => p.kind !== 'led');
-  }, [activeRuns, sessions, chrome.projects.knownProjects, acks, treeGroups, lookup, frameSeen, clock, rollupPrefs, selectedId]);
+  }, [openProgrammes, sessions, chrome.projects.knownProjects, acks, treeGroups, lookup, frameSeen, clock, rollupPrefs, selectedId]);
   const groups = useMemo(() => statusView(sessions, treeGroups, acks, selectedId, lookup, frameSeen, clock, others),
     [sessions, treeGroups, acks, selectedId, lookup, frameSeen, clock, others]);
   // Read by key, never compared: the group a key names is the model's answer (instrument-shell's scan).

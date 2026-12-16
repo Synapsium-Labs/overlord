@@ -9,9 +9,8 @@
 // the orphan marker reads: 'hibernated' and an unmeasured presence are not gone) is GONE: it still draws, but it heads
 // none of its workers, which stay rows of their own, so it has no members and only its own coordinator's ask makes it
 // need you (G3's fix-round 2 ruling). `drawn` is every id a box draws: each head, gone ones included, and each member.
-import type { FleetSession, RunSummary } from '../../../shared/api';
+import type { FleetSession, ProgrammeRow, RunSummary } from '../../../shared/api';
 import type { Acks } from '../lib/seen';
-import type { CardProgramme } from '../screens/usePrograms';
 import type { FleetTreeGroup } from './fleetTree';
 import { groupFleet, type FleetGroup } from './groupFleet';
 import { fleetRowKey, type FleetRow } from './nestFleet';
@@ -23,6 +22,14 @@ import { coordinatorPresence } from './presence';
 import { coordinatorFactWord } from './runDetailWords';
 import { foldRows, operatorAsk, selectionHolder, type RolledRow, type RollupPrefs } from './rollup';
 import { runLastMove, workerOf } from './runWords';
+
+/** One card: the programme's facts, and its open runs as the live frame has them. Declared here, in the fleet list's model, and
+ *  re-exported by `screens/usePrograms` (the board's hook), so the dependency points from `screens/` into `fleet/`. */
+export interface CardProgramme {
+  readonly row: ProgrammeRow;
+  readonly open: readonly RunSummary[];
+  readonly title: string;
+}
 
 /** What a box's state reads besides the runs (Task G1c, D-7380; the same three inputs `cardBoxes` takes for a project card):
  *  the instant it is read at, the stall watch's own quiet time (null when the runs frame carries none, so no box stalls,

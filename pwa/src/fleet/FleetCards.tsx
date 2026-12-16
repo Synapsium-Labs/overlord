@@ -40,7 +40,7 @@ import {
   type LastDraw,
 } from './rollup';
 import type { FleetSession, RunSummary } from '../../../shared/api';
-import { openCards } from '../screens/usePrograms';
+import { useFleetProgrammeCards } from './FleetProgrammes';
 import { useProjectedHome } from './useProjectedHome';
 import { useFleetChrome } from './FleetChrome';
 import { useFleetFlows } from './FleetFlows';
@@ -112,12 +112,14 @@ export function FleetCards({ selectedId, onOpen, lead = 'programmes' }: {
   // (`lead: 'projects'`), so `drawn` below is the tree itself and everything after it is today's.
   const boxClock = useMemo((): BoxClock => ({ now: boxNow, quietMs: stallQuietMs, paused: coordPaused }),
     [boxNow, stallQuietMs, coordPaused]);
+  // The cards come from the screen's one read (`useFleetProgrammeCards`); with no provider, a list rendered alone, there are none.
+  const openProgrammes = useFleetProgrammeCards();
   const panel = useMemo(() => {
-    const cards = lead === 'projects' ? [] : openCards(activeRuns, null);
+    const cards = lead === 'projects' || openProgrammes === undefined ? [] : openProgrammes;
     const boxes = cards.length === 0 ? { boxes: [], drawn: new Set<string>() } : fleetBoxes(tree, coordOf, fleetFrameSeen, boxClock);
     return programmePanel(cards, sessions, projects.knownProjects, acks, tree, boxes, coordOf, fleetFrameSeen, boxClock,
       rollupPrefs, selectedId);
-  }, [lead, activeRuns, sessions, projects.knownProjects, acks, tree, coordOf, fleetFrameSeen, boxClock, rollupPrefs, selectedId]);
+  }, [lead, openProgrammes, sessions, projects.knownProjects, acks, tree, coordOf, fleetFrameSeen, boxClock, rollupPrefs, selectedId]);
   const programmeLed = panel.lead === 'programmes';
   /** What the quiet group draws: the cards the programmes left, or, in today's list, the whole tree. */
   const drawn: readonly FleetTreeGroup[] = programmeLed ? panel.rest : tree;

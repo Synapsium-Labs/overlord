@@ -1,13 +1,15 @@
-// The fleet list's one read of the board's programmes (left-panel-programme-first, wave 250, Task 5). `FleetProgrammesProvider`
-// calls `usePrograms` once, with the store's runs frame as `live` and "has the runs frame been heard" as `seen`, and gives the
-// answer to whoever reads one slug through `useFleetProgramme`. The reader is a stub, so each case counts reads.
+// The fleet list's one read of the board's programmes (left-panel-programme-first, wave 250, Task 5). `FleetProgrammesRead`
+// (the screen's, in `screens/`; no `fleet/` file imports from there, ARCH-05) calls `usePrograms` once, with the store's runs
+// frame as `live` and "has the runs frame been heard" as `seen`, and gives the answer to whoever reads one slug through
+// `useFleetProgramme` and the open cards through `useFleetProgrammeCards`. The reader is a stub, so each case counts reads.
 // Placeholders only: programmes `billing` and `search-index`, project `project-a`, session `lane-a`.
 import { createElement, memo, type ReactNode } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, render, renderHook } from '@testing-library/react';
 import type { ProgrammeRow, ProgrammesAnswer, RunSummary } from '../../shared/api';
 import { createFleetStore, type FleetStore } from '../src/stores/fleet';
-import { FleetProgrammesProvider, useFleetProgramme } from '../src/fleet/FleetProgrammes';
+import { useFleetProgramme, useFleetProgrammeCards } from '../src/fleet/FleetProgrammes';
+import { FleetProgrammesRead } from '../src/screens/FleetProgrammesRead';
 import type { ProgrammesReader } from '../src/screens/usePrograms';
 import { run } from './rollupFixture';
 
@@ -44,7 +46,7 @@ const reader = (...answers: (ProgrammesAnswer | Error)[]) => {
 
 const wrap = (store: FleetStore, read: ProgrammesReader) =>
   ({ children }: { children?: ReactNode }): ReactNode =>
-    createElement(FleetProgrammesProvider, { store, read }, children);
+    createElement(FleetProgrammesRead, { store, read }, children);
 
 describe('the fleet list reads the board\'s programmes once', () => {
   it('one read on mount, however many readers sit under the provider', async () => {
@@ -113,6 +115,11 @@ describe('the fleet list reads the board\'s programmes once', () => {
     expect(result.current).toBeUndefined();
   });
 
+  it('outside a provider the cards hook answers undefined, which the list reads as no cards', () => {
+    const { result } = renderHook(() => useFleetProgrammeCards());
+    expect(result.current).toBeUndefined();
+  });
+
   it('before any answer the hook answers undefined', () => {
     const store = newStore();
     const read = vi.fn<ProgrammesReader>(() => new Promise<ProgrammesAnswer>(() => {}));
@@ -134,7 +141,7 @@ describe('the fleet list reads the board\'s programmes once', () => {
       return createElement('span', null, 'sibling');
     });
     // Both elements are made once, outside the provider's render, so only a context change can draw them again.
-    const tree = createElement(FleetProgrammesProvider, { store, read }, createElement(Leaf), createElement(Sibling));
+    const tree = createElement(FleetProgrammesRead, { store, read }, createElement(Leaf), createElement(Sibling));
     const { getByTestId } = render(tree);
     await settle();
     expect(getByTestId('leaf').textContent).toBe('3');
