@@ -1187,6 +1187,65 @@ describe('the straddle reads a lone path component after a cut-short head (revie
   });
 });
 
+describe('the masker reads every row break as the whole-frame mask does: a credential field over a short upper row (review 4448, N1; desktop polish wave 267)', () => {
+  const MASKED = { kind: 'refused', refusal: 'masked' };
+  const KEPT = { kind: 'reduced' };
+  const VALUE = '"Zq9opaqueValue77abc" rest';
+  const FIELD = '"refresh_token":';
+  for (const cols of [40, 80]) {
+    const W = { cols, rows: 6 };
+    const at = (...rows: string[]): string => raw(...rows, '─'.repeat(cols), STATUS);
+    const inner = Math.min(cols, 60) - 4;
+    const card = (c: string, bar = '│'): string => `${bar} ${c.padEnd(inner)} ${bar}`;
+    /** A context row run to the edge, ending in `end` (an empty `end` ends it on the colon). */
+    const edgeEnding = (end: string): string => {
+      const tail = `opus 4 ${FIELD}${end === '' ? '' : ` ${end}`}`;
+      return `${'x'.repeat(cols - Array.from(tail).length - 1)} ${tail}`;
+    };
+    // Each: [what it is, the frame, the privates its rows need]. The value row sits under a field a short upper row left unfinished.
+    const REFUSED: readonly (readonly [string, string, readonly string[]])[] = [
+      ['a bare model row over the value row', at(`xxxx opus 4 ${FIELD}`, VALUE), []],
+      ['a bare box-string row over the value row', at(`xxxx Ann Lee ${FIELD}`, VALUE), ['Ann Lee']],
+      ['a card, both rows stored', at(card(`see ${FIELD}`), card(VALUE)), []],
+      ['a card, a short model row over the value row', at(card(`xxxx opus 4 ${FIELD}`), card(VALUE)), []],
+      ['a context row at the edge ending in a no-break space', at(edgeEnding('\u00a0'), VALUE), []],
+      ['a context row at the edge ending in a bullet', at(edgeEnding('●'), VALUE), []],
+      ['a context row at the edge ending in a record glyph', at(edgeEnding('⏺'), VALUE), []],
+      ['a context row at the edge ending in a bar', at(edgeEnding('│'), VALUE), []],
+      ['a context row, a blank row, then the value row', at(`xxxx opus 4 ${FIELD}`, '', VALUE), []],
+      ['both rows stored and bare, a bullet at the break', at(`see ${FIELD} ●`, VALUE), []],
+      ['both rows stored and bare, the value row led by a result glyph', at(`see ${FIELD}`, `⎿ ${VALUE}`), []],
+      ['both rows stored and bare, the value row led by a record glyph', at(`see ${FIELD}`, `⏺ ${VALUE}`), []],
+      ['a combining mark inside the field name', at(`xxxx opus 4 "refresh_to\u0301ken":`, VALUE), []],
+      ['a value made of two combining marks', at(`xxxx opus 4 ${FIELD}`, '"\u0301\u0302" rest'), []],
+    ];
+    for (const [what, f, privates] of REFUSED) {
+      it(`at ${cols} columns, ${what}, refuses masked`, () => {
+        expect(reduceFrame(f, W, [], privates, NONE)).toEqual(MASKED);
+      });
+    }
+    it(`at ${cols} columns, the server's check of the card frame with both rows stored refuses masked`, () => {
+      expect(checkReducedFrame(at(card(`see ${FIELD}`), card(VALUE)), W, [], NONE)).toEqual({ ok: false, refusal: 'masked' });
+    });
+    it(`at ${cols} columns, kept as on main: a value closed in the context row, a field and value inside one replaced row, a field name and its value in two replaced rows`, () => {
+      expect(reduceFrame(at(`opus 4 ${FIELD} "Zq9opaque"`, '" rest'), W, [], [], NONE)).toMatchObject(KEPT);
+      expect(reduceFrame(at(`opus 4 ${FIELD} "Zq9opaque" rest`, 'plain row'), W, [], [], NONE)).toMatchObject(KEPT);
+      expect(reduceFrame(at(`opus 4 ${FIELD}`, 'opus 4 "Zq9opaque" rest', 'plain row'), W, [], [], NONE)).toMatchObject(KEPT);
+    });
+  }
+  // Each of these is 80 columns only: the first fills a 40-column pane, so the edge arm refuses it on main already; the
+  // second's one row is longer than 40 columns.
+  const W80 = { cols: 80, rows: 6 };
+  const at80 = (...rows: string[]): string => raw(...rows, '─'.repeat(80), STATUS);
+  it('at 80 columns, a card drawn with the heavy bar, both rows stored and the upper row short, refuses masked (read with the bar stripped)', () => {
+    const heavy = (c: string): string => `┃ ${c.padEnd(56)} ┃`;
+    expect(reduceFrame(at80(heavy(`see ${FIELD}`), heavy(VALUE)), W80, [], [], NONE)).toEqual(MASKED);
+  });
+  it('at 80 columns, a field and its value inside one stored row are that row\'s: read with a masker that answers no, the row is kept', () => {
+    expect(reduceFrame(at80(`see ${FIELD} "Zq9opaqueValue77abc"`, 'plain row'), W80, [], [], NONE, () => false)).toMatchObject(KEPT);
+  });
+});
+
 describe('the edits that stayed green (review 4217, M3, M4 and M6; review 4225, A4: O3, O4 and O5; the coordinator\'s item 2 for wave 203)', () => {
   const REFUSED = { kind: 'refused', refusal: 'private-shape' };
   for (const cols of [20, 220]) {

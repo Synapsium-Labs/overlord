@@ -809,6 +809,58 @@ function straddlesTheChain(rows: readonly string[], token: readonly boolean[], r
   return false;
 }
 
+/** The masker's shapes, each as `straddleOf` reads them: sticky, its lookbehind consumed (compiled once). */
+const MASKER_ACROSS: readonly RegExp[] = CREDENTIAL_RES.map(straddleOf);
+/** Whether the masker's credential shapes match across the frame's row breaks, as the whole-frame mask reads them (review 4448,
+ *  N1; desktop polish wave 267): a match whose characters come from two rows or more, at least one of them not replaced
+ *  (`token`: which rows rules 3 to 7 replaced). `rows` are the rows as drawn, SGR removed.
+ *
+ *  The whole-frame mask reads a bare frame's rows joined by a newline, whatever their widths, and a newline is the one
+ *  whitespace a credential field's `\s*` takes: it is how a field over a short row is refused when both rows are stored and
+ *  bare. A field escaped it three ways: a card's border sat between the rows, the context row was replaced before the mask
+ *  read the reduced text, or a decoration character sat at the break. So each row's content, its join decoration stripped at
+ *  both ends, is joined by `\n`, as drawn and less its marks, and the shapes are read by position. A match inside one row is
+ *  that row's own rules' (rule 9's masker, the caller's `mask`); a match over replaced rows only stores nothing and is kept.
+ *
+ *  It is a reading of its own, not a widened `wrapsInto`, and legitimately different from the straddle: another join (the
+ *  newline, not a wrap's join or a space), and no width bound, because a field breaks at any row's end. Widening the chains
+ *  to short rows would chain every word-wrapped paragraph for every check on both hosts and close 11.1's limit, the multi-word
+ *  account word on a short row, which is not this wave's. A newline stops every masker shape but the field's, so it chains
+ *  no key, no JWT and no `sk-` run. It reads `joinSpans` alone: its decoration list is the decoration list plus the heavy
+ *  bar, and a match across a break needs a field, space, colon or quote character on each side of it, never the bar.
+ *
+ *  Which host runs which form: both run it. On the box it reads the drawn rows with the replaced rows marked (the bare
+ *  forms); on the server's check the rows as drawn are the received text, its `token` holding nothing, so it catches the
+ *  stored-row forms (a card with both rows stored) there, and the box's check of its own result keeps the hosts alike.
+ *  Residual, stated: a field value split at a space inside it (the value shape stops at the newline, as the whole-frame mask's
+ *  does). */
+function maskerAcrossRows(rows: readonly string[], token: readonly boolean[]): boolean {
+  for (const bare of [false, true]) {
+    let text = '';
+    // The row of each character, or -1 for a newline.
+    const owner: number[] = [];
+    rows.forEach((r, j) => {
+      if (j > 0) { text += '\n'; owner.push(-1); }
+      const c = joinSpans(r).content;
+      const p = bare ? lessMarks(c) : c;
+      text += p;
+      for (let g = 0; g < p.length; g++) owner.push(j);
+    });
+    if (!CREDENTIAL_RES.some((re) => re.test(text))) continue;
+    for (const re of MASKER_ACROSS) {
+      for (let s = 0; s < text.length; s++) {
+        if (owner[s] === -1) continue;
+        re.lastIndex = s;
+        const m = re.exec(text);
+        if (m === null || m[0] === '') continue;
+        const from = new Set(owner.slice(s, s + m[0].length).filter((o) => o >= 0));
+        if (from.size > 1 && [...from].some((o) => !token[o])) return true;
+      }
+    }
+  }
+  return false;
+}
+
 /** The committed private-name matcher, as each caller composes it: `true` when it hits anything in `text`. */
 export type FramesScan = (text: string) => boolean;
 
@@ -926,6 +978,8 @@ function reduceOnce(
     .map(([i, k]) => ({ rows: plains.slice(i, k + 1), token: tokenRow.slice(i, k + 1) }));
   if (mixed.some((c) => joinedReadings(c.rows).some((t) => scan(t) || scan(lessMarks(t))))) return { kind: 'refused', refusal: 'private-name' };
   for (const c of STRADDLE_CHECKS) if (mixed.some((m) => straddlesTheChain(m.rows, m.token, c.res))) return { kind: 'refused', refusal: c.refusal };
+  // The masker's reading of the frame's row breaks (review 4448, N1), after the straddle's checks.
+  if (maskerAcrossRows(plains, tokenRow)) return { kind: 'refused', refusal: 'masked' };
   return { kind: 'reduced', text, replaced: count };
 }
 
