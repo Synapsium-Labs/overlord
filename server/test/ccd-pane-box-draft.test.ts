@@ -26,7 +26,7 @@ import { CCD, ghContainedEnv, makeCcdHarness, type CcdHarness, ccdSource } from 
 // and until now it was asserted only in prose: the parity table below makes it
 // an assertion, over the escape-carrying rows that are the entire reason the
 // two implementations can disagree.
-import { draftOf } from '../src/inject/send.js';
+import { draftOf, draftOfMeasured } from '../src/inject/send.js';
 import { hasMenu, stripSgr } from '../src/pane/dialog.js';
 
 let h: CcdHarness;
@@ -253,9 +253,10 @@ describe('D-8116: no bordered box is its own answer, `absent`', () => {
       const pane = capture(name);
       expect(boxRead(pane)).toBe('absent');
       expect(paneRead('_pane_box_draft "$1"; printf "rc=%s" "$?"', pane)).toBe('rc=2');
-      // The server agrees from the other side: a menu is up, and its marker-row read alone would take a stale row.
+      // The server agrees from the other side: a menu is up, and since wave 257 it reads the box absent too (no plain rule
+      // above the stale `❯` row), where its marker-row read alone took the stale row.
       expect(hasMenu(stripSgr(pane))).toBe(true);
-      expect(draftOf(pane)).not.toBe('');
+      expect(draftOfMeasured(pane)).toEqual({ box: 'absent' });
     });
   }
 

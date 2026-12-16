@@ -268,8 +268,8 @@ describe('wave 257, after our Enter a menu is a turn\'s dialog: no further key',
     expect(after).not.toContain(text);
     const { tmux, calls } = phased(EMPTY_300, withText(EMPTY_300, text), after);
     const res = await sendPrompt({ tmux, queue: new KeyedQueue(), sleep: noSleep }, 'x', text);
-    expect(pressed(calls)).toEqual(['Enter']);
     expect(res).toEqual({ ok: true });
+    expect(pressed(calls)).toEqual(['Enter']);
   });
 });
 

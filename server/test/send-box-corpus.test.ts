@@ -29,7 +29,8 @@
  * then a limit message under the turn it hit and Claude Code's own `/rate-limit-options` dialog in the box's place,
  * shaped on the real slash-command dialogs in `fixtures/panes/` (`cc291-model-picker-*`: an echo `❯ /…` row above
  * a bordered dialog whose cursor row is indented). One keeps the echo; the other keeps only the `❯ ccrc-mail: …` turn
- * the limit hit. ccd's third column, `_pane_box_read`, reads both `absent`. Both leave out the box and statusline,
+ * the limit hit. ccd's third column, `_pane_box_read`, reads both `absent`, and so, since wave 257 (no plain rule above the
+ * glyph row), does the server's `draftOfMeasured`. Both leave out the box and statusline,
  * so they hold only a dialog that hides the box. `cc291-model-picker-220x50-full` and
  * `cc291-model-default-switch-120x30` are RECORDED (copied verbatim from `fixtures/panes/`, Claude Code 2.1.291): the
  * /model picker and its footerless `Switch model?` dialog drawn OVER a bare `❯` box and the statusline. Their marker
@@ -102,7 +103,7 @@ describe('the box reader corpus (D-5910)', () => {
     expect(draftOfMeasured(capture('box-capped-tall.ansi'))).toEqual(VERDICTS['box-capped-tall.ansi']!.draftOfMeasured);
   });
 
-  it('the limit dialog captures: hasMenu answers first, so the stale row draftOfMeasured reads never reaches a send (D-8116)', () => {
+  it('the limit dialog captures: hasMenu answers first, and since wave 257 draftOfMeasured reads the box absent too (D-8116)', () => {
     for (const n of names('rate-limit-dialog')) {
       expect(hasMenu(stripSgr(capture(n))), n).toBe(true);
       expect(draftOfMeasured(capture(n)), n).toEqual(VERDICTS[n]!.draftOfMeasured);
