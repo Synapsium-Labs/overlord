@@ -3,8 +3,9 @@
 // `--kind-instruction`, `--kind-skill`, `--kind-gate` and `--kind-protocol` paint the swatch beside a step's kind word in
 // the flow diagram. Each palette declares all four: the generated blocks from the seeds in `ui/design/make-themes.mjs`
 // (fitted for 3:1 on the card grounds), `:root` and `[data-theme='light']` by hand. The contrast gate measures the values;
-// this guard holds the SHAPE: no palette misses one, and none borrows an account or status hue, which carry other meanings
-// (an account lane, a session's state) and would make a step read as one of them.
+// this guard holds the SHAPE: no palette misses one, none aliases an account or status token, and none takes an account's
+// colour (an account lane is a person's, and a step must not read as one). Gate and protocol draw from the attention and idle
+// families by design (plan Decision 5), so the kind word beside the swatch stays the primary cue.
 import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
@@ -22,6 +23,24 @@ const palettes = (): Map<string, string> => {
     out.set(id, `${out.get(id) ?? ''}\n${m[3] as string}`);
   }
   return out;
+};
+
+/** OKLab distance between two `#RRGGBB` colours: 0.02 is about the least a reader notices, 0.06 is plainly another colour. */
+const lin = (c: number): number => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
+const lab = (hex: string): [number, number, number] => {
+  const [r, g, b] = [1, 3, 5].map((i) => lin(parseInt(hex.slice(i, i + 2), 16) / 255)) as [number, number, number];
+  const l = Math.cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b);
+  const m = Math.cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b);
+  const s = Math.cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b);
+  return [
+    0.2104542553 * l + 0.793617785 * m - 0.0040720468 * s,
+    1.9779984951 * l - 2.428592205 * m + 0.4505937099 * s,
+    0.0259040371 * l + 0.7827717662 * m - 0.808675766 * s,
+  ];
+};
+const apart = (a: string, b: string): number => {
+  const [p, q] = [lab(a), lab(b)];
+  return Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]);
 };
 
 describe('the kind colour tokens', () => {
@@ -46,22 +65,6 @@ describe('the kind colour tokens', () => {
     // Measured as the OKLab distance, where 0.02 is about the least a reader notices; 0.06 is a swatch plainly another colour.
     // Today's closest pair in any palette, hand-tuned ones included, is above 0.07 (the generator keeps 0.07, KIND_APART).
     const FLOOR = 0.06;
-    const lin = (c: number): number => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
-    const lab = (hex: string): [number, number, number] => {
-      const [r, g, b] = [1, 3, 5].map((i) => lin(parseInt(hex.slice(i, i + 2), 16) / 255)) as [number, number, number];
-      const l = Math.cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b);
-      const m = Math.cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b);
-      const s = Math.cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b);
-      return [
-        0.2104542553 * l + 0.793617785 * m - 0.0040720468 * s,
-        1.9779984951 * l - 2.428592205 * m + 0.4505937099 * s,
-        0.0259040371 * l + 0.7827717662 * m - 0.808675766 * s,
-      ];
-    };
-    const apart = (a: string, b: string): number => {
-      const [p, q] = [lab(a), lab(b)];
-      return Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]);
-    };
     for (const [id, body] of palettes()) {
       const hex = KINDS.map((k) => new RegExp(`^\\s*--kind-${k}:\\s*(#[0-9A-Fa-f]{6})\\s*;`, 'm').exec(body)?.[1] ?? '');
       expect(hex.every((h) => h !== ''), `${id} declares four hex kinds`).toBe(true);
@@ -69,6 +72,26 @@ describe('the kind colour tokens', () => {
         for (let j = i + 1; j < KINDS.length; j += 1) {
           expect(apart(hex[i]!, hex[j]!), `${id}: ${KINDS[i]} ${hex[i]} / ${KINDS[j]} ${hex[j]}`).toBeGreaterThanOrEqual(FLOOR);
         }
+      }
+    }
+  });
+
+  it('no kind takes an account colour of its own palette', () => {
+    // tokyo-night once shipped --kind-gate as exactly its --acct-amber: a step's swatch read as an account lane.
+    // The generator keeps KIND_APART (0.07) from every --acct-*; the hand-tuned palettes are held to the same 0.06 floor.
+    const FLOOR = 0.06;
+    const ACCTS = ['cyan', 'violet', 'blue', 'magenta', 'amber', 'green'] as const;
+    const hexOf = (body: string, token: string): string =>
+      new RegExp(`^\\s*--${token}:\\s*(#[0-9A-Fa-f]{6})\\s*;`, 'm').exec(body)?.[1] ?? '';
+    for (const [id, body] of palettes()) {
+      const accts = ACCTS.map((a) => hexOf(body, `acct-${a}`));
+      expect(accts.every((h) => h !== ''), `${id} declares six hex account colours`).toBe(true);
+      for (const k of KINDS) {
+        const kind = hexOf(body, `kind-${k}`);
+        expect(kind, `${id} --kind-${k}`).not.toBe('');
+        ACCTS.forEach((a, i) => {
+          expect(apart(kind, accts[i]!), `${id}: kind-${k} ${kind} / acct-${a} ${accts[i]}`).toBeGreaterThanOrEqual(FLOOR);
+        });
       }
     }
   });

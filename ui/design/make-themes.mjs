@@ -634,15 +634,18 @@ function build(seed) {
   }
 
   // Step kinds (Kit wave 18, D-9800): the flow diagram's swatch before a step's kind word. A non-text mark, so 3:1 on the
-  // two card grounds a step is drawn on. The hue is a seed hue of this palette, but the token is its own, so a kind never
-  // reads as an account lane or a session state.
+  // two card grounds a step is drawn on. The hue is a seed hue of this palette, but the token is its own: a kind never takes
+  // an account's colour (each is fitted at least KIND_APART from every --acct-* of this palette). Gate and protocol draw from
+  // the attention and idle families by design (D-9800, plan Decision 5), so they sit near those status hues; the kind word
+  // beside the swatch stays the primary cue.
   // Each kind is also fitted at least KIND_APART from the kinds before it: two seeds close together (a palette whose blue and
   // idle are one colour, or two near greys) once fitted to the very same hex, and a swatch that cannot tell two kinds apart
   // is no swatch.
+  const acctColours = ['cyan', 'violet', 'blue', 'magenta', 'amber', 'green'].map((k) => t[`--acct-${k}`]);
   const chosen = [];
   for (const k of Object.keys(KIND_HUE)) {
     t[`--kind-${k}`] = fit(`${name} kind-${k}`, hues[KIND_HUE[k]], [surface, raised], 3, up, 0.1, [], null,
-      chosen.map((hex) => [hex, KIND_APART]));
+      [...chosen, ...acctColours].map((hex) => [hex, KIND_APART]));
     chosen.push(t[`--kind-${k}`]);
   }
 
