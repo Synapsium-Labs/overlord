@@ -10,7 +10,7 @@
 // The landing cue is faulted by SQL triggers on `admission_wake_mail`, as `landing-next-mail.test.ts` does for the cue's other
 // writes (Decision 9): a throw inside the cue's apply sets the landing fence, so the next apply answers `landing-fenced` and only a
 // durable replay lets the cue through, once. That differs from the spec's Fault row, which has the next pass send once
-// (`D-TBD-landing-cue-fault-fences`).
+// (D-9855).
 //
 // The turn report takes the same four faults and a fifth, `supersedeTurnReports` throwing, the write after its evidence
 // (Decision 6). Its door is driven through the real route over a wrapped store: a failed act answers its existing `unmeasured`

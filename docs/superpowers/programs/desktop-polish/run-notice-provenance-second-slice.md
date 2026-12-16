@@ -72,23 +72,25 @@ The stall literal scan's new exemptions (§4) have two mutants of their own: a s
 turns the one-home row and the live check red (2), and an exemption regex that no longer finds the bind call turns the live
 check, the CONTROL and the row red (3).
 
-## 4. Departures, by slug
+## 4. Departures
 
-- `D-TBD-landing-cue-fault-fences` (Decision 9, M3): the spec's Fault row says the next pass sends once. A throw inside the
+Each is defined in the plan's Deviations found section, numbered by the coordinator for this wave.
+
+- D-9855, landing-cue-fault-fences (Decision 9, M3): the spec's Fault row says the next pass sends once. A throw inside the
   landing cue's apply sets the landing fence, so the next apply answers `landing-fenced` until the journal is replayed, which
   only boot does. The faults file proves `landing-db-apply`, then `landing-fenced`, then, after a replay, one cue with one
   evidence row, using a BEFORE INSERT and an AFTER INSERT trigger on the evidence table. Measured.
-- `D-TBD-stall-word-two-vocabularies` (found in Task 6's verification): `single-definition/update-stall.test.ts` pins
+- D-9856, stall-word-two-vocabularies (found in Task 6's verification): `single-definition/update-stall.test.ts` pins
   `'stall'` as a quoted literal in `stall.ts` alone, where it is the stall watch's observation detail word. The spec also fixes
   `stall` as a run notice word (Decision 1), which `RUN_NOTICE_WORDS` and the stall bind call spell. The two are different
   vocabularies and neither derives from the other, so the scan exempts the notice word by name at its two homes (the array
   literal, and the bind call's notice argument), each exemption checked live. A copy anywhere else still trips. Measured.
-- `D-TBD-slot-row-zero-based`: the plan's slot row read `[185, …]`, but `migration-slots.test.ts`'s `NEWEST_SLOTS` is keyed by
+- D-9857, slot-row-zero-based: the plan's slot row read the banner's slot, but `migration-slots.test.ts`'s `NEWEST_SLOTS` is keyed by
   the 0-based `MIGRATIONS` index, so the row is the slot less one (§6). A plan defect, corrected. Measured.
-- `D-TBD-store-rundefs-import`: one `RunNoticeWord` type import was added to `store.ts`'s existing `./rundefs.js` import,
+- D-9858, store-rundefs-import: one `RunNoticeWord` type import was added to `store.ts`'s existing `./rundefs.js` import,
   outside the store regions the plan names, because the writer's signature needs it. It is the only store line outside them;
   the own-lists section is untouched. Measured.
-- `D-TBD-shared-notice-fixture`: `server/test/runNoticeFixture.ts`, a test helper the plan does not name, holds the wrapped
+- D-9859, shared-notice-fixture: `server/test/runNoticeFixture.ts`, a test helper the plan does not name, holds the wrapped
   store (bound and unbound modes), the fault list and the landing fixtures that the three new test files share. Measured.
 
 Two test edits go beyond argument changes. Both are consequences of the feature, not departures:
@@ -120,4 +122,12 @@ the pins red at a commit (M1). Run 6148's `watch.ts` hunk landed first, with con
 takes its main commit in the same absorb. Own-lists' store and ports were edited only in the predicate, the matcher, the
 writer and its port member.
 
-The migration slot as measured at push time: pending the absorb.
+The absorb is one merge of main at `384beac8d5`, which holds kit (`e31d9f89eb`) and run 6148's change (`ca8db85ffc`), in the
+merge commit `8c6fe5b11f`. Its conflicts were only the held lines: the schema's last entry, the `coord-db` pins and comments,
+the slot list and the four rewind chains. `watch.ts` merged clean. Kit's lines were kept and this wave's put after them; in
+the four rewind chains, which are undone newest first, this wave's line runs before kit's (the two touch different tables).
+
+The migration slot as measured at push time: **186** (`user_version` 185 → 186; the count command prints 185 on main
+`384beac8d5` and 186 on this branch). With it: `COORD_SCHEMA_VERSION` and `MIGRATIONS.length` pinned at 186 in three
+places, the slot row `[185, 'ALTER TABLE admission_wake_mail ADD COLUMN notice']`, and `limit-samples-store`'s relative pin
+`COORD_SCHEMA_VERSION - 61` (sixty-one replayed). The upgrade file finds the slot by its DDL, so it needed no edit.

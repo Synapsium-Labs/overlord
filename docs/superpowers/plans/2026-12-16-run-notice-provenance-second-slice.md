@@ -40,7 +40,7 @@
 6. **"A throwing later write"** (spec section 4, Fault row) means a write after the observation row other than the evidence: the delivery's envelope stamp for the stall and landing notices, `supersedeTurnReports` for the turn report. Because the stamp runs before the evidence, each producer also gets a fault where the evidence row is written and then the call throws (S1), so the proof shows the evidence row itself withdrawn.
 7. **The turn report's unreachable null claimant** (the verdict answers `send` only with a claimant) keeps today's write: the observation with no expectation and no mail. It sends nothing, so it binds nothing. A refused turn report (`recipient-changed`) still answers `send` to its route, as a `run-gone` refusal does today (N3).
 8. **The stall observation's port member stays reached (M2).** `insertStallObservation` gains an optional fourth argument, `expect?: ObservedRunExpect`, and the stall notice keeps calling it. The watcher port is unchanged there, and the existing callers and tests keep the three-argument form.
-9. **The landing cue's fault proof differs from the spec's Fault row (M3), recorded as `D-TBD-landing-cue-fault-fences`.** A throw inside the cue's apply sets the landing fence. Every later apply answers fenced until the journal is replayed, which only boot does. So the next pass does not send once: it answers fenced, and after a replay it sends once with one evidence row.
+9. **The landing cue's fault proof differs from the spec's Fault row (M3), recorded as D-9855.** A throw inside the cue's apply sets the landing fence. Every later apply answers fenced until the journal is replayed, which only boot does. So the next pass does not send once: it answers fenced, and after a replay it sends once with one evidence row.
 
 ## Review Focus
 
@@ -174,7 +174,7 @@ Claims stay with their holders, as settled by the go; this slice claims only the
     - the next apply answers `landing-fenced`;
     - after `coord.replayLandingJournal()` (the trigger dropped), the apply sends once with one evidence row.
 
-    Record the difference from the spec's Fault row as `D-TBD-landing-cue-fault-fences`.
+    Record the difference from the spec's Fault row as D-9855.
 - [ ] **Step 3: Write the failing lane cases** in `run-notice-provenance-lanes.test.ts`, driving each lane's real pass the way its existing suite does (`stall-sweep.test.ts`, `brief-landed.test.ts`, `landing-checks-lane.test.ts`, `landing-control.test.ts`, `stop-done-sweep.test.ts`), each with the recipient changed between the lane's read and its write by a wrapped port. The wrapper rewrites the run's claimant or worker once, on the first observation insert that carries an expectation (`insertObservation` or `insertStallObservation` with `expect` set), and never on an unmailed row written earlier in the same pass (S2). For the landing cue, use an unbound wrapper: a `Proxy` whose `get` returns the target's member without binding it, so the store's own `this.` calls inside the apply reach the wrapped insert (M3).
   - stall run arm and session arm, brief not taken, checks end: nothing sent, nothing latched, the next pass sends once to the fresh recipient with one evidence row;
   - checks deliver: the fold's unmailed rows are written, the run is not marked gone, the reading is not latched (the next pass is not skipped), and the next pass mails once;
@@ -232,6 +232,26 @@ Claims stay with their holders, as settled by the go; this slice claims only the
   - `ccrc test -- npx tsc --noEmit -p tsconfig.json` and `-p test/tsconfig.tests.json`.
 
   Re-run alone any file the CLAUDE.md flake list names before calling it a break.
-- [ ] **Step 3: Write the task note**: what landed, red first (measured), the mutation table, verification, the migration slot as measured at push time, and every departure as `D-TBD-<slug>` with its reason, including `D-TBD-landing-cue-fault-fences`. Name the plan-amendment commit, and say that a refused turn report still answers `send`, as `run-gone` does today (N3).
+- [ ] **Step 3: Write the task note**: what landed, red first (measured), the mutation table, verification, the migration slot as measured at push time, and every departure as `D-TBD-<slug>` with its reason, including the landing cue's fault proof (D-9855). Name the plan-amendment commit, and say that a refused turn report still answers `send`, as `run-gone` does today (N3).
 - [ ] **Step 4: Wait for kit, then absorb and renumber.** Wait for the coordinator's relay of the kit flows wave's merged-commit mail. Then `git fetch origin`, `git merge origin/main`. On the textual conflicts at the end of the schema and on the pins, keep theirs and put this slice's after it. Measure the last migration again with the count command and renumber this slice's entry, its banner, the version pins and the slot row to the next free slot. Re-run Step 2's migration and census files. If anything else conflicts, stop and mail the coordinator.
 - [ ] **Step 5: Commit, push once, open one draft PR** from the workspace branch. The PR names the ticket `notice-provenance-second-slice` in words and cites no issue. Then send the wave-done.
+
+## Deviations found
+
+- **D-9855** (landing-cue-fault-fences; Decision 9, M3): the spec's Fault row says the next pass sends once. A throw inside
+  the landing cue's apply sets the landing fence, so the next apply answers `landing-fenced` until the journal is replayed,
+  which only boot does. The faults file proves `landing-db-apply`, then `landing-fenced`, then, after a replay, one cue with
+  one evidence row, using a BEFORE INSERT and an AFTER INSERT trigger on the evidence table.
+- **D-9856** (stall-word-two-vocabularies; found in Task 6's verification): `single-definition/update-stall.test.ts` pins
+  `'stall'` as a quoted literal in `stall.ts` alone, where it is the stall watch's observation detail word. The spec also
+  fixes `stall` as a run notice word (Decision 1), which `RUN_NOTICE_WORDS` and the stall bind call spell. The two are
+  different vocabularies and neither derives from the other, so the scan exempts the notice word by name at its two homes
+  (the array literal, and the bind call's notice argument), each exemption checked live; a copy anywhere else still trips.
+- **D-9857** (slot-row-zero-based): Task 2 wrote the slot row as the banner's slot, but `migration-slots.test.ts`'s
+  `NEWEST_SLOTS` is keyed by the 0-based `MIGRATIONS` index, so the row is the banner slot less one. A plan defect,
+  corrected in the build.
+- **D-9858** (store-rundefs-import): one `RunNoticeWord` type import was added to `store.ts`'s existing `./rundefs.js`
+  import, outside the store regions this plan names, because the writer's signature needs it. It is the only store line
+  outside them; the own-lists section is untouched.
+- **D-9859** (shared-notice-fixture): `server/test/runNoticeFixture.ts`, a test helper this plan does not name, holds the
+  wrapped store (bound and unbound modes), the fault list and the landing fixtures that the three new test files share.
