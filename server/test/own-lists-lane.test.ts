@@ -8,7 +8,7 @@ import {
   isCurrentOwnLists, nextOwnListsJob, ownListsToStore, ownListsViewsOf, OWN_LISTS_LANE_ROLE,
   type OwnListsCurrent, type OwnListsRow,
 } from '../../shared/ownListsLane.js';
-import type { OwnListsCaptureResult } from '../../shared/ownListsResult.js';
+import { OWN_LISTS_ROLES, type OwnListsCaptureResult } from '../../shared/ownListsResult.js';
 import { record } from './deliveryLaneHelpers.js';
 
 const AT = 10_000_000;
@@ -43,45 +43,78 @@ describe('trustedBuildsNewestFirst', () => {
 });
 
 describe('nextOwnListsJob', () => {
+  // The builds the sessions run (K1): the decider is bounded to the newest trusted build and the builds a session runs.
+  const BOTH = ['2.1.310', '2.1.320'];
   it('never names an untrusted build', () => {
     const records = [record('2.1.330', 'queued'), record('2.1.325', 'fail')];
-    expect(nextOwnListsJob(records, [], AT, CURRENT)).toBeNull();
-    expect(nextOwnListsJob([], [], AT, CURRENT)).toBeNull();
+    expect(nextOwnListsJob(records, [], AT, CURRENT, BOTH)).toBeNull();
+    expect(nextOwnListsJob([], [], AT, CURRENT, BOTH)).toBeNull();
     const beside = [record('2.1.330', 'queued'), record('2.1.310', 'pass')];
-    expect(nextOwnListsJob(beside, [], AT, CURRENT)).toEqual({ build: '2.1.310', role: OWN_LISTS_LANE_ROLE, digest: D1 });
+    expect(nextOwnListsJob(beside, [], AT, CURRENT, BOTH)).toEqual({ build: '2.1.310', role: OWN_LISTS_LANE_ROLE, digest: D1 });
   });
   it('picks the newer of two trusted builds with no rows', () => {
     const records = [record('2.1.310', 'pass'), record('2.1.320', 'pass')];
-    expect(nextOwnListsJob(records, [], AT, CURRENT)).toEqual({ build: '2.1.320', role: 'overlord', digest: D1 });
+    expect(nextOwnListsJob(records, [], AT, CURRENT, BOTH)).toEqual({ build: '2.1.320', role: 'overlord', digest: D1 });
   });
-  it('moves to the older build once the newer is current', () => {
+  it('moves to the older build a session runs once the newer is current', () => {
     const records = [record('2.1.310', 'pass'), record('2.1.320', 'pass')];
-    expect(nextOwnListsJob(records, [row('2.1.320')], AT, CURRENT)).toEqual({ build: '2.1.310', role: 'overlord', digest: D1 });
-    expect(nextOwnListsJob(records, [row('2.1.320'), row('2.1.310')], AT, CURRENT)).toBeNull();
+    expect(nextOwnListsJob(records, [row('2.1.320')], AT, CURRENT, BOTH)).toEqual({ build: '2.1.310', role: 'overlord', digest: D1 });
+    expect(nextOwnListsJob(records, [row('2.1.320'), row('2.1.310')], AT, CURRENT, BOTH)).toBeNull();
   });
   it('waits within the retry spacing and does not skip to an older build; picks once past it', () => {
     const records = [record('2.1.310', 'pass'), record('2.1.320', 'pass')];
     const within = [attemptOnly('2.1.320', { lastAttemptAt: AT - BUILD_CAPTURE_RETRY_MS + 1 })];
-    expect(nextOwnListsJob(records, within, AT, CURRENT)).toBeNull();
+    expect(nextOwnListsJob(records, within, AT, CURRENT, BOTH)).toBeNull();
     const past = [attemptOnly('2.1.320', { lastAttemptAt: AT - BUILD_CAPTURE_RETRY_MS })];
-    expect(nextOwnListsJob(records, past, AT, CURRENT)?.build).toBe('2.1.320');
+    expect(nextOwnListsJob(records, past, AT, CURRENT, BOTH)?.build).toBe('2.1.320');
   });
   it('asks again for a due refused row', () => {
     const records = [record('2.1.320', 'pass')];
     const refused = row('2.1.320', { word: 'unclean', skills: null, agents: null, builtInTypes: null, lastAttemptAt: AT - BUILD_CAPTURE_RETRY_MS });
-    expect(nextOwnListsJob(records, [refused], AT, CURRENT)?.build).toBe('2.1.320');
+    expect(nextOwnListsJob(records, [refused], AT, CURRENT, BOTH)?.build).toBe('2.1.320');
   });
   it('asks again for a listed row of another recipe version when due', () => {
     const records = [record('2.1.320', 'pass')];
     const old = row('2.1.320', { version: V2, lastAttemptAt: AT - BUILD_CAPTURE_RETRY_MS });
-    expect(nextOwnListsJob(records, [old], AT, CURRENT)?.build).toBe('2.1.320');
+    expect(nextOwnListsJob(records, [old], AT, CURRENT, BOTH)?.build).toBe('2.1.320');
   });
   it('a row of another digest is not this digest\'s row: the build is queued again', () => {
     const records = [record('2.1.320', 'pass')];
-    expect(nextOwnListsJob(records, [row('2.1.320', { digest: D2 })], AT, CURRENT)).toEqual({ build: '2.1.320', role: 'overlord', digest: D1 });
+    expect(nextOwnListsJob(records, [row('2.1.320', { digest: D2 })], AT, CURRENT, BOTH)).toEqual({ build: '2.1.320', role: 'overlord', digest: D1 });
+  });
+  it('a current listed row of ANOTHER role for the same build and digest is not this role\'s row (M2)', () => {
+    const other = OWN_LISTS_ROLES.find((r) => r !== OWN_LISTS_LANE_ROLE);
+    expect(other).toBeDefined();
+    const records = [record('2.1.320', 'pass')];
+    expect(nextOwnListsJob(records, [row('2.1.320', { role: other as OwnListsRow['role'] })], AT, CURRENT, BOTH))
+      .toEqual({ build: '2.1.320', role: 'overlord', digest: D1 });
   });
   it('names no job when the role has no current digest', () => {
-    expect(nextOwnListsJob([record('2.1.320', 'pass')], [], AT, { digests: {}, version: V1 })).toBeNull();
+    expect(nextOwnListsJob([record('2.1.320', 'pass')], [], AT, { digests: {}, version: V1 }, BOTH)).toBeNull();
+  });
+
+  describe('bounded to the builds a session runs (K1)', () => {
+    const records = [record('2.1.310', 'pass'), record('2.1.320', 'pass')];
+    it('an older trusted build a session runs is a candidate once the newest is current', () => {
+      expect(nextOwnListsJob(records, [row('2.1.320')], AT, CURRENT, ['2.1.310'])).toEqual({ build: '2.1.310', role: 'overlord', digest: D1 });
+    });
+    it('the newest trusted build is a candidate though no session runs it (a new profile is listed before any session moves)', () => {
+      expect(nextOwnListsJob(records, [], AT, CURRENT, ['2.1.310'])).toEqual({ build: '2.1.320', role: 'overlord', digest: D1 });
+    });
+    it('an older trusted build no session runs is never the job: no back-fill', () => {
+      expect(nextOwnListsJob(records, [row('2.1.320')], AT, CURRENT, ['2.1.320'])).toBeNull();
+    });
+    it.each([[null], [[]], [[null]]] as const)('the fallback for sessionBuilds %j is the newest trusted build only', (sessions) => {
+      expect(nextOwnListsJob(records, [], AT, CURRENT, sessions)).toEqual({ build: '2.1.320', role: 'overlord', digest: D1 });
+      expect(nextOwnListsJob(records, [row('2.1.320')], AT, CURRENT, sessions)).toBeNull();
+    });
+    it('a session build that is not trusted is never the job', () => {
+      const mixed = [record('2.1.320', 'pass'), record('2.1.300', 'queued'), record('2.1.290', 'fail')];
+      expect(nextOwnListsJob(mixed, [row('2.1.320')], AT, CURRENT, ['2.1.300', '2.1.290', '2.1.280'])).toBeNull();
+    });
+    it('a null in sessionBuilds adds nothing', () => {
+      expect(nextOwnListsJob(records, [row('2.1.320')], AT, CURRENT, [null, '2.1.320', null])).toBeNull();
+    });
   });
 });
 

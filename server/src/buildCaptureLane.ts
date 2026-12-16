@@ -58,7 +58,9 @@
 //
 // THE OWN-LISTS CAPTURE (Overlord own lists W2; spec 2026-12-14 section 4.3; `shared/ownListsLane.ts` decides, this file
 // acts). After the trust part and BEFORE delivery and frames (the Overlord waits on it), and only when this pass sent no trust
-// job, `nextOwnListsJob` names at most ONE build for the Overlord's row alone, sent through the same transport. The result is
+// job, `nextOwnListsJob` names at most ONE build for the Overlord's row alone, sent through the same transport. It is bounded
+// to the builds a session runs (ruling K1): the newest trusted build and the trusted builds in the pass's `versions` (the live
+// sessions' builds), never a back-fill of older trusted builds; an empty or unmeasured snapshot leaves the newest alone. The result is
 // read by its one reader (`readOwnListsCaptureResult`) and decided by `ownListsToStore`: stored only with this server's launch
 // digest and this recipe version, a `listed` one with the profile's own names subtracted and any other word with no names, a
 // refusal storing its word; another digest or version stores nothing and says so in one log line. Retried every
@@ -188,7 +190,7 @@ export class BuildCaptureLane {
     const build = transport === undefined ? null : nextCaptureJob(records, at, versions);
     if (transport === undefined) return;
     if (build === null) {
-      if (await this.ownListsPass(d, coord, transport, records, at)) return;
+      if (await this.ownListsPass(d, coord, transport, records, at, versions)) return;
       if (await this.deliveryPass(coord, transport, records, at)) return;
       await this.framesPass(d, coord, transport, records, at);
       return;
@@ -226,12 +228,12 @@ export class BuildCaptureLane {
    *  the pass stops. Nothing here reads or writes a trust, delivery or frames row. */
   private async ownListsPass(
     d: BuildCaptureLaneDeps, coord: NonNullable<BuildCaptureLaneDeps['coord']>, transport: BuildCaptureTransport,
-    records: readonly ClaudeBuildRecord[], at: number,
+    records: readonly ClaudeBuildRecord[], at: number, versions: readonly (string | null)[],
   ): Promise<boolean> {
     const version = d.ownListsRecipeVersion;
     if (version === undefined) return false;
     const current: OwnListsCurrent = { digests: { [OWN_LISTS_LANE_ROLE]: (d.ownListsDigest ?? launchDigestOf)(OWN_LISTS_LANE_ROLE) }, version };
-    const job = nextOwnListsJob(records, coord.claudeBuildOwnListRows(), at, current);
+    const job = nextOwnListsJob(records, coord.claudeBuildOwnListRows(), at, current, versions);
     if (job === null) return false;
     const { build, role, digest } = job;
     let answer: BuildCaptureAnswer;

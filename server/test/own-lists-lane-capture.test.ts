@@ -107,11 +107,26 @@ describe('the job and its place in the pass', () => {
     expect(Object.keys(t.jobs[0]!).sort()).toEqual(['build', 'recipe', 'role']);
     expect(s.coord.claudeBuildDeliveries()).toEqual([]);
     expect(s.coord.claudeBuildFrames()).toEqual([]);
-    // Every trusted build's own-lists row first (a fresh store trusts more than one build), then the delivery job.
-    for (let i = 0; i < 6 && t.jobs.at(-1)!.recipe === 'own-lists'; i++) await s.pass();
+    // The newest trusted build's own-lists row first (a fresh store trusts more than one build, but no session runs an older
+    // one: K1), then the delivery job.
+    await s.pass();
     expect(t.jobs.at(-1)).toMatchObject({ recipe: 'delivery', part: 0 });
     expect(t.jobs.findIndex((j) => j.recipe === 'delivery')).toBe(ownJobs(t).length);
-    expect(ownJobs(t).length).toBeGreaterThan(0);
+    expect(ownJobs(t)).toHaveLength(1);
+  });
+
+  it('K1: an older trusted build no session runs is not sent once the newest is current; one a session runs is', async () => {
+    const t = fake(ownResult());
+    const s = await setup(t);
+    await s.pass();
+    expect(ownJobs(t).map((j) => j.build)).toEqual([RIG]);
+    await s.pass();
+    await s.pass();
+    expect(ownJobs(t).map((j) => j.build), 'sessions run only the newest (or nothing measured): no back-fill').toEqual([RIG]);
+    await s.pass(['2.1.301']);
+    expect(ownJobs(t).map((j) => j.build), 'a session runs the older trusted build: it is sent').toEqual([RIG, '2.1.301']);
+    expect(rowOf(s, '2.1.301')).toMatchObject({ word: 'listed' });
+    expect(rowOf(s, '2.1.300')).toBeUndefined();
   });
 
   it('a due trust job still goes first: no own-lists job on that pass', async () => {

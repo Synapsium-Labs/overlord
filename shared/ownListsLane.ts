@@ -52,15 +52,22 @@ export function isCurrentOwnLists(r: Pick<OwnListsRow, 'version' | 'word' | 'ski
   return r.version === version && r.word === 'listed' && r.skills !== null && r.agents !== null && r.at !== null;
 }
 
-/** The own-lists job to send next, or null. Walks the trusted builds newest first: a build with a current row for the
- *  role's current digest is done; a build whose last try is within {@link BUILD_CAPTURE_RETRY_MS} makes the lane WAIT (null,
- *  never a skip ahead to an older build); any other build is the job. A row of another digest is not this digest's row. */
+/** The own-lists job to send next, or null. Bounded to the builds a session runs (ruling K1, no back-fill of older trusted
+ *  builds): the candidates are the trusted builds that are the newest trusted build (so a new profile is listed before any
+ *  session moves) or one of `sessionBuilds`, the versions the live sessions run (null entries add nothing; a null, empty or
+ *  all-null snapshot leaves the newest trusted build alone). An untrusted session build is never a candidate. Walks the
+ *  candidates newest first: a build with a current row for the role's current digest is done; a build whose last try is
+ *  within {@link BUILD_CAPTURE_RETRY_MS} makes the lane WAIT (null, never a skip ahead to an older build); any other build is
+ *  the job. A row of another digest or another role is not this role's row. */
 export function nextOwnListsJob(
   records: readonly ClaudeBuildRecord[], rows: readonly OwnListsRow[], at: number, current: OwnListsCurrent,
+  sessionBuilds: readonly (string | null)[] | null,
 ): { readonly build: string; readonly role: FleetRole; readonly digest: string } | null {
   const digest = current.digests[OWN_LISTS_LANE_ROLE];
   if (digest === undefined) return null;
-  for (const build of trustedBuildsNewestFirst(records)) {
+  const trusted = trustedBuildsNewestFirst(records);
+  const run = new Set(sessionBuilds ?? []);
+  for (const build of trusted.filter((b, i) => i === 0 || run.has(b))) {
     const row = rows.find((r) => r.build === build && r.digest === digest && r.role === OWN_LISTS_LANE_ROLE);
     if (row !== undefined && isCurrentOwnLists(row, current.version)) continue;
     if (row !== undefined && row.lastAttemptAt !== null && at - row.lastAttemptAt < BUILD_CAPTURE_RETRY_MS) return null;
