@@ -7,11 +7,12 @@ import type { MarkerState } from '../../../shared/api.js';
 import type { DelegationAdoptOnRefusal, DelegationAdoptRequest, DelegationAdoptView } from '../../../shared/delegation-adopt.js';
 import { SETTINGS_CATALOGUE, type SettingEntry } from '../../../shared/settingsCatalogue.js';
 import { documentValue } from '../../../shared/settingsDoc.js';
-import { DELEGATION_ADOPT_MARKER } from '../../../shared/switches.js';
 import { delegationAdoptSignInRefusal } from './delegation-adopt-switch.js';
 
-/** The catalogue entry the settings writer writes: its path, and its default, read by `documentValue`. */
-export const DELEGATION_ADOPT_ENTRY: SettingEntry = SETTINGS_CATALOGUE.find((e) => e.switch === DELEGATION_ADOPT_MARKER)!;
+/** The catalogue entry the settings writer writes: its path, and its default, read by `documentValue`. Found by its path, not
+ *  by the marker's constant: the marker's name has a closed set of holders, none of which may reach a write
+ *  (`single-definition/switches-history.test.ts`), and this file needs only the entry. */
+export const DELEGATION_ADOPT_ENTRY: SettingEntry = SETTINGS_CATALOGUE.find((e) => e.path === 'retiring.automation.delegationAdopt')!;
 
 export type DelegationAdoptDecision =
   | { readonly ok: true; readonly request: DelegationAdoptRequest }
