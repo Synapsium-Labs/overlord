@@ -21,9 +21,16 @@ import type { BoxSettingsHeld } from '../update/boxSettings.js';
 import type { BoxSettingSource } from '../../../shared/api.js';
 import type { CoordCapNow } from '../../../shared/runCap.js';
 import { ceilingOf } from '../coord/caps.js';
+import { measureCollectLaneRow } from '../collectLane.js';
+import { LANE_ARM_UNREADABLE_DETAIL, laneArmRowViewOf } from '../coord/laneArm.js';
 import { rollTargetsOf } from '../coord/rollTarget.js';
+import { coordinatorAdvisorOf } from '../continuity/advisorPolicy.js';
+import { plainAutoMemoryOf } from '../continuity/profileFor.js';
+import { renewalModeOf } from '../continuity/renewNow.js';
 import { DECISION_ROW_IDS } from '../../../shared/decisionModel.js';
-import { SETTINGS_CATALOGUE, type SettingEntry } from '../../../shared/settingsCatalogue.js';
+import type { CoordinatorAdvisorSetting } from '../../../shared/coordinatorAdvisor.js';
+import { LANE_ARM_LANES } from '../../../shared/lane-arm.js';
+import { SETTINGS_CATALOGUE, entryFor, type SettingEntry } from '../../../shared/settingsCatalogue.js';
 import { SWITCHES, readSwitches, type SwitchName } from '../../../shared/switches.js';
 import type { Reading, ReadingRow, SettingsReadings } from './compose.js';
 
@@ -106,14 +113,17 @@ export async function gatherReadings(d: SettingsReadDeps): Promise<SettingsReadi
   const cap = (pick: (now: CoordCapNow) => Reading): Reading => (capNow === undefined ? bad(NO_STORE) : guard(() => pick(capNow())));
   at('fleet.workersCap', cap((now) => val(ceilingOf(now), now.mode !== 'override')));
   at('measured.workersCap', cap((now) => val(now.cap)));
-  const intent = (pick: (i: ReturnType<CoordStore['intents']>[number]) => unknown): Reading => store((s) => {
+  // The fleet row: no row is every field's default (`null`). A present row's `channel` that reads null is a word this build
+  // cannot name (the store's `channel` is null only for such a token), which is no value and no default: unreadable (settings
+  // S3, review F8). `pinnedTag` null is a real value, "no pin", and `auto` and `notify` are never null.
+  const intent = (pick: (i: ReturnType<CoordStore['intents']>[number]) => Reading): Reading => store((s) => {
     const row = s.intents().find((i) => i.scope === '*');
-    return val(row === undefined ? null : pick(row));
+    return row === undefined ? val(null) : pick(row);
   });
-  at('fleet.update.channel', intent((i) => i.channel));
-  at('fleet.update.auto', intent((i) => i.auto));
-  at('fleet.update.notify', intent((i) => i.notify));
-  at('fleet.update.pinnedTag', intent((i) => i.pinnedTag));
+  at('fleet.update.channel', intent((i) => (i.channel === null ? bad('the stored channel is not one this build can name') : val(i.channel))));
+  at('fleet.update.auto', intent((i) => val(i.auto)));
+  at('fleet.update.notify', intent((i) => val(i.notify)));
+  at('fleet.update.pinnedTag', intent((i) => val(i.pinnedTag)));
 
   // Boxes: each node's role and box keys; the measured layer beside the session slice.
   const listed = d.box.nodes();
@@ -219,15 +229,79 @@ export async function gatherReadings(d: SettingsReadDeps): Promise<SettingsReadi
     const t = rollTargetsOf(r);
     return t !== null ? val(t) : bad(r.kind === 'unreadable' ? r.detail : 'the roll setting holds a value this build does not know');
   }));
-  for (const p of ['plainAutoMemory', 'coordinatorAdvisor', 'coordinatorAdvisorCap', 'collectLane', 'scopeSweep',
-    'paneScopeStop', 'delegationAdopt']) at(`retiring.automation.${p}`, bad(NO_READER));
-  for (const p of ['retiring.continuity.renewalMode', 'retiring.continuity.renewalBackstop', 'retiring.testBox.remote']) at(p, bad(NO_READER));
-  // The shadow lanes' rows: this build has no reader for them, so the collection is unreadable, never dropped (F11).
-  unlisted.push({ keys: ['retiring', 'lanes'], why: NO_READER });
+  // The rest of the Automation rows and the continuity rows (settings S3, D-9665, review 5959's F7), each through its owner's own
+  // reader and narrowing, with its distinctions kept: a value; `null` for an absent row the owner reads as the default; the
+  // owner's reason, never a default, for a read that failed or a word this build does not know.
+  at('retiring.automation.plainAutoMemory', store((s) => {
+    const r = s.plainAutoMemorySettings();
+    if (r.kind === 'absent') return val(null);
+    if (r.kind === 'unreadable') return bad(r.detail);
+    const choice = plainAutoMemoryOf(r);
+    return choice === null ? bad('the plain auto memory row holds a word this build does not know') : val(choice);
+  }));
+  // The advisor's two entries are two fields of one stored row; a row that holds a word this build does not know is unreadable
+  // for both.
+  const advisor = (pick: (a: CoordinatorAdvisorSetting) => unknown): Reading => store((s) => {
+    const r = s.coordinatorAdvisorSettings();
+    if (r.kind === 'absent') return val(null);
+    if (r.kind === 'unreadable') return bad(r.detail);
+    const setting = coordinatorAdvisorOf(r);
+    return setting === null ? bad('the coordinator advisor row holds a value this build does not know') : val(pick(setting));
+  });
+  at('retiring.automation.coordinatorAdvisor', advisor((a) => a.choice));
+  at('retiring.automation.coordinatorAdvisorCap', advisor((a) => a.cap));
+  // The collector's choice, by the store's one reader of its row and the one measure of it (the door's own: a row that is
+  // missing, malformed or unreadable is `unmeasurable` there, so it is unreadable here, never the default).
+  at('retiring.automation.collectLane', store((s) => {
+    const m = measureCollectLaneRow(s.collectLaneRow());
+    switch (m.kind) {
+      case 'seed': case 'row': return val(m.row.choice);
+      case 'absent': return bad('the collector\'s settings row is missing');
+      case 'unreadable': return bad(m.detail);
+      case 'malformed': return bad(`the collector's settings row holds a value this build cannot read (${m.field})`);
+    }
+  }));
+  at('retiring.continuity.renewalMode', store((s) => {
+    const r = s.renewalModeSetting();
+    if (r.kind === 'absent') return val(null);
+    if (r.kind === 'unreadable') return bad(r.detail);
+    const mode = renewalModeOf(r);
+    return mode === null ? bad('the renewal mode row holds a word this build does not know') : val(mode);
+  }));
+  // The backstop's read answers `ok: false` for a missing row and for one outside its bounds: never the default in its place.
+  at('retiring.continuity.renewalBackstop', store((s) => {
+    const r = s.backstopRead();
+    return r.ok ? val({ hour: r.backstop.hour, zone: r.backstop.zone }) : bad(r.detail);
+  }));
+  // The Shadow lanes' rows, one per lane, each by the card's own reading of its row (`laneArmRowViewOf`): a lost row is the
+  // default (`shadow`); a read that failed, and a token this build does not know, are unreadable.
+  for (const lane of LANE_ARM_LANES) {
+    put(['retiring', 'lanes', lane], store((s) => {
+      const v = laneArmRowViewOf(lane, s.laneArmSetting(lane));
+      switch (v.stored) {
+        case 'absent': return val(null);
+        case 'unreadable': return bad(v.detail ?? LANE_ARM_UNREADABLE_DETAIL);
+        case 'unknown': return bad('the row holds a value this build does not know');
+        default: return val(v.stored);
+      }
+    }));
+  }
+  at('retiring.testBox.remote', bad(NO_READER));
 
   // Registry markers and `~/.ccrc` switch files: the retiring switches and the stops, read only.
   const listing = await d.io.readdirMeasured(d.cfg.registryDir).catch((e: unknown) => ({ ok: false as const, why: why(e) }));
   const markers = readSwitches(listing.ok ? listing.entries : null) as Record<string, string>;
+  // The three verb-backed Automation rows are markers in that listing, read through `readSwitches` by the entry's own switch: a
+  // registry that could not be listed is unreadable, never `clear`.
+  const markerRow = (path: string, spell: (set: boolean) => unknown): void => {
+    const name = entryFor(path)?.switch;
+    const state = name === undefined ? undefined : markers[name];
+    if (state === undefined) at(path, bad(NO_READER));
+    else at(path, state === 'unmeasurable' ? bad('the fleet box\'s registry could not be listed') : val(spell(state === 'set')));
+  };
+  markerRow('retiring.automation.scopeSweep', (set) => set);
+  markerRow('retiring.automation.paneScopeStop', (set) => (set ? 'live' : 'shadow'));
+  markerRow('retiring.automation.delegationAdopt', (set) => set);
   const files = await readCcrcFileSwitches(d.io, d.cfg.ccrcDir).catch(() => null) as Record<string, string> | null;
   for (const e of SETTINGS_CATALOGUE) {
     if (e.switch === undefined || e.write !== 'read-only' || e.path.includes('<')) continue;
