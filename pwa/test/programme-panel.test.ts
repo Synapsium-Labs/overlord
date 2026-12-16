@@ -481,14 +481,13 @@ describe('programmePanel (left-panel-programme-first, Task 4)', () => {
       worker('f1', 'project-b'), worker('f2', 'project-b')];
     const runs = ['w1', 'w2', 'f1', 'f2'].map((w, i) => run(i + 1, 'coord-a', w, { program: 'billing', project: w.startsWith('f') ? 'project-b' : 'project-a' }));
     const open = build(sessions, runs, { prefs: openAll(['coord-a']) });
-    const view = open.boxes.boxes[0]!.view;
-    expect(footerWords(view, trayOf(programmeOf(open.panel, 'billing').rows, 'coord-a'))).toEqual(['hide 4 workers']);
+    expect(footerWords(trayOf(programmeOf(open.panel, 'billing').rows, 'coord-a'))).toEqual(['hide 4 workers']);
     const folded = build(sessions, runs);
-    const words = footerWords(view, trayOf(programmeOf(folded.panel, 'billing').rows, 'coord-a'));
+    const words = footerWords(trayOf(programmeOf(folded.panel, 'billing').rows, 'coord-a'));
     expect(words?.[0]).toBe('4 more workers');
     // One far worker asking stays drawn: the footer counts the three the fold hides.
     const asks = build(swap(sessions, 'f1', askOf('coord-a')), runs);
-    expect(footerWords(view, trayOf(programmeOf(asks.panel, 'billing').rows, 'coord-a'))?.[0]).toBe('3 more workers');
+    expect(footerWords(trayOf(programmeOf(asks.panel, 'billing').rows, 'coord-a'))?.[0]).toBe('3 more workers');
   });
 
   it("a led programme's kicker move is the row's move, the one its state stalls by", () => {

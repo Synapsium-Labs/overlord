@@ -194,7 +194,7 @@ export function ProgrammeBox({ view, state, tray, drawRow, drawAbroad, hueOf, on
     slug: view.lead.slug, title: view.lead.title, hue: view.lead.hue, frame: view.progress, waiting: view.waiting,
     repos: repos ?? view.repos, lastMoveAt: view.lastMoveAt, coordinatorWords: null,
   };
-  const foot = mode === undefined ? footerWords(view, tray) : null;
+  const foot = mode === undefined ? footerWords(tray) : null;
   const abroad = mode === undefined ? view.abroad : [];
   return (
     <section className="pg-box" data-hue={view.lead.hue} data-state={state}>

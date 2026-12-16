@@ -327,9 +327,8 @@ const workersWord = (n: number): string => (n === 1 ? 'worker' : 'workers');
  *
  *  It counts what the tray draws and what its summary row counted, never the box view's own `children`: the left panel's
  *  tray holds the box's far members too, which the view's children do not. Open, the tray's rows are the workers; folded,
- *  the summary's total less the rows still drawn, and its `working` count less theirs. The view is kept as the first
- *  parameter for the callers that hand it over. */
-export function footerWords(_b: ProgrammeBoxView, tray: Tray): readonly string[] | null {
+ *  the summary's total less the rows still drawn, and its `working` count less theirs. */
+export function footerWords(tray: Tray): readonly string[] | null {
   const { summary } = tray;
   if (summary === null) return null;
   if (summary.expanded) {
