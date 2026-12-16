@@ -119,6 +119,18 @@ table from `ea102ab3aa` (`screens/FleetProgrammesRead.tsx` was in no row). The P
 both, with the growth cap on `fleet.css` and the placeholder guard; all four were fixed in `6855b4c2bf`, `dd0c68c782` and
 `a9a9dec50d`. The server guards' evidence for each push is given beside the pwa evidence below.
 
+Fix round 1, measured at `14196784b5` after a fetch of origin/main (the branch merges with it cleanly), on a box at load
+average 8 to 27:
+- pwa: the typecheck, no errors. The round's 13 files (the panel, list, box, Status, clock, memo, older-server and screen
+  suites), 525 passed, 2 skipped (the measure-only cases). The whole suite: 817 of 839 files passed; the 22 red files are
+  none of this round's and import none of its modules, and their reds are timeouts (`Test timed out in 5000ms`), timing
+  bounds (`expected 1810 to be less than 1500`) and one `waitFor` at its 1 s default, which stayed red at load 13 to 22
+  in re-runs, so the PR's fast run on a quiet runner is the arbiter for them.
+- server, with one worker: the hibernation census, the rings totality, the ledgers and vocabulary single-definition
+  files, 205 passed; anchors, growth caps, the placeholder guard, deviation refs and citations, 61 passed. The other ring
+  scans and the growth check's end-to-end cases timed out at load 22 to 27 (`Test timed out in 20000ms`, no assertion
+  failed); the fast run judges them.
+
 ### Mutants
 
 Each mutant was applied with the file tools to one file, the files holding its cases were run, and the file was restored
