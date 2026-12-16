@@ -117,7 +117,7 @@ describe('the stall watch: a recipient that changed between the lane\'s read and
     panePids: new Map(rows.map((r): [string, number | null] => [r.id, PID])), records: rows, refused: new Set(),
   });
 
-  const rig = async (opts: { rewrite: Rewriter; nth?: number }) => {
+  const rig = async (opts: { rewrite: Rewriter; nth?: number; throwOnEvidence?: boolean }) => {
     const home = mkTmp('ccrc-run-notice-stall-');
     mkdirSync(path.join(home, '.cc-sessions'), { recursive: true });
     const run: Runner = async (_cmd, args) => {
@@ -129,7 +129,9 @@ describe('the stall watch: a recipient that changed between the lane\'s read and
     const coord = new CoordStore(openCoordDb(path.join(home, '.ccrc', 'coord.db')));
     const hook = rewriteBeforeExpectingInsert(coord, opts.rewrite, opts.nth ?? 1);
     const sent: PushPayload[] = [];
-    const deps: Deps = { ...testDeps(home, run), coord: hook.store, push: { notify: async (p: PushPayload) => { sent.push(p); } } as never };
+    // A fault rig wraps the real store's evidence writer to throw once; its rewrite never fires (the wrapped port replaces the hook's).
+    const port = opts.throwOnEvidence === true ? wrapStore(coord, { insertRunNoticeMail: once(() => { throw new Error('boom'); }) }) : hook.store;
+    const deps: Deps = { ...testDeps(home, run), coord: port, push: { notify: async (p: PushPayload) => { sent.push(p); } } as never };
     const w = quietAtTestEnd(new FleetWatcher(withFakeClock(deps), new Bus(), 2000, path.join(home, 'state-cache.json')));
     await w.tick();
     seedRegistry(home, WORKER);
@@ -178,6 +180,34 @@ describe('the stall watch: a recipient that changed between the lane\'s read and
     at(R1_AT + 2 * STALL_SWEEP_MS);
     await w.sweepStalls(sessions, LIVE, tick);
     expect(operatorMail(coord)).toHaveLength(1);
+  });
+
+  it('a thrown evidence insert on one pass leaves nothing; the next pass sends the stall check exactly once (the fault row\'s lane clause)', async () => {
+    const { coord, w } = await rig({ rewrite: rebindTo(OTHER_WORKER), throwOnEvidence: true });
+    const runId = seedRun(coord);
+    const sessions = [fleetRow(WORKER)];
+    const tick = tickOf();
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    at(R1_AT);
+    await w.sweepStalls(sessions, LIVE, tick);
+    expect(warn.mock.calls.map((c) => String(c[0])).some((l) => l.includes(`stall-watch run ${runId} (${WORKER}) failed (boom)`))).toBe(true);
+    expect(mailTo(coord, WORKER)).toEqual([]);
+    expect(operatorMail(coord)).toEqual([]);
+    expect(stallRows(coord, runId)).toEqual([]);
+    expect(evidenceRows(coord)).toEqual([]);
+
+    at(R1_AT + STALL_SWEEP_MS);
+    await w.sweepStalls(sessions, LIVE, tick);
+    const mail = mailTo(coord, WORKER);
+    expect(mail).toHaveLength(1);
+    expect(mail[0]).toMatchObject({ runId });
+    const rows = stallRows(coord, runId);
+    expect(rows).toHaveLength(1);
+    expect(evidenceRows(coord)).toEqual([{ mailId: mail[0]!.id, runId, program: 'demo-program', eventId: rows[0]!.id, notice: 'stall' }]);
+    at(R1_AT + 2 * STALL_SWEEP_MS);
+    await w.sweepStalls(sessions, LIVE, tick);
+    expect(mailTo(coord, WORKER)).toHaveLength(1);
+    expect(evidenceRows(coord)).toHaveLength(1);
   });
 
   it('the stall report to a coordinator that was replaced after the read (run arm, recipient claimedBy): nothing sent; the next pass sends once to the new coordinator', async () => {
@@ -357,6 +387,70 @@ describe('the brief lane: a claimant replaced between the read and the notice', 
     await w.sweepMail();
     expect(notices()).toHaveLength(1);
     expect(pushes()).toHaveLength(1);
+  }, 40_000);
+
+  it('a thrown evidence insert on one sweep leaves nothing and pushes nothing; the next sweep tells the claimant exactly once (the fault row\'s lane clause)', async () => {
+    const home = mkTmp('ccrc-run-notice-brief-fault-');
+    mkdirSync(path.join(home, '.cc-sessions'), { recursive: true });
+    const run: Runner = async (_cmd, args) => {
+      if (args[0] === 'has-session') return { ran: true, code: 0, stdout: '', stderr: '' };
+      if (args[0] === 'list-panes') return { ran: true, code: 0, stdout: `${PID}\n`, stderr: '' };
+      if (args[0] === 'capture-pane') return { ran: true, code: 0, stdout: boxPane(['a human line']), stderr: '' };
+      return { ran: true, code: 0, stdout: '', stderr: '' };
+    };
+    const coord = new CoordStore(openCoordDb(path.join(home, '.ccrc', 'coord.db')));
+    const port = wrapStore(coord, { insertRunNoticeMail: once(() => { throw new Error('boom'); }) });
+    const sent: PushPayload[] = [];
+    const deps: Deps = { ...testDeps(home, run), coord: port, push: { notify: async (p: PushPayload) => { sent.push(p); } } as never };
+    const w = new FleetWatcher(withFakeClock(deps), new Bus(), 2000);
+    await w.tick();
+    const reg = path.join(home, '.cc-sessions');
+    for (const [k, v] of Object.entries({ wrapper: 'claude', project: 'project-a', workdir: '/w/project-a', uuid: UUID, started: '1' })) {
+      writeFileSync(path.join(reg, `${WORKER}.${k}`), v);
+    }
+    writeFileSync(path.join(reg, `${WORKER}.hookstate.json`), JSON.stringify({
+      v: 1, state: 'done', sessionId: UUID, pid: PID, event: null, updatedAt: NOW - 61_000, ask: null, subagents: [],
+    }));
+    const live = path.join(home, '.claude', 'sessions');
+    mkdirSync(live, { recursive: true });
+    writeFileSync(path.join(live, `${PID}.json`), JSON.stringify({
+      pid: PID, sessionId: UUID, cwd: '/w/project-a', name: null, nameSource: null,
+      status: 'idle', statusUpdatedAt: NOW - MAIL_QUIET_MS - 1_000, version: '2.1.220',
+    }));
+    const opened = coord.openRun({ program: 'prog-a', title: 'prog-a', project: 'project-a', wave: 1, waveOf: 2, claimedBy: COORD });
+    if (!('id' in opened)) throw new Error('openRun refused');
+    coord.markDispatched(opened.id, WORKER, `${WORKER}-ws`, `ws/${WORKER}`, false, Date.now());
+    expect(coord.advance(opened.id, 'dispatched', 'coordinator').ok).toBe(true);
+    const brief = queueSystemMail(coord, { program: 'prog-a', wave: 1, waveOf: 2 }, { fromId: 'coordinator', toId: WORKER, runId: opened.id, kind: 'status', subject: 'wave-brief', body: 'the wave brief' });
+    if (!brief.queued) throw new Error('brief not queued');
+    const notices = () => operatorMail(coord).filter((m) => m.subject.startsWith('brief not taken'));
+    const rowsOf = (detail: string): number => (coord.db.prepare('SELECT COUNT(*) AS n FROM run_events WHERE runId = ? AND detail = ?').get(opened.id, detail) as { n: number }).n;
+    const pushes = () => sent.filter((p) => p.tag === `brief-not-taken-${opened.id}`);
+
+    for (let t = 0; t < BRIEF_NOTICE_MS - 60_000; t += 60_000) { await w.sweepMail(); vi.setSystemTime(Date.now() + 60_000); }
+    expect(rowsOf('brief-retry')).toBe(1);
+    vi.setSystemTime(Date.now() + 60_000);
+    // The brief pass has no catch of its own: the throw leaves `sweepMail`, and the tick's `void this.sweepMail().catch(...)` drops it.
+    await expect(w.sweepMail()).rejects.toThrow('boom');
+    expect(notices()).toEqual([]);
+    expect(rowsOf('brief-not-taken')).toBe(0);
+    expect(pushes()).toEqual([]);
+    expect(evidenceRows(coord)).toEqual([]);
+
+    vi.setSystemTime(Date.now() + BRIEF_RETRY_MS);
+    await w.sweepMail();
+    const told = notices();
+    expect(told).toHaveLength(1);
+    expect(told[0]).toMatchObject({ toId: COORD, runId: opened.id });
+    expect(rowsOf('brief-not-taken')).toBe(1);
+    expect(pushes()).toHaveLength(1);
+    const row = eventsOf(coord, opened.id).find((e) => e.detail === 'brief-not-taken')!;
+    expect(evidenceRows(coord)).toEqual([{ mailId: told[0]!.id, runId: opened.id, program: 'prog-a', eventId: row.id, notice: 'stall' }]);
+    vi.setSystemTime(Date.now() + BRIEF_RETRY_MS);
+    await w.sweepMail();
+    expect(notices()).toHaveLength(1);
+    expect(pushes()).toHaveLength(1);
+    expect(evidenceRows(coord)).toHaveLength(1);
   }, 40_000);
 });
 
