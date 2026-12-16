@@ -46,9 +46,9 @@ coordinator's second one), and its Project mode stays by repository.
 
 ## 3. Departures
 
-- **`D-TBD-stalled-in-programmes`** (call 5802). The spec's sketch put a stalled programme in Needs you. A stall is not a
-  question to the operator, so a stalled programme ranks first in Programmes instead, and a stored Programmes fold never
-  hides one (`programmesKept`). The coordinator accepted it; the number is the coordinator's to mint.
+- **D-9831** (call 5802; defined in the plan's Deviations found). The spec's sketch put a stalled programme in Needs you.
+  A stall is not a question to the operator, so a stalled programme ranks first in Programmes instead, and a stored
+  Programmes fold never hides one (`programmesKept`).
 - **How Refined draws a dead coordinator's workers changed.** Before, a gone coordinator's workers sat in its project
   card. Now the programme row draws its gone head and the head's own-card subtree; far members are drawn only for a live
   box, so a far worker of a dead head stays in the quiet group, drawn once.

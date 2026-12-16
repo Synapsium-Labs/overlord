@@ -317,7 +317,7 @@ Keyboard order is the DOM order: each group head, then per programme its title d
   - the needs-lone lift removed → `an asking plain row is in Needs you`; `restHeld` ignored → `the open session holds the quiet group open`; its Released and Archived arms dropped → `restHeld`.
   - `programmeOrder`'s known-before-unknown or title tie removed → `programme order`.
   - the row arm of `programmeProgress` removed → `row: 3 of 8 waves done`; the ending check removed → `ended row: frame waves`; the empty-row check removed → `empty row: frame waves`; the clamp removed → `the clamp`; the repos order reversed → the repos case; the provider's standing key replaced by a constant → the re-read case; a second provider mounted by `FleetCards` → `one programmes read in each skin and mode`.
-- [ ] **Step 2: Write the task note:** what was built, the rulings (calls 5802, 5803, 5809, 5810, 5812), every D-TBD departure with its reason, the red and green evidence of each case, the mutants, the pictures' paths in words, the change to how Refined draws a dead coordinator's workers, any process slip in the build (a tree edit not made through the file tools), and the read's other holders (the Runs board and the Programme screen).
+- [ ] **Step 2: Write the task note:** what was built, the rulings (calls 5802, 5803, 5809, 5810, 5812), every departure with its reason, the red and green evidence of each case, the mutants, the pictures' paths in words, the change to how Refined draws a dead coordinator's workers, any process slip in the build (a tree edit not made through the file tools), and the read's other holders (the Runs board and the Programme screen).
 - [ ] **Step 3: Run the guards that read the browser folder and the whole tree** (`test/typecheck-tests`, pwa `tsc --noEmit`, the ui `themes:check` if a token moved), then push once and open one draft PR from `ws/polish-left-panel-250` naming the ticket in words, no issue cited.
 
 ## Decisions (revision 4, after calls 5802, 5803, 5809, 5810 and 5812)
@@ -326,7 +326,7 @@ Built so far: Task 1 (`50be0297e0`), Task 3 (`82047f03d7`), Task 5 (`5ca769ff54`
 
 1. **A row per programme** (changed by call 5803), from `openCards`: led by a live or dead coordinator's box, a coordinator's second programme, or an orphan with no box; in both skins (call 5810).
 2. **The bar and count read the board's programmes read** (changed by call 5803): `usePrograms` once per fleet screen, mounted by `FleetScreen`, in a context of its own; no per-programme read, no server field. Waves done of declared waves; the frame's waves before the read lands.
-3. **Stalled programmes rank first in Programmes**, never in Needs you (accepted); a departure from the spec's sketch, written `D-TBD-stalled-in-programmes` in the task note, naming call 5802. A stored Programmes fold never hides one (`programmesKept`).
+3. **Stalled programmes rank first in Programmes**, never in Needs you (accepted); a departure from the spec's sketch, D-9831, naming call 5802. A stored Programmes fold never hides one (`programmesKept`).
 4. **Instrument's Status view draws every open programme** (changed by call 5810): its Needs you and Programmes groups take the panel's orphaned and second programmes beside its boxes (Task 4b). Its Project mode stays by repository.
 5. **A fleet with no open programme draws today's list unchanged** (accepted).
 6. **A row in no programme that asks the operator is drawn in Needs you** (changed by call 5803), as the Status view does.
@@ -336,4 +336,4 @@ Built so far: Task 1 (`50be0297e0`), Task 3 (`82047f03d7`), Task 5 (`5ca769ff54`
 
 ## Deviations found
 
-None yet. A departure is written in the task note as `D-TBD-<slug>` with its reason and named in the wave-done; `D-TBD-stalled-in-programmes` (decision 3) is owed there.
+- **D-9831**: a stalled programme ranks first in Programmes, never in Needs you (decision 3, call 5802). The spec's sketch put a stalled programme in Needs you; a stall is not a question to the operator, so it ranks first in Programmes instead, and a stored Programmes fold never hides one (`programmesKept`).
