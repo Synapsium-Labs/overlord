@@ -40,6 +40,8 @@ const NEWEST_SLOTS: ReadonlyArray<readonly [number, string]> = [
   [181, 'CREATE TABLE continuity_degrade_stays'],
   // Projects P1: the products tables and programs.product.
   [183, 'CREATE TABLE product_repositories'],
+  // Run notice provenance: the producer's word on a run notice's evidence row.
+  [184, 'ALTER TABLE admission_wake_mail ADD COLUMN notice'],
 ];
 
 /** A migration's text with SQL line comments dropped and whitespace collapsed, so a banner's wording never matches. */

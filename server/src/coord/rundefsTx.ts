@@ -8,7 +8,7 @@
 import { tx } from './tx.js';
 import { renderEnvelope } from './envelope.js';
 import type { RunRow, StallObservation } from './store.js';
-import type { SystemMailSender } from './rundefs.js';
+import type { RunNoticeWord, SystemMailSender } from './rundefs.js';
 import type { WatcherCoordPort } from './ports.js';
 import type { MailKind } from '../../../shared/api.js';
 import { readChecksRowDetail } from '../../../shared/landing.js';
@@ -148,6 +148,26 @@ export function insertSystemMailTx(
   // caller. It said "all five" for waves while `closeReviewRun` was a sixth.
   if (!stamped.ok) throw new Error(`delivery ${delivery.id} unstampable: ${stamped.why}`);
   return { mailId: inserted.id, deliveryId: delivery.id };
+}
+
+/**
+ * The evidence of one NEW run notice (run notice provenance; spec 2026-12-13, widened): binds the notice's MAIL row to the run
+ * and programme its transaction verified, to the observation row of its episode and to the producer's word. It is the ONE helper
+ * that calls `CoordStore.insertRunNoticeMail`, and it runs INSIDE the producer's own transaction, after `insertSystemMailTx` and
+ * the observation row, so a row that is not written withdraws the whole notice: it throws when the writer answers false (the
+ * insert reports no change), and `tx` rolls the transaction back. It opens no transaction (`tx` is not re-entrant). A duplicate,
+ * a refused or a run-less notice binds nothing and never calls it.
+ */
+export function bindRunNoticeMailTx(
+  coord: Pick<WatcherCoordPort, 'insertRunNoticeMail'>,
+  notice: RunNoticeWord,
+  mailId: number,
+  run: { id: number; program: string },
+  eventId: number,
+): void {
+  if (!coord.insertRunNoticeMail(mailId, run.id, run.program, eventId, notice)) {
+    throw new Error(`${notice} notice of run ${run.id}: the evidence row for mail ${mailId} was not written`);
+  }
 }
 
 /** What `queueStallNotice` did. `why` is `StallObservation`'s own refusal,

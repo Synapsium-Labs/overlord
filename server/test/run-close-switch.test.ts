@@ -164,6 +164,7 @@ describe('the store: three states per group, default shadow', () => {
     // Newest first: 180 (Kit wave 17: flow_pin_moves, dropped first; its index goes with it), 179 (U4-1: coordinator_calls.ticketKey; its column goes with the `DROP TABLE coordinator_calls` below), 178 (Task 6n: admission_wake_mail), 177 (the kickoff read's index, D-9772), 176 (the start scope record), 175 (Kit wave 16: flow_outcomes.gateItemId; its column goes with the `DROP TABLE flow_outcomes` below), 174 (the unattended lane's three tables; its stall-unattended row goes with lane_arm_settings), 172 (the plan act record), 171 (the stop's latch), 170 (the checkpointed entry), 169 (the done-ticket word), 168 (the two rollout tables), 167 (run_tip_seen; its stall-produced row goes with lane_arm_settings),
     // 166 (Flows columns, index and row), 165 (work_state_entries; its row goes with lane_arm_settings), then 163
     // (its row goes with lane_arm_settings too), then 162.
+    fresh.exec('ALTER TABLE admission_wake_mail DROP COLUMN notice;'); // run notice provenance
     fresh.exec('ALTER TABLE programs DROP COLUMN product; DROP INDEX product_repositories_by_repository; DROP TABLE product_repositories; DROP TABLE products;'); // 184, Projects P1: products
     fresh.exec('DROP TABLE claude_build_own_lists;'); // 183, own lists W2
     fresh.exec('DROP TABLE continuity_degrade_stays;'); // 182, the degrade stays (D-9771)

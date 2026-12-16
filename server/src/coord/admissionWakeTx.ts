@@ -14,7 +14,7 @@
 // A required write that reports no change after the guard passed is not a stale candidate: it throws, and `tx` rolls the whole
 // wake back (the lane catches it and the next pass asks again). Nothing is logged or pushed before commit.
 import { tx } from './tx.js';
-import { insertSystemMailTx } from './rundefsTx.js';
+import { bindRunNoticeMailTx, insertSystemMailTx } from './rundefsTx.js';
 import { admissionWakeDetail, admissionWakeMail, blockWokenWith, type AdmissionWaiter } from './admissionWake.js';
 import type { StallObservation } from './store.js';
 import type { WatcherCoordPort } from './ports.js';
@@ -41,9 +41,7 @@ export function queueAdmissionWake(coord: WatcherCoordPort, w: AdmissionWaiter, 
     const q = insertSystemMailTx(coord, { program: w.program }, {
       fromId: 'operator', toId: w.claimedBy, runId: w.runId, kind: 'status', subject: words.subject, body: words.body,
     });
-    if (!coord.insertAdmissionWakeMail(q.mailId, w.runId, w.program, seen.eventId)) {
-      throw new Error(`admission wake of run ${w.runId}: the evidence row for mail ${q.mailId} was not written`);
-    }
+    bindRunNoticeMailTx(coord, 'admission-wake', q.mailId, { id: w.runId, program: w.program }, seen.eventId);
     stampWoken(coord, w, at);
     wakeCapacityBlocks(coord, w, at);
     return { queued: true, mailId: q.mailId, deliveryId: q.deliveryId, eventId: seen.eventId };

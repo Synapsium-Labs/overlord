@@ -842,9 +842,10 @@ describe('coord.db: migration 4 — runs.dispatchStartedAt', () => {
     // and MIGRATIONS[176] (mail_runless_by_subject, the coordinator-kickoff read's partial index, D-9772),
     // and MIGRATIONS[177] (admission_wake_mail, the admission wake notice's evidence of the run it verified, Task 6n),
     // and MIGRATIONS[178] (coordinator_calls.ticketKey, the ticket a block names, coordinator unattended work U4-1),
-    // and MIGRATIONS[179] (flow_pin_moves, the flow pin's history, Kit wave 17).
-    expect(COORD_SCHEMA_VERSION).toBe(184);
-    expect(MIGRATIONS.length).toBe(184);
+    // and MIGRATIONS[179] (flow_pin_moves, the flow pin's history, Kit wave 17),
+    // and MIGRATIONS[184] (admission_wake_mail.notice, the producer's word on a run notice's evidence row, run notice provenance).
+    expect(COORD_SCHEMA_VERSION).toBe(185);
+    expect(MIGRATIONS.length).toBe(185);
   });
 
   it('is ADDITIVE: every column migration 1 wrote is still on the table, unchanged', () => {
@@ -1084,7 +1085,7 @@ describe('coord.db: migration 11— runs.kind and runs.reviews (design 2026-09-1
     // record), and MIGRATIONS[176] (the coordinator-kickoff read's partial index, D-9772), and MIGRATIONS[177] (the
     // admission wake's evidence table, Task 6n), and MIGRATIONS[178] (the ticket a block names), and MIGRATIONS[179] (the
     // flow pin's history, Kit wave 17); the migration above is still entry 11.
-    expect(COORD_SCHEMA_VERSION).toBe(184);
+    expect(COORD_SCHEMA_VERSION).toBe(185);
     const row = db.prepare('SELECT kind, reviews FROM runs').get() as { kind: string; reviews: number | null };
     expect(row).toEqual({ kind: 'work', reviews: null });
     db.close();

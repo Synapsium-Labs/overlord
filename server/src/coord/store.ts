@@ -219,6 +219,7 @@ import {
   MAIL_ROLE_IDS,
   holdReasonVerdict,
   type HoldReasonVerdict,
+  type RunNoticeWord,
 } from './rundefs.js';
 // `runLastMoves`' answer is declared by its consumer, the runs frame's wire composer (D-7334).
 import { incarnationOfMark, type RunLastMovesRead } from './runWire.js';
@@ -6904,16 +6905,18 @@ export class CoordStore {
     return Number(r.changes) === 1;
   }
 
-  /** The admission wake's evidence (Task 6n; spec 2026-12-13 §2): binds the new notice's MAIL row id to the run and
-   *  programme the wake verified and to the observation row of its episode. THE ONLY WRITER of `admission_wake_mail`,
-   *  insert-only (a plain INSERT: no `OR IGNORE`, so a second row for one mail throws on the primary key instead of
-   *  vanishing), called by `admissionWakeTx.ts#queueAdmissionWake` inside its transaction alone; it OPENS NO TRANSACTION
-   *  (`tx` is not re-entrant). True when exactly one row was written. A missing row for a mail means "no verified binding
-   *  from this writer" and never "another producer": mail an older build wrote has none. */
-  insertAdmissionWakeMail(mailId: number, runId: number, program: string, eventId: number): boolean {
+  /** A run notice's evidence (Task 6n; spec 2026-12-13 §2, widened to four producers): binds the new notice's MAIL row id to
+   *  the run and programme its transaction verified, to the observation row of its episode and to the producer's word
+   *  (`RunNoticeWord`). Renamed from `insertAdmissionWakeMail` when the stall, landing and turn-report notices joined the
+   *  admission wake. THE ONLY WRITER of `admission_wake_mail`, insert-only (a plain INSERT: no `OR IGNORE`, so a second row
+   *  for one mail throws on the primary key instead of vanishing), called by `rundefsTx.ts#bindRunNoticeMailTx` inside the
+   *  producer's transaction alone; it OPENS NO TRANSACTION (`tx` is not re-entrant). True when exactly one row was written.
+   *  A missing row for a mail means "no verified binding from this writer" and never "another producer": mail an older build
+   *  wrote has none. */
+  insertRunNoticeMail(mailId: number, runId: number, program: string, eventId: number, notice: RunNoticeWord): boolean {
     const r = this.db.prepare(
-      'INSERT INTO admission_wake_mail (mailId, runId, program, eventId) VALUES (?, ?, ?, ?)',
-    ).run(mailId, runId, program, eventId);
+      'INSERT INTO admission_wake_mail (mailId, runId, program, eventId, notice) VALUES (?, ?, ?, ?, ?)',
+    ).run(mailId, runId, program, eventId, notice);
     return Number(r.changes) === 1;
   }
 

@@ -77,6 +77,7 @@ describe('autoStartRowRead over migration 156 (Task 7)', () => {
     // Undo newest first, so the reopen replays 156 through 180. Undo 180's flow_pin_moves (Kit wave 17; its index goes with
     // the table), then 179's block ticket column (U4-1), then 178's admission wake evidence (Task 6n), then 177's kickoff
     // read index (D-9772), then 176's start scope record (M2-3), then 175's gate item link (Kit wave 16).
+    first.exec('ALTER TABLE admission_wake_mail DROP COLUMN notice;'); // run notice provenance
     first.exec('ALTER TABLE programs DROP COLUMN product; DROP INDEX product_repositories_by_repository; DROP TABLE product_repositories; DROP TABLE products;'); // 184, Projects P1: products
     first.exec('DROP TABLE claude_build_own_lists;'); // 183, own lists W2
     first.exec('DROP TABLE continuity_degrade_stays;'); // 182, the degrade stays (D-9771)
