@@ -3,7 +3,7 @@
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** When a send or a Send it rescue answers `box-unreadable`, the console's words never tell the person to clear the
-session's input box; they say nothing was sent and what the person can safely do in the terminal.
+session's input box; they claim only what the sender proves and say what the person can safely do in the terminal.
 
 **Architecture:** Words only. The two `box-unreadable` sentences in the PWA's refusal words module
 (`pwa/src/lib/refusalWords.ts`, L1) change, with the comments that argued for the clear. Every reader keeps its line: the
@@ -44,7 +44,7 @@ In A the advice throws the person's own unsent draft away; in D and F it throws 
 one where clearing is the only safe act, and in D and F "then send again" after the person sends the box from the
 terminal sends the message twice.
 
-## Words (ruled: call 5926, go with changes on `a964e208c6`)
+## Words (ruled: call 5926, go with changes on `a964e208c6`; round 0, replaced by fix round 1 below)
 
 - send table (`box-unreadable`):
   `The session’s input box can’t be read from here, so nothing was sent. In the terminal, check what the box holds before you send or change it — clearing it loses that text.`
@@ -52,7 +52,8 @@ terminal sends the message twice.
   `The box can’t be read from here, so Enter was not pressed. In the terminal, check what the box holds before you send or change it — clearing it loses that text.`
 
 Why these: "can’t be read" is true in every case above (tall box, labelled rule, no box on screen), where "too full" is
-not; "nothing was sent" / "Enter was not pressed" is true in every case (no Enter is pressed on any arm); the advice is
+not; "nothing was sent" / "Enter was not pressed" was argued true in every case (no plain Enter is pressed on any arm),
+but review 6164 F1 showed the send half is not proven after typing (see the fix-round section below); the advice is
 to check first, not an act, because in cases C and E the box may hold a fragment that sending would send (the
 coordinator's ruling; the plan first proposed "send or shorten", which is unsafe there); the last clause names the one
 act that loses the text, as a warning, never as advice. "then send again" is dropped: after case D or F the person may
@@ -66,12 +67,37 @@ Considered and set aside:
 - Splitting the sentence by case: the console cannot tell whose text is in the box (the sender reads nothing), and the
   scope is words only, no new field.
 
+## Fix round 1 (review 6164, ruled in call 5952): the words that ship
+
+These replace the two sentences above; the Step 1 code block below is the round-0 file, and
+`pwa/test/box-unreadable-words.test.ts` as committed is the authority.
+
+- send table (`box-unreadable`):
+  `The session’s input box can’t be read from here, so sending stopped. Part of this message may already be in the session or in its box: look at the terminal before you send or change anything — clearing the box loses what it holds. If you send it from the terminal, discard it here, so Retry doesn’t send it twice.`
+- submit table (`box-unreadable`):
+  `The box can’t be read from here, so Enter was not pressed. Look at the terminal before you send or change anything — clearing the box loses what it holds. If you send it from the terminal, discard it here, so Retry doesn’t send it twice.`
+
+- F1: the send arms that answer after our message was typed (cases D, E, F) follow the line loop's `M-Enter`, which the
+  sender records once submitting a long first line alone (the auto-submit split), and nothing checks for that before
+  the answer. One code covers every arm and the words module cannot tell them apart, so one sentence must fit all: it
+  no longer says nothing was sent. The submit sentence keeps "Enter was not pressed": `submitEnter` answers before its
+  one Enter on its only path.
+- F2: both sentences end with a Discard clause. The failed bubble keeps Retry and Discard, and Retry types the message
+  again, so a person who sends it from the terminal discards it here.
+- F3: the never-advises case covers the other spellings of clearing (`Ctrl+C`, `Ctrl C`, `^C`, Esc, empty, wipe, delete,
+  `C-u`), proved by mutants that re-word the source and the test's own constant together.
+- Tests added: `claims only what every arm proves`, and `tells the person to discard the message here if they send it
+  from the terminal`. The exact pins and the snapshot stay.
+- F5: `api.test.ts`'s comment names the other failures that send the person to the terminal (`draft-clear-failed`, and
+  the submit table's `enter-ignored` and `blank-first-row`).
+
 ## Global Constraints
 
 - Words only, in `pwa/src/lib/refusalWords.ts`, drawn by its existing readers. No change under `server/`, `shared/`,
   `agent/` or `ccd/`; no new route, field, setting or export.
 - Copy keeps the module's typographic apostrophe (`’`) and em dash (`—`), as the old sentences do.
-- Every test runs through `ccrc test -- npx vitest run --maxWorkers=2 <files>` from inside `pwa/`, in the foreground.
+- Every test runs through `ccrc test -- ./node_modules/.bin/vitest run --maxWorkers=2 <files>` from inside `pwa/`, in
+  the foreground (the package's own binary, never bare `npx vitest`).
 - Public repository: no private names, hosts, absolute paths or tracker ids in code, commits, notes or the PR.
 
 ## Review Focus
@@ -85,7 +111,8 @@ Considered and set aside:
 - The failed bubble in a session shows the new sentence through the store. Pinned by
   `the session store's failed bubble carries the new sentence` (Task 1).
 - Our own tall send left in the box (D, F): the person may send it from the terminal while the failed bubble still offers
-  Retry, which would send it twice. Words cannot fix that; recorded as a carry in the task note, not this wave's change.
+  Retry, which would send it twice. Since fix round 1 the words ask the person to discard the message here after a
+  terminal send; the carry in the task note covers cases A, D, E and F.
 - `verify-failed`'s collapsed sentence and every other code's sentence are unchanged: the characterization snapshot
   changes in exactly the three `box-unreadable` cells (Task 1).
 
@@ -154,7 +181,7 @@ if the pending bubble's fields are named otherwise there, use those names and ke
 
 - [ ] **Step 2: Run it and see it fail**
 
-Run (in `pwa/`): `ccrc test -- npx vitest run --maxWorkers=2 test/box-unreadable-words.test.ts`
+Run (in `pwa/`): `ccrc test -- ./node_modules/.bin/vitest run --maxWorkers=2 test/box-unreadable-words.test.ts`
 Expected: FAIL on all five cases (the old sentences), and the failures are assertion failures, not import errors.
 
 - [ ] **Step 3: Change the two table entries to `SEND` and `SUBMIT` above, byte for byte, and rewrite both comments**
@@ -172,7 +199,7 @@ Only those three strings; every other cell byte-identical (`git diff` of the fil
 
 - [ ] **Step 5: Run the new file, the characterization file and the two older pins**
 
-Run (in `pwa/`): `ccrc test -- npx vitest run --maxWorkers=2 test/box-unreadable-words.test.ts test/refusal-words.characterization.test.ts test/api.test.ts test/stores.test.ts test/overlord-chat.test.tsx test/overlord-chat-words.test.ts`
+Run (in `pwa/`): `ccrc test -- ./node_modules/.bin/vitest run --maxWorkers=2 test/box-unreadable-words.test.ts test/refusal-words.characterization.test.ts test/api.test.ts test/stores.test.ts test/overlord-chat.test.tsx test/overlord-chat-words.test.ts`
 Expected: all pass (`api.test.ts`'s send-failure copy case asserts `terminal` only, which still holds).
 
 - [ ] **Step 6: Mutation proof, recorded in the task note**
@@ -182,7 +209,7 @@ submit sentence. Expected: the send mutant reds `pins the send sentence`, `never
 `the Overlord chat shows the new sentence` and `the session store's failed bubble carries the new sentence`; the submit
 mutant reds `pins the submit sentence` and `never advises clearing the box`. Put the module back and re-run green.
 The task note records: the measurement table; every site in `server/src/inject/send.ts` that answers `box-unreadable`,
-each shown to come before any Enter (so "nothing was sent" and "Enter was not pressed" can be re-checked if wave 257
+each shown to come before any plain Enter (so what the words claim can be re-checked if wave 257
 changes the sender); that the sender's own comment at the all-polls-absent site still says the name tells the person to
 clear an over-tall draft, which is wave 257's to change; the carry above (our own tall send sent from the terminal, then
 Retry sends it twice); the plan amendment commit; the words before and after; the mutants and their red cases; the
