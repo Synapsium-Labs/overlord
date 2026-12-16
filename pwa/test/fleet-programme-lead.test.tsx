@@ -10,6 +10,8 @@ import { act, cleanup, fireEvent } from '@testing-library/react';
 import { INSTRUMENT, REFINED } from '@overlord/ui';
 import type { FleetSession, ProgrammesAnswer, RunSummary, UpdatesView } from '../../shared/api';
 import { FleetCards } from '../src/fleet/FleetCards';
+import { FleetProgrammesProvider } from '../src/fleet/FleetProgrammes';
+import { openCards } from '../src/screens/usePrograms';
 import { api } from '../src/lib/api';
 import { resetAcks } from '../src/lib/seen';
 import { setSkin } from '../src/lib/skin';
@@ -164,7 +166,13 @@ describe('the list led by programmes (Refined)', () => {
     const w = join(billing(), plainC());
     const store = newStore();
     store.setState(frames(w));
-    renderFleet(<FleetCards selectedId={null} onOpen={noop} lead="projects" />, store);
+    // Under the screen's context with the open programme's card, so the panel itself would lead with programmes: only the
+    // `lead` prop keeps the list by project (mutation M4).
+    const cards = openCards(w.runs.filter((r) => r.closedAt === null), null);
+    expect(cards.length).toBe(1);
+    renderFleet(
+      <FleetProgrammesProvider answer={null} cards={cards}><FleetCards selectedId={null} onOpen={noop} lead="projects" /></FleetProgrammesProvider>,
+      store);
     expect(document.querySelector('.fleet-lead')).toBeNull();
     expect(document.querySelector('section.proj-card section.pg-box')).not.toBeNull();
     expect(holdKeys.at(-1)).not.toContain('#lead:');
