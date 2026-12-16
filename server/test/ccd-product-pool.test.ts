@@ -12,7 +12,7 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
 import {
-  CCD, makeCcdHarness, plantPoolEpoch, seedAccountsSh, WS_ADD_REAL_SPAWN, type CcdHarness,
+  CCD, ccdSource, makeCcdHarness, plantPoolEpoch, seedAccountsSh, WS_ADD_REAL_SPAWN, type CcdHarness,
 } from './ccdWsHelpers.js';
 import { DEFAULT_TEST_ROSTER } from './helpers.js';
 
@@ -262,11 +262,19 @@ describe('ws-add --product: the session\'s project, written once at spawn (call 
   });
 
   it('an older ccd (the flag arm removed) refuses the LEADING flag loudly, never places the workspace silently', () => {
+    // The copy: ccd/ccd less its `--product` arm, beside regular-file copies of its libraries (the loader refuses a linked
+    // one), as `ccd-ws-add-base.test.ts`'s W5-B8 builds its older ccd. What it lost is checked against the arm the PROGRAM
+    // scan finds (`ccdSource()`), so the arm is nowhere else in ccd or its libraries.
     const src = fs.readFileSync(CCD, 'utf8');
-    const arm = src.split('\n').filter((l) => /^\s+--product(=\*)?\)/.test(l));
+    const ARM = /^\s+--product(=\*)?\)/;
+    const arm = src.split('\n').filter((l) => ARM.test(l));
     expect(arm, 'the flag arm is two lines, `--product)` and `--product=*)`').toHaveLength(2);
-    const older = path.join(h.home, 'ccd-older');
-    fs.writeFileSync(older, src.split('\n').filter((l) => !arm.includes(l)).join('\n'), { mode: 0o755 });
+    expect(ccdSource().split('\n').filter((l) => ARM.test(l)), 'and nowhere else in ccd or its libraries').toEqual(arm);
+    const dir = path.join(h.home, 'older-ccd');
+    fs.mkdirSync(dir, { recursive: true });
+    fs.cpSync(path.join(path.dirname(CCD), 'lib'), path.join(dir, 'lib'), { recursive: true, dereference: true });
+    const older = path.join(dir, 'ccd');
+    fs.writeFileSync(older, src.split('\n').filter((l) => !ARM.test(l)).join('\n'), { mode: 0o755 });
     plantProducts({ 7: 'repo-b' });
     let status = 0; let out = '';
     try {
