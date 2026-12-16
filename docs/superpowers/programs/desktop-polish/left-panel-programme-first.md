@@ -72,7 +72,10 @@ coordinator's second one), and its Project mode stays by repository.
 - **The coordinator words wrap** instead of clipping, found in the browser pictures: at 1280 the 320 px column cut
   "coordinated by coord-p, under port-api" before the programme's name.
 - **The read's other holders**: the Runs board and the Programme screen call `usePrograms` themselves, as before. The fleet
-  list's read is a third call site of the same hook, not a second mechanism.
+  list's read is a third call site of the same hook, not a second mechanism. Main's projects index store
+  (`stores/projects.ts`, programme console C1, absorbed at the merge-queue ejection below) is a further holder: it reads
+  `GET /api/programmes` through the api itself, beside its products and portfolio reads, so with the fleet list on screen
+  the console reads it twice per change. Sharing one holder is a follow-up.
 - **The lead heads inherit the page ink**: a secondary ink for the count and the lone row's project label would need a row
   in the contrast audit; left for a later wave.
 - **Nine existing card cases draw the projects lead.** Where a case is about a project card as such (a bracket never
@@ -192,6 +195,19 @@ programme to lead with; it now renders under the open programme's card and goes 
 (the dead-head guard dropped in the panel alone), is equivalent: `fleetBoxes` gives a gone box no members, and the guard
 upstream is M13a, killed. A second provider mounted in the projects-lead branch hung the files that do not stub the read,
 so that variant was stopped and not counted; the one inside the programme-led list (M31) is killed.
+
+### The merge-queue ejection (dequeued, base `c63952739a`)
+
+Main had landed programme console C1, whose side panel (`SidePanelList`) takes the fleet list as its fallback, in the
+same lines of `FleetScreen.tsx` that mount this wave's read. The merge keeps both: the read sits around the side panel,
+not inside its fallback, because the panel draws its fallback at two places in its tree and so remounts it when the
+console index answers, and a read inside would read again. C1's projects index is a further holder of the programmes
+read (section 3), so counting every call to the api counted two. The three "one programmes read" cases now count this
+wave's reader alone: the list file hands `usePrograms` a reader that counts its calls and reads through the api as the
+default does, and the index, which calls the api itself, never reaches that count (call 5968, ask 1263: the list file's
+edit outside the ejection's named path). Mutants, each applied and restored by the file tools with the sha checked: the
+read mounted twice in `FleetScreen.tsx` turns all three cases red (`expected 2 to be 1`); a read per programme drawn
+in `FleetCards` turns the Refined case red (`expected 2 to be 1`; Instrument's modes do not draw that path).
 
 ## 5. Pictures
 

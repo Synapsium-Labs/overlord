@@ -32,6 +32,20 @@ vi.mock('../src/fleet/useHoldView', async (load) => {
   return { useHoldView: (...args: Parameters<typeof real.useHoldView>): void => { holdKeys.push(args[1]); real.useHoldView(...args); } };
 });
 
+// This wave's programmes read, counted alone: `usePrograms`, the hook the fleet screen's read calls, is handed a reader that
+// counts its calls and reads through the api as the default does. Another holder of the same read (the console's projects
+// index, the Runs board) calls the api directly, so it never reaches this count.
+const listReads = vi.hoisted((): { calls: number } => ({ calls: 0 }));
+vi.mock('../src/screens/usePrograms', async (load) => {
+  const real = await load<typeof import('../src/screens/usePrograms')>();
+  const counted: typeof real.readProgrammes = (since) => { listReads.calls += 1; return real.readProgrammes(since); };
+  return {
+    ...real,
+    usePrograms: (args: Parameters<typeof real.usePrograms>[0]): ReturnType<typeof real.usePrograms> =>
+      real.usePrograms({ ...args, read: args.read ?? counted }),
+  };
+});
+
 const QUIET = 2 * HOUR;
 const noop = (): void => {};
 const FOLDED_KEY = 'ccrc.fleet-folded.v1';
@@ -524,10 +538,11 @@ describe('one programmes read in each skin and mode', () => {
     ['Instrument Status', (w: World) => { mountInstrument(w, 'status'); }],
     ['Instrument project', (w: World) => { mountInstrument(w, 'project'); }],
   ] as const)('%s: one call on mount, never one per programme', async (_name, mount) => {
-    const read = vi.spyOn(api, 'programmes');
+    // This wave's reader alone (`listReads`, above): the console's projects index also reads the programmes, through the api.
+    listReads.calls = 0;
     mount(join(billing(false), portApi(), stalled(), orphan(), plainC()));
     await settle();
-    expect(read).toHaveBeenCalledTimes(1);
+    expect(listReads.calls).toBe(1);
     cleanup();
   });
 });
