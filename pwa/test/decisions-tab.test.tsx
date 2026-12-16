@@ -93,7 +93,7 @@ describe('the Decisions tab', () => {
     expect(document.querySelector('li[data-call="7"]')!.hasAttribute('aria-current')).toBe(false);
     view.unmount();
     draw({ read: read([call({ id: 7 })]), call: 99 });
-    expect(document.querySelector('[data-call-target="absent"]')!.textContent).toBe(DECISIONS_TEXT.absent);
+    expect(document.querySelector('[data-call-absent]')!.textContent).toBe(DECISIONS_TEXT.absent);
   });
 
   it('the end proposal links its item; a failed read is said, never drawn as no calls', () => {

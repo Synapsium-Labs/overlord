@@ -46,6 +46,19 @@ function BigCallRow({ call, now, acts, targeted }: { call: CallView; now: number
   );
 }
 
+/** A list of calls that carry no act (the parked threads and the routine calls), each by its own line. */
+function PlainCallRows({ calls, line, targetId }: { calls: readonly CallView[]; line: (c: CallView) => string; targetId: number | null }): ReactNode {
+  return (
+    <ul className="wl-calls-list">
+      {calls.map((c) => (
+        <li key={c.id} className="wl-call" data-call={c.id} {...targetMarks(c.id === targetId)}>
+          <span className="wl-call-line">{line(c)}</span>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 export function DecisionsTab({ slug, view, read, now, call = null, itemHref, onSeen, onOverturn }: {
   slug: string; view: WaitingView | null; read: DecisionsReadState; now: number;
   /** The call a link names (`?call=<id>`), or null. */
@@ -87,7 +100,7 @@ export function DecisionsTab({ slug, view, read, now, call = null, itemHref, onS
       {read !== 'reading' && read !== 'failed' && groups !== null && (
         <>
           <p className="wl-note" data-asks="">{asksLine(read.asks)}</p>
-          {target?.at === 'absent' && <p className="wl-note" role="status" data-call-target="absent">{DECISIONS_TEXT.absent}</p>}
+          {target?.at === 'absent' && <p className="wl-note" role="status" data-call-absent="">{DECISIONS_TEXT.absent}</p>}
           {read.calls.length === 0 && <p className="wl-note">{DECISIONS_TEXT.none}</p>}
           {groups.big.length > 0 && (
             <section className="wl-calls" data-group="big" aria-label={DECISIONS_TEXT.big}>
@@ -100,25 +113,13 @@ export function DecisionsTab({ slug, view, read, now, call = null, itemHref, onS
           {groups.block.length > 0 && (
             <section className="wl-calls" data-group="block" aria-label={DECISIONS_TEXT.block(groups.block.length)}>
               <h3 className="pv-h">{DECISIONS_TEXT.block(groups.block.length)}</h3>
-              <ul className="wl-calls-list">
-                {groups.block.map((c) => (
-                  <li key={c.id} className="wl-call" data-call={c.id} {...targetMarks(c.id === targetId)}>
-                    <span className="wl-call-line">{blockLine(c, now)}</span>
-                  </li>
-                ))}
-              </ul>
+              <PlainCallRows calls={groups.block} line={(c) => blockLine(c, now)} targetId={targetId} />
             </section>
           )}
           {groups.routine.length > 0 && (
             <details ref={routine} className="wl-calls" data-group="routine">
               <summary className="wl-calls-sum">{DECISIONS_TEXT.routine(groups.routine.length)}</summary>
-              <ul className="wl-calls-list">
-                {groups.routine.map((c) => (
-                  <li key={c.id} className="wl-call" data-call={c.id} {...targetMarks(c.id === targetId)}>
-                    <span className="wl-call-line">{callLine(c, now)}</span>
-                  </li>
-                ))}
-              </ul>
+              <PlainCallRows calls={groups.routine} line={(c) => callLine(c, now)} targetId={targetId} />
             </details>
           )}
         </>
