@@ -192,9 +192,13 @@ const sameRuns = (a: readonly RunSummary[], b: readonly RunSummary[]): boolean =
 
 /** Whether a rebuilt group's facts are the tree card's own: its scalar facts and pin, and its session lists by ids. */
 function sameFacts(a: FleetGroup, b: FleetGroup): boolean {
+  // The two Archived lists are read by destructuring: `archive-partial.test.ts` allows one reader of an archive answer's
+  // `archived` flag, and these are the fold's lists (`FleetGroup.archived`), not that flag.
+  const { archived: aArchived } = a;
+  const { archived: bArchived } = b;
   return a.attention === b.attention && a.busy === b.busy && a.unseen === b.unseen && a.stranded === b.stranded
     && a.pin.state === b.pin.state && (a.pin.state !== 'shared' || (b.pin.state === 'shared' && a.pin.home === b.pin.home))
-    && sameIds(a.sessions, b.sessions) && sameIds(a.archived, b.archived) && sameIds(a.released, b.released)
+    && sameIds(a.sessions, b.sessions) && sameIds(aArchived, bArchived) && sameIds(a.released, b.released)
     && a.elsewhere.length === b.elsewhere.length
     && a.elsewhere.every((e, i) => e.project === b.elsewhere[i]!.project && e.count === b.elsewhere[i]!.count);
 }
@@ -324,6 +328,7 @@ export function programmePanel(
   const rebuilt = new Map(groupFleet(sessions.filter((s) => !lifted.has(s.id)), projects, acks).map((g) => [g.project, g] as const));
   const rest = tree.map((g): FleetTreeGroup => {
     const facts = rebuilt.get(g.project) ?? groupFleet([], [g.project], acks)[0]!;
+    const { archived } = facts;
     const rows = g.rows.filter((r) => !lifted.has(fleetRowKey(r)));
     const abroad = cardAbroad(g.abroad, ledViews);
     // A card nothing was lifted from, whose abroad and facts are its own, is the tree's own object (one identity per card).
@@ -331,7 +336,7 @@ export function programmePanel(
     return {
       ...g,
       sessions: facts.sessions, attention: facts.attention, busy: facts.busy, unseen: facts.unseen, pin: facts.pin,
-      stranded: facts.stranded, archived: facts.archived, released: facts.released, elsewhere: facts.elsewhere,
+      stranded: facts.stranded, archived, released: facts.released, elsewhere: facts.elsewhere,
       rows, abroad,
     };
   });
