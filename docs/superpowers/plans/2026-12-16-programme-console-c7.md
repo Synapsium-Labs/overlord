@@ -68,7 +68,7 @@ one can be made. No credential: Keryx's API is read without one until its shape 
 - **D-9816** — the tracker link needs a migration: three columns on `products` (`trackerKind`, `trackerBase`,
   `trackerProjectKey`) and one on `plan_tickets` (`trackerKey`), in one slot. No settings table holds per-project values, and
   the link is the project's own fact with the project's one writer, so a second store beside `products` would be a second
-  writer. The slot is positional, 185, behind P1's 184 on `main`; whoever lands later renumbers (`reslot.py`'s idiom).
+  writer. The slot is positional, 186, behind Kit wave 18's 185 on `main`; whoever lands later renumbers (`reslot.py`'s idiom).
 - **D-9817** — Keryx's API is not known, so the adapter's read path (`<base>/api/tickets/<KEY>`), the fields it reads (title,
   description, status, url, comments) and the link out (`<base>/tickets/<KEY>`) are this wave's assumption, each spelled once
   (`keryxHttp.ts#KERYX_TICKET_API_PATH`, `shared/products.ts#trackerTicketHref`). A Keryx ticket key takes Jira's grammar
