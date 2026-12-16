@@ -56,12 +56,9 @@ import { BUCKET_ORDER, sessionAsk, substrateFault, type FleetSession, type Sessi
 import { isUnseen, type Acks } from '../lib/seen';
 import type { FleetTreeGroup } from './fleetTree';
 import type { FleetRow } from './nestFleet';
-import {
-  boxNeeds, boxOrder, boxState, programmeBoxes, rowRun, type BoxState, type ProgHue, type ProgrammeBoxView, type Tray,
-} from './programmeBoxes';
-import { coordinatorPresence } from './presence';
+import type { BoxState, ProgHue, ProgrammeBoxView, Tray } from './programmeBoxes';
+import { fleetBoxes, NO_CLOCK, type BoxClock } from './programmePanel';
 import { operatorAsk } from './rollup';
-import { runLastMove } from './runWords';
 import { sortFleet } from './sortFleet';
 
 /** Why a Needs-you session needs you. `null` is "no field says", never a fifth reason. */
@@ -170,17 +167,8 @@ export interface StatusViewGroup {
   readonly held: boolean;
 }
 
-/** What a box's state reads besides the runs (Task G1c, D-7380; the same three inputs `cardBoxes` takes for a project card):
- *  the instant it is read at, the stall watch's own quiet time (null when the runs frame carries none, so no box stalls,
- *  D-7376) and the operator's pause (D-7373, the coord frame's). */
-export interface BoxClock {
-  readonly now: number;
-  readonly quietMs: number | null;
-  readonly paused: boolean;
-}
-
-/** No threshold and no pause: a view handed no clock reads every box moving. */
-const NO_CLOCK: BoxClock = { now: 0, quietMs: null, paused: false };
+// `BoxClock` lives with the box-and-members step it feeds (programmePanel.ts); re-exported so no importer changes.
+export type { BoxClock } from './programmePanel';
 
 const rowSession = (r: FleetRow): FleetSession | null => (r.kind === 'session' ? r.session : null);
 
@@ -197,43 +185,17 @@ export function statusView(
   sessions: readonly FleetSession[], tree: readonly FleetTreeGroup[], acks: Acks, selectedId: string | null,
   coordOf: (id: string) => FleetSession | null, frameSeen: boolean, clock: BoxClock = NO_CLOCK,
 ): StatusViewGroup[] {
-  const cards = tree.map((g) => ({
-    project: g.project, runs: [...g.runs, ...g.claimed], prog: programmeBoxes(g.rows, g.runs, g.claimed, runLastMove, g.hues),
-  }));
-  // Each box's members: its children on its own card, and its far workers, rows of other cards' `elsewhere`. Each is
-  // read on the card that draws it, with the hue of the programme it works for. A spawn is no member: the Status view
-  // draws sessions only.
-  const heads = new Set(cards.flatMap(({ prog }) => prog.boxes.map((b) => b.coordinatorId)));
-  const gone = new Set([...heads].filter((id) => {
-    const presence = coordinatorPresence(id, coordOf(id), frameSeen);
-    return presence === 'dead';
-  }));
-  const members = new Map<string, { session: FleetSession; hue: ProgHue | undefined }[]>();
-  // A box's own children first, then its far workers, each in its card's order.
-  const placed = [
-    ...cards.flatMap((c) => c.prog.boxes.flatMap((b) => b.children.map((row) => [c, b.coordinatorId, row] as const))),
-    ...cards.flatMap((c) => c.prog.elsewhere.map((row) => [c, rowRun(row, c.runs)?.claimedBy ?? null, row] as const)),
-  ];
-  for (const [{ runs, prog }, by, row] of placed) {
-    if (by === null || !heads.has(by) || gone.has(by) || row.kind !== 'session') continue;
-    const member = { session: row.session, hue: prog.hues.get(rowRun(row, runs)?.program ?? '') };
-    members.set(by, [...(members.get(by) ?? []), member]);
-  }
-  // Drawn by a box: its coordinator, as its head, and every member, in its tray or nowhere.
-  const inBox = new Set([...heads, ...[...members.values()].flat().map((m) => m.session.id)]);
-  const boxes = cards.flatMap(({ project, prog }) => prog.boxes.map((view): StatusBox => {
-    const mine = members.get(view.coordinatorId) ?? [];
-    const drawn = mine.filter((m) => operatorAsk(m.session) || m.session.id === selectedId);
+  // The box-and-members step is `fleetBoxes`' (programmePanel.ts): which coordinators are boxes, their members, their
+  // state and what they draw. This view keeps each box's tray (the members that ask the operator, or are open) and its groups.
+  const { boxes: fleet, drawn: inBox } = fleetBoxes(tree, coordOf, frameSeen, clock);
+  const boxes = fleet.map(({ view, state, project, members, gone }): StatusBox => {
+    const drawn = members.filter((m) => operatorAsk(m.session) || m.session.id === selectedId);
     return {
-      view, project,
+      view, project, state, gone,
       tray: { rows: drawn.map((m): FleetRow => ({ kind: 'session', depth: 1, session: m.session })), summary: null },
       hues: new Map(drawn.flatMap((m) => (m.hue === undefined ? [] : [[m.session.id, m.hue] as const]))),
-      // A gone box's children are rows of their own, so only its coordinator's own ask makes it need you.
-      state: boxState(view, gone.has(view.coordinatorId) ? operatorAsk(view.coordinator)
-        : boxNeeds(view) || mine.some((m) => operatorAsk(m.session)), clock.now, clock.quietMs, clock.paused),
-      gone: gone.has(view.coordinatorId),
     };
-  })).sort(boxOrder);
+  });
   const lone = sessions.filter((s) => !inBox.has(s.id));
   const byBucket = new Map(groupByStatus(lone, acks).map((g) => [g.bucket, g] as const));
 
