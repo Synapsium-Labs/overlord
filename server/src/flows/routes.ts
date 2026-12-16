@@ -44,6 +44,20 @@ export interface FlowsRouteOpts {
   needsOf?: (doc: FlowDoc) => FlowNeedsView;
 }
 
+/** One published version's document, or why it cannot be had, each reason its own answer: a failed read is `unavailable`, a version
+ *  row that is not there is `missing`, and a stored document that does not parse is `conflict` with the parse reason. The move door
+ *  and the default door both read a version through this, so neither folds an unreadable document into "no needs". */
+function versionDocOf(coord: CoordStore, id: number, version: number):
+  { doc: FlowDoc } | { refusal: 'unavailable' | 'conflict'; detail: string } | { missing: true } {
+  const read = coord.readFlowVersion(id, version);
+  if (!read.ok) return { refusal: 'unavailable', detail: read.detail };
+  if (read.value === null) return { missing: true };
+  if (!read.value.doc.ok) {
+    return { refusal: 'conflict', detail: `flow ${id} version ${version} cannot be read: ${read.value.doc.reason}` };
+  }
+  return { doc: read.value.doc.doc };
+}
+
 export function registerFlowsRoutes(app: FastifyInstance, opts: FlowsRouteOpts): void {
   const now = opts.now ?? Date.now;
   const refuse = (reply: Parameters<typeof refuseRoute>[0], r: DoorRefusal | MoveRefusal) =>
@@ -85,18 +99,19 @@ export function registerFlowsRoutes(app: FastifyInstance, opts: FlowsRouteOpts):
     if (d.widens && !opts.gate(req, reply, { cap: null, stepUp: true }).pass) return reply;
     // Kit wave 19: naming a flow reads its NEWEST version's needs (the version a new programme pins), after the step-up and before
     // the write. A flow that is absent or has no version reads nothing here: the store's own answers (`not-found`, `unpublished`)
-    // stand. Clearing never reads the store.
+    // stand. A newest version the read cannot give is refused, never checked as if it had no needs: a failed read or a version row
+    // the list named but the read does not find is `unavailable`, and a stored document that does not parse is `conflict` with the
+    // parse reason (`versionDocOf`, the move door's own). Clearing never reads the store.
     if (d.flowId !== null && opts.needsOf !== undefined) {
       const flow = opts.coord.readFlow(d.flowId);
       if (!flow.ok) return refuseRoute(reply, 'unavailable', { detail: flow.detail });
       const newest = flow.value === null ? undefined : Math.max(0, ...flow.value.versions.map((v) => v.version));
       if (newest !== undefined && newest > 0) {
-        const version = opts.coord.readFlowVersion(d.flowId, newest);
-        if (!version.ok) return refuseRoute(reply, 'unavailable', { detail: version.detail });
-        if (version.value !== null && version.value.doc.ok) {
-          const needs = needsRefusalOf(opts.needsOf(version.value.doc.doc));
-          if (needs !== null) return refuse(reply, needs);
-        }
+        const version = versionDocOf(opts.coord, d.flowId, newest);
+        if ('refusal' in version) return refuseRoute(reply, version.refusal, { detail: version.detail });
+        if ('missing' in version) return refuseRoute(reply, 'unavailable', { detail: `flow ${d.flowId} has no version ${newest}` });
+        const needs = needsRefusalOf(opts.needsOf(version.doc));
+        if (needs !== null) return refuse(reply, needs);
       }
     }
     const done = opts.coord.setDefaultFlow(d.flowId);
@@ -192,15 +207,7 @@ export function registerFlowsRoutes(app: FastifyInstance, opts: FlowsRouteOpts):
       // Both documents are read before `decideMove`, so a corrupt or unreadable document answers before an ended programme
       // (they are cheap). A document is read only where one exists to read: with no pin, or a `to` that is not published,
       // `decideMove` refuses before it reads the preview.
-      const docOf = (version: number): { doc: FlowDoc } | { refusal: 'unavailable' | 'conflict'; detail: string } | { missing: true } => {
-        const read = coord.readFlowVersion(id, version);
-        if (!read.ok) return { refusal: 'unavailable', detail: read.detail };
-        if (read.value === null) return { missing: true };
-        if (!read.value.doc.ok) {
-          return { refusal: 'conflict', detail: `flow ${id} version ${version} cannot be read: ${read.value.doc.reason}` };
-        }
-        return { doc: read.value.doc.doc };
-      };
+      const docOf = (version: number) => versionDocOf(coord, id, version);
       const from = pin === null ? { missing: true as const } : docOf(pin.version);
       const to = published.includes(body.to) ? docOf(body.to) : { missing: true as const };
       for (const d of [from, to]) if ('refusal' in d) return refuseRoute(reply, d.refusal, { detail: d.detail });

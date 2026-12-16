@@ -621,6 +621,34 @@ describe('the Flows doors refuse a version whose packages the kit store cannot s
     await app.close();
   });
 
+  // Review finding (fix round 1): a newest version the read cannot give is refused, never checked as "no needs". Red when the door
+  // skips the check for a document that does not parse: the flow becomes the default and new programmes pin an unmeasured version.
+  it('naming as the default a flow whose newest stored document does not parse is conflict with the parse reason, and the default stays', async () => {
+    const { app, coord, reads } = await rig(storeOf('package-a'));
+    const id = await draftOf(app, docWith('Flow A', null));
+    expect((await publish(app, id)).json()).toEqual({ ok: true, version: 1 });
+    coord.db.prepare('UPDATE flow_versions SET doc = ? WHERE flowId = ? AND version = 1').run('{"schema": 9}', id);
+    reads.n = 0;
+    const put = await setDefault(app, id);
+    expect(put.statusCode, put.body).toBe(409);
+    expect(put.json()).toEqual({ ok: false, error: 'conflict', detail: `flow ${id} version 1 cannot be read: unknown schema 9` });
+    expect(coord.readDefaultFlow()).toBeNull();
+    expect(reads.n).toBe(0);
+    await app.close();
+  });
+
+  it('naming as the default a flow whose newest version row the read does not find is unavailable, and the default stays', async () => {
+    const { app, coord } = await rig(storeOf('package-a'));
+    const id = await draftOf(app, docWith('Flow A', null));
+    expect((await publish(app, id)).json()).toEqual({ ok: true, version: 1 });
+    coord.readFlowVersion = () => ({ ok: true, value: null });
+    const put = await setDefault(app, id);
+    expect(put.statusCode, put.body).toBe(503);
+    expect(put.json()).toMatchObject({ ok: false, error: 'unavailable' });
+    expect(coord.readDefaultFlow()).toBeNull();
+    await app.close();
+  });
+
   it('naming a flow as the default with the store unreadable: store-unreadable for a flow naming a package, ok for one naming none; the old answers stand', async () => {
     const { app, coord, held } = await rig(storeOf('package-z'));
     const needy = await draftOf(app, docWith('Needy', 'package-z:x'));
