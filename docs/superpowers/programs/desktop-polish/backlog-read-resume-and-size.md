@@ -171,7 +171,7 @@ acceptable only because no agent answers without a size.
 | F1: the carried-whole guard in `completeCut` was unpinned | fix | `helper-scan.test.ts`, "(fix round 1, F1) a resumed seam inside a line longer than two reads". A 700 KiB launch line, the seam 450 KiB in, no `cut`. Exactly one forward read at the seam, the exact `cost.reads` and `cost.bytes` (the newline counted once), fact `a1` | Measured: the guard removed gives `expected [ ...(2) ] to deeply equal [ { offset: 591870, max: 262144 } ]`; no other case goes red |
 | F2: a cut the decode hides, then a regrowth | accepted as a limit | Comments narrowed in `tail.ts` (check 1 and `recordsEndOf`) and in the plan (Review Focus 4, Task 3's check 1). The plan's "up to 4 bytes" now matches the code comment. A line added in section 6 | The diff |
 | F3: `begin`'s reset untested | fix, by a case (no code change) | `helper-scan.test.ts`, "(fix round 1, F3) a restart forgets the first seam's completion bytes". Seam A completes, a backward read fails (`unreadable`), and seam B restarts the scan with a forward read that fails. Line A's completion would close B's head into a valid record, so stale bytes would surface id `b1` | Measured: the reset removed gives `expected [ 'b1' ] to deeply equal []`; no other case goes red |
-| F4: the no-double case only characterized | fix | `transcript-backlog-resume-size.test.ts`, "the scan from the decoded offset and a tailer from the same offset deliver the helper fact exactly once". Its title says it no longer only characterizes. The tailer sees none, and the scan's and the tailer's ids together are exactly `['a1']` | Measured: the `completeCut` call removed gives `expected [] to deeply equal [ 'a1' ]` (with 9 other cases) |
+| F4: the no-double case only characterized | fix | `transcript-backlog-resume-size.test.ts`, "the scan from the decoded offset and a tailer from the same offset deliver the helper fact exactly once". Its title no longer calls it a characterization. The tailer sees none, and the scan's and the tailer's ids together are exactly `['a1']` | Measured: the `completeCut` call removed gives `expected [] to deeply equal [ 'a1' ]` (with 9 other cases) |
 | F5: the unhandled half cannot fail alone | say so | A line in section 6 | Measured by the review |
 | F6: shrink then split untested | fix | `transcript-backlog-resume-size.test.ts`, "(fix round 1, F6) a shrink then a split ends unmeasured". One decoded read, 4 + 4 byte reads, unmeasured | Measured: the split arm's bound loosened (`w.kind === 'split' && attempt < 3`) gives `expected 12 to be 8`. The review's mutant (`attempt < 3` on the shrink arm) does not reach this case, because its second attempt takes the split arm. That mutant stays caught by "a file that shrinks under every decoded read" and "a split then a shrink" (`expected 3 to be 2`) |
 | F7 (a) | fix | The runs below | Measured |
@@ -189,8 +189,15 @@ so each is proven by its mutant, not by a run on main.
 
 **The verification runs (F7 a).** All runs go through `ccrc test --` from `server/`, vitest with `--maxWorkers=2`, in the
 foreground.
-- At 686e734410 (the first wave-done): 16 files, 463 tests pass. The 16 files are the changed suites, suites that import
-  either reader, and the guards `dtbd`, `deviation-refs`, `ci-ledger-guard`, `topology-clean`,
-  `citations` and `anchors`. `tsc -p tsconfig.json` and `tsc -p test/tsconfig.tests.json` both exit 0, and
+- At 686e734410 (the first wave-done): 16 files, 463 tests pass. They are the changed suites, some of the suites that
+  import either reader, and the guards `dtbd`, `deviation-refs`, `ci-ledger-guard`, `topology-clean`, `citations` and
+  `anchors`. That run's exact file list was not kept; the fix round's run below names every file. `tsc -p tsconfig.json` and `tsc -p test/tsconfig.tests.json` both exit 0, and
   `.github/ci/ledger-guard.mjs` answers ok. The PR's fast CI run 49888670622 on that head: success.
-- At fix round 1's head: FIXROUND_RUNS
+- At 542760ac7f (fix round 1's code; the commit after it changes only this note, the plan and one test title): 18 files,
+  620 tests pass, 8 skipped. The files: `helper-scan`, `transcript-backlog-resume-size`, `sessionws-helpers`,
+  `sessionws-watcher-facts`, `ccrc-update-phases`, `transcript-backlog-leftovers`, `transcript-backlog-seam`,
+  `transcript-backlog-tail`, `transcript-continuation`, `transcript-older-page`, `transcript-tail-helper-facts`,
+  `transcript-tail`, and the guards `dtbd`, `deviation-refs` (against origin/main fetched that hour), `ci-ledger-guard`,
+  `topology-clean`, `citations` and `anchors`. Both typechecks exit 0, and the ledger guard answers ok with its layout
+  ok. The round had a scoped review on Opus. It found one false plan sentence (Review Focus 4 had dropped the
+  second-read answer) and three wording points, all fixed in that last commit.

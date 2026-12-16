@@ -159,7 +159,7 @@ describe('where it reads: backwards from the seam, in READ_FROM_MAX_BYTES reads,
     expect(scan.cost.bytes).toBe(end + cutBytes + 1);
   });
 
-  it('(fix round 1, F1) a resumed seam inside a line longer than two reads: the carried-whole reads make no forward read, the completing one makes exactly one', async () => {
+  it('(fix round 1, F1) a resumed seam inside a line longer than two reads: the carried-whole read makes no forward read, the completing one makes exactly one', async () => {
     const before = fillerBlock(NOW - 90_000, 100 * KIB);
     const big = launchLine('a1', NOW - 60_000, 700 * KIB);
     writeFileSync(file, before + big);

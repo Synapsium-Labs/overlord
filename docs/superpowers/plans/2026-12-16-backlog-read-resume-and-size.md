@@ -52,7 +52,8 @@ file shrank under the window's byte reads), which is D-9799's reachable path.
 3. The fact the scan completes is never delivered twice: the resumed tailer reads only the tail of that line, which
    parses to nothing (and `foldHelperFacts` is per id, so a repeat would fold to the same fact). Pinned in Task 1.
 4. A file that keeps shrinking under every decoded read, or shrinks and regrows past its first size: the backlog ends
-   unmeasured after the second read, never loops and never answers an offset past the size. A cut that regrows is caught
+   unmeasured when the second read is cut too, is answered from the second read when that one holds, never loops and
+   never answers an offset past the size. A cut that regrows is caught
    only above the decode's inflation margin: a cut the decode hides (a few bytes, when the read starts inside a character)
    that then regrows past the first size passes both checks, as on main (fix round 1, F2; accepted as a limit, call 6029).
    Pinned in Task 3.
