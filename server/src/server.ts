@@ -11,7 +11,8 @@ import fastifyStatic from '@fastify/static';
 import { pwaNotFound, pwaStaticOptions } from './pwaStatic.js';
 import { configDirFor, fleetRebootTarget } from './config.js';
 import type { Deps } from './deps.js';
-import { assembleFleet, dropStaleLandings, fleetNow } from './fleet.js';
+import { assembleFleet, dropStaleLandings, fleetNow, readDesignationOnce } from './fleet.js';
+import { fleetListed } from './roleOf.js';
 import { liveStateReaderOver, readLiveState } from './livestate.js';
 import { readLaneStates, readLimits, projectHome, projectPlacement } from './limits.js';
 import { loadFactsOf } from './accountLoad.js';
@@ -102,8 +103,7 @@ import { actDoorsStoreOf } from './coord/overlordActsStore.js';
 import { labelCardStoreOf } from './coord/labelQueueStore.js';
 import { registerKitRoutes } from './kit/routes.js';
 import { routeWithKit } from './kit/kitDispatch.js';
-import { OVERLORD_PROJECT, type DesignationRead } from '../../shared/overlord-designation.js';
-import { designationFactFrom, fleetListed } from './roleOf.js';
+import { OVERLORD_PROJECT } from '../../shared/overlord-designation.js';
 import { registerNameListRoutes } from './operatorModel/nameListRoutes.js';
 import { promptTargetVerdict, type PromptTargetVerdict } from './operatorModel/messages.js';
 import { NO_DESIGNATION, promptRecheck, recordOperatorPrompt } from './operatorModel/promptRecord.js';
@@ -1447,16 +1447,12 @@ export async function buildServer(deps: Deps, bus = new Bus(), watcher?: FleetWa
 
   // Overlord wave 392 (`overlord-failed-start-leftovers`): the console's list, the one seam both `GET /api/fleet` and every
   // `/ws/fleet` frame pass through. The rows are the assembly's whole; which of the Overlord's bodies are listed is
-  // `roleOf.ts#fleetListed`'s decision, over the designation read here, once per answer or frame. No store, no row: nothing is
-  // hidden. A read that throws is `unmeasured`, which hides nothing. The per-session socket and the server's lanes read every row.
+  // `roleOf.ts#fleetListed`'s decision, over the designation read here by the assembly's own reader, once per answer or frame.
+  // No store, no row: nothing is hidden. A read that fails is `unmeasured`, which hides nothing. The per-session socket and
+  // the server's lanes read every row.
   const consoleListed = (sessions: FleetSession[]): FleetSession[] => {
-    let read: DesignationRead;
-    try {
-      read = deps.coord?.designationRead() ?? { kind: 'not-designated', row: null };
-    } catch (err) {
-      read = { kind: 'unmeasured', why: err instanceof Error ? err.message : String(err) };
-    }
-    return fleetListed(sessions, designationFactFrom(read));
+    const read = readDesignationOnce(deps.coord);
+    return fleetListed(sessions, read.ok ? read.fact : 'unmeasured');
   };
 
   // Degraded mode: while the remote fleet host is unreachable, serve the

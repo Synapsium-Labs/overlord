@@ -373,12 +373,13 @@ function readGenerations(coord: WatcherCoordPort | undefined, designation: Desig
 }
 
 /** The designation as one assembly read it, once (Overlord wave 392: the generation and the role read the same answer). */
-type DesignationReadOnce = { readonly ok: true; readonly fact: DesignationFact } | { readonly ok: false; readonly why: string };
+export type DesignationReadOnce = { readonly ok: true; readonly fact: DesignationFact } | { readonly ok: false; readonly why: string };
 
 const thrown = (err: unknown): string => (err instanceof Error ? err.message : String(err));
 
-/** `coord` absent answers no row (`none`), as no store has none; a throw or an unmeasured answer is what could not be read. */
-function readDesignationOnce(coord: WatcherCoordPort | undefined): DesignationReadOnce {
+/** `coord` absent answers no row (`none`), as no store has none; a throw or an unmeasured answer is what could not be read.
+ *  The one reader of the designation for the fleet's rows: the assembly's roles and the console's list (`server.ts`). */
+export function readDesignationOnce(coord: WatcherCoordPort | undefined): DesignationReadOnce {
   if (!coord) return { ok: true, fact: { kind: 'none' } };
   let fact: ReturnType<typeof designationFactFrom>;
   try { fact = designationFactFrom(coord.designationRead()); } catch (err) { return { ok: false, why: thrown(err) }; }
