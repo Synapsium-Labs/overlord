@@ -25,6 +25,12 @@ interface Rig {
   failing: boolean;
   /** How many listings of the registry threw. */
   readonly thrown: () => number;
+  /** From the next registry listing on, hold it open until `reject` is called. */
+  readonly hold: () => void;
+  /** How many listings of the registry the hold has taken. */
+  readonly held: () => number;
+  /** Rejects the held listing (it counts as thrown), and ends the hold. */
+  readonly reject: () => void;
   /** Every dispatched tick's own promise, in call order. Recorded by a plain wrapper that attaches no handler: a
    *  `vi.spyOn` spy settles the promises it records, which would mark a rejection handled and hide the defect. */
   readonly ticks: Promise<void>[];
@@ -60,6 +66,7 @@ afterEach(async () => {
   onUnhandled = null;
   if (rig !== null) {
     rig.failing = false;
+    rig.reject(); // a case that failed while a listing was held leaves no tick hanging
     rig.w.stop();
     await quietWatcher(rig.w);
   }
@@ -75,12 +82,25 @@ function build(): Rig {
   const deps = testDeps(home);
   mkdirSync(deps.cfg.registryDir, { recursive: true });
   let thrown = 0;
+  let held = 0;
+  let pending: { readonly promise: Promise<string[] | null>; readonly reject: (e: Error) => void } | null = null;
+  let holding = false;
   const base = deps.io;
   const state = { failing: true };
   const io: FleetIO = {
     ...base,
     readdir: (p: string) => {
-      if (state.failing && path.resolve(p) === path.resolve(deps.cfg.registryDir)) {
+      const registry = path.resolve(p) === path.resolve(deps.cfg.registryDir);
+      if (holding && registry) {
+        held += 1;
+        if (pending === null) {
+          let reject: (e: Error) => void = () => {};
+          const promise = new Promise<string[] | null>((_ok, no) => { reject = no; });
+          pending = { promise, reject };
+        }
+        return pending.promise;
+      }
+      if (state.failing && registry) {
         thrown += 1;
         return Promise.reject(new Error('injected: the registry listing threw'));
       }
@@ -101,6 +121,14 @@ function build(): Rig {
     get failing() { return state.failing; },
     set failing(v: boolean) { state.failing = v; },
     thrown: () => thrown,
+    hold: () => { holding = true; },
+    held: () => held,
+    reject: () => {
+      holding = false;
+      const p = pending;
+      pending = null;
+      if (p !== null) { thrown += 1; p.reject(new Error('injected: the held registry listing threw')); }
+    },
     ticks,
     unhandled,
     warns: () => spy.mock.calls.map((c: unknown[]) => String(c[0])).filter((m: string) => m.includes(WARN)),
@@ -156,6 +184,41 @@ describe("the fleet watcher's tick dispatch catches its own errors (fleet-tick-c
     await tickDone(r, 4);
     expect(r.thrown()).toBe(3);
     expect(r.warns()).toHaveLength(2);
+    expect(r.unhandled).toEqual([]);
+  });
+
+  // A dispatch that finds a tick in flight runs nothing: `tick()` returns at once, resolved. That resolution proves no
+  // recovery, so it must not re-arm the warning while the slow tick it overlapped is still failing.
+  it('a dispatch that overlaps a slow failing tick does not re-arm the warning', async () => {
+    const r = build();
+    r.w.start();
+    await tickDone(r, 1);
+    expect(r.warns()).toHaveLength(1);
+
+    // The second tick's registry listing is held open, so the tick stays in flight.
+    r.hold();
+    vi.advanceTimersByTime(INTERVAL_MS);
+    await vi.waitFor(() => { expect(r.held()).toBeGreaterThanOrEqual(1); }, { timeout: 20_000, interval: 5 });
+    expect(ticking(r.w)).toBe(true);
+
+    // The third dispatch overlaps it: it finds `ticking` set and resolves without running.
+    vi.advanceTimersByTime(INTERVAL_MS);
+    expect(r.ticks.length).toBe(3);
+    await expect(r.ticks[2]!).resolves.toBeUndefined();
+    await turns();
+    expect(ticking(r.w)).toBe(true);
+
+    // The slow tick fails: the same episode, so no second warning.
+    r.reject();
+    await tickDone(r, 3);
+    expect(r.thrown()).toBe(2);
+    expect(r.warns()).toHaveLength(1);
+
+    // A later tick fails too, with no success between: still the same episode.
+    vi.advanceTimersByTime(INTERVAL_MS);
+    await tickDone(r, 4);
+    expect(r.thrown()).toBe(3);
+    expect(r.warns()).toHaveLength(1);
     expect(r.unhandled).toEqual([]);
   });
 });

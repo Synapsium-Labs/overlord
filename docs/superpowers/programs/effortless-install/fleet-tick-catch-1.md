@@ -17,11 +17,11 @@ Deviation used: D-9742 (defined in the plan, and closed in this wave: see below)
 
 ## How the census was taken
 
-The brief asked for a graph query. This tree has no knowledge graph, and a session does not build one (the sweep owns
-it), so the census is a text search of `server/src` instead: every `void <call>(` not followed by `.catch` on its
-line or the next, and every `setInterval`, `setTimeout` and `setImmediate` callback, each then read at its target to see
-whether the called function catches its own errors. Route handlers' `void reply…` and `void refuseRoute(…)` are not
-schedulers and are left out.
+The brief asked for a graph query. The census was taken by a text search of `server/src` instead, and no graph query
+was made: every `void <call>(` not followed by `.catch` on its line or the next, and the `setInterval`, `setTimeout` and
+`setImmediate` callbacks that search turned up, each then read at its target to see whether the called function
+catches its own errors. Not every timer callback was read: review found one the table had missed (`io.ts`'s tail loop,
+added below). Route handlers' `void reply…` and `void refuseRoute(…)` are not schedulers and are left out.
 
 ## Census: schedulers that dispatch an async function with `void`
 
@@ -35,6 +35,7 @@ schedulers and are left out.
 | `coord/dispatch.ts#deferShadow` → `run()` | `setImmediate` | yes: `run` catches | none |
 | `coord/overlordAuthorityExchange.ts#nudge` → `exchangeAgent()` | the watcher's lane | yes: each pass is in a try/catch | none |
 | `sessionFeed.ts` `onPane` → `poll()` | the watcher's pane event, each tick | **no**: `try`/`finally`, no catch | follow-up `session-stream-catch-1` |
+| `io.ts#localIO.tailFile` → `loop()` | `setInterval(trigger)`, the file watch and once at start; `trigger` runs `void loop()` | **no**: `try`/`finally`, no catch; its stat and range reads are caught, so only a throw from the caller's `onData`/`onReset` escapes | follow-up `session-stream-catch-1` (found in review) |
 | `testboxLane.ts#TestboxLane.toolsSync` → `sweep(true)` | a route (not a timer) | was **no**; now yes | **fixed** by the catch inside `TestboxLane.sweep` (below) |
 
 ### Lanes `tick()` starts and never awaits
@@ -94,6 +95,7 @@ pressure answer's size throws when read, past the guarded ask; the test box ask 
 | a tick whose registry read throws: no unhandled rejection, `ticking` released | red on `main` (one unhandled rejection) | green |
 | the next interval's tick still runs and succeeds | red on `main` (one unhandled rejection) | green |
 | one warning for two failing ticks, one more after a success then a failure | red on `main` (no warning at all) | green |
+| a dispatch that overlaps a slow failing tick does not re-arm the warning (review fix round 1) | red with `runs` forced true (mutant M10) | green |
 | a throwing disk-lane stall pass rejects to no one, and is warned | red with the `.catch` removed (mutant M4, `main`'s line) | green |
 | a rejecting test box pass rejects to no one, and is warned | red with the `.catch` removed (mutant M5, `main`'s line) | green |
 | the pressure lane's pass resolves, warns once, and the next beat asks again | red with the catch removed (mutant M6) | green |
@@ -119,3 +121,7 @@ injects its own lane only, so each red is that mutant's. M8 and M9 likewise.
 | M7 | `TestboxLane.sweep`'s catch rethrows | the test box lane case | killed: the pass rejected |
 | M8 | `PressureLane.sweep`'s catch no longer releases `inflightSince` | the pressure lane case | killed: `expected 1 to be 2` (the next beat never asked) |
 | M9 | `TestboxLane.sweep` warns on every failing pass | the test box lane case | killed: `expected [ …(2) ] to have a length of 1` |
+| M10 | `runs` forced true in `dispatchTick` (a dispatch that found a tick in flight clears the latch) | the overlap case | killed: `expected [ …(2) ] to have a length of 1 but got 2` after the slow tick fails; the other five tick cases stay green. Measured in a scratch copy of the tree, so `watch.ts` in the work tree was never changed |
+
+M3 is killed by every case timing out while it waits for `ticking` to clear, not by an assertion about `ticking`. It is
+red, so the guard is pinned; review recorded the timeout form as a known limit (F4).

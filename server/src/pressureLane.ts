@@ -80,8 +80,9 @@ export class PressureLane {
       this.passFailedWarn.clear();
     } catch (err) {
       // fleet-tick-catch-1: a throw past the guarded read would reject this pass, which `tick()` never awaits, and would
-      // leave the ask marked in flight, so no beat would ask again. The ask is released (the reading is not recorded) and
-      // the warning is said once until a pass completes.
+      // leave the ask marked in flight, so no beat would ask again. The ask is released, and the warning is said once until
+      // a pass completes. A throw before the reading is written to the state records nothing; one after it (from
+      // `noteAutomaticCap`) keeps the reading, and this catch only clears `inflightSince`.
       this.state = { ...this.state, inflightSince: null };
       if (this.passFailedWarn.changed('failed')) {
         console.warn(`ccrc-server: the host-pressure lane's pass failed, and the next beat asks again (said once until a pass completes): ${err instanceof Error ? (err.stack ?? err.message) : String(err)}`);
