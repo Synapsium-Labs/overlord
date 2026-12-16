@@ -791,11 +791,12 @@ describe('the phone: every ledger root and the item route sit at the scaffold\'s
     // A missing item is the cheapest state that draws the route's own `.wl` wrapper (fix round 2's R4): a rule scoped to the
     // wrapper alone would otherwise regress unseen.
     { name: "the item route's wrapper (a missing item)", path: '/waiting/999', parts: ['wrapper'] },
+    { name: 'the coordinator digest', path: '/digest', parts: ['digest'] },
   ] as const;
-  const READY = { ledger: '.wl', item: '.wi', strip: '.wi', wrapper: '.wl-route > .wl' } as const;
+  const READY = { ledger: '.wl', item: '.wi', strip: '.wi', wrapper: '.wl-route > .wl', digest: '.digest-screen' } as const;
   for (const skin of [INSTRUMENT, REFINED]) {
     for (const width of [360, 390]) {
-      it(`${skin}, ${width}x844: Programme, Epic and Upkeep's roots, the item route's body and step strip, and its wrapper drawn for a missing item, start --gutter from the screen's edge; nothing scrolls sideways`, async () => {
+      it(`${skin}, ${width}x844: Programme, Epic and Upkeep's roots, the item route's body and step strip, its wrapper drawn for a missing item, and the coordinator digest, start --gutter from the screen's edge; nothing scrolls sideways`, async () => {
         const { ctx, page, errors } = await openApp(browser!, { skin, theme: PHOSPHOR, width }, SCREENS);
         try {
           for (const l of LEDGERS) {
