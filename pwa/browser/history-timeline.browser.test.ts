@@ -84,9 +84,10 @@ function journal(): { events: unknown[]; gaps: unknown[] } {
     verb, refusal: null, detail: null, truncated: false, obs: obsPane, dec: decCli, meas: null, raw: '{}',
     gen: '1755000000000000000', ingestedAt: Math.round(at) + 500, ...over,
   }));
+  // The detail is longer than a phone's panel line, so a panel that stops wrapping scrolls sideways.
   const gaps = [{
     at: midnight - day + 3 * hour, gen: '1755000000000000000', reason: 'shrank',
-    detail: 'generation shrank below its cursor; re-read from 0', lostFrom: 4_096, lostTo: 6_656,
+    detail: 'generation shrank below its cursor after the box rewrote its record; re-read from byte 0', lostFrom: 4_096, lostTo: 6_656,
   }];
   return { events, gaps };
 }
