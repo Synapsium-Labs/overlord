@@ -184,6 +184,29 @@ assertion that failed, as the runner printed it.
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis }` before the tab opens: all 12 red, `the long path wraps onto
   more than one line: expected 1 to be greater than or equal to 2`, while the line-height, wider-than-row and inside checks pass.
 
+## Fix round 1, review F6: the browser file's time budgets at the tip and at the merge base
+
+The review saw the file's 200-run budget cases red in two of five runs at c37a549b1f. Measured again, alone, three runs at this
+round's tip (63b9e56b45) and three at the merge base with main (384beac8d5, the work tree detached there), each against its own
+prebuilt dist, with the box's one-minute load before and after each run:
+
+| commit | run | load | result | failing budget cases |
+|---|---|---|---|---|
+| tip | 1 | 18.8 to 19.5 | 20/22 | Show more 308 and 275 ms (budget 250) |
+| tip | 2 | 19.5 to 17.0 | 20/22 | Show more 273 and 403 ms |
+| tip | 3 | 17.0 to 6.0 | 20/22 | Show more 304 and 296 ms |
+| base | 1 | 21.9 to 9.1 | 20/22 | Show more 278 ms; a long task of 206 ms (budget 200) |
+| base | 2 | 9.1 to 5.1 | 21/22 | Finished opens 289 ms (budget 250) |
+| base | 3 | 5.1 to 13.2 | 20/22 | Show more 254 ms; a long task of 206 ms |
+
+The median Show more draw of each run (nine presses), at 1280 px and 390 px: tip 219/205, 199/397, 201/218 ms; base 219/202,
+198/(not logged: the run stopped at Finished opens), 179/184 ms. Every other case passed in all six runs, the wrap case included.
+
+The base goes red in the same budget family at loads from 5 to 22, so the tip does not go red where the base stays green: on this
+box these budgets read the load. Six runs cannot rule out a small cost: the tip's slowest presses run higher (one 390 px run at
+load 18 reached 616 ms, the base's slowest press was 380 ms), but a closed row, which is all Show more draws, takes no new work
+from this wave (the pending test stops at `e.row.live`, and only a pending row reads the 1 s clock). A quiet box would settle it.
+
 ## Departures
 
 - **D-9854** (`ts-mutants-by-hand`, defined in the plan's Deviations found). The coordinator's mutation runner builds mutants of Python modules only and cannot build a
