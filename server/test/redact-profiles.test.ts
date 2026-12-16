@@ -170,10 +170,11 @@ describe('shared/redact.mjs is browser-safe: the PWA bundles shared/docs.ts, whi
   it('the redactor is browser-safe: importing it runs nothing but the table', async () => {
     const mod = await import('../../shared/redact.mjs');
     expect(Object.keys(mod).sort()).toEqual([
-      'EGRESS_MASK', 'PEM_PRIVATE_KEY_SOURCE', 'PROFILES', 'RULE_IDS', 'docsRuleRows', 'historyRules', 'pemBlockSpans', 'pemStreamSpans',
-      'redact', 'redactCount', 'ruleStep',
+      'EGRESS_MASK', 'PEM_PRIVATE_KEY_SOURCE', 'PROFILES', 'RULE_IDS', 'boundedRepeats', 'docsRuleRows', 'historyRules',
+      'pemBlockSpans', 'pemStreamSpans', 'redact', 'redactCount', 'ruleStep',
     ]);   // pemBlockSpans and pemStreamSpans: the PEM scanner the response masks read too (overlord wave 168); ruleStep:
-          // one text rule alone, for the linear-time pins (masker-header-1)
+          // one text rule alone, for the linear-time pins (masker-header-1); boundedRepeats: the caller shapes' rewrite,
+          // read by the value-loop test (masker-length-1)
   });
 });
 

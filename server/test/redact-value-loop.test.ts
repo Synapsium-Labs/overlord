@@ -7,11 +7,14 @@
 // alone, through `ruleStep`.
 import { describe, it, expect } from 'vitest';
 import { PROFILES, redactCount, ruleStep } from '../../shared/redact.js';
-import { credentialMaskSource } from '../../shared/api.js';
+import { boundedRepeats } from '../../shared/redact.mjs';
+import { CREDENTIAL_MASKS, credentialMaskSource, type CredentialMaskId } from '../../shared/api.js';
 import { BOUNDED_RULES, checkCase, longValueCases } from './redactValueShapes.js';
 
 const SHAPES = { genericSk: credentialMaskSource('genericSk'), jwt: credentialMaskSource('jwt') };
 const MiB = 1024 * 1024;
+/** A token head and a run of `n` letters: the rows at a counted minimum and one either side of it. */
+const run = (head: string, n: number): string => head + 'a'.repeat(n);
 
 /** Each rule's inputs, its answer and its count, as the table answered them before the value loop changed. */
 const PINNED: Readonly<Record<string, readonly (readonly [input: string, text: string, masked: number])[]>> = {
@@ -178,6 +181,12 @@ const PINNED: Readonly<Record<string, readonly (readonly [input: string, text: s
     ["hvs.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "[REDACTED]", 1],
     ["hvs.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "hvs.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", 0],
     ["hvb.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "[REDACTED]", 1],
+    [run('hvb.', 137), run('hvb.', 137), 0],
+    [run('hvb.', 139), "[REDACTED]", 1],
+    [run('hvs.', 91), "[REDACTED]", 1],
+    [run('AIza', 21), "[REDACTED]", 1],
+    [run('hf_', 31), "[REDACTED]", 1],
+    [run('sk-', 9), "[REDACTED]", 1],
     ["ya29.aaaaaaaaaaaaaaaaaaaa", "[REDACTED]", 1],
     ["ya29.aaaaaaaaaaaaaaaaaaa", "ya29.aaaaaaaaaaaaaaaaaaa", 0],
     ["ya29.a.b.c.d.e.f.g.h.i.j.k.l.m.n.o.p.q.r.s.t.", "[REDACTED].", 1],
@@ -353,7 +362,7 @@ const HEADS = [
 /** Single pieces: quotes, escapes, separators, whitespace, Unicode, an astral pair and a lone surrogate, and words. */
 const PIECES = [
   '"', "'", "$'", '$', '\\', '\\"', '\\\\', '\\\n', ' ', '  ', '\t', '\n', '\r', '\r\n', ';', '&', '|', '=', '<', '>', '-', '--',
-  '_', '__', '.', '..', '/', ':', ',', 'a', 'Z', '1', 'é', '✓', '\u2028', '\u00a0', '\u3000', '\ufeff', '😀', '\ud800',
+  '_', '__', '.', '..', '/', ':', ',', 'a', 'Z', '1', 'é', '✓', '\u2028', '\u2029', '\\\u2029', '\u00a0', '\u3000', '\ufeff', '😀', '\ud800',
   '[REDACTED]', 'Token', 'Key', 'TOKEN', 'token', 'Pass', 'pass', 'ApiKey', 'secret', 'password', '==', '{', '}', '[', ']',
 ];
 /** Runs of one shape, for the counted bounds and the scanned spans. */
@@ -390,10 +399,10 @@ function tails(): string[] {
 describe('the differential: each bounded rule answers what its frozen old copy answers', () => {
   const INPUTS = [...generated(0x6c656e67, 20_000), ...tails(), ...Object.values(PINNED).flatMap((rows) => rows.map(([i]) => i))];
 
-  it('the frozen copies cover every bounded rule, over 140,800 inputs', () => {
+  it('the frozen copies cover every bounded rule, over 140,806 inputs', () => {
     expect(Object.keys(OLD_STEPS).sort()).toEqual([...BOUNDED_RULES].sort());
-    // 20,000 generated, every tail of up to three characters after each of 64 heads (64 x 1,885), the 160 pinned rows.
-    expect(INPUTS.length).toBe(140_800);
+    // 20,000 generated, every tail of up to three characters after each of 64 heads (64 x 1,885), the 166 pinned rows.
+    expect(INPUTS.length).toBe(140_806);
   });
 
   it.each(BOUNDED_RULES)('%s', (id) => {
@@ -421,4 +430,33 @@ describe('the differential: each bounded rule answers what its frozen old copy a
     });
     expect(differ.slice(0, 5)).toEqual([]);
   }, 300_000);
+});
+
+describe('every caller shape reads the same through boundedRepeats', () => {
+  const hex = '0123456789abcdef';
+  /** Each shape's own samples: its counted minimum and one either side, its classes' edges, and near-misses. */
+  const SAMPLES: Readonly<Record<CredentialMaskId, readonly string[]>> = {
+    anthropic: [run('sk-ant-oat01-', 7), run('sk-ant-oat01-', 8), run('sk-ant-oat01-', 9), 'sk-ant-api03-ab_-cdEF9',
+      'sk-ant-ort01-' + 'x'.repeat(40), 'sk-ant-oa01-aaaaaaaaa', 'sk-ant-OAT01-aaaaaaaaa'],
+    openrouter: [run('sk-or-v1-', 7), run('sk-or-v1-', 8), run('sk-or-v1-', 9), 'sk-or-v1-abc_def12345', 'sk-or-v2-aaaaaaaaa'],
+    codexGateway: ['sk-' + hex.repeat(3), 'sk-' + hex.repeat(3).slice(1), 'sk-' + hex.repeat(3) + 'a', 'sk-' + hex.toUpperCase().repeat(3)],
+    genericSk: [run('sk-', 7), run('sk-', 8), run('sk-', 9), 'sk-ab_-CD12', 'sk-aaaa aaaa', 'sk-' + 'a_'.repeat(40)],
+    jwt: ['eyJa.eyJb.c', 'eyJa.eyJb.', 'eyJ.eyJb.c', 'eyJhbGciOi.eyJzdWIi.sig-_x', 'eyJa.eyb.c'],
+    codexTokenField: ['"access_token": "abc"', '"id_token":"a\\"b\\\\c"', '"refresh_token" : ""', '"OPENAI_API_KEY":"sk-x\\n"',
+      '"access_token":"a\nb"'],
+  };
+  const spans = (re: RegExp, text: string): [number, string][] => [...text.matchAll(re)].map((m) => [m.index, m[0]]);
+
+  it('every shape has samples', () => {
+    expect(Object.keys(SAMPLES).sort()).toEqual(CREDENTIAL_MASKS.map((m) => m.id).sort());
+  });
+
+  it.each(CREDENTIAL_MASKS.map((m) => [m.id, m.source] as const))('%s: no counted lower bound is left, and it matches where the shape matches', (id, source) => {
+    const bounded = boundedRepeats(source);
+    expect(bounded).not.toMatch(/\{\d+,\}/);
+    const before = new RegExp(source, 'g'); const after = new RegExp(bounded, 'g');
+    for (const s of SAMPLES[id]) {
+      for (const text of [s, `x ${s} y`, s + s, `${s}!${s}`, `"${s}"`]) expect(spans(after, text)).toEqual(spans(before, text));
+    }
+  });
 });

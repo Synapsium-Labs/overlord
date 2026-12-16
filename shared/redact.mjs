@@ -10,7 +10,8 @@
 // for each span it replaced with a different text (`redactCount`; a span a pattern matches and gives back unchanged,
 // such as an already masked value, is not counted). A rule that is one pattern and one replacement is built by `sub`;
 // a rule whose match runs on through a span a scan reads (`json-pair`, the flag rules) is built by `subRunOn`; the rest
-// (`secret-assigns`, `program-flags`, `token-segments`, `known-token`, and the shape-built rules) are steps of their own.
+// (`pem-block`, `secret-assigns`, `program-flags`, `token-segments`, `known-token`, and the shape-built rules) are steps
+// of their own.
 // Rule ids are unique. A PROFILE is a plain frozen list of rule ids, in the order they run, and it lists every id it
 // runs: no profile inherits another's rules, so reading one list tells what that profile does. `linear-egress` lists
 // rules `egress` also lists; that is two lists naming one rule, not one profile inheriting another.
@@ -273,12 +274,14 @@ function dottedEnd(text, at) {
     end = DOTTED_PART.lastIndex;
   }
 }
-/** A counted lower bound on a class in a caller's shape (`[A-Za-z0-9_-]{8,}`), read over the shape's own source. */
+/** A counted lower bound on a class in a caller's shape (`[A-Za-z0-9_-]{8,}`), read over the shape's own source. It
+ *  does not tell an escaped `[` from a class's opening one, so a shape must not hold an escaped `[` before a counted
+ *  run (`redact-value-loop.test.ts` reads every `CREDENTIAL_MASKS` shape through `boundedRepeats`). */
 const COUNTED_CLASS = /(\[(?:\\.|[^\\\]])*\])\{(\d+),\}/g;
 /** The caller's shape with each counted lower bound on a class written as a fixed count and a run, as this file's own
  *  patterns are (masker-length-1): the same strings, in the same order. The shape's one home, `CREDENTIAL_MASKS`, is
- *  not changed. */
-const boundedRepeats = (source) => source.replace(COUNTED_CLASS, (_m, cls, n) => `${cls}{${n}}${cls}*`);
+ *  not changed. Exported for the tests, which read every caller shape through it. */
+export const boundedRepeats = (source) => source.replace(COUNTED_CLASS, (_m, cls, n) => `${cls}{${n}}${cls}*`);
 /** A PEM private-key block's BEGIN and END lines, the one spelling both rules below are built from. */
 const PEM_HEADER = String.raw`-----BEGIN [A-Z ]*PRIVATE KEY-----`;
 const PEM_END = String.raw`-----END [A-Z ]*PRIVATE KEY-----`;
