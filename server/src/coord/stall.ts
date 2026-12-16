@@ -108,9 +108,9 @@ export const STALL_MARKERS = Object.keys(STALL_MARKER_MAP) as StallMarker[];
 /** The store reads the lane depends on. Each fails as its own word, following D-2545's all-or-failure idiom. */
 export const STALL_READ_FAILURES = ['run-unreadable', 'mail-unreadable', 'delivery-unreadable'] as const;
 export type StallReadFailure = (typeof STALL_READ_FAILURES)[number];
-/** Why an observation write (or a notice) recorded nothing: the run already holds this exact detail, or the run is
- *  gone, meaning absent or no longer active (D-3584). `store.ts` answers with these words. */
-export const STALL_WRITE_MISSES = ['duplicate', 'run-gone'] as const;
+/** Why an observation write (or a notice) recorded nothing: `duplicate` (the run already holds this exact detail), `run-gone` (absent or no longer active, D-3584) or
+ *  `recipient-changed` (the recipient or programme changed since the caller read it, never `run-gone`). `store.ts` answers with these words. */
+export const STALL_WRITE_MISSES = ['duplicate', 'run-gone', 'recipient-changed'] as const;
 export type StallWriteMiss = (typeof STALL_WRITE_MISSES)[number];
 
 // ── arming and delivery ──────────────────────────────────────────────────────────────────────────────────────
