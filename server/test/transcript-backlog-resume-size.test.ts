@@ -129,7 +129,7 @@ describe('the start scan completes the line its seam cuts (wave 260 item 1, D-98
     expect(io.forward).toHaveLength(1);
   });
 
-  it('the resumed tailer from that offset delivers no helper fact once the record lands', async () => {
+  it('(a characterization) the resumed tailer from that offset delivers no helper fact once the record lands', async () => {
     const { file, record, fragmentLen } = bothEdges();
     const b = await readBacklog(decodedIO, file, 50);
     appendFileSync(file, record.subarray(fragmentLen));

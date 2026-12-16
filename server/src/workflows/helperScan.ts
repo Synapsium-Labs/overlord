@@ -13,7 +13,8 @@
 //    time reads on, from where it stopped, when its last read's oldest line is no longer older than it (review 3067 F7,
 //    session helpers HF1, D-8876). Lowered, not waited for: a session whose roster is never usable still gets its scan,
 //    at once, and one that lists a helper later costs only the reads that helper needs;
-//  - bytes: `HELPER_SCAN_BYTES` (8 MiB), as `HELPER_SCAN_CHUNKS` reads of `READ_FROM_MAX_BYTES` (256 KiB, review 2900 F10);
+//  - bytes: `HELPER_SCAN_BYTES` (8 MiB), as `HELPER_SCAN_CHUNKS` reads of `READ_FROM_MAX_BYTES` (256 KiB, review 2900 F10),
+//    plus at most one forward read of `READ_FROM_MAX_BYTES` per seam that completes a cut line (D-9861, THE SEAM below);
 //  - the file's start, or a read that fails or rejects (the scan ends; what it found stands). A scan that stopped on a
 //    failed read starts again on the stream's next NEW seam (another backlog), once per seam (review 3067 F6, HF1).
 //

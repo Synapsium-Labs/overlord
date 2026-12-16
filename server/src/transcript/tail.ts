@@ -160,8 +160,8 @@ async function readWindow(io: FleetIO, file: string, start: number, size: number
  *   1. the pure check: decoding never makes text shorter in bytes (a whole character keeps its length, a broken one becomes
  *      U+FFFD, 3 bytes for 1 to 3, and `Buffer#toString('utf8')` strips no BOM), so fewer bytes than the range `[start, size)`
  *      means the read came back short. It catches a file that shrank and then regrew past its first size, which a stat cannot see;
- *   2. a second stat: not ok, or a size below the one the read measured, is a cut the decode hides (up to 4 bytes, when the
- *      read begins inside a character) or one just after the read. A size at or above it is a file that held or grew, and the
+ *   2. a second stat: not ok, or a size below the one the read measured, is a cut the decode hides (up to 6 bytes when the
+ *      read begins inside a character, 2 more when it ends inside one) or one just after the read. A size at or above it is a file that held or grew, and the
  *      answer is built as before: growth never makes a read unmeasured. */
 async function decodedBacklog(io: FleetIO, file: string, start: number, size: number, lastN: number): Promise<BacklogRead | 'shrank'> {
   const res = await io.readFileFromMeasured(file, start);
