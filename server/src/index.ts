@@ -95,6 +95,7 @@ import { fleetTicketLaneFor } from './coord/fleetTicketLane.js';
 import { accountOpsFor } from './accounts/ops.js';
 import { TestboxAudit } from './testboxAudit.js';
 import { testboxCaptureTransport } from './testboxCapture.js';
+import { ownListsRecipeVersion } from '../../shared/ownListsResult.js';
 import { testboxBuildCopy } from './testboxBuildCopy.js';
 import { testboxAdminOpsFor } from './testboxAdmin.js';
 import { SecretMasker, SHAPE_ONLY_MASKER, fingerprintAnswerOf, fingerprintGeneration, fingerprintRow } from './accounts/mask.js';
@@ -446,6 +447,9 @@ deps.testboxAudit = testboxAudit;
 deps.testboxAdmin = testboxAdminOpsFor(cfg, deps.io);
 // D-8289: the capture queue's transport, over the fleet connection's `testbox-capture` op (build capture runner spec §2.5).
 deps.buildCapture = testboxCaptureTransport(() => deps.io);
+// Own lists W2 (review 6091 K2): the own-lists recipe's version, bound here only; from here on the capture lane sends own-lists
+// jobs, after the trust part and before delivery and frames.
+deps.ownListsRecipeVersion = ownListsRecipeVersion;
 // Spec §2.2: the copy the lane asks for after a `build-absent`, over the same one admin lane arm.
 deps.buildCopy = testboxBuildCopy(() => deps.testboxAdmin);
 // The Linear write journal (D-7671) over the same coord.db, its one instance, and the policy point's default (D-7672):

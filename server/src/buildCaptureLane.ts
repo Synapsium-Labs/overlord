@@ -128,8 +128,8 @@ export interface BuildCaptureLaneDeps extends NoticeDeps {
     | 'recordClaudeBuildVerdict' | 'requeueClaudeBuild' | 'claudeBuildDeliveries' | 'markDeliveryAttempt' | 'recordDelivery'
     | 'claudeBuildFrames' | 'markFramesAttempt' | 'recordFrames' | 'claudeBuildOwnListRows' | 'markOwnListsAttempt' | 'recordOwnLists'
     | 'hasNotice' | 'recordFeedEvent' | 'itemsFor' | 'moveItem' | 'raiseItem'> | undefined;
-  /** The own-lists recipe's current version (W1c computes it; nothing sets it in production until then). Absent: the own-lists
-   *  pass sends nothing. */
+  /** The own-lists recipe's current version (`shared/ownListsResult.ts#ownListsRecipeVersion`), bound in `index.ts` only.
+   *  Absent (a test, a script): the own-lists pass sends nothing. */
   readonly ownListsRecipeVersion?: string | undefined;
   /** The server's launch digest for a role. Absent: `launchDigestOf`. A test passes its own to model a profile change. */
   readonly ownListsDigest?: ((role: FleetRole) => string) | undefined;
