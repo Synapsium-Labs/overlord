@@ -1,5 +1,6 @@
-// The long-value shapes of the redactor's value-loop rules (masker-length-1), shared by `redact-value-loop.test.ts`,
-// which pins them up to 4 MiB, and `redact-linear-cost.test.ts`, which pins them at 16 MiB and 32 MiB. No test here.
+// The long-input shapes of the redactor's rules that masker-length-1 bounds (plan
+// `docs/superpowers/plans/2026-12-16-redact-long-values-bound.md`), shared by `redact-value-loop.test.ts`, which pins
+// them up to 4 MiB, and `redact-linear-cost.test.ts`, which pins them at 16 MiB and 32 MiB. No test here.
 
 const R = '[REDACTED]';
 
@@ -8,6 +9,14 @@ const R = '[REDACTED]';
 export const VALUE_LOOP_RULES = [
   'secret-assigns', 'secret-flag', 'single-dash-secret', 'camel-secret-flag', 'program-flags', 'json-pair',
 ] as const;
+
+/** The other rules this wave bounds (D-9743): a name read as a run of parts (`secret-word`, `yaml-secret`, and the
+ *  flag of `camel-secret-flag`), and a run with a counted lower bound (`known-token`'s arms, `token-segments`,
+ *  `p-flag`, `telegram-bot`). */
+export const LONG_RUN_RULES = ['secret-word', 'yaml-secret', 'known-token', 'token-segments', 'p-flag', 'telegram-bot'] as const;
+
+/** Every rule this wave bounds. */
+export const BOUNDED_RULES: readonly string[] = [...VALUE_LOOP_RULES, ...LONG_RUN_RULES];
 
 /** A bash word of about `n` characters, built from one shape of piece. */
 const WORDS: Readonly<Record<string, (n: number) => string>> = {
@@ -28,15 +37,26 @@ const JSON_BODIES: Readonly<Record<string, (n: number) => string>> = {
   mixed: (n) => 'a\\"b\\\\c\\u0041'.repeat(n / 13),
 };
 
-export interface LongValueCase { id: string; shape: string; input: string; output: string }
+export interface LongValueCase { id: string; shape: string; input: string; output: string; masked: number }
 
-/** Each value-loop rule's long-value cases: a text holding one value of about `n` characters, and the text it masks to,
- *  which is the answer a short value of the same shape gets. */
+/** '' when a step's answer is the case's, else a short account of where it differs: an assertion's own diff of two
+ *  texts of many MiB would print them whole. */
+export function mismatch(c: LongValueCase, got: { text: string; masked: number }): string {
+  if (got.text === c.output && got.masked === c.masked) return '';
+  let i = 0;
+  while (i < got.text.length && got.text[i] === c.output[i]) i++;
+  const near = (s: string): string => JSON.stringify(s.slice(Math.max(0, i - 20), i + 40));
+  return `${c.id} ${c.shape}: masked ${got.masked} (want ${c.masked}), length ${got.text.length} (want ${c.output.length}), `
+    + `first difference at ${i}: got ${near(got.text)}, want ${near(c.output)}`;
+}
+
+/** Each bounded rule's long-input cases: a text holding one run of about `n` characters, and the text it masks to,
+ *  which is the answer a short run of the same shape gets. */
 export function longValueCases(n: number): LongValueCase[] {
   const out: LongValueCase[] = [];
   const word = (id: string, head: string, tail: string): void => {
     for (const [shape, build] of Object.entries(WORDS)) {
-      out.push({ id, shape: `${head.trim()} ${shape}`, input: head + build(n) + tail, output: head + R + tail });
+      out.push({ id, shape: `${head.trim()} ${shape}`, input: head + build(n) + tail, output: head + R + tail, masked: 1 });
     }
   };
   word('secret-assigns', 'export GH_TOKEN=', ' next');
@@ -50,8 +70,32 @@ export function longValueCases(n: number): LongValueCase[] {
   for (const [shape, build] of Object.entries(JSON_BODIES)) {
     out.push({
       id: 'json-pair', shape: `json ${shape}`,
-      input: `{"password": "${build(n)}", "user": "me"}`, output: `{"password": "${R}", "user": "me"}`,
+      input: `{"password": "${build(n)}", "user": "me"}`, output: `{"password": "${R}", "user": "me"}`, masked: 1,
     });
   }
+  // A long name, its value masked and the name kept (a YAML value runs to the end of its line).
+  const named = (id: string, shape: string, name: string, sep: string, tail: string): void => {
+    out.push({ id, shape, input: `${name}${sep}v1${tail}`, output: `${name}${sep}${R}${tail}`, masked: 1 });
+  };
+  const parts = 'a_'.repeat(n / 2);
+  named('secret-word', 'long name', `${parts}TOKEN`, ' ', ' next');
+  named('yaml-secret', 'long name', `${parts}token`, ': ', '\nnext: 1');
+  named('camel-secret-flag', 'long flag', `tool --a${'Bc'.repeat(n / 2)}Token`, ' ', ' next');
+  // A long run with a counted lower bound, masked whole.
+  const whole = (id: string, shape: string, run: string): void => {
+    out.push({ id, shape, input: `x ${run} next`, output: `x ${R} next`, masked: 1 });
+  };
+  const run = 'a'.repeat(n + 160);   // past every arm's lower bound (`hvb.` takes 138) even at a small `n`
+  whole('known-token', 'sk', `sk-${run}`);
+  whole('known-token', 'AIza', `AIza${run}`);
+  whole('known-token', 'hf', `hf_${run}`);
+  whole('known-token', 'hvs', `hvs.${run}`);
+  whole('known-token', 'hvb', `hvb.${run}`);
+  whole('known-token', 'ya29 dotted', `ya29.${'a.'.repeat(n / 2)}a`);
+  whole('token-segments', 'alnum run', 'a1'.repeat(n / 2));
+  whole('telegram-bot', 'long id', `bot${'1'.repeat(n)}:${'a'.repeat(20)}`);
+  whole('telegram-bot', 'long token', `bot12345:${run}`);
+  out.push({ id: 'token-segments', shape: 'long segment in a path', input: `path/${'a1'.repeat(n / 2)}/end`, output: `path/${R}/end`, masked: 1 });
+  out.push({ id: 'p-flag', shape: 'long attached value', input: ` -p${run} next`, output: ` -p${R} next`, masked: 1 });
   return out;
 }
