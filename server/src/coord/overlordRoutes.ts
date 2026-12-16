@@ -8,9 +8,10 @@
 // THE CREATE'S ORDER (plan Task 5 with the 2026-11-16 rulings): `designatePending`, `body.ensureProject()`, `body.create(…)`
 // (its route carries `class`, `profile` and `profiledigest`, never `poolset` or `acctorder`), `bindPendingGeneration`,
 // `body.writeSet({poolset, acctorder})`, then `body.keepAwake(id, 'on')`; no first prompt (Overlord wave 392: the generations
-// lane's mint types it, `overlordStartSteps.ts#createBody`), so Start and Rebind answer no `prompted`. `acctorder` is written in the same
-// act as keep-awake on, and a retire clears both (`drainOwedStops`). Any failure from `designatePending` on, a failed keep-awake
-// included (slug `keep-awake-failure-fails-the-create`), records `create-failed`, owes the stop of whatever may exist, drains it
+// lane's mint types it, `overlordStartSteps.ts#createBody`), so Start and Rebind answer no `prompted` (D-9846). `acctorder` is
+// written in the same act as keep-awake on, and a retire clears both (`drainOwedStops`). Any failure from `designatePending` on,
+// a failed keep-awake included (slug `keep-awake-failure-fails-the-create`), records `create-failed`, owes the stop of whatever
+// may exist, drains it
 // (an `unknown` create answer is recorded owed and left undrained, review 2366 N2) and answers 502. A keep-awake that reports
 // a FOREIGN marker (`kept-foreign`, rc 0) succeeds and raises one operator item that names it. Restart types its first prompt
 // itself; a failed one does not fail the door: the answer says `prompted: false`.

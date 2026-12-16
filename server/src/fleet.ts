@@ -17,7 +17,7 @@ import type { FleetSession, HookAsk, LifecycleInput, PrState, SessionLanding, Se
 // producer and the two must not be able to disagree — see its own docstring.
 import { readSession } from './sessionReading.js';
 import { RADAR_PROBE_FRESH_S, freshWithin, sessionBucket, sessionLifecycle, spawnVerdict } from '../../shared/api.js';
-import { designationFactFrom, sessionRoleOf } from './roleOf.js';
+import { designationFactFrom, designationFactOf, sessionRoleOf, type DesignationFact, type RoleFacts } from './roleOf.js';
 import { fleetGenerationOf, type FleetGenerationReads } from './continuity/fleetGeneration.js';
 import { providerRetryShown } from './coord/providerRetry.js';
 import type { ProviderRetryWire } from '../../shared/provider-retry-wire.js';
@@ -353,25 +353,36 @@ function readReleased(coord: WatcherCoordPort | undefined, sessionIds: readonly 
 
 /**
  * `FleetSession.generation`'s batched, guarded read (Overlord wave 355): the live generations and the designation, read ONCE
- * per assembly beside `readReleased`, never once per row, and decided per row by `fleetGenerationOf`. `coord` absent (a dark
+ * per assembly beside `readReleased` (the designation by `readDesignationOnce`, which the role reads too, Overlord wave 392),
+ * never once per row, and decided per row by `fleetGenerationOf`. `coord` absent (a dark
  * box, every older test) reads nothing and answers null, so no row carries the key: this server does not say. A refusal or a
  * synchronous `node:sqlite` throw is caught and warned, never thrown out of `assembleFleet`, and answers what could not be
  * read, so every row says `unmeasured` this tick and no other field moves.
  */
-function readGenerations(coord: WatcherCoordPort | undefined): FleetGenerationReads | null {
+function readGenerations(coord: WatcherCoordPort | undefined, designation: DesignationReadOnce): FleetGenerationReads | null {
   if (!coord) return null;
   const failed = (what: string, why: string): FleetGenerationReads => {
     console.warn(`ccrc-server: ${what} could not be read while assembling the fleet — ${why} — generation reads unmeasured this tick`);
     return { ok: false, what };
   };
-  const thrown = (err: unknown): string => (err instanceof Error ? err.message : String(err));
   let gens: ReturnType<WatcherCoordPort['liveGenerations']>;
   try { gens = coord.liveGenerations(); } catch (err) { return failed('the generations', thrown(err)); }
   if (!gens.ok) return failed('the generations', gens.detail);
-  let designation: ReturnType<typeof designationFactFrom>;
-  try { designation = designationFactFrom(coord.designationRead()); } catch (err) { return failed('the designation', thrown(err)); }
-  if (designation === 'unmeasured') return failed('the designation', 'its read answered unmeasured');
-  return { ok: true, rows: gens.rows, designation };
+  if (!designation.ok) return failed('the designation', designation.why);
+  return { ok: true, rows: gens.rows, designation: designation.fact };
+}
+
+/** The designation as one assembly read it, once (Overlord wave 392: the generation and the role read the same answer). */
+type DesignationReadOnce = { readonly ok: true; readonly fact: DesignationFact } | { readonly ok: false; readonly why: string };
+
+const thrown = (err: unknown): string => (err instanceof Error ? err.message : String(err));
+
+/** `coord` absent answers no row (`none`), as no store has none; a throw or an unmeasured answer is what could not be read. */
+function readDesignationOnce(coord: WatcherCoordPort | undefined): DesignationReadOnce {
+  if (!coord) return { ok: true, fact: { kind: 'none' } };
+  let fact: ReturnType<typeof designationFactFrom>;
+  try { fact = designationFactFrom(coord.designationRead()); } catch (err) { return { ok: false, why: thrown(err) }; }
+  return fact === 'unmeasured' ? { ok: false, why: 'its read answered unmeasured' } : { ok: true, fact };
 }
 
 /**
@@ -680,7 +691,11 @@ export async function assembleFleetWithPanePids(
   // Workspace lifecycle §5.1: ONE run read for the whole assembly, like the placement read above.
   const released = readReleased(coord, recs.map((r) => r.id));
   // Wave 355: ONE generations read for the whole assembly, like the run read above.
-  const generations = readGenerations(coord);
+  // Overlord wave 392: the role reads the same designation, read once here. Not read, every row's role stays on the `.child`
+  // axis (`none`), today's answer: the wire's role has no word for "not read", and a hidden doubt there would be a second null.
+  const designationRead = readDesignationOnce(coord);
+  const generations = readGenerations(coord, designationRead);
+  const designationOf = (id: string): RoleFacts['designation'] => (designationRead.ok ? designationFactOf(id, designationRead.fact) : 'none');
   const nowMs = now * 1000;
   // The coordinator advisor's readout (plan 2026-11-23-coordinator-advisor PR D): ONE batched read, like the two above.
   const advisors = advisorReadoutsOf(coord, recs, nowMs);
@@ -1033,10 +1048,11 @@ export async function assembleFleetWithPanePids(
       // three-way reading of `$REG/<id>.child` (`SessionRecord.child`). A
       // display value on this wire — the bind gate re-reads the registry.
       child: r.child,
-      // D-5301: the role, from `.child` and nothing else — `sessionRoleOf`,
-      // the one derivation, so the badge and the start card agree on the
-      // `.child` axis only (the card is also silent for a held row; see there).
-      role: sessionRoleOf(r.child),
+      // D-5301: the role, from `.child` — `sessionRoleOf`, the one derivation,
+      // so the badge and the start card agree on the `.child` axis (the card is
+      // also silent for a held row; see there) — and, Overlord wave 392, the
+      // row's place in the designation: the Overlord's body reads `overlord`.
+      role: sessionRoleOf(r.child, designationOf(r.id)),
       // Workspace lifecycle §5.1. `child` here is the registry's reading, `unreadable` counted as a child.
       releasedFrom: released.ok
         ? releasedFrom({

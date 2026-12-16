@@ -129,7 +129,8 @@ export type RollTargetVerdict =
 
 /** May an automatic roll take this session at all? `off` takes nothing. While `continuityLive`, a long-lived session is the
  *  renewal lane's (`renewal-owns`) and one whose long-life is unread (`null`) is held (`role-unknown`); while it is shadow,
- *  `longLived` is not read. Then `all` (D-8276) takes every role, the role unread, and `coordinators` only a coordinator.
+ *  `longLived` is not read. Then `all` (D-8276) takes every role, the role unread, and `coordinators` a coordinator, or the
+ *  Overlord's body, which `autoRollVerdict` then skips by name (`overlord`), never a child.
  *  Under `coordinators` a row whose role is unknown (an older build's snapshot) is never taken, and an unreadable `.child`
  *  already reads `child` (`server/src/roleOf.ts#sessionRoleOf`). */
 export function rollTargetVerdict(targets: ClaudeRollTargets, role: SessionRole | null, longLived: boolean | null,
@@ -139,7 +140,9 @@ export function rollTargetVerdict(targets: ClaudeRollTargets, role: SessionRole 
   if (continuityLive && longLived) return { take: false, skip: 'renewal-owns' };
   if (targets === 'all') return { take: true };
   if (role === null) return { take: false, skip: 'role-unknown' };
-  if (role !== 'coordinator') return { take: false, skip: 'not-coordinator' };
+  // Overlord wave 392: the Overlord's body reads `overlord`, where it read `coordinator`; it passes here as it did, so
+  // `autoRollVerdict`'s own `overlord` skip still names it.
+  if (role === 'child') return { take: false, skip: 'not-coordinator' };
   return { take: true };
 }
 
