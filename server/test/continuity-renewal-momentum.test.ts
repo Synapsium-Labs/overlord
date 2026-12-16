@@ -384,9 +384,12 @@ describe('a coordinator with a ready step and a live thread note renews softly (
   it('M3: once the probes pass and the session reads idle with no queued delivery, ONE continue nudge is typed, and a later pass types none (§10.4)', async () => {
     const r = await rig();
     await softRenewalToCarded(r);
-    // The ready tickets' step-side word is null. The stall passes inside the walk and the probe turn come less than a sweep
-    // (`STALL_SWEEP_MS`) after the one before them, so the stalls lane skips them: the coordinator-side words are driven, each
-    // judged a whole sweep apart, by K1 to K3 below (follow-up uw-m2-coordinator-side-words).
+    // The ready tickets' step-side word is null. The stall pass inside the soft walk comes a whole sweep (`STALL_SWEEP_MS`, 180 s)
+    // after the one before it, so the stalls lane judges it (the generation `clearing`), and it reads `renewing`, a
+    // coordinator-side word that leaves the step word null; only the probe turn's two passes come less than a sweep after it and
+    // are skipped (review 6070 F2, measured: the programme's `lastJudgedAt` is the walk's pass after each of them). The other
+    // coordinator-side words are driven, each judged a whole sweep apart, by K1 to K3 below (follow-up
+    // uw-m2-coordinator-side-words).
     await probeTurn(r);
     const opened = r.world.episodes();
     expect(opened.length).toBeGreaterThan(0);

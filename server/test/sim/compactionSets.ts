@@ -151,9 +151,10 @@ export function precompactFieldCases(m: PrecompactModule): Record<string, SuiteC
 const PRECOMPACT_FIELD_SET: MutantSet<PrecompactModule> = {
   modulePath: path.join(ROOT, 'server/src/continuity/precompact.ts'),
   mutants: [
-    // C1-1's named mutant: the role ignored; and its inverse, the role's rows read the wrong way round.
-    { id: 'F1 role ignored', old: "  if (!RENEWAL_ROWS[role].includes('compaction-refused')) return 'allow';\n", new: '' },
-    { id: 'F2 role inverted', old: "if (!RENEWAL_ROWS[role].includes('compaction-refused'))", new: "if (RENEWAL_ROWS[role].includes('compaction-refused'))" },
+    // C1-1's named mutant: the role ignored; and its inverse, the role's rows read the wrong way round. Review 6070 F1 moved the
+    // role's test into `precompactFieldReadsCount`, which the lane asks too, so F2 inverts it there.
+    { id: 'F1 role ignored', old: "  if (!precompactFieldReadsCount(role)) return 'allow';\n", new: '' },
+    { id: 'F2 role inverted', old: "return RENEWAL_ROWS[role].includes('compaction-refused');", new: "return !RENEWAL_ROWS[role].includes('compaction-refused');" },
     { id: 'F3 budget edge', old: 'softRenewalsInWindow < SOFT_BUDGET.count', new: 'softRenewalsInWindow <= SOFT_BUDGET.count' },
     { id: 'F4 a count that is not one refuses', old: 'Number.isInteger(softRenewalsInWindow) && softRenewalsInWindow >= 0 && ', new: 'softRenewalsInWindow >= 0 && ' },
     { id: 'F5 a negative count refuses', old: 'softRenewalsInWindow >= 0 && ', new: '' },

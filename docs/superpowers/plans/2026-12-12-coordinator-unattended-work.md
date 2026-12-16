@@ -2405,3 +2405,10 @@ ignored; the end word changed (for example to `progress:deferred`), which the `e
     own "never disagrees with `main`" forbids. So C1-1's Amended note says the wait is written by the wave that builds
     it, and M13 names the resumption measure as reported in shadow from wave A1.
   - **Meanwhile:** C2 amends the two wait rows in its own pull request, with an Amended note naming this spec.
+- **D-9795 (2026-12-15):** C2-1 changes two more rows of the Overlord spec's Table 3.3.11b, the ones D-9774 left to it.
+  - **The rows:** "A new ccrc install" and "A wave boundary" gain the coordinator's wait: a soft renewal waits while a step
+    of a programme bound to the coordinator stands ready and nobody holds it, at most two hours from the due
+    (`softRenewal.ts#READY_WAIT_MAX_MS`), and an unmeasured reading never waits (spec §9.2, Table 14). The table's caption
+    gains a second Amended note, and C50's triggers bullet names §9.2 beside §9.1.
+  - **Against:** the Overlord spec's Table 3.3.11b and C50 as approved and as D-9774 amended them.
+  - **Unchanged:** the failed-probe row and every hard row, which never wait, and the Overlord's rows.

@@ -88,7 +88,7 @@ import type { UsageRead } from '../usage.js';
 import { compactionInFlight, compactionsBegunSince, compactionsSince, newestCompactionAt, type CompactionsRead } from './compactions.js';
 import { RENEW_REQUESTS_CURSOR, effectiveGeneration, genExpectOf, genViewOf, type GenRow, type MintInput } from './continuityStore.js';
 import { renewNowStands, renewalModeOf } from './renewNow.js';
-import { precompactField, precompactRetractions } from './precompact.js';
+import { precompactField, precompactFieldReadsCount, precompactRetractions } from './precompact.js';
 import { markAges, markProgrammesOf, operatorQuietOf } from './operatorMark.js';
 import { generationStep, type GenEvent } from './generationMachine.js';
 import { snapshotFactsOf } from './card.js';
@@ -105,7 +105,7 @@ import {
 import { renewalDue, renewalRowVerdict, type Reading, type RenewalInputs } from './renewalDue.js';
 import type { FleetRole } from '../../../shared/fleetRoles.js';
 import type { GenAction, GenStep } from './generationMachine.js';
-import { softRenewalMay, type SoftInputs, type SoftReading } from './softRenewal.js';
+import { readyWaitApplies, softRenewalMay, type SoftInputs, type SoftReading } from './softRenewal.js';
 import { overlordFirst, type OverlordGenerationReading } from './renewalOrder.js';
 import type { DrainRead } from './renewalDrain.js';
 import { designatedClassAtMint, holdOfStart, holdTargetOf, placeHiddenOf, probesFailedTwiceOf, type PlaceMarkReading, type W1Inputs } from './renewalReadings.js';
@@ -855,13 +855,15 @@ export function generationsPass(deps: GenerationsDeps, input: GenerationsInput):
     if (owed !== null) planned.push({ target: targetOf(g), act: { kind: 'renew', try: owed } });
     // The PreCompact arm's field (the hand-offs piece, Task 6; slug precompact-field-from-the-budget): `precompactField` of the
     // generation's role and the soft budget's count, planned only when it differs from what the registry read, and never over a
-    // field it could not read or from a count it could not read. A coordinator's is `allow` at any count (C1-1, compaction
-    // first). Live only (this loop's `live` check above); a field that outlives the row's setting or its generation is
-    // retracted by step THREE's `precompactRetractions`.
+    // field it could not read. The role is asked first (review 6070 F1): a role whose answer reads the count (the Overlord) is
+    // never planned from a count it could not read, and every other role's answer needs no count, so a coordinator's is
+    // `allow` at any count, an unreadable one included (C1-1, compaction first). Live only (this loop's `live` check above); a
+    // field that outlives the row's setting or its generation is retracted by step THREE's `precompactRetractions`.
     const reg = registry.get(g.sessionId);
     const have = reg === undefined || reg.precompact === undefined ? 'unread' : reg.precompact;
-    const used = softRenewalsInWindowOf(coord, g);
-    if (have !== 'unread' && Number.isInteger(used)) {
+    const readsCount = precompactFieldReadsCount(g.role);
+    const used = readsCount ? softRenewalsInWindowOf(coord, g) : Number.NaN;
+    if (have !== 'unread' && (!readsCount || Number.isInteger(used))) {
       const want = precompactField(g.role, used);
       if (have !== want) planned.push({ target: targetOf(g), act: { kind: 'precompact-field', value: want } });
     }
@@ -957,8 +959,10 @@ export function wakeFactsOf(deps: ScopeDeps, g: GenRow, r: GenReadings | undefin
       moved,
     });
   }
-  // Review 6023 F4: the outstanding deliveries only (the state test in the query), so a queued one older than the newest
-  // `CARD_MAIL_MAX` of the history still holds; the queued filter runs over outstanding rows alone.
+  // Review 6023 F4, narrowed, not closed (review 6070 F4): the read is the outstanding deliveries (queued, delivered and
+  // abandoned; the state test in the query), so a queued one behind 100 or more newer ACKED rows still holds. The window is
+  // still `CARD_MAIL_MAX` outstanding rows, filtered to `queued` here: a queued delivery behind 100 or more newer outstanding or
+  // abandoned rows is missed. The cure is a reader with `state = 'queued'` in its query, in `store.ts`.
   let queued: WakeFacts['queued'];
   try { queued = coord.outstandingMailFor(id, CARD_MAIL_MAX).some((m) => m.state === 'queued'); } catch (e) { queued = unmeasured('its deliveries', e); }
   const resumeIn = (h: ReturnType<GenerationsCoord['handoverOf']>): boolean => h.ok && h.handover !== null && (h.handover.note.resume ?? '') !== '';
@@ -1071,11 +1075,27 @@ function coordinatorProgrammes(coord: Pick<GenerationsCoord, 'bindingsOf'>, iden
  *  accumulator carries across mints), the hold table's drain, and the operator's quiet (`operatorQuietOf`; the hand-offs piece):
  *  a coordinator's programmes' marks, the Overlord's `@overlord` mark (renewal readings PR F). The Overlord's place hidden is
  *  the `@overlord-place` mark's quiet from the same read (`placeHiddenOf`, PR G), with the pass's `now` only to refuse a mark
- *  dated after it. A count that could not be read is not a count, so the decider waits `unmeasured`. */
-function softInputsOf(coord: Pick<GenerationsCoord, 'softRenewalsOf' | 'bindingsOf'>, g: GenRow, r: GenReadings | undefined,
-  overlord: OverlordGenerationReading, mode: SoftInputs['mode'], marks: readonly PlaceMarkReading[] | 'unmeasured', now: number): SoftInputs {
+ *  dated after it. A count that could not be read is not a count, so the decider waits `unmeasured`.
+ *  `readyUnheld` (coordinator unattended work C2-1, spec 2026-12-12 §9.2) is read only where `readyWaitApplies` (Table 14)
+ *  says the due row waits for it: the coordinator's bound programmes are `activeBoundProgrammesOf`'s filtered to this session,
+ *  never `coordinatorProgrammes` (open-run claims, which read empty for an active programme with ready steps and no open run),
+ *  and their open episodes' step-side words come from the lane's own record (`stepWordsAt`), counted by
+ *  `openUnsuspendedCountOf`, the predicate every other count calls. A read that throws is unmeasured, which never waits. */
+function softInputsOf(coord: Pick<GenerationsCoord, 'softRenewalsOf' | 'bindingsOf' | 'activeBoundProgrammesOf' | 'stepWordsAt'>, g: GenRow,
+  r: GenReadings | undefined, overlord: OverlordGenerationReading, mode: SoftInputs['mode'], marks: readonly PlaceMarkReading[] | 'unmeasured',
+  now: number): SoftInputs {
   const inWindow = softRenewalsInWindowOf(coord, g);
   const na: SoftReading<number> = { kind: 'not-applicable' };
+  let readyUnheld: SoftReading<boolean> = { kind: 'not-applicable' };
+  if (readyWaitApplies(g.role, g.dueWhy)) {
+    try {
+      // The programmes this coordinator is bound to, filtered by its session name as `startScopesOf` and `wakeFactsOf` do:
+      // the binding is the store's (`activeBoundProgrammesOf`), and no run is read here.
+      const session = g.sessionId;
+      const programs = coord.activeBoundProgrammesOf().filter((b) => b.coordinator === session).map((b) => b.program);
+      readyUnheld = { kind: 'measured', value: openUnsuspendedCountOf(coord.stepWordsAt(programs, now)) > 0 };
+    } catch (e) { readyUnheld = { kind: 'unmeasured', why: errText(e) }; }
+  }
   return {
     role: g.role,
     hibernateHold: r?.drain ?? { held: true, reason: 'unmeasured' },
@@ -1084,7 +1104,7 @@ function softInputsOf(coord: Pick<GenerationsCoord, 'softRenewalsOf' | 'bindings
       : g.role === 'overlord' ? operatorQuietOf([OVERLORD_OPERATOR_MARK], marks) : na,
     placeHiddenObservedMs: g.role === 'overlord' ? placeHiddenOf(marks, now) : na,
     ...r?.soft,
-    mode, ...softTimesOf(g), softRenewalsInWindow: inWindow, overlordOutsideActive: !overlordFirst(overlord),
+    mode, ...softTimesOf(g), softRenewalsInWindow: inWindow, overlordOutsideActive: !overlordFirst(overlord), readyUnheld,
   };
 }
 
